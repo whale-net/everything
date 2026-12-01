@@ -12,8 +12,11 @@ set -euo pipefail
 #   --game-name=NAME          Game name (default: Enshrouded)
 #   --config-name=NAME        Config name (default: Default)
 #   --image=IMAGE             Docker image (default: sknnr/enshrouded-dedicated-server:latest)
-#   --host-port-game=PORT     Host UDP port bound to the container's 15637 game/query port (default: 15637)
-#   --host-port-steam=PORT    Host UDP port bound to the container's 27015 Steam query port (default: 27015)
+#   --port=PORT               Internal & default host UDP game/query port (default: 15637)
+#   --steam-port=PORT         Internal & default host UDP Steam query port (default: 27015)
+#   --host-port-game=PORT     Override host UDP port bound to container game port (default: --port)
+#   --host-port-steam=PORT    Override host UDP port bound to container Steam port (default: --steam-port)
+#   --password=PASS           Server password (default: empty / public)
 #   --tls                     Use TLS for GRPC connection (auto-detected for port 443)
 #   --insecure                Use insecure TLS (skip certificate verification)
 #   --help                    Show this help message
@@ -27,8 +30,11 @@ CONTROL_API_ADDR="${CONTROL_API_ADDR:-localhost:50052}"
 GAME_NAME="${GAME_NAME:-Enshrouded}"
 GAME_CONFIG_NAME="${GAME_CONFIG_NAME:-Default}"
 IMAGE="${IMAGE:-sknnr/enshrouded-dedicated-server:latest}"
-HOST_PORT_GAME="${HOST_PORT_GAME:-15637}"
-HOST_PORT_STEAM="${HOST_PORT_STEAM:-27015}"
+GAME_PORT="${GAME_PORT:-15637}"
+STEAM_PORT="${STEAM_PORT:-27015}"
+HOST_PORT_GAME="${HOST_PORT_GAME:-}"
+HOST_PORT_STEAM="${HOST_PORT_STEAM:-}"
+SERVER_PASSWORD="${SERVER_PASSWORD:-}"
 USE_TLS="${USE_TLS:-auto}"
 INSECURE_TLS="${INSECURE_TLS:-false}"
 
@@ -51,12 +57,24 @@ for arg in "$@"; do
       IMAGE="${arg#*=}"
       shift
       ;;
+    --port=*)
+      GAME_PORT="${arg#*=}"
+      shift
+      ;;
+    --steam-port=*)
+      STEAM_PORT="${arg#*=}"
+      shift
+      ;;
     --host-port-game=*)
       HOST_PORT_GAME="${arg#*=}"
       shift
       ;;
     --host-port-steam=*)
       HOST_PORT_STEAM="${arg#*=}"
+      shift
+      ;;
+    --password=*)
+      SERVER_PASSWORD="${arg#*=}"
       shift
       ;;
     --tls)
@@ -68,7 +86,7 @@ for arg in "$@"; do
       shift
       ;;
     --help)
-      head -n 19 "$0" | tail -n +4 | sed 's/^# //' | sed 's/^#$//'
+      head -n 22 "$0" | tail -n +4 | sed 's/^# //' | sed 's/^#$//'
       exit 0
       ;;
     *)
@@ -78,6 +96,9 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+HOST_PORT_GAME="${HOST_PORT_GAME:-${GAME_PORT}}"
+HOST_PORT_STEAM="${HOST_PORT_STEAM:-${STEAM_PORT}}"
 
 resolve_tls
 
@@ -90,7 +111,7 @@ echo "TLS:        ${USE_TLS}"
 echo "Game:       ${GAME_NAME}"
 echo "Config:     ${GAME_CONFIG_NAME}"
 echo "Image:      ${IMAGE}"
-echo "Host ports: ${HOST_PORT_GAME} (UDP -> 15637), ${HOST_PORT_STEAM} (UDP -> 27015)"
+echo "Host ports: ${HOST_PORT_GAME} (UDP -> ${GAME_PORT}), ${HOST_PORT_STEAM} (UDP -> ${STEAM_PORT})"
 echo ""
 
 require_grpcurl
@@ -138,9 +159,9 @@ if [[ -z "${config_id}" ]]; then
   "args_template": "",
   "env_template": {
     "SERVER_NAME": "ManManV2 Enshrouded",
-    "SERVER_PASSWORD": "",
-    "PORT": "15637",
-    "STEAM_PORT": "27015",
+    "SERVER_PASSWORD": "${SERVER_PASSWORD}",
+    "PORT": "${GAME_PORT}",
+    "STEAM_PORT": "${STEAM_PORT}",
     "SERVER_SLOTS": "16",
     "SERVER_IP": "0.0.0.0",
     "EXTERNAL_CONFIG": "0"
@@ -198,12 +219,12 @@ if [[ -z "${sgc_id}" ]]; then
   "game_config_id": ${config_id},
   "port_bindings": [
     {
-      "container_port": 15637,
+      "container_port": ${GAME_PORT},
       "host_port": ${HOST_PORT_GAME},
       "protocol": "UDP"
     },
     {
-      "container_port": 27015,
+      "container_port": ${STEAM_PORT},
       "host_port": ${HOST_PORT_STEAM},
       "protocol": "UDP"
     }
@@ -235,12 +256,12 @@ else
   "server_game_config_id": ${sgc_id},
   "port_bindings": [
     {
-      "container_port": 15637,
+      "container_port": ${GAME_PORT},
       "host_port": ${HOST_PORT_GAME},
       "protocol": "UDP"
     },
     {
-      "container_port": 27015,
+      "container_port": ${STEAM_PORT},
       "host_port": ${HOST_PORT_STEAM},
       "protocol": "UDP"
     }
@@ -267,8 +288,8 @@ if [[ -n "${sgc_id}" && "${sgc_id}" != "null" ]]; then
   echo "  SGC ID:    ${sgc_id}"
   echo ""
   echo "Port Bindings:"
-  echo "  15637/UDP (container) -> ${HOST_PORT_GAME}/UDP (host) — Enshrouded game/query port"
-  echo "  27015/UDP (container) -> ${HOST_PORT_STEAM}/UDP (host) — Enshrouded Steam query port"
+  echo "  ${GAME_PORT}/UDP (container) -> ${HOST_PORT_GAME}/UDP (host) — Enshrouded game/query port"
+  echo "  ${STEAM_PORT}/UDP (container) -> ${HOST_PORT_STEAM}/UDP (host) — Enshrouded Steam query port"
 else
   echo "  SGC ID:    (not created - may already exist or port conflict)"
 fi
