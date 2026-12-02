@@ -184,56 +184,70 @@ if [[ -z "${config_id}" ]]; then
   fi
 fi
 
-echo "Ensuring Enshrouded savegame named volume exists for config..."
-# Named volume so Docker initializes ownership from the image's /home/steam/enshrouded/savegame (UID/GID 10000).
-create_volume_payload="$(cat <<EOF
+# Named volumes so Docker initializes ownership from the image (UID/GID 10000).
+# Keeping install and savegame separate avoids re-downloading on restart and keeps backups small.
+ensure_named_volume() {
+  local vol_name="$1"
+  local container_path="$2"
+  local description="$3"
+
+  local create_volume_payload
+  create_volume_payload="$(cat <<EOF
 {
   "config_id": ${config_id},
-  "name": "enshrouded-savegame",
-  "description": "Named volume for Enshrouded world savegame mounted to /home/steam/enshrouded/savegame in container",
-  "container_path": "/home/steam/enshrouded/savegame",
+  "name": "${vol_name}",
+  "description": "${description}",
+  "container_path": "${container_path}",
   "host_subpath": "",
   "volume_type": "named",
   "read_only": false
 }
 EOF
 )"
-volume_result="$(grpc_call "${CONTROL_API_ADDR}" "manman.v1.ManManAPI/CreateGameConfigVolume" "${create_volume_payload}" 2>&1 || true)"
-if echo "${volume_result}" | grep -q "duplicate key\|already exists"; then
-  existing_volumes="$(grpc_call "${CONTROL_API_ADDR}" "manman.v1.ManManAPI/ListGameConfigVolumes" "{\"config_id\": ${config_id}}" 2>/dev/null || true)"
-  volume_info="$(python3 -c 'import json,sys; data=json.loads(sys.stdin.read() or "{}");
+  local volume_result
+  volume_result="$(grpc_call "${CONTROL_API_ADDR}" "manman.v1.ManManAPI/CreateGameConfigVolume" "${create_volume_payload}" 2>&1 || true)"
+  if echo "${volume_result}" | grep -q "duplicate key\|already exists"; then
+    local existing_volumes volume_info volume_id volume_type
+    existing_volumes="$(grpc_call "${CONTROL_API_ADDR}" "manman.v1.ManManAPI/ListGameConfigVolumes" "{\"config_id\": ${config_id}}" 2>/dev/null || true)"
+    volume_info="$(python3 -c 'import json,sys; data=json.loads(sys.stdin.read() or "{}");
 for v in data.get("volumes", []):
-    if v.get("name") == "enshrouded-savegame":
+    if v.get("name") == sys.argv[1]:
         vid = v.get("volumeId") or v.get("volume_id") or ""
         vtype = v.get("volumeType") or v.get("volume_type") or ""
         print(f"{vid}|{vtype}")
-        break' <<< "${existing_volumes}")"
-  volume_id="${volume_info%%|*}"
-  volume_type="${volume_info#*|}"
-  if [[ -n "${volume_id}" && "${volume_type}" != "named" ]]; then
-    echo "  Updating volume 'enshrouded-savegame' (id=${volume_id}) from '${volume_type}' to 'named'..."
-    update_volume_payload="$(cat <<EOF
+        break' "${vol_name}" <<< "${existing_volumes}")"
+    volume_id="${volume_info%%|*}"
+    volume_type="${volume_info#*|}"
+    if [[ -n "${volume_id}" && "${volume_type}" != "named" ]]; then
+      echo "  Updating volume '${vol_name}' (id=${volume_id}) from '${volume_type}' to 'named'..."
+      local update_volume_payload
+      update_volume_payload="$(cat <<EOF
 {
   "volume_id": ${volume_id},
-  "name": "enshrouded-savegame",
-  "description": "Named volume for Enshrouded world savegame mounted to /home/steam/enshrouded/savegame in container",
-  "container_path": "/home/steam/enshrouded/savegame",
+  "name": "${vol_name}",
+  "description": "${description}",
+  "container_path": "${container_path}",
   "host_subpath": "",
   "volume_type": "named",
   "read_only": false
 }
 EOF
 )"
-    grpc_call "${CONTROL_API_ADDR}" "manman.v1.ManManAPI/UpdateGameConfigVolume" "${update_volume_payload}" >/dev/null
-    echo "  ✔ Updated volume 'enshrouded-savegame' to named"
+      grpc_call "${CONTROL_API_ADDR}" "manman.v1.ManManAPI/UpdateGameConfigVolume" "${update_volume_payload}" >/dev/null
+      echo "  ✔ Updated volume '${vol_name}' to named"
+    else
+      echo "  Volume '${vol_name}' already exists for this config (skipped)"
+    fi
+  elif echo "${volume_result}" | grep -q "volume"; then
+    echo "  ✔ Created named volume '${vol_name}' for GameConfig"
   else
-    echo "  Volume 'enshrouded-savegame' already exists for this config (skipped)"
+    echo "  Warning: Unexpected response from volume creation for '${vol_name}'"
   fi
-elif echo "${volume_result}" | grep -q "volume"; then
-  echo "  ✔ Created named volume 'enshrouded-savegame' for GameConfig"
-else
-  echo "  Warning: Unexpected response from volume creation"
-fi
+}
+
+echo "Ensuring Enshrouded named volumes exist for config..."
+ensure_named_volume "enshrouded-install" "/home/steam/enshrouded" "Named volume for Enshrouded server installation and config mounted to /home/steam/enshrouded in container"
+ensure_named_volume "enshrouded-savegame" "/home/steam/enshrouded/savegame" "Named volume for Enshrouded world savegame mounted to /home/steam/enshrouded/savegame in container"
 
 echo "✔ Game ID: ${game_id}"
 echo "✔ Config ID: ${config_id}"
