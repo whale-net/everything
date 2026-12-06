@@ -1,0 +1,59 @@
+<!-- wf: name="brief" title="Brief" -->
+<div class="max-w-4xl space-y-6">
+  <div class="flex items-center gap-3">
+    <h1 class="text-2xl font-bold">ManMan SPA proposal</h1>
+    <span class="badge badge-soft badge-warning">Draft</span>
+    <a href="#/fleet" class="btn btn-primary ml-auto">Open the Games workspace</a>
+  </div>
+
+  <div class="card bg-base-100 border border-base-300">
+    <div class="card-body">
+      <h2 class="card-title">Ground it</h2>
+      <dl class="grid grid-cols-[10rem_1fr] gap-y-2 text-sm">
+        <dt class="font-semibold">Audience</dt><dd>Operators (the admin running the fleet) and players who want to know what's up and how to connect.</dd>
+        <dt class="font-semibold">Top three jobs</dt><dd>1. See what is running and what is broken. 2. Start, stop, or fix one deployment. 3. Change a setting and know exactly which layer it lives on.</dd>
+        <dt class="font-semibold">Five-second answer</dt><dd>Every game, each config under it, each deployment under that, with a status badge on every row and anything crashed floated to the top.</dd>
+      </dl>
+    </div>
+  </div>
+
+  <div class="card bg-base-100 border border-base-300">
+    <div class="card-body">
+      <h2 class="card-title">Object tree</h2>
+      <pre class="bg-base-200 rounded-box p-4 text-sm font-mono">Game                     edit, add config
+└─ Config (GameConfig)   edit, duplicate, deploy to a server
+   └─ Deployment (SGC)   start, stop, restart, run action, back up, override
+      └─ Session         view logs, view players</pre>
+      <p class="text-sm">The tree is the navigation. Selecting any row opens a <strong>quick look</strong> pane beside the tree (never over it). The quick look has the most useful facts and actions, plus <em>Open full page</em> for the config editor or the deployment page.</p>
+      <p class="text-sm"><strong>Paired rows.</strong> When a config has exactly one deployment, the config row and the deployment row merge into one row with a link marker. Selecting it opens a combined quick look with a <em>Config</em> and a <em>Deployment</em> half. Adding a second deployment splits them apart.</p>
+    </div>
+  </div>
+
+  <div class="card bg-base-100 border border-base-300">
+    <div class="card-body">
+      <h2 class="card-title">Where does a setting live?</h2>
+      <p class="text-sm">The core problem today is not knowing where to edit. Every setting is shown with its <strong>source layer</strong> badge, everywhere it appears:</p>
+      <div class="flex flex-wrap gap-2">
+        <span class="badge badge-soft badge-neutral">Game default</span>
+        <span class="badge badge-soft badge-primary">Config</span>
+        <span class="badge badge-soft badge-warning">Deployment override</span>
+      </div>
+      <p class="text-sm">The deployment page shows the <em>effective</em> value with its source. Clicking a config-sourced value jumps to that field in the config editor; <em>Override here</em> creates a deployment override. The config editor lists which deployments override each field.</p>
+    </div>
+  </div>
+
+  <div class="card bg-base-100 border border-base-300">
+    <div class="card-body">
+      <h2 class="card-title">Archetype</h2>
+      <p class="text-sm"><strong>Workspace</strong>: left sidebar, full-width content. Replaces the console top nav and its <code>max-w-6xl</code> column. Dashboard and Games merge into one Games workspace (tree plus quick look). Config and Deployment get their own full pages with tabs and a properties rail.</p>
+      <ul class="list-disc ml-5 text-sm">
+        <li><a class="link" href="#/fleet">Games workspace, deployment selected</a></li>
+        <li><a class="link" href="#/fleet-config">Games workspace, config selected</a></li>
+        <li><a class="link" href="#/fleet-paired">Games workspace, paired config and deployment selected</a></li>
+        <li><a class="link" href="#/config">Config page</a></li>
+        <li><a class="link" href="#/deployment">Deployment page</a></li>
+        <li><a class="link" href="#/deployment-settings">Deployment page, settings tab</a></li>
+      </ul>
+    </div>
+  </div>
+</div>

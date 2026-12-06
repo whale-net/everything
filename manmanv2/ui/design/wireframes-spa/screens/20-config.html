@@ -1,0 +1,146 @@
+<!-- wf: name="config" title="Config page" -->
+<p class="wf-note mb-4">Primary object: the config vanilla. Primary action: Save changes. Left: sections of everything a config owns (today split across the editor blade, config detail, Manage Actions and backups). Right rail: who uses it and who overrides it.</p>
+<div class="breadcrumbs text-sm mb-2">
+  <ul><li><a href="#/fleet">Games</a></li><li><a href="#/fleet">Valheim</a></li><li>vanilla</li></ul>
+</div>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <h1 class="text-2xl font-bold">vanilla</h1>
+  <span class="badge badge-soft badge-primary">Config</span>
+  <span class="badge badge-soft badge-success">2 deployments, 1 running</span>
+  <div class="ml-auto flex gap-2">
+    <button class="btn btn-ghost">Duplicate</button>
+    <button class="btn btn-success btn-outline">Deploy to a server</button>
+    <button class="btn btn-success">Save changes</button>
+  </div>
+</div>
+
+<div class="grid gap-6 lg:grid-cols-[12rem_minmax(0,1fr)_20rem]">
+  <nav>
+    <ul class="menu bg-base-100 rounded-box border border-base-300 w-full lg:sticky lg:top-20">
+      <li><a class="menu-active">Runtime</a></li>
+      <li><a>Ports</a></li>
+      <li><a>Environment <span class="badge badge-sm">6</span></a></li>
+      <li><a>Config files <span class="badge badge-sm">1</span></a></li>
+      <li><a>Volumes and backups</a></li>
+      <li><a>Mods</a></li>
+      <li><a>Actions <span class="badge badge-sm">3</span></a></li>
+      <li><a>Danger zone</a></li>
+    </ul>
+  </nav>
+
+  <section class="min-w-0 space-y-6">
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-4">
+        <h2 class="card-title">Runtime</h2>
+        <div class="grid md:grid-cols-2 gap-4">
+          <label class="fieldset"><span class="fieldset-legend">Name</span><input class="input w-full" value="vanilla"></label>
+          <label class="fieldset"><span class="fieldset-legend">Image</span><input class="input w-full font-mono" value="lloesche/valheim-server:latest"></label>
+        </div>
+        <label class="fieldset"><span class="fieldset-legend">Args</span><textarea class="textarea w-full font-mono" rows="2">-name midgard -world Midgard -password $SERVER_PASS</textarea></label>
+        <details class="collapse collapse-arrow border border-base-300">
+          <summary class="collapse-title text-sm font-medium">Entrypoint and command</summary>
+          <div class="collapse-content text-sm text-base-content/70">Not set; the image defaults are used.</div>
+        </details>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center"><h2 class="card-title">Ports</h2><button class="btn btn-sm btn-primary ml-auto">Add port</button></div>
+        <p class="text-sm text-base-content/70">Container ports the game listens on. Each deployment maps them to a host port.</p>
+        <table class="table table-sm">
+          <thead><tr><th>Container port</th><th>Protocol</th><th>Host ports in use</th><th></th></tr></thead>
+          <tbody><tr class="hover"><td class="font-mono">2456-2458</td><td><span class="badge badge-sm badge-ghost">UDP</span></td><td class="text-sm">host-01 <span class="font-mono">2456</span> <span class="badge badge-sm badge-soft badge-warning">Deployment</span></td><td class="text-right"><button class="btn btn-sm btn-ghost">Edit</button></td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center"><h2 class="card-title">Environment</h2><button class="btn btn-sm btn-primary ml-auto">Add variable</button></div>
+        <div class="overflow-x-auto">
+        <table class="table table-sm">
+          <thead><tr><th>Variable</th><th>Value</th><th>Overridden by</th><th></th></tr></thead>
+          <tbody>
+            <tr class="hover"><td class="font-mono">SERVER_NAME</td><td><input class="input input-sm font-mono" value="Midgard"></td><td class="text-base-content/70">None</td><td class="text-right"><button class="btn btn-sm btn-ghost">Remove</button></td></tr>
+            <tr class="hover"><td class="font-mono">SERVER_PUBLIC</td><td><input class="input input-sm font-mono" value="false"></td><td><a href="#/deployment-settings" class="link">host-01</a> <span class="font-mono">= true</span> <span class="badge badge-sm badge-soft badge-warning">Override</span></td><td class="text-right"><button class="btn btn-sm btn-ghost">Remove</button></td></tr>
+            <tr class="hover"><td class="font-mono">BACKUPS</td><td><input class="input input-sm font-mono" value="false"></td><td class="text-base-content/70">None</td><td class="text-right"><button class="btn btn-sm btn-ghost">Remove</button></td></tr>
+            <tr class="hover"><td class="font-mono">TZ</td><td><span class="font-mono">Etc/UTC</span> <span class="badge badge-sm badge-soft badge-neutral">Game default</span></td><td class="text-base-content/70">None</td><td class="text-right"><button class="btn btn-sm btn-ghost">Set for config</button></td></tr>
+          </tbody>
+        </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <h2 class="card-title">Config files</h2>
+        <div class="rounded-box border border-base-300 p-3 space-y-2">
+          <div class="flex items-center gap-2"><span class="font-mono text-sm">/config/server.properties</span><span class="badge badge-sm badge-ghost">properties</span><span class="badge badge-sm badge-soft badge-neutral">Template from game</span><button class="btn btn-sm btn-ghost ml-auto">Preview rendered</button></div>
+          <ul class="text-sm space-y-1">
+            <li class="flex items-center gap-2">Patch 1: <span class="font-mono">difficulty=hard</span> <span class="badge badge-sm badge-soft badge-primary">Config</span></li>
+            <li class="flex items-center gap-2">Patch 2: <span class="font-mono">raids=off</span> <span class="badge badge-sm badge-soft badge-primary">Config</span></li>
+          </ul>
+          <button class="btn btn-sm btn-primary">Add patch</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <h2 class="card-title">Volumes and backups</h2>
+        <table class="table table-sm">
+          <thead><tr><th>Volume</th><th>Container path</th><th>Backup</th><th></th></tr></thead>
+          <tbody><tr class="hover"><td>world</td><td class="font-mono">/config/worlds_local</td><td><span class="badge badge-sm badge-soft badge-success">Every 60m</span> 2 pre-backup actions</td><td class="text-right"><button class="btn btn-sm btn-ghost">Edit</button></td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center"><h2 class="card-title">Actions</h2><button class="btn btn-sm btn-primary ml-auto">Add action</button></div>
+        <table class="table table-sm">
+          <thead><tr><th>Button</th><th>Command</th><th>Defined on</th></tr></thead>
+          <tbody>
+            <tr class="hover"><td>Save world</td><td class="font-mono text-sm">save</td><td><span class="badge badge-sm badge-soft badge-neutral">Game</span></td></tr>
+            <tr class="hover"><td>Broadcast message</td><td class="font-mono text-sm">say {message}</td><td><span class="badge badge-sm badge-soft badge-neutral">Game</span></td></tr>
+            <tr class="hover"><td>Reset raids</td><td class="font-mono text-sm">resetevents</td><td><span class="badge badge-sm badge-soft badge-primary">Config</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border-2 border-error/40">
+      <div class="card-body">
+        <h2 class="card-title text-error">Danger zone</h2>
+        <p class="text-sm">Delete vanilla. Both deployments (host-01, host-04) are stopped and removed. Volumes on the hosts are kept.</p>
+        <div><button class="btn btn-error">Delete config</button></div>
+      </div>
+    </div>
+  </section>
+
+  <aside class="space-y-4">
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3 text-sm">
+        <h2 class="font-semibold">Deployments</h2>
+        <a href="#/deployment" class="flex items-center gap-2 link-hover">host-01 <span class="badge badge-sm badge-soft badge-success">Running</span><span class="badge badge-sm badge-soft badge-warning ml-auto">2 overrides</span></a>
+        <a href="#/deployment" class="flex items-center gap-2 link-hover">host-04 <span class="badge badge-sm badge-soft badge-neutral">Stopped</span><span class="text-base-content/70 ml-auto">As-is</span></a>
+        <button class="btn btn-sm btn-ghost">Deploy to another server</button>
+      </div>
+    </div>
+    <div class="card bg-base-100 border border-base-300">
+      <dl class="card-body grid grid-cols-[6rem_1fr] gap-y-2 text-sm">
+        <dt class="text-base-content/70">Game</dt><dd><a class="link" href="#/fleet">Valheim</a></dd>
+        <dt class="text-base-content/70">Updated</dt><dd>2d ago</dd>
+        <dt class="text-base-content/70">Unsaved</dt><dd><span class="badge badge-sm badge-soft badge-warning">1 change</span></dd>
+      </dl>
+    </div>
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-2 text-sm">
+        <h2 class="font-semibold">Where settings live</h2>
+        <div class="flex flex-wrap gap-1"><span class="badge badge-sm badge-soft badge-neutral">Game default</span><span class="badge badge-sm badge-soft badge-primary">Config</span><span class="badge badge-sm badge-soft badge-warning">Deployment override</span></div>
+        <p class="text-base-content/70">Edit here to change every deployment. Override on a deployment page to change one.</p>
+      </div>
+    </div>
+  </aside>
+</div>
