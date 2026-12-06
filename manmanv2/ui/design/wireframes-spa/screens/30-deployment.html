@@ -1,0 +1,83 @@
+<!-- wf: name="deployment" title="Deployment page" -->
+<p class="wf-note mb-4">Primary object: the deployment (vanilla on host-01). Primary action: Stop/Start, by state. Tabs are the deployment's facets; Overview is the live view (console, players, session), Settings is where overrides live.</p>
+<div class="breadcrumbs text-sm mb-2">
+  <ul><li><a href="#/fleet">Games</a></li><li><a href="#/fleet">Valheim</a></li><li><a href="#/config">vanilla</a></li><li>host-01</li></ul>
+</div>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <h1 class="text-2xl font-bold">vanilla on host-01</h1>
+  <span class="badge badge-soft badge-success">Running</span>
+  <span class="font-mono text-sm">203.0.113.7:2456</span><button class="btn btn-sm btn-ghost">Copy</button>
+  <div class="ml-auto flex gap-2">
+    <button class="btn btn-ghost">Restart</button>
+    <button class="btn btn-error">Stop</button>
+  </div>
+</div>
+<div role="tablist" class="tabs tabs-border mb-4">
+  <a role="tab" class="tab tab-active">Overview</a>
+  <a role="tab" class="tab" href="#/deployment-settings">Settings</a>
+  <a role="tab" class="tab">Sessions</a>
+  <a role="tab" class="tab">Backups</a>
+  <a role="tab" class="tab">Mods</a>
+</div>
+<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+  <section class="min-w-0 space-y-6">
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center gap-2"><h2 class="card-title">Console</h2><span class="badge badge-sm badge-soft badge-success">Live</span>
+          <div class="join ml-auto"><button class="btn btn-sm join-item btn-active">All</button><button class="btn btn-sm join-item">Warnings</button><button class="btn btn-sm join-item">Errors</button></div></div>
+        <pre class="bg-base-200 rounded-box p-3 text-xs font-mono h-72 overflow-auto">14:02:09 Loading world Midgard
+14:02:11 Game server connected
+14:05:43 Got character ZDOID from ragnar
+14:21:17 Got character ZDOID from freya
+15:40:02 World saved (1.2s)
+16:02:55 Got character ZDOID from bjorn
+17:13:09 Got character ZDOID from astrid</pre>
+        <div class="join w-full"><input class="input join-item w-full font-mono" placeholder="Send a console command"><button class="btn btn-primary join-item">Send</button></div>
+      </div>
+    </div>
+    <div class="grid md:grid-cols-2 gap-6">
+      <div class="card bg-base-100 border border-base-300">
+        <div class="card-body gap-2">
+          <h2 class="card-title">Players</h2>
+          <table class="table table-sm"><tbody>
+            <tr><td>ragnar</td><td class="text-right text-base-content/70">3h 07m</td></tr>
+            <tr><td>freya</td><td class="text-right text-base-content/70">2h 51m</td></tr>
+            <tr><td>bjorn</td><td class="text-right text-base-content/70">1h 10m</td></tr>
+            <tr><td>astrid</td><td class="text-right text-base-content/70">0h 00m</td></tr>
+          </tbody></table>
+        </div>
+      </div>
+      <div class="card bg-base-100 border border-base-300">
+        <div class="card-body gap-2">
+          <h2 class="card-title">Recent sessions</h2>
+          <table class="table table-sm"><tbody>
+            <tr><td>Today 14:02</td><td><span class="badge badge-sm badge-soft badge-success">Running</span></td></tr>
+            <tr><td>Yesterday 19:40</td><td><span class="badge badge-sm badge-soft badge-neutral">Stopped</span></td></tr>
+            <tr><td>Dec 3 08:12</td><td><span class="badge badge-sm badge-soft badge-error">Crashed</span> exit 137</td></tr>
+          </tbody></table>
+        </div>
+      </div>
+    </div>
+  </section>
+  <aside class="space-y-4">
+    <div class="card bg-base-100 border border-base-300">
+      <dl class="card-body grid grid-cols-[6rem_1fr] gap-y-2 text-sm">
+        <dt class="text-base-content/70">Status</dt><dd><span class="badge badge-sm badge-soft badge-success">Running</span></dd>
+        <dt class="text-base-content/70">Server</dt><dd>host-01 <span class="badge badge-sm badge-soft badge-success">Online</span></dd>
+        <dt class="text-base-content/70">Config</dt><dd><a class="link" href="#/config">vanilla</a></dd>
+        <dt class="text-base-content/70">Players</dt><dd>4/10</dd>
+        <dt class="text-base-content/70">Up for</dt><dd>3h 12m</dd>
+        <dt class="text-base-content/70">Last backup</dt><dd>41m ago</dd>
+        <dt class="text-base-content/70">Overrides</dt><dd><a class="link" href="#/deployment-settings">2</a></dd>
+      </dl>
+    </div>
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-2">
+        <h2 class="font-semibold text-sm">Actions</h2>
+        <button class="btn btn-sm justify-start">Save world</button>
+        <button class="btn btn-sm justify-start">Broadcast message</button>
+        <button class="btn btn-sm justify-start">Back up now</button>
+      </div>
+    </div>
+  </aside>
+</div>

@@ -1,0 +1,100 @@
+<!-- wf: name="deployment-settings" title="Deployment page: settings" -->
+<p class="wf-note mb-4">Primary object: the deployment's effective settings. Primary action: Save overrides. Every row shows the value the server actually gets and which layer it came from. Config-sourced rows link to the config editor; "Override" creates a deployment-only value.</p>
+<div class="breadcrumbs text-sm mb-2">
+  <ul><li><a href="#/fleet">Games</a></li><li><a href="#/fleet">Valheim</a></li><li><a href="#/config">vanilla</a></li><li>host-01</li></ul>
+</div>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <h1 class="text-2xl font-bold">vanilla on host-01</h1>
+  <span class="badge badge-soft badge-success">Running</span>
+  <span class="font-mono text-sm">203.0.113.7:2456</span><button class="btn btn-sm btn-ghost">Copy</button>
+  <div class="ml-auto flex gap-2">
+    <button class="btn btn-ghost">Restart</button>
+    <button class="btn btn-error">Stop</button>
+  </div>
+</div>
+<div role="tablist" class="tabs tabs-border mb-4">
+  <a role="tab" class="tab" href="#/deployment">Overview</a>
+  <a role="tab" class="tab tab-active">Settings</a>
+  <a role="tab" class="tab">Sessions</a>
+  <a role="tab" class="tab">Backups</a>
+  <a role="tab" class="tab">Mods</a>
+</div>
+<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+  <section class="min-w-0 space-y-6">
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="join"><button class="btn btn-sm join-item btn-active">All settings</button><button class="btn btn-sm join-item">Overrides only <span class="badge badge-sm badge-warning">2</span></button></div>
+      <button class="btn btn-success ml-auto">Save overrides</button>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <h2 class="card-title">Port bindings</h2>
+        <table class="table table-sm">
+          <thead><tr><th>Container port</th><th>Host port</th><th>Source</th></tr></thead>
+          <tbody><tr class="hover"><td class="font-mono">2456-2458/udp</td><td><input class="input input-sm font-mono w-28" value="2456"></td><td><span class="badge badge-sm badge-soft badge-warning">Deployment</span></td></tr></tbody>
+        </table>
+        <p class="text-sm text-base-content/70">Allowed on host-01: 2400-2600/udp.</p>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center"><h2 class="card-title">Environment</h2><button class="btn btn-sm btn-primary ml-auto">Add override</button></div>
+        <div class="overflow-x-auto">
+        <table class="table table-sm">
+          <thead><tr><th>Variable</th><th>Effective value</th><th>Source</th><th></th></tr></thead>
+          <tbody>
+            <tr class="hover bg-warning/5"><td class="font-mono">SERVER_PUBLIC</td><td><input class="input input-sm font-mono" value="true"><div class="text-xs text-base-content/70 mt-1">Config value: <span class="font-mono">false</span></div></td><td><span class="badge badge-sm badge-soft badge-warning">Deployment override</span></td><td class="text-right"><button class="btn btn-sm btn-ghost">Revert to config</button></td></tr>
+            <tr class="hover"><td class="font-mono">SERVER_NAME</td><td class="font-mono">Midgard</td><td><a href="#/config" class="badge badge-sm badge-soft badge-primary">Config: vanilla</a></td><td class="text-right"><button class="btn btn-sm btn-ghost">Override</button></td></tr>
+            <tr class="hover"><td class="font-mono">BACKUPS</td><td class="font-mono">false</td><td><a href="#/config" class="badge badge-sm badge-soft badge-primary">Config: vanilla</a></td><td class="text-right"><button class="btn btn-sm btn-ghost">Override</button></td></tr>
+            <tr class="hover"><td class="font-mono">TZ</td><td class="font-mono">Etc/UTC</td><td><span class="badge badge-sm badge-soft badge-neutral">Game default</span></td><td class="text-right"><button class="btn btn-sm btn-ghost">Override</button></td></tr>
+          </tbody>
+        </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <h2 class="card-title">Config files</h2>
+        <div class="flex items-center gap-2 text-sm"><span class="font-mono">/config/server.properties</span><span class="badge badge-sm badge-soft badge-primary">2 config patches</span><span class="text-base-content/70">No deployment patches</span><button class="btn btn-sm btn-ghost ml-auto">Preview rendered</button><button class="btn btn-sm btn-ghost">Add patch</button></div>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-2 text-sm">
+        <h2 class="card-title">Inherited from config</h2>
+        <p class="text-base-content/70">Image, args, volumes, and backups are config-only. <a href="#/config" class="link">Edit them on vanilla</a>; it changes host-04 too.</p>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border-2 border-error/40">
+      <div class="card-body">
+        <h2 class="card-title text-error">Danger zone</h2>
+        <p class="text-sm">Remove this deployment from host-01. The config vanilla and its other deployment stay.</p>
+        <div><button class="btn btn-error">Remove deployment</button></div>
+      </div>
+    </div>
+  </section>
+  <aside class="space-y-4">
+    <div class="card bg-base-100 border border-base-300">
+      <dl class="card-body grid grid-cols-[6rem_1fr] gap-y-2 text-sm">
+        <dt class="text-base-content/70">Status</dt><dd><span class="badge badge-sm badge-soft badge-success">Running</span></dd>
+        <dt class="text-base-content/70">Server</dt><dd>host-01 <span class="badge badge-sm badge-soft badge-success">Online</span></dd>
+        <dt class="text-base-content/70">Config</dt><dd><a class="link" href="#/config">vanilla</a></dd>
+        <dt class="text-base-content/70">Players</dt><dd>4/10</dd>
+        <dt class="text-base-content/70">Up for</dt><dd>3h 12m</dd>
+        <dt class="text-base-content/70">Last backup</dt><dd>41m ago</dd>
+        <dt class="text-base-content/70">Overrides</dt><dd><a class="link" href="#/deployment-settings">2</a></dd>
+      </dl>
+    </div>
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-2">
+        <h2 class="font-semibold text-sm">Actions</h2>
+        <button class="btn btn-sm justify-start">Save world</button>
+        <button class="btn btn-sm justify-start">Broadcast message</button>
+        <button class="btn btn-sm justify-start">Back up now</button>
+      </div>
+    </div>
+  </aside>
+</div>
