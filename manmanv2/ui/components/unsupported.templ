@@ -3,6 +3,8 @@ package components
 // UnsupportedControl is the only way a page shows a deferred operation:
 // a disabled control tagged "Not yet supported", with no href or hx-post.
 templ UnsupportedControl(label string) {
-	// TODO(implementation)
-	<button type="button" class="btn btn-sm" disabled>{ label }</button>
+	<span class="inline-flex items-center gap-2" data-unsupported="true">
+		<button type="button" class="btn btn-sm btn-ghost" disabled aria-disabled="true">{ label }</button>
+		<span class="badge badge-sm badge-ghost">Not yet supported</span>
+	</span>
 }
