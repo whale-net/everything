@@ -14,7 +14,10 @@ go_library(
 
 go_test(
     name = "config_test",
-    srcs = ["renderer_test.go"],
+    srcs = [
+        "renderer_ordered_test.go",
+        "renderer_test.go",
+    ],
     embed = [":config"],
     deps = [
         "//manmanv2/protos:manmanpb",

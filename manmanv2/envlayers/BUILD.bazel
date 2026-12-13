@@ -1,0 +1,18 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "envlayers",
+    srcs = ["envlayers.go"],
+    importpath = "github.com/whale-net/everything/manmanv2/envlayers",
+    visibility = [
+        "//manmanv2/api:__subpackages__",
+        "//manmanv2/ui:__subpackages__",
+    ],
+)
+
+go_test(
+    name = "envlayers_test",
+    size = "small",
+    srcs = ["envlayers_test.go"],
+    embed = [":envlayers"],
+)

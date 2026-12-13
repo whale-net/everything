@@ -49,7 +49,22 @@ type ThreadStore interface {
 	// scoped to one Idea (ideaID nil = every thread on the Channel,
 	// including idea_id IS NULL ones).
 	ListByChannel(ctx context.Context, channelID uuid.UUID, ideaID *uuid.UUID) ([]ThreadSummary, error)
+
+	// Rename sets threadID's title in place, keeping its channel and Idea.
+	// Returns ErrThreadNotFound if the thread doesn't exist on channelID,
+	// and ErrThreadTitleConflict if another thread in the same
+	// (channel, idea) already holds the title under FindOrCreate's
+	// case/whitespace-insensitive comparison.
+	Rename(ctx context.Context, channelID, threadID uuid.UUID, title string) (ResearchThread, error)
 }
+
+// ErrThreadNotFound is returned by ThreadStore.Rename when the thread does
+// not exist or belongs to a different Channel.
+var ErrThreadNotFound = errors.New("research thread not found on this channel")
+
+// ErrThreadTitleConflict is returned by ThreadStore.Rename when the new
+// title collides with another thread's on research_thread_natural_key.
+var ErrThreadTitleConflict = errors.New("another research thread on this channel and idea already has that title")
 
 // threadStore implements ThreadStore against `research_thread`
 // (migration 016).
@@ -216,4 +231,31 @@ func (s threadStore) ListByChannel(ctx context.Context, channelID uuid.UUID, ide
 		return nil, fmt.Errorf("list research_thread by channel: %w", err)
 	}
 	return summaries, nil
+}
+
+// Rename trims title and updates the row in one statement scoped by
+// channel_id, so a thread on another Channel reads as not found.
+// research_thread_natural_key (migration 017) enforces uniqueness; its
+// unique violation maps to ErrThreadTitleConflict.
+func (s threadStore) Rename(ctx context.Context, channelID, threadID uuid.UUID, title string) (ResearchThread, error) {
+	trimmed := strings.TrimSpace(title)
+	if trimmed == "" {
+		return ResearchThread{}, fmt.Errorf("title must not be empty")
+	}
+
+	thread, err := scanThread(s.pool.QueryRow(ctx, `
+		UPDATE research_thread SET title = $3
+		WHERE id = $1 AND channel_id = $2
+		RETURNING `+threadColumns,
+		threadID, channelID, trimmed))
+	switch {
+	case err == nil:
+		return thread, nil
+	case errors.Is(err, pgx.ErrNoRows):
+		return ResearchThread{}, ErrThreadNotFound
+	case isUniqueViolation(err):
+		return ResearchThread{}, ErrThreadTitleConflict
+	default:
+		return ResearchThread{}, fmt.Errorf("rename research_thread: %w", err)
+	}
 }
