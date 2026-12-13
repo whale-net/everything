@@ -26,12 +26,13 @@ import (
 	pb "github.com/whale-net/everything/manmanv2/protos"
 )
 
-const (
-	// InternalDataDir is the well-known path inside this container where session data is stored.
-	// The host's data directory should be mounted here. Exported so the workshop orchestrator
-	// can create volume directories under the same tree before spawning download containers.
-	InternalDataDir = "/var/lib/manman/sessions"
+// InternalDataDir is the well-known path inside this container where session data is stored.
+// The host's data directory should be mounted here. Exported so the workshop orchestrator
+// can create volume directories under the same tree before spawning download containers.
+// A var only so tests can point it at a temp dir.
+var InternalDataDir = "/var/lib/manman/sessions"
 
+const (
 	// logCheckpointFileName holds the RFC3339Nano resume point (one nanosecond
 	// past the last game container log line published to RabbitMQ) for an SGC.
 	// It lives under the SGC's data dir (bind-mounted from the host), so it
