@@ -627,10 +627,11 @@ service ManManAPI {
   - Cloud-agnostic S3 library (AWS, OVH, DigitalOcean, MinIO)
   - Session log upload to S3
   - Custom endpoint support
-- [x] **Backup/restore for game saves** ✓
+- [x] **Backups for game saves** ✓
   - Database schema with backups table
   - Complete API layer for backup operations
   - S3 integration for storage
+- [ ] **Backup restore** — deferred to Later; no restore path exists yet
 - [x] **Parameter system refinement** ✓
   - Parameter utilities library (`libs/go/params/`)
   - Type-safe validation

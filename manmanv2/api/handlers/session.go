@@ -10,9 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/whale-net/everything/manmanv2/models"
 	"github.com/whale-net/everything/manmanv2/api/repository"
 	"github.com/whale-net/everything/manmanv2/api/workshop"
+	"github.com/whale-net/everything/manmanv2/envlayers"
+	"github.com/whale-net/everything/manmanv2/models"
 	pb "github.com/whale-net/everything/manmanv2/protos"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -619,82 +620,80 @@ func buildStartSessionCommand(session *manman.Session, sgc *manman.ServerGameCon
 	return cmd
 }
 
-// renderStartSessionEnv fetches deployment-level env_vars overrides for this
-// deployment (game_config and server_game_config levels) and merges them over
-// the GameConfig env template fetched in this same request. Merge order (later
-// wins): env_template → game_config patches → server_game_config patches
-// (Option B in manmanv2/docs/DESIGN_SGC_ENV_OVERRIDES.md). The result is
-// always non-nil: an empty rendered env is authoritative-empty, not absent.
+// renderStartSessionEnv resolves the session's container env via envlayers.
+// Merge order (later wins): env_vars strategies' game-scoped base templates
+// (by apply_order) -> GameConfig env_template -> game_config patches ->
+// server_game_config patches. The result is always non-nil: an empty rendered
+// env is authoritative-empty, not absent.
 func (h *SessionHandler) renderStartSessionEnv(ctx context.Context, sgc *manman.ServerGameConfig, gc *manman.GameConfig) (map[string]string, error) {
 	strategies, err := h.repo.ConfigurationStrategies.ListByGame(ctx, gc.GameID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list configuration strategies: %w", err)
 	}
+	sort.SliceStable(strategies, func(i, j int) bool { return strategies[i].ApplyOrder < strategies[j].ApplyOrder })
 	envVarStrategies := make(map[int64]bool)
+	var baseContents []string
 	for _, s := range strategies {
-		if s.StrategyType == manman.StrategyTypeEnvVars {
-			envVarStrategies[s.StrategyID] = true
+		if s.StrategyType != manman.StrategyTypeEnvVars {
+			continue
+		}
+		envVarStrategies[s.StrategyID] = true
+		if s.BaseTemplate != nil {
+			baseContents = append(baseContents, *s.BaseTemplate)
 		}
 	}
 
-	// Fetch patches per level (all strategies), keeping only env_vars-strategy
-	// patches, ordered by patch_order (lower = earlier = lower priority).
-	var contents []string
-	for _, level := range []struct {
-		name     string
-		entityID int64
-	}{{manman.PatchLevelGameConfig, gc.ConfigID}, {manman.PatchLevelServerGameConfig, sgc.SGCID}} {
-		levelName := level.name
-		patches, err := h.repo.ConfigurationPatches.List(ctx, nil, &levelName, &level.entityID)
+	// Fetch patches per level, keeping only env_vars-strategy patches ordered
+	// by patch_order (lower = earlier = lower priority).
+	levelContents := func(levelName string, entityID int64) ([]string, error) {
+		patches, err := h.repo.ConfigurationPatches.List(ctx, nil, &levelName, &entityID)
 		if err != nil {
-			return nil, fmt.Errorf("failed to list %s env patches: %w", level.name, err)
+			return nil, fmt.Errorf("failed to list %s env patches: %w", levelName, err)
 		}
 		sort.Slice(patches, func(i, j int) bool { return patches[i].PatchOrder < patches[j].PatchOrder })
+		var contents []string
 		for _, p := range patches {
-			if !envVarStrategies[p.StrategyID] {
-				continue
+			if envVarStrategies[p.StrategyID] && p.PatchContent != nil {
+				contents = append(contents, *p.PatchContent)
 			}
-			if p.PatchContent == nil {
-				continue
-			}
-			contents = append(contents, *p.PatchContent)
 		}
+		return contents, nil
 	}
-
-	rendered, err := renderEffectiveEnv(jsonbToMap(gc.EnvTemplate), contents)
+	gcContents, err := levelContents(manman.PatchLevelGameConfig, gc.ConfigID)
 	if err != nil {
 		return nil, err
 	}
+	sgcContents, err := levelContents(manman.PatchLevelServerGameConfig, sgc.SGCID)
+	if err != nil {
+		return nil, err
+	}
+
+	template := jsonbToMap(gc.EnvTemplate)
+	entries, err := envlayers.Resolve([]envlayers.Layer{
+		{Source: envlayers.GameDefault, Contents: baseContents},
+		{Source: envlayers.Config, Template: template, Contents: gcContents},
+		{Source: envlayers.DeploymentOverride, Contents: sgcContents},
+	})
+	if err != nil {
+		return nil, err
+	}
+	rendered := envlayers.Values(entries)
 	slog.Debug("rendered session environment",
-		"sgc_id", sgc.SGCID,
-		"template_vars", len(jsonbToMap(gc.EnvTemplate)), "override_patches", len(contents), "rendered_vars", len(rendered))
+		"sgc_id", sgc.SGCID, "base_templates", len(baseContents), "template_vars", len(template),
+		"override_patches", len(gcContents)+len(sgcContents), "rendered_vars", len(rendered))
 	return rendered, nil
 }
 
 // renderEffectiveEnv merges properties-format (KEY=VALUE lines) override patch
-// contents over the env template in order (later wins). Blank lines and #
-// comments are skipped; a line without "=" or with an empty key is a render
-// error (legible failure per FR5).
+// contents over the env template in order (later wins).
 func renderEffectiveEnv(envTemplate map[string]string, patchContents []string) (map[string]string, error) {
-	rendered := make(map[string]string, len(envTemplate))
-	for k, v := range envTemplate {
-		rendered[k] = v
+	entries, err := envlayers.Resolve([]envlayers.Layer{
+		{Source: envlayers.Config, Template: envTemplate, Contents: patchContents},
+	})
+	if err != nil {
+		return nil, err
 	}
-	for _, content := range patchContents {
-		for _, line := range strings.Split(content, "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			key, value, ok := strings.Cut(line, "=")
-			key = strings.TrimSpace(key)
-			if !ok || key == "" {
-				return nil, fmt.Errorf("invalid env override line %q: expected KEY=VALUE", line)
-			}
-			rendered[key] = strings.TrimSpace(value)
-		}
-	}
-	return rendered, nil
+	return envlayers.Values(entries), nil
 }
 
 // convertPortBindingsToMessage converts JSONB port bindings to RabbitMQ message format
