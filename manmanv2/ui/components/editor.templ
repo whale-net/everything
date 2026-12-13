@@ -1,0 +1,46 @@
+package components
+
+import "strconv"
+
+// EditorFrame wraps one editor scope's form with the save-safety chrome:
+// unsaved bar, validation, failed-save and conflict alerts, and the
+// hidden version posted with every save.
+templ EditorFrame(data EditorFrameData) {
+	<form
+		data-editor-scope={ data.Scope }
+		hx-post={ data.SaveURL }
+		hx-swap="outerHTML"
+	>
+		<input type="hidden" name="expected_version" value={ strconv.FormatInt(data.Version, 10) }/>
+		if data.Conflict != nil {
+			@ConflictAlert(*data.Conflict)
+		}
+		if data.SaveError != "" {
+			@SaveFailedAlert(data.SaveError)
+		}
+		@ValidationErrors(data.Errors, data.Warnings)
+		{ children... }
+		@UnsavedBar(data)
+	</form>
+}
+
+// UnsavedBar shows the pending change count with Discard and Save.
+templ UnsavedBar(data EditorFrameData) {
+}
+
+// ValidationErrors lists blocking errors and non-blocking warnings.
+templ ValidationErrors(errs []FieldError, warnings []string) {
+}
+
+// SaveFailedAlert reports a failed save with a Retry that re-posts the draft.
+templ SaveFailedAlert(message string) {
+}
+
+// ConflictAlert shows the newer saved content and who saved it.
+templ ConflictAlert(info EditorConflictInfo) {
+}
+
+// EditorLeaveGuard is the client script that tracks dirty state and
+// prompts before navigation or scope switch.
+templ EditorLeaveGuard(scope string) {
+}

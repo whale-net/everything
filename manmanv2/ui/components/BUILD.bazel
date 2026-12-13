@@ -9,6 +9,7 @@ templ_library(
         "connect_address.go",
         "deployment_actions.go",
         "deployment_status.go",
+        "editor.go",
         "restart_state.go",
         "roles.go",
         "urls.go",
