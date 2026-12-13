@@ -42,6 +42,7 @@ go_test(
         "live_indicator_test.go",
         "restart_state_test.go",
         "roles_test.go",
+        "workspace_test.go",
     ],
     embed = [":components"],
     deps = [
