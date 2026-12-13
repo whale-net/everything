@@ -302,3 +302,45 @@ func TestBackupToProto_NilPointersMapToZeroValue(t *testing.T) {
 		t.Errorf("TriggerSource = %q, want %q", pbBackup.TriggerSource, manman.BackupTriggerSourceUnknown)
 	}
 }
+
+// TestExtractS3Key covers both stored S3 URL formats. The host writes
+// "s3://<key>" with no bucket (manmanv2/host/backup.go), so the leading
+// "backups/" segment must not be mistaken for a bucket and stripped -- that
+// produced NoSuchKey on download. A bucket-qualified "s3://<bucket>/<key>"
+// must still resolve to the same key.
+func TestExtractS3Key(t *testing.T) {
+	const bucket = "manman-dev-s3"
+	tests := []struct {
+		name    string
+		url     string
+		bucket  string
+		want    string
+		wantErr bool
+	}{
+		{name: "host format, no bucket", url: "s3://backups/5/1/21871.tar.gz", bucket: bucket, want: "backups/5/1/21871.tar.gz"},
+		{name: "bucket-qualified", url: "s3://manman-dev-s3/backups/5/1/21871.tar.gz", bucket: bucket, want: "backups/5/1/21871.tar.gz"},
+		{name: "host format, bucket unknown", url: "s3://backups/5/1/21871.tar.gz", bucket: "", want: "backups/5/1/21871.tar.gz"},
+		{name: "bucket only", url: "s3://manman-dev-s3", bucket: bucket, wantErr: true},
+		{name: "bucket with trailing slash only", url: "s3://manman-dev-s3/", bucket: bucket, wantErr: true},
+		{name: "empty", url: "s3://", bucket: bucket, wantErr: true},
+		{name: "wrong scheme", url: "https://x/y", bucket: bucket, wantErr: true},
+		{name: "not a url", url: "not-an-s3-url", bucket: bucket, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := extractS3Key(tt.url, tt.bucket)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("extractS3Key(%q) = %q, want error", tt.url, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("extractS3Key(%q) error: %v", tt.url, err)
+			}
+			if got != tt.want {
+				t.Errorf("extractS3Key(%q) = %q, want %q", tt.url, got, tt.want)
+			}
+		})
+	}
+}
