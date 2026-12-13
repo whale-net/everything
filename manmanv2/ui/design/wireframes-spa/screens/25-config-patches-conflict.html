@@ -1,0 +1,85 @@
+<!-- wf: name="config-patches-conflict" title="Config file patches: save conflict" -->
+<p class="wf-note mb-4">Primary object: your draft of server.properties against the version someone saved meanwhile. Primary action: Save merged, the final confirm. Each save carries the version it was edited from; you edited v7, sam saved v8 while you worked, so Save stopped here instead of overwriting. Nothing is written until Save merged. Patches only one side touched are carried over without asking; patches both sides touched, or one side deleted, need a choice. Save merged writes v9 as one atomic save; if v9 also moved on meanwhile, you land here again. Discard drops your draft and loads v8. <span class="badge badge-sm badge-ghost">Needs backend</span> for the whole screen: patches have no version today, and Update overwrites blindly.</p>
+<nav class="flex flex-wrap items-center gap-2 text-sm mb-3" aria-label="Level path">
+  <a href="#/fleet" class="link-hover text-base-content/70">Games</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/game" class="flex items-center gap-2 link-hover text-base-content/70" title="Game"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Minecraft</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/config" class="flex items-center gap-2 link-hover text-base-content/70" title="Config"><span class="size-2 rounded-full bg-primary inline-block"></span>vanilla</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/config-patches" class="link-hover text-base-content/70">Config files</a>
+  <span class="text-base-content/50">›</span>
+  <span class="font-semibold font-mono">server.properties</span>
+</nav>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-primary inline-block"></span>Config</span>
+  <h1 class="text-2xl font-semibold">Merge your changes</h1>
+  <span class="badge badge-sm badge-soft badge-warning">2 choices left</span>
+  <span class="badge badge-sm badge-ghost">Needs backend</span>
+  <div class="ml-auto flex gap-2">
+    <a href="#/config-patches" class="btn btn-ghost">Discard my draft</a>
+  </div>
+</div>
+
+<div role="alert" class="alert alert-soft alert-warning mb-4 text-sm">
+  <span><span class="font-semibold">sam saved v8 at 14:32, after you opened v7 at 14:10.</span> Your draft is safe and nothing has been overwritten. Pick a side for each patch below.</span>
+  <a href="#/config-patches-history" class="btn btn-sm btn-ghost">See v8 in history</a>
+</div>
+
+<div class="space-y-4 max-w-5xl">
+  <div class="card bg-base-100 border border-warning">
+    <div class="card-body gap-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="card-title">Patch 1</h2><span class="text-base-content/70">Base Minecraft settings</span>
+        <span class="badge badge-sm badge-soft badge-warning">Both changed</span>
+      </div>
+      <div class="grid md:grid-cols-2 gap-3 text-sm">
+        <label class="rounded-box border border-primary bg-primary/10 p-3 space-y-2">
+          <span class="flex items-center gap-2"><input type="radio" name="p1" class="radio radio-sm" checked><span class="font-medium">Keep mine</span><span class="text-base-content/70">your draft</span></span>
+          <span class="block font-mono">difficulty: normal → hard</span>
+          <span class="block font-mono text-base-content/70">max-players: 20 (unchanged)</span>
+        </label>
+        <label class="rounded-box border border-base-300 p-3 space-y-2">
+          <span class="flex items-center gap-2"><input type="radio" name="p1" class="radio radio-sm"><span class="font-medium">Take theirs</span><span class="text-base-content/70">sam, v8</span></span>
+          <span class="block font-mono">difficulty: normal → easy</span>
+          <span class="block font-mono">max-players: 20 → 30</span>
+        </label>
+      </div>
+      <label class="flex items-center gap-2 text-sm"><input type="radio" name="p1" class="radio radio-sm"><span>Combine by key: <span class="font-mono">difficulty=hard</span> (mine) and <span class="font-mono">max-players=30</span> (theirs)</span></label>
+    </div>
+  </div>
+
+  <div class="card bg-base-100 border border-warning">
+    <div class="card-body gap-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="card-title">Patch 3</h2><span class="font-mono text-base-content/70">white-list=true</span>
+        <span class="badge badge-sm badge-soft badge-warning">Deleted by sam</span>
+      </div>
+      <div class="grid md:grid-cols-2 gap-3 text-sm">
+        <label class="rounded-box border border-base-300 p-3 space-y-1">
+          <span class="flex items-center gap-2"><input type="radio" name="p3" class="radio radio-sm"><span class="font-medium">Keep mine</span></span>
+          <span class="block text-base-content/70">Keep patch 3, disabled as in your draft.</span>
+        </label>
+        <label class="rounded-box border border-base-300 p-3 space-y-1">
+          <span class="flex items-center gap-2"><input type="radio" name="p3" class="radio radio-sm"><span class="font-medium">Take theirs</span></span>
+          <span class="block text-base-content/70">Stay deleted. Recoverable from History.</span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <div class="card bg-base-100 border border-base-300">
+    <div class="card-body gap-2 text-sm">
+      <h2 class="card-title text-base">Carried over without a choice</h2>
+      <div class="flex flex-wrap items-center gap-2"><span class="font-medium">Patch 2</span><span class="text-base-content/70">Bigger world</span><span class="badge badge-sm badge-soft badge-primary">Only yours</span><span class="text-base-content/70">New in your draft.</span></div>
+      <div class="flex flex-wrap items-center gap-2"><span class="font-medium">Patch 4</span><span class="font-mono text-base-content/70">enable-rcon=true</span><span class="badge badge-sm badge-soft badge-neutral">Only theirs</span><span class="text-base-content/70">New in v8, added after your patches.</span></div>
+    </div>
+  </div>
+
+  <div class="flex flex-wrap items-center gap-3 rounded-box border border-base-300 bg-base-100 px-4 py-3 text-sm">
+    <span class="text-base-content/70">Saves as v9 in one step. host-01 will need a restart to pick it up.</span>
+    <a href="#/config-patches" class="btn btn-sm btn-ghost ml-auto">Back to my draft</a>
+    <button class="btn btn-success btn-disabled">Save merged</button>
+  </div>
+  <p class="text-sm text-base-content/70">Save merged unlocks once patch 3 has a choice.</p>
+</div>

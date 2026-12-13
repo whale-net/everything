@@ -1,0 +1,232 @@
+<!-- wf: name="fleet" title="Games: deployment selected" -->
+<p class="wf-note mb-4">Primary object: the deployment host-01 (Valheim / vanilla). Primary action: Open deployment page. Every row in the tree selects; nothing in the tree leaves the page. The pane nests the chain: Valheim and vanilla as one-line ancestors you can click, host-01 expanded. Back up now sits with the backup fact, apart from game commands.</p>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <h1 class="text-2xl font-semibold">Games</h1>
+  <button class="btn btn-primary ml-auto">Add game</button>
+</div>
+<div class="flex flex-wrap items-center gap-2 mb-4">
+  <div class="join">
+    <button class="btn btn-sm join-item btn-active">All</button>
+    <button class="btn btn-sm join-item">Running</button>
+    <button class="btn btn-sm join-item">Needs attention <span class="badge badge-sm badge-soft badge-error">1</span></button>
+  </div>
+  <span class="flex items-center gap-3 text-xs text-base-content/70 ml-4">Levels
+    <span class="flex items-center gap-2"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Game</span>
+    <span class="flex items-center gap-2"><span class="size-2 rounded-full bg-primary inline-block"></span>Config</span>
+    <span class="flex items-center gap-2"><span class="size-2 rounded-full bg-accent inline-block"></span>Deployment</span>
+  </span>
+  <button class="btn btn-sm btn-ghost ml-auto">Collapse all</button>
+</div>
+
+<div class="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(26rem,2fr)]">
+<section class="min-w-0 space-y-4">
+
+  <!-- game: needs attention floats to the top -->
+  <div class="space-y-2">
+    <a href="#/fleet-game" class="flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 bg-base-100 border-error/40">
+      <span class="opacity-60">▾</span>
+      <div class="avatar avatar-placeholder"><div class="bg-base-300 w-8 rounded-field"><span class="text-sm font-semibold">En</span></div></div>
+      <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-base-content/20 inline-block"></span>Game</span>
+      <span class="font-semibold">Enshrouded</span>
+      <span class="badge badge-sm badge-soft badge-error">1 crashed</span>
+      <span class="text-sm text-base-content/70">1 config</span>
+      <span class="btn btn-sm btn-ghost ml-auto">Add config</span>
+    </a>
+    <div class="ml-4 pl-4 border-l border-base-300 space-y-2">
+      <a href="#/fleet-paired" class="flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 bg-base-100 border-base-300">
+        <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-primary/40 inline-block"></span>Config</span><span class="font-semibold whitespace-nowrap">default</span>
+        <span class="badge badge-sm badge-ghost" title="Only deployment of this config: shown as one row">Paired</span>
+        <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-accent/40 inline-block"></span>Deployment</span><span class="font-semibold whitespace-nowrap">host-02</span>
+        <span class="badge badge-sm badge-soft badge-error">Crashed</span>
+        <span class="text-sm text-base-content/70">exit 137, 12m ago</span>
+        <span class="btn btn-sm btn-soft btn-success ml-auto">Restart</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- game: multiple configs, one with many deployments -->
+  <div class="space-y-2">
+    <a href="#/fleet-game" class="flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 bg-base-200 border-base-300">
+      <span class="opacity-60">▾</span>
+      <div class="avatar avatar-placeholder"><div class="bg-base-300 w-8 rounded-field"><span class="text-sm font-semibold">Va</span></div></div>
+      <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Game</span>
+      <span class="font-semibold">Valheim</span>
+      <span class="badge badge-sm badge-soft badge-success">2 running</span>
+      <span class="text-sm text-base-content/70">2 configs</span>
+      <span class="btn btn-sm btn-ghost ml-auto">Add config</span>
+    </a>
+    <div class="ml-4 pl-4 border-l border-base-300 space-y-2">
+      <a href="#/fleet-config" class="flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 bg-base-200 border-base-300">
+        <span class="opacity-60">▾</span>
+        <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-primary inline-block"></span>Config</span><span class="font-semibold whitespace-nowrap">vanilla</span>
+        <span class="badge badge-sm badge-soft badge-accent" title="Deployments that override this config">1 deployment overrides</span>
+        <span class="text-sm text-base-content/70">2 deployments</span>
+        <span class="font-mono text-sm text-base-content/70">lloesche/valheim-server:latest</span>
+      </a>
+      <div class="ml-4 pl-4 border-l border-base-300 space-y-2">
+        <a href="#/fleet" class="flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 border-primary bg-primary/10">
+          <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-accent inline-block"></span>Deployment</span><span class="font-semibold whitespace-nowrap">host-01</span>
+          <span class="badge badge-sm badge-soft badge-success">Running</span>
+          <span class="font-mono text-sm">203.0.113.7:2456</span><span class="badge badge-sm badge-soft badge-accent">2 overrides</span>
+          <span class="btn btn-sm btn-soft btn-error ml-auto">Stop</span>
+        </a>
+        <a href="#/fleet" class="flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 bg-base-100 border-base-300">
+          <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-accent/40 inline-block"></span>Deployment</span><span class="font-semibold whitespace-nowrap">host-04</span>
+          <span class="badge badge-sm badge-soft badge-neutral">Stopped</span>
+          <span class="text-sm text-base-content/70">last ran 3d ago</span>
+          <span class="btn btn-sm btn-soft btn-success ml-auto">Start</span>
+        </a>
+        <button class="btn btn-sm btn-ghost">Deploy vanilla to another server</button>
+      </div>
+
+      <!-- config with exactly one deployment: paired -->
+      <a href="#/fleet-paired" class="flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 bg-base-100 border-base-300">
+        <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-primary/40 inline-block"></span>Config</span><span class="font-semibold whitespace-nowrap">modded-plus</span>
+        <span class="badge badge-sm badge-ghost">Paired</span>
+        <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-accent/40 inline-block"></span>Deployment</span><span class="font-semibold whitespace-nowrap">host-03</span>
+        <span class="badge badge-sm badge-soft badge-success">Running</span>
+        <span class="text-sm font-mono">203.0.113.9:2456</span>
+        <span class="btn btn-sm btn-soft btn-error ml-auto">Stop</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- game: starting -->
+  <div class="space-y-2">
+    <a href="#/fleet-game" class="flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 bg-base-100 border-base-300">
+      <span class="opacity-60">▾</span>
+      <div class="avatar avatar-placeholder"><div class="bg-base-300 w-8 rounded-field"><span class="text-sm font-semibold">Pa</span></div></div>
+      <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-base-content/20 inline-block"></span>Game</span>
+      <span class="font-semibold">Palworld</span>
+      <span class="badge badge-sm badge-soft badge-warning">1 starting</span>
+      <span class="text-sm text-base-content/70">1 config</span>
+      <span class="btn btn-sm btn-ghost ml-auto">Add config</span>
+    </a>
+    <div class="ml-4 pl-4 border-l border-base-300">
+      <a href="#/fleet-paired" class="flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 bg-base-100 border-base-300">
+        <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-primary/40 inline-block"></span>Config</span><span class="font-semibold whitespace-nowrap">pvp</span>
+        <span class="badge badge-sm badge-ghost">Paired</span>
+        <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-accent/40 inline-block"></span>Deployment</span><span class="font-semibold whitespace-nowrap">host-01</span>
+        <span class="badge badge-sm badge-soft badge-warning">Starting</span>
+        <span class="text-sm text-base-content/70">pulling image, 40s</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- game: config never deployed -->
+  <div class="space-y-2">
+    <a href="#/fleet-game" class="flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 bg-base-100 border-base-300">
+      <span class="opacity-60">▾</span>
+      <div class="avatar avatar-placeholder"><div class="bg-base-300 w-8 rounded-field"><span class="text-sm font-semibold">Mc</span></div></div>
+      <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-base-content/20 inline-block"></span>Game</span>
+      <span class="font-semibold">Minecraft</span>
+      <span class="badge badge-sm badge-soft badge-neutral">Not deployed</span>
+      <span class="text-sm text-base-content/70">1 config</span>
+      <span class="btn btn-sm btn-ghost ml-auto">Add config</span>
+    </a>
+    <div class="ml-4 pl-4 border-l border-base-300">
+      <a href="#/fleet-config" class="flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 border-dashed bg-base-100 border-base-300">
+        <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-primary/40 inline-block"></span>Config</span><span class="font-semibold whitespace-nowrap">survival</span>
+        <span class="text-sm text-base-content/70">Not running anywhere yet.</span>
+        <span class="btn btn-sm btn-soft btn-success ml-auto">Deploy to a server</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- collapsed game -->
+  <a href="#/fleet-game" class="flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 bg-base-100 border-base-300">
+    <span class="opacity-60">▸</span>
+    <div class="avatar avatar-placeholder"><div class="bg-base-300 w-8 rounded-field"><span class="text-sm font-semibold">Sa</span></div></div>
+    <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-base-content/20 inline-block"></span>Game</span>
+    <span class="font-semibold">Satisfactory</span>
+    <span class="badge badge-sm badge-soft badge-neutral">1 stopped</span>
+    <span class="text-sm text-base-content/70">1 config</span>
+  </a>
+
+</section>
+
+<aside class="min-w-0 xl:sticky xl:top-20 self-start">
+<div class="card bg-base-100 border border-base-300">
+  <div class="card-body gap-3">
+    <div class="flex items-center gap-2">
+      <span class="text-sm text-base-content/70">Quick look</span>
+      <a href="#/fleet-none" class="btn btn-sm btn-ghost btn-square ml-auto" aria-label="Close quick look">✕</a>
+    </div>
+
+    <div class="space-y-2">
+      <a href="#/fleet-game" class="flex flex-wrap items-center gap-2 rounded-box px-2 py-1 -ml-2 text-sm hover:bg-base-200">
+        <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Game</span><span class="font-semibold">Valheim</span><span class="badge badge-sm badge-soft badge-success">2 running</span><span class="text-base-content/70">2 configs</span>
+      </a>
+      <div class="ml-1 pl-4 border-l border-base-300 space-y-2 pt-2">
+        <a href="#/fleet-config" class="flex flex-wrap items-center gap-2 rounded-box px-2 py-1 -ml-2 text-sm hover:bg-base-200">
+          <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-primary inline-block"></span>Config</span><span class="font-semibold">vanilla</span><span class="text-base-content/70">2 deployments</span><span class="font-mono text-base-content/70">valheim-server:latest</span>
+        </a>
+        <div class="ml-1 pl-4 border-l border-base-300 space-y-4 pt-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-accent inline-block"></span>Deployment</span>
+            <h2 class="card-title">host-01</h2>
+            <span class="badge badge-sm badge-soft badge-success">Running</span>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <a href="#/deployment" class="btn btn-sm btn-primary">Open deployment page</a>
+            <button class="btn btn-sm btn-ghost">Restart</button>
+            <button class="btn btn-sm btn-soft btn-error">Stop</button>
+          </div>
+
+          <dl class="grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
+            <dt class="text-base-content/70">Connect</dt>
+            <dd class="flex items-center gap-2"><span class="font-mono">203.0.113.7:2456</span><button class="btn btn-sm btn-ghost">Copy</button></dd>
+            <dt class="text-base-content/70">Password</dt><dd><span class="font-mono">••••••</span> <button class="btn btn-sm btn-ghost">Reveal</button></dd>
+            <dt class="text-base-content/70">Up for</dt><dd>3h 12m (session started 14:02)</dd>
+            <dt class="text-base-content/70">Last backup</dt><dd class="flex flex-wrap items-center gap-2"><a href="#/backups" class="flex items-center gap-2 link-hover"><span class="badge badge-sm badge-soft badge-error">Failed</span><span class="text-sm text-base-content/70">14m ago</span></a><button class="btn btn-sm btn-ghost">Back up now</button></dd>
+          </dl>
+
+          <div>
+            <div class="flex items-center gap-2 mb-1"><h3 class="font-semibold">Console</h3><span class="badge badge-sm badge-soft badge-success">Live</span></div>
+            <pre class="bg-base-200 rounded-box p-3 text-sm font-mono overflow-x-auto">14:02:11 Game server connected
+15:40:02 World saved (1.2s)
+17:13:09 New connection</pre>
+          </div>
+
+          <div>
+            <div class="flex items-center gap-2 mb-2"><h3 class="font-semibold">Game commands</h3><a href="#/config-actions" class="btn btn-sm btn-ghost ml-auto">Edit</a></div>
+            <ul class="rounded-box border border-base-300 divide-y divide-base-300 text-sm">
+              <li class="flex items-center gap-3 px-3 py-2">
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-2"><span class="font-medium">Save world</span><span class="badge badge-sm badge-soft badge-success">Completed</span><span class="text-base-content/70">2m ago</span></div>
+                  <div class="flex flex-wrap items-center gap-2 text-base-content/70">Writes the world to disk now. <span class="badge badge-xs badge-soft badge-neutral">Game</span></div>
+                </div>
+                <button class="btn btn-sm btn-ghost">Run</button>
+              </li>
+              <li class="flex items-center gap-3 px-3 py-2">
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-2"><span class="font-medium">Broadcast message</span><span class="badge badge-sm badge-soft badge-success">Completed</span><span class="text-base-content/70">yesterday</span></div>
+                  <div class="flex flex-wrap items-center gap-2 text-base-content/70">Asks for a message. <span class="badge badge-xs badge-soft badge-primary">Config</span></div>
+                </div>
+                <button class="btn btn-sm btn-ghost">Run…</button>
+              </li>
+              <li class="flex items-center gap-3 px-3 py-2">
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-2"><span class="font-medium">Reset raids</span><span class="badge badge-sm badge-soft badge-error">Failed</span><span class="text-base-content/70">3d ago, exit 1</span></div>
+                  <div class="flex flex-wrap items-center gap-2 text-base-content/70">Clears queued raid events. <span class="badge badge-xs badge-ghost">Confirms</span> <span class="badge badge-xs badge-soft badge-primary">Config</span></div>
+                </div>
+                <button class="btn btn-sm btn-ghost">Run…</button>
+              </li>
+            </ul>
+          </div>
+
+          <div class="rounded-box border border-accent/40 bg-accent/5 p-3 text-sm">
+            <div class="font-semibold mb-1">Differs from config <a href="#/fleet-config" class="link">vanilla</a></div>
+            <ul class="space-y-1">
+              <li class="flex items-center gap-2"><span class="font-mono">SERVER_PUBLIC</span> = <span class="font-mono">true</span> <span class="badge badge-sm badge-soft badge-accent">Deployment override</span></li>
+              <li class="flex items-center gap-2">Host port <span class="font-mono">2456/udp</span> <span class="badge badge-sm badge-soft badge-accent">Deployment</span></li>
+            </ul>
+            <a href="#/deployment-settings" class="link text-sm">Review settings</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</aside>
+</div>

@@ -1,0 +1,113 @@
+<!-- wf: name="deployment" title="Deployment page" -->
+<p class="wf-note mb-4">Primary object: the deployment (vanilla on host-01). Primary action: Stop/Start, by state. Tabs are the deployment's facets: Overview is the live view, Settings holds overrides, Sessions leads to logs. Game commands sit under the console as one list: name, last result, what it does, and where it's defined; Broadcast is shown chosen, with its message field open. Back up now moved to Recent backups: it is a backup, not a game command. The level path above the header (Games, then each level as a colored dot and name) opens that object's full page; only Games returns to the tree.</p>
+<nav class="flex flex-wrap items-center gap-2 text-sm mb-3" aria-label="Level path">
+  <a href="#/fleet" class="link-hover text-base-content/70">Games</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/game" class="flex items-center gap-2 link-hover text-base-content/70" title="Game"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Valheim</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/config" class="flex items-center gap-2 link-hover text-base-content/70" title="Config"><span class="size-2 rounded-full bg-primary inline-block"></span>vanilla</a>
+  <span class="text-base-content/50">›</span>
+  <span class="flex items-center gap-2 font-semibold" title="Deployment"><span class="size-2 rounded-full bg-accent inline-block"></span>host-01</span>
+</nav>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-accent inline-block"></span>Deployment</span>
+  <h1 class="text-2xl font-semibold">vanilla on host-01</h1>
+  <span class="badge badge-soft badge-success">Running</span>
+  <span class="font-mono text-sm">203.0.113.7:2456</span><button class="btn btn-sm btn-ghost">Copy</button>
+  <div class="ml-auto flex gap-2">
+    <button class="btn btn-ghost">Restart</button>
+    <button class="btn btn-error">Stop</button>
+  </div>
+</div>
+<div role="tablist" class="tabs tabs-border mb-4">
+  <a role="tab" class="tab tab-active">Overview</a>
+  <a role="tab" class="tab" href="#/deployment-settings">Settings <span class="badge badge-sm badge-soft badge-accent ml-1">2 overrides</span></a>
+  <a role="tab" class="tab" href="#/deployment-sessions">Sessions</a>
+</div>
+<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+  <section class="min-w-0 space-y-6">
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center gap-2"><h2 class="card-title">Console</h2><span class="badge badge-sm badge-soft badge-success">Live</span>
+          <div class="join ml-auto"><button class="btn btn-sm join-item btn-active">All</button><button class="btn btn-sm join-item">Warnings</button><button class="btn btn-sm join-item">Errors</button></div></div>
+        <pre class="bg-base-200 rounded-box p-3 text-sm font-mono h-72 overflow-auto">14:02:09 Loading world Midgard
+14:02:11 Game server connected
+14:05:43 New connection
+14:21:17 New connection
+15:40:02 World saved (1.2s)
+16:02:55 Connection closed
+17:13:09 New connection</pre>
+        <div class="join w-full"><input class="input join-item w-full font-mono" placeholder="Send a console command"><button class="btn join-item">Send</button></div>
+      </div>
+    </div>
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center gap-2"><h2 class="card-title">Game commands</h2><a href="#/config-actions" class="btn btn-sm btn-ghost ml-auto">Edit actions</a></div>
+        <ul class="rounded-box border border-base-300 divide-y divide-base-300 text-sm">
+          <li class="flex items-center gap-3 px-3 py-2">
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2"><span class="font-medium">Save world</span><span class="badge badge-sm badge-soft badge-success">Completed</span><span class="text-base-content/70">2m ago</span></div>
+              <div class="flex flex-wrap items-center gap-2 text-base-content/70">Writes the world to disk now. Also runs before each backup. <span class="badge badge-xs badge-soft badge-neutral">Game</span></div>
+            </div>
+            <button class="btn btn-sm btn-ghost">Run</button>
+          </li>
+          <li class="px-3 py-2 space-y-2 bg-base-200">
+            <div class="flex items-center gap-3">
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2"><span class="font-medium">Broadcast message</span><span class="badge badge-sm badge-soft badge-success">Completed</span><span class="text-base-content/70">yesterday</span></div>
+                <div class="flex flex-wrap items-center gap-2 text-base-content/70">Shows a message to everyone online. <span class="badge badge-xs badge-soft badge-primary">Config</span></div>
+              </div>
+              <button class="btn btn-sm btn-ghost">Cancel</button>
+            </div>
+            <label class="fieldset py-0"><span class="fieldset-legend">Message</span>
+              <div class="join w-full"><input class="input input-sm join-item w-full" value="Restarting in 5 minutes"><button class="btn btn-sm btn-soft btn-success join-item">Send</button></div>
+            </label>
+            <div class="font-mono text-xs text-base-content/70">say [Midgard] Restarting in 5 minutes</div>
+          </li>
+          <li class="flex items-center gap-3 px-3 py-2">
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2"><span class="font-medium">Reset raids</span><span class="badge badge-sm badge-soft badge-error">Failed</span><span class="text-base-content/70">3d ago, exit 1</span></div>
+              <div class="flex flex-wrap items-center gap-2 text-base-content/70">Clears queued raid events for everyone. <span class="badge badge-xs badge-ghost">Confirms</span> <span class="badge badge-xs badge-soft badge-primary">Config</span></div>
+            </div>
+            <button class="btn btn-sm btn-ghost">Run…</button>
+          </li>
+        </ul>
+        <p class="text-sm text-base-content/70">Common commands first. Ones that take input open a field here when chosen; disruptive ones ask to confirm. Disabled with a reason while the server is not running.</p>
+      </div>
+    </div>
+    <div class="grid md:grid-cols-2 gap-6">
+      <div class="card bg-base-100 border border-base-300">
+        <div class="card-body gap-2">
+          <div class="flex items-center gap-2"><h2 class="card-title">Recent backups</h2><div class="ml-auto flex gap-1"><button class="btn btn-sm btn-ghost">Back up now</button><a href="#/backups" class="btn btn-sm btn-ghost">All backups</a></div></div>
+          <table class="table table-sm"><tbody>
+            <tr class="hover"><td><a href="#/backups" class="link-hover">14m ago</a></td><td><span class="badge badge-sm badge-soft badge-error">Failed</span></td><td class="text-right text-base-content/70">None</td></tr>
+            <tr class="hover"><td><a href="#/backups" class="link-hover">1h 14m ago</a></td><td><span class="badge badge-sm badge-soft badge-success">Completed</span></td><td class="text-right">212 MB</td></tr>
+            <tr class="hover"><td><a href="#/backups" class="link-hover">2h 14m ago</a></td><td><span class="badge badge-sm badge-soft badge-success">Completed</span></td><td class="text-right">209 MB</td></tr>
+          </tbody></table>
+        </div>
+      </div>
+      <div class="card bg-base-100 border border-base-300">
+        <div class="card-body gap-2">
+          <div class="flex items-center"><h2 class="card-title">Recent sessions</h2><a href="#/deployment-sessions" class="link text-sm ml-auto">All sessions</a></div>
+          <table class="table table-sm"><tbody>
+            <tr class="hover"><td><a href="#/session" class="link-hover">Today 14:02</a></td><td><span class="badge badge-sm badge-soft badge-success">Running</span></td></tr>
+            <tr class="hover"><td><a href="#/session" class="link-hover">Yesterday 19:40</a></td><td><span class="badge badge-sm badge-soft badge-neutral">Stopped</span></td></tr>
+            <tr class="hover"><td><a href="#/session" class="link-hover">Dec 3 08:12</a></td><td><span class="flex items-center gap-2"><span class="badge badge-sm badge-soft badge-error">Crashed</span><span class="text-sm text-base-content/70">exit 137</span></span></td></tr>
+          </tbody></table>
+        </div>
+      </div>
+    </div>
+  </section>
+  <aside class="space-y-4">
+    <div class="card bg-base-100 border border-base-300">
+      <dl class="card-body grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
+        <dt class="text-base-content/70">Status</dt><dd><span class="badge badge-sm badge-soft badge-success">Running</span></dd>
+        <dt class="text-base-content/70">Server</dt><dd><a class="link" href="#/servers">host-01</a> <span class="badge badge-sm badge-soft badge-success">Online</span></dd>
+        <dt class="text-base-content/70">Config</dt><dd><a class="link" href="#/config">vanilla</a></dd>
+        <dt class="text-base-content/70">Up for</dt><dd>3h 12m</dd>
+        <dt class="text-base-content/70">Last backup</dt><dd><a class="flex items-center gap-2 link-hover" href="#/backups"><span class="badge badge-sm badge-soft badge-error">Failed</span><span class="text-sm text-base-content/70">14m ago</span></a></dd>
+        <dt class="text-base-content/70">Mods</dt><dd><a class="link" href="#/workshop-installs">7 installed</a></dd>
+      </dl>
+    </div>
+  </aside>
+</div>

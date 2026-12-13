@@ -1,0 +1,169 @@
+<!-- wf: name="deployment-settings" title="Deployment page: settings" -->
+<p class="wf-note mb-4">Primary object: the deployment's effective settings. Primary action: edit an override. Save overrides appears only once there are unsaved changes (as a bar above the table), so the header Stop stays the only solid button at rest. Every row shows the value the server actually gets and which layer it came from. Config-sourced rows link to the config editor; "Override" creates a deployment-only value. The level path above the header (Games, then each level as a colored dot and name) opens that object's full page; only Games returns to the tree. Volumes and data lives here (not on Overview) because it is per deployment and mostly disruptive: Browse files and Download are always on; Restore, Copy and Wipe sit in a red Replace data menu, disabled with a reason while running, and confirm with a checkbox. Save safety as on <a href="#/config-patches" class="link">config file patches</a>: all overrides on this deployment save atomically as one version (host-01 v3); leaving with a dirty draft asks first; a stale version opens a merge like the <a href="#/config-patches-conflict" class="link">save conflict</a>; a port outside the server's allowed ranges blocks Save and keeps the draft (shown); a failed save keeps it with Retry; History lists every version, including removed overrides and a removed deployment. <span class="badge badge-sm badge-ghost">Needs backend</span>: versions, history, soft delete.</p>
+<nav class="flex flex-wrap items-center gap-2 text-sm mb-3" aria-label="Level path">
+  <a href="#/fleet" class="link-hover text-base-content/70">Games</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/game" class="flex items-center gap-2 link-hover text-base-content/70" title="Game"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Valheim</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/config" class="flex items-center gap-2 link-hover text-base-content/70" title="Config"><span class="size-2 rounded-full bg-primary inline-block"></span>vanilla</a>
+  <span class="text-base-content/50">›</span>
+  <span class="flex items-center gap-2 font-semibold" title="Deployment"><span class="size-2 rounded-full bg-accent inline-block"></span>host-01</span>
+</nav>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-accent inline-block"></span>Deployment</span>
+  <h1 class="text-2xl font-semibold">vanilla on host-01</h1>
+  <span class="badge badge-soft badge-success">Running</span>
+  <span class="font-mono text-sm">203.0.113.7:2456</span><button class="btn btn-sm btn-ghost">Copy</button>
+  <div class="ml-auto flex gap-2">
+    <button class="btn btn-ghost">Restart</button>
+    <button class="btn btn-error">Stop</button>
+  </div>
+</div>
+<div role="tablist" class="tabs tabs-border mb-4">
+  <a role="tab" class="tab" href="#/deployment">Overview</a>
+  <a role="tab" class="tab tab-active">Settings <span class="badge badge-sm badge-soft badge-accent ml-1">2 overrides</span></a>
+  <a role="tab" class="tab" href="#/deployment-sessions">Sessions</a>
+</div>
+<div class="flex flex-wrap items-center gap-3 rounded-box border border-error bg-error/10 px-3 py-2 mb-4 text-sm">
+  <span class="badge badge-sm badge-soft badge-warning">Unsaved</span>
+  <span><span class="font-medium">1 override changed</span> <span class="text-base-content/70">since host-01 v3.</span></span>
+  <span class="text-error">Fix 1 error to save. Your draft is kept.</span>
+  <span class="badge badge-sm badge-ghost">Needs backend</span>
+  <div class="ml-auto flex gap-2">
+    <button class="btn btn-sm btn-ghost">Discard</button>
+    <button class="btn btn-sm btn-success btn-disabled">Save overrides</button>
+  </div>
+</div>
+<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+  <section class="min-w-0 space-y-6">
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="#/config-patches-history" class="btn btn-sm btn-ghost order-last ml-auto">History</a>
+      <div class="join"><button class="btn btn-sm join-item btn-active">All settings</button><button class="btn btn-sm join-item">Overrides only <span class="badge badge-sm badge-soft badge-accent">2</span></button></div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <h2 class="card-title">Port bindings</h2>
+        <table class="table table-sm">
+          <thead><tr><th>Container port</th><th>Host port</th><th>Source</th></tr></thead>
+          <tbody><tr class="hover"><td class="font-mono">2456-2458/udp</td><td><input class="input input-sm font-mono w-28 input-error" value="2500"><div class="text-xs text-error mt-1">Outside host-01's allowed ranges</div></td><td><span class="badge badge-sm badge-soft badge-accent">Deployment</span></td></tr></tbody>
+        </table>
+        <p class="text-sm text-base-content/70">Allowed on <a href="#/servers" class="link">host-01</a>: 2456-2470/udp, 8200-8300/udp.</p>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center"><h2 class="card-title">Environment</h2><button class="btn btn-sm btn-ghost ml-auto">Add override</button></div>
+        <div class="overflow-x-auto">
+        <table class="table table-sm">
+          <thead><tr><th>Variable</th><th>Effective value</th><th>Source</th><th></th></tr></thead>
+          <tbody>
+            <tr class="hover bg-accent/5"><td class="font-mono">SERVER_PUBLIC</td><td><input class="input input-sm font-mono" value="true"><div class="text-xs text-base-content/70 mt-1">Config value: <span class="font-mono">false</span></div></td><td><span class="badge badge-sm badge-soft badge-accent">Deployment override</span></td><td class="text-right"><button class="btn btn-sm btn-ghost">Revert to config</button></td></tr>
+            <tr class="hover"><td class="font-mono">SERVER_NAME</td><td class="font-mono">Midgard</td><td><a href="#/config" class="badge badge-sm badge-soft badge-primary">Config: vanilla</a></td><td class="text-right"><button class="btn btn-sm btn-ghost">Override</button></td></tr>
+            <tr class="hover"><td class="font-mono">BACKUPS</td><td class="font-mono">false</td><td><a href="#/config" class="badge badge-sm badge-soft badge-primary">Config: vanilla</a></td><td class="text-right"><button class="btn btn-sm btn-ghost">Override</button></td></tr>
+            <tr class="hover"><td class="font-mono">TZ</td><td class="font-mono">Etc/UTC</td><td><span class="badge badge-sm badge-soft badge-neutral">Game default</span></td><td class="text-right"><button class="btn btn-sm btn-ghost">Override</button></td></tr>
+          </tbody>
+        </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <h2 class="card-title">Config files</h2>
+        <div class="flex items-center gap-2 text-sm"><span class="font-mono">/config/bepinex/valheim_plus.cfg</span><span class="badge badge-sm badge-soft badge-primary">2 config patches</span><span class="text-base-content/70">No deployment patches</span><button class="btn btn-sm btn-ghost ml-auto">Preview rendered</button><a href="#/deployment-patches" class="btn btn-sm btn-ghost">Add patch</a></div>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-2 text-sm">
+        <h2 class="card-title">Inherited from config</h2>
+        <p class="text-base-content/70">Image, args, volume definitions, backup schedules, and mod libraries are config-only. <a href="#/config" class="link">Edit them on vanilla</a>; it changes host-04 too.</p>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center gap-2"><h2 class="card-title">Volumes and data</h2><span class="badge badge-sm badge-ghost">Needs backend</span><a href="#/config-volumes" class="btn btn-sm btn-ghost ml-auto">Edit volumes on vanilla</a></div>
+        <p class="text-sm text-base-content/70">This deployment's own copy of each volume. Mounts come from the config; the data is only here.</p>
+        <ul class="rounded-box border border-base-300 divide-y divide-base-300 text-sm">
+          <li class="px-3 py-2 space-y-2">
+            <div class="flex items-center gap-3">
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2"><span class="font-medium">world</span><span class="badge badge-sm badge-ghost">Bind</span><span>212 MB</span><span class="badge badge-sm badge-soft badge-error">Backup failed</span><span class="text-base-content/70">14m ago</span></div>
+                <div class="font-mono text-xs text-base-content/70">/srv/manman/sgc-prod-41/world → /config/worlds_local</div>
+              </div>
+              <a href="#/volume-files" class="btn btn-sm btn-ghost">Browse files</a>
+              <button class="btn btn-sm btn-ghost">Download snapshot</button>
+              <details class="dropdown dropdown-end" open>
+                <summary class="btn btn-sm btn-soft btn-error">Replace data</summary>
+                <ul class="menu dropdown-content bg-base-100 rounded-box border border-base-300 z-10 w-72 p-2">
+                  <li class="menu-title">Stop host-01 first: replacing data under a running game corrupts it</li>
+                  <li class="menu-disabled"><a>Restore from backup…</a></li>
+                  <li class="menu-disabled"><a>Copy from another deployment…</a></li>
+                  <li class="menu-disabled"><a class="text-error">Wipe (reset to empty)…</a></li>
+                </ul>
+              </details>
+            </div>
+          </li>
+          <li class="flex items-center gap-3 px-3 py-2">
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2"><span class="font-medium">config</span><span class="badge badge-sm badge-ghost">Bind</span><span>3 MB</span><span class="text-base-content/70">No backup</span></div>
+              <div class="font-mono text-xs text-base-content/70">/srv/manman/sgc-prod-41/config → /config</div>
+            </div>
+            <a href="#/volume-files" class="btn btn-sm btn-ghost">Browse files</a>
+            <button class="btn btn-sm btn-ghost">Download snapshot</button>
+            <button class="btn btn-sm btn-soft btn-error">Replace data</button>
+          </li>
+          <li class="flex items-center gap-3 px-3 py-2">
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2"><span class="font-medium">server-files</span><span class="badge badge-sm badge-ghost">Named</span><span>1.1 GB</span><span class="text-base-content/70">No backup</span></div>
+              <div class="font-mono text-xs text-base-content/70">manman-sgc-prod-41-server-files → /opt/valheim</div>
+            </div>
+            <a href="#/volume-files" class="btn btn-sm btn-ghost">Browse files</a>
+            <button class="btn btn-sm btn-ghost">Download snapshot</button>
+            <button class="btn btn-sm btn-soft btn-error">Replace data</button>
+          </li>
+        </ul>
+        <details class="rounded-box border border-error/40 p-3 text-sm">
+          <summary class="font-medium">When stopped: restore world from a backup</summary>
+          <div class="space-y-2 mt-3">
+            <select class="select select-sm w-full"><option>1h 14m ago, 212 MB, Completed</option><option>2h 14m ago, 209 MB, Completed</option><option>Yesterday 22:00, 205 MB, Completed</option></select>
+            <p>Replaces host-01's world with this backup. Progress since then is lost. Copy from another deployment and Wipe use the same confirm.</p>
+            <label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm"> Replace host-01's current world (212 MB)</label>
+            <button class="btn btn-error">Restore world</button>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border-2 border-error/40">
+      <div class="card-body">
+        <h2 class="card-title text-error">Danger zone</h2>
+        <p class="text-sm">Stop and remove this deployment from host-01; its overrides stay restorable from History <span class="badge badge-sm badge-ghost">Needs backend</span>. The config vanilla and its other deployment stay. Volume data on host-01 is kept and shows under <a href="#/servers" class="link">Servers › Data left on this host</a>.</p>
+        <div><button class="btn btn-error">Remove deployment</button></div>
+      </div>
+    </div>
+  </section>
+  <aside class="space-y-4">
+    <div class="card bg-base-100 border border-base-300">
+      <dl class="card-body grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
+        <dt class="text-base-content/70">Status</dt><dd><span class="badge badge-sm badge-soft badge-success">Running</span></dd>
+        <dt class="text-base-content/70">Server</dt><dd><a class="link" href="#/servers">host-01</a> <span class="badge badge-sm badge-soft badge-success">Online</span></dd>
+        <dt class="text-base-content/70">Config</dt><dd><a class="link" href="#/config">vanilla</a></dd>
+        <dt class="text-base-content/70">Up for</dt><dd>3h 12m</dd>
+        <dt class="text-base-content/70">Last backup</dt><dd><a class="flex items-center gap-2 link-hover" href="#/backups"><span class="badge badge-sm badge-soft badge-error">Failed</span><span class="text-sm text-base-content/70">14m ago</span></a></dd>
+        <dt class="text-base-content/70">Mods</dt><dd><a class="link" href="#/workshop-installs">7 installed</a></dd>
+      </dl>
+    </div>
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-2">
+        <h2 class="text-base font-semibold">Actions</h2>
+        <button class="btn btn-sm btn-ghost justify-start">Save world</button>
+        <button class="btn btn-sm btn-ghost justify-start">Broadcast message</button>
+        <button class="btn btn-sm btn-ghost justify-start">Back up now</button>
+      </div>
+    </div>
+  </aside>
+</div>

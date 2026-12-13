@@ -1,0 +1,196 @@
+<!-- wf: name="config-patches" title="Config file patches" -->
+<p class="wf-note mb-4">Primary object: one config file (server.properties) on the config vanilla. Primary action: Save changes, in the unsaved-changes bar that appears only while the draft is dirty. Same shape as the actions and volumes editors: files left, grouped by volume; the selected file right, with its layers stacked in apply order (game base, config patches, deployment patches) and a rendered preview whose gutter names the patch behind each changed line. Today a file is a game-level strategy (target path, format, optional base template) and patches are rows at config or deployment level, applied in patch_order when a session starts; nothing is live-reloaded. With no base template the host merges into whatever file is already on the volume, so deleting a patch does not restore the old value. Save safety: edits are a local draft for the whole file; the bar counts changed patches and offers Discard and Save. Switching files or leaving the page with a dirty draft asks first (the wireframe can't show navigation). Save is atomic per file: all patch edits land together or none do, and each save carries the version it was edited from (v7 here), so a concurrent save opens the <a href="#/config-patches-conflict" class="link">conflict screen</a> instead of overwriting. Shown: a failed save, with the draft intact and Retry. Warnings (unknown key, type mismatch) allow Save; a file that would not parse blocks it (<a href="#/deployment-patches" class="link">JSON example</a>). <span class="badge badge-sm badge-ghost">Needs backend</span> marks what the current RPCs can't do: versions, atomic multi-patch save: disable, labels, a server-side render preview, key validation, a volume picker, and per-patch path_override (stored, but the create RPC can't set it and the renderer ignores it).</p>
+<nav class="flex flex-wrap items-center gap-2 text-sm mb-3" aria-label="Level path">
+  <a href="#/fleet" class="link-hover text-base-content/70">Games</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/game" class="flex items-center gap-2 link-hover text-base-content/70" title="Game"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Minecraft</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/config" class="flex items-center gap-2 link-hover text-base-content/70" title="Config"><span class="size-2 rounded-full bg-primary inline-block"></span>vanilla</a>
+  <span class="text-base-content/50">›</span>
+  <span class="font-semibold">Config files</span>
+</nav>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-primary inline-block"></span>Config</span>
+  <h1 class="text-2xl font-semibold">vanilla config files</h1>
+  <span class="badge badge-sm badge-soft badge-warning">2 warnings</span>
+  <span class="text-sm text-base-content/70">v7, saved by sam 1h ago</span>
+  <div class="ml-auto flex gap-2">
+    <a href="#/config-patches-history" class="btn btn-ghost">History</a>
+    <button class="btn btn-ghost">Add file</button>
+  </div>
+</div>
+<div role="alert" class="alert alert-soft alert-error mb-3 text-sm">
+  <span><span class="font-semibold">Save failed: the control API did not answer.</span> Nothing was written to v7. Your edits to 2 patches are still below.</span>
+  <button class="btn btn-sm btn-soft btn-error">Retry</button>
+</div>
+<div class="flex flex-wrap items-center gap-3 rounded-box border border-warning bg-warning/10 px-3 py-2 mb-4 text-sm">
+  <span class="badge badge-sm badge-soft badge-warning">Unsaved</span>
+  <span><span class="font-medium">2 patches changed</span> <span class="text-base-content/70">since v7. Saves together, or not at all.</span></span>
+  <span class="badge badge-sm badge-ghost">Needs backend</span>
+  <div class="ml-auto flex gap-2">
+    <button class="btn btn-sm btn-ghost">Discard</button>
+    <button class="btn btn-sm btn-success">Save changes</button>
+  </div>
+</div>
+
+<div class="grid gap-6 lg:grid-cols-[minmax(16rem,1fr)_minmax(0,3fr)]">
+  <section class="min-w-0 space-y-4">
+    <div class="space-y-2">
+      <div class="flex items-center gap-2 text-sm">
+        <span class="size-2 rounded-full border border-base-content/50 inline-block"></span>
+        <span class="font-semibold">data</span><span class="font-mono text-base-content/70">/data</span>
+        <a href="#/config-volumes" class="btn btn-sm btn-ghost ml-auto">Edit volumes</a>
+      </div>
+      <div class="ml-1 border-l border-base-300 pl-3 space-y-2">
+        <a class="block rounded-box border border-primary bg-primary/10 px-3 py-2 text-sm hover:bg-base-200">
+          <span class="flex flex-wrap items-center gap-2"><span class="font-mono font-medium">server.properties</span><span class="badge badge-sm badge-ghost">properties</span><span class="badge badge-sm badge-soft badge-warning">Unsaved</span></span>
+          <span class="flex flex-wrap items-center gap-2 text-base-content/70"><span class="size-2 rounded-full bg-primary inline-block"></span>3 patches<span class="size-2 rounded-full bg-accent inline-block"></span>1 on host-01<span>· merges into the file on the volume</span></span>
+        </a>
+        <a class="block rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm hover:bg-base-200">
+          <span class="flex flex-wrap items-center gap-2"><span class="font-mono font-medium">whitelist.json</span><span class="badge badge-sm badge-ghost">json</span></span>
+          <span class="flex flex-wrap items-center gap-2 text-base-content/70"><span class="size-2 rounded-full bg-primary inline-block"></span>1 patch<span>· base template from game</span></span>
+        </a>
+        <a href="#/deployment-patches" class="block rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm hover:bg-base-200">
+          <span class="flex flex-wrap items-center gap-2"><span class="font-mono font-medium">ops.json</span><span class="badge badge-sm badge-ghost">json</span></span>
+          <span class="flex flex-wrap items-center gap-2 text-base-content/70"><span class="size-2 rounded-full bg-accent inline-block"></span>1 on host-01 only<span>· base template from game</span></span>
+        </a>
+      </div>
+    </div>
+    <div class="space-y-2">
+      <div class="flex items-center gap-2 text-sm"><span class="size-2 rounded-full border border-base-content/50 inline-block"></span><span class="font-semibold">Not on a volume</span><span class="badge badge-sm badge-soft badge-warning">1</span></div>
+      <div class="ml-1 border-l border-base-300 pl-3">
+        <a class="block rounded-box border border-dashed border-base-300 bg-base-100 px-3 py-2 text-sm hover:bg-base-200">
+          <span class="flex flex-wrap items-center gap-2"><span class="font-mono font-medium">/plugins/motd.yml</span><span class="badge badge-sm badge-ghost">yaml</span></span>
+          <span class="text-base-content/70">Written to the host, but no volume mounts /plugins, so the server never sees it.</span>
+        </a>
+      </div>
+    </div>
+    <button class="btn btn-sm btn-ghost">Add file</button>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-2 p-4 text-sm">
+        <h2 class="font-semibold">Applies on next start</h2>
+        <p class="text-base-content/70">Files are written when a session starts. Running servers keep the old file until restarted.</p>
+        <div class="flex flex-wrap items-center gap-2"><a href="#/deployment" class="flex items-center gap-2 link-hover"><span class="size-2 rounded-full bg-accent inline-block"></span>host-01</a><span class="badge badge-sm badge-soft badge-success">Running</span><span class="badge badge-sm badge-soft badge-warning">Needs restart</span><button class="btn btn-sm btn-ghost ml-auto">Restart</button></div>
+        <p class="text-base-content/70 pl-4">Started 3h ago, before v7 was saved.</p>
+        <div class="flex flex-wrap items-center gap-2"><a href="#/deployment" class="flex items-center gap-2 link-hover"><span class="size-2 rounded-full bg-accent inline-block"></span>host-04</a><span class="badge badge-sm badge-soft badge-neutral">Stopped</span><span class="text-base-content/70">Gets it on next start</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="min-w-0 space-y-4">
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="card-title font-mono">server.properties</h2>
+          <span class="badge badge-sm badge-ghost">properties</span>
+          <span class="text-sm text-base-content/70">key=value; later patches win</span>
+          <div class="ml-auto join"><button class="btn btn-sm join-item btn-active">Rows</button><button class="btn btn-sm join-item">Text</button></div>
+        </div>
+
+        <div class="grid md:grid-cols-[12rem_1fr] gap-3 items-end">
+          <label class="fieldset py-0"><span class="fieldset-legend">Volume <span class="badge badge-sm badge-ghost">Needs backend</span></span><select class="select w-full"><option selected>data (/data)</option><option>plugins (/plugins)</option></select></label>
+          <label class="fieldset py-0"><span class="fieldset-legend">Path in volume</span><input class="input w-full font-mono" value="server.properties"></label>
+        </div>
+        <p class="text-sm text-base-content/70 -mt-2">Writes <span class="font-mono">/data/server.properties</span>. Set on the game, so it is the same for every config. Today it reaches the server only because it lands in a bind volume's folder; a Named volume never gets the file.</p>
+
+        <div class="space-y-1">
+          <div class="flex flex-wrap items-center gap-2 text-sm"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span><span class="text-xs text-base-content/70">Game</span><span class="font-medium">Base</span><span class="text-base-content/70">No base template: merges into the file already on each deployment's volume.</span><a href="#/game" class="btn btn-sm btn-ghost ml-auto">Edit on game</a></div>
+        </div>
+
+        <div class="space-y-3">
+          <div class="flex flex-wrap items-center gap-2 text-sm"><span class="size-2 rounded-full bg-primary inline-block"></span><span class="text-xs text-base-content/70">Config</span><span class="font-medium">vanilla patches</span><span class="text-base-content/70">in order; drag to reorder</span></div>
+          <div class="ml-1 border-l border-base-300 pl-3 space-y-3">
+            <div class="rounded-box border border-warning p-3 space-y-2">
+              <div class="flex flex-wrap items-center gap-2 text-sm"><span class="opacity-60" aria-hidden="true">⋮⋮</span><span class="font-medium">Patch 1</span><input class="input input-sm w-48" placeholder="Label" value="Base Minecraft settings"><span class="badge badge-sm badge-ghost">Needs backend</span><span class="badge badge-sm badge-soft badge-warning">Unsaved</span><span class="text-base-content/70">1 key changed</span><button class="btn btn-sm btn-ghost ml-auto">Disable</button><button class="btn btn-sm btn-ghost">Delete</button></div>
+              <table class="table table-sm">
+                <thead><tr><th>Key</th><th>Op</th><th>Value</th><th></th></tr></thead>
+                <tbody>
+                  <tr><td><input class="input input-sm w-full font-mono" value="online-mode"></td><td>set</td><td><input class="input input-sm w-full font-mono" value="true"></td><td></td></tr>
+                  <tr><td><input class="input input-sm w-full font-mono" value="max-players"></td><td>set</td><td><input class="input input-sm w-full font-mono" value="20"></td><td class="text-xs text-base-content/70">Replaced by patch 2</td></tr>
+                  <tr><td><input class="input input-sm w-full font-mono" value="difficulty"></td><td>set</td><td><input class="input input-sm w-full font-mono input-warning" value="hard"></td><td class="text-xs text-base-content/70">was normal</td></tr>
+                  <tr><td><input class="input input-sm w-full font-mono" value="pvp"></td><td>set</td><td><input class="input input-sm w-full font-mono" value="true"></td><td></td></tr>
+                  <tr><td><input class="input input-sm w-full font-mono" value="motd"></td><td>set</td><td><input class="input input-sm w-full font-mono" value="ManManV2 Minecraft Server"></td><td><span class="flex items-center gap-1 text-xs"><span class="size-2 rounded-full bg-accent inline-block"></span>host-01 overrides</span></td></tr>
+                </tbody>
+              </table>
+              <div class="flex flex-wrap items-center gap-2"><button class="btn btn-sm btn-ghost">Add key</button><button class="btn btn-sm btn-ghost btn-disabled">Remove a key from the file</button><span class="badge badge-sm badge-ghost">Needs backend</span></div>
+            </div>
+
+            <div class="rounded-box border border-warning p-3 space-y-2">
+              <div class="flex flex-wrap items-center gap-2 text-sm"><span class="opacity-60" aria-hidden="true">⋮⋮</span><span class="font-medium">Patch 2</span><span class="text-base-content/70">Bigger world</span><span class="badge badge-sm badge-soft badge-warning">New, unsaved</span><span class="badge badge-sm badge-soft badge-warning">2 warnings</span><button class="btn btn-sm btn-ghost ml-auto">Disable</button><button class="btn btn-sm btn-ghost">Delete</button></div>
+              <table class="table table-sm">
+                <tbody>
+                  <tr><td><input class="input input-sm w-full font-mono" value="max-players"></td><td>set</td><td><input class="input input-sm w-full font-mono" value="40"></td><td class="text-xs text-base-content/70">Wins over patch 1</td></tr>
+                  <tr><td><input class="input input-sm w-full font-mono input-warning" value="view-distanse"></td><td>set</td><td><input class="input input-sm w-full font-mono" value="12"></td><td><span class="badge badge-sm badge-soft badge-warning">Unknown key</span> <span class="text-xs text-base-content/70">Not in the file. Did you mean view-distance? It would be added as a new line.</span></td></tr>
+                  <tr><td><input class="input input-sm w-full font-mono" value="spawn-protection"></td><td>set</td><td><input class="input input-sm w-full font-mono input-warning" value="off"></td><td><span class="badge badge-sm badge-soft badge-warning">Type mismatch</span> <span class="text-xs text-base-content/70">The file has 16, a number. Minecraft falls back to 16.</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="rounded-box border border-dashed border-base-300 p-3 text-sm text-base-content/70 flex flex-wrap items-center gap-2">
+              <span class="opacity-60" aria-hidden="true">⋮⋮</span><span class="font-medium line-through">Patch 3</span><span class="font-mono">white-list=true</span><span class="badge badge-sm badge-soft badge-neutral">Disabled</span><span class="badge badge-sm badge-ghost">Needs backend</span><button class="btn btn-sm btn-ghost ml-auto">Enable</button>
+            </div>
+            <button class="btn btn-sm btn-ghost">Add patch</button>
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <div class="flex flex-wrap items-center gap-2 text-sm"><span class="size-2 rounded-full bg-accent inline-block"></span><span class="text-xs text-base-content/70">Deployment</span><span class="font-medium">host-01 patches</span><span class="text-base-content/70">applied last, so they win</span><a href="#/deployment-patches" class="btn btn-sm btn-ghost ml-auto">Edit on host-01</a></div>
+          <div class="ml-1 border-l border-base-300 pl-3 text-sm space-y-1">
+            <div class="flex flex-wrap items-center gap-2"><span class="font-mono">motd = ManManV2 Dev Server - SGC Override</span><span class="badge badge-sm badge-soft badge-warning">Conflict</span><span class="text-base-content/70">Wins over config patch 1 on host-01. host-04 has no deployment patches.</span></div>
+          </div>
+        </div>
+
+        <details class="rounded-box border border-base-300 p-3 text-sm">
+          <summary class="font-medium">Advanced: write patch 1 to a different file <span class="badge badge-sm badge-ghost">Needs backend</span></summary>
+          <label class="fieldset"><span class="fieldset-legend">Path override</span><input class="input input-sm w-full font-mono" placeholder="server.properties"><span class="label">Relative to the volume. Stored on the patch today, but the renderer ignores it.</span></label>
+        </details>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="card-title">Preview</h2>
+          <span class="badge badge-sm badge-ghost">Needs backend</span>
+          <div role="tablist" class="tabs tabs-border">
+            <a role="tab" class="tab tab-active">Rendered</a>
+            <a role="tab" class="tab" href="#/deployment-patches">Diff</a>
+          </div>
+          <label class="ml-auto flex items-center gap-2 text-sm">As started on <select class="select select-sm"><option selected>host-01</option><option>host-04</option></select></label>
+        </div>
+        <div class="overflow-x-auto rounded-box border border-base-300">
+          <table class="table table-xs font-mono">
+            <tbody>
+              <tr><td class="text-base-content/50 text-right">1</td><td></td><td>allow-flight=false</td></tr>
+              <tr class="bg-primary/10"><td class="text-base-content/50 text-right">2</td><td><span class="badge badge-xs badge-ghost gap-1"><span class="size-2 rounded-full bg-primary inline-block"></span>P1</span></td><td>difficulty=hard</td></tr>
+              <tr><td class="text-base-content/50 text-right">3</td><td></td><td>level-name=world</td></tr>
+              <tr class="bg-primary/10"><td class="text-base-content/50 text-right">4</td><td><span class="badge badge-xs badge-ghost gap-1"><span class="size-2 rounded-full bg-primary inline-block"></span>P2</span></td><td>max-players=40</td></tr>
+              <tr class="bg-accent/10"><td class="text-base-content/50 text-right">5</td><td><span class="badge badge-xs badge-ghost gap-1"><span class="size-2 rounded-full bg-accent inline-block"></span>host-01</span></td><td>motd=ManManV2 Dev Server - SGC Override</td></tr>
+              <tr class="bg-primary/10"><td class="text-base-content/50 text-right">6</td><td><span class="badge badge-xs badge-ghost gap-1"><span class="size-2 rounded-full bg-primary inline-block"></span>P1</span></td><td>online-mode=true</td></tr>
+              <tr class="bg-primary/10"><td class="text-base-content/50 text-right">7</td><td><span class="badge badge-xs badge-ghost gap-1"><span class="size-2 rounded-full bg-primary inline-block"></span>P1</span></td><td>pvp=true</td></tr>
+              <tr class="bg-warning/10"><td class="text-base-content/50 text-right">8</td><td><span class="badge badge-xs badge-ghost gap-1"><span class="size-2 rounded-full bg-primary inline-block"></span>P2</span></td><td>spawn-protection=off</td></tr>
+              <tr><td class="text-base-content/50 text-right">9</td><td></td><td>view-distance=10</td></tr>
+              <tr class="bg-warning/10"><td class="text-base-content/50 text-right">10</td><td><span class="badge badge-xs badge-ghost gap-1"><span class="size-2 rounded-full bg-primary inline-block"></span>P2</span></td><td>view-distanse=12</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="text-sm text-base-content/70">Unmarked lines come from the file already on host-01's volume. Merging rewrites the whole file: keys are sorted and comments are dropped.</p>
+      </div>
+    </div>
+
+    <details class="card bg-base-100 border border-base-300">
+      <summary class="card-body py-3 font-semibold">Coming later</summary>
+      <div class="card-body pt-0 gap-3 text-sm">
+        <div class="flex flex-wrap items-center gap-2"><span class="font-medium">Variables in values</span><span class="badge badge-sm badge-ghost">Needs backend</span><span class="font-mono text-base-content/70">server-port={HOST_PORT:25565}</span><span class="font-mono text-base-content/70">motd={SERVER_NAME}</span><span class="text-base-content/70">Filled per deployment at start, so one config deploys many times (C27).</span></div>
+        <div class="flex flex-wrap items-center gap-2"><span class="font-medium">Import from a running server</span><span class="badge badge-sm badge-ghost">Needs backend</span><span class="text-base-content/70">Read server.properties from host-04's volume and turn its differences into a new patch.</span><button class="btn btn-sm btn-ghost btn-disabled">Import from host-04</button></div>
+        <div class="flex flex-wrap items-center gap-2"><span class="font-medium">Start once with different values</span><span class="badge badge-sm badge-ghost">Needs backend</span><span class="text-base-content/70">Session-level patches exist in the schema but are never applied (C32).</span></div>
+      </div>
+    </details>
+
+    <div class="border-t border-base-300 pt-3 flex flex-wrap items-center gap-2 text-sm">
+      <span class="text-base-content/70">Removes vanilla's 3 patches as a new version; restore it from History. Values they wrote stay in the file on each volume until changed.</span>
+      <button class="btn btn-sm btn-soft btn-error ml-auto">Delete all vanilla patches</button>
+    </div>
+  </section>
+</div>

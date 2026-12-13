@@ -1,0 +1,62 @@
+<!-- wf: name="session" title="Session page" -->
+<p class="wf-note mb-4">Proposal. Primary object: one session (a crash of vanilla on host-01). Primary action: read the logs around the failure. Logs (C11): live tail or past range, with a volume histogram to find the spike. Activity and the deployment's Sessions tab both link here. Observation only, like Activity: fixing it happens on the deployment. Page vs drawer is still open in the design doc. The level path above the header (Games, then each level as a colored dot and name) opens that object's full page; only Games returns to the tree.</p>
+<nav class="flex flex-wrap items-center gap-2 text-sm mb-3" aria-label="Level path">
+  <a href="#/fleet" class="link-hover text-base-content/70">Games</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/game" class="flex items-center gap-2 link-hover text-base-content/70" title="Game"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Valheim</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/config" class="flex items-center gap-2 link-hover text-base-content/70" title="Config"><span class="size-2 rounded-full bg-primary inline-block"></span>vanilla</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/deployment" class="flex items-center gap-2 link-hover text-base-content/70" title="Deployment"><span class="size-2 rounded-full bg-accent inline-block"></span>host-01</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/deployment-sessions" class="link-hover text-base-content/70">Sessions</a>
+  <span class="text-base-content/50">›</span>
+  <span class="font-semibold">Dec 3 08:12</span>
+</nav>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <span class="text-sm text-base-content/70">Session</span>
+  <h1 class="text-2xl font-semibold">Session, Dec 3 08:12</h1>
+  <span class="badge badge-soft badge-error">Crashed</span>
+  <span class="text-sm text-base-content/70">exit 137 after 3h 43m</span>
+  <a href="#/deployment" class="btn btn-primary ml-auto">Open deployment</a>
+</div>
+
+<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+  <section class="min-w-0 card bg-base-100 border border-base-300">
+    <div class="card-body gap-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="card-title">Logs</h2>
+        <div class="join ml-auto"><button class="btn btn-sm join-item btn-active">All</button><button class="btn btn-sm join-item">Warnings</button><button class="btn btn-sm join-item">Errors</button></div>
+        <label class="input input-sm w-56"><span class="opacity-60">⌕</span><input type="search" placeholder="Filter lines"></label>
+      </div>
+      <div class="rounded-box bg-base-200 p-3">
+        <div class="flex items-end gap-1 h-16">
+          <div class="flex-1 h-2 bg-base-content/30 rounded-t"></div><div class="flex-1 h-3 bg-base-content/30 rounded-t"></div><div class="flex-1 h-2 bg-base-content/30 rounded-t"></div><div class="flex-1 h-4 bg-base-content/30 rounded-t"></div><div class="flex-1 h-3 bg-base-content/30 rounded-t"></div><div class="flex-1 h-2 bg-base-content/30 rounded-t"></div><div class="flex-1 h-3 bg-base-content/30 rounded-t"></div><div class="flex-1 h-4 bg-base-content/30 rounded-t"></div><div class="flex-1 h-6 bg-warning rounded-t"></div><div class="flex-1 h-10 bg-warning rounded-t"></div><div class="flex-1 h-16 bg-error rounded-t"></div>
+        </div>
+        <div class="flex justify-between text-xs text-base-content/70 mt-1"><span>08:12</span><span>10:00</span><span>11:55 exit</span></div>
+      </div>
+      <pre class="bg-base-200 rounded-box p-3 text-sm font-mono h-72 overflow-auto">11:48:02 World saved (1.4s)
+11:51:40 [Warn] Memory usage 7.6 GB of 8 GB
+11:53:12 [Warn] Memory usage 7.9 GB of 8 GB
+11:54:58 [Error] Out of memory in ZoneSystem
+11:55:01 Container killed (exit 137, OOMKilled)</pre>
+      <div class="flex gap-2"><button class="btn btn-sm btn-ghost">Load earlier</button><button class="btn btn-sm btn-ghost ml-auto">Download log</button></div>
+    </div>
+  </section>
+
+  <aside class="space-y-4">
+    <div class="card bg-base-100 border border-base-300">
+      <dl class="card-body grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
+        <dt class="text-base-content/70">Deployment</dt><dd><a class="link" href="#/deployment">vanilla on host-01</a></dd>
+        <dt class="text-base-content/70">Game</dt><dd><a class="link" href="#/game">Valheim</a></dd>
+        <dt class="text-base-content/70">Started</dt><dd>Dec 3 08:12</dd>
+        <dt class="text-base-content/70">Ended</dt><dd>Dec 3 11:55</dd>
+        <dt class="text-base-content/70">Exit</dt><dd><span class="font-mono">137</span> out of memory</dd>
+        <dt class="text-base-content/70">Started from</dt><dd>Existing volume</dd>
+      </dl>
+    </div>
+    <div class="alert alert-soft alert-error text-sm">
+      <span>The host ran out of memory. Check what else runs on <a href="#/servers" class="link">host-01</a>, then start it again from the <a href="#/deployment" class="link">deployment</a>.</span>
+    </div>
+  </aside>
+</div>

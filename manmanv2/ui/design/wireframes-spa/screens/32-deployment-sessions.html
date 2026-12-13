@@ -1,0 +1,73 @@
+<!-- wf: name="deployment-sessions" title="Deployment page: sessions" -->
+<p class="wf-note mb-4">Primary object: this deployment's sessions. Primary action: open a session's logs. The same table as Activity's history, scoped to one deployment, so the Games to config to deployment to session path has no dead end. The level path above the header (Games, then each level as a colored dot and name) opens that object's full page; only Games returns to the tree.</p>
+<nav class="flex flex-wrap items-center gap-2 text-sm mb-3" aria-label="Level path">
+  <a href="#/fleet" class="link-hover text-base-content/70">Games</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/game" class="flex items-center gap-2 link-hover text-base-content/70" title="Game"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Valheim</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/config" class="flex items-center gap-2 link-hover text-base-content/70" title="Config"><span class="size-2 rounded-full bg-primary inline-block"></span>vanilla</a>
+  <span class="text-base-content/50">›</span>
+  <span class="flex items-center gap-2 font-semibold" title="Deployment"><span class="size-2 rounded-full bg-accent inline-block"></span>host-01</span>
+</nav>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-accent inline-block"></span>Deployment</span>
+  <h1 class="text-2xl font-semibold">vanilla on host-01</h1>
+  <span class="badge badge-soft badge-success">Running</span>
+  <span class="font-mono text-sm">203.0.113.7:2456</span><button class="btn btn-sm btn-ghost">Copy</button>
+  <div class="ml-auto flex gap-2">
+    <button class="btn btn-ghost">Restart</button>
+    <button class="btn btn-error">Stop</button>
+  </div>
+</div>
+<div role="tablist" class="tabs tabs-border mb-4">
+  <a role="tab" class="tab" href="#/deployment">Overview</a>
+  <a role="tab" class="tab" href="#/deployment-settings">Settings <span class="badge badge-sm badge-soft badge-accent ml-1">2 overrides</span></a>
+  <a role="tab" class="tab tab-active">Sessions</a>
+</div>
+<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+  <section class="min-w-0 card bg-base-100 border border-base-300">
+    <div class="card-body gap-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="card-title">Sessions</h2>
+        <div class="join ml-auto">
+          <button class="btn btn-sm join-item btn-active">All</button>
+          <button class="btn btn-sm join-item">Crashed</button>
+          <button class="btn btn-sm join-item">Stopped</button>
+          <button class="btn btn-sm join-item">Completed</button>
+        </div>
+      </div>
+      <div class="overflow-x-auto">
+      <table class="table table-sm">
+        <thead><tr><th>Started</th><th>Status</th><th>Ran for</th><th>Notes</th><th></th></tr></thead>
+        <tbody>
+          <tr class="hover"><td><a href="#/session" class="link-hover">Today 14:02</a></td><td><span class="badge badge-sm badge-soft badge-success">Running</span></td><td>3h 12m</td><td class="text-sm text-base-content/70">Started by AH</td><td class="text-right"><a href="#/session" class="btn btn-sm btn-ghost">Logs</a></td></tr>
+          <tr class="hover"><td><a href="#/session" class="link-hover">Yesterday 19:40</a></td><td><span class="badge badge-sm badge-soft badge-neutral">Stopped</span></td><td>5h 02m</td><td class="text-sm text-base-content/70">Stopped by AH</td><td class="text-right"><a href="#/session" class="btn btn-sm btn-ghost">Logs</a></td></tr>
+          <tr class="hover"><td><a href="#/session" class="link-hover">Dec 8 03:00</a></td><td><span class="badge badge-sm badge-soft badge-success">Completed</span></td><td>2m</td><td class="text-sm text-base-content/70">One-off: world upgrade</td><td class="text-right"><a href="#/session" class="btn btn-sm btn-ghost">Logs</a></td></tr>
+          <tr class="hover"><td><a href="#/session" class="link-hover">Dec 3 08:12</a></td><td><span class="badge badge-sm badge-soft badge-error">Crashed</span></td><td>3h 43m</td><td class="text-sm text-base-content/70">exit 137 (out of memory)</td><td class="text-right"><a href="#/session" class="btn btn-sm btn-ghost">Logs</a></td></tr>
+        </tbody>
+      </table>
+      </div>
+      <div class="join self-center"><button class="btn btn-sm join-item">«</button><button class="btn btn-sm join-item btn-active">1</button><button class="btn btn-sm join-item">»</button></div>
+    </div>
+  </section>
+  <aside class="space-y-4">
+    <div class="card bg-base-100 border border-base-300">
+      <dl class="card-body grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
+        <dt class="text-base-content/70">Status</dt><dd><span class="badge badge-sm badge-soft badge-success">Running</span></dd>
+        <dt class="text-base-content/70">Server</dt><dd><a class="link" href="#/servers">host-01</a> <span class="badge badge-sm badge-soft badge-success">Online</span></dd>
+        <dt class="text-base-content/70">Config</dt><dd><a class="link" href="#/config">vanilla</a></dd>
+        <dt class="text-base-content/70">Up for</dt><dd>3h 12m</dd>
+        <dt class="text-base-content/70">Last backup</dt><dd><a class="flex items-center gap-2 link-hover" href="#/backups"><span class="badge badge-sm badge-soft badge-error">Failed</span><span class="text-sm text-base-content/70">14m ago</span></a></dd>
+        <dt class="text-base-content/70">Mods</dt><dd><a class="link" href="#/workshop-installs">7 installed</a></dd>
+      </dl>
+    </div>
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-2">
+        <h2 class="text-base font-semibold">Actions</h2>
+        <button class="btn btn-sm btn-ghost justify-start">Save world</button>
+        <button class="btn btn-sm btn-ghost justify-start">Broadcast message</button>
+        <button class="btn btn-sm btn-ghost justify-start">Back up now</button>
+      </div>
+    </div>
+  </aside>
+</div>

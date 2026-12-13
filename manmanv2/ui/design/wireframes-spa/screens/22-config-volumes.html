@@ -1,0 +1,159 @@
+<!-- wf: name="config-volumes" title="Config page: volumes editor" -->
+<p class="wf-note mb-4">Primary object: one volume (world) on the config vanilla. Primary action: Save changes, which here becomes the guard's final confirm because the type changed from Bind to Named. Same structure as the actions editor: volumes left, the selected volume's form right. Shown mid-edit: a type change or rename points every deployment at a new, empty location, so the form stops and asks what happens to the existing data. <span class="badge badge-sm badge-ghost">API exists</span> marks what the current RPCs can already do; <span class="badge badge-sm badge-ghost">Needs backend</span> marks what the wireframe asks the backend for. Save safety as on <a href="#/config-patches" class="link">config file patches</a>: all volumes and their backup schedules save atomically as one version (v9); leaving with a dirty draft asks first; a stale version opens a merge like the <a href="#/config-patches-conflict" class="link">save conflict</a>; overlapping or relative container paths block Save and keep the draft; a failed save keeps it with Retry. Delete volume removes the mount as a new version, restorable from History; it never deletes data. A rename or type change never saves without the data choice below. <span class="badge badge-sm badge-ghost">Needs backend</span>: versions, history, soft delete.</p>
+<nav class="flex flex-wrap items-center gap-2 text-sm mb-3" aria-label="Level path">
+  <a href="#/fleet" class="link-hover text-base-content/70">Games</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/game" class="flex items-center gap-2 link-hover text-base-content/70" title="Game"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Valheim</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/config" class="flex items-center gap-2 link-hover text-base-content/70" title="Config"><span class="size-2 rounded-full bg-primary inline-block"></span>vanilla</a>
+  <span class="text-base-content/50">›</span>
+  <span class="font-semibold">Volumes</span>
+</nav>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-primary inline-block"></span>Config</span>
+  <h1 class="text-2xl font-semibold">vanilla volumes</h1>
+  <span class="text-sm text-base-content/70">v9, saved by alex 5d ago</span>
+  <div class="ml-auto flex items-center gap-2">
+    <a href="#/config-patches-history" class="btn btn-ghost">History</a>
+    <button class="btn btn-ghost">Add volume</button>
+  </div>
+</div>
+<div class="flex flex-wrap items-center gap-3 rounded-box border border-warning bg-warning/10 px-3 py-2 mb-4 text-sm">
+  <span class="badge badge-sm badge-soft badge-warning">Unsaved</span>
+  <span><span class="font-medium">1 volume changed</span> <span class="text-base-content/70">since v9. Choose what happens to the data below to save.</span></span>
+  <span class="badge badge-sm badge-ghost">Needs backend</span>
+  <div class="ml-auto flex gap-2">
+    <button class="btn btn-sm btn-ghost">Discard</button>
+    <button class="btn btn-sm btn-success btn-disabled">Save changes</button>
+  </div>
+</div>
+
+<div class="grid gap-6 lg:grid-cols-[minmax(18rem,2fr)_minmax(0,3fr)]">
+  <section class="min-w-0 space-y-4">
+    <div class="space-y-2">
+      <div class="block rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm hover:bg-base-200">
+        <span class="flex flex-wrap items-center gap-2"><span class="font-medium">config</span><span class="badge badge-sm badge-ghost">Bind</span><span class="font-mono text-base-content/70">/config</span></span>
+        <span class="text-base-content/70"><a href="#/config-patches" class="link">2 config file patches</a>. No backup.</span>
+      </div>
+      <a class="block rounded-box border border-primary bg-primary/10 px-3 py-2 text-sm hover:bg-base-200">
+        <span class="flex flex-wrap items-center gap-2"><span class="font-medium">world</span><span class="badge badge-sm badge-ghost">Named</span><span class="badge badge-sm badge-soft badge-warning">Unsaved</span><span class="font-mono text-base-content/70">/config/worlds_local</span></span>
+        <span class="flex flex-wrap items-center gap-2"><span class="badge badge-sm badge-soft badge-success">Backed up every 60m</span><span class="badge badge-sm badge-soft badge-warning">Inside config</span></span>
+      </a>
+      <a class="block rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm hover:bg-base-200">
+        <span class="flex flex-wrap items-center gap-2"><span class="font-medium">server-files</span><span class="badge badge-sm badge-ghost">Named</span><span class="badge badge-sm badge-ghost">Read-only</span><span class="font-mono text-base-content/70">/opt/valheim</span></span>
+        <span class="text-base-content/70">Install target for QoL Plugins. No backup.</span>
+      </a>
+      <button class="btn btn-sm btn-ghost">Add volume</button>
+    </div>
+    <p class="text-sm text-base-content/70">Each deployment gets its own copy of every volume. A volume inside another one (world inside config) hides that part of the outer one; the inner volume's data is what the server sees there.</p>
+  </section>
+
+  <section class="min-w-0 card bg-base-100 border border-base-300">
+    <div class="card-body gap-4">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="card-title">world</h2>
+        <span class="badge badge-sm badge-soft badge-primary">Config</span>
+        <span class="badge badge-sm badge-ghost">API exists</span>
+        <button class="btn btn-sm btn-ghost ml-auto">Revert changes</button>
+      </div>
+
+      <div class="grid md:grid-cols-2 gap-4">
+        <label class="fieldset"><span class="fieldset-legend">Name</span><input class="input w-full font-mono" value="world"><span class="label">Renaming moves where the data lives.</span></label>
+        <label class="fieldset"><span class="fieldset-legend">Description</span><input class="input w-full" value="Valheim world saves (.db and .fwl)."></label>
+      </div>
+      <label class="fieldset">
+        <span class="fieldset-legend">Container path</span>
+        <input class="input w-full font-mono" value="/config/worlds_local">
+        <span class="label text-warning">Inside the config volume (/config). Files here come from world, not config.</span>
+      </label>
+
+      <div class="fieldset">
+        <span class="fieldset-legend">Type <span class="badge badge-sm badge-ghost">Needs backend</span></span>
+        <div class="grid md:grid-cols-2 gap-2">
+          <label class="flex items-start gap-3 rounded-box border border-base-300 p-3 text-sm">
+            <input type="radio" name="vtype" class="radio radio-sm">
+            <span><span class="font-medium">Bind: folder on the host</span><br><span class="text-base-content/70">Under the deployment's data folder. Easy to inspect and copy by hand.</span></span>
+          </label>
+          <label class="flex items-start gap-3 rounded-box border border-warning bg-warning/10 p-3 text-sm">
+            <input type="radio" name="vtype" class="radio radio-sm" checked>
+            <span><span class="font-medium">Named: Docker volume</span><br><span class="text-base-content/70">Docker stores it. Survives image changes; browse it with docker only.</span></span>
+          </label>
+        </div>
+        <span class="label">The update RPC drops the type today, so switching needs a script.</span>
+      </div>
+      <div class="grid md:grid-cols-2 gap-4">
+        <label class="fieldset"><span class="fieldset-legend">Host subfolder</span><input class="input w-full font-mono" value="world" disabled><span class="label">Bind volumes only. Defaults to the name.</span></label>
+        <label class="flex items-start gap-3 text-sm pt-8">
+          <input type="checkbox" class="toggle toggle-sm">
+          <span><span class="font-medium">Read-only</span> <span class="badge badge-sm badge-ghost">Needs backend</span><br><span class="text-base-content/70">Not enforced on the host today, and can stop a session from starting.</span></span>
+        </label>
+      </div>
+
+      <div role="alert" class="alert alert-soft alert-warning items-start">
+        <div class="w-full space-y-3 text-sm">
+          <div class="font-semibold">The existing world data will not follow this change</div>
+          <p>Bind to Named points both deployments at a new, empty Docker volume. The old folders stay on the hosts.</p>
+          <table class="table table-sm">
+            <thead><tr><th>Deployment</th><th>Data now</th><th>Size</th><th>After save</th></tr></thead>
+            <tbody>
+              <tr><td>host-01 <span class="badge badge-sm badge-soft badge-success">Running</span></td><td class="font-mono text-xs">/srv/manman/sgc-prod-41/world</td><td>212 MB</td><td class="font-mono text-xs">manman-sgc-prod-41-world</td></tr>
+              <tr><td>host-04 <span class="badge badge-sm badge-soft badge-neutral">Stopped</span></td><td class="font-mono text-xs">/srv/manman/sgc-prod-44/world</td><td>198 MB</td><td class="font-mono text-xs">manman-sgc-prod-44-world</td></tr>
+            </tbody>
+          </table>
+          <label class="flex items-start gap-3">
+            <input type="radio" name="vmove" class="radio radio-sm">
+            <span><span class="font-medium">Move existing data to the new location</span> <span class="badge badge-sm badge-ghost">Needs backend</span><br><span class="text-base-content/70">Stops host-01, copies its 212 MB, starts it again. host-04 moves now and stays stopped.</span></span>
+          </label>
+          <label class="flex items-start gap-3">
+            <input type="radio" name="vmove" class="radio radio-sm" checked>
+            <span><span class="font-medium">Start empty (old data kept on host)</span><br><span class="text-base-content/70">Both servers get a fresh world on next start. The old folders show under <a href="#/servers" class="link">Servers › Data left on this host</a>.</span></span>
+          </label>
+          <label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm"> host-01 and host-04 start with an empty world</label>
+          <button class="btn btn-error">Save and start empty</button>
+        </div>
+      </div>
+
+      <div class="rounded-box border border-base-300 p-3 space-y-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="font-semibold">Backup schedule</h3>
+          <span class="badge badge-sm badge-soft badge-success">Every 60m</span>
+          <label class="flex items-center gap-2 text-sm ml-auto"><input type="checkbox" class="toggle toggle-sm toggle-success" checked> Enabled</label>
+        </div>
+        <div class="grid md:grid-cols-2 gap-4">
+          <label class="fieldset py-0"><span class="fieldset-legend">Every</span><select class="select w-full"><option>15 minutes</option><option selected>60 minutes</option><option>6 hours</option><option>24 hours</option></select></label>
+          <label class="fieldset py-0"><span class="fieldset-legend">Path inside the volume</span><input class="input w-full font-mono" value="."><span class="label">Relative. <span class="font-mono">.</span> backs up the whole volume.</span></label>
+        </div>
+        <div class="space-y-2">
+          <div class="flex items-center gap-2"><h4 class="text-sm font-medium">Before each backup, run in order</h4><a href="#/config-actions" class="btn btn-sm btn-ghost ml-auto">Edit action definitions</a></div>
+          <ol class="rounded-box border border-base-300 divide-y divide-base-300 text-sm">
+            <li class="flex flex-wrap items-center gap-2 px-3 py-2"><span class="opacity-60" aria-hidden="true">⋮⋮</span><span>1.</span><span class="font-medium">Save world</span><span class="font-mono text-base-content/70">save</span><span class="badge badge-sm badge-soft badge-neutral">Game</span><button class="btn btn-sm btn-ghost ml-auto">Remove</button></li>
+            <li class="flex flex-wrap items-center gap-2 px-3 py-2"><span class="opacity-60" aria-hidden="true">⋮⋮</span><span>2.</span><span class="font-medium">Broadcast message</span><span class="font-mono text-base-content/70">say Backing up…</span><span class="badge badge-sm badge-soft badge-primary">Config</span><button class="btn btn-sm btn-ghost ml-auto">Remove</button></li>
+          </ol>
+          <select class="select select-sm w-64"><option>Add an action…</option><option>Reset raids</option><option disabled>Kick player (needs input)</option></select>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 border-t border-base-300 pt-3 text-sm">
+          <button class="btn btn-sm btn-ghost btn-disabled">Add another schedule</button>
+          <span class="badge badge-sm badge-ghost">Needs backend</span>
+          <span class="text-base-content/70">For example hourly saves plus a daily full copy.</span>
+        </div>
+      </div>
+
+      <div class="space-y-2">
+        <div class="flex items-center gap-2"><h3 class="font-semibold">Where the data lives</h3><span class="badge badge-sm badge-ghost">Needs backend</span></div>
+        <table class="table table-sm">
+          <thead><tr><th>Deployment</th><th>Location</th><th>Size</th><th>Last backup</th><th></th></tr></thead>
+          <tbody>
+            <tr class="hover"><td><a href="#/deployment-settings" class="link-hover">host-01</a></td><td class="font-mono text-xs">/srv/manman/sgc-prod-41/world</td><td>212 MB</td><td><a href="#/backups" class="flex items-center gap-2 link-hover"><span class="badge badge-sm badge-soft badge-error">Failed</span><span class="text-base-content/70">14m ago</span></a></td><td class="text-right"><a href="#/volume-files" class="btn btn-sm btn-ghost">Browse files</a></td></tr>
+            <tr class="hover"><td><a href="#/deployment-settings" class="link-hover">host-04</a></td><td class="font-mono text-xs">/srv/manman/sgc-prod-44/world</td><td>198 MB</td><td><span class="flex items-center gap-2"><span class="badge badge-sm badge-soft badge-success">Completed</span><span class="text-base-content/70">2d ago</span></span></td><td class="text-right"><a href="#/volume-files" class="btn btn-sm btn-ghost">Browse files</a></td></tr>
+          </tbody>
+        </table>
+        <p class="text-sm text-base-content/70">Browse, restore, copy and wipe are per deployment, on each deployment's Settings tab.</p>
+      </div>
+
+      <div class="border-t border-base-300 pt-3 flex flex-wrap items-center gap-2 text-sm">
+        <span class="text-base-content/70">Removes the mount from vanilla as a new version; restore it from History. The data stays on host-01 and host-04 until deleted from Servers.</span>
+        <button class="btn btn-sm btn-soft btn-error ml-auto">Delete volume</button>
+      </div>
+    </div>
+  </section>
+</div>

@@ -1,0 +1,39 @@
+<!-- wf: name="workshop-installs" title="Workshop: installs" -->
+<p class="wf-note mb-4">Primary object: addon installs, one per addon per deployment (LB6). Primary action: Retry a failed install. Grouped by deployment so a broken server reads as one row group. One-off addons added on a single deployment carry a Deployment badge.</p>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <h1 class="text-2xl font-semibold">Workshop</h1>
+  <select class="select select-sm w-40"><option>Valheim</option></select>
+  <button class="btn btn-success ml-auto">Retry all failed</button>
+</div>
+<div role="tablist" class="tabs tabs-border mb-4">
+  <a role="tab" class="tab" href="#/workshop">Libraries</a>
+  <a role="tab" class="tab tab-active">Installs <span class="badge badge-sm badge-soft badge-error ml-1">1 failed</span></a>
+  <a role="tab" class="tab" href="#/workshop-cache">Host cache</a>
+</div>
+
+<div class="space-y-4">
+  <div class="card bg-base-100 border border-error/40">
+    <div class="card-body gap-2">
+      <div class="flex items-center gap-2"><a href="#/deployment" class="font-semibold link-hover">modded-plus on host-03</a><span class="badge badge-sm badge-soft badge-error">1 failed</span><span class="badge badge-sm badge-soft badge-warning">1 installing</span></div>
+      <table class="table table-sm">
+        <thead><tr><th>Addon</th><th>From</th><th>Status</th><th>Detail</th><th></th></tr></thead>
+        <tbody>
+          <tr class="hover"><td>Plant Everything</td><td><span class="badge badge-sm badge-soft badge-primary">QoL Plugins</span></td><td><span class="badge badge-sm badge-soft badge-error">Failed</span></td><td class="text-sm font-mono text-base-content/70">steamcmd: timeout after 300s</td><td class="text-right"><button class="btn btn-sm btn-soft btn-success">Retry</button></td></tr>
+          <tr class="hover"><td>Craft From Containers</td><td><span class="badge badge-sm badge-soft badge-primary">QoL Plugins</span></td><td><span class="badge badge-sm badge-soft badge-warning">Installing</span></td><td><span class="flex items-center gap-2"><progress class="progress progress-warning w-32" value="62" max="100"></progress><span class="text-sm text-base-content/70">62%</span></span></td><td></td></tr>
+          <tr class="hover"><td>Valheim Plus</td><td><span class="badge badge-sm badge-soft badge-accent">Deployment</span></td><td><span class="badge badge-sm badge-soft badge-success">Installed</span></td><td class="text-sm font-mono text-base-content/70">BepInEx/plugins/</td><td class="text-right"><button class="btn btn-sm btn-ghost">Remove</button></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card bg-base-100 border border-base-300">
+    <div class="card-body gap-2">
+      <div class="flex items-center gap-2"><a href="#/deployment" class="font-semibold link-hover">vanilla on host-01</a><span class="badge badge-sm badge-soft badge-success">7 installed</span><button class="btn btn-sm btn-ghost ml-auto">Show</button></div>
+    </div>
+  </div>
+  <div class="card bg-base-100 border border-base-300">
+    <div class="card-body gap-2">
+      <div class="flex items-center gap-2"><a href="#/deployment" class="font-semibold link-hover">vanilla on host-04</a><span class="badge badge-sm badge-soft badge-success">7 installed</span><button class="btn btn-sm btn-ghost ml-auto">Show</button></div>
+    </div>
+  </div>
+</div>

@@ -383,6 +383,18 @@ there) is the source of truth for OLED's actual pure-black values — it
 replaces the standalone `manman-theme`-era CSS variables this section used
 to describe.
 
+### Dark palettes and type scale
+
+- **Night/OLED** use OKLCH. Surfaces are low-chroma slate about 4% lightness
+  apart, so borders separate without glare. Semantic colors sit near 70–85%
+  lightness with reduced chroma, and solid fills use dark text.
+- **Color meaning:** yellow = needs attention, safe to ignore for now; red =
+  cannot be ignored or unsafe to click casually; accent (cyan) = a deployment
+  override, i.e. where a value lives, not a problem.
+- **Type:** one sans (Inter, falling back to system-ui) and one mono family.
+  The Tailwind `text-*` scale is compressed to ~1.125 steps with a 13px
+  floor (`text-xs`), and small tables/badges stay on that scale.
+
 ### Mechanism
 
 - Theming is `libs/go/htmxui`'s shared `ThemeSwitcher`

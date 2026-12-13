@@ -1,0 +1,88 @@
+<!-- wf: name="activity" title="Activity" -->
+<p class="wf-note mb-4">Primary object: sessions across the fleet. Primary action: open a session's logs. Observation only (C31): start and stop live in Games, so no lifecycle buttons here; each deployment name links to its page in Games. No per-session player data exists, so none is shown.</p>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <h1 class="text-2xl font-semibold">Activity</h1>
+  <span class="badge badge-soft badge-success">3 live</span>
+  <span class="badge badge-soft badge-error">1 crashed today</span>
+</div>
+
+<div class="card bg-base-100 border border-base-300 mb-6">
+  <div class="card-body gap-3">
+    <h2 class="card-title">Live now</h2>
+    <div class="overflow-x-auto">
+    <table class="table table-sm">
+      <thead><tr><th>Deployment</th><th>Status</th><th>Uptime</th><th>Connect</th><th></th></tr></thead>
+      <tbody>
+        <tr class="hover">
+          <td><span class="text-base-content/70">Valheim / vanilla /</span> <a href="#/deployment" class="font-semibold link-hover">host-01</a></td>
+          <td><span class="badge badge-sm badge-soft badge-success">Running</span></td>
+          <td>3h 12m</td>
+          <td class="font-mono text-sm">203.0.113.7:2456</td>
+          <td class="text-right"><a href="#/session" class="btn btn-sm btn-ghost">Logs</a></td>
+        </tr>
+        <tr class="hover">
+          <td><span class="text-base-content/70">Valheim / modded-plus /</span> <a href="#/deployment" class="font-semibold link-hover">host-03</a></td>
+          <td><span class="badge badge-sm badge-soft badge-success">Running</span></td>
+          <td>1d 4h</td>
+          <td class="font-mono text-sm">203.0.113.9:2456</td>
+          <td class="text-right"><a href="#/session" class="btn btn-sm btn-ghost">Logs</a></td>
+        </tr>
+        <tr class="hover">
+          <td><span class="text-base-content/70">Palworld / pvp /</span> <a href="#/deployment" class="font-semibold link-hover">host-01</a></td>
+          <td><span class="badge badge-sm badge-soft badge-warning">Starting</span></td>
+          <td>40s</td>
+          <td class="text-sm text-base-content/70">Not reachable yet</td>
+          <td class="text-right"><a href="#/session" class="btn btn-sm btn-ghost">Logs</a></td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+</div>
+
+<div class="card bg-base-100 border border-base-300">
+  <div class="card-body gap-3">
+    <div class="flex flex-wrap items-center gap-2">
+      <h2 class="card-title">History</h2>
+      <select class="select select-sm w-40 ml-auto"><option>All games</option><option>Valheim</option><option>Enshrouded</option></select>
+      <div class="join">
+        <button class="btn btn-sm join-item btn-active">All</button>
+        <button class="btn btn-sm join-item">Crashed</button>
+        <button class="btn btn-sm join-item">Stopped</button>
+        <button class="btn btn-sm join-item">Completed</button>
+      </div>
+    </div>
+    <div class="overflow-x-auto">
+    <table class="table table-sm">
+      <thead><tr><th>Deployment</th><th>Status</th><th>Started</th><th>Ran for</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr class="hover">
+          <td><span class="text-base-content/70">Enshrouded / default /</span> <a href="#/deployment" class="font-semibold link-hover">host-02</a></td>
+          <td><span class="badge badge-sm badge-soft badge-error">Crashed</span></td>
+          <td><a href="#/session" class="link-hover">Today 09:14</a></td><td>2h 41m</td>
+          <td class="text-sm text-base-content/70">exit 137 (out of memory)</td>
+        </tr>
+        <tr class="hover">
+          <td><span class="text-base-content/70">Valheim / vanilla /</span> <a href="#/deployment" class="font-semibold link-hover">host-04</a></td>
+          <td><span class="badge badge-sm badge-soft badge-neutral">Stopped</span></td>
+          <td><a href="#/session" class="link-hover">Dec 10 19:40</a></td><td>5h 02m</td>
+          <td class="text-sm text-base-content/70">Stopped by AH</td>
+        </tr>
+        <tr class="hover">
+          <td><span class="text-base-content/70">Satisfactory / default /</span> <a href="#/deployment" class="font-semibold link-hover">host-03</a></td>
+          <td><span class="badge badge-sm badge-soft badge-neutral">Stopped</span></td>
+          <td><a href="#/session" class="link-hover">Dec 9 18:00</a></td><td>6h 30m</td>
+          <td class="text-sm"><span class="badge badge-sm badge-ghost">Restored from backup</span> Dec 9 17:52</td>
+        </tr>
+        <tr class="hover">
+          <td><span class="text-base-content/70">Valheim / vanilla /</span> <a href="#/deployment" class="font-semibold link-hover">host-01</a></td>
+          <td><span class="badge badge-sm badge-soft badge-success">Completed</span></td>
+          <td><a href="#/session" class="link-hover">Dec 8 03:00</a></td><td>2m</td>
+          <td class="text-sm text-base-content/70">One-off: world upgrade</td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="join self-center"><button class="btn btn-sm join-item">«</button><button class="btn btn-sm join-item btn-active">1</button><button class="btn btn-sm join-item">2</button><button class="btn btn-sm join-item">»</button></div>
+  </div>
+</div>

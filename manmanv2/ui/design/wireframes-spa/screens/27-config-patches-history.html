@@ -1,0 +1,44 @@
+<!-- wf: name="config-patches-history" title="Config file patches: history" parent="config-patches" -->
+<p class="wf-note mb-4">Primary object: the saved versions of vanilla's server.properties patches. Primary action: Restore this version, which saves a new version (v9) with the old content and never rewrites history. Each atomic save, delete, merge and restore is one version, so a deleted patch is always recoverable here. Restoring with an unsaved draft open asks first. <span class="badge badge-sm badge-ghost">Needs backend</span> for the whole panel: patches have created_at and updated_at but no versions, and delete is a hard delete today.</p>
+<div class="flex flex-wrap items-center gap-2 mb-4">
+  <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-primary inline-block"></span>Config</span>
+  <h2 class="text-2xl font-semibold">History: <span class="font-mono">server.properties</span></h2>
+  <span class="badge badge-sm badge-ghost">Needs backend</span>
+  <a href="#/config-patches" class="btn btn-sm btn-ghost ml-auto" aria-label="Close">✕</a>
+</div>
+
+<ul class="rounded-box border border-base-300 bg-base-100 divide-y divide-base-300 text-sm mb-4">
+  <li class="flex flex-wrap items-center gap-2 px-3 py-2"><span class="font-medium">v8</span><span class="badge badge-sm badge-soft badge-success">Current</span><span class="text-base-content/70">sam, 14:32</span><span>Patch 1 difficulty easy, max-players 30; deleted patch 3; added patch 4</span></li>
+  <li class="flex flex-wrap items-center gap-2 px-3 py-2 bg-primary/10"><span class="font-medium">v7</span><span class="text-base-content/70">sam, 1h ago</span><span>Disabled patch 3</span></li>
+  <li class="flex flex-wrap items-center gap-2 px-3 py-2"><span class="font-medium">v6</span><span class="text-base-content/70">alex, 2d ago</span><span>Added patch 3 (white-list)</span></li>
+  <li class="flex flex-wrap items-center gap-2 px-3 py-2"><span class="font-medium">v1</span><span class="text-base-content/70">seed script, 9d ago</span><span>Created patch 1</span></li>
+</ul>
+
+<div class="card bg-base-100 border border-base-300">
+  <div class="card-body gap-3">
+    <div class="flex flex-wrap items-center gap-2">
+      <h3 class="card-title text-base">v7 compared with current (v8)</h3>
+      <div class="join ml-auto"><button class="btn btn-sm join-item btn-active">Patches</button><button class="btn btn-sm join-item">Rendered file</button></div>
+    </div>
+    <div class="overflow-x-auto rounded-box border border-base-300">
+      <table class="table table-xs font-mono">
+        <tbody>
+          <tr><td class="text-base-content/50"></td><td class="font-sans text-base-content/70">Patch 1</td><td></td></tr>
+          <tr class="bg-error/10"><td class="text-base-content/50">−</td><td></td><td>difficulty=easy</td></tr>
+          <tr class="bg-success/10"><td class="text-base-content/50">+</td><td></td><td>difficulty=normal</td></tr>
+          <tr class="bg-error/10"><td class="text-base-content/50">−</td><td></td><td>max-players=30</td></tr>
+          <tr class="bg-success/10"><td class="text-base-content/50">+</td><td></td><td>max-players=20</td></tr>
+          <tr><td class="text-base-content/50"></td><td class="font-sans text-base-content/70">Patch 3</td><td></td></tr>
+          <tr class="bg-success/10"><td class="text-base-content/50">+</td><td></td><td>white-list=true <span class="badge badge-xs badge-soft badge-neutral font-sans">Disabled</span></td></tr>
+          <tr><td class="text-base-content/50"></td><td class="font-sans text-base-content/70">Patch 4</td><td></td></tr>
+          <tr class="bg-error/10"><td class="text-base-content/50">−</td><td></td><td>enable-rcon=true</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="text-sm text-base-content/70">Shown as what restoring v7 would change. Deployment patches have their own history on each deployment.</p>
+    <div class="flex flex-wrap items-center gap-2 border-t border-base-300 pt-3 text-sm">
+      <span class="text-base-content/70">Saves v9 with v7's patches. host-01 needs a restart to pick it up.</span>
+      <button class="btn btn-sm btn-soft btn-primary ml-auto">Restore this version</button>
+    </div>
+  </div>
+</div>

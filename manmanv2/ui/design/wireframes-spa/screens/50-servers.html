@@ -1,0 +1,137 @@
+<!-- wf: name="servers" title="Servers" -->
+<p class="wf-note mb-4">Primary object: the hosts. Primary action: Drain (soft red, like Stop) or Undrain (soft green, like Start) (decision 9). Admin only. Hosts register themselves, so there is no Add or Delete. Selecting a host opens the manage pane beside the list, the same pattern as the Games quick look; it replaces the old /servers/&lt;id&gt; page. "Data left on this host" lists orphaned volume data (removed deployments, renamed or retyped volumes) so it can be downloaded or deleted instead of cleaned up by hand. Network form save safety as on <a href="#/config-patches" class="link">config file patches</a>: address and port ranges save atomically as one server version, with the bar only while dirty (shown); leaving or selecting another host with a dirty draft asks first; a stale version opens a merge like the <a href="#/config-patches-conflict" class="link">save conflict</a>; a range that would drop a port in use blocks Save and keeps the draft; a failed save keeps it with Retry; History lists prior network settings. <span class="badge badge-sm badge-ghost">Needs backend</span>: versions and history.</p>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <h1 class="text-2xl font-semibold">Servers</h1>
+  <span class="badge badge-soft badge-success">3 online</span>
+  <span class="badge badge-soft badge-warning">1 draining</span>
+  <span class="badge badge-soft badge-neutral">1 offline</span>
+</div>
+
+<div class="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(26rem,2fr)]">
+<section class="min-w-0 card bg-base-100 border border-base-300">
+  <div class="overflow-x-auto">
+  <table class="table">
+    <thead><tr><th>Server</th><th>Status</th><th>Scheduling</th><th>Address</th><th>Deployments</th><th>Last seen</th></tr></thead>
+    <tbody>
+      <tr class="hover bg-primary/10">
+        <td><a href="#/servers" class="font-semibold link-hover">host-01</a> <span class="badge badge-sm badge-ghost">Default</span></td>
+        <td><span class="badge badge-sm badge-soft badge-success">Online</span></td>
+        <td><span class="badge badge-sm badge-soft badge-success">Accepting</span></td>
+        <td class="font-mono text-sm">203.0.113.7</td>
+        <td class="text-sm">2 running of 2</td>
+        <td class="text-sm text-base-content/70">8s ago</td>
+      </tr>
+      <tr class="hover">
+        <td><a href="#/servers" class="font-semibold link-hover">host-02</a></td>
+        <td><span class="badge badge-sm badge-soft badge-success">Online</span></td>
+        <td><span class="badge badge-sm badge-soft badge-success">Accepting</span></td>
+        <td class="font-mono text-sm">203.0.113.8</td>
+        <td class="text-sm">0 running of 1 <span class="badge badge-sm badge-soft badge-error">1 crashed</span></td>
+        <td class="text-sm text-base-content/70">5s ago</td>
+      </tr>
+      <tr class="hover">
+        <td><a href="#/servers" class="font-semibold link-hover">host-03</a></td>
+        <td><span class="badge badge-sm badge-soft badge-success">Online</span></td>
+        <td><span class="badge badge-sm badge-soft badge-warning">Draining</span></td>
+        <td class="font-mono text-sm">203.0.113.9</td>
+        <td class="text-sm">1 running of 2</td>
+        <td class="text-sm text-base-content/70">3s ago</td>
+      </tr>
+      <tr class="hover">
+        <td><a href="#/servers" class="font-semibold link-hover">host-04</a></td>
+        <td><span class="badge badge-sm badge-soft badge-success">Online</span></td>
+        <td><span class="badge badge-sm badge-soft badge-success">Accepting</span></td>
+        <td class="font-mono text-sm">203.0.113.10</td>
+        <td class="text-sm">0 running of 1</td>
+        <td class="text-sm text-base-content/70">6s ago</td>
+      </tr>
+      <tr class="hover">
+        <td><a href="#/servers" class="font-semibold link-hover">host-05</a></td>
+        <td><span class="badge badge-sm badge-soft badge-neutral">Offline</span></td>
+        <td><span class="badge badge-sm badge-soft badge-neutral">Drained</span></td>
+        <td class="font-mono text-sm">203.0.113.11</td>
+        <td class="text-sm text-base-content/70">None</td>
+        <td class="text-sm text-base-content/70">9d ago</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<aside class="min-w-0 xl:sticky xl:top-20 self-start">
+<div class="card bg-base-100 border border-base-300">
+  <div class="card-body gap-4">
+    <div class="flex items-start gap-2">
+      <div class="min-w-0">
+        <div class="text-sm text-base-content/70">Server</div>
+        <div class="flex items-center gap-2"><h2 class="card-title">host-01</h2><span class="badge badge-sm badge-soft badge-success">Online</span></div>
+      </div>
+      <a href="#/servers" class="btn btn-sm btn-ghost btn-square ml-auto" aria-label="Close">✕</a>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <button class="btn btn-sm btn-soft btn-error">Drain</button>
+      <span class="text-sm text-base-content/70">Stops new deployments here. Running ones keep going until you stop them in Games.</span>
+    </div>
+
+    <div>
+      <h3 class="font-semibold mb-2">Deployments here</h3>
+      <ul class="text-sm space-y-1">
+        <li class="flex items-center gap-2"><a href="#/deployment" class="link-hover">Valheim / vanilla</a><span class="badge badge-sm badge-soft badge-success">Running</span><span class="font-mono text-base-content/70">2456/udp</span></li>
+        <li class="flex items-center gap-2"><a href="#/deployment" class="link-hover">Palworld / pvp</a><span class="badge badge-sm badge-soft badge-warning">Starting</span><span class="font-mono text-base-content/70">8211/udp</span></li>
+      </ul>
+    </div>
+
+    <div class="space-y-2">
+      <div class="flex items-center gap-2"><h3 class="font-semibold">Data left on this host</h3><span class="badge badge-sm badge-soft badge-warning">1.6 GB</span><span class="badge badge-sm badge-ghost">Needs backend</span></div>
+      <p class="text-sm text-base-content/70">Volume data no deployment uses any more: from removed deployments, or left behind by a rename or type change.</p>
+      <ul class="rounded-box border border-base-300 divide-y divide-base-300 text-sm">
+        <li class="px-3 py-2 space-y-2">
+          <div class="flex items-center gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2"><span class="font-mono">sgc-prod-17/world</span><span class="badge badge-sm badge-ghost">Bind</span><span>1.4 GB</span><span class="text-base-content/70">40d ago</span></div>
+              <div class="text-base-content/70">Valheim / hardcore, deployment removed</div>
+            </div>
+            <button class="btn btn-sm btn-ghost">Download</button>
+          </div>
+          <div class="rounded-box border border-error/40 p-3 space-y-2">
+            <label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm"> Delete 1.4 GB of hardcore's world for good</label>
+            <button class="btn btn-sm btn-error">Delete data</button>
+          </div>
+        </li>
+        <li class="flex items-center gap-3 px-3 py-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2"><span class="font-mono">sgc-prod-41/worlds</span><span class="badge badge-sm badge-ghost">Bind</span><span>180 MB</span><span class="text-base-content/70">3d ago</span></div>
+            <div class="text-base-content/70">Old name of <a href="#/config-volumes" class="link">vanilla › world</a></div>
+          </div>
+          <button class="btn btn-sm btn-ghost">Download</button>
+          <button class="btn btn-sm btn-soft btn-error">Delete</button>
+        </li>
+      </ul>
+    </div>
+
+    <div class="space-y-3">
+      <div class="flex items-center gap-2"><h3 class="font-semibold">Network</h3><span class="text-sm text-base-content/70">v2</span><a href="#/config-patches-history" class="btn btn-sm btn-ghost ml-auto">History</a></div>
+      <label class="fieldset"><span class="fieldset-legend">Public address</span><input class="input w-full font-mono input-warning" value="203.0.113.70"></label>
+      <div class="fieldset">
+        <span class="fieldset-legend">Allowed port ranges</span>
+        <div class="flex flex-wrap gap-2">
+          <span class="badge badge-sm badge-ghost font-mono">2456-2470/udp</span>
+          <span class="badge badge-sm badge-ghost font-mono">8200-8300/udp</span>
+          <button class="btn btn-sm btn-ghost">Edit ranges</button>
+        </div>
+        <span class="label">2 of 116 ports in use</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 rounded-box border border-warning bg-warning/10 px-3 py-2 text-sm">
+        <span class="badge badge-sm badge-soft badge-warning">Unsaved</span>
+        <span class="font-medium">1 field changed</span>
+        <span class="badge badge-sm badge-ghost">Needs backend</span>
+        <div class="ml-auto flex gap-2">
+          <button class="btn btn-sm btn-ghost">Discard</button>
+          <button class="btn btn-sm btn-success">Save network</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</aside>
+</div>

@@ -1,0 +1,80 @@
+<!-- wf: name="game" title="Game page" -->
+<p class="wf-note mb-4">Primary object: the game Valheim. Primary action: Add config. Reached from the Games pane's Open game page, not from the tree. Game-level defaults (the grey "Game default" badge everywhere) are edited here; Actions lists the game commands every config inherits and opens the same actions editor at game level. The level path above the header (Games, then each level as a colored dot and name) opens that object's full page; only Games returns to the tree. Save safety as on <a href="#/config-patches" class="link">config file patches</a>: editing a default shows the unsaved-changes bar (count, Discard, Save; none at rest, as here); name and default environment save atomically as one game version; leaving with a dirty draft asks first; a stale version opens a merge like the <a href="#/config-patches-conflict" class="link">save conflict</a>; a duplicate variable name blocks Save and keeps the draft; a failed save keeps it with Retry. History opens the version list; a deleted game is restorable there. <span class="badge badge-sm badge-ghost">Needs backend</span>: versions, history, soft delete.</p>
+<nav class="flex flex-wrap items-center gap-2 text-sm mb-3" aria-label="Level path">
+  <a href="#/fleet" class="link-hover text-base-content/70">Games</a>
+  <span class="text-base-content/50">›</span>
+  <span class="flex items-center gap-2 font-semibold" title="Game"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Valheim</span>
+</nav>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Game</span>
+  <h1 class="text-2xl font-semibold">Valheim</h1>
+  <span class="badge badge-soft badge-success">2 running</span>
+  <span class="text-sm text-base-content/70">v3, saved by alex 9d ago</span>
+  <div class="ml-auto flex gap-2">
+    <a href="#/config-patches-history" class="btn btn-ghost">History</a>
+    <button class="btn btn-primary">Add config</button>
+  </div>
+</div>
+
+<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+  <section class="min-w-0 space-y-6">
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <h2 class="card-title">Configs</h2>
+        <table class="table table-sm">
+          <thead><tr><th>Config</th><th>Deployments</th><th>Mods</th><th></th></tr></thead>
+          <tbody>
+            <tr class="hover"><td><a href="#/config" class="link font-semibold">vanilla</a></td><td><span class="badge badge-sm badge-soft badge-success">1 running</span> <span class="badge badge-sm badge-soft badge-neutral">1 stopped</span></td><td>QoL Plugins</td><td class="text-right"><button class="btn btn-sm btn-ghost">Duplicate</button></td></tr>
+            <tr class="hover"><td><a href="#/config" class="link font-semibold">modded-plus</a></td><td><span class="badge badge-sm badge-soft badge-success">1 running</span></td><td>QoL Plugins</td><td class="text-right"><button class="btn btn-sm btn-ghost">Duplicate</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center"><h2 class="card-title">Default environment</h2><button class="btn btn-sm btn-ghost ml-auto">Add variable</button></div>
+        <p class="text-sm text-base-content/70">Every config starts from these. A config can set its own value.</p>
+        <table class="table table-sm">
+          <thead><tr><th>Variable</th><th>Default</th><th>Set by configs</th></tr></thead>
+          <tbody>
+            <tr class="hover"><td class="font-mono">TZ</td><td><input class="input input-sm font-mono" value="Etc/UTC"></td><td class="text-base-content/70">None</td></tr>
+            <tr class="hover"><td class="font-mono">SERVER_PUBLIC</td><td><input class="input input-sm font-mono" value="false"></td><td><a href="#/config" class="link">vanilla</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center"><h2 class="card-title">Actions</h2><a href="#/config-actions" class="btn btn-sm btn-ghost ml-auto">Edit actions</a></div>
+        <p class="text-sm text-base-content/70">Game commands every config inherits. A config can override or hide one, or add its own.</p>
+        <ul class="rounded-box border border-base-300 divide-y divide-base-300 text-sm">
+          <li class="flex flex-wrap items-center gap-2 px-3 py-2"><span class="font-medium">Save world</span><span class="font-mono text-base-content/70">save</span><span class="badge badge-sm badge-soft badge-neutral">Game</span></li>
+          <li class="flex flex-wrap items-center gap-2 px-3 py-2"><span class="font-medium">Broadcast message</span><span class="font-mono text-base-content/70">say {message}</span><span class="badge badge-sm badge-soft badge-neutral">Game</span><span class="text-base-content/70">overridden by vanilla</span></li>
+          <li class="flex flex-wrap items-center gap-2 px-3 py-2"><span class="font-medium">Enable dev commands</span><span class="font-mono text-base-content/70">devcommands</span><span class="badge badge-sm badge-soft badge-neutral">Game</span><span class="badge badge-sm badge-ghost">Confirms</span><span class="text-base-content/70">hidden by vanilla</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border-2 border-error/40">
+      <div class="card-body gap-3">
+        <h2 class="card-title text-error">Danger zone</h2>
+        <p class="text-sm">Delete Valheim, its 2 configs, and their 3 deployments. Running deployments are stopped. Volumes on the hosts are kept. The game and its configs stay restorable from History <span class="badge badge-sm badge-ghost">Needs backend</span>.</p>
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="checkbox"> I understand 2 running servers stop now</label>
+        <div><button class="btn btn-error">Delete game</button></div>
+      </div>
+    </div>
+  </section>
+
+  <aside class="space-y-4">
+    <div class="card bg-base-100 border border-base-300">
+      <dl class="card-body grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
+        <dt class="text-base-content/70">Name</dt><dd>Valheim</dd>
+        <dt class="text-base-content/70">Configs</dt><dd>2</dd>
+        <dt class="text-base-content/70">Libraries</dt><dd><a href="#/workshop" class="link">4 in Workshop</a></dd>
+        <dt class="text-base-content/70">Backups</dt><dd><a href="#/backup-schedules" class="link">2 schedules</a></dd>
+      </dl>
+    </div>
+  </aside>
+</div>

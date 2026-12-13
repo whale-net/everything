@@ -1,0 +1,119 @@
+<!-- wf: name="volume-files" title="Deployment: volume files" -->
+<p class="wf-note mb-4">Primary object: the files in one deployment's volume (world on host-01). Primary action: Upload. <span class="badge badge-sm badge-ghost">Needs backend</span> for the whole screen: it needs a host-side file API (list, read, write, upload, zip download, and read files inside backup archives). Reached from Browse files on the deployment's Volumes card and on the volume editor's "Where the data lives" rows. Left: folders. Right: files, then the selected file. Text files preview with line numbers and an Edit toggle; edits show a diff before Save. Binary files (.db, .fwl) show metadata and Download only. Viewing is always allowed; writing while the server runs needs a checkbox. Text edit save safety: the file is the atomic scope and its content hash is the version, so if the game or another user changed it since you opened it, Save stops and shows both sides like the <a href="#/config-patches-conflict" class="link">save conflict</a>; leaving with a dirty draft asks first; a failed write keeps the draft with Retry; the write goes to a temp file and is renamed into place. Delete moves the file to a per-volume trash, and History is the backups list below plus that trash. A file managed by a <a href="#/config-patches" class="link">config file patch</a> is edited there, not here.</p>
+<nav class="flex flex-wrap items-center gap-2 text-sm mb-3" aria-label="Level path">
+  <a href="#/fleet" class="link-hover text-base-content/70">Games</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/game" class="flex items-center gap-2 link-hover text-base-content/70" title="Game"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Valheim</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/config" class="flex items-center gap-2 link-hover text-base-content/70" title="Config"><span class="size-2 rounded-full bg-primary inline-block"></span>vanilla</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/deployment" class="flex items-center gap-2 link-hover text-base-content/70" title="Deployment"><span class="size-2 rounded-full bg-accent inline-block"></span>host-01</a>
+  <span class="text-base-content/50">›</span>
+  <span class="flex items-center gap-2 font-semibold" title="Volume"><span class="size-2 rounded-full border border-base-content/50 inline-block"></span>world</span>
+</nav>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full border border-base-content/50 inline-block"></span>Volume on host-01</span>
+  <h1 class="text-2xl font-semibold">world</h1>
+  <span class="badge badge-sm badge-ghost">Bind</span>
+  <span class="font-mono text-sm">/srv/manman/sgc-prod-41/world</span>
+  <span class="text-sm text-base-content/70">212 MB</span>
+  <span class="badge badge-sm badge-ghost">Needs backend</span>
+  <div class="ml-auto flex gap-2">
+    <button class="btn btn-ghost">Download all (zip)</button>
+    <button class="btn btn-primary">Upload files or zip</button>
+  </div>
+</div>
+
+<div role="alert" class="alert alert-soft alert-warning text-sm mb-4">
+  <span>vanilla on host-01 is <strong>running</strong>. The game can overwrite files here while it runs (it rewrites Midgard.db on every save). Stop it before changing files; viewing is fine.</span>
+  <a href="#/deployment" class="btn btn-sm btn-soft btn-error">Stop deployment</a>
+</div>
+
+<div class="grid gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
+  <nav>
+    <ul class="menu bg-base-100 rounded-box border border-base-300 w-full">
+      <li class="menu-title font-mono">/config/worlds_local</li>
+      <li><a class="menu-active font-mono">/ <span class="badge badge-sm badge-ghost">7</span></a></li>
+      <li><a class="font-mono">old_worlds/ <span class="badge badge-sm badge-ghost">2</span></a></li>
+    </ul>
+    <button class="btn btn-sm btn-ghost mt-2">New folder</button>
+  </nav>
+
+  <section class="min-w-0 space-y-6">
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-sm text-base-content/70">1 selected</span>
+          <button class="btn btn-sm btn-ghost">Download</button>
+          <button class="btn btn-sm btn-ghost">Rename</button>
+          <details class="dropdown">
+            <summary class="btn btn-sm btn-soft btn-error">Delete</summary>
+            <div class="dropdown-content z-10 w-72 rounded-box border border-base-300 bg-base-100 p-3 space-y-2 text-sm">
+              <p>Move adminlist.txt to this volume's trash on host-01; restore it from there or from a backup. <span class="badge badge-sm badge-ghost">Needs backend</span></p>
+              <label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm"> Delete it while host-01 is running</label>
+              <button class="btn btn-sm btn-error">Delete file</button>
+            </div>
+          </details>
+        </div>
+        <div class="overflow-x-auto">
+        <table class="table table-sm">
+          <thead><tr><th></th><th>Name</th><th>Size</th><th>Modified</th><th>Type</th><th></th></tr></thead>
+          <tbody>
+            <tr class="hover"><td><input type="checkbox" class="checkbox checkbox-sm"></td><td class="font-mono">Midgard.db</td><td>208 MB</td><td class="text-base-content/70">14m ago</td><td class="text-base-content/70">World save, binary</td><td class="text-right"><button class="btn btn-sm btn-ghost">Download</button></td></tr>
+            <tr class="hover"><td><input type="checkbox" class="checkbox checkbox-sm"></td><td class="font-mono">Midgard.fwl</td><td>1 KB</td><td class="text-base-content/70">14m ago</td><td class="text-base-content/70">World metadata, binary</td><td class="text-right"><button class="btn btn-sm btn-ghost">Download</button></td></tr>
+            <tr class="hover"><td><input type="checkbox" class="checkbox checkbox-sm"></td><td class="font-mono">Midgard.db.old</td><td>206 MB</td><td class="text-base-content/70">1h ago</td><td class="text-base-content/70">Previous save, binary</td><td class="text-right"><button class="btn btn-sm btn-ghost">Download</button></td></tr>
+            <tr class="hover"><td><input type="checkbox" class="checkbox checkbox-sm"></td><td class="font-mono">Midgard.fwl.old</td><td>1 KB</td><td class="text-base-content/70">1h ago</td><td class="text-base-content/70">Previous metadata, binary</td><td class="text-right"><button class="btn btn-sm btn-ghost">Download</button></td></tr>
+            <tr class="hover bg-primary/10"><td><input type="checkbox" class="checkbox checkbox-sm" checked></td><td class="font-mono">adminlist.txt</td><td>1 KB</td><td class="text-base-content/70">3d ago</td><td>Text</td><td class="text-right"><span class="badge badge-sm badge-soft badge-warning">Editing</span></td></tr>
+            <tr class="hover"><td><input type="checkbox" class="checkbox checkbox-sm"></td><td><span class="font-mono">permittedlist.txt</span> <a href="#/config-patches" class="badge badge-sm badge-soft badge-primary">Managed by config patch</a></td><td>1 KB</td><td class="text-base-content/70">3h ago</td><td>Text</td><td class="text-right"><a href="#/config-patches" class="btn btn-sm btn-ghost">Edit patch</a></td></tr>
+            <tr class="hover"><td><input type="checkbox" class="checkbox checkbox-sm"></td><td class="font-mono">bannedlist.txt</td><td>0 KB</td><td class="text-base-content/70">9d ago</td><td>Text</td><td></td></tr>
+          </tbody>
+        </table>
+        </div>
+        <p class="text-sm text-base-content/70">permittedlist.txt is rewritten from <a href="#/config-patches" class="link">vanilla's config file patch</a> on every start; edits here are replaced then.</p>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="card-title font-mono">adminlist.txt</h2>
+          <span class="badge badge-sm badge-soft badge-warning">1 unsaved change</span>
+          <span class="text-sm text-base-content/70">1 KB, modified 3d ago</span>
+          <label class="flex items-center gap-2 text-sm ml-auto">Edit <input type="checkbox" class="toggle toggle-sm" checked></label>
+        </div>
+        <div class="grid md:grid-cols-2 gap-3">
+          <textarea class="textarea w-full font-mono text-sm" rows="5"># Steam IDs, one per line
+76561198000000001
+76561198000000002
+76561198000000077</textarea>
+          <div class="rounded-box border border-base-300 bg-base-200 font-mono text-sm">
+            <div class="px-3 py-1 text-base-content/70 font-sans">Changes</div>
+            <div class="grid grid-cols-[2rem_1rem_1fr] px-3"><span class="text-base-content/50">1</span><span></span><span># Steam IDs, one per line</span></div>
+            <div class="grid grid-cols-[2rem_1rem_1fr] px-3"><span class="text-base-content/50">2</span><span></span><span>76561198000000001</span></div>
+            <div class="grid grid-cols-[2rem_1rem_1fr] px-3 bg-error/10"><span class="text-base-content/50">3</span><span class="text-error">-</span><span>76561198000000042</span></div>
+            <div class="grid grid-cols-[2rem_1rem_1fr] px-3 bg-success/10"><span class="text-base-content/50">3</span><span class="text-success">+</span><span>76561198000000002</span></div>
+            <div class="grid grid-cols-[2rem_1rem_1fr] px-3 bg-success/10"><span class="text-base-content/50">4</span><span class="text-success">+</span><span>76561198000000077</span></div>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 text-sm">
+          <label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm"> Write while host-01 is running</label>
+          <span class="text-base-content/70">Edited from the copy read 2m ago.</span>
+          <button class="btn btn-sm btn-ghost ml-auto">Discard</button>
+          <button class="btn btn-sm btn-success">Save file</button>
+        </div>
+
+        <details class="rounded-box border border-base-300 p-3 text-sm">
+          <summary class="font-medium">Restore this file from a backup</summary>
+          <table class="table table-sm mt-2">
+            <thead><tr><th>Backup</th><th>Size</th><th>Compared with now</th><th></th></tr></thead>
+            <tbody>
+              <tr class="hover"><td>1h 14m ago</td><td>1 KB</td><td class="text-base-content/70">Same</td><td class="text-right"><button class="btn btn-sm btn-ghost">View</button></td></tr>
+              <tr class="hover"><td>4d ago</td><td>1 KB</td><td>2 lines differ</td><td class="text-right"><button class="btn btn-sm btn-ghost">View</button><button class="btn btn-sm btn-soft btn-error">Restore this version</button></td></tr>
+            </tbody>
+          </table>
+          <p class="text-base-content/70">Versions found in the last 30 backups of world. Restoring opens the diff above before anything is written.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+</div>

@@ -1,0 +1,123 @@
+<!-- wf: name="deployment-patches" title="Deployment: config file patches" -->
+<p class="wf-note mb-4">Primary object: one config file (ops.json) as host-01 gets it. Primary action: Save changes in the unsaved bar, blocked here because the draft would not parse. The same editor as the <a href="#/config-patches" class="link">config page's</a>, scoped to one deployment: config patches show read-only with a link up; only host-01's own patches are editable, and they apply last, so they win. JSON files take ops by JSON Pointer (add, replace, remove: the renderer's json_patch) or a merge object (json_merge_patch); YAML takes a merge object; anything else falls back to Text. Validate before write: a draft that would not parse blocks Save with the error inline, and the draft stays as typed. Shown: the Diff tab (base template vs rendered). <span class="badge badge-sm badge-ghost">Needs backend</span>: today the API joins config and deployment patch text with a newline, so two JSON or YAML patches on one file make invalid input and the session fails to start; each patch must be applied in turn. Promote needs an atomic move.</p>
+<nav class="flex flex-wrap items-center gap-2 text-sm mb-3" aria-label="Level path">
+  <a href="#/fleet" class="link-hover text-base-content/70">Games</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/game" class="flex items-center gap-2 link-hover text-base-content/70" title="Game"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Minecraft</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/config" class="flex items-center gap-2 link-hover text-base-content/70" title="Config"><span class="size-2 rounded-full bg-primary inline-block"></span>vanilla</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/deployment" class="flex items-center gap-2 link-hover text-base-content/70" title="Deployment"><span class="size-2 rounded-full bg-accent inline-block"></span>host-01</a>
+  <span class="text-base-content/50">›</span>
+  <span class="font-semibold">Config files</span>
+</nav>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-accent inline-block"></span>Deployment</span>
+  <h1 class="text-2xl font-semibold">host-01 config files</h1>
+  <span class="badge badge-sm badge-soft badge-success">Running</span>
+  <span class="badge badge-sm badge-soft badge-warning">Needs restart</span>
+  <span class="text-sm text-base-content/70">Started 3h ago; vanilla v7 saved 1h ago</span>
+  <div class="ml-auto flex gap-2">
+    <a href="#/config-patches-history" class="btn btn-ghost">History</a>
+    <button class="btn btn-ghost">Restart</button>
+  </div>
+</div>
+<div class="flex flex-wrap items-center gap-3 rounded-box border border-error bg-error/10 px-3 py-2 mb-4 text-sm">
+  <span class="badge badge-sm badge-soft badge-warning">Unsaved</span>
+  <span><span class="font-medium">1 patch changed</span> <span class="text-base-content/70">since host-01 v3.</span></span>
+  <span class="text-error">Fix 1 error to save. Your draft is kept.</span>
+  <div class="ml-auto flex gap-2">
+    <button class="btn btn-sm btn-ghost">Discard</button>
+    <button class="btn btn-sm btn-success btn-disabled">Save changes</button>
+  </div>
+</div>
+
+<div class="grid gap-6 lg:grid-cols-[minmax(16rem,1fr)_minmax(0,3fr)]">
+  <section class="min-w-0 space-y-4">
+    <div class="space-y-2">
+      <div class="flex items-center gap-2 text-sm">
+        <span class="size-2 rounded-full border border-base-content/50 inline-block"></span>
+        <span class="font-semibold">data</span><span class="font-mono text-base-content/70">/data</span>
+        <a href="#/config-volumes" class="btn btn-sm btn-ghost ml-auto">Edit volumes</a>
+      </div>
+      <div class="ml-1 border-l border-base-300 pl-3 space-y-2">
+        <a href="#/config-patches" class="block rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm hover:bg-base-200">
+          <span class="flex flex-wrap items-center gap-2"><span class="font-mono font-medium">server.properties</span><span class="badge badge-sm badge-ghost">properties</span></span>
+          <span class="flex flex-wrap items-center gap-2 text-base-content/70"><span class="size-2 rounded-full bg-primary inline-block"></span>3<span class="size-2 rounded-full bg-accent inline-block"></span>1 here<span class="badge badge-sm badge-soft badge-warning">Conflict</span></span>
+        </a>
+        <a class="block rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm hover:bg-base-200">
+          <span class="flex flex-wrap items-center gap-2"><span class="font-mono font-medium">whitelist.json</span><span class="badge badge-sm badge-ghost">json</span></span>
+          <span class="flex flex-wrap items-center gap-2 text-base-content/70"><span class="size-2 rounded-full bg-primary inline-block"></span>1<span>· none here</span></span>
+        </a>
+        <a class="block rounded-box border border-primary bg-primary/10 px-3 py-2 text-sm hover:bg-base-200">
+          <span class="flex flex-wrap items-center gap-2"><span class="font-mono font-medium">ops.json</span><span class="badge badge-sm badge-ghost">json</span><span class="badge badge-sm badge-soft badge-error">1 error</span></span>
+          <span class="flex flex-wrap items-center gap-2 text-base-content/70"><span class="size-2 rounded-full bg-accent inline-block"></span>1 here only</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <section class="min-w-0 space-y-4">
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="card-title font-mono">ops.json</h2>
+          <span class="badge badge-sm badge-ghost">json</span>
+          <span class="text-sm text-base-content/70">writes <span class="font-mono">/data/ops.json</span></span>
+          <div class="ml-auto join"><button class="btn btn-sm join-item btn-active">Ops</button><button class="btn btn-sm join-item">Merge object</button><button class="btn btn-sm join-item">Text</button></div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 text-sm"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span><span class="text-xs text-base-content/70">Game</span><span class="font-medium">Base template</span><span class="font-mono text-base-content/70">[ ]</span><a href="#/game" class="btn btn-sm btn-ghost ml-auto">Edit on game</a></div>
+        <div class="flex flex-wrap items-center gap-2 text-sm"><span class="size-2 rounded-full bg-primary inline-block"></span><span class="text-xs text-base-content/70">Config</span><span class="font-medium">vanilla patches</span><span class="text-base-content/70">None</span><a href="#/config-patches" class="btn btn-sm btn-ghost ml-auto">Edit on vanilla</a></div>
+
+        <div class="space-y-2">
+          <div class="flex flex-wrap items-center gap-2 text-sm"><span class="size-2 rounded-full bg-accent inline-block"></span><span class="text-xs text-base-content/70">Deployment</span><span class="font-medium">host-01 patches</span></div>
+          <div class="ml-1 border-l border-base-300 pl-3 space-y-2">
+            <div class="rounded-box border border-error p-3 space-y-2">
+              <div class="flex flex-wrap items-center gap-2 text-sm"><span class="opacity-60" aria-hidden="true">⋮⋮</span><span class="font-medium">Patch 1</span><span class="text-base-content/70">Admins on this server</span><span class="badge badge-sm badge-soft badge-warning">Unsaved</span><button class="btn btn-sm btn-soft btn-primary ml-auto">Promote to vanilla</button><span class="badge badge-sm badge-ghost">Needs backend</span><button class="btn btn-sm btn-ghost">Delete</button></div>
+              <table class="table table-sm">
+                <thead><tr><th>Op</th><th>JSON Pointer</th><th>Value</th><th></th></tr></thead>
+                <tbody>
+                  <tr><td><select class="select select-sm"><option selected>add</option><option>replace</option><option>remove</option></select></td><td><input class="input input-sm w-full font-mono" value="/-"></td><td><input class="input input-sm w-full font-mono" value='{"name": "Steve_Builds", "uuid": "069a79f4-…", "level": 4}'></td><td></td></tr>
+                  <tr><td><select class="select select-sm"><option>add</option><option selected>replace</option><option>remove</option></select></td><td><input class="input input-sm w-full font-mono" value="/0/level"></td><td><input class="input input-sm w-full font-mono input-warning" value='"3"'></td><td><span class="badge badge-sm badge-soft badge-warning">Type mismatch</span> <span class="text-xs text-base-content/70">level is a number; this is text.</span></td></tr>
+                  <tr><td><select class="select select-sm"><option selected>add</option><option>replace</option><option>remove</option></select></td><td><input class="input input-sm w-full font-mono" value="/-"></td><td><input class="input input-sm w-full font-mono input-error" value='{"name": "Alex_Mod", "level": 2'></td><td><span class="badge badge-sm badge-soft badge-error">Invalid JSON</span> <span class="text-xs text-base-content/70">Missing closing brace at character 32.</span></td></tr>
+                </tbody>
+              </table>
+              <button class="btn btn-sm btn-ghost">Add op</button>
+            </div>
+            <button class="btn btn-sm btn-ghost">Add patch</button>
+          </div>
+        </div>
+
+        <div role="alert" class="alert alert-soft alert-info text-sm">
+          <span>Adding a vanilla patch to this file will stop host-01 from starting until each patch is applied in turn. <span class="badge badge-sm badge-ghost">Needs backend</span></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="card-title">Preview</h2>
+          <span class="badge badge-sm badge-ghost">Needs backend</span>
+          <div role="tablist" class="tabs tabs-border">
+            <a role="tab" class="tab" href="#/config-patches">Rendered</a>
+            <a role="tab" class="tab tab-active">Diff</a>
+          </div>
+          <span class="text-sm text-base-content/70 ml-auto">Base template vs last valid draft</span>
+        </div>
+        <div class="overflow-x-auto rounded-box border border-base-300">
+          <table class="table table-xs font-mono">
+            <tbody>
+              <tr class="bg-error/10"><td class="text-base-content/50">−</td><td></td><td>[]</td></tr>
+              <tr class="bg-success/10"><td class="text-base-content/50">+</td><td></td><td>[</td></tr>
+              <tr class="bg-success/10"><td class="text-base-content/50">+</td><td><span class="badge badge-xs badge-ghost gap-1"><span class="size-2 rounded-full bg-accent inline-block"></span>P1 ops 1–2</span></td><td>&nbsp;&nbsp;{ "level": "3", "name": "Steve_Builds", "uuid": "069a79f4-…" }</td></tr>
+              <tr class="bg-success/10"><td class="text-base-content/50">+</td><td></td><td>]</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="text-sm text-base-content/70">Op 3 is left out until it is valid JSON. Running on host-01 now: <span class="font-mono">[]</span>, so this needs a restart.</p>
+      </div>
+    </div>
+  </section>
+</div>
