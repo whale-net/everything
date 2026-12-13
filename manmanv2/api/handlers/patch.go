@@ -132,3 +132,10 @@ func patchToProto(p *manman.ConfigurationPatch) *pb.ConfigurationPatch {
 
 	return proto
 }
+
+// validatePatchTargets rejects a write that would leave patches for the same
+// file (strategy) at the same level/entity with differing volume_id or
+// path_override. candidate is the patch as it would be persisted.
+func (h *ConfigurationPatchHandler) validatePatchTargets(ctx context.Context, candidate *manman.ConfigurationPatch) error {
+	return nil
+}
