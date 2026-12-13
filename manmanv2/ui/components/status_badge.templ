@@ -1,0 +1,27 @@
+package components
+
+import "strings"
+
+// StatusBadgeClass maps a status to its daisyUI badge color: green for
+// running/healthy, yellow for transitional, red for failures, grey otherwise.
+func StatusBadgeClass(status string) string {
+	base := "badge badge-sm badge-soft "
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "running", "active", "online", "success", "succeeded", "completed", "ready", "healthy":
+		return base + "badge-success"
+	case "pending", "starting", "stopping", "queued", "in_progress", "installing", "draining", "drained", "warning":
+		return base + "badge-warning"
+	case "crashed", "failed", "error", "lost", "unhealthy":
+		return base + "badge-error"
+	case "deployed", "scheduled":
+		return base + "badge-primary"
+	default:
+		return base + "badge-neutral"
+	}
+}
+
+// StatusBadge renders one status as a daisyUI badge for any row kind
+// (game, config, deployment, session, backup, host).
+templ StatusBadge(status string) {
+	<span class={ StatusBadgeClass(status) }>{ status }</span>
+}

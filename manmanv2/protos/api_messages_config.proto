@@ -66,6 +66,8 @@ message CreateConfigurationPatchRequest {
   string patch_content = 4;
   string patch_format = 5;  // "properties", "json_merge_patch", etc.
   int32 patch_order = 6;    // Application order (lower = earlier = lower priority), default 0
+  optional int64 volume_id = 7;       // Target volume; unset = strategy default
+  optional string path_override = 8;  // Target path relative to the volume; unset = strategy default
 }
 
 message CreateConfigurationPatchResponse {
@@ -77,6 +79,8 @@ message UpdateConfigurationPatchRequest {
   string patch_content = 2;
   string patch_format = 3;
   int32 patch_order = 4;  // Application order (lower = earlier = lower priority)
+  optional int64 volume_id = 5;       // Unset = keep current target volume
+  optional string path_override = 6;  // Unset = keep current path override
 }
 
 message UpdateConfigurationPatchResponse {

@@ -1,0 +1,40 @@
+package components
+
+// SettingSource is the level a displayed setting value comes from.
+type SettingSource string
+
+const (
+	SourceGameDefault        SettingSource = "game"
+	SourceConfig             SettingSource = "config"
+	SourceDeploymentOverride SettingSource = "deployment"
+)
+
+// SourceLabel is the user-facing name of a setting source.
+func SourceLabel(src SettingSource) string {
+	switch src {
+	case SourceGameDefault:
+		return "Game default"
+	case SourceConfig:
+		return "Config"
+	case SourceDeploymentOverride:
+		return "Deployment override"
+	default:
+		return string(src)
+	}
+}
+
+func sourceBadgeClass(src SettingSource) string {
+	switch src {
+	case SourceConfig:
+		return "badge badge-sm badge-soft badge-primary"
+	case SourceDeploymentOverride:
+		return "badge badge-sm badge-soft badge-accent"
+	default:
+		return "badge badge-sm badge-soft badge-neutral"
+	}
+}
+
+// SourceBadge marks a setting as Game default, Config, or Deployment override.
+templ SourceBadge(src SettingSource) {
+	<span class={ sourceBadgeClass(src) }>{ SourceLabel(src) }</span>
+}
