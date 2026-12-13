@@ -165,6 +165,7 @@ go_test(
         "backup_test.go",
         "converters_test.go",
         "drain_cordon_test.go",
+        "patch_target_test.go",
         "patch_test.go",
         "pending_restart_reaper_test.go",
         "registration_test.go",
