@@ -161,6 +161,8 @@ schedule, so `gh workflow run` always does real work), and Bazel isn't set
 up on the runner yet (Phase 2 needs it). CI runs the full suite on
 `renovate/**` branches because `changed-targets` drops `*.lock` files and can't
 attribute `go.mod`/`go.sum`.
+Security fixes bypass `prConcurrentLimit`, so `vulnerabilityAlerts` groups them
+into one PR per manager (e.g. `renovate/gomod-security-fixes`).
 
 Original plan:
 

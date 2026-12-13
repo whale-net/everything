@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/whale-net/everything/libs/go/s3"
@@ -163,12 +164,11 @@ func (h *BackupHandler) DeleteBackup(ctx context.Context, req *pb.DeleteBackupRe
 		return nil, status.Errorf(codes.NotFound, "backup not found: %v", err)
 	}
 
-	// Extract S3 key from URL (format: s3://bucket/key)
-	if backup.S3URL == nil {
+		if backup.S3URL == nil {
 		slog.Warn("backup delete rejected: no S3 URL", "backup_id", req.BackupId)
 		return nil, status.Error(codes.FailedPrecondition, "backup has no S3 URL")
 	}
-	s3Key, err := extractS3Key(*backup.S3URL)
+	s3Key, err := extractS3Key(*backup.S3URL, h.bucket())
 	if err != nil {
 		slog.Warn("backup delete rejected: invalid S3 URL", "backup_id", req.BackupId, "s3_url", *backup.S3URL, "error", err)
 		return nil, status.Errorf(codes.Internal, "invalid S3 URL: %v", err)
@@ -207,7 +207,7 @@ func (h *BackupHandler) GetBackupDownloadURL(ctx context.Context, req *pb.GetBac
 	if backup.S3URL == nil {
 		return nil, status.Error(codes.FailedPrecondition, "backup has no S3 URL")
 	}
-	s3Key, err := extractS3Key(*backup.S3URL)
+	s3Key, err := extractS3Key(*backup.S3URL, h.bucket())
 	if err != nil {
 		slog.Warn("backup download rejected: invalid S3 URL", "backup_id", req.BackupId, "s3_url", *backup.S3URL, "error", err)
 		return nil, status.Errorf(codes.Internal, "invalid S3 URL: %v", err)
@@ -265,33 +265,37 @@ func backupToProto(b *manman.Backup) *pb.Backup {
 	return pbBackup
 }
 
-// extractS3Key extracts the key from an S3 URL
-// Example: "s3://bucket/path/to/file.tar.gz" -> "path/to/file.tar.gz"
-func extractS3Key(s3URL string) (string, error) {
+// extractS3Key returns the object key for a stored backup S3 URL.
+//
+// Two formats exist in the backups table and both must keep working:
+//   - "s3://<key>" -- what the host writes today (manmanv2/host/backup.go):
+//     it only knows the key, not the bucket, e.g. "s3://backups/5/1/21871.tar.gz".
+//   - "s3://<bucket>/<key>" -- bucket-qualified form.
+//
+// The leading segment is stripped only when it equals the configured bucket;
+// otherwise the whole remainder is the key. Treating the first segment as a
+// bucket unconditionally dropped the "backups/" prefix and produced
+// NoSuchKey on download / a no-op delete (argok8s#334 follow-up).
+func extractS3Key(s3URL, bucket string) (string, error) {
 	const prefix = "s3://"
-	if len(s3URL) < len(prefix) {
-		return "", fmt.Errorf("invalid S3 URL: too short")
-	}
-
-	if s3URL[:len(prefix)] != prefix {
+	if !strings.HasPrefix(s3URL, prefix) {
 		return "", fmt.Errorf("invalid S3 URL: must start with s3://")
 	}
-
-	// Remove "s3://bucket/" to get just the key
-	remainder := s3URL[len(prefix):]
-
-	// Find first slash after bucket name
-	slashIdx := -1
-	for i, c := range remainder {
-		if c == '/' {
-			slashIdx = i
-			break
-		}
+	key := strings.TrimPrefix(s3URL, prefix)
+	if bucket != "" {
+		key = strings.TrimPrefix(key, bucket+"/")
 	}
-
-	if slashIdx == -1 {
+	if key == "" || key == bucket {
 		return "", fmt.Errorf("invalid S3 URL: no key found")
 	}
+	return key, nil
+}
 
-	return remainder[slashIdx+1:], nil
+// bucket returns the configured S3 bucket, or "" when no client is wired
+// (unit tests construct the handler with a nil s3Client).
+func (h *BackupHandler) bucket() string {
+	if h.s3Client == nil {
+		return ""
+	}
+	return h.s3Client.GetBucket()
 }
