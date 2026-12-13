@@ -172,6 +172,19 @@
   font-size: var(--text-xs);
 }
 
+/* Badges keep one weight wherever they sit (a badge inside a heading must
+ * not turn bold). */
+.badge {
+  font-weight: 500;
+}
+
+/* Neutral is the near-black nav color on dark themes, so a soft neutral
+ * badge (Stopped, Offline, Not deployed) would be dark text on dark. */
+[data-theme="night"] .badge-soft.badge-neutral,
+[data-theme="oled"] .badge-soft.badge-neutral {
+  --badge-color: oklch(72% 0.015 262);
+}
+
 /* Kit additions */
 
 /* daisyUI's .btn-ghost sets its own `color` (falling back to

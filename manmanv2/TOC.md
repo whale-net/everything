@@ -16,6 +16,7 @@ Active game server orchestration platform. Split-plane architecture: cloud contr
 - [ui/DESIGN_SYSTEM.md](ui/DESIGN_SYSTEM.md) — HTMX + Go template design system and component library
 - [ui/design/wireframes/README.md](ui/design/wireframes/README.md) — Clickable design wireframes for the UI redesign (assembled by `//tools/wireframe`)
 - [ui/design/wireframes-spa/README.md](ui/design/wireframes-spa/README.md) — SPA workspace proposal: game/config/deployment tree with quick look, config and deployment pages
+- [ui/design/wireframes-spa/SAVE_SAFETY.md](ui/design/wireframes-spa/SAVE_SAFETY.md) — save-safety model for every editor (versions, conflicts, history, soft delete), backend pieces, known bugs, and the no-data-loss test plan
 - [ui/HANDLER_MIGRATION.md](ui/HANDLER_MIGRATION.md) — Migrating handlers to the current pattern
 - [processor/README.md](processor/README.md) — Event processor overview
 - [processor/VERIFICATION.md](processor/VERIFICATION.md) — Verifying processor behavior

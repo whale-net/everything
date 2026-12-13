@@ -1,7 +1,7 @@
 <!-- wf: name="brief" title="Brief" -->
 <div class="max-w-4xl space-y-6">
   <div class="flex items-center gap-3">
-    <h1 class="text-2xl font-bold">ManMan SPA proposal</h1>
+    <h1 class="text-2xl font-semibold">ManMan SPA proposal</h1>
     <span class="badge badge-soft badge-warning">Draft</span>
     <a href="#/fleet" class="btn btn-primary ml-auto">Open the Games workspace</a>
   </div>
@@ -20,12 +20,14 @@
   <div class="card bg-base-100 border border-base-300">
     <div class="card-body">
       <h2 class="card-title">Object tree</h2>
-      <pre class="bg-base-200 rounded-box p-4 text-sm font-mono">Game            edit defaults, add config, delete
-└─ Config       edit, duplicate, deploy to a server, attach library
-   └─ Deployment start, stop, restart, run action, back up, override
+      <pre class="bg-base-200 rounded-box p-4 text-sm font-mono">Game            edit defaults, define actions, add config, delete
+└─ Config       edit, duplicate, deploy, attach library, override/hide/add actions
+   └─ Deployment start, stop, restart, run actions, back up, override
       └─ Session  view logs (observation only; no player data)</pre>
-      <p class="text-sm">The tree is the navigation. Selecting any row opens a <strong>quick look</strong> pane beside the tree (never over it). The quick look has the most useful facts and actions, plus <em>Open full page</em> for the config editor or the deployment page.</p>
-      <p class="text-sm"><strong>Paired rows.</strong> When a config has exactly one deployment, the config row and the deployment row merge into one row with a link marker. Selecting it opens a combined quick look with a <em>Config</em> and a <em>Deployment</em> half. Adding a second deployment splits them apart.</p>
+      <p class="text-sm">The tree is the navigation, with <strong>one selection model</strong>: clicking a game, config, deployment, or paired row selects it and fills the <strong>quick look</strong> pane beside the tree (never over it). Nothing in the tree leaves the page. Full pages open only from the pane's solid <em>Open game page</em>, <em>Open config page</em>, or <em>Open deployment page</em>.</p>
+      <p class="text-sm">The pane <strong>nests</strong> the same way the tree does: the game holds the config, which holds the deployment. Ancestors are one-line rows you can click to select that level; the selected level is expanded with its facts and actions.</p>
+      <p class="text-sm"><strong>Paired rows.</strong> When a config has exactly one deployment, the config row and the deployment row merge into one row with a Paired tag. Selecting it shows one paired block: the config line, then the deployment expanded. Adding a second deployment splits them apart.</p>
+      <p class="text-sm"><strong>Actions</strong> are game commands sent to a live server. The game defines them; a config inherits them and can override, hide, or add its own. Deployments run them. Back up now is a backup, not a game command, so it lives with backups.</p>
     </div>
   </div>
 
@@ -34,9 +36,9 @@
       <h2 class="card-title">Where does a setting live?</h2>
       <p class="text-sm">The core problem today is not knowing where to edit. Every setting is shown with its <strong>source layer</strong> badge, everywhere it appears:</p>
       <div class="flex flex-wrap gap-2">
-        <span class="badge badge-soft badge-neutral">Game default</span>
-        <span class="badge badge-soft badge-primary">Config</span>
-        <span class="badge badge-soft badge-accent">Deployment override</span>
+        <span class="badge badge-sm badge-soft badge-neutral">Game default</span>
+        <span class="badge badge-sm badge-soft badge-primary">Config</span>
+        <span class="badge badge-sm badge-soft badge-accent">Deployment override</span>
       </div>
       <p class="text-sm">The deployment page shows the <em>effective</em> value with its source. Clicking a config-sourced value jumps to that field in the config editor; <em>Override here</em> creates a deployment override. The config editor lists which deployments override each field.</p>
     </div>
@@ -44,25 +46,43 @@
 
   <div class="card bg-base-100 border border-base-300">
     <div class="card-body">
+      <h2 class="card-title">Volumes and their data</h2>
+      <p class="text-sm">A volume is <strong>defined on the config</strong> (name, type, container path, host subfolder, read-only, backup schedule with its ordered pre-backup actions) and edited in the <a class="link" href="#/config-volumes">volumes editor</a>. The <strong>data is per deployment</strong>: each one has its own folder or Docker volume, shown with location, size and last backup on its Settings tab, where it can be browsed, restored, copied or wiped. Data nobody uses any more shows on the host under Servers.</p>
+      <p class="text-sm">Renaming a volume or switching Bind and Named points every deployment at a new, empty location; the editor stops and asks whether to move the data or start empty.</p>
+      <div class="flex flex-wrap items-center gap-2 text-sm">
+        <span class="badge badge-sm badge-ghost">Needs backend</span><span>the design needs an API or host feature that doesn't exist yet; the wireframe doubles as a backlog.</span>
+        <span class="badge badge-sm badge-ghost">API exists</span><span>the RPC is there but no UI uses it.</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card bg-base-100 border border-base-300">
+    <div class="card-body">
       <h2 class="card-title">Shared patterns</h2>
       <dl class="grid grid-cols-[10rem_1fr] gap-y-2 text-sm">
-        <dt class="font-semibold">Where am I</dt><dd>The page title matches its sidebar label (Games, Activity, Servers, Backups, Workshop). Detail pages add breadcrumbs that start from that label and follow the object tree. The built app marks the current sidebar item with <code>menu-active</code>; this static shell can't.</dd>
-        <dt class="font-semibold">Page header</dt><dd>Title, summary badges, then one solid primary action at the right. Other header actions are ghost buttons.</dd>
-        <dt class="font-semibold">List and quick look</dt><dd>Games, Servers and Backups share it: filters above the list as a button group, the selected row tinted primary, and a pane beside it with a context line, name, status badge and close. The pane gets its own single solid action.</dd>
+        <dt class="font-semibold">Where am I</dt><dd>The page title matches its sidebar label (Games, Activity, Servers, Backups, Workshop). The built app marks the current sidebar item with <code>menu-active</code>; this static shell can't.</dd>
+        <dt class="font-semibold">Levels</dt><dd>Each level has a small dot in its color, matching the setting-source badges, next to a muted <code>text-xs</code> label: <span class="inline-flex items-center gap-1"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Game</span> grey (<code>bg-base-content/40</code>, since neutral is near-black in dark themes), <span class="inline-flex items-center gap-1"><span class="size-2 rounded-full bg-primary inline-block"></span>Config</span> primary, <span class="inline-flex items-center gap-1"><span class="size-2 rounded-full bg-accent inline-block"></span>Deployment</span> accent, <span class="inline-flex items-center gap-1"><span class="size-2 rounded-full border border-base-content/50 inline-block"></span>Volume</span> a hollow neutral dot, since a volume is defined on the config but holds data per deployment. Nesting is a thin <code>border-base-300</code> guide line with an indent, like a code editor. No colored borders.</dd>
+        <dt class="font-semibold">Selection</dt><dd>Game, config, deployment and paired rows are one family of plain card rows: same border, same hover. Unselected rows show a faded dot. The selected row is tinted primary with a primary border; its ancestors get <code>bg-base-200</code> and a full-color dot, so the chain reads at a glance. Row actions (Start, Stop, Restart, Deploy) stay on the row.</dd>
+        <dt class="font-semibold">Nested pane</dt><dd>One card. Ancestors: one line (dot, level label, name, one fact) with a hover background, linking to select that level in the tree. The selected level sits below them, indented behind a guide line, expanded with its one solid primary, Open … page. Nothing selected: a hint to select a game, config, or deployment.</dd>
+        <dt class="font-semibold">Level path</dt><dd>Full pages replace breadcrumbs with <em>Games › Valheim › vanilla › host-01</em>: each level is a muted dot-and-name link to that object's full page (Game, Config, Deployment page, or the volumes editor for a volume); only Games returns to the tree. The current object is plain semibold text. The page header carries the level dot and label before the title.</dd>
+        <dt class="font-semibold">Actions</dt><dd>One list: name, last result badge, muted time; then a description and the level badge where it's defined. Input opens inline only when chosen; disruptive ones carry a Confirms tag and ask first. Disabled with a reason while the server is down. Edited in the actions editor.</dd>
+        <dt class="font-semibold">Page header</dt><dd>Level dot and label, title, summary badges, then one solid primary action at the right. Other header actions are ghost buttons.</dd>
+        <dt class="font-semibold">Status order</dt><dd>Name, then its status badge, then muted detail (time, exit code). Only actions sit at the far right.</dd>
+        <dt class="font-semibold">List and quick look</dt><dd>Games, Servers and Backups share it: filters above the list as a button group, the selected row tinted primary, and a pane beside it with a context line, name, status badge and close. Pane actions are small soft or ghost buttons.</dd>
         <dt class="font-semibold">Tabs</dt><dd>Facets of one object that stay on that object (deployment, backups, workshop). Never a jump to another section.</dd>
-        <dt class="font-semibold">Buttons</dt><dd>Start, restart, deploy, save and retry are green. Create, view and open are indigo. Stop, drain, delete and restore are red: solid only as the page's primary or final confirm, outline otherwise. Row and section actions are small ghost buttons.</dd>
+        <dt class="font-semibold">Buttons</dt><dd>Start, restart, deploy, save and retry are green. Create, view and open are indigo. Stop, drain, delete and restore are red. Solid only for the page header's primary action, the quick look's Open … page, or a final confirm; every other colored action is a small soft button. Restart is green when it recovers a crash, a ghost button otherwise. Neutral row and section actions are small ghost buttons.</dd>
         <dt class="font-semibold">Destructive</dt><dd>One row: confirm dialog with specific text. Whole object or data loss: danger zone or inline reveal with a checkbox acknowledgement.</dd>
         <dt class="font-semibold">Attention</dt><dd>Red counts in the sidebar and top bar link to the thing that needs you.</dd>
         <dt class="font-semibold">Color meaning</dt><dd>Yellow: needs attention but is safe to ignore for now. Red: cannot be ignored, or not safe to click casually. Accent: a deployment override (where a setting lives, not a problem).</dd>
-        <dt class="font-semibold">Save buttons</dt><dd>Form save appears only when there are unsaved changes.</dd>
+        <dt class="font-semibold">Save safety</dt><dd>Every editor follows <a class="link" href="#/config-patches">config file patches</a>: an unsaved-changes bar (count, Discard, Save) only while dirty; a prompt before leaving a dirty draft; one atomic save per editor scope carrying the version it was edited from, so a stale save opens the <a class="link" href="#/config-patches-conflict">merge</a> instead of overwriting; validation errors block Save and keep the draft; a failed save keeps it with Retry; History lists versions, and deletes are soft and restorable there. Spec: <code>SAVE_SAFETY.md</code>.</dd>
       </dl>
       <div class="flex flex-wrap items-center gap-2 text-sm">
-        <span class="font-semibold mr-2">Status badges</span>
-        <span class="badge badge-soft badge-success">Running, Online, Completed</span>
-        <span class="badge badge-soft badge-warning">Starting, Draining, Installing, Stale</span>
-        <span class="badge badge-soft badge-error">Crashed, Failed</span>
-        <span class="badge badge-soft badge-neutral">Stopped, Offline, Off</span>
-        <span class="badge badge-ghost">Tags: Paired, Manual, UDP</span>
+        <span class="font-semibold">Status badges</span>
+        <span class="badge badge-sm badge-soft badge-success">Running, Online, Completed</span>
+        <span class="badge badge-sm badge-soft badge-warning">Starting, Draining, Installing, Stale</span>
+        <span class="badge badge-sm badge-soft badge-error">Crashed, Failed</span>
+        <span class="badge badge-sm badge-soft badge-neutral">Stopped, Offline, Off</span>
+        <span class="badge badge-sm badge-ghost">Tags: Paired, Manual, UDP</span>
       </div>
     </div>
   </div>
@@ -72,19 +92,21 @@
       <h2 class="card-title">Archetype</h2>
       <p class="text-sm"><strong>Workspace</strong>: left sidebar, full-width content. Replaces the console top nav and its <code>max-w-6xl</code> column. Dashboard and Games merge into one Games workspace (tree plus quick look). Config and Deployment get their own full pages with tabs and a properties rail.</p>
       <ul class="list-disc ml-5 text-sm">
+        <li><a class="link" href="#/fleet-game">Games workspace, game selected</a></li>
         <li><a class="link" href="#/fleet">Games workspace, deployment selected</a></li>
         <li><a class="link" href="#/fleet-config">Games workspace, config selected</a></li>
-        <li><a class="link" href="#/fleet-paired">Games workspace, paired config and deployment selected</a></li>
+        <li><a class="link" href="#/fleet-paired">Games workspace, paired config and deployment selected</a>; <a class="link" href="#/fleet-none">nothing selected</a></li>
         <li><a class="link" href="#/game">Game page</a>: game defaults, configs, delete game</li>
-        <li><a class="link" href="#/config">Config page</a></li>
+        <li><a class="link" href="#/config">Config page</a>; <a class="link" href="#/config-actions">actions editor</a> (also used at game level); <a class="link" href="#/config-volumes">volumes editor</a> with the data guard</li>
+        <li><a class="link" href="#/config-patches">Config file patches</a>; <a class="link" href="#/config-patches-conflict">save conflict</a>; <a class="link" href="#/deployment-patches">deployment patches</a>; <a class="link" href="#/config-patches-history">history</a></li>
         <li><a class="link" href="#/deployment">Deployment page</a></li>
-        <li><a class="link" href="#/deployment-settings">Deployment page, settings tab</a>; <a class="link" href="#/deployment-sessions">sessions tab</a></li>
+        <li><a class="link" href="#/deployment-settings">Deployment page, settings tab</a> (volumes and data); <a class="link" href="#/volume-files">volume file browser</a>; <a class="link" href="#/deployment-sessions">sessions tab</a></li>
         <li><a class="link" href="#/activity">Activity</a>: live sessions and history, observation only; <a class="link" href="#/session">session page</a> with logs</li>
-        <li><a class="link" href="#/servers">Servers</a>: hosts with drain and a manage pane (Admin)</li>
+        <li><a class="link" href="#/servers">Servers</a>: hosts with drain and a manage pane, including data left on the host (Admin)</li>
         <li><a class="link" href="#/backups">Backups</a>: runs with detail and a restore proposal; <a class="link" href="#/backup-schedules">schedules</a> index</li>
         <li><a class="link" href="#/workshop">Workshop</a>: libraries, <a class="link" href="#/workshop-installs">installs</a>, <a class="link" href="#/workshop-cache">host cache</a></li>
       </ul>
-      <p class="text-sm text-base-content/70">Operate pages come from the manmanv2 krill capabilities (C8 to C13, C15, C16, C28 to C36). Actions get no page of their own: they live on the config. The gamer view (C25) is deferred.</p>
+      <p class="text-sm text-base-content/70">Operate pages come from the manmanv2 krill capabilities (C8 to C13, C15, C16, C28 to C36). Actions are edited in the actions editor, reached from the config or game page. The gamer view (C25) is deferred.</p>
     </div>
   </div>
 </div>

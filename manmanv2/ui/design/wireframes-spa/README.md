@@ -12,6 +12,10 @@ bazel run //tools/wireframe -- --dir manmanv2/ui/design/wireframes-spa --title "
 open manmanv2/ui/design/wireframes-spa/preview.html
 ```
 
+Every editor follows one save model (draft, unsaved bar, version conflict,
+history, soft delete); its implementation spec and test plan are in
+[SAVE_SAFETY.md](SAVE_SAFETY.md).
+
 `preview.html` is generated and gitignored. Workflow:
 `.claude/skills/wireframe/SKILL.md`. The earlier console-layout proposal is in
 `../wireframes/`.

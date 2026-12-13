@@ -1,0 +1,134 @@
+<!-- wf: name="config-actions" title="Config page: actions editor" -->
+<p class="wf-note mb-4">Primary object: one action (Broadcast message) on the config vanilla. Primary action: Save changes, in the unsaved-changes bar shown only while the draft is dirty. A full page, not a blade: parameters, preview and inheritance need room. Left: the list, split into actions inherited from the game and the config's own; drag handles set the order deployments show. Right: the selected action's form with a live preview. The game page opens this same editor at game level: the path ends at the game and there is no inherited group. Save safety as on <a href="#/config-patches" class="link">config file patches</a>: the whole list (order, overrides, hides, own actions and their parameters) saves atomically as one version; leaving or switching scope with a dirty draft asks first. Shown: a save that hit a newer version, stopped before writing; Review opens the same merge as the <a href="#/config-patches-conflict" class="link">save conflict</a>. A template that references an undefined parameter blocks Save; a failed save keeps the draft with Retry. Deleted actions are already soft-deleted; restoring one from History <span class="badge badge-sm badge-ghost">Needs backend</span>, as do versions and atomic list save.</p>
+<nav class="flex flex-wrap items-center gap-2 text-sm mb-3" aria-label="Level path">
+  <a href="#/fleet" class="link-hover text-base-content/70">Games</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/game" class="flex items-center gap-2 link-hover text-base-content/70" title="Game"><span class="size-2 rounded-full bg-base-content/40 inline-block"></span>Valheim</a>
+  <span class="text-base-content/50">›</span>
+  <a href="#/config" class="flex items-center gap-2 link-hover text-base-content/70" title="Config"><span class="size-2 rounded-full bg-primary inline-block"></span>vanilla</a>
+  <span class="text-base-content/50">›</span>
+  <span class="font-semibold">Actions</span>
+</nav>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <span class="flex items-center gap-2 text-xs text-base-content/70"><span class="size-2 rounded-full bg-primary inline-block"></span>Config</span>
+  <h1 class="text-2xl font-semibold">vanilla actions</h1>
+  <span class="text-sm text-base-content/70">v4, saved by alex 3d ago</span>
+  <div class="ml-auto flex gap-2">
+    <a href="#/config-patches-history" class="btn btn-ghost">History</a>
+    <button class="btn btn-ghost">Add action</button>
+  </div>
+</div>
+<div role="alert" class="alert alert-soft alert-warning mb-3 text-sm">
+  <span><span class="font-semibold">sam saved v5 at 14:32, after you opened v4.</span> Nothing was overwritten and your draft is safe.</span>
+  <a href="#/config-patches-conflict" class="btn btn-sm btn-soft btn-primary">Review and merge</a>
+</div>
+<div class="flex flex-wrap items-center gap-3 rounded-box border border-warning bg-warning/10 px-3 py-2 mb-4 text-sm">
+  <span class="badge badge-sm badge-soft badge-warning">Unsaved</span>
+  <span><span class="font-medium">1 action changed</span> <span class="text-base-content/70">since v4. Saves together, or not at all.</span></span>
+  <span class="badge badge-sm badge-ghost">Needs backend</span>
+  <div class="ml-auto flex gap-2">
+    <button class="btn btn-sm btn-ghost">Discard</button>
+    <button class="btn btn-sm btn-success btn-disabled">Save changes</button>
+  </div>
+</div>
+
+<div class="grid gap-6 lg:grid-cols-[minmax(18rem,2fr)_minmax(0,3fr)]">
+  <section class="min-w-0 space-y-4">
+    <div class="space-y-2">
+      <div class="flex items-center gap-2"><h2 class="font-semibold">From game Valheim</h2><span class="badge badge-sm badge-soft badge-neutral">Game</span><a href="#/game" class="btn btn-sm btn-ghost ml-auto">Edit on game</a></div>
+      <div class="space-y-2">
+        <a class="flex flex-wrap items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm hover:bg-base-200">
+          <span class="opacity-60" aria-hidden="true">⋮⋮</span><span class="font-medium">Save world</span><span class="font-mono text-base-content/70">save</span><span class="badge badge-sm badge-ghost">Pre-backup 1</span>
+        </a>
+        <a class="flex flex-wrap items-center gap-2 rounded-box border border-primary bg-primary/10 px-3 py-2 text-sm hover:bg-base-200">
+          <span class="opacity-60" aria-hidden="true">⋮⋮</span><span class="font-medium">Broadcast message</span><span class="badge badge-sm badge-soft badge-primary">Overridden here</span><span class="badge badge-sm badge-soft badge-warning">Unsaved</span>
+        </a>
+        <a class="flex flex-wrap items-center gap-2 rounded-box border border-dashed border-base-300 bg-base-100 px-3 py-2 text-sm text-base-content/70 hover:bg-base-200">
+          <span class="opacity-60" aria-hidden="true">⋮⋮</span><span class="font-medium line-through">Enable dev commands</span><span class="badge badge-sm badge-soft badge-neutral">Hidden here</span><span class="btn btn-sm btn-ghost ml-auto">Show</span>
+        </a>
+      </div>
+    </div>
+
+    <div class="space-y-2">
+      <div class="flex items-center gap-2"><h2 class="font-semibold">This config's own</h2><span class="badge badge-sm badge-soft badge-primary">Config</span></div>
+      <div class="space-y-2">
+        <a class="flex flex-wrap items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm hover:bg-base-200">
+          <span class="opacity-60" aria-hidden="true">⋮⋮</span><span class="font-medium">Reset raids</span><span class="font-mono text-base-content/70">resetevents</span><span class="badge badge-sm badge-ghost">Confirms</span>
+        </a>
+        <button class="btn btn-sm btn-ghost">Add action</button>
+      </div>
+    </div>
+
+    <p class="text-sm text-base-content/70">Order here is the order on every deployment. Pre-backup actions run in their own order, set on the <a href="#/config-volumes" class="link">volume's backup schedule</a>.</p>
+  </section>
+
+  <section class="min-w-0 card bg-base-100 border border-base-300">
+    <div class="card-body gap-4">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="card-title">Broadcast message</h2>
+        <span class="badge badge-sm badge-soft badge-primary">Config</span>
+        <span class="text-sm text-base-content/70">overrides the game's version</span>
+        <button class="btn btn-sm btn-ghost ml-auto">Revert to game</button>
+      </div>
+      <div class="rounded-box border border-base-300 bg-base-200 p-3 text-sm">
+        <span class="text-base-content/70">Game version:</span> <span class="font-mono">say {message}</span>
+      </div>
+
+      <div class="grid md:grid-cols-2 gap-4">
+        <label class="fieldset"><span class="fieldset-legend">Button label</span><input class="input w-full" value="Broadcast message"></label>
+        <label class="fieldset"><span class="fieldset-legend">Description</span><input class="input w-full" value="Shows a message to everyone online."></label>
+      </div>
+      <label class="fieldset">
+        <span class="fieldset-legend">Command template</span>
+        <input class="input w-full font-mono input-warning" value="say [Midgard] {message}">
+        <span class="label">Sent to the server console. Each <span class="font-mono">{name}</span> is a parameter below.</span>
+      </label>
+
+      <div class="space-y-2">
+        <div class="flex items-center gap-2"><h3 class="font-semibold">Parameters</h3><button class="btn btn-sm btn-ghost ml-auto">Add parameter</button></div>
+        <table class="table table-sm">
+          <thead><tr><th>Name</th><th>Label</th><th>Type</th><th>Required</th><th>Default</th><th></th></tr></thead>
+          <tbody>
+            <tr>
+              <td class="font-mono">message</td>
+              <td><input class="input input-sm w-full" value="Message"></td>
+              <td><select class="select select-sm"><option selected>Text</option><option>Number</option><option>Choice</option></select></td>
+              <td><input type="checkbox" class="checkbox checkbox-sm" checked></td>
+              <td><input class="input input-sm w-full" placeholder="None"></td>
+              <td class="text-right"><button class="btn btn-sm btn-ghost">Remove</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="grid md:grid-cols-2 gap-4">
+        <label class="flex items-start gap-3 text-sm">
+          <input type="checkbox" class="toggle toggle-sm">
+          <span><span class="font-medium">Ask to confirm before running</span><br><span class="text-base-content/70">For commands that disrupt players, like resets or kicks.</span></span>
+        </label>
+        <div class="text-sm">
+          <div class="font-medium">Pre-backup</div>
+          <div class="text-base-content/70">Not used before backups. Save world runs first on the <a href="#/config-volumes" class="link">world volume</a>; commands with required parameters can't be used there.</div>
+        </div>
+      </div>
+
+      <div class="rounded-box border border-dashed border-base-300 p-3 space-y-2">
+        <div class="flex items-center gap-2"><h3 class="font-semibold">Preview</h3><span class="text-sm text-base-content/70">as a deployment shows it</span></div>
+        <div class="flex items-center gap-3 rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm">
+          <div class="min-w-0 flex-1">
+            <div class="font-medium">Broadcast message</div>
+            <div class="flex flex-wrap items-center gap-2 text-base-content/70">Shows a message to everyone online. <span class="badge badge-xs badge-soft badge-primary">Config</span></div>
+          </div>
+          <span class="btn btn-sm btn-ghost">Run…</span>
+        </div>
+        <label class="fieldset py-0"><span class="fieldset-legend">Message (sample)</span><input class="input input-sm w-full" value="Restarting in 5 minutes"></label>
+        <div class="text-sm"><span class="text-base-content/70">Sends:</span> <span class="font-mono">say [Midgard] Restarting in 5 minutes</span></div>
+      </div>
+
+      <div class="border-t border-base-300 pt-3 flex flex-wrap items-center gap-2 text-sm">
+        <span class="text-base-content/70">Don't want this on vanilla at all?</span>
+        <button class="btn btn-sm btn-ghost">Hide on this config</button>
+      </div>
+    </div>
+  </section>
+</div>
