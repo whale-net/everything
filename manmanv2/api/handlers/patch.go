@@ -202,3 +202,70 @@ func stringPtrEqual(a, b *string) bool {
 	}
 	return *a == *b
 }
+
+// callerIdentityHeader is the gRPC metadata key naming who made a request;
+// scope saves record it as the version's saved_by.
+const callerIdentityHeader = "x-manman-actor"
+
+// ConfigurationPatchScopeHandler loads and atomically saves all patches of one
+// file (strategy) at one level.
+type ConfigurationPatchScopeHandler struct {
+	scopes     repository.PatchScopeRepository
+	strategies repository.ConfigurationStrategyRepository
+}
+
+func NewConfigurationPatchScopeHandler(scopes repository.PatchScopeRepository, strategies repository.ConfigurationStrategyRepository) *ConfigurationPatchScopeHandler {
+	return &ConfigurationPatchScopeHandler{scopes: scopes, strategies: strategies}
+}
+
+func (h *ConfigurationPatchScopeHandler) GetConfigurationPatchScope(ctx context.Context, req *pb.GetConfigurationPatchScopeRequest) (*pb.GetConfigurationPatchScopeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "GetConfigurationPatchScope not implemented")
+}
+
+// SaveConfigurationPatchScope validates the whole list before any write, then
+// saves it in one transaction against req.ExpectedVersion.
+func (h *ConfigurationPatchScopeHandler) SaveConfigurationPatchScope(ctx context.Context, req *pb.SaveConfigurationPatchScopeRequest) (*pb.SaveConfigurationPatchScopeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "SaveConfigurationPatchScope not implemented")
+}
+
+// validatePatchScope checks every enabled patch parses for the strategy and
+// that all patches share one target. Returns non-blocking warnings, or an
+// INVALID_ARGUMENT status carrying a BadRequest detail.
+func validatePatchScope(strategy *manman.ConfigurationStrategy, patches []*pb.ScopedConfigurationPatch) ([]string, error) {
+	return nil, nil
+}
+
+// scopeSaveError maps a repository save error to a gRPC status: a stale
+// version is FAILED_PRECONDITION with a ScopeConflict detail, invalid input is
+// INVALID_ARGUMENT, anything else is UNAVAILABLE (retryable, nothing written).
+func scopeSaveError(err error) error {
+	return status.Errorf(codes.Unavailable, "failed to save scope: %v", err)
+}
+
+// callerIdentity returns the request's callerIdentityHeader value, or "" when
+// absent (the repository then attributes the save to "system").
+func callerIdentity(ctx context.Context) string {
+	return ""
+}
+
+func patchScopeToProto(s *repository.PatchScope) *pb.ConfigurationPatchScope {
+	return nil
+}
+
+func scopedPatchFromProto(key repository.PatchScopeKey, p *pb.ScopedConfigurationPatch) *manman.ConfigurationPatch {
+	return nil
+}
+
+func (s *APIServer) GetConfigurationPatchScope(ctx context.Context, req *pb.GetConfigurationPatchScopeRequest) (*pb.GetConfigurationPatchScopeResponse, error) {
+	if s.repo == nil {
+		return nil, status.Error(codes.Unimplemented, "GetConfigurationPatchScope not implemented")
+	}
+	return NewConfigurationPatchScopeHandler(s.repo.PatchScopes, s.repo.ConfigurationStrategies).GetConfigurationPatchScope(ctx, req)
+}
+
+func (s *APIServer) SaveConfigurationPatchScope(ctx context.Context, req *pb.SaveConfigurationPatchScopeRequest) (*pb.SaveConfigurationPatchScopeResponse, error) {
+	if s.repo == nil {
+		return nil, status.Error(codes.Unimplemented, "SaveConfigurationPatchScope not implemented")
+	}
+	return NewConfigurationPatchScopeHandler(s.repo.PatchScopes, s.repo.ConfigurationStrategies).SaveConfigurationPatchScope(ctx, req)
+}

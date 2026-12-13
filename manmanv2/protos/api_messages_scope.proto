@@ -84,6 +84,9 @@ message SaveConfigurationPatchScopeRequest {
 
 message SaveConfigurationPatchScopeResponse {
   ConfigurationPatchScope scope = 1;  // As stored, with the resulting version
+  // Non-blocking findings, e.g. a patch key absent from the strategy's base
+  // template. The save succeeded.
+  repeated string warnings = 2;
 }
 
 // ----------------------------------------------------------------------------
