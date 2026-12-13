@@ -3,13 +3,11 @@ package pages
 import (
 	"fmt"
 
-	"github.com/whale-net/everything/libs/go/htmxui"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
-	"github.com/whale-net/everything/manmanv2/ui/components"
 )
 
-// BackupRunDetailData backs "/backups/runs/{backup_id}" (root plan #2777,
-// task #2814 -- FR6): a single backup run's diagnosable detail. Unlike
+// BackupRunDetailData backs the Backups page's run detail pane: a single
+// backup run's diagnosable detail. Unlike
 // BackupRunsFragmentData's BackupListItem rows, GetBackup returns the bare
 // Backup with no display-context fields, so ServerGameConfigName/
 // VolumeName/BackupConfigLabel are resolved separately
@@ -17,7 +15,6 @@ import (
 // empty if resolution failed or found nothing -- the template then falls
 // back to the raw id rather than showing a blank field.
 type BackupRunDetailData struct {
-	Layout components.LayoutData
 	Backup *manmanpb.Backup
 
 	ServerGameConfigName string
@@ -103,65 +100,5 @@ func backupRunS3State(backup *manmanpb.Backup) (url string, hasURL bool, reason 
 		return "", false, "No S3 object was created -- this run failed before completing."
 	default:
 		return "", false, "No S3 object recorded for this run."
-	}
-}
-
-// BackupRunDetail renders a single backup run (FR6): a failed backup must
-// be diagnosable from this page alone, so error_message renders verbatim
-// (no truncation) whenever the run failed, and trigger origin/S3 state
-// follow the same honesty rules as the fleet-wide list (backups.templ's
-// backupRunOrigin, this file's backupRunS3State).
-templ BackupRunDetail(data BackupRunDetailData) {
-	@components.Layout(data.Layout) {
-		@components.HeroHeader(fmt.Sprintf("Backup run #%d", data.Backup.BackupId), "Diagnose a single backup run without a database query") {
-		}
-		<div class="bg-base-100 rounded-box border border-base-300 p-5 mb-6">
-			<div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
-				<div>
-					<div class="text-xs font-semibold text-base-content/60 uppercase tracking-wider mb-1">Status</div>
-					<div>
-						@htmxui.Badge(data.Backup.Status, statusBadgeVariant(data.Backup.Status), htmxui.BadgeSizeSM, true, nil)
-					</div>
-				</div>
-				@backupRunDetailField("Origin", backupRunOrigin(data.Backup))
-				@backupRunDetailField("Deployment", backupRunDeploymentDisplay(data))
-				@backupRunDetailField("Volume", backupRunVolumeDisplay(data))
-				@backupRunDetailField("Backup Config", backupRunConfigDisplay(data))
-				@backupRunDetailField("Created", timeAgo(data.Backup.CreatedAt))
-				@backupRunDetailField("Size", backupRunSize(data.Backup))
-			</div>
-		</div>
-		<div class="bg-base-100 rounded-box border border-base-300 p-5 mb-6">
-			<h2 class="text-lg font-semibold mb-3">S3 location</h2>
-			if url, hasURL, reason := backupRunS3State(data.Backup); hasURL {
-				<p class="font-mono break-all text-base-content/80 mb-3">{ url }</p>
-				<a href={ templ.URL(fmt.Sprintf("/backups/runs/%d/download", data.Backup.BackupId)) } class="btn btn-sm btn-primary">Download</a>
-			} else {
-				<p class="text-base-content/60">{ reason }</p>
-			}
-		</div>
-		if data.Backup.Status == "failed" {
-			<div class="bg-base-100 rounded-box border border-error/50 p-5 mb-6">
-				<h2 class="text-lg font-semibold mb-3 text-error">Error</h2>
-				<pre class="whitespace-pre-wrap text-sm text-error">{ data.Backup.ErrorMessage }</pre>
-			</div>
-		}
-		<div class="bg-base-100 rounded-box border border-base-300 p-5">
-			<h2 class="text-lg font-semibold mb-1">Pre-backup Actions</h2>
-			if data.HasBackupConfig {
-				<p class="text-base-content/60 text-sm mb-3">Actions configured for this run's BackupConfig, not a per-run execution record -- this schema does not track which Actions actually ran for a given backup.</p>
-				if len(data.Actions) == 0 {
-					<p class="text-base-content/60">No Actions attached to this BackupConfig.</p>
-				} else {
-					<ol class="list-decimal list-inside space-y-1">
-						for _, action := range data.Actions {
-							<li>{ action.Name }</li>
-						}
-					</ol>
-				}
-			} else {
-				<p class="text-base-content/60">None -- this is a manual backup with no BackupConfig.</p>
-			}
-		</div>
 	}
 }

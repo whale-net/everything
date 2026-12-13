@@ -51,7 +51,7 @@ Columns:
 | `/servers/` | GET | `handleServerDetailRedirect` | Legacy server detail | redirect | retired -> redirect to /infrastructure?manage={id} (Servers quick look, [50-servers](design/wireframes-spa/screens/50-servers.html)) |
 | `/infrastructure` | GET | `handleInfrastructure` | Hosts list with manage panel | page | Servers, [50-servers](design/wireframes-spa/screens/50-servers.html) |
 | `/infrastructure/` | GET, POST | `handleInfrastructureAction` | Host drain/undrain/address/port ranges (see below) | mutation | Servers quick look, [50-servers](design/wireframes-spa/screens/50-servers.html) |
-| `/workshop` | GET | `handleWorkshopPage` | Workshop page (libraries, addons, installs tabs) | page | Workshop, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop` | GET | `handleWorkshopPage` | Workshop page (Libraries, Installs, Host cache tabs via ?tab=) | page | Workshop, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
 | `/workshop/library` | GET | `handleWorkshopLibraryRedirect` | Legacy library page | redirect | retired -> redirect to /workshop ([70-workshop](design/wireframes-spa/screens/70-workshop.html)) |
 | `/workshop/search` | GET | `handleWorkshopSearch` | Search Steam Workshop | fragment | Workshop add-addon search, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
 | `/workshop/addon` | GET | `handleWorkshopAddonDetail` | Addon detail | fragment | Workshop addon quick look, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |

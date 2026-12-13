@@ -30,6 +30,7 @@ go_test(
     srcs = [
         "activity_test.go",
         "backups_test.go",
+        "backups_workspace_test.go",
         "config_editor_test.go",
         "daisyui_migration_test.go",
         "deployment_page_test.go",
@@ -43,6 +44,7 @@ go_test(
         "sessions_deployment_row_test.go",
         "sessions_live_test.go",
         "sgc_env_overrides_test.go",
+        "workshop_workspace_test.go",
     ],
     embed = [":pages"],
     deps = [

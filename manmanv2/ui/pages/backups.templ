@@ -12,33 +12,6 @@ import (
 	"github.com/whale-net/everything/manmanv2/ui/components"
 )
 
-// BackupsPageData drives the fleet-wide /backups surface (root plan #2777,
-// task #2812 -- FR1, FR3, FR4). This page owns the shell (nav entry, tab
-// strip, gRPC client wrappers) so #2813/#2814/#2815/#2816 can each add one
-// capability without re-litigating layout -- see this file's doc comment on
-// BackupRunsFragmentData for the "Backup runs" tab #2812 fills in, and on
-// BackupConfigsFragmentData for the "Backup configs" tab #2816 fills in.
-type BackupsPageData struct {
-	Layout components.LayoutData
-	Runs   BackupRunsFragmentData
-	// FilterOptions backs the filter bar's name-based pickers (SGC, volume,
-	// BackupConfig) -- resolved once per full "/backups" page render, not
-	// per "/backups/runs" fragment swap, since the filter bar itself lives
-	// outside "#backup-runs-panel" and is never re-rendered by a swap.
-	FilterOptions BackupRunsFilterOptions
-	// Configs backs the "Backup configs" tab's initial (unfiltered,
-	// first-page) render -- handlers_backups_fleet.go builds this the same
-	// way it builds Runs, from a ListBackupConfigsFleet call, so the
-	// initial page load and every subsequent "/backups/configs" htmx
-	// fragment swap render identically.
-	Configs BackupConfigsFragmentData
-	// ConfigFilterOptions backs the "Backup configs" tab's filter bar
-	// name-based pickers (Volume, GameConfig), mirroring FilterOptions --
-	// resolved once per full "/backups" page render since that filter bar
-	// also lives outside "#backup-configs-panel".
-	ConfigFilterOptions BackupConfigsFilterOptions
-}
-
 // BackupConfigsFilterOptions holds the fleet-wide name-based picker options
 // for the "Backup configs" tab's filter bar (handlers_backups_fleet.go's
 // backupConfigsFilterOptions), mirroring BackupRunsFilterOptions' shape.
@@ -102,74 +75,6 @@ type BackupRunsFilterValues struct {
 // ListBackupsRequest.status's documented values
 // (api_messages_backup.proto: "pending|running|completed|failed").
 var backupRunStatuses = []string{"pending", "running", "completed", "failed"}
-
-// BackupsPage is the fleet-wide backup management surface (FR1), registered
-// at "/backups" (handlers_backups_fleet.go). Two tabs from the start,
-// switched client-side (no navigation, matching game_detail.templ's
-// activeTab pattern): "Backup runs" (#2812, FR3/FR4) and "Backup configs"
-// (#2816, FR9-FR11) -- both tabs' content is already rendered on page load,
-// so switching costs no request.
-templ BackupsPage(data BackupsPageData) {
-	@components.Layout(data.Layout) {
-		<style>
-			[x-cloak] { display: none !important; }
-		</style>
-		@backupTriggerBladeOpenerScript()
-		@components.HeroHeader("Backups", "Fleet-wide backup runs and schedules -- every deployment, no per-deployment page required") {
-		}
-		<div x-data="{ activeTab: 'runs' }">
-			<div role="tablist" class="tabs tabs-bordered mb-6" data-backups-tabs>
-				<button
-					type="button"
-					role="tab"
-					id="tab-btn-backup-runs"
-					class="tab tab-lg"
-					:class="{ 'tab-active font-semibold': activeTab === 'runs' }"
-					@click="activeTab = 'runs'"
-				>
-					Backup runs
-				</button>
-				<button
-					type="button"
-					role="tab"
-					id="tab-btn-backup-configs"
-					class="tab tab-lg"
-					:class="{ 'tab-active font-semibold': activeTab === 'configs' }"
-					@click="activeTab = 'configs'"
-				>
-					Backup configs
-				</button>
-			</div>
-			<div id="tab-panel-backup-runs" x-show="activeTab === 'runs'">
-				<div class="flex justify-end mb-4">
-					<button type="button" data-open-blade-template="backup-trigger-blade-template" class="btn btn-primary btn-sm">
-						+ Trigger backup
-					</button>
-				</div>
-				@backupRunsFilterBar(data.Runs.Filter, data.FilterOptions)
-				<div id="backup-runs-panel">
-					@BackupRunsFragment(data.Runs)
-				</div>
-			</div>
-			<div id="tab-panel-backup-configs" x-show="activeTab === 'configs'" x-cloak>
-				@backupConfigsFilterBar(data.Configs.Filter, data.ConfigFilterOptions)
-				<div id="backup-configs-panel">
-					@BackupConfigsFragment(data.Configs)
-				</div>
-			</div>
-		</div>
-		<!-- Trigger-backup Blade (task #2813, FR5). See BackupTriggerFormPlaceholder's doc comment for why its body is a lazy hx-get rather than pre-rendered data. -->
-		<template id="backup-trigger-blade-template">
-			@components.Blade(components.BladeData{
-				ID:       "backup-trigger-blade",
-				Title:    "Trigger backup",
-				Subtitle: "Start a backup run for any deployment and BackupConfig pair (FR5)",
-			}) {
-				@BackupTriggerFormPlaceholder()
-			}
-		</template>
-	}
-}
 
 // backupTriggerBladeOpenerScript is games.templ's data-open-blade-template
 // click delegate, duplicated here rather than shared -- see
@@ -293,19 +198,20 @@ templ BackupRunsFragment(data BackupRunsFragmentData) {
 	}
 }
 
-// backupRunRow is one BackupListItem's row (FR3): deployment/volume names
-// come from the item's own display-context fields (#2809), not a per-row
-// lookup. Each row links to "/backups/runs/{backup_id}" (task #2814, FR6)
-// so a Server Manager can drill into a single run -- e.g. a failed one --
-// without a database query. The trailing delete button (FR7, FR8, task
-// #2815) posts to handleBackupRunDelete, which always re-renders this same
-// fragment: a successful delete drops the row, a FailedPrecondition/
-// NotFound response leaves it in place with an inline notice above the
-// table.
+// backupRunRow is one run's row. The deployment link opens the run's detail
+// pane in place (full-page fallback via BackupRunSelectURL); Delete
+// re-renders this fragment with an inline notice on failure.
 templ backupRunRow(item *manmanpb.BackupListItem) {
 	<tr>
 		<td>
-			<a href={ templ.URL(fmt.Sprintf("/backups/runs/%d", item.Backup.BackupId)) } class="link link-primary">{ item.ServerGameConfigName }</a>
+			<a
+				href={ templ.SafeURL(BackupRunSelectURL(item.Backup.BackupId)) }
+				hx-get={ fmt.Sprintf("/backups/runs/%d", item.Backup.BackupId) }
+				hx-target={ "#" + backupRunDetailSlotID }
+				hx-swap="innerHTML"
+				hx-push-url={ BackupRunSelectURL(item.Backup.BackupId) }
+				class="link link-primary"
+			>{ item.ServerGameConfigName }</a>
 		</td>
 		<td>{ item.VolumeName }</td>
 		<td>
