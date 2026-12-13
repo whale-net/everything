@@ -113,6 +113,7 @@ go_test(
         "handlers_workshop_page_test.go",
         "main_test.go",
         "nfr5_bulk_env_write_guard_test.go",
+        "routes_audit_test.go",
         "templ_render_test.go",
     ],
     # All non-test .go sources in this package are made available here via
@@ -124,7 +125,7 @@ go_test(
     data = glob(
         ["*.go"],
         exclude = ["*_test.go"],
-    ),
+    ) + ["ROUTES.md"],
     embed = [":ui_lib"],
     deps = [
         "//libs/go/grpcauth",
