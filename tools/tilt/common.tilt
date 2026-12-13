@@ -10,6 +10,20 @@
 load('ext://helm_resource', 'helm_resource', 'helm_repo')
 
 # ===========================
+# Pinned third-party versions (bumped by Renovate; see docs/DEPENDENCY_UPDATES.md)
+# ===========================
+
+# renovate: datasource=docker depName=temporalio/temporal
+TEMPORAL_DEV_TAG = '1.8.2'
+
+# renovate: datasource=docker depName=timescale/timescaledb
+TIMESCALEDB_TAG = '2.32.3-pg16'
+TIMESCALEDB_IMAGE = 'timescale/timescaledb:' + TIMESCALEDB_TAG
+
+# renovate: datasource=helm depName=ingress-nginx registryUrl=https://kubernetes.github.io/ingress-nginx
+INGRESS_NGINX_CHART_VERSION = '4.15.1'
+
+# ===========================
 # Helper Functions
 # ===========================
 
@@ -246,7 +260,7 @@ def setup_postgres(namespace, db_name='default', resource_name='postgres-dev', s
                        'postgres-dev' regardless of the Helm release name — the
                        chart does not template the Service name from .Release.Name.
         port_forward: Whether to forward port 5432
-        image: Override the postgres image (e.g. 'timescale/timescaledb:latest-pg16').
+        image: Override the postgres image (e.g. TIMESCALEDB_IMAGE).
                Defaults to the chart default (postgres:15.3).
         host_port: Host-side port to forward to the container's 5432. Override
                    when another domain's Tiltfile is already forwarding 5432
@@ -268,7 +282,7 @@ def setup_postgres(namespace, db_name='default', resource_name='postgres-dev', s
         db_info = setup_postgres('my-domain-dev', db_name='myapp')
         # With TimescaleDB:
         db_info = setup_postgres('my-domain-dev', db_name='myapp',
-                                 image='timescale/timescaledb:latest-pg16')
+                                 image=TIMESCALEDB_IMAGE)
     """
     flags = [
         '--set=postgresDB={}'.format(db_name),
@@ -408,7 +422,7 @@ def setup_rabbitmq_mqtt_plugin(namespace, resource_name='rabbitmq-dev', labels=[
         labels=labels,
     )
 
-def setup_temporal(namespace, resource_name='temporal-dev', port_forward=True, image='temporalio/temporal:1.8.2', grpc_host_port='7233', ui_host_port='8233'):
+def setup_temporal(namespace, resource_name='temporal-dev', port_forward=True, image='temporalio/temporal:' + TEMPORAL_DEV_TAG, grpc_host_port='7233', ui_host_port='8233'):
     """
     Setup a Temporal dev server for local development.
 
@@ -428,7 +442,7 @@ def setup_temporal(namespace, resource_name='temporal-dev', port_forward=True, i
             a resource of this name to eventually provide it.
         port_forward: Whether to forward the gRPC frontend (7233) and Web UI
             (8233) ports
-        image: Temporal server image (default: temporalio/temporal:1.8.2).
+        image: Temporal server image (default: temporalio/temporal:TEMPORAL_DEV_TAG).
             Pinned deliberately -- a floating :latest makes every developer's
             local Temporal a different version, and dev-server storage format
             changes between releases.
@@ -569,6 +583,7 @@ def setup_nginx_ingress(ingress_class='nginx', http_port=30080, https_port=30443
         namespace='ingress-nginx',
         flags=[
             '--create-namespace',
+            '--version={}'.format(INGRESS_NGINX_CHART_VERSION),
             '--set=controller.service.type=NodePort',
             '--set=controller.hostPort.enabled=true',
             '--set=controller.service.nodePorts.http={}'.format(http_port),

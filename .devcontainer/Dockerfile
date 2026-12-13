@@ -42,6 +42,7 @@ RUN apt-get update \
 
 # Bazelisk resolves the exact version pinned by .bazelversion (8.3.1 today),
 # matching what CI and local devs use -- never hardcode a Bazel version here.
+# renovate: datasource=github-releases depName=bazelbuild/bazelisk extractVersion=^v(?<version>.+)$
 ARG BAZELISK_VERSION=v1.20.0
 RUN curl -fsSL -o /usr/local/bin/bazel \
       "https://github.com/bazelbuild/bazelisk/releases/download/${BAZELISK_VERSION}/bazelisk-linux-$(dpkg --print-architecture)" \
@@ -51,6 +52,7 @@ RUN curl -fsSL -o /usr/local/bin/bazel \
 # untested/unused in this devcontainer today -- no cluster is created here
 # and no Tilt tooling is wired in yet; that's follow-up work. docker-in-docker
 # (added via devcontainer.json's `features`) is k3d's only runtime dependency.
+# renovate: datasource=github-releases depName=k3d-io/k3d extractVersion=^v(?<version>.+)$
 ARG K3D_VERSION=v5.9.0
 RUN curl -fsSL https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh \
       | TAG=${K3D_VERSION} bash

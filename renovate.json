@@ -1,0 +1,97 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Self-hosted via .github/workflows/renovate.yml. See docs/DEPENDENCY_UPDATES.md.",
+  "extends": ["config:recommended", ":dependencyDashboard", ":semanticCommits"],
+  "timezone": "America/New_York",
+  "minimumReleaseAge": "3 days",
+  "prConcurrentLimit": 6,
+  "prHourlyLimit": 0,
+  "labels": ["dependencies"],
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": null,
+    "labels": ["dependencies", "security"]
+  },
+  "ignorePaths": [
+    "**/node_modules/**",
+    ".pi/**",
+    ".claude/**",
+    ".pm-worktrees/**",
+    "generated/**",
+    "manman/**"
+  ],
+  "postUpdateOptions": ["gomodTidy"],
+  "packageRules": [
+    {
+      "description": "Majors wait for a checkbox on the Dependency Dashboard.",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "go deps (non-major)"
+    },
+    {
+      "matchManagers": ["pep621"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "python deps (non-major)"
+    },
+    {
+      "matchManagers": ["bazel-module", "bazelisk"],
+      "groupName": "bazel rules & toolchain"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "groupName": "github actions"
+    },
+    {
+      "matchManagers": ["devcontainer", "dockerfile"],
+      "groupName": "devcontainer"
+    },
+    {
+      "description": "go_sdk in MODULE.bazel and the go directive in go.mod move together.",
+      "matchDatasources": ["golang-version"],
+      "groupName": "go toolchain"
+    },
+    {
+      "description": "Python toolchain bumps touch hardcoded python3.13 paths; handled by the /deps agent.",
+      "matchManagers": ["pep621"],
+      "matchDepNames": ["python"],
+      "enabled": false
+    },
+    {
+      "matchDepNames": ["htmx.org", "alpinejs", "daisyui", "@tailwindcss/browser"],
+      "groupName": "htmx ui assets"
+    },
+    {
+      "matchDepNames": ["espressif/crosstool-NG", "espressif/arduino-esp32", "knolleary/pubsubclient"],
+      "groupName": "firmware toolchain"
+    },
+    {
+      "matchDepNames": ["temporalio/temporal", "timescale/timescaledb", "ingress-nginx"],
+      "matchFileNames": ["tools/tilt/**", "**/Tiltfile"],
+      "groupName": "tilt dev services"
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Generic `renovate:` annotation on the line above a pinned version. Format: datasource=X depName=Y [registryUrl=Z] [extractVersion=E] [versioning=V], in that order.",
+      "managerFilePatterns": [
+        "/(^|/)MODULE\\.bazel$/",
+        "/\\.bzl$/",
+        "/(^|/)BUILD(\\.bazel)?$/",
+        "/\\.tilt$/",
+        "/(^|/)Tiltfile$/",
+        "/(^|/)Dockerfile[^/]*$/",
+        "/^\\.github/.+\\.ya?ml$/",
+        "/(^|/)\\.bazelrc$/",
+        "/\\.go$/"
+      ],
+      "matchStrings": [
+        "(?:#|//)\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(?:\\s+registryUrl=(?<registryUrl>\\S+))?(?:\\s+extractVersion=(?<extractVersion>\\S+))?(?:\\s+versioning=(?<versioning>\\S+))?[ \\t]*\\r?\\n[^\\n]*?[=:\"'\\s]v?(?<currentValue>\\d[^\"'\\s]*)"
+      ]
+    }
+  ]
+}

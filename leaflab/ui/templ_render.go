@@ -44,9 +44,9 @@ func RenderTempl(w http.ResponseWriter, r *http.Request, title string, component
 // build + daisyUI CDN <link>, then htmxui.ThemesCSS, in that exact order
 // (see the "Trap" doc comment above).
 func buildHead() string {
-	return fmt.Sprintf(`<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.3/dist/index.global.js"></script>
+	return fmt.Sprintf(`<script src="`+htmxbase.TailwindBrowserURL+`"></script>
 <style type="text/tailwindcss">
 </style>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.6.18/daisyui.css">
+<link rel="stylesheet" href="`+htmxbase.DaisyUICSSURL+`">
 <style>%s</style>`, htmxui.ThemesCSS)
 }

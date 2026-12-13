@@ -86,6 +86,7 @@ filegroup(
 
 # GCC version — keep in sync with the xtensa_esp_elf_linux64 http_archive URL
 # in MODULE.bazel. Used to locate lib/gcc/xtensa-esp-elf/{version}/include.
+# renovate: datasource=github-releases depName=espressif/crosstool-NG extractVersion=^esp-(?<version>[0-9.]+)_\d+$ versioning=loose
 _GCC_VERSION = "15.2.0"
 
 cc_toolchain_config(
