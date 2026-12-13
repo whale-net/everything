@@ -44,6 +44,7 @@ go_test(
         "actions_manage_test.go",
         "sessions_deployment_row_test.go",
         "sessions_live_test.go",
+        "session_crash_test.go",
         "sgc_env_overrides_test.go",
     ],
     embed = [":pages"],

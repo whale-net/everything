@@ -479,3 +479,45 @@ func TestHandleActivity_NoSSEHub_CorrectDataNoLiveMarkup(t *testing.T) {
 		t.Errorf("expected no hx-sse:connect markup when app.sseHub is nil (nothing to stream from), got body: %s", body)
 	}
 }
+
+// TestHandleActivity_CrashedFilterReturnsOnlyCrashedWithExitCodeAndReason
+// covers the Crashed chip: History narrows to crashed sessions, and each
+// crashed row carries its exit code and the derived reason.
+func TestHandleActivity_CrashedFilterReturnsOnlyCrashedWithExitCodeAndReason(t *testing.T) {
+	api := baseActivityFixture()
+	now := time.Now()
+	api.sessions = []*manmanpb.Session{
+		{SessionId: 101, ServerGameConfigId: 55, Status: "crashed", ExitCode: 137, StartedAt: now.Add(-time.Hour).Unix(), EndedAt: now.Unix()},
+		{SessionId: 102, ServerGameConfigId: 66, Status: "crashed", ExitCode: 2, StartedAt: now.Add(-time.Hour).Unix(), EndedAt: now.Unix()},
+		{SessionId: 103, ServerGameConfigId: 55, Status: "stopped", StartedAt: now.Add(-time.Hour).Unix(), EndedAt: now.Unix()},
+		{SessionId: 104, ServerGameConfigId: 66, Status: "completed", StartedAt: now.Add(-time.Hour).Unix(), EndedAt: now.Unix()},
+		{SessionId: 105, ServerGameConfigId: 55, Status: "running", StartedAt: now.Add(-time.Hour).Unix()},
+	}
+
+	code, body := renderActivityHTTP(t, api, "status=crashed")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body: %s", code, http.StatusOK, body)
+	}
+
+	if got := api.lastHistoryReq.GetStatusFilter(); len(got) != 1 || got[0] != "crashed" {
+		t.Errorf("history StatusFilter = %v, want [crashed]", got)
+	}
+	for _, id := range []string{"101", "102"} {
+		if !strings.Contains(body, `data-session-id="`+id+`" data-status="crashed"`) {
+			t.Errorf("expected crashed session %s in History, got body: %s", id, body)
+		}
+	}
+	for _, id := range []string{"103", "104", "105"} {
+		if strings.Contains(body, `data-session-id="`+id+`"`) {
+			t.Errorf("expected session %s excluded under the Crashed filter", id)
+		}
+	}
+	for _, want := range []string{`data-exit-code="137"`, "killed, out of memory", `data-exit-code="2"`, "exited with code 2"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q on a crashed row, got body: %s", want, body)
+		}
+	}
+	if got := strings.Count(body, "data-crash-reason"); got != 2 {
+		t.Errorf("expected 2 crash reasons, got %d", got)
+	}
+}
