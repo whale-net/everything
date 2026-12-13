@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,18 +13,14 @@ import (
 	"google.golang.org/grpc"
 )
 
-// This file guards task #2369 (root plan #2359, manmanv2 M6): the
-// Infrastructure page's FR2 host list with drain-state badges and its FR3
-// drain / FR4 undrain one-action controls, additive alongside /servers
-// (NFR6).
+// This file guards the SPA Servers page (handleServers) and the host
+// mutation routes it posts to (handleInfrastructureAction): host list
+// badges, the manage pane's drain/undrain and network forms, and the
+// disabled "Data left on this host" placeholder.
 //
-// fakeInfrastructureAPIClient is scoped to handleInfrastructure's and
-// handleInfrastructureAction's call graph: ListServers,
-// ListAllocatedPorts, DrainServer, UndrainServer, plus GetServer and
-// ListServerGameConfigs for the /servers and /servers/<id> regression
-// checks (NFR6). Any call to an un-overridden ManManAPIClient method
-// panics on the nil embedded interface, deliberately -- same convention
-// as fakeGamesAPIClient (handlers_games_test.go).
+// fakeInfrastructureAPIClient covers that call graph: ListServers,
+// ListAllocatedPorts, DrainServer, UndrainServer, GetServer. Any other
+// ManManAPIClient call panics on the nil embedded interface, deliberately.
 type fakeInfrastructureAPIClient struct {
 	manmanpb.ManManAPIClient
 
@@ -35,11 +32,6 @@ type fakeInfrastructureAPIClient struct {
 	undrainCalls []int64
 	drainResult  *manmanpb.Server
 	undrainResult *manmanpb.Server
-
-	// fleetStatus/fleetStatusErr back GetFleetStatusSummary for the FR5/NFR5
-	// summary tests below (#2371).
-	fleetStatus    []*manmanpb.FleetGameStatus
-	fleetStatusErr error
 
 	getServerOverride map[int64]*manmanpb.Server
 }
@@ -80,13 +72,6 @@ func (f *fakeInfrastructureAPIClient) UndrainServer(ctx context.Context, in *man
 	return &manmanpb.UndrainServerResponse{Server: result}, nil
 }
 
-func (f *fakeInfrastructureAPIClient) GetFleetStatusSummary(ctx context.Context, in *manmanpb.GetFleetStatusSummaryRequest, opts ...grpc.CallOption) (*manmanpb.GetFleetStatusSummaryResponse, error) {
-	if f.fleetStatusErr != nil {
-		return nil, f.fleetStatusErr
-	}
-	return &manmanpb.GetFleetStatusSummaryResponse{Games: f.fleetStatus}, nil
-}
-
 func (f *fakeInfrastructureAPIClient) GetServer(ctx context.Context, in *manmanpb.GetServerRequest, opts ...grpc.CallOption) (*manmanpb.GetServerResponse, error) {
 	if f.getServerOverride != nil {
 		if s, ok := f.getServerOverride[in.GetServerId()]; ok {
@@ -99,350 +84,6 @@ func (f *fakeInfrastructureAPIClient) GetServer(ctx context.Context, in *manmanp
 		}
 	}
 	return nil, http.ErrAbortHandler
-}
-
-func (f *fakeInfrastructureAPIClient) ListServerGameConfigs(ctx context.Context, in *manmanpb.ListServerGameConfigsRequest, opts ...grpc.CallOption) (*manmanpb.ListServerGameConfigsResponse, error) {
-	return &manmanpb.ListServerGameConfigsResponse{}, nil
-}
-
-func renderInfrastructureHTTP(t *testing.T, api *fakeInfrastructureAPIClient, target string) (int, string) {
-	t.Helper()
-	app := &App{grpc: &ControlClient{api: api}}
-	req := httptest.NewRequest(http.MethodGet, target, nil)
-	w := httptest.NewRecorder()
-	app.handleInfrastructure(w, req)
-	return w.Code, w.Body.String()
-}
-
-func postInfrastructureActionHTTP(t *testing.T, api *fakeInfrastructureAPIClient, target string) (int, string) {
-	t.Helper()
-	app := &App{grpc: &ControlClient{api: api}}
-	req := httptest.NewRequest(http.MethodPost, target, nil)
-	w := httptest.NewRecorder()
-	app.handleInfrastructureAction(w, req)
-	return w.Code, w.Body.String()
-}
-
-// TestHandleInfrastructure_ListsAllHostsWithDrainBadge covers the FR2 host
-// list: /infrastructure renders 200 for every host in a faked ListServers,
-// each with its drain-state badge (an empty drain_state renders as the
-// "schedulable" floor per drainStateLabel).
-func TestHandleInfrastructure_ListsAllHostsWithDrainBadge(t *testing.T) {
-	api := newFakeInfrastructureAPIClient()
-	api.servers = []*manmanpb.Server{
-		{ServerId: 1, Name: "host-alpha", DrainState: ""},
-		{ServerId: 2, Name: "host-beta", DrainState: "draining"},
-		{ServerId: 3, Name: "host-gamma", DrainState: "drained"},
-	}
-
-	code, body := renderInfrastructureHTTP(t, api, "/infrastructure")
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body: %s", code, body)
-	}
-
-	for _, want := range []string{"host-alpha", "host-beta", "host-gamma"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("rendered page missing host name %q", want)
-		}
-	}
-	for _, badge := range []string{">schedulable<", ">draining<", ">drained<"} {
-		if !strings.Contains(body, badge) {
-			t.Errorf("rendered page missing drain-state badge %q", badge)
-		}
-	}
-}
-
-// TestHandleInfrastructure_NoCapabilityData_RendersFR2Floor covers a host
-// with no capability/health data: it must render the FR2 floor (name +
-// drain-state badge) without erroring, whether ListAllocatedPorts returns
-// empty or fails outright (handleInfrastructure degrades that one host's
-// row to "not reported" rather than failing the whole list).
-func TestHandleInfrastructure_NoCapabilityData_RendersFR2Floor(t *testing.T) {
-	t.Run("no allocated ports", func(t *testing.T) {
-		api := newFakeInfrastructureAPIClient()
-		api.servers = []*manmanpb.Server{{ServerId: 1, Name: "bare-host"}}
-
-		code, body := renderInfrastructureHTTP(t, api, "/infrastructure")
-		if code != http.StatusOK {
-			t.Fatalf("status = %d, want 200; body: %s", code, body)
-		}
-		if !strings.Contains(body, "bare-host") || !strings.Contains(body, ">schedulable<") {
-			t.Errorf("rendered page missing FR2 floor for bare-host: %s", body)
-		}
-	})
-
-	t.Run("ListAllocatedPorts fails", func(t *testing.T) {
-		api := newFakeInfrastructureAPIClient()
-		api.servers = []*manmanpb.Server{{ServerId: 1, Name: "erroring-host"}}
-		api.listPortsErr = http.ErrAbortHandler
-
-		code, body := renderInfrastructureHTTP(t, api, "/infrastructure")
-		if code != http.StatusOK {
-			t.Fatalf("status = %d, want 200 (a per-host ports fetch failure must not fail the whole list); body: %s", code, body)
-		}
-		if !strings.Contains(body, "erroring-host") || !strings.Contains(body, ">schedulable<") {
-			t.Errorf("rendered page missing FR2 floor for erroring-host: %s", body)
-		}
-	})
-}
-
-// TestHandleInfrastructureAction_Drain_PostsDrainServerForRightHost covers
-// FR3: the drain control posts DrainServer for the exact host id in the
-// URL path, not some other host.
-func TestHandleInfrastructureAction_Drain_PostsDrainServerForRightHost(t *testing.T) {
-	api := newFakeInfrastructureAPIClient()
-	api.servers = []*manmanpb.Server{{ServerId: 42, Name: "target-host"}}
-
-	code, _ := postInfrastructureActionHTTP(t, api, "/infrastructure/42/drain")
-	if code != http.StatusSeeOther {
-		t.Fatalf("status = %d, want 303 redirect", code)
-	}
-	if len(api.drainCalls) != 1 || api.drainCalls[0] != 42 {
-		t.Fatalf("drainCalls = %v, want exactly [42]", api.drainCalls)
-	}
-	if len(api.undrainCalls) != 0 {
-		t.Errorf("undrainCalls = %v, want none (drain must not also call undrain)", api.undrainCalls)
-	}
-}
-
-// TestHandleInfrastructureAction_Undrain_PostsUndrainServerForRightHost
-// covers FR4: the undrain control posts UndrainServer for the exact host
-// id in the URL path.
-func TestHandleInfrastructureAction_Undrain_PostsUndrainServerForRightHost(t *testing.T) {
-	api := newFakeInfrastructureAPIClient()
-	api.servers = []*manmanpb.Server{{ServerId: 7, Name: "target-host", DrainState: "drained"}}
-
-	code, _ := postInfrastructureActionHTTP(t, api, "/infrastructure/7/undrain")
-	if code != http.StatusSeeOther {
-		t.Fatalf("status = %d, want 303 redirect", code)
-	}
-	if len(api.undrainCalls) != 1 || api.undrainCalls[0] != 7 {
-		t.Fatalf("undrainCalls = %v, want exactly [7]", api.undrainCalls)
-	}
-	if len(api.drainCalls) != 0 {
-		t.Errorf("drainCalls = %v, want none (undrain must not also call drain)", api.drainCalls)
-	}
-}
-
-// TestHandleInfrastructure_DrainUndrainMutuallyExclusive covers the
-// mutual-exclusivity requirement: a schedulable host offers only Drain, a
-// drained host offers only Undrain -- never both, never neither.
-func TestHandleInfrastructure_DrainUndrainMutuallyExclusive(t *testing.T) {
-	api := newFakeInfrastructureAPIClient()
-	api.servers = []*manmanpb.Server{
-		{ServerId: 1, Name: "schedulable-host", DrainState: ""},
-		{ServerId: 2, Name: "drained-host", DrainState: "drained"},
-	}
-
-	code, body := renderInfrastructureHTTP(t, api, "/infrastructure")
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body: %s", code, body)
-	}
-
-	schedulableRow := rowSection(t, body, "schedulable-host")
-	if !strings.Contains(schedulableRow, ">Drain<") {
-		t.Errorf("schedulable host row missing Drain control: %s", schedulableRow)
-	}
-	if strings.Contains(schedulableRow, ">Undrain<") {
-		t.Errorf("schedulable host row must not offer Undrain: %s", schedulableRow)
-	}
-
-	drainedRow := rowSection(t, body, "drained-host")
-	if !strings.Contains(drainedRow, ">Undrain<") {
-		t.Errorf("drained host row missing Undrain control: %s", drainedRow)
-	}
-	if strings.Contains(drainedRow, ">Drain<") {
-		t.Errorf("drained host row (already drained) must not offer Drain: %s", drainedRow)
-	}
-}
-
-// TestHandleInfrastructure_DrainingDistinctFromDrained covers the FR2
-// transient state: a "draining" host must render distinctly from a
-// "drained" host, not collapse to the same badge/label.
-func TestHandleInfrastructure_DrainingDistinctFromDrained(t *testing.T) {
-	api := newFakeInfrastructureAPIClient()
-	api.servers = []*manmanpb.Server{
-		{ServerId: 1, Name: "draining-host", DrainState: "draining"},
-		{ServerId: 2, Name: "drained-host", DrainState: "drained"},
-	}
-
-	code, body := renderInfrastructureHTTP(t, api, "/infrastructure")
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body: %s", code, body)
-	}
-
-	drainingRow := rowSection(t, body, "draining-host")
-	if !strings.Contains(drainingRow, ">draining<") {
-		t.Errorf("draining-host row missing 'draining' badge: %s", drainingRow)
-	}
-	if strings.Contains(drainingRow, ">drained<") {
-		t.Errorf("draining-host row must not render as 'drained': %s", drainingRow)
-	}
-
-	drainedRow := rowSection(t, body, "drained-host")
-	if !strings.Contains(drainedRow, ">drained<") {
-		t.Errorf("drained-host row missing 'drained' badge: %s", drainedRow)
-	}
-	if strings.Contains(drainedRow, ">draining<") {
-		t.Errorf("drained-host row must not render as 'draining': %s", drainedRow)
-	}
-
-	// draining also still offers Undrain (per canUndrain), but that is not
-	// this test's concern -- the labels/badges above are.
-}
-
-// TestHandleInfrastructure_ConfirmCopy covers US2/FR4's required copy: the
-// drain affordance must convey that running sessions are stopped, and the
-// undrain affordance must convey that nothing is restarted.
-func TestHandleInfrastructure_ConfirmCopy(t *testing.T) {
-	api := newFakeInfrastructureAPIClient()
-	api.servers = []*manmanpb.Server{
-		{ServerId: 1, Name: "schedulable-host", DrainState: ""},
-		{ServerId: 2, Name: "drained-host", DrainState: "drained"},
-	}
-
-	code, body := renderInfrastructureHTTP(t, api, "/infrastructure")
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body: %s", code, body)
-	}
-
-	lower := strings.ToLower(body)
-	if !strings.Contains(lower, "stop") || !strings.Contains(lower, "session") {
-		t.Errorf("rendered page's drain affordance does not convey that running sessions are stopped: %s", body)
-	}
-	if !strings.Contains(lower, "does not restart") && !strings.Contains(lower, "doesn't restart") {
-		t.Errorf("rendered page's undrain affordance does not state that nothing is restarted: %s", body)
-	}
-}
-
-// TestHandleInfrastructure_NoSGCTerminology guards the terminology
-// constraint: no user-visible "SGC"/"server game config" string may
-// appear in the rendered page.
-func TestHandleInfrastructure_NoSGCTerminology(t *testing.T) {
-	api := newFakeInfrastructureAPIClient()
-	api.servers = []*manmanpb.Server{{ServerId: 1, Name: "host-alpha", DrainState: "draining"}}
-
-	code, body := renderInfrastructureHTTP(t, api, "/infrastructure")
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body: %s", code, body)
-	}
-
-	lower := strings.ToLower(body)
-	if strings.Contains(lower, "sgc") {
-		t.Errorf("rendered Infrastructure page contains %q", "sgc")
-	}
-	if strings.Contains(lower, "server game config") {
-		t.Errorf("rendered Infrastructure page contains %q", "server game config")
-	}
-}
-
-// Note: /servers and /servers/<id> retired to redirects onto /infrastructure
-// by task #2372 (M6 navigation/disposition, FR16) -- see
-// handlers_redirects_test.go for that coverage. This file's own NFR6
-// regression check against the old pages (previously
-// TestServersAndServerDetail_StillReturn200) no longer applies now that
-// this task deliberately changed that behavior.
-
-// TestHandleInfrastructure_ManageQueryParam_OpensThatHostsPanel covers task
-// #2372's "?manage=<id>" contract (FR16's /servers/<id> redirect target,
-// preserving the identifier): the named host's row renders its Manage
-// panel open (public address + allowed port ranges), and no other host's
-// panel does.
-func TestHandleInfrastructure_ManageQueryParam_OpensThatHostsPanel(t *testing.T) {
-	api := newFakeInfrastructureAPIClient()
-	api.servers = []*manmanpb.Server{
-		{ServerId: 1, Name: "host-alpha", HostPublicAddress: "alpha.example.com:27015"},
-		{ServerId: 2, Name: "host-beta"},
-	}
-
-	code, body := renderInfrastructureHTTP(t, api, "/infrastructure?manage=1")
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body: %s", code, body)
-	}
-
-	if !strings.Contains(body, `id="host-manage-1"`) || !strings.Contains(body, `id="host-manage-2"`) {
-		t.Fatalf("expected both hosts' Manage panels to render, got: %s", body)
-	}
-	openIdx := strings.Index(body, `id="host-manage-1"`)
-	closedIdx := strings.Index(body, `id="host-manage-2"`)
-	// host-manage-1's <details> must carry the "open" attribute; host-manage-2's must not.
-	openTagEnd := strings.Index(body[openIdx:], ">")
-	if !strings.Contains(body[openIdx:openIdx+openTagEnd], " open") {
-		t.Errorf("expected host-manage-1's <details> to render open, got: %s", body[openIdx:openIdx+openTagEnd])
-	}
-	closedTagEnd := strings.Index(body[closedIdx:], ">")
-	if strings.Contains(body[closedIdx:closedIdx+closedTagEnd], " open") {
-		t.Errorf("expected host-manage-2's <details> to render closed, got: %s", body[closedIdx:closedIdx+closedTagEnd])
-	}
-	if !strings.Contains(body, "alpha.example.com:27015") {
-		t.Errorf("expected host-alpha's public address to render in its Manage panel, got: %s", body)
-	}
-}
-
-// TestHandleInfrastructure_RendersAllowedPortRanges covers rendering configured
-// allowed host-port ranges on the infrastructure page's host Manage panel.
-func TestHandleInfrastructure_RendersAllowedPortRanges(t *testing.T) {
-	api := newFakeInfrastructureAPIClient()
-	api.servers = []*manmanpb.Server{
-		{
-			ServerId: 1,
-			Name:     "host-alpha",
-			AllowedPortRanges: []*manmanpb.PortRange{
-				{Start: 25565, End: 25570, Protocol: "TCP"},
-				{Start: 27015, End: 27020, Protocol: "UDP"},
-			},
-		},
-	}
-
-	code, body := renderInfrastructureHTTP(t, api, "/infrastructure?manage=1")
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body: %s", code, body)
-	}
-
-	for _, want := range []string{
-		"Allowed Host Port Ranges",
-		"25565-25570",
-		"27015-27020",
-		"/infrastructure/1/ports/edit?start=25565&amp;end=25570&amp;protocol=TCP",
-		"/infrastructure/1/ports/edit?start=27015&amp;end=27020&amp;protocol=UDP",
-		"/infrastructure/1/ports/remove",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("expected body to contain %q", want)
-		}
-	}
-	if strings.Contains(body, "No allowed host-port ranges configured") {
-		t.Errorf("empty-state rendered even though ranges exist on host")
-	}
-}
-
-// TestHandleInfrastructure_ManageQueryParam_FallsBackToGetServerForPortRanges
-// covers the fallback when ListServers does not include allowed port ranges on
-// the server struct, but GetServer has them.
-func TestHandleInfrastructure_ManageQueryParam_FallsBackToGetServerForPortRanges(t *testing.T) {
-	api := newFakeInfrastructureAPIClient()
-	// api.servers has no ranges (simulating ListServers without ranges):
-	api.servers = []*manmanpb.Server{
-		{ServerId: 1, Name: "host-alpha"},
-	}
-	// But GetServer has ranges:
-	getServerWithRanges := &manmanpb.Server{
-		ServerId: 1,
-		Name:     "host-alpha",
-		AllowedPortRanges: []*manmanpb.PortRange{
-			{Start: 25565, End: 25570, Protocol: "TCP"},
-		},
-	}
-	api.getServerOverride[1] = getServerWithRanges
-
-	code, body := renderInfrastructureHTTP(t, api, "/infrastructure?manage=1")
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body: %s", code, body)
-	}
-
-	if !strings.Contains(body, "25565-25570") {
-		t.Errorf("expected body to contain 25565-25570 via GetServer fallback, got: %s", body)
-	}
 }
 
 // TestHandleInfrastructureUpdateAddress_SendsFieldMask guards #1528's
@@ -483,7 +124,7 @@ func TestHandleInfrastructureUpdateAddress_SendsFieldMask(t *testing.T) {
 			if w.Code != http.StatusSeeOther {
 				t.Fatalf("status = %d, want %d; body = %s", w.Code, http.StatusSeeOther, w.Body.String())
 			}
-			if got, want := w.Header().Get("Location"), "/infrastructure?manage=6#host-manage-6"; got != want {
+			if got, want := w.Header().Get("Location"), "/servers/6"; got != want {
 				t.Errorf("Location = %q, want %q", got, want)
 			}
 
@@ -544,83 +185,357 @@ func (s *stubInfrastructureUpdateServerClient) UpdateServer(ctx context.Context,
 	return s.updateServerFunc(ctx, in, opts...)
 }
 
-// TestHandleInfrastructure_FleetStatusSummary_RendersRunningOverTotal
-// covers the fleet-wide status summary (#2371, manmanv2 M6, FR5/NFR5): one
-// row per game with "running / total", including a zero-deployment game
-// rendered as 0/0 rather than omitted.
-func TestHandleInfrastructure_FleetStatusSummary_RendersRunningOverTotal(t *testing.T) {
+func renderServersHTTP(t *testing.T, api *fakeInfrastructureAPIClient, target string) (int, string) {
+	t.Helper()
+	app := &App{grpc: &ControlClient{api: api}}
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	w := httptest.NewRecorder()
+	app.handleServers(w, req)
+	return w.Code, w.Body.String()
+}
+
+func postInfrastructureActionHTTP(t *testing.T, api *fakeInfrastructureAPIClient, target string) *httptest.ResponseRecorder {
+	t.Helper()
+	app := &App{grpc: &ControlClient{api: api}}
+	req := httptest.NewRequest(http.MethodPost, target, nil)
+	w := httptest.NewRecorder()
+	app.handleInfrastructureAction(w, req)
+	return w
+}
+
+// hostRow isolates one host's <tr> in the Servers list.
+func hostRow(t *testing.T, body string, serverID int64) string {
+	t.Helper()
+	marker := fmt.Sprintf(`id="host-row-%d"`, serverID)
+	idx := strings.Index(body, marker)
+	if idx < 0 {
+		t.Fatalf("host row %q not found in body", marker)
+	}
+	start := strings.LastIndex(body[:idx], "<tr")
+	end := strings.Index(body[idx:], "</tr>")
+	if start < 0 || end < 0 {
+		t.Fatalf("malformed host row %q", marker)
+	}
+	return body[start : idx+end+len("</tr>")]
+}
+
+// managePane isolates the selected host's manage pane; "" when absent.
+func managePane(body string) string {
+	idx := strings.Index(body, `id="server-manage-pane"`)
+	if idx < 0 {
+		return ""
+	}
+	start := strings.LastIndex(body[:idx], "<aside")
+	end := strings.Index(body[idx:], "</aside>")
+	if start < 0 || end < 0 {
+		return ""
+	}
+	return body[start : idx+end+len("</aside>")]
+}
+
+// dataLeftSection isolates the "Data left on this host" section of a pane.
+func dataLeftSection(t *testing.T, pane string) string {
+	t.Helper()
+	idx := strings.Index(pane, `id="server-data-left"`)
+	if idx < 0 {
+		t.Fatalf("Data left on this host section missing from pane: %s", pane)
+	}
+	start := strings.LastIndex(pane[:idx], "<div")
+	end := strings.Index(pane[idx:], `id="server-network"`)
+	if end < 0 {
+		end = len(pane) - idx
+	}
+	return pane[start : idx+end]
+}
+
+func TestServers_ListsHostsWithStatusAndSchedulingBadges(t *testing.T) {
 	api := newFakeInfrastructureAPIClient()
-	api.fleetStatus = []*manmanpb.FleetGameStatus{
-		{GameId: 1, GameName: "Valheim", TotalCount: 3, RunningCount: 1},
-		{GameId: 2, GameName: "Minecraft", TotalCount: 0, RunningCount: 0},
+	api.servers = []*manmanpb.Server{
+		{ServerId: 1, Name: "host-alpha", Status: "online", DrainState: ""},
+		{ServerId: 2, Name: "host-beta", Status: "online", DrainState: "draining"},
+		{ServerId: 3, Name: "host-gamma", Status: "offline", DrainState: "drained"},
+		{ServerId: 4, Name: "host-delta"},
 	}
 
-	code, body := renderInfrastructureHTTP(t, api, "/infrastructure")
+	code, body := renderServersHTTP(t, api, "/servers")
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body: %s", code, body)
 	}
 
-	for _, want := range []string{"Valheim", "Minecraft", "1 / 3", "0 / 0"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("rendered page missing fleet status content %q: %s", want, body)
+	cases := []struct {
+		id                  int64
+		name, status, drain string
+	}{
+		{1, "host-alpha", ">online<", ">schedulable<"},
+		{2, "host-beta", ">online<", ">draining<"},
+		{3, "host-gamma", ">offline<", ">drained<"},
+		{4, "host-delta", ">unknown<", ">schedulable<"},
+	}
+	for _, tc := range cases {
+		row := hostRow(t, body, tc.id)
+		for _, want := range []string{tc.name, tc.status, tc.drain, fmt.Sprintf(`href="/servers/%d"`, tc.id)} {
+			if !strings.Contains(row, want) {
+				t.Errorf("host %d row missing %q: %s", tc.id, want, row)
+			}
+		}
+	}
+	if managePane(body) != "" {
+		t.Errorf("no host selected, but a manage pane rendered")
+	}
+}
+
+func TestServers_EmptyFleetRendersEmptyState(t *testing.T) {
+	code, body := renderServersHTTP(t, newFakeInfrastructureAPIClient(), "/servers")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", code, body)
+	}
+	if !strings.Contains(body, "No hosts found") {
+		t.Errorf("empty fleet missing empty state: %s", body)
+	}
+}
+
+// A per-host allocated-ports failure degrades that row, never the page.
+func TestServers_AllocatedPortsFailureDegradesRow(t *testing.T) {
+	api := newFakeInfrastructureAPIClient()
+	api.servers = []*manmanpb.Server{{ServerId: 1, Name: "erroring-host"}}
+	api.listPortsErr = errors.New("boom")
+
+	code, body := renderServersHTTP(t, api, "/servers")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", code, body)
+	}
+	row := hostRow(t, body, 1)
+	if !strings.Contains(row, "erroring-host") || !strings.Contains(row, ">schedulable<") {
+		t.Errorf("row missing name/drain badge floor: %s", row)
+	}
+}
+
+func TestServers_SelectionByPathAndQuery(t *testing.T) {
+	api := newFakeInfrastructureAPIClient()
+	api.servers = []*manmanpb.Server{
+		{ServerId: 1, Name: "host-alpha"},
+		{ServerId: 2, Name: "host-beta"},
+	}
+
+	for _, target := range []string{"/servers/2", "/servers?sel=2"} {
+		code, body := renderServersHTTP(t, api, target)
+		if code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", target, code)
+		}
+		pane := managePane(body)
+		if !strings.Contains(pane, `id="host-manage-2"`) || !strings.Contains(pane, "host-beta") {
+			t.Errorf("%s: pane is not host 2's: %s", target, pane)
+		}
+		if strings.Contains(pane, `id="host-manage-1"`) {
+			t.Errorf("%s: pane also renders host 1", target)
+		}
+		if !strings.Contains(hostRow(t, body, 2), "bg-primary/10") {
+			t.Errorf("%s: selected row not highlighted", target)
+		}
+		if strings.Contains(hostRow(t, body, 1), "bg-primary/10") {
+			t.Errorf("%s: unselected row highlighted", target)
+		}
+		if !strings.Contains(body, `href="/servers/2"`) || !strings.Contains(body, ">Refresh<") {
+			t.Errorf("%s: missing Refresh control keeping the selection", target)
+		}
+	}
+
+	// An unknown host id renders the list with no pane.
+	code, body := renderServersHTTP(t, api, "/servers/99")
+	if code != http.StatusOK || managePane(body) != "" {
+		t.Errorf("/servers/99: status = %d, pane = %q; want 200 and no pane", code, managePane(body))
+	}
+}
+
+func TestServers_ManagePaneDrainUndrainPostToExistingRoutes(t *testing.T) {
+	api := newFakeInfrastructureAPIClient()
+	api.servers = []*manmanpb.Server{
+		{ServerId: 1, Name: "schedulable-host", DrainState: ""},
+		{ServerId: 2, Name: "drained-host", DrainState: "drained"},
+		{ServerId: 3, Name: "draining-host", DrainState: "draining"},
+	}
+
+	_, body := renderServersHTTP(t, api, "/servers/1")
+	pane := managePane(body)
+	if !strings.Contains(pane, `action="/infrastructure/1/drain"`) || !strings.Contains(pane, ">Drain<") {
+		t.Errorf("schedulable host pane missing Drain form: %s", pane)
+	}
+	if strings.Contains(pane, "/undrain") || strings.Contains(pane, ">Undrain<") {
+		t.Errorf("schedulable host pane must not offer Undrain: %s", pane)
+	}
+	lower := strings.ToLower(pane)
+	if !strings.Contains(lower, "stops every session") {
+		t.Errorf("drain confirm copy does not say running sessions stop: %s", pane)
+	}
+
+	_, body = renderServersHTTP(t, api, "/servers/2")
+	pane = managePane(body)
+	if !strings.Contains(pane, `action="/infrastructure/2/undrain"`) || !strings.Contains(pane, ">Undrain<") {
+		t.Errorf("drained host pane missing Undrain form: %s", pane)
+	}
+	if strings.Contains(pane, `action="/infrastructure/2/drain"`) {
+		t.Errorf("drained host pane must not offer Drain: %s", pane)
+	}
+	if !strings.Contains(strings.ToLower(pane), "does not restart") {
+		t.Errorf("undrain confirm copy does not say nothing restarts: %s", pane)
+	}
+
+	_, body = renderServersHTTP(t, api, "/servers/3")
+	pane = managePane(body)
+	if !strings.Contains(pane, ">draining<") || strings.Contains(pane, ">drained<") {
+		t.Errorf("draining host pane must badge draining, not drained: %s", pane)
+	}
+}
+
+func TestServers_ManagePaneNetworkFormsPostToExistingRoutes(t *testing.T) {
+	api := newFakeInfrastructureAPIClient()
+	api.servers = []*manmanpb.Server{{
+		ServerId:          1,
+		Name:              "host-alpha",
+		HostPublicAddress: "alpha.example.com:27015",
+		AllowedPortRanges: []*manmanpb.PortRange{
+			{Start: 25565, End: 25570, Protocol: "TCP"},
+			{Start: 27015, End: 27020, Protocol: "UDP"},
+		},
+	}}
+
+	code, body := renderServersHTTP(t, api, "/servers/1")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", code, body)
+	}
+	pane := managePane(body)
+	for _, want := range []string{
+		`action="/infrastructure/1/update-address"`,
+		`name="host_public_address"`,
+		`value="alpha.example.com:27015"`,
+		"25565-25570",
+		"27015-27020",
+		"/infrastructure/1/ports/set",
+		"/infrastructure/1/ports/remove",
+		"/infrastructure/1/ports/edit?start=25565&amp;end=25570&amp;protocol=TCP",
+	} {
+		if !strings.Contains(pane, want) {
+			t.Errorf("manage pane missing %q", want)
+		}
+	}
+	if strings.Contains(pane, "/servers/1/") {
+		t.Errorf("manage pane posts to a /servers/{id}/... route instead of /infrastructure: %s", pane)
+	}
+}
+
+// ListServers may omit port ranges; the pane falls back to GetServer.
+func TestServers_ManagePaneFallsBackToGetServerForPortRanges(t *testing.T) {
+	api := newFakeInfrastructureAPIClient()
+	api.servers = []*manmanpb.Server{{ServerId: 1, Name: "host-alpha"}}
+	api.getServerOverride[1] = &manmanpb.Server{
+		ServerId:          1,
+		Name:              "host-alpha",
+		AllowedPortRanges: []*manmanpb.PortRange{{Start: 25565, End: 25570, Protocol: "TCP"}},
+	}
+
+	_, body := renderServersHTTP(t, api, "/servers/1")
+	if !strings.Contains(managePane(body), "25565-25570") {
+		t.Errorf("pane missing GetServer fallback range: %s", managePane(body))
+	}
+}
+
+// The "Data left on this host" section is a disabled placeholder: no
+// listing, no Download/Delete action, nothing that posts or navigates.
+func TestServers_DataLeftOnHostIsDisabledPlaceholder(t *testing.T) {
+	api := newFakeInfrastructureAPIClient()
+	api.servers = []*manmanpb.Server{{ServerId: 1, Name: "host-alpha"}}
+
+	_, body := renderServersHTTP(t, api, "/servers/1")
+	section := dataLeftSection(t, managePane(body))
+
+	for _, want := range []string{"Data left on this host", `data-unsupported="true"`, "Not yet supported", "disabled"} {
+		if !strings.Contains(section, want) {
+			t.Errorf("Data-left section missing %q: %s", want, section)
+		}
+	}
+	for _, forbidden := range []string{"hx-post", "hx-get", "hx-delete", "href=", "<form", "<table", `type="submit"`} {
+		if strings.Contains(section, forbidden) {
+			t.Errorf("Data-left section must not contain %q: %s", forbidden, section)
+		}
+	}
+	if n := strings.Count(section, "<button"); n != 1 || !strings.Contains(section, `<button type="button" class="btn btn-sm btn-ghost" disabled`) {
+		t.Errorf("Data-left section must have exactly one disabled button, got %d: %s", n, section)
+	}
+}
+
+func TestServers_NoSGCTerminology(t *testing.T) {
+	api := newFakeInfrastructureAPIClient()
+	api.servers = []*manmanpb.Server{{ServerId: 1, Name: "host-alpha", DrainState: "draining"}}
+
+	_, body := renderServersHTTP(t, api, "/servers/1")
+	lower := strings.ToLower(body)
+	for _, forbidden := range []string{"sgc", "server game config"} {
+		if strings.Contains(lower, forbidden) {
+			t.Errorf("Servers page contains %q", forbidden)
 		}
 	}
 }
 
-// TestHandleInfrastructure_FleetStatusSummary_QueryFailureDegradesGracefully
-// covers the NFR5-adjacent failure path: a failed aggregate query must not
-// fail the whole Infrastructure page (same degrade-not-fail convention as
-// the per-host allocated-ports fetch), and the host list must still render.
-func TestHandleInfrastructure_FleetStatusSummary_QueryFailureDegradesGracefully(t *testing.T) {
+func TestServers_LegacySubpathsRedirectToHost(t *testing.T) {
 	api := newFakeInfrastructureAPIClient()
-	api.servers = []*manmanpb.Server{{ServerId: 1, Name: "host-alpha"}}
-	api.fleetStatusErr = errors.New("db unavailable")
-
-	code, body := renderInfrastructureHTTP(t, api, "/infrastructure")
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (a fleet status query failure must not fail the whole page); body: %s", code, body)
+	app := &App{grpc: &ControlClient{api: api}}
+	cases := map[string]string{
+		"/servers/5/update-address": "/servers/5",
+		"/servers/5/ports/edit":     "/servers/5",
+		"/servers/abc/ports/set":    "/servers",
 	}
-	if !strings.Contains(body, "host-alpha") {
-		t.Errorf("rendered page missing host list after fleet status query failure: %s", body)
+	for path, wantLoc := range cases {
+		w := httptest.NewRecorder()
+		app.handleServers(w, httptest.NewRequest(http.MethodPost, path, nil))
+		if w.Code != http.StatusMovedPermanently {
+			t.Errorf("%s status = %d, want 301", path, w.Code)
+		}
+		if loc := w.Header().Get("Location"); loc != wantLoc {
+			t.Errorf("%s Location = %q, want %q", path, loc, wantLoc)
+		}
+	}
+
+	w := httptest.NewRecorder()
+	app.handleServers(w, httptest.NewRequest(http.MethodPost, "/servers/5", nil))
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST /servers/5 status = %d, want 405", w.Code)
 	}
 }
 
-// TestHandleInfrastructure_ManualRefreshControlPresent covers NFR5's manual-
-// refresh requirement: the page must offer an explicit refresh control (no
-// new SSE/websocket/polling backs the fleet status summary or the host
-// list -- both are refreshed by this one control reloading the page).
-func TestHandleInfrastructure_ManualRefreshControlPresent(t *testing.T) {
-	api := newFakeInfrastructureAPIClient()
-	api.fleetStatus = []*manmanpb.FleetGameStatus{{GameId: 1, GameName: "Valheim", TotalCount: 1, RunningCount: 1}}
-
-	code, body := renderInfrastructureHTTP(t, api, "/infrastructure")
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body: %s", code, body)
+func TestHandleInfrastructure_RedirectsToServers(t *testing.T) {
+	app := &App{grpc: &ControlClient{api: newFakeInfrastructureAPIClient()}}
+	cases := map[string]string{
+		"/infrastructure":          "/servers",
+		"/infrastructure?manage=7": "/servers/7",
 	}
-	if !strings.Contains(body, `href="/infrastructure"`) || !strings.Contains(body, ">Refresh<") {
-		t.Errorf("rendered page missing manual-refresh control: %s", body)
+	for target, wantLoc := range cases {
+		w := httptest.NewRecorder()
+		app.handleInfrastructure(w, httptest.NewRequest(http.MethodGet, target, nil))
+		if w.Code != http.StatusMovedPermanently {
+			t.Errorf("%s status = %d, want 301", target, w.Code)
+		}
+		if loc := w.Header().Get("Location"); loc != wantLoc {
+			t.Errorf("%s Location = %q, want %q", target, loc, wantLoc)
+		}
 	}
 }
 
-// rowSection isolates the <tr>...</tr> block containing hostName's table
-// cell, so assertions about a row's controls/badges don't accidentally
-// match a different host's row in the same table -- or, importantly, the
-// layout's server-switcher <select> in the nav, which also lists every
-// host name (as an <option>) above the table.
-func rowSection(t *testing.T, body, hostName string) string {
-	t.Helper()
-	marker := ">" + hostName + "</td>"
-	idx := strings.Index(body, marker)
-	if idx < 0 {
-		t.Fatalf("host-name table cell %q not found in body", marker)
+func TestHandleInfrastructureAction_DrainUndrainTargetHostAndReturnToServers(t *testing.T) {
+	api := newFakeInfrastructureAPIClient()
+	w := postInfrastructureActionHTTP(t, api, "/infrastructure/42/drain")
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/servers/42" {
+		t.Fatalf("drain: status = %d Location = %q, want 303 /servers/42", w.Code, w.Header().Get("Location"))
 	}
-	rowStart := strings.LastIndex(body[:idx], "<tr")
-	if rowStart < 0 {
-		t.Fatalf("no <tr> found before marker %q", marker)
+	if len(api.drainCalls) != 1 || api.drainCalls[0] != 42 || len(api.undrainCalls) != 0 {
+		t.Fatalf("drain: drainCalls = %v undrainCalls = %v, want [42] / []", api.drainCalls, api.undrainCalls)
 	}
-	rowEndOffset := strings.Index(body[idx:], "</tr>")
-	if rowEndOffset < 0 {
-		t.Fatalf("no </tr> found after marker %q", marker)
+
+	api = newFakeInfrastructureAPIClient()
+	w = postInfrastructureActionHTTP(t, api, "/infrastructure/7/undrain")
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/servers/7" {
+		t.Fatalf("undrain: status = %d Location = %q, want 303 /servers/7", w.Code, w.Header().Get("Location"))
 	}
-	return body[rowStart : idx+rowEndOffset+len("</tr>")]
+	if len(api.undrainCalls) != 1 || api.undrainCalls[0] != 7 || len(api.drainCalls) != 0 {
+		t.Fatalf("undrain: undrainCalls = %v drainCalls = %v, want [7] / []", api.undrainCalls, api.drainCalls)
+	}
 }
