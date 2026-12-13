@@ -181,7 +181,7 @@ http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "ht
 #   lib/gcc/xtensa-esp-elf/{version}/include
 # (See tools/firmware/cc_toolchain_config.bzl for details.)
 # renovate: datasource=github-releases depName=espressif/crosstool-NG extractVersion=^esp-(?<version>.+)$ versioning=loose
-XTENSA_GCC_RELEASE = "15.2.0_20251204"
+XTENSA_GCC_RELEASE = "15.3.0_20261030"
 
 http_archive(
     name = "xtensa_esp_elf_linux64",
@@ -221,7 +221,7 @@ cc_library(
 #   arduino_esp32      — framework sources: cores/, libraries/, variants/, tools/partitions/
 #   arduino_esp32_libs — precompiled SDK:   include/, lib/*.a, ld/*.ld, bin/bootloader_*.elf
 # renovate: datasource=github-releases depName=espressif/arduino-esp32
-ARDUINO_ESP32_VERSION = "3.3.7"
+ARDUINO_ESP32_VERSION = "3.3.13"
 
 http_archive(
     name = "arduino_esp32",
