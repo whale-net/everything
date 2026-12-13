@@ -25,8 +25,16 @@ go_test(
     srcs = [
         "lifecycle_test.go",
         "manager_test.go",
+        "named_volume_delivery_test.go",
         "state_test.go",
     ],
     embed = [":session"],
-    deps = ["//manmanv2/models:models"],
+    deps = [
+        "//libs/go/docker",
+        "//manmanv2/host/config",
+        "//manmanv2/models:models",
+        "//manmanv2/protos:manmanpb",
+        "@com_github_docker_docker//api/types",
+        "@org_golang_google_grpc//:grpc",
+    ],
 )

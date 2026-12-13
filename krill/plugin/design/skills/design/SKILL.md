@@ -78,7 +78,9 @@ it produces the spec, not the tasks. Mechanics: `krill/plugin/shared/CONVENTIONS
    it tight"). Pass the
    design-session id, not the interview transcript (producer reads the `draft`
    rounds itself; CONVENTIONS.md "Subagent dispatch: ids, not bodies"), and tell
-   it to run Mode 1: a `draft` event plus `propose_entities`.
+   it to run Mode 1: a `draft` event plus entity creation (`create_feature`/
+   `create_requirement` when self-authored, as from Claude Code;
+   `propose_entities` only when mediated — CONVENTIONS.md "Create new entities").
 
 5. **Reconcile.** Dispatch `krill-design:architect` with the design-session id to
    run its Process, appending one `reconciliation` event (blocking questions, or
