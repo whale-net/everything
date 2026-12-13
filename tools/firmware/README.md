@@ -134,6 +134,8 @@ This flashes three segments in one esptool invocation:
 
 All three are generated at build time — nothing is checked in as a binary artifact.
 
+Boards using `ESP32_OTA_4MB_DIO_80M` (see below) flash four segments (bootloader, partition table, otadata at `0xe000`, app) and pass `--protect` so `flash.py` refuses any segment overlapping the identity partition. Such a board also gets an opt-in `<name>` re-enrol target (`esp32_firmware(reenrol_name=...)`) that adds `--erase-all` and writes an identity image at `0x3D0000`.
+
 ### Monitor serial output
 
 `pw_log_basic` writes through `pw_sys_io_stdio` → `printf` → UART0, which is the same CP2102 bridge used for flashing. No separate connection needed.
@@ -282,6 +284,23 @@ bazel-bin/tools/firmware/esp32/max_app_4MB.bin
 Layout: `nvs@0x9000` (20K), `otadata@0xe000` (8K), `app(factory)@0x10000` (3968K), `coredump@0x3f0000` (64K).
 
 The `factory` subtype is required because `esp_ota_get_running_partition()` (called by `app_main()` before `setup()` runs) returns NULL for `ota_0` partitions with blank `otadata`, causing a boot assert. ESP-IDF v5 also requires an MD5 checksum in the table, which `gen_esp32part.py` adds automatically.
+
+### OTA partition table (`ESP32_OTA_4MB_DIO_80M`)
+
+`partitions_ota_4MB.csv` (one-way door; offsets are exact):
+
+| Name | Offset | Size |
+|------|--------|------|
+| nvs | 0x9000 | 0x5000 |
+| otadata | 0xe000 | 0x2000 |
+| ota_0 | 0x10000 | 0x1E0000 |
+| ota_1 | 0x1F0000 | 0x1E0000 |
+| identity (nvs) | 0x3D0000 | 0x20000 |
+| coredump | 0x3F0000 | 0x10000 |
+
+No factory partition. `otadata_initial_bin` is a valid otadata selecting `ota_0`, which the no-factory layout needs (see above). The stock bootloader from `@arduino_esp32_libs` is used; its sdkconfig has `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`.
+
+`esp32_firmware` fails the build of `{name}_bin` when the image exceeds the config's `app_max_size` (0x1E0000), via `//tools/firmware/esp32:check_image_size`. The identity partition is written only by the re-enrol target.
 
 ### Bootloader
 
