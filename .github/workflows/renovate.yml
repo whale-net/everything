@@ -60,7 +60,7 @@ jobs:
           cache: false
 
       - name: Setup uv
-        uses: astral-sh/setup-uv@v10
+        uses: astral-sh/setup-uv@v10.4.2
 
       - name: Run Renovate
         env:

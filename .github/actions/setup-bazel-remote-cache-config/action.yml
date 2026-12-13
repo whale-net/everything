@@ -81,11 +81,13 @@ runs:
                 AUTH_BASE64=$(printf '%s' "${CACHE_USER}:${CACHE_PASSWORD}" | base64 -w 0)
                 # Mask the encoded credential in logs too: it's trivially
                 # reversible (plain base64, not a hash), so anywhere Bazel
-                # or Actions might echo the resolved --remote_header flag
-                # (e.g. --announce_rc's "Inherited 'build' options" banner)
+                # or Actions might echo the resolved header flag
+                # (e.g. --announce_rc's "Inherited 'common' options" banner)
                 # would otherwise leak it verbatim.
+                # Cache-only header: a --remote_header would also be sent on
+                # downloader requests, duplicating Authorization (nginx 400).
                 echo "::add-mask::${AUTH_BASE64}"
-                echo "common --remote_header=Authorization=\"Basic ${AUTH_BASE64}\"" >> "$OUTPUT_PATH"
+                echo "common --remote_cache_header=Authorization=\"Basic ${AUTH_BASE64}\"" >> "$OUTPUT_PATH"
               fi
             else
               # HTTP-based remote cache: embed credentials in URL
@@ -105,13 +107,21 @@ runs:
           if [[ "$HAS_REMOTE_DOWNLOADER" = "true" ]]; then
             echo "Setting up Bazel remote asset downloader..."
 
+            # A downloader URL string-identical to the cache URL shares the
+            # cache's gRPC channel, which also sends the cache's headers and
+            # duplicates Authorization (nginx 400). Drop a default :443 so it
+            # gets its own channel.
+            if [[ "$DOWNLOADER_URL" == "$CACHE_URL" && "$DOWNLOADER_URL" =~ ^grpcs://.*:443$ ]]; then
+              DOWNLOADER_URL="${DOWNLOADER_URL%:443}"
+            elif [[ "$DOWNLOADER_URL" == "$CACHE_URL" ]]; then
+              echo "::warning::BAZEL_REMOTE_DOWNLOADER_URL equals BAZEL_REMOTE_CACHE_URL; downloader requests may send a duplicate Authorization header"
+            fi
+
             # Fall back to direct download if the cache is unreachable.
             echo "common --experimental_remote_downloader=${DOWNLOADER_URL}" >> "$OUTPUT_PATH"
             echo "common --experimental_remote_downloader_local_fallback" >> "$OUTPUT_PATH"
 
-            # --remote_header already applies to downloader requests; adding a
-            # second Authorization header makes nginx reject them with a 400.
-            if [[ -n "$CACHE_USER" && -n "$CACHE_PASSWORD" && ! "$CACHE_URL" =~ ^grpcs?:// ]]; then
+            if [[ -n "$CACHE_USER" && -n "$CACHE_PASSWORD" ]]; then
               AUTH_BASE64=$(printf '%s' "${CACHE_USER}:${CACHE_PASSWORD}" | base64 -w 0)
               echo "::add-mask::${AUTH_BASE64}"
               echo "common --remote_downloader_header=Authorization=\"Basic ${AUTH_BASE64}\"" >> "$OUTPUT_PATH"
