@@ -34,6 +34,7 @@ go_library(
         "//manmanv2/api/repository",
         "//manmanv2/api/repository/postgres",
         "//manmanv2/api/workshop",
+        "//manmanv2/envlayers",
         "//manmanv2/host/rmq",
         "//manmanv2/models",
         "//manmanv2/protos:manmanpb",
