@@ -444,6 +444,9 @@ type Repository struct {
 	ConfigurationStrategies     ConfigurationStrategyRepository
 	ConfigurationPatches        ConfigurationPatchRepository
 	GameConfigVolumes           GameConfigVolumeRepository
+	PatchScopes                 PatchScopeRepository
+	VolumeScopes                VolumeScopeRepository
+	ActionScopes                ActionScopeRepository
 	WorkshopAddons              WorkshopAddonRepository
 	WorkshopInstallations       WorkshopInstallationRepository
 	WorkshopLibraries           WorkshopLibraryRepository
