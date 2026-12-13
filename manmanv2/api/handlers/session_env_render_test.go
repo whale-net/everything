@@ -229,3 +229,43 @@ func TestStartSession_RenderedEnvHappyPathConsultsBothLevels(t *testing.T) {
 		t.Errorf("expected both patch levels consulted, got %v", patchRepo.listCalls)
 	}
 }
+
+func TestStartSession_EnvIncludesGameDefaultBaseTemplate(t *testing.T) {
+	h, _, patchRepo := startSessionEnvHarness(t)
+
+	h.repo.ConfigurationStrategies = &MockStrategyRepo{
+		strategies: []*manman.ConfigurationStrategy{
+			{StrategyID: 5, GameID: 1, StrategyType: manman.StrategyTypeEnvVars,
+				BaseTemplate: strPtr("BASE_ONLY=game-default\nSHARED=base")},
+		},
+	}
+	gc := &manman.GameConfig{ConfigID: 1, GameID: 1, EnvTemplate: manman.JSONB{"SHARED": "tmpl"}}
+	h.repo.GameConfigs = &MockGCRepo{gc: gc}
+	patchRepo.patches = []*manman.ConfigurationPatch{
+		{PatchID: 2, StrategyID: 5, PatchLevel: manman.PatchLevelServerGameConfig,
+			EntityID: 100, PatchContent: strPtr("SGC_ONLY=2")},
+	}
+
+	if _, err := h.StartSession(context.Background(), &pb.StartSessionRequest{ServerGameConfigId: 100}); err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
+
+	// The publisher is a concrete RMQ type, so assert on the command StartSession
+	// builds from the same env render path.
+	sgc := &manman.ServerGameConfig{SGCID: 100, ServerID: 1, GameConfigID: 1}
+	env, err := h.renderStartSessionEnv(context.Background(), sgc, gc)
+	if err != nil {
+		t.Fatalf("renderStartSessionEnv: %v", err)
+	}
+	cmd := buildStartSessionCommand(&manman.Session{SessionID: 1, SGCID: 100}, sgc, gc, false, nil, env)
+	wire, ok := cmd["rendered_env"].(map[string]string)
+	if !ok {
+		t.Fatalf("expected rendered_env on the command, got %v", cmd["rendered_env"])
+	}
+	if wire["BASE_ONLY"] != "game-default" {
+		t.Errorf("expected base-template-only var on the command env, got %v", wire)
+	}
+	if wire["SHARED"] != "tmpl" || wire["SGC_ONLY"] != "2" {
+		t.Errorf("expected config template over base and deployment patch present, got %v", wire)
+	}
+}
