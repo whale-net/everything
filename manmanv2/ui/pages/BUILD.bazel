@@ -43,6 +43,7 @@ go_test(
         "sessions_deployment_row_test.go",
         "sessions_live_test.go",
         "sgc_env_overrides_test.go",
+        "workshop_workspace_test.go",
     ],
     embed = [":pages"],
     deps = [
