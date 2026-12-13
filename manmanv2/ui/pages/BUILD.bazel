@@ -34,6 +34,7 @@ go_test(
         "daisyui_migration_test.go",
         "deployment_settings_test.go",
         "game_detail_test.go",
+        "game_page_test.go",
         "games_test.go",
         "games_tree_test.go",
         "server_port_ranges_test.go",
