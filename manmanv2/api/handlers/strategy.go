@@ -2,6 +2,9 @@ package handlers
 
 import (
 	"context"
+	"fmt"
+	"path"
+	"strings"
 
 	"github.com/whale-net/everything/manmanv2/models"
 	"github.com/whale-net/everything/manmanv2/api/repository"
@@ -194,6 +197,14 @@ func (h *ConfigurationStrategyHandler) GetSessionConfiguration(ctx context.Conte
 		// Set rendered content to the cascaded patches
 		// Host-manager will merge this with existing file if base is empty (merge mode)
 		rendered.RenderedContent = patchContent
+		rendered.Patches = buildPatchLayers(gcPatches, sgcPatches)
+		rendered.OrderedPatches = true
+
+		target, err := resolvePatchTarget(ctx, strategy, gcPatches, sgcPatches, fullRepo.GameConfigVolumes)
+		if err != nil {
+			return nil, status.Errorf(codes.FailedPrecondition, "strategy %q: %v", strategy.Name, err)
+		}
+		rendered.Target = target
 
 		// The most specific patch (last in cascade order) determines how rendered_content
 		// should be interpreted; fall back to the strategy type's natural default format.
@@ -290,14 +301,113 @@ func joinPatchContents(patches []*manman.ConfigurationPatch) string {
 // buildPatchLayers lists every non-empty patch in apply order: config-level
 // patches then deployment-level patches, each already sorted by patch_order.
 func buildPatchLayers(gcPatches, sgcPatches []*manman.ConfigurationPatch) []*pb.PatchLayer {
-	// TODO(implementation): populate level, content, format, order and target per patch.
-	return nil
+	var layers []*pb.PatchLayer
+	add := func(level string, patches []*manman.ConfigurationPatch) {
+		for _, p := range patches {
+			if p.PatchContent == nil || *p.PatchContent == "" {
+				continue
+			}
+			layer := &pb.PatchLayer{
+				Level:        level,
+				PatchContent: *p.PatchContent,
+				PatchFormat:  p.PatchFormat,
+				PatchOrder:   int32(p.PatchOrder),
+			}
+			if p.VolumeID != nil {
+				layer.VolumeId = *p.VolumeID
+			}
+			if p.PathOverride != nil {
+				layer.PathOverride = *p.PathOverride
+			}
+			layers = append(layers, layer)
+		}
+	}
+	add(manman.PatchLevelGameConfig, gcPatches)
+	add(manman.PatchLevelServerGameConfig, sgcPatches)
+	return layers
+}
+
+// levelTarget returns the volume and path override a level's patches set.
+// Saves reject conflicting targets within a level, so the first set value wins.
+func levelTarget(patches []*manman.ConfigurationPatch) (volumeID int64, pathOverride string, ok bool) {
+	for _, p := range patches {
+		if p.VolumeID != nil && *p.VolumeID != 0 && volumeID == 0 {
+			volumeID = *p.VolumeID
+			ok = true
+		}
+		if p.PathOverride != nil && *p.PathOverride != "" && pathOverride == "" {
+			pathOverride = *p.PathOverride
+			ok = true
+		}
+	}
+	return volumeID, pathOverride, ok
 }
 
 // resolvePatchTarget picks the file's destination: the deployment level's
 // target if any deployment patch sets one, else the config level's, else the
 // strategy's own target path.
 func resolvePatchTarget(ctx context.Context, strategy *manman.ConfigurationStrategy, gcPatches, sgcPatches []*manman.ConfigurationPatch, volumes repository.GameConfigVolumeRepository) (*pb.PatchTarget, error) {
-	// TODO(implementation): look up the winning volume and join path_override.
-	return nil, nil
+	strategyPath := ""
+	if strategy.TargetPath != nil {
+		strategyPath = *strategy.TargetPath
+	}
+
+	volumeID, pathOverride, ok := levelTarget(sgcPatches)
+	if !ok {
+		volumeID, pathOverride, _ = levelTarget(gcPatches)
+	}
+
+	target := &pb.PatchTarget{}
+	if volumeID == 0 {
+		rel := pathOverride
+		if rel == "" {
+			rel = strategyPath
+		}
+		rel = strings.TrimPrefix(path.Clean("/"+rel), "/")
+		if rel == "" {
+			return nil, nil
+		}
+		target.RelativePath = rel
+		target.ContainerPath = "/" + rel
+		return target, nil
+	}
+
+	if volumes == nil {
+		return nil, fmt.Errorf("patch target volume %d cannot be resolved: no volume repository", volumeID)
+	}
+	vol, err := volumes.Get(ctx, volumeID)
+	if err != nil {
+		return nil, fmt.Errorf("patch target volume %d: %w", volumeID, err)
+	}
+
+	rel := pathOverride
+	if rel == "" {
+		// Default to the strategy path inside the volume when it lies under the
+		// volume's mount point, else just its file name.
+		mount := path.Clean("/" + vol.ContainerPath)
+		sp := path.Clean("/" + strategyPath)
+		if strings.HasPrefix(sp, strings.TrimSuffix(mount, "/")+"/") {
+			rel = strings.TrimPrefix(sp, strings.TrimSuffix(mount, "/")+"/")
+		} else if strategyPath != "" {
+			rel = path.Base(sp)
+		}
+	}
+	rel = strings.TrimPrefix(path.Clean("/"+rel), "/")
+	if rel == "" {
+		return nil, fmt.Errorf("patch target volume %q has no file path: set a path override or a strategy target path", vol.Name)
+	}
+
+	target.VolumeId = vol.VolumeID
+	target.VolumeName = vol.Name
+	target.VolumeType = vol.VolumeType
+	if target.VolumeType == "" {
+		target.VolumeType = "bind"
+	}
+	target.VolumeContainerPath = vol.ContainerPath
+	if vol.HostSubpath != nil {
+		target.VolumeHostSubpath = *vol.HostSubpath
+	}
+	target.RelativePath = rel
+	target.ContainerPath = path.Join("/", vol.ContainerPath, rel)
+	return target, nil
 }
