@@ -1,0 +1,35 @@
+package pages
+
+import "github.com/whale-net/everything/manmanv2/ui/components"
+
+// GamesTreePage is the Games workspace: the tree beside the quick look pane.
+templ GamesTreePage(data GamesTreeData) {
+	@components.WorkspaceLayout(data.Workspace) {
+		<div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
+			<section id="games-tree" aria-label="Games tree">
+				@GamesTree(data)
+			</section>
+			<aside id="quick-look" aria-label="Quick look">
+				@QuickLookPane(data.QuickLook)
+			</aside>
+		</div>
+	}
+}
+
+// GamesTree renders every game with its configs and deployments.
+templ GamesTree(data GamesTreeData) {
+	<div class="flex items-center justify-between mb-4">
+		<h1 class="text-xl font-semibold">Games</h1>
+		<a href="/games/new" class="btn btn-primary btn-sm">Add game</a>
+	</div>
+	// TODO(impl): game, config (paired/split) and deployment rows.
+}
+
+// QuickLookPane renders the selection's ancestors and its expanded block,
+// or a hint when nothing is selected. Swapped into #quick-look by htmx.
+templ QuickLookPane(q QuickLookData) {
+	if q.Selection.Empty() {
+		<p class="text-base-content/60 text-sm">Select a game, config or deployment to see it here.</p>
+	}
+	// TODO(impl): ancestor rows and expanded game/config/deployment block.
+}
