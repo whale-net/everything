@@ -15,6 +15,7 @@ go_library(
         "handlers_deployment_actions.go",
         "handlers_deployment_redirects.go",
         "handlers_deployment_settings.go",
+        "handlers_game_page.go",
         "handlers_games.go",
         "handlers_games_libraries.go",
         "handlers_home.go",
