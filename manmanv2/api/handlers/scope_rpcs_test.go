@@ -24,14 +24,6 @@ func TestScopeRPCsUnimplemented(t *testing.T) {
 			_, err := s.SaveConfigurationPatchScope(ctx, &pb.SaveConfigurationPatchScopeRequest{})
 			return err
 		},
-		"GetGameConfigVolumeScope": func() error {
-			_, err := s.GetGameConfigVolumeScope(ctx, &pb.GetGameConfigVolumeScopeRequest{})
-			return err
-		},
-		"SaveGameConfigVolumeScope": func() error {
-			_, err := s.SaveGameConfigVolumeScope(ctx, &pb.SaveGameConfigVolumeScopeRequest{})
-			return err
-		},
 		"GetActionScope": func() error {
 			_, err := s.GetActionScope(ctx, &pb.GetActionScopeRequest{})
 			return err
