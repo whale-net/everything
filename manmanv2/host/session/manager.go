@@ -1,19 +1,23 @@
 package session
 
 import (
+	"archive/tar"
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/docker/docker/api/types"
 	"github.com/whale-net/everything/libs/go/docker"
 	"github.com/whale-net/everything/libs/go/rmq"
 	"github.com/whale-net/everything/manmanv2/models"
@@ -22,12 +26,13 @@ import (
 	pb "github.com/whale-net/everything/manmanv2/protos"
 )
 
-const (
-	// InternalDataDir is the well-known path inside this container where session data is stored.
-	// The host's data directory should be mounted here. Exported so the workshop orchestrator
-	// can create volume directories under the same tree before spawning download containers.
-	InternalDataDir = "/var/lib/manman/sessions"
+// InternalDataDir is the well-known path inside this container where session data is stored.
+// The host's data directory should be mounted here. Exported so the workshop orchestrator
+// can create volume directories under the same tree before spawning download containers.
+// A var only so tests can point it at a temp dir.
+var InternalDataDir = "/var/lib/manman/sessions"
 
+const (
 	// logCheckpointFileName holds the RFC3339Nano resume point (one nanosecond
 	// past the last game container log line published to RabbitMQ) for an SGC.
 	// It lives under the SGC's data dir (bind-mounted from the host), so it
@@ -37,9 +42,27 @@ const (
 	logCheckpointFileName = ".last_log_ts"
 )
 
+// DockerClient is the subset of *docker.Client the session manager drives, so
+// tests can substitute a fake instead of a live Docker daemon.
+type DockerClient interface {
+	CreateContainer(ctx context.Context, config docker.ContainerConfig) (string, error)
+	StartContainer(ctx context.Context, containerID string) error
+	StopContainer(ctx context.Context, containerID string, timeout *time.Duration) error
+	RemoveContainer(ctx context.Context, containerID string, force bool) error
+	PullImage(ctx context.Context, imageRef string) error
+	GetContainerStatus(ctx context.Context, containerID string) (*docker.ContainerStatus, error)
+	ListContainers(ctx context.Context, labelFilters map[string]string) ([]docker.ContainerStatus, error)
+	GetContainerLogs(ctx context.Context, containerID string, follow bool, tail string, since string, timestamps bool) (io.ReadCloser, error)
+	AttachToContainer(ctx context.Context, containerID string) (types.HijackedResponse, error)
+	RemoveNetwork(ctx context.Context, networkID string) error
+	CopyToContainer(ctx context.Context, containerID, dstPath string, content io.Reader) error
+}
+
+var _ DockerClient = (*docker.Client)(nil)
+
 // SessionManager manages the lifecycle of game server sessions
 type SessionManager struct {
-	dockerClient         *docker.Client
+	dockerClient         DockerClient
 	stateManager         *Manager
 	environment          string
 	hostDataDir          string // Path on the host where session data lives (for Docker bind mounts)
@@ -59,7 +82,7 @@ type WorkshopOrchestrator interface {
 
 // NewSessionManager creates a new session manager
 func NewSessionManager(
-	dockerClient *docker.Client,
+	dockerClient DockerClient,
 	environment string,
 	hostDataDir string,
 	grpcClient pb.ManManAPIClient,
@@ -268,6 +291,7 @@ func (sm *SessionManager) StartSession(ctx context.Context, cmd *StartSessionCom
 	state.NetworkName = ""
 
 	// 2. Fetch and render configurations
+	var namedVolumeFiles []*config.RenderedFile
 	slog.Info("fetching configuration strategies", "session_id", sessionID)
 	configResp, err := sm.grpcClient.GetSessionConfiguration(ctx, &pb.GetSessionConfigurationRequest{
 		SessionId: sessionID,
@@ -291,10 +315,13 @@ func (sm *SessionManager) StartSession(ctx context.Context, cmd *StartSessionCom
 				return fmt.Errorf("failed to render configurations: %w", err)
 			}
 
-			// Write rendered files to disk
-			if len(renderedFiles) > 0 {
-				slog.Info("writing configuration files", "session_id", sessionID, "count", len(renderedFiles))
-				if err := sm.renderer.WriteRenderedFiles(renderedFiles); err != nil {
+			// Write host-path files now; named-volume files are copied in once the
+			// container exists and Docker has initialised its volumes.
+			hostFiles, namedFiles := splitRenderedFiles(renderedFiles)
+			namedVolumeFiles = namedFiles
+			if len(hostFiles) > 0 {
+				slog.Info("writing configuration files", "session_id", sessionID, "count", len(hostFiles))
+				if err := sm.renderer.WriteRenderedFiles(hostFiles); err != nil {
 					slog.Error("failed to write configuration files", "session_id", sessionID, "error", err)
 					sm.cleanupSession(ctx, state)
 					state.UpdateStatus(manman.SessionStatusCrashed)
@@ -389,6 +416,19 @@ func (sm *SessionManager) StartSession(ctx context.Context, cmd *StartSessionCom
 	}
 	slog.Info("container created", "session_id", sessionID, "container_id", containerID)
 	state.GameContainerID = containerID
+
+	// Docker populates an empty named volume from the image at container create,
+	// so copying now lands the rendered files alongside the image's content.
+	if len(namedVolumeFiles) > 0 {
+		slog.Info("delivering configuration files into named volumes", "session_id", sessionID, "count", len(namedVolumeFiles))
+		if err := sm.deliverNamedVolumeFiles(ctx, containerID, namedVolumeFiles); err != nil {
+			slog.Error("failed to deliver configuration files into named volumes", "session_id", sessionID, "error", err)
+			sm.cleanupSession(ctx, state)
+			state.UpdateStatus(manman.SessionStatusCrashed)
+			sm.stateManager.RemoveSession(sessionID)
+			return fmt.Errorf("failed to deliver configuration files into named volumes: %w", err)
+		}
+	}
 
 	// Any checkpoint on disk describes a prior container instance for this SGC
 	// (or none at all) — never this brand-new one. Clear it before starting the
@@ -618,6 +658,71 @@ func (sm *SessionManager) volumeMountSpec(sgcID int64, sgcInternalDir, sgcHostDi
 		mountStr += ":ro"
 	}
 	return mountStr, internalPath
+}
+
+// splitRenderedFiles separates files written to host paths (bind volumes or the
+// data dir) from files that must be copied into named volumes.
+func splitRenderedFiles(files []*config.RenderedFile) (hostFiles, namedFiles []*config.RenderedFile) {
+	for _, f := range files {
+		if f.IsNamedVolumeTarget() {
+			namedFiles = append(namedFiles, f)
+		} else {
+			hostFiles = append(hostFiles, f)
+		}
+	}
+	return hostFiles, namedFiles
+}
+
+// deliverNamedVolumeFiles copies files into their named volumes through a
+// created container, after Docker has initialised each empty volume from the
+// image's content at its mount path.
+func (sm *SessionManager) deliverNamedVolumeFiles(ctx context.Context, containerID string, files []*config.RenderedFile) error {
+	for _, f := range files {
+		dst, archive, err := namedVolumeArchive(f)
+		if err != nil {
+			return err
+		}
+		if err := sm.dockerClient.CopyToContainer(ctx, containerID, dst, archive); err != nil {
+			return fmt.Errorf("failed to copy %s into volume %s: %w", f.Path, f.NamedVolume, err)
+		}
+		slog.Debug("delivered file into named volume", "volume", f.NamedVolume, "path", f.Path, "bytes", len(f.Content))
+	}
+	return nil
+}
+
+// namedVolumeArchive returns the volume mount point to extract into and a tar
+// holding the file relative to that mount point. Docker creates missing parent
+// directories on extract and leaves existing ones untouched.
+func namedVolumeArchive(f *config.RenderedFile) (string, io.Reader, error) {
+	mount := f.VolumeContainerPath
+	rel := f.VolumeRelativePath
+	if mount == "" {
+		mount = "/"
+		rel = f.Path
+	}
+	rel = path.Clean(strings.TrimPrefix(rel, "/"))
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", nil, fmt.Errorf("invalid named volume file path %q", rel)
+	}
+
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := tw.WriteHeader(&tar.Header{
+		Typeflag: tar.TypeReg,
+		Name:     rel,
+		Mode:     0644,
+		Size:     int64(len(f.Content)),
+		ModTime:  time.Now(),
+	}); err != nil {
+		return "", nil, err
+	}
+	if _, err := tw.Write([]byte(f.Content)); err != nil {
+		return "", nil, err
+	}
+	if err := tw.Close(); err != nil {
+		return "", nil, err
+	}
+	return mount, &buf, nil
 }
 
 func (sm *SessionManager) getNamedVolumeName(sgcID int64, volumeName string) string {
