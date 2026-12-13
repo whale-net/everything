@@ -1,6 +1,9 @@
 package manman
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Game represents a game definition (e.g., Minecraft, Valheim)
 type Game struct {
@@ -33,6 +36,20 @@ type GameConfigVolume struct {
 	ReadOnly      bool      `db:"read_only"`
 	VolumeType    string    `db:"volume_type"`
 	CreatedAt     time.Time `db:"created_at"`
+	// DeletedAt is the soft-delete marker (migration 050): nil = live volume.
+	// Re-creating a deleted volume's name reattaches this row.
+	DeletedAt *time.Time `db:"deleted_at"`
+}
+
+// GameConfigVolumeScopeVersion is one append-only snapshot of all volumes
+// of one game config.
+type GameConfigVolumeScopeVersion struct {
+	GameConfigID int64           `db:"game_config_id"`
+	Version      int64           `db:"version"`
+	SavedBy      string          `db:"saved_by"`
+	SavedAt      time.Time       `db:"saved_at"`
+	Snapshot     json.RawMessage `db:"snapshot"` // JSON array of the scope's rows
+	Reason       *string         `db:"reason"`
 }
 
 // ServerGameConfig represents a game configuration deployed on a specific server
