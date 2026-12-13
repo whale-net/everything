@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"sort"
+	"strconv"
 
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
@@ -12,63 +14,78 @@ import (
 	"github.com/whale-net/everything/manmanv2/ui/pages"
 )
 
-// handleWorkshopPage renders the redesigned Workshop top-level page
-// (root plan #2359, task #2362 -- FR6/FR7), registered at "/workshop" in
-// main.go alongside the other authenticated routes. It is additive: the
-// pre-existing "/workshop/library" page and every "/workshop/*"
-// sub-route (handlers_workshop.go) are untouched by this handler and
-// stay reachable (NFR6).
-//
-// Data assembly mirrors handleWorkshopLibrary's shape (games, libraries,
-// addons, a bounded per-game loop for recent batch jobs -- see its doc
-// comment) plus one addition: a WorkshopLibraryPanelData per library
-// (buildWorkshopLibraryPanels below), so every library's Manage Blade
-// (FR6: addon/reference management) opens with zero further request, the
-// same pre-rendered-<template> convention games.templ's per-deployment
-// Customize blade uses (see gameRow's doc comment there).
+// handleWorkshopPage renders "/workshop" in the workspace shell with the
+// tab named by ?tab= (Libraries, Installs, Host cache). A request
+// targeting the tab panel gets only the panel fragment back.
 func (app *App) handleWorkshopPage(w http.ResponseWriter, r *http.Request) {
 	user := htmxauth.GetUser(r.Context())
 	ctx := r.Context()
+	tab := pages.ParseWorkshopTab(r.URL.Query().Get("tab"))
 
+	data := pages.WorkshopWorkspaceData{Tab: tab}
+	var err error
+	switch tab {
+	case pages.WorkshopTabInstalls:
+		data.Installs, err = app.loadWorkshopInstallsTab(ctx)
+	case pages.WorkshopTabCache:
+		data.Cache, err = app.loadWorkshopCacheTab(ctx, r.URL.Query().Get("addon_id"))
+	default:
+		data.Libraries, err = app.loadWorkshopLibrariesTab(ctx)
+	}
+	if err != nil {
+		log.Printf("Error loading workshop %s tab: %v", tab, err)
+		http.Error(w, "Failed to load workshop", http.StatusInternalServerError)
+		return
+	}
+
+	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-Target") == pages.WorkshopTabPanelID {
+		w.Header().Set("Content-Type", "text/html")
+		if err := pages.WorkshopTabPanel(data).Render(ctx, w); err != nil {
+			log.Printf("Error rendering workshop tab panel: %v", err)
+		}
+		return
+	}
+
+	layoutData, err := app.buildTemplLayoutData(r, "Workshop", "Workshop", user, nil)
+	if err != nil {
+		log.Printf("Error building layout data: %v", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	data.Workspace = components.WorkspaceData{Layout: layoutData, Active: components.SectionWorkshop}
+
+	if err := RenderTempl(w, r, "Workshop", pages.WorkshopWorkspacePage(data)); err != nil {
+		log.Printf("Error rendering template: %v", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+	}
+}
+
+// loadWorkshopLibrariesTab gathers games, libraries, addons, per-library
+// panels, the unresolved-conflict count and recent batch jobs.
+func (app *App) loadWorkshopLibrariesTab(ctx context.Context) (pages.WorkshopPageData, error) {
 	games, err := app.grpc.ListGames(ctx)
 	if err != nil {
-		log.Printf("Error fetching games: %v", err)
-		http.Error(w, "Failed to fetch games", http.StatusInternalServerError)
-		return
+		return pages.WorkshopPageData{}, fmt.Errorf("list games: %w", err)
 	}
-
 	libraries, err := app.grpc.ListLibraries(ctx, 200, 0, 0)
 	if err != nil {
-		log.Printf("Error fetching libraries: %v", err)
-		http.Error(w, "Failed to fetch libraries", http.StatusInternalServerError)
-		return
+		return pages.WorkshopPageData{}, fmt.Errorf("list libraries: %w", err)
 	}
-
 	addons, err := app.grpc.ListWorkshopAddons(ctx, 0, 200, 0)
 	if err != nil {
-		log.Printf("Error fetching addons: %v", err)
-		http.Error(w, "Failed to fetch addons", http.StatusInternalServerError)
-		return
+		return pages.WorkshopPageData{}, fmt.Errorf("list addons: %w", err)
 	}
 
 	panels := app.buildWorkshopLibraryPanels(ctx, games, libraries, addons)
 
-	// FR12/US6 discoverability banner (task #2368): count only, not the
-	// full resolved candidate list -- workshopConflictBanner just needs
-	// "how many", so this avoids the per-candidate GetLibrary/
-	// GetServerGameConfig resolution buildConflictViews does for the
-	// dedicated "/workshop/conflicts" page.
+	// The banner only needs a count; a failure hides it rather than the page.
 	conflicts, err := app.grpc.ListLibraryMigrationConflicts(ctx)
 	if err != nil {
 		log.Printf("Error listing library migration conflicts: %v", err)
 		conflicts = nil
 	}
 
-	// Recent batch jobs (mirrors handleWorkshopLibrary's RecentBatchJobs,
-	// see that doc comment for why this is a bounded per-game loop rather
-	// than a single fleet-wide call): lets a Server Manager reach the
-	// batch-status view from "/workshop" without holding on to a
-	// batch_job_id, same as the pre-existing "/workshop/library" page.
+	// No fleet-wide batch job RPC exists, so take the newest few per game.
 	var recentBatchJobs []*manmanpb.WorkshopBatchJob
 	for _, game := range games {
 		jobs, err := app.grpc.ListBatchJobs(ctx, game.GameId, 5)
@@ -85,35 +102,112 @@ func (app *App) handleWorkshopPage(w http.ResponseWriter, r *http.Request) {
 		recentBatchJobs = recentBatchJobs[:8]
 	}
 
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Workshop", URL: "/workshop"},
-	}
-	// "Workshop" matches navItems' nav.templ label exactly (see
-	// components/layout.templ's navLink) so the nav entry highlights when
-	// this page is active. The dependent navigation/disposition task
-	// swaps that nav link's target from "/workshop/library" to
-	// "/workshop" -- this handler does not touch layout.templ.
-	layoutData, err := app.buildTemplLayoutData(r, "Workshop", "Workshop", user, breadcrumbs)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
-
-	pageData := pages.WorkshopPageData{
-		Layout:                  layoutData,
+	return pages.WorkshopPageData{
 		Games:                   games,
 		Libraries:               libraries,
 		Addons:                  addons,
 		LibraryPanels:           panels,
 		RecentBatchJobs:         recentBatchJobs,
 		UnresolvedConflictCount: len(conflicts),
+	}, nil
+}
+
+// loadWorkshopInstallsTab lists every deployment with its addon
+// installations and the same-game addons still installable on it.
+func (app *App) loadWorkshopInstallsTab(ctx context.Context) (pages.WorkshopInstallsTabData, error) {
+	deployments, err := app.grpc.ListServerGameConfigs(ctx, 0)
+	if err != nil {
+		return pages.WorkshopInstallsTabData{}, fmt.Errorf("list deployments: %w", err)
+	}
+	games, err := app.grpc.ListGames(ctx)
+	if err != nil {
+		return pages.WorkshopInstallsTabData{}, fmt.Errorf("list games: %w", err)
+	}
+	addons, err := app.grpc.ListWorkshopAddons(ctx, 0, 200, 0)
+	if err != nil {
+		return pages.WorkshopInstallsTabData{}, fmt.Errorf("list addons: %w", err)
 	}
 
-	if err := RenderTempl(w, r, "Workshop", pages.WorkshopPage(pageData)); err != nil {
-		log.Printf("Error rendering template: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+	serverNames := map[int64]string{}
+	if servers, err := app.grpc.ListServers(ctx); err != nil {
+		log.Printf("Error listing servers for workshop installs: %v", err)
+	} else {
+		for _, s := range servers {
+			serverNames[s.ServerId] = s.Name
+		}
 	}
+
+	gameNames := make(map[int64]string, len(games))
+	configs := map[int64]*manmanpb.GameConfig{}
+	for _, g := range games {
+		gameNames[g.GameId] = g.Name
+		gcs, err := app.grpc.ListGameConfigs(ctx, g.GameId)
+		if err != nil {
+			log.Printf("Error listing configs for game %d: %v", g.GameId, err)
+			continue
+		}
+		for _, gc := range gcs {
+			configs[gc.ConfigId] = gc
+		}
+	}
+
+	addonNames := make(map[int64]string, len(addons))
+	for _, a := range addons {
+		addonNames[a.AddonId] = a.Name
+	}
+
+	out := pages.WorkshopInstallsTabData{AddonNames: addonNames}
+	for _, dep := range deployments {
+		installs, err := app.grpc.ListWorkshopInstallations(ctx, dep.ServerGameConfigId)
+		if err != nil {
+			log.Printf("Error listing installations for deployment %d: %v", dep.ServerGameConfigId, err)
+			installs = nil
+		}
+		row := pages.WorkshopDeploymentInstalls{
+			Deployment:    dep,
+			ConfigName:    fmt.Sprintf("Config %d", dep.GameConfigId),
+			ServerName:    serverNames[dep.ServerId],
+			Installations: installs,
+		}
+		gc := configs[dep.GameConfigId]
+		if gc != nil {
+			row.ConfigName = gc.Name
+			row.GameName = gameNames[gc.GameId]
+			installed := make(map[int64]bool, len(installs))
+			for _, inst := range installs {
+				installed[inst.AddonId] = true
+			}
+			for _, a := range addons {
+				if a.GameId == gc.GameId && !installed[a.AddonId] {
+					row.InstallableAddons = append(row.InstallableAddons, a)
+				}
+			}
+		}
+		out.Deployments = append(out.Deployments, row)
+	}
+	return out, nil
+}
+
+// loadWorkshopCacheTab lists addons for the picker and, when rawAddonID
+// names one, its cache entries with host presence.
+func (app *App) loadWorkshopCacheTab(ctx context.Context, rawAddonID string) (pages.WorkshopCacheTabData, error) {
+	addons, err := app.grpc.ListWorkshopAddons(ctx, 0, 200, 0)
+	if err != nil {
+		return pages.WorkshopCacheTabData{}, fmt.Errorf("list addons: %w", err)
+	}
+	out := pages.WorkshopCacheTabData{Addons: addons}
+	addonID, err := strconv.ParseInt(rawAddonID, 10, 64)
+	if err != nil || addonID <= 0 {
+		return out, nil
+	}
+	out.SelectedAddonID = addonID
+	entries, err := app.grpc.ListAddonCacheEntries(ctx, addonID)
+	if err != nil {
+		// An unknown addon renders the empty state, as /workshop/cache does.
+		log.Printf("Error fetching workshop cache entries for addon %d: %v", addonID, err)
+	}
+	out.Entries = entries
+	return out, nil
 }
 
 // buildWorkshopLibraryPanels assembles one WorkshopLibraryPanelData per

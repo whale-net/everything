@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"fmt"
+
 	"github.com/whale-net/everything/manmanv2/ui/components"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 )
@@ -46,14 +48,45 @@ type WorkshopDeploymentInstalls struct {
 	Deployment    *manmanpb.ServerGameConfig
 	ConfigName    string
 	GameName      string
+	ServerName    string
 	Installations []*manmanpb.WorkshopInstallation
+	// InstallableAddons are the deployment's game's addons not yet installed on it.
+	InstallableAddons []*manmanpb.WorkshopAddon
+}
+
+// FailedCount and InProgressCount drive the deployment group's header badges.
+func (d WorkshopDeploymentInstalls) FailedCount() int {
+	n := 0
+	for _, inst := range d.Installations {
+		if inst.Status == "failed" {
+			n++
+		}
+	}
+	return n
+}
+
+func (d WorkshopDeploymentInstalls) InProgressCount() int {
+	n := 0
+	for _, inst := range d.Installations {
+		if inst.Status == "pending" || inst.Status == "downloading" {
+			n++
+		}
+	}
+	return n
 }
 
 // WorkshopInstallsTabData backs the Installs tab.
 type WorkshopInstallsTabData struct {
 	Deployments []WorkshopDeploymentInstalls
-	Addons      []*manmanpb.WorkshopAddon
-	Libraries   []*manmanpb.WorkshopLibrary
+	// AddonNames resolves an installation's addon_id for display.
+	AddonNames map[int64]string
+}
+
+func (d WorkshopInstallsTabData) addonName(addonID int64) string {
+	if name, ok := d.AddonNames[addonID]; ok && name != "" {
+		return name
+	}
+	return fmt.Sprintf("Addon #%d", addonID)
 }
 
 // WorkshopCacheTabData backs the Host cache tab: per-addon cache entries
@@ -63,6 +96,15 @@ type WorkshopCacheTabData struct {
 	// SelectedAddonID is the addon whose entries are shown; 0 = none picked.
 	SelectedAddonID int64
 	Entries         []*manmanpb.WorkshopCacheEntry
+}
+
+func (d WorkshopCacheTabData) selectedAddonName() string {
+	for _, a := range d.Addons {
+		if a.AddonId == d.SelectedAddonID {
+			return a.Name
+		}
+	}
+	return ""
 }
 
 // WorkshopWorkspaceData drives the /workshop page inside WorkspaceLayout.
@@ -75,12 +117,23 @@ type WorkshopWorkspaceData struct {
 	Cache     WorkshopCacheTabData
 }
 
-// workshopTabPanelID is the htmx swap target for tab changes.
-const workshopTabPanelID = "workshop-tab-panel"
+// WorkshopTabPanelID is the htmx swap target for tab changes; a request
+// targeting it gets only WorkshopTabPanel back.
+const WorkshopTabPanelID = "workshop-tab-panel"
+
+// workshopInstallsChangedEvent is fired on <body> after an install/remove/
+// reset round trip so the Installs tab reloads in place: those handlers
+// redirect elsewhere, so their response is discarded (hx-swap="none").
+const workshopInstallsChangedEvent = "workshopInstallsChanged"
+
 
 // WorkshopWorkspacePage is the /workshop page in the SPA workspace shell.
 templ WorkshopWorkspacePage(data WorkshopWorkspaceData) {
 	@components.WorkspaceLayout(data.Workspace) {
+		<style>
+			[x-cloak] { display: none !important; }
+		</style>
+		@workshopBladeOpenerScript()
 		<h1 class="text-2xl font-semibold mb-4">Workshop</h1>
 		@WorkshopTabPanel(data)
 	}
@@ -89,7 +142,14 @@ templ WorkshopWorkspacePage(data WorkshopWorkspaceData) {
 // WorkshopTabPanel is the tab strip plus the active tab's body; it is the
 // fragment returned for an HX-Request tab switch.
 templ WorkshopTabPanel(data WorkshopWorkspaceData) {
-	<div id={ workshopTabPanelID }>
+	<div
+		id={ WorkshopTabPanelID }
+		if data.Tab == WorkshopTabInstalls {
+			hx-get={ components.WorkshopURL(string(WorkshopTabInstalls)) }
+			hx-trigger={ workshopInstallsChangedEvent + " from:body" }
+			hx-swap="outerHTML"
+		}
+	>
 		<div role="tablist" class="tabs tabs-border mb-4">
 			for _, t := range workshopTabs {
 				<a
@@ -97,7 +157,7 @@ templ WorkshopTabPanel(data WorkshopWorkspaceData) {
 					class={ "tab", templ.KV("tab-active", t == data.Tab) }
 					href={ templ.SafeURL(components.WorkshopURL(string(t))) }
 					hx-get={ components.WorkshopURL(string(t)) }
-					hx-target={ "#" + workshopTabPanelID }
+					hx-target={ "#" + WorkshopTabPanelID }
 					hx-swap="outerHTML"
 					hx-push-url="true"
 					if t == data.Tab {
@@ -117,14 +177,152 @@ templ WorkshopTabPanel(data WorkshopWorkspaceData) {
 	</div>
 }
 
-templ workshopLibrariesTab(data WorkshopPageData) {
-	<section data-workshop-tab="libraries"></section>
-}
-
+// workshopInstallsTab groups addon installations by deployment, with
+// install, retry (reset) and remove controls per row.
 templ workshopInstallsTab(data WorkshopInstallsTabData) {
-	<section data-workshop-tab="installs"></section>
+	<section data-workshop-tab="installs" class="space-y-4">
+		if len(data.Deployments) == 0 {
+			<div class="bg-base-100 rounded-box border border-base-300 p-6 text-center text-base-content/60">
+				No deployments yet. Deploy a config to a server to install addons on it.
+			</div>
+		}
+		for _, dep := range data.Deployments {
+			@workshopDeploymentInstallsCard(data, dep)
+		}
+	</section>
 }
 
+templ workshopDeploymentInstallsCard(data WorkshopInstallsTabData, dep WorkshopDeploymentInstalls) {
+	<div class="card bg-base-100 border border-base-300" data-deployment-id={ fmt.Sprintf("%d", dep.Deployment.ServerGameConfigId) }>
+		<div class="card-body p-4 gap-3">
+			<div class="flex flex-wrap items-center gap-2">
+				<a href={ templ.SafeURL(components.DeploymentPageURL(dep.Deployment.ServerGameConfigId)) } class="font-semibold link link-hover">{ dep.ConfigName }</a>
+				if dep.ServerName != "" {
+					<span class="text-base-content/60">on { dep.ServerName }</span>
+				}
+				if dep.GameName != "" {
+					<span class="badge badge-ghost badge-sm">{ dep.GameName }</span>
+				}
+				if n := dep.FailedCount(); n > 0 {
+					<span class="badge badge-error badge-sm">{ fmt.Sprintf("%d failed", n) }</span>
+				}
+				if n := dep.InProgressCount(); n > 0 {
+					<span class="badge badge-info badge-sm">{ fmt.Sprintf("%d installing", n) }</span>
+				}
+				<span class="badge badge-ghost badge-sm">{ fmt.Sprintf("%d installed", len(dep.Installations)-dep.FailedCount()-dep.InProgressCount()) }</span>
+			</div>
+			if len(dep.Installations) > 0 {
+				<div class="overflow-x-auto">
+					<table class="table table-sm">
+						<thead>
+							<tr>
+								<th>Addon</th>
+								<th>Status</th>
+								<th>Detail</th>
+								<th></th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, inst := range dep.Installations {
+								<tr>
+									<td>{ data.addonName(inst.AddonId) }</td>
+									<td>@components.StatusBadge(inst.Status)</td>
+									<td class="text-sm text-base-content/70 max-w-xs truncate">
+										switch {
+											case inst.Status == "failed" && inst.ErrorMessage != "":
+												{ inst.ErrorMessage }
+											case inst.Status == "pending" || inst.Status == "downloading":
+												<progress class="progress progress-info w-24" value={ fmt.Sprintf("%d", inst.ProgressPercent) } max="100"></progress>
+												<span class="ml-1">{ fmt.Sprintf("%d%%", inst.ProgressPercent) }</span>
+											case inst.InstallationPath != "":
+												<span class="font-mono text-xs">{ inst.InstallationPath }</span>
+										}
+									</td>
+									<td>
+										<div class="flex gap-2 justify-end">
+											if inst.Status == "failed" {
+												<form hx-post="/workshop/reset" hx-swap="none" hx-on::after-request="htmx.trigger(document.body, 'workshopInstallsChanged')">
+													<input type="hidden" name="installation_id" value={ fmt.Sprintf("%d", inst.InstallationId) }/>
+													<input type="hidden" name="config_id" value={ fmt.Sprintf("%d", dep.Deployment.ServerGameConfigId) }/>
+													<button type="submit" class="btn btn-primary btn-xs">Retry</button>
+												</form>
+											}
+											<div x-data="{ confirmRemove: false }" class="flex gap-2 items-center">
+												<button type="button" x-show="!confirmRemove" @click="confirmRemove = true" class="btn btn-ghost btn-xs">Remove</button>
+												<form x-show="confirmRemove" x-cloak hx-post="/workshop/remove" hx-swap="none" hx-on::after-request="htmx.trigger(document.body, 'workshopInstallsChanged')" class="flex gap-1">
+													<input type="hidden" name="installation_id" value={ fmt.Sprintf("%d", inst.InstallationId) }/>
+													<input type="hidden" name="config_id" value={ fmt.Sprintf("%d", dep.Deployment.ServerGameConfigId) }/>
+													<button type="submit" class="btn btn-error btn-xs">Yes, remove</button>
+													<button type="button" @click="confirmRemove = false" class="btn btn-ghost btn-xs">Cancel</button>
+												</form>
+											</div>
+										</div>
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			} else {
+				<p class="text-sm text-base-content/60">No addons installed on this deployment.</p>
+			}
+			if len(dep.InstallableAddons) > 0 {
+				<form hx-post="/workshop/install" hx-swap="none" hx-on::after-request="htmx.trigger(document.body, 'workshopInstallsChanged')" class="flex flex-wrap gap-2 items-end">
+					<input type="hidden" name="config_id" value={ fmt.Sprintf("%d", dep.Deployment.ServerGameConfigId) }/>
+					<select name="addon_id" required class="select select-bordered select-sm" aria-label="Addon to install">
+						for _, addon := range dep.InstallableAddons {
+							<option value={ fmt.Sprintf("%d", addon.AddonId) }>{ addon.Name }</option>
+						}
+					</select>
+					<button type="submit" class="btn btn-outline btn-sm">Install addon</button>
+				</form>
+			}
+		</div>
+	</div>
+}
+
+// workshopCacheTab shows one addon's host cache entries; verify/evict swap
+// the entries body in place (WorkshopCacheBladeBody).
 templ workshopCacheTab(data WorkshopCacheTabData) {
-	<section data-workshop-tab="cache"></section>
+	<section data-workshop-tab="cache" class="space-y-4">
+		if len(data.Addons) == 0 {
+			<div class="bg-base-100 rounded-box border border-base-300 p-6 text-center text-base-content/60">
+				No addons yet, so nothing is cached.
+			</div>
+		} else {
+			<form
+				hx-get="/workshop"
+				hx-target={ "#" + WorkshopTabPanelID }
+				hx-swap="outerHTML"
+				hx-push-url="true"
+				hx-trigger="change"
+				class="flex flex-wrap gap-2 items-end"
+			>
+				<input type="hidden" name="tab" value={ string(WorkshopTabCache) }/>
+				<label class="form-control">
+					<span class="label-text mb-1">Addon</span>
+					<select name="addon_id" class="select select-bordered select-sm min-w-64">
+						if data.SelectedAddonID == 0 {
+							<option value="" selected>Pick an addon</option>
+						}
+						for _, addon := range data.Addons {
+							<option value={ fmt.Sprintf("%d", addon.AddonId) } selected?={ addon.AddonId == data.SelectedAddonID }>{ addon.Name }</option>
+						}
+					</select>
+				</label>
+				<noscript><button type="submit" class="btn btn-sm">Show</button></noscript>
+			</form>
+			if data.SelectedAddonID != 0 {
+				<h2 class="text-lg font-semibold">{ data.selectedAddonName() }</h2>
+				@WorkshopCacheBladeBody(WorkshopCacheBladeData{
+					AddonID:   data.SelectedAddonID,
+					AddonName: data.selectedAddonName(),
+					Entries:   data.Entries,
+				})
+				<p class="text-sm text-base-content/60">Verify re-checks a cached copy against Steam on a host that holds it; evict drops it so the next install downloads fresh.</p>
+			} else {
+				<p class="text-sm text-base-content/60">Pick an addon to see which hosts hold a cached copy.</p>
+			}
+		}
+	</section>
 }
