@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -155,4 +156,52 @@ func evalStringExpr(e ast.Expr, consts map[string]string) (string, bool) {
 		return evalStringExpr(v.X, consts)
 	}
 	return "", false
+}
+
+var screenLinkRE = regexp.MustCompile(`\]\((design/wireframes-spa/screens/[^)]+\.html)\)`)
+
+// TestRoutesAudit_EveryRowHasM10Home fails when an inventory row's M10 home
+// is blank, a placeholder, or cites a wireframe screen that does not exist.
+func TestRoutesAudit_EveryRowHasM10Home(t *testing.T) {
+	dir := uiSourceDir(t)
+	rows := 0
+	for i, line := range strings.Split(readRoutesInventory(t), "\n") {
+		if !strings.HasPrefix(line, "| `") {
+			continue
+		}
+		rows++
+		if msg := checkM10Home(line, dir); msg != "" {
+			t.Errorf("ROUTES.md:%d: %s\n  %s", i+1, msg, line)
+		}
+	}
+	if rows == 0 {
+		t.Fatal("no inventory rows found in ROUTES.md")
+	}
+}
+
+// checkM10Home returns "" when the row's last cell is a valid M10 home.
+func checkM10Home(line, dir string) string {
+	cells := strings.Split(strings.Trim(strings.TrimSpace(line), "|"), " | ")
+	if len(cells) != 6 {
+		return "row does not have 6 columns"
+	}
+	home := strings.TrimSpace(cells[5])
+	lower := strings.ToLower(home)
+	switch {
+	case home == "" || home == "--" || home == "?":
+		return "M10 home is empty"
+	case strings.Contains(lower, "tbd") || strings.Contains(lower, "todo"):
+		return "M10 home is a placeholder"
+	}
+	links := screenLinkRE.FindAllStringSubmatch(home, -1)
+	for _, m := range links {
+		if _, err := os.Stat(filepath.Join(dir, m[1])); err != nil {
+			return "M10 home cites missing screen " + m[1]
+		}
+	}
+	if len(links) > 0 || strings.Contains(lower, "retired") ||
+		strings.Contains(lower, "internal fragment kept") || lower == "see below" {
+		return ""
+	}
+	return "M10 home cites no screen and is neither retired nor an internal fragment"
 }

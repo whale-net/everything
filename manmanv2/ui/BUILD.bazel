@@ -125,7 +125,7 @@ go_test(
     data = glob(
         ["*.go"],
         exclude = ["*_test.go"],
-    ) + ["ROUTES.md"],
+    ) + ["ROUTES.md"] + glob(["design/wireframes-spa/screens/*.html"]),
     embed = [":ui_lib"],
     deps = [
         "//libs/go/grpcauth",
