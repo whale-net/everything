@@ -409,6 +409,15 @@ func newAcceptanceFixture(t *testing.T) (*App, *fakeAcceptanceAPIClient, *http.S
 	return app, api, mux
 }
 
+// doLegacyGamesList renders the legacy Games list (with the acceptance game
+// expanded) directly; "/games" itself now serves the Games tree.
+func doLegacyGamesList(app *App) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/games?expand=%d", acceptanceGameID), nil)
+	w := httptest.NewRecorder()
+	app.handleGames(w, req)
+	return w
+}
+
 func doGet(mux *http.ServeMux, path string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	w := httptest.NewRecorder()
@@ -462,7 +471,7 @@ func doOverviewAction(mux *http.ServeMux, gameID, sgcID int64, action string, ht
 // ── FR1 ──────────────────────────────────────────────────────────────────
 
 func TestFR1_StartOfferedOnlyOnStoppedCrashedLost(t *testing.T) {
-	_, api, mux := newAcceptanceFixture(t)
+	app, api, _ := newAcceptanceFixture(t)
 	const (
 		sgcStopped = 101
 		sgcCrashed = 102
@@ -477,7 +486,7 @@ func TestFR1_StartOfferedOnlyOnStoppedCrashedLost(t *testing.T) {
 	api.seedSession(sgcLost, "lost")
 	// sgcNever: never started, no session seeded.
 
-	w := doGet(mux, fmt.Sprintf("/games?expand=%d", acceptanceGameID))
+	w := doLegacyGamesList(app)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body: %s", w.Code, w.Body.String())
 	}
@@ -561,7 +570,7 @@ func TestFR2_StartNeverStartedDeployment(t *testing.T) {
 // ── FR3 ──────────────────────────────────────────────────────────────────
 
 func TestFR3_StopOfferedOnlyWithLiveRunningSession(t *testing.T) {
-	_, api, mux := newAcceptanceFixture(t)
+	app, api, _ := newAcceptanceFixture(t)
 	const (
 		sgcRunning = 301
 		sgcStopped = 302
@@ -577,7 +586,7 @@ func TestFR3_StopOfferedOnlyWithLiveRunningSession(t *testing.T) {
 	api.seedSession(sgcCrashed, "crashed")
 	api.seedSession(sgcLost, "lost")
 
-	body := doGet(mux, fmt.Sprintf("/games?expand=%d", acceptanceGameID)).Body.String()
+	body := doLegacyGamesList(app).Body.String()
 
 	runningSection := gameOverviewDeploymentSection(t, body, sgcRunning)
 	if !strings.Contains(runningSection, `value="stop"`) {
@@ -595,12 +604,12 @@ func TestFR3_StopOfferedOnlyWithLiveRunningSession(t *testing.T) {
 // ── FR4 ──────────────────────────────────────────────────────────────────
 
 func TestFR4_StopConfirmsThenStops(t *testing.T) {
-	_, api, mux := newAcceptanceFixture(t)
+	app, api, mux := newAcceptanceFixture(t)
 	const sgcID = 401
 	api.addSGC(sgcID)
 	api.seedSession(sgcID, "running")
 
-	listBody := doGet(mux, fmt.Sprintf("/games?expand=%d", acceptanceGameID)).Body.String()
+	listBody := doLegacyGamesList(app).Body.String()
 	section := gameOverviewDeploymentSection(t, listBody, sgcID)
 	if !strings.Contains(section, `@click="confirmStop = true"`) {
 		t.Fatalf("expected the click-to-reveal Stop confirm gate, got %q", section)
@@ -628,7 +637,7 @@ func TestFR4_StopConfirmsThenStops(t *testing.T) {
 // ── FR5 ──────────────────────────────────────────────────────────────────
 
 func TestFR5_RestartOfferedOnRunningCrashedLost(t *testing.T) {
-	_, api, mux := newAcceptanceFixture(t)
+	app, api, _ := newAcceptanceFixture(t)
 	const (
 		sgcRunning = 501
 		sgcCrashed = 502
@@ -644,7 +653,7 @@ func TestFR5_RestartOfferedOnRunningCrashedLost(t *testing.T) {
 	api.seedSession(sgcLost, "lost")
 	api.seedSession(sgcStopped, "stopped")
 
-	body := doGet(mux, fmt.Sprintf("/games?expand=%d", acceptanceGameID)).Body.String()
+	body := doLegacyGamesList(app).Body.String()
 
 	for _, id := range []int64{sgcRunning, sgcCrashed, sgcLost} {
 		section := gameOverviewDeploymentSection(t, body, id)
@@ -818,7 +827,7 @@ func TestFR8_FailedActionShowsInlineErrorAndObservedStatus(t *testing.T) {
 // together) so the same row proves the contrast rather than merely
 // observing that Stop/Restart happen to be absent from a Start-only row.
 func TestNFR_StartHasNoConfirmation(t *testing.T) {
-	_, api, mux := newAcceptanceFixture(t)
+	app, api, _ := newAcceptanceFixture(t)
 	const (
 		sgcCrashed = 901
 		sgcRunning = 902
@@ -828,7 +837,7 @@ func TestNFR_StartHasNoConfirmation(t *testing.T) {
 	api.addSGC(sgcRunning)
 	api.seedSession(sgcRunning, "running")
 
-	body := doGet(mux, fmt.Sprintf("/games?expand=%d", acceptanceGameID)).Body.String()
+	body := doLegacyGamesList(app).Body.String()
 
 	crashedSection := gameOverviewDeploymentSection(t, body, sgcCrashed)
 	if !strings.Contains(crashedSection, `value="start"`) {
@@ -874,7 +883,7 @@ func TestNFR_StartHasNoConfirmation(t *testing.T) {
 // endpoint -- never to a /sgc/{id} or /sessions/{id} detail-page route --
 // so no one-click action requires first navigating away from the list.
 func TestNFR_AllActionsReachableFromListWithoutDetailPage(t *testing.T) {
-	_, api, mux := newAcceptanceFixture(t)
+	app, api, _ := newAcceptanceFixture(t)
 	const (
 		sgcRunning = 1001
 		sgcCrashed = 1002
@@ -887,7 +896,7 @@ func TestNFR_AllActionsReachableFromListWithoutDetailPage(t *testing.T) {
 	api.addSGC(sgcStopped)
 	api.seedSession(sgcStopped, "stopped")
 
-	body := doGet(mux, fmt.Sprintf("/games?expand=%d", acceptanceGameID)).Body.String()
+	body := doLegacyGamesList(app).Body.String()
 
 	hxPostRe := regexp.MustCompile(`hx-post="([^"]+)"`)
 	matches := hxPostRe.FindAllStringSubmatch(body, -1)
