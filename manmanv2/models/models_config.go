@@ -1,6 +1,9 @@
 package manman
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // ConfigurationStrategy defines how to render configuration for a game
 type ConfigurationStrategy struct {
@@ -30,4 +33,19 @@ type ConfigurationPatch struct {
 	PatchOrder   int       `db:"patch_order"`   // Application order (lower = earlier = lower priority)
 	CreatedAt    time.Time `db:"created_at"`
 	UpdatedAt    time.Time `db:"updated_at"`
+	// DeletedAt is the soft-delete marker (migration 050): nil = live patch.
+	DeletedAt *time.Time `db:"deleted_at"`
+}
+
+// ConfigurationPatchScopeVersion is one append-only snapshot of a patch
+// scope: every patch of one strategy at one level for one entity.
+type ConfigurationPatchScopeVersion struct {
+	StrategyID int64           `db:"strategy_id"`
+	PatchLevel string          `db:"patch_level"`
+	EntityID   int64           `db:"entity_id"`
+	Version    int64           `db:"version"`
+	SavedBy    string          `db:"saved_by"`
+	SavedAt    time.Time       `db:"saved_at"`
+	Snapshot   json.RawMessage `db:"snapshot"` // JSON array of the scope's rows
+	Reason     *string         `db:"reason"`
 }

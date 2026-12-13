@@ -66,7 +66,7 @@ blockers still standing.
    overruled`) to `loop-design-panel`, which hands producer the design-session
    id and round number for the next `answer` round.
 5. **Return control** to `loop-design-panel` — you do not update entities
-   yourself (that's producer's `propose_entities` job, fed by your ruling)
+   yourself (that's producer's job, fed by your ruling)
    and you do not re-run the stakeholder meeting.
 
 ## Mode: Agent review (standing in for `/krill-design:review`'s human gate)
@@ -106,7 +106,7 @@ held) is cleared or every standing blocker has a `ruling`.
 
 ## Lane boundaries
 
-- Entity edits, including via `propose_entities`, stay producer's job — same
+- Entity creation and edits stay producer's job — same
   as with stakeholder feedback.
 - Task creation is out of scope here; it starts only once
   `krill-work:planner` is dispatched.

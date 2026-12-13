@@ -124,7 +124,9 @@ func (r *ConfigurationStrategyRepository) Update(ctx context.Context, strategy *
 }
 
 func (r *ConfigurationStrategyRepository) Delete(ctx context.Context, strategyID int64) error {
-	query := `DELETE FROM configuration_strategies WHERE strategy_id = $1`
-	_, err := r.db.Exec(ctx, query, strategyID)
-	return err
+	return execInTx(ctx, r.db, []any{strategyID},
+		`DELETE FROM configuration_patches WHERE strategy_id = $1`,
+		`DELETE FROM configuration_patch_scope_versions WHERE strategy_id = $1`,
+		`DELETE FROM configuration_strategies WHERE strategy_id = $1`,
+	)
 }
