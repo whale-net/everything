@@ -1,0 +1,16 @@
+package components
+
+// SettingSource is the level a displayed setting value comes from.
+type SettingSource string
+
+const (
+	SourceGameDefault        SettingSource = "game"
+	SourceConfig             SettingSource = "config"
+	SourceDeploymentOverride SettingSource = "deployment"
+)
+
+// SourceBadge marks a setting as Game default, Config, or Deployment override.
+templ SourceBadge(src SettingSource) {
+	// TODO(implementation)
+	<span class="badge badge-sm"></span>
+}

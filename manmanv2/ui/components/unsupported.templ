@@ -1,0 +1,8 @@
+package components
+
+// UnsupportedControl is the only way a page shows a deferred operation:
+// a disabled control tagged "Not yet supported", with no href or hx-post.
+templ UnsupportedControl(label string) {
+	// TODO(implementation)
+	<button type="button" class="btn btn-sm" disabled>{ label }</button>
+}

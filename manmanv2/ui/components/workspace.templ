@@ -1,0 +1,29 @@
+package components
+
+// WorkspaceSection names one sidebar entry of the SPA workspace.
+type WorkspaceSection string
+
+const (
+	SectionGames    WorkspaceSection = "Games"
+	SectionActivity WorkspaceSection = "Activity"
+	SectionServers  WorkspaceSection = "Servers"
+	SectionBackups  WorkspaceSection = "Backups"
+	SectionWorkshop WorkspaceSection = "Workshop"
+)
+
+// WorkspaceData drives WorkspaceLayout: the shared header pieces from
+// LayoutData plus the active sidebar section.
+type WorkspaceData struct {
+	Layout LayoutData
+	Active WorkspaceSection
+}
+
+// WorkspaceLayout is the left-sidebar shell every M10 page renders in.
+templ WorkspaceLayout(data WorkspaceData) {
+	// TODO(implementation): drawer shell with sidebar and header.
+	<div class="drawer lg:drawer-open min-h-screen bg-base-200">
+		<main class="flex-1 p-4 lg:p-6">
+			{ children... }
+		</main>
+	</div>
+}

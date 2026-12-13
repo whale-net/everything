@@ -1,0 +1,31 @@
+package components
+
+// Level is a spec level in the Game > Config > Deployment hierarchy.
+type Level string
+
+const (
+	LevelGame       Level = "game"
+	LevelConfig     Level = "config"
+	LevelDeployment Level = "deployment"
+	LevelVolume     Level = "volume"
+)
+
+// LevelPathItem is one ancestor (or the current object) in a LevelPath.
+type LevelPathItem struct {
+	Level Level
+	Name  string
+	URL   string
+}
+
+// LevelDotClass returns the dot classes for a level per the SPA brief.
+func LevelDotClass(l Level) string {
+	// TODO(implementation)
+	return ""
+}
+
+// LevelPath renders "Games > game > config > deployment"; the last item is
+// the current object and renders unlinked.
+templ LevelPath(items []LevelPathItem) {
+	// TODO(implementation)
+	<nav class="text-sm mb-4" aria-label="Level path"></nav>
+}

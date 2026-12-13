@@ -11,6 +11,7 @@ templ_library(
         "deployment_status.go",
         "restart_state.go",
         "roles.go",
+        "urls.go",
     ],
     visibility = ["//manmanv2/ui:__subpackages__"],
     deps = [

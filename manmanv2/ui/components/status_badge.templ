@@ -1,0 +1,8 @@
+package components
+
+// StatusBadge renders one status as a daisyUI badge for any row kind
+// (game, config, deployment, session, backup, host).
+templ StatusBadge(status string) {
+	// TODO(implementation): map status to badge color.
+	<span class="badge badge-sm">{ status }</span>
+}
