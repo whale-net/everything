@@ -109,6 +109,10 @@ It calls `.github/actions/setup-bazel-remote-cache-config`, which writes
   All generated lines are `common` options (not `build`) so `bazel query`,
   which also fetches external repos, uses the cache and downloader too. If the cache is unreachable, Bazel falls
   back to downloading directly (`--experimental_remote_downloader_local_fallback`).
+  Credentials go in `--remote_cache_header` and `--remote_downloader_header`,
+  not `--remote_header`. A downloader URL identical to the cache URL shares its
+  gRPC channel and sends `Authorization` twice, which nginx rejects with a 400,
+  so the action drops a default `:443` from the downloader URL to keep them apart.
 - With neither set, it writes an empty stub.
 
 Release builds use `--config=ci-images`, which overrides

@@ -210,6 +210,22 @@ message ConfigurationPatch {
 message PatchLayer {
   string level = 1;  // "game_config", "server_game_config", "session"
   string patch_content = 2;  // The patch applied at this layer
+  string patch_format = 3;  // Format of this patch; empty means the strategy type's default
+  int32 patch_order = 4;  // Order within its level (lower applies first)
+  int64 volume_id = 5;  // Target volume this patch sets, 0 if none
+  string path_override = 6;  // Target path override this patch sets, empty if none
+}
+
+// PatchTarget is the resolved destination of a rendered file: the most
+// specific level that sets a target wins, else the strategy's target_path.
+message PatchTarget {
+  int64 volume_id = 1;  // 0 when no patch sets a volume
+  string volume_name = 2;
+  string volume_type = 3;  // "bind" | "named"; empty when volume_id is 0
+  string volume_container_path = 4;  // Volume mount point inside the game container
+  string volume_host_subpath = 5;  // Bind volume subfolder under the deployment data dir
+  string relative_path = 6;  // File path relative to the volume (or to the data dir when no volume)
+  string container_path = 7;  // Absolute file path inside the game container
 }
 
 // RenderedConfiguration shows final rendered configuration
@@ -221,6 +237,11 @@ message RenderedConfiguration {
   string base_content = 5;  // Base template before patches
   repeated PatchLayer patches = 6;  // Show the layering
   string patch_format = 7;  // "properties", "json_merge_patch", "json_patch", "yaml_merge", "template" - controls how rendered_content is interpreted
+  // Resolved file destination. When unset the renderer falls back to target_path.
+  PatchTarget target = 8;
+  // Set when patches carries every patch in apply order (config then deployment,
+  // each by patch_order); rendered_content stays populated for older hosts.
+  bool ordered_patches = 9;
 }
 
 // ============================================================================

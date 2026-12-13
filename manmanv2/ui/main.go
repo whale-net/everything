@@ -385,8 +385,8 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	// Server selection endpoint
 	mux.HandleFunc("/select-server", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSelectServer)))
 
-	// Protected routes - Home/Dashboard
-	mux.HandleFunc("/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleHome)))
+	// "/" redirects to the Games tree, which replaces the Dashboard.
+	mux.HandleFunc("/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRootRedirect)))
 	// "/sessions" retired to a redirect onto "/activity" (task #2372, FR17)
 	// -- "/sessions/" (the detail page and its sub-routes) is untouched;
 	// see handlers_navigation_redirects.go's doc comment for why.
@@ -436,7 +436,7 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/live/activity", app.auth.RequireAuthFunc(app.handleActivityLiveSSE))
 
 	// Protected routes - Games
-	mux.HandleFunc("/games", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleGames)))
+	mux.HandleFunc("/games", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleGamesTree)))
 	mux.HandleFunc("/games/new", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleGameNew)))
 	mux.HandleFunc("/games/create", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleGameCreate)))
 	mux.HandleFunc("/games/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleGameDetail)))
