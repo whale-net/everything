@@ -1,5 +1,5 @@
 <!-- wf: name="servers" title="Servers" -->
-<p class="wf-note mb-4">Primary object: the hosts. Primary action: Drain or Undrain (decision 9). Admin only. Hosts register themselves, so there is no Add or Delete. Selecting a host opens the manage pane beside the list, the same pattern as the Games quick look; it replaces the old /servers/&lt;id&gt; page.</p>
+<p class="wf-note mb-4">Primary object: the hosts. Primary action: Drain (red outline, like Stop) or Undrain (green, like Start) (decision 9). Admin only. Hosts register themselves, so there is no Add or Delete. Selecting a host opens the manage pane beside the list, the same pattern as the Games quick look; it replaces the old /servers/&lt;id&gt; page.</p>
 <div class="flex flex-wrap items-center gap-3 mb-4">
   <h1 class="text-2xl font-bold">Servers</h1>
   <span class="badge badge-soft badge-success">3 online</span>
@@ -66,9 +66,12 @@
         <div class="text-sm text-base-content/70">Server</div>
         <h2 class="text-xl font-bold">host-01 <span class="badge badge-soft badge-success align-middle">Online</span></h2>
       </div>
-      <button class="btn btn-warning btn-outline ml-auto">Drain</button>
+      <a href="#/servers" class="btn btn-sm btn-ghost btn-square ml-auto" aria-label="Close">✕</a>
     </div>
-    <p class="text-sm text-base-content/70">Draining stops new deployments here. Running ones keep going until you stop or move them.</p>
+    <div class="flex flex-wrap items-center gap-2">
+      <button class="btn btn-error btn-outline">Drain</button>
+      <span class="text-sm text-base-content/70">Stops new deployments here. Running ones keep going until you stop them in Games.</span>
+    </div>
 
     <div>
       <h3 class="font-semibold mb-2">Deployments here</h3>
@@ -84,9 +87,9 @@
       <div class="fieldset">
         <span class="fieldset-legend">Allowed port ranges</span>
         <div class="flex flex-wrap gap-2">
-          <span class="badge badge-ghost font-mono">2456-2470/udp ✕</span>
-          <span class="badge badge-ghost font-mono">8200-8300/udp ✕</span>
-          <button class="btn btn-sm btn-ghost">Add range</button>
+          <span class="badge badge-ghost font-mono">2456-2470/udp</span>
+          <span class="badge badge-ghost font-mono">8200-8300/udp</span>
+          <button class="btn btn-sm btn-ghost">Edit ranges</button>
         </div>
         <span class="label">2 of 116 ports in use</span>
       </div>

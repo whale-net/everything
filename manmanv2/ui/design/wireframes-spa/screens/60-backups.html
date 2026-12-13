@@ -1,9 +1,17 @@
 <!-- wf: name="backups" title="Backups: runs" -->
-<p class="wf-note mb-4">Primary object: backup runs across the fleet. Primary action: Back up now. Selecting a run opens its detail beside the list. Restore has no UI today, only Session.restored_from_backup_id; "Restore to deployment" is a proposal to close that gap with the vision's "back up and restore".</p>
+<p class="wf-note mb-4">Primary object: backup runs across the fleet. Primary action: Back up now. Selecting a run opens its detail beside the list. Restore has no UI today (sessions only record which backup they started from); "Restore to deployment" is a proposal for the vision's "back up and restore". "Back up now" asks which deployment, since this page spans the fleet.</p>
 <div class="flex flex-wrap items-center gap-3 mb-4">
   <h1 class="text-2xl font-bold">Backups</h1>
   <span class="badge badge-soft badge-error">1 failed today</span>
-  <button class="btn btn-success ml-auto">Back up now</button>
+  <details class="dropdown dropdown-end ml-auto">
+    <summary class="btn btn-success">Back up now</summary>
+    <ul class="menu dropdown-content bg-base-100 rounded-box border border-base-300 z-10 w-64 p-2">
+      <li class="menu-title">Pick a deployment</li>
+      <li><a>vanilla on host-01</a></li>
+      <li><a>modded-plus on host-03</a></li>
+      <li><a>default on host-02</a></li>
+    </ul>
+  </details>
 </div>
 <div role="tablist" class="tabs tabs-border mb-4">
   <a role="tab" class="tab tab-active">Runs</a>
@@ -79,6 +87,7 @@
       <a href="#/config" class="btn btn-ghost">Edit schedule in config</a>
     </div>
     <dl class="grid grid-cols-[8rem_1fr] gap-y-2 text-sm">
+      <dt class="text-base-content/70">Deployment</dt><dd><a href="#/deployment" class="link">vanilla on host-01</a></dd>
       <dt class="text-base-content/70">Trigger</dt><dd>Scheduled, every 60m</dd>
       <dt class="text-base-content/70">Path</dt><dd class="font-mono">/config/worlds_local</dd>
       <dt class="text-base-content/70">Storage</dt><dd>Not uploaded</dd>
@@ -93,8 +102,15 @@
     </div>
     <div class="rounded-box border border-base-300 p-3 text-sm space-y-2">
       <div class="font-semibold">Last good backup: 1h 14m ago, 212 MB</div>
-      <div class="flex gap-2"><button class="btn btn-sm btn-ghost">Download</button><button class="btn btn-sm btn-warning btn-outline">Restore to deployment</button></div>
-      <p class="text-xs text-base-content/70">Restore stops the deployment, replaces the volume, and starts a new session marked "restored from backup".</p>
+      <div class="flex gap-2"><button class="btn btn-sm btn-ghost">Download</button></div>
+      <details class="rounded-box border border-error/40 p-3">
+        <summary class="btn btn-sm btn-error btn-outline">Restore to deployment</summary>
+        <div class="space-y-2 mt-3">
+          <p>Stops vanilla on host-01, replaces its world volume with this backup, and starts a new session marked "restored from backup". Progress since then is lost.</p>
+          <label class="flex items-center gap-2"><input type="checkbox" class="checkbox"> Replace host-01's current world</label>
+          <button class="btn btn-sm btn-error">Stop and restore</button>
+        </div>
+      </details>
     </div>
   </div>
 </div>

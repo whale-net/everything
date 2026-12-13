@@ -1,0 +1,75 @@
+<!-- wf: name="game" title="Game page" -->
+<p class="wf-note mb-4">Primary object: the game Valheim. Primary action: Add config. Fills the gap where the tree's game rows had nowhere to go: game-level defaults (the grey "Game default" badge everywhere) are edited here, and each config row opens the config page.</p>
+<div class="breadcrumbs text-sm mb-2">
+  <ul><li><a href="#/fleet">Games</a></li><li>Valheim</li></ul>
+</div>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <h1 class="text-2xl font-bold">Valheim</h1>
+  <span class="badge badge-soft badge-success">2 running</span>
+  <button class="btn btn-primary ml-auto">Add config</button>
+</div>
+
+<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+  <section class="min-w-0 space-y-6">
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <h2 class="card-title">Configs</h2>
+        <table class="table table-sm">
+          <thead><tr><th>Config</th><th>Deployments</th><th>Mods</th><th></th></tr></thead>
+          <tbody>
+            <tr class="hover"><td><a href="#/config" class="link font-semibold">vanilla</a></td><td><span class="badge badge-sm badge-soft badge-success">1 running</span> <span class="badge badge-sm badge-soft badge-neutral">1 stopped</span></td><td>QoL Plugins</td><td class="text-right"><button class="btn btn-sm btn-ghost">Duplicate</button></td></tr>
+            <tr class="hover"><td><a href="#/config" class="link font-semibold">modded-plus</a></td><td><span class="badge badge-sm badge-soft badge-success">1 running</span></td><td>QoL Plugins</td><td class="text-right"><button class="btn btn-sm btn-ghost">Duplicate</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center"><h2 class="card-title">Default environment</h2><button class="btn btn-sm btn-ghost ml-auto">Add variable</button></div>
+        <p class="text-sm text-base-content/70">Every config starts from these. A config can set its own value.</p>
+        <table class="table table-sm">
+          <thead><tr><th>Variable</th><th>Default</th><th>Set by configs</th></tr></thead>
+          <tbody>
+            <tr class="hover"><td class="font-mono">TZ</td><td><input class="input input-sm font-mono" value="Etc/UTC"></td><td class="text-base-content/70">None</td></tr>
+            <tr class="hover"><td class="font-mono">SERVER_PUBLIC</td><td><input class="input input-sm font-mono" value="false"></td><td><a href="#/config" class="link">vanilla</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center"><h2 class="card-title">Actions</h2><button class="btn btn-sm btn-ghost ml-auto">Add action</button></div>
+        <table class="table table-sm">
+          <thead><tr><th>Button</th><th>Command</th></tr></thead>
+          <tbody>
+            <tr class="hover"><td>Save world</td><td class="font-mono text-sm">save</td></tr>
+            <tr class="hover"><td>Broadcast message</td><td class="font-mono text-sm">say {message}</td></tr>
+          </tbody>
+        </table>
+        <p class="text-sm text-base-content/70">Shown on every deployment of every config. Config-only actions live on the config page.</p>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border-2 border-error/40">
+      <div class="card-body gap-3">
+        <h2 class="card-title text-error">Danger zone</h2>
+        <p class="text-sm">Delete Valheim, its 2 configs, and their 3 deployments. Running deployments are stopped. Volumes on the hosts are kept.</p>
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="checkbox"> I understand 2 running servers stop now</label>
+        <div><button class="btn btn-error">Delete game</button></div>
+      </div>
+    </div>
+  </section>
+
+  <aside class="space-y-4">
+    <div class="card bg-base-100 border border-base-300">
+      <dl class="card-body grid grid-cols-[6rem_1fr] gap-y-2 text-sm">
+        <dt class="text-base-content/70">Name</dt><dd>Valheim</dd>
+        <dt class="text-base-content/70">Configs</dt><dd>2</dd>
+        <dt class="text-base-content/70">Libraries</dt><dd><a href="#/workshop" class="link">4 in Workshop</a></dd>
+        <dt class="text-base-content/70">Backups</dt><dd><a href="#/backup-schedules" class="link">2 schedules</a></dd>
+      </dl>
+    </div>
+  </aside>
+</div>

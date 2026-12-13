@@ -1,9 +1,17 @@
 <!-- wf: name="backup-schedules" title="Backups: schedules" -->
-<p class="wf-note mb-4">Primary object: backup schedules (one per config volume). Primary action: Edit in config. A read-only fleet index (C30): schedules are created and edited only on the config page's Volumes and backups section, so this page links there instead of duplicating the form.</p>
+<p class="wf-note mb-4">Primary object: backup schedules (one per config volume). Primary action: Edit in config (each row; the header keeps the shared Back up now). A read-only fleet index (C30): schedules are created and edited only on the config page's Volumes and backups section, so this page links there instead of duplicating the form.</p>
 <div class="flex flex-wrap items-center gap-3 mb-4">
   <h1 class="text-2xl font-bold">Backups</h1>
   <span class="badge badge-soft badge-error">1 failed today</span>
-  <button class="btn btn-success ml-auto">Back up now</button>
+  <details class="dropdown dropdown-end ml-auto">
+    <summary class="btn btn-success">Back up now</summary>
+    <ul class="menu dropdown-content bg-base-100 rounded-box border border-base-300 z-10 w-64 p-2">
+      <li class="menu-title">Pick a deployment</li>
+      <li><a>vanilla on host-01</a></li>
+      <li><a>modded-plus on host-03</a></li>
+      <li><a>default on host-02</a></li>
+    </ul>
+  </details>
 </div>
 <div role="tablist" class="tabs tabs-border mb-4">
   <a role="tab" class="tab" href="#/backups">Runs</a>
@@ -25,40 +33,40 @@
       <thead><tr><th>Config</th><th>Volume</th><th>Every</th><th>Pre-backup actions</th><th>Last run</th><th>Applies to</th><th></th></tr></thead>
       <tbody>
         <tr class="hover">
-          <td><span class="text-base-content/70">Valheim /</span> vanilla</td>
+          <td><span class="text-base-content/70">Valheim /</span> <a href="#/config" class="link-hover font-semibold">vanilla</a></td>
           <td>world <span class="font-mono text-xs text-base-content/70">/config/worlds_local</span></td>
           <td><span class="badge badge-sm badge-soft badge-success">60m</span></td>
           <td class="text-sm">save, say</td>
-          <td><span class="badge badge-sm badge-soft badge-error">Failed</span> 14m ago</td>
+          <td><a href="#/backups" class="link-hover"><span class="badge badge-sm badge-soft badge-error">Failed</span> 14m ago</a></td>
           <td class="text-sm">host-01, host-04</td>
-          <td class="text-right"><a href="#/config" class="btn btn-sm btn-primary">Edit in config</a></td>
+          <td class="text-right"><a href="#/config" class="btn btn-sm btn-ghost">Edit in config</a></td>
         </tr>
         <tr class="hover">
-          <td><span class="text-base-content/70">Valheim /</span> modded-plus</td>
+          <td><span class="text-base-content/70">Valheim /</span> <a href="#/config" class="link-hover font-semibold">modded-plus</a></td>
           <td>world</td>
           <td><span class="badge badge-sm badge-soft badge-success">6h</span></td>
           <td class="text-sm">save</td>
           <td><span class="badge badge-sm badge-soft badge-warning">Running</span></td>
           <td class="text-sm">host-03</td>
-          <td class="text-right"><a href="#/config" class="btn btn-sm btn-primary">Edit in config</a></td>
+          <td class="text-right"><a href="#/config" class="btn btn-sm btn-ghost">Edit in config</a></td>
         </tr>
         <tr class="hover">
-          <td><span class="text-base-content/70">Enshrouded /</span> default</td>
+          <td><span class="text-base-content/70">Enshrouded /</span> <a href="#/config" class="link-hover font-semibold">default</a></td>
           <td>savegame</td>
           <td><span class="badge badge-sm badge-soft badge-success">6h</span></td>
           <td class="text-sm text-base-content/70">None</td>
           <td><span class="badge badge-sm badge-soft badge-success">Completed</span> 3h ago</td>
           <td class="text-sm">host-02</td>
-          <td class="text-right"><a href="#/config" class="btn btn-sm btn-primary">Edit in config</a></td>
+          <td class="text-right"><a href="#/config" class="btn btn-sm btn-ghost">Edit in config</a></td>
         </tr>
         <tr class="hover">
-          <td><span class="text-base-content/70">Minecraft /</span> survival</td>
+          <td><span class="text-base-content/70">Minecraft /</span> <a href="#/config" class="link-hover font-semibold">survival</a></td>
           <td>data</td>
           <td><span class="badge badge-sm badge-soft badge-neutral">Off</span></td>
           <td class="text-sm text-base-content/70">None</td>
           <td class="text-base-content/70">Never</td>
           <td class="text-sm text-base-content/70">Not deployed</td>
-          <td class="text-right"><a href="#/config" class="btn btn-sm btn-primary">Edit in config</a></td>
+          <td class="text-right"><a href="#/config" class="btn btn-sm btn-ghost">Edit in config</a></td>
         </tr>
       </tbody>
     </table>
