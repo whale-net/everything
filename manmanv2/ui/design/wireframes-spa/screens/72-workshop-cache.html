@@ -1,0 +1,30 @@
+<!-- wf: name="workshop-cache" title="Workshop: host cache" -->
+<p class="wf-note mb-4">Primary object: cached addon content on the hosts (C35, C36; LB8 keys it by content, not deployment). Primary action: Refresh a stale entry. Admin only; Server Managers see the Libraries and Installs tabs.</p>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <h1 class="text-2xl font-bold">Workshop</h1>
+  <select class="select select-sm w-40"><option>Valheim</option></select>
+  <span class="badge badge-soft badge-warning">2 stale</span>
+  <button class="btn btn-success ml-auto">Refresh all stale</button>
+</div>
+<div role="tablist" class="tabs tabs-border mb-4">
+  <a role="tab" class="tab" href="#/workshop">Libraries</a>
+  <a role="tab" class="tab" href="#/workshop-installs">Installs <span class="badge badge-sm badge-soft badge-error ml-1">1 failed</span></a>
+  <a role="tab" class="tab tab-active">Host cache</a>
+</div>
+
+<div class="card bg-base-100 border border-base-300">
+  <div class="card-body gap-3">
+    <div class="overflow-x-auto">
+    <table class="table table-sm">
+      <thead><tr><th>Addon</th><th>Cached version</th><th>Freshness</th><th>Size</th><th>On hosts</th><th></th></tr></thead>
+      <tbody>
+        <tr class="hover"><td>BetterUI Reforged</td><td>Dec 10</td><td><span class="badge badge-sm badge-soft badge-warning">Stale</span> Steam has Dec 12</td><td>4.2 MB</td><td class="text-sm">host-01, host-03, host-04</td><td class="text-right"><button class="btn btn-sm btn-success">Refresh</button></td></tr>
+        <tr class="hover"><td>Plant Everything</td><td>Jul 2</td><td><span class="badge badge-sm badge-soft badge-warning">Not checked</span> 9d ago</td><td>96 KB</td><td class="text-sm">host-01, host-04</td><td class="text-right"><button class="btn btn-sm btn-success">Refresh</button></td></tr>
+        <tr class="hover"><td>Craft From Containers</td><td>Nov 28</td><td><span class="badge badge-sm badge-soft badge-success">Current</span> checked 3h ago</td><td>180 KB</td><td class="text-sm">host-01, host-04</td><td class="text-right"><button class="btn btn-sm btn-ghost">Evict</button></td></tr>
+        <tr class="hover"><td>Server Devcommands</td><td>Jan 4</td><td><span class="badge badge-sm badge-soft badge-success">Current</span> checked 3h ago</td><td>40 KB</td><td class="text-sm">host-01, host-03, host-04</td><td class="text-right"><button class="btn btn-sm btn-ghost">Evict</button></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="text-xs text-base-content/70">Refresh downloads once per host and updates every deployment using that addon on its next start.</p>
+  </div>
+</div>

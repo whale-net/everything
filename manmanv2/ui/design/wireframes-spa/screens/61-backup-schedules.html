@@ -1,0 +1,68 @@
+<!-- wf: name="backup-schedules" title="Backups: schedules" -->
+<p class="wf-note mb-4">Primary object: backup schedules (one per config volume). Primary action: Edit in config. A read-only fleet index (C30): schedules are created and edited only on the config page's Volumes and backups section, so this page links there instead of duplicating the form.</p>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <h1 class="text-2xl font-bold">Backups</h1>
+  <span class="badge badge-soft badge-error">1 failed today</span>
+  <button class="btn btn-success ml-auto">Back up now</button>
+</div>
+<div role="tablist" class="tabs tabs-border mb-4">
+  <a role="tab" class="tab" href="#/backups">Runs</a>
+  <a role="tab" class="tab tab-active">Schedules</a>
+</div>
+
+<div class="card bg-base-100 border border-base-300">
+  <div class="card-body gap-3">
+    <div class="flex flex-wrap gap-2">
+      <select class="select select-sm w-48"><option>All configs</option><option>Valheim / vanilla</option></select>
+      <div class="join">
+        <button class="btn btn-sm join-item btn-active">All</button>
+        <button class="btn btn-sm join-item">Enabled</button>
+        <button class="btn btn-sm join-item">Off</button>
+      </div>
+    </div>
+    <div class="overflow-x-auto">
+    <table class="table table-sm">
+      <thead><tr><th>Config</th><th>Volume</th><th>Every</th><th>Pre-backup actions</th><th>Last run</th><th>Applies to</th><th></th></tr></thead>
+      <tbody>
+        <tr class="hover">
+          <td><span class="text-base-content/70">Valheim /</span> vanilla</td>
+          <td>world <span class="font-mono text-xs text-base-content/70">/config/worlds_local</span></td>
+          <td><span class="badge badge-sm badge-soft badge-success">60m</span></td>
+          <td class="text-sm">save, say</td>
+          <td><span class="badge badge-sm badge-soft badge-error">Failed</span> 14m ago</td>
+          <td class="text-sm">host-01, host-04</td>
+          <td class="text-right"><a href="#/config" class="btn btn-sm btn-primary">Edit in config</a></td>
+        </tr>
+        <tr class="hover">
+          <td><span class="text-base-content/70">Valheim /</span> modded-plus</td>
+          <td>world</td>
+          <td><span class="badge badge-sm badge-soft badge-success">6h</span></td>
+          <td class="text-sm">save</td>
+          <td><span class="badge badge-sm badge-soft badge-warning">Running</span></td>
+          <td class="text-sm">host-03</td>
+          <td class="text-right"><a href="#/config" class="btn btn-sm btn-primary">Edit in config</a></td>
+        </tr>
+        <tr class="hover">
+          <td><span class="text-base-content/70">Enshrouded /</span> default</td>
+          <td>savegame</td>
+          <td><span class="badge badge-sm badge-soft badge-success">6h</span></td>
+          <td class="text-sm text-base-content/70">None</td>
+          <td><span class="badge badge-sm badge-soft badge-success">Completed</span> 3h ago</td>
+          <td class="text-sm">host-02</td>
+          <td class="text-right"><a href="#/config" class="btn btn-sm btn-primary">Edit in config</a></td>
+        </tr>
+        <tr class="hover">
+          <td><span class="text-base-content/70">Minecraft /</span> survival</td>
+          <td>data</td>
+          <td><span class="badge badge-sm badge-soft badge-neutral">Off</span></td>
+          <td class="text-sm text-base-content/70">None</td>
+          <td class="text-base-content/70">Never</td>
+          <td class="text-sm text-base-content/70">Not deployed</td>
+          <td class="text-right"><a href="#/config" class="btn btn-sm btn-primary">Edit in config</a></td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+    <div role="alert" class="alert alert-soft alert-warning text-sm"><span>Palworld / pvp has a volume with no schedule. <a href="#/config" class="link">Add one in the config</a>.</span></div>
+  </div>
+</div>

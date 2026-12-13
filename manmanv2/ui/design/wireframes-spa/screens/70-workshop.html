@@ -1,0 +1,73 @@
+<!-- wf: name="workshop" title="Workshop: libraries" -->
+<p class="wf-note mb-4">Primary object: a library (a named set of addons). Primary action: Add addons. Libraries attach to configs (LB6), and deployments inherit them. Left: libraries for the selected game; right: the selected library's addons. Adding a collection or pasting a batch of IDs (C33, C34) both start from Add addons.</p>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <h1 class="text-2xl font-bold">Workshop</h1>
+  <select class="select select-sm w-40"><option>Valheim</option><option>Satisfactory</option></select>
+  <div class="ml-auto flex gap-2">
+    <button class="btn btn-primary">New library</button>
+  </div>
+</div>
+<div role="tablist" class="tabs tabs-border mb-4">
+  <a role="tab" class="tab tab-active">Libraries</a>
+  <a role="tab" class="tab" href="#/workshop-installs">Installs <span class="badge badge-sm badge-soft badge-error ml-1">1 failed</span></a>
+  <a role="tab" class="tab" href="#/workshop-cache">Host cache</a>
+</div>
+
+<div class="grid gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
+  <nav>
+    <ul class="menu bg-base-100 rounded-box border border-base-300 w-full">
+      <li><a class="menu-active">QoL Plugins <span class="badge badge-sm">7</span></a>
+        <ul><li><a>UI tweaks <span class="badge badge-sm">3</span></a></li></ul>
+      </li>
+      <li><a>Building <span class="badge badge-sm">12</span></a></li>
+      <li><a>Server admin <span class="badge badge-sm">2</span></a></li>
+    </ul>
+  </nav>
+
+  <section class="min-w-0 space-y-4">
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="card-title">QoL Plugins</h2>
+          <span class="text-sm text-base-content/70">7 addons, includes UI tweaks</span>
+          <div class="ml-auto flex gap-2">
+            <button class="btn btn-sm btn-ghost">Rename</button>
+            <button class="btn btn-sm btn-primary">Add addons</button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-sm">
+          <span class="text-base-content/70">Attached to</span>
+          <a href="#/config" class="badge badge-soft badge-primary">vanilla</a>
+          <a href="#/config" class="badge badge-soft badge-primary">modded-plus</a>
+          <button class="btn btn-xs btn-ghost">Attach to a config</button>
+        </div>
+        <div class="overflow-x-auto">
+        <table class="table table-sm">
+          <thead><tr><th>Addon</th><th>Size</th><th>Updated</th><th>Installed on</th><th></th></tr></thead>
+          <tbody>
+            <tr class="hover"><td>BetterUI Reforged</td><td>4.2 MB</td><td>3d ago</td><td><span class="badge badge-sm badge-soft badge-success">3 of 3</span></td><td class="text-right"><button class="btn btn-sm btn-ghost">Remove</button></td></tr>
+            <tr class="hover"><td>Craft From Containers</td><td>180 KB</td><td>2w ago</td><td><span class="badge badge-sm badge-soft badge-warning">2 of 3</span> installing</td><td class="text-right"><button class="btn btn-sm btn-ghost">Remove</button></td></tr>
+            <tr class="hover"><td>Plant Everything</td><td>96 KB</td><td>5mo ago</td><td><span class="badge badge-sm badge-soft badge-error">2 of 3</span> <a href="#/workshop-installs" class="link">1 failed</a></td><td class="text-right"><button class="btn btn-sm btn-ghost">Remove</button></td></tr>
+            <tr class="hover"><td>Server Devcommands <span class="badge badge-sm badge-soft badge-warning">Deprecated</span></td><td>40 KB</td><td>1y ago</td><td><span class="badge badge-sm badge-soft badge-success">3 of 3</span></td><td class="text-right"><button class="btn btn-sm btn-ghost">Remove</button></td></tr>
+          </tbody>
+        </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card bg-base-100 border border-primary/40">
+      <div class="card-body gap-3">
+        <h2 class="card-title">Add addons to QoL Plugins</h2>
+        <div role="tablist" class="tabs tabs-box tabs-sm w-fit">
+          <a role="tab" class="tab tab-active">Search</a><a role="tab" class="tab">Collection</a><a role="tab" class="tab">Paste IDs</a>
+        </div>
+        <label class="input w-full"><span class="opacity-60">⌕</span><input type="search" value="map pin"></label>
+        <ul class="text-sm divide-y divide-base-300">
+          <li class="flex items-center gap-2 py-2">Better Map Pins <span class="text-base-content/70">220 KB, 1w ago</span><button class="btn btn-sm btn-primary ml-auto">Add</button></li>
+          <li class="flex items-center gap-2 py-2">Pin Sharing Collection <span class="badge badge-sm badge-ghost">Collection, 6 items</span><button class="btn btn-sm btn-primary ml-auto">Add all 6</button></li>
+        </ul>
+        <p class="text-xs text-base-content/70">Added addons install on every deployment of vanilla and modded-plus.</p>
+      </div>
+    </div>
+  </section>
+</div>

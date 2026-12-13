@@ -2,7 +2,8 @@
 
 Second UI proposal: a full-width workspace where Dashboard and Games merge
 into one tree of game → config → deployment with a quick-look pane, plus
-dedicated config and deployment pages. Every setting carries a source badge
+dedicated config and deployment pages, plus Activity, Servers, Backups, and
+Workshop pages built from the manmanv2 krill capabilities. Every setting carries a source badge
 (game default, config, deployment override) so it's clear where to edit it.
 Start at the Brief screen.
 

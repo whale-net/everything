@@ -1,0 +1,102 @@
+<!-- wf: name="backups" title="Backups: runs" -->
+<p class="wf-note mb-4">Primary object: backup runs across the fleet. Primary action: Back up now. Selecting a run opens its detail beside the list. Restore has no UI today, only Session.restored_from_backup_id; "Restore to deployment" is a proposal to close that gap with the vision's "back up and restore".</p>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <h1 class="text-2xl font-bold">Backups</h1>
+  <span class="badge badge-soft badge-error">1 failed today</span>
+  <button class="btn btn-success ml-auto">Back up now</button>
+</div>
+<div role="tablist" class="tabs tabs-border mb-4">
+  <a role="tab" class="tab tab-active">Runs</a>
+  <a role="tab" class="tab" href="#/backup-schedules">Schedules</a>
+</div>
+
+<div class="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(26rem,2fr)]">
+<section class="min-w-0 card bg-base-100 border border-base-300">
+  <div class="card-body gap-3">
+    <div class="flex flex-wrap gap-2">
+      <select class="select select-sm w-48"><option>All deployments</option><option>vanilla on host-01</option></select>
+      <div class="join">
+        <button class="btn btn-sm join-item btn-active">All</button>
+        <button class="btn btn-sm join-item">Failed</button>
+        <button class="btn btn-sm join-item">Running</button>
+      </div>
+    </div>
+    <div class="overflow-x-auto">
+    <table class="table table-sm">
+      <thead><tr><th>Deployment</th><th>Volume</th><th>Status</th><th>Trigger</th><th>Size</th><th>When</th></tr></thead>
+      <tbody>
+        <tr class="hover bg-primary/10">
+          <td><a href="#/backups" class="link-hover"><span class="text-base-content/70">Valheim /</span> vanilla on host-01</a></td>
+          <td>world</td>
+          <td><span class="badge badge-sm badge-soft badge-error">Failed</span></td>
+          <td><span class="badge badge-sm badge-ghost">Scheduled</span></td>
+          <td class="text-base-content/70">None</td>
+          <td>14m ago</td>
+        </tr>
+        <tr class="hover">
+          <td><a href="#/backups" class="link-hover"><span class="text-base-content/70">Valheim /</span> modded-plus on host-03</a></td>
+          <td>world</td>
+          <td><span class="badge badge-sm badge-soft badge-warning">Running</span></td>
+          <td><span class="badge badge-sm badge-ghost">Manual</span></td>
+          <td class="text-base-content/70">None yet</td>
+          <td>1m ago</td>
+        </tr>
+        <tr class="hover">
+          <td><a href="#/backups" class="link-hover"><span class="text-base-content/70">Valheim /</span> vanilla on host-01</a></td>
+          <td>world</td>
+          <td><span class="badge badge-sm badge-soft badge-success">Completed</span></td>
+          <td><span class="badge badge-sm badge-ghost">Scheduled</span></td>
+          <td>212 MB</td>
+          <td>1h 14m ago</td>
+        </tr>
+        <tr class="hover">
+          <td><a href="#/backups" class="link-hover"><span class="text-base-content/70">Enshrouded /</span> default on host-02</a></td>
+          <td>savegame</td>
+          <td><span class="badge badge-sm badge-soft badge-success">Completed</span></td>
+          <td><span class="badge badge-sm badge-ghost">Scheduled</span></td>
+          <td>412 MB</td>
+          <td>Today 09:00</td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+</section>
+
+<aside class="min-w-0 xl:sticky xl:top-20 self-start">
+<div class="card bg-base-100 border border-base-300">
+  <div class="card-body gap-4">
+    <div class="flex items-start gap-2">
+      <div class="min-w-0">
+        <div class="text-sm text-base-content/70">Valheim / vanilla on host-01 / world</div>
+        <h2 class="text-xl font-bold">Backup, 14m ago <span class="badge badge-soft badge-error align-middle">Failed</span></h2>
+      </div>
+      <a href="#/backups" class="btn btn-sm btn-ghost btn-square ml-auto" aria-label="Close">✕</a>
+    </div>
+    <div role="alert" class="alert alert-soft alert-error text-sm font-mono">tar: /config/worlds_local: file changed as we read it</div>
+    <div class="flex flex-wrap gap-2">
+      <button class="btn btn-success">Retry now</button>
+      <a href="#/config" class="btn btn-ghost">Edit schedule in config</a>
+    </div>
+    <dl class="grid grid-cols-[8rem_1fr] gap-y-2 text-sm">
+      <dt class="text-base-content/70">Trigger</dt><dd>Scheduled, every 60m</dd>
+      <dt class="text-base-content/70">Path</dt><dd class="font-mono">/config/worlds_local</dd>
+      <dt class="text-base-content/70">Storage</dt><dd>Not uploaded</dd>
+    </dl>
+    <div>
+      <h3 class="font-semibold mb-2">Pre-backup actions</h3>
+      <ol class="text-sm space-y-1">
+        <li class="flex items-center gap-2">1. Save world <span class="font-mono text-base-content/70">save</span><span class="badge badge-sm badge-soft badge-success ml-auto">Ran</span></li>
+        <li class="flex items-center gap-2">2. Broadcast <span class="font-mono text-base-content/70">say Backing up…</span><span class="badge badge-sm badge-soft badge-success ml-auto">Ran</span></li>
+      </ol>
+      <p class="text-xs text-base-content/70 mt-1">Save finished but the world was still writing. Consider a delay after save.</p>
+    </div>
+    <div class="rounded-box border border-base-300 p-3 text-sm space-y-2">
+      <div class="font-semibold">Last good backup: 1h 14m ago, 212 MB</div>
+      <div class="flex gap-2"><button class="btn btn-sm btn-ghost">Download</button><button class="btn btn-sm btn-warning btn-outline">Restore to deployment</button></div>
+      <p class="text-xs text-base-content/70">Restore stops the deployment, replaces the volume, and starts a new session marked "restored from backup".</p>
+    </div>
+  </div>
+</div>
+</aside>
+</div>

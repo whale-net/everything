@@ -1,0 +1,98 @@
+<!-- wf: name="servers" title="Servers" -->
+<p class="wf-note mb-4">Primary object: the hosts. Primary action: Drain or Undrain (decision 9). Admin only. Hosts register themselves, so there is no Add or Delete. Selecting a host opens the manage pane beside the list, the same pattern as the Games quick look; it replaces the old /servers/&lt;id&gt; page.</p>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <h1 class="text-2xl font-bold">Servers</h1>
+  <span class="badge badge-soft badge-success">3 online</span>
+  <span class="badge badge-soft badge-warning">1 draining</span>
+  <span class="badge badge-soft badge-neutral">1 offline</span>
+</div>
+
+<div class="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(26rem,2fr)]">
+<section class="min-w-0 card bg-base-100 border border-base-300">
+  <div class="overflow-x-auto">
+  <table class="table">
+    <thead><tr><th>Server</th><th>Status</th><th>Scheduling</th><th>Address</th><th>Deployments</th><th>Last seen</th></tr></thead>
+    <tbody>
+      <tr class="hover bg-primary/10">
+        <td><a href="#/servers" class="font-semibold link-hover">host-01</a> <span class="badge badge-sm badge-ghost">Default</span></td>
+        <td><span class="badge badge-sm badge-soft badge-success">Online</span></td>
+        <td><span class="badge badge-sm badge-soft badge-success">Accepting</span></td>
+        <td class="font-mono text-sm">203.0.113.7</td>
+        <td class="text-sm">2 running of 2</td>
+        <td class="text-sm text-base-content/70">8s ago</td>
+      </tr>
+      <tr class="hover">
+        <td><a href="#/servers" class="font-semibold link-hover">host-02</a></td>
+        <td><span class="badge badge-sm badge-soft badge-success">Online</span></td>
+        <td><span class="badge badge-sm badge-soft badge-success">Accepting</span></td>
+        <td class="font-mono text-sm">203.0.113.8</td>
+        <td class="text-sm">0 running of 1 <span class="badge badge-sm badge-soft badge-error">1 crashed</span></td>
+        <td class="text-sm text-base-content/70">5s ago</td>
+      </tr>
+      <tr class="hover">
+        <td><a href="#/servers" class="font-semibold link-hover">host-03</a></td>
+        <td><span class="badge badge-sm badge-soft badge-success">Online</span></td>
+        <td><span class="badge badge-sm badge-soft badge-warning">Draining</span></td>
+        <td class="font-mono text-sm">203.0.113.9</td>
+        <td class="text-sm">1 running of 2</td>
+        <td class="text-sm text-base-content/70">3s ago</td>
+      </tr>
+      <tr class="hover">
+        <td><a href="#/servers" class="font-semibold link-hover">host-04</a></td>
+        <td><span class="badge badge-sm badge-soft badge-success">Online</span></td>
+        <td><span class="badge badge-sm badge-soft badge-success">Accepting</span></td>
+        <td class="font-mono text-sm">203.0.113.10</td>
+        <td class="text-sm">0 running of 1</td>
+        <td class="text-sm text-base-content/70">6s ago</td>
+      </tr>
+      <tr class="hover">
+        <td><a href="#/servers" class="font-semibold link-hover">host-05</a></td>
+        <td><span class="badge badge-sm badge-soft badge-neutral">Offline</span></td>
+        <td><span class="badge badge-sm badge-soft badge-neutral">Drained</span></td>
+        <td class="font-mono text-sm">203.0.113.11</td>
+        <td class="text-sm text-base-content/70">None</td>
+        <td class="text-sm text-base-content/70">9d ago</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<aside class="min-w-0 xl:sticky xl:top-20 self-start">
+<div class="card bg-base-100 border border-base-300">
+  <div class="card-body gap-4">
+    <div class="flex items-start gap-2">
+      <div class="min-w-0">
+        <div class="text-sm text-base-content/70">Server</div>
+        <h2 class="text-xl font-bold">host-01 <span class="badge badge-soft badge-success align-middle">Online</span></h2>
+      </div>
+      <button class="btn btn-warning btn-outline ml-auto">Drain</button>
+    </div>
+    <p class="text-sm text-base-content/70">Draining stops new deployments here. Running ones keep going until you stop or move them.</p>
+
+    <div>
+      <h3 class="font-semibold mb-2">Deployments here</h3>
+      <ul class="text-sm space-y-1">
+        <li class="flex items-center gap-2"><a href="#/deployment" class="link-hover">Valheim / vanilla</a><span class="badge badge-sm badge-soft badge-success ml-auto">Running</span><span class="font-mono">2456/udp</span></li>
+        <li class="flex items-center gap-2"><a href="#/deployment" class="link-hover">Palworld / pvp</a><span class="badge badge-sm badge-soft badge-warning ml-auto">Starting</span><span class="font-mono">8211/udp</span></li>
+      </ul>
+    </div>
+
+    <div class="space-y-3">
+      <h3 class="font-semibold">Network</h3>
+      <label class="fieldset"><span class="fieldset-legend">Public address</span><input class="input w-full font-mono" value="203.0.113.7"></label>
+      <div class="fieldset">
+        <span class="fieldset-legend">Allowed port ranges</span>
+        <div class="flex flex-wrap gap-2">
+          <span class="badge badge-ghost font-mono">2456-2470/udp ✕</span>
+          <span class="badge badge-ghost font-mono">8200-8300/udp ✕</span>
+          <button class="btn btn-sm btn-ghost">Add range</button>
+        </div>
+        <span class="label">2 of 116 ports in use</span>
+      </div>
+      <button class="btn btn-success btn-sm self-start">Save network</button>
+    </div>
+  </div>
+</div>
+</aside>
+</div>

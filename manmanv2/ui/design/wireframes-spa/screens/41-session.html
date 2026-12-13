@@ -1,0 +1,53 @@
+<!-- wf: name="session" title="Session page" -->
+<p class="wf-note mb-4">Primary object: one session (the Enshrouded crash). Primary action: read the logs around the failure. Logs (C11): live tail or past range, with a volume histogram to find the spike. The design doc leaves "page, drawer, or layer?" open; this proposes a full page reached from Activity and the deployment's Sessions tab.</p>
+<div class="breadcrumbs text-sm mb-2">
+  <ul><li><a href="#/activity">Activity</a></li><li><a href="#/deployment">default on host-02</a></li><li>Session, today 09:14</li></ul>
+</div>
+<div class="flex flex-wrap items-center gap-3 mb-4">
+  <h1 class="text-2xl font-bold">Session, today 09:14</h1>
+  <span class="badge badge-soft badge-error">Crashed</span>
+  <span class="text-sm text-base-content/70">exit 137 after 2h 41m</span>
+  <div class="ml-auto flex gap-2">
+    <a href="#/deployment" class="btn btn-primary">Open deployment</a>
+  </div>
+</div>
+
+<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+  <section class="min-w-0 card bg-base-100 border border-base-300">
+    <div class="card-body gap-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="card-title">Logs</h2>
+        <div class="join ml-auto"><button class="btn btn-sm join-item btn-active">All</button><button class="btn btn-sm join-item">Warnings</button><button class="btn btn-sm join-item">Errors</button></div>
+        <label class="input input-sm w-56"><span class="opacity-60">⌕</span><input type="search" placeholder="Filter lines"></label>
+      </div>
+      <div class="rounded-box bg-base-200 p-3">
+        <div class="flex items-end gap-1 h-16">
+          <div class="flex-1 h-2 bg-base-content/30 rounded-t"></div><div class="flex-1 h-3 bg-base-content/30 rounded-t"></div><div class="flex-1 h-2 bg-base-content/30 rounded-t"></div><div class="flex-1 h-4 bg-base-content/30 rounded-t"></div><div class="flex-1 h-3 bg-base-content/30 rounded-t"></div><div class="flex-1 h-2 bg-base-content/30 rounded-t"></div><div class="flex-1 h-3 bg-base-content/30 rounded-t"></div><div class="flex-1 h-4 bg-base-content/30 rounded-t"></div><div class="flex-1 h-6 bg-warning rounded-t"></div><div class="flex-1 h-10 bg-warning rounded-t"></div><div class="flex-1 h-16 bg-error rounded-t"></div>
+        </div>
+        <div class="flex justify-between text-xs text-base-content/70 mt-1"><span>09:14</span><span>10:30</span><span>11:55 exit</span></div>
+      </div>
+      <pre class="bg-base-200 rounded-box p-3 text-xs font-mono h-72 overflow-auto">11:48:02 [Session] Saving world "Embervale"
+11:51:40 [Warn] Memory usage 7.6 GB of 8 GB
+11:53:12 [Warn] Memory usage 7.9 GB of 8 GB
+11:54:58 [Error] Allocation failed in WorldStreamer
+11:55:01 Container killed (exit 137, OOMKilled)</pre>
+      <div class="flex gap-2"><button class="btn btn-sm btn-ghost">Load earlier</button><button class="btn btn-sm btn-ghost ml-auto">Download log</button></div>
+    </div>
+  </section>
+
+  <aside class="space-y-4">
+    <div class="card bg-base-100 border border-base-300">
+      <dl class="card-body grid grid-cols-[6rem_1fr] gap-y-2 text-sm">
+        <dt class="text-base-content/70">Deployment</dt><dd><a class="link" href="#/deployment">default on host-02</a></dd>
+        <dt class="text-base-content/70">Game</dt><dd>Enshrouded</dd>
+        <dt class="text-base-content/70">Started</dt><dd>Today 09:14</dd>
+        <dt class="text-base-content/70">Ended</dt><dd>Today 11:55</dd>
+        <dt class="text-base-content/70">Exit</dt><dd><span class="font-mono">137</span> out of memory</dd>
+        <dt class="text-base-content/70">Started from</dt><dd>Fresh volume</dd>
+      </dl>
+    </div>
+    <div class="alert alert-soft alert-error text-sm">
+      <span>Ran out of memory. The config allows 8 GB. <a href="#/config" class="link">Raise the limit in the config</a> or restart the deployment from Games.</span>
+    </div>
+  </aside>
+</div>
