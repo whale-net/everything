@@ -94,8 +94,8 @@ func DeploymentEnvRevertURL(sgcID int64) string {
 	return components.DeploymentPageURL(sgcID) + "/env/revert"
 }
 
-// DeploymentBackupURL is the POST target for "Back up now".
-func DeploymentBackupURL(sgcID int64) string {
+// DeploymentPageBackupURL is the POST target for "Back up now".
+func DeploymentPageBackupURL(sgcID int64) string {
 	return components.DeploymentPageURL(sgcID) + "/backup"
 }
 
@@ -135,7 +135,7 @@ templ DeploymentPage(data DeploymentPageData) {
 			</div>
 			@components.StatusBadge(data.Status)
 		</div>
-		@deploymentControls(data)
+		@deploymentPageControls(data)
 		<div role="tablist" class="tabs tabs-border mb-4">
 			@deploymentTabLink(data.SGCID, DeploymentTabSettings, "Settings", data.Tab)
 			@deploymentTabLink(data.SGCID, DeploymentTabSessions, "Sessions", data.Tab)
@@ -156,9 +156,9 @@ templ deploymentTabLink(sgcID int64, tab DeploymentTab, label string, active Dep
 	}
 }
 
-// deploymentControls holds start/stop/restart (the shared deployment row,
+// deploymentPageControls holds start/stop/restart (the shared deployment row,
 // swapped in place by its action endpoints) and live-session game actions.
-templ deploymentControls(data DeploymentPageData) {
+templ deploymentPageControls(data DeploymentPageData) {
 	<section class="card bg-base-100 border border-base-300 mb-4" data-testid="deployment-controls">
 		<div class="card-body p-4 gap-3">
 			<div class="overflow-x-auto">
@@ -310,7 +310,7 @@ templ deploymentVolumeCard(sgcID int64, v DeploymentVolume) {
 			<p class="text-sm font-mono text-base-content/70">{ v.HostSubpath } → { v.ContainerPath }</p>
 			<div class="flex flex-wrap gap-2">
 				for _, id := range v.BackupConfigIDs {
-					<form method="POST" action={ templ.SafeURL(DeploymentBackupURL(sgcID)) } class="inline">
+					<form method="POST" action={ templ.SafeURL(DeploymentPageBackupURL(sgcID)) } class="inline">
 						<input type="hidden" name="backup_config_id" value={ fmt.Sprint(id) }/>
 						<button type="submit" class="btn btn-sm btn-outline">Back up now</button>
 					</form>
