@@ -24,94 +24,247 @@ Columns:
 
 | Pattern | Method(s) | Handler | Operation | Kind | M10 home |
 |---------|-----------|---------|-----------|------|----------|
-| `/favicon.ico` | | `FaviconHandler` | | | TBD |
-| `/health` | | `handleHealth` | | | TBD |
-| `/auth/login` | | `auth.HandleLogin` | | | TBD |
-| `/auth/callback` | | `auth.HandleCallback` | | | TBD |
-| `/auth/logout` | | `auth.HandleLogout` | | | TBD |
-| `/select-server` | | `handleSelectServer` | | | TBD |
-| `/` | | `handleHome` | | | TBD |
-| `/sessions` | | `handleSessionsRedirect` | | | TBD |
-| `/sessions/` | | `handleSessionDetail` | | | TBD |
-| `/sessions/deployments/` | | `handleDeploymentAction` | | | TBD |
-| `/sessions/start` | | `handleSessionStart` | | | TBD |
-| `/api/sessions/check-active` | | `handleCheckActiveSession` | | | TBD |
-| `/api/sessions/historical-logs` | | `handleHistoricalLogs` | | | TBD |
-| `/api/sessions/` | | `handleSessionStdin` | | | TBD |
-| `/api/deployments/` | | `handleDeploymentRowFragment` | | | TBD |
-| `/api/live/deployments` | | `handleDeploymentsLiveSSE` | | | TBD |
-| `/activity` | | `handleActivity` | | | TBD |
-| `/api/live/activity` | | `handleActivityLiveSSE` | | | TBD |
-| `/games` | | `handleGames` | | | TBD |
-| `/games/new` | | `handleGameNew` | | | TBD |
-| `/games/create` | | `handleGameCreate` | | | TBD |
-| `/games/` | | `handleGameDetail` | | | TBD |
-| `/docs/config-strategies` | | `handleConfigStrategiesDocs` | | | TBD |
-| `/servers` | | `handleServersRedirect` | | | TBD |
-| `/servers/` | | `handleServerDetailRedirect` | | | TBD |
-| `/infrastructure` | | `handleInfrastructure` | | | TBD |
-| `/infrastructure/` | | `handleInfrastructureAction` | | | TBD |
-| `/workshop` | | `handleWorkshopPage` | | | TBD |
-| `/workshop/library` | | `handleWorkshopLibraryRedirect` | | | TBD |
-| `/workshop/search` | | `handleWorkshopSearch` | | | TBD |
-| `/workshop/addon` | | `handleWorkshopAddonDetail` | | | TBD |
-| `/workshop/library-detail` | | `handleLibraryDetail` | | | TBD |
-| `/workshop/create-library` | | `handleCreateLibrary` | | | TBD |
-| `/workshop/delete-library` | | `handleDeleteLibrary` | | | TBD |
-| `/workshop/add-addon-to-library` | | `handleAddAddonToLibrary` | | | TBD |
-| `/workshop/remove-addon-from-library` | | `handleRemoveAddonFromLibrary` | | | TBD |
-| `/workshop/add-library-reference` | | `handleAddLibraryReference` | | | TBD |
-| `/workshop/remove-library-reference` | | `handleRemoveLibraryReference` | | | TBD |
-| `/workshop/installations` | | `handleWorkshopInstallations` | | | TBD |
-| `/workshop/install` | | `handleInstallAddon` | | | TBD |
-| `/workshop/remove` | | `handleRemoveInstallation` | | | TBD |
-| `/workshop/reset` | | `handleResetInstallation` | | | TBD |
-| `/workshop/fetch-metadata` | | `handleFetchAddonMetadata` | | | TBD |
-| `/workshop/create-addon` | | `handleCreateAddon` | | | TBD |
-| `/workshop/update-addon-details` | | `handleUpdateAddonDetails` | | | TBD |
-| `/workshop/update-library` | | `handleUpdateLibrary` | | | TBD |
-| `/workshop/delete-addon` | | `handleDeleteAddon` | | | TBD |
-| `/workshop/api/available-addons` | | `handleAvailableAddons` | | | TBD |
-| `/workshop/api/available-libraries` | | `handleAvailableLibraries` | | | TBD |
-| `/workshop/api/presets-for-game` | | `handlePresetsForGame` | | | TBD |
-| `/workshop/batch-status` | | `handleWorkshopBatchStatus` | | | TBD |
-| `/workshop/cache` | | `handleWorkshopCache` | | | TBD |
-| `/workshop/cache-blade` | | `handleWorkshopCacheBlade` | | | TBD |
-| `/workshop/cache/verify` | | `handleWorkshopCacheVerify` | | | TBD |
-| `/workshop/cache/evict` | | `handleWorkshopCacheEvict` | | | TBD |
-| `/workshop/bulk-add-collection` | | `handleBulkAddCollection` | | | TBD |
-| `/workshop/batch-create-addons` | | `handleBatchCreateAddons` | | | TBD |
-| `/workshop/conflicts` | | `handleWorkshopLibraryConflicts` | | | TBD |
-| `/workshop/conflicts/resolve` | | `handleResolveLibraryMigrationConflict` | | | TBD |
-| `/backups` | | `handleBackupsPage` | | | TBD |
-| `/backups/runs` | | `handleBackupRunsFragment` | | | TBD |
-| `/backups/configs` | | `handleBackupConfigsFragment` | | | TBD |
-| `/backups/trigger-form` | | `handleBackupTriggerForm` | | | TBD |
-| `/backups/trigger` | | `handleBackupTrigger` | | | TBD |
-| `/backups/runs/` | | `handleBackupRunRoute` | | | TBD |
-| `/backups/configs/` | | `handleBackupConfigActionsRoute` | | | TBD |
-| `/sgc/` | | `handleSGCRoutes` | | | TBD |
-| `/deployments` | | `handleDeploymentsListRedirect` | | | TBD |
-| `/deployments/` | | `handleDeploymentDetailRedirectRoute` | | | TBD |
-| `/deployment-settings/` | | `handleDeploymentSettingsRoutes` | | | TBD |
-| `/backup-configs/create` | | `handleBackupConfigCreate` | | | TBD |
-| `/backup-configs/` | | `handleBackupConfigDelete` | | | TBD |
-| `/api/dashboard-summary` | | `handleDashboardSummary` | | | TBD |
-| `/api/dashboard-sessions` | | `handleDashboardSessions` | | | TBD |
-| `GET /link/whagent` | | `handleShow` | | | TBD |
-| `POST /link/whagent/confirm` | | `handleConfirm` | | | TBD |
-| `GET /link/whagent/complete` | | `handleComplete` | | | TBD |
-| `GET /unlink/whagent` | | `handleUnlinkShow` | | | TBD |
-| `POST /unlink/whagent/confirm` | | `handleUnlinkConfirm` | | | TBD |
+| `/favicon.ico` | GET | `FaviconHandler` | Static favicon | auth/infra | internal fragment kept (served by htmxbase shell) |
+| `/health` | GET | `handleHealth` | Liveness probe JSON | auth/infra | internal fragment kept (k8s probe; no UI surface) |
+| `/auth/login` | GET | `auth.HandleLogin` | OIDC sign-in redirect; also MCP OAuth sign-in URL | auth/infra | internal fragment kept (top bar sign-in) |
+| `/auth/callback` | GET | `auth.HandleCallback` | OIDC callback | auth/infra | internal fragment kept |
+| `/auth/logout` | GET | `auth.HandleLogout` | Sign out | auth/infra | internal fragment kept (top bar user menu) |
+| `/select-server` | POST | `handleSelectServer` | Set selected_server_id cookie and return to referer | mutation | retired -> redirect to Referer; M10 has no global server selector (Servers list/quick look, [50-servers](design/wireframes-spa/screens/50-servers.html)) |
+| `/` | GET | `handleHome` | Dashboard home | page | retired -> redirect to /games (Games tree, [10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
+| `/sessions` | GET | `handleSessionsRedirect` | Legacy sessions list | redirect | retired -> redirect to /activity ([40-activity](design/wireframes-spa/screens/40-activity.html)) |
+| `/sessions/` | GET, POST | `handleSessionDetail` | Session detail page and its sub-routes (see below) | page | Session page, [41-session](design/wireframes-spa/screens/41-session.html) |
+| `/sessions/deployments/` | POST | `handleDeploymentAction` | Deployment row start/stop/restart (see below) | mutation | Games tree row actions and quick look, [10-fleet](design/wireframes-spa/screens/10-fleet.html), [12-fleet-paired](design/wireframes-spa/screens/12-fleet-paired.html); Deployment page header, [30-deployment](design/wireframes-spa/screens/30-deployment.html) |
+| `/sessions/start` | POST | `handleSessionStart` | Start a session for a deployment | mutation | Deployment page header Start, [30-deployment](design/wireframes-spa/screens/30-deployment.html); tree row Start, [10-fleet](design/wireframes-spa/screens/10-fleet.html) |
+| `/api/sessions/check-active` | GET | `handleCheckActiveSession` | Has the deployment a live session (start guard) | fragment | internal fragment kept (start-button guard on tree row / Deployment page) |
+| `/api/sessions/historical-logs` | GET | `handleHistoricalLogs` | Historical log lines for a session | fragment | Session page logs, [41-session](design/wireframes-spa/screens/41-session.html) |
+| `/api/sessions/` | POST | `handleSessionStdin` | `/api/sessions/{id}/stdin`: send console input to a live session | mutation | Deployment page console/actions, [30-deployment](design/wireframes-spa/screens/30-deployment.html) |
+| `/api/deployments/` | GET | `handleDeploymentRowFragment` | `/api/deployments/{sgc_id}/row`: one deployment row (self-poll, post-action swap) | fragment | internal fragment kept (Games tree deployment row, [10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
+| `/api/live/deployments` | GET | `handleDeploymentsLiveSSE` | Per-deployment live row status stream | SSE | internal fragment kept (Games tree live badges, [10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
+| `/activity` | GET | `handleActivity` | Fleet Live now / History | page | Activity, [40-activity](design/wireframes-spa/screens/40-activity.html) |
+| `/api/live/activity` | GET | `handleActivityLiveSSE` | Fleet-wide live status stream | SSE | internal fragment kept (Activity live list, [40-activity](design/wireframes-spa/screens/40-activity.html)) |
+| `/games` | GET | `handleGames` | Games list (expand=game id) | page | Games tree, [10-fleet](design/wireframes-spa/screens/10-fleet.html) (empty state [13-fleet-none](design/wireframes-spa/screens/13-fleet-none.html)) |
+| `/games/new` | GET | `handleGameNew` | New-game form | fragment | Games tree header "Add game", [10-fleet](design/wireframes-spa/screens/10-fleet.html) |
+| `/games/create` | POST | `handleGameCreate` | Create game | mutation | Games tree header "Add game", [10-fleet](design/wireframes-spa/screens/10-fleet.html) |
+| `/games/` | GET, POST, DELETE | `handleGameDetail` | Game detail page and game/config sub-routes (see below) | page | Game page, [15-game](design/wireframes-spa/screens/15-game.html); quick look [14-fleet-game](design/wireframes-spa/screens/14-fleet-game.html) |
+| `/docs/config-strategies` | GET | `handleConfigStrategiesDocs` | Config strategy reference docs | page | Patch editor help link, [24-config-patches](design/wireframes-spa/screens/24-config-patches.html) |
+| `/servers` | GET | `handleServersRedirect` | Legacy servers list | redirect | retired -> redirect to /infrastructure (Servers, [50-servers](design/wireframes-spa/screens/50-servers.html)) |
+| `/servers/` | GET | `handleServerDetailRedirect` | Legacy server detail | redirect | retired -> redirect to /infrastructure?manage={id} (Servers quick look, [50-servers](design/wireframes-spa/screens/50-servers.html)) |
+| `/infrastructure` | GET | `handleInfrastructure` | Hosts list with manage panel | page | Servers, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/` | GET, POST | `handleInfrastructureAction` | Host drain/undrain/address/port ranges (see below) | mutation | Servers quick look, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/workshop` | GET | `handleWorkshopPage` | Workshop page (libraries, addons, installs tabs) | page | Workshop, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/library` | GET | `handleWorkshopLibraryRedirect` | Legacy library page | redirect | retired -> redirect to /workshop ([70-workshop](design/wireframes-spa/screens/70-workshop.html)) |
+| `/workshop/search` | GET | `handleWorkshopSearch` | Search Steam Workshop | fragment | Workshop add-addon search, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/addon` | GET | `handleWorkshopAddonDetail` | Addon detail | fragment | Workshop addon quick look, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/library-detail` | GET | `handleLibraryDetail` | Library detail | fragment | Workshop library quick look, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/create-library` | POST | `handleCreateLibrary` | Create library | mutation | Workshop libraries tab, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/delete-library` | POST | `handleDeleteLibrary` | Delete library | mutation | Workshop library quick look, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/add-addon-to-library` | POST | `handleAddAddonToLibrary` | Add addon to library | mutation | Workshop library quick look, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/remove-addon-from-library` | POST | `handleRemoveAddonFromLibrary` | Remove addon from library | mutation | Workshop library quick look, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/add-library-reference` | POST | `handleAddLibraryReference` | Nest a library in another | mutation | Workshop library quick look, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/remove-library-reference` | POST | `handleRemoveLibraryReference` | Un-nest a library | mutation | Workshop library quick look, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/installations` | GET | `handleWorkshopInstallations` | Installations list | fragment | Workshop Installs tab, [71-workshop-installs](design/wireframes-spa/screens/71-workshop-installs.html) |
+| `/workshop/install` | POST | `handleInstallAddon` | Install addon on a deployment | mutation | Workshop Installs tab, [71-workshop-installs](design/wireframes-spa/screens/71-workshop-installs.html); Deployment Settings, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
+| `/workshop/remove` | POST | `handleRemoveInstallation` | Remove an installation | mutation | Workshop Installs tab, [71-workshop-installs](design/wireframes-spa/screens/71-workshop-installs.html) |
+| `/workshop/reset` | POST | `handleResetInstallation` | Reset a failed installation | mutation | Workshop Installs tab, [71-workshop-installs](design/wireframes-spa/screens/71-workshop-installs.html) |
+| `/workshop/fetch-metadata` | POST | `handleFetchAddonMetadata` | Fetch addon metadata from Steam | mutation | Workshop add-addon flow, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/create-addon` | POST | `handleCreateAddon` | Create addon | mutation | Workshop add-addon flow, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/update-addon-details` | POST | `handleUpdateAddonDetails` | Edit addon details | mutation | Workshop addon quick look, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/update-library` | POST | `handleUpdateLibrary` | Edit library | mutation | Workshop library quick look, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/delete-addon` | POST | `handleDeleteAddon` | Delete addon | mutation | Workshop addon quick look, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/api/available-addons` | GET | `handleAvailableAddons` | Addon picker options | fragment | internal fragment kept (Workshop library quick look picker) |
+| `/workshop/api/available-libraries` | GET | `handleAvailableLibraries` | Library picker options | fragment | internal fragment kept (Workshop library quick look picker) |
+| `/workshop/api/presets-for-game` | GET | `handlePresetsForGame` | Path presets for a game | fragment | internal fragment kept (Workshop add-addon flow, [70-workshop](design/wireframes-spa/screens/70-workshop.html)) |
+| `/workshop/batch-status` | GET | `handleWorkshopBatchStatus` | Batch install progress poll | fragment | internal fragment kept (Workshop Installs tab, [71-workshop-installs](design/wireframes-spa/screens/71-workshop-installs.html)) |
+| `/workshop/cache` | GET | `handleWorkshopCache` | Addon cache page | page | Workshop Cache tab, [72-workshop-cache](design/wireframes-spa/screens/72-workshop-cache.html) |
+| `/workshop/cache-blade` | GET | `handleWorkshopCacheBlade` | Cache panel fragment | fragment | Workshop Cache tab, [72-workshop-cache](design/wireframes-spa/screens/72-workshop-cache.html) |
+| `/workshop/cache/verify` | POST | `handleWorkshopCacheVerify` | Verify a cache entry | mutation | Workshop Cache tab, [72-workshop-cache](design/wireframes-spa/screens/72-workshop-cache.html) |
+| `/workshop/cache/evict` | POST | `handleWorkshopCacheEvict` | Evict a cache entry | mutation | Workshop Cache tab, [72-workshop-cache](design/wireframes-spa/screens/72-workshop-cache.html) |
+| `/workshop/bulk-add-collection` | POST | `handleBulkAddCollection` | Import a Steam collection | mutation | Workshop add-collection flow, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/batch-create-addons` | POST | `handleBatchCreateAddons` | Create many addons at once | mutation | Workshop add-collection flow, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/workshop/conflicts` | GET | `handleWorkshopLibraryConflicts` | SGC->config library migration conflicts | page | Workshop conflicts banner, [70-workshop](design/wireframes-spa/screens/70-workshop.html); Config page libraries, [20-config](design/wireframes-spa/screens/20-config.html) |
+| `/workshop/conflicts/resolve` | POST | `handleResolveLibraryMigrationConflict` | Resolve a migration conflict | mutation | Workshop conflicts banner, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
+| `/backups` | GET | `handleBackupsPage` | Backups page | page | Backups, [60-backups](design/wireframes-spa/screens/60-backups.html) |
+| `/backups/runs` | GET | `handleBackupRunsFragment` | Backup runs list fragment (filter, load more) | fragment | Backups runs list, [60-backups](design/wireframes-spa/screens/60-backups.html) |
+| `/backups/configs` | GET | `handleBackupConfigsFragment` | Backup configs tab fragment | fragment | Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html) |
+| `/backups/trigger-form` | GET | `handleBackupTriggerForm` | Trigger-backup picker | fragment | Backups header "Back up now", [60-backups](design/wireframes-spa/screens/60-backups.html) |
+| `/backups/trigger` | POST | `handleBackupTrigger` | Trigger backup run | mutation | Backups header "Back up now", [60-backups](design/wireframes-spa/screens/60-backups.html) |
+| `/backups/runs/` | GET, POST | `handleBackupRunRoute` | Backup run detail/delete/download (see below) | page | Backups run quick look, [60-backups](design/wireframes-spa/screens/60-backups.html) |
+| `/backups/configs/` | GET, POST | `handleBackupConfigActionsRoute` | Pre-backup action ordering (see below) | mutation | Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html); volumes editor, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
+| `/sgc/` | GET, POST | `handleSGCRoutes` | Legacy deployment (SGC) sub-routes (see below) | redirect | retired -> redirect to /games?expand={game}; live sub-routes listed below |
+| `/deployments` | GET | `handleDeploymentsListRedirect` | Deployment list alias | redirect | retired -> redirect to /games ([10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
+| `/deployments/` | GET | `handleDeploymentDetailRedirectRoute` | Deployment detail alias | redirect | retired -> redirect to /games?expand={game} ([10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
+| `/deployment-settings/` | GET, POST | `handleDeploymentSettingsRoutes` | Deployment settings blade sections (see below) | fragment | Deployment Settings tab, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
+| `/backup-configs/create` | POST | `handleBackupConfigCreate` | Create backup config for a volume | mutation | Volumes editor backup schedule, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html); Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html) |
+| `/backup-configs/` | POST | `handleBackupConfigDelete` | `/backup-configs/{id}/delete`: delete backup config | mutation | Volumes editor backup schedule, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html); Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html) |
+| `/api/dashboard-summary` | GET | `handleDashboardSummary` | Dashboard summary counts | fragment | retired -> folded into sidebar/top-bar attention counts ([10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
+| `/api/dashboard-sessions` | GET | `handleDashboardSessions` | Dashboard running sessions | fragment | retired -> folded into Activity Live now ([40-activity](design/wireframes-spa/screens/40-activity.html)) |
+| `GET /link/whagent` | GET | `handleShow` | whagent-net identity link prompt | auth/infra | internal fragment kept (entered from whagent-net; only when WHAGENT_UI_* set) |
+| `POST /link/whagent/confirm` | POST | `handleConfirm` | Confirm identity link | auth/infra | internal fragment kept |
+| `GET /link/whagent/complete` | GET | `handleComplete` | Link outcome after consent | auth/infra | internal fragment kept |
+| `GET /unlink/whagent` | GET | `handleUnlinkShow` | Unlink prompt | auth/infra | internal fragment kept |
+| `POST /unlink/whagent/confirm` | POST | `handleUnlinkConfirm` | Confirm unlink | auth/infra | internal fragment kept |
 
 ## Sub-routes dispatched inside prefix handlers
 
-<!-- Filled in during Implementation: handleGameDetail, handleGameConfigDetail,
-handleSGCRoutes, handleDeploymentSettingsRoutes, handleInfrastructureAction,
-handleBackupRunRoute, handleBackupConfigActionsRoute, /backup-configs/*,
-/sessions/deployments/*. -->
+Paths use `{id}` placeholders; the handler parses them positionally.
+
+### `/games/` -- `handleGameDetail`
+
+Dispatched on `pathParts[2]`; anything else renders the Game detail page.
+
+| Pattern | Method(s) | Handler | Operation | Kind | M10 home |
+|---------|-----------|---------|-----------|------|----------|
+| `/games/{id}` | GET | `handleGameDetail` | Game detail page | page | Game page, [15-game](design/wireframes-spa/screens/15-game.html); quick look [14-fleet-game](design/wireframes-spa/screens/14-fleet-game.html) |
+| `/games/{id}/edit` | POST | `handleGameEdit` | Save game name/defaults | mutation | Game page header Edit, [15-game](design/wireframes-spa/screens/15-game.html) |
+| `/games/{id}/delete` | POST, DELETE | `handleGameDelete` | Delete game | mutation | Game page danger zone, [15-game](design/wireframes-spa/screens/15-game.html) |
+| `/games/{id}/actions` | GET, POST | `handleGameActions` | Game action list; POST `operation`=create/update/delete | mutation | Actions editor (game level), [21-config-actions](design/wireframes-spa/screens/21-config-actions.html) opened from [15-game](design/wireframes-spa/screens/15-game.html) |
+| `/games/{id}/actions/edit/{action_id}` | GET | `handleGameActions` -> `handleActionEditForm` | Edit-one-action form | fragment | Actions editor (game level), [21-config-actions](design/wireframes-spa/screens/21-config-actions.html) |
+| `/games/{id}/overview` | GET, POST | `handleGameOverview` | Game overview text view/edit | fragment | Game page overview, [15-game](design/wireframes-spa/screens/15-game.html) |
+| `/games/{id}/workshop-panel` | GET | `handleGameWorkshopPanel` | Game workshop libraries/presets panel | fragment | Game page Workshop section, [15-game](design/wireframes-spa/screens/15-game.html) |
+| `/games/{id}/presets/create` | POST | `handleCreateAddonPathPreset` | Add addon path preset | mutation | Game page Workshop section, [15-game](design/wireframes-spa/screens/15-game.html) |
+| `/games/{id}/presets/{preset_id}/delete` | POST, DELETE | `handleDeleteAddonPathPreset` | Delete addon path preset | mutation | Game page Workshop section, [15-game](design/wireframes-spa/screens/15-game.html) |
+| `/games/{id}/configs/{cid}/...` | -- | `handleGameConfigDetail` | Config sub-routes (next table) | -- | see below |
+
+### `/games/{id}/configs/` -- `handleGameConfigDetail`
+
+Dispatched on `pathParts[4]`; `new`/`create` as the config id, else the Config detail page.
+
+| Pattern | Method(s) | Handler | Operation | Kind | M10 home |
+|---------|-----------|---------|-----------|------|----------|
+| `/games/{id}/configs/{cid}` | GET | `handleGameConfigDetail` | Config detail page | page | Config page, [20-config](design/wireframes-spa/screens/20-config.html); quick look [11-fleet-config](design/wireframes-spa/screens/11-fleet-config.html) |
+| `/games/{id}/configs/new` | GET | `handleGameConfigNew` | New-config form | fragment | Game page / game quick look "Add config", [15-game](design/wireframes-spa/screens/15-game.html), [14-fleet-game](design/wireframes-spa/screens/14-fleet-game.html) |
+| `/games/{id}/configs/create` | POST | `handleGameConfigCreate` | Create config | mutation | Game page / game quick look "Add config", [15-game](design/wireframes-spa/screens/15-game.html) |
+| `/games/{id}/configs/{cid}/edit` | POST | `handleGameConfigEdit` | Save config fields | mutation | Config page header Edit, [20-config](design/wireframes-spa/screens/20-config.html) |
+| `/games/{id}/configs/{cid}/deploy` | POST | `handleGameConfigDeploy` | Create a deployment of this config on a host | mutation | Config page / config quick look "Deploy", [20-config](design/wireframes-spa/screens/20-config.html), [11-fleet-config](design/wireframes-spa/screens/11-fleet-config.html) |
+| `/games/{id}/configs/{cid}/update-env` | POST | `handleGameConfigUpdateEnv` | Save config env template | mutation | Config page Environment, [20-config](design/wireframes-spa/screens/20-config.html) |
+| `/games/{id}/configs/{cid}/delete` | POST, DELETE | `handleGameConfigDelete` | Delete config | mutation | Config page danger zone, [20-config](design/wireframes-spa/screens/20-config.html) |
+| `/games/{id}/configs/{cid}/actions` | GET, POST | `handleConfigActions` | Config action list; POST `operation`=create/update/delete | mutation | Actions editor (config level), [21-config-actions](design/wireframes-spa/screens/21-config-actions.html) |
+| `/games/{id}/configs/{cid}/actions/edit/{action_id}` | GET | `handleConfigActions` -> `handleActionEditForm` | Edit-one-action form | fragment | Actions editor (config level), [21-config-actions](design/wireframes-spa/screens/21-config-actions.html) |
+| `/games/{id}/configs/{cid}/editor` | GET, POST | `handleGameConfigEditor` | Config-file patch editor load/save | page | Patch editor, [24-config-patches](design/wireframes-spa/screens/24-config-patches.html) (conflict [25-config-patches-conflict](design/wireframes-spa/screens/25-config-patches-conflict.html)) |
+| `/games/{id}/configs/{cid}/volumes` | POST | `handleGameConfigVolumeCreate` | Create volume | mutation | Volumes editor, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
+| `/games/{id}/configs/{cid}/volumes/create` | POST | `handleGameConfigVolumeCreate` | Create volume | mutation | Volumes editor, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
+| `/games/{id}/configs/{cid}/volumes/{vid}` | POST, DELETE | `handleGameConfigVolumeDelete` | Delete volume | mutation | Volumes editor, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
+| `/games/{id}/configs/{cid}/volumes/{vid}/backup-config/{assign,edit,remove}` | POST | `handleConfigEditorVolumeBackupConfig` | Attach/edit/detach a volume backup schedule | mutation | Volumes editor backup schedule, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
+| `/games/{id}/configs/{cid}/libraries/available` | GET | `handleGameConfigAvailableLibraries` | Library picker options | fragment | Config page Workshop libraries, [20-config](design/wireframes-spa/screens/20-config.html) |
+| `/games/{id}/configs/{cid}/libraries/add` | POST | `handleGameConfigLibraryAdd` | Attach library to config | mutation | Config page Workshop libraries, [20-config](design/wireframes-spa/screens/20-config.html) |
+| `/games/{id}/configs/{cid}/libraries/{lid}/remove` | POST | `handleGameConfigLibraryRemove` | Detach library from config | mutation | Config page Workshop libraries, [20-config](design/wireframes-spa/screens/20-config.html) |
+
+### `/sessions/` -- `handleSessionDetail`
+
+
+
+| Pattern | Method(s) | Handler | Operation | Kind | M10 home |
+|---------|-----------|---------|-----------|------|----------|
+| `/sessions/{id}` | GET | `handleSessionDetail` | Session detail page | page | Session page, [41-session](design/wireframes-spa/screens/41-session.html); listed from [32-deployment-sessions](design/wireframes-spa/screens/32-deployment-sessions.html) |
+| `/sessions/{id}/stop` | POST | `handleSessionStop` | Stop session | mutation | Session page / Deployment page Stop, [41-session](design/wireframes-spa/screens/41-session.html), [30-deployment](design/wireframes-spa/screens/30-deployment.html) |
+| `/sessions/{id}/actions/execute` | POST | `handleExecuteAction` | Run a game action on a live session | mutation | Deployment page Actions list, [30-deployment](design/wireframes-spa/screens/30-deployment.html); tree quick look, [12-fleet-paired](design/wireframes-spa/screens/12-fleet-paired.html) |
+| `/sessions/{id}/logs/stream` | GET | `handleSessionLogsStream` | Live log stream | SSE | Session page logs, [41-session](design/wireframes-spa/screens/41-session.html) |
+| `/sessions/{id}/logs/histogram` | GET | `handleLogHistogram` | Log volume histogram | fragment | Session page logs, [41-session](design/wireframes-spa/screens/41-session.html) |
+| `/sessions/{id}/logs/load` | GET | `handleLoadHistoricalLogs` | Load older logs | fragment | Session page logs, [41-session](design/wireframes-spa/screens/41-session.html) |
+
+### `/sessions/deployments/` -- `handleDeploymentAction`
+
+Path is `/sessions/deployments/{sgc_id}/{verb}`; re-renders the deployment row.
+
+| Pattern | Method(s) | Handler | Operation | Kind | M10 home |
+|---------|-----------|---------|-----------|------|----------|
+| `/sessions/deployments/{sgc_id}/start` | POST | `handleDeploymentAction` | Start deployment | mutation | Games tree row / quick look, [10-fleet](design/wireframes-spa/screens/10-fleet.html); Deployment page, [30-deployment](design/wireframes-spa/screens/30-deployment.html) |
+| `/sessions/deployments/{sgc_id}/stop` | POST | `handleDeploymentAction` | Stop deployment | mutation | Games tree row / quick look, [10-fleet](design/wireframes-spa/screens/10-fleet.html); Deployment page, [30-deployment](design/wireframes-spa/screens/30-deployment.html) |
+| `/sessions/deployments/{sgc_id}/restart` | POST | `handleDeploymentAction` | Restart deployment | mutation | Games tree row / quick look, [10-fleet](design/wireframes-spa/screens/10-fleet.html); Deployment page, [30-deployment](design/wireframes-spa/screens/30-deployment.html) |
+
+### `/sgc/` -- `handleSGCRoutes`
+
+Deployment-scoped mutations still addressed by SGC id; any other `/sgc/*` path redirects.
+
+| Pattern | Method(s) | Handler | Operation | Kind | M10 home |
+|---------|-----------|---------|-----------|------|----------|
+| `/sgc/{id}/backup/trigger` | POST | `handleTriggerBackup` | Back up a deployment now | mutation | Deployment page "Back up now", [30-deployment](design/wireframes-spa/screens/30-deployment.html); Settings volumes, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
+| `/sgc/{id}/update-ports` | POST | `handleSGCUpdatePorts` | Save deployment port bindings | mutation | Deployment Settings ports, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
+| `/sgc/{id}/random-port` | GET | `handleSGCRandomPort` | Suggest a free host port | fragment | internal fragment kept (Deployment Settings ports, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html)) |
+| `/sgc/{id}/env/set` | POST | `handleSGCEnvSet` | Set deployment env override | mutation | Deployment Settings environment "Override here", [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
+| `/sgc/{id}/env/remove` | POST | `handleSGCEnvRemove` | Remove deployment env override | mutation | Deployment Settings environment, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
+| `/sgc/{id}/env/edit` | GET | `handleSGCEnvEdit` | Env override edit form | fragment | Deployment Settings environment, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
+| `/sgc/`, `/sgc/{id}`, other | GET | `handleDeploymentsListRedirect` / `handleSGCDetailRedirect` | Legacy SGC pages | redirect | retired -> redirect to /games or /games?expand={game} ([10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
+
+### `/deployment-settings/` -- `handleDeploymentSettingsRoutes`
+
+Anything else is 404.
+
+| Pattern | Method(s) | Handler | Operation | Kind | M10 home |
+|---------|-----------|---------|-----------|------|----------|
+| `/deployment-settings/{sgc_id}/env` | GET | `handleDeploymentSettingsEnv` | Effective env with source badges | fragment | Deployment Settings environment, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
+| `/deployment-settings/{sgc_id}/ports` | GET | `handleDeploymentSettingsPorts` | Ports section | fragment | Deployment Settings ports, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
+| `/deployment-settings/{sgc_id}/ports/save` | POST | `handleDeploymentSettingsPortsSave` | Save ports | mutation | Deployment Settings ports, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
+
+### `/infrastructure/` -- `handleInfrastructureAction`
+
+
+
+| Pattern | Method(s) | Handler | Operation | Kind | M10 home |
+|---------|-----------|---------|-----------|------|----------|
+| `/infrastructure/{server_id}/drain` | POST | `handleInfrastructureAction` | Drain host | mutation | Servers quick look Drain, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/{server_id}/undrain` | POST | `handleInfrastructureAction` | Undrain host | mutation | Servers quick look, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/{server_id}/update-address` | POST | `handleInfrastructureUpdateAddress` | Set host public address | mutation | Servers quick look, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/{server_id}/ports/set` | POST | `handleServerPortRangeSet` | Add allowed port range | mutation | Servers quick look port ranges, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/{server_id}/ports/remove` | POST | `handleServerPortRangeRemove` | Remove allowed port range | mutation | Servers quick look port ranges, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/{server_id}/ports/edit` | GET | `handleServerPortRangeEdit` | Port range edit form | fragment | Servers quick look port ranges, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+
+### `/backups/runs/` -- `handleBackupRunRoute`
+
+
+
+| Pattern | Method(s) | Handler | Operation | Kind | M10 home |
+|---------|-----------|---------|-----------|------|----------|
+| `/backups/runs/{backup_id}` | GET | `handleBackupRunDetail` | Backup run detail | fragment | Backups run quick look, [60-backups](design/wireframes-spa/screens/60-backups.html) |
+| `/backups/runs/{backup_id}/delete` | POST | `handleBackupRunDelete` | Delete backup run | mutation | Backups run quick look, [60-backups](design/wireframes-spa/screens/60-backups.html) |
+| `/backups/runs/{backup_id}/download` | GET | `handleBackupRunDownload` | Download backup archive | page | Backups run quick look, [60-backups](design/wireframes-spa/screens/60-backups.html) |
+
+### `/backups/configs/` -- `handleBackupConfigActionsRoute`
+
+
+
+| Pattern | Method(s) | Handler | Operation | Kind | M10 home |
+|---------|-----------|---------|-----------|------|----------|
+| `/backups/configs/{id}/actions` | GET | `handleBackupConfigActionsList` | Pre-backup action panel | fragment | Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html); volumes editor, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
+| `/backups/configs/{id}/actions/add` | POST | `handleBackupConfigActionAdd` | Attach pre-backup action | mutation | Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html) |
+| `/backups/configs/{id}/actions/remove` | POST | `handleBackupConfigActionRemove` | Detach pre-backup action | mutation | Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html) |
+| `/backups/configs/{id}/actions/reorder` | POST | `handleBackupConfigActionsReorder` | Reorder pre-backup actions | mutation | Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html) |
+
+### `/backup-configs/` -- `handleBackupConfigDelete`
+
+
+
+| Pattern | Method(s) | Handler | Operation | Kind | M10 home |
+|---------|-----------|---------|-----------|------|----------|
+| `/backup-configs/{id}/delete` | POST | `handleBackupConfigDelete` | Delete backup config | mutation | Volumes editor backup schedule, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html); Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html) |
+
+### `/api/sessions/` -- `handleSessionStdin`
+
+
+
+| Pattern | Method(s) | Handler | Operation | Kind | M10 home |
+|---------|-----------|---------|-----------|------|----------|
+| `/api/sessions/{id}/stdin` | POST | `handleSessionStdin` | Send console input | mutation | Deployment page console, [30-deployment](design/wireframes-spa/screens/30-deployment.html) |
+
+### `/api/deployments/` -- `handleDeploymentRowFragment`
+
+
+
+| Pattern | Method(s) | Handler | Operation | Kind | M10 home |
+|---------|-----------|---------|-----------|------|----------|
+| `/api/deployments/{sgc_id}/row` | GET | `handleDeploymentRowFragment` | One deployment row | fragment | internal fragment kept (Games tree row, [10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
 
 ## Library-mounted routes
 
-<!-- Filled in during Implementation: auth.Provider.Mount and
-grantflow.Consent.Mount (mcp_auth.go), mounted only when MCP_PUBLIC_URL is set. -->
+Registered by `libs/go/auth` (`Provider.Mount`) and `libs/go/grpcauth/grantflow`
+(`Consent.Mount`) from `mcp_auth.go`, only when `MCP_PUBLIC_URL` is set. They
+serve MCP clients, not the operator UI; none has an M10 screen.
+
+| Pattern | Method(s) | Handler | Operation | Kind | M10 home |
+|---------|-----------|---------|-----------|------|----------|
+| `/.well-known/oauth-protected-resource` | GET, OPTIONS | `auth.Provider` | OAuth protected-resource metadata | auth/infra | internal fragment kept (MCP OAuth) |
+| `/.well-known/oauth-authorization-server` | GET, OPTIONS | `auth.Provider` | OAuth authorization-server metadata | auth/infra | internal fragment kept (MCP OAuth) |
+| `POST /register` | POST | `auth.Provider` | Dynamic client registration | auth/infra | internal fragment kept (MCP OAuth) |
+| `GET /authorize` | GET | `auth.Provider` (gated by `grantflow.Consent`) | Authorize, consent gate | auth/infra | internal fragment kept (MCP OAuth) |
+| `POST /token` | POST | `auth.Provider` | Token exchange | auth/infra | internal fragment kept (MCP OAuth) |
+| `GET /mcp/consent/callback` | GET | `grantflow.Consent.HandleCallback` | Keycloak consent callback | auth/infra | internal fragment kept (MCP OAuth) |
