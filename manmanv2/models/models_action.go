@@ -1,6 +1,9 @@
 package manman
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // ActionDefinition defines an action that can be executed on a game session
 type ActionDefinition struct {
@@ -71,4 +74,27 @@ type ActionExecution struct {
 	Status          string    `db:"status"`
 	ErrorMessage    *string   `db:"error_message"`
 	ExecutedAt      time.Time `db:"executed_at"`
+}
+
+// ActionScopeVersion is one append-only snapshot of an action owner's list
+// (a game, or a config including its overlay).
+type ActionScopeVersion struct {
+	DefinitionLevel string          `db:"definition_level"` // 'game' or 'game_config'
+	EntityID        int64           `db:"entity_id"`
+	Version         int64           `db:"version"`
+	SavedBy         string          `db:"saved_by"`
+	SavedAt         time.Time       `db:"saved_at"`
+	Snapshot        json.RawMessage `db:"snapshot"` // JSON array of the scope's rows
+	Reason          *string         `db:"reason"`
+}
+
+// GameConfigActionOverlay hides or reorders an inherited game-level action
+// for one config. DisplayOrder nil keeps the game action's own order.
+type GameConfigActionOverlay struct {
+	ConfigID     int64     `db:"config_id"`
+	ActionID     int64     `db:"action_id"`
+	Hidden       bool      `db:"hidden"`
+	DisplayOrder *int      `db:"display_order"`
+	CreatedAt    time.Time `db:"created_at"`
+	UpdatedAt    time.Time `db:"updated_at"`
 }

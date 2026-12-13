@@ -10,6 +10,7 @@ go_library(
         "gameconfig.go",
         "gameconfig_workshop_library.go",
         "gameconfigvolume.go",
+        "hard_delete.go",
         "log_reference.go",
         "patch.go",
         "pending_restart.go",

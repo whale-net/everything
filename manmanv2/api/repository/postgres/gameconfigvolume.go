@@ -127,7 +127,8 @@ func (r *GameConfigVolumeRepository) Update(ctx context.Context, volume *manman.
 }
 
 func (r *GameConfigVolumeRepository) Delete(ctx context.Context, volumeID int64) error {
-	query := `DELETE FROM game_config_volumes WHERE volume_id = $1`
-	_, err := r.db.Exec(ctx, query, volumeID)
-	return err
+	return execInTx(ctx, r.db, []any{volumeID},
+		`UPDATE configuration_patches SET volume_id = NULL WHERE volume_id = $1`,
+		`DELETE FROM game_config_volumes WHERE volume_id = $1`,
+	)
 }
