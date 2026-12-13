@@ -2,11 +2,18 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 
-	"github.com/whale-net/everything/manmanv2/models"
+	"github.com/jackc/pgx/v5"
 	"github.com/whale-net/everything/manmanv2/api/repository"
+	hostconfig "github.com/whale-net/everything/manmanv2/host/config"
+	"github.com/whale-net/everything/manmanv2/models"
 	pb "github.com/whale-net/everything/manmanv2/protos"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -219,41 +226,234 @@ func NewConfigurationPatchScopeHandler(scopes repository.PatchScopeRepository, s
 }
 
 func (h *ConfigurationPatchScopeHandler) GetConfigurationPatchScope(ctx context.Context, req *pb.GetConfigurationPatchScopeRequest) (*pb.GetConfigurationPatchScopeResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "GetConfigurationPatchScope not implemented")
+	key, err := patchScopeKey(req.StrategyId, req.Level, req.EntityId)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := h.scopes.LoadPatchScope(ctx, key)
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "failed to load patch scope: %v", err)
+	}
+	return &pb.GetConfigurationPatchScopeResponse{Scope: patchScopeToProto(scope)}, nil
 }
 
 // SaveConfigurationPatchScope validates the whole list before any write, then
 // saves it in one transaction against req.ExpectedVersion.
 func (h *ConfigurationPatchScopeHandler) SaveConfigurationPatchScope(ctx context.Context, req *pb.SaveConfigurationPatchScopeRequest) (*pb.SaveConfigurationPatchScopeResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "SaveConfigurationPatchScope not implemented")
+	key, err := patchScopeKey(req.StrategyId, req.Level, req.EntityId)
+	if err != nil {
+		return nil, err
+	}
+	if req.ExpectedVersion < 0 {
+		return nil, status.Error(codes.InvalidArgument, "expected_version must not be negative")
+	}
+	strategy, err := h.strategies.Get(ctx, req.StrategyId)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, status.Errorf(codes.NotFound, "configuration strategy %d not found", req.StrategyId)
+		}
+		return nil, status.Errorf(codes.Unavailable, "failed to load configuration strategy: %v", err)
+	}
+	warnings, err := validatePatchScope(strategy, req.Patches)
+	if err != nil {
+		return nil, err
+	}
+
+	patches := make([]*manman.ConfigurationPatch, 0, len(req.Patches))
+	for _, p := range req.Patches {
+		patches = append(patches, scopedPatchFromProto(key, p))
+	}
+	meta := repository.ScopeSaveMeta{ExpectedVersion: req.ExpectedVersion, SavedBy: callerIdentity(ctx)}
+	saved, err := h.scopes.SavePatchScope(ctx, key, patches, meta)
+	if err != nil {
+		return nil, scopeSaveError(key, err)
+	}
+	return &pb.SaveConfigurationPatchScopeResponse{Scope: patchScopeToProto(saved), Warnings: warnings}, nil
+}
+
+// patchScopeKey validates a scope's identifying fields.
+func patchScopeKey(strategyID int64, level string, entityID int64) (repository.PatchScopeKey, error) {
+	if strategyID <= 0 {
+		return repository.PatchScopeKey{}, status.Error(codes.InvalidArgument, "strategy_id is required")
+	}
+	if level != manman.PatchLevelGameConfig && level != manman.PatchLevelServerGameConfig {
+		return repository.PatchScopeKey{}, status.Errorf(codes.InvalidArgument, "level must be %q or %q", manman.PatchLevelGameConfig, manman.PatchLevelServerGameConfig)
+	}
+	if entityID <= 0 {
+		return repository.PatchScopeKey{}, status.Error(codes.InvalidArgument, "entity_id is required")
+	}
+	return repository.PatchScopeKey{StrategyID: strategyID, PatchLevel: level, EntityID: entityID}, nil
 }
 
 // validatePatchScope checks every enabled patch parses for the strategy and
 // that all patches share one target. Returns non-blocking warnings, or an
 // INVALID_ARGUMENT status carrying a BadRequest detail.
 func validatePatchScope(strategy *manman.ConfigurationStrategy, patches []*pb.ScopedConfigurationPatch) ([]string, error) {
-	return nil, nil
+	var violations []*errdetails.BadRequest_FieldViolation
+	var warnings []string
+	base := ""
+	if strategy.BaseTemplate != nil {
+		base = *strategy.BaseTemplate
+	}
+
+	var firstTarget *pb.ScopedConfigurationPatch
+	for i, p := range patches {
+		if p == nil {
+			violations = append(violations, &errdetails.BadRequest_FieldViolation{
+				Field: fmt.Sprintf("patches[%d]", i), Description: "patch is empty",
+			})
+			continue
+		}
+		if !p.Disabled {
+			format := p.PatchFormat
+			if format == "" {
+				format = defaultPatchFormatForStrategyType(strategy.StrategyType)
+			}
+			w, err := hostconfig.ValidatePatch(strategy.StrategyType, format, p.PatchContent, base)
+			if err != nil {
+				violations = append(violations, &errdetails.BadRequest_FieldViolation{
+					Field: fmt.Sprintf("patches[%d].patch_content", i), Description: err.Error(),
+				})
+			}
+			for _, msg := range w {
+				warnings = append(warnings, fmt.Sprintf("patches[%d]: %s", i, msg))
+			}
+		}
+
+		// Patches without a target follow the others; those with one must agree.
+		if p.VolumeId == 0 && p.PathOverride == "" {
+			continue
+		}
+		if firstTarget == nil {
+			firstTarget = p
+			continue
+		}
+		if p.VolumeId != firstTarget.VolumeId {
+			violations = append(violations, &errdetails.BadRequest_FieldViolation{
+				Field: fmt.Sprintf("patches[%d].volume_id", i), Description: "patches of one file must target the same volume",
+			})
+		}
+		if p.PathOverride != firstTarget.PathOverride {
+			violations = append(violations, &errdetails.BadRequest_FieldViolation{
+				Field: fmt.Sprintf("patches[%d].path_override", i), Description: "patches of one file must target the same path",
+			})
+		}
+	}
+
+	if len(violations) == 0 {
+		return warnings, nil
+	}
+	st, err := status.New(codes.InvalidArgument, "patch scope is invalid").
+		WithDetails(&errdetails.BadRequest{FieldViolations: violations})
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "patch scope is invalid: %s", violations[0].Description)
+	}
+	return nil, st.Err()
 }
 
 // scopeSaveError maps a repository save error to a gRPC status: a stale
 // version is FAILED_PRECONDITION with a ScopeConflict detail, invalid input is
 // INVALID_ARGUMENT, anything else is UNAVAILABLE (retryable, nothing written).
-func scopeSaveError(err error) error {
-	return status.Errorf(codes.Unavailable, "failed to save scope: %v", err)
+func scopeSaveError(key repository.PatchScopeKey, err error) error {
+	var conflict *repository.ErrScopeConflict
+	switch {
+	case errors.As(err, &conflict):
+		detail := &pb.ScopeConflict{
+			CurrentVersion: conflict.Current,
+			SavedBy:        conflict.SavedBy,
+		}
+		if !conflict.SavedAt.IsZero() {
+			detail.SavedAt = conflict.SavedAt.Unix()
+		}
+		var current []*manman.ConfigurationPatch
+		if len(conflict.Snapshot) > 0 && json.Unmarshal(conflict.Snapshot, &current) == nil {
+			detail.CurrentContent = &pb.ScopeConflict_PatchScope{PatchScope: patchScopeToProto(&repository.PatchScope{
+				Key: key, Version: conflict.Current, Patches: current,
+			})}
+		}
+		st, derr := status.New(codes.FailedPrecondition, "patch scope was changed by someone else").WithDetails(detail)
+		if derr != nil {
+			return status.Error(codes.FailedPrecondition, err.Error())
+		}
+		return st.Err()
+	case errors.Is(err, repository.ErrScopeInvalid):
+		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, context.Canceled):
+		return status.Error(codes.Canceled, err.Error())
+	case errors.Is(err, context.DeadlineExceeded):
+		return status.Error(codes.DeadlineExceeded, err.Error())
+	default:
+		return status.Errorf(codes.Unavailable, "failed to save scope: %v", err)
+	}
 }
 
 // callerIdentity returns the request's callerIdentityHeader value, or "" when
 // absent (the repository then attributes the save to "system").
 func callerIdentity(ctx context.Context) string {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return ""
+	}
+	if v := md.Get(callerIdentityHeader); len(v) > 0 {
+		return v[0]
+	}
 	return ""
 }
 
 func patchScopeToProto(s *repository.PatchScope) *pb.ConfigurationPatchScope {
-	return nil
+	if s == nil {
+		return nil
+	}
+	out := &pb.ConfigurationPatchScope{
+		StrategyId: s.Key.StrategyID,
+		Level:      s.Key.PatchLevel,
+		EntityId:   s.Key.EntityID,
+		Version:    s.Version,
+		Patches:    make([]*pb.ScopedConfigurationPatch, 0, len(s.Patches)),
+	}
+	for _, p := range s.Patches {
+		sp := &pb.ScopedConfigurationPatch{
+			PatchId:     p.PatchID,
+			PatchFormat: p.PatchFormat,
+			PatchOrder:  int32(p.PatchOrder),
+			Disabled:    p.Disabled,
+		}
+		if p.PatchContent != nil {
+			sp.PatchContent = *p.PatchContent
+		}
+		if p.Label != nil {
+			sp.Label = *p.Label
+		}
+		if p.VolumeID != nil {
+			sp.VolumeId = *p.VolumeID
+		}
+		if p.PathOverride != nil {
+			sp.PathOverride = *p.PathOverride
+		}
+		out.Patches = append(out.Patches, sp)
+	}
+	return out
 }
 
+// scopedPatchFromProto keeps patch content verbatim; an empty label, volume or
+// path override means unset.
 func scopedPatchFromProto(key repository.PatchScopeKey, p *pb.ScopedConfigurationPatch) *manman.ConfigurationPatch {
-	return nil
+	content := p.PatchContent
+	volumeID := p.VolumeId
+	pathOverride := p.PathOverride
+	return &manman.ConfigurationPatch{
+		PatchID:      p.PatchId,
+		StrategyID:   key.StrategyID,
+		PatchLevel:   key.PatchLevel,
+		EntityID:     key.EntityID,
+		PatchContent: &content,
+		PatchFormat:  p.PatchFormat,
+		VolumeID:     normalizeVolumeID(&volumeID),
+		PathOverride: normalizePathOverride(&pathOverride),
+		PatchOrder:   int(p.PatchOrder),
+		Label:        stringPtr(p.Label),
+		Disabled:     p.Disabled,
+	}
 }
 
 func (s *APIServer) GetConfigurationPatchScope(ctx context.Context, req *pb.GetConfigurationPatchScopeRequest) (*pb.GetConfigurationPatchScopeResponse, error) {
