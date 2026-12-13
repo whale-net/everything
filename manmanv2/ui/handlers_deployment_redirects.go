@@ -30,7 +30,8 @@ func (app *App) handleDeploymentsListRedirect(w http.ResponseWriter, r *http.Req
 }
 
 // handleDeploymentRoutes is "/deployments/"'s handler: "/deployments/<id>"
-// renders the Deployment page (handlers_deployment_page.go); a bare
+// renders the Deployment page (handlers_deployment_page.go), its POST
+// sub-routes are env/override, env/revert and backup; a bare
 // "/deployments/" falls back to the list redirect.
 func (app *App) handleDeploymentRoutes(w http.ResponseWriter, r *http.Request) {
 	pathParts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
@@ -38,8 +39,18 @@ func (app *App) handleDeploymentRoutes(w http.ResponseWriter, r *http.Request) {
 		app.handleDeploymentsListRedirect(w, r)
 		return
 	}
-	if len(pathParts) == 2 {
+	switch {
+	case len(pathParts) == 2:
 		app.handleDeploymentPage(w, r, pathParts[1])
+		return
+	case len(pathParts) == 3 && pathParts[2] == "backup":
+		app.handleDeploymentBackupNow(w, r, pathParts[1])
+		return
+	case len(pathParts) == 4 && pathParts[2] == "env" && pathParts[3] == "override":
+		app.handleDeploymentEnvOverride(w, r, pathParts[1])
+		return
+	case len(pathParts) == 4 && pathParts[2] == "env" && pathParts[3] == "revert":
+		app.handleDeploymentEnvRevert(w, r, pathParts[1])
 		return
 	}
 	http.NotFound(w, r)
