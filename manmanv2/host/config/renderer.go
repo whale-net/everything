@@ -44,6 +44,17 @@ type RenderedFile struct {
 	Path     string // Relative path within the container (e.g., /data/server.properties)
 	Content  string // Rendered content
 	HostPath string // Absolute path on host where file should be written
+
+	// Set when the resolved target is a named volume: the file is copied into
+	// the volume via the container instead of written to HostPath.
+	NamedVolume         string // Volume name as configured (not the Docker volume name)
+	VolumeContainerPath string // Volume mount point inside the container
+	VolumeRelativePath  string // File path relative to the volume root
+}
+
+// IsNamedVolumeTarget reports whether the file must be delivered into a named volume.
+func (f *RenderedFile) IsNamedVolumeTarget() bool {
+	return f.NamedVolume != ""
 }
 
 // RenderConfigurations renders all configuration strategies from API response

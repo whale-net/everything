@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/docker/docker/api/types"
 	"github.com/whale-net/everything/libs/go/docker"
 	"github.com/whale-net/everything/libs/go/rmq"
 	"github.com/whale-net/everything/manmanv2/models"
@@ -37,9 +38,27 @@ const (
 	logCheckpointFileName = ".last_log_ts"
 )
 
+// DockerClient is the subset of *docker.Client the session manager drives, so
+// tests can substitute a fake instead of a live Docker daemon.
+type DockerClient interface {
+	CreateContainer(ctx context.Context, config docker.ContainerConfig) (string, error)
+	StartContainer(ctx context.Context, containerID string) error
+	StopContainer(ctx context.Context, containerID string, timeout *time.Duration) error
+	RemoveContainer(ctx context.Context, containerID string, force bool) error
+	PullImage(ctx context.Context, imageRef string) error
+	GetContainerStatus(ctx context.Context, containerID string) (*docker.ContainerStatus, error)
+	ListContainers(ctx context.Context, labelFilters map[string]string) ([]docker.ContainerStatus, error)
+	GetContainerLogs(ctx context.Context, containerID string, follow bool, tail string, since string, timestamps bool) (io.ReadCloser, error)
+	AttachToContainer(ctx context.Context, containerID string) (types.HijackedResponse, error)
+	RemoveNetwork(ctx context.Context, networkID string) error
+	CopyToContainer(ctx context.Context, containerID, dstPath string, content io.Reader) error
+}
+
+var _ DockerClient = (*docker.Client)(nil)
+
 // SessionManager manages the lifecycle of game server sessions
 type SessionManager struct {
-	dockerClient         *docker.Client
+	dockerClient         DockerClient
 	stateManager         *Manager
 	environment          string
 	hostDataDir          string // Path on the host where session data lives (for Docker bind mounts)
@@ -59,7 +78,7 @@ type WorkshopOrchestrator interface {
 
 // NewSessionManager creates a new session manager
 func NewSessionManager(
-	dockerClient *docker.Client,
+	dockerClient DockerClient,
 	environment string,
 	hostDataDir string,
 	grpcClient pb.ManManAPIClient,
@@ -618,6 +637,21 @@ func (sm *SessionManager) volumeMountSpec(sgcID int64, sgcInternalDir, sgcHostDi
 		mountStr += ":ro"
 	}
 	return mountStr, internalPath
+}
+
+// splitRenderedFiles separates files written to host paths (bind volumes or the
+// data dir) from files that must be copied into named volumes.
+func splitRenderedFiles(files []*config.RenderedFile) (hostFiles, namedFiles []*config.RenderedFile) {
+	// TODO(implementation): partition on IsNamedVolumeTarget.
+	return files, nil
+}
+
+// deliverNamedVolumeFiles copies files into their named volumes through a
+// created-but-not-started container, after Docker has initialised each empty
+// volume from the image's content at its mount path.
+func (sm *SessionManager) deliverNamedVolumeFiles(ctx context.Context, containerID string, files []*config.RenderedFile) error {
+	// TODO(implementation): tar each file relative to its volume mount and CopyToContainer.
+	return nil
 }
 
 func (sm *SessionManager) getNamedVolumeName(sgcID int64, volumeName string) string {
