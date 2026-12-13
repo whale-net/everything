@@ -198,7 +198,7 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 
 	// Forwards the logged-in user's own access token on every registry
 	// call (FR-40) — no service account credentials of the UI's own.
-	userAuthOpt := grpcauth.NewUserTokenDialOption(grpcauth.AuthMode(config.GRPCAuthMode))
+	userAuthOpt := grpcauth.NewOptionalUserTokenDialOption(grpcauth.AuthMode(config.GRPCAuthMode))
 
 	registry, err := NewRegistryClient(ctx, config.RegistryAPIURL, userAuthOpt)
 	if err != nil {
