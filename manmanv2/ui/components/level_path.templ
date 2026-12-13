@@ -1,0 +1,68 @@
+package components
+
+// Level is a spec level in the Game > Config > Deployment hierarchy.
+type Level string
+
+const (
+	LevelGame       Level = "game"
+	LevelConfig     Level = "config"
+	LevelDeployment Level = "deployment"
+	LevelVolume     Level = "volume"
+)
+
+// LevelPathItem is one ancestor (or the current object) in a LevelPath.
+type LevelPathItem struct {
+	Level Level
+	Name  string
+	URL   string
+}
+
+// LevelDotClass returns the dot classes for a level per the SPA brief.
+func LevelDotClass(l Level) string {
+	base := "size-2 rounded-full inline-block shrink-0 "
+	switch l {
+	case LevelGame:
+		return base + "bg-base-content/40"
+	case LevelConfig:
+		return base + "bg-primary"
+	case LevelDeployment:
+		return base + "bg-accent"
+	case LevelVolume:
+		return base + "border border-base-content/50"
+	default:
+		return base + "bg-base-content/20"
+	}
+}
+
+// LevelDot renders one level's colored dot.
+templ LevelDot(l Level) {
+	<span class={ LevelDotClass(l) } aria-hidden="true"></span>
+}
+
+// LevelPath renders "Games > game > config > deployment"; the last item is
+// the current object and renders unlinked.
+templ LevelPath(items []LevelPathItem) {
+	<nav class="text-sm mb-4" aria-label="Level path">
+		<ol class="flex flex-wrap items-center gap-1">
+			<li>
+				<a href={ templ.SafeURL(GamesTreeURL("")) } class="link link-hover text-base-content/60">Games</a>
+			</li>
+			for i, item := range items {
+				<li class="text-base-content/40" aria-hidden="true">›</li>
+				if i == len(items)-1 {
+					<li class="inline-flex items-center gap-1 font-semibold" aria-current="page">
+						@LevelDot(item.Level)
+						<span>{ item.Name }</span>
+					</li>
+				} else {
+					<li>
+						<a href={ templ.SafeURL(item.URL) } class="link link-hover inline-flex items-center gap-1 text-base-content/60">
+							@LevelDot(item.Level)
+							<span>{ item.Name }</span>
+						</a>
+					</li>
+				}
+			}
+		</ol>
+	</nav>
+}
