@@ -207,7 +207,23 @@ func (app *App) handleDeploymentAction(w http.ResponseWriter, r *http.Request) {
 		actionErr = app.restartDeployment(ctx, sgcID)
 	}
 
+	if isGamesTreeAction(r) {
+		app.renderGamesTreeAfterAction(w, r, sgcID, deploymentActionNotice(verb), actionErr)
+		return
+	}
 	app.renderDeploymentRow(w, r, sgcID, actionErr)
+}
+
+// deploymentActionNotice is the Games tree's confirmation for a dispatched action.
+func deploymentActionNotice(verb string) string {
+	switch verb {
+	case "start":
+		return "Start requested."
+	case "stop":
+		return "Stop requested."
+	default:
+		return "Restart requested."
+	}
 }
 
 // stopDeployment resolves the deployment's live session and stops it,

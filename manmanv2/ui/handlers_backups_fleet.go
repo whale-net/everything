@@ -18,54 +18,70 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// handleBackupsPage renders the fleet-wide "/backups" surface (root plan
-// #2777, task #2812 -- FR1, FR3, FR4): the one place a Server Manager sees
-// backup runs across every deployment and volume in the fleet, no
-// per-deployment page required. Registered in main.go alongside every
-// other authenticated page, behind the same RequireAuthFunc/
-// WithAccessToken wrapper (NFR3 -- no new authorization axis).
-//
-// This handler owns the surface's shell (route, page, nav entry, tab
-// scaffolding, gRPC client wrapper) so #2813/#2814/#2815/#2816 can each add
-// one capability without re-litigating layout; it renders the "Backup
-// runs" tab's initial (unfiltered, first-page) content itself via the same
-// BackupRunsFragment htmx fragment "/backups/runs" uses
-// (handleBackupRunsFragment below), so both routes stay in lock-step.
+// handleBackupsPage renders "/backups" in the workspace shell: the runs tab
+// (filters, list, optional ?run= detail pane) or ?tab=schedules.
 func (app *App) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
-	user := htmxauth.GetUser(r.Context())
+	var selectedID int64
+	if v, err := strconv.ParseInt(r.URL.Query().Get("run"), 10, 64); err == nil && v > 0 {
+		selectedID = v
+	}
+	app.renderBackupsWorkspace(w, r, selectedID)
+}
+
+// renderBackupsWorkspace renders the full Backups page; selectedID > 0 opens
+// that run's detail pane, and an unknown run 404s.
+func (app *App) renderBackupsWorkspace(w http.ResponseWriter, r *http.Request, selectedID int64) {
 	ctx := r.Context()
+	user := htmxauth.GetUser(ctx)
 
-	filter := parseBackupRunsFilter(r)
-	resp, listErr := app.grpc.ListBackups(ctx, filter)
-	if listErr != nil {
-		log.Printf("ERROR: backups: failed to fetch fleet-wide backups: %v", listErr)
-	}
-
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Backups", URL: "/backups"},
-	}
-	layoutData, err := app.buildTemplLayoutData(r, "Backups", "Backups", user, breadcrumbs)
+	layoutData, err := app.buildTemplLayoutData(r, "Backups", "Backups", user, nil)
 	if err != nil {
 		log.Printf("ERROR: backups: failed to build layout data: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 
-	configFilter := parseBackupConfigsFilter(r)
-	configResp, configListErr := app.grpc.ListBackupConfigsFleet(ctx, configFilter)
-	if configListErr != nil {
-		log.Printf("ERROR: backups: failed to fetch fleet-wide backup configs: %v", configListErr)
+	data := pages.BackupsWorkspaceData{
+		Workspace: components.WorkspaceData{Layout: layoutData, Active: components.SectionBackups},
+		Tab:       pages.BackupsTabRuns,
+	}
+	if r.URL.Query().Get("tab") == string(pages.BackupsTabSchedules) && selectedID == 0 {
+		data.Tab = pages.BackupsTabSchedules
 	}
 
-	pageData := pages.BackupsPageData{
-		Layout:              layoutData,
-		Runs:                backupRunsFragmentData(resp, filter, listErr),
-		FilterOptions:       app.backupRunsFilterOptions(ctx),
-		Configs:             backupConfigsFragmentData(configResp, configFilter, configListErr),
-		ConfigFilterOptions: app.backupConfigsFilterOptions(ctx),
+	if data.Tab == pages.BackupsTabSchedules {
+		items, err := app.grpc.ListBackupConfigItems(ctx)
+		if err != nil {
+			log.Printf("ERROR: backups: failed to list backup schedules: %v", err)
+			data.Schedules.Err = "Failed to load backup schedules. Try again."
+		} else {
+			data.Schedules.Items = items
+		}
+	} else {
+		if selectedID > 0 {
+			detail, found, err := app.buildBackupRunDetailData(ctx, selectedID)
+			if err != nil {
+				log.Printf("ERROR: backups: failed to fetch backup run %d: %v", selectedID, err)
+				http.Error(w, "Internal server error", http.StatusInternalServerError)
+				return
+			}
+			if !found {
+				http.NotFound(w, r)
+				return
+			}
+			data.Selected = &detail
+		}
+
+		filter := parseBackupRunsFilter(r)
+		resp, listErr := app.grpc.ListBackups(ctx, filter)
+		if listErr != nil {
+			log.Printf("ERROR: backups: failed to fetch fleet-wide backups: %v", listErr)
+		}
+		data.Runs = backupRunsFragmentData(resp, filter, listErr)
+		data.FilterOptions = app.backupRunsFilterOptions(ctx)
 	}
 
-	if err := RenderTempl(w, r, "Backups", pages.BackupsPage(pageData)); err != nil {
+	if err := RenderTempl(w, r, "Backups", pages.BackupsWorkspacePage(data)); err != nil {
 		log.Printf("ERROR: backups: failed to render template: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 	}
@@ -113,52 +129,52 @@ func (app *App) handleBackupConfigsFragment(w http.ResponseWriter, r *http.Reque
 	}
 }
 
-// handleBackupRunDetail renders "/backups/runs/{backup_id}" (task #2814,
-// FR6): a single run's diagnosable detail -- status, trigger origin, S3
-// location (once completed), size, error message when failed, deployment/
-// volume/BackupConfig context, and the run's pre-backup Actions. An unknown
-// id 404s rather than 500ing (the acceptance criteria's NotFound
-// requirement); GetBackup's NotFound is the only gRPC status this handler
-// distinguishes from a generic upstream failure.
+// handleBackupRunDetail serves "/backups/runs/{backup_id}": an htmx request
+// gets the detail pane fragment, a plain GET the full Backups page with that
+// run's pane open. An unknown id 404s.
 func (app *App) handleBackupRunDetail(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	user := htmxauth.GetUser(ctx)
-
 	backupID, ok := parseBackupRunID(r.URL.Path)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
+	if r.Header.Get("HX-Request") == "" {
+		app.renderBackupsWorkspace(w, r, backupID)
+		return
+	}
 
-	backup, err := app.grpc.GetBackup(ctx, backupID)
+	ctx := r.Context()
+	data, found, err := app.buildBackupRunDetailData(ctx, backupID)
 	if err != nil {
-		if status.Code(err) == codes.NotFound {
-			http.NotFound(w, r)
-			return
-		}
 		log.Printf("ERROR: backups: failed to fetch backup run %d: %v", backupID, err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Backups", URL: "/backups"},
-		{Label: fmt.Sprintf("Run #%d", backupID), URL: fmt.Sprintf("/backups/runs/%d", backupID)},
-	}
-	layoutData, err := app.buildTemplLayoutData(r, fmt.Sprintf("Backup run #%d", backupID), "Backups", user, breadcrumbs)
-	if err != nil {
-		log.Printf("ERROR: backups: failed to build layout data for run %d: %v", backupID, err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+	if !found {
+		http.NotFound(w, r)
 		return
 	}
+	if err := pages.BackupRunDetailPane(data).Render(ctx, w); err != nil {
+		log.Printf("ERROR: backups: failed to render backup run detail pane: %v", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+	}
+}
 
-	data := pages.BackupRunDetailData{Layout: layoutData, Backup: backup}
+// buildBackupRunDetailData loads one run plus its display names and its
+// BackupConfig's pre-backup actions. found is false on NotFound.
+func (app *App) buildBackupRunDetailData(ctx context.Context, backupID int64) (pages.BackupRunDetailData, bool, error) {
+	backup, err := app.grpc.GetBackup(ctx, backupID)
+	if err != nil {
+		if status.Code(err) == codes.NotFound {
+			return pages.BackupRunDetailData{}, false, nil
+		}
+		return pages.BackupRunDetailData{}, false, err
+	}
+
+	data := pages.BackupRunDetailData{Backup: backup}
 	data.ServerGameConfigName, data.VolumeName, data.BackupConfigLabel = app.resolveBackupRunDisplayNames(ctx, backup)
 
-	// A run's pre-backup Actions come from its BackupConfig, not a per-run
-	// execution record -- one does not exist in the schema (see this task's
-	// issue body). A manual backup with no backup_config_id renders the
-	// template's explicit "none" state instead of an empty list.
+	// Actions come from the run's BackupConfig; there is no per-run record.
 	if backup.BackupConfigId != 0 {
 		data.HasBackupConfig = true
 		actions, err := app.grpc.ListBackupConfigActions(ctx, backup.BackupConfigId)
@@ -168,11 +184,7 @@ func (app *App) handleBackupRunDetail(w http.ResponseWriter, r *http.Request) {
 			data.Actions = actions
 		}
 	}
-
-	if err := RenderTempl(w, r, fmt.Sprintf("Backup run #%d", backupID), pages.BackupRunDetail(data)); err != nil {
-		log.Printf("ERROR: backups: failed to render backup run detail template: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-	}
+	return data, true, nil
 }
 
 // handleBackupRunDelete serves "POST /backups/runs/{backup_id}/delete"
@@ -488,6 +500,9 @@ func backupRunsFragmentData(resp *manmanpb.ListBackupsResponse, filter BackupLis
 	}
 	if listErr != nil {
 		data.Err = "Failed to load backup runs. Try again."
+		return data
+	}
+	if resp == nil {
 		return data
 	}
 	data.Items = resp.Items
