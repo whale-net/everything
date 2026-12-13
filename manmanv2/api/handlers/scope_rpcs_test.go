@@ -32,14 +32,6 @@ func TestScopeRPCsUnimplemented(t *testing.T) {
 			_, err := s.SaveGameConfigVolumeScope(ctx, &pb.SaveGameConfigVolumeScopeRequest{})
 			return err
 		},
-		"GetActionScope": func() error {
-			_, err := s.GetActionScope(ctx, &pb.GetActionScopeRequest{})
-			return err
-		},
-		"SaveActionScope": func() error {
-			_, err := s.SaveActionScope(ctx, &pb.SaveActionScopeRequest{})
-			return err
-		},
 	}
 	for name, call := range calls {
 		if got := status.Code(call()); got != codes.Unimplemented {
