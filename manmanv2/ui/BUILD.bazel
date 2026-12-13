@@ -94,6 +94,7 @@ go_test(
         "handlers_config_editor_volumes_test.go",
         "handlers_deployment_actions_realtransport_test.go",
         "handlers_deployment_actions_test.go",
+        "handlers_deployment_page_test.go",
         "handlers_deployment_row_refresh_test.go",
         "handlers_deployment_settings_test.go",
         "handlers_games_libraries_test.go",
