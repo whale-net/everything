@@ -132,7 +132,7 @@ log or redoing earlier work.
 
 - Task breakdown is `krill-work:planner`'s, after human approval.
 - A wrong Requirement is an open question; producer owns the
-  `propose_entities` call that fixes it.
+  entity create or `amend_*` call that fixes it.
 - Final approval belongs to a human reviewer (or `reviewer` unattended). Your
   sign-off marks architectural reconciliation complete, not approval.
 

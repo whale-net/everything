@@ -348,6 +348,32 @@ go_test(
     ],
 )
 
+# Save safety (M10 MP3): scope version tables, soft delete of patches and
+# volumes, config action overlay; seeded up/down without losing rows.
+#   bazel test //manmanv2/migrate:migration_050_integration_test --test_output=all
+go_test(
+    # keep
+    name = "migration_050_integration_test",
+    size = "large",
+    timeout = "long",
+    srcs = ["migration_050_integration_test.go"],
+    gotags = ["integration"],
+    tags = [
+        "external",
+        "integration",
+        "manual",
+        "no-cache",
+        "no-sandbox",
+        "requires-network",
+    ],
+    deps = [
+        "//libs/go/dbtest",
+        "//libs/go/migrate",
+        "//manmanv2/migrate/schema",
+        "@com_github_jackc_pgx_v5//stdlib",
+    ],
+)
+
 # Release metadata for migration job
 release_app(
     name = "control-migration",

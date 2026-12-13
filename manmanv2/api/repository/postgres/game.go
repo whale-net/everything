@@ -100,7 +100,16 @@ func (r *GameRepository) Update(ctx context.Context, game *manman.Game) error {
 }
 
 func (r *GameRepository) Delete(ctx context.Context, gameID int64) error {
-	query := `DELETE FROM games WHERE game_id = $1`
-	_, err := r.db.Exec(ctx, query, gameID)
-	return err
+	return execInTx(ctx, r.db, []any{gameID},
+		`UPDATE configuration_patches SET volume_id = NULL
+		 WHERE volume_id IN (
+		     SELECT v.volume_id FROM game_config_volumes v
+		     JOIN game_configs c ON c.config_id = v.config_id
+		     WHERE c.game_id = $1)`,
+		`DELETE FROM configuration_patches
+		 WHERE strategy_id IN (SELECT strategy_id FROM configuration_strategies WHERE game_id = $1)`,
+		`DELETE FROM configuration_patch_scope_versions
+		 WHERE strategy_id IN (SELECT strategy_id FROM configuration_strategies WHERE game_id = $1)`,
+		`DELETE FROM games WHERE game_id = $1`,
+	)
 }

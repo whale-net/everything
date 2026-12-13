@@ -44,6 +44,17 @@ type RenderedFile struct {
 	Path     string // Relative path within the container (e.g., /data/server.properties)
 	Content  string // Rendered content
 	HostPath string // Absolute path on host where file should be written
+
+	// Set when the resolved target is a named volume: the file is copied into
+	// the volume via the container instead of written to HostPath.
+	NamedVolume         string // Volume name as configured (not the Docker volume name)
+	VolumeContainerPath string // Volume mount point inside the container
+	VolumeRelativePath  string // File path relative to the volume root
+}
+
+// IsNamedVolumeTarget reports whether the file must be delivered into a named volume.
+func (f *RenderedFile) IsNamedVolumeTarget() bool {
+	return f.NamedVolume != ""
 }
 
 // RenderConfigurations renders all configuration strategies from API response
@@ -98,6 +109,9 @@ func (r *Renderer) RenderConfigurations(configurations []*pb.RenderedConfigurati
 			return nil, fmt.Errorf("failed to render %s for %s: %w", config.StrategyType, config.StrategyName, err)
 		}
 		if file != nil {
+			if err := setNamedVolumeTarget(file, config); err != nil {
+				return nil, err
+			}
 			renderedFiles = append(renderedFiles, file)
 		}
 	}
@@ -818,9 +832,9 @@ func (r *Renderer) resolveTarget(config *pb.RenderedConfiguration, baseDataDir s
 	}
 
 	if t.GetVolumeType() == "named" {
-		// Named volumes have no host directory under the data dir; stage the file
-		// under a per-volume directory until it is copied into the volume.
-		r.logger.Warn("configuration targets a named volume; file staged on host only",
+		// Named volumes have no host directory under the data dir; the host path is
+		// a staging location only, the file is copied into the volume at session start.
+		r.logger.Debug("configuration targets a named volume",
 			"strategy_name", config.StrategyName, "volume", t.GetVolumeName())
 		return containerPath, filepath.Join(baseDataDir, NamedVolumeStagingDir, t.GetVolumeName(), rel), nil
 	}
@@ -831,6 +845,23 @@ func (r *Renderer) resolveTarget(config *pb.RenderedConfiguration, baseDataDir s
 	}
 	subDir = strings.TrimPrefix(filepath.Clean("/"+subDir), "/")
 	return containerPath, filepath.Join(baseDataDir, subDir, rel), nil
+}
+
+// setNamedVolumeTarget marks file for delivery into its named volume when the
+// configuration's resolved target is one.
+func setNamedVolumeTarget(file *RenderedFile, config *pb.RenderedConfiguration) error {
+	t := config.GetTarget()
+	if t == nil || t.GetRelativePath() == "" || t.GetVolumeId() == 0 || t.GetVolumeType() != "named" {
+		return nil
+	}
+	rel, err := safeRelativePath(t.GetRelativePath())
+	if err != nil {
+		return fmt.Errorf("configuration %s: %w", config.StrategyName, err)
+	}
+	file.NamedVolume = t.GetVolumeName()
+	file.VolumeContainerPath = t.GetVolumeContainerPath()
+	file.VolumeRelativePath = filepath.ToSlash(rel)
+	return nil
 }
 
 // NamedVolumeStagingDir is the data-dir subfolder holding files rendered for

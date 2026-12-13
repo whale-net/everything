@@ -15,6 +15,7 @@ go_library(
 go_test(
     name = "config_test",
     srcs = [
+        "renderer_named_volume_test.go",
         "renderer_ordered_test.go",
         "renderer_test.go",
     ],
