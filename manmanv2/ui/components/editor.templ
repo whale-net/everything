@@ -8,6 +8,7 @@ import "strconv"
 templ EditorFrame(data EditorFrameData) {
 	<form
 		data-editor-scope={ data.Scope }
+		data-editor-dirty={ strconv.FormatBool(data.IsDirty()) }
 		hx-post={ data.SaveURL }
 		hx-swap="outerHTML"
 	>
@@ -19,28 +20,207 @@ templ EditorFrame(data EditorFrameData) {
 			@SaveFailedAlert(data.SaveError)
 		}
 		@ValidationErrors(data.Errors, data.Warnings)
+		<div data-editor-bar-slot>
+			if data.IsDirty() {
+				@UnsavedBar(data)
+			}
+		</div>
 		{ children... }
-		@UnsavedBar(data)
+		if data.IsDirty() {
+			@EditorLeaveGuard(data.Scope)
+		} else {
+			// Cloned in by the tracker once the user edits a clean scope.
+			<template data-editor-unsaved-template>
+				@UnsavedBar(data)
+			</template>
+		}
+		@editorTracker()
 	</form>
 }
 
 // UnsavedBar shows the pending change count with Discard and Save.
 templ UnsavedBar(data EditorFrameData) {
+	<div data-editor-unsaved-bar class="flex flex-wrap items-center gap-3 rounded-box border border-warning bg-warning/10 px-3 py-2 mb-4 text-sm">
+		<span class="badge badge-sm badge-soft badge-warning">Unsaved</span>
+		<span>
+			<span class="font-medium" data-editor-change-count>{ data.ChangeLabel() }</span>
+			<span class="text-base-content/70">since v{ strconv.FormatInt(data.Version, 10) }. Saves together, or not at all.</span>
+		</span>
+		<div class="ml-auto flex gap-2">
+			if data.DiscardURL != "" {
+				<button
+					type="button"
+					class="btn btn-sm btn-ghost"
+					data-editor-discard
+					hx-get={ data.DiscardURL }
+					hx-target="closest form"
+					hx-swap="outerHTML"
+				>Discard</button>
+			}
+			<button type="submit" class="btn btn-sm btn-success" data-editor-save disabled?={ data.HasBlockingErrors() }>Save changes</button>
+		</div>
+	</div>
 }
 
 // ValidationErrors lists blocking errors and non-blocking warnings.
 templ ValidationErrors(errs []FieldError, warnings []string) {
+	if len(errs) > 0 {
+		<div role="alert" class="alert alert-soft alert-error mb-3 text-sm" data-editor-validation-errors>
+			<div>
+				<span class="font-semibold">Fix these before saving. Your draft is kept as typed.</span>
+				<ul class="list-disc ml-5">
+					for _, e := range errs {
+						<li>
+							if e.Field != "" {
+								<span class="font-mono">{ e.Field }</span>: 
+							}
+							{ e.Message }
+						</li>
+					}
+				</ul>
+			</div>
+		</div>
+	}
+	if len(warnings) > 0 {
+		<div role="alert" class="alert alert-soft alert-warning mb-3 text-sm" data-editor-validation-warnings>
+			<ul class="list-disc ml-5">
+				for _, w := range warnings {
+					<li>{ w }</li>
+				}
+			</ul>
+		</div>
+	}
 }
 
 // SaveFailedAlert reports a failed save with a Retry that re-posts the draft.
 templ SaveFailedAlert(message string) {
+	<div role="alert" class="alert alert-soft alert-error mb-3 text-sm" data-editor-save-failed>
+		<span><span class="font-semibold">Save failed: { message }</span> Nothing was written. Your edits are still below.</span>
+		<button type="submit" class="btn btn-sm btn-soft btn-error" data-editor-retry>Retry</button>
+	</div>
 }
 
 // ConflictAlert shows the newer saved content and who saved it.
 templ ConflictAlert(info EditorConflictInfo) {
+	<div role="alert" class="alert alert-soft alert-warning mb-3 text-sm" data-editor-conflict>
+		<div class="w-full">
+			<span class="font-semibold">{ info.SavedByLabel() } saved v{ strconv.FormatInt(info.CurrentVersion, 10) } at { info.SavedAtLabel() }, after you opened this draft.</span>
+			Your draft is safe and nothing has been overwritten.
+			if info.CurrentContent != "" {
+				<details class="mt-2">
+					<summary class="cursor-pointer">Current saved content</summary>
+					<pre class="mt-2 whitespace-pre-wrap font-mono text-xs bg-base-200 rounded-box p-2" data-editor-conflict-current>{ info.CurrentContent }</pre>
+				</details>
+			}
+		</div>
+	</div>
 }
 
 // EditorLeaveGuard is the client script that tracks dirty state and
 // prompts before navigation or scope switch.
+// Rendered only for a dirty draft: it arms the guard before any edit.
 templ EditorLeaveGuard(scope string) {
+	<script data-editor-leave-guard data-editor-scope={ scope }>
+(function() {
+  const self = document.currentScript;
+  const form = self && self.closest('form[data-editor-scope]');
+  if (form) form.setAttribute('data-editor-dirty', 'true');
+})();
+	</script>
+}
+
+// editorTracker compares the form against its loaded snapshot, shows the
+// unsaved bar once it differs, and guards navigation while any editor on
+// the page is dirty.
+templ editorTracker() {
+	<script data-editor-tracker>
+(function() {
+  const self = document.currentScript;
+  const form = self && self.closest('form[data-editor-scope]');
+  if (!form) return;
+
+  const editors = window.__manmanEditors = window.__manmanEditors || new Set();
+  editors.add(form);
+
+  function isDirty(f) { return f.isConnected && f.getAttribute('data-editor-dirty') === 'true'; }
+  function anyDirty() {
+    for (const f of Array.from(editors)) {
+      if (!f.isConnected) { editors.delete(f); continue; }
+      if (isDirty(f)) return true;
+    }
+    return false;
+  }
+  function insideEditor(el) { return !!(el && el.closest && el.closest('form[data-editor-scope]')); }
+  const leaveMessage = 'You have unsaved changes. Leave and discard them?';
+
+  if (!window.__manmanEditorGuardInstalled) {
+    window.__manmanEditorGuardInstalled = true;
+    window.addEventListener('beforeunload', function(e) {
+      if (anyDirty()) { e.preventDefault(); e.returnValue = ''; }
+    });
+    // htmx navigation and scope switches (another file, volume or host).
+    document.addEventListener('htmx:confirm', function(e) {
+      const elt = e.detail && e.detail.elt;
+      if (!elt || insideEditor(elt) || !anyDirty()) return;
+      const navigates = elt.matches('a, [hx-push-url], [data-editor-scope-switch]') || elt.closest('[hx-boost="true"]');
+      if (!navigates) return;
+      e.preventDefault();
+      if (window.confirm(leaveMessage)) e.detail.issueRequest(true);
+    });
+    // Non-htmx scope-switch controls.
+    document.addEventListener('click', function(e) {
+      const el = e.target && e.target.closest && e.target.closest('[data-editor-scope-switch]');
+      if (!el || el.hasAttribute('hx-get') || el.hasAttribute('hx-post') || !anyDirty()) return;
+      if (!window.confirm(leaveMessage)) { e.preventDefault(); e.stopPropagation(); }
+    }, true);
+  }
+
+  // A server-rendered dirty state (failed, invalid or conflicting save)
+  // stays dirty until it is saved or discarded.
+  const serverDirty = isDirty(form);
+
+  function snapshot() {
+    const out = {};
+    new FormData(form).forEach(function(v, k) {
+      if (k === 'expected_version') return;
+      (out[k] = out[k] || []).push(typeof v === 'string' ? v : v.name);
+    });
+    return out;
+  }
+  function changeCount(a, b) {
+    const keys = new Set(Object.keys(a).concat(Object.keys(b)));
+    let n = 0;
+    keys.forEach(function(k) { if (JSON.stringify(a[k] || []) !== JSON.stringify(b[k] || [])) n++; });
+    return n;
+  }
+  const initial = snapshot();
+
+  function update() {
+    const n = changeCount(initial, snapshot());
+    const dirty = serverDirty || n > 0;
+    form.setAttribute('data-editor-dirty', dirty ? 'true' : 'false');
+    const slot = form.querySelector('[data-editor-bar-slot]');
+    let bar = slot && slot.querySelector('[data-editor-unsaved-bar]');
+    if (dirty && !bar && slot) {
+      const tpl = form.querySelector('template[data-editor-unsaved-template]');
+      if (tpl) {
+        slot.appendChild(tpl.content.cloneNode(true));
+        bar = slot.querySelector('[data-editor-unsaved-bar]');
+        if (window.htmx) window.htmx.process(slot);
+      }
+    } else if (!dirty && bar && !serverDirty) {
+      bar.remove();
+      bar = null;
+    }
+    if (bar && n > 0) {
+      const label = bar.querySelector('[data-editor-change-count]');
+      if (label) label.textContent = n === 1 ? '1 change' : n + ' changes';
+    }
+    // An edit after a rejected save lets the server re-validate.
+    if (n > 0) form.querySelectorAll('[data-editor-save]').forEach(function(b) { b.disabled = false; });
+  }
+  form.addEventListener('input', update);
+  form.addEventListener('change', update);
+})();
+	</script>
 }

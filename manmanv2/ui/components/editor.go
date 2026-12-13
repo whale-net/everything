@@ -1,6 +1,9 @@
 package components
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // EditorState is which save-safety state an editor scope renders in.
 type EditorState int
@@ -39,9 +42,11 @@ type EditorFrameData struct {
 	Scope string
 	// Version is the scope version the draft was loaded from; posted as
 	// expected_version with every save.
-	Version   int64
-	SaveURL   string
-	State     EditorState
+	Version int64
+	SaveURL string
+	// DiscardURL reloads the saved scope, dropping the draft.
+	DiscardURL string
+	State      EditorState
 	Changes   int
 	Errors    []FieldError
 	Warnings  []string
@@ -52,4 +57,37 @@ type EditorFrameData struct {
 // HasBlockingErrors reports whether Save must be disabled.
 func (d EditorFrameData) HasBlockingErrors() bool {
 	return len(d.Errors) > 0
+}
+
+// IsDirty reports whether the rendered draft differs from the saved scope:
+// every state but EditorClean carries a posted, unsaved draft.
+func (d EditorFrameData) IsDirty() bool {
+	return d.State != EditorClean
+}
+
+// ChangeLabel is the unsaved bar's change count text.
+func (d EditorFrameData) ChangeLabel() string {
+	if d.Changes == 1 {
+		return "1 change"
+	}
+	if d.Changes <= 0 {
+		return "Unsaved changes"
+	}
+	return fmt.Sprintf("%d changes", d.Changes)
+}
+
+// SavedAtLabel formats the conflicting save's time for display.
+func (c EditorConflictInfo) SavedAtLabel() string {
+	if c.SavedAt.IsZero() {
+		return "an unknown time"
+	}
+	return c.SavedAt.UTC().Format("2006-01-02 15:04 UTC")
+}
+
+// SavedByLabel names who saved the conflicting version.
+func (c EditorConflictInfo) SavedByLabel() string {
+	if c.SavedBy == "" {
+		return "Someone"
+	}
+	return c.SavedBy
 }
