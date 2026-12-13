@@ -125,15 +125,24 @@ Once entities are proposed, every later `draft` that revises them must list
 their ids in `entity_deltas`; an empty list on a round that changed something
 is a bug (CONVENTIONS.md).
 
-Draft stories/FRs/NFRs/personas/out-of-scope in a scratch file, then call
-`propose_entities` as soon as you have a first cut, so architect reconciles
-against real entities via `get_design_session_slice`, not prose:
+Draft stories/FRs/NFRs/personas/out-of-scope in a scratch file, then create
+the entities as soon as you have a first cut, so architect reconciles against
+real entities via `get_design_session_slice`, not prose. Pick the path by
+session identity (CONVENTIONS.md "Create new entities"):
+
+- **Self-authored** (`Acting` == `OnBehalfOf`; any Claude Code session):
+  `create_feature {krill_session_id, feature_set_id, name, description?}`,
+  then `create_requirement {krill_session_id, feature_id, kind: "FR"|"NFR",
+  name, body?}` per Requirement, then a `draft` `append_revision_event` whose
+  `entity_deltas` lists every new id (`change: "created"`). Not one
+  transaction: on partial failure, re-run only the missing entities before
+  appending the event.
+- **Mediated** (`Acting` ≠ `OnBehalfOf`; a whagent-net agent credential):
+  `propose_entities` writes the entities and their `draft` event in one call:
 
 ```
 propose_entities {
-  krill_session_id,   // MEDIATED: acting=you, on_behalf_of=the requesting
-                      // human; a self-attributed session is rejected
-                      // (ErrMediatedIdentitySame)
+  krill_session_id,   // acting=you, on_behalf_of=the requesting human
   design_session_id, verified_against,
   proposals: [
     {kind: "feature", parent_id: <FeatureSet id>, name: "...", summary_line: "..."},
@@ -144,8 +153,9 @@ propose_entities {
 }
 ```
 
-No `position` field (krill assigns it). `parent_proposal_index` (0-based into
-this call's `proposals[]`) creates a Feature and its Requirements in one call.
+No `position` field on either path (krill assigns it). `parent_proposal_index`
+(0-based into this call's `proposals[]`) creates a Feature and its
+Requirements in one call.
 Requirements must be falsifiable: "returns a 404 for an unknown device ID" is
 one; "should be intuitive" is not. Keep each body to one obligation, under
 ~100 words, with no file paths, SQL, provenance (`Source: Q-...`), history or
@@ -176,7 +186,8 @@ milestone goes in an open question or your notes citing it, never into an FR.
 events with numbered `open_questions_delta.opened` entries
 (`list_open_questions {design_session_id}`). Answer each with an `answer` event
 whose `open_questions_delta.resolved` names the `question_id`s and whose
-`entity_deltas` lists anything revised, via a follow-up `propose_entities` or,
+`entity_deltas` lists anything revised, via a follow-up create (same path as
+Mode 1) or,
 for a wrong existing entity, its `amend_*` tool (same id, new SCD2 revision;
 e.g. `amend_requirement`, `amend_load_bearing_decision {id, name, body?}`),
 never a near-duplicate re-proposal. Stakeholder blockers (`SB-<round>.<n>`) and
@@ -202,7 +213,8 @@ on it (re-fetch `get_design_session` only if you need the full log).
   architect and `krill-work:planner`. Rationale and review history go in the
   session's events, not the Requirement body.
 - `propose_entities` only inside a genuinely mediated session (`Acting` ≠
-  `OnBehalfOf`); anything else is rejected whatever persona you resolve as.
+  `OnBehalfOf`); a self-authored session uses `create_feature`/
+  `create_requirement` instead.
 - Leave code to `krill-work:worker`.
 
 **If your situation isn't covered above:** check

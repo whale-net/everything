@@ -68,7 +68,7 @@ Feedback, not a blocker; a dropped dependency with no interim path is.
 
 ## Lane boundaries
 
-- Entity edits, including via `propose_entities`, stay producer's job.
+- Entity creation and edits stay producer's job.
 - Represent only the one persona you were dispatched for.
 - Sign-off and gating the design belong to the human/`reviewer` review gate
   — the meeting skill only tallies blockers.
