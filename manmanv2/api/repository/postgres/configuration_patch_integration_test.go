@@ -455,21 +455,21 @@ func TestConfigurationPatchRepository_DeleteRemovesRow(t *testing.T) {
 	}
 }
 
-// TestConfigurationPatchRepository_DeleteCascadesFromStrategy proves the
-// strategy_id FK is ON DELETE CASCADE, so destroying a strategy takes its
-// patches with it rather than orphaning them.
-func TestConfigurationPatchRepository_DeleteCascadesFromStrategy(t *testing.T) {
+// TestConfigurationPatchRepository_StrategyDeleteKeepsPatches proves the
+// strategy_id FK no longer cascades: deleting a strategy that still has
+// patches is refused, and the patch survives.
+func TestConfigurationPatchRepository_StrategyDeleteKeepsPatches(t *testing.T) {
 	f := newPatchHarness(t)
 	ctx := context.Background()
 
-	patch := f.seed(t, f.strategyA, "game_config", f.gameConfigID, "cascade", 1)
+	patch := f.seed(t, f.strategyA, "game_config", f.gameConfigID, "kept", 1)
 
-	if err := NewConfigurationStrategyRepository(f.pool).Delete(ctx, f.strategyA); err != nil {
-		t.Fatalf("delete strategy: %v", err)
+	if err := NewConfigurationStrategyRepository(f.pool).Delete(ctx, f.strategyA); err == nil {
+		t.Fatal("deleting a strategy with patches succeeded, want an FK error")
 	}
 
-	if _, err := f.repo.Get(ctx, patch.PatchID); err == nil {
-		t.Error("the patch survived its strategy's deletion, want ON DELETE CASCADE")
+	if _, err := f.repo.Get(ctx, patch.PatchID); err != nil {
+		t.Errorf("the patch was lost when its strategy delete was refused: %v", err)
 	}
 }
 
