@@ -134,6 +134,12 @@ func (c *Client) StartContainer(ctx context.Context, containerID string) error {
 	return c.cli.ContainerStart(ctx, containerID, container.StartOptions{})
 }
 
+// CopyToContainer extracts a tar archive into dstPath of a created or running
+// container. Paths under a mounted volume are written into that volume.
+func (c *Client) CopyToContainer(ctx context.Context, containerID, dstPath string, content io.Reader) error {
+	return c.cli.CopyToContainer(ctx, containerID, dstPath, content, container.CopyToContainerOptions{})
+}
+
 // PullImage pulls a Docker image with progress logging
 func (c *Client) PullImage(ctx context.Context, imageRef string) error {
 	log.Printf("Pulling image %s...", imageRef)
