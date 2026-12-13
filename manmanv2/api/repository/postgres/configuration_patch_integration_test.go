@@ -455,21 +455,95 @@ func TestConfigurationPatchRepository_DeleteRemovesRow(t *testing.T) {
 	}
 }
 
-// TestConfigurationPatchRepository_StrategyDeleteKeepsPatches proves the
-// strategy_id FK no longer cascades: deleting a strategy that still has
-// patches is refused, and the patch survives.
-func TestConfigurationPatchRepository_StrategyDeleteKeepsPatches(t *testing.T) {
+// TestConfigurationPatchRepository_DeleteCascadesFromStrategy proves deleting
+// a strategy takes its patches with it rather than orphaning them or failing
+// on the (non-cascading) strategy_id FK.
+func TestConfigurationPatchRepository_DeleteCascadesFromStrategy(t *testing.T) {
 	f := newPatchHarness(t)
 	ctx := context.Background()
 
-	patch := f.seed(t, f.strategyA, "game_config", f.gameConfigID, "kept", 1)
+	patch := f.seed(t, f.strategyA, "game_config", f.gameConfigID, "cascade", 1)
 
-	if err := NewConfigurationStrategyRepository(f.pool).Delete(ctx, f.strategyA); err == nil {
-		t.Fatal("deleting a strategy with patches succeeded, want an FK error")
+	if err := NewConfigurationStrategyRepository(f.pool).Delete(ctx, f.strategyA); err != nil {
+		t.Fatalf("delete strategy: %v", err)
 	}
 
-	if _, err := f.repo.Get(ctx, patch.PatchID); err != nil {
-		t.Errorf("the patch was lost when its strategy delete was refused: %v", err)
+	if _, err := f.repo.Get(ctx, patch.PatchID); err == nil {
+		t.Error("the patch survived its strategy's deletion, want it removed")
+	}
+}
+
+// seedVolumePatch seeds a volume on the harness config and a patch targeting it.
+func (f patchFixture) seedVolumePatch(t *testing.T) (*manman.GameConfigVolume, *manman.ConfigurationPatch) {
+	t.Helper()
+	volume, err := NewGameConfigVolumeRepository(f.pool).Create(context.Background(), &manman.GameConfigVolume{
+		ConfigID: f.gameConfigID, Name: "target-volume", ContainerPath: "/data/target", VolumeType: "bind",
+	})
+	if err != nil {
+		t.Fatalf("seed volume: %v", err)
+	}
+	patch := f.seed(t, f.strategyA, "game_config", f.gameConfigID, "targeted", 1)
+	patch.VolumeID = &volume.VolumeID
+	if err := f.repo.Update(context.Background(), patch); err != nil {
+		t.Fatalf("set patch volume: %v", err)
+	}
+	return volume, patch
+}
+
+// TestConfigurationPatchRepository_VolumeDeleteClearsPatchTarget proves
+// deleting a volume a patch targets succeeds and leaves the patch untargeted.
+func TestConfigurationPatchRepository_VolumeDeleteClearsPatchTarget(t *testing.T) {
+	f := newPatchHarness(t)
+	ctx := context.Background()
+	volume, patch := f.seedVolumePatch(t)
+
+	if err := NewGameConfigVolumeRepository(f.pool).Delete(ctx, volume.VolumeID); err != nil {
+		t.Fatalf("delete volume: %v", err)
+	}
+	got, err := f.repo.Get(ctx, patch.PatchID)
+	if err != nil {
+		t.Fatalf("patch lost with its volume: %v", err)
+	}
+	if got.VolumeID != nil {
+		t.Errorf("VolumeID = %d, want nil after its volume was deleted", *got.VolumeID)
+	}
+}
+
+// TestConfigurationPatchRepository_ConfigDeleteWithTargetedPatch proves a
+// config whose volume a patch targets can still be deleted.
+func TestConfigurationPatchRepository_ConfigDeleteWithTargetedPatch(t *testing.T) {
+	f := newPatchHarness(t)
+	ctx := context.Background()
+	_, patch := f.seedVolumePatch(t)
+
+	if err := NewGameConfigRepository(f.pool).Delete(ctx, f.gameConfigID); err != nil {
+		t.Fatalf("delete config: %v", err)
+	}
+	got, err := f.repo.Get(ctx, patch.PatchID)
+	if err != nil {
+		t.Fatalf("patch lost with its config's volume: %v", err)
+	}
+	if got.VolumeID != nil {
+		t.Errorf("VolumeID = %d, want nil after its config was deleted", *got.VolumeID)
+	}
+}
+
+// TestConfigurationPatchRepository_GameDeleteRemovesPatches proves deleting a
+// game still removes its strategies' patches, including volume-targeted ones.
+func TestConfigurationPatchRepository_GameDeleteRemovesPatches(t *testing.T) {
+	f := newPatchHarness(t)
+	ctx := context.Background()
+	_, patch := f.seedVolumePatch(t)
+
+	strategy, err := NewConfigurationStrategyRepository(f.pool).Get(ctx, f.strategyA)
+	if err != nil {
+		t.Fatalf("get strategy: %v", err)
+	}
+	if err := NewGameRepository(f.pool).Delete(ctx, strategy.GameID); err != nil {
+		t.Fatalf("delete game: %v", err)
+	}
+	if _, err := f.repo.Get(ctx, patch.PatchID); err == nil {
+		t.Error("the patch survived its game's deletion, want it removed")
 	}
 }
 
