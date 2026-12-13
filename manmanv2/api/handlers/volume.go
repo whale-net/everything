@@ -12,11 +12,34 @@ import (
 
 // GameConfigVolumeHandler handles GameConfigVolume-related RPCs
 type GameConfigVolumeHandler struct {
-	repo repository.GameConfigVolumeRepository
+	repo    repository.GameConfigVolumeRepository
+	scopes  repository.VolumeScopeRepository
+	actions repository.ActionScopeRepository
 }
 
 func NewGameConfigVolumeHandler(repo repository.GameConfigVolumeRepository) *GameConfigVolumeHandler {
 	return &GameConfigVolumeHandler{repo: repo}
+}
+
+// WithScopes enables the volume scope RPCs: scopes loads and saves a config's
+// volumes, actions resolves the config's effective action list for
+// pre-backup validation.
+func (h *GameConfigVolumeHandler) WithScopes(scopes repository.VolumeScopeRepository, actions repository.ActionScopeRepository) *GameConfigVolumeHandler {
+	h.scopes = scopes
+	h.actions = actions
+	return h
+}
+
+// GetGameConfigVolumeScope returns all live volumes of one config with their
+// backup schedules and the scope's current version.
+func (h *GameConfigVolumeHandler) GetGameConfigVolumeScope(ctx context.Context, req *pb.GetGameConfigVolumeScopeRequest) (*pb.GetGameConfigVolumeScopeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "GetGameConfigVolumeScope not implemented")
+}
+
+// SaveGameConfigVolumeScope validates and atomically saves all volumes of one
+// config. Deleted volumes are soft-deleted; host data is never touched.
+func (h *GameConfigVolumeHandler) SaveGameConfigVolumeScope(ctx context.Context, req *pb.SaveGameConfigVolumeScopeRequest) (*pb.SaveGameConfigVolumeScopeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "SaveGameConfigVolumeScope not implemented")
 }
 
 func (h *GameConfigVolumeHandler) CreateGameConfigVolume(ctx context.Context, req *pb.CreateGameConfigVolumeRequest) (*pb.CreateGameConfigVolumeResponse, error) {
