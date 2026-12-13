@@ -205,6 +205,8 @@ runs:
           # both already known via explicit overrides, since ResolveBinaryURL
           # -- not a GitHub Releases tag guess -- is now what finds the
           # actual download URL.
+          # Checksums below must be updated with the version.
+          # renovate: datasource=github-releases depName=fullstorydev/grpcurl extractVersion=^v(?<version>.+)$
           GRPCURL_VERSION="1.9.3"
           GRPCURL_BIN=""
           REGISTRY_TOKEN=""

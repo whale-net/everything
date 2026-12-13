@@ -103,7 +103,7 @@ func TestRender_HTMX4ScriptAndConfig(t *testing.T) {
 	}
 	output := buf.String()
 
-	const script = "https://unpkg.com/htmx.org@4.0.0/dist/htmx.min.js"
+	const script = HTMXScriptURL
 	scriptIdx := strings.Index(output, script)
 	if scriptIdx < 0 {
 		t.Fatalf("Render() output missing %q", script)
@@ -130,8 +130,8 @@ func TestRender_AlpineCompatLoadsAfterCore(t *testing.T) {
 	}
 	output := buf.String()
 
-	coreIdx := strings.Index(output, "htmx.org@4.0.0/dist/htmx.min.js")
-	compatIdx := strings.Index(output, "htmx.org@4.0.0/dist/ext/hx-alpine-compat.min.js")
+	coreIdx := strings.Index(output, HTMXScriptURL)
+	compatIdx := strings.Index(output, HTMXAlpineCompatURL)
 	if compatIdx < 0 {
 		t.Fatal("Render() output missing the hx-alpine-compat extension script")
 	}
@@ -141,7 +141,7 @@ func TestRender_AlpineCompatLoadsAfterCore(t *testing.T) {
 }
 
 // TestRender_ScriptsPinExactVersions guards against a floating CDN range
-// (alpinejs@3.x.x, @latest): it ships a new release to every app with no commit.
+// (a 3.x.x range, @latest): it ships a new release to every app with no commit.
 func TestRender_ScriptsPinExactVersions(t *testing.T) {
 	var buf bytes.Buffer
 	if err := Render(&buf, LayoutData{Title: "T", Content: "<p>x</p>"}); err != nil {

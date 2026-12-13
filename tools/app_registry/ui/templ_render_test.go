@@ -20,7 +20,7 @@ import (
 func TestRenderTempl_ThemesCSSLoadsAfterDaisyUILink(t *testing.T) {
 	head := buildHead()
 
-	linkIdx := strings.Index(head, `<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui`)
+	linkIdx := strings.Index(head, `<link rel="stylesheet" href="`+htmxbase.DaisyUICSSURL)
 	if linkIdx < 0 {
 		t.Fatalf("expected daisyUI <link> in head, got: %s", head)
 	}
@@ -40,7 +40,7 @@ func TestRenderTempl_ThemesCSSLoadsAfterDaisyUILink(t *testing.T) {
 }
 
 // TestRenderTempl_SSEExtensionScript_FR20a tests FR20(a): the rendered page
-// contains the pinned htmx SSE extension script (htmx.org@4.0.0/dist/ext/hx-sse.min.js)
+// contains the pinned htmx SSE extension script (htmxbase.HTMXSSEExtURL)
 // AFTER the htmx core script, matching the required load order.
 // Failure: without the extension script hx-sse:connect silently does nothing.
 //
@@ -63,14 +63,14 @@ func TestRenderTempl_SSEExtensionScript_FR20a(t *testing.T) {
 	page := buf.String()
 
 	// FR20(a): Must contain the pinned SSE extension URL
-	expectedSSEExtURL := "https://cdn.jsdelivr.net/npm/htmx.org@4.0.0/dist/ext/hx-sse.min.js"
+	expectedSSEExtURL := htmxbase.HTMXSSEExtURL
 	if !strings.Contains(page, expectedSSEExtURL) {
 		t.Fatalf("FR20(a) violation: expected SSE extension script %q in page, got: %s", expectedSSEExtURL, page)
 	}
 
 	// FR20(a): the htmx core script -- loaded by htmxbase.LayoutData itself,
 	// not by buildHead() -- must appear before the SSE extension script.
-	const coreScriptURL = "https://unpkg.com/htmx.org"
+	const coreScriptURL = htmxbase.HTMXScriptURL
 	coreScriptIdx := strings.Index(page, coreScriptURL)
 	if coreScriptIdx < 0 {
 		t.Fatalf("expected htmx core script URL %q in page, got: %s", coreScriptURL, page)
