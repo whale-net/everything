@@ -10,6 +10,7 @@ import "manmanv2/protos/api_messages_config.proto";
 import "manmanv2/protos/api_messages_deployment.proto";
 import "manmanv2/protos/api_messages_game.proto";
 import "manmanv2/protos/api_messages_infra.proto";
+import "manmanv2/protos/api_messages_scope.proto";
 import "manmanv2/protos/api_messages_server.proto";
 import "manmanv2/protos/api_messages_session.proto";
 
@@ -132,6 +133,15 @@ service ManManAPI {
   rpc DeleteActionDefinition(DeleteActionDefinitionRequest) returns (DeleteActionDefinitionResponse);
   rpc ListActionDefinitions(ListActionDefinitionsRequest) returns (ListActionDefinitionsResponse);
   rpc GetActionDefinition(GetActionDefinitionRequest) returns (GetActionDefinitionResponse);
+
+  // Scope save/load: one atomic, versioned save per editor scope. Version,
+  // conflict and validation semantics are documented in api_messages_scope.proto.
+  rpc GetConfigurationPatchScope(GetConfigurationPatchScopeRequest) returns (GetConfigurationPatchScopeResponse);
+  rpc SaveConfigurationPatchScope(SaveConfigurationPatchScopeRequest) returns (SaveConfigurationPatchScopeResponse);
+  rpc GetGameConfigVolumeScope(GetGameConfigVolumeScopeRequest) returns (GetGameConfigVolumeScopeResponse);
+  rpc SaveGameConfigVolumeScope(SaveGameConfigVolumeScopeRequest) returns (SaveGameConfigVolumeScopeResponse);
+  rpc GetActionScope(GetActionScopeRequest) returns (GetActionScopeResponse);
+  rpc SaveActionScope(SaveActionScopeRequest) returns (SaveActionScopeResponse);
 }
 
 // ============================================================================
