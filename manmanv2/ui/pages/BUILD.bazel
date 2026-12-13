@@ -4,7 +4,13 @@ load("//tools:templ.bzl", "templ_library")
 templ_library(
     name = "pages",
     srcs = glob(["*.templ"]),
-    go_srcs = ["games_tree.go", "helpers.go", "infrastructure.go", "sgc_port_context.go"],
+    go_srcs = [
+        "games_tree.go",
+        "helpers.go",
+        "infrastructure.go",
+        "servers.go",
+        "sgc_port_context.go",
+    ],
     visibility = ["//manmanv2/ui:__pkg__"],
     deps = [
         "//libs/go/htmxauth",
@@ -40,6 +46,7 @@ go_test(
         "games_test.go",
         "games_tree_test.go",
         "server_port_ranges_test.go",
+        "servers_test.go",
         "actions_manage_test.go",
         "sessions_deployment_row_test.go",
         "sessions_live_test.go",
