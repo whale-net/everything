@@ -9,6 +9,8 @@
   "labels": ["dependencies"],
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
+    "description": "Security fixes skip prConcurrentLimit, so batch them into one PR per manager (gomod, pep621, ...).",
+    "groupName": "{{{manager}}} security fixes",
     "minimumReleaseAge": null,
     "labels": ["dependencies", "security"]
   },

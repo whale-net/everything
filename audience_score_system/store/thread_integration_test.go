@@ -231,6 +231,126 @@ func TestThreadStore_ListByChannel_IdeaFilter_IncludesAndExcludesNullIdeaThreads
 	}
 }
 
+// ── Rename ───────────────────────────────────────────────────────────────────
+
+func TestThreadStore_Rename_UpdatesTitleInPlace(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newStore(t)
+	ch, creator := setupChannel(t, ctx, s)
+	idea, err := s.Ideas().Create(ctx, ch.ID, "Idea one", creator.ID)
+	require.NoError(t, err)
+	thread, err := s.Threads().FindOrCreate(ctx, store.FindOrCreateThreadInput{
+		ChannelID: ch.ID, IdeaID: &idea.ID, Title: "Old title", CreatedByPersonID: creator.ID,
+	})
+	require.NoError(t, err)
+
+	renamed, err := s.Threads().Rename(ctx, ch.ID, thread.ID, "  New title  ")
+	require.NoError(t, err)
+	assert.Equal(t, thread.ID, renamed.ID)
+	assert.Equal(t, "New title", renamed.Title, "the stored title is trimmed")
+	require.NotNil(t, renamed.IdeaID)
+	assert.Equal(t, idea.ID, *renamed.IdeaID, "rename must not move the thread to another Idea")
+
+	got, err := s.Threads().GetByID(ctx, thread.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "New title", got.Title)
+
+	// Recasing its own title is not a conflict with itself.
+	recased, err := s.Threads().Rename(ctx, ch.ID, thread.ID, "NEW TITLE")
+	require.NoError(t, err)
+	assert.Equal(t, "NEW TITLE", recased.Title)
+}
+
+func TestThreadStore_Rename_ConflictWithSiblingThread_RejectedUnchanged(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newStore(t)
+	ch, creator := setupChannel(t, ctx, s)
+	idea, err := s.Ideas().Create(ctx, ch.ID, "Idea one", creator.ID)
+	require.NoError(t, err)
+	_, err = s.Threads().FindOrCreate(ctx, store.FindOrCreateThreadInput{
+		ChannelID: ch.ID, IdeaID: &idea.ID, Title: "Format saturation", CreatedByPersonID: creator.ID,
+	})
+	require.NoError(t, err)
+	other, err := s.Threads().FindOrCreate(ctx, store.FindOrCreateThreadInput{
+		ChannelID: ch.ID, IdeaID: &idea.ID, Title: "Other", CreatedByPersonID: creator.ID,
+	})
+	require.NoError(t, err)
+
+	_, err = s.Threads().Rename(ctx, ch.ID, other.ID, "  format SATURATION ")
+	assert.ErrorIs(t, err, store.ErrThreadTitleConflict)
+
+	got, err := s.Threads().GetByID(ctx, other.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Other", got.Title, "a rejected rename must leave the title unchanged")
+
+	// The same title under a different Idea is not a conflict.
+	otherIdea, err := s.Ideas().Create(ctx, ch.ID, "Idea two", creator.ID)
+	require.NoError(t, err)
+	third, err := s.Threads().FindOrCreate(ctx, store.FindOrCreateThreadInput{
+		ChannelID: ch.ID, IdeaID: &otherIdea.ID, Title: "Third", CreatedByPersonID: creator.ID,
+	})
+	require.NoError(t, err)
+	_, err = s.Threads().Rename(ctx, ch.ID, third.ID, "Format saturation")
+	assert.NoError(t, err)
+}
+
+func TestThreadStore_Rename_NilIdeaConflict_Rejected(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newStore(t)
+	ch, creator := setupChannel(t, ctx, s)
+	_, err := s.Threads().FindOrCreate(ctx, store.FindOrCreateThreadInput{
+		ChannelID: ch.ID, Title: "Pre-idea research", CreatedByPersonID: creator.ID,
+	})
+	require.NoError(t, err)
+	other, err := s.Threads().FindOrCreate(ctx, store.FindOrCreateThreadInput{
+		ChannelID: ch.ID, Title: "Other", CreatedByPersonID: creator.ID,
+	})
+	require.NoError(t, err)
+
+	_, err = s.Threads().Rename(ctx, ch.ID, other.ID, "pre-idea RESEARCH")
+	assert.ErrorIs(t, err, store.ErrThreadTitleConflict)
+}
+
+func TestThreadStore_Rename_WrongChannel_NotFound(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newStore(t)
+	ch1, creator1 := setupChannel(t, ctx, s)
+	ch2, _ := setupChannel(t, ctx, s)
+	thread, err := s.Threads().FindOrCreate(ctx, store.FindOrCreateThreadInput{
+		ChannelID: ch1.ID, Title: "Mine", CreatedByPersonID: creator1.ID,
+	})
+	require.NoError(t, err)
+
+	_, err = s.Threads().Rename(ctx, ch2.ID, thread.ID, "Hijacked")
+	assert.ErrorIs(t, err, store.ErrThreadNotFound)
+
+	_, err = s.Threads().Rename(ctx, ch1.ID, uuid.New(), "Missing")
+	assert.ErrorIs(t, err, store.ErrThreadNotFound)
+
+	got, err := s.Threads().GetByID(ctx, thread.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Mine", got.Title)
+}
+
+func TestThreadStore_Rename_BlankTitle_Rejected(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newStore(t)
+	ch, creator := setupChannel(t, ctx, s)
+	thread, err := s.Threads().FindOrCreate(ctx, store.FindOrCreateThreadInput{
+		ChannelID: ch.ID, Title: "Keep me", CreatedByPersonID: creator.ID,
+	})
+	require.NoError(t, err)
+
+	for _, title := range []string{"", "   \t "} {
+		_, err = s.Threads().Rename(ctx, ch.ID, thread.ID, title)
+		assert.Error(t, err, "title %q must be rejected", title)
+	}
+
+	got, err := s.Threads().GetByID(ctx, thread.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Keep me", got.Title)
+}
+
 // attachNoteToThread points note noteID at threadID directly via SQL --
 // SaveNote itself carries no ThreadID parameter (that wiring is a
 // separate task, #1938), so this test-only helper reaches past the

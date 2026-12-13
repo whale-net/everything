@@ -516,8 +516,7 @@ short outcome, not the bodies it wrote.
 
 Pass a body only when it has no krill home to read it from, and say so in
 the dispatch: live human input not yet recorded (e.g. `review`'s
-change-request text), and output a known blocker kept from being written
-(e.g. `system-validator` findings while `record_note` is blocked). For
+change-request text). For
 meeting rounds and rulings, which live on the DesignSession as open
 questions (see "Stakeholder meeting records"), pass the design-session id
 and round number, not their text.
