@@ -794,3 +794,18 @@ func arrayIndex(token string, length int, forInsert bool) (int, error) {
 	}
 	return idx, nil
 }
+
+// resolveTarget returns the container path and host path a configuration's
+// file is written to, honouring its resolved PatchTarget when present.
+func (r *Renderer) resolveTarget(config *pb.RenderedConfiguration, baseDataDir string) (containerPath, hostPath string, err error) {
+	// TODO(implementation): map bind volume host_subpath + relative_path under baseDataDir.
+	hostPath, err = r.resolveHostPath(config, baseDataDir)
+	return config.TargetPath, hostPath, err
+}
+
+// structuredPatches returns the patches to apply in order. Configurations
+// from an older API carry one joined rendered_content instead.
+func structuredPatches(config *pb.RenderedConfiguration) []*pb.PatchLayer {
+	// TODO(implementation): prefer config.Patches when config.OrderedPatches is set.
+	return nil
+}

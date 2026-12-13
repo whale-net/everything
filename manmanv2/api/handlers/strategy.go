@@ -286,3 +286,18 @@ func joinPatchContents(patches []*manman.ConfigurationPatch) string {
 	}
 	return result
 }
+
+// buildPatchLayers lists every non-empty patch in apply order: config-level
+// patches then deployment-level patches, each already sorted by patch_order.
+func buildPatchLayers(gcPatches, sgcPatches []*manman.ConfigurationPatch) []*pb.PatchLayer {
+	// TODO(implementation): populate level, content, format, order and target per patch.
+	return nil
+}
+
+// resolvePatchTarget picks the file's destination: the deployment level's
+// target if any deployment patch sets one, else the config level's, else the
+// strategy's own target path.
+func resolvePatchTarget(ctx context.Context, strategy *manman.ConfigurationStrategy, gcPatches, sgcPatches []*manman.ConfigurationPatch, volumes repository.GameConfigVolumeRepository) (*pb.PatchTarget, error) {
+	// TODO(implementation): look up the winning volume and join path_override.
+	return nil, nil
+}
