@@ -52,6 +52,10 @@ type fakeGamesAPIClient struct {
 	// case that actually populates it).
 	pendingRestartStates []*manmanpb.PendingRestartState
 
+	// strategies backs ListConfigurationStrategies (the Game page's default
+	// environment).
+	strategies []*manmanpb.ConfigurationStrategy
+
 	calls map[string]int
 }
 
@@ -160,6 +164,11 @@ func (f *fakeGamesAPIClient) ListGameConfigVolumes(ctx context.Context, in *manm
 func (f *fakeGamesAPIClient) ListActionDefinitions(ctx context.Context, in *manmanpb.ListActionDefinitionsRequest, opts ...grpc.CallOption) (*manmanpb.ListActionDefinitionsResponse, error) {
 	f.calls["ListActionDefinitions"]++
 	return &manmanpb.ListActionDefinitionsResponse{}, nil
+}
+
+func (f *fakeGamesAPIClient) ListConfigurationStrategies(ctx context.Context, in *manmanpb.ListConfigurationStrategiesRequest, opts ...grpc.CallOption) (*manmanpb.ListConfigurationStrategiesResponse, error) {
+	f.calls["ListConfigurationStrategies"]++
+	return &manmanpb.ListConfigurationStrategiesResponse{Strategies: f.strategies}, nil
 }
 
 type fakeGamesWorkshopClient struct {
@@ -934,70 +943,6 @@ func assertRowExpanded(t *testing.T, body string, gameID int64, want bool) {
 	}
 }
 
-// TestHandleGameDetail_DedicatedLandingPage covers the dedicated game detail
-// route (/games/<game_id>): header breadcrumbs and context scoped to that
-// specific game, status and connect info, deployments with action controls,
-// configurations, and isolation from other games in the catalog.
-func TestHandleGameDetail_DedicatedLandingPage(t *testing.T) {
-	api := buildFakeGamesData(3) // Game-000 (ID 1), Game-001 (ID 2), Game-002 (ID 3)
-
-	code, body := renderGameDetailHTTP(t, api, "/games/1")
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body: %s", code, body)
-	}
-
-	// Page header and breadcrumbs scoped to Game-000
-	if !strings.Contains(body, "Game-000") {
-		t.Errorf("expected page to contain game name %q, got body: %s", "Game-000", body)
-	}
-	if !strings.Contains(body, "Dashboard") {
-		t.Errorf("expected breadcrumbs to contain Dashboard, got body: %s", body)
-	}
-	if !strings.Contains(body, "Games") {
-		t.Errorf("expected breadcrumbs to contain Games, got body: %s", body)
-	}
-
-	// Status badge and connect address
-	if !strings.Contains(body, "running") {
-		t.Errorf("expected status badge 'running' in header, got body: %s", body)
-	}
-	if !strings.Contains(body, "host-01:25000") {
-		t.Errorf("expected connect address 'host-01:25000' in header, got body: %s", body)
-	}
-
-	// Deployments section with actions
-	if !strings.Contains(body, "Deployments") {
-		t.Errorf("expected Deployments section heading, got body: %s", body)
-	}
-	if !strings.Contains(body, "Config-000 on server 1") {
-		t.Errorf("expected deployment display name in table, got body: %s", body)
-	}
-	if !strings.Contains(body, "Restart") {
-		t.Errorf("expected Restart action button in deployment row, got body: %s", body)
-	}
-
-	// Configurations section
-	if !strings.Contains(body, "Configurations") {
-		t.Errorf("expected Configurations section heading, got body: %s", body)
-	}
-	if !strings.Contains(body, "Config-000") {
-		t.Errorf("expected Config-000 in configurations table, got body: %s", body)
-	}
-
-	// Workshop Libraries section placeholder
-	if !strings.Contains(body, "game-workshop-1") {
-		t.Errorf("expected workshop libraries container for game 1, got body: %s", body)
-	}
-
-	// Isolated view: other games are NOT visible
-	if strings.Contains(body, "Game-001") {
-		t.Errorf("expected Game-001 not to be present on dedicated Game-000 page, got body: %s", body)
-	}
-	if strings.Contains(body, "Game-002") {
-		t.Errorf("expected Game-002 not to be present on dedicated Game-000 page, got body: %s", body)
-	}
-}
-
 // TestHandleGames_RowDirectLinksToGameDetail guards the navigation update:
 // clicking a game card on the /games catalog navigates directly to /games/<game_id>.
 func TestHandleGames_RowDirectLinksToGameDetail(t *testing.T) {
@@ -1018,45 +963,6 @@ func TestHandleGames_RowDirectLinksToGameDetail(t *testing.T) {
 
 func newGamesDetailTestApp(api *fakeGamesAPIClient) *App {
 	return &App{grpc: &ControlClient{api: api, workshop: api}}
-}
-
-func TestHandleGameDetail_OverviewHeroCard(t *testing.T) {
-	api := buildFakeGamesData(1)
-	app := newGamesDetailTestApp(api)
-
-	req := httptest.NewRequest(http.MethodGet, "/games/1", nil)
-	w := httptest.NewRecorder()
-	app.handleGameDetail(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", w.Code)
-	}
-	body := w.Body.String()
-
-	// Prominent hero card header
-	if !strings.Contains(body, "Daily Ops Overview") {
-		t.Errorf("expected 'Daily Ops Overview' hero card, got: %s", body)
-	}
-	// High-visibility status badge
-	if !strings.Contains(body, "ONLINE") {
-		t.Errorf("expected ONLINE badge, got: %s", body)
-	}
-	// Runtime / Uptime counter
-	if !strings.Contains(body, "Runtime / Uptime") {
-		t.Errorf("expected Runtime / Uptime section, got: %s", body)
-	}
-	// Connection info
-	if !strings.Contains(body, "host-01:25000") {
-		t.Errorf("expected connect address host-01:25000, got: %s", body)
-	}
-	// Action bar with active Stop and Restart, disabled Start
-	if !strings.Contains(body, "Stop") || !strings.Contains(body, "Restart") {
-		t.Errorf("expected Stop and Restart buttons, got: %s", body)
-	}
-	// One-click diagnostics button linking to live session
-	if !strings.Contains(body, "/sessions/1") || !strings.Contains(body, "View Live Output / Logs") {
-		t.Errorf("expected View Live Output / Logs linking to /sessions/1, got: %s", body)
-	}
 }
 
 func TestHandleGameOverview_GET(t *testing.T) {
@@ -1167,111 +1073,34 @@ func TestHandleGameDetail_NotFound(t *testing.T) {
 	}
 }
 
-// TestHandleGameDetail_TabbedLayout_Admin guards the post-restructure tab
-// set: "Configuration" is no longer its own tab (its content folded into
-// Overview's collapsed View More section, id="game-detail-view-more") --
-// only Overview, Console & Logs, and Advanced remain as tabs for admins.
-func TestHandleGameDetail_TabbedLayout_Admin(t *testing.T) {
-	api := buildFakeGamesData(1)
+
+// TestHandleGameDetail_GamePage covers /games/{id} rendering the workspace
+// Game page: level path, configs linking to Config pages, default env from
+// the env strategy's base template, and isolation from other games.
+func TestHandleGameDetail_GamePage(t *testing.T) {
+	api := buildFakeGamesData(3)
+	api.strategies = []*manmanpb.ConfigurationStrategy{
+		{StrategyId: 7, GameId: 1, StrategyType: "env_vars", BaseTemplate: "TZ=UTC\nSERVER_PUBLIC=1\n"},
+	}
+
 	code, body := renderGameDetailHTTP(t, api, "/games/1", true)
 	if code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", code)
+		t.Fatalf("status = %d, want 200; body: %s", code, body)
 	}
-
-	for _, tab := range []string{"Overview", "Console &amp; Logs", "Advanced"} {
-		if !strings.Contains(body, tab) {
-			t.Errorf("expected tab %q in response, got body: %s", tab, body)
+	for _, want := range []string{
+		`aria-label="Level path"`,
+		"Game-000",
+		`href="/games/1/configs/1"`,
+		"SERVER_PUBLIC",
+		"Game default",
+		`id="game-delete-confirm"`,
+		`href="/games/1/actions"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in Game page, got body: %s", want, body)
 		}
 	}
-	if strings.Contains(body, `id="tab-btn-configuration"`) {
-		t.Errorf("Configuration tab button must no longer exist, got body: %s", body)
-	}
-	if strings.Contains(body, `id="tab-panel-configuration"`) {
-		t.Errorf("Configuration tab panel must no longer exist, got body: %s", body)
-	}
-
-	for _, panel := range []string{"tab-panel-overview", "tab-panel-logs", "tab-panel-advanced"} {
-		if !strings.Contains(body, `id="`+panel+`"`) {
-			t.Errorf("expected panel %q in response, got body: %s", panel, body)
-		}
-	}
-	if !strings.Contains(body, `id="game-detail-view-more"`) {
-		t.Errorf("expected the collapsed View More section for admin, got body: %s", body)
-	}
-}
-
-func TestHandleGameDetail_TabbedLayout_NonAdmin(t *testing.T) {
-	api := buildFakeGamesData(1)
-	code, body := renderGameDetailHTTP(t, api, "/games/1", false)
-	if code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", code)
-	}
-
-	// Every user needs to view and edit their own game's configs, volumes,
-	// and workshop libraries -- only the Advanced/Danger Zone tab (teardown,
-	// container rebuilds) stays admin-only.
-	if !strings.Contains(body, "Overview") {
-		t.Errorf("expected Overview tab for non-admin, got body: %s", body)
-	}
-	if !strings.Contains(body, "Console &amp; Logs") {
-		t.Errorf("expected Console & Logs tab for non-admin, got body: %s", body)
-	}
-	if !strings.Contains(body, `id="game-detail-view-more"`) {
-		t.Errorf("non-admin must see the collapsed View More section, got body: %s", body)
-	}
-
-	if strings.Contains(body, `id="tab-btn-advanced"`) {
-		t.Errorf("non-admin must NOT see Advanced tab button, got body: %s", body)
-	}
-	if strings.Contains(body, `id="tab-panel-advanced"`) {
-		t.Errorf("non-admin must NOT see Advanced tab panel, got body: %s", body)
-	}
-}
-
-// TestHandleGameDetail_SeparatesLowFrequencyActions guards the restructure:
-// Overview shows the Daily Ops Overview panel directly, and Advanced-only
-// controls (Deploy, Danger Zone) never leak into it, but the collapsed
-// View More section -- which now lives inside the Overview tab panel,
-// rather than a separate Configuration tab -- still carries Edit
-// Configuration.
-func TestHandleGameDetail_SeparatesLowFrequencyActions(t *testing.T) {
-	api := buildFakeGamesData(1)
-	code, body := renderGameDetailHTTP(t, api, "/games/1", true)
-	if code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", code)
-	}
-
-	startIdx := strings.Index(body, `id="tab-panel-overview"`)
-	endIdx := strings.Index(body, `id="tab-panel-logs"`)
-	if startIdx == -1 || endIdx == -1 {
-		t.Fatalf("could not find tab panels in body")
-	}
-	overview := body[startIdx:endIdx]
-
-	if !strings.Contains(overview, "Daily Ops Overview") {
-		t.Errorf("expected Daily Ops Overview on overview, got: %s", overview)
-	}
-	if strings.Contains(overview, "Deploy to Server") {
-		t.Errorf("Overview must NOT contain 'Deploy to Server' (Advanced tab only), got: %s", overview)
-	}
-	if strings.Contains(overview, "Danger Zone") {
-		t.Errorf("Overview must NOT contain 'Danger Zone' (Advanced tab only), got: %s", overview)
-	}
-
-	viewMoreStart := strings.Index(overview, `id="game-detail-view-more"`)
-	if viewMoreStart == -1 {
-		t.Fatalf("could not find game-detail-view-more inside the Overview panel")
-	}
-	if !strings.Contains(overview[viewMoreStart:], "Edit Configuration") {
-		t.Errorf("View More section must contain 'Edit Configuration', got: %s", overview[viewMoreStart:])
-	}
-
-	advancedStart := strings.Index(body, `id="tab-panel-advanced"`)
-	if advancedStart == -1 {
-		t.Fatalf("could not find tab-panel-advanced in body")
-	}
-	advancedPanel := body[advancedStart:]
-	if !strings.Contains(advancedPanel, "Deploy to Server") {
-		t.Errorf("Advanced tab must contain 'Deploy to Server', got: %s", advancedPanel)
+	if strings.Contains(body, "Game-001") || strings.Contains(body, "Game-002") {
+		t.Errorf("Game page for game 1 must not show other games, got body: %s", body)
 	}
 }
