@@ -76,6 +76,10 @@ type ActivityHistoryRow struct {
 	StartTime      time.Time
 	Duration       time.Duration
 	SessionID      int64
+	// ExitCode and CrashReason are shown on crashed rows; CrashReason is
+	// derived by SessionCrashReason, never stored.
+	ExitCode    int32
+	CrashReason string
 }
 
 // activityStatusOptions is the fixed Session.status vocabulary

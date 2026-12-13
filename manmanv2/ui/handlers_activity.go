@@ -292,6 +292,8 @@ func (app *App) buildActivityPageData(ctx context.Context, r *http.Request) Acti
 			StartTime:      time.Unix(session.GetStartedAt(), 0),
 			Duration:       activitySessionDuration(session),
 			SessionID:      session.SessionId,
+			ExitCode:       session.GetExitCode(),
+			CrashReason:    pages.SessionCrashReason(session.Status, session.GetExitCode()),
 		})
 	}
 
