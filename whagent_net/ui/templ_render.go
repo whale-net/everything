@@ -57,12 +57,12 @@ func RenderTempl(w http.ResponseWriter, r *http.Request, title string, component
 // presence directly against production code, mirroring the other two
 // UIs' identical split.
 func buildHead() string {
-	return `<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.3/dist/index.global.js"></script>
+	return `<script src="` + htmxbase.TailwindBrowserURL + `"></script>
 <style type="text/tailwindcss"></style>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.6.18/daisyui.css">
+<link rel="stylesheet" href="` + htmxbase.DaisyUICSSURL + `">
 <style>` + htmxui.ThemesCSS + `</style>
 <style>` + chatMarkdownCSS + `</style>
-<script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.0/dist/ext/hx-sse.min.js"></script>`
+<script src="` + htmxbase.HTMXSSEExtURL + `"></script>`
 }
 
 // chatMarkdownCSS gives goldmark-rendered markdown (components/session.templ's

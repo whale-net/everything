@@ -19,7 +19,8 @@ load('ext://namespace', 'namespace_create')
 load('../tools/tilt/common.tilt',
      'setup_dev_util', 'setup_rabbitmq', 'setup_rabbitmq_mqtt_plugin',
      'setup_postgres', 'build_images_from_apps', 'detect_platform',
-     'get_watch_paths', 'print_startup_banner', 'print_footer_info')
+     'get_watch_paths', 'print_startup_banner', 'print_footer_info',
+     'TIMESCALEDB_IMAGE')
 
 # ===========================
 # Configuration
@@ -89,7 +90,7 @@ mqtt_url = 'tcp://rabbitmq-dev-mqtt.{}.svc.cluster.local:{}'.format(
 
 # PostgreSQL with TimescaleDB extension available
 db_info = setup_postgres(namespace, resource_name='postgres-dev',
-                         image='timescale/timescaledb:latest-pg16')
+                         image=TIMESCALEDB_IMAGE)
 
 local_resource(
     'leaflab-db-create',

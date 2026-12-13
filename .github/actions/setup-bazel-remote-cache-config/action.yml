@@ -109,7 +109,9 @@ runs:
             echo "common --experimental_remote_downloader=${DOWNLOADER_URL}" >> "$OUTPUT_PATH"
             echo "common --experimental_remote_downloader_local_fallback" >> "$OUTPUT_PATH"
 
-            if [[ -n "$CACHE_USER" && -n "$CACHE_PASSWORD" ]]; then
+            # --remote_header already applies to downloader requests; adding a
+            # second Authorization header makes nginx reject them with a 400.
+            if [[ -n "$CACHE_USER" && -n "$CACHE_PASSWORD" && ! "$CACHE_URL" =~ ^grpcs?:// ]]; then
               AUTH_BASE64=$(printf '%s' "${CACHE_USER}:${CACHE_PASSWORD}" | base64 -w 0)
               echo "::add-mask::${AUTH_BASE64}"
               echo "common --remote_downloader_header=Authorization=\"Basic ${AUTH_BASE64}\"" >> "$OUTPUT_PATH"

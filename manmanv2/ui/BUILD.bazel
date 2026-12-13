@@ -83,6 +83,7 @@ go_test(
     size = "small",
     srcs = [
         "deployment_actions_acceptance_test.go",
+        "grpc_client_volume_test.go",
         "handlers_activity_live_test.go",
         "handlers_activity_test.go",
         "handlers_backup_run_detail_test.go",

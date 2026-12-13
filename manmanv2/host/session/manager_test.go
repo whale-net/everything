@@ -244,3 +244,49 @@ func TestVolumeTypePassedToDocker(t *testing.T) {
 		})
 	}
 }
+
+func TestVolumeMountSpecReadOnly(t *testing.T) {
+	sm := &SessionManager{environment: "dev", hostDataDir: "/host/data"}
+	ro := map[string]string{VolumeOptionReadOnly: "true"}
+
+	tests := []struct {
+		name         string
+		vol          VolumeMount
+		wantMount    string
+		wantInternal string
+	}{
+		{
+			name:         "read-only bind",
+			vol:          VolumeMount{Name: "cfg", ContainerPath: "/cfg", VolumeType: "bind", Options: ro},
+			wantMount:    "/host/data/sgc-dev-7/cfg:/cfg:ro",
+			wantInternal: "/internal/sgc-dev-7/cfg",
+		},
+		{
+			name:      "read-only named",
+			vol:       VolumeMount{Name: "cfg", ContainerPath: "/cfg", VolumeType: "named", Options: ro},
+			wantMount: "manman-sgc-dev-7-cfg:/cfg:ro",
+		},
+		{
+			name:         "writable bind",
+			vol:          VolumeMount{Name: "data", ContainerPath: "/data", HostSubpath: "d"},
+			wantMount:    "/host/data/sgc-dev-7/d:/data",
+			wantInternal: "/internal/sgc-dev-7/d",
+		},
+		{
+			name:      "named with read_only false",
+			vol:       VolumeMount{Name: "data", ContainerPath: "/data", VolumeType: "named", Options: map[string]string{VolumeOptionReadOnly: "false"}},
+			wantMount: "manman-sgc-dev-7-data:/data",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mount, internal := sm.volumeMountSpec(7, "/internal/sgc-dev-7", sm.getSGCHostDir(7), tt.vol)
+			if mount != tt.wantMount {
+				t.Errorf("mount = %q, want %q", mount, tt.wantMount)
+			}
+			if internal != tt.wantInternal {
+				t.Errorf("internal path = %q, want %q", internal, tt.wantInternal)
+			}
+		})
+	}
+}
