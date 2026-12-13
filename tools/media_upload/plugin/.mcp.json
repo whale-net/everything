@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "media-upload-mcp-prod": {
+      "type": "http",
+      "url": "https://mcp.media-upload.whalenet.app",
+      "oauth": { "clientId": "media-upload-claude-code", "callbackPort": 8765 }
+    }
+  }
+}

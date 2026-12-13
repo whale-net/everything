@@ -70,10 +70,13 @@ runs:
           if [[ "$HAS_REMOTE_CACHE" = "true" ]]; then
             echo "Setting up Bazel remote cache..."
 
+            # `common`, not `build`: `bazel query` fetches external repos but
+            # doesn't inherit build options, and the downloader requires
+            # --remote_cache on the same command.
             # Check if CACHE_URL is gRPC (grpc:// or grpcs://) vs HTTP (http:// or https://)
             if [[ "$CACHE_URL" =~ ^grpcs?:// ]]; then
-              echo "build --remote_cache=${CACHE_URL}" >> "$OUTPUT_PATH"
-              echo "build --remote_upload_local_results=true" >> "$OUTPUT_PATH"
+              echo "common --remote_cache=${CACHE_URL}" >> "$OUTPUT_PATH"
+              echo "common --remote_upload_local_results=true" >> "$OUTPUT_PATH"
               if [[ -n "$CACHE_USER" && -n "$CACHE_PASSWORD" ]]; then
                 AUTH_BASE64=$(printf '%s' "${CACHE_USER}:${CACHE_PASSWORD}" | base64 -w 0)
                 # Mask the encoded credential in logs too: it's trivially
@@ -82,7 +85,7 @@ runs:
                 # (e.g. --announce_rc's "Inherited 'build' options" banner)
                 # would otherwise leak it verbatim.
                 echo "::add-mask::${AUTH_BASE64}"
-                echo "build --remote_header=Authorization=\"Basic ${AUTH_BASE64}\"" >> "$OUTPUT_PATH"
+                echo "common --remote_header=Authorization=\"Basic ${AUTH_BASE64}\"" >> "$OUTPUT_PATH"
               fi
             else
               # HTTP-based remote cache: embed credentials in URL
@@ -92,8 +95,8 @@ runs:
                 CACHE_URL="${PROTOCOL}://${CACHE_USER}:${CACHE_PASSWORD}@${HOST_PATH}"
                 echo "::add-mask::${CACHE_URL}"
               fi
-              echo "build --remote_cache=${CACHE_URL}" >> "$OUTPUT_PATH"
-              echo "build --remote_upload_local_results=true" >> "$OUTPUT_PATH"
+              echo "common --remote_cache=${CACHE_URL}" >> "$OUTPUT_PATH"
+              echo "common --remote_upload_local_results=true" >> "$OUTPUT_PATH"
             fi
 
             echo "✅ Remote cache configured"
@@ -102,12 +105,14 @@ runs:
           if [[ "$HAS_REMOTE_DOWNLOADER" = "true" ]]; then
             echo "Setting up Bazel remote asset downloader..."
 
-            echo "build --experimental_remote_downloader=${DOWNLOADER_URL}" >> "$OUTPUT_PATH"
+            # Fall back to direct download if the cache is unreachable.
+            echo "common --experimental_remote_downloader=${DOWNLOADER_URL}" >> "$OUTPUT_PATH"
+            echo "common --experimental_remote_downloader_local_fallback" >> "$OUTPUT_PATH"
 
             if [[ -n "$CACHE_USER" && -n "$CACHE_PASSWORD" ]]; then
               AUTH_BASE64=$(printf '%s' "${CACHE_USER}:${CACHE_PASSWORD}" | base64 -w 0)
               echo "::add-mask::${AUTH_BASE64}"
-              echo "build --remote_downloader_header=Authorization=\"Basic ${AUTH_BASE64}\"" >> "$OUTPUT_PATH"
+              echo "common --remote_downloader_header=Authorization=\"Basic ${AUTH_BASE64}\"" >> "$OUTPUT_PATH"
             fi
 
             echo "✅ Remote asset downloader configured"
