@@ -70,9 +70,15 @@ func TestHandleBackupRunDetail_CompletedRunRendersStatusS3SizeAndActions(t *test
 		t.Fatalf("status = %d, want %d; body: %s", code, http.StatusOK, body)
 	}
 
-	for _, want := range []string{"completed", "s3://backups/run-1.tar.gz", "2.0 MB", "Flush database", "Snapshot volume", "scheduled", `href="/backups/runs/1/download"`, "Download"} {
+	for _, want := range []string{"completed", "s3://backups/run-1.tar.gz", "2.0 MB", "Flush database", "Snapshot volume", "scheduled", "Download", "Restore to deployment", `data-unsupported="true"`, "Not yet supported"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expected %q in rendered detail page, got: %s", want, body)
+		}
+	}
+	// Snapshot download and restore are deferred: no enabled link or action.
+	for _, forbidden := range []string{`href="/backups/runs/1/download"`, `hx-post="/backups/runs/1/restore"`} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("expected no enabled %q in rendered detail page, got: %s", forbidden, body)
 		}
 	}
 }

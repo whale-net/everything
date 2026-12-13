@@ -27,6 +27,12 @@ func (h *ConfigurationPatchHandler) CreateConfigurationPatch(ctx context.Context
 		PatchContent: stringPtr(req.PatchContent),
 		PatchFormat:  req.PatchFormat,
 		PatchOrder:   int(req.PatchOrder),
+		VolumeID:     normalizeVolumeID(req.VolumeId),
+		PathOverride: normalizePathOverride(req.PathOverride),
+	}
+
+	if err := h.validatePatchTargets(ctx, patch); err != nil {
+		return nil, err
 	}
 
 	patch, err := h.repo.Create(ctx, patch)
@@ -48,6 +54,17 @@ func (h *ConfigurationPatchHandler) UpdateConfigurationPatch(ctx context.Context
 	patch.PatchContent = stringPtr(req.PatchContent)
 	patch.PatchFormat = req.PatchFormat
 	patch.PatchOrder = int(req.PatchOrder)
+	// Unset fields keep the current target; set-to-zero/empty clears it.
+	if req.VolumeId != nil {
+		patch.VolumeID = normalizeVolumeID(req.VolumeId)
+	}
+	if req.PathOverride != nil {
+		patch.PathOverride = normalizePathOverride(req.PathOverride)
+	}
+
+	if err := h.validatePatchTargets(ctx, patch); err != nil {
+		return nil, err
+	}
 
 	if err := h.repo.Update(ctx, patch); err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to update configuration patch: %v", err)
@@ -131,4 +148,57 @@ func patchToProto(p *manman.ConfigurationPatch) *pb.ConfigurationPatch {
 	}
 
 	return proto
+}
+
+// validatePatchTargets rejects a write that would leave patches for the same
+// file (strategy) at the same level/entity with differing volume_id or
+// path_override. candidate is the patch as it would be persisted.
+func (h *ConfigurationPatchHandler) validatePatchTargets(ctx context.Context, candidate *manman.ConfigurationPatch) error {
+	siblings, err := h.repo.ListByStrategyAndEntity(ctx, candidate.StrategyID, candidate.PatchLevel, candidate.EntityID)
+	if err != nil {
+		return status.Errorf(codes.Internal, "failed to load sibling patches: %v", err)
+	}
+	for _, s := range siblings {
+		if candidate.PatchID != 0 && s.PatchID == candidate.PatchID {
+			continue
+		}
+		if !int64PtrEqual(s.VolumeID, candidate.VolumeID) || !stringPtrEqual(s.PathOverride, candidate.PathOverride) {
+			return status.Errorf(codes.InvalidArgument,
+				"patch target (volume_id, path_override) conflicts with patch %d for the same file at %s level; all patches for one file at one level must share a target",
+				s.PatchID, candidate.PatchLevel)
+		}
+	}
+	return nil
+}
+
+// normalizeVolumeID maps an unset or zero volume id to nil (strategy default).
+func normalizeVolumeID(v *int64) *int64 {
+	if v == nil || *v == 0 {
+		return nil
+	}
+	id := *v
+	return &id
+}
+
+// normalizePathOverride maps an unset or empty path override to nil (strategy default).
+func normalizePathOverride(v *string) *string {
+	if v == nil || *v == "" {
+		return nil
+	}
+	p := *v
+	return &p
+}
+
+func int64PtrEqual(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func stringPtrEqual(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }

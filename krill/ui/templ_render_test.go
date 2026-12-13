@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whale-net/everything/libs/go/htmxbase"
 	"github.com/whale-net/everything/libs/go/htmxui"
 )
 
@@ -18,7 +19,7 @@ import (
 func TestBuildHead_ThemesCSSLoadsAfterDaisyUI(t *testing.T) {
 	head := buildHead()
 
-	daisyUIIdx := strings.Index(head, `<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui`)
+	daisyUIIdx := strings.Index(head, `<link rel="stylesheet" href="`+htmxbase.DaisyUICSSURL)
 	themesIdx := strings.Index(head, "<style>"+htmxui.ThemesCSS+"</style>")
 	if daisyUIIdx < 0 {
 		t.Fatalf("expected the pinned daisyUI stylesheet in head, got: %s", head)
@@ -38,8 +39,8 @@ func TestBuildHead_ThemesCSSLoadsAfterDaisyUI(t *testing.T) {
 func TestBuildHead_PinsTheSameVersionsAsTheRestOfTheRepo(t *testing.T) {
 	head := buildHead()
 	for _, want := range []string{
-		"@tailwindcss/browser@4.3.3",
-		"daisyui@5.6.18",
+		htmxbase.TailwindBrowserURL,
+		htmxbase.DaisyUICSSURL,
 	} {
 		if !strings.Contains(head, want) {
 			t.Errorf("expected pinned %s in head, got: %s", want, head)

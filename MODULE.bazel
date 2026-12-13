@@ -120,11 +120,14 @@ http_file(
 )
 
 # OpenAPI Generator CLI for client code generation
+# renovate: datasource=maven depName=org.openapitools:openapi-generator-cli
+OPENAPI_GENERATOR_VERSION = "7.10.0"
+
 http_file(
     name = "openapi_generator_cli",
     downloaded_file_path = "openapi-generator-cli.jar",
     sha256 = "615e014705af34861e789e0b2a11075d3c80db134f881e937265479a4a83996e",
-    urls = ["https://repo1.maven.org/maven2/org/openapitools/openapi-generator-cli/7.10.0/openapi-generator-cli-7.10.0.jar"],
+    urls = ["https://repo1.maven.org/maven2/org/openapitools/openapi-generator-cli/{v}/openapi-generator-cli-{v}.jar".format(v = OPENAPI_GENERATOR_VERSION)],
 )
 
 # SteamCMD for game server management
@@ -177,15 +180,21 @@ http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "ht
 # The version string is used to locate compiler include directories at analysis time:
 #   lib/gcc/xtensa-esp-elf/{version}/include
 # (See tools/firmware/cc_toolchain_config.bzl for details.)
+# renovate: datasource=github-releases depName=espressif/crosstool-NG extractVersion=^esp-(?<version>.+)$ versioning=loose
+XTENSA_GCC_RELEASE = "15.2.0_20251204"
+
 http_archive(
     name = "xtensa_esp_elf_linux64",
     build_file = "//tools/firmware/esp32:xtensa_toolchain.BUILD",
     sha256 = "3d50f5cd5f173acfd524e07c1cd69bc99585731a415ca2e5bce879997fe602b8",
     strip_prefix = "xtensa-esp-elf",
-    urls = ["https://github.com/espressif/crosstool-NG/releases/download/esp-15.2.0_20251204/xtensa-esp-elf-15.2.0_20251204-x86_64-linux-gnu.tar.xz"],
+    urls = ["https://github.com/espressif/crosstool-NG/releases/download/esp-{v}/xtensa-esp-elf-{v}-x86_64-linux-gnu.tar.xz".format(v = XTENSA_GCC_RELEASE)],
 )
 
-# ── PubSubClient 2.8 (MQTT client for Arduino) ───────────────────────────────
+# ── PubSubClient (MQTT client for Arduino) ───────────────────────────────────
+# renovate: datasource=github-tags depName=knolleary/pubsubclient extractVersion=^v(?<version>.+)$ versioning=loose
+PUBSUBCLIENT_VERSION = "2.8"
+
 http_archive(
     name = "pubsubclient",
     build_file_content = """
@@ -203,20 +212,23 @@ cc_library(
 )
 """,
     sha256 = "837891318c255e1840917c4d1afe831d4e960375951cd2acfe15e0525b35fa8e",
-    strip_prefix = "pubsubclient-2.8",
-    urls = ["https://github.com/knolleary/pubsubclient/archive/refs/tags/v2.8.zip"],
+    strip_prefix = "pubsubclient-{}".format(PUBSUBCLIENT_VERSION),
+    urls = ["https://github.com/knolleary/pubsubclient/archive/refs/tags/v{}.zip".format(PUBSUBCLIENT_VERSION)],
 )
 
 # ── Arduino ESP32 3.3.7 (ESP-IDF v5.5.2) ─────────────────────────────────────
 # Release is split into two archives:
 #   arduino_esp32      — framework sources: cores/, libraries/, variants/, tools/partitions/
 #   arduino_esp32_libs — precompiled SDK:   include/, lib/*.a, ld/*.ld, bin/bootloader_*.elf
+# renovate: datasource=github-releases depName=espressif/arduino-esp32
+ARDUINO_ESP32_VERSION = "3.3.7"
+
 http_archive(
     name = "arduino_esp32",
     build_file = "//tools/firmware/esp32:arduino_core.BUILD",
     sha256 = "5267dc9a240daf4b8d26d3a1eb4c4f1dc8a40d43d527e6f6ce08cb6baaf6efac",
-    strip_prefix = "esp32-core-3.3.7",
-    urls = ["https://github.com/espressif/arduino-esp32/releases/download/3.3.7/esp32-core-3.3.7.zip"],
+    strip_prefix = "esp32-core-{}".format(ARDUINO_ESP32_VERSION),
+    urls = ["https://github.com/espressif/arduino-esp32/releases/download/{v}/esp32-core-{v}.zip".format(v = ARDUINO_ESP32_VERSION)],
 )
 
 http_archive(
@@ -224,7 +236,7 @@ http_archive(
     build_file = "//tools/firmware/esp32:arduino_libs.BUILD",
     sha256 = "913cffb43e7fdd8f8ddcd045908fa49f98dfff28832706c850b66fe9ab324bd7",
     strip_prefix = "esp32-libs",
-    urls = ["https://github.com/espressif/arduino-esp32/releases/download/3.3.7/esp32-libs-3.3.7.zip"],
+    urls = ["https://github.com/espressif/arduino-esp32/releases/download/{v}/esp32-libs-{v}.zip".format(v = ARDUINO_ESP32_VERSION)],
 )
 
 # ── Toolchain registration ───────────────────────────────────────────────────
@@ -258,12 +270,15 @@ exports_files(["python"])
 # release_helper_go (a go_binary this repo cross-compiles per target
 # platform via rules_oci's own transition, needing no separate per-arch
 # fetch -- see tools/release_helper_go/BUILD.bazel's release_helper_go_tar).
+# renovate: datasource=github-releases depName=helm/helm extractVersion=^v(?<version>.+)$
+HELM_VERSION = "3.16.4"
+
 http_archive(
     name = "helm_cli_linux_amd64",
     build_file_content = """exports_files(["helm"])""",
     sha256 = "fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179",
     strip_prefix = "linux-amd64",
-    urls = ["https://get.helm.sh/helm-v3.16.4-linux-amd64.tar.gz"],
+    urls = ["https://get.helm.sh/helm-v{}-linux-amd64.tar.gz".format(HELM_VERSION)],
 )
 
 http_archive(
@@ -271,7 +286,7 @@ http_archive(
     build_file_content = """exports_files(["helm"])""",
     sha256 = "d3f8f15b3d9ec8c8678fbf3280c3e5902efabe5912e2f9fcf29107efbc8ead69",
     strip_prefix = "linux-arm64",
-    urls = ["https://get.helm.sh/helm-v3.16.4-linux-arm64.tar.gz"],
+    urls = ["https://get.helm.sh/helm-v{}-linux-arm64.tar.gz".format(HELM_VERSION)],
 )
 
 # Pycross setup for cross-platform Python dependency management
@@ -310,7 +325,11 @@ use_repo(lock_repos, "pypi")
 # Go setup
 
 go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
-go_sdk.download(version = "1.25.0")
+# Keep in step with the `go` directive in go.mod (Renovate groups them).
+# renovate: datasource=golang-version depName=go
+GO_SDK_VERSION = "1.25.0"
+
+go_sdk.download(version = GO_SDK_VERSION)
 
 # Go dependencies - Automated via go_deps.from_file
 go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
