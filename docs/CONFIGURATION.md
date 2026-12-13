@@ -106,6 +106,9 @@ It calls `.github/actions/setup-bazel-remote-cache-config`, which writes
 - If `BAZEL_REMOTE_DOWNLOADER_URL` is set (a `grpc://` or `grpcs://` Remote
   Asset API endpoint), it adds `--experimental_remote_downloader` with the same
   credentials, so `http_archive`/`http_file` downloads go through the cache.
+  All generated lines are `common` options (not `build`) so `bazel query`,
+  which also fetches external repos, uses the cache and downloader too. If the cache is unreachable, Bazel falls
+  back to downloading directly (`--experimental_remote_downloader_local_fallback`).
 - With neither set, it writes an empty stub.
 
 Release builds use `--config=ci-images`, which overrides
