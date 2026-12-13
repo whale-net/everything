@@ -114,7 +114,7 @@ jobs:
 
           # Checksums below must be updated with the version.
           # renovate: datasource=github-releases depName=fullstorydev/grpcurl extractVersion=^v(?<version>.+)$
-          GRPCURL_VERSION="1.9.3"
+          GRPCURL_VERSION="1.9.4"
           grpcurl_checksum() {
             case "$1" in
               linux_x86_64) echo "a926b62a85787ccf73ef8736b3ae554f1242e39d92bb8767a79d6dd23b11d1d5" ;;

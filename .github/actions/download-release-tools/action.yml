@@ -207,7 +207,7 @@ runs:
           # actual download URL.
           # Checksums below must be updated with the version.
           # renovate: datasource=github-releases depName=fullstorydev/grpcurl extractVersion=^v(?<version>.+)$
-          GRPCURL_VERSION="1.9.3"
+          GRPCURL_VERSION="1.9.4"
           GRPCURL_BIN=""
           REGISTRY_TOKEN=""
 
