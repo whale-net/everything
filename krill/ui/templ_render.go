@@ -28,10 +28,10 @@ func buildHead() string {
 if(!t){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'night':'light';}
 document.documentElement.setAttribute('data-theme',t);})();
 </script>
-<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.3/dist/index.global.js"></script>
+<script src="`+htmxbase.TailwindBrowserURL+`"></script>
 <style type="text/tailwindcss">
 </style>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.6.18/daisyui.css">
+<link rel="stylesheet" href="`+htmxbase.DaisyUICSSURL+`">
 <style>%s</style>
 <style>%s</style>
 <script>%s</script>
