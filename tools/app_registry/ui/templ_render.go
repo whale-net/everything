@@ -60,9 +60,9 @@ func RenderTempl(w http.ResponseWriter, r *http.Request, title string, component
 // assert the load order directly against production code instead of a
 // duplicated literal.
 func buildHead() string {
-	return fmt.Sprintf(`<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.3/dist/index.global.js"></script>
+	return fmt.Sprintf(`<script src="`+htmxbase.TailwindBrowserURL+`"></script>
 <style type="text/tailwindcss"></style>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.6.18/daisyui.css">
-<script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.0/dist/ext/hx-sse.min.js"></script>
+<link rel="stylesheet" href="`+htmxbase.DaisyUICSSURL+`">
+<script src="`+htmxbase.HTMXSSEExtURL+`"></script>
 <style>%s</style>`, htmxui.ThemesCSS)
 }
