@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "action_definition.go",
         "action_execution.go",
+        "action_scope.go",
         "api.go",
         "backup.go",
         "backup_config.go",
