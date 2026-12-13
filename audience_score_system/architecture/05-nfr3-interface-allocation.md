@@ -299,6 +299,11 @@ both surfaces call:
   `store.ResearchStore.SaveNote`'s own transaction so thread creation and
   note insert commit atomically -- gated by `store.CanWrite` on both
   surfaces.
+- **Thread rename (issue #2064):** `rename_research_thread`
+  (`mcp/tools/research.go`) is MCP-only for now; it calls
+  `store.ThreadStore.Rename` under `store.CanWrite`. Uniqueness is the same
+  `research_thread_natural_key` index (migration 017) `FindOrCreate`
+  converges on, so a colliding title is rejected rather than merged.
 - **Relation-typed save (FR5):** `save_research_note` (issue #1938) and
   `HandleSaveNote`'s relation picker (issue #1945) both write through the
   same `store.ResearchStore.SaveNote` call (its `Relations` field), under
