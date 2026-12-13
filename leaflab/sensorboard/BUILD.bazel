@@ -42,7 +42,7 @@ esp32_firmware(
 # Credentials survive firmware reflashes.
 #
 # Usage:
-#   bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 wifi_ssid=MySSID wifi_pass=MyPass mqtt_host=192.168.1.42
+#   bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 --wifi-ssid MySSID --wifi-pass MyPass mqtt_host=192.168.1.42
 
 write_file(
     name = "provision_wrapper_gen",
@@ -129,6 +129,13 @@ sh_binary(
 )
 
 # ── Flash layout tests ───────────────────────────────────────────────────────
+
+py_test(
+    name = "provision_test",
+    srcs = ["provision_test.py"],
+    main = "provision_test.py",
+    data = ["provision.py"],
+)
 
 py_test(
     name = "flash_layout_test",

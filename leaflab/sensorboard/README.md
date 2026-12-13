@@ -38,10 +38,17 @@ Credentials are stored in the ESP32's NVS partition, separate from the firmware 
 
 ```bash
 bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 \
-  wifi_ssid=MySSID wifi_pass=MyPassword mqtt_host=192.168.1.42 mqtt_port=1883
+  --wifi-ssid MySSID --wifi-pass MyPassword --api-host api.example.com \
+  --enrol-code ABC123 --dev-ota on
 ```
 
-Run this once. Re-run if credentials change. `mqtt_host` and `mqtt_port` are optional — omitting `mqtt_host` enables WiFi-only mode (no MQTT publishing).
+The tool reads the board's NVS partition (0x9000), changes only the settings you name, and writes it back. Anything not named (pushed sensor config in `config`, the current `dev_ota` in `update`) is left as it was. It never writes the identity partition.
+
+- Set: `--wifi-ssid`, `--wifi-pass`, `--api-host`, `--enrol-code` (namespace `creds`), `--dev-ota on|off` (namespace `update`, key `dev_ota`).
+- Clear: `--clear KEY` (repeatable), e.g. `--clear enrol_code --clear dev_ota`.
+- Other `creds` keys: positional `key=value`, e.g. `mqtt_host=192.168.1.42`.
+
+Test: `bazel test //leaflab/sensorboard:provision_test`.
 
 ### Alternative: compile-time credentials (boards without NVS)
 
