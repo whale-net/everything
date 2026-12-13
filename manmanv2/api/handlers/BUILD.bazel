@@ -177,6 +177,7 @@ go_test(
         "session_env_render_test.go",
         "session_restart_consumer_test.go",
         "session_test.go",
+        "volume_test.go",
         "workshop_cache_status_consumer_test.go",
     ],
     embed = [":handlers"],

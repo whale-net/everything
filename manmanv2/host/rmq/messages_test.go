@@ -300,3 +300,24 @@ func keysOf(m map[string]interface{}) []string {
 	}
 	return keys
 }
+
+func TestVolumeOptions_DecodesStringAndBool(t *testing.T) {
+	data := []byte(`{"name":"cfg","container_path":"/cfg","options":{"a":"true","b":true,"c":3,"d":null}}`)
+	var v rmq.VolumeMountMessage
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	want := map[string]string{"a": "true", "b": "true", "c": "3", "d": ""}
+	if len(v.Options) != len(want) {
+		t.Fatalf("options = %v, want %v", v.Options, want)
+	}
+	for k, w := range want {
+		if v.Options[k] != w {
+			t.Errorf("options[%q] = %q, want %q", k, v.Options[k], w)
+		}
+	}
+
+	if err := json.Unmarshal([]byte(`{"options":{"x":[1]}}`), &v); err == nil {
+		t.Error("expected error for array option value")
+	}
+}

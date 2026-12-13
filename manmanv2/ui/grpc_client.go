@@ -346,7 +346,7 @@ func (c *ControlClient) ListGameConfigVolumes(ctx context.Context, configID int6
 }
 
 // UpdateGameConfigVolume updates an existing volume
-func (c *ControlClient) UpdateGameConfigVolume(ctx context.Context, volumeID int64, name, description, containerPath, hostSubpath string, readOnly bool) (*manmanpb.GameConfigVolume, error) {
+func (c *ControlClient) UpdateGameConfigVolume(ctx context.Context, volumeID int64, name, description, containerPath, hostSubpath, volumeType string, readOnly bool) (*manmanpb.GameConfigVolume, error) {
 	resp, err := c.api.UpdateGameConfigVolume(ctx, &manmanpb.UpdateGameConfigVolumeRequest{
 		VolumeId:      volumeID,
 		Name:          name,
@@ -354,6 +354,7 @@ func (c *ControlClient) UpdateGameConfigVolume(ctx context.Context, volumeID int
 		ContainerPath: containerPath,
 		HostSubpath:   hostSubpath,
 		ReadOnly:      readOnly,
+		VolumeType:    volumeType,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to update game config volume: %w", err)
