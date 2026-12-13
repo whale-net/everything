@@ -565,33 +565,12 @@ func (sm *SessionManager) createGameContainer(ctx context.Context, state *State,
 	// - chown to specific UID (e.g., 1000): Doesn't work for multi-container scenarios
 	// - User namespaces: Adds complexity and may not be compatible with all game server images
 	for _, vol := range cmd.Volumes {
-		var mountStr string
-		
-		if vol.VolumeType == "named" {
-			// Use Docker named volume (auto-initialized with container's files on first use)
-			volumeName := sm.getNamedVolumeName(state.SGCID, vol.Name)
-			mountStr = fmt.Sprintf("%s:%s", volumeName, vol.ContainerPath)
-			slog.Info("using named volume", "volume", volumeName, "container_path", vol.ContainerPath)
-		} else {
-			// Use bind mount (default behavior)
-			subDir := vol.HostSubpath
-			if subDir == "" {
-				subDir = vol.Name
-			}
-
-			internalPath := filepath.Join(sgcInternalDir, strings.TrimPrefix(subDir, "/"))
+		mountStr, internalPath := sm.volumeMountSpec(state.SGCID, sgcInternalDir, sgcHostDir, vol)
+		if internalPath != "" {
 			if err := os.MkdirAll(internalPath, 0777); err != nil {
 				return "", fmt.Errorf("failed to create volume directory %s: %w", internalPath, err)
 			}
-
-			hostPath := filepath.Join(sgcHostDir, strings.TrimPrefix(subDir, "/"))
-			mountStr = fmt.Sprintf("%s:%s", hostPath, vol.ContainerPath)
 		}
-		
-		if vol.IsReadOnly() {
-			mountStr += ":ro"
-		}
-
 		volumes = append(volumes, mountStr)
 	}
 
@@ -616,6 +595,29 @@ func (sm *SessionManager) createGameContainer(ctx context.Context, state *State,
 	}
 
 	return sm.dockerClient.CreateContainer(ctx, config)
+}
+
+// volumeMountSpec returns the Docker mount string for vol and, for bind mounts,
+// the internal directory that must exist before the container starts.
+func (sm *SessionManager) volumeMountSpec(sgcID int64, sgcInternalDir, sgcHostDir string, vol VolumeMount) (mountStr, internalPath string) {
+	if vol.VolumeType == "named" {
+		// Docker named volumes are auto-initialized with the image's files on first use.
+		volumeName := sm.getNamedVolumeName(sgcID, vol.Name)
+		mountStr = fmt.Sprintf("%s:%s", volumeName, vol.ContainerPath)
+		slog.Info("using named volume", "volume", volumeName, "container_path", vol.ContainerPath)
+	} else {
+		subDir := vol.HostSubpath
+		if subDir == "" {
+			subDir = vol.Name
+		}
+		internalPath = filepath.Join(sgcInternalDir, strings.TrimPrefix(subDir, "/"))
+		hostPath := filepath.Join(sgcHostDir, strings.TrimPrefix(subDir, "/"))
+		mountStr = fmt.Sprintf("%s:%s", hostPath, vol.ContainerPath)
+	}
+	if vol.IsReadOnly() {
+		mountStr += ":ro"
+	}
+	return mountStr, internalPath
 }
 
 func (sm *SessionManager) getNamedVolumeName(sgcID int64, volumeName string) string {
