@@ -105,6 +105,12 @@ service ArtifactRegistry {
   // ResolveBinaryURLResponse's doc comment.
   rpc ResolveBinaryURL(ResolveBinaryURLRequest) returns (ResolveBinaryURLResponse);
 
+  // Anonymous binary reads. A binary is "<domain>/<app>"; the registry is the
+  // only source of which binaries exist (no hardcoded list).
+  rpc ListBinaries(ListBinariesRequest) returns (ListBinariesResponse);
+  rpc ResolveBinary(ResolveBinaryRequest) returns (ResolveBinaryResponse);
+  rpc ResolvePromotedBinary(ResolvePromotedBinaryRequest) returns (ResolvePromotedBinaryResponse);
+
   // Phase AR-5: transactional version allocation, replacing git-tag scanning.
   rpc AllocateVersion(AllocateVersionRequest) returns (AllocateVersionResponse);
 

@@ -1025,3 +1025,21 @@ func (s *ArtifactServer) AdoptArtifact(ctx context.Context, req *pb.AdoptArtifac
 	)
 	return out, nil
 }
+
+// ListBinaries lists every distributable binary as "<domain>/<app>" with its
+// published platforms per version. Anonymous.
+func (s *ArtifactServer) ListBinaries(ctx context.Context, req *pb.ListBinariesRequest) (*pb.ListBinariesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "ListBinaries not implemented")
+}
+
+// ResolveBinary resolves "<domain>/<app>" + version + platform to a presigned
+// URL and the platform row's SHA-256. Anonymous.
+func (s *ArtifactServer) ResolveBinary(ctx context.Context, req *pb.ResolveBinaryRequest) (*pb.ResolveBinaryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "ResolveBinary not implemented")
+}
+
+// ResolvePromotedBinary resolves the version promoted to an environment,
+// optionally with its platform URL and SHA-256. Anonymous.
+func (s *ArtifactServer) ResolvePromotedBinary(ctx context.Context, req *pb.ResolvePromotedBinaryRequest) (*pb.ResolvePromotedBinaryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "ResolvePromotedBinary not implemented")
+}
