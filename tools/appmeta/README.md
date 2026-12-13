@@ -81,53 +81,25 @@ vanishing — which is exactly how the current drift went unnoticed.
 
 Shared types alone do not prevent drift; a rule attribute can still be added
 without anyone extending the proto. The enforcement is
-`//tools/appmeta:manifest_contract_test`, in both directions:
+`//tools/appmeta:manifest_contract_test`, a plain hermetic `bazel test`.
 
-1. **rule → proto** (`TestAllManifestsDecodeAgainstProto`): discover every
-   `app_metadata` / `helm_chart_metadata` target the same *shape* of query
-   `release_helper_go` uses for release discovery — `bazel query` for labels,
-   then `bazel cquery --output=starlark` over the providers — and unmarshal
-   each result with `DiscardUnknown: false`. Unlike `release_helper_go`'s
-   `ListAllApps`/`ListAllHelmCharts`, this query does **not** exclude
-   `testonly` targets: it needs to validate the fixture below, not release it.
-2. **proto → rule** (`TestFixtureLeavesNoFieldUnset` /
-   `TestChartFixtureLeavesNoFieldUnset`): the fixtures in `testdata/` call
-   `app_metadata` / `helm_chart_metadata` directly (not the `release_app` /
-   `release_helm_chart` macros) so they create no image/helm_chart targets,
-   and are marked `testonly = True` so `ListAllApps`/`ListAllHelmCharts`
-   exclude them from `plan --apps all` — a test fixture must never become a
-   real release. Each still sets every attribute on its rule (the chart
-   fixture composes the app fixture, so `apps`/`app_refs` are non-empty
-   too); assert the decoded message has no unset field, to catch a field
-   defined here that the rule never populates.
+The fixtures in `testdata/` call `app_metadata` / `helm_chart_metadata`
+directly (not the `release_app` / `release_helm_chart` macros), so they create
+no image/helm_chart targets, and are `testonly = True` so
+`ListAllApps`/`ListAllHelmCharts` never release them. Each sets every
+attribute on its rule (the chart fixture composes the app fixture, so
+`apps`/`app_refs` are non-empty). `TestFixtureLeavesNoFieldUnset` /
+`TestChartFixtureLeavesNoFieldUnset` decode the fixtures' built JSON, which
+checks both directions:
 
-Direction 2 is fully hermetic — it just reads the fixture's built metadata
-JSON as a `data` dependency, so it runs under a normal `bazel test`.
+1. **rule → proto**: decoding uses `DiscardUnknown: false`, so any key the
+   rule emits with no proto field fails with `unknown field "<name>"`.
+2. **proto → rule**: the decoded message must have no unset field, so a proto
+   field the rule never populates fails.
 
-Direction 1 needs a real `bazel query`/`cquery` against the whole checkout,
-which cannot run hermetically inside a sandboxed `bazel test` action: an
-action only sees its declared inputs, not the full source tree, and even
-with sandboxing disabled the test binary's working directory sits under
-Bazel's execroot/cache tree, which is not an ancestor of the real checkout —
-there is no path to walk up to find it. The one thing that does carry the
-real checkout path into a subprocess is `BUILD_WORKSPACE_DIRECTORY`, and
-Bazel only sets that for `bazel run`. So this target is tagged `manual`
-(same idiom as `//tools/scripts:test_cross_compilation`, excluded from
-`//tools/...` and `//...` wildcards) and must be invoked as:
-
-```
-bazel run //tools/appmeta:manifest_contract_test
-```
-
-`bazel test //tools/appmeta:manifest_contract_test` still runs and still
-exercises direction 2; direction 1 skips with an explanatory message rather
-than silently passing. CI invokes the target with `run`, not `test`, so
-direction 1 still executes on every build.
-
-Verified by deliberately adding an undeclared key to the metadata dict in
-`_app_metadata_impl` and confirming `TestAllManifestsDecodeAgainstProto`
-fails for every discovered target with `unknown field "<name>"`, then
-reverting.
+Because every app goes through the same rule implementation, the fixture
+covers all real apps as long as it sets every attribute — which is why
+"Adding a field" below requires extending it.
 
 ## Adding a field
 
