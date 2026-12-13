@@ -47,9 +47,9 @@ Columns:
 | `/games/create` | POST | `handleGameCreate` | Create game | mutation | Games tree header "Add game", [10-fleet](design/wireframes-spa/screens/10-fleet.html) |
 | `/games/` | GET, POST, DELETE | `handleGameDetail` | Game detail page and game/config sub-routes (see below) | page | Game page, [15-game](design/wireframes-spa/screens/15-game.html); quick look [14-fleet-game](design/wireframes-spa/screens/14-fleet-game.html) |
 | `/docs/config-strategies` | GET | `handleConfigStrategiesDocs` | Config strategy reference docs | page | Patch editor help link, [24-config-patches](design/wireframes-spa/screens/24-config-patches.html) |
-| `/servers` | GET | `handleServersRedirect` | Legacy servers list | redirect | retired -> redirect to /infrastructure (Servers, [50-servers](design/wireframes-spa/screens/50-servers.html)) |
-| `/servers/` | GET | `handleServerDetailRedirect` | Legacy server detail | redirect | retired -> redirect to /infrastructure?manage={id} (Servers quick look, [50-servers](design/wireframes-spa/screens/50-servers.html)) |
-| `/infrastructure` | GET | `handleInfrastructure` | Hosts list with manage panel | page | Servers, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/servers` | GET | `handleServers` | Servers page: hosts with status badges | page | Servers, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/servers/` | GET | `handleServers` | `/servers/{id}`: Servers page with that host's manage pane; deeper paths redirect to it | page | Servers manage pane, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure` | GET | `handleInfrastructure` | Legacy hosts list | redirect | retired -> redirect to /servers (or /servers/{id} for ?manage={id}) |
 | `/infrastructure/` | GET, POST | `handleInfrastructureAction` | Host drain/undrain/address/port ranges (see below) | mutation | Servers quick look, [50-servers](design/wireframes-spa/screens/50-servers.html) |
 | `/workshop` | GET | `handleWorkshopPage` | Workshop page (libraries, addons, installs tabs) | page | Workshop, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
 | `/workshop/library` | GET | `handleWorkshopLibraryRedirect` | Legacy library page | redirect | retired -> redirect to /workshop ([70-workshop](design/wireframes-spa/screens/70-workshop.html)) |
