@@ -8,7 +8,8 @@
 // `integration`, self-contained DDL, run explicitly with Docker.
 //
 // Run it explicitly (requires a working Docker daemon):
-//   bazel test //manmanv2/api/repository/postgres:action_integration_test --test_output=all
+//
+//	bazel test //manmanv2/api/repository/postgres:action_integration_test --test_output=all
 package postgres
 
 import (
@@ -89,6 +90,18 @@ const actionSchema = `
 		created_at TIMESTAMPTZ DEFAULT NOW(),
 		updated_at TIMESTAMPTZ DEFAULT NOW(),
 		UNIQUE(field_id, value)
+	);
+
+	-- Post-050 shape: per-row action edits append a scope version.
+	CREATE TABLE action_scope_versions (
+		definition_level VARCHAR(50) NOT NULL,
+		entity_id BIGINT NOT NULL,
+		version BIGINT NOT NULL CHECK (version > 0),
+		saved_by TEXT NOT NULL,
+		saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		snapshot JSONB NOT NULL,
+		reason TEXT,
+		PRIMARY KEY (definition_level, entity_id, version)
 	);
 `
 

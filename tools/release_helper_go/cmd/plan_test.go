@@ -1610,3 +1610,24 @@ func TestPlanCmd_FromResolvedPlanMalformedJSON(t *testing.T) {
 		t.Errorf("want 'not valid JSON' in stderr, got: %q", stderr)
 	}
 }
+
+func TestBuildPlanResultBinaries(t *testing.T) {
+	mk := func(domain, name, typ, bin string) AppMetadata {
+		return AppMetadata{AppManifest: &appmetapb.AppManifest{Domain: domain, Name: name, AppType: typ, BinaryTarget: bin}}
+	}
+	apps := []AppMetadata{
+		mk("tools", "release_helper", "cli", "//tools/release_helper_go:release_helper"),
+		mk("tools", "app-registry", "binary", "//tools/app_registry/cmd:app-registry"),
+		mk("tools", "media-upload", "cli", "//tools/media_upload:media-upload"),
+		mk("demo", "hello-go", "external-api", "//demo/hello_go:hello-go"),
+	}
+	res := buildPlanResult(apps, nil, nil, "v1", "workflow_dispatch", nil, nil)
+	if len(res.Binaries) != 3 {
+		t.Fatalf("want 3 binaries, got %+v", res.Binaries)
+	}
+	for _, b := range res.Binaries {
+		if b.App == "hello-go" || len(b.Platforms) == 0 || len(b.BazelTargets) != 1 {
+			t.Errorf("bad entry %+v", b)
+		}
+	}
+}
