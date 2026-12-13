@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"regexp"
 	"strings"
 	"sync"
@@ -464,7 +465,7 @@ func (s *ArtifactServer) ResolveBinaryURL(ctx context.Context, req *pb.ResolveBi
 		return nil, status.Error(codes.InvalidArgument, "version is required")
 	}
 
-	_, err := s.repo.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{
+	artifact, err := s.repo.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{
 		OwnerFullName: ownerFullName,
 		Kind:          repository.ArtifactKindBinary,
 		Version:       req.Version,
@@ -478,8 +479,21 @@ func (s *ArtifactServer) ResolveBinaryURL(ctx context.Context, req *pb.ResolveBi
 		return nil, err
 	}
 
+	// Prefer the recorded platform row's object key; fall back to the legacy
+	// bare-name layout for artifacts recorded before platform rows existed.
 	binaryKey := fmt.Sprintf("%s/%s/%s-%s-%s", req.Binary, req.Version, req.Binary, req.Os, req.Arch)
 	checksumKey := fmt.Sprintf("%s/%s/checksums.txt", req.Binary, req.Version)
+	plats, err := s.repo.Artifacts().ListBinaryPlatforms(ctx, artifact.ArtifactID)
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	for _, p := range plats {
+		if p.OS == req.Os && p.Arch == req.Arch && p.ObjectKey != "" {
+			binaryKey = p.ObjectKey
+			checksumKey = path.Dir(p.ObjectKey) + "/checksums.txt"
+			break
+		}
+	}
 
 	downloadURL, err := client.PresignPublicGetURL(ctx, binaryKey, resolveBinaryURLTTL)
 	if err != nil {
