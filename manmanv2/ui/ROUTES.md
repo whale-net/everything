@@ -30,7 +30,7 @@ Columns:
 | `/auth/callback` | GET | `auth.HandleCallback` | OIDC callback | auth/infra | internal fragment kept |
 | `/auth/logout` | GET | `auth.HandleLogout` | Sign out | auth/infra | internal fragment kept (top bar user menu) |
 | `/select-server` | POST | `handleSelectServer` | Set selected_server_id cookie and return to referer | mutation | retired -> redirect to Referer; M10 has no global server selector (Servers list/quick look, [50-servers](design/wireframes-spa/screens/50-servers.html)) |
-| `/` | GET | `handleHome` | Dashboard home | page | retired -> redirect to /games (Games tree, [10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
+| `/` | GET | `handleRootRedirect` | Redirect to the Games tree (was Dashboard home) | redirect | retired -> redirect to /games (Games tree, [10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
 | `/sessions` | GET | `handleSessionsRedirect` | Legacy sessions list | redirect | retired -> redirect to /activity ([40-activity](design/wireframes-spa/screens/40-activity.html)) |
 | `/sessions/` | GET, POST | `handleSessionDetail` | Session detail page and its sub-routes (see below) | page | Session page, [41-session](design/wireframes-spa/screens/41-session.html) |
 | `/sessions/deployments/` | POST | `handleDeploymentAction` | Deployment row start/stop/restart (see below) | mutation | Games tree row actions and quick look, [10-fleet](design/wireframes-spa/screens/10-fleet.html), [12-fleet-paired](design/wireframes-spa/screens/12-fleet-paired.html); Deployment page header, [30-deployment](design/wireframes-spa/screens/30-deployment.html) |
@@ -42,7 +42,7 @@ Columns:
 | `/api/live/deployments` | GET | `handleDeploymentsLiveSSE` | Per-deployment live row status stream | SSE | internal fragment kept (Games tree live badges, [10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
 | `/activity` | GET | `handleActivity` | Fleet Live now / History | page | Activity, [40-activity](design/wireframes-spa/screens/40-activity.html) |
 | `/api/live/activity` | GET | `handleActivityLiveSSE` | Fleet-wide live status stream | SSE | internal fragment kept (Activity live list, [40-activity](design/wireframes-spa/screens/40-activity.html)) |
-| `/games` | GET | `handleGames` | Games list (expand=game id) | page | Games tree, [10-fleet](design/wireframes-spa/screens/10-fleet.html) (empty state [13-fleet-none](design/wireframes-spa/screens/13-fleet-none.html)) |
+| `/games` | GET | `handleGamesTree` | Games tree; `sel=game:N\|config:N\|deployment:N` selects the quick look, `pane=1` returns only the pane | page | Games tree, [10-fleet](design/wireframes-spa/screens/10-fleet.html) (empty state [13-fleet-none](design/wireframes-spa/screens/13-fleet-none.html)) |
 | `/games/new` | GET | `handleGameNew` | New-game form | fragment | Games tree header "Add game", [10-fleet](design/wireframes-spa/screens/10-fleet.html) |
 | `/games/create` | POST | `handleGameCreate` | Create game | mutation | Games tree header "Add game", [10-fleet](design/wireframes-spa/screens/10-fleet.html) |
 | `/games/` | GET, POST, DELETE | `handleGameDetail` | Game detail page and game/config sub-routes (see below) | page | Game page, [15-game](design/wireframes-spa/screens/15-game.html); quick look [14-fleet-game](design/wireframes-spa/screens/14-fleet-game.html) |
