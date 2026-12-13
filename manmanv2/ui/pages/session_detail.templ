@@ -17,6 +17,8 @@ type SessionDetailPageData struct {
 	Actions       []*manmanpb.ActionDefinition
 	Libraries     []*manmanpb.WorkshopLibrary
 	Installations []*manmanpb.WorkshopInstallation
+	// ServerName names the deployment's host; "" falls back to its id.
+	ServerName string
 }
 
 // actionButtonVariant maps an ActionDefinition's ButtonStyle (a manmanv2
@@ -65,7 +67,7 @@ func actionSubmitAttrs(action *manmanpb.ActionDefinition) templ.Attributes {
 }
 
 templ SessionDetail(data SessionDetailPageData) {
-	@components.Layout(data.Layout) {
+	@components.WorkspaceLayout(components.WorkspaceData{Layout: data.Layout, Active: components.SectionActivity}) {
 		<style>
 			[x-cloak] { display: none !important; }
 			.log-viewer-container {
@@ -105,43 +107,63 @@ templ SessionDetail(data SessionDetailPageData) {
 				border-radius: 4px;
 			}
 		</style>
+		@components.LevelPath(sessionLevelPath(data))
 		<div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
 			<div>
-				<div class="flex items-center gap-2 mb-2">
-					<span class="badge badge-info badge-soft">
-						🎮 SESSION
-					</span>
-					@htmxui.Badge(data.Session.Status, statusBadgeVariant(data.Session.Status), htmxui.BadgeSizeMD, true, nil)
+				<div class="flex flex-wrap items-center gap-2 mb-1">
+					<h1 class="text-2xl font-bold text-base-content">Session { fmt.Sprintf("%d", data.Session.SessionId) }</h1>
+					@components.StatusBadge(data.Session.Status)
+					if data.LiveLogs() {
+						<span class="badge badge-sm badge-info badge-soft" data-log-mode="live">Live logs</span>
+					} else {
+						<span class="badge badge-sm badge-neutral badge-soft" data-log-mode="historical">Historical logs</span>
+					}
 				</div>
-				<h1 class="text-3xl font-bold text-base-content">Session { fmt.Sprintf("%d", data.Session.SessionId) }</h1>
-				if data.Game != nil {
-					<p class="text-sm text-base-content/60 mt-1">{ data.Game.Name }</p>
+				if summary := sessionExitSummary(data.Session); summary != "" {
+					<p class="text-sm text-base-content/70" data-crash-summary>{ summary }</p>
 				}
 			</div>
 			<div class="flex flex-wrap gap-2">
 				if data.Session.Status == "running" {
 					<form method="POST" action={ templ.URL(fmt.Sprintf("/sessions/%d/stop", data.Session.SessionId)) } class="inline">
-						<button type="submit" class="btn btn-error">Stop Session</button>
+						<button type="submit" class="btn btn-error btn-sm">Stop Session</button>
 					</form>
 				}
 				if data.SGC != nil {
-					<a href={ templ.URL(fmt.Sprintf("/sgc/%d", data.SGC.ServerGameConfigId)) } class="btn btn-secondary btn-sm">View SGC</a>
+					<a href={ templ.SafeURL(components.DeploymentPageURL(data.SGC.ServerGameConfigId)) } class="btn btn-primary btn-sm">Open deployment</a>
 				}
 			</div>
 		</div>
 		<!-- Session Info -->
 		<div class="card bg-base-100 border border-base-300 shadow-sm mb-6">
 			<div class="card-body">
-				<h2 class="text-lg font-semibold text-base-content mb-4">Session Details</h2>
 				<dl class="grid grid-cols-1 md:grid-cols-2 gap-4">
-					@components.DLItemMono("Session ID", fmt.Sprintf("%d", data.Session.SessionId))
+					if data.SGC != nil {
+						<div>
+							<dt class="text-sm font-medium text-base-content/60">Deployment</dt>
+							<dd class="mt-1 text-sm">
+								<a href={ templ.SafeURL(components.DeploymentPageURL(data.SGC.ServerGameConfigId)) } class="link link-primary">{ sessionDeploymentName(data) }</a>
+							</dd>
+						</div>
+					}
+					if data.Game != nil {
+						<div>
+							<dt class="text-sm font-medium text-base-content/60">Game</dt>
+							<dd class="mt-1 text-sm">
+								<a href={ templ.SafeURL(components.GamePageURL(data.Game.GameId)) } class="link link-primary">{ data.Game.Name }</a>
+							</dd>
+						</div>
+					}
+					if data.GameConfig != nil {
+						<div>
+							<dt class="text-sm font-medium text-base-content/60">Config</dt>
+							<dd class="mt-1 text-sm">
+								<a href={ templ.SafeURL(components.ConfigPageURL(data.GameConfig.GameId, data.GameConfig.ConfigId)) } class="link link-primary">{ data.GameConfig.Name }</a>
+								<small class="text-base-content/60 ml-1">({ data.GameConfig.Image })</small>
+							</dd>
+						</div>
+					}
 					<div>
-						<dt class="text-sm font-medium text-base-content/60">Status</dt>
-						<dd class="mt-1">
-							@htmxui.Badge(data.Session.Status, statusBadgeVariant(data.Session.Status), htmxui.BadgeSizeMD, true, nil)
-						</dd>
-					</div>
-					<div class="md:col-span-2">
 						<dt class="text-sm font-medium text-base-content/60">Available</dt>
 						<dd class="mt-1">
 							if data.Session.Status == "running" {
@@ -153,42 +175,20 @@ templ SessionDetail(data SessionDetailPageData) {
 							}
 						</dd>
 					</div>
-					if data.Game != nil {
-						<div>
-							<dt class="text-sm font-medium text-base-content/60">Game</dt>
-							<dd class="mt-1 text-sm">
-								<a href={ templ.URL(fmt.Sprintf("/games/%d", data.Game.GameId)) } class="link link-primary">{ data.Game.Name }</a>
-							</dd>
-						</div>
-					}
-					if data.GameConfig != nil {
-						<div>
-							<dt class="text-sm font-medium text-base-content/60">GameConfig</dt>
-							<dd class="mt-1 text-sm">
-								<a href={ templ.URL(fmt.Sprintf("/games/%d/configs/%d", data.GameConfig.GameId, data.GameConfig.ConfigId)) } class="link link-primary">{ data.GameConfig.Name }</a>
-								<small class="text-base-content/60 ml-1">({ data.GameConfig.Image })</small>
-							</dd>
-						</div>
-					}
-					if data.SGC != nil {
-						<div>
-							<dt class="text-sm font-medium text-base-content/60">Server Game Config</dt>
-							<dd class="mt-1 text-sm">
-								<a href={ templ.URL(fmt.Sprintf("/sgc/%d", data.SGC.ServerGameConfigId)) } class="link link-primary">SGC #{ fmt.Sprintf("%d", data.SGC.ServerGameConfigId) }</a>
-								<small class="text-base-content/60 ml-1">(Server #{ fmt.Sprintf("%d", data.SGC.ServerId) })</small>
-							</dd>
-						</div>
-					}
 					@components.DLItem("Started", fmt.Sprintf("%s (%s)", timeAgo(data.Session.StartedAt), formatTime(data.Session.StartedAt)))
 					if data.Session.EndedAt > 0 {
 						@components.DLItem("Ended", fmt.Sprintf("%s (%s)", timeAgo(data.Session.EndedAt), formatTime(data.Session.EndedAt)))
 					}
-					@components.DLItem("Exit Code", fmt.Sprintf("%d", data.Session.ExitCode))
+					if reason := SessionCrashReason(data.Session.Status, data.Session.ExitCode); reason != "" {
+						@components.DLItem("Exit", fmt.Sprintf("%d %s", data.Session.ExitCode, reason))
+					} else if data.Session.EndedAt > 0 {
+						@components.DLItem("Exit Code", fmt.Sprintf("%d", data.Session.ExitCode))
+					}
 				</dl>
 			</div>
 		</div>
 		// Live/Historical Logs
-		if data.Session.Status == "running" {
+		if data.LiveLogs() {
 			// Live Logs
 			<div class="card bg-base-100 border border-base-300 shadow-sm mb-6 overflow-hidden">
 				<div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 p-4 border-b border-base-300 bg-base-200">

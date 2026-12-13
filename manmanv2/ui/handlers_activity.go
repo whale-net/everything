@@ -11,9 +11,9 @@ import (
 
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	"github.com/whale-net/everything/manmanv2/events"
+	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 	"github.com/whale-net/everything/manmanv2/ui/components"
 	"github.com/whale-net/everything/manmanv2/ui/pages"
-	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 )
 
 // ActivityPageData holds data for the /activity page. Aliased from
@@ -251,13 +251,15 @@ func (app *App) buildActivityPageData(ctx context.Context, r *http.Request) Acti
 			continue
 		}
 		liveRows = append(liveRows, ActivityLiveRow{
-			GameID:     gameID,
-			GameName:   gameName,
-			ServerID:   serverID,
-			ServerName: serverName,
-			ConfigName: configName,
-			Uptime:     activitySessionUptime(session),
-			SessionID:  session.SessionId,
+			GameID:       gameID,
+			GameName:     gameName,
+			ServerID:     serverID,
+			ServerName:   serverName,
+			ConfigName:   configName,
+			Uptime:       activitySessionUptime(session),
+			SessionID:    session.SessionId,
+			Status:       session.Status,
+			DeploymentID: session.ServerGameConfigId,
 		})
 	}
 
@@ -294,6 +296,7 @@ func (app *App) buildActivityPageData(ctx context.Context, r *http.Request) Acti
 			SessionID:      session.SessionId,
 			ExitCode:       session.GetExitCode(),
 			CrashReason:    pages.SessionCrashReason(session.Status, session.GetExitCode()),
+			DeploymentID:   session.ServerGameConfigId,
 		})
 	}
 
@@ -310,11 +313,23 @@ func (app *App) buildActivityPageData(ctx context.Context, r *http.Request) Acti
 	}
 	sort.Strings(liveTopics)
 
+	gameOptions := make([]pages.ActivityGameOption, 0, len(gameByID))
+	for _, game := range gameByID {
+		gameOptions = append(gameOptions, pages.ActivityGameOption{ID: game.GameId, Name: game.Name})
+	}
+	sort.Slice(gameOptions, func(i, j int) bool {
+		if gameOptions[i].Name != gameOptions[j].Name {
+			return gameOptions[i].Name < gameOptions[j].Name
+		}
+		return gameOptions[i].ID < gameOptions[j].ID
+	})
+
 	return ActivityPageData{
 		Live:         liveRows,
 		History:      historyRows,
 		FilterGameID: filterGameID,
 		FilterStatus: filterStatus,
+		GameOptions:  gameOptions,
 		LiveTopics:   liveTopics,
 	}
 }

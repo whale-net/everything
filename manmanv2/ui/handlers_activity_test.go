@@ -198,10 +198,10 @@ func TestHandleActivity_HistoryReadsSessionStatusNotSGCStatus(t *testing.T) {
 		t.Fatalf("status = %d, want %d; body: %s", code, http.StatusOK, body)
 	}
 
-	if !strings.Contains(body, "<td>stopped</td>") {
+	if !strings.Contains(body, ">stopped</span>") {
 		t.Errorf("expected History status column to render Session.status %q, got body: %s", "stopped", body)
 	}
-	if strings.Contains(body, "<td>active</td>") {
+	if strings.Contains(body, ">active</span>") {
 		t.Errorf("expected History status column to never render ServerGameConfig.status %q (the wrong field), got body: %s", "active", body)
 	}
 }
@@ -222,7 +222,7 @@ func TestHandleActivity_HistoryTerminalStatusesPopulated(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body: %s", code, http.StatusOK, body)
 	}
-	for _, want := range []string{"<td>stopped</td>", "<td>crashed</td>", "<td>completed</td>"} {
+	for _, want := range []string{">stopped</span>", ">crashed</span>", ">completed</span>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expected History table to contain %q, got body: %s", want, body)
 		}
@@ -246,7 +246,7 @@ func TestHandleActivity_FilterByGame(t *testing.T) {
 	if !strings.Contains(body, "Minecraft") {
 		t.Errorf("expected Minecraft's session to survive the game_id=9000 filter, got body: %s", body)
 	}
-	if strings.Contains(body, "Valheim") {
+	if strings.Contains(body, `data-session-id="2"`) {
 		t.Errorf("expected Valheim's session to be filtered out by game_id=9000, got body: %s", body)
 	}
 }
@@ -265,10 +265,10 @@ func TestHandleActivity_FilterByStatus(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body: %s", code, http.StatusOK, body)
 	}
-	if !strings.Contains(body, "<td>crashed</td>") {
+	if !strings.Contains(body, ">crashed</span>") {
 		t.Errorf("expected the crashed session to survive the status=crashed filter, got body: %s", body)
 	}
-	if strings.Contains(body, "<td>stopped</td>") {
+	if strings.Contains(body, ">stopped</span>") {
 		t.Errorf("expected the stopped session to be filtered out by status=crashed, got body: %s", body)
 	}
 }
@@ -282,10 +282,10 @@ func TestHandleActivity_FilterStateEchoedIntoControls(t *testing.T) {
 	_, body := renderActivityHTTP(t, api, "game_id=9000&status=crashed")
 
 	if !strings.Contains(body, `value="9000"`) {
-		t.Errorf("expected the game filter input to echo back value=9000, got body: %s", body)
+		t.Errorf("expected the game filter select to echo back value=9000, got body: %s", body)
 	}
-	if !strings.Contains(body, `<option value="crashed" selected>`) {
-		t.Errorf("expected the status filter select to echo back crashed as selected, got body: %s", body)
+	if !strings.Contains(body, `aria-current="true" data-status-chip="crashed"`) {
+		t.Errorf("expected the Crashed status chip to echo back as selected, got body: %s", body)
 	}
 }
 
@@ -426,7 +426,7 @@ func TestHandleActivity_SSEEnabled_CorrectDataAndLiveIndicatorPresent(t *testing
 	if !strings.Contains(body, "2h0m0s") {
 		t.Errorf("expected real Live table data (uptime 2h0m0s), got body: %s", body)
 	}
-	if !strings.Contains(body, "<td>stopped</td>") {
+	if !strings.Contains(body, ">stopped</span>") {
 		t.Errorf("expected real History table data (status stopped), got body: %s", body)
 	}
 	if strings.Contains(body, "Nothing is live right now") {
