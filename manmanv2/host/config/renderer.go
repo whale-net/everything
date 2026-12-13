@@ -171,7 +171,7 @@ func hasOverride(config *pb.RenderedConfiguration) bool {
 
 // renderPropertiesFileFromConfig renders a Java properties file from API configuration
 func (r *Renderer) renderPropertiesFileFromConfig(config *pb.RenderedConfiguration, baseDataDir string) (*RenderedFile, error) {
-	hostPath, err := r.resolveHostPath(config, baseDataDir)
+	containerPath, hostPath, err := r.resolveTarget(config, baseDataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +191,7 @@ func (r *Renderer) renderPropertiesFileFromConfig(config *pb.RenderedConfigurati
 	}
 
 	return &RenderedFile{
-		Path:     config.TargetPath,
+		Path:     containerPath,
 		Content:  renderPropertiesMap(properties),
 		HostPath: hostPath,
 	}, nil
@@ -201,12 +201,12 @@ func (r *Renderer) renderPropertiesFileFromConfig(config *pb.RenderedConfigurati
 // Env var strategies aren't always file-backed (they may be consumed directly
 // as container env), so a missing target path is not an error.
 func (r *Renderer) renderEnvVarsFromConfig(config *pb.RenderedConfiguration, baseDataDir string) (*RenderedFile, error) {
-	if config.TargetPath == "" {
+	if config.TargetPath == "" && config.GetTarget() == nil {
 		r.logger.Debug("env_vars strategy has no target path, skipping file render", "strategy_name", config.StrategyName)
 		return nil, nil
 	}
 
-	hostPath, err := r.resolveHostPath(config, baseDataDir)
+	containerPath, hostPath, err := r.resolveTarget(config, baseDataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +225,7 @@ func (r *Renderer) renderEnvVarsFromConfig(config *pb.RenderedConfiguration, bas
 	}
 
 	return &RenderedFile{
-		Path:     config.TargetPath,
+		Path:     containerPath,
 		Content:  renderPropertiesMap(properties),
 		HostPath: hostPath,
 	}, nil
@@ -235,12 +235,12 @@ func (r *Renderer) renderEnvVarsFromConfig(config *pb.RenderedConfiguration, bas
 // original order and overriding by flag name (the token before "="). Like
 // env_vars, cli_args may not be file-backed.
 func (r *Renderer) renderCLIArgsFromConfig(config *pb.RenderedConfiguration, baseDataDir string) (*RenderedFile, error) {
-	if config.TargetPath == "" {
+	if config.TargetPath == "" && config.GetTarget() == nil {
 		r.logger.Debug("cli_args strategy has no target path, skipping file render", "strategy_name", config.StrategyName)
 		return nil, nil
 	}
 
-	hostPath, err := r.resolveHostPath(config, baseDataDir)
+	containerPath, hostPath, err := r.resolveTarget(config, baseDataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +256,7 @@ func (r *Renderer) renderCLIArgsFromConfig(config *pb.RenderedConfiguration, bas
 	}
 
 	return &RenderedFile{
-		Path:     config.TargetPath,
+		Path:     containerPath,
 		Content:  renderArgLines(args),
 		HostPath: hostPath,
 	}, nil
@@ -266,7 +266,7 @@ func (r *Renderer) renderCLIArgsFromConfig(config *pb.RenderedConfiguration, bas
 // to patch_format: json_patch applies RFC 6902-style operations, anything
 // else (including the json_merge_patch default) applies an RFC 7386 merge.
 func (r *Renderer) renderJSONFileFromConfig(config *pb.RenderedConfiguration, baseDataDir string) (*RenderedFile, error) {
-	hostPath, err := r.resolveHostPath(config, baseDataDir)
+	containerPath, hostPath, err := r.resolveTarget(config, baseDataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -283,17 +283,17 @@ func (r *Renderer) renderJSONFileFromConfig(config *pb.RenderedConfiguration, ba
 		}
 	}
 
-	if hasOverride(config) {
-		switch config.PatchFormat {
+	for i, layer := range structuredPatches(config) {
+		switch layer.GetPatchFormat() {
 		case manman.PatchFormatJSONPatch:
-			doc, err = applyJSONPatch(doc, config.RenderedContent)
+			doc, err = applyJSONPatch(doc, layer.GetPatchContent())
 			if err != nil {
-				return nil, fmt.Errorf("failed to apply json_patch: %w", err)
+				return nil, fmt.Errorf("failed to apply json_patch %d (%s): %w", i, layer.GetLevel(), err)
 			}
 		default:
 			var patch interface{}
-			if err := json.Unmarshal([]byte(config.RenderedContent), &patch); err != nil {
-				return nil, fmt.Errorf("failed to parse patch JSON: %w", err)
+			if err := json.Unmarshal([]byte(layer.GetPatchContent()), &patch); err != nil {
+				return nil, fmt.Errorf("failed to parse patch JSON %d (%s): %w", i, layer.GetLevel(), err)
 			}
 			doc = mergeStructured(doc, patch)
 		}
@@ -305,7 +305,7 @@ func (r *Renderer) renderJSONFileFromConfig(config *pb.RenderedConfiguration, ba
 	}
 
 	return &RenderedFile{
-		Path:     config.TargetPath,
+		Path:     containerPath,
 		Content:  string(rendered),
 		HostPath: hostPath,
 	}, nil
@@ -314,7 +314,7 @@ func (r *Renderer) renderJSONFileFromConfig(config *pb.RenderedConfiguration, ba
 // renderYAMLFileFromConfig renders a YAML file by deep-merging the patch onto
 // the base document (yaml_merge semantics).
 func (r *Renderer) renderYAMLFileFromConfig(config *pb.RenderedConfiguration, baseDataDir string) (*RenderedFile, error) {
-	hostPath, err := r.resolveHostPath(config, baseDataDir)
+	containerPath, hostPath, err := r.resolveTarget(config, baseDataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -334,10 +334,10 @@ func (r *Renderer) renderYAMLFileFromConfig(config *pb.RenderedConfiguration, ba
 		doc = map[string]interface{}{}
 	}
 
-	if hasOverride(config) {
+	for i, layer := range structuredPatches(config) {
 		var patch interface{}
-		if err := yaml.Unmarshal([]byte(config.RenderedContent), &patch); err != nil {
-			return nil, fmt.Errorf("failed to parse patch YAML: %w", err)
+		if err := yaml.Unmarshal([]byte(layer.GetPatchContent()), &patch); err != nil {
+			return nil, fmt.Errorf("failed to parse patch YAML %d (%s): %w", i, layer.GetLevel(), err)
 		}
 		doc = mergeStructured(doc, patch)
 	}
@@ -348,7 +348,7 @@ func (r *Renderer) renderYAMLFileFromConfig(config *pb.RenderedConfiguration, ba
 	}
 
 	return &RenderedFile{
-		Path:     config.TargetPath,
+		Path:     containerPath,
 		Content:  string(rendered),
 		HostPath: hostPath,
 	}, nil
@@ -356,7 +356,7 @@ func (r *Renderer) renderYAMLFileFromConfig(config *pb.RenderedConfiguration, ba
 
 // renderINIFileFromConfig renders an INI file, merging patches section-by-section.
 func (r *Renderer) renderINIFileFromConfig(config *pb.RenderedConfiguration, baseDataDir string) (*RenderedFile, error) {
-	hostPath, err := r.resolveHostPath(config, baseDataDir)
+	containerPath, hostPath, err := r.resolveTarget(config, baseDataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -372,7 +372,7 @@ func (r *Renderer) renderINIFileFromConfig(config *pb.RenderedConfiguration, bas
 	}
 
 	return &RenderedFile{
-		Path:     config.TargetPath,
+		Path:     containerPath,
 		Content:  renderINISections(sections),
 		HostPath: hostPath,
 	}, nil
@@ -382,7 +382,7 @@ func (r *Renderer) renderINIFileFromConfig(config *pb.RenderedConfiguration, bas
 // structure (XML, Lua, custom). Since we can't merge unknown structure safely,
 // a patch replaces the content wholesale rather than being merged onto the base.
 func (r *Renderer) renderOpaqueFileFromConfig(config *pb.RenderedConfiguration, baseDataDir string) (*RenderedFile, error) {
-	hostPath, err := r.resolveHostPath(config, baseDataDir)
+	containerPath, hostPath, err := r.resolveTarget(config, baseDataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -396,7 +396,7 @@ func (r *Renderer) renderOpaqueFileFromConfig(config *pb.RenderedConfiguration, 
 	}
 
 	return &RenderedFile{
-		Path:     config.TargetPath,
+		Path:     containerPath,
 		Content:  content,
 		HostPath: hostPath,
 	}, nil
@@ -793,4 +793,68 @@ func arrayIndex(token string, length int, forInsert bool) (int, error) {
 		return 0, fmt.Errorf("array index %d out of range", idx)
 	}
 	return idx, nil
+}
+
+// resolveTarget returns the container path and host path a configuration's
+// file is written to, honouring its resolved PatchTarget when present.
+func (r *Renderer) resolveTarget(config *pb.RenderedConfiguration, baseDataDir string) (containerPath, hostPath string, err error) {
+	t := config.GetTarget()
+	if t == nil || t.GetRelativePath() == "" {
+		hostPath, err = r.resolveHostPath(config, baseDataDir)
+		return config.TargetPath, hostPath, err
+	}
+
+	rel, err := safeRelativePath(t.GetRelativePath())
+	if err != nil {
+		return "", "", fmt.Errorf("configuration %s: %w", config.StrategyName, err)
+	}
+	containerPath = t.GetContainerPath()
+	if containerPath == "" {
+		containerPath = "/" + rel
+	}
+
+	if t.GetVolumeId() == 0 {
+		return containerPath, filepath.Join(baseDataDir, rel), nil
+	}
+
+	if t.GetVolumeType() == "named" {
+		// Named volumes have no host directory under the data dir; stage the file
+		// under a per-volume directory until it is copied into the volume.
+		r.logger.Warn("configuration targets a named volume; file staged on host only",
+			"strategy_name", config.StrategyName, "volume", t.GetVolumeName())
+		return containerPath, filepath.Join(baseDataDir, NamedVolumeStagingDir, t.GetVolumeName(), rel), nil
+	}
+
+	subDir := t.GetVolumeHostSubpath()
+	if subDir == "" {
+		subDir = t.GetVolumeName()
+	}
+	subDir = strings.TrimPrefix(filepath.Clean("/"+subDir), "/")
+	return containerPath, filepath.Join(baseDataDir, subDir, rel), nil
+}
+
+// NamedVolumeStagingDir is the data-dir subfolder holding files rendered for
+// named volumes, one subfolder per volume name.
+const NamedVolumeStagingDir = ".named-volumes"
+
+// safeRelativePath cleans a target-relative path and rejects one that would
+// escape its volume or data dir.
+func safeRelativePath(p string) (string, error) {
+	cleaned := filepath.Clean(strings.TrimPrefix(p, "/"))
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || filepath.IsAbs(cleaned) {
+		return "", fmt.Errorf("invalid target path %q", p)
+	}
+	return cleaned, nil
+}
+
+// structuredPatches returns the patches to apply in order. Configurations
+// from an older API carry one joined rendered_content instead.
+func structuredPatches(config *pb.RenderedConfiguration) []*pb.PatchLayer {
+	if config.GetOrderedPatches() {
+		return config.GetPatches()
+	}
+	if !hasOverride(config) {
+		return nil
+	}
+	return []*pb.PatchLayer{{PatchContent: config.RenderedContent, PatchFormat: config.PatchFormat}}
 }
