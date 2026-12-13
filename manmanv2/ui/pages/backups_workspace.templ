@@ -1,0 +1,130 @@
+package pages
+
+import (
+	"fmt"
+
+	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
+)
+
+// BackupsTab names one tab of the workspace Backups page.
+type BackupsTab string
+
+const (
+	BackupsTabRuns      BackupsTab = "runs"
+	BackupsTabSchedules BackupsTab = "schedules"
+)
+
+// BackupsWorkspaceData drives the /backups page inside WorkspaceLayout:
+// the runs list with an optional detail pane, plus the Schedules tab.
+type BackupsWorkspaceData struct {
+	Workspace     components.WorkspaceData
+	Tab           BackupsTab
+	Runs          BackupRunsFragmentData
+	FilterOptions BackupRunsFilterOptions
+	// Selected is the run shown in the detail pane; nil renders no pane.
+	Selected  *BackupRunDetailData
+	Schedules BackupSchedulesData
+}
+
+// BackupSchedulesData backs the read-only Schedules tab: one row per
+// volume backup schedule, each linking to the volumes editor that owns it.
+type BackupSchedulesData struct {
+	Items []*manmanpb.BackupConfigListItem
+	Err   string
+}
+
+// BackupsTabURL returns /backups on the given tab.
+func BackupsTabURL(tab BackupsTab) string {
+	if tab == "" || tab == BackupsTabRuns {
+		return components.BackupsURL()
+	}
+	return components.BackupsURL() + "?tab=" + string(tab)
+}
+
+// BackupRunSelectURL returns /backups with runID's detail pane open.
+func BackupRunSelectURL(runID int64) string {
+	return fmt.Sprintf("%s?run=%d", components.BackupsURL(), runID)
+}
+
+// backupScheduleEditorURL links a schedule row to its owning volumes editor.
+func backupScheduleEditorURL(item *manmanpb.BackupConfigListItem) string {
+	return components.ConfigVolumesEditorURL(item.GameId, item.GameConfigId)
+}
+
+// BackupsWorkspacePage is /backups rendered in the SPA workspace shell.
+templ BackupsWorkspacePage(data BackupsWorkspaceData) {
+	@components.WorkspaceLayout(data.Workspace) {
+		<div data-backups-workspace>
+			<h1 class="text-2xl font-bold mb-4">Backups</h1>
+			<div role="tablist" class="tabs tabs-bordered mb-4" data-backups-tabs>
+				<a role="tab" href={ templ.SafeURL(BackupsTabURL(BackupsTabRuns)) } class={ "tab", templ.KV("tab-active", data.Tab != BackupsTabSchedules) }>Runs</a>
+				<a role="tab" href={ templ.SafeURL(BackupsTabURL(BackupsTabSchedules)) } class={ "tab", templ.KV("tab-active", data.Tab == BackupsTabSchedules) }>Schedules</a>
+			</div>
+			if data.Tab == BackupsTabSchedules {
+				@BackupSchedulesTab(data.Schedules)
+			} else {
+				<div class="flex flex-col gap-4 lg:flex-row">
+					<div id="backup-runs-panel" class="flex-1 min-w-0">
+						@BackupRunsFragment(data.Runs)
+					</div>
+					if data.Selected != nil {
+						@BackupRunDetailPane(*data.Selected)
+					}
+				</div>
+			}
+		</div>
+	}
+}
+
+// BackupRunDetailPane is the selected run's detail beside the runs list.
+// Restore and snapshot download are deferred and render only as
+// UnsupportedControl.
+templ BackupRunDetailPane(data BackupRunDetailData) {
+	<aside id="backup-run-detail-pane" class="card bg-base-100 border border-base-300 lg:w-96" data-backup-run-detail-pane>
+		<div class="card-body gap-3">
+			<div class="flex flex-wrap gap-2">
+				@components.UnsupportedControl("Download")
+				@components.UnsupportedControl("Restore to deployment")
+			</div>
+		</div>
+	</aside>
+}
+
+// BackupSchedulesTab lists every volume backup schedule fleet-wide.
+templ BackupSchedulesTab(data BackupSchedulesData) {
+	<div id="backup-schedules-panel" data-backup-schedules>
+		if data.Err != "" {
+			@components.Alert("error", data.Err)
+		} else if len(data.Items) == 0 {
+			@components.EmptyState("No backup schedules", "No volume has a backup schedule yet.", "", "")
+		} else {
+			<div class="bg-base-100 rounded-box border border-base-300 overflow-x-auto">
+				<table class="table">
+					<thead>
+						<tr>
+							<th>Config</th>
+							<th>Volume</th>
+							<th></th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, item := range data.Items {
+							@backupScheduleRow(item)
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+	</div>
+}
+
+templ backupScheduleRow(item *manmanpb.BackupConfigListItem) {
+	<tr>
+		<td>{ item.GameName } / { item.GameConfigName }</td>
+		<td>{ item.VolumeName }</td>
+		<td class="text-right">
+			<a href={ templ.SafeURL(backupScheduleEditorURL(item)) } class="btn btn-ghost btn-xs">Edit in config</a>
+		</td>
+	</tr>
+}
