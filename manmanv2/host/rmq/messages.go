@@ -1,6 +1,9 @@
 package rmq
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // PortBindingMessage represents a container-to-host port mapping
 type PortBindingMessage struct {
@@ -15,7 +18,20 @@ type VolumeMountMessage struct {
 	ContainerPath string            `json:"container_path"`
 	HostSubpath   string            `json:"host_subpath,omitempty"`
 	VolumeType    string            `json:"volume_type,omitempty"`
-	Options       map[string]string `json:"options,omitempty"`
+	Options       VolumeOptions     `json:"options,omitempty"`
+}
+
+// VolumeOptions holds per-volume mount options keyed by option name (e.g. "read_only").
+type VolumeOptions map[string]string
+
+// UnmarshalJSON decodes the options object into string values.
+func (o *VolumeOptions) UnmarshalJSON(data []byte) error {
+	var m map[string]string
+	if err := json.Unmarshal(data, &m); err != nil {
+		return err
+	}
+	*o = m
+	return nil
 }
 
 // GameConfigMessage represents game configuration details

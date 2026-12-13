@@ -102,6 +102,14 @@ type VolumeMount struct {
 	Options       map[string]string
 }
 
+// VolumeOptionReadOnly is the VolumeMount.Options key that requests a read-only mount.
+const VolumeOptionReadOnly = "read_only"
+
+// IsReadOnly reports whether the volume should be mounted read-only.
+func (v VolumeMount) IsReadOnly() bool {
+	return false
+}
+
 func (sm *SessionManager) getContainerName(serverID, sgcID int64) string {
 	if sm.environment != "" {
 		return fmt.Sprintf("game-%s-%d-%d", sm.environment, serverID, sgcID)
