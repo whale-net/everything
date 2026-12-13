@@ -145,6 +145,27 @@ type ResolvedPlan struct {
 	// opaque to the workflow, whatever shape the plan-resolution logic
 	// (tools/release_helper_go/cmd/plan.go et al) produces.
 	RawJSON []byte
+	// Binaries is the plan's distributable-binary list (release_helper_go
+	// plan's `binaries`), passed through verbatim so FinalizePublish publishes
+	// whatever the plan declares rather than a hardcoded tool list.
+	Binaries []PlanBinary
+}
+
+// PlanBinary mirrors release_helper_go's plan DistributableBinary: one
+// released app built per platform and published as a binary artifact.
+type PlanBinary struct {
+	Domain       string               `json:"domain"`
+	App          string               `json:"app"`
+	BazelTargets []string             `json:"bazel_targets,omitempty"`
+	Platforms    []PlanBinaryPlatform `json:"platforms"`
+}
+
+// PlanBinaryPlatform is one build target platform of a PlanBinary.
+type PlanBinaryPlatform struct {
+	Name          string `json:"name"`
+	OS            string `json:"os"`
+	Arch          string `json:"arch"`
+	BazelPlatform string `json:"bazel_platform,omitempty"`
 }
 
 // BuildRef identifies the single GitHub Actions run DispatchBuild started

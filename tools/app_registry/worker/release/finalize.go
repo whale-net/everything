@@ -1103,6 +1103,19 @@ func cliBinaryS3Key(binaryName, version, fileName string) string {
 	return fmt.Sprintf("%s/%s/%s", binaryName, version, fileName)
 }
 
+// binaryS3Key is the domain-separated object key for one file of a
+// published binary: "<domain>/<app>/<version>/<fileName>". Scaffold stub.
+func binaryS3Key(domain, app, version, fileName string) string {
+	return fmt.Sprintf("%s/%s/%s/%s", domain, app, version, fileName)
+}
+
+// publishPlanBinaries publishes and records every binary in plan.Binaries
+// under domain-separated keys, replacing publishCLIBinaries/cliBinaryTargets.
+// Scaffold stub: implemented in the Implementation lane.
+func (a *Activities) publishPlanBinaries(ctx context.Context, releaseRunID string, plan ResolvedPlan, finalizeTargets map[string]FinalizeTargetOutcome, binariesDir string, buildID string) []string {
+	return nil
+}
+
 // planBuildID extracts the App Registry build_id field from
 // ResolvedPlan.RawJSON (see plan.go's ResolvePlan -- the same field
 // release-v2.yml's plan-release job surfaces as its `build-id` output).
