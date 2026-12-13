@@ -1,0 +1,130 @@
+package pages
+
+import (
+	"github.com/whale-net/everything/manmanv2/ui/components"
+	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+)
+
+// WorkshopTab names one tab of the /workshop workspace page, carried in
+// the "tab" query param (components.WorkshopURL).
+type WorkshopTab string
+
+const (
+	WorkshopTabLibraries WorkshopTab = "libraries"
+	WorkshopTabInstalls  WorkshopTab = "installs"
+	WorkshopTabCache     WorkshopTab = "cache"
+)
+
+// workshopTabs is the tab strip's display order.
+var workshopTabs = []WorkshopTab{WorkshopTabLibraries, WorkshopTabInstalls, WorkshopTabCache}
+
+// ParseWorkshopTab maps the "tab" query param to a tab, defaulting to
+// Libraries for an empty or unknown value.
+func ParseWorkshopTab(raw string) WorkshopTab {
+	for _, t := range workshopTabs {
+		if string(t) == raw {
+			return t
+		}
+	}
+	return WorkshopTabLibraries
+}
+
+func (t WorkshopTab) Label() string {
+	switch t {
+	case WorkshopTabInstalls:
+		return "Installs"
+	case WorkshopTabCache:
+		return "Host cache"
+	default:
+		return "Libraries"
+	}
+}
+
+// WorkshopDeploymentInstalls is one deployment's addon installations on the
+// Installs tab.
+type WorkshopDeploymentInstalls struct {
+	Deployment    *manmanpb.ServerGameConfig
+	ConfigName    string
+	GameName      string
+	Installations []*manmanpb.WorkshopInstallation
+}
+
+// WorkshopInstallsTabData backs the Installs tab.
+type WorkshopInstallsTabData struct {
+	Deployments []WorkshopDeploymentInstalls
+	Addons      []*manmanpb.WorkshopAddon
+	Libraries   []*manmanpb.WorkshopLibrary
+}
+
+// WorkshopCacheTabData backs the Host cache tab: per-addon cache entries
+// with their host presence.
+type WorkshopCacheTabData struct {
+	Addons []*manmanpb.WorkshopAddon
+	// SelectedAddonID is the addon whose entries are shown; 0 = none picked.
+	SelectedAddonID int64
+	Entries         []*manmanpb.WorkshopCacheEntry
+}
+
+// WorkshopWorkspaceData drives the /workshop page inside WorkspaceLayout.
+// Only the active tab's data is populated.
+type WorkshopWorkspaceData struct {
+	Workspace components.WorkspaceData
+	Tab       WorkshopTab
+	Libraries WorkshopPageData
+	Installs  WorkshopInstallsTabData
+	Cache     WorkshopCacheTabData
+}
+
+// workshopTabPanelID is the htmx swap target for tab changes.
+const workshopTabPanelID = "workshop-tab-panel"
+
+// WorkshopWorkspacePage is the /workshop page in the SPA workspace shell.
+templ WorkshopWorkspacePage(data WorkshopWorkspaceData) {
+	@components.WorkspaceLayout(data.Workspace) {
+		<h1 class="text-2xl font-semibold mb-4">Workshop</h1>
+		@WorkshopTabPanel(data)
+	}
+}
+
+// WorkshopTabPanel is the tab strip plus the active tab's body; it is the
+// fragment returned for an HX-Request tab switch.
+templ WorkshopTabPanel(data WorkshopWorkspaceData) {
+	<div id={ workshopTabPanelID }>
+		<div role="tablist" class="tabs tabs-border mb-4">
+			for _, t := range workshopTabs {
+				<a
+					role="tab"
+					class={ "tab", templ.KV("tab-active", t == data.Tab) }
+					href={ templ.SafeURL(components.WorkshopURL(string(t))) }
+					hx-get={ components.WorkshopURL(string(t)) }
+					hx-target={ "#" + workshopTabPanelID }
+					hx-swap="outerHTML"
+					hx-push-url="true"
+					if t == data.Tab {
+						aria-selected="true"
+					}
+				>{ t.Label() }</a>
+			}
+		</div>
+		switch data.Tab {
+			case WorkshopTabInstalls:
+				@workshopInstallsTab(data.Installs)
+			case WorkshopTabCache:
+				@workshopCacheTab(data.Cache)
+			default:
+				@workshopLibrariesTab(data.Libraries)
+		}
+	</div>
+}
+
+templ workshopLibrariesTab(data WorkshopPageData) {
+	<section data-workshop-tab="libraries"></section>
+}
+
+templ workshopInstallsTab(data WorkshopInstallsTabData) {
+	<section data-workshop-tab="installs"></section>
+}
+
+templ workshopCacheTab(data WorkshopCacheTabData) {
+	<section data-workshop-tab="cache"></section>
+}
