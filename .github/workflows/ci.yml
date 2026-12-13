@@ -159,6 +159,7 @@ jobs:
     - name: Build and test all targets
       env:
         EVENT_NAME: ${{ github.event_name }}
+        HEAD_REF: ${{ github.head_ref }}
       run: |
         set -euo pipefail
 
@@ -176,7 +177,9 @@ jobs:
         # build breaks still gets caught before release, and so any test a
         # sequence of narrowly-scoped PRs didn't individually trigger still
         # runs eventually.
-        if [ "$EVENT_NAME" = "pull_request" ]; then
+        # Renovate branches run the full suite: changed-targets can't attribute
+        # go.mod/go.sum/uv.lock-only diffs to their consumers.
+        if [ "$EVENT_NAME" = "pull_request" ] && [[ "$HEAD_REF" != renovate/* ]]; then
           git fetch --no-tags origin main
           MAIN_SHA=$(git rev-parse FETCH_HEAD)
           echo "::group::Filtering to targets affected since main ($MAIN_SHA)"
@@ -404,7 +407,8 @@ jobs:
         # not main, and a stacked branch carries every earlier level's
         # commits too, so a direct two-dot diff against main is what captures
         # this PR's full cumulative effect.
-        if [ "${{ github.event_name }}" = "pull_request" ]; then
+        # Renovate branches keep the full candidate pool (see the unit-test job).
+        if [ "${{ github.event_name }}" = "pull_request" ] && [[ "${{ github.head_ref }}" != renovate/* ]]; then
           echo "::group::Filtering to targets affected since main"
           git fetch --no-tags origin main
           MAIN_SHA=$(git rev-parse FETCH_HEAD)

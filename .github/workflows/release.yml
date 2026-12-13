@@ -112,6 +112,8 @@ jobs:
 
           echo "Resolving release tooling versions from App Registry (env=$TARGET_ENV)..."
 
+          # Checksums below must be updated with the version.
+          # renovate: datasource=github-releases depName=fullstorydev/grpcurl extractVersion=^v(?<version>.+)$
           GRPCURL_VERSION="1.9.3"
           grpcurl_checksum() {
             case "$1" in
@@ -584,7 +586,8 @@ jobs:
       - name: Install Helm
         uses: azure/setup-helm@v4
         with:
-          version: 'latest'
+          # renovate: datasource=github-releases depName=helm/helm extractVersion=^v(?<version>.+)$
+          version: 'v4.3.3'
 
       - name: Download digest-check artifacts
         uses: actions/download-artifact@v8
