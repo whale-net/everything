@@ -2,6 +2,8 @@ package rmq
 
 import (
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -14,21 +16,48 @@ type PortBindingMessage struct {
 
 // VolumeMountMessage represents a persistent volume mount
 type VolumeMountMessage struct {
-	Name          string            `json:"name"`
-	ContainerPath string            `json:"container_path"`
-	HostSubpath   string            `json:"host_subpath,omitempty"`
-	VolumeType    string            `json:"volume_type,omitempty"`
-	Options       VolumeOptions     `json:"options,omitempty"`
+	Name          string        `json:"name"`
+	ContainerPath string        `json:"container_path"`
+	HostSubpath   string        `json:"host_subpath,omitempty"`
+	VolumeType    string        `json:"volume_type,omitempty"`
+	Options       VolumeOptions `json:"options,omitempty"`
 }
 
 // VolumeOptions holds per-volume mount options keyed by option name (e.g. "read_only").
 type VolumeOptions map[string]string
 
-// UnmarshalJSON decodes the options object into string values.
+// UnmarshalJSON decodes the options object, accepting string, bool and number
+// values (e.g. {"read_only": true}) and normalizing each to its string form.
 func (o *VolumeOptions) UnmarshalJSON(data []byte) error {
-	var m map[string]string
-	if err := json.Unmarshal(data, &m); err != nil {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
+	}
+	if raw == nil {
+		*o = nil
+		return nil
+	}
+	m := make(map[string]string, len(raw))
+	for k, v := range raw {
+		var str string
+		if err := json.Unmarshal(v, &str); err == nil {
+			m[k] = str
+			continue
+		}
+		var b bool
+		if err := json.Unmarshal(v, &b); err == nil {
+			m[k] = strconv.FormatBool(b)
+			continue
+		}
+		var n json.Number
+		if err := json.Unmarshal(v, &n); err == nil {
+			m[k] = n.String()
+			continue
+		}
+		if string(v) == "null" {
+			continue
+		}
+		return fmt.Errorf("volume option %q: unsupported value %s", k, string(v))
 	}
 	*o = m
 	return nil

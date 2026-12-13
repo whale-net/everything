@@ -107,7 +107,8 @@ const VolumeOptionReadOnly = "read_only"
 
 // IsReadOnly reports whether the volume should be mounted read-only.
 func (v VolumeMount) IsReadOnly() bool {
-	return false
+	ro, err := strconv.ParseBool(v.Options[VolumeOptionReadOnly])
+	return err == nil && ro
 }
 
 func (sm *SessionManager) getContainerName(serverID, sgcID int64) string {
@@ -587,6 +588,10 @@ func (sm *SessionManager) createGameContainer(ctx context.Context, state *State,
 			mountStr = fmt.Sprintf("%s:%s", hostPath, vol.ContainerPath)
 		}
 		
+		if vol.IsReadOnly() {
+			mountStr += ":ro"
+		}
+
 		volumes = append(volumes, mountStr)
 	}
 
