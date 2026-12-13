@@ -594,7 +594,7 @@ func buildStartSessionCommand(session *manman.Session, sgc *manman.ServerGameCon
 			volMsg["volume_type"] = vol.VolumeType
 		}
 		if vol.ReadOnly {
-			volMsg["options"] = map[string]interface{}{"read_only": true}
+			volMsg["options"] = map[string]string{"read_only": "true"}
 		}
 		volumeMsgs = append(volumeMsgs, volMsg)
 	}
