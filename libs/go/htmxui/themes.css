@@ -3,7 +3,10 @@
  * standards (manmanv2/ui/DESIGN_SYSTEM.md):
  *   primary = indigo (create/edit/view), success = green (start/save),
  *   error = red (delete/stop), neutral/secondary = slate (cancel/back),
- *   warning = yellow (pending states). Themes: light / night / oled.
+ *   warning = yellow (needs attention, safe to ignore for now),
+ *   accent = cyan (deployment override: where a value lives, not a problem).
+ *   Themes: light / night / oled. Night and oled use OKLCH so lightness steps
+ *   are perceptually even. A shared type scale follows the palettes.
  * Loaded after daisyui.css so these override its built-in light theme.
  *
  * "sunset" (below, after oled) is a Phase 3 proof-of-concept theme (#998
@@ -25,7 +28,7 @@
   --color-primary-content: #ffffff;
   --color-secondary: #475569;
   --color-secondary-content: #ffffff;
-  --color-accent: #7c3aed;
+  --color-accent: #0e7490; /* cyan: distinct from indigo primary */
   --color-accent-content: #ffffff;
   --color-neutral: #1e293b; /* real app nav: slate-800 */
   --color-neutral-content: #f1f5f9;
@@ -40,51 +43,56 @@
 }
 
 [data-theme="night"] {
+  /* Low-chroma slate surfaces 4% lightness apart; semantic colors lifted to
+   * ~70% lightness with reduced chroma so they glow less on dark, and solid
+   * fills take dark text. */
   color-scheme: dark;
-  --color-base-100: #1e293b; /* cards: slate-800 */
-  --color-base-200: #0f172a; /* page bg: slate-900 */
-  --color-base-300: #334155;
-  --color-base-content: #e2e8f0;
-  --color-primary: #6366f1;
-  --color-primary-content: #ffffff;
-  --color-secondary: #64748b;
-  --color-secondary-content: #ffffff;
-  --color-accent: #8b5cf6;
-  --color-accent-content: #ffffff;
-  --color-neutral: #0f172a; /* nav: slate-900 */
-  --color-neutral-content: #e2e8f0;
-  --color-info: #818cf8;
-  --color-info-content: #1e1b4b;
-  --color-success: #22c55e;
-  --color-success-content: #052e16;
-  --color-warning: #facc15;
-  --color-warning-content: #422006;
-  --color-error: #ef4444;
-  --color-error-content: #ffffff;
+  --color-base-100: oklch(22% 0.012 262); /* cards */
+  --color-base-200: oklch(18% 0.010 262); /* page bg */
+  --color-base-300: oklch(28% 0.014 262); /* borders, hover */
+  --color-base-content: oklch(91% 0.008 262);
+  --color-primary: oklch(70% 0.14 277);
+  --color-primary-content: oklch(19% 0.04 277);
+  --color-secondary: oklch(40% 0.02 262);
+  --color-secondary-content: oklch(92% 0.008 262);
+  --color-accent: oklch(79% 0.10 210);
+  --color-accent-content: oklch(20% 0.04 210);
+  --color-neutral: oklch(15% 0.010 262); /* nav */
+  --color-neutral-content: oklch(86% 0.010 262);
+  --color-info: oklch(74% 0.11 255);
+  --color-info-content: oklch(20% 0.04 255);
+  --color-success: oklch(75% 0.14 155);
+  --color-success-content: oklch(20% 0.05 155);
+  --color-warning: oklch(85% 0.13 88);
+  --color-warning-content: oklch(25% 0.05 75);
+  --color-error: oklch(69% 0.17 22);
+  --color-error-content: oklch(18% 0.04 22);
 }
 
 [data-theme="oled"] {
+  /* Night's semantic colors on true black; cards and borders stay just
+   * visible so grouping survives without lighting up the panel. */
   color-scheme: dark;
-  --color-base-100: #060a10; /* cards: near-black */
-  --color-base-200: #000000; /* page bg: pure black */
-  --color-base-300: #1e293b;
-  --color-base-content: #e2e8f0;
-  --color-primary: #6366f1;
-  --color-primary-content: #ffffff;
-  --color-secondary: #64748b;
-  --color-secondary-content: #ffffff;
-  --color-accent: #8b5cf6;
-  --color-accent-content: #ffffff;
-  --color-neutral: #020617; /* nav: slate-950 */
-  --color-neutral-content: #e2e8f0;
-  --color-info: #818cf8;
-  --color-info-content: #1e1b4b;
-  --color-success: #22c55e;
-  --color-success-content: #052e16;
-  --color-warning: #facc15;
-  --color-warning-content: #422006;
-  --color-error: #ef4444;
-  --color-error-content: #ffffff;
+  --color-base-100: oklch(14% 0.006 262); /* cards */
+  --color-base-200: oklch(0% 0 0); /* page bg: pure black */
+  --color-base-300: oklch(24% 0.010 262);
+  --color-base-content: oklch(89% 0.008 262);
+  --color-primary: oklch(70% 0.14 277);
+  --color-primary-content: oklch(19% 0.04 277);
+  --color-secondary: oklch(36% 0.02 262);
+  --color-secondary-content: oklch(92% 0.008 262);
+  --color-accent: oklch(79% 0.10 210);
+  --color-accent-content: oklch(20% 0.04 210);
+  --color-neutral: oklch(8% 0.004 262); /* nav */
+  --color-neutral-content: oklch(84% 0.010 262);
+  --color-info: oklch(74% 0.11 255);
+  --color-info-content: oklch(20% 0.04 255);
+  --color-success: oklch(75% 0.14 155);
+  --color-success-content: oklch(20% 0.05 155);
+  --color-warning: oklch(85% 0.13 88);
+  --color-warning-content: oklch(25% 0.05 75);
+  --color-error: oklch(69% 0.17 22);
+  --color-error-content: oklch(18% 0.04 22);
 }
 
 [data-theme="sunset"] {
@@ -120,6 +128,48 @@
   --radius-field: 0.375rem;
   --radius-box: 0.5rem;
   --radius-selector: 2rem;
+}
+
+/* Typography: one sans and one mono family, and a compressed type scale
+ * (~1.125 ratio, 13px floor) so adjacent sizes read as one family instead
+ * of competing. Unlayered so it overrides Tailwind's @layer theme tokens. */
+:root {
+  --font-sans: "Inter", "Inter var", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.9375rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.0625rem;
+  --text-lg--line-height: 1.5rem;
+  --text-xl: 1.1875rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.375rem;
+  --text-2xl--line-height: 1.875rem;
+}
+
+@layer base {
+  body {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  h1, h2, h3, .card-title {
+    letter-spacing: -0.011em;
+  }
+  /* Numbers line up in tables, timestamps and addresses. */
+  .table, .font-mono, .stat-value {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* daisyUI's small table and badge text drops to 12px; hold it on the scale. */
+.table-sm {
+  font-size: var(--text-sm);
+}
+.badge-sm {
+  font-size: var(--text-xs);
 }
 
 /* Kit additions */
@@ -194,4 +244,10 @@
   padding: 0.25rem 0.5rem;
   font-size: 0.75rem;
   font-family: ui-monospace, monospace;
+}
+[data-theme="night"] .wf-note,
+[data-theme="oled"] .wf-note {
+  background: oklch(30% 0.05 85);
+  color: oklch(90% 0.07 90);
+  border-color: oklch(55% 0.10 85);
 }
