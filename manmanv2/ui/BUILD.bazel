@@ -84,6 +84,7 @@ go_test(
     size = "small",
     srcs = [
         "deployment_actions_acceptance_test.go",
+        "editor_save_test.go",
         "grpc_client_volume_test.go",
         "handlers_activity_live_test.go",
         "handlers_activity_test.go",
@@ -144,6 +145,7 @@ go_test(
         "//manmanv2/ui/pages",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+        "@org_golang_google_genproto_googleapis_rpc//errdetails",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
