@@ -25,6 +25,7 @@ go_library(
         "handlers_sessions.go",
         "handlers_sessions_live.go",
         "handlers_server_ports.go",
+        "handlers_servers.go",
         "handlers_sgc.go",
         "handlers_sgc_env.go",
         "handlers_sgc_ports_guidance.go",

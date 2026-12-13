@@ -1,0 +1,37 @@
+package pages
+
+import "github.com/whale-net/everything/manmanv2/ui/components"
+
+// Servers is the SPA Servers page: hosts with status badges, and the
+// selected host's manage pane beside the list.
+templ Servers(data ServersPageData) {
+	@components.WorkspaceLayout(data.Workspace) {
+		<h1 class="text-2xl font-semibold mb-4">Servers</h1>
+		<div class="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(26rem,2fr)]">
+			<section id="servers-list" class="min-w-0 card bg-base-100 border border-base-300"></section>
+			if data.Selected != nil {
+				@serverManagePane(data.Selected)
+			}
+		</div>
+	}
+}
+
+// serverManagePane renders one host's drain/undrain, network form, and the
+// deferred "Data left on this host" placeholder.
+templ serverManagePane(host *InfrastructureHost) {
+	<aside id="server-manage-pane" class="min-w-0 card bg-base-100 border border-base-300">
+		<div class="card-body gap-4">
+			<h2 class="card-title">{ host.Server.Name }</h2>
+			@serverDataLeftOnHost()
+		</div>
+	</aside>
+}
+
+// serverDataLeftOnHost is the orphaned-volume-data section; listing,
+// download and delete are not yet supported.
+templ serverDataLeftOnHost() {
+	<div id="server-data-left" class="space-y-2">
+		<h3 class="font-semibold">Data left on this host</h3>
+		@components.UnsupportedControl("Download or delete data")
+	</div>
+}
