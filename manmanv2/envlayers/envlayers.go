@@ -3,7 +3,10 @@
 // started session and the Deployment page's badges cannot disagree.
 package envlayers
 
-import "errors"
+import (
+	"fmt"
+	"strings"
+)
 
 // Source identifies which layer supplied a resolved variable's value.
 type Source string
@@ -31,12 +34,44 @@ type Entry struct {
 	Source Source
 }
 
-// ErrNotImplemented is returned by the scaffold until Resolve is implemented.
-var ErrNotImplemented = errors.New("envlayers: not implemented")
-
-// Resolve merges layers in order (later wins) into key -> Entry.
+// Resolve merges layers in order (later wins) into key -> Entry. Blank lines
+// and # comments in Contents are skipped; a line without "=" or with an empty
+// key is an error.
 func Resolve(layers []Layer) (map[string]Entry, error) {
-	return nil, ErrNotImplemented
+	out := make(map[string]Entry)
+	for _, l := range layers {
+		for k, v := range l.Template {
+			out[k] = Entry{Value: v, Source: l.Source}
+		}
+		for _, content := range l.Contents {
+			kv, err := ParseProperties(content)
+			if err != nil {
+				return nil, err
+			}
+			for _, p := range kv {
+				out[p[0]] = Entry{Value: p[1], Source: l.Source}
+			}
+		}
+	}
+	return out, nil
+}
+
+// ParseProperties parses KEY=VALUE lines into ordered key/value pairs.
+func ParseProperties(content string) ([][2]string, error) {
+	var pairs [][2]string
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		key = strings.TrimSpace(key)
+		if !ok || key == "" {
+			return nil, fmt.Errorf("invalid env override line %q: expected KEY=VALUE", line)
+		}
+		pairs = append(pairs, [2]string{key, strings.TrimSpace(value)})
+	}
+	return pairs, nil
 }
 
 // Values flattens resolved entries into key -> value.
