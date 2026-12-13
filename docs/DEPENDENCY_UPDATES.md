@@ -1,8 +1,56 @@
 # Dependency Updates — Strategy & Rollout Plan
 
-**Status: proposed.** Nothing below is wired up yet. Today the repo has no
-update tooling: no Renovate config, no Dependabot config, and no vulnerability
-scanning. For *adding* a dependency by hand, see [DEPENDENCIES.md](DEPENDENCIES.md).
+**Status: Phases 0 and 1 implemented** (`renovate.json`,
+`.github/workflows/renovate.yml`); Phases 2–4 are still proposed. For
+*adding* a dependency by hand, see [DEPENDENCIES.md](DEPENDENCIES.md).
+
+## Pinning a bespoke version (the annotation format)
+
+Any version Renovate can't find natively gets a comment on the line directly
+above it, in `MODULE.bazel`, `*.bzl`, `BUILD.bazel`, `*.tilt`, `Tiltfile`,
+`Dockerfile*`, `.github/**/*.yml`, `.bazelrc`, or `*.go`:
+
+```starlark
+# renovate: datasource=github-releases depName=helm/helm extractVersion=^v(?<version>.+)$
+HELM_VERSION = "3.16.4"
+```
+
+Fields, in this order: `datasource=` and `depName=` (required), then optional
+`registryUrl=`, `extractVersion=`, `versioning=`. The next line must hold the
+version as a quoted string or after `=`/`:` (a leading `v` is kept). Use `//`
+instead of `#` in Go. In `MODULE.bazel`, hoist the version into a variable and
+build URLs with `.format()` so there's one line to bump.
+
+## Setup: the Renovate GitHub App (one-time, human)
+
+The workflow mints a token from the App so its PRs trigger CI.
+
+1. On the App's settings page (GitHub → Settings → Developer settings →
+   GitHub Apps → the app), confirm these repository permissions:
+   - read/write: Contents, Pull requests, Issues, Workflows
+   - read: Checks, Commit statuses, Dependabot alerts (for `vulnerabilityAlerts`)
+   and that it's installed on `whale-net/everything`.
+2. Copy the **Client ID** from the same page. Under "Private keys", click
+   **Generate a private key**; a `.pem` downloads.
+3. Store them on the repo (Settings → Secrets and variables → Actions), or with
+   `gh`:
+
+   ```sh
+   gh variable set RENOVATE_CLIENT_ID --repo whale-net/everything --body '<client id>'
+   gh secret set RENOVATE_APP_PRIVATE_KEY --repo whale-net/everything < path/to/key.pem
+   ```
+
+   then delete the local `.pem`.
+4. Smoke-test with a dry run, then a real run:
+
+   ```sh
+   gh workflow run renovate.yml -f dry_run=lookup -f log_level=debug
+   gh run watch "$(gh run list --workflow renovate.yml -L1 --json databaseId -q '.[0].databaseId')"
+   gh workflow run renovate.yml
+   ```
+
+   A real run opens the **Dependency Dashboard** issue and the first batch of
+   PRs (capped at 6 open).
 
 ## Goal
 
@@ -59,9 +107,10 @@ Renovate also has:
 | `http_archive`/`http_file` GitHub-release pins: helm, xtensa GCC, arduino-esp32 ×2, pubsubclient, python-build-standalone ×2, openapi-generator (Maven) | `MODULE.bazel` | **Custom regex, plus fixup to recompute sha256** |
 | Coupled pin `_GCC_VERSION` | `tools/firmware/esp32/BUILD.bazel` | Custom regex, same `depName` as the xtensa archive |
 | CDN pins: htmx, alpinejs, tailwind browser, daisyui (copied across ~12 Go/templ/test files) | `libs/go/htmxbase`, `*/ui`, `tools/wireframe` | **Custom regex** (npm datasource), after centralizing |
-| Tilt images (`temporal`, `timescaledb:latest-pg16`, `minio:latest`) and floating helm repos | `tools/tilt/*.tilt`, `leaflab/Tiltfile` | **Custom regex**, after pinning |
+| Tilt images (`temporal`, `timescaledb`) and the ingress-nginx chart | `tools/tilt/common.tilt` constants | **Custom regex** |
+| `minio:latest` | `tools/tilt/minio.tilt` | Left floating: upstream stopped publishing community images, so it no longer moves |
 | Dockerfile ARGs (`BAZELISK_VERSION`, `K3D_VERSION`); `GRPCURL_VERSION` ×2 | `.devcontainer/`, `.github/` | Custom regex |
-| `azure/setup-helm` `version: 'latest'` | release workflows | Pin it and add a regex |
+| `azure/setup-helm` `version` | release workflows | Custom regex (pinned) |
 | Debian/Ubuntu snapshot `.deb`s (ca-certificates, lib32gcc-s1, libc6-i386) | `MODULE.bazel` | **Agent-only**: there's no meaningful "latest" |
 | `steamcmd_linux.tar.gz` (unversioned URL plus sha256) | `MODULE.bazel` | **Agent-only drift check**: upstream silently replaces the file |
 | Legacy htmx 1.9.10 | `manman/management-ui/templates` | Ignore (manman is in maintenance mode) |
@@ -69,7 +118,16 @@ Renovate also has:
 Ignore paths: `.pi/**`, `.claude/worktrees/**`, `.pm-worktrees/**`,
 `generated/**`, `manman/**`.
 
-## Phase 0: hygiene, so bots can see the pins (1 PR, agent-ready)
+## Phase 0: hygiene, so bots can see the pins — done
+
+As built: CDN versions live in `libs/go/htmxbase/assets.go`; Tilt pins are
+constants at the top of `tools/tilt/common.tilt`; devcontainer features are
+pinned to majors. Not done: `minio` (see table), `tools/wireframe/template.html`
+(static HTML, still hand-bumped), SHA-pinning Actions (open decision). The
+grpcurl pins carry hardcoded sha256 checksums that a Renovate bump won't
+update; fix them by hand or via `/deps` until Phase 2.
+
+Original plan:
 
 1. **Annotate every bespoke pin** with a Renovate comment on the line above it:
 
@@ -94,7 +152,17 @@ Ignore paths: `.pi/**`, `.claude/worktrees/**`, `.pm-worktrees/**`,
 5. **Optionally SHA-pin GitHub Actions** (Renovate `helpers:pinGitHubActionDigests`).
    This is cheap supply-chain hardening, and Renovate keeps the SHAs current.
 
-## Phase 1: self-hosted Renovate, native managers, observe only (1 PR plus one human action)
+## Phase 1: self-hosted Renovate, native managers, observe only — done
+
+As built, with these differences from the plan below: the App is identified
+by Client ID (`vars.RENOVATE_CLIENT_ID`; `app-id` is deprecated in
+`create-github-app-token`), there's no Renovate `schedule` (the cron is the
+schedule, so `gh workflow run` always does real work), and Bazel isn't set
+up on the runner yet (Phase 2 needs it). CI runs the full suite on
+`renovate/**` branches because `changed-targets` drops `*.lock` files and can't
+attribute `go.mod`/`go.sum`.
+
+Original plan:
 
 **Human action:** create a small GitHub App, `whale-net-renovate`, installed
 only on this repo. It needs these permissions:

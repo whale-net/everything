@@ -18,11 +18,11 @@ const BaseLayoutTemplate = `<!DOCTYPE html>
     <!-- HTMX: config must precede the script. noSwap keeps 4xx/5xx bodies (http.Error text) out of swap targets;
          history "reload" makes Back a plain navigation, since htmx's own refetch sends HX-Request and gets fragments. -->
     <meta name="htmx-config" content='{"noSwap":[204,304,"4xx","5xx"],"history":"reload"}'>
-    <script src="https://unpkg.com/htmx.org@4.0.0/dist/htmx.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.0/dist/ext/hx-alpine-compat.min.js"></script>
+    <script src="` + HTMXScriptURL + `"></script>
+    <script src="` + HTMXAlpineCompatURL + `"></script>
 
     <!-- Alpine.js, pinned like every other script: a floating range ships new releases with no commit. -->
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.17.4/dist/cdn.min.js"></script>
+    <script defer src="` + AlpineScriptURL + `"></script>
 
     {{if .CustomCSS}}
     <style>

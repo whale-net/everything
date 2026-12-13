@@ -55,13 +55,13 @@ func RenderTempl(w http.ResponseWriter, r *http.Request, title string, component
 // tools/app_registry/ui/templ_render.go's buildHead/templ_render_test.go.
 func buildHead() string {
 	return fmt.Sprintf(`%s
-<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.3/dist/index.global.js"></script>
+<script src="`+htmxbase.TailwindBrowserURL+`"></script>
 <style type="text/tailwindcss">
 %s
 </style>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.6.18/daisyui.css">
+<link rel="stylesheet" href="`+htmxbase.DaisyUICSSURL+`">
 <style>%s</style>
-<script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.0/dist/ext/hx-sse.min.js"></script>`, themeBootstrapScript, darkVariantDirective, htmxui.ThemesCSS)
+<script src="`+htmxbase.HTMXSSEExtURL+`"></script>`, themeBootstrapScript, darkVariantDirective, htmxui.ThemesCSS)
 }
 
 // themeBootstrapScript applies the operator's saved theme to <html> as
