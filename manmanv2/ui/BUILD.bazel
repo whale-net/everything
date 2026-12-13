@@ -13,6 +13,7 @@ go_library(
         "handlers_config_editor.go",
         "handlers_config_editor_volumes.go",
         "handlers_deployment_actions.go",
+        "handlers_deployment_page.go",
         "handlers_deployment_redirects.go",
         "handlers_deployment_settings.go",
         "handlers_games.go",

@@ -1,0 +1,96 @@
+package pages
+
+import (
+	"fmt"
+
+	"github.com/whale-net/everything/manmanv2/ui/components"
+)
+
+// DeploymentTab names one tab of the Deployment page.
+type DeploymentTab string
+
+const (
+	DeploymentTabSettings DeploymentTab = "settings"
+	DeploymentTabSessions DeploymentTab = "sessions"
+)
+
+// DeploymentEnvSetting is one effective env variable with the layer that
+// supplied it. ConfigURL links to the field on the Config page when Source
+// is Config.
+type DeploymentEnvSetting struct {
+	Key       string
+	Value     string
+	Source    components.SettingSource
+	ConfigURL string
+}
+
+// DeploymentPortSetting is one effective port binding with its source.
+type DeploymentPortSetting struct {
+	ContainerPort int32
+	HostPort      int32
+	Protocol      string
+	Source        components.SettingSource
+}
+
+// DeploymentSessionRow is one session of this deployment.
+type DeploymentSessionRow struct {
+	SessionID int64
+	Status    string
+	StartedAt string
+	EndedAt   string
+}
+
+// DeploymentPageData drives the Deployment page.
+type DeploymentPageData struct {
+	Workspace   components.WorkspaceData
+	Path        []components.LevelPathItem
+	SGCID       int64
+	DisplayName string
+	Status      string
+	Tab         DeploymentTab
+	Env         []DeploymentEnvSetting
+	Ports       []DeploymentPortSetting
+	Sessions    []DeploymentSessionRow
+	// LiveSessionID is the running session's id, 0 when none is live.
+	LiveSessionID int64
+}
+
+// DeploymentTabURL returns the Deployment page on the given tab.
+func DeploymentTabURL(sgcID int64, tab DeploymentTab) string {
+	return fmt.Sprintf("%s?tab=%s", components.DeploymentPageURL(sgcID), tab)
+}
+
+templ DeploymentPage(data DeploymentPageData) {
+	@components.WorkspaceLayout(data.Workspace) {
+		@components.LevelPath(data.Path)
+		<div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+			<h1 class="text-2xl font-semibold">{ data.DisplayName }</h1>
+			@components.StatusBadge(data.Status)
+		</div>
+		<div role="tablist" class="tabs tabs-border mb-4">
+			@deploymentTabLink(data.SGCID, DeploymentTabSettings, "Settings", data.Tab)
+			@deploymentTabLink(data.SGCID, DeploymentTabSessions, "Sessions", data.Tab)
+		</div>
+		if data.Tab == DeploymentTabSessions {
+			@deploymentSessionsTab(data)
+		} else {
+			@deploymentSettingsTab(data)
+		}
+	}
+}
+
+templ deploymentTabLink(sgcID int64, tab DeploymentTab, label string, active DeploymentTab) {
+	if tab == active {
+		<a role="tab" class="tab tab-active" aria-selected="true" href={ templ.SafeURL(DeploymentTabURL(sgcID, tab)) }>{ label }</a>
+	} else {
+		<a role="tab" class="tab" href={ templ.SafeURL(DeploymentTabURL(sgcID, tab)) }>{ label }</a>
+	}
+}
+
+templ deploymentSettingsTab(data DeploymentPageData) {
+	<section data-testid="deployment-settings-tab"></section>
+}
+
+templ deploymentSessionsTab(data DeploymentPageData) {
+	<section data-testid="deployment-sessions-tab"></section>
+}
