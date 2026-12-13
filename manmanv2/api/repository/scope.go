@@ -5,10 +5,29 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	manman "github.com/whale-net/everything/manmanv2/models"
 )
+
+// ErrScopeInvalid marks a scope save rejected before any write because the
+// submitted list is malformed (unknown or repeated ids, conflicting targets).
+var ErrScopeInvalid = errors.New("invalid scope save")
+
+// ErrActionInUse is returned when a save hides or deletes an action that
+// volumes use as a pre-backup step. Nothing was written.
+type ErrActionInUse struct {
+	ActionName string
+	Volumes    []string
+}
+
+func (e *ErrActionInUse) Error() string {
+	return fmt.Sprintf("action %q is a pre-backup step of volume(s) %s",
+		e.ActionName, strings.Join(e.Volumes, ", "))
+}
+
+func (e *ErrActionInUse) Is(target error) bool { return target == ErrScopeInvalid }
 
 // ErrScopeConflictSentinel matches any *ErrScopeConflict via errors.Is.
 var ErrScopeConflictSentinel = errors.New("scope save conflict")
@@ -77,7 +96,8 @@ type ActionScopeKey struct {
 // ActionScopeEntry is one action in an owner's list. At config level an
 // Inherited entry is a game action shown through the config overlay; Hidden
 // and DisplayOrder are the overlay's. A config action named like a game
-// action overrides it.
+// action overrides it. Options link to Fields by 0-based field position in
+// FieldID.
 type ActionScopeEntry struct {
 	Action    *manman.ActionDefinition
 	Fields    []*manman.ActionInputField

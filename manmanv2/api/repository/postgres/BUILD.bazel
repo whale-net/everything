@@ -15,6 +15,7 @@ go_library(
         "patch.go",
         "pending_restart.go",
         "repository.go",
+        "scope_action.go",
         "scope_save.go",
         "scope_version.go",
         "server.go",

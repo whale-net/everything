@@ -653,7 +653,7 @@ func (h *SessionHandler) renderStartSessionEnv(ctx context.Context, sgc *manman.
 		sort.Slice(patches, func(i, j int) bool { return patches[i].PatchOrder < patches[j].PatchOrder })
 		var contents []string
 		for _, p := range patches {
-			if envVarStrategies[p.StrategyID] && p.PatchContent != nil {
+			if envVarStrategies[p.StrategyID] && !p.Disabled && p.PatchContent != nil {
 				contents = append(contents, *p.PatchContent)
 			}
 		}
