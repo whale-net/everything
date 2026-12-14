@@ -59,7 +59,7 @@ func TestActivity_CrashedChipRendered(t *testing.T) {
 	data := activityFixtureData()
 	data.FilterStatus = ActivityFilterCrashed
 	body := renderPage(t, Activity(components.LayoutData{Title: "Activity"}, data))
-	want := `href="/activity?status=crashed" class="btn btn-sm btn-primary" aria-current="true" data-status-chip="crashed">Crashed<`
+	want := `class="btn btn-sm join-item btn-active" href="/activity?status=crashed" aria-current="true" data-status-chip="crashed">Crashed<`
 	if !strings.Contains(body, want) {
 		t.Errorf("expected an active Crashed chip linking to status=crashed, got body: %s", body)
 	}

@@ -287,3 +287,32 @@ func TestActivity_NoPollingFallbackAddedForLiveRows(t *testing.T) {
 		t.Errorf("Activity must not render a meta-refresh poll fallback, got body: %s", body)
 	}
 }
+
+// TestActivityLiveFragment_RendersStreamRequestFilters covers a pushed
+// re-render: it rebuilds from the stream request's own filters, so a
+// filtered page stays filtered when a live update lands.
+func TestActivityLiveFragment_RendersStreamRequestFilters(t *testing.T) {
+	api := baseActivityFixture()
+	now := time.Now()
+	api.sessions = []*manmanpb.Session{
+		{SessionId: 1, ServerGameConfigId: 55, Status: "crashed", StartedAt: now.Add(-time.Hour).Unix(), EndedAt: now.Unix()},
+		{SessionId: 2, ServerGameConfigId: 55, Status: "stopped", StartedAt: now.Add(-time.Hour).Unix(), EndedAt: now.Unix()},
+	}
+	app := newActivityLiveTestApp(api)
+	req := httptest.NewRequest(http.MethodGet, "/api/live/activity?status=crashed", nil)
+	_, cancel := context.WithCancel(req.Context())
+	defer cancel()
+
+	var buf strings.Builder
+	frag := activityLiveFragment{r: req, cancel: cancel, app: app, cache: &activityRenderCache{}}
+	if err := frag.Render(context.Background(), &buf); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	body := buf.String()
+	if !strings.Contains(body, `data-session-id="1" data-status="crashed"`) || strings.Contains(body, `data-session-id="2"`) {
+		t.Errorf("expected the pushed fragment to keep the Crashed filter, got body: %s", body)
+	}
+	if !strings.Contains(body, `aria-current="true" data-status-chip="crashed"`) {
+		t.Errorf("expected the pushed fragment's chips to keep Crashed selected, got body: %s", body)
+	}
+}

@@ -31,7 +31,7 @@ func activityFixtureData() ActivityPageData {
 // TestActivity_NoStartStopRestartControl is the WD2 negative assertion:
 // Activity is observation-only, so the rendered page must carry no
 // start/stop/restart control. The only interactive control on the page is
-// the GET filter form's "Apply Filters" submit button -- everything else
+// History's GET game filter (with a no-script Apply) -- everything else
 // (session links) is a plain anchor, never an hx-post action.
 func TestActivity_NoStartStopRestartControl(t *testing.T) {
 	body := renderPage(t, Activity(components.LayoutData{Title: "Activity"}, activityFixtureData()))
@@ -44,24 +44,17 @@ func TestActivity_NoStartStopRestartControl(t *testing.T) {
 			t.Errorf("expected no %q control on the observation-only Activity page (WD2 -- this is a deliberate divergence from 97-v2-activity's Stop control), got body: %s", forbidden, body)
 		}
 	}
-	// The theme switcher in the shared Layout chrome also renders <button>
-	// elements (type="button", unrelated to any session control), so the
-	// meaningful assertion is on submit buttons and forms, not on <button>
-	// count as a whole: the only <form>/submit on the page is the filter
-	// form's GET "Apply Filters".
-	// The workspace top bar's GET jump-search form is shell chrome, not a page control.
+	// The workspace top bar's GET jump-search form is shell chrome, not a page
+	// control; the only page form is History's GET game filter.
 	jumpForm := `<form action="/shell/search" method="get" role="search">`
 	if got := strings.Count(body, "<form") - strings.Count(body, jumpForm); got != 1 {
 		t.Errorf("expected exactly 1 <form> element (the GET filter form), got %d in body: %s", got, body)
 	}
-	if !strings.Contains(body, `<form method="GET" action="/activity">`) {
+	if !strings.Contains(body, `<form method="GET" action="/activity"`) {
 		t.Errorf("expected the sole form to be the GET /activity filter form, got body: %s", body)
 	}
 	if got := strings.Count(body, `type="submit"`); got != 1 {
-		t.Errorf("expected exactly 1 submit control (Apply Filters), got %d in body: %s", got, body)
-	}
-	if !strings.Contains(body, ">Apply Filters<") {
-		t.Errorf("expected the sole submit control to be the Apply Filters button, got body: %s", body)
+		t.Errorf("expected exactly 1 submit control (the no-script Apply), got %d in body: %s", got, body)
 	}
 }
 
@@ -100,22 +93,21 @@ func TestActivity_LiveLinksToSessionDetail(t *testing.T) {
 	}
 }
 
-// TestActivity_GameAndServerLinks guards that Game and Server cells link out
-// to the game detail and infrastructure management pages.
+// TestActivity_GameAndServerLinks guards the game / config / deployment
+// path: game and config link to their pages, the server name to the deployment.
 func TestActivity_GameAndServerLinks(t *testing.T) {
-	body := renderPage(t, Activity(components.LayoutData{Title: "Activity"}, activityFixtureData()))
+	data := activityFixtureData()
+	data.Live[0].ConfigID, data.Live[0].DeploymentID = 30, 40
+	data.History[0].ConfigID, data.History[0].DeploymentID = 31, 41
+	body := renderPage(t, Activity(components.LayoutData{Title: "Activity"}, data))
 
-	if !strings.Contains(body, `href="/games/10"`) {
-		t.Errorf("expected Live game cell to link to /games/10, got body: %s", body)
-	}
-	if !strings.Contains(body, `href="/infrastructure?manage=20#host-manage-20"`) {
-		t.Errorf("expected Live server cell to link to /infrastructure?manage=20#host-manage-20, got body: %s", body)
-	}
-	if !strings.Contains(body, `href="/games/11"`) {
-		t.Errorf("expected History game cell to link to /games/11, got body: %s", body)
-	}
-	if !strings.Contains(body, `href="/infrastructure?manage=21#host-manage-21"`) {
-		t.Errorf("expected History server cell to link to /infrastructure?manage=21#host-manage-21, got body: %s", body)
+	for _, want := range []string{
+		`href="/games/10"`, `href="/games/10/configs/30"`, `href="/deployments/40" class="font-semibold link-hover">Alpha<`,
+		`href="/games/11"`, `href="/games/11/configs/31"`, `href="/deployments/41" class="font-semibold link-hover">Beta<`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %s in the deployment cells, got body: %s", want, body)
+		}
 	}
 }
 
@@ -133,7 +125,7 @@ func TestActivity_ZeroIDsRenderPlainTextWithoutLinks(t *testing.T) {
 	}
 	body := renderPage(t, Activity(components.LayoutData{Title: "Activity"}, data))
 
-	for _, forbidden := range []string{`href="/games/0"`, `href="/infrastructure?manage=0`, `href="/sessions/0"`} {
+	for _, forbidden := range []string{`href="/games/0"`, `/configs/0"`, `href="/deployments/0"`, `href="/sessions/0"`} {
 		if strings.Contains(body, forbidden) {
 			t.Errorf("expected no %q link when entity IDs are 0, got body: %s", forbidden, body)
 		}
