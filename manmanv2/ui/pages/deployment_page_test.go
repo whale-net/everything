@@ -47,7 +47,7 @@ func deploymentPageFixture(tab DeploymentTab) DeploymentPageData {
 			ServerURL:  "/servers/2",
 		},
 		Volumes:  []DeploymentVolume{{Name: "world", VolumeType: "bind", ContainerPath: "/data", HostSubpath: "world"}},
-		Sessions: []DeploymentSessionRow{{SessionID: 91, Status: "crashed"}},
+		Sessions: DeploymentSessions{Rows: []DeploymentSessionRow{{SessionID: 91, Status: "crashed"}}},
 	}
 }
 
