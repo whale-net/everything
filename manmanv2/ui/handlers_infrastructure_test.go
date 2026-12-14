@@ -45,6 +45,9 @@ type fakeInfrastructureAPIClient struct {
 	updateServerCalls []*manmanpb.UpdateServerRequest
 	updateRangesCalls []*manmanpb.UpdateServerAllowedPortRangesRequest
 	updateRangesErr   error
+	// updateRangesErrs fail successive range writes in order; nil entries succeed.
+	updateRangesErrs []error
+	updateServerErr  error
 }
 
 func newFakeInfrastructureAPIClient() *fakeInfrastructureAPIClient {
@@ -125,6 +128,14 @@ func (f *fakeInfrastructureAPIClient) GetServer(ctx context.Context, in *manmanp
 
 func (f *fakeInfrastructureAPIClient) UpdateServer(ctx context.Context, in *manmanpb.UpdateServerRequest, opts ...grpc.CallOption) (*manmanpb.UpdateServerResponse, error) {
 	f.updateServerCalls = append(f.updateServerCalls, in)
+	if f.updateServerErr != nil {
+		return nil, f.updateServerErr
+	}
+	for _, s := range f.servers {
+		if s.GetServerId() == in.GetServerId() {
+			s.HostPublicAddress = in.GetHostPublicAddress()
+		}
+	}
 	return &manmanpb.UpdateServerResponse{}, nil
 }
 
@@ -133,6 +144,14 @@ func (f *fakeInfrastructureAPIClient) UpdateServerAllowedPortRanges(ctx context.
 		return nil, f.updateRangesErr
 	}
 	f.updateRangesCalls = append(f.updateRangesCalls, in)
+	if n := len(f.updateRangesCalls) - 1; n < len(f.updateRangesErrs) && f.updateRangesErrs[n] != nil {
+		return nil, f.updateRangesErrs[n]
+	}
+	for _, s := range f.servers {
+		if s.GetServerId() == in.GetServerId() {
+			s.AllowedPortRanges = in.GetRanges()
+		}
+	}
 	return &manmanpb.UpdateServerAllowedPortRangesResponse{Ranges: in.GetRanges()}, nil
 }
 

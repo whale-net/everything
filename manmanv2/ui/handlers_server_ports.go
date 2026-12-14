@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -316,6 +317,10 @@ func (app *App) handleServerNetwork(w http.ResponseWriter, r *http.Request, serv
 	if err := app.saveServerNetwork(ctx, st, d.address, ranges); err != nil {
 		log.Printf("WARNING: servers: network: save server %d: %v", serverID, err)
 		msg := actionErrorMessage(err, "save this host's network")
+		var partial *partialNetworkSaveError
+		if errors.As(err, &partial) {
+			msg = partialNetworkSaveMessage
+		}
 		f := st.view(d, "")
 		f.Frame = editorFailedFrame(f.Frame, msg)
 		renderFormWithErrors(w, r, pages.ServerNetworkEditor(f), msg)
@@ -327,9 +332,20 @@ func (app *App) handleServerNetwork(w http.ResponseWriter, r *http.Request, serv
 	writeServerNetworkForm(w, r, st.form())
 }
 
+// partialNetworkSaveError is an address write that failed after the ranges
+// were written and could not be rolled back.
+type partialNetworkSaveError struct{ err error }
+
+func (e *partialNetworkSaveError) Error() string { return e.err.Error() }
+func (e *partialNetworkSaveError) Unwrap() error { return e.err }
+
+const partialNetworkSaveMessage = "the port ranges were saved but the public address was not. Discard to load the saved values, then set the address again."
+
 // saveServerNetwork writes the ranges, then the address, skipping whichever
-// is unchanged.
+// is unchanged. A failed address write restores the old ranges, so the save
+// lands whole or not at all.
 func (app *App) saveServerNetwork(ctx context.Context, st *serverNetworkState, address string, ranges []*manmanpb.PortRange) error {
+	rangesWritten := false
 	if networkFingerprint("", ranges) != networkFingerprint("", st.ranges) {
 		if _, err := app.grpc.GetAPI().UpdateServerAllowedPortRanges(ctx, &manmanpb.UpdateServerAllowedPortRangesRequest{
 			ServerId: st.serverID,
@@ -337,6 +353,7 @@ func (app *App) saveServerNetwork(ctx context.Context, st *serverNetworkState, a
 		}); err != nil {
 			return fmt.Errorf("update allowed port ranges: %w", err)
 		}
+		rangesWritten = true
 	}
 	if address != st.address {
 		// The field mask is always sent so an empty address clears it.
@@ -345,7 +362,19 @@ func (app *App) saveServerNetwork(ctx context.Context, st *serverNetworkState, a
 			HostPublicAddress: address,
 			UpdatePaths:       []string{"host_public_address"},
 		}); err != nil {
-			return fmt.Errorf("update public address: %w", err)
+			err = fmt.Errorf("update public address: %w", err)
+			if !rangesWritten {
+				return err
+			}
+			if _, rbErr := app.grpc.GetAPI().UpdateServerAllowedPortRanges(ctx, &manmanpb.UpdateServerAllowedPortRangesRequest{
+				ServerId: st.serverID,
+				Ranges:   st.ranges,
+			}); rbErr != nil {
+				log.Printf("ERROR: servers: network: server %d ranges saved but address failed (%v); restoring ranges failed: %v", st.serverID, err, rbErr)
+				return &partialNetworkSaveError{err: err}
+			}
+			log.Printf("WARNING: servers: network: server %d address save failed; restored previous ranges", st.serverID)
+			return err
 		}
 	}
 	return nil

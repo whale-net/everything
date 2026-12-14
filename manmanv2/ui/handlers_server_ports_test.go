@@ -284,3 +284,57 @@ func TestParsePortRangeInput(t *testing.T) {
 		}
 	}
 }
+
+// An address failure after the ranges were written restores the old ranges,
+// keeps the draft, and a Retry of the same draft is not refused as stale.
+func TestServerNetwork_AddressFailureRollsBackRanges(t *testing.T) {
+	api := networkFixture()
+	saved := api.servers[0].GetAllowedPortRanges()
+	api.updateServerErr = status.Error(codes.Unavailable, "down")
+	form := networkDraft(api)
+	form.Set("address", "203.0.113.70")
+	form.Set("ranges.1.end", "8299")
+
+	code, body, _ := postNetwork(t, api, form)
+	if code != http.StatusOK {
+		t.Fatalf("failed save status = %d", code)
+	}
+	if len(api.updateRangesCalls) != 2 {
+		t.Fatalf("range writes = %d, want the save and the restore", len(api.updateRangesCalls))
+	}
+	restore := api.updateRangesCalls[1].GetRanges()
+	if len(restore) != len(saved) || restore[1].GetEnd() != 8300 {
+		t.Errorf("restore sent %v, want the original ranges", restore)
+	}
+	if !strings.Contains(body, "data-editor-retry") || !strings.Contains(body, `value="8299"`) || !strings.Contains(body, `value="203.0.113.70"`) {
+		t.Errorf("failed save must keep the draft with Retry: %s", body)
+	}
+
+	api.updateServerErr = nil
+	code, body, _ = postNetwork(t, api, form)
+	if code != http.StatusOK || strings.Contains(body, "Someone else changed") || strings.Contains(body, "data-editor-save-failed") {
+		t.Fatalf("Retry refused: %d %s", code, body)
+	}
+	if got := api.servers[0]; got.GetHostPublicAddress() != "203.0.113.70" || got.GetAllowedPortRanges()[1].GetEnd() != 8299 {
+		t.Errorf("Retry did not save the draft: %v", got)
+	}
+}
+
+// When the restore also fails, the editor says the ranges were saved but
+// the address was not.
+func TestServerNetwork_FailedRollbackReportsPartialSave(t *testing.T) {
+	api := networkFixture()
+	api.updateServerErr = status.Error(codes.Unavailable, "down")
+	api.updateRangesErrs = []error{nil, status.Error(codes.Unavailable, "down")}
+	form := networkDraft(api)
+	form.Set("address", "203.0.113.70")
+	form.Set("ranges.1.end", "8299")
+
+	code, body, hdr := postNetwork(t, api, form)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d", code)
+	}
+	if !strings.Contains(body, "the port ranges were saved but the public address was not") || !strings.Contains(hdr.Get("HX-Trigger"), "public address was not") {
+		t.Errorf("partial save not reported: %s / %s", body, hdr.Get("HX-Trigger"))
+	}
+}
