@@ -173,7 +173,7 @@ func (r *BackupConfigRepository) List(ctx context.Context, f repository.BackupCo
 		       bc.last_backup_at, bc.created_at, bc.updated_at,
 		       gcv.name, gc.config_id, gc.name, g.game_id, g.name
 		FROM backup_configs bc
-		JOIN game_config_volumes gcv ON gcv.volume_id = bc.volume_id
+		JOIN game_config_volumes gcv ON gcv.volume_id = bc.volume_id AND gcv.deleted_at IS NULL
 		JOIN game_configs gc ON gc.config_id = gcv.config_id
 		JOIN games g ON g.game_id = gc.game_id
 		WHERE ($1::bigint IS NULL OR bc.volume_id = $1)
@@ -225,7 +225,7 @@ func (r *BackupConfigRepository) ListDue(ctx context.Context, now time.Time) ([]
 		SELECT DISTINCT bc.backup_config_id, bc.volume_id, bc.cadence_minutes, bc.backup_path,
 		                bc.enabled, bc.last_backup_at, bc.created_at, bc.updated_at
 		FROM backup_configs bc
-		JOIN game_config_volumes gcv ON gcv.volume_id = bc.volume_id
+		JOIN game_config_volumes gcv ON gcv.volume_id = bc.volume_id AND gcv.deleted_at IS NULL
 		JOIN game_configs gc ON gc.config_id = gcv.config_id
 		JOIN server_game_configs sgc ON sgc.game_config_id = gc.config_id
 		JOIN sessions s ON s.sgc_id = sgc.sgc_id
@@ -288,6 +288,42 @@ func (r *BackupConfigRepository) ListActions(ctx context.Context, backupConfigID
 	rows, err := r.db.Query(ctx, `
 		SELECT backup_config_id, action_id, display_order
 		FROM backup_config_actions WHERE backup_config_id = $1 ORDER BY display_order
+	`, backupConfigID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var actions []*manman.BackupConfigAction
+	for rows.Next() {
+		a := &manman.BackupConfigAction{}
+		if err := rows.Scan(&a.BackupConfigID, &a.ActionID, &a.DisplayOrder); err != nil {
+			return nil, err
+		}
+		actions = append(actions, a)
+	}
+	return actions, rows.Err()
+}
+
+// ListEffectiveActions returns the actions a backup runs before it starts,
+// in order. A step naming a game action that the volume's config overrides
+// resolves to the config's override. Deleted actions are skipped.
+func (r *BackupConfigRepository) ListEffectiveActions(ctx context.Context, backupConfigID int64) ([]*manman.BackupConfigAction, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT bca.backup_config_id, COALESCE(ov.action_id, ad.action_id), bca.display_order
+		FROM backup_config_actions bca
+		JOIN backup_configs bc ON bc.backup_config_id = bca.backup_config_id
+		JOIN game_config_volumes v ON v.volume_id = bc.volume_id
+		JOIN action_definitions ad ON ad.action_id = bca.action_id
+		LEFT JOIN action_definitions ov
+		       ON ad.definition_level = 'game'
+		      AND ov.definition_level = 'game_config'
+		      AND ov.entity_id = v.config_id
+		      AND ov.name = ad.name
+		      AND ov.deleted_at IS NULL
+		WHERE bca.backup_config_id = $1
+		  AND (ov.action_id IS NOT NULL OR ad.deleted_at IS NULL)
+		ORDER BY bca.display_order, bca.action_id
 	`, backupConfigID)
 	if err != nil {
 		return nil, err

@@ -103,6 +103,46 @@ type PlanResult struct {
 	Versions      map[string]string      `json:"versions"`
 	BuildID       string                 `json:"build_id,omitempty"`
 	EventType     string                 `json:"event_type"`
+	// Binaries lists each released app declared as a distributable binary
+	// (release_app app_type cli/binary), derived only from BUILD declarations.
+	Binaries []DistributableBinary `json:"binaries,omitempty"`
+}
+
+// DistributableBinary is one released app a workflow can build per platform
+// without naming the tool.
+type DistributableBinary struct {
+	Domain       string           `json:"domain"`
+	App          string           `json:"app"`
+	BazelTargets []string         `json:"bazel_targets"`
+	Platforms    []BinaryPlatform `json:"platforms"`
+}
+
+// BinaryPlatform is one build target platform for a distributable binary.
+type BinaryPlatform struct {
+	Name          string `json:"name"`
+	OS            string `json:"os"`
+	Arch          string `json:"arch"`
+	BazelPlatform string `json:"bazel_platform"`
+}
+
+// distributableBinaries returns the apps whose artifact kind is a binary.
+func distributableBinaries(apps []AppMetadata) []DistributableBinary {
+	var out []DistributableBinary
+	for _, app := range apps {
+		if determineArtifactKind(app) != pb.ArtifactKind_ARTIFACT_KIND_BINARY {
+			continue
+		}
+		var targets []string
+		if app.BinaryTarget != "" {
+			targets = []string{app.BinaryTarget}
+		}
+		plats := make([]BinaryPlatform, 0, len(DefaultCLIPlatforms))
+		for _, p := range DefaultCLIPlatforms {
+			plats = append(plats, BinaryPlatform{Name: p.Name, OS: p.OS, Arch: p.Arch, BazelPlatform: p.BazelPlatform})
+		}
+		out = append(out, DistributableBinary{Domain: app.Domain, App: app.Name, BazelTargets: targets, Platforms: plats})
+	}
+	return out
 }
 
 type openAPISpecEntry struct {
@@ -854,6 +894,7 @@ func buildPlanResult(
 		Version:   versionPtr,
 		Versions:  versions,
 		EventType: eventType,
+		Binaries:  distributableBinaries(apps),
 	}
 
 	if len(chartInclude) > 0 {

@@ -561,7 +561,7 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	// and from the existing "/sgc/" and "/games/" catch-alls, per
 	// main.go:384-392's precedence note above.
 	mux.HandleFunc("/deployments", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDeploymentsListRedirect)))
-	mux.HandleFunc("/deployments/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDeploymentDetailRedirectRoute)))
+	mux.HandleFunc("/deployments/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDeploymentRoutes)))
 
 	// Protected routes - Deployment Settings blade lazy fetch (task
 	// #2274, FR11/FR2). Deliberately a separate top-level prefix, not
