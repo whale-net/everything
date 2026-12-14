@@ -69,11 +69,6 @@ var allowlistA = map[string]bool{
 	"pages/patches_editor.templ": true,
 
 
-	// Session page
-	"pages/session_detail.templ":     true,
-	"components/log_histogram.templ": true,
-
-
 	// Backup schedules tab
 	"pages/backups.templ":           true,
 	"pages/backups_workspace.templ": true,

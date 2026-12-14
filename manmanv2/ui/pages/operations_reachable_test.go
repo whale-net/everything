@@ -31,8 +31,8 @@ func TestPreM10OperationsReachable(t *testing.T) {
 		{"override deployment env", DeploymentPage(deploymentPageFixture(DeploymentTabSettings)), `value="env-override:BASE_ONLY"`},
 		{"revert deployment env override", DeploymentPage(deploymentPageFixture(DeploymentTabSettings)), `value="env-revert:OVR_VAR"`},
 		{"add a deployment env override", DeploymentPage(deploymentPageFixture(DeploymentTabSettings)), `value="env-add"`},
-		{"run action on a live session", SessionDetail(sessionPageFixture("running", 0)), `/sessions/42/actions/execute"`},
-		{"stop a live session", SessionDetail(sessionPageFixture("running", 0)), `/sessions/42/stop"`},
+		{"run a game command on a live deployment", DeploymentPage(deploymentWithLiveCommand()), DeploymentRunCommandURL(7) + `"`},
+		{"download a session's log", SessionDetail(sessionPageFixture("crashed", 137)), `/sessions/42/logs/download"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.op, func(t *testing.T) {
@@ -46,5 +46,12 @@ func TestPreM10OperationsReachable(t *testing.T) {
 func deploymentWithBackupSchedule() DeploymentPageData {
 	data := deploymentPageFixture(DeploymentTabSettings)
 	data.Volumes[0].BackupConfigIDs = []int64{5}
+	return data
+}
+
+// deploymentWithLiveCommand is the Overview tab with one runnable command.
+func deploymentWithLiveCommand() DeploymentPageData {
+	data := deploymentPageFixture(DeploymentTabOverview)
+	data.Overview = DeploymentOverview{LiveSessionID: 42, Commands: []DeploymentCommand{{ActionID: 3, Label: "Save world"}}}
 	return data
 }

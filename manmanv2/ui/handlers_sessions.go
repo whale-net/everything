@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/whale-net/everything/libs/go/htmxauth"
+	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 	"github.com/whale-net/everything/manmanv2/ui/components"
 	"github.com/whale-net/everything/manmanv2/ui/pages"
-	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 )
 
 // resolveScopedServerGameConfigs determines the request's selected server
@@ -242,8 +242,8 @@ func sessionLogRange(s *manmanpb.Session, q url.Values, now time.Time) (int64, i
 	return start, end
 }
 
-// sessionLogDownloadPage is the page size the log download reads with.
-const sessionLogDownloadPage = 10000
+// sessionLogDownloadPageSize is the page size the log download reads with.
+var sessionLogDownloadPageSize int32 = 10000
 
 // handleSessionLogsDownload streams the session's whole log as a text file.
 func (app *App) handleSessionLogsDownload(w http.ResponseWriter, r *http.Request, sessionID int64) {
@@ -272,7 +272,7 @@ func (app *App) handleSessionLogsDownload(w http.ResponseWriter, r *http.Request
 			StartTimestamp: start,
 			EndTimestamp:   end,
 			Offset:         offset,
-			Limit:          sessionLogDownloadPage,
+			Limit:          sessionLogDownloadPageSize,
 		})
 		if err != nil {
 			log.Printf("ERROR: session %d: log download at offset %d: %v", sessionID, offset, err)
