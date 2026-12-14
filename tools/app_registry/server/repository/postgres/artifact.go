@@ -1340,3 +1340,87 @@ func (r *artifactRepo) latestPublishedVersion(ctx context.Context, ownerID strin
 	}
 	return version, nil
 }
+
+func (r *artifactRepo) RecordBinaryPlatforms(ctx context.Context, artifactID, storagePrefix string, platforms []repository.BinaryPlatform) error {
+	var kind string
+	if err := r.ex.QueryRow(ctx, `SELECT kind FROM artifact WHERE artifact_id = $1`, artifactID).Scan(&kind); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return repository.ErrNotFound
+		}
+		return err
+	}
+	if kind != string(repository.ArtifactKindBinary) {
+		return fmt.Errorf("%w: platforms are only valid for binary artifacts", repository.ErrInvalidArgument)
+	}
+	if storagePrefix != "" {
+		if _, err := r.ex.Exec(ctx, `UPDATE artifact SET storage_prefix = $2 WHERE artifact_id = $1 AND storage_prefix IS NULL`, artifactID, storagePrefix); err != nil {
+			return err
+		}
+	}
+	for _, p := range platforms {
+		if _, err := r.ex.Exec(ctx, `
+			INSERT INTO binary_platform (artifact_id, os, arch, sha256, object_key)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (artifact_id, os, arch) DO NOTHING`,
+			artifactID, p.OS, p.Arch, p.SHA256, p.ObjectKey); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *artifactRepo) ListBinaryPlatforms(ctx context.Context, artifactID string) ([]repository.BinaryPlatform, error) {
+	rows, err := r.ex.Query(ctx, `SELECT os, arch, sha256, object_key FROM binary_platform WHERE artifact_id = $1 ORDER BY os, arch`, artifactID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []repository.BinaryPlatform
+	for rows.Next() {
+		var p repository.BinaryPlatform
+		if err := rows.Scan(&p.OS, &p.Arch, &p.SHA256, &p.ObjectKey); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (r *artifactRepo) ListBinaryArtifactsByApp(ctx context.Context, domain, name string) ([]repository.BinaryArtifact, error) {
+	rows, err := r.ex.Query(ctx, artifactSelectBase+`
+		WHERE a.kind = 'binary' AND a.state = 'published' AND app.domain = $1 AND app.name = $2
+		ORDER BY a.version_major DESC, a.version_minor DESC, a.version_patch DESC`, domain, name)
+	if err != nil {
+		return nil, err
+	}
+	var arts []repository.Artifact
+	for rows.Next() {
+		a, err := scanArtifact(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		arts = append(arts, a)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]repository.BinaryArtifact, 0, len(arts))
+	for _, a := range arts {
+		var prefix *string
+		if err := r.ex.QueryRow(ctx, `SELECT storage_prefix FROM artifact WHERE artifact_id = $1`, a.ArtifactID).Scan(&prefix); err != nil {
+			return nil, err
+		}
+		plats, err := r.ListBinaryPlatforms(ctx, a.ArtifactID)
+		if err != nil {
+			return nil, err
+		}
+		b := repository.BinaryArtifact{Artifact: a, Platforms: plats}
+		if prefix != nil {
+			b.StoragePrefix = *prefix
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}

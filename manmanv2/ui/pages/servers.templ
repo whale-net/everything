@@ -1,0 +1,167 @@
+package pages
+
+import (
+	"fmt"
+
+	"github.com/whale-net/everything/libs/go/htmxui"
+	"github.com/whale-net/everything/manmanv2/ui/components"
+)
+
+// Servers is the SPA Servers page: hosts with status badges, and the
+// selected host's manage pane beside the list.
+templ Servers(data ServersPageData) {
+	@components.WorkspaceLayout(data.Workspace) {
+		<div class="flex flex-wrap items-center gap-3 mb-4">
+			<h1 class="text-2xl font-semibold">Servers</h1>
+			@serversSummaryBadges(serversSummary(data.Hosts))
+			<a href={ templ.SafeURL(components.ServersURL(selectedHostID(data))) } class="btn btn-sm btn-ghost ml-auto">Refresh</a>
+		</div>
+		<div class="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(26rem,2fr)]">
+			<section id="servers-list" class="min-w-0 card bg-base-100 border border-base-300">
+				if len(data.Hosts) == 0 {
+					@components.EmptyState(
+						"No hosts found",
+						"Hosts will appear here when they register with the control plane.",
+						"",
+						"",
+					)
+				} else {
+					<div class="overflow-x-auto">
+						<table class="table">
+							<thead>
+								<tr>
+									<th>Server</th>
+									<th>Status</th>
+									<th>Scheduling</th>
+									<th>Address</th>
+									<th>Ports</th>
+									<th>Last seen</th>
+								</tr>
+							</thead>
+							<tbody>
+								for _, host := range data.Hosts {
+									@serverRow(host, isSelectedHost(data, host))
+								}
+							</tbody>
+						</table>
+					</div>
+				}
+			</section>
+			if data.Selected != nil {
+				@serverManagePane(data.Selected)
+			}
+		</div>
+	}
+}
+
+templ serversSummaryBadges(s ServersSummary) {
+	@htmxui.Badge(fmt.Sprintf("%d online", s.Online), htmxui.BadgeSuccess, htmxui.BadgeSizeMD, true, nil)
+	if s.Draining > 0 {
+		@htmxui.Badge(fmt.Sprintf("%d draining", s.Draining), htmxui.BadgeWarning, htmxui.BadgeSizeMD, true, nil)
+	}
+	if s.Offline > 0 {
+		@htmxui.Badge(fmt.Sprintf("%d offline", s.Offline), htmxui.BadgeNeutral, htmxui.BadgeSizeMD, true, nil)
+	}
+}
+
+templ serverRow(host *InfrastructureHost, selected bool) {
+	<tr id={ fmt.Sprintf("host-row-%d", host.Server.ServerId) } class={ "hover", templ.KV("bg-primary/10", selected) }>
+		<td>
+			<a href={ templ.SafeURL(components.ServersURL(host.Server.ServerId)) } class="font-semibold link-hover">{ host.Server.Name }</a>
+		</td>
+		<td>
+			@htmxui.Badge(serverStatusLabel(host.Server.Status), statusBadgeVariant(serverStatusVariant(host.Server.Status)), htmxui.BadgeSizeSM, true, nil)
+		</td>
+		<td>
+			@htmxui.Badge(drainStateLabel(host.Server.DrainState), statusBadgeVariant(drainStateVariant(host.Server.DrainState)), htmxui.BadgeSizeSM, true, nil)
+		</td>
+		<td class="font-mono text-sm">
+			if host.Server.HostPublicAddress == "" {
+				<span class="text-base-content/70 font-sans">Not reported</span>
+			} else {
+				{ host.Server.HostPublicAddress }
+			}
+		</td>
+		<td class="text-sm">{ allocatedPortsSummary(host.AllocatedPorts) }</td>
+		<td class="text-sm text-base-content/70">{ timeAgo(host.Server.LastSeen) }</td>
+	</tr>
+}
+
+// serverManagePane renders one host's drain/undrain, network form, and the
+// deferred "Data left on this host" placeholder.
+templ serverManagePane(host *InfrastructureHost) {
+	<aside id="server-manage-pane" class="min-w-0 xl:sticky xl:top-20 self-start">
+		<div id={ fmt.Sprintf("host-manage-%d", host.Server.ServerId) } class="card bg-base-100 border border-base-300">
+			<div class="card-body gap-4">
+				<div class="flex items-start gap-2">
+					<div class="min-w-0">
+						<div class="text-sm text-base-content/70">Server</div>
+						<div class="flex items-center gap-2">
+							<h2 class="card-title">{ host.Server.Name }</h2>
+							@htmxui.Badge(serverStatusLabel(host.Server.Status), statusBadgeVariant(serverStatusVariant(host.Server.Status)), htmxui.BadgeSizeSM, true, nil)
+						</div>
+					</div>
+					<a href={ templ.SafeURL(components.ServersURL(0)) } class="btn btn-sm btn-ghost btn-square ml-auto" aria-label="Close">✕</a>
+				</div>
+				@serverDrainControls(host)
+				@serverDataLeftOnHost()
+				@serverNetwork(host)
+			</div>
+		</div>
+	</aside>
+}
+
+// serverDrainControls offers Drain or Undrain, whichever the drain state allows.
+templ serverDrainControls(host *InfrastructureHost) {
+	<div id="server-drain-controls" class="flex flex-wrap items-center gap-2">
+		@htmxui.Badge(drainStateLabel(host.Server.DrainState), statusBadgeVariant(drainStateVariant(host.Server.DrainState)), htmxui.BadgeSizeSM, true, nil)
+		if canDrain(host.Server.DrainState) {
+			<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/infrastructure/%d/drain", host.Server.ServerId)) }>
+				<button type="submit" class="btn btn-sm btn-soft btn-error" hx-confirm={ drainConfirmMessage(host.Server.Name) }>Drain</button>
+			</form>
+			<span class="text-sm text-base-content/70">Stops new placement here and stops sessions running on it.</span>
+		}
+		if canUndrain(host.Server.DrainState) {
+			<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/infrastructure/%d/undrain", host.Server.ServerId)) }>
+				<button type="submit" class="btn btn-sm btn-soft btn-success" hx-confirm={ undrainConfirmMessage(host.Server.Name) }>Undrain</button>
+			</form>
+			<span class="text-sm text-base-content/70">Accepts new placement again. Drain-stopped sessions are not restarted.</span>
+		}
+	</div>
+}
+
+// serverNetwork edits the public address and allowed port ranges through
+// the existing /infrastructure/{id}/... routes.
+templ serverNetwork(host *InfrastructureHost) {
+	<div id="server-network" class="space-y-3">
+		<h3 class="font-semibold">Network</h3>
+		<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/infrastructure/%d/update-address", host.Server.ServerId)) } class="flex flex-col gap-2">
+			<label class="fieldset">
+				<span class="fieldset-legend">Public address</span>
+				<input
+					type="text"
+					id={ fmt.Sprintf("host_public_address_%d", host.Server.ServerId) }
+					name="host_public_address"
+					value={ host.Server.HostPublicAddress }
+					placeholder="e.g., game.example.com:27015"
+					class="input w-full font-mono"
+				/>
+				<span class="label">Leave blank to clear.</span>
+			</label>
+			<div>
+				<button type="submit" class="btn btn-sm btn-success">Save public address</button>
+			</div>
+		</form>
+		@ServerPortRangesSection(host.Server, host.PortsNotice, host.PortsEdit, "/infrastructure")
+	</div>
+}
+
+// serverDataLeftOnHost is the orphaned-volume-data section; listing,
+// download and delete are not yet supported.
+templ serverDataLeftOnHost() {
+	<div id="server-data-left" class="space-y-2">
+		<h3 class="font-semibold">Data left on this host</h3>
+		<p class="text-sm text-base-content/70">Volume data no deployment uses any more: from removed deployments, or left behind by a rename or type change.</p>
+		@components.UnsupportedControl("Download or delete data")
+	</div>
+}

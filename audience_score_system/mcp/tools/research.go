@@ -6,11 +6,13 @@
 // #1569); plus list_research_threads (root plan #1934, issue #1937,
 // FR3/FR4/FR16/NFR2) -- discovery over research_thread (migration 016) so
 // a caller can pick a thread_id before calling save_research_note (the
-// save path itself is issue #1938).
+// save path itself is issue #1938) -- and rename_research_thread to retitle
+// one in place.
 package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -697,10 +699,86 @@ func listResearchThreads(threads store.ThreadStore) mcp.ToolHandlerFor[ListResea
 	}
 }
 
+// -- rename_research_thread -------------------------------------------------
+
+// RenameResearchThreadInput is rename_research_thread's argument schema.
+// No idempotency_key: setting a title is naturally idempotent.
+type RenameResearchThreadInput struct {
+	ChannelID string `json:"channel_id" jsonschema:"Channel the thread belongs to, as a UUID string"`
+	ThreadID  string `json:"thread_id" jsonschema:"The research thread to rename, as a UUID string (from list_research_threads)"`
+	Title     string `json:"title" jsonschema:"The thread's new title; must not be empty. Must not match (case/whitespace-insensitively) another thread's title on the same channel_id and Idea."`
+}
+
+// ChannelScopeID implements server.ChannelScoped.
+func (i RenameResearchThreadInput) ChannelScopeID() uuid.UUID {
+	id, _ := uuid.Parse(i.ChannelID)
+	return id
+}
+
+// RenameResearchThreadOutput is rename_research_thread's structured result.
+type RenameResearchThreadOutput struct {
+	ID        string  `json:"id" jsonschema:"The renamed thread's ID, as a UUID string"`
+	ChannelID string  `json:"channel_id" jsonschema:"Channel this thread belongs to, as a UUID string"`
+	IdeaID    *string `json:"idea_id,omitempty" jsonschema:"Idea this thread is attached to, as a UUID string, if any"`
+	Title     string  `json:"title" jsonschema:"The thread's title after the rename (trimmed)"`
+}
+
+func registerRenameResearchThread(reg *server.Registry, threads store.ThreadStore) {
+	server.RegisterWrite(reg, &mcp.Tool{
+		Name: "rename_research_thread",
+		Description: "Rename an existing research thread in place (its notes, Idea, and thread_id are unchanged). " +
+			"Rejected if the thread is not on channel_id, the title is blank, or another thread on the same " +
+			"channel and Idea already has that title (case/whitespace-insensitive).",
+	}, renameResearchThreadMutate(threads), renameResearchThreadRender(threads))
+}
+
+func renameResearchThreadMutate(threads store.ThreadStore) server.WriteMutate[RenameResearchThreadInput] {
+	return func(ctx context.Context, in RenameResearchThreadInput) (uuid.UUID, error) {
+		if strings.TrimSpace(in.Title) == "" {
+			return uuid.Nil, fmt.Errorf("title must not be empty")
+		}
+		channelID, err := uuid.Parse(in.ChannelID)
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("channel_id is not a valid UUID: %w", err)
+		}
+		threadID, err := uuid.Parse(in.ThreadID)
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("thread_id is not a valid UUID: %w", err)
+		}
+
+		thread, err := threads.Rename(ctx, channelID, threadID, in.Title)
+		switch {
+		case errors.Is(err, store.ErrThreadNotFound):
+			return uuid.Nil, fmt.Errorf("thread %s not found on channel %s", threadID, channelID)
+		case errors.Is(err, store.ErrThreadTitleConflict):
+			return uuid.Nil, fmt.Errorf("cannot rename thread %s: %w", threadID, err)
+		case err != nil:
+			return uuid.Nil, err
+		}
+		return thread.ID, nil
+	}
+}
+
+func renameResearchThreadRender(threads store.ThreadStore) server.WriteRender[RenameResearchThreadOutput] {
+	return func(ctx context.Context, ref uuid.UUID) (*mcp.CallToolResult, RenameResearchThreadOutput, error) {
+		t, err := threads.GetByID(ctx, ref)
+		if err != nil {
+			return nil, RenameResearchThreadOutput{}, fmt.Errorf("load research thread: %w", err)
+		}
+		out := RenameResearchThreadOutput{ID: t.ID.String(), ChannelID: t.ChannelID.String(), Title: t.Title}
+		if t.IdeaID != nil {
+			s := t.IdeaID.String()
+			out.IdeaID = &s
+		}
+		return nil, out, nil
+	}
+}
+
 // -- registration ------------------------------------------------------------
 
 // RegisterResearch registers save_research_note, list_research_notes,
-// create_idea, list_ideas, and list_research_threads against reg (see
+// create_idea, list_ideas, list_research_threads, and
+// rename_research_thread against reg (see
 // ../server/registry.go), backed by st's IdeaStore/ResearchStore/
 // ThreadStore/PersonStore.
 func RegisterResearch(reg *server.Registry, st *store.Store) {
@@ -709,4 +787,5 @@ func RegisterResearch(reg *server.Registry, st *store.Store) {
 	registerCreateIdea(reg, st.Ideas())
 	registerListIdeas(reg, st.Ideas())
 	registerListResearchThreads(reg, st.Threads())
+	registerRenameResearchThread(reg, st.Threads())
 }

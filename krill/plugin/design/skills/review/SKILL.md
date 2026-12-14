@@ -66,7 +66,7 @@ approved plan — there is no separate plan artifact to create (see
      and the user's feedback text (live human input with no krill home yet —
      the one body it gets) to append an `answer` event
      addressing it (or, if it requires new/changed entities, a follow-up
-     `propose_entities` call) and update the draft.
+     entity create or `amend_*` call) and update the draft.
    - Dispatch `krill-design:architect` for a follow-up `reconciliation`.
    - Once architect's `reconciliation` clears (zero blocking open
      questions), return to step 2 to present the updated state to the user.

@@ -52,6 +52,9 @@ type fakeWorkshopPageClient struct {
 	// libraries (see buildFakeWorkshopPageData).
 	libraryAddons  map[int64][]*manmanpb.WorkshopAddon
 	childLibraries map[int64][]*manmanpb.WorkshopLibrary
+
+	installations map[int64][]*manmanpb.WorkshopInstallation
+	cacheEntries  map[int64][]*manmanpb.WorkshopCacheEntry
 }
 
 func (f *fakeWorkshopPageClient) ListAddons(ctx context.Context, in *manmanpb.ListAddonsRequest, opts ...grpc.CallOption) (*manmanpb.ListAddonsResponse, error) {
@@ -247,3 +250,146 @@ func TestHandleWorkshopPage_NoSGCTerminology(t *testing.T) {
 // for that coverage. The NFR6 "still works" guard this file previously
 // carried (TestHandleWorkshopLibrary_StillRendersOK) no longer applies now
 // that this task deliberately changed that behavior.
+
+// --- Installs and Host cache tabs --------------------------------------------
+
+func (f *fakeWorkshopPageClient) ListInstallations(ctx context.Context, in *manmanpb.ListInstallationsRequest, opts ...grpc.CallOption) (*manmanpb.ListInstallationsResponse, error) {
+	return &manmanpb.ListInstallationsResponse{Installations: f.installations[in.GetSgcId()]}, nil
+}
+
+func (f *fakeWorkshopPageClient) ListAddonCacheEntries(ctx context.Context, in *manmanpb.ListAddonCacheEntriesRequest, opts ...grpc.CallOption) (*manmanpb.ListAddonCacheEntriesResponse, error) {
+	return &manmanpb.ListAddonCacheEntriesResponse{Entries: f.cacheEntries[in.GetAddonId()]}, nil
+}
+
+// fakeWorkshopTabsAPIClient adds the deployment/config/server listings the
+// Installs tab reads.
+type fakeWorkshopTabsAPIClient struct {
+	fakeWorkshopPageAPIClient
+	deployments []*manmanpb.ServerGameConfig
+	configs     map[int64][]*manmanpb.GameConfig
+	servers     []*manmanpb.Server
+}
+
+func (f *fakeWorkshopTabsAPIClient) ListServerGameConfigs(ctx context.Context, in *manmanpb.ListServerGameConfigsRequest, opts ...grpc.CallOption) (*manmanpb.ListServerGameConfigsResponse, error) {
+	return &manmanpb.ListServerGameConfigsResponse{Configs: f.deployments}, nil
+}
+
+func (f *fakeWorkshopTabsAPIClient) ListGameConfigs(ctx context.Context, in *manmanpb.ListGameConfigsRequest, opts ...grpc.CallOption) (*manmanpb.ListGameConfigsResponse, error) {
+	return &manmanpb.ListGameConfigsResponse{Configs: f.configs[in.GetGameId()]}, nil
+}
+
+func (f *fakeWorkshopTabsAPIClient) ListServers(ctx context.Context, in *manmanpb.ListServersRequest, opts ...grpc.CallOption) (*manmanpb.ListServersResponse, error) {
+	return &manmanpb.ListServersResponse{Servers: f.servers}, nil
+}
+
+func renderWorkshopTab(t *testing.T, workshop *fakeWorkshopPageClient, api manmanpb.ManManAPIClient, query string, hxPanel bool) (int, string) {
+	t.Helper()
+	app := &App{grpc: &ControlClient{api: api, workshop: workshop}}
+	req := httptest.NewRequest(http.MethodGet, "/workshop?"+query, nil)
+	if hxPanel {
+		req.Header.Set("HX-Request", "true")
+		req.Header.Set("HX-Target", "workshop-tab-panel")
+	}
+	w := httptest.NewRecorder()
+	app.handleWorkshopPage(w, req)
+	return w.Code, w.Body.String()
+}
+
+func buildWorkshopTabsFixture() (*fakeWorkshopPageClient, *fakeWorkshopTabsAPIClient) {
+	workshop, base := buildFakeWorkshopPageData()
+	workshop.installations = map[int64][]*manmanpb.WorkshopInstallation{
+		7: {{InstallationId: 100, SgcId: 7, AddonId: 10, Status: "failed", ErrorMessage: "steamcmd timed out"}},
+	}
+	workshop.cacheEntries = map[int64][]*manmanpb.WorkshopCacheEntry{
+		11: {{CacheEntryId: 900, ContentVersion: "sha-abc"}},
+	}
+	api := &fakeWorkshopTabsAPIClient{
+		fakeWorkshopPageAPIClient: *base,
+		deployments:               []*manmanpb.ServerGameConfig{{ServerGameConfigId: 7, ServerId: 4, GameConfigId: 3}},
+		configs:                   map[int64][]*manmanpb.GameConfig{1: {{ConfigId: 3, GameId: 1, Name: "Vanilla"}}},
+		servers:                   []*manmanpb.Server{{ServerId: 4, Name: "host-a"}},
+	}
+	return workshop, api
+}
+
+func TestHandleWorkshopPage_InstallsTab(t *testing.T) {
+	workshop, api := buildWorkshopTabsFixture()
+	code, body := renderWorkshopTab(t, workshop, api, "tab=installs", false)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d; body: %s", code, body)
+	}
+	for _, want := range []string{
+		`data-workshop-tab="installs"`, "Vanilla", "host-a", "Example Game",
+		"Essential Map", "steamcmd timed out",
+		`hx-post="/workshop/install"`, `hx-post="/workshop/remove"`, `hx-post="/workshop/reset"`,
+		// addon 10 is installed, so only addon 11 is offered.
+		`<option value="11">Extra Map</option>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in Installs tab, got: %s", want, body)
+		}
+	}
+	if strings.Contains(body, `<option value="10">`) {
+		t.Errorf("already-installed addon must not be offered for install, got: %s", body)
+	}
+}
+
+func TestHandleWorkshopPage_CacheTab(t *testing.T) {
+	workshop, api := buildWorkshopTabsFixture()
+	code, body := renderWorkshopTab(t, workshop, api, "tab=cache&addon_id=11", false)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d; body: %s", code, body)
+	}
+	for _, want := range []string{
+		`data-workshop-tab="cache"`, "sha-abc",
+		`hx-post="/workshop/cache/verify"`, `hx-post="/workshop/cache/evict"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in Cache tab, got: %s", want, body)
+		}
+	}
+}
+
+// An htmx tab switch gets only the panel fragment, not the full layout.
+func TestHandleWorkshopPage_HXTabSwitchReturnsPanelOnly(t *testing.T) {
+	workshop, api := buildWorkshopTabsFixture()
+	for _, q := range []string{"tab=libraries", "tab=installs", "tab=cache"} {
+		code, body := renderWorkshopTab(t, workshop, api, q, true)
+		if code != http.StatusOK {
+			t.Fatalf("%s: status = %d; body: %s", q, code, body)
+		}
+		if !strings.HasPrefix(strings.TrimSpace(body), `<div id="workshop-tab-panel"`) {
+			t.Errorf("%s: expected only the tab panel fragment, got: %s", q, body)
+		}
+		if strings.Contains(body, "<html") {
+			t.Errorf("%s: fragment must not include the page layout", q)
+		}
+	}
+}
+
+// Every workshop mutation route in ROUTES.md that the page itself hosts is
+// reachable from one of its tabs. create-addon is posted from the
+// fetch-metadata result fragment and conflicts/resolve from /workshop/conflicts,
+// which the Libraries tab links to when conflicts exist.
+func TestHandleWorkshopPage_EveryTabMutationRouteHasAControl(t *testing.T) {
+	workshop, api := buildWorkshopTabsFixture()
+	var all strings.Builder
+	for _, q := range []string{"tab=libraries", "tab=installs", "tab=cache&addon_id=11"} {
+		_, body := renderWorkshopTab(t, workshop, api, q, true)
+		all.WriteString(body)
+	}
+	body := all.String()
+	for _, route := range []string{
+		"/workshop/create-library", "/workshop/update-library", "/workshop/delete-library",
+		"/workshop/add-addon-to-library", "/workshop/remove-addon-from-library",
+		"/workshop/add-library-reference", "/workshop/remove-library-reference",
+		"/workshop/update-addon-details", "/workshop/delete-addon",
+		"/workshop/fetch-metadata", "/workshop/bulk-add-collection", "/workshop/batch-create-addons",
+		"/workshop/install", "/workshop/remove", "/workshop/reset",
+		"/workshop/cache/verify", "/workshop/cache/evict",
+	} {
+		if !strings.Contains(body, `action="`+route+`"`) && !strings.Contains(body, `hx-post="`+route+`"`) {
+			t.Errorf("no control posts to %s", route)
+		}
+	}
+}

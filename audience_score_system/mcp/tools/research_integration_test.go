@@ -866,6 +866,111 @@ func TestListResearchThreads_UnassociatedPersonDenied(t *testing.T) {
 	assert.Contains(t, textOf(deniedRes), "permission denied")
 }
 
+// ── rename_research_thread ──────────────────────────────────────────────────
+
+func TestRenameResearchThread_RenamesInPlaceVisibleInList(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	cs := f.connect(t, f.analyst.ID)
+
+	thread, err := f.st.Threads().FindOrCreate(ctx, store.FindOrCreateThreadInput{
+		ChannelID: f.ch.ID, Title: "Old title", CreatedByPersonID: f.creator.ID,
+	})
+	require.NoError(t, err)
+
+	res := f.call(t, cs, "rename_research_thread", tools.RenameResearchThreadInput{
+		ChannelID: f.ch.ID.String(), ThreadID: thread.ID.String(), Title: "  New title ",
+	})
+	out := decode[tools.RenameResearchThreadOutput](t, res)
+	assert.Equal(t, thread.ID.String(), out.ID)
+	assert.Equal(t, "New title", out.Title)
+
+	list := decode[tools.ListResearchThreadsOutput](t, f.call(t, cs, "list_research_threads", tools.ListResearchThreadsInput{ChannelID: f.ch.ID.String()}))
+	require.Len(t, list.Threads, 1)
+	assert.Equal(t, "New title", list.Threads[0].Title)
+}
+
+func TestRenameResearchThread_ConflictWithSiblingRejected(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	cs := f.connect(t, f.creator.ID)
+
+	idea, err := f.st.Ideas().Create(ctx, f.ch.ID, "Rename Idea", f.creator.ID)
+	require.NoError(t, err)
+	_, err = f.st.Threads().FindOrCreate(ctx, store.FindOrCreateThreadInput{
+		ChannelID: f.ch.ID, IdeaID: &idea.ID, Title: "Taken", CreatedByPersonID: f.creator.ID,
+	})
+	require.NoError(t, err)
+	other, err := f.st.Threads().FindOrCreate(ctx, store.FindOrCreateThreadInput{
+		ChannelID: f.ch.ID, IdeaID: &idea.ID, Title: "Other", CreatedByPersonID: f.creator.ID,
+	})
+	require.NoError(t, err)
+
+	res := f.call(t, cs, "rename_research_thread", tools.RenameResearchThreadInput{
+		ChannelID: f.ch.ID.String(), ThreadID: other.ID.String(), Title: " TAKEN ",
+	})
+	assert.True(t, res.IsError)
+	assert.Contains(t, textOf(res), "already has that title")
+}
+
+func TestRenameResearchThread_WrongChannelIsNotFound(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+
+	// A second Channel the creator also owns, so the call passes CanWrite
+	// and reaches the thread/channel ownership check.
+	ch2, err := f.st.Channels().Create(ctx, "yt-"+uuid.NewString(), "Channel two", f.creator.ID)
+	require.NoError(t, err)
+	thread, err := f.st.Threads().FindOrCreate(ctx, store.FindOrCreateThreadInput{
+		ChannelID: f.ch.ID, Title: "Mine", CreatedByPersonID: f.creator.ID,
+	})
+	require.NoError(t, err)
+
+	cs := f.connect(t, f.creator.ID)
+	res := f.call(t, cs, "rename_research_thread", tools.RenameResearchThreadInput{
+		ChannelID: ch2.ID.String(), ThreadID: thread.ID.String(), Title: "Hijacked",
+	})
+	assert.True(t, res.IsError)
+	assert.Contains(t, textOf(res), "not found")
+
+	got, err := f.st.Threads().GetByID(ctx, thread.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Mine", got.Title)
+}
+
+func TestRenameResearchThread_BlankTitleRejected(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	cs := f.connect(t, f.creator.ID)
+
+	thread, err := f.st.Threads().FindOrCreate(ctx, store.FindOrCreateThreadInput{
+		ChannelID: f.ch.ID, Title: "Keep me", CreatedByPersonID: f.creator.ID,
+	})
+	require.NoError(t, err)
+
+	res := f.call(t, cs, "rename_research_thread", tools.RenameResearchThreadInput{
+		ChannelID: f.ch.ID.String(), ThreadID: thread.ID.String(), Title: "   ",
+	})
+	assert.True(t, res.IsError)
+	assert.Contains(t, textOf(res), "title must not be empty")
+}
+
+func TestRenameResearchThread_UnassociatedPersonDenied(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+
+	thread, err := f.st.Threads().FindOrCreate(ctx, store.FindOrCreateThreadInput{
+		ChannelID: f.ch.ID, Title: "Private thread", CreatedByPersonID: f.creator.ID,
+	})
+	require.NoError(t, err)
+
+	res := f.call(t, f.connect(t, f.outsider.ID), "rename_research_thread", tools.RenameResearchThreadInput{
+		ChannelID: f.ch.ID.String(), ThreadID: thread.ID.String(), Title: "Outsider title",
+	})
+	assert.True(t, res.IsError)
+	assert.Contains(t, textOf(res), "permission denied")
+}
+
 // ── FR2 Stage 2b retarget (issue #1940): thread-derived idea_id, thread_id/
 // thread_title exposure, thread_id list filter, and the idea_id/thread_id
 // disagreement rejection ───────────────────────────────────────────────────

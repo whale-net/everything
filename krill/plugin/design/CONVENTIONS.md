@@ -123,16 +123,26 @@ session has touched.
     the open set by replaying deltas in `seq_no` order (last mention wins).
     Give every question a stable `question_id` you'll reuse when resolving
     it.
-- **Propose new entities**: `propose_entities {krill_session_id,
-  design_session_id, verified_against, proposals: [{kind: feature|requirement,
-  parent_id | parent_proposal_index, name, body?,
-  requirement_kind?, summary_line}]}` → `{revision_event_id, seq_no, entities:
-  [{kind, id}]}`. This is the *only* way new Features/Requirements get
-  created. Requires a **mediated** session (`Acting` distinct from
-  `OnBehalfOf` — `ErrMediatedIdentitySame` otherwise): propose on behalf of
-  a specific human, never on behalf of oneself. `parent_proposal_index`
-  (0-based, into this same call's `proposals[]`) lets one call create a
-  Feature and its Requirements together.
+- **Create new entities** — the path depends on whether the session is
+  mediated. `init_session` doesn't return identities: a whagent-net agent
+  credential is mediated (`Acting` ≠ `OnBehalfOf`); a Claude Code (mcpauth)
+  credential is always self-authored (`Acting` == `OnBehalfOf`).
+  - *Self-authored* (e.g. Claude Code): `create_feature {krill_session_id,
+    feature_set_id, name, description?}` → `{id}`, then per Requirement
+    `create_requirement {krill_session_id, feature_id, kind: FR|NFR, name,
+    body?}` → `{id}`, then one `draft` `append_revision_event` listing every
+    new id in `entity_deltas` (`change: created`). This isn't one
+    transaction: on partial failure, re-run only the missing entities before
+    appending the event.
+  - *Mediated* (whagent-net): `propose_entities {krill_session_id,
+    design_session_id, verified_against, proposals: [{kind:
+    feature|requirement, parent_id | parent_proposal_index, name, body?,
+    requirement_kind?, summary_line}]}` → `{revision_event_id, seq_no,
+    entities: [{kind, id}]}` writes the entities and their `draft` event in
+    one transaction, on behalf of a specific human. A self-authored session
+    is rejected (`ErrMediatedIdentitySame`). `parent_proposal_index`
+    (0-based, into this same call's `proposals[]`) lets one call create a
+    Feature and its Requirements together.
 - **Read back**: `get_design_session {id}` (session + full revision_events
   log), `get_design_session_slice {id}` (typed entity slice),
   `list_open_questions {id, blocking?}`.
@@ -516,8 +526,7 @@ short outcome, not the bodies it wrote.
 
 Pass a body only when it has no krill home to read it from, and say so in
 the dispatch: live human input not yet recorded (e.g. `review`'s
-change-request text), and output a known blocker kept from being written
-(e.g. `system-validator` findings while `record_note` is blocked). For
+change-request text). For
 meeting rounds and rulings, which live on the DesignSession as open
 questions (see "Stakeholder meeting records"), pass the design-session id
 and round number, not their text.
