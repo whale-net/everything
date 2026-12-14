@@ -392,6 +392,27 @@ exceptions. `pages/operations_reachable_test.go` checks every
 pre-M10 operation (create game/config/deployment, deploy, start/stop/
 restart, back up now, run an action) still has a control on an M10 page.
 
+## Page Screenshots
+
+`//manmanv2/ui/screenshot` renders a page from fixture view-models (no gRPC,
+DB or auth) beside its wireframe and captures both with headless Chrome at
+1440x900 in the light and night themes:
+
+```
+bazel run //manmanv2/ui/screenshot -- --list            # registered page keys
+bazel run //manmanv2/ui/screenshot -- games --out /tmp/shots
+```
+
+This writes `<key>-{build,wireframe}-{light,night}.png` to `--out` (default
+`$TMPDIR/manmanv2-screenshots`). Attach all four to the page's PR. Chrome comes
+from `CHROME_BIN`, else `google-chrome`/`chromium` on `PATH`; the pages load
+Tailwind and daisyUI from the CDN, so network access is needed.
+
+To add a page, create `manmanv2/ui/screenshot/fixtures_<page>.go` whose
+`init()` calls `Register(Fixture{Key, Wireframe, Title, Page})`; the BUILD
+glob picks it up. `fixtures_games.go` is the worked example (Games tree vs
+`10-fleet.html`).
+
 ## Documentation
 
 - **[ARCHITECTURE.md](ARCHITECTURE.md)** - System architecture and patterns
