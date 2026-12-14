@@ -119,3 +119,19 @@ func (p *PostgresStore) Authenticate(ctx context.Context, deviceID, credential s
 	}
 	return err
 }
+
+// CurrentOffer returns the board's open dev offer (superseded_at IS NULL).
+func (p *PostgresStore) CurrentOffer(ctx context.Context, deviceID string) (*Offer, error) {
+	var o Offer
+	err := p.pool.QueryRow(ctx, `SELECT o.build_number, o.image_sha256, o.size_bytes, o.download_location
+		FROM firmware_offer o JOIN board b ON b.board_id = o.board_id
+		WHERE b.device_id = $1 AND o.channel = 'dev' AND o.superseded_at IS NULL`, deviceID).
+		Scan(&o.Build, &o.SHA256, &o.Size, &o.Location)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &o, nil
+}

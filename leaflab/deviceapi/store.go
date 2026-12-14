@@ -17,5 +17,16 @@ type Store interface {
 	// Authenticate resolves a device's current credential; ErrRefused when
 	// the credential is unknown, revoked, superseded or for another device.
 	Authenticate(ctx context.Context, deviceID, credential string) error
+	// CurrentOffer returns the device's current dev firmware offer, or nil.
+	CurrentOffer(ctx context.Context, deviceID string) (*Offer, error)
 	Enrol(ctx context.Context, req EnrolRequest, now time.Time) (boardID int64, err error)
+}
+
+// Offer is a board's current queued firmware offer. Location is a durable
+// storage key; it is turned into a short-lived URL before it leaves the service.
+type Offer struct {
+	Build    int64
+	SHA256   string
+	Size     int64
+	Location string
 }

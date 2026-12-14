@@ -73,6 +73,8 @@ type repositoryStore interface {
 	ListBoards(ctx context.Context) ([]BoardRow, error)
 	ListBoardsWithState(ctx context.Context) ([]BoardWithReadingRow, error)
 	GetBoardIdentity(ctx context.Context, boardID int64) (BoardIdentity, error)
+	QueueDevOffer(ctx context.Context, boardID, queuedByUserID int64, in DevOfferInput) (time.Time, error)
+	GetLatestFirmwareReport(ctx context.Context, boardID int64) (FirmwareStatusRow, bool, error)
 	RenameBoard(ctx context.Context, boardID int64, name string) error
 	ListSensorDetailsForBoard(ctx context.Context, boardID int64) ([]SensorDetailRow, error)
 	SensorExists(ctx context.Context, sensorID int64) (bool, error)
@@ -706,6 +708,77 @@ func (s *LeafLabAPIServer) CreateRepairCode(ctx context.Context, req *pb.CreateR
 	s.logger.Info("re-pair code issued", "leaflab_user_id", callerUserID, "board_id", boardID, "kind", enrolment.KindRepair)
 	return &pb.CreateRepairCodeResponse{Code: code, ExpiresAt: timestamppb.New(expires)}, nil
 }
+
+// QueueDevOffer queues a dev firmware offer for a board the caller owns,
+// superseding any earlier one. The download location is never logged.
+func (s *LeafLabAPIServer) QueueDevOffer(ctx context.Context, req *pb.QueueDevOfferRequest) (*pb.QueueDevOfferResponse, error) {
+	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
+	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
+	if err != nil {
+		return nil, err
+	}
+	if req.Build <= 0 || req.Size <= 0 || strings.TrimSpace(req.Location) == "" || !sha256Hex.MatchString(req.Sha256) {
+		return nil, status.Error(codes.InvalidArgument, "build and size must be positive, sha256 64 hex chars, location non-empty")
+	}
+	queuedAt, err := s.repo.QueueDevOffer(ctx, req.BoardId, callerUserID, DevOfferInput{
+		Build: req.Build, SHA256: strings.ToLower(req.Sha256), Size: req.Size, Location: req.Location,
+	})
+	if err != nil {
+		return nil, status.Error(codes.Internal, "queue dev offer failed")
+	}
+	s.logger.Info("dev offer queued", "leaflab_user_id", callerUserID, "board_id", req.BoardId, "build", req.Build)
+	return &pb.QueueDevOfferResponse{QueuedAt: timestamppb.New(queuedAt)}, nil
+}
+
+// GetBoardFirmwareStatus returns an owned board's latest firmware report.
+func (s *LeafLabAPIServer) GetBoardFirmwareStatus(ctx context.Context, req *pb.GetBoardFirmwareStatusRequest) (*pb.GetBoardFirmwareStatusResponse, error) {
+	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
+	if _, err := s.authorizeBoardWrite(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
+	row, found, err := s.repo.GetLatestFirmwareReport(ctx, req.BoardId)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "get firmware status failed")
+	}
+	if !found {
+		return &pb.GetBoardFirmwareStatusResponse{}, nil
+	}
+	resp := &pb.GetBoardFirmwareStatusResponse{
+		Reported:   true,
+		DevOta:     row.DevOTA,
+		LoginKind:  row.LoginKind,
+		ReportedAt: timestamppb.New(row.ReportedAt),
+	}
+	if row.RunningBuild != nil {
+		resp.RunningBuild = *row.RunningBuild
+	}
+	if row.LastUpdateResult != nil {
+		resp.LastUpdateResult = *row.LastUpdateResult
+	}
+	if row.LastUpdateReason != nil {
+		resp.LastUpdateReason = *row.LastUpdateReason
+	}
+	if row.LastConnectAt != nil {
+		resp.LastConnectAt = timestamppb.New(*row.LastConnectAt)
+	}
+	return resp, nil
+}
+
+func (s *LeafLabAPIServer) requireExistingBoard(ctx context.Context, boardID int64) error {
+	if _, err := s.repo.GetBoardIdentity(ctx, boardID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return status.Errorf(codes.NotFound, "board %d not found", boardID)
+		}
+		return status.Errorf(codes.Internal, "get board identity: %v", err)
+	}
+	return nil
+}
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
 // RenameBoard renames a board the calling user owns (FR3). The write goes
 // straight to Postgres: it is never gated on the board being online and

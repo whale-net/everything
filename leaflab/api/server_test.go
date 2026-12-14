@@ -132,7 +132,9 @@ type fakeRepository struct {
 	// exactly like a fresh leaflab_user_role table would report.
 	admins map[int64]bool
 
-	issuedCodes []issuedCode
+	issuedCodes     []issuedCode
+	queuedOffers    []queuedOffer
+	firmwareReports map[int64]FirmwareStatusRow
 
 	insertedConfigs []insertedConfig
 	nextVersion     int64
@@ -315,6 +317,7 @@ type reparentedRegion struct {
 func newFakeRepository() *fakeRepository {
 	return &fakeRepository{
 		users:                 map[string]int64{},
+		firmwareReports:       map[int64]FirmwareStatusRow{},
 		devices:               map[string]int64{},
 		owners:                map[int64]int64{},
 		admins:                map[int64]bool{},
@@ -393,6 +396,21 @@ func (f *fakeRepository) GetBoardIdentity(_ context.Context, boardID int64) (Boa
 func (f *fakeRepository) RenameBoard(_ context.Context, boardID int64, name string) error {
 	f.renamedBoards = append(f.renamedBoards, renamedBoard{boardID: boardID, name: name})
 	return nil
+}
+
+func (f *fakeRepository) QueueDevOffer(_ context.Context, boardID, by int64, in DevOfferInput) (time.Time, error) {
+	f.queuedOffers = append(f.queuedOffers, queuedOffer{boardID: boardID, by: by, in: in})
+	return time.Now(), nil
+}
+
+func (f *fakeRepository) GetLatestFirmwareReport(_ context.Context, boardID int64) (FirmwareStatusRow, bool, error) {
+	r, ok := f.firmwareReports[boardID]
+	return r, ok, nil
+}
+
+type queuedOffer struct {
+	boardID, by int64
+	in          DevOfferInput
 }
 
 func (f *fakeRepository) ListSensorDetailsForBoard(_ context.Context, boardID int64) ([]SensorDetailRow, error) {

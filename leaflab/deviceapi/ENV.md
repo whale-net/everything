@@ -14,5 +14,11 @@
 | `TOKEN_ISSUER` | `leaflab-device-api` | JWT `iss` |
 | `MQTT_RESOURCE_SERVER_ID` | `rabbitmq` | JWT `aud` and scope prefix (RabbitMQ `resource_server_id`) |
 | `MQTT_VHOST` | `*` | Vhost segment in JWT scopes |
+| `FIRMWARE_S3_BUCKET` | `""` | Bucket holding firmware images. When set, offer locations are object keys presigned (15 min GET) for boards; when unset, locations pass through unchanged (local dev) |
+| `FIRMWARE_S3_REGION` | `us-east-1` | S3 region |
+| `FIRMWARE_S3_ENDPOINT` | `""` | Internal S3 endpoint (MinIO/OVH) |
+| `FIRMWARE_S3_PUBLIC_ENDPOINT` | `""` | Board-reachable endpoint used for presigned URLs |
+| `FIRMWARE_S3_PUBLIC_PATH_STYLE` | `false` | `true` for path-style presigned URLs (MinIO) |
+| `FIRMWARE_S3_ACCESS_KEY` / `FIRMWARE_S3_SECRET_KEY` | `""` | Static credentials (MinIO); else default AWS chain |
 
 Logging/tracing export uses the shared `libs/go/logging` OTLP variables.
