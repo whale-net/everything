@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"time"
 
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 	"github.com/whale-net/everything/manmanv2/ui/components"
@@ -43,7 +44,52 @@ type BackupNowOption struct {
 // volume backup schedule, each linking to the volumes editor that owns it.
 type BackupSchedulesData struct {
 	Items []*manmanpb.BackupConfigListItem
-	Err   string
+	// Rows are the schedules matching Filter, in display order.
+	Rows   []BackupScheduleRow
+	Filter BackupSchedulesFilter
+	// ConfigOptions is the config picker: every config with a schedule.
+	ConfigOptions []components.SelectOption
+	// Unscheduled lists the volumes (within Filter's config) with no schedule.
+	Unscheduled []UnscheduledVolume
+	Err         string
+	// Now anchors the last-run times; zero means time.Now().
+	Now time.Time
+}
+
+// BackupSchedulesFilter is the Schedules tab's config and state filter;
+// zero values mean all.
+type BackupSchedulesFilter struct {
+	GameConfigID int64
+	// State is "", BackupScheduleStateEnabled or BackupScheduleStateOff.
+	State string
+}
+
+const (
+	BackupScheduleStateEnabled = "enabled"
+	BackupScheduleStateOff     = "off"
+)
+
+// BackupScheduleRow is one schedule with what the fleet knows about it.
+type BackupScheduleRow struct {
+	Item *manmanpb.BackupConfigListItem
+	// PreBackupActions are the attached action names in run order.
+	PreBackupActions []string
+	// ActionsUnavailable marks a failed action lookup.
+	ActionsUnavailable bool
+	// LastRun is the schedule's newest run, or nil when none was found.
+	LastRun *manmanpb.Backup
+	// AppliesTo names the hosts the config is deployed on.
+	AppliesTo []string
+}
+
+// UnscheduledVolume is a config volume no backup schedule covers.
+type UnscheduledVolume struct {
+	GameID     int64
+	GameName   string
+	ConfigID   int64
+	ConfigName string
+	VolumeID   int64
+	VolumeName string
 }
 
 // BackupsTabURL returns /backups on the given tab.
