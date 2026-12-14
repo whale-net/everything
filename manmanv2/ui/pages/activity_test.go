@@ -49,7 +49,9 @@ func TestActivity_NoStartStopRestartControl(t *testing.T) {
 	// meaningful assertion is on submit buttons and forms, not on <button>
 	// count as a whole: the only <form>/submit on the page is the filter
 	// form's GET "Apply Filters".
-	if got := strings.Count(body, "<form"); got != 1 {
+	// The workspace top bar's GET jump-search form is shell chrome, not a page control.
+	jumpForm := `<form action="/shell/search" method="get" role="search">`
+	if got := strings.Count(body, "<form") - strings.Count(body, jumpForm); got != 1 {
 		t.Errorf("expected exactly 1 <form> element (the GET filter form), got %d in body: %s", got, body)
 	}
 	if !strings.Contains(body, `<form method="GET" action="/activity">`) {

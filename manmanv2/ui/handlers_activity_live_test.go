@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -274,7 +275,9 @@ func TestActivity_NoPollingFallbackAddedForLiveRows(t *testing.T) {
 	app.handleActivity(w, req)
 
 	body := w.Body.String()
-	if strings.Contains(body, "hx-trigger") {
+	// The shell's one-shot hx-trigger="load" and the jump box's input trigger
+	// are not polls; any repeating trigger is.
+	if regexp.MustCompile(`hx-trigger="[^"]*\bevery\b`).MatchString(body) {
 		t.Errorf("Activity must not render any hx-trigger poll wiring (FR15: no polling fallback exists or is added), got body: %s", body)
 	}
 	if strings.Contains(body, "every 3s") || strings.Contains(body, "every ") {

@@ -567,6 +567,10 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	// page's Settings tab.
 	mux.HandleFunc("/deployment-settings/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDeploymentSettingsRedirect)))
 
+	// Workspace top bar fragments: jump search and fleet counts/sidebar badges.
+	mux.HandleFunc("/shell/search", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleShellSearch)))
+	mux.HandleFunc("/shell/status", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleShellStatus)))
+
 	// Backup config management
 	mux.HandleFunc("/backup-configs/create", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBackupConfigCreate)))
 	mux.HandleFunc("/backup-configs/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBackupConfigDelete)))
