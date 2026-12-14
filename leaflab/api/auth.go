@@ -29,6 +29,8 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/ListBoards":              true,
 	"/leaflab.api.v1.LeafLabAPI/ClaimBoard":              true,
 	"/leaflab.api.v1.LeafLabAPI/RenameBoard":             true,
+	"/leaflab.api.v1.LeafLabAPI/CreateEnrolmentCode":     true,
+	"/leaflab.api.v1.LeafLabAPI/CreateRepairCode":        true,
 	"/leaflab.api.v1.LeafLabAPI/RenameSensor":            true,
 	"/leaflab.api.v1.LeafLabAPI/ListOwnedBoards":         true,
 	"/leaflab.api.v1.LeafLabAPI/ReassignBoardOwner":      true,
