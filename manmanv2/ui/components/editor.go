@@ -117,6 +117,30 @@ func (c EditorConflictInfo) SavedAtLabel() string {
 	return c.SavedAt.UTC().Format("2006-01-02 15:04 UTC")
 }
 
+// Headline says who saved over the draft; a scope without versions names
+// no version number.
+func (c EditorConflictInfo) Headline() string {
+	if c.CurrentVersion > 0 {
+		return fmt.Sprintf("%s saved v%d at %s, after you opened this draft.", c.SavedByLabel(), c.CurrentVersion, c.SavedAtLabel())
+	}
+	who := c.SavedBy
+	if who == "" {
+		who = "Someone else"
+	}
+	if c.SavedAt.IsZero() {
+		return who + " saved this since you opened it."
+	}
+	return fmt.Sprintf("%s saved this at %s, since you opened it.", who, c.SavedAtLabel())
+}
+
+// OverwriteHint explains what "Overwrite with my draft" replaces.
+func (c EditorConflictInfo) OverwriteHint() string {
+	if c.CurrentVersion > 0 {
+		return fmt.Sprintf("Replaces v%d with your draft. Discard instead to keep their version.", c.CurrentVersion)
+	}
+	return "Replaces their changes with your draft. Discard instead to keep their version."
+}
+
 // SavedByLabel names who saved the conflicting version.
 func (c EditorConflictInfo) SavedByLabel() string {
 	if c.SavedBy == "" {

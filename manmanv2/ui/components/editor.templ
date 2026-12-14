@@ -127,7 +127,7 @@ templ SaveFailedAlert(message string) {
 templ ConflictAlert(info EditorConflictInfo) {
 	<div role="alert" class="alert alert-soft alert-warning mb-3 text-sm" data-editor-conflict>
 		<div class="w-full">
-			<span class="font-semibold">{ info.SavedByLabel() } saved v{ strconv.FormatInt(info.CurrentVersion, 10) } at { info.SavedAtLabel() }, after you opened this draft.</span>
+			<span class="font-semibold">{ info.Headline() }</span>
 			Your draft is safe and nothing has been overwritten.
 			if info.CurrentContent != "" {
 				<details class="mt-2" open>
@@ -143,7 +143,7 @@ templ ConflictAlert(info EditorConflictInfo) {
 					value={ strconv.FormatInt(info.CurrentVersion, 10) }
 					data-editor-overwrite
 				>Overwrite with my draft</button>
-				<span class="text-base-content/70">Replaces v{ strconv.FormatInt(info.CurrentVersion, 10) } with your draft. Discard instead to keep their version.</span>
+				<span class="text-base-content/70">{ info.OverwriteHint() }</span>
 			</div>
 		</div>
 	</div>

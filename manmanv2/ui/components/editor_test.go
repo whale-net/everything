@@ -454,3 +454,23 @@ func TestEditorFrame_SinceLabel(t *testing.T) {
 		t.Errorf("versionless scope must not show v0:\n%s", html)
 	}
 }
+
+func TestConflictAlert_VersionlessWording(t *testing.T) {
+	f := baseFrame()
+	f.Version = 0
+	f.State = EditorConflict
+	f.Conflict = &EditorConflictInfo{CurrentContent: "Image: x"}
+	html := renderEditorFrame(t, f)
+	if strings.Contains(html, "v0") {
+		t.Errorf("versionless conflict must not name v0:\n%s", html)
+	}
+	for _, want := range []string{"Someone else saved this since you opened it.", "Replaces their changes with your draft."} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing %q:\n%s", want, html)
+		}
+	}
+	f.Conflict = &EditorConflictInfo{CurrentVersion: 8, SavedBy: "alex"}
+	if html := renderEditorFrame(t, f); !strings.Contains(html, "alex saved v8 at") || !strings.Contains(html, "Replaces v8 with your draft.") {
+		t.Errorf("versioned conflict must keep its version wording:\n%s", html)
+	}
+}
