@@ -1,5 +1,11 @@
 # Histogram-Based Log Viewer
 
+> The Session page (wireframe 41) now renders the histogram and log lines
+> server-side: bars, level chips, search and "Load earlier" are links to
+> `/sessions/{id}?level=&q=&start=&end=`, and "Download log" is
+> `/sessions/{id}/logs/download`. The canvas viewer and `/logs/load`
+> described below are retired.
+
 ## Overview
 
 Interactive histogram visualization for navigating and viewing historical session logs. Replaces the old datetime picker (±10 minute window) with a visual timeline showing log activity across the entire session duration.

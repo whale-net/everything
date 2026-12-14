@@ -2,442 +2,268 @@ package pages
 
 import (
 	"fmt"
+	"time"
 
-	"github.com/whale-net/everything/libs/go/htmxui"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 	"github.com/whale-net/everything/manmanv2/ui/components"
 )
 
+// SessionDetailPageData drives the Session page: one session, read-only.
 type SessionDetailPageData struct {
-	Layout        components.LayoutData
-	Session       *manmanpb.Session
-	SGC           *manmanpb.ServerGameConfig
-	GameConfig    *manmanpb.GameConfig
-	Game          *manmanpb.Game
-	Actions       []*manmanpb.ActionDefinition
-	Libraries     []*manmanpb.WorkshopLibrary
-	Installations []*manmanpb.WorkshopInstallation
+	Layout     components.LayoutData
+	Session    *manmanpb.Session
+	SGC        *manmanpb.ServerGameConfig
+	GameConfig *manmanpb.GameConfig
+	Game       *manmanpb.Game
 	// ServerName names the deployment's host; "" falls back to its id.
 	ServerName string
+	// Rail is the shared deployment rail; nil when the deployment did not load.
+	Rail *components.DeploymentRailData
+	Logs SessionLogsView
+	// Now anchors times and durations; zero means time.Now().
+	Now time.Time
 }
 
-// actionButtonVariant maps an ActionDefinition's ButtonStyle (a manmanv2
-// domain field driven by action config, not a fixed enum) onto
-// htmxui.ButtonVariant, preserving the same primary/success/danger/warning
-// colour semantics the old buttonStyleClass switch encoded (FR7).
-func actionButtonVariant(style string) htmxui.ButtonVariant {
-	switch style {
-	case "primary":
-		return htmxui.ButtonPrimary
-	case "success":
-		return htmxui.ButtonSuccess
-	case "danger":
-		return htmxui.ButtonError
-	case "warning":
-		return htmxui.ButtonWarning
-	default:
-		return htmxui.ButtonSecondary
-	}
-}
-
-// actionExecuteAttrs carries the no-input action button's hx-* wiring
-// (FR7: hx-post/hx-vals/hx-target/hx-swap/hx-confirm exactly as before)
-// through htmxui.Button's attrs escape hatch.
-func actionExecuteAttrs(sessionID int64, action *manmanpb.ActionDefinition) templ.Attributes {
-	attrs := templ.Attributes{
-		"hx-post":   fmt.Sprintf("/sessions/%d/actions/execute", sessionID),
-		"hx-vals":   fmt.Sprintf("{\"action_id\": \"%d\"}", action.ActionId),
-		"hx-target": "#action-status",
-		"hx-swap":   "innerHTML",
-	}
-	if action.RequiresConfirmation {
-		attrs["hx-confirm"] = action.ConfirmationMessage
-	}
-	return attrs
-}
-
-// actionSubmitAttrs carries the parameterized action form's submit button
-// attributes (type=submit plus the same optional hx-confirm, FR7).
-func actionSubmitAttrs(action *manmanpb.ActionDefinition) templ.Attributes {
-	attrs := templ.Attributes{"type": "submit"}
-	if action.RequiresConfirmation {
-		attrs["hx-confirm"] = action.ConfirmationMessage
-	}
-	return attrs
+// sessionLevelChips are the Logs card's level filters.
+var sessionLevelChips = []struct{ Level, Label string }{
+	{SessionLogAll, "All"},
+	{SessionLogWarnings, "Warnings"},
+	{SessionLogErrors, "Errors"},
 }
 
 templ SessionDetail(data SessionDetailPageData) {
 	@components.WorkspaceLayout(components.WorkspaceData{Layout: data.Layout, Active: components.SectionActivity}) {
 		@components.LevelPath(sessionLevelPath(data))
-		<div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-			<div>
-				<div class="flex flex-wrap items-center gap-2 mb-1">
-					<h1 class="text-2xl font-bold text-base-content">Session { fmt.Sprintf("%d", data.Session.SessionId) }</h1>
-					@components.StatusBadge(data.Session.Status)
-					if data.LiveLogs() {
-						<span class="badge badge-sm badge-info badge-soft" data-log-mode="live">Live logs</span>
-					} else {
-						<span class="badge badge-sm badge-neutral badge-soft" data-log-mode="historical">Historical logs</span>
-					}
-				</div>
-				if summary := sessionExitSummary(data.Session); summary != "" {
-					<p class="text-sm text-base-content/70" data-crash-summary>{ summary }</p>
+		<div class="flex flex-wrap items-center gap-3 mb-4">
+			<span class="text-sm text-base-content/70">Session</span>
+			<h1 class="text-2xl font-semibold">{ SessionTitle(data.Session, data.now()) }</h1>
+			@components.StatusBadge(data.Session.GetStatus())
+			if summary := sessionHeaderSummary(data.Session, data.now()); summary != "" {
+				<span class="text-sm text-base-content/70" data-session-summary>{ summary }</span>
+			}
+			if data.SGC != nil {
+				<a href={ templ.SafeURL(components.DeploymentPageURL(data.SGC.ServerGameConfigId)) } class="btn btn-primary ml-auto">Open deployment</a>
+			}
+		</div>
+		<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+			@sessionLogsCard(data)
+			<div class="space-y-4">
+				@sessionFacts(data)
+				if data.Crashed() {
+					@sessionCrashNotice(data)
 				}
-			</div>
-			<div class="flex flex-wrap gap-2">
-				if data.Session.Status == "running" {
-					<form method="POST" action={ templ.URL(fmt.Sprintf("/sessions/%d/stop", data.Session.SessionId)) } class="inline">
-						<button type="submit" class="btn btn-error btn-sm">Stop Session</button>
-					</form>
-				}
-				if data.SGC != nil {
-					<a href={ templ.SafeURL(components.DeploymentPageURL(data.SGC.ServerGameConfigId)) } class="btn btn-primary btn-sm">Open deployment</a>
+				if data.Rail != nil {
+					@components.DeploymentRail(*data.Rail)
 				}
 			</div>
 		</div>
-		<!-- Session Info -->
-		<div class="card bg-base-100 border border-base-300 shadow-sm mb-6">
-			<div class="card-body">
-				<dl class="grid grid-cols-1 md:grid-cols-2 gap-4">
-					if data.SGC != nil {
-						<div>
-							<dt class="text-sm font-medium text-base-content/60">Deployment</dt>
-							<dd class="mt-1 text-sm">
-								<a href={ templ.SafeURL(components.DeploymentPageURL(data.SGC.ServerGameConfigId)) } class="link link-primary">{ sessionDeploymentName(data) }</a>
-							</dd>
-						</div>
-					}
-					if data.Game != nil {
-						<div>
-							<dt class="text-sm font-medium text-base-content/60">Game</dt>
-							<dd class="mt-1 text-sm">
-								<a href={ templ.SafeURL(components.GamePageURL(data.Game.GameId)) } class="link link-primary">{ data.Game.Name }</a>
-							</dd>
-						</div>
-					}
-					if data.GameConfig != nil {
-						<div>
-							<dt class="text-sm font-medium text-base-content/60">Config</dt>
-							<dd class="mt-1 text-sm">
-								<a href={ templ.SafeURL(components.ConfigPageURL(data.GameConfig.GameId, data.GameConfig.ConfigId)) } class="link link-primary">{ data.GameConfig.Name }</a>
-								<small class="text-base-content/60 ml-1">({ data.GameConfig.Image })</small>
-							</dd>
-						</div>
-					}
-					<div>
-						<dt class="text-sm font-medium text-base-content/60">Available</dt>
-						<dd class="mt-1">
-							if data.Session.Status == "running" {
-								<span class="badge badge-success badge-soft">Yes (Ready for connections)</span>
-							} else if data.Session.Status == "starting" || data.Session.Status == "pending" {
-								<span class="badge badge-warning badge-soft">Starting (Wait for it to be ready)</span>
-							} else {
-								<span class="badge badge-error badge-soft">No (Server is not running)</span>
-							}
-						</dd>
-					</div>
-					@components.DLItem("Started", fmt.Sprintf("%s (%s)", timeAgo(data.Session.StartedAt), formatTime(data.Session.StartedAt)))
-					if data.Session.EndedAt > 0 {
-						@components.DLItem("Ended", fmt.Sprintf("%s (%s)", timeAgo(data.Session.EndedAt), formatTime(data.Session.EndedAt)))
-					}
-					if reason := SessionCrashReason(data.Session.Status, data.Session.ExitCode); reason != "" {
-						@components.DLItem("Exit", fmt.Sprintf("%d %s", data.Session.ExitCode, reason))
-					} else if data.Session.EndedAt > 0 {
-						@components.DLItem("Exit Code", fmt.Sprintf("%d", data.Session.ExitCode))
-					}
-				</dl>
-			</div>
-		</div>
-		// Live/Historical Logs
-		if data.LiveLogs() {
-			// Live Logs
-			<div class="card bg-base-100 border border-base-300 shadow-sm mb-6 overflow-hidden">
-				<div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 p-4 border-b border-base-300 bg-base-200">
-					<h2 class="text-lg font-semibold text-base-content">Live Logs</h2>
-					<div class="flex flex-wrap items-center gap-2">
-						<button id="toggle-logs" class="btn btn-neutral btn-sm">Hide</button>
-						<button id="clear-logs" class="btn btn-neutral btn-sm">Clear</button>
-						<span id="log-status" class="text-sm text-base-content/60">Connecting...</span>
-					</div>
-				</div>
-				<div id="log-viewer" class={ LogViewerContainerClass }>
-					<pre id="log-output" class={ LogViewerOutputClass }></pre>
-				</div>
-				<div class="border-t border-base-300">
-					<form id="stdin-form" class="flex gap-2 p-3 bg-neutral">
-						<input type="text" id="stdin-input" placeholder="Send command to server..." class="input input-bordered flex-1 bg-neutral text-neutral-content font-mono text-sm"/>
-						<button type="submit" id="stdin-submit" class="btn btn-primary min-w-[80px]">Send</button>
-					</form>
-					<div id="stdin-status" class="px-3 pb-2 text-xs text-neutral-content/60 min-h-[1.5rem] bg-neutral"></div>
-				</div>
-			</div>
-			<div id="live-logs-script" data-session-id={ fmt.Sprintf("%d", data.Session.SessionId) }></div>
-			<script type="text/javascript">
-				(function() {
-					const sessionId = parseInt(document.getElementById('live-logs-script').dataset.sessionId);
-					const logOutput = document.getElementById('log-output');
-					const logStatus = document.getElementById('log-status');
-					const logViewer = document.getElementById('log-viewer');
-					const toggleBtn = document.getElementById('toggle-logs');
-					const clearBtn = document.getElementById('clear-logs');
-					let autoScroll = true;
-					let evtSource = null;
-					let lastSequenceNumber = 0;
-
-					function appendLogLine(container, timestamp, source, message) {
-						const line = document.createElement('span');
-						line.className = 'block ' + ({ stderr: 'text-error', error: 'text-error', warning: 'text-warning', host: 'text-info', info: 'text-info' }[source] || '');
-						line.textContent = '[' + timestamp + '] [' + source + '] ' + message;
-						container.appendChild(line);
-						container.appendChild(document.createTextNode('\n'));
-					}
-
-					function connect() {
-						const url = lastSequenceNumber > 0
-							? '/sessions/' + sessionId + '/logs/stream?after_sequence_number=' + lastSequenceNumber
-							: '/sessions/' + sessionId + '/logs/stream';
-						evtSource = new EventSource(url);
-						evtSource.onopen = () => {
-							logStatus.textContent = '● Connected';
-							logStatus.className = 'text-sm text-info';
-						};
-						evtSource.onmessage = (event) => {
-							const d = JSON.parse(event.data);
-							if (d.type === 'connected') return;
-							if (d.sequence_number) lastSequenceNumber = d.sequence_number;
-							const date = new Date(d.timestamp);
-							const time = date.toLocaleTimeString('en-US', { hour12: false });
-							appendLogLine(logOutput, time, d.source, d.message);
-							if (autoScroll) {
-								logOutput.scrollTop = logOutput.scrollHeight;
-							}
-							const lines = logOutput.children;
-							if (lines.length > 1000) {
-								logOutput.removeChild(lines[0]);
-							}
-						};
-						evtSource.onerror = () => {
-							logStatus.textContent = '● Disconnected';
-							logStatus.className = 'text-sm text-error';
-							evtSource.close();
-							setTimeout(connect, 2000);
-						};
-					}
-
-					toggleBtn.onclick = () => {
-						logOutput.classList.toggle('hidden');
-						toggleBtn.textContent = logOutput.classList.contains('hidden') ? 'Show' : 'Hide';
-					};
-					clearBtn.onclick = () => { logOutput.textContent = ''; };
-					logOutput.onscroll = () => {
-						const atBottom = logOutput.scrollHeight - logOutput.clientHeight <= logOutput.scrollTop + 50;
-						autoScroll = atBottom;
-					};
-					connect();
-					window.addEventListener('beforeunload', () => { if (evtSource) evtSource.close(); });
-
-					const stdinForm = document.getElementById('stdin-form');
-					const stdinInput = document.getElementById('stdin-input');
-					const stdinSubmit = document.getElementById('stdin-submit');
-					const stdinStatus = document.getElementById('stdin-status');
-					function setStdinTone(tone) {
-						stdinStatus.classList.remove('text-neutral-content/60', 'text-info', 'text-error');
-						stdinStatus.classList.add(tone);
-					}
-					stdinForm.onsubmit = async (e) => {
-						e.preventDefault();
-						const input = stdinInput.value;
-						if (!input.trim()) return;
-						stdinInput.disabled = true;
-						stdinSubmit.disabled = true;
-						stdinStatus.textContent = 'Sending...';
-						setStdinTone('text-info');
-						try {
-							const response = await fetch('/api/sessions/' + sessionId + '/stdin', {
-								method: 'POST',
-								headers: { 'Content-Type': 'application/json' },
-								body: JSON.stringify({ input: input }),
-								signal: AbortSignal.timeout(10000)
-							});
-							if (!response.ok) throw new Error('HTTP ' + response.status + ': ' + await response.text());
-							stdinInput.value = '';
-							stdinStatus.textContent = '✓ Sent';
-							setStdinTone('text-info');
-							setTimeout(() => { stdinStatus.textContent = ''; }, 2000);
-						} catch (err) {
-							stdinStatus.textContent = '✗ Error: ' + err.message;
-							setStdinTone('text-error');
-						} finally {
-							stdinInput.disabled = false;
-							stdinSubmit.disabled = false;
-							stdinInput.focus();
-						}
-					};
-				})();
-			</script>
-		} else {
-			// Historical Logs
-			@components.LogHistogram(components.LogHistogramData{SessionID: data.Session.SessionId})
-		}
-		<!-- Actions -->
-		if len(data.Actions) > 0 {
-			<div class="card bg-base-100 border border-base-300 shadow-sm overflow-hidden mb-6">
-				<div class="flex justify-between items-center p-4 border-b border-base-300">
-					<h2 class="text-lg font-semibold text-base-content">Available Actions</h2>
-				</div>
-				<div class="card-body">
-					<div id="action-status" class="mb-4"></div>
-					for _, action := range data.Actions {
-						<div class="mb-6 pb-6 border-b border-base-300 last:border-0">
-							if action.GroupName != "" {
-								<h4 class="text-sm font-semibold text-base-content/60 uppercase mb-2">{ action.GroupName }</h4>
-							}
-							if action.Description != "" {
-								<p class="text-sm text-base-content/60 mb-3">{ action.Description }</p>
-							}
-							if len(action.InputFields) == 0 {
-								<!-- Simple button (no inputs) -->
-								@htmxui.Button(actionButtonVariant(action.ButtonStyle), htmxui.ButtonSizeMD, false, actionExecuteAttrs(data.Session.SessionId, action)) {
-									{ action.Label }
-								}
-							} else {
-								<!-- Parameterized button (with inputs) -->
-								<form
-									hx-post={ fmt.Sprintf("/sessions/%d/actions/execute", data.Session.SessionId) }
-									hx-target="#action-status"
-									hx-swap="innerHTML"
-									class="flex flex-col gap-3 max-w-lg"
-								>
-									<input type="hidden" name="action_id" value={ fmt.Sprintf("%d", action.ActionId) }/>
-									for _, field := range action.InputFields {
-										<div class="form-control">
-											<label class="label">
-												<span class="label-text">
-													{ field.Label }
-													if field.Required {
-														<span class="text-error">*</span>
-													}
-												</span>
-											</label>
-											if field.FieldType == "select" {
-												<select
-													name={ field.Name }
-													required?={ field.Required }
-													class="select select-bordered w-full"
-												>
-													for _, opt := range field.Options {
-														<option value={ opt.Value } selected?={ opt.IsDefault }>{ opt.Label }</option>
-													}
-												</select>
-											} else if field.FieldType == "textarea" {
-												<textarea
-													name={ field.Name }
-													placeholder={ field.Placeholder }
-													required?={ field.Required }
-													class="textarea textarea-bordered w-full min-h-[80px]"
-												></textarea>
-											} else if field.FieldType == "number" {
-												<input
-													type="number"
-													name={ field.Name }
-													placeholder={ field.Placeholder }
-													required?={ field.Required }
-													if field.MinValue != 0 {
-														min={ fmt.Sprintf("%f", field.MinValue) }
-													}
-													if field.MaxValue != 0 {
-														max={ fmt.Sprintf("%f", field.MaxValue) }
-													}
-													class="input input-bordered w-full"
-												/>
-											} else {
-												<input
-													type={ field.FieldType }
-													name={ field.Name }
-													placeholder={ field.Placeholder }
-													required?={ field.Required }
-													if field.Pattern != "" {
-														pattern={ field.Pattern }
-													}
-													if field.MinLength != 0 {
-														minlength={ fmt.Sprintf("%d", field.MinLength) }
-													}
-													if field.MaxLength != 0 {
-														maxlength={ fmt.Sprintf("%d", field.MaxLength) }
-													}
-													class="input input-bordered w-full"
-												/>
-											}
-											if field.HelpText != "" {
-												<small class="block mt-1 text-sm text-base-content/60">{ field.HelpText }</small>
-											}
-										</div>
-									}
-									@htmxui.Button(actionButtonVariant(action.ButtonStyle), htmxui.ButtonSizeMD, false, actionSubmitAttrs(action)) {
-										{ action.Label }
-									}
-								</form>
-							}
-						</div>
-					}
-				</div>
-			</div>
-		}
-		<!-- Workshop Installations -->
-		if len(data.Installations) > 0 {
-			<div class="card bg-base-100 border border-base-300 shadow-sm overflow-hidden mb-6">
-				<div class="flex justify-between items-center p-4 border-b border-base-300">
-					<h2 class="text-lg font-semibold text-base-content">Workshop Addons</h2>
-				</div>
-				if data.Session.Status == "pending" || data.Session.Status == "starting" {
-					<div role="alert" class="alert alert-warning m-4">
-						<span class="text-sm">Installing addons before launch...</span>
-					</div>
-				}
-				<div class="overflow-x-auto">
-					<table class="table">
-						<thead>
-							<tr>
-								<th>Addon ID</th>
-								<th>Status</th>
-								<th>Progress</th>
-								<th>Path</th>
-							</tr>
-						</thead>
-						<tbody>
-							for _, inst := range data.Installations {
-								<tr class="hover">
-									<td class="text-sm">
-										<a href={ templ.URL(fmt.Sprintf("/workshop/addon?addon_id=%d", inst.AddonId)) } class="link link-primary">{ fmt.Sprintf("%d", inst.AddonId) }</a>
-									</td>
-									<td>
-										@htmxui.Badge(inst.Status, statusBadgeVariant(inst.Status), htmxui.BadgeSizeSM, true, nil)
-									</td>
-									<td class="text-sm">
-										if inst.Status == "downloading" {
-											{ fmt.Sprintf("%d%%", inst.ProgressPercent) }
-										} else {
-											—
-										}
-									</td>
-									<td class="text-xs font-mono">{ inst.InstallationPath }</td>
-								</tr>
-							}
-						</tbody>
-					</table>
-				</div>
-			</div>
-		} else if len(data.Libraries) > 0 {
-			<div class="card bg-base-100 border border-base-300 shadow-sm p-12 text-center mb-6">
-				<p class="text-base-content/60">Libraries attached but no addons installed yet.</p>
-			</div>
-		}
 	}
 }
 
-// LogViewerContainerClass and LogViewerOutputClass style the session log
-// viewer with theme colours; the historical log fragment reuses them.
-const (
-	LogViewerContainerClass = "bg-neutral text-neutral-content overflow-hidden"
-	LogViewerOutputClass    = "m-0 p-4 font-mono text-sm leading-normal overflow-auto max-h-[600px] whitespace-pre-wrap break-words"
-)
+// sessionFacts lists where and when the session ran.
+templ sessionFacts(data SessionDetailPageData) {
+	<div class="card bg-base-100 border border-base-300" data-session-facts>
+		<dl class="card-body grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
+			if data.SGC != nil {
+				<dt class="text-base-content/70">Deployment</dt>
+				<dd><a class="link" href={ templ.SafeURL(components.DeploymentPageURL(data.SGC.ServerGameConfigId)) }>{ sessionDeploymentName(data) }</a></dd>
+			}
+			if data.Game != nil {
+				<dt class="text-base-content/70">Game</dt>
+				<dd><a class="link" href={ templ.SafeURL(components.GamePageURL(data.Game.GameId)) }>{ data.Game.Name }</a></dd>
+			}
+			<dt class="text-base-content/70">Started</dt>
+			<dd>
+				@sessionTime(data.Session.GetStartedAt(), data.now(), "Not yet")
+			</dd>
+			if data.Session.GetEndedAt() > 0 {
+				<dt class="text-base-content/70">Ended</dt>
+				<dd>
+					@sessionTime(data.Session.GetEndedAt(), data.now(), "")
+				</dd>
+			}
+			if reason := SessionCrashReason(data.Session.GetStatus(), data.Session.GetExitCode()); reason != "" {
+				<dt class="text-base-content/70">Exit</dt>
+				<dd>
+					if data.Session.GetExitCode() != 0 {
+						<span class="font-mono">{ fmt.Sprint(data.Session.GetExitCode()) }</span>
+					}
+					{ reason }
+				</dd>
+			} else if data.Session.GetEndedAt() > 0 {
+				<dt class="text-base-content/70">Exit</dt>
+				<dd><span class="font-mono">{ fmt.Sprint(data.Session.GetExitCode()) }</span></dd>
+			}
+			<dt class="text-base-content/70">Started from</dt>
+			<dd>
+				if id := data.Session.GetRestoredFromBackupId(); id != 0 {
+					<a class="link" href={ templ.SafeURL(BackupRunSelectURL(id)) }>A backup</a>
+				} else {
+					Existing volume
+				}
+			</dd>
+		</dl>
+	</div>
+}
+
+// sessionTime renders a unix time as a day and time with the absolute time
+// on hover.
+templ sessionTime(sec int64, now time.Time, never string) {
+	if sec == 0 {
+		<span class="text-base-content/70">{ never }</span>
+	} else {
+		<time datetime={ components.UnixTime(sec).UTC().Format(time.RFC3339) } title={ components.AbsoluteTime(components.UnixTime(sec)) }>{ components.DayTime(components.UnixTime(sec), now) }</time>
+	}
+}
+
+// sessionCrashNotice is the generic next step after a crash; the host link
+// shows only to roles that can open Servers.
+templ sessionCrashNotice(data SessionDetailPageData) {
+	<div role="alert" class="alert alert-soft alert-error text-sm" data-crash-notice>
+		<span>
+			This session stopped unexpectedly. Read the logs around the end,
+			if host := sessionHostURL(data); host != "" {
+				check its host <a href={ templ.SafeURL(host) } class="link" data-crash-host>{ sessionServerName(data) }</a>,
+			}
+			then start it again from the
+			if data.SGC != nil {
+				<a href={ templ.SafeURL(components.DeploymentPageURL(data.SGC.ServerGameConfigId)) } class="link" data-crash-deployment>deployment</a>.
+			} else {
+				deployment.
+			}
+		</span>
+	</div>
+}
+
+// sessionLogsCard is the Logs card: level chips, search, the volume
+// histogram, the loaded lines, and earlier/download controls.
+templ sessionLogsCard(data SessionDetailPageData) {
+	{{ v := data.Logs }}
+	<section id="logs" class="min-w-0 self-start card bg-base-100 border border-base-300">
+		<div class="card-body gap-3">
+			<div class="flex flex-wrap items-center gap-2">
+				<h2 class="card-title">Logs</h2>
+				if data.LiveLogs() {
+					<span class="badge badge-sm badge-soft badge-success" data-log-mode="live">Live</span>
+				}
+				<div class="join ml-auto" role="group" aria-label="Filter logs by level">
+					for _, chip := range sessionLevelChips {
+						<a
+							class={ sessionFilterClass(chip.Level == NormalizeSessionLogLevel(v.Level)) }
+							href={ templ.SafeURL(v.LevelURL(chip.Level)) }
+							if chip.Level == NormalizeSessionLogLevel(v.Level) {
+								aria-current="true"
+							}
+							data-log-level={ chip.Level }
+						>{ chip.Label }</a>
+					}
+				</div>
+				<form method="GET" action={ templ.SafeURL(components.SessionURL(v.SessionID) + "#logs") } role="search" data-log-search>
+					<label class="input input-sm w-56">
+						<span class="opacity-60" aria-hidden="true">⌕</span>
+						<input type="search" name="q" value={ v.Query } placeholder="Filter lines" aria-label="Filter lines"/>
+					</label>
+					if NormalizeSessionLogLevel(v.Level) != SessionLogAll {
+						<input type="hidden" name="level" value={ NormalizeSessionLogLevel(v.Level) }/>
+					}
+					<input type="hidden" name="start" value={ fmt.Sprint(v.Start) }/>
+					<input type="hidden" name="end" value={ fmt.Sprint(v.End) }/>
+				</form>
+			</div>
+			@components.LogHistogram(v.Histogram)
+			if v.Err != "" {
+				<div role="alert" class="alert alert-soft alert-warning text-sm" data-log-error>{ v.Err }</div>
+			}
+			<div
+				id="session-log-output"
+				class="bg-base-200 rounded-box p-3 text-sm font-mono h-72 overflow-auto whitespace-pre-wrap break-words"
+				data-session-id={ fmt.Sprint(v.SessionID) }
+				data-level={ NormalizeSessionLogLevel(v.Level) }
+				data-query={ v.Query }
+				if data.LiveLogs() {
+					data-stream-url={ SessionLogsStreamURL(v.SessionID) }
+				}
+			>
+				if len(v.Lines) == 0 && v.Err == "" {
+					<div class="text-base-content/70" data-log-empty>{ sessionLogsEmptyMessage(v) }</div>
+				}
+				for _, l := range v.Lines {
+					<div class={ SessionLogLineClass(l.Level) } data-log-line>{ l.Text() }</div>
+				}
+			</div>
+			<div class="flex flex-wrap items-center gap-2">
+				if v.HasEarlier() {
+					<a href={ templ.SafeURL(v.EarlierURL()) } class="btn btn-sm btn-ghost" data-log-earlier>Load earlier</a>
+				}
+				if v.Truncated {
+					<span class="text-sm text-base-content/70">Showing the newest { fmt.Sprint(SessionLogMaxLines) } matching lines.</span>
+				}
+				<a href={ templ.SafeURL(SessionLogsDownloadURL(v.SessionID)) } class="btn btn-sm btn-ghost ml-auto" download data-log-download>Download log</a>
+			</div>
+		</div>
+	</section>
+	@sessionLogsScript()
+}
+
+func sessionLogsEmptyMessage(v SessionLogsView) string {
+	if NormalizeSessionLogLevel(v.Level) != SessionLogAll || v.Query != "" {
+		return "No lines match these filters in this range."
+	}
+	return "No log lines in this range."
+}
+
+// sessionLogsScript scrolls the lines to the newest and, while live,
+// appends streamed lines that pass the page's filters, classifying them the
+// same way the server does.
+templ sessionLogsScript() {
+	<script type="text/javascript">
+		(function() {
+			const out = document.getElementById('session-log-output');
+			if (!out) return;
+			out.scrollTop = out.scrollHeight;
+			if (!out.dataset.streamUrl) return;
+			const level = out.dataset.level;
+			const query = (out.dataset.query || '').toLowerCase();
+			const errorRe = /\b(error|fatal|panic|exception|critical)\b/i;
+			const warnRe = /\b(warn|warning)\b/i;
+			let lastSeq = 0;
+			let source = null;
+			function classify(msg) {
+				if (errorRe.test(msg)) return 'error';
+				if (warnRe.test(msg)) return 'warning';
+				return 'info';
+			}
+			function append(d) {
+				const msg = d.message || '';
+				const lvl = classify(msg);
+				if (level === 'errors' && lvl !== 'error') return;
+				if (level === 'warnings' && lvl === 'info') return;
+				const t = new Date(d.timestamp).toLocaleTimeString('en-GB', { hour12: false });
+				const text = t + ' ' + msg;
+				if (query && !text.toLowerCase().includes(query)) return;
+				const empty = out.querySelector('[data-log-empty]');
+				if (empty) empty.remove();
+				const atBottom = out.scrollHeight - out.clientHeight <= out.scrollTop + 50;
+				const line = document.createElement('div');
+				line.textContent = text;
+				if (lvl === 'error') line.className = 'text-error';
+				if (lvl === 'warning') line.className = 'text-warning';
+				out.appendChild(line);
+				if (atBottom) out.scrollTop = out.scrollHeight;
+			}
+			function connect() {
+				const url = out.dataset.streamUrl + (lastSeq > 0 ? '?after_sequence_number=' + lastSeq : '');
+				source = new EventSource(url);
+				source.onmessage = (e) => {
+					const d = JSON.parse(e.data);
+					if (d.type === 'connected') return;
+					if (d.sequence_number) lastSeq = d.sequence_number;
+					append(d);
+				};
+				source.onerror = () => { source.close(); setTimeout(connect, 2000); };
+			}
+			connect();
+			window.addEventListener('beforeunload', () => { if (source) source.close(); });
+		})();
+	</script>
+}
