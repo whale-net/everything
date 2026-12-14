@@ -79,6 +79,14 @@ service ArtifactRegistry {
   // log" -> "As built (AR-7d)".
   rpc BeginPublishBatch(BeginPublishBatchRequest) returns (BeginPublishBatchResponse);
 
+  // Registry-brokered, content-addressed blob upload. RequestBlobUpload
+  // returns a presigned PUT (or exists=true when the digest is already
+  // stored); CommitBlobUpload verifies the stored bytes; SetArtifactVersionBlobs
+  // links an artifact version to its blobs by (role, digest). No per-kind RPC.
+  rpc RequestBlobUpload(RequestBlobUploadRequest) returns (RequestBlobUploadResponse);
+  rpc CommitBlobUpload(CommitBlobUploadRequest) returns (CommitBlobUploadResponse);
+  rpc SetArtifactVersionBlobs(SetArtifactVersionBlobsRequest) returns (SetArtifactVersionBlobsResponse);
+
   rpc ListArtifacts(ListArtifactsRequest) returns (ListArtifactsResponse);
   rpc GetArtifact(GetArtifactRequest) returns (GetArtifactResponse);
 

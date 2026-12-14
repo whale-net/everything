@@ -601,3 +601,39 @@ message CheckChartHermeticityResponse {
   bool enforced = 1;
   repeated ChartPinViolation violations = 2;
 }
+
+// Blob digests are "sha256:<64 lowercase hex>" of the exact stored bytes.
+message RequestBlobUploadRequest {
+  string digest = 1;
+  int64 size = 2;
+  string media_kind = 3;
+}
+
+message RequestBlobUploadResponse {
+  // True when the blob is already stored; upload_url is then empty.
+  bool exists = 1;
+  string upload_url = 2;
+  int64 expires_at = 3;  // unix seconds
+}
+
+message CommitBlobUploadRequest {
+  string digest = 1;
+  int64 size = 2;
+  string media_kind = 3;
+}
+
+// A digest or size mismatch fails with a status carrying
+// apierrors.ReasonDigestMismatch.
+message CommitBlobUploadResponse {}
+
+message ArtifactBlobRef {
+  string role = 1;  // free-form: platform or file name, e.g. "checksums.txt"
+  string digest = 2;
+}
+
+message SetArtifactVersionBlobsRequest {
+  string artifact_id = 1;
+  repeated ArtifactBlobRef refs = 2;
+}
+
+message SetArtifactVersionBlobsResponse {}
