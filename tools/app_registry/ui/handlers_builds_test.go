@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/whale-net/everything/libs/go/htmxui"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 )
 
@@ -165,7 +166,9 @@ func TestHandleBuilds_NoHealthVerdict_SingleListBuildsCall(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("handleBuilds: status = %d, body = %s", w.Code, w.Body.String())
 	}
-	body := w.Body.String()
+	// The inlined shared theme stylesheet names badge classes in selectors;
+	// only rendered markup matters here.
+	body := strings.Replace(w.Body.String(), htmxui.ThemesCSS, "", 1)
 
 	// FR-56: exactly one ListBuilds call per page load, no per-row
 	// GetReleaseRun fan-out.

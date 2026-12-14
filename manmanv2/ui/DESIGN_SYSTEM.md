@@ -15,8 +15,8 @@ manmanv2 specifics.
 
 - **daisyUI semantic classes only.** `btn-primary`, `badge-warning`,
   `bg-base-100`, `text-base-content/70`, `border-base-300`. No raw Tailwind
-  colour utilities (`bg-indigo-600`, `text-slate-500`, `dark:` pairs), no
-  arbitrary values (`min-h-[44px]`), no hand-written CSS in the app. If a
+  palette utilities (`bg-<hue>-<shade>`, `text-<hue>-<shade>`, dark-variant
+  pairs), no arbitrary-value sizes, no hand-written CSS in the app. If a
   colour is wrong in a theme, fix it in `libs/go/htmxui/themes.css`.
 - **One primary object and one primary action per page.** Statuses render
   as badges. Users never type IDs; pick from a list.

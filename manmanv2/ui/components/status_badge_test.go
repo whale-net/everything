@@ -74,11 +74,16 @@ func TestStatusDotClass(t *testing.T) {
 		{"stopped", "bg-base-content", true},
 		{"never_deployed", "bg-base-content", true},
 		{"offline", "bg-base-content", true},
+		// Unmapped statuses stay visible on dark themes, where bg-neutral vanishes.
+		{"rebalancing", "bg-base-content/70", false},
 	}
 	for _, c := range cases {
 		got := StatusDotClass(c.status)
 		if !strings.Contains(got, c.want) {
 			t.Errorf("StatusDotClass(%q) = %q, want %q", c.status, got, c.want)
+		}
+		if strings.Contains(got, "bg-neutral") {
+			t.Errorf("StatusDotClass(%q) = %q, bg-neutral is invisible on night/oled", c.status, got)
 		}
 		if strings.Contains(got, "opacity-40") != c.dimmed {
 			t.Errorf("StatusDotClass(%q) = %q, dimmed want %v", c.status, got, c.dimmed)
