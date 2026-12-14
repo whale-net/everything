@@ -258,6 +258,7 @@ func appManifestFromRule(pkg string, r *build.Rule) (AppMetadata, error) {
 		Command:           r.AttrStrings("command"),
 		Args:              r.AttrStrings("args"),
 		DeployUnit:        deployUnit,
+		HardwareTarget:    r.AttrString("hardware_target"),
 	}
 
 	if attrBool(r, "health_check_enabled") {

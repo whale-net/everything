@@ -89,6 +89,8 @@ def _app_metadata_impl(ctx):
             sorted(_DEPLOY_UNIT_TO_PROTO_ENUM.keys()),
             ctx.attr.deploy_unit,
         ))
+    if ctx.attr.hardware_target:
+        metadata["hardware_target"] = ctx.attr.hardware_target
     metadata["deploy_unit"] = _DEPLOY_UNIT_TO_PROTO_ENUM[ctx.attr.deploy_unit]
 
     output = ctx.actions.declare_file(ctx.label.name + "_metadata.json")
@@ -130,6 +132,7 @@ app_metadata = rule(
         "resources_limits_cpu": attr.string(default = ""),
         "resources_limits_memory": attr.string(default = ""),
         "openapi_spec_target": attr.label(default = None),
+        "hardware_target": attr.string(default = ""),
         "deploy_unit": attr.string(default = "chart", values = ["chart", "image", "none"]),
     },
 )
@@ -145,7 +148,7 @@ app_metadata = rule(
 # - OpenAPI config: fastapi_app
 # - Container config: additional_tars
 # Bazel/Starlark does not support nested struct parameters, so they remain flat.
-def release_app(name, binary_name = None, language = None, domain = None, description = "", version = "latest", registry = "ghcr.io", organization = "whale-net", custom_repo_name = None, app_type = "", port = 0, additional_ports = [], replicas = 0, health_check_enabled = False, health_check_path = "/health", ingress_host = "", ingress_tls_secret = "", command = [], args = [], resources_requests_cpu = "", resources_requests_memory = "", resources_limits_cpu = "", resources_limits_memory = "", fastapi_app = None, openapi_lib_target = None, additional_tars = None, deploy_unit = None, app_name = None, base = None):
+def release_app(name, binary_name = None, language = None, domain = None, description = "", version = "latest", registry = "ghcr.io", organization = "whale-net", custom_repo_name = None, app_type = "", port = 0, additional_ports = [], replicas = 0, health_check_enabled = False, health_check_path = "/health", ingress_host = "", ingress_tls_secret = "", command = [], args = [], resources_requests_cpu = "", resources_requests_memory = "", resources_limits_cpu = "", resources_limits_memory = "", fastapi_app = None, openapi_lib_target = None, additional_tars = None, deploy_unit = None, app_name = None, base = None, hardware_target = ""):
     """Convenience macro to set up release metadata and OCI images for an app.
 
     This macro consolidates the creation of OCI images and release metadata,
@@ -212,6 +215,8 @@ def release_app(name, binary_name = None, language = None, domain = None, descri
               MODULE.bazel's "git_base" oci.pull). Go binaries here are
               built pure/static, so swapping the base image never affects
               the binary itself -- only what's available on $PATH.
+        hardware_target: Board a firmware app targets (app_type "firmware" only);
+              omitted from the manifest when empty.
     """
     effective_name = app_name if app_name else name
     is_container_app = app_type not in ["cli", "binary", "firmware"]
@@ -343,6 +348,7 @@ def release_app(name, binary_name = None, language = None, domain = None, descri
         resources_limits_memory = resources_limits_memory,
         openapi_spec_target = openapi_spec_target_ref,
         deploy_unit = deploy_unit,
+        hardware_target = hardware_target,
         tags = ["release-metadata"],
         visibility = ["//visibility:public"],
     )

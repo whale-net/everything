@@ -1,6 +1,7 @@
 """Sensorboard firmware — dynamic sensor config via MQTT push."""
 
 load("//tools/bazel:esp32.bzl", "esp32_firmware")
+load("//tools/bazel:release.bzl", "release_app")
 load("//tools/firmware/esp32:flash_config.bzl", "ESP32_OTA_4MB_DIO_80M")
 load("@rules_python//python:defs.bzl", "py_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
@@ -41,6 +42,19 @@ esp32_firmware(
         "//firmware/ota:esp32_ota",
         "@arduino_esp32//:Wire",
     ],
+)
+
+# Release declaration: discovered as a FIRMWARE artifact (no image, no chart).
+# binary_name is the host-analyzable provenance target; the ESP32-only image
+# targets are incompatible with the host platform release discovery runs on.
+release_app(
+    name = "sensorboard",
+    app_type = "firmware",
+    binary_name = ":sensorboard_provenance",
+    description = "LeafLab sensorboard firmware",
+    domain = "leaflab",
+    hardware_target = "esp32-elegoo",
+    language = "cpp",
 )
 
 # ── Provision target ─────────────────────────────────────────────────────────

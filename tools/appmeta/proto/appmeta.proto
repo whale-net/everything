@@ -115,6 +115,11 @@ message AppManifest {
   // Added for the app registry. Defaults to DEPLOY_UNIT_CHART when the
   // Starlark attr is unset, since charts are the normal delivery path.
   DeployUnit deploy_unit = 50;
+
+  // --- firmware ---
+  // Board the firmware image targets. Set only for app_type "firmware"; empty
+  // (and omitted from the manifest JSON) for every other app.
+  string hardware_target = 60;
 }
 
 // ChartManifest is one `helm_chart` declaration, as emitted by the
