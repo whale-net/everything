@@ -48,13 +48,27 @@ func TestBackupsWorkspacePage_SelectedRunRendersDetailPaneWithUnsupportedControl
 			t.Errorf("expected %q in detail pane, got: %s", want, body)
 		}
 	}
-	if n := strings.Count(body, `data-unsupported="true"`); n != 2 {
-		t.Errorf("expected download and restore as 2 UnsupportedControls, got %d", n)
+	if n := strings.Count(body, `data-unsupported="true"`); n != 1 {
+		t.Errorf("expected restore as the only UnsupportedControl, got %d", n)
 	}
-	for _, forbidden := range []string{"/download", "/restore"} {
-		if strings.Contains(body, forbidden) {
-			t.Errorf("expected no enabled %q control in detail pane, got: %s", forbidden, body)
-		}
+	if !strings.Contains(body, `<a href="/backups/runs/1/download" class="btn btn-sm btn-ghost" data-backup-download>Download</a>`) {
+		t.Errorf("expected an enabled Download link for a completed run, got: %s", body)
+	}
+	if strings.Contains(body, "/restore") {
+		t.Errorf("expected no enabled restore control in detail pane, got: %s", body)
+	}
+}
+
+func TestBackupsWorkspacePage_RunWithoutSnapshotDisablesDownloadWithReason(t *testing.T) {
+	data := backupsWorkspaceFixture()
+	data.Selected = &BackupRunDetailData{Backup: &manmanpb.Backup{BackupId: 2, Status: "running"}}
+	body := renderPage(t, BackupsWorkspacePage(data))
+
+	if strings.Contains(body, "/backups/runs/2/download") {
+		t.Errorf("expected no download link for a running run, got: %s", body)
+	}
+	if !strings.Contains(body, `disabled aria-disabled="true" title="Not yet available -- this run is still in progress." data-backup-download>Download</button>`) {
+		t.Errorf("expected Download disabled with its reason, got: %s", body)
 	}
 }
 

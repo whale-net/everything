@@ -75,11 +75,12 @@ func TestHandleBackupRunDetail_CompletedRunRendersStatusS3SizeAndActions(t *test
 			t.Errorf("expected %q in rendered detail page, got: %s", want, body)
 		}
 	}
-	// Snapshot download and restore are deferred: no enabled link or action.
-	for _, forbidden := range []string{`href="/backups/runs/1/download"`, `hx-post="/backups/runs/1/restore"`} {
-		if strings.Contains(body, forbidden) {
-			t.Errorf("expected no enabled %q in rendered detail page, got: %s", forbidden, body)
-		}
+	// A completed run links its snapshot download; restore is deferred.
+	if !strings.Contains(body, `href="/backups/runs/1/download"`) {
+		t.Errorf("expected a Download link for a completed run, got: %s", body)
+	}
+	if strings.Contains(body, `hx-post="/backups/runs/1/restore"`) {
+		t.Errorf("expected no enabled restore action in rendered detail page, got: %s", body)
 	}
 }
 
