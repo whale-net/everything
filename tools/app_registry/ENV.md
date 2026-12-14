@@ -121,7 +121,7 @@ failing again after this fix.
 
 | Variable | Default | Description |
 |----------|---------|--------------|
-| `RELEASE_TOOLS_S3_ENDPOINT` | *(unset)* | Custom S3 endpoint (e.g. OVH, MinIO) the worker's `s3.Client` connects to when publishing CLI binaries. Used by the publish side, see the FinalizePublish S3-publish task. |
+| `RELEASE_TOOLS_S3_ENDPOINT` | *(unset)* | Custom S3 endpoint (e.g. OVH, MinIO) the worker's `s3.Client` connects to when publishing CLI binaries. Used by the publish side, see the FinalizePublish S3-publish task. The API reads it too, for blob commit verification and the orphan sweeper (falls back to `RELEASE_TOOLS_S3_PUBLIC_ENDPOINT` when unset). |
 | `RELEASE_TOOLS_S3_REGION` | *(unset)* | Region for the publish-side `s3.Client`. Used by the publish side, see the FinalizePublish S3-publish task. |
 | `RELEASE_TOOLS_S3_ACCESS_KEY` | *(unset)* | Static access key for the publish-side `s3.Client`. Used by the publish side, see the FinalizePublish S3-publish task. |
 | `RELEASE_TOOLS_S3_SECRET_KEY` | *(unset)* | Static secret key for the publish-side `s3.Client`. Used by the publish side, see the FinalizePublish S3-publish task. |
