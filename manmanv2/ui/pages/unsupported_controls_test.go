@@ -30,6 +30,12 @@ var supportedControlExceptions = []string{
 	"copy connect address", // clipboard copy of a deployment's join address
 }
 
+// supportedControlAttrs mark supported controls whose label names a
+// deferred operation.
+var supportedControlAttrs = []string{
+	"data-backup-download", // a completed backup run's snapshot download
+}
+
 // unsupportedFixtures lists every M10 page and state the scan covers.
 var unsupportedFixtures = []unsupportedFixture{
 	{"games tree", func() templ.Component { return treeFixtureComponent(TreeSelection{}) }},
@@ -64,6 +70,13 @@ var unsupportedFixtures = []unsupportedFixture{
 			Backup:               &manmanpb.Backup{BackupId: 1, Status: "completed", TriggerSource: "manual"},
 			ServerGameConfigName: "Alpha",
 			VolumeName:           "World",
+		}
+		return BackupsWorkspacePage(data)
+	}},
+	{"backups completed run detail", func() templ.Component {
+		data := backupsWorkspaceFixture()
+		data.Selected = &BackupRunDetailData{
+			Backup: &manmanpb.Backup{BackupId: 1, Status: "completed", S3Url: "s3://b/run-1.tar.gz"},
 		}
 		return BackupsWorkspacePage(data)
 	}},
@@ -115,7 +128,7 @@ func enabledUnsupportedControls(doc string) ([]string, error) {
 	var hits []string
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
-		if n.Type == html.ElementNode && isActionable(n) && !isDisabled(n) {
+		if n.Type == html.ElementNode && isActionable(n) && !isDisabled(n) && !isSupportedControl(n) {
 			if text := strings.ToLower(strings.Join(strings.Fields(controlLabel(n)), " ")); namesDeferredOp(text) {
 				hits = append(hits, text)
 			}
@@ -183,6 +196,15 @@ func isActionable(n *html.Node) bool {
 	return hasRequest && (trigger == "" || strings.Contains(trigger, "click"))
 }
 
+func isSupportedControl(n *html.Node) bool {
+	for _, a := range supportedControlAttrs {
+		if hasAttr(n, a) {
+			return true
+		}
+	}
+	return false
+}
+
 func isDisabled(n *html.Node) bool {
 	if hasAttr(n, "disabled") {
 		return true
@@ -241,6 +263,9 @@ func TestEnabledUnsupportedControls_Scanner(t *testing.T) {
 	}
 	if len(hits) != 2 {
 		t.Errorf("want 2 enabled unsupported controls, got %v", hits)
+	}
+	if hits, _ := enabledUnsupportedControls(`<a href="/backups/runs/1/download" data-backup-download>Download</a>`); len(hits) != 0 {
+		t.Errorf("backup run download is supported, got %v", hits)
 	}
 
 	// Icon-only controls are caught by title; the connect-address copy is
