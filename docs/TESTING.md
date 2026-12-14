@@ -56,12 +56,8 @@ reports "No test targets were found". Copy the tag set from
 covers non-default Docker sockets. CI runs these in the **Test Database
 Integration** job.
 
-Two other `manual` targets that CI runs explicitly:
+One other `manual` target that CI runs explicitly:
 
 ```bash
 bazel test //tools/scripts:test_cross_compilation    # arm64 images get arm64 wheels
-bazel run //tools/appmeta:manifest_contract_test     # release_app attrs match the manifest proto
 ```
-
-`manifest_contract_test` must be run with `bazel run`, not `bazel test`,
-because it queries the workspace.

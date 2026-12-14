@@ -228,10 +228,8 @@ func TestSGCDetailRedirect_A1FailurePaths(t *testing.T) {
 	}
 }
 
-// TestDeploymentsRoutes_MirrorSGCRedirects covers amendment A3: the
-// deployment-first "/deployments" and "/deployments/<id>" paths exist and
-// carry the identical redirect behaviour as their "/sgc/..." equivalents
-// above.
+// TestDeploymentsRoutes_MirrorSGCRedirects covers the bare "/deployments"
+// list alias redirect; "/deployments/<id>" renders the Deployment page.
 func TestDeploymentsRoutes_MirrorSGCRedirects(t *testing.T) {
 	t.Run("list", func(t *testing.T) {
 		_, mux := newRedirectTestApp(t, &fakeRedirectAPIClient{})
@@ -241,34 +239,6 @@ func TestDeploymentsRoutes_MirrorSGCRedirects(t *testing.T) {
 		}
 		if loc := w.Header().Get("Location"); loc != "/games" {
 			t.Errorf("Location = %q, want /games", loc)
-		}
-	})
-
-	t.Run("detail", func(t *testing.T) {
-		api := &fakeRedirectAPIClient{
-			sgc:        &manmanpb.ServerGameConfig{ServerGameConfigId: 42, GameConfigId: 7},
-			gameConfig: &manmanpb.GameConfig{ConfigId: 7, GameId: 99},
-			game:       &manmanpb.Game{GameId: 99, Name: "Vanilla"},
-		}
-		_, mux := newRedirectTestApp(t, api)
-		w := doRedirectGet(mux, "/deployments/42")
-		if w.Code != http.StatusMovedPermanently {
-			t.Fatalf("status = %d, want %d", w.Code, http.StatusMovedPermanently)
-		}
-		if loc := w.Header().Get("Location"); loc != "/games?expand=99" {
-			t.Errorf("Location = %q, want /games?expand=99", loc)
-		}
-	})
-
-	t.Run("detail fallback on lookup failure", func(t *testing.T) {
-		api := &fakeRedirectAPIClient{getSGCErr: context.DeadlineExceeded}
-		_, mux := newRedirectTestApp(t, api)
-		w := doRedirectGet(mux, "/deployments/999")
-		if w.Code != http.StatusMovedPermanently {
-			t.Fatalf("status = %d, want %d", w.Code, http.StatusMovedPermanently)
-		}
-		if loc := w.Header().Get("Location"); loc != "/games" {
-			t.Errorf("Location = %q, want /games (no expand)", loc)
 		}
 	})
 }
@@ -311,38 +281,42 @@ func TestSGCLibraryRoutes_RetiredIntoRedirect(t *testing.T) {
 // was a validation gap in this task's first Testing pass -- see #2372's
 // validator comment.
 
-// TestServersRedirect_PermanentToInfrastructure covers FR16's first M6
-// disposition: "/servers" (the old fleet-list page, task #2369's
-// replacement) permanently redirects to "/infrastructure".
-func TestServersRedirect_PermanentToInfrastructure(t *testing.T) {
+// TestServersRoute_RendersServersPage covers the SPA Servers page taking
+// over "/servers" and "/servers/<id>": both render (200), not redirect.
+func TestServersRoute_RendersServersPage(t *testing.T) {
 	_, mux := newRedirectTestApp(t, &fakeRedirectAPIClient{})
 
-	w := doRedirectGet(mux, "/servers")
-	if w.Code != http.StatusMovedPermanently {
-		t.Fatalf("status = %d, want %d (permanent redirect, FR16)", w.Code, http.StatusMovedPermanently)
-	}
-	if loc := w.Header().Get("Location"); loc != "/infrastructure" {
-		t.Errorf("Location = %q, want /infrastructure", loc)
+	for _, path := range []string{"/servers", "/servers/42"} {
+		w := doRedirectGet(mux, path)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200; body: %s", path, w.Code, w.Body.String())
+		}
+		if loc := w.Header().Get("Location"); loc != "" {
+			t.Errorf("%s Location = %q, want no redirect", path, loc)
+		}
 	}
 }
 
-// TestServerDetailRedirect_PermanentToInfrastructureManage covers FR16's
-// identifier-preservation requirement for "/servers/<id>": Infrastructure
-// has no per-host route (it's a flat list, #2369), so the id is preserved
-// as the "manage" query param that reopens that host's Manage panel
-// (infrastructureManageRedirectTarget, handlers_infrastructure.go) --
-// mirroring the "/sgc/<id>" -> "/games?expand=<id>" precedent this task's
-// own doc comment cites.
-func TestServerDetailRedirect_PermanentToInfrastructureManage(t *testing.T) {
+// TestInfrastructureRedirect_PermanentToServers covers the retired
+// Infrastructure page: "/infrastructure" permanently redirects to
+// "/servers", and "?manage=<id>" carries over as the selected host.
+func TestInfrastructureRedirect_PermanentToServers(t *testing.T) {
 	_, mux := newRedirectTestApp(t, &fakeRedirectAPIClient{})
 
-	w := doRedirectGet(mux, "/servers/42")
-	if w.Code != http.StatusMovedPermanently {
-		t.Fatalf("status = %d, want %d (permanent redirect, FR16)", w.Code, http.StatusMovedPermanently)
+	cases := map[string]string{
+		"/infrastructure":           "/servers",
+		"/infrastructure?manage=42": "/servers/42",
+		"/infrastructure?manage=x":  "/servers",
+		"/infrastructure?manage=-3": "/servers",
 	}
-	wantLoc := infrastructureManageRedirectTarget(42)
-	if loc := w.Header().Get("Location"); loc != wantLoc {
-		t.Errorf("Location = %q, want %q (id 42 preserved, FR16)", loc, wantLoc)
+	for path, wantLoc := range cases {
+		w := doRedirectGet(mux, path)
+		if w.Code != http.StatusMovedPermanently {
+			t.Fatalf("%s status = %d, want %d", path, w.Code, http.StatusMovedPermanently)
+		}
+		if loc := w.Header().Get("Location"); loc != wantLoc {
+			t.Errorf("%s Location = %q, want %q", path, loc, wantLoc)
+		}
 	}
 }
 
