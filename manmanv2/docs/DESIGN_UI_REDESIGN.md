@@ -98,8 +98,8 @@ Backend / platform work implied by the proposal screens:
 The nav is now exactly decision 4's five-entry IA -- **Dashboard · Games ·
 Activity · Infrastructure · Workshop** -- with no "Sessions" entry (the
 interim six-entry list, amendment A4 to M5's FR1, is superseded now that
-`/sessions` itself redirects; see `manmanv2/ui/components/layout.templ`'s
-`navItems`). Every pre-redesign URL below permanently redirects (301) to
+`/sessions` itself redirects; this top nav was later replaced by the M10
+workspace sidebar in `manmanv2/ui/components/workspace.templ`). Every pre-redesign URL below permanently redirects (301) to
 its replacement, per the shipped M5 pattern
 (`manmanv2/ui/handlers_deployment_redirects.go`, task #2279):
 

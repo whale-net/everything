@@ -31,14 +31,13 @@ func (app *App) renderGamePage(w http.ResponseWriter, r *http.Request, gameID in
 		return
 	}
 
-	layoutData, err := app.buildTemplLayoutData(r, game.GetName(), "Games", user, nil)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Failed to build layout", http.StatusInternalServerError)
-		return
-	}
+	layoutData := pageMeta(game.GetName(), user)
 
-	data := app.loadGamePageData(ctx, game, layoutData.Servers)
+	servers, err := app.grpc.ListServers(ctx)
+	if err != nil {
+		log.Printf("WARNING: game page %d: list servers: %v", gameID, err)
+	}
+	data := app.loadGamePageData(ctx, game, servers)
 	data.Workspace = components.WorkspaceData{Layout: layoutData, Active: components.SectionGames}
 	data.IsAdmin = components.HasAdminRole(user)
 	RenderTempl(w, r, game.GetName(), pages.GamePage(data))

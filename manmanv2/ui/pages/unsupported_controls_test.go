@@ -59,7 +59,7 @@ var unsupportedFixtures = []unsupportedFixture{
 	{"deployment settings tab with backup schedule", func() templ.Component { return DeploymentPage(deploymentWithBackupSchedule()) }},
 	{"deployment sessions tab", func() templ.Component { return DeploymentPage(deploymentPageFixture(DeploymentTabSessions)) }},
 	{"activity", func() templ.Component {
-		return Activity(components.LayoutData{Title: "Activity"}, activityFixtureData())
+		return Activity(components.PageMeta{Title: "Activity"}, activityFixtureData())
 	}},
 	{"session running", func() templ.Component { return SessionDetail(sessionPageFixture("running", 0)) }},
 	{"session crashed", func() templ.Component { return SessionDetail(sessionPageFixture("crashed", 137)) }},

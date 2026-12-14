@@ -77,7 +77,7 @@ func (f *fakeConflictsWorkshopClient) ResolveLibraryMigrationConflict(ctx contex
 }
 
 // fakeConflictsAPIClient embeds the nil ManManAPIClient interface and
-// overrides ListServers (reached via buildTemplLayoutData on every
+// overrides ListServers (reached via the page handlers on every
 // full-page render), GetGameConfig/GetGame (buildConflictViews' config/
 // game name lookups), and GetServerGameConfig (resolveConflictDeploymentName's
 // direct app.grpc.GetAPI() call).

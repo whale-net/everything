@@ -1057,44 +1057,6 @@ func (c *ControlClient) ListBackupConfigItems(ctx context.Context) ([]*manmanpb.
 	return resp.Items, nil
 }
 
-// BackupConfigListFilter is the /backups fleet-wide "Backup configs" tab's
-// optional filter set (FR10) plus paging, mirroring BackupListFilter's own
-// convention: a zero VolumeID/GameConfigID means "no filter" on that field,
-// and a nil Enabled means "no filter on enabled state" -- Enabled is a
-// pointer, not a bool, specifically so "enabled=false" (show only disabled
-// configs) is distinguishable from "unset" (show both), matching
-// ListBackupConfigsRequest.enabled's own optional-bool shape
-// (api_messages_backup.proto).
-type BackupConfigListFilter struct {
-	VolumeID     int64
-	GameConfigID int64
-	Enabled      *bool
-	PageToken    string
-	PageSize     int32
-}
-
-// ListBackupConfigsFleet lists BackupConfigs fleet-wide for the "Backup
-// configs" tab (#2816, FR9-FR11) -- unlike ListBackupConfigs above (which
-// always scopes to one volume for the Config Editor's Volumes tab), this
-// forwards BackupConfigListFilter's optional volume/GameConfig/enabled
-// filters onto the same ListBackupConfigsRequest and returns the full
-// response so callers get both items (per-row volume/GameConfig/game
-// display context, api_messages_backup.proto's BackupConfigListItem) and
-// next_page_token for server-side pagination (NFR4).
-func (c *ControlClient) ListBackupConfigsFleet(ctx context.Context, filter BackupConfigListFilter) (*manmanpb.ListBackupConfigsResponse, error) {
-	pageSize := filter.PageSize
-	if pageSize <= 0 {
-		pageSize = 50
-	}
-	return c.api.ListBackupConfigs(ctx, &manmanpb.ListBackupConfigsRequest{
-		VolumeId:     filter.VolumeID,
-		GameConfigId: filter.GameConfigID,
-		Enabled:      filter.Enabled,
-		PageToken:    filter.PageToken,
-		PageSize:     pageSize,
-	})
-}
-
 func (c *ControlClient) CreateBackupConfig(ctx context.Context, volumeID int64, cadenceMinutes int32, backupPath string, enabled bool) (*manmanpb.BackupConfig, error) {
 	resp, err := c.api.CreateBackupConfig(ctx, &manmanpb.CreateBackupConfigRequest{
 		VolumeId:       volumeID,
@@ -1222,41 +1184,4 @@ func (c *ControlClient) ListBackupConfigActions(ctx context.Context, backupConfi
 		return nil, err
 	}
 	return resp.Items, nil
-}
-
-// AddBackupConfigAction attaches an existing Action to a BackupConfig at an
-// explicit, dense (0-based) display_order position (task #2817, FR13) --
-// the position an operator sees in the current list, not a sparse/gapped
-// value (api/handlers/backup_config.go's own doc comment on this RPC).
-func (c *ControlClient) AddBackupConfigAction(ctx context.Context, backupConfigID, actionID int64, displayOrder int32) error {
-	_, err := c.api.AddBackupConfigAction(ctx, &manmanpb.AddBackupConfigActionRequest{
-		BackupConfigId: backupConfigID,
-		ActionId:       actionID,
-		DisplayOrder:   displayOrder,
-	})
-	return err
-}
-
-// RemoveBackupConfigAction detaches one Action from a BackupConfig (task
-// #2817, FR14) -- this only removes the attachment, never the Action
-// definition itself (FR11, C30).
-func (c *ControlClient) RemoveBackupConfigAction(ctx context.Context, backupConfigID, actionID int64) error {
-	_, err := c.api.RemoveBackupConfigAction(ctx, &manmanpb.RemoveBackupConfigActionRequest{
-		BackupConfigId: backupConfigID,
-		ActionId:       actionID,
-	})
-	return err
-}
-
-// ReorderBackupConfigActions submits the full desired execution order for a
-// BackupConfig's attached Actions (task #2817, FR15) -- actionIDs must be
-// exactly the config's current attached-action set, just permuted; the API
-// rejects anything else with codes.InvalidArgument
-// (api/handlers/backup_config.go), which the caller renders inline.
-func (c *ControlClient) ReorderBackupConfigActions(ctx context.Context, backupConfigID int64, actionIDs []int64) error {
-	_, err := c.api.ReorderBackupConfigActions(ctx, &manmanpb.ReorderBackupConfigActionsRequest{
-		BackupConfigId: backupConfigID,
-		ActionIds:      actionIDs,
-	})
-	return err
 }

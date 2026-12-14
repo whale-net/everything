@@ -11,7 +11,7 @@ import (
 
 func gamePageFixture(isAdmin bool) GamePageData {
 	return GamePageData{
-		Workspace:       components.WorkspaceData{Layout: components.LayoutData{Title: "Valheim"}, Active: components.SectionGames},
+		Workspace:       components.WorkspaceData{Layout: components.PageMeta{Title: "Valheim"}, Active: components.SectionGames},
 		Game:            &manmanpb.Game{GameId: 7, Name: "Valheim", SteamAppId: "896660"},
 		IsAdmin:         isAdmin,
 		Rollup:          TreeRollup{Status: "running", Label: "2 running"},

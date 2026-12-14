@@ -42,7 +42,7 @@ func sessionFixtureData() pages.SessionDetailPageData {
 	}
 	logs.Histogram = pages.BuildSessionLogHistogram(logs, session, sessionFixtureBuckets(started), "5m", fixtureNow)
 	return pages.SessionDetailPageData{
-		Layout:     components.LayoutData{Title: "Session", Active: "Activity", User: fixtureUser},
+		Layout:     components.PageMeta{Title: "Session", User: fixtureUser},
 		Now:        fixtureNow,
 		Logs:       logs,
 		Rail:       sessionFixtureRail(),

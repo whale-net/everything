@@ -334,7 +334,7 @@ func actionPreviewCommand(a *manmanpb.ActionDefinition) string {
 }
 
 // ActionsEditor is the full actions editor page inside the workspace shell.
-templ ActionsEditor(layoutData components.LayoutData, data ActionsEditorData) {
+templ ActionsEditor(layoutData components.PageMeta, data ActionsEditorData) {
 	@components.WorkspaceLayout(components.WorkspaceData{Layout: layoutData, Active: components.SectionGames}) {
 		@components.LevelPath(data.LevelPath)
 		<div class="flex flex-wrap items-center gap-3 mb-4">

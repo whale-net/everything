@@ -13,11 +13,11 @@ const (
 	SectionWorkshop WorkspaceSection = "Workshop"
 )
 
-// WorkspaceData drives WorkspaceLayout: the shared header pieces from
-// LayoutData plus the active sidebar section. Status, when nil, is loaded
+// WorkspaceData drives WorkspaceLayout: the page title and user plus the
+// active sidebar section. Status, when nil, is loaded
 // lazily from ShellStatusPath after the page renders.
 type WorkspaceData struct {
-	Layout LayoutData
+	Layout PageMeta
 	Active WorkspaceSection
 	Status *ShellStatus
 }
@@ -184,6 +184,18 @@ templ WorkspaceLayout(data WorkspaceData) {
 		</div>
 	</div>
 	@ToastRegion()
+}
+
+// toastScript appends a showToast event's {type, message} to #toast as a
+// daisyUI alert and removes it after five seconds.
+script toastScript() {
+	document.body.addEventListener('showToast', function(evt) {
+		const toast = document.createElement('div');
+		toast.className = 'alert alert-' + evt.detail.type;
+		toast.textContent = evt.detail.message;
+		document.getElementById('toast').appendChild(toast);
+		setTimeout(() => toast.remove(), 5000);
+	});
 }
 
 // ToastRegion is the single place success/error toasts land.

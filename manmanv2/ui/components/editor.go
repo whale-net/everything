@@ -114,7 +114,7 @@ func (c EditorConflictInfo) SavedAtLabel() string {
 	if c.SavedAt.IsZero() {
 		return "an unknown time"
 	}
-	return c.SavedAt.UTC().Format("2006-01-02 15:04 UTC")
+	return AbsoluteTime(c.SavedAt)
 }
 
 // Headline says who saved over the draft; a scope without versions names

@@ -34,7 +34,7 @@ func activityFixtureData() ActivityPageData {
 // History's GET game filter (with a no-script Apply) -- everything else
 // (session links) is a plain anchor, never an hx-post action.
 func TestActivity_NoStartStopRestartControl(t *testing.T) {
-	body := renderPage(t, Activity(components.LayoutData{Title: "Activity"}, activityFixtureData()))
+	body := renderPage(t, Activity(components.PageMeta{Title: "Activity"}, activityFixtureData()))
 
 	if strings.Contains(body, "hx-post") {
 		t.Errorf("expected no hx-post action anywhere on the observation-only Activity page (WD2), got body: %s", body)
@@ -62,7 +62,7 @@ func TestActivity_NoStartStopRestartControl(t *testing.T) {
 // game config" (case-insensitive) anywhere in display text. A deployment is
 // named by its server and config, never a raw SGC identifier.
 func TestActivity_NoSGCTerminology(t *testing.T) {
-	body := renderPage(t, Activity(components.LayoutData{Title: "Activity"}, activityFixtureData()))
+	body := renderPage(t, Activity(components.PageMeta{Title: "Activity"}, activityFixtureData()))
 
 	lower := strings.ToLower(body)
 	if strings.Contains(lower, "sgc") {
@@ -76,7 +76,7 @@ func TestActivity_NoSGCTerminology(t *testing.T) {
 // TestActivity_HistoryLinksToSessionDetail guards the session link contract:
 // History's config cell is an anchor to /sessions/<id>.
 func TestActivity_HistoryLinksToSessionDetail(t *testing.T) {
-	body := renderPage(t, Activity(components.LayoutData{Title: "Activity"}, activityFixtureData()))
+	body := renderPage(t, Activity(components.PageMeta{Title: "Activity"}, activityFixtureData()))
 
 	if !strings.Contains(body, `href="/sessions/2"`) {
 		t.Errorf("expected History's config cell to link to /sessions/2, got body: %s", body)
@@ -86,7 +86,7 @@ func TestActivity_HistoryLinksToSessionDetail(t *testing.T) {
 // TestActivity_LiveLinksToSessionDetail guards the session link contract:
 // Live's config cell is an anchor to /sessions/<id>.
 func TestActivity_LiveLinksToSessionDetail(t *testing.T) {
-	body := renderPage(t, Activity(components.LayoutData{Title: "Activity"}, activityFixtureData()))
+	body := renderPage(t, Activity(components.PageMeta{Title: "Activity"}, activityFixtureData()))
 
 	if !strings.Contains(body, `href="/sessions/1"`) {
 		t.Errorf("expected Live's config cell to link to /sessions/1, got body: %s", body)
@@ -99,7 +99,7 @@ func TestActivity_GameAndServerLinks(t *testing.T) {
 	data := activityFixtureData()
 	data.Live[0].ConfigID, data.Live[0].DeploymentID = 30, 40
 	data.History[0].ConfigID, data.History[0].DeploymentID = 31, 41
-	body := renderPage(t, Activity(components.LayoutData{Title: "Activity"}, data))
+	body := renderPage(t, Activity(components.PageMeta{Title: "Activity"}, data))
 
 	for _, want := range []string{
 		`href="/games/10"`, `href="/games/10/configs/30"`, `href="/deployments/40" class="font-semibold link-hover">Alpha<`,
@@ -123,7 +123,7 @@ func TestActivity_ZeroIDsRenderPlainTextWithoutLinks(t *testing.T) {
 			{GameName: "Unknown Game", ServerName: "Unknown Server", ConfigName: "Unknown Config", TerminalStatus: "stopped", StartTime: now.Add(-2 * time.Hour), Duration: time.Hour},
 		},
 	}
-	body := renderPage(t, Activity(components.LayoutData{Title: "Activity"}, data))
+	body := renderPage(t, Activity(components.PageMeta{Title: "Activity"}, data))
 
 	for _, forbidden := range []string{`href="/games/0"`, `/configs/0"`, `href="/deployments/0"`, `href="/sessions/0"`} {
 		if strings.Contains(body, forbidden) {

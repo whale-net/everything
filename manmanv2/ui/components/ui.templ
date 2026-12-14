@@ -34,51 +34,7 @@ func StatusBadgeVariant(status string) htmxui.BadgeVariant {
 	}
 }
 
-// Button/ButtonLink/Badge/Card/CardSimple used to live here as
-// manmanv2-local re-implementations of daisyUI button/badge/card chrome.
-// Per #1008 (FR4), that intermediate component layer is retired: page
-// templates now call libs/go/htmxui's Button/Badge/Card/Confirm directly
-// (or, for anchor-styled buttons -- which htmxui.Button, a <button>-only
-// primitive, doesn't cover -- use the same raw `btn btn-<variant>
-// btn-<size>` daisyUI classes htmxui.Button itself emits, matching the
-// tools/app_registry/ui/pages precedent from #1005). What remains below is
-// generic page-composition chrome (hero banners, form fields, empty
-// states, alerts, definition-list items, tables) that htmxui has no
-// primitive for; each is restyled onto daisyUI semantic tokens
-// (bg-base-100/text-base-content/etc.) so it themes correctly under the
-// data-theme switch #1007 introduced, instead of the old Tailwind
-// `dark:`-variant pairs.
-
-templ HeroHeader(title, subtitle string) {
-	<div class="text-primary-content rounded-box p-6 md:p-8 mb-6 shadow-lg" style="background: linear-gradient(to bottom right, var(--color-primary), var(--color-secondary));">
-		<div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-			<div>
-				<h1 class="text-2xl md:text-3xl font-bold mb-2">{ title }</h1>
-				if subtitle != "" {
-					<p class="text-primary-content/80 text-sm">{ subtitle }</p>
-				}
-			</div>
-			<div class="flex gap-2">
-				{ children... }
-			</div>
-		</div>
-	</div>
-}
-
-// FormInput, FormSelect and FormTextarea keep their original signatures for
-// existing callers and render through the shared field components.
-
-templ FormInput(label, name, inputType, value string) {
-	@TextField(Field{Label: label, Name: name, InputType: inputType, Value: value})
-}
-
-templ FormSelect(label, name string, options []SelectOption, selected string) {
-	@SelectField(Field{Label: label, Name: name, Value: selected}, options)
-}
-
-templ FormTextarea(label, name, value string, rows int) {
-	@TextareaField(Field{Label: label, Name: name, Value: value}, rows)
-}
+// Generic page-composition pieces htmxui has no primitive for.
 
 type SelectOption struct {
 	Value string
@@ -118,49 +74,4 @@ templ Alert(alertType, message string) {
 			<span class="text-sm">{ message }</span>
 		</div>
 	}
-}
-
-templ DLItem(label, value string) {
-	<div>
-		<dt class="text-sm font-medium text-base-content/60">{ label }</dt>
-		<dd class="mt-1 text-sm text-base-content">{ value }</dd>
-	</div>
-}
-
-templ DLItemMono(label, value string) {
-	<div>
-		<dt class="text-sm font-medium text-base-content/60">{ label }</dt>
-		<dd class="mt-1 text-sm text-base-content font-mono">{ value }</dd>
-	</div>
-}
-
-templ DLItemCode(label, value string) {
-	<div class="md:col-span-2">
-		<dt class="text-sm font-medium text-base-content/60">{ label }</dt>
-		<dd class="mt-1">
-			if value != "" {
-				<pre class="text-sm font-mono text-base-content bg-base-200 p-3 rounded border border-base-300 overflow-x-auto">{ value }</pre>
-			} else {
-				<span class="text-sm text-base-content">-</span>
-			}
-		</dd>
-	</div>
-}
-
-templ Table() {
-	<div class="card bg-base-100 border border-base-300 shadow-sm overflow-hidden">
-		<div class="overflow-x-auto">
-			<table class="table">
-				{ children... }
-			</table>
-		</div>
-	</div>
-}
-
-templ TableInline() {
-	<div class="overflow-x-auto">
-		<table class="table">
-			{ children... }
-		</table>
-	</div>
 }

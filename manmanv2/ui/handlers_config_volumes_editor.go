@@ -178,12 +178,7 @@ func (app *App) writeConfigVolumesEditor(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	title := cfg.GetName() + " volumes - " + game.GetName()
-	layoutData, err := app.buildTemplLayoutData(r, title, "Games", htmxauth.GetUser(ctx), nil)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Failed to build layout", http.StatusInternalServerError)
-		return
-	}
+	layoutData := pageMeta(title, htmxauth.GetUser(ctx))
 	data.Layout = layoutData
 	data.Game = game
 	data.Config = cfg

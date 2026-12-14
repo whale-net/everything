@@ -44,7 +44,7 @@ func backupsFixtureData() pages.BackupsWorkspaceData {
 	runs := backupsFixtureRuns()
 	return pages.BackupsWorkspaceData{
 		Workspace: components.WorkspaceData{
-			Layout: components.LayoutData{Title: "Backups", Active: "Backups", User: fixtureUser},
+			Layout: components.PageMeta{Title: "Backups", User: fixtureUser},
 			Active: components.SectionBackups,
 			Status: &components.ShellStatus{RunningDeployments: 3, CrashedDeployments: 1, FailedBackupRuns: 1},
 		},

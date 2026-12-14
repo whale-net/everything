@@ -73,7 +73,7 @@ func configPatchesFixtureData() pages.PatchesEditorData {
 	}
 	return pages.PatchesEditorData{
 		Workspace: components.WorkspaceData{
-			Layout: components.LayoutData{Title: "server.properties - vanilla", User: fixtureUser, Servers: gamesFixtureServers},
+			Layout: components.PageMeta{Title: "server.properties - vanilla", User: fixtureUser},
 			Active: components.SectionGames,
 		},
 		Path:       patchesFixturePath(false),
@@ -124,7 +124,7 @@ func deploymentPatchesFixtureData() pages.PatchesEditorData {
 	path := patchesFixturePath(true)
 	return pages.PatchesEditorData{
 		Workspace: components.WorkspaceData{
-			Layout: components.LayoutData{Title: "ops.json - vanilla on host-01", User: fixtureUser, Servers: gamesFixtureServers},
+			Layout: components.PageMeta{Title: "ops.json - vanilla on host-01", User: fixtureUser},
 			Active: components.SectionGames,
 		},
 		Path:         path,

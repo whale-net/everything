@@ -93,7 +93,7 @@ func (f *fakeBulkManManAPIClient) ListGames(ctx context.Context, in *manmanpb.Li
 	return &manmanpb.ListGamesResponse{}, nil
 }
 
-// ListServers is reached indirectly via buildTemplLayoutData, which every
+// ListServers is reached indirectly via the page handlers, which every
 // full-page render (including the inline error re-render) goes through.
 func (f *fakeBulkManManAPIClient) ListServers(ctx context.Context, in *manmanpb.ListServersRequest, opts ...grpc.CallOption) (*manmanpb.ListServersResponse, error) {
 	return &manmanpb.ListServersResponse{}, nil

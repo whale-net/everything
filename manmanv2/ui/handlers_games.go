@@ -1,12 +1,10 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -15,332 +13,6 @@ import (
 	"github.com/whale-net/everything/manmanv2/ui/pages"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 )
-
-// GameDetailPageData holds data for game detail page
-type GameDetailPageData struct {
-	Title       string
-	Active      string
-	User        *htmxauth.UserInfo
-	Game        *manmanpb.Game
-	Configs     []*manmanpb.GameConfig
-	SgcCounts   map[int64]int
-	PathPresets []*manmanpb.GameAddonPathPreset
-	Volumes     map[int64]*manmanpb.GameConfigVolume // volumeID -> Volume for preset lookup
-}
-
-// GameFormData holds data for create/edit game form
-type GameFormData struct {
-	Game *manmanpb.Game
-	Edit bool
-	Title string
-	Active string
-	User *htmxauth.UserInfo
-}
-
-// handleGames renders the Games page's flat list (root plan #2266, task
-// #2270 -- FR4, FR5, NFR7, WD1, WD6).
-//
-// Data assembly is a constant number (five) of fleet-wide list calls --
-// games, game configs, deployments (server game configs), servers, and
-// live sessions -- joined in the UI. NFR7 requires this count not grow
-// with the number of games, configs, or deployments rendered: no call is
-// issued inside a per-game or per-deployment loop, and expanding a row
-// client-side (FR4, in games.templ) issues no additional request.
-//
-// The join: a deployment's game_config_id resolves to a GameConfig,
-// whose game_id resolves to a Game (ServerGameConfig itself carries no
-// game_id -- see the ground-truth table on issue #2270). Run-state and
-// connect-address are then rolled up per game from that game's
-// deployments, using components.ComputeDeploymentStatus /
-// components.LatestSession / components.BuildConnectAddressView --
-// never ServerGameConfig.status, which is the unrelated active/inactive
-// lifecycle flag (FR5).
-//
-// Each game's expanded-row Daily Ops Overview panel is also built from
-// this same in-memory join: per-deployment status, uptime, connect, and
-// Start/Stop/Restart availability reuse buildGameDeploymentOverview, the
-// same helper the detail page's Overview tab (buildGameOverviewData) calls,
-// so the two surfaces cannot drift on the same deployment's state.
-func (app *App) handleGames(w http.ResponseWriter, r *http.Request) {
-	user := htmxauth.GetUser(r.Context())
-	ctx := r.Context()
-
-	games, err := app.grpc.ListGames(ctx)
-	if err != nil {
-		log.Printf("Error fetching games: %v", err)
-		http.Error(w, "Failed to fetch games", http.StatusInternalServerError)
-		return
-	}
-
-	// 0 = no game_id / server_id filter, i.e. fleet-wide (see
-	// ListGameConfigsRequest.game_id / ListServerGameConfigsRequest.server_id
-	// doc comments in manmanv2/protos/api_messages_game.proto and
-	// messages.proto; the same 0-means-all convention handleGameDetail
-	// already relies on for SGC counts).
-	configs, err := app.grpc.ListGameConfigs(ctx, 0)
-	if err != nil {
-		log.Printf("Warning: failed to fetch game configs: %v", err)
-		configs = nil
-	}
-	deployments, err := app.grpc.ListServerGameConfigs(ctx, 0)
-	if err != nil {
-		log.Printf("Warning: failed to fetch deployments: %v", err)
-		deployments = nil
-	}
-	servers, err := app.grpc.ListServers(ctx)
-	if err != nil {
-		log.Printf("Warning: failed to fetch servers: %v", err)
-		servers = nil
-	}
-	// liveOnly=false (task #2272): the collapsed row's rollup only ever
-	// needed a deployment's *live* session, but the expanded row's
-	// Deployments section (FR6) must feed components.ComputeDeploymentActions
-	// the same way buildDeploymentRowData does on /sessions -- which means
-	// knowing the latest session even for a stopped/crashed/lost deployment,
-	// not just a currently-live one, so Start/Restart availability doesn't
-	// silently go blank for every non-running row. Same call, same count
-	// (NFR7): only the filter argument changed, not the number of fleet-wide
-	// calls handleGames makes.
-	sessions, err := app.grpc.ListSessions(ctx, false)
-	if err != nil {
-		log.Printf("Warning: failed to fetch sessions: %v", err)
-		sessions = nil
-	}
-
-	// FR12/#1735, verified present here by task #2372 (M6 navigation/
-	// disposition, FR17's retained-capability clause -- the restart-state
-	// badge must survive /sessions's retirement, and this fleet-wide render
-	// had never actually populated it despite pages.DeploymentRowInner
-	// already knowing how to render it): one batched ListPendingRestarts RPC
-	// for every deployment on the page, not a per-row call -- same shape as
-	// the retired handleSessions and buildDeploymentRowData
-	// (handlers_deployment_actions.go). A failure here must not fail the
-	// page; rows just render without the restart badge (same degradation
-	// posture as every other optional fetch above).
-	sgcIDs := make([]int64, len(deployments))
-	for i, d := range deployments {
-		sgcIDs[i] = d.GetServerGameConfigId()
-	}
-	restartStates, err := app.grpc.ListPendingRestarts(ctx, sgcIDs)
-	if err != nil {
-		log.Printf("Warning: failed to list pending restarts: %v", err)
-		restartStates = nil
-	}
-
-	// expand (spec amendment A1, migration task): an entry-point hint,
-	// not persisted page state. Absent, non-numeric, or stale (no
-	// matching game) all resolve to 0 / "expand nothing" and are never
-	// an error -- gameRowExpanded in games.templ does the stale check.
-	expandGameID, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("expand")), 10, 64)
-
-	rows := buildGameRows(games, configs, deployments, servers, sessions, restartStates)
-
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Games", URL: "/games"},
-	}
-
-	layoutData, err := app.buildTemplLayoutData(r, "Games", "Games", user, breadcrumbs)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
-
-	data := pages.GamesPageData{
-		Layout:       layoutData,
-		Games:        rows,
-		ExpandGameID: expandGameID,
-	}
-
-	if err := RenderTempl(w, r, "Games", pages.Games(data)); err != nil {
-		log.Printf("Error rendering template: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-	}
-}
-
-// buildGameRows performs the UI-side join (NFR7) from the five fleet-wide
-// list results into one pages.GameRow per game. It issues no RPCs itself
-// -- all data is already in memory -- so it can be exercised directly by
-// tests without a fake gRPC client.
-//
-// ServerGameConfig carries no game_id (only GameConfig does), so a
-// deployment resolves to a game via its game_config_id -> GameConfig.game_id.
-// A deployment whose game_config_id has no matching GameConfig (e.g. the
-// config was deleted after the deployment was created) is skipped -- it
-// cannot be attributed to any game.
-//
-// The Configurations table and Workshop Libraries panel are no longer
-// part of this join: they render on GameDetail now, reached via the Games
-// list row's "View More" link, so a game's ListGameConfigs result still
-// feeds configByID below (deployment -> game resolution) but no longer
-// backs a per-row Configs field.
-//
-// Each row's expanded panel is the Daily Ops Overview (pages.GameOverview),
-// built per deployment via buildGameDeploymentOverview -- the same helper
-// buildGameOverviewData uses for the detail page's Overview tab -- so the
-// two surfaces cannot independently disagree about a deployment's state.
-// No RPC backs this: buildGameDeploymentOverview only reads the maps this
-// function already built from the five fleet-wide calls above.
-func buildGameRows(
-	games []*manmanpb.Game,
-	configs []*manmanpb.GameConfig,
-	deployments []*manmanpb.ServerGameConfig,
-	servers []*manmanpb.Server,
-	sessions []*manmanpb.Session,
-	restartStates map[int64]*manmanpb.PendingRestartState,
-) []pages.GameRow {
-	configByID := make(map[int64]*manmanpb.GameConfig, len(configs))
-	for _, c := range configs {
-		configByID[c.GetConfigId()] = c
-	}
-
-	serverByID := make(map[int64]*manmanpb.Server, len(servers))
-	for _, s := range servers {
-		serverByID[s.GetServerId()] = s
-	}
-
-	sessionsBySGC := make(map[int64][]*manmanpb.Session, len(sessions))
-	for _, s := range sessions {
-		sgcID := s.GetServerGameConfigId()
-		sessionsBySGC[sgcID] = append(sessionsBySGC[sgcID], s)
-	}
-
-	deploymentsByGame := make(map[int64][]*manmanpb.ServerGameConfig)
-	for _, d := range deployments {
-		cfg, ok := configByID[d.GetGameConfigId()]
-		if !ok {
-			continue
-		}
-		gameID := cfg.GetGameId()
-		deploymentsByGame[gameID] = append(deploymentsByGame[gameID], d)
-	}
-
-	rows := make([]pages.GameRow, 0, len(games))
-	for _, game := range games {
-		gameDeployments := deploymentsByGame[game.GetGameId()]
-		// Sorted so connect-address selection below (first running
-		// deployment with a resolvable address) is deterministic
-		// regardless of the RPC's own return order.
-		sort.Slice(gameDeployments, func(i, j int) bool {
-			return gameDeployments[i].GetServerGameConfigId() < gameDeployments[j].GetServerGameConfigId()
-		})
-
-		runState := components.DeploymentStopped
-		connect := components.ConnectAddressView{Unavailable: true}
-		depOverviews := make([]pages.GameDeploymentOverview, 0, len(gameDeployments))
-		for _, d := range gameDeployments {
-			latest := components.LatestSession(sessionsBySGC[d.GetServerGameConfigId()])
-			server := serverByID[d.GetServerId()]
-			cfg := configByID[d.GetGameConfigId()]
-
-			if components.ComputeDeploymentStatus(latest) == components.DeploymentRunning {
-				runState = components.DeploymentRunning
-				if connect.Unavailable {
-					if view := components.BuildConnectAddressView(server.GetHostPublicAddress(), d.GetPortBindings()); !view.Unavailable {
-						connect = view
-					}
-				}
-			}
-
-			depOverviews = append(depOverviews, buildGameDeploymentOverview(game.GetGameId(), cfg, server, d, latest, restartStates[d.GetServerGameConfigId()]))
-		}
-
-		rows = append(rows, pages.GameRow{
-			GameID:   game.GetGameId(),
-			Name:     game.GetName(),
-			RunState: runState,
-			Connect:  connect,
-			Overview: pages.GameOverviewData{
-				GameID:      game.GetGameId(),
-				Deployments: depOverviews,
-			},
-		})
-	}
-
-	// Deterministic sort (task #2270): by name, tie-broken by game_id, so
-	// two operators loading the page see the same order regardless of
-	// ListGames' own return order.
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].Name != rows[j].Name {
-			return rows[i].Name < rows[j].Name
-		}
-		return rows[i].GameID < rows[j].GameID
-	})
-
-	return rows
-}
-
-// buildGameDeploymentRow builds one row of GameDetail's Advanced tab
-// Deployments & Rebuilds table (the Games list row uses
-// buildGameDeploymentOverview instead -- see buildGameRows).
-// Row.Actions/Row.LatestSession/Row.SGCStatus/Row.LiveSession are exactly
-// the fields pages.DeploymentRow /
-// DeploymentRowInner (#1627) already know how to render Start/Stop/Restart
-// availability and the session-status badge from -- components.
-// ComputeDeploymentActions(latest) is called here directly (the same
-// function buildDeploymentRowData calls on /sessions), not re-derived, so
-// the two surfaces cannot independently disagree about a control's
-// availability for the same deployment state (FR6's anti-drift
-// requirement). Everything else on GameDeploymentRow (Connect, LogsURL,
-// ActionsURL, and DisplayName's "config on server" naming, FR2) is
-// additive to that reused derivation, never a substitute for it.
-//
-// liveSession mirrors the server-side live_only filter
-// (manmanv2/api/repository/postgres/session.go: status IN pending,
-// starting, running, stopping) so DeploymentRowInner's "View Console"
-// column renders the same way it would from a dedicated getLiveSession
-// call, without a second RPC.
-//
-// restartState is this deployment's entry (if any) from the caller's one
-// batched ListPendingRestarts call -- Row.RestartState feeds
-// DeploymentRowInner's components.RestartBadge exactly like
-// buildDeploymentRowData does, so the badge (FR17's retained-capability
-// requirement) renders on the Advanced tab too, not just on the #1628
-// poll/action-endpoint path.
-func buildGameDeploymentRow(game *manmanpb.Game, cfg *manmanpb.GameConfig, server *manmanpb.Server, d *manmanpb.ServerGameConfig, latest *manmanpb.Session, restartState *manmanpb.PendingRestartState) pages.GameDeploymentRow {
-	serverName := server.GetName()
-	if serverName == "" {
-		serverName = fmt.Sprintf("server %d", d.GetServerId())
-	}
-	configName := cfg.GetName()
-	if configName == "" {
-		configName = fmt.Sprintf("config %d", d.GetGameConfigId())
-	}
-	// "<config> on <server>" (FR2): this is the deployment's display name,
-	// distinct from buildDeploymentRowData's "<config> (<game>)" format on
-	// /sessions -- the game is already the context this row renders inside,
-	// so naming repeats the game here instead of the server would be
-	// redundant and less useful than knowing which server it's on.
-	displayName := fmt.Sprintf("%s on %s", configName, serverName)
-
-	var liveSession *manmanpb.Session
-	if latest != nil && (latest.GetStatus() == "running" || components.IsTransientStatus(latest.GetStatus())) {
-		liveSession = latest
-	}
-
-	var logsURL string
-	if latest != nil {
-		logsURL = fmt.Sprintf("/sessions/%d", latest.GetSessionId())
-	}
-
-	return pages.GameDeploymentRow{
-		Row: pages.DeploymentRowData{
-			ServerGameConfigID: d.GetServerGameConfigId(),
-			DisplayName:        displayName,
-			SGCStatus:          d.GetStatus(),
-			LatestSession:      latest,
-			LiveSession:        liveSession,
-			Actions:            components.ComputeDeploymentActions(latest),
-			RestartState:       restartState,
-		},
-		Connect: components.BuildConnectAddressView(server.GetHostPublicAddress(), d.GetPortBindings()),
-		LogsURL: logsURL,
-		// The config-level actions editor: there is no deployment-level
-		// actions page, so this links to the config's, which also shows
-		// the inherited game-level actions.
-		ActionsURL: fmt.Sprintf("/games/%d/configs/%d/actions", game.GetGameId(), cfg.GetConfigId()),
-	}
-}
 
 func (app *App) handleGameNew(w http.ResponseWriter, r *http.Request) {
 	app.renderGameFormPage(w, r, pages.GameFormFromGame(nil))
@@ -353,12 +25,7 @@ func (app *App) renderGameFormPage(w http.ResponseWriter, r *http.Request, form 
 	if form.Edit() {
 		title = "Edit " + form.SavedName
 	}
-	layoutData, err := app.buildTemplLayoutData(r, title, "Games", user, nil)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
+	layoutData := pageMeta(title, user)
 	form.Workspace = components.WorkspaceData{Layout: layoutData, Active: components.SectionGames}
 	if err := RenderTempl(w, r, title, pages.GameFormPage(form)); err != nil {
 		log.Printf("Error rendering template: %v", err)
@@ -460,13 +127,12 @@ func (app *App) handleGameDetail(w http.ResponseWriter, r *http.Request) {
 			app.handleGameDefaultEnv(w, r, gameID)
 			return
 		case "overview":
-			app.handleGameOverview(w, r, gameIDStr)
+			// Retired legacy Daily Ops panel.
+			redirectRetiredGameOrConfig(w, r, gameIDStr, "")
 			return
 		case "workshop-panel":
-			// GET /games/{id}/workshop-panel (task #2367, FR8/FR9/FR10):
-			// the lazily-fetched Workshop Libraries panel fragment -- see
-			// gameWorkshopPlaceholder's doc comment in games.templ and
-			// handlers_games_libraries.go.
+			// GET /games/{id}/workshop-panel: the Workshop Libraries panel
+			// fragment, see handlers_games_libraries.go.
 			app.handleGameWorkshopPanel(w, r, gameIDStr)
 			return
 		case "presets":
@@ -577,35 +243,6 @@ func (app *App) handleGameDelete(w http.ResponseWriter, r *http.Request, gameIDS
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
-// GameConfigDetailPageData holds data for config detail page
-type GameConfigDetailPageData struct {
-	Title          string
-	Active         string
-	User           *htmxauth.UserInfo
-	Game           *manmanpb.Game
-	Config         *manmanpb.GameConfig
-	Servers        []*manmanpb.Server
-	Deployments    []ServerGameConfigView
-	DeployError    string
-	Volumes        []*manmanpb.GameConfigVolume
-	BackupConfigs  []*BackupConfigsForVolume // backup configs grouped by volume
-}
-
-type ServerGameConfigView struct {
-	Server *manmanpb.Server
-	Config *manmanpb.ServerGameConfig
-}
-
-// GameConfigFormData holds data for create/edit config form
-type GameConfigFormData struct {
-	Game   *manmanpb.Game
-	Config *manmanpb.GameConfig
-	Edit   bool
-	Title  string
-	Active string
-	User   *htmxauth.UserInfo
-}
-
 func (app *App) handleGameConfigDetail(w http.ResponseWriter, r *http.Request, gameIDStr, configIDStr string) {
 	
 	// Handle sub-routes
@@ -622,8 +259,9 @@ func (app *App) handleGameConfigDetail(w http.ResponseWriter, r *http.Request, g
 		case "duplicate":
 			app.handleGameConfigDuplicate(w, r, gameIDStr, configIDStr)
 			return
-		case "update-env":
-			app.handleGameConfigUpdateEnv(w, r, gameIDStr, configIDStr)
+		case "update-env", "editor":
+			// Retired legacy env save and Config Editor blade.
+			redirectRetiredGameOrConfig(w, r, gameIDStr, configIDStr)
 			return
 		case "settings":
 			// Config page settings editor; see handlers_config_page.go.
@@ -642,12 +280,6 @@ func (app *App) handleGameConfigDetail(w http.ResponseWriter, r *http.Request, g
 				strategyIDStr = pathParts[5]
 			}
 			app.handleConfigPatchesEditor(w, r, gameIDStr, configIDStr, strategyIDStr)
-			return
-		case "editor":
-			// Config Editor blade (#2276, FR13): GET fetches the blade
-			// fragment, POST validates and saves. See
-			// handlers_config_editor.go.
-			app.handleGameConfigEditor(w, r, gameIDStr, configIDStr)
 			return
 		case "volumes":
 			// GET/POST on the bare path is the volumes editor; the retired
@@ -923,18 +555,7 @@ func (app *App) handleGameConfigNew(w http.ResponseWriter, r *http.Request, game
 	
 	user := htmxauth.GetUser(r.Context())
 
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Games", URL: "/games"},
-		{Label: game.Name, URL: fmt.Sprintf("/games/%d", game.GameId)},
-		{Label: "Create Config", URL: ""},
-	}
-
-	layoutData, err := app.buildTemplLayoutData(r, "Create Configuration", "Games", user, breadcrumbs)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
+	layoutData := pageMeta("Create Configuration", user)
 
 	if err := RenderTempl(w, r, "Create Configuration", pages.ConfigForm(layoutData, game, nil, false)); err != nil {
 		log.Printf("Error rendering template: %v", err)
@@ -1054,50 +675,6 @@ func (app *App) handleGameConfigDelete(w http.ResponseWriter, r *http.Request, g
 	w.WriteHeader(http.StatusOK)
 }
 
-func (app *App) handleGameConfigUpdateEnv(w http.ResponseWriter, r *http.Request, gameIDStr, configIDStr string) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	configID, err := strconv.ParseInt(configIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid config ID", http.StatusBadRequest)
-		return
-	}
-
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form data", http.StatusBadRequest)
-		return
-	}
-
-	envJSON := strings.TrimSpace(r.FormValue("env_template_json"))
-	envTemplate := map[string]string{}
-	if envJSON != "" {
-		if err := json.Unmarshal([]byte(envJSON), &envTemplate); err != nil {
-			http.Error(w, "Invalid env template JSON", http.StatusBadRequest)
-			return
-		}
-	}
-
-	ctx := r.Context()
-	req := &manmanpb.UpdateGameConfigRequest{
-		ConfigId:    configID,
-		EnvTemplate: envTemplate,
-		UpdatePaths: []string{"env_template"},
-	}
-
-	_, err = app.grpc.UpdateGameConfig(ctx, req)
-	if err != nil {
-		log.Printf("Error updating env template: %v", err)
-		http.Error(w, "Failed to update env template", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("HX-Redirect", "/games/"+gameIDStr+"/configs/"+configIDStr)
-	w.WriteHeader(http.StatusOK)
-}
-
 
 // Addon Path Preset handlers
 
@@ -1155,265 +732,5 @@ func (app *App) handleDeleteAddonPathPreset(w http.ResponseWriter, r *http.Reque
 	}
 
 	http.Redirect(w, r, "/games/"+gameIDStr, http.StatusSeeOther)
-}
-
-// computeOverviewStatus maps a deployment's latest session and pending restart state
-// to one of the four gamer-facing high-visibility overview statuses:
-// Online, Offline, Restarting, or Error.
-func computeOverviewStatus(latest *manmanpb.Session, restartState *manmanpb.PendingRestartState) (status string, variant string, isTransient bool) {
-	if restartState != nil && restartState.GetStatus() == "pending" {
-		return "Restarting", "info", true
-	}
-	if latest != nil && (latest.GetStatus() == "starting" || latest.GetStatus() == "stopping") {
-		return "Restarting", "info", true
-	}
-	if restartState != nil && (restartState.GetStatus() == "failed" || restartState.GetStatus() == "expired") {
-		return "Error", "error", false
-	}
-	if latest != nil && (latest.GetStatus() == "crashed" || latest.GetStatus() == "error" || latest.GetStatus() == "failed" || latest.GetStatus() == "lost") {
-		return "Error", "error", false
-	}
-	if latest != nil && latest.GetStatus() == "running" {
-		return "Online", "success", false
-	}
-	return "Offline", "neutral", false
-}
-
-// buildGameOverviewData assembles the Daily Ops overview data for a game.
-func (app *App) buildGameOverviewData(ctx context.Context, gameID int64, configs []*manmanpb.GameConfig, allDeployments []*manmanpb.ServerGameConfig) (pages.GameOverviewData, error) {
-	if configs == nil {
-		var err error
-		configs, err = app.grpc.ListGameConfigs(ctx, gameID)
-		if err != nil {
-			return pages.GameOverviewData{GameID: gameID}, fmt.Errorf("failed to list game configs: %w", err)
-		}
-	}
-	if allDeployments == nil {
-		var err error
-		allDeployments, err = app.grpc.ListServerGameConfigs(ctx, 0)
-		if err != nil {
-			return pages.GameOverviewData{GameID: gameID}, fmt.Errorf("failed to list server game configs: %w", err)
-		}
-	}
-
-	configByID := make(map[int64]*manmanpb.GameConfig, len(configs))
-	for _, c := range configs {
-		configByID[c.GetConfigId()] = c
-	}
-
-	var gameDeployments []*manmanpb.ServerGameConfig
-	var sgcIDs []int64
-	for _, d := range allDeployments {
-		if _, ok := configByID[d.GetGameConfigId()]; ok {
-			gameDeployments = append(gameDeployments, d)
-			sgcIDs = append(sgcIDs, d.GetServerGameConfigId())
-		}
-	}
-
-	sort.Slice(gameDeployments, func(i, j int) bool {
-		return gameDeployments[i].GetServerGameConfigId() < gameDeployments[j].GetServerGameConfigId()
-	})
-
-	if len(gameDeployments) == 0 {
-		return pages.GameOverviewData{
-			GameID: gameID,
-		}, nil
-	}
-
-	servers, err := app.grpc.ListServers(ctx)
-	if err != nil {
-		log.Printf("Warning: failed to fetch servers for overview: %v", err)
-		servers = nil
-	}
-	serverByID := make(map[int64]*manmanpb.Server, len(servers))
-	for _, s := range servers {
-		serverByID[s.GetServerId()] = s
-	}
-
-	sessions, err := app.grpc.ListSessions(ctx, false)
-	if err != nil {
-		log.Printf("Warning: failed to fetch sessions for overview: %v", err)
-		sessions = nil
-	}
-	sessionsBySGC := make(map[int64][]*manmanpb.Session, len(sessions))
-	for _, s := range sessions {
-		sessionsBySGC[s.GetServerGameConfigId()] = append(sessionsBySGC[s.GetServerGameConfigId()], s)
-	}
-
-	restartStates, err := app.grpc.ListPendingRestarts(ctx, sgcIDs)
-	if err != nil {
-		log.Printf("Warning: failed to list pending restarts for overview: %v", err)
-		restartStates = nil
-	}
-
-	depOverviews := make([]pages.GameDeploymentOverview, 0, len(gameDeployments))
-	for _, d := range gameDeployments {
-		cfg := configByID[d.GetGameConfigId()]
-		server := serverByID[d.GetServerId()]
-		latest := components.LatestSession(sessionsBySGC[d.GetServerGameConfigId()])
-		restartState := restartStates[d.GetServerGameConfigId()]
-
-		depOverviews = append(depOverviews, buildGameDeploymentOverview(gameID, cfg, server, d, latest, restartState))
-	}
-
-	return pages.GameOverviewData{
-		GameID:      gameID,
-		Deployments: depOverviews,
-	}, nil
-}
-
-// buildGameDeploymentOverview builds one deployment's Daily Ops Overview
-// entry (pages.GameDeploymentOverview): status/variant/isTransient
-// (computeOverviewStatus), uptime, connect address, Start/Stop/Restart
-// availability, display name, and link-outs. Shared by buildGameOverviewData
-// (the detail page's Overview tab) and buildGameRows (the Games list row's
-// expanded panel) so the two surfaces derive a deployment's ops state
-// identically -- issues no RPCs itself, callers already hold everything it
-// needs.
-func buildGameDeploymentOverview(gameID int64, cfg *manmanpb.GameConfig, server *manmanpb.Server, d *manmanpb.ServerGameConfig, latest *manmanpb.Session, restartState *manmanpb.PendingRestartState) pages.GameDeploymentOverview {
-	status, variant, isTransient := computeOverviewStatus(latest, restartState)
-
-	uptime := "—"
-	if status == "Online" && latest != nil && latest.GetStartedAt() > 0 {
-		uptime = computeUptime(latest.GetStartedAt())
-	} else if status == "Restarting" {
-		uptime = "Restarting..."
-	}
-
-	var hostPublicAddress string
-	var serverName string
-	if server != nil {
-		hostPublicAddress = server.GetHostPublicAddress()
-		serverName = server.GetName()
-	}
-	if serverName == "" {
-		serverName = fmt.Sprintf("Server %d", d.GetServerId())
-	}
-
-	var configName string
-	if cfg != nil {
-		configName = cfg.GetName()
-	}
-	if configName == "" {
-		configName = fmt.Sprintf("Config %d", d.GetGameConfigId())
-	}
-	displayName := fmt.Sprintf("%s on %s", configName, serverName)
-
-	var logsURL string
-	if latest != nil {
-		logsURL = fmt.Sprintf("/sessions/%d", latest.GetSessionId())
-	}
-
-	connect := components.BuildConnectAddressView(hostPublicAddress, d.GetPortBindings())
-
-	canStart := (status == "Offline" || status == "Error")
-	canStop := (status == "Online")
-	canRestart := (status == "Online" || status == "Error")
-
-	return pages.GameDeploymentOverview{
-		SGCID:         d.GetServerGameConfigId(),
-		ServerID:      d.GetServerId(),
-		ServerName:    serverName,
-		ConfigID:      d.GetGameConfigId(),
-		ConfigName:    configName,
-		DisplayName:   displayName,
-		Status:        status,
-		StatusVariant: variant,
-		Uptime:        uptime,
-		Connect:       connect,
-		CanStart:      canStart,
-		CanStop:       canStop,
-		CanRestart:    canRestart,
-		IsTransient:   isTransient,
-		LogsURL:       logsURL,
-		// The config-level Actions management page (C23/M3): the existing
-		// Actions surface (console commands) -- also backs this
-		// deployment's Customize control (deployment settings blade), same
-		// URL shape buildGameDeploymentRow computes for the Advanced tab.
-		ActionsURL: fmt.Sprintf("/games/%d/configs/%d/actions", gameID, cfg.GetConfigId()),
-	}
-}
-
-// handleGameOverview serves GET /games/{id}/overview and POST /games/{id}/overview/action.
-func (app *App) handleGameOverview(w http.ResponseWriter, r *http.Request, gameIDStr string) {
-	gameID, err := strconv.ParseInt(gameIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid game ID", http.StatusBadRequest)
-		return
-	}
-
-	ctx := r.Context()
-
-	if r.Method == http.MethodPost {
-		if err := r.ParseForm(); err != nil {
-			http.Error(w, "Invalid form data", http.StatusBadRequest)
-			return
-		}
-
-		sgcIDStr := strings.TrimSpace(r.FormValue("sgc_id"))
-		action := strings.TrimSpace(r.FormValue("action"))
-
-		sgcID, err := strconv.ParseInt(sgcIDStr, 10, 64)
-		if err != nil {
-			http.Error(w, "Invalid sgc_id", http.StatusBadRequest)
-			return
-		}
-
-		var actionErr string
-		switch action {
-		case "start":
-			if _, err := boundDeploymentRPC(ctx, app.deploymentActionBound(), func(c context.Context) (*manmanpb.Session, error) {
-				return app.grpc.StartSession(c, sgcID, false)
-			}); err != nil {
-				log.Printf("Error starting deployment %d: %v", sgcID, err)
-				actionErr = deploymentStartErrorMessage(err)
-			}
-		case "stop":
-			actionErr = app.stopDeployment(ctx, sgcID)
-		case "restart":
-			actionErr = app.restartDeployment(ctx, sgcID)
-		default:
-			http.Error(w, "Unknown action", http.StatusBadRequest)
-			return
-		}
-
-		if r.Header.Get("HX-Request") == "" {
-			http.Redirect(w, r, "/games/"+gameIDStr, http.StatusSeeOther)
-			return
-		}
-
-		overviewData, err := app.buildGameOverviewData(ctx, gameID, nil, nil)
-		if err != nil {
-			log.Printf("Error building overview data: %v", err)
-			http.Error(w, "Internal server error", http.StatusInternalServerError)
-			return
-		}
-		overviewData.ActionError = actionErr
-
-		w.Header().Set("Content-Type", "text/html")
-		w.WriteHeader(http.StatusOK)
-		if err := pages.GameOverview(overviewData).Render(ctx, w); err != nil {
-			log.Printf("Error rendering overview template: %v", err)
-		}
-		return
-	}
-
-	if r.Method == http.MethodGet {
-		overviewData, err := app.buildGameOverviewData(ctx, gameID, nil, nil)
-		if err != nil {
-			log.Printf("Error building overview data: %v", err)
-			http.Error(w, "Internal server error", http.StatusInternalServerError)
-			return
-		}
-
-		w.Header().Set("Content-Type", "text/html")
-		w.WriteHeader(http.StatusOK)
-		if err := pages.GameOverview(overviewData).Render(ctx, w); err != nil {
-			log.Printf("Error rendering overview template: %v", err)
-		}
-		return
-	}
-
-	http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 }
 

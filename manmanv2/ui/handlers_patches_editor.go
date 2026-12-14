@@ -499,7 +499,7 @@ func (app *App) loadPatchesEditor(ctx context.Context, scope *patchEditorScope, 
 	data := &st.data
 	data.Level = scope.Level
 	data.Workspace = components.WorkspaceData{
-		Layout: components.LayoutData{User: user},
+		Layout: components.PageMeta{User: user},
 		Active: components.SectionGames,
 	}
 

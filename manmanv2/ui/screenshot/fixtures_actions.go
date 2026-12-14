@@ -28,8 +28,8 @@ func init() {
 	})
 }
 
-func actionsFixtureLayout(title string) components.LayoutData {
-	return components.LayoutData{Title: title, Active: "games", User: fixtureUser, Servers: gamesFixtureServers}
+func actionsFixtureLayout(title string) components.PageMeta {
+	return components.PageMeta{Title: title, User: fixtureUser}
 }
 
 func actionsFixturePage(data pages.ActionsEditorData) templ.Component {

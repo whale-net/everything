@@ -2,7 +2,6 @@ package pages
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/whale-net/everything/libs/go/htmxui"
 	"github.com/whale-net/everything/manmanv2/ui/components"
@@ -20,56 +19,4 @@ import (
 // re-deriving its own.
 func statusBadgeVariant(status string) htmxui.BadgeVariant {
 	return components.StatusBadgeVariant(status)
-}
-
-// deploymentStatusLabel renders components.DeploymentStatus's two-state
-// rollup as the gamer-facing label (FR2): never the raw Session.status
-// string. statusBadgeVariant(string(status)) already maps "running" ->
-// success and "stopped" -> neutral via the same StatusBadgeVariant table,
-// so this only supplies the label text, not a second colour mapping.
-func deploymentStatusLabel(status components.DeploymentStatus) string {
-	if status == components.DeploymentRunning {
-		return "Running"
-	}
-	return "Stopped/Offline"
-}
-
-func timeAgo(timestamp int64) string {
-	if timestamp == 0 {
-		return "Never"
-	}
-	t := time.Unix(timestamp, 0)
-	duration := time.Since(t)
-	if duration < time.Minute {
-		return "Just now"
-	} else if duration < time.Hour {
-		minutes := int(duration.Minutes())
-		if minutes == 1 {
-			return "1 minute ago"
-		}
-		return fmt.Sprintf("%d minutes ago", minutes)
-	} else if duration < 24*time.Hour {
-		hours := int(duration.Hours())
-		if hours == 1 {
-			return "1 hour ago"
-		}
-		return fmt.Sprintf("%d hours ago", hours)
-	} else {
-		days := int(duration.Hours() / 24)
-		if days == 1 {
-			return "1 day ago"
-		}
-		return fmt.Sprintf("%d days ago", days)
-	}
-}
-
-// formatTime was previously defined in the now-deleted server_detail.templ
-// (#2372 retired that page) but is still used by session_detail.templ and
-// workshop_cache.templ, so it lives here alongside the package's other
-// shared display-formatting helpers.
-func formatTime(timestamp int64) string {
-	if timestamp == 0 {
-		return "-"
-	}
-	return fmt.Sprintf("%d", timestamp)
 }

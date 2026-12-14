@@ -141,21 +141,3 @@ func TestRadioCards_OnlySelectedChecked(t *testing.T) {
 		t.Errorf("description missing:\n%s", html)
 	}
 }
-
-func TestLegacyFormWrappers_UseSharedFields(t *testing.T) {
-	cases := map[string]templ.Component{
-		"input":    FormInput("Name", "name", "text", "vanilla"),
-		"select":   FormSelect("Every", "every", []SelectOption{{"60", "60 minutes"}}, "60"),
-		"textarea": FormTextarea("Args", "args", "-name midgard", 2),
-	}
-	for name, c := range cases {
-		t.Run(name, func(t *testing.T) {
-			html := renderComponent(t, c)
-			assertBefore(t, html, `class="fieldset"`, `class="fieldset-legend"`)
-			if !strings.Contains(html, "w-full") {
-				t.Errorf("control not full width:\n%s", html)
-			}
-			assertNoBannedClasses(t, html)
-		})
-	}
-}

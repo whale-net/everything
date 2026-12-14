@@ -52,9 +52,7 @@ func renderPage(t *testing.T, c templ.Component) string {
 // Both pages were retired by #2372 (superseded by /infrastructure); their
 // daisyUI-migration regression tests (TestServers_StatusBadgeVariantsAndViewButton,
 // TestServerDetail_StartSessionButtonPreservesHxWiring) were removed along
-// with the pages themselves. formatTime, previously defined alongside
-// server_detail.templ, moved to helpers.go since session_detail.templ and
-// workshop_cache.templ still use it.
+// with the pages themselves.
 
 // --- workshop_addon_detail.templ: delete still confirms first -------------
 //

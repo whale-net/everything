@@ -146,12 +146,7 @@ func (app *App) handleActionsEditorLoad(w http.ResponseWriter, r *http.Request, 
 
 	user := htmxauth.GetUser(ctx)
 	title := data.EntityName + " actions"
-	layoutData, err := app.buildTemplLayoutData(r, title, "games", user, nil)
-	if err != nil {
-		slog.Error("failed to build layout data", "error", err)
-		http.Error(w, "Failed to build layout", http.StatusInternalServerError)
-		return
-	}
+	layoutData := pageMeta(title, user)
 	if err := RenderTempl(w, r, title, pages.ActionsEditor(layoutData, data)); err != nil {
 		slog.Error("failed to render actions editor", "error", err)
 	}

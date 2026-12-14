@@ -165,10 +165,7 @@ func (app *App) renderGamesTreeWithSelection(w http.ResponseWriter, r *http.Requ
 func (app *App) buildGamesTreeData(r *http.Request, sel pages.TreeSelection, filter pages.GamesFilter, withDetail bool) (pages.GamesTreeData, error) {
 	ctx := r.Context()
 	user := htmxauth.GetUser(ctx)
-	layout, err := app.buildTemplLayoutData(r, "Games", "games", user, nil)
-	if err != nil {
-		return pages.GamesTreeData{}, fmt.Errorf("layout: %w", err)
-	}
+	layout := pageMeta("Games", user)
 	games, servers, err := app.buildGamesTree(ctx)
 	if err != nil {
 		return pages.GamesTreeData{}, err

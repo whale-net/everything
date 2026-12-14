@@ -17,62 +17,6 @@ import (
 	"github.com/whale-net/everything/manmanv2/ui/pages"
 )
 
-// WorkshopSearchPageData holds data for workshop search page
-type WorkshopSearchPageData struct {
-	Title          string
-	Active         string
-	User           *htmxauth.UserInfo
-	Games          []*manmanpb.Game
-	Addons         []*manmanpb.WorkshopAddon
-	Libraries      []*manmanpb.WorkshopLibrary
-	Servers        []*manmanpb.Server
-	SelectedServer *manmanpb.Server
-	Query          string
-	GameID         int64
-	TypeFilter     string
-}
-
-// WorkshopAddonDetailPageData holds data for addon detail page
-type WorkshopAddonDetailPageData struct {
-	Title               string
-	Active              string
-	User                *htmxauth.UserInfo
-	Addon               *manmanpb.WorkshopAddon
-	Game                *manmanpb.Game
-	Games               []*manmanpb.Game
-	ContainingLibraries []*manmanpb.WorkshopLibrary
-	AvailableLibraries  []*manmanpb.WorkshopLibrary
-	Servers             []*manmanpb.Server
-	SelectedServer      *manmanpb.Server
-}
-
-// WorkshopLibraryDetailPageData holds data for library detail page
-type WorkshopLibraryDetailPageData struct {
-	Title              string
-	Active             string
-	User               *htmxauth.UserInfo
-	Library            *manmanpb.WorkshopLibrary
-	Game               *manmanpb.Game
-	Games              []*manmanpb.Game
-	Addons             []*manmanpb.WorkshopAddon
-	AvailableAddons    []*manmanpb.WorkshopAddon
-	ChildLibraries     []*manmanpb.WorkshopLibrary
-	AvailableLibraries []*manmanpb.WorkshopLibrary
-	Presets            []*manmanpb.GameAddonPathPreset
-	Servers            []*manmanpb.Server
-	SelectedServer     *manmanpb.Server
-}
-
-// WorkshopInstallationsPageData holds data for installations page
-type WorkshopInstallationsPageData struct {
-	Title              string
-	Active             string
-	User               *htmxauth.UserInfo
-	Config             *manmanpb.GameConfig
-	Installations      []*manmanpb.WorkshopInstallation
-	AvailableLibraries []*manmanpb.WorkshopLibrary
-}
-
 // Note: handleWorkshopLibrary (the "/workshop/library" page's own handler,
 // pages.WorkshopLibraryPageData/pages.WorkshopLibrary) retired along with
 // pages/workshop_library.templ by task #2372 (M6 navigation/disposition,
@@ -127,12 +71,7 @@ func (app *App) handleWorkshopAddonDetail(w http.ResponseWriter, r *http.Request
 		http.Error(w, "Failed to fetch addon", http.StatusInternalServerError)
 		return
 	}
-	layoutData, err := app.buildTemplLayoutData(r, data.Addon.Name, "Workshop", user, nil)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Failed to build layout", http.StatusInternalServerError)
-		return
-	}
+	layoutData := pageMeta(data.Addon.Name, user)
 	data.Workspace = components.WorkspaceData{Layout: layoutData, Active: components.SectionWorkshop}
 	if err := RenderTempl(w, r, data.Addon.Name, pages.WorkshopAddonDetail(data)); err != nil {
 		log.Printf("Error rendering addon page: %v", err)
@@ -421,146 +360,6 @@ func (app *App) respondWorkshopInstallAction(w http.ResponseWriter, r *http.Requ
 	}
 }
 
-func (app *App) handleFetchAddonMetadata(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	ctx := r.Context()
-
-	gameIDStr := r.FormValue("game_id")
-	workshopID := r.FormValue("workshop_id")
-	platformType := r.FormValue("platform_type")
-
-	gameID, err := strconv.ParseInt(gameIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid game_id", http.StatusBadRequest)
-		return
-	}
-
-	addon, err := app.grpc.FetchAddonMetadata(ctx, gameID, workshopID, platformType)
-	if err != nil {
-		log.Printf("Error fetching metadata: %v", err)
-		w.Header().Set("Content-Type", "text/html")
-		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte(`<div style="padding:10px;background:#fef2f2;color:#991b1b;border-radius:4px;margin-top:10px;border:1px solid #fecaca;">Failed to fetch from Steam. Check the Workshop ID and Game.</div>`))
-		return
-	}
-
-	presets, _ := app.grpc.ListAddonPathPresets(ctx, gameID)
-
-	// Return a confirmation/edit form inline via HTMX
-	w.Header().Set("Content-Type", "text/html")
-	sizeStr := ""
-	if addon.FileSizeBytes > 0 {
-		sizeStr = strconv.FormatFloat(float64(addon.FileSizeBytes)/1048576, 'f', 2, 64) + " MB"
-	}
-	typeLabel := "Addon"
-	isCollectionStr := "false"
-	if addon.IsCollection {
-		typeLabel = "Collection"
-		isCollectionStr = "true"
-		// A collection reports 0 bytes from Steam — its content lives on its children,
-		// which are created as their own addons (with their own real sizes) on save.
-		sizeStr = strconv.FormatInt(int64(addon.CollectionItemCount), 10) + " items on save"
-	}
-	fileSizeBytesStr := strconv.FormatInt(addon.FileSizeBytes, 10)
-
-	presetOptions := ""
-	if len(presets) != 1 {
-		presetOptions = `<option value="0">— none —</option>`
-	}
-	for _, p := range presets {
-		selected := ""
-		if len(presets) == 1 {
-			selected = ` selected`
-		}
-		presetOptions += `<option value="` + strconv.FormatInt(p.PresetId, 10) + `"` + selected + `>` + p.Name + ` (` + p.InstallationPath + `)</option>`
-	}
-
-	w.Write([]byte(`<div style="margin-top:14px;border:2px solid #10b981;border-radius:8px;background:#f0fdf4;padding:16px;">
-<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-<strong style="color:#065f46;">Fetched successfully — review and save</strong>
-<span style="font-size:12px;color:#6b7280;">` + typeLabel + ` · ` + workshopID + `</span>
-</div>
-<form method="POST" action="/workshop/create-addon" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-<input type="hidden" name="game_id" value="` + gameIDStr + `">
-<input type="hidden" name="workshop_id" value="` + workshopID + `">
-<input type="hidden" name="platform_type" value="` + platformType + `">
-<input type="hidden" name="file_size_bytes" value="` + fileSizeBytesStr + `">
-<input type="hidden" name="is_collection" value="` + isCollectionStr + `">
-<div>
-<label style="font-size:12px;font-weight:600;color:#374151;display:block;margin-bottom:3px;">Name</label>
-<input type="text" name="name" value="` + addon.Name + `" required style="width:100%;padding:7px 10px;border:1px solid #d1d5db;border-radius:5px;font-size:14px;">
-</div>
-<div>
-<label style="font-size:12px;font-weight:600;color:#374151;display:block;margin-bottom:3px;">Size / Type</label>
-<input type="text" value="` + sizeStr + ` · ` + typeLabel + `" disabled style="width:100%;padding:7px 10px;border:1px solid #e5e7eb;border-radius:5px;font-size:14px;background:#f9fafb;color:#9ca3af;">
-</div>
-<div style="grid-column:span 2;">
-<label style="font-size:12px;font-weight:600;color:#374151;display:block;margin-bottom:3px;">Description</label>
-<textarea name="description" rows="2" style="width:100%;padding:7px 10px;border:1px solid #d1d5db;border-radius:5px;font-size:13px;font-family:inherit;resize:vertical;">` + addon.Description + `</textarea>
-</div>
-<div>
-<label style="font-size:12px;font-weight:600;color:#374151;display:block;margin-bottom:3px;">Path Preset</label>
-<select name="preset_id" style="width:100%;padding:7px 10px;border:1px solid #d1d5db;border-radius:5px;font-size:14px;">` + presetOptions + `</select>
-</div>
-<div>
-<label style="font-size:12px;font-weight:600;color:#374151;display:block;margin-bottom:3px;">Installation Path <span style="font-weight:400;color:#6b7280;">(overrides preset)</span></label>
-<input type="text" name="installation_path" placeholder="e.g. /serverfiles/game/addons" style="width:100%;padding:7px 10px;border:1px solid #d1d5db;border-radius:5px;font-size:14px;">
-</div>
-<div style="grid-column:span 2;display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
-<button type="submit" class="btn btn-primary">Save Addon</button>
-</div>
-</form>
-</div>`))
-}
-
-func (app *App) handleCreateAddon(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	ctx := r.Context()
-
-	gameIDStr := r.FormValue("game_id")
-	workshopID := r.FormValue("workshop_id")
-	platformType := r.FormValue("platform_type")
-	name := r.FormValue("name")
-	description := r.FormValue("description")
-	fileSizeBytesStr := r.FormValue("file_size_bytes")
-	isCollectionStr := r.FormValue("is_collection")
-	installationPath := r.FormValue("installation_path")
-	presetIDStr := r.FormValue("preset_id")
-
-	gameID, err := strconv.ParseInt(gameIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid game_id", http.StatusBadRequest)
-		return
-	}
-
-	var fileSizeBytes int64
-	if fileSizeBytesStr != "" {
-		fileSizeBytes, _ = strconv.ParseInt(fileSizeBytesStr, 10, 64)
-	}
-	isCollection := isCollectionStr == "true"
-	var presetID int64
-	if presetIDStr != "" {
-		presetID, _ = strconv.ParseInt(presetIDStr, 10, 64)
-	}
-
-	_, err = app.grpc.CreateAddon(ctx, gameID, workshopID, platformType, name, description, fileSizeBytes, isCollection, installationPath, presetID)
-	if err != nil {
-		log.Printf("Error creating addon: %v", err)
-		http.Error(w, "Failed to create addon", http.StatusInternalServerError)
-		return
-	}
-
-	http.Redirect(w, r, workshopReturnURL(r, pages.WorkshopLibraryURL(gameID, 0)), http.StatusSeeOther)
-}
-
 func (app *App) handleUpdateAddonDetails(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -612,105 +411,6 @@ func (app *App) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app.respondWorkshopEdit(w, r, sel, "Saved "+name+".")
-}
-
-// AvailableAddonsData holds data for the HTMX available addons partial
-// LEGACY: These types are no longer used (migrated to templ components)
-// type AvailableAddonsData struct {
-// 	Addons    []*manmanpb.WorkshopAddon
-// 	LibraryID int64
-// }
-// type AvailableLibrariesData struct {
-// 	Libraries []*manmanpb.WorkshopLibrary
-// 	LibraryID int64
-// }
-
-func (app *App) handleAvailableAddons(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	libraryIDStr := r.URL.Query().Get("library_id")
-	q := strings.ToLower(r.URL.Query().Get("q"))
-
-	libraryID, err := strconv.ParseInt(libraryIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid library_id", http.StatusBadRequest)
-		return
-	}
-
-	library, err := app.grpc.GetLibrary(ctx, libraryID)
-	if err != nil {
-		http.Error(w, "Failed to fetch library", http.StatusInternalServerError)
-		return
-	}
-
-	allAddons, _ := app.grpc.ListWorkshopAddons(ctx, 0, 200, library.GameId)
-	libraryAddons, _ := app.grpc.GetLibraryAddons(ctx, libraryID)
-
-	inLibrary := make(map[int64]bool)
-	for _, a := range libraryAddons {
-		inLibrary[a.AddonId] = true
-	}
-
-	var available []*manmanpb.WorkshopAddon
-	for _, a := range allAddons {
-		if inLibrary[a.AddonId] {
-			continue
-		}
-		if q != "" && !strings.Contains(strings.ToLower(a.Name), q) && !strings.Contains(a.WorkshopId, q) {
-			continue
-		}
-		available = append(available, a)
-	}
-
-	w.Header().Set("Content-Type", "text/html")
-	RenderTempl(w, r, "", components.WorkshopAvailableAddons(components.WorkshopAvailableAddonsProps{
-		Addons:    available,
-		LibraryID: libraryID,
-	}))
-}
-
-func (app *App) handleAvailableLibraries(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	libraryIDStr := r.URL.Query().Get("library_id")
-	q := strings.ToLower(r.URL.Query().Get("q"))
-
-	libraryID, err := strconv.ParseInt(libraryIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid library_id", http.StatusBadRequest)
-		return
-	}
-
-	library, err := app.grpc.GetLibrary(ctx, libraryID)
-	if err != nil {
-		http.Error(w, "Failed to fetch library", http.StatusInternalServerError)
-		return
-	}
-
-	allLibraries, _ := app.grpc.ListLibraries(ctx, 200, 0, library.GameId)
-	childLibraries, _ := app.grpc.GetChildLibraries(ctx, libraryID)
-
-	isChild := make(map[int64]bool)
-	for _, cl := range childLibraries {
-		isChild[cl.LibraryId] = true
-	}
-
-	var available []*manmanpb.WorkshopLibrary
-	for _, lib := range allLibraries {
-		if lib.LibraryId == libraryID || isChild[lib.LibraryId] {
-			continue
-		}
-		if q != "" && !strings.Contains(strings.ToLower(lib.Name), q) {
-			continue
-		}
-		available = append(available, lib)
-	}
-
-	w.Header().Set("Content-Type", "text/html")
-	RenderTempl(w, r, "", components.WorkshopAvailableLibraries(components.WorkshopAvailableLibrariesProps{
-		Libraries: available,
-		LibraryID: libraryID,
-	}))
 }
 
 func (app *App) handleDeleteAddon(w http.ResponseWriter, r *http.Request) {
@@ -969,36 +669,6 @@ func (app *App) changeLibraryReference(w http.ResponseWriter, r *http.Request, a
 	app.respondWorkshopEdit(w, r, sel, "Library no longer included.")
 }
 
-func (app *App) handlePresetsForGame(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	gameIDStr := r.URL.Query().Get("game_id")
-
-	gameID, err := strconv.ParseInt(gameIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid game_id", http.StatusBadRequest)
-		return
-	}
-
-	presets, err := app.grpc.ListAddonPathPresets(ctx, gameID)
-	if err != nil {
-		log.Printf("Error fetching presets: %v", err)
-		presets = []*manmanpb.GameAddonPathPreset{}
-	}
-
-	// Return HTML for preset selector
-	w.Header().Set("Content-Type", "text/html")
-	fmt.Fprintf(w, `<label>Default Path Preset <small style="color:#9ca3af;">(Optional)</small></label>
-<select name="preset_id">
-    <option value="">-- No preset --</option>`)
-
-	for _, preset := range presets {
-		fmt.Fprintf(w, `<option value="%d">%s (%s)</option>`,
-			preset.PresetId, preset.Name, preset.InstallationPath)
-	}
-
-	fmt.Fprintf(w, `</select>`)
-}
-
 // handleWorkshopBatchStatus renders an import's per-item results in the
 // workspace shell. Reloads are manual.
 func (app *App) handleWorkshopBatchStatus(w http.ResponseWriter, r *http.Request) {
@@ -1009,12 +679,7 @@ func (app *App) handleWorkshopBatchStatus(w http.ResponseWriter, r *http.Request
 		http.Error(w, "batch_job_id required", http.StatusBadRequest)
 		return
 	}
-	layoutData, err := app.buildTemplLayoutData(r, "Workshop import", "Workshop", user, nil)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Failed to build layout", http.StatusInternalServerError)
-		return
-	}
+	layoutData := pageMeta("Workshop import", user)
 	data := pages.WorkshopBatchStatusPageData{
 		Workspace:  components.WorkspaceData{Layout: layoutData, Active: components.SectionWorkshop},
 		BatchJobID: batchJobID,

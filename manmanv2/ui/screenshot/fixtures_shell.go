@@ -46,7 +46,7 @@ func shellFixturePage() templ.Component {
 	})
 	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
 		return components.WorkspaceLayout(components.WorkspaceData{
-			Layout: components.LayoutData{Title: "Shell", Active: "games", User: fixtureUser},
+			Layout: components.PageMeta{Title: "Shell", User: fixtureUser},
 			Active: components.SectionGames,
 			Status: status,
 		}).Render(templ.WithChildren(ctx, body), w)

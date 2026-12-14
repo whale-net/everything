@@ -273,10 +273,10 @@ templ BackupsWorkspacePage(data BackupsWorkspaceData) {
 // pending run swaps into the list with a toast.
 templ backupNowMenu(options []BackupNowOption, tab BackupsTab) {
 	if len(options) == 0 {
-		<button type="button" class="btn btn-primary" disabled title="No deployment has a backup schedule" data-backup-trigger>Back up now</button>
+		<button type="button" class="btn btn-success" disabled title="No deployment has a backup schedule" data-backup-trigger>Back up now</button>
 	} else {
 		<details class="dropdown dropdown-end" data-backup-trigger>
-			<summary class="btn btn-primary">Back up now</summary>
+			<summary class="btn btn-success">Back up now</summary>
 			<ul class="menu dropdown-content bg-base-100 rounded-box border border-base-300 z-10 w-64 p-2">
 				<li class="menu-title">Pick a deployment</li>
 				for _, opt := range options {

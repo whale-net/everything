@@ -17,7 +17,7 @@ import (
 // #2367, FR8/FR9/FR10, US5): editable attach/detach at GameConfig scope,
 // replacing M5's read-only SGC-scoped panel. See pages.WorkshopPanelData's
 // doc comment (workshop_panel.templ) for why this data is a lazily-fetched
-// fragment rather than part of handleGames' own NFR7-bounded join.
+// fragment.
 //
 // Routes (wired in main.go's handleGameDetail/handleGameConfigDetail
 // dispatch, following the existing "/games/{id}/configs/{config_id}/..."
@@ -165,8 +165,7 @@ func resolveGCLibraryTarget(a *manmanpb.GameConfigWorkshopLibrary, lib *manmanpb
 
 // renderWorkshopPanel renders the panel fragment directly (not through
 // RenderTempl's full-page layout) -- the shared re-render target for the
-// lazy GET and every attach/detach POST, mirroring
-// handlers_config_editor.go's renderConfigEditorBlade convention.
+// lazy GET and every attach/detach POST.
 func (app *App) renderWorkshopPanel(w http.ResponseWriter, r *http.Request, gameID int64) {
 	data := app.buildWorkshopPanelData(r.Context(), gameID)
 	w.Header().Set("Content-Type", "text/html")
@@ -175,9 +174,7 @@ func (app *App) renderWorkshopPanel(w http.ResponseWriter, r *http.Request, game
 	}
 }
 
-// handleGameWorkshopPanel is GET /games/{gameID}/workshop-panel (see
-// gameWorkshopPlaceholder's doc comment in games.templ for why this is a
-// lazy fragment fetch rather than part of handleGames' join).
+// handleGameWorkshopPanel is GET /games/{gameID}/workshop-panel.
 func (app *App) handleGameWorkshopPanel(w http.ResponseWriter, r *http.Request, gameIDStr string) {
 	gameID, err := strconv.ParseInt(gameIDStr, 10, 64)
 	if err != nil {

@@ -78,7 +78,7 @@ func deploymentHeaderFixture(headers []components.DeploymentHeaderData, rail com
 		return nil
 	})
 	layout := components.WorkspaceLayout(components.WorkspaceData{
-		Layout: components.LayoutData{Title: "Deployment", User: fixtureUser},
+		Layout: components.PageMeta{Title: "Deployment", User: fixtureUser},
 		Active: components.SectionGames,
 	})
 	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {

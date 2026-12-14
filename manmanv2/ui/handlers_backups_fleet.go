@@ -32,12 +32,7 @@ func (app *App) renderBackupsWorkspace(w http.ResponseWriter, r *http.Request, s
 	ctx := r.Context()
 	user := htmxauth.GetUser(ctx)
 
-	layoutData, err := app.buildTemplLayoutData(r, "Backups", "Backups", user, nil)
-	if err != nil {
-		log.Printf("ERROR: backups: failed to build layout data: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
+	layoutData := pageMeta("Backups", user)
 
 	data := pages.BackupsWorkspaceData{
 		Workspace: components.WorkspaceData{Layout: layoutData, Active: components.SectionBackups},
@@ -92,10 +87,8 @@ func (app *App) renderBackupsWorkspace(w http.ResponseWriter, r *http.Request, s
 
 // handleBackupRunsFragment serves "/backups/runs", the htmx target both
 // backupRunsFilterBar's filter submit and BackupRunsFragment's "Load more"
-// button hit (pages/backups.templ) -- it renders exactly the swapped
-// fragment (table + pagination control), not the full page, matching
-// handlers_games.go's pages.GameOverview(...).Render(ctx, w) direct-render
-// convention for htmx fragments.
+// button hit (pages/backup_runs.templ) -- it renders exactly the swapped
+// fragment (table + pagination control), not the full page.
 func (app *App) handleBackupRunsFragment(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -103,26 +96,6 @@ func (app *App) handleBackupRunsFragment(w http.ResponseWriter, r *http.Request)
 	fragData := app.backupRunsFragment(ctx, filter, selectedRunFromQuery(r.URL.Query()))
 	if err := pages.BackupRunsFragment(fragData).Render(ctx, w); err != nil {
 		log.Printf("ERROR: backups: failed to render backup runs fragment: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-	}
-}
-
-// handleBackupConfigsFragment serves "/backups/configs", the htmx target
-// both backupConfigsFilterBar's filter submit and BackupConfigsFragment's
-// "Load more" button hit (pages/backups.templ) -- mirrors
-// handleBackupRunsFragment's shape for the "Backup configs" tab (FR9-FR11).
-func (app *App) handleBackupConfigsFragment(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	filter := parseBackupConfigsFilter(r)
-	resp, listErr := app.grpc.ListBackupConfigsFleet(ctx, filter)
-	if listErr != nil {
-		log.Printf("ERROR: backups: failed to fetch fleet-wide backup configs: %v", listErr)
-	}
-
-	fragData := backupConfigsFragmentData(resp, filter, listErr)
-	if err := pages.BackupConfigsFragment(fragData).Render(ctx, w); err != nil {
-		log.Printf("ERROR: backups: failed to render backup configs fragment: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 	}
 }
@@ -741,72 +714,6 @@ func selectedRunFromQuery(q url.Values) int64 {
 	return 0
 }
 
-// parseBackupConfigsFilter reads FR10's filter set plus paging off the
-// request query string, mirroring parseBackupRunsFilter -- both "/backups"
-// (first page, filters usually absent) and "/backups/configs" (filter-bar
-// submit or "Load more") share this one parser. "enabled" parses to nil
-// (unset) unless it is exactly "true" or "false", so an unrecognized or
-// missing value never accidentally filters on a tri-state value.
-func parseBackupConfigsFilter(r *http.Request) BackupConfigListFilter {
-	q := r.URL.Query()
-	filter := BackupConfigListFilter{
-		PageToken: q.Get("page_token"),
-	}
-	if v, err := strconv.ParseInt(q.Get("volume_id"), 10, 64); err == nil {
-		filter.VolumeID = v
-	}
-	if v, err := strconv.ParseInt(q.Get("game_config_id"), 10, 64); err == nil {
-		filter.GameConfigID = v
-	}
-	switch q.Get("enabled") {
-	case "true":
-		enabled := true
-		filter.Enabled = &enabled
-	case "false":
-		enabled := false
-		filter.Enabled = &enabled
-	}
-	return filter
-}
-
-// backupConfigsFragmentData assembles pages.BackupConfigsFragmentData from a
-// ListBackupConfigsFleet response plus the filter that produced it,
-// mirroring backupRunsFragmentData -- the filter round-trips back into
-// BackupConfigsFilterValues so the filter bar redisplays what was just
-// submitted and so paging (nextConfigPageQuery) carries it forward.
-// listErr non-nil means the ListBackupConfigsFleet call itself failed
-// (resp is nil): the fragment renders an inline error alert instead of the
-// table rather than the caller returning a bare 500.
-func backupConfigsFragmentData(resp *manmanpb.ListBackupConfigsResponse, filter BackupConfigListFilter, listErr error) pages.BackupConfigsFragmentData {
-	data := pages.BackupConfigsFragmentData{
-		Filter: backupConfigsFilterValues(filter),
-	}
-	if listErr != nil {
-		data.Err = "Failed to load backup configs. Try again."
-		return data
-	}
-	data.Items = resp.Items
-	data.NextPageToken = resp.NextPageToken
-	return data
-}
-
-// backupConfigsFilterValues renders BackupConfigListFilter's fields as
-// strings for the filter bar's <input>/<select>s, mirroring
-// backupRunsFilterValues -- 0 (unset) becomes "" for the ID filters, and a
-// nil Enabled becomes "" (matching the filter bar's "All" option) rather
-// than a stringified "false".
-func backupConfigsFilterValues(filter BackupConfigListFilter) pages.BackupConfigsFilterValues {
-	values := pages.BackupConfigsFilterValues{
-		VolumeID:     formatFilterID(filter.VolumeID),
-		GameConfigID: formatFilterID(filter.GameConfigID),
-	}
-	if filter.Enabled != nil {
-		values.Enabled = strconv.FormatBool(*filter.Enabled)
-	}
-	return values
-
-}
-
 // parseBackupRunsFilter reads FR4's filter set plus paging off the request
 // query string -- both "/backups" (first page, filters usually absent) and
 // "/backups/runs" (filter-bar submit or "Load more") share this one
@@ -822,7 +729,7 @@ func parseBackupRunsFilter(r *http.Request) BackupListFilter {
 // (handleBackupRunDelete) came from, so the refreshed fragment it returns
 // matches the view the row was deleted from rather than resetting to the
 // unfiltered first page. This works because both the filter bar and "Load
-// more" set hx-push-url="true" (pages/backups.templ), keeping the browser's
+// more" set hx-push-url="true" (pages/backup_runs.templ), keeping the browser's
 // address bar -- and therefore the Referer header a same-page htmx request
 // carries -- in sync with the current filter and page_token. A missing or
 // unparsable Referer degrades to the unfiltered first page rather than
@@ -875,67 +782,6 @@ func backupRunsFragmentData(resp *manmanpb.ListBackupsResponse, filter BackupLis
 	return data
 }
 
-// backupConfigsFilterOptions resolves the "Backup configs" tab's filter bar
-// name-based picker options (FR10, this task's Implementation-phase
-// refinement of the raw ID inputs Scaffold shipped): Volume and GameConfig,
-// both derived from the fleet-wide ListBackupConfigItems call
-// (backupConfigItemOptions). A resolution failure degrades to empty option
-// lists (logged as a WARNING), matching loadBackupFleet's degrade posture.
-func (app *App) backupConfigsFilterOptions(ctx context.Context) pages.BackupConfigsFilterOptions {
-	var options pages.BackupConfigsFilterOptions
-
-	items, err := app.grpc.ListBackupConfigItems(ctx)
-	if err != nil {
-		log.Printf("WARNING: backups: failed to list backup configs for filter options: %v", err)
-		return options
-	}
-	options.Volumes, options.GameConfigs, _ = backupConfigItemOptions(items)
-	sortSelectOptions(options.Volumes)
-	sortSelectOptions(options.GameConfigs)
-	return options
-}
-
-// backupConfigItemOptions builds Volume, GameConfig and BackupConfig
-// name-based picker options from a fleet-wide BackupConfigListItem slice,
-// deduplicating Volume/GameConfig by ID, for backupConfigsFilterOptions
-// (Volume/GameConfig pickers).
-func backupConfigItemOptions(items []*manmanpb.BackupConfigListItem) (volumes, gameConfigs, backupConfigs []components.SelectOption) {
-	seenVolumes := make(map[int64]bool, len(items))
-	seenGameConfigs := make(map[int64]bool, len(items))
-	for _, item := range items {
-		if item.Config == nil {
-			continue
-		}
-		backupConfigs = append(backupConfigs, components.SelectOption{
-			Value: strconv.FormatInt(item.Config.BackupConfigId, 10),
-			Label: fmt.Sprintf("%s / %s", item.GameConfigName, item.VolumeName),
-		})
-		if !seenVolumes[item.Config.VolumeId] {
-			seenVolumes[item.Config.VolumeId] = true
-			volumes = append(volumes, components.SelectOption{
-				Value: strconv.FormatInt(item.Config.VolumeId, 10),
-				Label: fmt.Sprintf("%s (%s)", item.VolumeName, item.GameConfigName),
-			})
-		}
-		if !seenGameConfigs[item.GameConfigId] {
-			seenGameConfigs[item.GameConfigId] = true
-			gameConfigs = append(gameConfigs, components.SelectOption{
-				Value: strconv.FormatInt(item.GameConfigId, 10),
-				Label: fmt.Sprintf("%s / %s", item.GameName, item.GameConfigName),
-			})
-		}
-	}
-	return volumes, gameConfigs, backupConfigs
-}
-
-// sortSelectOptions orders a filter picker's options alphabetically by
-// label so the dropdown is scannable regardless of the fleet-wide
-// aggregation order (map iteration for SGCs, list order for BackupConfigs/
-// volumes).
-func sortSelectOptions(opts []components.SelectOption) {
-	sort.Slice(opts, func(i, j int) bool { return opts[i].Label < opts[j].Label })
-}
-
 // backupRunsFilterValues renders BackupListFilter's int64 ID fields as
 // strings for the filter bar's <input>s, with 0 (unset) becoming ""
 // rather than the literal "0" -- an empty filter input, not a filter on
@@ -956,45 +802,9 @@ func formatFilterID(id int64) string {
 	return strconv.FormatInt(id, 10)
 }
 
-// handleBackupTriggerForm serves "/backups/trigger-form" (task #2813, FR5):
-// the "Trigger backup" Blade's own lazy hx-get on open
-// (BackupTriggerFormPlaceholder), and the BackupConfig picker's onchange
-// re-fetch once an operator selects one. Both cases render the same
-// pages.BackupTriggerForm, built by buildBackupTriggerFormData -- the only
-// difference is whether a backup_config_id query param is present.
-func (app *App) handleBackupTriggerForm(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	ctx := r.Context()
-	data, err := app.buildBackupTriggerFormData(ctx, r.URL.Query().Get("backup_config_id"), 0, "")
-	if err != nil {
-		log.Printf("ERROR: backups: failed to build trigger form: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/html")
-	if err := pages.BackupTriggerForm(data).Render(ctx, w); err != nil {
-		log.Printf("ERROR: backups: failed to render trigger form: %v", err)
-	}
-}
-
-// handleBackupTrigger serves "POST /backups/trigger" (task #2813, FR5): the
-// fleet-wide entry point to the existing TriggerBackup RPC
-// (manmanv2/api/handlers/backup_config.go) -- a well-formed request with
-// both ids calls it and re-renders the form with the outcome; a
-// malformed/missing id is rejected before ever calling the RPC (400).
-//
-// Every outcome, success or failure, responds 200 with the form re-derived
-// from the submitted backup_config_id (same shape buildDeploymentRowData's
-// callers use elsewhere in this UI: never an assumed-success render).
-// A successful trigger additionally writes an out-of-band refresh of the
-// fleet run list (pages.BackupRunsPanelOOB) after the primary response, so
-// the new "pending" row appears on the underlying "/backups" page without
-// it ever being re-fetched or navigated (FR10's Blade contract).
+// handleBackupTrigger serves "POST /backups/trigger": Back up now and Retry.
+// A missing or malformed id is refused before the RPC. The Schedules tab
+// gets a toast; everything else gets the refreshed run list.
 func (app *App) handleBackupTrigger(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -1012,48 +822,11 @@ func (app *App) handleBackupTrigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
-	if r.FormValue("from") == pages.BackupRunsFrom {
-		app.triggerBackupFromRuns(w, r, sgcID, backupConfigID)
-		return
-	}
 	if r.FormValue("from") == pages.BackupSchedulesFrom {
 		app.triggerBackupFromSchedules(w, r, sgcID, backupConfigID)
 		return
 	}
-	var successID int64
-	var triggerErr string
-	backupID, err := app.grpc.TriggerBackup(ctx, sgcID, backupConfigID)
-	if err != nil {
-		log.Printf("ERROR: backups: failed to trigger backup for deployment %d, backup config %d: %v", sgcID, backupConfigID, err)
-		triggerErr = backupTriggerErrorMessage(err)
-	} else {
-		successID = backupID
-	}
-
-	formData, err := app.buildBackupTriggerFormData(ctx, strconv.FormatInt(backupConfigID, 10), successID, triggerErr)
-	if err != nil {
-		log.Printf("ERROR: backups: failed to rebuild trigger form: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/html")
-	if err := pages.BackupTriggerForm(formData).Render(ctx, w); err != nil {
-		log.Printf("ERROR: backups: failed to render trigger form: %v", err)
-		return
-	}
-
-	if successID > 0 {
-		resp, listErr := app.grpc.ListBackups(ctx, BackupListFilter{})
-		if listErr != nil {
-			log.Printf("WARNING: backups: failed to refresh fleet run list after trigger: %v", listErr)
-		}
-		oobData := backupRunsFragmentData(resp, BackupListFilter{}, listErr)
-		if err := pages.BackupRunsPanelOOB(oobData).Render(ctx, w); err != nil {
-			log.Printf("ERROR: backups: failed to render fleet run list refresh: %v", err)
-		}
-	}
+	app.triggerBackupFromRuns(w, r, sgcID, backupConfigID)
 }
 
 // triggerBackupFromRuns answers the runs tab's Back up now and Retry: on
@@ -1108,71 +881,6 @@ func (app *App) triggerBackupFromSchedules(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// buildBackupTriggerFormData assembles pages.BackupTriggerFormData: the
-// fleet-wide BackupConfig list (#2810's ListBackupConfigItems) always, and
-// -- once backupConfigIDStr names a real BackupConfig -- the deployments
-// (SGCs) eligible for it, i.e. every SGC whose GameConfigId matches that
-// BackupConfig's own game config (BackupConfigListItem.GameConfigId). Reuses
-// resolveFleetWideActivitySet (handlers_activity.go) for the SGC/server
-// join rather than re-deriving it, matching loadBackupFleet's own fleet-wide
-// SGC posture.
-func (app *App) buildBackupTriggerFormData(ctx context.Context, backupConfigIDStr string, successBackupID int64, triggerErr string) (pages.BackupTriggerFormData, error) {
-	items, err := app.grpc.ListBackupConfigItems(ctx)
-	if err != nil {
-		return pages.BackupTriggerFormData{}, fmt.Errorf("failed to list backup configs: %w", err)
-	}
-
-	data := pages.BackupTriggerFormData{
-		SelectedBackupConfigID: backupConfigIDStr,
-		SuccessBackupID:        successBackupID,
-		Err:                    triggerErr,
-	}
-
-	itemByBackupConfigID := make(map[int64]*manmanpb.BackupConfigListItem, len(items))
-	for _, item := range items {
-		if item.Config == nil {
-			continue
-		}
-		itemByBackupConfigID[item.Config.BackupConfigId] = item
-		data.BackupConfigs = append(data.BackupConfigs, components.SelectOption{
-			Value: strconv.FormatInt(item.Config.BackupConfigId, 10),
-			Label: fmt.Sprintf("%s / %s", item.GameConfigName, item.VolumeName),
-		})
-	}
-	sortSelectOptions(data.BackupConfigs)
-
-	backupConfigID, parseErr := strconv.ParseInt(backupConfigIDStr, 10, 64)
-	if parseErr != nil || backupConfigID <= 0 {
-		return data, nil
-	}
-	selected, ok := itemByBackupConfigID[backupConfigID]
-	if !ok {
-		return data, nil
-	}
-
-	servers, err := app.grpc.ListServers(ctx)
-	if err != nil {
-		log.Printf("WARNING: backups: failed to list servers for trigger picker: %v", err)
-		return data, nil
-	}
-	sgcByID, serverByID := app.resolveFleetWideActivitySet(ctx, servers)
-	for _, sgc := range sgcByID {
-		if sgc.GameConfigId != selected.GameConfigId {
-			continue
-		}
-		server := serverByID[sgc.ServerId]
-		if server == nil {
-			continue
-		}
-		data.ServerGameConfigs = append(data.ServerGameConfigs, components.SelectOption{
-			Value: strconv.FormatInt(sgc.ServerGameConfigId, 10),
-			Label: fmt.Sprintf("%s / %s", server.Name, selected.GameConfigName),
-		})
-	}
-	sortSelectOptions(data.ServerGameConfigs)
-	return data, nil
-}
-
 // backupTriggerErrorMessage turns a TriggerBackup error into a
 // human-readable inline message (FR5's "readable inline message, not a
 // generic 500" requirement) rather than leaking raw gRPC status text.
@@ -1199,274 +907,4 @@ func backupTriggerErrorMessage(err error) string {
 	default:
 		return "Failed to trigger backup. Try again."
 	}
-}
-
-// handleBackupConfigActionsRoute dispatches the "/backups/configs/" subtree
-// (task #2817, FR12-FR15) between this task's four routes: "GET
-// .../{id}/actions" (list), "POST .../{id}/actions/add",
-// "POST .../{id}/actions/remove", and "POST .../{id}/actions/reorder".
-// net/http.ServeMux's exact-match "/backups/configs" (#2816's
-// handleBackupConfigsFragment) stays a separate registration and is never
-// reached through this subtree, matching handleBackupRunRoute's own
-// exact-vs-subtree split for "/backups/runs" above.
-func (app *App) handleBackupConfigActionsRoute(w http.ResponseWriter, r *http.Request) {
-	// "/backups/configs/{backup_config_id}/actions[/add|remove|reorder]"
-	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-	if len(parts) < 4 || parts[3] != "actions" {
-		http.NotFound(w, r)
-		return
-	}
-	backupConfigID, err := strconv.ParseInt(parts[2], 10, 64)
-	if err != nil || backupConfigID <= 0 {
-		http.NotFound(w, r)
-		return
-	}
-
-	switch {
-	case len(parts) == 4:
-		app.handleBackupConfigActionsList(w, r, backupConfigID)
-	case len(parts) == 5 && parts[4] == "add":
-		app.handleBackupConfigActionAdd(w, r, backupConfigID)
-	case len(parts) == 5 && parts[4] == "remove":
-		app.handleBackupConfigActionRemove(w, r, backupConfigID)
-	case len(parts) == 5 && parts[4] == "reorder":
-		app.handleBackupConfigActionsReorder(w, r, backupConfigID)
-	default:
-		http.NotFound(w, r)
-	}
-}
-
-// handleBackupConfigActionsList serves "GET /backups/configs/{id}/actions"
-// (FR12): the Actions Blade's own lazy hx-get on open
-// (pages.BackupConfigActionsPlaceholder), rendering the ordered pre-backup
-// Action list plus the "add" picker's available-Actions options.
-func (app *App) handleBackupConfigActionsList(w http.ResponseWriter, r *http.Request, backupConfigID int64) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	app.renderBackupConfigActionsPanel(w, r, backupConfigID, "")
-}
-
-// handleBackupConfigActionAdd serves "POST /backups/configs/{id}/actions/add"
-// (FR13): attaches an existing Action at a chosen position. Every outcome
-// re-fetches and re-renders the panel from the server via
-// renderBackupConfigActionsPanel (never optimistic local state) so the
-// displayed order always matches what AddBackupConfigAction actually
-// committed.
-func (app *App) handleBackupConfigActionAdd(w http.ResponseWriter, r *http.Request, backupConfigID int64) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form", http.StatusBadRequest)
-		return
-	}
-	ctx := r.Context()
-
-	actionID, actionErr := strconv.ParseInt(r.FormValue("action_id"), 10, 64)
-	displayOrder, orderErr := strconv.ParseInt(r.FormValue("display_order"), 10, 32)
-	var mutateErr string
-	if actionErr != nil || orderErr != nil || actionID <= 0 {
-		mutateErr = "Select an Action and a valid position."
-	} else if err := app.grpc.AddBackupConfigAction(ctx, backupConfigID, actionID, int32(displayOrder)); err != nil {
-		log.Printf("ERROR: backups: failed to add action %d to backup config %d: %v", actionID, backupConfigID, err)
-		mutateErr = backupConfigActionErrorMessage(err, "Failed to add action. Try again.")
-	}
-
-	app.renderBackupConfigActionsPanel(w, r, backupConfigID, mutateErr)
-}
-
-// handleBackupConfigActionRemove serves
-// "POST /backups/configs/{id}/actions/remove" (FR14) -- detaches one
-// Action; the underlying RPC never touches the Action definition itself
-// (FR11, C30).
-func (app *App) handleBackupConfigActionRemove(w http.ResponseWriter, r *http.Request, backupConfigID int64) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form", http.StatusBadRequest)
-		return
-	}
-	ctx := r.Context()
-
-	actionID, err := strconv.ParseInt(r.FormValue("action_id"), 10, 64)
-	var mutateErr string
-	if err != nil || actionID <= 0 {
-		mutateErr = "Missing action to remove."
-	} else if err := app.grpc.RemoveBackupConfigAction(ctx, backupConfigID, actionID); err != nil {
-		log.Printf("ERROR: backups: failed to remove action %d from backup config %d: %v", actionID, backupConfigID, err)
-		mutateErr = backupConfigActionErrorMessage(err, "Failed to remove action. Try again.")
-	}
-
-	app.renderBackupConfigActionsPanel(w, r, backupConfigID, mutateErr)
-}
-
-// handleBackupConfigActionsReorder serves
-// "POST /backups/configs/{id}/actions/reorder" (FR15): submits the full
-// desired order as action_ids form values (repeated, or one comma-joined
-// value as hx-vals sends it) -- each move-up/move-down control in
-// pages.backupConfigActionRow POSTs the entire resulting order (an
-// explicit, keyboard-accessible control, not a drag-only interaction),
-// never a partial swap instruction the server would have to interpret.
-func (app *App) handleBackupConfigActionsReorder(w http.ResponseWriter, r *http.Request, backupConfigID int64) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form", http.StatusBadRequest)
-		return
-	}
-	ctx := r.Context()
-
-	actionIDs := make([]int64, 0, len(r.Form["action_ids"]))
-	var mutateErr string
-	for _, value := range r.Form["action_ids"] {
-		for _, raw := range strings.Split(value, ",") {
-			id, err := strconv.ParseInt(raw, 10, 64)
-			if err != nil {
-				mutateErr = "Invalid reorder request."
-				break
-			}
-			actionIDs = append(actionIDs, id)
-		}
-		if mutateErr != "" {
-			break
-		}
-	}
-	if mutateErr == "" {
-		if err := app.grpc.ReorderBackupConfigActions(ctx, backupConfigID, actionIDs); err != nil {
-			log.Printf("ERROR: backups: failed to reorder actions for backup config %d: %v", backupConfigID, err)
-			mutateErr = backupConfigActionErrorMessage(err, "Failed to reorder actions. Try again.")
-		}
-	}
-
-	app.renderBackupConfigActionsPanel(w, r, backupConfigID, mutateErr)
-}
-
-// renderBackupConfigActionsPanel re-fetches a BackupConfig's Actions panel
-// data fresh from the server and renders it -- the one path the list
-// handler and every mutation handler above share, so the displayed order
-// after every request (including the very first) comes from a real list
-// call, never optimistic local state (this task's "re-render from a fresh
-// list call" requirement).
-func (app *App) renderBackupConfigActionsPanel(w http.ResponseWriter, r *http.Request, backupConfigID int64, mutateErr string) {
-	ctx := r.Context()
-	data, err := app.buildBackupConfigActionsData(ctx, backupConfigID, mutateErr)
-	if err != nil {
-		log.Printf("ERROR: backups: failed to build actions panel for backup config %d: %v", backupConfigID, err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html")
-	if err := pages.BackupConfigActionsPanel(data).Render(ctx, w); err != nil {
-		log.Printf("ERROR: backups: failed to render actions panel for backup config %d: %v", backupConfigID, err)
-	}
-}
-
-// buildBackupConfigActionsData assembles pages.BackupConfigActionsData: the
-// BackupConfig's current ordered Action attachments (ListBackupConfigActions)
-// plus the "add" picker's available-Actions options -- every Action usable
-// at the BackupConfig's owning GameConfig (local + inherited from its Game,
-// as the config actions editor lists them) that is not
-// already attached. A resolution failure on the owning GameConfig/Game
-// degrades to an empty picker (logged as a WARNING) rather than failing the
-// whole panel -- the attached-Action list itself, this panel's primary
-// content, comes from a separate call that has already succeeded or failed
-// on its own by the time this runs.
-func (app *App) buildBackupConfigActionsData(ctx context.Context, backupConfigID int64, mutateErr string) (pages.BackupConfigActionsData, error) {
-	items, err := app.grpc.ListBackupConfigActions(ctx, backupConfigID)
-	if err != nil {
-		return pages.BackupConfigActionsData{}, fmt.Errorf("failed to list backup config actions: %w", err)
-	}
-
-	data := pages.BackupConfigActionsData{
-		BackupConfigID: backupConfigID,
-		Items:          items,
-		Err:            mutateErr,
-	}
-
-	attached := make(map[int64]bool, len(items))
-	for _, item := range items {
-		attached[item.ActionId] = true
-	}
-
-	configItem, ok, err := app.findBackupConfigItem(ctx, backupConfigID)
-	if err != nil {
-		log.Printf("WARNING: backups: failed to list backup configs to resolve backup config %d's game config: %v", backupConfigID, err)
-		return data, nil
-	}
-	if !ok {
-		log.Printf("WARNING: backups: backup config %d not found while resolving its game config for the actions picker", backupConfigID)
-		return data, nil
-	}
-
-	gameActions, gErr := app.grpc.ListActionDefinitions(ctx, &configItem.GameId, nil, nil)
-	if gErr != nil {
-		log.Printf("WARNING: backups: failed to list game-level actions for backup config %d: %v", backupConfigID, gErr)
-	}
-	configActions, cErr := app.grpc.ListActionDefinitions(ctx, nil, &configItem.GameConfigId, nil)
-	if cErr != nil {
-		log.Printf("WARNING: backups: failed to list config-level actions for backup config %d: %v", backupConfigID, cErr)
-	}
-
-	seen := make(map[int64]bool, len(gameActions)+len(configActions))
-	for _, action := range append(gameActions, configActions...) {
-		if attached[action.ActionId] || seen[action.ActionId] {
-			continue
-		}
-		seen[action.ActionId] = true
-		label := action.Label
-		if label == "" {
-			label = action.Name
-		}
-		data.AvailableActions = append(data.AvailableActions, components.SelectOption{
-			Value: strconv.FormatInt(action.ActionId, 10),
-			Label: label,
-		})
-	}
-	sortSelectOptions(data.AvailableActions)
-
-	return data, nil
-}
-
-// findBackupConfigItem finds one BackupConfig's fleet-wide list item (its
-// volume/GameConfig/Game display context, #2809/#2811) by id -- reused here
-// to resolve the owning GameConfig/Game the "add" picker's available-Actions
-// options are scoped to, mirroring backupFleet.resolveRunNames' own
-// linear-scan-over-ListBackupConfigItems posture rather than adding a new
-// get-by-id RPC.
-func (app *App) findBackupConfigItem(ctx context.Context, backupConfigID int64) (*manmanpb.BackupConfigListItem, bool, error) {
-	items, err := app.grpc.ListBackupConfigItems(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	for _, item := range items {
-		if item.Config != nil && item.Config.BackupConfigId == backupConfigID {
-			return item, true, nil
-		}
-	}
-	return nil, false, nil
-}
-
-// backupConfigActionErrorMessage turns an add/remove/reorder error into a
-// human-readable inline message rather than leaking raw gRPC status text --
-// InvalidArgument (e.g. ReorderBackupConfigActions' own action-set-mismatch
-// guard, api/handlers/backup_config.go) is the one expected/actionable case
-// and surfaces the API's own message; anything else falls back to a generic
-// retry prompt, mirroring backupTriggerErrorMessage's own posture just
-// above.
-func backupConfigActionErrorMessage(err error, fallback string) string {
-	st, ok := status.FromError(err)
-	if !ok {
-		return fallback
-	}
-	if st.Code() == codes.InvalidArgument {
-		return st.Message()
-	}
-	return fallback
 }

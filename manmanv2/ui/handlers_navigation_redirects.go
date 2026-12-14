@@ -2,6 +2,10 @@ package main
 
 import (
 	"net/http"
+	"strconv"
+
+	"github.com/whale-net/everything/manmanv2/ui/components"
+	"github.com/whale-net/everything/manmanv2/ui/pages"
 )
 
 // M6 navigation/disposition redirects (task #2372, root plan #2359, FR16/
@@ -40,4 +44,52 @@ func (app *App) handleWorkshopLibraryRedirect(w http.ResponseWriter, r *http.Req
 // comment above.
 func (app *App) handleSessionsRedirect(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/activity", http.StatusMovedPermanently)
+}
+
+// redirectRetired sends a retired route to the page that superseded it:
+// HX-Redirect for htmx, 301 for a GET/HEAD bookmark, 303 for a stale form post.
+func redirectRetired(w http.ResponseWriter, r *http.Request, target string) {
+	if r.Header.Get("HX-Request") != "" {
+		w.Header().Set("HX-Redirect", target)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	status := http.StatusMovedPermanently
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		status = http.StatusSeeOther
+	}
+	http.Redirect(w, r, target, status)
+}
+
+// handleConfigStrategiesDocsRedirect retires the stub config-strategy docs
+// page, which nothing in the workspace links to.
+func (app *App) handleConfigStrategiesDocsRedirect(w http.ResponseWriter, r *http.Request) {
+	redirectRetired(w, r, components.GamesTreeURL(""))
+}
+
+// handleBackupsSchedulesRedirect retires the old Backup configs tab fragment
+// and its pre-backup action panel; schedules live on the Schedules tab and
+// pre-backup commands in the config's volumes editor.
+func (app *App) handleBackupsSchedulesRedirect(w http.ResponseWriter, r *http.Request) {
+	redirectRetired(w, r, pages.BackupsTabURL(pages.BackupsTabSchedules))
+}
+
+// handleBackupTriggerFormRedirect retires the trigger picker; the Backups
+// header's Back up now menu replaces it.
+func (app *App) handleBackupTriggerFormRedirect(w http.ResponseWriter, r *http.Request) {
+	redirectRetired(w, r, components.BackupsURL())
+}
+
+// redirectRetiredGameOrConfig sends a retired game- or config-scoped route to
+// the Game or Config page; unparseable ids fall back to the Games tree.
+func redirectRetiredGameOrConfig(w http.ResponseWriter, r *http.Request, gameIDStr, configIDStr string) {
+	target := components.GamesTreeURL("")
+	gameID, gErr := strconv.ParseInt(gameIDStr, 10, 64)
+	if gErr == nil && gameID > 0 {
+		target = components.GamePageURL(gameID)
+		if configID, cErr := strconv.ParseInt(configIDStr, 10, 64); configIDStr != "" && cErr == nil && configID > 0 {
+			target = components.ConfigPageURL(gameID, configID)
+		}
+	}
+	redirectRetired(w, r, target)
 }

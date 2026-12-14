@@ -99,7 +99,7 @@ func (f *fakeWorkshopPageClient) ListLibraryMigrationConflicts(ctx context.Conte
 // fakeWorkshopPageAPIClient embeds the nil ManManAPIClient interface and
 // overrides only ListGames and ListServers -- ListGames is fetched
 // directly by both handlers, and ListServers is reached indirectly via
-// buildTemplLayoutData, which every full-page render goes through.
+// the page handlers, which every full-page render goes through.
 type fakeWorkshopPageAPIClient struct {
 	manmanpb.ManManAPIClient
 

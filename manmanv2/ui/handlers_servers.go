@@ -48,12 +48,7 @@ func (app *App) renderServers(w http.ResponseWriter, r *http.Request, selectedID
 		data.Network = &form
 	}
 
-	layout, err := app.buildTemplLayoutData(r, "Servers", "Servers", htmxauth.GetUser(ctx), nil)
-	if err != nil {
-		log.Printf("ERROR: servers: build layout data: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
+	layout := pageMeta("Servers", htmxauth.GetUser(ctx))
 	data.Workspace = components.WorkspaceData{Layout: layout, Active: components.SectionServers}
 
 	if err := RenderTempl(w, r, "Servers", pages.Servers(data)); err != nil {

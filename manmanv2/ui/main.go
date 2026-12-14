@@ -444,8 +444,8 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	// Note: Config routes are handled within handleGameDetail based on URL parsing
 	// Note: Action management routes are also handled within handleGameDetail and handleGameConfigDetail
 
-	// Documentation routes
-	mux.HandleFunc("/docs/config-strategies", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleConfigStrategiesDocs)))
+	// Retired stub docs page.
+	mux.HandleFunc("/docs/config-strategies", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleConfigStrategiesDocsRedirect)))
 
 	// Protected routes - Servers: the SPA Servers page ("/servers",
 	// "/servers/{id}"). "/infrastructure" redirects onto it; the host
@@ -478,14 +478,9 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/workshop/install", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleInstallAddon)))
 	mux.HandleFunc("/workshop/remove", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRemoveInstallation)))
 	mux.HandleFunc("/workshop/reset", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleResetInstallation)))
-	mux.HandleFunc("/workshop/fetch-metadata", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleFetchAddonMetadata)))
-	mux.HandleFunc("/workshop/create-addon", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateAddon)))
 	mux.HandleFunc("/workshop/update-addon-details", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleUpdateAddonDetails)))
 	mux.HandleFunc("/workshop/update-library", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleUpdateLibrary)))
 	mux.HandleFunc("/workshop/delete-addon", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDeleteAddon)))
-	mux.HandleFunc("/workshop/api/available-addons", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleAvailableAddons)))
-	mux.HandleFunc("/workshop/api/available-libraries", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleAvailableLibraries)))
-	mux.HandleFunc("/workshop/api/presets-for-game", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handlePresetsForGame)))
 	mux.HandleFunc("/workshop/batch-status", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleWorkshopBatchStatus)))
 	mux.HandleFunc("/workshop/cache", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleWorkshopCache)))
 	// Cache Blade fragment (task #2362, FR7 C35): opened via hx-get from
@@ -503,43 +498,19 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/workshop/conflicts", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleWorkshopLibraryConflicts)))
 	mux.HandleFunc("/workshop/conflicts/resolve", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleResolveLibraryMigrationConflict)))
 
-	// "/backups" (root plan #2777, task #2812 -- FR1, FR3, FR4): the
-	// fleet-wide backup management surface, following "/workshop"'s shape
-	// above -- one top-level page, no new authorization axis (NFR3, same
-	// RequireAuthFunc/WithAccessToken wrapper as every other route here).
-	// "/backups/runs" is the "Backup runs" tab's htmx fragment (filter
-	// submit and "Load more" pagination, NFR4) -- see
-	// handlers_backups_fleet.go and pages/backups.templ. "/backups/configs"
-	// is the "Backup configs" tab's own htmx fragment (task #2816 --
-	// FR9-FR11).
+	// "/backups": the fleet-wide runs and Schedules tabs. "/backups/runs" is
+	// the runs list fragment; "/backups/trigger" is Back up now and Retry.
+	// The old Backup configs fragment, its pre-backup action panel and the
+	// trigger picker are retired to redirects.
 	mux.HandleFunc("/backups", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBackupsPage)))
 	mux.HandleFunc("/backups/runs", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBackupRunsFragment)))
-	mux.HandleFunc("/backups/configs", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBackupConfigsFragment)))
-	// "/backups/trigger-form" and "/backups/trigger" (task #2813, FR5): the
-	// fleet-wide "trigger a backup run" entry point -- a picker (GET, listing
-	// every BackupConfig plus, once one is chosen, its eligible deployments)
-	// and the submit target (POST, calling the existing TriggerBackup RPC).
-	// Same auth wrapper as every other "/backups" route (NFR3).
-	mux.HandleFunc("/backups/trigger-form", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBackupTriggerForm)))
+	mux.HandleFunc("/backups/configs", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBackupsSchedulesRedirect)))
+	mux.HandleFunc("/backups/trigger-form", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBackupTriggerFormRedirect)))
 	mux.HandleFunc("/backups/trigger", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBackupTrigger)))
-	// "/backups/runs/{backup_id}" (task #2814, FR6) is a single run's detail
-	// view; "/backups/runs/{backup_id}/delete" (task #2815, FR7/FR8) deletes
-	// it. Both are trailing-slash subtree matches under the same
-	// "/backups/runs/" pattern -- net/http.ServeMux forbids registering the
-	// same pattern twice, so both live behind one registration here and
-	// handleBackupRunRoute (handlers_backups_fleet.go) fans out to whichever
-	// of handleBackupRunDetail / handleBackupRunDelete actually owns the
-	// request, distinct from the exact-match "/backups/runs" fragment route.
+	// "/backups/runs/{id}" (detail), ".../delete" and ".../download" share
+	// one subtree registration; handleBackupRunRoute fans out.
 	mux.HandleFunc("/backups/runs/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBackupRunRoute)))
-	// "/backups/configs/{backup_config_id}/actions[/add|remove|reorder]"
-	// (task #2817, FR12-FR15): the pre-backup Action ordering panel opened
-	// from a BackupConfig row on the "Backup configs" tab -- attachments and
-	// ordering only, never a BackupConfig or Action-definition create/edit/
-	// delete control (FR11, C30). A trailing-slash subtree match, distinct
-	// from the exact-match "/backups/configs" fragment route above, mirroring
-	// "/backups/runs/"'s own exact-vs-subtree split; same auth wrapper as
-	// every other "/backups" route (NFR3).
-	mux.HandleFunc("/backups/configs/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBackupConfigActionsRoute)))
+	mux.HandleFunc("/backups/configs/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBackupsSchedulesRedirect)))
 
 	// Protected routes - SGC detail. The "/sgc/" and "/sgc/<id>" pages
 	// themselves retired (task #2279, FR16): handleSGCRoutes' fallback now
@@ -700,33 +671,7 @@ func (app *App) getSelectedServerID(r *http.Request, servers []*manmanpb.Server)
 	return 0
 }
 
-// getSelectedServer returns the selected server object
-func (app *App) getSelectedServer(r *http.Request, servers []*manmanpb.Server) *manmanpb.Server {
-	selectedID := app.getSelectedServerID(r, servers)
-	for _, s := range servers {
-		if s.ServerId == selectedID {
-			return s
-		}
-	}
-	return nil
-}
-
-// buildTemplLayoutData builds components.LayoutData for templ pages
-func (app *App) buildTemplLayoutData(r *http.Request, title, active string, user *htmxauth.UserInfo, breadcrumbs []components.Breadcrumb) (components.LayoutData, error) {
-	servers, err := app.grpc.ListServers(r.Context())
-	if err != nil {
-		log.Printf("Error fetching servers for layout: %v", err)
-		servers = []*manmanpb.Server{}
-	}
-
-	selectedServer := app.getSelectedServer(r, servers)
-
-	return components.LayoutData{
-		Title:          title,
-		Active:         active,
-		User:           user,
-		Servers:        servers,
-		SelectedServer: selectedServer,
-		Breadcrumbs:    breadcrumbs,
-	}, nil
+// pageMeta builds the title and signed-in user every full page carries.
+func pageMeta(title string, user *htmxauth.UserInfo) components.PageMeta {
+	return components.PageMeta{Title: title, User: user}
 }

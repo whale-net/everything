@@ -81,7 +81,7 @@ func deploymentFixtureData() pages.DeploymentPageData {
 	}
 	return pages.DeploymentPageData{
 		Workspace: components.WorkspaceData{
-			Layout: components.LayoutData{Title: "vanilla on host-01", User: fixtureUser},
+			Layout: components.PageMeta{Title: "vanilla on host-01", User: fixtureUser},
 			Active: components.SectionGames,
 		},
 		Path:          path,

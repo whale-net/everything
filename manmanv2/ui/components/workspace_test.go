@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/a-h/templ"
+	"github.com/whale-net/everything/libs/go/htmxauth"
 )
 
 func renderComponent(t *testing.T, c templ.Component) string {
@@ -198,5 +199,38 @@ func TestJumpResults_EmptyQueryAndNoMatches(t *testing.T) {
 	}
 	if html := renderComponent(t, JumpResults("zzz", nil)); !strings.Contains(html, "No matches") {
 		t.Errorf("no-match message missing: %s", html)
+	}
+}
+
+// Both page chromes mount the theme switcher (OLED included) and the user
+// menu, and no script they emit reloads the page on a theme change.
+func TestLayouts_NoLocationReloadInEmittedScripts(t *testing.T) {
+	meta := PageMeta{Title: "t", User: &htmxauth.UserInfo{Name: "Ada"}}
+	layouts := map[string]templ.Component{
+		"workspace": WorkspaceLayout(WorkspaceData{Layout: meta, Active: SectionGames}),
+		"auth":      AuthLayout(meta),
+	}
+	for name, c := range layouts {
+		t.Run(name, func(t *testing.T) {
+			html := renderComponent(t, c)
+			if strings.Contains(html, "location.reload") {
+				t.Errorf("%s layout emits location.reload", name)
+			}
+			for _, want := range []string{`value="oled"`, "Ada", `href="/auth/logout"`, `id="toast"`} {
+				if !strings.Contains(html, want) {
+					t.Errorf("%s layout missing %q", name, want)
+				}
+			}
+		})
+	}
+}
+
+// The auth layout is standalone chrome: no workspace sidebar or top-bar search.
+func TestAuthLayout_HasNoWorkspaceChrome(t *testing.T) {
+	html := renderComponent(t, AuthLayout(PageMeta{Title: "Link"}))
+	for _, banned := range []string{`aria-label="Workspace"`, "jump-search-input", `id="shell-status"`} {
+		if strings.Contains(html, banned) {
+			t.Errorf("auth layout renders workspace chrome %q", banned)
+		}
 	}
 }

@@ -46,7 +46,7 @@ func serversFixtureData() pages.ServersPageData {
 	}
 	data := pages.ServersPageData{
 		Workspace: components.WorkspaceData{
-			Layout: components.LayoutData{Title: "Servers", Active: "Servers", User: fixtureUser, Servers: servers},
+			Layout: components.PageMeta{Title: "Servers", User: fixtureUser},
 			Active: components.SectionServers,
 			Status: &components.ShellStatus{RunningDeployments: 3, CrashedDeployments: 1, OfflineHosts: 1, ShowServers: true},
 		},

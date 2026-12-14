@@ -46,9 +46,9 @@ func TestBuildHead_ThemesCSSLoadsAfterDaisyUILink(t *testing.T) {
 // migration script buildHead emits) must not reintroduce that call.
 // htmxui.ThemeSwitcher's own script is guarded independently by
 // htmxui_test.go's TestThemeSwitcher_NoLocationReload, and manmanv2's
-// components.Layout output (which mounts ThemeSwitcher plus manmanv2's own
-// toastScript) is guarded by components/layout_test.go's
-// TestLayout_NoLocationReloadInEmittedScripts -- together the three cover
+// layouts (which mount ThemeSwitcher plus manmanv2's own toastScript) are
+// guarded by components/workspace_test.go's
+// TestLayouts_NoLocationReloadInEmittedScripts -- together the three cover
 // every script manmanv2 actually emits.
 //
 // Red/green (verified by hand): temporarily adding

@@ -46,7 +46,7 @@ Columns:
 | `/games/new` | GET | `handleGameNew` | New-game form | fragment | Games tree header "Add game", [10-fleet](design/wireframes-spa/screens/10-fleet.html) |
 | `/games/create` | POST | `handleGameCreate` | Create game | mutation | Games tree header "Add game", [10-fleet](design/wireframes-spa/screens/10-fleet.html) |
 | `/games/` | GET, POST, DELETE | `handleGameDetail` | Game detail page and game/config sub-routes (see below) | page | Game page, [15-game](design/wireframes-spa/screens/15-game.html); quick look [14-fleet-game](design/wireframes-spa/screens/14-fleet-game.html) |
-| `/docs/config-strategies` | GET | `handleConfigStrategiesDocs` | Config strategy reference docs | page | Patch editor help link, [24-config-patches](design/wireframes-spa/screens/24-config-patches.html) |
+| `/docs/config-strategies` | GET | `handleConfigStrategiesDocsRedirect` | Retired stub config-strategy docs page | redirect | retired -> redirect to /games ([10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
 | `/servers` | GET | `handleServers` | Servers page: hosts with status badges | page | Servers, [50-servers](design/wireframes-spa/screens/50-servers.html) |
 | `/servers/` | GET | `handleServers` | `/servers/{id}`: Servers page with that host's manage pane; deeper paths redirect to it | page | Servers manage pane, [50-servers](design/wireframes-spa/screens/50-servers.html) |
 | `/infrastructure` | GET | `handleInfrastructure` | Legacy hosts list | redirect | retired -> redirect to /servers (or /servers/{id} for ?manage={id}) |
@@ -66,14 +66,9 @@ Columns:
 | `/workshop/install` | POST | `handleInstallAddon` | Install addon directly on a deployment | mutation | Workshop Installs tab deployment card, [71-workshop-installs](design/wireframes-spa/screens/71-workshop-installs.html) |
 | `/workshop/remove` | POST | `handleRemoveInstallation` | Remove an installation | mutation | Workshop Installs tab, [71-workshop-installs](design/wireframes-spa/screens/71-workshop-installs.html) |
 | `/workshop/reset` | POST | `handleResetInstallation` | Retry a failed installation; with `all_failed=1` and `game_id`, retry every failed install of the game | mutation | Workshop Installs tab row Retry and Retry all failed, [71-workshop-installs](design/wireframes-spa/screens/71-workshop-installs.html) |
-| `/workshop/fetch-metadata` | POST | `handleFetchAddonMetadata` | Fetch addon metadata from Steam | mutation | retired (no control; Add addons > Paste IDs on the Libraries tab replaces it, [70-workshop](design/wireframes-spa/screens/70-workshop.html)) |
-| `/workshop/create-addon` | POST | `handleCreateAddon` | Create addon | mutation | retired (no control; Add addons > Paste IDs on the Libraries tab replaces it, [70-workshop](design/wireframes-spa/screens/70-workshop.html)) |
 | `/workshop/update-addon-details` | POST | `handleUpdateAddonDetails` | Edit addon details | mutation | Workshop addon page, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
 | `/workshop/update-library` | POST | `handleUpdateLibrary` | Edit library | mutation | Workshop Libraries tab library pane Rename, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
 | `/workshop/delete-addon` | POST | `handleDeleteAddon` | Delete addon | mutation | Workshop addon page, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
-| `/workshop/api/available-addons` | GET | `handleAvailableAddons` | Addon picker options | fragment | retired (no caller; the Libraries tab Search lists addons via /workshop/search) |
-| `/workshop/api/available-libraries` | GET | `handleAvailableLibraries` | Library picker options | fragment | retired (no caller; the library pane's Include a library menu is server-rendered) |
-| `/workshop/api/presets-for-game` | GET | `handlePresetsForGame` | Path presets for a game | fragment | retired (no caller; Add addons renders the game's presets server-side) |
 | `/workshop/batch-status` | GET | `handleWorkshopBatchStatus` | Collection / pasted-ID import results | page | Workshop import results (workspace shell), linked from Add addons, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
 | `/workshop/cache` | GET | `handleWorkshopCache` | A cache row's verify poll (`cache_entry_id`); otherwise redirects to the Host cache tab | fragment | Workshop Host cache tab row, [72-workshop-cache](design/wireframes-spa/screens/72-workshop-cache.html) |
 | `/workshop/cache-blade` | GET | `handleWorkshopCacheBlade` | Redirect to the Host cache tab | redirect | retired (Workshop Host cache tab, [72-workshop-cache](design/wireframes-spa/screens/72-workshop-cache.html)) |
@@ -85,11 +80,11 @@ Columns:
 | `/workshop/conflicts/resolve` | POST | `handleResolveLibraryMigrationConflict` | Resolve a migration conflict | mutation | Workshop conflicts page, [70-workshop](design/wireframes-spa/screens/70-workshop.html) |
 | `/backups` | GET | `handleBackupsPage` | Backups page | page | Backups, [60-backups](design/wireframes-spa/screens/60-backups.html) |
 | `/backups/runs` | GET | `handleBackupRunsFragment` | Backup runs list fragment (filter, load more) | fragment | Backups runs list, [60-backups](design/wireframes-spa/screens/60-backups.html) |
-| `/backups/configs` | GET | `handleBackupConfigsFragment` | Backup configs tab fragment | fragment | Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html) |
-| `/backups/trigger-form` | GET | `handleBackupTriggerForm` | Trigger-backup picker | fragment | Backups header "Back up now", [60-backups](design/wireframes-spa/screens/60-backups.html) |
+| `/backups/configs` | GET | `handleBackupsSchedulesRedirect` | Old Backup configs tab fragment | redirect | retired -> redirect to /backups?tab=schedules ([61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html)) |
+| `/backups/trigger-form` | GET | `handleBackupTriggerFormRedirect` | Old trigger-backup picker | redirect | retired -> redirect to /backups (header "Back up now", [60-backups](design/wireframes-spa/screens/60-backups.html)) |
 | `/backups/trigger` | POST | `handleBackupTrigger` | Trigger backup run | mutation | Backups header "Back up now", [60-backups](design/wireframes-spa/screens/60-backups.html) |
 | `/backups/runs/` | GET, POST | `handleBackupRunRoute` | Backup run detail/delete/download (see below) | page | Backups run quick look, [60-backups](design/wireframes-spa/screens/60-backups.html) |
-| `/backups/configs/` | GET, POST | `handleBackupConfigActionsRoute` | Pre-backup action ordering (see below) | mutation | Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html); volumes editor, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
+| `/backups/configs/` | any | `handleBackupsSchedulesRedirect` | Old pre-backup action panel (list/add/remove/reorder) | redirect | retired -> redirect to /backups?tab=schedules; pre-backup commands are edited in the volumes editor ([22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html)) |
 | `/sgc/` | GET, POST | `handleSGCRoutes` | Legacy deployment (SGC) sub-routes (see below) | redirect | retired -> redirect to /games?expand={game}; live sub-routes listed below |
 | `/deployments` | GET | `handleDeploymentsListRedirect` | Deployment list alias | redirect | retired -> redirect to /games ([10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
 | `/deployments/` | GET, POST | `handleDeploymentRoutes` | `/deployments/{sgc_id}`: Deployment page (`?tab=settings\|sessions`); GET/POST `/deployments/{sgc_id}/settings` (`handleDeploymentSettings`, Settings tab override editor: GET reloads it (Discard), POST with `op=` changes the draft only, POST without `op` saves env overrides per key and port bindings, re-rendering the form 200 with a toast or the kept draft); POST `/deployments/{sgc_id}/env/override`, `/env/revert` (immediate per-key env patch write, no longer posted by the page), `/backup` (back up now); GET/POST `/deployments/{sgc_id}/patches/{strategy_id}` (`handleDeploymentPatchesEditor`, deployment-level config-file patch editor) | page | Deployment page, [30-deployment](design/wireframes-spa/screens/30-deployment.html), [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html), [32-deployment-sessions](design/wireframes-spa/screens/32-deployment-sessions.html), [26-deployment-patches](design/wireframes-spa/screens/26-deployment-patches.html) |
@@ -119,7 +114,7 @@ Dispatched on `pathParts[2]`; anything else renders the Game detail page.
 | `/games/{id}/default-env` | GET, POST | `handleGameDefaultEnv` | Default environment editor: GET reloads the saved form (Discard), POST `op=env-add` adds a variable to the draft, POST saves the whole draft as the env strategy's base template | mutation | Game page Default environment, [15-game](design/wireframes-spa/screens/15-game.html) |
 | `/games/{id}/delete` | POST, DELETE | `handleGameDelete` | Delete game; refused unless `acknowledge=1` (the danger-zone checkbox) is posted | mutation | Game page danger zone, [15-game](design/wireframes-spa/screens/15-game.html) |
 | `/games/{id}/actions` | GET, POST | `handleGameActions` -> `handleActionsEditor` | Game actions editor; GET `?fragment=form` reloads the form, POST saves the whole scope with `expected_version` (or applies a structural `op`) | mutation | Actions editor (game level), [21-config-actions](design/wireframes-spa/screens/21-config-actions.html) opened from [15-game](design/wireframes-spa/screens/15-game.html) |
-| `/games/{id}/overview` | GET, POST | `handleGameOverview` | Game overview text view/edit | fragment | Game page overview, [15-game](design/wireframes-spa/screens/15-game.html) |
+| `/games/{id}/overview` | any | `redirectRetiredGameOrConfig` | Legacy Daily Ops panel and its start/stop/restart post | redirect | retired -> redirect to /games/{id} (Game page, [15-game](design/wireframes-spa/screens/15-game.html)) |
 | `/games/{id}/workshop-panel` | GET | `handleGameWorkshopPanel` | Game workshop libraries/presets panel | fragment | Game page Workshop section, [15-game](design/wireframes-spa/screens/15-game.html) |
 | `/games/{id}/presets/create` | POST | `handleCreateAddonPathPreset` | Add addon path preset | mutation | Game page Workshop section, [15-game](design/wireframes-spa/screens/15-game.html) |
 | `/games/{id}/presets/{preset_id}/delete` | POST, DELETE | `handleDeleteAddonPathPreset` | Delete addon path preset | mutation | Game page Workshop section, [15-game](design/wireframes-spa/screens/15-game.html) |
@@ -138,10 +133,10 @@ Dispatched on `pathParts[4]`; `new`/`create` as the config id, else the Config d
 | `/games/{id}/configs/{cid}/settings` | GET, POST | `handleConfigSettings` | Config page settings editor (runtime and environment as one draft): GET reloads it (Discard), POST with `op` applies an env row op, without one saves | mutation | Config page Runtime and Environment, [20-config](design/wireframes-spa/screens/20-config.html) |
 | `/games/{id}/configs/{cid}/deploy` | POST | `handleGameConfigDeploy` | Create a deployment of this config on a host; with `from=config-page` swaps the Config page's deployments card and toasts | mutation | Config page header "Deploy to a server" / config quick look "Deploy", [20-config](design/wireframes-spa/screens/20-config.html), [11-fleet-config](design/wireframes-spa/screens/11-fleet-config.html) |
 | `/games/{id}/configs/{cid}/duplicate` | POST | `handleGameConfigDuplicate` | Copy the config's own fields (image, args, env, entrypoint, command) as "<name> copy" | mutation | Config page header / config quick look "Duplicate", [20-config](design/wireframes-spa/screens/20-config.html), [11-fleet-config](design/wireframes-spa/screens/11-fleet-config.html) |
-| `/games/{id}/configs/{cid}/update-env` | POST | `handleGameConfigUpdateEnv` | Save config env template (JSON) | mutation | superseded by `/settings`, [20-config](design/wireframes-spa/screens/20-config.html) |
+| `/games/{id}/configs/{cid}/update-env` | any | `redirectRetiredGameOrConfig` | Legacy env template save | redirect | retired -> redirect to /games/{id}/configs/{cid} (Config page settings, [20-config](design/wireframes-spa/screens/20-config.html)) |
 | `/games/{id}/configs/{cid}/delete` | POST, DELETE | `handleGameConfigDelete` | Delete config | mutation | Config page danger zone, [20-config](design/wireframes-spa/screens/20-config.html) |
 | `/games/{id}/configs/{cid}/actions` | GET, POST | `handleConfigActions` -> `handleActionsEditor` | Config actions editor with inherited game actions (override, hide, reorder); same GET/POST shape as the game level | mutation | Actions editor (config level), [21-config-actions](design/wireframes-spa/screens/21-config-actions.html) |
-| `/games/{id}/configs/{cid}/editor` | GET, POST | `handleGameConfigEditor` | Legacy Config Editor blade load/save | fragment | superseded by the Config page and its editors, [20-config](design/wireframes-spa/screens/20-config.html) |
+| `/games/{id}/configs/{cid}/editor` | any | `redirectRetiredGameOrConfig` | Legacy Config Editor blade | redirect | retired -> redirect to /games/{id}/configs/{cid} (Config page, [20-config](design/wireframes-spa/screens/20-config.html)) |
 | `/games/{id}/configs/{cid}/patches/{strategy_id}` | GET, POST | `handleConfigPatchesEditor` | Config-file patch editor (config level): load, save one file's patches as one scope; POST with `op=` (add/move patch, add/remove key row, rows/text switch, `preview`) changes the draft only; without `{strategy_id}` opens the first file | page | Patch editor, [24-config-patches](design/wireframes-spa/screens/24-config-patches.html) (conflict [25-config-patches-conflict](design/wireframes-spa/screens/25-config-patches-conflict.html)) |
 | `/games/{id}/configs/{cid}/volumes` | GET, POST | `handleConfigVolumesEditor` | Volumes editor: GET loads the whole volume scope (`?volume=<id>` selects that volume), POST saves it with `expected_version` or applies an `op` (add volume, revert, pre-backup step moves) without saving | page | Volumes editor, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
 | `/games/{id}/configs/{cid}/volumes/...` | any | `redirectToConfigVolumesEditor` | Retired per-volume create/delete/backup-config routes; 303 (or `HX-Redirect`) to the volumes editor | redirect | Volumes editor, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
@@ -221,17 +216,6 @@ Every path redirects (GET 301, other methods 303); nothing is rendered or writte
 | `/backups/runs/{backup_id}/delete` | POST | `handleBackupRunDelete` | Delete backup run (no runs-grid control) | mutation | Backups run quick look, [60-backups](design/wireframes-spa/screens/60-backups.html) |
 | `/backups/runs/{backup_id}/download` | GET | `handleBackupRunDownload` | Download backup archive | page | Backups run quick look, [60-backups](design/wireframes-spa/screens/60-backups.html) |
 
-### `/backups/configs/` -- `handleBackupConfigActionsRoute`
-
-
-
-| Pattern | Method(s) | Handler | Operation | Kind | M10 home |
-|---------|-----------|---------|-----------|------|----------|
-| `/backups/configs/{id}/actions` | GET | `handleBackupConfigActionsList` | Pre-backup action panel | fragment | Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html); volumes editor, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
-| `/backups/configs/{id}/actions/add` | POST | `handleBackupConfigActionAdd` | Attach pre-backup action | mutation | Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html) |
-| `/backups/configs/{id}/actions/remove` | POST | `handleBackupConfigActionRemove` | Detach pre-backup action | mutation | Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html) |
-| `/backups/configs/{id}/actions/reorder` | POST | `handleBackupConfigActionsReorder` | Reorder pre-backup actions | mutation | Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html) |
-
 ### `/backup-configs/` -- `handleBackupConfigDelete`
 
 
@@ -287,3 +271,27 @@ Retired with the legacy flat Games list:
 - Legacy Games list (`handleGames`, `pages.Games`) -- never registered once
   `/games` became the Games tree; superseded by the Games tree and its filter
   bar ([10-fleet](design/wireframes-spa/screens/10-fleet.html)).
+
+Retired with the legacy layout (M11 close-out). Never linked from the
+workspace; requests fall through to the `/` catch-all:
+
+- `POST /workshop/fetch-metadata` and `POST /workshop/create-addon` --
+  single-addon create; superseded by Add addons > Paste IDs on the Workshop
+  Libraries tab ([70-workshop](design/wireframes-spa/screens/70-workshop.html)).
+- `GET /workshop/api/available-addons`, `GET /workshop/api/available-libraries`
+  and `GET /workshop/api/presets-for-game` -- legacy picker fragments; the
+  Libraries tab renders its search, include menu and presets server-side
+  ([70-workshop](design/wireframes-spa/screens/70-workshop.html)).
+
+Kept as redirects (a bookmark or stale tab can still reach them; see the
+rows above): `/docs/config-strategies`, `/backups/configs`,
+`/backups/configs/{id}/actions[/add|remove|reorder]`, `/backups/trigger-form`,
+`/games/{id}/overview[/action]`, `/games/{id}/configs/{cid}/editor` and
+`/games/{id}/configs/{cid}/update-env`.
+
+Retired with the legacy layout's page templates (no route of their own):
+the legacy Games list and Daily Ops panel (`pages/games.templ`,
+`pages/game_detail.templ`), the Config Editor blade
+(`pages/config_editor.templ`), the config-strategy docs stub
+(`pages/config_strategies_docs.templ`) and the `components.Layout` page shell
+with its nav, server selector, breadcrumbs and `HeroHeader`.

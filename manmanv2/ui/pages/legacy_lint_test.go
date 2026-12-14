@@ -10,19 +10,11 @@ import (
 )
 
 // Lints every operator UI .templ under manmanv2/ui/pages and
-// manmanv2/ui/components for legacy markup the M11 UI foundation retires:
-//
-//   - Check A: banned daisyUI-4-era classes and uppercase eyebrow labels.
-//   - Check B: references to the legacy components.Layout page shell or
-//     components.HeroHeader.
-//
-// Both allowlists are SHRINK-ONLY: entries may only be removed, never added.
-// An allowlisted file that no longer violates (or no longer exists) fails
-// the test until its entry is deleted. Both lists must be empty when M11
-// closes. Entries are grouped by owning task, groups separated by two blank
-// lines so parallel removals never conflict; keep that spacing when editing.
+// manmanv2/ui/components: no file may use a banned daisyUI-4-era class or an
+// uppercase eyebrow label, and no file may reference the retired
+// components.Layout page shell or components.HeroHeader.
 
-// templDirs maps the repo-relative prefix used in allowlist keys to the
+// templDirs maps the repo-relative prefix used in reported keys to the
 // directory holding those templates, relative to the test's runfiles
 // working directory (manmanv2/ui/pages).
 var templDirs = map[string]string{
@@ -45,26 +37,11 @@ var bannedClasses = []string{
 
 // legacyLayoutRef matches a call or reference to components.Layout /
 // components.HeroHeader (or the bare @Layout / @HeroHeader form inside the
-// components package). `templ Layout(` / `templ HeroHeader(` definitions and
-// LayoutData do not match.
+// components package). `templ Layout(` / `templ HeroHeader(` definitions do
+// not match.
 var legacyLayoutRef = regexp.MustCompile(`(?:@|components\.)(?:Layout|HeroHeader)\b`)
 
-// allowlistA: files still carrying banned classes (Check A).
-var allowlistA = map[string]bool{
-
-	// Close-out (legacy layout retirement)
-	"pages/game_detail.templ": true,
-}
-
-// allowlistB: files still referencing components.Layout or HeroHeader (Check B).
-var allowlistB = map[string]bool{
-
-	// Close-out (legacy layout retirement)
-	"pages/config_strategies_docs.templ": true,
-	"pages/whagent_link.templ":           true,
-}
-
-// loadTemplates returns every scanned .templ keyed by its allowlist key.
+// loadTemplates returns every scanned .templ keyed by "<dir>/<file>".
 func loadTemplates(t *testing.T) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -112,9 +89,8 @@ func legacyLayoutHits(src string) []string {
 	return hits
 }
 
-// checkWithAllowlist enforces a lint over every template plus shrink-only
-// semantics on its allowlist.
-func checkWithAllowlist(t *testing.T, name string, allow map[string]bool, hitsFn func(string) []string) {
+// checkNoViolations fails for every template hitsFn flags.
+func checkNoViolations(t *testing.T, name string, hitsFn func(string) []string) {
 	t.Helper()
 	files := loadTemplates(t)
 	keys := make([]string, 0, len(files))
@@ -122,36 +98,19 @@ func checkWithAllowlist(t *testing.T, name string, allow map[string]bool, hitsFn
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-
 	for _, k := range keys {
-		hits := hitsFn(files[k])
-		switch {
-		case len(hits) > 0 && !allow[k]:
-			t.Errorf("%s: %s uses %s; migrate it (allowlist entries may only be removed, never added)",
-				name, k, strings.Join(hits, ", "))
-		case len(hits) == 0 && allow[k]:
-			t.Errorf("%s: %s is clean but still allowlisted; delete its entry", name, k)
-		}
-	}
-
-	allowKeys := make([]string, 0, len(allow))
-	for k := range allow {
-		allowKeys = append(allowKeys, k)
-	}
-	sort.Strings(allowKeys)
-	for _, k := range allowKeys {
-		if _, ok := files[k]; !ok {
-			t.Errorf("%s: allowlisted %s does not exist; delete its entry", name, k)
+		if hits := hitsFn(files[k]); len(hits) > 0 {
+			t.Errorf("%s: %s uses %s; migrate it", name, k, strings.Join(hits, ", "))
 		}
 	}
 }
 
 func TestNoBannedLegacyClasses(t *testing.T) {
-	checkWithAllowlist(t, "banned classes", allowlistA, bannedClassHits)
+	checkNoViolations(t, "banned classes", bannedClassHits)
 }
 
 func TestNoLegacyLayoutReferences(t *testing.T) {
-	checkWithAllowlist(t, "legacy layout", allowlistB, legacyLayoutHits)
+	checkNoViolations(t, "legacy layout", legacyLayoutHits)
 }
 
 func TestBannedClassHits_Matcher(t *testing.T) {
@@ -185,7 +144,7 @@ func TestLegacyLayoutHits_Matcher(t *testing.T) {
 		{`@Layout(data) {`, true},
 		{`templ Layout(data LayoutData) {`, false},
 		{`templ HeroHeader(title, subtitle string) {`, false},
-		{`Layout components.LayoutData`, false},
+		{`Layout components.PageMeta`, false},
 		{`@components.WorkspaceLayout(data)`, false},
 	}
 	for _, c := range cases {
