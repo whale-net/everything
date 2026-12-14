@@ -43,6 +43,7 @@ every call returns `Unauthenticated`.
 |---|---|---|---|
 | `app-registry-api` | Names the audience. Never obtains a token. | Client authentication **On**, **all** flows unchecked, no roles | **now** |
 | `app-registry-builder-dev` / `app-registry-builder-prod` | CI recording (`ReconcileApps`, `RecordBuild`, `RecordArtifact`) | Confidential, **Service accounts roles** only, both assigned the single `app-registry-builder` realm role, audience mapper → `app-registry-api` | **now** |
+| `app-registry-firmware-publisher` | CI firmware publishing (`RecordFirmwareArtifact` only; cannot record other kinds or promote) | Confidential, **Service accounts roles** only, assigned the single `app-registry-firmware-publisher` realm role, audience mapper → `app-registry-api`, short-lived tokens | **now** |
 
 > **Builder clients are environment-scoped, like the promoter clients below**
 > (issue #539). `release.yml`'s recording steps set
@@ -131,6 +132,7 @@ Create all five as **realm** roles, not client roles — `grpcauth` reads
 `tools/app_registry/server/auth/auth.go` character for character:
 
 ```
+app-registry-firmware-publisher
 app-registry-builder
 app-registry-promoter-dev
 app-registry-promoter-stage

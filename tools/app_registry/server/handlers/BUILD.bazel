@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "app.go",
         "artifact.go",
+        "firmware.go",
         "blob.go",
         "blob_sweeper.go",
         "chart_hermeticity.go",
@@ -55,6 +56,7 @@ go_test(
         "resolve_cas_test.go",
         "chart_hermeticity_test.go",
         "environment_test.go",
+        "firmware_test.go",
         "list_builds_test.go",
         "list_pagination_test.go",
         "promotion_details_test.go",

@@ -131,6 +131,7 @@ func NewRootCmd() *cobra.Command {
 		newAppsCmd(),
 		newArtifactsCmd(),
 		newBuildsCmd(),
+		newFirmwareCmd(),
 		newPromoteCmd(),
 		newRollbackCmd(),
 		newStatusCmd(),
