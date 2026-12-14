@@ -229,7 +229,7 @@ func (s *PromotionServer) buildCandidatePromotion(ctx context.Context, env repos
 		return repository.Promotion{}, status.Errorf(codes.FailedPrecondition, "artifact %s has unknown promotability", artifact.ArtifactID)
 	}
 
-	ownerFullName, err := s.ownerFullName(ctx, artifact)
+	targetKey, err := s.promotionTargetKey(ctx, artifact)
 	if err != nil {
 		return repository.Promotion{}, mapRepoErr(err)
 	}
@@ -237,7 +237,7 @@ func (s *PromotionServer) buildCandidatePromotion(ctx context.Context, env repos
 	return repository.Promotion{
 		EnvironmentID:  env.EnvironmentID,
 		EnvironmentKey: env.Key,
-		TargetKey:      repository.TargetKey(artifact.Kind, ownerFullName),
+		TargetKey:      targetKey,
 		Kind:           artifact.Kind,
 		AppID:          artifact.AppID,
 		ChartID:        artifact.ChartID,
@@ -249,6 +249,23 @@ func (s *PromotionServer) buildCandidatePromotion(ctx context.Context, env repos
 		IsOverride:     isOverride,
 		ValidFrom:      time.Now().UTC(),
 	}, nil
+}
+
+// promotionTargetKey returns the promotion target key for artifact; binaries
+// use the separator-safe domain/name key.
+func (s *PromotionServer) promotionTargetKey(ctx context.Context, a repository.Artifact) (string, error) {
+	if a.Kind == repository.ArtifactKindBinary {
+		app, err := s.repo.Apps().GetAppByID(ctx, a.AppID)
+		if err != nil {
+			return "", err
+		}
+		return repository.BinaryTargetKey(app.Domain, app.Name), nil
+	}
+	owner, err := s.ownerFullName(ctx, a)
+	if err != nil {
+		return "", err
+	}
+	return repository.TargetKey(a.Kind, owner), nil
 }
 
 func (s *PromotionServer) ownerFullName(ctx context.Context, a repository.Artifact) (string, error) {
@@ -313,6 +330,13 @@ func (s *PromotionServer) Rollback(ctx context.Context, req *pb.RollbackRequest)
 	}
 
 	targetKey := repository.TargetKey(kind, req.OwnerFullName)
+	if kind == repository.ArtifactKindBinary {
+		app, aerr := s.repo.Apps().GetAppByFullName(ctx, req.OwnerFullName)
+		if aerr != nil {
+			return nil, mapRepoErr(aerr)
+		}
+		targetKey = repository.BinaryTargetKey(app.Domain, app.Name)
+	}
 	previous, err := s.repo.Promotions().GetPrevious(ctx, env.EnvironmentID, targetKey)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {

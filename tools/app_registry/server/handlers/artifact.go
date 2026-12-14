@@ -1134,7 +1134,7 @@ func (s *ArtifactServer) ResolvePromotedBinary(ctx context.Context, req *pb.Reso
 		}
 		return nil, mapRepoErr(err)
 	}
-	promo, err := s.repo.Promotions().GetCurrent(ctx, env.EnvironmentID, repository.TargetKey(repository.ArtifactKindBinary, app.FullName()))
+	promo, err := s.repo.Promotions().GetCurrent(ctx, env.EnvironmentID, repository.BinaryTargetKey(app.Domain, app.Name))
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, notPromoted

@@ -55,6 +55,13 @@ func (f *binaryReadFixture) publish(t *testing.T, owner, version string, plats [
 	}
 }
 
+// binaryKeyFromOwner maps a "domain-name" test owner to the domain/name key
+// at its first dash.
+func binaryKeyFromOwner(owner string) string {
+	i := strings.Index(owner, "-")
+	return repository.BinaryTargetKey(owner[:i], owner[i+1:])
+}
+
 func (f *binaryReadFixture) promote(t *testing.T, env, owner, version string) {
 	t.Helper()
 	e, _, err := f.repo.Environments().Upsert(context.Background(), repository.Environment{Key: env})
@@ -62,7 +69,7 @@ func (f *binaryReadFixture) promote(t *testing.T, env, owner, version string) {
 		t.Fatalf("env: %v", err)
 	}
 	if _, _, err := f.repo.Promotions().Promote(context.Background(), repository.Promotion{
-		EnvironmentID: e.EnvironmentID, TargetKey: repository.TargetKey(repository.ArtifactKindBinary, owner),
+		EnvironmentID: e.EnvironmentID, TargetKey: binaryKeyFromOwner(owner),
 		Kind: repository.ArtifactKindBinary, Version: version,
 	}); err != nil {
 		t.Fatalf("promote: %v", err)
@@ -184,5 +191,56 @@ func TestResolvePromotedBinary(t *testing.T) {
 	_, err = f.srv.ResolvePromotedBinary(ctx, &pb.ResolvePromotedBinaryRequest{Binary: "gamma/x", Environment: "prod"})
 	if status.Code(err) != codes.NotFound || !strings.Contains(err.Error(), "gamma/x") {
 		t.Fatalf("unknown binary: %v", err)
+	}
+}
+
+// Domain "a-b"/app "c" and domain "a"/app "b-c" share FullName "a-b-c"; each
+// must resolve only its own promotion.
+func TestResolvePromotedBinary_CollidingFullNames(t *testing.T) {
+	repo := fake.New()
+	if _, err := NewAppServer(repo).ReconcileApps(authedCtx(), &pb.ReconcileAppsRequest{
+		Manifests: manifestSet([]*appmetapb.AppManifest{
+			{Domain: "a-b", Name: "c", DeployUnit: appmetapb.DeployUnit_DEPLOY_UNIT_NONE},
+			{Domain: "a", Name: "b-c", DeployUnit: appmetapb.DeployUnit_DEPLOY_UNIT_NONE},
+		}, nil),
+		IdempotencyKey: "collide-setup",
+	}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	srv := NewArtifactServer(repo)
+	ctx := context.Background()
+	appID := func(domain, name string) string {
+		app, err := repo.Apps().GetAppByFullName(ctx, domain+"-"+name)
+		if err != nil {
+			t.Fatalf("lookup %s/%s: %v", domain, name, err)
+		}
+		return app.AppID
+	}
+	env, _, err := repo.Environments().Upsert(ctx, repository.Environment{Key: "prod"})
+	if err != nil {
+		t.Fatalf("env: %v", err)
+	}
+	promote := func(domain, name, version string) {
+		if _, _, err := repo.Promotions().Promote(ctx, repository.Promotion{
+			EnvironmentID: env.EnvironmentID, TargetKey: repository.BinaryTargetKey(domain, name),
+			Kind: repository.ArtifactKindBinary, Version: version, AppID: appID(domain, name),
+		}); err != nil {
+			t.Fatalf("promote: %v", err)
+		}
+	}
+	promote("a-b", "c", "v1")
+	resp, err := srv.ResolvePromotedBinary(ctx, &pb.ResolvePromotedBinaryRequest{Binary: "a-b/c", Environment: "prod"})
+	if err != nil || resp.Version != "v1" {
+		t.Fatalf("a-b/c: resp=%v err=%v", resp, err)
+	}
+	if _, err := srv.ResolvePromotedBinary(ctx, &pb.ResolvePromotedBinaryRequest{Binary: "a/b-c", Environment: "prod"}); status.Code(err) != codes.NotFound {
+		t.Fatalf("a/b-c must not see a-b/c's promotion: %v", err)
+	}
+	promote("a", "b-c", "v2")
+	for bin, want := range map[string]string{"a-b/c": "v1", "a/b-c": "v2"} {
+		resp, err := srv.ResolvePromotedBinary(ctx, &pb.ResolvePromotedBinaryRequest{Binary: bin, Environment: "prod"})
+		if err != nil || resp.Version != want {
+			t.Fatalf("%s: want %s, resp=%v err=%v", bin, want, resp, err)
+		}
 	}
 }

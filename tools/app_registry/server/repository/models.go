@@ -519,6 +519,13 @@ func TargetKey(kind ArtifactKind, ownerFullName string) string {
 	return string(kind) + ":" + ownerFullName
 }
 
+// BinaryTargetKey is the promotion target key for a binary app. It uses
+// domain+"/"+name, which cannot collide across domains the way
+// App.FullName() ("domain-name") can.
+func BinaryTargetKey(domain, name string) string {
+	return string(ArtifactKindBinary) + ":" + domain + "/" + name
+}
+
 // Promotion is SCD2 state: what is deployed to an environment right now, or
 // at any past instant. Follows the repo-wide valid_from/valid_to convention
 // — see AGENTS.md "SCD2". AppID/ChartID/Repository/Version/Digest are
