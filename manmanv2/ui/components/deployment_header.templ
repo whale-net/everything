@@ -11,22 +11,24 @@ templ DeploymentHeader(data DeploymentHeaderData) {
 		if len(data.Path) > 0 {
 			@LevelPath(data.Path)
 		}
-		<div class="flex flex-wrap items-center gap-3 mb-4">
-			<span class="flex items-center gap-2 text-xs text-base-content/70">
-				@LevelDot(LevelDeployment)
-				Deployment
-			</span>
-			<h1 class="text-2xl font-semibold">{ data.Name }</h1>
-			<span data-deployment-status>
-				@StatusBadge(data.Status())
-			</span>
-			if data.Latest.GetStatus() == "running" {
-				@ConnectAddressDisplay(data.Connect)
-			}
-			if data.Password != "" {
-				@passwordReveal(data.SGCID, data.Password)
-			}
-			<div class="ml-auto flex items-center gap-2" data-deployment-actions>
+		<div class="flex items-start gap-3 mb-4">
+			<div class="flex flex-1 min-w-0 flex-wrap items-center gap-3">
+				<span class="flex items-center gap-2 text-xs text-base-content/70">
+					@LevelDot(LevelDeployment)
+					Deployment
+				</span>
+				<h1 class="text-2xl font-semibold">{ data.Name }</h1>
+				<span data-deployment-status>
+					@StatusBadge(data.Status())
+				</span>
+				if data.Latest.GetStatus() == "running" {
+					@ConnectAddressDisplay(data.Connect)
+				}
+				if data.Password != "" {
+					@passwordReveal(data.SGCID, data.Password)
+				}
+			</div>
+			<div class="flex shrink-0 items-center gap-2" data-deployment-actions>
 				@PendingIndicator(deploymentHeaderPendingID(data.SGCID))
 				for _, a := range data.Actions() {
 					@deploymentHeaderAction(data.SGCID, a)

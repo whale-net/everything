@@ -98,6 +98,18 @@ var unsupportedFixtures = []unsupportedFixture{
 			Addresses: []components.ConnectAddress{{Address: "203.0.113.5:2456", Port: 2456, Protocol: "UDP"}},
 		})
 	}},
+	{"deployment header with password", func() templ.Component {
+		return components.DeploymentHeader(components.DeploymentHeaderData{
+			SGCID: 1, Name: "vanilla on host-01", Latest: &manmanpb.Session{Status: "running"}, Password: "pw",
+			Connect: components.ConnectAddressView{Addresses: []components.ConnectAddress{{Address: "203.0.113.5:2456", Protocol: "UDP"}}},
+		})
+	}},
+	{"deployment rail", func() templ.Component {
+		return components.DeploymentRail(components.DeploymentRailData{
+			Status: "running", Links: components.DeploymentQuickLinks(1, 2, 3, 4),
+			LastBackup: &components.RailBackup{Status: "completed", URL: components.BackupsURL()},
+		})
+	}},
 }
 
 func treeFixtureComponent(sel TreeSelection) templ.Component {
