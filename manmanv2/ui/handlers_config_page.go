@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -564,8 +563,6 @@ func (st *configPageState) applyOp(d *configSettingsDraft, op string) error {
 	}
 	return nil
 }
-
-var envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // configDraftErrors validates the draft: per-field messages for inline
 // display and the list the editor frame shows.
