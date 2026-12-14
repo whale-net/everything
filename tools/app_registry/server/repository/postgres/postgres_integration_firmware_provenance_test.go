@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/whale-net/everything/tools/app_registry/server/repository"
 )
 
@@ -18,7 +20,7 @@ func TestFirmwareProvenance_Postgres(t *testing.T) {
 	repo := reg.Artifacts()
 
 	mk := func(build int64, marker *string) repository.FirmwareProvenance {
-		buildID := seedBuild(t, pool, fmt.Sprintf("run-fw-%d", build))
+		buildID := seedBuild(t, pool, fmt.Sprintf("run-fw-%d-%s", build, uuid.NewString()))
 		art, _, err := recordArtifactTx(t, reg, repository.Artifact{
 			Kind: repository.ArtifactKindFirmware, AppID: appID,
 			Repository: "s3://fw/leaflab", Version: fmt.Sprintf("b%d", build),
