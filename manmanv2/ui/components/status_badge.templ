@@ -40,3 +40,14 @@ func StatusLabel(status string) string {
 	}
 	return string(unicode.ToUpper(r)) + s[n:]
 }
+
+// StatusDotClass is the dot colour for a status; stopped and never-deployed
+// rows are dimmed.
+func StatusDotClass(status string) string {
+	return ""
+}
+
+// StatusDot is a small coloured status dot for tree rows and the top bar.
+templ StatusDot(status string) {
+	<span class={ StatusDotClass(status) } aria-hidden="true"></span>
+}

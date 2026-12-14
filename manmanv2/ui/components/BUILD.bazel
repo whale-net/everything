@@ -13,6 +13,7 @@ templ_library(
         "field.go",
         "restart_state.go",
         "roles.go",
+        "timefmt.go",
         "urls.go",
     ],
     visibility = ["//manmanv2/ui:__subpackages__"],
