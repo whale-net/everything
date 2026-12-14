@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -403,8 +405,8 @@ func TestActivities_FinalizePublish_NoGHCRToken_FailsBatch(t *testing.T) {
 // batch is CLI-only -- neither is ever touched for such a batch.
 func TestActivities_FinalizePublish_AllCLITargets_NoBuildManifestOrGHCR_Succeeds(t *testing.T) {
 	cliBinariesZip := zipDir(t, map[string]string{
-		"release_helper_go/release_helper_go-linux-amd64": "linux-amd64-binary",
-		"release_helper_go/checksums.txt":                 "deadbeef  release_helper_go-linux-amd64\n",
+		"tools/release_helper_go/release_helper_go-linux-amd64": "linux-amd64-binary",
+		"tools/release_helper_go/checksums.txt":                 "deadbeef  release_helper_go-linux-amd64\n",
 	})
 
 	mux := http.NewServeMux()
@@ -448,6 +450,9 @@ func TestActivities_FinalizePublish_AllCLITargets_NoBuildManifestOrGHCR_Succeeds
 	plan := ResolvedPlan{
 		ReleaseRunID: "release-run-1",
 		Versions:     map[string]string{"image:tools-release_helper_go": "v1.2.3"},
+		Binaries: []PlanBinary{{Domain: "tools", App: "release_helper_go", Platforms: []PlanBinaryPlatform{
+			{Name: "linux_amd64", OS: "linux", Arch: "amd64"},
+		}}},
 		// RawJSON deliberately empty/no build_id -- proves buildID
 		// synthesis (this file's FinalizePublish, right after loading
 		// chartManifests) still lets artifact recording succeed even when
@@ -459,7 +464,7 @@ func TestActivities_FinalizePublish_AllCLITargets_NoBuildManifestOrGHCR_Succeeds
 	result, err := runFinalizePublish(t, a, plan, ref)
 	require.NoError(t, err, "an all-CLI batch must not require a build-manifest artifact or a GHCR token")
 	require.True(t, result.Succeeded, "detail: %s", result.Detail)
-	require.Contains(t, uploader.uploads, "release_helper_go/v1.2.3/checksums.txt")
+	require.Contains(t, uploader.uploads, "tools/release_helper_go/v1.2.3/checksums.txt")
 
 	artifact, err := repo.Artifacts().GetArtifact(context.Background(), repository.ArtifactLookup{
 		OwnerFullName:   "tools-release_helper_go",
@@ -989,62 +994,73 @@ func (r *refusingUploader) Upload(_ context.Context, key string, _ []byte, _ *s3
 	return "", nil
 }
 
-// writeCLIBinaryFiles creates cliBinariesDir/<binaryName>/ with a fake set
-// of #981's build-cli-binaries output: two platform binaries, checksums.txt,
-// and (mirroring package_assets.go's generateChecksumFiles) a SHA256SUMS
-// file that publishCLIBinaries must NOT upload (issue #984's Implementation
-// scope: "does not publish" SHA256SUMS, only checksums.txt parity).
-func writeCLIBinaryFiles(t *testing.T, cliBinariesDir, binaryName string) {
+// testPlatforms is the platform set the binary tests build for.
+var testPlatforms = []PlanBinaryPlatform{
+	{Name: "linux_amd64", OS: "linux", Arch: "amd64"},
+	{Name: "darwin_arm64", OS: "darwin", Arch: "arm64"},
+}
+
+// writeBinaryFiles creates binariesDir/<domain>/<app>/ with a fake packaged
+// set: one binary per testPlatforms entry (content tagged with the domain),
+// checksums.txt, and a SHA256SUMS file that must never be published.
+func writeBinaryFiles(t *testing.T, binariesDir, domain, app string) {
 	t.Helper()
-	dir := filepath.Join(cliBinariesDir, binaryName)
+	dir := filepath.Join(binariesDir, domain, app)
 	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, binaryName+"-linux-amd64"), []byte("linux-amd64-binary"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, binaryName+"-darwin-arm64"), []byte("darwin-arm64-binary"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "checksums.txt"), []byte("deadbeef  "+binaryName+"-linux-amd64\n"), 0o644))
+	for _, pl := range testPlatforms {
+		name := app + "-" + pl.OS + "-" + pl.Arch
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(domain+":"+name), 0o644))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "checksums.txt"), []byte("deadbeef  "+app+"\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte("not-published"), 0o644))
 }
 
-// TestPublishCLIBinaries_ConfirmedVersion_UploadsWithCorrectKeys is scenario
-// (a): a confirmed-version CLI-binary target (release_helper_go, non-empty
-// non-Failed EffectiveVersion) must have its platform binaries and
-// checksums.txt uploaded under cliBinaryS3Key's exact convention
-// ("<binary>/<version>/<file>"), and must NOT upload the non-manifest
-// SHA256SUMS file alongside them.
-func TestPublishCLIBinaries_ConfirmedVersion_UploadsWithCorrectKeys(t *testing.T) {
-	cliBinariesDir := t.TempDir()
-	writeCLIBinaryFiles(t, cliBinariesDir, "release_helper_go")
-
-	uploader := newFakeUploader()
-	a := &Activities{S3Uploader: uploader}
-	versions := map[string]string{"image:tools-release_helper_go": "v1.2.3"}
-	finalizeTargets := map[string]FinalizeTargetOutcome{}
-
-	failures := a.publishCLIBinaries(context.Background(), "release-run-1", []string{"tools-release_helper_go"}, versions, finalizeTargets, cliBinariesDir, true, "")
-
-	require.Empty(t, failures)
-	require.Equal(t, FinalizeTargetOutcome{EffectiveVersion: "v1.2.3"}, finalizeTargets["image:tools-release_helper_go"], "a successful publish must record the plan version as this target's outcome")
-
-	require.Len(t, uploader.uploads, 3, "expected exactly the two platform binaries plus checksums.txt, got keys %v", uploadedKeys(uploader))
-	require.Equal(t, []byte("linux-amd64-binary"), uploader.uploads["release_helper_go/v1.2.3/release_helper_go-linux-amd64"])
-	require.Equal(t, []byte("darwin-arm64-binary"), uploader.uploads["release_helper_go/v1.2.3/release_helper_go-darwin-arm64"])
-	require.Contains(t, uploader.uploads, "release_helper_go/v1.2.3/checksums.txt")
-
-	_, gotSHA256SUMS := uploader.uploads["release_helper_go/v1.2.3/SHA256SUMS"]
-	require.False(t, gotSHA256SUMS, "SHA256SUMS must not be published -- only checksums.txt parity is in scope")
+func binaryPlan(version string, bins ...[2]string) ResolvedPlan {
+	plan := ResolvedPlan{Versions: map[string]string{}}
+	for _, b := range bins {
+		plan.Binaries = append(plan.Binaries, PlanBinary{Domain: b[0], App: b[1], Platforms: testPlatforms})
+		plan.Versions["image:"+b[0]+"-"+b[1]] = version
+	}
+	return plan
 }
 
-// TestPublishCLIBinaries_RecordsArtifactInAppRegistry is the direct
-// regression test for a real prod failure: a real release
-// (tools-app-registry/tools-release_helper_go v0.6.0) uploaded its
-// binaries to S3 successfully -- FinalizePublish reported Succeeded:true
-// with the right EffectiveVersion -- but the release_run_target still
-// ended up Failed with "no published artifact found: not found", because
-// publishCLIBinaries never called BeginPublish/RecordArtifact: the
-// AllocateVersion-created "allocated" artifact row was never transitioned
-// to "published", so VerifyPublished (record.go) correctly found nothing.
-// With buildID non-empty, a successful upload must now carry that row all
-// the way to "published".
-func TestPublishCLIBinaries_RecordsArtifactInAppRegistry(t *testing.T) {
+func TestPublishPlanBinaries_UploadsDomainSeparatedKeys(t *testing.T) {
+	dir := t.TempDir()
+	writeBinaryFiles(t, dir, "tools", "release_helper_go")
+	uploader := newFakeUploader()
+	a := &Activities{S3Uploader: uploader}
+	finalizeTargets := map[string]FinalizeTargetOutcome{}
+
+	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-release_helper_go"}, binaryPlan("v1.2.3", [2]string{"tools", "release_helper_go"}), finalizeTargets, dir, true, "")
+
+	require.Empty(t, failures)
+	require.Equal(t, FinalizeTargetOutcome{EffectiveVersion: "v1.2.3"}, finalizeTargets["image:tools-release_helper_go"])
+	require.Len(t, uploader.uploads, 3, "got keys %v", uploadedKeys(uploader))
+	require.Equal(t, []byte("tools:release_helper_go-linux-amd64"), uploader.uploads["tools/release_helper_go/v1.2.3/release_helper_go-linux-amd64"])
+	require.Contains(t, uploader.uploads, "tools/release_helper_go/v1.2.3/release_helper_go-darwin-arm64")
+	require.Contains(t, uploader.uploads, "tools/release_helper_go/v1.2.3/checksums.txt")
+	require.NotContains(t, uploader.uploads, "tools/release_helper_go/v1.2.3/SHA256SUMS")
+}
+
+// Two domains sharing an app name publish to distinct keys; neither overwrites the other.
+func TestPublishPlanBinaries_SameAppNameTwoDomains_NoOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	writeBinaryFiles(t, dir, "tools", "cli")
+	writeBinaryFiles(t, dir, "other", "cli")
+	uploader := newFakeUploader()
+	a := &Activities{S3Uploader: uploader}
+	finalizeTargets := map[string]FinalizeTargetOutcome{}
+	plan := binaryPlan("v1.0.0", [2]string{"tools", "cli"}, [2]string{"other", "cli"})
+
+	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-cli", "other-cli"}, plan, finalizeTargets, dir, true, "")
+
+	require.Empty(t, failures)
+	require.Len(t, uploader.uploads, 6)
+	require.Equal(t, []byte("tools:cli-linux-amd64"), uploader.uploads["tools/cli/v1.0.0/cli-linux-amd64"])
+	require.Equal(t, []byte("other:cli-linux-amd64"), uploader.uploads["other/cli/v1.0.0/cli-linux-amd64"])
+}
+
+func TestPublishPlanBinaries_RecordsArtifactWithPlatformSHA256(t *testing.T) {
 	repo := newTestRegistry(t)
 	_, err := repo.Reconcile(context.Background(), []*appmetapb.AppManifest{
 		{Domain: "tools", Name: "release_helper_go", AppType: "cli"},
@@ -1052,224 +1068,113 @@ func TestPublishCLIBinaries_RecordsArtifactInAppRegistry(t *testing.T) {
 	require.NoError(t, err)
 	app, err := repo.Apps().GetAppByFullName(context.Background(), "tools-release_helper_go")
 	require.NoError(t, err)
-	// Mirrors real prod state: AllocateVersion (during ResolvePlan) already
-	// reserved this version in "allocated" state before FinalizePublish
-	// ever runs.
-	repo.SeedArtifact(repository.Artifact{
-		AppID:   app.AppID,
-		Kind:    repository.ArtifactKindBinary,
-		Version: "v1.2.3",
-		State:   repository.ArtifactStateAllocated,
-	})
+	repo.SeedArtifact(repository.Artifact{AppID: app.AppID, Kind: repository.ArtifactKindBinary, Version: "v1.2.3", State: repository.ArtifactStateAllocated})
 
-	cliBinariesDir := t.TempDir()
-	writeCLIBinaryFiles(t, cliBinariesDir, "release_helper_go")
-
-	uploader := newFakeUploader()
+	dir := t.TempDir()
+	writeBinaryFiles(t, dir, "tools", "release_helper_go")
 	a := &Activities{
 		Registry:   repo,
-		S3Uploader: uploader,
+		S3Uploader: newFakeUploader(),
 		GitHub:     &GitHubDispatcher{Config: GitHubDispatcherConfig{Owner: "whale-net", Repo: "everything"}},
 	}
-	versions := map[string]string{"image:tools-release_helper_go": "v1.2.3"}
 	finalizeTargets := map[string]FinalizeTargetOutcome{}
 
-	failures := a.publishCLIBinaries(context.Background(), "release-run-1", []string{"tools-release_helper_go"}, versions, finalizeTargets, cliBinariesDir, true, "build-123")
+	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-release_helper_go"}, binaryPlan("v1.2.3", [2]string{"tools", "release_helper_go"}), finalizeTargets, dir, true, "build-123")
 
 	require.Empty(t, failures)
-	require.Equal(t, FinalizeTargetOutcome{EffectiveVersion: "v1.2.3"}, finalizeTargets["image:tools-release_helper_go"])
-
 	artifact, err := repo.Artifacts().GetArtifact(context.Background(), repository.ArtifactLookup{
-		OwnerFullName:   "tools-release_helper_go",
-		Kind:            repository.ArtifactKindBinary,
-		LatestPublished: true,
+		OwnerFullName: "tools-release_helper_go", Kind: repository.ArtifactKindBinary, LatestPublished: true,
 	})
-	require.NoError(t, err, "the artifact must now be found in the published state")
+	require.NoError(t, err)
 	require.Equal(t, repository.ArtifactStatePublished, artifact.State)
-	require.Equal(t, "v1.2.3", artifact.Version)
-	require.NotEmpty(t, artifact.Digest, "digest must be derived from checksums.txt content, not left empty")
 	require.Equal(t, "build-123", artifact.BuildID)
-	// Repository is deliberately NOT asserted here: it is stamped only at
-	// row-creation time (AllocateVersion, or BeginPublish's no-existing-row
-	// branch) and never updated by BeginPublish/RecordArtifact once a row
-	// already exists -- exactly the case here, mirroring real prod (every
-	// target reaches this code with an "allocated" row AllocateVersion
-	// already created during ResolvePlan). recordCLIBinaryArtifact's own
-	// repositoryHint is therefore a no-op for this call shape; it exists
-	// only for the pre-cutover "no row exists at all" branch some other
-	// domain could still hit.
+	require.True(t, strings.HasPrefix(artifact.Digest, "sha256:"))
+
+	bins, err := repo.Artifacts().ListBinaryArtifactsByApp(context.Background(), "tools", "release_helper_go")
+	require.NoError(t, err)
+	require.Len(t, bins, 1)
+	bin := bins[0]
+	require.Equal(t, "tools/release_helper_go/v1.2.3/", bin.StoragePrefix)
+	require.Len(t, bin.Platforms, len(testPlatforms), "every built platform gets a row")
+	for _, p := range bin.Platforms {
+		sum := sha256.Sum256([]byte("tools:release_helper_go-" + p.OS + "-" + p.Arch))
+		require.Equal(t, hex.EncodeToString(sum[:]), p.SHA256)
+		require.NotEqual(t, artifact.Digest, "sha256:"+p.SHA256, "per-platform hash must not be the artifact digest")
+		require.Equal(t, "tools/release_helper_go/v1.2.3/release_helper_go-"+p.OS+"-"+p.Arch, p.ObjectKey)
+	}
 }
 
-// TestPublishCLIBinaries_EmptyBuildID_SkipsRecording proves an empty
-// buildID (the same "no App Registry build_id resolved" case
-// finalize-app/finalize-chart already tolerate, per planBuildID's doc
-// comment) skips BeginPublish/RecordArtifact entirely rather than failing
-// the target -- registry recording is best-effort here exactly like it
-// already is for image/chart targets in that same situation.
-func TestPublishCLIBinaries_EmptyBuildID_SkipsRecording(t *testing.T) {
-	cliBinariesDir := t.TempDir()
-	writeCLIBinaryFiles(t, cliBinariesDir, "release_helper_go")
-
-	uploader := newFakeUploader()
-	// No Registry/GitHub configured -- if the empty-buildID guard didn't
-	// skip recording, this would panic on a nil a.GitHub dereference,
-	// failing the test loudly rather than silently.
-	a := &Activities{S3Uploader: uploader}
-	versions := map[string]string{"image:tools-release_helper_go": "v1.2.3"}
+func TestPublishPlanBinaries_EmptyBuildID_SkipsRecording(t *testing.T) {
+	dir := t.TempDir()
+	writeBinaryFiles(t, dir, "tools", "release_helper_go")
+	a := &Activities{S3Uploader: newFakeUploader()}
 	finalizeTargets := map[string]FinalizeTargetOutcome{}
 
-	failures := a.publishCLIBinaries(context.Background(), "release-run-1", []string{"tools-release_helper_go"}, versions, finalizeTargets, cliBinariesDir, true, "")
+	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-release_helper_go"}, binaryPlan("v1.2.3", [2]string{"tools", "release_helper_go"}), finalizeTargets, dir, true, "")
 
 	require.Empty(t, failures)
 	require.Equal(t, FinalizeTargetOutcome{EffectiveVersion: "v1.2.3"}, finalizeTargets["image:tools-release_helper_go"])
 }
 
-func uploadedKeys(u *fakeUploader) []string {
-	keys := make([]string, 0, len(u.uploads))
-	for k := range u.uploads {
-		keys = append(keys, k)
-	}
-	return keys
+// An app not declared in plan.Binaries is never touched.
+func TestPublishPlanBinaries_NonBinaryApp_NeverTouched(t *testing.T) {
+	a := &Activities{S3Uploader: &refusingUploader{t: t}}
+	plan := ResolvedPlan{Versions: map[string]string{"image:demo-widget": "v1.0.0"}}
+	original := FinalizeTargetOutcome{EffectiveVersion: "v1.0.0"}
+	finalizeTargets := map[string]FinalizeTargetOutcome{"image:demo-widget": original}
+
+	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"demo-widget"}, plan, finalizeTargets, t.TempDir(), true, "")
+
+	require.Empty(t, failures)
+	require.Equal(t, original, finalizeTargets["image:demo-widget"])
 }
 
-// TestPublishCLIBinaries_UsesPlanVersion proves publishCLIBinaries uploads
-// under the plan's resolved version for the app-registry CLI target too
-// (not just release_helper_go) -- these apps have no image to
-// finalize-app-retag (app_type "cli"), so there is no EffectiveVersion
-// confirmation to wait on; the plan-time version passed in `versions` is
-// what's actually published under.
-func TestPublishCLIBinaries_UsesPlanVersion(t *testing.T) {
-	cliBinariesDir := t.TempDir()
-	writeCLIBinaryFiles(t, cliBinariesDir, "app-registry")
-
-	uploader := newFakeUploader()
-	a := &Activities{S3Uploader: uploader}
-	versions := map[string]string{"image:tools-app-registry": "v0.9.0"}
+func TestPublishPlanBinaries_NoVersion_NeverUploads(t *testing.T) {
+	dir := t.TempDir()
+	writeBinaryFiles(t, dir, "tools", "app-registry")
+	a := &Activities{S3Uploader: &refusingUploader{t: t}}
+	plan := binaryPlan("", [2]string{"tools", "app-registry"})
 	finalizeTargets := map[string]FinalizeTargetOutcome{}
 
-	failures := a.publishCLIBinaries(context.Background(), "release-run-1", []string{"tools-app-registry"}, versions, finalizeTargets, cliBinariesDir, true, "")
+	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-app-registry"}, plan, finalizeTargets, dir, true, "")
 
 	require.Empty(t, failures)
-	require.Contains(t, uploader.uploads, "app-registry/v0.9.0/checksums.txt")
-	require.Contains(t, uploader.uploads, "app-registry/v0.9.0/app-registry-linux-amd64")
+	require.Empty(t, finalizeTargets)
 }
 
-// TestPublishCLIBinaries_NonCLIBinaryApp_NeverTouched is scenario (b): an
-// app not in cliBinaryTargets (i.e. not release_helper_go/app-registry) must
-// be skipped entirely -- no uploader call, no finalizeTargets mutation, no
-// failure recorded -- regardless of what its EffectiveVersion is or whether
-// a cli-binaries artifact is even present.
-func TestPublishCLIBinaries_NonCLIBinaryApp_NeverTouched(t *testing.T) {
-	uploader := &refusingUploader{t: t}
-	a := &Activities{S3Uploader: uploader}
-	versions := map[string]string{"image:demo-widget": "v1.0.0"}
-	finalizeTargets := map[string]FinalizeTargetOutcome{
-		"image:demo-widget": {EffectiveVersion: "v1.0.0"},
-	}
-	original := finalizeTargets["image:demo-widget"]
-
-	failures := a.publishCLIBinaries(context.Background(), "release-run-1", []string{"demo-widget"}, versions, finalizeTargets, t.TempDir(), true, "")
-
-	require.Empty(t, failures)
-	require.Equal(t, original, finalizeTargets["image:demo-widget"], "a non-CLI-binary app's outcome must be untouched")
-}
-
-// TestPublishCLIBinaries_NoConfirmedVersion_NeverUploads is scenario (c) of
-// the worker directive (FR9/FR10's guarantee): a CLI-binary-target app with
-// no version in the plan's `versions` map -- covering both ways that can
-// happen (missing entry, empty string) -- must never trigger an upload.
-// Uses refusingUploader so any Upload call fails the test outright rather
-// than merely being asserted against afterward.
-func TestPublishCLIBinaries_NoConfirmedVersion_NeverUploads(t *testing.T) {
-	cliBinariesDir := t.TempDir()
-	writeCLIBinaryFiles(t, cliBinariesDir, "release_helper_go")
-	writeCLIBinaryFiles(t, cliBinariesDir, "app-registry")
-
-	cases := []struct {
-		name     string
-		versions map[string]string
-		apps     []string
-	}{
-		{
-			name:     "missing versions entry",
-			versions: map[string]string{},
-			apps:     []string{"tools-release_helper_go"},
-		},
-		{
-			name:     "empty version string",
-			versions: map[string]string{"image:tools-app-registry": ""},
-			apps:     []string{"tools-app-registry"},
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			uploader := &refusingUploader{t: t}
-			a := &Activities{S3Uploader: uploader}
-			finalizeTargets := map[string]FinalizeTargetOutcome{}
-
-			failures := a.publishCLIBinaries(context.Background(), "release-run-1", tc.apps, tc.versions, finalizeTargets, cliBinariesDir, true, "")
-
-			require.Empty(t, failures, "no confirmed version means nothing to fail either -- this target is simply not touched")
-			require.Empty(t, finalizeTargets, "a target with no confirmed version must not be mutated")
-		})
-	}
-}
-
-// TestPublishCLIBinaries_UploadFailure_MarksTargetFailed is scenario (d): an
-// uploader error must be surfaced as a per-target failure (finalizeTargets
-// entry overwritten to Failed, detail returned in the failures slice) --
-// never silently swallowed, matching every other failure path in this file.
-func TestPublishCLIBinaries_UploadFailure_MarksTargetFailed(t *testing.T) {
-	cliBinariesDir := t.TempDir()
-	writeCLIBinaryFiles(t, cliBinariesDir, "release_helper_go")
-
+func TestPublishPlanBinaries_UploadFailure_MarksTargetFailed(t *testing.T) {
+	dir := t.TempDir()
+	writeBinaryFiles(t, dir, "tools", "release_helper_go")
 	uploader := newFakeUploader()
 	uploader.err = errors.New("simulated S3 write failure")
 	a := &Activities{S3Uploader: uploader}
-	versions := map[string]string{"image:tools-release_helper_go": "v1.2.3"}
 	finalizeTargets := map[string]FinalizeTargetOutcome{}
 
-	failures := a.publishCLIBinaries(context.Background(), "release-run-1", []string{"tools-release_helper_go"}, versions, finalizeTargets, cliBinariesDir, true, "")
+	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-release_helper_go"}, binaryPlan("v1.2.3", [2]string{"tools", "release_helper_go"}), finalizeTargets, dir, true, "")
 
 	require.Len(t, failures, 1)
 	require.Contains(t, failures[0], "simulated S3 write failure")
-
 	outcome := finalizeTargets["image:tools-release_helper_go"]
-	require.True(t, outcome.Failed, "an upload error must mark the target Failed, not leave its prior success outcome in place")
+	require.True(t, outcome.Failed)
 	require.Contains(t, outcome.Detail, "simulated S3 write failure")
 }
 
-// TestPublishCLIBinaries_MissingCLIBinariesArtifact_FailsThatTarget covers
-// #984's Implementation scope explicitly ("If the cli-binaries artifact is
-// missing ... for a target that IS release_helper_go/app-registry and did
-// finalize successfully, treat this as a per-target failure ... do not
-// silently skip a confirmed-version target's publish"): haveCLIBinaries
-// false must fail the target, not merely skip it.
-func TestPublishCLIBinaries_MissingCLIBinariesArtifact_FailsThatTarget(t *testing.T) {
+func TestPublishPlanBinaries_MissingBinariesArtifact_FailsThatTarget(t *testing.T) {
 	uploader := newFakeUploader()
 	a := &Activities{S3Uploader: uploader}
-	versions := map[string]string{"image:tools-release_helper_go": "v1.2.3"}
 	finalizeTargets := map[string]FinalizeTargetOutcome{}
 
-	failures := a.publishCLIBinaries(context.Background(), "release-run-1", []string{"tools-release_helper_go"}, versions, finalizeTargets, t.TempDir(), false /* haveCLIBinaries */, "")
+	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-release_helper_go"}, binaryPlan("v1.2.3", [2]string{"tools", "release_helper_go"}), finalizeTargets, t.TempDir(), false, "")
 
 	require.Len(t, failures, 1)
-	require.Contains(t, failures[0], "no cli-binaries artifact entry")
-	require.Empty(t, uploader.uploads, "no upload must be attempted when the artifact never arrived")
-
-	outcome := finalizeTargets["image:tools-release_helper_go"]
-	require.True(t, outcome.Failed)
+	require.Contains(t, failures[0], "no binaries artifact entry")
+	require.Empty(t, uploader.uploads)
+	require.True(t, finalizeTargets["image:tools-release_helper_go"].Failed)
 }
 
-// TestCLIBinaryS3Key_MatchesDocumentedConvention pins cliBinaryS3Key's
-// output format against tools/app_registry/ENV.md's documented convention
-// and issue #983's read-side expectation:
-// "<binary>/<version>/<file>". A deliberately wrong separator would be
-// caught here first.
-func TestCLIBinaryS3Key_MatchesDocumentedConvention(t *testing.T) {
-	require.Equal(t, "release_helper_go/v1.2.3/release_helper_go-linux-amd64", cliBinaryS3Key("release_helper_go", "v1.2.3", "release_helper_go-linux-amd64"))
-	require.Equal(t, "app-registry/v0.9.0/checksums.txt", cliBinaryS3Key("app-registry", "v0.9.0", "checksums.txt"))
+func TestBinaryS3Key_DomainSeparated(t *testing.T) {
+	require.Equal(t, "tools/release_helper_go/v1.2.3/release_helper_go-linux-amd64", binaryS3Key("tools", "release_helper_go", "v1.2.3", "release_helper_go-linux-amd64"))
+	require.NotEqual(t, binaryS3Key("a", "cli", "v1", "checksums.txt"), binaryS3Key("b", "cli", "v1", "checksums.txt"))
 }
 
 // TestActivities_FinalizePublish_RecordsPublishingThenRecordingPerTarget is
@@ -1442,4 +1347,12 @@ func TestActivities_RecordTargetState_RetryIdempotency_PerTargetLoop(t *testing.
 	}
 	require.Equal(t, cleanByOwner["demo-widget"], byOwner["demo-widget"], "retried loop must converge on the same final state a single clean run reaches")
 	require.Equal(t, cleanByOwner["demo-gadget"], byOwner["demo-gadget"], "retried loop must converge on the same final state a single clean run reaches")
+}
+
+func uploadedKeys(u *fakeUploader) []string {
+	keys := make([]string, 0, len(u.uploads))
+	for k := range u.uploads {
+		keys = append(keys, k)
+	}
+	return keys
 }

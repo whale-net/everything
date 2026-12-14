@@ -84,24 +84,15 @@ const (
 	cliBinariesArtifactName = "cli-binaries"
 )
 
-// cliBinaryTargets maps the App Registry full_name (repository.TargetKey's
-// ownerFullName, ArtifactKindImage) of release_helper_go's and
-// app-registry's own app records to the "binary name" segment #981's
-// build-cli-binaries job and #983's S3 key convention both use (the bare
-// app.Name, not the domain-qualified full_name) -- e.g. full_name
-// "tools-release_helper_go" packages files under
-// cli-binaries/release_helper_go/ (see release-v2.yml's "Package CLI
-// binaries" step) and publishes under S3 key prefix
-// "release_helper_go/<version>/" (see tools/app_registry/ENV.md's "CLI
-// binary S3" section). Sourced from tools/release_helper_go/BUILD.bazel
-// (domain "tools", app_name "release_helper_go") and
-// tools/app_registry/cli/BUILD.bazel (domain "tools", app_name
-// "app-registry") -- both domain "tools", matching release-v2.yml's
-// resolve_registry_version "tools-release_helper_go"/"tools-app-registry"
-// calls.
-var cliBinaryTargets = map[string]string{
-	"tools-release_helper_go": "release_helper_go",
-	"tools-app-registry":      "app-registry",
+// binaryTargets indexes the plan's binaries by their App Registry full_name
+// (the key used in plan.Apps / plan.Versions), so callers can tell a binary
+// app from an image app without any hardcoded tool list.
+func binaryTargets(binaries []PlanBinary) map[string]PlanBinary {
+	out := make(map[string]PlanBinary, len(binaries))
+	for _, b := range binaries {
+		out[repository.App{Domain: b.Domain, Name: b.App}.FullName()] = b
+	}
+	return out
 }
 
 // binaryUploader is the S3 upload seam FinalizePublish's CLI-binary publish
@@ -324,10 +315,10 @@ func (a *Activities) FinalizePublish(ctx context.Context, releaseRunID string, p
 
 	appsDir := filepath.Join(tmpDir, "apps")
 	chartsDir := filepath.Join(tmpDir, "charts")
-	// cliBinariesDir mirrors build-cli-binaries's own /tmp/cli-binaries/
-	// layout once extracted: cliBinariesDir/<binary-name>/<binary-name>-
-	// <os>-<arch> plus cliBinariesDir/<binary-name>/checksums.txt -- see
-	// cliBinaryTargets' doc comment. Populated below only if this run
+	// cliBinariesDir mirrors build-release's /tmp/cli-binaries/ layout once
+	// extracted: cliBinariesDir/<domain>/<app>/<app>-<os>-<arch> plus
+	// cliBinariesDir/<domain>/<app>/checksums.txt -- see
+	// the plan's binaries. Populated below only if this run
 	// actually produced the artifact (haveCLIBinaries); its absence is
 	// expected, not an error, unlike build-manifest/chart-sources.
 	cliBinariesDir := filepath.Join(tmpDir, "cli-binaries")
@@ -365,7 +356,7 @@ func (a *Activities) FinalizePublish(ctx context.Context, releaseRunID string, p
 			haveCLIBinaries = true
 		}
 	}
-	// A batch of only CLI apps (cliBinaryTargets) never needs the
+	// A batch of only binary apps never needs the
 	// build-manifest artifact at all: release-v2.yml's build-app step
 	// deliberately writes no manifest entry for a "cli" app_type (see the
 	// isCLI skip below), so the CI run has nothing to upload there and
@@ -374,9 +365,10 @@ func (a *Activities) FinalizePublish(ctx context.Context, releaseRunID string, p
 	// tools-app-registry/tools-release_helper_go, both CLI-only): the run
 	// succeeded end-to-end, but this guard demanded a manifest artifact
 	// that was never supposed to exist, failing every CLI-only batch.
+	binTargets := binaryTargets(plan.Binaries)
 	nonCLIAppCount := 0
 	for _, fullName := range apps {
-		if _, isCLI := cliBinaryTargets[fullName]; !isCLI {
+		if _, isCLI := binTargets[fullName]; !isCLI {
 			nonCLIAppCount++
 		}
 	}
@@ -516,15 +508,14 @@ func (a *Activities) FinalizePublish(ctx context.Context, releaseRunID string, p
 		version := plan.Versions[key]
 		target := ReleaseTarget{OwnerFullName: fullName, Kind: repository.ArtifactKindImage}
 
-		// cliBinaryTargets apps (release_helper_go, app-registry) are
-		// app_type "cli" -- release.bzl never generates an image-push
+		// Plan binaries are app_type "cli"/"binary" -- release.bzl never generates an image-push
 		// target for them, so build-app deliberately writes no
 		// build-manifest entry for these (see build_app.go's
 		// ExecuteBuildApp). Skip the image finalize-app flow entirely;
-		// publishCLIBinaries below is their actual publish step, keyed off
+		// publishPlanBinaries below is their actual publish step, keyed off
 		// plan.Versions directly rather than a finalize-app confirmation
 		// that will never come.
-		if _, isCLI := cliBinaryTargets[fullName]; isCLI {
+		if _, isCLI := binTargets[fullName]; isCLI {
 			continue
 		}
 
@@ -634,14 +625,14 @@ func (a *Activities) FinalizePublish(ctx context.Context, releaseRunID string, p
 		finalizeTargets[key] = FinalizeTargetOutcome{EffectiveVersion: res.EffectiveVersion}
 	}
 
-	// Publish release_helper_go's/app-registry's own CLI binaries now that
+	// Publish every plan-declared binary now that
 	// the apps loop above has recorded each target's confirmed
-	// EffectiveVersion (FR8-FR9 of #979) -- see publishCLIBinaries' doc
+	// EffectiveVersion (FR8-FR9 of #979) -- see publishPlanBinaries' doc
 	// comment. Deliberately runs after the apps loop entirely (not inline
 	// per-target) so it only ever considers finalizeTargets entries that
 	// already reflect a confirmed finalize-app outcome, never a plan-time
 	// guess.
-	failures = append(failures, a.publishCLIBinaries(ctx, releaseRunID, apps, plan.Versions, finalizeTargets, cliBinariesDir, haveCLIBinaries, buildID)...)
+	failures = append(failures, a.publishPlanBinaries(ctx, releaseRunID, apps, plan, finalizeTargets, cliBinariesDir, haveCLIBinaries, buildID)...)
 
 	appVersionsJSON, _ := json.Marshal(appVersions) //nolint:errcheck
 	appDigestsJSON, _ := json.Marshal(appDigests)   //nolint:errcheck
@@ -873,202 +864,6 @@ func loadChartManifest(dir string) (map[string]buildChartManifestEntry, error) {
 	return out, nil
 }
 
-// publishCLIBinaries uploads release_helper_go's/app-registry's own
-// multi-platform CLI binaries to S3, once per qualifying target in apps --
-// see cliBinaryTargets' doc comment for the full_name->binary-name mapping.
-// A target only qualifies if versions carries a non-empty entry for it.
-// cliBinaryTargets apps are app_type "cli", so they have no image to
-// finalize-app-retag and no finalizeTargets entry from the apps loop above
-// (see that loop's cliBinaryTargets skip) -- this publishes them straight
-// off the plan's own resolved version instead of an image-finalize
-// confirmation that will never exist for these targets.
-//
-// The binaryUploader (a real libs/go/s3.Client, or a.S3Uploader's test
-// fake -- see binaryUploaderFor) is constructed lazily, on the first
-// qualifying target, so a release with none never requires S3 credentials
-// configured at all. If construction fails, every remaining qualifying
-// target in this batch is recorded as failed too (each gets its own
-// finalizeTargets/failures entry, matching this file's "a single bad
-// target must not stop others" policy -- see FinalizePublish's doc
-// comment) rather than aborting the loop outright.
-//
-// A qualifying target whose cli-binaries artifact is missing, or whose
-// binary subdirectory (cliBinariesDir/<binaryName>) is missing or empty,
-// is a per-target failure: this OVERWRITES that target's finalizeTargets
-// entry from success to Failed and returns its detail in the returned
-// slice, exactly the same shape every other failure path in this file
-// uses -- FR9's guarantee only holds if a confirmed-version target's
-// publish is never silently skipped.
-//
-// A successful S3 upload alone does not make the target promotable: it
-// still must be recorded in the App Registry (BeginPublish then
-// RecordArtifact, transitioning the AllocateVersion-created "allocated"
-// row through "publishing" to "published") the same way finalize-app/
-// finalize-chart's ExecuteRelease already does for image/chart targets --
-// see recordCLIBinaryArtifact's doc comment. Without this, a real prod
-// release (targets tools-app-registry/tools-release_helper_go, v0.6.0)
-// uploaded its binaries to S3 successfully but VerifyPublished
-// (record.go) correctly reported "no published artifact found: not
-// found" for both, since nothing had ever moved the row past "allocated"
-// -- the release_run_target ended up Failed despite the underlying
-// upload having genuinely worked. buildID (the App Registry build_id this
-// release's plan resolved, same value the apps loop above passes to
-// finalize-app/finalize-chart) gates this exactly like that existing
-// path: an empty buildID means BeginPublish/RecordArtifact are simply
-// skipped (planBuildID's doc comment), not treated as a target failure --
-// registry recording was already best-effort/tolerated for images with no
-// buildID, so binaries are no stricter.
-func (a *Activities) publishCLIBinaries(ctx context.Context, releaseRunID string, apps []string, versions map[string]string, finalizeTargets map[string]FinalizeTargetOutcome, cliBinariesDir string, haveCLIBinaries bool, buildID string) []string {
-	var failures []string
-	var uploader binaryUploader
-
-	for _, fullName := range apps {
-		binaryName, ok := cliBinaryTargets[fullName]
-		if !ok {
-			continue
-		}
-		key := repository.TargetKey(repository.ArtifactKindImage, fullName)
-		target := ReleaseTarget{OwnerFullName: fullName, Kind: repository.ArtifactKindImage}
-		// cliBinaryTargets apps skip the image finalize-app flow entirely
-		// (see the apps loop above), so there is no finalizeTargets
-		// EffectiveVersion to gate on here -- publish straight off the
-		// plan's own resolved version instead.
-		version := versions[key]
-		if version == "" {
-			continue
-		}
-
-		// FR2: this target's real publish work begins now.
-		a.recordTargetStateBestEffort(ctx, releaseRunID, target, repository.ReleaseRunTargetStatePublishing, buildID)
-
-		if uploader == nil {
-			u, err := a.binaryUploaderFor(ctx)
-			if err != nil {
-				detail := fmt.Sprintf("%s: construct release-tools S3 client: %v", fullName, err)
-				finalizeTargets[key] = FinalizeTargetOutcome{Failed: true, Detail: detail}
-				a.recordTargetFailure(ctx, releaseRunID, target, buildID, detail)
-				failures = append(failures, detail)
-				workerLog.Warn("finalize target failed", "target", fullName, "detail", detail)
-				continue
-			}
-			uploader = u
-		}
-
-		binDir := filepath.Join(cliBinariesDir, binaryName)
-		entries, direrr := os.ReadDir(binDir)
-		if !haveCLIBinaries || direrr != nil || len(entries) == 0 {
-			detail := fmt.Sprintf("%s: no cli-binaries artifact entry for %q (expected dir %s)", fullName, binaryName, binDir)
-			finalizeTargets[key] = FinalizeTargetOutcome{Failed: true, Detail: detail}
-			a.recordTargetFailure(ctx, releaseRunID, target, buildID, detail)
-			failures = append(failures, detail)
-			workerLog.Warn("finalize target failed", "target", fullName, "detail", detail)
-			continue
-		}
-
-		var uploadErr error
-		var checksumsData []byte
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			// Only the platform binaries (<binaryName>-<os>-<arch>) and
-			// the checksum manifest (checksums.txt) are part of the S3 key
-			// convention -- package_assets.go's generateChecksumFiles also
-			// writes a SHA256SUMS file into the same directory, which this
-			// task's scope does not publish (FR16 only asks for
-			// checksums.txt parity).
-			fileName := e.Name()
-			if fileName != "checksums.txt" && !strings.HasPrefix(fileName, binaryName+"-") {
-				continue
-			}
-			data, rerr := os.ReadFile(filepath.Join(binDir, fileName))
-			if rerr != nil {
-				uploadErr = fmt.Errorf("read %s: %w", fileName, rerr)
-				break
-			}
-			if fileName == "checksums.txt" {
-				checksumsData = data
-			}
-			s3Key := cliBinaryS3Key(binaryName, version, fileName)
-			if _, uerr := uploader.Upload(ctx, s3Key, data, nil); uerr != nil {
-				uploadErr = fmt.Errorf("upload %s: %w", s3Key, uerr)
-				break
-			}
-		}
-		if uploadErr != nil {
-			detail := fmt.Sprintf("%s: publish cli binaries: %v", fullName, uploadErr)
-			finalizeTargets[key] = FinalizeTargetOutcome{Failed: true, Detail: detail}
-			a.recordTargetFailure(ctx, releaseRunID, target, buildID, detail)
-			failures = append(failures, detail)
-			workerLog.Warn("finalize target failed", "target", fullName, "detail", detail)
-			continue
-		}
-
-		if buildID != "" {
-			// FR3: about to record this target's published artifact via
-			// BeginPublish/RecordArtifact -- the write that makes it
-			// visible to VerifyPublished -- distinct in time from the FR2
-			// Publishing call above.
-			a.recordTargetStateBestEffort(ctx, releaseRunID, target, repository.ReleaseRunTargetStateRecording, buildID)
-			if err := a.recordCLIBinaryArtifact(ctx, fullName, version, buildID, checksumsData); err != nil {
-				detail := fmt.Sprintf("%s: record published artifact in App Registry: %v", fullName, err)
-				finalizeTargets[key] = FinalizeTargetOutcome{Failed: true, Detail: detail}
-				a.recordTargetFailure(ctx, releaseRunID, target, buildID, detail)
-				failures = append(failures, detail)
-				workerLog.Warn("finalize target failed", "target", fullName, "detail", detail)
-				continue
-			}
-		}
-		workerLog.Info("cli binary published", "target", fullName, "version", version)
-		finalizeTargets[key] = FinalizeTargetOutcome{EffectiveVersion: version}
-	}
-
-	return failures
-}
-
-// recordCLIBinaryArtifact transitions fullName's AllocateVersion-created
-// "allocated" artifact row through "publishing" to "published" (the same
-// BeginPublish-then-RecordArtifact sequence ExecuteRelease uses for
-// image/chart targets -- tools/release_helper_go/cmd/releaser.go -- just
-// called in-process against a.Registry instead of over gRPC, matching
-// this package's established direct-Postgres pattern for release_run
-// bookkeeping (record.go's package doc comment)). Digest is a SHA-256 of
-// the platform binaries' checksums.txt -- the closest available
-// content-identity signal in this flow, since (unlike ExecuteRelease's
-// BinaryReleaser, which hashes a locally bazel-built file) this activity
-// never builds anything: it only downloads a pre-built, already-uploaded
-// cli-binaries GHA artifact.
-func (a *Activities) recordCLIBinaryArtifact(ctx context.Context, fullName, version, buildID string, checksumsData []byte) error {
-	if len(checksumsData) == 0 {
-		return fmt.Errorf("no checksums.txt content to derive a digest from")
-	}
-	sum := sha256.Sum256(checksumsData)
-	digest := "sha256:" + hex.EncodeToString(sum[:])
-
-	app, err := a.Registry.Apps().GetAppByFullName(ctx, fullName)
-	if err != nil {
-		return fmt.Errorf("look up app %q: %w", fullName, err)
-	}
-	repositoryHint := fmt.Sprintf("github.com/%s/%s", a.GitHub.Config.Owner, a.GitHub.Config.Repo)
-
-	if _, err := a.Registry.Artifacts().BeginPublish(ctx, repository.ArtifactKindBinary, app.AppID, version, buildID, repositoryHint, repository.VersionSourceRegistry); err != nil {
-		return fmt.Errorf("begin publish: %w", err)
-	}
-
-	if _, _, err := a.Registry.Artifacts().RecordArtifact(ctx, repository.Artifact{
-		Kind:        repository.ArtifactKindBinary,
-		AppID:       app.AppID,
-		Repository:  repositoryHint,
-		Version:     version,
-		Digest:      digest,
-		BuildID:     buildID,
-		PublishedAt: time.Now(),
-	}, nil); err != nil {
-		return fmt.Errorf("record artifact: %w", err)
-	}
-	return nil
-}
-
 // binaryUploaderFor returns the binaryUploader FinalizePublish's CLI-binary
 // publish step should use: a.S3Uploader if the caller (a test, per
 // Activities.S3Uploader's doc comment) already substituted one, otherwise a
@@ -1091,16 +886,152 @@ func (a *Activities) binaryUploaderFor(ctx context.Context) (binaryUploader, err
 	})
 }
 
-// cliBinaryS3Key builds the S3 key for one platform file of a CLI binary,
-// per tools/app_registry/ENV.md's "CLI binary S3" convention --
-// "<binary>/<version>/<binary>-<os>-<arch>", e.g.
-// "release_helper_go/v1.2.3/release_helper_go-linux-amd64". version must be
-// the target's FinalizeTargetOutcome.EffectiveVersion (never the plan-time
-// requested version -- see finalizeCLIResult's doc comment). fileName is the
-// bare file name as #981's package-assets/checksum output produces it
-// (either "<binary>-<os>-<arch>" or "checksums.txt").
-func cliBinaryS3Key(binaryName, version, fileName string) string {
-	return fmt.Sprintf("%s/%s/%s", binaryName, version, fileName)
+// binaryS3Key is the domain-separated object key for one file of a
+// published binary: "<domain>/<app>/<version>/<fileName>".
+func binaryS3Key(domain, app, version, fileName string) string {
+	return fmt.Sprintf("%s/%s/%s/%s", domain, app, version, fileName)
+}
+
+// publishPlanBinaries uploads every binary in plan.Binaries that is also a
+// target in apps (and has a plan version) to S3 under
+// "<domain>/<app>/<version>/", one object per plan platform plus
+// checksums.txt, then records the artifact with a platform row (SHA-256) per
+// platform. A missing platform file, upload error or registry error fails
+// only that target (its finalizeTargets entry becomes Failed and the detail
+// is returned). The uploader is built lazily so a release with no binaries
+// never needs S3 credentials.
+func (a *Activities) publishPlanBinaries(ctx context.Context, releaseRunID string, apps []string, plan ResolvedPlan, finalizeTargets map[string]FinalizeTargetOutcome, binariesDir string, haveBinaries bool, buildID string) []string {
+	var failures []string
+	var uploader binaryUploader
+	targets := binaryTargets(plan.Binaries)
+
+	for _, fullName := range apps {
+		bin, ok := targets[fullName]
+		if !ok {
+			continue
+		}
+		key := repository.TargetKey(repository.ArtifactKindImage, fullName)
+		target := ReleaseTarget{OwnerFullName: fullName, Kind: repository.ArtifactKindImage}
+		version := plan.Versions[key]
+		if version == "" {
+			continue
+		}
+		fail := func(detail string) {
+			finalizeTargets[key] = FinalizeTargetOutcome{Failed: true, Detail: detail}
+			a.recordTargetFailure(ctx, releaseRunID, target, buildID, detail)
+			failures = append(failures, detail)
+			workerLog.Warn("finalize target failed", "target", fullName, "detail", detail)
+		}
+
+		a.recordTargetStateBestEffort(ctx, releaseRunID, target, repository.ReleaseRunTargetStatePublishing, buildID)
+
+		if uploader == nil {
+			u, err := a.binaryUploaderFor(ctx)
+			if err != nil {
+				fail(fmt.Sprintf("%s: construct release-tools S3 client: %v", fullName, err))
+				continue
+			}
+			uploader = u
+		}
+
+		binDir := filepath.Join(binariesDir, bin.Domain, bin.App)
+		if entries, err := os.ReadDir(binDir); !haveBinaries || err != nil || len(entries) == 0 {
+			fail(fmt.Sprintf("%s: no binaries artifact entry for %s/%s (expected dir %s)", fullName, bin.Domain, bin.App, binDir))
+			continue
+		}
+
+		var plats []repository.BinaryPlatform
+		var checksumsData []byte
+		var pubErr error
+		for _, pl := range bin.Platforms {
+			fileName := fmt.Sprintf("%s-%s-%s", bin.App, pl.OS, pl.Arch)
+			data, err := os.ReadFile(filepath.Join(binDir, fileName))
+			if err != nil {
+				pubErr = fmt.Errorf("read %s: %w", fileName, err)
+				break
+			}
+			objectKey := binaryS3Key(bin.Domain, bin.App, version, fileName)
+			if _, err := uploader.Upload(ctx, objectKey, data, nil); err != nil {
+				pubErr = fmt.Errorf("upload %s: %w", objectKey, err)
+				break
+			}
+			sum := sha256.Sum256(data)
+			plats = append(plats, repository.BinaryPlatform{OS: pl.OS, Arch: pl.Arch, SHA256: hex.EncodeToString(sum[:]), ObjectKey: objectKey})
+		}
+		if pubErr == nil {
+			var err error
+			checksumsData, err = os.ReadFile(filepath.Join(binDir, "checksums.txt"))
+			if err != nil {
+				pubErr = fmt.Errorf("read checksums.txt: %w", err)
+			} else if _, err := uploader.Upload(ctx, binaryS3Key(bin.Domain, bin.App, version, "checksums.txt"), checksumsData, nil); err != nil {
+				pubErr = fmt.Errorf("upload checksums.txt: %w", err)
+			}
+		}
+		if pubErr != nil {
+			fail(fmt.Sprintf("%s: publish binaries: %v", fullName, pubErr))
+			continue
+		}
+
+		if buildID != "" {
+			a.recordTargetStateBestEffort(ctx, releaseRunID, target, repository.ReleaseRunTargetStateRecording, buildID)
+			prefix := fmt.Sprintf("%s/%s/%s/", bin.Domain, bin.App, version)
+			if err := a.recordBinaryArtifact(ctx, bin, version, buildID, prefix, checksumsData, plats); err != nil {
+				fail(fmt.Sprintf("%s: record published artifact in App Registry: %v", fullName, err))
+				continue
+			}
+		}
+		workerLog.Info("binary published", "target", fullName, "version", version, "platforms", len(plats))
+		finalizeTargets[key] = FinalizeTargetOutcome{EffectiveVersion: version}
+	}
+	return failures
+}
+
+// recordBinaryArtifact moves the app's allocated artifact row through
+// publishing to published and stores the storage prefix and one platform row
+// per platform. artifact.digest is a hash of checksums.txt; per-platform
+// SHA-256s live only in the platform rows.
+func (a *Activities) recordBinaryArtifact(ctx context.Context, bin PlanBinary, version, buildID, storagePrefix string, checksumsData []byte, plats []repository.BinaryPlatform) error {
+	if len(checksumsData) == 0 {
+		return fmt.Errorf("no checksums.txt content to derive a digest from")
+	}
+	sum := sha256.Sum256(checksumsData)
+	digest := "sha256:" + hex.EncodeToString(sum[:])
+
+	apps, err := a.Registry.Apps().ListApps(ctx, repository.AppListFilter{Domain: bin.Domain})
+	if err != nil {
+		return fmt.Errorf("list apps in domain %q: %w", bin.Domain, err)
+	}
+	var app *repository.App
+	for i := range apps {
+		if apps[i].Name == bin.App {
+			app = &apps[i]
+			break
+		}
+	}
+	if app == nil {
+		return fmt.Errorf("app %s/%s not found in registry", bin.Domain, bin.App)
+	}
+	repositoryHint := fmt.Sprintf("github.com/%s/%s", a.GitHub.Config.Owner, a.GitHub.Config.Repo)
+
+	if _, err := a.Registry.Artifacts().BeginPublish(ctx, repository.ArtifactKindBinary, app.AppID, version, buildID, repositoryHint, repository.VersionSourceRegistry); err != nil {
+		return fmt.Errorf("begin publish: %w", err)
+	}
+	artifact, _, err := a.Registry.Artifacts().RecordArtifact(ctx, repository.Artifact{
+		Kind:        repository.ArtifactKindBinary,
+		AppID:       app.AppID,
+		Repository:  repositoryHint,
+		Version:     version,
+		Digest:      digest,
+		BuildID:     buildID,
+		PublishedAt: time.Now(),
+	}, nil)
+	if err != nil {
+		return fmt.Errorf("record artifact: %w", err)
+	}
+	if err := a.Registry.Artifacts().RecordBinaryPlatforms(ctx, artifact.ArtifactID, storagePrefix, plats); err != nil {
+		return fmt.Errorf("record binary platforms: %w", err)
+	}
+	return nil
 }
 
 // planBuildID extracts the App Registry build_id field from

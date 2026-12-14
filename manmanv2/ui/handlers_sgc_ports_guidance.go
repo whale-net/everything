@@ -12,8 +12,19 @@ import (
 	"strings"
 
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
-	"github.com/whale-net/everything/manmanv2/ui/pages"
 )
+
+// SGCPortContext is the server's allowed host-port ranges and in-use host
+// ports per protocol, used to pick a free random host port.
+type SGCPortContext struct {
+	Ranges map[string][]*manmanpb.PortRange `json:"ranges"`
+	InUse  map[string][]int32               `json:"in_use"`
+}
+
+// HasRanges reports whether any allowed range is configured for protocol.
+func (c *SGCPortContext) HasRanges(protocol string) bool {
+	return c != nil && len(c.Ranges[strings.ToUpper(protocol)]) > 0
+}
 
 // FR13 + FR14 guidance surface for the ports editor (task #2098, plan
 // #2080). Everything here is UI-side guidance only -- the API keeps
@@ -27,8 +38,8 @@ import (
 // the public API. Individual fetch failures degrade to empty components
 // (guidance silently weaker, never an error page) -- the same posture
 // handleSGCDetail takes for its auxiliary fetches.
-func buildSGCPortContext(ctx context.Context, api manmanpb.ManManAPIClient, serverID, excludeSGCID int64) *pages.SGCPortContext {
-	out := &pages.SGCPortContext{
+func buildSGCPortContext(ctx context.Context, api manmanpb.ManManAPIClient, serverID, excludeSGCID int64) *SGCPortContext {
+	out := &SGCPortContext{
 		Ranges: map[string][]*manmanpb.PortRange{},
 		InUse:  map[string][]int32{},
 	}
@@ -113,7 +124,7 @@ func portInRange(ranges []*manmanpb.PortRange, port int32) bool {
 // port is in none of them. With no ranges configured, only (a) applies.
 // An empty string means no warning. Guidance only: callers must never
 // reject a save on this basis.
-func portWarning(ctx *pages.SGCPortContext, protocol string, port int32) string {
+func portWarning(ctx *SGCPortContext, protocol string, port int32) string {
 	if ctx == nil {
 		return ""
 	}
@@ -135,7 +146,7 @@ func portWarning(ctx *pages.SGCPortContext, protocol string, port int32) string 
 // error when the server has no ranges for the protocol (random is a
 // no-op there, SB-1.2) or when every in-range port is taken. rng is
 // injected so callers (and tests) get deterministic picks.
-func pickRandomAvailablePort(rng *rand.Rand, ctx *pages.SGCPortContext, protocol string) (int32, error) {
+func pickRandomAvailablePort(rng *rand.Rand, ctx *SGCPortContext, protocol string) (int32, error) {
 	proto := strings.ToUpper(protocol)
 	if !ctx.HasRanges(proto) {
 		return 0, fmt.Errorf("no allowed port ranges configured for %s", proto)

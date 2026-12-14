@@ -203,7 +203,7 @@ func TestQuickLook_SelectionKinds(t *testing.T) {
 			sel:       TreeSelection{Kind: components.LevelDeployment, ID: 211},
 			ancestors: []string{"game", "config"},
 			expanded:  "deployment",
-			want:      []string{`href="/deployments/211"`, "Open deployment page", `data-host-badge`, `href="/infrastructure?manage=8"`, ">zeta-box<"},
+			want:      []string{`href="/deployments/211"`, "Open deployment page", `data-host-badge`, `href="/servers/8"`, ">zeta-box<"},
 		},
 		{
 			name:      "deployment paired",

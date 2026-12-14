@@ -243,6 +243,16 @@ type ArtifactRepository interface {
 	ListArtifacts(ctx context.Context, filter ArtifactListFilter, pageSize int32, pageToken string) (artifacts []Artifact, nextPageToken string, err error)
 	GetArtifact(ctx context.Context, lookup ArtifactLookup) (*Artifact, error)
 
+	// RecordBinaryPlatforms stores platforms (and storagePrefix, if non-empty)
+	// for a binary artifact. Idempotent per (artifact, os, arch): an existing
+	// row is left untouched. Errors with ErrInvalidArgument for non-binary artifacts.
+	RecordBinaryPlatforms(ctx context.Context, artifactID, storagePrefix string, platforms []BinaryPlatform) error
+	// ListBinaryPlatforms returns an artifact's platforms ordered by (os, arch).
+	ListBinaryPlatforms(ctx context.Context, artifactID string) ([]BinaryPlatform, error)
+	// ListBinaryArtifactsByApp returns published binary artifacts of the app
+	// (domain, name) with their platforms, newest first.
+	ListBinaryArtifactsByApp(ctx context.Context, domain, name string) ([]BinaryArtifact, error)
+
 	// ResolveArtifact walks a chart artifact to its pinned image artifacts
 	// and their originating builds. lookup identifies the chart artifact by
 	// artifact_id or digest.

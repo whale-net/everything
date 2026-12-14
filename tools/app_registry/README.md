@@ -133,6 +133,20 @@ back commit together, so the registry can never believe something was promoted
 without a writeback eventually happening. See
 [ARCHITECTURE.md's "Writeback: outbox → Temporal"](architecture/12-writeback-outbox-temporal.md).
 
+### Public binary resolver (plain HTTPS)
+
+The UI serves unauthenticated JSON endpoints, so scripts need no gRPC client:
+
+```
+curl -fsS "https://<ui-host>/binaries/<domain>/<app>?os=linux&arch=amd64[&env=prod]"
+# {"binary","version","os","arch","url","sha256"}
+curl -fsS https://<ui-host>/binaries     # every published binary/version/platform
+```
+
+`env` defaults to `prod`. Unknown binary, unpublished platform, or unpromoted
+environment returns 404 naming which; a missing `os`/`arch` returns 400.
+`sha256` is the platform record's hash, not the artifact digest.
+
 ### Incident-time query
 
 ```mermaid

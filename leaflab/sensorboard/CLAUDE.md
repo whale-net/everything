@@ -44,6 +44,17 @@ bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 \
 
 Credentials survive firmware reflashes. Lost after `erase_flash`.
 
+## Flash targets and the identity partition
+
+Flash layout: 4 MB OTA table (`tools/firmware/esp32/partitions_ota_4MB.csv`): `ota_0`/`ota_1` 0x1E0000 each, `identity` at 0x3D0000 (0x20000). Images over 0x1E0000 fail the build.
+
+- `:flash` — routine/recovery: bootloader, partition table, otadata, app. Never touches the identity partition (device credential, anti-rollback mark); `flash.py --protect` enforces it.
+- `:flash_reenrol_from_scratch` — full-chip erase, then everything above plus a fresh identity image (random sticker SoftAP password, anti-rollback mark 0; no device key, the board generates it on enrolment). Prints the sticker password; erases NVS creds too, so re-run `:provision`.
+
+```
+bazel run //leaflab/sensorboard:flash_reenrol_from_scratch --config=esp32 -- /dev/ttyUSB0
+```
+
 ## Push a sensor config
 
 ```

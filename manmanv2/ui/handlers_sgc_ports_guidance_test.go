@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
-	"github.com/whale-net/everything/manmanv2/ui/pages"
 	"google.golang.org/grpc"
 )
 
@@ -148,7 +147,7 @@ func newGuidanceAPI() *fakeGuidanceManManAPIClient {
 // --- FR14: inline warnings ---
 
 func TestPortWarning_AllocatedPort_InUse(t *testing.T) {
-	ctx := &pages.SGCPortContext{
+	ctx := &SGCPortContext{
 		Ranges: map[string][]*manmanpb.PortRange{"TCP": {{Start: 25565, End: 25570, Protocol: "TCP"}}},
 		InUse:  map[string][]int32{"TCP": {25566}},
 	}
@@ -159,7 +158,7 @@ func TestPortWarning_AllocatedPort_InUse(t *testing.T) {
 }
 
 func TestPortWarning_OutsideRanges_Warns(t *testing.T) {
-	ctx := &pages.SGCPortContext{
+	ctx := &SGCPortContext{
 		Ranges: map[string][]*manmanpb.PortRange{"TCP": {{Start: 25565, End: 25570, Protocol: "TCP"}}},
 		InUse:  map[string][]int32{"TCP": {}},
 	}
@@ -175,7 +174,7 @@ func TestPortWarning_OutsideRanges_Warns(t *testing.T) {
 // SB-1.2: with no ranges configured for the protocol, only the in-use
 // warning applies.
 func TestPortWarning_NoRanges_OnlyInUseApplies(t *testing.T) {
-	ctx := &pages.SGCPortContext{
+	ctx := &SGCPortContext{
 		Ranges: map[string][]*manmanpb.PortRange{},
 		InUse:  map[string][]int32{"TCP": {}},
 	}
@@ -231,7 +230,7 @@ func TestBuildSGCPortContext_IncludesAllocatedAndSiblingSaved(t *testing.T) {
 // --- FR13: random pick ---
 
 func TestPickRandomAvailablePort_AvoidsUsedAndStaysInRange(t *testing.T) {
-	ctx := &pages.SGCPortContext{
+	ctx := &SGCPortContext{
 		Ranges: map[string][]*manmanpb.PortRange{"TCP": {{Start: 25565, End: 25570, Protocol: "TCP"}}},
 		InUse:  map[string][]int32{"TCP": {25565, 25566, 25567, 25568}},
 	}
@@ -248,7 +247,7 @@ func TestPickRandomAvailablePort_AvoidsUsedAndStaysInRange(t *testing.T) {
 }
 
 func TestPickRandomAvailablePort_Deterministic(t *testing.T) {
-	ctx := &pages.SGCPortContext{
+	ctx := &SGCPortContext{
 		Ranges: map[string][]*manmanpb.PortRange{"TCP": {{Start: 1000, End: 1100, Protocol: "TCP"}}},
 		InUse:  map[string][]int32{"TCP": {}},
 	}
@@ -266,14 +265,14 @@ func TestPickRandomAvailablePort_Deterministic(t *testing.T) {
 }
 
 func TestPickRandomAvailablePort_NoRanges_IsNoOp(t *testing.T) {
-	ctx := &pages.SGCPortContext{Ranges: map[string][]*manmanpb.PortRange{}, InUse: map[string][]int32{}}
+	ctx := &SGCPortContext{Ranges: map[string][]*manmanpb.PortRange{}, InUse: map[string][]int32{}}
 	if _, err := pickRandomAvailablePort(rand.New(rand.NewSource(1)), ctx, "TCP"); err == nil {
 		t.Error("random pick on a range-less server must be a no-op (error), not an unconstrained pick")
 	}
 }
 
 func TestPickRandomAvailablePort_AllTaken_Errors(t *testing.T) {
-	ctx := &pages.SGCPortContext{
+	ctx := &SGCPortContext{
 		Ranges: map[string][]*manmanpb.PortRange{"TCP": {{Start: 25565, End: 25566, Protocol: "TCP"}}},
 		InUse:  map[string][]int32{"TCP": {25565, 25566}},
 	}

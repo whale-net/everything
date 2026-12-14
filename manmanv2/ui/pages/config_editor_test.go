@@ -29,7 +29,6 @@ func baseConfigEditorData() ConfigEditorData {
 		Image:         "itzg/minecraft-server",
 		ArgsTemplate:  "--nogui",
 		EnvVars:       []ConfigEditorEnvVar{{Key: "MAX_PLAYERS", Value: "10"}},
-		Volumes:       []ConfigEditorVolume{{VolumeID: 9, Name: "world", Description: "World data", ContainerPath: "/data", HostSubpath: "world", ReadOnly: true, VolumeType: "bind"}},
 		Dirty:         false,
 		ActiveTab:     "basics",
 		BackupLinkURL: "/games/1/configs/3",
@@ -70,86 +69,19 @@ func TestConfigEditor_Decision8_NoActionsTab(t *testing.T) {
 	}
 }
 
-// TestConfigEditor_Volumes_AllSixFieldsRender guards WD4's still-live half:
-// all six GameConfigVolume fields render for each volume row, plus the
-// backup link-out (NFR4, #2363: the M6 read-only note itself is gone --
-// see TestConfigEditor_Volumes_AssignControlWhenUnassigned below for what
-// replaced it).
-func TestConfigEditor_Volumes_AllSixFieldsRender(t *testing.T) {
+// TestConfigEditor_Volumes_LinksToVolumesEditor: the Volumes tab hands off
+// to the volumes editor and offers no inline volume or backup mutations.
+func TestConfigEditor_Volumes_LinksToVolumesEditor(t *testing.T) {
 	body := renderConfigEditor(t, baseConfigEditorData())
 
-	for _, want := range []string{"world", "World data", "/data", "bind"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("expected volume field %q to render, got %q", want, body)
-		}
+	if !strings.Contains(body, `href="/games/1/configs/3/volumes"`) {
+		t.Errorf("expected a link to the volumes editor, got %q", body)
 	}
-	if !strings.Contains(body, "Read-only") {
-		t.Errorf("expected the read-only flag to render, got %q", body)
+	if !strings.Contains(body, `href="/games/1/configs/3"`) || !strings.Contains(body, "Manage backups") {
+		t.Errorf("expected the backup link-out, got %q", body)
 	}
-	if strings.Contains(body, "editable here in M6") {
-		t.Errorf("expected the stale M5/M6 note to be gone (#2363), got %q", body)
-	}
-	if !strings.Contains(body, `href="/games/1/configs/3"`) {
-		t.Errorf("expected the backup link-out to BackupLinkURL, got %q", body)
-	}
-	if !strings.Contains(body, "Manage backups") {
-		t.Errorf("expected the backup link-out label, got %q", body)
-	}
-}
-
-// TestConfigEditor_Volumes_AssignControlWhenUnassigned guards FR14: a
-// volume with no Backup assignment renders an inline Assign control
-// (targeting the .../backup-config/assign route), not Edit/Remove.
-func TestConfigEditor_Volumes_AssignControlWhenUnassigned(t *testing.T) {
-	data := baseConfigEditorData()
-	data.Volumes[0].Backup = nil
-	body := renderConfigEditor(t, data)
-
-	if !strings.Contains(body, "data-volume-backup-assign-form") {
-		t.Errorf("expected an assign form for an unassigned volume, got %q", body)
-	}
-	if !strings.Contains(body, `/games/1/configs/3/volumes/9/backup-config/assign`) {
-		t.Errorf("expected the assign form to post to the volume's assign route, got %q", body)
-	}
-	if strings.Contains(body, "data-volume-backup-edit-form") || strings.Contains(body, "data-volume-backup-remove-form") {
-		t.Errorf("expected no edit/remove controls for an unassigned volume, got %q", body)
-	}
-}
-
-// TestConfigEditor_Volumes_EditAndRemoveControlsWhenAssigned guards
-// FR14/FR15: a volume with a Backup assignment renders inline Edit and
-// Remove controls, seeded with the current assignment's values, not the
-// Assign control.
-func TestConfigEditor_Volumes_EditAndRemoveControlsWhenAssigned(t *testing.T) {
-	data := baseConfigEditorData()
-	data.Volumes[0].Backup = &ConfigEditorVolumeBackup{
-		BackupConfigID: 42,
-		CadenceMinutes: 1440,
-		BackupPath:     "saves",
-		Enabled:        true,
-	}
-	body := renderConfigEditor(t, data)
-
-	if !strings.Contains(body, "data-volume-backup-edit-form") {
-		t.Errorf("expected an edit form for an assigned volume, got %q", body)
-	}
-	if !strings.Contains(body, `/games/1/configs/3/volumes/9/backup-config/edit`) {
-		t.Errorf("expected the edit form to post to the volume's edit route, got %q", body)
-	}
-	if !strings.Contains(body, `value="saves"`) {
-		t.Errorf("expected the current backup path to seed the edit form, got %q", body)
-	}
-	if !strings.Contains(body, `value="42"`) {
-		t.Errorf("expected the backup_config_id to be carried in the edit form, got %q", body)
-	}
-	if !strings.Contains(body, "data-volume-backup-remove-form") {
-		t.Errorf("expected a remove form for an assigned volume, got %q", body)
-	}
-	if !strings.Contains(body, `/games/1/configs/3/volumes/9/backup-config/remove`) {
-		t.Errorf("expected the remove form to post to the volume's remove route, got %q", body)
-	}
-	if strings.Contains(body, "data-volume-backup-assign-form") {
-		t.Errorf("expected no assign control for an already-assigned volume, got %q", body)
+	if strings.Contains(body, "backup-config/") {
+		t.Errorf("expected no inline backup-config routes, got %q", body)
 	}
 }
 

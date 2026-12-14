@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
-"""Provision an ESP32 device by writing key=value pairs to the NVS 'creds' namespace.
+"""Provision an ESP32 device by changing only the named NVS settings.
 
-Generates a minimal NVS partition image and flashes it to address 0x9000.
-Values survive firmware reflashes and are never baked into the binary.
+Reads the board's default NVS partition (0x9000), changes only the named
+keys, and writes it back, so unnamed keys (pushed sensor config in "config",
+dev-update mode in "update") are preserved. Never touches the identity
+partition. Values survive firmware reflashes and are never baked into the binary.
+
+Settings (namespace "creds" unless noted):
+    --wifi-ssid S / --wifi-pass P / --api-host H / --enrol-code C
+    --dev-ota on|off      (namespace "update", key "dev_ota")
+    --clear KEY           remove a key (wifi_ssid, wifi_pass, api_host,
+                          enrol_code, dev_ota, or any other creds key)
 
 Usage (via Bazel):
     bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 \\
@@ -148,6 +156,162 @@ def make_nvs_partition(namespace: str, fields: dict) -> bytes:
     return partition
 
 
+# ── Read-modify-write of an existing NVS image ──────────────────────────────
+
+_SETTING_NS = {"dev_ota": "update"}  # every other key lives in "creds"
+_BLOB_DATA, _BLOB_IDX, _NS_TYPE = 0x42, 0x48, 0x01
+_USABLE_PAGES = _PARTITION_SIZE // _PAGE_SIZE - 1  # NVS keeps one page free
+
+
+def namespace_for(key: str) -> str:
+    return _SETTING_NS.get(key, "creds")
+
+
+def parse_nvs(image: bytes):
+    """Return (namespaces {idx: name}, records {(ns_idx, key): [raw entries]}).
+
+    Later pages and entries supersede earlier ones. Unreadable pages are skipped.
+    """
+    pages = []
+    for off in range(0, len(image) - _PAGE_SIZE + 1, _PAGE_SIZE):
+        pg = image[off:off + _PAGE_SIZE]
+        if pg[8] != 0xFE or struct.unpack_from("<I", pg, 28)[0] != _crc32(pg[4:28]):
+            continue
+        pages.append((struct.unpack_from("<I", pg, 4)[0], pg))
+    pages.sort(key=lambda x: x[0])
+
+    namespaces, records = {}, {}
+    blobs = {}  # (ns, key) -> {"idx": entry|None, "data": {chunk: [entries]}}
+    for _, pg in pages:
+        i = 0
+        while i < _MAX_ENTRIES:
+            state = (pg[32 + (2 * i) // 8] >> ((2 * i) % 8)) & 3
+            if state != 2:
+                i += 1
+                continue
+            o = 64 + i * _ENTRY_SIZE
+            e = pg[o:o + _ENTRY_SIZE]
+            ns, typ, span = e[0], e[1], e[2]
+            if struct.unpack_from("<I", e, 4)[0] != _crc32(e[0:4] + e[8:32]) \
+                    or span < 1 or i + span > _MAX_ENTRIES:
+                i += 1
+                continue
+            unit = [pg[o + k * _ENTRY_SIZE:o + (k + 1) * _ENTRY_SIZE] for k in range(span)]
+            key = e[8:24].rstrip(b"\x00").decode("ascii", errors="replace")
+            if ns == 0 and typ == _NS_TYPE:
+                namespaces[e[24]] = key
+            elif typ == _BLOB_IDX:
+                blobs.setdefault((ns, key), {"idx": None, "data": {}})["idx"] = e
+            elif typ == _BLOB_DATA:
+                blobs.setdefault((ns, key), {"idx": None, "data": {}})["data"][e[3]] = unit
+            else:
+                records[(ns, key)] = unit
+            i += span
+    for (ns, key), b in blobs.items():
+        idx = b["idx"]
+        if idx is None:
+            continue
+        count, start = idx[28], idx[29]
+        chunks = [b["data"].get(start + n) for n in range(count)]
+        if any(c is None for c in chunks):
+            continue
+        records[(ns, key)] = [idx] + [e for c in chunks for e in c]
+    return namespaces, records
+
+
+def _units(entries):
+    """Split a flat entry list into (header + continuation) units."""
+    out, i = [], 0
+    while i < len(entries):
+        span = entries[i][2]
+        out.append(entries[i:i + span])
+        i += span
+    return out
+
+
+def build_nvs(namespaces: dict, records: dict) -> bytes:
+    """Lay namespaces + records out into a full partition image."""
+    units = [[_ns_entry(n, idx)] for idx, n in sorted(namespaces.items())]
+    for entries in records.values():
+        units.extend(_units(entries))
+    pages, cur = [], []
+    used = 0
+    for u in units:
+        if used + len(u) > _MAX_ENTRIES:
+            pages.append(cur)
+            cur, used = [], 0
+        cur.extend(u)
+        used += len(u)
+    pages.append(cur)
+    if len(pages) > _USABLE_PAGES:
+        raise ValueError("NVS content does not fit in the partition")
+    out = b""
+    for seq, ents in enumerate(pages):
+        hdr = bytearray(_page_header(seq_no=seq))
+        if seq < len(pages) - 1:
+            hdr[0:4] = struct.pack("<I", 0xFFFFFFFC)  # FULL
+        body = b"".join(ents).ljust(_MAX_ENTRIES * _ENTRY_SIZE, b"\xFF")
+        out += bytes(hdr) + _bitmap(len(ents)) + body
+    return out.ljust(_PARTITION_SIZE, b"\xFF")
+
+
+def apply_changes(existing: bytes, changes: dict) -> bytes:
+    """changes: {key: value or None}. Only the named keys are set or removed."""
+    namespaces, records = parse_nvs(existing) if existing else ({}, {})
+    by_name = {n: i for i, n in namespaces.items()}
+    for key, value in changes.items():
+        ns_name = namespace_for(key)
+        if ns_name not in by_name:
+            if value is None:
+                continue
+            by_name[ns_name] = max(namespaces, default=0) + 1
+            namespaces[by_name[ns_name]] = ns_name
+        idx = by_name[ns_name]
+        records.pop((idx, key), None)
+        if value is not None:
+            records[(idx, key)] = _str_entries(idx, key, value)
+    return build_nvs(namespaces, records)
+
+
+def _read_nvs(esptool: str, port: str) -> bytes:
+    with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as f:
+        path = f.name
+    try:
+        subprocess.check_call([
+            sys.executable, esptool, "--port", port, "--chip", "esp32",
+            "--baud", "921600", "--before", "default-reset", "--after", "no-reset",
+            "read-flash", "0x9000", hex(_PARTITION_SIZE), path])
+        with open(path, "rb") as f:
+            return f.read()
+    finally:
+        os.unlink(path)
+
+
+def changes_from_args(args, parser) -> dict:
+    """Named settings only; anything not named is absent from the result."""
+    ch = {}
+    for attr, key in (("wifi_ssid", "wifi_ssid"), ("wifi_pass", "wifi_pass"),
+                      ("api_host", "api_host"), ("enrol_code", "enrol_code")):
+        if getattr(args, attr) is not None:
+            ch[key] = getattr(args, attr)
+    if args.dev_ota is not None:
+        ch["dev_ota"] = "1" if args.dev_ota == "on" else "0"
+    for f in args.fields:
+        if "=" not in f:
+            parser.error(f"Expected key=value, got: {f!r}")
+        k, _, v = f.partition("=")
+        if not k:
+            parser.error(f"Empty key in: {f!r}")
+        ch[k] = v
+    for k in args.clear:
+        if k in ch:
+            parser.error(f"{k} is both set and cleared")
+        ch[k] = None
+    if not ch:
+        parser.error("name at least one setting to change")
+    return ch
+
+
 # ── Flash helper ─────────────────────────────────────────────────────────────
 
 def flash_nvs(esptool: str, port: str, nvs_bin: str) -> None:
@@ -171,29 +335,24 @@ def flash_nvs(esptool: str, port: str, nvs_bin: str) -> None:
 # ── Main ─────────────────────────────────────────────────────────────────────
 
 def main() -> None:
-    p = argparse.ArgumentParser(
-        description="Provision ESP32 NVS 'creds' namespace with key=value pairs",
-        epilog="Example: provision.py /dev/ttyUSB0 wifi_ssid=MySSID wifi_pass=MyPass mqtt_host=192.168.1.42",
-    )
+    p = argparse.ArgumentParser(description="Change only the named NVS settings on an ESP32")
     p.add_argument("port", help="Serial port, e.g. /dev/ttyUSB0")
-    p.add_argument("fields", nargs="+", metavar="key=value",
-                   help="NVS key=value pairs to write (e.g. wifi_ssid=MySSID)")
-    p.add_argument("--esptool", required=True,
-                   help="Path to esptool wrapper binary")
+    p.add_argument("fields", nargs="*", metavar="key=value",
+                   help="extra creds key=value pairs (e.g. mqtt_host=10.0.0.2)")
+    p.add_argument("--wifi-ssid")
+    p.add_argument("--wifi-pass")
+    p.add_argument("--api-host")
+    p.add_argument("--enrol-code")
+    p.add_argument("--dev-ota", choices=["on", "off"])
+    p.add_argument("--clear", action="append", default=[], metavar="KEY")
+    p.add_argument("--esptool", required=True, help="Path to esptool wrapper binary")
     args = p.parse_args()
+    changes = changes_from_args(args, p)
 
-    fields = {}
-    for f in args.fields:
-        if "=" not in f:
-            p.error(f"Expected key=value, got: {f!r}")
-        k, _, v = f.partition("=")
-        if not k:
-            p.error(f"Empty key in: {f!r}")
-        fields[k] = v
+    shown = ", ".join(f"{k}=<cleared>" if v is None else k for k, v in changes.items())
+    print(f"Provisioning {args.port}: {shown}")
 
-    print(f"Provisioning {args.port}: {', '.join(f'{k}={v!r}' for k, v in fields.items())}")
-
-    page = make_nvs_partition("creds", fields)
+    page = apply_changes(_read_nvs(args.esptool, args.port), changes)
 
     with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as f:
         f.write(page)

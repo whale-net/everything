@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -215,6 +217,14 @@ func (s *ArtifactServer) RecordArtifact(ctx context.Context, req *pb.RecordArtif
 	if kind != repository.ArtifactKindChart && len(req.Contains) > 0 {
 		return nil, status.Error(codes.InvalidArgument, "contains is only valid for kind == CHART")
 	}
+	if kind != repository.ArtifactKindBinary && (len(req.Platforms) > 0 || req.StoragePrefix != "") {
+		return nil, status.Error(codes.InvalidArgument, "platforms and storage_prefix are only valid for kind == BINARY")
+	}
+	for _, p := range req.Platforms {
+		if p.Os == "" || p.Arch == "" || p.Sha256 == "" || p.ObjectKey == "" {
+			return nil, status.Error(codes.InvalidArgument, "each platform requires os, arch, sha256 and object_key")
+		}
+	}
 	if req.IdempotencyKey == "" {
 		return nil, status.Error(codes.InvalidArgument, "idempotency_key is required")
 	}
@@ -244,6 +254,15 @@ func (s *ArtifactServer) RecordArtifact(ctx context.Context, req *pb.RecordArtif
 			artifact, alreadyRecorded, err := r.Artifacts().RecordArtifact(ctx, a, containedImagesFromPB(req.Contains))
 			if err != nil {
 				return nil, err
+			}
+			if len(req.Platforms) > 0 || req.StoragePrefix != "" {
+				plats := make([]repository.BinaryPlatform, 0, len(req.Platforms))
+				for _, p := range req.Platforms {
+					plats = append(plats, repository.BinaryPlatform{OS: p.Os, Arch: p.Arch, SHA256: p.Sha256, ObjectKey: p.ObjectKey})
+				}
+				if err := r.Artifacts().RecordBinaryPlatforms(ctx, artifact.ArtifactID, req.StoragePrefix, plats); err != nil {
+					return nil, err
+				}
 			}
 			return &pb.RecordArtifactResponse{Artifact: artifactToPB(*artifact), AlreadyRecorded: alreadyRecorded}, nil
 		},
@@ -447,7 +466,7 @@ func (s *ArtifactServer) ResolveBinaryURL(ctx context.Context, req *pb.ResolveBi
 		return nil, status.Error(codes.InvalidArgument, "version is required")
 	}
 
-	_, err := s.repo.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{
+	artifact, err := s.repo.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{
 		OwnerFullName: ownerFullName,
 		Kind:          repository.ArtifactKindBinary,
 		Version:       req.Version,
@@ -461,8 +480,21 @@ func (s *ArtifactServer) ResolveBinaryURL(ctx context.Context, req *pb.ResolveBi
 		return nil, err
 	}
 
+	// Prefer the recorded platform row's object key; fall back to the legacy
+	// bare-name layout for artifacts recorded before platform rows existed.
 	binaryKey := fmt.Sprintf("%s/%s/%s-%s-%s", req.Binary, req.Version, req.Binary, req.Os, req.Arch)
 	checksumKey := fmt.Sprintf("%s/%s/checksums.txt", req.Binary, req.Version)
+	plats, err := s.repo.Artifacts().ListBinaryPlatforms(ctx, artifact.ArtifactID)
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	for _, p := range plats {
+		if p.OS == req.Os && p.Arch == req.Arch && p.ObjectKey != "" {
+			binaryKey = p.ObjectKey
+			checksumKey = path.Dir(p.ObjectKey) + "/checksums.txt"
+			break
+		}
+	}
 
 	downloadURL, err := client.PresignPublicGetURL(ctx, binaryKey, resolveBinaryURLTTL)
 	if err != nil {
@@ -1007,4 +1039,152 @@ func (s *ArtifactServer) AdoptArtifact(ctx context.Context, req *pb.AdoptArtifac
 		slog.Bool("already_recorded", out.AlreadyRecorded),
 	)
 	return out, nil
+}
+
+// findBinaryApp resolves "<domain>/<app>" on the app table's (domain, name)
+// pair, so the same app name in two domains stays distinct.
+func (s *ArtifactServer) findBinaryApp(ctx context.Context, binary string) (*repository.App, error) {
+	domain, name, ok := strings.Cut(binary, "/")
+	if !ok || domain == "" || name == "" || strings.Contains(name, "/") {
+		return nil, status.Errorf(codes.InvalidArgument, "binary %q must be of the form <domain>/<app>", binary)
+	}
+	apps, err := s.repo.Apps().ListApps(ctx, repository.AppListFilter{Domain: domain})
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	for i := range apps {
+		if apps[i].Name == name {
+			return &apps[i], nil
+		}
+	}
+	return nil, status.Errorf(codes.NotFound, "binary %q not found", binary)
+}
+
+func platformsToPB(plats []repository.BinaryPlatform, withKey bool) []*pb.BinaryPlatform {
+	out := make([]*pb.BinaryPlatform, 0, len(plats))
+	for _, p := range plats {
+		bp := &pb.BinaryPlatform{Os: p.OS, Arch: p.Arch, Sha256: p.SHA256}
+		if withKey {
+			bp.ObjectKey = p.ObjectKey
+		}
+		out = append(out, bp)
+	}
+	return out
+}
+
+// ListBinaries lists every distributable binary as "<domain>/<app>" with its
+// published versions and platforms. Anonymous.
+func (s *ArtifactServer) ListBinaries(ctx context.Context, req *pb.ListBinariesRequest) (*pb.ListBinariesResponse, error) {
+	apps, err := s.repo.Apps().ListApps(ctx, repository.AppListFilter{})
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	resp := &pb.ListBinariesResponse{}
+	for _, app := range apps {
+		arts, err := s.repo.Artifacts().ListBinaryArtifactsByApp(ctx, app.Domain, app.Name)
+		if err != nil {
+			return nil, mapRepoErr(err)
+		}
+		if len(arts) == 0 {
+			continue
+		}
+		info := &pb.BinaryInfo{Binary: app.Domain + "/" + app.Name}
+		for _, a := range arts {
+			info.Versions = append(info.Versions, &pb.BinaryVersion{
+				Version:   a.Artifact.Version,
+				Platforms: platformsToPB(a.Platforms, false),
+			})
+		}
+		resp.Binaries = append(resp.Binaries, info)
+	}
+	sort.Slice(resp.Binaries, func(i, j int) bool { return resp.Binaries[i].Binary < resp.Binaries[j].Binary })
+	return resp, nil
+}
+
+// resolveBinaryPlatform finds version's os/arch platform row and presigns its
+// recorded object key. The error names the published platforms when missing.
+func (s *ArtifactServer) resolveBinaryPlatform(ctx context.Context, app *repository.App, binary, version, osName, arch string) (url, sha string, err error) {
+	arts, err := s.repo.Artifacts().ListBinaryArtifactsByApp(ctx, app.Domain, app.Name)
+	if err != nil {
+		return "", "", mapRepoErr(err)
+	}
+	for _, a := range arts {
+		if a.Artifact.Version != version {
+			continue
+		}
+		published := make([]string, 0, len(a.Platforms))
+		for _, p := range a.Platforms {
+			published = append(published, p.OS+"/"+p.Arch)
+			if p.OS != osName || p.Arch != arch {
+				continue
+			}
+			client, cerr := s.releaseToolsS3PresignClient()
+			if cerr != nil {
+				return "", "", cerr
+			}
+			u, perr := client.PresignPublicGetURL(ctx, p.ObjectKey, resolveBinaryURLTTL)
+			if perr != nil {
+				return "", "", status.Errorf(codes.Internal, "failed to presign binary download URL: %v", perr)
+			}
+			return u, p.SHA256, nil
+		}
+		return "", "", status.Errorf(codes.NotFound, "binary %q version %q does not publish platform %s/%s; published platforms: [%s]",
+			binary, version, osName, arch, strings.Join(published, ", "))
+	}
+	return "", "", status.Errorf(codes.NotFound, "binary %q version %q not found", binary, version)
+}
+
+// ResolveBinary resolves "<domain>/<app>" + version + platform to a presigned
+// download URL and the platform row's SHA-256. Anonymous.
+func (s *ArtifactServer) ResolveBinary(ctx context.Context, req *pb.ResolveBinaryRequest) (*pb.ResolveBinaryResponse, error) {
+	if req.Version == "" || req.Os == "" || req.Arch == "" {
+		return nil, status.Error(codes.InvalidArgument, "version, os, and arch are required")
+	}
+	app, err := s.findBinaryApp(ctx, req.Binary)
+	if err != nil {
+		return nil, err
+	}
+	url, sha, err := s.resolveBinaryPlatform(ctx, app, req.Binary, req.Version, req.Os, req.Arch)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.ResolveBinaryResponse{DownloadUrl: url, Sha256: sha}, nil
+}
+
+// ResolvePromotedBinary resolves the version promoted to an environment,
+// and its platform URL + SHA-256 when os and arch are both set. Anonymous.
+func (s *ArtifactServer) ResolvePromotedBinary(ctx context.Context, req *pb.ResolvePromotedBinaryRequest) (*pb.ResolvePromotedBinaryResponse, error) {
+	if req.Environment == "" {
+		return nil, status.Error(codes.InvalidArgument, "environment is required")
+	}
+	if (req.Os == "") != (req.Arch == "") {
+		return nil, status.Error(codes.InvalidArgument, "os and arch must be set together")
+	}
+	app, err := s.findBinaryApp(ctx, req.Binary)
+	if err != nil {
+		return nil, err
+	}
+	notPromoted := status.Errorf(codes.NotFound, "binary %q has no version promoted to environment %q", req.Binary, req.Environment)
+	env, err := s.repo.Environments().Get(ctx, req.Environment)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, notPromoted
+		}
+		return nil, mapRepoErr(err)
+	}
+	promo, err := s.repo.Promotions().GetCurrent(ctx, env.EnvironmentID, repository.TargetKey(repository.ArtifactKindBinary, app.FullName()))
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, notPromoted
+		}
+		return nil, mapRepoErr(err)
+	}
+	resp := &pb.ResolvePromotedBinaryResponse{Version: promo.Version}
+	if req.Os != "" {
+		resp.DownloadUrl, resp.Sha256, err = s.resolveBinaryPlatform(ctx, app, req.Binary, promo.Version, req.Os, req.Arch)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return resp, nil
 }

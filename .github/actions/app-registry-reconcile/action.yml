@@ -10,8 +10,8 @@ description: >-
   the never-reconciled app/chart (see issue #539, its follow-up #542, and
   the error-message fix in #548).
 
-  Requires RELEASE_HELPER and APP_REGISTRY_CLI env vars already set (see
-  .github/actions/download-release-tools).
+  Requires the release-helper and app-registry-cli binary paths, as acquired
+  by .github/actions/download-release-tools.
 
 inputs:
   address:
@@ -21,6 +21,12 @@ inputs:
   client-id:
     required: true
   client-secret:
+    required: true
+  release-helper:
+    description: 'Absolute path to the tools/release_helper_go binary'
+    required: true
+  app-registry-cli:
+    description: 'Absolute path to the tools/app-registry binary'
     required: true
   git-sha:
     description: 'Commit SHA to record on the manifest set -- typically github.sha'
@@ -54,6 +60,8 @@ runs:
         GIT_SHA: ${{ inputs.git-sha }}
         IDEMPOTENCY_KEY: ${{ inputs.idempotency-key }}
         FAST_MODE: ${{ inputs.fast-mode }}
+        RELEASE_HELPER: ${{ inputs.release-helper }}
+        APP_REGISTRY_CLI: ${{ inputs.app-registry-cli }}
       # `manifest-set` resolves AppManifestSet.source_committed_at itself
       # via `git log -1 --format=%ct "$GIT_SHA"` -- no new flag needed here,
       # it flows through automatically once release_helper_go supports it

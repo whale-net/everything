@@ -1,0 +1,291 @@
+package pages
+
+import (
+	"context"
+	"fmt"
+	"html"
+	"io"
+
+	"github.com/whale-net/everything/manmanv2/ui/components"
+)
+
+// PatchesEditorLevel is which level an editor's patch scope belongs to.
+type PatchesEditorLevel string
+
+const (
+	PatchesEditorLevelConfig     PatchesEditorLevel = "config"
+	PatchesEditorLevelDeployment PatchesEditorLevel = "deployment"
+)
+
+// PatchEditorFile is one config file (strategy) offered by the file switcher.
+type PatchEditorFile struct {
+	StrategyID int64
+	Name       string
+	TargetPath string
+	Format     string
+	URL        string
+	Active     bool
+}
+
+// PatchEditorVolume is one config volume a patch can target.
+type PatchEditorVolume struct {
+	VolumeID int64
+	Name     string
+}
+
+// PatchEditorRow is one patch of the edited scope as drafted or loaded.
+// Content is kept byte for byte, including surrounding whitespace.
+type PatchEditorRow struct {
+	PatchID      int64
+	Content      string
+	Format       string
+	Order        int32
+	Disabled     bool
+	Label        string
+	VolumeID     int64
+	PathOverride string
+	// Removed marks a drafted deletion: the patch is left out of the save.
+	Removed bool
+	// CRLF keeps CRLF line breaks of loaded content; browsers post
+	// textarea line breaks as CRLF, which is folded back to LF otherwise.
+	CRLF bool
+}
+
+// PatchesEditorData drives the config-file patch editor: one file at one
+// level, saved as a single scope.
+type PatchesEditorData struct {
+	Workspace components.WorkspaceData
+	Path      []components.LevelPathItem
+	Level     PatchesEditorLevel
+	// OwnerName is the config or deployment whose patches are edited.
+	OwnerName  string
+	StrategyID int64
+	// FileName and TargetPath describe the edited file.
+	FileName   string
+	TargetPath string
+	// FileFormat drives the client-side parse check: "json", "yaml" or "".
+	FileFormat string
+	Files      []PatchEditorFile
+	Volumes    []PatchEditorVolume
+	Patches    []PatchEditorRow
+	Frame      components.EditorFrameData
+}
+
+// PatchFieldName is the indexed form field name of one patch's field.
+func PatchFieldName(i int, field string) string {
+	return fmt.Sprintf("patches.%d.%s", i, field)
+}
+
+// PatchesEditorLevelLabel is the level name shown in the editor header.
+func PatchesEditorLevelLabel(l PatchesEditorLevel) string {
+	if l == PatchesEditorLevelDeployment {
+		return "Deployment"
+	}
+	return "Config"
+}
+
+// patchTextarea renders a textarea whose value is exactly content: the
+// leading newline is dropped by the HTML parser, so content's own leading
+// newline survives.
+func patchTextarea(name string, content string, format string) templ.Component {
+	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		_, err := io.WriteString(w, `<textarea name="`+html.EscapeString(name)+`" rows="8" spellcheck="false" data-patch-content data-patch-format="`+
+			html.EscapeString(format)+`" class="textarea textarea-bordered font-mono text-xs w-full">`+"\n"+html.EscapeString(content)+`</textarea>`)
+		return err
+	})
+}
+
+// PatchesEditorPage is the full-page patch editor.
+templ PatchesEditorPage(data PatchesEditorData) {
+	@components.WorkspaceLayout(data.Workspace) {
+		@components.LevelPath(data.Path)
+		<div class="mb-4">
+			<p class="text-xs uppercase text-base-content/60">{ PatchesEditorLevelLabel(data.Level) } file patches</p>
+			<h1 class="text-2xl font-semibold">{ data.OwnerName }</h1>
+		</div>
+		<div class="flex flex-col lg:flex-row gap-4">
+			@patchesEditorFiles(data)
+			<div class="flex-1 min-w-0">
+				@PatchesEditorForm(data)
+			</div>
+		</div>
+	}
+}
+
+// patchesEditorFiles is the file switcher; leaving a dirty draft asks first.
+templ patchesEditorFiles(data PatchesEditorData) {
+	<nav class="lg:w-64 shrink-0" data-testid="patches-editor-files">
+		<p class="text-xs uppercase text-base-content/60 mb-2">Files</p>
+		if len(data.Files) == 0 {
+			<p class="text-sm text-base-content/60">This game has no config files.</p>
+		}
+		<ul class="menu menu-sm bg-base-100 rounded-box border border-base-300 w-full">
+			for _, f := range data.Files {
+				<li>
+					<a
+						href={ templ.SafeURL(f.URL) }
+						data-editor-scope-switch
+						data-file-strategy={ fmt.Sprint(f.StrategyID) }
+						if f.Active {
+							class="menu-active"
+							aria-current="page"
+						}
+					>
+						<span class="font-mono text-xs truncate">{ f.TargetPath }</span>
+						<span class="badge badge-sm badge-ghost">{ f.Format }</span>
+					</a>
+				</li>
+			}
+		</ul>
+	</nav>
+}
+
+// PatchesEditorForm is the swappable editor scope: save, discard and
+// re-render after a rejected save all replace this form.
+templ PatchesEditorForm(data PatchesEditorData) {
+	@components.EditorFrame(data.Frame) {
+		<div class="flex flex-wrap items-center gap-2 mb-3">
+			<span class="font-mono text-sm">{ data.TargetPath }</span>
+			if data.FileFormat != "" {
+				<span class="badge badge-sm badge-ghost">{ data.FileFormat }</span>
+			}
+			<span class="text-sm text-base-content/60">{ data.FileName }</span>
+			<span class="ml-auto text-xs text-base-content/60">v{ fmt.Sprint(data.Frame.Version) }</span>
+			@components.UnsupportedControl("History")
+		</div>
+		<div role="alert" class="alert alert-soft alert-error mb-3 text-sm hidden" data-patch-parse-error></div>
+		<input type="hidden" name="patch_count" value={ fmt.Sprint(len(data.Patches)) }/>
+		if len(data.Patches) == 0 {
+			<p class="text-sm text-base-content/60 mb-3" data-testid="patches-editor-empty">No patches on this file at this level.</p>
+		}
+		<div data-testid="patches-editor-patches" class="flex flex-col gap-3">
+			for i, p := range data.Patches {
+				@patchEditorCard(data, i, p)
+			}
+		</div>
+		<div class="mt-3">
+			<button type="submit" name="op" value="add" class="btn btn-sm btn-ghost" data-testid="patches-editor-add">Add patch</button>
+		</div>
+		@patchParseCheck()
+	}
+}
+
+templ patchEditorCard(data PatchesEditorData, i int, p PatchEditorRow) {
+	<div class="card bg-base-100 border border-base-300" data-patch-index={ fmt.Sprint(i) }>
+		<div class="card-body p-3 gap-2">
+			<input type="hidden" name={ PatchFieldName(i, "id") } value={ fmt.Sprint(p.PatchID) }/>
+			<input type="hidden" name={ PatchFieldName(i, "format") } value={ p.Format }/>
+			if p.CRLF {
+				<input type="hidden" name={ PatchFieldName(i, "crlf") } value="true"/>
+			}
+			<div class="flex flex-wrap items-end gap-2">
+				<label class="form-control w-20">
+					<span class="label-text text-xs">Order</span>
+					<input type="number" name={ PatchFieldName(i, "order") } value={ fmt.Sprint(p.Order) } class="input input-sm input-bordered"/>
+				</label>
+				<label class="form-control flex-1 min-w-40">
+					<span class="label-text text-xs">Label</span>
+					<input type="text" name={ PatchFieldName(i, "label") } value={ p.Label } class="input input-sm input-bordered"/>
+				</label>
+				<label class="label cursor-pointer gap-2">
+					<input type="checkbox" name={ PatchFieldName(i, "disabled") } value="true" checked?={ p.Disabled } class="checkbox checkbox-sm"/>
+					<span class="label-text text-sm">Disabled</span>
+				</label>
+				<label class="label cursor-pointer gap-2">
+					<input type="checkbox" name={ PatchFieldName(i, "remove") } value="true" checked?={ p.Removed } class="checkbox checkbox-sm checkbox-error"/>
+					<span class="label-text text-sm">Delete</span>
+				</label>
+			</div>
+			<div class="flex flex-wrap items-end gap-2">
+				<label class="form-control min-w-48">
+					<span class="label-text text-xs">Target volume</span>
+					<select name={ PatchFieldName(i, "volume_id") } class="select select-sm select-bordered">
+						<option value="0" selected?={ p.VolumeID == 0 }>File's own path</option>
+						for _, v := range data.Volumes {
+							<option value={ fmt.Sprint(v.VolumeID) } selected?={ p.VolumeID == v.VolumeID }>{ v.Name }</option>
+						}
+					</select>
+				</label>
+				<label class="form-control flex-1 min-w-48">
+					<span class="label-text text-xs">Path in volume</span>
+					<input type="text" name={ PatchFieldName(i, "path_override") } value={ p.PathOverride } placeholder={ data.TargetPath } class="input input-sm input-bordered font-mono"/>
+				</label>
+			</div>
+			@patchTextarea(PatchFieldName(i, "content"), p.Content, data.FileFormat)
+		</div>
+	</div>
+}
+
+// patchParseCheck parses JSON and YAML patch content as typed and disables
+// Save while any enabled patch would not parse.
+templ patchParseCheck() {
+	<script data-patch-parse-check>
+(function() {
+  const self = document.currentScript;
+  const form = self && self.closest('form[data-editor-scope]');
+  if (!form) return;
+  const alertBox = form.querySelector('[data-patch-parse-error]');
+
+  // Minimal YAML structure check: tabs in indentation, unbalanced flow
+  // brackets and unterminated quotes are rejected.
+  function checkYAML(text) {
+    const lines = text.split(/\r?\n/);
+    for (let n = 0; n < lines.length; n++) {
+      const line = lines[n];
+      if (/^ *\t/.test(line)) return 'line ' + (n + 1) + ': tab in indentation';
+      const body = line.replace(/(^|\s)#.*$/, '');
+      let depth = 0, quote = '';
+      for (const ch of body) {
+        if (quote) { if (ch === quote) quote = ''; continue; }
+        if (ch === '"' || ch === "'") { quote = ch; continue; }
+        if (ch === '[' || ch === '{') depth++;
+        if (ch === ']' || ch === '}') depth--;
+        if (depth < 0) return 'line ' + (n + 1) + ': unbalanced bracket';
+      }
+      if (quote) return 'line ' + (n + 1) + ': unterminated quote';
+    }
+    return '';
+  }
+  function check(area) {
+    const format = area.getAttribute('data-patch-format');
+    const text = area.value;
+    if (!text.trim()) return '';
+    if (format === 'json') {
+      try { JSON.parse(text); return ''; } catch (e) { return e.message; }
+    }
+    if (format === 'yaml') return checkYAML(text);
+    return '';
+  }
+  function update() {
+    const problems = [];
+    form.querySelectorAll('[data-patch-index]').forEach(function(card) {
+      const area = card.querySelector('textarea[data-patch-content]');
+      const disabled = card.querySelector('input[name$=".disabled"]');
+      const removed = card.querySelector('input[name$=".remove"]');
+      if (!area || (disabled && disabled.checked) || (removed && removed.checked)) return;
+      const msg = check(area);
+      if (msg) problems.push('Patch ' + (Number(card.getAttribute('data-patch-index')) + 1) + ' does not parse: ' + msg);
+    });
+    if (alertBox) {
+      alertBox.textContent = problems.join(' ');
+      alertBox.classList.toggle('hidden', problems.length === 0);
+    }
+    form.toggleAttribute('data-patch-parse-invalid', problems.length > 0);
+    if (problems.length > 0) {
+      form.querySelectorAll('[data-editor-save]').forEach(function(b) { b.disabled = true; });
+    }
+  }
+  // Runs after the save-safety tracker, which re-enables Save on edit.
+  form.addEventListener('input', function() { setTimeout(update, 0); });
+  form.addEventListener('change', function() { setTimeout(update, 0); });
+  // Blocks a save (not Add patch) while a patch does not parse.
+  form.addEventListener('htmx:confirm', function(e) {
+    update();
+    const trigger = e.detail && e.detail.triggeringEvent;
+    const submitter = trigger && trigger.submitter;
+    if (form.hasAttribute('data-patch-parse-invalid') && !(submitter && submitter.value === 'add')) e.preventDefault();
+  });
+  update();
+})();
+	</script>
+}

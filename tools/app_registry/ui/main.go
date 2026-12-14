@@ -198,7 +198,7 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 
 	// Forwards the logged-in user's own access token on every registry
 	// call (FR-40) — no service account credentials of the UI's own.
-	userAuthOpt := grpcauth.NewUserTokenDialOption(grpcauth.AuthMode(config.GRPCAuthMode))
+	userAuthOpt := grpcauth.NewOptionalUserTokenDialOption(grpcauth.AuthMode(config.GRPCAuthMode))
 
 	registry, err := NewRegistryClient(ctx, config.RegistryAPIURL, userAuthOpt)
 	if err != nil {
@@ -368,6 +368,9 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/auth/login", app.auth.HandleLogin)
 	mux.HandleFunc("/auth/callback", app.auth.HandleCallback)
 	mux.HandleFunc("/auth/logout", app.auth.HandleLogout)
+	// Anonymous binary resolver (plain HTTPS, no gRPC client needed).
+	mux.HandleFunc("GET /binaries", app.handleBinaryList)
+	mux.HandleFunc("GET /binaries/{domain}/{app}", app.handleBinaryResolve)
 
 	// Protected routes.
 	mux.HandleFunc("/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDashboard)))

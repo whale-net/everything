@@ -93,8 +93,8 @@ func TestHandleSGCUpdatePorts_AddBinding_PersistsViaAPI(t *testing.T) {
 
 	// Visible via API: the response config carries the persisted binding,
 	// the same surface ListServerGameConfigs/GetServerGameConfig serve.
-	if got := w.Header().Get("HX-Redirect"); got != "/sgc/7" {
-		t.Errorf("HX-Redirect = %q, want /sgc/7 (non-HTMX requests redirect too)", got)
+	if got := w.Header().Get("HX-Redirect"); got != "/deployments/7?tab=settings" {
+		t.Errorf("HX-Redirect = %q, want /deployments/7?tab=settings (non-HTMX requests redirect too)", got)
 	}
 }
 
@@ -211,12 +211,12 @@ func TestHandleSGCUpdatePorts_PlainFormPost_RedirectsBack(t *testing.T) {
 	w := httptest.NewRecorder()
 	app.handleSGCUpdatePorts(w, req, "7")
 
-	// A no-JS form submit is redirected back to the SGC page (303).
+	// A no-JS form submit is redirected back to the Deployment Settings tab (303).
 	if w.Code != http.StatusSeeOther {
 		t.Errorf("status = %d, want %d", w.Code, http.StatusSeeOther)
 	}
-	if loc := w.Header().Get("Location"); loc != "/sgc/7" {
-		t.Errorf("Location = %q, want /sgc/7", loc)
+	if loc := w.Header().Get("Location"); loc != "/deployments/7?tab=settings" {
+		t.Errorf("Location = %q, want /deployments/7?tab=settings", loc)
 	}
 	if len(api.updates) != 1 {
 		t.Fatalf("UpdateServerGameConfig calls = %d, want 1", len(api.updates))
@@ -240,5 +240,23 @@ func TestHandleSGCUpdatePorts_InvalidSGCID(t *testing.T) {
 	app.handleSGCUpdatePorts(w, req, "abc")
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want %d", w.Code, http.StatusBadRequest)
+	}
+}
+
+// /sgc/{id}/update-ports is a live write behind the Deployment page ports
+// editor, not a retired redirect.
+func TestHandleSGCRoutes_UpdatePortsWrites(t *testing.T) {
+	api := &fakePortsManManAPIClient{}
+	app := newPortsTestApp(api)
+	form := url.Values{"port_bindings_json": {`[{"container_port":2456,"host_port":32456,"protocol":"UDP"}]`}}
+	req := httptest.NewRequest(http.MethodPost, "/sgc/7/update-ports", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	app.handleSGCRoutes(w, req)
+	if len(api.updates) != 1 || len(api.updates[0].GetPortBindings()) != 1 {
+		t.Fatalf("UpdateServerGameConfig calls = %d, want 1 with the posted binding", len(api.updates))
+	}
+	if loc := w.Header().Get("Location"); loc != "/deployments/7?tab=settings" {
+		t.Errorf("Location = %q, want /deployments/7?tab=settings", loc)
 	}
 }

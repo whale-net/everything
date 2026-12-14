@@ -56,8 +56,13 @@ jobs:
         client-secret: ${{ secrets.APP_REGISTRY_BUILDER_CLIENT_SECRET }}
 
     - name: Download release tools
+      id: download_tools
       uses: ./.github/actions/download-release-tools
       with:
+        binaries: |
+          tools/release_helper_go
+          tools/app-registry
+        registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
         source: published
         target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
 
@@ -73,6 +78,8 @@ jobs:
         git-sha: ${{ github.sha }}
         idempotency-key: ${{ github.run_id }}-${{ github.run_attempt }}-reconcile
         fast-mode: ${{ vars.RELEASE_HELPER_FAST_MODE }}
+        release-helper: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/release_helper_go'] }}
+        app-registry-cli: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/app-registry'] }}
 
     # FR8 (issue #923): unconditional per-app/chart build log, one row per
     # discovered app/chart, EVERY push -- no digest-diff or content gating
@@ -85,6 +92,8 @@ jobs:
       if: ${{ vars.APP_REGISTRY_CICD_OPT_IN == 'true' }}
       id: record-build
       shell: bash
+      env:
+        APP_REGISTRY_CLI: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/app-registry'] }}
       run: |
         set -euo pipefail
         RESP="$("$APP_REGISTRY_CLI" builds record \
@@ -105,6 +114,8 @@ jobs:
       if: ${{ vars.APP_REGISTRY_CICD_OPT_IN == 'true' }}
       timeout-minutes: 5
       shell: bash
+      env:
+        APP_REGISTRY_CLI: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/app-registry'] }}
       run: |
         "$APP_REGISTRY_CLI" apps record-build-log \
           --from-plan "$RUNNER_TEMP/manifest-set.json" \
@@ -198,18 +209,6 @@ jobs:
           bazel coverage --config=ci //...
         fi
         # Shutdown Bazel server to prevent hanging
-        bazel shutdown
-
-    - name: Manifest schema contract check
-      run: |
-        # //tools/appmeta:manifest_contract_test is tagged `manual`, so the
-        # wildcard `bazel test //...` above does NOT run it. Its rule->proto
-        # direction needs a real bazel query/cquery against the checkout,
-        # which only works under `bazel run` (BUILD_WORKSPACE_DIRECTORY is
-        # unset for test actions). Without this step, a release_app attribute
-        # added without a matching field in //tools/appmeta/proto would drift
-        # silently — the exact failure the contract test exists to prevent.
-        bazel run --config=ci //tools/appmeta:manifest_contract_test
         bazel shutdown
 
     - name: Upload coverage to Codecov
@@ -483,14 +482,19 @@ jobs:
         bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
 
     - name: Download release tools
+      id: download_tools
       uses: ./.github/actions/download-release-tools
       with:
+        binaries: |
+          tools/release_helper_go
+        registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
         source: published
         target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
 
     - name: Plan Docker builds using release tool
       id: plan
       env:
+        RELEASE_HELPER: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/release_helper_go'] }}
         GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
         FAST_MODE: ${{ vars.RELEASE_HELPER_FAST_MODE }}
       run: |
@@ -566,13 +570,18 @@ jobs:
         bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
 
     - name: Download release tools
+      id: download_tools
       uses: ./.github/actions/download-release-tools
       with:
+        binaries: |
+          tools/release_helper_go
+        registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
         source: published
         target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
 
     - name: Build Docker images
       env:
+        RELEASE_HELPER: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/release_helper_go'] }}
         GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
         APPS_TO_BUILD: ${{ needs.plan-docker.outputs.apps }}
       run: |

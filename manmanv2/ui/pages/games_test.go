@@ -139,12 +139,12 @@ func TestOverviewDeploymentContent_ConsoleCommandsAndCustomize(t *testing.T) {
 		t.Errorf("expected no ambiguous '>Actions<' link text, got: %s", body)
 	}
 
-	// 3. Customize control and its deployment settings blade are present.
+	// 3. Customize links to the Deployment page's Settings tab.
 	if !strings.Contains(body, ">Customize<") {
-		t.Errorf("expected 'Customize' button, got: %s", body)
+		t.Errorf("expected 'Customize' link, got: %s", body)
 	}
-	if !strings.Contains(body, `data-open-blade-template="deployment-settings-blade-template-10"`) {
-		t.Errorf("expected Customize to open the deployment settings blade template, got: %s", body)
+	if !strings.Contains(body, `href="/deployments/10?tab=settings"`) {
+		t.Errorf("expected Customize to link to the Deployment Settings tab, got: %s", body)
 	}
 
 	// 4. Diagnostics link to live output/logs is present.

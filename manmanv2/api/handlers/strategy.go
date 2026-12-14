@@ -189,6 +189,8 @@ func (h *ConfigurationStrategyHandler) GetSessionConfiguration(ctx context.Conte
 			sgcPatches = nil
 		}
 
+		gcPatches, sgcPatches = enabledPatches(gcPatches), enabledPatches(sgcPatches)
+
 		// Concatenate all patches in cascade order: GC patches first, then SGC patches
 		// Each group is already ordered by patch_order; SGC patches override GC patches
 		allPatches := append(gcPatches, sgcPatches...)
@@ -278,6 +280,17 @@ func defaultPatchFormatForStrategyType(strategyType string) string {
 	default:
 		return manman.PatchFormatTemplate
 	}
+}
+
+// enabledPatches drops disabled patches, which are kept but never rendered.
+func enabledPatches(patches []*manman.ConfigurationPatch) []*manman.ConfigurationPatch {
+	out := patches[:0:0]
+	for _, p := range patches {
+		if !p.Disabled {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // joinPatchContents concatenates non-nil patch contents with newline separators.

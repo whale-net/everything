@@ -21,7 +21,7 @@ it's shaped that way.
 
 | Job | Runs on | What it does |
 |-----|---------|--------------|
-| `test` (Test) | PRs and `main` | On PRs: runs `bazel coverage --config=ci` on only the tests affected by the diff against `main`'s tip, found with `release_helper changed-targets`. On `main`: runs `bazel coverage --config=ci //...`. Then runs `//tools/appmeta:manifest_contract_test` and uploads coverage to Codecov |
+| `test` (Test) | PRs and `main` | On PRs: runs `bazel coverage --config=ci` on only the tests affected by the diff against `main`'s tip, found with `release_helper changed-targets`. On `main`: runs `bazel coverage --config=ci //...`. Then uploads coverage to Codecov |
 | `test-database` (Test Database Integration) | PRs and `main` | `manual`-tagged tests that need Docker: everything depending on `//libs/go/dbtest`, plus `//libs/go/s3:s3_integration_test`. Narrowed to affected targets on PRs |
 | `test-container-arch` (Test Container Architecture) | `main` only | `bazel test //tools/scripts:test_cross_compilation`, which checks each platform variant of the image index has the right wheels (see [DOCKER.md](DOCKER.md#gotchas)) |
 | `reconcile-app-registry` | `main` only | Downloads release tools. When `APP_REGISTRY_CICD_OPT_IN` is `true`, it also reconciles every app and chart into the App Registry and records a build log row for each. Not `continue-on-error`: a registry outage turns `main` red |
@@ -80,9 +80,12 @@ The release workflows and `ci.yml` don't build `release_helper_go` or the
 `app-registry` CLI on every run. They download prebuilt, checksum-verified
 binaries with
 [`download-release-tools`](../.github/actions/download-release-tools/action.yml).
-The version is whatever is currently promoted in the App Registry for
-`APP_REGISTRY_BUILDER_ENV`. That action sets `$RELEASE_HELPER` and
-`$APP_REGISTRY_CLI` for later steps.
+Callers name the binaries they need (`binaries: tools/release_helper_go
+tools/app-registry`), and the action resolves each `<domain>/<app>` through the
+registry's HTTPS endpoint (`vars.APP_REGISTRY_UI_URL`): the version promoted for
+`APP_REGISTRY_BUILDER_ENV` (or a `versions:` override), verified against the
+published SHA-256. It outputs `paths`, a JSON map of `<domain>/<app>` to the
+binary's path; callers read it with `fromJSON`.
 
 In `release.yml` and `release-v2.yml`, a `build-release-tools` job probes
 once whether the prebuilt binaries are actually fetchable. If they aren't,

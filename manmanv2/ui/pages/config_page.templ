@@ -1,0 +1,309 @@
+package pages
+
+import (
+	"fmt"
+
+	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
+)
+
+// ConfigOverride is a deployment that overrides one config setting.
+type ConfigOverride struct {
+	SGCID      int64
+	ServerName string
+	Value      string
+}
+
+// ConfigSetting is one config field shown on the Config page with its source
+// level and the deployments that override it.
+type ConfigSetting struct {
+	Key       string
+	Value     string
+	Source    components.SettingSource
+	Overrides []ConfigOverride
+}
+
+// ConfigDeploymentRow is one deployment of the config.
+type ConfigDeploymentRow struct {
+	SGCID         int64
+	ServerName    string
+	Status        string
+	OverrideCount int
+}
+
+// ConfigFileEntry is one config-file strategy with a patch editor.
+type ConfigFileEntry struct {
+	StrategyID int64
+	Name       string
+	TargetPath string
+	Format     string
+}
+
+// ConfigPageData drives the M10 Config page.
+type ConfigPageData struct {
+	Layout      components.LayoutData
+	Game        *manmanpb.Game
+	Config      *manmanpb.GameConfig
+	IsAdmin     bool
+	Settings    []ConfigSetting
+	EnvVars     []ConfigSetting
+	Deployments []ConfigDeploymentRow
+	Files       []ConfigFileEntry
+	Servers     []*manmanpb.Server
+	DeployError string
+}
+
+// configLevelPath is "Games > game > config" for the Config page.
+func configLevelPath(game *manmanpb.Game, cfg *manmanpb.GameConfig) []components.LevelPathItem {
+	return []components.LevelPathItem{
+		{Level: components.LevelGame, Name: game.GetName(), URL: components.GamePageURL(game.GetGameId())},
+		{Level: components.LevelConfig, Name: cfg.GetName(), URL: components.ConfigPageURL(game.GetGameId(), cfg.GetConfigId())},
+	}
+}
+
+func configSubURL(data ConfigPageData, sub string) string {
+	return components.ConfigPageURL(data.Game.GetGameId(), data.Config.GetConfigId()) + "/" + sub
+}
+
+func overrideCountLabel(n int) string {
+	switch n {
+	case 0:
+		return "As-is"
+	case 1:
+		return "1 override"
+	default:
+		return fmt.Sprintf("%d overrides", n)
+	}
+}
+
+func settingDisplay(v string) string {
+	if v == "" {
+		return "Not set"
+	}
+	return v
+}
+
+// ConfigPage renders one config in the workspace shell.
+templ ConfigPage(data ConfigPageData) {
+	@components.WorkspaceLayout(components.WorkspaceData{Layout: data.Layout, Active: components.SectionGames}) {
+		@components.LevelPath(configLevelPath(data.Game, data.Config))
+		<header class="flex flex-wrap items-center gap-2 mb-6">
+			@components.LevelDot(components.LevelConfig)
+			<span class="text-xs uppercase text-base-content/60">Config</span>
+			<h1 class="text-2xl font-semibold">{ data.Config.GetName() }</h1>
+			<span class="text-sm text-base-content/60">{ deploymentCountLabel(len(data.Deployments)) }</span>
+			<div class="ml-auto flex items-center gap-2">
+				@components.UnsupportedControl("History")
+			</div>
+		</header>
+		if data.DeployError != "" {
+			<div role="alert" class="alert alert-error mb-4">{ data.DeployError }</div>
+		}
+		<div class="grid gap-6 lg:grid-cols-3">
+			<div class="lg:col-span-2 space-y-6">
+				@configPageSettings(data)
+				@configPageEnv(data)
+				@configPageFiles(data)
+				@configPageEditors(data)
+				if data.IsAdmin {
+					@configPageDangerZone(data)
+				}
+			</div>
+			<div class="space-y-6">
+				@configPageDeployments(data)
+				@configPageWhereSettingsLive()
+			</div>
+		</div>
+	}
+}
+
+templ configOverrides(overrides []ConfigOverride) {
+	if len(overrides) == 0 {
+		<span class="text-base-content/60">None</span>
+	} else {
+		<ul class="space-y-1">
+			for _, o := range overrides {
+				<li data-override-sgc={ fmt.Sprint(o.SGCID) }>
+					<a href={ templ.SafeURL(components.DeploymentPageURL(o.SGCID)) } class="link link-hover inline-flex items-center gap-1">
+						@components.LevelDot(components.LevelDeployment)
+						<span>{ o.ServerName }</span>
+					</a>
+					<span class="font-mono text-xs">= { o.Value }</span>
+				</li>
+			}
+		</ul>
+	}
+}
+
+templ configPageSettings(data ConfigPageData) {
+	<section id="config-settings" class="card bg-base-100 border border-base-300">
+		<div class="card-body">
+			<h2 class="card-title text-base">Runtime and ports</h2>
+			<table class="table table-sm">
+				<thead>
+					<tr><th>Setting</th><th>Value</th><th>Source</th><th>Overridden by</th></tr>
+				</thead>
+				<tbody>
+					for _, s := range data.Settings {
+						<tr data-setting={ s.Key }>
+							<td>{ s.Key }</td>
+							<td class="font-mono text-xs break-all">{ settingDisplay(s.Value) }</td>
+							<td>
+								@components.SourceBadge(s.Source)
+							</td>
+							<td class="text-sm">
+								@configOverrides(s.Overrides)
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+			if data.IsAdmin {
+				<details id="config-edit" class="mt-2">
+					<summary class="btn btn-sm btn-ghost">Edit config</summary>
+					<form hx-post={ configSubURL(data, "edit") } hx-swap="none" class="space-y-2 mt-2">
+						<input type="text" name="name" value={ data.Config.GetName() } required class="input input-sm input-bordered w-full" aria-label="Name"/>
+						<input type="text" name="image" value={ data.Config.GetImage() } required class="input input-sm input-bordered w-full font-mono" aria-label="Image"/>
+						<input type="text" name="args_template" value={ data.Config.GetArgsTemplate() } class="input input-sm input-bordered w-full font-mono" placeholder="Args" aria-label="Args"/>
+						<button type="submit" class="btn btn-sm btn-primary">Save config</button>
+					</form>
+				</details>
+			}
+		</div>
+	</section>
+}
+
+templ configPageEnv(data ConfigPageData) {
+	<section id="config-env" class="card bg-base-100 border border-base-300">
+		<div class="card-body">
+			<h2 class="card-title text-base">Environment</h2>
+			if len(data.EnvVars) == 0 {
+				<p class="text-sm text-base-content/60">No environment variables.</p>
+			} else {
+				<table class="table table-sm">
+					<thead>
+						<tr><th>Variable</th><th>Value</th><th>Source</th><th>Overridden by</th></tr>
+					</thead>
+					<tbody>
+						for _, v := range data.EnvVars {
+							<tr data-env-key={ v.Key }>
+								<td class="font-mono text-xs">{ v.Key }</td>
+								<td class="font-mono text-xs break-all">{ v.Value }</td>
+								<td>
+									@components.SourceBadge(v.Source)
+								</td>
+								<td class="text-sm">
+									@configOverrides(v.Overrides)
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			}
+		</div>
+	</section>
+}
+
+templ configPageFiles(data ConfigPageData) {
+	<section id="config-files" class="card bg-base-100 border border-base-300">
+		<div class="card-body">
+			<h2 class="card-title text-base">Config files</h2>
+			if len(data.Files) == 0 {
+				<p class="text-sm text-base-content/60">This game has no config files.</p>
+			} else {
+				<ul class="space-y-2">
+					for _, f := range data.Files {
+						<li class="flex flex-wrap items-center gap-2" data-file-strategy={ fmt.Sprint(f.StrategyID) }>
+							<span class="font-mono text-xs">{ f.TargetPath }</span>
+							<span class="badge badge-sm badge-ghost">{ f.Format }</span>
+							<span class="text-sm text-base-content/60">{ f.Name }</span>
+							<span class="ml-auto">
+								<a href={ templ.SafeURL(components.ConfigPatchesEditorURL(data.Game.GetGameId(), data.Config.GetConfigId(), f.StrategyID)) } class="btn btn-sm btn-ghost" data-testid="config-file-patches-link">Edit patches</a>
+							</span>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	</section>
+}
+
+templ configPageEditors(data ConfigPageData) {
+	<section id="config-editors" class="card bg-base-100 border border-base-300">
+		<div class="card-body">
+			<h2 class="card-title text-base">Actions and volumes</h2>
+			<p class="text-sm text-base-content/60">Game commands shown on every deployment of this config, and the folders each deployment keeps.</p>
+			<div class="flex flex-wrap gap-2">
+				<a id="config-actions-link" href={ templ.SafeURL(components.ConfigActionsEditorURL(data.Game.GetGameId(), data.Config.GetConfigId())) } class="btn btn-sm btn-ghost">Edit actions</a>
+				<a id="config-volumes-link" href={ templ.SafeURL(components.ConfigVolumesEditorURL(data.Game.GetGameId(), data.Config.GetConfigId())) } class="btn btn-sm btn-ghost">Edit volumes</a>
+			</div>
+		</div>
+	</section>
+}
+
+templ configPageDeployments(data ConfigPageData) {
+	<section id="config-deployments" class="card bg-base-100 border border-base-300">
+		<div class="card-body">
+			<h2 class="card-title text-base">Deployments</h2>
+			if len(data.Deployments) == 0 {
+				<p class="text-sm text-base-content/60">Not deployed yet.</p>
+			} else {
+				<ul class="space-y-1">
+					for _, d := range data.Deployments {
+						<li class="flex items-center gap-2" data-deployment={ fmt.Sprint(d.SGCID) }>
+							<a href={ templ.SafeURL(components.DeploymentPageURL(d.SGCID)) } class="link link-hover inline-flex items-center gap-1">
+								@components.LevelDot(components.LevelDeployment)
+								<span>{ d.ServerName }</span>
+							</a>
+							@components.StatusBadge(d.Status)
+							<span class="ml-auto text-xs text-base-content/60">{ overrideCountLabel(d.OverrideCount) }</span>
+						</li>
+					}
+				</ul>
+			}
+			if data.IsAdmin && len(data.Servers) > 0 {
+				<form id="config-deploy" method="POST" action={ templ.SafeURL(configSubURL(data, "deploy")) } class="flex gap-2 mt-2">
+					<select name="server_id" required class="select select-sm select-bordered flex-1" aria-label="Server">
+						<option value="">Deploy to a server...</option>
+						for _, s := range data.Servers {
+							<option value={ fmt.Sprint(s.GetServerId()) }>{ s.GetName() }</option>
+						}
+					</select>
+					<button type="submit" class="btn btn-sm btn-primary">Deploy</button>
+				</form>
+			}
+		</div>
+	</section>
+}
+
+templ configPageWhereSettingsLive() {
+	<section id="config-where-settings-live" class="card bg-base-100 border border-base-300">
+		<div class="card-body">
+			<h2 class="card-title text-base">Where settings live</h2>
+			<div class="flex flex-wrap gap-1">
+				@components.SourceBadge(components.SourceGameDefault)
+				@components.SourceBadge(components.SourceConfig)
+				@components.SourceBadge(components.SourceDeploymentOverride)
+			</div>
+			<p class="text-sm text-base-content/60">Edit here to change every deployment. Override on a deployment page to change one.</p>
+		</div>
+	</section>
+}
+
+// configPageDangerZone keeps Delete behind an explicit confirm step.
+templ configPageDangerZone(data ConfigPageData) {
+	<section id="danger-zone" x-data="{ confirmDelete: false }" class="card bg-base-100 border border-error/40">
+		<div class="card-body">
+			<h2 class="card-title text-base text-error">Danger zone</h2>
+			<p class="text-sm text-base-content/60">Delete { data.Config.GetName() } and its deployments. This cannot be undone.</p>
+			<div>
+				<button type="button" x-show="!confirmDelete" @click="confirmDelete = true" class="btn btn-sm btn-error btn-outline">Delete config</button>
+				<div id="config-delete-confirm" x-show="confirmDelete" x-cloak class="flex items-center gap-2">
+					<span class="text-sm text-error font-medium">Delete { data.Config.GetName() }?</span>
+					<button type="button" hx-post={ configSubURL(data, "delete") } hx-swap="none" class="btn btn-sm btn-error">Yes, delete config</button>
+					<button type="button" @click="confirmDelete = false" class="btn btn-sm btn-ghost">Cancel</button>
+				</div>
+			</div>
+		</div>
+	</section>
+}
