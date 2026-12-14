@@ -264,7 +264,7 @@ func TestHandleWorkshopPage_AttachedToAndInstalledCounts(t *testing.T) {
 	}
 	row := body[strings.Index(body, `data-addon-id="10"`):]
 	row = row[:strings.Index(row, "</tr>")]
-	for _, want := range []string{"Essential Map", "4.2 MB", "badge-error", "1 of 2", "1 failed", `href="/workshop?tab=installs"`} {
+	for _, want := range []string{"Essential Map", "4.2 MB", "badge-error", "1 of 2", "1 failed", `href="/workshop?tab=installs&amp;game_id=1"`} {
 		if !strings.Contains(row, want) {
 			t.Errorf("expected %q in the addon row, got: %s", want, row)
 		}
