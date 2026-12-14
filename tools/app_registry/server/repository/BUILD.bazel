@@ -4,6 +4,7 @@ go_library(
     name = "repository",
     srcs = [
         "blob.go",
+        "firmware_provenance.go",
         "models.go",
         "promotability.go",
         "repository.go",

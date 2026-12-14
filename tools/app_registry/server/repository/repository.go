@@ -259,6 +259,17 @@ type ArtifactRepository interface {
 	UpsertVersionBlobRef(ctx context.Context, ref VersionBlobRef) error
 	// ListVersionBlobRefs returns an artifact's blob refs ordered by role.
 	ListVersionBlobRefs(ctx context.Context, artifactID string) ([]VersionBlobRef, error)
+	// InsertFirmwareProvenance records provenance for a firmware artifact.
+	// ErrAlreadyExists on a repeated artifact or (app, build_number);
+	// ErrFailedPrecondition if the artifact or app is missing. There is no update path.
+	InsertFirmwareProvenance(ctx context.Context, p FirmwareProvenance) error
+	// GetFirmwareProvenanceByBuild returns the record for (app, build), or ErrNotFound.
+	GetFirmwareProvenanceByBuild(ctx context.Context, appID string, build int64) (*FirmwareProvenance, error)
+	// GetFirmwareProvenanceBySHA256 returns the record with image_sha256, or ErrNotFound.
+	GetFirmwareProvenanceBySHA256(ctx context.Context, sha256 string) (*FirmwareProvenance, error)
+	// ListFirmwareProvenanceAfterBuild returns up to limit records of the app with
+	// build_number > cursor, ascending by numeric build_number.
+	ListFirmwareProvenanceAfterBuild(ctx context.Context, appID string, cursor int64, limit int) ([]FirmwareProvenance, error)
 	// ListBinaryArtifactsByApp returns published binary artifacts of the app
 	// (domain, name) with their platforms, newest first.
 	ListBinaryArtifactsByApp(ctx context.Context, domain, name string) ([]BinaryArtifact, error)

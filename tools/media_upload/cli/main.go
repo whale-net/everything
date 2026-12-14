@@ -33,6 +33,9 @@ func run(args []string) error {
 	markdown := fs.Bool("markdown", false, "print a Markdown image/link instead of the bare URL")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: media-upload [flags] <file>")
+		fmt.Fprintln(os.Stderr, "\nUploads <file> and prints its public URL.")
+		fmt.Fprintln(os.Stderr, "Auth: MEDIA_UPLOAD_TOKEN, or MEDIA_UPLOAD_TOKEN_URL + MEDIA_UPLOAD_CLIENT_ID + MEDIA_UPLOAD_CLIENT_SECRET.")
+		fmt.Fprintln(os.Stderr, "Example: media-upload --markdown --temporary screenshot.png\n\nFlags:")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {

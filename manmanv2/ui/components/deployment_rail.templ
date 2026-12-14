@@ -1,0 +1,76 @@
+package components
+
+import "fmt"
+
+// DeploymentRail is the shared deployment right rail: live status, where it
+// runs, the live session, last backup, and quick links the user's role can
+// open.
+templ DeploymentRail(data DeploymentRailData) {
+	<aside class="space-y-4" data-deployment-rail>
+		<div class="card bg-base-100 border border-base-300">
+			<dl class="card-body grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
+				<dt class="text-base-content/70">Status</dt>
+				<dd>
+					@StatusBadge(data.Status)
+				</dd>
+				if data.ServerName != "" {
+					<dt class="text-base-content/70">Server</dt>
+					<dd class="flex flex-wrap items-center gap-2">
+						@railLink(data.ServerName, data.ServerURL)
+						if data.ServerStatus != "" {
+							@StatusBadge(data.ServerStatus)
+						}
+					</dd>
+				}
+				if data.ConfigName != "" {
+					<dt class="text-base-content/70">Config</dt>
+					<dd>
+						@railLink(data.ConfigName, data.ConfigURL)
+					</dd>
+				}
+				<dt class="text-base-content/70">Live session</dt>
+				<dd data-rail-live-session>
+					if data.LiveSession != nil {
+						<a class="link" href={ templ.SafeURL(SessionURL(data.LiveSession.GetSessionId())) }>Session { fmt.Sprint(data.LiveSession.GetSessionId()) }</a>
+					} else {
+						<span class="text-base-content/70">Not running</span>
+					}
+				</dd>
+				if up := data.UpFor(); up != "" {
+					<dt class="text-base-content/70">Up for</dt>
+					<dd>{ up }</dd>
+				}
+				<dt class="text-base-content/70">Last backup</dt>
+				<dd data-rail-last-backup>
+					if data.LastBackup != nil {
+						<a class="flex flex-wrap items-center gap-2 link-hover" href={ templ.SafeURL(data.LastBackup.URL) }>
+							@StatusBadge(data.LastBackup.Status)
+							<span class="text-base-content/70">
+								@TimeAgo(data.LastBackup.At)
+							</span>
+						</a>
+					} else {
+						<span class="text-base-content/70">Never</span>
+					}
+				</dd>
+			</dl>
+		</div>
+		if links := VisibleQuickLinks(data.Links, data.User); len(links) > 0 {
+			<nav class="card bg-base-100 border border-base-300" aria-label="Quick links">
+				<ul class="menu w-full" data-rail-links>
+					for _, l := range links {
+						<li><a href={ templ.SafeURL(l.URL) }>{ l.Label }</a></li>
+					}
+				</ul>
+			</nav>
+		}
+	</aside>
+}
+
+templ railLink(label, url string) {
+	if url != "" {
+		<a class="link" href={ templ.SafeURL(url) }>{ label }</a>
+	} else {
+		<span>{ label }</span>
+	}
+}

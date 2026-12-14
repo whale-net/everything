@@ -23,6 +23,9 @@ const (
 	RolePromoterStage = "app-registry-promoter-stage"
 	RolePromoterProd  = "app-registry-promoter-prod"
 	RoleAdmin         = "app-registry-admin"
+	// RoleFirmwarePublisher is held only by the CI firmware-publishing
+	// credential; it grants RecordFirmwareArtifact and nothing else.
+	RoleFirmwarePublisher = "app-registry-firmware-publisher"
 )
 
 // AllRoles lists every role this service defines. Used to build the
@@ -30,7 +33,7 @@ const (
 // dev-mode CI hold every role, and by tests that want an "authenticated as
 // everything" principal.
 func AllRoles() []string {
-	return []string{RoleBuilder, RolePromoterDev, RolePromoterStage, RolePromoterProd, RoleAdmin}
+	return []string{RoleBuilder, RolePromoterDev, RolePromoterStage, RolePromoterProd, RoleAdmin, RoleFirmwarePublisher}
 }
 
 // Require returns nil if ctx's claims hold role, codes.Unauthenticated if
