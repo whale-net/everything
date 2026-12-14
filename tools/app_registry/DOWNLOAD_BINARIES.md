@@ -8,8 +8,8 @@ themselves are fetched from public S3 with no further auth. CI uses this to get
 This page walks through the same flow by hand, using the `media-upload` CLI as
 the example.
 
-Binaries the registry can resolve today: `release_helper_go`, `app-registry`,
-`media-upload`. Anything else is rejected with `InvalidArgument`.
+A binary is named `<domain>/<app>`; any published binary resolves, and
+`ListBinaries` lists them. A bare name is rejected with `InvalidArgument`.
 
 ## What you need
 
@@ -55,7 +55,7 @@ VERSION=$(grpcurl -H "authorization: Bearer $TOKEN" -d '{"environment_key":"prod
 ```bash
 OS=linux ARCH=amd64   # linux|darwin, amd64|arm64
 RESP=$(grpcurl -H "authorization: Bearer $TOKEN" \
-  -d "{\"binary\":\"media-upload\",\"version\":\"$VERSION\",\"os\":\"$OS\",\"arch\":\"$ARCH\"}" \
+  -d "{\"binary\":\"tools/media-upload\",\"version\":\"$VERSION\",\"os\":\"$OS\",\"arch\":\"$ARCH\"}" \
   "$APP_REGISTRY_ADDRESS" appregistry.v1.ArtifactRegistry/ResolveBinaryURL)
 ```
 
@@ -94,7 +94,5 @@ Full variable list: [`tools/media_upload/ENV.md`](../media_upload/ENV.md).
 1. Add a `release_app` with `app_type = "cli"`, `domain = "tools"` and
    `app_name = "<binary>"` (see `tools/media_upload/cli/BUILD.bazel`). A release
    publishes `<binary>/<version>/<binary>-<os>-<arch>` and `checksums.txt` to S3.
-2. Add `"<binary>": "tools-<binary>"` to `binaryOwnerFullName` in
-   `server/handlers/artifact.go` and a test in
-   `server/handlers/resolve_binary_url_test.go`. Without this entry the RPC
-   refuses the name. Deploy the registry after merging.
+2. Nothing else: once a release records the binary, it resolves as
+   `<domain>/<app>`.
