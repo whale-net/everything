@@ -334,7 +334,32 @@ func TestServerNetwork_FailedRollbackReportsPartialSave(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d", code)
 	}
-	if !strings.Contains(body, "the port ranges were saved but the public address was not") || !strings.Contains(hdr.Get("HX-Trigger"), "public address was not") {
+	if !strings.Contains(body, "The port ranges were saved but the public address was not") || !strings.Contains(hdr.Get("HX-Trigger"), "public address was not") {
 		t.Errorf("partial save not reported: %s / %s", body, hdr.Get("HX-Trigger"))
+	}
+	if strings.Contains(body, "data-editor-save-failed") || strings.Contains(body, "Nothing was written") {
+		t.Errorf("partial save must not claim nothing was written: %s", body)
+	}
+	if !strings.Contains(body, "data-editor-validation-warnings") || !strings.Contains(body, `data-editor-dirty="true"`) || !strings.Contains(body, `value="203.0.113.70"`) {
+		t.Errorf("partial save must keep the address draft unsaved with a warning: %s", body)
+	}
+
+	// Re-post the rendered draft: Save again finishes the address.
+	base := ""
+	if i := strings.Index(body, `name="network_base" value="`); i >= 0 {
+		rest := body[i+len(`name="network_base" value="`):]
+		base = rest[:strings.Index(rest, `"`)]
+	}
+	if base == "" || base == form.Get("network_base") {
+		t.Fatalf("partial save must rebase the draft on the saved ranges, base = %q", base)
+	}
+	form.Set("network_base", base)
+	api.updateServerErr = nil
+	code, body, _ = postNetwork(t, api, form)
+	if code != http.StatusOK || strings.Contains(body, "Someone else changed") || strings.Contains(body, "data-editor-save-failed") {
+		t.Fatalf("Save again refused: %d %s", code, body)
+	}
+	if api.servers[0].GetHostPublicAddress() != "203.0.113.70" {
+		t.Errorf("Save again did not save the address: %v", api.servers[0])
 	}
 }

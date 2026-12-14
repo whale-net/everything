@@ -319,7 +319,14 @@ func (app *App) handleServerNetwork(w http.ResponseWriter, r *http.Request, serv
 		msg := actionErrorMessage(err, "save this host's network")
 		var partial *partialNetworkSaveError
 		if errors.As(err, &partial) {
-			msg = partialNetworkSaveMessage
+			// The ranges are saved: rebase the draft on them so only the
+			// address is left unsaved and Save again finishes it.
+			st.ranges = ranges
+			d.base = networkFingerprint(st.address, st.ranges)
+			f := st.view(d, "")
+			f.Frame.Warnings = []string{partialNetworkSaveMessage}
+			renderFormWithErrors(w, r, pages.ServerNetworkEditor(f), partialNetworkSaveMessage)
+			return
 		}
 		f := st.view(d, "")
 		f.Frame = editorFailedFrame(f.Frame, msg)
@@ -339,7 +346,7 @@ type partialNetworkSaveError struct{ err error }
 func (e *partialNetworkSaveError) Error() string { return e.err.Error() }
 func (e *partialNetworkSaveError) Unwrap() error { return e.err }
 
-const partialNetworkSaveMessage = "the port ranges were saved but the public address was not. Discard to load the saved values, then set the address again."
+const partialNetworkSaveMessage = "The port ranges were saved but the public address was not. Discard to load the saved values, then set the address again."
 
 // saveServerNetwork writes the ranges, then the address, skipping whichever
 // is unchanged. A failed address write restores the old ranges, so the save
