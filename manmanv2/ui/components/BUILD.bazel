@@ -47,6 +47,7 @@ go_test(
         "deployment_actions_test.go",
         "deployment_status_test.go",
         "editor_test.go",
+        "field_test.go",
         "layout_test.go",
         "live_indicator_test.go",
         "restart_state_test.go",
