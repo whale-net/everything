@@ -229,7 +229,7 @@ func TestActionsEditor_PreBackupGuardKeepsDraft(t *testing.T) {
 	// Draft edits survive: override text, posted order, hidden flag.
 	assert.Contains(t, body, "save-all flush")
 	assert.Equal(t, []string{"save", "stop", "announce"}, rowOrder(body))
-	assert.Contains(t, body, `name="row.1.hidden" value="true" checked`)
+	assert.Regexp(t, `name="row\.1\.hidden" value="true" class="[^"]*" checked`, body)
 }
 
 // A stale version re-renders the draft plus the newer saved content.
@@ -331,4 +331,73 @@ func TestActionsEditor_MissingVersionKeepsDraft(t *testing.T) {
 	assert.Empty(t, api.saveCalls)
 	assert.Contains(t, w.Body.String(), "data-editor-save-failed")
 	assert.Contains(t, w.Body.String(), "save-all flush")
+}
+
+// The shared list's reorder and add ops re-render the draft, select the
+// moved or added row, and save nothing.
+func TestActionsEditor_ListOpsSelectRow(t *testing.T) {
+	api := newActionScopeFixture()
+	app := &App{grpc: &ControlClient{api: api}}
+
+	form := actionsDraftForm("4")
+	form.Set("op", "action:up:2")
+	w := postActionsEditor(t, app, form)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	body := w.Body.String()
+	assert.Equal(t, []string{"save", "announce", "stop"}, rowOrder(body))
+	assert.Contains(t, body, `name="selected" value="action-1"`)
+	assert.Contains(t, body, `data-editor-dirty="true"`)
+
+	form = actionsDraftForm("4")
+	form.Set("op", "action:add")
+	form.Set("selected", "action-0")
+	w = postActionsEditor(t, app, form)
+	body = w.Body.String()
+	assert.Len(t, rowOrder(body), 4)
+	assert.Contains(t, body, `name="selected" value="action-3"`)
+
+	// A field op keeps the edited row selected.
+	form = actionsDraftForm("4")
+	form.Set("op", "add_field:2")
+	w = postActionsEditor(t, app, form)
+	assert.Contains(t, w.Body.String(), `name="selected" value="action-2"`)
+	assert.Contains(t, w.Body.String(), `name="row.2.f.1.name"`)
+
+	assert.Empty(t, api.saveCalls)
+}
+
+// A template using a parameter the action does not define blocks the save
+// and keeps the draft, with the error in the red unsaved bar.
+func TestActionsEditor_UndefinedTemplateParamBlocksSave(t *testing.T) {
+	api := newActionScopeFixture()
+	app := &App{grpc: &ControlClient{api: api}}
+	form := actionsDraftForm("4")
+	form.Set("row.2.a.command_template", "say {{ .msg }} {{ .who }}")
+	form.Set("selected", "action-2")
+
+	w := postActionsEditor(t, app, form)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	body := w.Body.String()
+	assert.Empty(t, api.saveCalls)
+	assert.Contains(t, body, "{{ .who }} is not a parameter")
+	assert.Contains(t, body, "border-error bg-error/10")
+	assert.Contains(t, body, "data-editor-save disabled")
+	assert.Contains(t, body, `data-editor-dirty="true"`)
+	assert.Contains(t, body, `value="say {{ .msg }} {{ .who }}"`)
+	assert.Contains(t, body, `name="selected" value="action-2"`)
+
+	// Fixing it saves.
+	form.Set("row.2.a.command_template", "say {{ .msg }}")
+	w = postActionsEditor(t, app, form)
+	require.Len(t, api.saveCalls, 1)
+	assert.Contains(t, w.Body.String(), `data-editor-dirty="false"`)
+}
+
+// A save response swaps the header's version label out of band.
+func TestActionsEditor_SaveSwapsVersionLabel(t *testing.T) {
+	api := newActionScopeFixture()
+	app := &App{grpc: &ControlClient{api: api}}
+	w := postActionsEditor(t, app, actionsDraftForm("4"))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Regexp(t, `id="actions-editor-version"[^>]*hx-swap-oob="true"[^>]*>\s*v5`, w.Body.String())
 }
