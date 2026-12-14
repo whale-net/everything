@@ -45,6 +45,7 @@ app_metadata(
     description = "Full-coverage fixture for the appmeta manifest contract test.",
     domain = "appmeta",
     health_check_enabled = True,
+    hardware_target = "fixture-board",
     health_check_path = "/healthz",
     image_target = ":placeholder-target",
     ingress_host = "fixture.example.local",
