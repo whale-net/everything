@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/whale-net/everything/libs/go/rmq"
 	"github.com/whale-net/everything/manmanv2/events"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
 	"github.com/whale-net/everything/manmanv2/ui/pages"
 	"google.golang.org/grpc"
 )
@@ -258,6 +260,7 @@ func extractSSEData(t *testing.T, body, topic string) string {
 	t.Fatalf("no swap frame for topic %q found in body %q", topic, body)
 	return ""
 }
+
 // --- 1. Topic set scoped to the selected server's authorized SGCs (FR7) ---
 
 func TestHandleDeploymentsLiveSSE_TopicSetScopedToSelectedServer(t *testing.T) {
@@ -706,5 +709,234 @@ func TestRouteDispatch_LiveDeploymentsDistinctFromOtherAPIPrefixes(t *testing.T)
 	}
 	if !strings.Contains(w.Body.String(), "live updates unavailable") {
 		t.Errorf("expected handleDeploymentsLiveSSE's own 503 body, got %q", w.Body.String())
+	}
+}
+
+// --- Session page (/sessions/{id}) and its log download ---------------------
+
+// fakeSessionPageAPIClient serves one session on the Deployment page fake's
+// deployment 7, with canned histogram buckets and paged log batches.
+type fakeSessionPageAPIClient struct {
+	*fakeDeploymentPageAPIClient
+
+	session  *manmanpb.Session
+	buckets  []*manmanpb.HistogramBucket
+	batches  []*manmanpb.HistoricalLogBatch
+	logsErr  error
+	logReqs  []*manmanpb.GetHistoricalLogsRequest
+	histReqs []*manmanpb.GetLogHistogramRequest
+}
+
+func (f *fakeSessionPageAPIClient) GetSession(ctx context.Context, in *manmanpb.GetSessionRequest, opts ...grpc.CallOption) (*manmanpb.GetSessionResponse, error) {
+	if in.SessionId != f.session.SessionId {
+		return nil, fmt.Errorf("session %d not found", in.SessionId)
+	}
+	return &manmanpb.GetSessionResponse{Session: f.session}, nil
+}
+
+func (f *fakeSessionPageAPIClient) ListServers(ctx context.Context, in *manmanpb.ListServersRequest, opts ...grpc.CallOption) (*manmanpb.ListServersResponse, error) {
+	return &manmanpb.ListServersResponse{}, nil
+}
+
+func (f *fakeSessionPageAPIClient) GetLogHistogram(ctx context.Context, in *manmanpb.GetLogHistogramRequest, opts ...grpc.CallOption) (*manmanpb.GetLogHistogramResponse, error) {
+	f.histReqs = append(f.histReqs, in)
+	return &manmanpb.GetLogHistogramResponse{Buckets: f.buckets, Granularity: "1m"}, nil
+}
+
+// GetHistoricalLogs pages whole batches like the API: skip batches below
+// offset, then load until limit lines.
+func (f *fakeSessionPageAPIClient) GetHistoricalLogs(ctx context.Context, in *manmanpb.GetHistoricalLogsRequest, opts ...grpc.CallOption) (*manmanpb.GetHistoricalLogsResponse, error) {
+	f.logReqs = append(f.logReqs, in)
+	if f.logsErr != nil {
+		return nil, f.logsErr
+	}
+	resp := &manmanpb.GetHistoricalLogsResponse{}
+	var seen, loaded int32
+	for _, b := range f.batches {
+		resp.TotalLines += b.LineCount
+		if seen+b.LineCount <= in.Offset {
+			seen += b.LineCount
+			continue
+		}
+		if in.Limit > 0 && loaded >= in.Limit {
+			resp.HasMore = true
+			continue
+		}
+		resp.Batches = append(resp.Batches, b)
+		loaded += b.LineCount
+		seen += b.LineCount
+	}
+	return resp, nil
+}
+
+// sessionLogTS formats an archived log line's timestamp.
+func sessionLogTS(sec int64) string { return time.Unix(sec, 0).UTC().Format(time.RFC3339) }
+
+// newSessionPageFixtures: crashed session 91 on deployment 7 ran two hours
+// and logged three one-minute batches near its end.
+func newSessionPageFixtures() *fakeSessionPageAPIClient {
+	const start, end = int64(1700000000), int64(1700007200)
+	batch := func(at int64, lines ...string) *manmanpb.HistoricalLogBatch {
+		var content strings.Builder
+		for i, l := range lines {
+			fmt.Fprintf(&content, "[%s] [stdout] %s\n", sessionLogTS(at+int64(i)), l)
+		}
+		return &manmanpb.HistoricalLogBatch{MinuteTimestamp: at, Content: content.String(), LineCount: int32(len(lines))}
+	}
+	return &fakeSessionPageAPIClient{
+		fakeDeploymentPageAPIClient: newDeploymentPageFixtures(),
+		session:                     &manmanpb.Session{SessionId: 91, ServerGameConfigId: 7, Status: "crashed", ExitCode: 137, StartedAt: start, EndedAt: end},
+		buckets: []*manmanpb.HistogramBucket{
+			{Timestamp: start, StdoutLines: 4},
+			{Timestamp: end - 60, StdoutLines: 2, StderrLines: 3},
+		},
+		batches: []*manmanpb.HistoricalLogBatch{
+			batch(end-180, "World saved", "[Warn] Memory high"),
+			batch(end-120, "[Error] Out of memory"),
+			batch(end-60, "Container killed"),
+		},
+	}
+}
+
+func getSessionPage(t *testing.T, api *fakeSessionPageAPIClient, target string) *httptest.ResponseRecorder {
+	t.Helper()
+	app := &App{grpc: &ControlClient{api: api}}
+	w := httptest.NewRecorder()
+	app.handleSessionDetail(w, httptest.NewRequest(http.MethodGet, target, nil))
+	return w
+}
+
+func TestSessionPage_TitleRailAndDefaultLogRange(t *testing.T) {
+	api := newSessionPageFixtures()
+	w := getSessionPage(t, api, "/sessions/91")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body: %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if want := pages.SessionTitle(api.session, time.Now()); !strings.Contains(body, ">"+want+"</h1>") {
+		t.Errorf("missing title %q", want)
+	}
+	if strings.Contains(body, "Session 91") {
+		t.Errorf("raw session id in the page")
+	}
+	if !strings.Contains(body, "data-deployment-rail") || !strings.Contains(body, "vanilla on host-01") {
+		t.Errorf("missing the deployment rail or deployment name")
+	}
+	// No signed-in admin: neither the rail nor the crash notice links the host.
+	if strings.Contains(body, `href="`+components.ServersURL(2)+`"`) {
+		t.Errorf("host link shown to a role that cannot open Servers")
+	}
+	if len(api.logReqs) != 1 || api.logReqs[0].StartTimestamp != api.session.EndedAt-1800 || api.logReqs[0].EndTimestamp != api.session.EndedAt {
+		t.Fatalf("default range should be the last 30 minutes, got %+v", api.logReqs)
+	}
+	if len(api.histReqs) != 1 || api.histReqs[0].SessionId != 91 {
+		t.Errorf("histogram not requested for the session: %+v", api.histReqs)
+	}
+	if got := strings.Count(body, "data-log-line"); got != 4 {
+		t.Errorf("rendered %d lines, want 4", got)
+	}
+	if got := strings.Count(body, "data-log-bar"); got != 2 {
+		t.Errorf("rendered %d histogram bars, want 2", got)
+	}
+}
+
+func TestSessionPage_FiltersAndRangeFromQuery(t *testing.T) {
+	api := newSessionPageFixtures()
+	start, end := api.session.EndedAt-600, api.session.EndedAt-60
+	w := getSessionPage(t, api, fmt.Sprintf("/sessions/91?level=warnings&q=memory&start=%d&end=%d", start, end))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	if req := api.logReqs[0]; req.StartTimestamp != start || req.EndTimestamp != end {
+		t.Errorf("logs requested for %d..%d, want %d..%d", req.StartTimestamp, req.EndTimestamp, start, end)
+	}
+	body := w.Body.String()
+	for _, want := range []string{"[Warn] Memory high", "[Error] Out of memory"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("filtered page missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"World saved", "Container killed"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("filtered page shows %q", unwanted)
+		}
+	}
+	if !strings.Contains(body, `value="memory"`) || !strings.Contains(body, `aria-current="true" data-log-level="warnings"`) {
+		t.Errorf("filters not reflected in the controls")
+	}
+}
+
+func TestSessionLogRange(t *testing.T) {
+	s := &manmanpb.Session{StartedAt: 1000, EndedAt: 9000}
+	for _, tc := range []struct {
+		query      string
+		start, end int64
+	}{
+		{"", 9000 - 1800, 9000},
+		{"start=2000&end=3000", 2000, 3000},
+		{"start=3000&end=2000", 9000 - 1800, 9000},
+		{"start=2000", 9000 - 1800, 9000},
+		{"start=x&end=3000", 9000 - 1800, 9000},
+	} {
+		q, _ := url.ParseQuery(tc.query)
+		if s0, e0 := sessionLogRange(s, q, time.Now()); s0 != tc.start || e0 != tc.end {
+			t.Errorf("sessionLogRange(%q) = %d..%d, want %d..%d", tc.query, s0, e0, tc.start, tc.end)
+		}
+	}
+}
+
+func TestSessionPage_LogLoadFailureStillRendersPage(t *testing.T) {
+	api := newSessionPageFixtures()
+	api.logsErr = fmt.Errorf("log processor down")
+	w := getSessionPage(t, api, "/sessions/91")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	if body := w.Body.String(); !strings.Contains(body, "data-log-error") || !strings.Contains(body, "data-deployment-rail") {
+		t.Errorf("expected a log error banner beside the rest of the page")
+	}
+}
+
+func TestSessionLogsDownload_PagesWholeLog(t *testing.T) {
+	old := sessionLogDownloadPageSize
+	sessionLogDownloadPageSize = 2
+	defer func() { sessionLogDownloadPageSize = old }()
+
+	api := newSessionPageFixtures()
+	w := getSessionPage(t, api, "/sessions/91/logs/download")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body: %s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Content-Disposition"); got != `attachment; filename="session-91.log"` {
+		t.Errorf("Content-Disposition = %q", got)
+	}
+	if got := w.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/plain") {
+		t.Errorf("Content-Type = %q", got)
+	}
+	var want strings.Builder
+	for _, b := range api.batches {
+		want.WriteString(b.Content)
+	}
+	if w.Body.String() != want.String() {
+		t.Errorf("download body = %q, want %q", w.Body.String(), want.String())
+	}
+	if len(api.logReqs) != 2 || api.logReqs[1].Offset != 2 {
+		t.Errorf("download should page by offset: %+v", api.logReqs)
+	}
+	for _, r := range api.logReqs {
+		if r.StartTimestamp != api.session.StartedAt || r.EndTimestamp != api.session.EndedAt {
+			t.Errorf("download should cover the whole session, got %d..%d", r.StartTimestamp, r.EndTimestamp)
+		}
+	}
+}
+
+func TestSessionLogsDownload_Errors(t *testing.T) {
+	api := newSessionPageFixtures()
+	if w := getSessionPage(t, api, "/sessions/92/logs/download"); w.Code != http.StatusNotFound {
+		t.Errorf("unknown session: status = %d, want 404", w.Code)
+	}
+	api.logsErr = fmt.Errorf("log processor down")
+	if w := getSessionPage(t, api, "/sessions/91/logs/download"); w.Code != http.StatusBadGateway {
+		t.Errorf("log failure: status = %d, want 502", w.Code)
 	}
 }

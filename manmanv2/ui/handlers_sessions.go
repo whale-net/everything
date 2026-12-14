@@ -8,29 +8,16 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/whale-net/everything/libs/go/htmxauth"
+	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 	"github.com/whale-net/everything/manmanv2/ui/components"
 	"github.com/whale-net/everything/manmanv2/ui/pages"
-	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 )
-
-// SessionDetailPageData holds data for a single session.
-type SessionDetailPageData struct {
-	Title         string
-	Active        string
-	User          *htmxauth.UserInfo
-	Session       *manmanpb.Session
-	SGC           *manmanpb.ServerGameConfig
-	GameConfig    *manmanpb.GameConfig
-	Game          *manmanpb.Game
-	Actions       []*manmanpb.ActionDefinition
-	Libraries     []*manmanpb.WorkshopLibrary
-	Installations []*manmanpb.WorkshopInstallation
-}
 
 // resolveScopedServerGameConfigs determines the request's selected server
 // (query param server_id > cookie > default, mirroring getSelectedServerID)
@@ -129,8 +116,8 @@ func (app *App) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(pathParts) > 3 && pathParts[2] == "logs" && pathParts[3] == "load" {
-		app.handleLoadHistoricalLogs(w, r)
+	if len(pathParts) > 3 && pathParts[2] == "logs" && pathParts[3] == "download" {
+		app.handleSessionLogsDownload(w, r, sessionID)
 		return
 	}
 
@@ -143,98 +130,183 @@ func (app *App) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Session not found", http.StatusNotFound)
 		return
 	}
+	session := sessionResp.GetSession()
+	now := time.Now()
 
-	// Fetch available actions for this session
-	actions, err := app.grpc.GetSessionActions(ctx, sessionID)
-	if err != nil {
-		log.Printf("Error fetching session actions: %v", err)
-		// Don't fail the request if actions can't be loaded
-		actions = []*manmanpb.ActionDefinition{}
-	}
-
-	// Fetch SGC, GameConfig, and Game details
-	var sgc *manmanpb.ServerGameConfig
-	var gameConfig *manmanpb.GameConfig
-	var game *manmanpb.Game
-	var libraries []*manmanpb.WorkshopLibrary
-	var installations []*manmanpb.WorkshopInstallation
-
-	if sessionResp.Session.ServerGameConfigId != 0 {
-		sgcResp, err := app.grpc.GetAPI().GetServerGameConfig(ctx, &manmanpb.GetServerGameConfigRequest{
-			ServerGameConfigId: sessionResp.Session.ServerGameConfigId,
-		})
-		if err != nil {
-			log.Printf("Warning: failed to get SGC for session detail: %v", err)
-		} else {
-			sgc = sgcResp.Config
-
-			// Fetch GameConfig
-			if sgc.GameConfigId != 0 {
-				gcResp, err := app.grpc.GetGameConfig(ctx, sgc.GameConfigId)
-				if err != nil {
-					log.Printf("Warning: failed to get GameConfig for session detail: %v", err)
-				} else {
-					gameConfig = gcResp
-
-					// Fetch Game
-					if gameConfig.GameId != 0 {
-						game, err = app.grpc.GetGame(ctx, gameConfig.GameId)
-						if err != nil {
-							log.Printf("Warning: failed to get Game for session detail: %v", err)
-						}
-					}
-				}
-			}
-		}
-
-		// Fetch workshop libraries (GC-scoped, M6 #2370, NFR1) and installations
-		if sgc != nil && sgc.GameConfigId != 0 {
-			libraries, err = app.grpc.ListGameConfigLibraries(ctx, sgc.GameConfigId)
-			if err != nil {
-				log.Printf("Warning: failed to list GameConfig libraries for session detail: %v", err)
-				libraries = []*manmanpb.WorkshopLibrary{}
-			}
-		} else {
-			libraries = []*manmanpb.WorkshopLibrary{}
-		}
-		installations, err = app.grpc.ListWorkshopInstallations(ctx, sessionResp.Session.ServerGameConfigId)
-		if err != nil {
-			log.Printf("Warning: failed to list workshop installations for session detail: %v", err)
-			installations = []*manmanpb.WorkshopInstallation{}
-		}
-	}
-
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Activity", URL: components.ActivityURL()},
-		{Label: "Session " + sessionIDStr, URL: ""},
-	}
-	layoutData, err := app.buildTemplLayoutData(r, "Session "+sessionIDStr, "Activity", user, breadcrumbs)
+	layoutData, err := app.buildTemplLayoutData(r, pages.SessionTitle(session, now), "Activity", user, nil)
 	if err != nil {
 		log.Printf("Error building layout data: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 
-	pageData := pages.SessionDetailPageData{
-		Layout:        layoutData,
-		Session:       sessionResp.Session,
-		SGC:           sgc,
-		GameConfig:    gameConfig,
-		Game:          game,
-		Actions:       actions,
-		Libraries:     libraries,
-		Installations: installations,
+	pageData := pages.SessionDetailPageData{Layout: layoutData, Session: session, Now: now}
+	app.loadSessionDeployment(ctx, &pageData, user)
+	pageData.Logs = app.loadSessionLogs(ctx, session, r.URL.Query(), now)
+
+	RenderTempl(w, r, pages.SessionTitle(session, now), pages.SessionDetail(pageData))
+}
+
+// loadSessionDeployment fills the session's deployment, config, game, host
+// name and the shared deployment rail. Each part degrades with a warning so
+// the page still shows the session and its logs.
+func (app *App) loadSessionDeployment(ctx context.Context, d *pages.SessionDetailPageData, user *htmxauth.UserInfo) {
+	sgcID := d.Session.GetServerGameConfigId()
+	if sgcID == 0 {
+		return
 	}
-	if sgc != nil {
-		for _, server := range layoutData.Servers {
-			if server.ServerId == sgc.ServerId {
-				pageData.ServerName = server.Name
-				break
-			}
-		}
+	sgcResp, err := app.grpc.GetAPI().GetServerGameConfig(ctx, &manmanpb.GetServerGameConfigRequest{ServerGameConfigId: sgcID})
+	if err != nil {
+		log.Printf("WARNING: session %d: get deployment %d: %v", d.Session.GetSessionId(), sgcID, err)
+		return
+	}
+	d.SGC = sgcResp.GetConfig()
+	if d.SGC.GetGameConfigId() == 0 {
+		return
+	}
+	gc, err := app.grpc.GetGameConfig(ctx, d.SGC.GetGameConfigId())
+	if err != nil {
+		log.Printf("WARNING: session %d: get config %d: %v", d.Session.GetSessionId(), d.SGC.GetGameConfigId(), err)
+		return
+	}
+	d.GameConfig = gc
+
+	v, err := app.loadDeploymentView(ctx, d.SGC, gc)
+	if err != nil {
+		log.Printf("WARNING: session %d: load deployment %d: %v", d.Session.GetSessionId(), sgcID, err)
+		return
+	}
+	d.Game = &manmanpb.Game{GameId: gc.GetGameId(), Name: v.gameName}
+	d.ServerName = v.serverName()
+	backups, _, err := app.deploymentBackups(ctx, sgcID, gc.GetConfigId())
+	if err != nil {
+		log.Printf("WARNING: session %d: deployment %d last backup: %v", d.Session.GetSessionId(), sgcID, err)
+	}
+	rail := v.rail(pages.DeploymentOverview{Backups: backups}, user)
+	if !components.HasAdminRole(user) {
+		// Only roles that can open Servers get the host link.
+		rail.ServerURL = ""
+	}
+	d.Rail = &rail
+}
+
+// loadSessionLogs loads the Logs card for the requested range and filters:
+// the histogram over the whole session and the matching lines in range.
+func (app *App) loadSessionLogs(ctx context.Context, s *manmanpb.Session, q url.Values, now time.Time) pages.SessionLogsView {
+	v := pages.SessionLogsView{
+		SessionID:    s.GetSessionId(),
+		Level:        pages.NormalizeSessionLogLevel(q.Get("level")),
+		Query:        strings.TrimSpace(q.Get("q")),
+		SessionStart: s.GetStartedAt(),
+	}
+	v.Start, v.End = sessionLogRange(s, q, now)
+
+	if hist, err := app.grpc.GetLogHistogram(ctx, &manmanpb.GetLogHistogramRequest{SessionId: s.GetSessionId()}); err != nil {
+		log.Printf("WARNING: session %d: log histogram: %v", s.GetSessionId(), err)
+	} else {
+		v.Histogram = pages.BuildSessionLogHistogram(v, s, hist.GetBuckets(), hist.GetGranularity(), now)
 	}
 
-	RenderTempl(w, r, "Session "+sessionIDStr, pages.SessionDetail(pageData))
+	resp, err := app.grpc.GetHistoricalLogs(ctx, &manmanpb.GetHistoricalLogsRequest{
+		SessionId:      s.GetSessionId(),
+		StartTimestamp: v.Start,
+		EndTimestamp:   v.End,
+		Limit:          sessionLogFetchLimit,
+	})
+	if err != nil {
+		log.Printf("WARNING: session %d: historical logs: %v", s.GetSessionId(), err)
+		v.Err = "Logs could not be loaded right now. Reload the page to try again."
+		return v
+	}
+	lines := pages.FilterSessionLogLines(pages.SessionLogLinesFromBatches(resp.GetBatches()), v.Level, v.Query)
+	if len(lines) > pages.SessionLogMaxLines {
+		lines = lines[len(lines)-pages.SessionLogMaxLines:]
+		v.Truncated = true
+	}
+	v.Lines = lines
+	return v
+}
+
+// sessionLogFetchLimit bounds the lines fetched for one page render.
+const sessionLogFetchLimit = 20000
+
+// sessionLogRange is the requested start/end, defaulting to the session's
+// last 30 minutes; an inverted or partial range falls back to the default.
+func sessionLogRange(s *manmanpb.Session, q url.Values, now time.Time) (int64, int64) {
+	start, end := pages.SessionLogWindow(s, now)
+	qs, errS := strconv.ParseInt(q.Get("start"), 10, 64)
+	qe, errE := strconv.ParseInt(q.Get("end"), 10, 64)
+	if errS == nil && errE == nil && qs > 0 && qe > qs {
+		return qs, qe
+	}
+	return start, end
+}
+
+// sessionLogDownloadPageSize is the page size the log download reads with.
+var sessionLogDownloadPageSize int32 = 10000
+
+// handleSessionLogsDownload streams the session's whole log as a text file.
+func (app *App) handleSessionLogsDownload(w http.ResponseWriter, r *http.Request, sessionID int64) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	ctx := r.Context()
+	sessionResp, err := app.grpc.GetSession(ctx, &manmanpb.GetSessionRequest{SessionId: sessionID})
+	if err != nil {
+		log.Printf("Error fetching session %d for log download: %v", sessionID, err)
+		http.Error(w, "Session not found", http.StatusNotFound)
+		return
+	}
+	s := sessionResp.GetSession()
+	start, end := s.GetStartedAt(), s.GetEndedAt()
+	if end == 0 {
+		end = time.Now().Unix()
+	}
+
+	wroteHeader := false
+	var offset int32
+	for {
+		resp, err := app.grpc.GetHistoricalLogs(ctx, &manmanpb.GetHistoricalLogsRequest{
+			SessionId:      sessionID,
+			StartTimestamp: start,
+			EndTimestamp:   end,
+			Offset:         offset,
+			Limit:          sessionLogDownloadPageSize,
+		})
+		if err != nil {
+			log.Printf("ERROR: session %d: log download at offset %d: %v", sessionID, offset, err)
+			if !wroteHeader {
+				http.Error(w, "Failed to load logs", http.StatusBadGateway)
+			}
+			return
+		}
+		if !wroteHeader {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="session-%d.log"`, sessionID))
+			wroteHeader = true
+		}
+		var lines int32
+		for _, b := range sortedLogBatches(resp.GetBatches()) {
+			content := b.GetContent()
+			if content != "" && !strings.HasSuffix(content, "\n") {
+				content += "\n"
+			}
+			io.WriteString(w, content)
+			lines += b.GetLineCount()
+		}
+		if !resp.GetHasMore() || lines == 0 {
+			return
+		}
+		offset += lines
+	}
+}
+
+// sortedLogBatches orders batches oldest first.
+func sortedLogBatches(batches []*manmanpb.HistoricalLogBatch) []*manmanpb.HistoricalLogBatch {
+	out := append([]*manmanpb.HistoricalLogBatch(nil), batches...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].GetMinuteTimestamp() < out[j].GetMinuteTimestamp() })
+	return out
 }
 
 func (app *App) handleSessionStop(w http.ResponseWriter, r *http.Request, sessionID int64) {
@@ -700,103 +772,6 @@ func (app *App) handleLogHistogram(w http.ResponseWriter, r *http.Request) {
 		log.Printf("Error encoding response: %v", err)
 		http.Error(w, "Failed to encode response", http.StatusInternalServerError)
 		return
-	}
-}
-
-// handleLoadHistoricalLogs handles HTMX requests to load paginated historical logs
-func (app *App) handleLoadHistoricalLogs(w http.ResponseWriter, r *http.Request) {
-	// Extract session ID from URL path: /sessions/{id}/logs/load
-	pathParts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-	if len(pathParts) < 2 {
-		http.Error(w, "Invalid URL path", http.StatusBadRequest)
-		return
-	}
-
-	sessionID, err := strconv.ParseInt(pathParts[1], 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid session_id", http.StatusBadRequest)
-		return
-	}
-
-	// Parse query parameters
-	startStr := r.URL.Query().Get("start")
-	endStr := r.URL.Query().Get("end")
-	offsetStr := r.URL.Query().Get("offset")
-	limitStr := r.URL.Query().Get("limit")
-
-	if startStr == "" || endStr == "" {
-		http.Error(w, "Missing required parameters: start, end", http.StatusBadRequest)
-		return
-	}
-
-	startTimestamp, err := strconv.ParseInt(startStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid start timestamp", http.StatusBadRequest)
-		return
-	}
-
-	endTimestamp, err := strconv.ParseInt(endStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid end timestamp", http.StatusBadRequest)
-		return
-	}
-
-	offset := int32(0)
-	if offsetStr != "" {
-		offsetVal, err := strconv.ParseInt(offsetStr, 10, 32)
-		if err == nil {
-			offset = int32(offsetVal)
-		}
-	}
-
-	limit := int32(10000)
-	if limitStr != "" {
-		limitVal, err := strconv.ParseInt(limitStr, 10, 32)
-		if err == nil {
-			limit = int32(limitVal)
-		}
-	}
-
-	ctx := r.Context()
-
-	// Call gRPC GetHistoricalLogs with pagination
-	resp, err := app.grpc.GetHistoricalLogs(ctx, &manmanpb.GetHistoricalLogsRequest{
-		SessionId:      sessionID,
-		StartTimestamp: startTimestamp,
-		EndTimestamp:   endTimestamp,
-		Offset:         offset,
-		Limit:          limit,
-	})
-	if err != nil {
-		log.Printf("Error fetching historical logs for session %d: %v", sessionID, err)
-		http.Error(w, fmt.Sprintf("Failed to fetch logs: %v", err), http.StatusInternalServerError)
-		return
-	}
-
-	// Render HTML response
-	w.Header().Set("Content-Type", "text/html")
-
-	// Render log content
-	fmt.Fprintf(w, `<div class="%s"><pre id="log-output" class="%s">`, pages.LogViewerContainerClass, pages.LogViewerOutputClass)
-	for _, batch := range resp.Batches {
-		fmt.Fprintf(w, "%s", batch.Content)
-	}
-	fmt.Fprintf(w, `</pre></div>`)
-
-	// Add "Load More" button if there's more data
-	if resp.HasMore {
-		nextOffset := offset + limit
-		fmt.Fprintf(w, `
-		<div style="text-align: center; padding: 1rem;">
-			<button class="btn btn-primary"
-				hx-get="/sessions/%d/logs/load?start=%d&end=%d&offset=%d&limit=%d"
-				hx-target="#log-content"
-				hx-swap="beforeend"
-				hx-indicator="#log-loading">
-				Load More (%d lines remaining)
-			</button>
-			<span id="log-loading" class="htmx-indicator" style="margin-left: 0.5rem;">Loading...</span>
-		</div>`, sessionID, startTimestamp, endTimestamp, nextOffset, limit, resp.TotalLines-int32(offset)-limit)
 	}
 }
 

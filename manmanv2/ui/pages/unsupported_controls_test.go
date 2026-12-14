@@ -35,6 +35,7 @@ var supportedControlExceptions = []string{
 var supportedControlAttrs = []string{
 	"data-backup-download", // a completed backup run's snapshot download
 	"data-copy",            // clipboard copy of a value shown beside it
+	"data-log-download",    // a session's whole log as a text file
 }
 
 // unsupportedFixtures lists every M10 page and state the scan covers.

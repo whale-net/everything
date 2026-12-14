@@ -155,12 +155,12 @@ Dispatched on `pathParts[4]`; `new`/`create` as the config id, else the Config d
 
 | Pattern | Method(s) | Handler | Operation | Kind | M10 home |
 |---------|-----------|---------|-----------|------|----------|
-| `/sessions/{id}` | GET | `handleSessionDetail` | Session detail page | page | Session page, [41-session](design/wireframes-spa/screens/41-session.html); listed from [32-deployment-sessions](design/wireframes-spa/screens/32-deployment-sessions.html) |
-| `/sessions/{id}/stop` | POST | `handleSessionStop` | Stop session | mutation | Session page / Deployment page Stop, [41-session](design/wireframes-spa/screens/41-session.html), [30-deployment](design/wireframes-spa/screens/30-deployment.html) |
+| `/sessions/{id}` | GET | `handleSessionDetail` | Session page; `?level=all\|warnings\|errors`, `q=` (search) and `start=`/`end=` (unix seconds) filter and range the logs | page | Session page, [41-session](design/wireframes-spa/screens/41-session.html); listed from [32-deployment-sessions](design/wireframes-spa/screens/32-deployment-sessions.html) |
+| `/sessions/{id}/stop` | POST | `handleSessionStop` | Stop session | mutation | Deployment page Stop, [30-deployment](design/wireframes-spa/screens/30-deployment.html) |
 | `/sessions/{id}/actions/execute` | POST | `handleExecuteAction` | Run a game action on a live session | mutation | Deployment page Actions list, [30-deployment](design/wireframes-spa/screens/30-deployment.html); tree quick look, [12-fleet-paired](design/wireframes-spa/screens/12-fleet-paired.html) |
 | `/sessions/{id}/logs/stream` | GET | `handleSessionLogsStream` | Live log stream | SSE | Session page logs, [41-session](design/wireframes-spa/screens/41-session.html) |
-| `/sessions/{id}/logs/histogram` | GET | `handleLogHistogram` | Log volume histogram | fragment | Session page logs, [41-session](design/wireframes-spa/screens/41-session.html) |
-| `/sessions/{id}/logs/load` | GET | `handleLoadHistoricalLogs` | Load older logs | fragment | Session page logs, [41-session](design/wireframes-spa/screens/41-session.html) |
+| `/sessions/{id}/logs/histogram` | GET | `handleLogHistogram` | Log volume histogram (JSON) | fragment | Session page logs, [41-session](design/wireframes-spa/screens/41-session.html) |
+| `/sessions/{id}/logs/download` | GET | `handleSessionLogsDownload` | Download the session's whole log as text | page | Session page Download log, [41-session](design/wireframes-spa/screens/41-session.html) |
 
 ### `/sessions/deployments/` -- `handleDeploymentAction`
 
