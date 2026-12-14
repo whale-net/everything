@@ -1,0 +1,487 @@
+package pages
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/whale-net/everything/manmanv2/ui/components"
+)
+
+// DeploymentOverview drives the Overview tab: console, game commands,
+// recent backups and recent sessions.
+type DeploymentOverview struct {
+	// LiveSessionID is the running session's id, 0 when none is live.
+	LiveSessionID int64
+	// ConsoleLines seed the console before the live stream appends.
+	ConsoleLines []DeploymentConsoleLine
+	Commands     []DeploymentCommand
+	// CommandsEditURL is the actions editor; "" hides "Edit actions".
+	CommandsEditURL string
+	Backups         []DeploymentBackupRow
+	BackupOptions   []DeploymentBackupOption
+	Sessions        []DeploymentSessionRow
+	// Now anchors relative times; zero means time.Now().
+	Now time.Time
+}
+
+// DeploymentConsoleLine is one console output line.
+type DeploymentConsoleLine struct {
+	Time    string
+	Message string
+	// Level is info, warning or error; it drives the console filter.
+	Level string
+}
+
+// DeploymentCommand is one game command runnable on the live session.
+type DeploymentCommand struct {
+	ActionID        int64
+	Label           string
+	Description     string
+	CommandTemplate string
+	Source          components.SettingSource
+	Confirm         bool
+	Confirmation    string
+	Inputs          []DeploymentCommandInput
+	// Open renders the argument fields already shown.
+	Open bool
+}
+
+// DeploymentCommandInput is one argument field of a game command.
+type DeploymentCommandInput struct {
+	Field components.Field
+	// Kind is text, number, select, textarea or checkbox.
+	Kind    string
+	Options []components.SelectOption
+	Checked bool
+}
+
+// DeploymentBackupRow is one recent backup run.
+type DeploymentBackupRow struct {
+	BackupID  int64
+	Status    string
+	At        time.Time
+	SizeBytes int64
+}
+
+// DeploymentBackupOption is one backup config "Back up now" can run.
+type DeploymentBackupOption struct {
+	BackupConfigID int64
+	Label          string
+}
+
+// DeploymentOverviewBackupsID is the Recent backups card; Back up now swaps it.
+const DeploymentOverviewBackupsID = "deployment-recent-backups"
+
+// DeploymentConsoleFormID is the console send form; a send swaps it.
+const DeploymentConsoleFormID = "deployment-console-form"
+
+// DeploymentConsoleURL is the POST target for a console command.
+func DeploymentConsoleURL(sgcID int64) string {
+	return fmt.Sprintf("/sgc/%d/console", sgcID)
+}
+
+// DeploymentRunCommandURL is the POST target for running a game command.
+func DeploymentRunCommandURL(sgcID int64) string {
+	return fmt.Sprintf("/sgc/%d/actions/run", sgcID)
+}
+
+func (o DeploymentOverview) now() time.Time {
+	if o.Now.IsZero() {
+		return time.Now()
+	}
+	return o.Now
+}
+
+func consoleLineClass(level string) string {
+	switch level {
+	case "error":
+		return "text-error"
+	case "warning":
+		return "text-warning"
+	default:
+		return ""
+	}
+}
+
+func backupSize(b DeploymentBackupRow) string {
+	if b.Status != "completed" || b.SizeBytes <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%.0f MB", float64(b.SizeBytes)/1048576)
+}
+
+func commandRunAttrs(c DeploymentCommand) templ.Attributes {
+	if !c.Confirm {
+		return templ.Attributes{}
+	}
+	msg := c.Confirmation
+	if msg == "" {
+		msg = "Run " + c.Label + "?"
+	}
+	return templ.Attributes{"hx-confirm": msg}
+}
+
+func commandRunLabel(c DeploymentCommand) string {
+	if c.Confirm || len(c.Inputs) > 0 {
+		return "Run…"
+	}
+	return "Run"
+}
+
+func commandToggleLabel(open bool) string {
+	if open {
+		return "Cancel"
+	}
+	return "Run…"
+}
+
+func commandRowAlpine(open bool) string {
+	return fmt.Sprintf("{ open: %t }", open)
+}
+
+func commandPendingID(actionID int64) string {
+	return fmt.Sprintf("deployment-command-%d-pending", actionID)
+}
+
+// deploymentConsoleAlpine streams the live session's logs into the console
+// and filters lines by level.
+const deploymentConsoleAlpine = `{
+	level: 'all',
+	src: null,
+	init() {
+		const id = this.$el.dataset.sessionId
+		if (!id) return
+		let last = 0
+		const connect = () => {
+			this.src = new EventSource('/sessions/' + id + '/logs/stream' + (last > 0 ? '?after_sequence_number=' + last : ''))
+			this.src.onmessage = (e) => {
+				const d = JSON.parse(e.data)
+				if (d.type === 'connected') return
+				if (d.sequence_number) last = d.sequence_number
+				this.append(new Date(d.timestamp).toLocaleTimeString('en-GB', { hour12: false }), d.message, ({ stderr: 'error', error: 'error', warning: 'warning' })[d.source] || 'info')
+			}
+			this.src.onerror = () => { this.src.close(); setTimeout(connect, 2000) }
+		}
+		connect()
+	},
+	destroy() { if (this.src) this.src.close() },
+	append(time, message, level) {
+		const out = this.$refs.log
+		const stick = out.scrollHeight - out.clientHeight <= out.scrollTop + 50
+		const line = document.createElement('div')
+		line.dataset.level = level
+		if (level !== 'info') line.className = level === 'error' ? 'text-error' : 'text-warning'
+		line.textContent = time + ' ' + message
+		line.hidden = !this.shows(level)
+		out.appendChild(line)
+		while (out.children.length > 1000) out.removeChild(out.firstElementChild)
+		if (stick) out.scrollTop = out.scrollHeight
+	},
+	shows(level) { return this.level === 'all' || level === 'error' || (this.level === 'warnings' && level === 'warning') },
+	filter(level) {
+		this.level = level
+		for (const line of this.$refs.log.children) line.hidden = !this.shows(line.dataset.level)
+	},
+}`
+
+// deploymentOverviewTab is the Overview tab body: console, game commands,
+// recent backups and sessions beside the shared deployment rail.
+templ deploymentOverviewTab(data DeploymentPageData) {
+	<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]" data-testid="deployment-overview-tab">
+		<section class="min-w-0 space-y-6">
+			@deploymentConsole(data.SGCID, data.Overview)
+			@deploymentCommands(data.SGCID, data.Overview)
+			<div class="grid md:grid-cols-2 gap-6">
+				@DeploymentRecentBackups(data.SGCID, data.Overview)
+				@deploymentRecentSessions(data.SGCID, data.Overview)
+			</div>
+		</section>
+		@components.DeploymentRail(data.Rail)
+	</div>
+}
+
+templ deploymentConsole(sgcID int64, o DeploymentOverview) {
+	<div
+		class="card bg-base-100 border border-base-300"
+		data-testid="deployment-console"
+		x-data={ deploymentConsoleAlpine }
+		if o.LiveSessionID != 0 {
+			data-session-id={ fmt.Sprint(o.LiveSessionID) }
+		}
+	>
+		<div class="card-body gap-3">
+			<div class="flex items-center gap-2">
+				<h2 class="card-title">Console</h2>
+				if o.LiveSessionID != 0 {
+					<span class="badge badge-sm badge-soft badge-success">Live</span>
+				} else {
+					<span class="badge badge-sm badge-soft badge-neutral">Not running</span>
+				}
+				<div class="ml-auto">
+					@components.PendingIndicator("deployment-console-pending")
+				</div>
+				<div class="join" role="group" aria-label="Filter console">
+					<button type="button" class="btn btn-sm join-item" :class="level === 'all' && 'btn-active'" @click="filter('all')">All</button>
+					<button type="button" class="btn btn-sm join-item" :class="level === 'warnings' && 'btn-active'" @click="filter('warnings')">Warnings</button>
+					<button type="button" class="btn btn-sm join-item" :class="level === 'errors' && 'btn-active'" @click="filter('errors')">Errors</button>
+				</div>
+			</div>
+			<pre class="bg-base-200 rounded-box p-3 text-sm font-mono h-72 overflow-auto" x-ref="log" aria-live="polite">
+				for _, l := range o.ConsoleLines {
+					<div data-level={ l.Level } class={ consoleLineClass(l.Level) }>{ l.Time } { l.Message }</div>
+				}
+			</pre>
+			@DeploymentConsoleForm(sgcID, o.LiveSessionID != 0)
+		</div>
+	</div>
+}
+
+// DeploymentConsoleForm sends one console command to the live session; a
+// send re-renders it empty and reports through a toast.
+templ DeploymentConsoleForm(sgcID int64, live bool) {
+	<form
+		id={ DeploymentConsoleFormID }
+		method="POST"
+		action={ templ.SafeURL(DeploymentConsoleURL(sgcID)) }
+		hx-post={ DeploymentConsoleURL(sgcID) }
+		hx-target={ "#" + DeploymentConsoleFormID }
+		hx-swap="outerHTML"
+		hx-indicator="#deployment-console-pending"
+	>
+		<div class="join w-full">
+			<input
+				type="text"
+				name="command"
+				class="input join-item w-full font-mono"
+				placeholder="Send a console command"
+				aria-label="Console command"
+				autocomplete="off"
+				required
+				disabled?={ !live }
+			/>
+			<button type="submit" class="btn join-item" disabled?={ !live }>Send</button>
+		</div>
+	</form>
+	if !live {
+		<p class="text-sm text-base-content/70">Start the server to send console commands.</p>
+	}
+}
+
+templ deploymentCommands(sgcID int64, o DeploymentOverview) {
+	<div class="card bg-base-100 border border-base-300" data-testid="deployment-commands">
+		<div class="card-body gap-3">
+			<div class="flex items-center gap-2">
+				<h2 class="card-title">Game commands</h2>
+				if o.CommandsEditURL != "" {
+					<a href={ templ.SafeURL(o.CommandsEditURL) } class="btn btn-sm btn-ghost ml-auto">Edit actions</a>
+				}
+			</div>
+			if len(o.Commands) == 0 {
+				<p class="text-sm text-base-content/70">This deployment has no game commands.</p>
+			} else {
+				<ul class="rounded-box border border-base-300 divide-y divide-base-300 text-sm">
+					for _, c := range o.Commands {
+						@deploymentCommandRow(sgcID, c, o.LiveSessionID != 0)
+					}
+				</ul>
+			}
+			if o.LiveSessionID == 0 {
+				<p class="text-sm text-base-content/70">Commands run on the live server. Start it to run them.</p>
+			} else {
+				<p class="text-sm text-base-content/70">Ones that take input open a field here when chosen; disruptive ones ask to confirm.</p>
+			}
+		</div>
+	</div>
+}
+
+templ deploymentCommandRow(sgcID int64, c DeploymentCommand, live bool) {
+	<li class="px-3 py-2 space-y-2" data-command={ fmt.Sprint(c.ActionID) } x-data={ commandRowAlpine(c.Open) } :class="open && 'bg-base-200'">
+		<div class="flex items-center gap-3">
+			<div class="min-w-0 flex-1">
+				<div class="flex flex-wrap items-center gap-2"><span class="font-medium">{ c.Label }</span></div>
+				<div class="flex flex-wrap items-center gap-2 text-base-content/70">
+					if c.Description != "" {
+						{ c.Description }
+					}
+					if c.Confirm {
+						<span class="badge badge-sm badge-ghost">Confirms</span>
+					}
+					@components.SourceBadge(c.Source)
+				</div>
+			</div>
+			@components.PendingIndicator(commandPendingID(c.ActionID))
+			if !live {
+				<button type="button" class="btn btn-sm btn-ghost" disabled title="The server is not running">{ commandRunLabel(c) }</button>
+			} else if len(c.Inputs) > 0 {
+				<button type="button" class="btn btn-sm btn-ghost" @click="open = !open" x-text="open ? 'Cancel' : 'Run…'" :aria-expanded="open">{ commandToggleLabel(c.Open) }</button>
+			} else {
+				<form
+					method="POST"
+					action={ templ.SafeURL(DeploymentRunCommandURL(sgcID)) }
+					hx-post={ DeploymentRunCommandURL(sgcID) }
+					hx-swap="none"
+					hx-indicator={ "#" + commandPendingID(c.ActionID) }
+					{ commandRunAttrs(c)... }
+				>
+					<input type="hidden" name="action_id" value={ fmt.Sprint(c.ActionID) }/>
+					<button type="submit" class="btn btn-sm btn-ghost">{ commandRunLabel(c) }</button>
+				</form>
+			}
+		</div>
+		if live && len(c.Inputs) > 0 {
+			<form
+				x-show="open"
+				if !c.Open {
+					style="display: none"
+				}
+				method="POST"
+				action={ templ.SafeURL(DeploymentRunCommandURL(sgcID)) }
+				hx-post={ DeploymentRunCommandURL(sgcID) }
+				hx-swap="none"
+				hx-indicator={ "#" + commandPendingID(c.ActionID) }
+				class="space-y-2"
+				data-command-inputs
+				{ commandRunAttrs(c)... }
+			>
+				<input type="hidden" name="action_id" value={ fmt.Sprint(c.ActionID) }/>
+				for _, in := range c.Inputs {
+					@deploymentCommandInput(in)
+				}
+				<div class="flex items-center gap-3">
+					if c.CommandTemplate != "" {
+						<span class="font-mono text-xs text-base-content/70 min-w-0 flex-1 truncate">{ c.CommandTemplate }</span>
+					}
+					<button type="submit" class="btn btn-sm btn-soft btn-success ml-auto">Send</button>
+				</div>
+			</form>
+		}
+	</li>
+}
+
+templ deploymentCommandInput(in DeploymentCommandInput) {
+	switch in.Kind {
+		case "number":
+			@components.NumberField(in.Field)
+		case "select", "radio":
+			@components.SelectField(in.Field, in.Options)
+		case "textarea":
+			@components.TextareaField(in.Field, 3)
+		case "checkbox":
+			@components.ToggleField(in.Field, in.Checked)
+		default:
+			@components.TextField(in.Field)
+	}
+}
+
+// DeploymentRecentBackups is the Recent backups card with Back up now; a
+// backup request swaps it in place.
+templ DeploymentRecentBackups(sgcID int64, o DeploymentOverview) {
+	<div id={ DeploymentOverviewBackupsID } class="card bg-base-100 border border-base-300" data-testid="deployment-recent-backups">
+		<div class="card-body gap-2">
+			<div class="flex items-center gap-2">
+				<h2 class="card-title">Recent backups</h2>
+				<div class="ml-auto flex items-center gap-1">
+					@components.PendingIndicator("deployment-backup-pending")
+					@deploymentBackupNow(sgcID, o.BackupOptions)
+					<a href={ templ.SafeURL(components.BackupsURL()) } class="btn btn-sm btn-ghost whitespace-nowrap">All backups</a>
+				</div>
+			</div>
+			if len(o.Backups) == 0 {
+				<p class="text-sm text-base-content/70">No backups yet.</p>
+			} else {
+				<table class="table table-sm">
+					<tbody>
+						for _, b := range o.Backups {
+							<tr class="hover" data-backup={ fmt.Sprint(b.BackupID) }>
+								<td><a href={ templ.SafeURL(BackupRunSelectURL(b.BackupID)) } class="link-hover" title={ components.AbsoluteTime(b.At) }>{ components.RelativeTime(b.At, o.now()) }</a></td>
+								<td>
+									@components.StatusBadge(b.Status)
+								</td>
+								if size := backupSize(b); size != "" {
+									<td class="text-right">{ size }</td>
+								} else {
+									<td class="text-right text-base-content/70">None</td>
+								}
+							</tr>
+						}
+					</tbody>
+				</table>
+			}
+		</div>
+	</div>
+}
+
+templ deploymentBackupNow(sgcID int64, options []DeploymentBackupOption) {
+	if len(options) == 0 {
+		<button type="button" class="btn btn-sm btn-ghost" disabled title="No volume on this config has a backup schedule">Back up now</button>
+	} else if len(options) == 1 {
+		@deploymentBackupNowForm(sgcID, options[0], "btn btn-sm btn-ghost whitespace-nowrap", "Back up now")
+	} else {
+		<div class="dropdown dropdown-end">
+			<div tabindex="0" role="button" class="btn btn-sm btn-ghost whitespace-nowrap">Back up now</div>
+			<ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box border border-base-300 z-10 w-52 p-2">
+				for _, opt := range options {
+					<li>
+						@deploymentBackupNowForm(sgcID, opt, "w-full text-left", opt.Label)
+					</li>
+				}
+			</ul>
+		</div>
+	}
+}
+
+templ deploymentBackupNowForm(sgcID int64, opt DeploymentBackupOption, class, label string) {
+	<form
+		method="POST"
+		action={ templ.SafeURL(DeploymentPageBackupURL(sgcID)) }
+		hx-post={ DeploymentPageBackupURL(sgcID) }
+		hx-target={ "#" + DeploymentOverviewBackupsID }
+		hx-swap="outerHTML"
+		hx-indicator="#deployment-backup-pending"
+	>
+		<input type="hidden" name="backup_config_id" value={ fmt.Sprint(opt.BackupConfigID) }/>
+		<input type="hidden" name="from" value="overview"/>
+		<button type="submit" class={ class }>{ label }</button>
+	</form>
+}
+
+templ deploymentRecentSessions(sgcID int64, o DeploymentOverview) {
+	<div class="card bg-base-100 border border-base-300" data-testid="deployment-recent-sessions">
+		<div class="card-body gap-2">
+			<div class="flex items-center">
+				<h2 class="card-title">Recent sessions</h2>
+				<a href={ templ.SafeURL(DeploymentTabURL(sgcID, DeploymentTabSessions)) } class="link text-sm ml-auto">All sessions</a>
+			</div>
+			if len(o.Sessions) == 0 {
+				<p class="text-sm text-base-content/70">This deployment has no sessions yet.</p>
+			} else {
+				<table class="table table-sm">
+					<tbody>
+						for _, s := range o.Sessions {
+							<tr class="hover" data-session={ fmt.Sprint(s.SessionID) }>
+								<td><a href={ templ.SafeURL(components.SessionURL(s.SessionID)) } class="link-hover" title={ components.AbsoluteTime(s.Started) }>{ sessionStartLabel(s, o.now()) }</a></td>
+								<td>
+									if s.Status == "crashed" && s.ExitCode != 0 {
+										<span class="flex items-center gap-2">
+											@components.StatusBadge(s.Status)
+											<span class="text-sm text-base-content/70">{ fmt.Sprintf("exit %d", s.ExitCode) }</span>
+										</span>
+									} else {
+										@components.StatusBadge(s.Status)
+									}
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			}
+		</div>
+	</div>
+}
+
+func sessionStartLabel(s DeploymentSessionRow, now time.Time) string {
+	if s.Started.IsZero() {
+		return "Not started"
+	}
+	return components.DayTime(s.Started, now)
+}

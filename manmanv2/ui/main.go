@@ -577,8 +577,9 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 
 }
 
-// handleSGCRoutes dispatches /sgc/* routes: back-up-now (Games tree row) and
-// the Deployment page ports editor; other /sgc/ paths are retired and redirect.
+// handleSGCRoutes dispatches /sgc/* routes: back-up-now (Games tree row),
+// the Deployment page ports editor, console and game commands; other /sgc/
+// paths are retired and redirect.
 func (app *App) handleSGCRoutes(w http.ResponseWriter, r *http.Request) {
 	pathParts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	// /sgc/{id}/backup/trigger
@@ -597,6 +598,15 @@ func (app *App) handleSGCRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(pathParts) >= 3 && pathParts[2] == "random-port" {
 		app.handleSGCRandomPort(w, r, pathParts[1])
+		return
+	}
+	// Deployment page Overview console and game commands.
+	if len(pathParts) == 3 && pathParts[2] == "console" {
+		app.handleSGCConsole(w, r, pathParts[1])
+		return
+	}
+	if len(pathParts) == 4 && pathParts[2] == "actions" && pathParts[3] == "run" {
+		app.handleSGCRunAction(w, r, pathParts[1])
 		return
 	}
 	// Retired Deployment Settings blade env writes.

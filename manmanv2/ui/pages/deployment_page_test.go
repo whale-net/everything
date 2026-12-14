@@ -18,14 +18,17 @@ func renderDeploymentPage(t *testing.T, data DeploymentPageData) string {
 }
 
 func deploymentPageFixture(tab DeploymentTab) DeploymentPageData {
+	path := []components.LevelPathItem{
+		{Level: components.LevelGame, Name: "Valheim", URL: components.GamePageURL(1)},
+		{Level: components.LevelConfig, Name: "vanilla", URL: components.ConfigPageURL(1, 3)},
+		{Level: components.LevelDeployment, Name: "host-01"},
+	}
 	return DeploymentPageData{
-		Path: []components.LevelPathItem{
-			{Level: components.LevelGame, Name: "Valheim", URL: components.GamePageURL(1)},
-			{Level: components.LevelConfig, Name: "vanilla", URL: components.ConfigPageURL(1, 3)},
-			{Level: components.LevelDeployment, Name: "host-01", URL: components.DeploymentPageURL(7)},
-		},
+		Path:  path,
 		SGCID: 7, GameID: 1, ConfigID: 3, ConfigName: "vanilla", ServerName: "host-01",
-		DisplayName: "vanilla on host-01", Status: "active", Tab: tab,
+		DisplayName: "vanilla on host-01", Tab: tab,
+		Header:      components.DeploymentHeaderData{SGCID: 7, Path: path, Name: "vanilla on host-01"},
+		OverrideCount: 1,
 		Env: []DeploymentEnvSetting{
 			{Key: "BASE_ONLY", Value: "g", Source: components.SourceGameDefault},
 			{Key: "CFG_VAR", Value: "c", Source: components.SourceConfig, ConfigURL: "/games/1/configs/3#env-CFG_VAR"},
@@ -34,7 +37,6 @@ func deploymentPageFixture(tab DeploymentTab) DeploymentPageData {
 		Ports:    []DeploymentPortSetting{{ContainerPort: 2456, HostPort: 32456, Protocol: "UDP", Source: components.SourceDeploymentOverride}},
 		Volumes:  []DeploymentVolume{{Name: "world", VolumeType: "bind", ContainerPath: "/data", HostSubpath: "world"}},
 		Sessions: []DeploymentSessionRow{{SessionID: 91, Status: "crashed"}},
-		Row:      DeploymentRowData{ServerGameConfigID: 7, DisplayName: "vanilla (Valheim)"},
 	}
 }
 

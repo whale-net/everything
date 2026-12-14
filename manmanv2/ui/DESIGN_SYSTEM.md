@@ -134,10 +134,11 @@ For other badges use `badge badge-sm` with a semantic colour, soft
 
 | Component | Use for |
 |-----------|---------|
-| `TimeAgo(t)` | Relative time ("5 min ago") with the absolute time on hover; zero renders "Never" |
+| `TimeAgo(t)` | Relative time ("14m ago", "1h 14m ago") with the absolute time on hover; zero renders "Never" |
 | `TimeAgoUnix(sec)` | `TimeAgo` for a proto unix-seconds field |
 | `RelativeTime(t, now)` / `AbsoluteTime(t)` | The same strings for your own markup |
-| `HumanDuration(d)` | Uptimes and run lengths: "2 h 14 min" |
+| `DayTime(t, now)` | Session start times: "Today 14:02", "Yesterday 19:40", "Dec 3 08:12" |
+| `HumanDuration(d)` | Uptimes and run lengths: "3h 12m" |
 
 ```templ
 <td>@components.TimeAgoUnix(session.GetStartedAt())</td>
