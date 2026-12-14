@@ -174,10 +174,9 @@ func TestBoards_UnspecifiedReportingState_RendersNeutralWithoutCrashing(t *testi
 
 // -- #1765 owner/name column tests (Testing criterion 9) --------------------
 
-// TestBoards_Owner_UnownedShowsClaimButton proves an unowned board's row
-// renders the "Unowned" label plus a Claim button targeting that board's
-// own claim route.
-func TestBoards_Owner_UnownedShowsClaimButton(t *testing.T) {
+// TestBoards_Owner_UnownedShowsNoClaimButton proves an unowned board's row
+// renders the "Unowned" label and offers no Claim action.
+func TestBoards_Owner_UnownedShowsNoClaimButton(t *testing.T) {
 	boards := []*leaflabapipb.BoardWithState{
 		{BoardId: 42, DeviceId: "leaflab-aaaaaaaaaaaa", ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_REPORTING},
 	}
@@ -186,11 +185,8 @@ func TestBoards_Owner_UnownedShowsClaimButton(t *testing.T) {
 	if !strings.Contains(body, "Unowned") {
 		t.Errorf("expected the 'Unowned' label, got %q", body)
 	}
-	if !strings.Contains(body, "/boards/42/claim") {
-		t.Errorf("expected the Claim button's form action to target /boards/42/claim, got %q", body)
-	}
-	if !strings.Contains(body, ">Claim<") {
-		t.Errorf("expected a Claim button, got %q", body)
+	if strings.Contains(body, "/claim") || strings.Contains(body, ">Claim<") {
+		t.Errorf("expected no Claim action, got %q", body)
 	}
 }
 
@@ -285,8 +281,8 @@ func TestBoards_NoAutoRefreshMarkup(t *testing.T) {
 			{BoardId: 2, DeviceId: "leaflab-bbbbbbbbbbbb", ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_STALE, LastReadingAt: timestamppb.New(time.Now())},
 			{BoardId: 3, DeviceId: "leaflab-cccccccccccc", ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_NEVER_REPORTED},
 		}, nil),
-		"empty":         Boards(layoutData(), nil, nil),
-		"load error":    Boards(layoutData(), nil, errors.New("boom")),
+		"empty":      Boards(layoutData(), nil, nil),
+		"load error": Boards(layoutData(), nil, errors.New("boom")),
 	}
 	for name, component := range fixtures {
 		t.Run(name, func(t *testing.T) {

@@ -236,8 +236,8 @@ goes through the single chokepoint `authorizeBoardWrite`
   IS NULL` = current; absence of an open row = unowned, never a `NULL` owner
   on an open row);
 - denies (`codes.PermissionDenied`) both a non-owner caller **and** a write
-  to an unowned board (FR6) — `ClaimBoard` is the sole write path that
-  claims an unowned board and does not call this helper;
+  to an unowned board (FR6); first-come claiming is retired, ownership comes only from
+  enrolment codes;
 - consults no role information — FR5 has no admin bypass here. Admin write
   access to boards it does not own is out of scope beyond the dedicated
   reassign/clear RPCs.

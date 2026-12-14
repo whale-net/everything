@@ -159,11 +159,6 @@ type fakeRepository struct {
 	sensorExists    map[int64]bool
 	sensorHistory   map[int64]*SensorReadingHistory
 
-	// claimedBoards records every successful ClaimBoard call, in order --
-	// tests assert on this to prove a refused claim (already owned) issues
-	// no write at all, not just that it returns an error.
-	claimedBoards []claimedBoard
-
 	// -- #1777: admin ownership screen (FR11-FR14) fixtures/recorders --
 
 	// ownedBoards backs ListOwnedBoards's fixture (Testing criterion 3) --
@@ -317,14 +312,6 @@ type reparentedRegion struct {
 	newParentRegionID *int64
 }
 
-// claimedBoard is one recorded fakeRepository.ClaimBoard call that actually
-// opened a new ownership row (an already-owned refusal is never appended
-// here).
-type claimedBoard struct {
-	boardID       int64
-	leaflabUserID int64
-}
-
 func newFakeRepository() *fakeRepository {
 	return &fakeRepository{
 		users:                 map[string]int64{},
@@ -403,21 +390,6 @@ func (f *fakeRepository) GetBoardIdentity(_ context.Context, boardID int64) (Boa
 	return identity, nil
 }
 
-// ClaimBoard mirrors ClaimBoard's production race-safety contract (a
-// unique-violation-mapped ErrBoardAlreadyOwned) closely enough for the
-// unit-level FR1/FR2 tests below -- the fake has no concurrent callers, so
-// it only needs to refuse a second claim, not actually resolve a race
-// (that's NFR2, proven against real Postgres in
-// repository_integration_test.go).
-func (f *fakeRepository) ClaimBoard(_ context.Context, boardID, leaflabUserID int64) error {
-	if _, owned := f.owners[boardID]; owned {
-		return ErrBoardAlreadyOwned
-	}
-	f.owners[boardID] = leaflabUserID
-	f.claimedBoards = append(f.claimedBoards, claimedBoard{boardID: boardID, leaflabUserID: leaflabUserID})
-	return nil
-}
-
 func (f *fakeRepository) RenameBoard(_ context.Context, boardID int64, name string) error {
 	f.renamedBoards = append(f.renamedBoards, renamedBoard{boardID: boardID, name: name})
 	return nil
@@ -449,8 +421,8 @@ func (f *fakeRepository) ListOwnedBoards(_ context.Context) ([]OwnedBoardRow, er
 }
 
 // ReassignBoardOwner records the call (reassignedOwners) and updates
-// f.owners so a subsequent GetCurrentBoardOwner/ClaimBoard call against the
-// fake reflects the new owner -- mirroring ClaimBoard's own
+// f.owners so a subsequent GetCurrentBoardOwner call against the
+// fake reflects the new owner -- mirroring the production
 // mutate-and-record shape above. server.go's ReassignBoardOwner RPC is
 // responsible for the unowned-board, reassign-to-current-owner, and
 // unknown-user checks before ever calling this (via GetBoardIdentity/
@@ -464,7 +436,7 @@ func (f *fakeRepository) ReassignBoardOwner(_ context.Context, boardID, newOwner
 
 // ClearBoardOwner records the call (clearedOwners) and removes boardID from
 // f.owners -- after this, GetCurrentBoardOwner/authorizeBoardWrite see the
-// board as unowned, exactly like ClaimBoard's own "absent key = unowned"
+// board as unowned, exactly like the production "absent key = unowned"
 // convention (FR13 -> FR6 -> FR1 continuity, proven for real against
 // Postgres by the integration test).
 func (f *fakeRepository) ClearBoardOwner(_ context.Context, boardID int64) error {
@@ -919,7 +891,7 @@ func TestPushDeviceConfig_RecordedRowMatchesPublishedPayload(t *testing.T) {
 // RPC yet (ListOwnedBoards/ReassignBoardOwner/ClearBoardOwner/ListUsers are
 // still Unimplemented stubs per #1760), so it is exercised directly rather
 // than through a handler -- exactly how #1763's callerUserID/
-// authorizeBoardWrite were proven before ClaimBoard/PushDeviceConfig existed.
+// authorizeBoardWrite were proven before PushDeviceConfig existed.
 
 // TestRequireAdmin_NoClaims_Unauthenticated is Testing criterion 1: no
 // grpcauth.Claims in ctx at all yields codes.Unauthenticated.
@@ -1072,101 +1044,6 @@ func TestReads_NonOwner_SameContentAsOwner(t *testing.T) {
 	nonOwnerHistory, err := srv.GetSensorReadingHistory(nonOwnerCtx, historyReq)
 	require.NoError(t, err)
 	assert.Equal(t, ownerHistory, nonOwnerHistory)
-}
-
-// -- #1765 ClaimBoard tests (FR1, FR2, NFR2's unit-level half) --------------
-//
-// NFR2's actual race-safety proof (two concurrent Postgres INSERTs, the
-// partial unique index, exactly one winner) needs a real database and lives
-// in repository_integration_test.go -- fakeRepository.ClaimBoard has no
-// concurrent callers, so it can only stand in for the read-then-write
-// *outcome* (refuse a second claim), not the atomicity mechanism itself.
-
-// TestClaimBoard_UnownedBoard_Succeeds is Testing criterion 1: a signed-in
-// user claiming an unowned board succeeds and opens exactly one ownership
-// row.
-func TestClaimBoard_UnownedBoard_Succeeds(t *testing.T) {
-	repo := newFakeRepository()
-	repo.users["claimant-sub"] = 1
-	repo.boardIdentity[100] = BoardIdentity{DeviceID: "device-a"}
-	// No repo.owners[100] entry -- unowned.
-	srv := newOwnershipTestServer(repo, &fakePublisher{})
-
-	resp, err := srv.ClaimBoard(claimsCtx("claimant-sub"), &pb.ClaimBoardRequest{BoardId: 100})
-	require.NoError(t, err)
-	assert.NotNil(t, resp)
-	assert.Equal(t, int64(1), repo.owners[100], "expected the claimant to become the board's owner")
-	require.Len(t, repo.claimedBoards, 1, "expected exactly one ownership row opened")
-	assert.Equal(t, claimedBoard{boardID: 100, leaflabUserID: 1}, repo.claimedBoards[0])
-}
-
-// TestClaimBoard_OwnedBoard_FailedPrecondition_NoWrite is Testing criterion
-// 2 (FR2): claiming an already-owned board is refused with
-// codes.FailedPrecondition and issues no write -- the existing ownership
-// record (repo.owners[100]) is left untouched, not reassigned to the
-// claimant.
-func TestClaimBoard_OwnedBoard_FailedPrecondition_NoWrite(t *testing.T) {
-	repo := newFakeRepository()
-	repo.users["owner-sub"] = 1
-	repo.users["claimant-sub"] = 2
-	repo.boardIdentity[100] = BoardIdentity{DeviceID: "device-a"}
-	repo.owners[100] = 1
-	srv := newOwnershipTestServer(repo, &fakePublisher{})
-
-	_, err := srv.ClaimBoard(claimsCtx("claimant-sub"), &pb.ClaimBoardRequest{BoardId: 100})
-	require.Error(t, err)
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
-	assert.Equal(t, int64(1), repo.owners[100], "existing ownership must be untouched by a refused claim")
-	assert.Empty(t, repo.claimedBoards, "a refused claim must issue no write")
-}
-
-// TestClaimBoard_ReclaimByCurrentOwner_FailedPrecondition is Testing
-// criterion 3: a re-claim by the board's own current owner is still a
-// refusal, not a no-op success -- per the issue's "the open row's
-// valid_from is never disturbed" requirement.
-func TestClaimBoard_ReclaimByCurrentOwner_FailedPrecondition(t *testing.T) {
-	repo := newFakeRepository()
-	repo.users["owner-sub"] = 1
-	repo.boardIdentity[100] = BoardIdentity{DeviceID: "device-a"}
-	repo.owners[100] = 1
-	srv := newOwnershipTestServer(repo, &fakePublisher{})
-
-	_, err := srv.ClaimBoard(claimsCtx("owner-sub"), &pb.ClaimBoardRequest{BoardId: 100})
-	require.Error(t, err)
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
-	assert.Empty(t, repo.claimedBoards, "a re-claim by the current owner must issue no write")
-}
-
-// TestClaimBoard_NoLeafLabUserForCaller_PermissionDenied is Testing
-// criterion 4 (LB1): a caller with no leaflab_user row for their subject is
-// denied, with no implicit provisioning and no write.
-func TestClaimBoard_NoLeafLabUserForCaller_PermissionDenied(t *testing.T) {
-	repo := newFakeRepository()
-	repo.boardIdentity[100] = BoardIdentity{DeviceID: "device-a"}
-	srv := newOwnershipTestServer(repo, &fakePublisher{})
-
-	ctx := claimsCtx("unregistered-sub")
-	_, err := srv.ClaimBoard(ctx, &pb.ClaimBoardRequest{BoardId: 100})
-	require.Error(t, err)
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-
-	_, found, _ := repo.GetLeafLabUserIDBySub(ctx, "unregistered-sub")
-	assert.False(t, found, "leaflab-api must never create a leaflab_user row (LB1)")
-	assert.Empty(t, repo.claimedBoards)
-}
-
-// TestClaimBoard_UnknownBoardID_NotFound is Testing criterion 5: claiming
-// an unknown board_id returns codes.NotFound and issues no write.
-func TestClaimBoard_UnknownBoardID_NotFound(t *testing.T) {
-	repo := newFakeRepository()
-	repo.users["claimant-sub"] = 1
-	// No repo.boardIdentity[999] entry -- unknown board_id.
-	srv := newOwnershipTestServer(repo, &fakePublisher{})
-
-	_, err := srv.ClaimBoard(claimsCtx("claimant-sub"), &pb.ClaimBoardRequest{BoardId: 999})
-	require.Error(t, err)
-	assert.Equal(t, codes.NotFound, status.Code(err))
-	assert.Empty(t, repo.claimedBoards)
 }
 
 // TestListBoardsWithState_And_GetBoardDetail_OwnedByCallerOnlyForOwner is

@@ -46,12 +46,6 @@ type BoardRegionNudge struct {
 // board's name (falling back to device_id when unnamed, via
 // boardDisplayName, inside BoardHeader).
 //
-// claimErr carries a claim attempt's failure message (set by
-// handleClaimBoard's redirect, e.g. "board is already owned") back onto
-// this page -- independent of loadErr, since the board detail load itself
-// succeeded; only the claim attempt failed. Empty when the page was
-// reached by a normal navigation, not a post-claim redirect.
-//
 // regionErr carries a failed set/clear of the board's recorded region
 // (#2318, FR10) back onto the page the same way -- the no-JS fallback of
 // handleSetBoardRegion's POST-redirect-GET path renders it as the region
@@ -76,13 +70,13 @@ type BoardRegionNudge struct {
 // render test guarding it. (The hx-post forms below swap fragments in
 // response to explicit user submissions -- the same mechanism the rename
 // controls already use -- not a live-refresh mechanism.)
-templ BoardDetail(data components.LayoutData, resp *leaflabapipb.GetBoardDetailResponse, loadErr error, claimErr, regionErr string, regionNudge *BoardRegionNudge, allRegions []*leaflabapipb.RegionTreeNode) {
+templ BoardDetail(data components.LayoutData, resp *leaflabapipb.GetBoardDetailResponse, loadErr error, regionErr string, regionNudge *BoardRegionNudge, allRegions []*leaflabapipb.RegionTreeNode) {
 	@components.Layout(data) {
 		@BoardHeader(resp.GetBoardId(), resp.GetDeviceId(), resp.GetBoardName(), resp.GetOwnedByCaller(), "")
 		<div class="mb-4">@boardOwnerCell(resp.GetBoardId(), resp.GetOwnedByCaller(), resp.GetOwner())</div>
-		if claimErr != "" {
-			<div role="alert" class="alert alert-warning shadow-md mb-4">
-				<span>{ claimErr }</span>
+		if resp.GetOwnedByCaller() {
+			<div class="mb-4">
+				@CodePanel("repair-code-panel", fmt.Sprintf("/boards/%d/repair-code", resp.GetBoardId()), "Re-pair this board (create re-pair code)", "", "", "")
 			</div>
 		}
 		if resp.GetOwnedByCaller() {

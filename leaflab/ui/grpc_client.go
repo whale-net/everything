@@ -90,18 +90,6 @@ func (c *LeafLabClient) GetSensorReadingHistory(ctx context.Context, sensorID in
 	return resp, nil
 }
 
-// ClaimBoard claims an unowned board for the calling user (FR1, FR2). The
-// "already owned" case comes back as codes.FailedPrecondition on the
-// wrapped error -- status.FromError(err) still sees it -- there is no
-// success flag to check.
-func (c *LeafLabClient) ClaimBoard(ctx context.Context, boardID int64) (*leaflabapipb.ClaimBoardResponse, error) {
-	resp, err := c.api.ClaimBoard(ctx, &leaflabapipb.ClaimBoardRequest{BoardId: boardID})
-	if err != nil {
-		return nil, fmt.Errorf("failed to claim board %d: %w", boardID, err)
-	}
-	return resp, nil
-}
-
 // RenameBoard renames a board the calling user owns (FR3).
 func (c *LeafLabClient) RenameBoard(ctx context.Context, boardID int64, name string) (*leaflabapipb.RenameBoardResponse, error) {
 	resp, err := c.api.RenameBoard(ctx, &leaflabapipb.RenameBoardRequest{BoardId: boardID, Name: name})
