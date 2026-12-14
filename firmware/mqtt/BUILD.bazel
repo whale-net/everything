@@ -21,6 +21,43 @@ ESP32_COMPAT = [
     "//tools/firmware:cpu_xtensa",
 ]
 
+# Connect-time FirmwareReport encoder and persisted update state.
+cc_library(
+    name = "firmware_report",
+    srcs = ["firmware_report.cc"],
+    hdrs = [
+        "firmware_report.h",
+        "update_state.h",
+    ],
+    deps = [
+        "//firmware/proto:firmware_nanopb",
+        "@nanopb//:nanopb",
+    ],
+)
+
+cc_library(
+    name = "nvs_update_state",
+    srcs = ["nvs_update_state.cc"],
+    hdrs = ["nvs_update_state.h"],
+    target_compatible_with = ESP32_COMPAT,
+    deps = [
+        ":firmware_report",
+        "@arduino_esp32//:Preferences",
+        "@arduino_esp32//:core_lib",
+    ],
+)
+
+cc_test(
+    name = "firmware_report_test",
+    srcs = ["firmware_report_test.cc"],
+    deps = [
+        ":firmware_report",
+        "@nanopb//:nanopb",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
 # FirmwarePublisher — proto serialisation + MQTT publish.
 # Device-only: depends on nanopb-generated code and millis().
 cc_library(
@@ -32,7 +69,10 @@ cc_library(
         "//firmware/config:config_applier",
         "//firmware/config:config_store",
         "//firmware/device_id:device_id",
+        ":firmware_report",
         "//firmware/network:network_manager",
+        "//firmware/network:sha256",
+        "//firmware/network:trust_anchor_marker",
         "//firmware/proto:config_nanopb",
         "//firmware/proto:firmware_nanopb",
         "//firmware/sensor:sensor",

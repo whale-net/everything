@@ -86,6 +86,7 @@ void setup() {
         firmware_DeviceConfig stored = firmware_DeviceConfig_init_zero;
         if (GetConfigStore().Load(&stored).ok()) {
             GetConfigApplier().Apply(stored);
+            GetPublisher().SetAppliedConfig(stored);
             PW_LOG_INFO("Dynamic config v%" PRIu64 " loaded: %zu sensors",
                         stored.version, GetSensors().size());
         } else {
