@@ -186,8 +186,7 @@ func (app *App) handleGameWorkshopPanel(w http.ResponseWriter, r *http.Request, 
 
 // handleGameConfigAvailableLibraries is GET
 // /games/{gameID}/configs/{configID}/libraries/available -- the GC-scoped
-// attach picker (FR8), reusing handleSGCAvailableLibraries' lookup shape:
-// every library of this GameConfig's game that isn't already attached,
+// attach picker (FR8): every library of this GameConfig's game that isn't already attached,
 // optionally filtered by a "q" query param.
 func (app *App) handleGameConfigAvailableLibraries(w http.ResponseWriter, r *http.Request, gameIDStr, configIDStr string) {
 	gameID, err := strconv.ParseInt(gameIDStr, 10, 64)

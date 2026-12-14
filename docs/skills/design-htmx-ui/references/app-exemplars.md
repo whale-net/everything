@@ -10,11 +10,12 @@ design changes, update its entry here.
 |---|---|
 | In-place row mutation (`hx-post` → `hx-target` row → `outerHTML`) | `manmanv2/ui/pages/deployment_row.templ` |
 | `HX-Request` fragment vs. full page; `HX-Redirect` on navigation | `manmanv2/ui/handlers_*.go`, `leaflab/ui` handlers |
-| Toasts via `HX-Trigger: showToast` | `manmanv2/ui/components/layout.templ` (`toastScript`) |
-| Right-side blade: focus trap, Esc/scrim close, unsaved-change guard, tabs | `manmanv2/ui/components/blade.templ` |
+| Toasts via `HX-Trigger: showToast` | `manmanv2/ui/components/workspace.templ` (`ToastRegion`, `toastScript`) |
+| Master/detail quick look beside a list (selection via `sel=`, pane-only `pane=1` fetch) | `manmanv2/ui/pages/games_tree.templ`, `manmanv2/ui/pages/games_quick_look.templ` |
+| Editor with unsaved-change guard and conflict handling | `manmanv2/ui/components/editor.templ` |
 | Live regions over SSE, plus a "Live" indicator | `libs/go/htmxsse`, `manmanv2/ui/components/live_indicator.templ` |
-| Empty state with an action, alert, form fields, `<dl>` rows | `manmanv2/ui/components/ui.templ` |
-| Breadcrumbs composed into Shell's `Banner` slot | `manmanv2/ui/components/layout.templ` (`Breadcrumbs`) |
+| Empty state with an action, alert | `manmanv2/ui/components/ui.templ`; form fields in `manmanv2/ui/components/field.templ` |
+| Level path (game / config / deployment) in a page header | `manmanv2/ui/components/level_path.templ` |
 | Dashboard `stat` tiles and clickable environment cards | `tools/app_registry/ui/pages/dashboard.templ` |
 | Danger zone and typed confirmation | `htmxui.Confirm`, as used in `tools/app_registry/ui/pages/promote.templ` |
 | Disabled-with-reason instead of a control that will fail | `tools/app_registry/ui/components/gate.templ` |

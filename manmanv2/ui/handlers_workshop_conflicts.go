@@ -143,9 +143,8 @@ func (app *App) buildConflictViews(ctx context.Context, conflicts []*manmanpb.Wo
 // resolveConflictDeploymentName renders "<configName> on <server>" for a
 // candidate sgcID (the UI's "config on server" naming, FR2). No
 // ControlClient wrapper exists for GetServerGameConfig (unlike
-// ListServerGameConfigs) -- handlers_sgc.go's handleSGCAvailableLibraries
-// establishes the same app.grpc.GetAPI().GetServerGameConfig(...) direct-call
-// precedent this follows.
+// ListServerGameConfigs), so this calls app.grpc.GetAPI().GetServerGameConfig
+// directly.
 func (app *App) resolveConflictDeploymentName(ctx context.Context, sgcID int64, configName string, serverNames map[int64]string) string {
 	sgcResp, err := app.grpc.GetAPI().GetServerGameConfig(ctx, &manmanpb.GetServerGameConfigRequest{
 		ServerGameConfigId: sgcID,

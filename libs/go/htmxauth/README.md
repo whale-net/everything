@@ -424,7 +424,8 @@ is not enough justification for a new config knob today.
 ### Point 3 — identity shaping behind the top-right rendering divergence (no backend divergence found)
 
 Investigated: manmanv2's top-right renders `data.User.Name`
-(`manmanv2/ui/components/layout.templ`); app-registry's renders
+(`manmanv2/ui/components/page_meta.go`'s `userIdentityLabel`, used by
+`workspace.templ` and `auth_layout.templ`); app-registry's renders
 `user.PreferredUsername` (`tools/app_registry/ui/components/layout.templ`).
 
 Finding: **there is no backend data-shaping divergence to converge.** Both

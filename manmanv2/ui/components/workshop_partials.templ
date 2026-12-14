@@ -13,13 +13,9 @@ type EnrichedLibrary struct {
 }
 
 // GameConfigAvailableLibraries renders the attach picker for the Games
-// page's GC-level Workshop Libraries panel (task #2367, FR8): the
-// GameConfig-scoped counterpart to SGCAvailableLibraries above, reusing
-// its lookup shape (handleSGCAvailableLibraries's filter-by-attached,
-// filter-by-query logic, repointed at GameConfig scope --
-// handleGameConfigAvailableLibraries in manmanv2/ui). Unlike
-// SGCAvailableLibraries' plain-POST form (a standalone page's own full
-// navigation), this picker is itself an htmx fragment swapped into the
+// page's GC-level Workshop Libraries panel (task #2367, FR8), served by
+// handleGameConfigAvailableLibraries in manmanv2/ui. The picker is itself
+// an htmx fragment swapped into the
 // Workshop Libraries panel (workshop_panel.templ), so its Add submits via
 // hx-post targeting the whole panel (#game-workshop-{gameID}) -- the same
 // swap target the panel's own detach buttons use -- rather than a plain

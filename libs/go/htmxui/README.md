@@ -24,7 +24,7 @@ these primitives.
   hardcodes its nav inline (FR1a) — `ShellData.Nav`, `.Banner`, and
   `.HeaderRight` are app-owned `templ.Component` slots the caller supplies
   (nav item list, e.g. app-registry's `MisconfigBanner`, and top-right
-  extras like manmanv2's `ServerSelector`, respectively); Shell hardcodes
+  extras such as an app-specific selector, respectively); Shell hardcodes
   none of them. `ShellData.Themes` drives the `ThemeSwitcher` mount,
   `UserLabel` is plain display text, and `ContainerClass` overrides the
   default `max-w-4xl` wrapper — Shell has no dependency on
@@ -45,8 +45,8 @@ these primitives.
   inline script that re-applies the stored theme on every page load and
   writes new selections to `localStorage` (key: exported
   `ThemeSwitcherStorageKey`) — **without ever calling
-  `location.reload()`**, unlike manmanv2's current
-  `manmanv2/ui/components/layout.templ` `themeManagement()` script.
+  `location.reload()`**, unlike manmanv2's retired pre-htmxui
+  `themeManagement()` script.
   Requires the consuming app to have injected `htmxui.ThemesCSS` per the
   NFR5 load-order rule (see `ThemesCSS`'s doc comment in `themes.go`).
   `themes.css` currently defines four palettes: `light`, `night`, `oled`,
@@ -72,7 +72,7 @@ these primitives.
   Empty `IdentityLabel` (e.g. `AUTH_MODE=none`) renders nothing, matching
   `ShellData.UserLabel`'s existing convention. Takes no
   `//libs/go/htmxauth` dependency and no app-specific parameters — extras
-  like manmanv2's `ServerSelector` compose *alongside* `UserMenu` (e.g. via
+  such as an app-specific selector compose *alongside* `UserMenu` (e.g. via
   `templ.Join`) into a single component passed as `ShellData.HeaderRight`,
   not folded into `UserMenu` itself. One markup shape covers both
   desktop and narrow/mobile presentation (a collapsed button expanding a

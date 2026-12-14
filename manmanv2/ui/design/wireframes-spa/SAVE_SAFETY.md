@@ -94,7 +94,7 @@ reuses that markup.
 5. The read-only volume option is sent as a JSON bool, but the host expects a
    string map. The host never mounts `:ro`.
 6. `UpdateGameConfigVolume` from the UI drops `volume_type`.
-7. `manmanv2/ui/pages/config_strategies_docs.templ` says patches aren't built.
+7. The config-strategy docs stub (`pages/config_strategies_docs.templ`, since retired) said patches aren't built.
 8. `manmanv2/ARCHITECTURE.md` marks restore as done, but no restore exists.
 
 ## Test plan: no data loss

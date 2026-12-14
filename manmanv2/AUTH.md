@@ -81,19 +81,19 @@ func HasAdminRole(user *htmxauth.UserInfo) bool {
 
 A user needs a realm role that is *exactly* `manmanv2-admin` or `server-manager`
 (or the dev-only `*` sentinel) — any other role (e.g. a plain viewer role)
-does not qualify. This is called from exactly one place today,
-`handleGameDetail` (`manmanv2/ui/handlers_games.go`), which sets
-`GameDetailPageData.IsAdmin` and gates:
-
-- The **Advanced / Danger Zone tab** on a game's detail page (`Edit Game`,
-  deploy-to-server, container rebuilds, delete game).
+does not qualify. The Game page (`renderGamePage`,
+`manmanv2/ui/handlers_game_page.go`) sets `GamePageData.IsAdmin`, which
+gates the game's admin-only controls (edit game, danger zone / delete). It
+also gates the Servers search results in the top-bar jump box and the
+Servers sidebar badge (`handlers_shell.go`), deployment-page admin actions
+(`handlers_deployment_page.go`) and the crashed-session admin actions
+(`pages/session_crash.go`).
 
 It does **not** gate viewing or editing a game's configs, volumes, addon
-path presets, or workshop libraries — those live in the "View More"
-section on the Overview tab and are visible to every logged-in user (see
-PR #2755: this used to be gated too, which was a bug — editing your own
-game's configuration is a routine ops task, not a destructive admin-only
-action).
+path presets, or workshop libraries — those are visible to every logged-in
+user (see PR #2755: this used to be gated too, which was a bug — editing
+your own game's configuration is a routine ops task, not a destructive
+admin-only action).
 
 ## Realm roles: manmanv2-admin, server-manager, gamer
 

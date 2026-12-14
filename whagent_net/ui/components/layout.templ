@@ -17,7 +17,7 @@ type LayoutData struct {
 }
 
 // navLink renders one nav entry, marking it active by exact label match.
-// Mirrors manmanv2/ui/components/layout.templ's navLink.
+// Mirrors manmanv2's former components/layout.templ navLink.
 templ navLink(href, label, active string) {
 	if active == label {
 		<li><a href={ templ.URL(href) } class="menu-active">{ label }</a></li>

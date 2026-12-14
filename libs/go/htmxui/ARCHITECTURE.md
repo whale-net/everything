@@ -49,7 +49,7 @@ If no, it's a slot.
 ## 3. Composition, not folding
 
 When an app needs Shell's shared pieces *plus* something app-specific in the
-same visual spot (e.g. manmanv2's `ServerSelector` next to the theme
+same visual spot (e.g. manmanv2's top-bar fleet counts next to the theme
 switcher and user menu), the app-specific piece is never added as a new
 htmxui parameter or merged into an existing component. Instead, the caller
 composes its own component together with htmxui's (e.g. via `templ.Join`)
@@ -230,21 +230,19 @@ because this list exists.
   plus an inline `<p class="text-error text-sm">{ err }</p>` validation
   message, reinvented per-field in `audience_score_system/web` (10+ sites
   across `outcomes/`, `schedule/`, `videos/`, `research/`, `matches/`) and
-  in `tools/app_registry/ui`. `manmanv2/ui/components/ui.templ`'s
-  `FormInput`/`FormSelect`/`FormTextarea` are already generic (pure daisyUI,
-  no manmanv2 logic) and are the natural donor implementation.
+  in `tools/app_registry/ui`. `manmanv2/ui/components/field.templ`'s
+  `TextField`/`SelectField`/`TextareaField` are already generic (pure
+  daisyUI, no manmanv2 logic) and are the natural donor implementation.
 - **Breadcrumbs** — `tools/app_registry/ui` has 7 near-identical call sites;
-  `manmanv2/ui` already has a `Breadcrumbs([]Breadcrumb)` component
-  (`components/layout.templ`) composed into `Shell`'s `Banner` slot — a
-  reasonable reference for how a shared version would plug into `Shell`
-  without needing a new dedicated field. `leaflab` only has this in design
+  `manmanv2/ui` replaced its breadcrumbs with a level path in each page
+  header (`components/level_path.templ`), a reference for a shared version
+  that needs no new `Shell` field. `leaflab` only has this in design
   mockups (`ui/design/wireframes/*.html`), not real `.templ` yet — worth
   building before leaflab reinvents it independently.
 - **`Confirm`'s missing click-to-reveal variant** — `manmanv2/ui` explicitly
   does *not* use `htmxui.Confirm` for its danger-zone delete actions
-  (`game_detail.templ`, `workshop_addon_detail.templ`, `games.templ`,
-  `workshop_library_detail.templ`; see `deployment_row.templ`'s own comment:
-  Confirm's confirmation UI is "always-visible," not "click-to-reveal") and
+  (`game_page.templ`, `workshop_addon_detail.templ`: Confirm's confirmation
+  UI is "always-visible," not "click-to-reveal") and
   instead hand-rolls the same `x-data="{ confirmDelete: false }"` Alpine.js
   toggle 4+ times. This is a real gap in an *existing* primitive, not a
   missing one — `Confirm` was consolidated from three call sites that all
@@ -281,8 +279,9 @@ because this list exists.
   string)` version of this shape would be htmxui-worthy if a second domain
   needs the same rule.
 - **Active nav-link highlighting** — `whagent_net/ui`'s `navLink` helper is
-  a verbatim duplicate of `manmanv2/ui/components/layout.templ`'s (its own
-  comment says so); `leaflab/ui`'s nav has no active-state highlighting at
+  a verbatim duplicate of manmanv2's former `components/layout.templ` helper
+  (its own comment says so; manmanv2 now marks the active section in
+  `components/workspace.templ`'s `sidebarLink`); `leaflab/ui`'s nav has no active-state highlighting at
   all, a third, inconsistent variant. Since `Nav` is an app-owned `Shell`
   slot (§2), this can't become a `Shell` feature directly, but a small
   shared `htmxui.NavLink(href, label, active)` helper would remove the
