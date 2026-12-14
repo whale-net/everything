@@ -187,3 +187,41 @@ func TestTreeRow_CaretRotationFollowsAriaExpanded(t *testing.T) {
 		}
 	}
 }
+
+func renderTreeRow(t *testing.T, row TreeRowData) string {
+	t.Helper()
+	var b strings.Builder
+	if err := TreeRow(row).Render(context.Background(), &b); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+func TestTreeRow_AsideOutsideSelectLink(t *testing.T) {
+	html := renderTreeRow(t, TreeRowData{
+		ID: "d1", Href: "/games?sel=deployment:1", Label: textSlot("host-01"),
+		Aside: textSlot("ASIDE"), Action: textSlot("ACTION"),
+	})
+	link := regexp.MustCompile(`(?s)<a [^>]*data-tree-select.*?</a>`).FindString(html)
+	if !strings.Contains(link, "host-01") || strings.Contains(link, "ASIDE") {
+		t.Errorf("label belongs inside the link and the aside outside it, link: %s", link)
+	}
+	if !(strings.Index(html, "</a>") < strings.Index(html, "ASIDE") && strings.Index(html, "ASIDE") < strings.Index(html, "ACTION")) {
+		t.Errorf("expected link, then aside, then action: %s", html)
+	}
+	if strings.Contains(link, "flex-1") {
+		t.Errorf("a link beside an aside does not stretch, so the aside sits next to the label")
+	}
+	if plain := renderTreeRow(t, TreeRowData{ID: "d2", Href: "/x", Label: textSlot("x")}); !strings.Contains(plain, "flex-1") {
+		t.Errorf("without an aside the link fills the row")
+	}
+}
+
+func TestTreeRow_Dashed(t *testing.T) {
+	if html := renderTreeRow(t, TreeRowData{ID: "c1", Href: "/x", Dashed: true}); !strings.Contains(html, "border-dashed") {
+		t.Errorf("Dashed rows draw a dashed border: %s", html)
+	}
+	if html := renderTreeRow(t, TreeRowData{ID: "c2", Href: "/x"}); strings.Contains(html, "border-dashed") {
+		t.Errorf("rows are solid by default")
+	}
+}

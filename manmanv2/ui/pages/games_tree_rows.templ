@@ -207,7 +207,7 @@ templ GamesTreeLive(data GamesTreeData) {
 		for _, c := range g.Configs {
 			if c.Paired {
 				@pairedTreeRow(c, c.Deployments[0], data.Selection, true)
-			} else {
+			} else if len(c.Deployments) > 0 {
 				@treeRollupBadge(components.LevelConfig, c.ID(), c.Rollup(), true)
 				for _, d := range c.Deployments {
 					@deploymentTreeRow(d, data.Selection, true)

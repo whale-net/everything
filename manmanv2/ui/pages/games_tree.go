@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/whale-net/everything/manmanv2/ui/components"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
 )
 
 // TreeSelection is the Games tree's selected row, parsed from ?sel=kind:id.
@@ -450,20 +450,27 @@ func (d TreeDeploymentRow) DetailText(now time.Time) string {
 	if s == nil {
 		return "Not started yet."
 	}
+	started := components.UnixTime(s.GetStartedAt())
 	ended := components.UnixTime(s.GetEndedAt())
 	if ended.IsZero() {
-		ended = components.UnixTime(s.GetStartedAt())
+		ended = started
 	}
 	switch {
 	case d.NeedsAttention():
-		when := components.RelativeTime(ended, now)
+		var parts []string
 		if s.GetExitCode() != 0 {
-			return fmt.Sprintf("exit %d, %s", s.GetExitCode(), when)
+			parts = append(parts, fmt.Sprintf("exit %d", s.GetExitCode()))
 		}
-		return components.StatusLabel(d.Status) + " " + when
+		if !ended.IsZero() {
+			parts = append(parts, components.RelativeTime(ended, now))
+		}
+		return strings.Join(parts, ", ")
 	case components.IsTransientStatus(d.Status):
-		return "started " + components.RelativeTime(components.UnixTime(s.GetStartedAt()), now)
-	case d.Status == "running":
+		if started.IsZero() {
+			return ""
+		}
+		return "started " + components.RelativeTime(started, now)
+	case d.Status == "running" || ended.IsZero():
 		return ""
 	}
 	return "last ran " + components.RelativeTime(ended, now)

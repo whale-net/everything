@@ -126,8 +126,10 @@ func gamesFixtureData(sel pages.TreeSelection) pages.GamesTreeData {
 			Active: components.SectionGames,
 			Status: &components.ShellStatus{RunningDeployments: 2, CrashedDeployments: 1},
 		},
-		Games:     games,
-		Selection: sel,
-		QuickLook: q,
+		Games:      games,
+		Counts:     pages.CountGamesTree(games),
+		TotalGames: len(games),
+		Selection:  sel,
+		QuickLook:  q,
 	}
 }

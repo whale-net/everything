@@ -10,9 +10,9 @@ import (
 
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	manman "github.com/whale-net/everything/manmanv2/models"
+	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 	"github.com/whale-net/everything/manmanv2/ui/components"
 	"github.com/whale-net/everything/manmanv2/ui/pages"
-	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 )
 
 // handleGamesTree renders GET /games: the Games tree, narrowed by ?filter=,
