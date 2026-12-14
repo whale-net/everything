@@ -48,6 +48,7 @@ go_test(
     srcs = [
         "auth_test.go",
         "history_test.go",
+        "server_enrolment_test.go",
         "server_m2_contract_test.go",
         "server_test.go",
     ],
@@ -161,6 +162,7 @@ go_test(
         "migration_018_integration_test.go",
         "placement_integration_test.go",
         "region_lifecycle_integration_test.go",
+        "enrolment_integration_test.go",
         "region_tree_integration_test.go",
         "repository_integration_test.go",
         "testdb_integration_test.go",

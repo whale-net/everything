@@ -10,3 +10,10 @@ go_library(
         "@com_github_jackc_pgx_v5//pgconn",
     ],
 )
+
+go_test(
+    name = "enrolment_test",
+    size = "small",
+    srcs = ["enrolment_test.go"],
+    embed = [":enrolment"],
+)
