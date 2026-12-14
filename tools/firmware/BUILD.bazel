@@ -106,6 +106,20 @@ py_library(
     srcs = ["sign_image.py"],
 )
 
+# CI wrapper for the FIRMWARE_SIGN_COMMAND contract (prod only).
+py_library(
+    name = "ci_sign_lib",
+    srcs = ["ci_sign.py"],
+    data = ["sign_image.py"],
+)
+
+py_test(
+    name = "ci_sign_test",
+    srcs = ["ci_sign_test.py"],
+    main = "ci_sign_test.py",
+    deps = [":ci_sign_lib"],
+)
+
 # Provenance sidecar generator used by esp32_firmware().
 py_binary(
     name = "provenance",
