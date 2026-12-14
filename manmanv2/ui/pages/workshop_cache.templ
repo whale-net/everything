@@ -2,281 +2,274 @@ package pages
 
 import (
 	"fmt"
-	"github.com/whale-net/everything/manmanv2/ui/components"
+	"strings"
+	"time"
+
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
 )
 
-// WorkshopCachePageData backs the Admin fleet-wide cache visibility view
-// (FR10, plan #2175): for a given addon, every content-addressed cache
-// entry, which hosts hold a copy, and how stale each entry's verification
-// is -- without querying hosts one at a time. Entries is populated by
-// handleWorkshopCache (manmanv2/ui/handlers_workshop.go) from the
-// ListAddonCacheEntries RPC, already newest-first with each entry's host
-// presence attached; this page does no further sorting or fetching.
-type WorkshopCachePageData struct {
-	Layout  components.LayoutData
+// WorkshopCachePendingID is the Host cache tab's addon-switch spinner.
+const WorkshopCachePendingID = "workshop-cache-pending"
+
+// WorkshopCacheVerifyTimeout is how long a row polls for a verify result
+// before it stops and says none arrived.
+const WorkshopCacheVerifyTimeout = 5 * time.Minute
+
+// workshopCacheVerifyPoll is the pending row's poll interval.
+const workshopCacheVerifyPoll = "every 3s"
+
+// WorkshopCacheTabData backs the Host cache tab: one addon's
+// content-addressed cache entries with the hosts holding each.
+type WorkshopCacheTabData struct {
+	Addons []*manmanpb.WorkshopAddon
+	// SelectedAddonID is the addon whose entries are shown; 0 = none picked.
+	SelectedAddonID int64
+	Entries         []*manmanpb.WorkshopCacheEntry
+	// Now anchors relative times; zero means time.Now().
+	Now time.Time
+}
+
+func (d WorkshopCacheTabData) selectedAddonName() string {
+	for _, a := range d.Addons {
+		if a.AddonId == d.SelectedAddonID {
+			return a.Name
+		}
+	}
+	return ""
+}
+
+// WorkshopCacheVerifyState is where a row's on-demand verify stands.
+type WorkshopCacheVerifyState string
+
+const (
+	CacheVerifyNone WorkshopCacheVerifyState = ""
+	// CacheVerifyPending: dispatched, polling for LastVerifiedAt to move.
+	CacheVerifyPending WorkshopCacheVerifyState = "pending"
+	// CacheVerifyDone: the entry's LastVerifiedAt moved past the dispatch.
+	CacheVerifyDone WorkshopCacheVerifyState = "verified"
+	// CacheVerifyNoHost: no host holds a copy, so nothing was dispatched.
+	CacheVerifyNoHost WorkshopCacheVerifyState = "no_host_available"
+	// CacheVerifyTimedOut: no result within WorkshopCacheVerifyTimeout.
+	CacheVerifyTimedOut WorkshopCacheVerifyState = "timed_out"
+)
+
+// WorkshopCacheRow is one cache entry row plus its verify state; a verify
+// or poll response renders just this row.
+type WorkshopCacheRow struct {
 	AddonID int64
-	Entries []*manmanpb.WorkshopCacheEntry
-	// VerifyState/VerifyServerID carry the outcome of a just-dispatched on-demand verify
-	// (#2186, FR11) back from handleWorkshopCacheVerify's redirect: "" (no verify was just
-	// dispatched), "dispatched" (VerifyServerID names the chosen host), "no_host_available"
-	// (a real, reportable state -- rendered as a plain message, not an error), or "error"
-	// (the RPC itself failed). The up-to-date/changed outcome is never here: it only shows
-	// up in Entries on the next manual reload.
-	VerifyState    string
+	Entry   *manmanpb.WorkshopCacheEntry
+	Verify  WorkshopCacheVerifyState
+	// VerifySince is the dispatch time (unix seconds) of a pending verify.
+	VerifySince int64
+	// VerifyServerID is the host running the verify.
 	VerifyServerID int64
+	Now            time.Time
 }
 
-// cacheEntrySize renders SizeBytes the same way the addon detail/library
-// pages render FileSizeBytes (fmt.Sprintf("%.1f MB", ...)), so a size looks
-// the same wherever it appears in the Workshop UI.
-func cacheEntrySize(sizeBytes int64) string {
-	if sizeBytes <= 0 {
-		return "Unknown"
+// WorkshopCacheURL opens the Host cache tab on an addon.
+func WorkshopCacheURL(addonID int64) string {
+	u := components.WorkshopURL(string(WorkshopTabCache))
+	if addonID != 0 {
+		u += fmt.Sprintf("&addon_id=%d", addonID)
 	}
-	return fmt.Sprintf("%.1f MB", float64(sizeBytes)/1048576)
+	return u
 }
 
-// cacheEntryVerifiedLabel is the thing an Admin is actually reading this
-// page for (issue #2185): a rendered staleness, not a raw timestamp.
-// LastVerifiedAt == 0 means the entry has never been verified (see
-// WorkshopCacheEntry proto doc), which is a distinct, worth-calling-out
-// state from "verified a very long time ago" -- so it gets its own label
-// rather than falling through to timeAgo's "Never".
-func cacheEntryVerifiedLabel(lastVerifiedAt int64) string {
+// WorkshopCacheRowID is the DOM id a row's verify, poll and evict target.
+func WorkshopCacheRowID(cacheEntryID int64) string {
+	return fmt.Sprintf("workshop-cache-entry-%d", cacheEntryID)
+}
+
+// workshopCachePollURL is the row fragment a pending verify polls.
+func (r WorkshopCacheRow) pollURL() string {
+	return fmt.Sprintf("/workshop/cache?addon_id=%d&cache_entry_id=%d&verify_since=%d&server_id=%d",
+		r.AddonID, r.Entry.CacheEntryId, r.VerifySince, r.VerifyServerID)
+}
+
+func (r WorkshopCacheRow) now() time.Time {
+	if r.Now.IsZero() {
+		return time.Now()
+	}
+	return r.Now
+}
+
+// verifyHostName names the verifying host from the entry's host presence.
+func (r WorkshopCacheRow) verifyHostName() string {
+	for _, h := range r.Entry.Hosts {
+		if h.ServerId == r.VerifyServerID && h.ServerName != "" {
+			return h.ServerName
+		}
+	}
+	if r.VerifyServerID != 0 {
+		return fmt.Sprintf("server %d", r.VerifyServerID)
+	}
+	return ""
+}
+
+// WorkshopCacheFreshness is a cache entry's freshness: "verified 3h ago",
+// or "" when it has never been verified ("Not checked").
+func WorkshopCacheFreshness(lastVerifiedAt int64, now time.Time) string {
 	if lastVerifiedAt == 0 {
-		return "never verified"
+		return ""
 	}
-	return "verified " + timeAgo(lastVerifiedAt)
+	return "verified " + components.RelativeTimeShort(components.UnixTime(lastVerifiedAt), now)
 }
 
-// WorkshopCacheBladeData backs the Cache Blade rendered over the Workshop
-// top-level page (root plan #2359, task #2362 -- FR7, C35): the same
-// fleet-wide cache visibility as WorkshopCachePageData above, but as a
-// components.Blade fragment opened via hx-get from "/workshop" rather than
-// a full-page navigation to "/workshop/cache" (acceptance criterion 2 --
-// cache-backed install must be executable from "/workshop" with no
-// navigation away). AddonName is resolved by the handler the same
-// best-effort way handleWorkshopCache resolves it for the breadcrumb.
-type WorkshopCacheBladeData struct {
-	AddonID        int64
-	AddonName      string
-	Entries        []*manmanpb.WorkshopCacheEntry
-	VerifyState    string
-	VerifyServerID int64
-	// EvictError carries a just-failed evict's message back into the blade
-	// body (handleWorkshopCacheEvict's HX-Request branch) -- distinct from
-	// VerifyState/VerifyServerID, which only ever describe a verify
-	// dispatch outcome.
-	EvictError string
+func workshopCacheHosts(entry *manmanpb.WorkshopCacheEntry) string {
+	names := make([]string, 0, len(entry.Hosts))
+	for _, h := range entry.Hosts {
+		names = append(names, h.ServerName)
+	}
+	return strings.Join(names, ", ")
 }
 
-// workshopCacheBladeBodyID is the DOM id both the initial WorkshopCacheBlade
-// open and every subsequent verify/evict hx-post response target: verify
-// and evict swap only this inner div (hx-swap="outerHTML"), never the
-// surrounding components.Blade shell/script, so the Blade's scrim/Escape/
-// focus-trap mount (see blade.templ's doc comment) never re-runs on a
-// verify/evict round trip.
-const workshopCacheBladeBodyID = "workshop-cache-blade-body"
-
-// WorkshopCacheBlade is the Cache Blade shell, opened via hx-get to
-// "/workshop/cache-blade?addon_id=..." (hx-target="body"
-// hx-swap="beforeend", the same zero-pre-render pattern the Config Editor
-// blade uses -- see handleGameConfigEditorGet's doc comment) from the
-// Workshop top-level page's Cache section.
-templ WorkshopCacheBlade(data WorkshopCacheBladeData) {
-	@components.Blade(components.BladeData{
-		ID:    "workshop-cache-blade",
-		Title: "Cache: " + data.AddonName,
-	}) {
-		@WorkshopCacheBladeBody(data)
+// workshopCacheHeader is the Host cache tab's addon selector.
+templ workshopCacheHeader(data WorkshopCacheTabData) {
+	if len(data.Addons) > 0 {
+		<form
+			method="GET"
+			action="/workshop"
+			hx-get="/workshop"
+			hx-target={ "#" + WorkshopTabPanelID }
+			hx-swap="outerHTML"
+			hx-push-url="true"
+			hx-trigger="change"
+			hx-indicator={ "#" + WorkshopCachePendingID }
+		>
+			<input type="hidden" name="tab" value={ string(WorkshopTabCache) }/>
+			<select name="addon_id" class="select select-sm w-56" aria-label="Addon">
+				if data.SelectedAddonID == 0 {
+					<option value="" selected>Pick an addon</option>
+				}
+				for _, addon := range data.Addons {
+					<option value={ fmt.Sprint(addon.AddonId) } selected?={ addon.AddonId == data.SelectedAddonID }>{ addon.Name }</option>
+				}
+			</select>
+			<noscript><button type="submit" class="btn btn-sm">Show</button></noscript>
+		</form>
+		@components.PendingIndicator(WorkshopCachePendingID)
 	}
 }
 
-// WorkshopCacheBladeBody is the Blade's swappable inner content: the same
-// verify-outcome banners and cache-entries table as the full-page
-// WorkshopCache view, but with hx-post verify/evict forms that swap this
-// div in place (see workshopCacheBladeBodyID's doc comment) instead of the
-// plain-POST full-page-redirect forms WorkshopCache above uses -- exported
-// so handleWorkshopCacheVerify/handleWorkshopCacheEvict can render it
-// directly as an HX-Request response, without going through WorkshopCache's
-// full-page Layout wrapper.
-templ WorkshopCacheBladeBody(data WorkshopCacheBladeData) {
-	<div id={ workshopCacheBladeBodyID }>
-		if data.VerifyState == "dispatched" {
-			<div class="alert alert-success mb-4">
-				<span>Verify dispatched to server { fmt.Sprintf("%d", data.VerifyServerID) }. The up-to-date/changed outcome will appear here after the next reload.</span>
+// workshopCacheTab lists one addon's cache entries; Verify and Evict swap
+// only their own row.
+templ workshopCacheTab(data WorkshopCacheTabData) {
+	<section data-workshop-tab="cache">
+		if len(data.Addons) == 0 {
+			<div class="card bg-base-100 border border-base-300">
+				<div class="card-body text-center text-base-content/60">No addons yet, so nothing is cached.</div>
 			</div>
-		}
-		if data.VerifyState == "no_host_available" {
-			<div class="alert alert-info mb-4">
-				<span>No host currently holds a copy of this entry, so the verify could not be dispatched.</span>
+		} else if data.SelectedAddonID == 0 {
+			<div class="card bg-base-100 border border-base-300">
+				<div class="card-body text-center text-base-content/60">Pick an addon to see which hosts hold a cached copy.</div>
 			</div>
-		}
-		if data.VerifyState == "error" {
-			<div class="alert alert-warning mb-4">
-				<span>Could not dispatch the verify request. Please try again.</span>
-			</div>
-		}
-		if data.EvictError != "" {
-			<div class="alert alert-warning mb-4">
-				<span>{ data.EvictError }</span>
-			</div>
-		}
-		<div class="bg-base-100 rounded-box border border-base-300 overflow-x-auto">
-			<table class="table">
-				<thead>
-					<tr>
-						<th>Content Address</th>
-						<th>Size</th>
-						<th>Created</th>
-						<th>Last Verified</th>
-						<th>Hosts</th>
-						<th></th>
-					</tr>
-				</thead>
-				<tbody>
-					for _, entry := range data.Entries {
-						<tr>
-							<td class="font-mono text-xs">{ entry.ContentVersion }</td>
-							<td>{ cacheEntrySize(entry.SizeBytes) }</td>
-							<td class="text-sm">{ timeAgo(entry.CreatedAt) } <span class="text-base-content/60">({ formatTime(entry.CreatedAt) })</span></td>
-							<td class="text-sm">{ cacheEntryVerifiedLabel(entry.LastVerifiedAt) }</td>
-							<td>
-								if len(entry.Hosts) == 0 {
-									<span class="text-xs text-base-content/60">No hosts reported</span>
+		} else {
+			<div class="card bg-base-100 border border-base-300">
+				<div class="card-body gap-3">
+					<div class="overflow-x-auto">
+						<table class="table table-sm" aria-label={ "Cache entries for " + data.selectedAddonName() }>
+							<thead>
+								<tr><th>Cached version</th><th>Freshness</th><th>Size</th><th>On hosts</th><th></th></tr>
+							</thead>
+							<tbody>
+								for _, entry := range data.Entries {
+									@WorkshopCacheRowView(WorkshopCacheRow{AddonID: data.SelectedAddonID, Entry: entry, Now: data.Now})
 								}
-								for _, host := range entry.Hosts {
-									<div class="text-xs">
-										<span class="font-medium">{ host.ServerName }</span>
-										<span class="text-base-content/60">— last seen { timeAgo(host.LastSeenAt) }</span>
-									</div>
-								}
-							</td>
-							<td>
-								<div class="flex gap-2 items-center justify-end">
-									<form hx-post="/workshop/cache/verify" hx-target={ "#" + workshopCacheBladeBodyID } hx-swap="outerHTML">
-										<input type="hidden" name="addon_id" value={ fmt.Sprintf("%d", data.AddonID) }/>
-										<input type="hidden" name="cache_entry_id" value={ fmt.Sprintf("%d", entry.CacheEntryId) }/>
-										<button type="submit" class="btn btn-xs btn-outline">Verify now</button>
-									</form>
-									<div x-data="{ confirmEvict: false }" class="flex gap-2 items-center justify-end">
-										<button x-show="!confirmEvict" @click="confirmEvict = true" class="btn btn-error btn-xs">Evict</button>
-										<div x-show="confirmEvict" x-cloak class="flex gap-2 items-center">
-											<span class="text-xs text-error font-medium">Evict { entry.ContentVersion }?</span>
-											<form hx-post="/workshop/cache/evict" hx-target={ "#" + workshopCacheBladeBodyID } hx-swap="outerHTML" class="inline">
-												<input type="hidden" name="addon_id" value={ fmt.Sprintf("%d", data.AddonID) }/>
-												<input type="hidden" name="cache_entry_id" value={ fmt.Sprintf("%d", entry.CacheEntryId) }/>
-												<button type="submit" class="btn btn-error btn-xs">Yes, Evict</button>
-											</form>
-											<button @click="confirmEvict = false" class="btn btn-secondary btn-xs">Cancel</button>
-										</div>
-									</div>
-								</div>
-							</td>
-						</tr>
+							</tbody>
+						</table>
+					</div>
+					if len(data.Entries) == 0 {
+						<p class="text-center py-6 text-base-content/60">Nothing is cached for this addon yet.</p>
 					}
-				</tbody>
-			</table>
-			if len(data.Entries) == 0 {
-				<div class="text-center py-12 text-base-content/60">No cache entries for this addon</div>
-			}
-		</div>
-	</div>
-}
-
-templ WorkshopCache(data WorkshopCachePageData) {
-	@components.Layout(data.Layout) {
-		<div class="rounded-box p-6 md:p-8 mb-6 shadow-lg" style="background: linear-gradient(to bottom right, var(--color-primary), var(--color-secondary));">
-			<div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-				<div class="text-primary-content">
-					<h1 class="text-2xl md:text-3xl font-bold mb-2">Workshop Cache</h1>
-					<p class="text-primary-content/80 text-sm">Fleet-wide cache entries, hosts, and staleness for this addon</p>
-				</div>
-				<div class="flex flex-wrap gap-2">
-					<a href={ templ.URL(fmt.Sprintf("/workshop/addon?addon_id=%d", data.AddonID)) } class="btn bg-primary-content/20 hover:bg-primary-content/30 text-primary-content border-primary-content/30">← Addon</a>
-					<!-- Same M4 boundary as the batch-status view: manual reload only, no SSE/polling/hx-trigger. -->
-					<a
-						href="#"
-						onclick="window.location.reload(); return false;"
-						class="btn bg-base-100 hover:bg-base-200 text-primary border-none"
-					>Refresh</a>
+					<p class="text-sm text-base-content/70">Verify re-checks a cached copy against Steam on a host that holds it. Evict drops it so the next install downloads fresh.</p>
 				</div>
 			</div>
-		</div>
-		if data.VerifyState == "dispatched" {
-			<div class="alert alert-success mb-4">
-				<span>Verify dispatched to server { fmt.Sprintf("%d", data.VerifyServerID) }. The up-to-date/changed outcome will appear here after the next reload.</span>
-			</div>
 		}
-		if data.VerifyState == "no_host_available" {
-			<div class="alert alert-info mb-4">
-				<span>No host currently holds a copy of this entry, so the verify could not be dispatched.</span>
-			</div>
+	</section>
+}
+
+// WorkshopCacheRowView renders one cache entry. A pending verify polls its
+// own row until the entry's verification time moves or the wait times out.
+templ WorkshopCacheRowView(row WorkshopCacheRow) {
+	<tr
+		id={ WorkshopCacheRowID(row.Entry.CacheEntryId) }
+		class="hover"
+		data-cache-entry={ fmt.Sprint(row.Entry.CacheEntryId) }
+		if row.Verify == CacheVerifyPending {
+			data-verify-pending
+			hx-get={ row.pollURL() }
+			hx-trigger={ workshopCacheVerifyPoll }
+			hx-swap="outerHTML"
 		}
-		if data.VerifyState == "error" {
-			<div class="alert alert-warning mb-4">
-				<span>Could not dispatch the verify request. Please try again.</span>
-			</div>
-		}
-		<div class="bg-base-100 rounded-box border border-base-300 overflow-x-auto">
-			<table class="table">
-				<thead>
-					<tr>
-						<th>Content Address</th>
-						<th>Size</th>
-						<th>Created</th>
-						<th>Last Verified</th>
-						<th>Hosts</th>
-						<th></th>
-					</tr>
-				</thead>
-				<tbody>
-					for _, entry := range data.Entries {
-						<tr>
-							<td class="font-mono text-xs">{ entry.ContentVersion }</td>
-							<td>{ cacheEntrySize(entry.SizeBytes) }</td>
-							<td class="text-sm">{ timeAgo(entry.CreatedAt) } <span class="text-base-content/60">({ formatTime(entry.CreatedAt) })</span></td>
-							<td class="text-sm">{ cacheEntryVerifiedLabel(entry.LastVerifiedAt) }</td>
-							<td>
-								if len(entry.Hosts) == 0 {
-									<span class="text-xs text-base-content/60">No hosts reported</span>
-								}
-								for _, host := range entry.Hosts {
-									<div class="text-xs">
-										<span class="font-medium">{ host.ServerName }</span>
-										<span class="text-base-content/60">— last seen { timeAgo(host.LastSeenAt) }</span>
-									</div>
-								}
-							</td>
-							<td>
-								<div class="flex gap-2 items-center justify-end">
-									<form method="post" action="/workshop/cache/verify">
-										<input type="hidden" name="addon_id" value={ fmt.Sprintf("%d", data.AddonID) }/>
-										<input type="hidden" name="cache_entry_id" value={ fmt.Sprintf("%d", entry.CacheEntryId) }/>
-										<button type="submit" class="btn btn-xs btn-outline">Verify now</button>
-									</form>
-									<div x-data="{ confirmEvict: false }" class="flex gap-2 items-center justify-end">
-										<button x-show="!confirmEvict" @click="confirmEvict = true" class="btn btn-error btn-xs">Evict</button>
-										<div x-show="confirmEvict" x-cloak class="flex gap-2 items-center">
-											<span class="text-xs text-error font-medium">Evict { entry.ContentVersion }?</span>
-											<form method="POST" action="/workshop/cache/evict" class="inline">
-												<input type="hidden" name="addon_id" value={ fmt.Sprintf("%d", data.AddonID) }/>
-												<input type="hidden" name="cache_entry_id" value={ fmt.Sprintf("%d", entry.CacheEntryId) }/>
-												<button type="submit" class="btn btn-error btn-xs">Yes, Evict</button>
-											</form>
-											<button @click="confirmEvict = false" class="btn btn-secondary btn-xs">Cancel</button>
-										</div>
-									</div>
-								</div>
-							</td>
-						</tr>
+	>
+		<td class="font-mono text-xs">{ row.Entry.ContentVersion }</td>
+		<td>
+			<span class="flex flex-wrap items-center gap-2">
+				if row.Verify == CacheVerifyPending {
+					<span class={ components.StatusBadgeClass("pending") }>Verifying</span>
+					<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+					if host := row.verifyHostName(); host != "" {
+						<span class="text-sm text-base-content/70">on { host }</span>
 					}
-				</tbody>
-			</table>
-			if len(data.Entries) == 0 {
-				<div class="text-center py-12 text-base-content/60">No cache entries for this addon</div>
+				} else if fresh := WorkshopCacheFreshness(row.Entry.LastVerifiedAt, row.now()); fresh != "" {
+					if row.Verify == CacheVerifyDone {
+						<span class={ components.StatusBadgeClass("succeeded") }>Verified</span>
+					}
+					<span class="text-sm text-base-content/70">{ fresh }</span>
+				} else {
+					<span class={ components.StatusBadgeClass("pending") }>Not checked</span>
+				}
+				if row.Verify == CacheVerifyNoHost {
+					@components.StatusBadge("no host available")
+				}
+				if row.Verify == CacheVerifyTimedOut {
+					<span class={ components.StatusBadgeClass("pending") } title="The host has not reported back yet">No result yet</span>
+				}
+			</span>
+		</td>
+		<td class="text-sm">{ addonSize(row.Entry.SizeBytes) }</td>
+		<td class="text-sm">
+			if len(row.Entry.Hosts) == 0 {
+				<span class="text-base-content/60">No hosts</span>
+			} else {
+				{ workshopCacheHosts(row.Entry) }
 			}
-		</div>
-	}
+		</td>
+		<td>
+			<div class="flex items-center justify-end gap-2">
+				@components.PendingIndicator(WorkshopCacheRowID(row.Entry.CacheEntryId) + "-pending")
+				<form
+					method="POST"
+					action="/workshop/cache/verify"
+					hx-post="/workshop/cache/verify"
+					hx-target={ "#" + WorkshopCacheRowID(row.Entry.CacheEntryId) }
+					hx-swap="outerHTML"
+					hx-indicator={ "#" + WorkshopCacheRowID(row.Entry.CacheEntryId) + "-pending" }
+					hx-disabled-elt="find button"
+				>
+					<input type="hidden" name="addon_id" value={ fmt.Sprint(row.AddonID) }/>
+					<input type="hidden" name="cache_entry_id" value={ fmt.Sprint(row.Entry.CacheEntryId) }/>
+					if row.Verify == CacheVerifyPending {
+						<button type="submit" class="btn btn-sm btn-soft btn-success" disabled>Verify</button>
+					} else {
+						<button type="submit" class="btn btn-sm btn-soft btn-success">Verify</button>
+					}
+				</form>
+				<form
+					method="POST"
+					action="/workshop/cache/evict"
+					hx-post="/workshop/cache/evict"
+					hx-target={ "#" + WorkshopCacheRowID(row.Entry.CacheEntryId) }
+					hx-swap="outerHTML"
+					hx-indicator={ "#" + WorkshopCacheRowID(row.Entry.CacheEntryId) + "-pending" }
+					hx-confirm={ fmt.Sprintf("Evict %s from the cache? The next install downloads it fresh.", row.Entry.ContentVersion) }
+				>
+					<input type="hidden" name="addon_id" value={ fmt.Sprint(row.AddonID) }/>
+					<input type="hidden" name="cache_entry_id" value={ fmt.Sprint(row.Entry.CacheEntryId) }/>
+					<button type="submit" class="btn btn-sm btn-ghost">Evict</button>
+				</form>
+			</div>
+		</td>
+	</tr>
 }

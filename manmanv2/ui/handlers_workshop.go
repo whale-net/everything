@@ -1036,254 +1036,159 @@ func (app *App) handleWorkshopBatchStatus(w http.ResponseWriter, r *http.Request
 	}
 }
 
-// handleWorkshopCache renders the Admin fleet-wide Workshop cache visibility
-// view for a single addon (FR10, plan #2175): every content-addressed cache
-// entry, which hosts hold a copy, and each entry's staleness -- from one
-// place, without querying hosts one at a time. Manual reload only, same M4
-// boundary as the batch-status view: no polling or SSE.
+// handleWorkshopCache serves a pending verify's row poll (cache_entry_id
+// set); any other GET lands on the Host cache tab.
 func (app *App) handleWorkshopCache(w http.ResponseWriter, r *http.Request) {
-	user := htmxauth.GetUser(r.Context())
-	ctx := r.Context()
-
-	addonIDStr := r.URL.Query().Get("addon_id")
-	if addonIDStr == "" {
-		http.Error(w, "addon_id required", http.StatusBadRequest)
+	addonID, _ := strconv.ParseInt(r.URL.Query().Get("addon_id"), 10, 64)
+	cacheEntryID, err := strconv.ParseInt(r.URL.Query().Get("cache_entry_id"), 10, 64)
+	if err != nil || cacheEntryID <= 0 || addonID <= 0 {
+		http.Redirect(w, r, pages.WorkshopCacheURL(addonID), http.StatusSeeOther)
 		return
 	}
+	since, _ := strconv.ParseInt(r.URL.Query().Get("verify_since"), 10, 64)
+	serverID, _ := strconv.ParseInt(r.URL.Query().Get("server_id"), 10, 64)
 
-	addonID, err := strconv.ParseInt(addonIDStr, 10, 64)
+	entry, err := app.findWorkshopCacheEntry(r.Context(), addonID, cacheEntryID)
 	if err != nil {
-		http.Error(w, "Invalid addon_id", http.StatusBadRequest)
+		writeHTMXError(w, r, httpStatusForError(err), actionErrorMessage(err, "check this cache entry"))
+		return
+	}
+	if entry == nil {
+		// Evicted while the verify ran: the empty body removes the row.
+		setToast(w, toastSuccess, "That cache entry was evicted.")
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 
-	addonName, entries := app.loadWorkshopCacheViewData(ctx, addonID)
-
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Workshop", URL: "/workshop"},
-		{Label: addonName, URL: fmt.Sprintf("/workshop/addon?addon_id=%d", addonID)},
-		{Label: "Cache", URL: ""},
+	row := pages.WorkshopCacheRow{AddonID: addonID, Entry: entry, VerifySince: since, VerifyServerID: serverID, Verify: pages.CacheVerifyPending}
+	now := time.Now()
+	switch {
+	case since > 0 && entry.LastVerifiedAt >= since:
+		row.Verify = pages.CacheVerifyDone
+		setToast(w, toastSuccess, fmt.Sprintf("Verified %s.", entry.ContentVersion))
+	case now.Sub(time.Unix(since, 0)) > pages.WorkshopCacheVerifyTimeout:
+		row.Verify = pages.CacheVerifyTimedOut
 	}
-	layoutData, err := app.buildTemplLayoutData(r, "Workshop Cache", "workshop", user, breadcrumbs)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Failed to build layout", http.StatusInternalServerError)
-		return
-	}
-
-	data := pages.WorkshopCachePageData{
-		Layout:      layoutData,
-		AddonID:     addonID,
-		Entries:     entries,
-		VerifyState: r.URL.Query().Get("verify_status"),
-		VerifyServerID: func() int64 {
-			id, _ := strconv.ParseInt(r.URL.Query().Get("verify_server_id"), 10, 64)
-			return id
-		}(),
-	}
-
-	RenderTempl(w, r, "Workshop Cache", pages.WorkshopCache(data))
+	renderWorkshopCacheRow(w, r, row)
 }
 
-// loadWorkshopCacheViewData gathers the two RPC-backed pieces both the
-// full-page cache view (handleWorkshopCache) and the Cache Blade
-// (handleWorkshopCacheBlade, handleWorkshopCacheVerify/Evict's HX-Request
-// branch -- task #2362, FR7 C35) need: a best-effort addon display name and
-// its cache entries. Addon name resolution failure never fails the caller
-// (see handleWorkshopCache's original doc comment) -- ListAddonCacheEntries
-// is the RPC that actually determines whether the addon exists.
-func (app *App) loadWorkshopCacheViewData(ctx context.Context, addonID int64) (addonName string, entries []*manmanpb.WorkshopCacheEntry) {
-	addonName = fmt.Sprintf("Addon %d", addonID)
-	if addon, addonErr := app.grpc.GetWorkshopAddon(ctx, addonID); addonErr == nil && addon.Name != "" {
-		addonName = addon.Name
-	}
-
-	var err error
-	entries, err = app.grpc.ListAddonCacheEntries(ctx, addonID)
+// findWorkshopCacheEntry returns an addon's cache entry by id, or nil when
+// it is no longer cached.
+func (app *App) findWorkshopCacheEntry(ctx context.Context, addonID, cacheEntryID int64) (*manmanpb.WorkshopCacheEntry, error) {
+	entries, err := app.grpc.ListAddonCacheEntries(ctx, addonID)
 	if err != nil {
-		// Unknown addon_id (control-api returns NotFound) renders the empty
-		// state rather than an error page, matching the batch-status view's
-		// precedent for a read-only lookup by id.
-		log.Printf("Error fetching workshop cache entries for addon %d: %v", addonID, err)
-		entries = nil
+		return nil, err
 	}
-	return addonName, entries
+	for _, e := range entries {
+		if e.CacheEntryId == cacheEntryID {
+			return e, nil
+		}
+	}
+	return nil, nil
 }
 
-// handleWorkshopCacheBlade renders the Cache Blade fragment (task #2362,
-// FR7 C35) opened via hx-get from the Workshop top-level page's Cache
-// section -- the same data as handleWorkshopCache, but as a bare
-// components.Blade fragment (pages.WorkshopCacheBlade.Render) rather than a
-// full-page navigation to "/workshop/cache", matching
-// handleGameConfigEditorGet's fragment-rendering shape.
-func (app *App) handleWorkshopCacheBlade(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	ctx := r.Context()
-
-	addonIDStr := r.URL.Query().Get("addon_id")
-	addonID, err := strconv.ParseInt(addonIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid addon_id", http.StatusBadRequest)
-		return
-	}
-
-	addonName, entries := app.loadWorkshopCacheViewData(ctx, addonID)
-
-	data := pages.WorkshopCacheBladeData{
-		AddonID:   addonID,
-		AddonName: addonName,
-		Entries:   entries,
-	}
-
+func renderWorkshopCacheRow(w http.ResponseWriter, r *http.Request, row pages.WorkshopCacheRow) {
 	w.Header().Set("Content-Type", "text/html")
-	if err := pages.WorkshopCacheBlade(data).Render(ctx, w); err != nil {
-		log.Printf("Error rendering Cache Blade for addon %d: %v", addonID, err)
+	if err := pages.WorkshopCacheRowView(row).Render(r.Context(), w); err != nil {
+		log.Printf("Error rendering workshop cache row %d: %v", row.Entry.CacheEntryId, err)
 	}
 }
 
-// handleWorkshopCacheVerify dispatches an Admin's on-demand SteamCMD verify of a single
-// cache entry (FR11, plan #2175, #2186). Dispatch is fire-and-forget from this handler's
-// perspective -- the up-to-date/changed outcome is not part of the RPC response and only
-// appears on the cache view's next manual reload (same M4 boundary as the rest of this
-// view: no polling/SSE).
-//
-// Two response shapes, chosen by the "HX-Request" header (task #2362, FR7
-// C35): the plain-POST full-page form on "/workshop/cache" (workshop_cache.templ,
-// no HX-Request header) keeps its pre-existing redirect-with-query-param
-// behavior unchanged (NFR6); the Cache Blade's hx-post form
-// (WorkshopCacheBladeBody, "/workshop") instead renders the updated blade
-// body fragment directly, so the outcome banner and the reloaded entries
-// list land in place without navigating off "/workshop".
+// handleWorkshopCacheBlade retires the Cache Blade to the Host cache tab.
+func (app *App) handleWorkshopCacheBlade(w http.ResponseWriter, r *http.Request) {
+	addonID, _ := strconv.ParseInt(r.URL.Query().Get("addon_id"), 10, 64)
+	http.Redirect(w, r, pages.WorkshopCacheURL(addonID), http.StatusSeeOther)
+}
+
+// workshopCacheForm reads the addon_id and cache_entry_id a row posts.
+func workshopCacheForm(r *http.Request) (addonID, cacheEntryID int64, ok bool) {
+	addonID, err := strconv.ParseInt(r.FormValue("addon_id"), 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	cacheEntryID, err = strconv.ParseInt(r.FormValue("cache_entry_id"), 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	return addonID, cacheEntryID, true
+}
+
+// handleWorkshopCacheVerify dispatches an on-demand verify of one cache
+// entry (control-api picks a host holding a copy). The htmx response is the
+// row in its pending state, which polls handleWorkshopCache until the
+// entry's verification time moves.
 func (app *App) handleWorkshopCacheVerify(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
 	ctx := r.Context()
-
-	addonIDStr := r.FormValue("addon_id")
-	cacheEntryIDStr := r.FormValue("cache_entry_id")
-
-	addonID, err := strconv.ParseInt(addonIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid addon_id", http.StatusBadRequest)
-		return
-	}
-	cacheEntryID, err := strconv.ParseInt(cacheEntryIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid cache_entry_id", http.StatusBadRequest)
+	addonID, cacheEntryID, ok := workshopCacheForm(r)
+	if !ok {
+		writeHTMXError(w, r, http.StatusBadRequest, "Invalid addon_id or cache_entry_id")
 		return
 	}
 
-	isHTMX := r.Header.Get("HX-Request") == "true"
-	redirectURL := fmt.Sprintf("/workshop/cache?addon_id=%d", addonID)
-
-	// serverID 0: let control-api pick a host that already holds a copy (FR11).
+	since := time.Now().Unix()
 	resp, err := app.grpc.VerifyCacheEntry(ctx, cacheEntryID, 0)
 	if err != nil {
 		log.Printf("Error dispatching workshop cache verify for cache_entry_id %d: %v", cacheEntryID, err)
-		if isHTMX {
-			app.renderWorkshopCacheBladeBody(w, r, addonID, "error", 0, "")
-			return
-		}
-		http.Redirect(w, r, redirectURL+"&verify_status=error", http.StatusSeeOther)
+		writeHTMXError(w, r, httpStatusForError(err), actionErrorMessage(err, "verify this cache entry"))
+		return
+	}
+	if !isHTMXRequest(r) {
+		http.Redirect(w, r, pages.WorkshopCacheURL(addonID), http.StatusSeeOther)
 		return
 	}
 
-	if !resp.Dispatched {
-		// no_host_available is a real, reportable outcome, not an error (issue: "renders
-		// as a clear inline message, not an error toast").
-		if isHTMX {
-			app.renderWorkshopCacheBladeBody(w, r, addonID, resp.Status, 0, "")
-			return
+	entry, err := app.findWorkshopCacheEntry(ctx, addonID, cacheEntryID)
+	if err != nil || entry == nil {
+		if err != nil {
+			log.Printf("Error reloading workshop cache entry %d: %v", cacheEntryID, err)
 		}
-		http.Redirect(w, r, redirectURL+"&verify_status="+resp.Status, http.StatusSeeOther)
+		// The verify went out; the row can't be redrawn, so leave it.
+		setToast(w, toastSuccess, "Verify started.")
+		preventSwap(w)
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 
-	if isHTMX {
-		app.renderWorkshopCacheBladeBody(w, r, addonID, "dispatched", resp.ServerId, "")
-		return
+	row := pages.WorkshopCacheRow{AddonID: addonID, Entry: entry}
+	if resp.Dispatched {
+		row.Verify = pages.CacheVerifyPending
+		row.VerifySince = since
+		row.VerifyServerID = resp.ServerId
+	} else {
+		// no_host_available is a reportable outcome, shown on the row.
+		row.Verify = pages.CacheVerifyNoHost
 	}
-	http.Redirect(w, r, fmt.Sprintf("%s&verify_status=dispatched&verify_server_id=%d", redirectURL, resp.ServerId), http.StatusSeeOther)
+	renderWorkshopCacheRow(w, r, row)
 }
 
-// renderWorkshopCacheBladeBody re-loads the Cache Blade's data and renders
-// WorkshopCacheBladeBody directly (task #2362, FR7 C35) -- the HX-Request
-// response shape for handleWorkshopCacheVerify/handleWorkshopCacheEvict,
-// swapped into the Blade in place of workshopCacheBladeBodyID (see that
-// const's doc comment).
-func (app *App) renderWorkshopCacheBladeBody(w http.ResponseWriter, r *http.Request, addonID int64, verifyState string, verifyServerID int64, evictError string) {
-	ctx := r.Context()
-	_, entries := app.loadWorkshopCacheViewData(ctx, addonID)
-
-	data := pages.WorkshopCacheBladeData{
-		AddonID:        addonID,
-		Entries:        entries,
-		VerifyState:    verifyState,
-		VerifyServerID: verifyServerID,
-		EvictError:     evictError,
-	}
-
-	w.Header().Set("Content-Type", "text/html")
-	if err := pages.WorkshopCacheBladeBody(data).Render(ctx, w); err != nil {
-		log.Printf("Error rendering Cache Blade body for addon %d: %v", addonID, err)
-	}
-}
-
-// handleWorkshopCacheEvict implements FR12's UI entry point: Admin manual
-// eviction of exactly one content-addressed cache entry, submitted from the
-// confirmation step on workshop_cache.templ (or the Cache Blade's
-// hx-post equivalent, task #2362 FR7 C35) that names the specific content
-// version being evicted (the destructive scope is exactly one version, and
-// the confirmation makes that unambiguous before the request is sent).
-//
-// Same "HX-Request" response-shape split as handleWorkshopCacheVerify: the
-// plain-POST full-page form keeps its redirect-back-to-"/workshop/cache"
-// behavior (NFR6); the Cache Blade's hx-post form gets the updated blade
-// body rendered directly, so the evicted row disappears without navigating
-// off "/workshop".
+// handleWorkshopCacheEvict evicts exactly one content-addressed cache
+// entry. The htmx response is an empty row (removing it) plus a toast.
 func (app *App) handleWorkshopCacheEvict(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	ctx := r.Context()
-
-	addonIDStr := r.FormValue("addon_id")
-	addonID, err := strconv.ParseInt(addonIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid addon_id", http.StatusBadRequest)
+	addonID, cacheEntryID, ok := workshopCacheForm(r)
+	if !ok {
+		writeHTMXError(w, r, http.StatusBadRequest, "Invalid addon_id or cache_entry_id")
 		return
 	}
 
-	isHTMX := r.Header.Get("HX-Request") == "true"
-
-	cacheEntryID, err := strconv.ParseInt(r.FormValue("cache_entry_id"), 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid cache_entry_id", http.StatusBadRequest)
-		return
-	}
-
-	if _, err := app.grpc.EvictCacheEntry(ctx, cacheEntryID); err != nil {
+	if _, err := app.grpc.EvictCacheEntry(r.Context(), cacheEntryID); err != nil {
 		log.Printf("Error evicting workshop cache entry %d: %v", cacheEntryID, err)
-		if isHTMX {
-			app.renderWorkshopCacheBladeBody(w, r, addonID, "", 0, "Could not evict this cache entry. Please try again.")
-			return
-		}
-		http.Error(w, "Failed to evict cache entry", http.StatusInternalServerError)
+		writeHTMXError(w, r, httpStatusForError(err), actionErrorMessage(err, "evict this cache entry"))
 		return
 	}
-
-	if isHTMX {
-		app.renderWorkshopCacheBladeBody(w, r, addonID, "", 0, "")
+	if !isHTMXRequest(r) {
+		http.Redirect(w, r, pages.WorkshopCacheURL(addonID), http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, fmt.Sprintf("/workshop/cache?addon_id=%d", addonID), http.StatusSeeOther)
+	setToast(w, toastSuccess, "Evicted. The next install downloads it fresh.")
+	w.Header().Set("Content-Type", "text/html")
+	w.WriteHeader(http.StatusOK)
 }

@@ -3,83 +3,54 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
-// This file guards #2185's Admin fleet-wide Workshop cache visibility view
-// (FR10, plan #2175): every content-addressed cache entry for an addon,
-// each entry's rendered staleness ("verified Xh ago" / "never verified",
-// not a raw timestamp), and the hosts holding a copy of each entry -- from
-// one place, without per-host queries. Same M4 manual-reload boundary as
-// the batch-status view (no SSE/polling/hx-trigger). It also guards #2186's
-// on-demand verify dispatch and #2187's manual single-entry eviction, both
-// reached from this same view.
+// Guards the Workshop Host cache tab: one addon's cache entries from
+// ListAddonCacheEntries, each row's freshness, and per-row Verify (pending
+// row that polls for the result) and Evict.
 //
-// fakeWorkshopCacheClient embeds the nil WorkshopServiceClient interface
-// and overrides GetAddon, ListAddonCacheEntries, VerifyCacheEntry, and
-// EvictCacheEntry -- the RPCs handleWorkshopCache's, handleWorkshopCacheVerify's,
-// and handleWorkshopCacheEvict's call graphs reach -- per handlers_sgc_test.go's
-// fakeWorkshopServiceClient / handlers_workshop_batch_status_test.go's
-// fakeBatchStatusWorkshopClient pattern. Any other call panics on the nil
-// embedded interface, which is deliberate.
-//
-// verifyCalls records every VerifyCacheEntry request so tests can assert the
-// exact cache_entry_id/server_id posted. evictedIDs records every
-// cache_entry_id EvictCacheEntry was called with, and ListAddonCacheEntries
-// filters entries against it -- together these let
-// TestHandleWorkshopCacheEvict_PostEvictRender_OmitsOnlyEvictedRow simulate
-// the "reloaded view" the issue describes without a real backend: evict,
-// then GET again, and see the row actually gone.
+// fakeWorkshopCacheClient overrides only the RPCs the cache tab and its row
+// endpoints reach; any other call panics on the nil embedded interface.
 type fakeWorkshopCacheClient struct {
 	manmanpb.WorkshopServiceClient
 
-	addon      *manmanpb.WorkshopAddon
-	addonErr   error
+	addons     []*manmanpb.WorkshopAddon
 	entries    []*manmanpb.WorkshopCacheEntry
 	entriesErr error
+	listCalls  []int64
 
-	// verifyResp/verifyErr back VerifyCacheEntry (#2186, FR11) --
-	// handleWorkshopCacheVerify's dispatch RPC. verifyCalls records every
-	// request so tests can assert the exact cache_entry_id/server_id posted.
 	verifyResp  *manmanpb.VerifyCacheEntryResponse
 	verifyErr   error
 	verifyCalls []*manmanpb.VerifyCacheEntryRequest
 
 	evictErr   error
 	evictCalls []int64
-	evictedIDs map[int64]bool
 }
 
-func (f *fakeWorkshopCacheClient) GetAddon(ctx context.Context, in *manmanpb.GetAddonRequest, opts ...grpc.CallOption) (*manmanpb.GetAddonResponse, error) {
-	if f.addonErr != nil {
-		return nil, f.addonErr
-	}
-	return &manmanpb.GetAddonResponse{Addon: f.addon}, nil
+func (f *fakeWorkshopCacheClient) ListAddons(ctx context.Context, in *manmanpb.ListAddonsRequest, opts ...grpc.CallOption) (*manmanpb.ListAddonsResponse, error) {
+	return &manmanpb.ListAddonsResponse{Addons: f.addons}, nil
 }
 
 func (f *fakeWorkshopCacheClient) ListAddonCacheEntries(ctx context.Context, in *manmanpb.ListAddonCacheEntriesRequest, opts ...grpc.CallOption) (*manmanpb.ListAddonCacheEntriesResponse, error) {
+	f.listCalls = append(f.listCalls, in.AddonId)
 	if f.entriesErr != nil {
 		return nil, f.entriesErr
 	}
-	if f.evictedIDs == nil {
-		return &manmanpb.ListAddonCacheEntriesResponse{Entries: f.entries}, nil
-	}
-	var remaining []*manmanpb.WorkshopCacheEntry
-	for _, e := range f.entries {
-		if !f.evictedIDs[e.CacheEntryId] {
-			remaining = append(remaining, e)
-		}
-	}
-	return &manmanpb.ListAddonCacheEntriesResponse{Entries: remaining}, nil
+	return &manmanpb.ListAddonCacheEntriesResponse{Entries: f.entries}, nil
 }
 
 func (f *fakeWorkshopCacheClient) VerifyCacheEntry(ctx context.Context, in *manmanpb.VerifyCacheEntryRequest, opts ...grpc.CallOption) (*manmanpb.VerifyCacheEntryResponse, error) {
@@ -95,457 +66,280 @@ func (f *fakeWorkshopCacheClient) EvictCacheEntry(ctx context.Context, in *manma
 	if f.evictErr != nil {
 		return nil, f.evictErr
 	}
-	if f.evictedIDs != nil {
-		f.evictedIDs[in.CacheEntryId] = true
-	}
 	return &manmanpb.EvictCacheEntryResponse{Evicted: true}, nil
 }
 
 func newWorkshopCacheTestApp(workshop *fakeWorkshopCacheClient) *App {
-	return &App{
-		grpc: &ControlClient{api: &fakeManManAPIClient{}, workshop: workshop},
+	return &App{grpc: &ControlClient{api: &fakeManManAPIClient{}, workshop: workshop}}
+}
+
+// cacheFixture is addon 42 with a verified entry on two hosts and an
+// unverified one.
+func cacheFixture() *fakeWorkshopCacheClient {
+	hourAgo := time.Now().Add(-3 * time.Hour).Unix()
+	return &fakeWorkshopCacheClient{
+		addons: []*manmanpb.WorkshopAddon{{AddonId: 41, Name: "First Addon"}, {AddonId: 42, Name: "Test Addon"}},
+		entries: []*manmanpb.WorkshopCacheEntry{
+			{
+				CacheEntryId: 2, ContentVersion: "v2-content-address", SizeBytes: 4404019, LastVerifiedAt: hourAgo,
+				Hosts: []*manmanpb.WorkshopCacheHost{{ServerId: 1, ServerName: "host-01"}, {ServerId: 3, ServerName: "host-03"}},
+			},
+			{CacheEntryId: 1, ContentVersion: "v1-content-address", SizeBytes: 98304},
+		},
 	}
 }
 
-func renderWorkshopCache(t *testing.T, app *App, addonID string) string {
+func getCacheTab(t *testing.T, app *App, query string) string {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/workshop/cache?addon_id="+addonID, nil)
+	req := httptest.NewRequest(http.MethodGet, "/workshop?tab=cache"+query, nil)
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-Target", "workshop-tab-panel")
 	w := httptest.NewRecorder()
-	app.handleWorkshopCache(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("handleWorkshopCache status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
-	}
+	app.handleWorkshopPage(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	return w.Body.String()
 }
 
-func TestHandleWorkshopCache_MultipleVersions_RendersDistinctContentAddresses(t *testing.T) {
-	addon := &manmanpb.WorkshopAddon{AddonId: 42, Name: "Test Addon"}
-	entries := []*manmanpb.WorkshopCacheEntry{
-		{
-			CacheEntryId:   2,
-			WorkshopId:     "123456",
-			ContentVersion: "v2-content-address",
-			CreatedAt:      1700000200,
-			LastVerifiedAt: 1700000300,
-			Hosts: []*manmanpb.WorkshopCacheHost{
-				{ServerId: 10, ServerName: "host-b", LastSeenAt: 1700000300},
-			},
-		},
-		{
-			CacheEntryId:   1,
-			WorkshopId:     "123456",
-			ContentVersion: "v1-content-address",
-			CreatedAt:      1700000100,
-			LastVerifiedAt: 0,
-			Hosts: []*manmanpb.WorkshopCacheHost{
-				{ServerId: 11, ServerName: "host-a", LastSeenAt: 1700000150},
-			},
-		},
-	}
-	app := newWorkshopCacheTestApp(&fakeWorkshopCacheClient{addon: addon, entries: entries})
-
-	body := renderWorkshopCache(t, app, "42")
-
-	if !strings.Contains(body, "v2-content-address") {
-		t.Errorf("expected the first entry's content address in rendered body, got: %s", body)
-	}
-	if !strings.Contains(body, "v1-content-address") {
-		t.Errorf("expected the second entry's content address in rendered body, got: %s", body)
-	}
-	// Both are distinct content addresses -- the page must render each in its
-	// own row, not collapse them into a single row. Each version's exact
-	// string now also appears a second time in that row's evict confirmation
-	// (#2187, FR12: the confirmation names the specific content version), so
-	// this checks the two versions render the same number of times as each
-	// other -- proof neither is missing or duplicated relative to the
-	// other -- rather than asserting a specific total.
-	v1Count := strings.Count(body, "v1-content-address")
-	v2Count := strings.Count(body, "v2-content-address")
-	if v1Count == 0 || v2Count == 0 {
-		t.Fatalf("expected both content addresses rendered at least once, got v1=%d v2=%d in: %s", v1Count, v2Count, body)
-	}
-	if v1Count != v2Count {
-		t.Errorf("v1-content-address occurs %d times, v2-content-address occurs %d times, want them equal (neither collapsed nor duplicated relative to the other)", v1Count, v2Count)
-	}
-}
-
-func TestHandleWorkshopCache_NullLastVerifiedAt_RendersNeverVerified(t *testing.T) {
-	addon := &manmanpb.WorkshopAddon{AddonId: 42, Name: "Test Addon"}
-	entries := []*manmanpb.WorkshopCacheEntry{
-		{
-			CacheEntryId:   1,
-			WorkshopId:     "123456",
-			ContentVersion: "v1",
-			CreatedAt:      1700000100,
-			LastVerifiedAt: 0,
-		},
-	}
-	app := newWorkshopCacheTestApp(&fakeWorkshopCacheClient{addon: addon, entries: entries})
-
-	body := renderWorkshopCache(t, app, "42")
-
-	if !strings.Contains(body, "never verified") {
-		t.Errorf("expected 'never verified' for a null last_verified_at, got: %s", body)
-	}
-}
-
-func TestHandleWorkshopCache_VerifiedEntry_RendersRelativeStaleness(t *testing.T) {
-	addon := &manmanpb.WorkshopAddon{AddonId: 42, Name: "Test Addon"}
-	entries := []*manmanpb.WorkshopCacheEntry{
-		{
-			CacheEntryId:   1,
-			WorkshopId:     "123456",
-			ContentVersion: "v1",
-			CreatedAt:      1700000100,
-			// LastVerifiedAt in the past (non-zero) must render as a relative
-			// "verified ... ago" label, never a raw timestamp or the
-			// "never verified" placeholder used for the zero case.
-			LastVerifiedAt: 1700000100,
-		},
-	}
-	app := newWorkshopCacheTestApp(&fakeWorkshopCacheClient{addon: addon, entries: entries})
-
-	body := renderWorkshopCache(t, app, "42")
-
-	if !strings.Contains(body, "verified") || strings.Contains(body, "never verified") {
-		t.Errorf("expected a rendered relative staleness label (not 'never verified') for a verified entry, got: %s", body)
-	}
-}
-
-func TestHandleWorkshopCache_RendersEachEntrysHosts(t *testing.T) {
-	addon := &manmanpb.WorkshopAddon{AddonId: 42, Name: "Test Addon"}
-	entries := []*manmanpb.WorkshopCacheEntry{
-		{
-			CacheEntryId:   1,
-			WorkshopId:     "123456",
-			ContentVersion: "v1",
-			CreatedAt:      1700000100,
-			Hosts: []*manmanpb.WorkshopCacheHost{
-				{ServerId: 10, ServerName: "alpha-host", LastSeenAt: 1700000150},
-				{ServerId: 11, ServerName: "bravo-host", LastSeenAt: 1700000160},
-			},
-		},
-	}
-	app := newWorkshopCacheTestApp(&fakeWorkshopCacheClient{addon: addon, entries: entries})
-
-	body := renderWorkshopCache(t, app, "42")
-
-	if !strings.Contains(body, "alpha-host") {
-		t.Errorf("expected host 'alpha-host' in rendered body, got: %s", body)
-	}
-	if !strings.Contains(body, "bravo-host") {
-		t.Errorf("expected host 'bravo-host' in rendered body, got: %s", body)
-	}
-}
-
-func TestHandleWorkshopCache_UncachedAddon_RendersEmptyState(t *testing.T) {
-	addon := &manmanpb.WorkshopAddon{AddonId: 42, Name: "Test Addon"}
-	app := newWorkshopCacheTestApp(&fakeWorkshopCacheClient{addon: addon, entries: nil})
-
-	body := renderWorkshopCache(t, app, "42")
-
-	if !strings.Contains(body, "No cache entries for this addon") {
-		t.Errorf("expected the empty-state message for an uncached addon, got: %s", body)
-	}
-}
-
-func TestHandleWorkshopCache_MissingAddonID_BadRequest(t *testing.T) {
-	app := newWorkshopCacheTestApp(&fakeWorkshopCacheClient{})
-	req := httptest.NewRequest(http.MethodGet, "/workshop/cache", nil)
-	w := httptest.NewRecorder()
-	app.handleWorkshopCache(w, req)
-	if w.Code != http.StatusBadRequest {
-		t.Errorf("status = %d, want %d when addon_id is missing", w.Code, http.StatusBadRequest)
-	}
-}
-
-// TestHandleWorkshopCache_RendersVerifyNowFormPerEntry proves each cache entry row
-// carries a "Verify now" action (the slot #2185 left, per the issue) that posts the
-
-func TestHandleWorkshopCache_RendersVerifyNowFormPerEntry(t *testing.T) {
-	addon := &manmanpb.WorkshopAddon{AddonId: 42, Name: "Test Addon"}
-	entries := []*manmanpb.WorkshopCacheEntry{
-		{CacheEntryId: 7, WorkshopId: "123456", ContentVersion: "v1", CreatedAt: 1700000100},
-	}
-	app := newWorkshopCacheTestApp(&fakeWorkshopCacheClient{addon: addon, entries: entries})
-
-	body := renderWorkshopCache(t, app, "42")
-
-	if !strings.Contains(body, `action="/workshop/cache/verify"`) {
-		t.Errorf("expected a form posting to /workshop/cache/verify, got: %s", body)
-	}
-	if !strings.Contains(body, `name="cache_entry_id" value="7"`) {
-		t.Errorf("expected the verify form to carry cache_entry_id=7, got: %s", body)
-	}
-	if !strings.Contains(body, `name="addon_id" value="42"`) {
-		t.Errorf("expected the verify form to carry addon_id=42, got: %s", body)
-	}
-	if !strings.Contains(body, "Verify now") {
-		t.Errorf("expected a 'Verify now' button, got: %s", body)
-	}
-}
-
-// TestHandleWorkshopCache_DispatchedVerifyState_RendersSuccessBanner proves the
-// dispatched outcome (carried via the verify_status/verify_server_id query params
-// handleWorkshopCacheVerify's redirect sets) renders an inline success banner naming
-// the chosen host, not an error toast.
-func TestHandleWorkshopCache_DispatchedVerifyState_RendersSuccessBanner(t *testing.T) {
-	addon := &manmanpb.WorkshopAddon{AddonId: 42, Name: "Test Addon"}
-	app := newWorkshopCacheTestApp(&fakeWorkshopCacheClient{addon: addon})
-
-	req := httptest.NewRequest(http.MethodGet, "/workshop/cache?addon_id=42&verify_status=dispatched&verify_server_id=9", nil)
-	w := httptest.NewRecorder()
-	app.handleWorkshopCache(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
-	}
-	body := w.Body.String()
-
-	if !strings.Contains(body, "Verify dispatched to server") || !strings.Contains(body, "9") {
-		t.Errorf("expected a dispatched banner naming server 9, got: %s", body)
-	}
-	if strings.Contains(body, "alert-warning") {
-		t.Errorf("a successful dispatch must not render as an error/warning banner, got: %s", body)
-	}
-}
-
-// TestHandleWorkshopCache_NoHostAvailableVerifyState_RendersInlineMessageNotError
-// proves the issue's explicit "no_host_available renders as a clear inline message,
-// not an error toast" contract.
-func TestHandleWorkshopCache_NoHostAvailableVerifyState_RendersInlineMessageNotError(t *testing.T) {
-	addon := &manmanpb.WorkshopAddon{AddonId: 42, Name: "Test Addon"}
-	app := newWorkshopCacheTestApp(&fakeWorkshopCacheClient{addon: addon})
-
-	req := httptest.NewRequest(http.MethodGet, "/workshop/cache?addon_id=42&verify_status=no_host_available", nil)
-	w := httptest.NewRecorder()
-	app.handleWorkshopCache(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
-	}
-	body := w.Body.String()
-
-	if !strings.Contains(body, "No host currently holds a copy") {
-		t.Errorf("expected the no_host_available inline message, got: %s", body)
-	}
-	if strings.Contains(body, "alert-warning") || strings.Contains(body, "alert-error") {
-		t.Errorf("no_host_available must render as an info message, not an error/warning toast, got: %s", body)
-	}
-}
-
-// --- handleWorkshopCacheVerify -----------------------------------------------------
-
-func postWorkshopCacheVerify(t *testing.T, app *App, addonID, cacheEntryID string) *httptest.ResponseRecorder {
+func postCacheRow(t *testing.T, app *App, handler func(*App, http.ResponseWriter, *http.Request), route string, htmx bool, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
-	form := url.Values{"addon_id": {addonID}, "cache_entry_id": {cacheEntryID}}
-	req := httptest.NewRequest(http.MethodPost, "/workshop/cache/verify", strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, route, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if htmx {
+		req.Header.Set("HX-Request", "true")
+	}
 	w := httptest.NewRecorder()
-	app.handleWorkshopCacheVerify(w, req)
+	handler(app, w, req)
 	return w
 }
 
-// TestHandleWorkshopCacheVerify_PostsExactCacheEntryID proves the verify action posts
-// exactly the cache_entry_id the form carried (not the addon_id, and not some other
-// value), with server_id == 0 so control-api picks a host that holds a copy (FR11).
-func TestHandleWorkshopCacheVerify_PostsExactCacheEntryID(t *testing.T) {
-	workshop := &fakeWorkshopCacheClient{
-		verifyResp: &manmanpb.VerifyCacheEntryResponse{Dispatched: true, ServerId: 5, Status: "dispatched"},
-	}
-	app := newWorkshopCacheTestApp(workshop)
+func cacheRowForm(addonID, entryID string) url.Values {
+	return url.Values{"addon_id": {addonID}, "cache_entry_id": {entryID}}
+}
 
-	w := postWorkshopCacheVerify(t, app, "42", "7")
+func pollCacheRow(t *testing.T, app *App, query string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/workshop/cache?"+query, nil)
+	req.Header.Set("HX-Request", "true")
+	w := httptest.NewRecorder()
+	app.handleWorkshopCache(w, req)
+	return w
+}
 
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusSeeOther, w.Body.String())
-	}
-	require.Len(t, workshop.verifyCalls, 1)
-	if workshop.verifyCalls[0].CacheEntryId != 7 {
-		t.Errorf("CacheEntryId = %d, want 7", workshop.verifyCalls[0].CacheEntryId)
-	}
-	if workshop.verifyCalls[0].ServerId != 0 {
-		t.Errorf("ServerId = %d, want 0 (let control-api choose)", workshop.verifyCalls[0].ServerId)
-	}
+func TestWorkshopCacheTab_ListsSelectedAddonsEntries(t *testing.T) {
+	f := cacheFixture()
+	body := getCacheTab(t, newWorkshopCacheTestApp(f), "&addon_id=42")
 
-	loc := w.Result().Header.Get("Location")
-	if !strings.Contains(loc, "addon_id=42") {
-		t.Errorf("redirect Location = %q, want it to carry addon_id=42", loc)
+	assert.Equal(t, []int64{42}, f.listCalls, "entries come from the per-addon cache read")
+	for _, want := range []string{"v2-content-address", "v1-content-address", "host-01, host-03", "4.2 MB", "96 KB", `id="workshop-cache-entry-2"`} {
+		assert.Contains(t, body, want)
 	}
-	if !strings.Contains(loc, "verify_status=dispatched") || !strings.Contains(loc, "verify_server_id=5") {
-		t.Errorf("redirect Location = %q, want verify_status=dispatched&verify_server_id=5", loc)
+	assert.Contains(t, body, `<option value="42" selected>Test Addon</option>`)
+}
+
+func TestWorkshopCacheTab_DefaultsToFirstAddon(t *testing.T) {
+	f := cacheFixture()
+	body := getCacheTab(t, newWorkshopCacheTestApp(f), "")
+	assert.Equal(t, []int64{41}, f.listCalls)
+	assert.Contains(t, body, `<option value="41" selected>First Addon</option>`)
+}
+
+func TestWorkshopCacheTab_FreshnessVerifiedAgoOrNotChecked(t *testing.T) {
+	body := getCacheTab(t, newWorkshopCacheTestApp(cacheFixture()), "&addon_id=42")
+	assert.Contains(t, body, "verified 3h ago")
+	assert.Contains(t, body, "Not checked")
+	assert.NotContains(t, body, "never verified")
+}
+
+func TestWorkshopCacheTab_NoFleetWideStaleOrRefreshControls(t *testing.T) {
+	body := getCacheTab(t, newWorkshopCacheTestApp(cacheFixture()), "&addon_id=42")
+	for _, banned := range []string{"Refresh", "stale", "Stale", "Steam has", "<th>Addon</th>"} {
+		assert.NotContains(t, body, banned)
 	}
 }
 
-// TestHandleWorkshopCacheVerify_NoHostAvailable_RedirectsWithStatus proves the
-// no_host_available outcome redirects back with that exact status, never as an error.
-func TestHandleWorkshopCacheVerify_NoHostAvailable_RedirectsWithStatus(t *testing.T) {
-	workshop := &fakeWorkshopCacheClient{
-		verifyResp: &manmanpb.VerifyCacheEntryResponse{Dispatched: false, Status: "no_host_available"},
-	}
-	app := newWorkshopCacheTestApp(workshop)
-
-	w := postWorkshopCacheVerify(t, app, "42", "7")
-
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusSeeOther, w.Body.String())
-	}
-	loc := w.Result().Header.Get("Location")
-	if !strings.Contains(loc, "verify_status=no_host_available") {
-		t.Errorf("redirect Location = %q, want verify_status=no_host_available", loc)
-	}
+func TestWorkshopCacheTab_UncachedAddon_EmptyState(t *testing.T) {
+	f := cacheFixture()
+	f.entries = nil
+	body := getCacheTab(t, newWorkshopCacheTestApp(f), "&addon_id=42")
+	assert.Contains(t, body, "Nothing is cached for this addon yet.")
 }
 
-// TestHandleWorkshopCacheVerify_RPCError_RedirectsWithErrorStatus proves an RPC-level
-// failure redirects with verify_status=error rather than failing the request outright.
-func TestHandleWorkshopCacheVerify_RPCError_RedirectsWithErrorStatus(t *testing.T) {
-	workshop := &fakeWorkshopCacheClient{verifyErr: assert.AnError}
-	app := newWorkshopCacheTestApp(workshop)
-
-	w := postWorkshopCacheVerify(t, app, "42", "7")
-
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusSeeOther, w.Body.String())
-	}
-	loc := w.Result().Header.Get("Location")
-	if !strings.Contains(loc, "verify_status=error") {
-		t.Errorf("redirect Location = %q, want verify_status=error", loc)
-	}
+func TestWorkshopCacheTab_EvictConfirmsNamingContentVersion(t *testing.T) {
+	body := getCacheTab(t, newWorkshopCacheTestApp(cacheFixture()), "&addon_id=42")
+	assert.Contains(t, body, `hx-confirm="Evict v1-content-address from the cache? The next install downloads it fresh."`)
 }
 
-// TestHandleWorkshopCacheVerify_InvalidCacheEntryID_BadRequest guards the request
-// validation half of the handler.
-func TestHandleWorkshopCacheVerify_InvalidCacheEntryID_BadRequest(t *testing.T) {
-	app := newWorkshopCacheTestApp(&fakeWorkshopCacheClient{})
-	w := postWorkshopCacheVerify(t, app, "42", "not-a-number")
-	if w.Code != http.StatusBadRequest {
-		t.Errorf("status = %d, want %d for an invalid cache_entry_id", w.Code, http.StatusBadRequest)
-	}
+func TestHandleWorkshopCacheVerify_DispatchedRendersPendingPollingRow(t *testing.T) {
+	f := cacheFixture()
+	f.verifyResp = &manmanpb.VerifyCacheEntryResponse{Dispatched: true, ServerId: 3, Status: "dispatched"}
+	before := time.Now().Unix()
+	w := postCacheRow(t, newWorkshopCacheTestApp(f), (*App).handleWorkshopCacheVerify, "/workshop/cache/verify", true, cacheRowForm("42", "2"))
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Len(t, f.verifyCalls, 1)
+	assert.Equal(t, int64(2), f.verifyCalls[0].CacheEntryId)
+	assert.Equal(t, int64(0), f.verifyCalls[0].ServerId, "control-api picks the host")
+
+	body := w.Body.String()
+	assert.True(t, strings.HasPrefix(strings.TrimSpace(body), `<tr id="workshop-cache-entry-2"`), "only the row is returned: %s", body)
+	assert.Contains(t, body, "Verifying")
+	assert.Contains(t, body, "on host-03")
+	assert.Contains(t, body, `hx-trigger="every 3s"`)
+	assert.Contains(t, body, "/workshop/cache?addon_id=42&amp;cache_entry_id=2&amp;verify_since=")
+	assert.Contains(t, body, "&amp;server_id=3")
+	assert.Contains(t, body, `class="btn btn-sm btn-soft btn-success" disabled`, "Verify is disabled while pending")
+
+	var since int64
+	_, err := fmt.Sscanf(body[strings.Index(body, "verify_since=")+len("verify_since="):], "%d", &since)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, since, before)
 }
 
-// TestHandleWorkshopCacheVerify_GetMethod_MethodNotAllowed proves the action is
-// POST-only, matching every other mutating form action in this UI.
-func TestHandleWorkshopCacheVerify_GetMethod_MethodNotAllowed(t *testing.T) {
-	app := newWorkshopCacheTestApp(&fakeWorkshopCacheClient{})
+func TestHandleWorkshopCacheVerify_NoHostAvailableShownOnRow(t *testing.T) {
+	f := cacheFixture()
+	f.verifyResp = &manmanpb.VerifyCacheEntryResponse{Dispatched: false, Status: "no_host_available"}
+	w := postCacheRow(t, newWorkshopCacheTestApp(f), (*App).handleWorkshopCacheVerify, "/workshop/cache/verify", true, cacheRowForm("42", "1"))
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), "No host available")
+	assert.NotContains(t, w.Body.String(), "hx-trigger", "nothing to poll for")
+}
+
+func TestHandleWorkshopCacheVerify_RPCErrorToastsWithoutSwap(t *testing.T) {
+	f := cacheFixture()
+	f.verifyErr = status.Error(codes.Unavailable, "control-api down")
+	w := postCacheRow(t, newWorkshopCacheTestApp(f), (*App).handleWorkshopCacheVerify, "/workshop/cache/verify", true, cacheRowForm("42", "2"))
+
+	assert.GreaterOrEqual(t, w.Code, 400)
+	assert.Equal(t, "none", w.Header().Get("HX-Reswap"))
+	assert.Contains(t, w.Header().Get("HX-Trigger"), `"type":"error"`)
+	assert.Contains(t, w.Header().Get("HX-Trigger"), "verify this cache entry")
+}
+
+func TestHandleWorkshopCacheVerify_PlainPostRedirectsToTab(t *testing.T) {
+	f := cacheFixture()
+	f.verifyResp = &manmanpb.VerifyCacheEntryResponse{Dispatched: true, ServerId: 3}
+	w := postCacheRow(t, newWorkshopCacheTestApp(f), (*App).handleWorkshopCacheVerify, "/workshop/cache/verify", false, cacheRowForm("42", "2"))
+	assert.Equal(t, http.StatusSeeOther, w.Code)
+	assert.Equal(t, "/workshop?tab=cache&addon_id=42", w.Header().Get("Location"))
+}
+
+func TestHandleWorkshopCacheVerify_BadInput(t *testing.T) {
+	app := newWorkshopCacheTestApp(cacheFixture())
+	w := postCacheRow(t, app, (*App).handleWorkshopCacheVerify, "/workshop/cache/verify", true, cacheRowForm("42", "abc"))
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
 	req := httptest.NewRequest(http.MethodGet, "/workshop/cache/verify", nil)
-	w := httptest.NewRecorder()
-	app.handleWorkshopCacheVerify(w, req)
-	if w.Code != http.StatusMethodNotAllowed {
-		t.Errorf("status = %d, want %d for a GET request", w.Code, http.StatusMethodNotAllowed)
+	rec := httptest.NewRecorder()
+	app.handleWorkshopCacheVerify(rec, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, rec.Code)
+}
+
+func TestHandleWorkshopCache_PollStillPendingKeepsPolling(t *testing.T) {
+	f := cacheFixture()
+	since := time.Now().Unix()
+	f.entries[0].LastVerifiedAt = since - 3600
+	w := pollCacheRow(t, newWorkshopCacheTestApp(f), fmt.Sprintf("addon_id=42&cache_entry_id=2&verify_since=%d&server_id=3", since))
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), "Verifying")
+	assert.Contains(t, w.Body.String(), `hx-trigger="every 3s"`)
+	assert.Empty(t, w.Header().Get("HX-Trigger"))
+}
+
+func TestHandleWorkshopCache_PollResultArrivedShowsFreshnessAndStops(t *testing.T) {
+	f := cacheFixture()
+	since := time.Now().Add(-10 * time.Second).Unix()
+	f.entries[0].LastVerifiedAt = since + 5
+	w := pollCacheRow(t, newWorkshopCacheTestApp(f), fmt.Sprintf("addon_id=42&cache_entry_id=2&verify_since=%d&server_id=3", since))
+
+	require.Equal(t, http.StatusOK, w.Code)
+	body := w.Body.String()
+	assert.Contains(t, body, "Verified")
+	assert.Contains(t, body, "verified just now")
+	assert.NotContains(t, body, "hx-trigger")
+	assert.NotContains(t, body, "Verifying")
+	assert.Contains(t, w.Header().Get("HX-Trigger"), "Verified v2-content-address.")
+}
+
+func TestHandleWorkshopCache_PollTimesOut(t *testing.T) {
+	f := cacheFixture()
+	since := time.Now().Add(-10 * time.Minute).Unix()
+	w := pollCacheRow(t, newWorkshopCacheTestApp(f), fmt.Sprintf("addon_id=42&cache_entry_id=2&verify_since=%d&server_id=3", since))
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), "No result yet")
+	assert.NotContains(t, w.Body.String(), "hx-trigger")
+}
+
+func TestHandleWorkshopCache_PollEntryGoneRemovesRow(t *testing.T) {
+	f := cacheFixture()
+	w := pollCacheRow(t, newWorkshopCacheTestApp(f), fmt.Sprintf("addon_id=42&cache_entry_id=99&verify_since=%d", time.Now().Unix()))
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Empty(t, strings.TrimSpace(w.Body.String()))
+	assert.Contains(t, w.Header().Get("HX-Trigger"), "evicted")
+}
+
+func TestHandleWorkshopCache_PollReadErrorToasts(t *testing.T) {
+	f := cacheFixture()
+	f.entriesErr = errors.New("boom")
+	w := pollCacheRow(t, newWorkshopCacheTestApp(f), "addon_id=42&cache_entry_id=2&verify_since=1")
+	assert.GreaterOrEqual(t, w.Code, 400)
+	assert.Equal(t, "none", w.Header().Get("HX-Reswap"))
+}
+
+func TestHandleWorkshopCache_LegacyPageAndBladeRedirectToTab(t *testing.T) {
+	app := newWorkshopCacheTestApp(cacheFixture())
+	for _, c := range []struct {
+		path    string
+		handler func(*App, http.ResponseWriter, *http.Request)
+		want    string
+	}{
+		{"/workshop/cache?addon_id=42", (*App).handleWorkshopCache, "/workshop?tab=cache&addon_id=42"},
+		{"/workshop/cache", (*App).handleWorkshopCache, "/workshop?tab=cache"},
+		{"/workshop/cache-blade?addon_id=42", (*App).handleWorkshopCacheBlade, "/workshop?tab=cache&addon_id=42"},
+	} {
+		w := httptest.NewRecorder()
+		c.handler(app, w, httptest.NewRequest(http.MethodGet, c.path, nil))
+		assert.Equal(t, http.StatusSeeOther, w.Code, c.path)
+		assert.Equal(t, c.want, w.Header().Get("Location"), c.path)
 	}
 }
 
-func TestHandleWorkshopCache_RendersEvictConfirmationNamingContentVersion(t *testing.T) {
-	addon := &manmanpb.WorkshopAddon{AddonId: 42, Name: "Test Addon"}
-	entries := []*manmanpb.WorkshopCacheEntry{
-		{CacheEntryId: 1, WorkshopId: "123456", ContentVersion: "v1-content-address", CreatedAt: 1700000100},
-	}
-	app := newWorkshopCacheTestApp(&fakeWorkshopCacheClient{addon: addon, entries: entries})
+func TestHandleWorkshopCacheEvict_HTMXRemovesRowWithToast(t *testing.T) {
+	f := cacheFixture()
+	w := postCacheRow(t, newWorkshopCacheTestApp(f), (*App).handleWorkshopCacheEvict, "/workshop/cache/evict", true, cacheRowForm("42", "1"))
 
-	body := renderWorkshopCache(t, app, "42")
-
-	if !strings.Contains(body, "Evict v1-content-address") {
-		t.Errorf("expected the confirmation to name the content version 'v1-content-address', got: %s", body)
-	}
-	if !strings.Contains(body, `action="/workshop/cache/evict"`) {
-		t.Errorf("expected an evict form posting to /workshop/cache/evict, got: %s", body)
-	}
-	if !strings.Contains(body, `name="cache_entry_id" value="1"`) {
-		t.Errorf("expected the evict form to carry the exact cache_entry_id, got: %s", body)
-	}
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, []int64{1}, f.evictCalls)
+	assert.Empty(t, strings.TrimSpace(w.Body.String()), "the empty body replaces the row")
+	assert.Contains(t, w.Header().Get("HX-Trigger"), `"type":"success"`)
 }
 
-func postWorkshopCacheEvict(t *testing.T, app *App, addonID, cacheEntryID string) *httptest.ResponseRecorder {
-	t.Helper()
-	form := url.Values{"addon_id": {addonID}, "cache_entry_id": {cacheEntryID}}
-	req := httptest.NewRequest(http.MethodPost, "/workshop/cache/evict", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	w := httptest.NewRecorder()
-	app.handleWorkshopCacheEvict(w, req)
-	return w
+func TestHandleWorkshopCacheEvict_PlainPostRedirectsToTab(t *testing.T) {
+	f := cacheFixture()
+	w := postCacheRow(t, newWorkshopCacheTestApp(f), (*App).handleWorkshopCacheEvict, "/workshop/cache/evict", false, cacheRowForm("42", "1"))
+	assert.Equal(t, http.StatusSeeOther, w.Code)
+	assert.Equal(t, "/workshop?tab=cache&addon_id=42", w.Header().Get("Location"))
 }
 
-// TestHandleWorkshopCacheEvict_PostsRightEntryID_RedirectsToCacheView proves
-// the evict handler forwards the exact cache_entry_id from the form to the
-// EvictCacheEntry RPC (never some other id from the request), and redirects
-// back to the cache view for the same addon.
-func TestHandleWorkshopCacheEvict_PostsRightEntryID_RedirectsToCacheView(t *testing.T) {
-	client := &fakeWorkshopCacheClient{evictedIDs: map[int64]bool{}}
-	app := newWorkshopCacheTestApp(client)
-
-	w := postWorkshopCacheEvict(t, app, "42", "7")
-
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusSeeOther)
-	}
-	if got := w.Header().Get("Location"); got != "/workshop/cache?addon_id=42" {
-		t.Errorf("Location = %q, want %q", got, "/workshop/cache?addon_id=42")
-	}
-	if len(client.evictCalls) != 1 || client.evictCalls[0] != 7 {
-		t.Errorf("evictCalls = %v, want exactly [7]", client.evictCalls)
-	}
+func TestHandleWorkshopCacheEvict_RPCFailureToastsWithoutSwap(t *testing.T) {
+	f := cacheFixture()
+	f.evictErr = errors.New("s3 down")
+	w := postCacheRow(t, newWorkshopCacheTestApp(f), (*App).handleWorkshopCacheEvict, "/workshop/cache/evict", true, cacheRowForm("42", "1"))
+	assert.GreaterOrEqual(t, w.Code, 500)
+	assert.Equal(t, "none", w.Header().Get("HX-Reswap"))
+	assert.Contains(t, w.Header().Get("HX-Trigger"), "evict this cache entry")
 }
 
-// TestHandleWorkshopCacheEvict_PostEvictRender_OmitsOnlyEvictedRow is the
-// end-to-end UI regression the issue names: after eviction, the row
-// disappears on the reloaded view while every other version remains listed.
-func TestHandleWorkshopCacheEvict_PostEvictRender_OmitsOnlyEvictedRow(t *testing.T) {
-	addon := &manmanpb.WorkshopAddon{AddonId: 42, Name: "Test Addon"}
-	entries := []*manmanpb.WorkshopCacheEntry{
-		{CacheEntryId: 1, WorkshopId: "123456", ContentVersion: "v1-content-address", CreatedAt: 1700000100},
-		{CacheEntryId: 2, WorkshopId: "123456", ContentVersion: "v2-content-address", CreatedAt: 1700000200},
+func TestHandleWorkshopCacheEvict_BadInput(t *testing.T) {
+	app := newWorkshopCacheTestApp(cacheFixture())
+	for _, form := range []url.Values{cacheRowForm("abc", "1"), cacheRowForm("42", "abc")} {
+		w := postCacheRow(t, app, (*App).handleWorkshopCacheEvict, "/workshop/cache/evict", true, form)
+		assert.Equal(t, http.StatusBadRequest, w.Code)
 	}
-	client := &fakeWorkshopCacheClient{addon: addon, entries: entries, evictedIDs: map[int64]bool{}}
-	app := newWorkshopCacheTestApp(client)
-
-	before := renderWorkshopCache(t, app, "42")
-	if !strings.Contains(before, "v1-content-address") || !strings.Contains(before, "v2-content-address") {
-		t.Fatalf("expected both versions before eviction, got: %s", before)
-	}
-
-	w := postWorkshopCacheEvict(t, app, "42", "1")
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("evict status = %d, want %d", w.Code, http.StatusSeeOther)
-	}
-
-	after := renderWorkshopCache(t, app, "42")
-	if strings.Contains(after, "v1-content-address") {
-		t.Errorf("evicted version 'v1-content-address' still rendered after eviction: %s", after)
-	}
-	if !strings.Contains(after, "v2-content-address") {
-		t.Errorf("sibling version 'v2-content-address' missing after evicting a different entry: %s", after)
-	}
-}
-
-func TestHandleWorkshopCacheEvict_MethodNotAllowed(t *testing.T) {
-	app := newWorkshopCacheTestApp(&fakeWorkshopCacheClient{})
 	req := httptest.NewRequest(http.MethodGet, "/workshop/cache/evict", nil)
-	w := httptest.NewRecorder()
-	app.handleWorkshopCacheEvict(w, req)
-	if w.Code != http.StatusMethodNotAllowed {
-		t.Errorf("status = %d, want %d for a non-POST request", w.Code, http.StatusMethodNotAllowed)
-	}
-}
-
-func TestHandleWorkshopCacheEvict_InvalidAddonID_BadRequest(t *testing.T) {
-	app := newWorkshopCacheTestApp(&fakeWorkshopCacheClient{})
-	w := postWorkshopCacheEvict(t, app, "not-a-number", "1")
-	if w.Code != http.StatusBadRequest {
-		t.Errorf("status = %d, want %d for an invalid addon_id", w.Code, http.StatusBadRequest)
-	}
-}
-
-func TestHandleWorkshopCacheEvict_InvalidCacheEntryID_BadRequest(t *testing.T) {
-	app := newWorkshopCacheTestApp(&fakeWorkshopCacheClient{})
-	w := postWorkshopCacheEvict(t, app, "42", "not-a-number")
-	if w.Code != http.StatusBadRequest {
-		t.Errorf("status = %d, want %d for an invalid cache_entry_id", w.Code, http.StatusBadRequest)
-	}
-}
-
-func TestHandleWorkshopCacheEvict_RPCFailure_InternalServerError(t *testing.T) {
-	client := &fakeWorkshopCacheClient{evictErr: errors.New("simulated RPC failure")}
-	app := newWorkshopCacheTestApp(client)
-	w := postWorkshopCacheEvict(t, app, "42", "1")
-	if w.Code != http.StatusInternalServerError {
-		t.Errorf("status = %d, want %d when the RPC fails", w.Code, http.StatusInternalServerError)
-	}
+	rec := httptest.NewRecorder()
+	app.handleWorkshopCacheEvict(rec, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, rec.Code)
 }

@@ -52,19 +52,12 @@ var legacyLayoutRef = regexp.MustCompile(`(?:@|components\.)(?:Layout|HeroHeader
 // allowlistA: files still carrying banned classes (Check A).
 var allowlistA = map[string]bool{
 
-	// Workshop Cache tab
-	"pages/workshop_cache.templ":     true,
-	"pages/workshop_workspace.templ": true,
-
 	// Close-out (legacy layout retirement)
 	"pages/game_detail.templ": true,
 }
 
 // allowlistB: files still referencing components.Layout or HeroHeader (Check B).
 var allowlistB = map[string]bool{
-
-	// Workshop Cache tab
-	"pages/workshop_cache.templ": true,
 
 	// Close-out (legacy layout retirement)
 	"pages/config_strategies_docs.templ": true,

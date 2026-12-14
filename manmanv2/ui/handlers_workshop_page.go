@@ -584,8 +584,8 @@ func (c *ControlClient) listDeploymentInstalls(ctx context.Context, sgcID int64)
 	return c.ListWorkshopInstallations(ctx, sgcID)
 }
 
-// loadWorkshopCacheTab lists addons for the picker and, when rawAddonID
-// names one, its cache entries with host presence.
+// loadWorkshopCacheTab lists addons for the picker and the chosen addon's
+// cache entries with host presence, opening on the first addon by default.
 func (app *App) loadWorkshopCacheTab(ctx context.Context, rawAddonID string) (pages.WorkshopCacheTabData, error) {
 	addons, err := app.grpc.ListWorkshopAddons(ctx, 0, 200, 0)
 	if err != nil {
@@ -594,12 +594,15 @@ func (app *App) loadWorkshopCacheTab(ctx context.Context, rawAddonID string) (pa
 	out := pages.WorkshopCacheTabData{Addons: addons}
 	addonID, err := strconv.ParseInt(rawAddonID, 10, 64)
 	if err != nil || addonID <= 0 {
-		return out, nil
+		if len(addons) == 0 {
+			return out, nil
+		}
+		addonID = addons[0].AddonId
 	}
 	out.SelectedAddonID = addonID
 	entries, err := app.grpc.ListAddonCacheEntries(ctx, addonID)
 	if err != nil {
-		// An unknown addon renders the empty state, as /workshop/cache does.
+		// An unknown addon renders the empty state.
 		log.Printf("Error fetching workshop cache entries for addon %d: %v", addonID, err)
 	}
 	out.Entries = entries
