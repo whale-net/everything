@@ -377,10 +377,8 @@ func TestRoundTrip_RenderTwice_ProducesIdenticalOutput(t *testing.T) {
 // human-reviewable without spinning up Postgres. It is gated behind
 // KRILL_CAPTURE_REPORT=1 and requires BUILD_WORKSPACE_DIRECTORY (i.e. it
 // only does anything under `bazel run`, never `bazel test` or CI) because
-// it writes into the real checkout -- mirroring
-// tools/appmeta/rule_to_proto_test.go's BUILD_WORKSPACE_DIRECTORY use for
-// the same reason (a sandboxed test action has no path back to the source
-// tree; `bazel run` is the one invocation that does).
+// it writes into the real checkout (a sandboxed test action has no path
+// back to the source tree; `bazel run` is the one invocation that does).
 //
 // Regenerate with:
 //

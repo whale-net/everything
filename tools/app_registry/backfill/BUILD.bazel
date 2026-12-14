@@ -1,0 +1,38 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+
+go_library(
+    name = "backfill",
+    srcs = [
+        "backfill.go",
+        "s3store.go",
+        "targets.go",
+    ],
+    importpath = "github.com/whale-net/everything/tools/app_registry/backfill",
+    visibility = ["//tools/app_registry:__subpackages__"],
+    deps = [
+        "//libs/go/s3",
+        "//tools/app_registry/server/repository",
+    ],
+)
+
+go_binary(
+    name = "backfill_bin",
+    srcs = ["cmd/main.go"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":backfill",
+        "//libs/go/s3",
+        "//tools/app_registry/server/repository/postgres",
+        "@com_github_jackc_pgx_v5//pgxpool",
+    ],
+)
+
+go_test(
+    name = "backfill_test",
+    srcs = ["backfill_test.go"],
+    embed = [":backfill"],
+    deps = [
+        "//tools/app_registry/server/repository",
+        "//tools/app_registry/server/repository/fake",
+    ],
+)
