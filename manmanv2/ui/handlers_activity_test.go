@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
 	"google.golang.org/grpc"
 )
 
@@ -106,7 +108,15 @@ func (f *fakeActivityAPIClient) ListSessions(ctx context.Context, in *manmanpb.L
 		}
 		out = append(out, s)
 	}
-	return &manmanpb.ListSessionsResponse{Sessions: out}, nil
+	// Page tokens are offsets into the filtered list, like the API's cursor.
+	offset, _ := strconv.Atoi(in.PageToken)
+	out = out[min(offset, len(out)):]
+	next := ""
+	if in.PageSize > 0 && len(out) > int(in.PageSize) {
+		out = out[:in.PageSize]
+		next = strconv.Itoa(offset + int(in.PageSize))
+	}
+	return &manmanpb.ListSessionsResponse{Sessions: out, NextPageToken: next}, nil
 }
 
 func renderActivityHTTP(t *testing.T, api *fakeActivityAPIClient, rawQuery string) (int, string) {
@@ -163,8 +173,8 @@ func TestHandleActivity_LiveTablePopulatedFromLiveOnlySessions_UptimeFromStart(t
 		t.Fatalf("status = %d, want %d; body: %s", code, http.StatusOK, body)
 	}
 
-	if !strings.Contains(body, "2h0m0s") {
-		t.Errorf("expected Live table to render uptime 2h0m0s for a session started 2h ago, got body: %s", body)
+	if !strings.Contains(body, "data-uptime>2h</td>") {
+		t.Errorf("expected Live table to render uptime 2h for a session started 2h ago, got body: %s", body)
 	}
 	if !strings.Contains(body, "Survival") {
 		t.Errorf("expected Live table to contain config name Survival, got body: %s", body)
@@ -317,8 +327,8 @@ func TestHandleActivity_LiveRowsLinkToSessionDetail(t *testing.T) {
 	}
 }
 
-// TestHandleActivity_EntityLinks covers linking game and server across both
-// Live and History tables.
+// TestHandleActivity_EntityLinks covers the deployment cell's game /
+// config / deployment path across both Live and History tables.
 func TestHandleActivity_EntityLinks(t *testing.T) {
 	api := baseActivityFixture()
 	api.sessions = []*manmanpb.Session{
@@ -327,18 +337,18 @@ func TestHandleActivity_EntityLinks(t *testing.T) {
 	}
 
 	_, body := renderActivityHTTP(t, api, "")
-	// Server 10 hosts SGC 55 (game 9000); server 20 hosts SGC 66 (game 9001).
-	if !strings.Contains(body, `href="/games/9000"`) {
-		t.Errorf("expected link to /games/9000, got body: %s", body)
-	}
-	if !strings.Contains(body, `href="/infrastructure?manage=10#host-manage-10"`) {
-		t.Errorf("expected link to /infrastructure?manage=10#host-manage-10, got body: %s", body)
-	}
-	if !strings.Contains(body, `href="/games/9001"`) {
-		t.Errorf("expected link to /games/9001, got body: %s", body)
-	}
-	if !strings.Contains(body, `href="/infrastructure?manage=20#host-manage-20"`) {
-		t.Errorf("expected link to /infrastructure?manage=20#host-manage-20, got body: %s", body)
+	// Server 10 hosts SGC 55 (config 900, game 9000); server 20 hosts SGC 66 (config 901, game 9001).
+	for _, want := range []string{
+		`<a href="/games/9000" class="link-hover">Minecraft</a>`,
+		`<a href="/games/9000/configs/900" class="link-hover">Survival</a>`,
+		`<a href="/deployments/55" class="font-semibold link-hover">Alpha</a>`,
+		`<a href="/games/9001" class="link-hover">Valheim</a>`,
+		`<a href="/games/9001/configs/901" class="link-hover">Hardcore</a>`,
+		`<a href="/deployments/66" class="font-semibold link-hover">Beta</a>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected deployment path link %s, got body: %s", want, body)
+		}
 	}
 }
 
@@ -423,8 +433,8 @@ func TestHandleActivity_SSEEnabled_CorrectDataAndLiveIndicatorPresent(t *testing
 
 	// Correct as-of-load data: both the live and terminal sessions rendered
 	// for real, not a placeholder.
-	if !strings.Contains(body, "2h0m0s") {
-		t.Errorf("expected real Live table data (uptime 2h0m0s), got body: %s", body)
+	if !strings.Contains(body, "data-uptime>2h</td>") {
+		t.Errorf("expected real Live table data (uptime 2h), got body: %s", body)
 	}
 	if !strings.Contains(body, ">Stopped</span>") {
 		t.Errorf("expected real History table data (status stopped), got body: %s", body)
@@ -472,7 +482,7 @@ func TestHandleActivity_NoSSEHub_CorrectDataNoLiveMarkup(t *testing.T) {
 		t.Fatalf("status = %d, want %d; body: %s", code, http.StatusOK, body)
 	}
 
-	if !strings.Contains(body, "2h0m0s") {
+	if !strings.Contains(body, "data-uptime>2h</td>") {
 		t.Errorf("expected real Live table data even with no SSE hub, got body: %s", body)
 	}
 	if strings.Contains(body, "hx-sse:connect") {
@@ -508,9 +518,13 @@ func TestHandleActivity_CrashedFilterReturnsOnlyCrashedWithExitCodeAndReason(t *
 		}
 	}
 	for _, id := range []string{"103", "104", "105"} {
-		if strings.Contains(body, `data-session-id="`+id+`"`) {
-			t.Errorf("expected session %s excluded under the Crashed filter", id)
+		if strings.Contains(body, `data-session-id="`+id+`" data-status=`) {
+			t.Errorf("expected session %s excluded from History under the Crashed filter", id)
 		}
+	}
+	// The status chips narrow History only; Live now still lists the running session.
+	if !strings.Contains(body, `data-session-id="105"`) {
+		t.Errorf("expected running session 105 to stay in Live now under the Crashed filter, got body: %s", body)
 	}
 	for _, want := range []string{`data-exit-code="137"`, "killed, out of memory", `data-exit-code="2"`, "exited with code 2"} {
 		if !strings.Contains(body, want) {
@@ -519,5 +533,196 @@ func TestHandleActivity_CrashedFilterReturnsOnlyCrashedWithExitCodeAndReason(t *
 	}
 	if got := strings.Count(body, "data-crash-reason"); got != 2 {
 		t.Errorf("expected 2 crash reasons, got %d", got)
+	}
+}
+
+// historySessions returns n stopped sessions on SGC sgcID, newest first,
+// with ids starting at firstID.
+func historySessions(n int, sgcID, firstID int64) []*manmanpb.Session {
+	now := time.Now()
+	out := make([]*manmanpb.Session, n)
+	for i := range out {
+		start := now.Add(-time.Duration(i+1) * time.Hour)
+		out[i] = &manmanpb.Session{SessionId: firstID + int64(i), ServerGameConfigId: sgcID, Status: "stopped", StartedAt: start.Unix(), EndedAt: start.Add(30 * time.Minute).Unix()}
+	}
+	return out
+}
+
+func historyRowCount(body string) int {
+	return strings.Count(body, `" data-status="stopped"`)
+}
+
+// TestHandleActivity_HistoryPaginates covers History paging: 25 rows a page,
+// a Next link while more remain, a Previous link after page 1, and a page
+// past the end serving the last page.
+func TestHandleActivity_HistoryPaginates(t *testing.T) {
+	api := baseActivityFixture()
+	api.sessions = historySessions(30, 55, 1000)
+
+	_, body := renderActivityHTTP(t, api, "")
+	if got := historyRowCount(body); got != activityHistoryPageSize {
+		t.Errorf("page 1 rows = %d, want %d", got, activityHistoryPageSize)
+	}
+	if !strings.Contains(body, `href="/activity?page=2" aria-label="Next page"`) {
+		t.Errorf("expected a Next link to page 2, got body: %s", body)
+	}
+	if strings.Contains(body, `aria-label="Previous page"`) {
+		t.Errorf("expected no Previous link on page 1")
+	}
+
+	_, body = renderActivityHTTP(t, api, "page=2")
+	if got := historyRowCount(body); got != 5 {
+		t.Errorf("page 2 rows = %d, want 5", got)
+	}
+	if !strings.Contains(body, `data-session-id="1029"`) || strings.Contains(body, `data-session-id="1000"`) {
+		t.Errorf("expected page 2 to hold the oldest five sessions, got body: %s", body)
+	}
+	if !strings.Contains(body, `href="/activity" aria-label="Previous page"`) || strings.Contains(body, `aria-label="Next page"`) {
+		t.Errorf("expected only a Previous link on the last page, got body: %s", body)
+	}
+
+	_, body = renderActivityHTTP(t, api, "page=9")
+	if !strings.Contains(body, `aria-current="page">2<`) {
+		t.Errorf("expected a page past the end to serve the last page (2), got body: %s", body)
+	}
+}
+
+// TestHandleActivity_HistoryPagingKeepsFilters covers paging under a game
+// filter applied client-side: pages count only matching sessions and the
+// pager links keep the filters.
+func TestHandleActivity_HistoryPagingKeepsFilters(t *testing.T) {
+	api := baseActivityFixture()
+	// Interleave Valheim (SGC 66) sessions with 30 Minecraft (SGC 55) ones.
+	for i, s := range historySessions(30, 55, 1000) {
+		api.sessions = append(api.sessions, s, historySessions(1, 66, int64(2000+i))[0])
+	}
+
+	_, body := renderActivityHTTP(t, api, "game_id=9000&status=stopped")
+	if got := historyRowCount(body); got != activityHistoryPageSize {
+		t.Errorf("page 1 rows = %d, want %d", got, activityHistoryPageSize)
+	}
+	if strings.Contains(body, `data-session-id="20`) {
+		t.Errorf("expected Valheim sessions filtered out of every page")
+	}
+	if !strings.Contains(body, `href="/activity?game_id=9000&amp;page=2&amp;status=stopped" aria-label="Next page"`) {
+		t.Errorf("expected the Next link to keep both filters, got body: %s", body)
+	}
+
+	_, body = renderActivityHTTP(t, api, "game_id=9000&status=stopped&page=2")
+	if got := historyRowCount(body); got != 5 {
+		t.Errorf("page 2 rows = %d, want 5", got)
+	}
+}
+
+// TestHandleActivity_CrashedTodayMatchesSidebarBadge covers the crashed-today
+// count: sessions that crashed since local midnight, regardless of the
+// page's filters, equal to the sidebar's Activity badge for the same data.
+func TestHandleActivity_CrashedTodayMatchesSidebarBadge(t *testing.T) {
+	noon := time.Date(2026, 3, 10, 12, 0, 0, 0, time.Local)
+	restore := shellNow
+	shellNow = func() time.Time { return noon }
+	defer func() { shellNow = restore }()
+
+	api := baseActivityFixture()
+	api.sessions = []*manmanpb.Session{
+		{SessionId: 1, ServerGameConfigId: 55, Status: "crashed", ExitCode: 137, StartedAt: noon.Add(-3 * time.Hour).Unix(), EndedAt: noon.Add(-time.Hour).Unix()},
+		{SessionId: 2, ServerGameConfigId: 66, Status: "crashed", ExitCode: 1, StartedAt: noon.Add(-2 * time.Hour).Unix()},
+		// Ended yesterday evening: not today.
+		{SessionId: 3, ServerGameConfigId: 55, Status: "crashed", StartedAt: noon.Add(-20 * time.Hour).Unix(), EndedAt: noon.Add(-14 * time.Hour).Unix()},
+		{SessionId: 4, ServerGameConfigId: 55, Status: "stopped", StartedAt: noon.Add(-time.Hour).Unix(), EndedAt: noon.Unix()},
+	}
+
+	badge := assembleShellStatus(noon, false, nil, nil, api.sessions, nil, nil).CrashedSessions
+	if badge != 2 {
+		t.Fatalf("sidebar badge = %d, want 2", badge)
+	}
+	for _, query := range []string{"", "status=stopped", "game_id=9001"} {
+		_, body := renderActivityHTTP(t, api, query)
+		if !strings.Contains(body, `data-crashed-today>2 crashed today</a>`) {
+			t.Errorf("query %q: expected \"2 crashed today\" matching the sidebar badge, got body: %s", query, body)
+		}
+	}
+
+	api.sessions = api.sessions[2:]
+	_, body := renderActivityHTTP(t, api, "")
+	if strings.Contains(body, "crashed today") {
+		t.Errorf("expected no crashed-today badge when nothing crashed today, got body: %s", body)
+	}
+}
+
+// TestHandleActivity_LiveConnectColumn covers Live now's Connect column: a
+// running session shows its copyable address, a starting one says it isn't
+// reachable yet.
+func TestHandleActivity_LiveConnectColumn(t *testing.T) {
+	api := baseActivityFixture()
+	api.servers[0].HostPublicAddress = "203.0.113.7"
+	api.sgcsByServerID[10][0].PortBindings = []*manmanpb.PortBinding{{ContainerPort: 25565, HostPort: 25565, Protocol: "TCP"}}
+	api.servers[1].HostPublicAddress = "203.0.113.9"
+	api.sgcsByServerID[20][0].PortBindings = []*manmanpb.PortBinding{{ContainerPort: 2456, HostPort: 2456, Protocol: "UDP"}}
+	api.sessions = []*manmanpb.Session{
+		{SessionId: 1, ServerGameConfigId: 55, Status: "running", StartedAt: time.Now().Add(-time.Hour).Unix()},
+		{SessionId: 2, ServerGameConfigId: 66, Status: "starting", StartedAt: time.Now().Unix()},
+	}
+
+	_, body := renderActivityHTTP(t, api, "")
+	if !strings.Contains(body, "<th>Connect</th>") {
+		t.Errorf("expected a Connect column header, got body: %s", body)
+	}
+	if !strings.Contains(body, `aria-label="Copy connect address 203.0.113.7:25565"`) {
+		t.Errorf("expected the running session's copyable connect address, got body: %s", body)
+	}
+	if strings.Contains(body, "203.0.113.9:2456") || !strings.Contains(body, "Not reachable yet") {
+		t.Errorf("expected the starting session to read Not reachable yet, got body: %s", body)
+	}
+}
+
+// TestHandleActivity_ReadableTimesAndDurations covers History's Started cell
+// (day and time, absolute on hover, linking to the session) and Ran for.
+func TestHandleActivity_ReadableTimesAndDurations(t *testing.T) {
+	now := time.Now()
+	start := now.Add(-(2*time.Hour + 41*time.Minute + 30*time.Second))
+	api := baseActivityFixture()
+	api.sessions = []*manmanpb.Session{
+		{SessionId: 7, ServerGameConfigId: 55, Status: "crashed", ExitCode: 137, StartedAt: start.Unix(), EndedAt: now.Unix()},
+	}
+
+	_, body := renderActivityHTTP(t, api, "")
+	started := time.Unix(start.Unix(), 0)
+	want := `<time datetime="` + started.UTC().Format(time.RFC3339) + `" title="` + components.AbsoluteTime(started) + `">` + components.DayTime(started, now) + `</time>`
+	if !strings.Contains(body, want) {
+		t.Errorf("expected Started cell %s, got body: %s", want, body)
+	}
+	if !strings.Contains(body, `<a href="/sessions/7" class="link-hover"`) {
+		t.Errorf("expected Started to link to the session, got body: %s", body)
+	}
+	if !strings.Contains(body, "data-ran-for>2h 41m</td>") {
+		t.Errorf("expected Ran for 2h 41m, got body: %s", body)
+	}
+	if !strings.Contains(body, "exit 137 (killed, out of memory)") {
+		t.Errorf("expected the crash note, got body: %s", body)
+	}
+	if strings.Contains(body, "2h41m") || strings.Contains(body, ">"+now.Format("2006-01-02")) {
+		t.Errorf("expected no raw Go durations or ISO dates, got body: %s", body)
+	}
+}
+
+// TestHandleActivity_LiveRegionKeepsFilters covers live updates on a filtered
+// page: the stream and the Reload link carry the filters and page.
+func TestHandleActivity_LiveRegionKeepsFilters(t *testing.T) {
+	api := baseActivityFixture()
+	api.sessions = historySessions(30, 55, 1000)
+	app := &App{grpc: &ControlClient{api: api}, sseHub: newTestHub()}
+	defer app.sseHub.Close()
+
+	req := httptest.NewRequest(http.MethodGet, "/activity?game_id=9000&status=stopped&page=2", nil)
+	w := httptest.NewRecorder()
+	app.handleActivity(w, req)
+	body := w.Body.String()
+
+	if !strings.Contains(body, `hx-sse:connect="/api/live/activity?game_id=9000&amp;page=2&amp;status=stopped"`) {
+		t.Errorf("expected the live stream to carry the filters and page, got body: %s", body)
+	}
+	if !strings.Contains(body, `href="/activity?game_id=9000&amp;page=2&amp;status=stopped" class="btn btn-sm btn-warning"`) {
+		t.Errorf("expected Reload to keep the filters and page, got body: %s", body)
 	}
 }

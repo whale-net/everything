@@ -217,10 +217,7 @@ func (app *App) buildShellStatus(ctx context.Context, admin bool) components.She
 		return err
 	})
 	run("list crashed sessions", func() (err error) {
-		crashed, err = app.grpc.ListSessionsWithFilters(ctx, &manmanpb.ListSessionsRequest{
-			StatusFilter: []string{"crashed"},
-			PageSize:     100,
-		})
+		crashed, err = app.listCrashedSessions(ctx)
 		return err
 	})
 	run("list failed backup runs", func() error {
@@ -269,18 +266,7 @@ func assembleShellStatus(
 			st.CrashedDeployments++
 		}
 	}
-	for _, s := range crashedSessions {
-		if s.GetStatus() != "crashed" {
-			continue
-		}
-		at := s.GetEndedAt()
-		if at == 0 {
-			at = s.GetStartedAt()
-		}
-		if at >= today {
-			st.CrashedSessions++
-		}
-	}
+	st.CrashedSessions = countSessionsCrashedToday(crashedSessions, now)
 	for _, b := range failedBackups {
 		if b.GetStatus() == "failed" && b.GetCreatedAt() >= today {
 			st.FailedBackupRuns++
