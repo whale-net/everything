@@ -156,6 +156,39 @@ jobs:
         bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD || vars.BAZEL_REMOTE_CACHE_PASSWORD }}
         bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
         
+    - name: Check whether release helper source changed
+      id: rh-changed
+      if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'renovate/')
+      run: |
+        git fetch --no-tags origin main
+        if git diff --quiet FETCH_HEAD HEAD -- tools/release_helper_go; then
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    # The prebuilt binary skips compiling release_helper_go (and its proto deps)
+    # just to run changed-targets. A PR that edits the helper builds it from source.
+    - name: Download prebuilt release helper
+      id: rh-published
+      if: steps.rh-changed.outputs.changed == 'false'
+      continue-on-error: true
+      uses: ./.github/actions/download-release-tools
+      with:
+        source: published
+        target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
+      env:
+        APP_REGISTRY_ADDRESS: ${{ vars.APP_REGISTRY_ADDRESS }}
+        GRPC_AUTH_TOKEN_URL: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
+        GRPC_AUTH_CLIENT_ID: app-registry-builder-${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
+        GRPC_AUTH_CLIENT_SECRET: ${{ secrets.APP_REGISTRY_BUILDER_CLIENT_SECRET }}
+
+    - name: Build release helper from source
+      if: steps.rh-changed.outcome == 'success' && steps.rh-published.outcome != 'success'
+      uses: ./.github/actions/download-release-tools
+      with:
+        source: source
+
     - name: Build and test all targets
       env:
         EVENT_NAME: ${{ github.event_name }}
@@ -179,11 +212,19 @@ jobs:
         # runs eventually.
         # Renovate branches run the full suite: changed-targets can't attribute
         # go.mod/go.sum/uv.lock-only diffs to their consumers.
+        # Prebuilt release helpers published before --bazel-config existed
+        # reject the flag, so only pass it when supported.
+        rh_config_flag() {
+          if "$RELEASE_HELPER" changed-targets --help 2>/dev/null | grep -q -- '--bazel-config'; then
+            echo "--bazel-config=ci"
+          fi
+        }
+
         if [ "$EVENT_NAME" = "pull_request" ] && [[ "$HEAD_REF" != renovate/* ]]; then
           git fetch --no-tags origin main
           MAIN_SHA=$(git rev-parse FETCH_HEAD)
           echo "::group::Filtering to targets affected since main ($MAIN_SHA)"
-          TARGETS=$(bazel run --config=ci //tools:release -- changed-targets \
+          TARGETS=$("$RELEASE_HELPER" changed-targets $(rh_config_flag) \
             --base-commit="$MAIN_SHA" \
             --candidates='tests(//...)' \
             | tr '\n' ' ')
@@ -340,6 +381,39 @@ jobs:
         bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD || vars.BAZEL_REMOTE_CACHE_PASSWORD }}
         bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
 
+    - name: Check whether release helper source changed
+      id: rh-changed
+      if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'renovate/')
+      run: |
+        git fetch --no-tags origin main
+        if git diff --quiet FETCH_HEAD HEAD -- tools/release_helper_go; then
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    # The prebuilt binary skips compiling release_helper_go (and its proto deps)
+    # just to run changed-targets. A PR that edits the helper builds it from source.
+    - name: Download prebuilt release helper
+      id: rh-published
+      if: steps.rh-changed.outputs.changed == 'false'
+      continue-on-error: true
+      uses: ./.github/actions/download-release-tools
+      with:
+        source: published
+        target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
+      env:
+        APP_REGISTRY_ADDRESS: ${{ vars.APP_REGISTRY_ADDRESS }}
+        GRPC_AUTH_TOKEN_URL: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
+        GRPC_AUTH_CLIENT_ID: app-registry-builder-${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
+        GRPC_AUTH_CLIENT_SECRET: ${{ secrets.APP_REGISTRY_BUILDER_CLIENT_SECRET }}
+
+    - name: Build release helper from source
+      if: steps.rh-changed.outcome == 'success' && steps.rh-published.outcome != 'success'
+      uses: ./.github/actions/download-release-tools
+      with:
+        source: source
+
     - name: Pre-pull test container images
       run: |
         # Pulled in parallel up front so a slow registry doesn't eat the
@@ -406,12 +480,20 @@ jobs:
         # commits too, so a direct two-dot diff against main is what captures
         # this PR's full cumulative effect.
         # Renovate branches keep the full candidate pool (see the unit-test job).
+        # Prebuilt release helpers published before --bazel-config existed
+        # reject the flag, so only pass it when supported.
+        rh_config_flag() {
+          if "$RELEASE_HELPER" changed-targets --help 2>/dev/null | grep -q -- '--bazel-config'; then
+            echo "--bazel-config=ci"
+          fi
+        }
+
         if [ "${{ github.event_name }}" = "pull_request" ] && [[ "${{ github.head_ref }}" != renovate/* ]]; then
           echo "::group::Filtering to targets affected since main"
           git fetch --no-tags origin main
           MAIN_SHA=$(git rev-parse FETCH_HEAD)
           echo "Diffing against main's tip ($MAIN_SHA)"
-          TARGETS=$(bazel run --config=ci //tools:release -- changed-targets \
+          TARGETS=$("$RELEASE_HELPER" changed-targets $(rh_config_flag) \
             --base-commit="$MAIN_SHA" \
             --candidates="$CANDIDATES" \
             | tr '\n' ' ')

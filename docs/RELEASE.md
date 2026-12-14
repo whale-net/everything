@@ -150,6 +150,9 @@ and only treats `MODULE.bazel`, `WORKSPACE*`, `.bazelrc`, and
 those files changed), it prints every candidate, which callers should read as
 "run everything". `ci.yml`'s `test-database` job is a worked example.
 
+Pass `--bazel-config=<name>` to add `--config=<name>` to every bazel call it
+makes; CI passes `ci` so `.bazelrc`'s `query:ci` flags apply.
+
 ### Native image push
 
 `release-app` pushes images through the rules_oci `_image_push` script, which

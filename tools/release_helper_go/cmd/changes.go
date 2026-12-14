@@ -50,6 +50,7 @@ func newChangesCmd() *cobra.Command {
 func newChangedTargetsCmd() *cobra.Command {
 	var baseCommit string
 	var candidates string
+	var bazelConfig string
 
 	cmd := &cobra.Command{
 		Use:   "changed-targets",
@@ -71,7 +72,11 @@ func newChangedTargetsCmd() *cobra.Command {
 			} else {
 				fmt.Fprintln(cmd.ErrOrStderr(), "No base commit specified, considering all candidate targets as affected")
 			}
-			targets, err := DetectAffectedTargets(baseCommit, candidates, defaultBazel, defaultGit)
+			var bazel BazelRunner = defaultBazel
+			if bazelConfig != "" {
+				bazel = &configBazelRunner{inner: defaultBazel, config: bazelConfig}
+			}
+			targets, err := DetectAffectedTargets(baseCommit, candidates, bazel, defaultGit)
 			if err != nil {
 				return err
 			}
@@ -83,6 +88,7 @@ func newChangedTargetsCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&baseCommit, "base-commit", "", "Compare changes against this commit; if empty, all candidates are considered affected")
 	cmd.Flags().StringVar(&candidates, "candidates", "", "Bazel query expression for the pool of candidate targets to filter (required)")
+	cmd.Flags().StringVar(&bazelConfig, "bazel-config", "", "Pass --config=<name> to every bazel invocation (e.g. ci, to pick up query:ci from .bazelrc)")
 	return cmd
 }
 
