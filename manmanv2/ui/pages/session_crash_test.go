@@ -42,7 +42,7 @@ func TestActivityHistoryTable_CrashedRowShowsExitCodeAndReason(t *testing.T) {
 		{SessionID: 7, TerminalStatus: "crashed", ExitCode: 137, CrashReason: SessionCrashReason("crashed", 137), StartTime: time.Now(), DeploymentID: 55, ConfigName: "Survival", ServerName: "Alpha"},
 		{SessionID: 8, TerminalStatus: "stopped", ExitCode: 0, CrashReason: SessionCrashReason("stopped", 0), StartTime: time.Now(), DeploymentID: 55, ConfigName: "Survival", ServerName: "Alpha"},
 	}
-	body := renderPage(t, ActivityHistoryTable(rows))
+	body := renderPage(t, ActivityHistoryTable(ActivityPageData{History: rows}))
 
 	if !strings.Contains(body, `data-exit-code="137"`) || !strings.Contains(body, "exit 137") {
 		t.Errorf("expected crashed row to render exit code 137, got body: %s", body)

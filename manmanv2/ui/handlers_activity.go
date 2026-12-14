@@ -133,9 +133,8 @@ func activitySessionDuration(session *manmanpb.Session) time.Duration {
 // ran before (History), built on ListSessions's live_only/status_filter
 // filters -- never on resolveScopedServerGameConfigs's server-scoped
 // derivation (handlers_sessions.go), which /sessions and its SSE stream
-// use. Live updating over SSE is a follow-up task (#TBD); FR15 requires
-// this page be correct without the stream, so handleActivity never depends
-// on app.sseHub.
+// use. FR15 requires this page be correct without the live stream, so
+// handleActivity never depends on app.sseHub.
 //
 // NFR10: Live/History are filtered to resolveFleetWideActivitySet's
 // authorized SGC set before rendering, defence-in-depth against a session
@@ -166,23 +165,128 @@ func (app *App) handleActivity(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// buildActivityPageData assembles ActivityPageData: the fleet-wide
-// authorized set (NFR10), the Live/History rows built from it, and the
-// fleet-wide live-topic set (FR15, #2277) that both handleActivity's own
-// LiveRegion wiring and handleActivityLiveSSE's subscription
-// (handlers_activity_live.go) derive from -- the same call, so the two can
-// never drift. Never returns an error: every upstream RPC failure degrades
-// to an empty/partial result with a WARNING log, so a single flaky call never blanks
-// the whole fleet-wide view (and never turns a live-fragment re-render,
-// which shares this function, into a stream-ending error).
-func (app *App) buildActivityPageData(ctx context.Context, r *http.Request) ActivityPageData {
-	var filterGameID int64
-	if gameIDStr := strings.TrimSpace(r.URL.Query().Get("game_id")); gameIDStr != "" {
-		if id, err := strconv.ParseInt(gameIDStr, 10, 64); err == nil {
-			filterGameID = id
+// activityHistoryPageSize is one page of the History table.
+const activityHistoryPageSize = 25
+
+// activityHistoryMaxPage caps ?page= so a crafted URL can't walk the whole
+// session table.
+const activityHistoryMaxPage = 200
+
+// activityHistoryScanPageSize is how many sessions each ListSessions call
+// reads while History walks forward to the requested page.
+const activityHistoryScanPageSize = 100
+
+// activityHistoryMaxScans bounds the ListSessions calls one History page makes.
+const activityHistoryMaxScans = 60
+
+// activityQueryParams reads /activity's ?game_id=, ?status= and ?page=.
+// An unknown status or a bad page falls back to all sessions on page 1.
+func activityQueryParams(r *http.Request) (gameID int64, status string, page int) {
+	q := r.URL.Query()
+	if id, err := strconv.ParseInt(strings.TrimSpace(q.Get("game_id")), 10, 64); err == nil && id > 0 {
+		gameID = id
+	}
+	status = strings.TrimSpace(q.Get("status"))
+	if !pages.ValidDeploymentSessionFilter(status) {
+		status = ""
+	}
+	page, err := strconv.Atoi(q.Get("page"))
+	if err != nil || page < 1 {
+		page = 1
+	}
+	return gameID, status, min(page, activityHistoryMaxPage)
+}
+
+// ListSessionsPage is ListSessionsWithFilters that also returns the next
+// page token.
+func (c *ControlClient) ListSessionsPage(ctx context.Context, req *manmanpb.ListSessionsRequest) ([]*manmanpb.Session, string, error) {
+	resp, err := c.api.ListSessions(ctx, req)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to list sessions: %w", err)
+	}
+	return resp.GetSessions(), resp.GetNextPageToken(), nil
+}
+
+// activityHistoryPage walks the fleet's sessions in the API's order (newest
+// first), keeping those keep accepts, and returns page (1-based) of size
+// rows. A page past the end serves the last page; the page served is
+// returned. keep runs client-side because ListSessions has no game filter.
+func (app *App) activityHistoryPage(ctx context.Context, statuses []string, keep func(*manmanpb.Session) bool, page, size int) ([]*manmanpb.Session, int, bool, error) {
+	want := page*size + 1
+	var kept []*manmanpb.Session
+	token := ""
+	for scans := 0; scans < activityHistoryMaxScans; scans++ {
+		sessions, next, err := app.grpc.ListSessionsPage(ctx, &manmanpb.ListSessionsRequest{
+			StatusFilter: statuses,
+			PageSize:     activityHistoryScanPageSize,
+			PageToken:    token,
+		})
+		if err != nil {
+			return nil, 1, false, err
+		}
+		for _, s := range sessions {
+			if keep(s) {
+				kept = append(kept, s)
+			}
+		}
+		if next == "" || len(kept) >= want {
+			break
+		}
+		token = next
+	}
+	if last := max(1, (len(kept)+size-1)/size); page > last {
+		page = last
+	}
+	start := min((page-1)*size, len(kept))
+	end := min(start+size, len(kept))
+	return kept[start:end], page, len(kept) > end, nil
+}
+
+// activityTodayStart is local midnight of now's day, as unix seconds.
+func activityTodayStart(now time.Time) int64 {
+	y, m, d := now.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, now.Location()).Unix()
+}
+
+// countSessionsCrashedToday is the "crashed today" rule shared by the
+// sidebar's Activity badge and the Activity page: a crashed session whose
+// end (or, without one, its start) falls on or after local midnight.
+func countSessionsCrashedToday(sessions []*manmanpb.Session, now time.Time) int {
+	today := activityTodayStart(now)
+	n := 0
+	for _, s := range sessions {
+		if s.GetStatus() != "crashed" {
+			continue
+		}
+		at := s.GetEndedAt()
+		if at == 0 {
+			at = s.GetStartedAt()
+		}
+		if at >= today {
+			n++
 		}
 	}
-	filterStatus := strings.TrimSpace(r.URL.Query().Get("status"))
+	return n
+}
+
+// listCrashedSessions reads the recent crashed sessions behind the
+// crashed-today count, the same query the sidebar badge uses.
+func (app *App) listCrashedSessions(ctx context.Context) ([]*manmanpb.Session, error) {
+	return app.grpc.ListSessionsWithFilters(ctx, &manmanpb.ListSessionsRequest{
+		StatusFilter: []string{"crashed"},
+		PageSize:     100,
+	})
+}
+
+// buildActivityPageData assembles ActivityPageData: the fleet-wide
+// authorized set (NFR10), the Live rows and one page of History built from
+// it, the crashed-today count, and the live-topic set handleActivityLiveSSE
+// also derives. Never returns an error: every upstream RPC failure degrades
+// to an empty/partial result with a WARNING log, so one flaky call never
+// blanks the page or ends a live stream that shares this function.
+func (app *App) buildActivityPageData(ctx context.Context, r *http.Request) ActivityPageData {
+	filterGameID, filterStatus, page := activityQueryParams(r)
+	now := shellNow()
 
 	servers, err := app.grpc.ListServers(ctx)
 	if err != nil {
@@ -193,104 +297,95 @@ func (app *App) buildActivityPageData(ctx context.Context, r *http.Request) Acti
 	sgcByID, serverByID := app.resolveFleetWideActivitySet(ctx, servers)
 	gameConfigByID, gameByID := app.activityDisplayNames(ctx, sgcByID)
 
-	// activityRowLabels resolves one session's display fields and entity IDs
-	// against the authorized set. ok is false when the session's SGC fell
-	// outside the fleet-wide authorized set (NFR10) or when the game filter
-	// excludes it (FilterGameID has no ListSessions-side filter --
-	// ListSessionsRequest carries no game_id -- so this is applied
-	// client-side here).
-	activityRowLabels := func(session *manmanpb.Session) (gameID int64, gameName string, serverID int64, serverName, configName string, ok bool) {
+	// activityLabels names one deployment's game / config / server. ok is
+	// false when the session's deployment fell outside the authorized set
+	// (NFR10) or the game filter excludes it; ListSessions has no game
+	// filter, so that one is applied here.
+	type activityLabels struct {
+		gameID, configID, serverID int64
+		gameName, configName       string
+		serverName, hostAddress    string
+		sgc                        *manmanpb.ServerGameConfig
+	}
+	labelsFor := func(session *manmanpb.Session) (activityLabels, bool) {
 		sgc, found := sgcByID[session.ServerGameConfigId]
 		if !found {
-			return 0, "", 0, "", "", false
+			return activityLabels{}, false
 		}
 		gc := gameConfigByID[sgc.GameConfigId]
 		if filterGameID > 0 && (gc == nil || gc.GameId != filterGameID) {
-			return 0, "", 0, "", "", false
+			return activityLabels{}, false
 		}
-		configName = "Unknown Config"
+		l := activityLabels{configName: "Unknown Config", gameName: "Unknown Game", serverName: "Unknown Server", serverID: sgc.ServerId, sgc: sgc}
 		if gc != nil {
-			configName = gc.Name
-			gameID = gc.GameId
-			if game, gameOK := gameByID[gc.GameId]; gameOK {
-				gameName = game.Name
-				gameID = game.GameId
+			l.configName, l.configID, l.gameID = gc.Name, gc.ConfigId, gc.GameId
+			if game, ok := gameByID[gc.GameId]; ok {
+				l.gameName = game.Name
 			}
 		}
-		if gameName == "" {
-			gameName = "Unknown Game"
+		if server, ok := serverByID[sgc.ServerId]; ok {
+			l.serverName, l.hostAddress = server.Name, server.GetHostPublicAddress()
 		}
-		serverID = sgc.ServerId
-		serverName = "Unknown Server"
-		if server, serverOK := serverByID[sgc.ServerId]; serverOK {
-			serverName = server.Name
-			serverID = server.ServerId
-		}
-		return gameID, gameName, serverID, serverName, configName, true
+		return l, true
 	}
 
-	// Live now (FR14): ListSessions(live_only=true), fleet-wide (no
-	// ServerId set on the request -- that is what /sessions's
-	// server-scoped view sets, not Activity).
-	liveReq := &manmanpb.ListSessionsRequest{
-		PageSize: 200,
-		LiveOnly: true,
+	// Crashed-today first: it is fleet-wide and filter-independent, like
+	// the sidebar badge it mirrors.
+	crashed, err := app.listCrashedSessions(ctx)
+	if err != nil {
+		log.Printf("WARNING: activity: failed to list crashed sessions: %v", err)
 	}
-	if filterStatus != "" {
-		liveReq.StatusFilter = []string{filterStatus}
-	}
+	crashedToday := countSessionsCrashedToday(crashed, now)
+
+	// Live now: ListSessions(live_only=true), fleet-wide (no ServerId).
 	var liveRows []ActivityLiveRow
-	liveSessions, err := app.grpc.ListSessionsWithFilters(ctx, liveReq)
+	liveSessions, err := app.grpc.ListSessionsWithFilters(ctx, &manmanpb.ListSessionsRequest{PageSize: 200, LiveOnly: true})
 	if err != nil {
 		log.Printf("WARNING: activity: failed to list live sessions: %v", err)
 	}
 	for _, session := range liveSessions {
-		gameID, gameName, serverID, serverName, configName, ok := activityRowLabels(session)
+		l, ok := labelsFor(session)
 		if !ok {
 			continue
 		}
 		liveRows = append(liveRows, ActivityLiveRow{
-			GameID:       gameID,
-			GameName:     gameName,
-			ServerID:     serverID,
-			ServerName:   serverName,
-			ConfigName:   configName,
+			GameID:       l.gameID,
+			GameName:     l.gameName,
+			ConfigID:     l.configID,
+			ConfigName:   l.configName,
+			ServerID:     l.serverID,
+			ServerName:   l.serverName,
 			Uptime:       activitySessionUptime(session),
 			SessionID:    session.SessionId,
 			Status:       session.Status,
 			DeploymentID: session.ServerGameConfigId,
+			Connect:      components.BuildConnectAddressView(l.hostAddress, l.sgc.GetPortBindings()),
 		})
 	}
 
-	// History (FR14): ListSessions(status_filter=...), fleet-wide. Default
-	// (no status filter selected) narrows to activityTerminalStatuses so a
-	// still-live session is never double-counted into History.
-	historyReq := &manmanpb.ListSessionsRequest{
-		PageSize: 200,
-	}
+	// History: one page of terminal sessions. Without a status chip it
+	// narrows to activityTerminalStatuses so a live session never shows twice.
+	statuses := activityTerminalStatuses
 	if filterStatus != "" {
-		historyReq.StatusFilter = []string{filterStatus}
-	} else {
-		historyReq.StatusFilter = activityTerminalStatuses
+		statuses = []string{filterStatus}
 	}
-	var historyRows []ActivityHistoryRow
-	historySessions, err := app.grpc.ListSessionsWithFilters(ctx, historyReq)
+	keep := func(s *manmanpb.Session) bool { _, ok := labelsFor(s); return ok }
+	historySessions, servedPage, hasNext, err := app.activityHistoryPage(ctx, statuses, keep, page, activityHistoryPageSize)
 	if err != nil {
 		log.Printf("WARNING: activity: failed to list history sessions: %v", err)
 	}
+	var historyRows []ActivityHistoryRow
 	for _, session := range historySessions {
-		gameID, gameName, serverID, serverName, configName, ok := activityRowLabels(session)
-		if !ok {
-			continue
-		}
+		l, _ := labelsFor(session)
 		historyRows = append(historyRows, ActivityHistoryRow{
-			GameID:         gameID,
-			GameName:       gameName,
-			ServerID:       serverID,
-			ServerName:     serverName,
-			ConfigName:     configName,
+			GameID:         l.gameID,
+			GameName:       l.gameName,
+			ConfigID:       l.configID,
+			ConfigName:     l.configName,
+			ServerID:       l.serverID,
+			ServerName:     l.serverName,
 			TerminalStatus: session.Status,
-			StartTime:      time.Unix(session.GetStartedAt(), 0),
+			StartTime:      components.UnixTime(session.GetStartedAt()),
 			Duration:       activitySessionDuration(session),
 			SessionID:      session.SessionId,
 			ExitCode:       session.GetExitCode(),
@@ -299,13 +394,9 @@ func (app *App) buildActivityPageData(ctx context.Context, r *http.Request) Acti
 		})
 	}
 
-	// LiveTopics (FR15, NFR10, #2277): the fleet-wide authorized set's
-	// deployment topics, in sorted order -- the same set
-	// handleActivityLiveSSE derives (handlers_activity_live.go) from this
-	// same sgcByID, so the page's sse-swap subscription and the stream's
-	// authorized set can never drift apart (the issue's explicit
-	// authorization-parity requirement). Sorted for a deterministic
-	// sse-swap attribute value, not for any hashing/security reason.
+	// LiveTopics: the authorized set's deployment topics, sorted for a
+	// deterministic attribute -- the same set handleActivityLiveSSE derives,
+	// so the page's subscription and the stream can never drift apart.
 	liveTopics := make([]string, 0, len(sgcByID))
 	for id := range sgcByID {
 		liveTopics = append(liveTopics, events.TopicForDeployment(id))
@@ -328,6 +419,10 @@ func (app *App) buildActivityPageData(ctx context.Context, r *http.Request) Acti
 		History:      historyRows,
 		FilterGameID: filterGameID,
 		FilterStatus: filterStatus,
+		Page:         servedPage,
+		HasNext:      hasNext,
+		CrashedToday: crashedToday,
+		Now:          now,
 		GameOptions:  gameOptions,
 		LiveTopics:   liveTopics,
 	}
