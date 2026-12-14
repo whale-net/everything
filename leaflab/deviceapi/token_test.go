@@ -173,3 +173,47 @@ func mustDecodeStd(t *testing.T, s string) []byte {
 	require.NoError(t, err)
 	return b
 }
+
+type recordingSigner struct{ got string }
+
+func (r *recordingSigner) SignURL(_ context.Context, loc string, ttl time.Duration) (string, error) {
+	r.got = loc
+	return "https://dl.example/signed?loc=" + loc + "&ttl=" + ttl.String(), nil
+}
+
+func TestTokenCarriesOfferWithShortLivedURL(t *testing.T) {
+	sg, _ := NewLocalSigner()
+	st := fakeStore{dev: "dev1", cred: "good", offer: &Offer{Build: 9, SHA256: "ab", Size: 77, Location: "fw/9.bin"}}
+	rs := &recordingSigner{}
+	srv := NewServer(st, sg, testCfg).WithURLSigner(rs)
+	now := time.Unix(1_700_000_000, 0)
+	srv.now = func() time.Time { return now }
+	w := post(srv.Handler(), "dev1", "good")
+	require.Equal(t, 200, w.Code)
+	var resp TokenResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.NotNil(t, resp.Offer)
+	assert.EqualValues(t, 9, resp.Offer.Build)
+	assert.Equal(t, "ab", resp.Offer.SHA256)
+	assert.EqualValues(t, 77, resp.Offer.Size)
+	assert.Equal(t, "fw/9.bin", rs.got)
+	assert.Contains(t, resp.Offer.URL, "https://dl.example/signed")
+	assert.Equal(t, now.Add(OfferURLTTL).Unix(), resp.Offer.URLExpiresAt)
+	assert.LessOrEqual(t, OfferURLTTL, 30*time.Minute)
+}
+
+func TestTokenOfferSignFailureDoesNotLeakLocation(t *testing.T) {
+	sg, _ := NewLocalSigner()
+	st := fakeStore{dev: "dev1", cred: "good", offer: &Offer{Build: 1, Size: 1, Location: "secret-location"}}
+	srv := NewServer(st, sg, testCfg).WithURLSigner(failingSigner{})
+	w := post(srv.Handler(), "dev1", "good")
+	assert.Equal(t, 500, w.Code)
+	assert.NotContains(t, w.Body.String(), "secret-location")
+	assert.NotContains(t, w.Body.String(), "password")
+}
+
+type failingSigner struct{}
+
+func (failingSigner) SignURL(context.Context, string, time.Duration) (string, error) {
+	return "", assert.AnError
+}

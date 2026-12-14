@@ -1,0 +1,101 @@
+package main
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	pb "github.com/whale-net/everything/leaflab/api/proto"
+)
+
+const goodSHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+func firmwareFixture() (*fakeRepository, *LeafLabAPIServer) {
+	repo := newFakeRepository()
+	repo.users["owner"] = 1
+	repo.users["other"] = 2
+	repo.boardIdentity[100] = BoardIdentity{}
+	repo.owners[100] = 1
+	return repo, newOwnershipTestServer(repo, &fakePublisher{})
+}
+
+func offerReq(build int64) *pb.QueueDevOfferRequest {
+	return &pb.QueueDevOfferRequest{BoardId: 100, Build: build, Sha256: goodSHA, Size: 1024, Location: "fw/b.bin"}
+}
+
+func TestQueueDevOffer_OwnerQueuesAndNewerQueuedAgain(t *testing.T) {
+	repo, srv := firmwareFixture()
+	_, err := srv.QueueDevOffer(claimsCtx("owner"), offerReq(1))
+	require.NoError(t, err)
+	_, err = srv.QueueDevOffer(claimsCtx("owner"), offerReq(2))
+	require.NoError(t, err)
+	require.Len(t, repo.queuedOffers, 2)
+	assert.EqualValues(t, 1, repo.queuedOffers[0].by)
+	assert.EqualValues(t, 2, repo.queuedOffers[1].in.Build)
+}
+
+func TestQueueDevOffer_NonOwnerUnownedMissingRefused(t *testing.T) {
+	repo, srv := firmwareFixture()
+	_, err := srv.QueueDevOffer(claimsCtx("other"), offerReq(1))
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	repo.owners = map[int64]int64{}
+	_, err = srv.QueueDevOffer(claimsCtx("owner"), offerReq(1))
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	r := offerReq(1)
+	r.BoardId = 999
+	_, err = srv.QueueDevOffer(claimsCtx("owner"), r)
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	assert.Empty(t, repo.queuedOffers)
+}
+
+func TestQueueDevOffer_InvalidInput(t *testing.T) {
+	repo, srv := firmwareFixture()
+	for name, mut := range map[string]func(*pb.QueueDevOfferRequest){
+		"build":    func(r *pb.QueueDevOfferRequest) { r.Build = 0 },
+		"size":     func(r *pb.QueueDevOfferRequest) { r.Size = 0 },
+		"sha":      func(r *pb.QueueDevOfferRequest) { r.Sha256 = "abc" },
+		"location": func(r *pb.QueueDevOfferRequest) { r.Location = " " },
+	} {
+		r := offerReq(1)
+		mut(r)
+		_, err := srv.QueueDevOffer(claimsCtx("owner"), r)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err), name)
+	}
+	assert.Empty(t, repo.queuedOffers)
+}
+
+func TestGetBoardFirmwareStatus(t *testing.T) {
+	repo, srv := firmwareFixture()
+
+	_, err := srv.GetBoardFirmwareStatus(claimsCtx("other"), &pb.GetBoardFirmwareStatusRequest{BoardId: 100})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+
+	resp, err := srv.GetBoardFirmwareStatus(claimsCtx("owner"), &pb.GetBoardFirmwareStatusRequest{BoardId: 100})
+	require.NoError(t, err)
+	assert.False(t, resp.Reported)
+
+	build, res, reason := int64(42), "rejected", "bad signature"
+	at := time.Unix(1_700_000_000, 0)
+	repo.firmwareReports[100] = FirmwareStatusRow{
+		ReportedAt: at, RunningBuild: &build, DevOTA: true, LastUpdateResult: &res,
+		LastUpdateReason: &reason, LoginKind: "own", LastConnectAt: &at,
+	}
+	resp, err = srv.GetBoardFirmwareStatus(claimsCtx("owner"), &pb.GetBoardFirmwareStatusRequest{BoardId: 100})
+	require.NoError(t, err)
+	assert.True(t, resp.Reported)
+	assert.EqualValues(t, 42, resp.RunningBuild)
+	assert.True(t, resp.DevOta)
+	assert.Equal(t, "rejected", resp.LastUpdateResult)
+	assert.Equal(t, "bad signature", resp.LastUpdateReason)
+	assert.Equal(t, "own", resp.LoginKind)
+	assert.True(t, at.Equal(resp.LastConnectAt.AsTime()))
+}
+
+func TestFirmwareRPCsRequireAuthentication(t *testing.T) {
+	assert.True(t, authenticatedMethods["/leaflab.api.v1.LeafLabAPI/QueueDevOffer"])
+	assert.True(t, authenticatedMethods["/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus"])
+}
