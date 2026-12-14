@@ -880,14 +880,17 @@ type VersionAllocation struct {
 type ReleaseRunTargetState string
 
 const (
-	ReleaseRunTargetStateQueued     ReleaseRunTargetState = "queued"
-	ReleaseRunTargetStateBuilding   ReleaseRunTargetState = "building"
-	ReleaseRunTargetStateBuilt      ReleaseRunTargetState = "built"
-	ReleaseRunTargetStatePushed     ReleaseRunTargetState = "pushed"
-	ReleaseRunTargetStatePublishing ReleaseRunTargetState = "publishing"
-	ReleaseRunTargetStateRecording  ReleaseRunTargetState = "recording"
-	ReleaseRunTargetStateSucceeded  ReleaseRunTargetState = "succeeded"
-	ReleaseRunTargetStateFailed     ReleaseRunTargetState = "failed"
+	ReleaseRunTargetStateQueued   ReleaseRunTargetState = "queued"
+	ReleaseRunTargetStateBuilding ReleaseRunTargetState = "building"
+	ReleaseRunTargetStateBuilt    ReleaseRunTargetState = "built"
+	ReleaseRunTargetStatePushed   ReleaseRunTargetState = "pushed"
+	// AwaitingApproval: firmware sign job waiting on Environment approval;
+	// legal from building, returns to building on approval.
+	ReleaseRunTargetStateAwaitingApproval ReleaseRunTargetState = "awaiting_approval"
+	ReleaseRunTargetStatePublishing       ReleaseRunTargetState = "publishing"
+	ReleaseRunTargetStateRecording        ReleaseRunTargetState = "recording"
+	ReleaseRunTargetStateSucceeded        ReleaseRunTargetState = "succeeded"
+	ReleaseRunTargetStateFailed           ReleaseRunTargetState = "failed"
 )
 
 // ReleaseRun is one row per triggered release (a batch covering one or more

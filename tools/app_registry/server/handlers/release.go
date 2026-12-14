@@ -378,8 +378,10 @@ func (s *ReleaseServer) ReportTargetProgress(ctx context.Context, req *pb.Report
 		state = repository.ReleaseRunTargetStateBuilt
 	case pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_PUSHED:
 		state = repository.ReleaseRunTargetStatePushed
+	case pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_AWAITING_APPROVAL:
+		state = repository.ReleaseRunTargetStateAwaitingApproval
 	default:
-		return nil, status.Errorf(codes.InvalidArgument, "state must be BUILDING, BUILT, or PUSHED, got %s", req.GetState())
+		return nil, status.Errorf(codes.InvalidArgument, "state must be BUILDING, BUILT, PUSHED, or AWAITING_APPROVAL, got %s", req.GetState())
 	}
 	if s.temporal == nil {
 		// Unreachable in a real deployment -- see NotifyBuildComplete's
@@ -576,6 +578,8 @@ func releaseRunTargetStateToPB(s repository.ReleaseRunTargetState) pb.ReleaseRun
 		return pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_BUILT
 	case repository.ReleaseRunTargetStatePushed:
 		return pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_PUSHED
+	case repository.ReleaseRunTargetStateAwaitingApproval:
+		return pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_AWAITING_APPROVAL
 	case repository.ReleaseRunTargetStatePublishing:
 		return pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_PUBLISHING
 	case repository.ReleaseRunTargetStateRecording:

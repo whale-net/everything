@@ -136,6 +136,8 @@ func releaseRunTargetStateLabel(s pb.ReleaseRunTargetState) (label string, varia
 		return "Queued", htmxui.BadgeNeutral
 	case pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_BUILDING:
 		return "Building", htmxui.BadgeInfo
+	case pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_AWAITING_APPROVAL:
+		return "Awaiting approval", htmxui.BadgeWarning
 	case pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_BUILT:
 		return "Built", htmxui.BadgeInfo
 	case pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_PUSHED:

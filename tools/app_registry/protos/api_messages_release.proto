@@ -41,6 +41,10 @@ enum ReleaseRunTargetState {
   RELEASE_RUN_TARGET_STATE_FAILED = 6;
   RELEASE_RUN_TARGET_STATE_BUILT = 7;
   RELEASE_RUN_TARGET_STATE_PUSHED = 8;
+  // Firmware sign job is waiting on its Environment approval; moves back to
+  // BUILDING on approval, or to FAILED on rejection/timeout. Not
+  // PromotionState PENDING_APPROVAL.
+  RELEASE_RUN_TARGET_STATE_AWAITING_APPROVAL = 9;
 }
 
 // ReleaseTargetInput is one target (app or chart) in a trigger's already-

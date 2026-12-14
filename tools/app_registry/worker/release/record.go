@@ -320,7 +320,35 @@ func (a *Activities) RecordTargetState(ctx context.Context, releaseRunID string,
 	}
 
 	order := releaseRunTargetStateOrderFor(target.Kind)
-	startIdx := indexOfState(order, row.State)
+	curState := row.State
+	if curState == repository.ReleaseRunTargetStateAwaitingApproval {
+		// Approval granted (or any later state reported): return to building
+		// first, then continue the normal forward walk.
+		if err := repo.UpdateTargetState(ctx, row.ReleaseRunTargetID, repository.ReleaseRunTargetStateBuilding, "", ""); err != nil {
+			return fmt.Errorf("record target state for release run %s: transition %s -> %s for %s: %w", releaseRunID, curState, repository.ReleaseRunTargetStateBuilding, target.key(), err)
+		}
+		a.publishTargetState(ctx, releaseRunID, repository.ReleaseRunTargetStateBuilding)
+		curState = repository.ReleaseRunTargetStateBuilding
+		if newState == curState {
+			return nil
+		}
+	}
+	if newState == repository.ReleaseRunTargetStateAwaitingApproval {
+		// Awaiting approval is a side state off building, outside the
+		// linear walk: reach building, then step into it.
+		if err := a.RecordTargetState(ctx, releaseRunID, target, repository.ReleaseRunTargetStateBuilding, "", ""); err != nil {
+			return err
+		}
+		if curState != repository.ReleaseRunTargetStateQueued && curState != repository.ReleaseRunTargetStateBuilding {
+			return nil
+		}
+		if err := repo.UpdateTargetState(ctx, row.ReleaseRunTargetID, newState, buildID, errorDetail); err != nil {
+			return fmt.Errorf("record target state for release run %s: transition to %s for %s: %w", releaseRunID, newState, target.key(), err)
+		}
+		a.publishTargetState(ctx, releaseRunID, newState)
+		return nil
+	}
+	startIdx := indexOfState(order, curState)
 	endIdx := indexOfState(order, newState)
 	if startIdx < 0 || endIdx < 0 {
 		return fmt.Errorf("record target state for release run %s: cannot walk %s -> %s for %s", releaseRunID, row.State, newState, target.key())
@@ -360,6 +388,12 @@ func (a *Activities) RecordTargetState(ctx context.Context, releaseRunID string,
 			"release_run_id", releaseRunID, "target", target.key(), "build_id", buildID)
 	}
 	return nil
+}
+
+func (a *Activities) publishTargetState(ctx context.Context, releaseRunID string, s repository.ReleaseRunTargetState) {
+	if a.Publisher != nil {
+		a.Publisher.PublishReleaseRun(ctx, releaseRunID, releaseTargetEventKind(s), releaseTargetEventStatus(s))
+	}
 }
 
 func isTerminalState(s repository.ReleaseRunTargetState) bool {

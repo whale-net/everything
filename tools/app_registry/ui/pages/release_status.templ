@@ -227,6 +227,7 @@ templ releaseStatusRunBody(rel *pb.GetReleaseResponse) {
 var releaseRunTargetStateOrder = []pb.ReleaseRunTargetState{
 	pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_QUEUED,
 	pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_BUILDING,
+	pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_AWAITING_APPROVAL,
 	pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_BUILT,
 	pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_PUSHED,
 	pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_PUBLISHING,
