@@ -89,9 +89,23 @@ func (app *App) loadServersPageData(ctx context.Context, selectedID int64) (page
 	if err != nil {
 		return pages.ServersPageData{}, err
 	}
-	latest := app.latestSessionsByDeployment(ctx)
-
 	data := pages.ServersPageData{Hosts: make([]*pages.InfrastructureHost, 0, len(servers))}
+	sgcsByServer := make(map[int64][]*manmanpb.ServerGameConfig, len(servers))
+	anyDeployments := false
+	for _, server := range servers {
+		sgcs, err := app.grpc.ListServerGameConfigs(ctx, server.GetServerId())
+		if err != nil {
+			log.Printf("WARNING: servers: list deployments for server %d: %v", server.GetServerId(), err)
+			continue
+		}
+		sgcsByServer[server.GetServerId()] = sgcs
+		anyDeployments = anyDeployments || len(sgcs) > 0
+	}
+	var latest map[int64]*manmanpb.Session
+	if anyDeployments {
+		latest = app.latestSessionsByDeployment(ctx)
+	}
+
 	for _, server := range servers {
 		host := &pages.InfrastructureHost{Server: server}
 		if portsResp, err := app.grpc.GetAPI().ListAllocatedPorts(ctx, &manmanpb.ListAllocatedPortsRequest{ServerId: server.GetServerId()}); err != nil {
@@ -99,12 +113,8 @@ func (app *App) loadServersPageData(ctx context.Context, selectedID int64) (page
 		} else {
 			host.AllocatedPorts = portsResp.GetPorts()
 		}
-		if sgcs, err := app.grpc.ListServerGameConfigs(ctx, server.GetServerId()); err != nil {
-			log.Printf("WARNING: servers: list deployments for server %d: %v", server.GetServerId(), err)
-		} else {
-			for _, sgc := range sgcs {
-				host.Deployments = append(host.Deployments, hostDeployment(sgc, latest[sgc.GetServerGameConfigId()]))
-			}
+		for _, sgc := range sgcsByServer[server.GetServerId()] {
+			host.Deployments = append(host.Deployments, hostDeployment(sgc, latest[sgc.GetServerGameConfigId()]))
 		}
 		if selectedID != 0 && server.GetServerId() == selectedID {
 			// ListServers may omit port ranges; the manage pane needs them.
