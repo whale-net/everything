@@ -137,7 +137,7 @@ templ DeploymentPage(data DeploymentPageData) {
 				<p class="text-xs uppercase text-base-content/60">Deployment</p>
 				<h1 class="text-2xl font-semibold">{ data.DisplayName }</h1>
 			</div>
-			@components.StatusBadge(data.Status)
+			<span class={ components.StatusBadgeClass(data.Status) } data-deployment-status>{ components.StatusLabel(data.Status) }</span>
 		</div>
 		@deploymentPageControls(data)
 		<div role="tablist" class="tabs tabs-border mb-4">

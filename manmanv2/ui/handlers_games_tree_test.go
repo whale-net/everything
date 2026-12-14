@@ -12,6 +12,8 @@ import (
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // fakeGamesTreeAPIClient backs buildGamesTree's fleet-wide list calls plus
@@ -22,6 +24,16 @@ type fakeGamesTreeAPIClient struct {
 
 	started   []int64
 	triggered [][2]int64
+	deployed  []*manmanpb.DeployGameConfigRequest
+	deployErr error
+}
+
+func (f *fakeGamesTreeAPIClient) DeployGameConfig(ctx context.Context, in *manmanpb.DeployGameConfigRequest, opts ...grpc.CallOption) (*manmanpb.DeployGameConfigResponse, error) {
+	f.deployed = append(f.deployed, in)
+	if f.deployErr != nil {
+		return nil, f.deployErr
+	}
+	return &manmanpb.DeployGameConfigResponse{Config: &manmanpb.ServerGameConfig{ServerGameConfigId: 100, ServerId: in.ServerId, GameConfigId: in.GameConfigId}}, nil
 }
 
 func (f *fakeGamesTreeAPIClient) ListGames(ctx context.Context, in *manmanpb.ListGamesRequest, opts ...grpc.CallOption) (*manmanpb.ListGamesResponse, error) {
@@ -239,5 +251,48 @@ func TestGamesTree_BackUpNowSwapsWorkspaceBack(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "Backup started.") {
 		t.Errorf("expected Backup started notice, got: %s", w.Body.String())
+	}
+}
+
+// Deploying from a config's quick look keeps the user in the tree, with the
+// new deployment selected or the reason shown.
+func TestGamesTree_DeployStaysInTree(t *testing.T) {
+	api, mux := newGamesTreeFixture(t)
+	post := func(form string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/games/1/configs/10/deploy", strings.NewReader(form))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("HX-Request", "true")
+		return serve(mux, req)
+	}
+
+	w := post("from=games-tree&server_id=7")
+	if w.Code != http.StatusOK || w.Header().Get("HX-Redirect") != "" {
+		t.Fatalf("deploy = %d, HX-Redirect %q: %s", w.Code, w.Header().Get("HX-Redirect"), w.Body.String())
+	}
+	if len(api.deployed) != 1 || api.deployed[0].ServerId != 7 || api.deployed[0].GameConfigId != 10 {
+		t.Errorf("DeployGameConfig calls = %v", api.deployed)
+	}
+	for _, want := range []string{`id="games-workspace"`, "Deployed.", `data-expanded="deployment"`} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("expected %q after deploy, got: %s", want, w.Body.String())
+		}
+	}
+	if got := w.Header().Get("HX-Push-Url"); got != "/games?sel=deployment%3A100" {
+		t.Errorf("HX-Push-Url = %q", got)
+	}
+
+	api.deployErr = status.Error(codes.FailedPrecondition, "port 2456/udp is already allocated on alpha-box")
+	w = post("from=games-tree&server_id=7")
+	body := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, "Deploy failed: port 2456/udp is already allocated on alpha-box") || !strings.Contains(body, `data-expanded="config"`) {
+		t.Errorf("expected the reason inline with the config still selected, got %d: %s", w.Code, body)
+	}
+
+	w = post("from=games-tree&server_id=")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Pick a server to deploy to.") {
+		t.Errorf("expected inline validation for a missing server, got %d: %s", w.Code, w.Body.String())
+	}
+	if len(api.deployed) != 2 {
+		t.Errorf("a missing server must not call DeployGameConfig, calls = %d", len(api.deployed))
 	}
 }

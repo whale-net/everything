@@ -1,6 +1,10 @@
 package components
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 // StatusBadgeClass maps a status to its daisyUI badge color: green for
 // running/healthy, yellow for transitional, red for failures, grey otherwise.
@@ -24,4 +28,15 @@ func StatusBadgeClass(status string) string {
 // (game, config, deployment, session, backup, host).
 templ StatusBadge(status string) {
 	<span class={ StatusBadgeClass(status) }>{ status }</span>
+}
+
+// StatusLabel is a status as a sentence-case label: "never started" becomes
+// "Never started", "in_progress" becomes "In progress".
+func StatusLabel(status string) string {
+	s := strings.ReplaceAll(strings.TrimSpace(status), "_", " ")
+	r, n := utf8.DecodeRuneInString(s)
+	if n == 0 {
+		return s
+	}
+	return string(unicode.ToUpper(r)) + s[n:]
 }

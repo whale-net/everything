@@ -99,7 +99,6 @@ func (app *App) buildDeploymentPageData(ctx context.Context, sgc *manmanpb.Serve
 		ConfigName:  gc.GetName(),
 		ServerName:  serverName,
 		DisplayName: fmt.Sprintf("%s on %s", gc.GetName(), serverName),
-		Status:      sgc.GetStatus(),
 		Tab:         tab,
 	}
 
@@ -108,6 +107,9 @@ func (app *App) buildDeploymentPageData(ctx context.Context, sgc *manmanpb.Serve
 		return data, err
 	}
 	data.Row = row
+	// The header shows whether the server is running, not the record's
+	// deploy state.
+	data.Status = pages.TreeDeploymentStatus(row.LatestSession)
 	if row.LiveSession != nil {
 		data.LiveSessionID = row.LiveSession.GetSessionId()
 		actions, err := app.grpc.GetSessionActions(ctx, data.LiveSessionID)
