@@ -91,14 +91,25 @@ func TestConfigVolumesEditorForm_RowFieldsAndAcks(t *testing.T) {
 	data.Volumes[2].NeedsReattachAck = true
 	html := renderVolumesEditorForm(t, data)
 
+	checked := map[string]string{
+		"volumes[1].read_only":   "true",
+		"volumes[1].volume_type": "named",
+		"volumes[0].volume_type": "bind",
+		"volumes[0].has_backup":  "true",
+	}
+	for name, value := range checked {
+		if !inputChecked(html, name, value) {
+			t.Errorf("expected %s=%s checked", name, value)
+		}
+	}
+	if !optionSelected(html, "volumes[0].cadence_minutes", "30") {
+		t.Error("expected the 30 minute cadence preset selected")
+	}
 	for _, want := range []string{
 		`name="volumes[0].saved_name" value="world"`,
 		`name="volumes[0].name" value="world2"`,
-		`name="volumes[1].read_only" checked`,
-		`<option value="named" selected>`,
-		`name="volumes[0].has_backup" checked`,
-		`name="volumes[0].cadence_minutes" value="30"`,
-		`<option value="11" selected>Save world`,
+		`name="volumes[0].pre_backup_action_ids" value="11"`,
+		`Save world`,
 		`Action 99 (no longer available)`,
 		`name="volumes[0].identity_ack" value="start_empty"`,
 		"Each deployment will use a new, empty location. The old data stays on the host and is not cleaned up.",
@@ -130,7 +141,8 @@ func TestConfigVolumesEditorForm_NoEnabledDataOperations(t *testing.T) {
 	dataOp := regexp.MustCompile(`(?i)browse|restore|wipe|copy|move|files`)
 	found := 0
 	for _, b := range buttons {
-		if !dataOp.MatchString(b) {
+		// Pre-backup step reorder/remove ops edit the draft, not data.
+		if !dataOp.MatchString(b) || strings.Contains(b, "data-list-op") {
 			continue
 		}
 		found++
@@ -149,7 +161,110 @@ func TestConfigVolumesEditorForm_NoEnabledDataOperations(t *testing.T) {
 			t.Errorf("unexpected htmx request target %q", m[2])
 		}
 	}
-	if strings.Contains(html, "href=") {
-		t.Error("volumes editor form must not link to file operations")
+	for _, m := range regexp.MustCompile(`href="([^"]*)"`).FindAllStringSubmatch(html, -1) {
+		if m[1] != components.ConfigActionsEditorURL(1, 3) {
+			t.Errorf("volumes editor form must not link to file operations, got href %q", m[1])
+		}
+	}
+}
+
+// inputChecked reports whether the input name=value renders checked.
+func inputChecked(html, name, value string) bool {
+	for _, tag := range regexp.MustCompile(`<input[^>]*>`).FindAllString(html, -1) {
+		if strings.Contains(tag, `name="`+name+`"`) && strings.Contains(tag, `value="`+value+`"`) && strings.Contains(tag, " checked") {
+			return true
+		}
+	}
+	return false
+}
+
+// optionSelected reports whether select name renders option value selected.
+func optionSelected(html, name, value string) bool {
+	re := regexp.MustCompile(`(?s)<select[^>]*name="` + regexp.QuoteMeta(name) + `"[^>]*>(.*?)</select>`)
+	m := re.FindStringSubmatch(html)
+	return m != nil && strings.Contains(m[1], `<option value="`+value+`" selected>`)
+}
+
+func TestConfigVolumesEditorForm_MasterDetailList(t *testing.T) {
+	data := volumesEditorTestData(components.EditorClean, nil)
+	data.Volumes = data.Volumes[:2]
+	html := renderVolumesEditorForm(t, data)
+
+	for _, want := range []string{
+		`data-editor-layout="volumes-editor"`,
+		`data-editor-item="volume-7"`,
+		`data-editor-item="volume-8"`,
+		`value="volume:add"`,
+		"Backed up every 30m",
+		"No backup",
+		"Read-only",
+		"Inside world",
+		"Inside the world volume (/data).",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("expected %q in volumes list", want)
+		}
+	}
+	if !regexp.MustCompile(`data-editor-detail="volume-8"[^>]*hidden`).MatchString(html) {
+		t.Error("only the first volume's detail is shown by default")
+	}
+}
+
+func TestConfigVolumesEditorForm_SelectedVolumeShown(t *testing.T) {
+	data := volumesEditorTestData(components.EditorClean, nil)
+	data.Selected = VolumeKeyForID(8)
+	html := renderVolumesEditorForm(t, data)
+
+	if !regexp.MustCompile(`data-editor-detail="volume-7"[^>]*hidden`).MatchString(html) {
+		t.Error("the unselected volume's detail must be hidden")
+	}
+	if regexp.MustCompile(`data-editor-detail="volume-8"[^>]*hidden`).MatchString(html) {
+		t.Error("the selected volume's detail must be shown")
+	}
+	if !strings.Contains(html, `name="selected" value="volume-8"`) {
+		t.Error("the selection must post back with the draft")
+	}
+}
+
+func TestConfigVolumesEditorForm_DetailControls(t *testing.T) {
+	data := volumesEditorTestData(components.EditorClean, nil)
+	data.Volumes[1].CadenceMinutes = 45
+	html := renderVolumesEditorForm(t, data)
+
+	// Type is picked with radio cards, read-only and backup with toggles.
+	for _, re := range []string{
+		`type="radio"[^>]*name="volumes\[0\]\.volume_type" value="bind"`,
+		`type="radio"[^>]*name="volumes\[0\]\.volume_type" value="named"`,
+		`type="checkbox"[^>]*name="volumes\[0\]\.read_only"[^>]*class="toggle`,
+		`type="checkbox"[^>]*name="volumes\[0\]\.has_backup"[^>]*class="toggle`,
+		`type="checkbox"[^>]*name="volumes\[0\]\.backup_enabled"[^>]*class="toggle`,
+		`type="checkbox"[^>]*name="volumes\[0\]\.remove"[^>]*class="toggle`,
+	} {
+		if !regexp.MustCompile(re).MatchString(html) {
+			t.Errorf("expected control matching %s", re)
+		}
+	}
+	// Cadence presets, plus a saved interval that is not a preset.
+	for _, v := range []string{"15", "30", "60", "360", "1440"} {
+		if !strings.Contains(html, `<option value="`+v+`"`) {
+			t.Errorf("expected cadence preset %s", v)
+		}
+	}
+	if !optionSelected(html, "volumes[1].cadence_minutes", "45") {
+		t.Error("a non-preset cadence must stay selected")
+	}
+	// Pre-backup steps are an ordered list with move and remove ops.
+	for _, want := range []string{
+		`value="volume.0.step:down:0"`,
+		`value="volume.0.step:up:1"`,
+		`value="volume.0.step:remove:1"`,
+		`value="volume.0.step:add"`,
+		`value="revert:0"`,
+		`value="revert:2"`,
+		"Discard new volume",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("expected %q", want)
+		}
 	}
 }

@@ -106,7 +106,7 @@ func volumesEditorServe(t *testing.T, f *fakeVolumesEditorAPIClient, method, tar
 }
 
 // savedVolumesForm is the form the editor posts for the loaded scope,
-// unchanged, plus the trailing blank "Add volume" row.
+// unchanged, plus a blank added row.
 func savedVolumesForm() url.Values {
 	return url.Values{
 		"expected_version":                 {"4"},
@@ -159,7 +159,7 @@ func TestConfigVolumesEditor_GetRendersSavedScope(t *testing.T) {
 		`aria-label="Level path"`,
 		`name="volumes[0].name" value="world"`,
 		`name="volumes[1].name" value="mods"`,
-		`<option value="named" selected>`,
+		`name="volumes[1].volume_type" value="named" class="radio radio-sm mt-0.5" checked`,
 		`Save world (config)`,
 		`Announce`,
 		`data-volumes-overlap-guard`,
@@ -296,7 +296,7 @@ func TestConfigVolumesEditor_ReattachRequiresAck(t *testing.T) {
 	assert.Contains(t, body, `data-volume-reattach-ack`)
 	assert.Contains(t, body, `name="volumes[2].needs_reattach_ack" value="true"`)
 	assert.Contains(t, body, `name="volumes[2].name" value="old"`)
-	assert.Contains(t, body, `name="volumes[0].remove" checked`)
+	assert.Regexp(t, `name="volumes\[0\]\.remove" value="true"[^>]*checked`, body)
 
 	// Re-posting without ticking the box is caught before the RPC.
 	f.saveErr = nil
@@ -323,7 +323,7 @@ func TestConfigVolumesEditor_OverlapKeepsDraft(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, body)
 	assert.Empty(t, f.saveReqs)
 	assert.Contains(t, body, "volumes[1].container_path")
-	assert.Contains(t, body, `overlaps volume &#34;world&#34; at /data`)
+	assert.Contains(t, body, `Inside the world volume (/data).`)
 	assert.Contains(t, body, `name="volumes[1].container_path" value="/data/mods/"`)
 	assert.Contains(t, body, `data-editor-save disabled`)
 	assert.Contains(t, body, `name="expected_version" value="4"`)
@@ -389,7 +389,7 @@ func TestConfigVolumesEditor_VolumeWithoutBackupGetsDefaultCadenceAndSaves(t *te
 	f := volumesEditorFake()
 	code, _, body := volumesEditorServe(t, f, http.MethodGet, volumesEditorPath, nil, true)
 	require.Equal(t, http.StatusOK, code, body)
-	assert.Contains(t, body, `name="volumes[1].cadence_minutes" value="60"`)
+	assert.Regexp(t, `(?s)name="volumes\[1\]\.cadence_minutes".*?<option value="60" selected>`, body)
 	assert.Contains(t, body, " novalidate", "the browser must not block Save on a hidden field")
 
 	form := savedVolumesForm()
@@ -447,4 +447,76 @@ func TestConfigVolumesEditor_MissingVersionKeepsDraft(t *testing.T) {
 	assert.Empty(t, f.saveReqs)
 	assert.Contains(t, body, "data-editor-save-failed")
 	assert.Contains(t, body, `name="volumes[0].description" value="kept"`)
+}
+
+func TestConfigVolumesEditor_DeepLinkSelectsVolume(t *testing.T) {
+	f := volumesEditorFake()
+	code, _, body := volumesEditorServe(t, f, http.MethodGet, volumesEditorPath+"?volume=8", nil, false)
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Contains(t, body, `name="selected" value="volume-8"`)
+	assert.Regexp(t, `data-editor-detail="volume-7"[^>]*hidden`, body)
+	assert.NotRegexp(t, `data-editor-detail="volume-8"[^>]*hidden`, body)
+}
+
+func TestConfigVolumesEditor_AddVolumeOpRendersWithoutSaving(t *testing.T) {
+	f := volumesEditorFake()
+	form := savedVolumesForm()
+	form.Set("op", "volume:add")
+	code, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Empty(t, f.saveReqs)
+	assert.Contains(t, body, `name="volumes[3].volume_id" value="0"`)
+	assert.Contains(t, body, `name="selected" value="new-3"`)
+	assert.Contains(t, body, `data-editor-dirty="true"`)
+	assert.Contains(t, body, `id="volumes-editor-version"`, "the header version swaps out of band")
+}
+
+func TestConfigVolumesEditor_StepOpsReorderAndRemove(t *testing.T) {
+	f := volumesEditorFake()
+	form := savedVolumesForm()
+	form["volumes[0].pre_backup_action_ids"] = []string{"11", "13", ""}
+	form.Set("op", "volume.0.step:down:0")
+	_, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	assert.Empty(t, f.saveReqs)
+	assert.Regexp(t, `(?s)name="volumes\[0\]\.pre_backup_action_ids" value="13".*name="volumes\[0\]\.pre_backup_action_ids" value="11"`, body)
+	assert.Contains(t, body, `name="selected" value="volume-7"`)
+
+	form.Set("op", "volume.0.step:remove:0")
+	_, _, body = volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	assert.Empty(t, f.saveReqs)
+	assert.NotContains(t, body, `name="volumes[0].pre_backup_action_ids" value="11"`)
+	assert.Contains(t, body, `name="volumes[0].pre_backup_action_ids" value="13"`)
+}
+
+func TestConfigVolumesEditor_RevertRestoresSavedVolume(t *testing.T) {
+	f := volumesEditorFake()
+	form := savedVolumesForm()
+	form.Set("volumes[0].name", "renamed")
+	form.Set("volumes[0].container_path", "/elsewhere")
+	form.Set("volumes[2].name", "extra")
+	form.Set("volumes[2].container_path", "/extra")
+	form.Set("op", "revert:0")
+	_, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	assert.Empty(t, f.saveReqs)
+	assert.Contains(t, body, `name="volumes[0].name" value="world"`)
+	assert.Contains(t, body, `name="volumes[0].container_path" value="/data"`)
+	assert.Contains(t, body, `name="volumes[2].name" value="extra"`, "other volumes keep their draft")
+
+	// Reverting a never-saved volume drops it.
+	form.Set("op", "revert:2")
+	_, _, body = volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	assert.Empty(t, f.saveReqs)
+	assert.NotContains(t, body, `value="extra"`)
+	assert.NotContains(t, body, `name="volumes[2].volume_id"`)
+}
+
+func TestConfigVolumesEditor_SavedNewVolumeStaysSelected(t *testing.T) {
+	f := volumesEditorFake()
+	form := savedVolumesForm()
+	form.Set("volumes[2].name", "logs")
+	form.Set("volumes[2].container_path", "/logs")
+	form.Set("selected", "new-2")
+	_, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	require.Len(t, f.saveReqs, 1)
+	assert.Contains(t, body, `name="selected" value="volume-102"`)
 }
