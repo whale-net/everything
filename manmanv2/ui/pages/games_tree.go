@@ -52,6 +52,8 @@ type TreeDeploymentRow struct {
 	Status     string
 	Actions    components.DeploymentActions
 	Connect    components.ConnectAddressView
+	// OverrideCount is how many settings this deployment overrides from its config.
+	OverrideCount int
 }
 
 // ID returns the deployment's id.
