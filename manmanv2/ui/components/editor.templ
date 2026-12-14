@@ -174,7 +174,8 @@ templ editorTracker() {
     document.addEventListener('htmx:config:request', function(e) {
       const ctx = e.detail && e.detail.ctx;
       const elt = ctx && ctx.sourceElement;
-      if (!elt || !elt.matches || insideEditor(elt) || !anyDirty()) return;
+      if (!elt || !elt.matches || !anyDirty()) return;
+      if (insideEditor(elt) && !elt.matches('[data-editor-scope-switch]')) return;
       const navigates = elt.matches('a, [hx-push-url], [data-editor-scope-switch]') || elt.closest('[hx-boost="true"]');
       if (!navigates) return;
       if (!window.confirm(leaveMessage)) e.preventDefault();
@@ -193,8 +194,10 @@ templ editorTracker() {
 
   function snapshot() {
     const out = {};
+    const skip = new Set(['expected_version']);
+    form.querySelectorAll('[data-editor-ignore][name]').forEach(function(el) { skip.add(el.getAttribute('name')); });
     new FormData(form).forEach(function(v, k) {
-      if (k === 'expected_version') return;
+      if (skip.has(k)) return;
       (out[k] = out[k] || []).push(typeof v === 'string' ? v : v.name);
     });
     return out;
@@ -233,6 +236,240 @@ templ editorTracker() {
   }
   form.addEventListener('input', update);
   form.addEventListener('change', update);
+})();
+	</script>
+}
+
+// EditorLayout renders a master/detail editor inside an EditorFrame: the
+// ordered item list on the left, the selected item's form on the right.
+// Every item's fields stay in the form, so switching items keeps the draft.
+templ EditorLayout(data EditorLayoutData) {
+	<div id={ data.ID } class="grid gap-4 md:grid-cols-[minmax(14rem,18rem)_1fr]" data-editor-layout={ data.ID }>
+		<input type="hidden" name={ data.selectedField() } value={ data.selectedKey() } data-editor-ignore data-editor-selected-input/>
+		<nav class="flex flex-col gap-2" aria-label={ data.Title } data-ordered-list={ data.List.Name }>
+			<div class="flex items-center gap-2">
+				<h2 class="text-sm font-semibold">{ data.Title }</h2>
+				if data.List.AddLabel != "" {
+					<button type="submit" name={ EditorOpField } value={ data.List.op(ListOpAdd, 0) } class="btn btn-sm btn-primary ml-auto" data-list-op="add">{ data.List.AddLabel }</button>
+				}
+			</div>
+			if len(data.Items) == 0 {
+				<p class="text-sm text-base-content/60" data-editor-layout-empty>{ data.emptyLabel() }</p>
+			}
+			<ol class="flex flex-col gap-1" data-editor-items>
+				for i, item := range data.Items {
+					<li
+						class={ "flex items-center gap-1 rounded-box", templ.KV("opacity-60", item.Muted) }
+						data-ordered-row
+						data-ordered-index={ strconv.Itoa(i) }
+						data-editor-item={ item.Key }
+					>
+						<button
+							type="button"
+							class={ editorItemClass(item.Key == data.selectedKey()) }
+							data-editor-select={ item.Key }
+							aria-controls={ data.ID + "-detail-" + strconv.Itoa(i) }
+							aria-current?={ item.Key == data.selectedKey() }
+						>
+							<span class="flex w-full min-w-0 items-center gap-1">
+								<span class="min-w-0 truncate font-medium">{ item.Label }</span>
+								if item.Invalid {
+									<span class="badge badge-xs badge-soft badge-error" data-editor-item-invalid>Fix</span>
+								}
+								<span class="badge badge-xs badge-soft badge-warning" data-editor-item-edited hidden>Edited</span>
+							</span>
+							if item.Meta != "" || len(item.Badges) > 0 {
+								<span class="flex w-full min-w-0 flex-wrap items-center gap-1 text-xs text-base-content/60">
+									if item.Meta != "" {
+										<span class="block max-w-full min-w-0 truncate font-mono" title={ item.Meta }>{ item.Meta }</span>
+									}
+									for _, b := range item.Badges {
+										<span class={ editorBadgeClass(b) }>{ b.Label }</span>
+									}
+								</span>
+							}
+						</button>
+						@orderedControls(data.List, i, len(data.Items), item.Label)
+					</li>
+				}
+			</ol>
+		</nav>
+		<div class="min-w-0" data-editor-details>
+			for i, item := range data.Items {
+				<section
+					id={ data.ID + "-detail-" + strconv.Itoa(i) }
+					data-editor-detail={ item.Key }
+					aria-label={ item.Label }
+					hidden?={ item.Key != data.selectedKey() }
+				>
+					if item.Detail != nil {
+						@item.Detail
+					}
+				</section>
+			}
+		</div>
+		@editorLayoutScript(data.ID)
+		@orderedListKeys()
+	</div>
+}
+
+// OrderedList renders rows with add, reorder (buttons and Alt+Arrow keys)
+// and remove ops that post the whole draft. Lists may nest.
+templ OrderedList(data OrderedListData, items []OrderedListItem) {
+	<div class="flex flex-col gap-2" data-ordered-list={ data.Name }>
+		if len(items) == 0 {
+			<p class="text-sm text-base-content/60" data-ordered-list-empty>{ data.emptyLabel() }</p>
+		}
+		<ol class="flex flex-col gap-2">
+			for i, item := range items {
+				<li
+					class={ "flex items-start gap-2 rounded-box border border-base-300 bg-base-100 p-2", templ.KV("opacity-60", item.Muted) }
+					data-ordered-row
+					data-ordered-index={ strconv.Itoa(i) }
+					data-ordered-key={ item.Key }
+				>
+					<div class="min-w-0 flex-1">
+						if item.Body != nil {
+							@item.Body
+						}
+					</div>
+					@orderedControls(data, i, len(items), data.noun()+" "+strconv.Itoa(i+1))
+				</li>
+			}
+		</ol>
+		if data.AddLabel != "" {
+			<div>
+				<button type="submit" name={ EditorOpField } value={ data.op(ListOpAdd, 0) } class="btn btn-sm btn-soft btn-primary" data-list-op="add">{ data.AddLabel }</button>
+			</div>
+		}
+		@orderedListKeys()
+	</div>
+}
+
+// orderedControls are a row's move and remove buttons; each posts the draft.
+templ orderedControls(list OrderedListData, i, n int, label string) {
+	if list.Reorder || list.Remove {
+		<div class="flex shrink-0 items-center gap-1" data-ordered-controls>
+			if list.Reorder {
+				<div class="join">
+					<button type="submit" name={ EditorOpField } value={ list.op(ListOpUp, i) } class="btn btn-sm btn-square btn-ghost join-item" disabled?={ i == 0 } data-list-op="up" aria-label={ "Move " + label + " up" } title="Move up (Alt+↑)">↑</button>
+					<button type="submit" name={ EditorOpField } value={ list.op(ListOpDown, i) } class="btn btn-sm btn-square btn-ghost join-item" disabled?={ i == n-1 } data-list-op="down" aria-label={ "Move " + label + " down" } title="Move down (Alt+↓)">↓</button>
+				</div>
+			}
+			if list.Remove {
+				<button type="submit" name={ EditorOpField } value={ list.op(ListOpRemove, i) } class="btn btn-sm btn-ghost text-error" data-list-op="remove" aria-label={ "Remove " + label }>Remove</button>
+			}
+		</div>
+	}
+}
+
+// editorLayoutScript switches the visible detail pane client-side, so
+// every item's fields stay in the form, and marks items edited.
+templ editorLayoutScript(id string) {
+	<script data-editor-layout-script data-editor-layout-id={ id }>
+(function() {
+  const self = document.currentScript;
+  const root = self && document.getElementById(self.getAttribute('data-editor-layout-id'));
+  if (!root) return;
+  const on = ['btn-soft', 'btn-primary'], off = ['btn-ghost'];
+  function buttons() { return Array.from(root.querySelectorAll('[data-editor-select]')); }
+  function select(key) {
+    const input = root.querySelector('[data-editor-selected-input]');
+    if (input) input.value = key;
+    buttons().forEach(function(b) {
+      const sel = b.getAttribute('data-editor-select') === key;
+      on.forEach(function(c) { b.classList.toggle(c, sel); });
+      off.forEach(function(c) { b.classList.toggle(c, !sel); });
+      if (sel) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+    });
+    root.querySelectorAll('[data-editor-detail]').forEach(function(s) {
+      s.hidden = s.getAttribute('data-editor-detail') !== key;
+    });
+  }
+  root.addEventListener('click', function(e) {
+    const b = e.target.closest && e.target.closest('[data-editor-select]');
+    if (b && root.contains(b)) select(b.getAttribute('data-editor-select'));
+  });
+  root.addEventListener('keydown', function(e) {
+    const b = e.target.closest && e.target.closest('[data-editor-select]');
+    if (!b || e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    const all = buttons(), i = all.indexOf(b) + (e.key === 'ArrowUp' ? -1 : 1);
+    if (i < 0 || i >= all.length) return;
+    e.preventDefault();
+    all[i].focus();
+    select(all[i].getAttribute('data-editor-select'));
+  });
+  // Each detail pane's loaded values; Edited shows only while they differ.
+  function values(s) {
+    const out = [];
+    s.querySelectorAll('input[name], select[name], textarea[name]').forEach(function(el) {
+      if (el.disabled || el.hasAttribute('data-editor-ignore')) return;
+      if ((el.type === 'checkbox' || el.type === 'radio') && !el.checked) return;
+      if (el.type === 'submit' || el.type === 'button') return;
+      if (el.tagName === 'SELECT' && el.multiple) {
+        Array.from(el.selectedOptions).forEach(function(o) { out.push([el.name, o.value]); });
+        return;
+      }
+      out.push([el.name, el.value]);
+    });
+    return JSON.stringify(out);
+  }
+  const loaded = new Map();
+  root.querySelectorAll('[data-editor-detail]').forEach(function(s) { loaded.set(s, values(s)); });
+  function markEdited(e) {
+    const s = e.target.closest && e.target.closest('[data-editor-detail]');
+    if (!s || !root.contains(s)) return;
+    const key = s.getAttribute('data-editor-detail');
+    const edited = loaded.has(s) && loaded.get(s) !== values(s);
+    root.querySelectorAll('[data-editor-item]').forEach(function(li) {
+      if (li.getAttribute('data-editor-item') !== key) return;
+      const badge = li.querySelector('[data-editor-item-edited]');
+      if (badge) badge.hidden = !edited;
+    });
+  }
+  root.addEventListener('input', markEdited);
+  root.addEventListener('change', markEdited);
+})();
+	</script>
+}
+
+// orderedListKeys binds Alt+ArrowUp/Down on a row to its move buttons and
+// restores focus to the moved row after the form is re-rendered.
+templ orderedListKeys() {
+	<script data-ordered-list-keys>
+(function() {
+  const key = 'manman-ordered-refocus';
+  if (!window.__manmanOrderedKeysInstalled) {
+    window.__manmanOrderedKeysInstalled = true;
+    document.addEventListener('keydown', function(e) {
+      if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+      const row = e.target.closest && e.target.closest('[data-ordered-row]');
+      if (!row) return;
+      const op = e.key === 'ArrowUp' ? 'up' : 'down';
+      const btn = row.querySelector(':scope > [data-ordered-controls] [data-list-op="' + op + '"]');
+      if (!btn || btn.disabled) return;
+      e.preventDefault();
+      const list = row.closest('[data-ordered-list]');
+      const i = parseInt(row.getAttribute('data-ordered-index'), 10) + (op === 'up' ? -1 : 1);
+      try { sessionStorage.setItem(key, JSON.stringify({ list: list && list.getAttribute('data-ordered-list'), index: i, op: op })); } catch (_) {}
+      btn.click();
+    });
+  }
+  let want = null;
+  try { want = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch (_) {}
+  if (!want) return;
+  const lists = Array.from(document.querySelectorAll('[data-ordered-list]')).filter(function(l) { return l.getAttribute('data-ordered-list') === want.list; });
+  for (const l of lists) {
+    const row = Array.from(l.querySelectorAll('[data-ordered-row]')).find(function(r) {
+      return r.closest('[data-ordered-list]') === l && r.getAttribute('data-ordered-index') === String(want.index);
+    });
+    if (!row) continue;
+    sessionStorage.removeItem(key);
+    const target = row.querySelector(':scope > [data-ordered-controls] [data-list-op="' + want.op + '"]:not([disabled])') ||
+      row.querySelector('[data-editor-select], [data-list-op]:not([disabled])');
+    if (target) target.focus();
+    return;
+  }
 })();
 	</script>
 }

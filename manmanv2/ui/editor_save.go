@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -75,6 +76,62 @@ func editorFailedFrame(base components.EditorFrameData, message string) componen
 	base.State = components.EditorSaveFailed
 	base.SaveError = message
 	return base
+}
+
+// editorNonDraftFields are posted controls that are not part of a draft.
+var editorNonDraftFields = map[string]bool{
+	"expected_version":               true,
+	components.OverwriteVersionField: true,
+	components.EditorOpField:         true,
+	components.EditorSelectedField:   true,
+}
+
+// countEditorDraftChanges counts the draft fields whose values differ from
+// the saved snapshot, ignoring version, op and selection controls.
+func countEditorDraftChanges(saved, draft url.Values) int {
+	n := 0
+	seen := map[string]bool{}
+	for _, vals := range []url.Values{saved, draft} {
+		for k := range vals {
+			if seen[k] || editorNonDraftFields[k] {
+				continue
+			}
+			seen[k] = true
+			if !slices.Equal(saved[k], draft[k]) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// editorDraftFrame marks a frame re-rendered after a list op: Dirty with its
+// change count, or Clean when the draft matches the saved snapshot again.
+func editorDraftFrame(base components.EditorFrameData, saved, draft url.Values) components.EditorFrameData {
+	base.Changes = countEditorDraftChanges(saved, draft)
+	if base.Changes > 0 {
+		base.State = components.EditorDirty
+	} else {
+		base.State = components.EditorClean
+	}
+	return base
+}
+
+// saveEditorDraft saves a posted draft at its posted version and maps the
+// outcome. save returns the new version; it is never called for a draft
+// whose version cannot be read, and a stale version is the API's to reject.
+func saveEditorDraft(base components.EditorFrameData, draft url.Values, save func(version int64) (int64, error), renderCurrent func(any) string) EditorSaveResult {
+	version, saveVersion, err := postedEditorVersions(draft)
+	if err != nil {
+		return EditorSaveResult{Frame: editorFailedFrame(base, lostVersionMessage), Draft: draft}
+	}
+	base.Version = version
+	newVersion, saveErr := save(saveVersion)
+	res := mapEditorSaveResult(base, draft, saveErr, renderCurrent)
+	if saveErr == nil {
+		res.Frame.Version = newVersion
+	}
+	return res
 }
 
 // mapEditorSaveResult maps a scope Save RPC's error (nil on success) to the

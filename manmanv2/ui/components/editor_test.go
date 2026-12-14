@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -173,5 +174,209 @@ func TestEditorFrameData_ChangeLabel(t *testing.T) {
 		if got := (EditorFrameData{Changes: n}).ChangeLabel(); got != want {
 			t.Errorf("ChangeLabel(%d) = %q, want %q", n, got, want)
 		}
+	}
+}
+
+func renderEditorComponent(t *testing.T, c templ.Component) string {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := c.Render(context.Background(), &buf); err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	return buf.String()
+}
+
+func textComponent(s string) templ.Component {
+	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		_, err := io.WriteString(w, s)
+		return err
+	})
+}
+
+func layoutData() EditorLayoutData {
+	return EditorLayoutData{
+		ID:       "actions",
+		Title:    "Actions",
+		Selected: "b",
+		List:     OrderedListData{Name: "action", AddLabel: "Add action", Reorder: true, Remove: true},
+		Items: []EditorItem{
+			{Key: "a", Label: "Restart", Detail: textComponent(`<input name="row.0.label" value="Restart">`)},
+			{Key: "b", Label: "Backup", Meta: "backup_now", Badges: []EditorBadge{{Label: "Game", Variant: "info"}},
+				Detail: textComponent(`<input name="row.1.label" value="Backup">`)},
+		},
+	}
+}
+
+// Every item's fields render so switching items keeps the draft; only the
+// selected pane is visible and highlighted.
+func TestEditorLayout_RendersEveryPaneAndHighlightsSelected(t *testing.T) {
+	html := renderEditorComponent(t, EditorLayout(layoutData()))
+	for _, want := range []string{
+		`name="row.0.label"`, `name="row.1.label"`,
+		`<section id="actions-detail-0" data-editor-detail="a" aria-label="Restart" hidden>`,
+		`<section id="actions-detail-1" data-editor-detail="b" aria-label="Backup">`,
+		`name="selected" value="b" data-editor-ignore data-editor-selected-input`,
+		`value="action:add"`, `value="action:up:1"`, `value="action:down:0"`, `value="action:remove:1"`,
+		"backup_now", "badge-soft badge-info",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("layout missing %q", want)
+		}
+	}
+	if !strings.Contains(html, `class="`+editorItemClass(true)+`" data-editor-select="b"`) {
+		t.Errorf("selected item not highlighted:\n%s", html)
+	}
+	list := html[strings.Index(html, "<ol"):strings.Index(html, "</ol>")]
+	if strings.Count(list, "aria-current") != 1 {
+		t.Errorf("want exactly one aria-current item")
+	}
+	if !strings.Contains(html, `value="action:up:0" class="btn btn-sm btn-square btn-ghost join-item" disabled`) {
+		t.Errorf("first item's Move up not disabled")
+	}
+}
+
+// An item stacks its label above its meta row and clips long paths inside
+// the button, so they never overlap the row's move buttons.
+func TestEditorItemClass_StacksAndClips(t *testing.T) {
+	for _, sel := range []bool{true, false} {
+		classes := strings.Fields(editorItemClass(sel))
+		for _, want := range []string{"flex-col", "items-start", "min-w-0", "overflow-hidden"} {
+			if !slices.Contains(classes, want) {
+				t.Errorf("editorItemClass(%v) missing %q", sel, want)
+			}
+		}
+	}
+	html := renderEditorComponent(t, EditorLayout(layoutData()))
+	if !strings.Contains(html, `<span class="block max-w-full min-w-0 truncate font-mono" title="backup_now">backup_now</span>`) {
+		t.Errorf("item meta does not truncate:\n%s", html)
+	}
+}
+
+// Edited compares each pane with its loaded values, so reverting an edit
+// clears the badge just as it clears the unsaved bar.
+func TestEditorLayout_EditedBadgeClearsOnRevert(t *testing.T) {
+	html := renderEditorComponent(t, EditorLayout(layoutData()))
+	for _, want := range []string{
+		"loaded.set(s, values(s))",
+		"loaded.get(s) !== values(s)",
+		"badge.hidden = !edited",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("layout script missing %q", want)
+		}
+	}
+	if strings.Contains(html, "badge.hidden = false") {
+		t.Errorf("Edited badge is set once and never cleared")
+	}
+}
+
+func TestEditorLayout_UnknownSelectionFallsBackToFirst(t *testing.T) {
+	d := layoutData()
+	d.Selected = "gone"
+	html := renderEditorComponent(t, EditorLayout(d))
+	if !strings.Contains(html, `data-editor-detail="a" aria-label="Restart">`) {
+		t.Errorf("first pane not shown for unknown selection")
+	}
+	d.Items = nil
+	html = renderEditorComponent(t, EditorLayout(d))
+	if !strings.Contains(html, "data-editor-layout-empty") {
+		t.Errorf("empty list label missing")
+	}
+}
+
+func TestOrderedList_NestedOpsAreNamespaced(t *testing.T) {
+	steps := OrderedListData{Name: "volume.2.step", AddLabel: "Add step", Reorder: true, Remove: true, ItemNoun: "step"}
+	html := renderEditorComponent(t, OrderedList(steps, []OrderedListItem{
+		{Key: "s0", Body: textComponent("stop")},
+		{Key: "s1", Body: textComponent("flush")},
+	}))
+	for _, want := range []string{
+		`data-ordered-list="volume.2.step"`, `value="volume.2.step:add"`,
+		`value="volume.2.step:down:0"`, `value="volume.2.step:remove:1"`,
+		`aria-label="Move step 2 up"`, "data-ordered-list-keys",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("ordered list missing %q", want)
+		}
+	}
+	if strings.Contains(html, "data-ordered-list-empty") {
+		t.Errorf("non-empty list shows empty label")
+	}
+}
+
+func TestParseListOp(t *testing.T) {
+	cases := map[string]struct {
+		op ListOp
+		ok bool
+	}{
+		"action:add":         {ListOp{List: "action", Kind: ListOpAdd}, true},
+		"volume.2.step:up:3": {ListOp{List: "volume.2.step", Kind: ListOpUp, Index: 3}, true},
+		"action:remove:0":    {ListOp{List: "action", Kind: ListOpRemove}, true},
+		"action:select:1":    {ListOp{List: "action", Kind: ListOpSelect, Index: 1}, true},
+		"action:up":          {ListOp{}, false},
+		"action:up:-1":       {ListOp{}, false},
+		"action:add:1":       {ListOp{}, false},
+		"action:explode:1":   {ListOp{}, false},
+		"":                   {ListOp{}, false},
+		"add_action":         {ListOp{}, false},
+	}
+	for in, want := range cases {
+		got, ok := ParseListOp(in)
+		if ok != want.ok || got != want.op {
+			t.Errorf("ParseListOp(%q) = %+v, %v; want %+v, %v", in, got, ok, want.op, want.ok)
+		}
+		if ok && ListOpValue(got.List, got.Kind, got.Index) != in {
+			t.Errorf("ListOpValue round trip of %q failed", in)
+		}
+	}
+}
+
+func TestApplyListOp(t *testing.T) {
+	items := []string{"a", "b", "c"}
+	cases := []struct {
+		op   ListOp
+		want []string
+		sel  int
+	}{
+		{ListOp{Kind: ListOpAdd}, []string{"a", "b", "c", "new"}, 3},
+		{ListOp{Kind: ListOpUp, Index: 1}, []string{"b", "a", "c"}, 0},
+		{ListOp{Kind: ListOpUp, Index: 0}, []string{"a", "b", "c"}, 0},
+		{ListOp{Kind: ListOpDown, Index: 1}, []string{"a", "c", "b"}, 2},
+		{ListOp{Kind: ListOpDown, Index: 2}, []string{"a", "b", "c"}, 2},
+		{ListOp{Kind: ListOpRemove, Index: 2}, []string{"a", "b"}, 1},
+		{ListOp{Kind: ListOpRemove, Index: 0}, []string{"b", "c"}, 0},
+		{ListOp{Kind: ListOpSelect, Index: 2}, []string{"a", "b", "c"}, 2},
+		{ListOp{Kind: ListOpRemove, Index: 9}, []string{"a", "b", "c"}, -1},
+	}
+	for _, tc := range cases {
+		got, sel := ApplyListOp(items, tc.op, func() string { return "new" })
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") || sel != tc.sel {
+			t.Errorf("ApplyListOp(%+v) = %v, %d; want %v, %d", tc.op, got, sel, tc.want, tc.sel)
+		}
+	}
+	if strings.Join(items, ",") != "a,b,c" {
+		t.Errorf("ApplyListOp mutated its input: %v", items)
+	}
+	if got, sel := ApplyListOp([]string{"only"}, ListOp{Kind: ListOpRemove}, nil); len(got) != 0 || sel != -1 {
+		t.Errorf("removing the last item = %v, %d", got, sel)
+	}
+}
+
+// The switch guard runs on htmx 4's htmx:config:request (not htmx:confirm),
+// covers scope switches inside an editor, and ignores selection inputs.
+func TestEditorTracker_GuardsScopeSwitchesAndIgnoresSelection(t *testing.T) {
+	html := renderEditorFrame(t, baseFrame())
+	for _, want := range []string{
+		"htmx:config:request",
+		"insideEditor(elt) && !elt.matches('[data-editor-scope-switch]')",
+		"[data-editor-ignore][name]",
+		"beforeunload",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("tracker missing %q", want)
+		}
+	}
+	if strings.Contains(html, "addEventListener('htmx:confirm'") {
+		t.Errorf("tracker relies on htmx:confirm, which htmx 4 fires only for hx-confirm")
 	}
 }
