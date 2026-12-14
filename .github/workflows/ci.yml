@@ -57,7 +57,7 @@ jobs:
 
     - name: Download release tools
       id: download_tools
-      continue-on-error: true
+      continue-on-error: ${{ vars.RELEASE_TOOLS_FALLBACK_TO_SOURCE == 'true' }}
       uses: ./.github/actions/download-release-tools
       with:
         binaries: |
@@ -67,9 +67,10 @@ jobs:
         source: published
         target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
 
-    # Bootstrap: until the registry serves a published binary, build from source.
+    # Opt-in escape hatch (RELEASE_TOOLS_FALLBACK_TO_SOURCE=true): build from source
+    # when the published download fails. Off by default so errors stay visible.
     - name: Setup Build Environment (release tools source fallback)
-      if: steps.download_tools.outcome == 'failure'
+      if: steps.download_tools.outcome == 'failure' && vars.RELEASE_TOOLS_FALLBACK_TO_SOURCE == 'true'
       uses: ./.github/actions/setup-build-env
       with:
         cache-suffix: 'ci'
@@ -80,7 +81,7 @@ jobs:
 
     - name: Build release tools from source (published unavailable)
       id: download_source
-      if: steps.download_tools.outcome == 'failure'
+      if: steps.download_tools.outcome == 'failure' && vars.RELEASE_TOOLS_FALLBACK_TO_SOURCE == 'true'
       uses: ./.github/actions/download-release-tools
       with:
         binaries: |
@@ -505,7 +506,7 @@ jobs:
 
     - name: Download release tools
       id: download_tools
-      continue-on-error: true
+      continue-on-error: ${{ vars.RELEASE_TOOLS_FALLBACK_TO_SOURCE == 'true' }}
       uses: ./.github/actions/download-release-tools
       with:
         binaries: |
@@ -514,10 +515,11 @@ jobs:
         source: published
         target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
 
-    # Bootstrap: until the registry serves a published binary, build from source.
+    # Opt-in escape hatch (RELEASE_TOOLS_FALLBACK_TO_SOURCE=true): build from source
+    # when the published download fails. Off by default so errors stay visible.
     - name: Build release tools from source (published unavailable)
       id: download_source
-      if: steps.download_tools.outcome == 'failure'
+      if: steps.download_tools.outcome == 'failure' && vars.RELEASE_TOOLS_FALLBACK_TO_SOURCE == 'true'
       uses: ./.github/actions/download-release-tools
       with:
         binaries: |
@@ -604,7 +606,7 @@ jobs:
 
     - name: Download release tools
       id: download_tools
-      continue-on-error: true
+      continue-on-error: ${{ vars.RELEASE_TOOLS_FALLBACK_TO_SOURCE == 'true' }}
       uses: ./.github/actions/download-release-tools
       with:
         binaries: |
@@ -613,10 +615,11 @@ jobs:
         source: published
         target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
 
-    # Bootstrap: until the registry serves a published binary, build from source.
+    # Opt-in escape hatch (RELEASE_TOOLS_FALLBACK_TO_SOURCE=true): build from source
+    # when the published download fails. Off by default so errors stay visible.
     - name: Build release tools from source (published unavailable)
       id: download_source
-      if: steps.download_tools.outcome == 'failure'
+      if: steps.download_tools.outcome == 'failure' && vars.RELEASE_TOOLS_FALLBACK_TO_SOURCE == 'true'
       uses: ./.github/actions/download-release-tools
       with:
         binaries: |
