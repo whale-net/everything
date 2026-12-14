@@ -64,7 +64,7 @@ func Outcome(s Status, build int64, since time.Time) (done, ok bool) {
 	if !s.Reported || !s.ReportedAt.After(since) {
 		return false, false
 	}
-	if s.RunningBuild == build && (s.Result == "applied" || s.Result == "") {
+	if s.RunningBuild == build && s.Result == "applied" {
 		return true, true
 	}
 	switch s.Result {

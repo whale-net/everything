@@ -82,3 +82,17 @@ func TestRunStopsOnNudgeError(t *testing.T) {
 func TestNudgeRoutingKey(t *testing.T) {
 	assert.Equal(t, "leaflab.leaflab-aa.command", NudgeRoutingKey("leaflab-aa"))
 }
+
+func TestOutcomeRequiresApplied(t *testing.T) {
+	t0 := time.Unix(1_000_000, 0)
+	at := t0.Add(time.Second)
+	done, ok := Outcome(Status{Reported: true, RunningBuild: 7, Result: "", ReportedAt: at}, 7, t0)
+	assert.False(t, done)
+	assert.False(t, ok)
+	done, ok = Outcome(Status{Reported: true, RunningBuild: 7, Result: "applied", ReportedAt: at}, 7, t0)
+	assert.True(t, done)
+	assert.True(t, ok)
+	done, ok = Outcome(Status{Reported: true, RunningBuild: 6, Result: "applied", ReportedAt: at}, 7, t0)
+	assert.False(t, done)
+	assert.False(t, ok)
+}
