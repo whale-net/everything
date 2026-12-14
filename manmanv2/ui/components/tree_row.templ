@@ -2,7 +2,6 @@ package components
 
 import (
 	"strconv"
-	"strings"
 )
 
 // TreeRowData is one row of a nested tree (Games: game > config >
@@ -66,12 +65,8 @@ const treeCaretClass = "opacity-60 transition-transform group-aria-[expanded=fal
 // treeGuideClass draws one level's indented guide line.
 const treeGuideClass = "ml-4 pl-4 border-l border-base-300 space-y-2"
 
-// TreeDotClass is a tree row's status dot. Unmapped statuses get a visible
-// muted dot instead of bg-neutral, which vanishes on dark themes.
+// TreeDotClass is a tree row's status dot.
 func TreeDotClass(status string) string {
-	if !statusDimmed(status) && statusTone(status) == "neutral" {
-		return strings.Replace(StatusDotClass(status), "bg-neutral", "bg-base-content/70", 1)
-	}
 	return StatusDotClass(status)
 }
 

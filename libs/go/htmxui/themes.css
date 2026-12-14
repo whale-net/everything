@@ -185,6 +185,13 @@
   --badge-color: oklch(72% 0.015 262);
 }
 
+/* Yellow warning text on a pale tint is ~2:1 on the light themes; a soft
+ * warning badge (Pending, Starting, Stopping) takes a dark amber instead. */
+[data-theme="light"] .badge-soft.badge-warning,
+[data-theme="sunset"] .badge-soft.badge-warning {
+  --badge-color: #854d0e;
+}
+
 /* Kit additions */
 
 /* daisyUI's .btn-ghost sets its own `color` (falling back to
