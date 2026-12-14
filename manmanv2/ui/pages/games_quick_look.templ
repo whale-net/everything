@@ -1,9 +1,14 @@
 package pages
 
 import (
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/whale-net/everything/manmanv2/ui/components"
+	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 )
 
 // QuickLookFleet is the fleet summary the pane shows with nothing selected.
@@ -79,7 +84,7 @@ type QuickLookDeploymentDetail struct {
 	Differs         []QuickLookDiff
 }
 
-// quickLookNow anchors the pane's relative times.
+// now anchors the pane's relative times.
 func (q QuickLookData) now() time.Time {
 	if q.Now.IsZero() {
 		return time.Now()
@@ -87,7 +92,823 @@ func (q QuickLookData) now() time.Time {
 	return q.Now
 }
 
+// GamesTreeSelURL is the Games tree with sel selected and the filter kept.
+func GamesTreeSelURL(sel string, f GamesFilter) string {
+	v := url.Values{}
+	if f != GamesFilterAll {
+		v.Set("filter", string(f))
+	}
+	if sel != "" {
+		v.Set("sel", sel)
+	}
+	if len(v) == 0 {
+		return "/games"
+	}
+	return "/games?" + v.Encode()
+}
+
+// QuickLookPaneFilterURL is QuickLookPaneURL with the tree's filter kept.
+func QuickLookPaneFilterURL(sel string, f GamesFilter) string {
+	u := GamesTreeSelURL(sel, f)
+	if strings.Contains(u, "?") {
+		return u + "&pane=1"
+	}
+	return u + "?pane=1"
+}
+
+// quickLookPaneAlpine keeps the tree's highlight in step with selections
+// made from the pane: a pane link highlights its tree row, Close clears it.
+const quickLookPaneAlpine = `{
+	tree() { return document.querySelector('#games-tree [data-tree]') },
+	highlight(sel) {
+		const tree = this.tree()
+		const row = tree && tree.querySelector('[data-tree-select][data-sel="' + sel + '"]')
+		if (row && window.Alpine) Alpine.$data(tree).select(row)
+	},
+	clear() {
+		const tree = this.tree()
+		if (!tree) return
+		tree.querySelectorAll('[data-tree-select][aria-current]').forEach(a => a.removeAttribute('aria-current'))
+		tree.querySelectorAll('[data-tree-row]').forEach(r => {
+			r.classList.remove('border-primary', 'bg-primary/10', 'bg-base-200')
+			r.classList.add(r.dataset.border, 'bg-base-100')
+		})
+	},
+}`
+
+// quickLookSelectAttrs makes a pane link select its level in the pane and
+// the tree, keeping the filter in the pushed URL.
+func quickLookSelectAttrs(q QuickLookData, kind components.Level, id int64) templ.Attributes {
+	key := SelectionKey(kind, id)
+	return templ.Attributes{
+		"href":        templ.SafeURL(GamesTreeSelURL(key, q.Filter)),
+		"hx-get":      QuickLookPaneFilterURL(key, q.Filter),
+		"hx-target":   "#quick-look-pane",
+		"hx-swap":     "outerHTML",
+		"hx-push-url": GamesTreeSelURL(key, q.Filter),
+		"x-on:click":  "highlight('" + key + "')",
+		"data-sel":    key,
+	}
+}
+
+// quickLookCloseAttrs clears the selection, keeping the filter.
+func quickLookCloseAttrs(q QuickLookData) templ.Attributes {
+	return templ.Attributes{
+		"href":        templ.SafeURL(GamesTreeSelURL("", q.Filter)),
+		"hx-get":      QuickLookPaneFilterURL("", q.Filter),
+		"hx-target":   "#quick-look-pane",
+		"hx-swap":     "outerHTML",
+		"hx-push-url": GamesTreeSelURL("", q.Filter),
+		"x-on:click":  "clear()",
+	}
+}
+
+// StatusCounts groups deployments by status, most severe first, as badges
+// such as "1 running" and "1 stopped".
+func StatusCounts(deps []TreeDeploymentRow) []TreeRollup {
+	if len(deps) == 0 {
+		return []TreeRollup{{Status: TreeStatusNotDeployed, Label: components.StatusLabel(TreeStatusNotDeployed)}}
+	}
+	counts := map[string]int{}
+	var order []string
+	for _, d := range deps {
+		if counts[d.Status] == 0 {
+			order = append(order, d.Status)
+		}
+		counts[d.Status]++
+	}
+	sortStatuses(order)
+	out := make([]TreeRollup, 0, len(order))
+	for _, st := range order {
+		out = append(out, TreeRollup{Status: st, Label: strconv.Itoa(counts[st]) + " " + strings.ToLower(components.StatusLabel(st))})
+	}
+	return out
+}
+
+func sortStatuses(s []string) {
+	for i := 1; i < len(s); i++ {
+		for j := i; j > 0 && statusSeverity(s[j]) < statusSeverity(s[j-1]); j-- {
+			s[j], s[j-1] = s[j-1], s[j]
+		}
+	}
+}
+
+// RunningCount is how many deployments are running.
+func RunningCount(deps []TreeDeploymentRow) int {
+	n := 0
+	for _, d := range deps {
+		if d.Status == "running" {
+			n++
+		}
+	}
+	return n
+}
+
+// ConfigPaneBadge is the config's badge in the pane: "1 of 2 running" for
+// a healthy multi-deployment config, otherwise its rollup.
+func ConfigPaneBadge(c TreeConfigRow) TreeRollup {
+	r := c.Rollup()
+	if len(c.Deployments) < 2 || c.NeedsAttention() {
+		return r
+	}
+	if n := RunningCount(c.Deployments); n > 0 {
+		return TreeRollup{Status: "running", Label: fmt.Sprintf("%d of %d running", n, len(c.Deployments))}
+	}
+	return r
+}
+
+// BlastRadius says how many deployments a config change reaches and which
+// overrides each keeps; "" when the config has no deployment.
+func BlastRadius(c TreeConfigRow, keys map[int64][]string) string {
+	n := len(c.Deployments)
+	var reach string
+	switch {
+	case n == 0:
+		return ""
+	case n == 1:
+		reach = "Changes here reach " + c.Deployments[0].HostName() + " on its next start."
+	case n == 2:
+		reach = "Changes here reach both deployments on their next start."
+	default:
+		reach = fmt.Sprintf("Changes here reach all %d deployments on their next start.", n)
+	}
+	var keeps []string
+	for _, d := range c.Deployments {
+		switch k := keys[d.ID()]; {
+		case len(k) > 0:
+			keeps = append(keeps, d.HostName()+" keeps its overrides for "+joinAnd(k)+".")
+		case d.OverrideCount > 0:
+			keeps = append(keeps, d.HostName()+" keeps its "+pluralize(d.OverrideCount, "override", "overrides")+".")
+		}
+	}
+	return strings.Join(append([]string{reach}, keeps...), " ")
+}
+
+// joinAnd joins "a", "a and b", "a, b and c".
+func joinAnd(items []string) string {
+	if len(items) <= 1 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
+}
+
+// ShortImage drops the registry and owner from an image reference.
+func ShortImage(image string) string {
+	if i := strings.LastIndex(image, "/"); i >= 0 {
+		return image[i+1:]
+	}
+	return image
+}
+
+// VolumesSummary is the backup schedule badge text, e.g. "world backed up
+// every 60m"; "" when no volume is backed up.
+func VolumesSummary(vols []QuickLookVolume) string {
+	var parts []string
+	for _, v := range vols {
+		if v.BackupEveryMinutes > 0 {
+			parts = append(parts, v.Name+" backed up every "+cadenceLabel(v.BackupEveryMinutes))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// cadenceLabel is a backup cadence: "60m" up to an hour, then "2h" or "90m".
+func cadenceLabel(minutes int32) string {
+	if minutes > 60 && minutes%60 == 0 {
+		return fmt.Sprintf("%dh", minutes/60)
+	}
+	return fmt.Sprintf("%dm", minutes)
+}
+
+func volumeNames(vols []QuickLookVolume) string {
+	names := make([]string, 0, len(vols))
+	for _, v := range vols {
+		names = append(names, v.Name)
+	}
+	return strings.Join(names, ", ")
+}
+
+// CommandsSummary is "2 from game, 1 own, 1 hidden", skipping zero parts.
+func (c QuickLookConfigDetail) CommandsSummary() string {
+	var parts []string
+	if c.GameCommands > 0 {
+		parts = append(parts, fmt.Sprintf("%d from game", c.GameCommands))
+	}
+	if c.OwnCommands > 0 {
+		parts = append(parts, fmt.Sprintf("%d own", c.OwnCommands))
+	}
+	if c.HiddenCommands > 0 {
+		parts = append(parts, fmt.Sprintf("%d hidden", c.HiddenCommands))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func libraryAddons(libs []QuickLookLibrary) int {
+	n := 0
+	for _, l := range libs {
+		n += l.AddonCount
+	}
+	return n
+}
+
+// CrashSummary explains a crashed session: "Exited with code 137 (killed,
+// out of memory) after 2h 4m."; "" for any other session.
+func CrashSummary(s *manmanpb.Session) string {
+	reason := SessionCrashReason(s.GetStatus(), s.GetExitCode())
+	if reason == "" {
+		return ""
+	}
+	out := "Crashed (" + reason + ")"
+	if s.GetExitCode() != 0 {
+		out = fmt.Sprintf("Exited with code %d (%s)", s.GetExitCode(), reason)
+	}
+	if s.GetStartedAt() > 0 && s.GetEndedAt() > s.GetStartedAt() {
+		out += " after " + components.HumanDuration(time.Duration(s.GetEndedAt()-s.GetStartedAt())*time.Second)
+	}
+	return out + "."
+}
+
+// UpForLabel is "3h 12m (session started 14:02)" for a running session,
+// with the clock alone inside a day; "" when not running.
+func UpForLabel(s *manmanpb.Session, now time.Time) string {
+	if s.GetStatus() != "running" || s.GetStartedAt() == 0 {
+		return ""
+	}
+	started := components.UnixTime(s.GetStartedAt())
+	up := now.Sub(started)
+	at := components.DayTime(started, now)
+	if up < 24*time.Hour {
+		at = started.Local().Format("15:04")
+	}
+	return components.HumanDuration(up) + " (session started " + at + ")"
+}
+
+// paneActionClass styles a deployment action in the pane: Stop is red, a
+// crash's Restart and Start are green, a routine Restart is quiet.
+func paneActionClass(d TreeDeploymentRow, verb string) string {
+	switch {
+	case verb == TreeActionStop:
+		return "btn btn-sm btn-soft btn-error"
+	case verb == TreeActionRestart && !d.NeedsAttention():
+		return "btn btn-sm btn-ghost"
+	}
+	return "btn btn-sm btn-soft btn-success"
+}
+
+// paneActionVerbs are the deployment's actions; after a crash only Restart.
+func paneActionVerbs(d TreeDeploymentRow) []string {
+	if d.NeedsAttention() && d.Actions.CanRestart {
+		return []string{TreeActionRestart}
+	}
+	var out []string
+	if d.Actions.CanStart {
+		out = append(out, TreeActionStart)
+	}
+	if d.Actions.CanRestart {
+		out = append(out, TreeActionRestart)
+	}
+	if d.Actions.CanStop {
+		out = append(out, TreeActionStop)
+	}
+	return out
+}
+
+func paneActionConfirm(d TreeDeploymentRow, verb string) string {
+	switch verb {
+	case TreeActionStop:
+		return "Stop " + d.HostName() + "? Anyone connected is disconnected."
+	case TreeActionRestart:
+		if !d.NeedsAttention() {
+			return "Restart " + d.HostName() + "? Anyone connected is disconnected."
+		}
+	}
+	return ""
+}
+
+func paneActionLabel(verb string) string { return components.StatusLabel(verb) }
+
+const quickLookPendingID = "quick-look-pending"
+
+// QuickLookPane renders the selection nested inside its ancestors, or fleet
+// stats when nothing is selected. Swapped into #quick-look by htmx.
+templ QuickLookPane(q QuickLookData) {
+	if q.Selection.Empty() {
+		<div id="quick-look-pane" class="card bg-base-100 border border-dashed border-base-300" data-quick-look="hint">
+			<div class="card-body items-center text-center gap-3 py-12">
+				<h2 class="card-title">Select a game, config, or deployment</h2>
+				<p class="text-sm text-base-content/70 max-w-xs">This pane shows whatever you pick on the left, nested inside its game and config, with a button to open its full page.</p>
+				@quickLookFleetTiles(q.Fleet)
+			</div>
+		</div>
+	} else {
+		<div id="quick-look-pane" class="card bg-base-100 border border-base-300" x-data={ quickLookPaneAlpine }>
+			<div class="card-body gap-3">
+				<div class="flex items-center gap-2">
+					<span class="text-sm text-base-content/70">Quick look</span>
+					@components.PendingIndicator(quickLookPendingID)
+					<a { quickLookCloseAttrs(q)... } class="btn btn-sm btn-ghost btn-square ml-auto" aria-label="Close quick look" data-control="close">✕</a>
+				</div>
+				if !q.Found() {
+					<p class="text-base-content/70 text-sm" data-quick-look="missing">That item no longer exists. Select another row.</p>
+				} else if q.Deployment != nil {
+					@quickLookDeploymentPath(q)
+				} else if q.Config != nil {
+					@quickLookConfigPath(q)
+				} else {
+					@quickLookGame(q)
+				}
+			</div>
+		</div>
+	}
+}
+
 // quickLookFleetTiles are the fleet stats shown with nothing selected.
 templ quickLookFleetTiles(f QuickLookFleet) {
-	<div class="stats stats-vertical border border-base-300" data-quick-look="fleet"></div>
+	<div class="stats stats-vertical border border-base-300 mt-2" data-quick-look="fleet">
+		<div class="stat">
+			<div class="stat-title">Running</div>
+			<div class="stat-value text-success">{ strconv.Itoa(f.Running) }</div>
+		</div>
+		<div class="stat">
+			<div class="stat-title">Need attention</div>
+			if f.Attention > 0 {
+				<div class="stat-value text-error">{ strconv.Itoa(f.Attention) }</div>
+			} else {
+				<div class="stat-value">0</div>
+			}
+		</div>
+		<div class="stat">
+			<div class="stat-title">Servers online</div>
+			<div class="stat-value">{ fmt.Sprintf("%d of %d", f.ServersOnline, f.ServersTotal) }</div>
+		</div>
+	</div>
+}
+
+// paneLevel is a level's dot and name, e.g. "• Config".
+templ paneLevel(l components.Level) {
+	<span class="flex items-center gap-2 text-xs text-base-content/70">
+		@components.LevelDot(l)
+		{ components.StatusLabel(string(l)) }
+	</span>
+}
+
+// paneNest indents a child block under its ancestor with a guide line.
+templ paneNest(space string) {
+	<div class={ "ml-1 pl-4 border-l border-base-300 pt-2 " + space }>
+		{ children... }
+	</div>
+}
+
+// ancestorGame is the one-line game above a config or deployment.
+templ ancestorGame(q QuickLookData) {
+	<a { quickLookSelectAttrs(q, components.LevelGame, q.Game.ID())... } class="flex flex-wrap items-center gap-2 rounded-box px-2 py-1 -ml-2 text-sm hover:bg-base-200" data-ancestor="game">
+		@paneLevel(components.LevelGame)
+		<span class="font-semibold">{ q.Game.Game.GetName() }</span>
+		@rollupBadge(q.Game.Rollup())
+		<span class="text-base-content/70">{ pluralize(len(q.Game.Configs), "config", "configs") }</span>
+	</a>
+}
+
+templ rollupBadge(r TreeRollup) {
+	<span class={ components.StatusBadgeClass(r.Status) }>{ r.Label }</span>
+}
+
+templ hostBadge(d TreeDeploymentRow) {
+	<a href={ templ.SafeURL(components.ServersURL(d.Deployment.GetServerId())) } class="badge badge-sm badge-outline" title="Server this deployment runs on" data-host-badge>
+		{ d.HostName() }
+	</a>
+}
+
+templ overridesSummary(d TreeDeploymentRow) {
+	if d.OverrideCount > 0 {
+		<span class="badge badge-sm badge-soft badge-accent">{ pluralize(d.OverrideCount, "override", "overrides") }</span>
+	} else {
+		<span class="text-base-content/70">uses config as-is</span>
+	}
+}
+
+// childDeployment is a selectable deployment row inside the config pane.
+templ childDeployment(q QuickLookData, d TreeDeploymentRow) {
+	<a { quickLookSelectAttrs(q, components.LevelDeployment, d.ID())... } class="flex flex-wrap items-center gap-2 rounded-box px-2 py-1 -ml-2 text-sm hover:bg-base-200" data-child="deployment">
+		@paneLevel(components.LevelDeployment)
+		<span class="font-semibold">{ d.HostName() }</span>
+		@components.StatusBadge(d.Status)
+		@overridesSummary(d)
+	</a>
+}
+
+// childConfig is a selectable config row inside the game pane.
+templ childConfig(q QuickLookData, c TreeConfigRow) {
+	<a { quickLookSelectAttrs(q, components.LevelConfig, c.ID())... } class="flex flex-wrap items-center gap-2 rounded-box px-2 py-1 -ml-2 text-sm hover:bg-base-200" data-child="config">
+		@paneLevel(components.LevelConfig)
+		<span class="font-semibold">{ c.Config.GetName() }</span>
+		for _, r := range StatusCounts(c.Deployments) {
+			@rollupBadge(r)
+		}
+		if c.Paired {
+			<span class="badge badge-sm badge-ghost">Paired</span>
+		}
+	</a>
+}
+
+templ quickLookGame(q QuickLookData) {
+	<div class="space-y-4" data-expanded="game">
+		<div class="flex flex-wrap items-center gap-2">
+			@paneLevel(components.LevelGame)
+			<h2 class="card-title">{ q.Game.Game.GetName() }</h2>
+			@rollupBadge(q.Game.Rollup())
+		</div>
+		<div class="flex flex-wrap gap-2">
+			<a href={ templ.SafeURL(components.GamePageURL(q.Game.ID())) } class="btn btn-sm btn-primary">Open game page</a>
+			<a href={ templ.SafeURL(ConfigNewURL(q.Game.ID())) } class="btn btn-sm btn-ghost" data-control="create-config">Add config</a>
+		</div>
+		<dl class="grid grid-cols-[8rem_1fr] gap-y-2 text-sm">
+			<dt class="text-base-content/70">Running</dt>
+			<dd>{ fmt.Sprintf("%d of %s", RunningCount(q.Game.Deployments()), pluralize(len(q.Game.Deployments()), "deployment", "deployments")) }</dd>
+			<dt class="text-base-content/70">Default env</dt>
+			<dd class="flex flex-wrap items-center gap-2">
+				{ pluralize(q.Detail.Game.DefaultEnvCount, "variable", "variables") }
+				@components.SourceBadge(components.SourceGameDefault)
+			</dd>
+			<dt class="text-base-content/70">Game commands</dt>
+			<dd>{ pluralize(q.Detail.Game.CommandCount, "action", "actions") }, shared by every config</dd>
+			<dt class="text-base-content/70">Libraries</dt>
+			<dd><a href={ templ.SafeURL(components.WorkshopURL("")) } class="link">{ strconv.Itoa(q.Detail.Game.LibraryCount) } in Workshop</a></dd>
+		</dl>
+		<div class="space-y-2">
+			<h3 class="font-semibold">Configs</h3>
+			if len(q.Game.Configs) == 0 {
+				<p class="text-sm text-base-content/70">No configs yet. Add one to deploy this game.</p>
+			} else {
+				<div class="space-y-1">
+					for _, c := range q.Game.Configs {
+						@childConfig(q, c)
+					}
+				</div>
+			}
+		</div>
+	</div>
+}
+
+templ quickLookConfigPath(q QuickLookData) {
+	<div class="space-y-2">
+		@ancestorGame(q)
+		@paneNest("space-y-4") {
+			@quickLookConfig(q, *q.Game, *q.Config)
+		}
+	</div>
+}
+
+templ quickLookConfig(q QuickLookData, g TreeGameRow, c TreeConfigRow) {
+	<div class="flex flex-wrap items-center gap-2" data-expanded="config">
+		@paneLevel(components.LevelConfig)
+		<h2 class="card-title">{ c.Config.GetName() }</h2>
+		@rollupBadge(ConfigPaneBadge(c))
+	</div>
+	<div class="flex flex-wrap items-center gap-2">
+		<a href={ templ.SafeURL(components.ConfigPageURL(g.ID(), c.ID())) } class="btn btn-sm btn-primary">Open config page</a>
+		@configDeployDropdown(g, c, q.Servers)
+		<form
+			method="post"
+			action={ templ.SafeURL(ConfigDuplicateURL(g.ID(), c.ID())) }
+			hx-post={ ConfigDuplicateURL(g.ID(), c.ID()) }
+			hx-target="#games-workspace"
+			hx-swap="outerHTML"
+			hx-indicator={ "#" + quickLookPendingID }
+		>
+			<input type="hidden" name="from" value={ GamesTreeFrom }/>
+			<button type="submit" class="btn btn-sm btn-ghost" data-control="duplicate">Duplicate</button>
+		</form>
+	</div>
+	@configSettings(g, c, q.Detail.Config, false)
+	<div class="space-y-2">
+		<h3 class="font-semibold">Deployments</h3>
+		if len(c.Deployments) == 0 {
+			<p class="text-sm text-base-content/70">Not running anywhere yet.</p>
+		} else {
+			<div class="space-y-1">
+				for _, d := range c.Deployments {
+					@childDeployment(q, d)
+				}
+			</div>
+		}
+	</div>
+	if text := BlastRadius(c, q.Detail.Config.OverrideKeys); text != "" {
+		<div role="alert" class="alert alert-soft alert-info text-sm" data-blast-radius>{ text }</div>
+	}
+}
+
+// configDeployDropdown opens the deploy form; deploying swaps the workspace
+// with the new deployment selected and reports through a toast.
+templ configDeployDropdown(g TreeGameRow, c TreeConfigRow, servers []*manmanpb.Server) {
+	<details class="dropdown">
+		<summary class="btn btn-sm btn-ghost" data-control="deploy">Deploy to a server</summary>
+		<div class="dropdown-content card bg-base-100 border border-base-300 z-10 w-72 shadow-sm">
+			<form
+				method="post"
+				action={ templ.SafeURL(ConfigDeployURL(g.ID(), c.ID())) }
+				hx-post={ ConfigDeployURL(g.ID(), c.ID()) }
+				hx-target="#games-workspace"
+				hx-swap="outerHTML"
+				hx-indicator={ "#" + quickLookPendingID }
+				class="card-body gap-3 p-4"
+				data-deploy-form
+			>
+				<input type="hidden" name="from" value={ GamesTreeFrom }/>
+				if len(servers) == 0 {
+					<p class="text-sm text-base-content/70">No servers yet. Add one under Servers first.</p>
+				} else {
+					<fieldset class="fieldset">
+						<legend class="fieldset-legend">Server</legend>
+						<select name="server_id" class="select select-sm w-full" required>
+							for _, s := range servers {
+								<option value={ strconv.FormatInt(s.GetServerId(), 10) }>{ s.GetName() }</option>
+							}
+						</select>
+					</fieldset>
+				}
+				<button type="submit" class="btn btn-sm btn-primary" disabled?={ len(servers) == 0 }>Deploy</button>
+			</form>
+		</div>
+	</details>
+}
+
+func portsLabel(paired bool) string {
+	if paired {
+		return "Ports"
+	}
+	return "Container ports"
+}
+
+// configSettings is the config's inherited settings. paired shows the short
+// form used above a paired deployment.
+templ configSettings(g TreeGameRow, c TreeConfigRow, cd QuickLookConfigDetail, paired bool) {
+	<dl class={ "grid grid-cols-[7rem_1fr] text-sm", templ.KV("gap-y-1", paired), templ.KV("gap-y-2", !paired) } data-config-settings>
+		<dt class="text-base-content/70">Image</dt>
+		<dd class="font-mono break-all">{ c.Config.GetImage() }</dd>
+		if !paired && cd.Args != "" {
+			<dt class="text-base-content/70">Args</dt>
+			<dd class="font-mono break-all">{ cd.Args }</dd>
+		}
+		if cd.ContainerPorts != "" {
+			<dt class="text-base-content/70">{ portsLabel(paired) }</dt>
+			<dd class="font-mono">{ cd.ContainerPorts }</dd>
+		}
+		if !paired {
+			<dt class="text-base-content/70">Environment</dt>
+			<dd>{ pluralize(cd.EnvCount, "variable", "variables") }</dd>
+		}
+		<dt class="text-base-content/70">Volumes</dt>
+		<dd>
+			if len(cd.Volumes) == 0 {
+				<a href={ templ.SafeURL(components.ConfigVolumesEditorURL(g.ID(), c.ID())) } class="link">None</a>
+			} else if paired {
+				<a href={ templ.SafeURL(components.ConfigVolumesEditorURL(g.ID(), c.ID())) } class="link">{ volumeNames(cd.Volumes) }</a>
+			} else {
+				<a href={ templ.SafeURL(components.ConfigVolumesEditorURL(g.ID(), c.ID())) } class="link">{ pluralize(len(cd.Volumes), "volume", "volumes") }</a>
+				if sum := VolumesSummary(cd.Volumes); sum != "" {
+					{ " " }
+					<span class="badge badge-sm badge-soft badge-success">{ sum }</span>
+				}
+			}
+		</dd>
+		if !paired {
+			<dt class="text-base-content/70">Game commands</dt>
+			<dd>
+				<a href={ templ.SafeURL(components.ConfigActionsEditorURL(g.ID(), c.ID())) } class="link">{ pluralize(cd.GameCommands+cd.OwnCommands, "action", "actions") }</a>
+				if sum := cd.CommandsSummary(); sum != "" {
+					{ " " }
+					<span class="text-base-content/70">{ sum }</span>
+				}
+			</dd>
+			<dt class="text-base-content/70">Mods</dt>
+			<dd>
+				if len(cd.Libraries) == 0 {
+					<span class="text-base-content/70">None</span>
+				} else {
+					for _, l := range cd.Libraries {
+						<a href={ templ.SafeURL(components.WorkshopURL("")) } class="badge badge-sm badge-soft badge-primary">{ l.Name }</a>
+						{ " " }
+					}
+					<span>{ pluralize(libraryAddons(cd.Libraries), "addon", "addons") }</span>
+				}
+			</dd>
+		}
+	</dl>
+}
+
+templ quickLookDeploymentPath(q QuickLookData) {
+	<div class="space-y-2">
+		@ancestorGame(q)
+		if q.Config.Paired {
+			@paneNest("space-y-3") {
+				<div class="flex flex-wrap items-center gap-2 text-sm" data-ancestor="config" data-paired="true">
+					@paneLevel(components.LevelConfig)
+					<span class="font-semibold">{ q.Config.Config.GetName() }</span>
+					<span class="badge badge-sm badge-ghost">Paired: only used by { q.Deployment.HostName() }</span>
+					<a href={ templ.SafeURL(components.ConfigPageURL(q.Game.ID(), q.Config.ID())) } class="btn btn-sm btn-soft btn-primary ml-auto">Open config page</a>
+				</div>
+				@configSettings(*q.Game, *q.Config, q.Detail.Config, true)
+				@paneNest("space-y-4") {
+					@quickLookDeployment(q, *q.Config, *q.Deployment)
+				}
+			}
+		} else {
+			@paneNest("space-y-2") {
+				<a { quickLookSelectAttrs(q, components.LevelConfig, q.Config.ID())... } class="flex flex-wrap items-center gap-2 rounded-box px-2 py-1 -ml-2 text-sm hover:bg-base-200" data-ancestor="config">
+					@paneLevel(components.LevelConfig)
+					<span class="font-semibold">{ q.Config.Config.GetName() }</span>
+					<span class="text-base-content/70">{ pluralize(len(q.Config.Deployments), "deployment", "deployments") }</span>
+					if img := q.Config.Config.GetImage(); img != "" {
+						<span class="font-mono text-base-content/70" title={ img }>{ ShortImage(img) }</span>
+					}
+				</a>
+				@paneNest("space-y-4") {
+					@quickLookDeployment(q, *q.Config, *q.Deployment)
+				}
+			}
+		}
+	</div>
+}
+
+templ deploymentActionForm(d TreeDeploymentRow, verb string) {
+	<form
+		method="post"
+		action={ templ.SafeURL(DeploymentActionURL(d.ID(), verb)) }
+		hx-post={ DeploymentActionURL(d.ID(), verb) }
+		hx-target="#games-workspace"
+		hx-swap="outerHTML"
+		hx-indicator={ "#" + quickLookPendingID }
+		if c := paneActionConfirm(d, verb); c != "" {
+			hx-confirm={ c }
+		}
+	>
+		<input type="hidden" name="from" value={ GamesTreeFrom }/>
+		<button type="submit" class={ paneActionClass(d, verb) } data-control={ verb }>{ paneActionLabel(verb) }</button>
+	</form>
+}
+
+templ quickLookDeployment(q QuickLookData, c TreeConfigRow, d TreeDeploymentRow) {
+	<div class="flex flex-wrap items-center gap-2" data-expanded="deployment">
+		@paneLevel(components.LevelDeployment)
+		<h2 class="card-title">{ d.HostName() }</h2>
+		@components.StatusBadge(d.Status)
+		if text := d.DetailText(q.now()); text != "" {
+			<span class="text-sm text-base-content/70">{ text }</span>
+		}
+	</div>
+	if sum := CrashSummary(d.Latest); sum != "" {
+		<div role="alert" class="alert alert-soft alert-error text-sm" data-crash-summary>{ sum }</div>
+	}
+	<div class="flex flex-wrap items-center gap-2">
+		<a href={ templ.SafeURL(components.DeploymentPageURL(d.ID())) } class="btn btn-sm btn-primary">Open deployment page</a>
+		for _, verb := range paneActionVerbs(d) {
+			@deploymentActionForm(d, verb)
+		}
+	</div>
+	@deploymentFacts(q, c, d)
+	if q.Detail.Deployment.LiveSessionID != 0 {
+		@paneConsole(q.Detail.Deployment)
+	}
+	@paneCommands(d, q.Detail.Deployment)
+	if len(q.Detail.Deployment.Differs) > 0 {
+		@differsFromConfig(q, c, d)
+	}
+}
+
+templ deploymentFacts(q QuickLookData, c TreeConfigRow, d TreeDeploymentRow) {
+	<dl class="grid grid-cols-[7rem_1fr] gap-y-2 text-sm" data-deployment-facts>
+		<dt class="text-base-content/70">Connect</dt>
+		<dd>
+			if d.Status == "running" {
+				@components.ConnectAddressDisplay(d.Connect)
+			} else {
+				@components.ConnectAddressInline(d.Connect)
+			}
+		</dd>
+		if pw := q.Detail.Deployment.Password; pw != "" {
+			<dt class="text-base-content/70">Password</dt>
+			<dd>
+				@components.PasswordReveal(fmt.Sprintf("quick-look-%d-password", d.ID()), pw)
+			</dd>
+		}
+		if up := UpForLabel(d.Latest, q.now()); up != "" {
+			<dt class="text-base-content/70">Up for</dt>
+			<dd>{ up }</dd>
+		}
+		if line := q.Detail.Deployment.LastLog; line != "" && q.Detail.Deployment.LiveSessionID == 0 {
+			<dt class="text-base-content/70">Last log</dt>
+			<dd class="font-mono break-words">{ line }</dd>
+		}
+		<dt class="text-base-content/70">Last backup</dt>
+		<dd class="flex flex-wrap items-center gap-2">
+			if b := q.Detail.Deployment.LastBackup; b != nil {
+				<a href={ templ.SafeURL(BackupRunSelectURL(b.BackupID)) } class="flex items-center gap-2 link-hover" title={ components.AbsoluteTime(b.At) }>
+					@components.StatusBadge(b.Status)
+					<span class="text-sm text-base-content/70">{ components.RelativeTimeShort(b.At, q.now()) }</span>
+				</a>
+			} else {
+				<span class="text-base-content/70">Never</span>
+			}
+			@paneBackupNow(c, d)
+		</dd>
+		if len(q.Detail.Deployment.Differs) == 0 {
+			<dt class="text-base-content/70">Overrides</dt>
+			if c.Paired {
+				<dd>None. Edit the config directly.</dd>
+			} else {
+				<dd>None. Uses the config as-is.</dd>
+			}
+		}
+	</dl>
+}
+
+templ paneBackupNow(c TreeConfigRow, d TreeDeploymentRow) {
+	for _, b := range c.Backups {
+		<form
+			method="post"
+			action={ templ.SafeURL(DeploymentBackupURL(d.ID())) }
+			hx-post={ DeploymentBackupURL(d.ID()) }
+			hx-target="#games-workspace"
+			hx-swap="outerHTML"
+			hx-indicator={ "#" + quickLookPendingID }
+		>
+			<input type="hidden" name="from" value={ GamesTreeFrom }/>
+			<input type="hidden" name="backup_config_id" value={ strconv.FormatInt(b.BackupConfigID, 10) }/>
+			<button type="submit" class="btn btn-sm btn-ghost" data-control="backup">
+				if len(c.Backups) == 1 {
+					Back up now
+				} else {
+					Back up { b.Label }
+				}
+			</button>
+		</form>
+	}
+}
+
+// paneConsole is the live console's tail; it streams like the Deployment
+// page console.
+templ paneConsole(dd QuickLookDeploymentDetail) {
+	<div x-data={ deploymentConsoleAlpine } data-session-id={ strconv.FormatInt(dd.LiveSessionID, 10) } data-pane-console>
+		<div class="flex items-center gap-2 mb-1">
+			<h3 class="font-semibold">Console</h3>
+			<span class="badge badge-sm badge-soft badge-success">Live</span>
+		</div>
+		<pre class="bg-base-200 rounded-box p-3 text-sm font-mono max-h-40 overflow-auto" x-ref="log" aria-live="polite">
+			for _, l := range dd.Console {
+				<div data-level={ l.Level } class={ consoleLineClass(l.Level) }>{ l.Time } { l.Message }</div>
+			}
+		</pre>
+	</div>
+}
+
+templ paneCommands(d TreeDeploymentRow, dd QuickLookDeploymentDetail) {
+	<div data-pane-commands>
+		<div class="flex items-center gap-2 mb-2">
+			<h3 class="font-semibold">Game commands</h3>
+			if dd.CommandsEditURL != "" {
+				<a href={ templ.SafeURL(dd.CommandsEditURL) } class="btn btn-sm btn-ghost ml-auto">Edit</a>
+			}
+		</div>
+		if dd.LiveSessionID == 0 {
+			<p class="text-sm text-base-content/70 mb-2">Server isn't running. { paneStartHint(d) } it to send commands.</p>
+		}
+		if len(dd.Commands) == 0 {
+			<p class="text-sm text-base-content/70">No game commands yet.</p>
+		} else {
+			<ul class={ "rounded-box border border-base-300 divide-y divide-base-300 text-sm", templ.KV("opacity-60", dd.LiveSessionID == 0) }>
+				for _, cmd := range dd.Commands {
+					@commandRow(d.ID(), cmd, dd.LiveSessionID != 0, true)
+				}
+			</ul>
+		}
+	</div>
+}
+
+func paneStartHint(d TreeDeploymentRow) string {
+	if d.NeedsAttention() {
+		return "Restart"
+	}
+	return "Start"
+}
+
+templ differsFromConfig(q QuickLookData, c TreeConfigRow, d TreeDeploymentRow) {
+	<div class="rounded-box border border-accent/40 bg-accent/5 p-3 text-sm" data-differs>
+		<div class="font-semibold mb-1">
+			Differs from config
+			<a { quickLookSelectAttrs(q, components.LevelConfig, c.ID())... } class="link">{ c.Config.GetName() }</a>
+		</div>
+		<ul class="space-y-1 mb-1">
+			for _, diff := range q.Detail.Deployment.Differs {
+				<li class="flex flex-wrap items-center gap-2">
+					<span class="font-mono">{ diff.Label }</span>
+					if diff.Value != "" {
+						= <span class="font-mono">{ diff.Value }</span>
+					}
+					@components.SourceBadge(diff.Source)
+				</li>
+			}
+		</ul>
+		<a href={ templ.SafeURL(DeploymentTabURL(d.ID(), DeploymentTabSettings)) } class="link text-sm">Review settings</a>
+	</div>
 }

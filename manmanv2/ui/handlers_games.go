@@ -591,6 +591,9 @@ func (app *App) handleGameConfigDetail(w http.ResponseWriter, r *http.Request, g
 		case "deploy":
 			app.handleGameConfigDeploy(w, r, gameIDStr, configIDStr)
 			return
+		case "duplicate":
+			app.handleGameConfigDuplicate(w, r, gameIDStr, configIDStr)
+			return
 		case "update-env":
 			app.handleGameConfigUpdateEnv(w, r, gameIDStr, configIDStr)
 			return
@@ -675,24 +678,24 @@ func (app *App) handleGameConfigDetail(w http.ResponseWriter, r *http.Request, g
 
 func (app *App) handleGameConfigDeploy(w http.ResponseWriter, r *http.Request, gameIDStr, configIDStr string) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		writeHTMXError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
 
 	gameID, err := strconv.ParseInt(gameIDStr, 10, 64)
 	if err != nil {
-		http.Error(w, "Invalid game ID", http.StatusBadRequest)
+		writeHTMXError(w, r, http.StatusBadRequest, "Invalid game ID")
 		return
 	}
 
 	configID, err := strconv.ParseInt(configIDStr, 10, 64)
 	if err != nil {
-		http.Error(w, "Invalid config ID", http.StatusBadRequest)
+		writeHTMXError(w, r, http.StatusBadRequest, "Invalid config ID")
 		return
 	}
 
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form data", http.StatusBadRequest)
+		writeHTMXError(w, r, http.StatusBadRequest, "Invalid form data")
 		return
 	}
 
@@ -751,6 +754,74 @@ func (app *App) handleGameConfigDeploy(w http.ResponseWriter, r *http.Request, g
 		w.WriteHeader(http.StatusOK)
 	} else {
 		http.Redirect(w, r, redirectURL, http.StatusSeeOther)
+	}
+}
+
+// handleGameConfigDuplicate copies a config's own fields (image, args,
+// env, entrypoint, command) into a new config named "<name> copy". From the
+// Games tree the workspace swaps back with the copy selected and a toast.
+func (app *App) handleGameConfigDuplicate(w http.ResponseWriter, r *http.Request, gameIDStr, configIDStr string) {
+	if r.Method != http.MethodPost {
+		writeHTMXError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	gameID, err := strconv.ParseInt(gameIDStr, 10, 64)
+	if err != nil {
+		writeHTMXError(w, r, http.StatusBadRequest, "Invalid game ID")
+		return
+	}
+	configID, err := strconv.ParseInt(configIDStr, 10, 64)
+	if err != nil {
+		writeHTMXError(w, r, http.StatusBadRequest, "Invalid config ID")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		writeHTMXError(w, r, http.StatusBadRequest, "Invalid form data")
+		return
+	}
+	ctx := r.Context()
+	src, err := app.grpc.GetGameConfig(ctx, configID)
+	if err != nil {
+		log.Printf("Error loading config %d to duplicate: %v", configID, err)
+		writeHTMXError(w, r, httpStatusForError(err), actionErrorMessage(err, "duplicate this config"))
+		return
+	}
+	copied, err := app.grpc.CreateGameConfig(ctx, duplicateConfigRequest(gameID, src))
+	if err != nil {
+		log.Printf("Error duplicating config %d: %v", configID, err)
+		writeHTMXError(w, r, httpStatusForError(err), actionErrorMessage(err, "duplicate this config"))
+		return
+	}
+	log.Printf("INFO: config %d duplicated as config %d", configID, copied.GetConfigId())
+	notice := "Duplicated as " + copied.GetName() + ". Volumes, commands and mods stay on the original."
+	if isGamesTreeAction(r) {
+		app.renderGamesTreeWithSelection(w, r, pages.TreeSelection{Kind: components.LevelConfig, ID: copied.GetConfigId()}, notice, "")
+		return
+	}
+	setToast(w, toastSuccess, notice)
+	redirectURL := components.ConfigPageURL(gameID, copied.GetConfigId())
+	if isHTMXRequest(r) {
+		w.Header().Set("HX-Redirect", redirectURL)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	http.Redirect(w, r, redirectURL, http.StatusSeeOther)
+}
+
+// duplicateConfigRequest is the create request for a copy of src.
+func duplicateConfigRequest(gameID int64, src *manmanpb.GameConfig) *manmanpb.CreateGameConfigRequest {
+	env := make(map[string]string, len(src.GetEnvTemplate()))
+	for k, v := range src.GetEnvTemplate() {
+		env[k] = v
+	}
+	return &manmanpb.CreateGameConfigRequest{
+		GameId:       gameID,
+		Name:         src.GetName() + " copy",
+		Image:        src.GetImage(),
+		ArgsTemplate: src.GetArgsTemplate(),
+		EnvTemplate:  env,
+		Entrypoint:   append([]string(nil), src.GetEntrypoint()...),
+		Command:      append([]string(nil), src.GetCommand()...),
 	}
 }
 

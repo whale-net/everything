@@ -58,16 +58,23 @@ templ deploymentHeaderAction(sgcID int64, a DeploymentHeaderAction) {
 	</form>
 }
 
-// passwordReveal masks the join password until Reveal is toggled (no JS);
-// Copy works either way.
+// passwordReveal is the header's labelled PasswordReveal.
 templ passwordReveal(sgcID int64, password string) {
-	<span class="flex items-center gap-2 whitespace-nowrap" data-password>
+	<span class="flex items-center gap-2 whitespace-nowrap">
 		<span class="text-sm text-base-content/70">Password</span>
-		<input id={ fmt.Sprintf("%s-reveal", DeploymentHeaderID(sgcID)) } type="checkbox" class="peer sr-only"/>
+		@PasswordReveal(fmt.Sprintf("%s-reveal", DeploymentHeaderID(sgcID)), password)
+	</span>
+}
+
+// PasswordReveal masks a join password until Reveal is toggled (no JS);
+// Copy works either way. id must be unique on the page.
+templ PasswordReveal(id, password string) {
+	<span class="inline-flex items-center gap-2 whitespace-nowrap" data-password>
+		<input id={ id } type="checkbox" class="peer sr-only"/>
 		<span class="font-mono text-sm peer-checked:hidden" aria-label="Password hidden">••••••••</span>
 		<span class="font-mono text-sm select-all hidden peer-checked:inline">{ password }</span>
-		<label for={ fmt.Sprintf("%s-reveal", DeploymentHeaderID(sgcID)) } class="btn btn-sm btn-ghost peer-checked:hidden">Reveal</label>
-		<label for={ fmt.Sprintf("%s-reveal", DeploymentHeaderID(sgcID)) } class="btn btn-sm btn-ghost hidden peer-checked:inline-flex">Hide</label>
+		<label for={ id } class="btn btn-sm btn-ghost peer-checked:hidden">Reveal</label>
+		<label for={ id } class="btn btn-sm btn-ghost hidden peer-checked:inline-flex">Hide</label>
 		<button
 			type="button"
 			class="btn btn-sm btn-ghost"
