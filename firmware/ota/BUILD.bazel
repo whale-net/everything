@@ -1,0 +1,19 @@
+"""OTA receive path: signed-image envelope, accept/reject policy, rollback state."""
+
+package(default_visibility = ["//visibility:public"])
+
+cc_library(
+    name = "ota_policy",
+    srcs = ["ota_policy.cc"],
+    hdrs = ["ota_policy.h"],
+)
+
+cc_test(
+    name = "ota_policy_test",
+    srcs = ["ota_policy_test.cc"],
+    deps = [
+        ":ota_policy",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
