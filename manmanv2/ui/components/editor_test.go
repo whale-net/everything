@@ -381,6 +381,15 @@ func TestEditorTracker_GuardsScopeSwitchesAndIgnoresSelection(t *testing.T) {
 	}
 }
 
+// A save swap must not run htmx's settle step: it copies the old element's
+// value onto the focused input, so Enter-to-save would show the stale value.
+func TestEditorFrame_SaveSwapSkipsSettle(t *testing.T) {
+	html := renderEditorFrame(t, baseFrame())
+	if !strings.Contains(html, `hx-swap="outerHTML settle:0"`) {
+		t.Errorf("editor form must swap with settle:0:\n%s", html)
+	}
+}
+
 // Enter in a field submits the form's first submit button, so the frame's
 // default save must precede every op button in the children.
 func TestEditorFrame_DefaultSubmitPrecedesOpButtons(t *testing.T) {

@@ -6,11 +6,13 @@ import "strconv"
 // unsaved bar, validation, failed-save and conflict alerts, and the
 // hidden version posted with every save.
 templ EditorFrame(data EditorFrameData) {
+	// settle:0 skips htmx's settle attribute copy, which leaves a
+	// still-focused input (Enter to save) showing its pre-edit value.
 	<form
 		data-editor-scope={ data.Scope }
 		data-editor-dirty={ strconv.FormatBool(data.IsDirty()) }
 		hx-post={ data.SaveURL }
-		hx-swap="outerHTML"
+		hx-swap="outerHTML settle:0"
 		novalidate
 	>
 		// First submit in the form, so Enter in a field saves instead of
