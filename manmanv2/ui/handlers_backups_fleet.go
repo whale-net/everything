@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
@@ -21,11 +22,7 @@ import (
 // handleBackupsPage renders "/backups" in the workspace shell: the runs tab
 // (filters, list, optional ?run= detail pane) or ?tab=schedules.
 func (app *App) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
-	var selectedID int64
-	if v, err := strconv.ParseInt(r.URL.Query().Get("run"), 10, 64); err == nil && v > 0 {
-		selectedID = v
-	}
-	app.renderBackupsWorkspace(w, r, selectedID)
+	app.renderBackupsWorkspace(w, r, selectedRunFromQuery(r.URL.Query()))
 }
 
 // renderBackupsWorkspace renders the full Backups page; selectedID > 0 opens
@@ -58,8 +55,11 @@ func (app *App) renderBackupsWorkspace(w http.ResponseWriter, r *http.Request, s
 			data.Schedules.Items = items
 		}
 	} else {
+		filter := parseBackupRunsFilter(r)
+		now := shellNow()
+		fleet := app.loadBackupFleet(ctx)
 		if selectedID > 0 {
-			detail, found, err := app.buildBackupRunDetailData(ctx, selectedID)
+			detail, found, err := app.buildBackupRunDetailData(ctx, selectedID, fleet)
 			if err != nil {
 				log.Printf("ERROR: backups: failed to fetch backup run %d: %v", selectedID, err)
 				http.Error(w, "Internal server error", http.StatusInternalServerError)
@@ -69,16 +69,22 @@ func (app *App) renderBackupsWorkspace(w http.ResponseWriter, r *http.Request, s
 				http.NotFound(w, r)
 				return
 			}
+			detail.CloseURL = pages.BackupRunsURL(backupRunsFilterValues(filter), 0)
+			detail.Now = now
 			data.Selected = &detail
 		}
+		data.FailedToday = app.countBackupRunsFailedToday(ctx, now)
+		data.FilterOptions = fleet.filterOptions()
+		data.BackupNow = fleet.backupNowOptions()
 
-		filter := parseBackupRunsFilter(r)
 		resp, listErr := app.grpc.ListBackups(ctx, filter)
 		if listErr != nil {
 			log.Printf("ERROR: backups: failed to fetch fleet-wide backups: %v", listErr)
 		}
 		data.Runs = backupRunsFragmentData(resp, filter, listErr)
-		data.FilterOptions = app.backupRunsFilterOptions(ctx)
+		data.Runs.SelectedID = selectedID
+		data.Runs.Now = now
+		data.Runs.GameNames = fleet.gameNamesByVolume()
 	}
 
 	if err := RenderTempl(w, r, "Backups", pages.BackupsWorkspacePage(data)); err != nil {
@@ -97,12 +103,7 @@ func (app *App) handleBackupRunsFragment(w http.ResponseWriter, r *http.Request)
 	ctx := r.Context()
 
 	filter := parseBackupRunsFilter(r)
-	resp, listErr := app.grpc.ListBackups(ctx, filter)
-	if listErr != nil {
-		log.Printf("ERROR: backups: failed to fetch fleet-wide backups: %v", listErr)
-	}
-
-	fragData := backupRunsFragmentData(resp, filter, listErr)
+	fragData := app.backupRunsFragment(ctx, filter, selectedRunFromQuery(r.URL.Query()))
 	if err := pages.BackupRunsFragment(fragData).Render(ctx, w); err != nil {
 		log.Printf("ERROR: backups: failed to render backup runs fragment: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
@@ -144,7 +145,8 @@ func (app *App) handleBackupRunDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	data, found, err := app.buildBackupRunDetailData(ctx, backupID)
+	data, found, err := app.buildBackupRunDetailData(ctx, backupID, app.loadBackupFleet(ctx))
+	data.Now = shellNow()
 	if err != nil {
 		log.Printf("ERROR: backups: failed to fetch backup run %d: %v", backupID, err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
@@ -160,9 +162,10 @@ func (app *App) handleBackupRunDetail(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// buildBackupRunDetailData loads one run plus its display names and its
-// BackupConfig's pre-backup actions. found is false on NotFound.
-func (app *App) buildBackupRunDetailData(ctx context.Context, backupID int64) (pages.BackupRunDetailData, bool, error) {
+// buildBackupRunDetailData loads one run plus its display names, its
+// schedule and pre-backup actions, and the last good backup of the same
+// deployment volume. found is false on NotFound.
+func (app *App) buildBackupRunDetailData(ctx context.Context, backupID int64, fleet backupFleet) (pages.BackupRunDetailData, bool, error) {
 	backup, err := app.grpc.GetBackup(ctx, backupID)
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
@@ -172,7 +175,7 @@ func (app *App) buildBackupRunDetailData(ctx context.Context, backupID int64) (p
 	}
 
 	data := pages.BackupRunDetailData{Backup: backup}
-	data.ServerGameConfigName, data.VolumeName, data.BackupConfigLabel = app.resolveBackupRunDisplayNames(ctx, backup)
+	fleet.resolveRunNames(&data)
 
 	// Actions come from the run's BackupConfig; there is no per-run record.
 	if backup.BackupConfigId != 0 {
@@ -184,7 +187,59 @@ func (app *App) buildBackupRunDetailData(ctx context.Context, backupID int64) (p
 			data.Actions = actions
 		}
 	}
+	if backup.Status != "completed" {
+		data.LastGood = app.lastGoodBackup(ctx, backup)
+	}
 	return data, true, nil
+}
+
+// lastGoodBackup is the newest completed run of the same deployment volume,
+// or nil when there is none or the lookup failed.
+func (app *App) lastGoodBackup(ctx context.Context, backup *manmanpb.Backup) *manmanpb.Backup {
+	if backup.ServerGameConfigId == 0 {
+		return nil
+	}
+	resp, err := app.grpc.ListBackups(ctx, BackupListFilter{
+		ServerGameConfigID: backup.ServerGameConfigId,
+		VolumeID:           backup.VolumeId,
+		Status:             "completed",
+		PageSize:           1,
+	})
+	if err != nil {
+		log.Printf("WARNING: backups: failed to find the last good backup for run %d: %v", backup.BackupId, err)
+		return nil
+	}
+	for _, b := range resp.GetBackups() {
+		if b.GetStatus() == "completed" && b.GetBackupId() != backup.BackupId {
+			return b
+		}
+	}
+	return nil
+}
+
+// countBackupRunsFailedToday counts the runs that failed today by the same
+// rule as the sidebar's Backups badge.
+func (app *App) countBackupRunsFailedToday(ctx context.Context, now time.Time) int {
+	resp, err := app.grpc.ListBackups(ctx, BackupListFilter{Status: "failed", PageSize: 100})
+	if err != nil {
+		log.Printf("WARNING: backups: failed to count today's failed runs: %v", err)
+		return 0
+	}
+	return backupRunsFailedToday(resp.GetBackups(), now)
+}
+
+// backupRunsFailedToday is the "failed today" rule shared by the sidebar's
+// Backups badge and the Backups page: a failed run created since local
+// midnight.
+func backupRunsFailedToday(backups []*manmanpb.Backup, now time.Time) int {
+	today := activityTodayStart(now)
+	n := 0
+	for _, b := range backups {
+		if b.GetStatus() == "failed" && b.GetCreatedAt() >= today {
+			n++
+		}
+	}
+	return n
 }
 
 // handleBackupRunDelete serves "POST /backups/runs/{backup_id}/delete"
@@ -334,46 +389,174 @@ func parseBackupRunID(path string) (int64, bool) {
 	return id, true
 }
 
-// resolveBackupRunDisplayNames resolves a single run's deployment (SGC),
-// volume and BackupConfig display names best-effort, reusing the same
-// fleet-wide helpers backupRunsFilterOptions above already relies on for its
-// pickers. Resolution failure -- or the id simply not being found in the
-// resolved set -- degrades to an empty string per field (the template falls
-// back to a raw id) rather than failing the whole detail page, matching
-// backupRunsFilterOptions' own degrade posture.
-func (app *App) resolveBackupRunDisplayNames(ctx context.Context, backup *manmanpb.Backup) (sgcName, volumeName, backupConfigLabel string) {
+// backupFleet is the fleet-wide name lookup the runs tab renders from: every
+// deployment with its server, config and game, and every backup schedule.
+// Each half degrades to empty on a failed lookup rather than failing the page.
+type backupFleet struct {
+	deployments []backupDeployment
+	schedules   []*manmanpb.BackupConfigListItem
+}
+
+// backupDeployment is one deployment (SGC) with its display names.
+type backupDeployment struct {
+	SGC        *manmanpb.ServerGameConfig
+	ServerName string
+	ConfigName string
+	GameName   string
+}
+
+// label is the deployment as the runs tab names it: "vanilla on host-01".
+func (d backupDeployment) label() string {
+	return pages.BackupDeploymentLabel(d.ConfigName, d.ServerName)
+}
+
+// loadBackupFleet resolves deployments via ListServers -> per-server
+// ListServerGameConfigs -> GameConfig/Game names (as Activity does), and
+// schedules via ListBackupConfigItems.
+func (app *App) loadBackupFleet(ctx context.Context) backupFleet {
+	var fleet backupFleet
 	servers, err := app.grpc.ListServers(ctx)
 	if err != nil {
-		log.Printf("WARNING: backups: failed to list servers to resolve run %d's deployment name: %v", backup.BackupId, err)
+		log.Printf("WARNING: backups: failed to list servers for deployment names: %v", err)
 	} else {
 		sgcByID, serverByID := app.resolveFleetWideActivitySet(ctx, servers)
-		if sgc, ok := sgcByID[backup.ServerGameConfigId]; ok {
-			gameConfigByID, _ := app.activityDisplayNames(ctx, map[int64]*manmanpb.ServerGameConfig{sgc.ServerGameConfigId: sgc})
+		gameConfigByID, gameByID := app.activityDisplayNames(ctx, sgcByID)
+		for _, sgc := range sgcByID {
 			server := serverByID[sgc.ServerId]
 			gameConfig := gameConfigByID[sgc.GameConfigId]
-			if server != nil && gameConfig != nil {
-				sgcName = fmt.Sprintf("%s / %s", server.Name, gameConfig.Name)
+			if server == nil || gameConfig == nil {
+				continue
 			}
+			dep := backupDeployment{SGC: sgc, ServerName: server.Name, ConfigName: gameConfig.Name}
+			if game := gameByID[gameConfig.GameId]; game != nil {
+				dep.GameName = game.Name
+			}
+			fleet.deployments = append(fleet.deployments, dep)
 		}
+		sort.Slice(fleet.deployments, func(i, j int) bool {
+			return fleet.deployments[i].label() < fleet.deployments[j].label()
+		})
 	}
+	fleet.schedules = app.backupSchedulesBestEffort(ctx)
+	return fleet
+}
 
+// backupSchedulesBestEffort lists every backup schedule, or none on failure.
+func (app *App) backupSchedulesBestEffort(ctx context.Context) []*manmanpb.BackupConfigListItem {
 	items, err := app.grpc.ListBackupConfigItems(ctx)
 	if err != nil {
-		log.Printf("WARNING: backups: failed to list backup configs to resolve run %d's volume/config name: %v", backup.BackupId, err)
-		return sgcName, volumeName, backupConfigLabel
+		log.Printf("WARNING: backups: failed to list backup schedules for display names: %v", err)
+		return nil
 	}
-	for _, item := range items {
+	return items
+}
+
+func (f backupFleet) deployment(sgcID int64) (backupDeployment, bool) {
+	for _, d := range f.deployments {
+		if d.SGC.ServerGameConfigId == sgcID {
+			return d, true
+		}
+	}
+	return backupDeployment{}, false
+}
+
+// filterOptions is the runs filter bar's deployment picker.
+func (f backupFleet) filterOptions() pages.BackupRunsFilterOptions {
+	var options pages.BackupRunsFilterOptions
+	for _, d := range f.deployments {
+		options.ServerGameConfigs = append(options.ServerGameConfigs, components.SelectOption{
+			Value: strconv.FormatInt(d.SGC.ServerGameConfigId, 10),
+			Label: d.label(),
+		})
+	}
+	return options
+}
+
+// backupNowOptions pairs every deployment with each backup schedule on its
+// config; a config with several scheduled volumes names the volume too.
+func (f backupFleet) backupNowOptions() []pages.BackupNowOption {
+	var out []pages.BackupNowOption
+	for _, d := range f.deployments {
+		var matches []*manmanpb.BackupConfigListItem
+		for _, item := range f.schedules {
+			if item.Config != nil && item.GameConfigId == d.SGC.GameConfigId {
+				matches = append(matches, item)
+			}
+		}
+		for _, item := range matches {
+			label := d.label()
+			if len(matches) > 1 {
+				label += " / " + item.VolumeName
+			}
+			out = append(out, pages.BackupNowOption{
+				ServerGameConfigID: d.SGC.ServerGameConfigId,
+				BackupConfigID:     item.Config.BackupConfigId,
+				Label:              label,
+			})
+		}
+	}
+	return out
+}
+
+// gameNamesByVolume maps each scheduled volume to its game, so a run row can
+// lead with the game name its list item does not carry.
+func (f backupFleet) gameNamesByVolume() map[int64]string {
+	out := make(map[int64]string, len(f.schedules))
+	for _, item := range f.schedules {
+		if item.Config != nil && item.GameName != "" {
+			out[item.Config.VolumeId] = item.GameName
+		}
+	}
+	return out
+}
+
+// resolveRunNames fills a run pane's deployment, game, volume and schedule
+// from the fleet lookup; anything unresolved stays empty and the pane falls
+// back to the raw id.
+func (f backupFleet) resolveRunNames(data *pages.BackupRunDetailData) {
+	backup := data.Backup
+	if d, ok := f.deployment(backup.ServerGameConfigId); ok {
+		data.ServerName, data.ConfigName, data.GameName = d.ServerName, d.ConfigName, d.GameName
+	}
+	for _, item := range f.schedules {
 		if item.Config == nil {
 			continue
 		}
 		if item.Config.VolumeId == backup.VolumeId {
-			volumeName = item.VolumeName
+			data.VolumeName = item.VolumeName
+			if data.GameName == "" {
+				data.GameName = item.GameName
+			}
 		}
 		if backup.BackupConfigId != 0 && item.Config.BackupConfigId == backup.BackupConfigId {
-			backupConfigLabel = fmt.Sprintf("%s / %s", item.GameConfigName, item.VolumeName)
+			data.BackupConfigLabel = fmt.Sprintf("%s / %s", item.GameConfigName, item.VolumeName)
+			data.Schedule = item.Config
+			data.ScheduleGameID, data.ScheduleGameConfigID = item.GameId, item.GameConfigId
 		}
 	}
-	return sgcName, volumeName, backupConfigLabel
+}
+
+// backupRunsFragment lists one page of runs for the fragment routes, with
+// the names and selection the rows render.
+func (app *App) backupRunsFragment(ctx context.Context, filter BackupListFilter, selectedID int64) pages.BackupRunsFragmentData {
+	gameNames := backupFleet{schedules: app.backupSchedulesBestEffort(ctx)}.gameNamesByVolume()
+	resp, listErr := app.grpc.ListBackups(ctx, filter)
+	if listErr != nil {
+		log.Printf("ERROR: backups: failed to fetch fleet-wide backups: %v", listErr)
+	}
+	data := backupRunsFragmentData(resp, filter, listErr)
+	data.SelectedID = selectedID
+	data.Now = shellNow()
+	data.GameNames = gameNames
+	return data
+}
+
+// selectedRunFromQuery is the open run (?run=) of a runs view, or 0.
+func selectedRunFromQuery(q url.Values) int64 {
+	if v, err := strconv.ParseInt(q.Get("run"), 10, 64); err == nil && v > 0 {
+		return v
+	}
+	return 0
 }
 
 // parseBackupConfigsFilter reads FR10's filter set plus paging off the
@@ -510,64 +693,12 @@ func backupRunsFragmentData(resp *manmanpb.ListBackupsResponse, filter BackupLis
 	return data
 }
 
-// backupRunsFilterOptions resolves the filter bar's name-based picker
-// options (Implementation-phase refinement of the raw ID inputs Scaffold
-// shipped): every deployment (SGC) fleet-wide, via the same
-// ListServers -> per-server ListServerGameConfigs -> Game/GameConfig-name
-// resolution handleActivity already established (handlers_activity.go's
-// resolveFleetWideActivitySet/activityDisplayNames), plus every volume and
-// BackupConfig fleet-wide via ListBackupConfigItems (#2809's
-// BackupConfigListItem already carries volume/game-config display names,
-// so no extra per-row RPC is needed).
-//
-// A resolution failure degrades to an empty option list for that one
-// picker (logged as a WARNING, matching resolveFleetWideActivitySet's own
-// per-server degrade posture) rather than failing the whole "/backups"
-// page -- the actual row data comes from a separate ListBackups call that
-// has already succeeded or failed on its own by the time this runs.
-func (app *App) backupRunsFilterOptions(ctx context.Context) pages.BackupRunsFilterOptions {
-	var options pages.BackupRunsFilterOptions
-
-	servers, err := app.grpc.ListServers(ctx)
-	if err != nil {
-		log.Printf("WARNING: backups: failed to list servers for filter options: %v", err)
-	} else {
-		sgcByID, serverByID := app.resolveFleetWideActivitySet(ctx, servers)
-		gameConfigByID, _ := app.activityDisplayNames(ctx, sgcByID)
-		for _, sgc := range sgcByID {
-			server := serverByID[sgc.ServerId]
-			gameConfig := gameConfigByID[sgc.GameConfigId]
-			if server == nil || gameConfig == nil {
-				continue
-			}
-			options.ServerGameConfigs = append(options.ServerGameConfigs, components.SelectOption{
-				Value: strconv.FormatInt(sgc.ServerGameConfigId, 10),
-				Label: fmt.Sprintf("%s / %s", server.Name, gameConfig.Name),
-			})
-		}
-		sortSelectOptions(options.ServerGameConfigs)
-	}
-
-	items, err := app.grpc.ListBackupConfigItems(ctx)
-	if err != nil {
-		log.Printf("WARNING: backups: failed to list backup configs for filter options: %v", err)
-		return options
-	}
-	options.Volumes, _, options.BackupConfigs = backupConfigItemOptions(items)
-	sortSelectOptions(options.BackupConfigs)
-	sortSelectOptions(options.Volumes)
-	return options
-}
-
 // backupConfigsFilterOptions resolves the "Backup configs" tab's filter bar
 // name-based picker options (FR10, this task's Implementation-phase
 // refinement of the raw ID inputs Scaffold shipped): Volume and GameConfig,
-// both derived from the same fleet-wide ListBackupConfigItems call
-// backupRunsFilterOptions already makes for its own Volume/BackupConfig
-// pickers (backupConfigItemOptions), so this tab's picker options never
-// drift from the Runs tab's. A resolution failure degrades to empty option
-// lists (logged as a WARNING), matching backupRunsFilterOptions' own
-// degrade posture.
+// both derived from the fleet-wide ListBackupConfigItems call
+// (backupConfigItemOptions). A resolution failure degrades to empty option
+// lists (logged as a WARNING), matching loadBackupFleet's degrade posture.
 func (app *App) backupConfigsFilterOptions(ctx context.Context) pages.BackupConfigsFilterOptions {
 	var options pages.BackupConfigsFilterOptions
 
@@ -584,10 +715,8 @@ func (app *App) backupConfigsFilterOptions(ctx context.Context) pages.BackupConf
 
 // backupConfigItemOptions builds Volume, GameConfig and BackupConfig
 // name-based picker options from a fleet-wide BackupConfigListItem slice,
-// deduplicating Volume/GameConfig by ID -- shared by
-// backupRunsFilterOptions (Volume/BackupConfig pickers) and
-// backupConfigsFilterOptions (Volume/GameConfig pickers) so the two tabs'
-// filter bars can never derive a shared entity's label differently.
+// deduplicating Volume/GameConfig by ID, for backupConfigsFilterOptions
+// (Volume/GameConfig pickers).
 func backupConfigItemOptions(items []*manmanpb.BackupConfigListItem) (volumes, gameConfigs, backupConfigs []components.SelectOption) {
 	seenVolumes := make(map[int64]bool, len(items))
 	seenGameConfigs := make(map[int64]bool, len(items))
@@ -702,6 +831,10 @@ func (app *App) handleBackupTrigger(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	if r.FormValue("from") == pages.BackupRunsFrom {
+		app.triggerBackupFromRuns(w, r, sgcID, backupConfigID)
+		return
+	}
 	var successID int64
 	var triggerErr string
 	backupID, err := app.grpc.TriggerBackup(ctx, sgcID, backupConfigID)
@@ -737,14 +870,44 @@ func (app *App) handleBackupTrigger(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// triggerBackupFromRuns answers the runs tab's Back up now and Retry: on
+// success a toast plus the refreshed run list (keeping the view's filters and
+// open run, so the new pending row appears in place); on failure an error
+// toast with nothing swapped.
+func (app *App) triggerBackupFromRuns(w http.ResponseWriter, r *http.Request, sgcID, backupConfigID int64) {
+	ctx := r.Context()
+	backupID, err := app.grpc.TriggerBackup(ctx, sgcID, backupConfigID)
+	if err != nil {
+		log.Printf("ERROR: backups: failed to trigger backup for deployment %d, backup config %d: %v", sgcID, backupConfigID, err)
+		code := http.StatusInternalServerError
+		if c := status.Code(err); c == codes.FailedPrecondition || c == codes.NotFound {
+			code = http.StatusConflict
+		}
+		writeHTMXError(w, r, code, backupTriggerErrorMessage(err))
+		return
+	}
+	log.Printf("INFO: backups: triggered backup %d for deployment %d", backupID, sgcID)
+
+	var selectedID int64
+	if u, err := url.Parse(r.Referer()); err == nil {
+		selectedID = selectedRunFromQuery(u.Query())
+	}
+	data := app.backupRunsFragment(ctx, backupRunsFilterFromReferer(r), selectedID)
+	setToast(w, toastSuccess, "Backup started.")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := pages.BackupRunsFragment(data).Render(ctx, w); err != nil {
+		log.Printf("ERROR: backups: failed to render run list after trigger: %v", err)
+	}
+}
+
 // buildBackupTriggerFormData assembles pages.BackupTriggerFormData: the
 // fleet-wide BackupConfig list (#2810's ListBackupConfigItems) always, and
 // -- once backupConfigIDStr names a real BackupConfig -- the deployments
 // (SGCs) eligible for it, i.e. every SGC whose GameConfigId matches that
 // BackupConfig's own game config (BackupConfigListItem.GameConfigId). Reuses
 // resolveFleetWideActivitySet (handlers_activity.go) for the SGC/server
-// join rather than re-deriving it, matching backupRunsFilterOptions' own
-// fleet-wide-SGC posture just above.
+// join rather than re-deriving it, matching loadBackupFleet's own fleet-wide
+// SGC posture.
 func (app *App) buildBackupTriggerFormData(ctx context.Context, backupConfigIDStr string, successBackupID int64, triggerErr string) (pages.BackupTriggerFormData, error) {
 	items, err := app.grpc.ListBackupConfigItems(ctx)
 	if err != nil {
@@ -1066,7 +1229,7 @@ func (app *App) buildBackupConfigActionsData(ctx context.Context, backupConfigID
 // findBackupConfigItem finds one BackupConfig's fleet-wide list item (its
 // volume/GameConfig/Game display context, #2809/#2811) by id -- reused here
 // to resolve the owning GameConfig/Game the "add" picker's available-Actions
-// options are scoped to, mirroring resolveBackupRunDisplayNames' own
+// options are scoped to, mirroring backupFleet.resolveRunNames' own
 // linear-scan-over-ListBackupConfigItems posture rather than adding a new
 // get-by-id RPC.
 func (app *App) findBackupConfigItem(ctx context.Context, backupConfigID int64) (*manmanpb.BackupConfigListItem, bool, error) {

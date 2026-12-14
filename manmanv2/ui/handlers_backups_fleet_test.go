@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 	"google.golang.org/grpc"
@@ -53,6 +54,8 @@ type fakeBackupsFleetAPIClient struct {
 	// tests can assert a query-string filter was forwarded onto the right
 	// request field (FR4), not just that the call happened.
 	lastListBackupsReq *manmanpb.ListBackupsRequest
+	// listBackupsReqs records every ListBackups request in call order.
+	listBackupsReqs []*manmanpb.ListBackupsRequest
 
 	// triggerBackupResp/triggerBackupErr back TriggerBackup (task #2813,
 	// FR5); lastTriggerBackupReq captures the most recent request so tests
@@ -165,6 +168,7 @@ func (f *fakeBackupsFleetAPIClient) ListBackupConfigs(ctx context.Context, in *m
 
 func (f *fakeBackupsFleetAPIClient) ListBackups(ctx context.Context, in *manmanpb.ListBackupsRequest, opts ...grpc.CallOption) (*manmanpb.ListBackupsResponse, error) {
 	f.lastListBackupsReq = in
+	f.listBackupsReqs = append(f.listBackupsReqs, in)
 	if f.listBackupsErr != nil {
 		return nil, f.listBackupsErr
 	}
@@ -510,19 +514,14 @@ func TestHandleBackupRunsFragment_TriggerOriginRendering(t *testing.T) {
 		t.Fatalf("status = %d, want %d; body: %s", code, http.StatusOK, body)
 	}
 
-	if !strings.Contains(body, "scheduled") {
-		t.Errorf("expected the scheduled row's origin to render as %q, got: %s", "scheduled", body)
-	}
-	if !strings.Contains(body, "manual") {
-		t.Errorf("expected the manual row's origin to render as %q, got: %s", "manual", body)
-	}
-	if !strings.Contains(body, "unknown") {
-		t.Errorf("expected the empty-trigger_source row's origin to render as %q, got: %s", "unknown", body)
+	for _, want := range []string{">Scheduled<", ">Manual<", ">Unknown<"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected trigger badge %q in the fragment, got: %s", want, body)
+		}
 	}
 
 	// Isolate the "Legacy Volume" row (empty trigger_source) and confirm
-	// its own origin cell says "unknown", not "manual" -- FR2/FR3's core
-	// rule, not just "the word manual appears somewhere on the page".
+	// its own trigger cell says Unknown, not Manual.
 	idx := strings.Index(body, "Legacy Volume")
 	if idx == -1 {
 		t.Fatalf("expected the empty-trigger_source row (%q) in the rendered fragment, got: %s", "Legacy Volume", body)
@@ -532,11 +531,11 @@ func TestHandleBackupRunsFragment_TriggerOriginRendering(t *testing.T) {
 	if end != -1 {
 		rowTail = rowTail[:end]
 	}
-	if !strings.Contains(rowTail, "unknown") {
-		t.Errorf("expected the empty-trigger_source row to render %q, got row: %s", "unknown", rowTail)
+	if !strings.Contains(rowTail, ">Unknown<") {
+		t.Errorf("expected the empty-trigger_source row to render %q, got row: %s", "Unknown", rowTail)
 	}
-	if strings.Contains(rowTail, "manual") {
-		t.Errorf("empty-trigger_source row must not render as %q, got row: %s", "manual", rowTail)
+	if strings.Contains(rowTail, "Manual") {
+		t.Errorf("empty-trigger_source row must not render as %q, got row: %s", "Manual", rowTail)
 	}
 }
 
@@ -594,9 +593,9 @@ func TestHandleBackupsPage_FilterBarUsesNameBasedPickers(t *testing.T) {
 		t.Fatalf("status = %d, want %d; body: %s", code, http.StatusOK, body)
 	}
 
-	for _, want := range []string{"Alpha / Survival", "Beta / Creative", "Survival / World Data", "Creative / Mods"} {
+	for _, want := range []string{`<option value="55">Survival on Alpha</option>`, `<option value="66">Creative on Beta</option>`} {
 		if !strings.Contains(body, want) {
-			t.Errorf("expected filter picker option %q in rendered page, got: %s", want, body)
+			t.Errorf("expected deployment picker option %q in rendered page, got: %s", want, body)
 		}
 	}
 }
@@ -707,7 +706,7 @@ func TestHandleBackupTrigger_WellFormedPostCallsTriggerBackupAndRefreshesRunList
 	// The refreshed run list carries the new pending row and its manual
 	// origin (#2808's trigger_source, round-tripped here rather than
 	// re-implemented -- see backupRunOrigin).
-	if !strings.Contains(body, "Alpha / Survival") || !strings.Contains(body, "pending") || !strings.Contains(body, "manual") {
+	if !strings.Contains(body, "Alpha / Survival") || !strings.Contains(body, ">Pending<") || !strings.Contains(body, ">Manual<") {
 		t.Errorf("expected an out-of-band refresh of the run list showing the new pending/manual row, got: %s", body)
 	}
 	if !strings.Contains(body, `hx-swap-oob="true"`) {
@@ -1227,3 +1226,182 @@ func TestHandleBackupConfigActions_UnauthenticatedPostIsRejected(t *testing.T) {
 		})
 	}
 }
+
+// --- runs tab: Back up now / Retry, failed-today badge, run pane ----------
+
+func postBackupTriggerFromRuns(t *testing.T, api *fakeBackupsFleetAPIClient, form url.Values, referer string) *httptest.ResponseRecorder {
+	t.Helper()
+	app := newBackupsFleetTestApp(api)
+	form.Set("from", "runs")
+	req := httptest.NewRequest(http.MethodPost, "/backups/trigger", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("Referer", referer)
+	w := httptest.NewRecorder()
+	app.handleBackupTrigger(w, req)
+	return w
+}
+
+// Back up now and Retry from the runs tab swap the run list in place, keeping
+// the view's filter and open run, and confirm with a toast.
+func TestHandleBackupTrigger_FromRunsSwapsRunListWithToast(t *testing.T) {
+	api := baseBackupsFleetFixture()
+	api.listBackupsResp = &manmanpb.ListBackupsResponse{Items: []*manmanpb.BackupListItem{
+		{Backup: &manmanpb.Backup{BackupId: 42, ServerGameConfigId: 55, Status: "pending", TriggerSource: "manual"}, ServerGameConfigName: "Alpha / Survival", VolumeName: "World Data"},
+		{Backup: &manmanpb.Backup{BackupId: 7, ServerGameConfigId: 55, Status: "failed", TriggerSource: "scheduled"}, ServerGameConfigName: "Alpha / Survival", VolumeName: "World Data"},
+	}}
+
+	w := postBackupTriggerFromRuns(t, api, url.Values{"server_game_config_id": {"55"}, "backup_config_id": {"1"}}, "http://ui/backups?status=pending&run=7")
+	body := w.Body.String()
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", w.Code, body)
+	}
+	if req := api.lastTriggerBackupReq; req == nil || req.ServerGameConfigId != 55 || req.BackupConfigId != 1 {
+		t.Fatalf("expected TriggerBackup(55, 1), got %+v", req)
+	}
+	if trigger := w.Header().Get("HX-Trigger"); !strings.Contains(trigger, "Backup started.") || !strings.Contains(trigger, `"success"`) {
+		t.Errorf("expected a success toast, got HX-Trigger %q", trigger)
+	}
+	if !strings.Contains(body, "data-backup-runs-grid") || !strings.Contains(body, ">Pending<") {
+		t.Errorf("expected the refreshed run list with the new pending run, got: %s", body)
+	}
+	if strings.Contains(body, "hx-swap-oob") || strings.Contains(body, "backup-trigger-form") {
+		t.Errorf("expected only the run list, not the blade form or an out-of-band swap, got: %s", body)
+	}
+	if api.lastListBackupsReq.Status != "pending" {
+		t.Errorf("expected the refresh to keep the view's status filter, got %q", api.lastListBackupsReq.Status)
+	}
+	if !strings.Contains(body, `class="hover bg-primary/10" aria-current="true" data-backup-run="7"`) {
+		t.Errorf("expected the open run to stay highlighted, got: %s", body)
+	}
+}
+
+func TestHandleBackupTrigger_FromRunsFailureToastsWithoutSwap(t *testing.T) {
+	api := baseBackupsFleetFixture()
+	api.triggerBackupErr = status.Error(codes.FailedPrecondition, "no session found for SGC 55")
+
+	w := postBackupTriggerFromRuns(t, api, url.Values{"server_game_config_id": {"55"}, "backup_config_id": {"1"}}, "http://ui/backups")
+	if w.Code != http.StatusConflict {
+		t.Errorf("status = %d, want %d", w.Code, http.StatusConflict)
+	}
+	if w.Header().Get("HX-Reswap") != "none" {
+		t.Errorf("expected the failed trigger not to swap the run list")
+	}
+	if trigger := w.Header().Get("HX-Trigger"); !strings.Contains(trigger, "No running session for this deployment") || !strings.Contains(trigger, `"error"`) {
+		t.Errorf("expected an actionable error toast, got HX-Trigger %q", trigger)
+	}
+	if api.lastListBackupsReq != nil {
+		t.Errorf("expected no run list refresh after a failed trigger")
+	}
+}
+
+// The page's failed-today badge counts by the same rule, and from the same
+// data, as the sidebar's Backups badge.
+func TestHandleBackupsPage_FailedTodayMatchesSidebarBadge(t *testing.T) {
+	noon := time.Date(2026, 3, 10, 12, 0, 0, 0, time.Local)
+	restore := shellNow
+	shellNow = func() time.Time { return noon }
+	defer func() { shellNow = restore }()
+
+	failed := []*manmanpb.Backup{
+		{BackupId: 1, Status: "failed", CreatedAt: noon.Add(-time.Hour).Unix()},
+		{BackupId: 2, Status: "failed", CreatedAt: noon.Add(-11 * time.Hour).Unix()},
+		// Yesterday evening: not today.
+		{BackupId: 3, Status: "failed", CreatedAt: noon.Add(-14 * time.Hour).Unix()},
+		{BackupId: 4, Status: "completed", CreatedAt: noon.Add(-time.Hour).Unix()},
+	}
+	api := baseBackupsFleetFixture()
+	api.listBackupsResp = &manmanpb.ListBackupsResponse{Backups: failed}
+
+	badge := assembleShellStatus(noon, false, nil, nil, nil, failed, nil).FailedBackupRuns
+	if badge != 2 {
+		t.Fatalf("sidebar badge = %d, want 2", badge)
+	}
+	_, body := renderBackupsPageHTTP(t, api, "server_game_config_id=55")
+	if !strings.Contains(body, `data-failed-today>2 failed today</a>`) {
+		t.Errorf("expected \"2 failed today\" matching the sidebar badge regardless of filters, got: %s", body)
+	}
+	var counted bool
+	for _, req := range api.listBackupsReqs {
+		if req.Status == "failed" && req.ServerGameConfigId == 0 && req.PageSize == 100 {
+			counted = true
+		}
+	}
+	if !counted {
+		t.Errorf("expected the count to read the same unfiltered failed-runs page as the sidebar, got requests %+v", api.listBackupsReqs)
+	}
+
+	api.listBackupsResp = &manmanpb.ListBackupsResponse{Backups: failed[2:]}
+	if _, body := renderBackupsPageHTTP(t, api, ""); strings.Contains(body, "failed today") {
+		t.Errorf("expected no failed-today badge when nothing failed today")
+	}
+}
+
+// Back up now offers each deployment once per backup schedule on its config,
+// naming the volume only when there is more than one.
+func TestHandleBackupsPage_BackUpNowPairsDeploymentsWithSchedules(t *testing.T) {
+	api := baseBackupsFleetFixture()
+	api.listBackupsResp = &manmanpb.ListBackupsResponse{}
+	api.backupConfigItems = append(api.backupConfigItems, &manmanpb.BackupConfigListItem{
+		Config: &manmanpb.BackupConfig{BackupConfigId: 3, VolumeId: 503}, VolumeName: "Configs", GameConfigId: 900, GameConfigName: "Survival",
+	})
+
+	_, body := renderBackupsPageHTTP(t, api, "")
+	for _, want := range []string{
+		`value="55"> <input type="hidden" name="backup_config_id" value="1"> <input type="hidden" name="from" value="runs"> <button type="submit" class="w-full text-left">Survival on Alpha / World Data</button>`,
+		`value="55"> <input type="hidden" name="backup_config_id" value="3"> <input type="hidden" name="from" value="runs"> <button type="submit" class="w-full text-left">Survival on Alpha / Configs</button>`,
+		`value="66"> <input type="hidden" name="backup_config_id" value="2"> <input type="hidden" name="from" value="runs"> <button type="submit" class="w-full text-left">Creative on Beta</button>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected Back up now choice %q, got: %s", want, body)
+		}
+	}
+	if strings.Contains(body, `value="66"> <input type="hidden" name="backup_config_id" value="1">`) {
+		t.Errorf("expected no choice pairing a deployment with another config's schedule")
+	}
+}
+
+// A failed scheduled run's pane offers Retry, its schedule's editor, and the
+// last good backup of the same deployment volume with its download.
+func TestHandleBackupsPage_SelectedFailedRunShowsRetryScheduleAndLastGood(t *testing.T) {
+	api := baseBackupsFleetFixture()
+	api.backupConfigItems[0].GameId = 9000
+	api.backupConfigItems[0].Config.CadenceMinutes = 60
+	api.backupConfigItems[0].Config.BackupPath = "/data/world"
+	api.backupsByID = map[int64]*manmanpb.Backup{
+		3: {BackupId: 3, ServerGameConfigId: 55, VolumeId: 501, BackupConfigId: 1, Status: "failed", TriggerSource: "scheduled", ErrorMessage: "disk full"},
+	}
+	api.listBackupsResp = &manmanpb.ListBackupsResponse{Backups: []*manmanpb.Backup{
+		{BackupId: 2, ServerGameConfigId: 55, VolumeId: 501, Status: "completed", S3Url: "s3://b/2.tar.gz", SizeBytes: 212 << 20},
+	}}
+
+	code, body := renderBackupsPageHTTP(t, api, "run=3&status=failed")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", code, body)
+	}
+	for _, want := range []string{
+		"data-backup-run-context>Survival on Alpha / World Data</div>",
+		`data-backup-run-error>disk full</div>`,
+		`<button type="submit" class="btn btn-sm btn-soft btn-success">Retry now</button>`,
+		`href="/games/9000/configs/900/volumes"`,
+		"<dd>Scheduled, every 1h</dd>",
+		`/data/world</dd>`,
+		`<a href="/backups?status=failed" class="btn btn-sm btn-ghost btn-square ml-auto" aria-label="Close"`,
+		"Last good backup:",
+		`<a href="/backups/runs/2/download" class="btn btn-sm btn-ghost" data-backup-download>Download</a>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in the failed run pane, got: %s", want, body)
+		}
+	}
+	var lookedUp bool
+	for _, req := range api.listBackupsReqs {
+		if req.ServerGameConfigId == 55 && req.VolumeId == 501 && req.Status == "completed" && req.PageSize == 1 {
+			lookedUp = true
+		}
+	}
+	if !lookedUp {
+		t.Errorf("expected the last good backup looked up by deployment, volume and completed status, got %+v", api.listBackupsReqs)
+	}
+}
+

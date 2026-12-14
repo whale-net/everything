@@ -75,8 +75,7 @@ var allowlistA = map[string]bool{
 	"pages/workshop_workspace.templ": true,
 
 	// Close-out (legacy layout retirement)
-	"pages/game_detail.templ":       true,
-	"pages/backup_run_detail.templ": true,
+	"pages/game_detail.templ": true,
 }
 
 // allowlistB: files still referencing components.Layout or HeroHeader (Check B).

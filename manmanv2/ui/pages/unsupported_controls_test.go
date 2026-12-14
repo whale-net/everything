@@ -69,9 +69,10 @@ var unsupportedFixtures = []unsupportedFixture{
 	{"backups run detail", func() templ.Component {
 		data := backupsWorkspaceFixture()
 		data.Selected = &BackupRunDetailData{
-			Backup:               &manmanpb.Backup{BackupId: 1, Status: "completed", TriggerSource: "manual"},
-			ServerGameConfigName: "Alpha",
-			VolumeName:           "World",
+			Backup:     &manmanpb.Backup{BackupId: 1, Status: "completed", TriggerSource: "manual"},
+			ConfigName: "Alpha",
+			ServerName: "host-01",
+			VolumeName: "World",
 		}
 		return BackupsWorkspacePage(data)
 	}},
