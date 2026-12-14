@@ -31,6 +31,7 @@ func deploymentPageFixture(tab DeploymentTab) DeploymentPageData {
 			{Key: "CFG_VAR", Value: "c", Source: components.SourceConfig, ConfigURL: "/games/1/configs/3#env-CFG_VAR"},
 			{Key: "OVR_VAR", Value: "d", Source: components.SourceDeploymentOverride},
 		},
+		Ports:    []DeploymentPortSetting{{ContainerPort: 2456, HostPort: 32456, Protocol: "UDP", Source: components.SourceDeploymentOverride}},
 		Volumes:  []DeploymentVolume{{Name: "world", VolumeType: "bind", ContainerPath: "/data", HostSubpath: "world"}},
 		Sessions: []DeploymentSessionRow{{SessionID: 91, Status: "crashed"}},
 		Row:      DeploymentRowData{ServerGameConfigID: 7, DisplayName: "vanilla (Valheim)"},
@@ -108,5 +109,30 @@ func TestDeploymentPage_LevelPath(t *testing.T) {
 		if !strings.Contains(body, href) {
 			t.Errorf("level path missing %s", href)
 		}
+	}
+}
+
+// The Settings tab edits port bindings: seeded with the saved set, saved as
+// one port_bindings_json write, with a random free-port suggestion.
+func TestDeploymentPage_PortsEditor(t *testing.T) {
+	body := renderDeploymentPage(t, deploymentPageFixture(DeploymentTabSettings))
+	start := strings.Index(body, `data-testid="deployment-ports-editor"`)
+	if start < 0 {
+		t.Fatalf("no ports editor on the Settings tab")
+	}
+	editor := body[start : start+strings.Index(body[start:], "</form>")]
+	for _, want := range []string{
+		`action="/sgc/7/update-ports"`,
+		`name="port_bindings_json"`,
+		`data-random-url="/sgc/7/random-port"`,
+		`&#34;container_port&#34;:2456,&#34;host_port&#34;:32456,&#34;protocol&#34;:&#34;UDP&#34;`,
+		">Add binding<", ">Random<", ">Remove<", ">Save port bindings<",
+	} {
+		if !strings.Contains(editor, want) {
+			t.Errorf("ports editor missing %s:\n%s", want, editor)
+		}
+	}
+	if strings.Contains(editor, "disabled") {
+		t.Errorf("ports editor controls must be enabled:\n%s", editor)
 	}
 }

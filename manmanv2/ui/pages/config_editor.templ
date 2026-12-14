@@ -11,10 +11,8 @@ import (
 // #2363 -- FR14, FR15): three tabs -- Basics, Environment, Volumes --
 // opened from GameDetail's Game Configurations table Edit control (#2273's
 // data-config-editor-trigger). Basics and Environment are editable and save
-// together as one explicit UpdateGameConfigRequest; Volumes is editable for
-// backup-config assignment inline (FR14/FR15, #2363) -- each volume-level
-// assign/edit/remove is its own immediate POST, not staged into the
-// Basics/Environment Save.
+// together as one explicit UpdateGameConfigRequest; the Volumes tab links
+// to the config volumes editor.
 //
 // This is rendered as a standalone HTML fragment (handleGameConfigEditor,
 // GET /games/{gameID}/configs/{configID}/editor), not through RenderTempl's
@@ -43,13 +41,6 @@ type ConfigEditorData struct {
 	// layer only (NFR5); it is never a deployment-level override, which is
 	// FR11's separate write path (#2274).
 	EnvVars []ConfigEditorEnvVar
-
-	// Volumes renders each volume plus its backup-config assignment, if
-	// any (FR14/FR15, #2363): inline assign/edit/remove controls, no
-	// navigation out of the Blade. Template/action management itself stays
-	// on the standalone BackupConfig surface (NFR4) -- BackupLinkURL below
-	// is the link out.
-	Volumes []ConfigEditorVolume
 
 	// Errors carries per-field validation messages from a rejected Save
 	// (FR10: validation errors are reported per field, block saving, and
@@ -81,50 +72,6 @@ type ConfigEditorData struct {
 type ConfigEditorEnvVar struct {
 	Key   string
 	Value string
-}
-
-// ConfigEditorVolume is one row of the Volumes tab: the six read-only
-// GameConfigVolume fields from WD4, plus VolumeID (needed to build the
-// inline backup-config routes below) and this volume's current
-// backup-config assignment, if any (FR14/FR15, #2363).
-type ConfigEditorVolume struct {
-	VolumeID      int64
-	Name          string
-	Description   string
-	ContainerPath string
-	HostSubpath   string
-	ReadOnly      bool
-	VolumeType    string
-
-	// Backup is the volume's current BackupConfig assignment, nil if none
-	// is assigned yet. schema note (#2363): BackupConfig.VolumeID is a
-	// required FK set once at creation -- there is no cross-volume
-	// reusable "template" row and no volume_id update path (see
-	// manmanv2/migrate/migrations/029_backup_configs.up.sql and
-	// manmanv2/api/handlers/backup_config.go's CreateBackupConfig /
-	// UpdateBackupConfig) -- so "assign" and "create, bound to this
-	// volume" are the same operation in this schema; "existing" in FR14
-	// only ever refers to a volume's own already-assigned config, edited
-	// in place, never a config picked up from another volume. The schema
-	// does allow more than one BackupConfig per volume ("many per
-	// GameConfigVolume" per the migration's own comment), but this tab's
-	// assign/edit/remove verbs are singular by design (FR14/FR15) -- if a
-	// volume already carries more than one (e.g. created before M6, or via
-	// the standalone surface), Backup below is the first one returned;
-	// the rest stay reachable and manageable only via the standalone
-	// BackupConfig surface link-out (NFR4).
-	Backup *ConfigEditorVolumeBackup
-}
-
-// ConfigEditorVolumeBackup is a volume's current backup-config assignment
-// (FR14/FR15, #2363): the volume-level settings this tab can edit inline.
-// Pre-backup actions and trigger/list/delete-a-backup stay on the
-// standalone surface (NFR4) -- not rendered here.
-type ConfigEditorVolumeBackup struct {
-	BackupConfigID int64
-	CadenceMinutes int32
-	BackupPath     string
-	Enabled        bool
 }
 
 // ConfigEditorErrors is the Save handler's per-field validation result
@@ -269,16 +216,6 @@ templ ConfigEditor(data ConfigEditorData) {
 				<button type="button" data-config-editor-cancel class="btn">Cancel</button>
 			</div>
 		</form>
-		<!--
-			Volumes (FR14/FR15, #2363): deliberately outside the Basics/
-			Environment form above, since each volume row's assign/edit/
-			remove control is its own form that posts immediately (see
-			handlers_config_editor_volumes.go), not staged into the
-			Basics/Environment Save. It is its own data-blade-section
-			(below), so an in-progress, not-yet-submitted edit here still
-			guards Blade dismissal (FR10) the same way Basics/Environment
-			does.
-		-->
 		<div
 			data-blade-tab-panel="volumes"
 			if data.ActiveTab != "volumes" {
@@ -286,104 +223,9 @@ templ ConfigEditor(data ConfigEditorData) {
 			}
 			class="mt-4"
 		>
-			<div data-blade-section="volumes" data-blade-dirty="false" class="space-y-4">
-				if len(data.Volumes) > 0 {
-					for _, vol := range data.Volumes {
-						<div class="border border-base-300 rounded-lg overflow-hidden" data-volume-row data-volume-id={ fmt.Sprintf("%d", vol.VolumeID) }>
-							<div class="bg-base-200 px-4 py-2 flex items-center justify-between gap-2">
-								<h4 class="text-sm font-semibold text-base-content">{ vol.Name }</h4>
-								<span class="text-xs text-base-content/60">{ vol.VolumeType }</span>
-							</div>
-							<div class="px-4 py-3 space-y-1">
-								if vol.Description != "" {
-									<p class="text-sm text-base-content">{ vol.Description }</p>
-								}
-								<p class="text-xs font-mono text-base-content/70">{ vol.ContainerPath } &#8592; { vol.HostSubpath }</p>
-								<p class="text-xs text-base-content/60">
-									if vol.ReadOnly {
-										Read-only
-									} else {
-										Read-write
-									}
-								</p>
-							</div>
-							<div class="border-t border-base-300 px-4 py-3">
-								<h5 class="text-xs font-semibold uppercase tracking-wide text-base-content/60 mb-2">Backup Config</h5>
-								if vol.Backup != nil {
-									<form
-										hx-post={ fmt.Sprintf("/games/%d/configs/%d/volumes/%d/backup-config/edit", data.GameID, data.ConfigID, vol.VolumeID) }
-										hx-target={ "#" + configEditorBladeID(data.ConfigID) }
-										hx-swap="outerHTML"
-										class="flex flex-wrap gap-2 items-end"
-										data-volume-backup-edit-form
-									>
-										<input type="hidden" name="backup_config_id" value={ fmt.Sprintf("%d", vol.Backup.BackupConfigID) }/>
-										<div>
-											<label class="block text-xs font-medium text-base-content mb-1">Path</label>
-											<input type="text" name="backup_path" value={ vol.Backup.BackupPath } class="input input-bordered input-sm w-28"/>
-										</div>
-										<div>
-											<label class="block text-xs font-medium text-base-content mb-1">Cadence (min)</label>
-											<input type="number" name="cadence_minutes" min="1" value={ fmt.Sprintf("%d", vol.Backup.CadenceMinutes) } class="input input-bordered input-sm w-24"/>
-										</div>
-										<div>
-											<label class="block text-xs font-medium text-base-content mb-1">Enabled</label>
-											<select name="enabled" class="select select-bordered select-sm w-20">
-												if vol.Backup.Enabled {
-													<option value="true" selected>Yes</option>
-													<option value="false">No</option>
-												} else {
-													<option value="true">Yes</option>
-													<option value="false" selected>No</option>
-												}
-											</select>
-										</div>
-										<button type="submit" class="btn btn-primary btn-sm" data-volume-backup-save>Save</button>
-									</form>
-									<form
-										hx-post={ fmt.Sprintf("/games/%d/configs/%d/volumes/%d/backup-config/remove", data.GameID, data.ConfigID, vol.VolumeID) }
-										hx-target={ "#" + configEditorBladeID(data.ConfigID) }
-										hx-swap="outerHTML"
-										class="mt-2"
-										data-volume-backup-remove-form
-									>
-										<input type="hidden" name="backup_config_id" value={ fmt.Sprintf("%d", vol.Backup.BackupConfigID) }/>
-										<button type="submit" class="btn btn-error btn-xs" data-volume-backup-remove>Remove</button>
-									</form>
-								} else {
-									<form
-										hx-post={ fmt.Sprintf("/games/%d/configs/%d/volumes/%d/backup-config/assign", data.GameID, data.ConfigID, vol.VolumeID) }
-										hx-target={ "#" + configEditorBladeID(data.ConfigID) }
-										hx-swap="outerHTML"
-										class="flex flex-wrap gap-2 items-end"
-										data-volume-backup-assign-form
-									>
-										<div>
-											<label class="block text-xs font-medium text-base-content mb-1">Path</label>
-											<input type="text" name="backup_path" value="." placeholder="." class="input input-bordered input-sm w-28"/>
-										</div>
-										<div>
-											<label class="block text-xs font-medium text-base-content mb-1">Cadence (min)</label>
-											<input type="number" name="cadence_minutes" min="1" value="1440" class="input input-bordered input-sm w-24"/>
-										</div>
-										<div>
-											<label class="block text-xs font-medium text-base-content mb-1">Enabled</label>
-											<select name="enabled" class="select select-bordered select-sm w-20">
-												<option value="true" selected>Yes</option>
-												<option value="false">No</option>
-											</select>
-										</div>
-										<button type="submit" class="btn btn-primary btn-sm" data-volume-backup-assign>Assign backup config</button>
-									</form>
-								}
-							</div>
-						</div>
-					}
-				} else {
-					<p class="text-sm text-base-content/60">No volumes configured.</p>
-				}
-			</div>
-			<div class="mt-4 flex items-center justify-end gap-2">
+			<p class="text-sm text-base-content/70 mb-3">Volumes and their backup schedules are edited together in the volumes editor.</p>
+			<div class="flex items-center justify-end gap-2">
+				<a href={ templ.SafeURL(components.ConfigVolumesEditorURL(data.GameID, data.ConfigID)) } class="btn btn-sm btn-primary" data-config-editor-volumes-link>Edit volumes</a>
 				<a href={ templ.URL(data.BackupLinkURL) } class="link link-primary text-sm">Manage backups</a>
 			</div>
 		</div>
@@ -401,13 +243,8 @@ templ ConfigEditor(data ConfigEditorData) {
 
   var tabStrip = root.querySelector('[data-blade-tabs]');
   var panels = root.querySelectorAll('[data-blade-tab-panel]');
-  // Two independently dirty-tracked sections (FR10): Basics/Environment
-  // (staged, saved together via the form's own Save) and Volumes
-  // (#2363, FR14/FR15 -- each row's assign/edit/remove submits
-  // immediately, but an in-progress, not-yet-submitted edit still marks
-  // this section dirty so Blade dismissal still guards it).
+  // Basics/Environment is dirty-tracked (FR10), staged and saved together.
   var basicsEnvSection = root.querySelector('[data-blade-section="basics-environment"]');
-  var volumesSection = root.querySelector('[data-blade-section="volumes"]');
 
   // Tab switching (FR10): show/hide only, never an htmx swap -- every
   // panel already holds its own entered values, and toggling `hidden`
@@ -436,7 +273,7 @@ templ ConfigEditor(data ConfigEditorData) {
 
   // Dirty tracking (FR10): each section marks itself dirty on its first
   // accumulated edit -- typing in a field, adding/removing an Environment
-  // row, or starting to fill in a Volumes assign/edit form -- and only
+  // row -- and only
   // Blade's own dismiss() ever reads the flag back off.
   function markDirty(section) {
     if (section) section.setAttribute('data-blade-dirty', 'true');
@@ -445,10 +282,6 @@ templ ConfigEditor(data ConfigEditorData) {
   if (basicsEnvSection) {
     basicsEnvSection.addEventListener('input', function() { markDirty(basicsEnvSection); });
     basicsEnvSection.addEventListener('change', function() { markDirty(basicsEnvSection); });
-  }
-  if (volumesSection) {
-    volumesSection.addEventListener('input', function() { markDirty(volumesSection); });
-    volumesSection.addEventListener('change', function() { markDirty(volumesSection); });
   }
 
   // Environment row add/remove (mirrors blade.templ's own <template>

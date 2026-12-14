@@ -12,7 +12,7 @@ Active game server orchestration platform. Split-plane architecture: cloud contr
 
 ## Components
 
-- [ui/README.md](ui/README.md) — UI overview and handler patterns
+- [ui/README.md](ui/README.md) — UI overview, handler patterns, and the M10 page structure (each page/state with its render tests and the unsupported-control scan)
 - [ui/ROUTES.md](ui/ROUTES.md) — Inventory of every UI route and sub-route with its M10 workspace home (enforced by `routes_audit_test.go`)
 - [ui/DESIGN_SYSTEM.md](ui/DESIGN_SYSTEM.md) — HTMX + Go template design system and component library
 - [ui/design/wireframes/README.md](ui/design/wireframes/README.md) — Clickable design wireframes for the UI redesign (assembled by `//tools/wireframe`)

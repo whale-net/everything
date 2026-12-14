@@ -92,12 +92,10 @@ Columns:
 | `/backups/configs/` | GET, POST | `handleBackupConfigActionsRoute` | Pre-backup action ordering (see below) | mutation | Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html); volumes editor, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
 | `/sgc/` | GET, POST | `handleSGCRoutes` | Legacy deployment (SGC) sub-routes (see below) | redirect | retired -> redirect to /games?expand={game}; live sub-routes listed below |
 | `/deployments` | GET | `handleDeploymentsListRedirect` | Deployment list alias | redirect | retired -> redirect to /games ([10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
-| `/deployments/` | GET, POST | `handleDeploymentRoutes` | `/deployments/{sgc_id}`: Deployment page (`?tab=settings\|sessions`); POST `/deployments/{sgc_id}/env/override`, `/env/revert` (deployment-level env patch), `/backup` (back up now) | page | Deployment page, [30-deployment](design/wireframes-spa/screens/30-deployment.html), [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html), [32-deployment-sessions](design/wireframes-spa/screens/32-deployment-sessions.html) |
-| `/deployment-settings/` | GET, POST | `handleDeploymentSettingsRoutes` | Deployment settings blade sections (see below) | fragment | Deployment Settings tab, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
+| `/deployments/` | GET, POST | `handleDeploymentRoutes` | `/deployments/{sgc_id}`: Deployment page (`?tab=settings\|sessions`); POST `/deployments/{sgc_id}/env/override`, `/env/revert` (deployment-level env patch), `/backup` (back up now); GET/POST `/deployments/{sgc_id}/patches/{strategy_id}` (`handleDeploymentPatchesEditor`, deployment-level config-file patch editor) | page | Deployment page, [30-deployment](design/wireframes-spa/screens/30-deployment.html), [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html), [32-deployment-sessions](design/wireframes-spa/screens/32-deployment-sessions.html), [26-deployment-patches](design/wireframes-spa/screens/26-deployment-patches.html) |
+| `/deployment-settings/` | GET, POST | `handleDeploymentSettingsRedirect` | Retired Deployment Settings blade fragments (env, ports, ports save) | redirect | retired -> redirect to /deployments/{id}?tab=settings (Deployment Settings tab, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html)); no id -> /games |
 | `/backup-configs/create` | POST | `handleBackupConfigCreate` | Create backup config for a volume | mutation | Volumes editor backup schedule, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html); Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html) |
 | `/backup-configs/` | POST | `handleBackupConfigDelete` | `/backup-configs/{id}/delete`: delete backup config | mutation | Volumes editor backup schedule, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html); Backups Schedules tab, [61-backup-schedules](design/wireframes-spa/screens/61-backup-schedules.html) |
-| `/api/dashboard-summary` | GET | `handleDashboardSummary` | Dashboard summary counts | fragment | retired -> folded into sidebar/top-bar attention counts ([10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
-| `/api/dashboard-sessions` | GET | `handleDashboardSessions` | Dashboard running sessions | fragment | retired -> folded into Activity Live now ([40-activity](design/wireframes-spa/screens/40-activity.html)) |
 | `GET /link/whagent` | GET | `handleShow` | whagent-net identity link prompt | auth/infra | internal fragment kept (entered from whagent-net; only when WHAGENT_UI_* set) |
 | `POST /link/whagent/confirm` | POST | `handleConfirm` | Confirm identity link | auth/infra | internal fragment kept |
 | `GET /link/whagent/complete` | GET | `handleComplete` | Link outcome after consent | auth/infra | internal fragment kept |
@@ -117,8 +115,7 @@ Dispatched on `pathParts[2]`; anything else renders the Game detail page.
 | `/games/{id}` | GET | `handleGameDetail` | Game detail page | page | Game page, [15-game](design/wireframes-spa/screens/15-game.html); quick look [14-fleet-game](design/wireframes-spa/screens/14-fleet-game.html) |
 | `/games/{id}/edit` | POST | `handleGameEdit` | Save game name/defaults | mutation | Game page header Edit, [15-game](design/wireframes-spa/screens/15-game.html) |
 | `/games/{id}/delete` | POST, DELETE | `handleGameDelete` | Delete game | mutation | Game page danger zone, [15-game](design/wireframes-spa/screens/15-game.html) |
-| `/games/{id}/actions` | GET, POST | `handleGameActions` | Game action list; POST `operation`=create/update/delete | mutation | Actions editor (game level), [21-config-actions](design/wireframes-spa/screens/21-config-actions.html) opened from [15-game](design/wireframes-spa/screens/15-game.html) |
-| `/games/{id}/actions/edit/{action_id}` | GET | `handleGameActions` -> `handleActionEditForm` | Edit-one-action form | fragment | Actions editor (game level), [21-config-actions](design/wireframes-spa/screens/21-config-actions.html) |
+| `/games/{id}/actions` | GET, POST | `handleGameActions` -> `handleActionsEditor` | Game actions editor; GET `?fragment=form` reloads the form, POST saves the whole scope with `expected_version` (or applies a structural `op`) | mutation | Actions editor (game level), [21-config-actions](design/wireframes-spa/screens/21-config-actions.html) opened from [15-game](design/wireframes-spa/screens/15-game.html) |
 | `/games/{id}/overview` | GET, POST | `handleGameOverview` | Game overview text view/edit | fragment | Game page overview, [15-game](design/wireframes-spa/screens/15-game.html) |
 | `/games/{id}/workshop-panel` | GET | `handleGameWorkshopPanel` | Game workshop libraries/presets panel | fragment | Game page Workshop section, [15-game](design/wireframes-spa/screens/15-game.html) |
 | `/games/{id}/presets/create` | POST | `handleCreateAddonPathPreset` | Add addon path preset | mutation | Game page Workshop section, [15-game](design/wireframes-spa/screens/15-game.html) |
@@ -138,13 +135,11 @@ Dispatched on `pathParts[4]`; `new`/`create` as the config id, else the Config d
 | `/games/{id}/configs/{cid}/deploy` | POST | `handleGameConfigDeploy` | Create a deployment of this config on a host | mutation | Config page / config quick look "Deploy", [20-config](design/wireframes-spa/screens/20-config.html), [11-fleet-config](design/wireframes-spa/screens/11-fleet-config.html) |
 | `/games/{id}/configs/{cid}/update-env` | POST | `handleGameConfigUpdateEnv` | Save config env template | mutation | Config page Environment, [20-config](design/wireframes-spa/screens/20-config.html) |
 | `/games/{id}/configs/{cid}/delete` | POST, DELETE | `handleGameConfigDelete` | Delete config | mutation | Config page danger zone, [20-config](design/wireframes-spa/screens/20-config.html) |
-| `/games/{id}/configs/{cid}/actions` | GET, POST | `handleConfigActions` | Config action list; POST `operation`=create/update/delete | mutation | Actions editor (config level), [21-config-actions](design/wireframes-spa/screens/21-config-actions.html) |
-| `/games/{id}/configs/{cid}/actions/edit/{action_id}` | GET | `handleConfigActions` -> `handleActionEditForm` | Edit-one-action form | fragment | Actions editor (config level), [21-config-actions](design/wireframes-spa/screens/21-config-actions.html) |
-| `/games/{id}/configs/{cid}/editor` | GET, POST | `handleGameConfigEditor` | Config-file patch editor load/save | page | Patch editor, [24-config-patches](design/wireframes-spa/screens/24-config-patches.html) (conflict [25-config-patches-conflict](design/wireframes-spa/screens/25-config-patches-conflict.html)) |
-| `/games/{id}/configs/{cid}/volumes` | POST | `handleGameConfigVolumeCreate` | Create volume | mutation | Volumes editor, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
-| `/games/{id}/configs/{cid}/volumes/create` | POST | `handleGameConfigVolumeCreate` | Create volume | mutation | Volumes editor, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
-| `/games/{id}/configs/{cid}/volumes/{vid}` | POST, DELETE | `handleGameConfigVolumeDelete` | Delete volume | mutation | Volumes editor, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
-| `/games/{id}/configs/{cid}/volumes/{vid}/backup-config/{assign,edit,remove}` | POST | `handleConfigEditorVolumeBackupConfig` | Attach/edit/detach a volume backup schedule | mutation | Volumes editor backup schedule, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
+| `/games/{id}/configs/{cid}/actions` | GET, POST | `handleConfigActions` -> `handleActionsEditor` | Config actions editor with inherited game actions (override, hide, reorder); same GET/POST shape as the game level | mutation | Actions editor (config level), [21-config-actions](design/wireframes-spa/screens/21-config-actions.html) |
+| `/games/{id}/configs/{cid}/editor` | GET, POST | `handleGameConfigEditor` | Legacy Config Editor blade load/save | fragment | superseded by the Config page and its editors, [20-config](design/wireframes-spa/screens/20-config.html) |
+| `/games/{id}/configs/{cid}/patches/{strategy_id}` | GET, POST | `handleConfigPatchesEditor` | Config-file patch editor (config level): load, save one file's patches as one scope; without `{strategy_id}` opens the first file | page | Patch editor, [24-config-patches](design/wireframes-spa/screens/24-config-patches.html) (conflict [25-config-patches-conflict](design/wireframes-spa/screens/25-config-patches-conflict.html)) |
+| `/games/{id}/configs/{cid}/volumes` | GET, POST | `handleConfigVolumesEditor` | Volumes editor: GET loads the whole volume scope, POST saves it with `expected_version` | page | Volumes editor, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
+| `/games/{id}/configs/{cid}/volumes/...` | any | `redirectToConfigVolumesEditor` | Retired per-volume create/delete/backup-config routes; 303 (or `HX-Redirect`) to the volumes editor | redirect | Volumes editor, [22-config-volumes](design/wireframes-spa/screens/22-config-volumes.html) |
 | `/games/{id}/configs/{cid}/libraries/available` | GET | `handleGameConfigAvailableLibraries` | Library picker options | fragment | Config page Workshop libraries, [20-config](design/wireframes-spa/screens/20-config.html) |
 | `/games/{id}/configs/{cid}/libraries/add` | POST | `handleGameConfigLibraryAdd` | Attach library to config | mutation | Config page Workshop libraries, [20-config](design/wireframes-spa/screens/20-config.html) |
 | `/games/{id}/configs/{cid}/libraries/{lid}/remove` | POST | `handleGameConfigLibraryRemove` | Detach library from config | mutation | Config page Workshop libraries, [20-config](design/wireframes-spa/screens/20-config.html) |
@@ -174,27 +169,27 @@ Path is `/sessions/deployments/{sgc_id}/{verb}`; re-renders the deployment row.
 
 ### `/sgc/` -- `handleSGCRoutes`
 
-Deployment-scoped mutations still addressed by SGC id; any other `/sgc/*` path redirects.
+Only back-up-now is still served under `/sgc/`; the retired Deployment Settings blade writes redirect to the Settings tab and any other `/sgc/*` path redirects to the Games tree.
 
 | Pattern | Method(s) | Handler | Operation | Kind | M10 home |
 |---------|-----------|---------|-----------|------|----------|
-| `/sgc/{id}/backup/trigger` | POST | `handleTriggerBackup` | Back up a deployment now | mutation | Deployment page "Back up now", [30-deployment](design/wireframes-spa/screens/30-deployment.html); Settings volumes, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
-| `/sgc/{id}/update-ports` | POST | `handleSGCUpdatePorts` | Save deployment port bindings | mutation | Deployment Settings ports, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
-| `/sgc/{id}/random-port` | GET | `handleSGCRandomPort` | Suggest a free host port | fragment | internal fragment kept (Deployment Settings ports, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html)) |
-| `/sgc/{id}/env/set` | POST | `handleSGCEnvSet` | Set deployment env override | mutation | Deployment Settings environment "Override here", [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
-| `/sgc/{id}/env/remove` | POST | `handleSGCEnvRemove` | Remove deployment env override | mutation | Deployment Settings environment, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
-| `/sgc/{id}/env/edit` | GET | `handleSGCEnvEdit` | Env override edit form | fragment | Deployment Settings environment, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
+| `/sgc/{id}/backup/trigger` | POST | `handleTriggerBackup` | Back up a deployment now | mutation | Games tree deployment row / quick look "Back up now", [10-fleet](design/wireframes-spa/screens/10-fleet.html), [12-fleet-paired](design/wireframes-spa/screens/12-fleet-paired.html) (the Deployment page posts `/deployments/{sgc_id}/backup`) |
+| `/sgc/{id}/update-ports` | POST | `handleSGCUpdatePorts` | Save deployment port bindings | mutation | Deployment page Settings tab Port bindings editor, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
+| `/sgc/{id}/random-port` | GET | `handleSGCRandomPort` | Suggest a free in-range host port | fragment | internal fragment kept (Deployment page Settings tab Port bindings "Random", [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html)) |
+| `/sgc/{id}/env/set` | POST | `redirectToDeploymentSettingsTab` | Retired blade env override set | redirect | retired -> redirect to /deployments/{id}?tab=settings (Deployment Settings tab, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html)) |
+| `/sgc/{id}/env/remove` | POST | `redirectToDeploymentSettingsTab` | Retired blade env override remove | redirect | retired -> redirect to /deployments/{id}?tab=settings (Deployment Settings tab, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html)) |
+| `/sgc/{id}/env/edit` | GET | `redirectToDeploymentSettingsTab` | Retired blade env override edit form | redirect | retired -> redirect to /deployments/{id}?tab=settings (Deployment Settings tab, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html)) |
 | `/sgc/`, `/sgc/{id}`, other | GET | `handleDeploymentsListRedirect` / `handleSGCDetailRedirect` | Legacy SGC pages | redirect | retired -> redirect to /games or /games?expand={game} ([10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
 
-### `/deployment-settings/` -- `handleDeploymentSettingsRoutes`
+### `/deployment-settings/` -- `handleDeploymentSettingsRedirect`
 
-Anything else is 404.
+Every path redirects (GET 301, other methods 303); nothing is rendered or written.
 
 | Pattern | Method(s) | Handler | Operation | Kind | M10 home |
 |---------|-----------|---------|-----------|------|----------|
-| `/deployment-settings/{sgc_id}/env` | GET | `handleDeploymentSettingsEnv` | Effective env with source badges | fragment | Deployment Settings environment, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
-| `/deployment-settings/{sgc_id}/ports` | GET | `handleDeploymentSettingsPorts` | Ports section | fragment | Deployment Settings ports, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
-| `/deployment-settings/{sgc_id}/ports/save` | POST | `handleDeploymentSettingsPortsSave` | Save ports | mutation | Deployment Settings ports, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
+| `/deployment-settings/{sgc_id}/env` | GET | `handleDeploymentSettingsRedirect` | Retired blade env section | redirect | retired -> redirect to /deployments/{id}?tab=settings (Deployment Settings tab, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html)) |
+| `/deployment-settings/{sgc_id}/ports` | GET | `handleDeploymentSettingsRedirect` | Retired blade ports section | redirect | retired -> redirect to /deployments/{id}?tab=settings (Deployment Settings tab, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html)) |
+| `/deployment-settings/{sgc_id}/ports/save` | POST | `handleDeploymentSettingsRedirect` | Retired blade ports save | redirect | retired -> redirect to /deployments/{id}?tab=settings (Deployment Settings tab, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html)) |
 
 ### `/infrastructure/` -- `handleInfrastructureAction`
 
@@ -268,3 +263,14 @@ serve MCP clients, not the operator UI; none has an M10 screen.
 | `GET /authorize` | GET | `auth.Provider` (gated by `grantflow.Consent`) | Authorize, consent gate | auth/infra | internal fragment kept (MCP OAuth) |
 | `POST /token` | POST | `auth.Provider` | Token exchange | auth/infra | internal fragment kept (MCP OAuth) |
 | `GET /mcp/consent/callback` | GET | `grantflow.Consent.HandleCallback` | Keycloak consent callback | auth/infra | internal fragment kept (MCP OAuth) |
+
+## Removed routes
+
+Retired with the Dashboard and no longer registered (requests fall through to
+the `/` catch-all and 404):
+
+- `GET /api/dashboard-summary` -- Dashboard summary counts; superseded by the
+  sidebar/top-bar attention counts (Games tree,
+  [10-fleet](design/wireframes-spa/screens/10-fleet.html)).
+- `GET /api/dashboard-sessions` -- Dashboard running sessions; superseded by
+  Activity Live now ([40-activity](design/wireframes-spa/screens/40-activity.html)).

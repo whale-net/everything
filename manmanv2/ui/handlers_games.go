@@ -335,14 +335,9 @@ func buildGameDeploymentRow(game *manmanpb.Game, cfg *manmanpb.GameConfig, serve
 		},
 		Connect: components.BuildConnectAddressView(server.GetHostPublicAddress(), d.GetPortBindings()),
 		LogsURL: logsURL,
-		// The config-level Actions management page (C23/M3): the existing
-		// Actions surface FR6 links out to, per decision 8 (not reshaped,
-		// not inlined, not a Config Editor tab). There is no routed
-		// deployment-level (server_game_config) Actions page today --
-		// categorizeActions in handlers_actions.go builds that URL shape for
-		// display only, main.go never registers a handler for it -- so this
-		// links to the one that is actually routed and already shows this
-		// deployment's config-level (and inherited game-level) actions.
+		// The config-level actions editor: there is no deployment-level
+		// actions page, so this links to the config's, which also shows
+		// the inherited game-level actions.
 		ActionsURL: fmt.Sprintf("/games/%d/configs/%d/actions", game.GetGameId(), cfg.GetConfigId()),
 	}
 }
@@ -605,6 +600,14 @@ func (app *App) handleGameConfigDetail(w http.ResponseWriter, r *http.Request, g
 		case "actions":
 			app.handleConfigActions(w, r)
 			return
+		case "patches":
+			// /games/{id}/configs/{config_id}/patches[/{strategy_id}]
+			strategyIDStr := ""
+			if len(pathParts) > 5 {
+				strategyIDStr = pathParts[5]
+			}
+			app.handleConfigPatchesEditor(w, r, gameIDStr, configIDStr, strategyIDStr)
+			return
 		case "editor":
 			// Config Editor blade (#2276, FR13): GET fetches the blade
 			// fragment, POST validates and saves. See
@@ -612,36 +615,14 @@ func (app *App) handleGameConfigDetail(w http.ResponseWriter, r *http.Request, g
 			app.handleGameConfigEditor(w, r, gameIDStr, configIDStr)
 			return
 		case "volumes":
-			// Handle volume routes
+			// GET/POST on the bare path is the volumes editor; the retired
+			// per-volume create/delete/backup-config routes redirect to it.
 			if len(pathParts) > 5 {
-				// /games/{id}/configs/{config_id}/volumes/{action_or_volume_id}
-				actionOrVolumeID := pathParts[5]
-				if actionOrVolumeID == "create" {
-					app.handleGameConfigVolumeCreate(w, r, gameIDStr, configIDStr)
-					return
-				}
-				if len(pathParts) > 6 && pathParts[6] == "backup-config" {
-					// /games/{id}/configs/{config_id}/volumes/{volume_id}/backup-config/{assign|edit|remove}
-					// (FR14/FR15, #2363: Config Editor Volumes tab inline
-					// backup-config assign/edit/remove -- see
-					// handlers_config_editor_volumes.go.)
-					action := ""
-					if len(pathParts) > 7 {
-						action = pathParts[7]
-					}
-					app.handleConfigEditorVolumeBackupConfig(w, r, gameIDStr, configIDStr, actionOrVolumeID, action)
-					return
-				}
-				// Assume it's a volume_id for delete
-				app.handleGameConfigVolumeDelete(w, r, gameIDStr, configIDStr, actionOrVolumeID)
+				app.redirectToConfigVolumesEditor(w, r, gameIDStr, configIDStr)
 				return
-			} else {
-				// POST to /games/{id}/configs/{config_id}/volumes (create)
-				if r.Method == http.MethodPost {
-					app.handleGameConfigVolumeCreate(w, r, gameIDStr, configIDStr)
-					return
-				}
 			}
+			app.handleConfigVolumesEditor(w, r, gameIDStr, configIDStr)
+			return
 		case "libraries":
 			// GC-level Workshop library routes (task #2367, FR8/FR9):
 			//   GET  /games/{id}/configs/{config_id}/libraries/available
@@ -976,77 +957,6 @@ func (app *App) handleGameConfigUpdateEnv(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		log.Printf("Error updating env template: %v", err)
 		http.Error(w, "Failed to update env template", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("HX-Redirect", "/games/"+gameIDStr+"/configs/"+configIDStr)
-	w.WriteHeader(http.StatusOK)
-}
-
-// Volume CRUD handlers
-
-func (app *App) handleGameConfigVolumeCreate(w http.ResponseWriter, r *http.Request, gameIDStr, configIDStr string) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	configID, err := strconv.ParseInt(configIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid config ID", http.StatusBadRequest)
-		return
-	}
-
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form data", http.StatusBadRequest)
-		return
-	}
-
-	name := strings.TrimSpace(r.FormValue("name"))
-	description := strings.TrimSpace(r.FormValue("description"))
-	containerPath := strings.TrimSpace(r.FormValue("container_path"))
-	hostSubpath := strings.TrimSpace(r.FormValue("host_subpath"))
-	volumeType := strings.TrimSpace(r.FormValue("volume_type"))
-	readOnly := r.FormValue("read_only") == "true"
-
-	if name == "" || containerPath == "" {
-		http.Error(w, "Name and container path are required", http.StatusBadRequest)
-		return
-	}
-
-	if volumeType == "" {
-		volumeType = "bind"
-	}
-
-	ctx := r.Context()
-	_, err = app.grpc.CreateGameConfigVolume(ctx, configID, name, description, containerPath, hostSubpath, readOnly, volumeType)
-	if err != nil {
-		log.Printf("Error creating volume: %v", err)
-		http.Error(w, "Failed to create volume", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("HX-Redirect", "/games/"+gameIDStr+"/configs/"+configIDStr)
-	w.WriteHeader(http.StatusOK)
-}
-
-func (app *App) handleGameConfigVolumeDelete(w http.ResponseWriter, r *http.Request, gameIDStr, configIDStr, volumeIDStr string) {
-	if r.Method != http.MethodDelete {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	volumeID, err := strconv.ParseInt(volumeIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid volume ID", http.StatusBadRequest)
-		return
-	}
-
-	ctx := r.Context()
-	err = app.grpc.DeleteGameConfigVolume(ctx, volumeID)
-	if err != nil {
-		log.Printf("Error deleting volume: %v", err)
-		http.Error(w, "Failed to delete volume", http.StatusInternalServerError)
 		return
 	}
 

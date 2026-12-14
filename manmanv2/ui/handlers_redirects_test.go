@@ -25,7 +25,7 @@ import (
 
 // fakeRedirectAPIClient is a dedicated fake for this file, mirroring the
 // established per-file-fake convention (handlers_sgc_env_test.go,
-// handlers_deployment_settings_test.go, deployment_actions_acceptance_test.go
+// deployment_actions_acceptance_test.go
 // each keep their own rather than sharing handlers_sgc_test.go's
 // fakeManManAPIClient) -- this one's shape (configurable SGC -> GameConfig
 // -> Game hop, with independent per-hop error injection) is specific to
@@ -539,5 +539,41 @@ func TestAC6_EveryRegisteredRouteReachable(t *testing.T) {
 				t.Errorf("probe %q for registered pattern %q resolved to pattern %q instead -- a broader route is swallowing it", probe, pattern, gotPattern)
 			}
 		})
+	}
+}
+
+// Retired Deployment Settings blade fragments and /sgc/ blade writes go to
+// the Deployment page's Settings tab; a missing or bad id goes to /games.
+func TestRetiredDeploymentSettingsURLs_RedirectToSettingsTab(t *testing.T) {
+	_, mux := newRedirectTestApp(t, &fakeRedirectAPIClient{})
+	cases := []struct {
+		method, path, want string
+		code               int
+	}{
+		{http.MethodGet, "/deployment-settings/7/env", "/deployments/7?tab=settings", http.StatusMovedPermanently},
+		{http.MethodGet, "/deployment-settings/7/ports", "/deployments/7?tab=settings", http.StatusMovedPermanently},
+		{http.MethodGet, "/deployment-settings/7", "/deployments/7?tab=settings", http.StatusMovedPermanently},
+		{http.MethodPost, "/deployment-settings/7/ports/save", "/deployments/7?tab=settings", http.StatusSeeOther},
+		{http.MethodGet, "/deployment-settings/", "/games", http.StatusMovedPermanently},
+		{http.MethodGet, "/deployment-settings/abc/env", "/games", http.StatusMovedPermanently},
+		{http.MethodGet, "/sgc/7/env/edit?key=A", "/deployments/7?tab=settings", http.StatusMovedPermanently},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != tc.code || w.Header().Get("Location") != tc.want {
+			t.Errorf("%s %s = %d %q, want %d %q", tc.method, tc.path, w.Code, w.Header().Get("Location"), tc.code, tc.want)
+		}
+	}
+}
+
+// The retired dashboard fragments are no longer served.
+func TestDashboardFragments_Retired(t *testing.T) {
+	_, mux := newRedirectTestApp(t, &fakeRedirectAPIClient{})
+	for _, path := range []string{"/api/dashboard-summary", "/api/dashboard-sessions"} {
+		if w := doRedirectGet(mux, path); w.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", path, w.Code)
+		}
 	}
 }
