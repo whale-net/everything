@@ -319,22 +319,22 @@ func TestBackupRunWhen_RecentRelativeOlderByDay(t *testing.T) {
 func TestBackupsWorkspacePage_SchedulesTabLinksViaVolumesEditorHelper(t *testing.T) {
 	data := backupsWorkspaceFixture()
 	data.Tab = BackupsTabSchedules
-	data.Schedules = BackupSchedulesData{Items: []*manmanpb.BackupConfigListItem{
-		{Config: &manmanpb.BackupConfig{CadenceMinutes: 120, Enabled: true}, VolumeName: "World", GameId: 7, GameConfigId: 42, GameName: "Valheim", GameConfigName: "Survival"},
-		{Config: &manmanpb.BackupConfig{CadenceMinutes: 30}, VolumeName: "Saves", GameId: 8, GameConfigId: 43, GameName: "Rust", GameConfigName: "Vanilla"},
+	data.Schedules = BackupSchedulesData{Rows: []BackupScheduleRow{
+		{Item: &manmanpb.BackupConfigListItem{Config: &manmanpb.BackupConfig{BackupConfigId: 1, VolumeId: 70, CadenceMinutes: 120, Enabled: true}, VolumeName: "World", GameId: 7, GameConfigId: 42, GameName: "Valheim", GameConfigName: "Survival"}},
+		{Item: &manmanpb.BackupConfigListItem{Config: &manmanpb.BackupConfig{BackupConfigId: 2, VolumeId: 80, CadenceMinutes: 30}, VolumeName: "Saves", GameId: 8, GameConfigId: 43, GameName: "Rust", GameConfigName: "Vanilla"}},
 	}}
 	body := renderPage(t, BackupsWorkspacePage(data))
 
 	for _, want := range []string{
-		`href="` + components.ConfigVolumesEditorURL(7, 42) + `"`,
-		`href="` + components.ConfigVolumesEditorURL(8, 43) + `"`,
-		"Every 2h", "Every 30m", ">Active<", ">Disabled<", "Valheim / Survival", "data-backup-trigger",
+		`href="` + ConfigVolumeEditorURL(7, 42, 70) + `"`,
+		`href="` + ConfigVolumeEditorURL(8, 43, 80) + `"`,
+		">2h<", ">Off<", "Valheim /", ">Survival<", "data-backup-trigger",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expected %q in schedules tab, got: %s", want, body)
 		}
 	}
-	if n := strings.Count(body, "data-backup-schedule-row"); n != 2 {
+	if n := strings.Count(body, "data-backup-schedule-row="); n != 2 {
 		t.Errorf("expected 2 schedule rows, got %d", n)
 	}
 	if strings.Contains(body, `id="backup-runs-panel"`) {
@@ -349,5 +349,43 @@ func TestBackupSchedulesTab_EmptyAndErrorStates(t *testing.T) {
 	body := renderPage(t, BackupSchedulesTab(BackupSchedulesData{Err: "Failed to load schedules."}))
 	if !strings.Contains(body, "Failed to load schedules.") || strings.Contains(body, "<table") {
 		t.Errorf("expected inline error without table, got: %s", body)
+	}
+}
+
+func TestBackupScheduleCadence(t *testing.T) {
+	cases := []struct {
+		cfg  *manmanpb.BackupConfig
+		want string
+	}{
+		{&manmanpb.BackupConfig{CadenceMinutes: 30, Enabled: true}, "30m"},
+		{&manmanpb.BackupConfig{CadenceMinutes: 60, Enabled: true}, "60m"},
+		{&manmanpb.BackupConfig{CadenceMinutes: 90, Enabled: true}, "90m"},
+		{&manmanpb.BackupConfig{CadenceMinutes: 120, Enabled: true}, "2h"},
+		{&manmanpb.BackupConfig{CadenceMinutes: 360, Enabled: true}, "6h"},
+		{&manmanpb.BackupConfig{CadenceMinutes: 360}, "Off"},
+		{nil, "Off"},
+	}
+	for _, tc := range cases {
+		if got := BackupScheduleCadence(tc.cfg); got != tc.want {
+			t.Errorf("BackupScheduleCadence(%+v) = %q, want %q", tc.cfg, got, tc.want)
+		}
+	}
+}
+
+// A run still in flight shows only its badge; a finished one adds its age.
+func TestBackupSchedulesTab_LastRunBadge(t *testing.T) {
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	item := &manmanpb.BackupConfigListItem{Config: &manmanpb.BackupConfig{BackupConfigId: 1, VolumeId: 2, Enabled: true, CadenceMinutes: 60}, GameName: "Valheim", GameConfigName: "vanilla", GameId: 3, GameConfigId: 4}
+	data := BackupSchedulesData{Now: now, Rows: []BackupScheduleRow{
+		{Item: item, LastRun: &manmanpb.Backup{BackupId: 7, Status: "running", CreatedAt: now.Add(-time.Minute).Unix()}},
+	}}
+	body := renderPage(t, BackupSchedulesTab(data))
+	if !strings.Contains(body, `<span class="badge badge-sm badge-soft badge-warning">Running</span>`) || strings.Contains(body, "1m ago") {
+		t.Errorf("expected a bare Running badge, got: %s", body)
+	}
+	data.Rows[0].LastRun = &manmanpb.Backup{BackupId: 7, Status: "completed", CreatedAt: now.Add(-3 * time.Hour).Unix()}
+	body = renderPage(t, BackupSchedulesTab(data))
+	if !strings.Contains(body, `href="/backups?run=7"`) || !strings.Contains(body, ">Completed</span>") || !strings.Contains(body, ">3h ago</span>") {
+		t.Errorf("expected a Completed badge with its age linking to the run, got: %s", body)
 	}
 }

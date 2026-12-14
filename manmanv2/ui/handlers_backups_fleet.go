@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,18 +47,15 @@ func (app *App) renderBackupsWorkspace(w http.ResponseWriter, r *http.Request, s
 		data.Tab = pages.BackupsTabSchedules
 	}
 
+	now := shellNow()
+	fleet := app.loadBackupFleet(ctx)
+	data.BackupNow = fleet.backupNowOptions()
+
 	if data.Tab == pages.BackupsTabSchedules {
-		items, err := app.grpc.ListBackupConfigItems(ctx)
-		if err != nil {
-			log.Printf("ERROR: backups: failed to list backup schedules: %v", err)
-			data.Schedules.Err = "Failed to load backup schedules. Try again."
-		} else {
-			data.Schedules.Items = items
-		}
+		data.FailedToday = app.countBackupRunsFailedToday(ctx, now)
+		data.Schedules = app.buildBackupSchedulesData(ctx, parseBackupSchedulesFilter(r.URL.Query()), fleet, now)
 	} else {
 		filter := parseBackupRunsFilter(r)
-		now := shellNow()
-		fleet := app.loadBackupFleet(ctx)
 		if selectedID > 0 {
 			detail, found, err := app.buildBackupRunDetailData(ctx, selectedID, fleet)
 			if err != nil {
@@ -75,7 +73,6 @@ func (app *App) renderBackupsWorkspace(w http.ResponseWriter, r *http.Request, s
 		}
 		data.FailedToday = app.countBackupRunsFailedToday(ctx, now)
 		data.FilterOptions = fleet.filterOptions()
-		data.BackupNow = fleet.backupNowOptions()
 
 		resp, listErr := app.grpc.ListBackups(ctx, filter)
 		if listErr != nil {
@@ -395,6 +392,8 @@ func parseBackupRunID(path string) (int64, bool) {
 type backupFleet struct {
 	deployments []backupDeployment
 	schedules   []*manmanpb.BackupConfigListItem
+	// schedulesErr is the failed schedule lookup, if any.
+	schedulesErr error
 }
 
 // backupDeployment is one deployment (SGC) with its display names.
@@ -437,7 +436,10 @@ func (app *App) loadBackupFleet(ctx context.Context) backupFleet {
 			return fleet.deployments[i].label() < fleet.deployments[j].label()
 		})
 	}
-	fleet.schedules = app.backupSchedulesBestEffort(ctx)
+	fleet.schedules, fleet.schedulesErr = app.grpc.ListBackupConfigItems(ctx)
+	if fleet.schedulesErr != nil {
+		log.Printf("WARNING: backups: failed to list backup schedules: %v", fleet.schedulesErr)
+	}
 	return fleet
 }
 
@@ -534,6 +536,186 @@ func (f backupFleet) resolveRunNames(data *pages.BackupRunDetailData) {
 			data.ScheduleGameID, data.ScheduleGameConfigID = item.GameId, item.GameConfigId
 		}
 	}
+}
+
+// parseBackupSchedulesFilter reads the Schedules tab's ?config= and
+// ?state= filters; unknown values mean all.
+func parseBackupSchedulesFilter(q url.Values) pages.BackupSchedulesFilter {
+	var f pages.BackupSchedulesFilter
+	if id, err := strconv.ParseInt(q.Get("config"), 10, 64); err == nil && id > 0 {
+		f.GameConfigID = id
+	}
+	switch s := q.Get("state"); s {
+	case pages.BackupScheduleStateEnabled, pages.BackupScheduleStateOff:
+		f.State = s
+	}
+	return f
+}
+
+// backupScheduleMatches reports whether a schedule passes the tab's filter.
+func backupScheduleMatches(f pages.BackupSchedulesFilter, item *manmanpb.BackupConfigListItem) bool {
+	if f.GameConfigID > 0 && item.GameConfigId != f.GameConfigID {
+		return false
+	}
+	switch f.State {
+	case pages.BackupScheduleStateEnabled:
+		return item.Config.Enabled
+	case pages.BackupScheduleStateOff:
+		return !item.Config.Enabled
+	}
+	return true
+}
+
+// buildBackupSchedulesData assembles the Schedules tab: each matching
+// schedule with its pre-backup actions, newest run and deployed hosts, plus
+// the volumes no schedule covers. Lookups other than the schedule list
+// degrade per cell rather than failing the tab.
+func (app *App) buildBackupSchedulesData(ctx context.Context, filter pages.BackupSchedulesFilter, fleet backupFleet, now time.Time) pages.BackupSchedulesData {
+	data := pages.BackupSchedulesData{Filter: filter, Now: now}
+	if fleet.schedulesErr != nil {
+		data.Err = "Failed to load backup schedules. Try again."
+		return data
+	}
+
+	hostsByConfig := map[int64][]string{}
+	for _, d := range fleet.deployments {
+		hosts := hostsByConfig[d.SGC.GameConfigId]
+		if !slices.Contains(hosts, d.ServerName) {
+			hostsByConfig[d.SGC.GameConfigId] = append(hosts, d.ServerName)
+		}
+	}
+	for _, hosts := range hostsByConfig {
+		sort.Strings(hosts)
+	}
+	lastRuns := app.backupScheduleLastRuns(ctx)
+
+	scheduled := map[int64]bool{}
+	seenConfig := map[int64]bool{}
+	for _, item := range fleet.schedules {
+		if item.Config == nil {
+			continue
+		}
+		scheduled[item.Config.VolumeId] = true
+		if !seenConfig[item.GameConfigId] {
+			seenConfig[item.GameConfigId] = true
+			data.ConfigOptions = append(data.ConfigOptions, components.SelectOption{
+				Value: strconv.FormatInt(item.GameConfigId, 10),
+				Label: item.GameName + " / " + item.GameConfigName,
+			})
+		}
+		if !backupScheduleMatches(filter, item) {
+			continue
+		}
+		row := pages.BackupScheduleRow{
+			Item:      item,
+			LastRun:   lastRuns[item.Config.BackupConfigId],
+			AppliesTo: hostsByConfig[item.GameConfigId],
+		}
+		row.PreBackupActions, row.ActionsUnavailable = app.backupSchedulePreActions(ctx, item.Config.BackupConfigId)
+		data.Rows = append(data.Rows, row)
+	}
+	sort.SliceStable(data.ConfigOptions, func(i, j int) bool {
+		return data.ConfigOptions[i].Label < data.ConfigOptions[j].Label
+	})
+	data.Unscheduled = app.unscheduledBackupVolumes(ctx, scheduled, filter.GameConfigID)
+	return data
+}
+
+// backupSchedulePreActions names a schedule's pre-backup actions in run
+// order; unavailable is true when the lookup failed.
+func (app *App) backupSchedulePreActions(ctx context.Context, backupConfigID int64) (names []string, unavailable bool) {
+	items, err := app.grpc.ListBackupConfigActions(ctx, backupConfigID)
+	if err != nil {
+		log.Printf("WARNING: backups: failed to list pre-backup actions for backup config %d: %v", backupConfigID, err)
+		return nil, true
+	}
+	sorted := slices.Clone(items)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].DisplayOrder < sorted[j].DisplayOrder })
+	for _, a := range sorted {
+		name := a.Name
+		if name == "" {
+			name = a.CommandTemplate
+		}
+		names = append(names, name)
+	}
+	return names, false
+}
+
+// backupScheduleLastRuns maps each schedule to its newest run among the
+// fleet's recent runs; a schedule whose last run is older falls back to its
+// own last-backup time.
+func (app *App) backupScheduleLastRuns(ctx context.Context) map[int64]*manmanpb.Backup {
+	out := map[int64]*manmanpb.Backup{}
+	resp, err := app.grpc.ListBackups(ctx, BackupListFilter{PageSize: 100})
+	if err != nil {
+		log.Printf("WARNING: backups: failed to list recent runs for the schedules tab: %v", err)
+		return out
+	}
+	runs := resp.GetBackups()
+	for _, item := range resp.GetItems() {
+		runs = append(runs, item.GetBackup())
+	}
+	for _, b := range runs {
+		if b == nil || b.BackupConfigId == 0 {
+			continue
+		}
+		if cur := out[b.BackupConfigId]; cur == nil || b.CreatedAt > cur.CreatedAt {
+			out[b.BackupConfigId] = b
+		}
+	}
+	return out
+}
+
+// unscheduledBackupVolumes lists every writable config volume (within
+// configID when set) that no schedule covers. Read-only volumes never
+// change, so they need no schedule.
+func (app *App) unscheduledBackupVolumes(ctx context.Context, scheduled map[int64]bool, configID int64) []pages.UnscheduledVolume {
+	games, err := app.grpc.ListGames(ctx)
+	if err != nil {
+		log.Printf("WARNING: backups: failed to list games for unscheduled volumes: %v", err)
+		return nil
+	}
+	gameNames := make(map[int64]string, len(games))
+	for _, g := range games {
+		gameNames[g.GameId] = g.Name
+	}
+	configs, err := app.grpc.ListGameConfigs(ctx, 0)
+	if err != nil {
+		log.Printf("WARNING: backups: failed to list game configs for unscheduled volumes: %v", err)
+		return nil
+	}
+	var out []pages.UnscheduledVolume
+	for _, cfg := range configs {
+		if configID > 0 && cfg.ConfigId != configID {
+			continue
+		}
+		vols, err := app.grpc.ListGameConfigVolumes(ctx, cfg.ConfigId)
+		if err != nil {
+			log.Printf("WARNING: backups: failed to list volumes of config %d: %v", cfg.ConfigId, err)
+			continue
+		}
+		for _, v := range vols {
+			if v.ReadOnly || scheduled[v.VolumeId] {
+				continue
+			}
+			out = append(out, pages.UnscheduledVolume{
+				GameID: cfg.GameId, GameName: gameNames[cfg.GameId],
+				ConfigID: cfg.ConfigId, ConfigName: cfg.Name,
+				VolumeID: v.VolumeId, VolumeName: v.Name,
+			})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.GameName != b.GameName {
+			return a.GameName < b.GameName
+		}
+		if a.ConfigName != b.ConfigName {
+			return a.ConfigName < b.ConfigName
+		}
+		return a.VolumeName < b.VolumeName
+	})
+	return out
 }
 
 // backupRunsFragment lists one page of runs for the fragment routes, with
@@ -835,6 +1017,10 @@ func (app *App) handleBackupTrigger(w http.ResponseWriter, r *http.Request) {
 		app.triggerBackupFromRuns(w, r, sgcID, backupConfigID)
 		return
 	}
+	if r.FormValue("from") == pages.BackupSchedulesFrom {
+		app.triggerBackupFromSchedules(w, r, sgcID, backupConfigID)
+		return
+	}
 	var successID int64
 	var triggerErr string
 	backupID, err := app.grpc.TriggerBackup(ctx, sgcID, backupConfigID)
@@ -898,6 +1084,28 @@ func (app *App) triggerBackupFromRuns(w http.ResponseWriter, r *http.Request, sg
 	if err := pages.BackupRunsFragment(data).Render(ctx, w); err != nil {
 		log.Printf("ERROR: backups: failed to render run list after trigger: %v", err)
 	}
+}
+
+// triggerBackupFromSchedules answers Back up now on the Schedules tab, which
+// has no run list to refresh: a toast, or without htmx a redirect to the runs.
+func (app *App) triggerBackupFromSchedules(w http.ResponseWriter, r *http.Request, sgcID, backupConfigID int64) {
+	backupID, err := app.grpc.TriggerBackup(r.Context(), sgcID, backupConfigID)
+	if err != nil {
+		log.Printf("ERROR: backups: failed to trigger backup for deployment %d, backup config %d: %v", sgcID, backupConfigID, err)
+		code := http.StatusInternalServerError
+		if c := status.Code(err); c == codes.FailedPrecondition || c == codes.NotFound {
+			code = http.StatusConflict
+		}
+		writeHTMXError(w, r, code, backupTriggerErrorMessage(err))
+		return
+	}
+	log.Printf("INFO: backups: triggered backup %d for deployment %d", backupID, sgcID)
+	if !isHTMXRequest(r) {
+		http.Redirect(w, r, components.BackupsURL(), http.StatusSeeOther)
+		return
+	}
+	setToast(w, toastSuccess, "Backup started.")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // buildBackupTriggerFormData assembles pages.BackupTriggerFormData: the

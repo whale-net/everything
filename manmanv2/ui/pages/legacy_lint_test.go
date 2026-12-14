@@ -52,10 +52,6 @@ var legacyLayoutRef = regexp.MustCompile(`(?:@|components\.)(?:Layout|HeroHeader
 // allowlistA: files still carrying banned classes (Check A).
 var allowlistA = map[string]bool{
 
-	// Backup schedules tab
-	"pages/backups.templ":           true,
-	"pages/backups_workspace.templ": true,
-
 	// Close-out (legacy layout retirement)
 	"pages/game_detail.templ": true,
 }

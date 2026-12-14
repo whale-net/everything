@@ -200,7 +200,7 @@ func backupRunsWithStatus(filter BackupRunsFilterValues, status string) BackupRu
 templ backupRunsSelect(id, name, label, allLabel, selected string, opts []components.SelectOption) {
 	<div>
 		<label class="block text-sm font-medium text-base-content mb-1" for={ id }>{ label }</label>
-		<select id={ id } name={ name } class="select select-bordered select-sm w-56">
+		<select id={ id } name={ name } class="select select-sm w-56">
 			<option value="" selected?={ selected == "" }>{ allLabel }</option>
 			for _, opt := range opts {
 				<option value={ opt.Value } selected?={ selected == opt.Value }>{ opt.Label }</option>
@@ -429,7 +429,7 @@ templ BackupTriggerForm(data BackupTriggerFormData) {
 				hx-trigger="change"
 				hx-target={ "#" + backupTriggerFormID }
 				hx-swap="outerHTML"
-				class="select select-bordered w-full"
+				class="select w-full"
 			>
 				<option value="">-- select a backup config --</option>
 				for _, opt := range data.BackupConfigs {
@@ -440,15 +440,15 @@ templ BackupTriggerForm(data BackupTriggerFormData) {
 		<div>
 			<label class="block text-sm font-medium text-base-content mb-1" for="backup-trigger-sgc">Deployment *</label>
 			if data.SelectedBackupConfigID == "" {
-				<select id="backup-trigger-sgc" name="server_game_config_id" required disabled class="select select-bordered w-full">
+				<select id="backup-trigger-sgc" name="server_game_config_id" required disabled class="select w-full">
 					<option value="">-- select a backup config first --</option>
 				</select>
 			} else if len(data.ServerGameConfigs) == 0 {
-				<select id="backup-trigger-sgc" name="server_game_config_id" required disabled class="select select-bordered w-full">
+				<select id="backup-trigger-sgc" name="server_game_config_id" required disabled class="select w-full">
 					<option value="">No deployments use this backup config's game config</option>
 				</select>
 			} else {
-				<select id="backup-trigger-sgc" name="server_game_config_id" required class="select select-bordered w-full">
+				<select id="backup-trigger-sgc" name="server_game_config_id" required class="select w-full">
 					<option value="">-- select a deployment --</option>
 					for _, opt := range data.ServerGameConfigs {
 						<option value={ opt.Value }>{ opt.Label }</option>
@@ -591,7 +591,7 @@ templ backupConfigsFilterBar(filter BackupConfigsFilterValues, options BackupCon
 		@backupRunsSelect("backup-configs-filter-game-config", "game_config_id", "Game Config", "All game configs", filter.GameConfigID, options.GameConfigs)
 		<div>
 			<label class="block text-sm font-medium text-base-content mb-1" for="backup-configs-filter-enabled">Enabled</label>
-			<select id="backup-configs-filter-enabled" name="enabled" class="select select-bordered select-sm w-40">
+			<select id="backup-configs-filter-enabled" name="enabled" class="select select-sm w-40">
 				<option value="" selected?={ filter.Enabled == "" }>All</option>
 				<option value="true" selected?={ filter.Enabled == "true" }>Enabled</option>
 				<option value="false" selected?={ filter.Enabled == "false" }>Disabled</option>
@@ -626,7 +626,7 @@ templ backupConfigRow(item *manmanpb.BackupConfigListItem) {
 		<td>{ timeAgo(item.Config.LastBackupAt) }</td>
 		<td class="text-right whitespace-nowrap">
 			<a href={ templ.URL(backupConfigEditorURL(item)) } class="link link-primary text-sm mr-3">Manage in Config Editor</a>
-			<button type="button" data-open-blade-template={ backupConfigActionsBladeTemplateID(item.Config.BackupConfigId) } class="btn btn-outline btn-xs">
+			<button type="button" data-open-blade-template={ backupConfigActionsBladeTemplateID(item.Config.BackupConfigId) } class="btn btn-outline btn-sm">
 				Actions
 			</button>
 			<template id={ backupConfigActionsBladeTemplateID(item.Config.BackupConfigId) }>
@@ -815,7 +815,7 @@ templ backupConfigActionRow(backupConfigID int64, items []*manmanpb.BackupConfig
 			if index > 0 {
 				<button
 					type="button"
-					class="btn btn-ghost btn-xs"
+					class="btn btn-ghost btn-sm"
 					aria-label="Move up"
 					hx-post={ fmt.Sprintf("/backups/configs/%d/actions/reorder", backupConfigID) }
 					hx-vals={ reorderActionIDsJSON(swapActionOrder(items, index, index-1)) }
@@ -828,7 +828,7 @@ templ backupConfigActionRow(backupConfigID int64, items []*manmanpb.BackupConfig
 			if index < len(items)-1 {
 				<button
 					type="button"
-					class="btn btn-ghost btn-xs"
+					class="btn btn-ghost btn-sm"
 					aria-label="Move down"
 					hx-post={ fmt.Sprintf("/backups/configs/%d/actions/reorder", backupConfigID) }
 					hx-vals={ reorderActionIDsJSON(swapActionOrder(items, index, index+1)) }
@@ -840,7 +840,7 @@ templ backupConfigActionRow(backupConfigID int64, items []*manmanpb.BackupConfig
 			}
 			<button
 				type="button"
-				class="btn btn-error btn-xs"
+				class="btn btn-error btn-sm"
 				hx-post={ fmt.Sprintf("/backups/configs/%d/actions/remove", backupConfigID) }
 				hx-vals={ fmt.Sprintf(`{"action_id": %d}`, item.ActionId) }
 				hx-confirm="Remove this action from the pre-backup list?"
@@ -873,11 +873,11 @@ templ backupConfigActionAddForm(data BackupConfigActionsData) {
 		<div>
 			<label class="block text-xs font-medium text-base-content mb-1" for="backup-config-action-add-select">Action</label>
 			if len(data.AvailableActions) == 0 {
-				<select id="backup-config-action-add-select" disabled class="select select-bordered select-sm">
+				<select id="backup-config-action-add-select" disabled class="select select-sm">
 					<option>No available actions to add</option>
 				</select>
 			} else {
-				<select id="backup-config-action-add-select" name="action_id" required class="select select-bordered select-sm">
+				<select id="backup-config-action-add-select" name="action_id" required class="select select-sm">
 					<option value="">-- select an action --</option>
 					for _, opt := range data.AvailableActions {
 						<option value={ opt.Value }>{ opt.Label }</option>
@@ -887,7 +887,7 @@ templ backupConfigActionAddForm(data BackupConfigActionsData) {
 		</div>
 		<div>
 			<label class="block text-xs font-medium text-base-content mb-1" for="backup-config-action-add-position">Position</label>
-			<select id="backup-config-action-add-position" name="display_order" disabled?={ len(data.AvailableActions) == 0 } class="select select-bordered select-sm">
+			<select id="backup-config-action-add-position" name="display_order" disabled?={ len(data.AvailableActions) == 0 } class="select select-sm">
 				for i := 0; i <= len(data.Items); i++ {
 					<option value={ strconv.Itoa(i) } selected?={ i == len(data.Items) }>{ strconv.Itoa(i + 1) }</option>
 				}
