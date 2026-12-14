@@ -267,52 +267,10 @@ func (app *App) handleSGCEnvSet(w http.ResponseWriter, r *http.Request, sgcIDStr
 		return
 	}
 
-	envPatch, err := app.sgcEnvOverridePatch(ctx, gc.GetGameId(), sgcID)
-	if err != nil {
-		log.Printf("Error fetching env override patch for sgc %d: %v", sgcID, err)
-		http.Error(w, "Failed to fetch env overrides", http.StatusInternalServerError)
+	if err := app.setDeploymentEnvOverride(ctx, gc.GetGameId(), sgcID, key, value); err != nil {
+		log.Printf("Error saving env override for sgc %d: %v", sgcID, err)
+		http.Error(w, "Failed to save override", http.StatusInternalServerError)
 		return
-	}
-
-	overrides := map[string]string{}
-	if envPatch != nil {
-		overrides = parsePropertiesContent(envPatch.GetPatchContent())
-	}
-	overrides[key] = value
-	content := serializePropertiesContent(overrides)
-
-	if envPatch != nil {
-		_, err = app.grpc.GetAPI().UpdateConfigurationPatch(ctx, &manmanpb.UpdateConfigurationPatchRequest{
-			PatchId:      envPatch.PatchId,
-			PatchContent: content,
-			PatchFormat:  manman.PatchFormatProperties,
-			PatchOrder:   envPatch.PatchOrder,
-		})
-		if err != nil {
-			log.Printf("Error updating env override patch %d: %v", envPatch.PatchId, err)
-			http.Error(w, "Failed to save override", http.StatusInternalServerError)
-			return
-		}
-	} else {
-		strategy, err := app.ensureEnvVarsStrategy(ctx, gc.GetGameId())
-		if err != nil {
-			log.Printf("Error ensuring env_vars strategy for game %d: %v", gc.GetGameId(), err)
-			http.Error(w, "Failed to prepare env overrides", http.StatusInternalServerError)
-			return
-		}
-		_, err = app.grpc.GetAPI().CreateConfigurationPatch(ctx, &manmanpb.CreateConfigurationPatchRequest{
-			StrategyId:   strategy.StrategyId,
-			PatchLevel:   manman.PatchLevelServerGameConfig,
-			EntityId:     sgcID,
-			PatchContent: content,
-			PatchFormat:  manman.PatchFormatProperties,
-			PatchOrder:   0,
-		})
-		if err != nil {
-			log.Printf("Error creating env override patch for sgc %d: %v", sgcID, err)
-			http.Error(w, "Failed to save override", http.StatusInternalServerError)
-			return
-		}
 	}
 
 	// The Deployment Settings blade's env section (#2274, FR11) posts
@@ -363,46 +321,10 @@ func (app *App) handleSGCEnvRemove(w http.ResponseWriter, r *http.Request, sgcID
 		return
 	}
 
-	envPatch, err := app.sgcEnvOverridePatch(ctx, gc.GetGameId(), sgcID)
-	if err != nil {
-		log.Printf("Error fetching env override patch for sgc %d: %v", sgcID, err)
-		http.Error(w, "Failed to fetch env overrides", http.StatusInternalServerError)
+	if err := app.removeDeploymentEnvOverride(ctx, gc.GetGameId(), sgcID, key); err != nil {
+		log.Printf("Error removing env override for sgc %d: %v", sgcID, err)
+		http.Error(w, "Failed to remove override", http.StatusInternalServerError)
 		return
-	}
-	if envPatch == nil {
-		// Nothing to remove; the view is already fully inherited.
-		if r.Header.Get("HX-Request") == "true" {
-			app.renderDeploymentSettingsEnvFragment(w, r, sgc, gc)
-			return
-		}
-		http.Redirect(w, r, fmt.Sprintf("/sgc/%d", sgcID), http.StatusSeeOther)
-		return
-	}
-
-	overrides := parsePropertiesContent(envPatch.GetPatchContent())
-	delete(overrides, key)
-
-	if len(overrides) == 0 {
-		_, err = app.grpc.GetAPI().DeleteConfigurationPatch(ctx, &manmanpb.DeleteConfigurationPatchRequest{
-			PatchId: envPatch.PatchId,
-		})
-		if err != nil {
-			log.Printf("Error deleting env override patch %d: %v", envPatch.PatchId, err)
-			http.Error(w, "Failed to remove override", http.StatusInternalServerError)
-			return
-		}
-	} else {
-		_, err = app.grpc.GetAPI().UpdateConfigurationPatch(ctx, &manmanpb.UpdateConfigurationPatchRequest{
-			PatchId:      envPatch.PatchId,
-			PatchContent: serializePropertiesContent(overrides),
-			PatchFormat:  manman.PatchFormatProperties,
-			PatchOrder:   envPatch.PatchOrder,
-		})
-		if err != nil {
-			log.Printf("Error updating env override patch %d: %v", envPatch.PatchId, err)
-			http.Error(w, "Failed to remove override", http.StatusInternalServerError)
-			return
-		}
 	}
 
 	// Same HX-Request branch as handleSGCEnvSet above (#2274, FR11): the
@@ -414,6 +336,82 @@ func (app *App) handleSGCEnvRemove(w http.ResponseWriter, r *http.Request, sgcID
 	}
 
 	http.Redirect(w, r, fmt.Sprintf("/sgc/%d", sgcID), http.StatusSeeOther)
+}
+
+// setDeploymentEnvOverride writes key=value into the deployment-level env
+// override patch, creating the patch (and the game's env_vars strategy) on
+// first use.
+func (app *App) setDeploymentEnvOverride(ctx context.Context, gameID, sgcID int64, key, value string) error {
+	envPatch, err := app.sgcEnvOverridePatch(ctx, gameID, sgcID)
+	if err != nil {
+		return err
+	}
+	overrides := map[string]string{}
+	if envPatch != nil {
+		overrides = parsePropertiesContent(envPatch.GetPatchContent())
+	}
+	overrides[key] = value
+	content := serializePropertiesContent(overrides)
+
+	if envPatch != nil {
+		_, err = app.grpc.GetAPI().UpdateConfigurationPatch(ctx, &manmanpb.UpdateConfigurationPatchRequest{
+			PatchId:      envPatch.PatchId,
+			PatchContent: content,
+			PatchFormat:  manman.PatchFormatProperties,
+			PatchOrder:   envPatch.PatchOrder,
+		})
+		if err != nil {
+			return fmt.Errorf("update env override patch %d: %w", envPatch.PatchId, err)
+		}
+		return nil
+	}
+	strategy, err := app.ensureEnvVarsStrategy(ctx, gameID)
+	if err != nil {
+		return err
+	}
+	_, err = app.grpc.GetAPI().CreateConfigurationPatch(ctx, &manmanpb.CreateConfigurationPatchRequest{
+		StrategyId:   strategy.StrategyId,
+		PatchLevel:   manman.PatchLevelServerGameConfig,
+		EntityId:     sgcID,
+		PatchContent: content,
+		PatchFormat:  manman.PatchFormatProperties,
+		PatchOrder:   0,
+	})
+	if err != nil {
+		return fmt.Errorf("create env override patch: %w", err)
+	}
+	return nil
+}
+
+// removeDeploymentEnvOverride drops key from the deployment-level env
+// override patch, deleting the patch when it becomes empty.
+func (app *App) removeDeploymentEnvOverride(ctx context.Context, gameID, sgcID int64, key string) error {
+	envPatch, err := app.sgcEnvOverridePatch(ctx, gameID, sgcID)
+	if err != nil {
+		return err
+	}
+	if envPatch == nil {
+		return nil
+	}
+	overrides := parsePropertiesContent(envPatch.GetPatchContent())
+	delete(overrides, key)
+	if len(overrides) == 0 {
+		if _, err := app.grpc.GetAPI().DeleteConfigurationPatch(ctx, &manmanpb.DeleteConfigurationPatchRequest{
+			PatchId: envPatch.PatchId,
+		}); err != nil {
+			return fmt.Errorf("delete env override patch %d: %w", envPatch.PatchId, err)
+		}
+		return nil
+	}
+	if _, err := app.grpc.GetAPI().UpdateConfigurationPatch(ctx, &manmanpb.UpdateConfigurationPatchRequest{
+		PatchId:      envPatch.PatchId,
+		PatchContent: serializePropertiesContent(overrides),
+		PatchFormat:  manman.PatchFormatProperties,
+		PatchOrder:   envPatch.PatchOrder,
+	}); err != nil {
+		return fmt.Errorf("update env override patch %d: %w", envPatch.PatchId, err)
+	}
+	return nil
 }
 
 // handleSGCEnvEdit renders the prefilled edit form fragment for one

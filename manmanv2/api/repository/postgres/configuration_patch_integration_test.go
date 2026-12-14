@@ -439,8 +439,8 @@ func TestConfigurationPatchRepository_UpdateBumpsUpdatedAtAndKeepsScope(t *testi
 	}
 }
 
-// TestConfigurationPatchRepository_DeleteRemovesRow proves Delete is a hard
-// delete, and that a strategy's patches cascade away with their strategy.
+// TestConfigurationPatchRepository_DeleteRemovesRow proves Delete hides the
+// patch from Get (Delete is a soft delete; see soft_delete_restore tests).
 func TestConfigurationPatchRepository_DeleteRemovesRow(t *testing.T) {
 	f := newPatchHarness(t)
 	ctx := context.Background()
