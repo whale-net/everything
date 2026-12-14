@@ -22,6 +22,7 @@ Plant and environment monitoring firmware and data pipeline.
 - [ui/ENV.md](ui/ENV.md) — `leaflab-ui` environment variables (auth, session, OIDC client, `leaflab-api` address)
 - [deviceapi/README.md](deviceapi/README.md) — `leaflab-device-api`: device-facing HTTPS JSON service (board enrolment, ownership rule)
 - [deviceapi/ENV.md](deviceapi/ENV.md) — `leaflab-device-api` environment variables
+- [deviceapi/DEPLOY.md](deviceapi/DEPLOY.md) — `leaflab-device-api` production wiring: public host, RSA Let's Encrypt cert, OpenBao transit key and policy, JWKS URL
 - [emulator/README.md](emulator/README.md) — `leaflab-emulator`: dev-only board simulator; read when doing local dev without physical hardware, or exercising the MQTT write (config push) path
 - [emulator/ENV.md](emulator/ENV.md) — `leaflab-emulator` environment variables (MQTT broker, scenario dir, `EMULATOR_BOARDS`, publish interval, random seed)
 
