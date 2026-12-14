@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
@@ -151,4 +152,139 @@ func (s *ArtifactServer) RecordFirmwareArtifact(ctx context.Context, req *pb.Rec
 		return nil, mapRepoErr(err)
 	}
 	return out, nil
+}
+
+const (
+	defaultFirmwarePageSize = 50
+	maxFirmwarePageSize     = 200
+)
+
+func (s *ArtifactServer) firmwareToPB(ctx context.Context, p repository.FirmwareProvenance) (*pb.FirmwareArtifact, error) {
+	r := s.repo
+	art, err := r.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{ArtifactID: p.ArtifactID})
+	if err != nil {
+		return nil, err
+	}
+	app, err := r.Apps().GetAppByID(ctx, p.AppID)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.FirmwareArtifact{
+		Artifact:          artifactToPB(*art),
+		Owner:             app.Domain + "/" + app.Name,
+		BuildNumber:       p.BuildNumber,
+		GitCommit:         p.GitCommit,
+		SignatureDigest:   p.SignatureDigest,
+		KeySlotId:         p.KeySlotID,
+		Channel:           p.Channel,
+		HardwareTarget:    p.HardwareTarget,
+		ImageSize:         p.ImageSize,
+		TrustAnchorMarker: p.TrustAnchorMarker,
+		ImageSha256:       p.ImageSHA256,
+		StorageBucket:     p.StorageBucket,
+		StorageKey:        p.StorageKey,
+	}, nil
+}
+
+func validOwner(owner string) error {
+	if d, n, ok := strings.Cut(owner, "/"); !ok || d == "" || n == "" || strings.Contains(n, "/") {
+		return status.Errorf(codes.InvalidArgument, "owner %q must be of the form <domain>/<app>", owner)
+	}
+	return nil
+}
+
+// GetFirmwareArtifact returns one firmware record by (owner, build_number) or
+// by image_sha256. An unknown key fails NotFound naming it.
+func (s *ArtifactServer) GetFirmwareArtifact(ctx context.Context, req *pb.GetFirmwareArtifactRequest) (*pb.GetFirmwareArtifactResponse, error) {
+	var (
+		rec *repository.FirmwareProvenance
+		err error
+		key string
+	)
+	switch k := req.Key.(type) {
+	case *pb.GetFirmwareArtifactRequest_Build:
+		if k.Build == nil {
+			return nil, status.Error(codes.InvalidArgument, "build key is empty")
+		}
+		if err := validOwner(k.Build.Owner); err != nil {
+			return nil, err
+		}
+		key = fmt.Sprintf("build %d of %s", k.Build.BuildNumber, k.Build.Owner)
+		app, aerr := s.repo.Apps().GetAppByFullName(ctx, strings.Replace(k.Build.Owner, "/", "-", 1))
+		if aerr != nil {
+			return nil, status.Errorf(codes.NotFound, "firmware %s: app not found", key)
+		}
+		rec, err = s.repo.Artifacts().GetFirmwareProvenanceByBuild(ctx, app.AppID, k.Build.BuildNumber)
+	case *pb.GetFirmwareArtifactRequest_ImageSha256:
+		if k.ImageSha256 == "" {
+			return nil, status.Error(codes.InvalidArgument, "image_sha256 is empty")
+		}
+		key = "image_sha256 " + k.ImageSha256
+		rec, err = s.repo.Artifacts().GetFirmwareProvenanceBySHA256(ctx, k.ImageSha256)
+	default:
+		return nil, status.Error(codes.InvalidArgument, "one of build or image_sha256 is required")
+	}
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, status.Errorf(codes.NotFound, "firmware %s not found", key)
+	}
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	fw, err := s.firmwareToPB(ctx, *rec)
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	return &pb.GetFirmwareArtifactResponse{Firmware: fw}, nil
+}
+
+// ListFirmwareArtifacts returns prod records of an app numbered above the
+// cursor, ascending by build number. page_token is the last build returned.
+func (s *ArtifactServer) ListFirmwareArtifacts(ctx context.Context, req *pb.ListFirmwareArtifactsRequest) (*pb.ListFirmwareArtifactsResponse, error) {
+	if err := validOwner(req.Owner); err != nil {
+		return nil, err
+	}
+	cursor := req.AfterBuildNumber
+	if cursor < 0 {
+		return nil, status.Errorf(codes.InvalidArgument, "after_build_number must be >= 0 (got %d)", cursor)
+	}
+	if req.PageToken != "" {
+		n, err := strconv.ParseInt(req.PageToken, 10, 64)
+		if err != nil || n < 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "invalid page_token %q", req.PageToken)
+		}
+		if n > cursor {
+			cursor = n
+		}
+	}
+	size := int(req.PageSize)
+	if size <= 0 {
+		size = defaultFirmwarePageSize
+	}
+	if size > maxFirmwarePageSize {
+		size = maxFirmwarePageSize
+	}
+	app, err := s.repo.Apps().GetAppByFullName(ctx, strings.Replace(req.Owner, "/", "-", 1))
+	if err != nil {
+		return nil, status.Errorf(codes.NotFound, "app %q not found", req.Owner)
+	}
+	recs, err := s.repo.Artifacts().ListFirmwareProvenanceAfterBuild(ctx, app.AppID, cursor, size+1)
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	resp := &pb.ListFirmwareArtifactsResponse{}
+	if len(recs) > size {
+		recs = recs[:size]
+		resp.NextPageToken = strconv.FormatInt(recs[size-1].BuildNumber, 10)
+	}
+	for _, p := range recs {
+		if strings.EqualFold(p.Channel, "dev") {
+			continue
+		}
+		fw, err := s.firmwareToPB(ctx, p)
+		if err != nil {
+			return nil, mapRepoErr(err)
+		}
+		resp.Firmware = append(resp.Firmware, fw)
+	}
+	return resp, nil
 }

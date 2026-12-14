@@ -137,3 +137,91 @@ func TestRecordFirmwareArtifact_SameSHAUnderTwoBuilds(t *testing.T) {
 		t.Fatalf("got %d artifacts, want 1", len(arts))
 	}
 }
+
+func recordFw(t *testing.T, srv *ArtifactServer, build int64, sha string) {
+	t.Helper()
+	if _, err := srv.RecordFirmwareArtifact(ctxWithRoles(auth.RoleFirmwarePublisher), fwReq(build, sha)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGetFirmwareArtifact(t *testing.T) {
+	srv := newFirmwareServer(t)
+	recordFw(t, srv, 5, "aa")
+	byBuild, err := srv.GetFirmwareArtifact(authedCtx(), &pb.GetFirmwareArtifactRequest{Key: &pb.GetFirmwareArtifactRequest_Build{Build: &pb.FirmwareBuildKey{Owner: "leaflab/fw", BuildNumber: 5}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bySHA, err := srv.GetFirmwareArtifact(authedCtx(), &pb.GetFirmwareArtifactRequest{Key: &pb.GetFirmwareArtifactRequest_ImageSha256{ImageSha256: "aa"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fw := range []*pb.FirmwareArtifact{byBuild.Firmware, bySHA.Firmware} {
+		if fw.Owner != "leaflab/fw" || fw.BuildNumber != 5 || fw.GitCommit != "abc" || fw.SignatureDigest != "sig" ||
+			fw.KeySlotId != "slot0" || fw.Channel != "stable" || fw.HardwareTarget != "esp32s3" || fw.ImageSize != 100 ||
+			fw.ImageSha256 != "aa" || fw.StorageBucket != "blobs" || fw.StorageKey != "blobs/sha256/aa" {
+			t.Fatalf("incomplete record: %v", fw)
+		}
+		if strings.Contains(fw.String(), "http") || strings.Contains(fw.String(), "X-Amz") {
+			t.Fatalf("response carries a URL: %v", fw)
+		}
+	}
+}
+
+func TestGetFirmwareArtifact_Unknown(t *testing.T) {
+	srv := newFirmwareServer(t)
+	recordFw(t, srv, 5, "aa")
+	_, err := srv.GetFirmwareArtifact(authedCtx(), &pb.GetFirmwareArtifactRequest{Key: &pb.GetFirmwareArtifactRequest_Build{Build: &pb.FirmwareBuildKey{Owner: "leaflab/fw", BuildNumber: 9}}})
+	requireCode(t, err, codes.NotFound, "unknown build")
+	if !strings.Contains(err.Error(), "build 9") {
+		t.Fatalf("error %q should name the build", err)
+	}
+	_, err = srv.GetFirmwareArtifact(authedCtx(), &pb.GetFirmwareArtifactRequest{Key: &pb.GetFirmwareArtifactRequest_ImageSha256{ImageSha256: "zz"}})
+	requireCode(t, err, codes.NotFound, "unknown sha")
+	if !strings.Contains(err.Error(), "zz") {
+		t.Fatalf("error %q should name the hash", err)
+	}
+	_, err = srv.GetFirmwareArtifact(authedCtx(), &pb.GetFirmwareArtifactRequest{})
+	requireCode(t, err, codes.InvalidArgument, "no key")
+}
+
+func TestListFirmwareArtifacts_CursorAndPaging(t *testing.T) {
+	srv := newFirmwareServer(t)
+	recordFw(t, srv, 10, "a10")
+	recordFw(t, srv, 2, "a2")
+	recordFw(t, srv, 30, "a30")
+	// Build 5 recorded last, below cursor 10: must not appear.
+	recordFw(t, srv, 5, "a5")
+
+	resp, err := srv.ListFirmwareArtifacts(authedCtx(), &pb.ListFirmwareArtifactsRequest{Owner: "leaflab/fw", AfterBuildNumber: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Firmware) != 1 || resp.Firmware[0].BuildNumber != 30 {
+		t.Fatalf("after 10 want [30], got %v", resp.Firmware)
+	}
+
+	var got []int64
+	tok := ""
+	for i := 0; i < 5; i++ {
+		r, err := srv.ListFirmwareArtifacts(authedCtx(), &pb.ListFirmwareArtifactsRequest{Owner: "leaflab/fw", PageSize: 2, PageToken: tok})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range r.Firmware {
+			got = append(got, f.BuildNumber)
+		}
+		if tok = r.NextPageToken; tok == "" {
+			break
+		}
+	}
+	if len(got) != 4 || got[0] != 2 || got[1] != 5 || got[2] != 10 || got[3] != 30 {
+		t.Fatalf("paged order = %v, want [2 5 10 30]", got)
+	}
+}
+
+func TestListFirmwareArtifacts_UnknownApp(t *testing.T) {
+	srv := newFirmwareServer(t)
+	_, err := srv.ListFirmwareArtifacts(authedCtx(), &pb.ListFirmwareArtifactsRequest{Owner: "leaflab/nope"})
+	requireCode(t, err, codes.NotFound, "unknown app")
+}
