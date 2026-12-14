@@ -271,17 +271,17 @@ templ EditorLayout(data EditorLayoutData) {
 							aria-controls={ data.ID + "-detail-" + strconv.Itoa(i) }
 							aria-current?={ item.Key == data.selectedKey() }
 						>
-							<span class="flex w-full items-center gap-1">
-								<span class="truncate font-medium">{ item.Label }</span>
+							<span class="flex w-full min-w-0 items-center gap-1">
+								<span class="min-w-0 truncate font-medium">{ item.Label }</span>
 								if item.Invalid {
 									<span class="badge badge-xs badge-soft badge-error" data-editor-item-invalid>Fix</span>
 								}
 								<span class="badge badge-xs badge-soft badge-warning" data-editor-item-edited hidden>Edited</span>
 							</span>
 							if item.Meta != "" || len(item.Badges) > 0 {
-								<span class="flex w-full flex-wrap items-center gap-1 text-xs text-base-content/60">
+								<span class="flex w-full min-w-0 flex-wrap items-center gap-1 text-xs text-base-content/60">
 									if item.Meta != "" {
-										<span class="font-mono truncate">{ item.Meta }</span>
+										<span class="block max-w-full min-w-0 truncate font-mono" title={ item.Meta }>{ item.Meta }</span>
 									}
 									for _, b := range item.Badges {
 										<span class={ editorBadgeClass(b) }>{ b.Label }</span>
@@ -399,14 +399,32 @@ templ editorLayoutScript(id string) {
     all[i].focus();
     select(all[i].getAttribute('data-editor-select'));
   });
+  // Each detail pane's loaded values; Edited shows only while they differ.
+  function values(s) {
+    const out = [];
+    s.querySelectorAll('input[name], select[name], textarea[name]').forEach(function(el) {
+      if (el.disabled || el.hasAttribute('data-editor-ignore')) return;
+      if ((el.type === 'checkbox' || el.type === 'radio') && !el.checked) return;
+      if (el.type === 'submit' || el.type === 'button') return;
+      if (el.tagName === 'SELECT' && el.multiple) {
+        Array.from(el.selectedOptions).forEach(function(o) { out.push([el.name, o.value]); });
+        return;
+      }
+      out.push([el.name, el.value]);
+    });
+    return JSON.stringify(out);
+  }
+  const loaded = new Map();
+  root.querySelectorAll('[data-editor-detail]').forEach(function(s) { loaded.set(s, values(s)); });
   function markEdited(e) {
     const s = e.target.closest && e.target.closest('[data-editor-detail]');
     if (!s || !root.contains(s)) return;
     const key = s.getAttribute('data-editor-detail');
+    const edited = loaded.has(s) && loaded.get(s) !== values(s);
     root.querySelectorAll('[data-editor-item]').forEach(function(li) {
       if (li.getAttribute('data-editor-item') !== key) return;
       const badge = li.querySelector('[data-editor-item-edited]');
-      if (badge) badge.hidden = false;
+      if (badge) badge.hidden = !edited;
     });
   }
   root.addEventListener('input', markEdited);

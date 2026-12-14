@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -222,7 +223,7 @@ func TestEditorLayout_RendersEveryPaneAndHighlightsSelected(t *testing.T) {
 			t.Errorf("layout missing %q", want)
 		}
 	}
-	if !strings.Contains(html, `class="btn btn-sm h-auto min-h-11 py-2 flex-1 min-w-0 justify-start text-left font-normal btn-soft btn-primary" data-editor-select="b"`) {
+	if !strings.Contains(html, `class="`+editorItemClass(true)+`" data-editor-select="b"`) {
 		t.Errorf("selected item not highlighted:\n%s", html)
 	}
 	list := html[strings.Index(html, "<ol"):strings.Index(html, "</ol>")]
@@ -231,6 +232,41 @@ func TestEditorLayout_RendersEveryPaneAndHighlightsSelected(t *testing.T) {
 	}
 	if !strings.Contains(html, `value="action:up:0" class="btn btn-sm btn-square btn-ghost join-item" disabled`) {
 		t.Errorf("first item's Move up not disabled")
+	}
+}
+
+// An item stacks its label above its meta row and clips long paths inside
+// the button, so they never overlap the row's move buttons.
+func TestEditorItemClass_StacksAndClips(t *testing.T) {
+	for _, sel := range []bool{true, false} {
+		classes := strings.Fields(editorItemClass(sel))
+		for _, want := range []string{"flex-col", "items-start", "min-w-0", "overflow-hidden"} {
+			if !slices.Contains(classes, want) {
+				t.Errorf("editorItemClass(%v) missing %q", sel, want)
+			}
+		}
+	}
+	html := renderEditorComponent(t, EditorLayout(layoutData()))
+	if !strings.Contains(html, `<span class="block max-w-full min-w-0 truncate font-mono" title="backup_now">backup_now</span>`) {
+		t.Errorf("item meta does not truncate:\n%s", html)
+	}
+}
+
+// Edited compares each pane with its loaded values, so reverting an edit
+// clears the badge just as it clears the unsaved bar.
+func TestEditorLayout_EditedBadgeClearsOnRevert(t *testing.T) {
+	html := renderEditorComponent(t, EditorLayout(layoutData()))
+	for _, want := range []string{
+		"loaded.set(s, values(s))",
+		"loaded.get(s) !== values(s)",
+		"badge.hidden = !edited",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("layout script missing %q", want)
+		}
+	}
+	if strings.Contains(html, "badge.hidden = false") {
+		t.Errorf("Edited badge is set once and never cleared")
 	}
 }
 

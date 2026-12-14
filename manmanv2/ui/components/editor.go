@@ -313,7 +313,7 @@ func editorBadgeClass(b EditorBadge) string {
 // editorItemClass styles a list item's select button; the layout script
 // swaps the same two class sets when the selection changes.
 func editorItemClass(selected bool) string {
-	base := "btn btn-sm h-auto min-h-11 py-2 flex-1 min-w-0 justify-start text-left font-normal "
+	base := "btn btn-sm h-auto min-h-11 py-2 flex-1 min-w-0 overflow-hidden flex-col flex-nowrap items-start justify-center gap-0.5 text-left font-normal "
 	if selected {
 		return base + "btn-soft btn-primary"
 	}
