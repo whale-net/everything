@@ -113,3 +113,99 @@ func TestMapEditorSaveResult_KeepsPostedDraft(t *testing.T) {
 		})
 	}
 }
+
+func TestCountEditorDraftChanges(t *testing.T) {
+	saved := url.Values{"expected_version": {"3"}, "label": {"a"}, "port": {"1", "2"}}
+	same := url.Values{"expected_version": {"3"}, "label": {"a"}, "port": {"1", "2"},
+		"op": {"action:up:1"}, "selected": {"k2"}, components.OverwriteVersionField: {"4"}}
+	assert.Equal(t, 0, countEditorDraftChanges(saved, same), "controls must not count as changes")
+
+	frame := editorDraftFrame(components.EditorFrameData{State: components.EditorDirty, Changes: 4}, saved, same)
+	assert.Equal(t, components.EditorClean, frame.State, "draft equal to saved hides the unsaved bar")
+	assert.False(t, frame.IsDirty())
+
+	changed := url.Values{"label": {"b"}, "port": {"2", "1"}, "extra": {""}}
+	assert.Equal(t, 3, countEditorDraftChanges(saved, changed))
+	frame = editorDraftFrame(components.EditorFrameData{}, saved, changed)
+	assert.Equal(t, components.EditorDirty, frame.State)
+	assert.Equal(t, 3, frame.Changes)
+}
+
+// versionedStore is a fake scope store that rejects a stale version the
+// way the API does, writing nothing.
+type versionedStore struct {
+	version int64
+	content string
+	writes  int
+	err     error
+}
+
+func (s *versionedStore) save(content string) func(int64) (int64, error) {
+	return func(expected int64) (int64, error) {
+		if s.err != nil {
+			return 0, s.err
+		}
+		if expected != s.version {
+			st, err := status.New(codes.FailedPrecondition, "stale").WithDetails(&manmanpb.ScopeConflict{
+				CurrentVersion: s.version, SavedBy: "alice",
+			})
+			if err != nil {
+				return 0, err
+			}
+			return 0, st.Err()
+		}
+		s.version++
+		s.content = content
+		s.writes++
+		return s.version, nil
+	}
+}
+
+func TestSaveEditorDraft(t *testing.T) {
+	draft := func(version string) url.Values {
+		return url.Values{"expected_version": {version}, "body": {"  mine  "}}
+	}
+
+	t.Run("version mismatch writes nothing and keeps the draft", func(t *testing.T) {
+		store := &versionedStore{version: 8, content: "theirs"}
+		posted := draft("7")
+		res := saveEditorDraft(components.EditorFrameData{Scope: "s"}, posted, store.save("mine"), nil)
+		assert.Equal(t, 0, store.writes)
+		assert.Equal(t, "theirs", store.content)
+		assert.Equal(t, int64(8), store.version)
+		assert.Equal(t, components.EditorConflict, res.Frame.State)
+		require.NotNil(t, res.Frame.Conflict)
+		assert.Equal(t, int64(8), res.Frame.Conflict.CurrentVersion)
+		assert.Equal(t, int64(7), res.Frame.Version, "draft stays based on its own version")
+		assert.Equal(t, draft("7"), res.Draft)
+	})
+
+	t.Run("overwrite saves against the newer version", func(t *testing.T) {
+		store := &versionedStore{version: 8, content: "theirs"}
+		posted := draft("7")
+		posted.Set(components.OverwriteVersionField, "8")
+		res := saveEditorDraft(components.EditorFrameData{}, posted, store.save("mine"), nil)
+		assert.Equal(t, 1, store.writes)
+		assert.Equal(t, "mine", store.content)
+		assert.Equal(t, components.EditorClean, res.Frame.State)
+		assert.Equal(t, int64(9), res.Frame.Version)
+	})
+
+	t.Run("failed save keeps the draft and offers retry", func(t *testing.T) {
+		store := &versionedStore{version: 7, err: status.Error(codes.Unavailable, "down")}
+		res := saveEditorDraft(components.EditorFrameData{}, draft("7"), store.save("mine"), nil)
+		assert.Equal(t, 0, store.writes)
+		assert.Equal(t, components.EditorSaveFailed, res.Frame.State)
+		assert.Equal(t, saveUnreachableMessage, res.Frame.SaveError)
+		assert.Equal(t, draft("7"), res.Draft)
+		assert.True(t, res.Frame.IsDirty())
+	})
+
+	t.Run("unreadable version never saves", func(t *testing.T) {
+		store := &versionedStore{version: 7}
+		res := saveEditorDraft(components.EditorFrameData{}, draft("x"), store.save("mine"), nil)
+		assert.Equal(t, 0, store.writes)
+		assert.Equal(t, components.EditorSaveFailed, res.Frame.State)
+		assert.Equal(t, lostVersionMessage, res.Frame.SaveError)
+	})
+}

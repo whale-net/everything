@@ -200,7 +200,10 @@ func ParseListOp(op string) (ListOp, bool) {
 	out := ListOp{List: parts[0], Kind: ListOpKind(parts[1])}
 	switch out.Kind {
 	case ListOpAdd:
-		return out, len(parts) == 2
+		if len(parts) != 2 {
+			return ListOp{}, false
+		}
+		return out, true
 	case ListOpUp, ListOpDown, ListOpRemove, ListOpSelect:
 		if len(parts) != 3 {
 			return ListOp{}, false

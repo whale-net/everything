@@ -352,12 +352,12 @@ templ orderedControls(list OrderedListData, i, n int, label string) {
 		<div class="flex shrink-0 items-center gap-1" data-ordered-controls>
 			if list.Reorder {
 				<div class="join">
-					<button type="submit" name={ EditorOpField } value={ list.op(ListOpUp, i) } class="btn btn-xs btn-ghost join-item" disabled?={ i == 0 } data-list-op="up" aria-label={ "Move " + label + " up" } title="Move up (Alt+↑)">↑</button>
-					<button type="submit" name={ EditorOpField } value={ list.op(ListOpDown, i) } class="btn btn-xs btn-ghost join-item" disabled?={ i == n-1 } data-list-op="down" aria-label={ "Move " + label + " down" } title="Move down (Alt+↓)">↓</button>
+					<button type="submit" name={ EditorOpField } value={ list.op(ListOpUp, i) } class="btn btn-sm btn-square btn-ghost join-item" disabled?={ i == 0 } data-list-op="up" aria-label={ "Move " + label + " up" } title="Move up (Alt+↑)">↑</button>
+					<button type="submit" name={ EditorOpField } value={ list.op(ListOpDown, i) } class="btn btn-sm btn-square btn-ghost join-item" disabled?={ i == n-1 } data-list-op="down" aria-label={ "Move " + label + " down" } title="Move down (Alt+↓)">↓</button>
 				</div>
 			}
 			if list.Remove {
-				<button type="submit" name={ EditorOpField } value={ list.op(ListOpRemove, i) } class="btn btn-xs btn-ghost text-error" data-list-op="remove" aria-label={ "Remove " + label }>Remove</button>
+				<button type="submit" name={ EditorOpField } value={ list.op(ListOpRemove, i) } class="btn btn-sm btn-ghost text-error" data-list-op="remove" aria-label={ "Remove " + label }>Remove</button>
 			}
 		</div>
 	}
