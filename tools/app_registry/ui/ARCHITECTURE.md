@@ -155,6 +155,16 @@ chart declares right now, or vice versa. See
 `design/CONCEPTS_AUDIT.md` #10 for the full concept-level distinction this
 mirrors.
 
+### Firmware (`/firmware`) — not in the wireframes
+
+Firmware has no wireframe screen. `pages/firmware.templ` (`handlers_firmware.go`)
+is a read-only list per owner app (build, commit, channel, key slot, hardware
+target, image size, trust-anchor marker; an absent trust anchor renders as a
+distinct badge). It is reached by URL and from the Builds screen, not the
+primary nav. Firmware is always `NOT_PROMOTABLE`, so the page has no
+promote or rollback control, and the server rejects a Promote/Rollback of a
+FIRMWARE artifact by naming the kind.
+
 ### Screen 52 (Adopt) — not implemented
 
 The adopt-artifact write action is deferred; only the read-side audit
