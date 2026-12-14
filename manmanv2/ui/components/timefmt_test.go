@@ -15,15 +15,17 @@ func TestRelativeTime_Boundaries(t *testing.T) {
 	}{
 		{0, "just now"},
 		{59 * time.Second, "just now"},
-		{time.Minute, "1 min ago"},
-		{5*time.Minute + 30*time.Second, "5 min ago"},
-		{59*time.Minute + 59*time.Second, "59 min ago"},
-		{time.Hour, "1 h ago"},
-		{23*time.Hour + 59*time.Minute, "23 h ago"},
-		{24 * time.Hour, "1 d ago"},
-		{30*24*time.Hour - time.Second, "29 d ago"},
-		{-5 * time.Minute, "in 5 min"},
-		{-3 * time.Hour, "in 3 h"},
+		{time.Minute, "1m ago"},
+		{5*time.Minute + 30*time.Second, "5m ago"},
+		{59*time.Minute + 59*time.Second, "59m ago"},
+		{time.Hour, "1h ago"},
+		{time.Hour + 14*time.Minute, "1h 14m ago"},
+		{23*time.Hour + 59*time.Minute, "23h 59m ago"},
+		{24 * time.Hour, "1d ago"},
+		{50 * time.Hour, "2d ago"},
+		{30*24*time.Hour - time.Second, "29d ago"},
+		{-5 * time.Minute, "in 5m"},
+		{-3 * time.Hour, "in 3h"},
 	}
 	for _, c := range cases {
 		if got := RelativeTime(now.Add(-c.ago), now); got != c.want {
@@ -44,22 +46,45 @@ func TestHumanDuration(t *testing.T) {
 		d    time.Duration
 		want string
 	}{
-		{0, "0 s"},
-		{3400 * time.Millisecond, "3 s"},
-		{59 * time.Second, "59 s"},
-		{time.Minute, "1 min"},
-		{2*time.Minute + 59*time.Second, "2 min"},
-		{time.Hour, "1 h"},
-		{time.Hour + 2*time.Minute + 3400*time.Millisecond, "1 h 2 min"},
-		{2*time.Hour + 14*time.Minute, "2 h 14 min"},
-		{24 * time.Hour, "1 d"},
-		{50*time.Hour + 30*time.Minute, "2 d 2 h"},
-		{-90 * time.Second, "1 min"},
+		{0, "0s"},
+		{3400 * time.Millisecond, "3s"},
+		{59 * time.Second, "59s"},
+		{time.Minute, "1m"},
+		{2*time.Minute + 59*time.Second, "2m"},
+		{time.Hour, "1h"},
+		{time.Hour + 2*time.Minute + 3400*time.Millisecond, "1h 2m"},
+		{3*time.Hour + 12*time.Minute, "3h 12m"},
+		{24 * time.Hour, "1d"},
+		{50*time.Hour + 30*time.Minute, "2d 2h"},
+		{-90 * time.Second, "1m"},
 	}
 	for _, c := range cases {
 		if got := HumanDuration(c.d); got != c.want {
 			t.Errorf("HumanDuration(%v) = %q, want %q", c.d, got, c.want)
 		}
+	}
+}
+
+func TestDayTime(t *testing.T) {
+	now := time.Date(2026, 12, 14, 18, 0, 0, 0, time.Local)
+	cases := []struct {
+		t    time.Time
+		want string
+	}{
+		{time.Date(2026, 12, 14, 14, 2, 0, 0, time.Local), "Today 14:02"},
+		{time.Date(2026, 12, 13, 19, 40, 0, 0, time.Local), "Yesterday 19:40"},
+		{time.Date(2026, 12, 3, 8, 12, 0, 0, time.Local), "Dec 3 08:12"},
+		{time.Date(2025, 12, 31, 23, 5, 0, 0, time.Local), "Dec 31 2025 23:05"},
+		{time.Time{}, ""},
+	}
+	for _, c := range cases {
+		if got := DayTime(c.t, now); got != c.want {
+			t.Errorf("DayTime(%v) = %q, want %q", c.t, got, c.want)
+		}
+	}
+	jan1 := time.Date(2027, 1, 1, 9, 0, 0, 0, time.Local)
+	if got := DayTime(time.Date(2026, 12, 31, 22, 0, 0, 0, time.Local), jan1); got != "Yesterday 22:00" {
+		t.Errorf("yesterday across a year boundary = %q", got)
 	}
 }
 
@@ -83,7 +108,7 @@ func TestTimeAgo_Render(t *testing.T) {
 	for _, want := range []string{
 		`datetime="` + ts.UTC().Format(time.RFC3339) + `"`,
 		`title="` + AbsoluteTime(ts) + `"`,
-		">5 min ago</time>",
+		">5m ago</time>",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("TimeAgo missing %q in %q", want, html)

@@ -211,7 +211,47 @@ func (app *App) handleDeploymentAction(w http.ResponseWriter, r *http.Request) {
 		app.renderGamesTreeAfterAction(w, r, sgcID, deploymentActionNotice(verb), actionErr)
 		return
 	}
+	if r.FormValue("from") == components.DeploymentHeaderFrom {
+		app.renderDeploymentHeaderAfterAction(w, r, sgcID, deploymentActionNotice(verb), actionErr)
+		return
+	}
 	app.renderDeploymentRow(w, r, sgcID, actionErr)
+}
+
+// renderDeploymentHeaderAfterAction re-renders the Deployment page header
+// from fresh state with the outcome as a toast; without htmx it returns to
+// the Deployment page.
+func (app *App) renderDeploymentHeaderAfterAction(w http.ResponseWriter, r *http.Request, sgcID int64, notice, actionErr string) {
+	if !isHTMXRequest(r) {
+		http.Redirect(w, r, components.DeploymentPageURL(sgcID), http.StatusSeeOther)
+		return
+	}
+	ctx := r.Context()
+	sgc, err := app.fetchSGC(ctx, sgcID)
+	if err != nil || sgc == nil {
+		writeHTMXError(w, r, http.StatusNotFound, "Deployment not found.")
+		return
+	}
+	gc, err := app.fetchGameConfig(ctx, sgc.GetGameConfigId())
+	if err != nil || gc == nil {
+		writeHTMXError(w, r, http.StatusNotFound, "Deployment config not found.")
+		return
+	}
+	v, err := app.loadDeploymentView(ctx, sgc, gc)
+	if err != nil {
+		log.Printf("ERROR: deployment %d: reload header after action: %v", sgcID, err)
+		writeHTMXError(w, r, http.StatusBadGateway, "The action was sent, but the page could not refresh. Reload to see the latest status.")
+		return
+	}
+	if actionErr != "" {
+		setToast(w, toastError, actionErr)
+	} else {
+		setToast(w, toastSuccess, notice)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := components.DeploymentHeader(v.header()).Render(ctx, w); err != nil {
+		log.Printf("ERROR: render deployment %d header: %v", sgcID, err)
+	}
 }
 
 // deploymentActionNotice is the Games tree's confirmation for a dispatched action.
