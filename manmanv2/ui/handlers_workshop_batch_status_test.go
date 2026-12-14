@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
 	"google.golang.org/grpc"
 )
 
@@ -42,6 +43,10 @@ func (f *fakeBatchStatusWorkshopClient) GetBatchJob(ctx context.Context, in *man
 		return nil, f.err
 	}
 	return &manmanpb.GetBatchJobResponse{Job: f.job, Items: f.items}, nil
+}
+
+func (f *fakeBatchStatusWorkshopClient) GetLibrary(ctx context.Context, in *manmanpb.GetLibraryRequest, opts ...grpc.CallOption) (*manmanpb.GetLibraryResponse, error) {
+	return &manmanpb.GetLibraryResponse{Library: &manmanpb.WorkshopLibrary{LibraryId: in.LibraryId, GameId: 1, Name: "Essential Maps"}}, nil
 }
 
 func newBatchStatusTestApp(workshop *fakeBatchStatusWorkshopClient) *App {
@@ -91,8 +96,12 @@ func TestHandleWorkshopBatchStatus_Completed_RendersSuccessItems(t *testing.T) {
 
 	body := renderWorkshopBatchStatus(t, app, "10")
 
-	if !strings.Contains(body, "completed") {
-		t.Errorf("expected job status 'completed' in rendered body, got: %s", body)
+	if !strings.Contains(body, ">Completed<") {
+		t.Errorf("expected job status 'Completed' in rendered body, got: %s", body)
+	}
+	// The results page renders in the workspace shell, linked back to its library.
+	if !strings.Contains(body, `id="app-drawer"`) || !strings.Contains(body, ">Essential Maps</a>") {
+		t.Errorf("expected the workspace shell and a link back to the library, got: %s", body)
 	}
 	if !strings.Contains(body, "/workshop/addon?addon_id=501") || !strings.Contains(body, "/workshop/addon?addon_id=502") {
 		t.Errorf("expected succeeded items to link to their resulting addon, got: %s", body)
@@ -120,7 +129,7 @@ func TestHandleWorkshopBatchStatus_CompletedWithErrors_ShowsFailureMessages(t *t
 
 	body := renderWorkshopBatchStatus(t, app, "11")
 
-	if !strings.Contains(body, "completed_with_errors") {
+	if !strings.Contains(body, ">"+components.StatusLabel("completed_with_errors")+"<") {
 		t.Errorf("expected job status 'completed_with_errors' in rendered body, got: %s", body)
 	}
 	if !strings.Contains(body, "could not parse workshop id") {
@@ -144,7 +153,7 @@ func TestHandleWorkshopBatchStatus_ZeroItems_RendersEmptyState(t *testing.T) {
 
 	body := renderWorkshopBatchStatus(t, app, "12")
 
-	if !strings.Contains(body, "No items in this batch job") {
+	if !strings.Contains(body, "This import had no items.") {
 		t.Errorf("expected the empty-items message in rendered body, got: %s", body)
 	}
 	assertNoAutoRefresh(t, body)

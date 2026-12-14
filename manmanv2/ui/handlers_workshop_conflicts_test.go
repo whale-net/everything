@@ -484,3 +484,49 @@ func TestBuildConflictViews_DegradesOnLookupFailure(t *testing.T) {
 		t.Errorf("expected the still-resolvable candidate to render normally, got: %s", body)
 	}
 }
+
+// The conflicts page renders in the workspace shell.
+func TestRenderWorkshopLibraryConflicts_InWorkspaceShell(t *testing.T) {
+	workshop, api := buildFakeConflictsData()
+	_, body := getConflictsListHTTP(newConflictsTestApp(workshop, api))
+	if !strings.Contains(body, `id="app-drawer"`) || !strings.Contains(body, `id="workshop-conflicts"`) {
+		t.Errorf("expected the conflicts list inside the workspace shell, got: %s", body)
+	}
+	if !strings.Contains(body, `hx-post="/workshop/conflicts/resolve"`) || !strings.Contains(body, "hx-confirm=") {
+		t.Errorf("expected htmx resolution forms with override confirming first, got: %s", body)
+	}
+}
+
+// From the page, a resolution swaps the list in place with a toast; a
+// rejected one keeps the list with the reason inline and as an error toast.
+func TestHandleResolveLibraryMigrationConflict_HTMXSwapsList(t *testing.T) {
+	workshop, api := buildFakeConflictsData()
+	app := newConflictsTestApp(workshop, api)
+	post := func(form url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/workshop/conflicts/resolve", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("HX-Request", "true")
+		w := httptest.NewRecorder()
+		app.handleResolveLibraryMigrationConflict(w, req)
+		return w
+	}
+
+	w := post(url.Values{"conflict_id": {"7"}, "resolution": {"override"}})
+	if w.Code != http.StatusOK || !strings.HasPrefix(strings.TrimSpace(w.Body.String()), `<div id="workshop-conflicts"`) {
+		t.Fatalf("status = %d, want the list swapped back; body: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "data-conflict-error") || !strings.Contains(w.Header().Get("HX-Trigger"), `"type":"error"`) {
+		t.Errorf("expected the rejection inline and as an error toast, got %q / %s", w.Header().Get("HX-Trigger"), w.Body.String())
+	}
+
+	w = post(url.Values{"conflict_id": {"7"}, "resolution": {"union"}})
+	if w.Code != http.StatusOK || !strings.HasPrefix(strings.TrimSpace(w.Body.String()), `<div id="workshop-conflicts"`) {
+		t.Fatalf("status = %d, want the list swapped back; body: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Header().Get("HX-Trigger"), "Conflict resolved.") {
+		t.Errorf("expected a success toast, got %q", w.Header().Get("HX-Trigger"))
+	}
+	if strings.Contains(w.Body.String(), "<html") {
+		t.Errorf("an htmx resolution must return only the list")
+	}
+}
