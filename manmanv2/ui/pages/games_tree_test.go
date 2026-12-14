@@ -113,7 +113,7 @@ func TestGamesTree_RenderOrderAndStatusBadges(t *testing.T) {
 	if !strings.Contains(body, `data-row="game" data-id="2" data-attention="true"`) {
 		t.Errorf("expected Valheim row flagged for attention")
 	}
-	for _, want := range []string{">1 crashed<", ">crashed<", ">running<", ">stopped<", ">not deployed<"} {
+	for _, want := range []string{">1 crashed<", ">Crashed<", ">Running<", ">Stopped<", ">not deployed<"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expected status badge %q in tree", want)
 		}

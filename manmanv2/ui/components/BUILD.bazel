@@ -53,6 +53,8 @@ go_test(
         "live_indicator_test.go",
         "restart_state_test.go",
         "roles_test.go",
+        "status_badge_test.go",
+        "timefmt_test.go",
         "workspace_test.go",
     ],
     embed = [":components"],

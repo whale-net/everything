@@ -198,7 +198,7 @@ func TestHandleActivity_HistoryReadsSessionStatusNotSGCStatus(t *testing.T) {
 		t.Fatalf("status = %d, want %d; body: %s", code, http.StatusOK, body)
 	}
 
-	if !strings.Contains(body, ">stopped</span>") {
+	if !strings.Contains(body, ">Stopped</span>") {
 		t.Errorf("expected History status column to render Session.status %q, got body: %s", "stopped", body)
 	}
 	if strings.Contains(body, ">active</span>") {
@@ -222,7 +222,7 @@ func TestHandleActivity_HistoryTerminalStatusesPopulated(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body: %s", code, http.StatusOK, body)
 	}
-	for _, want := range []string{">stopped</span>", ">crashed</span>", ">completed</span>"} {
+	for _, want := range []string{">Stopped</span>", ">Crashed</span>", ">Completed</span>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expected History table to contain %q, got body: %s", want, body)
 		}
@@ -265,10 +265,10 @@ func TestHandleActivity_FilterByStatus(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body: %s", code, http.StatusOK, body)
 	}
-	if !strings.Contains(body, ">crashed</span>") {
+	if !strings.Contains(body, ">Crashed</span>") {
 		t.Errorf("expected the crashed session to survive the status=crashed filter, got body: %s", body)
 	}
-	if strings.Contains(body, ">stopped</span>") {
+	if strings.Contains(body, ">Stopped</span>") {
 		t.Errorf("expected the stopped session to be filtered out by status=crashed, got body: %s", body)
 	}
 }
@@ -426,7 +426,7 @@ func TestHandleActivity_SSEEnabled_CorrectDataAndLiveIndicatorPresent(t *testing
 	if !strings.Contains(body, "2h0m0s") {
 		t.Errorf("expected real Live table data (uptime 2h0m0s), got body: %s", body)
 	}
-	if !strings.Contains(body, ">stopped</span>") {
+	if !strings.Contains(body, ">Stopped</span>") {
 		t.Errorf("expected real History table data (status stopped), got body: %s", body)
 	}
 	if strings.Contains(body, "Nothing is live right now") {
