@@ -494,7 +494,7 @@ templ workshopAddonTableRow(data WorkshopPageData, v WorkshopLibraryView, row Wo
 				<span class="flex items-center gap-2">
 					<span class={ installBadgeClass(row, v.Deployments) }>{ fmt.Sprintf("%d of %d", row.Installed, v.Deployments) }</span>
 					if row.Failed > 0 {
-						<a href={ templ.SafeURL(components.WorkshopURL(string(WorkshopTabInstalls))) } class="link text-sm">{ fmt.Sprintf("%d failed", row.Failed) }</a>
+						<a href={ templ.SafeURL(components.WorkshopInstallsURL(data.GameID, 0)) } class="link text-sm">{ fmt.Sprintf("%d failed", row.Failed) }</a>
 					} else if row.Installing > 0 {
 						<span class="text-sm text-base-content/70">installing</span>
 					}
