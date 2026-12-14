@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strconv"
 
-	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 	"github.com/whale-net/everything/manmanv2/ui/components"
 )
 
@@ -38,6 +37,11 @@ func ConfigDeployURL(gameID, configID int64) string {
 	return fmt.Sprintf("/games/%d/configs/%d/deploy", gameID, configID)
 }
 
+// ConfigDuplicateURL copies a config under a new name.
+func ConfigDuplicateURL(gameID, configID int64) string {
+	return fmt.Sprintf("/games/%d/configs/%d/duplicate", gameID, configID)
+}
+
 func pluralize(n int, one, many string) string {
 	if n == 1 {
 		return "1 " + one
@@ -61,17 +65,16 @@ templ GamesWorkspace(data GamesTreeData) {
 			<section id="games-tree" class="min-w-0" aria-label="Games tree">
 				@GamesTree(data)
 			</section>
-			<aside id="quick-look" aria-label="Quick look" class="card bg-base-100 border border-base-300 self-start min-w-0">
-				<div class="card-body p-4">
-					@QuickLookPane(data.QuickLook)
-				</div>
+			<aside id="quick-look" aria-label="Quick look" class="min-w-0 self-start xl:sticky xl:top-20">
+				@QuickLookPane(data.QuickLook)
 			</aside>
 		</div>
 	</div>
 }
 
 // treeSelectAttrs makes a row select its level into the quick look without
-// leaving the page.
+// leaving the page. The pane response re-pushes the URL with the tree's
+// filter kept (HX-Push-Url), which a row can't know when rendered alone.
 func treeSelectAttrs(kind components.Level, id int64) templ.Attributes {
 	key := SelectionKey(kind, id)
 	return templ.Attributes{
@@ -82,208 +85,3 @@ func treeSelectAttrs(kind components.Level, id int64) templ.Attributes {
 	}
 }
 
-templ rollupBadge(r TreeRollup) {
-	<span class={ components.StatusBadgeClass(r.Status) }>{ r.Label }</span>
-}
-
-templ hostBadge(d TreeDeploymentRow) {
-	<a href={ templ.SafeURL(components.ServersURL(d.Deployment.GetServerId())) } class="badge badge-sm badge-outline" title="Server this deployment runs on" data-host-badge>
-		{ d.HostName() }
-	</a>
-}
-
-templ deploymentActionForm(d TreeDeploymentRow, verb, label, class string) {
-	<form
-		method="post"
-		action={ templ.SafeURL(DeploymentActionURL(d.ID(), verb)) }
-		hx-post={ DeploymentActionURL(d.ID(), verb) }
-		hx-target="#games-workspace"
-		hx-swap="outerHTML"
-		class="inline"
-	>
-		<input type="hidden" name="from" value={ GamesTreeFrom }/>
-		<button type="submit" class={ class } data-control={ verb }>{ label }</button>
-	</form>
-}
-
-// deploymentControls renders the one-click Start/Stop/Restart controls the
-// deployment's latest session allows.
-templ deploymentControls(d TreeDeploymentRow) {
-	<div class="flex items-center gap-1">
-		if d.Actions.CanStart {
-			@deploymentActionForm(d, "start", "Start", "btn btn-success btn-xs")
-		}
-		if d.Actions.CanRestart {
-			@deploymentActionForm(d, "restart", "Restart", "btn btn-warning btn-xs")
-		}
-		if d.Actions.CanStop {
-			@deploymentActionForm(d, "stop", "Stop", "btn btn-error btn-outline btn-xs")
-		}
-	</div>
-}
-
-// QuickLookPane renders the selection's ancestors and its expanded block,
-// or a hint when nothing is selected. Swapped into #quick-look by htmx.
-templ QuickLookPane(q QuickLookData) {
-	<div id="quick-look-pane" class="flex flex-col gap-3">
-		<h2 class="text-sm font-semibold text-base-content/70">Quick look</h2>
-		if q.Selection.Empty() {
-			<p class="text-base-content/60 text-sm" data-quick-look="hint">Select a game, config or deployment to see it here.</p>
-		} else if !q.Found() {
-			<p class="text-base-content/60 text-sm" data-quick-look="missing">That item no longer exists. Select another row.</p>
-		} else if q.Deployment != nil {
-			@ancestorRow(components.LevelGame, q.Game.ID(), q.Game.Game.GetName())
-			if q.Config.Paired {
-				@pairedConfigLine(*q.Game, *q.Config, *q.Deployment)
-			} else {
-				@ancestorRow(components.LevelConfig, q.Config.ID(), q.Config.Config.GetName())
-			}
-			@deploymentBlock(*q.Config, *q.Deployment)
-		} else if q.Config != nil {
-			@ancestorRow(components.LevelGame, q.Game.ID(), q.Game.Game.GetName())
-			@configBlock(*q.Game, *q.Config, q.Servers)
-		} else {
-			@gameBlock(*q.Game)
-		}
-	</div>
-}
-
-// ancestorRow is a one-line ancestor that selects its own level.
-templ ancestorRow(kind components.Level, id int64, name string) {
-	<a
-		href={ templ.SafeURL(components.GamesTreeURL(SelectionKey(kind, id))) }
-		{ treeSelectAttrs(kind, id)... }
-		class="flex items-center gap-2 rounded-box border border-base-300 px-3 py-2 text-sm hover:bg-base-200"
-		data-ancestor={ string(kind) }
-	>
-		@components.LevelDot(kind)
-		<span class="text-xs text-base-content/60 capitalize">{ string(kind) }</span>
-		<span class="font-medium truncate">{ name }</span>
-	</a>
-}
-
-templ pairedConfigLine(g TreeGameRow, c TreeConfigRow, d TreeDeploymentRow) {
-	<div class="flex items-center gap-2 rounded-box border border-base-300 px-3 py-2 text-sm" data-ancestor="config" data-paired="true">
-		@components.LevelDot(components.LevelConfig)
-		<span class="text-xs text-base-content/60">Config</span>
-		<span class="font-medium truncate">{ c.Config.GetName() }</span>
-		<span class="text-xs text-base-content/60 flex-1">Paired: only used by { d.HostName() }</span>
-		<a href={ templ.SafeURL(components.ConfigPageURL(g.ID(), c.ID())) } class="btn btn-ghost btn-xs">Open config page</a>
-	</div>
-}
-
-templ gameBlock(g TreeGameRow) {
-	<div class="flex flex-col gap-3" data-expanded="game">
-		<div class="flex items-center gap-2">
-			@components.LevelDot(components.LevelGame)
-			<span class="text-xs text-base-content/60">Game</span>
-			<span class="font-semibold">{ g.Game.GetName() }</span>
-			@rollupBadge(g.Rollup())
-		</div>
-		<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-			<dt class="text-base-content/60">Configs</dt>
-			<dd>{ strconv.Itoa(len(g.Configs)) }</dd>
-			<dt class="text-base-content/60">Deployments</dt>
-			<dd>{ strconv.Itoa(len(g.Deployments())) }</dd>
-		</dl>
-		<div class="flex flex-wrap gap-2">
-			<a href={ templ.SafeURL(components.GamePageURL(g.ID())) } class="btn btn-primary btn-sm">Open game page</a>
-			<a href={ templ.SafeURL(ConfigNewURL(g.ID())) } class="btn btn-ghost btn-sm" data-control="create-config">Add config</a>
-		</div>
-	</div>
-}
-
-templ configBlock(g TreeGameRow, c TreeConfigRow, servers []*manmanpb.Server) {
-	<div class="flex flex-col gap-3" data-expanded="config">
-		<div class="flex items-center gap-2">
-			@components.LevelDot(components.LevelConfig)
-			<span class="text-xs text-base-content/60">Config</span>
-			<span class="font-semibold">{ c.Config.GetName() }</span>
-			@rollupBadge(c.Rollup())
-			if c.Paired {
-				<span class="badge badge-sm badge-ghost">Paired</span>
-			}
-		</div>
-		<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-			<dt class="text-base-content/60">Image</dt>
-			<dd class="truncate">{ c.Config.GetImage() }</dd>
-			<dt class="text-base-content/60">Deployments</dt>
-			<dd class="flex flex-wrap gap-1">
-				if len(c.Deployments) == 0 {
-					<span class="text-base-content/60">Not running anywhere yet.</span>
-				}
-				for _, d := range c.Deployments {
-					@hostBadge(d)
-				}
-			</dd>
-		</dl>
-		<div class="flex flex-wrap gap-2">
-			<a href={ templ.SafeURL(components.ConfigPageURL(g.ID(), c.ID())) } class="btn btn-primary btn-sm">Open config page</a>
-		</div>
-		<form
-			method="post"
-			action={ templ.SafeURL(ConfigDeployURL(g.ID(), c.ID())) }
-			hx-post={ ConfigDeployURL(g.ID(), c.ID()) }
-			hx-target="#games-workspace"
-			hx-swap="outerHTML"
-			class="flex items-end gap-2"
-			data-control="deploy"
-		>
-			<input type="hidden" name="from" value={ GamesTreeFrom }/>
-			<label class="form-control flex-1">
-				<span class="label-text text-xs">Deploy to server</span>
-				<select name="server_id" class="select select-sm w-full" required>
-					for _, s := range servers {
-						<option value={ strconv.FormatInt(s.GetServerId(), 10) }>{ s.GetName() }</option>
-					}
-				</select>
-			</label>
-			<button type="submit" class="btn btn-sm" disabled?={ len(servers) == 0 }>Deploy</button>
-		</form>
-	</div>
-}
-
-templ deploymentBlock(c TreeConfigRow, d TreeDeploymentRow) {
-	<div class="flex flex-col gap-3" data-expanded="deployment">
-		<div class="flex items-center gap-2">
-			@components.LevelDot(components.LevelDeployment)
-			<span class="text-xs text-base-content/60">Deployment</span>
-			@hostBadge(d)
-			@components.StatusBadge(d.Status)
-		</div>
-		<div class="flex flex-wrap gap-2">
-			<a href={ templ.SafeURL(components.DeploymentPageURL(d.ID())) } class="btn btn-primary btn-sm">Open deployment page</a>
-			@deploymentControls(d)
-		</div>
-		<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-			<dt class="text-base-content/60">Connect</dt>
-			<dd>
-				@components.ConnectAddressDisplay(d.Connect)
-			</dd>
-			if d.Latest != nil {
-				<dt class="text-base-content/60">Session</dt>
-				<dd><a href={ templ.SafeURL(components.SessionURL(d.Latest.GetSessionId())) } class="link link-hover">{ d.Status }, { timeAgo(d.Latest.GetStartedAt()) }</a></dd>
-			}
-			<dt class="text-base-content/60">Backup</dt>
-			<dd class="flex flex-wrap gap-1">
-				if len(c.Backups) == 0 {
-					<span class="text-base-content/60">No backup schedule on this config.</span>
-				}
-				for _, b := range c.Backups {
-					<form
-						method="post"
-						action={ templ.SafeURL(DeploymentBackupURL(d.ID())) }
-						hx-post={ DeploymentBackupURL(d.ID()) }
-						hx-target="#games-workspace"
-						hx-swap="outerHTML"
-						class="inline"
-					>
-						<input type="hidden" name="from" value={ GamesTreeFrom }/>
-						<input type="hidden" name="backup_config_id" value={ strconv.FormatInt(b.BackupConfigID, 10) }/>
-						<button type="submit" class="btn btn-ghost btn-xs" data-control="backup">Back up now ({ b.Label })</button>
-					</form>
-				}
-			</dd>
-		</dl>
-	</div>
-}

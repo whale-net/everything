@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	manman "github.com/whale-net/everything/manmanv2/models"
@@ -28,10 +30,15 @@ func (app *App) handleGamesTree(w http.ResponseWriter, r *http.Request) {
 		// The poller's own URL carries no selection; the page's does.
 		sel = currentTreeSelection(r)
 	}
-	data, err := app.buildGamesTreeData(r, sel, filter)
+	pane := q.Get("pane") == "1"
+	if pane && q.Get("filter") == "" {
+		// Rows render without the tree's filter; the page URL carries it.
+		filter = pages.ParseGamesFilter(currentTreeQuery(r).Get("filter"))
+	}
+	data, err := app.buildGamesTreeData(r, sel, filter, !live)
 	if err != nil {
 		log.Printf("Error building games tree: %v", err)
-		if live || q.Get("pane") == "1" {
+		if live || pane {
 			writeHTMXError(w, r, http.StatusBadGateway, "Couldn't load the games list. Try again shortly.")
 			return
 		}
@@ -45,7 +52,8 @@ func (app *App) handleGamesTree(w http.ResponseWriter, r *http.Request) {
 			log.Printf("Error rendering games tree refresh: %v", err)
 		}
 		return
-	case q.Get("pane") == "1":
+	case pane:
+		w.Header().Set("HX-Push-Url", pages.GamesTreeSelURL(sel.Key(), filter))
 		if err := pages.QuickLookPane(data.QuickLook).Render(r.Context(), w); err != nil {
 			log.Printf("Error rendering quick look: %v", err)
 		}
@@ -109,7 +117,7 @@ func (app *App) renderGamesTreeRowsAfterAction(w http.ResponseWriter, r *http.Re
 		return
 	}
 	cur := currentTreeQuery(r)
-	data, err := app.buildGamesTreeData(r, pages.ParseTreeSelection(cur.Get("sel")), pages.ParseGamesFilter(cur.Get("filter")))
+	data, err := app.buildGamesTreeData(r, pages.ParseTreeSelection(cur.Get("sel")), pages.ParseGamesFilter(cur.Get("filter")), false)
 	setToast(w, toastSuccess, notice)
 	if err != nil {
 		// The action went through; the next poll picks up the new status.
@@ -128,14 +136,15 @@ func (app *App) renderGamesTreeRowsAfterAction(w http.ResponseWriter, r *http.Re
 // Without htmx it redirects to the tree.
 func (app *App) renderGamesTreeWithSelection(w http.ResponseWriter, r *http.Request, sel pages.TreeSelection, notice, actionErr string) {
 	if !isHTMXRequest(r) {
-		http.Redirect(w, r, components.GamesTreeURL(sel.Key()), http.StatusSeeOther)
+		http.Redirect(w, r, pages.GamesTreeSelURL(sel.Key(), pages.ParseGamesFilter(r.FormValue("filter"))), http.StatusSeeOther)
 		return
 	}
 	if actionErr != "" {
 		writeHTMXError(w, r, http.StatusConflict, actionErr)
 		return
 	}
-	data, err := app.buildGamesTreeData(r, sel, pages.ParseGamesFilter(currentTreeQuery(r).Get("filter")))
+	filter := pages.ParseGamesFilter(currentTreeQuery(r).Get("filter"))
+	data, err := app.buildGamesTreeData(r, sel, filter, true)
 	if err != nil {
 		log.Printf("Error building games tree after action on %s: %v", sel.Key(), err)
 		writeHTMXError(w, r, http.StatusBadGateway, "Done, but couldn't reload the games list. Refresh the page.")
@@ -145,13 +154,15 @@ func (app *App) renderGamesTreeWithSelection(w http.ResponseWriter, r *http.Requ
 		setToast(w, toastSuccess, notice)
 	}
 	w.Header().Set("Content-Type", "text/html")
-	w.Header().Set("HX-Push-Url", components.GamesTreeURL(sel.Key()))
+	w.Header().Set("HX-Push-Url", pages.GamesTreeSelURL(sel.Key(), filter))
 	if err := pages.GamesWorkspace(data).Render(r.Context(), w); err != nil {
 		log.Printf("Error rendering games workspace: %v", err)
 	}
 }
 
-func (app *App) buildGamesTreeData(r *http.Request, sel pages.TreeSelection, filter pages.GamesFilter) (pages.GamesTreeData, error) {
+// buildGamesTreeData builds the tree and the quick look; withDetail also
+// loads the pane's per-selection detail (skipped by the live row refresh).
+func (app *App) buildGamesTreeData(r *http.Request, sel pages.TreeSelection, filter pages.GamesFilter, withDetail bool) (pages.GamesTreeData, error) {
 	ctx := r.Context()
 	user := htmxauth.GetUser(ctx)
 	layout, err := app.buildTemplLayoutData(r, "Games", "games", user, nil)
@@ -164,6 +175,11 @@ func (app *App) buildGamesTreeData(r *http.Request, sel pages.TreeSelection, fil
 	}
 	q := pages.ResolveQuickLook(games, sel)
 	q.Servers = servers
+	q.Filter = filter
+	q.Fleet = quickLookFleet(games, servers)
+	if withDetail {
+		q.Detail = app.loadQuickLookDetail(ctx, q)
+	}
 	return pages.GamesTreeData{
 		Workspace:  components.WorkspaceData{Layout: layout, Active: components.SectionGames},
 		Games:      pages.FilterGamesTree(games, filter),
@@ -304,4 +320,294 @@ func applyOverrideCounts(games []pages.TreeGameRow, patches []*manmanpb.Configur
 			}
 		}
 	}
+}
+
+// quickLookFleet is the fleet summary behind the empty pane's stat tiles.
+func quickLookFleet(games []pages.TreeGameRow, servers []*manmanpb.Server) pages.QuickLookFleet {
+	counts := pages.CountGamesTree(games)
+	f := pages.QuickLookFleet{Running: counts.Running, Attention: counts.Attention, ServersTotal: len(servers)}
+	for _, s := range servers {
+		if s.GetStatus() == "online" {
+			f.ServersOnline++
+		}
+	}
+	return f
+}
+
+// loadQuickLookDetail fetches what the pane shows beyond the tree rows for
+// the selection's levels. Every part degrades to empty with a warning.
+func (app *App) loadQuickLookDetail(ctx context.Context, q pages.QuickLookData) pages.QuickLookDetail {
+	var d pages.QuickLookDetail
+	switch {
+	case !q.Found():
+		return d
+	case q.Deployment != nil:
+		d.Config = app.quickLookConfigDetail(ctx, *q.Config)
+		d.Deployment = app.quickLookDeploymentDetail(ctx, *q.Config, *q.Deployment)
+	case q.Config != nil:
+		d.Config = app.quickLookConfigDetail(ctx, *q.Config)
+	default:
+		d.Game = app.quickLookGameDetail(ctx, q.Game.ID())
+	}
+	return d
+}
+
+// quickLookGameDetail counts the game's default env, enabled commands and
+// Workshop libraries.
+func (app *App) quickLookGameDetail(ctx context.Context, gameID int64) pages.QuickLookGameDetail {
+	var d pages.QuickLookGameDetail
+	if resp, err := app.grpc.ListConfigurationStrategies(ctx, &manmanpb.ListConfigurationStrategiesRequest{GameId: gameID}); err != nil {
+		log.Printf("WARNING: quick look game %d: list configuration strategies: %v", gameID, err)
+	} else if env := findEnvStrategy(resp.GetStrategies()); env != nil {
+		d.DefaultEnvCount = len(parsePropertiesContent(env.GetBaseTemplate()))
+	}
+	if actions, err := app.grpc.ListActionDefinitions(ctx, &gameID, nil, nil); err != nil {
+		log.Printf("WARNING: quick look game %d: list actions: %v", gameID, err)
+	} else {
+		for _, a := range actions {
+			if a.GetEnabled() {
+				d.CommandCount++
+			}
+		}
+	}
+	if libs, err := app.grpc.ListLibraries(ctx, quickLookLibraryLimit, 0, gameID); err != nil {
+		log.Printf("WARNING: quick look game %d: list libraries: %v", gameID, err)
+	} else {
+		d.LibraryCount = len(libs)
+	}
+	return d
+}
+
+// quickLookLibraryLimit bounds the game's library count read.
+const quickLookLibraryLimit = 500
+
+// quickLookConfigDetail loads what every deployment of the config inherits.
+func (app *App) quickLookConfigDetail(ctx context.Context, c pages.TreeConfigRow) pages.QuickLookConfigDetail {
+	cfg := c.Config
+	configID, gameID := cfg.GetConfigId(), cfg.GetGameId()
+	d := pages.QuickLookConfigDetail{
+		Args:         cfg.GetArgsTemplate(),
+		OverrideKeys: map[int64][]string{},
+	}
+	if d.Args == "" {
+		d.Args = strings.Join(cfg.GetCommand(), " ")
+	}
+	var bindings []*manmanpb.PortBinding
+	for _, dep := range c.Deployments {
+		bindings = append(bindings, dep.Deployment.GetPortBindings()...)
+	}
+	d.ContainerPorts = containerPortRanges(bindings)
+
+	var envStrategy *manmanpb.ConfigurationStrategy
+	envKeys := map[string]bool{}
+	for k := range cfg.GetEnvTemplate() {
+		envKeys[k] = true
+	}
+	if resp, err := app.grpc.ListConfigurationStrategies(ctx, &manmanpb.ListConfigurationStrategiesRequest{GameId: gameID}); err != nil {
+		log.Printf("WARNING: quick look config %d: list configuration strategies: %v", configID, err)
+	} else if envStrategy = findEnvStrategy(resp.GetStrategies()); envStrategy != nil {
+		for k := range parsePropertiesContent(envStrategy.GetBaseTemplate()) {
+			envKeys[k] = true
+		}
+	}
+	d.EnvCount = len(envKeys)
+
+	if vols, err := app.grpc.ListGameConfigVolumes(ctx, configID); err != nil {
+		log.Printf("WARNING: quick look config %d: list volumes: %v", configID, err)
+	} else {
+		for _, v := range vols {
+			qv := pages.QuickLookVolume{Name: v.GetName()}
+			if cfgs, err := app.grpc.ListBackupConfigs(ctx, v.GetVolumeId()); err != nil {
+				log.Printf("WARNING: quick look config %d: list backup configs for volume %d: %v", configID, v.GetVolumeId(), err)
+			} else {
+				for _, b := range cfgs {
+					if b.GetEnabled() && b.GetCadenceMinutes() > 0 && (qv.BackupEveryMinutes == 0 || b.GetCadenceMinutes() < qv.BackupEveryMinutes) {
+						qv.BackupEveryMinutes = b.GetCadenceMinutes()
+					}
+				}
+			}
+			d.Volumes = append(d.Volumes, qv)
+		}
+	}
+
+	for _, q := range []struct {
+		game, config *int64
+		count        *int
+	}{{game: &gameID, count: &d.GameCommands}, {config: &configID, count: &d.OwnCommands}} {
+		actions, err := app.grpc.ListActionDefinitions(ctx, q.game, q.config, nil)
+		if err != nil {
+			log.Printf("WARNING: quick look config %d: list actions: %v", configID, err)
+			continue
+		}
+		*q.count = len(actions)
+		for _, a := range actions {
+			if !a.GetEnabled() {
+				d.HiddenCommands++
+			}
+		}
+	}
+
+	if libs, err := app.grpc.ListGameConfigLibraries(ctx, configID); err != nil {
+		log.Printf("WARNING: quick look config %d: list libraries: %v", configID, err)
+	} else {
+		for _, l := range libs {
+			ql := pages.QuickLookLibrary{ID: l.GetLibraryId(), Name: l.GetName()}
+			if addons, err := app.grpc.GetLibraryAddons(ctx, l.GetLibraryId()); err != nil {
+				log.Printf("WARNING: quick look config %d: library %d addons: %v", configID, l.GetLibraryId(), err)
+			} else {
+				ql.AddonCount = len(addons)
+			}
+			d.Libraries = append(d.Libraries, ql)
+		}
+	}
+
+	for _, dep := range c.Deployments {
+		var keys []string
+		if envStrategy != nil && dep.OverrideCount > 0 {
+			patch, err := app.sgcEnvPatchForStrategy(ctx, envStrategy.GetStrategyId(), dep.ID())
+			if err != nil {
+				log.Printf("WARNING: quick look config %d: env overrides for deployment %d: %v", configID, dep.ID(), err)
+			}
+			keys = sortedKeys(patch)
+		}
+		if remapsHostPort(dep.Deployment.GetPortBindings()) {
+			keys = append(keys, "its host port")
+		}
+		if len(keys) > 0 {
+			d.OverrideKeys[dep.ID()] = keys
+		}
+	}
+	return d
+}
+
+// remapsHostPort reports a binding whose host port differs from its
+// container port.
+func remapsHostPort(bindings []*manmanpb.PortBinding) bool {
+	for _, b := range bindings {
+		if b.GetHostPort() != 0 && b.GetHostPort() != b.GetContainerPort() {
+			return true
+		}
+	}
+	return false
+}
+
+// containerPortRanges renders container ports per protocol with consecutive
+// runs collapsed: "2456-2458/udp, 27015/tcp".
+func containerPortRanges(bindings []*manmanpb.PortBinding) string {
+	byProto := map[string]map[int32]bool{}
+	for _, b := range bindings {
+		proto := strings.ToLower(portProtocol(b))
+		if byProto[proto] == nil {
+			byProto[proto] = map[int32]bool{}
+		}
+		byProto[proto][b.GetContainerPort()] = true
+	}
+	var out []string
+	for _, proto := range sortedKeys(byProto) {
+		ports := make([]int32, 0, len(byProto[proto]))
+		for p := range byProto[proto] {
+			ports = append(ports, p)
+		}
+		sort.Slice(ports, func(i, j int) bool { return ports[i] < ports[j] })
+		for i := 0; i < len(ports); {
+			j := i
+			for j+1 < len(ports) && ports[j+1] == ports[j]+1 {
+				j++
+			}
+			if i == j {
+				out = append(out, fmt.Sprintf("%d/%s", ports[i], proto))
+			} else {
+				out = append(out, fmt.Sprintf("%d-%d/%s", ports[i], ports[j], proto))
+			}
+			i = j + 1
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// quickLookLogWindow is how far back the pane reads a session's log tail.
+const (
+	quickLookLogWindow = 5 * time.Minute
+	quickLookLogLines  = 3
+)
+
+// quickLookDeploymentDetail loads the deployment's password, console tail,
+// last backup, commands and the settings it overrides, reusing the
+// Deployment page's loaders.
+func (app *App) quickLookDeploymentDetail(ctx context.Context, c pages.TreeConfigRow, dep pages.TreeDeploymentRow) pages.QuickLookDeploymentDetail {
+	var d pages.QuickLookDeploymentDetail
+	sgc, gc := dep.Deployment, c.Config
+	v, err := app.loadDeploymentView(ctx, sgc, gc)
+	if err != nil {
+		log.Printf("WARNING: quick look deployment %d: %v", dep.ID(), err)
+		return d
+	}
+	d.Password = v.header().Password
+	o := app.buildDeploymentOverview(ctx, v, htmxauth.GetUser(ctx))
+	d.LiveSessionID = o.LiveSessionID
+	d.Commands = o.Commands
+	d.CommandsEditURL = o.CommandsEditURL
+	if len(o.Backups) > 0 {
+		b := o.Backups[0]
+		d.LastBackup = &b
+	}
+	if v.envErr == nil {
+		for _, e := range deploymentEnvSettings(v.env, gc.GetGameId(), gc.GetConfigId()) {
+			if e.Source == components.SourceDeploymentOverride {
+				d.Differs = append(d.Differs, pages.QuickLookDiff{Label: e.Key, Value: e.Value, Source: e.Source})
+			}
+		}
+	}
+	for _, b := range sgc.GetPortBindings() {
+		if b.GetHostPort() != 0 && b.GetHostPort() != b.GetContainerPort() {
+			d.Differs = append(d.Differs, pages.QuickLookDiff{
+				Label:  "Host port",
+				Value:  fmt.Sprintf("%d/%s", b.GetHostPort(), strings.ToLower(portProtocol(b))),
+				Source: components.SourceDeploymentOverride,
+			})
+		}
+	}
+	switch s := v.live; {
+	case s != nil:
+		d.Console = app.sessionLogTail(ctx, s.GetSessionId(), time.Now())
+	case v.latest != nil && v.latest.GetEndedAt() > 0:
+		if tail := app.sessionLogTail(ctx, v.latest.GetSessionId(), components.UnixTime(v.latest.GetEndedAt())); len(tail) > 0 {
+			d.LastLog = tail[len(tail)-1].Message
+		}
+	}
+	return d
+}
+
+// sessionLogTail is the last few log lines a session wrote before end.
+func (app *App) sessionLogTail(ctx context.Context, sessionID int64, end time.Time) []pages.DeploymentConsoleLine {
+	resp, err := app.grpc.GetHistoricalLogs(ctx, &manmanpb.GetHistoricalLogsRequest{
+		SessionId:      sessionID,
+		StartTimestamp: end.Add(-quickLookLogWindow).Unix(),
+		EndTimestamp:   end.Unix(),
+	})
+	if err != nil {
+		log.Printf("WARNING: quick look session %d: log tail: %v", sessionID, err)
+		return nil
+	}
+	return logTail(resp.GetBatches(), quickLookLogLines)
+}
+
+// logTail splits log batches into lines and keeps the last n, each stamped
+// with its batch's minute.
+func logTail(batches []*manmanpb.HistoricalLogBatch, n int) []pages.DeploymentConsoleLine {
+	sorted := append([]*manmanpb.HistoricalLogBatch(nil), batches...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].GetMinuteTimestamp() < sorted[j].GetMinuteTimestamp() })
+	var lines []pages.DeploymentConsoleLine
+	for _, b := range sorted {
+		at := components.UnixTime(b.GetMinuteTimestamp()).Local().Format("15:04")
+		for _, l := range strings.Split(b.GetContent(), "\n") {
+			if l = strings.TrimRight(l, "\r "); l != "" {
+				lines = append(lines, pages.DeploymentConsoleLine{Time: at, Message: l, Level: "info"})
+			}
+		}
+	}
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return lines
 }

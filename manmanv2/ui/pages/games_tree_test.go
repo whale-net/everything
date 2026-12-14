@@ -197,21 +197,21 @@ func TestQuickLook_SelectionKinds(t *testing.T) {
 			sel:       TreeSelection{Kind: components.LevelConfig, ID: 21},
 			ancestors: []string{"game"},
 			expanded:  "config",
-			want:      []string{`href="/games/2/configs/21"`, "Open config page", `action="/games/2/configs/21/deploy"`, `data-host-badge`, ">zeta-box<"},
+			want:      []string{`href="/games/2/configs/21"`, "Open config page", `action="/games/2/configs/21/deploy"`, `action="/games/2/configs/21/duplicate"`, `data-child="deployment"`, ">zeta-box<"},
 		},
 		{
 			name:      "deployment split",
 			sel:       TreeSelection{Kind: components.LevelDeployment, ID: 211},
 			ancestors: []string{"game", "config"},
 			expanded:  "deployment",
-			want:      []string{`href="/deployments/211"`, "Open deployment page", `data-host-badge`, `href="/servers/8"`, ">zeta-box<"},
+			want:      []string{`href="/deployments/211"`, "Open deployment page", ">zeta-box<", `data-deployment-facts`},
 		},
 		{
 			name:      "deployment paired",
 			sel:       TreeSelection{Kind: components.LevelDeployment, ID: 100},
 			ancestors: []string{"game", "config"},
 			expanded:  "deployment",
-			want:      []string{`data-paired="true"`, "Paired: only used by alpha-box", `href="/games/1/configs/10"`, `data-host-badge`},
+			want:      []string{`data-paired="true"`, "Paired: only used by alpha-box", `href="/games/1/configs/10"`, "None. Edit the config directly."},
 		},
 	}
 	for _, tc := range cases {
@@ -626,5 +626,178 @@ func TestSortGamesTree_ConfigsByCreation(t *testing.T) {
 	SortGamesTree(games)
 	if got := games[0].Configs[0].Config.GetName(); got != "vanilla" {
 		t.Errorf("configs[0] = %q, want vanilla (created first)", got)
+	}
+}
+
+func TestQuickLook_NestsAncestorsWithGuideLinesAndClose(t *testing.T) {
+	body := renderPage(t, QuickLookPane(ResolveQuickLook(treeFixture(), TreeSelection{Kind: components.LevelDeployment, ID: 211})))
+	if n := strings.Count(body, "border-l border-base-300"); n != 2 {
+		t.Errorf("deployment under a split config nests 2 guide lines, got %d", n)
+	}
+	if !strings.Contains(body, `aria-label="Close quick look"`) || !strings.Contains(body, `hx-get="/games?pane=1"`) {
+		t.Errorf("expected a close control that clears the selection, got: %s", body)
+	}
+	game := strings.Index(body, `data-ancestor="game"`)
+	config := strings.Index(body, `data-ancestor="config"`)
+	dep := strings.Index(body, `data-expanded="deployment"`)
+	if !(game >= 0 && game < config && config < dep) {
+		t.Errorf("expected game, then config, then the deployment; got %d, %d, %d", game, config, dep)
+	}
+}
+
+func TestQuickLook_PaneLinksKeepFilter(t *testing.T) {
+	q := ResolveQuickLook(treeFixture(), TreeSelection{Kind: components.LevelDeployment, ID: 211})
+	q.Filter = GamesFilterAttention
+	body := renderPage(t, QuickLookPane(q))
+	for _, want := range []string{
+		`hx-push-url="/games?filter=attention&amp;sel=config%3A21"`,
+		`hx-get="/games?filter=attention&amp;sel=game%3A2&amp;pane=1"`,
+		`hx-push-url="/games?filter=attention"`, // close
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q, got: %s", want, body)
+		}
+	}
+}
+
+func TestQuickLook_NothingSelectedShowsFleetTiles(t *testing.T) {
+	q := ResolveQuickLook(treeFixture(), TreeSelection{})
+	q.Fleet = QuickLookFleet{Running: 3, Attention: 1, ServersOnline: 4, ServersTotal: 5}
+	body := renderPage(t, QuickLookPane(q))
+	for _, want := range []string{`data-quick-look="fleet"`, ">Running<", `stat-value text-success">3<`, `stat-value text-error">1<`, ">4 of 5<", "border-dashed"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in empty pane, got: %s", want, body)
+		}
+	}
+}
+
+func TestQuickLook_GameLevelRollupsEnvAndLibraries(t *testing.T) {
+	q := ResolveQuickLook(treeFixture(), TreeSelection{Kind: components.LevelGame, ID: 2})
+	q.Detail.Game = QuickLookGameDetail{DefaultEnvCount: 2, CommandCount: 3, LibraryCount: 4}
+	body := renderPage(t, QuickLookPane(q))
+	for _, want := range []string{
+		"1 of 3 deployments", "2 variables", "Game default", "3 actions, shared by every config", "4 in Workshop",
+		`data-child="config"`, ">1 crashed<", ">1 running<", ">Not deployed<",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in game pane, got: %s", want, body)
+		}
+	}
+}
+
+func TestQuickLook_ConfigLevelDetail(t *testing.T) {
+	q := ResolveQuickLook(treeFixture(), TreeSelection{Kind: components.LevelConfig, ID: 21})
+	q.Detail.Config = QuickLookConfigDetail{
+		Args:           "-world Midgard",
+		ContainerPorts: "2456-2458/udp",
+		EnvCount:       6,
+		Volumes:        []QuickLookVolume{{Name: "world", BackupEveryMinutes: 60}, {Name: "config"}},
+		GameCommands:   2, OwnCommands: 1, HiddenCommands: 1,
+		Libraries:    []QuickLookLibrary{{ID: 7, Name: "QoL Plugins", AddonCount: 7}},
+		OverrideKeys: map[int64][]string{210: {"SERVER_PUBLIC"}},
+	}
+	body := renderPage(t, QuickLookPane(q))
+	for _, want := range []string{
+		"-world Midgard", "2456-2458/udp", "6 variables", "2 volumes", "world backed up every 60m",
+		"3 actions", "2 from game, 1 own, 1 hidden", "QoL Plugins", "7 addons",
+		"Changes here reach both deployments on their next start. alpha-box keeps its overrides for SERVER_PUBLIC.",
+		`data-control="duplicate"`, `data-deploy-form`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in config pane, got: %s", want, body)
+		}
+	}
+}
+
+func TestQuickLook_DeploymentLevelDetail(t *testing.T) {
+	q := ResolveQuickLook(treeFixture(), TreeSelection{Kind: components.LevelDeployment, ID: 210})
+	q.Now = time.Unix(10_000, 0)
+	q.Deployment.Latest.StartedAt = 10_000 - 3*3600 - 12*60
+	q.Detail.Deployment = QuickLookDeploymentDetail{
+		Password:      "hunter2",
+		LiveSessionID: 2100,
+		Console:       []DeploymentConsoleLine{{Time: "17:13", Message: "New connection", Level: "info"}},
+		LastBackup:    &DeploymentBackupRow{BackupID: 9, Status: "failed", At: time.Unix(10_000-14*60, 0)},
+		Commands:      []DeploymentCommand{{ActionID: 1, Label: "Save world", Source: components.SourceGameDefault}},
+		Differs:       []QuickLookDiff{{Label: "SERVER_PUBLIC", Value: "true", Source: components.SourceDeploymentOverride}},
+	}
+	body := renderPage(t, QuickLookPane(q))
+	for _, want := range []string{
+		"data-password", "hunter2", ">Reveal<",
+		"3h 12m (session started",
+		">Failed<", ">14m ago<",
+		"data-pane-console", "New connection", ">Live<",
+		"data-pane-commands", "Save world", `action="/sgc/210/actions/run"`,
+		"data-differs", "SERVER_PUBLIC", "Deployment override",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in deployment pane, got: %s", want, body)
+		}
+	}
+}
+
+func TestQuickLook_CrashedDeploymentOffersOnlyRestart(t *testing.T) {
+	q := ResolveQuickLook(treeFixture(), TreeSelection{Kind: components.LevelDeployment, ID: 211})
+	q.Deployment.Latest.ExitCode = 137
+	q.Deployment.Latest.StartedAt = 1000
+	q.Deployment.Latest.EndedAt = 1000 + 2*3600 + 4*60
+	body := renderPage(t, QuickLookPane(q))
+	if !strings.Contains(body, "Exited with code 137 (killed, out of memory) after 2h 4m.") {
+		t.Errorf("expected crash summary, got: %s", body)
+	}
+	if !strings.Contains(body, `action="/sessions/deployments/211/restart"`) || strings.Contains(body, `action="/sessions/deployments/211/start"`) {
+		t.Errorf("a crashed deployment offers Restart only, got: %s", body)
+	}
+	if !strings.Contains(body, "Server isn't running. Restart it to send commands.") {
+		t.Errorf("expected the not-running commands hint")
+	}
+}
+
+func TestQuickLookHelpers(t *testing.T) {
+	if got := GamesTreeSelURL("config:2", GamesFilterRunning); got != "/games?filter=running&sel=config%3A2" {
+		t.Errorf("GamesTreeSelURL = %q", got)
+	}
+	if got := GamesTreeSelURL("", GamesFilterAll); got != "/games" {
+		t.Errorf("GamesTreeSelURL empty = %q", got)
+	}
+	for in, want := range map[int32]string{30: "30m", 60: "60m", 90: "90m", 120: "2h", 1440: "24h"} {
+		if got := cadenceLabel(in); got != want {
+			t.Errorf("cadenceLabel(%d) = %q, want %q", in, got, want)
+		}
+	}
+	if got := ShortImage("lloesche/valheim-server:latest"); got != "valheim-server:latest" {
+		t.Errorf("ShortImage = %q", got)
+	}
+	games := treeFixture()
+	hardcore := games[0].Configs[0]
+	if got := ConfigPaneBadge(hardcore).Label; got != "1 crashed" {
+		t.Errorf("crashed config badge = %q, want 1 crashed", got)
+	}
+	healthy := TreeConfigRow{Deployments: []TreeDeploymentRow{treeDep(1, 1, "a", "running"), treeDep(2, 2, "b", "stopped")}}
+	if got := ConfigPaneBadge(healthy).Label; got != "1 of 2 running" {
+		t.Errorf("healthy config badge = %q, want 1 of 2 running", got)
+	}
+	var labels []string
+	for _, r := range StatusCounts(healthy.Deployments) {
+		labels = append(labels, r.Label)
+	}
+	if strings.Join(labels, ",") != "1 running,1 stopped" {
+		t.Errorf("StatusCounts = %v", labels)
+	}
+	three := TreeConfigRow{Deployments: []TreeDeploymentRow{treeDep(1, 1, "a", "running"), treeDep(2, 2, "b", "stopped"), treeDep(3, 3, "c", "stopped")}}
+	three.Deployments[2].OverrideCount = 2
+	if got := BlastRadius(three, nil); got != "Changes here reach all 3 deployments on their next start. c keeps its 2 overrides." {
+		t.Errorf("BlastRadius = %q", got)
+	}
+	if got := BlastRadius(TreeConfigRow{}, nil); got != "" {
+		t.Errorf("BlastRadius with no deployment = %q, want empty", got)
+	}
+	now := time.Date(2026, 12, 14, 17, 14, 0, 0, time.Local)
+	s := &manmanpb.Session{Status: "running", StartedAt: now.Add(-(3*time.Hour + 12*time.Minute)).Unix()}
+	if got := UpForLabel(s, now); got != "3h 12m (session started 14:02)" {
+		t.Errorf("UpForLabel = %q", got)
+	}
+	if got := UpForLabel(&manmanpb.Session{Status: "stopped", StartedAt: 1}, now); got != "" {
+		t.Errorf("UpForLabel for a stopped session = %q, want empty", got)
 	}
 }

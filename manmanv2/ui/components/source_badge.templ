@@ -38,3 +38,23 @@ func sourceBadgeClass(src SettingSource) string {
 templ SourceBadge(src SettingSource) {
 	<span class={ sourceBadgeClass(src) }>{ SourceLabel(src) }</span>
 }
+
+// SourceShortLabel is the one-word source for dense rows: Game, Config or
+// Deployment.
+func SourceShortLabel(src SettingSource) string {
+	switch src {
+	case SourceGameDefault:
+		return "Game"
+	case SourceConfig:
+		return "Config"
+	case SourceDeploymentOverride:
+		return "Deployment"
+	default:
+		return string(src)
+	}
+}
+
+// SourceBadgeShort is SourceBadge with the one-word label, for dense rows.
+templ SourceBadgeShort(src SettingSource) {
+	<span class={ sourceBadgeClass(src) } title={ SourceLabel(src) }>{ SourceShortLabel(src) }</span>
+}

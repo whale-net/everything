@@ -295,6 +295,12 @@ templ deploymentCommands(sgcID int64, o DeploymentOverview) {
 }
 
 templ deploymentCommandRow(sgcID int64, c DeploymentCommand, live bool) {
+	@commandRow(sgcID, c, live, false)
+}
+
+// commandRow is one game command; compact uses the one-word source badge
+// for narrow panes.
+templ commandRow(sgcID int64, c DeploymentCommand, live, compact bool) {
 	<li class="px-3 py-2 space-y-2" data-command={ fmt.Sprint(c.ActionID) } x-data={ commandRowAlpine(c.Open) } :class="open && 'bg-base-200'">
 		<div class="flex items-center gap-3">
 			<div class="min-w-0 flex-1">
@@ -306,7 +312,11 @@ templ deploymentCommandRow(sgcID int64, c DeploymentCommand, live bool) {
 					if c.Confirm {
 						<span class="badge badge-sm badge-ghost">Confirms</span>
 					}
-					@components.SourceBadge(c.Source)
+					if compact {
+						@components.SourceBadgeShort(c.Source)
+					} else {
+						@components.SourceBadge(c.Source)
+					}
 				</div>
 			</div>
 			@components.PendingIndicator(commandPendingID(c.ActionID))

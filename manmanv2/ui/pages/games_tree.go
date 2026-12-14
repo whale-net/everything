@@ -283,6 +283,13 @@ type QuickLookData struct {
 	Deployment *TreeDeploymentRow
 	// Servers are the hosts a config can be deployed to.
 	Servers []*manmanpb.Server
+	// Filter is the tree's filter, kept in the pane's selection links.
+	Filter GamesFilter
+	// Fleet is shown when nothing is selected.
+	Fleet  QuickLookFleet
+	Detail QuickLookDetail
+	// Now anchors relative times; zero means time.Now().
+	Now time.Time
 }
 
 // Found reports whether the selection resolved to a row in the tree.
