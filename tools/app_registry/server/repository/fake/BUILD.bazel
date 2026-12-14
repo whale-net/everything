@@ -7,6 +7,7 @@ go_library(
         "blob.go",
         "binary_platform.go",
         "fake.go",
+        "firmware_provenance.go",
         "keyset_cursor.go",
         "promotion_details.go",
         "promotion_sync_event.go",

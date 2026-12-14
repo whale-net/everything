@@ -51,6 +51,7 @@ type state struct {
 	// BinaryPlatforms/StoragePrefixes are keyed by artifact id.
 	BinaryPlatforms map[string][]repository.BinaryPlatform
 	Blobs           map[string]repository.Blob
+	Firmware        map[string]repository.FirmwareProvenance // by artifact id
 	VersionBlobRefs map[string]map[string]string
 	StoragePrefixes map[string]string
 	// Idempotency is keyed by idempotency key, then by method -- mirroring
@@ -100,6 +101,7 @@ func newState() *state {
 	return &state{
 		BinaryPlatforms:     map[string][]repository.BinaryPlatform{},
 		Blobs:               map[string]repository.Blob{},
+		Firmware:            map[string]repository.FirmwareProvenance{},
 		VersionBlobRefs:     map[string]map[string]string{},
 		StoragePrefixes:     map[string]string{},
 		Apps:                map[string]repository.App{},

@@ -53,6 +53,17 @@ S3 prefix; NULL means the legacy bare-name layout `<app>/<version>/`.
 `RecordArtifact` accepts platforms only for kind=binary and re-recording is
 idempotent.
 
+### Firmware provenance (migration 031)
+
+`firmware_provenance` is 1:1 with an `artifact` row of kind `firmware`
+(`artifact_id` UNIQUE) and immutable: no update path, yank uses the existing
+artifact yank. `UNIQUE(app_id, build_number)`; `build_number` is BIGINT so
+cursor reads (`ListAfterBuild`) order numerically. `image_sha256` is the
+firmware image's own hash, never derived from `artifact.digest` (which stays
+opaque) or the CAS blob key. `trust_anchor_marker` is opaque and nullable
+(NULL = absent, distinct from any value); `hardware_target` is stored verbatim.
+`storage_bucket`/`storage_key` locate the CAS blob.
+
 ## SCD2 on `promotion`
 
 Follows the repo-wide convention in `AGENTS.md` exactly:
