@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -23,6 +27,52 @@ type EditorSaveResult struct {
 
 // saveUnreachableMessage is shown when the control API did not answer.
 const saveUnreachableMessage = "the control API did not answer."
+
+// lostVersionMessage is shown when a posted draft has no readable version.
+const lostVersionMessage = "the editor lost track of which version this draft is based on. Copy your edits, then Discard to reload."
+
+// postedEditorVersions reads a posted draft's versions: draft is the version
+// the draft was loaded from (re-rendered on failure), save is the version
+// the save is checked against, the conflict's newer version when the user
+// chose "Overwrite with my draft".
+func postedEditorVersions(form url.Values) (draft, save int64, err error) {
+	draft, err = strconv.ParseInt(form.Get("expected_version"), 10, 64)
+	if err != nil {
+		return 0, 0, fmt.Errorf("expected_version: %w", err)
+	}
+	save = draft
+	if v := form.Get(components.OverwriteVersionField); v != "" {
+		if save, err = strconv.ParseInt(v, 10, 64); err != nil {
+			return 0, 0, fmt.Errorf("%s: %w", components.OverwriteVersionField, err)
+		}
+	}
+	return draft, save, nil
+}
+
+// writeEditorLoadError reports a failed editor load. An htmx request (Discard)
+// keeps the form in place, so the reason goes to a toast.
+func writeEditorLoadError(w http.ResponseWriter, r *http.Request, message string) {
+	writeEditorToastError(w, r, http.StatusBadGateway, message)
+}
+
+// writeEditorToastError answers with an error status, which htmx does not
+// swap, so the form and its draft stay as typed; the reason goes to a toast.
+func writeEditorToastError(w http.ResponseWriter, r *http.Request, code int, message string) {
+	if r.Header.Get("HX-Request") != "" {
+		if b, err := json.Marshal(map[string]any{"showToast": map[string]string{"target": "body", "type": "error", "message": message}}); err == nil {
+			w.Header().Set("HX-Trigger", string(b))
+		}
+	}
+	http.Error(w, message, code)
+}
+
+// editorFailedFrame marks a frame whose posted draft could not be processed,
+// so the form re-renders with the draft and the reason.
+func editorFailedFrame(base components.EditorFrameData, message string) components.EditorFrameData {
+	base.State = components.EditorSaveFailed
+	base.SaveError = message
+	return base
+}
 
 // mapEditorSaveResult maps a scope Save RPC's error (nil on success) to the
 // editor state to re-render. renderCurrent renders a ScopeConflict's

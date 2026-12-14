@@ -108,7 +108,7 @@ func (app *App) handleActionsEditorLoad(w http.ResponseWriter, r *http.Request, 
 	scope, err := app.grpc.GetActionScope(ctx, ref.Level, ref.EntityID())
 	if err != nil {
 		slog.Error("failed to load action scope", "level", ref.Level, "entity_id", ref.EntityID(), "error", err)
-		http.Error(w, "Failed to load actions", http.StatusBadGateway)
+		writeEditorLoadError(w, r, "Could not load the saved actions. Try again in a moment.")
 		return
 	}
 	data := actionsEditorData(ref, scope.GetVersion())
@@ -157,28 +157,29 @@ func (app *App) handleActionsEditorLoad(w http.ResponseWriter, r *http.Request, 
 
 func (app *App) handleActionsEditorSave(w http.ResponseWriter, r *http.Request, ref actionScopeRef) {
 	ctx := r.Context()
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form data", http.StatusBadRequest)
-		return
-	}
-	version, err := strconv.ParseInt(r.PostForm.Get("expected_version"), 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid expected_version", http.StatusBadRequest)
-		return
-	}
+	parseErr := r.ParseForm()
+	version, saveVersion, verErr := postedEditorVersions(r.PostForm)
 	data := actionsEditorData(ref, version)
 
 	rows, err := parseActionScopeForm(r.PostForm)
 	var formErrs actionFormErrors
-	switch {
-	case errors.As(err, &formErrs):
-		data.Rows = rows
+	if err != nil && !errors.As(err, &formErrs) {
+		// No rows could be rebuilt; an unswapped error keeps the draft on screen.
+		slog.Warn("actions editor: malformed draft", "level", ref.Level, "entity_id", ref.EntityID(), "error", err)
+		writeEditorToastError(w, r, http.StatusBadRequest, "The draft could not be read ("+err.Error()+"). Your edits are still on screen; reload to start over.")
+		return
+	}
+	data.Rows = rows
+	if parseErr != nil || verErr != nil {
+		slog.Warn("actions editor: unreadable draft", "level", ref.Level, "entity_id", ref.EntityID(), "form_error", parseErr, "version_error", verErr)
+		data.Frame = editorFailedFrame(data.Frame, lostVersionMessage)
+		renderActionsEditorForm(w, r, data)
+		return
+	}
+	if formErrs != nil {
 		data.Frame.State = components.EditorInvalid
 		data.Frame.Errors = formErrs
 		renderActionsEditorForm(w, r, data)
-		return
-	case err != nil:
-		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
@@ -193,7 +194,7 @@ func (app *App) handleActionsEditorSave(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	saved, err := app.grpc.SaveActionScope(ctx, buildSaveActionScopeRequest(ref, version, rows))
+	saved, err := app.grpc.SaveActionScope(ctx, buildSaveActionScopeRequest(ref, saveVersion, rows))
 	res := mapEditorSaveResult(data.Frame, r.PostForm, err, renderActionScopeSummary)
 	data.Frame = res.Frame
 	if err != nil {

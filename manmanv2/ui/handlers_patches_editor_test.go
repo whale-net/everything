@@ -26,6 +26,7 @@ type fakePatchesEditorAPIClient struct {
 	manmanpb.ManManAPIClient
 
 	scope     *manmanpb.ConfigurationPatchScope
+	getErr    error
 	saveErr   error
 	warnings  []string
 	getCalls  []*manmanpb.GetConfigurationPatchScopeRequest
@@ -70,6 +71,9 @@ func (f *fakePatchesEditorAPIClient) ListGameConfigVolumes(ctx context.Context, 
 
 func (f *fakePatchesEditorAPIClient) GetConfigurationPatchScope(ctx context.Context, in *manmanpb.GetConfigurationPatchScopeRequest, opts ...grpc.CallOption) (*manmanpb.GetConfigurationPatchScopeResponse, error) {
 	f.getCalls = append(f.getCalls, in)
+	if f.getErr != nil {
+		return nil, f.getErr
+	}
 	return &manmanpb.GetConfigurationPatchScopeResponse{Scope: f.scope}, nil
 }
 
@@ -359,7 +363,8 @@ func TestPatchesEditor_ServerFieldViolationsAndWarningsRender(t *testing.T) {
 	api.saveErr = st.Err()
 	w := postConfigPatches(t, patchesEditorApp(api), "31", patchForm("{}"))
 	body := w.Body.String()
-	assert.Contains(t, body, "patches[0].volume_id")
+	assert.Contains(t, body, "patches.0.volume_id")
+	assert.NotContains(t, body, "patches[0].volume_id")
 	assert.Contains(t, body, "patches of one file must target the same volume")
 	assert.Contains(t, body, `data-editor-dirty="true"`)
 
@@ -383,4 +388,81 @@ func TestPatchesEditor_AddPatchAppendsDraftRowWithoutSaving(t *testing.T) {
 	assert.Contains(t, body, `name="patch_count" value="2"`)
 	assert.Contains(t, body, `name="patches.1.order" value="2"`)
 	assert.Contains(t, body, `data-editor-dirty="true"`)
+}
+
+func TestPatchesEditor_ParseErrorNamesTheContentInput(t *testing.T) {
+	api := newPatchesEditorFake()
+	w := postConfigPatches(t, patchesEditorApp(api), "31", patchForm("{not json"))
+	body := w.Body.String()
+	assert.Contains(t, body, `<span class="font-mono">patches.0.content</span>`)
+	assert.Contains(t, body, `name="patches.0.content"`)
+}
+
+func TestPatchesEditor_ServerViolationIndexSkipsRemovedRows(t *testing.T) {
+	api := newPatchesEditorFake()
+	st, err := status.New(codes.InvalidArgument, "invalid").WithDetails(&errdetails.BadRequest{
+		FieldViolations: []*errdetails.BadRequest_FieldViolation{
+			{Field: "patches[0].patch_content", Description: "bad content"},
+		},
+	})
+	require.NoError(t, err)
+	api.saveErr = st.Err()
+	form := patchForm("{}")
+	form.Set("patch_count", "2")
+	form.Set("patches.0.remove", "true")
+	form.Set("patches.1.id", "0")
+	form.Set("patches.1.order", "2")
+	form.Set("patches.1.content", "{}")
+	w := postConfigPatches(t, patchesEditorApp(api), "31", form)
+	assert.Contains(t, w.Body.String(), `<span class="font-mono">patches.1.content</span>`)
+}
+
+func TestPatchesEditor_PreloadFailureStillSaves(t *testing.T) {
+	api := newPatchesEditorFake()
+	api.getErr = status.Error(codes.Unavailable, "down")
+	w := postConfigPatches(t, patchesEditorApp(api), "31", patchForm(`{"a": 2}`))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Len(t, api.saveCalls, 1)
+	assert.Equal(t, int64(4), api.saveCalls[0].ExpectedVersion)
+	body := w.Body.String()
+	assert.Contains(t, body, `name="expected_version" value="5"`)
+	assert.Contains(t, body, `data-editor-dirty="false"`)
+}
+
+func TestPatchesEditor_APIErrorAndBadVersionKeepDraft(t *testing.T) {
+	api := newPatchesEditorFake()
+	api.saveErr = status.Error(codes.Internal, "db exploded")
+	w := postConfigPatches(t, patchesEditorApp(api), "31", patchForm(`{"kept": true}`))
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), "db exploded")
+	assert.Equal(t, `{"kept": true}`, textareaContent(t, w.Body.String(), "patches.0.content"))
+
+	api.saveErr = nil
+	form := patchForm(`{"kept": true}`)
+	form.Set("expected_version", "")
+	w = postConfigPatches(t, patchesEditorApp(api), "31", form)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Len(t, api.saveCalls, 1, "a draft without a version is not saved")
+	assert.Contains(t, w.Body.String(), "data-editor-save-failed")
+	assert.Equal(t, `{"kept": true}`, textareaContent(t, w.Body.String(), "patches.0.content"))
+}
+
+func TestPatchesEditor_ConflictThenOverwriteSaves(t *testing.T) {
+	api := newPatchesEditorFake()
+	st, err := status.New(codes.FailedPrecondition, "stale").WithDetails(&manmanpb.ScopeConflict{CurrentVersion: 6, SavedBy: "alice"})
+	require.NoError(t, err)
+	api.saveErr = st.Err()
+	w := postConfigPatches(t, patchesEditorApp(api), "31", patchForm(`{"mine": 1}`))
+	body := w.Body.String()
+	assert.Contains(t, body, `name="overwrite_version" value="6"`)
+	assert.Contains(t, body, `name="expected_version" value="4"`)
+
+	api.saveErr = nil
+	form := patchForm(`{"mine": 1}`)
+	form.Set("overwrite_version", "6")
+	w = postConfigPatches(t, patchesEditorApp(api), "31", form)
+	require.Len(t, api.saveCalls, 2)
+	assert.Equal(t, int64(6), api.saveCalls[1].ExpectedVersion)
+	assert.Contains(t, w.Body.String(), `name="expected_version" value="7"`)
+	assert.Contains(t, w.Body.String(), `data-editor-dirty="false"`)
 }

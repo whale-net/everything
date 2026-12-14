@@ -11,6 +11,7 @@ templ EditorFrame(data EditorFrameData) {
 		data-editor-dirty={ strconv.FormatBool(data.IsDirty()) }
 		hx-post={ data.SaveURL }
 		hx-swap="outerHTML"
+		novalidate
 	>
 		<input type="hidden" name="expected_version" value={ strconv.FormatInt(data.Version, 10) }/>
 		if data.Conflict != nil {
@@ -107,11 +108,21 @@ templ ConflictAlert(info EditorConflictInfo) {
 			<span class="font-semibold">{ info.SavedByLabel() } saved v{ strconv.FormatInt(info.CurrentVersion, 10) } at { info.SavedAtLabel() }, after you opened this draft.</span>
 			Your draft is safe and nothing has been overwritten.
 			if info.CurrentContent != "" {
-				<details class="mt-2">
+				<details class="mt-2" open>
 					<summary class="cursor-pointer">Current saved content</summary>
 					<pre class="mt-2 whitespace-pre-wrap font-mono text-xs bg-base-200 rounded-box p-2" data-editor-conflict-current>{ info.CurrentContent }</pre>
 				</details>
 			}
+			<div class="mt-2 flex flex-wrap items-center gap-2">
+				<button
+					type="submit"
+					class="btn btn-sm btn-warning"
+					name={ OverwriteVersionField }
+					value={ strconv.FormatInt(info.CurrentVersion, 10) }
+					data-editor-overwrite
+				>Overwrite with my draft</button>
+				<span class="text-base-content/70">Replaces v{ strconv.FormatInt(info.CurrentVersion, 10) } with your draft. Discard instead to keep their version.</span>
+			</div>
 		</div>
 	</div>
 }
@@ -159,13 +170,14 @@ templ editorTracker() {
       if (anyDirty()) { e.preventDefault(); e.returnValue = ''; }
     });
     // htmx navigation and scope switches (another file, volume or host).
-    document.addEventListener('htmx:confirm', function(e) {
-      const elt = e.detail && e.detail.elt;
-      if (!elt || insideEditor(elt) || !anyDirty()) return;
+    // htmx 4 fires htmx:confirm only for hx-confirm, so guard every request.
+    document.addEventListener('htmx:config:request', function(e) {
+      const ctx = e.detail && e.detail.ctx;
+      const elt = ctx && ctx.sourceElement;
+      if (!elt || !elt.matches || insideEditor(elt) || !anyDirty()) return;
       const navigates = elt.matches('a, [hx-push-url], [data-editor-scope-switch]') || elt.closest('[hx-boost="true"]');
       if (!navigates) return;
-      e.preventDefault();
-      if (window.confirm(leaveMessage)) e.detail.issueRequest(true);
+      if (!window.confirm(leaveMessage)) e.preventDefault();
     });
     // Non-htmx scope-switch controls.
     document.addEventListener('click', function(e) {

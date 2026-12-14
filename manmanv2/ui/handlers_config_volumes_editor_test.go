@@ -384,3 +384,67 @@ func TestConfigVolumesEditor_RetiredRoutesRedirect(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigVolumesEditor_VolumeWithoutBackupGetsDefaultCadenceAndSaves(t *testing.T) {
+	f := volumesEditorFake()
+	code, _, body := volumesEditorServe(t, f, http.MethodGet, volumesEditorPath, nil, true)
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Contains(t, body, `name="volumes[1].cadence_minutes" value="60"`)
+	assert.Contains(t, body, " novalidate", "the browser must not block Save on a hidden field")
+
+	form := savedVolumesForm()
+	form.Set("volumes[1].description", "edited")
+	code, _, body = volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	require.Equal(t, http.StatusOK, code, body)
+	require.Len(t, f.saveReqs, 1, "a cadence of 0 on a volume without a backup does not block the save")
+	assert.Nil(t, f.saveReqs[0].GetVolumes()[1].GetBackup())
+}
+
+func TestConfigVolumesEditor_BackupWithoutCadenceIsInvalid(t *testing.T) {
+	f := volumesEditorFake()
+	form := savedVolumesForm()
+	form.Set("volumes[1].has_backup", "on")
+	form.Set("volumes[1].cadence_minutes", "")
+
+	code, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Empty(t, f.saveReqs)
+	assert.Contains(t, body, "volumes[1].cadence_minutes")
+	assert.Contains(t, body, "at least 1 minute")
+}
+
+func TestConfigVolumesEditor_ConflictThenOverwriteSaves(t *testing.T) {
+	conflict, err := status.New(codes.FailedPrecondition, "stale").WithDetails(&manmanpb.ScopeConflict{CurrentVersion: 6, SavedBy: "alice"})
+	require.NoError(t, err)
+	f := volumesEditorFake()
+	f.saveErr = conflict.Err()
+	form := savedVolumesForm()
+	form.Set("volumes[0].description", "mine")
+
+	_, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	assert.Contains(t, body, "Overwrite with my draft")
+	assert.Contains(t, body, `name="overwrite_version" value="6"`)
+
+	f.saveErr = nil
+	form.Set("overwrite_version", "6")
+	code, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	require.Equal(t, http.StatusOK, code, body)
+	require.Len(t, f.saveReqs, 2)
+	assert.Equal(t, int64(6), f.saveReqs[1].GetExpectedVersion())
+	assert.Contains(t, body, `name="expected_version" value="7"`)
+	assert.Contains(t, body, `name="volumes[0].description" value="mine"`)
+	assert.Contains(t, body, `data-editor-dirty="false"`)
+}
+
+func TestConfigVolumesEditor_MissingVersionKeepsDraft(t *testing.T) {
+	f := volumesEditorFake()
+	form := savedVolumesForm()
+	form.Del("expected_version")
+	form.Set("volumes[0].description", "kept")
+
+	code, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Empty(t, f.saveReqs)
+	assert.Contains(t, body, "data-editor-save-failed")
+	assert.Contains(t, body, `name="volumes[0].description" value="kept"`)
+}

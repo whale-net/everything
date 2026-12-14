@@ -116,6 +116,9 @@ func validateVolumeShapes(volumes []*pb.ScopedGameConfigVolume) []*errdetails.Ba
 		default:
 			out = append(out, violation(fmt.Sprintf("volumes[%d].volume_type", i), fmt.Sprintf("unknown volume type %q", v.VolumeType)))
 		}
+		if b := v.Backup; b != nil && b.CadenceMinutes < 1 {
+			out = append(out, violation(fmt.Sprintf("volumes[%d].cadence_minutes", i), "backup cadence must be at least 1 minute"))
+		}
 		if !strings.HasPrefix(v.ContainerPath, "/") {
 			out = append(out, violation(fmt.Sprintf("volumes[%d].container_path", i), "container path must be absolute"))
 			continue
