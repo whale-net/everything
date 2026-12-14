@@ -31,6 +31,17 @@ go_binary(
     visibility = ["//visibility:public"],
 )
 
+go_test(
+    name = "deviceapi_test",
+    srcs = ["token_test.go"],
+    embed = [":deviceapi_lib"],
+    deps = [
+        "@com_github_go_jose_go_jose_v4//:go-jose",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
 # Real-Postgres tests for enrolment ownership rules. Requires Docker:
 #   bazel test //leaflab/deviceapi:deviceapi_integration_test --test_output=all
 go_test(

@@ -216,3 +216,20 @@ func (t *TransitSigner) PublicKeys(ctx context.Context) (jose.JSONWebKeySet, err
 	sortKeys(&set)
 	return set, nil
 }
+
+// signRaw signs a precomputed signing input and returns the raw signature
+// segment; used to emulate transit in tests.
+func (s *LocalSigner) signRaw(in string) (string, error) {
+	s.mu.RLock()
+	k := s.keys[s.latest]
+	s.mu.RUnlock()
+	h := sha256.Sum256([]byte(in))
+	r, sg, err := ecdsa.Sign(rand.Reader, k, h[:])
+	if err != nil {
+		return "", err
+	}
+	raw := make([]byte, 64)
+	r.FillBytes(raw[:32])
+	sg.FillBytes(raw[32:])
+	return b64(raw), nil
+}
