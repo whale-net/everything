@@ -451,16 +451,11 @@ message ListArtifactPinsResponse {
 // CLI binary URL resolution (issue #979/#983)
 // ============================================================================
 
-// ResolveBinaryURLRequest resolves a CLI binary + version + platform to its
-// public S3 download URL (FR12-FR14, FR16 of issue #979). Unlike
-// GetArtifactRequest, callers name the binary/os/arch directly rather than
-// owner_full_name -- ArtifactServer.ResolveBinaryURL maps binary to its App
-// Registry owner full name internally ("tools-release_helper_go" /
-// "tools-app-registry"), the same mapping release-v2.yml's
-// build-release-tools probe and download-release-tools/action.yml already
-// use.
+// ResolveBinaryURLRequest resolves a "<domain>/<app>" binary + version +
+// platform to presigned download and checksum-manifest URLs, using the same
+// lookup as ResolveBinary.
 message ResolveBinaryURLRequest {
-  // "release_helper_go", "app-registry", or "media-upload".
+  // "<domain>/<app>", e.g. as listed by ListBinaries.
   string binary = 1;
 
   string version = 2;  // semver tag, e.g. "v1.2.3"
@@ -468,14 +463,9 @@ message ResolveBinaryURLRequest {
   string arch = 4;       // "amd64" | "arm64"
 }
 
-// ResolveBinaryURLResponse carries unsigned, public-read download URLs (see
-// libs/go/s3's Client.PublicURL) matching the S3 key convention:
-// "<binary>/<version>/<binary>-<os>-<arch>" for download_url and
-// "<binary>/<version>/checksums.txt" for checksum_manifest_url -- the same
-// convention FinalizePublish's S3-publish task writes to.
-//
-// An unknown/unpublished binary+version returns a NotFound gRPC error
-// instead of this response -- never a fabricated URL (FR13).
+// ResolveBinaryURLResponse carries presigned URLs derived from the platform
+// row's recorded object key. An unknown or unpublished binary, version, or
+// platform returns NotFound instead of a fabricated URL.
 message ResolveBinaryURLResponse {
   string download_url = 1;
 

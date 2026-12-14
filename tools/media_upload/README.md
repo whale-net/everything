@@ -26,7 +26,7 @@ the expiring prefix). Set `MEDIA_UPLOAD_MCP_URL`, plus `MEDIA_UPLOAD_TOKEN` or
 
 It is released as the public CLI `tools-media-upload`, the same way as the
 `app-registry` CLI: the registry's `ResolveBinaryURL` RPC returns a download URL
-for `media-upload` (allowlisted in `tools/app_registry/server/handlers/artifact.go`).
+for `tools/media-upload`.
 
 ## Layout
 

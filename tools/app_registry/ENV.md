@@ -88,8 +88,7 @@ etc.) — see that package's doc comment for the full list.
 
 ### CLI binary S3 (issue #979/#983)
 
-`ArtifactRegistry.ResolveBinaryURL` resolves a CLI binary (`release_helper_go`
-/ `app-registry`) + version + platform to a *presigned* S3 download URL,
+`ArtifactRegistry.ResolveBinaryURL` resolves a CLI binary (`<domain>/<app>`) + version + platform to a *presigned* S3 download URL,
 backed by a dedicated bucket (NFR4: not a reuse of any existing bucket).
 
 NFR2 originally called for the API server to construct *unsigned* public
