@@ -225,7 +225,9 @@ rather than an overwrite.
 `TreeView(label)` wraps a nested tree and keeps exactly one row selected;
 `TreeRow(TreeRowData)` renders one row with slots for `Label`, `Detail` and
 `Action`, a status dot from `Status`, and its children one guide line
-deeper. Used by the Games tree (game > config > deployment) and Workshop
+deeper. `Label` and `Detail` sit inside the row's select link; put anything
+clickable besides the action (a copy button) in `Aside`, which renders
+outside it. `Dashed` marks rows with nothing deployed yet. Used by the Games tree (game > config > deployment) and Workshop
 (library > addon).
 
 ```templ

@@ -21,9 +21,14 @@ type TreeRowData struct {
 	// Expandable rows get a caret; Collapsed starts their children hidden.
 	Expandable bool
 	Collapsed  bool
+	// Dashed draws a dashed border, for rows with nothing deployed yet.
+	Dashed bool
 	// Label, Detail and Action are the row's slots; nil slots render nothing.
+	// Aside holds interactive detail (e.g. a copy button) that must sit
+	// outside the row's select link.
 	Label  templ.Component
 	Detail templ.Component
+	Aside  templ.Component
 	Action templ.Component
 }
 
@@ -50,12 +55,24 @@ const treeSelectData = `{
 	}
 }`
 
-func treeRowClass(selected bool) string {
+func treeRowClass(selected, dashed bool) string {
 	base := "flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 "
+	if dashed {
+		base += "border-dashed "
+	}
 	if selected {
 		return base + treeRowSelectedClass
 	}
 	return base + treeRowUnselectedClass
+}
+
+// treeLinkClass is the select link; it stops short of an Aside so the aside
+// sits beside the label rather than at the far end.
+func treeLinkClass(hasAside bool) string {
+	if hasAside {
+		return "flex min-w-0 flex-wrap items-center gap-3"
+	}
+	return "flex min-w-0 flex-1 flex-wrap items-center gap-3"
 }
 
 // treeCaretClass rotates the caret from the button's aria-expanded, so the
@@ -93,7 +110,7 @@ templ TreeRow(row TreeRowData) {
 			if row.Status != "" && statusDimmed(row.Status) {
 				data-dimmed
 			}
-			class={ treeRowClass(row.Selected) }
+			class={ treeRowClass(row.Selected, row.Dashed) }
 		>
 			if row.Expandable {
 				<button
@@ -114,7 +131,7 @@ templ TreeRow(row TreeRowData) {
 			<a
 				href={ templ.SafeURL(row.Href) }
 				data-tree-select
-				class="flex min-w-0 flex-1 flex-wrap items-center gap-3"
+				class={ treeLinkClass(row.Aside != nil) }
 				if row.Selected {
 					aria-current="page"
 				}
@@ -133,6 +150,11 @@ templ TreeRow(row TreeRowData) {
 					</span>
 				}
 			</a>
+			if row.Aside != nil {
+				<div class="shrink-0">
+					@row.Aside
+				</div>
+			}
 			if row.Action != nil {
 				<div class="ml-auto shrink-0">
 					@row.Action

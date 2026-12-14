@@ -5,27 +5,47 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"sort"
 
 	"github.com/whale-net/everything/libs/go/htmxauth"
+	manman "github.com/whale-net/everything/manmanv2/models"
 	"github.com/whale-net/everything/manmanv2/ui/components"
 	"github.com/whale-net/everything/manmanv2/ui/pages"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 )
 
-// handleGamesTree renders GET /games: the Games tree with the quick look for
-// ?sel=. A request with pane=1 (the tree's htmx row selection) returns only
-// the quick look pane.
+// handleGamesTree renders GET /games: the Games tree, narrowed by ?filter=,
+// with the quick look for ?sel=. pane=1 (the tree's htmx row selection)
+// returns only the quick look pane; live=1 returns the out-of-band row
+// refresh the tree polls for.
 func (app *App) handleGamesTree(w http.ResponseWriter, r *http.Request) {
-	sel := pages.ParseTreeSelection(r.URL.Query().Get("sel"))
-	data, err := app.buildGamesTreeData(r, sel)
+	q := r.URL.Query()
+	sel := pages.ParseTreeSelection(q.Get("sel"))
+	filter := pages.ParseGamesFilter(q.Get("filter"))
+	live := q.Get(pages.GamesTreeLiveParam) == "1"
+	if live {
+		// The poller's own URL carries no selection; the page's does.
+		sel = currentTreeSelection(r)
+	}
+	data, err := app.buildGamesTreeData(r, sel, filter)
 	if err != nil {
 		log.Printf("Error building games tree: %v", err)
+		if live || q.Get("pane") == "1" {
+			writeHTMXError(w, r, http.StatusBadGateway, "Couldn't load the games list. Try again shortly.")
+			return
+		}
 		http.Error(w, "Failed to fetch games", http.StatusInternalServerError)
 		return
 	}
-	if r.URL.Query().Get("pane") == "1" {
-		w.Header().Set("Content-Type", "text/html")
+	w.Header().Set("Content-Type", "text/html")
+	switch {
+	case live:
+		if err := pages.GamesTreeLive(data).Render(r.Context(), w); err != nil {
+			log.Printf("Error rendering games tree refresh: %v", err)
+		}
+		return
+	case q.Get("pane") == "1":
 		if err := pages.QuickLookPane(data.QuickLook).Render(r.Context(), w); err != nil {
 			log.Printf("Error rendering quick look: %v", err)
 		}
@@ -37,6 +57,22 @@ func (app *App) handleGamesTree(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// currentTreeQuery is the query of the page an htmx request came from
+// (HX-Current-URL), falling back to the request's own query.
+func currentTreeQuery(r *http.Request) url.Values {
+	if cur := r.Header.Get("HX-Current-URL"); cur != "" {
+		if u, err := url.Parse(cur); err == nil {
+			return u.Query()
+		}
+	}
+	return r.URL.Query()
+}
+
+// currentTreeSelection is the selection of the page an htmx request came from.
+func currentTreeSelection(r *http.Request) pages.TreeSelection {
+	return pages.ParseTreeSelection(currentTreeQuery(r).Get("sel"))
+}
+
 // handleRootRedirect sends "/" to the Games tree; any other unmatched path is 404.
 func (app *App) handleRootRedirect(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
@@ -46,34 +82,67 @@ func (app *App) handleRootRedirect(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, components.GamesTreeURL(""), http.StatusFound)
 }
 
-// isGamesTreeAction reports whether a mutation was posted from the Games tree.
+// isGamesTreeAction reports whether a mutation was posted from the Games
+// tree, either a tree row or the quick look pane.
 func isGamesTreeAction(r *http.Request) bool {
-	return r.FormValue("from") == pages.GamesTreeFrom
+	from := r.FormValue("from")
+	return from == pages.GamesTreeFrom || from == pages.GamesTreeRowFrom
 }
 
-// renderGamesTreeAfterAction swaps the Games workspace back after a row
-// action, with the acted-on deployment selected and the outcome shown.
+// renderGamesTreeAfterAction reports a deployment action taken from the
+// Games tree. A tree row gets its refreshed rows out of band plus a toast;
+// the quick look gets the workspace back with the deployment selected.
 func (app *App) renderGamesTreeAfterAction(w http.ResponseWriter, r *http.Request, sgcID int64, notice, actionErr string) {
+	if r.FormValue("from") == pages.GamesTreeRowFrom && isHTMXRequest(r) {
+		app.renderGamesTreeRowsAfterAction(w, r, notice, actionErr)
+		return
+	}
 	app.renderGamesTreeWithSelection(w, r, pages.TreeSelection{Kind: components.LevelDeployment, ID: sgcID}, notice, actionErr)
 }
 
+// renderGamesTreeRowsAfterAction answers a tree row action without swapping
+// the tree: failures are an error toast, success a toast plus the live
+// refresh so the row shows its new status straight away.
+func (app *App) renderGamesTreeRowsAfterAction(w http.ResponseWriter, r *http.Request, notice, actionErr string) {
+	if actionErr != "" {
+		writeHTMXError(w, r, http.StatusConflict, actionErr)
+		return
+	}
+	cur := currentTreeQuery(r)
+	data, err := app.buildGamesTreeData(r, pages.ParseTreeSelection(cur.Get("sel")), pages.ParseGamesFilter(cur.Get("filter")))
+	setToast(w, toastSuccess, notice)
+	if err != nil {
+		// The action went through; the next poll picks up the new status.
+		log.Printf("WARNING: games tree refresh after row action failed: %v", err)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html")
+	if err := pages.GamesTreeLive(data).Render(r.Context(), w); err != nil {
+		log.Printf("Error rendering games tree rows after action: %v", err)
+	}
+}
+
 // renderGamesTreeWithSelection swaps the Games workspace back with sel
-// selected and the outcome shown; without htmx it redirects to the tree.
+// selected and a success toast; a failure is an error toast with no swap.
+// Without htmx it redirects to the tree.
 func (app *App) renderGamesTreeWithSelection(w http.ResponseWriter, r *http.Request, sel pages.TreeSelection, notice, actionErr string) {
-	if r.Header.Get("HX-Request") == "" {
+	if !isHTMXRequest(r) {
 		http.Redirect(w, r, components.GamesTreeURL(sel.Key()), http.StatusSeeOther)
 		return
 	}
-	data, err := app.buildGamesTreeData(r, sel)
-	if err != nil {
-		log.Printf("Error building games tree after action on %s: %v", sel.Key(), err)
-		http.Error(w, "Failed to fetch games", http.StatusInternalServerError)
+	if actionErr != "" {
+		writeHTMXError(w, r, http.StatusConflict, actionErr)
 		return
 	}
-	if actionErr != "" {
-		data.Error = actionErr
-	} else {
-		data.Notice = notice
+	data, err := app.buildGamesTreeData(r, sel, pages.ParseGamesFilter(currentTreeQuery(r).Get("filter")))
+	if err != nil {
+		log.Printf("Error building games tree after action on %s: %v", sel.Key(), err)
+		writeHTMXError(w, r, http.StatusBadGateway, "Done, but couldn't reload the games list. Refresh the page.")
+		return
+	}
+	if notice != "" {
+		setToast(w, toastSuccess, notice)
 	}
 	w.Header().Set("Content-Type", "text/html")
 	w.Header().Set("HX-Push-Url", components.GamesTreeURL(sel.Key()))
@@ -82,7 +151,7 @@ func (app *App) renderGamesTreeWithSelection(w http.ResponseWriter, r *http.Requ
 	}
 }
 
-func (app *App) buildGamesTreeData(r *http.Request, sel pages.TreeSelection) (pages.GamesTreeData, error) {
+func (app *App) buildGamesTreeData(r *http.Request, sel pages.TreeSelection, filter pages.GamesFilter) (pages.GamesTreeData, error) {
 	ctx := r.Context()
 	user := htmxauth.GetUser(ctx)
 	layout, err := app.buildTemplLayoutData(r, "Games", "games", user, nil)
@@ -96,10 +165,13 @@ func (app *App) buildGamesTreeData(r *http.Request, sel pages.TreeSelection) (pa
 	q := pages.ResolveQuickLook(games, sel)
 	q.Servers = servers
 	return pages.GamesTreeData{
-		Workspace: components.WorkspaceData{Layout: layout, Active: components.SectionGames},
-		Games:     games,
-		Selection: sel,
-		QuickLook: q,
+		Workspace:  components.WorkspaceData{Layout: layout, Active: components.SectionGames},
+		Games:      pages.FilterGamesTree(games, filter),
+		Filter:     filter,
+		Counts:     pages.CountGamesTree(games),
+		TotalGames: len(games),
+		Selection:  sel,
+		QuickLook:  q,
 	}, nil
 }
 
@@ -131,7 +203,12 @@ func (app *App) buildGamesTree(ctx context.Context) ([]pages.TreeGameRow, []*man
 	if err != nil {
 		log.Printf("WARNING: games tree: failed to list backup configs: %v", err)
 	}
+	patches, err := app.grpc.ListDeploymentPatches(ctx)
+	if err != nil {
+		log.Printf("WARNING: games tree: failed to list deployment overrides: %v", err)
+	}
 	rows := assembleGamesTree(games, configs, deployments, servers, sessions, backups)
+	applyOverrideCounts(rows, patches)
 	sort.Slice(servers, func(i, j int) bool { return servers[i].GetName() < servers[j].GetName() })
 	return rows, servers, nil
 }
@@ -190,4 +267,41 @@ func assembleGamesTree(
 	}
 	pages.SortGamesTree(rows)
 	return rows
+}
+
+// ListDeploymentPatches lists every deployment-level configuration patch
+// fleet-wide in one call.
+func (c *ControlClient) ListDeploymentPatches(ctx context.Context) ([]*manmanpb.ConfigurationPatch, error) {
+	level := manman.PatchLevelServerGameConfig
+	resp, err := c.GetAPI().ListConfigurationPatches(ctx, &manmanpb.ListConfigurationPatchesRequest{PatchLevel: &level})
+	if err != nil {
+		return nil, err
+	}
+	return resp.GetPatches(), nil
+}
+
+// overrideCount is how many settings one deployment-level patch overrides:
+// each key of an env (properties) patch, or one per file patch.
+func overrideCount(p *manmanpb.ConfigurationPatch) int {
+	if p.GetPatchFormat() == manman.PatchFormatProperties {
+		return len(parsePropertiesContent(p.GetPatchContent()))
+	}
+	return 1
+}
+
+// applyOverrideCounts sets each deployment row's OverrideCount from the
+// fleet's deployment-level patches.
+func applyOverrideCounts(games []pages.TreeGameRow, patches []*manmanpb.ConfigurationPatch) {
+	counts := make(map[int64]int)
+	for _, p := range patches {
+		counts[p.GetEntityId()] += overrideCount(p)
+	}
+	for gi := range games {
+		for ci := range games[gi].Configs {
+			deps := games[gi].Configs[ci].Deployments
+			for di := range deps {
+				deps[di].OverrideCount = counts[deps[di].ID()]
+			}
+		}
+	}
 }

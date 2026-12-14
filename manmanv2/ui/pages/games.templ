@@ -103,7 +103,7 @@ func gameRowExpanded(data GamesPageData, row GameRow) bool {
 }
 
 templ Games(data GamesPageData) {
-	@components.Layout(data.Layout) {
+	@components.WorkspaceLayout(components.WorkspaceData{Layout: data.Layout, Active: components.SectionGames}) {
 		<style>
 			[x-cloak] { display: none !important; }
 		</style>
@@ -147,11 +147,10 @@ templ Games(data GamesPageData) {
 				}
 			});
 		</script>
-		@components.HeroHeader("Games", "Status and connect at a glance — expand a game for Start/Stop/Restart, or View More for full details") {
-			<a href="/games/new" class="btn bg-base-100 text-primary hover:bg-base-200 border-none shadow-md">
-				+ Create New Game
-			</a>
-		}
+		<div class="flex flex-wrap items-center gap-3 mb-4">
+			<h1 class="text-2xl font-semibold">Games</h1>
+			<a href="/games/new" class="btn btn-primary ml-auto">Add game</a>
+		</div>
 		if len(data.Games) > 0 {
 			<div class="flex flex-col gap-2">
 				for _, row := range data.Games {
@@ -205,7 +204,7 @@ templ gameRow(row GameRow, startExpanded bool) {
 				<a
 					href={ templ.URL(fmt.Sprintf("/games/%d", row.GameID)) }
 					@click.stop
-					class="btn btn-ghost btn-xs text-base-content/60"
+					class="btn btn-ghost btn-sm text-base-content/70"
 					title="View game details"
 				>
 					View →
