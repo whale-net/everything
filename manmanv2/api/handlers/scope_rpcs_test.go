@@ -4,9 +4,9 @@ import (
 	"testing"
 
 	pb "github.com/whale-net/everything/manmanv2/protos"
+	spb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	spb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/protobuf/proto"
 )
 

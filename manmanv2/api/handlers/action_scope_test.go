@@ -109,9 +109,9 @@ func (f *fakeActionSessionRepo) Get(_ context.Context, id int64) (*manman.Sessio
 const (
 	actionTestGameID   = 1
 	actionTestConfigID = 10
-	gameSaveID   = 100
-	gameStopID   = 101
-	gameKickID   = 102
+	gameSaveID         = 100
+	gameStopID         = 101
+	gameKickID         = 102
 )
 
 // newActionScopeHandler builds a handler over one game with save/stop/kick
