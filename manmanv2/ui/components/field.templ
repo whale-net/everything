@@ -1,0 +1,156 @@
+package components
+
+// Field components follow wireframes 20/22: a daisyUI 5 `fieldset` with a
+// `fieldset-legend`, a full-width control, and a hint or error line beneath.
+
+// TextField is a single-line input in a daisyUI 5 fieldset.
+templ TextField(f Field) {
+	<label class="fieldset" for={ f.id() }>
+		<span class="fieldset-legend">{ f.Label }</span>
+		<input
+			type={ f.inputType() }
+			id={ f.id() }
+			name={ f.Name }
+			value={ f.Value }
+			class={ f.controlClass("input") }
+			if f.Placeholder != "" {
+				placeholder={ f.Placeholder }
+			}
+			required?={ f.Required }
+			disabled?={ f.Disabled }
+			{ f.ariaAttrs()... }
+		/>
+		@fieldMessage(f)
+	</label>
+}
+
+// NumberField is a numeric input in a daisyUI 5 fieldset.
+templ NumberField(f Field) {
+	<label class="fieldset" for={ f.id() }>
+		<span class="fieldset-legend">{ f.Label }</span>
+		<input
+			type="number"
+			id={ f.id() }
+			name={ f.Name }
+			value={ f.Value }
+			class={ f.controlClass("input") }
+			if f.Min != "" {
+				min={ f.Min }
+			}
+			if f.Max != "" {
+				max={ f.Max }
+			}
+			if f.Step != "" {
+				step={ f.Step }
+			}
+			if f.Placeholder != "" {
+				placeholder={ f.Placeholder }
+			}
+			required?={ f.Required }
+			disabled?={ f.Disabled }
+			{ f.ariaAttrs()... }
+		/>
+		@fieldMessage(f)
+	</label>
+}
+
+// SelectField is a select in a daisyUI 5 fieldset; f.Value is selected.
+templ SelectField(f Field, options []SelectOption) {
+	<label class="fieldset" for={ f.id() }>
+		<span class="fieldset-legend">{ f.Label }</span>
+		<select
+			id={ f.id() }
+			name={ f.Name }
+			class={ f.controlClass("select") }
+			required?={ f.Required }
+			disabled?={ f.Disabled }
+			{ f.ariaAttrs()... }
+		>
+			for _, opt := range options {
+				<option value={ opt.Value } selected?={ opt.Value == f.Value }>{ opt.Label }</option>
+			}
+		</select>
+		@fieldMessage(f)
+	</label>
+}
+
+// TextareaField is a multi-line input in a daisyUI 5 fieldset.
+templ TextareaField(f Field, rows int) {
+	<label class="fieldset" for={ f.id() }>
+		<span class="fieldset-legend">{ f.Label }</span>
+		<textarea
+			id={ f.id() }
+			name={ f.Name }
+			rows={ textareaRows(rows) }
+			class={ f.controlClass("textarea") }
+			if f.Placeholder != "" {
+				placeholder={ f.Placeholder }
+			}
+			required?={ f.Required }
+			disabled?={ f.Disabled }
+			{ f.ariaAttrs()... }
+		>{ f.Value }</textarea>
+		@fieldMessage(f)
+	</label>
+}
+
+// ToggleField is an on/off toggle; checked is its current state. f.Value is
+// the value posted while checked ("on" when empty).
+templ ToggleField(f Field, checked bool) {
+	<div class="fieldset">
+		<label class="label gap-3 text-base-content" for={ f.id() }>
+			<input
+				type="checkbox"
+				id={ f.id() }
+				name={ f.Name }
+				value={ f.toggleValue() }
+				class={ f.controlClass("toggle") }
+				checked?={ checked }
+				disabled?={ f.Disabled }
+				{ f.ariaAttrs()... }
+			/>
+			<span>{ f.Label }</span>
+		</label>
+		@fieldMessage(f)
+	</div>
+}
+
+// RadioCards is a radio group rendered as bordered choice cards;
+// f.Value is the selected option.
+templ RadioCards(f Field, options []RadioCardOption) {
+	<fieldset class="fieldset" { f.ariaAttrs()... }>
+		<legend class="fieldset-legend">{ f.Label }</legend>
+		<div class="grid gap-2 md:grid-cols-2">
+			for i, opt := range options {
+				<label class={ radioCardClass(opt.Value == f.Value) } for={ f.optionID(i) }>
+					<input
+						type="radio"
+						id={ f.optionID(i) }
+						name={ f.Name }
+						value={ opt.Value }
+						class="radio radio-sm mt-0.5"
+						checked?={ opt.Value == f.Value }
+						required?={ f.Required }
+						disabled?={ f.Disabled || opt.Disabled }
+					/>
+					<span>
+						<span class="font-medium">{ opt.Label }</span>
+						if opt.Description != "" {
+							<span class="block text-base-content/70">{ opt.Description }</span>
+						}
+					</span>
+				</label>
+			}
+		</div>
+		@fieldMessage(f)
+	</fieldset>
+}
+
+// fieldMessage renders the error under a field, or its hint when valid.
+templ fieldMessage(f Field) {
+	if f.Error != "" {
+		<p id={ f.messageID() } class="label text-error">{ f.Error }</p>
+	} else if f.Hint != "" {
+		<p id={ f.messageID() } class="label">{ f.Hint }</p>
+	}
+}
