@@ -101,6 +101,12 @@ type ReleaseTarget struct {
 	// (plan.go) for how this becomes release_helper_go's
 	// --version-selections input.
 	VersionSelection string
+	// Dev selects the dev channel for a FIRMWARE target: its build number is
+	// Unix time at plan time and it never enters the recorded maximum.
+	Dev bool `json:",omitempty"`
+	// HardwareTarget is a FIRMWARE target's discovered hardware_target,
+	// carried into the resolved plan verbatim.
+	HardwareTarget string `json:",omitempty"`
 }
 
 // key returns the same "<kind>:<owner>" identity repository.TargetKey uses
@@ -149,6 +155,9 @@ type ResolvedPlan struct {
 	// plan's `binaries`), passed through verbatim so FinalizePublish publishes
 	// whatever the plan declares rather than a hardcoded tool list.
 	Binaries []PlanBinary
+	// Firmware lists the plan's FIRMWARE targets; they are in no image,
+	// binary or helm matrix.
+	Firmware []PlanFirmware
 }
 
 // PlanBinary mirrors release_helper_go's plan DistributableBinary: one
