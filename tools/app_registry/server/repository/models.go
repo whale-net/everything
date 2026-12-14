@@ -97,9 +97,11 @@ type App struct {
 	DeployUnit      appmetapb.DeployUnit
 	BazelLabel      string
 	ImageRepository string
-	Status          Status
-	FirstSeenAt     time.Time
-	LastSeenAt      time.Time
+	// HardwareTarget is the manifest's firmware board; set only by GetAppByFullName.
+	HardwareTarget string
+	Status         Status
+	FirstSeenAt    time.Time
+	LastSeenAt     time.Time
 }
 
 func (a App) FullName() string { return a.Domain + "-" + a.Name }

@@ -161,7 +161,7 @@ func (a *Activities) ResolvePlan(ctx context.Context, targets []ReleaseTarget) (
 
 	var appsMetadata []appMetadataInput
 	var chartsMetadata []chartMetadataInput
-	for _, t := range targets {
+	for i, t := range targets {
 		switch t.Kind {
 		case repository.ArtifactKindImage:
 			app, err := a.Registry.Apps().GetAppByFullName(ctx, t.OwnerFullName)
@@ -189,6 +189,10 @@ func (a *Activities) ResolvePlan(ctx context.Context, targets []ReleaseTarget) (
 				}
 				return ResolvedPlan{}, fmt.Errorf("resolve plan: look up app %q: %w", t.OwnerFullName, err)
 			}
+			if app.HardwareTarget == "" {
+				return ResolvedPlan{}, fmt.Errorf("resolve plan: firmware app %q has no hardware_target in its manifest", t.OwnerFullName)
+			}
+			targets[i].HardwareTarget = app.HardwareTarget
 			// Version allocation reuses the app path; the app is stripped
 			// from every CLI matrix below.
 			appsMetadata = append(appsMetadata, appMetadataInput{Domain: app.Domain, Name: app.Name, AppType: app.AppType, RepoName: repoNameFromImageRepository(app.ImageRepository)})

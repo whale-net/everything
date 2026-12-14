@@ -146,8 +146,8 @@ func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerRelea
 			return nil, status.Error(codes.InvalidArgument, "targets[].owner_full_name is required")
 		}
 		kind := artifactKindFromPB(t.GetKind())
-		if kind != repository.ArtifactKindImage && kind != repository.ArtifactKindChart {
-			return nil, status.Errorf(codes.InvalidArgument, "targets[].kind must be IMAGE or CHART, got %v", t.GetKind())
+		if kind != repository.ArtifactKindImage && kind != repository.ArtifactKindChart && kind != repository.ArtifactKindFirmware {
+			return nil, status.Errorf(codes.InvalidArgument, "targets[].kind must be IMAGE, CHART or FIRMWARE, got %v", t.GetKind())
 		}
 		if sel := t.GetVersionSelection(); sel != "" && !isValidVersionSelection(sel) {
 			return nil, status.Errorf(codes.InvalidArgument, `targets[].version_selection for %s must be "major", "minor", "patch", or "vMAJOR.MINOR.PATCH", got %q`, t.GetOwnerFullName(), sel)

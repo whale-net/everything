@@ -1002,6 +1002,14 @@ func (r *appRepo) GetAppByFullName(ctx context.Context, fullName string) (*repos
 		}
 		return nil, err
 	}
+	// hardware_target is read from the current manifest, not the view.
+	if err := r.ex.QueryRow(ctx, `
+		SELECT COALESCE(m.manifest_json ->> 'hardware_target', '')
+		FROM app_manifest_history h
+		JOIN app_manifest m ON m.app_manifest_id = h.app_manifest_id
+		WHERE h.owner_id = $1 AND h.valid_to IS NULL`, a.AppID).Scan(&a.HardwareTarget); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
 	return &a, nil
 }
 

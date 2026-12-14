@@ -21,7 +21,7 @@ func fwFixture(t *testing.T, version string) (*Activities, *fake.Registry, strin
 	t.Helper()
 	repo := newTestRegistry(t)
 	_, err := repo.Reconcile(context.Background(), []*appmetapb.AppManifest{
-		{Domain: "leaflab", Name: "sensorboard", AppType: "firmware", DeployUnit: appmetapb.DeployUnit_DEPLOY_UNIT_NONE},
+		{Domain: "leaflab", Name: "sensorboard", AppType: "firmware", HardwareTarget: "esp32-s3", DeployUnit: appmetapb.DeployUnit_DEPLOY_UNIT_NONE},
 		{Domain: "demo", Name: "hello-go", AppType: "external-api", DeployUnit: appmetapb.DeployUnit_DEPLOY_UNIT_IMAGE},
 	}, nil, repository.ReconcileSource{DiscoveredAt: 1}, false)
 	require.NoError(t, err)
@@ -35,7 +35,7 @@ func fwFixture(t *testing.T, version string) (*Activities, *fake.Registry, strin
 
 func fwTargets(dev bool) []ReleaseTarget {
 	return []ReleaseTarget{
-		{OwnerFullName: fwApp, Kind: repository.ArtifactKindFirmware, HardwareTarget: "esp32-s3", Dev: dev},
+		{OwnerFullName: fwApp, Kind: repository.ArtifactKindFirmware, Dev: dev},
 		{OwnerFullName: "demo-hello-go", Kind: repository.ArtifactKindImage},
 	}
 }
@@ -144,4 +144,14 @@ func TestResolvePlan_ProdSuffixedVersionFails(t *testing.T) {
 	_, err := runResolvePlan(t, a, fwTargets(false))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "plain vMAJOR.MINOR.PATCH")
+}
+
+func TestResolvePlan_FirmwareWithoutManifestHardwareTargetFails(t *testing.T) {
+	a, _, _ := fwFixture(t, "v1.2.3")
+	_, err := a.Registry.Apps().Reconcile(context.Background(), []*appmetapb.AppManifest{
+		{Domain: "leaflab", Name: "nohw", AppType: "firmware", DeployUnit: appmetapb.DeployUnit_DEPLOY_UNIT_NONE},
+	}, nil, repository.ReconcileSource{DiscoveredAt: 2}, false)
+	require.NoError(t, err)
+	_, err = runResolvePlan(t, a, []ReleaseTarget{{OwnerFullName: "leaflab-nohw", Kind: repository.ArtifactKindFirmware}})
+	require.ErrorContains(t, err, "no hardware_target")
 }
