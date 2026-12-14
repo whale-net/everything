@@ -62,7 +62,10 @@ cursor reads (`ListAfterBuild`) order numerically. `image_sha256` is the
 firmware image's own hash, never derived from `artifact.digest` (which stays
 opaque) or the CAS blob key. `trust_anchor_marker` is opaque and nullable
 (NULL = absent, distinct from any value); `hardware_target` is stored verbatim.
-`storage_bucket`/`storage_key` locate the CAS blob.
+`storage_bucket`/`storage_key` locate the stored object using M5's CAS shape:
+bucket is the object-store bucket and key is `blobs/sha256/<64 hex>` of the stored
+bytes (the `blob.digest` hex without the `sha256:` prefix). They are location
+only; `image_sha256` is recorded separately.
 
 ## SCD2 on `promotion`
 

@@ -17,7 +17,7 @@ type FirmwareProvenance struct {
 	ImageSize         int64
 	TrustAnchorMarker *string
 	ImageSHA256       string
-	StorageBucket     string
-	StorageKey        string
+	StorageBucket     string // object-store bucket holding the CAS object
+	StorageKey        string // CAS object key: blobs/sha256/<hex>
 	CreatedAt         time.Time
 }

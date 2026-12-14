@@ -27,6 +27,7 @@ go_library(
 go_test(
     name = "fake_test",
     srcs = [
+        "firmware_provenance_test.go",
         "promotion_details_test.go",
         "promotion_sync_event_test.go",
         "release_run_test.go",

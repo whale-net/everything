@@ -71,6 +71,7 @@ go_test(
         "postgres_integration_binary_platform_test.go",
         "postgres_integration_blob_test.go",
         "postgres_integration_environment_test.go",
+        "postgres_integration_firmware_provenance_test.go",
         "postgres_integration_helpers_test.go",
         "postgres_integration_promotion_details_test.go",
         "postgres_integration_promotion_sync_event_test.go",
