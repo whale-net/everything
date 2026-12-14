@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/whale-net/everything/manmanv2/ui/components"
@@ -30,10 +31,110 @@ type DeploymentEnvSetting struct {
 type DeploymentSessionRow struct {
 	SessionID int64
 	Status    string
-	StartedAt string
-	EndedAt   string
 	Started   time.Time
+	Ended     time.Time
 	ExitCode  int32
+}
+
+// DeploymentSessions drives the Sessions tab: one page of the deployment's
+// sessions, newest first, narrowed by an optional status filter.
+type DeploymentSessions struct {
+	Rows []DeploymentSessionRow
+	// Filter is "" for all sessions or one of DeploymentSessionFilters.
+	Filter string
+	// Page is 1-based; HasNext reports whether a later page exists.
+	Page    int
+	HasNext bool
+	// Now anchors start times and live durations; zero means time.Now().
+	Now time.Time
+}
+
+// DeploymentSessionFilter is one status chip of the Sessions tab.
+type DeploymentSessionFilter struct {
+	Status string
+	Label  string
+}
+
+// DeploymentSessionFilters are the Sessions tab's status chips, All first.
+var DeploymentSessionFilters = []DeploymentSessionFilter{
+	{Status: "", Label: "All"},
+	{Status: "crashed", Label: "Crashed"},
+	{Status: "stopped", Label: "Stopped"},
+	{Status: "completed", Label: "Completed"},
+}
+
+// ValidDeploymentSessionFilter reports whether status is a Sessions tab chip.
+func ValidDeploymentSessionFilter(status string) bool {
+	for _, f := range DeploymentSessionFilters {
+		if f.Status == status {
+			return true
+		}
+	}
+	return false
+}
+
+// DeploymentSessionsURL is the Sessions tab narrowed to status on page.
+func DeploymentSessionsURL(sgcID int64, status string, page int) string {
+	u := DeploymentTabURL(sgcID, DeploymentTabSessions)
+	if status != "" {
+		u += "&status=" + url.QueryEscape(status)
+	}
+	if page > 1 {
+		u += fmt.Sprintf("&page=%d", page)
+	}
+	return u
+}
+
+func (s DeploymentSessions) now() time.Time {
+	if s.Now.IsZero() {
+		return time.Now()
+	}
+	return s.Now
+}
+
+func (s DeploymentSessions) page() int {
+	if s.Page < 1 {
+		return 1
+	}
+	return s.Page
+}
+
+// sessionLive reports whether a session is still occupying the deployment.
+func sessionLive(status string) bool {
+	switch status {
+	case "pending", "starting", "running", "stopping":
+		return true
+	}
+	return false
+}
+
+// SessionRanFor is how long the session ran: to its end, or to now while it
+// is live. "" when it never started or its end is unknown.
+func SessionRanFor(s DeploymentSessionRow, now time.Time) string {
+	if s.Started.IsZero() {
+		return ""
+	}
+	end := s.Ended
+	if end.IsZero() {
+		if !sessionLive(s.Status) {
+			return ""
+		}
+		end = now
+	}
+	if end.Before(s.Started) {
+		return ""
+	}
+	return components.HumanDuration(end.Sub(s.Started))
+}
+
+// SessionNotes summarises how a session ended: the exit code and derived
+// reason for a crash, otherwise "".
+func SessionNotes(s DeploymentSessionRow) string {
+	reason := SessionCrashReason(s.Status, s.ExitCode)
+	if reason == "" || s.ExitCode == 0 {
+		return reason
+	}
+	return fmt.Sprintf("exit %d (%s)", s.ExitCode, reason)
 }
 
 // DeploymentVolume is one of the config's volumes as this deployment mounts
@@ -71,8 +172,9 @@ type DeploymentPageData struct {
 	Volumes  []DeploymentVolume
 	// Files are the game's config files, each with a deployment-level
 	// patch editor link.
-	Files    []DeploymentFileEntry
-	Sessions []DeploymentSessionRow
+	Files []DeploymentFileEntry
+	// Sessions is the Sessions tab's page of sessions.
+	Sessions DeploymentSessions
 }
 
 // DeploymentEnvOverrideURL is the POST target for "Override here".
@@ -168,24 +270,100 @@ func overridesLabel(n int) string {
 	return fmt.Sprintf("%d overrides", n)
 }
 
+// deploymentSessionsTab is the Sessions tab: a filterable, paged table of
+// this deployment's sessions beside the shared deployment rail.
 templ deploymentSessionsTab(data DeploymentPageData) {
-	<section data-testid="deployment-sessions-tab">
-		if len(data.Sessions) == 0 {
-			<p class="text-sm text-base-content/60">This deployment has no sessions yet.</p>
+	<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]" data-testid="deployment-sessions-tab">
+		<section class="min-w-0 card bg-base-100 border border-base-300">
+			<div class="card-body gap-3">
+				<div class="flex flex-wrap items-center gap-2">
+					<h2 class="card-title">Sessions</h2>
+					<div class="join ml-auto" role="group" aria-label="Filter sessions by status">
+						for _, f := range DeploymentSessionFilters {
+							<a
+								class={ sessionFilterClass(f.Status == data.Sessions.Filter) }
+								href={ templ.SafeURL(DeploymentSessionsURL(data.SGCID, f.Status, 1)) }
+								if f.Status == data.Sessions.Filter {
+									aria-current="true"
+								}
+								data-session-filter={ f.Status }
+							>{ f.Label }</a>
+						}
+					</div>
+				</div>
+				if len(data.Sessions.Rows) == 0 {
+					<p class="text-sm text-base-content/70">{ sessionsEmptyMessage(data.Sessions) }</p>
+				} else {
+					<div class="overflow-x-auto">
+						<table class="table table-sm">
+							<thead><tr><th>Started</th><th>Status</th><th>Ran for</th><th>Notes</th><th><span class="sr-only">Logs</span></th></tr></thead>
+							<tbody>
+								for _, s := range data.Sessions.Rows {
+									@deploymentSessionRow(s, data.Sessions.now())
+								}
+							</tbody>
+						</table>
+					</div>
+				}
+				if len(data.Sessions.Rows) > 0 || data.Sessions.page() > 1 {
+					@deploymentSessionsPager(data.SGCID, data.Sessions)
+				}
+			</div>
+		</section>
+		@components.DeploymentRail(data.Rail)
+	</div>
+}
+
+templ deploymentSessionRow(s DeploymentSessionRow, now time.Time) {
+	<tr class="hover" data-session={ fmt.Sprint(s.SessionID) }>
+		<td>
+			<a href={ templ.SafeURL(components.SessionURL(s.SessionID)) } class="link-hover" aria-label={ "Session, " + sessionStartLabel(s, now) }>
+				if s.Started.IsZero() {
+					Not started
+				} else {
+					<time datetime={ s.Started.UTC().Format(time.RFC3339) } title={ components.AbsoluteTime(s.Started) }>{ components.DayTime(s.Started, now) }</time>
+				}
+			</a>
+		</td>
+		<td>
+			@components.StatusBadge(s.Status)
+		</td>
+		<td data-ran-for>{ SessionRanFor(s, now) }</td>
+		<td class="text-sm text-base-content/70" data-notes>{ SessionNotes(s) }</td>
+		<td class="text-right"><a href={ templ.SafeURL(components.SessionURL(s.SessionID)) } class="btn btn-sm btn-ghost">Logs</a></td>
+	</tr>
+}
+
+// deploymentSessionsPager steps between pages, keeping the status filter.
+templ deploymentSessionsPager(sgcID int64, s DeploymentSessions) {
+	<nav class="join self-center" aria-label="Sessions pages">
+		if s.page() > 1 {
+			<a class="btn btn-sm join-item" href={ templ.SafeURL(DeploymentSessionsURL(sgcID, s.Filter, s.page()-1)) } aria-label="Previous page" rel="prev">«</a>
 		} else {
-			<table class="table table-sm">
-				<thead><tr><th>Session</th><th>Status</th><th>Started</th><th>Ended</th></tr></thead>
-				<tbody>
-					for _, s := range data.Sessions {
-						<tr>
-							<td><a class="link link-hover" href={ templ.SafeURL(components.SessionURL(s.SessionID)) }>{ fmt.Sprintf("Session %d", s.SessionID) }</a></td>
-							<td>@components.StatusBadge(s.Status)</td>
-							<td>{ s.StartedAt }</td>
-							<td>{ s.EndedAt }</td>
-						</tr>
-					}
-				</tbody>
-			</table>
+			<span class="btn btn-sm join-item btn-disabled" aria-disabled="true">«</span>
 		}
-	</section>
+		<span class="btn btn-sm join-item btn-active" aria-current="page">{ fmt.Sprint(s.page()) }</span>
+		if s.HasNext {
+			<a class="btn btn-sm join-item" href={ templ.SafeURL(DeploymentSessionsURL(sgcID, s.Filter, s.page()+1)) } aria-label="Next page" rel="next">»</a>
+		} else {
+			<span class="btn btn-sm join-item btn-disabled" aria-disabled="true">»</span>
+		}
+	</nav>
+}
+
+func sessionFilterClass(active bool) string {
+	if active {
+		return "btn btn-sm join-item btn-active"
+	}
+	return "btn btn-sm join-item"
+}
+
+func sessionsEmptyMessage(s DeploymentSessions) string {
+	if s.page() > 1 {
+		return "No sessions on this page."
+	}
+	if s.Filter != "" {
+		return fmt.Sprintf("This deployment has no %s sessions.", s.Filter)
+	}
+	return "This deployment has no sessions yet."
 }

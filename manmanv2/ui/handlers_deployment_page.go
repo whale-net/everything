@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	"github.com/whale-net/everything/manmanv2/envlayers"
@@ -22,8 +21,15 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// deploymentSessionsPageSize bounds the Sessions tab list.
+// deploymentSessionsPageSize bounds the header's session lookup.
 const deploymentSessionsPageSize = 50
+
+// deploymentSessionsTabPageSize is one page of the Sessions tab table.
+const deploymentSessionsTabPageSize = 25
+
+// deploymentSessionsMaxPage caps ?page= so a crafted URL can't walk the
+// session list unboundedly.
+const deploymentSessionsMaxPage = 200
 
 // handleDeploymentPage renders /deployments/{sgcID} in the SPA workspace.
 func (app *App) handleDeploymentPage(w http.ResponseWriter, r *http.Request, sgcIDStr string) {
@@ -50,6 +56,10 @@ func (app *App) handleDeploymentPage(w http.ResponseWriter, r *http.Request, sgc
 
 	user := htmxauth.GetUser(ctx)
 	data, err := app.buildDeploymentPageData(ctx, sgc, gc, deploymentTabFromRequest(r), user)
+	if err == nil && data.Tab == pages.DeploymentTabSessions {
+		filter, page := deploymentSessionsQuery(r)
+		data.Sessions, err = app.deploymentSessions(ctx, sgcID, filter, page)
+	}
 	if err != nil {
 		log.Printf("ERROR: build deployment page %d: %v", sgcID, err)
 		http.Error(w, "Failed to load deployment", http.StatusInternalServerError)
@@ -71,6 +81,62 @@ func deploymentTabFromRequest(r *http.Request) pages.DeploymentTab {
 		return tab
 	}
 	return pages.DeploymentTabOverview
+}
+
+// deploymentSessionsQuery reads the Sessions tab's ?status= and ?page=,
+// falling back to all sessions on page 1.
+func deploymentSessionsQuery(r *http.Request) (string, int) {
+	q := r.URL.Query()
+	filter := q.Get("status")
+	if !pages.ValidDeploymentSessionFilter(filter) {
+		filter = ""
+	}
+	page, err := strconv.Atoi(q.Get("page"))
+	if err != nil || page < 1 {
+		page = 1
+	}
+	return filter, min(page, deploymentSessionsMaxPage)
+}
+
+// deploymentSessions loads one page of the Sessions tab.
+func (app *App) deploymentSessions(ctx context.Context, sgcID int64, filter string, page int) (pages.DeploymentSessions, error) {
+	var statuses []string
+	if filter != "" {
+		statuses = []string{filter}
+	}
+	sessions, page, hasNext, err := app.grpc.ListDeploymentSessionsPage(ctx, sgcID, statuses, page, deploymentSessionsTabPageSize)
+	if err != nil {
+		return pages.DeploymentSessions{}, err
+	}
+	return pages.DeploymentSessions{
+		Rows:    deploymentSessionRows(sessions),
+		Filter:  filter,
+		Page:    page,
+		HasNext: hasNext,
+	}, nil
+}
+
+// ListDeploymentSessionsPage lists page (1-based) of a deployment's
+// sessions, newest first, following the API's page tokens from the start.
+// A page past the end returns the last page; the page served is returned.
+func (c *ControlClient) ListDeploymentSessionsPage(ctx context.Context, sgcID int64, statuses []string, page, size int) ([]*manmanpb.Session, int, bool, error) {
+	token := ""
+	for p := 1; ; p++ {
+		resp, err := c.api.ListSessions(ctx, &manmanpb.ListSessionsRequest{
+			ServerGameConfigId: sgcID,
+			StatusFilter:       statuses,
+			PageSize:           int32(size),
+			PageToken:          token,
+		})
+		if err != nil {
+			return nil, 0, false, fmt.Errorf("list sessions page %d: %w", p, err)
+		}
+		next := resp.GetNextPageToken()
+		if p >= page || next == "" {
+			return resp.GetSessions(), p, next != "", nil
+		}
+		token = next
+	}
 }
 
 // deploymentView is what every Deployment page tab and the header share:
@@ -202,7 +268,11 @@ func (app *App) buildDeploymentPageData(ctx context.Context, sgc *manmanpb.Serve
 
 	switch tab {
 	case pages.DeploymentTabSessions:
-		data.Sessions = deploymentSessionRows(v.sessions)
+		backups, _, err := app.deploymentBackups(ctx, sgcID, configID)
+		if err != nil {
+			log.Printf("WARNING: deployment page %d: last backup: %v", sgcID, err)
+		}
+		data.Rail = v.rail(pages.DeploymentOverview{Backups: backups}, user)
 		return data, nil
 	case pages.DeploymentTabSettings:
 		if v.envErr != nil {
@@ -584,7 +654,7 @@ func deploymentCommandInput(actionID int64, f *manmanpb.ActionInputField) pages.
 	return in
 }
 
-// deploymentSessionRows formats sessions for the Sessions tab, newest first.
+// deploymentSessionRows formats sessions for the session tables, newest first.
 func deploymentSessionRows(sessions []*manmanpb.Session) []pages.DeploymentSessionRow {
 	sorted := append([]*manmanpb.Session(nil), sessions...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].GetSessionId() > sorted[j].GetSessionId() })
@@ -593,20 +663,12 @@ func deploymentSessionRows(sessions []*manmanpb.Session) []pages.DeploymentSessi
 		out = append(out, pages.DeploymentSessionRow{
 			SessionID: s.GetSessionId(),
 			Status:    s.GetStatus(),
-			StartedAt: formatUnixUTC(s.GetStartedAt()),
-			EndedAt:   formatUnixUTC(s.GetEndedAt()),
 			Started:   components.UnixTime(s.GetStartedAt()),
+			Ended:     components.UnixTime(s.GetEndedAt()),
 			ExitCode:  s.GetExitCode(),
 		})
 	}
 	return out
-}
-
-func formatUnixUTC(ts int64) string {
-	if ts <= 0 {
-		return ""
-	}
-	return time.Unix(ts, 0).UTC().Format("2006-01-02 15:04 UTC")
 }
 
 // handleDeploymentEnvOverride is POST /deployments/{id}/env/override: sets a

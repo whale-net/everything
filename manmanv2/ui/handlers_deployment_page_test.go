@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -107,7 +111,22 @@ func (f *fakeDeploymentPageAPIClient) ListSessions(ctx context.Context, in *manm
 		}
 		return &manmanpb.ListSessionsResponse{Sessions: live}, nil
 	}
-	return &manmanpb.ListSessionsResponse{Sessions: f.sessions}, nil
+	// Like the API: newest first, status-filtered, offset page tokens.
+	var matched []*manmanpb.Session
+	for _, s := range f.sessions {
+		if len(in.StatusFilter) == 0 || slices.Contains(in.StatusFilter, s.Status) {
+			matched = append(matched, s)
+		}
+	}
+	sort.SliceStable(matched, func(i, j int) bool { return matched[i].SessionId > matched[j].SessionId })
+	offset, _ := strconv.Atoi(in.PageToken)
+	matched = matched[min(offset, len(matched)):]
+	resp := &manmanpb.ListSessionsResponse{Sessions: matched}
+	if size := int(in.PageSize); size > 0 && len(matched) > size {
+		resp.Sessions = matched[:size]
+		resp.NextPageToken = strconv.Itoa(offset + size)
+	}
+	return resp, nil
 }
 
 func (f *fakeDeploymentPageAPIClient) ListPendingRestarts(ctx context.Context, in *manmanpb.ListPendingRestartsRequest, opts ...grpc.CallOption) (*manmanpb.ListPendingRestartsResponse, error) {
@@ -475,12 +494,152 @@ func TestDeploymentPage_TabsRender(t *testing.T) {
 	if !strings.Contains(sessions, `data-testid="deployment-sessions-tab"`) || strings.Contains(sessions, `data-testid="deployment-settings-tab"`) {
 		t.Fatalf("?tab=sessions should render the Sessions tab only")
 	}
-	i91, i90 := strings.Index(sessions, "Session 91"), strings.Index(sessions, "Session 90")
+	i91, i90 := strings.Index(sessions, `data-session="91"`), strings.Index(sessions, `data-session="90"`)
 	if i91 < 0 || i90 < 0 || i91 > i90 {
 		t.Errorf("sessions should list newest first (91 before 90)")
 	}
 	if !strings.Contains(sessions, `href="/sessions/91"`) {
 		t.Errorf("session row should link to the Session page")
+	}
+}
+
+// sessionRowHTML returns the Sessions tab row for one session.
+func sessionRowHTML(t *testing.T, body string, id int64) string {
+	t.Helper()
+	marker := fmt.Sprintf(`data-session="%d"`, id)
+	start := strings.Index(body, marker)
+	if start < 0 {
+		t.Fatalf("no row for session %d", id)
+	}
+	return body[start : start+strings.Index(body[start:], "</tr>")]
+}
+
+// Each row reads as a start time (absolute on hover) rather than an id,
+// with ran-for in human units, crash notes and a Logs link.
+func TestDeploymentSessionsTab_Rows(t *testing.T) {
+	api := newDeploymentPageFixtures()
+	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7?tab=sessions").Body.String()
+	tab := testIDSection(t, body, "deployment-sessions-tab")
+	if strings.Contains(tab, "Session 90") || strings.Contains(tab, "Session 91") {
+		t.Errorf("rows should not be titled by raw id:\n%s", tab)
+	}
+
+	stopped := sessionRowHTML(t, body, 90)
+	started := time.Unix(1700000000, 0)
+	for _, want := range []string{
+		`datetime="` + started.UTC().Format(time.RFC3339) + `"`,
+		`title="` + started.Local().Format("2 Jan 2006, 15:04 MST") + `"`,
+		`aria-label="Session, `,
+		`<td data-ran-for>1h</td>`,
+		`href="/sessions/90" class="btn btn-sm btn-ghost">Logs</a>`,
+		">Stopped<",
+	} {
+		if !strings.Contains(stopped, want) {
+			t.Errorf("stopped row missing %s:\n%s", want, stopped)
+		}
+	}
+	if !strings.Contains(stopped, `<td class="text-sm text-base-content/70" data-notes></td>`) {
+		t.Errorf("a clean stop has no notes:\n%s", stopped)
+	}
+
+	crashed := sessionRowHTML(t, body, 91)
+	for _, want := range []string{`<td data-ran-for>1m</td>`, `data-notes>crashed without an exit code</td>`, ">Crashed<"} {
+		if !strings.Contains(crashed, want) {
+			t.Errorf("crashed row missing %s:\n%s", want, crashed)
+		}
+	}
+}
+
+// The Sessions tab sits beside the shared deployment rail.
+func TestDeploymentSessionsTab_Rail(t *testing.T) {
+	api := newDeploymentPageFixtures()
+	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7?tab=sessions").Body.String()
+	tab := body[strings.Index(body, `data-testid="deployment-sessions-tab"`):]
+	if !strings.Contains(tab, `data-deployment-rail`) {
+		t.Errorf("Sessions tab should render the shared rail")
+	}
+}
+
+// Pages are 25 rows; « and » step between them and are disabled at the ends.
+func TestDeploymentSessionsTab_Paginates(t *testing.T) {
+	api := newDeploymentPageFixtures()
+	api.sessions = nil
+	for id := int64(1); id <= 30; id++ {
+		api.sessions = append(api.sessions, &manmanpb.Session{SessionId: id, ServerGameConfigId: 7, Status: "stopped", StartedAt: 1700000000 + id*3600, EndedAt: 1700000000 + id*3600 + 60})
+	}
+	app := deploymentPageTestApp(api)
+
+	first := getDeploymentPage(t, app, "/deployments/7?tab=sessions").Body.String()
+	if n := strings.Count(first, `<tr class="hover" data-session=`); n != 25 {
+		t.Errorf("page 1 rows = %d, want 25", n)
+	}
+	if !strings.Contains(first, `data-session="30"`) || strings.Contains(first, `data-session="5"`) {
+		t.Errorf("page 1 should hold the newest 25 sessions")
+	}
+	if !strings.Contains(first, `href="/deployments/7?tab=sessions&amp;page=2" aria-label="Next page"`) {
+		t.Errorf("page 1 should link to page 2")
+	}
+	if strings.Contains(first, `aria-label="Previous page"`) {
+		t.Errorf("page 1 should not link back")
+	}
+
+	api.listSessionReqs = nil
+	second := getDeploymentPage(t, app, "/deployments/7?tab=sessions&page=2").Body.String()
+	if n := strings.Count(second, `<tr class="hover" data-session=`); n != 5 {
+		t.Errorf("page 2 rows = %d, want 5", n)
+	}
+	if !strings.Contains(second, `data-session="5"`) || strings.Contains(second, `data-session="6"`) {
+		t.Errorf("page 2 should hold sessions 5..1")
+	}
+	if !strings.Contains(second, `href="/deployments/7?tab=sessions" aria-label="Previous page"`) || strings.Contains(second, `aria-label="Next page"`) {
+		t.Errorf("page 2 should link back and have no next page")
+	}
+	if !strings.Contains(second, `aria-current="page">2</span>`) {
+		t.Errorf("pager should mark page 2 current")
+	}
+	var tokened bool
+	for _, req := range api.listSessionReqs {
+		tokened = tokened || req.PageToken != ""
+	}
+	if !tokened {
+		t.Errorf("page 2 should follow the API's page token")
+	}
+
+	past := getDeploymentPage(t, app, "/deployments/7?tab=sessions&page=9").Body.String()
+	if !strings.Contains(past, `aria-current="page">2</span>`) {
+		t.Errorf("a page past the end should serve the last page")
+	}
+}
+
+// Status chips narrow the list server-side; an unknown status means All.
+func TestDeploymentSessionsTab_StatusFilter(t *testing.T) {
+	api := newDeploymentPageFixtures()
+	app := deploymentPageTestApp(api)
+
+	api.listSessionReqs = nil
+	body := getDeploymentPage(t, app, "/deployments/7?tab=sessions&status=crashed").Body.String()
+	if !strings.Contains(body, `data-session="91"`) || strings.Contains(body, `data-session="90"`) {
+		t.Errorf("crashed filter should list only session 91")
+	}
+	var filtered bool
+	for _, req := range api.listSessionReqs {
+		filtered = filtered || slices.Equal(req.StatusFilter, []string{"crashed"})
+	}
+	if !filtered {
+		t.Errorf("crashed filter should be sent to the API")
+	}
+	if !regexp.MustCompile(`class="btn btn-sm join-item btn-active" href="/deployments/7\?tab=sessions&amp;status=crashed" aria-current="true"`).MatchString(body) {
+		t.Errorf("Crashed chip should be active")
+	}
+
+	none := getDeploymentPage(t, app, "/deployments/7?tab=sessions&status=completed").Body.String()
+	if !strings.Contains(none, "This deployment has no completed sessions.") {
+		t.Errorf("empty filter should say so")
+	}
+
+	bogus := getDeploymentPage(t, app, "/deployments/7?tab=sessions&status=bogus").Body.String()
+	if !strings.Contains(bogus, `data-session="90"`) || !strings.Contains(bogus, `data-session="91"`) {
+		t.Errorf("unknown status should list all sessions")
 	}
 }
 
