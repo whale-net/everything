@@ -84,12 +84,61 @@ func (d EditorFrameData) ChangeLabel() string {
 	return fmt.Sprintf("%d changes", d.Changes)
 }
 
+// SinceLabel names what the change count is measured against: the loaded
+// version, or the loaded settings for a scope without versions.
+func (d EditorFrameData) SinceLabel() string {
+	if d.Version > 0 {
+		return fmt.Sprintf("since v%d.", d.Version)
+	}
+	return "since you opened it."
+}
+
+// FixLabel is the red bar's count of blocking errors.
+func (d EditorFrameData) FixLabel() string {
+	if len(d.Errors) == 1 {
+		return "Fix 1 error to save. Your draft is kept."
+	}
+	return fmt.Sprintf("Fix %d errors to save. Your draft is kept.", len(d.Errors))
+}
+
+func unsavedBarClass(d EditorFrameData) string {
+	base := "flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 mb-4 text-sm "
+	if d.HasBlockingErrors() {
+		return base + "border-error bg-error/10"
+	}
+	return base + "border-warning bg-warning/10"
+}
+
 // SavedAtLabel formats the conflicting save's time for display.
 func (c EditorConflictInfo) SavedAtLabel() string {
 	if c.SavedAt.IsZero() {
 		return "an unknown time"
 	}
 	return c.SavedAt.UTC().Format("2006-01-02 15:04 UTC")
+}
+
+// Headline says who saved over the draft; a scope without versions names
+// no version number.
+func (c EditorConflictInfo) Headline() string {
+	if c.CurrentVersion > 0 {
+		return fmt.Sprintf("%s saved v%d at %s, after you opened this draft.", c.SavedByLabel(), c.CurrentVersion, c.SavedAtLabel())
+	}
+	who := c.SavedBy
+	if who == "" {
+		who = "Someone else"
+	}
+	if c.SavedAt.IsZero() {
+		return who + " saved this since you opened it."
+	}
+	return fmt.Sprintf("%s saved this at %s, since you opened it.", who, c.SavedAtLabel())
+}
+
+// OverwriteHint explains what "Overwrite with my draft" replaces.
+func (c EditorConflictInfo) OverwriteHint() string {
+	if c.CurrentVersion > 0 {
+		return fmt.Sprintf("Replaces v%d with your draft. Discard instead to keep their version.", c.CurrentVersion)
+	}
+	return "Replaces their changes with your draft. Discard instead to keep their version."
 }
 
 // SavedByLabel names who saved the conflicting version.

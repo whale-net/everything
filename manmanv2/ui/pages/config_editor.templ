@@ -156,7 +156,7 @@ templ ConfigEditor(data ConfigEditorData) {
 							type="text"
 							name="name"
 							value={ data.Name }
-							class="input input-bordered w-full"
+							class="input w-full"
 						/>
 						if data.Errors.Name != "" {
 							<p class="text-xs text-error mt-1" data-field-error="name">{ data.Errors.Name }</p>
@@ -169,7 +169,7 @@ templ ConfigEditor(data ConfigEditorData) {
 							type="text"
 							name="image"
 							value={ data.Image }
-							class="input input-bordered w-full font-mono"
+							class="input w-full font-mono"
 						/>
 						if data.Errors.Image != "" {
 							<p class="text-xs text-error mt-1" data-field-error="image">{ data.Errors.Image }</p>
@@ -182,7 +182,7 @@ templ ConfigEditor(data ConfigEditorData) {
 							type="text"
 							name="args_template"
 							value={ data.ArgsTemplate }
-							class="input input-bordered w-full font-mono"
+							class="input w-full font-mono"
 						/>
 					</div>
 				</div>
@@ -195,16 +195,16 @@ templ ConfigEditor(data ConfigEditorData) {
 					<div data-env-rows class="space-y-2 mb-4">
 						for _, ev := range data.EnvVars {
 							<div class="env-row flex gap-2">
-								<input type="text" name="env_key" value={ ev.Key } placeholder="KEY" class="input input-bordered flex-1 font-mono text-sm"/>
-								<input type="text" name="env_value" value={ ev.Value } placeholder="value" class="input input-bordered flex-1 font-mono text-sm"/>
+								<input type="text" name="env_key" value={ ev.Key } placeholder="KEY" class="input flex-1 font-mono text-sm"/>
+								<input type="text" name="env_value" value={ ev.Value } placeholder="value" class="input flex-1 font-mono text-sm"/>
 								<button type="button" data-env-remove-row class="btn btn-error btn-sm">×</button>
 							</div>
 						}
 					</div>
 					<template data-env-row-template>
 						<div class="env-row flex gap-2">
-							<input type="text" name="env_key" value="" placeholder="KEY" class="input input-bordered flex-1 font-mono text-sm"/>
-							<input type="text" name="env_value" value="" placeholder="value" class="input input-bordered flex-1 font-mono text-sm"/>
+							<input type="text" name="env_key" value="" placeholder="KEY" class="input flex-1 font-mono text-sm"/>
+							<input type="text" name="env_value" value="" placeholder="value" class="input flex-1 font-mono text-sm"/>
 							<button type="button" data-env-remove-row class="btn btn-error btn-sm">×</button>
 						</div>
 					</template>
