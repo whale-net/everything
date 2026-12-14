@@ -19,6 +19,7 @@ go_library(
 go_test(
     name = "repository_test",
     srcs = [
+        "blob_test.go",
         "models_test.go",
         "promotability_test.go",
         "promotion_details_test.go",
