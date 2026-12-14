@@ -275,6 +275,8 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /boards/{board_id}/claim", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleClaimBoard)))
 	// handleRenameBoard (#1767: FR3) -- owner-only inline board rename,
 	// re-renders the "#board-header" fragment via HTMX.
+	mux.HandleFunc("POST /enrolment-codes", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateEnrolmentCode)))
+	mux.HandleFunc("POST /boards/{board_id}/repair-code", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateRepairCode)))
 	mux.HandleFunc("POST /boards/{board_id}/rename", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRenameBoard)))
 	// handleSetBoardRegion (#2318: FR10, FR11) -- the recorded-region
 	// set/change/clear control's POST target, re-renders the

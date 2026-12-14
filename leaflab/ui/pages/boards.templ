@@ -26,6 +26,9 @@ import (
 templ Boards(data components.LayoutData, boards []*leaflabapipb.BoardWithState, loadErr error) {
 	@components.Layout(data) {
 		<h1 class="text-2xl font-bold mb-4">Boards</h1>
+		<div class="mb-4">
+			@CodePanel("enrolment-code-panel", "/enrolment-codes", "Add a board (create enrolment code)", "", "", "")
+		</div>
 		if loadErr != nil {
 			<div role="alert" class="alert alert-error shadow-md">
 				<span>Failed to load boards from leaflab-api: { loadErr.Error() }</span>

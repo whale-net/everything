@@ -1,0 +1,25 @@
+package pages
+
+// CodePanel is the issue-a-code control: a button that posts to postURL and
+// swaps this panel in place with the one-time code. code and expiresAt are
+// empty until a code has been issued; errMsg renders inline on a refusal.
+// The code is shown only in the response that issued it.
+templ CodePanel(panelID, postURL, buttonLabel, code, expiresAt, errMsg string) {
+	<div id={ panelID } class="flex flex-col gap-2">
+		if code != "" {
+			<div role="alert" class="alert alert-success">
+				<div class="flex flex-col gap-1">
+					<span class="text-sm">Enter this code in the USB provision tool. It is shown once.</span>
+					<span class="font-mono text-2xl tracking-widest select-all">{ code }</span>
+					<span class="text-xs">Expires in 15 minutes (at { expiresAt }). Works for one board.</span>
+				</div>
+			</div>
+		}
+		if errMsg != "" {
+			<span class="text-sm text-error">{ errMsg }</span>
+		}
+		<form hx-post={ postURL } hx-target={ "#" + panelID } hx-swap="outerHTML">
+			<button type="submit" class="btn btn-sm btn-primary">{ buttonLabel }</button>
+		</form>
+	</div>
+}
