@@ -18,9 +18,24 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// actionStore is the action persistence the handler needs; satisfied by
+// *postgres.ActionRepository and by in-memory fakes in tests.
+type actionStore interface {
+	repository.ActionScopeRepository
+	Get(ctx context.Context, actionID int64) (*manman.ActionDefinition, []*postgres.ActionInputFieldWithOptions, error)
+	GetSessionActions(ctx context.Context, sessionID int64) ([]*manman.ActionDefinition, error)
+	ListByLevel(ctx context.Context, level string, entityID int64) ([]*manman.ActionDefinition, error)
+	LogExecution(ctx context.Context, execution *manman.ActionExecution) error
+	Create(ctx context.Context, action *manman.ActionDefinition, fields []*manman.ActionInputField, options []*manman.ActionInputOption) (int64, error)
+	Update(ctx context.Context, action *manman.ActionDefinition, fields []*manman.ActionInputField, options []*manman.ActionInputOption) error
+	Delete(ctx context.Context, actionID int64) error
+}
+
+var _ actionStore = (*postgres.ActionRepository)(nil)
+
 // ActionHandler handles game action-related RPCs
 type ActionHandler struct {
-	actionRepo  *postgres.ActionRepository
+	actionRepo  actionStore
 	sessionRepo repository.SessionRepository
 	sgcRepo     repository.ServerGameConfigRepository
 	gcRepo      repository.GameConfigRepository
@@ -28,7 +43,7 @@ type ActionHandler struct {
 }
 
 func NewActionHandler(
-	actionRepo *postgres.ActionRepository,
+	actionRepo actionStore,
 	sessionRepo repository.SessionRepository,
 	sgcRepo repository.ServerGameConfigRepository,
 	gcRepo repository.GameConfigRepository,

@@ -412,3 +412,11 @@ func (s *APIServer) ListActionDefinitions(ctx context.Context, req *pb.ListActio
 func (s *APIServer) GetActionDefinition(ctx context.Context, req *pb.GetActionDefinitionRequest) (*pb.GetActionDefinitionResponse, error) {
 	return s.actionHandler.GetActionDefinition(ctx, req)
 }
+
+func (s *APIServer) GetActionScope(ctx context.Context, req *pb.GetActionScopeRequest) (*pb.GetActionScopeResponse, error) {
+	return s.actionHandler.GetActionScope(ctx, req)
+}
+
+func (s *APIServer) SaveActionScope(ctx context.Context, req *pb.SaveActionScopeRequest) (*pb.SaveActionScopeResponse, error) {
+	return s.actionHandler.SaveActionScope(ctx, req)
+}

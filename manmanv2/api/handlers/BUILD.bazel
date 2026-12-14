@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "action_definition.go",
         "action_execution.go",
+        "action_scope.go",
         "api.go",
         "backup.go",
         "backup_config.go",
@@ -174,6 +175,7 @@ go_test(
 go_test(
     name = "handlers_test",
     srcs = [
+        "action_scope_test.go",
         "backup_test.go",
         "converters_test.go",
         "drain_cordon_test.go",
@@ -199,6 +201,7 @@ go_test(
     deps = [
         "//libs/go/rmq",
         "//manmanv2/api/repository",
+        "//manmanv2/api/repository/postgres",
         "//manmanv2/api/workshop",
         "//manmanv2/host/rmq",
         "//manmanv2/models",

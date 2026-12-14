@@ -1,36 +1,14 @@
 package handlers
 
 import (
-	"context"
 	"testing"
 
 	pb "github.com/whale-net/everything/manmanv2/protos"
+	spb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	spb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/protobuf/proto"
 )
-
-// The scope save/load RPCs are contract-only until their handlers land.
-func TestScopeRPCsUnimplemented(t *testing.T) {
-	s := &APIServer{}
-	ctx := context.Background()
-	calls := map[string]func() error{
-		"GetActionScope": func() error {
-			_, err := s.GetActionScope(ctx, &pb.GetActionScopeRequest{})
-			return err
-		},
-		"SaveActionScope": func() error {
-			_, err := s.SaveActionScope(ctx, &pb.SaveActionScopeRequest{})
-			return err
-		},
-	}
-	for name, call := range calls {
-		if got := status.Code(call()); got != codes.Unimplemented {
-			t.Errorf("%s: code = %v, want Unimplemented", name, got)
-		}
-	}
-}
 
 // A stale save surfaces ScopeConflict as a FAILED_PRECONDITION status detail
 // that survives the wire with its current content intact.
