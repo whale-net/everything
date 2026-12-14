@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/whale-net/everything/manmanv2/ui/components"
 )
@@ -47,7 +48,7 @@ func deploymentPageFixture(tab DeploymentTab) DeploymentPageData {
 			ServerURL:  "/servers/2",
 		},
 		Volumes:  []DeploymentVolume{{Name: "world", VolumeType: "bind", ContainerPath: "/data", HostSubpath: "world"}},
-		Sessions: []DeploymentSessionRow{{SessionID: 91, Status: "crashed"}},
+		Sessions: DeploymentSessions{Rows: []DeploymentSessionRow{{SessionID: 91, Status: "crashed"}}},
 	}
 }
 
@@ -282,4 +283,86 @@ func testIDSection(t *testing.T, body, id string) string {
 		return marker + rest[:end]
 	}
 	return marker + rest
+}
+
+// Ran-for runs to the end, or to now while live; unknown ends read blank.
+func TestSessionRanFor(t *testing.T) {
+	start := time.Date(2026, 12, 14, 14, 2, 0, 0, time.Local)
+	now := start.Add(3*time.Hour + 12*time.Minute)
+	cases := []struct {
+		name string
+		row  DeploymentSessionRow
+		want string
+	}{
+		{"live runs to now", DeploymentSessionRow{Status: "running", Started: start}, "3h 12m"},
+		{"ended", DeploymentSessionRow{Status: "stopped", Started: start, Ended: start.Add(2 * time.Minute)}, "2m"},
+		{"multi-day", DeploymentSessionRow{Status: "completed", Started: start, Ended: start.Add(26 * time.Hour)}, "1d 2h"},
+		{"never started", DeploymentSessionRow{Status: "pending"}, ""},
+		{"ended without end time", DeploymentSessionRow{Status: "stopped", Started: start}, ""},
+	}
+	for _, c := range cases {
+		if got := SessionRanFor(c.row, now); got != c.want {
+			t.Errorf("%s: SessionRanFor = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// Notes explain a crash; other sessions have none.
+func TestSessionNotes(t *testing.T) {
+	cases := map[DeploymentSessionRow]string{
+		{Status: "crashed", ExitCode: 137}: "exit 137 (killed, out of memory)",
+		{Status: "crashed", ExitCode: 2}:   "exit 2 (exited with code 2)",
+		{Status: "crashed"}:                "crashed without an exit code",
+		{Status: "stopped", ExitCode: 143}: "",
+		{Status: "running"}:                "",
+	}
+	for row, want := range cases {
+		if got := SessionNotes(row); got != want {
+			t.Errorf("SessionNotes(%s, %d) = %q, want %q", row.Status, row.ExitCode, got, want)
+		}
+	}
+}
+
+func TestDeploymentSessionsURL(t *testing.T) {
+	cases := []struct {
+		status string
+		page   int
+		want   string
+	}{
+		{"", 1, "/deployments/7?tab=sessions"},
+		{"crashed", 1, "/deployments/7?tab=sessions&status=crashed"},
+		{"", 3, "/deployments/7?tab=sessions&page=3"},
+		{"stopped", 2, "/deployments/7?tab=sessions&status=stopped&page=2"},
+	}
+	for _, c := range cases {
+		if got := DeploymentSessionsURL(7, c.status, c.page); got != c.want {
+			t.Errorf("DeploymentSessionsURL(%q, %d) = %q, want %q", c.status, c.page, got, c.want)
+		}
+	}
+}
+
+// Start times read as a day and clock time against the tab's clock, with
+// the live session's duration running to that clock.
+func TestDeploymentSessionsTab_Render(t *testing.T) {
+	now := time.Date(2026, 12, 14, 17, 14, 0, 0, time.Local)
+	data := deploymentPageFixture(DeploymentTabSessions)
+	data.Sessions = DeploymentSessions{Now: now, Page: 1, Rows: []DeploymentSessionRow{
+		{SessionID: 501, Status: "running", Started: time.Date(2026, 12, 14, 14, 2, 0, 0, time.Local)},
+		{SessionID: 500, Status: "stopped", Started: time.Date(2026, 12, 13, 19, 40, 0, 0, time.Local), Ended: time.Date(2026, 12, 14, 0, 42, 0, 0, time.Local)},
+	}}
+	body := renderDeploymentPage(t, data)
+	for _, want := range []string{
+		">Today 14:02</time>", ">Yesterday 19:40</time>",
+		"<td data-ran-for>3h 12m</td>", "<td data-ran-for>5h 2m</td>",
+		`class="btn btn-sm join-item btn-active" href="/deployments/7?tab=sessions" aria-current="true"`,
+		`<span class="btn btn-sm join-item btn-disabled" aria-disabled="true">«</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("Sessions tab missing %s", want)
+		}
+	}
+	empty := renderDeploymentPage(t, DeploymentPageData{SGCID: 7, Tab: DeploymentTabSessions})
+	if !strings.Contains(empty, "This deployment has no sessions yet.") {
+		t.Errorf("empty Sessions tab should say so")
+	}
 }
