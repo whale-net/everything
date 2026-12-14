@@ -16,6 +16,8 @@ import "net/http"
 // callers must return immediately without invoking htmxsse.Handler.
 func requireLiveTopics(w http.ResponseWriter, topics []string, message string) bool {
 	if len(topics) == 0 {
+		// An htmx-issued request must not swap this body into its target.
+		preventSwap(w)
 		http.Error(w, message, http.StatusServiceUnavailable)
 		return false
 	}
