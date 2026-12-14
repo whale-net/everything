@@ -42,6 +42,16 @@ service LeafLabAPI {
   // Issue a one-time re-pair code for a board the caller currently owns.
   rpc CreateRepairCode(CreateRepairCodeRequest) returns (CreateRepairCodeResponse);
 
+  // Queue a dev firmware offer for a board the caller owns. A newer offer
+  // supersedes the board's previous one; the board's next credential
+  // exchange carries it. Callable from a workstation with an OIDC bearer
+  // token for this API's audience (no UI session needed).
+  rpc QueueDevOffer(QueueDevOfferRequest) returns (QueueDevOfferResponse);
+
+  // Read a board's latest firmware report (running build, dev-update mode,
+  // last update result, last broker connect, login kind) for an owned board.
+  rpc GetBoardFirmwareStatus(GetBoardFirmwareStatusRequest) returns (GetBoardFirmwareStatusResponse);
+
   // Rename a board the calling user owns (FR3).
   rpc RenameBoard(RenameBoardRequest) returns (RenameBoardResponse);
 
@@ -334,6 +344,34 @@ message CreateRepairCodeRequest {
 message CreateRepairCodeResponse {
   string code = 1;
   google.protobuf.Timestamp expires_at = 2;
+}
+
+message QueueDevOfferRequest {
+  int64 board_id = 1;
+  int64 build = 2;
+  string sha256 = 3;  // hex, 64 chars
+  int64 size = 4;     // bytes, > 0
+  string location = 5; // durable storage location of the image
+}
+
+message QueueDevOfferResponse {
+  google.protobuf.Timestamp queued_at = 1;
+}
+
+message GetBoardFirmwareStatusRequest {
+  int64 board_id = 1;
+}
+
+message GetBoardFirmwareStatusResponse {
+  // False when the board has never reported; the remaining fields are zero.
+  bool reported = 1;
+  int64 running_build = 2;
+  bool dev_ota = 3;
+  string last_update_result = 4; // applied | rejected | download_failed | rolled_back | ""
+  string last_update_reason = 5;
+  google.protobuf.Timestamp last_connect_at = 6;
+  string login_kind = 7; // own | shared
+  google.protobuf.Timestamp reported_at = 8;
 }
 
 message RenameBoardRequest {

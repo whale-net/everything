@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -15,11 +16,18 @@ type Server struct {
 	store  Store
 	signer Signer
 	cfg    TokenConfig
+	urls   URLSigner
 	now    func() time.Time
 }
 
 func NewServer(store Store, signer Signer, cfg TokenConfig) *Server {
-	return &Server{store: store, signer: signer, cfg: cfg, now: time.Now}
+	return &Server{store: store, signer: signer, cfg: cfg, urls: PassthroughURLSigner{}, now: time.Now}
+}
+
+// WithURLSigner sets how offer locations become short-lived download URLs.
+func (s *Server) WithURLSigner(u URLSigner) *Server {
+	s.urls = u
+	return s
 }
 
 // Handler returns the routed handler with one otelhttp span per request.
@@ -76,7 +84,30 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "internal error"})
 		return
 	}
-	writeJSON(w, http.StatusOK, TokenResponse{Username: req.DeviceID, ClientID: req.DeviceID, Password: tok, ExpiresAt: exp.Unix()})
+	resp := TokenResponse{Username: req.DeviceID, ClientID: req.DeviceID, Password: tok, ExpiresAt: exp.Unix()}
+	offer, err := s.offerFor(r.Context(), req.DeviceID)
+	if err != nil {
+		// The error never carries the location or signed URL.
+		logging.Get("token").Error("offer lookup failed", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "internal error"})
+		return
+	}
+	resp.Offer = offer
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// offerFor returns the device's queued offer with a short-lived URL, or nil.
+func (s *Server) offerFor(ctx context.Context, deviceID string) (*OfferResponse, error) {
+	o, err := s.store.CurrentOffer(ctx, deviceID)
+	if err != nil || o == nil {
+		return nil, err
+	}
+	url, err := s.urls.SignURL(ctx, o.Location, OfferURLTTL)
+	if err != nil {
+		return nil, errors.New("sign offer url failed")
+	}
+	return &OfferResponse{Build: o.Build, SHA256: o.SHA256, Size: o.Size, URL: url,
+		URLExpiresAt: s.now().Add(OfferURLTTL).Unix()}, nil
 }
 
 func (s *Server) handleJWKS(w http.ResponseWriter, r *http.Request) {

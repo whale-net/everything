@@ -12,6 +12,7 @@ import (
 
 	"github.com/whale-net/everything/libs/go/db"
 	"github.com/whale-net/everything/libs/go/logging"
+	"github.com/whale-net/everything/libs/go/s3"
 )
 
 func main() {
@@ -51,9 +52,15 @@ func run() int {
 		Vhost:            getEnv("MQTT_VHOST", "*"),
 	}
 
+	urlSigner, err := newURLSigner(ctx)
+	if err != nil {
+		logger.Error("firmware url signer init failed", "error", err)
+		return 1
+	}
+
 	srv := &http.Server{
 		Addr:              fmt.Sprintf("%s:%s", getEnv("HOST", "0.0.0.0"), getEnv("PORT", "8080")),
-		Handler:           NewServer(NewPostgresStore(pool), signer, cfg).Handler(),
+		Handler:           NewServer(NewPostgresStore(pool), signer, cfg).WithURLSigner(urlSigner).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	errc := make(chan error, 1)
@@ -94,4 +101,27 @@ func newSigner() (Signer, error) {
 	}
 	logging.Get("main").Warn("OPENBAO_ADDR unset: using in-process dev signer")
 	return NewLocalSigner()
+}
+
+// newURLSigner presigns firmware downloads from S3 when FIRMWARE_S3_BUCKET is
+// set, else passes offer locations through unchanged (local dev).
+func newURLSigner(ctx context.Context) (URLSigner, error) {
+	bucket := os.Getenv("FIRMWARE_S3_BUCKET")
+	if bucket == "" {
+		logging.Get("main").Warn("FIRMWARE_S3_BUCKET unset: offer locations are passed through unsigned")
+		return PassthroughURLSigner{}, nil
+	}
+	c, err := s3.NewClient(ctx, s3.Config{
+		Bucket:             bucket,
+		Region:             getEnv("FIRMWARE_S3_REGION", "us-east-1"),
+		Endpoint:           os.Getenv("FIRMWARE_S3_ENDPOINT"),
+		PublicEndpoint:     os.Getenv("FIRMWARE_S3_PUBLIC_ENDPOINT"),
+		PublicUsePathStyle: os.Getenv("FIRMWARE_S3_PUBLIC_PATH_STYLE") == "true",
+		AccessKey:          os.Getenv("FIRMWARE_S3_ACCESS_KEY"),
+		SecretKey:          os.Getenv("FIRMWARE_S3_SECRET_KEY"),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return S3URLSigner{Client: c}, nil
 }

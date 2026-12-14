@@ -5,6 +5,7 @@ go_library(
     name = "deviceapi_lib",
     srcs = [
         "main.go",
+        "offer_url.go",
         "postgres_store.go",
         "server.go",
         "signer.go",
@@ -18,6 +19,7 @@ go_library(
         "//leaflab/enrolment",
         "//libs/go/db",
         "//libs/go/logging",
+        "//libs/go/s3",
         "@com_github_go_jose_go_jose_v4//:go-jose",
         "@com_github_jackc_pgx_v5//:pgx",
         "@com_github_jackc_pgx_v5//pgxpool",

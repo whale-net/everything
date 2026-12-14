@@ -18,7 +18,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type fakeStore struct{ dev, cred string }
+type fakeStore struct {
+	dev, cred string
+	offer     *Offer
+}
+
+func (f fakeStore) CurrentOffer(context.Context, string) (*Offer, error) { return f.offer, nil }
 
 func (f fakeStore) Authenticate(_ context.Context, d, c string) error {
 	if d == f.dev && c == f.cred {
@@ -61,7 +66,7 @@ func verify(t *testing.T, tok string, set jose.JSONWebKeySet) (map[string]any, s
 
 func TestTokenRefusals(t *testing.T) {
 	sg, _ := NewLocalSigner()
-	h := NewServer(fakeStore{"dev1", "good"}, sg, testCfg).Handler()
+	h := NewServer(fakeStore{dev: "dev1", cred: "good"}, sg, testCfg).Handler()
 	for name, c := range map[string][2]string{"unknown": {"dev1", "bad"}, "other device": {"dev2", "good"}} {
 		w := post(h, c[0], c[1])
 		assert.Equal(t, 401, w.Code, name)
@@ -72,7 +77,7 @@ func TestTokenRefusals(t *testing.T) {
 
 func TestTokenSuccessClaimsAndExpiry(t *testing.T) {
 	sg, _ := NewLocalSigner()
-	srv := NewServer(fakeStore{"dev1", "good"}, sg, testCfg)
+	srv := NewServer(fakeStore{dev: "dev1", cred: "good"}, sg, testCfg)
 	now := time.Unix(1_700_000_000, 0)
 	srv.now = func() time.Time { return now }
 	h := srv.Handler()
@@ -100,7 +105,7 @@ func TestTokenSuccessClaimsAndExpiry(t *testing.T) {
 
 func TestRotationKeepsOldKid(t *testing.T) {
 	sg, _ := NewLocalSigner()
-	h := NewServer(fakeStore{"dev1", "good"}, sg, testCfg).Handler()
+	h := NewServer(fakeStore{dev: "dev1", cred: "good"}, sg, testCfg).Handler()
 	var old TokenResponse
 	require.NoError(t, json.Unmarshal(post(h, "dev1", "good").Body.Bytes(), &old))
 	_, oldKid := verify(t, old.Password, jwks(t, h))
@@ -152,7 +157,7 @@ func TestTransitSignerAgainstFake(t *testing.T) {
 func TestNoSecretsInLogs(t *testing.T) {
 	// Handlers log only fixed strings and error values; refusal paths log nothing.
 	sg, _ := NewLocalSigner()
-	h := NewServer(fakeStore{"dev1", "good"}, sg, testCfg).Handler()
+	h := NewServer(fakeStore{dev: "dev1", cred: "good"}, sg, testCfg).Handler()
 	w := post(h, "dev1", "SECRET-CRED")
 	assert.False(t, strings.Contains(w.Body.String(), "SECRET-CRED"))
 }
@@ -167,4 +172,48 @@ func mustDecodeStd(t *testing.T, s string) []byte {
 	b, err := base64.StdEncoding.DecodeString(s)
 	require.NoError(t, err)
 	return b
+}
+
+type recordingSigner struct{ got string }
+
+func (r *recordingSigner) SignURL(_ context.Context, loc string, ttl time.Duration) (string, error) {
+	r.got = loc
+	return "https://dl.example/signed?loc=" + loc + "&ttl=" + ttl.String(), nil
+}
+
+func TestTokenCarriesOfferWithShortLivedURL(t *testing.T) {
+	sg, _ := NewLocalSigner()
+	st := fakeStore{dev: "dev1", cred: "good", offer: &Offer{Build: 9, SHA256: "ab", Size: 77, Location: "fw/9.bin"}}
+	rs := &recordingSigner{}
+	srv := NewServer(st, sg, testCfg).WithURLSigner(rs)
+	now := time.Unix(1_700_000_000, 0)
+	srv.now = func() time.Time { return now }
+	w := post(srv.Handler(), "dev1", "good")
+	require.Equal(t, 200, w.Code)
+	var resp TokenResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.NotNil(t, resp.Offer)
+	assert.EqualValues(t, 9, resp.Offer.Build)
+	assert.Equal(t, "ab", resp.Offer.SHA256)
+	assert.EqualValues(t, 77, resp.Offer.Size)
+	assert.Equal(t, "fw/9.bin", rs.got)
+	assert.Contains(t, resp.Offer.URL, "https://dl.example/signed")
+	assert.Equal(t, now.Add(OfferURLTTL).Unix(), resp.Offer.URLExpiresAt)
+	assert.LessOrEqual(t, OfferURLTTL, 30*time.Minute)
+}
+
+func TestTokenOfferSignFailureDoesNotLeakLocation(t *testing.T) {
+	sg, _ := NewLocalSigner()
+	st := fakeStore{dev: "dev1", cred: "good", offer: &Offer{Build: 1, Size: 1, Location: "secret-location"}}
+	srv := NewServer(st, sg, testCfg).WithURLSigner(failingSigner{})
+	w := post(srv.Handler(), "dev1", "good")
+	assert.Equal(t, 500, w.Code)
+	assert.NotContains(t, w.Body.String(), "secret-location")
+	assert.NotContains(t, w.Body.String(), "password")
+}
+
+type failingSigner struct{}
+
+func (failingSigner) SignURL(context.Context, string, time.Duration) (string, error) {
+	return "", assert.AnError
 }
