@@ -40,8 +40,8 @@ func TestResolveBinary_CASBlobServedWithDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.Sha256 != casBinDigest {
-		t.Errorf("sha256 = %q, want %q", resp.Sha256, casBinDigest)
+	if want := strings.Repeat("a", 64); resp.Sha256 != want {
+		t.Errorf("sha256 = %q, want bare hex %q", resp.Sha256, want)
 	}
 	assertPresignedURL(t, "download_url", resp.DownloadUrl, "bkt.s3.example.com", "/blobs/sha256/"+strings.Repeat("a", 64))
 
@@ -73,4 +73,25 @@ func TestResolveBinary_PartialCASFallsBackPerRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPresignedURL(t, "checksum_manifest_url", u.ChecksumManifestUrl, "bkt.s3.example.com", "/beta/tool/v2.0.0/checksums.txt")
+}
+
+func TestResolvePromotedBinary_BareHexOnCASAndLegacy(t *testing.T) {
+	f := seedBinaries(t)
+	addBlobRefs(t, f, map[string]string{"darwin-arm64": casBinDigest})
+	f.promote(t, "prod", "beta-tool", "v2.0.0")
+
+	cas, err := f.srv.ResolvePromotedBinary(context.Background(), &pb.ResolvePromotedBinaryRequest{Binary: "beta/tool", Environment: "prod", Os: "darwin", Arch: "arm64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Repeat("a", 64); cas.Sha256 != want {
+		t.Errorf("CAS sha256 = %q, want %q", cas.Sha256, want)
+	}
+	legacy, err := f.srv.ResolvePromotedBinary(context.Background(), &pb.ResolvePromotedBinaryRequest{Binary: "beta/tool", Environment: "prod", Os: "linux", Arch: "amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy.Sha256 != "sha-beta-l" {
+		t.Errorf("legacy sha256 = %q, want sha-beta-l", legacy.Sha256)
+	}
 }

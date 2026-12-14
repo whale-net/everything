@@ -506,10 +506,11 @@ message ResolveBinaryRequest {
   string arch = 4;
 }
 
-// ResolveBinaryResponse: sha256 comes from the platform row, never
-// artifact.digest.
+// ResolveBinaryResponse: sha256 is bare lowercase hex (no "sha256:" prefix),
+// identical for CAS and legacy objects; never artifact.digest.
 message ResolveBinaryResponse {
   string download_url = 1;
+  // Bare lowercase hex SHA-256 of the served bytes.
   string sha256 = 2;
 }
 
@@ -525,6 +526,7 @@ message ResolvePromotedBinaryRequest {
 message ResolvePromotedBinaryResponse {
   string version = 1;
   string download_url = 2;
+  // Bare lowercase hex (no "sha256:" prefix), same as ResolveBinaryResponse.
   string sha256 = 3;
 }
 
