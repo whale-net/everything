@@ -1,0 +1,49 @@
+package components
+
+// TreeRowData is one row of a nested tree (Games: game > config >
+// deployment; Workshop: library > addon). Pages fill the slots.
+type TreeRowData struct {
+	// ID is unique on the page; the children container is ID + "-children".
+	ID string
+	// Depth is 0 for root rows; each level adds one guide line.
+	Depth int
+	// Href is where selecting the row goes; SelectAttrs adds hx-get etc.
+	Href        string
+	SelectAttrs templ.Attributes
+	// Status drives the row's dot; empty renders no dot.
+	Status string
+	// Selected marks the one current row (aria-current).
+	Selected bool
+	// Expandable rows get a caret; Collapsed starts their children hidden.
+	Expandable bool
+	Collapsed  bool
+	// Label, Detail and Action are the row's slots; nil slots render nothing.
+	Label  templ.Component
+	Detail templ.Component
+	Action templ.Component
+}
+
+// TreeView wraps a tree and keeps exactly one row selected.
+templ TreeView(label string) {
+	<div data-tree aria-label={ label }>
+		{ children... }
+	</div>
+}
+
+// TreeRow renders one row; children are its nested rows.
+templ TreeRow(row TreeRowData) {
+	<div data-tree-node={ row.ID }>
+		<div data-tree-row>
+			<a href={ templ.SafeURL(row.Href) } data-tree-select { row.SelectAttrs... }>
+				if row.Label != nil {
+					@row.Label
+				}
+			</a>
+		</div>
+		if row.Expandable {
+			<div id={ row.ID + "-children" }>
+				{ children... }
+			</div>
+		}
+	</div>
+}
