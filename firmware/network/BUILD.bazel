@@ -45,6 +45,7 @@ cc_library(
     srcs = ["network_manager.cc"],
     hdrs = ["network_manager.h"],
     deps = [
+        "//firmware/credentials:redact",
         "@pigweed//pw_log",
         "@pigweed//pw_status",
     ],
@@ -80,6 +81,23 @@ cc_test(
     deps = [
         ":tls_gate",
         ":trust_anchors",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
+# Broker-login renewal and retry timing; host-safe.
+cc_library(
+    name = "token_schedule",
+    srcs = ["token_schedule.cc"],
+    hdrs = ["token_schedule.h"],
+)
+
+cc_test(
+    name = "token_schedule_test",
+    srcs = ["token_schedule_test.cc"],
+    deps = [
+        ":token_schedule",
         "@pigweed//pw_unit_test",
         "@pigweed//pw_unit_test:logging_main",
     ],

@@ -24,6 +24,7 @@ pw::Status NVSCredentials::Load() {
     String mqtt_port = prefs.getString("mqtt_port", "");
     String mqtt_user = prefs.getString("mqtt_user", "");
     String mqtt_pass = prefs.getString("mqtt_pass", "");
+    String api_host  = prefs.getString("api_host",  "");
     String mqtt_tls  = prefs.getString("mqtt_tls",  "");
     prefs.end();
 
@@ -38,6 +39,7 @@ pw::Status NVSCredentials::Load() {
     strncpy(mqtt_host_, mqtt_host.c_str(), sizeof(mqtt_host_) - 1);
     strncpy(mqtt_user_, mqtt_user.c_str(), sizeof(mqtt_user_) - 1);
     strncpy(mqtt_pass_, mqtt_pass.c_str(), sizeof(mqtt_pass_) - 1);
+    strncpy(api_host_,  api_host.c_str(),  sizeof(api_host_) - 1);
     if (mqtt_port.length() > 0) {
         mqtt_port_ = static_cast<uint16_t>(mqtt_port.toInt());
     }

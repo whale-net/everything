@@ -11,6 +11,7 @@
 //   key "mqtt_port"  — MQTT broker port as string (optional; 1883 if absent)
 //   key "mqtt_user"  — MQTT username              (optional; "" if absent)
 //   key "mqtt_pass"  — MQTT password              (optional; "" if absent)
+//   key "api_host"  — leaflab-device-api host     (optional; enables enrol/JWT)
 //   key "mqtt_tls"   — "1" to enable TLS          (optional; false if absent)
 //
 // Provision the device (only named keys change; others are kept):
@@ -38,6 +39,8 @@ class NVSCredentials final : public ICredentials {
   uint16_t    mqtt_port()     const override { return mqtt_port_; }
   const char* mqtt_user()     const override { return mqtt_user_; }
   const char* mqtt_pass()     const override { return mqtt_pass_; }
+  // Device-api host (key "api_host"); "" = self-enrolment disabled.
+  const char* api_host()      const { return api_host_; }
   bool        mqtt_tls()      const override { return mqtt_tls_; }
 
  private:
@@ -47,6 +50,7 @@ class NVSCredentials final : public ICredentials {
   uint16_t mqtt_port_     = 1883;
   char     mqtt_user_[64] = {};
   char     mqtt_pass_[64] = {};
+  char     api_host_[96]  = {};
   bool     mqtt_tls_      = false;
 };
 

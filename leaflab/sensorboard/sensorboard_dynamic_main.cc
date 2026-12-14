@@ -18,7 +18,9 @@
 #include "firmware/config/config_applier.h"
 #include "firmware/config/config_store.h"
 #include "firmware/i2c/i2c_bus.h"
+#include "firmware/credentials/device_session.h"
 #include "firmware/mqtt/firmware_publisher.h"
+#include "firmware/network/esp32_platform.h"
 #include "firmware/network/network_manager.h"
 #include "firmware/sensor/sensor.h"
 #include "pw_log/log.h"
@@ -34,8 +36,8 @@ firmware::NetworkManager& GetNetwork();
 firmware::FirmwarePublisher& GetPublisher();
 firmware::ConfigStore& GetConfigStore();
 firmware::ConfigApplier& GetConfigApplier();
+firmware::DeviceSession* GetDeviceSession();
 
-extern void MQTTLoop();
 
 static void CheckSensorNames(pw::span<firmware::ISensor* const> sensors) {
     for (size_t i = 0; i < sensors.size(); ++i) {
@@ -97,7 +99,8 @@ void setup() {
         PW_LOG_INFO("Sensor ready: %s @ 0x%02x", s->name(), s->address());
     }
 
-    GetNetwork().Connect();
+    // Enrol first: the broker login comes from the device-api token.
+    if (GetDeviceSession() == nullptr) GetNetwork().Connect();
 }
 
 #ifndef SENSOR_POLL_INTERVAL_MS
@@ -107,6 +110,20 @@ void setup() {
 void loop() {
     static auto prev_state = firmware::NetworkManager::State::kIdle;
     static uint32_t last_publish_ms = 0;
+
+    if (auto* session = GetDeviceSession()) {
+        bool fresh = session->Poll(millis(), PlatformEpochSec());
+        if (fresh) {
+            const auto& t = session->token();
+            // First login connects; a renewal drops the old session and
+            // reconnects at once with the new one.
+            bool renewal = GetNetwork().state() ==
+                           firmware::NetworkManager::State::kReady;
+            if (renewal) MQTTDisconnect();
+            GetNetwork().UpdateMqttLogin(t.username, t.password, t.client_id);
+            GetNetwork().Connect();
+        }
+    }
 
     auto state = GetNetwork().Poll();
     MQTTLoop();

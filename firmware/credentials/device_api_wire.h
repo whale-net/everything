@@ -1,0 +1,33 @@
+#pragma once
+
+// Wire shapes for leaflab-device-api (/v1/enrol, /v1/token). Unknown response
+// fields are ignored; `offer` is optional and kept as raw JSON for the OTA client.
+
+#include <cstddef>
+#include <cstdint>
+
+namespace firmware::deviceapi {
+
+inline constexpr size_t kMaxJwt = 768;
+inline constexpr size_t kMaxOffer = 512;
+
+struct TokenResponse {
+  char username[48] = {};
+  char client_id[48] = {};
+  char password[kMaxJwt] = {};  // the JWT
+  int64_t expires_at = 0;       // unix seconds
+  bool has_offer = false;
+  char offer[kMaxOffer] = {};   // raw JSON object, valid when has_offer
+};
+
+// Each Build* returns the body length, or 0 if it does not fit / input is
+// empty or needs JSON escaping (ids, codes and hex keys never do).
+size_t BuildEnrolBody(char* out, size_t cap, const char* device_id,
+                      const char* code, const char* credential);
+size_t BuildTokenBody(char* out, size_t cap, const char* device_id,
+                      const char* credential);
+
+// Returns false if the body is malformed or lacks username/password/expires_at.
+bool ParseTokenResponse(const char* json, size_t len, TokenResponse* out);
+
+}  // namespace firmware::deviceapi

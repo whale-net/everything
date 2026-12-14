@@ -93,6 +93,9 @@ bool MQTTConnect(const char* host, uint16_t port, const char* id,
         g_mqtt = &mqtt_plain;
         s_tls_active = false;
     }
+    // CONNECT carrying the ~700 B JWT measures ~1000 B; 1024 B covers it
+    // plus headroom for config pushes.
+    g_mqtt->setBufferSize(1024);
     g_mqtt->setServer(host, port);
     bool ok;
     if (lwt_topic != nullptr && lwt_topic[0] != '\0') {
@@ -120,6 +123,8 @@ bool MQTTPublishBinary(const char* topic, const uint8_t* data, size_t len,
                            retained);
 }
 
+void MQTTDisconnect() { g_mqtt->disconnect(); }
+
 void MQTTLoop() { g_mqtt->loop(); }
 
 static void (*g_mqtt_cb)(const char*, const uint8_t*, size_t) = nullptr;
@@ -143,3 +148,9 @@ void MQTTSetCallback(void (*cb)(const char*, const uint8_t*, size_t)) {
 }
 
 uint32_t PlatformNowMs() { return millis(); }
+
+int64_t PlatformEpochSec() {
+    if (!g_gate.ClockReady()) return 0;  // starts SNTP on first call
+    int64_t now = static_cast<int64_t>(time(nullptr));
+    return now >= firmware::network::kMinValidEpochSec ? now : 0;
+}
