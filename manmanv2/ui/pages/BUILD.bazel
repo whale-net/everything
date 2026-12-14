@@ -40,6 +40,7 @@ go_test(
         "backups_workspace_test.go",
         "config_editor_test.go",
         "daisyui_migration_test.go",
+        "deployment_page_test.go",
         "deployment_settings_test.go",
         "game_detail_test.go",
         "game_page_test.go",
