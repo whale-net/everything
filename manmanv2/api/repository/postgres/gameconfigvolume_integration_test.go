@@ -222,8 +222,8 @@ func TestGameConfigVolumeRepository_UpdateMutatesColumns(t *testing.T) {
 	}
 }
 
-// TestGameConfigVolumeRepository_DeleteRemovesRow proves Delete is a hard
-// delete and that a follow-up Get errors.
+// TestGameConfigVolumeRepository_DeleteRemovesRow proves Delete hides the
+// volume from Get (Delete is a soft delete; see soft_delete_restore tests).
 func TestGameConfigVolumeRepository_DeleteRemovesRow(t *testing.T) {
 	f := newVolumeHarness(t)
 	ctx := context.Background()

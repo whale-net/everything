@@ -44,6 +44,7 @@ go_test(
         "app_reconcile_runs_test.go",
         "app_test.go",
         "artifact_adopt_test.go",
+        "artifact_binary_platform_test.go",
         "artifact_test.go",
         "authz_test.go",
         "chart_hermeticity_test.go",
