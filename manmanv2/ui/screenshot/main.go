@@ -95,8 +95,3 @@ func main() {
 		os.Exit(1)
 	}
 }
-
-// run renders, serves and captures the fixture; implemented in the next phase.
-func run(opts options) error {
-	return fmt.Errorf("capture not implemented yet for %q", opts.Key)
-}
