@@ -1,0 +1,161 @@
+package components
+
+import (
+	"strconv"
+	"strings"
+)
+
+// TreeRowData is one row of a nested tree (Games: game > config >
+// deployment; Workshop: library > addon). Pages fill the slots.
+type TreeRowData struct {
+	// ID is unique on the page; the children container is ID + "-children".
+	ID string
+	// Depth is 0 for root rows; each level adds one guide line.
+	Depth int
+	// Href is where selecting the row goes; SelectAttrs adds hx-get etc.
+	Href        string
+	SelectAttrs templ.Attributes
+	// Status drives the row's dot; empty renders no dot.
+	Status string
+	// Selected marks the one current row (aria-current).
+	Selected bool
+	// Expandable rows get a caret; Collapsed starts their children hidden.
+	Expandable bool
+	Collapsed  bool
+	// Label, Detail and Action are the row's slots; nil slots render nothing.
+	Label  templ.Component
+	Detail templ.Component
+	Action templ.Component
+}
+
+// Row looks for the selected and unselected states. daisyUI colours only
+// exist as plain classes, so select() swaps these with aria-current.
+const (
+	treeRowSelectedClass   = "border-primary bg-primary/10"
+	treeRowUnselectedClass = "border-base-300 bg-base-100"
+)
+
+// treeSelectData moves aria-current and the highlight to the clicked row so
+// a selection never leaves a stale one behind.
+const treeSelectData = `{
+	select(link) {
+		const on = '` + treeRowSelectedClass + `'.split(' '), off = '` + treeRowUnselectedClass + `'.split(' ');
+		link.closest('[data-tree]').querySelectorAll('[data-tree-select][aria-current]').forEach(a => {
+			a.removeAttribute('aria-current');
+			a.closest('[data-tree-row]').classList.remove(...on);
+			a.closest('[data-tree-row]').classList.add(...off);
+		});
+		link.setAttribute('aria-current', 'page');
+		link.closest('[data-tree-row]').classList.remove(...off);
+		link.closest('[data-tree-row]').classList.add(...on);
+	}
+}`
+
+func treeRowClass(selected bool) string {
+	base := "flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 "
+	if selected {
+		return base + treeRowSelectedClass
+	}
+	return base + treeRowUnselectedClass
+}
+
+// treeCaretClass rotates the caret from the button's aria-expanded, so the
+// server-rendered state and Alpine's toggles both drive it.
+const treeCaretClass = "opacity-60 transition-transform group-aria-[expanded=false]:-rotate-90"
+
+// treeGuideClass draws one level's indented guide line.
+const treeGuideClass = "ml-4 pl-4 border-l border-base-300 space-y-2"
+
+// TreeDotClass is a tree row's status dot. Unmapped statuses get a visible
+// muted dot instead of bg-neutral, which vanishes on dark themes.
+func TreeDotClass(status string) string {
+	if !statusDimmed(status) && statusTone(status) == "neutral" {
+		return strings.Replace(StatusDotClass(status), "bg-neutral", "bg-base-content/70", 1)
+	}
+	return StatusDotClass(status)
+}
+
+// TreeView wraps a tree and keeps exactly one row selected.
+templ TreeView(label string) {
+	<div data-tree role="group" aria-label={ label } class="space-y-2" x-data={ treeSelectData }>
+		{ children... }
+	</div>
+}
+
+// TreeRow renders one row; children are its nested rows, drawn one guide
+// line deeper.
+templ TreeRow(row TreeRowData) {
+	<div
+		data-tree-node={ row.ID }
+		class="space-y-2"
+		if row.Expandable {
+			x-data={ "{ open: " + strconv.FormatBool(!row.Collapsed) + " }" }
+		}
+	>
+		<div
+			data-tree-row
+			data-tree-depth={ strconv.Itoa(row.Depth) }
+			if row.Status != "" && statusDimmed(row.Status) {
+				data-dimmed
+			}
+			class={ treeRowClass(row.Selected) }
+		>
+			if row.Expandable {
+				<button
+					type="button"
+					class="group btn btn-ghost btn-sm btn-square"
+					aria-controls={ row.ID + "-children" }
+					aria-expanded={ strconv.FormatBool(!row.Collapsed) }
+					aria-label="Toggle children"
+					x-on:click="open = !open"
+					x-bind:aria-expanded="open"
+				>
+					<span
+						class={ treeCaretClass }
+						aria-hidden="true"
+					>▾</span>
+				</button>
+			}
+			<a
+				href={ templ.SafeURL(row.Href) }
+				data-tree-select
+				class="flex min-w-0 flex-1 flex-wrap items-center gap-3"
+				if row.Selected {
+					aria-current="page"
+				}
+				x-on:click="select($el)"
+				{ row.SelectAttrs... }
+			>
+				if row.Status != "" {
+					<span class={ TreeDotClass(row.Status) } title={ StatusLabel(row.Status) } aria-hidden="true"></span>
+				}
+				if row.Label != nil {
+					@row.Label
+				}
+				if row.Detail != nil {
+					<span class="text-sm text-base-content/70">
+						@row.Detail
+					</span>
+				}
+			</a>
+			if row.Action != nil {
+				<div class="ml-auto shrink-0">
+					@row.Action
+				</div>
+			}
+		</div>
+		if row.Expandable {
+			<div
+				id={ row.ID + "-children" }
+				data-tree-guide={ strconv.Itoa(row.Depth + 1) }
+				class={ treeGuideClass }
+				x-show="open"
+				if row.Collapsed {
+					style="display: none"
+				}
+			>
+				{ children... }
+			</div>
+		}
+	</div>
+}
