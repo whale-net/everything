@@ -14,6 +14,7 @@ templ_library(
         "field.go",
         "restart_state.go",
         "roles.go",
+        "shell_status.go",
         "timefmt.go",
         "urls.go",
     ],

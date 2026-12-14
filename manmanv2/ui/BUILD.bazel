@@ -35,6 +35,7 @@ go_library(
         "handlers_sgc.go",
         "handlers_sgc_env.go",
         "handlers_sgc_ports_guidance.go",
+        "handlers_shell.go",
         "handlers_workshop.go",
         "handlers_workshop_conflicts.go",
         "handlers_workshop_page.go",
