@@ -83,3 +83,7 @@ was too large for one file:
    for the full account of what changed and why the original "Record, don't
    act" rejection of an inbound Temporal workflow (#558-scoped) doesn't apply
    to what #889 actually shipped.
+
+## Brokered blob upload
+
+`RequestBlobUpload` / `CommitBlobUpload` / `SetArtifactVersionBlobs` (ArtifactRegistry, role `builder`) let CI publish content-addressed blobs without storage credentials. The registry signs a 60-minute presigned PUT for `CASKey(digest)` using its own `RELEASE_TOOLS_S3_*` credential (no new env; that credential now needs write access). Commit streams the stored object, recomputes SHA-256 and size, and on mismatch deletes it and fails with `apierrors.ReasonDigestMismatch`. Orphaned (uncommitted) objects are to be reclaimed by a sweeper, not a bucket lifecycle rule, because committed and uncommitted blobs share the `blobs/` prefix; the sweeper is not yet implemented.

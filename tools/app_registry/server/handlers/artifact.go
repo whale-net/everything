@@ -72,6 +72,9 @@ type ArtifactServer struct {
 	releaseToolsS3Client     *s3.Client
 	releaseToolsS3ClientErr  error
 	releaseToolsS3ClientOnce sync.Once
+
+	// blobStore backs the blob upload RPCs; nil falls back to the release-tools S3 client.
+	blobStore BlobStore
 }
 
 // ArtifactServerOption configures an optional ArtifactServer dependency --
