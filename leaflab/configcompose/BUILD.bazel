@@ -9,12 +9,16 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "configcompose",
-    srcs = ["configcompose.go"],
+    srcs = [
+        "configcompose.go",
+        "hash.go",
+    ],
     importpath = "github.com/whale-net/everything/leaflab/configcompose",
     visibility = ["//visibility:public"],
     deps = [
         "//firmware/proto:configpb",
         "//firmware/proto:firmwarepb",
+        "@org_golang_google_protobuf//proto",
     ],
 )
 

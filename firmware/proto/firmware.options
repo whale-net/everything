@@ -6,3 +6,8 @@ firmware.DeviceManifest.sensors     max_count:16
 firmware.SensorDescriptor.name       max_size:32
 firmware.SensorDescriptor.unit       max_size:8
 firmware.SensorDescriptor.chip_model max_size:16
+firmware.FirmwareReport.hardware_target     max_size:24
+firmware.FirmwareReport.trust_anchor_marker max_size:32
+firmware.FirmwareReport.update_reason       max_size:64
+firmware.FirmwareReport.config_hash         max_size:32
+firmware.FirmwareReport.mqtt_username       max_size:48

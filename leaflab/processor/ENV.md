@@ -23,6 +23,7 @@ RabbitMQ's MQTT plugin routes MQTT topics to this exchange, converting `/` → `
 | Variable | Default | Required | Description |
 |----------|---------|----------|-------------|
 | `PG_DATABASE_URL` | — | Yes | PostgreSQL connection string, e.g. `postgres://user:pass@host:5432/leaflab?sslmode=disable` |
+| `SHARED_MQTT_USERNAME` | `rabbit` | No | Legacy shared broker user; a firmware report whose MQTT username differs is recorded as an `own` per-board login |
 
 Schema is provisioned by `leaflab-migrate` before the processor starts.
 
