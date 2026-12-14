@@ -218,6 +218,9 @@ func (s *ArtifactServer) RecordArtifact(ctx context.Context, req *pb.RecordArtif
 	if kind == "" {
 		return nil, status.Error(codes.InvalidArgument, "kind is required")
 	}
+	if err := rejectGenericFirmware(kind); err != nil {
+		return nil, err
+	}
 	if req.OwnerFullName == "" {
 		return nil, status.Error(codes.InvalidArgument, "owner_full_name is required")
 	}
@@ -634,6 +637,9 @@ func (s *ArtifactServer) BeginPublish(ctx context.Context, req *pb.BeginPublishR
 	if kind == "" {
 		return nil, status.Error(codes.InvalidArgument, "kind is required")
 	}
+	if err := rejectGenericFirmware(kind); err != nil {
+		return nil, err
+	}
 	if req.OwnerFullName == "" {
 		return nil, status.Error(codes.InvalidArgument, "owner_full_name is required")
 	}
@@ -751,6 +757,8 @@ func (s *ArtifactServer) BeginPublishBatch(ctx context.Context, req *pb.BeginPub
 		switch {
 		case kind == "":
 			result.Error = "kind is required"
+		case kind == repository.ArtifactKindFirmware:
+			result.Error = errFirmwareGeneric
 		case t.OwnerFullName == "":
 			result.Error = "owner_full_name is required"
 		case t.Version == "" || !semverRe.MatchString(t.Version):
@@ -799,6 +807,9 @@ func (s *ArtifactServer) FailPublish(ctx context.Context, req *pb.FailPublishReq
 	kind := artifactKindFromPB(req.Kind)
 	if kind == "" {
 		return nil, status.Error(codes.InvalidArgument, "kind is required")
+	}
+	if err := rejectGenericFirmware(kind); err != nil {
+		return nil, err
 	}
 	if req.OwnerFullName == "" {
 		return nil, status.Error(codes.InvalidArgument, "owner_full_name is required")
@@ -1224,4 +1235,15 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+const errFirmwareGeneric = "kind FIRMWARE is not accepted on the generic publish path; use RecordFirmwareArtifact"
+
+// rejectGenericFirmware keeps firmware off the generic publish RPCs, which
+// carry no signature or provenance.
+func rejectGenericFirmware(kind repository.ArtifactKind) error {
+	if kind == repository.ArtifactKindFirmware {
+		return status.Error(codes.InvalidArgument, errFirmwareGeneric)
+	}
+	return nil
 }

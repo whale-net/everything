@@ -546,3 +546,19 @@ func TestExecuteRelease_RegistryPath_RegistryErrorFailsLoudly(t *testing.T) {
 		t.Errorf("expected error message to mention GetArtifact failure, got %v", err)
 	}
 }
+
+func TestExecuteRelease_SkipsFirmware(t *testing.T) {
+	fakeClient := NewFakeArtifactRegistryClient()
+	res, err := ExecuteRelease(ReleaseParams{
+		OwnerFullName:  "demo-blink",
+		Version:        "v1.0.0",
+		Releaser:       &mockArtifactReleaser{kind: pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE},
+		ArtifactClient: fakeClient,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.Published {
+		t.Errorf("firmware must not be published by the generic path")
+	}
+}
