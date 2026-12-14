@@ -8,19 +8,23 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/testsuite"
 
-	"github.com/whale-net/everything/libs/go/s3"
+	pb "github.com/whale-net/everything/tools/app_registry/protos"
 	"github.com/whale-net/everything/tools/app_registry/server/repository"
 	"github.com/whale-net/everything/tools/app_registry/server/repository/fake"
 	appmetapb "github.com/whale-net/everything/tools/appmeta/proto"
+	"google.golang.org/grpc"
 )
 
 // spyReleaseRunRepo wraps a repository.ReleaseRunRepository, recording every
@@ -438,11 +442,11 @@ func TestActivities_FinalizePublish_AllCLITargets_NoBuildManifestOrGHCR_Succeeds
 		State:   repository.ArtifactStateAllocated,
 	})
 
-	uploader := newFakeUploader()
+	broker := newFakeBroker(t)
 	a := &Activities{
-		Registry:   repo,
-		GitHub:     newTestDispatcher(t, mux),
-		S3Uploader: uploader,
+		Registry: repo,
+		GitHub:   newTestDispatcher(t, mux),
+		Broker:   broker,
 		// a.GHCRToken deliberately left unset -- an all-CLI batch must not
 		// require it (the second half of this regression).
 	}
@@ -464,7 +468,7 @@ func TestActivities_FinalizePublish_AllCLITargets_NoBuildManifestOrGHCR_Succeeds
 	result, err := runFinalizePublish(t, a, plan, ref)
 	require.NoError(t, err, "an all-CLI batch must not require a build-manifest artifact or a GHCR token")
 	require.True(t, result.Succeeded, "detail: %s", result.Detail)
-	require.Contains(t, uploader.uploads, "tools/release_helper_go/v1.2.3/checksums.txt")
+	require.Len(t, broker.blobs, 2)
 
 	artifact, err := repo.Artifacts().GetArtifact(context.Background(), repository.ArtifactLookup{
 		OwnerFullName:   "tools-release_helper_go",
@@ -957,41 +961,81 @@ exit 0
 	require.Equal(t, FinalizeTargetOutcome{EffectiveVersion: "v1.9.0"}, result.Targets["chart:demo-demo"])
 }
 
-// fakeUploader is the binaryUploader test seam (Activities.S3Uploader)
-// publishCLIBinaries' tests substitute in place of a real libs/go/s3.Client,
-// per issue #984's Testing scope ("check for a binaryUploader fake/test-seam
-// already in place from the Scaffold phase ... and use it rather than
-// hitting real S3"). Records every key/data pair it was asked to upload
-// (uploads), or fails every call with err if set.
-type fakeUploader struct {
-	uploads map[string][]byte
-	err     error
+// fakeBroker is the BlobBroker test seam. PUTs land on its httptest server;
+// commit moves pending bytes into blobs after verifying their digest.
+type fakeBroker struct {
+	t        *testing.T
+	srv      *httptest.Server
+	mu       sync.Mutex
+	blobs    map[string][]byte // committed, by digest
+	pending  map[string][]byte // PUT, by digest
+	puts     int
+	requests int
+	refs     map[string]map[string]string // artifact id -> role -> digest
+	down     error                        // fails every RPC
+	mismatch bool                         // commit reports DIGEST_MISMATCH
 }
 
-func newFakeUploader() *fakeUploader {
-	return &fakeUploader{uploads: map[string][]byte{}}
+func newFakeBroker(t *testing.T) *fakeBroker {
+	b := &fakeBroker{t: t, blobs: map[string][]byte{}, pending: map[string][]byte{}, refs: map[string]map[string]string{}}
+	b.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		b.mu.Lock()
+		b.puts++
+		b.pending["sha256:"+strings.TrimPrefix(r.URL.Path, "/")] = data
+		b.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(b.srv.Close)
+	return b
 }
 
-func (f *fakeUploader) Upload(_ context.Context, key string, data []byte, _ *s3.UploadOptions) (string, error) {
-	if f.err != nil {
-		return "", f.err
+func (b *fakeBroker) RequestBlobUpload(_ context.Context, in *pb.RequestBlobUploadRequest, _ ...grpc.CallOption) (*pb.RequestBlobUploadResponse, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.requests++
+	if b.down != nil {
+		return nil, b.down
 	}
-	f.uploads[key] = data
-	return key, nil
+	if _, ok := b.blobs[in.Digest]; ok {
+		return &pb.RequestBlobUploadResponse{Exists: true}, nil
+	}
+	return &pb.RequestBlobUploadResponse{UploadUrl: b.srv.URL + "/" + strings.TrimPrefix(in.Digest, "sha256:")}, nil
 }
 
-// refusingUploader fails the test outright if Upload is ever called -- used
-// by tests proving publishCLIBinaries must not even attempt an upload (FR9/
-// FR10's "never silently skip, but also never wrongly publish" guarantee
-// cuts both ways: a target with no confirmed version, or an app that isn't a
-// CLI-binary target at all, must not reach the uploader).
-type refusingUploader struct {
-	t *testing.T
+func (b *fakeBroker) CommitBlobUpload(_ context.Context, in *pb.CommitBlobUploadRequest, _ ...grpc.CallOption) (*pb.CommitBlobUploadResponse, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.down != nil {
+		return nil, b.down
+	}
+	data := b.pending[in.Digest]
+	sum := sha256.Sum256(data)
+	if b.mismatch || "sha256:"+hex.EncodeToString(sum[:]) != in.Digest {
+		return nil, errors.New("DIGEST_MISMATCH")
+	}
+	b.blobs[in.Digest] = data
+	return &pb.CommitBlobUploadResponse{}, nil
 }
 
-func (r *refusingUploader) Upload(_ context.Context, key string, _ []byte, _ *s3.UploadOptions) (string, error) {
-	r.t.Fatalf("Upload must not be called, got key %q", key)
-	return "", nil
+func (b *fakeBroker) SetArtifactVersionBlobs(_ context.Context, in *pb.SetArtifactVersionBlobsRequest, _ ...grpc.CallOption) (*pb.SetArtifactVersionBlobsResponse, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.down != nil {
+		return nil, b.down
+	}
+	if b.refs[in.ArtifactId] == nil {
+		b.refs[in.ArtifactId] = map[string]string{}
+	}
+	for _, r := range in.Refs {
+		b.refs[in.ArtifactId][r.Role] = r.Digest
+	}
+	return &pb.SetArtifactVersionBlobsResponse{}, nil
+}
+
+func digestOf(data string) string {
+	sum := sha256.Sum256([]byte(data))
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 // testPlatforms is the platform set the binary tests build for.
@@ -1024,40 +1068,82 @@ func binaryPlan(version string, bins ...[2]string) ResolvedPlan {
 	return plan
 }
 
-func TestPublishPlanBinaries_UploadsDomainSeparatedKeys(t *testing.T) {
+func TestPublishPlanBinaries_UploadsContentAddressedBlobs(t *testing.T) {
 	dir := t.TempDir()
 	writeBinaryFiles(t, dir, "tools", "release_helper_go")
-	uploader := newFakeUploader()
-	a := &Activities{S3Uploader: uploader}
+	broker := newFakeBroker(t)
+	a := &Activities{Broker: broker}
 	finalizeTargets := map[string]FinalizeTargetOutcome{}
 
 	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-release_helper_go"}, binaryPlan("v1.2.3", [2]string{"tools", "release_helper_go"}), finalizeTargets, dir, true, "")
 
 	require.Empty(t, failures)
 	require.Equal(t, FinalizeTargetOutcome{EffectiveVersion: "v1.2.3"}, finalizeTargets["image:tools-release_helper_go"])
-	require.Len(t, uploader.uploads, 3, "got keys %v", uploadedKeys(uploader))
-	require.Equal(t, []byte("tools:release_helper_go-linux-amd64"), uploader.uploads["tools/release_helper_go/v1.2.3/release_helper_go-linux-amd64"])
-	require.Contains(t, uploader.uploads, "tools/release_helper_go/v1.2.3/release_helper_go-darwin-arm64")
-	require.Contains(t, uploader.uploads, "tools/release_helper_go/v1.2.3/checksums.txt")
-	require.NotContains(t, uploader.uploads, "tools/release_helper_go/v1.2.3/SHA256SUMS")
+	require.Len(t, broker.blobs, 3)
+	require.Equal(t, []byte("tools:release_helper_go-linux-amd64"), broker.blobs[digestOf("tools:release_helper_go-linux-amd64")])
+	require.Contains(t, broker.blobs, digestOf("tools:release_helper_go-darwin-arm64"))
+	require.Contains(t, broker.blobs, digestOf("deadbeef  release_helper_go\n"))
+	require.NotContains(t, broker.blobs, digestOf("not-published"))
 }
 
-// Two domains sharing an app name publish to distinct keys; neither overwrites the other.
-func TestPublishPlanBinaries_SameAppNameTwoDomains_NoOverwrite(t *testing.T) {
+// Identical content already stored is not PUT again, and a rerun converges.
+func TestPublishPlanBinaries_DedupAndRerun_NoSecondPut(t *testing.T) {
 	dir := t.TempDir()
 	writeBinaryFiles(t, dir, "tools", "cli")
-	writeBinaryFiles(t, dir, "other", "cli")
-	uploader := newFakeUploader()
-	a := &Activities{S3Uploader: uploader}
+	broker := newFakeBroker(t)
+	a := &Activities{Broker: broker}
+	plan := binaryPlan("v1.0.0", [2]string{"tools", "cli"})
+
+	for i := 0; i < 2; i++ {
+		failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-cli"}, plan, map[string]FinalizeTargetOutcome{}, dir, true, "")
+		require.Empty(t, failures)
+	}
+	require.Equal(t, 3, broker.puts, "second run must skip every PUT")
+	require.Len(t, broker.blobs, 3)
+}
+
+func TestPublishPlanBinaries_DigestMismatch_FailsTarget(t *testing.T) {
+	dir := t.TempDir()
+	writeBinaryFiles(t, dir, "tools", "cli")
+	broker := newFakeBroker(t)
+	broker.mismatch = true
+	a := &Activities{Broker: broker}
 	finalizeTargets := map[string]FinalizeTargetOutcome{}
-	plan := binaryPlan("v1.0.0", [2]string{"tools", "cli"}, [2]string{"other", "cli"})
 
-	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-cli", "other-cli"}, plan, finalizeTargets, dir, true, "")
+	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-cli"}, binaryPlan("v1.0.0", [2]string{"tools", "cli"}), finalizeTargets, dir, true, "")
 
-	require.Empty(t, failures)
-	require.Len(t, uploader.uploads, 6)
-	require.Equal(t, []byte("tools:cli-linux-amd64"), uploader.uploads["tools/cli/v1.0.0/cli-linux-amd64"])
-	require.Equal(t, []byte("other:cli-linux-amd64"), uploader.uploads["other/cli/v1.0.0/cli-linux-amd64"])
+	require.Len(t, failures, 1)
+	require.Contains(t, failures[0], "DIGEST_MISMATCH")
+	require.True(t, finalizeTargets["image:tools-cli"].Failed)
+}
+
+// A down broker fails loudly and nothing is PUT anywhere (no direct-storage fallback).
+func TestPublishPlanBinaries_BrokerDown_FailsWithoutUpload(t *testing.T) {
+	dir := t.TempDir()
+	writeBinaryFiles(t, dir, "tools", "cli")
+	broker := newFakeBroker(t)
+	broker.down = errors.New("broker unavailable")
+	a := &Activities{Broker: broker}
+	finalizeTargets := map[string]FinalizeTargetOutcome{}
+
+	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-cli"}, binaryPlan("v1.0.0", [2]string{"tools", "cli"}), finalizeTargets, dir, true, "")
+
+	require.Len(t, failures, 1)
+	require.Contains(t, failures[0], "broker unavailable")
+	require.Zero(t, broker.puts)
+	require.True(t, finalizeTargets["image:tools-cli"].Failed)
+}
+
+func TestPublishPlanBinaries_NoBroker_FailsLoudly(t *testing.T) {
+	dir := t.TempDir()
+	writeBinaryFiles(t, dir, "tools", "cli")
+	a := &Activities{}
+	finalizeTargets := map[string]FinalizeTargetOutcome{}
+
+	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-cli"}, binaryPlan("v1.0.0", [2]string{"tools", "cli"}), finalizeTargets, dir, true, "")
+
+	require.Len(t, failures, 1)
+	require.Contains(t, failures[0], "broker not configured")
 }
 
 func TestPublishPlanBinaries_RecordsArtifactWithPlatformSHA256(t *testing.T) {
@@ -1072,10 +1158,11 @@ func TestPublishPlanBinaries_RecordsArtifactWithPlatformSHA256(t *testing.T) {
 
 	dir := t.TempDir()
 	writeBinaryFiles(t, dir, "tools", "release_helper_go")
+	broker := newFakeBroker(t)
 	a := &Activities{
-		Registry:   repo,
-		S3Uploader: newFakeUploader(),
-		GitHub:     &GitHubDispatcher{Config: GitHubDispatcherConfig{Owner: "whale-net", Repo: "everything"}},
+		Registry: repo,
+		Broker:   broker,
+		GitHub:   &GitHubDispatcher{Config: GitHubDispatcherConfig{Owner: "whale-net", Repo: "everything"}},
 	}
 	finalizeTargets := map[string]FinalizeTargetOutcome{}
 
@@ -1094,20 +1181,24 @@ func TestPublishPlanBinaries_RecordsArtifactWithPlatformSHA256(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, bins, 1)
 	bin := bins[0]
-	require.Equal(t, "tools/release_helper_go/v1.2.3/", bin.StoragePrefix)
+	require.Equal(t, map[string]string{
+		"linux-amd64":   digestOf("tools:release_helper_go-linux-amd64"),
+		"darwin-arm64":  digestOf("tools:release_helper_go-darwin-arm64"),
+		"checksums.txt": digestOf("deadbeef  release_helper_go\n"),
+	}, broker.refs[artifact.ArtifactID])
 	require.Len(t, bin.Platforms, len(testPlatforms), "every built platform gets a row")
 	for _, p := range bin.Platforms {
 		sum := sha256.Sum256([]byte("tools:release_helper_go-" + p.OS + "-" + p.Arch))
 		require.Equal(t, hex.EncodeToString(sum[:]), p.SHA256)
 		require.NotEqual(t, artifact.Digest, "sha256:"+p.SHA256, "per-platform hash must not be the artifact digest")
-		require.Equal(t, "tools/release_helper_go/v1.2.3/release_helper_go-"+p.OS+"-"+p.Arch, p.ObjectKey)
+		require.Equal(t, "blobs/sha256/"+p.SHA256, p.ObjectKey)
 	}
 }
 
 func TestPublishPlanBinaries_EmptyBuildID_SkipsRecording(t *testing.T) {
 	dir := t.TempDir()
 	writeBinaryFiles(t, dir, "tools", "release_helper_go")
-	a := &Activities{S3Uploader: newFakeUploader()}
+	a := &Activities{Broker: newFakeBroker(t)}
 	finalizeTargets := map[string]FinalizeTargetOutcome{}
 
 	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-release_helper_go"}, binaryPlan("v1.2.3", [2]string{"tools", "release_helper_go"}), finalizeTargets, dir, true, "")
@@ -1118,7 +1209,7 @@ func TestPublishPlanBinaries_EmptyBuildID_SkipsRecording(t *testing.T) {
 
 // An app not declared in plan.Binaries is never touched.
 func TestPublishPlanBinaries_NonBinaryApp_NeverTouched(t *testing.T) {
-	a := &Activities{S3Uploader: &refusingUploader{t: t}}
+	a := &Activities{Broker: newFakeBroker(t)}
 	plan := ResolvedPlan{Versions: map[string]string{"image:demo-widget": "v1.0.0"}}
 	original := FinalizeTargetOutcome{EffectiveVersion: "v1.0.0"}
 	finalizeTargets := map[string]FinalizeTargetOutcome{"image:demo-widget": original}
@@ -1132,7 +1223,7 @@ func TestPublishPlanBinaries_NonBinaryApp_NeverTouched(t *testing.T) {
 func TestPublishPlanBinaries_NoVersion_NeverUploads(t *testing.T) {
 	dir := t.TempDir()
 	writeBinaryFiles(t, dir, "tools", "app-registry")
-	a := &Activities{S3Uploader: &refusingUploader{t: t}}
+	a := &Activities{Broker: newFakeBroker(t)}
 	plan := binaryPlan("", [2]string{"tools", "app-registry"})
 	finalizeTargets := map[string]FinalizeTargetOutcome{}
 
@@ -1142,39 +1233,17 @@ func TestPublishPlanBinaries_NoVersion_NeverUploads(t *testing.T) {
 	require.Empty(t, finalizeTargets)
 }
 
-func TestPublishPlanBinaries_UploadFailure_MarksTargetFailed(t *testing.T) {
-	dir := t.TempDir()
-	writeBinaryFiles(t, dir, "tools", "release_helper_go")
-	uploader := newFakeUploader()
-	uploader.err = errors.New("simulated S3 write failure")
-	a := &Activities{S3Uploader: uploader}
-	finalizeTargets := map[string]FinalizeTargetOutcome{}
-
-	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-release_helper_go"}, binaryPlan("v1.2.3", [2]string{"tools", "release_helper_go"}), finalizeTargets, dir, true, "")
-
-	require.Len(t, failures, 1)
-	require.Contains(t, failures[0], "simulated S3 write failure")
-	outcome := finalizeTargets["image:tools-release_helper_go"]
-	require.True(t, outcome.Failed)
-	require.Contains(t, outcome.Detail, "simulated S3 write failure")
-}
-
 func TestPublishPlanBinaries_MissingBinariesArtifact_FailsThatTarget(t *testing.T) {
-	uploader := newFakeUploader()
-	a := &Activities{S3Uploader: uploader}
+	broker := newFakeBroker(t)
+	a := &Activities{Broker: broker}
 	finalizeTargets := map[string]FinalizeTargetOutcome{}
 
 	failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-release_helper_go"}, binaryPlan("v1.2.3", [2]string{"tools", "release_helper_go"}), finalizeTargets, t.TempDir(), false, "")
 
 	require.Len(t, failures, 1)
 	require.Contains(t, failures[0], "no binaries artifact entry")
-	require.Empty(t, uploader.uploads)
+	require.Zero(t, broker.requests)
 	require.True(t, finalizeTargets["image:tools-release_helper_go"].Failed)
-}
-
-func TestBinaryS3Key_DomainSeparated(t *testing.T) {
-	require.Equal(t, "tools/release_helper_go/v1.2.3/release_helper_go-linux-amd64", binaryS3Key("tools", "release_helper_go", "v1.2.3", "release_helper_go-linux-amd64"))
-	require.NotEqual(t, binaryS3Key("a", "cli", "v1", "checksums.txt"), binaryS3Key("b", "cli", "v1", "checksums.txt"))
 }
 
 // TestActivities_FinalizePublish_RecordsPublishingThenRecordingPerTarget is
@@ -1347,12 +1416,4 @@ func TestActivities_RecordTargetState_RetryIdempotency_PerTargetLoop(t *testing.
 	}
 	require.Equal(t, cleanByOwner["demo-widget"], byOwner["demo-widget"], "retried loop must converge on the same final state a single clean run reaches")
 	require.Equal(t, cleanByOwner["demo-gadget"], byOwner["demo-gadget"], "retried loop must converge on the same final state a single clean run reaches")
-}
-
-func uploadedKeys(u *fakeUploader) []string {
-	keys := make([]string, 0, len(u.uploads))
-	for k := range u.uploads {
-		keys = append(keys, k)
-	}
-	return keys
 }

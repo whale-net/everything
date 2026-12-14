@@ -41,9 +41,10 @@ go_test(
     ],
     embed = [":release"],
     deps = [
-        "//libs/go/s3",
+        "//tools/app_registry/protos:appregistrypb",
         "//tools/app_registry/server/repository",
         "//tools/app_registry/server/repository/fake",
+        "@org_golang_google_grpc//:grpc",
         "//tools/app_registry/worker/writeback",
         "//tools/appmeta/proto:appmetapb",
         "@com_github_stretchr_testify//mock",
