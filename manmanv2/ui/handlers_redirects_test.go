@@ -382,6 +382,9 @@ func TestRetainedWorkshopAndAPISessionsEndpoints_NotRedirected(t *testing.T) {
 		{"/workshop/search", http.StatusSeeOther},
 		// The retired installations page lands on the Installs tab.
 		{"/workshop/installations", http.StatusSeeOther},
+		// The retired cache page and Cache Blade land on the Host cache tab.
+		{"/workshop/cache", http.StatusSeeOther},
+		{"/workshop/cache-blade", http.StatusSeeOther},
 		// Calls app.grpc unconditionally: real fixtures above back it to a
 		// normal 200 render.
 		{"/workshop/conflicts", http.StatusOK},
@@ -394,8 +397,6 @@ func TestRetainedWorkshopAndAPISessionsEndpoints_NotRedirected(t *testing.T) {
 		{"/workshop/api/available-libraries", http.StatusBadRequest},
 		{"/workshop/api/presets-for-game", http.StatusBadRequest},
 		{"/workshop/batch-status", http.StatusBadRequest},
-		{"/workshop/cache", http.StatusBadRequest},
-		{"/workshop/cache-blade", http.StatusBadRequest},
 		{"/api/sessions/historical-logs", http.StatusBadRequest},
 
 		// POST-only action endpoints: a GET hits their method guard before
