@@ -879,6 +879,35 @@ func TestReportTargetProgress_AcceptsBuilding(t *testing.T) {
 	}
 }
 
+// TestReportTargetProgress_AcceptsAwaitingApproval pins AWAITING_APPROVAL as
+// an accepted progress state, signaled through the existing path.
+func TestReportTargetProgress_AcceptsAwaitingApproval(t *testing.T) {
+	srv, repo, temporal, runID := notifyFixture(t)
+	if err := repo.ReleaseRuns().SetBuildRef(context.Background(), runID, "410", "https://run/410"); err != nil {
+		t.Fatalf("SetBuildRef: %v", err)
+	}
+
+	resp, err := srv.ReportTargetProgress(ctxWithRoles(auth.RoleBuilder), progressReq(runID, 410, "demo-svc", pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_AWAITING_APPROVAL))
+	if err != nil {
+		t.Fatalf("ReportTargetProgress: %v", err)
+	}
+	if !resp.Signaled || len(temporal.signals) != 1 {
+		t.Fatalf("expected one signal, got signaled=%v n=%d", resp.Signaled, len(temporal.signals))
+	}
+	payload, ok := temporal.signals[0].Arg.(release.TargetProgressSignal)
+	if !ok || payload.State != repository.ReleaseRunTargetStateAwaitingApproval {
+		t.Fatalf("unexpected payload: %+v", temporal.signals[0].Arg)
+	}
+}
+
+// TestGetReleaseRun_ReportsAwaitingApproval pins the repo-to-proto mapping.
+func TestGetReleaseRun_ReportsAwaitingApproval(t *testing.T) {
+	got := releaseRunTargetStateToPB(repository.ReleaseRunTargetStateAwaitingApproval)
+	if got != pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_AWAITING_APPROVAL {
+		t.Fatalf("got %s", got)
+	}
+}
+
 // TestReportTargetProgress_RunIDMismatch mirrors
 // TestNotifyBuildComplete_RunIDMismatch's stale-notification defense.
 func TestReportTargetProgress_RunIDMismatch(t *testing.T) {

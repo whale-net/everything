@@ -25,9 +25,14 @@ var legalReleaseRunTargetTransitions = map[repository.ReleaseRunTargetState]map[
 		repository.ReleaseRunTargetStateFailed:   true,
 	},
 	repository.ReleaseRunTargetStateBuilding: {
-		repository.ReleaseRunTargetStateBuilt:      true,
-		repository.ReleaseRunTargetStatePublishing: true,
-		repository.ReleaseRunTargetStateFailed:     true,
+		repository.ReleaseRunTargetStateAwaitingApproval: true,
+		repository.ReleaseRunTargetStateBuilt:            true,
+		repository.ReleaseRunTargetStatePublishing:       true,
+		repository.ReleaseRunTargetStateFailed:           true,
+	},
+	repository.ReleaseRunTargetStateAwaitingApproval: {
+		repository.ReleaseRunTargetStateBuilding: true,
+		repository.ReleaseRunTargetStateFailed:   true,
 	},
 	repository.ReleaseRunTargetStateBuilt: {
 		repository.ReleaseRunTargetStatePushed: true,
