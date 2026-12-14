@@ -455,6 +455,18 @@ func (f *FakeArtifactRegistryClient) ResolveBinaryURL(ctx context.Context, in *p
 	return &pb.ResolveBinaryURLResponse{}, nil
 }
 
+func (f *FakeArtifactRegistryClient) ListBinaries(ctx context.Context, in *pb.ListBinariesRequest, opts ...grpc.CallOption) (*pb.ListBinariesResponse, error) {
+	return &pb.ListBinariesResponse{}, nil
+}
+
+func (f *FakeArtifactRegistryClient) ResolveBinary(ctx context.Context, in *pb.ResolveBinaryRequest, opts ...grpc.CallOption) (*pb.ResolveBinaryResponse, error) {
+	return &pb.ResolveBinaryResponse{}, nil
+}
+
+func (f *FakeArtifactRegistryClient) ResolvePromotedBinary(ctx context.Context, in *pb.ResolvePromotedBinaryRequest, opts ...grpc.CallOption) (*pb.ResolvePromotedBinaryResponse, error) {
+	return &pb.ResolvePromotedBinaryResponse{}, nil
+}
+
 // FakeReleaseRegistryClient is an in-memory test implementation of
 // pb.ReleaseRegistryClient. Only NotifyBuildComplete (release_helper's
 // notify-build path) and ReportTargetProgress (its in-process progress
