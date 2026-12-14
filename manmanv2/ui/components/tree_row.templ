@@ -28,18 +28,36 @@ type TreeRowData struct {
 	Action templ.Component
 }
 
-// treeSelectData moves aria-current to the clicked row so a selection never
-// leaves a stale highlight behind.
+// Row looks for the selected and unselected states. daisyUI colours only
+// exist as plain classes, so select() swaps these with aria-current.
+const (
+	treeRowSelectedClass   = "border-primary bg-primary/10"
+	treeRowUnselectedClass = "border-base-300 bg-base-100"
+)
+
+// treeSelectData moves aria-current and the highlight to the clicked row so
+// a selection never leaves a stale one behind.
 const treeSelectData = `{
 	select(link) {
-		link.closest('[data-tree]').querySelectorAll('[data-tree-select][aria-current]').forEach(a => a.removeAttribute('aria-current'));
+		const on = '` + treeRowSelectedClass + `'.split(' '), off = '` + treeRowUnselectedClass + `'.split(' ');
+		link.closest('[data-tree]').querySelectorAll('[data-tree-select][aria-current]').forEach(a => {
+			a.removeAttribute('aria-current');
+			a.closest('[data-tree-row]').classList.remove(...on);
+			a.closest('[data-tree-row]').classList.add(...off);
+		});
 		link.setAttribute('aria-current', 'page');
+		link.closest('[data-tree-row]').classList.remove(...off);
+		link.closest('[data-tree-row]').classList.add(...on);
 	}
 }`
 
-// treeRowClass highlights the row whose link holds aria-current.
-const treeRowClass = "flex flex-wrap items-center gap-3 rounded-box border border-base-300 bg-base-100 px-3 py-2 hover:bg-base-200 " +
-	"has-[[aria-current]]:border-primary has-[[aria-current]]:bg-primary/10"
+func treeRowClass(selected bool) string {
+	base := "flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 "
+	if selected {
+		return base + treeRowSelectedClass
+	}
+	return base + treeRowUnselectedClass
+}
 
 // treeGuideClass draws one level's indented guide line.
 const treeGuideClass = "ml-4 pl-4 border-l border-base-300 space-y-2"
@@ -76,12 +94,12 @@ templ TreeRow(row TreeRowData) {
 			if row.Status != "" && statusDimmed(row.Status) {
 				data-dimmed
 			}
-			class={ treeRowClass }
+			class={ treeRowClass(row.Selected) }
 		>
 			if row.Expandable {
 				<button
 					type="button"
-					class="btn btn-ghost btn-xs btn-square"
+					class="btn btn-ghost btn-sm btn-square"
 					aria-controls={ row.ID + "-children" }
 					aria-expanded={ strconv.FormatBool(!row.Collapsed) }
 					aria-label="Toggle children"
