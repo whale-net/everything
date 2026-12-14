@@ -41,7 +41,7 @@ func workshopCacheFixtureEntries() []*manmanpb.WorkshopCacheEntry {
 		},
 		{
 			CacheEntryId: 1, WorkshopId: "2938285337", ContentVersion: "sha256:c27e8805d1a4", SizeBytes: 4089446,
-			CreatedAt: ago(40 * day), LastVerifiedAt: ago(30 * day),
+			CreatedAt: ago(40 * day), LastVerifiedAt: ago(12 * day),
 		},
 	}
 }
@@ -59,6 +59,7 @@ func workshopCacheFixtureData() pages.WorkshopWorkspaceData {
 			Addons:          workshopFixtureAddons(),
 			SelectedAddonID: 11,
 			Entries:         workshopCacheFixtureEntries(),
+			Now:             fixtureNow,
 		},
 	}
 }

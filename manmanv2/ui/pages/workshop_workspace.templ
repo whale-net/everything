@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/whale-net/everything/manmanv2/ui/components"
-	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 )
 
 // WorkshopTab names one tab of the /workshop workspace page, carried in
@@ -42,24 +41,6 @@ func (t WorkshopTab) Label() string {
 	}
 }
 
-// WorkshopCacheTabData backs the Host cache tab: per-addon cache entries
-// with their host presence.
-type WorkshopCacheTabData struct {
-	Addons []*manmanpb.WorkshopAddon
-	// SelectedAddonID is the addon whose entries are shown; 0 = none picked.
-	SelectedAddonID int64
-	Entries         []*manmanpb.WorkshopCacheEntry
-}
-
-func (d WorkshopCacheTabData) selectedAddonName() string {
-	for _, a := range d.Addons {
-		if a.AddonId == d.SelectedAddonID {
-			return a.Name
-		}
-	}
-	return ""
-}
-
 // WorkshopWorkspaceData drives the /workshop page inside WorkspaceLayout.
 // Only the active tab's data is populated.
 type WorkshopWorkspaceData struct {
@@ -79,7 +60,6 @@ const WorkshopTabPanelID = "workshop-tab-panel"
 // workshopInstallsChangedEvent reloads the Installs tab in place when fired
 // on <body>.
 const workshopInstallsChangedEvent = "workshopInstallsChanged"
-
 
 // WorkshopWorkspacePage is the /workshop page in the SPA workspace shell.
 templ WorkshopWorkspacePage(data WorkshopWorkspaceData) {
@@ -109,6 +89,8 @@ templ WorkshopTabPanel(data WorkshopWorkspaceData) {
 					@workshopLibrariesHeader(data.Libraries)
 				case WorkshopTabInstalls:
 					@workshopInstallsHeader(data.Installs)
+				case WorkshopTabCache:
+					@workshopCacheHeader(data.Cache)
 			}
 		</div>
 		<div role="tablist" class="tabs tabs-border mb-4">
@@ -141,50 +123,4 @@ templ WorkshopTabPanel(data WorkshopWorkspaceData) {
 				@workshopLibrariesTab(data.Libraries)
 		}
 	</div>
-}
-
-// workshopCacheTab shows one addon's host cache entries; verify/evict swap
-// the entries body in place (WorkshopCacheBladeBody).
-templ workshopCacheTab(data WorkshopCacheTabData) {
-	<section data-workshop-tab="cache" class="space-y-4">
-		if len(data.Addons) == 0 {
-			<div class="bg-base-100 rounded-box border border-base-300 p-6 text-center text-base-content/60">
-				No addons yet, so nothing is cached.
-			</div>
-		} else {
-			<form
-				hx-get="/workshop"
-				hx-target={ "#" + WorkshopTabPanelID }
-				hx-swap="outerHTML"
-				hx-push-url="true"
-				hx-trigger="change"
-				class="flex flex-wrap gap-2 items-end"
-			>
-				<input type="hidden" name="tab" value={ string(WorkshopTabCache) }/>
-				<label class="form-control">
-					<span class="label-text mb-1">Addon</span>
-					<select name="addon_id" class="select select-bordered select-sm min-w-64">
-						if data.SelectedAddonID == 0 {
-							<option value="" selected>Pick an addon</option>
-						}
-						for _, addon := range data.Addons {
-							<option value={ fmt.Sprintf("%d", addon.AddonId) } selected?={ addon.AddonId == data.SelectedAddonID }>{ addon.Name }</option>
-						}
-					</select>
-				</label>
-				<noscript><button type="submit" class="btn btn-sm">Show</button></noscript>
-			</form>
-			if data.SelectedAddonID != 0 {
-				<h2 class="text-lg font-semibold">{ data.selectedAddonName() }</h2>
-				@WorkshopCacheBladeBody(WorkshopCacheBladeData{
-					AddonID:   data.SelectedAddonID,
-					AddonName: data.selectedAddonName(),
-					Entries:   data.Entries,
-				})
-				<p class="text-sm text-base-content/60">Verify re-checks a cached copy against Steam on a host that holds it; evict drops it so the next install downloads fresh.</p>
-			} else {
-				<p class="text-sm text-base-content/60">Pick an addon to see which hosts hold a cached copy.</p>
-			}
-		}
-	</section>
 }
