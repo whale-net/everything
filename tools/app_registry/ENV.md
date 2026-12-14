@@ -188,6 +188,7 @@ placement rationale:
 | GitHub Actions name | Kind | Maps to | Used by |
 |---|---|---|---|
 | `vars.APP_REGISTRY_ADDRESS` | Repository variable | `APP_REGISTRY_ADDRESS` | both |
+| `vars.APP_REGISTRY_UI_URL` | Repository variable | `registry_url` input of `download-release-tools` (base URL of the App Registry UI serving `GET /binaries/<domain>/<app>`) | every `download-release-tools` caller |
 | `vars.APP_REGISTRY_AUTH_TOKEN_URL` | Repository variable | `GRPC_AUTH_TOKEN_URL` | both |
 | `vars.APP_REGISTRY_BUILDER_ENV` | Repository variable | `GRPC_AUTH_CLIENT_ID=app-registry-builder-<value>`, falls back to `dev` when unset | `release.yml` recording steps, (AR-7f) "Build helm charts with versioning", `release-v2.yml`'s notify-temporal job (`NotifyBuildComplete`) and build-release-artifacts job (`ReportTargetProgress`) |
 | `secrets.APP_REGISTRY_BUILDER_CLIENT_SECRET` | Repository secret | `GRPC_AUTH_CLIENT_SECRET` | `release.yml` recording steps, plus (AR-7f) "Build helm charts with versioning" |
