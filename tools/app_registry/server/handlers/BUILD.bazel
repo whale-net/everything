@@ -61,6 +61,7 @@ go_test(
         "list_pagination_test.go",
         "promotion_details_test.go",
         "promotion_retry_test.go",
+        "promotion_firmware_test.go",
         "promotion_test.go",
         "release_test.go",
         "resolve_binary_url_test.go",

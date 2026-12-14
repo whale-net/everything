@@ -37,7 +37,7 @@ templ Builds(user *htmxauth.UserInfo, builds []*pb.Build, lookupErr string) {
 				<h1 class="text-2xl md:text-3xl font-bold mb-2">Builds</h1>
 				<p class="text-sm opacity-80">CI run recording status — find out exactly what did and didn't finish.</p>
 			</div>
-			<a href="/reconcile-runs" class="btn btn-outline">Reconcile runs →</a>
+			<div class="flex gap-2"><a href="/firmware" class="btn btn-outline">Firmware →</a><a href="/reconcile-runs" class="btn btn-outline">Reconcile runs →</a></div>
 		</div>
 		<form method="get" action="/builds/lookup" class="flex flex-col md:flex-row gap-3 mb-4">
 			<input type="text" name="run" placeholder="Workflow run id…" class="input input-bordered input-sm w-full md:w-64"/>

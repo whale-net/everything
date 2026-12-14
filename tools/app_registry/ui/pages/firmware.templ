@@ -1,0 +1,87 @@
+package pages
+
+import (
+	"strconv"
+
+	"github.com/whale-net/everything/libs/go/htmxauth"
+	pb "github.com/whale-net/everything/tools/app_registry/protos"
+	"github.com/whale-net/everything/tools/app_registry/ui/components"
+)
+
+// trustAnchorLabel renders an unset trust-anchor marker as "absent" and
+// reports whether it was unset, so the cell can be styled distinctly.
+func trustAnchorLabel(f *pb.FirmwareArtifact) (string, bool) {
+	if f.TrustAnchorMarker == nil {
+		return "absent", true
+	}
+	return f.GetTrustAnchorMarker(), false
+}
+
+// Firmware lists recorded prod firmware provenance for one owner. Firmware is
+// never promotable, so the page has no promote or rollback action.
+templ Firmware(user *htmxauth.UserInfo, owners []string, owner string, rows []*pb.FirmwareArtifact, nextToken string, errMsg string) {
+	@components.Shell("Firmware", user) {
+		<div class="p-6 md:p-8 mb-6 shadow-lg rounded-box bg-base-100 text-base-content">
+			<h1 class="text-2xl md:text-3xl font-bold mb-2">Firmware</h1>
+			<p class="text-sm opacity-80">Signed LeafLab firmware images and their recorded provenance. Firmware is not promotable; per-board approval lives in LeafLab.</p>
+		</div>
+		<form method="get" action="/firmware" class="flex gap-3 mb-4">
+			<select name="owner" class="select select-bordered select-sm w-full md:w-72" onchange="this.form.submit()">
+				<option value="" selected?={ owner == "" }>Select an app…</option>
+				for _, o := range owners {
+					<option value={ o } selected?={ o == owner }>{ o }</option>
+				}
+			</select>
+			<noscript><button type="submit" class="btn btn-sm btn-primary">Show</button></noscript>
+		</form>
+		if errMsg != "" {
+			<div role="alert" class="alert alert-error shadow-md mb-4"><span>{ errMsg }</span></div>
+		}
+		if owner != "" && errMsg == "" {
+			<div class="card bg-base-100 shadow-md">
+				<div class="card-body p-0 overflow-x-auto">
+					<table class="table">
+						<thead>
+							<tr>
+								<th>Build</th>
+								<th>Commit</th>
+								<th>Channel</th>
+								<th>Key slot</th>
+								<th>Hardware target</th>
+								<th class="text-right">Image size</th>
+								<th>Trust anchor</th>
+								<th>Kind</th>
+							</tr>
+						</thead>
+						<tbody>
+							if len(rows) == 0 {
+								<tr><td colspan="8" class="text-sm opacity-60 p-4">No firmware recorded for this app.</td></tr>
+							}
+							for _, f := range rows {
+								<tr class="hover">
+									<td class="font-mono text-sm">#{ strconv.FormatInt(f.GetBuildNumber(), 10) }</td>
+									<td class="font-mono text-xs">{ gitShaShort(f.GetGitCommit()) }</td>
+									<td><span class="badge badge-ghost">{ f.GetChannel() }</span></td>
+									<td class="font-mono text-xs">{ f.GetKeySlotId() }</td>
+									<td>{ f.GetHardwareTarget() }</td>
+									<td class="text-right">{ strconv.FormatInt(f.GetImageSize(), 10) } B</td>
+									<td>
+										if label, absent := trustAnchorLabel(f); absent {
+											<span class="badge badge-warning badge-outline">{ label }</span>
+										} else {
+											<span class="font-mono text-xs">{ label }</span>
+										}
+									</td>
+									<td><span class="badge badge-neutral" title="Not promotable">firmware</span></td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			</div>
+			if nextToken != "" {
+				<a class="btn btn-sm btn-outline mt-4" href={ templ.URL("/firmware?owner=" + owner + "&page_token=" + nextToken) }>Next page →</a>
+			}
+		}
+	}
+}
