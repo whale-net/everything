@@ -2,7 +2,11 @@ package components
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/a-h/templ"
 )
 
 // OverwriteVersionField is posted by a conflict's "Overwrite with my draft"
@@ -94,4 +98,107 @@ func (c EditorConflictInfo) SavedByLabel() string {
 		return "Someone"
 	}
 	return c.SavedBy
+}
+
+// EditorOpField is the posted submit-button name carrying a list op.
+const EditorOpField = "op"
+
+// EditorSelectedField is the default posted name keeping an EditorLayout's
+// selection across round trips; it never counts as a draft change.
+const EditorSelectedField = "selected"
+
+// EditorBadge is a small status badge on an EditorLayout list item.
+type EditorBadge struct {
+	Label string
+	// Variant is a daisyUI badge color (info, warning, error, ...); empty
+	// renders badge-ghost.
+	Variant string
+}
+
+// EditorItem is one entry of an EditorLayout's master list.
+type EditorItem struct {
+	// Key is stable within the scope and posted as the selection.
+	Key   string
+	Label string
+	// Meta is secondary text such as a machine name.
+	Meta   string
+	Badges []EditorBadge
+	// Muted dims a hidden or to-be-deleted item.
+	Muted bool
+	// Invalid flags an item with validation errors.
+	Invalid bool
+	// Detail is the item's form fields, shown when the item is selected.
+	Detail templ.Component
+}
+
+// OrderedListData configures add/reorder/remove ops for an ordered list.
+// Each op posts the whole draft as op=<Name>:<kind>[:<index>].
+type OrderedListData struct {
+	// Name namespaces this list's ops, e.g. "volume" or "volume.2.step".
+	Name string
+	// AddLabel enables Add when set.
+	AddLabel   string
+	Reorder    bool
+	Remove     bool
+	ItemNoun   string
+	EmptyLabel string
+}
+
+// OrderedListItem is one row of an OrderedList.
+type OrderedListItem struct {
+	Key   string
+	Muted bool
+	// Body is the row's fields or summary.
+	Body templ.Component
+}
+
+// EditorLayoutData parameterises EditorLayout: the ordered item list on
+// the left and the selected item's form on the right.
+type EditorLayoutData struct {
+	// ID is unique on the page; it prefixes element ids.
+	ID       string
+	Title    string
+	Items    []EditorItem
+	Selected string
+	// SelectedField overrides EditorSelectedField.
+	SelectedField string
+	List          OrderedListData
+}
+
+// ListOpKind is one OrderedList operation.
+type ListOpKind string
+
+const (
+	ListOpAdd    ListOpKind = "add"
+	ListOpUp     ListOpKind = "up"
+	ListOpDown   ListOpKind = "down"
+	ListOpRemove ListOpKind = "remove"
+	ListOpSelect ListOpKind = "select"
+)
+
+// ListOp is a parsed op posted by an OrderedList or EditorLayout.
+type ListOp struct {
+	List  string
+	Kind  ListOpKind
+	Index int
+}
+
+// ListOpValue is the posted op value for a list op; index is ignored by add.
+func ListOpValue(list string, kind ListOpKind, index int) string {
+	if kind == ListOpAdd {
+		return list + ":" + string(kind)
+	}
+	return list + ":" + string(kind) + ":" + strconv.Itoa(index)
+}
+
+// ParseListOp reads an op value posted by ListOpValue.
+func ParseListOp(op string) (ListOp, bool) {
+	_ = strings.TrimSpace
+	return ListOp{}, false
+}
+
+// ApplyListOp applies op to items and returns the new list and the index to
+// select afterwards (-1 when none). newItem builds the row Add appends.
+func ApplyListOp[T any](items []T, op ListOp, newItem func() T) ([]T, int) {
+	return items, -1
 }

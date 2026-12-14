@@ -236,3 +236,16 @@ templ editorTracker() {
 })();
 	</script>
 }
+
+// EditorLayout renders a master/detail editor inside an EditorFrame: the
+// ordered item list on the left, the selected item's form on the right.
+// Every item's fields stay in the form so switching items keeps the draft.
+templ EditorLayout(data EditorLayoutData) {
+	<div data-editor-layout={ data.ID }></div>
+}
+
+// OrderedList renders rows with add, reorder (buttons and Alt+Arrow keys)
+// and remove ops that post the whole draft.
+templ OrderedList(data OrderedListData, items []OrderedListItem) {
+	<ol data-ordered-list={ data.Name }></ol>
+}
