@@ -78,10 +78,6 @@ var allowlistA = map[string]bool{
 	"pages/patches_editor.templ": true,
 
 
-	// Deployment Sessions tab
-	"pages/deployment_page.templ": true,
-
-
 	// Activity page
 	"pages/activity.templ": true,
 

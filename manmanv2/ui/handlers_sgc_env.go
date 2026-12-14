@@ -248,3 +248,35 @@ func (app *App) fetchGameConfig(ctx context.Context, configID int64) (*manmanpb.
 	}
 	return resp.GetConfig(), nil
 }
+
+// applyDeploymentEnvDraft writes a saved Settings draft's env overrides one
+// key at a time through setDeploymentEnvOverride/removeDeploymentEnvOverride:
+// only keys whose value changed, was added or was reverted are written.
+func (app *App) applyDeploymentEnvDraft(ctx context.Context, gameID, sgcID int64, saved, draft map[string]string) error {
+	keys := make([]string, 0, len(saved)+len(draft))
+	seen := map[string]bool{}
+	for _, m := range []map[string]string{saved, draft} {
+		for k := range m {
+			if !seen[k] {
+				seen[k] = true
+				keys = append(keys, k)
+			}
+		}
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		dv, inDraft := draft[k]
+		sv, inSaved := saved[k]
+		switch {
+		case !inDraft:
+			if err := app.removeDeploymentEnvOverride(ctx, gameID, sgcID, k); err != nil {
+				return fmt.Errorf("revert %s: %w", k, err)
+			}
+		case !inSaved || sv != dv:
+			if err := app.setDeploymentEnvOverride(ctx, gameID, sgcID, k, dv); err != nil {
+				return fmt.Errorf("override %s: %w", k, err)
+			}
+		}
+	}
+	return nil
+}

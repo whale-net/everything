@@ -21,18 +21,23 @@ func init() {
 }
 
 func deploymentFixturePage() templ.Component {
+	data := deploymentFixtureData()
+	data.Overview = deploymentFixtureOverview()
+	return pages.DeploymentPage(data)
+}
+
+// deploymentFixtureLive is host-01's running session, up for 3h 12m.
+func deploymentFixtureLive() *manmanpb.Session {
+	return &manmanpb.Session{SessionId: 501, ServerGameConfigId: 101, Status: "running", StartedAt: fixtureNow.Add(-(3*time.Hour + 12*time.Minute)).Unix()}
+}
+
+func deploymentFixtureOverview() pages.DeploymentOverview {
 	ago := func(d time.Duration) time.Time { return fixtureNow.Add(-d) }
-	live := &manmanpb.Session{SessionId: 501, ServerGameConfigId: 101, Status: "running", StartedAt: ago(3*time.Hour + 12*time.Minute).Unix()}
-	path := []components.LevelPathItem{
-		{Level: components.LevelGame, Name: "Valheim", URL: components.GamePageURL(1)},
-		{Level: components.LevelConfig, Name: "vanilla", URL: components.ConfigPageURL(1, 11)},
-		{Level: components.LevelDeployment, Name: "host-01"},
-	}
 	day := func(daysAgo, hour, minute int) time.Time {
 		y, m, d := fixtureNow.AddDate(0, 0, -daysAgo).Date()
 		return time.Date(y, m, d, hour, minute, 0, 0, time.Local)
 	}
-	overview := pages.DeploymentOverview{
+	return pages.DeploymentOverview{
 		LiveSessionID: 501,
 		ConsoleLines: []pages.DeploymentConsoleLine{
 			{Time: "14:02:09", Message: "Loading world Midgard", Level: "info"},
@@ -63,7 +68,18 @@ func deploymentFixturePage() templ.Component {
 		},
 		Now: fixtureNow,
 	}
-	data := pages.DeploymentPageData{
+}
+
+// deploymentFixtureData is vanilla on host-01's header, rail and tab badge,
+// shared by every Deployment page tab fixture.
+func deploymentFixtureData() pages.DeploymentPageData {
+	live := deploymentFixtureLive()
+	path := []components.LevelPathItem{
+		{Level: components.LevelGame, Name: "Valheim", URL: components.GamePageURL(1)},
+		{Level: components.LevelConfig, Name: "vanilla", URL: components.ConfigPageURL(1, 11)},
+		{Level: components.LevelDeployment, Name: "host-01"},
+	}
+	return pages.DeploymentPageData{
 		Workspace: components.WorkspaceData{
 			Layout: components.LayoutData{Title: "vanilla on host-01", User: fixtureUser},
 			Active: components.SectionGames,
@@ -92,12 +108,10 @@ func deploymentFixturePage() templ.Component {
 			ConfigName:   "vanilla",
 			ConfigURL:    components.ConfigPageURL(1, 11),
 			LiveSession:  live,
-			LastBackup:   &components.RailBackup{Status: "failed", At: ago(14 * time.Minute), URL: pages.BackupRunSelectURL(903)},
+			LastBackup:   &components.RailBackup{Status: "failed", At: fixtureNow.Add(-14 * time.Minute), URL: pages.BackupRunSelectURL(903)},
 			Links:        components.DeploymentQuickLinks(101, 1, 1, 11),
 			User:         fixtureUser,
 			Now:          fixtureNow,
 		},
-		Overview: overview,
 	}
-	return pages.DeploymentPage(data)
 }

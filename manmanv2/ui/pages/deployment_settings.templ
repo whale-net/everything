@@ -1,0 +1,481 @@
+package pages
+
+import (
+	"fmt"
+	"strconv"
+
+	"github.com/whale-net/everything/manmanv2/ui/components"
+)
+
+// DeploymentSettings drives the Settings tab's override editor: env
+// overrides and port bindings edited as one draft, saved together.
+type DeploymentSettings struct {
+	Frame components.EditorFrameData
+	Env   []DeploymentEnvRow
+	Ports []DeploymentPortRow
+	// PortRanges are the server's allowed host-port ranges, e.g. "2456-2470/udp".
+	PortRanges []string
+	ServerName string
+	ServerURL  string
+	// NewKey and NewValue keep a typed but not yet added override.
+	NewKey      string
+	NewValue    string
+	NewKeyError string
+}
+
+// DeploymentEnvRow is one effective env variable in the draft.
+type DeploymentEnvRow struct {
+	Key   string
+	Value string
+	// Source is the layer the draft value comes from.
+	Source components.SettingSource
+	// InheritedValue and InheritedSource are what the config or game sets
+	// underneath an override; InheritedSource is "" when nothing does.
+	InheritedValue  string
+	InheritedSource components.SettingSource
+	ConfigURL       string
+	Error           string
+}
+
+// Overridden reports whether the draft sets this variable on the deployment.
+func (r DeploymentEnvRow) Overridden() bool {
+	return r.Source == components.SourceDeploymentOverride
+}
+
+// DeploymentPortRow is one port binding in the draft, as typed.
+type DeploymentPortRow struct {
+	ContainerPort string
+	Protocol      string
+	HostPort      string
+	// New rows are added in this draft, so their container port is editable.
+	New     bool
+	Error   string
+	Warning string
+}
+
+// Settings draft ops, posted as op=<op>[:<arg>] by the row buttons.
+const (
+	DeploymentOpEnvOverride = "env-override"
+	DeploymentOpEnvRevert   = "env-revert"
+	DeploymentOpEnvAdd      = "env-add"
+	DeploymentOpPortAdd     = "port-add"
+	DeploymentOpPortRemove  = "port-remove"
+	DeploymentOpPortRandom  = "port-random"
+)
+
+// DeploymentSettingsURL is the Settings editor: GET reloads it (Discard),
+// POST applies a draft op or saves.
+func DeploymentSettingsURL(sgcID int64) string {
+	return components.DeploymentPageURL(sgcID) + "/settings"
+}
+
+// DeploymentSettingsPendingID is the Settings editor's in-flight spinner.
+const DeploymentSettingsPendingID = "deployment-settings-pending"
+
+// OverrideCount counts the draft's deployment-level settings: env
+// overrides and port bindings, which are only ever set on the deployment.
+func (s DeploymentSettings) OverrideCount() int {
+	n := len(s.Ports)
+	for _, e := range s.Env {
+		if e.Overridden() {
+			n++
+		}
+	}
+	return n
+}
+
+// RevertLabel names what Revert falls back to.
+func (r DeploymentEnvRow) RevertLabel() string {
+	switch r.InheritedSource {
+	case components.SourceConfig:
+		return "Revert to config"
+	case components.SourceGameDefault:
+		return "Revert to game default"
+	}
+	return "Remove override"
+}
+
+// InheritedHint is the line under an overridden value.
+func (r DeploymentEnvRow) InheritedHint() string {
+	switch r.InheritedSource {
+	case components.SourceConfig:
+		return "Config value: "
+	case components.SourceGameDefault:
+		return "Game default: "
+	}
+	return ""
+}
+
+func deploymentOp(op, arg string) string {
+	if arg == "" {
+		return op
+	}
+	return op + ":" + arg
+}
+
+func envField(i int, f string) string  { return fmt.Sprintf("env.%d.%s", i, f) }
+func portField(i int, f string) string { return fmt.Sprintf("port.%d.%s", i, f) }
+
+func portLabel(p DeploymentPortRow) string {
+	return p.ContainerPort + "/" + lowerProtocol(p.Protocol)
+}
+
+func lowerProtocol(p string) string {
+	switch p {
+	case "TCP":
+		return "tcp"
+	case "UDP":
+		return "udp"
+	}
+	return p
+}
+
+func hostPortClass(p DeploymentPortRow) string {
+	if p.Error != "" {
+		return "input input-sm font-mono w-28 input-error"
+	}
+	return "input input-sm font-mono w-28"
+}
+
+func joinRanges(ranges []string) string {
+	out := ""
+	for i, r := range ranges {
+		if i > 0 {
+			out += ", "
+		}
+		out += r
+	}
+	return out
+}
+
+func envRowClass(r DeploymentEnvRow) string {
+	if r.Overridden() {
+		return "hover bg-accent/5"
+	}
+	return "hover"
+}
+
+// deploymentSettingsTab is the Settings tab: the override editor, config
+// files, inherited settings, volumes and the danger zone beside the rail.
+templ deploymentSettingsTab(data DeploymentPageData) {
+	<div data-testid="deployment-settings-tab" class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]" x-data="{ overridesOnly: false }">
+		<section class="min-w-0 space-y-6">
+			@DeploymentSettingsForm(data.Settings)
+			@deploymentFilesCard(data)
+			@deploymentInheritedCard(data)
+			@deploymentVolumesCard(data)
+			@deploymentDangerZone(data)
+		</section>
+		@components.DeploymentRail(data.Rail)
+	</div>
+}
+
+// DeploymentSettingsForm is the override editor; every op and Save swap it.
+templ DeploymentSettingsForm(s DeploymentSettings) {
+	@components.EditorFrame(s.Frame) {
+		<div class="space-y-6" data-testid="deployment-settings-editor">
+			<div class="flex flex-wrap items-center gap-2">
+				<div class="join" role="group" aria-label="Show settings">
+					<button type="button" class="btn btn-sm join-item btn-active" :class="{ 'btn-active': !overridesOnly }" @click="overridesOnly = false" data-testid="settings-filter-all">All settings</button>
+					<button type="button" class="btn btn-sm join-item" :class="{ 'btn-active': overridesOnly }" @click="overridesOnly = true" data-testid="settings-filter-overrides">
+						Overrides only
+						<span class="badge badge-sm badge-soft badge-accent">{ strconv.Itoa(s.OverrideCount()) }</span>
+					</button>
+				</div>
+				<span class="ml-auto">
+					@components.PendingIndicator(DeploymentSettingsPendingID)
+				</span>
+			</div>
+			@deploymentPortsCard(s)
+			@deploymentEnvCard(s)
+		</div>
+	}
+}
+
+templ deploymentPortsCard(s DeploymentSettings) {
+	<div class="card bg-base-100 border border-base-300" id="deployment-ports" data-testid="deployment-ports-editor">
+		<div class="card-body gap-3">
+			<div class="flex items-center gap-2">
+				<h2 class="card-title">Port bindings</h2>
+				<button type="submit" name="op" value={ DeploymentOpPortAdd } class="btn btn-sm btn-ghost ml-auto">Add binding</button>
+			</div>
+			if len(s.Ports) == 0 {
+				<p class="text-sm text-base-content/70">No port bindings.</p>
+			} else {
+				<div class="overflow-x-auto">
+					<table class="table table-sm">
+						<thead><tr><th>Container port</th><th>Host port</th><th>Source</th><th></th></tr></thead>
+						<tbody>
+							for i, p := range s.Ports {
+								@deploymentPortRow(i, p)
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+			<p class="text-sm text-base-content/70" data-testid="deployment-port-ranges">
+				if len(s.PortRanges) > 0 {
+					Allowed on <a href={ templ.SafeURL(s.ServerURL) } class="link">{ s.ServerName }</a>: { joinRanges(s.PortRanges) }.
+				} else {
+					<a href={ templ.SafeURL(s.ServerURL) } class="link">{ s.ServerName }</a> has no allowed port ranges set, so any free port is accepted.
+				}
+				<span>Changes apply from the next session start.</span>
+			</p>
+		</div>
+	</div>
+}
+
+templ deploymentPortRow(i int, p DeploymentPortRow) {
+	<tr class="hover" data-port-row={ strconv.Itoa(i) }>
+		<td class="font-mono">
+			if p.New {
+				<input type="hidden" name={ portField(i, "new") } value="1"/>
+				<div class="flex gap-2">
+					<input type="number" min="1" max="65535" name={ portField(i, "container") } value={ p.ContainerPort } class="input input-sm font-mono w-28" aria-label="Container port"/>
+					<select name={ portField(i, "protocol") } class="select select-sm w-24" aria-label="Protocol">
+						<option value="TCP" selected?={ p.Protocol != "UDP" }>TCP</option>
+						<option value="UDP" selected?={ p.Protocol == "UDP" }>UDP</option>
+					</select>
+				</div>
+			} else {
+				<input type="hidden" name={ portField(i, "container") } value={ p.ContainerPort }/>
+				<input type="hidden" name={ portField(i, "protocol") } value={ p.Protocol }/>
+				{ portLabel(p) }
+			}
+		</td>
+		<td>
+			<input
+				type="number"
+				min="1"
+				max="65535"
+				name={ portField(i, "host") }
+				value={ p.HostPort }
+				class={ hostPortClass(p) }
+				aria-label={ "Host port for " + portLabel(p) }
+				if p.Error != "" {
+					aria-invalid="true"
+				}
+			/>
+			if p.Error != "" {
+				<div class="text-xs text-error mt-1" data-port-error>{ p.Error }</div>
+			} else if p.Warning != "" {
+				<div class="text-xs text-warning mt-1" data-port-warning>{ p.Warning }</div>
+			}
+		</td>
+		<td>
+			@components.SourceBadge(components.SourceDeploymentOverride)
+		</td>
+		<td class="text-right whitespace-nowrap">
+			<button type="submit" name="op" value={ deploymentOp(DeploymentOpPortRandom, strconv.Itoa(i)) } class="btn btn-sm btn-ghost">Random</button>
+			<button type="submit" name="op" value={ deploymentOp(DeploymentOpPortRemove, strconv.Itoa(i)) } class="btn btn-sm btn-ghost">Remove</button>
+		</td>
+	</tr>
+}
+
+templ deploymentEnvCard(s DeploymentSettings) {
+	<div class="card bg-base-100 border border-base-300" id="deployment-env" x-data={ fmt.Sprintf("{ adding: %t }", s.NewKey != "" || s.NewKeyError != "") }>
+		<div class="card-body gap-3">
+			<div class="flex items-center">
+				<h2 class="card-title">Environment</h2>
+				<button type="button" class="btn btn-sm btn-ghost ml-auto" @click="adding = true" data-testid="deployment-env-add-open">Add override</button>
+			</div>
+			if len(s.Env) == 0 {
+				<p class="text-sm text-base-content/70">No environment variables.</p>
+			} else {
+				<div class="overflow-x-auto">
+					<table class="table table-sm">
+						<thead><tr><th>Variable</th><th>Effective value</th><th>Source</th><th></th></tr></thead>
+						<tbody>
+							for i, e := range s.Env {
+								@deploymentEnvRow(i, e)
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+			<div x-show="adding" x-cloak class="rounded-box border border-base-300 p-3" data-testid="deployment-env-add">
+				<div class="grid gap-3 sm:grid-cols-2">
+					@components.TextField(components.Field{Label: "Variable", Name: "new_key", ID: "deployment-env-new-key", Value: s.NewKey, Error: s.NewKeyError, Placeholder: "SERVER_PASSWORD", Mono: true})
+					@components.TextField(components.Field{Label: "Value", Name: "new_value", ID: "deployment-env-new-value", Value: s.NewValue, Mono: true})
+				</div>
+				<div class="flex gap-2 mt-2">
+					<button type="submit" name="op" value={ DeploymentOpEnvAdd } class="btn btn-sm btn-ghost">Add to draft</button>
+					<span class="text-sm text-base-content/70 self-center">Set only on this deployment, from the next session start.</span>
+				</div>
+			</div>
+		</div>
+	</div>
+}
+
+templ deploymentEnvRow(i int, e DeploymentEnvRow) {
+	if e.Overridden() {
+		<tr class={ envRowClass(e) } data-env-key={ e.Key } data-source={ string(e.Source) }>
+			<td class="font-mono">{ e.Key }</td>
+			<td>
+				<input type="hidden" name={ envField(i, "key") } value={ e.Key }/>
+				<input
+					type="text"
+					name={ envField(i, "value") }
+					value={ e.Value }
+					class={ templ.KV("input input-sm font-mono", true), templ.KV("input-error", e.Error != "") }
+					aria-label={ "Override value for " + e.Key }
+				/>
+				if e.Error != "" {
+					<div class="text-xs text-error mt-1">{ e.Error }</div>
+				} else if e.InheritedSource != "" {
+					<div class="text-xs text-base-content/70 mt-1" data-env-inherited>{ e.InheritedHint() }<span class="font-mono">{ e.InheritedValue }</span></div>
+				} else {
+					<div class="text-xs text-base-content/70 mt-1" data-env-inherited>Set only on this deployment.</div>
+				}
+			</td>
+			<td>
+				@components.SourceBadge(e.Source)
+			</td>
+			<td class="text-right">
+				<button type="submit" name="op" value={ deploymentOp(DeploymentOpEnvRevert, e.Key) } class="btn btn-sm btn-ghost">{ e.RevertLabel() }</button>
+			</td>
+		</tr>
+	} else {
+		<tr class={ envRowClass(e) } data-env-key={ e.Key } data-source={ string(e.Source) } x-show="!overridesOnly">
+			<td class="font-mono">{ e.Key }</td>
+			<td class="font-mono">{ e.Value }</td>
+			<td>
+				if e.Source == components.SourceConfig && e.ConfigURL != "" {
+					<a href={ templ.SafeURL(e.ConfigURL) } class="link-hover">
+						@components.SourceBadge(e.Source)
+					</a>
+				} else {
+					@components.SourceBadge(e.Source)
+				}
+			</td>
+			<td class="text-right">
+				<button type="submit" name="op" value={ deploymentOp(DeploymentOpEnvOverride, e.Key) } class="btn btn-sm btn-ghost">Override</button>
+			</td>
+		</tr>
+	}
+}
+
+// DeploymentFileEntry is one game config file with its patch counts.
+type DeploymentFileEntry struct {
+	ConfigFileEntry
+	ConfigPatches     int
+	DeploymentPatches int
+}
+
+func patchCountLabel(n int, level string) string {
+	if n == 1 {
+		return "1 " + level + " patch"
+	}
+	return fmt.Sprintf("%d %s patches", n, level)
+}
+
+templ deploymentFilesCard(data DeploymentPageData) {
+	<div class="card bg-base-100 border border-base-300" id="deployment-files" x-show="!overridesOnly">
+		<div class="card-body gap-3">
+			<h2 class="card-title">Config files</h2>
+			if len(data.Files) == 0 {
+				<p class="text-sm text-base-content/70">This game has no config files.</p>
+			}
+			for _, f := range data.Files {
+				<div class="flex flex-wrap items-center gap-2 text-sm" data-file-strategy={ fmt.Sprint(f.StrategyID) }>
+					<span class="font-mono">{ f.TargetPath }</span>
+					if f.ConfigPatches > 0 {
+						<span class="badge badge-sm badge-soft badge-primary">{ patchCountLabel(f.ConfigPatches, "config") }</span>
+					}
+					if f.DeploymentPatches > 0 {
+						<span class="badge badge-sm badge-soft badge-accent">{ patchCountLabel(f.DeploymentPatches, "deployment") }</span>
+					} else {
+						<span class="text-base-content/70">No deployment patches</span>
+					}
+					<a href={ templ.SafeURL(components.DeploymentPatchesEditorURL(data.SGCID, f.StrategyID)) } class="btn btn-sm btn-ghost ml-auto" data-testid="deployment-file-patches-link">
+						if f.DeploymentPatches > 0 {
+							Edit patches
+						} else {
+							Add patch
+						}
+					</a>
+				</div>
+			}
+		</div>
+	</div>
+}
+
+templ deploymentInheritedCard(data DeploymentPageData) {
+	<div class="card bg-base-100 border border-base-300" data-testid="deployment-inherited" x-show="!overridesOnly">
+		<div class="card-body gap-2 text-sm">
+			<h2 class="card-title">Inherited from config</h2>
+			<p class="text-base-content/70">
+				Image, args, volume definitions, backup schedules, and mod libraries are config-only.
+				<a href={ templ.SafeURL(components.ConfigPageURL(data.GameID, data.ConfigID)) } class="link">Edit them on { data.ConfigName }</a>; it changes every deployment of { data.ConfigName }.
+			</p>
+		</div>
+	</div>
+}
+
+func volumeTypeLabel(t string) string {
+	switch t {
+	case "bind":
+		return "Bind"
+	case "named":
+		return "Named"
+	}
+	return t
+}
+
+templ deploymentVolumesCard(data DeploymentPageData) {
+	<div class="card bg-base-100 border border-base-300" id="deployment-volumes" x-show="!overridesOnly">
+		<div class="card-body gap-3">
+			<div class="flex items-center gap-2">
+				<h2 class="card-title">Volumes and data</h2>
+				<a href={ templ.SafeURL(components.ConfigVolumesEditorURL(data.GameID, data.ConfigID)) } class="btn btn-sm btn-ghost ml-auto">Edit volumes on { data.ConfigName }</a>
+			</div>
+			<p class="text-sm text-base-content/70">This deployment's own copy of each volume. Mounts come from the config; the data is only here.</p>
+			if len(data.Volumes) == 0 {
+				<p class="text-sm text-base-content/70">This config has no volumes.</p>
+			} else {
+				<ul class="rounded-box border border-base-300 divide-y divide-base-300 text-sm">
+					for _, v := range data.Volumes {
+						<li class="flex flex-wrap items-center gap-3 px-3 py-2" data-testid="deployment-volume">
+							<div class="min-w-0 flex-1">
+								<div class="flex flex-wrap items-center gap-2">
+									<span class="font-medium">{ v.Name }</span>
+									if v.VolumeType != "" {
+										<span class="badge badge-sm badge-ghost">{ volumeTypeLabel(v.VolumeType) }</span>
+									}
+									if v.ReadOnly {
+										<span class="badge badge-sm badge-ghost">Read-only</span>
+									}
+									if len(v.BackupConfigIDs) == 0 {
+										<span class="text-base-content/70">No backup</span>
+									}
+								</div>
+								<div class="font-mono text-xs text-base-content/70">{ v.HostSubpath } → { v.ContainerPath }</div>
+							</div>
+							for _, id := range v.BackupConfigIDs {
+								<form method="POST" action={ templ.SafeURL(DeploymentPageBackupURL(data.SGCID)) }>
+									<input type="hidden" name="backup_config_id" value={ fmt.Sprint(id) }/>
+									<button type="submit" class="btn btn-sm btn-ghost">Back up now</button>
+								</form>
+							}
+						</li>
+					}
+				</ul>
+			}
+			<p class="text-sm text-base-content/70" data-testid="deployment-volume-note">
+				Browsing files, downloading a snapshot and replacing this deployment's data (restore, copy, wipe) need backend support and are not available yet.
+			</p>
+		</div>
+	</div>
+}
+
+templ deploymentDangerZone(data DeploymentPageData) {
+	<div class="card bg-base-100 border-2 border-error/40" id="danger-zone" x-show="!overridesOnly">
+		<div class="card-body">
+			<h2 class="card-title text-error">Danger zone</h2>
+			<p class="text-sm">Stop and remove this deployment from { data.ServerName }. The config { data.ConfigName } and its other deployments stay, and volume data on { data.ServerName } is kept. Removing needs a soft delete in the backend so the overrides and sessions stay restorable.</p>
+			<div>
+				@components.UnsupportedControl("Remove deployment")
+			</div>
+		</div>
+	</div>
+}
