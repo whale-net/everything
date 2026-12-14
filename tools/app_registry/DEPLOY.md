@@ -476,7 +476,13 @@ only YAML validity and CLI invocations are tested.
 | Placeholder | Kind | Meaning |
 |---|---|---|
 | `firmware-signing` | GitHub Environment | Protected, required reviewers; holds signing secrets |
-| `FIRMWARE_SIGN_COMMAND` | Environment variable | Script run as `$CMD unsigned/image.bin signed/image.bin signed/provenance.json`; writes `{signature_digest, key_slot_id, trust_anchor_marker?}` |
+| `FIRMWARE_SIGN_COMMAND` | Environment variable | Set to `tools/firmware/ci_sign.py`. Run as `$CMD unsigned/image.bin signed/image.bin signed/provenance.json`; writes `{signature_digest, key_slot_id, trust_anchor_marker?}` |
+| `FIRMWARE_KEY_SLOT` | Environment or repo variable | Prod key slot the secret corresponds to (`0` active, `1` rotation); defaults to `0` |
 | `FIRMWARE_SIGNING_KEY` | Environment secret | Key material, read only by the sign job |
 | `APP_REGISTRY_FIRMWARE_PUBLISHER_CLIENT_SECRET` | Repo/org secret | Secret of Keycloak client `app-registry-firmware-publisher-<dev\|prod>` |
 | `app-registry-firmware-publisher-<env>` | Keycloak client | See Clients table; short-lived tokens, no S3 keys |
+
+The sign job exports `BUILD_NUMBER`, `HARDWARE_TARGET`, `CHANNEL`, `KEY_SLOT`
+and `SIGNING_KEY` to `tools/firmware/ci_sign.py`, which refuses non-prod, signs,
+and takes `trust_anchor_marker` from the sidecar next to the image. Prod images
+only install on boards already carrying the prod public keys (USB or dev-OTA).
