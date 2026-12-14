@@ -11,6 +11,7 @@ templ_library(
         "deployment_header.go",
         "deployment_status.go",
         "editor.go",
+        "page_meta.go",
         "field.go",
         "restart_state.go",
         "roles.go",
