@@ -49,6 +49,7 @@ go_test(
         "artifact_test.go",
         "authz_test.go",
         "binary_read_test.go",
+        "blob_test.go",
         "chart_hermeticity_test.go",
         "environment_test.go",
         "list_builds_test.go",
