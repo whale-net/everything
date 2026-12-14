@@ -26,3 +26,10 @@ bool MQTTSubscribe(const char* topic);
 // PubSubClient's callback signature differs from ours, so an internal adapter
 // bridges the types. Call before MQTTConnect.
 void MQTTSetCallback(void (*cb)(const char*, const uint8_t*, size_t));
+
+// Close the current MQTT session cleanly (used before reconnecting with a
+// renewed broker login).
+void MQTTDisconnect();
+
+// Current unix time in seconds; 0 until SNTP has set the clock.
+int64_t PlatformEpochSec();

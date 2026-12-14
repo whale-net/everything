@@ -1,0 +1,87 @@
+#pragma once
+
+// Board-side client for leaflab-device-api: self-enrolment with a code, then
+// periodic broker-login (JWT) exchange. Platform I/O is injected so the logic
+// runs on the host.
+
+#include <cstddef>
+#include <cstdint>
+
+#include "firmware/credentials/device_api_wire.h"
+#include "firmware/network/token_schedule.h"
+
+namespace firmware {
+
+class IEntropy {
+ public:
+  virtual ~IEntropy() = default;
+  virtual void Fill(uint8_t* out, size_t len) = 0;
+};
+
+// Identity partition + enrolment-code storage.
+class IIdentityStore {
+ public:
+  virtual ~IIdentityStore() = default;
+  // Copy the device credential (hex) into out; false if none stored.
+  virtual bool LoadCredential(char* out, size_t cap) = 0;
+  virtual bool SaveCredential(const char* credential) = 0;
+  virtual bool LoadEnrolCode(char* out, size_t cap) = 0;
+  virtual bool EraseEnrolCode() = 0;
+};
+
+class IHttpClient {
+ public:
+  virtual ~IHttpClient() = default;
+  // POSTs a JSON body; returns the HTTP status, or <= 0 on transport failure.
+  // The response body is written NUL-terminated into resp.
+  virtual int PostJson(const char* path, const char* body, char* resp,
+                       size_t resp_cap) = 0;
+};
+
+class DeviceSession {
+ public:
+  static constexpr size_t kCredentialHexLen = 64;  // 32 random bytes
+
+  enum class Phase : uint8_t {
+    kNeedsProvisioning,  // no credential and no enrolment code
+    kEnrolling,          // code present, enrol not yet accepted
+    kHasCredential,      // enrolled; token exchange applies
+  };
+
+  DeviceSession(const char* device_id, IIdentityStore* store, IHttpClient* http,
+                IEntropy* entropy)
+      : device_id_(device_id), store_(store), http_(http), entropy_(entropy) {}
+
+  // Resolves the starting phase from storage.
+  Phase Init();
+
+  // Drives enrolment and token renewal. Call from loop() with a monotonic
+  // ms clock and the current unix time (0 if unknown). Returns true when a
+  // new broker login was just obtained (caller reconnects with it).
+  bool Poll(uint32_t now_ms, int64_t now_epoch_s);
+
+  Phase phase() const { return phase_; }
+  const deviceapi::TokenResponse& token() const { return token_; }
+  // Optional offer from the last token response; nullptr if none.
+  const char* offer_json() const { return token_.has_offer ? token_.offer : nullptr; }
+  const char* credential() const { return credential_; }
+  const char* enrol_code() const { return code_; }
+  const network::TokenSchedule& schedule() const { return schedule_; }
+
+ private:
+  bool Enrol(uint32_t now_ms);
+  bool FetchToken(uint32_t now_ms, int64_t now_epoch_s);
+
+  const char* device_id_;
+  IIdentityStore* store_;
+  IHttpClient* http_;
+  IEntropy* entropy_;
+  Phase phase_ = Phase::kNeedsProvisioning;
+  char credential_[kCredentialHexLen + 1] = {};
+  char code_[33] = {};
+  deviceapi::TokenResponse token_;
+  network::TokenSchedule schedule_;
+  network::TokenSchedule enrol_retry_;
+};
+
+}  // namespace firmware

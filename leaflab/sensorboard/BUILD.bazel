@@ -26,7 +26,10 @@ esp32_firmware(
     deps = [
         "//firmware/config:config_applier",
         "//firmware/config:config_store",
+        "//firmware/credentials:device_session",
+        "//firmware/credentials:esp32_device_io",
         "//firmware/credentials:nvs_credentials",
+        "//firmware/credentials:redact",
         "//firmware/device_id:efuse_device_id",
         "//firmware/i2c:arduino_i2c_bus",
         "//firmware/i2c:tca9548a_bus",

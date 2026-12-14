@@ -9,6 +9,7 @@
 
 #include "firmware/network/network_manager.h"
 
+#include "firmware/credentials/redact.h"
 #include "pw_log/log.h"
 
 // Platform hooks — implemented in esp32_platform.cc on-device, or stubbed in
@@ -42,6 +43,17 @@ namespace firmware {
 void NetworkManager::Connect() {
   if (state_ == State::kConnecting || state_ == State::kReady) return;
   TransitionTo(State::kConnecting);
+}
+
+void NetworkManager::UpdateMqttLogin(const char* user, const char* pass,
+                                     const char* client_id) {
+  config_.mqtt_user = user;
+  config_.mqtt_pass = pass;
+  if (client_id != nullptr) config_.device_id = client_id;
+  if (state_ == State::kReady) {
+    backoff_attempt_ = 0;
+    TransitionTo(State::kConnecting);
+  }
 }
 
 NetworkManager::State NetworkManager::Poll() {
@@ -105,6 +117,10 @@ void NetworkManager::PollBackoff() {
 }
 
 pw::Status NetworkManager::Publish(const char* topic, const char* payload) {
+  if (GlobalRedactor().Contains(payload)) {
+    PW_LOG_ERROR("NetworkManager: publish dropped, payload held a secret");
+    return pw::Status::InvalidArgument();
+  }
   if (state_ != State::kReady || !mqtt_enabled_) {
     PW_LOG_DEBUG("NetworkManager: publish skipped, state=%s",
                  StateToString(state_));

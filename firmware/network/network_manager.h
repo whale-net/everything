@@ -78,6 +78,11 @@ class NetworkManager {
   // kConnecting handler uses the updated value.
   void set_device_id(const char* id) { config_.device_id = id; }
 
+  // Swap the broker login (e.g. a renewed JWT). When kReady, restarts the MQTT
+  // connect immediately with no backoff; the caller drops the old session first.
+  void UpdateMqttLogin(const char* user, const char* pass,
+                       const char* client_id);
+
   // Initiate a connection attempt.  No-op if already kConnecting or kReady.
   void Connect();
 

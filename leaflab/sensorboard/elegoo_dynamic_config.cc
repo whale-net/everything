@@ -15,7 +15,10 @@
 
 #include "firmware/config/config_applier.h"
 #include "firmware/config/config_store.h"
+#include "firmware/credentials/device_session.h"
+#include "firmware/credentials/esp32_device_io.h"
 #include "firmware/credentials/nvs_credentials.h"
+#include "firmware/credentials/redact.h"
 #include "firmware/device_id/efuse_device_id.h"
 #include "firmware/i2c/arduino_i2c_bus.h"
 #include "firmware/i2c/i2c_bus.h"
@@ -51,6 +54,10 @@ firmware::NetworkManager& GetNetwork() {
 
     (void)creds.Load();
 
+    // Secrets never reach logs or publishes.
+    firmware::GlobalRedactor().Add(creds.wifi_password());
+    firmware::GlobalRedactor().Add(creds.mqtt_pass());
+
     WiFiInit(creds.wifi_ssid(), creds.wifi_password());
 
     static char lwt_topic[64];
@@ -71,6 +78,27 @@ firmware::NetworkManager& GetNetwork() {
     static firmware::NetworkManager local_net(cfg);
     net = &local_net;
     return *net;
+}
+
+// ── Device-api session (self-enrolment + per-board JWT login) ───────────────
+
+static firmware::NvsIdentityStore identity_store;
+static firmware::HardwareEntropy  entropy;
+
+firmware::DeviceSession* GetDeviceSession() {
+    static firmware::HttpsDeviceApiClient http(creds.api_host());
+    static firmware::DeviceSession session(device_id.Get(), &identity_store,
+                                           &http, &entropy);
+    static bool inited = false;
+    if (!inited) {
+        inited = true;
+        if (creds.api_host()[0] == '\0') return nullptr;
+        session.Init();
+        firmware::GlobalRedactor().Add(session.credential());
+        firmware::GlobalRedactor().Add(session.enrol_code());
+        firmware::GlobalRedactor().Add(session.token().password);
+    }
+    return creds.api_host()[0] == '\0' ? nullptr : &session;
 }
 
 firmware::FirmwarePublisher& GetPublisher() {
