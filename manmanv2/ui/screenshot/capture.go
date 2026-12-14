@@ -69,6 +69,11 @@ func newHandler(f Fixture, wireframeDir string) http.Handler {
 			serveDoc(w, func() ([]byte, error) { return RenderWireframe(wireframeDir, f.Wireframe, theme) })
 		})
 	}
+	// Fixture pages have no backend: answer their htmx fetches (polls, lazy
+	// loads) with an empty 204 so no error toast lands in the shot.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
 	return mux
 }
 

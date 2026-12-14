@@ -137,6 +137,7 @@ For other badges use `badge badge-sm` with a semantic colour, soft
 | `TimeAgo(t)` | Relative time ("14m ago", "1h 14m ago") with the absolute time on hover; zero renders "Never" |
 | `TimeAgoUnix(sec)` | `TimeAgo` for a proto unix-seconds field |
 | `RelativeTime(t, now)` / `AbsoluteTime(t)` | The same strings for your own markup |
+| `RelativeTimeShort(t, now)` | Coarser form for dense rows: "12m ago", "3h ago", "3d ago" |
 | `DayTime(t, now)` | Session start times: "Today 14:02", "Yesterday 19:40", "Dec 3 08:12" |
 | `HumanDuration(d)` | Uptimes and run lengths: "3h 12m" |
 
@@ -226,7 +227,13 @@ rather than an overwrite.
 `TreeView(label)` wraps a nested tree and keeps exactly one row selected;
 `TreeRow(TreeRowData)` renders one row with slots for `Label`, `Detail` and
 `Action`, a status dot from `Status`, and its children one guide line
-deeper. Used by the Games tree (game > config > deployment) and Workshop
+deeper. `Label` and `Detail` sit inside the row's select link; put anything
+clickable besides the action (a copy button) in `Aside`, which renders
+outside it. Label, Detail and Aside share one wrapping line with the action
+at the end. `Dashed` marks rows with nothing deployed yet, `Attention` gives
+a red border, and `Ancestor` shades rows above the selection (kept current
+on click). For a connect address in a row use `ConnectAddressInline`: the
+address itself copies. Used by the Games tree (game > config > deployment) and Workshop
 (library > addon).
 
 ```templ

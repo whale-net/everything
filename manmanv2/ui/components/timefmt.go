@@ -38,6 +38,38 @@ func RelativeTime(t, now time.Time) string {
 	return span + " ago"
 }
 
+// RelativeTimeShort is RelativeTime in compact units for dense rows:
+// "12m ago", "3h ago", "3d ago". Zero is "Never"; older than 30 days is a date.
+func RelativeTimeShort(t, now time.Time) string {
+	if t.IsZero() {
+		return "Never"
+	}
+	d := now.Sub(t)
+	future := d < 0
+	if future {
+		d = -d
+	}
+	if d < time.Minute {
+		return "just now"
+	}
+	if !future && d >= relativeCutoff {
+		return t.Local().Format("2 Jan 2006")
+	}
+	var span string
+	switch {
+	case d < time.Hour:
+		span = fmt.Sprintf("%dm", int(d/time.Minute))
+	case d < 24*time.Hour:
+		span = fmt.Sprintf("%dh", int(d/time.Hour))
+	default:
+		span = fmt.Sprintf("%dd", int(d/(24*time.Hour)))
+	}
+	if future {
+		return "in " + span
+	}
+	return span + " ago"
+}
+
 // DayTime renders t as a day and clock time: "Today 14:02",
 // "Yesterday 19:40", "Dec 3 08:12", or "Dec 3 2025 08:12" in another year.
 func DayTime(t, now time.Time) string {

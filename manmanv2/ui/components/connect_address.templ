@@ -42,3 +42,21 @@ templ ConnectAddressDisplay(view ConnectAddressView) {
 		</ul>
 	}
 }
+
+// ConnectAddressInline is ConnectAddressDisplay for dense rows: each address
+// is itself the copy button, so it takes no more room than the text.
+templ ConnectAddressInline(view ConnectAddressView) {
+	if view.Unavailable {
+		<span class="text-sm text-base-content/70 whitespace-nowrap">Connect address unavailable</span>
+	} else {
+		for _, addr := range view.Addresses {
+			<button
+				type="button"
+				class="font-mono text-sm whitespace-nowrap cursor-pointer rounded-field hover:underline"
+				title="Copy connect address"
+				aria-label={ "Copy connect address " + addr.Address }
+				onclick={ copyToClipboard(addr.Address, "Connect address copied.") }
+			>{ addr.Address }</button>
+		}
+	}
+}

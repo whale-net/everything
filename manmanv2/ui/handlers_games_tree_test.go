@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -26,6 +27,19 @@ type fakeGamesTreeAPIClient struct {
 	triggered [][2]int64
 	deployed  []*manmanpb.DeployGameConfigRequest
 	deployErr error
+	startErr  error
+	listErr   error
+	patchReqs []*manmanpb.ListConfigurationPatchesRequest
+}
+
+// ListConfigurationPatches serves deployment overrides: deployment 100
+// overrides two env vars and one config file.
+func (f *fakeGamesTreeAPIClient) ListConfigurationPatches(ctx context.Context, in *manmanpb.ListConfigurationPatchesRequest, opts ...grpc.CallOption) (*manmanpb.ListConfigurationPatchesResponse, error) {
+	f.patchReqs = append(f.patchReqs, in)
+	return &manmanpb.ListConfigurationPatchesResponse{Patches: []*manmanpb.ConfigurationPatch{
+		{PatchId: 1, PatchLevel: "server_game_config", EntityId: 100, PatchFormat: "properties", PatchContent: "SERVER_PUBLIC=true\nMAX_PLAYERS=10\n"},
+		{PatchId: 2, PatchLevel: "server_game_config", EntityId: 100, PatchFormat: "yaml_merge", PatchContent: "a: 1"},
+	}}, nil
 }
 
 func (f *fakeGamesTreeAPIClient) DeployGameConfig(ctx context.Context, in *manmanpb.DeployGameConfigRequest, opts ...grpc.CallOption) (*manmanpb.DeployGameConfigResponse, error) {
@@ -37,6 +51,9 @@ func (f *fakeGamesTreeAPIClient) DeployGameConfig(ctx context.Context, in *manma
 }
 
 func (f *fakeGamesTreeAPIClient) ListGames(ctx context.Context, in *manmanpb.ListGamesRequest, opts ...grpc.CallOption) (*manmanpb.ListGamesResponse, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	return &manmanpb.ListGamesResponse{Games: []*manmanpb.Game{
 		{GameId: 1, Name: "Ark"},
 		{GameId: 2, Name: "Valheim"},
@@ -81,6 +98,9 @@ func (f *fakeGamesTreeAPIClient) ListBackupConfigs(ctx context.Context, in *manm
 
 func (f *fakeGamesTreeAPIClient) StartSession(ctx context.Context, in *manmanpb.StartSessionRequest, opts ...grpc.CallOption) (*manmanpb.StartSessionResponse, error) {
 	f.started = append(f.started, in.GetServerGameConfigId())
+	if f.startErr != nil {
+		return nil, f.startErr
+	}
 	return &manmanpb.StartSessionResponse{Session: &manmanpb.Session{SessionId: 9, ServerGameConfigId: in.GetServerGameConfigId(), Status: "pending"}}, nil
 }
 
@@ -214,7 +234,8 @@ func TestGamesTree_ControlsTargetRegisteredRoutes(t *testing.T) {
 	}
 }
 
-func TestGamesTree_RowActionSwapsWorkspaceBack(t *testing.T) {
+// A quick look action swaps the workspace back and reports via toast.
+func TestGamesTree_PaneActionSwapsWorkspaceBack(t *testing.T) {
 	api, mux := newGamesTreeFixture(t)
 	req := httptest.NewRequest(http.MethodPost, "/sessions/deployments/201/start", strings.NewReader("from=games-tree"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -227,11 +248,12 @@ func TestGamesTree_RowActionSwapsWorkspaceBack(t *testing.T) {
 		t.Errorf("StartSession calls = %v, want [201]", api.started)
 	}
 	body := w.Body.String()
-	for _, want := range []string{`id="games-workspace"`, "Start requested.", `data-expanded="deployment"`} {
+	for _, want := range []string{`id="games-workspace"`, `data-expanded="deployment"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expected %q in swapped workspace, got: %s", want, body)
 		}
 	}
+	assertToast(t, w, "success", "Start requested.")
 	if got := w.Header().Get("HX-Push-Url"); got != "/games?sel=deployment%3A201" {
 		t.Errorf("HX-Push-Url = %q, want /games?sel=deployment%%3A201", got)
 	}
@@ -249,9 +271,7 @@ func TestGamesTree_BackUpNowSwapsWorkspaceBack(t *testing.T) {
 	if len(api.triggered) != 1 || api.triggered[0] != [2]int64{100, 900} {
 		t.Errorf("TriggerBackup calls = %v, want [[100 900]]", api.triggered)
 	}
-	if !strings.Contains(w.Body.String(), "Backup started.") {
-		t.Errorf("expected Backup started notice, got: %s", w.Body.String())
-	}
+	assertToast(t, w, "success", "Backup started.")
 }
 
 // Deploying from a config's quick look keeps the user in the tree, with the
@@ -272,27 +292,173 @@ func TestGamesTree_DeployStaysInTree(t *testing.T) {
 	if len(api.deployed) != 1 || api.deployed[0].ServerId != 7 || api.deployed[0].GameConfigId != 10 {
 		t.Errorf("DeployGameConfig calls = %v", api.deployed)
 	}
-	for _, want := range []string{`id="games-workspace"`, "Deployed.", `data-expanded="deployment"`} {
+	for _, want := range []string{`id="games-workspace"`, `data-expanded="deployment"`} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("expected %q after deploy, got: %s", want, w.Body.String())
 		}
 	}
+	assertToast(t, w, "success", "Deployed. Start it from here when you are ready.")
 	if got := w.Header().Get("HX-Push-Url"); got != "/games?sel=deployment%3A100" {
 		t.Errorf("HX-Push-Url = %q", got)
 	}
 
 	api.deployErr = status.Error(codes.FailedPrecondition, "port 2456/udp is already allocated on alpha-box")
 	w = post("from=games-tree&server_id=7")
-	body := w.Body.String()
-	if w.Code != http.StatusOK || !strings.Contains(body, "Deploy failed: port 2456/udp is already allocated on alpha-box") || !strings.Contains(body, `data-expanded="config"`) {
-		t.Errorf("expected the reason inline with the config still selected, got %d: %s", w.Code, body)
-	}
+	assertErrorToastNoSwap(t, w, "Deploy failed: port 2456/udp is already allocated on alpha-box")
 
 	w = post("from=games-tree&server_id=")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Pick a server to deploy to.") {
-		t.Errorf("expected inline validation for a missing server, got %d: %s", w.Code, w.Body.String())
-	}
+	assertErrorToastNoSwap(t, w, "Pick a server to deploy to.")
 	if len(api.deployed) != 2 {
 		t.Errorf("a missing server must not call DeployGameConfig, calls = %d", len(api.deployed))
+	}
+}
+
+// assertToast checks the response carries a showToast trigger.
+func assertToast(t *testing.T, w *httptest.ResponseRecorder, kind, message string) {
+	t.Helper()
+	var trig struct {
+		ShowToast struct{ Type, Message string } `json:"showToast"`
+	}
+	if err := json.Unmarshal([]byte(w.Header().Get("HX-Trigger")), &trig); err != nil {
+		t.Fatalf("HX-Trigger %q: %v", w.Header().Get("HX-Trigger"), err)
+	}
+	if trig.ShowToast.Type != kind || trig.ShowToast.Message != message {
+		t.Errorf("toast = %+v, want %s %q", trig.ShowToast, kind, message)
+	}
+}
+
+// assertErrorToastNoSwap checks a failure is an error toast that swaps nothing
+// into the tree.
+func assertErrorToastNoSwap(t *testing.T, w *httptest.ResponseRecorder, message string) {
+	t.Helper()
+	assertToast(t, w, "error", message)
+	if got := w.Header().Get("HX-Reswap"); got != "none" {
+		t.Errorf("HX-Reswap = %q, want none", got)
+	}
+	if strings.Contains(w.Body.String(), `id="games-workspace"`) || strings.Contains(w.Body.String(), "hx-swap-oob") {
+		t.Errorf("an error must not swap tree markup, got: %s", w.Body.String())
+	}
+}
+
+func postTreeRowAction(mux *http.ServeMux, path, currentURL string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("from=games-tree-row"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-Current-URL", currentURL)
+	return serve(mux, req)
+}
+
+// A tree row action keeps the tree in place: the rows come back out of band
+// with a success toast, and a failure is only an error toast.
+func TestGamesTree_RowActionRefreshesRowsWithToast(t *testing.T) {
+	api, mux := newGamesTreeFixture(t)
+	w := postTreeRowAction(mux, "/sessions/deployments/201/start", "http://ui/games?filter=attention&sel=config:20")
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST start = %d: %s", w.Code, w.Body.String())
+	}
+	if len(api.started) != 1 || api.started[0] != 201 {
+		t.Errorf("StartSession calls = %v, want [201]", api.started)
+	}
+	assertToast(t, w, "success", "Start requested.")
+	body := w.Body.String()
+	if strings.Contains(body, `id="games-workspace"`) || strings.Contains(body, "<html") {
+		t.Errorf("a row action must not re-render the workspace, got: %s", body)
+	}
+	for _, want := range []string{
+		`id="tree-dep-201"`,
+		`id="tree-attention-count" hx-swap-oob="true"`,
+		`id="games-tree-live"`,
+		`hx-get="/games?filter=attention&amp;live=1"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in row refresh, got: %s", want, body)
+		}
+	}
+	if w.Header().Get("HX-Push-Url") != "" {
+		t.Errorf("a row action must not change the URL")
+	}
+
+	api.startErr = status.Error(codes.FailedPrecondition, "active session exists")
+	w = postTreeRowAction(mux, "/sessions/deployments/201/start", "http://ui/games")
+	assertErrorToastNoSwap(t, w, "A session is already active for this deployment.")
+}
+
+// GET /games?filter= narrows the tree to the top-bar count's group.
+func TestGamesTree_FilterQueryParam(t *testing.T) {
+	_, mux := newGamesTreeFixture(t)
+	cases := map[string]struct{ want, notWant []string }{
+		"attention": {
+			want:    []string{`id="tree-dep-201"`, `data-filter="attention" aria-current="page"`},
+			notWant: []string{`id="tree-dep-100"`, `id="tree-dep-200"`, `data-row="game" data-id="1"`},
+		},
+		"running": {
+			want:    []string{`id="tree-dep-100"`, `id="tree-dep-200"`, `data-filter="running" aria-current="page"`},
+			notWant: []string{`id="tree-dep-201"`},
+		},
+		"bogus": {
+			want: []string{`id="tree-dep-100"`, `id="tree-dep-200"`, `id="tree-dep-201"`, `data-filter="all" aria-current="page"`},
+		},
+	}
+	for filter, tc := range cases {
+		w := serve(mux, httptest.NewRequest(http.MethodGet, "/games?filter="+filter, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("filter=%s: %d", filter, w.Code)
+		}
+		body := w.Body.String()
+		for _, want := range tc.want {
+			if !strings.Contains(body, want) {
+				t.Errorf("filter=%s: expected %q", filter, want)
+			}
+		}
+		for _, nw := range tc.notWant {
+			if strings.Contains(body, nw) {
+				t.Errorf("filter=%s: unexpected %q", filter, nw)
+			}
+		}
+	}
+}
+
+// The live refresh re-renders rows out of band, keeping the page's selection.
+func TestGamesTree_LiveRefreshFragment(t *testing.T) {
+	_, mux := newGamesTreeFixture(t)
+	req := httptest.NewRequest(http.MethodGet, "/games?live=1", nil)
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-Current-URL", "http://ui/games?sel=deployment:200")
+	w := serve(mux, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("live GET = %d: %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if strings.Contains(body, "<html") || strings.Contains(body, `id="quick-look-pane"`) {
+		t.Errorf("live refresh must return only out-of-band rows, got: %s", body)
+	}
+	for _, id := range []string{"tree-dep-100", "tree-dep-200", "tree-dep-201", "tree-rollup-game-1", "tree-rollup-game-2", "tree-attention-count", "games-tree-live"} {
+		if !regexp.MustCompile(`id="` + id + `"[^>]*hx-swap-oob="true"`).MatchString(body) {
+			t.Errorf("expected %s swapped out of band", id)
+		}
+	}
+	sel := regexp.MustCompile(`<a href="/games\?sel=deployment%3A200"[^>]*aria-current="page"`)
+	if !sel.MatchString(body) {
+		t.Errorf("expected deployment 200 still selected in the refresh")
+	}
+
+	api, mux := newGamesTreeFixture(t)
+	api.listErr = status.Error(codes.Unavailable, "down")
+	w = serve(mux, req)
+	if w.Header().Get("HX-Reswap") != "none" || strings.Contains(w.Body.String(), "games-tree") {
+		t.Errorf("a failed refresh must not swap anything, got %d %v: %s", w.Code, w.Header(), w.Body.String())
+	}
+}
+
+// Override counts come from one fleet-wide deployment-level patch listing.
+func TestGamesTree_OverrideCountFromPatches(t *testing.T) {
+	api, mux := newGamesTreeFixture(t)
+	w := serve(mux, httptest.NewRequest(http.MethodGet, "/games", nil))
+	if len(api.patchReqs) != 1 || api.patchReqs[0].GetPatchLevel() != "server_game_config" || api.patchReqs[0].EntityId != nil {
+		t.Fatalf("expected one fleet-wide deployment patch listing, got %v", api.patchReqs)
+	}
+	row := regexp.MustCompile(`(?s)id="tree-dep-100".*?</form>`).FindString(w.Body.String())
+	if !strings.Contains(row, ">3 overrides<") {
+		t.Errorf("expected deployment 100 to show 3 overrides (2 env + 1 file), got: %s", row)
 	}
 }

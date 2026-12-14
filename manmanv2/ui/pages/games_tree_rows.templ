@@ -1,0 +1,463 @@
+package pages
+
+import (
+	"strconv"
+	"time"
+
+	"github.com/whale-net/everything/manmanv2/ui/components"
+)
+
+// GamesTreeRowFrom marks a row action posted from a tree row: the handler
+// answers with the refreshed rows out of band plus a toast, so the tree's
+// collapse state and selection stay put.
+const GamesTreeRowFrom = "games-tree-row"
+
+// GamesTreeLiveParam asks GET /games for the live row refresh fragment.
+const GamesTreeLiveParam = "live"
+
+// Live refresh intervals: fast while a deployment is mid-transition.
+const (
+	treeLiveFast = "every 3s"
+	treeLiveSlow = "every 15s"
+)
+
+// GamesTreeLiveURL is the live refresh fragment for the filtered tree.
+func GamesTreeLiveURL(f GamesFilter) string {
+	if f == GamesFilterAll {
+		return "/games?" + GamesTreeLiveParam + "=1"
+	}
+	return "/games?filter=" + string(f) + "&" + GamesTreeLiveParam + "=1"
+}
+
+func treeDeploymentRowID(id int64) string { return "tree-dep-" + strconv.FormatInt(id, 10) }
+
+func treeRollupID(kind components.Level, id int64) string {
+	return "tree-rollup-" + string(kind) + "-" + strconv.FormatInt(id, 10)
+}
+
+func treePendingID(id int64) string { return "tree-pending-" + strconv.FormatInt(id, 10) }
+
+// treeSelectAttrsWithKey is treeSelectAttrs plus the data-sel hook tests and
+// scripts find rows by.
+func treeSelectAttrsWithKey(kind components.Level, id int64) templ.Attributes {
+	attrs := treeSelectAttrs(kind, id)
+	attrs["data-sel"] = SelectionKey(kind, id)
+	return attrs
+}
+
+// treeLevelDotClass dims a level dot unless its row is on the selection path.
+func treeLevelDotClass(l components.Level, onPath bool) string {
+	if onPath {
+		return components.LevelDotClass(l)
+	}
+	return components.LevelDotClass(l) + " opacity-50"
+}
+
+func treeLiveTrigger(games []TreeGameRow) string {
+	if HasTransient(games) {
+		return treeLiveFast
+	}
+	return treeLiveSlow
+}
+
+func treeActionLabel(verb string) string {
+	switch verb {
+	case TreeActionStop:
+		return "Stop"
+	case TreeActionRestart:
+		return "Restart"
+	}
+	return "Start"
+}
+
+func treeActionClass(verb string) string {
+	if verb == TreeActionStop {
+		return "btn btn-sm btn-soft btn-error"
+	}
+	return "btn btn-sm btn-soft btn-success"
+}
+
+func filterButtonClass(active bool) string {
+	if active {
+		return "btn btn-sm join-item btn-active"
+	}
+	return "btn btn-sm join-item"
+}
+
+// collapseAllScript toggles every game row between collapsed and expanded.
+const collapseAllScript = `{
+	collapsed: false,
+	toggle() {
+		const want = this.collapsed ? 'false' : 'true';
+		document.querySelectorAll('#games-tree [data-tree-depth="0"] > button[aria-expanded="' + want + '"]').forEach(b => b.click());
+		this.collapsed = !this.collapsed;
+	}
+}`
+
+// GamesTreeHeader is the page title, Add game and the filter bar.
+templ GamesTreeHeader(data GamesTreeData) {
+	<div class="flex flex-wrap items-center gap-3 mb-4">
+		<h1 class="text-2xl font-semibold">Games</h1>
+		<a href="/games/new" class="btn btn-primary ml-auto">Add game</a>
+	</div>
+	<div class="flex flex-wrap items-center gap-2 mb-4" data-filter-bar>
+		<nav class="join" aria-label="Filter games">
+			@filterButton(data.Filter, GamesFilterAll, "All", TreeCounts{})
+			@filterButton(data.Filter, GamesFilterRunning, "Running", TreeCounts{})
+			@filterButton(data.Filter, GamesFilterAttention, "Needs attention", data.Counts)
+		</nav>
+		<span class="flex items-center gap-3 text-xs text-base-content/70 ml-4" data-legend>
+			Levels
+			<span class="flex items-center gap-2">@components.LevelDot(components.LevelGame) Game</span>
+			<span class="flex items-center gap-2">@components.LevelDot(components.LevelConfig) Config</span>
+			<span class="flex items-center gap-2">@components.LevelDot(components.LevelDeployment) Deployment</span>
+		</span>
+		<button type="button" class="btn btn-sm btn-ghost ml-auto" x-data={ collapseAllScript } x-on:click="toggle()" x-text="collapsed ? 'Expand all' : 'Collapse all'" data-control="collapse-all">Collapse all</button>
+	</div>
+}
+
+// filterButton is one filter-bar choice; only Needs attention carries a count.
+templ filterButton(active, f GamesFilter, label string, counts TreeCounts) {
+	<a
+		href={ templ.SafeURL(f.URL()) }
+		class={ filterButtonClass(active == f) }
+		data-filter={ filterKey(f) }
+		if active == f {
+			aria-current="page"
+		}
+	>
+		{ label }
+		if f == GamesFilterAttention {
+			@treeAttentionCount(counts, false)
+		}
+	</a>
+}
+
+func filterKey(f GamesFilter) string {
+	if f == GamesFilterAll {
+		return "all"
+	}
+	return string(f)
+}
+
+// treeAttentionCount is the Needs attention count; the live refresh swaps it.
+templ treeAttentionCount(c TreeCounts, oob bool) {
+	<span
+		id="tree-attention-count"
+		if oob {
+			hx-swap-oob="true"
+		}
+	>
+		if c.Attention > 0 {
+			<span class="badge badge-sm badge-soft badge-error">{ strconv.Itoa(c.Attention) }</span>
+		}
+	</span>
+}
+
+// GamesTree renders every game with its configs and deployments, plus the
+// poller that keeps row statuses live.
+templ GamesTree(data GamesTreeData) {
+	if data.TotalGames == 0 && len(data.Games) == 0 {
+		<div class="card bg-base-100 border border-dashed border-base-300">
+			<div class="card-body items-center text-center">
+				<p class="text-base-content/70">No games yet. Add a game, then a config, then deploy it to a server.</p>
+				<a href="/games/new" class="btn btn-primary btn-sm">Add game</a>
+			</div>
+		</div>
+	} else if len(data.Games) == 0 {
+		<div class="card bg-base-100 border border-dashed border-base-300" data-filter-empty>
+			<div class="card-body items-center text-center">
+				if data.Filter == GamesFilterAttention {
+					<p class="text-base-content/70">Nothing needs attention right now.</p>
+				} else {
+					<p class="text-base-content/70">Nothing is running right now.</p>
+				}
+				<a href={ templ.SafeURL(GamesFilterAll.URL()) } class="btn btn-ghost btn-sm">Show all games</a>
+			</div>
+		</div>
+	} else {
+		@components.TreeView("Games") {
+			for _, g := range data.Games {
+				@gameTreeRow(g, data.Selection)
+			}
+		}
+	}
+	@treeLivePoller(data, false)
+}
+
+// treeLivePoller polls the live fragment; it is re-sent with each refresh so
+// its interval follows whether anything is mid-transition.
+templ treeLivePoller(data GamesTreeData, oob bool) {
+	<div
+		id="games-tree-live"
+		hx-get={ GamesTreeLiveURL(data.Filter) }
+		hx-trigger={ treeLiveTrigger(data.Games) }
+		hx-swap="none"
+		if oob {
+			hx-swap-oob="true"
+		}
+	></div>
+}
+
+// GamesTreeLive is the live refresh response: every deployment row, rollup
+// badge and the attention count, swapped out of band.
+templ GamesTreeLive(data GamesTreeData) {
+	for _, g := range data.Games {
+		@treeRollupBadge(components.LevelGame, g.ID(), g.Rollup(), true)
+		for _, c := range g.Configs {
+			if c.Paired {
+				@pairedTreeRow(c, c.Deployments[0], data.Selection, true)
+			} else {
+				for _, d := range c.Deployments {
+					@deploymentTreeRow(d, data.Selection, true)
+				}
+			}
+		}
+	}
+	@treeAttentionCount(data.Counts, true)
+	@treeLivePoller(data, true)
+}
+
+templ treeRollupBadge(kind components.Level, id int64, r TreeRollup, oob bool) {
+	<span
+		id={ treeRollupID(kind, id) }
+		class={ components.StatusBadgeClass(r.Status) }
+		if oob {
+			hx-swap-oob="true"
+		}
+	>{ r.Label }</span>
+}
+
+templ treeLevelLabel(l components.Level, name string, onPath bool) {
+	<span class="flex items-center gap-2 text-xs text-base-content/70">
+		<span class={ treeLevelDotClass(l, onPath) } aria-hidden="true"></span>
+		{ components.StatusLabel(string(l)) }
+	</span>
+	<span class="font-semibold whitespace-nowrap">{ name }</span>
+}
+
+templ gameLabel(g TreeGameRow, sel TreeSelection) {
+	<div class="avatar avatar-placeholder" aria-hidden="true">
+		<div class="bg-base-300 w-8 rounded-field">
+			<span class="text-sm font-semibold">{ GameInitials(g.Game.GetName()) }</span>
+		</div>
+	</div>
+	@treeLevelLabel(components.LevelGame, g.Game.GetName(), sel.InGame(g))
+	@treeRollupBadge(components.LevelGame, g.ID(), g.Rollup(), false)
+	<span class="text-sm text-base-content/70">{ pluralize(len(g.Configs), "config", "configs") }</span>
+}
+
+templ gameAction(g TreeGameRow) {
+	<a href={ templ.SafeURL(ConfigNewURL(g.ID())) } class="btn btn-sm btn-ghost" data-control="create-config">Add config</a>
+}
+
+templ gameTreeRow(g TreeGameRow, sel TreeSelection) {
+	<div data-row="game" data-id={ strconv.FormatInt(g.ID(), 10) } data-attention={ strconv.FormatBool(g.NeedsAttention()) }>
+		@components.TreeRow(components.TreeRowData{
+			ID:          "tree-game-" + strconv.FormatInt(g.ID(), 10),
+			Href:        components.GamesTreeURL(SelectionKey(components.LevelGame, g.ID())),
+			SelectAttrs: treeSelectAttrsWithKey(components.LevelGame, g.ID()),
+			Selected:    sel.Kind == components.LevelGame && sel.ID == g.ID(),
+			Expandable:  len(g.Configs) > 0,
+			Collapsed:   GameCollapsed(g, sel),
+			Attention:   g.NeedsAttention(),
+			Ancestor:    sel.InGame(g) && sel.Kind != components.LevelGame,
+			Label:       gameLabel(g, sel),
+			Action:      gameAction(g),
+		}) {
+			for _, c := range g.Configs {
+				@configTreeRow(c, sel)
+			}
+		}
+	</div>
+}
+
+templ configLabel(c TreeConfigRow, sel TreeSelection) {
+	@treeLevelLabel(components.LevelConfig, c.Config.GetName(), sel.InConfig(c))
+	if n := c.OverridingDeployments(); n > 0 {
+		<span class="badge badge-sm badge-soft badge-accent" title="Deployments that override this config">{ pluralize(n, "deployment overrides", "deployments override") }</span>
+	}
+}
+
+templ configDetail(c TreeConfigRow) {
+	if len(c.Deployments) == 0 {
+		Not running anywhere yet.
+	} else {
+		<span>{ pluralize(len(c.Deployments), "deployment", "deployments") }</span>
+		if img := c.Config.GetImage(); img != "" {
+			<span class="font-mono">{ img }</span>
+		}
+	}
+}
+
+// configDeployAction selects the config so its quick look offers the deploy form.
+templ configDeployAction(c TreeConfigRow, label, class string) {
+	<a
+		href={ templ.SafeURL(components.GamesTreeURL(SelectionKey(components.LevelConfig, c.ID()))) }
+		{ treeSelectAttrs(components.LevelConfig, c.ID())... }
+		class={ class }
+		data-control="deploy"
+	>{ label }</a>
+}
+
+templ configTreeRow(c TreeConfigRow, sel TreeSelection) {
+	<div data-row="config" data-id={ strconv.FormatInt(c.ID(), 10) } data-paired={ strconv.FormatBool(c.Paired) } data-attention={ strconv.FormatBool(c.NeedsAttention()) }>
+		if c.Paired {
+			@pairedTreeRow(c, c.Deployments[0], sel, false)
+		} else if len(c.Deployments) == 0 {
+			@components.TreeRow(components.TreeRowData{
+				ID:          "tree-config-" + strconv.FormatInt(c.ID(), 10),
+				Depth:       1,
+				Href:        components.GamesTreeURL(SelectionKey(components.LevelConfig, c.ID())),
+				SelectAttrs: treeSelectAttrsWithKey(components.LevelConfig, c.ID()),
+				Selected:    sel.Kind == components.LevelConfig && sel.ID == c.ID(),
+				Dashed:      true,
+				Label:       configLabel(c, sel),
+				Detail:      configDetail(c),
+				Action:      configDeployAction(c, "Deploy to a server", "btn btn-sm btn-soft btn-success"),
+			})
+		} else {
+			@components.TreeRow(components.TreeRowData{
+				ID:          "tree-config-" + strconv.FormatInt(c.ID(), 10),
+				Depth:       1,
+				Href:        components.GamesTreeURL(SelectionKey(components.LevelConfig, c.ID())),
+				SelectAttrs: treeSelectAttrsWithKey(components.LevelConfig, c.ID()),
+				Selected:    sel.Kind == components.LevelConfig && sel.ID == c.ID(),
+				Expandable:  true,
+				Ancestor:    sel.Kind == components.LevelDeployment && sel.InConfig(c),
+				Label:       configLabel(c, sel),
+				Detail:      configDetail(c),
+			}) {
+				for _, d := range c.Deployments {
+					@deploymentTreeRow(d, sel, false)
+				}
+				@configDeployAction(c, "Deploy "+c.Config.GetName()+" to another server", "btn btn-sm btn-ghost")
+			}
+		}
+	</div>
+}
+
+templ deploymentLabel(d TreeDeploymentRow, onPath bool) {
+	@treeLevelLabel(components.LevelDeployment, d.HostName(), onPath)
+	@components.StatusBadge(d.Status)
+}
+
+templ deploymentDetail(d TreeDeploymentRow) {
+	if text := d.DetailText(time.Now()); text != "" {
+		<span>{ text }</span>
+	}
+	if d.Status != "running" {
+		@overridesBadge(d)
+	}
+}
+
+// deploymentAside is the connect address and its copy button while running,
+// then the override count, matching the wireframe's order.
+templ deploymentAside(d TreeDeploymentRow) {
+	@components.ConnectAddressInline(d.Connect)
+	@overridesBadge(d)
+}
+
+templ overridesBadge(d TreeDeploymentRow) {
+	if d.OverrideCount > 0 {
+		<span class="badge badge-sm badge-soft badge-accent">{ pluralize(d.OverrideCount, "override", "overrides") }</span>
+	}
+}
+
+func deploymentAsideSlot(d TreeDeploymentRow) templ.Component {
+	if d.Status != "running" {
+		return nil
+	}
+	return deploymentAside(d)
+}
+
+func deploymentActionSlot(d TreeDeploymentRow) templ.Component {
+	if d.RowAction() == "" {
+		return nil
+	}
+	return deploymentRowAction(d)
+}
+
+// deploymentRowAction is the row's one action: it posts without swapping
+// the tree, shows a spinner while in flight, and reports through a toast.
+templ deploymentRowAction(d TreeDeploymentRow) {
+	<form
+		method="post"
+		action={ templ.SafeURL(DeploymentActionURL(d.ID(), d.RowAction())) }
+		hx-post={ DeploymentActionURL(d.ID(), d.RowAction()) }
+		hx-swap="none"
+		hx-indicator={ "#" + treePendingID(d.ID()) }
+		if d.RowAction() == TreeActionStop {
+			hx-confirm={ "Stop " + d.HostName() + "? Anyone connected is disconnected." }
+		}
+		class="relative"
+	>
+		<input type="hidden" name="from" value={ GamesTreeRowFrom }/>
+		<span class="absolute right-full top-1/2 mr-2 -translate-y-1/2">
+			@components.PendingIndicator(treePendingID(d.ID()))
+		</span>
+		<button type="submit" class={ treeActionClass(d.RowAction()) } data-control={ d.RowAction() }>{ treeActionLabel(d.RowAction()) }</button>
+	</form>
+}
+
+// deploymentTreeRow is one deployment under an unpaired config. Its wrapper
+// id is the live refresh's swap target.
+templ deploymentTreeRow(d TreeDeploymentRow, sel TreeSelection, oob bool) {
+	<div
+		id={ treeDeploymentRowID(d.ID()) }
+		data-row="deployment"
+		data-id={ strconv.FormatInt(d.ID(), 10) }
+		data-status={ d.Status }
+		data-attention={ strconv.FormatBool(d.NeedsAttention()) }
+		if oob {
+			hx-swap-oob="true"
+		}
+	>
+		@components.TreeRow(components.TreeRowData{
+			ID:          "tree-deployment-" + strconv.FormatInt(d.ID(), 10),
+			Depth:       2,
+			Href:        components.GamesTreeURL(SelectionKey(components.LevelDeployment, d.ID())),
+			SelectAttrs: treeSelectAttrsWithKey(components.LevelDeployment, d.ID()),
+			Selected:    sel.Kind == components.LevelDeployment && sel.ID == d.ID(),
+			Dashed:      d.NeverStarted(),
+			Label:       deploymentLabel(d, sel.Kind == components.LevelDeployment && sel.ID == d.ID()),
+			Detail:      deploymentDetail(d),
+			Aside:       deploymentAsideSlot(d),
+			Action:      deploymentActionSlot(d),
+		})
+	</div>
+}
+
+templ pairedLabel(c TreeConfigRow, d TreeDeploymentRow, onPath bool) {
+	@treeLevelLabel(components.LevelConfig, c.Config.GetName(), onPath)
+	<span class="badge badge-sm badge-ghost" title="Only deployment of this config: shown as one row">Paired</span>
+	@deploymentLabel(d, onPath)
+}
+
+// pairedTreeRow renders a config with exactly one deployment as one row,
+// selecting the deployment.
+templ pairedTreeRow(c TreeConfigRow, d TreeDeploymentRow, sel TreeSelection, oob bool) {
+	<div
+		id={ treeDeploymentRowID(d.ID()) }
+		data-row="deployment"
+		data-id={ strconv.FormatInt(d.ID(), 10) }
+		data-status={ d.Status }
+		data-attention={ strconv.FormatBool(d.NeedsAttention()) }
+		if oob {
+			hx-swap-oob="true"
+		}
+	>
+		@components.TreeRow(components.TreeRowData{
+			ID:          "tree-deployment-" + strconv.FormatInt(d.ID(), 10),
+			Depth:       1,
+			Href:        components.GamesTreeURL(SelectionKey(components.LevelDeployment, d.ID())),
+			SelectAttrs: treeSelectAttrsWithKey(components.LevelDeployment, d.ID()),
+			Selected:    sel.InConfig(c),
+			Dashed:      d.NeverStarted(),
+			Label:       pairedLabel(c, d, sel.InConfig(c)),
+			Detail:      deploymentDetail(d),
+			Aside:       deploymentAsideSlot(d),
+			Action:      deploymentActionSlot(d),
+		})
+	</div>
+}

@@ -120,3 +120,21 @@ func TestTimeAgo_Render(t *testing.T) {
 		t.Errorf("zero TimeAgoUnix = %q", b.String())
 	}
 }
+
+func TestRelativeTimeShort(t *testing.T) {
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	for ago, want := range map[time.Duration]string{
+		30 * time.Second:   "just now",
+		12 * time.Minute:   "12m ago",
+		3 * time.Hour:      "3h ago",
+		3 * 24 * time.Hour: "3d ago",
+		-5 * time.Minute:   "in 5m",
+	} {
+		if got := RelativeTimeShort(now.Add(-ago), now); got != want {
+			t.Errorf("RelativeTimeShort(-%v) = %q, want %q", ago, got, want)
+		}
+	}
+	if got := RelativeTimeShort(time.Time{}, now); got != "Never" {
+		t.Errorf("zero time = %q, want Never", got)
+	}
+}

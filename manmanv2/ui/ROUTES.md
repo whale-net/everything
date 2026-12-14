@@ -42,7 +42,7 @@ Columns:
 | `/api/live/deployments` | GET | `handleDeploymentsLiveSSE` | Per-deployment live row status stream | SSE | internal fragment kept (Games tree live badges, [10-fleet](design/wireframes-spa/screens/10-fleet.html)) |
 | `/activity` | GET | `handleActivity` | Fleet Live now / History | page | Activity, [40-activity](design/wireframes-spa/screens/40-activity.html) |
 | `/api/live/activity` | GET | `handleActivityLiveSSE` | Fleet-wide live status stream | SSE | internal fragment kept (Activity live list, [40-activity](design/wireframes-spa/screens/40-activity.html)) |
-| `/games` | GET | `handleGamesTree` | Games tree; `sel=game:N\|config:N\|deployment:N` selects the quick look, `pane=1` returns only the pane | page | Games tree, [10-fleet](design/wireframes-spa/screens/10-fleet.html) (empty state [13-fleet-none](design/wireframes-spa/screens/13-fleet-none.html)) |
+| `/games` | GET | `handleGamesTree` | Games tree; `filter=running\|attention` narrows it (the top-bar counts link here), `sel=game:N\|config:N\|deployment:N` selects the quick look, `pane=1` returns only the pane, `live=1` returns the rows' out-of-band status refresh the tree polls | page | Games tree, [10-fleet](design/wireframes-spa/screens/10-fleet.html) (empty state [13-fleet-none](design/wireframes-spa/screens/13-fleet-none.html)) |
 | `/games/new` | GET | `handleGameNew` | New-game form | fragment | Games tree header "Add game", [10-fleet](design/wireframes-spa/screens/10-fleet.html) |
 | `/games/create` | POST | `handleGameCreate` | Create game | mutation | Games tree header "Add game", [10-fleet](design/wireframes-spa/screens/10-fleet.html) |
 | `/games/` | GET, POST, DELETE | `handleGameDetail` | Game detail page and game/config sub-routes (see below) | page | Game page, [15-game](design/wireframes-spa/screens/15-game.html); quick look [14-fleet-game](design/wireframes-spa/screens/14-fleet-game.html) |
@@ -278,3 +278,9 @@ the `/` catch-all and 404):
   [10-fleet](design/wireframes-spa/screens/10-fleet.html)).
 - `GET /api/dashboard-sessions` -- Dashboard running sessions; superseded by
   Activity Live now ([40-activity](design/wireframes-spa/screens/40-activity.html)).
+
+Retired with the legacy flat Games list:
+
+- Legacy Games list (`handleGames`, `pages.Games`) -- never registered once
+  `/games` became the Games tree; superseded by the Games tree and its filter
+  bar ([10-fleet](design/wireframes-spa/screens/10-fleet.html)).

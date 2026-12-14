@@ -182,8 +182,62 @@ func TestTreeRow_CaretRotationFollowsAriaExpanded(t *testing.T) {
 		if strings.Contains(out, "x-bind:class") {
 			t.Errorf("collapsed=%v: caret class bound reactively on top of static classes", collapsed)
 		}
-		if !strings.Contains(out, `class="group btn`) || !strings.Contains(out, "group-aria-[expanded=false]:-rotate-90") {
+		if !strings.Contains(out, `class="group cursor-pointer"`) || !strings.Contains(out, "group-aria-[expanded=false]:-rotate-90") {
 			t.Errorf("collapsed=%v: caret not driven by the button's aria-expanded: %s", collapsed, out)
 		}
+	}
+}
+
+func renderTreeRow(t *testing.T, row TreeRowData) string {
+	t.Helper()
+	var b strings.Builder
+	if err := TreeRow(row).Render(context.Background(), &b); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+func TestTreeRow_AsideOutsideSelectLink(t *testing.T) {
+	html := renderTreeRow(t, TreeRowData{
+		ID: "d1", Href: "/games?sel=deployment:1", Label: textSlot("host-01"),
+		Aside: textSlot("ASIDE"), Action: textSlot("ACTION"),
+	})
+	link := regexp.MustCompile(`(?s)<a [^>]*data-tree-select.*?</a>`).FindString(html)
+	if !strings.Contains(link, "host-01") || strings.Contains(link, "ASIDE") {
+		t.Errorf("label belongs inside the link and the aside outside it, link: %s", link)
+	}
+	if !(strings.Index(html, "</a>") < strings.Index(html, "ASIDE") && strings.Index(html, "ASIDE") < strings.Index(html, "ACTION")) {
+		t.Errorf("expected link, then aside, then action: %s", html)
+	}
+	if !strings.Contains(link, `class="contents"`) {
+		t.Errorf("the link must not box its content, so label, detail and aside share one line: %s", link)
+	}
+}
+
+func TestTreeRow_AttentionAndAncestor(t *testing.T) {
+	plain := renderTreeRow(t, TreeRowData{ID: "a", Href: "/x"})
+	if !strings.Contains(plain, `data-border="border-base-300"`) || !strings.Contains(plain, "border-base-300 bg-base-100") {
+		t.Errorf("plain row: %s", plain)
+	}
+	attn := renderTreeRow(t, TreeRowData{ID: "b", Href: "/x", Attention: true, Ancestor: true})
+	if !strings.Contains(attn, `data-border="border-error/40"`) || !strings.Contains(attn, "border-error/40 bg-base-200") {
+		t.Errorf("attention ancestor row: %s", attn)
+	}
+	sel := renderTreeRow(t, TreeRowData{ID: "c", Href: "/x", Attention: true, Selected: true})
+	if !strings.Contains(sel, "border-primary bg-primary/10") || strings.Contains(sel, "border-error/40 bg") {
+		t.Errorf("selection wins over attention: %s", sel)
+	}
+	// Client-side selection recomputes the ancestor shading along the new path.
+	if !strings.Contains(treeSelectData, "row.dataset.border") || !strings.Contains(treeSelectData, "path.has(row)") {
+		t.Error("select() does not restore borders or ancestor shading")
+	}
+}
+
+func TestTreeRow_Dashed(t *testing.T) {
+	if html := renderTreeRow(t, TreeRowData{ID: "c1", Href: "/x", Dashed: true}); !strings.Contains(html, "border-dashed") {
+		t.Errorf("Dashed rows draw a dashed border: %s", html)
+	}
+	if html := renderTreeRow(t, TreeRowData{ID: "c2", Href: "/x"}); strings.Contains(html, "border-dashed") {
+		t.Errorf("rows are solid by default")
 	}
 }

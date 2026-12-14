@@ -51,10 +51,6 @@ var legacyLayoutRef = regexp.MustCompile(`(?:@|components\.)(?:Layout|HeroHeader
 
 // allowlistA: files still carrying banned classes (Check A).
 var allowlistA = map[string]bool{
-	// Games tree rows/filter bar
-	"pages/games.templ": true,
-
-
 	// Quick-look panes
 	"pages/games_tree.templ": true,
 
@@ -129,10 +125,6 @@ var allowlistA = map[string]bool{
 
 // allowlistB: files still referencing components.Layout or HeroHeader (Check B).
 var allowlistB = map[string]bool{
-	// Games tree rows/filter bar
-	"pages/games.templ": true,
-
-
 	// Game page
 	"pages/game_form.templ": true,
 

@@ -2,6 +2,7 @@ package components
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -149,5 +150,20 @@ func TestConnectAddressDisplay_Unavailable(t *testing.T) {
 	}
 	if strings.Contains(html, "Copy connect address") {
 		t.Errorf("expected no copy control when unavailable, got %q", html)
+	}
+}
+
+func TestConnectAddressInline_AddressIsTheCopyButton(t *testing.T) {
+	var b strings.Builder
+	view := ConnectAddressView{Addresses: []ConnectAddress{{Address: "203.0.113.7:2456", Protocol: "UDP"}}}
+	if err := ConnectAddressInline(view).Render(context.Background(), &b); err != nil {
+		t.Fatal(err)
+	}
+	html := b.String()
+	if !regexp.MustCompile(`<button[^>]*title="Copy connect address"[^>]*>203\.0\.113\.7:2456</button>`).MatchString(html) {
+		t.Errorf("address should be a one-click copy button: %s", html)
+	}
+	if strings.Contains(html, "UDP") {
+		t.Errorf("inline form drops the protocol label: %s", html)
 	}
 }
