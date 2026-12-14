@@ -68,6 +68,7 @@ go_test(
     timeout = "long",
     srcs = [
         "convergence_integration_test.go",
+        "firmware_report_integration_test.go",
         "placement_integration_test.go",
         "testdb_integration_test.go",
     ],
