@@ -79,7 +79,7 @@ func (s *ArtifactServer) RecordFirmwareArtifact(ctx context.Context, req *pb.Rec
 		switch {
 		case err == nil:
 			if existing.ImageSHA256 != req.ImageSha256 {
-				return status.Errorf(codes.AlreadyExists, "build %d already recorded with a different image_sha256", req.BuildNumber)
+				return status.Errorf(codes.AlreadyExists, "build %d already recorded with image_sha256 %s; refusing different image_sha256 %s", req.BuildNumber, existing.ImageSHA256, req.ImageSha256)
 			}
 			art, gerr := r.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{ArtifactID: existing.ArtifactID})
 			if gerr != nil {
