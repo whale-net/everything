@@ -754,7 +754,7 @@ templ backupConfigActionRow(backupConfigID int64, items []*manmanpb.BackupConfig
 // backupConfigActionAddForm is the FR13 "add an existing Action at a chosen
 // position" control: the Action picker reuses the same fleet of Actions
 // usable at this BackupConfig's owning GameConfig
-// (handlers_actions.go's categorizeActions posture, minus anything already
+// (as the config actions editor lists them, minus anything already
 // attached) that handlers_backups_fleet.go's buildBackupConfigActionsData
 // resolves -- never a create-a-new-Action form (FR11, C30). Position is a
 // 1-based select for readability; its value is already the 0-based

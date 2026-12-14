@@ -38,6 +38,7 @@ go_test(
     name = "grpcauth_test",
     srcs = [
         "auth_test.go",
+        "credentials_optional_test.go",
         "delegatedgrant_authcode_test.go",
         "delegatedgrant_revoke_test.go",
         "delegatedgrant_test.go",

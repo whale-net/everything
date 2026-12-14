@@ -40,9 +40,20 @@ func run() int {
 	}
 	defer pool.Close()
 
+	signer, err := newSigner()
+	if err != nil {
+		logger.Error("signer init failed", "error", err)
+		return 1
+	}
+	cfg := TokenConfig{
+		Issuer:           getEnv("TOKEN_ISSUER", "leaflab-device-api"),
+		ResourceServerID: getEnv("MQTT_RESOURCE_SERVER_ID", "rabbitmq"),
+		Vhost:            getEnv("MQTT_VHOST", "*"),
+	}
+
 	srv := &http.Server{
 		Addr:              fmt.Sprintf("%s:%s", getEnv("HOST", "0.0.0.0"), getEnv("PORT", "8080")),
-		Handler:           NewServer(NewPostgresStore(pool)).Handler(),
+		Handler:           NewServer(NewPostgresStore(pool), signer, cfg).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	errc := make(chan error, 1)
@@ -68,4 +79,19 @@ func getEnv(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// newSigner picks OpenBao transit when OPENBAO_ADDR is set, else an
+// in-process dev signer (keys regenerate on restart).
+func newSigner() (Signer, error) {
+	if addr := os.Getenv("OPENBAO_ADDR"); addr != "" {
+		return &TransitSigner{
+			Addr:  addr,
+			Token: os.Getenv("OPENBAO_TOKEN"),
+			Mount: getEnv("OPENBAO_TRANSIT_MOUNT", "transit"),
+			Key:   getEnv("OPENBAO_TRANSIT_KEY", "leaflab-mqtt-jwt"),
+		}, nil
+	}
+	logging.Get("main").Warn("OPENBAO_ADDR unset: using in-process dev signer")
+	return NewLocalSigner()
 }

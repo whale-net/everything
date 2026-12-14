@@ -47,6 +47,8 @@ jobs:
         id: download_tools
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: tools/release_helper_go
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: ${{ (inputs.use_source_tools == true || inputs.use_source_tools == 'true') && 'source' || 'published' }}
           target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
       
@@ -58,6 +60,7 @@ jobs:
       - name: Run cleanup (dry-run)
         if: ${{ inputs.dry_run }}
         env:
+          RELEASE_HELPER: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/release_helper_go'] }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -71,6 +74,7 @@ jobs:
       - name: Run cleanup (real mode)
         if: ${{ !inputs.dry_run }}
         env:
+          RELEASE_HELPER: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/release_helper_go'] }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
           GITHUB_REPOSITORY: ${{ github.repository }}

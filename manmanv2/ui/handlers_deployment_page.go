@@ -141,6 +141,12 @@ func (app *App) buildDeploymentPageData(ctx context.Context, sgc *manmanpb.Serve
 		return data, err
 	}
 	data.Volumes = volumes
+
+	if resp, err := app.grpc.ListConfigurationStrategies(ctx, &manmanpb.ListConfigurationStrategiesRequest{GameId: gameID}); err != nil {
+		log.Printf("Warning: deployment page %d: list configuration strategies: %v", sgcID, err)
+	} else {
+		data.Files = configFileEntries(resp.GetStrategies())
+	}
 	return data, nil
 }
 

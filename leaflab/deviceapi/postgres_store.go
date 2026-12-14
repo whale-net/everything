@@ -107,3 +107,15 @@ func (p *PostgresStore) enrolTx(ctx context.Context, req EnrolRequest, code *enr
 	}
 	return boardID, nil
 }
+
+// Authenticate accepts only the board's current (valid_to IS NULL) credential.
+func (p *PostgresStore) Authenticate(ctx context.Context, deviceID, credential string) error {
+	var one int
+	err := p.pool.QueryRow(ctx, `SELECT 1 FROM device_credential dc JOIN board b ON b.board_id = dc.board_id
+		WHERE b.device_id = $1 AND dc.credential_hash = $2 AND dc.valid_to IS NULL`,
+		deviceID, hashCredential(credential)).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrRefused
+	}
+	return err
+}

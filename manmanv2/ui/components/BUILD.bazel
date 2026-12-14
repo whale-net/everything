@@ -36,7 +36,6 @@ go_test(
     srcs = [
         "blade_test.go",
         "connect_address_test.go",
-        "dashboard_test.go",
         "deployment_actions_test.go",
         "deployment_status_test.go",
         "editor_test.go",

@@ -1,0 +1,354 @@
+package pages
+
+import (
+	"strconv"
+
+	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
+)
+
+// ActionRowKind distinguishes rows owned by the edited level from inherited
+// game actions shown at config level.
+type ActionRowKind string
+
+const (
+	ActionRowOwn       ActionRowKind = "own"
+	ActionRowInherited ActionRowKind = "inherited"
+)
+
+// ActionIconOption is one Font Awesome icon choice for the icon select.
+type ActionIconOption struct {
+	Class string
+	Label string
+}
+
+// ActionEditorRow is one row of the actions editor, in display order.
+type ActionEditorRow struct {
+	Kind ActionRowKind
+	// GameActionID and GameAction are set for inherited rows only.
+	GameActionID int64
+	GameAction   *manmanpb.ActionDefinition
+	Hidden       bool
+	// Action is an own action, or an inherited row's override (nil when not
+	// overridden).
+	Action  *manmanpb.ActionDefinition
+	Deleted bool
+}
+
+// Overridden reports whether an inherited row carries a config override.
+func (r ActionEditorRow) Overridden() bool {
+	return r.Kind == ActionRowInherited && r.Action != nil
+}
+
+// Name is the row's action name.
+func (r ActionEditorRow) Name() string {
+	if r.Kind == ActionRowInherited {
+		return r.GameAction.GetName()
+	}
+	return r.Action.GetName()
+}
+
+// Label is the row's display label, falling back to its name.
+func (r ActionEditorRow) Label() string {
+	label := r.Action.GetLabel()
+	if label == "" {
+		label = r.GameAction.GetLabel()
+	}
+	if label == "" {
+		label = r.Name()
+	}
+	if label == "" {
+		return "New action"
+	}
+	return label
+}
+
+// ActionsEditorData is the actions editor for one owner's action scope.
+type ActionsEditorData struct {
+	Level        components.Level // LevelGame or LevelConfig
+	GameID       int64
+	ConfigID     int64
+	EntityName   string
+	LevelPath    []components.LevelPathItem
+	Frame        components.EditorFrameData
+	Rows         []ActionEditorRow
+	FieldTypes   []string
+	ButtonStyles []string
+	IconOptions  []ActionIconOption
+}
+
+func (d ActionsEditorData) levelLabel() string {
+	if d.Level == components.LevelConfig {
+		return "Config"
+	}
+	return "Game"
+}
+
+func (d ActionsEditorData) hasInherited() bool {
+	for _, r := range d.Rows {
+		if r.Kind == ActionRowInherited {
+			return true
+		}
+	}
+	return false
+}
+
+// actionRowField is the posted form name of a row-level field.
+func actionRowField(i int, name string) string {
+	return "row." + strconv.Itoa(i) + "." + name
+}
+
+// actionAttr is the posted form name of a row's action attribute.
+func actionAttr(i int, name string) string {
+	return actionRowField(i, "a."+name)
+}
+
+// actionInputAttr is the posted form name of an input field attribute.
+func actionInputAttr(i, j int, name string) string {
+	return actionRowField(i, "f."+strconv.Itoa(j)+"."+name)
+}
+
+// actionOptionAttr is the posted form name of an input option attribute.
+func actionOptionAttr(i, j, k int, name string) string {
+	return actionRowField(i, "f."+strconv.Itoa(j)+".o."+strconv.Itoa(k)+"."+name)
+}
+
+func actionOp(op string, idx ...int) string {
+	for _, n := range idx {
+		op += ":" + strconv.Itoa(n)
+	}
+	return op
+}
+
+func formatFloat(v float64) string {
+	if v == 0 {
+		return ""
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func formatInt32(v int32) string {
+	if v == 0 {
+		return ""
+	}
+	return strconv.FormatInt(int64(v), 10)
+}
+
+// ActionsEditor is the full actions editor page.
+templ ActionsEditor(layoutData components.LayoutData, data ActionsEditorData) {
+	@components.Layout(layoutData) {
+		@components.LevelPath(data.LevelPath)
+		<h1 class="text-2xl font-bold text-base-content mb-1">Actions - { data.EntityName }</h1>
+		<p class="text-sm text-base-content/60 mb-4">The order here is the order on every deployment. The whole list saves together as one version.</p>
+		@ActionsEditorForm(data)
+	}
+}
+
+// ActionsEditorForm is the swappable editor form for one action scope.
+templ ActionsEditorForm(data ActionsEditorData) {
+	@components.EditorFrame(data.Frame) {
+		<div class="flex items-center gap-2 mb-2">
+			<span class="text-sm text-base-content/60">v{ strconv.FormatInt(data.Frame.Version, 10) }</span>
+			if data.hasInherited() {
+				<span class="text-xs text-base-content/60">Inherited game actions can be overridden or hidden on this config.</span>
+			}
+			<button type="submit" name="op" value="add_action" class="btn btn-sm btn-primary ml-auto" data-action-op="add_action">Add action</button>
+		</div>
+		if len(data.Rows) == 0 {
+			<p class="text-sm text-base-content/60" data-actions-editor-empty>No actions yet.</p>
+		}
+		<ol class="flex flex-col gap-2" data-actions-editor-rows>
+			for i, row := range data.Rows {
+				@actionEditorRow(data, i, len(data.Rows), row)
+			}
+		</ol>
+	}
+}
+
+templ actionEditorRow(data ActionsEditorData, i, n int, row ActionEditorRow) {
+	<li
+		class={ "card card-border bg-base-100", templ.KV("opacity-60", row.Deleted || row.Hidden) }
+		data-action-row={ strconv.Itoa(i) }
+		data-action-row-kind={ string(row.Kind) }
+		data-action-name={ row.Name() }
+	>
+		<input type="hidden" name="row" value={ strconv.Itoa(i) }/>
+		<input type="hidden" name={ actionRowField(i, "kind") } value={ string(row.Kind) }/>
+		<div class="card-body p-3 gap-2">
+			<div class="flex flex-wrap items-center gap-2">
+				<div class="join">
+					<button type="submit" name="op" value={ actionOp("up", i) } class="btn btn-xs btn-ghost join-item" disabled?={ i == 0 } aria-label="Move up">↑</button>
+					<button type="submit" name="op" value={ actionOp("down", i) } class="btn btn-xs btn-ghost join-item" disabled?={ i == n-1 } aria-label="Move down">↓</button>
+				</div>
+				<span class="font-medium">{ row.Label() }</span>
+				if row.Name() != "" {
+					<span class="font-mono text-xs text-base-content/60">{ row.Name() }</span>
+				}
+				if row.Kind == ActionRowInherited {
+					if row.Overridden() {
+						<span class="badge badge-sm badge-soft badge-primary" data-action-badge="overridden">Overridden here</span>
+					} else {
+						<span class="badge badge-sm badge-ghost" data-action-badge="game-default">Game default</span>
+					}
+					if row.Hidden {
+						<span class="badge badge-sm badge-soft badge-warning" data-action-badge="hidden">Hidden here</span>
+					}
+				} else {
+					<span class="badge badge-sm badge-soft badge-info" data-action-badge="own">{ data.levelLabel() }</span>
+					if row.Deleted {
+						<span class="badge badge-sm badge-soft badge-error" data-action-badge="deleted">Deleted on save</span>
+					}
+				}
+				<div class="ml-auto flex items-center gap-2">
+					if row.Kind == ActionRowInherited {
+						<label class="label text-sm cursor-pointer">
+							<input type="checkbox" class="checkbox checkbox-sm" name={ actionRowField(i, "hidden") } value="true" checked?={ row.Hidden }/>
+							Hide on this config
+						</label>
+						if row.Overridden() {
+							<button type="submit" name="op" value={ actionOp("revert", i) } class="btn btn-xs btn-ghost">Revert to game</button>
+						} else {
+							<button type="submit" name="op" value={ actionOp("override", i) } class="btn btn-xs btn-soft btn-primary">Override</button>
+						}
+					} else {
+						<label class="label text-sm cursor-pointer">
+							<input type="checkbox" class="checkbox checkbox-sm checkbox-error" name={ actionRowField(i, "deleted") } value="true" checked?={ row.Deleted }/>
+							Delete
+						</label>
+					}
+				</div>
+			</div>
+			if row.Kind == ActionRowInherited {
+				<input type="hidden" name={ actionRowField(i, "game_action_id") } value={ strconv.FormatInt(row.GameActionID, 10) }/>
+				<input type="hidden" name={ actionRowField(i, "game_name") } value={ row.GameAction.GetName() }/>
+				<input type="hidden" name={ actionRowField(i, "game_label") } value={ row.GameAction.GetLabel() }/>
+				<input type="hidden" name={ actionRowField(i, "game_command") } value={ row.GameAction.GetCommandTemplate() }/>
+				<p class="text-xs text-base-content/60">Game version: <code class="font-mono">{ row.GameAction.GetCommandTemplate() }</code></p>
+			}
+			if row.Action != nil {
+				if row.Overridden() {
+					<input type="hidden" name={ actionRowField(i, "overridden") } value="true"/>
+				}
+				<details class="collapse collapse-arrow bg-base-200" open?={ row.Action.GetActionId() == 0 }>
+					<summary class="collapse-title text-sm font-medium min-h-0 py-2">Edit action</summary>
+					<div class="collapse-content">
+						@actionFields(data, i, row)
+					</div>
+				</details>
+			}
+		</div>
+	</li>
+}
+
+templ actionFields(data ActionsEditorData, i int, row ActionEditorRow) {
+	<input type="hidden" name={ actionAttr(i, "action_id") } value={ strconv.FormatInt(row.Action.GetActionId(), 10) }/>
+	<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+		if row.Kind == ActionRowOwn {
+			<label class="form-control">
+				<span class="label-text text-xs">Name (unique identifier)</span>
+				<input type="text" class="input input-sm input-bordered w-full font-mono" name={ actionAttr(i, "name") } value={ row.Action.GetName() } placeholder="e.g. save_world"/>
+			</label>
+		}
+		<label class="form-control">
+			<span class="label-text text-xs">Button label</span>
+			<input type="text" class="input input-sm input-bordered w-full" name={ actionAttr(i, "label") } value={ row.Action.GetLabel() }/>
+		</label>
+		<label class="form-control md:col-span-2">
+			<span class="label-text text-xs">Description</span>
+			<input type="text" class="input input-sm input-bordered w-full" name={ actionAttr(i, "description") } value={ row.Action.GetDescription() }/>
+		</label>
+		<label class="form-control md:col-span-2">
+			<span class="label-text text-xs">Command template</span>
+			<textarea class="textarea textarea-sm textarea-bordered w-full font-mono" rows="2" name={ actionAttr(i, "command_template") }>{ row.Action.GetCommandTemplate() }</textarea>
+			<span class="text-xs text-base-content/60">Sent to the server console. Each parameter below is { "{{ .name }}" } here.</span>
+		</label>
+		<label class="form-control">
+			<span class="label-text text-xs">Group</span>
+			<input type="text" class="input input-sm input-bordered w-full" name={ actionAttr(i, "group_name") } value={ row.Action.GetGroupName() }/>
+		</label>
+		<label class="form-control">
+			<span class="label-text text-xs">Button style</span>
+			<select class="select select-sm select-bordered w-full" name={ actionAttr(i, "button_style") }>
+				for _, style := range data.ButtonStyles {
+					<option value={ style } selected?={ style == row.Action.GetButtonStyle() }>{ style }</option>
+				}
+			</select>
+		</label>
+		<label class="form-control">
+			<span class="label-text text-xs">Icon</span>
+			<select class="select select-sm select-bordered w-full" name={ actionAttr(i, "icon") }>
+				for _, icon := range data.IconOptions {
+					<option value={ icon.Class } selected?={ icon.Class == row.Action.GetIcon() }>{ icon.Label }</option>
+				}
+			</select>
+		</label>
+		<label class="label text-sm cursor-pointer">
+			<input type="checkbox" class="checkbox checkbox-sm" name={ actionAttr(i, "enabled") } value="true" checked?={ row.Action.GetEnabled() }/>
+			Enabled
+		</label>
+		<label class="label text-sm cursor-pointer">
+			<input type="checkbox" class="checkbox checkbox-sm" name={ actionAttr(i, "requires_confirmation") } value="true" checked?={ row.Action.GetRequiresConfirmation() }/>
+			Ask to confirm before running
+		</label>
+		<label class="form-control">
+			<span class="label-text text-xs">Confirmation message</span>
+			<input type="text" class="input input-sm input-bordered w-full" name={ actionAttr(i, "confirmation_message") } value={ row.Action.GetConfirmationMessage() }/>
+		</label>
+	</div>
+	<div class="mt-3">
+		<div class="flex items-center gap-2 mb-2">
+			<span class="text-sm font-semibold">Parameters</span>
+			<button type="submit" name="op" value={ actionOp("add_field", i) } class="btn btn-xs btn-ghost">Add parameter</button>
+		</div>
+		for j, f := range row.Action.GetInputFields() {
+			@actionInputField(data, i, j, f)
+		}
+	</div>
+}
+
+templ actionInputField(data ActionsEditorData, i, j int, f *manmanpb.ActionInputField) {
+	<div class="rounded-box border border-base-300 p-2 mb-2" data-action-input={ strconv.Itoa(j) }>
+		<input type="hidden" name={ actionRowField(i, "f") } value={ strconv.Itoa(j) }/>
+		<input type="hidden" name={ actionInputAttr(i, j, "field_id") } value={ strconv.FormatInt(f.GetFieldId(), 10) }/>
+		<div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+			<input type="text" class="input input-xs input-bordered font-mono" name={ actionInputAttr(i, j, "name") } value={ f.GetName() } placeholder="name"/>
+			<input type="text" class="input input-xs input-bordered" name={ actionInputAttr(i, j, "label") } value={ f.GetLabel() } placeholder="Label"/>
+			<select class="select select-xs select-bordered" name={ actionInputAttr(i, j, "field_type") }>
+				for _, t := range data.FieldTypes {
+					<option value={ t } selected?={ t == f.GetFieldType() }>{ t }</option>
+				}
+			</select>
+			<input type="text" class="input input-xs input-bordered" name={ actionInputAttr(i, j, "default_value") } value={ f.GetDefaultValue() } placeholder="Default"/>
+			<input type="text" class="input input-xs input-bordered" name={ actionInputAttr(i, j, "placeholder") } value={ f.GetPlaceholder() } placeholder="Placeholder"/>
+			<input type="text" class="input input-xs input-bordered" name={ actionInputAttr(i, j, "help_text") } value={ f.GetHelpText() } placeholder="Help text"/>
+			<input type="text" class="input input-xs input-bordered font-mono" name={ actionInputAttr(i, j, "pattern") } value={ f.GetPattern() } placeholder="Pattern"/>
+			<label class="label text-xs cursor-pointer">
+				<input type="checkbox" class="checkbox checkbox-xs" name={ actionInputAttr(i, j, "required") } value="true" checked?={ f.GetRequired() }/>
+				Required
+			</label>
+			<input type="number" step="any" class="input input-xs input-bordered" name={ actionInputAttr(i, j, "min_value") } value={ formatFloat(f.GetMinValue()) } placeholder="Min value"/>
+			<input type="number" step="any" class="input input-xs input-bordered" name={ actionInputAttr(i, j, "max_value") } value={ formatFloat(f.GetMaxValue()) } placeholder="Max value"/>
+			<input type="number" class="input input-xs input-bordered" name={ actionInputAttr(i, j, "min_length") } value={ formatInt32(f.GetMinLength()) } placeholder="Min length"/>
+			<input type="number" class="input input-xs input-bordered" name={ actionInputAttr(i, j, "max_length") } value={ formatInt32(f.GetMaxLength()) } placeholder="Max length"/>
+		</div>
+		<div class="flex flex-col gap-1 mt-2 pl-4">
+			for k, o := range f.GetOptions() {
+				<div class="flex items-center gap-2" data-action-option={ strconv.Itoa(k) }>
+					<input type="hidden" name={ actionInputAttr(i, j, "o") } value={ strconv.Itoa(k) }/>
+					<input type="hidden" name={ actionOptionAttr(i, j, k, "option_id") } value={ strconv.FormatInt(o.GetOptionId(), 10) }/>
+					<input type="text" class="input input-xs input-bordered font-mono" name={ actionOptionAttr(i, j, k, "value") } value={ o.GetValue() } placeholder="value"/>
+					<input type="text" class="input input-xs input-bordered" name={ actionOptionAttr(i, j, k, "label") } value={ o.GetLabel() } placeholder="Label"/>
+					<label class="label text-xs cursor-pointer">
+						<input type="checkbox" class="checkbox checkbox-xs" name={ actionOptionAttr(i, j, k, "is_default") } value="true" checked?={ o.GetIsDefault() }/>
+						Default
+					</label>
+					<button type="submit" name="op" value={ actionOp("remove_option", i, j, k) } class="btn btn-xs btn-ghost">Remove</button>
+				</div>
+			}
+			<div class="flex gap-2">
+				<button type="submit" name="op" value={ actionOp("add_option", i, j) } class="btn btn-xs btn-ghost">Add option</button>
+				<button type="submit" name="op" value={ actionOp("remove_field", i, j) } class="btn btn-xs btn-ghost text-error ml-auto">Remove parameter</button>
+			</div>
+		</div>
+	</div>
+}

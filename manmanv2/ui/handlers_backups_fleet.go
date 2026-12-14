@@ -1001,7 +1001,7 @@ func (app *App) renderBackupConfigActionsPanel(w http.ResponseWriter, r *http.Re
 // BackupConfig's current ordered Action attachments (ListBackupConfigActions)
 // plus the "add" picker's available-Actions options -- every Action usable
 // at the BackupConfig's owning GameConfig (local + inherited from its Game,
-// mirroring handlers_actions.go's categorizeActions posture) that is not
+// as the config actions editor lists them) that is not
 // already attached. A resolution failure on the owning GameConfig/Game
 // degrades to an empty picker (logged as a WARNING) rather than failing the
 // whole panel -- the attached-Action list itself, this panel's primary

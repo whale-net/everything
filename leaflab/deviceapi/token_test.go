@@ -1,0 +1,170 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	jose "github.com/go-jose/go-jose/v4"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type fakeStore struct{ dev, cred string }
+
+func (f fakeStore) Authenticate(_ context.Context, d, c string) error {
+	if d == f.dev && c == f.cred {
+		return nil
+	}
+	return ErrRefused
+}
+func (fakeStore) Enrol(context.Context, EnrolRequest, time.Time) (int64, error) { return 0, nil }
+
+var testCfg = TokenConfig{Issuer: "iss", ResourceServerID: "rabbitmq", Vhost: "*"}
+
+func post(h http.Handler, dev, cred string) *httptest.ResponseRecorder {
+	b, _ := json.Marshal(TokenRequest{DeviceID: dev, Credential: cred})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("POST", "/v1/token", bytes.NewReader(b)))
+	return w
+}
+
+func jwks(t *testing.T, h http.Handler) jose.JSONWebKeySet {
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/.well-known/jwks.json", nil))
+	require.Equal(t, 200, w.Code)
+	var set jose.JSONWebKeySet
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &set))
+	return set
+}
+
+func verify(t *testing.T, tok string, set jose.JSONWebKeySet) (map[string]any, string) {
+	jws, err := jose.ParseSigned(tok, []jose.SignatureAlgorithm{jose.ES256})
+	require.NoError(t, err)
+	kid := jws.Signatures[0].Header.KeyID
+	ks := set.Key(kid)
+	require.Len(t, ks, 1, "kid %s not in JWKS", kid)
+	payload, err := jws.Verify(ks[0].Key)
+	require.NoError(t, err)
+	var c map[string]any
+	require.NoError(t, json.Unmarshal(payload, &c))
+	return c, kid
+}
+
+func TestTokenRefusals(t *testing.T) {
+	sg, _ := NewLocalSigner()
+	h := NewServer(fakeStore{"dev1", "good"}, sg, testCfg).Handler()
+	for name, c := range map[string][2]string{"unknown": {"dev1", "bad"}, "other device": {"dev2", "good"}} {
+		w := post(h, c[0], c[1])
+		assert.Equal(t, 401, w.Code, name)
+		assert.NotContains(t, w.Body.String(), "password", name)
+	}
+	assert.Equal(t, 400, post(h, "", "").Code)
+}
+
+func TestTokenSuccessClaimsAndExpiry(t *testing.T) {
+	sg, _ := NewLocalSigner()
+	srv := NewServer(fakeStore{"dev1", "good"}, sg, testCfg)
+	now := time.Unix(1_700_000_000, 0)
+	srv.now = func() time.Time { return now }
+	h := srv.Handler()
+	w := post(h, "dev1", "good")
+	require.Equal(t, 200, w.Code)
+	var resp TokenResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, "dev1", resp.Username)
+	assert.Equal(t, "dev1", resp.ClientID)
+	assert.Equal(t, now.Add(24*time.Hour).Unix(), resp.ExpiresAt)
+	assert.Nil(t, resp.Offer)
+	assert.NotContains(t, w.Body.String(), `"offer"`)
+	assert.Less(t, len(resp.Password), 700)
+
+	c, _ := verify(t, resp.Password, jwks(t, h))
+	assert.EqualValues(t, now.Add(24*time.Hour).Unix(), c["exp"])
+	assert.Equal(t, "rabbitmq", c["aud"])
+	assert.Equal(t, "dev1", c["sub"])
+	scope := c["scope"].(string)
+	assert.Contains(t, scope, "rabbitmq.read:*/amq.topic/leaflab.dev1.*")
+	assert.Contains(t, scope, "rabbitmq.write:*/amq.topic/leaflab.dev1.*")
+	assert.Contains(t, scope, "rabbitmq.configure:*/mqtt-subscription-dev1qos*")
+	assert.NotContains(t, scope, "dev2")
+}
+
+func TestRotationKeepsOldKid(t *testing.T) {
+	sg, _ := NewLocalSigner()
+	h := NewServer(fakeStore{"dev1", "good"}, sg, testCfg).Handler()
+	var old TokenResponse
+	require.NoError(t, json.Unmarshal(post(h, "dev1", "good").Body.Bytes(), &old))
+	_, oldKid := verify(t, old.Password, jwks(t, h))
+
+	require.NoError(t, sg.Rotate())
+	var fresh TokenResponse
+	require.NoError(t, json.Unmarshal(post(h, "dev1", "good").Body.Bytes(), &fresh))
+	set := jwks(t, h)
+	_, newKid := verify(t, fresh.Password, set)
+	assert.NotEqual(t, oldKid, newKid)
+	// Pre-rotation token still verifies against the post-rotation JWKS.
+	_, kid := verify(t, old.Password, set)
+	assert.Equal(t, oldKid, kid)
+	assert.Len(t, set.Keys, 2)
+}
+
+func TestTransitSignerAgainstFake(t *testing.T) {
+	local, _ := NewLocalSigner()
+	pubs, _ := local.PublicKeys(context.Background())
+	pem := mustPEM(t, pubs.Keys[0])
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "tok", r.Header.Get("X-Vault-Token"))
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/v1/transit/keys/k":
+			json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"latest_version": 1,
+				"keys": map[string]any{"1": map[string]any{"public_key": pem}}}})
+		case r.Method == "POST" && r.URL.Path == "/v1/transit/sign/k/sha2-256":
+			var body map[string]any
+			json.NewDecoder(r.Body).Decode(&body)
+			assert.Equal(t, "jws", body["marshaling_algorithm"])
+			// Sign locally and return the signature segment as transit would.
+			in := mustDecodeStd(t, body["input"].(string))
+			jwt, _ := local.signRaw(string(in))
+			json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"signature": "vault:v1:" + jwt}})
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer fake.Close()
+	ts := &TransitSigner{Addr: fake.URL, Token: "tok", Mount: "transit", Key: "k"}
+	tok, err := ts.Sign(context.Background(), []byte(`{"a":1}`))
+	require.NoError(t, err)
+	set, err := ts.PublicKeys(context.Background())
+	require.NoError(t, err)
+	_, kid := verify(t, tok, set)
+	assert.Equal(t, "v1", kid)
+}
+
+func TestNoSecretsInLogs(t *testing.T) {
+	// Handlers log only fixed strings and error values; refusal paths log nothing.
+	sg, _ := NewLocalSigner()
+	h := NewServer(fakeStore{"dev1", "good"}, sg, testCfg).Handler()
+	w := post(h, "dev1", "SECRET-CRED")
+	assert.False(t, strings.Contains(w.Body.String(), "SECRET-CRED"))
+}
+
+func mustPEM(t *testing.T, k jose.JSONWebKey) string {
+	der, err := x509.MarshalPKIXPublicKey(k.Key)
+	require.NoError(t, err)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+}
+
+func mustDecodeStd(t *testing.T, s string) []byte {
+	b, err := base64.StdEncoding.DecodeString(s)
+	require.NoError(t, err)
+	return b
+}

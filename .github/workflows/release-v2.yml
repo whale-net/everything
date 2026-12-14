@@ -169,13 +169,12 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: published
           target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-        env:
-          APP_REGISTRY_ADDRESS: ${{ vars.APP_REGISTRY_ADDRESS }}
-          GRPC_AUTH_TOKEN_URL: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
-          GRPC_AUTH_CLIENT_ID: app-registry-builder-${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-          GRPC_AUTH_CLIENT_SECRET: ${{ secrets.APP_REGISTRY_BUILDER_CLIENT_SECRET }}
 
       - name: Setup Build Environment
         if: steps.acquire-published.outcome != 'success'
@@ -192,6 +191,10 @@ jobs:
         if: steps.acquire-published.outcome != 'success'
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: source
 
       - name: Release Tools Acquisition Summary
@@ -311,13 +314,12 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: ${{ needs.build-release-tools.outputs.source || 'published' }}
           target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-        env:
-          APP_REGISTRY_ADDRESS: ${{ vars.APP_REGISTRY_ADDRESS }}
-          GRPC_AUTH_TOKEN_URL: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
-          GRPC_AUTH_CLIENT_ID: app-registry-builder-${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-          GRPC_AUTH_CLIENT_SECRET: ${{ secrets.APP_REGISTRY_BUILDER_CLIENT_SECRET }}
 
       # Safety valve (issue surfaced by run 32615125644): repo variable
       # RELEASE_TOOLS_FALLBACK_TO_SOURCE, unset/false by default, preserves
@@ -347,21 +349,31 @@ jobs:
           bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
 
       - name: Build release tools from source (fallback safety valve)
+        id: valve-resolved
         if: |
           github.event.inputs.resolved_plan != '' &&
           steps.download-tools-resolved.outcome == 'failure' &&
           vars.RELEASE_TOOLS_FALLBACK_TO_SOURCE == 'true'
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: 'source'
 
       - name: Verify release tools acquired (resolved plan)
         if: github.event.inputs.resolved_plan != ''
+        env:
+          RELEASE_HELPER: ${{ fromJSON(steps.download-tools-resolved.outputs.paths || steps.valve-resolved.outputs.paths || '{}')['tools/release_helper_go'] }}
+          APP_REGISTRY_CLI: ${{ fromJSON(steps.download-tools-resolved.outputs.paths || steps.valve-resolved.outputs.paths || '{}')['tools/app-registry'] }}
         run: |
           if [[ -z "${RELEASE_HELPER:-}" || -z "${APP_REGISTRY_CLI:-}" ]]; then
             echo "::error::Failed to acquire release tools (resolved plan): neither the prebuilt download nor the source-build fallback succeeded. Re-run with RELEASE_TOOLS_FALLBACK_TO_SOURCE=true to build from source, or fix the App Registry/S3 acquisition path."
             exit 1
           fi
+          echo "RELEASE_HELPER=$RELEASE_HELPER" >> "$GITHUB_ENV"
+          echo "APP_REGISTRY_CLI=$APP_REGISTRY_CLI" >> "$GITHUB_ENV"
 
       - name: Parse resolved plan
         id: resolved-plan
@@ -400,34 +412,43 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: ${{ needs.build-release-tools.outputs.source || 'published' }}
           target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-        env:
-          APP_REGISTRY_ADDRESS: ${{ vars.APP_REGISTRY_ADDRESS }}
-          GRPC_AUTH_TOKEN_URL: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
-          GRPC_AUTH_CLIENT_ID: app-registry-builder-${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-          GRPC_AUTH_CLIENT_SECRET: ${{ secrets.APP_REGISTRY_BUILDER_CLIENT_SECRET }}
 
       # Safety valve -- see the "Download release tools (resolved plan)"
       # step above for the full explanation. Bazel is already set up
       # unconditionally in this path, so this only needs to re-invoke the
       # download action in source mode once the published attempt fails.
       - name: Build release tools from source (fallback safety valve)
+        id: valve-fallback
         if: |
           github.event.inputs.resolved_plan == '' &&
           steps.download-tools-fallback.outcome == 'failure' &&
           vars.RELEASE_TOOLS_FALLBACK_TO_SOURCE == 'true'
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: 'source'
 
       - name: Verify release tools acquired
         if: github.event.inputs.resolved_plan == ''
+        env:
+          RELEASE_HELPER: ${{ fromJSON(steps.download-tools-fallback.outputs.paths || steps.valve-fallback.outputs.paths || '{}')['tools/release_helper_go'] }}
+          APP_REGISTRY_CLI: ${{ fromJSON(steps.download-tools-fallback.outputs.paths || steps.valve-fallback.outputs.paths || '{}')['tools/app-registry'] }}
         run: |
           if [[ -z "${RELEASE_HELPER:-}" || -z "${APP_REGISTRY_CLI:-}" ]]; then
             echo "::error::Failed to acquire release tools: neither the prebuilt download nor the source-build fallback succeeded. Re-run with RELEASE_TOOLS_FALLBACK_TO_SOURCE=true to build from source, or fix the App Registry/S3 acquisition path."
             exit 1
           fi
+          echo "RELEASE_HELPER=$RELEASE_HELPER" >> "$GITHUB_ENV"
+          echo "APP_REGISTRY_CLI=$APP_REGISTRY_CLI" >> "$GITHUB_ENV"
 
       - name: Plan release
         id: plan
@@ -547,30 +568,39 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: ${{ needs.build-release-tools.outputs.source || 'published' }}
           target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-        env:
-          APP_REGISTRY_ADDRESS: ${{ vars.APP_REGISTRY_ADDRESS }}
-          GRPC_AUTH_TOKEN_URL: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
-          GRPC_AUTH_CLIENT_ID: app-registry-builder-${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-          GRPC_AUTH_CLIENT_SECRET: ${{ secrets.APP_REGISTRY_BUILDER_CLIENT_SECRET }}
 
       # Safety valve -- see "Download release tools (resolved plan)" in
       # plan-release above for the full explanation. Bazel is already set
       # up unconditionally in this job, so this only needs to re-invoke the
       # download action in source mode once the published attempt fails.
       - name: Build release tools from source (fallback safety valve)
+        id: valve-artifacts
         if: steps.download-tools-artifacts.outcome == 'failure' && vars.RELEASE_TOOLS_FALLBACK_TO_SOURCE == 'true'
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: 'source'
 
       - name: Verify release tools acquired
+        env:
+          RELEASE_HELPER: ${{ fromJSON(steps.download-tools-artifacts.outputs.paths || steps.valve-artifacts.outputs.paths || '{}')['tools/release_helper_go'] }}
+          APP_REGISTRY_CLI: ${{ fromJSON(steps.download-tools-artifacts.outputs.paths || steps.valve-artifacts.outputs.paths || '{}')['tools/app-registry'] }}
         run: |
           if [[ -z "${RELEASE_HELPER:-}" || -z "${APP_REGISTRY_CLI:-}" ]]; then
             echo "::error::Failed to acquire release tools: neither the prebuilt download nor the source-build fallback succeeded. Re-run with RELEASE_TOOLS_FALLBACK_TO_SOURCE=true to build from source, or fix the App Registry/S3 acquisition path."
             exit 1
           fi
+          echo "RELEASE_HELPER=$RELEASE_HELPER" >> "$GITHUB_ENV"
+          echo "APP_REGISTRY_CLI=$APP_REGISTRY_CLI" >> "$GITHUB_ENV"
 
       - name: Install Helm
         if: ${{ github.event.inputs.helm_charts != '' }}
@@ -683,13 +713,12 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: ${{ needs.build-release-tools.outputs.source || 'published' }}
           target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-        env:
-          APP_REGISTRY_ADDRESS: ${{ vars.APP_REGISTRY_ADDRESS }}
-          GRPC_AUTH_TOKEN_URL: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
-          GRPC_AUTH_CLIENT_ID: app-registry-builder-${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-          GRPC_AUTH_CLIENT_SECRET: ${{ secrets.APP_REGISTRY_BUILDER_CLIENT_SECRET }}
 
       # These two only run when the download above has actually failed AND
       # the safety valve is armed -- see "Download release tools (resolved
@@ -714,10 +743,17 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: 'source'
 
       - name: Generate summary
         if: steps.download-tools.outcome == 'success' || steps.build-tools-source.outcome == 'success'
+        env:
+          RELEASE_HELPER: ${{ fromJSON(steps.download-tools.outputs.paths || steps.build-tools-source.outputs.paths || '{}')['tools/release_helper_go'] }}
+          APP_REGISTRY_CLI: ${{ fromJSON(steps.download-tools.outputs.paths || steps.build-tools-source.outputs.paths || '{}')['tools/app-registry'] }}
         run: |
           ARGS=(summary --matrix '${{ needs.plan-release.outputs.release-matrix }}' --version "${{ needs.plan-release.outputs.version }}" --event-type workflow_dispatch --repository-owner "${{ github.repository_owner }}")
           [[ "${{ github.event.inputs.dry_run }}" == "true" ]] && ARGS+=(--dry-run)
@@ -752,14 +788,12 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: ${{ needs.build-release-tools.outputs.source || 'published' }}
           target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-        env:
-          APP_REGISTRY_ADDRESS: ${{ vars.APP_REGISTRY_ADDRESS }}
-          GRPC_AUTH_MODE: oidc
-          GRPC_AUTH_TOKEN_URL: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
-          GRPC_AUTH_CLIENT_ID: app-registry-builder-${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-          GRPC_AUTH_CLIENT_SECRET: ${{ secrets.APP_REGISTRY_BUILDER_CLIENT_SECRET }}
 
       - name: Notify Temporal release workflow
         # Best-effort by design: a notify failure must never change the
@@ -769,6 +803,7 @@ jobs:
         continue-on-error: true
         if: steps.download-tools.outcome == 'success'
         env:
+          RELEASE_HELPER: ${{ fromJSON(steps.download-tools.outputs.paths || '{}')['tools/release_helper_go'] }}
           APP_REGISTRY_ADDRESS: ${{ vars.APP_REGISTRY_ADDRESS }}
           GRPC_AUTH_MODE: oidc
           GRPC_AUTH_TOKEN_URL: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}

@@ -315,6 +315,27 @@ func (c *ControlClient) ListConfigurationStrategies(ctx context.Context, req *ma
 	return c.api.ListConfigurationStrategies(ctx, req)
 }
 
+// GetConfigurationPatchScope loads all patches of one file (strategy) at one
+// level, with the scope's version.
+func (c *ControlClient) GetConfigurationPatchScope(ctx context.Context, strategyID int64, level string, entityID int64) (*manmanpb.ConfigurationPatchScope, error) {
+	resp, err := c.api.GetConfigurationPatchScope(ctx, &manmanpb.GetConfigurationPatchScopeRequest{
+		StrategyId: strategyID,
+		Level:      level,
+		EntityId:   entityID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return resp.GetScope(), nil
+}
+
+// SaveConfigurationPatchScope atomically replaces a patch scope's list.
+// The raw gRPC error is returned so callers can map conflicts and field
+// violations.
+func (c *ControlClient) SaveConfigurationPatchScope(ctx context.Context, req *manmanpb.SaveConfigurationPatchScopeRequest) (*manmanpb.SaveConfigurationPatchScopeResponse, error) {
+	return c.api.SaveConfigurationPatchScope(ctx, req)
+}
+
 // GameConfigVolume methods
 
 // CreateGameConfigVolume creates a new volume for a game config
@@ -371,6 +392,29 @@ func (c *ControlClient) DeleteGameConfigVolume(ctx context.Context, volumeID int
 		return fmt.Errorf("failed to delete game config volume: %w", err)
 	}
 	return nil
+}
+
+// GetGameConfigVolumeScope loads every volume of a config with the scope version.
+func (c *ControlClient) GetGameConfigVolumeScope(ctx context.Context, configID int64) (*manmanpb.GameConfigVolumeScope, error) {
+	resp, err := c.api.GetGameConfigVolumeScope(ctx, &manmanpb.GetGameConfigVolumeScopeRequest{GameConfigId: configID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get volume scope: %w", err)
+	}
+	return resp.GetScope(), nil
+}
+
+// SaveGameConfigVolumeScope saves a config's whole volume list atomically.
+// The gRPC status error is returned unwrapped so the editor can map it.
+func (c *ControlClient) SaveGameConfigVolumeScope(ctx context.Context, configID, expectedVersion int64, volumes []*manmanpb.ScopedGameConfigVolume) (*manmanpb.GameConfigVolumeScope, error) {
+	resp, err := c.api.SaveGameConfigVolumeScope(ctx, &manmanpb.SaveGameConfigVolumeScopeRequest{
+		GameConfigId:    configID,
+		ExpectedVersion: expectedVersion,
+		Volumes:         volumes,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return resp.GetScope(), nil
 }
 
 // ListServerGameConfigs retrieves server game configs for a server.
@@ -509,6 +553,27 @@ func (c *ControlClient) GetActionDefinition(ctx context.Context, actionID int64)
 		return nil, nil, fmt.Errorf("failed to get action definition: %w", err)
 	}
 	return resp.Action, resp.InputFields, nil
+}
+
+// GetActionScope loads one owner's whole action list ("game" or
+// "game_config") with its version.
+func (c *ControlClient) GetActionScope(ctx context.Context, level string, entityID int64) (*manmanpb.ActionScope, error) {
+	resp, err := c.api.GetActionScope(ctx, &manmanpb.GetActionScopeRequest{Level: level, EntityId: entityID})
+	if err != nil {
+		return nil, err
+	}
+	return resp.GetScope(), nil
+}
+
+// SaveActionScope saves one owner's whole action list against
+// expectedVersion. The gRPC status is returned unwrapped so the editor can
+// map conflicts and field violations.
+func (c *ControlClient) SaveActionScope(ctx context.Context, req *manmanpb.SaveActionScopeRequest) (*manmanpb.ActionScope, error) {
+	resp, err := c.api.SaveActionScope(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return resp.GetScope(), nil
 }
 
 // Workshop addon methods
@@ -1047,9 +1112,7 @@ func (c *ControlClient) CreateBackupConfig(ctx context.Context, volumeID int64, 
 // #2363): cadence, backup path, enabled. There is no volume_id field here
 // deliberately -- the API handler's UpdateBackupConfig never accepts one
 // (manmanv2/api/handlers/backup_config.go), since BackupConfig.VolumeID is
-// set once at creation and never reassigned (see ConfigEditorVolume's doc
-// comment in manmanv2/ui/pages/config_editor.templ for why that also means
-// "assign" and "create" are the same operation in this schema).
+// set once at creation and never reassigned.
 func (c *ControlClient) UpdateBackupConfig(ctx context.Context, backupConfigID int64, cadenceMinutes int32, backupPath string, enabled bool) (*manmanpb.BackupConfig, error) {
 	resp, err := c.api.UpdateBackupConfig(ctx, &manmanpb.UpdateBackupConfigRequest{
 		BackupConfigId: backupConfigID,

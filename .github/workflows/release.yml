@@ -72,8 +72,6 @@ jobs:
     outputs:
       needs_build: ${{ steps.probe.outputs.needs_build }}
       source: ${{ steps.probe.outputs.source }}
-      release_helper_version: ${{ steps.probe.outputs.release_helper_version }}
-      app_registry_version: ${{ steps.probe.outputs.app_registry_version }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -242,8 +240,6 @@ jobs:
           echo "Resolved release tooling versions from App Registry (env=$TARGET_ENV):"
           echo "  release_helper_go: ${RH_VER:-<not resolved>}"
           echo "  app_registry_cli:  ${AR_VER:-<not resolved>}"
-          echo "release_helper_version=$RH_VER" >> "$GITHUB_OUTPUT"
-          echo "app_registry_version=$AR_VER" >> "$GITHUB_OUTPUT"
 
           RH_EXISTS=false
           AR_EXISTS=false
@@ -301,9 +297,9 @@ jobs:
             //tools/release_helper_go:release_helper_go \
             //tools/app_registry/cli:app-registry
           BAZEL_BIN="$(bazel info bazel-bin --config=ci-images)"
-          mkdir -p /tmp/release-tools
-          cp "$BAZEL_BIN/tools/release_helper_go/release_helper_go_/release_helper_go" /tmp/release-tools/release_helper_go
-          cp "$BAZEL_BIN/tools/app_registry/cli/app-registry_/app-registry" /tmp/release-tools/app-registry
+          mkdir -p /tmp/release-tools/tools
+          cp "$BAZEL_BIN/tools/release_helper_go/release_helper_go_/release_helper_go" /tmp/release-tools/tools/release_helper_go
+          cp "$BAZEL_BIN/tools/app_registry/cli/app-registry_/app-registry" /tmp/release-tools/tools/app-registry
 
       - name: Upload release tools artifact
         if: steps.probe.outputs.needs_build == 'true'
@@ -344,12 +340,23 @@ jobs:
           bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
 
       - name: Download release tools
+        id: download-tools
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: ${{ needs.build-release-tools.outputs.source || 'published' }}
           target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-          release_helper_version: ${{ needs.build-release-tools.outputs.release_helper_version }}
-          app_registry_version: ${{ needs.build-release-tools.outputs.app_registry_version }}
+
+      - name: Export release tool paths
+        env:
+          RELEASE_HELPER: ${{ fromJSON(steps.download-tools.outputs.paths)['tools/release_helper_go'] }}
+          APP_REGISTRY_CLI: ${{ fromJSON(steps.download-tools.outputs.paths)['tools/app-registry'] }}
+        run: |
+          echo "RELEASE_HELPER=$RELEASE_HELPER" >> "$GITHUB_ENV"
+          echo "APP_REGISTRY_CLI=$APP_REGISTRY_CLI" >> "$GITHUB_ENV"
 
       - name: Plan release
         id: plan
@@ -446,12 +453,23 @@ jobs:
           bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
 
       - name: Download release tools
+        id: download-tools
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: ${{ needs.build-release-tools.outputs.source || 'published' }}
           target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-          release_helper_version: ${{ needs.build-release-tools.outputs.release_helper_version }}
-          app_registry_version: ${{ needs.build-release-tools.outputs.app_registry_version }}
+
+      - name: Export release tool paths
+        env:
+          RELEASE_HELPER: ${{ fromJSON(steps.download-tools.outputs.paths)['tools/release_helper_go'] }}
+          APP_REGISTRY_CLI: ${{ fromJSON(steps.download-tools.outputs.paths)['tools/app-registry'] }}
+        run: |
+          echo "RELEASE_HELPER=$RELEASE_HELPER" >> "$GITHUB_ENV"
+          echo "APP_REGISTRY_CLI=$APP_REGISTRY_CLI" >> "$GITHUB_ENV"
 
       - name: Configure Git
         run: |
@@ -562,12 +580,23 @@ jobs:
           bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
 
       - name: Download release tools
+        id: download-tools
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: ${{ needs.build-release-tools.outputs.source || 'published' }}
           target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-          release_helper_version: ${{ needs.build-release-tools.outputs.release_helper_version }}
-          app_registry_version: ${{ needs.build-release-tools.outputs.app_registry_version }}
+
+      - name: Export release tool paths
+        env:
+          RELEASE_HELPER: ${{ fromJSON(steps.download-tools.outputs.paths)['tools/release_helper_go'] }}
+          APP_REGISTRY_CLI: ${{ fromJSON(steps.download-tools.outputs.paths)['tools/app-registry'] }}
+        run: |
+          echo "RELEASE_HELPER=$RELEASE_HELPER" >> "$GITHUB_ENV"
+          echo "APP_REGISTRY_CLI=$APP_REGISTRY_CLI" >> "$GITHUB_ENV"
 
       - name: Configure Git
         if: ${{ github.event.inputs.dry_run == 'false' }}
@@ -704,12 +733,23 @@ jobs:
           fetch-tags: true
 
       - name: Download release tools
+        id: download-tools
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: ${{ needs.build-release-tools.outputs.source || 'published' }}
           target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-          release_helper_version: ${{ needs.build-release-tools.outputs.release_helper_version }}
-          app_registry_version: ${{ needs.build-release-tools.outputs.app_registry_version }}
+
+      - name: Export release tool paths
+        env:
+          RELEASE_HELPER: ${{ fromJSON(steps.download-tools.outputs.paths)['tools/release_helper_go'] }}
+          APP_REGISTRY_CLI: ${{ fromJSON(steps.download-tools.outputs.paths)['tools/app-registry'] }}
+        run: |
+          echo "RELEASE_HELPER=$RELEASE_HELPER" >> "$GITHUB_ENV"
+          echo "APP_REGISTRY_CLI=$APP_REGISTRY_CLI" >> "$GITHUB_ENV"
 
       - name: Download release notes artifacts
         uses: actions/download-artifact@v8
@@ -825,10 +865,21 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/download-release-tools
         with:
+          binaries: |
+            tools/release_helper_go
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
           source: ${{ needs.build-release-tools.outputs.source || 'published' }}
           target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
-          release_helper_version: ${{ needs.build-release-tools.outputs.release_helper_version }}
-          app_registry_version: ${{ needs.build-release-tools.outputs.app_registry_version }}
+
+      - name: Export release tool paths
+        if: steps.download-tools.outcome == 'success'
+        env:
+          RELEASE_HELPER: ${{ fromJSON(steps.download-tools.outputs.paths)['tools/release_helper_go'] }}
+          APP_REGISTRY_CLI: ${{ fromJSON(steps.download-tools.outputs.paths)['tools/app-registry'] }}
+        run: |
+          echo "RELEASE_HELPER=$RELEASE_HELPER" >> "$GITHUB_ENV"
+          echo "APP_REGISTRY_CLI=$APP_REGISTRY_CLI" >> "$GITHUB_ENV"
 
       - name: Generate summary
         if: steps.download-tools.outcome == 'success'
