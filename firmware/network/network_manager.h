@@ -115,6 +115,11 @@ class NetworkManager {
 
   State state() const { return state_; }
 
+  // Username of the current broker login ("" when unauthenticated).
+  const char* mqtt_user() const {
+    return config_.mqtt_user != nullptr ? config_.mqtt_user : "";
+  }
+
   // Milliseconds spent in the current state (for diagnostics).
   uint32_t state_age_ms() const;
 

@@ -23,6 +23,7 @@
 #include "firmware/i2c/arduino_i2c_bus.h"
 #include "firmware/i2c/i2c_bus.h"
 #include "firmware/mqtt/firmware_publisher.h"
+#include "firmware/mqtt/nvs_update_state.h"
 #include "firmware/network/esp32_platform.h"
 #include "firmware/network/network_manager.h"
 #include "firmware/sensor/sensor.h"
@@ -105,6 +106,9 @@ firmware::FirmwarePublisher& GetPublisher() {
     if (publisher != nullptr) return *publisher;
     static firmware::FirmwarePublisher local_pub(
         device_id, GetNetwork(), GetConfigApplier(), &GetConfigStore());
+    static firmware::NvsUpdateState update_state;
+    local_pub.SetReportSource(FIRMWARE_BUILD_NUMBER, FIRMWARE_HARDWARE_TARGET,
+                              &update_state);
     publisher = &local_pub;
     return *publisher;
 }
