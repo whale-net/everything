@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/whale-net/everything/libs/go/db"
 	"github.com/whale-net/everything/libs/go/grpcauth"
@@ -128,6 +129,14 @@ func run() error {
 	publisher := initializePublisher(ctx, logger)
 
 	healthServer := registerServices(grpcServer, repo, temporalClient, publisher, releaseToolsS3Bucket, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey)
+
+	if releaseToolsS3Bucket != "" && releaseToolsS3PublicEndpoint != "" {
+		sweeper, err := handlers.NewS3BlobSweeper(ctx, repo, releaseToolsS3Bucket, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey)
+		if err != nil {
+			return fmt.Errorf("failed to construct blob sweeper: %w", err)
+		}
+		go sweeper.Run(ctx, 15*time.Minute)
+	}
 
 	// Start listening
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%s", port))

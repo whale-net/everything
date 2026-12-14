@@ -6,6 +6,7 @@ go_library(
         "app.go",
         "artifact.go",
         "blob.go",
+        "blob_sweeper.go",
         "chart_hermeticity.go",
         "convert.go",
         "environment.go",
@@ -49,6 +50,7 @@ go_test(
         "artifact_test.go",
         "authz_test.go",
         "binary_read_test.go",
+        "blob_sweeper_test.go",
         "blob_test.go",
         "chart_hermeticity_test.go",
         "environment_test.go",
@@ -63,6 +65,7 @@ go_test(
     embed = [":handlers"],
     deps = [
         "//libs/go/grpcauth",
+        "//libs/go/s3",
         "//tools/app_registry/apierrors",
         "//tools/app_registry/protos:appregistrypb",
         "//tools/app_registry/server/auth",

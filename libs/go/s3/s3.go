@@ -432,6 +432,32 @@ func (c *Client) List(ctx context.Context, prefix string) ([]string, error) {
 	return keys, nil
 }
 
+// ObjectInfo is an object key with its last-modified time.
+type ObjectInfo struct {
+	Key          string
+	LastModified time.Time
+}
+
+// ListObjects returns every object under prefix with its last-modified time,
+// following pagination.
+func (c *Client) ListObjects(ctx context.Context, prefix string) ([]ObjectInfo, error) {
+	var out []ObjectInfo
+	p := s3.NewListObjectsV2Paginator(c.s3Client, &s3.ListObjectsV2Input{
+		Bucket: aws.String(c.bucket),
+		Prefix: aws.String(prefix),
+	})
+	for p.HasMorePages() {
+		page, err := p.NextPage(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to list S3 objects under %q: %w", prefix, err)
+		}
+		for _, o := range page.Contents {
+			out = append(out, ObjectInfo{Key: aws.ToString(o.Key), LastModified: aws.ToTime(o.LastModified)})
+		}
+	}
+	return out, nil
+}
+
 // Append appends data to an existing S3 object
 // If the object doesn't exist, it creates a new one with the provided data
 // This is an expensive operation as it requires downloading the entire object,

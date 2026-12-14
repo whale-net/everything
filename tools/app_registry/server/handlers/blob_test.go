@@ -36,8 +36,11 @@ func (f *fakeBlobStore) Open(_ context.Context, key string) (io.ReadCloser, erro
 	}
 	return io.NopCloser(bytes.NewReader(b)), nil
 }
-func (f *fakeBlobStore) Delete(_ context.Context, key string) error { delete(f.objects, key); return nil }
-func (f *fakeBlobStore) IsNotFound(error) bool                      { return true }
+func (f *fakeBlobStore) Delete(_ context.Context, key string) error {
+	delete(f.objects, key)
+	return nil
+}
+func (f *fakeBlobStore) IsNotFound(error) bool { return true }
 
 func digestOf(b []byte) string {
 	h := sha256.Sum256(b)
