@@ -51,6 +51,7 @@ func NewRootCmd() *cobra.Command {
 		newReleaseAppCmd(),
 		newReleaseChartsCmd(),
 		newBuildAppCmd(),
+		newBuildFirmwareCmd(),
 		newBuildChartCmd(),
 		newBuildReleaseCmd(),
 		newFinalizeAppCmd(),
