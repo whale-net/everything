@@ -168,7 +168,13 @@ func (app *App) configPageDeployments(ctx context.Context, configID int64, envSt
 		if err != nil {
 			log.Printf("WARNING: config page: sessions for deployment %d: %v", sgc.GetServerGameConfigId(), err)
 		}
-		d.Status = pages.TreeDeploymentStatus(components.LatestSession(sessions))
+		mine := sessions[:0:0]
+		for _, s := range sessions {
+			if s.GetServerGameConfigId() == sgc.GetServerGameConfigId() {
+				mine = append(mine, s)
+			}
+		}
+		d.Status = pages.TreeDeploymentStatus(components.LatestSession(mine))
 		if envStrategy != nil {
 			patch, err := app.sgcEnvPatchForStrategy(ctx, envStrategy.GetStrategyId(), sgc.GetServerGameConfigId())
 			if err != nil {

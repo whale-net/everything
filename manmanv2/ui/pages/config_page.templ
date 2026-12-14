@@ -678,7 +678,7 @@ templ configVolumesCard(data ConfigPageData) {
 				<h2 class="card-title">Volumes and backups</h2>
 				<a id="config-volumes-link" href={ templ.SafeURL(components.ConfigVolumesEditorURL(data.Game.GetGameId(), data.Config.GetConfigId())) } class="btn btn-sm btn-ghost ml-auto">Edit volumes</a>
 			</div>
-			<p class="text-sm text-base-content/70">Folders the server keeps between restarts. Each deployment gets its own copy; changing a name or type points it at a new, empty location.</p>
+			<p class="text-sm text-base-content/70">Folders the server keeps between restarts. Each deployment keeps its own; changing a name or type points it at a new, empty location.</p>
 			if len(data.Volumes) == 0 {
 				<p class="text-sm text-base-content/70" data-config-volumes-empty>No volumes. Without one, nothing survives a restart. Add one in the volumes editor.</p>
 			} else {

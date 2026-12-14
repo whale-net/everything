@@ -56,12 +56,6 @@ var allowlistA = map[string]bool{
 	"pages/game_form.templ": true,
 
 
-	// Config page
-	"pages/config_page.templ":   true,
-	"pages/config_form.templ":   true,
-	"pages/config_editor.templ": true,
-
-
 	// Actions editor
 	"pages/actions_editor.templ": true,
 
@@ -115,10 +109,6 @@ var allowlistA = map[string]bool{
 var allowlistB = map[string]bool{
 	// Game page
 	"pages/game_form.templ": true,
-
-
-	// Config page
-	"pages/config_form.templ": true,
 
 
 	// Actions editor
