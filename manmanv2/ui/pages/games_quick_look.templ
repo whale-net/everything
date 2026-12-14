@@ -473,12 +473,6 @@ templ rollupBadge(r TreeRollup) {
 	<span class={ components.StatusBadgeClass(r.Status) }>{ r.Label }</span>
 }
 
-templ hostBadge(d TreeDeploymentRow) {
-	<a href={ templ.SafeURL(components.ServersURL(d.Deployment.GetServerId())) } class="badge badge-sm badge-outline" title="Server this deployment runs on" data-host-badge>
-		{ d.HostName() }
-	</a>
-}
-
 templ overridesSummary(d TreeDeploymentRow) {
 	if d.OverrideCount > 0 {
 		<span class="badge badge-sm badge-soft badge-accent">{ pluralize(d.OverrideCount, "override", "overrides") }</span>

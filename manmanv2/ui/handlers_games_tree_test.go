@@ -30,16 +30,123 @@ type fakeGamesTreeAPIClient struct {
 	startErr  error
 	listErr   error
 	patchReqs []*manmanpb.ListConfigurationPatchesRequest
+	created   []*manmanpb.CreateGameConfigRequest
+	createErr error
 }
 
 // ListConfigurationPatches serves deployment overrides: deployment 100
 // overrides two env vars and one config file.
 func (f *fakeGamesTreeAPIClient) ListConfigurationPatches(ctx context.Context, in *manmanpb.ListConfigurationPatchesRequest, opts ...grpc.CallOption) (*manmanpb.ListConfigurationPatchesResponse, error) {
 	f.patchReqs = append(f.patchReqs, in)
-	return &manmanpb.ListConfigurationPatchesResponse{Patches: []*manmanpb.ConfigurationPatch{
-		{PatchId: 1, PatchLevel: "server_game_config", EntityId: 100, PatchFormat: "properties", PatchContent: "SERVER_PUBLIC=true\nMAX_PLAYERS=10\n"},
+	all := []*manmanpb.ConfigurationPatch{
+		{PatchId: 1, StrategyId: gamesTreeEnvStrategyID, PatchLevel: "server_game_config", EntityId: 100, PatchFormat: "properties", PatchContent: "SERVER_PUBLIC=true\nMAX_PLAYERS=10\n"},
 		{PatchId: 2, PatchLevel: "server_game_config", EntityId: 100, PatchFormat: "yaml_merge", PatchContent: "a: 1"},
+	}
+	var out []*manmanpb.ConfigurationPatch
+	for _, p := range all {
+		if (in.PatchLevel == nil || in.GetPatchLevel() == p.GetPatchLevel()) &&
+			(in.EntityId == nil || in.GetEntityId() == p.GetEntityId()) &&
+			(in.StrategyId == nil || in.GetStrategyId() == p.GetStrategyId()) {
+			out = append(out, p)
+		}
+	}
+	return &manmanpb.ListConfigurationPatchesResponse{Patches: out}, nil
+}
+
+// gamesTreeEnvStrategyID is the fake games' env_vars strategy.
+const gamesTreeEnvStrategyID = 5
+
+// ListConfigurationStrategies gives every game an env strategy with two
+// default variables, one of them the join password.
+func (f *fakeGamesTreeAPIClient) ListConfigurationStrategies(ctx context.Context, in *manmanpb.ListConfigurationStrategiesRequest, opts ...grpc.CallOption) (*manmanpb.ListConfigurationStrategiesResponse, error) {
+	return &manmanpb.ListConfigurationStrategiesResponse{Strategies: []*manmanpb.ConfigurationStrategy{
+		{StrategyId: gamesTreeEnvStrategyID, GameId: in.GetGameId(), StrategyType: "env_vars", BaseTemplate: "SERVER_NAME=fleet\nSERVER_PASS=hunter2\n"},
 	}}, nil
+}
+
+func (f *fakeGamesTreeAPIClient) ListGameConfigVolumes(ctx context.Context, in *manmanpb.ListGameConfigVolumesRequest, opts ...grpc.CallOption) (*manmanpb.ListGameConfigVolumesResponse, error) {
+	return &manmanpb.ListGameConfigVolumesResponse{Volumes: []*manmanpb.GameConfigVolume{
+		{VolumeId: 50, ConfigId: in.GetConfigId(), Name: "saves"},
+		{VolumeId: 51, ConfigId: in.GetConfigId(), Name: "install"},
+	}}, nil
+}
+
+// ListActionDefinitions: each game has two commands (one disabled), each
+// config one of its own.
+func (f *fakeGamesTreeAPIClient) ListActionDefinitions(ctx context.Context, in *manmanpb.ListActionDefinitionsRequest, opts ...grpc.CallOption) (*manmanpb.ListActionDefinitionsResponse, error) {
+	switch {
+	case in.GameId != nil:
+		return &manmanpb.ListActionDefinitionsResponse{Actions: []*manmanpb.ActionDefinition{
+			{ActionId: 1, DefinitionLevel: "game", EntityId: in.GetGameId(), Label: "Save world", Enabled: true},
+			{ActionId: 2, DefinitionLevel: "game", EntityId: in.GetGameId(), Label: "Wipe", Enabled: false},
+		}}, nil
+	case in.ConfigId != nil:
+		return &manmanpb.ListActionDefinitionsResponse{Actions: []*manmanpb.ActionDefinition{
+			{ActionId: 3, DefinitionLevel: "game_config", EntityId: in.GetConfigId(), Label: "Broadcast", Enabled: true},
+		}}, nil
+	}
+	return &manmanpb.ListActionDefinitionsResponse{}, nil
+}
+
+func (f *fakeGamesTreeAPIClient) GetSessionActions(ctx context.Context, in *manmanpb.GetSessionActionsRequest, opts ...grpc.CallOption) (*manmanpb.GetSessionActionsResponse, error) {
+	return &manmanpb.GetSessionActionsResponse{Actions: []*manmanpb.ActionDefinition{
+		{ActionId: 1, DefinitionLevel: "game", Label: "Save world", Enabled: true},
+	}}, nil
+}
+
+func (f *fakeGamesTreeAPIClient) GetGame(ctx context.Context, in *manmanpb.GetGameRequest, opts ...grpc.CallOption) (*manmanpb.GetGameResponse, error) {
+	return &manmanpb.GetGameResponse{Game: &manmanpb.Game{GameId: in.GetGameId(), Name: "Ark"}}, nil
+}
+
+func (f *fakeGamesTreeAPIClient) GetGameConfig(ctx context.Context, in *manmanpb.GetGameConfigRequest, opts ...grpc.CallOption) (*manmanpb.GetGameConfigResponse, error) {
+	return &manmanpb.GetGameConfigResponse{Config: &manmanpb.GameConfig{
+		ConfigId: in.GetConfigId(), GameId: 1, Name: "Vanilla", Image: "ark:latest", ArgsTemplate: "-map island",
+		EnvTemplate: map[string]string{"MAX_PLAYERS": "20"},
+	}}, nil
+}
+
+func (f *fakeGamesTreeAPIClient) CreateGameConfig(ctx context.Context, in *manmanpb.CreateGameConfigRequest, opts ...grpc.CallOption) (*manmanpb.CreateGameConfigResponse, error) {
+	f.created = append(f.created, in)
+	if f.createErr != nil {
+		return nil, f.createErr
+	}
+	return &manmanpb.CreateGameConfigResponse{Config: &manmanpb.GameConfig{ConfigId: 30, GameId: in.GetGameId(), Name: in.GetName()}}, nil
+}
+
+func (f *fakeGamesTreeAPIClient) GetServer(ctx context.Context, in *manmanpb.GetServerRequest, opts ...grpc.CallOption) (*manmanpb.GetServerResponse, error) {
+	return &manmanpb.GetServerResponse{Server: &manmanpb.Server{ServerId: in.GetServerId(), Name: "alpha-box", Status: "online"}}, nil
+}
+
+func (f *fakeGamesTreeAPIClient) ListBackups(ctx context.Context, in *manmanpb.ListBackupsRequest, opts ...grpc.CallOption) (*manmanpb.ListBackupsResponse, error) {
+	return &manmanpb.ListBackupsResponse{Backups: []*manmanpb.Backup{
+		{BackupId: 70, ServerGameConfigId: in.GetServerGameConfigId(), Status: "completed", CreatedAt: 50},
+		{BackupId: 71, ServerGameConfigId: in.GetServerGameConfigId(), Status: "failed", CreatedAt: 90},
+	}}, nil
+}
+
+func (f *fakeGamesTreeAPIClient) GetHistoricalLogs(ctx context.Context, in *manmanpb.GetHistoricalLogsRequest, opts ...grpc.CallOption) (*manmanpb.GetHistoricalLogsResponse, error) {
+	return &manmanpb.GetHistoricalLogsResponse{Batches: []*manmanpb.HistoricalLogBatch{
+		{MinuteTimestamp: 60, Content: "Game server connected\nWorld saved\n"},
+		{MinuteTimestamp: 120, Content: "Player joined\nNew connection\n"},
+	}}, nil
+}
+
+// fakeGamesTreeWorkshopClient attaches one library of two addons to every
+// config and lists three libraries per game.
+type fakeGamesTreeWorkshopClient struct {
+	manmanpb.WorkshopServiceClient
+}
+
+func (f *fakeGamesTreeWorkshopClient) ListGameConfigLibraries(ctx context.Context, in *manmanpb.ListGameConfigLibrariesRequest, opts ...grpc.CallOption) (*manmanpb.ListGameConfigLibrariesResponse, error) {
+	return &manmanpb.ListGameConfigLibrariesResponse{Libraries: []*manmanpb.WorkshopLibrary{{LibraryId: 8, Name: "QoL Plugins"}}}, nil
+}
+
+func (f *fakeGamesTreeWorkshopClient) GetLibraryAddons(ctx context.Context, in *manmanpb.GetLibraryAddonsRequest, opts ...grpc.CallOption) (*manmanpb.GetLibraryAddonsResponse, error) {
+	return &manmanpb.GetLibraryAddonsResponse{Addons: []*manmanpb.WorkshopAddon{{AddonId: 1}, {AddonId: 2}}}, nil
+}
+
+func (f *fakeGamesTreeWorkshopClient) ListLibraries(ctx context.Context, in *manmanpb.ListLibrariesRequest, opts ...grpc.CallOption) (*manmanpb.ListLibrariesResponse, error) {
+	return &manmanpb.ListLibrariesResponse{Libraries: []*manmanpb.WorkshopLibrary{{LibraryId: 8}, {LibraryId: 9}, {LibraryId: 10}}}, nil
 }
 
 func (f *fakeGamesTreeAPIClient) DeployGameConfig(ctx context.Context, in *manmanpb.DeployGameConfigRequest, opts ...grpc.CallOption) (*manmanpb.DeployGameConfigResponse, error) {
@@ -83,14 +190,28 @@ func (f *fakeGamesTreeAPIClient) ListServers(ctx context.Context, in *manmanpb.L
 }
 
 func (f *fakeGamesTreeAPIClient) ListSessions(ctx context.Context, in *manmanpb.ListSessionsRequest, opts ...grpc.CallOption) (*manmanpb.ListSessionsResponse, error) {
-	return &manmanpb.ListSessionsResponse{Sessions: []*manmanpb.Session{
+	all := []*manmanpb.Session{
 		{SessionId: 1, ServerGameConfigId: 100, Status: "running", StartedAt: 100},
 		{SessionId: 2, ServerGameConfigId: 200, Status: "running", StartedAt: 100},
-		{SessionId: 3, ServerGameConfigId: 201, Status: "crashed", StartedAt: 100},
-	}}, nil
+		{SessionId: 3, ServerGameConfigId: 201, Status: "crashed", StartedAt: 100, EndedAt: 200, ExitCode: 137},
+	}
+	var out []*manmanpb.Session
+	for _, s := range all {
+		if (in.GetServerGameConfigId() == 0 || in.GetServerGameConfigId() == s.GetServerGameConfigId()) &&
+			(!in.GetLiveOnly() || s.GetStatus() == "running") {
+			out = append(out, s)
+		}
+	}
+	return &manmanpb.ListSessionsResponse{Sessions: out}, nil
 }
 
 func (f *fakeGamesTreeAPIClient) ListBackupConfigs(ctx context.Context, in *manmanpb.ListBackupConfigsRequest, opts ...grpc.CallOption) (*manmanpb.ListBackupConfigsResponse, error) {
+	if in.GetVolumeId() == 50 {
+		return &manmanpb.ListBackupConfigsResponse{Configs: []*manmanpb.BackupConfig{{BackupConfigId: 900, VolumeId: 50, CadenceMinutes: 60, Enabled: true}}}, nil
+	}
+	if in.GetVolumeId() != 0 {
+		return &manmanpb.ListBackupConfigsResponse{}, nil
+	}
 	return &manmanpb.ListBackupConfigsResponse{Items: []*manmanpb.BackupConfigListItem{
 		{Config: &manmanpb.BackupConfig{BackupConfigId: 900}, GameConfigId: 10, VolumeName: "saves"},
 	}}, nil
@@ -120,7 +241,7 @@ func newGamesTreeFixture(t *testing.T) (*fakeGamesTreeAPIClient, *http.ServeMux)
 		t.Fatalf("NewAuthenticator: %v", err)
 	}
 	api := &fakeGamesTreeAPIClient{}
-	app := &App{auth: auth, grpc: &ControlClient{api: api}}
+	app := &App{auth: auth, grpc: &ControlClient{api: api, workshop: &fakeGamesTreeWorkshopClient{}}}
 	mux := http.NewServeMux()
 	app.setupRoutes(mux)
 	return api, mux
@@ -184,7 +305,6 @@ func TestGamesTree_PaneFragmentForSelection(t *testing.T) {
 		`data-ancestor="game"`,
 		`data-ancestor="config" data-paired="true"`,
 		`data-expanded="deployment"`,
-		`data-host-badge`,
 		">alpha-box<",
 		`action="/sgc/100/backup/trigger"`,
 	} {
@@ -203,7 +323,8 @@ func TestGamesTree_ControlsTargetRegisteredRoutes(t *testing.T) {
 	required := map[string]bool{
 		"/games/new": false, "/games/1/configs/new": false, "/games/2/configs/20/deploy": false,
 		"/sessions/deployments/100/stop": false, "/sessions/deployments/100/restart": false,
-		"/sessions/deployments/201/start": false, "/sgc/100/backup/trigger": false,
+		"/sessions/deployments/201/restart": false, "/sgc/100/backup/trigger": false,
+		"/games/2/configs/20/duplicate": false,
 		"/deployments/100": false, "/games/2/configs/20": false, "/games/2": false,
 	}
 	for _, sel := range []string{"", "game:2", "config:20", "deployment:100", "deployment:201"} {
@@ -460,5 +581,161 @@ func TestGamesTree_OverrideCountFromPatches(t *testing.T) {
 	row := regexp.MustCompile(`(?s)id="tree-dep-100".*?</form>`).FindString(w.Body.String())
 	if !strings.Contains(row, ">3 overrides<") {
 		t.Errorf("expected deployment 100 to show 3 overrides (2 env + 1 file), got: %s", row)
+	}
+}
+
+func getPane(mux *http.ServeMux, path, currentURL string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.Header.Set("HX-Request", "true")
+	if currentURL != "" {
+		req.Header.Set("HX-Current-URL", currentURL)
+	}
+	return serve(mux, req)
+}
+
+// Selecting a row keeps the tree's ?filter= in the pushed URL, whether the
+// pane URL carries it or only the page URL does.
+func TestGamesTree_PaneSelectionKeepsFilterInPushedURL(t *testing.T) {
+	_, mux := newGamesTreeFixture(t)
+	w := getPane(mux, "/games?sel=deployment%3A201&pane=1", "http://ui.test/games?filter=attention&sel=config%3A20")
+	if w.Code != http.StatusOK {
+		t.Fatalf("pane GET = %d: %s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("HX-Push-Url"); got != "/games?filter=attention&sel=deployment%3A201" {
+		t.Errorf("HX-Push-Url = %q, want the filter kept", got)
+	}
+	w = getPane(mux, "/games?filter=running&sel=game%3A1&pane=1", "http://ui.test/games")
+	if got := w.Header().Get("HX-Push-Url"); got != "/games?filter=running&sel=game%3A1" {
+		t.Errorf("HX-Push-Url = %q, want the pane URL's filter kept", got)
+	}
+	if !strings.Contains(w.Body.String(), `hx-push-url="/games?filter=running"`) {
+		t.Errorf("the pane's close control must keep the filter, got: %s", w.Body.String())
+	}
+}
+
+func TestGamesTree_DeploymentPaneDetail(t *testing.T) {
+	_, mux := newGamesTreeFixture(t)
+	body := getPane(mux, "/games?sel=deployment%3A100&pane=1", "").Body.String()
+	for _, want := range []string{
+		"data-password", "hunter2", // join password from the game's default env
+		"Up for",
+		`href="/backups?run=71"`, ">Failed<", // newest backup run
+		"data-pane-console", "Player joined", "New connection", // last 3 log lines
+		"data-pane-commands", "Save world",
+		"data-differs", "SERVER_PUBLIC", "MAX_PLAYERS", // deployment overrides
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in deployment pane, got: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "Game server connected") {
+		t.Errorf("console tail keeps only the last 3 lines")
+	}
+}
+
+func TestGamesTree_CrashedDeploymentPaneShowsLastLog(t *testing.T) {
+	_, mux := newGamesTreeFixture(t)
+	body := getPane(mux, "/games?sel=deployment%3A201&pane=1", "").Body.String()
+	for _, want := range []string{"Last log", "New connection", "Exited with code 137", `action="/sessions/deployments/201/restart"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in crashed deployment pane, got: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "data-pane-console") {
+		t.Errorf("a stopped deployment has no live console")
+	}
+}
+
+func TestGamesTree_ConfigPaneDetail(t *testing.T) {
+	_, mux := newGamesTreeFixture(t)
+	body := getPane(mux, "/games?sel=config%3A20&pane=1", "").Body.String()
+	for _, want := range []string{
+		"2 variables",                           // the game's defaults; the config adds none
+		"2 volumes", "saves backed up every 60m", // volumes with their backup schedule
+		"3 actions", "2 from game, 1 own, 1 hidden",
+		"QoL Plugins", "2 addons",
+		`data-child="deployment"`, ">zeta-box<",
+		"Changes here reach both deployments on their next start.",
+		`data-control="duplicate"`, `action="/games/2/configs/20/deploy"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in config pane, got: %s", want, body)
+		}
+	}
+}
+
+func TestGamesTree_GamePaneDetail(t *testing.T) {
+	_, mux := newGamesTreeFixture(t)
+	body := getPane(mux, "/games?sel=game%3A2&pane=1", "").Body.String()
+	for _, want := range []string{"2 variables", "1 action, shared by every config", "3 in Workshop", `data-child="config"`, ">Hardcore<"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in game pane, got: %s", want, body)
+		}
+	}
+}
+
+func TestGamesTree_EmptyPaneShowsFleetTiles(t *testing.T) {
+	_, mux := newGamesTreeFixture(t)
+	body := getPane(mux, "/games?pane=1", "").Body.String()
+	for _, want := range []string{`data-quick-look="fleet"`, `stat-value text-success">2<`, `stat-value text-error">1<`, ">0 of 2<"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in empty pane, got: %s", want, body)
+		}
+	}
+}
+
+func postDuplicate(mux *http.ServeMux) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/games/1/configs/10/duplicate", strings.NewReader("from=games-tree"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-Current-URL", "http://ui.test/games?filter=running&sel=config%3A10")
+	return serve(mux, req)
+}
+
+// Duplicate copies the config's own fields and keeps the user in the pane.
+func TestGamesTree_DuplicateConfig(t *testing.T) {
+	api, mux := newGamesTreeFixture(t)
+	w := postDuplicate(mux)
+	if w.Code != http.StatusOK || w.Header().Get("HX-Redirect") != "" {
+		t.Fatalf("duplicate = %d, HX-Redirect %q: %s", w.Code, w.Header().Get("HX-Redirect"), w.Body.String())
+	}
+	if len(api.created) != 1 {
+		t.Fatalf("CreateGameConfig calls = %d, want 1", len(api.created))
+	}
+	c := api.created[0]
+	if c.GetName() != "Vanilla copy" || c.GetImage() != "ark:latest" || c.GetArgsTemplate() != "-map island" || c.GetEnvTemplate()["MAX_PLAYERS"] != "20" || c.GetGameId() != 1 {
+		t.Errorf("CreateGameConfig = %+v", c)
+	}
+	assertToast(t, w, "success", "Duplicated as Vanilla copy. Volumes, commands and mods stay on the original.")
+	if got := w.Header().Get("HX-Push-Url"); got != "/games?filter=running&sel=config%3A30" {
+		t.Errorf("HX-Push-Url = %q", got)
+	}
+	if !strings.Contains(w.Body.String(), `id="games-workspace"`) {
+		t.Errorf("expected the workspace back, got: %s", w.Body.String())
+	}
+
+	api.createErr = status.Error(codes.AlreadyExists, "a config named Vanilla copy already exists")
+	assertErrorToastNoSwap(t, postDuplicate(mux), "Could not duplicate this config: a config named Vanilla copy already exists")
+}
+
+func TestContainerPortRanges(t *testing.T) {
+	udp := func(p int32) *manmanpb.PortBinding { return &manmanpb.PortBinding{ContainerPort: p, HostPort: p, Protocol: "UDP"} }
+	got := containerPortRanges([]*manmanpb.PortBinding{udp(2458), udp(2456), udp(2457), udp(2456), {ContainerPort: 27015}})
+	if got != "27015/tcp, 2456-2458/udp" {
+		t.Errorf("containerPortRanges = %q", got)
+	}
+}
+
+func TestLogTail(t *testing.T) {
+	got := logTail([]*manmanpb.HistoricalLogBatch{
+		{MinuteTimestamp: 120, Content: "c\nd\n"},
+		{MinuteTimestamp: 60, Content: "a\nb\n\n"},
+	}, 3)
+	var msgs []string
+	for _, l := range got {
+		msgs = append(msgs, l.Message)
+	}
+	if strings.Join(msgs, ",") != "b,c,d" {
+		t.Errorf("logTail = %v, want the last 3 lines in time order", msgs)
 	}
 }
