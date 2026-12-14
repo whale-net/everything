@@ -51,28 +51,19 @@ var legacyLayoutRef = regexp.MustCompile(`(?:@|components\.)(?:Layout|HeroHeader
 
 // allowlistA: files still carrying banned classes (Check A).
 var allowlistA = map[string]bool{
-	// Config page
-	"pages/config_page.templ":   true,
-	"pages/config_form.templ":   true,
-	"pages/config_editor.templ": true,
-
 
 	// Actions editor
 	"pages/actions_editor.templ": true,
 
-
 	// Volumes editor
 	"pages/config_volumes_editor.templ": true,
-
 
 	// Patches editors
 	"pages/patches_editor.templ": true,
 
-
 	// Backup schedules tab
 	"pages/backups.templ":           true,
 	"pages/backups_workspace.templ": true,
-
 
 	// Workshop Libraries tab
 	"pages/workshop.templ":                true,
@@ -82,15 +73,12 @@ var allowlistA = map[string]bool{
 	"pages/workshop_search.templ":         true,
 	"pages/workshop_batch_status.templ":   true,
 
-
 	// Workshop Installs tab
 	"pages/workshop_installations.templ": true,
-
 
 	// Workshop Cache tab
 	"pages/workshop_cache.templ":     true,
 	"pages/workshop_workspace.templ": true,
-
 
 	// Close-out (legacy layout retirement)
 	"pages/game_detail.templ":       true,
@@ -99,13 +87,9 @@ var allowlistA = map[string]bool{
 
 // allowlistB: files still referencing components.Layout or HeroHeader (Check B).
 var allowlistB = map[string]bool{
-	// Config page
-	"pages/config_form.templ": true,
-
 
 	// Actions editor
 	"pages/actions_editor.templ": true,
-
 
 	// Workshop Libraries tab
 	"pages/workshop_library_detail.templ":    true,
@@ -114,14 +98,11 @@ var allowlistB = map[string]bool{
 	"pages/workshop_search.templ":            true,
 	"pages/workshop_batch_status.templ":      true,
 
-
 	// Workshop Installs tab
 	"pages/workshop_installations.templ": true,
 
-
 	// Workshop Cache tab
 	"pages/workshop_cache.templ": true,
-
 
 	// Close-out (legacy layout retirement)
 	"pages/config_strategies_docs.templ": true,

@@ -380,3 +380,97 @@ func TestEditorTracker_GuardsScopeSwitchesAndIgnoresSelection(t *testing.T) {
 		t.Errorf("tracker relies on htmx:confirm, which htmx 4 fires only for hx-confirm")
 	}
 }
+
+// Enter in a field submits the form's first submit button, so the frame's
+// default save must precede every op button in the children.
+func TestEditorFrame_DefaultSubmitPrecedesOpButtons(t *testing.T) {
+	child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		_, err := io.WriteString(w, `<input name="name"/><button type="submit" name="op" value="env-add">Add</button>`)
+		return err
+	})
+	var buf bytes.Buffer
+	if err := EditorFrame(baseFrame()).Render(templ.WithChildren(context.Background(), child), &buf); err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	html := buf.String()
+	first := strings.Index(html, `type="submit"`)
+	def := strings.Index(html, "data-editor-default-submit")
+	op := strings.Index(html, `value="env-add"`)
+	if def < 0 || first < 0 || op < 0 {
+		t.Fatalf("missing default submit or op button:\n%s", html)
+	}
+	if first > def || def > op {
+		t.Errorf("first submit in the form must be the default save (first=%d default=%d op=%d):\n%s", first, def, op, html)
+	}
+	tag := html[strings.LastIndex(html[:def], "<button"):def]
+	if strings.Contains(tag, "name=") {
+		t.Errorf("default submit must post no op: %s", tag)
+	}
+}
+
+// Blocking errors turn the one unsaved bar red with the error list inside
+// it, instead of a separate alert above it.
+func TestEditorFrame_InvalidRendersSingleRedBar(t *testing.T) {
+	f := baseFrame()
+	f.State = EditorInvalid
+	f.Changes = 1
+	f.Errors = []FieldError{{Field: "Name", Message: "Name is required."}, {Message: "Image is required."}}
+	live := outsideTemplate(renderEditorFrame(t, f))
+
+	start := strings.Index(live, "<div data-editor-unsaved-bar")
+	if start < 0 {
+		t.Fatalf("invalid frame has no unsaved bar:\n%s", live)
+	}
+	if strings.Count(live, "data-editor-validation-errors") != 1 {
+		t.Errorf("want exactly one validation error list:\n%s", live)
+	}
+	if strings.Index(live, "data-editor-validation-errors") < start {
+		t.Errorf("validation errors must be inside the unsaved bar:\n%s", live)
+	}
+	for _, want := range []string{"border-error bg-error/10", "Fix 2 errors to save. Your draft is kept.", "Name is required.", "Image is required."} {
+		if !strings.Contains(live, want) {
+			t.Errorf("invalid bar missing %q:\n%s", want, live)
+		}
+	}
+	if strings.Contains(live, "Fix these before saving") {
+		t.Errorf("invalid frame must not render a second alert:\n%s", live)
+	}
+
+	f.State, f.Errors = EditorDirty, nil
+	dirty := outsideTemplate(renderEditorFrame(t, f))
+	if !strings.Contains(dirty, "border-warning bg-warning/10") || strings.Contains(dirty, "border-error") {
+		t.Errorf("dirty bar without errors must be the warning bar:\n%s", dirty)
+	}
+}
+
+func TestEditorFrame_SinceLabel(t *testing.T) {
+	f := baseFrame()
+	f.State = EditorDirty
+	if html := renderEditorFrame(t, f); !strings.Contains(html, "since v7.") {
+		t.Errorf("versioned scope must name its version:\n%s", html)
+	}
+	f.Version = 0
+	if html := renderEditorFrame(t, f); strings.Contains(html, "since v0") || !strings.Contains(html, "since you opened it.") {
+		t.Errorf("versionless scope must not show v0:\n%s", html)
+	}
+}
+
+func TestConflictAlert_VersionlessWording(t *testing.T) {
+	f := baseFrame()
+	f.Version = 0
+	f.State = EditorConflict
+	f.Conflict = &EditorConflictInfo{CurrentContent: "Image: x"}
+	html := renderEditorFrame(t, f)
+	if strings.Contains(html, "v0") {
+		t.Errorf("versionless conflict must not name v0:\n%s", html)
+	}
+	for _, want := range []string{"Someone else saved this since you opened it.", "Replaces their changes with your draft."} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing %q:\n%s", want, html)
+		}
+	}
+	f.Conflict = &EditorConflictInfo{CurrentVersion: 8, SavedBy: "alex"}
+	if html := renderEditorFrame(t, f); !strings.Contains(html, "alex saved v8 at") || !strings.Contains(html, "Replaces v8 with your draft.") {
+		t.Errorf("versioned conflict must keep its version wording:\n%s", html)
+	}
+}

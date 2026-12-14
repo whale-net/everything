@@ -2,78 +2,77 @@ package pages
 
 import (
 	"fmt"
-	"github.com/whale-net/everything/manmanv2/ui/components"
+
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
 )
 
+// ConfigForm creates a config (edit=false) or edits one in the workspace
+// shell. Editing posts to the Config page's settings editor fields.
 templ ConfigForm(layout components.LayoutData, game *manmanpb.Game, config *manmanpb.GameConfig, edit bool) {
-	@components.Layout(layout) {
-		<div class="card bg-base-100 shadow-sm border border-base-300">
-			<div class="flex justify-between items-center mb-4 pb-4 border-b border-base-300">
-				<div class="text-xl font-semibold text-base-content">
-					if edit {
-						Edit Configuration
-					} else {
-						Create New Configuration
+	@components.WorkspaceLayout(components.WorkspaceData{Layout: layout, Active: components.SectionGames}) {
+		@components.LevelPath(configFormLevelPath(game, config, edit))
+		<header class="flex flex-wrap items-center gap-3 mb-4">
+			<h1 class="text-2xl font-semibold">
+				if edit {
+					Edit { configValue(config, "name") }
+				} else {
+					New config for { game.GetName() }
+				}
+			</h1>
+		</header>
+		<div class="max-w-2xl">
+			<div class="card bg-base-100 border border-base-300">
+				<form
+					class="card-body gap-2"
+					hx-post={ configFormAction(game, config, edit) }
+					hx-indicator="#config-form-pending"
+					novalidate
+					data-config-form
+				>
+					@components.TextField(components.Field{Label: "Name", Name: "name", ID: "config-form-name", Value: configValue(config, "name"), Placeholder: "vanilla", Required: true, Hint: "Shown on the Games tree and every deployment."})
+					@components.TextField(components.Field{Label: "Image", Name: "image", ID: "config-form-image", Value: configValue(config, "image"), Placeholder: "lloesche/valheim-server:latest", Required: true, Mono: true, Hint: "The container image every deployment of this config runs."})
+					@components.TextareaField(components.Field{Label: "Args", Name: "args_template", ID: "config-form-args", Value: configValue(config, "args_template"), Mono: true, Hint: "Optional. Template variables like {{.SERVER_NAME}} are filled in per deployment."}, 2)
+					if !edit {
+						<p class="text-sm text-base-content/70">Environment, volumes, files and actions are set on the config's page after you create it.</p>
 					}
-				</div>
+					<div class="flex items-center gap-2 mt-2">
+						<button type="submit" class="btn btn-primary">
+							if edit {
+								Save config
+							} else {
+								Create config
+							}
+						</button>
+						<a href={ templ.SafeURL(configFormCancelURL(game, config, edit)) } class="btn btn-ghost">Cancel</a>
+						@components.PendingIndicator("config-form-pending")
+					</div>
+				</form>
 			</div>
-			<form hx-post={ fmt.Sprintf("/games/%d/configs/create", game.GameId) } hx-swap="none">
-				<div class="mb-4">
-					<label class="block text-sm font-medium text-base-content mb-2">Game</label>
-					<input type="text" value={ game.Name } disabled class="input input-bordered w-full bg-base-200"/>
-				</div>
-				<div class="mb-4">
-					<label for="name" class="block text-sm font-medium text-base-content mb-2">Configuration Name *</label>
-					<input
-						type="text"
-						id="name"
-						name="name"
-						value={ configValue(config, "name") }
-						required
-						placeholder="e.g., Vanilla Server, Modded Setup"
-						class="input input-bordered w-full"
-					/>
-				</div>
-				<div class="mb-4">
-					<label for="image" class="block text-sm font-medium text-base-content mb-2">Docker Image *</label>
-					<input
-						type="text"
-						id="image"
-						name="image"
-						value={ configValue(config, "image") }
-						required
-						placeholder="e.g., itzg/minecraft-server:latest"
-						class="input input-bordered w-full"
-					/>
-					<p class="mt-1 text-xs text-base-content/60">The Docker image to use for this game server</p>
-				</div>
-				<div class="mb-4">
-					<label for="args_template" class="block text-sm font-medium text-base-content mb-2">Args Template</label>
-					<textarea
-						id="args_template"
-						name="args_template"
-						placeholder="Optional command line arguments template"
-						class="textarea textarea-bordered w-full min-h-[88px]"
-					>{ configValue(config, "args_template") }</textarea>
-					<p class="mt-1 text-xs text-base-content/60">Use template variables like { "{{.PARAM_NAME}}" } to reference parameters</p>
-				</div>
-				<p class="mb-4 text-sm text-base-content/60 italic">Note: After creating the configuration, you can add parameters, environment variables, and file templates on the detail page.</p>
-				<div class="flex gap-2">
-					<button type="submit" class="btn btn-success">
-						if edit {
-							Update Configuration
-						} else {
-							Create Configuration
-						}
-					</button>
-					<a href={ templ.URL(fmt.Sprintf("/games/%d", game.GameId)) } class="btn btn-secondary">
-						Cancel
-					</a>
-				</div>
-			</form>
 		</div>
 	}
+}
+
+func configFormLevelPath(game *manmanpb.Game, config *manmanpb.GameConfig, edit bool) []components.LevelPathItem {
+	items := []components.LevelPathItem{{Level: components.LevelGame, Name: game.GetName(), URL: components.GamePageURL(game.GetGameId())}}
+	if edit && config != nil {
+		items = append(items, components.LevelPathItem{Level: components.LevelConfig, Name: config.GetName(), URL: components.ConfigPageURL(game.GetGameId(), config.GetConfigId())})
+	}
+	return items
+}
+
+func configFormAction(game *manmanpb.Game, config *manmanpb.GameConfig, edit bool) string {
+	if edit && config != nil {
+		return components.ConfigPageURL(game.GetGameId(), config.GetConfigId()) + "/edit"
+	}
+	return fmt.Sprintf("/games/%d/configs/create", game.GetGameId())
+}
+
+func configFormCancelURL(game *manmanpb.Game, config *manmanpb.GameConfig, edit bool) string {
+	if edit && config != nil {
+		return components.ConfigPageURL(game.GetGameId(), config.GetConfigId())
+	}
+	return components.GamePageURL(game.GetGameId())
 }
 
 func configValue(config *manmanpb.GameConfig, field string) string {
