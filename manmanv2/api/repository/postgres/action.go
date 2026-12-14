@@ -2,8 +2,10 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/whale-net/everything/manmanv2/models"
 )
@@ -210,77 +212,47 @@ func (r *ActionRepository) ListByGame(ctx context.Context, gameID int64) ([]*man
 	return actions, rows.Err()
 }
 
-// GetSessionActions retrieves actions for a session from all levels (game, config, sgc)
-// Similar to how patches are merged: game baseline + config additions + sgc additions
+// GetSessionActions returns a session's effective action list: the config's
+// list (game actions with same-name config overrides in their place, hidden
+// actions omitted, in saved order), then deployment-level actions. Only
+// enabled actions are returned.
 func (r *ActionRepository) GetSessionActions(ctx context.Context, sessionID int64) ([]*manman.ActionDefinition, error) {
-	query := `
-		WITH session_info AS (
-			SELECT s.session_id, s.sgc_id, sgc.game_config_id, gc.game_id
-			FROM sessions s
-			JOIN server_game_configs sgc ON s.sgc_id = sgc.sgc_id
-			JOIN game_configs gc ON sgc.game_config_id = gc.config_id
-			WHERE s.session_id = $1
-		)
-		SELECT
-			ad.action_id, ad.definition_level, ad.entity_id, ad.name, ad.label, ad.description,
-			ad.command_template, ad.display_order, ad.group_name,
-			ad.button_style, ad.icon, ad.requires_confirmation,
-			ad.confirmation_message, ad.enabled, ad.created_at, ad.updated_at
-		FROM action_definitions ad
-		JOIN session_info si ON (
-			-- Game-level actions
-			(ad.definition_level = 'game' AND ad.entity_id = si.game_id)
-			-- GameConfig-level actions
-			OR (ad.definition_level = 'game_config' AND ad.entity_id = si.game_config_id)
-			-- ServerGameConfig-level actions
-			OR (ad.definition_level = 'server_game_config' AND ad.entity_id = si.sgc_id)
-		)
-		WHERE ad.enabled = true AND ad.deleted_at IS NULL
-		ORDER BY
-			-- Order by level (game first, then config, then sgc)
-			CASE ad.definition_level
-				WHEN 'game' THEN 1
-				WHEN 'game_config' THEN 2
-				WHEN 'server_game_config' THEN 3
-			END,
-			ad.display_order,
-			ad.action_id
-	`
-
-	rows, err := r.db.Query(ctx, query, sessionID)
+	var sgcID, configID, gameID int64
+	err := r.db.QueryRow(ctx, `
+		SELECT sgc.sgc_id, gc.config_id, gc.game_id
+		FROM sessions s
+		JOIN server_game_configs sgc ON s.sgc_id = sgc.sgc_id
+		JOIN game_configs gc ON sgc.game_config_id = gc.config_id
+		WHERE s.session_id = $1
+	`, sessionID).Scan(&sgcID, &configID, &gameID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to get session actions: %w", err)
 	}
-	defer rows.Close()
 
-	var actions []*manman.ActionDefinition
-	for rows.Next() {
-		action := &manman.ActionDefinition{}
-		err := rows.Scan(
-			&action.ActionID,
-			&action.DefinitionLevel,
-			&action.EntityID,
-			&action.Name,
-			&action.Label,
-			&action.Description,
-			&action.CommandTemplate,
-			&action.DisplayOrder,
-			&action.GroupName,
-			&action.ButtonStyle,
-			&action.Icon,
-			&action.RequiresConfirmation,
-			&action.ConfirmationMessage,
-			&action.Enabled,
-			&action.CreatedAt,
-			&action.UpdatedAt,
-		)
-		if err != nil {
-			return nil, err
-		}
-		actions = append(actions, action)
+	entries, err := loadConfigActionList(ctx, r.db, configID, gameID, false)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get session actions: %w", err)
+	}
+	sgcActions, err := listLiveActions(ctx, r.db, manman.ActionLevelServerGameConfig, sgcID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get session actions: %w", err)
 	}
 
-	return actions, rows.Err()
+	var actions []*manman.ActionDefinition
+	for _, e := range entries {
+		if !e.Hidden && e.Action.Enabled {
+			actions = append(actions, e.Action)
+		}
+	}
+	for _, a := range sgcActions {
+		if a.Enabled {
+			actions = append(actions, a)
+		}
+	}
+	return actions, nil
 }
 
 // LogExecution records an action execution in the audit log
@@ -355,15 +327,89 @@ func (r *ActionRepository) GetExecutionHistory(ctx context.Context, sessionID in
 	return executions, rows.Err()
 }
 
-// Create creates a new action definition with its input fields and options
+// Create creates a new action definition with its input fields and options.
+// Re-creating a soft-deleted action's (level, entity, name) restores it.
 func (r *ActionRepository) Create(ctx context.Context, action *manman.ActionDefinition, fields []*manman.ActionInputField, options []*manman.ActionInputOption) (int64, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("failed to begin transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 
-	// Insert action definition with ON CONFLICT DO UPDATE to support idempotent matching
+	actionID, err := upsertAction(ctx, tx, action)
+	if err != nil {
+		return 0, err
+	}
+	if err := writeActionInputs(ctx, tx, actionID, fields, options); err != nil {
+		return 0, err
+	}
+	if err := bumpActionScope(ctx, tx, action.DefinitionLevel, action.EntityID); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("failed to commit transaction: %w", err)
+	}
+	return actionID, nil
+}
+
+// Update updates an action definition with its input fields and options
+func (r *ActionRepository) Update(ctx context.Context, action *manman.ActionDefinition, fields []*manman.ActionInputField, options []*manman.ActionInputOption) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+
+	if err := updateActionRow(ctx, tx, action); err != nil {
+		return err
+	}
+	if err := writeActionInputs(ctx, tx, action.ActionID, fields, options); err != nil {
+		return err
+	}
+	if err := bumpActionScope(ctx, tx, action.DefinitionLevel, action.EntityID); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("failed to commit transaction: %w", err)
+	}
+	return nil
+}
+
+// Delete soft-deletes the action definition: the row is marked with
+// deleted_at rather than removed, so its action_executions history is
+// retained and the (definition_level, entity_id, name) slot can be
+// re-created later (re-creation restores the row).
+func (r *ActionRepository) Delete(ctx context.Context, actionID int64) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+
+	var level string
+	var entityID int64
+	err = tx.QueryRow(ctx, `
+		UPDATE action_definitions SET deleted_at = NOW()
+		WHERE action_id = $1 AND deleted_at IS NULL
+		RETURNING definition_level, entity_id
+	`, actionID).Scan(&level, &entityID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("action %d not found or already deleted", actionID)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to delete action: %w", err)
+	}
+	if err := bumpActionScope(ctx, tx, level, entityID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// upsertAction inserts an action definition, restoring a soft-deleted row
+// at the same (definition_level, entity_id, name), and returns its id.
+func upsertAction(ctx context.Context, q dbtx, action *manman.ActionDefinition) (int64, error) {
+	// The UNIQUE constraint deliberately stays non-partial (migration 037)
+	// so this ON CONFLICT arbiter keeps matching soft-deleted rows.
 	query := `
 		INSERT INTO action_definitions (
 			definition_level, entity_id, name, label, description,
@@ -382,20 +428,13 @@ func (r *ActionRepository) Create(ctx context.Context, action *manman.ActionDefi
 			requires_confirmation = EXCLUDED.requires_confirmation,
 			confirmation_message = EXCLUDED.confirmation_message,
 			enabled = EXCLUDED.enabled,
-			-- FR10 re-create semantics: an insert/update conflict on the
-			-- (definition_level, entity_id, name) arbiter restores a
-			-- soft-deleted row, so a deleted action's name is immediately
-			-- re-usable and the outcome is identical for the UI writer
-			-- (this method) and the seed scripts (same ON CONFLICT
-			-- arbiter). The UNIQUE constraint deliberately stays
-			-- non-partial (migration 037) so this inference keeps working.
 			deleted_at = NULL,
 			updated_at = NOW()
 		RETURNING action_id
 	`
 
 	var actionID int64
-	err = tx.QueryRow(ctx, query,
+	err := q.QueryRow(ctx, query,
 		action.DefinitionLevel,
 		action.EntityID,
 		action.Name,
@@ -413,91 +452,12 @@ func (r *ActionRepository) Create(ctx context.Context, action *manman.ActionDefi
 	if err != nil {
 		return 0, fmt.Errorf("failed to insert action definition: %w", err)
 	}
-
-	// Delete existing fields if any before inserting new ones
-	deleteFieldsQuery := `DELETE FROM action_input_fields WHERE action_id = $1`
-	_, err = tx.Exec(ctx, deleteFieldsQuery, actionID)
-	if err != nil {
-		return 0, fmt.Errorf("failed to delete existing input fields: %w", err)
-	}
-
-	// Insert input fields and options. Option payloads reference fields by
-	// their 0-based position in the fields slice (FieldID): the DB field_id
-	// doesn't exist yet and changes on every update, so it can't be used as
-	// the link. An unset FieldID (0) means "first field" -- what seed scripts
-	// and single-field payloads send. (Matching on 0 for every field would
-	// duplicate the option into every field of a multi-field action.)
-	for fieldIdx, field := range fields {
-		fieldQuery := `
-			INSERT INTO action_input_fields (
-				action_id, name, label, field_type, required, placeholder,
-				help_text, default_value, display_order, pattern,
-				min_value, max_value, min_length, max_length
-			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-			RETURNING field_id
-		`
-
-		var fieldID int64
-		err = tx.QueryRow(ctx, fieldQuery,
-			actionID,
-			field.Name,
-			field.Label,
-			field.FieldType,
-			field.Required,
-			field.Placeholder,
-			field.HelpText,
-			field.DefaultValue,
-			field.DisplayOrder,
-			field.Pattern,
-			field.MinValue,
-			field.MaxValue,
-			field.MinLength,
-			field.MaxLength,
-		).Scan(&fieldID)
-		if err != nil {
-			return 0, fmt.Errorf("failed to insert input field: %w", err)
-		}
-
-		// Insert options for this field (FieldID = field position, see above)
-		for _, option := range options {
-			if option.FieldID == int64(fieldIdx) {
-				optionQuery := `
-					INSERT INTO action_input_options (
-						field_id, value, label, display_order, is_default
-					)
-					VALUES ($1, $2, $3, $4, $5)
-				`
-				_, err = tx.Exec(ctx, optionQuery,
-					fieldID,
-					option.Value,
-					option.Label,
-					option.DisplayOrder,
-					option.IsDefault,
-				)
-				if err != nil {
-					return 0, fmt.Errorf("failed to insert input option: %w", err)
-				}
-			}
-		}
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("failed to commit transaction: %w", err)
-	}
-
+	action.ActionID = actionID
 	return actionID, nil
 }
 
-// Update updates an action definition with its input fields and options
-func (r *ActionRepository) Update(ctx context.Context, action *manman.ActionDefinition, fields []*manman.ActionInputField, options []*manman.ActionInputOption) error {
-	tx, err := r.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	// Update action definition
+// updateActionRow rewrites a live action definition's columns.
+func updateActionRow(ctx context.Context, q dbtx, action *manman.ActionDefinition) error {
 	updateQuery := `
 		UPDATE action_definitions
 		SET definition_level = $2,
@@ -512,11 +472,12 @@ func (r *ActionRepository) Update(ctx context.Context, action *manman.ActionDefi
 		    icon = $11,
 		    requires_confirmation = $12,
 		    confirmation_message = $13,
-		    enabled = $14
-		WHERE action_id = $1
+		    enabled = $14,
+		    updated_at = NOW()
+		WHERE action_id = $1 AND deleted_at IS NULL
 	`
 
-	result, err := tx.Exec(ctx, updateQuery,
+	result, err := q.Exec(ctx, updateQuery,
 		action.ActionID,
 		action.DefinitionLevel,
 		action.EntityID,
@@ -535,23 +496,22 @@ func (r *ActionRepository) Update(ctx context.Context, action *manman.ActionDefi
 	if err != nil {
 		return fmt.Errorf("failed to update action definition: %w", err)
 	}
-
-	rowsAffected := result.RowsAffected()
-	if rowsAffected == 0 {
+	if result.RowsAffected() == 0 {
 		return fmt.Errorf("action not found: %d", action.ActionID)
 	}
+	return nil
+}
 
-	// Delete existing input fields (CASCADE will delete options)
-	deleteFieldsQuery := `DELETE FROM action_input_fields WHERE action_id = $1`
-	_, err = tx.Exec(ctx, deleteFieldsQuery, action.ActionID)
-	if err != nil {
+// writeActionInputs replaces an action's input fields and options. Option
+// payloads reference fields by their 0-based position in fields (FieldID):
+// DB field ids don't exist yet and change on every rewrite. An unset FieldID
+// (0) means "first field", which seed scripts and single-field payloads send.
+func writeActionInputs(ctx context.Context, q dbtx, actionID int64, fields []*manman.ActionInputField, options []*manman.ActionInputOption) error {
+	// CASCADE deletes the fields' options.
+	if _, err := q.Exec(ctx, `DELETE FROM action_input_fields WHERE action_id = $1`, actionID); err != nil {
 		return fmt.Errorf("failed to delete existing input fields: %w", err)
 	}
 
-	// Insert new input fields and options. Option payloads reference fields
-	// by their 0-based position in the fields slice (FieldID), same convention
-	// as Create: the previous DB field_id is stale after the delete+reinsert,
-	// and matching on 0 for every field would duplicate options across fields.
 	for fieldIdx, field := range fields {
 		fieldQuery := `
 			INSERT INTO action_input_fields (
@@ -564,8 +524,8 @@ func (r *ActionRepository) Update(ctx context.Context, action *manman.ActionDefi
 		`
 
 		var fieldID int64
-		err = tx.QueryRow(ctx, fieldQuery,
-			action.ActionID,
+		err := q.QueryRow(ctx, fieldQuery,
+			actionID,
 			field.Name,
 			field.Label,
 			field.FieldType,
@@ -584,49 +544,26 @@ func (r *ActionRepository) Update(ctx context.Context, action *manman.ActionDefi
 			return fmt.Errorf("failed to insert input field: %w", err)
 		}
 
-		// Insert options for this field (FieldID = field position, see above)
 		for _, option := range options {
-			if option.FieldID == int64(fieldIdx) {
-				optionQuery := `
-					INSERT INTO action_input_options (
-						field_id, value, label, display_order, is_default
-					)
-					VALUES ($1, $2, $3, $4, $5)
-				`
-				_, err = tx.Exec(ctx, optionQuery,
-					fieldID,
-					option.Value,
-					option.Label,
-					option.DisplayOrder,
-					option.IsDefault,
+			if option.FieldID != int64(fieldIdx) {
+				continue
+			}
+			_, err = q.Exec(ctx, `
+				INSERT INTO action_input_options (
+					field_id, value, label, display_order, is_default
 				)
-				if err != nil {
-					return fmt.Errorf("failed to insert input option: %w", err)
-				}
+				VALUES ($1, $2, $3, $4, $5)
+			`,
+				fieldID,
+				option.Value,
+				option.Label,
+				option.DisplayOrder,
+				option.IsDefault,
+			)
+			if err != nil {
+				return fmt.Errorf("failed to insert input option: %w", err)
 			}
 		}
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("failed to commit transaction: %w", err)
-	}
-
-	return nil
-}
-
-// Delete deletes an action definition
-// Delete soft-deletes the action definition (FR9, task #2092): the row is
-// marked with deleted_at rather than removed, so its action_executions
-// history is always retained and the (definition_level, entity_id, name)
-// slot can be re-created later (re-creation restores the row).
-func (r *ActionRepository) Delete(ctx context.Context, actionID int64) error {
-	query := `UPDATE action_definitions SET deleted_at = NOW() WHERE action_id = $1 AND deleted_at IS NULL`
-	tag, err := r.db.Exec(ctx, query, actionID)
-	if err != nil {
-		return fmt.Errorf("failed to delete action: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("action %d not found or already deleted", actionID)
 	}
 	return nil
 }
