@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -127,5 +128,20 @@ func TestSessionDetail_HistoricalModeWithHistogram(t *testing.T) {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("historical session page unexpectedly contains %q", unwanted)
 		}
+	}
+}
+
+// The session page styles its log viewer with theme classes only, so it
+// follows light, night and oled.
+func TestSessionDetail_NoHandWrittenColours(t *testing.T) {
+	body := renderPage(t, SessionDetail(sessionPageFixture("running", 0)))
+	if strings.Contains(body, "log-viewer-container {") || strings.Contains(body, ".log-stderr") {
+		t.Errorf("session page still carries the inline log stylesheet")
+	}
+	if hex := regexp.MustCompile(`#[0-9a-fA-F]{6}\b`).FindString(body); hex != "" {
+		t.Errorf("session page has a hard-coded colour %s", hex)
+	}
+	if !strings.Contains(body, `class="`+LogViewerContainerClass+`"`) {
+		t.Errorf("log viewer should use theme classes")
 	}
 }
