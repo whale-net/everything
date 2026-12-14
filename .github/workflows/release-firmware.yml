@@ -65,6 +65,10 @@ jobs:
         env:
           SIGN_COMMAND: ${{ vars.FIRMWARE_SIGN_COMMAND }}
           SIGNING_KEY: ${{ secrets.FIRMWARE_SIGNING_KEY }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          HARDWARE_TARGET: ${{ inputs.hardware_target }}
+          CHANNEL: ${{ inputs.channel }}
+          KEY_SLOT: ${{ vars.FIRMWARE_KEY_SLOT || '0' }}
         run: |
           mkdir -p signed
           "$SIGN_COMMAND" unsigned/image.bin signed/image.bin signed/provenance.json
