@@ -54,7 +54,6 @@ func backupSchedulesFixtureData() pages.BackupsWorkspaceData {
 			{ServerGameConfigID: 301, BackupConfigID: 9, Label: "default on host-02"},
 		},
 		Schedules: pages.BackupSchedulesData{
-			Items: items,
 			Rows: []pages.BackupScheduleRow{
 				{Item: items[0], PreBackupActions: []string{"save", "say"}, AppliesTo: []string{"host-01", "host-04"},
 					LastRun: &manmanpb.Backup{BackupId: 905, BackupConfigId: 7, Status: "failed", CreatedAt: ago(14 * time.Minute)}},

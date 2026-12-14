@@ -319,22 +319,22 @@ func TestBackupRunWhen_RecentRelativeOlderByDay(t *testing.T) {
 func TestBackupsWorkspacePage_SchedulesTabLinksViaVolumesEditorHelper(t *testing.T) {
 	data := backupsWorkspaceFixture()
 	data.Tab = BackupsTabSchedules
-	data.Schedules = BackupSchedulesData{Items: []*manmanpb.BackupConfigListItem{
-		{Config: &manmanpb.BackupConfig{CadenceMinutes: 120, Enabled: true}, VolumeName: "World", GameId: 7, GameConfigId: 42, GameName: "Valheim", GameConfigName: "Survival"},
-		{Config: &manmanpb.BackupConfig{CadenceMinutes: 30}, VolumeName: "Saves", GameId: 8, GameConfigId: 43, GameName: "Rust", GameConfigName: "Vanilla"},
+	data.Schedules = BackupSchedulesData{Rows: []BackupScheduleRow{
+		{Item: &manmanpb.BackupConfigListItem{Config: &manmanpb.BackupConfig{BackupConfigId: 1, VolumeId: 70, CadenceMinutes: 120, Enabled: true}, VolumeName: "World", GameId: 7, GameConfigId: 42, GameName: "Valheim", GameConfigName: "Survival"}},
+		{Item: &manmanpb.BackupConfigListItem{Config: &manmanpb.BackupConfig{BackupConfigId: 2, VolumeId: 80, CadenceMinutes: 30}, VolumeName: "Saves", GameId: 8, GameConfigId: 43, GameName: "Rust", GameConfigName: "Vanilla"}},
 	}}
 	body := renderPage(t, BackupsWorkspacePage(data))
 
 	for _, want := range []string{
-		`href="` + components.ConfigVolumesEditorURL(7, 42) + `"`,
-		`href="` + components.ConfigVolumesEditorURL(8, 43) + `"`,
-		"Every 2h", "Every 30m", ">Active<", ">Disabled<", "Valheim / Survival", "data-backup-trigger",
+		`href="` + ConfigVolumeEditorURL(7, 42, 70) + `"`,
+		`href="` + ConfigVolumeEditorURL(8, 43, 80) + `"`,
+		">2h<", ">Off<", "Valheim /", ">Survival<", "data-backup-trigger",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expected %q in schedules tab, got: %s", want, body)
 		}
 	}
-	if n := strings.Count(body, "data-backup-schedule-row"); n != 2 {
+	if n := strings.Count(body, "data-backup-schedule-row="); n != 2 {
 		t.Errorf("expected 2 schedule rows, got %d", n)
 	}
 	if strings.Contains(body, `id="backup-runs-panel"`) {
