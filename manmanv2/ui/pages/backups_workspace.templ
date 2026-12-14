@@ -1,0 +1,225 @@
+package pages
+
+import (
+	"fmt"
+
+	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
+)
+
+// BackupsTab names one tab of the workspace Backups page.
+type BackupsTab string
+
+const (
+	BackupsTabRuns      BackupsTab = "runs"
+	BackupsTabSchedules BackupsTab = "schedules"
+)
+
+// BackupsWorkspaceData drives the /backups page inside WorkspaceLayout:
+// the runs list with an optional detail pane, plus the Schedules tab.
+type BackupsWorkspaceData struct {
+	Workspace     components.WorkspaceData
+	Tab           BackupsTab
+	Runs          BackupRunsFragmentData
+	FilterOptions BackupRunsFilterOptions
+	// Selected is the run shown in the detail pane; nil renders no pane.
+	Selected  *BackupRunDetailData
+	Schedules BackupSchedulesData
+}
+
+// BackupSchedulesData backs the read-only Schedules tab: one row per
+// volume backup schedule, each linking to the volumes editor that owns it.
+type BackupSchedulesData struct {
+	Items []*manmanpb.BackupConfigListItem
+	Err   string
+}
+
+// BackupsTabURL returns /backups on the given tab.
+func BackupsTabURL(tab BackupsTab) string {
+	if tab == "" || tab == BackupsTabRuns {
+		return components.BackupsURL()
+	}
+	return components.BackupsURL() + "?tab=" + string(tab)
+}
+
+// BackupRunSelectURL returns /backups with runID's detail pane open.
+func BackupRunSelectURL(runID int64) string {
+	return fmt.Sprintf("%s?run=%d", components.BackupsURL(), runID)
+}
+
+// backupScheduleEditorURL links a schedule row to its owning volumes editor.
+func backupScheduleEditorURL(item *manmanpb.BackupConfigListItem) string {
+	return components.ConfigVolumesEditorURL(item.GameId, item.GameConfigId)
+}
+
+// backupRunDetailSlotID wraps the detail pane so a row click can swap it.
+const backupRunDetailSlotID = "backup-run-detail-slot"
+
+// backupScheduleCadence renders a schedule's cadence in minutes or hours.
+func backupScheduleCadence(cfg *manmanpb.BackupConfig) string {
+	if cfg == nil || cfg.CadenceMinutes <= 0 {
+		return "-"
+	}
+	if cfg.CadenceMinutes%60 == 0 {
+		return fmt.Sprintf("Every %dh", cfg.CadenceMinutes/60)
+	}
+	return fmt.Sprintf("Every %dm", cfg.CadenceMinutes)
+}
+
+func backupScheduleState(cfg *manmanpb.BackupConfig) string {
+	if cfg != nil && cfg.Enabled {
+		return "active"
+	}
+	return "disabled"
+}
+
+func backupScheduleLastRun(cfg *manmanpb.BackupConfig) string {
+	if cfg == nil || cfg.LastBackupAt == 0 {
+		return "Never"
+	}
+	return timeAgo(cfg.LastBackupAt)
+}
+
+// BackupsWorkspacePage is /backups rendered in the SPA workspace shell.
+templ BackupsWorkspacePage(data BackupsWorkspaceData) {
+	@components.WorkspaceLayout(data.Workspace) {
+		<div data-backups-workspace>
+			<div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+				<h1 class="text-2xl font-bold">Backups</h1>
+				<button type="button" data-open-blade-template="backup-trigger-blade-template" class="btn btn-primary btn-sm" data-backup-trigger>
+					Back up now
+				</button>
+			</div>
+			<div role="tablist" class="tabs tabs-bordered mb-4" data-backups-tabs>
+				<a role="tab" href={ templ.SafeURL(BackupsTabURL(BackupsTabRuns)) } class={ "tab", templ.KV("tab-active", data.Tab != BackupsTabSchedules) }>Runs</a>
+				<a role="tab" href={ templ.SafeURL(BackupsTabURL(BackupsTabSchedules)) } class={ "tab", templ.KV("tab-active", data.Tab == BackupsTabSchedules) }>Schedules</a>
+			</div>
+			if data.Tab == BackupsTabSchedules {
+				@BackupSchedulesTab(data.Schedules)
+			} else {
+				@backupRunsFilterBar(data.Runs.Filter, data.FilterOptions)
+				<div class="flex flex-col gap-4 lg:flex-row lg:items-start">
+					<div id="backup-runs-panel" class="flex-1 min-w-0">
+						@BackupRunsFragment(data.Runs)
+					</div>
+					<div id={ backupRunDetailSlotID }>
+						if data.Selected != nil {
+							@BackupRunDetailPane(*data.Selected)
+						}
+					</div>
+				</div>
+			}
+		</div>
+		@backupTriggerBladeOpenerScript()
+		<template id="backup-trigger-blade-template">
+			@components.Blade(components.BladeData{
+				ID:       "backup-trigger-blade",
+				Title:    "Back up now",
+				Subtitle: "Start a backup run for a deployment and backup schedule",
+			}) {
+				@BackupTriggerFormPlaceholder()
+			}
+		</template>
+	}
+}
+
+// BackupRunDetailPane is the selected run's detail beside the runs list.
+// Restore and snapshot download are deferred and render only as
+// UnsupportedControl.
+templ BackupRunDetailPane(data BackupRunDetailData) {
+	<aside id="backup-run-detail-pane" class="card bg-base-100 border border-base-300 lg:w-96" data-backup-run-detail-pane>
+		<div class="card-body gap-3 text-sm">
+			<div class="flex items-center justify-between gap-2">
+				<h2 class="card-title text-base">Run #{ fmt.Sprintf("%d", data.Backup.BackupId) }</h2>
+				@components.StatusBadge(data.Backup.Status)
+			</div>
+			<div class="grid grid-cols-2 gap-3">
+				@backupRunDetailField("Deployment", backupRunDeploymentDisplay(data))
+				@backupRunDetailField("Volume", backupRunVolumeDisplay(data))
+				@backupRunDetailField("Backup schedule", backupRunConfigDisplay(data))
+				@backupRunDetailField("Origin", backupRunOrigin(data.Backup))
+				@backupRunDetailField("Created", timeAgo(data.Backup.CreatedAt))
+				@backupRunDetailField("Size", backupRunSize(data.Backup))
+			</div>
+			<div>
+				<div class="text-xs font-semibold text-base-content/60 uppercase tracking-wider mb-1">Snapshot</div>
+				if url, hasURL, reason := backupRunS3State(data.Backup); hasURL {
+					<p class="font-mono break-all text-base-content/80">{ url }</p>
+				} else {
+					<p class="text-base-content/60">{ reason }</p>
+				}
+			</div>
+			if data.Backup.Status == "failed" {
+				<div>
+					<div class="text-xs font-semibold text-error uppercase tracking-wider mb-1">Error</div>
+					<pre class="whitespace-pre-wrap text-error">{ data.Backup.ErrorMessage }</pre>
+				</div>
+			}
+			<div>
+				<div class="text-xs font-semibold text-base-content/60 uppercase tracking-wider mb-1">Pre-backup actions</div>
+				if !data.HasBackupConfig {
+					<p class="text-base-content/60">None -- manual backup with no schedule.</p>
+				} else if len(data.Actions) == 0 {
+					<p class="text-base-content/60">No actions attached to this schedule.</p>
+				} else {
+					<ol class="list-decimal list-inside space-y-1">
+						for _, action := range data.Actions {
+							<li>{ action.Name }</li>
+						}
+					</ol>
+				}
+			</div>
+			<div class="card-actions flex-wrap gap-2">
+				@components.UnsupportedControl("Download")
+				@components.UnsupportedControl("Restore to deployment")
+			</div>
+		</div>
+	</aside>
+}
+
+// BackupSchedulesTab lists every volume backup schedule fleet-wide; edits
+// happen in the volumes editor that owns each schedule.
+templ BackupSchedulesTab(data BackupSchedulesData) {
+	<div id="backup-schedules-panel" data-backup-schedules>
+		if data.Err != "" {
+			@components.Alert("error", data.Err)
+		} else if len(data.Items) == 0 {
+			@components.EmptyState("No backup schedules", "No volume has a backup schedule yet.", "", "")
+		} else {
+			<div class="bg-base-100 rounded-box border border-base-300 overflow-x-auto">
+				<table class="table">
+					<thead>
+						<tr>
+							<th>Config</th>
+							<th>Volume</th>
+							<th>Cadence</th>
+							<th>Status</th>
+							<th>Last run</th>
+							<th></th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, item := range data.Items {
+							@backupScheduleRow(item)
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+	</div>
+}
+
+templ backupScheduleRow(item *manmanpb.BackupConfigListItem) {
+	<tr data-backup-schedule-row>
+		<td>{ item.GameName } / { item.GameConfigName }</td>
+		<td>{ item.VolumeName }</td>
+		<td>{ backupScheduleCadence(item.Config) }</td>
+		<td>
+			@components.StatusBadge(backupScheduleState(item.Config))
+		</td>
+		<td>{ backupScheduleLastRun(item.Config) }</td>
+		<td class="text-right">
+			<a href={ templ.SafeURL(backupScheduleEditorURL(item)) } class="btn btn-ghost btn-xs">Edit in volumes editor</a>
+		</td>
+	</tr>
+}

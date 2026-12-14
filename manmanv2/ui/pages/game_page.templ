@@ -1,0 +1,210 @@
+package pages
+
+import (
+	"fmt"
+
+	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
+)
+
+// GameEnvVar is one variable of the game's default environment, read from
+// the env strategy's game-scoped base template.
+type GameEnvVar struct {
+	Key   string
+	Value string
+}
+
+// GameConfigRow is one config listed on the Game page.
+type GameConfigRow struct {
+	ConfigID        int64
+	Name            string
+	Image           string
+	DeploymentCount int
+}
+
+// GamePageData drives the M10 Game page.
+type GamePageData struct {
+	Layout     components.LayoutData
+	Game       *manmanpb.Game
+	IsAdmin    bool
+	DefaultEnv []GameEnvVar
+	Configs    []GameConfigRow
+}
+
+// gameLevelPath is "Games > game" for the Game page.
+func gameLevelPath(game *manmanpb.Game) []components.LevelPathItem {
+	return []components.LevelPathItem{{
+		Level: components.LevelGame,
+		Name:  game.GetName(),
+		URL:   components.GamePageURL(game.GetGameId()),
+	}}
+}
+
+func gameDeleteURL(gameID int64) string { return fmt.Sprintf("/games/%d/delete", gameID) }
+
+func gameEditURL(gameID int64) string { return fmt.Sprintf("/games/%d/edit", gameID) }
+
+func gameAddConfigURL(gameID int64) string { return fmt.Sprintf("/games/%d/configs/new", gameID) }
+
+func deploymentCountLabel(n int) string {
+	if n == 1 {
+		return "1 deployment"
+	}
+	return fmt.Sprintf("%d deployments", n)
+}
+
+// GamePage renders one game in the workspace shell.
+templ GamePage(data GamePageData) {
+	@components.WorkspaceLayout(components.WorkspaceData{Layout: data.Layout, Active: components.SectionGames}) {
+		@components.LevelPath(gameLevelPath(data.Game))
+		<header class="flex flex-wrap items-center gap-2 mb-6">
+			@components.LevelDot(components.LevelGame)
+			<span class="text-xs uppercase text-base-content/60">Game</span>
+			<h1 class="text-2xl font-semibold">{ data.Game.GetName() }</h1>
+			<div class="ml-auto flex items-center gap-2">
+				@components.UnsupportedControl("History")
+				<a id="game-add-config" href={ templ.SafeURL(gameAddConfigURL(data.Game.GetGameId())) } class="btn btn-sm btn-primary">Add config</a>
+			</div>
+		</header>
+		<div class="grid gap-6 lg:grid-cols-3">
+			<div class="lg:col-span-2 space-y-6">
+				@gamePageConfigs(data)
+				@gamePageDefaultEnv(data)
+				@gamePageActions(data)
+				if data.IsAdmin {
+					@gamePageDangerZone(data)
+				}
+			</div>
+			<div class="space-y-6">
+				@gamePageDetails(data)
+			</div>
+		</div>
+	}
+}
+
+templ gamePageConfigs(data GamePageData) {
+	<section id="game-configs" class="card bg-base-100 border border-base-300">
+		<div class="card-body">
+			<h2 class="card-title text-base">Configs</h2>
+			if len(data.Configs) == 0 {
+				<p class="text-sm text-base-content/60">No configs yet. Add a config to deploy this game.</p>
+			} else {
+				<table class="table table-sm">
+					<thead>
+						<tr><th>Config</th><th>Image</th><th>Deployments</th></tr>
+					</thead>
+					<tbody>
+						for _, c := range data.Configs {
+							<tr>
+								<td>
+									<a href={ templ.SafeURL(components.ConfigPageURL(data.Game.GetGameId(), c.ConfigID)) } class="link link-hover inline-flex items-center gap-1">
+										@components.LevelDot(components.LevelConfig)
+										<span>{ c.Name }</span>
+									</a>
+								</td>
+								<td class="font-mono text-xs">{ c.Image }</td>
+								<td>{ deploymentCountLabel(c.DeploymentCount) }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			}
+		</div>
+	</section>
+}
+
+templ gamePageDefaultEnv(data GamePageData) {
+	<section id="game-default-env" class="card bg-base-100 border border-base-300">
+		<div class="card-body">
+			<h2 class="card-title text-base">Default environment</h2>
+			<p class="text-sm text-base-content/60">Every config starts from these. A config can set its own value.</p>
+			if len(data.DefaultEnv) == 0 {
+				<p class="text-sm text-base-content/60">No default environment variables.</p>
+			} else {
+				<table class="table table-sm">
+					<thead>
+						<tr><th>Variable</th><th>Default</th><th>Source</th></tr>
+					</thead>
+					<tbody>
+						for _, v := range data.DefaultEnv {
+							<tr>
+								<td class="font-mono text-xs">{ v.Key }</td>
+								<td class="font-mono text-xs">{ v.Value }</td>
+								<td>
+									@components.SourceBadge(components.SourceGameDefault)
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			}
+		</div>
+	</section>
+}
+
+templ gamePageActions(data GamePageData) {
+	<section id="game-actions" class="card bg-base-100 border border-base-300">
+		<div class="card-body">
+			<div class="flex items-center gap-2">
+				<h2 class="card-title text-base">Actions</h2>
+				<a href={ templ.SafeURL(components.GameActionsEditorURL(data.Game.GetGameId())) } class="btn btn-sm btn-ghost ml-auto">Edit actions</a>
+			</div>
+			<p class="text-sm text-base-content/60">Game commands every config inherits. A config can override or hide one, or add its own.</p>
+		</div>
+	</section>
+}
+
+templ gamePageDetails(data GamePageData) {
+	<section id="game-details" class="card bg-base-100 border border-base-300">
+		<div class="card-body">
+			<h2 class="card-title text-base">Details</h2>
+			<dl class="text-sm grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+				<dt class="text-base-content/60">Name</dt>
+				<dd>{ data.Game.GetName() }</dd>
+				<dt class="text-base-content/60">Steam App ID</dt>
+				<dd>{ data.Game.GetSteamAppId() }</dd>
+				<dt class="text-base-content/60">Genre</dt>
+				<dd>{ metadataValue(data.Game, "genre") }</dd>
+				<dt class="text-base-content/60">Publisher</dt>
+				<dd>{ metadataValue(data.Game, "publisher") }</dd>
+				<dt class="text-base-content/60">Tags</dt>
+				<dd>{ metadataTags(data.Game) }</dd>
+				<dt class="text-base-content/60">Configs</dt>
+				<dd>{ fmt.Sprint(len(data.Configs)) }</dd>
+			</dl>
+			if data.IsAdmin {
+				<details id="game-edit" class="mt-2">
+					<summary class="btn btn-sm btn-ghost">Edit game</summary>
+					<form hx-post={ gameEditURL(data.Game.GetGameId()) } hx-swap="none" class="space-y-2 mt-2">
+						<input type="text" name="name" value={ data.Game.GetName() } required class="input input-sm input-bordered w-full" aria-label="Name"/>
+						<input type="text" name="steam_app_id" value={ data.Game.GetSteamAppId() } class="input input-sm input-bordered w-full" placeholder="Steam App ID" aria-label="Steam App ID"/>
+						<input type="text" name="genre" value={ metadataValue(data.Game, "genre") } class="input input-sm input-bordered w-full" placeholder="Genre" aria-label="Genre"/>
+						<input type="text" name="publisher" value={ metadataValue(data.Game, "publisher") } class="input input-sm input-bordered w-full" placeholder="Publisher" aria-label="Publisher"/>
+						<input type="text" name="tags" value={ metadataTags(data.Game) } class="input input-sm input-bordered w-full" placeholder="Tags (comma-separated)" aria-label="Tags"/>
+						<button type="submit" class="btn btn-sm btn-primary">Save game</button>
+					</form>
+				</details>
+			}
+		</div>
+	</section>
+}
+
+// gamePageDangerZone keeps Delete behind an explicit confirm step.
+templ gamePageDangerZone(data GamePageData) {
+	<section id="danger-zone" x-data="{ confirmDelete: false }" class="card bg-base-100 border border-error/40">
+		<div class="card-body">
+			<h2 class="card-title text-base text-error">Danger zone</h2>
+			<p class="text-sm text-base-content/60">Delete { data.Game.GetName() } and all of its configs and deployments. This cannot be undone.</p>
+			<div>
+				<button type="button" x-show="!confirmDelete" @click="confirmDelete = true" class="btn btn-sm btn-error btn-outline">Delete game</button>
+				<div id="game-delete-confirm" x-show="confirmDelete" x-cloak class="flex items-center gap-2">
+					<span class="text-sm text-error font-medium">Delete { data.Game.GetName() }?</span>
+					<form method="POST" action={ templ.SafeURL(gameDeleteURL(data.Game.GetGameId())) } class="inline">
+						<button type="submit" class="btn btn-sm btn-error">Yes, delete game</button>
+					</form>
+					<button type="button" @click="confirmDelete = false" class="btn btn-sm btn-ghost">Cancel</button>
+				</div>
+			</div>
+		</div>
+	</section>
+}

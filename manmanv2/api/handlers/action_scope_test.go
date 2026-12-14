@@ -107,8 +107,8 @@ func (f *fakeActionSessionRepo) Get(_ context.Context, id int64) (*manman.Sessio
 }
 
 const (
-	testGameID   = 1
-	testConfigID = 10
+	actionTestGameID   = 1
+	actionTestConfigID = 10
 	gameSaveID   = 100
 	gameStopID   = 101
 	gameKickID   = 102
@@ -118,13 +118,13 @@ const (
 // actions and one config of that game.
 func newActionScopeHandler() (*ActionHandler, *fakeActionStore) {
 	store := &fakeActionStore{gameActions: map[int64][]*manman.ActionDefinition{
-		testGameID: {
-			{ActionID: gameSaveID, DefinitionLevel: manman.ActionLevelGame, EntityID: testGameID, Name: "save", CommandTemplate: "save", DisplayOrder: 0, Enabled: true},
-			{ActionID: gameStopID, DefinitionLevel: manman.ActionLevelGame, EntityID: testGameID, Name: "stop", CommandTemplate: "stop", DisplayOrder: 1, Enabled: true},
-			{ActionID: gameKickID, DefinitionLevel: manman.ActionLevelGame, EntityID: testGameID, Name: "kick", CommandTemplate: "kick", DisplayOrder: 2, Enabled: true},
+		actionTestGameID: {
+			{ActionID: gameSaveID, DefinitionLevel: manman.ActionLevelGame, EntityID: actionTestGameID, Name: "save", CommandTemplate: "save", DisplayOrder: 0, Enabled: true},
+			{ActionID: gameStopID, DefinitionLevel: manman.ActionLevelGame, EntityID: actionTestGameID, Name: "stop", CommandTemplate: "stop", DisplayOrder: 1, Enabled: true},
+			{ActionID: gameKickID, DefinitionLevel: manman.ActionLevelGame, EntityID: actionTestGameID, Name: "kick", CommandTemplate: "kick", DisplayOrder: 2, Enabled: true},
 		},
 	}}
-	gc := &fakeActionGameConfigRepo{configs: map[int64]*manman.GameConfig{testConfigID: {ConfigID: testConfigID, GameID: testGameID}}}
+	gc := &fakeActionGameConfigRepo{configs: map[int64]*manman.GameConfig{actionTestConfigID: {ConfigID: actionTestConfigID, GameID: actionTestGameID}}}
 	sessions := &fakeActionSessionRepo{sessions: map[int64]*manman.Session{
 		7: {SessionID: 7, Status: manman.SessionStatusRunning},
 	}}
@@ -148,7 +148,7 @@ func badRequestField(t *testing.T, err error) string {
 func TestSaveActionScope_ConfigOverlayEntries(t *testing.T) {
 	h, store := newActionScopeHandler()
 	resp, err := h.SaveActionScope(context.Background(), &pb.SaveActionScopeRequest{
-		Level: manman.ActionLevelGameConfig, EntityId: testConfigID, ExpectedVersion: 3,
+		Level: manman.ActionLevelGameConfig, EntityId: actionTestConfigID, ExpectedVersion: 3,
 		OwnActions: []*pb.ActionDefinition{{Name: "announce", Label: "Announce", CommandTemplate: "say hi", DisplayOrder: 3, Enabled: true}},
 		Inherited: []*pb.InheritedActionOverlay{
 			{GameActionId: gameStopID, DisplayOrder: 0},
@@ -159,7 +159,7 @@ func TestSaveActionScope_ConfigOverlayEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SaveActionScope: %v", err)
 	}
-	if store.savedKey != (repository.ActionScopeKey{DefinitionLevel: manman.ActionLevelGameConfig, EntityID: testConfigID}) {
+	if store.savedKey != (repository.ActionScopeKey{DefinitionLevel: manman.ActionLevelGameConfig, EntityID: actionTestConfigID}) {
 		t.Errorf("key = %+v", store.savedKey)
 	}
 	if store.savedMeta.ExpectedVersion != 3 {
@@ -208,31 +208,31 @@ func TestSaveActionScope_RejectsBeforeWrite(t *testing.T) {
 		wantField string
 	}{
 		"duplicate own names": {
-			req: &pb.SaveActionScopeRequest{Level: manman.ActionLevelGame, EntityId: testGameID, OwnActions: []*pb.ActionDefinition{
+			req: &pb.SaveActionScopeRequest{Level: manman.ActionLevelGame, EntityId: actionTestGameID, OwnActions: []*pb.ActionDefinition{
 				{Name: "a", CommandTemplate: "x"}, {Name: "a", CommandTemplate: "y"},
 			}},
 			wantField: "own_actions[1].name",
 		},
 		"own action shadows game action": {
-			req: &pb.SaveActionScopeRequest{Level: manman.ActionLevelGameConfig, EntityId: testConfigID, OwnActions: []*pb.ActionDefinition{
+			req: &pb.SaveActionScopeRequest{Level: manman.ActionLevelGameConfig, EntityId: actionTestConfigID, OwnActions: []*pb.ActionDefinition{
 				{Name: "save", CommandTemplate: "x"},
 			}},
 			wantField: "own_actions[0].name",
 		},
 		"override renamed": {
-			req: &pb.SaveActionScopeRequest{Level: manman.ActionLevelGameConfig, EntityId: testConfigID, Inherited: []*pb.InheritedActionOverlay{
+			req: &pb.SaveActionScopeRequest{Level: manman.ActionLevelGameConfig, EntityId: actionTestConfigID, Inherited: []*pb.InheritedActionOverlay{
 				{GameActionId: gameSaveID, OverrideAction: &pb.ActionDefinition{Name: "other", CommandTemplate: "x"}},
 			}},
 			wantField: "inherited[0].override_action.name",
 		},
 		"unknown game action": {
-			req: &pb.SaveActionScopeRequest{Level: manman.ActionLevelGameConfig, EntityId: testConfigID, Inherited: []*pb.InheritedActionOverlay{
+			req: &pb.SaveActionScopeRequest{Level: manman.ActionLevelGameConfig, EntityId: actionTestConfigID, Inherited: []*pb.InheritedActionOverlay{
 				{GameActionId: 999},
 			}},
 			wantField: "inherited[0].game_action_id",
 		},
 		"game level cannot inherit": {
-			req: &pb.SaveActionScopeRequest{Level: manman.ActionLevelGame, EntityId: testGameID, Inherited: []*pb.InheritedActionOverlay{
+			req: &pb.SaveActionScopeRequest{Level: manman.ActionLevelGame, EntityId: actionTestGameID, Inherited: []*pb.InheritedActionOverlay{
 				{GameActionId: gameSaveID},
 			}},
 			wantField: "inherited",
@@ -264,7 +264,7 @@ func TestSaveActionScope_PreBackupGuard(t *testing.T) {
 	h, store := newActionScopeHandler()
 	store.saveErr = &repository.ErrActionInUse{ActionName: "save", Volumes: []string{"world", "configs"}}
 	_, err := h.SaveActionScope(context.Background(), &pb.SaveActionScopeRequest{
-		Level: manman.ActionLevelGameConfig, EntityId: testConfigID,
+		Level: manman.ActionLevelGameConfig, EntityId: actionTestConfigID,
 		Inherited: []*pb.InheritedActionOverlay{{GameActionId: gameStopID}, {GameActionId: gameSaveID, Hidden: true}},
 	})
 	if status.Code(err) != codes.InvalidArgument {
@@ -281,7 +281,7 @@ func TestSaveActionScope_PreBackupGuard(t *testing.T) {
 	// Deleting an own action that is a pre-backup step points at the list.
 	h, store = newActionScopeHandler()
 	store.saveErr = &repository.ErrActionInUse{ActionName: "backup-prep", Volumes: []string{"world"}}
-	_, err = h.SaveActionScope(context.Background(), &pb.SaveActionScopeRequest{Level: manman.ActionLevelGame, EntityId: testGameID})
+	_, err = h.SaveActionScope(context.Background(), &pb.SaveActionScopeRequest{Level: manman.ActionLevelGame, EntityId: actionTestGameID})
 	if status.Code(err) != codes.InvalidArgument || badRequestField(t, err) != "own_actions" {
 		t.Errorf("delete in use: %v", err)
 	}
@@ -297,7 +297,7 @@ func TestSaveActionScope_ConflictAndFailureMapping(t *testing.T) {
 	savedAt := time.Unix(1700000000, 0)
 	store.saveErr = &repository.ErrScopeConflict{Current: 5, SavedBy: "bob", SavedAt: savedAt, Snapshot: snapshot}
 	_, err := h.SaveActionScope(context.Background(), &pb.SaveActionScopeRequest{
-		Level: manman.ActionLevelGameConfig, EntityId: testConfigID, ExpectedVersion: 4,
+		Level: manman.ActionLevelGameConfig, EntityId: actionTestConfigID, ExpectedVersion: 4,
 	})
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("code = %v, want FailedPrecondition", status.Code(err))
@@ -321,14 +321,14 @@ func TestSaveActionScope_ConflictAndFailureMapping(t *testing.T) {
 
 	h, store = newActionScopeHandler()
 	store.saveErr = errors.New("connection reset")
-	_, err = h.SaveActionScope(context.Background(), &pb.SaveActionScopeRequest{Level: manman.ActionLevelGame, EntityId: testGameID})
+	_, err = h.SaveActionScope(context.Background(), &pb.SaveActionScopeRequest{Level: manman.ActionLevelGame, EntityId: actionTestGameID})
 	if status.Code(err) != codes.Unavailable {
 		t.Errorf("code = %v, want Unavailable", status.Code(err))
 	}
 
 	h, store = newActionScopeHandler()
 	store.saveErr = repository.ErrScopeInvalid
-	_, err = h.SaveActionScope(context.Background(), &pb.SaveActionScopeRequest{Level: manman.ActionLevelGame, EntityId: testGameID})
+	_, err = h.SaveActionScope(context.Background(), &pb.SaveActionScopeRequest{Level: manman.ActionLevelGame, EntityId: actionTestGameID})
 	if status.Code(err) != codes.InvalidArgument {
 		t.Errorf("code = %v, want InvalidArgument", status.Code(err))
 	}
@@ -339,7 +339,7 @@ func TestSaveActionScope_ConflictAndFailureMapping(t *testing.T) {
 func TestGetActionScope_ConfigOverlay(t *testing.T) {
 	h, store := newActionScopeHandler()
 	store.loaded = &repository.ActionScope{
-		Key:     repository.ActionScopeKey{DefinitionLevel: manman.ActionLevelGameConfig, EntityID: testConfigID},
+		Key:     repository.ActionScopeKey{DefinitionLevel: manman.ActionLevelGameConfig, EntityID: actionTestConfigID},
 		Version: 2,
 		Actions: []*repository.ActionScopeEntry{
 			{Action: &manman.ActionDefinition{ActionID: gameStopID, Name: "stop", DisplayOrder: 0}, Inherited: true},
@@ -348,7 +348,7 @@ func TestGetActionScope_ConfigOverlay(t *testing.T) {
 			{Action: &manman.ActionDefinition{ActionID: 301, Name: "announce", DisplayOrder: 3}},
 		},
 	}
-	resp, err := h.GetActionScope(context.Background(), &pb.GetActionScopeRequest{Level: manman.ActionLevelGameConfig, EntityId: testConfigID})
+	resp, err := h.GetActionScope(context.Background(), &pb.GetActionScopeRequest{Level: manman.ActionLevelGameConfig, EntityId: actionTestConfigID})
 	if err != nil {
 		t.Fatalf("GetActionScope: %v", err)
 	}

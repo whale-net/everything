@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -26,6 +27,9 @@ type ActivityPageData struct {
 	// mean "no filter".
 	FilterGameID int64
 	FilterStatus string
+
+	// GameOptions populates the game filter so users pick a game by name.
+	GameOptions []ActivityGameOption
 
 	// LiveTopics is the fleet-wide authorized set's deployment topics
 	// (FR15, NFR10, #2277) -- handlers_activity.go's buildActivityPageData
@@ -58,6 +62,16 @@ type ActivityLiveRow struct {
 	ConfigName string
 	Uptime     time.Duration
 	SessionID  int64
+	// Status is Session.status (pending/starting/running/stopping).
+	Status string
+	// DeploymentID is the session's deployment; 0 renders the name unlinked.
+	DeploymentID int64
+}
+
+// ActivityGameOption is one entry of the Activity game filter.
+type ActivityGameOption struct {
+	ID   int64
+	Name string
 }
 
 // ActivityHistoryRow is one row of the History table (FR14). TerminalStatus
@@ -76,30 +90,67 @@ type ActivityHistoryRow struct {
 	StartTime      time.Time
 	Duration       time.Duration
 	SessionID      int64
+	// ExitCode and CrashReason are shown on crashed rows; CrashReason is
+	// derived by SessionCrashReason, never stored.
+	ExitCode    int32
+	CrashReason string
+	// DeploymentID is the session's deployment; 0 renders the name unlinked.
+	DeploymentID int64
 }
 
-// activityStatusOptions is the fixed Session.status vocabulary
-// (messages.proto's Session.status doc comment). Activity's status filter
-// offers these directly rather than a dynamically-fetched list -- the
-// vocabulary is small and fixed, unlike the game filter's options.
-var activityStatusOptions = []string{
-	"pending",
-	"starting",
-	"running",
-	"stopping",
-	"stopped",
-	"crashed",
-	"completed",
+// activityStatusChip is one History filter chip; Value "" means all.
+type activityStatusChip struct {
+	Label string
+	Value string
 }
 
-// Activity is the /activity page (FR14, NFR10, WD2). Observation-only: no
-// start/stop/restart control is rendered anywhere on this page -- that is
-// a deliberate divergence from the legacy 97-v2-activity wireframe (WD2,
-// decision 4); start/stop lives in Games (FR6).
+// activityStatusChips are the History filter chips. Crashed narrows to
+// crashed sessions, whose rows show exit code and derived reason.
+var activityStatusChips = []activityStatusChip{
+	{Label: "All", Value: ""},
+	{Label: "Crashed", Value: ActivityFilterCrashed},
+	{Label: "Stopped", Value: "stopped"},
+	{Label: "Completed", Value: "completed"},
+}
+
+// ActivityFilterURL builds the /activity URL for a game/status filter pair.
+func ActivityFilterURL(gameID int64, status string) string {
+	q := url.Values{}
+	if gameID > 0 {
+		q.Set("game_id", fmt.Sprintf("%d", gameID))
+	}
+	if status != "" {
+		q.Set("status", status)
+	}
+	if len(q) == 0 {
+		return components.ActivityURL()
+	}
+	return components.ActivityURL() + "?" + q.Encode()
+}
+
+// activityCrashedCount counts crashed rows in the History table.
+func activityCrashedCount(rows []ActivityHistoryRow) int {
+	n := 0
+	for _, row := range rows {
+		if strings.EqualFold(row.TerminalStatus, ActivityFilterCrashed) {
+			n++
+		}
+	}
+	return n
+}
+
+// Activity is the /activity page: fleet-wide live sessions and session
+// history. Observation-only -- start/stop lives on the deployment.
 templ Activity(layout components.LayoutData, data ActivityPageData) {
-	@components.Layout(layout) {
-		@components.HeroHeader("Activity", "Fleet-wide view of what is running now and what ran before")
-		@ActivityFilters(data.FilterGameID, data.FilterStatus)
+	@components.WorkspaceLayout(components.WorkspaceData{Layout: layout, Active: components.SectionActivity}) {
+		<div class="flex flex-wrap items-center gap-3 mb-6">
+			<h1 class="text-2xl font-bold text-base-content">Activity</h1>
+			<span class="badge badge-success badge-soft">{ fmt.Sprintf("%d live", len(data.Live)) }</span>
+			if n := activityCrashedCount(data.History); n > 0 {
+				<span class="badge badge-error badge-soft">{ fmt.Sprintf("%d crashed", n) }</span>
+			}
+		</div>
+		@ActivityFilters(data)
 		if data.LiveUpdatesEnabled {
 			@ActivityLiveRegion(data.HeartbeatIntervalMs) {
 				@ActivityLiveContent(data)
@@ -110,12 +161,8 @@ templ Activity(layout components.LayoutData, data ActivityPageData) {
 	}
 }
 
-// ActivityLiveRegion wraps the Live/History tables with the FR15 SSE
-// plumbing (#2277), reusing components.LiveRegion (lifted out of
-// pages/sessions.templ's DeploymentsLiveRegion by #2268) against
-// Activity's own fleet-wide SSE path and reload target -- see
-// handlers_activity_live.go's handleActivityLiveSSE doc comment for the
-// fleet-wide topic/authorization-set contract this pairs with.
+// ActivityLiveRegion wraps the Live/History tables with the SSE plumbing
+// against Activity's fleet-wide stream (handlers_activity_live.go).
 templ ActivityLiveRegion(heartbeatIntervalMs int) {
 	@components.LiveRegion(components.LiveRegionOptions{
 		SSEPath:             "/api/live/activity",
@@ -126,81 +173,100 @@ templ ActivityLiveRegion(heartbeatIntervalMs int) {
 	}
 }
 
-// ActivityLiveContent is the data-sse-topic target wrapping both
-// Live/History tables (FR15). Unlike /sessions's per-row DeploymentRow
-// targets, a session moving live<->terminal moves it between these two
-// tables rather than updating one row in place, so the whole region -- not
-// a single row -- is the smallest correct swap unit here. data-sse-topic is
-// set unconditionally to the full fleet-wide topic list (data.LiveTopics,
-// space-joined) so any authorized deployment's status change re-renders
-// both tables together.
-// ActivityLiveContentInner (below) is the exact same markup minus this
-// wrapper, rendered per delivery by handleActivityLiveSSE's fragment
-// (handlers_activity_live.go) so the two can never diverge -- mirrors
-// DeploymentRow/DeploymentRowInner's split in pages/sessions.templ.
+// ActivityLiveContent is the data-sse-topic target wrapping both tables: a
+// session moving live<->terminal moves between tables, so the whole region
+// is the swap unit. ActivityLiveContentInner is the per-delivery fragment.
 templ ActivityLiveContent(data ActivityPageData) {
 	<div id="activity-live-content" data-sse-topic={ strings.Join(data.LiveTopics, " ") }>
 		@ActivityLiveContentInner(data)
 	</div>
 }
 
-// ActivityLiveContentInner renders just the Live/History tables -- see
-// ActivityLiveContent's doc comment for why the whole region, not a
-// per-row fragment, is this feature's swap unit (FR15).
+// ActivityLiveContentInner renders just the Live/History tables.
 templ ActivityLiveContentInner(data ActivityPageData) {
 	@ActivityLiveTable(data.Live)
 	@ActivityHistoryTable(data.History)
 }
 
-// ActivityFilters renders the game/status filter controls (round-trips
-// through the request per the Implementation section's "filter state
-// round-trips" requirement). GET so the resulting URL is linkable.
-templ ActivityFilters(filterGameID int64, filterStatus string) {
+// ActivityFilters renders the game filter form and the status chips. Both
+// round-trip through the query string so a filtered view is linkable.
+templ ActivityFilters(data ActivityPageData) {
 	<div class="card bg-base-100 border border-base-300 shadow-sm mb-6">
-		<div class="card-body">
+		<div class="card-body gap-4">
 			<form method="GET" action="/activity">
-				<div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-					<div class="form-control">
-						<label class="label" for="activity-game-id">
-							<span class="label-text">Game</span>
-						</label>
-						if filterGameID > 0 {
-							<input type="number" id="activity-game-id" name="game_id" value={ fmt.Sprintf("%d", filterGameID) } min="1" class="input input-bordered w-full"/>
-						} else {
-							<input type="number" id="activity-game-id" name="game_id" min="1" class="input input-bordered w-full"/>
-						}
-					</div>
-					<div class="form-control">
-						<label class="label" for="activity-status">
-							<span class="label-text">Status</span>
-						</label>
-						<select id="activity-status" name="status" class="select select-bordered w-full">
-							if filterStatus == "" {
-								<option value="" selected>All statuses</option>
-							} else {
-								<option value="">All statuses</option>
+				<div class="flex flex-wrap items-end gap-3">
+					<label class="form-control" for="activity-game-id">
+						<span class="label-text mb-1">Game</span>
+						<select id="activity-game-id" name="game_id" class="select select-bordered select-sm">
+							<option value="" selected?={ data.FilterGameID == 0 }>All games</option>
+							for _, game := range data.GameOptions {
+								<option value={ fmt.Sprintf("%d", game.ID) } selected?={ game.ID == data.FilterGameID }>{ game.Name }</option>
 							}
-							for _, status := range activityStatusOptions {
-								if status == filterStatus {
-									<option value={ status } selected>{ status }</option>
-								} else {
-									<option value={ status }>{ status }</option>
-								}
+							if data.FilterGameID > 0 && !activityHasGameOption(data.GameOptions, data.FilterGameID) {
+								<option value={ fmt.Sprintf("%d", data.FilterGameID) } selected>Unknown game</option>
 							}
 						</select>
-					</div>
-					<div class="flex items-end">
-						<button type="submit" class="btn btn-primary w-full">Apply Filters</button>
-					</div>
+					</label>
+					if data.FilterStatus != "" {
+						<input type="hidden" name="status" value={ data.FilterStatus }/>
+					}
+					<button type="submit" class="btn btn-primary btn-sm">Apply Filters</button>
 				</div>
 			</form>
+			<div class="flex flex-wrap gap-2" role="group" aria-label="Status filter">
+				for _, chip := range activityStatusChips {
+					if chip.Value == data.FilterStatus {
+						<a href={ templ.SafeURL(ActivityFilterURL(data.FilterGameID, chip.Value)) } class="btn btn-sm btn-primary" aria-current="true" data-status-chip={ chip.Value }>{ chip.Label }</a>
+					} else {
+						<a href={ templ.SafeURL(ActivityFilterURL(data.FilterGameID, chip.Value)) } class="btn btn-sm btn-ghost" data-status-chip={ chip.Value }>{ chip.Label }</a>
+					}
+				}
+			</div>
 		</div>
 	</div>
 }
 
-// ActivityLiveTable renders the Live now table: game, server, config,
-// uptime (FR14). Each row links out to the game, server management, and
-// session detail pages.
+func activityHasGameOption(options []ActivityGameOption, id int64) bool {
+	for _, o := range options {
+		if o.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// activityDeploymentCell renders "game / config / server", linking each part
+// to its own page when its id is known.
+templ activityDeploymentCell(gameID int64, gameName string, deploymentID int64, configName string, serverID int64, serverName string) {
+	<div class="flex flex-wrap items-center gap-1 text-sm">
+		if gameID > 0 {
+			<a href={ templ.SafeURL(components.GamePageURL(gameID)) } class="link link-primary font-medium">{ gameName }</a>
+		} else {
+			<span>{ gameName }</span>
+		}
+		<span class="text-base-content/40">/</span>
+		if deploymentID > 0 {
+			<a href={ templ.SafeURL(components.DeploymentPageURL(deploymentID)) } class="link link-primary">{ configName }</a>
+		} else {
+			<span>{ configName }</span>
+		}
+		<span class="text-base-content/40">/</span>
+		if serverID > 0 {
+			<a href={ templ.URL(fmt.Sprintf("/infrastructure?manage=%d#host-manage-%d", serverID, serverID)) } class="link link-primary">{ serverName }</a>
+		} else {
+			<span>{ serverName }</span>
+		}
+	</div>
+}
+
+// activitySessionLink opens the Session page; nothing when the id is unknown.
+templ activitySessionLink(sessionID int64) {
+	if sessionID > 0 {
+		<a href={ templ.SafeURL(components.SessionURL(sessionID)) } class="btn btn-ghost btn-xs">Logs</a>
+	}
+}
+
+// ActivityLiveTable renders the Live now table.
 templ ActivityLiveTable(rows []ActivityLiveRow) {
 	<div class="card bg-base-100 border border-base-300 shadow-sm overflow-hidden mb-6">
 		<div class="flex justify-between items-center p-4 border-b border-base-300 bg-base-200">
@@ -210,43 +276,27 @@ templ ActivityLiveTable(rows []ActivityLiveRow) {
 			@components.TableInline() {
 				<thead>
 					<tr>
-						<th>Game</th>
-						<th>Server</th>
-						<th>Config</th>
+						<th>Deployment</th>
+						<th>Status</th>
 						<th>Uptime</th>
+						<th><span class="sr-only">Session</span></th>
 					</tr>
 				</thead>
 				<tbody>
 					for _, row := range rows {
-						<tr class="hover">
+						<tr class="hover" data-session-id={ fmt.Sprintf("%d", row.SessionID) }>
 							<td>
-								if row.GameID > 0 {
-									<a href={ templ.URL(fmt.Sprintf("/games/%d", row.GameID)) } class="link link-primary text-sm font-medium">
-										{ row.GameName }
-									</a>
-								} else {
-									{ row.GameName }
-								}
+								@activityDeploymentCell(row.GameID, row.GameName, row.DeploymentID, row.ConfigName, row.ServerID, row.ServerName)
 							</td>
 							<td>
-								if row.ServerID > 0 {
-									<a href={ templ.URL(fmt.Sprintf("/infrastructure?manage=%d#host-manage-%d", row.ServerID, row.ServerID)) } class="link link-primary text-sm font-medium">
-										{ row.ServerName }
-									</a>
-								} else {
-									{ row.ServerName }
-								}
-							</td>
-							<td>
-								if row.SessionID > 0 {
-									<a href={ templ.URL(fmt.Sprintf("/sessions/%d", row.SessionID)) } class="link link-primary text-sm font-medium">
-										{ row.ConfigName }
-									</a>
-								} else {
-									{ row.ConfigName }
+								if row.Status != "" {
+									@components.StatusBadge(row.Status)
 								}
 							</td>
 							<td>{ row.Uptime.Truncate(time.Second).String() }</td>
+							<td class="text-right">
+								@activitySessionLink(row.SessionID)
+							</td>
 						</tr>
 					}
 				</tbody>
@@ -259,9 +309,8 @@ templ ActivityLiveTable(rows []ActivityLiveRow) {
 	</div>
 }
 
-// ActivityHistoryTable renders the History table: game, server, config,
-// terminal status, start time, duration (FR14). Each row links out to the
-// game, server management, and session detail pages.
+// ActivityHistoryTable renders the History table. Crashed rows carry the
+// exit code and the reason SessionCrashReason derives from it.
 templ ActivityHistoryTable(rows []ActivityHistoryRow) {
 	<div class="card bg-base-100 border border-base-300 shadow-sm overflow-hidden mb-6">
 		<div class="flex justify-between items-center p-4 border-b border-base-300 bg-base-200">
@@ -271,47 +320,34 @@ templ ActivityHistoryTable(rows []ActivityHistoryRow) {
 			@components.TableInline() {
 				<thead>
 					<tr>
-						<th>Game</th>
-						<th>Server</th>
-						<th>Config</th>
+						<th>Deployment</th>
 						<th>Status</th>
 						<th>Started</th>
-						<th>Duration</th>
+						<th>Ran for</th>
+						<th>Notes</th>
+						<th><span class="sr-only">Session</span></th>
 					</tr>
 				</thead>
 				<tbody>
 					for _, row := range rows {
-						<tr class="hover">
+						<tr class="hover" data-session-id={ fmt.Sprintf("%d", row.SessionID) } data-status={ row.TerminalStatus }>
 							<td>
-								if row.GameID > 0 {
-									<a href={ templ.URL(fmt.Sprintf("/games/%d", row.GameID)) } class="link link-primary text-sm font-medium">
-										{ row.GameName }
-									</a>
-								} else {
-									{ row.GameName }
-								}
+								@activityDeploymentCell(row.GameID, row.GameName, row.DeploymentID, row.ConfigName, row.ServerID, row.ServerName)
 							</td>
 							<td>
-								if row.ServerID > 0 {
-									<a href={ templ.URL(fmt.Sprintf("/infrastructure?manage=%d#host-manage-%d", row.ServerID, row.ServerID)) } class="link link-primary text-sm font-medium">
-										{ row.ServerName }
-									</a>
-								} else {
-									{ row.ServerName }
-								}
+								@components.StatusBadge(row.TerminalStatus)
 							</td>
-							<td>
-								if row.SessionID > 0 {
-									<a href={ templ.URL(fmt.Sprintf("/sessions/%d", row.SessionID)) } class="link link-primary text-sm font-medium">
-										{ row.ConfigName }
-									</a>
-								} else {
-									{ row.ConfigName }
-								}
-							</td>
-							<td>{ row.TerminalStatus }</td>
 							<td>{ row.StartTime.Format("2006-01-02 15:04:05") }</td>
 							<td>{ row.Duration.Truncate(time.Second).String() }</td>
+							<td class="text-sm">
+								if row.CrashReason != "" {
+									<span class="font-mono" data-exit-code={ fmt.Sprintf("%d", row.ExitCode) }>{ fmt.Sprintf("exit %d", row.ExitCode) }</span>
+									<span class="text-base-content/70" data-crash-reason>{ row.CrashReason }</span>
+								}
+							</td>
+							<td class="text-right">
+								@activitySessionLink(row.SessionID)
+							</td>
 						</tr>
 					}
 				</tbody>

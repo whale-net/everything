@@ -1,6 +1,8 @@
 """Sensorboard firmware — dynamic sensor config via MQTT push."""
 
 load("//tools/bazel:esp32.bzl", "esp32_firmware")
+load("//tools/firmware/esp32:flash_config.bzl", "ESP32_OTA_4MB_DIO_80M")
+load("@rules_python//python:defs.bzl", "py_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 
 # Single firmware image for any Elegoo ESP32 wiring.
@@ -9,8 +11,14 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 #
 # Build: bazel build //leaflab/sensorboard:sensorboard --config=esp32
 # Flash: bazel run   //leaflab/sensorboard:flash -- /dev/ttyUSB0
+#        (bootloader, partition table, otadata, app; never the identity partition)
+# Re-enrol from scratch (erases identity): //leaflab/sensorboard:flash_reenrol_from_scratch
 esp32_firmware(
     name = "sensorboard",
+    flash_config = ESP32_OTA_4MB_DIO_80M,
+    reenrol_name = "flash_reenrol_from_scratch",
+    identity_generator = "identity_image.py",
+    identity_data = ["provision.py"],
     srcs = [
         "elegoo_dynamic_config.cc",
         "sensorboard_dynamic_main.cc",
@@ -118,4 +126,20 @@ sh_binary(
     ],
     deps = ["@bazel_tools//tools/bash/runfiles"],
     tags = ["manual"],
+)
+
+# ── Flash layout tests ───────────────────────────────────────────────────────
+
+py_test(
+    name = "flash_layout_test",
+    srcs = ["flash_layout_test.py"],
+    main = "flash_layout_test.py",
+    data = [
+        "identity_image.py",
+        "provision.py",
+        ":flash_wrapper.sh",
+        ":flash_reenrol_from_scratch_wrapper.sh",
+        "//tools/firmware/esp32:partitions_ota_4MB.csv",
+        "//tools/firmware/flash:flash.py",
+    ],
 )

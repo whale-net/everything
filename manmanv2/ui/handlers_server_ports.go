@@ -103,8 +103,8 @@ func (app *App) handleServerPortRangeRemove(w http.ResponseWriter, r *http.Reque
 }
 
 // handleServerPortRangeEdit handles GET /infrastructure/{id}/ports/edit by
-// re-rendering the Infrastructure list with the matching host's Manage
-// panel open and its allowed-port-ranges row in edit mode.
+// re-rendering the Servers page with that host selected and its
+// allowed-port-ranges row in edit mode.
 func (app *App) handleServerPortRangeEdit(w http.ResponseWriter, r *http.Request, serverIDStr string) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -119,7 +119,7 @@ func (app *App) handleServerPortRangeEdit(w http.ResponseWriter, r *http.Request
 	if orig == nil {
 		notice = "Invalid range to edit."
 	}
-	app.renderInfrastructure(w, r, serverID, notice, orig)
+	app.renderServers(w, r, serverID, notice, orig)
 }
 
 // handleServerPortRangeChange performs the shared add/edit/remove flow:

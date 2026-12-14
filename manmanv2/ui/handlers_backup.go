@@ -126,6 +126,16 @@ func (app *App) handleTriggerBackup(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	backupID, err := app.grpc.TriggerBackup(ctx, sgcID, backupConfigID)
+	if isGamesTreeAction(r) {
+		if err != nil {
+			log.Printf("Error triggering backup for SGC %d config %d: %v", sgcID, backupConfigID, err)
+			app.renderGamesTreeAfterAction(w, r, sgcID, "", backupTriggerErrorMessage(err))
+			return
+		}
+		log.Printf("Triggered backup %d for SGC %d", backupID, sgcID)
+		app.renderGamesTreeAfterAction(w, r, sgcID, "Backup started.", "")
+		return
+	}
 	if err != nil {
 		log.Printf("Error triggering backup for SGC %d config %d: %v", sgcID, backupConfigID, err)
 		http.Error(w, fmt.Sprintf("Failed to trigger backup: %v", err), http.StatusInternalServerError)
