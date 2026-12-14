@@ -38,6 +38,18 @@ See [`sensorboard/README.md`](sensorboard/README.md) for full build, flash, and 
 
 ---
 
+## Planted-secrets check
+
+Proves device secrets (credentials, enrolment/re-pair codes, broker JWTs, firmware download URLs) never reach server or emulator logs or trace spans, and that `device_credential` holds only hashes:
+
+```bash
+leaflab/scripts/planted-secrets-check.sh   # needs Docker
+```
+
+It runs `TestPlantedSecretsNeverLeak` in `//leaflab/deviceapi:deviceapi_integration_test` (real HTTP + TimescaleDB container, otelhttp/otelpgx spans; enrol, re-pair, token, offers, refusals, DB errors), `//leaflab/api:api_test` (gRPC code issuance and offer queuing with otelgrpc and the logging interceptor) and `//leaflab/emulator:emulator_test` (enrol/login failures). Each plants known secrets, then searches captured logs and spans (`//leaflab/secretscheck`); any hit fails. The processor never handles device secrets, so it is not part of the check.
+
+---
+
 ## Architecture Overview
 
 ```
