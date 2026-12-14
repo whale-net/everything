@@ -196,8 +196,9 @@
  * switcher/user menu buttons unreadable against the neutral navbar
  * background. This rule lives outside any @layer, so per the CSS
  * cascade spec it always outranks daisyUI's layered .btn-ghost rule
- * regardless of source order or specificity. */
-.navbar .btn-ghost {
+ * regardless of source order or specificity. Scoped to neutral navbars:
+ * a base-100 navbar keeps base-content ghost buttons. */
+.navbar.bg-neutral .btn-ghost {
   color: var(--color-neutral-content);
 }
 
