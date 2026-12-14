@@ -26,10 +26,10 @@ func (f *fakeBackupConfigRepo) Get(ctx context.Context, backupConfigID int64) (*
 	return f.cfg, nil
 }
 
-// ListActions returns no attached actions: DispatchBackup's actions loop is
+// ListEffectiveActions returns no attached actions: DispatchBackup's actions loop is
 // then a no-op, so the wire-shape test below never needs to exercise
 // Activities.ActionRepo (a concrete *postgres.ActionRepository, left nil).
-func (f *fakeBackupConfigRepo) ListActions(ctx context.Context, backupConfigID int64) ([]*manman.BackupConfigAction, error) {
+func (f *fakeBackupConfigRepo) ListEffectiveActions(ctx context.Context, backupConfigID int64) ([]*manman.BackupConfigAction, error) {
 	return nil, nil
 }
 
@@ -197,7 +197,7 @@ func (f *dispatchFixture) activities() *Activities {
 			Servers:           f.servers,
 			Backups:           f.backups,
 		},
-		ActionRepo: nil, // never dereferenced: fakeBackupConfigRepo.ListActions returns none
+		ActionRepo: nil, // never dereferenced: fakeBackupConfigRepo.ListEffectiveActions returns none
 		Publisher:  f.publisher,
 		S3Client:   f.presigner,
 	}
