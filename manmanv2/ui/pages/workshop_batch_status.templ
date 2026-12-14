@@ -2,95 +2,113 @@ package pages
 
 import (
 	"fmt"
-	"github.com/whale-net/everything/manmanv2/ui/components"
+
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
 )
 
-// WorkshopBatchStatusPageData backs the manual-reload batch-status view
-// (FR4, plan #2175). Job is nil when the batch job could not be found.
-//
-// Scaffold only: the handler (handleWorkshopBatchStatus in
-// manmanv2/ui/handlers_workshop.go) does not yet populate Job/Items from the
-// GetBatchJob RPC -- that wiring lands in the Implementation phase of #2179.
+// WorkshopBatchStatusPageData backs the per-item results of a collection or
+// pasted-ID import. Job is nil when the batch job could not be found.
 type WorkshopBatchStatusPageData struct {
-	Layout components.LayoutData
-	Job    *manmanpb.WorkshopBatchJob
-	Items  []*manmanpb.BatchItemResult
+	Workspace   components.WorkspaceData
+	BatchJobID  int64
+	Job         *manmanpb.WorkshopBatchJob
+	Items       []*manmanpb.BatchItemResult
+	LibraryName string
 }
 
-templ WorkshopBatchStatus(data WorkshopBatchStatusPageData) {
-	@components.Layout(data.Layout) {
-		<div class="rounded-box p-6 md:p-8 mb-6 shadow-lg" style="background: linear-gradient(to bottom right, var(--color-primary), var(--color-secondary));">
-			<div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-				<div class="text-primary-content">
-					<h1 class="text-2xl md:text-3xl font-bold mb-2">Batch Job Status</h1>
-					<p class="text-primary-content/80 text-sm">Per-item results for a Workshop collection add or batch create job</p>
-				</div>
-				<div class="flex flex-wrap gap-2">
-					<a href="/workshop" class="btn bg-primary-content/20 hover:bg-primary-content/30 text-primary-content border-primary-content/30">← Workshop Home</a>
-					<!-- FR4 scope boundary: manual reload only, no SSE/polling/hx-trigger. -->
-					<a
-						href="#"
-						onclick="window.location.reload(); return false;"
-						class="btn bg-base-100 hover:bg-base-200 text-primary border-none"
-					>Refresh</a>
-				</div>
-			</div>
-		</div>
-		if data.Job == nil {
-			<div class="text-center py-12 text-base-content/60">Batch job not found</div>
-		} else {
-			<div class="bg-base-100 rounded-box border border-base-300 p-5 mb-6">
-				<div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-					<div>
-						<div class="text-xs font-semibold text-base-content/60 uppercase tracking-wider mb-1">Type</div>
-						<div>{ data.Job.JobType }</div>
-					</div>
-					<div>
-						<div class="text-xs font-semibold text-base-content/60 uppercase tracking-wider mb-1">Status</div>
-						<div class="badge badge-soft">{ data.Job.Status }</div>
-					</div>
-					<div>
-						<div class="text-xs font-semibold text-base-content/60 uppercase tracking-wider mb-1">Total / Succeeded / Failed</div>
-						<div>{ fmt.Sprintf("%d / %d / %d", data.Job.TotalItems, data.Job.SucceededItems, data.Job.FailedItems) }</div>
-					</div>
-					<div>
-						<div class="text-xs font-semibold text-base-content/60 uppercase tracking-wider mb-1">Library</div>
-						<div>{ fmt.Sprintf("%d", data.Job.LibraryId) }</div>
-					</div>
-				</div>
-			</div>
-			<div class="bg-base-100 rounded-box border border-base-300 overflow-x-auto">
-				<table class="table">
-					<thead>
-						<tr>
-							<th>Input</th>
-							<th>Workshop ID</th>
-							<th>Addon</th>
-							<th>Status</th>
-							<th>Failure Reason</th>
-						</tr>
-					</thead>
-					<tbody>
-						for _, item := range data.Items {
-							<tr>
-								<td>{ item.RawInput }</td>
-								<td class="font-mono">{ item.WorkshopId }</td>
-								<td>
-									if item.Status == "succeeded" && item.AddonId != 0 {
-										<a href={ templ.URL(fmt.Sprintf("/workshop/addon?addon_id=%d", item.AddonId)) } class="link link-primary">{ fmt.Sprintf("%d", item.AddonId) }</a>
-									}
-								</td>
-								<td>{ item.Status }</td>
-								<td class="text-error">{ item.ErrorMessage }</td>
-							</tr>
-						}
-					</tbody>
-				</table>
-				if len(data.Items) == 0 {
-					<div class="text-center py-12 text-base-content/60">No items in this batch job</div>
-				}
-			</div>
-		}
+// WorkshopBatchStatusURL is one import's results page.
+func WorkshopBatchStatusURL(batchJobID int64) string {
+	return fmt.Sprintf("/workshop/batch-status?batch_job_id=%d", batchJobID)
+}
+
+func batchJobTitle(job *manmanpb.WorkshopBatchJob) string {
+	if job.JobType == "collection_add" {
+		return "Collection import"
 	}
+	return "Workshop ID import"
+}
+
+// WorkshopBatchStatus is an import's results in the workspace shell.
+// Reloads are manual: the Refresh button re-reads the job.
+templ WorkshopBatchStatus(data WorkshopBatchStatusPageData) {
+	@components.WorkspaceLayout(data.Workspace) {
+		<div class="space-y-4" data-workshop-batch-status>
+			<div class="text-sm breadcrumbs py-0">
+				<ul>
+					<li><a href={ templ.SafeURL(components.WorkshopURL("")) }>Workshop</a></li>
+					if data.Job != nil {
+						<li><a href={ templ.SafeURL(WorkshopLibraryURL(data.Job.GameId, data.Job.LibraryId)) }>{ batchLibraryLabel(data) }</a></li>
+					}
+					<li>{ fmt.Sprintf("Import %d", data.BatchJobID) }</li>
+				</ul>
+			</div>
+			if data.Job == nil {
+				<div class="bg-base-100 rounded-box border border-base-300 p-8 text-center text-base-content/70">
+					This import could not be found.
+				</div>
+			} else {
+				<div class="flex flex-wrap items-center gap-3">
+					<h1 class="text-2xl font-semibold">{ batchJobTitle(data.Job) }</h1>
+					@components.StatusBadge(data.Job.Status)
+					<a href={ templ.SafeURL(WorkshopBatchStatusURL(data.BatchJobID)) } class="btn btn-sm btn-ghost ml-auto">Refresh</a>
+				</div>
+				<div class="stats stats-horizontal bg-base-100 border border-base-300">
+					<div class="stat">
+						<div class="stat-title">Items</div>
+						<div class="stat-value text-2xl">{ fmt.Sprint(data.Job.TotalItems) }</div>
+					</div>
+					<div class="stat">
+						<div class="stat-title">Added</div>
+						<div class="stat-value text-2xl text-success">{ fmt.Sprint(data.Job.SucceededItems) }</div>
+					</div>
+					<div class="stat">
+						<div class="stat-title">Failed</div>
+						<div class={ "stat-value text-2xl", templ.KV("text-error", data.Job.FailedItems > 0) }>{ fmt.Sprint(data.Job.FailedItems) }</div>
+					</div>
+				</div>
+				<div class="bg-base-100 rounded-box border border-base-300 overflow-x-auto">
+					if len(data.Items) == 0 {
+						<p class="p-6 text-center text-base-content/60">This import had no items.</p>
+					} else {
+						<table class="table table-sm">
+							<thead>
+								<tr>
+									<th>Input</th>
+									<th>Workshop ID</th>
+									<th>Result</th>
+									<th>Reason</th>
+								</tr>
+							</thead>
+							<tbody>
+								for _, item := range data.Items {
+									<tr>
+										<td class="font-mono">{ item.RawInput }</td>
+										<td class="font-mono">{ item.WorkshopId }</td>
+										<td>
+											if item.Status == "succeeded" && item.AddonId != 0 {
+												<a href={ templ.SafeURL(fmt.Sprintf("/workshop/addon?addon_id=%d", item.AddonId)) } class="link link-hover">
+													@components.StatusBadge(item.Status)
+												</a>
+											} else {
+												@components.StatusBadge(item.Status)
+											}
+										</td>
+										<td class="text-error">{ item.ErrorMessage }</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					}
+				</div>
+			}
+		</div>
+	}
+}
+
+func batchLibraryLabel(data WorkshopBatchStatusPageData) string {
+	if data.LibraryName != "" {
+		return data.LibraryName
+	}
+	return "Library"
 }

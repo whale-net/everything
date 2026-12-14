@@ -2,558 +2,649 @@ package pages
 
 import (
 	"fmt"
+	"net/url"
+	"strings"
+	"time"
 
-	"github.com/whale-net/everything/manmanv2/ui/components"
+	"github.com/whale-net/everything/libs/go/htmxui"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
 )
 
-// WorkshopPageData backs the Workshop page's Libraries tab: library and
-// addon management plus collection-add, batch-create and cache entry points.
+// WorkshopPageData backs the Libraries tab: the selected game's library tree
+// on the left, the selected library's addons and the Add addons card on the
+// right.
 type WorkshopPageData struct {
 	Games []*manmanpb.Game
-	// Libraries is every library across every game -- LibraryPanels below
-	// is built 1:1 from this slice, in the same order.
-	Libraries []*manmanpb.WorkshopLibrary
-	// Addons is every addon across every game, listed with per-addon
-	// quick look and cache controls.
-	Addons []*manmanpb.WorkshopAddon
-	// LibraryPanels holds one WorkshopLibraryPanelData per entry of
-	// Libraries (handlers_workshop_page.go's buildWorkshopLibraryPanels),
-	// pre-rendered into a <template> per library at the bottom of this
-	// page so opening a library's Manage Blade costs no further request.
-	LibraryPanels []WorkshopLibraryPanelData
-	// RecentBatchJobs mirrors WorkshopLibraryPageData's field of the same
-	// name (workshop_library.templ) -- the newest few collection-add/
-	// batch-create jobs across all games, so a Server Manager can reach
-	// the batch-status view without holding on to a batch_job_id.
-	RecentBatchJobs []*manmanpb.WorkshopBatchJob
-	// UnresolvedConflictCount is the FR12/US6 discoverability surface
-	// (task #2368, #2359's "reachable without out-of-band knowledge"
-	// acceptance criterion): the count of unresolved SGC->GameConfig
-	// library migration conflicts (ListLibraryMigrationConflicts, #2365).
-	// A banner only renders when this is > 0 -- see workshopConflictBanner
-	// below.
+	// GameID is the game the selector shows; 0 when there are no games.
+	GameID int64
+	// Tree is the game's libraries, nested libraries under their parent.
+	Tree []WorkshopLibraryNode
+	// Selected is the open library; nil when the game has none.
+	Selected *WorkshopLibraryView
+	// Presets are the game's install path presets for collection/ID imports.
+	Presets                 []*manmanpb.GameAddonPathPreset
 	UnresolvedConflictCount int
+	Add                     WorkshopAddState
+	Now                     time.Time
 }
 
-// WorkshopLibraryPanelData backs one library's Manage Blade (FR6): the
-// addons currently in it, the same game's other addons available to add,
-// its child libraries (nested references), and the same game's other
-// libraries available to include as a reference. See
-// buildWorkshopLibraryPanels (handlers_workshop_page.go) for how this is
-// assembled entirely from data the page already fetches, so opening the
-// Blade itself costs no request.
-type WorkshopLibraryPanelData struct {
-	Library            *manmanpb.WorkshopLibrary
-	GameName           string
-	Addons             []*manmanpb.WorkshopAddon
-	AvailableAddons    []*manmanpb.WorkshopAddon
-	ChildLibraries     []*manmanpb.WorkshopLibrary
-	AvailableLibraries []*manmanpb.WorkshopLibrary
+// WorkshopLibraryNode is one library row in the tree with its nested
+// libraries beneath it.
+type WorkshopLibraryNode struct {
+	Library    *manmanpb.WorkshopLibrary
+	AddonCount int
+	Children   []WorkshopLibraryNode
 }
 
-func gameNameByID(games []*manmanpb.Game, gameID int64) string {
-	for _, g := range games {
-		if g.GameId == gameID {
+// WorkshopLibraryView is the selected library: its addons with install
+// progress, nested libraries and the configs it is attached to.
+type WorkshopLibraryView struct {
+	Library *manmanpb.WorkshopLibrary
+	Addons  []WorkshopAddonRow
+	// Includes are nested libraries; Includable are the game's other
+	// libraries that could be nested.
+	Includes   []*manmanpb.WorkshopLibrary
+	Includable []*manmanpb.WorkshopLibrary
+	// Attached are configs this library is attached to; Attachable the
+	// game's other configs.
+	Attached   []WorkshopConfigRef
+	Attachable []WorkshopConfigRef
+	// Deployments is how many deployments inherit the library (the M in
+	// "installed N of M").
+	Deployments int
+}
+
+// WorkshopConfigRef names a game config a library can attach to.
+type WorkshopConfigRef struct {
+	GameID   int64
+	ConfigID int64
+	Name     string
+}
+
+// WorkshopAddonRow is one addon of the selected library and how many of the
+// library's deployments have it installed, installing or failed.
+type WorkshopAddonRow struct {
+	Addon      *manmanpb.WorkshopAddon
+	Installed  int
+	Installing int
+	Failed     int
+}
+
+// Add addons card tabs.
+const (
+	WorkshopAddSearch     = "search"
+	WorkshopAddCollection = "collection"
+	WorkshopAddIDs        = "ids"
+)
+
+// WorkshopAddState is the Add addons card: the open tab, the search
+// results, and the outcome of the last collection or ID import.
+type WorkshopAddState struct {
+	Tab       string
+	Search    WorkshopSearchResultsData
+	LastBatch *WorkshopBatchResult
+}
+
+// WorkshopBatchResult summarises a collection or pasted-ID import.
+type WorkshopBatchResult struct {
+	BatchJobID int64
+	Total      int32
+	Succeeded  int32
+	Failed     int32
+	Failures   []*manmanpb.BatchItemResult
+}
+
+// WorkshopLibraryURL opens a library on the Libraries tab; libraryID 0
+// opens the game's first library.
+func WorkshopLibraryURL(gameID, libraryID int64) string {
+	q := url.Values{}
+	if gameID != 0 {
+		q.Set("game_id", fmt.Sprint(gameID))
+	}
+	if libraryID != 0 {
+		q.Set("library_id", fmt.Sprint(libraryID))
+	}
+	if len(q) == 0 {
+		return "/workshop"
+	}
+	return "/workshop?" + q.Encode()
+}
+
+// WorkshopPendingID is the Libraries tab's in-flight indicator.
+const WorkshopPendingID = "workshop-pending"
+
+func (d WorkshopPageData) gameName() string {
+	for _, g := range d.Games {
+		if g.GameId == d.GameID {
 			return g.Name
 		}
 	}
 	return ""
 }
 
-// workshopLibrariesTab is the Workshop page's Libraries tab: library
-// create/manage, addon fetch/rename/delete, collection-add, batch-create,
-// the conflicts banner and recent batch jobs. Every form posts to its
-// existing /workshop/* handler unchanged.
-templ workshopLibrariesTab(data WorkshopPageData) {
-	<section data-workshop-tab="libraries" x-data="{ showCreateLibrary: false, showAddAddon: false }">
-		@workshopConflictBanner(data.UnresolvedConflictCount)
-		<div class="flex flex-wrap gap-2 justify-end mb-4">
-			<a href="/workshop/search" class="btn btn-ghost btn-sm">Search Steam Workshop</a>
-			<button type="button" data-open-blade-template="workshop-collection-add-blade-template" class="btn btn-outline btn-sm">Add collection</button>
-			<button type="button" data-open-blade-template="workshop-batch-create-blade-template" class="btn btn-outline btn-sm">Paste IDs</button>
-			<button type="button" @click="showAddAddon = !showAddAddon" class="btn btn-outline btn-sm">Fetch addon</button>
-			<button type="button" @click="showCreateLibrary = !showCreateLibrary" class="btn btn-primary btn-sm">New library</button>
-		</div>
-		<div x-show="showCreateLibrary" x-cloak class="card bg-base-100 border border-base-300 p-4 mb-4">
-			<h3 class="font-semibold mb-3">New library</h3>
-			<form method="POST" action="/workshop/create-library" class="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
-				<label class="form-control">
-					<span class="label-text mb-1">Game</span>
-					<select name="game_id" required class="select select-bordered select-sm w-full">
-						for _, game := range data.Games {
-							<option value={ fmt.Sprintf("%d", game.GameId) }>{ game.Name }</option>
-						}
-					</select>
-				</label>
-				<label class="form-control">
-					<span class="label-text mb-1">Name</span>
-					<input type="text" name="name" required placeholder="e.g. QoL Plugins" class="input input-bordered input-sm w-full"/>
-				</label>
-				<label class="form-control">
-					<span class="label-text mb-1">Description</span>
-					<input type="text" name="description" placeholder="Optional" class="input input-bordered input-sm w-full"/>
-				</label>
-				<div class="md:col-span-3 flex justify-end gap-2">
-					<button type="button" @click="showCreateLibrary = false" class="btn btn-ghost btn-sm">Cancel</button>
+func (d WorkshopPageData) addTab() string {
+	switch d.Add.Tab {
+	case WorkshopAddCollection, WorkshopAddIDs:
+		return d.Add.Tab
+	}
+	return WorkshopAddSearch
+}
+
+// librarySummary is the line beside the library name: "7 addons, includes
+// UI tweaks".
+func librarySummary(v WorkshopLibraryView) string {
+	s := plural(len(v.Addons), "addon", "addons")
+	if len(v.Includes) > 0 {
+		names := make([]string, 0, len(v.Includes))
+		for _, l := range v.Includes {
+			names = append(names, l.Name)
+		}
+		s += ", includes " + strings.Join(names, ", ")
+	}
+	return s
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("1 %s", one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// attachedNames lists the attached configs for the inheritance note.
+func attachedNames(refs []WorkshopConfigRef) string {
+	names := make([]string, 0, len(refs))
+	for _, r := range refs {
+		names = append(names, r.Name)
+	}
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// addonSize renders an addon's download size: "4.2 MB", "180 KB".
+func addonSize(bytes int64) string {
+	switch {
+	case bytes <= 0:
+		return "Unknown"
+	case bytes >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(bytes)/(1<<20))
+	case bytes >= 1<<10:
+		return fmt.Sprintf("%d KB", bytes/(1<<10))
+	}
+	return fmt.Sprintf("%d B", bytes)
+}
+
+// addonUpdated is when Steam last updated the addon.
+func addonUpdated(a *manmanpb.WorkshopAddon, now time.Time) string {
+	if a.LastUpdated == 0 {
+		return "Unknown"
+	}
+	return components.RelativeTimeShort(time.Unix(a.LastUpdated, 0), now)
+}
+
+// installBadgeClass colours "N of M": failed beats installing beats done.
+func installBadgeClass(row WorkshopAddonRow, total int) string {
+	switch {
+	case row.Failed > 0:
+		return "badge badge-sm badge-soft badge-error"
+	case row.Installing > 0 || row.Installed < total:
+		return "badge badge-sm badge-soft badge-warning"
+	}
+	return "badge badge-sm badge-soft badge-success"
+}
+
+// conflictBannerLabel is the conflicts banner's text.
+func conflictBannerLabel(count int) string {
+	return fmt.Sprintf("%s still to resolve: choose union or override for each.", plural(count, "library migration conflict", "library migration conflicts"))
+}
+
+func workshopSelectionVals(gameID, libraryID int64) string {
+	return fmt.Sprintf(`{"game_id": "%d", "library_id": "%d"}`, gameID, libraryID)
+}
+
+// workshopLibrariesHeader is the Libraries tab's header controls: the game
+// selector and the single New library action.
+templ workshopLibrariesHeader(data WorkshopPageData) {
+	if len(data.Games) > 0 {
+		<form
+			method="GET"
+			action="/workshop"
+			hx-get="/workshop"
+			hx-target={ "#" + WorkshopTabPanelID }
+			hx-swap="outerHTML"
+			hx-push-url="true"
+			hx-trigger="change"
+		>
+			<select name="game_id" class="select select-sm w-40" aria-label="Game">
+				for _, g := range data.Games {
+					<option value={ fmt.Sprint(g.GameId) } selected?={ g.GameId == data.GameID }>{ g.Name }</option>
+				}
+			</select>
+			<noscript><button type="submit" class="btn btn-sm">Show</button></noscript>
+		</form>
+		@components.PendingIndicator(WorkshopPendingID)
+		<details class="dropdown dropdown-end ml-auto" data-workshop-new-library>
+			<summary class="btn btn-primary">New library</summary>
+			<div class="dropdown-content card bg-base-100 border border-base-300 z-20 w-80 shadow-sm">
+				<form
+					method="POST"
+					action="/workshop/create-library"
+					hx-post="/workshop/create-library"
+					hx-target={ "#" + WorkshopTabPanelID }
+					hx-swap="outerHTML"
+					hx-indicator={ "#" + WorkshopPendingID }
+					class="card-body gap-2"
+				>
+					<input type="hidden" name="game_id" value={ fmt.Sprint(data.GameID) }/>
+					@components.TextField(components.Field{Label: "Name", Name: "name", ID: "new-library-name", Placeholder: "e.g. QoL Plugins", Required: true})
+					@components.TextField(components.Field{Label: "Description", Name: "description", ID: "new-library-description", Hint: "Optional."})
+					<p class="text-sm text-base-content/70">{ "New library for " + data.gameName() + "." }</p>
 					<button type="submit" class="btn btn-primary btn-sm">Create library</button>
-				</div>
-			</form>
-		</div>
-		<div x-show="showAddAddon" x-cloak class="card bg-base-100 border border-base-300 p-4 mb-4">
-			<h3 class="font-semibold mb-3">Fetch addon from Steam Workshop</h3>
-			<form hx-post="/workshop/fetch-metadata" hx-target="#workshop-add-addon-result" hx-swap="innerHTML" class="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
-				<label class="form-control">
-					<span class="label-text mb-1">Game</span>
-					<select name="game_id" required class="select select-bordered select-sm w-full">
-						for _, game := range data.Games {
-							<option value={ fmt.Sprintf("%d", game.GameId) }>{ game.Name }</option>
-						}
-					</select>
-				</label>
-				<label class="form-control">
-					<span class="label-text mb-1">Workshop ID</span>
-					<input type="text" name="workshop_id" required placeholder="e.g. 2938285337" class="input input-bordered input-sm w-full"/>
-				</label>
-				<label class="form-control">
-					<span class="label-text mb-1">Platform</span>
-					<select name="platform_type" required class="select select-bordered select-sm w-full">
-						<option value="steam_workshop">Steam Workshop</option>
-					</select>
-				</label>
-				<button type="submit" class="btn btn-primary btn-sm">Fetch</button>
-			</form>
-			<!-- The fetched preview posts to /workshop/create-addon. -->
-			<div id="workshop-add-addon-result" class="mt-3"></div>
-		</div>
-		<div id="workshop-libraries" class="mb-6">
-			<h2 class="text-lg font-semibold mb-2">Libraries <span class="badge badge-ghost badge-sm">{ fmt.Sprintf("%d", len(data.Libraries)) }</span></h2>
-			@workshopLibraryList(data)
-		</div>
-		<div id="workshop-addons" class="mb-6">
-			<h2 class="text-lg font-semibold mb-2">Addons <span class="badge badge-ghost badge-sm">{ fmt.Sprintf("%d", len(data.Addons)) }</span></h2>
-			@workshopAddonList(data)
-		</div>
-		if len(data.RecentBatchJobs) > 0 {
-			<div class="mb-6">
-				<h2 class="text-lg font-semibold mb-2">Recent batch jobs</h2>
-				<div class="bg-base-100 rounded-box border border-base-300 overflow-x-auto">
-					<table class="table table-sm">
-						<thead>
-							<tr>
-								<th>Type</th>
-								<th>Status</th>
-								<th>Total / Succeeded / Failed</th>
-								<th></th>
-							</tr>
-						</thead>
-						<tbody>
-							for _, job := range data.RecentBatchJobs {
-								<tr>
-									<td>{ job.JobType }</td>
-									<td>@components.StatusBadge(job.Status)</td>
-									<td>{ fmt.Sprintf("%d / %d / %d", job.TotalItems, job.SucceededItems, job.FailedItems) }</td>
-									<td class="text-right">
-										<a href={ templ.URL(fmt.Sprintf("/workshop/batch-status?batch_job_id=%d", job.BatchJobId)) } class="link link-primary">View</a>
-									</td>
-								</tr>
-							}
-						</tbody>
-					</table>
-				</div>
+				</form>
 			</div>
-		}
-		<!-- Pre-rendered blades: opened by workshopBladeOpenerScript with no request. -->
-		<template id="workshop-collection-add-blade-template">
-			@components.Blade(components.BladeData{
-				ID:       "workshop-collection-add-blade",
-				Title:    "Add collection to library",
-				Subtitle: "Adds a Steam collection's current items in one action",
-			}) {
-				@workshopCollectionAddForm(data.Libraries, data.Games)
+		</details>
+	}
+}
+
+// workshopLibrariesTab is the Libraries tab: library tree (master) beside
+// the selected library and its Add addons card (detail).
+templ workshopLibrariesTab(data WorkshopPageData) {
+	<section data-workshop-tab="libraries" class="space-y-4">
+		if data.UnresolvedConflictCount > 0 {
+			@htmxui.Alert(htmxui.AlertWarning, conflictBannerLabel(data.UnresolvedConflictCount), templ.Attributes{"data-workshop-conflict-banner": true}) {
+				<a href="/workshop/conflicts" class="btn btn-sm">Resolve</a>
 			}
-		</template>
-		<template id="workshop-batch-create-blade-template">
-			@components.Blade(components.BladeData{
-				ID:       "workshop-batch-create-blade",
-				Title:    "Paste addon IDs",
-				Subtitle: "Raw Workshop IDs and Workshop URLs, one per line",
-			}) {
-				@workshopBatchCreateForm(data.Libraries, data.Games)
-			}
-		</template>
-		for _, panel := range data.LibraryPanels {
-			<template id={ fmt.Sprintf("workshop-library-blade-template-%d", panel.Library.LibraryId) }>
-				@components.Blade(components.BladeData{
-					ID:       fmt.Sprintf("workshop-library-blade-%d", panel.Library.LibraryId),
-					Title:    panel.Library.Name,
-					Subtitle: panel.GameName,
-				}) {
-					@workshopLibraryPanel(panel)
-				}
-			</template>
 		}
-		for _, addon := range data.Addons {
-			<template id={ fmt.Sprintf("workshop-addon-blade-template-%d", addon.AddonId) }>
-				@components.Blade(components.BladeData{
-					ID:       fmt.Sprintf("workshop-addon-blade-%d", addon.AddonId),
-					Title:    addon.Name,
-					Subtitle: gameNameByID(data.Games, addon.GameId),
-				}) {
-					@workshopAddonPanel(addon)
-				}
-			</template>
+		switch {
+			case len(data.Games) == 0:
+				@workshopEmpty("No games yet", "Add a game first; libraries belong to a game.")
+			case len(data.Tree) == 0:
+				@workshopEmpty("No libraries for "+data.gameName()+" yet", "Use New library to group addons, then attach the library to a config.")
+			default:
+				<div class="grid gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
+					<nav class="min-w-0 self-start bg-base-100 rounded-box border border-base-300 p-2" aria-label="Libraries">
+						@components.TreeView("Libraries") {
+							for _, node := range data.Tree {
+								@workshopLibraryTreeNode(data, node, 0, fmt.Sprintf("workshop-lib-%d", node.Library.LibraryId))
+							}
+						}
+					</nav>
+					<section class="min-w-0 space-y-4">
+						if data.Selected != nil {
+							@workshopLibraryCard(data, *data.Selected)
+							@workshopAddAddonsCard(data, *data.Selected)
+						}
+					</section>
+				</div>
 		}
 	</section>
 }
 
-// workshopAddonList is the Libraries tab's flat addon list: each row opens
-// its pre-rendered quick look (rename/delete) or the per-addon cache blade.
-templ workshopAddonList(data WorkshopPageData) {
-	if len(data.Addons) > 0 {
-		<div class="bg-base-100 rounded-box border border-base-300 overflow-x-auto">
-			<table class="table table-sm">
-				<thead>
-					<tr>
-						<th>Addon</th>
-						<th>Game</th>
-						<th>Size</th>
-						<th></th>
-					</tr>
-				</thead>
-				<tbody>
-					for _, addon := range data.Addons {
-						<tr>
-							<td>
-								{ addon.Name }
-								if addon.IsCollection {
-									<span class="badge badge-ghost badge-sm ml-1">Collection</span>
-								}
-							</td>
-							<td>{ gameNameByID(data.Games, addon.GameId) }</td>
-							<td>{ cacheEntrySize(addon.FileSizeBytes) }</td>
-							<td>
-								<div class="flex gap-2 justify-end">
-									<button
-										type="button"
-										hx-get="/workshop/cache-blade"
-										hx-vals={ fmt.Sprintf(`{"addon_id": "%d"}`, addon.AddonId) }
-										hx-target="body"
-										hx-swap="beforeend"
-										class="btn btn-ghost btn-xs"
-									>Cache</button>
-									<button type="button" data-open-blade-template={ fmt.Sprintf("workshop-addon-blade-template-%d", addon.AddonId) } class="btn btn-outline btn-xs">Manage</button>
-								</div>
-							</td>
-						</tr>
-					}
-				</tbody>
-			</table>
-		</div>
-	} else {
-		<div class="bg-base-100 rounded-box border border-base-300 p-6 text-center text-base-content/60">
-			No addons yet. Fetch one from Steam Workshop, add a collection, or paste IDs.
-		</div>
-	}
-}
-
-// workshopAddonPanel is one addon's quick look: rename/describe and delete.
-templ workshopAddonPanel(addon *manmanpb.WorkshopAddon) {
-	<div class="space-y-6">
-		<p class="text-sm text-base-content/70">
-			Workshop ID <span class="font-mono">{ addon.WorkshopId }</span>
-			· <a href={ templ.URL(fmt.Sprintf("/workshop/addon?addon_id=%d", addon.AddonId)) } class="link link-primary">Details</a>
-		</p>
-		<div>
-			<h3 class="text-sm font-semibold mb-2">Rename / describe</h3>
-			<form method="POST" action="/workshop/update-addon-details" class="space-y-2">
-				<input type="hidden" name="addon_id" value={ fmt.Sprintf("%d", addon.AddonId) }/>
-				<input type="text" name="name" value={ addon.Name } required class="input input-bordered input-sm w-full"/>
-				<textarea name="description" rows="3" class="textarea textarea-bordered textarea-sm w-full">{ addon.Description }</textarea>
-				<button type="submit" class="btn btn-primary btn-sm">Save</button>
-			</form>
-		</div>
-		<div x-data="{ confirmDelete: false }" class="border-t border-error/40 pt-4">
-			<button type="button" x-show="!confirmDelete" @click="confirmDelete = true" class="btn btn-error btn-sm">Delete addon</button>
-			<div x-show="confirmDelete" x-cloak class="flex gap-2 items-center">
-				<span class="text-sm text-error font-medium">Delete { addon.Name }?</span>
-				<form method="POST" action="/workshop/delete-addon" class="inline">
-					<input type="hidden" name="addon_id" value={ fmt.Sprintf("%d", addon.AddonId) }/>
-					<button type="submit" class="btn btn-error btn-sm">Yes, delete</button>
-				</form>
-				<button type="button" @click="confirmDelete = false" class="btn btn-ghost btn-sm">Cancel</button>
-			</div>
-		</div>
+templ workshopEmpty(title, body string) {
+	<div class="bg-base-100 rounded-box border border-base-300 p-8 text-center" data-workshop-empty>
+		<h2 class="text-lg font-semibold mb-1">{ title }</h2>
+		<p class="text-base-content/70">{ body }</p>
 	</div>
 }
 
-// conflictBannerLabel is workshopConflictBanner's text, computed in Go
-// rather than composed with an inline templ if/text mix so pluralization
-// stays a single, testable string.
-func conflictBannerLabel(count int) string {
-	plural := "s"
-	if count == 1 {
-		plural = ""
-	}
-	return fmt.Sprintf("%d unresolved Workshop library migration conflict%s -- a Server Manager must choose union or override for each.", count, plural)
-}
-
-// workshopConflictBanner is the FR12/US6 discoverability entry point (task
-// #2368, #2359's "reachable without out-of-band knowledge" acceptance
-// criterion): a plain banner linking to "/workshop/conflicts" when
-// unresolved SGC->GameConfig library migration conflicts exist, rendered
-// nowhere when count is 0 -- games.templ's per-GameConfig conflict pointer
-// (#2359's FR10 task) is the other, more-specific entry point; this one is
-// fleet-wide and does not depend on that task having landed.
-templ workshopConflictBanner(count int) {
-	if count > 0 {
-		<div class="alert alert-warning mb-6">
-			<span>{ conflictBannerLabel(count) }</span>
-			<a href="/workshop/conflicts" class="btn btn-sm btn-warning">Resolve →</a>
-		</div>
-	}
-}
-
-// workshopBladeOpenerScript is games.templ's data-open-blade-template
-// click delegate (see gameRow's doc comment there for the full rationale:
-// cloning an already-rendered <template> costs no request, and
-// appendChild -- not innerHTML -- is what makes the cloned <script> in
-// Blade actually execute, mounting its scrim/Escape/focus-trap behavior).
-// Duplicated here rather than shared: each page that uses this pattern
-// owns its own copy today (games.templ is the only other one), matching
-// that existing precedent rather than introducing a new shared-script
-// module in this task.
-script workshopBladeOpenerScript() {
-	document.addEventListener('click', function(event) {
-		var trigger = event.target.closest('[data-open-blade-template]');
-		if (!trigger) return;
-		var tpl = document.getElementById(trigger.getAttribute('data-open-blade-template'));
-		if (!tpl) return;
-		var fragment = tpl.content.cloneNode(true);
-		var bladeRoot = fragment.querySelector('[data-blade]');
-		document.body.appendChild(fragment);
-		if (bladeRoot && window.htmx) {
-			window.htmx.process(bladeRoot);
+// workshopLibraryTreeNode renders a library row and, nested one guide line
+// deeper, the libraries it includes. id is the row's path, unique even when
+// one library is nested under two parents.
+templ workshopLibraryTreeNode(data WorkshopPageData, node WorkshopLibraryNode, depth int, id string) {
+	@components.TreeRow(components.TreeRowData{
+		ID:         id,
+		Depth:      depth,
+		Href:       WorkshopLibraryURL(data.GameID, node.Library.LibraryId),
+		SelectAttrs: templ.Attributes{
+			"hx-get":       WorkshopLibraryURL(data.GameID, node.Library.LibraryId),
+			"hx-target":    "#" + WorkshopTabPanelID,
+			"hx-swap":      "outerHTML",
+			"hx-push-url":  "true",
+			"hx-indicator": "#" + WorkshopPendingID,
+		},
+		Selected:   data.Selected != nil && data.Selected.Library.LibraryId == node.Library.LibraryId,
+		Expandable: len(node.Children) > 0,
+		Label:      workshopTreeLabel(node.Library.Name),
+		Action:     workshopTreeCount(node.AddonCount),
+	}) {
+		for _, child := range node.Children {
+			@workshopLibraryTreeNode(data, child, depth+1, fmt.Sprintf("%s-%d", id, child.Library.LibraryId))
 		}
-	});
+	}
 }
 
-// workshopLibraryList renders the Libraries flat list (FR6): one row per
-// library with a Manage control that opens that library's pre-rendered
-// Blade (workshopLibraryPanel below) -- no per-row fetch, mirroring
-// games.templ's flat-list-with-in-place-expansion convention referenced
-// by this task's design note, adapted to a Blade rather than inline
-// expansion since a library's management surface (addons, references,
-// update/delete) is substantial enough to warrant its own layer.
-templ workshopLibraryList(data WorkshopPageData) {
-	if len(data.LibraryPanels) > 0 {
-		<div class="flex flex-col gap-2">
-			for _, panel := range data.LibraryPanels {
-				<div class="card bg-base-100 border border-base-300 shadow-sm p-4 flex flex-row justify-between items-center gap-4">
-					<div class="min-w-0">
-						<div class="font-medium text-base-content truncate">{ panel.Library.Name }</div>
-						<div class="text-sm text-base-content/60 truncate">
-							{ panel.GameName } · { fmt.Sprintf("%d addons", len(panel.Addons)) }
-							if panel.Library.Description != "" {
-								· { panel.Library.Description }
-							}
-						</div>
+templ workshopTreeLabel(name string) {
+	<span class="font-medium">{ name }</span>
+}
+
+templ workshopTreeCount(n int) {
+	<span class="badge badge-sm badge-ghost" title={ plural(n, "addon", "addons") }>{ fmt.Sprint(n) }</span>
+}
+
+// workshopMutationAttrs posts a pane form and swaps the tab panel back in
+// place; the response carries a toast and errors never replace the pane.
+func workshopMutationAttrs(route string) templ.Attributes {
+	return templ.Attributes{
+		"method":       "POST",
+		"action":       route,
+		"hx-post":      route,
+		"hx-target":    "#" + WorkshopTabPanelID,
+		"hx-swap":      "outerHTML",
+		"hx-indicator": "#" + WorkshopPendingID,
+	}
+}
+
+// workshopSelectionInputs tell a library mutation which library to reopen.
+templ workshopSelectionInputs(gameID, libraryID int64) {
+	<input type="hidden" name="game_id" value={ fmt.Sprint(gameID) }/>
+	<input type="hidden" name="library_id" value={ fmt.Sprint(libraryID) }/>
+}
+
+// workshopLibraryCard is the selected library: name, rename/delete,
+// attached-to configs, nested libraries and the addons with install counts.
+templ workshopLibraryCard(data WorkshopPageData, v WorkshopLibraryView) {
+	<div id="workshop-library-pane" class="card bg-base-100 border border-base-300" data-library-id={ fmt.Sprint(v.Library.LibraryId) } x-data="{ renaming: false }">
+		<div class="card-body gap-3">
+			<div class="flex flex-wrap items-center gap-2">
+				<h2 class="card-title">{ v.Library.Name }</h2>
+				<span class="text-sm text-base-content/70">{ librarySummary(v) }</span>
+				<div class="ml-auto flex gap-2">
+					<button type="button" class="btn btn-sm btn-ghost" x-on:click="renaming = !renaming" data-workshop-rename>Rename</button>
+					<a href="#workshop-add-addons" class="btn btn-sm btn-soft btn-primary" x-on:click="document.getElementById('workshop-add-search')?.focus()">Add addons</a>
+				</div>
+			</div>
+			if v.Library.Description != "" {
+				<p class="text-sm text-base-content/70">{ v.Library.Description }</p>
+			}
+			<div x-show="renaming" style="display: none" class="rounded-box border border-base-300 p-3 space-y-2" data-workshop-rename-form>
+				<form { workshopMutationAttrs("/workshop/update-library")... } class="grid gap-2 md:grid-cols-2 items-end">
+					@workshopSelectionInputs(data.GameID, v.Library.LibraryId)
+					<input type="hidden" name="preset_id" value={ fmt.Sprint(v.Library.PresetId) }/>
+					@components.TextField(components.Field{Label: "Name", Name: "name", ID: "library-name", Value: v.Library.Name, Required: true})
+					@components.TextField(components.Field{Label: "Description", Name: "description", ID: "library-description", Value: v.Library.Description})
+					<div class="md:col-span-2 flex flex-wrap gap-2">
+						<button type="submit" class="btn btn-sm">Save</button>
+						<button type="button" class="btn btn-sm btn-ghost" x-on:click="renaming = false">Cancel</button>
 					</div>
-					<button type="button" data-open-blade-template={ fmt.Sprintf("workshop-library-blade-template-%d", panel.Library.LibraryId) } class="btn btn-primary btn-sm flex-shrink-0">Manage</button>
+				</form>
+				<form
+					{ workshopMutationAttrs("/workshop/delete-library")... }
+					hx-confirm={ "Delete " + v.Library.Name + "? Its addons stay in the catalogue; configs it is attached to lose it." }
+				>
+					<input type="hidden" name="game_id" value={ fmt.Sprint(data.GameID) }/>
+					<input type="hidden" name="library_id" value={ fmt.Sprint(v.Library.LibraryId) }/>
+					<button type="submit" class="btn btn-sm btn-error">Delete library</button>
+				</form>
+			</div>
+			@workshopAttachedRow(v)
+			@workshopIncludesRow(data, v)
+			if len(v.Addons) == 0 {
+				<p class="text-sm text-base-content/60">No addons yet. Add some below.</p>
+			} else {
+				<div class="overflow-x-auto">
+					<table class="table table-sm">
+						<thead>
+							<tr>
+								<th>Addon</th>
+								<th>Size</th>
+								<th>Updated</th>
+								<th>Installed on</th>
+								<th></th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, row := range v.Addons {
+								@workshopAddonTableRow(data, v, row)
+							}
+						</tbody>
+					</table>
 				</div>
 			}
 		</div>
-	} else {
-		<div class="bg-base-100 rounded-box border border-base-300 p-12 text-center">
-			<div class="text-6xl mb-4">📚</div>
-			<h3 class="text-lg font-semibold text-base-content mb-2">No libraries yet</h3>
-			<p class="text-base-content/60">Create a library to organize your addons into reusable collections.</p>
+	</div>
+}
+
+// workshopAttachedRow shows the configs this library is attached to; the
+// attach itself lives on the config page, so the menu links there.
+templ workshopAttachedRow(v WorkshopLibraryView) {
+	<div class="flex flex-wrap items-center gap-2 text-sm" data-workshop-attached>
+		if len(v.Attached) == 0 {
+			<span class="text-base-content/70">Not attached to a config, so nothing installs it.</span>
+		} else {
+			<span class="text-base-content/70">Attached to</span>
+			for _, c := range v.Attached {
+				<a href={ templ.SafeURL(components.ConfigPageURL(c.GameID, c.ConfigID)) } class="badge badge-sm badge-soft badge-primary">{ c.Name }</a>
+			}
+		}
+		if len(v.Attachable) > 0 {
+			<details class="dropdown">
+				<summary class="btn btn-sm btn-ghost">Attach to a config</summary>
+				<ul class="menu dropdown-content bg-base-100 rounded-box border border-base-300 z-10 w-56 p-2">
+					<li class="menu-title">Open the config to attach</li>
+					for _, c := range v.Attachable {
+						<li><a href={ templ.SafeURL(components.ConfigPageURL(c.GameID, c.ConfigID)) }>{ c.Name }</a></li>
+					}
+				</ul>
+			</details>
+		}
+	</div>
+}
+
+// workshopIncludesRow manages nested libraries.
+templ workshopIncludesRow(data WorkshopPageData, v WorkshopLibraryView) {
+	if len(v.Includes) > 0 || len(v.Includable) > 0 {
+		<div class="flex flex-wrap items-center gap-2 text-sm" data-workshop-includes>
+			<span class="text-base-content/70">Includes</span>
+			if len(v.Includes) == 0 {
+				<span class="text-base-content/60">no other libraries</span>
+			}
+			for _, child := range v.Includes {
+				<form { workshopMutationAttrs("/workshop/remove-library-reference")... } class="badge badge-sm badge-ghost gap-1 pr-0">
+					@workshopSelectionInputs(data.GameID, v.Library.LibraryId)
+					<input type="hidden" name="parent_library_id" value={ fmt.Sprint(v.Library.LibraryId) }/>
+					<input type="hidden" name="child_library_id" value={ fmt.Sprint(child.LibraryId) }/>
+					{ child.Name }
+					<button type="submit" class="btn btn-ghost btn-sm btn-circle min-h-0 h-5 w-5" aria-label={ "Stop including " + child.Name }>✕</button>
+				</form>
+			}
+			if len(v.Includable) > 0 {
+				<details class="dropdown">
+					<summary class="btn btn-sm btn-ghost">Include a library</summary>
+					<ul class="menu dropdown-content bg-base-100 rounded-box border border-base-300 z-10 w-56 p-2">
+						for _, lib := range v.Includable {
+							<li>
+								<form { workshopMutationAttrs("/workshop/add-library-reference")... }>
+									@workshopSelectionInputs(data.GameID, v.Library.LibraryId)
+									<input type="hidden" name="parent_library_id" value={ fmt.Sprint(v.Library.LibraryId) }/>
+									<input type="hidden" name="child_library_id" value={ fmt.Sprint(lib.LibraryId) }/>
+									<button type="submit" class="w-full text-left">{ lib.Name }</button>
+								</form>
+							</li>
+						}
+					</ul>
+				</details>
+			}
 		</div>
 	}
 }
 
-// workshopCollectionAddForm is the FR7 collection-add (C33) Blade body: a
-// Library picker (this page is not scoped to one library, unlike
-// workshop_library_detail.templ's identical form) plus the same
-// collection_input field, targeting the existing
-// /workshop/bulk-add-collection handler unchanged (issue: "target them
-// from this page's controls rather than duplicating their logic"). The
-// Library select's onchange keeps the hidden game_id input in sync via
-// each <option>'s data-game-id (set from the library's own GameId) --
-// bulk-add-collection's contract requires both fields even though
-// game_id is fully determined by the chosen library.
-//
-// Deliberately omits the path-preset select workshop_library_detail.templ's
-// form has: presets are scoped to a single game, and this page has not
-// pre-fetched them for every game the Library picker can select (avoiding
-// a per-game preset fetch keeps this Blade's own render request-free, see
-// WorkshopPage's doc comment) -- preset_id is optional server-side, so the
-// submitted collection simply lands with no default path preset, settable
-// afterward from "/workshop/library-detail".
-templ workshopCollectionAddForm(libraries []*manmanpb.WorkshopLibrary, games []*manmanpb.Game) {
-	<form method="POST" action="/workshop/bulk-add-collection" class="space-y-4">
-		<div>
-			<label class="block text-sm font-medium text-base-content mb-2">Library *</label>
-			<select name="library_id" required onchange="this.form.game_id.value=this.selectedOptions[0].dataset.gameId" class="select select-bordered w-full">
-				<option value="">-- Select library --</option>
-				for _, lib := range libraries {
-					<option value={ fmt.Sprintf("%d", lib.LibraryId) } data-game-id={ fmt.Sprintf("%d", lib.GameId) }>{ fmt.Sprintf("%s (%s)", lib.Name, gameNameByID(games, lib.GameId)) }</option>
-				}
-			</select>
-		</div>
-		<input type="hidden" name="game_id" value=""/>
-		<div>
-			<label class="block text-sm font-medium text-base-content mb-2">Collection ID or Workshop URL *</label>
-			<input type="text" name="collection_input" required placeholder="e.g. 2947880477 or https://steamcommunity.com/sharedfiles/filedetails/?id=2947880477" class="input input-bordered w-full"/>
-		</div>
-		<p class="text-sm text-base-content/60">
-			This adds the collection's <strong>current</strong> items to the selected library once. It does not stay in sync — items added to the Steam collection afterward will not appear here automatically. Submitting hands off to the batch-status view for per-item results.
-		</p>
-		<button type="submit" class="btn btn-primary">Add Collection</button>
-	</form>
-}
-
-// workshopBatchCreateForm is the FR7 batch-addon-create (C34) Blade body,
-// the batch-create sibling of workshopCollectionAddForm above -- same
-// Library-picker-plus-hidden-game_id shape, targeting the existing
-// /workshop/batch-create-addons handler unchanged.
-templ workshopBatchCreateForm(libraries []*manmanpb.WorkshopLibrary, games []*manmanpb.Game) {
-	<form method="POST" action="/workshop/batch-create-addons" class="space-y-4">
-		<div>
-			<label class="block text-sm font-medium text-base-content mb-2">Library *</label>
-			<select name="library_id" required onchange="this.form.game_id.value=this.selectedOptions[0].dataset.gameId" class="select select-bordered w-full">
-				<option value="">-- Select library --</option>
-				for _, lib := range libraries {
-					<option value={ fmt.Sprintf("%d", lib.LibraryId) } data-game-id={ fmt.Sprintf("%d", lib.GameId) }>{ fmt.Sprintf("%s (%s)", lib.Name, gameNameByID(games, lib.GameId)) }</option>
-				}
-			</select>
-		</div>
-		<input type="hidden" name="game_id" value=""/>
-		<div>
-			<label class="block text-sm font-medium text-base-content mb-2">Workshop IDs / URLs (one per line) *</label>
-			<textarea name="entries" rows="6" required placeholder="2947880477&#10;https://steamcommunity.com/sharedfiles/filedetails/?id=3100488121" class="textarea textarea-bordered w-full font-mono text-sm"></textarea>
-		</div>
-		<p class="text-sm text-base-content/60">
-			Mix raw Workshop IDs and Workshop URLs freely, one per line — the format of each line is detected automatically. Submitting hands off to the batch-status view for per-item results.
-		</p>
-		<button type="submit" class="btn btn-primary">Create Addons</button>
-	</form>
-}
-
-// workshopLibraryPanel is one library's Manage Blade body (FR6): addon and
-// library-reference management, plus rename/update and delete. Every form
-// below is a plain POST to its existing handler (handlers_workshop.go),
-// reused unchanged rather than duplicated (issue: "target them from this
-// page's controls rather than duplicating their logic") -- each of those
-// handlers redirects on success (e.g. to "/workshop/library-detail"),
-// which is a real page navigation. That is intentional and not held to
-// FR7's "no navigation to another page" rule: acceptance criterion 2
-// scopes that rule to collection-add/batch-create/cache-backed install
-// only: library management's own criterion (3) only requires it be
-// reachable from this page, which a pre-rendered Blade whose forms POST to
-// the same handlers workshop_library_detail.templ already uses satisfies.
-templ workshopLibraryPanel(panel WorkshopLibraryPanelData) {
-	<div class="space-y-6">
-		if panel.Library.Description != "" {
-			<p class="text-sm text-base-content/70">{ panel.Library.Description }</p>
-		}
-		<div>
-			<h3 class="text-sm font-semibold text-base-content mb-2">Rename / Update</h3>
-			<form method="POST" action="/workshop/update-library" class="space-y-2">
-				<input type="hidden" name="library_id" value={ fmt.Sprintf("%d", panel.Library.LibraryId) }/>
-				<input type="hidden" name="game_id" value={ fmt.Sprintf("%d", panel.Library.GameId) }/>
-				<input type="text" name="name" value={ panel.Library.Name } required class="input input-bordered input-sm w-full"/>
-				<textarea name="description" rows="2" class="textarea textarea-bordered textarea-sm w-full">{ panel.Library.Description }</textarea>
-				<button type="submit" class="btn btn-sm btn-success">Save</button>
+templ workshopAddonTableRow(data WorkshopPageData, v WorkshopLibraryView, row WorkshopAddonRow) {
+	<tr class="hover" data-addon-id={ fmt.Sprint(row.Addon.AddonId) }>
+		<td>
+			<a href={ templ.SafeURL(fmt.Sprintf("/workshop/addon?addon_id=%d", row.Addon.AddonId)) } class="link link-hover">{ row.Addon.Name }</a>
+			if row.Addon.IsCollection {
+				<span class="badge badge-sm badge-ghost ml-1">Collection</span>
+			}
+			if row.Addon.IsDeprecated {
+				<span class="badge badge-sm badge-soft badge-warning ml-1">Deprecated</span>
+			}
+		</td>
+		<td>{ addonSize(row.Addon.FileSizeBytes) }</td>
+		<td>{ addonUpdated(row.Addon, data.Now) }</td>
+		<td data-installed-on>
+			if v.Deployments == 0 {
+				<span class="text-sm text-base-content/60">No deployments</span>
+			} else {
+				<span class="flex items-center gap-2">
+					<span class={ installBadgeClass(row, v.Deployments) }>{ fmt.Sprintf("%d of %d", row.Installed, v.Deployments) }</span>
+					if row.Failed > 0 {
+						<a href={ templ.SafeURL(components.WorkshopURL(string(WorkshopTabInstalls))) } class="link text-sm">{ fmt.Sprintf("%d failed", row.Failed) }</a>
+					} else if row.Installing > 0 {
+						<span class="text-sm text-base-content/70">installing</span>
+					}
+				</span>
+			}
+		</td>
+		<td class="text-right">
+			<form
+				{ workshopMutationAttrs("/workshop/remove-addon-from-library")... }
+				hx-confirm={ "Remove " + row.Addon.Name + " from " + v.Library.Name + "?" }
+			>
+				@workshopSelectionInputs(data.GameID, v.Library.LibraryId)
+				<input type="hidden" name="addon_id" value={ fmt.Sprint(row.Addon.AddonId) }/>
+				<button type="submit" class="btn btn-sm btn-ghost">Remove</button>
 			</form>
-		</div>
-		<div>
-			<h3 class="text-sm font-semibold text-base-content mb-2">Addons in Library ({ fmt.Sprintf("%d", len(panel.Addons)) })</h3>
-			if len(panel.Addons) > 0 {
-				<div class="divide-y divide-[var(--color-base-300)]">
-					for _, addon := range panel.Addons {
-						<div class="flex justify-between items-center py-2">
-							<span class="text-sm text-base-content">{ addon.Name }</span>
-							<form method="POST" action="/workshop/remove-addon-from-library">
-								<input type="hidden" name="library_id" value={ fmt.Sprintf("%d", panel.Library.LibraryId) }/>
-								<input type="hidden" name="addon_id" value={ fmt.Sprintf("%d", addon.AddonId) }/>
-								<button type="submit" class="btn btn-xs btn-error">Remove</button>
-							</form>
-						</div>
-					}
-				</div>
-			} else {
-				<p class="text-sm text-base-content/60">No addons in this library</p>
-			}
-		</div>
-		<div x-data="{ filterAddons: '' }">
-			<h3 class="text-sm font-semibold text-base-content mb-2">Add Addons</h3>
-			if len(panel.AvailableAddons) > 0 {
-				<input type="text" x-model="filterAddons" placeholder="Filter addons..." class="input input-bordered input-sm w-full mb-2"/>
-				<div class="space-y-1 max-h-56 overflow-y-auto">
-					for _, addon := range panel.AvailableAddons {
-						<div x-show={ fmt.Sprintf("filterAddons === '' || '%s'.toLowerCase().includes(filterAddons.toLowerCase())", addon.Name) } class="flex justify-between items-center py-1">
-							<span class="text-sm text-base-content">{ addon.Name }</span>
-							<form method="POST" action="/workshop/add-addon-to-library">
-								<input type="hidden" name="library_id" value={ fmt.Sprintf("%d", panel.Library.LibraryId) }/>
-								<input type="hidden" name="addon_id" value={ fmt.Sprintf("%d", addon.AddonId) }/>
-								<button type="submit" class="btn btn-xs btn-primary">Add</button>
-							</form>
-						</div>
-					}
-				</div>
-			} else {
-				<p class="text-sm text-base-content/60">No available addons</p>
-			}
-		</div>
-		<div>
-			<h3 class="text-sm font-semibold text-base-content mb-2">Included Libraries ({ fmt.Sprintf("%d", len(panel.ChildLibraries)) })</h3>
-			if len(panel.ChildLibraries) > 0 {
-				<div class="divide-y divide-[var(--color-base-300)]">
-					for _, child := range panel.ChildLibraries {
-						<div class="flex justify-between items-center py-2">
-							<span class="text-sm text-base-content">{ child.Name }</span>
-							<form method="POST" action="/workshop/remove-library-reference">
-								<input type="hidden" name="parent_library_id" value={ fmt.Sprintf("%d", panel.Library.LibraryId) }/>
-								<input type="hidden" name="child_library_id" value={ fmt.Sprintf("%d", child.LibraryId) }/>
-								<button type="submit" class="btn btn-xs btn-error">Remove</button>
-							</form>
-						</div>
-					}
-				</div>
-			} else {
-				<p class="text-sm text-base-content/60">No included libraries</p>
-			}
-		</div>
-		<div>
-			<h3 class="text-sm font-semibold text-base-content mb-2">Include Another Library</h3>
-			if len(panel.AvailableLibraries) > 0 {
-				<div class="space-y-1 max-h-56 overflow-y-auto">
-					for _, lib := range panel.AvailableLibraries {
-						<div class="flex justify-between items-center py-1">
-							<span class="text-sm text-base-content">{ lib.Name }</span>
-							<form method="POST" action="/workshop/add-library-reference">
-								<input type="hidden" name="parent_library_id" value={ fmt.Sprintf("%d", panel.Library.LibraryId) }/>
-								<input type="hidden" name="child_library_id" value={ fmt.Sprintf("%d", lib.LibraryId) }/>
-								<button type="submit" class="btn btn-xs btn-primary">Include</button>
-							</form>
-						</div>
-					}
-				</div>
-			} else {
-				<p class="text-sm text-base-content/60">No other libraries available to include</p>
-			}
-		</div>
-		<div x-data="{ confirmDelete: false }" class="border-t border-error/40 pt-4">
-			<button x-show="!confirmDelete" @click="confirmDelete = true" class="btn btn-error btn-sm">Delete Library</button>
-			<div x-show="confirmDelete" x-cloak class="flex gap-2 items-center">
-				<span class="text-sm text-error font-medium">Are you sure?</span>
-				<form method="POST" action="/workshop/delete-library" class="inline">
-					<input type="hidden" name="library_id" value={ fmt.Sprintf("%d", panel.Library.LibraryId) }/>
-					<button type="submit" class="btn btn-error btn-sm">Yes, Delete</button>
-				</form>
-				<button @click="confirmDelete = false" class="btn btn-secondary btn-sm">Cancel</button>
+		</td>
+	</tr>
+}
+
+// workshopAddAddonsCard is the primary action: add addons by searching the
+// catalogue, importing a Steam collection, or pasting Workshop IDs.
+templ workshopAddAddonsCard(data WorkshopPageData, v WorkshopLibraryView) {
+	<div id="workshop-add-addons" class="card bg-base-100 border border-primary/40" x-data={ fmt.Sprintf("{ tab: '%s' }", data.addTab()) }>
+		<div class="card-body gap-3">
+			<h2 class="card-title">{ "Add addons to " + v.Library.Name }</h2>
+			<div role="tablist" class="tabs tabs-box tabs-sm w-fit">
+				@workshopAddTab(data.addTab(), WorkshopAddSearch, "Search")
+				@workshopAddTab(data.addTab(), WorkshopAddCollection, "Collection")
+				@workshopAddTab(data.addTab(), WorkshopAddIDs, "Paste IDs")
 			</div>
+			if b := data.Add.LastBatch; b != nil {
+				@workshopBatchResultAlert(*b)
+			}
+			@workshopAddPanel(data.addTab(), WorkshopAddSearch) {
+				<label class="input w-full">
+					<span class="opacity-60" aria-hidden="true">⌕</span>
+					<input
+						id="workshop-add-search"
+						type="search"
+						name="q"
+						value={ data.Add.Search.Query }
+						placeholder="Search this game's addons by name or Workshop ID"
+						aria-label="Search addons"
+						hx-get="/workshop/search"
+						hx-vals={ workshopSelectionVals(data.GameID, v.Library.LibraryId) }
+						hx-trigger="input changed delay:300ms, search"
+						hx-target="#workshop-search-results"
+						hx-swap="innerHTML"
+					/>
+				</label>
+				<div id="workshop-search-results" class="mt-2">
+					@WorkshopSearchResults(data.Add.Search)
+				</div>
+			}
+			@workshopAddPanel(data.addTab(), WorkshopAddCollection) {
+				<form { workshopMutationAttrs("/workshop/bulk-add-collection")... } class="space-y-2">
+					@workshopSelectionInputs(data.GameID, v.Library.LibraryId)
+					@components.TextField(components.Field{
+						Label:       "Collection",
+						Name:        "collection_input",
+						ID:          "workshop-collection-input",
+						Placeholder: "Collection ID or Steam Workshop URL",
+						Hint:        "Adds the collection's current items once; later changes to the collection don't sync.",
+						Required:    true,
+					})
+					@workshopPresetField(data.Presets, "workshop-collection-preset")
+					<button type="submit" class="btn btn-sm btn-primary">Add collection</button>
+				</form>
+			}
+			@workshopAddPanel(data.addTab(), WorkshopAddIDs) {
+				<form { workshopMutationAttrs("/workshop/batch-create-addons")... } class="space-y-2">
+					@workshopSelectionInputs(data.GameID, v.Library.LibraryId)
+					@components.TextareaField(components.Field{
+						Label:       "Workshop IDs",
+						Name:        "entries",
+						ID:          "workshop-batch-entries",
+						Placeholder: "2947880477\nhttps://steamcommunity.com/sharedfiles/filedetails/?id=3100488121",
+						Hint:        "One Workshop ID or URL per line.",
+						Required:    true,
+						Mono:        true,
+					}, 5)
+					@workshopPresetField(data.Presets, "workshop-batch-preset")
+					<button type="submit" class="btn btn-sm btn-primary">Add addons</button>
+				</form>
+			}
+			<p class="text-sm text-base-content/70">
+				if len(v.Attached) == 0 {
+					Attach this library to a config to install its addons.
+				} else {
+					{ "Added addons install on every deployment of " + attachedNames(v.Attached) + "." }
+				}
+			</p>
 		</div>
 	</div>
+}
+
+// workshopAddPanel is one Add addons tab's body, shown while its tab is open.
+templ workshopAddPanel(active, tab string) {
+	<div
+		x-show={ "tab === '" + tab + "'" }
+		if active != tab {
+			style="display: none"
+		}
+		data-workshop-add-panel={ tab }
+	>
+		{ children... }
+	</div>
+}
+
+templ workshopAddTab(active, tab, label string) {
+	<button
+		type="button"
+		role="tab"
+		class={ "tab", templ.KV("tab-active", active == tab) }
+		x-bind:class={ fmt.Sprintf("{ 'tab-active': tab === '%s' }", tab) }
+		x-bind:aria-selected={ fmt.Sprintf("tab === '%s'", tab) }
+		x-on:click={ fmt.Sprintf("tab = '%s'", tab) }
+		data-workshop-add-tab={ tab }
+	>{ label }</button>
+}
+
+templ workshopPresetField(presets []*manmanpb.GameAddonPathPreset, id string) {
+	if len(presets) > 0 {
+		@components.SelectField(components.Field{Label: "Install path preset", Name: "preset_id", ID: id, Hint: "Optional."}, workshopPresetOptions(presets))
+	}
+}
+
+func workshopPresetOptions(presets []*manmanpb.GameAddonPathPreset) []components.SelectOption {
+	opts := []components.SelectOption{{Value: "", Label: "No preset"}}
+	for _, p := range presets {
+		opts = append(opts, components.SelectOption{Value: fmt.Sprint(p.PresetId), Label: fmt.Sprintf("%s (%s)", p.Name, p.InstallationPath)})
+	}
+	return opts
+}
+
+// workshopBatchResultAlert reports a collection or ID import, linking to its
+// per-item results.
+templ workshopBatchResultAlert(b WorkshopBatchResult) {
+	if b.Failed > 0 {
+		@htmxui.Alert(htmxui.AlertWarning, fmt.Sprintf("Added %d of %d; %d failed.", b.Succeeded, b.Total, b.Failed), templ.Attributes{"data-workshop-batch-result": true}) {
+			<ul class="text-sm list-disc ml-4">
+				for _, f := range b.Failures {
+					<li><span class="font-mono">{ f.RawInput }</span>: { f.ErrorMessage }</li>
+				}
+			</ul>
+			<a href={ templ.SafeURL(WorkshopBatchStatusURL(b.BatchJobID)) } class="btn btn-sm">View results</a>
+		}
+	} else {
+		@htmxui.Alert(htmxui.AlertSuccess, fmt.Sprintf("Added %s.", plural(int(b.Succeeded), "addon", "addons")), templ.Attributes{"data-workshop-batch-result": true}) {
+			<a href={ templ.SafeURL(WorkshopBatchStatusURL(b.BatchJobID)) } class="btn btn-sm">View results</a>
+		}
+	}
 }

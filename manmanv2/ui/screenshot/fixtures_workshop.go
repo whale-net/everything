@@ -49,14 +49,12 @@ func workshopFixtureAddons() []*manmanpb.WorkshopAddon {
 func workshopFixtureData() pages.WorkshopWorkspaceData {
 	libraries := workshopFixtureLibraries()
 	addons := workshopFixtureAddons()
-	panels := make([]pages.WorkshopLibraryPanelData, 0, len(libraries))
-	for _, lib := range libraries {
-		p := pages.WorkshopLibraryPanelData{Library: lib, GameName: "Valheim"}
-		if lib.LibraryId == 1 {
-			p.Addons = addons
-			p.ChildLibraries = libraries[1:2]
-		}
-		panels = append(panels, p)
+	ago := func(d time.Duration) int64 { return fixtureNow.Add(-d).Unix() }
+	node := func(lib *manmanpb.WorkshopLibrary, n int, children ...pages.WorkshopLibraryNode) pages.WorkshopLibraryNode {
+		return pages.WorkshopLibraryNode{Library: lib, AddonCount: n, Children: children}
+	}
+	cfg := func(id int64, name string) pages.WorkshopConfigRef {
+		return pages.WorkshopConfigRef{GameID: 1, ConfigID: id, Name: name}
 	}
 	return pages.WorkshopWorkspaceData{
 		Workspace: components.WorkspaceData{
@@ -64,12 +62,41 @@ func workshopFixtureData() pages.WorkshopWorkspaceData {
 			Active: components.SectionWorkshop,
 			Status: &components.ShellStatus{RunningDeployments: 3, CrashedDeployments: 1},
 		},
-		Tab: pages.WorkshopTabLibraries,
+		Tab:            pages.WorkshopTabLibraries,
+		FailedInstalls: 1,
 		Libraries: pages.WorkshopPageData{
-			Games:         workshopFixtureGames(),
-			Libraries:     libraries,
-			Addons:        addons,
-			LibraryPanels: panels,
+			Games:  workshopFixtureGames(),
+			GameID: 1,
+			Tree: []pages.WorkshopLibraryNode{
+				node(libraries[0], 7, node(libraries[1], 3)),
+				node(libraries[2], 12),
+				node(libraries[3], 2),
+			},
+			Selected: &pages.WorkshopLibraryView{
+				Library: libraries[0],
+				Addons: []pages.WorkshopAddonRow{
+					{Addon: addons[0], Installed: 3},
+					{Addon: addons[1], Installed: 2, Installing: 1},
+					{Addon: addons[2], Installed: 2, Failed: 1},
+					{Addon: addons[3], Installed: 3},
+				},
+				Includes:    libraries[1:2],
+				Includable:  libraries[2:],
+				Attached:    []pages.WorkshopConfigRef{cfg(11, "vanilla"), cfg(12, "modded-plus")},
+				Attachable:  []pages.WorkshopConfigRef{cfg(13, "hardcore")},
+				Deployments: 3,
+			},
+			Add: pages.WorkshopAddState{
+				Tab: pages.WorkshopAddSearch,
+				Search: pages.WorkshopSearchResultsData{
+					GameID: 1, LibraryID: 1, Query: "map pin", Now: fixtureNow,
+					Addons: []*manmanpb.WorkshopAddon{
+						{AddonId: 21, GameId: 1, Name: "Better Map Pins", FileSizeBytes: 225280, LastUpdated: ago(7 * 24 * time.Hour)},
+						{AddonId: 22, GameId: 1, Name: "Pin Sharing Collection", IsCollection: true, LastUpdated: ago(30 * time.Hour)},
+					},
+				},
+			},
+			Now: fixtureNow,
 		},
 	}
 }

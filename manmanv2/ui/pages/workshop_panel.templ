@@ -84,7 +84,7 @@ templ workshopConfigSection(gameID int64, section ConfigWorkshopSection) {
 			if !section.HasConflict {
 				<button
 					type="button"
-					class="btn btn-xs btn-secondary"
+					class="btn btn-sm btn-ghost"
 					data-workshop-add-library-trigger
 					hx-get={ fmt.Sprintf("/games/%d/configs/%d/libraries/available", gameID, section.ConfigID) }
 					hx-target={ fmt.Sprintf("#workshop-available-%d", section.ConfigID) }
@@ -130,7 +130,7 @@ templ workshopConfigSection(gameID int64, section ConfigWorkshopSection) {
 											hx-target={ fmt.Sprintf("#game-workshop-%d", gameID) }
 											hx-swap="innerHTML"
 										>
-											<button type="submit" class="btn btn-xs btn-error">Remove</button>
+											<button type="submit" class="btn btn-sm btn-error">Remove</button>
 										</form>
 									</td>
 								</tr>

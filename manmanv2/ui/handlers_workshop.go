@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/a-h/templ"
 
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
@@ -77,164 +80,120 @@ type WorkshopInstallationsPageData struct {
 // (handlers_navigation_redirects.go), which fully absorbed this page's
 // functionality (task #2362).
 
+// handleWorkshopSearch answers the Add addons card's Search tab: the game's
+// catalogued addons not yet in the library that match q. A plain GET (no
+// htmx) lands on the library instead.
 func (app *App) handleWorkshopSearch(w http.ResponseWriter, r *http.Request) {
-	user := htmxauth.GetUser(r.Context())
-	ctx := r.Context()
-
-	query := r.URL.Query().Get("q")
-	gameIDStr := r.URL.Query().Get("game_id")
-	typeFilter := r.URL.Query().Get("type")
-
-	var gameID int64
-	if gameIDStr != "" {
-		gameID, _ = strconv.ParseInt(gameIDStr, 10, 64)
-	}
-
-	games, err := app.grpc.ListGames(ctx)
-	if err != nil {
-		log.Printf("Error fetching games: %v", err)
-		http.Error(w, "Failed to fetch games", http.StatusInternalServerError)
+	sel := workshopSelectionFrom(r)
+	if !isHTMXRequest(r) {
+		http.Redirect(w, r, pages.WorkshopLibraryURL(sel.GameID, sel.LibraryID), http.StatusSeeOther)
 		return
 	}
-
-	addons, err := app.grpc.ListWorkshopAddons(ctx, 0, 200, gameID)
+	ctx := r.Context()
+	lib, err := app.grpc.GetLibrary(ctx, sel.LibraryID)
 	if err != nil {
-		log.Printf("Error fetching addons: %v", err)
-		addons = []*manmanpb.WorkshopAddon{}
+		log.Printf("Error fetching library %d for workshop search: %v", sel.LibraryID, err)
+		writeHTMXError(w, r, httpStatusForError(err), actionErrorMessage(err, "search addons"))
+		return
 	}
-
-	libraries, err := app.grpc.ListLibraries(ctx, 200, 0, gameID)
+	gameAddons, err := app.grpc.ListWorkshopAddons(ctx, 0, 200, lib.GameId)
 	if err != nil {
-		log.Printf("Error fetching libraries: %v", err)
-		libraries = []*manmanpb.WorkshopLibrary{}
+		log.Printf("Error listing addons for game %d: %v", lib.GameId, err)
+		writeHTMXError(w, r, httpStatusForError(err), actionErrorMessage(err, "search addons"))
+		return
 	}
+	inLibrary, err := app.grpc.GetLibraryAddons(ctx, lib.LibraryId)
+	if err != nil {
+		log.Printf("Error fetching addons for library %d: %v", lib.LibraryId, err)
+	}
+	results := workshopSearchResults(lib.GameId, lib.LibraryId, r.FormValue("q"), gameAddons, inLibrary, time.Now())
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := pages.WorkshopSearchResults(results).Render(ctx, w); err != nil {
+		log.Printf("Error rendering workshop search results: %v", err)
+	}
+}
 
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Workshop", URL: "/workshop"},
-		{Label: "Search", URL: "/workshop/search"},
+// handleWorkshopAddonDetail renders one addon's page in the workspace shell.
+func (app *App) handleWorkshopAddonDetail(w http.ResponseWriter, r *http.Request) {
+	user := htmxauth.GetUser(r.Context())
+	addonID, err := strconv.ParseInt(r.URL.Query().Get("addon_id"), 10, 64)
+	if err != nil {
+		http.Error(w, "addon_id required", http.StatusBadRequest)
+		return
 	}
-	layoutData, err := app.buildTemplLayoutData(r, "Workshop Search", "workshop", user, breadcrumbs)
+	data, err := app.loadWorkshopAddonDetail(r.Context(), addonID)
+	if err != nil {
+		log.Printf("Error fetching addon %d: %v", addonID, err)
+		http.Error(w, "Failed to fetch addon", http.StatusInternalServerError)
+		return
+	}
+	layoutData, err := app.buildTemplLayoutData(r, data.Addon.Name, "Workshop", user, nil)
 	if err != nil {
 		log.Printf("Error building layout data: %v", err)
 		http.Error(w, "Failed to build layout", http.StatusInternalServerError)
 		return
 	}
-
-	data := pages.WorkshopSearchPageData{
-		Layout:     layoutData,
-		Query:      query,
-		GameID:     gameID,
-		TypeFilter: typeFilter,
-		Games:      games,
-		Libraries:  libraries,
-		Addons:     addons,
+	data.Workspace = components.WorkspaceData{Layout: layoutData, Active: components.SectionWorkshop}
+	if err := RenderTempl(w, r, data.Addon.Name, pages.WorkshopAddonDetail(data)); err != nil {
+		log.Printf("Error rendering addon page: %v", err)
 	}
-
-	RenderTempl(w, r, "Workshop Search", pages.WorkshopSearch(data))
 }
 
-func (app *App) handleWorkshopAddonDetail(w http.ResponseWriter, r *http.Request) {
-	user := htmxauth.GetUser(r.Context())
-	ctx := r.Context()
-
-	addonIDStr := r.URL.Query().Get("addon_id")
-	if addonIDStr == "" {
-		http.Error(w, "addon_id required", http.StatusBadRequest)
-		return
-	}
-
-	addonID, err := strconv.ParseInt(addonIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid addon_id", http.StatusBadRequest)
-		return
-	}
-
+// loadWorkshopAddonDetail gathers an addon, its game, the libraries that do
+// and don't hold it, and its collection relationships.
+func (app *App) loadWorkshopAddonDetail(ctx context.Context, addonID int64) (pages.WorkshopAddonDetailPageData, error) {
 	addon, err := app.grpc.GetWorkshopAddon(ctx, addonID)
 	if err != nil {
-		log.Printf("Error fetching addon: %v", err)
-		http.Error(w, "Failed to fetch addon", http.StatusInternalServerError)
-		return
+		return pages.WorkshopAddonDetailPageData{}, err
 	}
+	if addon.Name == "" {
+		addon.Name = fmt.Sprintf("Addon %d", addonID)
+	}
+	data := pages.WorkshopAddonDetailPageData{Addon: addon, Now: time.Now()}
 
-	var game *manmanpb.Game
-	games, _ := app.grpc.ListGames(ctx)
+	games, err := app.grpc.ListGames(ctx)
+	if err != nil {
+		log.Printf("Error listing games for addon %d: %v", addonID, err)
+	}
 	for _, g := range games {
 		if g.GameId == addon.GameId {
-			game = g
-			break
+			data.Game = g
 		}
 	}
 
-	// Get all libraries for this addon's game and classify them
-	allLibraries, _ := app.grpc.ListLibraries(ctx, 200, 0, addon.GameId)
-
-	var containingLibraries []*manmanpb.WorkshopLibrary
-	var availableLibraries []*manmanpb.WorkshopLibrary
-
-	for _, lib := range allLibraries {
+	libraries, err := app.grpc.ListLibraries(ctx, 200, 0, addon.GameId)
+	if err != nil {
+		log.Printf("Error listing libraries for addon %d: %v", addonID, err)
+	}
+	for _, lib := range libraries {
 		libAddons, err := app.grpc.GetLibraryAddons(ctx, lib.LibraryId)
 		if err != nil {
-			availableLibraries = append(availableLibraries, lib)
-			continue
+			log.Printf("Error fetching addons for library %d: %v", lib.LibraryId, err)
 		}
 		found := false
 		for _, a := range libAddons {
 			if a.AddonId == addonID {
 				found = true
-				break
 			}
 		}
 		if found {
-			containingLibraries = append(containingLibraries, lib)
+			data.ContainingLibraries = append(data.ContainingLibraries, lib)
 		} else {
-			availableLibraries = append(availableLibraries, lib)
+			data.AvailableLibraries = append(data.AvailableLibraries, lib)
 		}
 	}
 
-	var collectionChildren []*manmanpb.WorkshopAddon
 	if addon.IsCollection {
-		collectionChildren, err = app.grpc.ListCollectionChildren(ctx, addonID)
-		if err != nil {
-			log.Printf("Error fetching collection children: %v", err)
+		if data.CollectionChildren, err = app.grpc.ListCollectionChildren(ctx, addonID); err != nil {
+			log.Printf("Error fetching collection children of addon %d: %v", addonID, err)
 		}
 	}
-
-	var parentCollection *manmanpb.WorkshopAddon
 	if addon.CollectionId != 0 {
-		parentCollection, err = app.grpc.GetWorkshopAddon(ctx, addon.CollectionId)
-		if err != nil {
-			log.Printf("Error fetching parent collection: %v", err)
+		if data.ParentCollection, err = app.grpc.GetWorkshopAddon(ctx, addon.CollectionId); err != nil {
+			log.Printf("Error fetching parent collection of addon %d: %v", addonID, err)
 		}
 	}
-
-	addonName := addon.Name
-	if addonName == "" {
-		addonName = "Addon " + addonIDStr
-	}
-
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Workshop", URL: "/workshop"},
-		{Label: "Addons", URL: "/workshop/search?type=addon"},
-		{Label: addonName, URL: ""},
-	}
-	layoutData, err := app.buildTemplLayoutData(r, addonName, "workshop", user, breadcrumbs)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Failed to build layout", http.StatusInternalServerError)
-		return
-	}
-
-	data := pages.WorkshopAddonDetailPageData{
-		Layout:              layoutData,
-		Addon:               addon,
-		Game:                game,
-		ContainingLibraries: containingLibraries,
-		AvailableLibraries:  availableLibraries,
-		CollectionChildren:  collectionChildren,
-		ParentCollection:    parentCollection,
-	}
-
-	RenderTempl(w, r, addonName, pages.WorkshopAddonDetail(data))
+	return data, nil
 }
 
 func (app *App) handleWorkshopInstallations(w http.ResponseWriter, r *http.Request) {
@@ -293,14 +252,70 @@ func (app *App) handleWorkshopInstallations(w http.ResponseWriter, r *http.Reque
 	}
 }
 
-// workshopReturnURL is where a library or addon edit lands: the same-site
-// return_url the form posted, else the Workshop workspace.
-func workshopReturnURL(r *http.Request) string {
+// workshopReturnURL is where a non-htmx library or addon edit lands: the
+// same-site return_url the form posted, else fallback.
+func workshopReturnURL(r *http.Request, fallback string) string {
 	u := r.FormValue("return_url")
 	if strings.HasPrefix(u, "/") && !strings.HasPrefix(u, "//") && !strings.HasPrefix(u, "/\\") {
 		return u
 	}
-	return components.WorkshopURL("")
+	return fallback
+}
+
+// workshopAddonURL is an addon's page.
+func workshopAddonURL(addonID int64) string {
+	return fmt.Sprintf("/workshop/addon?addon_id=%d", addonID)
+}
+
+// respondWorkshopEdit answers a successful library or addon edit. htmx
+// requests get the edited view back in place with a success toast: the
+// addon page when the form came from it (view=addon), else the Libraries
+// tab on sel. Plain posts redirect.
+func (app *App) respondWorkshopEdit(w http.ResponseWriter, r *http.Request, sel workshopSelection, notice string) {
+	addonView := r.FormValue("view") == "addon"
+	if !isHTMXRequest(r) {
+		fallback := pages.WorkshopLibraryURL(sel.GameID, sel.LibraryID)
+		if addonView {
+			addonID, _ := strconv.ParseInt(r.FormValue("addon_id"), 10, 64)
+			fallback = workshopAddonURL(addonID)
+		}
+		http.Redirect(w, r, workshopReturnURL(r, fallback), http.StatusSeeOther)
+		return
+	}
+	ctx := r.Context()
+	var view templ.Component
+	if addonView {
+		addonID, _ := strconv.ParseInt(r.FormValue("addon_id"), 10, 64)
+		data, err := app.loadWorkshopAddonDetail(ctx, addonID)
+		if err != nil {
+			log.Printf("Error reloading addon %d after an edit: %v", addonID, err)
+			writeHTMXError(w, r, httpStatusForError(err), notice+" Reload to see the change.")
+			return
+		}
+		view = pages.WorkshopAddonDetailBody(data)
+	} else {
+		data := pages.WorkshopWorkspaceData{Tab: pages.WorkshopTabLibraries}
+		var err error
+		data.Libraries, data.FailedInstalls, err = app.loadWorkshopLibrariesTab(ctx, sel)
+		if err != nil {
+			log.Printf("Error reloading workshop libraries after an edit: %v", err)
+			writeHTMXError(w, r, http.StatusBadGateway, notice+" Reload to see the change.")
+			return
+		}
+		view = pages.WorkshopTabPanel(data)
+	}
+	setToast(w, toastSuccess, notice)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := view.Render(ctx, w); err != nil {
+		log.Printf("Error rendering workshop view after an edit: %v", err)
+	}
+}
+
+// failWorkshopEdit reports a failed library or addon edit as an error toast;
+// the pane is left as it was.
+func failWorkshopEdit(w http.ResponseWriter, r *http.Request, err error, action string) {
+	log.Printf("Workshop edit failed (%s): %v", action, err)
+	writeHTMXError(w, r, httpStatusForError(err), actionErrorMessage(err, action))
 }
 
 // workshopInstallDeploymentID is the deployment an install action targets.
@@ -547,7 +562,7 @@ func (app *App) handleCreateAddon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
+	http.Redirect(w, r, workshopReturnURL(r, pages.WorkshopLibraryURL(gameID, 0)), http.StatusSeeOther)
 }
 
 func (app *App) handleUpdateAddonDetails(w http.ResponseWriter, r *http.Request) {
@@ -555,27 +570,22 @@ func (app *App) handleUpdateAddonDetails(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	ctx := r.Context()
-
-	addonIDStr := r.FormValue("addon_id")
-	name := r.FormValue("name")
-	description := r.FormValue("description")
-
-	addonID, err := strconv.ParseInt(addonIDStr, 10, 64)
+	addonID, err := strconv.ParseInt(r.FormValue("addon_id"), 10, 64)
 	if err != nil {
 		http.Error(w, "Invalid addon_id", http.StatusBadRequest)
 		return
 	}
-
-	_, err = app.grpc.UpdateAddon(ctx, addonID, name, description)
-	if err != nil {
-		log.Printf("Error updating addon: %v", err)
-		http.Error(w, "Failed to update addon", http.StatusInternalServerError)
+	name := strings.TrimSpace(r.FormValue("name"))
+	if name == "" {
+		writeHTMXError(w, r, http.StatusBadRequest, "Give the addon a name.")
 		return
 	}
-
-	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
+	addon, err := app.grpc.UpdateAddon(r.Context(), addonID, name, r.FormValue("description"))
+	if err != nil {
+		failWorkshopEdit(w, r, err, "save this addon")
+		return
+	}
+	app.respondWorkshopEdit(w, r, workshopSelection{GameID: addon.GetGameId()}, "Saved "+name+".")
 }
 
 func (app *App) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
@@ -583,37 +593,29 @@ func (app *App) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	ctx := r.Context()
-
-	libraryIDStr := r.FormValue("library_id")
-	name := r.FormValue("name")
-	description := r.FormValue("description")
-	presetIDStr := r.FormValue("preset_id")
-
-	libraryID, err := strconv.ParseInt(libraryIDStr, 10, 64)
-	if err != nil {
+	sel := workshopSelectionFrom(r)
+	if sel.LibraryID == 0 {
 		http.Error(w, "Invalid library_id", http.StatusBadRequest)
 		return
 	}
-
 	var presetID int64
-	if presetIDStr != "" {
-		presetID, err = strconv.ParseInt(presetIDStr, 10, 64)
-		if err != nil {
+	if v := r.FormValue("preset_id"); v != "" {
+		var err error
+		if presetID, err = strconv.ParseInt(v, 10, 64); err != nil {
 			http.Error(w, "Invalid preset_id", http.StatusBadRequest)
 			return
 		}
 	}
-
-	_, err = app.grpc.UpdateLibrary(ctx, libraryID, name, description, presetID)
-	if err != nil {
-		log.Printf("Error updating library: %v", err)
-		http.Error(w, "Failed to update library", http.StatusInternalServerError)
+	name := strings.TrimSpace(r.FormValue("name"))
+	if name == "" {
+		writeHTMXError(w, r, http.StatusBadRequest, "Give the library a name.")
 		return
 	}
-
-	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
+	if _, err := app.grpc.UpdateLibrary(r.Context(), sel.LibraryID, name, r.FormValue("description"), presetID); err != nil {
+		failWorkshopEdit(w, r, err, "save this library")
+		return
+	}
+	app.respondWorkshopEdit(w, r, sel, "Saved "+name+".")
 }
 
 // AvailableAddonsData holds data for the HTMX available addons partial
@@ -720,278 +722,129 @@ func (app *App) handleDeleteAddon(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	ctx := r.Context()
-
-	addonIDStr := r.FormValue("addon_id")
-	addonID, err := strconv.ParseInt(addonIDStr, 10, 64)
+	addonID, err := strconv.ParseInt(r.FormValue("addon_id"), 10, 64)
 	if err != nil {
 		http.Error(w, "Invalid addon_id", http.StatusBadRequest)
 		return
 	}
-
-	err = app.grpc.DeleteAddon(ctx, addonID)
-	if err != nil {
-		log.Printf("Error deleting addon: %v", err)
-		http.Error(w, "Failed to delete addon", http.StatusInternalServerError)
+	ctx := r.Context()
+	// The game is looked up first so the redirect lands on its libraries.
+	target := "/workshop"
+	if addon, err := app.grpc.GetWorkshopAddon(ctx, addonID); err == nil {
+		target = pages.WorkshopLibraryURL(addon.GameId, 0)
+	}
+	if err := app.grpc.DeleteAddon(ctx, addonID); err != nil {
+		failWorkshopEdit(w, r, err, "delete this addon")
 		return
 	}
-
-	http.Redirect(w, r, "/workshop", http.StatusSeeOther)
+	if isHTMXRequest(r) {
+		w.Header().Set("HX-Redirect", target)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
-// loadWorkshopLibraryDetailData gathers the data needed to render the
-// library detail page. It is shared by the GET handler and by
-// handleBulkAddCollection/handleBatchCreateAddons (FR1/FR2, plan #2175),
-// which re-render this page inline -- rather than redirecting -- on a
-// job-level RPC failure so the Server Manager's pasted text isn't lost.
-func (app *App) loadWorkshopLibraryDetailData(ctx context.Context, libraryID int64) (library *manmanpb.WorkshopLibrary, game *manmanpb.Game, games []*manmanpb.Game, addons, availableAddons []*manmanpb.WorkshopAddon, presets []*manmanpb.GameAddonPathPreset, err error) {
-	library, err = app.grpc.GetLibrary(ctx, libraryID)
-	if err != nil {
-		return nil, nil, nil, nil, nil, nil, err
-	}
-
-	// Get addons in this library
-	addons, err = app.grpc.GetLibraryAddons(ctx, libraryID)
-	if err != nil {
-		log.Printf("Error fetching library addons: %v", err)
-		addons = []*manmanpb.WorkshopAddon{}
-	}
-
-	// Build set of addon IDs already in library
-	inLibrary := make(map[int64]bool)
-	for _, a := range addons {
-		inLibrary[a.AddonId] = true
-	}
-
-	// Get available addons for this game, excluding those already in library
-	allAddons, err := app.grpc.ListWorkshopAddons(ctx, 0, 200, library.GameId)
-	if err != nil {
-		log.Printf("Error fetching available addons: %v", err)
-		allAddons = []*manmanpb.WorkshopAddon{}
-	}
-	for _, a := range allAddons {
-		if !inLibrary[a.AddonId] {
-			availableAddons = append(availableAddons, a)
-		}
-	}
-
-	games, _ = app.grpc.ListGames(ctx)
-	for _, g := range games {
-		if g.GameId == library.GameId {
-			game = g
-			break
-		}
-	}
-
-	presets, err = app.grpc.ListAddonPathPresets(ctx, library.GameId)
-	if err != nil {
-		log.Printf("Error fetching presets: %v", err)
-		presets = []*manmanpb.GameAddonPathPreset{}
-	}
-
-	return library, game, games, addons, availableAddons, presets, nil
-}
-
+// handleLibraryDetail retires the standalone library page: the library
+// opens on the Workshop Libraries tab.
 func (app *App) handleLibraryDetail(w http.ResponseWriter, r *http.Request) {
-	user := htmxauth.GetUser(r.Context())
-	ctx := r.Context()
-
-	libraryIDStr := r.URL.Query().Get("library_id")
-	if libraryIDStr == "" {
+	libraryID, err := strconv.ParseInt(r.URL.Query().Get("library_id"), 10, 64)
+	if err != nil {
 		http.Error(w, "library_id required", http.StatusBadRequest)
 		return
 	}
-
-	libraryID, err := strconv.ParseInt(libraryIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid library_id", http.StatusBadRequest)
-		return
-	}
-
-	library, game, games, addons, availableAddons, presets, err := app.loadWorkshopLibraryDetailData(ctx, libraryID)
-	if err != nil {
-		log.Printf("Error fetching library: %v", err)
-		http.Error(w, "Failed to fetch library", http.StatusInternalServerError)
-		return
-	}
-
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Workshop", URL: "/workshop"},
-		{Label: library.Name, URL: ""},
-	}
-	layoutData, err := app.buildTemplLayoutData(r, library.Name, "workshop", user, breadcrumbs)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Failed to build layout", http.StatusInternalServerError)
-		return
-	}
-
-	data := pages.WorkshopLibraryDetailPageData{
-		Layout:          layoutData,
-		Library:         library,
-		Game:            game,
-		Games:           games,
-		Addons:          addons,
-		AvailableAddons: availableAddons,
-		Presets:         presets,
-	}
-
-	RenderTempl(w, r, library.Name, pages.WorkshopLibraryDetail(data))
+	http.Redirect(w, r, pages.WorkshopLibraryURL(0, libraryID), http.StatusMovedPermanently)
 }
 
-// renderWorkshopLibraryDetailWithFormState re-renders the library detail
-// page inline (no redirect) after a job-level failure from
-// handleBulkAddCollection or handleBatchCreateAddons, preserving whichever
-// form's error/echoed input is non-empty so the Server Manager doesn't have
-// to retype a pasted collection ID/URL or batch block (FR1/FR2/FR3, plan
-// #2175).
-func (app *App) renderWorkshopLibraryDetailWithFormState(w http.ResponseWriter, r *http.Request, libraryID int64, bulkAddErr, bulkAddInput, batchErr, batchEntries string) {
-	user := htmxauth.GetUser(r.Context())
-	ctx := r.Context()
-
-	library, game, games, addons, availableAddons, presets, err := app.loadWorkshopLibraryDetailData(ctx, libraryID)
-	if err != nil {
-		log.Printf("Error fetching library: %v", err)
-		http.Error(w, "Failed to fetch library", http.StatusInternalServerError)
-		return
-	}
-
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Workshop", URL: "/workshop"},
-		{Label: library.Name, URL: ""},
-	}
-	layoutData, err := app.buildTemplLayoutData(r, library.Name, "workshop", user, breadcrumbs)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Failed to build layout", http.StatusInternalServerError)
-		return
-	}
-
-	data := pages.WorkshopLibraryDetailPageData{
-		Layout:                 layoutData,
-		Library:                library,
-		Game:                   game,
-		Games:                  games,
-		Addons:                 addons,
-		AvailableAddons:        availableAddons,
-		Presets:                presets,
-		BulkAddCollectionError: bulkAddErr,
-		BulkAddCollectionInput: bulkAddInput,
-		BatchCreateError:       batchErr,
-		BatchCreateEntries:     batchEntries,
-	}
-
-	RenderTempl(w, r, library.Name, pages.WorkshopLibraryDetail(data))
-}
-
-// handleBulkAddCollection resolves a Steam Workshop collection's current
-// membership and adds every item to a library in one action (FR1, plan
-// #2175), then hands off to the batch-status view (#2179) for the returned
-// batch_job_id -- the Server Manager lands on per-item results, not a
-// spinner or a bare toast.
+// handleBulkAddCollection adds a Steam collection's current items to a
+// library in one action. htmx requests get the library back with the
+// import's outcome; plain posts land on the per-item results page.
 func (app *App) handleBulkAddCollection(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	ctx := r.Context()
-
-	gameIDStr := r.FormValue("game_id")
-	libraryIDStr := r.FormValue("library_id")
-	collectionInput := r.FormValue("collection_input")
-	presetIDStr := r.FormValue("preset_id")
-
-	gameID, err := strconv.ParseInt(gameIDStr, 10, 64)
+	gameID, err := strconv.ParseInt(r.FormValue("game_id"), 10, 64)
 	if err != nil {
 		http.Error(w, "Invalid game_id", http.StatusBadRequest)
 		return
 	}
-
-	libraryID, err := strconv.ParseInt(libraryIDStr, 10, 64)
+	libraryID, err := strconv.ParseInt(r.FormValue("library_id"), 10, 64)
 	if err != nil {
 		http.Error(w, "Invalid library_id", http.StatusBadRequest)
 		return
 	}
-
-	// Required-field rejection happens before any RPC call -- an empty
-	// collection input can never resolve to a collection, so there is
-	// nothing useful for the server to do with it.
+	collectionInput := r.FormValue("collection_input")
+	// An empty input can never resolve to a collection, so no RPC is made.
 	if strings.TrimSpace(collectionInput) == "" {
-		app.renderWorkshopLibraryDetailWithFormState(w, r, libraryID, "Collection ID or Workshop URL is required.", collectionInput, "", "")
+		writeHTMXError(w, r, http.StatusBadRequest, "Enter a collection ID or Workshop URL.")
 		return
 	}
+	presetID, _ := strconv.ParseInt(r.FormValue("preset_id"), 10, 64)
 
-	var presetID int64
-	if presetIDStr != "" {
-		presetID, _ = strconv.ParseInt(presetIDStr, 10, 64)
-	}
-
-	resp, err := app.grpc.AddCollectionToLibrary(ctx, gameID, libraryID, collectionInput, presetID)
+	resp, err := app.grpc.AddCollectionToLibrary(r.Context(), gameID, libraryID, collectionInput, presetID)
 	if err != nil {
-		log.Printf("Error adding collection to library: %v", err)
-		app.renderWorkshopLibraryDetailWithFormState(w, r, libraryID, "Could not add this collection: "+err.Error(), collectionInput, "", "")
+		failWorkshopEdit(w, r, err, "add this collection")
 		return
 	}
-
-	http.Redirect(w, r, "/workshop/batch-status?batch_job_id="+strconv.FormatInt(resp.BatchJobId, 10), http.StatusSeeOther)
+	if !isHTMXRequest(r) {
+		http.Redirect(w, r, pages.WorkshopBatchStatusURL(resp.BatchJobId), http.StatusSeeOther)
+		return
+	}
+	result := workshopBatchResult(resp.BatchJobId, resp.TotalItems, resp.SucceededItems, resp.FailedItems, resp.Results)
+	sel := workshopSelection{GameID: gameID, LibraryID: libraryID, AddTab: pages.WorkshopAddCollection, LastBatch: &result}
+	app.respondWorkshopEdit(w, r, sel, fmt.Sprintf("Added %d of %d from the collection.", resp.SucceededItems, resp.TotalItems))
 }
 
-// handleBatchCreateAddons takes a pasted block of mixed raw Workshop IDs and
-// Workshop URLs and creates an addon per valid entry (FR2, plan #2175),
-// then hands off to the batch-status view (#2179) for the returned
-// batch_job_id, same as handleBulkAddCollection. A partial-failure result
-// (completed_with_errors) is still a successful RPC call -- it is reported
-// per-item on the batch-status view (FR3), not surfaced as a UI-level error
-// here.
+// workshopBatchResult keeps an import's totals and failed items.
+func workshopBatchResult(jobID int64, total, succeeded, failed int32, items []*manmanpb.BatchItemResult) pages.WorkshopBatchResult {
+	out := pages.WorkshopBatchResult{BatchJobID: jobID, Total: total, Succeeded: succeeded, Failed: failed}
+	for _, it := range items {
+		if it.Status != "succeeded" {
+			out.Failures = append(out.Failures, it)
+		}
+	}
+	return out
+}
+
+// handleBatchCreateAddons creates an addon per pasted Workshop ID or URL and
+// adds them to the library. Per-line failures are reported per item, not as
+// a request error.
 func (app *App) handleBatchCreateAddons(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	ctx := r.Context()
-
-	gameIDStr := r.FormValue("game_id")
-	libraryIDStr := r.FormValue("library_id")
-	entries := r.FormValue("entries")
-	presetIDStr := r.FormValue("preset_id")
-
-	gameID, err := strconv.ParseInt(gameIDStr, 10, 64)
+	gameID, err := strconv.ParseInt(r.FormValue("game_id"), 10, 64)
 	if err != nil {
 		http.Error(w, "Invalid game_id", http.StatusBadRequest)
 		return
 	}
-
-	libraryID, err := strconv.ParseInt(libraryIDStr, 10, 64)
+	libraryID, err := strconv.ParseInt(r.FormValue("library_id"), 10, 64)
 	if err != nil {
 		http.Error(w, "Invalid library_id", http.StatusBadRequest)
 		return
 	}
-
-	// Required-field rejection happens before any RPC call. Note this only
-	// rejects a wholly-empty textarea -- individual bad lines within a
-	// non-empty block are the server's job to flag per-item (FR3), not the
-	// UI's job to pre-filter (see handlers_workshop_bulk_test.go).
+	entries := r.FormValue("entries")
+	// Only a wholly empty block is rejected here; bad lines are reported per item.
 	if strings.TrimSpace(entries) == "" {
-		app.renderWorkshopLibraryDetailWithFormState(w, r, libraryID, "", "", "At least one Workshop ID or URL is required.", entries)
+		writeHTMXError(w, r, http.StatusBadRequest, "Paste at least one Workshop ID or URL.")
 		return
 	}
+	presetID, _ := strconv.ParseInt(r.FormValue("preset_id"), 10, 64)
 
-	var presetID int64
-	if presetIDStr != "" {
-		presetID, _ = strconv.ParseInt(presetIDStr, 10, 64)
-	}
-
-	resp, err := app.grpc.BatchCreateAddons(ctx, gameID, libraryID, entries, presetID)
+	resp, err := app.grpc.BatchCreateAddons(r.Context(), gameID, libraryID, entries, presetID)
 	if err != nil {
-		log.Printf("Error batch-creating addons: %v", err)
-		app.renderWorkshopLibraryDetailWithFormState(w, r, libraryID, "", "", "Could not process this batch: "+err.Error(), entries)
+		failWorkshopEdit(w, r, err, "add these addons")
 		return
 	}
-
-	http.Redirect(w, r, "/workshop/batch-status?batch_job_id="+strconv.FormatInt(resp.BatchJobId, 10), http.StatusSeeOther)
+	if !isHTMXRequest(r) {
+		http.Redirect(w, r, pages.WorkshopBatchStatusURL(resp.BatchJobId), http.StatusSeeOther)
+		return
+	}
+	result := workshopBatchResult(resp.BatchJobId, resp.TotalItems, resp.SucceededItems, resp.FailedItems, resp.Results)
+	sel := workshopSelection{GameID: gameID, LibraryID: libraryID, AddTab: pages.WorkshopAddIDs, LastBatch: &result}
+	app.respondWorkshopEdit(w, r, sel, fmt.Sprintf("Added %d of %d addons.", resp.SucceededItems, resp.TotalItems))
 }
 
 func (app *App) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
@@ -999,37 +852,29 @@ func (app *App) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	ctx := r.Context()
-
-	gameIDStr := r.FormValue("game_id")
-	name := r.FormValue("name")
-	description := r.FormValue("description")
-	presetIDStr := r.FormValue("preset_id")
-
-	gameID, err := strconv.ParseInt(gameIDStr, 10, 64)
+	gameID, err := strconv.ParseInt(r.FormValue("game_id"), 10, 64)
 	if err != nil {
 		http.Error(w, "Invalid game_id", http.StatusBadRequest)
 		return
 	}
-
 	var presetID int64
-	if presetIDStr != "" {
-		presetID, err = strconv.ParseInt(presetIDStr, 10, 64)
-		if err != nil {
+	if v := r.FormValue("preset_id"); v != "" {
+		if presetID, err = strconv.ParseInt(v, 10, 64); err != nil {
 			http.Error(w, "Invalid preset_id", http.StatusBadRequest)
 			return
 		}
 	}
-
-	_, err = app.grpc.CreateLibrary(ctx, gameID, name, description, presetID)
-	if err != nil {
-		log.Printf("Error creating library: %v", err)
-		http.Error(w, "Failed to create library", http.StatusInternalServerError)
+	name := strings.TrimSpace(r.FormValue("name"))
+	if name == "" {
+		writeHTMXError(w, r, http.StatusBadRequest, "Give the library a name.")
 		return
 	}
-
-	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
+	lib, err := app.grpc.CreateLibrary(r.Context(), gameID, name, r.FormValue("description"), presetID)
+	if err != nil {
+		failWorkshopEdit(w, r, err, "create this library")
+		return
+	}
+	app.respondWorkshopEdit(w, r, workshopSelection{GameID: gameID, LibraryID: lib.GetLibraryId()}, "Created "+name+".")
 }
 
 func (app *App) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
@@ -1037,24 +882,17 @@ func (app *App) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	ctx := r.Context()
-
-	libraryIDStr := r.FormValue("library_id")
-	libraryID, err := strconv.ParseInt(libraryIDStr, 10, 64)
-	if err != nil {
+	sel := workshopSelectionFrom(r)
+	if sel.LibraryID == 0 {
 		http.Error(w, "Invalid library_id", http.StatusBadRequest)
 		return
 	}
-
-	err = app.grpc.DeleteLibrary(ctx, libraryID)
-	if err != nil {
-		log.Printf("Error deleting library: %v", err)
-		http.Error(w, "Failed to delete library", http.StatusInternalServerError)
+	if err := app.grpc.DeleteLibrary(r.Context(), sel.LibraryID); err != nil {
+		failWorkshopEdit(w, r, err, "delete this library")
 		return
 	}
-
-	http.Redirect(w, r, "/workshop", http.StatusSeeOther)
+	sel.LibraryID = 0
+	app.respondWorkshopEdit(w, r, sel, "Library deleted.")
 }
 
 func (app *App) handleAddAddonToLibrary(w http.ResponseWriter, r *http.Request) {
@@ -1062,32 +900,17 @@ func (app *App) handleAddAddonToLibrary(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	ctx := r.Context()
-
-	libraryIDStr := r.FormValue("library_id")
-	addonIDStr := r.FormValue("addon_id")
-
-	libraryID, err := strconv.ParseInt(libraryIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid library_id", http.StatusBadRequest)
+	sel := workshopSelectionFrom(r)
+	addonID, err := strconv.ParseInt(r.FormValue("addon_id"), 10, 64)
+	if err != nil || sel.LibraryID == 0 {
+		http.Error(w, "Invalid library_id or addon_id", http.StatusBadRequest)
 		return
 	}
-
-	addonID, err := strconv.ParseInt(addonIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid addon_id", http.StatusBadRequest)
+	if err := app.grpc.AddAddonToLibrary(r.Context(), sel.LibraryID, addonID); err != nil {
+		failWorkshopEdit(w, r, err, "add this addon")
 		return
 	}
-
-	err = app.grpc.AddAddonToLibrary(ctx, libraryID, addonID)
-	if err != nil {
-		log.Printf("Error adding addon to library: %v", err)
-		http.Error(w, "Failed to add addon", http.StatusInternalServerError)
-		return
-	}
-
-	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
+	app.respondWorkshopEdit(w, r, sel, "Addon added to the library.")
 }
 
 func (app *App) handleRemoveAddonFromLibrary(w http.ResponseWriter, r *http.Request) {
@@ -1095,98 +918,59 @@ func (app *App) handleRemoveAddonFromLibrary(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	ctx := r.Context()
-
-	libraryIDStr := r.FormValue("library_id")
-	addonIDStr := r.FormValue("addon_id")
-
-	libraryID, err := strconv.ParseInt(libraryIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid library_id", http.StatusBadRequest)
+	sel := workshopSelectionFrom(r)
+	addonID, err := strconv.ParseInt(r.FormValue("addon_id"), 10, 64)
+	if err != nil || sel.LibraryID == 0 {
+		http.Error(w, "Invalid library_id or addon_id", http.StatusBadRequest)
 		return
 	}
-
-	addonID, err := strconv.ParseInt(addonIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid addon_id", http.StatusBadRequest)
+	if err := app.grpc.RemoveAddonFromLibrary(r.Context(), sel.LibraryID, addonID); err != nil {
+		failWorkshopEdit(w, r, err, "remove this addon")
 		return
 	}
-
-	err = app.grpc.RemoveAddonFromLibrary(ctx, libraryID, addonID)
-	if err != nil {
-		log.Printf("Error removing addon from library: %v", err)
-		http.Error(w, "Failed to remove addon", http.StatusInternalServerError)
-		return
-	}
-
-	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
+	app.respondWorkshopEdit(w, r, sel, "Addon removed from the library.")
 }
 
 func (app *App) handleAddLibraryReference(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	ctx := r.Context()
-
-	parentIDStr := r.FormValue("parent_library_id")
-	childIDStr := r.FormValue("child_library_id")
-
-	parentID, err := strconv.ParseInt(parentIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid parent_library_id", http.StatusBadRequest)
-		return
-	}
-
-	childID, err := strconv.ParseInt(childIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid child_library_id", http.StatusBadRequest)
-		return
-	}
-
-	err = app.grpc.AddLibraryReference(ctx, parentID, childID)
-	if err != nil {
-		log.Printf("Error adding library reference: %v", err)
-		http.Error(w, "Failed to add library reference", http.StatusInternalServerError)
-		return
-	}
-
-	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
+	app.changeLibraryReference(w, r, true)
 }
 
 func (app *App) handleRemoveLibraryReference(w http.ResponseWriter, r *http.Request) {
+	app.changeLibraryReference(w, r, false)
+}
+
+// changeLibraryReference nests (add) or un-nests a library in another and
+// reopens the parent.
+func (app *App) changeLibraryReference(w http.ResponseWriter, r *http.Request, add bool) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	ctx := r.Context()
-
-	parentIDStr := r.FormValue("parent_library_id")
-	childIDStr := r.FormValue("child_library_id")
-
-	parentID, err := strconv.ParseInt(parentIDStr, 10, 64)
+	parentID, err := strconv.ParseInt(r.FormValue("parent_library_id"), 10, 64)
 	if err != nil {
 		http.Error(w, "Invalid parent_library_id", http.StatusBadRequest)
 		return
 	}
-
-	childID, err := strconv.ParseInt(childIDStr, 10, 64)
+	childID, err := strconv.ParseInt(r.FormValue("child_library_id"), 10, 64)
 	if err != nil {
 		http.Error(w, "Invalid child_library_id", http.StatusBadRequest)
 		return
 	}
-
-	err = app.grpc.RemoveLibraryReference(ctx, parentID, childID)
-	if err != nil {
-		log.Printf("Error removing library reference: %v", err)
-		http.Error(w, "Failed to remove library reference", http.StatusInternalServerError)
+	sel := workshopSelectionFrom(r)
+	sel.LibraryID = parentID
+	if add {
+		if err := app.grpc.AddLibraryReference(r.Context(), parentID, childID); err != nil {
+			failWorkshopEdit(w, r, err, "include this library")
+			return
+		}
+		app.respondWorkshopEdit(w, r, sel, "Library included.")
 		return
 	}
-
-	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
+	if err := app.grpc.RemoveLibraryReference(r.Context(), parentID, childID); err != nil {
+		failWorkshopEdit(w, r, err, "stop including this library")
+		return
+	}
+	app.respondWorkshopEdit(w, r, sel, "Library no longer included.")
 }
 
 func (app *App) handlePresetsForGame(w http.ResponseWriter, r *http.Request) {
@@ -1219,60 +1003,41 @@ func (app *App) handlePresetsForGame(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, `</select>`)
 }
 
-// handleWorkshopBatchStatus renders the manual-reload batch-status view for
-// a Workshop collection add or batch create job (FR4, plan #2175). Reloads
-// are entirely manual (the page's "Refresh" link does a plain navigation) --
-// no SSE/polling/hx-trigger is wired here, by design (FR4 scope boundary).
+// handleWorkshopBatchStatus renders an import's per-item results in the
+// workspace shell. Reloads are manual.
 func (app *App) handleWorkshopBatchStatus(w http.ResponseWriter, r *http.Request) {
 	user := htmxauth.GetUser(r.Context())
 	ctx := r.Context()
-
-	batchJobIDStr := r.URL.Query().Get("batch_job_id")
-	if batchJobIDStr == "" {
+	batchJobID, err := strconv.ParseInt(r.URL.Query().Get("batch_job_id"), 10, 64)
+	if err != nil {
 		http.Error(w, "batch_job_id required", http.StatusBadRequest)
 		return
 	}
-
-	batchJobID, err := strconv.ParseInt(batchJobIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid batch_job_id", http.StatusBadRequest)
-		return
-	}
-
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Workshop", URL: "/workshop"},
-		{Label: "Batch Status", URL: "/workshop/batch-status"},
-	}
-	layoutData, err := app.buildTemplLayoutData(r, "Batch Job Status", "workshop", user, breadcrumbs)
+	layoutData, err := app.buildTemplLayoutData(r, "Workshop import", "Workshop", user, nil)
 	if err != nil {
 		log.Printf("Error building layout data: %v", err)
 		http.Error(w, "Failed to build layout", http.StatusInternalServerError)
 		return
 	}
-
+	data := pages.WorkshopBatchStatusPageData{
+		Workspace:  components.WorkspaceData{Layout: layoutData, Active: components.SectionWorkshop},
+		BatchJobID: batchJobID,
+	}
 	job, items, err := app.grpc.GetBatchJob(ctx, batchJobID)
 	if err != nil {
-		// Unknown batch_job_id (control-api returns NotFound) renders the
-		// "not found" state rather than an error page -- there is no
-		// well-known distinction to make between NotFound and other RPC
-		// failures from this read-only view.
+		// An unknown job renders the not-found state rather than an error page.
 		log.Printf("Error fetching batch job %d: %v", batchJobID, err)
-		data := pages.WorkshopBatchStatusPageData{
-			Layout: layoutData,
-			Job:    nil,
-			Items:  nil,
+	} else {
+		data.Job, data.Items = job, items
+		if lib, err := app.grpc.GetLibrary(ctx, job.LibraryId); err != nil {
+			log.Printf("Error fetching library %d of batch job %d: %v", job.LibraryId, batchJobID, err)
+		} else {
+			data.LibraryName = lib.Name
 		}
-		RenderTempl(w, r, "Batch Job Status", pages.WorkshopBatchStatus(data))
-		return
 	}
-
-	data := pages.WorkshopBatchStatusPageData{
-		Layout: layoutData,
-		Job:    job,
-		Items:  items,
+	if err := RenderTempl(w, r, "Workshop import", pages.WorkshopBatchStatus(data)); err != nil {
+		log.Printf("Error rendering batch status: %v", err)
 	}
-
-	RenderTempl(w, r, "Batch Job Status", pages.WorkshopBatchStatus(data))
 }
 
 // handleWorkshopCache renders the Admin fleet-wide Workshop cache visibility
