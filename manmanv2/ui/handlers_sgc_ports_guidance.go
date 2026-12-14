@@ -214,3 +214,85 @@ func (app *App) handleSGCRandomPort(w http.ResponseWriter, r *http.Request, sgcI
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]int32{"port": port})
 }
+
+// portRangeLabels lists the server's allowed ranges as "2456-2470/udp",
+// TCP before UDP, each protocol's ranges in ascending order.
+func portRangeLabels(pc *SGCPortContext) []string {
+	if pc == nil {
+		return nil
+	}
+	var out []string
+	for _, proto := range []string{"TCP", "UDP"} {
+		ranges := append([]*manmanpb.PortRange(nil), pc.Ranges[proto]...)
+		sort.Slice(ranges, func(i, j int) bool { return ranges[i].GetStart() < ranges[j].GetStart() })
+		for _, pr := range ranges {
+			label := strconv.Itoa(int(pr.GetStart()))
+			if pr.GetEnd() != pr.GetStart() {
+				label += "-" + strconv.Itoa(int(pr.GetEnd()))
+			}
+			out = append(out, label+"/"+strings.ToLower(proto))
+		}
+	}
+	return out
+}
+
+// portInUse reports whether port is allocated on the server or saved on
+// another deployment there.
+func portInUse(pc *SGCPortContext, protocol string, port int32) bool {
+	if pc == nil {
+		return false
+	}
+	for _, used := range pc.InUse[strings.ToUpper(protocol)] {
+		if used == port {
+			return true
+		}
+	}
+	return false
+}
+
+// checkedPortBinding is one draft binding after validation: the binding when
+// it is valid, otherwise the reason it blocks Save.
+type checkedPortBinding struct {
+	Binding *manmanpb.PortBinding
+	Error   string
+	Warning string
+}
+
+// checkPortBinding validates one typed binding. A host port outside the
+// server's allowed ranges blocks Save, since session start would refuse it;
+// a port already in use only warns. own lists the deployment's saved
+// bindings, which may hold their port while it runs; seen tracks host
+// ports earlier rows bind.
+func checkPortBinding(pc *SGCPortContext, serverName, container, protocol, host string, own []*manmanpb.PortBinding, seen map[string]bool) checkedPortBinding {
+	cp, err := strconv.Atoi(strings.TrimSpace(container))
+	if err != nil || cp < 1 || cp > 65535 {
+		return checkedPortBinding{Error: "Container port must be a number from 1 to 65535."}
+	}
+	proto := strings.ToUpper(strings.TrimSpace(protocol))
+	if proto != "TCP" && proto != "UDP" {
+		return checkedPortBinding{Error: "Protocol must be TCP or UDP."}
+	}
+	hp, err := strconv.Atoi(strings.TrimSpace(host))
+	if err != nil || hp < 1 || hp > 65535 {
+		return checkedPortBinding{Error: "Host port must be a number from 1 to 65535."}
+	}
+	key := fmt.Sprintf("%d/%s", hp, proto)
+	if seen[key] {
+		return checkedPortBinding{Error: fmt.Sprintf("Host port %d/%s is bound twice.", hp, strings.ToLower(proto))}
+	}
+	seen[key] = true
+	if pc.HasRanges(proto) && !portInRange(pc.Ranges[proto], int32(hp)) {
+		return checkedPortBinding{Error: fmt.Sprintf("Outside %s's allowed ranges", serverName)}
+	}
+	out := checkedPortBinding{Binding: &manmanpb.PortBinding{ContainerPort: int32(cp), HostPort: int32(hp), Protocol: proto}}
+	ownPort := false
+	for _, b := range own {
+		if b.GetHostPort() == int32(hp) && strings.EqualFold(b.GetProtocol(), proto) {
+			ownPort = true
+		}
+	}
+	if !ownPort && portInUse(pc, proto, int32(hp)) {
+		out.Warning = fmt.Sprintf("Already in use on %s; the next start may fail.", serverName)
+	}
+	return out
+}

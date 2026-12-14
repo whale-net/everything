@@ -151,13 +151,16 @@ func TestPatchesEditor_FileSwitcherIsGuarded(t *testing.T) {
 
 func TestDeploymentPage_FilePatchLinks(t *testing.T) {
 	data := deploymentPageFixture(DeploymentTabSettings)
-	data.Files = []ConfigFileEntry{{StrategyID: 31, Name: "Server settings", TargetPath: "/config/settings.json", Format: "json"}}
+	data.Files = []DeploymentFileEntry{{ConfigFileEntry: ConfigFileEntry{StrategyID: 31, Name: "Server settings", TargetPath: "/config/settings.json", Format: "json"}, ConfigPatches: 2}}
 	body := renderDeploymentPage(t, data)
-	entry := rowByAttr(t, body, "data-file-strategy", "31", "</li>")
+	entry := rowByAttr(t, body, "data-file-strategy", "31", "</a>")
 	if !strings.Contains(entry, `href="`+components.DeploymentPatchesEditorURL(7, 31)+`"`) {
 		t.Errorf("expected deployment patch editor link, got: %s", entry)
 	}
 	if strings.Contains(entry, `data-unsupported="true"`) {
 		t.Errorf("patch entry must be a live link, got: %s", entry)
+	}
+	if !strings.Contains(entry, ">2 config patches<") || !strings.Contains(entry, "No deployment patches") {
+		t.Errorf("file entry should count its config and deployment patches, got: %s", entry)
 	}
 }

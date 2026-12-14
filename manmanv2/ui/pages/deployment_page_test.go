@@ -28,13 +28,24 @@ func deploymentPageFixture(tab DeploymentTab) DeploymentPageData {
 		SGCID: 7, GameID: 1, ConfigID: 3, ConfigName: "vanilla", ServerName: "host-01",
 		DisplayName: "vanilla on host-01", Tab: tab,
 		Header:        components.DeploymentHeaderData{SGCID: 7, Path: path, Name: "vanilla on host-01"},
-		OverrideCount: 1,
+		OverrideCount: 2,
 		Env: []DeploymentEnvSetting{
 			{Key: "BASE_ONLY", Value: "g", Source: components.SourceGameDefault},
 			{Key: "CFG_VAR", Value: "c", Source: components.SourceConfig, ConfigURL: "/games/1/configs/3#env-CFG_VAR"},
 			{Key: "OVR_VAR", Value: "d", Source: components.SourceDeploymentOverride},
 		},
-		Ports:    []DeploymentPortSetting{{ContainerPort: 2456, HostPort: 32456, Protocol: "UDP", Source: components.SourceDeploymentOverride}},
+		Settings: DeploymentSettings{
+			Frame: components.EditorFrameData{Scope: "deployment:7:settings", Version: 4, SaveURL: DeploymentSettingsURL(7), DiscardURL: DeploymentSettingsURL(7)},
+			Env: []DeploymentEnvRow{
+				{Key: "OVR_VAR", Value: "d", Source: components.SourceDeploymentOverride, InheritedValue: "c0", InheritedSource: components.SourceConfig},
+				{Key: "BASE_ONLY", Value: "g", Source: components.SourceGameDefault},
+				{Key: "CFG_VAR", Value: "c", Source: components.SourceConfig, ConfigURL: "/games/1/configs/3#env-CFG_VAR"},
+			},
+			Ports:      []DeploymentPortRow{{ContainerPort: "2456", Protocol: "UDP", HostPort: "32456"}},
+			PortRanges: []string{"32000-33000/udp"},
+			ServerName: "host-01",
+			ServerURL:  "/servers/2",
+		},
 		Volumes:  []DeploymentVolume{{Name: "world", VolumeType: "bind", ContainerPath: "/data", HostSubpath: "world"}},
 		Sessions: []DeploymentSessionRow{{SessionID: 91, Status: "crashed"}},
 	}
@@ -49,6 +60,9 @@ func envRow(t *testing.T, body, key string) string {
 	return body[start : start+strings.Index(body[start:], "</tr>")]
 }
 
+// Env rows are read-only with a ghost Override; an override row edits its
+// value in place, shows what it replaces and offers Revert. Every button is
+// a draft op on the Settings editor, never a direct write.
 func TestDeploymentPage_EnvRowsBadgeEachLayer(t *testing.T) {
 	body := renderDeploymentPage(t, deploymentPageFixture(DeploymentTabSettings))
 	cases := map[string]string{"BASE_ONLY": "Game default", "CFG_VAR": "Config", "OVR_VAR": "Deployment override"}
@@ -60,14 +74,45 @@ func TestDeploymentPage_EnvRowsBadgeEachLayer(t *testing.T) {
 	if row := envRow(t, body, "CFG_VAR"); !strings.Contains(row, `href="/games/1/configs/3#env-CFG_VAR"`) {
 		t.Errorf("Config row should link to the config field: %s", row)
 	}
-	if row := envRow(t, body, "OVR_VAR"); !strings.Contains(row, `action="/deployments/7/env/revert"`) {
-		t.Errorf("override row should post Revert: %s", row)
+	for _, key := range []string{"BASE_ONLY", "CFG_VAR"} {
+		row := envRow(t, body, key)
+		if !strings.Contains(row, `name="op" value="env-override:`+key+`" class="btn btn-sm btn-ghost">Override</button>`) {
+			t.Errorf("%s should offer a ghost Override draft op: %s", key, row)
+		}
+		if strings.Contains(row, "<input") || !strings.Contains(row, `x-show="!overridesOnly"`) {
+			t.Errorf("%s should be read-only and hidden by Overrides only: %s", key, row)
+		}
 	}
-	if row := envRow(t, body, "BASE_ONLY"); !strings.Contains(row, `action="/deployments/7/env/override"`) || !strings.Contains(row, "Override here") {
-		t.Errorf("game default row should post Override here: %s", row)
+	row := envRow(t, body, "OVR_VAR")
+	for _, want := range []string{
+		`name="env.0.key" value="OVR_VAR"`, `name="env.0.value" value="d"`,
+		`Config value: <span class="font-mono">c0</span>`,
+		`value="env-revert:OVR_VAR" class="btn btn-sm btn-ghost">Revert to config</button>`,
+	} {
+		if !strings.Contains(row, want) {
+			t.Errorf("override row missing %s: %s", want, row)
+		}
 	}
-	if !strings.Contains(body, "1 overrides") {
-		t.Errorf("override count badge missing")
+	for _, direct := range []string{"/env/override", "/env/revert"} {
+		if strings.Contains(body, direct) {
+			t.Errorf("Settings must change the draft only, found a direct write to %s", direct)
+		}
+	}
+	if !strings.Contains(body, `data-testid="settings-filter-overrides"`) || !strings.Contains(body, `<span class="badge badge-sm badge-soft badge-accent">2</span>`) {
+		t.Errorf("Overrides only filter should count the override and the port binding")
+	}
+}
+
+// Revert names what the value falls back to.
+func TestDeploymentEnvRow_RevertLabel(t *testing.T) {
+	for src, want := range map[components.SettingSource]string{
+		components.SourceConfig:      "Revert to config",
+		components.SourceGameDefault: "Revert to game default",
+		"":                           "Remove override",
+	} {
+		if got := (DeploymentEnvRow{Source: components.SourceDeploymentOverride, InheritedSource: src}).RevertLabel(); got != want {
+			t.Errorf("RevertLabel(%q) = %q, want %q", src, got, want)
+		}
 	}
 }
 
@@ -88,20 +133,69 @@ func TestDeploymentPage_TabSelection(t *testing.T) {
 	}
 }
 
-func TestDeploymentPage_UnsupportedVolumeOpsAreDisabledPlaceholders(t *testing.T) {
+// The Settings tab is cards beside the shared rail: the override editor
+// (ports and env in one EditorFrame with a pending spinner), config files,
+// inherited settings, volumes and the danger zone.
+func TestDeploymentPage_SettingsCards(t *testing.T) {
 	body := renderDeploymentPage(t, deploymentPageFixture(DeploymentTabSettings))
-	start := strings.Index(body, `data-testid="deployment-volume"`)
-	if start < 0 {
-		t.Fatalf("volume card missing")
-	}
-	card := body[start:]
-	for _, label := range []string{"Location", "Size", "Browse files", "Restore from backup", "Wipe", "Copy from another deployment"} {
-		if !strings.Contains(card, `disabled aria-disabled="true">`+label+`</button>`) {
-			t.Errorf("%q should be a disabled placeholder", label)
+	for _, want := range []string{
+		`data-editor-scope="deployment:7:settings"`,
+		`hx-post="/deployments/7/settings"`,
+		`name="expected_version" value="4"`,
+		`id="` + DeploymentSettingsPendingID + `" class="htmx-indicator`,
+		`data-testid="settings-filter-all"`,
+		`id="deployment-ports"`, `id="deployment-env"`, `id="deployment-files"`,
+		`data-testid="deployment-inherited"`, `id="deployment-volumes"`, `id="danger-zone"`,
+		">Danger zone<", ">Inherited from config<",
+		"data-deployment-rail",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("Settings tab missing %s", want)
 		}
 	}
-	if got := strings.Count(card, `data-unsupported="true"`); got != 6 {
-		t.Errorf("unsupported placeholders = %d, want 6", got)
+	if n := strings.Count(body, `class="card bg-base-100 border`); n < 6 {
+		t.Errorf("Settings sections should render as cards, got %d", n)
+	}
+}
+
+// The add-override form uses the shared text fields and adds to the draft.
+func TestDeploymentPage_AddOverrideForm(t *testing.T) {
+	data := deploymentPageFixture(DeploymentTabSettings)
+	data.Settings.NewKey = "bad key"
+	data.Settings.NewKeyError = "Variable name must not contain whitespace."
+	body := renderDeploymentPage(t, data)
+	add := testIDSection(t, body, "deployment-env-add")
+	for _, want := range []string{
+		`class="fieldset"`, `name="new_key"`, `value="bad key"`, `name="new_value"`,
+		"Variable name must not contain whitespace.", `value="env-add"`,
+	} {
+		if !strings.Contains(add, want) {
+			t.Errorf("add-override form missing %s:\n%s", want, add)
+		}
+	}
+	if !strings.Contains(body, `x-data="{ adding: true }"`) {
+		t.Errorf("a typed or rejected new override keeps the form open")
+	}
+}
+
+// Volumes show one note in place of per-operation placeholders.
+func TestDeploymentPage_VolumesCardSingleNote(t *testing.T) {
+	body := renderDeploymentPage(t, deploymentWithBackupSchedule())
+	card := testIDSection(t, body, "deployment-volume")
+	if strings.Contains(card, `data-unsupported="true"`) {
+		t.Errorf("volume rows should carry no placeholders:\n%s", card)
+	}
+	start := strings.Index(body, `id="deployment-volumes"`)
+	end := strings.Index(body, `id="danger-zone"`)
+	volumes := body[start:end]
+	if n := strings.Count(volumes, `data-testid="deployment-volume-note"`); n != 1 {
+		t.Errorf("volume notes = %d, want 1", n)
+	}
+	if strings.Count(volumes, `data-unsupported="true"`) != 0 {
+		t.Errorf("Volumes card should have no unsupported placeholders")
+	}
+	if !strings.Contains(volumes, `name="backup_config_id" value="5"`) {
+		t.Errorf("Back up now missing for the scheduled volume")
 	}
 }
 
@@ -114,28 +208,41 @@ func TestDeploymentPage_LevelPath(t *testing.T) {
 	}
 }
 
-// The Settings tab edits port bindings: seeded with the saved set, saved as
-// one port_bindings_json write, with a random free-port suggestion.
+// Port bindings show their Source and the host's allowed ranges; an invalid
+// host port is flagged inline with the typed value kept.
 func TestDeploymentPage_PortsEditor(t *testing.T) {
-	body := renderDeploymentPage(t, deploymentPageFixture(DeploymentTabSettings))
+	data := deploymentPageFixture(DeploymentTabSettings)
+	data.Settings.Ports = append(data.Settings.Ports, DeploymentPortRow{ContainerPort: "27015", Protocol: "TCP", HostPort: "99", Error: "Outside host-01's allowed ranges"})
+	body := renderDeploymentPage(t, data)
 	start := strings.Index(body, `data-testid="deployment-ports-editor"`)
 	if start < 0 {
 		t.Fatalf("no ports editor on the Settings tab")
 	}
-	editor := body[start : start+strings.Index(body[start:], "</form>")]
+	editor := body[start : start+strings.Index(body[start:], `id="deployment-env"`)]
 	for _, want := range []string{
-		`action="/sgc/7/update-ports"`,
-		`name="port_bindings_json"`,
-		`data-random-url="/sgc/7/random-port"`,
-		`&#34;container_port&#34;:2456,&#34;host_port&#34;:32456,&#34;protocol&#34;:&#34;UDP&#34;`,
-		">Add binding<", ">Random<", ">Remove<", ">Save port bindings<",
+		"<th>Source</th>", ">Deployment override<",
+		`name="port.0.container" value="2456"`, `name="port.0.protocol" value="UDP"`, `name="port.0.host" value="32456"`,
+		"2456/udp",
+		`Allowed on <a href="/servers/2" class="link">host-01</a>: 32000-33000/udp.`,
+		`name="port.1.host" value="99" class="input input-sm font-mono w-28 input-error"`,
+		`<div class="text-xs text-error mt-1" data-port-error>Outside host-01&#39;s allowed ranges</div>`,
+		`value="port-add"`, `value="port-random:1"`, `value="port-remove:1"`,
 	} {
 		if !strings.Contains(editor, want) {
 			t.Errorf("ports editor missing %s:\n%s", want, editor)
 		}
 	}
-	if strings.Contains(editor, "disabled") {
-		t.Errorf("ports editor controls must be enabled:\n%s", editor)
+}
+
+// A port binding added in the draft has an editable container port.
+func TestDeploymentPage_NewPortRowEditable(t *testing.T) {
+	data := deploymentPageFixture(DeploymentTabSettings)
+	data.Settings.Ports = []DeploymentPortRow{{Protocol: "TCP", New: true}}
+	body := renderDeploymentPage(t, data)
+	for _, want := range []string{`name="port.0.new" value="1"`, `type="number" min="1" max="65535" name="port.0.container"`, `<select name="port.0.protocol"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("new port row missing %s", want)
+		}
 	}
 }
 
@@ -154,10 +261,25 @@ func TestDeploymentPage_OverviewTabDefault(t *testing.T) {
 	if !strings.Contains(body, `class="tab tab-active" aria-selected="true" href="/deployments/7"`) {
 		t.Errorf("Overview tab should be active")
 	}
-	if !strings.Contains(body, ">1 override</span>") {
-		t.Errorf("Settings tab should badge 1 override")
+	if !strings.Contains(body, ">2 overrides</span>") {
+		t.Errorf("Settings tab should badge 2 overrides")
 	}
 	if !strings.Contains(body, "data-deployment-rail") || !strings.Contains(body, "data-deployment-header") {
 		t.Errorf("Overview should render the shared header and rail")
 	}
+}
+
+// testIDSection returns the markup from data-testid=id up to the next testid.
+func testIDSection(t *testing.T, body, id string) string {
+	t.Helper()
+	marker := `data-testid="` + id + `"`
+	start := strings.Index(body, marker)
+	if start < 0 {
+		t.Fatalf("no %s in page", marker)
+	}
+	rest := body[start+len(marker):]
+	if end := strings.Index(rest, `data-testid="`); end >= 0 {
+		return marker + rest[:end]
+	}
+	return marker + rest
 }

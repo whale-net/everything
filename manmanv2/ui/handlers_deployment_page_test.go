@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -47,6 +48,36 @@ type fakeDeploymentPageAPIClient struct {
 	triggerErr   error
 	restartReqs  []*manmanpb.RestartDeploymentRequest
 	restartErr   error
+
+	// Settings editor: the server's allowed ranges, the env override
+	// scope version (bumped by every patch write) and port updates.
+	ranges        []*manmanpb.PortRange
+	envVersion    int64
+	sgcUpdateReqs []*manmanpb.UpdateServerGameConfigRequest
+	sgcUpdateErr  error
+}
+
+func (f *fakeDeploymentPageAPIClient) GetConfigurationPatchScope(ctx context.Context, in *manmanpb.GetConfigurationPatchScopeRequest, opts ...grpc.CallOption) (*manmanpb.GetConfigurationPatchScopeResponse, error) {
+	return &manmanpb.GetConfigurationPatchScopeResponse{Scope: &manmanpb.ConfigurationPatchScope{
+		StrategyId: in.StrategyId, Level: in.Level, EntityId: in.EntityId, Version: f.envVersion,
+	}}, nil
+}
+
+func (f *fakeDeploymentPageAPIClient) ListAllocatedPorts(ctx context.Context, in *manmanpb.ListAllocatedPortsRequest, opts ...grpc.CallOption) (*manmanpb.ListAllocatedPortsResponse, error) {
+	return &manmanpb.ListAllocatedPortsResponse{}, nil
+}
+
+func (f *fakeDeploymentPageAPIClient) ListServerGameConfigs(ctx context.Context, in *manmanpb.ListServerGameConfigsRequest, opts ...grpc.CallOption) (*manmanpb.ListServerGameConfigsResponse, error) {
+	return &manmanpb.ListServerGameConfigsResponse{Configs: []*manmanpb.ServerGameConfig{f.sgc}}, nil
+}
+
+func (f *fakeDeploymentPageAPIClient) UpdateServerGameConfig(ctx context.Context, in *manmanpb.UpdateServerGameConfigRequest, opts ...grpc.CallOption) (*manmanpb.UpdateServerGameConfigResponse, error) {
+	f.sgcUpdateReqs = append(f.sgcUpdateReqs, in)
+	if f.sgcUpdateErr != nil {
+		return nil, f.sgcUpdateErr
+	}
+	f.sgc.PortBindings = in.PortBindings
+	return &manmanpb.UpdateServerGameConfigResponse{Config: f.sgc}, nil
 }
 
 func (f *fakeDeploymentPageAPIClient) GetServerGameConfig(ctx context.Context, in *manmanpb.GetServerGameConfigRequest, opts ...grpc.CallOption) (*manmanpb.GetServerGameConfigResponse, error) {
@@ -62,7 +93,7 @@ func (f *fakeDeploymentPageAPIClient) GetGame(ctx context.Context, in *manmanpb.
 }
 
 func (f *fakeDeploymentPageAPIClient) GetServer(ctx context.Context, in *manmanpb.GetServerRequest, opts ...grpc.CallOption) (*manmanpb.GetServerResponse, error) {
-	return &manmanpb.GetServerResponse{Server: &manmanpb.Server{ServerId: in.ServerId, Name: "host-01"}}, nil
+	return &manmanpb.GetServerResponse{Server: &manmanpb.Server{ServerId: in.ServerId, Name: "host-01", AllowedPortRanges: f.ranges}}, nil
 }
 
 func (f *fakeDeploymentPageAPIClient) ListSessions(ctx context.Context, in *manmanpb.ListSessionsRequest, opts ...grpc.CallOption) (*manmanpb.ListSessionsResponse, error) {
@@ -178,6 +209,7 @@ func (f *fakeDeploymentPageAPIClient) ListConfigurationPatches(ctx context.Conte
 
 func (f *fakeDeploymentPageAPIClient) CreateConfigurationPatch(ctx context.Context, in *manmanpb.CreateConfigurationPatchRequest, opts ...grpc.CallOption) (*manmanpb.CreateConfigurationPatchResponse, error) {
 	f.createPatchReqs = append(f.createPatchReqs, in)
+	f.envVersion++
 	p := &manmanpb.ConfigurationPatch{
 		PatchId: int64(300 + len(f.createPatchReqs)), StrategyId: in.StrategyId, PatchLevel: in.PatchLevel,
 		EntityId: in.EntityId, PatchContent: in.PatchContent, PatchFormat: in.PatchFormat, PatchOrder: in.PatchOrder,
@@ -188,6 +220,7 @@ func (f *fakeDeploymentPageAPIClient) CreateConfigurationPatch(ctx context.Conte
 
 func (f *fakeDeploymentPageAPIClient) UpdateConfigurationPatch(ctx context.Context, in *manmanpb.UpdateConfigurationPatchRequest, opts ...grpc.CallOption) (*manmanpb.UpdateConfigurationPatchResponse, error) {
 	f.updatePatchReqs = append(f.updatePatchReqs, in)
+	f.envVersion++
 	for _, p := range f.patches {
 		if p.PatchId == in.PatchId {
 			p.PatchContent = in.PatchContent
@@ -199,6 +232,7 @@ func (f *fakeDeploymentPageAPIClient) UpdateConfigurationPatch(ctx context.Conte
 
 func (f *fakeDeploymentPageAPIClient) DeleteConfigurationPatch(ctx context.Context, in *manmanpb.DeleteConfigurationPatchRequest, opts ...grpc.CallOption) (*manmanpb.DeleteConfigurationPatchResponse, error) {
 	f.deletePatchIDs = append(f.deletePatchIDs, in.PatchId)
+	f.envVersion++
 	kept := f.patches[:0]
 	for _, p := range f.patches {
 		if p.PatchId != in.PatchId {
@@ -237,6 +271,8 @@ func newDeploymentPageFixtures() *fakeDeploymentPageAPIClient {
 		volumes: []*manmanpb.GameConfigVolume{
 			{VolumeId: 4, ConfigId: 3, Name: "world", VolumeType: "bind", ContainerPath: "/data", HostSubpath: "world"},
 		},
+		ranges:     []*manmanpb.PortRange{{Start: 32000, End: 33000, Protocol: "UDP"}},
+		envVersion: 4,
 	}
 }
 
@@ -318,18 +354,21 @@ func TestDeploymentPage_SettingsBadgePerLayer(t *testing.T) {
 	if row := envRowHTML(t, body, "CFG_VAR"); !strings.Contains(row, `href="`+configEnvFieldURL(1, 3, "CFG_VAR")+`"`) {
 		t.Errorf("Config-sourced row should link to the Config page field: %s", row)
 	}
-	if row := envRowHTML(t, body, "BASE_ONLY"); !strings.Contains(row, "Override here") {
-		t.Errorf("Game default row should offer Override here: %s", row)
+	if row := envRowHTML(t, body, "BASE_ONLY"); !strings.Contains(row, ">Override</button>") {
+		t.Errorf("Game default row should offer Override: %s", row)
 	}
-	if row := envRowHTML(t, body, "OVR_VAR"); !strings.Contains(row, "Revert") || strings.Contains(row, "Override here") {
-		t.Errorf("Deployment override row should offer Revert only: %s", row)
+	if row := envRowHTML(t, body, "OVR_VAR"); !strings.Contains(row, ">Remove override</button>") || strings.Contains(row, ">Override</button>") {
+		t.Errorf("Deployment-only override row should offer Remove override only: %s", row)
+	}
+	if row := envRowHTML(t, body, "SHARED"); !strings.Contains(row, ">Revert to config</button>") || !strings.Contains(row, `Config value: <span class="font-mono">config</span>`) {
+		t.Errorf("SHARED override should show the config value it replaces and Revert to config: %s", row)
 	}
 }
 
 func TestDeploymentPage_LevelPathAndPorts(t *testing.T) {
 	api := newDeploymentPageFixtures()
 	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7?tab=settings").Body.String()
-	for _, needle := range []string{"Valheim", "vanilla", "host-01", "vanilla on host-01", `&#34;container_port&#34;:2456,&#34;host_port&#34;:32456,&#34;protocol&#34;:&#34;UDP&#34;`} {
+	for _, needle := range []string{"Valheim", "vanilla", "host-01", "vanilla on host-01", `name="port.0.host" value="32456"`, "2456/udp", `Allowed on <a href="/servers/2" class="link">host-01</a>: 32000-33000/udp.`} {
 		if !strings.Contains(body, needle) {
 			t.Errorf("page missing %q", needle)
 		}
@@ -423,8 +462,8 @@ func TestDeploymentPage_TabsRender(t *testing.T) {
 			t.Errorf("tab link %s missing", href)
 		}
 	}
-	if !strings.Contains(overview, ">2 overrides</span>") {
-		t.Errorf("Settings tab should badge the deployment's 2 overrides")
+	if !strings.Contains(overview, ">3 overrides</span>") {
+		t.Errorf("Settings tab should badge the deployment's 2 env overrides and 1 port binding")
 	}
 
 	settings := getDeploymentPage(t, app, "/deployments/7?tab=settings").Body.String()
@@ -445,13 +484,15 @@ func TestDeploymentPage_TabsRender(t *testing.T) {
 	}
 }
 
-func TestDeploymentPage_UnsupportedVolumeOpsDisabled(t *testing.T) {
+func TestDeploymentPage_VolumesShowOneNote(t *testing.T) {
 	api := newDeploymentPageFixtures()
 	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7?tab=settings").Body.String()
-	for _, label := range []string{"Location", "Size", "Browse files", "Restore from backup", "Wipe", "Copy from another deployment"} {
-		re := regexp.MustCompile(`<button[^>]*disabled[^>]*>` + regexp.QuoteMeta(label) + `</button>`)
-		if !re.MatchString(body) {
-			t.Errorf("volume op %q should render as a disabled control", label)
+	if n := strings.Count(body, `data-testid="deployment-volume-note"`); n != 1 {
+		t.Errorf("volume notes = %d, want 1", n)
+	}
+	for _, label := range []string{"Location", "Size", "Restore from backup", "Wipe"} {
+		if strings.Contains(body, ">"+label+"</button>") {
+			t.Errorf("volume placeholder %q should be folded into the note", label)
 		}
 	}
 	if !strings.Contains(body, `name="backup_config_id" value="44"`) {
@@ -876,5 +917,289 @@ func TestDeploymentOverview_HeaderShowsJoinPassword(t *testing.T) {
 	header := body[strings.Index(body, `id="deployment-header-7"`):strings.Index(body, `role="tablist"`)]
 	if !strings.Contains(header, "data-password") || !strings.Contains(header, "midgard42") {
 		t.Errorf("header should offer the join password:\n%s", header)
+	}
+}
+
+// savedSettingsForm is the Settings draft as rendered for the fixtures:
+// OVR_VAR and SHARED overridden, one UDP binding, at env version 4.
+func savedSettingsForm() url.Values {
+	return url.Values{
+		"expected_version": {"4"},
+		"env.0.key":        {"OVR_VAR"}, "env.0.value": {"mine"},
+		"env.1.key": {"SHARED"}, "env.1.value": {"deployment"},
+		"port.0.container": {"2456"}, "port.0.protocol": {"UDP"}, "port.0.host": {"32456"},
+	}
+}
+
+func postSettings(t *testing.T, app *App, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/deployments/7/settings", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	w := httptest.NewRecorder()
+	app.handleDeploymentRoutes(w, req)
+	return w
+}
+
+// assertNoSettingsWrites fails if the request wrote env patches or ports.
+func assertNoSettingsWrites(t *testing.T, api *fakeDeploymentPageAPIClient) {
+	t.Helper()
+	if n := len(api.createPatchReqs) + len(api.updatePatchReqs) + len(api.deletePatchIDs); n != 0 {
+		t.Errorf("draft change wrote %d env patch(es); nothing should be written before Save", n)
+	}
+	if len(api.sgcUpdateReqs) != 0 {
+		t.Errorf("draft change wrote port bindings; nothing should be written before Save")
+	}
+}
+
+func withOp(form url.Values, op string) url.Values {
+	form.Set("op", op)
+	return form
+}
+
+// Override, Revert and add-override change the draft only: each re-renders
+// the editor (200) dirty with the change, and writes nothing.
+func TestDeploymentSettings_DraftOpsWriteNothing(t *testing.T) {
+	cases := []struct {
+		name  string
+		form  url.Values
+		check func(t *testing.T, body string)
+	}{
+		{"override", withOp(savedSettingsForm(), "env-override:BASE_ONLY"), func(t *testing.T, body string) {
+			row := envRowHTML(t, body, "BASE_ONLY")
+			if envRowSources(body)["BASE_ONLY"] != "deployment" || !strings.Contains(row, `value="from-game"`) || !strings.Contains(row, "Revert to game default") {
+				t.Errorf("Override should start the draft override at the inherited value: %s", row)
+			}
+		}},
+		{"revert", withOp(savedSettingsForm(), "env-revert:SHARED"), func(t *testing.T, body string) {
+			if got := envRowSources(body)["SHARED"]; got != "config" {
+				t.Errorf("after Revert SHARED source = %q, want config", got)
+			}
+			if !strings.Contains(envRowHTML(t, body, "SHARED"), ">config<") {
+				t.Errorf("reverted SHARED should show the config value")
+			}
+		}},
+		{"add override", func() url.Values {
+			f := withOp(savedSettingsForm(), "env-add")
+			f.Set("new_key", "NEW_VAR")
+			f.Set("new_value", "hello")
+			return f
+		}(), func(t *testing.T, body string) {
+			row := envRowHTML(t, body, "NEW_VAR")
+			if envRowSources(body)["NEW_VAR"] != "deployment" || !strings.Contains(row, `value="hello"`) || !strings.Contains(row, "Set only on this deployment.") {
+				t.Errorf("added override row = %s", row)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newDeploymentPageFixtures()
+			w := postSettings(t, deploymentPageTestApp(api), tc.form)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, body: %s", w.Code, w.Body.String())
+			}
+			body := w.Body.String()
+			if !strings.Contains(body, `data-editor-dirty="true"`) || !strings.Contains(body, "1 change") {
+				t.Errorf("draft should re-render dirty with 1 change")
+			}
+			if !strings.Contains(body, `name="expected_version" value="4"`) {
+				t.Errorf("draft must keep the version it was loaded from")
+			}
+			tc.check(t, body)
+			assertNoSettingsWrites(t, api)
+		})
+	}
+}
+
+// A rejected new variable name stays in the form with its error.
+func TestDeploymentSettings_AddOverrideInvalidKeepsDraft(t *testing.T) {
+	api := newDeploymentPageFixtures()
+	f := withOp(savedSettingsForm(), "env-add")
+	f.Set("new_key", "bad key")
+	f.Set("new_value", "v")
+	w := postSettings(t, deploymentPageTestApp(api), f)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, `value="bad key"`) || !strings.Contains(body, "must not contain") {
+		t.Errorf("invalid key should re-render with the typed key and its error")
+	}
+	assertNoSettingsWrites(t, api)
+}
+
+// Save writes only what changed, per key, then re-renders clean at the new
+// version with a toast.
+func TestDeploymentSettings_SaveWritesPerKeyAndToasts(t *testing.T) {
+	api := newDeploymentPageFixtures()
+	f := savedSettingsForm()
+	f.Del("env.1.key")
+	f.Del("env.1.value")
+	f.Set("env.2.key", "NEW_VAR")
+	f.Set("env.2.value", "1")
+	w := postSettings(t, deploymentPageTestApp(api), f)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body: %s", w.Code, w.Body.String())
+	}
+	if len(api.updatePatchReqs) != 2 {
+		t.Fatalf("env writes = %d, want 2 (one per changed key)", len(api.updatePatchReqs))
+	}
+	if got := api.patches[1].PatchContent; got != "NEW_VAR=1\nOVR_VAR=mine" {
+		t.Errorf("override patch = %q", got)
+	}
+	if len(api.sgcUpdateReqs) != 0 {
+		t.Errorf("unchanged ports must not be written")
+	}
+	if trig := w.Header().Get("HX-Trigger"); !strings.Contains(trig, "showToast") || !strings.Contains(trig, "Saved overrides on host-01") {
+		t.Errorf("save should toast, HX-Trigger = %q", trig)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, `data-editor-dirty="false"`) || !strings.Contains(body, `name="expected_version" value="6"`) {
+		t.Errorf("saved editor should re-render clean at the new version")
+	}
+	if got := envRowSources(body)["SHARED"]; got != "config" {
+		t.Errorf("after save SHARED source = %q, want config", got)
+	}
+}
+
+// Save shows pending: the editor carries the shared in-flight spinner.
+func TestDeploymentSettings_PendingIndicator(t *testing.T) {
+	api := newDeploymentPageFixtures()
+	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7/settings").Body.String()
+	if !strings.Contains(body, `id="deployment-settings-pending" class="htmx-indicator`) || !strings.Contains(body, `hx-post="/deployments/7/settings"`) {
+		t.Errorf("Settings editor should post to /deployments/7/settings with a pending indicator")
+	}
+}
+
+// Changed ports are saved in one update with the typed bindings.
+func TestDeploymentSettings_SavePorts(t *testing.T) {
+	api := newDeploymentPageFixtures()
+	f := savedSettingsForm()
+	f.Set("port.0.host", "32500")
+	f.Set("port.1.container", "27015")
+	f.Set("port.1.protocol", "UDP")
+	f.Set("port.1.host", "32501")
+	f.Set("port.1.new", "1")
+	w := postSettings(t, deploymentPageTestApp(api), f)
+	if w.Code != http.StatusOK || len(api.sgcUpdateReqs) != 1 {
+		t.Fatalf("status = %d, port updates = %d", w.Code, len(api.sgcUpdateReqs))
+	}
+	req := api.sgcUpdateReqs[0]
+	if len(req.UpdatePaths) != 1 || req.UpdatePaths[0] != "port_bindings" || len(req.PortBindings) != 2 ||
+		req.PortBindings[0].HostPort != 32500 || req.PortBindings[1].ContainerPort != 27015 || req.PortBindings[1].Protocol != "UDP" {
+		t.Errorf("unexpected port update: %+v", req)
+	}
+	if n := len(api.updatePatchReqs) + len(api.createPatchReqs) + len(api.deletePatchIDs); n != 0 {
+		t.Errorf("unchanged env must not be written, got %d writes", n)
+	}
+}
+
+// An invalid port shows inline and keeps the draft: a 200 re-render, never
+// an error status, and nothing is written.
+func TestDeploymentSettings_InvalidPortKeepsDraft(t *testing.T) {
+	for name, host := range map[string]string{"outside ranges": "2500", "not a number": "abc"} {
+		t.Run(name, func(t *testing.T) {
+			api := newDeploymentPageFixtures()
+			f := savedSettingsForm()
+			f.Set("port.0.host", host)
+			f.Set("env.0.value", "edited")
+			w := postSettings(t, deploymentPageTestApp(api), f)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200 re-render", w.Code)
+			}
+			body := w.Body.String()
+			for _, want := range []string{
+				`name="port.0.host" value="` + host + `" class="input input-sm font-mono w-28 input-error"`,
+				`data-port-error>`, `name="env.0.value" value="edited"`,
+				`data-editor-validation-errors`, `data-editor-dirty="true"`,
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("invalid port re-render missing %s", want)
+				}
+			}
+			if name == "outside ranges" && !strings.Contains(body, "Outside host-01&#39;s allowed ranges") {
+				t.Errorf("outside-range error should name the host")
+			}
+			if !regexp.MustCompile(`data-editor-save disabled`).MatchString(body) {
+				t.Errorf("Save should be disabled while the draft has errors")
+			}
+			assertNoSettingsWrites(t, api)
+		})
+	}
+}
+
+// Draft port ops add, randomize within the allowed ranges and remove.
+func TestDeploymentSettings_PortOps(t *testing.T) {
+	api := newDeploymentPageFixtures()
+	app := deploymentPageTestApp(api)
+	body := postSettings(t, app, withOp(savedSettingsForm(), "port-add")).Body.String()
+	if !strings.Contains(body, `name="port.1.new" value="1"`) {
+		t.Errorf("Add binding should append an editable row")
+	}
+	body = postSettings(t, app, withOp(savedSettingsForm(), "port-random:0")).Body.String()
+	m := regexp.MustCompile(`name="port.0.host" value="(\d+)"`).FindStringSubmatch(body)
+	if m == nil || m[1] < "32000" || m[1] > "33000" || len(m[1]) != 5 {
+		t.Errorf("Random should pick a host port in 32000-33000, got %v", m)
+	}
+	body = postSettings(t, app, withOp(savedSettingsForm(), "port-remove:0")).Body.String()
+	if strings.Contains(body, `name="port.0.host"`) || !strings.Contains(body, "No port bindings.") {
+		t.Errorf("Remove should drop the binding from the draft")
+	}
+	assertNoSettingsWrites(t, api)
+}
+
+// A save against a stale version opens the conflict and writes nothing;
+// Overwrite with my draft then saves over the newer version.
+func TestDeploymentSettings_StaleVersionConflicts(t *testing.T) {
+	api := newDeploymentPageFixtures()
+	api.envVersion = 5
+	app := deploymentPageTestApp(api)
+	f := savedSettingsForm()
+	f.Set("env.0.value", "changed")
+	w := postSettings(t, app, f)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "data-editor-conflict") || !strings.Contains(body, `name="env.0.value" value="changed"`) {
+		t.Errorf("stale save should show the conflict with the draft kept")
+	}
+	assertNoSettingsWrites(t, api)
+
+	f.Set("overwrite_version", "5")
+	if w := postSettings(t, app, f); w.Code != http.StatusOK || len(api.updatePatchReqs) != 1 {
+		t.Errorf("overwrite: status = %d, env writes = %d, want 1", w.Code, len(api.updatePatchReqs))
+	}
+}
+
+// A failed save keeps the draft with Retry.
+func TestDeploymentSettings_SaveFailureKeepsDraft(t *testing.T) {
+	api := newDeploymentPageFixtures()
+	api.sgcUpdateErr = status.Error(codes.Unavailable, "down")
+	f := savedSettingsForm()
+	f.Set("port.0.host", "32600")
+	w := postSettings(t, deploymentPageTestApp(api), f)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "data-editor-save-failed") || !strings.Contains(body, `name="port.0.host" value="32600"`) {
+		t.Errorf("failed save should keep the draft with Retry")
+	}
+}
+
+// Discard reloads the saved settings.
+func TestDeploymentSettings_DiscardReloadsSaved(t *testing.T) {
+	api := newDeploymentPageFixtures()
+	w := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7/settings")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, `data-editor-dirty="false"`) || !strings.Contains(body, `name="env.0.key" value="OVR_VAR"`) || !strings.Contains(body, `name="port.0.host" value="32456"`) {
+		t.Errorf("Discard should render the saved overrides and ports clean")
+	}
+	if strings.Contains(body, "<html") {
+		t.Errorf("Discard returns the editor form alone")
 	}
 }
