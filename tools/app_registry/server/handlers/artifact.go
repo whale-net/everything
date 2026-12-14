@@ -439,15 +439,27 @@ func (s *ArtifactServer) ResolveBinaryURL(ctx context.Context, req *pb.ResolveBi
 	if err != nil {
 		return nil, err
 	}
-	plat, err := s.findBinaryPlatform(ctx, app, req.Binary, req.Version, req.Os, req.Arch)
+	plat, artifactID, err := s.findBinaryPlatformArtifact(ctx, app, req.Binary, req.Version, req.Os, req.Arch)
 	if err != nil {
 		return nil, err
 	}
-	downloadURL, err := s.presignBinaryKey(ctx, plat.ObjectKey)
+	refs, err := s.repo.Artifacts().ListVersionBlobRefs(ctx, artifactID)
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	dlKey, _, err := binaryObjectKey(plat, refs, binaryPlatformRole(req.Os, req.Arch))
 	if err != nil {
 		return nil, err
 	}
-	checksumURL, err := s.presignBinaryKey(ctx, path.Dir(plat.ObjectKey)+"/checksums.txt")
+	downloadURL, err := s.presignBinaryKey(ctx, dlKey)
+	if err != nil {
+		return nil, err
+	}
+	sumKey, _, err := binaryObjectKey(&repository.BinaryPlatform{ObjectKey: path.Dir(plat.ObjectKey) + "/checksums.txt"}, refs, checksumsRole)
+	if err != nil {
+		return nil, err
+	}
+	checksumURL, err := s.presignBinaryKey(ctx, sumKey)
 	if err != nil {
 		return nil, err
 	}
@@ -1048,9 +1060,15 @@ func (s *ArtifactServer) ListBinaries(ctx context.Context, req *pb.ListBinariesR
 // findBinaryPlatform finds version's os/arch platform row. The error names the
 // requested and published platforms when missing.
 func (s *ArtifactServer) findBinaryPlatform(ctx context.Context, app *repository.App, binary, version, osName, arch string) (*repository.BinaryPlatform, error) {
+	p, _, err := s.findBinaryPlatformArtifact(ctx, app, binary, version, osName, arch)
+	return p, err
+}
+
+// findBinaryPlatformArtifact is findBinaryPlatform plus the owning artifact id.
+func (s *ArtifactServer) findBinaryPlatformArtifact(ctx context.Context, app *repository.App, binary, version, osName, arch string) (*repository.BinaryPlatform, string, error) {
 	arts, err := s.repo.Artifacts().ListBinaryArtifactsByApp(ctx, app.Domain, app.Name)
 	if err != nil {
-		return nil, mapRepoErr(err)
+		return nil, "", mapRepoErr(err)
 	}
 	for _, a := range arts {
 		if a.Artifact.Version != version {
@@ -1061,13 +1079,36 @@ func (s *ArtifactServer) findBinaryPlatform(ctx context.Context, app *repository
 			p := a.Platforms[i]
 			published = append(published, p.OS+"/"+p.Arch)
 			if p.OS == osName && p.Arch == arch {
-				return &p, nil
+				return &p, a.Artifact.ArtifactID, nil
 			}
 		}
-		return nil, status.Errorf(codes.NotFound, "binary %q version %q does not publish platform %s/%s; published platforms: [%s]",
+		return nil, "", status.Errorf(codes.NotFound, "binary %q version %q does not publish platform %s/%s; published platforms: [%s]",
 			binary, version, osName, arch, strings.Join(published, ", "))
 	}
-	return nil, status.Errorf(codes.NotFound, "binary %q version %q not found", binary, version)
+	return nil, "", status.Errorf(codes.NotFound, "binary %q version %q not found", binary, version)
+}
+
+// checksumsRole is the blob role of a version's checksums.txt.
+const checksumsRole = "checksums.txt"
+
+// binaryPlatformRole is the blob role of a platform binary.
+func binaryPlatformRole(osName, arch string) string { return osName + "-" + arch }
+
+// binaryObjectKey picks the object key to serve for role: the CAS key when the
+// version has a blob ref for it (digest is "sha256:<hex>"), else the legacy
+// platform key (digest ""). This is the only legacy read fallback; remove the
+// fallback branch once the backfill reports zero failed.
+func binaryObjectKey(legacy *repository.BinaryPlatform, refs []repository.VersionBlobRef, role string) (key, digest string, err error) {
+	for _, r := range refs {
+		if r.Role == role {
+			k, err := repository.CASKey(r.BlobDigest)
+			if err != nil {
+				return "", "", status.Errorf(codes.Internal, "invalid blob digest for role %q: %v", role, err)
+			}
+			return k, r.BlobDigest, nil
+		}
+	}
+	return legacy.ObjectKey, "", nil
 }
 
 func (s *ArtifactServer) presignBinaryKey(ctx context.Context, key string) (string, error) {
@@ -1085,13 +1126,24 @@ func (s *ArtifactServer) presignBinaryKey(ctx context.Context, key string) (stri
 // resolveBinaryPlatform finds version's os/arch platform row and presigns its
 // recorded object key.
 func (s *ArtifactServer) resolveBinaryPlatform(ctx context.Context, app *repository.App, binary, version, osName, arch string) (url, sha string, err error) {
-	p, err := s.findBinaryPlatform(ctx, app, binary, version, osName, arch)
+	p, artifactID, err := s.findBinaryPlatformArtifact(ctx, app, binary, version, osName, arch)
 	if err != nil {
 		return "", "", err
 	}
-	u, err := s.presignBinaryKey(ctx, p.ObjectKey)
+	refs, err := s.repo.Artifacts().ListVersionBlobRefs(ctx, artifactID)
+	if err != nil {
+		return "", "", mapRepoErr(err)
+	}
+	key, digest, err := binaryObjectKey(p, refs, binaryPlatformRole(osName, arch))
 	if err != nil {
 		return "", "", err
+	}
+	u, err := s.presignBinaryKey(ctx, key)
+	if err != nil {
+		return "", "", err
+	}
+	if digest != "" {
+		return u, digest, nil
 	}
 	return u, p.SHA256, nil
 }
