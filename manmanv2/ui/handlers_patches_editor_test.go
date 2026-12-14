@@ -25,12 +25,18 @@ import (
 type fakePatchesEditorAPIClient struct {
 	manmanpb.ManManAPIClient
 
-	scope     *manmanpb.ConfigurationPatchScope
-	getErr    error
-	saveErr   error
-	warnings  []string
-	getCalls  []*manmanpb.GetConfigurationPatchScopeRequest
-	saveCalls []*manmanpb.SaveConfigurationPatchScopeRequest
+	scope *manmanpb.ConfigurationPatchScope
+	// levelScopes overrides scope per level ("game_config", ...).
+	levelScopes map[string]*manmanpb.ConfigurationPatchScope
+	strategies  []*manmanpb.ConfigurationStrategy
+	patches     []*manmanpb.ConfigurationPatch
+	sessions    []*manmanpb.Session
+	deployments []*manmanpb.ServerGameConfig
+	getErr      error
+	saveErr     error
+	warnings    []string
+	getCalls    []*manmanpb.GetConfigurationPatchScopeRequest
+	saveCalls   []*manmanpb.SaveConfigurationPatchScopeRequest
 }
 
 func (f *fakePatchesEditorAPIClient) GetGame(ctx context.Context, in *manmanpb.GetGameRequest, opts ...grpc.CallOption) (*manmanpb.GetGameResponse, error) {
@@ -55,7 +61,51 @@ func (f *fakePatchesEditorAPIClient) GetServer(ctx context.Context, in *manmanpb
 	return &manmanpb.GetServerResponse{Server: &manmanpb.Server{ServerId: 2, Name: "host-01"}}, nil
 }
 
+func (f *fakePatchesEditorAPIClient) ListConfigurationPatches(ctx context.Context, in *manmanpb.ListConfigurationPatchesRequest, opts ...grpc.CallOption) (*manmanpb.ListConfigurationPatchesResponse, error) {
+	var out []*manmanpb.ConfigurationPatch
+	for _, p := range f.patches {
+		if (in.StrategyId != nil && p.StrategyId != *in.StrategyId) || (in.PatchLevel != nil && p.PatchLevel != *in.PatchLevel) || (in.EntityId != nil && p.EntityId != *in.EntityId) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return &manmanpb.ListConfigurationPatchesResponse{Patches: out}, nil
+}
+
+func (f *fakePatchesEditorAPIClient) ListSessions(ctx context.Context, in *manmanpb.ListSessionsRequest, opts ...grpc.CallOption) (*manmanpb.ListSessionsResponse, error) {
+	var out []*manmanpb.Session
+	for _, s := range f.sessions {
+		if in.ServerGameConfigId != 0 && s.ServerGameConfigId != in.ServerGameConfigId {
+			continue
+		}
+		if in.LiveOnly && s.Status != "running" && s.Status != "starting" {
+			continue
+		}
+		out = append(out, s)
+	}
+	return &manmanpb.ListSessionsResponse{Sessions: out}, nil
+}
+
+func (f *fakePatchesEditorAPIClient) ListServerGameConfigs(ctx context.Context, in *manmanpb.ListServerGameConfigsRequest, opts ...grpc.CallOption) (*manmanpb.ListServerGameConfigsResponse, error) {
+	return &manmanpb.ListServerGameConfigsResponse{Configs: f.deployments}, nil
+}
+
+func (f *fakePatchesEditorAPIClient) ListServers(ctx context.Context, in *manmanpb.ListServersRequest, opts ...grpc.CallOption) (*manmanpb.ListServersResponse, error) {
+	return &manmanpb.ListServersResponse{Servers: []*manmanpb.Server{{ServerId: 2, Name: "host-01"}, {ServerId: 4, Name: "host-04"}}}, nil
+}
+
+func (f *fakePatchesEditorAPIClient) ListBackupConfigs(ctx context.Context, in *manmanpb.ListBackupConfigsRequest, opts ...grpc.CallOption) (*manmanpb.ListBackupConfigsResponse, error) {
+	return &manmanpb.ListBackupConfigsResponse{}, nil
+}
+
+func (f *fakePatchesEditorAPIClient) ListBackups(ctx context.Context, in *manmanpb.ListBackupsRequest, opts ...grpc.CallOption) (*manmanpb.ListBackupsResponse, error) {
+	return &manmanpb.ListBackupsResponse{}, nil
+}
+
 func (f *fakePatchesEditorAPIClient) ListConfigurationStrategies(ctx context.Context, in *manmanpb.ListConfigurationStrategiesRequest, opts ...grpc.CallOption) (*manmanpb.ListConfigurationStrategiesResponse, error) {
+	if f.strategies != nil {
+		return &manmanpb.ListConfigurationStrategiesResponse{Strategies: f.strategies}, nil
+	}
 	return &manmanpb.ListConfigurationStrategiesResponse{Strategies: []*manmanpb.ConfigurationStrategy{
 		{StrategyId: 31, GameId: 1, Name: "Server settings", StrategyType: "file_json", TargetPath: "/config/settings.json", ApplyOrder: 1},
 		{StrategyId: 32, GameId: 1, Name: "World", StrategyType: "file_yaml", TargetPath: "/config/world.yaml", ApplyOrder: 2},
@@ -73,6 +123,9 @@ func (f *fakePatchesEditorAPIClient) GetConfigurationPatchScope(ctx context.Cont
 	f.getCalls = append(f.getCalls, in)
 	if f.getErr != nil {
 		return nil, f.getErr
+	}
+	if sc, ok := f.levelScopes[in.Level]; ok {
+		return &manmanpb.GetConfigurationPatchScopeResponse{Scope: sc}, nil
 	}
 	return &manmanpb.GetConfigurationPatchScopeResponse{Scope: f.scope}, nil
 }
@@ -363,7 +416,9 @@ func TestPatchesEditor_ServerFieldViolationsAndWarningsRender(t *testing.T) {
 	api.saveErr = st.Err()
 	w := postConfigPatches(t, patchesEditorApp(api), "31", patchForm("{}"))
 	body := w.Body.String()
-	assert.Contains(t, body, "patches.0.volume_id")
+	// The volume is picked once per file, so its error names that select.
+	assert.Contains(t, body, `<span class="font-mono">volume_id</span>`)
+	assert.Contains(t, body, `name="volume_id"`)
 	assert.NotContains(t, body, "patches[0].volume_id")
 	assert.Contains(t, body, "patches of one file must target the same volume")
 	assert.Contains(t, body, `data-editor-dirty="true"`)
@@ -465,4 +520,295 @@ func TestPatchesEditor_ConflictThenOverwriteSaves(t *testing.T) {
 	assert.Equal(t, int64(6), api.saveCalls[1].ExpectedVersion)
 	assert.Contains(t, w.Body.String(), `name="expected_version" value="7"`)
 	assert.Contains(t, w.Body.String(), `data-editor-dirty="false"`)
+}
+
+// propertiesPatchesFake serves server.properties (strategy 50) with two
+// config patches: one plain key=value, one with a comment line.
+func propertiesPatchesFake() *fakePatchesEditorAPIClient {
+	api := newPatchesEditorFake()
+	api.strategies = []*manmanpb.ConfigurationStrategy{
+		{StrategyId: 50, GameId: 1, Name: "server.properties", StrategyType: "file_properties", TargetPath: "/data/server.properties", BaseTemplate: "level-name=world\nmax-players=10\n", ApplyOrder: 1},
+		{StrategyId: 51, GameId: 1, Name: "ops.json", StrategyType: "file_json", TargetPath: "/data/ops.json", BaseTemplate: "[]", ApplyOrder: 2},
+		{StrategyId: 52, GameId: 1, Name: "motd.yml", StrategyType: "file_yaml", TargetPath: "/plugins/motd.yml", ApplyOrder: 3},
+	}
+	api.scope = &manmanpb.ConfigurationPatchScope{
+		StrategyId: 50, Level: "game_config", EntityId: 3, Version: 7,
+		Patches: []*manmanpb.ScopedConfigurationPatch{
+			{PatchId: 1, PatchContent: "difficulty=hard\nmax-players=20", PatchOrder: 10, Label: "Base", VolumeId: 9},
+			{PatchId: 2, PatchContent: "# bigger\nmax-players=40\n", PatchOrder: 20, VolumeId: 9},
+		},
+	}
+	return api
+}
+
+func getPatches(t *testing.T, app *App, url string, htmx bool, serve func(w http.ResponseWriter, r *http.Request)) string {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, url, nil)
+	if htmx {
+		req.Header.Set("HX-Request", "true")
+	}
+	w := httptest.NewRecorder()
+	serve(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	return w.Body.String()
+}
+
+func getConfigPatches(t *testing.T, app *App, strategy string, htmx bool) string {
+	return getPatches(t, app, "/games/1/configs/3/patches/"+strategy, htmx, func(w http.ResponseWriter, r *http.Request) {
+		app.handleConfigPatchesEditor(w, r, "1", "3", strategy)
+	})
+}
+
+func getDeploymentPatches(t *testing.T, app *App, strategy string, htmx bool) string {
+	return getPatches(t, app, "/deployments/7/patches/"+strategy, htmx, func(w http.ResponseWriter, r *http.Request) {
+		app.handleDeploymentPatchesEditor(w, r, "7", strategy)
+	})
+}
+
+// section is body from the first marker to the next end marker.
+func section(t *testing.T, body, start, end string) string {
+	t.Helper()
+	i := strings.Index(body, start)
+	require.GreaterOrEqual(t, i, 0, "%s missing", start)
+	j := strings.Index(body[i:], end)
+	require.GreaterOrEqual(t, j, 0, "%s not closed", start)
+	return body[i : i+j]
+}
+
+func TestPatchesEditor_PropertiesPatchesEditAsKeyRows(t *testing.T) {
+	api := propertiesPatchesFake()
+	body := getConfigPatches(t, patchesEditorApp(api), "50", true)
+
+	// Plain key=value lines open as rows; the commented patch stays text.
+	assert.Contains(t, body, `name="patches.0.mode" value="rows"`)
+	assert.Contains(t, body, `name="patches.0.rows.0.key" value="difficulty"`)
+	assert.Contains(t, body, `name="patches.0.rows.1.value" value="20"`)
+	assert.NotContains(t, body, `name="patches.0.content"`)
+	assert.NotContains(t, body, `name="patches.1.mode"`)
+	assert.Equal(t, "# bigger\nmax-players=40\n", textareaContent(t, body, "patches.1.content"))
+	assert.Regexp(t, `value="mode:1:rows"[^>]*disabled`, body, "Rows is offered only for plain key=value text")
+}
+
+func TestPatchesEditor_KeyRowsSaveAsKeyValueLines(t *testing.T) {
+	api := propertiesPatchesFake()
+	form := url.Values{
+		"expected_version":       {"7"},
+		"volume_id":              {"9"},
+		"patch_count":            {"1"},
+		"patches.0.id":           {"1"},
+		"patches.0.order":        {"10"},
+		"patches.0.mode":         {"rows"},
+		"patches.0.row_count":    {"3"},
+		"patches.0.trailing_nl":  {"true"},
+		"patches.0.rows.0.key":   {"difficulty"},
+		"patches.0.rows.0.value": {"normal"},
+		"patches.0.rows.1.key":   {""},
+		"patches.0.rows.1.value": {""},
+		"patches.0.rows.2.key":   {"pvp"},
+		"patches.0.rows.2.value": {"true"},
+	}
+	w := postConfigPatches(t, patchesEditorApp(api), "50", form)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Len(t, api.saveCalls, 1)
+	p := api.saveCalls[0].Patches[0]
+	assert.Equal(t, "difficulty=normal\npvp=true\n", p.PatchContent, "blank rows are dropped, the trailing newline kept")
+	assert.Equal(t, int64(9), p.VolumeId)
+}
+
+func TestPatchesEditor_KeyRowOpsAndModeSwitchKeepTheDraft(t *testing.T) {
+	api := propertiesPatchesFake()
+	base := url.Values{
+		"expected_version":       {"7"},
+		"patch_count":            {"1"},
+		"patches.0.id":           {"1"},
+		"patches.0.order":        {"10"},
+		"patches.0.mode":         {"rows"},
+		"patches.0.row_count":    {"1"},
+		"patches.0.rows.0.key":   {"difficulty"},
+		"patches.0.rows.0.value": {"peaceful"},
+	}
+	with := func(op string) url.Values {
+		f := url.Values{}
+		for k, v := range base {
+			f[k] = v
+		}
+		f.Set("op", op)
+		return f
+	}
+
+	body := postConfigPatches(t, patchesEditorApp(api), "50", with("patch.0.row:add")).Body.String()
+	assert.Contains(t, body, `name="patches.0.row_count" value="2"`)
+	assert.Contains(t, body, `name="patches.0.rows.0.value" value="peaceful"`)
+	assert.Contains(t, body, `data-editor-dirty="true"`)
+
+	body = postConfigPatches(t, patchesEditorApp(api), "50", with("patch.0.row:remove:0")).Body.String()
+	assert.Contains(t, body, `name="patches.0.row_count" value="0"`)
+
+	body = postConfigPatches(t, patchesEditorApp(api), "50", with("mode:0:text")).Body.String()
+	assert.Equal(t, "difficulty=peaceful", textareaContent(t, body, "patches.0.content"))
+	assert.NotContains(t, body, `name="patches.0.mode"`)
+	assert.Empty(t, api.saveCalls, "draft ops never save")
+}
+
+func TestPatchesEditor_MoveSwapsApplyOrderWithoutSaving(t *testing.T) {
+	api := propertiesPatchesFake()
+	form := url.Values{
+		"expected_version":  {"7"},
+		"patch_count":       {"2"},
+		"patches.0.id":      {"1"},
+		"patches.0.order":   {"10"},
+		"patches.0.content": {"a=1"},
+		"patches.1.id":      {"2"},
+		"patches.1.order":   {"20"},
+		"patches.1.content": {"b=2"},
+		"op":                {"patch:down:0"},
+	}
+	body := postConfigPatches(t, patchesEditorApp(api), "50", form).Body.String()
+	assert.Empty(t, api.saveCalls)
+	assert.Contains(t, body, `name="patches.0.id" value="2"`)
+	assert.Contains(t, body, `name="patches.0.order" value="10"`)
+	assert.Contains(t, body, `name="patches.1.id" value="1"`)
+	assert.Contains(t, body, `name="patches.1.order" value="20"`)
+	assert.Contains(t, body, `name="selected" value="patch-1"`, "the moved patch stays selected")
+}
+
+func TestPatchesEditor_PreviewNamesThePatchBehindEachLine(t *testing.T) {
+	api := propertiesPatchesFake()
+	body := getConfigPatches(t, patchesEditorApp(api), "50", true)
+	preview := section(t, body, "data-patches-preview", "</table>")
+	// Keys are sorted; base keys stay unmarked and the last writer wins.
+	assert.Regexp(t, `(?s)data-preview-line="1">.*?P1</span></td><td[^>]*>difficulty=hard<`, preview)
+	assert.Regexp(t, `data-preview-line="2"><td[^>]*>2</td><td[^>]*></td><td[^>]*>level-name=world<`, preview)
+	assert.Regexp(t, `(?s)data-preview-line="3">.*?P2</span></td><td[^>]*>max-players=40<`, preview)
+	assert.NotContains(t, preview, "max-players=20")
+}
+
+func TestPatchesEditor_JSONPreviewAppliesOpsAndSkipsInvalidPatches(t *testing.T) {
+	api := propertiesPatchesFake()
+	api.scope = &manmanpb.ConfigurationPatchScope{StrategyId: 51, Level: "game_config", EntityId: 3, Version: 2,
+		Patches: []*manmanpb.ScopedConfigurationPatch{
+			{PatchId: 1, PatchFormat: "json_patch", PatchContent: `[{"op": "add", "path": "/-", "value": {"name": "Steve"}}]`, PatchOrder: 1},
+		}}
+	body := getConfigPatches(t, patchesEditorApp(api), "51", true)
+	preview := section(t, body, "data-patches-preview", "</table>")
+	assert.Contains(t, preview, html.EscapeString(`"name": "Steve"`))
+	assert.Contains(t, preview, ">P1")
+
+	form := url.Values{
+		"expected_version": {"2"}, "patch_count": {"1"}, "op": {"preview"},
+		"patches.0.id": {"1"}, "patches.0.format": {"json_patch"}, "patches.0.order": {"1"},
+		"patches.0.content": {`[{"op": "add", "path": "/-", "value": {"name": "Alex"}`},
+	}
+	body = postConfigPatches(t, patchesEditorApp(api), "51", form).Body.String()
+	assert.Empty(t, api.saveCalls)
+	assert.Contains(t, body, "P1 is left out of the preview")
+	assert.Equal(t, `[{"op": "add", "path": "/-", "value": {"name": "Alex"}`, textareaContent(t, body, "patches.0.content"))
+}
+
+func TestPatchesEditor_ConfigPageShowsLayersFilesAndDeployments(t *testing.T) {
+	api := propertiesPatchesFake()
+	now := time.Now().Unix()
+	api.deployments = []*manmanpb.ServerGameConfig{
+		{ServerGameConfigId: 7, ServerId: 2, GameConfigId: 3},
+		{ServerGameConfigId: 8, ServerId: 4, GameConfigId: 3},
+		{ServerGameConfigId: 99, ServerId: 2, GameConfigId: 77},
+	}
+	api.sessions = []*manmanpb.Session{
+		{SessionId: 1, ServerGameConfigId: 7, Status: "running", StartedAt: now - 3600},
+		{SessionId: 2, ServerGameConfigId: 8, Status: "stopped", StartedAt: now - 7200},
+	}
+	api.patches = []*manmanpb.ConfigurationPatch{
+		{PatchId: 1, StrategyId: 50, PatchLevel: "game_config", EntityId: 3, VolumeId: 9, UpdatedAt: now - 60},
+		{PatchId: 2, StrategyId: 50, PatchLevel: "game_config", EntityId: 3, VolumeId: 9, UpdatedAt: now - 9000},
+		{PatchId: 3, StrategyId: 50, PatchLevel: "server_game_config", EntityId: 7, PatchContent: "max-players=99", UpdatedAt: now - 9000},
+	}
+	body := getConfigPatches(t, patchesEditorApp(api), "50", false)
+
+	layers := section(t, body, "data-patches-layers", "data-patches-preview")
+	game := strings.Index(layers, `data-patches-layer="game"`)
+	cfg := strings.Index(layers, `data-patches-layer="config"`)
+	dep := strings.Index(layers, `data-patches-layer="deployment"`)
+	assert.True(t, game >= 0 && game < cfg && cfg < dep, "layers stack in apply order: game, config, deployment")
+	assert.Contains(t, layers, ">level-name=world<", "the base template is the game layer")
+	assert.Contains(t, layers, "max-players=99")
+	assert.Contains(t, layers, "Overrides max-players")
+	assert.Contains(t, layers, `href="/deployments/7/patches/50"`)
+
+	files := section(t, body, `data-testid="patches-editor-files"`, "</nav>")
+	assert.Contains(t, files, ">world</span>", "files group under the volume their patches target")
+	assert.Contains(t, files, "2 patches")
+	assert.Contains(t, files, "Not on a volume")
+	assert.Contains(t, files, "no volume mounts /plugins")
+
+	applies := section(t, body, "data-patches-applies", "</section>")
+	host01 := section(t, applies, `data-patches-deployment="host-01"`, "</div>")
+	assert.Contains(t, host01, "Needs restart", "running since before the last save")
+	host04 := section(t, applies, `data-patches-deployment="host-04"`, "</div>")
+	assert.NotContains(t, host04, "Needs restart")
+	assert.Contains(t, host04, "Gets it on next start")
+}
+
+func TestPatchesEditor_DeploymentShowsConfigLayerReadOnlyAndRestartBadges(t *testing.T) {
+	api := propertiesPatchesFake()
+	now := time.Now().Unix()
+	api.levelScopes = map[string]*manmanpb.ConfigurationPatchScope{
+		"server_game_config": {StrategyId: 50, Level: "server_game_config", EntityId: 7, Version: 3,
+			Patches: []*manmanpb.ScopedConfigurationPatch{
+				{PatchId: 30, PatchContent: "motd=dev", PatchOrder: 1},
+				{PatchId: 31, PatchContent: "pvp=false", PatchOrder: 2},
+			}},
+	}
+	api.sessions = []*manmanpb.Session{{SessionId: 1, ServerGameConfigId: 7, Status: "running", StartedAt: now - 3600}}
+	api.patches = []*manmanpb.ConfigurationPatch{
+		{PatchId: 30, StrategyId: 50, PatchLevel: "server_game_config", EntityId: 7, UpdatedAt: now - 60},
+		{PatchId: 31, StrategyId: 50, PatchLevel: "server_game_config", EntityId: 7, UpdatedAt: now - 9000},
+	}
+	body := getDeploymentPatches(t, patchesEditorApp(api), "50", false)
+
+	// Shared deployment chrome.
+	assert.Contains(t, body, `id="deployment-header-7"`)
+	assert.Contains(t, body, "data-deployment-rail")
+
+	layers := section(t, body, "data-patches-layers", "data-patches-preview")
+	cfg := section(t, layers, `data-patches-layer="config"`, `data-patches-editable`)
+	assert.Contains(t, cfg, "data-patches-readonly")
+	assert.Contains(t, cfg, ">difficulty=hard<")
+	assert.NotContains(t, cfg, "<input", "config patches are read-only here")
+	assert.Contains(t, cfg, `href="/games/1/configs/3/patches/50"`)
+	editable := section(t, layers, `data-patches-editable`, "data-editor-details")
+	assert.Contains(t, editable, "host-01 patches")
+
+	// Only the patch saved after the session started needs a restart.
+	item30 := section(t, body, `data-editor-item="patch-30"`, "</li>")
+	assert.Contains(t, item30, "Needs restart")
+	item31 := section(t, body, `data-editor-item="patch-31"`, "</li>")
+	assert.NotContains(t, item31, "Needs restart")
+	assert.Contains(t, body, "data-patches-needs-restart")
+
+	// A drafted change on a running deployment is flagged too.
+	form := url.Values{
+		"expected_version": {"3"}, "patch_count": {"2"}, "op": {"preview"},
+		"patches.0.id": {"30"}, "patches.0.order": {"1"}, "patches.0.content": {"motd=dev"},
+		"patches.1.id": {"31"}, "patches.1.order": {"2"}, "patches.1.content": {"pvp=true"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/deployments/7/patches/50", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	w := httptest.NewRecorder()
+	patchesEditorApp(api).handleDeploymentPatchesEditor(w, req, "7", "50")
+	item31 = section(t, w.Body.String(), `data-editor-item="patch-31"`, "</li>")
+	assert.Contains(t, item31, "Needs restart")
+	assert.Contains(t, item31, "Unsaved")
+	// Preview: config patches first, the deployment's own win.
+	preview := section(t, w.Body.String(), "data-patches-preview", "</table>")
+	assert.Regexp(t, `(?s)host-01 P2</span></td><td[^>]*>pvp=true<`, preview)
+	assert.Regexp(t, `(?s)>P1</span></td><td[^>]*>difficulty=hard<`, preview)
+}
+
+func TestPatchesEditor_NotRunningDeploymentNeedsNoRestart(t *testing.T) {
+	api := propertiesPatchesFake()
+	api.sessions = []*manmanpb.Session{{SessionId: 1, ServerGameConfigId: 7, Status: "stopped", StartedAt: 1}}
+	api.patches = []*manmanpb.ConfigurationPatch{{PatchId: 1, StrategyId: 50, PatchLevel: "server_game_config", EntityId: 7, UpdatedAt: time.Now().Unix()}}
+	body := getDeploymentPatches(t, patchesEditorApp(api), "50", false)
+	assert.NotContains(t, body, "Needs restart")
 }
