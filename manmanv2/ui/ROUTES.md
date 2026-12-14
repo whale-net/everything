@@ -115,8 +115,9 @@ Dispatched on `pathParts[2]`; anything else renders the Game detail page.
 | Pattern | Method(s) | Handler | Operation | Kind | M10 home |
 |---------|-----------|---------|-----------|------|----------|
 | `/games/{id}` | GET | `handleGameDetail` | Game detail page | page | Game page, [15-game](design/wireframes-spa/screens/15-game.html); quick look [14-fleet-game](design/wireframes-spa/screens/14-fleet-game.html) |
-| `/games/{id}/edit` | POST | `handleGameEdit` | Save game name/defaults | mutation | Game page header Edit, [15-game](design/wireframes-spa/screens/15-game.html) |
-| `/games/{id}/delete` | POST, DELETE | `handleGameDelete` | Delete game | mutation | Game page danger zone, [15-game](design/wireframes-spa/screens/15-game.html) |
+| `/games/{id}/edit` | GET, POST | `handleGameEdit` | Edit game form in the workspace shell (GET); save name, Steam App ID and metadata (POST), re-rendering the form with inline errors on failure | page | Game page rail Edit game, [15-game](design/wireframes-spa/screens/15-game.html) |
+| `/games/{id}/default-env` | GET, POST | `handleGameDefaultEnv` | Default environment editor: GET reloads the saved form (Discard), POST `op=env-add` adds a variable to the draft, POST saves the whole draft as the env strategy's base template | mutation | Game page Default environment, [15-game](design/wireframes-spa/screens/15-game.html) |
+| `/games/{id}/delete` | POST, DELETE | `handleGameDelete` | Delete game; refused unless `acknowledge=1` (the danger-zone checkbox) is posted | mutation | Game page danger zone, [15-game](design/wireframes-spa/screens/15-game.html) |
 | `/games/{id}/actions` | GET, POST | `handleGameActions` -> `handleActionsEditor` | Game actions editor; GET `?fragment=form` reloads the form, POST saves the whole scope with `expected_version` (or applies a structural `op`) | mutation | Actions editor (game level), [21-config-actions](design/wireframes-spa/screens/21-config-actions.html) opened from [15-game](design/wireframes-spa/screens/15-game.html) |
 | `/games/{id}/overview` | GET, POST | `handleGameOverview` | Game overview text view/edit | fragment | Game page overview, [15-game](design/wireframes-spa/screens/15-game.html) |
 | `/games/{id}/workshop-panel` | GET | `handleGameWorkshopPanel` | Game workshop libraries/presets panel | fragment | Game page Workshop section, [15-game](design/wireframes-spa/screens/15-game.html) |
@@ -203,12 +204,12 @@ Every path redirects (GET 301, other methods 303); nothing is rendered or writte
 
 | Pattern | Method(s) | Handler | Operation | Kind | M10 home |
 |---------|-----------|---------|-----------|------|----------|
-| `/infrastructure/{server_id}/drain` | POST | `handleInfrastructureAction` | Drain host | mutation | Servers quick look Drain, [50-servers](design/wireframes-spa/screens/50-servers.html) |
-| `/infrastructure/{server_id}/undrain` | POST | `handleInfrastructureAction` | Undrain host | mutation | Servers quick look, [50-servers](design/wireframes-spa/screens/50-servers.html) |
-| `/infrastructure/{server_id}/update-address` | POST | `handleInfrastructureUpdateAddress` | Set host public address | mutation | Servers quick look, [50-servers](design/wireframes-spa/screens/50-servers.html) |
-| `/infrastructure/{server_id}/ports/set` | POST | `handleServerPortRangeSet` | Add allowed port range | mutation | Servers quick look port ranges, [50-servers](design/wireframes-spa/screens/50-servers.html) |
-| `/infrastructure/{server_id}/ports/remove` | POST | `handleServerPortRangeRemove` | Remove allowed port range | mutation | Servers quick look port ranges, [50-servers](design/wireframes-spa/screens/50-servers.html) |
-| `/infrastructure/{server_id}/ports/edit` | GET | `handleServerPortRangeEdit` | Port range edit form | fragment | Servers quick look port ranges, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/hosts` | GET | `handleServersLive` | Host rows and header counts the Servers page polls (`?sel={id}` keeps the selection) | fragment | Servers hosts table, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/{server_id}/drain` | POST | `handleServerDrain` | Drain host (confirmed); swaps the drain controls and Scheduling cell, toast | mutation | Servers manage pane Drain, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/{server_id}/undrain` | POST | `handleServerDrain` | Undrain host; swaps the drain controls and Scheduling cell, toast | mutation | Servers manage pane Undrain, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/{server_id}/network` | GET, POST | `handleServerNetwork` | Network editor: GET loads/discards, POST applies a range op or saves address and ranges together | fragment | Servers manage pane Network, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/{server_id}/update-address` | GET, POST | `handleInfrastructureAction` | Retired address form | redirect | retired -> redirect to /servers/{id} (Network editor) |
+| `/infrastructure/{server_id}/ports/{set,remove,edit}` | GET, POST | `handleInfrastructureAction` | Retired port-range forms | redirect | retired -> redirect to /servers/{id} (Network editor) |
 
 ### `/backups/runs/` -- `handleBackupRunRoute`
 

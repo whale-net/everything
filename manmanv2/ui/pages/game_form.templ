@@ -2,115 +2,116 @@ package pages
 
 import (
 	"strings"
-	"github.com/whale-net/everything/manmanv2/ui/components"
+
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
 )
 
-templ GameForm(layout components.LayoutData, game *manmanpb.Game, edit bool) {
-	@components.Layout(layout) {
-		<div class="card bg-base-100 shadow-sm border border-base-300">
-			<div class="flex justify-between items-center mb-4 pb-4 border-b border-base-300">
-				<div class="text-xl font-semibold text-base-content">
-					if edit {
-						Edit Game
-					} else {
-						Create New Game
-					}
-				</div>
-			</div>
-			<form hx-post="/games/create" hx-swap="none">
-				<div class="mb-4">
-					<label for="name" class="block text-sm font-medium text-base-content mb-2">Name *</label>
-					<input
-						type="text"
-						id="name"
-						name="name"
-						value={ gameValue(game, "name") }
-						required
-						class="input input-bordered w-full"
-					/>
-				</div>
-				<div class="mb-4">
-					<label for="steam_app_id" class="block text-sm font-medium text-base-content mb-2">Steam App ID</label>
-					<input
-						type="text"
-						id="steam_app_id"
-						name="steam_app_id"
-						value={ gameValue(game, "steam_app_id") }
-						placeholder="Optional"
-						class="input input-bordered w-full"
-					/>
-				</div>
-				<div class="mb-4">
-					<label for="genre" class="block text-sm font-medium text-base-content mb-2">Genre</label>
-					<input
-						type="text"
-						id="genre"
-						name="genre"
-						value={ gameValue(game, "genre") }
-						placeholder="e.g., Survival, RPG, FPS"
-						class="input input-bordered w-full"
-					/>
-				</div>
-				<div class="mb-4">
-					<label for="publisher" class="block text-sm font-medium text-base-content mb-2">Publisher</label>
-					<input
-						type="text"
-						id="publisher"
-						name="publisher"
-						value={ gameValue(game, "publisher") }
-						class="input input-bordered w-full"
-					/>
-				</div>
-				<div class="mb-4">
-					<label for="tags" class="block text-sm font-medium text-base-content mb-2">Tags (comma-separated)</label>
-					<input
-						type="text"
-						id="tags"
-						name="tags"
-						value={ gameValue(game, "tags") }
-						placeholder="e.g., multiplayer, sandbox, open-world"
-						class="input input-bordered w-full"
-					/>
-				</div>
-				<div class="flex gap-2">
-					<button type="submit" class="btn btn-success">
-						if edit {
-							Update Game
-						} else {
-							Create Game
-						}
-					</button>
-					<a href="/games" class="btn btn-secondary">
-						Cancel
-					</a>
-				</div>
-			</form>
+// GameFormData drives the create and edit game forms.
+type GameFormData struct {
+	Workspace components.WorkspaceData
+	// GameID is 0 on create.
+	GameID     int64
+	SavedName  string
+	Name       string
+	SteamAppID string
+	Genre      string
+	Publisher  string
+	Tags       string
+	// Errors maps a field name to its inline error.
+	Errors map[string]string
+}
+
+// Edit reports whether the form edits an existing game.
+func (d GameFormData) Edit() bool { return d.GameID != 0 }
+
+// GameFormFromGame fills the form from a saved game; nil gives a blank form.
+func GameFormFromGame(game *manmanpb.Game) GameFormData {
+	d := GameFormData{
+		GameID:     game.GetGameId(),
+		SavedName:  game.GetName(),
+		Name:       game.GetName(),
+		SteamAppID: game.GetSteamAppId(),
+	}
+	if m := game.GetMetadata(); m != nil {
+		d.Genre = m.GetGenre()
+		d.Publisher = m.GetPublisher()
+		d.Tags = strings.Join(m.GetTags(), ", ")
+	}
+	return d
+}
+
+// GameCreateURL is where the create form posts.
+const GameCreateURL = "/games/create"
+
+func (d GameFormData) postURL() string {
+	if d.Edit() {
+		return GameEditURL(d.GameID)
+	}
+	return GameCreateURL
+}
+
+func (d GameFormData) cancelURL() string {
+	if d.Edit() {
+		return components.GamePageURL(d.GameID)
+	}
+	return components.GamesTreeURL("")
+}
+
+func (d GameFormData) title() string {
+	if d.Edit() {
+		return "Edit " + d.SavedName
+	}
+	return "New game"
+}
+
+func (d GameFormData) levelPath() []components.LevelPathItem {
+	if !d.Edit() {
+		return []components.LevelPathItem{{Level: components.LevelGame, Name: "New game"}}
+	}
+	return []components.LevelPathItem{{Level: components.LevelGame, Name: d.SavedName, URL: components.GamePageURL(d.GameID)}}
+}
+
+// GameFormPage renders the create or edit game form in the workspace shell.
+templ GameFormPage(data GameFormData) {
+	@components.WorkspaceLayout(data.Workspace) {
+		@components.LevelPath(data.levelPath())
+		<header class="flex flex-wrap items-center gap-3 mb-4">
+			<span class="flex items-center gap-2 text-xs text-base-content/70">
+				@components.LevelDot(components.LevelGame)
+				Game
+			</span>
+			<h1 class="text-2xl font-semibold">{ data.title() }</h1>
+		</header>
+		<div class="max-w-2xl">
+			@GameForm(data)
 		</div>
 	}
 }
 
-func gameValue(game *manmanpb.Game, field string) string {
-	if game == nil {
-		return ""
-	}
-	switch field {
-	case "name":
-		return game.Name
-	case "steam_app_id":
-		return game.SteamAppId
-	case "genre":
-		if game.Metadata != nil {
-			return game.Metadata.Genre
-		}
-	case "publisher":
-		if game.Metadata != nil {
-			return game.Metadata.Publisher
-		}
-	case "tags":
-		if game.Metadata != nil {
-			return strings.Join(game.Metadata.Tags, ", ")
-		}
-	}
-	return ""
+// GameForm is the game's fields; a rejected save re-renders it with the
+// typed values and inline errors.
+templ GameForm(data GameFormData) {
+	<form id="game-form" class="card bg-base-100 border border-base-300" hx-post={ data.postURL() } hx-swap="outerHTML" novalidate>
+		<div class="card-body gap-3">
+			@components.TextField(components.Field{Label: "Name", Name: "name", ID: "game-name", Value: data.Name, Error: data.Errors["name"], Hint: "Shown in the Games tree.", Required: true})
+			@components.TextField(components.Field{Label: "Steam App ID", Name: "steam_app_id", ID: "game-steam-app-id", Value: data.SteamAppID, Error: data.Errors["steam_app_id"], Hint: "Optional. Used to find Workshop addons.", Mono: true})
+			<div class="grid gap-3 sm:grid-cols-2">
+				@components.TextField(components.Field{Label: "Genre", Name: "genre", ID: "game-genre", Value: data.Genre, Placeholder: "Survival"})
+				@components.TextField(components.Field{Label: "Publisher", Name: "publisher", ID: "game-publisher", Value: data.Publisher})
+			</div>
+			@components.TextField(components.Field{Label: "Tags", Name: "tags", ID: "game-tags", Value: data.Tags, Hint: "Comma-separated.", Placeholder: "multiplayer, sandbox"})
+			<div class="flex items-center gap-2 mt-2">
+				<button type="submit" class="btn btn-primary">
+					if data.Edit() {
+						Save game
+					} else {
+						Create game
+					}
+				</button>
+				<a href={ templ.SafeURL(data.cancelURL()) } class="btn btn-ghost">Cancel</a>
+				@components.PendingIndicator("game-form-pending")
+			</div>
+		</div>
+	</form>
 }

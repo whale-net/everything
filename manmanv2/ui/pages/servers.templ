@@ -2,8 +2,8 @@ package pages
 
 import (
 	"fmt"
+	"time"
 
-	"github.com/whale-net/everything/libs/go/htmxui"
 	"github.com/whale-net/everything/manmanv2/ui/components"
 )
 
@@ -13,8 +13,7 @@ templ Servers(data ServersPageData) {
 	@components.WorkspaceLayout(data.Workspace) {
 		<div class="flex flex-wrap items-center gap-3 mb-4">
 			<h1 class="text-2xl font-semibold">Servers</h1>
-			@serversSummaryBadges(serversSummary(data.Hosts))
-			<a href={ templ.SafeURL(components.ServersURL(selectedHostID(data))) } class="btn btn-sm btn-ghost ml-auto">Refresh</a>
+			@serversSummaryBadges(serversSummary(data.Hosts), false)
 		</div>
 		<div class="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(26rem,2fr)]">
 			<section id="servers-list" class="min-w-0 card bg-base-100 border border-base-300">
@@ -34,125 +33,190 @@ templ Servers(data ServersPageData) {
 									<th>Status</th>
 									<th>Scheduling</th>
 									<th>Address</th>
-									<th>Ports</th>
+									<th>Deployments</th>
 									<th>Last seen</th>
 								</tr>
 							</thead>
-							<tbody>
-								for _, host := range data.Hosts {
-									@serverRow(host, isSelectedHost(data, host))
-								}
-							</tbody>
+							@ServersRows(data)
 						</table>
 					</div>
 				}
 			</section>
 			if data.Selected != nil {
-				@serverManagePane(data.Selected)
+				@serverManagePane(data)
 			}
 		</div>
 	}
 }
 
-templ serversSummaryBadges(s ServersSummary) {
-	@htmxui.Badge(fmt.Sprintf("%d online", s.Online), htmxui.BadgeSuccess, htmxui.BadgeSizeMD, true, nil)
-	if s.Draining > 0 {
-		@htmxui.Badge(fmt.Sprintf("%d draining", s.Draining), htmxui.BadgeWarning, htmxui.BadgeSizeMD, true, nil)
-	}
-	if s.Offline > 0 {
-		@htmxui.Badge(fmt.Sprintf("%d offline", s.Offline), htmxui.BadgeNeutral, htmxui.BadgeSizeMD, true, nil)
-	}
+// ServersRows is the host table body; it polls itself and the header
+// counts so statuses stay current without a reload.
+templ ServersRows(data ServersPageData) {
+	<tbody
+		id={ ServersRowsID }
+		hx-get={ ServersHostsURL(selectedHostID(data)) }
+		hx-trigger={ ServersLiveTrigger }
+		hx-swap="outerHTML"
+	>
+		for _, host := range data.Hosts {
+			@serverRow(host, isSelectedHost(data, host), data.now())
+		}
+	</tbody>
 }
 
-templ serverRow(host *InfrastructureHost, selected bool) {
-	<tr id={ fmt.Sprintf("host-row-%d", host.Server.ServerId) } class={ "hover", templ.KV("bg-primary/10", selected) }>
+// ServersLive is the poll response: fresh rows plus the header counts.
+templ ServersLive(data ServersPageData) {
+	@ServersRows(data)
+	@serversSummaryBadges(serversSummary(data.Hosts), true)
+}
+
+templ serversSummaryBadges(s ServersSummary, oob bool) {
+	<span
+		id={ ServersSummaryID }
+		class="contents"
+		if oob {
+			hx-swap-oob="true"
+		}
+	>
+		<span class="badge badge-soft badge-success">{ fmt.Sprintf("%d online", s.Online) }</span>
+		if s.Draining > 0 {
+			<span class="badge badge-soft badge-warning">{ fmt.Sprintf("%d draining", s.Draining) }</span>
+		}
+		if s.Offline > 0 {
+			<span class="badge badge-soft badge-neutral">{ fmt.Sprintf("%d offline", s.Offline) }</span>
+		}
+	</span>
+}
+
+templ serverRow(host *InfrastructureHost, selected bool, now time.Time) {
+	<tr id={ fmt.Sprintf("host-row-%d", host.Server.GetServerId()) } class={ "hover", templ.KV("bg-primary/10", selected) }>
 		<td>
-			<a href={ templ.SafeURL(components.ServersURL(host.Server.ServerId)) } class="font-semibold link-hover">{ host.Server.Name }</a>
-		</td>
-		<td>
-			@htmxui.Badge(serverStatusLabel(host.Server.Status), statusBadgeVariant(serverStatusVariant(host.Server.Status)), htmxui.BadgeSizeSM, true, nil)
-		</td>
-		<td>
-			@htmxui.Badge(drainStateLabel(host.Server.DrainState), statusBadgeVariant(drainStateVariant(host.Server.DrainState)), htmxui.BadgeSizeSM, true, nil)
-		</td>
-		<td class="font-mono text-sm">
-			if host.Server.HostPublicAddress == "" {
-				<span class="text-base-content/70 font-sans">Not reported</span>
-			} else {
-				{ host.Server.HostPublicAddress }
+			<a href={ templ.SafeURL(components.ServersURL(host.Server.GetServerId())) } class="font-semibold link-hover whitespace-nowrap">{ host.Server.GetName() }</a>
+			if host.Server.GetIsDefault() {
+				<span class="badge badge-sm badge-ghost">Default</span>
 			}
 		</td>
-		<td class="text-sm">{ allocatedPortsSummary(host.AllocatedPorts) }</td>
-		<td class="text-sm text-base-content/70">{ timeAgo(host.Server.LastSeen) }</td>
+		<td>
+			@components.StatusBadge(host.Server.GetStatus())
+		</td>
+		@ServerSchedulingCell(host, false)
+		<td class="font-mono text-sm">
+			if host.Server.GetHostPublicAddress() == "" {
+				<span class="text-base-content/70 font-sans">Not set</span>
+			} else {
+				{ host.Server.GetHostPublicAddress() }
+			}
+		</td>
+		if len(host.Deployments) == 0 {
+			<td class="text-sm text-base-content/70">None</td>
+		} else {
+			<td class="text-sm">
+				{ host.DeploymentsSummary() }
+				if n := host.CrashedCount(); n > 0 {
+					<span class="badge badge-sm badge-soft badge-error">{ fmt.Sprintf("%d crashed", n) }</span>
+				}
+			</td>
+		}
+		<td class="text-sm text-base-content/70">
+			<time title={ components.AbsoluteTime(components.UnixTime(host.Server.GetLastSeen())) }>{ LastSeenLabel(host.Server.GetLastSeen(), now) }</time>
+		</td>
 	</tr>
 }
 
-// serverManagePane renders one host's drain/undrain, network form, and the
-// deferred "Data left on this host" placeholder.
-templ serverManagePane(host *InfrastructureHost) {
+// ServerSchedulingCell is a row's Scheduling badge; Drain and Undrain swap
+// it out of band.
+templ ServerSchedulingCell(host *InfrastructureHost, oob bool) {
+	<td
+		id={ ServerSchedulingCellID(host.Server.GetServerId()) }
+		if oob {
+			hx-swap-oob="true"
+		}
+	>
+		<span class={ schedulingBadgeClass(host.Server.GetDrainState()) }>{ SchedulingLabel(host.Server.GetDrainState()) }</span>
+	</td>
+}
+
+// serverManagePane renders one host's drain action, deployments, the
+// deferred "Data left on this host" section, and its network editor.
+templ serverManagePane(data ServersPageData) {
 	<aside id="server-manage-pane" class="min-w-0 xl:sticky xl:top-20 self-start">
-		<div id={ fmt.Sprintf("host-manage-%d", host.Server.ServerId) } class="card bg-base-100 border border-base-300">
+		<div id={ fmt.Sprintf("host-manage-%d", data.Selected.Server.GetServerId()) } class="card bg-base-100 border border-base-300">
 			<div class="card-body gap-4">
 				<div class="flex items-start gap-2">
 					<div class="min-w-0">
 						<div class="text-sm text-base-content/70">Server</div>
 						<div class="flex items-center gap-2">
-							<h2 class="card-title">{ host.Server.Name }</h2>
-							@htmxui.Badge(serverStatusLabel(host.Server.Status), statusBadgeVariant(serverStatusVariant(host.Server.Status)), htmxui.BadgeSizeSM, true, nil)
+							<h2 class="card-title">{ data.Selected.Server.GetName() }</h2>
+							@components.StatusBadge(data.Selected.Server.GetStatus())
 						</div>
 					</div>
 					<a href={ templ.SafeURL(components.ServersURL(0)) } class="btn btn-sm btn-ghost btn-square ml-auto" aria-label="Close">✕</a>
 				</div>
-				@serverDrainControls(host)
+				@ServerDrainControls(data.Selected)
+				@serverDeployments(data.Selected)
 				@serverDataLeftOnHost()
-				@serverNetwork(host)
+				if data.Network != nil {
+					@serverNetwork(data.Network)
+				}
 			</div>
 		</div>
 	</aside>
 }
 
-// serverDrainControls offers Drain or Undrain, whichever the drain state allows.
-templ serverDrainControls(host *InfrastructureHost) {
-	<div id="server-drain-controls" class="flex flex-wrap items-center gap-2">
-		@htmxui.Badge(drainStateLabel(host.Server.DrainState), statusBadgeVariant(drainStateVariant(host.Server.DrainState)), htmxui.BadgeSizeSM, true, nil)
-		if canDrain(host.Server.DrainState) {
-			<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/infrastructure/%d/drain", host.Server.ServerId)) }>
-				<button type="submit" class="btn btn-sm btn-soft btn-error" hx-confirm={ drainConfirmMessage(host.Server.Name) }>Drain</button>
+// ServerDrainControls is the pane's primary action: Drain (confirmed) or
+// Undrain, swapped in place with a toast.
+templ ServerDrainControls(host *InfrastructureHost) {
+	<div id={ ServerDrainID } class="flex flex-wrap items-center gap-2">
+		if CanDrain(host.Server.GetDrainState()) {
+			<form
+				method="POST"
+				action={ templ.SafeURL(ServerDrainURL(host.Server.GetServerId(), true)) }
+				hx-post={ ServerDrainURL(host.Server.GetServerId(), true) }
+				hx-confirm={ DrainConfirmMessage(host.Server.GetName()) }
+				hx-target={ "#" + ServerDrainID }
+				hx-swap="outerHTML"
+				hx-indicator={ "#" + serverDrainPending }
+				data-action="drain"
+			>
+				<button type="submit" class="btn btn-sm btn-soft btn-error">Drain</button>
 			</form>
-			<span class="text-sm text-base-content/70">Stops new placement here and stops sessions running on it.</span>
-		}
-		if canUndrain(host.Server.DrainState) {
-			<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/infrastructure/%d/undrain", host.Server.ServerId)) }>
-				<button type="submit" class="btn btn-sm btn-soft btn-success" hx-confirm={ undrainConfirmMessage(host.Server.Name) }>Undrain</button>
+		} else {
+			<form
+				method="POST"
+				action={ templ.SafeURL(ServerDrainURL(host.Server.GetServerId(), false)) }
+				hx-post={ ServerDrainURL(host.Server.GetServerId(), false) }
+				hx-target={ "#" + ServerDrainID }
+				hx-swap="outerHTML"
+				hx-indicator={ "#" + serverDrainPending }
+				data-action="undrain"
+			>
+				<button type="submit" class="btn btn-sm btn-soft btn-success">Undrain</button>
 			</form>
-			<span class="text-sm text-base-content/70">Accepts new placement again. Drain-stopped sessions are not restarted.</span>
 		}
+		@components.PendingIndicator(serverDrainPending)
+		<span class="text-sm text-base-content/70">{ DrainExplanation(host.Server.GetDrainState()) }</span>
 	</div>
 }
 
-// serverNetwork edits the public address and allowed port ranges through
-// the existing /infrastructure/{id}/... routes.
-templ serverNetwork(host *InfrastructureHost) {
-	<div id="server-network" class="space-y-3">
-		<h3 class="font-semibold">Network</h3>
-		<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/infrastructure/%d/update-address", host.Server.ServerId)) } class="flex flex-col gap-2">
-			<label class="fieldset">
-				<span class="fieldset-legend">Public address</span>
-				<input
-					type="text"
-					id={ fmt.Sprintf("host_public_address_%d", host.Server.ServerId) }
-					name="host_public_address"
-					value={ host.Server.HostPublicAddress }
-					placeholder="e.g., game.example.com:27015"
-					class="input w-full font-mono"
-				/>
-				<span class="label">Leave blank to clear.</span>
-			</label>
-			<div>
-				<button type="submit" class="btn btn-sm btn-success">Save public address</button>
-			</div>
-		</form>
-		@ServerPortRangesSection(host.Server, host.PortsNotice, host.PortsEdit, "/infrastructure")
+// serverDeployments lists the deployments placed on the host.
+templ serverDeployments(host *InfrastructureHost) {
+	<div id="server-deployments">
+		<h3 class="font-semibold mb-2">Deployments here</h3>
+		if len(host.Deployments) == 0 {
+			<p class="text-sm text-base-content/70">No deployments on this host.</p>
+		} else {
+			<ul class="text-sm space-y-1">
+				for _, d := range host.Deployments {
+					<li class="flex items-center gap-2">
+						<a href={ templ.SafeURL(components.DeploymentPageURL(d.ID)) } class="link-hover">{ d.Label }</a>
+						@components.StatusBadge(d.Status)
+						if len(d.Ports) > 0 {
+							<span class="font-mono text-base-content/70">{ hostPortsLabel(d.Ports) }</span>
+						}
+					</li>
+				}
+			</ul>
+		}
 	</div>
 }
 
