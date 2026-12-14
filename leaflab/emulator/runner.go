@@ -380,10 +380,18 @@ func (r *Runner) publishFirmwareReport(deviceID string) {
 	r.mu.Lock()
 	applied := r.appliedConfig
 	r.mu.Unlock()
+	username := r.deps.MQTTUsername
+	if r.auth != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if l, err := r.auth.Token(ctx); err == nil {
+			username = l.Username
+		}
+		cancel()
+	}
 	rep := &firmwarepb.FirmwareReport{
 		HardwareTarget: "emulator",
 		ConfigHash:     configcompose.ConfigHash(applied),
-		MqttUsername:   r.deps.MQTTUsername,
+		MqttUsername:   username,
 	}
 	payload, err := proto.Marshal(rep)
 	if err != nil {
