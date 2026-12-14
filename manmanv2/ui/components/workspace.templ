@@ -64,6 +64,17 @@ templ WorkspaceLayout(data WorkspaceData) {
 			</aside>
 		</div>
 	</div>
-	<div id="toast" class="toast toast-end"></div>
+	@ToastRegion()
+}
+
+// ToastRegion is the single place success/error toasts land.
+templ ToastRegion() {
+	<div id="toast" class="toast toast-end z-50" role="status" aria-live="polite"></div>
 	@toastScript()
+}
+
+// PendingIndicator is a spinner shown while a request is in flight; point an
+// element's hx-indicator at "#"+id.
+templ PendingIndicator(id string) {
+	<span id={ id } class="htmx-indicator loading loading-spinner loading-sm" role="status" aria-label="Working"></span>
 }

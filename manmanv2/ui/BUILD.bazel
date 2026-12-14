@@ -38,6 +38,7 @@ go_library(
         "handlers_workshop.go",
         "handlers_workshop_conflicts.go",
         "handlers_workshop_page.go",
+        "htmx_feedback.go",
         "main.go",
         "mcp_auth.go",
         "templ_render.go",
