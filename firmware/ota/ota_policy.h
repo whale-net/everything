@@ -36,6 +36,14 @@ struct BoardState {
 // Evaluates an offer against board state.
 Verdict Evaluate(const BoardState& board, const Offer& offer);
 
+// A prod install raises the anti-rollback mark; a dev install never does.
+inline bool RaisesMark(Channel c) { return c == Channel::kProd; }
+
+// Waits before download attempt `attempt` (1-based): 0, then 2s, 4s, ...
+// Returns 0 once `attempt` exceeds kDownloadAttempts.
+constexpr int kDownloadAttempts = 3;
+uint32_t DownloadBackoffMs(int attempt);
+
 // Tracks retries of a build that was rolled back.
 class RollbackTracker {
  public:
