@@ -60,6 +60,7 @@ func run() error {
 			DefaultInterval: cfg.PublishInterval,
 			Rand:            rand.New(rand.NewSource(seedFor(cfg.RandomSeed, b.DeviceID))),
 			Logger:          logger,
+			MQTTUsername:    cfg.MQTTUsername,
 		}
 		r := NewPahoRunner(b, cfg, deps)
 		if err := r.Start(); err != nil {

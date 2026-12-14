@@ -584,7 +584,6 @@ type GameConfigFormData struct {
 }
 
 func (app *App) handleGameConfigDetail(w http.ResponseWriter, r *http.Request, gameIDStr, configIDStr string) {
-	user := htmxauth.GetUser(r.Context())
 	
 	// Handle sub-routes
 	pathParts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
@@ -690,101 +689,7 @@ func (app *App) handleGameConfigDetail(w http.ResponseWriter, r *http.Request, g
 		return
 	}
 	
-	ctx := r.Context()
-	
-	game, err := app.grpc.GetGame(ctx, gameID)
-	if err != nil {
-		log.Printf("Error fetching game: %v", err)
-		http.Error(w, "Game not found", http.StatusNotFound)
-		return
-	}
-	
-	config, err := app.grpc.GetGameConfig(ctx, configID)
-	if err != nil {
-		log.Printf("Error fetching config: %v", err)
-		http.Error(w, "Config not found", http.StatusNotFound)
-		return
-	}
-
-	// Fetch volumes for this GameConfig
-	volumes, err := app.grpc.ListGameConfigVolumes(ctx, configID)
-	if err != nil {
-		log.Printf("Warning: Failed to fetch volumes for config %d: %v", configID, err)
-		volumes = []*manmanpb.GameConfigVolume{}
-	}
-
-	servers, err := app.grpc.ListServers(ctx)
-	if err != nil {
-		log.Printf("Error fetching servers: %v", err)
-		servers = []*manmanpb.Server{}
-	}
-
-	var deployments []ServerGameConfigView
-	for _, server := range servers {
-		serverConfigs, err := app.grpc.ListServerGameConfigs(ctx, server.ServerId)
-		if err != nil {
-			log.Printf("Error fetching server configs for server %d: %v", server.ServerId, err)
-			continue
-		}
-		for _, sgc := range serverConfigs {
-			if sgc.GameConfigId == config.ConfigId {
-				deployments = append(deployments, ServerGameConfigView{
-					Server: server,
-					Config: sgc,
-				})
-			}
-		}
-	}
-
-	deployError := strings.TrimSpace(r.URL.Query().Get("deploy_error"))
-
-	// Convert backup configs to templ format
-	var templBackupConfigs []pages.ConfigBackupGroup
-	for _, vol := range volumes {
-		cfgs, err := app.grpc.ListBackupConfigs(ctx, vol.VolumeId)
-		if err != nil {
-			log.Printf("Warning: failed to fetch backup configs for volume %d: %v", vol.VolumeId, err)
-			cfgs = []*manmanpb.BackupConfig{}
-		}
-		templBackupConfigs = append(templBackupConfigs, pages.ConfigBackupGroup{
-			Volume:  vol,
-			Configs: cfgs,
-		})
-	}
-
-	// Convert deployments to templ format
-	var templDeployments []pages.ServerGameConfigView
-	for _, dep := range deployments {
-		templDeployments = append(templDeployments, pages.ServerGameConfigView{
-			Server: dep.Server,
-			Config: dep.Config,
-		})
-	}
-
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Games", URL: "/games"},
-		{Label: game.Name, URL: fmt.Sprintf("/games/%d", game.GameId)},
-		{Label: config.Name, URL: ""},
-	}
-	layoutData, err := app.buildTemplLayoutData(r, config.Name+" - "+game.Name, "games", user, breadcrumbs)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
-
-	pageData := pages.ConfigDetailPageData{
-		Layout:        layoutData,
-		Game:          game,
-		Config:        config,
-		Servers:       servers,
-		Deployments:   templDeployments,
-		DeployError:   deployError,
-		Volumes:       volumes,
-		BackupConfigs: templBackupConfigs,
-	}
-
-	RenderTempl(w, r, config.Name+" - "+game.Name, pages.ConfigDetail(pageData))
+	app.renderConfigPage(w, r, gameID, configID)
 }
 
 func (app *App) handleGameConfigDeploy(w http.ResponseWriter, r *http.Request, gameIDStr, configIDStr string) {

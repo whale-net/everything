@@ -191,6 +191,9 @@ func TestRunner_ConnectOrdering(t *testing.T) {
 	assert.Equal(t, board.DeviceID, manifest.GetDeviceId())
 
 	for _, rec := range publishes[2:] {
+		if rec.topic == firmwareReportTopic(board.DeviceID) {
+			continue
+		}
 		assert.False(t, rec.retained, "sensor readings must not be retained")
 		assert.Equal(t, byte(0), rec.qos)
 	}

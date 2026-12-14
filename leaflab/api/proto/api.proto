@@ -42,6 +42,13 @@ service LeafLabAPI {
   // Issue a one-time re-pair code for a board the caller currently owns.
   rpc CreateRepairCode(CreateRepairCodeRequest) returns (CreateRepairCodeResponse);
 
+  // Issue a one-time enrolment code for the calling user. The code is
+  // returned once and only its hash is stored.
+  rpc CreateEnrolmentCode(CreateEnrolmentCodeRequest) returns (CreateEnrolmentCodeResponse);
+
+  // Issue a one-time re-pair code for a board the caller currently owns.
+  rpc CreateRepairCode(CreateRepairCodeRequest) returns (CreateRepairCodeResponse);
+
   // Rename a board the calling user owns (FR3).
   rpc RenameBoard(RenameBoardRequest) returns (RenameBoardResponse);
 
@@ -318,6 +325,22 @@ message LeafLabUser {
   string display_name = 2;
   string preferred_username = 3;
   string email = 4;
+}
+
+message CreateEnrolmentCodeRequest {}
+
+message CreateEnrolmentCodeResponse {
+  string code = 1;
+  google.protobuf.Timestamp expires_at = 2;
+}
+
+message CreateRepairCodeRequest {
+  int64 board_id = 1;
+}
+
+message CreateRepairCodeResponse {
+  string code = 1;
+  google.protobuf.Timestamp expires_at = 2;
 }
 
 message CreateEnrolmentCodeRequest {}

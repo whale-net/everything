@@ -95,6 +95,7 @@ func run() error {
 	}
 
 	handler := NewMessageHandler(logger, repo, cache, publisher)
+	handler.sharedUsername = cfg.SharedMQTTUsername
 	consumer.RegisterHandler("leaflab.#", handler.Handle)
 
 	appCtx, appCancel := context.WithCancel(context.Background())

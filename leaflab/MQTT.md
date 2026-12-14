@@ -24,6 +24,7 @@ leaflab/<device_id>/manifest            proto          DeviceManifest  (retained
 leaflab/<device_id>/sensor/<name>       proto          SensorReading
 leaflab/<device_id>/config              proto          DeviceConfig    (server → device)
 leaflab/<device_id>/config/ack          proto          DeviceConfigAck (device → server)
+leaflab/<device_id>/firmware/report     proto          FirmwareReport  (device → server, non-retained)
 ```
 
 `<device_id>` is derived from the ESP32 eFuse base MAC at boot, formatted as
@@ -66,6 +67,28 @@ message SensorReading {
   uint32 uptime_ms = 2;
 }
 ```
+
+### `FirmwareReport` — published on every broker connect
+
+Additive: older boards never publish it and consumers ignore unknown fields.
+
+```proto
+message FirmwareReport {
+  uint64       running_build       = 1;
+  string       hardware_target     = 2;
+  string       trust_anchor_marker = 3;
+  uint64       anti_rollback_mark  = 4;
+  bool         dev_ota             = 5;
+  UpdateResult last_update_result  = 6;  // NONE|APPLIED|REJECTED|DOWNLOAD_FAILED|ROLLED_BACK
+  string       update_reason       = 7;
+  bytes        config_hash         = 8;  // SHA-256 of applied DeviceConfig (deterministic proto encoding); empty = none
+  string       mqtt_username       = 9;  // broker login used; own per-board vs shared user
+}
+```
+
+The processor stores it in `board_firmware_report`. If `config_hash` is empty or
+differs from the hash of the last accepted `DeviceConfig`, the processor
+re-publishes that config (same version) to `leaflab/<device_id>/config`.
 
 ### `DeviceConfig` — pushed server → device
 

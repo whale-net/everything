@@ -38,3 +38,27 @@ message SensorReading {
   float  value     = 1;
   uint32 uptime_ms = 2;  // millis() on the device — useful for staleness detection
 }
+
+// ── Firmware report ───────────────────────────────────────────────────────────
+// Published (non-retained) on every broker connect. Additive: boards that
+// predate it never publish it, and consumers ignore fields they don't know.
+
+enum UpdateResult {
+  UPDATE_RESULT_NONE            = 0;  // no update attempted since boot history began
+  UPDATE_RESULT_APPLIED         = 1;
+  UPDATE_RESULT_REJECTED        = 2;  // offer refused; see update_reason
+  UPDATE_RESULT_DOWNLOAD_FAILED = 3;
+  UPDATE_RESULT_ROLLED_BACK     = 4;
+}
+
+message FirmwareReport {
+  uint64       running_build       = 1;  // build number of the running image
+  string       hardware_target     = 2;  // e.g. "esp32-s3"
+  string       trust_anchor_marker = 3;  // identifies the OTA signing trust anchor in use
+  uint64       anti_rollback_mark  = 4;  // monotonic floor; builds below it are refused
+  bool         dev_ota             = 5;  // dev-update mode is on
+  UpdateResult last_update_result  = 6;
+  string       update_reason       = 7;  // detail for REJECTED / DOWNLOAD_FAILED / ROLLED_BACK
+  bytes        config_hash         = 8;  // SHA-256 of the applied DeviceConfig; empty = none applied
+  string       mqtt_username       = 9;  // broker username this connection logged in with
+}
