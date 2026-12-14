@@ -131,7 +131,6 @@ Create all six as **realm** roles, not client roles — `grpcauth` reads
 `realm_access.roles` and never looks at `resource_access`. Names must match
 `tools/app_registry/server/auth/auth.go` character for character:
 ```
-
 app-registry-firmware-publisher
 app-registry-builder
 app-registry-promoter-dev
