@@ -258,8 +258,7 @@ func (app *App) handleGameConfigAvailableLibraries(w http.ResponseWriter, r *htt
 // /games/{gameID}/configs/{configID}/libraries/add (FR8): attaches a
 // library to this GameConfig -- every deployment of the config inherits
 // it, with no per-deployment step. Re-renders the whole panel fragment on
-// success, the same convention handleConfigEditorVolumeBackupConfig uses
-// for its own inline mutations.
+// success.
 func (app *App) handleGameConfigLibraryAdd(w http.ResponseWriter, r *http.Request, gameIDStr, configIDStr string) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)

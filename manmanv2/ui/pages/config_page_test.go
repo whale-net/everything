@@ -149,17 +149,18 @@ func TestConfigPage_EditorLinks(t *testing.T) {
 	}
 }
 
-func TestConfigPage_PatchEntriesDisabled(t *testing.T) {
+func TestConfigPage_PatchEntriesLinkToEditor(t *testing.T) {
 	body := renderPage(t, ConfigPage(configPageFixture(true)))
 	files := sectionByID(t, body, "config-files")
 	entry := rowByAttr(t, files, "data-file-strategy", "31", "</li>")
-	for _, want := range []string{"/config/settings.json", "json", `data-unsupported="true"`, "disabled", "editor coming"} {
+	wantLink := `href="` + components.ConfigPatchesEditorURL(7, 11, 31) + `"`
+	for _, want := range []string{"/config/settings.json", "json", wantLink} {
 		if !strings.Contains(entry, want) {
 			t.Errorf("expected %q in file entry, got: %s", want, entry)
 		}
 	}
-	if strings.Contains(entry, "<a ") {
-		t.Errorf("patch entry must not be a live link yet, got: %s", entry)
+	if strings.Contains(entry, `data-unsupported="true"`) {
+		t.Errorf("patch entry must be a live link, got: %s", entry)
 	}
 }
 

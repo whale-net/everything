@@ -4,14 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 
 	manman "github.com/whale-net/everything/manmanv2/models"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
-	"github.com/whale-net/everything/manmanv2/ui/pages"
 )
 
 // Deployment Environment overrides (root plan #2080, task #2090):
@@ -27,7 +24,7 @@ import (
 // sgcEnvOverridePatch returns the deployment-level env override patch for
 // this SGC, or nil when none exists yet. The game's env_vars strategy
 // must exist for overrides to be possible (it is created lazily by
-// handleSGCEnvSet on the first override, not here).
+// setDeploymentEnvOverride on the first override, not here).
 func (app *App) sgcEnvOverridePatch(ctx context.Context, gameID, sgcID int64) (*manmanpb.ConfigurationPatch, error) {
 	strategiesResp, err := app.grpc.GetAPI().ListConfigurationStrategies(ctx, &manmanpb.ListConfigurationStrategiesRequest{
 		GameId: gameID,
@@ -66,106 +63,6 @@ func (app *App) sgcEnvOverridePatch(ctx context.Context, gameID, sgcID int64) (*
 		}
 	}
 	return found, nil
-}
-
-// buildSGCEnvOverridesData assembles the layered view (FR1): one row per
-// known variable with its template layer, deployment override, and the
-// effective value the next session start will use. hasTemplateKeys is
-// false when the GameConfig env template defines nothing, so the section
-// can render its empty-state nudge. envPatch (possibly nil) is returned
-// alongside so mutation handlers don't re-fetch it.
-func (app *App) buildSGCEnvOverridesData(ctx context.Context, sgc *manmanpb.ServerGameConfig, gc *manmanpb.GameConfig) (data pages.SGCEnvOverridesData, envPatch *manmanpb.ConfigurationPatch, err error) {
-	data.SGC = sgc
-
-	var template map[string]string
-	if gc != nil {
-		template = gc.GetEnvTemplate()
-	}
-	data.HasTemplateKeys = len(template) > 0
-
-	overrides := map[string]string{}
-	if gc != nil {
-		envPatch, err = app.sgcEnvOverridePatch(ctx, gc.GetGameId(), sgc.GetServerGameConfigId())
-		if err != nil {
-			return data, nil, err
-		}
-		if envPatch != nil {
-			overrides = parsePropertiesContent(envPatch.GetPatchContent())
-		}
-	}
-
-	keys := make([]string, 0, len(template)+len(overrides))
-	seen := map[string]bool{}
-	for k := range template {
-		if !seen[k] {
-			keys = append(keys, k)
-			seen[k] = true
-		}
-	}
-	for k := range overrides {
-		if !seen[k] {
-			keys = append(keys, k)
-			seen[k] = true
-		}
-	}
-	sort.Strings(keys)
-
-	for _, k := range keys {
-		layer := pages.EnvVarLayer{
-			Key:           k,
-			TemplateValue: template[k],
-		}
-		if override, ok := overrides[k]; ok {
-			layer.OverrideValue = &override
-			layer.EffectiveValue = override
-		} else {
-			layer.EffectiveValue = template[k]
-		}
-		data.Layers = append(data.Layers, layer)
-	}
-	return data, envPatch, nil
-}
-
-// pendingEnvOverrideHint implements FR3's exact clearing rule (task
-// #2096): the pending hint is visible only while the deployment has an
-// active session AND the latest saved deployment-level env override edit
-// (patch updated_at) is newer than that session's start -- i.e. the
-// session's start command was built before the edit was saved, so it ran
-// values predating the edit. A start whose command build happened after
-// the save ran the newly saved values and clears the hint (session start
-// time is set when the start command is built, before the rendered env is
-// published). A start that began before the save -- however long it
-// keeps running -- therefore leaves the hint visible, and no active
-// session or no patch means there is nothing pending.
-// UI state only: derived entirely from existing patch timestamps +
-// session start times; no new write path (NFR3).
-func pendingEnvOverrideHint(patch *manmanpb.ConfigurationPatch, sessions []*manmanpb.Session) bool {
-	if patch == nil || patch.GetUpdatedAt() <= 0 {
-		return false
-	}
-	// The deployment's current start attempt: pending/starting/running
-	// sessions are starts whose command build already happened (start time
-	// is set at build time). Stopped/crashed/lost sessions are not starts
-	// that ran anything. Newest start wins if several are somehow active.
-	var activeStart int64
-	active := false
-	for _, s := range sessions {
-		switch s.GetStatus() {
-		case manman.SessionStatusPending, manman.SessionStatusStarting, manman.SessionStatusRunning:
-			if !active || s.GetStartedAt() > activeStart {
-				activeStart = s.GetStartedAt()
-				active = true
-			}
-		}
-	}
-	if !active {
-		return false
-	}
-	// At-or-newer, not strictly-newer: timestamps are Unix seconds, and a
-	// save landing in the same second as a start cannot be proven to have
-	// been built before that start's command build. Treating equality as
-	// "already run" could clear the hint prematurely, which FR3 forbids.
-	return patch.GetUpdatedAt() >= activeStart
 }
 
 // parsePropertiesContent parses properties-format patch content
@@ -224,118 +121,6 @@ func validateEnvOverrideValue(value string) error {
 		return fmt.Errorf("override value must not contain newlines")
 	}
 	return nil
-}
-
-// handleSGCEnvSet adds or updates one deployment-level env override
-// (FR2). POST /sgc/{id}/env/set with key+value form fields.
-func (app *App) handleSGCEnvSet(w http.ResponseWriter, r *http.Request, sgcIDStr string) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	sgcID, err := strconv.ParseInt(sgcIDStr, 10, 64)
-	if err != nil || sgcID <= 0 {
-		http.Error(w, "Invalid SGC ID", http.StatusBadRequest)
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form data", http.StatusBadRequest)
-		return
-	}
-	key := strings.TrimSpace(r.FormValue("key"))
-	value := r.FormValue("value")
-	if err := validateEnvOverrideKey(key); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if err := validateEnvOverrideValue(value); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	ctx := r.Context()
-
-	sgc, err := app.fetchSGC(ctx, sgcID)
-	if err != nil {
-		http.Error(w, "SGC not found", http.StatusNotFound)
-		return
-	}
-	gc, err := app.fetchGameConfig(ctx, sgc.GetGameConfigId())
-	if err != nil {
-		log.Printf("Error fetching game config %d for env set: %v", sgc.GetGameConfigId(), err)
-		http.Error(w, "Failed to fetch game config", http.StatusInternalServerError)
-		return
-	}
-
-	if err := app.setDeploymentEnvOverride(ctx, gc.GetGameId(), sgcID, key, value); err != nil {
-		log.Printf("Error saving env override for sgc %d: %v", sgcID, err)
-		http.Error(w, "Failed to save override", http.StatusInternalServerError)
-		return
-	}
-
-	// The Deployment Settings blade's env section (#2274, FR11) posts
-	// here via hx-post rather than a plain form submit, so it can commit
-	// per-key without navigating the underlying Games page away (FR10).
-	// An HX-Request renders the refreshed fragment in place; the
-	// standalone SGC page's own (non-htmx) form keeps its existing
-	// full-page redirect unchanged.
-	if r.Header.Get("HX-Request") == "true" {
-		app.renderDeploymentSettingsEnvFragment(w, r, sgc, gc)
-		return
-	}
-
-	http.Redirect(w, r, fmt.Sprintf("/sgc/%d", sgcID), http.StatusSeeOther)
-}
-
-// handleSGCEnvRemove removes one deployment-level env override (FR4).
-// Removing the last override deletes the patch so the effective value
-// reverts to the GameConfig template value at next session start.
-// POST /sgc/{id}/env/remove with a key form field.
-func (app *App) handleSGCEnvRemove(w http.ResponseWriter, r *http.Request, sgcIDStr string) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	sgcID, err := strconv.ParseInt(sgcIDStr, 10, 64)
-	if err != nil || sgcID <= 0 {
-		http.Error(w, "Invalid SGC ID", http.StatusBadRequest)
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form data", http.StatusBadRequest)
-		return
-	}
-	key := strings.TrimSpace(r.FormValue("key"))
-
-	ctx := r.Context()
-
-	sgc, err := app.fetchSGC(ctx, sgcID)
-	if err != nil {
-		http.Error(w, "SGC not found", http.StatusNotFound)
-		return
-	}
-	gc, err := app.fetchGameConfig(ctx, sgc.GetGameConfigId())
-	if err != nil {
-		log.Printf("Error fetching game config %d for env remove: %v", sgc.GetGameConfigId(), err)
-		http.Error(w, "Failed to fetch game config", http.StatusInternalServerError)
-		return
-	}
-
-	if err := app.removeDeploymentEnvOverride(ctx, gc.GetGameId(), sgcID, key); err != nil {
-		log.Printf("Error removing env override for sgc %d: %v", sgcID, err)
-		http.Error(w, "Failed to remove override", http.StatusInternalServerError)
-		return
-	}
-
-	// Same HX-Request branch as handleSGCEnvSet above (#2274, FR11): the
-	// blade's env section refreshes in place, the standalone SGC page's
-	// plain form keeps its existing full-page redirect.
-	if r.Header.Get("HX-Request") == "true" {
-		app.renderDeploymentSettingsEnvFragment(w, r, sgc, gc)
-		return
-	}
-
-	http.Redirect(w, r, fmt.Sprintf("/sgc/%d", sgcID), http.StatusSeeOther)
 }
 
 // setDeploymentEnvOverride writes key=value into the deployment-level env
@@ -412,47 +197,6 @@ func (app *App) removeDeploymentEnvOverride(ctx context.Context, gameID, sgcID i
 		return fmt.Errorf("update env override patch %d: %w", envPatch.PatchId, err)
 	}
 	return nil
-}
-
-// handleSGCEnvEdit renders the prefilled edit form fragment for one
-// override (targeted by the page's hx-get into #sgc-env-editor).
-// GET /sgc/{id}/env/edit?key=NAME
-func (app *App) handleSGCEnvEdit(w http.ResponseWriter, r *http.Request, sgcIDStr string) {
-	sgcID, err := strconv.ParseInt(sgcIDStr, 10, 64)
-	if err != nil || sgcID <= 0 {
-		http.Error(w, "Invalid SGC ID", http.StatusBadRequest)
-		return
-	}
-	key := strings.TrimSpace(r.URL.Query().Get("key"))
-	if key == "" {
-		http.Error(w, "Missing key", http.StatusBadRequest)
-		return
-	}
-
-	ctx := r.Context()
-	sgc, err := app.fetchSGC(ctx, sgcID)
-	if err != nil {
-		http.Error(w, "SGC not found", http.StatusNotFound)
-		return
-	}
-
-	// Current override value (empty when editing a template-only var into
-	// its first override).
-	value := ""
-	gc, err := app.fetchGameConfig(ctx, sgc.GetGameConfigId())
-	if err == nil && gc != nil {
-		envPatch, patchErr := app.sgcEnvOverridePatch(ctx, gc.GetGameId(), sgcID)
-		if patchErr == nil && envPatch != nil {
-			if v, ok := parsePropertiesContent(envPatch.GetPatchContent())[key]; ok {
-				value = v
-			}
-		}
-	}
-
-	w.Header().Set("Content-Type", "text/html")
-	if err := pages.SGCEnvOverrideEditForm(sgcID, key, value).Render(r.Context(), w); err != nil {
-		log.Printf("Error rendering env edit form: %v", err)
-	}
 }
 
 // ensureEnvVarsStrategy returns the game's env_vars strategy, creating it

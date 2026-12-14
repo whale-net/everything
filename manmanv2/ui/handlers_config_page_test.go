@@ -98,7 +98,7 @@ func TestHandleConfigPage_Render(t *testing.T) {
 		`data-deployment="1"`,
 		`data-deployment="2"`,
 		`data-file-strategy="8"`,
-		"editor coming",
+		`href="` + components.ConfigPatchesEditorURL(1, 1, 8) + `"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expected %q in Config page, got body: %s", want, body)

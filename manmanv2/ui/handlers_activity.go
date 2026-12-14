@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"sort"
@@ -44,8 +45,7 @@ var activityTerminalStatuses = []string{"stopped", "crashed", "completed"}
 // than inherit that server-scoped derivation, per the issue's NFR10 note.
 //
 // A per-server ListServerGameConfigs failure is logged as a WARNING and
-// skipped -- the same degrade-per-server posture handleDashboardSessions
-// (handlers_home.go) already uses -- so one bad server never blanks the
+// skipped -- a degrade-per-server posture -- so one bad server never blanks the
 // whole fleet-wide view. An empty return (nil maps) is a valid, handled
 // result: handleActivity renders an empty page for it, never a panic.
 func (app *App) resolveFleetWideActivitySet(ctx context.Context, servers []*manmanpb.Server) (sgcByID map[int64]*manmanpb.ServerGameConfig, serverByID map[int64]*manmanpb.Server) {
@@ -70,7 +70,7 @@ func (app *App) resolveFleetWideActivitySet(ctx context.Context, servers []*manm
 
 // activityDisplayNames resolves the Game/GameConfig display names for the
 // fleet-wide authorized SGC set, batched and deduplicated by config/game id
-// the same way handleDashboardSessions (handlers_home.go) does -- one
+// -- one
 // GetGameConfig/GetGame call per distinct id, not one per SGC or session. A
 // resolution failure for a single config/game is logged as a WARNING and
 // that entry is simply absent from the returned maps; callers fall back to
@@ -172,8 +172,7 @@ func (app *App) handleActivity(w http.ResponseWriter, r *http.Request) {
 // LiveRegion wiring and handleActivityLiveSSE's subscription
 // (handlers_activity_live.go) derive from -- the same call, so the two can
 // never drift. Never returns an error: every upstream RPC failure degrades
-// to an empty/partial result with a WARNING log, mirroring
-// handleDashboardSessions's posture, so a single flaky call never blanks
+// to an empty/partial result with a WARNING log, so a single flaky call never blanks
 // the whole fleet-wide view (and never turns a live-fragment re-render,
 // which shares this function, into a stream-ending error).
 func (app *App) buildActivityPageData(ctx context.Context, r *http.Request) ActivityPageData {
@@ -332,4 +331,26 @@ func (app *App) buildActivityPageData(ctx context.Context, r *http.Request) Acti
 		GameOptions:  gameOptions,
 		LiveTopics:   liveTopics,
 	}
+}
+
+// computeUptime formats a session's running time from its start unix time.
+func computeUptime(startedAt int64) string {
+	if startedAt == 0 {
+		return "—"
+	}
+	d := time.Since(time.Unix(startedAt, 0))
+	if d < time.Minute {
+		return "< 1m"
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	}
+	hours := int(d.Hours())
+	mins := int(d.Minutes()) % 60
+	if hours < 24 {
+		return fmt.Sprintf("%dh %dm", hours, mins)
+	}
+	days := hours / 24
+	hours = hours % 24
+	return fmt.Sprintf("%dd %dh", days, hours)
 }

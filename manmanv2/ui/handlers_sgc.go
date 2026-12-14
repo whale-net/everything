@@ -9,6 +9,8 @@ import (
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 )
 
+// handleSGCUpdatePorts saves a deployment's whole port-binding set from the
+// Deployment page Settings tab editor.
 func (app *App) handleSGCUpdatePorts(w http.ResponseWriter, r *http.Request, sgcIDStr string) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -44,7 +46,7 @@ func (app *App) handleSGCUpdatePorts(w http.ResponseWriter, r *http.Request, sgc
 		return
 	}
 
-	redirectURL := fmt.Sprintf("/sgc/%d", sgcID)
+	redirectURL := fmt.Sprintf("/deployments/%d?tab=settings", sgcID)
 	if r.Header.Get("HX-Request") != "" {
 		w.Header().Set("HX-Redirect", redirectURL)
 		w.WriteHeader(http.StatusOK)

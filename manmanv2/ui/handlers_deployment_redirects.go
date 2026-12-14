@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/whale-net/everything/manmanv2/ui/pages"
 )
 
 // Deployment-first redirects (task #2279, FR3/FR16, amendments A1-A3). The
@@ -49,6 +51,12 @@ func (app *App) handleDeploymentRoutes(w http.ResponseWriter, r *http.Request) {
 	case len(pathParts) == 4 && pathParts[2] == "env" && pathParts[3] == "override":
 		app.handleDeploymentEnvOverride(w, r, pathParts[1])
 		return
+	case len(pathParts) == 3 && pathParts[2] == "patches":
+		app.handleDeploymentPatchesEditor(w, r, pathParts[1], "")
+		return
+	case len(pathParts) == 4 && pathParts[2] == "patches":
+		app.handleDeploymentPatchesEditor(w, r, pathParts[1], pathParts[3])
+		return
 	case len(pathParts) == 4 && pathParts[2] == "env" && pathParts[3] == "revert":
 		app.handleDeploymentEnvRevert(w, r, pathParts[1])
 		return
@@ -83,4 +91,37 @@ func (app *App) handleSGCDetailRedirect(w http.ResponseWriter, r *http.Request, 
 	}
 
 	http.Redirect(w, r, target, http.StatusMovedPermanently)
+}
+
+// handleDeploymentSettingsRedirect retires the Deployment Settings blade's
+// "/deployment-settings/{id}/..." fragments: every path, any method, goes to
+// that deployment's Settings tab (or the Games tree without a valid id).
+func (app *App) handleDeploymentSettingsRedirect(w http.ResponseWriter, r *http.Request) {
+	pathParts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(pathParts) < 2 || pathParts[1] == "" {
+		app.handleDeploymentsListRedirect(w, r)
+		return
+	}
+	app.redirectToDeploymentSettingsTab(w, r, pathParts[1])
+}
+
+// redirectToDeploymentSettingsTab sends a retired deployment-scoped URL to
+// the Deployment page's Settings tab; an unparseable id falls back to /games.
+func (app *App) redirectToDeploymentSettingsTab(w http.ResponseWriter, r *http.Request, sgcIDStr string) {
+	sgcID, err := strconv.ParseInt(sgcIDStr, 10, 64)
+	if err != nil || sgcID <= 0 {
+		app.handleDeploymentsListRedirect(w, r)
+		return
+	}
+	target := pages.DeploymentTabURL(sgcID, pages.DeploymentTabSettings)
+	if r.Header.Get("HX-Request") != "" {
+		w.Header().Set("HX-Redirect", target)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	status := http.StatusMovedPermanently
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		status = http.StatusSeeOther
+	}
+	http.Redirect(w, r, target, status)
 }

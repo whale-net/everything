@@ -427,8 +427,8 @@ func doGet(mux *http.ServeMux, path string) *httptest.ResponseRecorder {
 
 // gameOverviewDeploymentSection isolates one deployment's own markup within
 // a rendered Daily Ops Overview panel: from its Connection Info id
-// (DeploymentConnectAddressID, game_detail.templ) through its Customize
-// control's deployment-settings blade template id -- the same SGC-keyed ids
+// (game_detail.templ) through its Customize link to the Deployment page's
+// Settings tab -- the same SGC-keyed markers
 // bracket that deployment's Start/Stop/Restart action bar in between, so
 // this is safe even when multiple deployments share one game's panel
 // (buildGameRows sorts deployments by ServerGameConfigId ascending, so each
@@ -443,7 +443,7 @@ func gameOverviewDeploymentSection(t *testing.T, body string, sgcID int64) strin
 	if start < 0 {
 		t.Fatalf("expected a deployment section with %q in rendered body, got %q", startMarker, body)
 	}
-	endMarker := fmt.Sprintf(`id="deployment-settings-blade-template-%d"`, sgcID)
+	endMarker := fmt.Sprintf(`href="/deployments/%d?tab=settings"`, sgcID)
 	endIdx := strings.Index(body[start:], endMarker)
 	if endIdx < 0 {
 		t.Fatalf("expected %q after %q, got %q", endMarker, startMarker, body[start:])

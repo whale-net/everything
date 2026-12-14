@@ -31,7 +31,7 @@ type ConfigDeploymentRow struct {
 	OverrideCount int
 }
 
-// ConfigFileEntry is one config-file strategy the patch editor will cover.
+// ConfigFileEntry is one config-file strategy with a patch editor.
 type ConfigFileEntry struct {
 	StrategyID int64
 	Name       string
@@ -218,7 +218,7 @@ templ configPageFiles(data ConfigPageData) {
 							<span class="badge badge-sm badge-ghost">{ f.Format }</span>
 							<span class="text-sm text-base-content/60">{ f.Name }</span>
 							<span class="ml-auto">
-								@components.UnsupportedControl("Edit patches (editor coming)")
+								<a href={ templ.SafeURL(components.ConfigPatchesEditorURL(data.Game.GetGameId(), data.Config.GetConfigId(), f.StrategyID)) } class="btn btn-sm btn-ghost" data-testid="config-file-patches-link">Edit patches</a>
 							</span>
 						</li>
 					}

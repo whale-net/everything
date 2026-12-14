@@ -369,9 +369,7 @@ func deploymentRestartErrorMessage(err error) string {
 // pages.DeploymentRow fragment, with actionErr surfaced inline (FR8).
 //
 // For HTMX requests (the row's forms carry hx-post/hx-target/hx-swap, wired
-// in #1626), this writes the fragment directly -- mirroring
-// handlers_home.go's components.DashboardSummary(data).Render(r.Context(), w)
-// pattern -- with no layout and no redirect, so hx-swap="outerHTML" can
+// in #1626), this writes the fragment directly -- with no layout and no redirect, so hx-swap="outerHTML" can
 // replace the row in place. For non-HTMX requests (no HX-Request header,
 // the no-JS form fallback from #1626), it redirects back to /sessions
 // preserving server_id instead of returning a bare fragment.

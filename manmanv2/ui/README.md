@@ -286,8 +286,8 @@ duplicating any logic:
 Each library's Manage Blade (`workshopLibraryPanel`) and the two
 collection-add/batch-create Blades are pre-rendered into `<template>`
 elements at the bottom of the page and opened via the same
-`data-open-blade-template` click delegate `games.templ`'s per-deployment
-Customize blade uses (see `workshopBladeOpenerScript`'s doc comment) --
+`data-open-blade-template` click delegate (see `workshopBladeOpenerScript`'s
+doc comment) --
 opening them costs no request. The Cache Blade is the one exception: its
 data (cache entries for a chosen addon) isn't known until an addon is
 picked, so it opens via a real `hx-get` to `/workshop/cache-blade`,
@@ -364,16 +364,32 @@ table (`BackupRunsFragmentData.Err`) rather than a bare 500; a resolution
 failure for one picker's options degrades to an empty option list for that
 picker alone rather than failing the page.
 
-## Game Detail Progressive Disclosure
+## M10 Page Structure
 
-`GET /games/{id}` (`handleGameDetail`, `handlers_games.go`) provides a tabbed game detail surface (`pages.GameDetail`, `pages/game_detail.templ`) organized into four distinct tabs:
+Every page renders inside `components.WorkspaceLayout` (sidebar + top bar).
+The legacy Dashboard, the Game/Config detail blades and the Deployment
+Settings blade are retired; their URLs redirect per [ROUTES.md](ROUTES.md).
 
-1. **Overview** (Default): Routine daily actions — overall game status, connect address, runtime, and deployment Start/Stop/Restart controls. Low-frequency administrative controls ("Edit Configuration" and "Deploy") are intentionally separated out of this view.
-2. **Console & Logs**: Live interactive stream via EventSource (`/sessions/{id}/logs/stream`) and command input (`/sessions/{id}/stdin`) when a deployment is active, plus historical session log records.
-3. **Configuration**: Base game configuration files, images, environment templates, and addon path presets. Includes the "Edit Configuration" action.
-4. **Advanced**: Host deployment placements, container rebuilds, the "Deploy to Server" action, game metadata editing, and the delete-game Danger Zone confirmation gate.
+| Page / state | Route | Templ | Render / handler tests |
+|--------------|-------|-------|------------------------|
+| Games tree, empty, game/config/deployment quick look | `/games` (`/` redirects) | `pages/games_tree.templ` | `pages/games_tree_test.go`, `handlers_games_tree_test.go` |
+| Game page | `/games/{id}` | `pages/game_page.templ` | `pages/game_page_test.go`, `handlers_games_test.go` |
+| Config page | `/games/{id}/configs/{cid}` | `pages/config_page.templ` | `pages/config_page_test.go`, `handlers_config_page_test.go` |
+| Deployment page, Settings and Sessions tabs | `/deployments/{id}` | `pages/deployment_page.templ` | `pages/deployment_page_test.go`, `handlers_deployment_page_test.go` |
+| Deployment Settings port bindings editor (save, random free port) | `/sgc/{id}/update-ports`, `/sgc/{id}/random-port` | `pages/deployment_page.templ` | `pages/deployment_page_test.go`, `handlers_sgc_update_ports_test.go`, `handlers_sgc_ports_guidance_test.go` |
+| Activity (live, history, crashed filter) | `/activity` | `pages/activity.templ` | `pages/activity_test.go`, `pages/session_crash_test.go`, `handlers_activity_test.go` |
+| Session (running, crashed) | `/sessions/{id}` | `pages/session_detail.templ` | `pages/session_crash_test.go`, `pages/daisyui_migration_test.go` |
+| Servers, manage pane | `/servers`, `/servers/{id}` | `pages/servers.templ` | `pages/servers_test.go`, `handlers_infrastructure_test.go` |
+| Backups runs, run detail, schedules | `/backups` | `pages/backups_workspace.templ` | `pages/backups_workspace_test.go`, `handlers_backups_fleet_test.go` |
+| Workshop libraries, installs, cache | `/workshop?tab=` | `pages/workshop_workspace.templ` | `pages/workshop_workspace_test.go`, `handlers_workshop_page_test.go` |
 
-**Role Guarding**: If the authenticated user lacks administrative roles (neither `manmanv2-admin`, `server-manager`, nor dev wildcard `*` via `components.HasAdminRole`), the `Configuration` and `Advanced` tabs are omitted from the UI, and direct navigation via `?tab=configuration` or `?tab=advanced` defaults back to `Overview`.
+`pages/unsupported_controls_test.go` renders every row above and fails on
+any enabled control (text, `title` or `aria-label`) naming restore, wipe,
+copy, download, history, browse or "data left"; deferred operations must
+use `components.UnsupportedControl`. The connect-address copy button is the
+one listed exception. `pages/operations_reachable_test.go` checks every
+pre-M10 operation (create game/config/deployment, deploy, start/stop/
+restart, back up now, run an action) still has a control on an M10 page.
 
 ## Documentation
 

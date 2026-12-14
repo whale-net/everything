@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/whale-net/everything/manmanv2/ui/components"
@@ -76,7 +77,10 @@ type DeploymentPageData struct {
 	Env         []DeploymentEnvSetting
 	Ports       []DeploymentPortSetting
 	Volumes     []DeploymentVolume
-	Sessions    []DeploymentSessionRow
+	// Files are the game's config files, each with a deployment-level
+	// patch editor link.
+	Files    []ConfigFileEntry
+	Sessions []DeploymentSessionRow
 	// Row drives the start/stop/restart controls.
 	Row DeploymentRowData
 	// LiveSessionID is the running session's id, 0 when none is live.
@@ -206,25 +210,7 @@ templ deploymentPageControls(data DeploymentPageData) {
 
 templ deploymentSettingsTab(data DeploymentPageData) {
 	<section data-testid="deployment-settings-tab" class="flex flex-col gap-6">
-		<div>
-			<h2 class="font-semibold mb-2">Port bindings</h2>
-			if len(data.Ports) == 0 {
-				<p class="text-sm text-base-content/60">No port bindings.</p>
-			} else {
-				<table class="table table-sm">
-					<thead><tr><th>Container port</th><th>Host port</th><th>Source</th></tr></thead>
-					<tbody>
-						for _, p := range data.Ports {
-							<tr>
-								<td>{ fmt.Sprintf("%d/%s", p.ContainerPort, p.Protocol) }</td>
-								<td>{ fmt.Sprint(p.HostPort) }</td>
-								<td>@components.SourceBadge(p.Source)</td>
-							</tr>
-						}
-					</tbody>
-				</table>
-			}
-		</div>
+		@deploymentPortsEditor(data)
 		<div id="deployment-env">
 			<div class="flex items-center gap-2 mb-2">
 				<h2 class="font-semibold">Environment</h2>
@@ -261,6 +247,22 @@ templ deploymentSettingsTab(data DeploymentPageData) {
 			for _, v := range data.Volumes {
 				@deploymentVolumeCard(data.SGCID, v)
 			}
+		</div>
+		<div id="deployment-files">
+			<h2 class="font-semibold mb-2">Config files</h2>
+			if len(data.Files) == 0 {
+				<p class="text-sm text-base-content/60">This game has no config files.</p>
+			}
+			<ul class="space-y-2">
+				for _, f := range data.Files {
+					<li class="flex flex-wrap items-center gap-2" data-file-strategy={ fmt.Sprint(f.StrategyID) }>
+						<span class="font-mono text-xs">{ f.TargetPath }</span>
+						<span class="badge badge-sm badge-ghost">{ f.Format }</span>
+						<span class="text-sm text-base-content/60">{ f.Name }</span>
+						<a href={ templ.SafeURL(components.DeploymentPatchesEditorURL(data.SGCID, f.StrategyID)) } class="ml-auto btn btn-sm btn-ghost" data-testid="deployment-file-patches-link">Edit patches on this deployment</a>
+					</li>
+				}
+			</ul>
 		</div>
 	</section>
 }
@@ -346,4 +348,92 @@ templ deploymentSessionsTab(data DeploymentPageData) {
 			</table>
 		}
 	</section>
+}
+
+// DeploymentUpdatePortsURL is the POST target for the port bindings editor.
+func DeploymentUpdatePortsURL(sgcID int64) string {
+	return fmt.Sprintf("/sgc/%d/update-ports", sgcID)
+}
+
+// DeploymentRandomPortURL suggests a free in-range host port (?protocol=).
+func DeploymentRandomPortURL(sgcID int64) string {
+	return fmt.Sprintf("/sgc/%d/random-port", sgcID)
+}
+
+// deploymentPortsJSON seeds the ports editor with the saved bindings.
+func deploymentPortsJSON(ports []DeploymentPortSetting) string {
+	type binding struct {
+		ContainerPort int32  `json:"container_port"`
+		HostPort      int32  `json:"host_port"`
+		Protocol      string `json:"protocol"`
+	}
+	out := make([]binding, 0, len(ports))
+	for _, p := range ports {
+		out = append(out, binding{p.ContainerPort, p.HostPort, p.Protocol})
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
+// deploymentPortsAlpine edits the whole binding set client-side; Save posts
+// it as one port_bindings_json write.
+const deploymentPortsAlpine = `{
+	ports: [],
+	dirty: false,
+	randomError: '',
+	init() { this.ports = JSON.parse(this.$el.dataset.portBindings || '[]') },
+	add() { this.ports.push({ container_port: '', host_port: '', protocol: 'TCP' }); this.dirty = true },
+	remove(i) { this.ports.splice(i, 1); this.dirty = true },
+	payload() { return JSON.stringify(this.ports.map(p => ({ container_port: parseInt(p.container_port), host_port: parseInt(p.host_port), protocol: p.protocol }))) },
+	async random(p) {
+		this.randomError = ''
+		const r = await fetch(this.$el.dataset.randomUrl + '?protocol=' + p.protocol)
+		const d = await r.json().catch(() => ({}))
+		if (r.ok && d.port) { p.host_port = d.port; this.dirty = true } else { this.randomError = d.error || 'No free port available.' }
+	},
+}`
+
+templ deploymentPortsEditor(data DeploymentPageData) {
+	<form
+		id="deployment-ports"
+		data-testid="deployment-ports-editor"
+		method="post"
+		action={ templ.SafeURL(DeploymentUpdatePortsURL(data.SGCID)) }
+		x-data={ deploymentPortsAlpine }
+		data-port-bindings={ deploymentPortsJSON(data.Ports) }
+		data-random-url={ DeploymentRandomPortURL(data.SGCID) }
+	>
+		<div class="flex items-center gap-2 mb-2">
+			<h2 class="font-semibold">Port bindings</h2>
+			<button type="button" class="btn btn-xs btn-ghost" @click="add()">Add binding</button>
+		</div>
+		<input type="hidden" name="port_bindings_json" :value="payload()"/>
+		<div x-show="dirty" class="alert alert-warning py-2 mb-2 flex justify-between">
+			<span>Unsaved port binding changes. They apply from the next session start.</span>
+			<button type="submit" class="btn btn-sm btn-primary">Save port bindings</button>
+		</div>
+		<p x-show="ports.length === 0" class="text-sm text-base-content/60">No port bindings.</p>
+		<p x-show="randomError" x-text="randomError" class="text-sm text-error"></p>
+		<table x-show="ports.length > 0" class="table table-sm">
+			<thead><tr><th>Container port</th><th>Protocol</th><th>Host port</th><th></th></tr></thead>
+			<tbody>
+				<template x-for="(p, i) in ports" :key="i">
+					<tr>
+						<td><input type="number" min="1" max="65535" class="input input-sm input-bordered w-28" aria-label="Container port" x-model="p.container_port" @input="dirty = true"/></td>
+						<td>
+							<select class="select select-sm select-bordered" aria-label="Protocol" x-model="p.protocol" @change="dirty = true">
+								<option value="TCP">TCP</option>
+								<option value="UDP">UDP</option>
+							</select>
+						</td>
+						<td class="flex gap-1">
+							<input type="number" min="1" max="65535" class="input input-sm input-bordered w-28" aria-label="Host port" x-model="p.host_port" @input="dirty = true"/>
+							<button type="button" class="btn btn-xs btn-ghost" @click="random(p)">Random</button>
+						</td>
+						<td><button type="button" class="btn btn-xs btn-ghost" @click="remove(i)">Remove</button></td>
+					</tr>
+				</template>
+			</tbody>
+		</table>
+	</form>
 }

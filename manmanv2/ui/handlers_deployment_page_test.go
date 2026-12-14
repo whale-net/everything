@@ -254,7 +254,7 @@ func TestDeploymentPage_SettingsBadgePerLayer(t *testing.T) {
 func TestDeploymentPage_LevelPathAndPorts(t *testing.T) {
 	api := newDeploymentPageFixtures()
 	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7").Body.String()
-	for _, needle := range []string{"Valheim", "vanilla", "host-01", "vanilla on host-01", "2456/UDP", "32456"} {
+	for _, needle := range []string{"Valheim", "vanilla", "host-01", "vanilla on host-01", `&#34;container_port&#34;:2456,&#34;host_port&#34;:32456,&#34;protocol&#34;:&#34;UDP&#34;`} {
 		if !strings.Contains(body, needle) {
 			t.Errorf("page missing %q", needle)
 		}

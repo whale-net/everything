@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"log"
 	"net/http"
@@ -34,26 +33,19 @@ func (app *App) handleGameConfigEditor(w http.ResponseWriter, r *http.Request, g
 }
 
 // handleGameConfigEditorGet renders the blade fragment on a fresh open,
-// Basics active -- see renderConfigEditorBlade for the actual fetch/render
-// shared with every Volumes assign/edit/remove route (#2363,
-// handlers_config_editor_volumes.go), which re-render the same way but
-// with Volumes active.
+// Basics active.
 func (app *App) handleGameConfigEditorGet(w http.ResponseWriter, r *http.Request, gameIDStr, configIDStr string) {
 	app.renderConfigEditorBlade(w, r, gameIDStr, configIDStr, "basics")
 }
 
-// renderConfigEditorBlade fetches the GameConfig and its volumes (each with
-// its current backup-config assignment, FR14/FR15) and renders the blade
+// renderConfigEditorBlade fetches the GameConfig and renders the blade
 // fragment directly (pages.ConfigEditor(...).Render), never through
 // RenderTempl's full-page htmxbase layout -- see pages.ConfigEditorData's
 // doc comment for why this must stay a bare fragment. Mirrors
 // handleDeploymentRowFragment's rendering shape in
 // handlers_deployment_actions.go.
 //
-// activeTab lets a caller land the re-render on whichever tab makes sense:
-// "basics" for a fresh open, "volumes" for every Volumes assign/edit/remove
-// route (#2363) so a save on that tab never bounces the user back to
-// Basics.
+// activeTab is the tab the blade opens on.
 func (app *App) renderConfigEditorBlade(w http.ResponseWriter, r *http.Request, gameIDStr, configIDStr, activeTab string) {
 	gameID, err := strconv.ParseInt(gameIDStr, 10, 64)
 	if err != nil {
@@ -75,12 +67,6 @@ func (app *App) renderConfigEditorBlade(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	volumes, err := app.grpc.ListGameConfigVolumes(ctx, configID)
-	if err != nil {
-		log.Printf("Warning: failed to fetch volumes for config %d: %v", configID, err)
-		volumes = nil
-	}
-
 	data := pages.ConfigEditorData{
 		GameID:        gameID,
 		ConfigID:      configID,
@@ -88,7 +74,6 @@ func (app *App) renderConfigEditorBlade(w http.ResponseWriter, r *http.Request, 
 		Image:         config.Image,
 		ArgsTemplate:  config.ArgsTemplate,
 		EnvVars:       sortedConfigEditorEnvVars(config.EnvTemplate),
-		Volumes:       app.toConfigEditorVolumes(ctx, volumes),
 		Dirty:         false,
 		ActiveTab:     activeTab,
 		BackupLinkURL: fmt.Sprintf("/games/%d/configs/%d", gameID, configID),
@@ -144,12 +129,6 @@ func (app *App) handleGameConfigEditorSave(w http.ResponseWriter, r *http.Reques
 	ctx := r.Context()
 
 	if errs.HasAny() {
-		volumes, volErr := app.grpc.ListGameConfigVolumes(ctx, configID)
-		if volErr != nil {
-			log.Printf("Warning: failed to fetch volumes for config %d while re-rendering Config Editor: %v", configID, volErr)
-			volumes = nil
-		}
-
 		data := pages.ConfigEditorData{
 			GameID:        gameID,
 			ConfigID:      configID,
@@ -157,8 +136,7 @@ func (app *App) handleGameConfigEditorSave(w http.ResponseWriter, r *http.Reques
 			Image:         image,
 			ArgsTemplate:  argsTemplate,
 			EnvVars:       sortedConfigEditorEnvVars(envTemplate),
-			Volumes:       app.toConfigEditorVolumes(ctx, volumes),
-			Errors:        errs,
+				Errors:        errs,
 			Dirty:         true,
 			ActiveTab:     "basics",
 			BackupLinkURL: fmt.Sprintf("/games/%d/configs/%d", gameID, configID),
@@ -258,48 +236,4 @@ func parseConfigEditorEnvRows(keys, values []string) map[string]string {
 		env[k] = v
 	}
 	return env
-}
-
-// toConfigEditorVolumes converts GameConfigVolume protos to the Volumes
-// tab's view: the six WD4 fields plus, per volume, its current
-// backup-config assignment if any (FR14/FR15, #2363). One ListBackupConfigs
-// call per volume -- mirrors handleGameConfigDetail's own
-// volumes-then-backup-configs loop in handlers_games.go, which already
-// accepts the same N+1 shape for the standalone surface at the same scale
-// (a config's volume count).
-func (app *App) toConfigEditorVolumes(ctx context.Context, volumes []*manmanpb.GameConfigVolume) []pages.ConfigEditorVolume {
-	if len(volumes) == 0 {
-		return nil
-	}
-	rows := make([]pages.ConfigEditorVolume, 0, len(volumes))
-	for _, v := range volumes {
-		row := pages.ConfigEditorVolume{
-			VolumeID:      v.VolumeId,
-			Name:          v.Name,
-			Description:   v.Description,
-			ContainerPath: v.ContainerPath,
-			HostSubpath:   v.HostSubpath,
-			ReadOnly:      v.ReadOnly,
-			VolumeType:    v.VolumeType,
-		}
-
-		cfgs, err := app.grpc.ListBackupConfigs(ctx, v.VolumeId)
-		if err != nil {
-			log.Printf("Warning: failed to fetch backup configs for volume %d: %v", v.VolumeId, err)
-		} else if len(cfgs) > 0 {
-			// Only the first is surfaced as "the" assignment even if a
-			// volume somehow carries more than one (see
-			// ConfigEditorVolume's doc comment in config_editor.templ) --
-			// the rest stay reachable via the standalone surface (NFR4).
-			row.Backup = &pages.ConfigEditorVolumeBackup{
-				BackupConfigID: cfgs[0].BackupConfigId,
-				CadenceMinutes: cfgs[0].CadenceMinutes,
-				BackupPath:     cfgs[0].BackupPath,
-				Enabled:        cfgs[0].Enabled,
-			}
-		}
-
-		rows = append(rows, row)
-	}
-	return rows
 }
