@@ -138,6 +138,32 @@ message BinaryPlatform {
   string object_key = 4;
 }
 
+message RecordFirmwareArtifactRequest {
+  // "<domain>/<app>".
+  string owner = 1;
+  int64 build_number = 2;
+  string git_commit = 3;
+  string signature_digest = 4;
+  string key_slot_id = 5;
+  // Must not be "dev".
+  string channel = 6;
+  string hardware_target = 7;
+  int64 image_size = 8;
+  // Opaque; absent is allowed.
+  optional string trust_anchor_marker = 9;
+  // Bare-hex sha256 of the image.
+  string image_sha256 = 10;
+  string storage_bucket = 11;
+  string storage_key = 12;
+}
+
+message RecordFirmwareArtifactResponse {
+  Artifact artifact = 1;
+  int64 build_number = 2;
+  // True when an identical record already existed and nothing was created.
+  bool already_recorded = 3;
+}
+
 message RecordArtifactResponse {
   Artifact artifact = 1;
   bool already_recorded = 2;

@@ -58,6 +58,12 @@ service ArtifactRegistry {
   rpc RecordBuild(RecordBuildRequest) returns (RecordBuildResponse);
   rpc RecordArtifact(RecordArtifactRequest) returns (RecordArtifactResponse);
 
+  // Records a caller-signed LeafLab firmware image (kind=firmware) with its
+  // provenance. Role: app-registry-firmware-publisher only. The registry
+  // never signs; it stores the caller-supplied signature digest. Immutable:
+  // there is no amend RPC.
+  rpc RecordFirmwareArtifact(RecordFirmwareArtifactRequest) returns (RecordFirmwareArtifactResponse);
+
   // FR8 (issue #923): writes one app_build_log row, unconditionally, for a
   // single owner (app or chart) -- ci.yml's reconcile-app-registry job
   // calls this once per discovered app/chart after RecordBuild and after
