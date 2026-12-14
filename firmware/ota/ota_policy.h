@@ -48,7 +48,11 @@ uint32_t DownloadBackoffMs(int attempt);
 class RollbackTracker {
  public:
   static constexpr int kMaxRetries = 3;
+  RollbackTracker() = default;
+  RollbackTracker(uint32_t build, int retries) : build_(build), retries_(retries) {}
   void RecordRollback(uint32_t build);
+  uint32_t build() const { return build_; }
+  int retries() const { return retries_; }
   // True if `build` may be attempted at this credential exchange.
   bool MayAttempt(uint32_t build);
 

@@ -22,6 +22,8 @@
 #include "firmware/mqtt/firmware_publisher.h"
 #include "firmware/network/esp32_platform.h"
 #include "firmware/network/network_manager.h"
+#include "firmware/network/tls_gate.h"
+#include "firmware/ota/esp32_ota.h"
 #include "firmware/sensor/sensor.h"
 #include "pw_log/log.h"
 #include "pw_span/span.h"
@@ -70,8 +72,11 @@ static void DoReset(firmware::FirmwarePublisher::PendingReset reset) {
     esp_restart();
 }
 
+static firmware::ota::Esp32Ota g_ota(FIRMWARE_HARDWARE_TARGET);
+
 void setup() {
     Serial.begin(115200);
+    g_ota.OnBoot(millis());
     pinMode(kResetPin, INPUT_PULLUP);
 
     // Bus must be up before Apply() — it calls sensor->Init() which does I2C.
@@ -123,11 +128,17 @@ void loop() {
             if (renewal) MQTTDisconnect();
             GetNetwork().UpdateMqttLogin(t.username, t.password, t.client_id);
             GetNetwork().Connect();
+            g_ota.NoteTokenObtained();
+            // A pending new image must settle before it may install another.
+            g_ota.HandleOffer(session->offer_json());
         }
     }
+    if (PlatformEpochSec() >= firmware::network::kMinValidEpochSec) g_ota.NoteClockSet();
 
     auto state = GetNetwork().Poll();
     MQTTLoop();
+    if (state == firmware::NetworkManager::State::kReady) g_ota.NoteBrokerConnected();
+    g_ota.Tick(millis());
 
     if (state == firmware::NetworkManager::State::kReady &&
         prev_state != firmware::NetworkManager::State::kReady) {
