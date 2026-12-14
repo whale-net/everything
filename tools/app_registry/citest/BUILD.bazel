@@ -11,6 +11,7 @@ go_test(
     name = "citest_test",
     srcs = [
         "contract_test.go",
+        "firmware_workflow_test.go",
         "isolation_test.go",
     ],
     # The real workflow/action YAML, not a copy -- the whole point is to
