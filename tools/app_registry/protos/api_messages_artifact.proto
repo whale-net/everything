@@ -485,6 +485,60 @@ message ResolveBinaryURLResponse {
 }
 
 // ============================================================================
+// Binary discovery and acquisition
+// ============================================================================
+
+message ListBinariesRequest {}
+
+// BinaryVersion lists a version's published platforms (reuses BinaryPlatform;
+// object_key is left empty in listings).
+message BinaryVersion {
+  string version = 1;
+  repeated BinaryPlatform platforms = 2;
+}
+
+// BinaryInfo is one distributable binary. binary is "<domain>/<app>". A
+// future kind field can distinguish artifact kinds without breaking this shape.
+message BinaryInfo {
+  string binary = 1;
+  repeated BinaryVersion versions = 2;
+}
+
+message ListBinariesResponse {
+  repeated BinaryInfo binaries = 1;
+}
+
+// ResolveBinaryRequest: binary is "<domain>/<app>".
+message ResolveBinaryRequest {
+  string binary = 1;
+  string version = 2;
+  string os = 3;
+  string arch = 4;
+}
+
+// ResolveBinaryResponse: sha256 comes from the platform row, never
+// artifact.digest.
+message ResolveBinaryResponse {
+  string download_url = 1;
+  string sha256 = 2;
+}
+
+// ResolvePromotedBinaryRequest: os/arch are optional; when both are set the
+// response also carries download_url and sha256.
+message ResolvePromotedBinaryRequest {
+  string binary = 1;
+  string environment = 2;
+  string os = 3;
+  string arch = 4;
+}
+
+message ResolvePromotedBinaryResponse {
+  string version = 1;
+  string download_url = 2;
+  string sha256 = 3;
+}
+
+// ============================================================================
 // Version allocation (phase AR-5)
 // ============================================================================
 

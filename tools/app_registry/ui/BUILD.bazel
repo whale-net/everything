@@ -16,6 +16,7 @@ go_library(
         "grpc_client.go",
         "handlers_apps.go",
         "handlers_artifacts.go",
+        "handlers_binaries.go",
         "handlers_builds.go",
         "handlers_charts.go",
         "handlers_dashboard.go",
@@ -81,6 +82,7 @@ go_test(
     size = "small",
     srcs = [
         "build_commit_cache_test.go",
+        "handlers_binaries_test.go",
         "handlers_builds_test.go",
         "handlers_promote_rollback_test.go",
         "handlers_promo_fragment_test.go",

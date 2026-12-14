@@ -51,6 +51,14 @@ func NewUserTokenDialOption(mode AuthMode) grpc.DialOption {
 	return grpc.WithPerRPCCredentials(&userTokenCreds{mode: mode})
 }
 
+// NewOptionalUserTokenDialOption is like NewUserTokenDialOption but sends no
+// authorization metadata when the call context carries no user token, so
+// anonymous-readable RPCs work from unauthenticated callers. The server still
+// rejects anonymous calls to RPCs that require identity.
+func NewOptionalUserTokenDialOption(mode AuthMode) grpc.DialOption {
+	return grpc.WithPerRPCCredentials(&userTokenCreds{mode: mode, optional: true})
+}
+
 // noopCredentials sends empty metadata; used in dev mode
 type noopCredentials struct{}
 
@@ -84,7 +92,8 @@ func (s *serviceAccountCreds) RequireTransportSecurity() bool {
 
 // userTokenCreds implements PerRPCCredentials by reading the token from the call context
 type userTokenCreds struct {
-	mode AuthMode
+	mode     AuthMode
+	optional bool
 }
 
 func (u *userTokenCreds) GetRequestMetadata(ctx context.Context, uri ...string) (map[string]string, error) {
@@ -93,6 +102,9 @@ func (u *userTokenCreds) GetRequestMetadata(ctx context.Context, uri ...string) 
 	}
 	token, ok := ctx.Value(userTokenKey{}).(string)
 	if !ok || token == "" {
+		if u.optional {
+			return map[string]string{}, nil
+		}
 		return nil, fmt.Errorf("no user token in context")
 	}
 	return map[string]string{
