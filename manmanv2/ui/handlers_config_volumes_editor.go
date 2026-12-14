@@ -74,6 +74,10 @@ func (app *App) renderConfigVolumesEditor(w http.ResponseWriter, r *http.Request
 		Frame:   volumesEditorFrame(gameID, configID, scope.GetVersion()),
 		Volumes: volumeRowsFromScope(scope),
 	}
+	// ?volume=<id> deep-links to one volume.
+	if id, err := strconv.ParseInt(r.URL.Query().Get("volume"), 10, 64); err == nil && id > 0 {
+		data.Selected = pages.VolumeKeyForID(id)
+	}
 	app.writeConfigVolumesEditor(w, r, gameID, configID, data)
 }
 
@@ -82,12 +86,27 @@ func (app *App) renderConfigVolumesEditor(w http.ResponseWriter, r *http.Request
 func (app *App) saveConfigVolumesEditor(w http.ResponseWriter, r *http.Request, gameID, configID int64) {
 	parseErr := r.ParseForm()
 	rows := parseVolumesDraft(r.PostForm)
-	data := pages.ConfigVolumesEditorData{Volumes: rows}
+	data := pages.ConfigVolumesEditorData{Volumes: rows, Selected: r.PostForm.Get(components.EditorSelectedField)}
 	version, saveVersion, verErr := postedEditorVersions(r.PostForm)
 	base := volumesEditorFrame(gameID, configID, version)
 	if parseErr != nil || verErr != nil {
 		log.Printf("WARNING: volumes editor: unreadable draft for config %d: form=%v version=%v", configID, parseErr, verErr)
 		data.Frame = editorFailedFrame(base, lostVersionMessage)
+		app.writeConfigVolumesEditor(w, r, gameID, configID, data)
+		return
+	}
+
+	// Structural edits (add, revert, step moves) re-render the draft
+	// without saving.
+	if op := r.PostForm.Get(components.EditorOpField); op != "" {
+		var warn string
+		data.Volumes, data.Selected, warn = app.applyVolumesEditorOp(r.Context(), configID, rows, op, data.Selected)
+		if warn != "" {
+			base.Warnings = append(base.Warnings, warn)
+		}
+		base.State = components.EditorDirty
+		base.Changes = max(countVolumeDraftChanges(data.Volumes), 1)
+		data.Frame = base
 		app.writeConfigVolumesEditor(w, r, gameID, configID, data)
 		return
 	}
@@ -109,6 +128,7 @@ func (app *App) saveConfigVolumesEditor(w http.ResponseWriter, r *http.Request, 
 		slog.Info("config volume scope saved", "config_id", configID, "version", saved.GetVersion(), "volumes", len(scoped))
 		res.Frame.Version = saved.GetVersion()
 		data.Frame = res.Frame
+		data.Selected = savedVolumeSelection(rows, data.Selected, saved)
 		data.Volumes = volumeRowsFromScope(saved)
 		app.writeConfigVolumesEditor(w, r, gameID, configID, data)
 		return
@@ -128,8 +148,9 @@ func (app *App) saveConfigVolumesEditor(w http.ResponseWriter, r *http.Request, 
 // for htmx swaps, or the whole page otherwise.
 func (app *App) writeConfigVolumesEditor(w http.ResponseWriter, r *http.Request, gameID, configID int64, data pages.ConfigVolumesEditorData) {
 	ctx := r.Context()
+	data.GameID = gameID
+	data.ConfigID = configID
 	data.Actions = app.volumeActionChoices(ctx, gameID, configID)
-	data.Volumes = appendBlankVolumeRow(data.Volumes)
 	data.Frame.Errors = append(data.Frame.Errors, volumeMountOverlaps(data.Volumes)...)
 	data.Frame.Errors = dedupeFieldErrors(data.Frame.Errors)
 	if len(data.Frame.Errors) > 0 && data.Frame.State == components.EditorClean {
@@ -138,7 +159,7 @@ func (app *App) writeConfigVolumesEditor(w http.ResponseWriter, r *http.Request,
 
 	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-Boosted") != "true" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := pages.ConfigVolumesEditorForm(data).Render(ctx, w); err != nil {
+		if err := pages.ConfigVolumesEditorFragment(data).Render(ctx, w); err != nil {
 			log.Printf("Error rendering volumes editor form: %v", err)
 		}
 		return
@@ -273,7 +294,8 @@ func normalizeVolumeType(t string) string {
 
 var volumeFieldKey = regexp.MustCompile(`^volumes\[(\d+)\]\.`)
 
-// parseVolumesDraft reads the posted volume rows, in form order.
+// parseVolumesDraft reads the posted volume rows, in form order. Blank new
+// rows are kept so row indices match the rendered form; saving skips them.
 func parseVolumesDraft(form url.Values) []pages.VolumeEditorRow {
 	seen := map[int]bool{}
 	var idx []int
@@ -327,9 +349,6 @@ func parseVolumesDraft(form url.Values) []pages.VolumeEditorRow {
 			row.SavedType = normalizeVolumeType(row.SavedType)
 		}
 		row.NeedsIdentityAck = volumeIdentityChanged(row)
-		if isBlankNewVolume(row) {
-			continue
-		}
 		rows = append(rows, row)
 	}
 	return rows
@@ -346,14 +365,6 @@ func volumeIdentityChanged(row pages.VolumeEditorRow) bool {
 // isBlankNewVolume is the untouched "Add volume" row.
 func isBlankNewVolume(row pages.VolumeEditorRow) bool {
 	return row.VolumeID == 0 && row.Name == "" && row.ContainerPath == "" && row.HostSubpath == "" && row.Description == ""
-}
-
-// appendBlankVolumeRow adds the trailing empty row used to add a volume.
-func appendBlankVolumeRow(rows []pages.VolumeEditorRow) []pages.VolumeEditorRow {
-	if n := len(rows); n > 0 && isBlankNewVolume(rows[n-1]) {
-		return rows
-	}
-	return append(rows, withDefaultBackup(pages.VolumeEditorRow{VolumeType: "bind"}))
 }
 
 // defaultBackupCadenceMinutes pre-fills the schedule of a volume without one.
@@ -378,7 +389,7 @@ func scopedVolumesFromDraft(rows []pages.VolumeEditorRow) ([]*manmanpb.ScopedGam
 	out := make([]*manmanpb.ScopedGameConfigVolume, 0, len(rows))
 	var saveIdx []int
 	for i, row := range rows {
-		if row.Removed {
+		if row.Removed || isBlankNewVolume(row) {
 			continue
 		}
 		v := &manmanpb.ScopedGameConfigVolume{
@@ -418,6 +429,9 @@ func scopedVolumesFromDraft(rows []pages.VolumeEditorRow) ([]*manmanpb.ScopedGam
 func volumesDraftErrors(rows []pages.VolumeEditorRow) []components.FieldError {
 	errs := volumeMountOverlaps(rows)
 	for i, row := range rows {
+		if isBlankNewVolume(row) {
+			continue
+		}
 		if row.HasBackup && !row.Removed && row.CadenceMinutes < 1 {
 			errs = append(errs, components.FieldError{
 				Field:   fmt.Sprintf("volumes[%d].cadence_minutes", i),
@@ -458,11 +472,23 @@ func volumeMountOverlaps(rows []pages.VolumeEditorRow) []components.FieldError {
 			}
 			errs = append(errs, components.FieldError{
 				Field:   fmt.Sprintf("volumes[%d].container_path", i),
-				Message: fmt.Sprintf("container path %s overlaps volume %q at %s", paths[i], rows[j].Name, paths[j]),
+				Message: volumeOverlapMessage(paths[i], rows[j].Name, paths[j]),
 			})
 		}
 	}
 	return errs
+}
+
+// volumeOverlapMessage explains why path p cannot share the other volume's
+// mount point; mounts may not nest.
+func volumeOverlapMessage(p, otherName, other string) string {
+	switch {
+	case other != "/" && strings.HasPrefix(p, other+"/") || p != other && other == "/":
+		return fmt.Sprintf("Inside the %s volume (%s). Mounts can't nest, so files here would hide part of %s; move it outside %s to save.", otherName, other, otherName, other)
+	case p != "/" && strings.HasPrefix(other, p+"/") || p != other && p == "/":
+		return fmt.Sprintf("Contains the %s volume (%s). Mounts can't nest; move one of them to save.", otherName, other)
+	}
+	return fmt.Sprintf("container path %s overlaps volume %q at %s", p, otherName, other)
 }
 
 // containerPathsOverlap reports whether two cleaned absolute paths are
@@ -556,4 +582,67 @@ func renderVolumeScopeText(current any) string {
 		return "No volumes."
 	}
 	return b.String()
+}
+
+// applyVolumesEditorOp applies one structural edit to the draft and returns
+// it with the item key to select and a warning when the edit could not run.
+func (app *App) applyVolumesEditorOp(ctx context.Context, configID int64, rows []pages.VolumeEditorRow, op, selected string) ([]pages.VolumeEditorRow, string, string) {
+	if rest, ok := strings.CutPrefix(op, "revert:"); ok {
+		i, err := strconv.Atoi(rest)
+		if err != nil || i < 0 || i >= len(rows) {
+			return rows, selected, ""
+		}
+		if rows[i].VolumeID == 0 {
+			rows = append(rows[:i:i], rows[i+1:]...)
+			return rows, "", ""
+		}
+		scope, err := app.grpc.GetGameConfigVolumeScope(ctx, configID)
+		if err != nil {
+			log.Printf("WARNING: volumes editor: revert could not load the saved scope for config %d: %v", configID, err)
+			return rows, selected, "Could not load the saved volume to revert. Your draft is unchanged; try again."
+		}
+		for _, saved := range volumeRowsFromScope(scope) {
+			if saved.VolumeID == rows[i].VolumeID {
+				rows[i] = saved
+				return rows, pages.VolumeItemKey(i, saved), ""
+			}
+		}
+		return rows, selected, "This volume is no longer saved on the config; delete it or save it as is."
+	}
+	lop, ok := components.ParseListOp(op)
+	if !ok {
+		return rows, selected, ""
+	}
+	if lop.List == pages.VolumesListName && lop.Kind == components.ListOpAdd {
+		row := withDefaultBackup(pages.VolumeEditorRow{VolumeType: "bind"})
+		rows = append(rows, row)
+		return rows, pages.VolumeItemKey(len(rows)-1, row), ""
+	}
+	for i := range rows {
+		if lop.List != pages.VolumeStepsListName(i) {
+			continue
+		}
+		// Add needs no change: the step picker's choice was parsed in.
+		if lop.Kind != components.ListOpAdd {
+			rows[i].PreBackupActionIDs, _ = components.ApplyListOp(rows[i].PreBackupActionIDs, lop, nil)
+		}
+		return rows, pages.VolumeItemKey(i, rows[i]), ""
+	}
+	return rows, selected, ""
+}
+
+// savedVolumeSelection keeps a just-saved new volume selected: its draft key
+// is positional until the save assigns it an id, matched here by name.
+func savedVolumeSelection(rows []pages.VolumeEditorRow, selected string, saved *manmanpb.GameConfigVolumeScope) string {
+	for i, row := range rows {
+		if row.VolumeID != 0 || pages.VolumeItemKey(i, row) != selected {
+			continue
+		}
+		for _, v := range saved.GetVolumes() {
+			if v.GetName() == row.Name {
+				return pages.VolumeKeyForID(v.GetVolumeId())
+			}
+		}
+	}
+	return selected
 }

@@ -2,6 +2,9 @@ package pages
 
 import (
 	"fmt"
+	"path"
+	"strconv"
+	"strings"
 
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 	"github.com/whale-net/everything/manmanv2/ui/components"
@@ -47,71 +50,169 @@ type VolumeActionChoice struct {
 
 // ConfigVolumesEditorData drives the config volumes editor.
 type ConfigVolumesEditorData struct {
-	Layout  components.LayoutData
-	Game    *manmanpb.Game
-	Config  *manmanpb.GameConfig
-	Frame   components.EditorFrameData
-	Volumes []VolumeEditorRow
-	Actions []VolumeActionChoice
+	Layout   components.LayoutData
+	Game     *manmanpb.Game
+	Config   *manmanpb.GameConfig
+	GameID   int64
+	ConfigID int64
+	Frame    components.EditorFrameData
+	Volumes  []VolumeEditorRow
+	Actions  []VolumeActionChoice
+	// Selected is the selected volume's item key (VolumeItemKey); empty
+	// selects the first volume.
+	Selected string
+}
+
+// VolumesListName namespaces the volume list's ops.
+const VolumesListName = "volume"
+
+// VolumesVersionID is the header version label swapped after each save.
+const VolumesVersionID = "volumes-editor-version"
+
+// VolumeRevertOp is the op that resets volume i to its saved values, or
+// drops it when it was never saved.
+func VolumeRevertOp(i int) string { return fmt.Sprintf("revert:%d", i) }
+
+// VolumeStepsListName namespaces volume i's pre-backup step ops.
+func VolumeStepsListName(i int) string { return fmt.Sprintf("volume.%d.step", i) }
+
+// VolumeKeyForID is the item key of the saved volume id.
+func VolumeKeyForID(id int64) string { return fmt.Sprintf("volume-%d", id) }
+
+// VolumeItemKey is row i's EditorLayout key: stable by id for saved volumes.
+func VolumeItemKey(i int, v VolumeEditorRow) string {
+	if v.VolumeID != 0 {
+		return VolumeKeyForID(v.VolumeID)
+	}
+	return fmt.Sprintf("new-%d", i)
+}
+
+func (d ConfigVolumesEditorData) gameID() int64 {
+	if d.GameID != 0 {
+		return d.GameID
+	}
+	return d.Game.GetGameId()
+}
+
+func (d ConfigVolumesEditorData) configID() int64 {
+	if d.ConfigID != 0 {
+		return d.ConfigID
+	}
+	return d.Config.GetConfigId()
 }
 
 // volumesLevelPath is "Games > game > config > Volumes".
 func volumesLevelPath(game *manmanpb.Game, cfg *manmanpb.GameConfig) []components.LevelPathItem {
-	return append(configLevelPath(game, cfg), components.LevelPathItem{
-		Level: components.LevelVolume,
-		Name:  "Volumes",
-		URL:   components.ConfigVolumesEditorURL(game.GetGameId(), cfg.GetConfigId()),
-	})
+	return append(configLevelPath(game, cfg), components.LevelPathItem{Name: "Volumes"})
 }
 
-// ConfigVolumesEditorPage renders the volumes editor in the workspace shell.
-templ ConfigVolumesEditorPage(data ConfigVolumesEditorData) {
-	@components.WorkspaceLayout(components.WorkspaceData{Layout: data.Layout, Active: components.SectionGames}) {
-		@components.LevelPath(volumesLevelPath(data.Game, data.Config))
-		<header class="flex flex-wrap items-center gap-2 mb-6">
-			@components.LevelDot(components.LevelVolume)
-			<span class="text-xs uppercase text-base-content/60">Config</span>
-			<h1 class="text-2xl font-semibold">{ data.Config.GetName() } volumes</h1>
-			<span class="text-sm text-base-content/60">v{ fmt.Sprint(data.Frame.Version) }</span>
-		</header>
-		@ConfigVolumesEditorForm(data)
+func (d ConfigVolumesEditorData) fieldError(name string) string {
+	for _, e := range d.Frame.Errors {
+		if e.Field == name {
+			return e.Message
+		}
+	}
+	return ""
+}
+
+func (d ConfigVolumesEditorData) rowInvalid(i int) bool {
+	prefix := volumeField(i, "")
+	for _, e := range d.Frame.Errors {
+		if strings.HasPrefix(e.Field, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// outerVolume is the other volume whose container path contains row i's.
+func (d ConfigVolumesEditorData) outerVolume(i int) (VolumeEditorRow, bool) {
+	v := d.Volumes[i]
+	if v.Removed || !strings.HasPrefix(v.ContainerPath, "/") {
+		return VolumeEditorRow{}, false
+	}
+	p := path.Clean(v.ContainerPath)
+	for j, o := range d.Volumes {
+		if j == i || o.Removed || !strings.HasPrefix(o.ContainerPath, "/") {
+			continue
+		}
+		op := path.Clean(o.ContainerPath)
+		if op == "/" || strings.HasPrefix(p, op+"/") {
+			return o, true
+		}
+	}
+	return VolumeEditorRow{}, false
+}
+
+// layout is the master/detail list: one item per volume.
+func (d ConfigVolumesEditorData) layout() components.EditorLayoutData {
+	items := make([]components.EditorItem, len(d.Volumes))
+	for i, v := range d.Volumes {
+		items[i] = components.EditorItem{
+			Key:     VolumeItemKey(i, v),
+			Label:   volumeRowTitle(v),
+			Meta:    v.ContainerPath,
+			Badges:  d.volumeBadges(i, v),
+			Muted:   v.Removed,
+			Invalid: d.rowInvalid(i),
+			Detail:  volumeDetail(d, i, v),
+		}
+	}
+	return components.EditorLayoutData{
+		ID:       "volumes-editor",
+		Title:    "Volumes",
+		Items:    items,
+		Selected: d.Selected,
+		List: components.OrderedListData{
+			Name:       VolumesListName,
+			AddLabel:   "Add volume",
+			ItemNoun:   "volume",
+			EmptyLabel: "No volumes. Add one to keep server data across restarts.",
+		},
 	}
 }
 
-// ConfigVolumesEditorForm is the editor scope's form, swapped in place on
-// save and discard.
-templ ConfigVolumesEditorForm(data ConfigVolumesEditorData) {
-	@components.EditorFrame(data.Frame) {
-		<p class="text-sm text-base-content/70 mb-4">
-			All volumes and their backup schedules save together as one version. Each deployment gets its own copy of every volume. Removing a volume never deletes its data.
-		</p>
-		<div data-volumes-editor>
-			<div role="alert" class="alert alert-soft alert-error mb-3 text-sm" data-volumes-overlap-alert hidden>
-				<span data-volumes-overlap-message></span>
-			</div>
-			for i, v := range data.Volumes {
-				@volumeEditorRow(i, v, data.Actions)
-			}
-		</div>
-		<div class="flex flex-wrap gap-2 mt-2">
-			@components.UnsupportedControl("History")
-			@components.UnsupportedControl("Browse files")
-		</div>
-		<p class="text-xs text-base-content/60 mt-2">Browse, restore, copy and wipe are per deployment, on each deployment's Settings tab.</p>
-		@volumesOverlapGuard()
+func (d ConfigVolumesEditorData) volumeBadges(i int, v VolumeEditorRow) []components.EditorBadge {
+	out := []components.EditorBadge{{Label: volumeKindLabel(v.VolumeType)}}
+	if v.VolumeID == 0 {
+		out = append(out, components.EditorBadge{Label: "New", Variant: "info"})
 	}
+	if v.ReadOnly {
+		out = append(out, components.EditorBadge{Label: "Read-only"})
+	}
+	switch {
+	case v.HasBackup && v.BackupEnabled:
+		out = append(out, components.EditorBadge{Label: "Backed up every " + cadenceShort(v.CadenceMinutes), Variant: "success"})
+	case v.HasBackup:
+		out = append(out, components.EditorBadge{Label: "Backup paused", Variant: "warning"})
+	default:
+		out = append(out, components.EditorBadge{Label: "No backup"})
+	}
+	if o, ok := d.outerVolume(i); ok {
+		out = append(out, components.EditorBadge{Label: "Inside " + o.Name, Variant: "warning"})
+	}
+	if v.Removed {
+		out = append(out, components.EditorBadge{Label: "Deleted on save", Variant: "error"})
+	}
+	return out
 }
 
 func volumeField(i int, f string) string { return fmt.Sprintf("volumes[%d].%s", i, f) }
 
+func volumeFieldID(i int, f string) string { return fmt.Sprintf("volume-%d-%s", i, f) }
+
 func volumeRowTitle(v VolumeEditorRow) string {
-	if v.VolumeID == 0 && v.Name == "" {
-		return "Add volume"
-	}
 	if v.Name == "" {
-		return "Unnamed volume"
+		return "New volume"
 	}
 	return v.Name
+}
+
+func volumeKindLabel(t string) string {
+	if t == "named" {
+		return "Named"
+	}
+	return "Bind"
 }
 
 func actionChoiceLabel(actions []VolumeActionChoice, id int64) string {
@@ -123,176 +224,317 @@ func actionChoiceLabel(actions []VolumeActionChoice, id int64) string {
 	return fmt.Sprintf("Action %d (no longer available)", id)
 }
 
-templ volumeEditorRow(i int, v VolumeEditorRow, actions []VolumeActionChoice) {
-	<fieldset
-		data-volume-row={ fmt.Sprint(i) }
-		data-volume-new={ fmt.Sprint(v.VolumeID == 0) }
-		class="card bg-base-100 border border-base-300 mb-4"
+func actionChoiceSource(actions []VolumeActionChoice, id int64) (components.SettingSource, bool) {
+	for _, a := range actions {
+		if a.ActionID == id {
+			return a.Source, true
+		}
+	}
+	return "", false
+}
+
+// cadencePresets are the offered backup intervals, in minutes.
+var cadencePresets = []int32{15, 30, 60, 360, 1440}
+
+// cadenceShort is a compact interval label: 15m, 6h, 1d.
+func cadenceShort(m int32) string {
+	switch {
+	case m > 0 && m%1440 == 0:
+		return fmt.Sprintf("%dd", m/1440)
+	case m > 0 && m%60 == 0 && m >= 120:
+		return fmt.Sprintf("%dh", m/60)
+	default:
+		return fmt.Sprintf("%dm", m)
+	}
+}
+
+func cadenceLong(m int32) string {
+	switch {
+	case m > 0 && m%60 == 0 && m >= 120:
+		return fmt.Sprintf("%d hours", m/60)
+	case m == 1:
+		return "1 minute"
+	default:
+		return fmt.Sprintf("%d minutes", m)
+	}
+}
+
+// cadenceOptions are the presets plus the current interval when it is not
+// one of them.
+func cadenceOptions(current int32) []components.SelectOption {
+	var out []components.SelectOption
+	found := false
+	for _, m := range cadencePresets {
+		if m == current {
+			found = true
+		}
+		out = append(out, components.SelectOption{Value: strconv.Itoa(int(m)), Label: cadenceLong(m)})
+	}
+	if !found {
+		out = append([]components.SelectOption{{Value: strconv.Itoa(int(current)), Label: cadenceLong(current)}}, out...)
+	}
+	return out
+}
+
+func volumeTypeOptions() []components.RadioCardOption {
+	return []components.RadioCardOption{
+		{Value: "bind", Label: "Bind: folder on the host", Description: "Under the deployment's data folder. Easy to inspect and copy by hand."},
+		{Value: "named", Label: "Named: Docker volume", Description: "Docker stores it. Survives image changes; browse it with docker only."},
+	}
+}
+
+// containerPathHint explains a nested mount when no error is set.
+func (d ConfigVolumesEditorData) containerPathHint(i int) string {
+	if o, ok := d.outerVolume(i); ok {
+		return fmt.Sprintf("Inside the %s volume (%s). Files here would come from %s, not %s.", o.Name, path.Clean(o.ContainerPath), volumeRowTitle(d.Volumes[i]), o.Name)
+	}
+	return "Where the server sees this volume. Absolute, and not inside another volume."
+}
+
+// ConfigVolumesEditorPage renders the volumes editor in the workspace shell.
+templ ConfigVolumesEditorPage(data ConfigVolumesEditorData) {
+	@components.WorkspaceLayout(components.WorkspaceData{Layout: data.Layout, Active: components.SectionGames}) {
+		@components.LevelPath(volumesLevelPath(data.Game, data.Config))
+		<div class="flex flex-wrap items-center gap-3 mb-4">
+			<span class="flex items-center gap-2 text-xs text-base-content/70">
+				@components.LevelDot(components.LevelConfig)
+				Config
+			</span>
+			<h1 class="text-2xl font-semibold">{ data.Config.GetName() } volumes</h1>
+			@volumesVersion(data, false)
+			<div class="ml-auto flex gap-2">
+				@components.UnsupportedControl("History")
+			</div>
+		</div>
+		@ConfigVolumesEditorForm(data)
+		<p class="mt-4 text-sm text-base-content/70">Each deployment gets its own copy of every volume. All volumes and their backup schedules save together as one version. Deleting a volume never deletes its data.</p>
+	}
+}
+
+// volumesVersion is the header's saved-version label; oob re-renders it
+// beside a swapped form.
+templ volumesVersion(data ConfigVolumesEditorData, oob bool) {
+	<span
+		id={ VolumesVersionID }
+		class="text-sm text-base-content/70"
+		if oob {
+			hx-swap-oob="true"
+		}
 	>
-		<div class="card-body gap-3">
-			<input type="hidden" name={ volumeField(i, "volume_id") } value={ fmt.Sprint(v.VolumeID) }/>
-			if v.VolumeID != 0 {
-				<input type="hidden" name={ volumeField(i, "saved_name") } value={ v.SavedName }/>
-				<input type="hidden" name={ volumeField(i, "saved_type") } value={ v.SavedType }/>
-			}
-			<input type="hidden" name={ volumeField(i, "backup_config_id") } value={ fmt.Sprint(v.BackupConfigID) }/>
+		if data.Frame.Version > 0 {
+			v{ strconv.FormatInt(data.Frame.Version, 10) }
+		}
+	</span>
+}
+
+// ConfigVolumesEditorFragment is the form swapped in after a post or
+// discard, plus the header version out of band.
+templ ConfigVolumesEditorFragment(data ConfigVolumesEditorData) {
+	@ConfigVolumesEditorForm(data)
+	@volumesVersion(data, true)
+}
+
+// ConfigVolumesEditorForm is the editor scope's form, swapped in place on
+// save and discard.
+templ ConfigVolumesEditorForm(data ConfigVolumesEditorData) {
+	@components.EditorFrame(data.Frame) {
+		<div role="alert" class="alert alert-soft alert-error mb-3 text-sm" data-volumes-overlap-alert hidden>
+			<span data-volumes-overlap-message></span>
+		</div>
+		<div data-volumes-editor>
+			@components.EditorLayout(data.layout())
+		</div>
+		@volumesOverlapGuard()
+	}
+}
+
+// volumeDetail is one volume's form; every volume's fields stay in the
+// form so the whole scope posts together.
+templ volumeDetail(data ConfigVolumesEditorData, i int, v VolumeEditorRow) {
+	<fieldset
+		class="card bg-base-100 border border-base-300"
+		data-volume-row={ strconv.Itoa(i) }
+		data-volume-new={ strconv.FormatBool(v.VolumeID == 0) }
+	>
+		<input type="hidden" name={ volumeField(i, "volume_id") } value={ strconv.FormatInt(v.VolumeID, 10) }/>
+		if v.VolumeID != 0 {
+			<input type="hidden" name={ volumeField(i, "saved_name") } value={ v.SavedName }/>
+			<input type="hidden" name={ volumeField(i, "saved_type") } value={ v.SavedType }/>
+		}
+		<input type="hidden" name={ volumeField(i, "backup_config_id") } value={ strconv.FormatInt(v.BackupConfigID, 10) }/>
+		<div class="card-body gap-4">
 			<div class="flex flex-wrap items-center gap-2">
-				@components.LevelDot(components.LevelVolume)
-				<span class="font-semibold">{ volumeRowTitle(v) }</span>
-				if v.VolumeID == 0 && v.Name != "" {
+				<h2 class="card-title">{ volumeRowTitle(v) }</h2>
+				@components.SourceBadgeShort(components.SourceConfig)
+				if v.VolumeID == 0 {
 					<span class="badge badge-sm badge-soft badge-info">New</span>
 				}
-				if v.ReadOnly {
-					<span class="badge badge-sm badge-ghost">Read-only</span>
+				if v.Removed {
+					<span class="badge badge-sm badge-soft badge-error">Deleted on save</span>
 				}
-				if v.VolumeID != 0 {
-					<label class="label ml-auto text-sm">
-						<input type="checkbox" class="checkbox checkbox-sm checkbox-error" name={ volumeField(i, "remove") } checked?={ v.Removed }/>
-						Remove volume
-					</label>
-				}
-			</div>
-			<div class="grid gap-3 md:grid-cols-2">
-				<label class="form-control">
-					<span class="label-text">Name</span>
-					<input type="text" class="input input-sm input-bordered" name={ volumeField(i, "name") } value={ v.Name } data-volume-name/>
+				<div class="ml-auto">
 					if v.VolumeID != 0 {
-						<span class="label-text-alt text-base-content/60">Renaming moves where the data lives.</span>
+						<button type="submit" name={ components.EditorOpField } value={ VolumeRevertOp(i) } class="btn btn-sm btn-ghost" data-volume-revert>Revert changes</button>
+					} else {
+						<button type="submit" name={ components.EditorOpField } value={ VolumeRevertOp(i) } class="btn btn-sm btn-ghost" data-volume-revert>Discard new volume</button>
 					}
-				</label>
-				<label class="form-control">
-					<span class="label-text">Description</span>
-					<input type="text" class="input input-sm input-bordered" name={ volumeField(i, "description") } value={ v.Description }/>
-				</label>
-				<label class="form-control">
-					<span class="label-text">Container path</span>
-					<input type="text" class="input input-sm input-bordered font-mono" name={ volumeField(i, "container_path") } value={ v.ContainerPath } placeholder="/data" data-volume-container-path/>
-				</label>
-				<label class="form-control">
-					<span class="label-text">Type</span>
-					<select class="select select-sm select-bordered" name={ volumeField(i, "volume_type") } data-volume-type>
-						<option value="bind" selected?={ v.VolumeType != "named" }>Bind: folder on the host</option>
-						<option value="named" selected?={ v.VolumeType == "named" }>Named: Docker volume</option>
-					</select>
-				</label>
-				<label class="form-control">
-					<span class="label-text">Host subfolder</span>
-					<input type="text" class="input input-sm input-bordered font-mono" name={ volumeField(i, "host_subpath") } value={ v.HostSubpath }/>
-					<span class="label-text-alt text-base-content/60">Bind volumes only. Defaults to the name.</span>
-				</label>
-				<label class="label gap-2 self-end">
-					<input type="checkbox" class="checkbox checkbox-sm" name={ volumeField(i, "read_only") } checked?={ v.ReadOnly }/>
-					Read-only
-				</label>
+				</div>
+			</div>
+			<div class="grid md:grid-cols-2 gap-4">
+				@components.TextField(components.Field{Label: "Name", Name: volumeField(i, "name"), ID: volumeFieldID(i, "name"), Value: v.Name, Mono: true, Placeholder: "e.g. world", Hint: volumeNameHint(v), Error: data.fieldError(volumeField(i, "name"))})
+				@components.TextField(components.Field{Label: "Description", Name: volumeField(i, "description"), ID: volumeFieldID(i, "description"), Value: v.Description, Error: data.fieldError(volumeField(i, "description"))})
+			</div>
+			<div data-volume-container-path-field>
+				@components.TextField(components.Field{Label: "Container path", Name: volumeField(i, "container_path"), ID: volumeFieldID(i, "container_path"), Value: v.ContainerPath, Mono: true, Placeholder: "/data", Hint: data.containerPathHint(i), Error: data.fieldError(volumeField(i, "container_path"))})
+			</div>
+			@components.RadioCards(components.Field{Label: "Type", Name: volumeField(i, "volume_type"), ID: volumeFieldID(i, "type"), Value: normalizedType(v.VolumeType), Error: data.fieldError(volumeField(i, "volume_type"))}, volumeTypeOptions())
+			<div class="grid md:grid-cols-2 gap-4 items-start">
+				@components.TextField(components.Field{Label: "Host subfolder", Name: volumeField(i, "host_subpath"), ID: volumeFieldID(i, "host_subpath"), Value: v.HostSubpath, Mono: true, Hint: "Bind volumes only. Defaults to the name.", Error: data.fieldError(volumeField(i, "host_subpath"))})
+				<div class="pt-6">
+					@components.ToggleField(components.Field{Label: "Read-only", Name: volumeField(i, "read_only"), ID: volumeFieldID(i, "read_only"), Value: "true", Hint: "The server can read this volume but not write to it."}, v.ReadOnly)
+				</div>
 			</div>
 			if v.VolumeID != 0 {
-				@volumeIdentityAck(i, v)
+				@volumeIdentityAck(data, i, v)
 			}
 			if v.VolumeID == 0 && v.NeedsReattachAck {
 				<div role="alert" class="alert alert-soft alert-warning text-sm" data-volume-reattach-ack>
 					<input type="hidden" name={ volumeField(i, "needs_reattach_ack") } value="true"/>
-					<label class="label gap-2">
+					<label class="flex items-start gap-3">
 						<input type="checkbox" class="checkbox checkbox-sm" name={ volumeField(i, "reattach_ack") } checked?={ v.ReattachAck }/>
-						A deleted volume named { v.Name } exists. Saving reattaches its existing data.
+						<span>A deleted volume named <span class="font-mono">{ v.Name }</span> exists. Saving reattaches its existing data.</span>
 					</label>
 				</div>
 			}
-			@volumeBackupSchedule(i, v, actions)
+			@volumeBackupSchedule(data, i, v)
+			<div class="space-y-2">
+				<div class="flex flex-wrap items-center gap-2">
+					<h3 class="font-semibold">Where the data lives</h3>
+					@components.UnsupportedControl("Browse files")
+				</div>
+				<p class="text-sm text-base-content/70">Browse, restore, copy and wipe are per deployment, on each deployment's Settings tab.</p>
+			</div>
+			if v.VolumeID != 0 {
+				<div class="border-t border-base-300 pt-3 flex flex-wrap items-center gap-3 text-sm">
+					<span class="text-base-content/70">Removes the mount from this config as a new version. The data stays on each host.</span>
+					<div class="ml-auto">
+						@components.ToggleField(components.Field{Label: "Delete volume on save", Name: volumeField(i, "remove"), ID: volumeFieldID(i, "remove"), Value: "true"}, v.Removed)
+					</div>
+				</div>
+			}
 		</div>
 	</fieldset>
 }
 
+func normalizedType(t string) string {
+	if t == "named" {
+		return "named"
+	}
+	return "bind"
+}
+
+func volumeNameHint(v VolumeEditorRow) string {
+	if v.VolumeID != 0 {
+		return "Renaming moves where the data lives."
+	}
+	return "Names this volume's folder on each host."
+}
+
 // volumeIdentityAck asks what happens to a saved volume's data when its
 // name or type changes; only "start empty" is offered.
-templ volumeIdentityAck(i int, v VolumeEditorRow) {
+templ volumeIdentityAck(data ConfigVolumesEditorData, i int, v VolumeEditorRow) {
 	<div
 		role="alert"
-		class="alert alert-soft alert-warning text-sm"
+		class="alert alert-soft alert-warning items-start"
 		data-volume-identity-ack
 		data-saved-name={ v.SavedName }
 		data-saved-type={ v.SavedType }
 		hidden?={ !v.NeedsIdentityAck }
 	>
-		<div class="w-full">
-			<p class="font-semibold">The existing { v.SavedName } data will not follow this change.</p>
+		<div class="w-full space-y-3 text-sm">
+			<p class="font-semibold">The existing { v.SavedName } data will not follow this change</p>
 			<p>Each deployment will use a new, empty location. The old data stays on the host and is not cleaned up.</p>
-			<label class="label gap-2 mt-2">
-				<input type="radio" class="radio radio-sm" name={ volumeField(i, "identity_ack") } value="start_empty" checked?={ v.IdentityAck }/>
-				Start empty (old data kept on host)
-			</label>
-			<div class="mt-1">
+			<div class="flex items-start gap-3">
 				@components.UnsupportedControl("Move existing data to the new location")
 			</div>
+			<label class="flex items-start gap-3">
+				<input type="radio" class="radio radio-sm" name={ volumeField(i, "identity_ack") } value="start_empty" checked?={ v.IdentityAck }/>
+				<span><span class="font-medium">Start empty (old data kept on host)</span><span class="block text-base-content/70">Deployments get a fresh { volumeRowTitle(v) } on next start.</span></span>
+			</label>
+			if data.fieldError(volumeField(i, "identity_ack")) != "" {
+				<p class="text-error">{ data.fieldError(volumeField(i, "identity_ack")) }</p>
+			}
 		</div>
 	</div>
 }
 
-templ volumeBackupSchedule(i int, v VolumeEditorRow, actions []VolumeActionChoice) {
-	<details class="collapse collapse-arrow border border-base-300 bg-base-200/40" open?={ v.HasBackup }>
-		<summary class="collapse-title text-sm font-medium">
-			Backup schedule
+templ volumeBackupSchedule(data ConfigVolumesEditorData, i int, v VolumeEditorRow) {
+	<div class="rounded-box border border-base-300 p-3 space-y-3" data-volume-backup>
+		<div class="flex flex-wrap items-center gap-3">
+			<h3 class="font-semibold">Backup schedule</h3>
 			if v.HasBackup {
-				<span class="badge badge-sm badge-soft badge-info ml-2">Every { fmt.Sprint(v.CadenceMinutes) }m</span>
+				<span class="badge badge-sm badge-soft badge-success">Every { cadenceShort(v.CadenceMinutes) }</span>
 			} else {
-				<span class="badge badge-sm badge-ghost ml-2">No backup</span>
+				<span class="badge badge-sm badge-ghost">No backup</span>
 			}
-		</summary>
-		<div class="collapse-content grid gap-3">
-			<label class="label gap-2">
-				<input type="checkbox" class="checkbox checkbox-sm" name={ volumeField(i, "has_backup") } checked?={ v.HasBackup }/>
-				Back up this volume
-			</label>
-			<div class="grid gap-3 md:grid-cols-3">
-				<label class="form-control">
-					<span class="label-text">Every (minutes)</span>
-					<input type="number" min="1" class="input input-sm input-bordered" name={ volumeField(i, "cadence_minutes") } value={ fmt.Sprint(v.CadenceMinutes) }/>
-				</label>
-				<label class="form-control">
-					<span class="label-text">Path inside the volume</span>
-					<input type="text" class="input input-sm input-bordered font-mono" name={ volumeField(i, "backup_path") } value={ v.BackupPath }/>
-				</label>
-				<label class="label gap-2 self-end">
-					<input type="checkbox" class="checkbox checkbox-sm" name={ volumeField(i, "backup_enabled") } checked?={ v.BackupEnabled }/>
-					Enabled
-				</label>
-			</div>
-			<div>
-				<span class="label-text">Before each backup, run in order</span>
-				<ol class="list-decimal ml-5 grid gap-1 mt-1" data-volume-pre-backup-actions>
-					for _, id := range v.PreBackupActionIDs {
-						<li>
-							@preBackupActionSelect(i, id, actions)
-						</li>
-					}
-					<li>
-						@preBackupActionSelect(i, 0, actions)
-					</li>
-				</ol>
-				<span class="label-text-alt text-base-content/60">Pick "None" to remove a step. Choices are this config's actions.</span>
+			<div class="ml-auto flex flex-wrap items-center gap-4">
+				@components.ToggleField(components.Field{Label: "Back up this volume", Name: volumeField(i, "has_backup"), ID: volumeFieldID(i, "has_backup"), Value: "true"}, v.HasBackup)
+				@components.ToggleField(components.Field{Label: "Enabled", Name: volumeField(i, "backup_enabled"), ID: volumeFieldID(i, "backup_enabled"), Value: "true"}, v.BackupEnabled)
 			</div>
 		</div>
-	</details>
+		<div class="grid md:grid-cols-2 gap-4">
+			@components.SelectField(components.Field{Label: "Every", Name: volumeField(i, "cadence_minutes"), ID: volumeFieldID(i, "cadence_minutes"), Value: strconv.Itoa(int(v.CadenceMinutes)), Error: data.fieldError(volumeField(i, "cadence_minutes"))}, cadenceOptions(v.CadenceMinutes))
+			@components.TextField(components.Field{Label: "Path inside the volume", Name: volumeField(i, "backup_path"), ID: volumeFieldID(i, "backup_path"), Value: v.BackupPath, Mono: true, Hint: "Relative. . backs up the whole volume.", Error: data.fieldError(volumeField(i, "backup_path"))})
+		</div>
+		<div class="space-y-2">
+			<div class="flex items-center gap-2">
+				<h4 class="text-sm font-medium">Before each backup, run in order</h4>
+				<a href={ templ.SafeURL(components.ConfigActionsEditorURL(data.gameID(), data.configID())) } class="btn btn-sm btn-ghost ml-auto">Edit action definitions</a>
+			</div>
+			@components.OrderedList(components.OrderedListData{
+				Name:       VolumeStepsListName(i),
+				Reorder:    true,
+				Remove:     true,
+				ItemNoun:   "step",
+				EmptyLabel: "No steps. The backup runs without preparing the server.",
+			}, volumeStepItems(data, i, v))
+			<div class="flex flex-wrap items-center gap-2">
+				<select class="select select-sm w-64" name={ volumeField(i, "pre_backup_action_ids") } aria-label="Add a pre-backup step" data-volume-add-step>
+					<option value="" selected>Add an action…</option>
+					for _, a := range data.Actions {
+						<option value={ strconv.FormatInt(a.ActionID, 10) }>{ a.Name } ({ components.SourceLabel(a.Source) })</option>
+					}
+				</select>
+				<button type="submit" name={ components.EditorOpField } value={ components.ListOpValue(VolumeStepsListName(i), components.ListOpAdd, 0) } class="btn btn-sm btn-soft btn-primary">Add step</button>
+			</div>
+		</div>
+		<div class="flex flex-wrap items-center gap-2 border-t border-base-300 pt-3 text-sm">
+			@components.UnsupportedControl("Add another schedule")
+			<span class="text-base-content/70">For example hourly saves plus a daily full copy.</span>
+		</div>
+	</div>
 }
 
-templ preBackupActionSelect(i int, selected int64, actions []VolumeActionChoice) {
-	<select class="select select-sm select-bordered" name={ volumeField(i, "pre_backup_action_ids") }>
-		<option value="" selected?={ selected == 0 }>None</option>
-		if selected != 0 && !hasActionChoice(actions, selected) {
-			<option value={ fmt.Sprint(selected) } selected>{ actionChoiceLabel(actions, selected) }</option>
-		}
-		for _, a := range actions {
-			<option value={ fmt.Sprint(a.ActionID) } selected?={ a.ActionID == selected }>{ a.Name } ({ components.SourceLabel(a.Source) })</option>
-		}
-	</select>
-}
-
-func hasActionChoice(actions []VolumeActionChoice, id int64) bool {
-	for _, a := range actions {
-		if a.ActionID == id {
-			return true
+func volumeStepItems(data ConfigVolumesEditorData, i int, v VolumeEditorRow) []components.OrderedListItem {
+	out := make([]components.OrderedListItem, len(v.PreBackupActionIDs))
+	for j, id := range v.PreBackupActionIDs {
+		out[j] = components.OrderedListItem{
+			Key:  fmt.Sprintf("step-%d-%d", i, j),
+			Body: volumeStepBody(data, i, j, id),
 		}
 	}
-	return false
+	return out
+}
+
+templ volumeStepBody(data ConfigVolumesEditorData, i, j int, id int64) {
+	<input type="hidden" name={ volumeField(i, "pre_backup_action_ids") } value={ strconv.FormatInt(id, 10) }/>
+	<span class="flex flex-wrap items-center gap-2 text-sm min-h-8" data-volume-step={ strconv.FormatInt(id, 10) }>
+		<span class="text-base-content/70">{ strconv.Itoa(j + 1) }.</span>
+		<span class="font-medium">{ actionChoiceLabel(data.Actions, id) }</span>
+		if src, ok := actionChoiceSource(data.Actions, id); ok {
+			@components.SourceBadgeShort(src)
+		}
+	</span>
 }
 
 // volumesOverlapGuard disables Save while two volumes' container paths are
@@ -320,9 +562,9 @@ templ volumesOverlapGuard() {
     const rows = [];
     form.querySelectorAll('[data-volume-row]').forEach(function(row) {
       const removed = row.querySelector('input[name$=".remove"]');
-      const pathEl = row.querySelector('[data-volume-container-path]');
-      const nameEl = row.querySelector('[data-volume-name]');
-      const typeEl = row.querySelector('[data-volume-type]');
+      const pathEl = row.querySelector('input[name$=".container_path"]');
+      const nameEl = row.querySelector('input[name$=".name"]');
+      const typeEl = row.querySelector('input[name$=".volume_type"]:checked');
       const ack = row.querySelector('[data-volume-identity-ack]');
       if (ack && nameEl && typeEl) {
         const changed = nameEl.value.trim() !== ack.getAttribute('data-saved-name') || typeEl.value !== ack.getAttribute('data-saved-type');

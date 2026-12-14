@@ -23,7 +23,10 @@ func volumesFixtureData() pages.ConfigVolumesEditorData {
 	u := components.ConfigVolumesEditorURL(1, 11)
 	return pages.ConfigVolumesEditorData{
 		Layout: components.LayoutData{Title: "vanilla volumes - Valheim", Active: "games", User: fixtureUser, Servers: gamesFixtureServers},
-		Game:   &manmanpb.Game{GameId: 1, Name: "Valheim"},
+		Game:     &manmanpb.Game{GameId: 1, Name: "Valheim"},
+		GameID:   1,
+		ConfigID: 11,
+		Selected: pages.VolumeKeyForID(2),
 		Config: &manmanpb.GameConfig{ConfigId: 11, GameId: 1, Name: "vanilla"},
 		Frame: components.EditorFrameData{
 			Scope: "config:11:volumes", Version: 9, SaveURL: u, DiscardURL: u,
