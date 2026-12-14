@@ -34,6 +34,7 @@ var supportedControlExceptions = []string{
 // deferred operation.
 var supportedControlAttrs = []string{
 	"data-backup-download", // a completed backup run's snapshot download
+	"data-copy",            // clipboard copy of a value shown beside it
 }
 
 // unsupportedFixtures lists every M10 page and state the scan covers.
@@ -95,6 +96,18 @@ var unsupportedFixtures = []unsupportedFixture{
 	{"connect address", func() templ.Component {
 		return components.ConnectAddressDisplay(components.ConnectAddressView{
 			Addresses: []components.ConnectAddress{{Address: "203.0.113.5:2456", Port: 2456, Protocol: "UDP"}},
+		})
+	}},
+	{"deployment header with password", func() templ.Component {
+		return components.DeploymentHeader(components.DeploymentHeaderData{
+			SGCID: 1, Name: "vanilla on host-01", Latest: &manmanpb.Session{Status: "running"}, Password: "pw",
+			Connect: components.ConnectAddressView{Addresses: []components.ConnectAddress{{Address: "203.0.113.5:2456", Protocol: "UDP"}}},
+		})
+	}},
+	{"deployment rail", func() templ.Component {
+		return components.DeploymentRail(components.DeploymentRailData{
+			Status: "running", Links: components.DeploymentQuickLinks(1, 2, 3, 4),
+			LastBackup: &components.RailBackup{Status: "completed", URL: components.BackupsURL()},
 		})
 	}},
 }
