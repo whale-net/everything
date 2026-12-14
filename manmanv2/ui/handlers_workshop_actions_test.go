@@ -180,6 +180,82 @@ func TestWorkshopInstallActions_NonHTMXRedirectsToInstallsTab(t *testing.T) {
 	assert.Equal(t, "/workshop?tab=installs", w.Header().Get("Location"))
 }
 
+// A non-htmx action keeps the game the form posted.
+func TestWorkshopInstallActions_NonHTMXRedirectKeepsGame(t *testing.T) {
+	app, _ := workshopActionsApp()
+	w := postWorkshopAction(t, app.handleRemoveInstallation, "/workshop/remove", url.Values{"deployment_id": {"7"}, "installation_id": {"100"}, "game_id": {"1"}}, false)
+	assert.Equal(t, http.StatusSeeOther, w.Code)
+	assert.Equal(t, "/workshop?tab=installs&game_id=1", w.Header().Get("Location"))
+}
+
+// A failed card action shows on the card and as a toast too.
+func TestWorkshopInstallActions_ErrorAlsoToasts(t *testing.T) {
+	app, f := workshopActionsApp()
+	f.actionErr = status.Error(codes.Unavailable, "host offline")
+	w := postWorkshopAction(t, app.handleRemoveInstallation, "/workshop/remove", url.Values{"deployment_id": {"7"}, "installation_id": {"100"}}, true)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "data-workshop-action-error")
+	assert.Contains(t, w.Header().Get("HX-Trigger"), "Remove failed")
+}
+
+// workshopRetryAllApp adds deployment 8 of Vanilla with a failed and an
+// installed addon beside deployment 7's failed install.
+func workshopRetryAllApp() (*App, *fakeWorkshopActionsClient) {
+	workshop, api := buildWorkshopTabsFixture()
+	workshop.installations[8] = []*manmanpb.WorkshopInstallation{
+		{InstallationId: 101, SgcId: 8, AddonId: 11, Status: "failed"},
+		{InstallationId: 102, SgcId: 8, AddonId: 10, Status: "installed"},
+	}
+	api.deployments = append(api.deployments, &manmanpb.ServerGameConfig{ServerGameConfigId: 8, ServerId: 4, GameConfigId: 3})
+	f := &fakeWorkshopActionsClient{fakeWorkshopPageClient: workshop}
+	return &App{grpc: &ControlClient{api: api, workshop: f}}, f
+}
+
+// Retry all failed resets every failed install of the game, and only those,
+// then swaps the tab back with a toast.
+func TestWorkshopRetryAllFailed_ResetsEveryFailedInstall(t *testing.T) {
+	app, f := workshopRetryAllApp()
+	w := postWorkshopAction(t, app.handleResetInstallation, "/workshop/reset", url.Values{"all_failed": {"1"}, "game_id": {"1"}}, true)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.ElementsMatch(t, []int64{100, 101}, f.resets)
+	assert.True(t, strings.HasPrefix(strings.TrimSpace(w.Body.String()), `<div id="workshop-tab-panel"`), w.Body.String())
+	assert.Contains(t, w.Header().Get("HX-Trigger"), "Retrying 2 failed installs.")
+}
+
+// A failed retry is never hidden: it shows above the list and as a toast.
+func TestWorkshopRetryAllFailed_ErrorShownAboveList(t *testing.T) {
+	app, f := workshopRetryAllApp()
+	f.actionErr = status.Error(codes.FailedPrecondition, "host offline")
+	w := postWorkshopAction(t, app.handleResetInstallation, "/workshop/reset", url.Values{"all_failed": {"1"}, "game_id": {"1"}}, true)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "data-workshop-action-error>Could not retry 2 of 2 failed installs: host offline")
+	assert.Contains(t, w.Header().Get("HX-Trigger"), "Could not retry 2 of 2 failed installs")
+}
+
+func TestWorkshopRetryAllFailed_NothingFailed(t *testing.T) {
+	app, f := workshopRetryAllApp()
+	w := postWorkshopAction(t, app.handleResetInstallation, "/workshop/reset", url.Values{"all_failed": {"1"}, "game_id": {"5"}}, true)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Empty(t, f.resets)
+	assert.Contains(t, w.Header().Get("HX-Trigger"), "Nothing to retry")
+}
+
+// The legacy per-config installations page lands on the Installs tab with
+// that deployment open.
+func TestHandleWorkshopInstallations_RedirectsToInstallsTab(t *testing.T) {
+	app, _ := workshopActionsApp()
+	for q, want := range map[string]string{
+		"config_id=7":     "/workshop?tab=installs&deployment_id=7",
+		"deployment_id=8": "/workshop?tab=installs&deployment_id=8",
+		"":                "/workshop?tab=installs",
+	} {
+		w := httptest.NewRecorder()
+		app.handleWorkshopInstallations(w, httptest.NewRequest(http.MethodGet, "/workshop/installations?"+q, nil))
+		assert.Equal(t, http.StatusSeeOther, w.Code, q)
+		assert.Equal(t, want, w.Header().Get("Location"), q)
+	}
+}
+
 // Plain (non-htmx) library edits land back on the library; a posted
 // same-site return_url is honoured and an off-site one is not.
 func TestWorkshopLibraryEdit_ReturnsToWorkspace(t *testing.T) {

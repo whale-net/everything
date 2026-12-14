@@ -45,44 +45,160 @@ func TestWorkshopTabPanel_TabStripMarksActiveTab(t *testing.T) {
 	}
 }
 
+// workshopInstallsFixture is Example Game with Vanilla on host-a holding an
+// installed (library), a failed (direct) and a downloading install, plus a
+// healthy Hardcore on host-b.
 func workshopInstallsFixture() WorkshopWorkspaceData {
 	return WorkshopWorkspaceData{
-		Tab: WorkshopTabInstalls,
+		Tab:            WorkshopTabInstalls,
+		FailedInstalls: 1,
 		Installs: WorkshopInstallsTabData{
-			AddonNames: map[int64]string{10: "Essential Map"},
-			Deployments: []WorkshopDeploymentInstalls{{
-				Deployment: &manmanpb.ServerGameConfig{ServerGameConfigId: 7, GameConfigId: 3, ServerId: 1},
-				ConfigName: "Vanilla",
-				GameName:   "Example Game",
-				ServerName: "host-a",
-				Installations: []*manmanpb.WorkshopInstallation{
-					{InstallationId: 100, AddonId: 10, Status: "installed", InstallationPath: "/data/maps/x"},
-					{InstallationId: 101, AddonId: 12, Status: "failed", ErrorMessage: "steamcmd timed out"},
-					{InstallationId: 102, AddonId: 10, Status: "downloading", ProgressPercent: 40},
+			Games:      []*manmanpb.Game{{GameId: 1, Name: "Example Game"}, {GameId: 5, Name: "Other Game"}},
+			GameID:     1,
+			AddonNames: map[int64]string{10: "Essential Map", 13: "Plant Everything"},
+			Deployments: []WorkshopDeploymentInstalls{
+				{
+					Deployment: &manmanpb.ServerGameConfig{ServerGameConfigId: 7, GameConfigId: 3, ServerId: 1},
+					ConfigName: "Vanilla",
+					ServerName: "host-a",
+					Installations: []*manmanpb.WorkshopInstallation{
+						{InstallationId: 100, AddonId: 10, Status: "installed", InstallationPath: "/data/maps/x"},
+						{InstallationId: 101, AddonId: 12, Status: "failed", ErrorMessage: "steamcmd timed out"},
+						{InstallationId: 102, AddonId: 13, Status: "downloading", ProgressPercent: 40},
+					},
+					Sources:           map[int64]WorkshopInstallSource{10: {LibraryID: 2, Name: "Essential Maps"}, 13: {LibraryID: 2, Name: "Essential Maps"}},
+					InstallableAddons: []*manmanpb.WorkshopAddon{{AddonId: 11, Name: "Extra Map"}},
 				},
-				InstallableAddons: []*manmanpb.WorkshopAddon{{AddonId: 11, Name: "Extra Map"}},
-			}},
+				{
+					Deployment:    &manmanpb.ServerGameConfig{ServerGameConfigId: 8, GameConfigId: 4, ServerId: 2},
+					ConfigName:    "Hardcore",
+					ServerName:    "host-b",
+					Installations: []*manmanpb.WorkshopInstallation{{InstallationId: 200, AddonId: 10, Status: "installed"}},
+				},
+			},
 		},
 	}
+}
+
+// installsCard returns the rendered card of one deployment.
+func installsCard(t *testing.T, body string, deploymentID string) string {
+	t.Helper()
+	attr := strings.Index(body, `data-deployment-id="`+deploymentID+`"`)
+	if attr < 0 {
+		t.Fatalf("no card for deployment %s in: %s", deploymentID, body)
+	}
+	start := strings.LastIndex(body[:attr], "<div")
+	next := strings.Index(body[attr+1:], `data-deployment-id="`)
+	if next < 0 {
+		return body[start:]
+	}
+	return body[start : attr+1+next]
 }
 
 func TestWorkshopInstallsTab_RendersDeploymentInstalls(t *testing.T) {
 	body := renderPage(t, WorkshopTabPanel(workshopInstallsFixture()))
 
 	for _, want := range []string{
-		"Vanilla", "host-a", "Example Game",
+		"Vanilla", "on host-a",
 		"Essential Map", "Addon #12", // unknown addon id falls back
 		"steamcmd timed out", "40%", "/data/maps/x",
 		"1 failed", "1 installing", "1 installed",
 		`href="/deployments/7"`,
+		"<th>From</th>",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expected %q in Installs tab, got: %s", want, body)
 		}
 	}
-	// The panel reloads itself after an install/remove/reset round trip.
-	if !strings.Contains(body, `hx-trigger="workshopInstallsChanged from:body"`) {
-		t.Errorf("expected the Installs panel to reload on workshopInstallsChanged, got: %s", body)
+	// The panel reloads itself, on its game, after an install/remove/reset round trip.
+	if !strings.Contains(body, `hx-trigger="workshopInstallsChanged from:body"`) || !strings.Contains(body, `hx-get="/workshop?tab=installs&amp;game_id=1"`) {
+		t.Errorf("expected the Installs panel to reload its game on workshopInstallsChanged, got: %s", body)
+	}
+}
+
+// The header carries a game selector that swaps the panel and Retry all
+// failed for the selected game, both with a pending indicator.
+func TestWorkshopInstallsTab_GameSelectorAndRetryAllFailed(t *testing.T) {
+	body := renderPage(t, WorkshopTabPanel(workshopInstallsFixture()))
+	for _, want := range []string{
+		`<select name="game_id"`, `<option value="1" selected>Example Game</option>`, `<option value="5">Other Game</option>`,
+		`<input type="hidden" name="tab" value="installs">`,
+		`id="workshop-installs-pending"`,
+		`name="all_failed" value="1"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in Installs header, got: %s", want, body)
+		}
+	}
+	retry := body[strings.LastIndex(body[:strings.Index(body, "data-workshop-retry-all")], "<form"):]
+	retry = retry[:strings.Index(retry, "</form>")]
+	for _, want := range []string{`hx-post="/workshop/reset"`, `hx-indicator="#workshop-installs-pending"`, `hx-target="#workshop-tab-panel"`, `name="game_id" value="1"`, "Retry all failed"} {
+		if !strings.Contains(retry, want) {
+			t.Errorf("Retry all failed form missing %q: %s", want, retry)
+		}
+	}
+	if strings.Contains(retry, "disabled") {
+		t.Errorf("Retry all failed must be enabled with a failed install: %s", retry)
+	}
+
+	healthy := workshopInstallsFixture()
+	healthy.Installs.Deployments = healthy.Installs.Deployments[1:]
+	body = renderPage(t, WorkshopTabPanel(healthy))
+	if !strings.Contains(body, `disabled title="Nothing has failed">Retry all failed`) {
+		t.Errorf("Retry all failed must be disabled with nothing failed, got: %s", body)
+	}
+}
+
+// From names the library an addon comes from, linking to it, or Direct install.
+func TestWorkshopInstallsTab_FromColumn(t *testing.T) {
+	card := installsCard(t, renderPage(t, WorkshopTabPanel(workshopInstallsFixture())), "7")
+	if n := strings.Count(card, `<a href="/workshop?game_id=1&amp;library_id=2" class="badge badge-sm badge-soft badge-primary">Essential Maps</a>`); n != 2 {
+		t.Errorf("expected 2 library From badges linking to Essential Maps, got %d: %s", n, card)
+	}
+	if n := strings.Count(card, ">Direct install</span>"); n != 1 {
+		t.Errorf("expected 1 Direct install badge (addon 12), got %d: %s", n, card)
+	}
+}
+
+// A deployment with a failed install has an error border and stays open;
+// a healthy one folds to its summary with Show.
+func TestWorkshopInstallsTab_ErrorBorderAndHealthyCollapsed(t *testing.T) {
+	body := renderPage(t, WorkshopTabPanel(workshopInstallsFixture()))
+	failed, healthy := installsCard(t, body, "7"), installsCard(t, body, "8")
+
+	if !strings.Contains(failed, "border-error/40") || strings.Contains(failed, "data-collapsed") || strings.Contains(failed, `x-show="open"`) {
+		t.Errorf("failed deployment must be open with an error border: %s", failed)
+	}
+	if strings.Contains(healthy, "border-error/40") || !strings.Contains(healthy, "border-base-300") {
+		t.Errorf("healthy deployment must not have an error border: %s", healthy)
+	}
+	for _, want := range []string{"data-collapsed", `x-data="{ open: false }"`, `x-show="open" x-cloak`, ">Show</button>", "1 installed"} {
+		if !strings.Contains(healthy, want) {
+			t.Errorf("healthy deployment must fold to its summary (%q): %s", want, healthy)
+		}
+	}
+
+	// Linked from the deployment page, or carrying an action error, it opens.
+	focused := workshopInstallsFixture()
+	focused.Installs.FocusDeploymentID = 8
+	if strings.Contains(installsCard(t, renderPage(t, WorkshopTabPanel(focused)), "8"), "data-collapsed") {
+		t.Errorf("the focused deployment must open even when healthy")
+	}
+	errored := workshopInstallsFixture()
+	errored.Installs.ActionDeploymentID, errored.Installs.ActionError = 8, "Remove failed: host offline"
+	card := installsCard(t, renderPage(t, WorkshopTabPanel(errored)), "8")
+	if strings.Contains(card, "data-collapsed") || !strings.Contains(card, "Remove failed: host offline") {
+		t.Errorf("a deployment with an action error must open and show it: %s", card)
+	}
+}
+
+// An error from a game-wide action (Retry all failed) shows above the list.
+func TestWorkshopInstallsTab_PanelErrorShown(t *testing.T) {
+	data := workshopInstallsFixture()
+	data.Installs.ActionError = "Could not retry 1 of 1 failed installs: host offline"
+	body := renderPage(t, WorkshopTabPanel(data))
+	if !strings.Contains(body, `role="alert" class="alert alert-error alert-soft text-sm" data-workshop-action-error>Could not retry 1 of 1 failed installs: host offline`) {
+		t.Errorf("expected the panel-level error alert, got: %s", body)
 	}
 }
 
@@ -101,22 +217,29 @@ func TestWorkshopInstallsTab_ControlsForEachInstallMutation(t *testing.T) {
 	if !strings.Contains(body, `name="deployment_id" value="7"`) {
 		t.Errorf("expected forms to carry the deployment id, got: %s", body)
 	}
-	// Results swap the tab panel in place rather than reloading blindly.
-	if strings.Contains(body, `hx-swap="none"`) || strings.Count(body, `hx-target="#workshop-tab-panel" hx-swap="outerHTML" class=`) < 1 {
-		t.Errorf("expected install controls to swap the tab panel in place, got: %s", body)
+	// Every mutation swaps the tab panel in place with the pending indicator.
+	if strings.Contains(body, `hx-swap="none"`) {
+		t.Errorf("install controls must not discard their response, got: %s", body)
 	}
-	// Retry (reset) only for the failed installation.
-	if n := strings.Count(body, `hx-post="/workshop/reset"`); n != 1 {
-		t.Errorf("expected exactly one Retry control (one failed install), got %d", n)
+	if n, want := strings.Count(body, `hx-indicator="#workshop-installs-pending"`), strings.Count(body, `hx-target="#workshop-tab-panel" `); n < 6 || n > want {
+		t.Errorf("expected every install mutation form to show pending (got %d of %d panel-targeting forms)", n, want)
 	}
+	// Retry (reset) for the failed installation plus Retry all failed.
+	if n := strings.Count(body, `hx-post="/workshop/reset"`); n != 2 {
+		t.Errorf("expected one row Retry and Retry all failed, got %d", n)
+	}
+	// Remove for settled installs (installed and failed), not running ones, and it confirms.
 	if n := strings.Count(body, `hx-post="/workshop/remove"`); n != 3 {
-		t.Errorf("expected one Remove control per installation (3), got %d", n)
+		t.Errorf("expected Remove on the 2 settled installs of Vanilla and 1 of Hardcore, got %d", n)
+	}
+	if !strings.Contains(body, `hx-confirm="Remove Essential Map from Vanilla?"`) {
+		t.Errorf("expected Remove to confirm first, got: %s", body)
 	}
 }
 
 func TestWorkshopInstallsTab_EmptyState(t *testing.T) {
 	body := renderPage(t, WorkshopTabPanel(WorkshopWorkspaceData{Tab: WorkshopTabInstalls}))
-	if !strings.Contains(body, "No deployments yet") {
+	if !strings.Contains(body, "No deployments of this game yet") {
 		t.Errorf("expected empty state, got: %s", body)
 	}
 }

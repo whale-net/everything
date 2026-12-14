@@ -380,6 +380,8 @@ func TestRetainedWorkshopAndAPISessionsEndpoints_NotRedirected(t *testing.T) {
 	}{
 		// A plain GET of the Search tab fragment lands on the Libraries tab.
 		{"/workshop/search", http.StatusSeeOther},
+		// The retired installations page lands on the Installs tab.
+		{"/workshop/installations", http.StatusSeeOther},
 		// Calls app.grpc unconditionally: real fixtures above back it to a
 		// normal 200 render.
 		{"/workshop/conflicts", http.StatusOK},
@@ -388,7 +390,6 @@ func TestRetainedWorkshopAndAPISessionsEndpoints_NotRedirected(t *testing.T) {
 		// absent, without ever reaching app.grpc.
 		{"/workshop/addon", http.StatusBadRequest},
 		{"/workshop/library-detail", http.StatusBadRequest},
-		{"/workshop/installations", http.StatusBadRequest},
 		{"/workshop/api/available-addons", http.StatusBadRequest},
 		{"/workshop/api/available-libraries", http.StatusBadRequest},
 		{"/workshop/api/presets-for-game", http.StatusBadRequest},

@@ -436,6 +436,103 @@ func TestHandleWorkshopPage_InstallsTab(t *testing.T) {
 	}
 }
 
+func (f *fakeWorkshopPageAPIClient) GetGameConfig(ctx context.Context, in *manmanpb.GetGameConfigRequest, opts ...grpc.CallOption) (*manmanpb.GetGameConfigResponse, error) {
+	for _, cfgs := range f.configs {
+		for _, c := range cfgs {
+			if c.ConfigId == in.GetConfigId() {
+				return &manmanpb.GetGameConfigResponse{Config: c}, nil
+			}
+		}
+	}
+	return nil, status.Error(codes.NotFound, "config not found")
+}
+
+// workshopInstallsSpread adds a healthy deployment 9 of Hardcore (config 4,
+// listed first) and a Bonus Maps addon installed directly through the
+// nested library on deployment 7.
+func workshopInstallsSpread() (*fakeWorkshopPageClient, *fakeWorkshopTabsAPIClient) {
+	workshop, api := buildWorkshopTabsFixture()
+	addon12 := &manmanpb.WorkshopAddon{AddonId: 12, GameId: 1, Name: "Bonus Map"}
+	workshop.addons = append(workshop.addons, addon12)
+	workshop.libraryAddons[3] = []*manmanpb.WorkshopAddon{addon12}
+	workshop.installations[7] = append(workshop.installations[7], &manmanpb.WorkshopInstallation{InstallationId: 103, SgcId: 7, AddonId: 12, Status: "installed"})
+	workshop.installations[9] = []*manmanpb.WorkshopInstallation{{InstallationId: 104, SgcId: 9, AddonId: 11, Status: "installed"}}
+	api.deployments = []*manmanpb.ServerGameConfig{
+		{ServerGameConfigId: 9, ServerId: 4, GameConfigId: 4},
+		{ServerGameConfigId: 7, ServerId: 4, GameConfigId: 3},
+	}
+	return workshop, api
+}
+
+// The Installs tab shows the first game's deployments with failed ones
+// first, names each addon's library (nested ones included) or Direct
+// install, and fills the tab's failed badge.
+func TestHandleWorkshopPage_InstallsTabSourcesOrderAndFailedBadge(t *testing.T) {
+	workshop, api := workshopInstallsSpread()
+	code, body := renderWorkshopTab(t, workshop, api, "tab=installs", true)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d; body: %s", code, body)
+	}
+	if !strings.Contains(body, `data-workshop-failed-installs>1 failed</span>`) {
+		t.Errorf("expected the Installs tab's failed badge, got: %s", body)
+	}
+	if i, j := strings.Index(body, `data-deployment-id="7"`), strings.Index(body, `data-deployment-id="9"`); i < 0 || j < 0 || i > j {
+		t.Errorf("expected the failed deployment 7 before healthy 9, got: %s", body)
+	}
+	for _, want := range []string{
+		`library_id=2" class="badge badge-sm badge-soft badge-primary">Essential Maps</a>`,
+		`library_id=3" class="badge badge-sm badge-soft badge-primary">Bonus Maps</a>`,
+		">Direct install</span>", // addon 11 on Hardcore, which has no library
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in From column, got: %s", want, body)
+		}
+	}
+}
+
+// game_id picks the game; deployment_id picks its game and opens it.
+func TestHandleWorkshopPage_InstallsTabGameSelection(t *testing.T) {
+	workshop, api := workshopInstallsSpread()
+	_, body := renderWorkshopTab(t, workshop, api, "tab=installs&game_id=5", true)
+	if !strings.Contains(body, `<option value="5" selected>Other Game</option>`) || strings.Contains(body, "data-deployment-id=") {
+		t.Errorf("game 5 has no deployments; expected it selected and empty, got: %s", body)
+	}
+	if strings.Contains(body, "data-workshop-failed-installs") {
+		t.Errorf("game 5 has no failed installs; expected no badge, got: %s", body)
+	}
+
+	api.games = []*manmanpb.Game{{GameId: 5, Name: "Other Game"}, {GameId: 1, Name: "Example Game"}}
+	_, body = renderWorkshopTab(t, workshop, api, "tab=installs&deployment_id=9", true)
+	if !strings.Contains(body, `<option value="1" selected>Example Game</option>`) {
+		t.Errorf("deployment 9 is Example Game's; expected it selected, got: %s", body)
+	}
+	start := strings.Index(body, `data-deployment-id="9"`)
+	if start < 0 || strings.Contains(body[start:], "data-collapsed") {
+		t.Errorf("the linked deployment must open, got: %s", body)
+	}
+}
+
+// The deployment rail's Mods row counts the deployment's installs and links
+// to it on the Installs tab; without a workshop client the row is hidden.
+func TestDeploymentRailMods(t *testing.T) {
+	workshop, api := workshopInstallsSpread()
+	workshop.installations[7] = append(workshop.installations[7], &manmanpb.WorkshopInstallation{InstallationId: 105, SgcId: 7, AddonId: 11, Status: "downloading"})
+	app := &App{grpc: &ControlClient{api: api, workshop: workshop}}
+	mods := app.deploymentRailMods(context.Background(), 1, 7)
+	if mods == nil {
+		t.Fatal("expected Mods for deployment 7")
+	}
+	if mods.Installed != 1 || mods.Failed != 1 || mods.Installing != 1 {
+		t.Errorf("Mods = %+v, want 1 installed, 1 failed, 1 installing", *mods)
+	}
+	if mods.URL != "/workshop?tab=installs&game_id=1&deployment_id=7" {
+		t.Errorf("Mods URL = %q", mods.URL)
+	}
+	if got := (&App{grpc: &ControlClient{api: api}}).deploymentRailMods(context.Background(), 1, 7); got != nil {
+		t.Errorf("expected no Mods row without a workshop client, got %+v", *got)
+	}
+}
+
 func TestHandleWorkshopPage_CacheTab(t *testing.T) {
 	workshop, api := buildWorkshopTabsFixture()
 	code, body := renderWorkshopTab(t, workshop, api, "tab=cache&addon_id=11", false)
