@@ -1,0 +1,97 @@
+"""OTA receive path: signed-image envelope, accept/reject policy, rollback state."""
+
+package(default_visibility = ["//visibility:public"])
+
+ESP32_COMPAT = [
+    "@platforms//os:none",
+    "//tools/firmware:cpu_xtensa",
+]
+
+cc_library(
+    name = "ota_policy",
+    srcs = ["ota_policy.cc"],
+    hdrs = ["ota_policy.h"],
+)
+
+cc_library(
+    name = "envelope",
+    srcs = ["envelope.cc"],
+    hdrs = ["envelope.h"],
+    deps = [":ota_policy"],
+)
+
+cc_library(
+    name = "receiver",
+    srcs = ["receiver.cc"],
+    hdrs = ["receiver.h"],
+    deps = [
+        ":envelope",
+        ":ota_policy",
+        "//firmware/network:sha256",
+    ],
+)
+
+cc_library(
+    name = "offer",
+    srcs = ["offer.cc"],
+    hdrs = ["offer.h"],
+)
+
+cc_test(
+    name = "offer_test",
+    srcs = ["offer_test.cc"],
+    deps = [
+        ":offer",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
+cc_library(
+    name = "updater",
+    srcs = ["updater.cc"],
+    hdrs = ["updater.h"],
+    deps = [
+        ":ota_policy",
+        ":receiver",
+    ],
+)
+
+# ESP32 glue: esp_ota slot writer, mbedtls verifier, HTTPS downloader, NVS store.
+cc_library(
+    name = "esp32_ota",
+    srcs = ["esp32_ota.cc"],
+    hdrs = ["esp32_ota.h"],
+    target_compatible_with = ESP32_COMPAT,
+    deps = [
+        ":offer",
+        ":updater",
+        "//firmware/network:signing_keys",
+        "//firmware/network:tls_gate",
+        "//firmware/network:trust_anchors",
+        "@arduino_esp32//:Preferences",
+        "@arduino_esp32//:WiFiClientSecure",
+        "@arduino_esp32//:core_lib",
+        "@pigweed//pw_log",
+    ],
+)
+
+cc_test(
+    name = "ota_policy_test",
+    srcs = ["ota_policy_test.cc"],
+    deps = [
+        ":ota_policy",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
+cc_test(
+    name = "updater_test",
+    srcs = ["updater_test.cc"],
+    deps = [
+        ":updater",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
