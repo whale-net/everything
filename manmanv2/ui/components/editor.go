@@ -5,6 +5,10 @@ import (
 	"time"
 )
 
+// OverwriteVersionField is posted by a conflict's "Overwrite with my draft"
+// button: the newer saved version the draft is saved over.
+const OverwriteVersionField = "overwrite_version"
+
 // EditorState is which save-safety state an editor scope renders in.
 type EditorState int
 

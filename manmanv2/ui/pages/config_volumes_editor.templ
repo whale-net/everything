@@ -358,9 +358,11 @@ templ volumesOverlapGuard() {
     check();
     if (form.getAttribute('data-volumes-overlap') === 'true') e.preventDefault();
   });
-  form.addEventListener('htmx:confirm', function(e) {
+  form.addEventListener('htmx:config:request', function(e) {
+    const ctx = e.detail && e.detail.ctx;
+    if (!ctx || ctx.sourceElement !== form) return;
     check();
-    if (form.getAttribute('data-volumes-overlap') === 'true' && e.detail && e.detail.verb === 'post') e.preventDefault();
+    if (form.getAttribute('data-volumes-overlap') === 'true' && ctx.request && ctx.request.method === 'POST') e.preventDefault();
   });
   check();
 })();

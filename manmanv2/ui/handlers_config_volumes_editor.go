@@ -67,7 +67,7 @@ func (app *App) renderConfigVolumesEditor(w http.ResponseWriter, r *http.Request
 	scope, err := app.grpc.GetGameConfigVolumeScope(ctx, configID)
 	if err != nil {
 		log.Printf("Error loading volume scope for config %d: %v", configID, err)
-		http.Error(w, "Failed to load volumes", http.StatusInternalServerError)
+		writeEditorLoadError(w, r, "Could not load the saved volumes. Try again in a moment.")
 		return
 	}
 	data := pages.ConfigVolumesEditorData{
@@ -80,18 +80,17 @@ func (app *App) renderConfigVolumesEditor(w http.ResponseWriter, r *http.Request
 // saveConfigVolumesEditor parses the posted draft, saves it as one scope,
 // and re-renders the form keeping the draft on any failure.
 func (app *App) saveConfigVolumesEditor(w http.ResponseWriter, r *http.Request, gameID, configID int64) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form", http.StatusBadRequest)
-		return
-	}
-	version, err := strconv.ParseInt(r.PostForm.Get("expected_version"), 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid expected_version", http.StatusBadRequest)
-		return
-	}
-	base := volumesEditorFrame(gameID, configID, version)
+	parseErr := r.ParseForm()
 	rows := parseVolumesDraft(r.PostForm)
 	data := pages.ConfigVolumesEditorData{Volumes: rows}
+	version, saveVersion, verErr := postedEditorVersions(r.PostForm)
+	base := volumesEditorFrame(gameID, configID, version)
+	if parseErr != nil || verErr != nil {
+		log.Printf("WARNING: volumes editor: unreadable draft for config %d: form=%v version=%v", configID, parseErr, verErr)
+		data.Frame = editorFailedFrame(base, lostVersionMessage)
+		app.writeConfigVolumesEditor(w, r, gameID, configID, data)
+		return
+	}
 
 	// Overlaps and missing acknowledgements are caught before any RPC so
 	// the draft comes back unchanged with the reason.
@@ -104,7 +103,7 @@ func (app *App) saveConfigVolumesEditor(w http.ResponseWriter, r *http.Request, 
 	}
 
 	scoped, saveIdx := scopedVolumesFromDraft(rows)
-	saved, saveErr := app.grpc.SaveGameConfigVolumeScope(r.Context(), configID, version, scoped)
+	saved, saveErr := app.grpc.SaveGameConfigVolumeScope(r.Context(), configID, saveVersion, scoped)
 	res := mapEditorSaveResult(base, r.PostForm, saveErr, renderVolumeScopeText)
 	if saveErr == nil {
 		slog.Info("config volume scope saved", "config_id", configID, "version", saved.GetVersion(), "volumes", len(scoped))
@@ -260,7 +259,7 @@ func volumeRowsFromScope(scope *manmanpb.GameConfigVolumeScope) []pages.VolumeEd
 			row.BackupEnabled = b.GetEnabled()
 			row.PreBackupActionIDs = append([]int64(nil), b.GetPreBackupActionIds()...)
 		}
-		rows = append(rows, row)
+		rows = append(rows, withDefaultBackup(row))
 	}
 	return rows
 }
@@ -354,7 +353,22 @@ func appendBlankVolumeRow(rows []pages.VolumeEditorRow) []pages.VolumeEditorRow 
 	if n := len(rows); n > 0 && isBlankNewVolume(rows[n-1]) {
 		return rows
 	}
-	return append(rows, pages.VolumeEditorRow{VolumeType: "bind", BackupPath: ".", CadenceMinutes: 60, BackupEnabled: true})
+	return append(rows, withDefaultBackup(pages.VolumeEditorRow{VolumeType: "bind"}))
+}
+
+// defaultBackupCadenceMinutes pre-fills the schedule of a volume without one.
+const defaultBackupCadenceMinutes = 60
+
+// withDefaultBackup fills a row without a backup with the schedule offered
+// when the user turns backups on.
+func withDefaultBackup(row pages.VolumeEditorRow) pages.VolumeEditorRow {
+	if row.HasBackup {
+		return row
+	}
+	row.CadenceMinutes = defaultBackupCadenceMinutes
+	row.BackupPath = "."
+	row.BackupEnabled = true
+	return row
 }
 
 // scopedVolumesFromDraft builds the Save request's full volume list,
@@ -404,6 +418,12 @@ func scopedVolumesFromDraft(rows []pages.VolumeEditorRow) ([]*manmanpb.ScopedGam
 func volumesDraftErrors(rows []pages.VolumeEditorRow) []components.FieldError {
 	errs := volumeMountOverlaps(rows)
 	for i, row := range rows {
+		if row.HasBackup && !row.Removed && row.CadenceMinutes < 1 {
+			errs = append(errs, components.FieldError{
+				Field:   fmt.Sprintf("volumes[%d].cadence_minutes", i),
+				Message: fmt.Sprintf("backup cadence for %q must be at least 1 minute", row.Name),
+			})
+		}
 		if row.NeedsIdentityAck && !row.IdentityAck {
 			errs = append(errs, components.FieldError{
 				Field:   fmt.Sprintf("volumes[%d].identity_ack", i),

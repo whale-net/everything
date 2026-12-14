@@ -145,6 +145,24 @@ func TestSaveVolumeScopeRejectsOverlappingMountPaths(t *testing.T) {
 	}
 }
 
+func TestSaveVolumeScopeRejectsNonPositiveBackupCadence(t *testing.T) {
+	h, scopes, _ := newVolumeScopeFixture()
+	vols := savedVolumes()
+	vols[0].Backup = &pb.ScopedBackupSchedule{CadenceMinutes: 0, BackupPath: ".", Enabled: true}
+	_, err := saveVolumes(h, 3, vols)
+	if !hasViolation(fieldViolations(t, err), "volumes[0].cadence_minutes") {
+		t.Errorf("missing cadence_minutes violation: %v", err)
+	}
+	if len(scopes.saves) != 0 {
+		t.Errorf("rejected save wrote %d times", len(scopes.saves))
+	}
+
+	vols[0].Backup.CadenceMinutes = 30
+	if _, err := saveVolumes(h, 3, vols); err != nil {
+		t.Fatalf("save with cadence 30: %v", err)
+	}
+}
+
 func TestSaveVolumeScopeIdentityGuard(t *testing.T) {
 	startEmpty := &pb.VolumeIdentityAck{DataChoice: pb.VolumeDataChoice_VOLUME_DATA_CHOICE_START_EMPTY}
 	move := &pb.VolumeIdentityAck{DataChoice: pb.VolumeDataChoice_VOLUME_DATA_CHOICE_MOVE}

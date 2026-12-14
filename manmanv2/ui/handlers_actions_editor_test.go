@@ -299,3 +299,36 @@ func TestActionsEditor_OpsDoNotSave(t *testing.T) {
 	assert.Contains(t, w.Body.String(), `data-editor-dirty="true"`)
 	assert.Len(t, rowOrder(w.Body.String()), 4)
 }
+
+// After a conflict, "Overwrite with my draft" saves against the newer version.
+func TestActionsEditor_ConflictThenOverwriteSaves(t *testing.T) {
+	api := newActionScopeFixture()
+	st, err := status.New(codes.FailedPrecondition, "stale").WithDetails(&manmanpb.ScopeConflict{CurrentVersion: 6, SavedBy: "alice"})
+	require.NoError(t, err)
+	api.saveErr = st.Err()
+	app := &App{grpc: &ControlClient{api: api}}
+
+	w := postActionsEditor(t, app, actionsDraftForm("4"))
+	assert.Contains(t, w.Body.String(), `name="overwrite_version" value="6"`)
+
+	api.saveErr = nil
+	form := actionsDraftForm("4")
+	form.Set("overwrite_version", "6")
+	w = postActionsEditor(t, app, form)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Len(t, api.saveCalls, 2)
+	assert.Equal(t, int64(6), api.saveCalls[1].ExpectedVersion)
+	assert.Contains(t, w.Body.String(), `data-editor-dirty="false"`)
+	assert.NotContains(t, w.Body.String(), "data-editor-conflict")
+}
+
+// A draft without a readable version renders 200 with the draft kept.
+func TestActionsEditor_MissingVersionKeepsDraft(t *testing.T) {
+	api := newActionScopeFixture()
+	app := &App{grpc: &ControlClient{api: api}}
+	w := postActionsEditor(t, app, actionsDraftForm(""))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Empty(t, api.saveCalls)
+	assert.Contains(t, w.Body.String(), "data-editor-save-failed")
+	assert.Contains(t, w.Body.String(), "save-all flush")
+}

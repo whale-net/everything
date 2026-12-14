@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -120,7 +121,7 @@ func (app *App) getPatchesEditor(w http.ResponseWriter, r *http.Request, scope p
 	ctx := r.Context()
 	data, saved, err := app.loadPatchesEditor(ctx, &scope)
 	if err != nil {
-		writePatchesEditorLoadError(w, scope, err)
+		writePatchesEditorLoadError(w, r, scope, err)
 		return
 	}
 	if saved != nil {
@@ -134,28 +135,42 @@ func (app *App) getPatchesEditor(w http.ResponseWriter, r *http.Request, scope p
 // outcome but a successful save re-renders the posted draft unchanged.
 func (app *App) postPatchesEditor(w http.ResponseWriter, r *http.Request, scope patchEditorScope) {
 	ctx := r.Context()
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form", http.StatusBadRequest)
+	parseErr := r.ParseForm()
+	rows, rowsErr := parsePatchDraft(r.PostForm)
+	if rowsErr != nil {
+		// No rows could be rebuilt; an unswapped error keeps the draft on screen.
+		log.Printf("WARNING: patch editor: malformed draft (strategy %d): %v", scope.StrategyID, rowsErr)
+		writeEditorToastError(w, r, http.StatusBadRequest, "The draft could not be read ("+rowsErr.Error()+"). Your edits are still on screen; reload to start over.")
 		return
 	}
-	data, _, err := app.loadPatchesEditor(ctx, &scope)
-	if err != nil {
-		writePatchesEditorLoadError(w, scope, err)
-		return
+	data, _, loadErr := app.loadPatchesEditor(ctx, &scope)
+	if loadErr != nil {
+		// The save does not need the editor chrome; render what loaded.
+		log.Printf("WARNING: patch editor: load before save (strategy %d, %s %d): %v", scope.StrategyID, scope.apiLevel(), scope.entityID(), loadErr)
+		data.Frame = patchesEditorFrame(scope)
+		data.StrategyID = scope.StrategyID
 	}
-	expectedVersion, err := strconv.ParseInt(r.PostForm.Get("expected_version"), 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid expected_version", http.StatusBadRequest)
-		return
-	}
-	rows, err := parsePatchDraft(r.PostForm)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
+	draftVersion, saveVersion, verErr := postedEditorVersions(r.PostForm)
 	data.Patches = rows
-	data.Frame.Version = expectedVersion
+	data.Frame.Version = draftVersion
 	data.Frame.State = components.EditorDirty
+
+	if parseErr != nil || verErr != nil {
+		log.Printf("WARNING: patch editor: unreadable draft (strategy %d): form=%v version=%v", scope.StrategyID, parseErr, verErr)
+		data.Frame = editorFailedFrame(data.Frame, lostVersionMessage)
+		app.renderPatchesEditor(w, r, data)
+		return
+	}
+	if errors.Is(loadErr, errPatchesEditorNotFound) {
+		data.Frame = editorFailedFrame(data.Frame, "this file or its owner no longer exists. Copy your edits before leaving.")
+		app.renderPatchesEditor(w, r, data)
+		return
+	}
+	if scope.StrategyID == 0 {
+		data.Frame = editorFailedFrame(data.Frame, saveUnreachableMessage)
+		app.renderPatchesEditor(w, r, data)
+		return
+	}
 
 	if r.PostForm.Get("op") == "add" {
 		data.Patches = append(data.Patches, pages.PatchEditorRow{
@@ -178,7 +193,7 @@ func (app *App) postPatchesEditor(w http.ResponseWriter, r *http.Request, scope 
 		StrategyId:      scope.StrategyID,
 		Level:           scope.apiLevel(),
 		EntityId:        scope.entityID(),
-		ExpectedVersion: expectedVersion,
+		ExpectedVersion: saveVersion,
 		Patches:         patchRowsToProto(rows),
 	})
 	res := mapEditorSaveResult(data.Frame, r.PostForm, saveErr, renderPatchScopeText)
@@ -189,9 +204,48 @@ func (app *App) postPatchesEditor(w http.ResponseWriter, r *http.Request, scope 
 		data.Frame.Version = saved.GetVersion()
 		data.Frame.Warnings = resp.GetWarnings()
 	} else {
+		data.Frame.Errors = remapPatchFieldErrors(data.Frame.Errors, rows)
 		log.Printf("Warning: save patch scope (strategy %d, %s %d): %v", scope.StrategyID, scope.apiLevel(), scope.entityID(), saveErr)
 	}
 	app.renderPatchesEditor(w, r, data)
+}
+
+// patchesEditorFrame is the clean EditorFrame for a patch scope.
+func patchesEditorFrame(scope patchEditorScope) components.EditorFrameData {
+	editorURL := scope.editorURL(scope.StrategyID)
+	return components.EditorFrameData{
+		Scope:      fmt.Sprintf("%s:%d:patches:%d", scope.Level, scope.entityID(), scope.StrategyID),
+		SaveURL:    editorURL,
+		DiscardURL: editorURL,
+		State:      components.EditorClean,
+	}
+}
+
+var patchAPIFieldKey = regexp.MustCompile(`^patches\[(\d+)\](?:\.(\w+))?$`)
+
+// remapPatchFieldErrors rewrites API field paths (indexed over the saved,
+// non-removed patches) to the editor's input names.
+func remapPatchFieldErrors(errs []components.FieldError, rows []pages.PatchEditorRow) []components.FieldError {
+	var draftIdx []int
+	for i, p := range rows {
+		if !p.Removed {
+			draftIdx = append(draftIdx, i)
+		}
+	}
+	out := make([]components.FieldError, 0, len(errs))
+	for _, e := range errs {
+		if m := patchAPIFieldKey.FindStringSubmatch(e.Field); m != nil {
+			if k, err := strconv.Atoi(m[1]); err == nil && k < len(draftIdx) {
+				field := strings.TrimPrefix(m[2], "patch_")
+				if field == "" {
+					field = "content"
+				}
+				e.Field = pages.PatchFieldName(draftIdx[k], field)
+			}
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // renderPatchesEditor writes the form alone for htmx requests, else the page.
@@ -212,13 +266,13 @@ func (app *App) renderPatchesEditor(w http.ResponseWriter, r *http.Request, data
 // errPatchesEditorNotFound marks a scope whose owner or file does not exist.
 var errPatchesEditorNotFound = errors.New("patch editor: not found")
 
-func writePatchesEditorLoadError(w http.ResponseWriter, scope patchEditorScope, err error) {
+func writePatchesEditorLoadError(w http.ResponseWriter, r *http.Request, scope patchEditorScope, err error) {
 	if errors.Is(err, errPatchesEditorNotFound) {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		writeEditorToastError(w, r, http.StatusNotFound, "This file or its owner no longer exists.")
 		return
 	}
 	log.Printf("ERROR: load patch editor (strategy %d, %s %d): %v", scope.StrategyID, scope.apiLevel(), scope.entityID(), err)
-	http.Error(w, "Failed to load patch editor", http.StatusInternalServerError)
+	writeEditorLoadError(w, r, "Could not load the saved patches. Try again in a moment.")
 }
 
 // loadPatchesEditor builds the editor for a scope: owner, file list,
@@ -328,14 +382,8 @@ func (app *App) loadPatchesEditor(ctx context.Context, scope *patchEditorScope) 
 		return data, nil, fmt.Errorf("get patch scope: %w", err)
 	}
 
-	editorURL := scope.editorURL(scope.StrategyID)
-	data.Frame = components.EditorFrameData{
-		Scope:      fmt.Sprintf("%s:%d:patches:%d", scope.Level, scope.entityID(), scope.StrategyID),
-		Version:    saved.GetVersion(),
-		SaveURL:    editorURL,
-		DiscardURL: editorURL,
-		State:      components.EditorClean,
-	}
+	data.Frame = patchesEditorFrame(*scope)
+	data.Frame.Version = saved.GetVersion()
 	return data, saved, nil
 }
 
@@ -470,7 +518,7 @@ func patchParseErrors(rows []pages.PatchEditorRow, format string) []components.F
 		}
 		if err != nil {
 			errs = append(errs, components.FieldError{
-				Field:   fmt.Sprintf("patches[%d].patch_content", i),
+				Field:   pages.PatchFieldName(i, "content"),
 				Message: fmt.Sprintf("patch %d is not valid %s: %v", i+1, strings.ToUpper(f), err),
 			})
 		}
