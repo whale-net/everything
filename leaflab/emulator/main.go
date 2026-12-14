@@ -35,7 +35,8 @@ func run() error {
 	logger := logging.Get("leaflab-emulator")
 	logger.Info("starting leaflab-emulator",
 		"mqtt_broker_url", cfg.MQTTBrokerURL,
-		"mqtt_username", cfg.MQTTUsername,
+		"device_api_url", cfg.DeviceAPIURL,
+		"leaflab_api_url", cfg.LeafLabAPIURL,
 		"scenario_dir", cfg.ScenarioDir,
 		"emulator_boards", cfg.EmulatorBoards,
 		"publish_interval", cfg.PublishInterval,
@@ -54,15 +55,32 @@ func run() error {
 
 	logEffectiveRate(logger, cfg, boards)
 
+	codes, conn, err := newGRPCCodeSource(cfg.LeafLabAPIURL)
+	if err != nil {
+		return fmt.Errorf("failed to dial leaflab-api: %w", err)
+	}
+	defer conn.Close()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
 	runners := make([]*Runner, 0, len(boards))
 	for _, b := range boards {
+		auth, err := NewAuthenticator(cfg.DeviceAPIURL, b.DeviceID, codes)
+		if err == nil {
+			err = auth.Enrol(ctx)
+		}
+		if err != nil {
+			logger.Error("board enrolment failed; skipping board", "device_id", b.DeviceID, "error", err)
+			continue
+		}
 		deps := RunnerDeps{
 			DefaultInterval: cfg.PublishInterval,
 			Rand:            rand.New(rand.NewSource(seedFor(cfg.RandomSeed, b.DeviceID))),
 			Logger:          logger,
 			MQTTUsername:    cfg.MQTTUsername,
 		}
-		r := NewPahoRunner(b, cfg, deps)
+		r := NewPahoRunner(b, cfg, deps, auth)
 		if err := r.Start(); err != nil {
 			// Logged (ERROR) by Runner.Start itself; skip this board rather
 			// than aborting every other simulated board over one failure.
@@ -70,9 +88,6 @@ func run() error {
 		}
 		runners = append(runners, r)
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	<-ctx.Done()
 

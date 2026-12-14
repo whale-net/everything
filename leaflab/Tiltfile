@@ -1,8 +1,9 @@
 # LeafLab Tiltfile
 # Local development environment for LeafLab data pipeline.
 #
-# Starts RabbitMQ (with MQTT plugin), TimescaleDB, the Go processor,
-# and the gRPC API for pushing device configs.
+# Starts RabbitMQ (MQTT + OAuth2 JWT auth), TimescaleDB, the Go processor,
+# the gRPC API, the device API (enrolment + broker JWTs) and the board
+# emulator, which enrols and logs in per board -- no shared broker user.
 #
 # Usage:
 #   cd leaflab && tilt up
@@ -12,13 +13,13 @@
 #     wifi_ssid=MySSID wifi_pass=MyPass mqtt_host=<HOST_IP> mqtt_port=1883 \
 #     mqtt_user=rabbit mqtt_pass=password
 #
-# Subscribe to raw sensor data:
+# Debug-subscribe to raw sensor data (operator login with the service user;
+# boards themselves only ever use per-board JWTs):
 #   mosquitto_sub -h localhost -p 1883 -u rabbit -P password -t 'leaflab/#' -v
 
 load('ext://namespace', 'namespace_create')
 load('../tools/tilt/common.tilt',
-     'setup_dev_util', 'setup_rabbitmq', 'setup_rabbitmq_mqtt_plugin',
-     'setup_postgres', 'build_images_from_apps', 'detect_platform',
+     'setup_dev_util', 'setup_postgres', 'build_images_from_apps', 'detect_platform',
      'get_watch_paths', 'print_startup_banner', 'print_footer_info',
      'TIMESCALEDB_IMAGE')
 
@@ -39,8 +40,175 @@ print_startup_banner("LeafLab", namespace, platform)
 
 setup_dev_util(namespace)
 
-rmq_info = setup_rabbitmq(namespace, mqtt=True)
-setup_rabbitmq_mqtt_plugin(namespace, labels=['leaflab-infrastructure'])
+# Leaflab-local RabbitMQ (not the shared dev-util chart): boards log in to the
+# MQTT listener with per-board JWTs from leaflab-device-api, verified against
+# its JWKS endpoint (rabbitmq_auth_backend_oauth2). The static `rabbit` user
+# (internal backend) is for services only (processor, api) -- boards and the
+# emulator never use it.
+device_api_host = 'leaflab-device-api.{}.svc.cluster.local'.format(namespace)
+jwks_tls_host = 'leaflab-jwks-tls.{}.svc.cluster.local'.format(namespace)
+rmq_info = {
+    'host': 'leaflab-rabbitmq.{}.svc.cluster.local'.format(namespace),
+    'port': '5672',
+    'user': 'rabbit',
+    'password': 'password',
+    'mqtt_port': '1883',
+}
+
+k8s_yaml(blob("""
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: leaflab-rabbitmq-config
+  namespace: {namespace}
+data:
+  enabled_plugins: |
+    [rabbitmq_management,rabbitmq_mqtt,rabbitmq_auth_backend_oauth2].
+  10-leaflab.conf: |
+    auth_backends.1 = oauth2
+    auth_backends.2 = internal
+    auth_oauth2.resource_server_id = rabbitmq
+    auth_oauth2.jwks_url = https://{jwks_tls_host}:8443/.well-known/jwks.json
+    auth_oauth2.https.peer_verification = verify_none
+    mqtt.allow_anonymous = false
+    log.console.level = info
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: leaflab-rabbitmq
+  namespace: {namespace}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: leaflab-rabbitmq
+  template:
+    metadata:
+      labels:
+        app: leaflab-rabbitmq
+    spec:
+      containers:
+      - name: rabbitmq
+        image: rabbitmq:4.0-management
+        env:
+        - name: RABBITMQ_DEFAULT_USER
+          value: "{user}"
+        - name: RABBITMQ_DEFAULT_PASS
+          value: "{password}"
+        ports:
+        - containerPort: 5672
+        - containerPort: 15672
+        - containerPort: 1883
+        readinessProbe:
+          exec:
+            command: ["rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        volumeMounts:
+        - name: config
+          mountPath: /etc/rabbitmq/conf.d/10-leaflab.conf
+          subPath: 10-leaflab.conf
+        - name: config
+          mountPath: /etc/rabbitmq/enabled_plugins
+          subPath: enabled_plugins
+      volumes:
+      - name: config
+        configMap:
+          name: leaflab-rabbitmq-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: leaflab-rabbitmq
+  namespace: {namespace}
+spec:
+  selector:
+    app: leaflab-rabbitmq
+  ports:
+  - {{name: amqp, port: 5672, targetPort: 5672}}
+  - {{name: mgmt, port: 15672, targetPort: 15672}}
+  - {{name: mqtt, port: 1883, targetPort: 1883}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: leaflab-jwks-tls-config
+  namespace: {namespace}
+data:
+  nginx.conf.tmpl: |
+    events {{}}
+    http {{
+      resolver RESOLVER valid=10s;
+      server {{
+        listen 8443 ssl;
+        ssl_certificate /tmp/tls.crt;
+        ssl_certificate_key /tmp/tls.key;
+        set $upstream http://{device_api_host}:8080;
+        location / {{ proxy_pass $upstream; }}
+      }}
+    }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: leaflab-jwks-tls
+  namespace: {namespace}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: leaflab-jwks-tls
+  template:
+    metadata:
+      labels:
+        app: leaflab-jwks-tls
+    spec:
+      containers:
+      - name: nginx
+        image: nginx:1.27
+        command:
+        - sh
+        - -c
+        - |
+          openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=jwks \
+            -keyout /tmp/tls.key -out /tmp/tls.crt 2>/dev/null &&
+          sed "s/RESOLVER/$(awk '/^nameserver/{{print $2; exit}}' /etc/resolv.conf)/" \
+            /etc/nginx/nginx.conf.tmpl > /tmp/nginx.conf &&
+          exec nginx -c /tmp/nginx.conf -g "daemon off;"
+        ports:
+        - containerPort: 8443
+        volumeMounts:
+        - name: config
+          mountPath: /etc/nginx/nginx.conf.tmpl
+          subPath: nginx.conf.tmpl
+      volumes:
+      - name: config
+        configMap:
+          name: leaflab-jwks-tls-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: leaflab-jwks-tls
+  namespace: {namespace}
+spec:
+  selector:
+    app: leaflab-jwks-tls
+  ports:
+  - port: 8443
+    targetPort: 8443
+""".format(namespace=namespace, device_api_host=device_api_host,
+           jwks_tls_host=jwks_tls_host,
+           user=rmq_info['user'], password=rmq_info['password'])))
+
+k8s_resource(
+    'leaflab-rabbitmq',
+    port_forwards=['5672:5672', '15672:15672', '0.0.0.0:1883:1883'],
+    labels=['leaflab-infrastructure'],
+)
+
+k8s_resource('leaflab-jwks-tls', labels=['leaflab-infrastructure'])
 
 # RabbitMQ AMQP URL — processor uses the default '/' vhost
 rabbitmq_url = 'amqp://{}:{}@{}:{}/'.format(
@@ -50,43 +218,9 @@ rabbitmq_url = 'amqp://{}:{}@{}:{}/'.format(
     rmq_info['port'],
 )
 
-# The shared dev-util rabbitmq-dev chart's K8s Service only exposes ports
-# 5672/15672 (see tools/tilt/common.tilt's setup_rabbitmq() docstring) — it
-# has never needed to expose 1883 because MQTT was previously only reached
-# via Tilt's host port-forward (mosquitto_sub, hardware boards), never
-# pod-to-pod in-cluster. leaflab-emulator (FR19) is the first in-cluster
-# MQTT consumer, so it needs its own reachable Service. Rather than modify
-# the shared chart/common.tilt wiring (would affect every other consumer),
-# declare a small leaflab-local Service here that exposes port 1883 on the
-# existing rabbitmq-dev pod (selector matches the `app: rabbitmq-dev` label
-# set by the dev-util chart / used by setup_rabbitmq_mqtt_plugin's
-# `kubectl wait -l app=rabbitmq-dev`). The broker itself already listens on
-# 1883 once the MQTT plugin is enabled above — this only adds the missing
-# Service port.
-k8s_yaml(blob("""
-apiVersion: v1
-kind: Service
-metadata:
-  name: rabbitmq-dev-mqtt
-  namespace: {namespace}
-spec:
-  selector:
-    app: rabbitmq-dev
-  ports:
-  - port: 1883
-    targetPort: 1883
-""".format(namespace=namespace)))
-
-# RabbitMQ MQTT plugin URL — the emulator (FR19) publishes over MQTT
-# (port 1883), not the AMQP vhost above (port 5672). Credentials are
-# passed separately via MQTT_USERNAME/MQTT_PASSWORD, matching
-# leaflab/emulator/config.go's Config shape. Points at the leaflab-local
-# rabbitmq-dev-mqtt Service above, not rmq_info['host'] — the shared
-# rabbitmq-dev Service does not expose 1883 (see comment above).
-mqtt_url = 'tcp://rabbitmq-dev-mqtt.{}.svc.cluster.local:{}'.format(
-    namespace,
-    rmq_info['mqtt_port'],
-)
+# MQTT URL for the emulator; it authenticates per board with JWTs, so no
+# broker credentials are passed.
+mqtt_url = 'tcp://{}:{}'.format(rmq_info['host'], rmq_info['mqtt_port'])
 
 # PostgreSQL with TimescaleDB extension available
 db_info = setup_postgres(namespace, resource_name='postgres-dev',
@@ -132,6 +266,10 @@ APPS = {
     'ui': {
         'bazel_target': '//leaflab/ui:leaflab-ui_image_load',
         'image_name': 'leaflab-leaflab-ui',
+    },
+    'deviceapi': {
+        'bazel_target': '//leaflab/deviceapi:leaflab-device-api_image_load',
+        'image_name': 'leaflab-leaflab-device-api',
     },
     'emulator': {
         'bazel_target': '//leaflab/emulator:leaflab-emulator_image_load',
@@ -205,7 +343,7 @@ spec:
 
 k8s_resource(
     'leaflab-processor',
-    resource_deps=['rabbitmq-dev-mqtt-plugin', 'leaflab-migrate'],
+    resource_deps=['leaflab-rabbitmq', 'leaflab-migrate'],
     labels=['leaflab'],
 )
 
@@ -256,7 +394,7 @@ spec:
 
 k8s_resource(
     'leaflab-api',
-    resource_deps=['rabbitmq-dev-mqtt-plugin', 'leaflab-migrate'],
+    resource_deps=['leaflab-rabbitmq', 'leaflab-migrate'],
     labels=['leaflab'],
     port_forwards=['50051:50051'],
 )
@@ -323,6 +461,67 @@ k8s_resource(
     port_forwards=['8080:8000'],
 )
 
+# Device-facing API — board enrolment and broker-login (JWT) exchange. With
+# OPENBAO_ADDR unset it signs with an in-process dev key (regenerated on
+# restart) and serves the matching JWKS to RabbitMQ; no OpenBao is needed.
+k8s_yaml(blob("""
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: leaflab-device-api
+  namespace: {namespace}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: leaflab-device-api
+  template:
+    metadata:
+      labels:
+        app: leaflab-device-api
+    spec:
+      containers:
+      - name: device-api
+        image: leaflab-leaflab-device-api
+        ports:
+        - containerPort: 8080
+        env:
+        - name: PG_DATABASE_URL
+          value: "{pg_url}"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: leaflab-device-api
+  namespace: {namespace}
+spec:
+  selector:
+    app: leaflab-device-api
+  ports:
+  - port: 8080
+    targetPort: 8080
+""".format(namespace=namespace, pg_url=pg_url)))
+
+k8s_resource(
+    'leaflab-device-api',
+    resource_deps=['leaflab-migrate'],
+    labels=['leaflab'],
+    port_forwards=['8081:8080'],
+)
+
+# The emulator asks leaflab-api for enrolment codes as the unauthenticated
+# local caller ("dev-user"), which needs a leaflab_user row (leaflab-api never
+# creates one). Seed it idempotently.
+local_resource(
+    'leaflab-dev-user',
+    cmd='''
+        kubectl exec -n {namespace} postgres-dev-0 -- \
+            psql -U postgres -d leaflab -c "INSERT INTO leaflab_user (oidc_sub, preferred_username) VALUES ('dev-user', 'dev-user') ON CONFLICT (oidc_sub) DO NOTHING"
+    '''.format(namespace=namespace),
+    resource_deps=['leaflab-migrate'],
+    labels=['leaflab-infrastructure'],
+)
+
 # Emulator — dev/Tilt-only (FR19, NFR7). Publishes simulated board MQTT
 # traffic so `tilt up` brings up sensor data with no manual step; never
 # added to leaflab_chart (see //leaflab:BUILD.bazel and
@@ -352,10 +551,10 @@ spec:
         env:
         - name: MQTT_BROKER_URL
           value: "{mqtt_url}"
-        - name: MQTT_USERNAME
-          value: "{mqtt_user}"
-        - name: MQTT_PASSWORD
-          value: "{mqtt_password}"
+        - name: DEVICE_API_URL
+          value: "http://{device_api_host}:8080"
+        - name: LEAFLAB_API_URL
+          value: "leaflab-api.{namespace}.svc.cluster.local:50051"
         - name: SCENARIO_DIR
           value: "/etc/leaflab/scenarios"
         - name: PUBLISH_INTERVAL
@@ -363,13 +562,13 @@ spec:
 """.format(
     namespace=namespace,
     mqtt_url=mqtt_url,
-    mqtt_user=rmq_info['user'],
-    mqtt_password=rmq_info['password'],
+    device_api_host=device_api_host,
 )))
 
 k8s_resource(
     'leaflab-emulator',
-    resource_deps=['rabbitmq-dev-mqtt-plugin', 'leaflab-migrate'],
+    resource_deps=['leaflab-rabbitmq', 'leaflab-migrate', 'leaflab-api',
+                   'leaflab-device-api', 'leaflab-dev-user'],
     labels=['leaflab'],
 )
 
@@ -397,7 +596,7 @@ print("  bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 \\")
 print("    wifi_ssid=SSID wifi_pass=PASS mqtt_host=<HOST_IP> mqtt_port=1883 \\")
 print("    mqtt_user=rabbit mqtt_pass=password")
 print("")
-print("Subscribe to all sensor data:")
+print("Subscribe to all sensor data (service user, debugging only):")
 print("  mosquitto_sub -h localhost -p 1883 -u rabbit -P password -t 'leaflab/#' -v")
 print("")
 print("Simulated boards (leaflab-emulator, dev-only, FR19):")

@@ -10,8 +10,8 @@ import (
 // Config holds all configuration for the leaflab board emulator.
 type Config struct {
 	MQTTBrokerURL   string        // MQTT_BROKER_URL — broker address
-	MQTTUsername    string        // MQTT_USERNAME — broker user
-	MQTTPassword    string        // MQTT_PASSWORD — broker password
+	DeviceAPIURL    string        // DEVICE_API_URL — leaflab-device-api base URL (enrol, token)
+	LeafLabAPIURL   string        // LEAFLAB_API_URL — leaflab-api gRPC address (enrolment codes)
 	ScenarioDir     string        // SCENARIO_DIR — directory holding scenario JSON
 	EmulatorBoards  string        // EMULATOR_BOARDS — raw board spec list, parsed by the board-spawning task
 	PublishInterval time.Duration // PUBLISH_INTERVAL — default reading-publish interval (NFR6)
@@ -21,8 +21,8 @@ type Config struct {
 func LoadConfig() (*Config, error) {
 	cfg := &Config{
 		MQTTBrokerURL:  getEnv("MQTT_BROKER_URL", "tcp://localhost:1883"),
-		MQTTUsername:   getEnv("MQTT_USERNAME", "rabbit"),
-		MQTTPassword:   getEnv("MQTT_PASSWORD", "password"),
+		DeviceAPIURL:   getEnv("DEVICE_API_URL", "http://localhost:8081"),
+		LeafLabAPIURL:  getEnv("LEAFLAB_API_URL", "localhost:50051"),
 		ScenarioDir:    getEnv("SCENARIO_DIR", "leaflab/scripts/scenarios"),
 		EmulatorBoards: getEnv("EMULATOR_BOARDS", ""),
 	}

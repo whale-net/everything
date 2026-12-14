@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -51,10 +52,17 @@ type LocalSigner struct {
 	mu     sync.RWMutex
 	keys   map[int]*ecdsa.PrivateKey
 	latest int
+	// prefix makes key ids unique per process, so a broker that cached the
+	// JWKS of a previous run never matches a stale key by id.
+	prefix string
 }
 
 func NewLocalSigner() (*LocalSigner, error) {
-	s := &LocalSigner{keys: map[int]*ecdsa.PrivateKey{}}
+	pb := make([]byte, 4)
+	if _, err := rand.Read(pb); err != nil {
+		return nil, err
+	}
+	s := &LocalSigner{keys: map[int]*ecdsa.PrivateKey{}, prefix: hex.EncodeToString(pb) + "-"}
 	if err := s.Rotate(); err != nil {
 		return nil, err
 	}
@@ -78,7 +86,7 @@ func (s *LocalSigner) Sign(_ context.Context, payload []byte) (string, error) {
 	s.mu.RLock()
 	k, v := s.keys[s.latest], s.latest
 	s.mu.RUnlock()
-	in := signingInput("v"+strconv.Itoa(v), payload)
+	in := signingInput(s.prefix+"v"+strconv.Itoa(v), payload)
 	h := sha256.Sum256([]byte(in))
 	r, sg, err := ecdsa.Sign(rand.Reader, k, h[:])
 	if err != nil {
@@ -95,7 +103,7 @@ func (s *LocalSigner) PublicKeys(context.Context) (jose.JSONWebKeySet, error) {
 	defer s.mu.RUnlock()
 	var set jose.JSONWebKeySet
 	for v, k := range s.keys {
-		set.Keys = append(set.Keys, publicJWK(&k.PublicKey, "v"+strconv.Itoa(v)))
+		set.Keys = append(set.Keys, publicJWK(&k.PublicKey, s.prefix+"v"+strconv.Itoa(v)))
 	}
 	sortKeys(&set)
 	return set, nil

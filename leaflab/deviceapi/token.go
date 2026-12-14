@@ -23,6 +23,8 @@ func mintToken(ctx context.Context, sg Signer, cfg TokenConfig, deviceID string,
 	exp := now.Add(TokenTTL)
 	rs := cfg.ResourceServerID
 	topic := cfg.Vhost + "/amq.topic/leaflab." + deviceID + ".*"
+	// The MQTT plugin creates, binds and consumes this per-client queue.
+	queue := cfg.Vhost + "/mqtt-subscription-" + deviceID + "qos*"
 	claims := map[string]any{
 		"iss": cfg.Issuer,
 		"sub": deviceID,
@@ -32,7 +34,9 @@ func mintToken(ctx context.Context, sg Signer, cfg TokenConfig, deviceID string,
 		"scope": strings.Join([]string{
 			rs + ".read:" + topic,
 			rs + ".write:" + topic,
-			rs + ".configure:" + cfg.Vhost + "/mqtt-subscription-" + deviceID + "qos*",
+			rs + ".configure:" + queue,
+			rs + ".write:" + queue,
+			rs + ".read:" + queue,
 		}, " "),
 	}
 	payload, err := json.Marshal(claims)
