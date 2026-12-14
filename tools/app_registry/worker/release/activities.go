@@ -3,6 +3,7 @@ package release
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	"github.com/whale-net/everything/libs/go/logging"
 	"github.com/whale-net/everything/tools/app_registry/events"
@@ -107,16 +108,11 @@ type Activities struct {
 	ReleaseToolsS3AccessKey string
 	ReleaseToolsS3SecretKey string
 
-	// S3Uploader, when non-nil, is used by FinalizePublish's CLI-binary
-	// publish step instead of constructing a real libs/go/s3.Client from
-	// ReleaseToolsS3* above -- the test seam finalize_test.go substitutes a
-	// fake through (issue #984's Testing scope: covers upload key
-	// correctness, no-client-when-no-CLI-binary-target, EffectiveVersion
-	// divergence, and missing-artifact per-target failure without a real S3
-	// endpoint). Production (worker/main.go) leaves this nil; FinalizePublish
-	// lazily constructs a real client from ReleaseToolsS3* the first time a
-	// batch actually needs one.
-	S3Uploader binaryUploader
+	// Broker is the registry's brokered blob upload API; CLI binaries are
+	// published only through it.
+	Broker BlobBroker
+	// HTTPClient performs the presigned PUT; nil uses http.DefaultClient.
+	HTTPClient *http.Client
 }
 
 var _ ReleaseActivities = (*Activities)(nil)
