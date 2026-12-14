@@ -43,7 +43,7 @@ every call returns `Unauthenticated`.
 |---|---|---|---|
 | `app-registry-api` | Names the audience. Never obtains a token. | Client authentication **On**, **all** flows unchecked, no roles | **now** |
 | `app-registry-builder-dev` / `app-registry-builder-prod` | CI recording (`ReconcileApps`, `RecordBuild`, `RecordArtifact`) | Confidential, **Service accounts roles** only, both assigned the single `app-registry-builder` realm role, audience mapper → `app-registry-api` | **now** |
-| `app-registry-firmware-publisher` | CI firmware publishing (`RecordFirmwareArtifact` only; cannot record other kinds or promote) | Confidential, **Service accounts roles** only, assigned the single `app-registry-firmware-publisher` realm role, audience mapper → `app-registry-api`, short-lived tokens | **now** |
+| `app-registry-firmware-publisher-dev` / `-prod` | CI firmware publishing (`RecordFirmwareArtifact` plus `RequestBlobUpload`/`CommitBlobUpload`; cannot record other kinds, `RecordBuild` or promote) | Confidential, **Service accounts roles** only, assigned the single `app-registry-firmware-publisher` realm role, audience mapper → `app-registry-api`, short-lived tokens | **now** |
 
 > **Builder clients are environment-scoped, like the promoter clients below**
 > (issue #539). `release.yml`'s recording steps set
@@ -465,3 +465,18 @@ approve the run when prompted.
 - [PLAN-HISTORY.md](PLAN-HISTORY.md) — as-built phase status
 - [PRODUCT.md](PRODUCT.md) — what is still to come
 - [TESTING.md](TESTING.md) — running the registry locally in Tilt
+
+## Firmware release: REQUIRED SETUP (unverified)
+
+`.github/workflows/release-firmware.yml` signs in a protected Environment,
+then uploads and records. None of the names below exist until created, and
+live behaviour (approval gate, real signing, registry calls) is **unverified**;
+only YAML validity and CLI invocations are tested.
+
+| Placeholder | Kind | Meaning |
+|---|---|---|
+| `firmware-signing` | GitHub Environment | Protected, required reviewers; holds signing secrets |
+| `FIRMWARE_SIGN_COMMAND` | Environment variable | Script run as `$CMD unsigned/image.bin signed/image.bin signed/provenance.json`; writes `{signature_digest, key_slot_id, trust_anchor_marker?}` |
+| `FIRMWARE_SIGNING_KEY` | Environment secret | Key material, read only by the sign job |
+| `APP_REGISTRY_FIRMWARE_PUBLISHER_CLIENT_SECRET` | Repo/org secret | Secret of Keycloak client `app-registry-firmware-publisher-<dev\|prod>` |
+| `app-registry-firmware-publisher-<env>` | Keycloak client | See Clients table; short-lived tokens, no S3 keys |

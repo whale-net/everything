@@ -71,6 +71,8 @@ func TestExtractionFindsInvocations(t *testing.T) {
 		"release_helper_go:summary",
 		"release_helper_go:create-combined-github-release-with-notes",
 		"app-registry:apps reconcile",
+		"app-registry:firmware record",
+		"app-registry:blob upload",
 	} {
 		found := false
 		for k := range seen {

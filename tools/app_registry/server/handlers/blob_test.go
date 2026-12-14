@@ -12,6 +12,7 @@ import (
 
 	"github.com/whale-net/everything/tools/app_registry/apierrors"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
+	"github.com/whale-net/everything/tools/app_registry/server/auth"
 	"github.com/whale-net/everything/tools/app_registry/server/repository"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
@@ -143,5 +144,31 @@ func TestBlobUpload_CommitMismatchDeletesObject(t *testing.T) {
 				t.Fatalf("blob row recorded on mismatch")
 			}
 		})
+	}
+}
+
+// The firmware-publisher role may broker blob uploads but not other writes;
+// roles without upload access are refused.
+func TestBlobUpload_RoleAllowList(t *testing.T) {
+	f, st := blobFixture(t)
+	data := []byte("img")
+	d := digestOf(data)
+	key, _ := repository.CASKey(d)
+	st.objects[key] = data
+	pub := ctxWithRoles(auth.RoleFirmwarePublisher)
+	if _, err := f.srv.RequestBlobUpload(pub, &pb.RequestBlobUploadRequest{Digest: d, Size: 3}); err != nil {
+		t.Fatalf("publisher request: %v", err)
+	}
+	if _, err := f.srv.CommitBlobUpload(pub, &pb.CommitBlobUploadRequest{Digest: d, Size: 3, MediaKind: "firmware"}); err != nil {
+		t.Fatalf("publisher commit: %v", err)
+	}
+	if _, err := f.srv.SetArtifactVersionBlobs(pub, &pb.SetArtifactVersionBlobsRequest{ArtifactId: "x"}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("publisher must not set version blobs: %v", err)
+	}
+	for _, role := range []string{auth.RoleAdmin, auth.RolePromoterProd} {
+		_, err := f.srv.RequestBlobUpload(ctxWithRoles(role), &pb.RequestBlobUploadRequest{Digest: d, Size: 3})
+		requireCode(t, err, codes.PermissionDenied, "RequestBlobUpload "+role)
+		_, err = f.srv.CommitBlobUpload(ctxWithRoles(role), &pb.CommitBlobUploadRequest{Digest: d, Size: 3})
+		requireCode(t, err, codes.PermissionDenied, "CommitBlobUpload "+role)
 	}
 }

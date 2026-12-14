@@ -69,6 +69,10 @@ type ArtifactServer struct {
 	// through, so the AWS SDK's config load only happens once per process
 	// rather than once per request. See releaseToolsS3PresignClient method
 	// below.
+	// releaseToolsS3Endpoint is the internal endpoint for server-side object
+	// access (open/delete/list); falls back to the public endpoint when unset.
+	releaseToolsS3Endpoint string
+
 	releaseToolsS3Client     *s3.Client
 	releaseToolsS3ClientErr  error
 	releaseToolsS3ClientOnce sync.Once
@@ -92,6 +96,12 @@ func WithReleaseToolsS3(bucket, publicEndpoint, region, accessKey, secretKey str
 		s.releaseToolsS3AccessKey = accessKey
 		s.releaseToolsS3SecretKey = secretKey
 	}
+}
+
+// WithReleaseToolsS3Endpoint sets the endpoint the server uses to read and
+// delete objects directly (blob commit verification).
+func WithReleaseToolsS3Endpoint(endpoint string) ArtifactServerOption {
+	return func(s *ArtifactServer) { s.releaseToolsS3Endpoint = endpoint }
 }
 
 // NewArtifactServer constructs an ArtifactServer over repo.
@@ -486,6 +496,7 @@ func (s *ArtifactServer) releaseToolsS3PresignClient() (*s3.Client, error) {
 	s.releaseToolsS3ClientOnce.Do(func() {
 		s.releaseToolsS3Client, s.releaseToolsS3ClientErr = s3.NewClient(context.Background(), s3.Config{
 			Bucket:         s.releaseToolsS3Bucket,
+			Endpoint:       cmpOr(s.releaseToolsS3Endpoint, s.releaseToolsS3PublicEndpoint),
 			PublicEndpoint: s.releaseToolsS3PublicEndpoint,
 			Region:         s.releaseToolsS3Region,
 			AccessKey:      s.releaseToolsS3AccessKey,
@@ -1205,4 +1216,12 @@ func (s *ArtifactServer) ResolvePromotedBinary(ctx context.Context, req *pb.Reso
 		}
 	}
 	return resp, nil
+}
+
+// cmpOr returns a unless it is empty, else b.
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

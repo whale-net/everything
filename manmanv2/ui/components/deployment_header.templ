@@ -1,0 +1,79 @@
+package components
+
+import "fmt"
+
+// DeploymentHeader is the shared deployment page header: level path, name,
+// live status, connect address, optional password and the primary actions
+// for the current status. Actions post with from=DeploymentHeaderFrom and
+// swap this header in place; the handler adds the toast.
+templ DeploymentHeader(data DeploymentHeaderData) {
+	<div id={ DeploymentHeaderID(data.SGCID) } data-deployment-header>
+		if len(data.Path) > 0 {
+			@LevelPath(data.Path)
+		}
+		<div class="flex items-start gap-3 mb-4">
+			<div class="flex flex-1 min-w-0 flex-wrap items-center gap-3">
+				<span class="flex items-center gap-2 text-xs text-base-content/70">
+					@LevelDot(LevelDeployment)
+					Deployment
+				</span>
+				<h1 class="text-2xl font-semibold">{ data.Name }</h1>
+				<span data-deployment-status>
+					@StatusBadge(data.Status())
+				</span>
+				if data.Latest.GetStatus() == "running" {
+					@ConnectAddressDisplay(data.Connect)
+				}
+				if data.Password != "" {
+					@passwordReveal(data.SGCID, data.Password)
+				}
+			</div>
+			<div class="flex shrink-0 items-center gap-2" data-deployment-actions>
+				@PendingIndicator(deploymentHeaderPendingID(data.SGCID))
+				for _, a := range data.Actions() {
+					@deploymentHeaderAction(data.SGCID, a)
+				}
+			</div>
+		</div>
+	</div>
+}
+
+func deploymentHeaderPendingID(sgcID int64) string {
+	return fmt.Sprintf("%s-pending", DeploymentHeaderID(sgcID))
+}
+
+templ deploymentHeaderAction(sgcID int64, a DeploymentHeaderAction) {
+	<form
+		method="POST"
+		action={ templ.SafeURL(DeploymentActionURL(sgcID, a.Verb)) }
+		hx-post={ DeploymentActionURL(sgcID, a.Verb) }
+		hx-confirm={ a.Confirm }
+		hx-target={ "#" + DeploymentHeaderID(sgcID) }
+		hx-swap="outerHTML"
+		hx-indicator={ "#" + deploymentHeaderPendingID(sgcID) }
+		data-action={ a.Verb }
+	>
+		<input type="hidden" name="from" value={ DeploymentHeaderFrom }/>
+		<button type="submit" class={ a.Class }>{ a.Label }</button>
+	</form>
+}
+
+// passwordReveal masks the join password until Reveal is toggled (no JS);
+// Copy works either way.
+templ passwordReveal(sgcID int64, password string) {
+	<span class="flex items-center gap-2 whitespace-nowrap" data-password>
+		<span class="text-sm text-base-content/70">Password</span>
+		<input id={ fmt.Sprintf("%s-reveal", DeploymentHeaderID(sgcID)) } type="checkbox" class="peer sr-only"/>
+		<span class="font-mono text-sm peer-checked:hidden" aria-label="Password hidden">••••••••</span>
+		<span class="font-mono text-sm select-all hidden peer-checked:inline">{ password }</span>
+		<label for={ fmt.Sprintf("%s-reveal", DeploymentHeaderID(sgcID)) } class="btn btn-sm btn-ghost peer-checked:hidden">Reveal</label>
+		<label for={ fmt.Sprintf("%s-reveal", DeploymentHeaderID(sgcID)) } class="btn btn-sm btn-ghost hidden peer-checked:inline-flex">Hide</label>
+		<button
+			type="button"
+			class="btn btn-sm btn-ghost"
+			title="Copy password"
+			data-copy
+			onclick={ copyToClipboard(password, "Password copied.") }
+		>Copy</button>
+	</span>
+}

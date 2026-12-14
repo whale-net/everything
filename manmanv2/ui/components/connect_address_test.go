@@ -101,16 +101,8 @@ func TestBuildConnectAddressView_GetServerFailureCollapsesToUnavailable(t *testi
 	}
 }
 
-// TestConnectAddressDisplay_RendersCopyableAddresses guards
-// ConnectAddressDisplay's own markup contract: each address renders as a
-// <code> element plus a copy control wired to the copyConnectAddress
-// script, not just the bare address/protocol text. This is the specific
-// markup sgc_detail.templ's fix commit started delegating to instead of
-// hand-rolling; a caller that reverted to a hand-rolled <ul>/<li> would
-// still match the address/protocol substrings sgc_detail_status_connect_test.go
-// asserts, but would never produce the copy button/script this test pins,
-// which is why that page-level test also asserts these markers (see
-// sgc_detail_status_connect_test.go).
+// TestConnectAddressDisplay_RendersCopyableAddresses guards the component's
+// markup: each address with a Copy button wired to copyToClipboard.
 func TestConnectAddressDisplay_RendersCopyableAddresses(t *testing.T) {
 	html := renderConnectAddressDisplay(t, ConnectAddressView{
 		Addresses: []ConnectAddress{
@@ -127,14 +119,14 @@ func TestConnectAddressDisplay_RendersCopyableAddresses(t *testing.T) {
 	if !strings.Contains(html, `title="Copy connect address"`) {
 		t.Errorf("expected a copy-address control, got %q", html)
 	}
-	if !strings.Contains(html, "⧉") {
-		t.Errorf("expected the copy icon, got %q", html)
+	if !strings.Contains(html, ">Copy</button>") || !strings.Contains(html, "btn btn-sm btn-ghost") {
+		t.Errorf("expected a small ghost Copy button, got %q", html)
 	}
-	if !strings.Contains(html, `onclick="__templ_copyConnectAddress_`) {
-		t.Errorf("expected the copy button wired to the copyConnectAddress script, got %q", html)
+	if !strings.Contains(html, `onclick="__templ_copyToClipboard_`) {
+		t.Errorf("expected the copy button wired to the copyToClipboard script, got %q", html)
 	}
-	if !strings.Contains(html, "@click.stop") {
-		t.Errorf("expected copy button to have @click.stop, got %q", html)
+	if strings.Contains(html, "btn-xs") {
+		t.Errorf("expected no banned btn-xs, got %q", html)
 	}
 	if !strings.Contains(html, "whitespace-nowrap") {
 		t.Errorf("expected address elements to have whitespace-nowrap, got %q", html)

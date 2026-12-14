@@ -24,7 +24,8 @@ const (
 	RolePromoterProd  = "app-registry-promoter-prod"
 	RoleAdmin         = "app-registry-admin"
 	// RoleFirmwarePublisher is held only by the CI firmware-publishing
-	// credential; it grants RecordFirmwareArtifact and nothing else.
+	// credential; it grants RecordFirmwareArtifact plus the kind-agnostic blob upload
+	// RPCs (RequestBlobUpload/CommitBlobUpload) and nothing else.
 	RoleFirmwarePublisher = "app-registry-firmware-publisher"
 )
 
@@ -58,6 +59,21 @@ func Require(ctx context.Context, role string) error {
 		return status.Errorf(codes.PermissionDenied, "requires role %q", role)
 	}
 	return nil
+}
+
+// RequireAny is Require for an allow-list: nil if ctx holds at least one of
+// roles. Roles stay flat; this only widens one RPC's allow-list.
+func RequireAny(ctx context.Context, roles ...string) error {
+	claims, ok := grpcauth.ClaimsFromContext(ctx)
+	if !ok {
+		return status.Error(codes.Unauthenticated, "request carries no credentials")
+	}
+	for _, r := range roles {
+		if hasRole(claims, r) {
+			return nil
+		}
+	}
+	return status.Errorf(codes.PermissionDenied, "requires one of roles %q", roles)
 }
 
 // RequirePromoter maps an environment name to its promoter role
