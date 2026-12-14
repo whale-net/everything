@@ -42,7 +42,7 @@ var (
 		Description: "Flushes the world to disk.", Enabled: true, ButtonStyle: "primary",
 	}
 	fixtureBroadcast = &manmanpb.ActionDefinition{
-		ActionId: 2, Name: "broadcast", Label: "Broadcast message", CommandTemplate: "say {message}",
+		ActionId: 2, Name: "broadcast", Label: "Broadcast message", CommandTemplate: "say {{ .message }}",
 		Description: "Shows a message to everyone online.", Enabled: true, ButtonStyle: "primary",
 		InputFields: []*manmanpb.ActionInputField{{FieldId: 1, Name: "message", Label: "Message", FieldType: "text", Required: true}},
 	}
@@ -54,7 +54,7 @@ var (
 
 func configActionsFixtureData() pages.ActionsEditorData {
 	override := &manmanpb.ActionDefinition{
-		ActionId: 21, Name: "broadcast", Label: "Broadcast message", CommandTemplate: "say [Midgard] {message}",
+		ActionId: 21, Name: "broadcast", Label: "Broadcast message", CommandTemplate: "say [Midgard] {{ .message }}",
 		Description: "Shows a message to everyone online.", Enabled: true, ButtonStyle: "primary",
 		InputFields: []*manmanpb.ActionInputField{{FieldId: 11, Name: "message", Label: "Message", FieldType: "text", Required: true}},
 	}
@@ -90,6 +90,7 @@ func configActionsFixtureData() pages.ActionsEditorData {
 		FieldTypes:   []string{"text", "number", "select", "textarea", "checkbox", "radio", "email", "url"},
 		ButtonStyles: []string{"primary", "secondary", "success", "danger", "warning", "info", "light", "dark"},
 		IconOptions:  []pages.ActionIconOption{{Class: "", Label: "None"}, {Class: "fa-save", Label: "Save"}},
+		Selected:     pages.ActionItemKey(1),
 	}
 }
 
@@ -113,5 +114,6 @@ func gameActionsFixtureData() pages.ActionsEditorData {
 		{Kind: pages.ActionRowOwn, Action: fixtureBroadcast},
 		{Kind: pages.ActionRowOwn, Action: fixtureDevCommands},
 	}
+	data.Selected = pages.ActionItemKey(1)
 	return data
 }
