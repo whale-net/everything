@@ -215,6 +215,14 @@ func (s *ArtifactServer) RecordArtifact(ctx context.Context, req *pb.RecordArtif
 	if kind != repository.ArtifactKindChart && len(req.Contains) > 0 {
 		return nil, status.Error(codes.InvalidArgument, "contains is only valid for kind == CHART")
 	}
+	if kind != repository.ArtifactKindBinary && (len(req.Platforms) > 0 || req.StoragePrefix != "") {
+		return nil, status.Error(codes.InvalidArgument, "platforms and storage_prefix are only valid for kind == BINARY")
+	}
+	for _, p := range req.Platforms {
+		if p.Os == "" || p.Arch == "" || p.Sha256 == "" || p.ObjectKey == "" {
+			return nil, status.Error(codes.InvalidArgument, "each platform requires os, arch, sha256 and object_key")
+		}
+	}
 	if req.IdempotencyKey == "" {
 		return nil, status.Error(codes.InvalidArgument, "idempotency_key is required")
 	}
@@ -244,6 +252,15 @@ func (s *ArtifactServer) RecordArtifact(ctx context.Context, req *pb.RecordArtif
 			artifact, alreadyRecorded, err := r.Artifacts().RecordArtifact(ctx, a, containedImagesFromPB(req.Contains))
 			if err != nil {
 				return nil, err
+			}
+			if len(req.Platforms) > 0 || req.StoragePrefix != "" {
+				plats := make([]repository.BinaryPlatform, 0, len(req.Platforms))
+				for _, p := range req.Platforms {
+					plats = append(plats, repository.BinaryPlatform{OS: p.Os, Arch: p.Arch, SHA256: p.Sha256, ObjectKey: p.ObjectKey})
+				}
+				if err := r.Artifacts().RecordBinaryPlatforms(ctx, artifact.ArtifactID, req.StoragePrefix, plats); err != nil {
+					return nil, err
+				}
 			}
 			return &pb.RecordArtifactResponse{Artifact: artifactToPB(*artifact), AlreadyRecorded: alreadyRecorded}, nil
 		},
