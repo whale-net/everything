@@ -3,12 +3,15 @@ package release
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 
 	"github.com/whale-net/everything/tools/app_registry/server/repository"
@@ -786,4 +789,111 @@ func TestReleaseWorkflow_SignalArrivesLate_PollDecides(t *testing.T) {
 	require.NoError(t, env.GetWorkflowResult(&got))
 	require.Len(t, got.Targets, 1)
 	require.Equal(t, repository.ReleaseRunTargetStateSucceeded, got.Targets[0].State)
+}
+
+func firmwareTarget() ReleaseTarget {
+	return ReleaseTarget{OwnerFullName: "demo-fw", Kind: repository.ArtifactKindFirmware}
+}
+
+// firmwareGateEnv wires a firmware run whose poll blocks until cancelled
+// and returns the env plus the RecordTargetState error details observed
+// per state and whether FinalizePublish ran.
+func firmwareGateEnv(t *testing.T, runID string, pollTimeouts int) (*testsuite.TestWorkflowEnvironment, ReleaseWorkflowInput, *map[repository.ReleaseRunTargetState]string, *bool) {
+	ts := testsuite.WorkflowTestSuite{}
+	env := ts.NewTestWorkflowEnvironment()
+	var polls atomic.Int32
+	registerActivityStubsWithPoll(env, func(ctx context.Context, ref BuildRef) (BuildStatus, error) {
+		if int(polls.Add(1)) <= pollTimeouts {
+			return BuildStatus{}, temporal.NewTimeoutError(enumspb.TIMEOUT_TYPE_START_TO_CLOSE, nil)
+		}
+		if pollTimeouts > 0 {
+			return BuildStatus{Succeeded: true}, nil
+		}
+		<-ctx.Done()
+		return BuildStatus{}, ctx.Err()
+	})
+	in := ReleaseWorkflowInput{ReleaseRunID: runID, Targets: []ReleaseTarget{firmwareTarget()}}
+	plan := ResolvedPlan{ReleaseRunID: runID, Versions: map[string]string{firmwareTarget().key(): "v1.0.1"}}
+	ref := BuildRef{ReleaseRunID: runID, RunID: "900"}
+	recorded := map[repository.ReleaseRunTargetState]string{}
+	finalized := false
+	env.OnActivity(ActivityCheckApproval, mock.Anything, runID).Return(true, nil).Once()
+	env.OnActivity(ActivityResolvePlan, mock.Anything, in.Targets).Return(plan, nil).Once()
+	env.OnActivity(ActivityDispatchBuild, mock.Anything, plan, map[string]string{}).Return(ref, nil).Once()
+	env.OnActivity(ActivityFinalizePublish, mock.Anything, runID, plan, ref).Return(
+		func(ctx context.Context, _ string, _ ResolvedPlan, _ BuildRef) (FinalizeResult, error) {
+			finalized = true
+			return FinalizeResult{Succeeded: true}, nil
+		}).Maybe()
+	env.OnActivity(ActivityVerifyPublished, mock.Anything, runID, mock.Anything).Return(VerifyResult{AllPublished: true}, nil).Maybe()
+	env.OnActivity(ActivityRecordTargetState, mock.Anything, runID, firmwareTarget(), mock.Anything, mock.Anything, mock.Anything).Return(
+		func(ctx context.Context, _ string, _ ReleaseTarget, st repository.ReleaseRunTargetState, _, detail string) error {
+			recorded[st] = detail
+			return nil
+		}).Maybe()
+	return env, in, &recorded, &finalized
+}
+
+// A run does not fail when the poll activity exhausts its retries on
+// timeouts (an approval wait outlasting the poll budget): the poll is
+// restarted and the run completes normally.
+func TestReleaseWorkflow_Firmware_StaysOpenAcrossLongApproval(t *testing.T) {
+	env, in, recorded, finalized := firmwareGateEnv(t, "fw-1", 7)
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SignalTargetProgress, TargetProgressSignal{
+			GitHubRunID: "900", OwnerFullName: "demo-fw", Kind: repository.ArtifactKindFirmware,
+			State: repository.ReleaseRunTargetStateAwaitingApproval,
+		})
+	}, time.Millisecond)
+	env.ExecuteWorkflow(ReleaseWorkflow, in)
+
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+	require.True(t, *finalized)
+	require.Contains(t, *recorded, repository.ReleaseRunTargetStateAwaitingApproval)
+	require.Contains(t, *recorded, repository.ReleaseRunTargetStateSucceeded)
+}
+
+func TestReleaseWorkflow_Firmware_GateEnds(t *testing.T) {
+	for _, tc := range []struct{ name, detail, want string }{
+		{"rejected", "sign job rejected by reviewer", GateReasonRejected},
+		{"timed out", "sign job timed out waiting for approval", GateReasonTimedOut},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, in, recorded, finalized := firmwareGateEnv(t, "fw-2", 0)
+			env.RegisterDelayedCallback(func() {
+				env.SignalWorkflow(SignalBuildCompleted, BuildCompletedSignal{GitHubRunID: "900", Succeeded: false, Detail: tc.detail})
+			}, 5*time.Millisecond)
+
+			env.ExecuteWorkflow(ReleaseWorkflow, in)
+
+			require.True(t, env.IsWorkflowCompleted())
+			require.Error(t, env.GetWorkflowError())
+			require.False(t, *finalized, "nothing may be recorded when the gate ends the run")
+			require.Contains(t, *recorded, repository.ReleaseRunTargetStateFailed)
+			require.Contains(t, (*recorded)[repository.ReleaseRunTargetStateFailed], "firmware signing "+tc.want+":")
+			require.NotContains(t, *recorded, repository.ReleaseRunTargetStateSucceeded)
+		})
+	}
+}
+
+// A firmware build failing before sign starts ends failure, not BUILDING.
+func TestReleaseWorkflow_Firmware_PreSignBuildFailure(t *testing.T) {
+	env, in, recorded, finalized := firmwareGateEnv(t, "fw-3", 0)
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SignalTargetProgress, TargetProgressSignal{
+			GitHubRunID: "900", OwnerFullName: "demo-fw", Kind: repository.ArtifactKindFirmware,
+			State: repository.ReleaseRunTargetStateBuilding,
+		})
+	}, time.Millisecond)
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SignalBuildCompleted, BuildCompletedSignal{GitHubRunID: "900", Succeeded: false, Detail: "compile error"})
+	}, 5*time.Millisecond)
+
+	env.ExecuteWorkflow(ReleaseWorkflow, in)
+
+	require.True(t, env.IsWorkflowCompleted())
+	require.Error(t, env.GetWorkflowError())
+	require.False(t, *finalized)
+	require.Contains(t, (*recorded)[repository.ReleaseRunTargetStateFailed], "compile error")
 }
