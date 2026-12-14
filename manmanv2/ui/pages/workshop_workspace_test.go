@@ -98,8 +98,12 @@ func TestWorkshopInstallsTab_ControlsForEachInstallMutation(t *testing.T) {
 	if !strings.Contains(body, `<option value="11">Extra Map</option>`) {
 		t.Errorf("expected installable addon option, got: %s", body)
 	}
-	if !strings.Contains(body, `name="config_id" value="7"`) {
-		t.Errorf("expected forms to carry the deployment id as config_id, got: %s", body)
+	if !strings.Contains(body, `name="deployment_id" value="7"`) {
+		t.Errorf("expected forms to carry the deployment id, got: %s", body)
+	}
+	// Results swap the tab panel in place rather than reloading blindly.
+	if strings.Contains(body, `hx-swap="none"`) || strings.Count(body, `hx-target="#workshop-tab-panel" hx-swap="outerHTML" class=`) < 1 {
+		t.Errorf("expected install controls to swap the tab panel in place, got: %s", body)
 	}
 	// Retry (reset) only for the failed installation.
 	if n := strings.Count(body, `hx-post="/workshop/reset"`); n != 1 {

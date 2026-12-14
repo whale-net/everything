@@ -147,6 +147,7 @@ templ WorkshopLibraryDetail(data WorkshopLibraryDetailPageData) {
 			<div x-show="editLib" x-cloak class="bg-base-100 rounded-box border border-base-300 p-6 mb-6">
 				<h2 class="text-lg font-bold text-base-content mb-4">Edit Library</h2>
 				<form method="POST" action="/workshop/update-library" class="space-y-4">
+					<input type="hidden" name="return_url" value={ fmt.Sprintf("/workshop/library-detail?library_id=%d", data.Library.LibraryId) }/>
 					<input type="hidden" name="library_id" value={ fmt.Sprintf("%d", data.Library.LibraryId) }/>
 					<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
 						<div>
@@ -194,6 +195,7 @@ templ WorkshopLibraryDetail(data WorkshopLibraryDetailPageData) {
 									</div>
 								</div>
 								<form method="POST" action="/workshop/remove-addon-from-library">
+									<input type="hidden" name="return_url" value={ fmt.Sprintf("/workshop/library-detail?library_id=%d", data.Library.LibraryId) }/>
 									<input type="hidden" name="library_id" value={ fmt.Sprintf("%d", data.Library.LibraryId) }/>
 									<input type="hidden" name="addon_id" value={ fmt.Sprintf("%d", addon.AddonId) }/>
 									<button type="submit" class="btn btn-error btn-sm ml-3">Remove</button>
@@ -218,6 +220,7 @@ templ WorkshopLibraryDetail(data WorkshopLibraryDetailPageData) {
 									<div class="text-xs text-base-content/60 font-mono mt-1">{ addon.WorkshopId }</div>
 								</div>
 								<form method="POST" action="/workshop/add-addon-to-library">
+									<input type="hidden" name="return_url" value={ fmt.Sprintf("/workshop/library-detail?library_id=%d", data.Library.LibraryId) }/>
 									<input type="hidden" name="library_id" value={ fmt.Sprintf("%d", data.Library.LibraryId) }/>
 									<input type="hidden" name="addon_id" value={ fmt.Sprintf("%d", addon.AddonId) }/>
 									<button type="submit" class="btn btn-primary btn-sm ml-3">Add</button>

@@ -127,6 +127,7 @@ templ WorkshopAddonDetail(data WorkshopAddonDetailPageData) {
 									<a href={ templ.URL(fmt.Sprintf("/workshop/library-detail?library_id=%d", lib.LibraryId)) } class="font-semibold text-sm text-base-content hover:text-primary">{ lib.Name }</a>
 								</div>
 								<form method="POST" action="/workshop/remove-addon-from-library">
+									<input type="hidden" name="return_url" value={ fmt.Sprintf("/workshop/addon?addon_id=%d", data.Addon.AddonId) }/>
 									<input type="hidden" name="library_id" value={ fmt.Sprintf("%d", lib.LibraryId) }/>
 									<input type="hidden" name="addon_id" value={ fmt.Sprintf("%d", data.Addon.AddonId) }/>
 									<button type="submit" class="btn btn-error btn-sm">Remove</button>
@@ -148,6 +149,7 @@ templ WorkshopAddonDetail(data WorkshopAddonDetailPageData) {
 							<div x-show={ fmt.Sprintf("filterLibs === '' || '%s'.toLowerCase().includes(filterLibs.toLowerCase())", lib.Name) } class="flex justify-between items-center p-3 bg-base-200 rounded-box border border-transparent hover:border-base-300 transition-colors">
 								<span class="text-sm text-base-content font-medium">{ lib.Name }</span>
 								<form method="POST" action="/workshop/add-addon-to-library">
+									<input type="hidden" name="return_url" value={ fmt.Sprintf("/workshop/addon?addon_id=%d", data.Addon.AddonId) }/>
 									<input type="hidden" name="library_id" value={ fmt.Sprintf("%d", lib.LibraryId) }/>
 									<input type="hidden" name="addon_id" value={ fmt.Sprintf("%d", data.Addon.AddonId) }/>
 									<button type="submit" class="btn btn-primary btn-sm">Add</button>
