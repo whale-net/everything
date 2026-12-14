@@ -13,7 +13,14 @@ type DeploymentStatus string
 const (
 	DeploymentRunning DeploymentStatus = "running"
 	DeploymentStopped DeploymentStatus = "stopped"
+	// DeploymentNeverDeployed is a deployment with no session yet.
+	DeploymentNeverDeployed DeploymentStatus = "never_deployed"
 )
+
+// Label is the sentence-case badge text ("Running", "Never deployed").
+func (s DeploymentStatus) Label() string {
+	return StatusLabel(string(s))
+}
 
 // LatestSession returns the newest session for a deployment, or nil.
 //
