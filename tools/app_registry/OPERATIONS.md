@@ -783,6 +783,30 @@ not on job-body readiness.
 `PLAN.md` on 2026-09-03) — re-check `release_run_target` before trusting a
 domain's row if it's been a while.*
 
+## Backfilling pre-M4 binary versions
+
+Binary versions published before platforms were tracked live under bare-name
+S3 keys (`<app>/<version>/<app>-<os>-<arch>` plus `checksums.txt`) and have no
+`binary_platform` rows. The one-shot backfill records one platform row per
+object (SHA-256 from `checksums.txt`, exact object key) and sets
+`storage_prefix` to the legacy `<app>/<version>/`. It never writes
+`artifact.digest`, is idempotent (versions that already have platforms are
+skipped), and logs WARNING and skips versions whose S3 objects are missing.
+
+Run against the target environment with the DB and release-tools S3 credentials
+(see ENV.md "CLI binary S3"):
+
+```
+PG_DATABASE_URL=... RELEASE_TOOLS_S3_BUCKET=... RELEASE_TOOLS_S3_ENDPOINT=... \
+RELEASE_TOOLS_S3_REGION=... RELEASE_TOOLS_S3_ACCESS_KEY=... RELEASE_TOOLS_S3_SECRET_KEY=... \
+  bazel run //tools/app_registry/backfill:backfill_bin
+```
+
+The final log line reports `backfilled`, `skipped`, `missing`. Verify: every
+promoted `tools-release_helper_go` / `tools-app-registry` version resolves
+(`app-registry artifacts` / `ResolveBinaryURL` returns a URL per platform), and
+re-running reports `backfilled=0`. Run in dev before prod.
+
 ## Related
 
 - [DEPLOY.md](DEPLOY.md) — first-time setup: Keycloak clients, GitHub
