@@ -4,5 +4,14 @@ import "time"
 
 // TimeAgo renders a relative time with the absolute local time on hover.
 templ TimeAgo(t time.Time) {
-	<time>{ RelativeTime(t, time.Now()) }</time>
+	if t.IsZero() {
+		<span class="text-base-content/60">Never</span>
+	} else {
+		<time datetime={ t.UTC().Format(time.RFC3339) } title={ AbsoluteTime(t) }>{ RelativeTime(t, time.Now()) }</time>
+	}
+}
+
+// TimeAgoUnix is TimeAgo for a proto unix-seconds timestamp.
+templ TimeAgoUnix(sec int64) {
+	@TimeAgo(UnixTime(sec))
 }
