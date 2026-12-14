@@ -23,11 +23,14 @@ func tableExists(t *testing.T, db *sql.DB, name string) bool {
 	return ok
 }
 
+// timescaleImage provides the timescaledb extension migration 001 needs.
+const timescaleImage = "timescale/timescaledb:latest-pg16"
+
 // TestDeviceEnrolmentTables proves the enrolment/credential/offer/report
 // tables apply, enforce their constraints, and reverse cleanly.
 func TestDeviceEnrolmentTables(t *testing.T) {
 	ctx := context.Background()
-	pg := dbtest.NewPostgres(ctx, t, dbtest.Options{})
+	pg := dbtest.NewPostgres(ctx, t, dbtest.Options{Image: timescaleImage})
 	db, err := sql.Open("pgx", pg.ConnString)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
