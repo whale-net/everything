@@ -1204,3 +1204,30 @@ func TestRenameSensor_NameFreedAfterOriginalHolderRenamedAway(t *testing.T) {
 		t.Errorf("expected sensor B's current name to be name-x, got %+v", rowsB)
 	}
 }
+
+// TestOwnedBoard_OwnerAndRowUnchangedByReads proves an already-owned board
+// keeps exactly one open owner row and the same owner across the board read
+// paths now that first-come claiming is gone.
+func TestOwnedBoard_OwnerAndRowUnchangedByReads(t *testing.T) {
+	repo, pool := newTestRepository(t)
+	ctx := context.Background()
+	boardID := seedBoard(t, pool, "board-owned-stable")
+	ownerID := seedLeafLabUser(t, pool, "sub-owned-stable")
+	openBoardOwnerHistory(t, pool, boardID, ownerID)
+
+	for i := 0; i < 2; i++ {
+		if _, err := repo.ListBoardsWithState(ctx); err != nil {
+			t.Fatalf("ListBoardsWithState: %v", err)
+		}
+		if _, err := repo.GetBoardIdentity(ctx, boardID); err != nil {
+			t.Fatalf("GetBoardIdentity: %v", err)
+		}
+	}
+	got, owned, err := repo.GetCurrentBoardOwner(ctx, boardID)
+	if err != nil || !owned || got != ownerID {
+		t.Fatalf("owner changed: got=%d owned=%v err=%v, want %d", got, owned, err, ownerID)
+	}
+	if n := countOpenOwnerRows(t, pool, boardID); n != 1 {
+		t.Fatalf("expected exactly 1 open owner row, got %d", n)
+	}
+}

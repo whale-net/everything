@@ -236,3 +236,16 @@ func assertNoOidcSubField(t *testing.T, desc protoreflect.MessageDescriptor, vis
 		}
 	}
 }
+
+// TestClaimBoardRPCRetired proves the first-come claim RPC is no longer
+// reachable: grpc answers Unimplemented from its own unknown-method path.
+func TestClaimBoardRPCRetired(t *testing.T) {
+	conn := startM2TestServer(t)
+	err := conn.Invoke(context.Background(), "/leaflab.api.v1.LeafLabAPI/ClaimBoard", &pb.GetBoardDetailRequest{}, &pb.GetBoardDetailResponse{})
+	if st, _ := status.FromError(err); st.Code() != codes.Unimplemented {
+		t.Fatalf("expected Unimplemented for retired ClaimBoard, got %v", err)
+	}
+	if _, ok := authenticatedMethods["/leaflab.api.v1.LeafLabAPI/ClaimBoard"]; ok {
+		t.Fatal("ClaimBoard still listed as an authenticated method")
+	}
+}
