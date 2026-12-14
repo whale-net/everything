@@ -29,7 +29,7 @@ class MarkerTest(unittest.TestCase):
         self.assertEqual(len(roots), 2)
         with open(_rloc("firmware/network/signing_keys.cc")) as f:
             keys = tam.keys_from_cc(f.read())
-        self.assertEqual(len(keys), 1)  # dev key; prod slots unprovisioned
+        self.assertEqual(len(keys), 3)  # prod slots 0 and 1, plus dev
         self.assertEqual(self._fw(), tam.marker(roots, keys))
         self.assertEqual(len(self._fw()), tam.HEX_LEN)
 

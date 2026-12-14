@@ -36,7 +36,7 @@ class ProvenanceTest(unittest.TestCase):
         self.assertEqual(a["build_number"], 7)
         self.assertEqual(len(a["trust_anchor_marker"]), prov.tam.HEX_LEN)
         self.assertEqual([s["id"] for s in a["key_slots"]], ["ProdKey0", "ProdKey1", "DevKey"])
-        self.assertEqual([s["provisioned"] for s in a["key_slots"]], [False, False, True])
+        self.assertEqual([s["provisioned"] for s in a["key_slots"]], [True, True, True])
 
     def test_marker_changes_with_ca(self):
         base = prov.build("t", 1, self.ca, self.keys)["trust_anchor_marker"]
@@ -46,7 +46,7 @@ class ProvenanceTest(unittest.TestCase):
 
     def test_marker_changes_with_key_slot(self):
         base = prov.build("t", 1, self.ca, self.keys)["trust_anchor_marker"]
-        changed = self.keys.replace('kProdKey0[] = "";', 'kProdKey0[] = "-----BEGIN PUBLIC KEY-----\\nZZ\\n";', 1)
+        changed = self.keys.replace("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwSkS", "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZZZZ", 1)
         self.assertNotEqual(changed, self.keys)
         self.assertNotEqual(base, prov.build("t", 1, self.ca, changed)["trust_anchor_marker"])
 
