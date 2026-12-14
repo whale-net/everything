@@ -55,11 +55,11 @@ type EditorFrameData struct {
 	// DiscardURL reloads the saved scope, dropping the draft.
 	DiscardURL string
 	State      EditorState
-	Changes   int
-	Errors    []FieldError
-	Warnings  []string
-	SaveError string
-	Conflict  *EditorConflictInfo
+	Changes    int
+	Errors     []FieldError
+	Warnings   []string
+	SaveError  string
+	Conflict   *EditorConflictInfo
 }
 
 // HasBlockingErrors reports whether Save must be disabled.
@@ -193,12 +193,126 @@ func ListOpValue(list string, kind ListOpKind, index int) string {
 
 // ParseListOp reads an op value posted by ListOpValue.
 func ParseListOp(op string) (ListOp, bool) {
-	_ = strings.TrimSpace
+	parts := strings.Split(strings.TrimSpace(op), ":")
+	if len(parts) < 2 || parts[0] == "" {
+		return ListOp{}, false
+	}
+	out := ListOp{List: parts[0], Kind: ListOpKind(parts[1])}
+	switch out.Kind {
+	case ListOpAdd:
+		return out, len(parts) == 2
+	case ListOpUp, ListOpDown, ListOpRemove, ListOpSelect:
+		if len(parts) != 3 {
+			return ListOp{}, false
+		}
+		i, err := strconv.Atoi(parts[2])
+		if err != nil || i < 0 {
+			return ListOp{}, false
+		}
+		out.Index = i
+		return out, true
+	}
 	return ListOp{}, false
 }
 
-// ApplyListOp applies op to items and returns the new list and the index to
+// ApplyListOp applies op to a copy of items and returns it with the index to
 // select afterwards (-1 when none). newItem builds the row Add appends.
 func ApplyListOp[T any](items []T, op ListOp, newItem func() T) ([]T, int) {
-	return items, -1
+	out := append([]T(nil), items...)
+	n := len(out)
+	if op.Kind == ListOpAdd {
+		if newItem == nil {
+			return out, -1
+		}
+		return append(out, newItem()), n
+	}
+	if op.Index < 0 || op.Index >= n {
+		return out, -1
+	}
+	i := op.Index
+	switch op.Kind {
+	case ListOpUp:
+		if i == 0 {
+			return out, i
+		}
+		out[i-1], out[i] = out[i], out[i-1]
+		return out, i - 1
+	case ListOpDown:
+		if i == n-1 {
+			return out, i
+		}
+		out[i+1], out[i] = out[i], out[i+1]
+		return out, i + 1
+	case ListOpRemove:
+		out = append(out[:i], out[i+1:]...)
+		if len(out) == 0 {
+			return out, -1
+		}
+		return out, min(i, len(out)-1)
+	case ListOpSelect:
+		return out, i
+	}
+	return out, -1
+}
+
+func (d EditorLayoutData) selectedField() string {
+	if d.SelectedField != "" {
+		return d.SelectedField
+	}
+	return EditorSelectedField
+}
+
+// selectedKey is the selected item's key, falling back to the first item.
+func (d EditorLayoutData) selectedKey() string {
+	for _, it := range d.Items {
+		if it.Key == d.Selected {
+			return it.Key
+		}
+	}
+	if len(d.Items) > 0 {
+		return d.Items[0].Key
+	}
+	return ""
+}
+
+func (d EditorLayoutData) emptyLabel() string {
+	if d.List.EmptyLabel != "" {
+		return d.List.EmptyLabel
+	}
+	return "Nothing here yet."
+}
+
+func (d OrderedListData) noun() string {
+	if d.ItemNoun != "" {
+		return d.ItemNoun
+	}
+	return "item"
+}
+
+func (d OrderedListData) op(kind ListOpKind, i int) string {
+	return ListOpValue(d.Name, kind, i)
+}
+
+func (d OrderedListData) emptyLabel() string {
+	if d.EmptyLabel != "" {
+		return d.EmptyLabel
+	}
+	return "None yet."
+}
+
+func editorBadgeClass(b EditorBadge) string {
+	if b.Variant == "" {
+		return "badge badge-xs badge-ghost"
+	}
+	return "badge badge-xs badge-soft badge-" + b.Variant
+}
+
+// editorItemClass styles a list item's select button; the layout script
+// swaps the same two class sets when the selection changes.
+func editorItemClass(selected bool) string {
+	base := "btn btn-sm h-auto min-h-11 py-2 flex-1 min-w-0 justify-start text-left font-normal "
+	if selected {
+		return base + "btn-soft btn-primary"
+	}
+	return base + "btn-ghost"
 }
