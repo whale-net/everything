@@ -101,6 +101,12 @@ func TestRecordFirmwareArtifact_ReplayConflictAndLowerBuild(t *testing.T) {
 	if !strings.Contains(err.Error(), "10") {
 		t.Fatalf("conflict error %q should name build 10", err)
 	}
+	if !strings.Contains(err.Error(), "image_sha256 aa") {
+		t.Fatalf("conflict error %q should name recorded sha256 aa", err)
+	}
+	if arts, _, _ := srv.repo.Artifacts().ListArtifacts(authedCtx(), repository.ArtifactListFilter{}, 100, ""); len(arts) != 1 {
+		t.Fatalf("got %d artifacts after replay and conflict, want 1", len(arts))
+	}
 	low, err := srv.RecordFirmwareArtifact(ctx, fwReq(4, "cc"))
 	if err != nil || low.AlreadyRecorded {
 		t.Fatalf("lower build: %+v %v", low, err)
