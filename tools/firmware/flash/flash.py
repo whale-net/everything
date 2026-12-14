@@ -34,23 +34,42 @@ def _check_file(path: str, desc: str) -> None:
         sys.exit(1)
 
 
+def _check_protected(protect: list[str], segments: list[tuple[str, str]]) -> None:
+    """Refuse any segment whose start address falls in a protected ADDR:SIZE range."""
+    import os
+    for rng in protect:
+        start_s, _, size_s = rng.partition(":")
+        start, size = int(start_s, 0), int(size_s, 0)
+        for addr, path in segments:
+            a = int(addr, 0)
+            end = a + os.path.getsize(path) if os.path.isfile(path) else a + 1
+            if a < start + size and end > start:
+                print(f"ERROR: segment {addr} overlaps protected range {rng}", file=sys.stderr)
+                sys.exit(1)
+
+
 def flash_esptool(args: argparse.Namespace, segments: list[tuple[str, str]]) -> None:
     _check_file(args.esptool, "esptool")
-    cmd = [
+    _check_protected(args.protect, segments)
+    base = [
         sys.executable, args.esptool,
         "--port", args.port,
         "--chip", args.chip,
         "--baud", str(args.baud),
         "--before", args.before,
         "--after", args.after,
-        "write-flash",
     ]
+    cmd = base + ["write-flash"]
     if args.write_flash_args:
         cmd += args.write_flash_args.split()
     for addr, path in segments:
         _check_file(path, f"segment {addr}")
         cmd += [addr, path]
 
+    if args.erase_all:
+        erase = base + ["erase-flash"]
+        print("$ " + " ".join(erase))
+        subprocess.check_call(erase)
     print("$ " + " ".join(cmd))
     subprocess.check_call(cmd)
 
@@ -115,6 +134,10 @@ def main() -> None:
     p.add_argument("--after", default="hard_reset")
     p.add_argument("--write-flash-args", default="",
                    help="Extra args passed verbatim to esptool write_flash")
+    p.add_argument("--erase-all", action="store_true",
+                   help="Erase the whole chip before writing (esptool only)")
+    p.add_argument("--protect", action="append", default=[], metavar="ADDR:SIZE",
+                   help="Refuse to write any segment overlapping this range (repeatable)")
     p.add_argument("--esptool", help="Path to esptool wrapper binary")
     # avrdude options
     p.add_argument("--part", default="m328p", help="avrdude -p value")

@@ -21,8 +21,8 @@ import (
 // store or bulk form -- see the plan's NFR5/LB4 text on issue #2274. A
 // bulk write would persist as an ordinary ConfigurationPatch and so pass
 // any storage-shape test; only a check on declared symbol names (this
-// test) and on live request granularity (handlers_deployment_settings_test.go's
-// TestDeploymentSettingsBlade_NFR5_PerKeyRequestGranularity) catches it.
+// test) and on the Deployment page's per-key env override/revert requests
+// (handlers_deployment_page_test.go) catches it.
 //
 // This inspects this package's own source files' function/method
 // declarations directly (go/parser against the runfiles-provided source,

@@ -1,0 +1,48 @@
+package pages
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/a-h/templ"
+	"github.com/whale-net/everything/manmanv2/ui/components"
+)
+
+// TestPreM10OperationsReachable: every operation the pre-M10 UI offered has
+// an enabled control on an M10 page.
+func TestPreM10OperationsReachable(t *testing.T) {
+	cases := []struct {
+		op   string
+		page templ.Component
+		want string
+	}{
+		{"create game", GamesWorkspace(GamesTreeData{}), `href="/games/new"`},
+		{"create config", treeFixtureComponent(TreeSelection{Kind: components.LevelGame, ID: 2}), `href="/games/2/configs/new"`},
+		{"create config from game page", GamePage(gamePageFixture(true)), `/configs/new"`},
+		{"deploy config to a host", treeFixtureComponent(TreeSelection{Kind: components.LevelConfig, ID: 21}), `action="/games/2/configs/21/deploy"`},
+		{"start deployment", treeFixtureComponent(TreeSelection{Kind: components.LevelDeployment, ID: 200}), `/sessions/deployments/200/start"`},
+		{"stop deployment", treeFixtureComponent(TreeSelection{Kind: components.LevelDeployment, ID: 210}), `/sessions/deployments/210/stop"`},
+		{"restart deployment", treeFixtureComponent(TreeSelection{Kind: components.LevelDeployment, ID: 210}), `/sessions/deployments/210/restart"`},
+		{"back up now from the tree", treeFixtureComponent(TreeSelection{Kind: components.LevelDeployment, ID: 100}), `/sgc/100/backup/trigger"`},
+		{"back up now from the deployment page", DeploymentPage(deploymentWithBackupSchedule()), `/deployments/7/backup"`},
+		{"edit deployment port bindings", DeploymentPage(deploymentPageFixture(DeploymentTabSettings)), `action="/sgc/7/update-ports"`},
+		{"suggest a random free host port", DeploymentPage(deploymentPageFixture(DeploymentTabSettings)), `data-random-url="/sgc/7/random-port"`},
+		{"override deployment env", DeploymentPage(deploymentPageFixture(DeploymentTabSettings)), `action="/deployments/7/env/override"`},
+		{"revert deployment env override", DeploymentPage(deploymentPageFixture(DeploymentTabSettings)), `action="/deployments/7/env/revert"`},
+		{"run action on a live session", SessionDetail(sessionPageFixture("running", 0)), `/sessions/42/actions/execute"`},
+		{"stop a live session", SessionDetail(sessionPageFixture("running", 0)), `/sessions/42/stop"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.op, func(t *testing.T) {
+			if body := renderPage(t, tc.page); !strings.Contains(body, tc.want) {
+				t.Errorf("no control for %q: want %s in render", tc.op, tc.want)
+			}
+		})
+	}
+}
+
+func deploymentWithBackupSchedule() DeploymentPageData {
+	data := deploymentPageFixture(DeploymentTabSettings)
+	data.Volumes[0].BackupConfigIDs = []int64{5}
+	return data
+}

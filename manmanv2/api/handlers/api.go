@@ -70,7 +70,7 @@ func NewAPIServer(repo *repository.Repository, s3Client *s3.Client, rmqConn *rmq
 		backupConfigHandler:     NewBackupConfigHandler(repo.BackupConfigs, repo.Backups, repo.ServerGameConfigs, repo.Sessions, repo.GameConfigVolumes, repo.Servers, repo.Actions.(*postgres.ActionRepository), commandPublisher, s3Client),
 		strategyHandler:         NewConfigurationStrategyHandler(repo.ConfigurationStrategies),
 		patchHandler:            NewConfigurationPatchHandler(repo.ConfigurationPatches),
-		volumeHandler:           NewGameConfigVolumeHandler(repo.GameConfigVolumes),
+		volumeHandler:           NewGameConfigVolumeHandler(repo.GameConfigVolumes).WithScopes(repo.VolumeScopes, repo.ActionScopes),
 		actionHandler:           NewActionHandler(repo.Actions.(*postgres.ActionRepository), repo.Sessions, repo.ServerGameConfigs, repo.GameConfigs, commandPublisher),
 	}
 }
@@ -376,6 +376,14 @@ func (s *APIServer) DeleteGameConfigVolume(ctx context.Context, req *pb.DeleteGa
 	return s.volumeHandler.DeleteGameConfigVolume(ctx, req)
 }
 
+func (s *APIServer) GetGameConfigVolumeScope(ctx context.Context, req *pb.GetGameConfigVolumeScopeRequest) (*pb.GetGameConfigVolumeScopeResponse, error) {
+	return s.volumeHandler.GetGameConfigVolumeScope(ctx, req)
+}
+
+func (s *APIServer) SaveGameConfigVolumeScope(ctx context.Context, req *pb.SaveGameConfigVolumeScopeRequest) (*pb.SaveGameConfigVolumeScopeResponse, error) {
+	return s.volumeHandler.SaveGameConfigVolumeScope(ctx, req)
+}
+
 // Game Actions RPCs
 func (s *APIServer) GetSessionActions(ctx context.Context, req *pb.GetSessionActionsRequest) (*pb.GetSessionActionsResponse, error) {
 	return s.actionHandler.GetSessionActions(ctx, req)
@@ -403,4 +411,12 @@ func (s *APIServer) ListActionDefinitions(ctx context.Context, req *pb.ListActio
 
 func (s *APIServer) GetActionDefinition(ctx context.Context, req *pb.GetActionDefinitionRequest) (*pb.GetActionDefinitionResponse, error) {
 	return s.actionHandler.GetActionDefinition(ctx, req)
+}
+
+func (s *APIServer) GetActionScope(ctx context.Context, req *pb.GetActionScopeRequest) (*pb.GetActionScopeResponse, error) {
+	return s.actionHandler.GetActionScope(ctx, req)
+}
+
+func (s *APIServer) SaveActionScope(ctx context.Context, req *pb.SaveActionScopeRequest) (*pb.SaveActionScopeResponse, error) {
+	return s.actionHandler.SaveActionScope(ctx, req)
 }

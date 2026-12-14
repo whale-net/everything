@@ -1,0 +1,439 @@
+package pages
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/whale-net/everything/manmanv2/ui/components"
+)
+
+// DeploymentTab names one tab of the Deployment page.
+type DeploymentTab string
+
+const (
+	DeploymentTabSettings DeploymentTab = "settings"
+	DeploymentTabSessions DeploymentTab = "sessions"
+)
+
+// DeploymentEnvSetting is one effective env variable with the layer that
+// supplied it. ConfigURL links to the field on the Config page when Source
+// is Config.
+type DeploymentEnvSetting struct {
+	Key       string
+	Value     string
+	Source    components.SettingSource
+	ConfigURL string
+}
+
+// DeploymentPortSetting is one effective port binding with its source.
+type DeploymentPortSetting struct {
+	ContainerPort int32
+	HostPort      int32
+	Protocol      string
+	Source        components.SettingSource
+}
+
+// DeploymentSessionRow is one session of this deployment.
+type DeploymentSessionRow struct {
+	SessionID int64
+	Status    string
+	StartedAt string
+	EndedAt   string
+}
+
+// DeploymentVolume is one of the config's volumes as this deployment mounts
+// it. BackupConfigIDs drive "Back up now".
+type DeploymentVolume struct {
+	Name            string
+	VolumeType      string
+	ContainerPath   string
+	HostSubpath     string
+	ReadOnly        bool
+	BackupConfigIDs []int64
+}
+
+// DeploymentLiveAction is one game action runnable on the live session.
+// Actions needing input are run from the Session page.
+type DeploymentLiveAction struct {
+	ActionID     int64
+	Label        string
+	NeedsInput   bool
+	Confirm      bool
+	Confirmation string
+}
+
+// DeploymentPageData drives the Deployment page.
+type DeploymentPageData struct {
+	Workspace   components.WorkspaceData
+	Path        []components.LevelPathItem
+	SGCID       int64
+	GameID      int64
+	ConfigID    int64
+	ConfigName  string
+	ServerName  string
+	DisplayName string
+	Status      string
+	Tab         DeploymentTab
+	Env         []DeploymentEnvSetting
+	Ports       []DeploymentPortSetting
+	Volumes     []DeploymentVolume
+	// Files are the game's config files, each with a deployment-level
+	// patch editor link.
+	Files    []ConfigFileEntry
+	Sessions []DeploymentSessionRow
+	// Row drives the start/stop/restart controls.
+	Row DeploymentRowData
+	// LiveSessionID is the running session's id, 0 when none is live.
+	LiveSessionID int64
+	LiveActions   []DeploymentLiveAction
+}
+
+// DeploymentEnvOverrideURL is the POST target for "Override here".
+func DeploymentEnvOverrideURL(sgcID int64) string {
+	return components.DeploymentPageURL(sgcID) + "/env/override"
+}
+
+// DeploymentEnvRevertURL is the POST target for "Revert".
+func DeploymentEnvRevertURL(sgcID int64) string {
+	return components.DeploymentPageURL(sgcID) + "/env/revert"
+}
+
+// DeploymentPageBackupURL is the POST target for "Back up now".
+func DeploymentPageBackupURL(sgcID int64) string {
+	return components.DeploymentPageURL(sgcID) + "/backup"
+}
+
+func overrideCount(env []DeploymentEnvSetting) int {
+	n := 0
+	for _, e := range env {
+		if e.Source == components.SourceDeploymentOverride {
+			n++
+		}
+	}
+	return n
+}
+
+func actionConfirmAttrs(a DeploymentLiveAction) templ.Attributes {
+	if !a.Confirm {
+		return templ.Attributes{}
+	}
+	msg := a.Confirmation
+	if msg == "" {
+		msg = "Run " + a.Label + "?"
+	}
+	return templ.Attributes{"hx-confirm": msg}
+}
+
+// DeploymentTabURL returns the Deployment page on the given tab.
+func DeploymentTabURL(sgcID int64, tab DeploymentTab) string {
+	return fmt.Sprintf("%s?tab=%s", components.DeploymentPageURL(sgcID), tab)
+}
+
+templ DeploymentPage(data DeploymentPageData) {
+	@components.WorkspaceLayout(data.Workspace) {
+		@components.LevelPath(data.Path)
+		<div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+			<div>
+				<p class="text-xs uppercase text-base-content/60">Deployment</p>
+				<h1 class="text-2xl font-semibold">{ data.DisplayName }</h1>
+			</div>
+			@components.StatusBadge(data.Status)
+		</div>
+		@deploymentPageControls(data)
+		<div role="tablist" class="tabs tabs-border mb-4">
+			@deploymentTabLink(data.SGCID, DeploymentTabSettings, "Settings", data.Tab)
+			@deploymentTabLink(data.SGCID, DeploymentTabSessions, "Sessions", data.Tab)
+		</div>
+		if data.Tab == DeploymentTabSessions {
+			@deploymentSessionsTab(data)
+		} else {
+			@deploymentSettingsTab(data)
+		}
+	}
+}
+
+templ deploymentTabLink(sgcID int64, tab DeploymentTab, label string, active DeploymentTab) {
+	if tab == active {
+		<a role="tab" class="tab tab-active" aria-selected="true" href={ templ.SafeURL(DeploymentTabURL(sgcID, tab)) }>{ label }</a>
+	} else {
+		<a role="tab" class="tab" href={ templ.SafeURL(DeploymentTabURL(sgcID, tab)) }>{ label }</a>
+	}
+}
+
+// deploymentPageControls holds start/stop/restart (the shared deployment row,
+// swapped in place by its action endpoints) and live-session game actions.
+templ deploymentPageControls(data DeploymentPageData) {
+	<section class="card bg-base-100 border border-base-300 mb-4" data-testid="deployment-controls">
+		<div class="card-body p-4 gap-3">
+			<div class="overflow-x-auto">
+				<table class="table table-sm">
+					<thead>
+						<tr><th>Deployment</th><th>Status</th><th>Live session</th><th>Actions</th></tr>
+					</thead>
+					<tbody>
+						@DeploymentRow(data.Row)
+					</tbody>
+				</table>
+			</div>
+			if data.LiveSessionID != 0 {
+				<div data-testid="deployment-live-actions">
+					<h2 class="font-semibold mb-2">Game commands</h2>
+					if len(data.LiveActions) == 0 {
+						<p class="text-sm text-base-content/60">No game commands for this session.</p>
+					} else {
+						<div class="flex flex-wrap gap-2">
+							for _, a := range data.LiveActions {
+								if a.NeedsInput {
+									<a class="btn btn-sm btn-outline" href={ templ.SafeURL(components.SessionURL(data.LiveSessionID)) }>{ a.Label }…</a>
+								} else {
+									<form
+										method="POST"
+										action={ templ.SafeURL(fmt.Sprintf("/sessions/%d/actions/execute", data.LiveSessionID)) }
+										hx-post={ fmt.Sprintf("/sessions/%d/actions/execute", data.LiveSessionID) }
+										hx-target="#deployment-action-result"
+										hx-swap="innerHTML"
+										{ actionConfirmAttrs(a)... }
+									>
+										<input type="hidden" name="action_id" value={ fmt.Sprint(a.ActionID) }/>
+										<button type="submit" class="btn btn-sm btn-outline">{ a.Label }</button>
+									</form>
+								}
+							}
+						</div>
+					}
+					<div id="deployment-action-result" class="mt-2"></div>
+				</div>
+			}
+		</div>
+	</section>
+}
+
+templ deploymentSettingsTab(data DeploymentPageData) {
+	<section data-testid="deployment-settings-tab" class="flex flex-col gap-6">
+		@deploymentPortsEditor(data)
+		<div id="deployment-env">
+			<div class="flex items-center gap-2 mb-2">
+				<h2 class="font-semibold">Environment</h2>
+				if n := overrideCount(data.Env); n > 0 {
+					<span class="badge badge-sm badge-ghost">{ fmt.Sprintf("%d overrides", n) }</span>
+				}
+			</div>
+			if len(data.Env) == 0 {
+				<p class="text-sm text-base-content/60">No environment variables.</p>
+			} else {
+				<table class="table table-sm">
+					<thead><tr><th>Variable</th><th>Effective value</th><th>Source</th><th></th></tr></thead>
+					<tbody>
+						for _, e := range data.Env {
+							@deploymentEnvRow(data.SGCID, e)
+						}
+					</tbody>
+				</table>
+			}
+			<form method="POST" action={ templ.SafeURL(DeploymentEnvOverrideURL(data.SGCID)) } class="flex flex-wrap items-end gap-2 mt-3" data-testid="deployment-env-add">
+				<input type="text" name="key" class="input input-sm" placeholder="VARIABLE" required/>
+				<input type="text" name="value" class="input input-sm" placeholder="value"/>
+				<button type="submit" class="btn btn-sm btn-ghost">Add override</button>
+			</form>
+		</div>
+		<div>
+			<div class="flex items-center justify-between mb-2">
+				<h2 class="font-semibold">Volumes and data</h2>
+				<a class="link link-hover text-sm" href={ templ.SafeURL(components.ConfigVolumesEditorURL(data.GameID, data.ConfigID)) }>Edit volumes on { data.ConfigName }</a>
+			</div>
+			if len(data.Volumes) == 0 {
+				<p class="text-sm text-base-content/60">This config has no volumes.</p>
+			}
+			for _, v := range data.Volumes {
+				@deploymentVolumeCard(data.SGCID, v)
+			}
+		</div>
+		<div id="deployment-files">
+			<h2 class="font-semibold mb-2">Config files</h2>
+			if len(data.Files) == 0 {
+				<p class="text-sm text-base-content/60">This game has no config files.</p>
+			}
+			<ul class="space-y-2">
+				for _, f := range data.Files {
+					<li class="flex flex-wrap items-center gap-2" data-file-strategy={ fmt.Sprint(f.StrategyID) }>
+						<span class="font-mono text-xs">{ f.TargetPath }</span>
+						<span class="badge badge-sm badge-ghost">{ f.Format }</span>
+						<span class="text-sm text-base-content/60">{ f.Name }</span>
+						<a href={ templ.SafeURL(components.DeploymentPatchesEditorURL(data.SGCID, f.StrategyID)) } class="ml-auto btn btn-sm btn-ghost" data-testid="deployment-file-patches-link">Edit patches on this deployment</a>
+					</li>
+				}
+			</ul>
+		</div>
+	</section>
+}
+
+templ deploymentEnvRow(sgcID int64, e DeploymentEnvSetting) {
+	<tr data-env-key={ e.Key } data-source={ string(e.Source) }>
+		<td class="font-mono text-sm">{ e.Key }</td>
+		<td class="font-mono text-sm">{ e.Value }</td>
+		<td>
+			if e.Source == components.SourceConfig && e.ConfigURL != "" {
+				<a href={ templ.SafeURL(e.ConfigURL) } class="link link-hover">
+					@components.SourceBadge(e.Source)
+				</a>
+			} else {
+				@components.SourceBadge(e.Source)
+			}
+		</td>
+		<td>
+			if e.Source == components.SourceDeploymentOverride {
+				<form method="POST" action={ templ.SafeURL(DeploymentEnvRevertURL(sgcID)) } class="inline">
+					<input type="hidden" name="key" value={ e.Key }/>
+					<button type="submit" class="btn btn-xs btn-ghost">Revert</button>
+				</form>
+			} else {
+				<form method="POST" action={ templ.SafeURL(DeploymentEnvOverrideURL(sgcID)) } class="flex items-center gap-2">
+					<input type="hidden" name="key" value={ e.Key }/>
+					<input type="text" name="value" value={ e.Value } class="input input-xs" aria-label={ "Override value for " + e.Key }/>
+					<button type="submit" class="btn btn-xs btn-ghost">Override here</button>
+				</form>
+			}
+		</td>
+	</tr>
+}
+
+templ deploymentVolumeCard(sgcID int64, v DeploymentVolume) {
+	<div class="card bg-base-100 border border-base-300 mb-2" data-testid="deployment-volume">
+		<div class="card-body p-3 gap-2">
+			<div class="flex flex-wrap items-center gap-2">
+				<span class="font-semibold">{ v.Name }</span>
+				if v.VolumeType != "" {
+					<span class="badge badge-sm badge-ghost">{ v.VolumeType }</span>
+				}
+				if v.ReadOnly {
+					<span class="badge badge-sm badge-ghost">read-only</span>
+				}
+			</div>
+			<p class="text-sm font-mono text-base-content/70">{ v.HostSubpath } → { v.ContainerPath }</p>
+			<div class="flex flex-wrap gap-2">
+				for _, id := range v.BackupConfigIDs {
+					<form method="POST" action={ templ.SafeURL(DeploymentPageBackupURL(sgcID)) } class="inline">
+						<input type="hidden" name="backup_config_id" value={ fmt.Sprint(id) }/>
+						<button type="submit" class="btn btn-sm btn-outline">Back up now</button>
+					</form>
+				}
+				@components.UnsupportedControl("Location")
+				@components.UnsupportedControl("Size")
+				@components.UnsupportedControl("Browse files")
+				@components.UnsupportedControl("Restore from backup")
+				@components.UnsupportedControl("Wipe")
+				@components.UnsupportedControl("Copy from another deployment")
+			</div>
+		</div>
+	</div>
+}
+
+templ deploymentSessionsTab(data DeploymentPageData) {
+	<section data-testid="deployment-sessions-tab">
+		if len(data.Sessions) == 0 {
+			<p class="text-sm text-base-content/60">This deployment has no sessions yet.</p>
+		} else {
+			<table class="table table-sm">
+				<thead><tr><th>Session</th><th>Status</th><th>Started</th><th>Ended</th></tr></thead>
+				<tbody>
+					for _, s := range data.Sessions {
+						<tr>
+							<td><a class="link link-hover" href={ templ.SafeURL(components.SessionURL(s.SessionID)) }>{ fmt.Sprintf("Session %d", s.SessionID) }</a></td>
+							<td>@components.StatusBadge(s.Status)</td>
+							<td>{ s.StartedAt }</td>
+							<td>{ s.EndedAt }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		}
+	</section>
+}
+
+// DeploymentUpdatePortsURL is the POST target for the port bindings editor.
+func DeploymentUpdatePortsURL(sgcID int64) string {
+	return fmt.Sprintf("/sgc/%d/update-ports", sgcID)
+}
+
+// DeploymentRandomPortURL suggests a free in-range host port (?protocol=).
+func DeploymentRandomPortURL(sgcID int64) string {
+	return fmt.Sprintf("/sgc/%d/random-port", sgcID)
+}
+
+// deploymentPortsJSON seeds the ports editor with the saved bindings.
+func deploymentPortsJSON(ports []DeploymentPortSetting) string {
+	type binding struct {
+		ContainerPort int32  `json:"container_port"`
+		HostPort      int32  `json:"host_port"`
+		Protocol      string `json:"protocol"`
+	}
+	out := make([]binding, 0, len(ports))
+	for _, p := range ports {
+		out = append(out, binding{p.ContainerPort, p.HostPort, p.Protocol})
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
+// deploymentPortsAlpine edits the whole binding set client-side; Save posts
+// it as one port_bindings_json write.
+const deploymentPortsAlpine = `{
+	ports: [],
+	dirty: false,
+	randomError: '',
+	init() { this.ports = JSON.parse(this.$el.dataset.portBindings || '[]') },
+	add() { this.ports.push({ container_port: '', host_port: '', protocol: 'TCP' }); this.dirty = true },
+	remove(i) { this.ports.splice(i, 1); this.dirty = true },
+	payload() { return JSON.stringify(this.ports.map(p => ({ container_port: parseInt(p.container_port), host_port: parseInt(p.host_port), protocol: p.protocol }))) },
+	async random(p) {
+		this.randomError = ''
+		const r = await fetch(this.$el.dataset.randomUrl + '?protocol=' + p.protocol)
+		const d = await r.json().catch(() => ({}))
+		if (r.ok && d.port) { p.host_port = d.port; this.dirty = true } else { this.randomError = d.error || 'No free port available.' }
+	},
+}`
+
+templ deploymentPortsEditor(data DeploymentPageData) {
+	<form
+		id="deployment-ports"
+		data-testid="deployment-ports-editor"
+		method="post"
+		action={ templ.SafeURL(DeploymentUpdatePortsURL(data.SGCID)) }
+		x-data={ deploymentPortsAlpine }
+		data-port-bindings={ deploymentPortsJSON(data.Ports) }
+		data-random-url={ DeploymentRandomPortURL(data.SGCID) }
+	>
+		<div class="flex items-center gap-2 mb-2">
+			<h2 class="font-semibold">Port bindings</h2>
+			<button type="button" class="btn btn-xs btn-ghost" @click="add()">Add binding</button>
+		</div>
+		<input type="hidden" name="port_bindings_json" :value="payload()"/>
+		<div x-show="dirty" class="alert alert-warning py-2 mb-2 flex justify-between">
+			<span>Unsaved port binding changes. They apply from the next session start.</span>
+			<button type="submit" class="btn btn-sm btn-primary">Save port bindings</button>
+		</div>
+		<p x-show="ports.length === 0" class="text-sm text-base-content/60">No port bindings.</p>
+		<p x-show="randomError" x-text="randomError" class="text-sm text-error"></p>
+		<table x-show="ports.length > 0" class="table table-sm">
+			<thead><tr><th>Container port</th><th>Protocol</th><th>Host port</th><th></th></tr></thead>
+			<tbody>
+				<template x-for="(p, i) in ports" :key="i">
+					<tr>
+						<td><input type="number" min="1" max="65535" class="input input-sm input-bordered w-28" aria-label="Container port" x-model="p.container_port" @input="dirty = true"/></td>
+						<td>
+							<select class="select select-sm select-bordered" aria-label="Protocol" x-model="p.protocol" @change="dirty = true">
+								<option value="TCP">TCP</option>
+								<option value="UDP">UDP</option>
+							</select>
+						</td>
+						<td class="flex gap-1">
+							<input type="number" min="1" max="65535" class="input input-sm input-bordered w-28" aria-label="Host port" x-model="p.host_port" @input="dirty = true"/>
+							<button type="button" class="btn btn-xs btn-ghost" @click="random(p)">Random</button>
+						</td>
+						<td><button type="button" class="btn btn-xs btn-ghost" @click="remove(i)">Remove</button></td>
+					</tr>
+				</template>
+			</tbody>
+		</table>
+	</form>
+}

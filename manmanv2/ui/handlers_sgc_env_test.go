@@ -81,16 +81,6 @@ func envTestApp(api *fakeEnvAPIClient) *App {
 	return &App{grpc: &ControlClient{api: api}}
 }
 
-// postEnv posts form values to a POST /sgc/{id}/env/{action} handler.
-func postEnv(t *testing.T, app *App, handler func(http.ResponseWriter, *http.Request, string), sgcID, action string, form map[string]string) *httptest.ResponseRecorder {
-	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/sgc/"+sgcID+"/"+action, strings.NewReader(formEncode(form)))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	w := httptest.NewRecorder()
-	handler(w, req, sgcID)
-	return w
-}
-
 func formEncode(form map[string]string) string {
 	parts := make([]string, 0, len(form))
 	for k, v := range form {
@@ -112,17 +102,12 @@ func newEnvTestFixtures() *fakeEnvAPIClient {
 	}
 }
 
-func TestHandleSGCEnvSet_CreatesOverridePatch(t *testing.T) {
+func TestDeploymentEnvOverrideSet_CreatesOverridePatch(t *testing.T) {
 	api := newEnvTestFixtures()
 	app := envTestApp(api)
 
-	w := postEnv(t, app, app.handleSGCEnvSet, "7", "env/set", map[string]string{"key": "DIFFICULTY", "value": "hard"})
-
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("status = %d, want %d (body: %s)", w.Code, http.StatusSeeOther, w.Body.String())
-	}
-	if loc := w.Header().Get("Location"); loc != "/sgc/7" {
-		t.Errorf("redirect = %q, want /sgc/7", loc)
+	if err := app.setDeploymentEnvOverride(context.Background(), 1, 7, "DIFFICULTY", "hard"); err != nil {
+		t.Fatalf("setDeploymentEnvOverride: %v", err)
 	}
 	if len(api.createPatchReqs) != 1 {
 		t.Fatalf("CreateConfigurationPatch calls = %d, want 1", len(api.createPatchReqs))
@@ -148,16 +133,15 @@ func TestHandleSGCEnvSet_CreatesOverridePatch(t *testing.T) {
 	}
 }
 
-func TestHandleSGCEnvSet_UpdatesExistingPatch(t *testing.T) {
+func TestDeploymentEnvOverrideSet_UpdatesExistingPatch(t *testing.T) {
 	api := newEnvTestFixtures()
 	api.patches = []*manmanpb.ConfigurationPatch{
 		{PatchId: 9, StrategyId: 55, PatchLevel: "server_game_config", EntityId: 7, PatchContent: "MOTD=hello", PatchFormat: "properties", PatchOrder: 0},
 	}
 	app := envTestApp(api)
 
-	w := postEnv(t, app, app.handleSGCEnvSet, "7", "env/set", map[string]string{"key": "MAX_PLAYERS", "value": "30"})
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusSeeOther)
+	if err := app.setDeploymentEnvOverride(context.Background(), 1, 7, "MAX_PLAYERS", "30"); err != nil {
+		t.Fatalf("%v", err)
 	}
 	if len(api.updatePatchReqs) != 1 {
 		t.Fatalf("UpdateConfigurationPatch calls = %d, want 1", len(api.updatePatchReqs))
@@ -174,14 +158,13 @@ func TestHandleSGCEnvSet_UpdatesExistingPatch(t *testing.T) {
 	}
 }
 
-func TestHandleSGCEnvSet_LazilyCreatesEnvVarsStrategy(t *testing.T) {
+func TestDeploymentEnvOverrideSet_LazilyCreatesEnvVarsStrategy(t *testing.T) {
 	api := newEnvTestFixtures()
 	api.strategies = nil
 	app := envTestApp(api)
 
-	w := postEnv(t, app, app.handleSGCEnvSet, "7", "env/set", map[string]string{"key": "EULA", "value": "true"})
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusSeeOther)
+	if err := app.setDeploymentEnvOverride(context.Background(), 1, 7, "EULA", "true"); err != nil {
+		t.Fatalf("%v", err)
 	}
 	if len(api.createStrategyReqs) != 1 {
 		t.Fatalf("CreateConfigurationStrategy calls = %d, want 1", len(api.createStrategyReqs))
@@ -198,108 +181,36 @@ func TestHandleSGCEnvSet_LazilyCreatesEnvVarsStrategy(t *testing.T) {
 	}
 }
 
-func TestHandleSGCEnvSet_RejectsInvalidKey(t *testing.T) {
-	api := newEnvTestFixtures()
-	app := envTestApp(api)
-
-	for _, key := range []string{"", "BAD KEY", "A=B", "LINE\nBREAK"} {
-		w := postEnv(t, app, app.handleSGCEnvSet, "7", "env/set", map[string]string{"key": key, "value": "v"})
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("key %q: status = %d, want 400", key, w.Code)
-		}
-	}
-	if len(api.createPatchReqs)+len(api.updatePatchReqs)+len(api.createStrategyReqs) != 0 {
-		t.Errorf("invalid key reached the API; recorded writes = %d", len(api.createPatchReqs)+len(api.updatePatchReqs)+len(api.createStrategyReqs))
-	}
-}
-
-func TestHandleSGCEnvRemove_DeletesLastOverride(t *testing.T) {
+func TestDeploymentEnvOverrideRemove_DeletesLastOverride(t *testing.T) {
 	api := newEnvTestFixtures()
 	api.patches = []*manmanpb.ConfigurationPatch{
 		{PatchId: 9, StrategyId: 55, PatchLevel: "server_game_config", EntityId: 7, PatchContent: "MAX_PLAYERS=30", PatchFormat: "properties"},
 	}
 	app := envTestApp(api)
 
-	w := postEnv(t, app, app.handleSGCEnvRemove, "7", "env/remove", map[string]string{"key": "MAX_PLAYERS"})
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusSeeOther)
+	if err := app.removeDeploymentEnvOverride(context.Background(), 1, 7, "MAX_PLAYERS"); err != nil {
+		t.Fatalf("%v", err)
 	}
 	if len(api.deletePatchIDs) != 1 || api.deletePatchIDs[0] != 9 {
 		t.Errorf("delete calls = %v, want [9]", api.deletePatchIDs)
 	}
 }
 
-func TestHandleSGCEnvRemove_KeepsRemainingOverrides(t *testing.T) {
+func TestDeploymentEnvOverrideRemove_KeepsRemainingOverrides(t *testing.T) {
 	api := newEnvTestFixtures()
 	api.patches = []*manmanpb.ConfigurationPatch{
 		{PatchId: 9, StrategyId: 55, PatchLevel: "server_game_config", EntityId: 7, PatchContent: "A=1\nB=2", PatchFormat: "properties"},
 	}
 	app := envTestApp(api)
 
-	w := postEnv(t, app, app.handleSGCEnvRemove, "7", "env/remove", map[string]string{"key": "A"})
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusSeeOther)
+	if err := app.removeDeploymentEnvOverride(context.Background(), 1, 7, "A"); err != nil {
+		t.Fatalf("%v", err)
 	}
 	if len(api.deletePatchIDs) != 0 {
 		t.Errorf("patch with remaining overrides must not be deleted; deleted = %v", api.deletePatchIDs)
 	}
 	if len(api.updatePatchReqs) != 1 || api.updatePatchReqs[0].PatchContent != "B=2" {
 		t.Errorf("update calls = %+v, want one update with content B=2", api.updatePatchReqs)
-	}
-}
-
-func TestHandleSGCEnvEdit_RendersPrefilledForm(t *testing.T) {
-	api := newEnvTestFixtures()
-	api.patches = []*manmanpb.ConfigurationPatch{
-		{PatchId: 9, StrategyId: 55, PatchLevel: "server_game_config", EntityId: 7, PatchContent: "MAX_PLAYERS=30", PatchFormat: "properties"},
-	}
-	app := envTestApp(api)
-
-	req := httptest.NewRequest(http.MethodGet, "/sgc/7/env/edit?key=MAX_PLAYERS", nil)
-	w := httptest.NewRecorder()
-	app.handleSGCEnvEdit(w, req, "7")
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (body: %s)", w.Code, w.Body.String())
-	}
-	body := w.Body.String()
-	for _, want := range []string{"/sgc/7/env/set", `name="key" value="MAX_PLAYERS"`, `value="30"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("edit fragment missing %q", want)
-		}
-	}
-}
-
-func TestBuildSGCEnvOverridesData_LayeredView(t *testing.T) {
-	api := newEnvTestFixtures()
-	api.patches = []*manmanpb.ConfigurationPatch{
-		{PatchId: 9, StrategyId: 55, PatchLevel: "server_game_config", EntityId: 7, PatchContent: "MAX_PLAYERS=30\nEXTRA=1", PatchFormat: "properties"},
-	}
-	app := envTestApp(api)
-
-	data, envPatch, err := app.buildSGCEnvOverridesData(context.Background(), api.sgc, api.gc)
-	if err != nil {
-		t.Fatalf("buildSGCEnvOverridesData failed: %v", err)
-	}
-	if envPatch == nil || envPatch.PatchId != 9 {
-		t.Fatalf("envPatch = %+v, want patch 9", envPatch)
-	}
-	if !data.HasTemplateKeys {
-		t.Errorf("HasTemplateKeys = false, want true")
-	}
-	if len(data.Layers) != 2 {
-		t.Fatalf("layers = %d, want 2", len(data.Layers))
-	}
-	if data.Layers[0].Key != "EXTRA" || data.Layers[0].OverrideValue == nil || data.Layers[0].EffectiveValue != "1" {
-		t.Errorf("EXTRA layer = %+v, want override-only with effective 1", data.Layers[0])
-	}
-	if data.Layers[0].TemplateValue != "" {
-		t.Errorf("EXTRA template value = %q, want empty", data.Layers[0].TemplateValue)
-	}
-	if data.Layers[1].Key != "MAX_PLAYERS" || data.Layers[1].TemplateValue != "10" || data.Layers[1].EffectiveValue != "30" {
-		t.Errorf("MAX_PLAYERS layer = %+v, want template 10 / effective 30", data.Layers[1])
-	}
-	if data.Layers[1].OverrideValue == nil || *data.Layers[1].OverrideValue != "30" {
-		t.Errorf("MAX_PLAYERS OverrideValue = %v, want 30", data.Layers[1].OverrideValue)
 	}
 }
 
@@ -330,24 +241,25 @@ func TestValidateEnvOverrideKeyAndValue(t *testing.T) {
 	}
 }
 
-// TestHandleSGCRoutes_EnvDispatch guards main.go's route wiring: the env
-// paths route to the override handlers rather than falling through to
-// handleSGCDetail.
-func TestHandleSGCRoutes_EnvDispatch(t *testing.T) {
+// TestHandleSGCRoutes_RetiredEnvRedirects: the retired blade env write
+// paths redirect to the Deployment page's Settings tab without writing.
+func TestHandleSGCRoutes_RetiredEnvRedirects(t *testing.T) {
 	api := newEnvTestFixtures()
-	api.patches = []*manmanpb.ConfigurationPatch{
-		{PatchId: 9, StrategyId: 55, PatchLevel: "server_game_config", EntityId: 7, PatchContent: "A=1", PatchFormat: "properties"},
-	}
 	app := envTestApp(api)
 
-	req := httptest.NewRequest(http.MethodPost, "/sgc/7/env/remove", strings.NewReader("key=A"))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	w := httptest.NewRecorder()
-	app.handleSGCRoutes(w, req)
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("POST /sgc/7/env/remove status = %d, want %d (body: %s)", w.Code, http.StatusSeeOther, w.Body.String())
+	for _, path := range []string{"/sgc/7/env/remove", "/sgc/7/env/set"} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("key=A"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		app.handleSGCRoutes(w, req)
+		if w.Code != http.StatusSeeOther {
+			t.Errorf("POST %s status = %d, want %d", path, w.Code, http.StatusSeeOther)
+		}
+		if loc := w.Header().Get("Location"); loc != "/deployments/7?tab=settings" {
+			t.Errorf("POST %s redirect = %q, want /deployments/7?tab=settings", path, loc)
+		}
 	}
-	if len(api.deletePatchIDs) != 1 {
-		t.Errorf("remove handler not dispatched; deletes = %v", api.deletePatchIDs)
+	if n := len(api.createPatchReqs) + len(api.updatePatchReqs) + len(api.deletePatchIDs); n != 0 {
+		t.Errorf("retired route wrote to the API: %d writes", n)
 	}
 }

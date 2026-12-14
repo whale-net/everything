@@ -217,8 +217,7 @@ var manmanv2RouteTable = []string{
 	"/backups/runs/1",          // #2814 M7: single backup-run detail view (FR6)
 	"/backups/runs/1/delete",   // #2815 M7: delete one backup run (FR7, FR8)
 	"/backups/runs/1/download", // backup detail download link: mint a pre-signed public S3 URL and redirect
-	"/api/dashboard-summary",
-	"/api/dashboard-sessions",
+	"/deployment-settings/1",   // retired Deployment Settings blade fragments; redirect to the Deployment page
 }
 
 // 1. Route-table guard (FR10, NFR2).

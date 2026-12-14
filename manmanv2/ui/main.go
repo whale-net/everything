@@ -447,20 +447,12 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	// Documentation routes
 	mux.HandleFunc("/docs/config-strategies", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleConfigStrategiesDocs)))
 
-	// Protected routes - Servers: retired to redirects onto Infrastructure
-	// (task #2372, FR16) -- "/servers/<id>" preserves the host id as
-	// "?manage=<id>" (Infrastructure has no per-host route of its own); see
-	// handlers_navigation_redirects.go's doc comment.
-	mux.HandleFunc("/servers", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleServersRedirect)))
-	mux.HandleFunc("/servers/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleServerDetailRedirect)))
-
-	// Protected routes - Infrastructure (#2369, M6 FR1/FR2/FR3/FR4, C29):
-	// now the nav-facing surface "/servers" redirects onto (task #2372,
-	// FR16). "/infrastructure/{id}/update-address" and
-	// "/infrastructure/{id}/ports/*" (task #2372) fold in the host
-	// public-address and allowed-port-ranges management that
-	// pages/server_detail.templ used to own, before that page retired --
-	// see pages.InfrastructureHost's doc comment.
+	// Protected routes - Servers: the SPA Servers page ("/servers",
+	// "/servers/{id}"). "/infrastructure" redirects onto it; the host
+	// drain/undrain/address/port-range mutations stay under
+	// "/infrastructure/{id}/...".
+	mux.HandleFunc("/servers", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleServers)))
+	mux.HandleFunc("/servers/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleServers)))
 	mux.HandleFunc("/infrastructure", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleInfrastructure)))
 	mux.HandleFunc("/infrastructure/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleInfrastructureAction)))
 
@@ -569,35 +561,20 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	// and from the existing "/sgc/" and "/games/" catch-alls, per
 	// main.go:384-392's precedence note above.
 	mux.HandleFunc("/deployments", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDeploymentsListRedirect)))
-	mux.HandleFunc("/deployments/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDeploymentDetailRedirectRoute)))
+	mux.HandleFunc("/deployments/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDeploymentRoutes)))
 
-	// Protected routes - Deployment Settings blade lazy fetch (task
-	// #2274, FR11/FR2). Deliberately a separate top-level prefix, not
-	// nested under /sgc/: this URL is embedded directly in the Games
-	// page's initial render (the blade's placeholder,
-	// pages.DeploymentSettingsEnvPlaceholder's hx-get), and FR2 forbids
-	// "SGC" appearing in any display text that page renders -- including
-	// a URL a user could read in devtools.
-	mux.HandleFunc("/deployment-settings/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDeploymentSettingsRoutes)))
+	// Retired Deployment Settings blade URLs redirect to the Deployment
+	// page's Settings tab.
+	mux.HandleFunc("/deployment-settings/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDeploymentSettingsRedirect)))
 
 	// Backup config management
 	mux.HandleFunc("/backup-configs/create", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBackupConfigCreate)))
 	mux.HandleFunc("/backup-configs/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBackupConfigDelete)))
 
-	// API endpoints for HTMX partial updates
-	mux.HandleFunc("/api/dashboard-summary", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDashboardSummary)))
-	mux.HandleFunc("/api/dashboard-sessions", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDashboardSessions)))
 }
 
-// handleSGCRoutes dispatches /sgc/* routes. The write endpoints nested
-// under /sgc/{id}/... below are untouched by #2279's page retirement -- the
-// Deployment Settings blade's env writes
-// (pages/deployment_settings.templ) still post to /sgc/{id}/env/set and
-// /sgc/{id}/env/remove, so this dispatch table must keep working exactly as
-// it did before. Only the fallback case -- no recognized sub-path, i.e. the
-// bare "/sgc/" list or a bare "/sgc/{id}" detail request -- changed: it used
-// to render a page (handleSGCDetail) and now redirects
-// (handlers_deployment_redirects.go), per FR16 and amendment A1.
+// handleSGCRoutes dispatches /sgc/* routes: back-up-now (Games tree row) and
+// the Deployment page ports editor; other /sgc/ paths are retired and redirect.
 func (app *App) handleSGCRoutes(w http.ResponseWriter, r *http.Request) {
 	pathParts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	// /sgc/{id}/backup/trigger
@@ -605,38 +582,22 @@ func (app *App) handleSGCRoutes(w http.ResponseWriter, r *http.Request) {
 		app.handleTriggerBackup(w, r)
 		return
 	}
-	// /sgc/{id}/update-ports
+	if len(pathParts) < 2 || pathParts[1] == "" {
+		app.handleDeploymentsListRedirect(w, r)
+		return
+	}
+	// Port bindings editor on the Deployment page Settings tab.
 	if len(pathParts) >= 3 && pathParts[2] == "update-ports" {
 		app.handleSGCUpdatePorts(w, r, pathParts[1])
 		return
 	}
-	// /sgc/{id}/random-port (task #2098, FR13): one random in-range,
-	// not-in-use host port for the ports editor's random affordance.
 	if len(pathParts) >= 3 && pathParts[2] == "random-port" {
 		app.handleSGCRandomPort(w, r, pathParts[1])
 		return
 	}
-	// /sgc/{id}/env/set, /sgc/{id}/env/remove, /sgc/{id}/env/edit
-	// (task #2090: deployment-level environment overrides, FR2/FR4).
-	if len(pathParts) >= 4 && pathParts[2] == "env" {
-		switch pathParts[3] {
-		case "set":
-			app.handleSGCEnvSet(w, r, pathParts[1])
-			return
-		case "remove":
-			app.handleSGCEnvRemove(w, r, pathParts[1])
-			return
-		case "edit":
-			app.handleSGCEnvEdit(w, r, pathParts[1])
-			return
-		}
-	}
-	// Fallback: no recognized action sub-path. A bare "/sgc/" (no id
-	// segment) is the retired deployment-list page; "/sgc/{id}" with
-	// nothing else after it is the retired SGC detail page. Both redirect
-	// now (FR16, A1) instead of rendering.
-	if len(pathParts) < 2 || pathParts[1] == "" {
-		app.handleDeploymentsListRedirect(w, r)
+	// Retired Deployment Settings blade env writes.
+	if len(pathParts) >= 3 && pathParts[2] == "env" {
+		app.redirectToDeploymentSettingsTab(w, r, pathParts[1])
 		return
 	}
 	app.handleSGCDetailRedirect(w, r, pathParts[1])

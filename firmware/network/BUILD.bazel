@@ -21,6 +21,8 @@ cc_library(
         "@arduino_esp32//:WiFi",
         "@arduino_esp32//:WiFiClientSecure",
         "@arduino_esp32//:core_lib",
+        ":tls_gate",
+        ":trust_anchors",
         "@pubsubclient//:pubsubclient",
         "@pigweed//pw_log",
     ],
@@ -53,6 +55,31 @@ cc_test(
     srcs = ["network_manager_test.cc"],
     deps = [
         ":network_manager",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
+# Two compiled-in roots (ISRG Root X1 + Root YR); host-safe.
+cc_library(
+    name = "trust_anchors",
+    srcs = ["trust_anchors.cc"],
+    hdrs = ["trust_anchors.h"],
+)
+
+# SNTP-before-TLS gate; host-safe.
+cc_library(
+    name = "tls_gate",
+    srcs = ["tls_gate.cc"],
+    hdrs = ["tls_gate.h"],
+)
+
+cc_test(
+    name = "trust_anchors_test",
+    srcs = ["trust_anchors_test.cc"],
+    deps = [
+        ":tls_gate",
+        ":trust_anchors",
         "@pigweed//pw_unit_test",
         "@pigweed//pw_unit_test:logging_main",
     ],
