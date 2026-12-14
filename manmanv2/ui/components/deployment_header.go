@@ -93,8 +93,11 @@ type DeploymentRailData struct {
 	LiveSession *manmanpb.Session
 	// LastBackup is nil when the deployment has never been backed up.
 	LastBackup *RailBackup
-	Links      []QuickLink
-	User       *htmxauth.UserInfo
+	// Mods summarises the deployment's Workshop addon installs; nil hides
+	// the row.
+	Mods  *RailMods
+	Links []QuickLink
+	User  *htmxauth.UserInfo
 	// Now anchors "Up for"; zero means time.Now().
 	Now time.Time
 }
@@ -104,6 +107,23 @@ type RailBackup struct {
 	Status string
 	At     time.Time
 	URL    string
+}
+
+// RailMods counts a deployment's addon installs by state; URL opens them on
+// the Workshop Installs tab.
+type RailMods struct {
+	Installed  int
+	Installing int
+	Failed     int
+	URL        string
+}
+
+// Label is the Mods row's link text.
+func (m RailMods) Label() string {
+	if m.Installed == 0 && m.Installing == 0 && m.Failed == 0 {
+		return "None installed"
+	}
+	return fmt.Sprintf("%d installed", m.Installed)
 }
 
 // QuickLink is one rail link; AdminOnly links show only to admin roles.

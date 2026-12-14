@@ -217,3 +217,27 @@ func TestDeploymentRail_LiveSessionAndBackup(t *testing.T) {
 		t.Errorf("idle rail must omit Up for and empty links: %s", idle)
 	}
 }
+
+// The rail's Mods row counts installs, badges failed and installing ones,
+// and links to the deployment on the Workshop Installs tab.
+func TestDeploymentRail_ModsRow(t *testing.T) {
+	url := WorkshopInstallsURL(1, 5)
+	got := renderRail(t, DeploymentRailData{Status: "running", Mods: &RailMods{Installed: 7, Failed: 1, Installing: 2, URL: url}})
+	for _, want := range []string{
+		">Mods</dt>",
+		`<a class="link" href="/workshop?tab=installs&amp;game_id=1&amp;deployment_id=5">7 installed</a>`,
+		`badge-error">1 failed</span>`,
+		`badge-warning">2 installing</span>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("rail Mods row missing %q: %s", want, got)
+		}
+	}
+	none := renderRail(t, DeploymentRailData{Status: "running", Mods: &RailMods{URL: url}})
+	if !strings.Contains(none, ">None installed</a>") || strings.Contains(none, "failed") {
+		t.Errorf("rail with no installs must say None installed: %s", none)
+	}
+	if hidden := renderRail(t, DeploymentRailData{Status: "running"}); strings.Contains(hidden, ">Mods</dt>") {
+		t.Errorf("rail without Mods must omit the row: %s", hidden)
+	}
+}

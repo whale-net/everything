@@ -56,9 +56,6 @@ var allowlistA = map[string]bool{
 	"pages/backups.templ":           true,
 	"pages/backups_workspace.templ": true,
 
-	// Workshop Installs tab
-	"pages/workshop_installations.templ": true,
-
 	// Workshop Cache tab
 	"pages/workshop_cache.templ":     true,
 	"pages/workshop_workspace.templ": true,
@@ -69,9 +66,6 @@ var allowlistA = map[string]bool{
 
 // allowlistB: files still referencing components.Layout or HeroHeader (Check B).
 var allowlistB = map[string]bool{
-
-	// Workshop Installs tab
-	"pages/workshop_installations.templ": true,
 
 	// Workshop Cache tab
 	"pages/workshop_cache.templ": true,

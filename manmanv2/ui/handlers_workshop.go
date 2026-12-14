@@ -196,60 +196,14 @@ func (app *App) loadWorkshopAddonDetail(ctx context.Context, addonID int64) (pag
 	return data, nil
 }
 
+// handleWorkshopInstallations retires the per-config installations page to
+// the Installs tab; the old config_id param always carried a deployment id.
 func (app *App) handleWorkshopInstallations(w http.ResponseWriter, r *http.Request) {
-	user := htmxauth.GetUser(r.Context())
-	ctx := r.Context()
-
-	configIDStr := r.URL.Query().Get("config_id")
-	if configIDStr == "" {
-		http.Error(w, "config_id required", http.StatusBadRequest)
-		return
+	id, _ := strconv.ParseInt(r.URL.Query().Get("config_id"), 10, 64)
+	if id == 0 {
+		id, _ = strconv.ParseInt(r.URL.Query().Get("deployment_id"), 10, 64)
 	}
-
-	configID, err := strconv.ParseInt(configIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid config_id", http.StatusBadRequest)
-		return
-	}
-
-	config, err := app.grpc.GetGameConfig(ctx, configID)
-	if err != nil {
-		log.Printf("Error fetching config: %v", err)
-		http.Error(w, "Failed to fetch config", http.StatusInternalServerError)
-		return
-	}
-
-	installations, err := app.grpc.ListWorkshopInstallations(ctx, configID)
-	if err != nil {
-		log.Printf("Error fetching installations: %v", err)
-		http.Error(w, "Failed to fetch installations", http.StatusInternalServerError)
-		return
-	}
-
-	libraries, err := app.grpc.ListLibraries(ctx, 200, 0, config.GameId)
-	if err != nil {
-		log.Printf("Error fetching libraries: %v", err)
-		http.Error(w, "Failed to fetch libraries", http.StatusInternalServerError)
-		return
-	}
-
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Games", URL: "/games"},
-		{Label: fmt.Sprintf("Config %d", config.ConfigId), URL: fmt.Sprintf("/games/%d/configs/%d", config.GameId, config.ConfigId)},
-		{Label: "Workshop Installations", URL: ""},
-	}
-
-	layoutData, err := app.buildTemplLayoutData(r, "Workshop Installations", "Workshop", user, breadcrumbs)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
-
-	if err := RenderTempl(w, r, "Workshop Installations", pages.WorkshopInstallations(layoutData, config, installations, libraries)); err != nil {
-		log.Printf("Error rendering template: %v", err)
-		http.Error(w, "Failed to render page", http.StatusInternalServerError)
-	}
+	http.Redirect(w, r, components.WorkshopInstallsURL(0, id), http.StatusSeeOther)
 }
 
 // workshopReturnURL is where a non-htmx library or addon edit lands: the
@@ -375,6 +329,10 @@ func (app *App) handleResetInstallation(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if r.FormValue("all_failed") != "" {
+		app.retryAllFailedInstalls(w, r)
+		return
+	}
 	sgcID, _ := workshopInstallDeploymentID(r)
 	installationID, err := strconv.ParseInt(r.FormValue("installation_id"), 10, 64)
 	if err != nil {
@@ -389,18 +347,57 @@ func (app *App) handleResetInstallation(w http.ResponseWriter, r *http.Request) 
 	app.respondWorkshopInstallAction(w, r, sgcID, "Retry started.", "")
 }
 
+// retryAllFailedInstalls resets every failed install of the posted game's
+// deployments. A partial failure names how many could not be retried and
+// why, above the list.
+func (app *App) retryAllFailedInstalls(w http.ResponseWriter, r *http.Request) {
+	sel := workshopInstallsSelectionFrom(r)
+	data, err := app.loadWorkshopInstallsTab(r.Context(), workshopInstallsSelection{GameID: sel.GameID})
+	if err != nil {
+		log.Printf("Error loading failed installs to retry: %v", err)
+		writeHTMXError(w, r, http.StatusBadGateway, "Could not retry failed installs: the installs list could not be read.")
+		return
+	}
+	var tried, failed int
+	var firstErr error
+	for _, dep := range data.Deployments {
+		for _, inst := range dep.Installations {
+			if inst.Status != "failed" {
+				continue
+			}
+			tried++
+			if _, err := app.grpc.ResetInstallation(r.Context(), inst.InstallationId); err != nil {
+				log.Printf("Error resetting installation %d: %v", inst.InstallationId, err)
+				failed++
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
+		}
+	}
+	switch {
+	case tried == 0:
+		app.respondWorkshopInstallAction(w, r, 0, "Nothing to retry: no installs have failed.", "")
+	case failed > 0:
+		app.respondWorkshopInstallAction(w, r, 0, "", fmt.Sprintf("Could not retry %d of %d failed installs: %s", failed, tried, grpcErrorMessage(firstErr)))
+	default:
+		app.respondWorkshopInstallAction(w, r, 0, fmt.Sprintf("Retrying %d failed installs.", tried), "")
+	}
+}
+
 // respondWorkshopInstallAction swaps the Installs tab back in place after an
-// install, retry or remove: an error shows on the deployment's card, a
-// success as a toast. Without htmx it redirects to the Installs tab.
+// install, retry or remove: an error shows on the deployment's card (or above
+// the list for a game-wide action) and as a toast, a success as a toast.
+// Without htmx it redirects to the Installs tab.
 func (app *App) respondWorkshopInstallAction(w http.ResponseWriter, r *http.Request, sgcID int64, notice, actionErr string) {
-	installsURL := components.WorkshopURL(string(pages.WorkshopTabInstalls))
+	sel := workshopInstallsSelectionFrom(r)
 	if r.Header.Get("HX-Request") == "" {
-		http.Redirect(w, r, installsURL, http.StatusSeeOther)
+		http.Redirect(w, r, components.WorkshopInstallsURL(sel.GameID, 0), http.StatusSeeOther)
 		return
 	}
 	data := pages.WorkshopWorkspaceData{Tab: pages.WorkshopTabInstalls}
 	var err error
-	data.Installs, err = app.loadWorkshopInstallsTab(r.Context())
+	data.Installs, err = app.loadWorkshopInstallsTab(r.Context(), workshopInstallsSelection{GameID: sel.GameID})
 	if err != nil {
 		log.Printf("Error reloading workshop installs after action on deployment %d: %v", sgcID, err)
 		msg := notice
@@ -410,12 +407,11 @@ func (app *App) respondWorkshopInstallAction(w http.ResponseWriter, r *http.Requ
 		writeEditorToastError(w, r, http.StatusBadGateway, msg+" The installs list could not be reloaded.")
 		return
 	}
+	data.FailedInstalls = data.Installs.FailedCount()
 	if actionErr != "" {
 		data.Installs.ActionDeploymentID = sgcID
 		data.Installs.ActionError = actionErr
-		if sgcID == 0 {
-			setToast(w, "error", actionErr)
-		}
+		setToast(w, "error", actionErr)
 	} else if notice != "" {
 		setToast(w, "success", notice)
 	}

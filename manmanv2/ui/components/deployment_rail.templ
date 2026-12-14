@@ -53,6 +53,18 @@ templ DeploymentRail(data DeploymentRailData) {
 						<span class="text-base-content/70">Never</span>
 					}
 				</dd>
+				if data.Mods != nil {
+					<dt class="text-base-content/70">Mods</dt>
+					<dd class="flex flex-wrap items-center gap-2" data-rail-mods>
+						<a class="link" href={ templ.SafeURL(data.Mods.URL) }>{ data.Mods.Label() }</a>
+						if data.Mods.Failed > 0 {
+							<span class="badge badge-sm badge-soft badge-error">{ fmt.Sprintf("%d failed", data.Mods.Failed) }</span>
+						}
+						if data.Mods.Installing > 0 {
+							<span class="badge badge-sm badge-soft badge-warning">{ fmt.Sprintf("%d installing", data.Mods.Installing) }</span>
+						}
+					</dd>
+				}
 			</dl>
 		</div>
 		if links := VisibleQuickLinks(data.Links, data.User); len(links) > 0 {

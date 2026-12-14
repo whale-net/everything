@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +28,8 @@ func (app *App) handleWorkshopPage(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch tab {
 	case pages.WorkshopTabInstalls:
-		data.Installs, err = app.loadWorkshopInstallsTab(ctx)
+		data.Installs, err = app.loadWorkshopInstallsTab(ctx, workshopInstallsSelectionFrom(r))
+		data.FailedInstalls = data.Installs.FailedCount()
 	case pages.WorkshopTabCache:
 		data.Cache, err = app.loadWorkshopCacheTab(ctx, r.URL.Query().Get("addon_id"))
 	default:
@@ -359,20 +361,77 @@ func workshopSearchResults(gameID, libraryID int64, q string, gameAddons, inLibr
 	return out
 }
 
-// loadWorkshopInstallsTab lists every deployment with its addon
-// installations and the same-game addons still installable on it.
-func (app *App) loadWorkshopInstallsTab(ctx context.Context) (pages.WorkshopInstallsTabData, error) {
-	deployments, err := app.grpc.ListServerGameConfigs(ctx, 0)
-	if err != nil {
-		return pages.WorkshopInstallsTabData{}, fmt.Errorf("list deployments: %w", err)
-	}
+// workshopInstallsSelection is the game the Installs tab shows and the
+// deployment it opens.
+type workshopInstallsSelection struct {
+	GameID       int64
+	DeploymentID int64
+}
+
+// workshopInstallsSelectionFrom reads game_id and deployment_id from the
+// query or posted form.
+func workshopInstallsSelectionFrom(r *http.Request) workshopInstallsSelection {
+	gameID, _ := strconv.ParseInt(r.FormValue("game_id"), 10, 64)
+	deploymentID, _ := strconv.ParseInt(r.FormValue("deployment_id"), 10, 64)
+	return workshopInstallsSelection{GameID: gameID, DeploymentID: deploymentID}
+}
+
+// loadWorkshopInstallsTab lists the selected game's deployments (default: the
+// deployment_id's game, else the first game) with their addon installations,
+// the library each addon comes from, and the game's addons still installable.
+// Deployments with failed, then running installs sort first.
+func (app *App) loadWorkshopInstallsTab(ctx context.Context, sel workshopInstallsSelection) (pages.WorkshopInstallsTabData, error) {
 	games, err := app.grpc.ListGames(ctx)
 	if err != nil {
 		return pages.WorkshopInstallsTabData{}, fmt.Errorf("list games: %w", err)
 	}
-	addons, err := app.grpc.ListWorkshopAddons(ctx, 0, 200, 0)
+	out := pages.WorkshopInstallsTabData{Games: games, FocusDeploymentID: sel.DeploymentID}
+	if len(games) == 0 {
+		return out, nil
+	}
+	deployments, err := app.grpc.ListServerGameConfigs(ctx, 0)
+	if err != nil {
+		return pages.WorkshopInstallsTabData{}, fmt.Errorf("list deployments: %w", err)
+	}
+
+	gameID := sel.GameID
+	if gameID == 0 && sel.DeploymentID != 0 {
+		for _, dep := range deployments {
+			if dep.ServerGameConfigId != sel.DeploymentID {
+				continue
+			}
+			if gc, err := app.grpc.GetGameConfig(ctx, dep.GameConfigId); err != nil {
+				log.Printf("Error resolving game of deployment %d: %v", sel.DeploymentID, err)
+			} else {
+				gameID = gc.GameId
+			}
+		}
+	}
+	out.GameID = games[0].GameId
+	gameNames := make(map[int64]string, len(games))
+	for _, g := range games {
+		gameNames[g.GameId] = g.Name
+		if g.GameId == gameID {
+			out.GameID = gameID
+		}
+	}
+
+	configs, err := app.grpc.ListGameConfigs(ctx, out.GameID)
+	if err != nil {
+		return pages.WorkshopInstallsTabData{}, fmt.Errorf("list configs of game %d: %w", out.GameID, err)
+	}
+	configByID := make(map[int64]*manmanpb.GameConfig, len(configs))
+	for _, gc := range configs {
+		configByID[gc.ConfigId] = gc
+	}
+
+	addons, err := app.grpc.ListWorkshopAddons(ctx, 0, 200, out.GameID)
 	if err != nil {
 		return pages.WorkshopInstallsTabData{}, fmt.Errorf("list addons: %w", err)
+	}
+	out.AddonNames = make(map[int64]string, len(addons))
+	for _, a := range addons {
+		out.AddonNames[a.AddonId] = a.Name
 	}
 
 	serverNames := map[int64]string{}
@@ -384,55 +443,145 @@ func (app *App) loadWorkshopInstallsTab(ctx context.Context) (pages.WorkshopInst
 		}
 	}
 
-	gameNames := make(map[int64]string, len(games))
-	configs := map[int64]*manmanpb.GameConfig{}
-	for _, g := range games {
-		gameNames[g.GameId] = g.Name
-		gcs, err := app.grpc.ListGameConfigs(ctx, g.GameId)
-		if err != nil {
-			log.Printf("Error listing configs for game %d: %v", g.GameId, err)
+	sources := newWorkshopSourceResolver(app)
+	for _, dep := range deployments {
+		gc := configByID[dep.GameConfigId]
+		if gc == nil {
 			continue
 		}
-		for _, gc := range gcs {
-			configs[gc.ConfigId] = gc
-		}
-	}
-
-	addonNames := make(map[int64]string, len(addons))
-	for _, a := range addons {
-		addonNames[a.AddonId] = a.Name
-	}
-
-	out := pages.WorkshopInstallsTabData{AddonNames: addonNames}
-	for _, dep := range deployments {
 		installs, err := app.grpc.ListWorkshopInstallations(ctx, dep.ServerGameConfigId)
 		if err != nil {
 			log.Printf("Error listing installations for deployment %d: %v", dep.ServerGameConfigId, err)
-			installs = nil
 		}
 		row := pages.WorkshopDeploymentInstalls{
 			Deployment:    dep,
-			ConfigName:    fmt.Sprintf("Config %d", dep.GameConfigId),
+			ConfigName:    gc.Name,
+			GameName:      gameNames[gc.GameId],
 			ServerName:    serverNames[dep.ServerId],
 			Installations: installs,
+			Sources:       sources.forConfig(ctx, gc.ConfigId),
 		}
-		gc := configs[dep.GameConfigId]
-		if gc != nil {
-			row.ConfigName = gc.Name
-			row.GameName = gameNames[gc.GameId]
-			installed := make(map[int64]bool, len(installs))
-			for _, inst := range installs {
-				installed[inst.AddonId] = true
-			}
-			for _, a := range addons {
-				if a.GameId == gc.GameId && !installed[a.AddonId] {
-					row.InstallableAddons = append(row.InstallableAddons, a)
-				}
+		installed := make(map[int64]bool, len(installs))
+		for _, inst := range installs {
+			installed[inst.AddonId] = true
+		}
+		for _, a := range addons {
+			if !installed[a.AddonId] {
+				row.InstallableAddons = append(row.InstallableAddons, a)
 			}
 		}
 		out.Deployments = append(out.Deployments, row)
 	}
+	sort.SliceStable(out.Deployments, func(i, j int) bool {
+		return installsAttention(out.Deployments[i]) > installsAttention(out.Deployments[j])
+	})
 	return out, nil
+}
+
+// installsAttention ranks a deployment group: failed installs, then running
+// ones, then healthy.
+func installsAttention(d pages.WorkshopDeploymentInstalls) int {
+	switch {
+	case d.FailedCount() > 0:
+		return 2
+	case d.InProgressCount() > 0:
+		return 1
+	}
+	return 0
+}
+
+// workshopSourceResolver maps a config's addons to the attached library that
+// provides each, walking nested libraries breadth-first so an addon is
+// credited to the nearest library holding it. Library reads are cached.
+type workshopSourceResolver struct {
+	app      *App
+	addons   map[int64][]*manmanpb.WorkshopAddon
+	children map[int64][]*manmanpb.WorkshopLibrary
+}
+
+func newWorkshopSourceResolver(app *App) *workshopSourceResolver {
+	return &workshopSourceResolver{app: app, addons: map[int64][]*manmanpb.WorkshopAddon{}, children: map[int64][]*manmanpb.WorkshopLibrary{}}
+}
+
+func (s *workshopSourceResolver) forConfig(ctx context.Context, configID int64) map[int64]pages.WorkshopInstallSource {
+	attached, err := s.app.grpc.ListGameConfigLibraries(ctx, configID)
+	if err != nil {
+		log.Printf("Error listing libraries of config %d: %v", configID, err)
+		return nil
+	}
+	out := map[int64]pages.WorkshopInstallSource{}
+	seen := map[int64]bool{}
+	queue := append([]*manmanpb.WorkshopLibrary(nil), attached...)
+	for len(queue) > 0 {
+		lib := queue[0]
+		queue = queue[1:]
+		if seen[lib.LibraryId] {
+			continue
+		}
+		seen[lib.LibraryId] = true
+		for _, a := range s.libraryAddons(ctx, lib.LibraryId) {
+			if _, ok := out[a.AddonId]; !ok {
+				out[a.AddonId] = pages.WorkshopInstallSource{LibraryID: lib.LibraryId, Name: lib.Name}
+			}
+		}
+		queue = append(queue, s.childLibraries(ctx, lib.LibraryId)...)
+	}
+	return out
+}
+
+func (s *workshopSourceResolver) libraryAddons(ctx context.Context, libraryID int64) []*manmanpb.WorkshopAddon {
+	if a, ok := s.addons[libraryID]; ok {
+		return a
+	}
+	a, err := s.app.grpc.GetLibraryAddons(ctx, libraryID)
+	if err != nil {
+		log.Printf("Error fetching addons for library %d: %v", libraryID, err)
+	}
+	s.addons[libraryID] = a
+	return a
+}
+
+func (s *workshopSourceResolver) childLibraries(ctx context.Context, libraryID int64) []*manmanpb.WorkshopLibrary {
+	if c, ok := s.children[libraryID]; ok {
+		return c
+	}
+	c, err := s.app.grpc.GetChildLibraries(ctx, libraryID)
+	if err != nil {
+		log.Printf("Error fetching child libraries for library %d: %v", libraryID, err)
+	}
+	s.children[libraryID] = c
+	return c
+}
+
+// deploymentRailMods summarises a deployment's addon installs for the
+// deployment rail's Mods row; nil hides the row when they can't be read.
+func (app *App) deploymentRailMods(ctx context.Context, gameID, sgcID int64) *components.RailMods {
+	installs, err := app.grpc.listDeploymentInstalls(ctx, sgcID)
+	if err != nil {
+		log.Printf("WARNING: deployment page %d: workshop installs: %v", sgcID, err)
+		return nil
+	}
+	mods := &components.RailMods{URL: components.WorkshopInstallsURL(gameID, sgcID)}
+	for _, inst := range installs {
+		switch inst.Status {
+		case "installed":
+			mods.Installed++
+		case "failed":
+			mods.Failed++
+		case "pending", "downloading":
+			mods.Installing++
+		}
+	}
+	return mods
+}
+
+// listDeploymentInstalls lists a deployment's addon installations, failing
+// rather than panicking when the client has no workshop service.
+func (c *ControlClient) listDeploymentInstalls(ctx context.Context, sgcID int64) ([]*manmanpb.WorkshopInstallation, error) {
+	if c.workshop == nil {
+		return nil, fmt.Errorf("workshop service not configured")
+	}
+	return c.ListWorkshopInstallations(ctx, sgcID)
 }
 
 // loadWorkshopCacheTab lists addons for the picker and, when rawAddonID
