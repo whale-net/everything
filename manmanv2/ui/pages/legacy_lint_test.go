@@ -52,9 +52,6 @@ var legacyLayoutRef = regexp.MustCompile(`(?:@|components\.)(?:Layout|HeroHeader
 // allowlistA: files still carrying banned classes (Check A).
 var allowlistA = map[string]bool{
 
-	// Actions editor
-	"pages/actions_editor.templ": true,
-
 	// Volumes editor
 	"pages/config_volumes_editor.templ": true,
 
@@ -87,9 +84,6 @@ var allowlistA = map[string]bool{
 
 // allowlistB: files still referencing components.Layout or HeroHeader (Check B).
 var allowlistB = map[string]bool{
-
-	// Actions editor
-	"pages/actions_editor.templ": true,
 
 	// Workshop Libraries tab
 	"pages/workshop_library_detail.templ":    true,

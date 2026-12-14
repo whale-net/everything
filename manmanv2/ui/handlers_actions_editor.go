@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"text/template"
 
 	"google.golang.org/protobuf/proto"
 
@@ -144,13 +145,14 @@ func (app *App) handleActionsEditorLoad(w http.ResponseWriter, r *http.Request, 
 	data.LevelPath = append(data.LevelPath, components.LevelPathItem{Name: "Actions"})
 
 	user := htmxauth.GetUser(ctx)
-	layoutData, err := app.buildTemplLayoutData(r, "Actions - "+data.EntityName, "games", user, nil)
+	title := data.EntityName + " actions"
+	layoutData, err := app.buildTemplLayoutData(r, title, "games", user, nil)
 	if err != nil {
 		slog.Error("failed to build layout data", "error", err)
 		http.Error(w, "Failed to build layout", http.StatusInternalServerError)
 		return
 	}
-	if err := RenderTempl(w, r, "Actions - "+data.EntityName, pages.ActionsEditor(layoutData, data)); err != nil {
+	if err := RenderTempl(w, r, title, pages.ActionsEditor(layoutData, data)); err != nil {
 		slog.Error("failed to render actions editor", "error", err)
 	}
 }
@@ -170,6 +172,7 @@ func (app *App) handleActionsEditorSave(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	data.Rows = rows
+	data.Selected = r.PostForm.Get(components.EditorSelectedField)
 	if parseErr != nil || verErr != nil {
 		slog.Warn("actions editor: unreadable draft", "level", ref.Level, "entity_id", ref.EntityID(), "form_error", parseErr, "version_error", verErr)
 		data.Frame = editorFailedFrame(data.Frame, lostVersionMessage)
@@ -186,10 +189,21 @@ func (app *App) handleActionsEditorSave(w http.ResponseWriter, r *http.Request, 
 	// Structural edits (add, reorder, override, ...) re-render the draft
 	// without saving.
 	if op := r.PostForm.Get("op"); op != "" {
-		data.Rows = applyActionEditorOp(rows, op, func(gameActionID int64) *manmanpb.ActionDefinition {
+		var sel int
+		data.Rows, sel = applyActionEditorOp(rows, op, func(gameActionID int64) *manmanpb.ActionDefinition {
 			return app.inheritedGameAction(ctx, ref, gameActionID)
 		})
+		if sel >= 0 {
+			data.Selected = pages.ActionItemKey(sel)
+		}
 		data.Frame.State = components.EditorDirty
+		renderActionsEditorForm(w, r, data)
+		return
+	}
+
+	if errs := validateActionTemplates(rows); len(errs) > 0 {
+		data.Frame.State = components.EditorInvalid
+		data.Frame.Errors = errs
 		renderActionsEditorForm(w, r, data)
 		return
 	}
@@ -229,7 +243,7 @@ func (app *App) inheritedGameAction(ctx context.Context, ref actionScopeRef, gam
 
 func renderActionsEditorForm(w http.ResponseWriter, r *http.Request, data pages.ActionsEditorData) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := pages.ActionsEditorForm(data).Render(r.Context(), w); err != nil {
+	if err := pages.ActionsEditorFragment(data).Render(r.Context(), w); err != nil {
 		slog.Error("failed to render actions editor form", "error", err)
 	}
 }
@@ -447,18 +461,34 @@ func parseAction(p *formParser, i int) (*manmanpb.ActionDefinition, error) {
 	return a, nil
 }
 
-// applyActionEditorOp applies one structural edit to the draft. An op that
+// applyActionEditorOp applies one structural edit to the draft and returns
+// the row to select afterwards (-1 keeps the posted selection). An op that
 // names a row, field or option that does not exist leaves the draft as is.
 // gameAction loads an inherited game action for an override to start from.
-func applyActionEditorOp(rows []pages.ActionEditorRow, op string, gameAction func(int64) *manmanpb.ActionDefinition) []pages.ActionEditorRow {
+func applyActionEditorOp(rows []pages.ActionEditorRow, op string, gameAction func(int64) *manmanpb.ActionDefinition) ([]pages.ActionEditorRow, int) {
+	// The shared list's add/reorder ops (action:add, action:up:N, ...).
+	if lop, ok := components.ParseListOp(op); ok && lop.List == pages.ActionsListName {
+		switch lop.Kind {
+		case components.ListOpAdd:
+			op = "add_action"
+		case components.ListOpUp, components.ListOpDown:
+			op = actionOpString(string(lop.Kind), lop.Index)
+		default:
+			return rows, -1
+		}
+	}
 	parts := strings.Split(op, ":")
 	args := make([]int, 0, len(parts)-1)
 	for _, s := range parts[1:] {
 		n, err := strconv.Atoi(s)
 		if err != nil {
-			return rows
+			return rows, -1
 		}
 		args = append(args, n)
+	}
+	selected := -1
+	if len(args) > 0 && args[0] >= 0 && args[0] < len(rows) {
+		selected = args[0]
 	}
 	row := func() *pages.ActionEditorRow {
 		if len(args) < 1 || args[0] < 0 || args[0] >= len(rows) {
@@ -480,9 +510,10 @@ func applyActionEditorOp(rows []pages.ActionEditorRow, op string, gameAction fun
 			Kind:   pages.ActionRowOwn,
 			Action: &manmanpb.ActionDefinition{Enabled: true, ButtonStyle: "primary"},
 		})
+		selected = len(rows) - 1
 	case "up", "down":
 		if row() == nil {
-			return rows
+			return rows, -1
 		}
 		i := args[0]
 		j := i - 1
@@ -491,6 +522,7 @@ func applyActionEditorOp(rows []pages.ActionEditorRow, op string, gameAction fun
 		}
 		if j >= 0 && j < len(rows) {
 			rows[i], rows[j] = rows[j], rows[i]
+			selected = j
 		}
 	case "override":
 		if r := row(); r != nil && r.Kind == pages.ActionRowInherited && r.Action == nil {
@@ -524,7 +556,36 @@ func applyActionEditorOp(rows []pages.ActionEditorRow, op string, gameAction fun
 			f.Options = append(f.Options[:args[2]], f.Options[args[2]+1:]...)
 		}
 	}
-	return rows
+	return rows, selected
+}
+
+func actionOpString(op string, i int) string { return op + ":" + strconv.Itoa(i) }
+
+// validateActionTemplates blocks a save whose command template does not
+// parse or uses a parameter the action does not define.
+func validateActionTemplates(rows []pages.ActionEditorRow) []components.FieldError {
+	var errs []components.FieldError
+	for i, row := range rows {
+		if row.Action == nil || row.Deleted {
+			continue
+		}
+		field := rowName(i, "a.command_template")
+		src := row.Action.GetCommandTemplate()
+		if _, err := template.New("action").Parse(src); err != nil {
+			errs = append(errs, components.FieldError{Field: field, Message: row.Label() + ": the command template does not parse"})
+			continue
+		}
+		defined := map[string]bool{}
+		for _, f := range row.Action.GetInputFields() {
+			defined[f.GetName()] = true
+		}
+		for _, ref := range pages.ActionTemplateRefs(src) {
+			if !defined[ref] {
+				errs = append(errs, components.FieldError{Field: field, Message: fmt.Sprintf("%s: {{ .%s }} is not a parameter; add it below or fix the template", row.Label(), ref)})
+			}
+		}
+	}
+	return errs
 }
 
 // overrideFrom copies a game action into a new config override of it.
