@@ -428,86 +428,30 @@ func (s *ArtifactServer) ListArtifactPins(ctx context.Context, req *pb.ListArtif
 	return &pb.ListArtifactPinsResponse{ChartArtifacts: artifactsToPB(chartArtifacts)}, nil
 }
 
-// binaryOwnerFullName maps a CLI binary name to its App Registry owner full
-// name ("<domain>-<name>"), matching the resolution logic already in
-// release-v2.yml's build-release-tools probe and
-// download-release-tools/action.yml. ResolveBinaryURL rejects any binary not
-// in this map with InvalidArgument.
-var binaryOwnerFullName = map[string]string{
-	"release_helper_go": "tools-release_helper_go",
-	"app-registry":      "tools-app-registry",
-	"media-upload":      "tools-media-upload",
-}
-
-// ResolveBinaryURL implements issue #979/#983 (FR12-FR14, FR16): resolves a
-// CLI binary + version + platform to a presigned S3 download URL (issue
-// #1101: the bucket isn't actually public-read, so this signs with the
-// server's own credentials rather than handing back an unsigned URL). See the
-// issue's "Design" section for the exact S3 key convention this must
-// produce -- it has to match what the sibling FinalizePublish S3-publish
-// task writes.
-//
-// The lookup against s.repo.Artifacts().GetArtifact is what enforces FR9/
-// FR13: only RecordArtifact'd (i.e. FinalizePublish-confirmed) versions ever
-// exist in that table, so an unpublished or guessed version simply isn't
-// found -- there is no separate "is this confirmed?" check to get wrong.
+// ResolveBinaryURL resolves "<domain>/<app>" + version + platform to presigned
+// download and checksum-manifest URLs, using the same lookup as ResolveBinary.
+// Only confirmed (recorded) versions exist, so an unpublished one is NotFound.
 func (s *ArtifactServer) ResolveBinaryURL(ctx context.Context, req *pb.ResolveBinaryURLRequest) (*pb.ResolveBinaryURLResponse, error) {
-	ownerFullName, ok := binaryOwnerFullName[req.Binary]
-	if !ok {
-		return nil, status.Errorf(codes.InvalidArgument, "binary %q is not a known CLI binary (must be one of: release_helper_go, app-registry, media-upload)", req.Binary)
+	if req.Version == "" || req.Os == "" || req.Arch == "" {
+		return nil, status.Error(codes.InvalidArgument, "version, os, and arch are required")
 	}
-	if req.Os == "" {
-		return nil, status.Error(codes.InvalidArgument, "os is required")
-	}
-	if req.Arch == "" {
-		return nil, status.Error(codes.InvalidArgument, "arch is required")
-	}
-	if req.Version == "" {
-		return nil, status.Error(codes.InvalidArgument, "version is required")
-	}
-
-	artifact, err := s.repo.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{
-		OwnerFullName: ownerFullName,
-		Kind:          repository.ArtifactKindBinary,
-		Version:       req.Version,
-	})
-	if err != nil {
-		return nil, mapRepoErr(err)
-	}
-
-	client, err := s.releaseToolsS3PresignClient()
+	app, err := s.findBinaryApp(ctx, req.Binary)
 	if err != nil {
 		return nil, err
 	}
-
-	// Prefer the recorded platform row's object key; fall back to the legacy
-	// bare-name layout for artifacts recorded before platform rows existed.
-	binaryKey := fmt.Sprintf("%s/%s/%s-%s-%s", req.Binary, req.Version, req.Binary, req.Os, req.Arch)
-	checksumKey := fmt.Sprintf("%s/%s/checksums.txt", req.Binary, req.Version)
-	plats, err := s.repo.Artifacts().ListBinaryPlatforms(ctx, artifact.ArtifactID)
+	plat, err := s.findBinaryPlatform(ctx, app, req.Binary, req.Version, req.Os, req.Arch)
 	if err != nil {
-		return nil, mapRepoErr(err)
+		return nil, err
 	}
-	for _, p := range plats {
-		if p.OS == req.Os && p.Arch == req.Arch && p.ObjectKey != "" {
-			binaryKey = p.ObjectKey
-			checksumKey = path.Dir(p.ObjectKey) + "/checksums.txt"
-			break
-		}
-	}
-
-	downloadURL, err := client.PresignPublicGetURL(ctx, binaryKey, resolveBinaryURLTTL)
+	downloadURL, err := s.presignBinaryKey(ctx, plat.ObjectKey)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to presign binary download URL: %v", err)
+		return nil, err
 	}
-	checksumURL, err := client.PresignPublicGetURL(ctx, checksumKey, resolveBinaryURLTTL)
+	checksumURL, err := s.presignBinaryKey(ctx, path.Dir(plat.ObjectKey)+"/checksums.txt")
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to presign checksum manifest URL: %v", err)
+		return nil, err
 	}
-	return &pb.ResolveBinaryURLResponse{
-		DownloadUrl:         downloadURL,
-		ChecksumManifestUrl: checksumURL,
-	}, nil
+	return &pb.ResolveBinaryURLResponse{DownloadUrl: downloadURL, ChecksumManifestUrl: checksumURL}, nil
 }
 
 // resolveBinaryURLTTL bounds how long a ResolveBinaryURL response's
@@ -1101,37 +1045,55 @@ func (s *ArtifactServer) ListBinaries(ctx context.Context, req *pb.ListBinariesR
 	return resp, nil
 }
 
-// resolveBinaryPlatform finds version's os/arch platform row and presigns its
-// recorded object key. The error names the published platforms when missing.
-func (s *ArtifactServer) resolveBinaryPlatform(ctx context.Context, app *repository.App, binary, version, osName, arch string) (url, sha string, err error) {
+// findBinaryPlatform finds version's os/arch platform row. The error names the
+// requested and published platforms when missing.
+func (s *ArtifactServer) findBinaryPlatform(ctx context.Context, app *repository.App, binary, version, osName, arch string) (*repository.BinaryPlatform, error) {
 	arts, err := s.repo.Artifacts().ListBinaryArtifactsByApp(ctx, app.Domain, app.Name)
 	if err != nil {
-		return "", "", mapRepoErr(err)
+		return nil, mapRepoErr(err)
 	}
 	for _, a := range arts {
 		if a.Artifact.Version != version {
 			continue
 		}
 		published := make([]string, 0, len(a.Platforms))
-		for _, p := range a.Platforms {
+		for i := range a.Platforms {
+			p := a.Platforms[i]
 			published = append(published, p.OS+"/"+p.Arch)
-			if p.OS != osName || p.Arch != arch {
-				continue
+			if p.OS == osName && p.Arch == arch {
+				return &p, nil
 			}
-			client, cerr := s.releaseToolsS3PresignClient()
-			if cerr != nil {
-				return "", "", cerr
-			}
-			u, perr := client.PresignPublicGetURL(ctx, p.ObjectKey, resolveBinaryURLTTL)
-			if perr != nil {
-				return "", "", status.Errorf(codes.Internal, "failed to presign binary download URL: %v", perr)
-			}
-			return u, p.SHA256, nil
 		}
-		return "", "", status.Errorf(codes.NotFound, "binary %q version %q does not publish platform %s/%s; published platforms: [%s]",
+		return nil, status.Errorf(codes.NotFound, "binary %q version %q does not publish platform %s/%s; published platforms: [%s]",
 			binary, version, osName, arch, strings.Join(published, ", "))
 	}
-	return "", "", status.Errorf(codes.NotFound, "binary %q version %q not found", binary, version)
+	return nil, status.Errorf(codes.NotFound, "binary %q version %q not found", binary, version)
+}
+
+func (s *ArtifactServer) presignBinaryKey(ctx context.Context, key string) (string, error) {
+	client, err := s.releaseToolsS3PresignClient()
+	if err != nil {
+		return "", err
+	}
+	u, err := client.PresignPublicGetURL(ctx, key, resolveBinaryURLTTL)
+	if err != nil {
+		return "", status.Errorf(codes.Internal, "failed to presign download URL: %v", err)
+	}
+	return u, nil
+}
+
+// resolveBinaryPlatform finds version's os/arch platform row and presigns its
+// recorded object key.
+func (s *ArtifactServer) resolveBinaryPlatform(ctx context.Context, app *repository.App, binary, version, osName, arch string) (url, sha string, err error) {
+	p, err := s.findBinaryPlatform(ctx, app, binary, version, osName, arch)
+	if err != nil {
+		return "", "", err
+	}
+	u, err := s.presignBinaryKey(ctx, p.ObjectKey)
+	if err != nil {
+		return "", "", err
+	}
+	return u, p.SHA256, nil
 }
 
 // ResolveBinary resolves "<domain>/<app>" + version + platform to a presigned
