@@ -52,9 +52,6 @@ var legacyLayoutRef = regexp.MustCompile(`(?:@|components\.)(?:Layout|HeroHeader
 // allowlistA: files still carrying banned classes (Check A).
 var allowlistA = map[string]bool{
 
-	// Patches editors
-	"pages/patches_editor.templ": true,
-
 	// Backup schedules tab
 	"pages/backups.templ":           true,
 	"pages/backups_workspace.templ": true,

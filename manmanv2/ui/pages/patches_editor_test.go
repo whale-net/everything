@@ -21,7 +21,8 @@ func patchesEditorFixture(state components.EditorState) PatchesEditorData {
 			{StrategyID: 31, Name: "Server settings", TargetPath: "/config/settings.json", Format: "json", URL: url, Active: true},
 			{StrategyID: 32, Name: "World", TargetPath: "/config/world.yaml", Format: "yaml", URL: components.ConfigPatchesEditorURL(7, 11, 32)},
 		},
-		Volumes: []PatchEditorVolume{{VolumeID: 9, Name: "world (/data)"}},
+		Volumes:  []PatchEditorVolume{{VolumeID: 9, Name: "world (/data)"}},
+		VolumeID: 9,
 		Patches: []PatchEditorRow{
 			{PatchID: 5, Content: "\n  {\"a\": 1}\n\t", Format: "json", Order: 1, Label: "first", VolumeID: 9, PathOverride: "cfg/settings.json"},
 		},
@@ -101,7 +102,7 @@ func TestPatchesEditor_TextareaPreservesWhitespace(t *testing.T) {
 	body := renderPage(t, PatchesEditorForm(patchesEditorFixture(components.EditorClean)))
 	// The parser drops one newline after <textarea>, so the rendered one is
 	// followed by the content's own leading newline.
-	want := `data-patch-content data-patch-format="json" class="textarea textarea-bordered font-mono text-xs w-full">` +
+	want := `data-patch-content data-patch-format="json" class="textarea font-mono text-sm w-full">` +
 		"\n\n  {&#34;a&#34;: 1}\n\t</textarea>"
 	if !strings.Contains(body, want) {
 		t.Errorf("expected textarea %q, got: %s", want, body)
@@ -117,6 +118,7 @@ func TestPatchesEditor_RowFields(t *testing.T) {
 		`name="patches.0.order" value="1"`,
 		`name="patches.0.label" value="first"`,
 		`name="patches.0.path_override" value="cfg/settings.json"`,
+		`name="volume_id"`,
 		`<option value="9" selected>world (/data)</option>`,
 		`name="patches.0.disabled"`,
 		`name="patches.0.remove"`,
@@ -128,7 +130,7 @@ func TestPatchesEditor_RowFields(t *testing.T) {
 }
 
 func TestPatchesEditor_HistoryIsUnsupported(t *testing.T) {
-	body := renderPage(t, PatchesEditorForm(patchesEditorFixture(components.EditorClean)))
+	body := renderPage(t, PatchesEditorPage(patchesEditorFixture(components.EditorClean)))
 	if !strings.Contains(body, `disabled aria-disabled="true">History</button>`) {
 		t.Errorf("History must be an unsupported placeholder")
 	}
