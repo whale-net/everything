@@ -89,7 +89,7 @@ func (a *Activities) DispatchBackup(ctx context.Context, backupConfigID int64) e
 		return fmt.Errorf("failed to list SGCs: %w", err)
 	}
 
-	actions, _ := a.Repo.BackupConfigs.ListActions(ctx, cfg.BackupConfigID)
+	actions, _ := a.Repo.BackupConfigs.ListEffectiveActions(ctx, cfg.BackupConfigID)
 	preActionCommands := make([]string, 0, len(actions))
 	for _, act := range actions {
 		def, _, err := a.ActionRepo.Get(ctx, act.ActionID)

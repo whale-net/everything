@@ -607,3 +607,20 @@ func (r *Repository) InsertCorrectiveConfigNextVersion(ctx context.Context, boar
 	}
 	return version, nil
 }
+
+// InsertFirmwareReport appends one board_firmware_report row. Empty strings
+// and zero build/mark values are stored as NULL (not reported).
+func (r *Repository) InsertFirmwareReport(ctx context.Context, boardID int64, rep FirmwareReportRow) error {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO board_firmware_report
+			(board_id, running_build, hardware_target, trust_anchor_marker, anti_rollback_mark,
+			 dev_ota, last_update_result, last_update_reason, login_kind, last_connect_at)
+		VALUES ($1, NULLIF($2, 0), NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, 0),
+		        $6, NULLIF($7, ''), NULLIF($8, ''), $9, $10)
+	`, boardID, int64(rep.RunningBuild), rep.HardwareTarget, rep.TrustAnchorMarker, int64(rep.AntiRollbackMark),
+		rep.DevOTA, rep.LastUpdateResult, rep.LastUpdateReason, rep.LoginKind, rep.ConnectedAt)
+	if err != nil {
+		return fmt.Errorf("insert firmware report for board %d: %w", boardID, err)
+	}
+	return nil
+}

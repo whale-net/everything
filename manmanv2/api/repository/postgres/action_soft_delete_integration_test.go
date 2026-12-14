@@ -143,6 +143,18 @@ const softDeleteSchema = `
 		executed_at TIMESTAMPTZ DEFAULT NOW(),
 		CHECK (status IN ('success', 'failed', 'validation_error'))
 	);
+
+	-- Post-050 shape: per-row action edits append a scope version.
+	CREATE TABLE action_scope_versions (
+		definition_level VARCHAR(50) NOT NULL,
+		entity_id BIGINT NOT NULL,
+		version BIGINT NOT NULL CHECK (version > 0),
+		saved_by TEXT NOT NULL,
+		saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		snapshot JSONB NOT NULL,
+		reason TEXT,
+		PRIMARY KEY (definition_level, entity_id, version)
+	);
 `
 
 func newSoftDeleteRepo(t *testing.T) (*ActionRepository, *pgxpool.Pool) {

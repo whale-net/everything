@@ -6,16 +6,27 @@
 // MQTTPublish, MQTTLoop) for free — no PubSubClient.h or WiFi.h needed.
 //
 // TLS: when MQTTConnect is called with tls=true, the WiFiClientSecure transport
-// is used. setInsecure() skips certificate verification — acceptable while the
-// broker is configured to accept TLS 1.2 (ESP32 mbedTLS does not support TLS 1.3
-// by default; see issue #427 for enabling it).
+// is used, verified against the two compiled-in roots (trust_anchors.h) and only
+// after SNTP has set the clock. Without a valid clock the connect is refused.
 
 #include "firmware/network/esp32_platform.h"
 
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <time.h>
+#include "firmware/network/tls_gate.h"
+#include "firmware/network/trust_anchors.h"
 #include "pw_log/log.h"
+
+namespace {
+char g_roots[4096];
+
+firmware::network::TlsGate g_gate({
+    [] { configTime(0, 0, "pool.ntp.org", "time.google.com"); },
+    [] { return static_cast<int64_t>(time(nullptr)); },
+});
+}  // namespace
 
 static WiFiClient        plain_client;
 static WiFiClientSecure  tls_client;
@@ -62,11 +73,20 @@ bool MQTTConnect(const char* host, uint16_t port, const char* id,
                  bool tls) {
     static bool s_tls_active = false;
     if (tls) {
+        if (!g_gate.ClockReady()) {
+            PW_LOG_WARN("MQTT: TLS deferred, clock not yet set by SNTP");
+            return false;
+        }
+        if (firmware::network::ConcatenatedTrustAnchors(
+                g_roots, sizeof(g_roots)) == 0) {
+            PW_LOG_ERROR("MQTT: trust anchors do not fit buffer");
+            return false;
+        }
         tls_client.stop();  // force clean state before each attempt
-        tls_client.setInsecure();
+        tls_client.setCACert(g_roots);
         g_mqtt = &mqtt_tls_client;
         if (!s_tls_active) {
-            PW_LOG_INFO("MQTT: using TLS (insecure skip-verify; see #427 for TLS 1.3)");
+            PW_LOG_INFO("MQTT: using verified TLS (ISRG Root X1 + YR)");
             s_tls_active = true;
         }
     } else {
