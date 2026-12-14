@@ -78,6 +78,10 @@ func (d WorkshopDeploymentInstalls) InProgressCount() int {
 // WorkshopInstallsTabData backs the Installs tab.
 type WorkshopInstallsTabData struct {
 	Deployments []WorkshopDeploymentInstalls
+	// ActionDeploymentID and ActionError report a failed install, retry or
+	// remove on that deployment's card.
+	ActionDeploymentID int64
+	ActionError        string
 	// AddonNames resolves an installation's addon_id for display.
 	AddonNames map[int64]string
 }
@@ -121,9 +125,8 @@ type WorkshopWorkspaceData struct {
 // targeting it gets only WorkshopTabPanel back.
 const WorkshopTabPanelID = "workshop-tab-panel"
 
-// workshopInstallsChangedEvent is fired on <body> after an install/remove/
-// reset round trip so the Installs tab reloads in place: those handlers
-// redirect elsewhere, so their response is discarded (hx-swap="none").
+// workshopInstallsChangedEvent reloads the Installs tab in place when fired
+// on <body>.
 const workshopInstallsChangedEvent = "workshopInstallsChanged"
 
 
@@ -211,6 +214,9 @@ templ workshopDeploymentInstallsCard(data WorkshopInstallsTabData, dep WorkshopD
 				}
 				<span class="badge badge-ghost badge-sm">{ fmt.Sprintf("%d installed", len(dep.Installations)-dep.FailedCount()-dep.InProgressCount()) }</span>
 			</div>
+			if data.ActionError != "" && data.ActionDeploymentID == dep.Deployment.ServerGameConfigId {
+				<div role="alert" class="alert alert-error alert-soft text-sm" data-workshop-action-error>{ data.ActionError }</div>
+			}
 			if len(dep.Installations) > 0 {
 				<div class="overflow-x-auto">
 					<table class="table table-sm">
@@ -241,19 +247,19 @@ templ workshopDeploymentInstallsCard(data WorkshopInstallsTabData, dep WorkshopD
 									<td>
 										<div class="flex gap-2 justify-end">
 											if inst.Status == "failed" {
-												<form hx-post="/workshop/reset" hx-swap="none" hx-on::after-request="htmx.trigger(document.body, 'workshopInstallsChanged')">
+												<form hx-post="/workshop/reset" hx-target={ "#" + WorkshopTabPanelID } hx-swap="outerHTML">
 													<input type="hidden" name="installation_id" value={ fmt.Sprintf("%d", inst.InstallationId) }/>
-													<input type="hidden" name="config_id" value={ fmt.Sprintf("%d", dep.Deployment.ServerGameConfigId) }/>
-													<button type="submit" class="btn btn-primary btn-xs">Retry</button>
+													<input type="hidden" name="deployment_id" value={ fmt.Sprintf("%d", dep.Deployment.ServerGameConfigId) }/>
+													<button type="submit" class="btn btn-primary btn-sm">Retry</button>
 												</form>
 											}
 											<div x-data="{ confirmRemove: false }" class="flex gap-2 items-center">
-												<button type="button" x-show="!confirmRemove" @click="confirmRemove = true" class="btn btn-ghost btn-xs">Remove</button>
-												<form x-show="confirmRemove" x-cloak hx-post="/workshop/remove" hx-swap="none" hx-on::after-request="htmx.trigger(document.body, 'workshopInstallsChanged')" class="flex gap-1">
+												<button type="button" x-show="!confirmRemove" @click="confirmRemove = true" class="btn btn-ghost btn-sm">Remove</button>
+												<form x-show="confirmRemove" x-cloak hx-post="/workshop/remove" hx-target={ "#" + WorkshopTabPanelID } hx-swap="outerHTML" class="flex gap-1">
 													<input type="hidden" name="installation_id" value={ fmt.Sprintf("%d", inst.InstallationId) }/>
-													<input type="hidden" name="config_id" value={ fmt.Sprintf("%d", dep.Deployment.ServerGameConfigId) }/>
-													<button type="submit" class="btn btn-error btn-xs">Yes, remove</button>
-													<button type="button" @click="confirmRemove = false" class="btn btn-ghost btn-xs">Cancel</button>
+													<input type="hidden" name="deployment_id" value={ fmt.Sprintf("%d", dep.Deployment.ServerGameConfigId) }/>
+													<button type="submit" class="btn btn-error btn-sm">Yes, remove</button>
+													<button type="button" @click="confirmRemove = false" class="btn btn-ghost btn-sm">Cancel</button>
 												</form>
 											</div>
 										</div>
@@ -267,8 +273,8 @@ templ workshopDeploymentInstallsCard(data WorkshopInstallsTabData, dep WorkshopD
 				<p class="text-sm text-base-content/60">No addons installed on this deployment.</p>
 			}
 			if len(dep.InstallableAddons) > 0 {
-				<form hx-post="/workshop/install" hx-swap="none" hx-on::after-request="htmx.trigger(document.body, 'workshopInstallsChanged')" class="flex flex-wrap gap-2 items-end">
-					<input type="hidden" name="config_id" value={ fmt.Sprintf("%d", dep.Deployment.ServerGameConfigId) }/>
+				<form hx-post="/workshop/install" hx-target={ "#" + WorkshopTabPanelID } hx-swap="outerHTML" class="flex flex-wrap gap-2 items-end">
+					<input type="hidden" name="deployment_id" value={ fmt.Sprintf("%d", dep.Deployment.ServerGameConfigId) }/>
 					<select name="addon_id" required class="select select-bordered select-sm" aria-label="Addon to install">
 						for _, addon := range dep.InstallableAddons {
 							<option value={ fmt.Sprintf("%d", addon.AddonId) }>{ addon.Name }</option>

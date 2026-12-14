@@ -59,11 +59,17 @@ func writeEditorLoadError(w http.ResponseWriter, r *http.Request, message string
 // swap, so the form and its draft stay as typed; the reason goes to a toast.
 func writeEditorToastError(w http.ResponseWriter, r *http.Request, code int, message string) {
 	if r.Header.Get("HX-Request") != "" {
-		if b, err := json.Marshal(map[string]any{"showToast": map[string]string{"target": "body", "type": "error", "message": message}}); err == nil {
-			w.Header().Set("HX-Trigger", string(b))
-		}
+		setToast(w, "error", message)
 	}
 	http.Error(w, message, code)
+}
+
+// setToast shows a toast after an htmx response via the body's showToast
+// event; type is a daisyUI alert variant (success, error, ...).
+func setToast(w http.ResponseWriter, toastType, message string) {
+	if b, err := json.Marshal(map[string]any{"showToast": map[string]string{"target": "body", "type": toastType, "message": message}}); err == nil {
+		w.Header().Set("HX-Trigger", string(b))
+	}
 }
 
 // editorFailedFrame marks a frame whose posted draft could not be processed,
@@ -185,4 +191,20 @@ func conflictInfo(c *manmanpb.ScopeConflict, renderCurrent func(any) string) *co
 		}
 	}
 	return info
+}
+
+// grpcErrorMessage is an API error as a user-facing reason: the server's own
+// message for rule and lookup failures, a retry hint for anything else.
+func grpcErrorMessage(err error) string {
+	st, ok := status.FromError(err)
+	if !ok {
+		return "the control API did not answer. Try again."
+	}
+	switch st.Code() {
+	case codes.InvalidArgument, codes.FailedPrecondition, codes.NotFound, codes.AlreadyExists, codes.PermissionDenied:
+		if st.Message() != "" {
+			return st.Message()
+		}
+	}
+	return "the control API did not answer. Try again."
 }

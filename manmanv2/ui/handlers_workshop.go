@@ -293,38 +293,47 @@ func (app *App) handleWorkshopInstallations(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// workshopReturnURL is where a library or addon edit lands: the same-site
+// return_url the form posted, else the Workshop workspace.
+func workshopReturnURL(r *http.Request) string {
+	u := r.FormValue("return_url")
+	if strings.HasPrefix(u, "/") && !strings.HasPrefix(u, "//") && !strings.HasPrefix(u, "/\\") {
+		return u
+	}
+	return components.WorkshopURL("")
+}
+
+// workshopInstallDeploymentID is the deployment an install action targets.
+// "config_id" is the field's older name; it always carried the deployment id.
+func workshopInstallDeploymentID(r *http.Request) (int64, error) {
+	v := r.FormValue("deployment_id")
+	if v == "" {
+		v = r.FormValue("config_id")
+	}
+	return strconv.ParseInt(v, 10, 64)
+}
+
 func (app *App) handleInstallAddon(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	ctx := r.Context()
-
-	configIDStr := r.FormValue("config_id")
-	addonIDStr := r.FormValue("addon_id")
-
-	configID, err := strconv.ParseInt(configIDStr, 10, 64)
+	sgcID, err := workshopInstallDeploymentID(r)
 	if err != nil {
-		http.Error(w, "Invalid config_id", http.StatusBadRequest)
+		app.respondWorkshopInstallAction(w, r, 0, "", "Pick a deployment to install on.")
 		return
 	}
-
-	addonID, err := strconv.ParseInt(addonIDStr, 10, 64)
+	addonID, err := strconv.ParseInt(r.FormValue("addon_id"), 10, 64)
 	if err != nil {
-		http.Error(w, "Invalid addon_id", http.StatusBadRequest)
+		app.respondWorkshopInstallAction(w, r, sgcID, "", "Pick an addon to install.")
 		return
 	}
-
-	_, err = app.grpc.InstallAddon(ctx, configID, addonID, false)
-	if err != nil {
-		log.Printf("Error installing addon: %v", err)
-		http.Error(w, "Failed to install addon", http.StatusInternalServerError)
+	if _, err := app.grpc.InstallAddon(r.Context(), sgcID, addonID, false); err != nil {
+		log.Printf("Error installing addon %d on deployment %d: %v", addonID, sgcID, err)
+		app.respondWorkshopInstallAction(w, r, sgcID, "", "Install failed: "+grpcErrorMessage(err))
 		return
 	}
-
-	w.Header().Set("HX-Trigger", "installationUpdated")
-	http.Redirect(w, r, "/workshop/installations?config_id="+configIDStr, http.StatusSeeOther)
+	app.respondWorkshopInstallAction(w, r, sgcID, "Install started.", "")
 }
 
 func (app *App) handleRemoveInstallation(w http.ResponseWriter, r *http.Request) {
@@ -332,27 +341,18 @@ func (app *App) handleRemoveInstallation(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	ctx := r.Context()
-
-	installationIDStr := r.FormValue("installation_id")
-	configIDStr := r.FormValue("config_id")
-
-	installationID, err := strconv.ParseInt(installationIDStr, 10, 64)
+	sgcID, _ := workshopInstallDeploymentID(r)
+	installationID, err := strconv.ParseInt(r.FormValue("installation_id"), 10, 64)
 	if err != nil {
-		http.Error(w, "Invalid installation_id", http.StatusBadRequest)
+		app.respondWorkshopInstallAction(w, r, sgcID, "", "That installation could not be found. Reload and try again.")
 		return
 	}
-
-	err = app.grpc.RemoveInstallation(ctx, installationID)
-	if err != nil {
-		log.Printf("Error removing installation: %v", err)
-		http.Error(w, "Failed to remove installation", http.StatusInternalServerError)
+	if err := app.grpc.RemoveInstallation(r.Context(), installationID); err != nil {
+		log.Printf("Error removing installation %d: %v", installationID, err)
+		app.respondWorkshopInstallAction(w, r, sgcID, "", "Remove failed: "+grpcErrorMessage(err))
 		return
 	}
-
-	w.Header().Set("HX-Trigger", "installationUpdated")
-	http.Redirect(w, r, "/workshop/installations?config_id="+configIDStr, http.StatusSeeOther)
+	app.respondWorkshopInstallAction(w, r, sgcID, "Addon removed.", "")
 }
 
 func (app *App) handleResetInstallation(w http.ResponseWriter, r *http.Request) {
@@ -360,27 +360,54 @@ func (app *App) handleResetInstallation(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	ctx := r.Context()
-
-	installationIDStr := r.FormValue("installation_id")
-	configIDStr := r.FormValue("config_id")
-
-	installationID, err := strconv.ParseInt(installationIDStr, 10, 64)
+	sgcID, _ := workshopInstallDeploymentID(r)
+	installationID, err := strconv.ParseInt(r.FormValue("installation_id"), 10, 64)
 	if err != nil {
-		http.Error(w, "Invalid installation_id", http.StatusBadRequest)
+		app.respondWorkshopInstallAction(w, r, sgcID, "", "That installation could not be found. Reload and try again.")
 		return
 	}
-
-	_, err = app.grpc.ResetInstallation(ctx, installationID)
-	if err != nil {
-		log.Printf("Error resetting installation: %v", err)
-		http.Error(w, "Failed to reset installation", http.StatusInternalServerError)
+	if _, err := app.grpc.ResetInstallation(r.Context(), installationID); err != nil {
+		log.Printf("Error resetting installation %d: %v", installationID, err)
+		app.respondWorkshopInstallAction(w, r, sgcID, "", "Retry failed: "+grpcErrorMessage(err))
 		return
 	}
+	app.respondWorkshopInstallAction(w, r, sgcID, "Retry started.", "")
+}
 
-	w.Header().Set("HX-Trigger", "installationUpdated")
-	http.Redirect(w, r, "/workshop/installations?config_id="+configIDStr, http.StatusSeeOther)
+// respondWorkshopInstallAction swaps the Installs tab back in place after an
+// install, retry or remove: an error shows on the deployment's card, a
+// success as a toast. Without htmx it redirects to the Installs tab.
+func (app *App) respondWorkshopInstallAction(w http.ResponseWriter, r *http.Request, sgcID int64, notice, actionErr string) {
+	installsURL := components.WorkshopURL(string(pages.WorkshopTabInstalls))
+	if r.Header.Get("HX-Request") == "" {
+		http.Redirect(w, r, installsURL, http.StatusSeeOther)
+		return
+	}
+	data := pages.WorkshopWorkspaceData{Tab: pages.WorkshopTabInstalls}
+	var err error
+	data.Installs, err = app.loadWorkshopInstallsTab(r.Context())
+	if err != nil {
+		log.Printf("Error reloading workshop installs after action on deployment %d: %v", sgcID, err)
+		msg := notice
+		if actionErr != "" {
+			msg = actionErr
+		}
+		writeEditorToastError(w, r, http.StatusBadGateway, msg+" The installs list could not be reloaded.")
+		return
+	}
+	if actionErr != "" {
+		data.Installs.ActionDeploymentID = sgcID
+		data.Installs.ActionError = actionErr
+		if sgcID == 0 {
+			setToast(w, "error", actionErr)
+		}
+	} else if notice != "" {
+		setToast(w, "success", notice)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := pages.WorkshopTabPanel(data).Render(r.Context(), w); err != nil {
+		log.Printf("Error rendering workshop installs panel: %v", err)
+	}
 }
 
 func (app *App) handleFetchAddonMetadata(w http.ResponseWriter, r *http.Request) {
@@ -513,15 +540,14 @@ func (app *App) handleCreateAddon(w http.ResponseWriter, r *http.Request) {
 		presetID, _ = strconv.ParseInt(presetIDStr, 10, 64)
 	}
 
-	addon, err := app.grpc.CreateAddon(ctx, gameID, workshopID, platformType, name, description, fileSizeBytes, isCollection, installationPath, presetID)
+	_, err = app.grpc.CreateAddon(ctx, gameID, workshopID, platformType, name, description, fileSizeBytes, isCollection, installationPath, presetID)
 	if err != nil {
 		log.Printf("Error creating addon: %v", err)
 		http.Error(w, "Failed to create addon", http.StatusInternalServerError)
 		return
 	}
 
-	addonIDStr := strconv.FormatInt(addon.AddonId, 10)
-	http.Redirect(w, r, "/workshop/addon?addon_id="+addonIDStr, http.StatusSeeOther)
+	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
 }
 
 func (app *App) handleUpdateAddonDetails(w http.ResponseWriter, r *http.Request) {
@@ -549,7 +575,7 @@ func (app *App) handleUpdateAddonDetails(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	http.Redirect(w, r, "/workshop/addon?addon_id="+addonIDStr, http.StatusSeeOther)
+	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
 }
 
 func (app *App) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
@@ -587,7 +613,7 @@ func (app *App) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.Redirect(w, r, "/workshop/library-detail?library_id="+libraryIDStr, http.StatusSeeOther)
+	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
 }
 
 // AvailableAddonsData holds data for the HTMX available addons partial
@@ -996,14 +1022,14 @@ func (app *App) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	library, err := app.grpc.CreateLibrary(ctx, gameID, name, description, presetID)
+	_, err = app.grpc.CreateLibrary(ctx, gameID, name, description, presetID)
 	if err != nil {
 		log.Printf("Error creating library: %v", err)
 		http.Error(w, "Failed to create library", http.StatusInternalServerError)
 		return
 	}
 
-	http.Redirect(w, r, "/workshop/library-detail?library_id="+strconv.FormatInt(library.LibraryId, 10), http.StatusSeeOther)
+	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
 }
 
 func (app *App) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
@@ -1041,7 +1067,6 @@ func (app *App) handleAddAddonToLibrary(w http.ResponseWriter, r *http.Request) 
 
 	libraryIDStr := r.FormValue("library_id")
 	addonIDStr := r.FormValue("addon_id")
-	returnURL := r.FormValue("return_url")
 
 	libraryID, err := strconv.ParseInt(libraryIDStr, 10, 64)
 	if err != nil {
@@ -1062,11 +1087,7 @@ func (app *App) handleAddAddonToLibrary(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if returnURL != "" {
-		http.Redirect(w, r, returnURL, http.StatusSeeOther)
-		return
-	}
-	http.Redirect(w, r, "/workshop/library-detail?library_id="+libraryIDStr, http.StatusSeeOther)
+	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
 }
 
 func (app *App) handleRemoveAddonFromLibrary(w http.ResponseWriter, r *http.Request) {
@@ -1079,7 +1100,6 @@ func (app *App) handleRemoveAddonFromLibrary(w http.ResponseWriter, r *http.Requ
 
 	libraryIDStr := r.FormValue("library_id")
 	addonIDStr := r.FormValue("addon_id")
-	returnURL := r.FormValue("return_url")
 
 	libraryID, err := strconv.ParseInt(libraryIDStr, 10, 64)
 	if err != nil {
@@ -1100,11 +1120,7 @@ func (app *App) handleRemoveAddonFromLibrary(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	if returnURL != "" {
-		http.Redirect(w, r, returnURL, http.StatusSeeOther)
-		return
-	}
-	http.Redirect(w, r, "/workshop/library-detail?library_id="+libraryIDStr, http.StatusSeeOther)
+	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
 }
 
 func (app *App) handleAddLibraryReference(w http.ResponseWriter, r *http.Request) {
@@ -1137,7 +1153,7 @@ func (app *App) handleAddLibraryReference(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	http.Redirect(w, r, "/workshop/library-detail?library_id="+parentIDStr, http.StatusSeeOther)
+	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
 }
 
 func (app *App) handleRemoveLibraryReference(w http.ResponseWriter, r *http.Request) {
@@ -1170,7 +1186,7 @@ func (app *App) handleRemoveLibraryReference(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	http.Redirect(w, r, "/workshop/library-detail?library_id="+parentIDStr, http.StatusSeeOther)
+	http.Redirect(w, r, workshopReturnURL(r), http.StatusSeeOther)
 }
 
 func (app *App) handlePresetsForGame(w http.ResponseWriter, r *http.Request) {
