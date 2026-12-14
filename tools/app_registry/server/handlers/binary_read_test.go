@@ -186,3 +186,47 @@ func TestResolvePromotedBinary(t *testing.T) {
 		t.Fatalf("unknown binary: %v", err)
 	}
 }
+
+// Domain "a-b"/app "c" and domain "a"/app "b-c" share FullName "a-b-c"; each
+// must resolve only its own promotion.
+func TestResolvePromotedBinary_CollidingFullNames(t *testing.T) {
+	repo := fake.New()
+	if _, err := NewAppServer(repo).ReconcileApps(authedCtx(), &pb.ReconcileAppsRequest{
+		Manifests: manifestSet([]*appmetapb.AppManifest{
+			{Domain: "a-b", Name: "c", DeployUnit: appmetapb.DeployUnit_DEPLOY_UNIT_NONE},
+			{Domain: "a", Name: "b-c", DeployUnit: appmetapb.DeployUnit_DEPLOY_UNIT_NONE},
+		}, nil),
+		IdempotencyKey: "collide-setup",
+	}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	srv := NewArtifactServer(repo)
+	ctx := context.Background()
+	appID := func(domain, name string) string {
+		app, err := repo.Apps().GetAppByFullName(ctx, domain+"-"+name)
+		if err != nil {
+			t.Fatalf("lookup %s/%s: %v", domain, name, err)
+		}
+		return app.AppID
+	}
+	env, _, err := repo.Environments().Upsert(ctx, repository.Environment{Key: "prod"})
+	if err != nil {
+		t.Fatalf("env: %v", err)
+	}
+	promote := func(domain, name, version string) {
+		if _, _, err := repo.Promotions().Promote(ctx, repository.Promotion{
+			EnvironmentID: env.EnvironmentID, TargetKey: repository.TargetKey(repository.ArtifactKindBinary, domain+"-"+name),
+			Kind: repository.ArtifactKindBinary, Version: version, AppID: appID(domain, name),
+		}); err != nil {
+			t.Fatalf("promote: %v", err)
+		}
+	}
+	promote("a-b", "c", "v1")
+	resp, err := srv.ResolvePromotedBinary(ctx, &pb.ResolvePromotedBinaryRequest{Binary: "a-b/c", Environment: "prod"})
+	if err != nil || resp.Version != "v1" {
+		t.Fatalf("a-b/c: resp=%v err=%v", resp, err)
+	}
+	if _, err := srv.ResolvePromotedBinary(ctx, &pb.ResolvePromotedBinaryRequest{Binary: "a/b-c", Environment: "prod"}); status.Code(err) != codes.NotFound {
+		t.Fatalf("a/b-c must not see a-b/c's promotion: %v", err)
+	}
+}
