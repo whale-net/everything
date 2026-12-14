@@ -263,3 +263,44 @@ func TestNoBannedLegacyClasses(t *testing.T) {
 func TestNoLegacyLayoutReferences(t *testing.T) {
 	checkWithAllowlist(t, "legacy layout", allowlistB, legacyLayoutHits)
 }
+
+func TestBannedClassHits_Matcher(t *testing.T) {
+	cases := []struct {
+		src  string
+		want []string
+	}{
+		{`<input class="input input-bordered w-full">`, []string{"input-bordered"}},
+		{`<span class="label-text-alt">x</span>`, []string{"label-text-alt"}},
+		{`<button class={ "btn btn-xs " + v }>`, []string{"btn-xs"}},
+		{`<p class="text-xs uppercase">Config</p>`, []string{"uppercase"}},
+		{`<input class="input input-sm">`, nil},
+		{`<button class="btn btn-xs-custom">`, nil},
+		{`<div class="form-control-wrapper">`, nil},
+	}
+	for _, c := range cases {
+		got := bannedClassHits(c.src)
+		if strings.Join(got, ",") != strings.Join(c.want, ",") {
+			t.Errorf("bannedClassHits(%q) = %v, want %v", c.src, got, c.want)
+		}
+	}
+}
+
+func TestLegacyLayoutHits_Matcher(t *testing.T) {
+	cases := []struct {
+		src  string
+		want bool
+	}{
+		{`@components.Layout(data.Layout) {`, true},
+		{`@components.HeroHeader("Games", "sub")`, true},
+		{`@Layout(data) {`, true},
+		{`templ Layout(data LayoutData) {`, false},
+		{`templ HeroHeader(title, subtitle string) {`, false},
+		{`Layout components.LayoutData`, false},
+		{`@components.WorkspaceLayout(data)`, false},
+	}
+	for _, c := range cases {
+		if got := len(legacyLayoutHits(c.src)) > 0; got != c.want {
+			t.Errorf("legacyLayoutHits(%q) hit=%v, want %v", c.src, got, c.want)
+		}
+	}
+}
