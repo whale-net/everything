@@ -9,7 +9,7 @@ import (
 )
 
 type fakeBroker struct {
-	exists          bool
+	exists            bool
 	requests, commits int
 }
 

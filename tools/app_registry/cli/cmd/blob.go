@@ -11,8 +11,8 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/grpc"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
+	"google.golang.org/grpc"
 )
 
 func newBlobCmd() *cobra.Command {

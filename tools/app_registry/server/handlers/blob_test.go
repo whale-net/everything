@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/whale-net/everything/tools/app_registry/apierrors"
-	"github.com/whale-net/everything/tools/app_registry/server/auth"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
+	"github.com/whale-net/everything/tools/app_registry/server/auth"
 	"github.com/whale-net/everything/tools/app_registry/server/repository"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
