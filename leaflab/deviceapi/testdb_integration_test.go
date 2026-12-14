@@ -7,8 +7,8 @@ import (
 	"database/sql"
 	"testing"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/whale-net/everything/leaflab/migrate/schema"
 	"github.com/whale-net/everything/libs/go/dbtest"
