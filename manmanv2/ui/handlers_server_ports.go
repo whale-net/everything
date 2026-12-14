@@ -1,28 +1,26 @@
 package main
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
+	"github.com/whale-net/everything/manmanv2/ui/pages"
 )
 
-// FR12 (task #2095): per-server allowed host-port range configuration.
-// All writes go through the public API (UpdateServerAllowedPortRanges,
-// replace-all semantics) per NFR3; guidance/shape checks live here only
-// (Decision 7: no save-time API validation beyond basics).
-//
-// Routed since task #2372 (M6 navigation/disposition) via
-// "/infrastructure/{id}/ports/..." (handlers_infrastructure.go's
-// handleInfrastructureAction dispatcher) rather than the retired
-// "/servers/{id}/ports/..." -- these handler names and signatures are
-// unchanged from before that task; only their registration and the
-// renderer/redirect target they call changed (pages/server_detail.templ
-// retired, folded into pages/infrastructure.templ's per-host Manage
-// panel).
+// A host's network (public address and allowed host-port ranges) is edited
+// as one draft on the Servers page under the shared editor save safety:
+// the draft posts whole, a save over a newer saved network is refused, and
+// a range set that would drop a port in use blocks Save.
 
 // parsePortRangeInput validates the start/end/protocol form trio.
 // Returns (range, "") on success or (nil, message) on invalid input.
@@ -45,138 +43,318 @@ func parsePortRangeInput(startStr, endStr, protocol string) (*manmanpb.PortRange
 	return &manmanpb.PortRange{Start: int32(start), End: int32(end), Protocol: proto}, ""
 }
 
-// computeUpdatedRanges applies an add/edit/remove against the server's
-// current range set client-side, then the whole set is sent to the
-// replace-all API. Matching is on the (start, end, protocol) identity.
-func computeUpdatedRanges(current []*manmanpb.PortRange, orig *manmanpb.PortRange, next *manmanpb.PortRange) ([]*manmanpb.PortRange, string) {
-	sameIdentity := func(a, b *manmanpb.PortRange) bool {
-		return a.Start == b.Start && a.End == b.End && strings.EqualFold(a.Protocol, b.Protocol)
+// serverNetworkState is a host's saved network plus the ports in use on it.
+type serverNetworkState struct {
+	serverID int64
+	address  string
+	ranges   []*manmanpb.PortRange
+	inUse    []pages.InUsePort
+}
+
+// serverNetworkState reads the saved network of a host already loaded for
+// the Servers page.
+func (app *App) serverNetworkState(_ context.Context, host *pages.InfrastructureHost) *serverNetworkState {
+	return &serverNetworkState{
+		serverID: host.Server.GetServerId(),
+		address:  host.Server.GetHostPublicAddress(),
+		ranges:   host.Server.GetAllowedPortRanges(),
+		inUse:    pages.HostInUsePorts(host),
 	}
-	updated := make([]*manmanpb.PortRange, 0, len(current)+1)
-	if orig == nil {
-		// Add: reject an identity that already exists, then append.
-		for _, pr := range current {
-			if next != nil && sameIdentity(pr, next) {
-				return nil, fmt.Sprintf("Range %d-%d/%s already exists.", next.Start, next.End, next.Protocol)
-			}
-			updated = append(updated, pr)
-		}
-		if next != nil {
-			updated = append(updated, next)
-		}
-		return updated, ""
+}
+
+// loadServerNetworkState fetches a host's saved network and in-use ports.
+func (app *App) loadServerNetworkState(ctx context.Context, serverID int64) (*serverNetworkState, error) {
+	resp, err := app.grpc.GetAPI().GetServer(ctx, &manmanpb.GetServerRequest{ServerId: serverID})
+	if err != nil {
+		return nil, err
 	}
-	// Edit (next != nil) swaps in place; remove (next == nil) drops the row.
-	for _, pr := range current {
-		if sameIdentity(pr, orig) {
-			if next != nil {
-				updated = append(updated, next)
+	if resp.GetServer() == nil {
+		return nil, fmt.Errorf("server %d not found", serverID)
+	}
+	host := &pages.InfrastructureHost{Server: resp.GetServer()}
+	if ports, err := app.grpc.GetAPI().ListAllocatedPorts(ctx, &manmanpb.ListAllocatedPortsRequest{ServerId: serverID}); err != nil {
+		log.Printf("WARNING: servers: network: list allocated ports for server %d: %v", serverID, err)
+	} else {
+		host.AllocatedPorts = ports.GetPorts()
+	}
+	if sgcs, err := app.grpc.ListServerGameConfigs(ctx, serverID); err != nil {
+		log.Printf("WARNING: servers: network: list deployments for server %d: %v", serverID, err)
+	} else {
+		for _, sgc := range sgcs {
+			host.Deployments = append(host.Deployments, pages.HostDeployment{ID: sgc.GetServerGameConfigId(), Ports: sgc.GetPortBindings()})
+		}
+	}
+	return app.serverNetworkState(ctx, host), nil
+}
+
+// serverNetworkDraft is the posted network.
+type serverNetworkDraft struct {
+	address string
+	ranges  []pages.PortRangeDraft
+	base    string
+}
+
+func parseServerNetworkDraft(form url.Values) serverNetworkDraft {
+	d := serverNetworkDraft{
+		address: strings.TrimSpace(form.Get(pages.ServerNetworkAddressField)),
+		base:    form.Get(pages.ServerNetworkBaseField),
+	}
+	for _, i := range postedIndices(form, "ranges") {
+		d.ranges = append(d.ranges, pages.PortRangeDraft{
+			Start:    strings.TrimSpace(form.Get(pages.ServerNetworkRangeField(i, "start"))),
+			End:      strings.TrimSpace(form.Get(pages.ServerNetworkRangeField(i, "end"))),
+			Protocol: strings.ToUpper(strings.TrimSpace(form.Get(pages.ServerNetworkRangeField(i, "protocol")))),
+		})
+	}
+	return d
+}
+
+func rangeDrafts(ranges []*manmanpb.PortRange) []pages.PortRangeDraft {
+	out := make([]pages.PortRangeDraft, 0, len(ranges))
+	for _, r := range ranges {
+		out = append(out, pages.PortRangeDraft{
+			Start:    strconv.Itoa(int(r.GetStart())),
+			End:      strconv.Itoa(int(r.GetEnd())),
+			Protocol: strings.ToUpper(r.GetProtocol()),
+		})
+	}
+	return out
+}
+
+// networkFingerprint identifies a saved network, so a draft loaded before
+// someone else's save is refused instead of overwriting it.
+func networkFingerprint(address string, ranges []*manmanpb.PortRange) string {
+	keys := make([]string, 0, len(ranges))
+	for _, r := range ranges {
+		keys = append(keys, fmt.Sprintf("%d-%d/%s", r.GetStart(), r.GetEnd(), strings.ToUpper(r.GetProtocol())))
+	}
+	sort.Strings(keys)
+	sum := sha256.Sum256([]byte(address + "\n" + strings.Join(keys, ",")))
+	return hex.EncodeToString(sum[:8])
+}
+
+func (st *serverNetworkState) frame() components.EditorFrameData {
+	target := pages.ServerNetworkURL(st.serverID)
+	return components.EditorFrameData{
+		Scope:      fmt.Sprintf("server:%d:network", st.serverID),
+		SaveURL:    target,
+		DiscardURL: target,
+	}
+}
+
+// form is the clean editor for the saved network.
+func (st *serverNetworkState) form() pages.ServerNetworkForm {
+	return pages.ServerNetworkForm{
+		ServerID:   st.serverID,
+		Frame:      st.frame(),
+		Base:       networkFingerprint(st.address, st.ranges),
+		Address:    st.address,
+		Ranges:     rangeDrafts(st.ranges),
+		PortsLabel: pages.PortsInUseLabel(st.ranges, st.inUse),
+	}
+}
+
+// validate checks a draft's ranges: each parses, none repeats, and together
+// they still cover every port in use. Valid drafts return their ranges.
+func (st *serverNetworkState) validate(d *serverNetworkDraft) ([]*manmanpb.PortRange, string) {
+	ranges := make([]*manmanpb.PortRange, 0, len(d.ranges))
+	seen := map[string]bool{}
+	invalid := false
+	for i := range d.ranges {
+		r, msg := parsePortRangeInput(d.ranges[i].Start, d.ranges[i].End, d.ranges[i].Protocol)
+		if msg == "" {
+			key := fmt.Sprintf("%d-%d/%s", r.Start, r.End, r.Protocol)
+			if seen[key] {
+				msg = fmt.Sprintf("Range %s is listed twice.", key)
 			}
+			seen[key] = true
+		}
+		d.ranges[i].Error = msg
+		if msg != "" {
+			invalid = true
 			continue
 		}
-		if next != nil && sameIdentity(pr, next) {
-			return nil, fmt.Sprintf("Range %d-%d/%s already exists.", next.Start, next.End, next.Protocol)
+		ranges = append(ranges, r)
+	}
+	if invalid {
+		return nil, "Fix the highlighted ranges."
+	}
+	if len(ranges) == 0 {
+		// No ranges leaves host-port assignment unconstrained.
+		return ranges, ""
+	}
+	var dropped []string
+	for _, p := range st.inUse {
+		if !pages.PortInRanges(p, ranges) {
+			dropped = append(dropped, fmt.Sprintf("%d/%s", p.Port, strings.ToLower(p.Protocol)))
 		}
-		updated = append(updated, pr)
 	}
-	return updated, ""
+	if len(dropped) > 0 {
+		sort.Strings(dropped)
+		return nil, fmt.Sprintf("These ranges drop %s, which a deployment on this host uses. Keep a range covering it.", strings.Join(dropped, ", "))
+	}
+	return ranges, ""
 }
 
-// handleServerPortRangeSet handles POST /servers/{id}/ports/set: add a new
-// range, or (editing=true) replace the range identified by orig_* with the
-// submitted one.
-func (app *App) handleServerPortRangeSet(w http.ResponseWriter, r *http.Request, serverIDStr string) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
+// changes counts the draft's differences from the saved network: the
+// address, and each range added or removed.
+func (st *serverNetworkState) changes(d serverNetworkDraft) int {
+	n := 0
+	if d.address != st.address {
+		n++
 	}
-	app.handleServerPortRangeChange(w, r, serverIDStr, false)
+	saved := map[string]int{}
+	for _, r := range rangeDrafts(st.ranges) {
+		saved[r.Label()]++
+	}
+	for _, r := range d.ranges {
+		if saved[r.Label()] > 0 {
+			saved[r.Label()]--
+			continue
+		}
+		n++
+	}
+	for _, left := range saved {
+		n += left
+	}
+	return n
 }
 
-// handleServerPortRangeRemove handles POST /servers/{id}/ports/remove.
-func (app *App) handleServerPortRangeRemove(w http.ResponseWriter, r *http.Request, serverIDStr string) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
+// view renders a draft with its state, inline errors and capacity line.
+func (st *serverNetworkState) view(d serverNetworkDraft, rangesErr string) pages.ServerNetworkForm {
+	f := st.form()
+	f.Base = d.base
+	f.Address = d.address
+	f.Ranges = d.ranges
+	f.RangesError = rangesErr
+	f.Frame.Changes = st.changes(d)
+	f.EditRanges = rangesErr != "" || !sameRangeDrafts(rangeDrafts(st.ranges), d.ranges)
+	var valid []*manmanpb.PortRange
+	for _, r := range d.ranges {
+		if pr, msg := parsePortRangeInput(r.Start, r.End, r.Protocol); msg == "" {
+			valid = append(valid, pr)
+		}
 	}
-	app.handleServerPortRangeChange(w, r, serverIDStr, true)
+	f.PortsLabel = pages.PortsInUseLabel(valid, st.inUse)
+	switch {
+	case rangesErr != "":
+		f.Frame.State = components.EditorInvalid
+		f.Frame.Errors = []components.FieldError{{Field: "ranges", Message: rangesErr}}
+	case f.Frame.Changes > 0:
+		f.Frame.State = components.EditorDirty
+	}
+	return f
 }
 
-// handleServerPortRangeEdit handles GET /infrastructure/{id}/ports/edit by
-// re-rendering the Servers page with that host selected and its
-// allowed-port-ranges row in edit mode.
-func (app *App) handleServerPortRangeEdit(w http.ResponseWriter, r *http.Request, serverIDStr string) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
+func sameRangeDrafts(a, b []pages.PortRangeDraft) bool {
+	if len(a) != len(b) {
+		return false
 	}
-	serverID, err := strconv.ParseInt(serverIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid server ID", http.StatusBadRequest)
-		return
+	for i := range a {
+		if a[i].Label() != b[i].Label() {
+			return false
+		}
 	}
-	orig, notice := parsePortRangeInput(r.URL.Query().Get("start"), r.URL.Query().Get("end"), r.URL.Query().Get("protocol"))
-	if orig == nil {
-		notice = "Invalid range to edit."
-	}
-	app.renderServers(w, r, serverID, notice, orig)
+	return true
 }
 
-// handleServerPortRangeChange performs the shared add/edit/remove flow:
-// fetch current ranges via the public API, compute the updated set, then
-// replace-all. On failure it re-renders the detail page with a notice.
-func (app *App) handleServerPortRangeChange(w http.ResponseWriter, r *http.Request, serverIDStr string, removing bool) {
-	serverID, err := strconv.ParseInt(serverIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid server ID", http.StatusBadRequest)
+const staleNetworkMessage = "Someone else changed this host's network since you loaded it. Your draft is kept; Discard to load the current values."
+
+// handleServerNetwork serves /infrastructure/{id}/network: GET renders the
+// saved editor (Discard), POST applies a range op or saves the whole draft.
+func (app *App) handleServerNetwork(w http.ResponseWriter, r *http.Request, serverID int64) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		writeHTMXError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
 	ctx := r.Context()
-
-	var orig, next *manmanpb.PortRange
-	if removing {
-		orig, _ = parsePortRangeInput(r.FormValue("start"), r.FormValue("end"), r.FormValue("protocol"))
-		if orig == nil {
-			http.Error(w, "Invalid range to remove.", http.StatusBadRequest)
-			return
-		}
-	} else if r.FormValue("editing") == "true" {
-		orig, _ = parsePortRangeInput(r.FormValue("orig_start"), r.FormValue("orig_end"), r.FormValue("orig_protocol"))
-		next, _ = parsePortRangeInput(r.FormValue("start"), r.FormValue("end"), r.FormValue("protocol"))
-		if orig == nil || next == nil {
-			http.Error(w, "Invalid range submitted.", http.StatusBadRequest)
-			return
-		}
-	} else {
-		next, _ = parsePortRangeInput(r.FormValue("start"), r.FormValue("end"), r.FormValue("protocol"))
-		if next == nil {
-			http.Error(w, "Invalid range submitted.", http.StatusBadRequest)
-			return
-		}
-	}
-
-	getResp, err := app.grpc.GetAPI().GetServer(ctx, &manmanpb.GetServerRequest{ServerId: serverID})
-	if err != nil || getResp.GetServer() == nil {
-		log.Printf("port ranges: failed to fetch server %d: %v", serverID, err)
-		http.Error(w, "Server not found", http.StatusNotFound)
-		return
-	}
-
-	updated, notice := computeUpdatedRanges(getResp.Server.AllowedPortRanges, orig, next)
-	if notice != "" {
-		http.Error(w, notice, http.StatusBadRequest)
-		return
-	}
-
-	_, err = app.grpc.GetAPI().UpdateServerAllowedPortRanges(ctx, &manmanpb.UpdateServerAllowedPortRangesRequest{
-		ServerId: serverID,
-		Ranges:   updated,
-	})
+	st, err := app.loadServerNetworkState(ctx, serverID)
 	if err != nil {
-		log.Printf("port ranges: update failed for server %d: %v", serverID, err)
-		http.Error(w, fmt.Sprintf("Failed to update allowed port ranges: %v", err), http.StatusInternalServerError)
+		log.Printf("ERROR: servers: network: load server %d: %v", serverID, err)
+		writeEditorLoadError(w, r, "Could not load this host's network. Your draft is still on screen; try again.")
+		return
+	}
+	if r.Method == http.MethodGet {
+		writeServerNetworkForm(w, r, st.form())
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		writeEditorToastError(w, r, http.StatusBadRequest, "The draft could not be read. Your edits are still on screen.")
 		return
 	}
 
-	http.Redirect(w, r, infrastructureManageRedirectTarget(serverID), http.StatusSeeOther)
+	d := parseServerNetworkDraft(r.PostForm)
+	if op, ok := components.ParseListOp(r.PostForm.Get(components.EditorOpField)); ok && op.List == pages.ServerNetworkRangeList {
+		d.ranges, _ = components.ApplyListOp(d.ranges, op, func() pages.PortRangeDraft { return pages.PortRangeDraft{Protocol: "UDP"} })
+		_, rangesErr := st.validate(&d)
+		if op.Kind == components.ListOpAdd {
+			// A fresh empty row is not an error until Save.
+			rangesErr = ""
+			d.ranges[len(d.ranges)-1].Error = ""
+		}
+		f := st.view(d, rangesErr)
+		f.EditRanges = true
+		writeServerNetworkForm(w, r, f)
+		return
+	}
+
+	ranges, rangesErr := st.validate(&d)
+	if rangesErr != "" {
+		renderFormWithErrors(w, r, pages.ServerNetworkEditor(st.view(d, rangesErr)), rangesErr)
+		return
+	}
+	if d.base != networkFingerprint(st.address, st.ranges) {
+		f := st.view(d, "")
+		f.Frame = editorFailedFrame(f.Frame, staleNetworkMessage)
+		renderFormWithErrors(w, r, pages.ServerNetworkEditor(f), staleNetworkMessage)
+		return
+	}
+	if st.changes(d) == 0 {
+		writeServerNetworkForm(w, r, st.form())
+		return
+	}
+	if err := app.saveServerNetwork(ctx, st, d.address, ranges); err != nil {
+		log.Printf("WARNING: servers: network: save server %d: %v", serverID, err)
+		msg := actionErrorMessage(err, "save this host's network")
+		f := st.view(d, "")
+		f.Frame = editorFailedFrame(f.Frame, msg)
+		renderFormWithErrors(w, r, pages.ServerNetworkEditor(f), msg)
+		return
+	}
+	log.Printf("INFO: saved network for server %d (%d ranges)", serverID, len(ranges))
+	st.address, st.ranges = d.address, ranges
+	setToast(w, toastSuccess, "Saved this host's network. New sessions use it.")
+	writeServerNetworkForm(w, r, st.form())
+}
+
+// saveServerNetwork writes the ranges, then the address, skipping whichever
+// is unchanged.
+func (app *App) saveServerNetwork(ctx context.Context, st *serverNetworkState, address string, ranges []*manmanpb.PortRange) error {
+	if networkFingerprint("", ranges) != networkFingerprint("", st.ranges) {
+		if _, err := app.grpc.GetAPI().UpdateServerAllowedPortRanges(ctx, &manmanpb.UpdateServerAllowedPortRangesRequest{
+			ServerId: st.serverID,
+			Ranges:   ranges,
+		}); err != nil {
+			return fmt.Errorf("update allowed port ranges: %w", err)
+		}
+	}
+	if address != st.address {
+		// The field mask is always sent so an empty address clears it.
+		if _, err := app.grpc.GetAPI().UpdateServer(ctx, &manmanpb.UpdateServerRequest{
+			ServerId:          st.serverID,
+			HostPublicAddress: address,
+			UpdatePaths:       []string{"host_public_address"},
+		}); err != nil {
+			return fmt.Errorf("update public address: %w", err)
+		}
+	}
+	return nil
+}
+
+// writeServerNetworkForm writes the network editor alone, 200.
+func writeServerNetworkForm(w http.ResponseWriter, r *http.Request, f pages.ServerNetworkForm) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := pages.ServerNetworkEditor(f).Render(r.Context(), w); err != nil {
+		log.Printf("ERROR: servers: render network editor: %v", err)
+	}
 }

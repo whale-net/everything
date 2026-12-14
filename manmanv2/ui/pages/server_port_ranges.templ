@@ -4,156 +4,123 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/whale-net/everything/libs/go/htmxui"
-	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
 )
 
-// allowedPortRangeProtocols is the UI-side protocol guidance for FR12
-// host-port ranges (Decision 7: guidance only, no save-time enforcement).
-var allowedPortRangeProtocols = []string{"TCP", "UDP"}
-
-// validPortRangeProtocol reports whether s is a displayable protocol.
-func validPortRangeProtocol(s string) bool {
-	for _, p := range allowedPortRangeProtocols {
-		if strings.EqualFold(s, p) {
-			return true
-		}
-	}
-	return false
+// ServerNetworkForm is a host's network editor: public address and allowed
+// host-port ranges, saved together under the shared editor save safety.
+type ServerNetworkForm struct {
+	ServerID int64
+	Frame    components.EditorFrameData
+	// Base fingerprints the saved network the draft was loaded from, so a
+	// save over someone else's newer change is refused.
+	Base         string
+	Address      string
+	AddressError string
+	Ranges       []PortRangeDraft
+	// RangesError blocks Save, e.g. a range dropping a port in use.
+	RangesError string
+	// EditRanges opens the range rows instead of the chip summary.
+	EditRanges bool
+	// PortsLabel is the capacity line under the ranges.
+	PortsLabel string
 }
 
-// ServerPortRangesSection renders the allowed host-port ranges card (FR12,
-// task #2095), embedded in a host's "Manage" panel on the Infrastructure
-// page (pages/infrastructure.templ) since task #2372 (M6 navigation/
-// disposition) folded this capability in when the server detail page it
-// previously lived on (pages/server_detail.templ) retired -- #2369's
-// Infrastructure page (FR1-FR4) did not fold in port-range management
-// itself, so this task keeps the capability reachable rather than let it
-// regress (NFR6). The zero-ranges state is first-class: it nudges toward
-// configuring ranges while stating that an empty set leaves host-port
-// assignment unconstrained (SB-1.2). Writes go through the public API
-// (NFR3) via the ports/set and ports/remove routes; save-time API
-// validation stays out of scope per Decision 7.
-//
-// basePath is the host page's route prefix ("/infrastructure") that owns
-// the ports/set, ports/remove, and ports/edit routes this section's forms
-// and links target -- parameterised (rather than the pre-#2372 hardcoded
-// "/servers") so this component has no route-prefix opinion of its own.
-templ ServerPortRangesSection(server *manmanpb.Server, portsNotice string, portsEdit *manmanpb.PortRange, basePath string) {
-	<div class="card bg-base-100 border border-base-300 shadow-sm overflow-hidden mb-6" id="allowed-port-ranges">
-		<div class="flex justify-between items-center p-4 border-b border-base-300 bg-base-200">
-			<div>
-				<h2 class="text-lg font-semibold text-base-content">Allowed Host Port Ranges</h2>
-				<p class="text-xs text-base-content/60 mt-1">Restrict which host ports sessions may bind on this server.</p>
-			</div>
+// PortRangeDraft is one allowed range as typed.
+type PortRangeDraft struct {
+	Start, End, Protocol string
+	Error                string
+}
+
+// Label is the range chip text, "2456-2470/udp".
+func (r PortRangeDraft) Label() string {
+	return fmt.Sprintf("%s-%s/%s", r.Start, r.End, strings.ToLower(r.Protocol))
+}
+
+// ServerNetworkRangeList names the ranges list's ops ("range:add", ...).
+const ServerNetworkRangeList = "range"
+
+// Posted field names of the network editor.
+const (
+	ServerNetworkAddressField = "address"
+	ServerNetworkBaseField    = "network_base"
+)
+
+// ServerNetworkRangeField is a range's posted field, e.g. "ranges.0.start".
+func ServerNetworkRangeField(i int, field string) string {
+	return fmt.Sprintf("ranges.%d.%s", i, field)
+}
+
+var portRangeProtocolOptions = []components.SelectOption{{Value: "UDP", Label: "UDP"}, {Value: "TCP", Label: "TCP"}}
+
+func (f ServerNetworkForm) rangeItems() []components.OrderedListItem {
+	items := make([]components.OrderedListItem, 0, len(f.Ranges))
+	for i, r := range f.Ranges {
+		items = append(items, components.OrderedListItem{Key: fmt.Sprintf("range-%d", i), Body: serverPortRangeRow(f.ServerID, i, r)})
+	}
+	return items
+}
+
+// serverNetwork is the manage pane's Network section around its editor.
+templ serverNetwork(f *ServerNetworkForm) {
+	<div id="server-network" class="space-y-3">
+		<div class="flex items-center gap-2">
+			<h3 class="font-semibold">Network</h3>
+			<span class="ml-auto">
+				@components.UnsupportedControl("History")
+			</span>
 		</div>
-		if portsNotice != "" {
-			<div class="px-4 py-3 border-b border-base-300 bg-base-200">
-				<p class="text-sm text-error">{ portsNotice }</p>
-			</div>
-		}
-		if len(server.AllowedPortRanges) > 0 {
-			<div class="overflow-x-auto">
-				<table class="table">
-					<thead>
-						<tr>
-							<th>Range</th>
-							<th>Protocol</th>
-							<th class="text-right">Actions</th>
-						</tr>
-					</thead>
-					<tbody>
-						for _, pr := range server.AllowedPortRanges {
-							if portsEdit != nil && pr.Start == portsEdit.Start && pr.End == portsEdit.End && strings.EqualFold(pr.Protocol, portsEdit.Protocol) {
-								@serverPortRangeEditRow(server, pr, basePath)
-							} else {
-								<tr class="hover">
-									<td class="text-sm font-mono">{ fmt.Sprintf("%d-%d", pr.Start, pr.End) }</td>
-									<td>
-										@htmxui.Badge(pr.Protocol, htmxui.BadgeInfo, htmxui.BadgeSizeSM, true, nil)
-									</td>
-									<td class="text-right">
-										<div class="flex justify-end gap-2">
-											<a href={ templ.URL(fmt.Sprintf("%s/%d/ports/edit?start=%d&end=%d&protocol=%s", basePath, server.ServerId, pr.Start, pr.End, pr.Protocol)) } class="btn btn-secondary btn-sm">Edit</a>
-											<form method="POST" action={ templ.URL(fmt.Sprintf("%s/%d/ports/remove", basePath, server.ServerId)) } class="inline">
-												<input type="hidden" name="start" value={ fmt.Sprintf("%d", pr.Start) }/>
-												<input type="hidden" name="end" value={ fmt.Sprintf("%d", pr.End) }/>
-												<input type="hidden" name="protocol" value={ pr.Protocol }/>
-												<button type="submit" class="btn btn-error btn-sm">Remove</button>
-											</form>
-										</div>
-									</td>
-								</tr>
-							}
-						}
-					</tbody>
-				</table>
-			</div>
-		} else {
-			<div class="p-8 text-center">
-				<p class="text-base-content/60 mb-2">No allowed host-port ranges configured for this server.</p>
-				<p class="text-sm text-base-content/50 mb-4">Host-port assignment is currently unconstrained. Add a range to restrict which host ports sessions may bind.</p>
-			</div>
-		}
-		if portsEdit == nil {
-			<div class="p-4 border-t border-base-300">
-				<h3 class="text-sm font-semibold text-base-content mb-2">Add a range</h3>
-				<form method="POST" action={ templ.URL(fmt.Sprintf("%s/%d/ports/set", basePath, server.ServerId)) } class="flex flex-col sm:flex-row sm:items-end gap-2 max-w-xl">
-					<div>
-						<label for={ fmt.Sprintf("port_range_start_%d", server.ServerId) } class="block text-xs font-medium text-base-content/60 mb-1">Start port</label>
-						<input type="number" id={ fmt.Sprintf("port_range_start_%d", server.ServerId) } name="start" min="1" max="65535" required class="input input-bordered input-sm w-32"/>
-					</div>
-					<div>
-						<label for={ fmt.Sprintf("port_range_end_%d", server.ServerId) } class="block text-xs font-medium text-base-content/60 mb-1">End port</label>
-						<input type="number" id={ fmt.Sprintf("port_range_end_%d", server.ServerId) } name="end" min="1" max="65535" required class="input input-bordered input-sm w-32"/>
-					</div>
-					<div>
-						<label for={ fmt.Sprintf("port_range_protocol_%d", server.ServerId) } class="block text-xs font-medium text-base-content/60 mb-1">Protocol</label>
-						<select id={ fmt.Sprintf("port_range_protocol_%d", server.ServerId) } name="protocol" class="select select-bordered select-sm w-32">
-							for _, p := range allowedPortRangeProtocols {
-								<option value={ p }>{ p }</option>
-							}
-						</select>
-					</div>
-					<div>
-						<button type="submit" class="btn btn-primary btn-sm">Add Range</button>
-					</div>
-				</form>
-			</div>
-		}
+		@ServerNetworkEditor(*f)
 	</div>
 }
 
-// serverPortRangeEditRow renders the in-table edit form for one range.
-templ serverPortRangeEditRow(server *manmanpb.Server, pr *manmanpb.PortRange, basePath string) {
-	<tr>
-		<td class="text-sm font-mono">
-			<input type="number" name="start" form={ fmt.Sprintf("port-range-edit-%d-%d-%d-%s", server.ServerId, pr.Start, pr.End, pr.Protocol) } value={ fmt.Sprintf("%d", pr.Start) } min="1" max="65535" required class="input input-bordered input-sm w-24"/>
-			<span class="mx-1">–</span>
-			<input type="number" name="end" form={ fmt.Sprintf("port-range-edit-%d-%d-%d-%s", server.ServerId, pr.Start, pr.End, pr.Protocol) } value={ fmt.Sprintf("%d", pr.End) } min="1" max="65535" required class="input input-bordered input-sm w-24"/>
-		</td>
-		<td>
-			<select name="protocol" form={ fmt.Sprintf("port-range-edit-%d-%d-%d-%s", server.ServerId, pr.Start, pr.End, pr.Protocol) } class="select select-bordered select-sm w-24">
-				for _, p := range allowedPortRangeProtocols {
-					if strings.EqualFold(p, pr.Protocol) {
-						<option value={ p } selected>{ p }</option>
-					} else {
-						<option value={ p }>{ p }</option>
+// ServerNetworkEditor is the network form; ops, Save and Discard swap it
+// in place.
+templ ServerNetworkEditor(f ServerNetworkForm) {
+	@components.EditorFrame(f.Frame) {
+		<input type="hidden" name={ ServerNetworkBaseField } value={ f.Base } data-editor-ignore/>
+		<div class="space-y-3" data-server-network={ fmt.Sprint(f.ServerID) }>
+			@components.TextField(components.Field{
+				Label:       "Public address",
+				Name:        ServerNetworkAddressField,
+				ID:          fmt.Sprintf("host-address-%d", f.ServerID),
+				Value:       f.Address,
+				Error:       f.AddressError,
+				Placeholder: "game.example.com",
+				Mono:        true,
+			})
+			<div class="fieldset" x-data={ fmt.Sprintf("{ editing: %t }", f.EditRanges) } data-port-ranges>
+				<span class="fieldset-legend">Allowed port ranges</span>
+				<div class="flex flex-wrap items-center gap-2" x-show="!editing" data-port-range-chips>
+					for _, r := range f.Ranges {
+						<span class="badge badge-sm badge-ghost font-mono">{ r.Label() }</span>
 					}
+					<button type="button" class="btn btn-sm btn-ghost" @click="editing = true">Edit ranges</button>
+				</div>
+				<div x-show="editing" x-cloak data-port-range-rows>
+					@components.OrderedList(components.OrderedListData{
+						Name:       ServerNetworkRangeList,
+						AddLabel:   "Add range",
+						Remove:     true,
+						ItemNoun:   "range",
+						EmptyLabel: "No ranges. Any host port can be assigned.",
+					}, f.rangeItems())
+				</div>
+				if f.RangesError != "" {
+					<span class="label text-error" data-port-range-error>{ f.RangesError }</span>
+				} else {
+					<span class="label">{ f.PortsLabel }</span>
 				}
-			</select>
-		</td>
-		<td class="text-right">
-			<div class="flex justify-end gap-2">
-				<form method="POST" action={ templ.URL(fmt.Sprintf("%s/%d/ports/set", basePath, server.ServerId)) } class="inline-flex gap-2" id={ fmt.Sprintf("port-range-edit-%d-%d-%d-%s", server.ServerId, pr.Start, pr.End, pr.Protocol) }>
-					<input type="hidden" name="orig_start" value={ fmt.Sprintf("%d", pr.Start) }/>
-					<input type="hidden" name="orig_end" value={ fmt.Sprintf("%d", pr.End) }/>
-					<input type="hidden" name="orig_protocol" value={ pr.Protocol }/>
-					<input type="hidden" name="editing" value="true"/>
-					<button type="submit" class="btn btn-success btn-sm">Save</button>
-					<a href={ templ.URL(fmt.Sprintf("%s?manage=%d#host-manage-%d", basePath, server.ServerId, server.ServerId)) } class="btn btn-ghost btn-sm">Cancel</a>
-				</form>
 			</div>
-		</td>
-	</tr>
+		</div>
+	}
+}
+
+// serverPortRangeRow is one range's start, end and protocol inputs.
+templ serverPortRangeRow(serverID int64, i int, r PortRangeDraft) {
+	<div class="grid grid-cols-3 gap-2">
+		@components.NumberField(components.Field{Label: "Start", Name: ServerNetworkRangeField(i, "start"), ID: fmt.Sprintf("host-%d-range-%d-start", serverID, i), Value: r.Start, Error: r.Error, Min: "1", Max: "65535", Mono: true})
+		@components.NumberField(components.Field{Label: "End", Name: ServerNetworkRangeField(i, "end"), ID: fmt.Sprintf("host-%d-range-%d-end", serverID, i), Value: r.End, Min: "1", Max: "65535", Mono: true})
+		@components.SelectField(components.Field{Label: "Protocol", Name: ServerNetworkRangeField(i, "protocol"), ID: fmt.Sprintf("host-%d-range-%d-protocol", serverID, i), Value: r.Protocol}, portRangeProtocolOptions)
+	</div>
 }

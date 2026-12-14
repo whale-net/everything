@@ -32,18 +32,48 @@ func serversFixtureHosts() []*manmanpb.Server {
 
 func serversFixtureData() pages.ServersPageData {
 	servers := serversFixtureHosts()
+	udp := func(port int32) []*manmanpb.PortBinding {
+		return []*manmanpb.PortBinding{{ContainerPort: port, HostPort: port, Protocol: "UDP"}}
+	}
+	deployments := map[int64][]pages.HostDeployment{
+		1: {
+			{ID: 101, Label: "Valheim / vanilla", Status: "running", Ports: udp(2456)},
+			{ID: 201, Label: "Palworld / pvp", Status: "running", Ports: udp(8211)},
+		},
+		2: {{ID: 301, Status: "crashed"}},
+		3: {{ID: 103, Status: "running"}, {ID: 401, Status: "stopped"}},
+		4: {{ID: 104, Status: "stopped"}},
+	}
 	data := pages.ServersPageData{
 		Workspace: components.WorkspaceData{
 			Layout: components.LayoutData{Title: "Servers", Active: "Servers", User: fixtureUser, Servers: servers},
 			Active: components.SectionServers,
 			Status: &components.ShellStatus{RunningDeployments: 3, CrashedDeployments: 1, OfflineHosts: 1, ShowServers: true},
 		},
+		Now: fixtureNow,
 	}
 	for _, s := range servers {
-		h := &pages.InfrastructureHost{Server: s}
+		h := &pages.InfrastructureHost{Server: s, Deployments: deployments[s.ServerId]}
 		if s.ServerId == 1 {
-			h.ManageOpen = true
-			data.Selected = h
+			// As in the wireframe, the pane catches Palworld starting while
+			// the row still counts it running; the network is mid-edit.
+			sel := *h
+			sel.Deployments = append([]pages.HostDeployment(nil), h.Deployments...)
+			sel.Deployments[1].Status = "starting"
+			data.Selected = &sel
+			data.Network = &pages.ServerNetworkForm{
+				ServerID: 1,
+				Frame: components.EditorFrameData{
+					Scope: "server:1:network", SaveURL: pages.ServerNetworkURL(1), DiscardURL: pages.ServerNetworkURL(1),
+					State: components.EditorDirty, Changes: 1,
+				},
+				Address: "203.0.113.70",
+				Ranges: []pages.PortRangeDraft{
+					{Start: "2456", End: "2470", Protocol: "UDP"},
+					{Start: "8200", End: "8300", Protocol: "UDP"},
+				},
+				PortsLabel: pages.PortsInUseLabel(s.AllowedPortRanges, pages.HostInUsePorts(h)),
+			}
 		}
 		data.Hosts = append(data.Hosts, h)
 	}
