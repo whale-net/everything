@@ -10,6 +10,7 @@ go_library(
         "chart.go",
         "client.go",
         "env.go",
+        "blob.go",
         "firmware.go",
         "promote.go",
         "reconcile_runs.go",
