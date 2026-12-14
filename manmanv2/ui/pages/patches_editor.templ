@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"strings"
 
 	"github.com/whale-net/everything/manmanv2/ui/components"
 )
@@ -25,12 +26,29 @@ type PatchEditorFile struct {
 	Format     string
 	URL        string
 	Active     bool
+	// Group is the volume the file is written to; empty when no volume
+	// mounts its path.
+	Group string
+	// GroupPath is the group volume's container path.
+	GroupPath string
+	// ConfigPatches and DeploymentPatches count the saved patches per level;
+	// DeploymentPatches is only shown on the deployment-level editor.
+	ConfigPatches     int
+	DeploymentPatches int
+	// FromGameTemplate marks a file rendered from the game's base template.
+	FromGameTemplate bool
 }
 
 // PatchEditorVolume is one config volume a patch can target.
 type PatchEditorVolume struct {
 	VolumeID int64
 	Name     string
+}
+
+// PatchKV is one key=value line of a properties patch shown as table rows.
+type PatchKV struct {
+	Key   string
+	Value string
 }
 
 // PatchEditorRow is one patch of the edited scope as drafted or loaded.
@@ -49,6 +67,61 @@ type PatchEditorRow struct {
 	// CRLF keeps CRLF line breaks of loaded content; browsers post
 	// textarea line breaks as CRLF, which is folded back to LF otherwise.
 	CRLF bool
+	// RowsMode edits a properties patch as key/value rows instead of text;
+	// Rows and TrailingNewline then define Content.
+	RowsMode        bool
+	Rows            []PatchKV
+	TrailingNewline bool
+	// Edited marks a draft patch that differs from its saved version.
+	Edited bool
+	// NeedsRestart marks a change a running server has not picked up.
+	NeedsRestart bool
+}
+
+// PatchLayerRow is a read-only patch of another level in the layer stack.
+type PatchLayerRow struct {
+	Label    string
+	Lines    []string
+	Disabled bool
+	// Conflicts names keys this patch overrides from a lower layer.
+	Conflicts []string
+}
+
+// PatchDeploymentLayer is one deployment's own patches on the edited file,
+// shown read-only on the config-level editor.
+type PatchDeploymentLayer struct {
+	Name    string
+	URL     string
+	Patches []PatchLayerRow
+}
+
+// PatchDeploymentStart is one deployment of the config in the "Applies on
+// next start" card.
+type PatchDeploymentStart struct {
+	Name         string
+	URL          string
+	Status       string
+	NeedsRestart bool
+}
+
+// PatchPreviewLine is one line of the rendered-file preview; Source names
+// the patch that set it, empty for lines from the base.
+type PatchPreviewLine struct {
+	Number int
+	Text   string
+	Source string
+	Level  components.Level
+}
+
+// PatchPreview is the rendered file built from the base and the enabled
+// patches of the draft.
+type PatchPreview struct {
+	Lines []PatchPreviewLine
+	// Unavailable explains why no preview is shown.
+	Unavailable string
+	// Omitted lists patches left out because they do not parse.
+	Omitted []string
+	Note    string
 }
 
 // PatchesEditorData drives the config-file patch editor: one file at one
@@ -59,21 +132,81 @@ type PatchesEditorData struct {
 	Level     PatchesEditorLevel
 	// OwnerName is the config or deployment whose patches are edited.
 	OwnerName  string
+	GameID     int64
+	ConfigID   int64
+	SGCID      int64
+	ConfigName string
+	ServerName string
 	StrategyID int64
 	// FileName and TargetPath describe the edited file.
 	FileName   string
 	TargetPath string
 	// FileFormat drives the client-side parse check: "json", "yaml" or "".
 	FileFormat string
-	Files      []PatchEditorFile
-	Volumes    []PatchEditorVolume
-	Patches    []PatchEditorRow
-	Frame      components.EditorFrameData
+	// FileKind is the strategy's file type, e.g. "properties" or "json".
+	FileKind     string
+	BaseTemplate string
+	Files        []PatchEditorFile
+	Volumes      []PatchEditorVolume
+	// VolumeID is the volume every patch of the scope writes to.
+	VolumeID int64
+	Patches  []PatchEditorRow
+	// Selected is the selected patch's item key; empty selects the first.
+	Selected string
+	// ConfigLayer is the config's saved patches, read-only on the
+	// deployment-level editor.
+	ConfigLayer []PatchLayerRow
+	// DeploymentLayers are the deployments' own patches, read-only on the
+	// config-level editor.
+	DeploymentLayers []PatchDeploymentLayer
+	// Deployments feed the config-level "Applies on next start" card.
+	Deployments []PatchDeploymentStart
+	// Header and Rail are the shared deployment chrome; HasHeader is false
+	// on the config level or when the deployment could not be loaded.
+	HasHeader bool
+	Header    components.DeploymentHeaderData
+	Rail      components.DeploymentRailData
+	// Running and NeedsRestart describe the deployment's live session.
+	Running      bool
+	NeedsRestart bool
+	Preview      PatchPreview
+	Frame        components.EditorFrameData
 }
+
+// PatchesListName namespaces the patch list's ops.
+const PatchesListName = "patch"
+
+// PatchesVersionID is the header version label swapped after each save.
+const PatchesVersionID = "patches-editor-version"
+
+// PatchesPreviewOp re-renders the draft with a fresh preview, saving nothing.
+const PatchesPreviewOp = "preview"
 
 // PatchFieldName is the indexed form field name of one patch's field.
 func PatchFieldName(i int, field string) string {
 	return fmt.Sprintf("patches.%d.%s", i, field)
+}
+
+// PatchRowFieldName is the form field of one key/value row of patch i.
+func PatchRowFieldName(i, k int, field string) string {
+	return fmt.Sprintf("patches.%d.rows.%d.%s", i, k, field)
+}
+
+// PatchRowsListName namespaces patch i's key row ops.
+func PatchRowsListName(i int) string { return fmt.Sprintf("patch.%d.row", i) }
+
+// PatchModeOp switches patch i between rows and text editing.
+func PatchModeOp(i int, mode string) string { return fmt.Sprintf("mode:%d:%s", i, mode) }
+
+// PatchKeyForID is the item key of the saved patch id.
+func PatchKeyForID(id int64) string { return fmt.Sprintf("patch-%d", id) }
+
+// PatchItemKey is row i's EditorLayout key: stable by id for saved patches.
+func PatchItemKey(i int, p PatchEditorRow) string {
+	if p.PatchID != 0 {
+		return PatchKeyForID(p.PatchID)
+	}
+	return fmt.Sprintf("new-%d", i)
 }
 
 // PatchesEditorLevelLabel is the level name shown in the editor header.
@@ -84,13 +217,231 @@ func PatchesEditorLevelLabel(l PatchesEditorLevel) string {
 	return "Config"
 }
 
+func (d PatchesEditorData) deployment() bool { return d.Level == PatchesEditorLevelDeployment }
+
+// editedLevel is the level dot of the editable patches.
+func (d PatchesEditorData) editedLevel() components.Level {
+	if d.deployment() {
+		return components.LevelDeployment
+	}
+	return components.LevelConfig
+}
+
+func (d PatchesEditorData) editedLayerName() string {
+	if d.deployment() {
+		return d.ServerName + " patches"
+	}
+	return d.ConfigName + " patches"
+}
+
+func (d PatchesEditorData) fieldError(name string) string {
+	for _, e := range d.Frame.Errors {
+		if e.Field == name {
+			return e.Message
+		}
+	}
+	return ""
+}
+
+func (d PatchesEditorData) rowInvalid(i int) bool {
+	prefix := PatchFieldName(i, "")
+	for _, e := range d.Frame.Errors {
+		if strings.HasPrefix(e.Field, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// patchTitle is "Patch N", the patch's position in apply order.
+func patchTitle(i int) string { return fmt.Sprintf("Patch %d", i+1) }
+
+func patchItemLabel(i int, p PatchEditorRow) string {
+	if p.Label != "" {
+		return patchTitle(i) + " · " + p.Label
+	}
+	return patchTitle(i)
+}
+
+// patchSummary is a patch's first meaningful line, or its key count.
+func patchSummary(p PatchEditorRow) string {
+	if p.RowsMode {
+		switch n := len(p.Rows); n {
+		case 0:
+			return "No keys"
+		case 1:
+			return p.Rows[0].Key + "=" + p.Rows[0].Value
+		default:
+			return fmt.Sprintf("%d keys", n)
+		}
+	}
+	for _, line := range strings.Split(p.Content, "\n") {
+		if s := strings.TrimSpace(line); strings.Trim(s, "[]{},") != "" {
+			return s
+		}
+	}
+	return "Empty"
+}
+
+func (d PatchesEditorData) patchBadges(i int, p PatchEditorRow) []components.EditorBadge {
+	var out []components.EditorBadge
+	if p.PatchID == 0 {
+		out = append(out, components.EditorBadge{Label: "New", Variant: "info"})
+	}
+	if p.Disabled {
+		out = append(out, components.EditorBadge{Label: "Disabled"})
+	}
+	if p.Edited && p.PatchID != 0 && !p.Removed {
+		out = append(out, components.EditorBadge{Label: "Unsaved", Variant: "warning"})
+	}
+	if p.NeedsRestart && !p.Removed {
+		out = append(out, components.EditorBadge{Label: "Needs restart", Variant: "warning"})
+	}
+	if p.Removed {
+		out = append(out, components.EditorBadge{Label: "Deleted on save", Variant: "error"})
+	}
+	return out
+}
+
+// layout is the master/detail list: one item per patch, in apply order.
+func (d PatchesEditorData) layout() components.EditorLayoutData {
+	items := make([]components.EditorItem, len(d.Patches))
+	for i, p := range d.Patches {
+		items[i] = components.EditorItem{
+			Key:     PatchItemKey(i, p),
+			Label:   patchItemLabel(i, p),
+			Meta:    patchSummary(p),
+			Badges:  d.patchBadges(i, p),
+			Muted:   p.Removed || p.Disabled,
+			Invalid: d.rowInvalid(i),
+			Detail:  patchDetail(d, i, p),
+		}
+	}
+	return components.EditorLayoutData{
+		ID:       "patches-editor",
+		Title:    d.editedLayerName(),
+		Items:    items,
+		Selected: d.Selected,
+		List: components.OrderedListData{
+			Name:       PatchesListName,
+			AddLabel:   "Add patch",
+			Reorder:    true,
+			ItemNoun:   "patch",
+			EmptyLabel: "No patches on this file at this level.",
+		},
+	}
+}
+
+func (d PatchesEditorData) volumeOptions() []components.SelectOption {
+	out := []components.SelectOption{{Value: "0", Label: "File's own path"}}
+	for _, v := range d.Volumes {
+		out = append(out, components.SelectOption{Value: fmt.Sprint(v.VolumeID), Label: v.Name})
+	}
+	return out
+}
+
+// formatHint describes how a file's patches combine.
+func formatHint(kind string) string {
+	switch kind {
+	case "properties":
+		return "key=value; later patches win"
+	case "json":
+		return "merge object or JSON Patch ops; later patches win"
+	case "yaml":
+		return "merge object; later patches win"
+	}
+	return "later patches win"
+}
+
+// patchFileGroups groups the file switcher by target volume, with files on
+// no volume last.
+func patchFileGroups(files []PatchEditorFile) [][]PatchEditorFile {
+	var groups [][]PatchEditorFile
+	index := map[string]int{}
+	var loose []PatchEditorFile
+	for _, f := range files {
+		if f.Group == "" {
+			loose = append(loose, f)
+			continue
+		}
+		i, ok := index[f.Group]
+		if !ok {
+			i = len(groups)
+			index[f.Group] = i
+			groups = append(groups, nil)
+		}
+		groups[i] = append(groups[i], f)
+	}
+	if len(loose) > 0 {
+		groups = append(groups, loose)
+	}
+	return groups
+}
+
+// baseSummary is the base template's first non-blank line.
+func baseSummary(base string) string {
+	for _, line := range strings.Split(base, "\n") {
+		if s := strings.TrimSpace(line); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// patchCount is "1 patch" or "N patches".
+func patchCount(n int) string {
+	if n == 1 {
+		return "1 patch"
+	}
+	return fmt.Sprintf("%d patches", n)
+}
+
+// fileEntryName is a grouped file's path inside its volume, or the full
+// target path of a file on no volume.
+func fileEntryName(f PatchEditorFile) string {
+	if f.Group != "" && f.GroupPath != "" {
+		if rel, ok := strings.CutPrefix(f.TargetPath, strings.TrimSuffix(f.GroupPath, "/")+"/"); ok {
+			return rel
+		}
+	}
+	return f.TargetPath
+}
+
+func fileEntryClass(active, loose bool) string {
+	base := "block rounded-box border px-3 py-2 text-sm hover:bg-base-200 "
+	switch {
+	case active:
+		return base + "border-primary bg-primary/10"
+	case loose:
+		return base + "border-dashed border-base-300 bg-base-100"
+	}
+	return base + "border-base-300 bg-base-100"
+}
+
+func previewRowClass(l PatchPreviewLine) string {
+	switch {
+	case l.Source == "":
+		return ""
+	case l.Level == components.LevelDeployment:
+		return "bg-accent/10"
+	}
+	return "bg-primary/10"
+}
+
+func patchDir(p string) string {
+	if i := strings.LastIndex(p, "/"); i > 0 {
+		return p[:i]
+	}
+	return p
+}
+
 // patchTextarea renders a textarea whose value is exactly content: the
 // leading newline is dropped by the HTML parser, so content's own leading
 // newline survives.
 func patchTextarea(name string, content string, format string) templ.Component {
 	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-		_, err := io.WriteString(w, `<textarea name="`+html.EscapeString(name)+`" rows="8" spellcheck="false" data-patch-content data-patch-format="`+
-			html.EscapeString(format)+`" class="textarea textarea-bordered font-mono text-xs w-full">`+"\n"+html.EscapeString(content)+`</textarea>`)
+		_, err := io.WriteString(w, `<textarea name="`+html.EscapeString(name)+`" id="`+html.EscapeString(name)+`" rows="8" spellcheck="false" data-patch-content data-patch-format="`+
+			html.EscapeString(format)+`" class="textarea font-mono text-sm w-full">`+"\n"+html.EscapeString(content)+`</textarea>`)
 		return err
 	})
 }
@@ -98,122 +449,501 @@ func patchTextarea(name string, content string, format string) templ.Component {
 // PatchesEditorPage is the full-page patch editor.
 templ PatchesEditorPage(data PatchesEditorData) {
 	@components.WorkspaceLayout(data.Workspace) {
-		@components.LevelPath(data.Path)
-		<div class="mb-4">
-			<p class="text-xs uppercase text-base-content/60">{ PatchesEditorLevelLabel(data.Level) } file patches</p>
-			<h1 class="text-2xl font-semibold">{ data.OwnerName }</h1>
-		</div>
-		<div class="flex flex-col lg:flex-row gap-4">
-			@patchesEditorFiles(data)
-			<div class="flex-1 min-w-0">
+		if data.HasHeader {
+			@components.DeploymentHeader(data.Header)
+		} else {
+			@components.LevelPath(data.Path)
+		}
+		@patchesEditorHeading(data)
+		<div class="grid gap-6 lg:grid-cols-[minmax(16rem,1fr)_minmax(0,3fr)]">
+			<section class="min-w-0 space-y-4">
+				@patchesEditorFiles(data)
+				if data.deployment() {
+					if data.HasHeader {
+						@components.DeploymentRail(data.Rail)
+					}
+				} else {
+					@patchesAppliesOnStart(data)
+				}
+			</section>
+			<section class="min-w-0">
 				@PatchesEditorForm(data)
-			</div>
+			</section>
 		</div>
 	}
 }
 
-// patchesEditorFiles is the file switcher; leaving a dirty draft asks first.
-templ patchesEditorFiles(data PatchesEditorData) {
-	<nav class="lg:w-64 shrink-0" data-testid="patches-editor-files">
-		<p class="text-xs uppercase text-base-content/60 mb-2">Files</p>
-		if len(data.Files) == 0 {
-			<p class="text-sm text-base-content/60">This game has no config files.</p>
+// patchesEditorHeading names the level and file set, the saved version and
+// the restart state.
+templ patchesEditorHeading(data PatchesEditorData) {
+	<div class="flex flex-wrap items-center gap-3 mb-4">
+		<span class="flex items-center gap-2 text-xs text-base-content/70">
+			@components.LevelDot(data.editedLevel())
+			{ PatchesEditorLevelLabel(data.Level) }
+		</span>
+		if data.deployment() {
+			<h2 class="text-xl font-semibold">Config files</h2>
+		} else {
+			<h1 class="text-2xl font-semibold">{ data.ConfigName } config files</h1>
 		}
-		<ul class="menu menu-sm bg-base-100 rounded-box border border-base-300 w-full">
-			for _, f := range data.Files {
-				<li>
-					<a
-						href={ templ.SafeURL(f.URL) }
-						data-editor-scope-switch
-						data-file-strategy={ fmt.Sprint(f.StrategyID) }
-						if f.Active {
-							class="menu-active"
-							aria-current="page"
-						}
-					>
-						<span class="font-mono text-xs truncate">{ f.TargetPath }</span>
-						<span class="badge badge-sm badge-ghost">{ f.Format }</span>
-					</a>
-				</li>
-			}
-		</ul>
+		if data.Running {
+			@components.StatusBadge("running")
+		}
+		if data.NeedsRestart {
+			<span class="badge badge-sm badge-soft badge-warning" data-patches-needs-restart>Needs restart</span>
+		}
+		@patchesVersion(data, false)
+		<div class="ml-auto flex gap-2">
+			@components.UnsupportedControl("History")
+		</div>
+	</div>
+}
+
+// patchesVersion is the header's saved-version label; oob re-renders it
+// beside a swapped form.
+templ patchesVersion(data PatchesEditorData, oob bool) {
+	<span
+		id={ PatchesVersionID }
+		class="text-sm text-base-content/70"
+		if oob {
+			hx-swap-oob="true"
+		}
+	>
+		if data.Frame.Version > 0 {
+			{ data.FileName } v{ fmt.Sprint(data.Frame.Version) }
+		}
+	</span>
+}
+
+// patchesEditorFiles is the file switcher grouped by volume; leaving a
+// dirty draft asks first.
+templ patchesEditorFiles(data PatchesEditorData) {
+	<nav class="space-y-4" data-testid="patches-editor-files" aria-label="Config files">
+		if len(data.Files) == 0 {
+			<p class="text-sm text-base-content/70">This game has no config files.</p>
+		}
+		for _, group := range patchFileGroups(data.Files) {
+			<div class="space-y-2">
+				<div class="flex items-center gap-2 text-sm">
+					<span class="size-2 rounded-full border border-base-content/50 inline-block"></span>
+					if group[0].Group != "" {
+						<span class="font-semibold">{ group[0].Group }</span>
+						<span class="font-mono text-base-content/70">{ group[0].GroupPath }</span>
+					} else {
+						<span class="font-semibold">Not on a volume</span>
+						<span class="badge badge-sm badge-soft badge-warning">{ fmt.Sprint(len(group)) }</span>
+					}
+				</div>
+				<div class="ml-1 border-l border-base-300 pl-3 space-y-2">
+					for _, f := range group {
+						<a
+							href={ templ.SafeURL(f.URL) }
+							class={ fileEntryClass(f.Active, f.Group == "") }
+							data-editor-scope-switch
+							data-file-strategy={ fmt.Sprint(f.StrategyID) }
+							if f.Active {
+								aria-current="page"
+							}
+						>
+							<span class="flex flex-wrap items-center gap-2">
+								<span class="font-mono font-medium">{ fileEntryName(f) }</span>
+								<span class="badge badge-sm badge-ghost">{ f.Format }</span>
+							</span>
+							<span class="flex flex-wrap items-center gap-2 text-base-content/70">
+								@components.LevelDot(components.LevelConfig)
+								{ patchCount(f.ConfigPatches) }
+								if data.deployment() {
+									@components.LevelDot(components.LevelDeployment)
+									{ fmt.Sprint(f.DeploymentPatches) } here
+								}
+								if f.Group == "" {
+									<span>Written to the host, but no volume mounts { patchDir(f.TargetPath) }, so the server never sees it.</span>
+								} else if f.FromGameTemplate {
+									<span>· base template from game</span>
+								} else {
+									<span>· merges into the file on the volume</span>
+								}
+							</span>
+						</a>
+					}
+				</div>
+			</div>
+		}
 	</nav>
+}
+
+// patchesAppliesOnStart lists the config's deployments and which ones run
+// an older copy of the file.
+templ patchesAppliesOnStart(data PatchesEditorData) {
+	<div class="card bg-base-100 border border-base-300" data-patches-applies>
+		<div class="card-body gap-2 p-4 text-sm">
+			<h2 class="font-semibold">Applies on next start</h2>
+			<p class="text-base-content/70">Files are written when a session starts. Running servers keep the old file until restarted.</p>
+			if len(data.Deployments) == 0 {
+				<p class="text-base-content/70">No deployments of { data.ConfigName } yet.</p>
+			}
+			for _, d := range data.Deployments {
+				<div class="flex flex-wrap items-center gap-2" data-patches-deployment={ d.Name }>
+					<a href={ templ.SafeURL(d.URL) } class="flex items-center gap-2 link-hover">
+						@components.LevelDot(components.LevelDeployment)
+						{ d.Name }
+					</a>
+					@components.StatusBadge(d.Status)
+					if d.NeedsRestart {
+						<span class="badge badge-sm badge-soft badge-warning">Needs restart</span>
+					} else if d.Status != "running" {
+						<span class="text-base-content/70">Gets it on next start</span>
+					}
+				</div>
+			}
+		</div>
+	</div>
+}
+
+// PatchesEditorFragment is the form swapped in after a post or discard,
+// plus the header version out of band.
+templ PatchesEditorFragment(data PatchesEditorData) {
+	@PatchesEditorForm(data)
+	@patchesVersion(data, true)
 }
 
 // PatchesEditorForm is the swappable editor scope: save, discard and
 // re-render after a rejected save all replace this form.
 templ PatchesEditorForm(data PatchesEditorData) {
 	@components.EditorFrame(data.Frame) {
-		<div class="flex flex-wrap items-center gap-2 mb-3">
-			<span class="font-mono text-sm">{ data.TargetPath }</span>
-			if data.FileFormat != "" {
-				<span class="badge badge-sm badge-ghost">{ data.FileFormat }</span>
-			}
-			<span class="text-sm text-base-content/60">{ data.FileName }</span>
-			<span class="ml-auto text-xs text-base-content/60">v{ fmt.Sprint(data.Frame.Version) }</span>
-			@components.UnsupportedControl("History")
-		</div>
-		<div role="alert" class="alert alert-soft alert-error mb-3 text-sm hidden" data-patch-parse-error></div>
 		<input type="hidden" name="patch_count" value={ fmt.Sprint(len(data.Patches)) }/>
-		if len(data.Patches) == 0 {
-			<p class="text-sm text-base-content/60 mb-3" data-testid="patches-editor-empty">No patches on this file at this level.</p>
-		}
-		<div data-testid="patches-editor-patches" class="flex flex-col gap-3">
-			for i, p := range data.Patches {
-				@patchEditorCard(data, i, p)
-			}
-		</div>
-		<div class="mt-3">
-			<button type="submit" name="op" value="add" class="btn btn-sm btn-ghost" data-testid="patches-editor-add">Add patch</button>
+		<div class="space-y-4">
+			<div class="card bg-base-100 border border-base-300">
+				<div class="card-body gap-4">
+					<div class="flex flex-wrap items-center gap-2">
+						<h2 class="card-title font-mono">{ data.FileName }</h2>
+						if data.FileKind != "" {
+							<span class="badge badge-sm badge-ghost">{ data.FileKind }</span>
+						}
+						<span class="text-sm text-base-content/70">{ formatHint(data.FileKind) }</span>
+					</div>
+					<div class="grid md:grid-cols-[16rem_1fr] gap-3 items-start">
+						@components.SelectField(components.Field{Label: "Volume", Name: "volume_id", ID: "patches-volume", Value: fmt.Sprint(data.VolumeID), Error: data.fieldError("volume_id")}, data.volumeOptions())
+						<p class="text-sm text-base-content/70 md:pt-9">Writes <span class="font-mono">{ data.TargetPath }</span>. The path is set on the game, so it is the same for every config.</p>
+					</div>
+					<div role="alert" class="alert alert-soft alert-error text-sm" data-patch-parse-error hidden></div>
+					@patchesLayerStack(data)
+				</div>
+			</div>
+			@patchesPreview(data)
 		</div>
 		@patchParseCheck()
 	}
 }
 
-templ patchEditorCard(data PatchesEditorData, i int, p PatchEditorRow) {
-	<div class="card bg-base-100 border border-base-300" data-patch-index={ fmt.Sprint(i) }>
-		<div class="card-body p-3 gap-2">
-			<input type="hidden" name={ PatchFieldName(i, "id") } value={ fmt.Sprint(p.PatchID) }/>
-			<input type="hidden" name={ PatchFieldName(i, "format") } value={ p.Format }/>
-			if p.CRLF {
-				<input type="hidden" name={ PatchFieldName(i, "crlf") } value="true"/>
+// patchesLayerStack shows the file's layers in apply order: the game base,
+// the config patches, then the deployment patches.
+templ patchesLayerStack(data PatchesEditorData) {
+	<div class="space-y-4" data-patches-layers>
+		<div class="flex flex-wrap items-center gap-2 text-sm" data-patches-layer="game">
+			@components.LevelDot(components.LevelGame)
+			<span class="text-xs text-base-content/70">Game</span>
+			if data.BaseTemplate != "" {
+				<span class="font-medium">Base template</span>
+				<span class="font-mono text-base-content/70 truncate max-w-md">{ baseSummary(data.BaseTemplate) }</span>
+			} else {
+				<span class="font-medium">Base</span>
+				<span class="text-base-content/70">No base template: merges into the file already on each deployment's volume.</span>
 			}
-			<div class="flex flex-wrap items-end gap-2">
-				<label class="form-control w-20">
-					<span class="label-text text-xs">Order</span>
-					<input type="number" name={ PatchFieldName(i, "order") } value={ fmt.Sprint(p.Order) } class="input input-sm input-bordered"/>
-				</label>
-				<label class="form-control flex-1 min-w-40">
-					<span class="label-text text-xs">Label</span>
-					<input type="text" name={ PatchFieldName(i, "label") } value={ p.Label } class="input input-sm input-bordered"/>
-				</label>
-				<label class="label cursor-pointer gap-2">
-					<input type="checkbox" name={ PatchFieldName(i, "disabled") } value="true" checked?={ p.Disabled } class="checkbox checkbox-sm"/>
-					<span class="label-text text-sm">Disabled</span>
-				</label>
-				<label class="label cursor-pointer gap-2">
-					<input type="checkbox" name={ PatchFieldName(i, "remove") } value="true" checked?={ p.Removed } class="checkbox checkbox-sm checkbox-error"/>
-					<span class="label-text text-sm">Delete</span>
-				</label>
+			<a href={ templ.SafeURL(components.GamePageURL(data.GameID)) } class="btn btn-sm btn-ghost ml-auto">Edit on game</a>
+		</div>
+		if data.deployment() {
+			<div class="space-y-2" data-patches-layer="config">
+				<div class="flex flex-wrap items-center gap-2 text-sm">
+					@components.LevelDot(components.LevelConfig)
+					<span class="text-xs text-base-content/70">Config</span>
+					<span class="font-medium">{ data.ConfigName } patches</span>
+					if len(data.ConfigLayer) == 0 {
+						<span class="text-base-content/70">None</span>
+					} else {
+						<span class="text-base-content/70">read-only here; applied first</span>
+					}
+					<a href={ templ.SafeURL(components.ConfigPatchesEditorURL(data.GameID, data.ConfigID, data.StrategyID)) } class="btn btn-sm btn-ghost ml-auto">Edit on { data.ConfigName }</a>
+				</div>
+				@patchLayerRows(data.ConfigLayer)
 			</div>
-			<div class="flex flex-wrap items-end gap-2">
-				<label class="form-control min-w-48">
-					<span class="label-text text-xs">Target volume</span>
-					<select name={ PatchFieldName(i, "volume_id") } class="select select-sm select-bordered">
-						<option value="0" selected?={ p.VolumeID == 0 }>File's own path</option>
-						for _, v := range data.Volumes {
-							<option value={ fmt.Sprint(v.VolumeID) } selected?={ p.VolumeID == v.VolumeID }>{ v.Name }</option>
+			@patchesEditableLayer(data)
+		} else {
+			@patchesEditableLayer(data)
+			<div class="space-y-2" data-patches-layer="deployment">
+				<div class="flex flex-wrap items-center gap-2 text-sm">
+					@components.LevelDot(components.LevelDeployment)
+					<span class="text-xs text-base-content/70">Deployment</span>
+					<span class="font-medium">Deployment patches</span>
+					<span class="text-base-content/70">applied last, so they win</span>
+				</div>
+				if len(data.DeploymentLayers) == 0 {
+					<p class="ml-1 border-l border-base-300 pl-3 text-sm text-base-content/70">No deployment patches this file.</p>
+				}
+				for _, l := range data.DeploymentLayers {
+					<div class="ml-1 border-l border-base-300 pl-3 space-y-1 text-sm">
+						<div class="flex flex-wrap items-center gap-2">
+							@components.LevelDot(components.LevelDeployment)
+							<span class="font-medium">{ l.Name }</span>
+							<a href={ templ.SafeURL(l.URL) } class="btn btn-sm btn-ghost ml-auto">Edit on { l.Name }</a>
+						</div>
+						@patchLayerRows(l.Patches)
+					</div>
+				}
+			</div>
+		}
+	</div>
+}
+
+// patchLayerRows renders another level's patches read-only.
+templ patchLayerRows(rows []PatchLayerRow) {
+	if len(rows) > 0 {
+		<div class="ml-1 border-l border-base-300 pl-3 space-y-2 text-sm" data-patches-readonly>
+			for _, r := range rows {
+				<div class={ "rounded-box border border-base-300 p-2 space-y-1", templ.KV("opacity-60", r.Disabled) }>
+					<div class="flex flex-wrap items-center gap-2">
+						<span class="font-medium">{ r.Label }</span>
+						if r.Disabled {
+							<span class="badge badge-sm badge-soft badge-neutral">Disabled</span>
 						}
-					</select>
-				</label>
-				<label class="form-control flex-1 min-w-48">
-					<span class="label-text text-xs">Path in volume</span>
-					<input type="text" name={ PatchFieldName(i, "path_override") } value={ p.PathOverride } placeholder={ data.TargetPath } class="input input-sm input-bordered font-mono"/>
-				</label>
-			</div>
-			@patchTextarea(PatchFieldName(i, "content"), p.Content, data.FileFormat)
+						for _, c := range r.Conflicts {
+							<span class="badge badge-sm badge-soft badge-warning">Overrides { c }</span>
+						}
+					</div>
+					for _, line := range r.Lines {
+						<div class="font-mono text-base-content/70 truncate">{ line }</div>
+					}
+				</div>
+			}
+		</div>
+	}
+}
+
+// patchesEditableLayer is this level's patches on the shared EditorLayout.
+templ patchesEditableLayer(data PatchesEditorData) {
+	<div class="space-y-3" data-patches-layer={ string(data.Level) } data-patches-editable>
+		<div class="flex flex-wrap items-center gap-2 text-sm">
+			@components.LevelDot(data.editedLevel())
+			<span class="text-xs text-base-content/70">{ PatchesEditorLevelLabel(data.Level) }</span>
+			<span class="font-medium">{ data.editedLayerName() }</span>
+			if data.deployment() {
+				<span class="text-base-content/70">applied last, so they win</span>
+			} else {
+				<span class="text-base-content/70">in order; later patches win</span>
+			}
+		</div>
+		<div data-testid="patches-editor-patches">
+			@components.EditorLayout(data.layout())
 		</div>
 	</div>
+}
+
+// patchDetail is one patch's form; every patch's fields stay in the form
+// so the whole file posts together.
+templ patchDetail(data PatchesEditorData, i int, p PatchEditorRow) {
+	<div class={ "rounded-box border p-3 space-y-3", patchDetailBorder(data, i, p) } data-patch-index={ fmt.Sprint(i) }>
+		<input type="hidden" name={ PatchFieldName(i, "id") } value={ fmt.Sprint(p.PatchID) }/>
+		<input type="hidden" name={ PatchFieldName(i, "format") } value={ p.Format }/>
+		<input type="hidden" name={ PatchFieldName(i, "order") } value={ fmt.Sprint(p.Order) }/>
+		if p.CRLF {
+			<input type="hidden" name={ PatchFieldName(i, "crlf") } value="true"/>
+		}
+		<div class="flex flex-wrap items-center gap-2 text-sm">
+			<span class="font-medium">{ patchTitle(i) }</span>
+			for _, b := range data.patchBadges(i, p) {
+				<span class={ "badge badge-sm badge-soft badge-" + patchBadgeVariant(b) }>{ b.Label }</span>
+			}
+			if p.NeedsRestart && !p.Removed {
+				<span class="text-base-content/70">{ data.ServerName } keeps the old file until restarted.</span>
+			}
+			if data.FileKind == "properties" {
+				<div class="ml-auto join">
+					<button type="submit" name={ components.EditorOpField } value={ PatchModeOp(i, "rows") } class={ "btn btn-sm join-item", templ.KV("btn-active", p.RowsMode) } disabled?={ !p.RowsMode && !RowsRepresentable(p.Content) } title={ rowsModeTitle(p) }>Rows</button>
+					<button type="submit" name={ components.EditorOpField } value={ PatchModeOp(i, "text") } class={ "btn btn-sm join-item", templ.KV("btn-active", !p.RowsMode) }>Text</button>
+				</div>
+			}
+		</div>
+		<div class="grid md:grid-cols-[1fr_auto_auto] gap-3 items-end">
+			@components.TextField(components.Field{Label: "Label", Name: PatchFieldName(i, "label"), ID: PatchFieldName(i, "label"), Value: p.Label, Placeholder: "What this patch is for", Error: data.fieldError(PatchFieldName(i, "label"))})
+			@components.ToggleField(components.Field{Label: "Disabled", Name: PatchFieldName(i, "disabled"), ID: PatchFieldName(i, "disabled"), Value: "true", Hint: "Kept, but skipped"}, p.Disabled)
+			@components.ToggleField(components.Field{Label: "Delete", Name: PatchFieldName(i, "remove"), ID: PatchFieldName(i, "remove"), Value: "true", Hint: "On save"}, p.Removed)
+		</div>
+		if p.RowsMode {
+			@patchRowsTable(data, i, p)
+		} else {
+			<label class="fieldset" for={ PatchFieldName(i, "content") }>
+				<span class="fieldset-legend">Content</span>
+				@patchTextarea(PatchFieldName(i, "content"), p.Content, patchContentFormat(data, p))
+				if msg := data.fieldError(PatchFieldName(i, "content")); msg != "" {
+					<p class="label text-error">{ msg }</p>
+				}
+			</label>
+		}
+		<details class="rounded-box border border-base-300 p-3 text-sm" open?={ p.PathOverride != "" || data.fieldError(PatchFieldName(i, "path_override")) != "" }>
+			<summary class="font-medium">Advanced: write { patchTitle(i) } to a different file</summary>
+			@components.TextField(components.Field{Label: "Path override", Name: PatchFieldName(i, "path_override"), ID: PatchFieldName(i, "path_override"), Value: p.PathOverride, Placeholder: data.TargetPath, Mono: true, Hint: "Relative to the volume. Empty writes the file's own path.", Error: data.fieldError(PatchFieldName(i, "path_override"))})
+		</details>
+	</div>
+}
+
+// patchRowsTable edits a properties patch as key/value rows.
+templ patchRowsTable(data PatchesEditorData, i int, p PatchEditorRow) {
+	<input type="hidden" name={ PatchFieldName(i, "mode") } value="rows"/>
+	<input type="hidden" name={ PatchFieldName(i, "row_count") } value={ fmt.Sprint(len(p.Rows)) }/>
+	if p.TrailingNewline {
+		<input type="hidden" name={ PatchFieldName(i, "trailing_nl") } value="true"/>
+	}
+	<table class="table table-sm" data-patch-rows>
+		<thead><tr><th>Key</th><th>Op</th><th>Value</th><th></th></tr></thead>
+		<tbody>
+			for k, kv := range p.Rows {
+				<tr data-patch-row={ fmt.Sprint(k) }>
+					<td><input type="text" class="input input-sm w-full font-mono" name={ PatchRowFieldName(i, k, "key") } value={ kv.Key } aria-label={ fmt.Sprintf("%s key %d", patchTitle(i), k+1) }/></td>
+					<td>set</td>
+					<td><input type="text" class="input input-sm w-full font-mono" name={ PatchRowFieldName(i, k, "value") } value={ kv.Value } aria-label={ fmt.Sprintf("%s value %d", patchTitle(i), k+1) }/></td>
+					<td>
+						<button type="submit" class="btn btn-sm btn-ghost text-error" name={ components.EditorOpField } value={ components.ListOpValue(PatchRowsListName(i), components.ListOpRemove, k) } aria-label={ fmt.Sprintf("Remove %s key %d", patchTitle(i), k+1) }>Remove</button>
+					</td>
+				</tr>
+			}
+		</tbody>
+	</table>
+	if len(p.Rows) == 0 {
+		<p class="text-sm text-base-content/70">No keys yet.</p>
+	}
+	<div>
+		<button type="submit" class="btn btn-sm btn-ghost" name={ components.EditorOpField } value={ components.ListOpValue(PatchRowsListName(i), components.ListOpAdd, 0) } data-patch-add-key>Add key</button>
+	</div>
+}
+
+// patchesPreview is the rendered file from the base and the draft's
+// enabled patches, with the patch behind each changed line.
+templ patchesPreview(data PatchesEditorData) {
+	<div class="card bg-base-100 border border-base-300" data-patches-preview>
+		<div class="card-body gap-3">
+			<div class="flex flex-wrap items-center gap-2">
+				<h2 class="card-title">Preview</h2>
+				<span class="text-sm text-base-content/70">Rendered from the draft as of your last save or refresh</span>
+				<button type="submit" name={ components.EditorOpField } value={ PatchesPreviewOp } class="btn btn-sm btn-ghost ml-auto" data-patches-preview-refresh>Refresh preview</button>
+			</div>
+			if data.Preview.Unavailable != "" {
+				<p class="text-sm text-base-content/70">{ data.Preview.Unavailable }</p>
+			} else if len(data.Preview.Lines) == 0 {
+				<p class="text-sm text-base-content/70">Nothing to render yet.</p>
+			} else {
+				<div class="overflow-x-auto rounded-box border border-base-300">
+					<table class="table table-xs font-mono">
+						<tbody>
+							for _, l := range data.Preview.Lines {
+								<tr class={ previewRowClass(l) } data-preview-line={ fmt.Sprint(l.Number) }>
+									<td class="text-base-content/50 text-right w-8">{ fmt.Sprint(l.Number) }</td>
+									<td class="w-24">
+										if l.Source != "" {
+											<span class="badge badge-xs badge-ghost gap-1">
+												@components.LevelDot(l.Level)
+												{ l.Source }
+											</span>
+										}
+									</td>
+									<td class="whitespace-pre">{ l.Text }</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+			for _, o := range data.Preview.Omitted {
+				<p class="text-sm text-warning">{ o }</p>
+			}
+			if data.Preview.Note != "" {
+				<p class="text-sm text-base-content/70">{ data.Preview.Note }</p>
+			}
+		</div>
+	</div>
+}
+
+func patchDetailBorder(data PatchesEditorData, i int, p PatchEditorRow) string {
+	switch {
+	case data.rowInvalid(i):
+		return "border-error"
+	case p.Removed:
+		return "border-dashed border-base-300"
+	case p.Edited || p.PatchID == 0:
+		return "border-warning"
+	}
+	return "border-base-300"
+}
+
+func patchBadgeVariant(b components.EditorBadge) string {
+	if b.Variant == "" {
+		return "neutral"
+	}
+	return b.Variant
+}
+
+// patchContentFormat is the parse check applied to a patch's text.
+func patchContentFormat(data PatchesEditorData, p PatchEditorRow) string {
+	switch p.Format {
+	case "json_patch", "json_merge_patch":
+		return "json"
+	case "yaml_merge":
+		return "yaml"
+	}
+	return data.FileFormat
+}
+
+func rowsModeTitle(p PatchEditorRow) string {
+	if !p.RowsMode && !RowsRepresentable(p.Content) {
+		return "Has comments, blank or non key=value lines; edit it as text."
+	}
+	return "Edit as key/value rows"
+}
+
+// RowsRepresentable reports whether content is plain key=value lines that
+// survive a round trip through the rows table unchanged.
+func RowsRepresentable(content string) bool {
+	_, _, ok := PropertiesRows(content)
+	return ok
+}
+
+// PropertiesRows splits content into key/value rows when every line is a
+// plain key=value pair, so joining them gives back content exactly.
+func PropertiesRows(content string) ([]PatchKV, bool, bool) {
+	if strings.Contains(content, "\r") {
+		return nil, false, false
+	}
+	if content == "" {
+		return nil, false, true
+	}
+	trailing := strings.HasSuffix(content, "\n")
+	body := strings.TrimSuffix(content, "\n")
+	var rows []PatchKV
+	for _, line := range strings.Split(body, "\n") {
+		k, v, found := strings.Cut(line, "=")
+		t := strings.TrimSpace(k)
+		if !found || t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "!") {
+			return nil, false, false
+		}
+		rows = append(rows, PatchKV{Key: k, Value: v})
+	}
+	return rows, trailing, true
+}
+
+// PropertiesContent joins rows back into key=value lines, skipping blank
+// rows.
+func PropertiesContent(rows []PatchKV, trailing bool) string {
+	var lines []string
+	for _, r := range rows {
+		if r.Key == "" && r.Value == "" {
+			continue
+		}
+		lines = append(lines, r.Key+"="+r.Value)
+	}
+	out := strings.Join(lines, "\n")
+	if trailing && out != "" {
+		out += "\n"
+	}
+	return out
 }
 
 // patchParseCheck parses JSON and YAML patch content as typed and disables
@@ -268,7 +998,7 @@ templ patchParseCheck() {
     });
     if (alertBox) {
       alertBox.textContent = problems.join(' ');
-      alertBox.classList.toggle('hidden', problems.length === 0);
+      alertBox.hidden = problems.length === 0;
     }
     form.toggleAttribute('data-patch-parse-invalid', problems.length > 0);
     if (problems.length > 0) {
@@ -278,13 +1008,13 @@ templ patchParseCheck() {
   // Runs after the save-safety tracker, which re-enables Save on edit.
   form.addEventListener('input', function() { setTimeout(update, 0); });
   form.addEventListener('change', function() { setTimeout(update, 0); });
-  // Blocks a save (not Add patch) while a patch does not parse.
-  form.addEventListener('htmx:confirm', function(e) {
+  // Blocks a save (not a draft op such as Add patch) while a patch does not parse.
+  form.addEventListener('submit', function(e) {
     update();
-    const trigger = e.detail && e.detail.triggeringEvent;
-    const submitter = trigger && trigger.submitter;
-    if (form.hasAttribute('data-patch-parse-invalid') && !(submitter && submitter.value === 'add')) e.preventDefault();
-  });
+    const submitter = e.submitter;
+    const isOp = submitter && submitter.name === 'op';
+    if (form.hasAttribute('data-patch-parse-invalid') && !isOp) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
   update();
 })();
 	</script>
