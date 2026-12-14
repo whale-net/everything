@@ -472,12 +472,6 @@ func (r *Repository) CreateEnrolmentCode(ctx context.Context, kind string, issue
 	return enrolment.Issue(ctx, r.db, kind, issuerUserID, boardID, time.Now())
 }
 
-// CreateEnrolmentCode stores a hashed one-time code (see package enrolment)
-// and returns the plaintext once, with its expiry.
-func (r *Repository) CreateEnrolmentCode(ctx context.Context, kind string, issuerUserID int64, boardID *int64) (string, time.Time, error) {
-	return enrolment.Issue(ctx, r.db, kind, issuerUserID, boardID, time.Now())
-}
-
 // GetCurrentBoardOwner returns the leaflab_user_id of a board's current
 // owner. owned=false means board_owner_history has no open (valid_to IS
 // NULL) row for this board -- the board is unowned, never expressed as a

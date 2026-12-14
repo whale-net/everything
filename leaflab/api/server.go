@@ -707,43 +707,6 @@ func (s *LeafLabAPIServer) CreateRepairCode(ctx context.Context, req *pb.CreateR
 	return &pb.CreateRepairCodeResponse{Code: code, ExpiresAt: timestamppb.New(expires)}, nil
 }
 
-// CreateEnrolmentCode issues a one-time enrolment code to any signed-in user.
-// The code is returned in the response only; it is never logged.
-func (s *LeafLabAPIServer) CreateEnrolmentCode(ctx context.Context, _ *pb.CreateEnrolmentCodeRequest) (*pb.CreateEnrolmentCodeResponse, error) {
-	callerUserID, err := s.callerUserID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	code, expires, err := s.repo.CreateEnrolmentCode(ctx, enrolment.KindEnrol, callerUserID, nil)
-	if err != nil {
-		return nil, status.Error(codes.Internal, "create enrolment code failed")
-	}
-	s.logger.Info("enrolment code issued", "leaflab_user_id", callerUserID, "kind", enrolment.KindEnrol)
-	return &pb.CreateEnrolmentCodeResponse{Code: code, ExpiresAt: timestamppb.New(expires)}, nil
-}
-
-// CreateRepairCode issues a re-pair code for a board the caller currently
-// owns; any other caller (including for an unowned board) is refused.
-func (s *LeafLabAPIServer) CreateRepairCode(ctx context.Context, req *pb.CreateRepairCodeRequest) (*pb.CreateRepairCodeResponse, error) {
-	if _, err := s.repo.GetBoardIdentity(ctx, req.BoardId); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, status.Errorf(codes.NotFound, "board %d not found", req.BoardId)
-		}
-		return nil, status.Errorf(codes.Internal, "get board identity: %v", err)
-	}
-	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
-	if err != nil {
-		return nil, err
-	}
-	boardID := req.BoardId
-	code, expires, err := s.repo.CreateEnrolmentCode(ctx, enrolment.KindRepair, callerUserID, &boardID)
-	if err != nil {
-		return nil, status.Error(codes.Internal, "create re-pair code failed")
-	}
-	s.logger.Info("re-pair code issued", "leaflab_user_id", callerUserID, "board_id", boardID, "kind", enrolment.KindRepair)
-	return &pb.CreateRepairCodeResponse{Code: code, ExpiresAt: timestamppb.New(expires)}, nil
-}
-
 // RenameBoard renames a board the calling user owns (FR3). The write goes
 // straight to Postgres: it is never gated on the board being online and
 // never waits on a device round-trip (LB2) -- an offline board's name
