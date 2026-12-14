@@ -34,6 +34,7 @@ func workshopInstallsFixtureData() pages.WorkshopWorkspaceData {
 		}
 		return out
 	}
+	qol := pages.WorkshopInstallSource{LibraryID: 1, Name: "QoL Plugins"}
 	return pages.WorkshopWorkspaceData{
 		Workspace: components.WorkspaceData{
 			Layout: components.LayoutData{Title: "Workshop", Active: "Workshop", User: fixtureUser},
@@ -43,6 +44,8 @@ func workshopInstallsFixtureData() pages.WorkshopWorkspaceData {
 		Tab:            pages.WorkshopTabInstalls,
 		FailedInstalls: 1,
 		Installs: pages.WorkshopInstallsTabData{
+			Games:  workshopFixtureGames(),
+			GameID: 1,
 			Deployments: []pages.WorkshopDeploymentInstalls{
 				{
 					Deployment: dep(103, 12, 3), ConfigName: "modded-plus", ServerName: "host-03", GameName: "Valheim",
@@ -51,6 +54,7 @@ func workshopInstallsFixtureData() pages.WorkshopWorkspaceData {
 						{InstallationId: 2, SgcId: 103, AddonId: 12, Status: "downloading", ProgressPercent: 62},
 						{InstallationId: 3, SgcId: 103, AddonId: 30, Status: "installed", InstallationPath: "BepInEx/plugins/"},
 					},
+					Sources: map[int64]pages.WorkshopInstallSource{12: qol, 13: qol},
 				},
 				{Deployment: dep(101, 11, 1), ConfigName: "vanilla", ServerName: "host-01", GameName: "Valheim", Installations: healthy(101, 10)},
 				{Deployment: dep(104, 11, 4), ConfigName: "vanilla", ServerName: "host-04", GameName: "Valheim", Installations: healthy(104, 20)},

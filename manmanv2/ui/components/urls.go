@@ -69,6 +69,19 @@ func WorkshopURL(tab string) string {
 	return "/workshop?tab=" + url.QueryEscape(tab)
 }
 
+// WorkshopInstallsURL returns the Workshop Installs tab for a game, with a
+// deployment expanded; a zero id leaves that choice to the page.
+func WorkshopInstallsURL(gameID, deploymentID int64) string {
+	u := WorkshopURL("installs")
+	if gameID != 0 {
+		u += fmt.Sprintf("&game_id=%d", gameID)
+	}
+	if deploymentID != 0 {
+		u += fmt.Sprintf("&deployment_id=%d", deploymentID)
+	}
+	return u
+}
+
 func withStrategyPath(base string, strategyID int64) string {
 	if strategyID == 0 {
 		return base

@@ -42,57 +42,6 @@ func (t WorkshopTab) Label() string {
 	}
 }
 
-// WorkshopDeploymentInstalls is one deployment's addon installations on the
-// Installs tab.
-type WorkshopDeploymentInstalls struct {
-	Deployment    *manmanpb.ServerGameConfig
-	ConfigName    string
-	GameName      string
-	ServerName    string
-	Installations []*manmanpb.WorkshopInstallation
-	// InstallableAddons are the deployment's game's addons not yet installed on it.
-	InstallableAddons []*manmanpb.WorkshopAddon
-}
-
-// FailedCount and InProgressCount drive the deployment group's header badges.
-func (d WorkshopDeploymentInstalls) FailedCount() int {
-	n := 0
-	for _, inst := range d.Installations {
-		if inst.Status == "failed" {
-			n++
-		}
-	}
-	return n
-}
-
-func (d WorkshopDeploymentInstalls) InProgressCount() int {
-	n := 0
-	for _, inst := range d.Installations {
-		if inst.Status == "pending" || inst.Status == "downloading" {
-			n++
-		}
-	}
-	return n
-}
-
-// WorkshopInstallsTabData backs the Installs tab.
-type WorkshopInstallsTabData struct {
-	Deployments []WorkshopDeploymentInstalls
-	// ActionDeploymentID and ActionError report a failed install, retry or
-	// remove on that deployment's card.
-	ActionDeploymentID int64
-	ActionError        string
-	// AddonNames resolves an installation's addon_id for display.
-	AddonNames map[int64]string
-}
-
-func (d WorkshopInstallsTabData) addonName(addonID int64) string {
-	if name, ok := d.AddonNames[addonID]; ok && name != "" {
-		return name
-	}
-	return fmt.Sprintf("Addon #%d", addonID)
-}
-
 // WorkshopCacheTabData backs the Host cache tab: per-addon cache entries
 // with their host presence.
 type WorkshopCacheTabData struct {
@@ -148,15 +97,18 @@ templ WorkshopTabPanel(data WorkshopWorkspaceData) {
 	<div
 		id={ WorkshopTabPanelID }
 		if data.Tab == WorkshopTabInstalls {
-			hx-get={ components.WorkshopURL(string(WorkshopTabInstalls)) }
+			hx-get={ components.WorkshopInstallsURL(data.Installs.GameID, data.Installs.FocusDeploymentID) }
 			hx-trigger={ workshopInstallsChangedEvent + " from:body" }
 			hx-swap="outerHTML"
 		}
 	>
 		<div class="flex flex-wrap items-center gap-3 mb-4">
 			<h1 class="text-2xl font-semibold">Workshop</h1>
-			if data.Tab == WorkshopTabLibraries {
-				@workshopLibrariesHeader(data.Libraries)
+			switch data.Tab {
+				case WorkshopTabLibraries:
+					@workshopLibrariesHeader(data.Libraries)
+				case WorkshopTabInstalls:
+					@workshopInstallsHeader(data.Installs)
 			}
 		</div>
 		<div role="tablist" class="tabs tabs-border mb-4">
@@ -188,113 +140,6 @@ templ WorkshopTabPanel(data WorkshopWorkspaceData) {
 			default:
 				@workshopLibrariesTab(data.Libraries)
 		}
-	</div>
-}
-
-// workshopInstallsTab groups addon installations by deployment, with
-// install, retry (reset) and remove controls per row.
-templ workshopInstallsTab(data WorkshopInstallsTabData) {
-	<section data-workshop-tab="installs" class="space-y-4">
-		if len(data.Deployments) == 0 {
-			<div class="bg-base-100 rounded-box border border-base-300 p-6 text-center text-base-content/60">
-				No deployments yet. Deploy a config to a server to install addons on it.
-			</div>
-		}
-		for _, dep := range data.Deployments {
-			@workshopDeploymentInstallsCard(data, dep)
-		}
-	</section>
-}
-
-templ workshopDeploymentInstallsCard(data WorkshopInstallsTabData, dep WorkshopDeploymentInstalls) {
-	<div class="card bg-base-100 border border-base-300" data-deployment-id={ fmt.Sprintf("%d", dep.Deployment.ServerGameConfigId) }>
-		<div class="card-body p-4 gap-3">
-			<div class="flex flex-wrap items-center gap-2">
-				<a href={ templ.SafeURL(components.DeploymentPageURL(dep.Deployment.ServerGameConfigId)) } class="font-semibold link link-hover">{ dep.ConfigName }</a>
-				if dep.ServerName != "" {
-					<span class="text-base-content/60">on { dep.ServerName }</span>
-				}
-				if dep.GameName != "" {
-					<span class="badge badge-ghost badge-sm">{ dep.GameName }</span>
-				}
-				if n := dep.FailedCount(); n > 0 {
-					<span class="badge badge-error badge-sm">{ fmt.Sprintf("%d failed", n) }</span>
-				}
-				if n := dep.InProgressCount(); n > 0 {
-					<span class="badge badge-info badge-sm">{ fmt.Sprintf("%d installing", n) }</span>
-				}
-				<span class="badge badge-ghost badge-sm">{ fmt.Sprintf("%d installed", len(dep.Installations)-dep.FailedCount()-dep.InProgressCount()) }</span>
-			</div>
-			if data.ActionError != "" && data.ActionDeploymentID == dep.Deployment.ServerGameConfigId {
-				<div role="alert" class="alert alert-error alert-soft text-sm" data-workshop-action-error>{ data.ActionError }</div>
-			}
-			if len(dep.Installations) > 0 {
-				<div class="overflow-x-auto">
-					<table class="table table-sm">
-						<thead>
-							<tr>
-								<th>Addon</th>
-								<th>Status</th>
-								<th>Detail</th>
-								<th></th>
-							</tr>
-						</thead>
-						<tbody>
-							for _, inst := range dep.Installations {
-								<tr>
-									<td>{ data.addonName(inst.AddonId) }</td>
-									<td>@components.StatusBadge(inst.Status)</td>
-									<td class="text-sm text-base-content/70 max-w-xs truncate">
-										switch {
-											case inst.Status == "failed" && inst.ErrorMessage != "":
-												{ inst.ErrorMessage }
-											case inst.Status == "pending" || inst.Status == "downloading":
-												<progress class="progress progress-info w-24" value={ fmt.Sprintf("%d", inst.ProgressPercent) } max="100"></progress>
-												<span class="ml-1">{ fmt.Sprintf("%d%%", inst.ProgressPercent) }</span>
-											case inst.InstallationPath != "":
-												<span class="font-mono text-xs">{ inst.InstallationPath }</span>
-										}
-									</td>
-									<td>
-										<div class="flex gap-2 justify-end">
-											if inst.Status == "failed" {
-												<form hx-post="/workshop/reset" hx-target={ "#" + WorkshopTabPanelID } hx-swap="outerHTML">
-													<input type="hidden" name="installation_id" value={ fmt.Sprintf("%d", inst.InstallationId) }/>
-													<input type="hidden" name="deployment_id" value={ fmt.Sprintf("%d", dep.Deployment.ServerGameConfigId) }/>
-													<button type="submit" class="btn btn-primary btn-sm">Retry</button>
-												</form>
-											}
-											<div x-data="{ confirmRemove: false }" class="flex gap-2 items-center">
-												<button type="button" x-show="!confirmRemove" @click="confirmRemove = true" class="btn btn-ghost btn-sm">Remove</button>
-												<form x-show="confirmRemove" x-cloak hx-post="/workshop/remove" hx-target={ "#" + WorkshopTabPanelID } hx-swap="outerHTML" class="flex gap-1">
-													<input type="hidden" name="installation_id" value={ fmt.Sprintf("%d", inst.InstallationId) }/>
-													<input type="hidden" name="deployment_id" value={ fmt.Sprintf("%d", dep.Deployment.ServerGameConfigId) }/>
-													<button type="submit" class="btn btn-error btn-sm">Yes, remove</button>
-													<button type="button" @click="confirmRemove = false" class="btn btn-ghost btn-sm">Cancel</button>
-												</form>
-											</div>
-										</div>
-									</td>
-								</tr>
-							}
-						</tbody>
-					</table>
-				</div>
-			} else {
-				<p class="text-sm text-base-content/60">No addons installed on this deployment.</p>
-			}
-			if len(dep.InstallableAddons) > 0 {
-				<form hx-post="/workshop/install" hx-target={ "#" + WorkshopTabPanelID } hx-swap="outerHTML" class="flex flex-wrap gap-2 items-end">
-					<input type="hidden" name="deployment_id" value={ fmt.Sprintf("%d", dep.Deployment.ServerGameConfigId) }/>
-					<select name="addon_id" required class="select select-bordered select-sm" aria-label="Addon to install">
-						for _, addon := range dep.InstallableAddons {
-							<option value={ fmt.Sprintf("%d", addon.AddonId) }>{ addon.Name }</option>
-						}
-					</select>
-					<button type="submit" class="btn btn-outline btn-sm">Install addon</button>
-				</form>
-			}
-		</div>
 	</div>
 }
 

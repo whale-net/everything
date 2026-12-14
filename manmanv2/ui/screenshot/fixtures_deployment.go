@@ -109,6 +109,7 @@ func deploymentFixtureData() pages.DeploymentPageData {
 			ConfigURL:    components.ConfigPageURL(1, 11),
 			LiveSession:  live,
 			LastBackup:   &components.RailBackup{Status: "failed", At: fixtureNow.Add(-14 * time.Minute), URL: pages.BackupRunSelectURL(903)},
+			Mods:         &components.RailMods{Installed: 7, URL: components.WorkshopInstallsURL(1, 101)},
 			Links:        components.DeploymentQuickLinks(101, 1, 1, 11),
 			User:         fixtureUser,
 			Now:          fixtureNow,

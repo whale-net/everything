@@ -273,6 +273,7 @@ func (app *App) buildDeploymentPageData(ctx context.Context, sgc *manmanpb.Serve
 			log.Printf("WARNING: deployment page %d: last backup: %v", sgcID, err)
 		}
 		data.Rail = v.rail(pages.DeploymentOverview{Backups: backups}, user)
+		data.Rail.Mods = app.deploymentRailMods(ctx, gameID, sgcID)
 		return data, nil
 	case pages.DeploymentTabSettings:
 		if v.envErr != nil {
@@ -294,11 +295,13 @@ func (app *App) buildDeploymentPageData(ctx context.Context, sgc *manmanpb.Serve
 			log.Printf("WARNING: deployment page %d: last backup: %v", sgcID, err)
 		}
 		data.Rail = v.rail(pages.DeploymentOverview{Backups: backups}, user)
+		data.Rail.Mods = app.deploymentRailMods(ctx, gameID, sgcID)
 		return data, nil
 	}
 
 	data.Overview = app.buildDeploymentOverview(ctx, v, user)
 	data.Rail = v.rail(data.Overview, user)
+	data.Rail.Mods = app.deploymentRailMods(ctx, gameID, sgcID)
 	return data, nil
 }
 
