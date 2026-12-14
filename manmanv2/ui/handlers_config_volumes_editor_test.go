@@ -77,10 +77,10 @@ func volumesEditorFake() *fakeVolumesEditorAPIClient {
 			EntityId: 1,
 			Inherited: []*manmanpb.InheritedActionOverlay{
 				{GameActionId: 10, GameAction: &manmanpb.ActionDefinition{ActionId: 10, Name: "save", Label: "Save world"},
-					OverrideAction: &manmanpb.ActionDefinition{ActionId: 11, Name: "save", Label: "Save world (config)"}, DisplayOrder: 1},
+					OverrideAction: &manmanpb.ActionDefinition{ActionId: 11, Name: "save", Label: "Save world (config)", CommandTemplate: "save"}, DisplayOrder: 1},
 				{GameActionId: 12, GameAction: &manmanpb.ActionDefinition{ActionId: 12, Name: "kick", Label: "Kick all"}, Hidden: true, DisplayOrder: 2},
 			},
-			OwnActions: []*manmanpb.ActionDefinition{{ActionId: 13, Name: "announce", Label: "Announce", DisplayOrder: 0}},
+			OwnActions: []*manmanpb.ActionDefinition{{ActionId: 13, Name: "announce", Label: "Announce", CommandTemplate: "say Backing up…", DisplayOrder: 0}},
 		},
 	}
 }
@@ -106,7 +106,7 @@ func volumesEditorServe(t *testing.T, f *fakeVolumesEditorAPIClient, method, tar
 }
 
 // savedVolumesForm is the form the editor posts for the loaded scope,
-// unchanged, plus the trailing blank "Add volume" row.
+// unchanged, plus a blank added row.
 func savedVolumesForm() url.Values {
 	return url.Values{
 		"expected_version":                 {"4"},
@@ -159,7 +159,7 @@ func TestConfigVolumesEditor_GetRendersSavedScope(t *testing.T) {
 		`aria-label="Level path"`,
 		`name="volumes[0].name" value="world"`,
 		`name="volumes[1].name" value="mods"`,
-		`<option value="named" selected>`,
+		`name="volumes[1].volume_type" value="named" class="radio radio-sm mt-0.5" checked`,
 		`Save world (config)`,
 		`Announce`,
 		`data-volumes-overlap-guard`,
@@ -296,7 +296,7 @@ func TestConfigVolumesEditor_ReattachRequiresAck(t *testing.T) {
 	assert.Contains(t, body, `data-volume-reattach-ack`)
 	assert.Contains(t, body, `name="volumes[2].needs_reattach_ack" value="true"`)
 	assert.Contains(t, body, `name="volumes[2].name" value="old"`)
-	assert.Contains(t, body, `name="volumes[0].remove" checked`)
+	assert.Regexp(t, `name="volumes\[0\]\.remove" value="true"[^>]*checked`, body)
 
 	// Re-posting without ticking the box is caught before the RPC.
 	f.saveErr = nil
@@ -323,7 +323,7 @@ func TestConfigVolumesEditor_OverlapKeepsDraft(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, body)
 	assert.Empty(t, f.saveReqs)
 	assert.Contains(t, body, "volumes[1].container_path")
-	assert.Contains(t, body, `overlaps volume &#34;world&#34; at /data`)
+	assert.Contains(t, body, `Inside the world volume (/data).`)
 	assert.Contains(t, body, `name="volumes[1].container_path" value="/data/mods/"`)
 	assert.Contains(t, body, `data-editor-save disabled`)
 	assert.Contains(t, body, `name="expected_version" value="4"`)
@@ -389,7 +389,7 @@ func TestConfigVolumesEditor_VolumeWithoutBackupGetsDefaultCadenceAndSaves(t *te
 	f := volumesEditorFake()
 	code, _, body := volumesEditorServe(t, f, http.MethodGet, volumesEditorPath, nil, true)
 	require.Equal(t, http.StatusOK, code, body)
-	assert.Contains(t, body, `name="volumes[1].cadence_minutes" value="60"`)
+	assert.Regexp(t, `(?s)name="volumes\[1\]\.cadence_minutes".*?<option value="60" selected>`, body)
 	assert.Contains(t, body, " novalidate", "the browser must not block Save on a hidden field")
 
 	form := savedVolumesForm()
@@ -447,4 +447,136 @@ func TestConfigVolumesEditor_MissingVersionKeepsDraft(t *testing.T) {
 	assert.Empty(t, f.saveReqs)
 	assert.Contains(t, body, "data-editor-save-failed")
 	assert.Contains(t, body, `name="volumes[0].description" value="kept"`)
+}
+
+func TestConfigVolumesEditor_DeepLinkSelectsVolume(t *testing.T) {
+	f := volumesEditorFake()
+	code, _, body := volumesEditorServe(t, f, http.MethodGet, volumesEditorPath+"?volume=8", nil, false)
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Contains(t, body, `name="selected" value="volume-8"`)
+	assert.Regexp(t, `data-editor-detail="volume-7"[^>]*hidden`, body)
+	assert.NotRegexp(t, `data-editor-detail="volume-8"[^>]*hidden`, body)
+}
+
+func TestConfigVolumesEditor_AddVolumeOpRendersWithoutSaving(t *testing.T) {
+	f := volumesEditorFake()
+	form := savedVolumesForm()
+	form.Set("op", "volume:add")
+	code, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Empty(t, f.saveReqs)
+	assert.Contains(t, body, `name="volumes[3].volume_id" value="0"`)
+	assert.Contains(t, body, `name="selected" value="new-3"`)
+	assert.Contains(t, body, `data-editor-dirty="true"`)
+	assert.Contains(t, body, `id="volumes-editor-version"`, "the header version swaps out of band")
+}
+
+func TestConfigVolumesEditor_StepOpsReorderAndRemove(t *testing.T) {
+	f := volumesEditorFake()
+	form := savedVolumesForm()
+	form["volumes[0].pre_backup_action_ids"] = []string{"11", "13", ""}
+	form.Set("op", "volume.0.step:down:0")
+	_, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	assert.Empty(t, f.saveReqs)
+	assert.Regexp(t, `(?s)name="volumes\[0\]\.pre_backup_action_ids" value="13".*name="volumes\[0\]\.pre_backup_action_ids" value="11"`, body)
+	assert.Contains(t, body, `name="selected" value="volume-7"`)
+
+	form.Set("op", "volume.0.step:remove:0")
+	_, _, body = volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	assert.Empty(t, f.saveReqs)
+	assert.NotContains(t, body, `name="volumes[0].pre_backup_action_ids" value="11"`)
+	assert.Contains(t, body, `name="volumes[0].pre_backup_action_ids" value="13"`)
+}
+
+func TestConfigVolumesEditor_RevertRestoresSavedVolume(t *testing.T) {
+	f := volumesEditorFake()
+	form := savedVolumesForm()
+	form.Set("volumes[0].name", "renamed")
+	form.Set("volumes[0].container_path", "/elsewhere")
+	form.Set("volumes[2].name", "extra")
+	form.Set("volumes[2].container_path", "/extra")
+	form.Set("op", "revert:0")
+	_, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	assert.Empty(t, f.saveReqs)
+	assert.Contains(t, body, `name="volumes[0].name" value="world"`)
+	assert.Contains(t, body, `name="volumes[0].container_path" value="/data"`)
+	assert.Contains(t, body, `name="volumes[2].name" value="extra"`, "other volumes keep their draft")
+
+	// Reverting a never-saved volume drops it.
+	form.Set("op", "revert:2")
+	_, _, body = volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	assert.Empty(t, f.saveReqs)
+	assert.NotContains(t, body, `value="extra"`)
+	assert.NotContains(t, body, `name="volumes[2].volume_id"`)
+}
+
+func TestConfigVolumesEditor_SavedNewVolumeStaysSelected(t *testing.T) {
+	f := volumesEditorFake()
+	form := savedVolumesForm()
+	form.Set("volumes[2].name", "logs")
+	form.Set("volumes[2].container_path", "/logs")
+	form.Set("selected", "new-2")
+	_, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	require.Len(t, f.saveReqs, 1)
+	assert.Contains(t, body, `name="selected" value="volume-102"`)
+}
+
+// A pre-backup step row shows its action's command text from the scope.
+func TestConfigVolumesEditor_StepRowShowsCommand(t *testing.T) {
+	f := volumesEditorFake()
+	form := savedVolumesForm()
+	form["volumes[0].pre_backup_action_ids"] = []string{"11", "13", ""}
+	form.Set("op", "volume.0.step:down:0")
+	_, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	assert.Regexp(t, `(?s)data-volume-step="13".*Announce</span> <span class="font-mono text-base-content/70" data-volume-step-command>say Backing up…</span>`, body)
+	assert.Regexp(t, `(?s)data-volume-step="11".*Save world \(config\)</span> <span class="font-mono text-base-content/70" data-volume-step-command>save</span>`, body)
+}
+
+// Enter in a field submits the form's default button, which posts no op:
+// the draft saves instead of running the first add/move/remove op.
+func TestConfigVolumesEditor_EnterSaves(t *testing.T) {
+	f := volumesEditorFake()
+	_, _, page := volumesEditorServe(t, f, http.MethodGet, volumesEditorPath, nil, true)
+	def := strings.Index(page, "data-editor-default-submit")
+	first := strings.Index(page, `type="submit"`)
+	op := strings.Index(page, `name="op"`)
+	require.True(t, def > 0 && first > 0 && op > 0, page)
+	assert.LessOrEqual(t, first, def, "the default save must be the form's first submit")
+	assert.Less(t, def, op, "the default save must precede every op button")
+	tag := page[strings.LastIndex(page[:def], "<button"):def]
+	assert.NotContains(t, tag, "name=", "the default submit must post no op")
+
+	form := savedVolumesForm()
+	form.Set("volumes[0].description", "Typed then Enter")
+	code, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	require.Equal(t, http.StatusOK, code, body)
+	require.Len(t, f.saveReqs, 1, "a post with no op is a save")
+	assert.Equal(t, "Typed then Enter", f.saveReqs[0].GetVolumes()[0].GetDescription())
+	assert.Contains(t, body, `name="expected_version" value="5"`)
+}
+
+// A blocked save turns the one unsaved bar red and lists every error in it.
+func TestConfigVolumesEditor_BlockedSaveShowsRedBarWithErrors(t *testing.T) {
+	f := volumesEditorFake()
+	form := savedVolumesForm()
+	form.Set("volumes[1].container_path", "/data/mods/")
+	form.Set("volumes[0].has_backup", "on")
+	form.Set("volumes[0].cadence_minutes", "")
+
+	code, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Empty(t, f.saveReqs)
+
+	start := strings.Index(body, "<div data-editor-unsaved-bar")
+	require.GreaterOrEqual(t, start, 0, body)
+	end := strings.Index(body[start:], "</ul>")
+	require.Greater(t, end, 0, body)
+	bar := body[start : start+end]
+	assert.Contains(t, bar, "border-error bg-error/10")
+	assert.Contains(t, bar, "Fix 2 errors to save. Your draft is kept.")
+	assert.Contains(t, bar, "data-editor-save disabled")
+	assert.Contains(t, bar, "data-editor-validation-errors")
+	assert.Contains(t, bar, "volumes[1].container_path")
+	assert.Contains(t, bar, "volumes[0].cadence_minutes")
+	assert.Equal(t, 1, strings.Count(body, "data-editor-validation-errors"), "errors render once, inside the bar")
 }
