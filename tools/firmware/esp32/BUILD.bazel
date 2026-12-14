@@ -1,7 +1,7 @@
 """ESP32 (Xtensa LX6) platform, cc_toolchain, and toolchain registration."""
 
 load("@rules_cc//cc:defs.bzl", "cc_toolchain")
-load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 load("//tools/firmware:cc_toolchain_config.bzl", "cc_toolchain_config")
 load("//tools/firmware:boards.bzl", "firmware_board")
 load("//tools/firmware:pins.bzl", "board_pins")
@@ -179,6 +179,31 @@ genrule(
     tags = ["manual"],
 )
 
+# OTA layout (LB7): two 0x1E0000 app slots, no factory app, a separate identity
+# partition that routine flashes never touch. Offsets are a one-way door.
+exports_files(["partitions_ota_4MB.csv"])
+
+genrule(
+    name = "partitions_ota_4MB_bin",
+    srcs = [
+        "partitions_ota_4MB.csv",
+        "@arduino_esp32//:tools/gen_esp32part.py",
+    ],
+    outs = ["partitions_ota_4MB.bin"],
+    cmd = "python3 $(location @arduino_esp32//:tools/gen_esp32part.py) $(location partitions_ota_4MB.csv) $@",
+    tags = ["manual"],
+)
+
+# Initialised otadata: entry 0 selects ota_0 (seq 1, state VALID, CRC as in
+# bootloader_common_ota_select_crc); entry 1 stays erased. Without it
+# esp_ota_get_running_partition() fails on a no-factory layout.
+genrule(
+    name = "otadata_initial_bin",
+    outs = ["otadata_initial.bin"],
+    cmd = "python3 -c \"import struct,sys,zlib;seq=struct.pack('<I',1);e=seq+b'\\\\xff'*20+struct.pack('<I',2)+struct.pack('<I',zlib.crc32(seq,0xFFFFFFFF));sys.stdout.buffer.write((e+b'\\\\xff'*4064)[:4096]+b'\\\\xff'*4096)\" > $@",
+    tags = ["manual"],
+)
+
 # ── Bootloader conversion: ELF → BIN ────────────────────────────────────────
 # Arduino ESP32 3.x ships bootloaders as ELF files; esptool elf2image converts
 # them to the raw binary format required for flashing.
@@ -220,4 +245,20 @@ py_binary(
     srcs = ["decode_nvs.py"],
     main = "decode_nvs.py",
     tags = ["manual"],
+)
+
+# ── OTA slot size check ──────────────────────────────────────────────────────
+
+py_binary(
+    name = "check_image_size",
+    srcs = ["check_image_size.py"],
+    main = "check_image_size.py",
+    tags = ["manual"],
+)
+
+py_test(
+    name = "check_image_size_test",
+    srcs = ["check_image_size_test.py"],
+    main = "check_image_size_test.py",
+    data = [":check_image_size.py"],
 )

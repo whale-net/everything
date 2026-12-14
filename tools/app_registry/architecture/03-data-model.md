@@ -43,6 +43,16 @@ chart's CURRENT `deploy_unit`), not stored; `manifest_id` is unaffected and
 remains a stored column. AR-7 (issue #558) is fully merged — see "Release
 lifecycle (issue #558)" below.
 
+### Binary platforms (migration 028)
+
+`binary_platform` holds append-only facts (not SCD2): one row per
+`(artifact_id, os, arch)` with `sha256` and `object_key`. `sha256` is a
+download checksum only; it is never written to `artifact.digest` and never
+used as a content-addressing key. `artifact.storage_prefix` is the version's
+S3 prefix; NULL means the legacy bare-name layout `<app>/<version>/`.
+`RecordArtifact` accepts platforms only for kind=binary and re-recording is
+idempotent.
+
 ## SCD2 on `promotion`
 
 Follows the repo-wide convention in `AGENTS.md` exactly:

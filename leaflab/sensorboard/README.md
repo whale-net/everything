@@ -84,6 +84,10 @@ bazel build //leaflab/sensorboard:sensorboard_bin --config=esp32
 # Flash to the board
 bazel run //leaflab/sensorboard:flash -- /dev/ttyUSB0
 
+# Re-enrol from scratch: erases the whole chip including the identity partition
+# (device credential, anti-rollback mark) and writes a new identity image.
+bazel run //leaflab/sensorboard:flash_reenrol_from_scratch -- /dev/ttyUSB0
+
 # Monitor serial output (Ctrl-A K to exit)
 screen /dev/ttyUSB0 115200
 ```
