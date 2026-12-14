@@ -2,6 +2,10 @@ package pages
 
 import (
 	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
 
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 	"github.com/whale-net/everything/manmanv2/ui/components"
@@ -42,8 +46,55 @@ type BackupNowOption struct {
 // BackupSchedulesData backs the read-only Schedules tab: one row per
 // volume backup schedule, each linking to the volumes editor that owns it.
 type BackupSchedulesData struct {
-	Items []*manmanpb.BackupConfigListItem
-	Err   string
+	// Rows are the schedules matching Filter, in display order.
+	Rows   []BackupScheduleRow
+	Filter BackupSchedulesFilter
+	// ConfigOptions is the config picker: every config with a schedule.
+	ConfigOptions []components.SelectOption
+	// Unscheduled lists the volumes (within Filter's config) with no schedule.
+	Unscheduled []UnscheduledVolume
+	Err         string
+	// Now anchors the last-run times; zero means time.Now().
+	Now time.Time
+}
+
+// BackupSchedulesFilter is the Schedules tab's config and state filter;
+// zero values mean all.
+type BackupSchedulesFilter struct {
+	GameConfigID int64
+	// State is "", BackupScheduleStateEnabled or BackupScheduleStateOff.
+	State string
+}
+
+// BackupSchedulesFrom marks a trigger posted from the Schedules tab.
+const BackupSchedulesFrom = "schedules"
+
+const (
+	BackupScheduleStateEnabled = "enabled"
+	BackupScheduleStateOff     = "off"
+)
+
+// BackupScheduleRow is one schedule with what the fleet knows about it.
+type BackupScheduleRow struct {
+	Item *manmanpb.BackupConfigListItem
+	// PreBackupActions are the attached action names in run order.
+	PreBackupActions []string
+	// ActionsUnavailable marks a failed action lookup.
+	ActionsUnavailable bool
+	// LastRun is the schedule's newest run, or nil when none was found.
+	LastRun *manmanpb.Backup
+	// AppliesTo names the hosts the config is deployed on.
+	AppliesTo []string
+}
+
+// UnscheduledVolume is a config volume no backup schedule covers.
+type UnscheduledVolume struct {
+	GameID     int64
+	GameName   string
+	ConfigID   int64
+	ConfigName string
+	VolumeID   int64
+	VolumeName string
 }
 
 // BackupsTabURL returns /backups on the given tab.
@@ -59,34 +110,122 @@ func BackupRunSelectURL(runID int64) string {
 	return fmt.Sprintf("%s?run=%d", components.BackupsURL(), runID)
 }
 
-// backupScheduleEditorURL links a schedule row to its owning volumes editor.
-func backupScheduleEditorURL(item *manmanpb.BackupConfigListItem) string {
-	return components.ConfigVolumesEditorURL(item.GameId, item.GameConfigId)
+// BackupSchedulesURL returns the Schedules tab showing filter.
+func BackupSchedulesURL(filter BackupSchedulesFilter) string {
+	v := url.Values{}
+	v.Set("tab", string(BackupsTabSchedules))
+	if filter.GameConfigID > 0 {
+		v.Set("config", strconv.FormatInt(filter.GameConfigID, 10))
+	}
+	if filter.State != "" {
+		v.Set("state", filter.State)
+	}
+	return components.BackupsURL() + "?" + v.Encode()
 }
 
-// backupScheduleCadence renders a schedule's cadence in minutes or hours.
-func backupScheduleCadence(cfg *manmanpb.BackupConfig) string {
-	if cfg == nil || cfg.CadenceMinutes <= 0 {
+// ConfigVolumeEditorURL opens the config's volumes editor on one volume.
+func ConfigVolumeEditorURL(gameID, configID, volumeID int64) string {
+	return fmt.Sprintf("%s?volume=%d", components.ConfigVolumesEditorURL(gameID, configID), volumeID)
+}
+
+// backupScheduleEditorURL links a schedule row to its volume in the
+// volumes editor that owns it.
+func backupScheduleEditorURL(item *manmanpb.BackupConfigListItem) string {
+	if item.Config == nil || item.Config.VolumeId == 0 {
+		return components.ConfigVolumesEditorURL(item.GameId, item.GameConfigId)
+	}
+	return ConfigVolumeEditorURL(item.GameId, item.GameConfigId, item.Config.VolumeId)
+}
+
+// backupScheduleStateChips are the Schedules filter's joined state chips.
+var backupScheduleStateChips = []struct{ State, Label string }{
+	{"", "All"},
+	{BackupScheduleStateEnabled, "Enabled"},
+	{BackupScheduleStateOff, "Off"},
+}
+
+func backupSchedulesWithState(filter BackupSchedulesFilter, state string) BackupSchedulesFilter {
+	filter.State = state
+	return filter
+}
+
+// BackupScheduleCadence is a schedule's interval: "60m", "6h", or "Off"
+// when the schedule is disabled.
+func BackupScheduleCadence(cfg *manmanpb.BackupConfig) string {
+	if cfg == nil || !cfg.Enabled {
+		return "Off"
+	}
+	if cfg.CadenceMinutes <= 0 {
 		return "-"
 	}
-	if cfg.CadenceMinutes%60 == 0 {
-		return fmt.Sprintf("Every %dh", cfg.CadenceMinutes/60)
+	if cfg.CadenceMinutes%60 == 0 && cfg.CadenceMinutes > 60 {
+		return fmt.Sprintf("%dh", cfg.CadenceMinutes/60)
 	}
-	return fmt.Sprintf("Every %dm", cfg.CadenceMinutes)
+	return fmt.Sprintf("%dm", cfg.CadenceMinutes)
 }
 
-func backupScheduleState(cfg *manmanpb.BackupConfig) string {
+func backupScheduleCadenceClass(cfg *manmanpb.BackupConfig) string {
 	if cfg != nil && cfg.Enabled {
-		return "active"
+		return "badge badge-sm badge-soft badge-success"
 	}
-	return "disabled"
+	return "badge badge-sm badge-soft badge-neutral"
 }
 
-func backupScheduleLastRun(cfg *manmanpb.BackupConfig) string {
-	if cfg == nil || cfg.LastBackupAt == 0 {
-		return "Never"
+// backupScheduleCadenceTitle spells the interval out on hover.
+func backupScheduleCadenceTitle(cfg *manmanpb.BackupConfig) string {
+	if cfg == nil || cfg.CadenceMinutes <= 0 {
+		return ""
 	}
-	return timeAgo(cfg.LastBackupAt)
+	state := "Off"
+	if cfg.Enabled {
+		state = "Enabled"
+	}
+	return fmt.Sprintf("%s, every %d minutes", state, cfg.CadenceMinutes)
+}
+
+// backupScheduleRunInFlight is a last run still pending or running; its
+// badge carries no time, as the run has not finished.
+func backupScheduleRunInFlight(b *manmanpb.Backup) bool {
+	return b.Status == "pending" || b.Status == "running"
+}
+
+func (d BackupSchedulesData) now() time.Time {
+	if d.Now.IsZero() {
+		return time.Now()
+	}
+	return d.Now
+}
+
+// unscheduledVolumeConfigs groups the unscheduled volumes by config, in
+// first-seen order.
+func unscheduledVolumeConfigs(vols []UnscheduledVolume) [][]UnscheduledVolume {
+	var out [][]UnscheduledVolume
+	index := map[int64]int{}
+	for _, v := range vols {
+		i, ok := index[v.ConfigID]
+		if !ok {
+			i = len(out)
+			index[v.ConfigID] = i
+			out = append(out, nil)
+		}
+		out[i] = append(out[i], v)
+	}
+	return out
+}
+
+// listSeparator follows item i of n in an inline list: ", " or a final ".".
+func listSeparator(i, n int) string {
+	if i == n-1 {
+		return "."
+	}
+	return ", "
+}
+
+func unscheduledVolumeLead(group []UnscheduledVolume) string {
+	if len(group) == 1 {
+		return " has a volume with no schedule: "
+	}
+	return fmt.Sprintf(" has %d volumes with no schedule: ", len(group))
 }
 
 // BackupsWorkspacePage is /backups rendered in the SPA workspace shell.
@@ -100,7 +239,7 @@ templ BackupsWorkspacePage(data BackupsWorkspaceData) {
 				}
 				<div class="ml-auto flex items-center gap-2">
 					@components.PendingIndicator(backupRunsPendingID)
-					@backupNowMenu(data.BackupNow)
+					@backupNowMenu(data.BackupNow, data.Tab)
 				</div>
 			</div>
 			<div role="tablist" class="tabs tabs-border mb-4" data-backups-tabs>
@@ -132,7 +271,7 @@ templ BackupsWorkspacePage(data BackupsWorkspaceData) {
 // backupNowMenu is the page's primary action: pick a deployment (and, when
 // its config backs up several volumes, which one) to back up now. The new
 // pending run swaps into the list with a toast.
-templ backupNowMenu(options []BackupNowOption) {
+templ backupNowMenu(options []BackupNowOption, tab BackupsTab) {
 	if len(options) == 0 {
 		<button type="button" class="btn btn-primary" disabled title="No deployment has a backup schedule" data-backup-trigger>Back up now</button>
 	} else {
@@ -142,7 +281,11 @@ templ backupNowMenu(options []BackupNowOption) {
 				<li class="menu-title">Pick a deployment</li>
 				for _, opt := range options {
 					<li>
-						@backupTriggerForm(opt.ServerGameConfigID, opt.BackupConfigID, "w-full text-left", opt.Label)
+						if tab == BackupsTabSchedules {
+							@backupTriggerToastForm(opt.ServerGameConfigID, opt.BackupConfigID, "w-full text-left", opt.Label)
+						} else {
+							@backupTriggerForm(opt.ServerGameConfigID, opt.BackupConfigID, "w-full text-left", opt.Label)
+						}
 					</li>
 				}
 			</ul>
@@ -164,6 +307,23 @@ templ backupTriggerForm(sgcID, backupConfigID int64, class, label string) {
 		<input type="hidden" name="server_game_config_id" value={ fmt.Sprint(sgcID) }/>
 		<input type="hidden" name="backup_config_id" value={ fmt.Sprint(backupConfigID) }/>
 		<input type="hidden" name="from" value={ BackupRunsFrom }/>
+		<button type="submit" class={ class }>{ label }</button>
+	</form>
+}
+
+// backupTriggerToastForm posts one trigger from the Schedules tab, which has
+// no run list to refresh: the answer is just a toast.
+templ backupTriggerToastForm(sgcID, backupConfigID int64, class, label string) {
+	<form
+		method="POST"
+		action="/backups/trigger"
+		hx-post="/backups/trigger"
+		hx-swap="none"
+		hx-indicator={ "#" + backupRunsPendingID }
+	>
+		<input type="hidden" name="server_game_config_id" value={ fmt.Sprint(sgcID) }/>
+		<input type="hidden" name="backup_config_id" value={ fmt.Sprint(backupConfigID) }/>
+		<input type="hidden" name="from" value={ BackupSchedulesFrom }/>
 		<button type="submit" class={ class }>{ label }</button>
 	</form>
 }
@@ -254,51 +414,154 @@ templ BackupRunDetailPane(data BackupRunDetailData) {
 	</aside>
 }
 
-// BackupSchedulesTab lists every volume backup schedule fleet-wide; edits
-// happen in the volumes editor that owns each schedule.
+// BackupSchedulesTab is the read-only fleet index of volume backup
+// schedules; edits happen in the volumes editor that owns each schedule.
 templ BackupSchedulesTab(data BackupSchedulesData) {
-	<div id="backup-schedules-panel" data-backup-schedules>
-		if data.Err != "" {
-			@components.Alert("error", data.Err)
-		} else if len(data.Items) == 0 {
-			@components.EmptyState("No backup schedules", "No volume has a backup schedule yet.", "", "")
-		} else {
-			<div class="bg-base-100 rounded-box border border-base-300 overflow-x-auto">
-				<table class="table">
-					<thead>
-						<tr>
-							<th>Config</th>
-							<th>Volume</th>
-							<th>Cadence</th>
-							<th>Status</th>
-							<th>Last run</th>
-							<th></th>
-						</tr>
-					</thead>
-					<tbody>
-						for _, item := range data.Items {
-							@backupScheduleRow(item)
-						}
-					</tbody>
-				</table>
-			</div>
-		}
+	<div id="backup-schedules-panel" class="card bg-base-100 border border-base-300" data-backup-schedules>
+		<div class="card-body gap-3">
+			@backupSchedulesFilterBar(data)
+			if data.Err != "" {
+				@components.Alert("error", data.Err)
+			} else if len(data.Rows) == 0 {
+				@components.EmptyState("No backup schedules", backupSchedulesEmptyMessage(data.Filter), "", "")
+			} else {
+				<div class="overflow-x-auto">
+					<table class="table table-sm" data-backup-schedules-grid>
+						<thead>
+							<tr>
+								<th>Config</th>
+								<th>Volume</th>
+								<th>Every</th>
+								<th>Pre-backup actions</th>
+								<th>Last run</th>
+								<th>Applies to</th>
+								<th></th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, row := range data.Rows {
+								@backupScheduleRow(data, row)
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+			if len(data.Unscheduled) > 0 {
+				@backupSchedulesUnscheduledWarning(data.Unscheduled)
+			}
+		</div>
 	</div>
 }
 
-templ backupScheduleRow(item *manmanpb.BackupConfigListItem) {
-	<tr data-backup-schedule-row>
-		<td>{ item.GameName } / { item.GameConfigName }</td>
-		<td>{ item.VolumeName }</td>
-		<td>{ backupScheduleCadence(item.Config) }</td>
+func backupSchedulesEmptyMessage(filter BackupSchedulesFilter) string {
+	if filter.GameConfigID > 0 || filter.State != "" {
+		return "No backup schedules match the current filters."
+	}
+	return "No volume has a backup schedule yet."
+}
+
+// backupSchedulesFilterBar is a config select that submits on change and
+// joined state chips; each keeps the other filter.
+templ backupSchedulesFilterBar(data BackupSchedulesData) {
+	<div class="flex flex-wrap items-center gap-2" data-backup-schedules-filter>
+		<form method="GET" action={ templ.SafeURL(components.BackupsURL()) }>
+			<input type="hidden" name="tab" value={ string(BackupsTabSchedules) }/>
+			<label for="backup-schedules-filter-config" class="sr-only">Config</label>
+			<select id="backup-schedules-filter-config" name="config" class="select select-sm w-48" onchange="this.form.submit()">
+				<option value="" selected?={ data.Filter.GameConfigID == 0 }>All configs</option>
+				for _, opt := range data.ConfigOptions {
+					<option value={ opt.Value } selected?={ strconv.FormatInt(data.Filter.GameConfigID, 10) == opt.Value }>{ opt.Label }</option>
+				}
+			</select>
+			if data.Filter.State != "" {
+				<input type="hidden" name="state" value={ data.Filter.State }/>
+			}
+			<noscript><button type="submit" class="btn btn-sm">Apply</button></noscript>
+		</form>
+		<div class="join" role="group" aria-label="Filter schedules by state">
+			for _, chip := range backupScheduleStateChips {
+				<a
+					class={ sessionFilterClass(chip.State == data.Filter.State) }
+					href={ templ.SafeURL(BackupSchedulesURL(backupSchedulesWithState(data.Filter, chip.State))) }
+					if chip.State == data.Filter.State {
+						aria-current="true"
+					}
+					data-schedule-state-chip={ chip.State }
+				>{ chip.Label }</a>
+			}
+		</div>
+	</div>
+}
+
+templ backupScheduleRow(data BackupSchedulesData, row BackupScheduleRow) {
+	<tr class="hover" data-backup-schedule-row={ strconv.FormatInt(row.Item.GetConfig().GetBackupConfigId(), 10) }>
 		<td>
-			@components.StatusBadge(backupScheduleState(item.Config))
+			<span class="text-base-content/70">{ row.Item.GameName } /</span>
+			<a href={ templ.SafeURL(components.ConfigPageURL(row.Item.GameId, row.Item.GameConfigId)) } class="link-hover font-semibold">{ row.Item.GameConfigName }</a>
 		</td>
-		<td>{ backupScheduleLastRun(item.Config) }</td>
+		<td>
+			{ row.Item.VolumeName }
+			if p := row.Item.GetConfig().GetBackupPath(); p != "" && p != "." {
+				<span class="font-mono text-sm text-base-content/70">{ p }</span>
+			}
+		</td>
+		<td>
+			<span class={ backupScheduleCadenceClass(row.Item.Config) } title={ backupScheduleCadenceTitle(row.Item.Config) } data-schedule-cadence>{ BackupScheduleCadence(row.Item.Config) }</span>
+		</td>
+		if row.ActionsUnavailable {
+			<td class="text-sm text-base-content/70">Unavailable</td>
+		} else if len(row.PreBackupActions) == 0 {
+			<td class="text-sm text-base-content/70">None</td>
+		} else {
+			<td class="text-sm">{ strings.Join(row.PreBackupActions, ", ") }</td>
+		}
+		<td data-schedule-last-run>
+			@backupScheduleLastRun(data, row)
+		</td>
+		if len(row.AppliesTo) == 0 {
+			<td class="text-sm text-base-content/70">Not deployed</td>
+		} else {
+			<td class="text-sm">{ strings.Join(row.AppliesTo, ", ") }</td>
+		}
 		<td class="text-right">
-			<a href={ templ.SafeURL(backupScheduleEditorURL(item)) } class="btn btn-ghost btn-xs">Edit in volumes editor</a>
+			<a href={ templ.SafeURL(backupScheduleEditorURL(row.Item)) } class="btn btn-sm btn-ghost" data-schedule-edit>Edit in config</a>
 		</td>
 	</tr>
+}
+
+// backupScheduleLastRun is the schedule's newest run as a status badge with
+// its relative time, linking to the run; a schedule with no known run but a
+// recorded last backup shows just the time.
+templ backupScheduleLastRun(data BackupSchedulesData, row BackupScheduleRow) {
+	if run := row.LastRun; run != nil {
+		<a href={ templ.SafeURL(BackupRunSelectURL(run.BackupId)) } class="flex items-center gap-2 link-hover">
+			@BackupRunStatusBadge(run.Status)
+			if !backupScheduleRunInFlight(run) {
+				<span class="text-sm text-base-content/70" title={ components.AbsoluteTime(components.UnixTime(run.CreatedAt)) }>{ components.RelativeTimeShort(components.UnixTime(run.CreatedAt), data.now()) }</span>
+			}
+		</a>
+	} else if at := row.Item.GetConfig().GetLastBackupAt(); at > 0 {
+		<span class="text-sm text-base-content/70" title={ components.AbsoluteTime(components.UnixTime(at)) }>{ components.RelativeTimeShort(components.UnixTime(at), data.now()) }</span>
+	} else {
+		<span class="text-base-content/70">Never</span>
+	}
+}
+
+// backupSchedulesUnscheduledWarning names every config volume with no
+// schedule, each linking to that volume in its volumes editor.
+templ backupSchedulesUnscheduledWarning(vols []UnscheduledVolume) {
+	<div role="alert" class="alert alert-soft alert-warning text-sm" data-backup-unscheduled>
+		<ul class="space-y-1">
+			for _, group := range unscheduledVolumeConfigs(vols) {
+				<li>
+					{ group[0].GameName } / { group[0].ConfigName }{ unscheduledVolumeLead(group) }
+					for i, v := range group {
+						<a href={ templ.SafeURL(ConfigVolumeEditorURL(v.GameID, v.ConfigID, v.VolumeID)) } class="link" data-unscheduled-volume={ strconv.FormatInt(v.VolumeID, 10) }>{ v.VolumeName }</a>{ listSeparator(i, len(group)) }
+					}
+				</li>
+			}
+		</ul>
+	</div>
 }
 
 // backupRunDownloadControl links a completed run's snapshot download, or

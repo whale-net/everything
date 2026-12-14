@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,14 @@ type fakeBackupsFleetAPIClient struct {
 	sgcsByServerID  map[int64][]*manmanpb.ServerGameConfig
 	gameConfigsByID map[int64]*manmanpb.GameConfig
 
-	backupConfigItems []*manmanpb.BackupConfigListItem
+	backupConfigItems     []*manmanpb.BackupConfigListItem
+	listBackupConfigsErr  error
+
+	// games, allGameConfigs and volumesByConfigID back the Schedules tab's
+	// unscheduled-volume lookup (ListGames, ListGameConfigs, ListGameConfigVolumes).
+	games             []*manmanpb.Game
+	allGameConfigs    []*manmanpb.GameConfig
+	volumesByConfigID map[int64][]*manmanpb.GameConfigVolume
 
 	listBackupsResp *manmanpb.ListBackupsResponse
 	listBackupsErr  error
@@ -162,7 +170,22 @@ func (f *fakeBackupsFleetAPIClient) GetGame(ctx context.Context, in *manmanpb.Ge
 	return nil, fmt.Errorf("game %d not found", in.GameId)
 }
 
+func (f *fakeBackupsFleetAPIClient) ListGames(ctx context.Context, in *manmanpb.ListGamesRequest, opts ...grpc.CallOption) (*manmanpb.ListGamesResponse, error) {
+	return &manmanpb.ListGamesResponse{Games: f.games}, nil
+}
+
+func (f *fakeBackupsFleetAPIClient) ListGameConfigs(ctx context.Context, in *manmanpb.ListGameConfigsRequest, opts ...grpc.CallOption) (*manmanpb.ListGameConfigsResponse, error) {
+	return &manmanpb.ListGameConfigsResponse{Configs: f.allGameConfigs}, nil
+}
+
+func (f *fakeBackupsFleetAPIClient) ListGameConfigVolumes(ctx context.Context, in *manmanpb.ListGameConfigVolumesRequest, opts ...grpc.CallOption) (*manmanpb.ListGameConfigVolumesResponse, error) {
+	return &manmanpb.ListGameConfigVolumesResponse{Volumes: f.volumesByConfigID[in.ConfigId]}, nil
+}
+
 func (f *fakeBackupsFleetAPIClient) ListBackupConfigs(ctx context.Context, in *manmanpb.ListBackupConfigsRequest, opts ...grpc.CallOption) (*manmanpb.ListBackupConfigsResponse, error) {
+	if f.listBackupConfigsErr != nil {
+		return nil, f.listBackupConfigsErr
+	}
 	return &manmanpb.ListBackupConfigsResponse{Items: f.backupConfigItems}, nil
 }
 
@@ -1405,3 +1428,259 @@ func TestHandleBackupsPage_SelectedFailedRunShowsRetryScheduleAndLastGood(t *tes
 	}
 }
 
+
+// --- Schedules tab (wireframe 61) ------------------------------------------
+
+// schedulesTabFixture extends the base fleet for the Schedules tab: config
+// 900 (Valheim / Survival) is deployed on Alpha and Beta with an enabled
+// hourly schedule whose newest run failed; config 901 (Rust / Creative) has
+// an off schedule that never ran; config 902 (Palworld / pvp) has none.
+func schedulesTabFixture() *fakeBackupsFleetAPIClient {
+	api := baseBackupsFleetFixture()
+	api.sgcsByServerID[20] = append(api.sgcsByServerID[20], &manmanpb.ServerGameConfig{ServerGameConfigId: 77, ServerId: 20, GameConfigId: 900, Status: "active"})
+	api.backupConfigItems = []*manmanpb.BackupConfigListItem{
+		{Config: &manmanpb.BackupConfig{BackupConfigId: 1, VolumeId: 501, CadenceMinutes: 60, BackupPath: "/data/world", Enabled: true},
+			VolumeName: "World Data", GameId: 9000, GameName: "Valheim", GameConfigId: 900, GameConfigName: "Survival"},
+		{Config: &manmanpb.BackupConfig{BackupConfigId: 2, VolumeId: 502, CadenceMinutes: 360},
+			VolumeName: "Mods", GameId: 9001, GameName: "Rust", GameConfigId: 901, GameConfigName: "Creative"},
+	}
+	api.actionsByBackupConfigID = map[int64][]*manmanpb.BackupConfigActionItem{
+		1: {{ActionId: 2, DisplayOrder: 1, Name: "say"}, {ActionId: 1, DisplayOrder: 0, Name: "save"}},
+	}
+	now := time.Now()
+	api.listBackupsResp = &manmanpb.ListBackupsResponse{Items: []*manmanpb.BackupListItem{
+		{Backup: &manmanpb.Backup{BackupId: 41, BackupConfigId: 1, VolumeId: 501, ServerGameConfigId: 55, Status: "failed", CreatedAt: now.Add(-14 * time.Minute).Unix()}},
+		{Backup: &manmanpb.Backup{BackupId: 40, BackupConfigId: 1, VolumeId: 501, ServerGameConfigId: 55, Status: "completed", CreatedAt: now.Add(-74 * time.Minute).Unix()}},
+	}}
+	api.games = []*manmanpb.Game{{GameId: 9000, Name: "Valheim"}, {GameId: 9001, Name: "Rust"}, {GameId: 9002, Name: "Palworld"}}
+	api.allGameConfigs = []*manmanpb.GameConfig{
+		{ConfigId: 900, GameId: 9000, Name: "Survival"},
+		{ConfigId: 901, GameId: 9001, Name: "Creative"},
+		{ConfigId: 902, GameId: 9002, Name: "pvp"},
+	}
+	api.volumesByConfigID = map[int64][]*manmanpb.GameConfigVolume{
+		900: {{VolumeId: 501, ConfigId: 900, Name: "World Data"}, {VolumeId: 503, ConfigId: 900, Name: "Shared mods", ReadOnly: true}},
+		901: {{VolumeId: 502, ConfigId: 901, Name: "Mods"}},
+		902: {{VolumeId: 602, ConfigId: 902, Name: "saves"}, {VolumeId: 601, ConfigId: 902, Name: "config"}},
+	}
+	return api
+}
+
+// scheduleRowHTML is the rendered row for one backup config id.
+func scheduleRowHTML(t *testing.T, body string, backupConfigID int64) string {
+	t.Helper()
+	start := strings.Index(body, fmt.Sprintf(`data-backup-schedule-row="%d"`, backupConfigID))
+	if start < 0 {
+		t.Fatalf("no schedule row for backup config %d in: %s", backupConfigID, body)
+	}
+	end := strings.Index(body[start:], "</tr>")
+	return body[start : start+end]
+}
+
+// Each schedule row carries its cadence badge, pre-backup actions in run
+// order, newest run as a status badge with relative time, the hosts its
+// config is deployed on, and an edit link onto its volume.
+func TestHandleBackupsPage_SchedulesTabRowColumns(t *testing.T) {
+	code, body := renderBackupsPageHTTP(t, schedulesTabFixture(), "tab=schedules")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", code, body)
+	}
+
+	enabled := scheduleRowHTML(t, body, 1)
+	for _, want := range []string{
+		`<span class="text-base-content/70">Valheim /</span>`,
+		`href="/games/9000/configs/900" class="link-hover font-semibold">Survival</a>`,
+		`/data/world</span>`,
+		`class="badge badge-sm badge-soft badge-success" title="Enabled, every 60 minutes" data-schedule-cadence>60m</span>`,
+		`<td class="text-sm">save, say</td>`,
+		`href="/backups?run=41"`,
+		`<span class="badge badge-sm badge-soft badge-error">Failed</span>`,
+		">14m ago</span>",
+		`<td class="text-sm">Alpha, Beta</td>`,
+		`href="/games/9000/configs/900/volumes?volume=501"`,
+		">Edit in config</a>",
+	} {
+		if !strings.Contains(enabled, want) {
+			t.Errorf("expected %q in the enabled schedule row, got: %s", want, enabled)
+		}
+	}
+	if strings.Contains(enabled, "/backups?run=40") {
+		t.Errorf("expected only the newest run as the last run, got: %s", enabled)
+	}
+
+	off := scheduleRowHTML(t, body, 2)
+	for _, want := range []string{
+		`class="badge badge-sm badge-soft badge-neutral" title="Off, every 360 minutes" data-schedule-cadence>Off</span>`,
+		`<td class="text-sm text-base-content/70">None</td>`,
+		`<span class="text-base-content/70">Never</span>`,
+		`<td class="text-sm">Beta</td>`,
+		`href="/games/9001/configs/901/volumes?volume=502"`,
+	} {
+		if !strings.Contains(off, want) {
+			t.Errorf("expected %q in the off schedule row, got: %s", want, off)
+		}
+	}
+	if !strings.Contains(body, "data-backup-trigger") || !strings.Contains(body, `name="from" value="schedules"`) {
+		t.Errorf("expected the shared Back up now on the schedules tab, posting from schedules")
+	}
+}
+
+// A schedule with no run in the recent list but a recorded last backup shows
+// just its time; a deployment-less config reads Not deployed; a failed
+// action lookup reads Unavailable.
+func TestHandleBackupsPage_SchedulesTabFallbacks(t *testing.T) {
+	api := schedulesTabFixture()
+	api.listBackupsResp = &manmanpb.ListBackupsResponse{}
+	api.backupConfigItems[1].Config.LastBackupAt = time.Now().Add(-3 * time.Hour).Unix()
+	api.sgcsByServerID[20] = api.sgcsByServerID[20][1:]
+	api.listBackupConfigActionsErr = fmt.Errorf("boom")
+
+	_, body := renderBackupsPageHTTP(t, api, "tab=schedules")
+	off := scheduleRowHTML(t, body, 2)
+	for _, want := range []string{">3h ago</span>", `<td class="text-sm text-base-content/70">Not deployed</td>`, `<td class="text-sm text-base-content/70">Unavailable</td>`} {
+		if !strings.Contains(off, want) {
+			t.Errorf("expected %q in the row, got: %s", want, off)
+		}
+	}
+	if strings.Contains(off, "badge-error") || strings.Contains(off, "/backups?run=") {
+		t.Errorf("expected no run badge without a known run, got: %s", off)
+	}
+}
+
+// The config select and state chips narrow the rows, keep each other, and
+// mark the active choice.
+func TestHandleBackupsPage_SchedulesTabFilters(t *testing.T) {
+	cases := []struct {
+		query     string
+		wantRows  []int64
+		wantChip  string
+		wantValue string
+	}{
+		{"tab=schedules", []int64{1, 2}, "", ""},
+		{"tab=schedules&state=enabled", []int64{1}, "enabled", ""},
+		{"tab=schedules&state=off", []int64{2}, "off", ""},
+		{"tab=schedules&config=901", []int64{2}, "", "901"},
+		{"tab=schedules&config=900&state=off", nil, "off", "900"},
+		{"tab=schedules&state=bogus", []int64{1, 2}, "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.query, func(t *testing.T) {
+			_, body := renderBackupsPageHTTP(t, schedulesTabFixture(), tc.query)
+			for _, id := range []int64{1, 2} {
+				want := slices.Contains(tc.wantRows, id)
+				if got := strings.Contains(body, fmt.Sprintf(`data-backup-schedule-row="%d"`, id)); got != want {
+					t.Errorf("row %d shown = %v, want %v", id, got, want)
+				}
+			}
+			if len(tc.wantRows) == 0 && !strings.Contains(body, "No backup schedules match the current filters.") {
+				t.Errorf("expected the filtered empty state, got: %s", body)
+			}
+			if !strings.Contains(body, fmt.Sprintf(`aria-current="true" data-schedule-state-chip="%s"`, tc.wantChip)) {
+				t.Errorf("expected chip %q active, got: %s", tc.wantChip, body)
+			}
+			if tc.wantValue != "" && !strings.Contains(body, fmt.Sprintf(`<option value="%s" selected>`, tc.wantValue)) {
+				t.Errorf("expected config %s selected, got: %s", tc.wantValue, body)
+			}
+			if tc.wantValue != "" && tc.wantChip != "" {
+				if !strings.Contains(body, fmt.Sprintf(`<input type="hidden" name="state" value="%s">`, tc.wantChip)) {
+					t.Errorf("expected the config select to carry the state filter")
+				}
+				if !strings.Contains(body, fmt.Sprintf(`href="/backups?config=%s&amp;state=&amp;tab=schedules"`, tc.wantValue)) &&
+					!strings.Contains(body, fmt.Sprintf(`href="/backups?config=%s&amp;tab=schedules"`, tc.wantValue)) {
+					t.Errorf("expected the All chip to keep the config filter, got: %s", body)
+				}
+			}
+		})
+	}
+	_, body := renderBackupsPageHTTP(t, schedulesTabFixture(), "tab=schedules")
+	for _, want := range []string{`<option value="901">Rust / Creative</option>`, `<option value="900">Valheim / Survival</option>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected config option %q, got: %s", want, body)
+		}
+	}
+	if strings.Index(body, "Rust / Creative</option>") > strings.Index(body, "Valheim / Survival</option>") {
+		t.Errorf("expected config options sorted by label")
+	}
+}
+
+// Every writable volume without a schedule is listed under its config, each
+// linking to that volume in the volumes editor; scheduled and read-only
+// volumes are not.
+func TestHandleBackupsPage_SchedulesTabWarnsUnscheduledVolumes(t *testing.T) {
+	_, body := renderBackupsPageHTTP(t, schedulesTabFixture(), "tab=schedules")
+	start := strings.Index(body, "data-backup-unscheduled")
+	if start < 0 {
+		t.Fatalf("expected the unscheduled-volume warning, got: %s", body)
+	}
+	warning := body[start : start+strings.Index(body[start:], "</div>")]
+	for _, want := range []string{
+		"Palworld / pvp has 2 volumes with no schedule: ",
+		`<a href="/games/9002/configs/902/volumes?volume=601" class="link" data-unscheduled-volume="601">config</a>, `,
+		`<a href="/games/9002/configs/902/volumes?volume=602" class="link" data-unscheduled-volume="602">saves</a>.`,
+	} {
+		if !strings.Contains(warning, want) {
+			t.Errorf("expected %q in the warning, got: %s", want, warning)
+		}
+	}
+	for _, unwanted := range []string{"volume=501", "volume=502", "volume=503", "Shared mods"} {
+		if strings.Contains(warning, unwanted) {
+			t.Errorf("expected %q absent from the warning, got: %s", unwanted, warning)
+		}
+	}
+
+	_, filtered := renderBackupsPageHTTP(t, schedulesTabFixture(), "tab=schedules&config=901")
+	if strings.Contains(filtered, "data-backup-unscheduled") {
+		t.Errorf("expected no warning for a config whose volumes are all scheduled")
+	}
+}
+
+func TestHandleBackupsPage_SchedulesTabListErrorShowsAlert(t *testing.T) {
+	api := schedulesTabFixture()
+	api.listBackupConfigsErr = status.Error(codes.Unavailable, "down")
+	code, body := renderBackupsPageHTTP(t, api, "tab=schedules")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	if !strings.Contains(body, "Failed to load backup schedules. Try again.") || strings.Contains(body, "data-backup-schedule-row") {
+		t.Errorf("expected an inline error and no rows, got: %s", body)
+	}
+}
+
+// Back up now on the Schedules tab triggers the run and answers with a toast
+// and nothing to swap; without htmx it redirects to the runs.
+func TestHandleBackupTrigger_FromSchedules(t *testing.T) {
+	post := func(api *fakeBackupsFleetAPIClient, htmx bool) *httptest.ResponseRecorder {
+		form := url.Values{"server_game_config_id": {"55"}, "backup_config_id": {"1"}, "from": {"schedules"}}
+		req := httptest.NewRequest(http.MethodPost, "/backups/trigger", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if htmx {
+			req.Header.Set("HX-Request", "true")
+		}
+		w := httptest.NewRecorder()
+		newBackupsFleetTestApp(api).handleBackupTrigger(w, req)
+		return w
+	}
+
+	api := schedulesTabFixture()
+	w := post(api, true)
+	if w.Code != http.StatusNoContent || w.Body.Len() != 0 {
+		t.Errorf("status = %d body %q, want 204 with no body", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("HX-Trigger"); !strings.Contains(got, "Backup started.") || !strings.Contains(got, `"success"`) {
+		t.Errorf("expected a success toast, got HX-Trigger %q", got)
+	}
+	if req := api.lastTriggerBackupReq; req == nil || req.ServerGameConfigId != 55 || req.BackupConfigId != 1 {
+		t.Errorf("expected TriggerBackup(55, 1), got %+v", req)
+	}
+
+	if w := post(schedulesTabFixture(), false); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/backups" {
+		t.Errorf("non-htmx: status = %d location %q, want 303 /backups", w.Code, w.Header().Get("Location"))
+	}
+
+	api = schedulesTabFixture()
+	api.triggerBackupErr = status.Error(codes.FailedPrecondition, "deployment is not running")
+	w = post(api, true)
+	if w.Code != http.StatusConflict || w.Header().Get("HX-Reswap") != "none" || !strings.Contains(w.Header().Get("HX-Trigger"), `"error"`) {
+		t.Errorf("expected a 409 error toast with no swap, got %d headers %v", w.Code, w.Header())
+	}
+}
