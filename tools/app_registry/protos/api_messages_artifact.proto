@@ -164,6 +164,56 @@ message RecordFirmwareArtifactResponse {
   bool already_recorded = 3;
 }
 
+// Full recorded provenance of one firmware artifact. image_sha256 is the
+// image's own bare-hex hash, independent of artifact.digest.
+message FirmwareArtifact {
+  Artifact artifact = 1;
+  string owner = 2;
+  int64 build_number = 3;
+  string git_commit = 4;
+  string signature_digest = 5;
+  string key_slot_id = 6;
+  string channel = 7;
+  string hardware_target = 8;
+  int64 image_size = 9;
+  optional string trust_anchor_marker = 10;
+  string image_sha256 = 11;
+  string storage_bucket = 12;
+  string storage_key = 13;
+}
+
+message GetFirmwareArtifactRequest {
+  oneof key {
+    FirmwareBuildKey build = 1;
+    // Bare-hex sha256 of the signed image.
+    string image_sha256 = 2;
+  }
+}
+
+message FirmwareBuildKey {
+  // "<domain>/<app>".
+  string owner = 1;
+  int64 build_number = 2;
+}
+
+message GetFirmwareArtifactResponse {
+  FirmwareArtifact firmware = 1;
+}
+
+message ListFirmwareArtifactsRequest {
+  // "<domain>/<app>".
+  string owner = 1;
+  // Exclusive cursor: only builds numbered above this are returned.
+  int64 after_build_number = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+}
+
+message ListFirmwareArtifactsResponse {
+  repeated FirmwareArtifact firmware = 1;
+  string next_page_token = 2;
+}
+
 message RecordArtifactResponse {
   Artifact artifact = 1;
   bool already_recorded = 2;

@@ -64,6 +64,12 @@ service ArtifactRegistry {
   // there is no amend RPC.
   rpc RecordFirmwareArtifact(RecordFirmwareArtifactRequest) returns (RecordFirmwareArtifactResponse);
 
+  // Reads of recorded firmware provenance. Role: any authenticated caller.
+  // Responses carry durable bucket+key locations, never presigned URLs.
+  rpc GetFirmwareArtifact(GetFirmwareArtifactRequest) returns (GetFirmwareArtifactResponse);
+  // Records of an app with build_number > after_build_number, ascending.
+  rpc ListFirmwareArtifacts(ListFirmwareArtifactsRequest) returns (ListFirmwareArtifactsResponse);
+
   // FR8 (issue #923): writes one app_build_log row, unconditionally, for a
   // single owner (app or chart) -- ci.yml's reconcile-app-registry job
   // calls this once per discovered app/chart after RecordBuild and after

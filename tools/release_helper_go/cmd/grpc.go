@@ -336,6 +336,14 @@ func (f *FakeArtifactRegistryClient) RecordFirmwareArtifact(ctx context.Context,
 	return &pb.RecordFirmwareArtifactResponse{Artifact: &pb.Artifact{ArtifactId: "test-artifact-id"}, BuildNumber: in.BuildNumber}, nil
 }
 
+func (f *FakeArtifactRegistryClient) GetFirmwareArtifact(ctx context.Context, in *pb.GetFirmwareArtifactRequest, opts ...grpc.CallOption) (*pb.GetFirmwareArtifactResponse, error) {
+	return &pb.GetFirmwareArtifactResponse{Firmware: &pb.FirmwareArtifact{}}, nil
+}
+
+func (f *FakeArtifactRegistryClient) ListFirmwareArtifacts(ctx context.Context, in *pb.ListFirmwareArtifactsRequest, opts ...grpc.CallOption) (*pb.ListFirmwareArtifactsResponse, error) {
+	return &pb.ListFirmwareArtifactsResponse{}, nil
+}
+
 func (f *FakeArtifactRegistryClient) BeginPublish(ctx context.Context, in *pb.BeginPublishRequest, opts ...grpc.CallOption) (*pb.BeginPublishResponse, error) {
 	f.BeginPublishCalls = append(f.BeginPublishCalls, in)
 	if f.BeginPublishFn != nil {
