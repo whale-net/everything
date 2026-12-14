@@ -86,7 +86,8 @@ func statusDimmed(status string) bool {
 }
 
 // StatusDotClass is the dot colour for a status; stopped and never-deployed
-// rows are dimmed.
+// rows are dimmed. Unmapped statuses use a muted base-content dot, since
+// bg-neutral vanishes on the dark themes.
 func StatusDotClass(status string) string {
 	base := "inline-block size-2 shrink-0 rounded-full "
 	if statusDimmed(status) {
@@ -102,7 +103,7 @@ func StatusDotClass(status string) string {
 	case "primary":
 		return base + "bg-primary"
 	default:
-		return base + "bg-neutral"
+		return base + "bg-base-content/70"
 	}
 }
 

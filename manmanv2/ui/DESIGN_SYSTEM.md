@@ -1,512 +1,391 @@
 # ManMan V2 Design System
 
-**Professional + Gaming Aesthetic**  
-A cohesive design language combining clean business-focused UI with vibrant, energetic accents.
+How operator pages in `manmanv2/ui` are built: daisyUI 5 on
+`libs/go/htmxui`, htmx 4, and the shared components in
+`manmanv2/ui/components`. Layout and copy come from the wireframes in
+`manmanv2/ui/design/wireframes-spa/`; this doc covers the building blocks.
+
+The general rules for every htmx app in the repo (layout archetypes, quality
+floor, confirmations) live in the `design-htmx-ui` skill. This doc adds the
+manmanv2 specifics.
 
 ---
 
-## Color Palette
+## Principles
 
-### Primary Colors
-
-| Color | Usage | Tailwind Classes | Hex |
-|-------|-------|------------------|-----|
-| **Indigo** | Main actions, links, focus states | `indigo-600/700` | #4f46e5 / #4338ca |
-| **Success (Green)** | Confirmations, success states | `green-600/700` | #16a34a / #15803d |
-| **Danger (Red)** | Destructive actions, errors | `red-600/700` | #dc2626 / #b91c1c |
-| **Warning (Yellow)** | Warnings, pending states | `yellow-500/600` | #eab308 / #ca8a04 |
-| **Neutral (Slate)** | Secondary actions, text, borders | `slate-600/700/800` | #475569 / #334155 / #1e293b |
-
----
-
-## Component Patterns
-
-### Navigation Bar
-
-**Dark slate in all themes** (including light mode) — this is the "gaming
-accent" against the otherwise business-like UI:
-
-```html
-<nav class="bg-slate-800 dark:bg-slate-900 shadow-lg sticky top-0 z-50">
-```
-
-- Link hover states use `bg-slate-700`
-- Collapses to a dropdown menu on narrow viewports (a daisyUI
-  `dropdown`/`dropdown-content` pair, the same focus-driven pattern the
-  shared theme switcher uses — no JS toggle needed)
-- Implementation: `Layout()` in `components/layout.templ`, built on the
-  shared `htmxui.Shell` (`libs/go/htmxui`) — see "Future Direction:
-  daisyUI" below for how this landed
+- **daisyUI semantic classes only.** `btn-primary`, `badge-warning`,
+  `bg-base-100`, `text-base-content/70`, `border-base-300`. No raw Tailwind
+  palette utilities (`bg-<hue>-<shade>`, `text-<hue>-<shade>`, dark-variant
+  pairs), no arbitrary-value sizes, no hand-written CSS in the app. If a
+  colour is wrong in a theme, fix it in `libs/go/htmxui/themes.css`.
+- **One primary object and one primary action per page.** Statuses render
+  as badges. Users never type IDs; pick from a list.
+- **Mutations swap in place.** No full-page reloads after a POST; the
+  response re-renders the affected fragment and reports through a toast.
+- **Reuse before you build.** If a component below covers the case, use it.
+  Add a new shared component only when two pages need it.
+- **Sentence case everywhere.** No uppercase eyebrow labels (`uppercase` is
+  banned by the lint).
 
 ---
 
-### Page Headers
+## Colour and Themes
 
-Every page opens with a plain header: title, status badge (if the object has
-one), and the primary action. Detail pages add breadcrumbs above it. No
-gradient hero banners. Decorative gradients are banned across apps (see the
-`design-htmx-ui` skill).
+Themes are `light`, `night` and `oled` (plus the `sunset` proof of concept),
+defined once in `libs/go/htmxui/themes.css` and switched by
+`htmxui.ThemeSwitcher`, which sets `data-theme` on `<html>`. Switching is
+instant; there is no reload.
 
-**Legacy:** `components.HeroHeader` (the indigo→purple gradient hero) is still
-used on section pages. Replace it with a plain page header when you touch the
-page, and don't add new uses.
+| Role | Class family | Meaning |
+|------|--------------|---------|
+| `primary` (indigo) | `btn-primary`, `badge-primary`, `bg-primary` | The page's main action; deployed/scheduled |
+| `success` (green) | `badge-success`, `bg-success` | Running, healthy, succeeded |
+| `warning` (yellow) | `badge-warning`, `bg-warning` | Needs attention, safe to ignore for now; transitional states |
+| `error` (red) | `btn-error`, `badge-error`, `bg-error` | Cannot be ignored, or unsafe to click casually |
+| `accent` (cyan) | `badge-accent` | A deployment override: where a value lives, not a problem |
+| `neutral` / `base-*` | `bg-base-100/200/300`, `text-base-content` | Surfaces, borders, body text |
 
----
+- Surfaces: `bg-base-200` page, `bg-base-100` cards, `border-base-300`
+  borders.
+- Secondary text: `text-base-content/70`; empty values: `text-base-content/60`.
+- `bg-neutral` is the near-black sidebar colour on the dark themes. Do not
+  use it for dots or badges that must be seen on a card.
+- Night and oled use OKLCH with semantic colours around 70-85% lightness,
+  so solid fills take dark text. Type is one sans and one mono family on a
+  compressed scale with a 13px floor (`text-xs`).
 
-### Buttons
-
-**Templ Component**: `@components.Button(components.ButtonProps{...})`
-
-#### Primary (Indigo)
-**Usage**: Create, Edit, View, Manage, Configure
-
-```templ
-@components.Button(components.ButtonProps{
-    Text: "Primary Action",
-    Variant: "primary",
-    URL: "/action",
-})
-```
-
-#### Success (Green)
-**Usage**: Start, Deploy, Save, Confirm, Enable
-
-```templ
-@components.Button(components.ButtonProps{
-    Text: "Start Session",
-    Variant: "success",
-    URL: "/start",
-})
-```
-
-#### Danger (Red)
-**Usage**: Delete, Stop, Force, Remove, Disable
-
-```templ
-@components.Button(components.ButtonProps{
-    Text: "Delete",
-    Variant: "danger",
-    URL: "/delete",
-})
-```
-
-#### Secondary (Slate)
-**Usage**: Cancel, Back, Close, Dismiss
-
-```templ
-@components.Button(components.ButtonProps{
-    Text: "Cancel",
-    Variant: "secondary",
-    URL: "/back",
-})
-```
-
-**Raw HTML** (if not using component):
-```html
-<!-- Primary -->
-<button class="inline-flex items-center justify-center px-4 py-2 min-h-[44px] bg-indigo-600 hover:bg-indigo-700 text-white font-medium rounded-md transition-colors">
-    Primary Action
-</button>
-
-<!-- Success -->
-<button class="inline-flex items-center justify-center px-4 py-2 min-h-[44px] bg-green-600 hover:bg-green-700 text-white font-medium rounded-md transition-colors">
-    Start / Save
-</button>
-
-<!-- Danger -->
-<button class="inline-flex items-center justify-center px-4 py-2 min-h-[44px] bg-red-600 hover:bg-red-700 text-white font-medium rounded-md transition-colors">
-    Delete / Stop
-</button>
-
-<!-- Secondary -->
-<button class="inline-flex items-center justify-center px-4 py-2 min-h-[44px] bg-slate-600 hover:bg-slate-700 text-white font-medium rounded-md transition-colors">
-    Cancel / Back
-</button>
-
-<!-- Small Button -->
-<button class="inline-flex items-center justify-center px-3 py-1.5 min-h-[36px] bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-md transition-colors">
-    Small Action
-</button>
-```
+Theme-specific fixes go in `themes.css` as variable overrides (see the
+`.badge-soft.badge-neutral` and `.badge-soft.badge-warning` rules there).
+Keep every per-theme block defining the same variable keys; the parity
+test in `libs/go/htmxui/htmxui_test.go` enforces it.
 
 ---
 
-### Badges
+## Buttons
 
-**Templ Component**: `@components.Badge(status, text)`
+Plain daisyUI classes, or `htmxui.Button` when you want the variant typed.
 
-#### Status Badge Colors
-
-| Status | Color | Variant |
-|--------|-------|---------|
-| Active, Running, Online, Success | Green | `"success"` |
-| Pending, Starting, Stopping, Warning | Yellow | `"warning"` |
-| Error, Crashed, Failed, Danger | Red | `"danger"` |
-| Info, Deployed, Primary | Indigo | `"primary"` |
-| Inactive, Stopped, Offline, Secondary | Slate | `"secondary"` |
+| Action | Classes |
+|--------|---------|
+| The page's primary action (Create, Save, Deploy, Start) | `btn btn-primary` |
+| Destructive or disruptive (Delete, Stop) | `btn btn-error` |
+| Secondary actions (Restart, Cancel, Back, Discard) | `btn btn-ghost` or `btn` |
+| Compact in-row actions | add `btn-sm` |
 
 ```templ
-@components.Badge("running", "")        // Uses status text
-@components.Badge("success", "Active")  // Custom text
+<button type="submit" class="btn btn-primary">Save</button>
+@htmxui.Button(htmxui.ButtonError, htmxui.ButtonSizeSM, false, templ.Attributes{"type": "submit"}) {
+	Stop
+}
 ```
 
-**Raw HTML**:
-```html
-<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
-    Active
+- At most one `btn-primary` in view per scope.
+- Destructive actions confirm first: `hx-confirm` for single actions (as
+  `DeploymentHeader` does), `htmxui.Confirm` for a danger zone at the bottom
+  of the page.
+- `btn-xs` is banned; `btn-sm` is the smallest size. `themes.css` already
+  sets the touch-target height for `.btn`.
+
+---
+
+## Badges and Status
+
+Use the shared status helpers for every status a page shows (game, config,
+deployment, session, backup, host). Never print a raw enum.
+
+| Component | Use for |
+|-----------|---------|
+| `StatusBadge(status)` | A status as a sentence-case `badge-sm badge-soft` badge |
+| `StatusBadgeClass(status)` | The badge classes when you need your own element |
+| `StatusLabel(status)` | Just the label: `never_deployed` becomes "Never deployed" |
+| `StatusDot(status)` / `StatusDotClass` | A small dot for tree rows and the top bar |
+| `SourceBadge(src)` | Where a setting comes from: Game default, Config, Deployment override |
+| `RestartBadge(state)` | Pending-restart label, variant and tooltip |
+
+Tone mapping (`statusTone` in `components/status_badge.templ`):
+
+| Tone | Statuses |
+|------|----------|
+| success | running, active, online, succeeded, completed, ready, healthy, installed |
+| warning | pending, starting, stopping, queued, in progress, installing, draining, restarting |
+| error | crashed, failed, error, lost, unhealthy, expired, validation error, no host available |
+| primary | deployed, scheduled, started |
+| neutral | anything else |
+
+Dots for stopped, never-deployed, offline and inactive rows are dimmed
+(`bg-base-content opacity-40`). Unmapped statuses get a muted
+`bg-base-content/70` dot so they stay visible on every theme.
+
+```templ
+@components.StatusBadge(session.GetStatus())
+<span class="flex items-center gap-2">
+	@components.StatusDot(dep.Status)
+	{ dep.Name }
 </span>
 ```
 
----
-
-### Danger Zones
-
-**Usage**: Delete game, Delete config, Delete SGC, Stop session  
-**Location**: Always at bottom of page  
-**Pattern**: Red-bordered section with inline confirmation
-
-```html
-<div x-data="{ confirmDelete: false }" class="bg-white dark:bg-slate-800 rounded-lg shadow-md border-2 border-red-200 dark:border-red-900 overflow-hidden mt-8">
-    <div class="bg-red-50 dark:bg-red-900/20 px-6 py-4 border-b-2 border-red-200 dark:border-red-900">
-        <h3 class="text-lg font-semibold text-red-900 dark:text-red-200">⚠️ Danger Zone</h3>
-    </div>
-    <div class="p-6">
-        <div class="mb-4">
-            <h4 class="text-base font-semibold text-slate-900 dark:text-white mb-2">Delete Resource</h4>
-            <p class="text-sm text-slate-600 dark:text-slate-400 mb-4">
-                This will permanently delete the resource and all associated data. This action cannot be undone.
-            </p>
-        </div>
-        <div x-show="!confirmDelete">
-            <button @click="confirmDelete = true" class="inline-flex items-center justify-center px-4 py-2 min-h-[44px] bg-red-600 hover:bg-red-700 text-white font-medium rounded-md transition-colors">
-                Delete Resource
-            </button>
-        </div>
-        <div x-show="confirmDelete" class="flex items-center gap-3">
-            <span class="text-sm font-medium text-slate-900 dark:text-white">Are you sure?</span>
-            <form method="POST" action="/delete" class="inline">
-                <button type="submit" class="inline-flex items-center justify-center px-4 py-2 min-h-[44px] bg-red-600 hover:bg-red-700 text-white font-medium rounded-md transition-colors">
-                    Yes, Delete
-                </button>
-            </form>
-            <button @click="confirmDelete = false" class="inline-flex items-center justify-center px-4 py-2 min-h-[44px] bg-slate-600 hover:bg-slate-700 text-white font-medium rounded-md transition-colors">
-                Cancel
-            </button>
-        </div>
-    </div>
-</div>
-```
-
-**Requirements**:
-- Use Alpine.js for inline confirmation (`x-data`, `x-show`, `@click`)
-- Include clear consequence messaging
-- State when actions cannot be undone
-- Always use red color scheme
+For other badges use `badge badge-sm` with a semantic colour, soft
+(`badge-soft`) for status-like tags. Counts that demand attention use solid
+`badge-error` (see `SectionBadge`).
 
 ---
 
-### Cards
+## Time
 
-#### Standard Card
+| Component | Use for |
+|-----------|---------|
+| `TimeAgo(t)` | Relative time ("5 min ago") with the absolute time on hover; zero renders "Never" |
+| `TimeAgoUnix(sec)` | `TimeAgo` for a proto unix-seconds field |
+| `RelativeTime(t, now)` / `AbsoluteTime(t)` | The same strings for your own markup |
+| `HumanDuration(d)` | Uptimes and run lengths: "2 h 14 min" |
 
-```html
-<div class="bg-white dark:bg-slate-800 rounded-lg shadow-md p-6 mb-6 border border-gray-200 dark:border-slate-700">
-    <p class="text-slate-700 dark:text-slate-300">Card content</p>
-</div>
+```templ
+<td>@components.TimeAgoUnix(session.GetStartedAt())</td>
 ```
 
-#### Card with Header
-
-```html
-<div class="bg-white dark:bg-slate-800 rounded-lg shadow-md border border-gray-200 dark:border-slate-700 mb-6 overflow-hidden">
-    <div class="flex justify-between items-center p-4 border-b border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-900">
-        <h2 class="text-lg font-semibold text-slate-900 dark:text-white">Card Title</h2>
-        <button class="inline-flex items-center justify-center px-3 py-1.5 min-h-[36px] bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-md transition-colors">
-            Action
-        </button>
-    </div>
-    <div class="p-6">
-        <p class="text-slate-700 dark:text-slate-300">Card content</p>
-    </div>
-</div>
-```
+Never format times with Go's default layouts or `time.Duration.String()`.
 
 ---
 
-### Forms
+## Fields
 
-#### Text Input
+Every form field is one of the shared field components, driven by
+`components.Field` (label, name, typed value, hint, error, placeholder,
+required/disabled, mono, number bounds). Each renders a daisyUI 5
+`fieldset` with a `fieldset-legend`, a full-width control, and a hint or
+error line beneath.
 
-```html
-<div class="mb-4">
-    <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Label</label>
-    <input type="text" class="w-full px-3 py-2 min-h-[44px] border border-gray-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
-</div>
+| Component | Control |
+|-----------|---------|
+| `TextField(f)` | Single-line input (`InputType` for password, url, ...) |
+| `NumberField(f)` | Numeric input bounded by `Min`/`Max`/`Step` |
+| `SelectField(f, options)` | Select from `[]SelectOption` |
+| `TextareaField(f, rows)` | Multi-line text |
+| `ToggleField(f, checked)` | On/off toggle |
+| `RadioCards(f, options)` | A few mutually exclusive choices with descriptions |
+
+```templ
+@components.TextField(components.Field{
+	Label: "Name",
+	Name:  "name",
+	Value: form.Name,
+	Hint:  "Shown in the Games tree.",
+	Error: errs["name"],
+})
 ```
 
-#### Select
-
-```html
-<div class="mb-4">
-    <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Select</label>
-    <select class="w-full px-3 py-2 min-h-[44px] border border-gray-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
-        <option>Option 1</option>
-    </select>
-</div>
-```
-
-#### Textarea
-
-```html
-<div class="mb-4">
-    <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Description</label>
-    <textarea rows="3" class="w-full px-3 py-2 border border-gray-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
-</div>
-```
+`Value` is the typed value, re-rendered as-is, so a rejected draft keeps
+what the operator entered. `Error` replaces `Hint` and marks the control
+invalid. Do not hand-roll `form-control`/`label-text` markup; those classes
+are banned.
 
 ---
 
-### Tables
+## Editors and Save Safety
 
-```html
-<div class="bg-white dark:bg-slate-800 rounded-lg shadow-md border border-gray-200 dark:border-slate-700 overflow-hidden">
-    <div class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-gray-200 dark:divide-slate-700">
-            <thead class="bg-gray-50 dark:bg-slate-900">
-                <tr>
-                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Name</th>
-                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Status</th>
-                    <th scope="col" class="px-6 py-3 text-right text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Actions</th>
-                </tr>
-            </thead>
-            <tbody class="bg-white dark:bg-slate-800 divide-y divide-gray-200 dark:divide-slate-700">
-                <tr class="hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors">
-                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-slate-900 dark:text-white">Item Name</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">Active</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-right text-sm">
-                        <button class="inline-flex items-center justify-center px-3 py-1.5 min-h-[36px] bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-md transition-colors">
-                            View
-                        </button>
-                    </td>
-                </tr>
-            </tbody>
-        </table>
-    </div>
-</div>
+Every editor follows the save-safety model in
+`design/wireframes-spa/SAVE_SAFETY.md`: drafts post as a whole, saves carry
+the version they were loaded from, and a stale save becomes a conflict
+rather than an overwrite.
+
+| Component | Role |
+|-----------|------|
+| `EditorFrame(EditorFrameData)` | Wraps one scope's form: hidden version, unsaved bar, validation, failed-save and conflict alerts |
+| `EditorLayout(EditorLayoutData)` | Master/detail: ordered item list on the left, the selected item's form on the right |
+| `OrderedList(OrderedListData, items)` | Rows with add, reorder (buttons and Alt+Arrow) and remove; lists may nest |
+| `UnsavedBar`, `ValidationErrors`, `SaveFailedAlert`, `ConflictAlert` | Rendered by `EditorFrame` from its `State` |
+| `EditorLeaveGuard(scope)` | Prompts before leaving with a dirty draft |
+
+`EditorFrameData.State` is one of `EditorClean`, `EditorDirty`,
+`EditorInvalid`, `EditorSaveFailed`, `EditorConflict`.
+
+```templ
+@components.EditorFrame(frame) {
+	@components.EditorLayout(components.EditorLayoutData{
+		ID:       "volumes",
+		Title:    "Volumes",
+		Items:    items, // []EditorItem, each with its Detail form
+		Selected: selected,
+		List:     components.OrderedListData{Name: "volume", AddLabel: "Add volume", Reorder: true, Remove: true, ItemNoun: "volume"},
+	})
+}
 ```
+
+- List ops post the whole draft as `op=<list>:<kind>[:<index>]`; handlers
+  decode them with `ParseListOp` and apply them with `ApplyListOp`.
+- Every item's fields stay in the form, so switching items never loses the
+  draft. Mark items `Invalid` or `Muted` rather than dropping them.
+- Server handlers live in `editor_save.go`; follow an existing editor
+  (`handlers_config_volumes_editor.go`) rather than inventing a new flow.
 
 ---
 
-### Alerts / Banners
+## Tree Rows
 
-#### Info Banner
+`TreeView(label)` wraps a nested tree and keeps exactly one row selected;
+`TreeRow(TreeRowData)` renders one row with slots for `Label`, `Detail` and
+`Action`, a status dot from `Status`, and its children one guide line
+deeper. Used by the Games tree (game > config > deployment) and Workshop
+(library > addon).
 
-```html
-<div class="mb-4 p-4 bg-indigo-50 dark:bg-indigo-900/20 border-l-4 border-indigo-500 dark:border-indigo-400 rounded">
-    <p class="text-sm text-indigo-900 dark:text-indigo-200">Info message here</p>
-</div>
+```templ
+@components.TreeView("Games") {
+	@components.TreeRow(components.TreeRowData{
+		ID: "game-7", Href: components.GamePageURL(7),
+		Expandable: true, Label: gameLabel(g),
+	}) {
+		@components.TreeRow(components.TreeRowData{ID: "cfg-12", Depth: 1, Status: "running", Label: cfgLabel(c)})
+	}
+}
 ```
 
-#### Warning Banner
+Selection uses `border-primary bg-primary/10` with `aria-current`; do not
+add your own highlight classes.
 
-```html
-<div class="mb-4 p-4 bg-yellow-50 dark:bg-yellow-900/20 border-l-4 border-yellow-400 rounded">
-    <p class="text-sm text-yellow-900 dark:text-yellow-200">Warning message here</p>
-</div>
-```
+---
 
-#### Error Banner
+## Deployment Header and Rail
 
-```html
-<div class="mb-4 p-4 bg-red-50 dark:bg-red-900/20 border-l-4 border-red-500 dark:border-red-400 rounded">
-    <p class="text-sm text-red-900 dark:text-red-200">Error message here</p>
+Every deployment-scoped page opens with the same header and right rail.
+
+- `DeploymentHeader(DeploymentHeaderData)` — `LevelPath` breadcrumb, name,
+  `StatusBadge`, connect address while running, optional password reveal,
+  and the primary actions for the current status
+  (`DeploymentHeaderActions`: Deploy, Start, or Restart + Stop). Actions
+  post with `from=deployment-header` (`DeploymentHeaderFrom`), and the
+  handler re-renders the header in place (`DeploymentHeaderID`) plus a
+  toast.
+- `DeploymentRail(DeploymentRailData)` — live status, server and config,
+  live session uptime, last backup, and quick links filtered by role
+  (`DeploymentQuickLinks`, `VisibleQuickLinks`; admin-only links hide for
+  everyone else).
+- `LevelPath(items)` / `LevelDot(level)` — the Games > game > config >
+  deployment path and per-level dots, usable outside the header.
+
+```templ
+<div class="grid gap-6 lg:grid-cols-[1fr_18rem]">
+	<div>
+		@components.DeploymentHeader(header)
+		<!-- tab content -->
+	</div>
+	@components.DeploymentRail(rail)
 </div>
 ```
 
 ---
 
-## Typography & Spacing
+## Workspace Shell and Top Bar
 
-### Headings
+`WorkspaceLayout(WorkspaceData)` is the one page shell: a left sidebar
+(Games, Activity, Servers, Backups, Workshop) and a top bar with jump
+search, fleet counts, theme switcher and user menu. Every page renders in
+it; set `Active` to the page's `WorkspaceSection`.
 
-- **H1**: `text-2xl md:text-3xl font-bold text-slate-900 dark:text-white`
-- **H2**: `text-xl font-semibold text-slate-900 dark:text-white`
-- **H3**: `text-lg font-semibold text-slate-900 dark:text-white`
+```templ
+@components.WorkspaceLayout(components.WorkspaceData{Layout: layout, Active: components.SectionGames}) {
+	<!-- page body -->
+}
+```
 
-### Body Text
+- `JumpSearch` / `JumpResults` — the "/" jump box; results come from
+  `ShellSearchPath`.
+- `ShellCounts` — running and crashed deployment counts, each linking to
+  the filtered Games tree.
+- `SectionBadge` — a sidebar item's attention count. `ShellStatusFragment`
+  refreshes the counts and swaps every badge out of band.
+- When `Status` is nil the counts load lazily from `ShellStatusPath`.
 
-- **Primary**: `text-slate-700 dark:text-slate-300`
-- **Secondary**: `text-slate-600 dark:text-slate-400`
-- **Muted**: `text-slate-500 dark:text-slate-500`
-
-### Spacing Scale
-
-Use Tailwind's spacing scale consistently:
-- **4px**: `gap-1`, `p-1`, `m-1`
-- **8px**: `gap-2`, `p-2`, `m-2`
-- **12px**: `gap-3`, `p-3`, `m-3`
-- **16px**: `gap-4`, `p-4`, `m-4`
-- **24px**: `gap-6`, `p-6`, `m-6`
-- **32px**: `gap-8`, `p-8`, `m-8`
-
----
-
-## Touch Targets
-
-### Minimum Sizes
-
-- **Standard buttons/inputs**: `min-h-[44px]` (44px minimum)
-- **Small buttons**: `min-h-[36px]` (36px minimum for inline actions)
-- **Checkboxes/radios**: `w-4 h-4` (16px, acceptable for small controls)
-
-### Mobile Considerations
-
-- All interactive elements meet 44px minimum on mobile
-- Forms stack vertically on mobile (`flex-col md:flex-row`)
-- Tables scroll horizontally (`overflow-x-auto`)
-- Navigation collapses to hamburger menu
+The legacy `components.Layout` shell and `HeroHeader` are retired; see the
+lint section.
 
 ---
 
-## Theme Support
+## Errors, Toasts and Pending State
 
-### Three Themes
+htmx 4 swaps 4xx/5xx bodies by default. The UI never wants that, so:
 
-| Theme | Chrome (navbar / page bg) | Page-body cards / surfaces |
-|-------|---------------------------|-----------------------------|
-| **Light** | daisyUI `[data-theme="light"]` (`libs/go/htmxui/themes.css`) | `bg-gray-100` (#f3f4f6) / White (#ffffff), unchanged |
-| **Night** | daisyUI `[data-theme="night"]` | `dark:bg-slate-900` (#0f172a) / Slate-800 (#1e293b), unchanged |
-| **OLED Night** | daisyUI `[data-theme="oled"]` — distinct near-black/pure-black palette, no longer identical to Night | Still `dark:bg-slate-900`-family (page-body markup migration to daisyUI is a follow-on effort) |
+- `ToastRegion()` (rendered by `WorkspaceLayout`) is the single place
+  success and error toasts land. Its `htmxErrorRouting` script cancels the
+  swap of any error response and shows the response text as an error toast;
+  a network failure shows "Couldn't reach the server".
+- Handlers report through the helpers in `htmx_feedback.go`:
+  - `writeActionResult(w, r, err, action, success)` — actions with nothing
+    to swap: success toast + 204, or the reason (naming the missing
+    permission on PermissionDenied).
+  - `writeHTMXError(w, r, code, message)` — failures: error toast and
+    `HX-Reswap: none`.
+  - `renderFormWithErrors(w, r, form, message)` — validation failures
+    re-render the form with **200** so the typed input and inline errors
+    stay on screen.
+  - `setToast(w, type, message)` — adds a toast to a response that also
+    swaps a fragment (via the `HX-Trigger` `showToast` event).
+- Messages are plain language: "Could not restart this deployment: host is
+  offline", never a raw gRPC error.
+- Opting out: a response that sets `HX-Reswap`, or an element with
+  `hx-status:*`, handles its own errors.
+- **Pending state:** `PendingIndicator(id)` is a spinner shown while a
+  request is in flight; point the trigger's `hx-indicator` at `#<id>`.
 
-The shared, pinned `libs/go/htmxui/themes.css` (see `[data-theme="oled"]`
-there) is the source of truth for OLED's actual pure-black values — it
-replaces the standalone `manman-theme`-era CSS variables this section used
-to describe.
-
-### Dark palettes and type scale
-
-- **Night/OLED** use OKLCH. Surfaces are low-chroma slate about 4% lightness
-  apart, so borders separate without glare. Semantic colors sit near 70–85%
-  lightness with reduced chroma, and solid fills use dark text.
-- **Color meaning:** yellow = needs attention, safe to ignore for now; red =
-  cannot be ignored or unsafe to click casually; accent (cyan) = a deployment
-  override, i.e. where a value lives, not a problem.
-- **Type:** one sans (Inter, falling back to system-ui) and one mono family.
-  The Tailwind `text-*` scale is compressed to ~1.125 steps with a 13px
-  floor (`text-xs`), and small tables/badges stay on that scale.
-
-### Mechanism
-
-- Theming is `libs/go/htmxui`'s shared `ThemeSwitcher`
-  (`theme_switcher.templ`), mounted by `Layout()` via `htmxui.Shell` — not
-  a manmanv2-local component. It sets `data-theme` on `<html>` and
-  persists the choice to `localStorage['htmxui-theme']`
-  (`htmxui.ThemeSwitcherStorageKey`); `templ_render.go`'s bootstrap script
-  migrates a previously-saved `localStorage['manman-theme']` value onto
-  that key once, so existing operators' preferences aren't lost.
-- Switching themes applies immediately via daisyUI's CSS variables under
-  `data-theme` — **no `location.reload()`** (the pre-migration Tailwind
-  CDN build needed a full reload to re-scan classes; the pinned daisyUI +
-  `themes.css` pipeline does not).
-- `manmanv2/ui/pages/*.templ` bodies still use raw Tailwind `dark:`
-  utilities rather than daisyUI semantic classes (that migration is a
-  follow-on issue); `templ_render.go` redefines Tailwind's `dark:` variant
-  to key off `data-theme="night"|"oled"` instead of a `.dark` class, so
-  those utilities keep responding to the shared theme switcher without
-  any manmanv2-local class-toggling JS.
-
-### Dark Mode Classes
-
-All components use Tailwind's `dark:` variant:
-- `bg-white dark:bg-slate-800`
-- `text-slate-900 dark:text-white`
-- `border-gray-200 dark:border-slate-700`
+```templ
+<button class="btn btn-primary" hx-post={ url } hx-indicator="#save-pending">Save</button>
+@components.PendingIndicator("save-pending")
+```
 
 ---
 
-## Quick Reference
+## Banned Classes and the Legacy Lint
 
-### When to Use Each Color
+`manmanv2/ui/pages/legacy_lint_test.go` (`bazel test
+//manmanv2/ui/pages:legacy_lint_test`) scans every `.templ` in `pages/` and
+`components/`:
 
-| Action Type | Color | Example |
-|-------------|-------|---------|
-| Create, Edit, View | Indigo | "Create Game", "Edit Config", "View Details" |
-| Start, Deploy, Save | Green | "Start Session", "Deploy Config", "Save Changes" |
-| Delete, Stop, Force | Red | "Delete Game", "Stop Session", "Force Restart" |
-| Cancel, Back | Slate | "Cancel", "Back to List", "Close" |
-| Warnings (badges only) | Yellow | "Pending", "Starting", "Stopping" |
+- **Check A — banned classes:** `form-control`, `label-text`,
+  `label-text-alt`, `input-bordered`, `select-bordered`, `btn-xs`,
+  `input-xs`, `uppercase` (daisyUI-4-era markup and eyebrow labels).
+- **Check B — legacy shell:** any reference to `components.Layout` or
+  `components.HeroHeader` (use `WorkspaceLayout` and a plain page header).
 
-### Component Selection
+Both allowlists (`allowlistA`, `allowlistB`) are **shrink-only**:
 
-| Need | Use |
-|------|-----|
-| Any page | Plain page header (title, status, primary action) |
-| Detail page | Breadcrumbs above the page header |
-| Destructive action | Danger zone at bottom |
-| List of items | Table with hover states |
-| Form | Consistent input styling |
-| Status indicator | Badge with appropriate color |
-| Alert/notification | Banner with left border |
+- Never add an entry. New or touched code must pass without one.
+- When you migrate a file, delete its entry. The test fails if an
+  allowlisted file is clean or no longer exists.
+- Entries are grouped by owning task with two blank lines between groups,
+  so parallel removals do not conflict. Keep that spacing.
+- Both lists must be empty when M11 closes.
+
+Raw colour utilities are not linted yet; reviewers reject them.
 
 ---
 
-## Migration Checklist
+## Screenshot Evidence
 
-The chrome and render pipeline (navbar, theme switching, `templ_render.go`'s
-`<head>`) are already migrated onto daisyUI via `libs/go/htmxui` (#1007) —
-see "Future Direction: daisyUI" below for what landed there. This checklist
-covers the remaining work: bringing an individual page's **body** markup
-onto daisyUI, built on `libs/go/htmxui`'s shared primitives, the same way
-the chrome was migrated. Do not build a manmanv2-local component layer for
-anything `libs/go/htmxui` already provides (Button/Badge/Card/Confirm) —
-import and use those directly, the way `components/layout.templ` imports
-`htmxui.Shell` and `htmxui.ThemeSwitcher` rather than re-implementing them.
+Every PR that changes a page attaches screenshots of the built page beside
+its wireframe, in light and night, at 1440x900.
 
-When migrating a page to daisyUI:
+```
+bazel run //manmanv2/ui/screenshot -- --list                 # registered page keys
+bazel run //manmanv2/ui/screenshot -- <page-key>             # writes to $TMPDIR/manmanv2-screenshots
+bazel run //manmanv2/ui/screenshot -- <page-key> --out /tmp/shots
+```
 
-- [ ] Replace this package's local `@components.Button`/`@components.Badge`
-      (in `components/ui.templ`) with `@htmxui.Button`/`@htmxui.Badge`
-      (`libs/go/htmxui`) where the shared component already covers the
-      case; keep local components only for what `htmxui` doesn't provide
-      (e.g. `@components.EmptyState`).
-- [ ] Replace Tailwind `dark:` utility pairs (`bg-white dark:bg-slate-800`,
-      etc.) with daisyUI semantic classes driven by `data-theme`
-      (`bg-base-100`, `bg-base-200`, `text-base-content`, ...) — see
-      `libs/go/htmxui/themes.css` for the full variable-to-color mapping
-      per theme (light/night/oled).
-- [ ] Replace `bg-indigo-600 hover:bg-indigo-700`-style buttons with
-      `btn btn-primary`; `bg-slate-600 hover:bg-slate-700` with
-      `btn btn-secondary`; destructive actions with `btn btn-error`.
-- [ ] Replace `@components.HeroHeader` with a plain page header (see
-      "Page Headers").
-- [ ] Move delete actions to danger zone at bottom.
-- [ ] Update status badges to daisyUI badge classes (`badge badge-success`,
-      `badge-warning`, `badge-error`, `badge-secondary`).
-- [ ] Ensure all buttons meet the 44px minimum height (the shared
-      `libs/go/htmxui/themes.css` already sets this for `.btn`; no local
-      override needed).
-- [ ] Test in all three themes (light/night/OLED) — OLED must render the
-      distinct near-black `[data-theme="oled"]` palette, not look
-      identical to Night.
-- [ ] Verify mobile responsiveness.
-- [ ] Use data attributes for passing dynamic data to JavaScript (NOT template expressions in `<script>` tags).
+This renders the page from fixture view-models (no gRPC, DB or auth) and
+writes `<key>-{build,wireframe}-{light,night}.png`. Attach all four,
+pairing each build shot with its wireframe shot. Chrome comes from
+`CHROME_BIN`, else `google-chrome`/`chromium` on `PATH`; Tailwind and
+daisyUI load from the CDN, so network access is needed.
+
+To register a page, add `manmanv2/ui/screenshot/fixtures_<page>.go` whose
+`init()` calls `Register(Fixture{Key, Wireframe, Title, Page})`.
+`fixtures_games.go` is the worked example.
 
 ---
 
 ## JavaScript Integration
 
-### Passing Dynamic Data to Scripts
+Templ expressions inside `<script>` tags are emitted as literal text. Pass
+dynamic values through data attributes and read them in the script:
 
-**Problem**: Templ expressions `{ }` inside `<script>` tags are treated as **literal text**, not evaluated.
-
-**Wrong**:
-```templ
-<script>
-  const sessionId = { fmt.Sprintf("%d", data.Session.SessionId) };  // Outputs literal string!
-</script>
-```
-
-**Correct**: Use HTML data attributes (which ARE evaluated), then read in JavaScript:
 ```templ
 <div id="my-script" data-session-id={ fmt.Sprintf("%d", data.Session.SessionId) }></div>
 <script>
@@ -514,69 +393,36 @@ When migrating a page to daisyUI:
 </script>
 ```
 
-**Why**: Templ treats script content as raw strings to avoid breaking JavaScript syntax. Dynamic values must be injected via HTML attributes.
+Prefer templ `script` components or Alpine (`x-data`) for small behaviour,
+as the shared components do.
 
 ---
 
-## Future Direction: daisyUI
+## Legacy Components
 
-**The go decision has been made: daisyUI is adopted, on a shared library,
-not an app-local reimplementation.** Its first adopter was
-`tools/app_registry/ui/` (App Registry admin UI, #629), which shipped with
-daisyUI from the start rather than migrating onto it. Its components were
-then extracted into `libs/go/htmxui` (#1002–#1004: Button/Badge/Card/
-Confirm primitives, the shared `Shell`/`ShellData` chrome, and the
-CSS-variable-based `ThemeSwitcher` — none of it manmanv2- or app-registry-
-specific) precisely so a **second** UI could adopt daisyUI by importing
-that library instead of re-deriving its own component set. See
-`libs/go/htmxui/README.md` and `tools/app_registry/ui/`'s
-`ARCHITECTURE.md`/`README.md` "Design system"/"Styling" sections for the
-load-order constraint (NFR5) and value vocabulary that decision produced.
+Still present while pages migrate; do not add new uses.
 
-**`manmanv2/ui` is that second adopter (#1007 — this migration has
-landed).** The render pipeline (`templ_render.go`) and chrome
-(`components/layout.templ`'s `Layout()`, now built on `htmxui.Shell`) are
-daisyUI-based, on `libs/go/htmxui`, with no manmanv2-local
-reimplementation of the shared primitives:
+- `components.Layout` and `components.HeroHeader` — replaced by
+  `WorkspaceLayout` and a plain page header (lint Check B).
+- `FormInput`, `FormSelect`, `FormTextarea` (`components/ui.templ`) —
+  replaced by the field components.
+- `components.Alert` — use `htmxui.Alert` for inline banners and toasts for
+  request results.
 
-- `templ_render.go` swapped the unpinned `cdn.tailwindcss.com` for the
-  same pinned Tailwind browser build + daisyUI CDN pair
-  `tools/app_registry/ui/templ_render.go` uses, followed by
-  `htmxui.ThemesCSS` (`libs/go/htmxui/themes.css` — light/night/oled,
-  primary=indigo, success=green, error=red, neutral=slate, including the
-  pure-black OLED surfaces the pre-migration app lacked), in that exact
-  order (NFR5).
-- Theme switching is `htmxui.ThemeSwitcher`, not a manmanv2-local
-  implementation: daisyUI themes are CSS variables under `data-theme`, so
-  no re-scan is needed and the pre-migration theme-switch
-  `location.reload()` is gone.
-- `components/layout.templ`'s `Layout()` composes `htmxui.Shell` with
-  manmanv2's own nav list, server selector, and logout link via Shell's
-  app-owned slots (`Nav`, `HeaderRight`) and its breadcrumbs via the
-  `Banner` slot — see `htmxui.ShellData`'s doc comment for that slot
-  boundary (FR1a).
-
-**What's still pending** (a follow-on issue, not #1007): individual page
-**bodies** (`manmanv2/ui/pages/*.templ`) still use raw Tailwind `dark:`
-utility classes rather than daisyUI semantic classes — see "Migration
-Checklist" above for that remaining work. Semantic equivalents once a page
-is migrated: `btn-primary`/`btn-success`/`btn-error`/`btn-secondary` for
-the button variants (via `@htmxui.Button` where it covers the case),
-`badge-soft badge-*` for the soft-tint status badges, `card bg-base-100`
-for cards.
+Still current from `components/ui.templ`: `EmptyState`, `DLItem*`,
+`Table`/`TableInline`. Shared primitives (`htmxui.Button`, `Badge`,
+`Card`, `Confirm`, `Alert`) come from `libs/go/htmxui`; do not rebuild
+them locally.
 
 ---
 
 ## Resources
 
-- **Wireframes**: `manmanv2/ui/design/wireframes/` — clickable design mockups (assembled by `//tools/wireframe`; workflow in `.claude/skills/wireframe/SKILL.md`)
-- **Component Library**: `manmanv2/ui/components/ui.templ`
-- **Example Pages**: `manmanv2/ui/pages/*.templ`
-- **README**: `manmanv2/ui/README.md` (includes critical gotchas)
-- **Components Guide**: `manmanv2/ui/COMPONENTS.md`
-
----
-
-**Last Updated**: August 2026  
-**Version**: 2.2 (chrome + render pipeline migrated to daisyUI via `libs/go/htmxui`, #1007; page-body markup migration remains a follow-on effort)  
-**Status**: Production Ready
+- Components: `manmanv2/ui/components/`
+- Wireframes: `manmanv2/ui/design/wireframes-spa/` (and its
+  `SAVE_SAFETY.md`)
+- Shared primitives and themes: `libs/go/htmxui/README.md`,
+  `libs/go/htmxui/themes.css`
+- Screenshot tool: `manmanv2/ui/screenshot/`, and "Page Screenshots" in
+  `manmanv2/ui/README.md`
+- Repo-wide htmx UI rules: the `design-htmx-ui` skill

@@ -625,6 +625,24 @@ func TestThemesCSS_AllThemesDefineIdenticalVariableKeySet(t *testing.T) {
 	}
 }
 
+// TestThemesCSS_LightSoftWarningBadgeReadable guards the light-surface
+// soft warning badge (Pending, Starting): daisyUI's default is the yellow
+// --color-warning on a pale tint, about 2:1, so light and sunset override
+// --badge-color with a dark amber.
+func TestThemesCSS_LightSoftWarningBadgeReadable(t *testing.T) {
+	for _, r := range cssRuleRE.FindAllStringSubmatch(ThemesCSS, -1) {
+		selectors, body := r[1], r[2]
+		if !strings.Contains(body, "--badge-color") {
+			continue
+		}
+		if strings.Contains(selectors, `[data-theme="light"] .badge-soft.badge-warning`) &&
+			strings.Contains(selectors, `[data-theme="sunset"] .badge-soft.badge-warning`) {
+			return
+		}
+	}
+	t.Fatal(`expected a --badge-color override for [data-theme="light"] and [data-theme="sunset"] .badge-soft.badge-warning in ThemesCSS`)
+}
+
 // TestThemesCSS_ContainsSunsetTheme is the direct FR10 existence guard: the
 // POC theme must actually be present in the shared ThemesCSS (not merely
 // registered in some consuming app's switcher list with no backing
