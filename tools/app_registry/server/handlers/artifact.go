@@ -1141,6 +1141,11 @@ func (s *ArtifactServer) ResolvePromotedBinary(ctx context.Context, req *pb.Reso
 		}
 		return nil, mapRepoErr(err)
 	}
+	// The target key is domain+"-"+name, which can collide across domains;
+	// the promotion's own app id disambiguates.
+	if promo.AppID != "" && promo.AppID != app.AppID {
+		return nil, notPromoted
+	}
 	resp := &pb.ResolvePromotedBinaryResponse{Version: promo.Version}
 	if req.Os != "" {
 		resp.DownloadUrl, resp.Sha256, err = s.resolveBinaryPlatform(ctx, app, req.Binary, promo.Version, req.Os, req.Arch)
