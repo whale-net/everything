@@ -116,6 +116,8 @@ func (d WorkshopCacheTabData) selectedAddonName() string {
 type WorkshopWorkspaceData struct {
 	Workspace components.WorkspaceData
 	Tab       WorkshopTab
+	// FailedInstalls badges the Installs tab; 0 shows no badge.
+	FailedInstalls int
 	Libraries WorkshopPageData
 	Installs  WorkshopInstallsTabData
 	Cache     WorkshopCacheTabData
@@ -136,8 +138,6 @@ templ WorkshopWorkspacePage(data WorkshopWorkspaceData) {
 		<style>
 			[x-cloak] { display: none !important; }
 		</style>
-		@workshopBladeOpenerScript()
-		<h1 class="text-2xl font-semibold mb-4">Workshop</h1>
 		@WorkshopTabPanel(data)
 	}
 }
@@ -153,6 +153,12 @@ templ WorkshopTabPanel(data WorkshopWorkspaceData) {
 			hx-swap="outerHTML"
 		}
 	>
+		<div class="flex flex-wrap items-center gap-3 mb-4">
+			<h1 class="text-2xl font-semibold">Workshop</h1>
+			if data.Tab == WorkshopTabLibraries {
+				@workshopLibrariesHeader(data.Libraries)
+			}
+		</div>
 		<div role="tablist" class="tabs tabs-border mb-4">
 			for _, t := range workshopTabs {
 				<a
@@ -166,7 +172,12 @@ templ WorkshopTabPanel(data WorkshopWorkspaceData) {
 					if t == data.Tab {
 						aria-selected="true"
 					}
-				>{ t.Label() }</a>
+				>
+					{ t.Label() }
+					if t == WorkshopTabInstalls && data.FailedInstalls > 0 {
+						<span class="badge badge-sm badge-soft badge-error ml-1" data-workshop-failed-installs>{ fmt.Sprintf("%d failed", data.FailedInstalls) }</span>
+					}
+				</a>
 			}
 		</div>
 		switch data.Tab {

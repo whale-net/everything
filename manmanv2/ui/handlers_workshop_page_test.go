@@ -9,25 +9,19 @@ import (
 
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
-// This file guards task #2362 (root plan #2359, M6): the redesigned
-// Workshop top-level page at "/workshop" -- library management,
-// collection-add (C33/FR7), batch-addon-create (C34/FR7), and
-// cache-backed install (C35/FR7) all reachable from one page -- plus
-// NFR6 (the pre-existing "/workshop/library" page and its sub-routes stay
-// reachable and functional) and NFR2 (no "SGC"/"server game config"
-// terminology leaking into the page).
+// Workshop page handler: the Libraries tab's master/detail data (game
+// selection, library tree, attachments, install counts), the other tabs,
+// and that every workshop mutation route has a control.
 //
-// mutation-tested (verified red, by hand, then reverted): temporarily
-// changing workshopCollectionAddForm's button data-open-blade-template
-// attribute name so it no longer matched
-// "workshop-collection-add-blade-template" made
-// TestHandleWorkshopPage_ExposesControlsForEachFR7Endpoint's collection-add
-// subcase fail on the form-action assertion; reverting restored green.
-// Likewise, temporarily hardcoding a literal "SGC" string into
-// WorkshopPage's hero subtitle made
-// TestHandleWorkshopPage_NoSGCTerminology fail; reverting restored green.
+// Mutation-tested by hand: counting "installed" as installing in
+// buildWorkshopLibraryView turned TestHandleWorkshopPage_AttachedToAndInstalledCounts
+// red, as did dropping hx-indicator from workshopMutationAttrs for
+// TestWorkshopLibrariesTab_MutationsShowPendingAndSwapInPlace; reverting
+// restored green.
 
 // fakeWorkshopPageClient embeds the nil WorkshopServiceClient interface and
 // overrides only the RPCs handleWorkshopPage's (and handleWorkshopLibrary's)
@@ -55,6 +49,27 @@ type fakeWorkshopPageClient struct {
 
 	installations map[int64][]*manmanpb.WorkshopInstallation
 	cacheEntries  map[int64][]*manmanpb.WorkshopCacheEntry
+
+	// configLibraries keys the libraries attached to each config id.
+	configLibraries map[int64][]*manmanpb.WorkshopLibrary
+	conflicts       []*manmanpb.WorkshopLibraryMigrationConflict
+}
+
+func (f *fakeWorkshopPageClient) GetLibrary(ctx context.Context, in *manmanpb.GetLibraryRequest, opts ...grpc.CallOption) (*manmanpb.GetLibraryResponse, error) {
+	for _, l := range f.libraries {
+		if l.LibraryId == in.LibraryId {
+			return &manmanpb.GetLibraryResponse{Library: l}, nil
+		}
+	}
+	return nil, status.Error(codes.NotFound, "library not found")
+}
+
+func (f *fakeWorkshopPageClient) ListGameConfigLibraries(ctx context.Context, in *manmanpb.ListGameConfigLibrariesRequest, opts ...grpc.CallOption) (*manmanpb.ListGameConfigLibrariesResponse, error) {
+	return &manmanpb.ListGameConfigLibrariesResponse{Libraries: f.configLibraries[in.GetConfigId()]}, nil
+}
+
+func (f *fakeWorkshopPageClient) ListAddonPathPresets(ctx context.Context, in *manmanpb.ListAddonPathPresetsRequest, opts ...grpc.CallOption) (*manmanpb.ListAddonPathPresetsResponse, error) {
+	return &manmanpb.ListAddonPathPresetsResponse{}, nil
 }
 
 func (f *fakeWorkshopPageClient) ListAddons(ctx context.Context, in *manmanpb.ListAddonsRequest, opts ...grpc.CallOption) (*manmanpb.ListAddonsResponse, error) {
@@ -78,7 +93,7 @@ func (f *fakeWorkshopPageClient) GetChildLibraries(ctx context.Context, in *manm
 }
 
 func (f *fakeWorkshopPageClient) ListLibraryMigrationConflicts(ctx context.Context, in *manmanpb.ListLibraryMigrationConflictsRequest, opts ...grpc.CallOption) (*manmanpb.ListLibraryMigrationConflictsResponse, error) {
-	return &manmanpb.ListLibraryMigrationConflictsResponse{}, nil
+	return &manmanpb.ListLibraryMigrationConflictsResponse{Conflicts: f.conflicts}, nil
 }
 
 // fakeWorkshopPageAPIClient embeds the nil ManManAPIClient interface and
@@ -88,7 +103,17 @@ func (f *fakeWorkshopPageClient) ListLibraryMigrationConflicts(ctx context.Conte
 type fakeWorkshopPageAPIClient struct {
 	manmanpb.ManManAPIClient
 
-	games []*manmanpb.Game
+	games       []*manmanpb.Game
+	deployments []*manmanpb.ServerGameConfig
+	configs     map[int64][]*manmanpb.GameConfig
+}
+
+func (f *fakeWorkshopPageAPIClient) ListServerGameConfigs(ctx context.Context, in *manmanpb.ListServerGameConfigsRequest, opts ...grpc.CallOption) (*manmanpb.ListServerGameConfigsResponse, error) {
+	return &manmanpb.ListServerGameConfigsResponse{Configs: f.deployments}, nil
+}
+
+func (f *fakeWorkshopPageAPIClient) ListGameConfigs(ctx context.Context, in *manmanpb.ListGameConfigsRequest, opts ...grpc.CallOption) (*manmanpb.ListGameConfigsResponse, error) {
+	return &manmanpb.ListGameConfigsResponse{Configs: f.configs[in.GetGameId()]}, nil
 }
 
 func (f *fakeWorkshopPageAPIClient) ListGames(ctx context.Context, in *manmanpb.ListGamesRequest, opts ...grpc.CallOption) (*manmanpb.ListGamesResponse, error) {
@@ -105,33 +130,43 @@ func newWorkshopPageTestApp(workshop *fakeWorkshopPageClient, api *fakeWorkshopP
 	}
 }
 
-// buildFakeWorkshopPageData fixtures two libraries in the same game so
-// every one of workshopLibraryPanel's forms has something to render:
-// library 2 ("Essential Maps") already contains addon 10 (so
-// remove-addon-from-library renders) with addon 11 available to add (so
-// add-addon-to-library renders) and includes library 3 as a child (so
-// remove-library-reference renders); library 3 ("Bonus Maps") has no
-// children of its own, so library 2 shows up as available for it to
-// include (so add-library-reference renders).
+// buildFakeWorkshopPageData fixtures one game with three libraries:
+// Essential Maps (2) holds addon 10, includes Bonus Maps (3) and is attached
+// to the Vanilla config, whose two deployments have addon 10 installed on
+// one and failed on the other; Spare Maps (4) stands alone. Addon 11 is in
+// no library, so it is what Search offers.
 func buildFakeWorkshopPageData() (*fakeWorkshopPageClient, *fakeWorkshopPageAPIClient) {
 	api := &fakeWorkshopPageAPIClient{
-		games: []*manmanpb.Game{{GameId: 1, Name: "Example Game"}},
+		games: []*manmanpb.Game{{GameId: 1, Name: "Example Game"}, {GameId: 5, Name: "Other Game"}},
+		configs: map[int64][]*manmanpb.GameConfig{1: {
+			{ConfigId: 3, GameId: 1, Name: "Vanilla"},
+			{ConfigId: 4, GameId: 1, Name: "Hardcore"},
+		}},
+		deployments: []*manmanpb.ServerGameConfig{
+			{ServerGameConfigId: 7, ServerId: 4, GameConfigId: 3},
+			{ServerGameConfigId: 8, ServerId: 4, GameConfigId: 3},
+		},
 	}
 	lib2 := &manmanpb.WorkshopLibrary{LibraryId: 2, GameId: 1, Name: "Essential Maps"}
 	lib3 := &manmanpb.WorkshopLibrary{LibraryId: 3, GameId: 1, Name: "Bonus Maps"}
-	addon10 := &manmanpb.WorkshopAddon{AddonId: 10, GameId: 1, Name: "Essential Map"}
-	addon11 := &manmanpb.WorkshopAddon{AddonId: 11, GameId: 1, Name: "Extra Map"}
+	lib4 := &manmanpb.WorkshopLibrary{LibraryId: 4, GameId: 1, Name: "Spare Maps"}
+	addon10 := &manmanpb.WorkshopAddon{AddonId: 10, GameId: 1, Name: "Essential Map", FileSizeBytes: 4404019}
+	addon11 := &manmanpb.WorkshopAddon{AddonId: 11, GameId: 1, Name: "Extra Map", WorkshopId: "3100488121"}
 	workshop := &fakeWorkshopPageClient{
 		addons:    []*manmanpb.WorkshopAddon{addon10, addon11},
-		libraries: []*manmanpb.WorkshopLibrary{lib2, lib3},
-		jobs: []*manmanpb.WorkshopBatchJob{
-			{BatchJobId: 55, GameId: 1, JobType: "collection_add", Status: "completed", TotalItems: 3, SucceededItems: 3},
-		},
+		libraries: []*manmanpb.WorkshopLibrary{lib2, lib3, lib4},
 		libraryAddons: map[int64][]*manmanpb.WorkshopAddon{
 			2: {addon10},
 		},
 		childLibraries: map[int64][]*manmanpb.WorkshopLibrary{
 			2: {lib3},
+		},
+		configLibraries: map[int64][]*manmanpb.WorkshopLibrary{
+			3: {lib2},
+		},
+		installations: map[int64][]*manmanpb.WorkshopInstallation{
+			7: {{InstallationId: 100, SgcId: 7, AddonId: 10, Status: "installed"}},
+			8: {{InstallationId: 101, SgcId: 8, AddonId: 10, Status: "failed"}},
 		},
 	}
 	return workshop, api
@@ -166,38 +201,117 @@ func TestHandleWorkshopPage_RendersOKForAuthedUser(t *testing.T) {
 // path this handler is registered behind (main.go's setupRoutes), rather
 // than a stand-in reimplemented here.
 
-// --- FR7: each fleet-scale action is reachable/executable from the page
-// (criterion 2) ---------------------------------------------------------
+// --- Libraries tab: master/detail ------------------------------------------
 
-func TestHandleWorkshopPage_ExposesControlsForEachFR7Endpoint(t *testing.T) {
+func renderLibrariesTab(t *testing.T, query string) string {
+	t.Helper()
 	workshop, api := buildFakeWorkshopPageData()
-	code, body := renderWorkshopPageHTTP(t, workshop, api)
+	code, body := renderWorkshopTab(t, workshop, api, query, true)
 	if code != http.StatusOK {
-		t.Fatalf("status = %d, want %d; body: %s", code, http.StatusOK, body)
+		t.Fatalf("%s: status = %d; body: %s", query, code, body)
+	}
+	return body
+}
+
+// The game selector lists every game, the first library opens by default,
+// and nested libraries render inside their parent's tree row.
+func TestHandleWorkshopPage_LibrariesMasterDetail(t *testing.T) {
+	body := renderLibrariesTab(t, "")
+	for _, want := range []string{
+		`<select name="game_id"`, `<option value="1" selected>Example Game</option>`, `<option value="5">Other Game</option>`,
+		`data-tree-node="workshop-lib-2"`, `id="workshop-lib-2-children"`, `data-tree-node="workshop-lib-2-3"`,
+		`data-tree-node="workshop-lib-4"`,
+		`hx-get="/workshop?game_id=1&amp;library_id=4"`,
+		`data-library-id="2"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q, got: %s", want, body)
+		}
+	}
+	// Bonus Maps is nested, so it is not also a root row.
+	if strings.Contains(body, `data-tree-node="workshop-lib-3"`) {
+		t.Errorf("nested library must not also render as a root, got: %s", body)
+	}
+	// Exactly the selected library's rows carry aria-current.
+	children := body[strings.Index(body, `data-tree-node="workshop-lib-2"`):]
+	if !strings.Contains(children[:strings.Index(children, "</a>")], `aria-current="page"`) {
+		t.Errorf("expected the open library's row to be current, got: %s", children)
 	}
 
-	// Collection-add (C33): form posts straight to the existing
-	// bulk-add-collection handler, opened via the pre-rendered Blade
-	// template rather than a navigation.
-	if !strings.Contains(body, `action="/workshop/bulk-add-collection"`) {
-		t.Errorf("expected a form targeting /workshop/bulk-add-collection, got: %s", body)
+	body = renderLibrariesTab(t, "library_id=4")
+	if !strings.Contains(body, `data-library-id="4"`) {
+		t.Errorf("library_id=4 should open Spare Maps, got: %s", body)
 	}
-	if !strings.Contains(body, `data-open-blade-template="workshop-collection-add-blade-template"`) {
-		t.Errorf("expected a control opening the collection-add Blade, got: %s", body)
+	if !strings.Contains(body, `<option value="1" selected>`) {
+		t.Errorf("library_id alone should select its game, got: %s", body)
 	}
+}
 
-	// Batch-addon-create (C34): same shape, batch-create-addons handler.
-	if !strings.Contains(body, `action="/workshop/batch-create-addons"`) {
-		t.Errorf("expected a form targeting /workshop/batch-create-addons, got: %s", body)
+// The selected library shows the configs it is attached to (linking to the
+// config page), the ones it could attach to, and per addon "installed N of
+// M" across the attached configs' deployments.
+func TestHandleWorkshopPage_AttachedToAndInstalledCounts(t *testing.T) {
+	body := renderLibrariesTab(t, "library_id=2")
+	attached := body[strings.Index(body, "data-workshop-attached"):]
+	attached = attached[:strings.Index(attached, "data-workshop-includes")]
+	for _, want := range []string{
+		"Attached to", `href="/games/1/configs/3"`, ">Vanilla</a>",
+		"Attach to a config", `href="/games/1/configs/4"`, ">Hardcore</a>",
+	} {
+		if !strings.Contains(attached, want) {
+			t.Errorf("expected %q in the attached-to row, got: %s", want, attached)
+		}
 	}
-	if !strings.Contains(body, `data-open-blade-template="workshop-batch-create-blade-template"`) {
-		t.Errorf("expected a control opening the batch-create Blade, got: %s", body)
+	row := body[strings.Index(body, `data-addon-id="10"`):]
+	row = row[:strings.Index(row, "</tr>")]
+	for _, want := range []string{"Essential Map", "4.2 MB", "badge-error", "1 of 2", "1 failed", `href="/workshop?tab=installs"`} {
+		if !strings.Contains(row, want) {
+			t.Errorf("expected %q in the addon row, got: %s", want, row)
+		}
 	}
+	// The game's one failed install badges the Installs tab.
+	if !strings.Contains(body, `data-workshop-failed-installs>1 failed</span>`) {
+		t.Errorf("expected the Installs tab failed badge, got: %s", body)
+	}
+}
 
-	// Cache-backed install (C35): View Cache control hx-gets the cache
-	// Blade in place, no navigation to a separate page.
-	if !strings.Contains(body, `hx-get="/workshop/cache-blade"`) {
-		t.Errorf("expected a control targeting /workshop/cache-blade, got: %s", body)
+// A library attached to no config says nothing installs it.
+func TestHandleWorkshopPage_UnattachedLibrary(t *testing.T) {
+	body := renderLibrariesTab(t, "library_id=4")
+	if !strings.Contains(body, "Not attached to a config") {
+		t.Errorf("expected the unattached note, got: %s", body)
+	}
+}
+
+// One New library action, creating in the selected game.
+func TestHandleWorkshopPage_SingleNewLibraryAction(t *testing.T) {
+	body := renderLibrariesTab(t, "")
+	if n := strings.Count(body, ">New library<"); n != 1 {
+		t.Errorf("expected exactly one New library action, got %d: %s", n, body)
+	}
+	form := body[strings.Index(body, `hx-post="/workshop/create-library"`):]
+	form = form[:strings.Index(form, "</form>")]
+	if !strings.Contains(form, `name="game_id" value="1"`) {
+		t.Errorf("expected New library to create in the selected game, got: %s", form)
+	}
+}
+
+// Add addons offers Search, Collection and Paste IDs; Search lists the
+// game's addons not yet in the library.
+func TestHandleWorkshopPage_AddAddonsTabs(t *testing.T) {
+	body := renderLibrariesTab(t, "library_id=2")
+	for _, want := range []string{
+		`data-workshop-add-tab="search"`, `data-workshop-add-tab="collection"`, `data-workshop-add-tab="ids"`,
+		`hx-get="/workshop/search"`, `action="/workshop/bulk-add-collection"`, `action="/workshop/batch-create-addons"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in Add addons, got: %s", want, body)
+		}
+	}
+	results := body[strings.Index(body, `id="workshop-search-results"`):]
+	results = results[:strings.Index(results, "data-workshop-add-panel=\"collection\"")]
+	if !strings.Contains(results, "Extra Map") || strings.Contains(results, "Essential Map") {
+		t.Errorf("Search should offer only addons not in the library, got: %s", results)
 	}
 }
 
@@ -261,21 +375,10 @@ func (f *fakeWorkshopPageClient) ListAddonCacheEntries(ctx context.Context, in *
 	return &manmanpb.ListAddonCacheEntriesResponse{Entries: f.cacheEntries[in.GetAddonId()]}, nil
 }
 
-// fakeWorkshopTabsAPIClient adds the deployment/config/server listings the
-// Installs tab reads.
+// fakeWorkshopTabsAPIClient adds the server listing the Installs tab reads.
 type fakeWorkshopTabsAPIClient struct {
 	fakeWorkshopPageAPIClient
-	deployments []*manmanpb.ServerGameConfig
-	configs     map[int64][]*manmanpb.GameConfig
-	servers     []*manmanpb.Server
-}
-
-func (f *fakeWorkshopTabsAPIClient) ListServerGameConfigs(ctx context.Context, in *manmanpb.ListServerGameConfigsRequest, opts ...grpc.CallOption) (*manmanpb.ListServerGameConfigsResponse, error) {
-	return &manmanpb.ListServerGameConfigsResponse{Configs: f.deployments}, nil
-}
-
-func (f *fakeWorkshopTabsAPIClient) ListGameConfigs(ctx context.Context, in *manmanpb.ListGameConfigsRequest, opts ...grpc.CallOption) (*manmanpb.ListGameConfigsResponse, error) {
-	return &manmanpb.ListGameConfigsResponse{Configs: f.configs[in.GetGameId()]}, nil
+	servers []*manmanpb.Server
 }
 
 func (f *fakeWorkshopTabsAPIClient) ListServers(ctx context.Context, in *manmanpb.ListServersRequest, opts ...grpc.CallOption) (*manmanpb.ListServersResponse, error) {
@@ -303,10 +406,9 @@ func buildWorkshopTabsFixture() (*fakeWorkshopPageClient, *fakeWorkshopTabsAPICl
 	workshop.cacheEntries = map[int64][]*manmanpb.WorkshopCacheEntry{
 		11: {{CacheEntryId: 900, ContentVersion: "sha-abc"}},
 	}
+	base.deployments = []*manmanpb.ServerGameConfig{{ServerGameConfigId: 7, ServerId: 4, GameConfigId: 3}}
 	api := &fakeWorkshopTabsAPIClient{
 		fakeWorkshopPageAPIClient: *base,
-		deployments:               []*manmanpb.ServerGameConfig{{ServerGameConfigId: 7, ServerId: 4, GameConfigId: 3}},
-		configs:                   map[int64][]*manmanpb.GameConfig{1: {{ConfigId: 3, GameId: 1, Name: "Vanilla"}}},
 		servers:                   []*manmanpb.Server{{ServerId: 4, Name: "host-a"}},
 	}
 	return workshop, api
@@ -368,9 +470,9 @@ func TestHandleWorkshopPage_HXTabSwitchReturnsPanelOnly(t *testing.T) {
 }
 
 // Every workshop mutation route in ROUTES.md that the page itself hosts is
-// reachable from one of its tabs. create-addon is posted from the
-// fetch-metadata result fragment and conflicts/resolve from /workshop/conflicts,
-// which the Libraries tab links to when conflicts exist.
+// reachable from one of its tabs. Addon edits live on the addon page and
+// conflicts/resolve on /workshop/conflicts; fetch-metadata and create-addon
+// are retired.
 func TestHandleWorkshopPage_EveryTabMutationRouteHasAControl(t *testing.T) {
 	workshop, api := buildWorkshopTabsFixture()
 	var all strings.Builder
@@ -383,8 +485,7 @@ func TestHandleWorkshopPage_EveryTabMutationRouteHasAControl(t *testing.T) {
 		"/workshop/create-library", "/workshop/update-library", "/workshop/delete-library",
 		"/workshop/add-addon-to-library", "/workshop/remove-addon-from-library",
 		"/workshop/add-library-reference", "/workshop/remove-library-reference",
-		"/workshop/update-addon-details", "/workshop/delete-addon",
-		"/workshop/fetch-metadata", "/workshop/bulk-add-collection", "/workshop/batch-create-addons",
+		"/workshop/bulk-add-collection", "/workshop/batch-create-addons",
 		"/workshop/install", "/workshop/remove", "/workshop/reset",
 		"/workshop/cache/verify", "/workshop/cache/evict",
 	} {

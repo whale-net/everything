@@ -362,11 +362,11 @@ func TestSessionsRedirect_PermanentToActivity(t *testing.T) {
 // Each case sends the minimal request that reaches a deterministic,
 // grpc-independent response for its handler -- a GET with no query string
 // hits every handler's own upfront validation (a required id param, or a
-// POST-only method guard) before any RPC call, except "/workshop/search"
-// and "/workshop/conflicts", whose handlers call app.grpc unconditionally
-// on every request; those two use the extra fakeRedirectWorkshopServiceClient
+// POST-only method guard) before any RPC call, except "/workshop/conflicts",
+// whose handler calls app.grpc unconditionally on every request; it uses
+// the extra fakeRedirectWorkshopServiceClient
 // fixture (with fakeRedirectAPIClient's added ListServers/ListGames) so
-// they exercise a real successful render instead of a fixture panic. The
+// it exercises a real successful render instead of a fixture panic. The
 // wanted status per case is deliberately exact (never a bare "not 301")
 // so a route wiring regression that changes a normal response's shape is
 // caught here too, not just the redirect regression this task's own new
@@ -378,9 +378,10 @@ func TestRetainedWorkshopAndAPISessionsEndpoints_NotRedirected(t *testing.T) {
 		path       string
 		wantStatus int
 	}{
-		// Handlers that call app.grpc unconditionally: real fixtures above
-		// back these to a normal 200 render.
-		{"/workshop/search", http.StatusOK},
+		// A plain GET of the Search tab fragment lands on the Libraries tab.
+		{"/workshop/search", http.StatusSeeOther},
+		// Calls app.grpc unconditionally: real fixtures above back it to a
+		// normal 200 render.
 		{"/workshop/conflicts", http.StatusOK},
 
 		// GET-servable handlers that 400 on their required id/param being

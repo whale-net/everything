@@ -23,7 +23,7 @@ import (
 // Manager cannot choose sensibly from bare ids (issue #2368's
 // Implementation note).
 func (app *App) handleWorkshopLibraryConflicts(w http.ResponseWriter, r *http.Request) {
-	app.renderWorkshopLibraryConflicts(w, r, "")
+	app.renderWorkshopLibraryConflicts(w, r, "", "")
 }
 
 // renderWorkshopLibraryConflicts does the actual list-and-render work
@@ -33,7 +33,7 @@ func (app *App) handleWorkshopLibraryConflicts(w http.ResponseWriter, r *http.Re
 // rejected (issue #2368's Logging note: a stale/already-resolved
 // conflict, or an override missing its keep_library_id, is expected
 // control flow, not a 500).
-func (app *App) renderWorkshopLibraryConflicts(w http.ResponseWriter, r *http.Request, resolutionError string) {
+func (app *App) renderWorkshopLibraryConflicts(w http.ResponseWriter, r *http.Request, resolutionError, notice string) {
 	user := htmxauth.GetUser(r.Context())
 	ctx := r.Context()
 
@@ -61,24 +61,34 @@ func (app *App) renderWorkshopLibraryConflicts(w http.ResponseWriter, r *http.Re
 
 	views := app.buildConflictViews(ctx, conflicts, serverNames)
 
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Workshop", URL: "/workshop"},
-		{Label: "Library Migration Conflicts", URL: "/workshop/conflicts"},
+	pageData := pages.WorkshopLibraryConflictsPageData{
+		Conflicts:       views,
+		ResolutionError: resolutionError,
 	}
-	layoutData, err := app.buildTemplLayoutData(r, "Library Migration Conflicts", "Workshop", user, breadcrumbs)
+
+	// A resolution from the page swaps the list in place.
+	if isHTMXRequest(r) {
+		if resolutionError != "" {
+			setToast(w, toastError, resolutionError)
+		} else if notice != "" {
+			setToast(w, toastSuccess, notice)
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if err := pages.WorkshopConflictsList(pageData).Render(ctx, w); err != nil {
+			log.Printf("Error rendering conflicts list: %v", err)
+		}
+		return
+	}
+
+	layoutData, err := app.buildTemplLayoutData(r, "Library migration conflicts", "Workshop", user, nil)
 	if err != nil {
 		log.Printf("Error building layout data: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
+	pageData.Workspace = components.WorkspaceData{Layout: layoutData, Active: components.SectionWorkshop}
 
-	pageData := pages.WorkshopLibraryConflictsPageData{
-		Layout:          layoutData,
-		Conflicts:       views,
-		ResolutionError: resolutionError,
-	}
-
-	if err := RenderTempl(w, r, "Library Migration Conflicts", pages.WorkshopLibraryConflictsPage(pageData)); err != nil {
+	if err := RenderTempl(w, r, "Library migration conflicts", pages.WorkshopLibraryConflictsPage(pageData)); err != nil {
 		log.Printf("Error rendering template: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 	}
@@ -208,7 +218,7 @@ func (app *App) handleResolveLibraryMigrationConflict(w http.ResponseWriter, r *
 	if resolution == "override" {
 		keepLibraryIDStr := r.FormValue("keep_library_id")
 		if keepLibraryIDStr == "" {
-			app.renderWorkshopLibraryConflicts(w, r, "Choose a library to keep before submitting an override.")
+			app.renderWorkshopLibraryConflicts(w, r, "Choose a library to keep before submitting an override.", "")
 			return
 		}
 		keepLibraryID, err = strconv.ParseInt(keepLibraryIDStr, 10, 64)
@@ -222,13 +232,17 @@ func (app *App) handleResolveLibraryMigrationConflict(w http.ResponseWriter, r *
 	if err := app.grpc.ResolveLibraryMigrationConflict(ctx, conflictID, resolution, keepLibraryID); err != nil {
 		if st, ok := status.FromError(err); ok && (st.Code() == codes.FailedPrecondition || st.Code() == codes.InvalidArgument) {
 			log.Printf("Rejected conflict %d resolution (%s): %v", conflictID, resolution, err)
-			app.renderWorkshopLibraryConflicts(w, r, st.Message())
+			app.renderWorkshopLibraryConflicts(w, r, st.Message(), "")
 			return
 		}
 		log.Printf("Error resolving library migration conflict %d: %v", conflictID, err)
-		http.Error(w, "Failed to resolve library migration conflict", http.StatusInternalServerError)
+		writeHTMXError(w, r, http.StatusInternalServerError, "Failed to resolve library migration conflict")
 		return
 	}
 
+	if isHTMXRequest(r) {
+		app.renderWorkshopLibraryConflicts(w, r, "", "Conflict resolved.")
+		return
+	}
 	http.Redirect(w, r, "/workshop/conflicts", http.StatusSeeOther)
 }

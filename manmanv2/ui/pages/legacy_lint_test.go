@@ -59,14 +59,6 @@ var allowlistA = map[string]bool{
 	"pages/backups.templ":           true,
 	"pages/backups_workspace.templ": true,
 
-	// Workshop Libraries tab
-	"pages/workshop.templ":                true,
-	"pages/workshop_panel.templ":          true,
-	"pages/workshop_library_detail.templ": true,
-	"pages/workshop_addon_detail.templ":   true,
-	"pages/workshop_search.templ":         true,
-	"pages/workshop_batch_status.templ":   true,
-
 	// Workshop Installs tab
 	"pages/workshop_installations.templ": true,
 
@@ -80,13 +72,6 @@ var allowlistA = map[string]bool{
 
 // allowlistB: files still referencing components.Layout or HeroHeader (Check B).
 var allowlistB = map[string]bool{
-
-	// Workshop Libraries tab
-	"pages/workshop_library_detail.templ":    true,
-	"pages/workshop_library_conflicts.templ": true,
-	"pages/workshop_addon_detail.templ":      true,
-	"pages/workshop_search.templ":            true,
-	"pages/workshop_batch_status.templ":      true,
 
 	// Workshop Installs tab
 	"pages/workshop_installations.templ": true,

@@ -14,16 +14,15 @@ import (
 // for why those are the only two resolutions and there is no third,
 // per-item manual merge option.
 type WorkshopLibraryConflictsPageData struct {
-	Layout    components.LayoutData
+	Workspace components.WorkspaceData
 	Conflicts []ConflictViewData
-	// ResolutionError surfaces a rejected /workshop/conflicts/resolve
-	// submission inline (a stale/already-resolved conflict's
-	// FailedPrecondition, or a client that bypassed the override radio
-	// group's required attribute) -- issue #2368's Logging note: this is
-	// expected control flow, not a 500, so it renders as a normal alert
-	// rather than an error page. Empty means the page loaded cleanly.
+	// ResolutionError reports a rejected resolution (already resolved, or an
+	// override with no library picked) inline; empty when none.
 	ResolutionError string
 }
+
+// WorkshopConflictsID is the swap target a resolution re-renders.
+const WorkshopConflictsID = "workshop-conflicts"
 
 // ConflictViewData is one WorkshopLibraryMigrationConflict rendered for
 // resolution: which GameConfig it belongs to, and per candidate, which
@@ -49,114 +48,121 @@ type ConflictCandidateViewData struct {
 	DeploymentName string // "<config> on <server>", matching games.templ's naming (FR2)
 }
 
-// WorkshopLibraryConflictsPage is the FR12/US6 resolution surface: for
-// each unresolved conflict, which candidate libraries came from which
-// deployments, and the union/override controls to resolve it
-// (conflictCard).
+// WorkshopLibraryConflictsPage lists unresolved library migration
+// conflicts in the workspace shell, each with union and override controls.
 templ WorkshopLibraryConflictsPage(data WorkshopLibraryConflictsPageData) {
-	@components.Layout(data.Layout) {
-		@components.HeroHeader("Library Migration Conflicts", "SGC-level Workshop library attachments that disagreed when migrated to GameConfig level -- choose union or override for each") {
-		}
-		if data.ResolutionError != "" {
-			<div role="alert" class="alert alert-warning mb-4">{ data.ResolutionError }</div>
-		}
-		if len(data.Conflicts) == 0 {
-			<div class="bg-base-100 rounded-box border border-base-300 p-12 text-center">
-				<div class="text-6xl mb-4">✅</div>
-				<h3 class="text-lg font-semibold text-base-content mb-2">No unresolved conflicts</h3>
-				<p class="text-base-content/60">Every GameConfig's migrated Workshop library set is settled.</p>
+	@components.WorkspaceLayout(data.Workspace) {
+		<div class="space-y-4">
+			<div class="text-sm breadcrumbs py-0">
+				<ul>
+					<li><a href={ templ.SafeURL(components.WorkshopURL("")) }>Workshop</a></li>
+					<li>Library migration conflicts</li>
+				</ul>
 			</div>
-		} else {
-			<div class="flex flex-col gap-4">
-				for _, conflict := range data.Conflicts {
-					@conflictCard(conflict)
-				}
+			<div class="flex flex-wrap items-center gap-3">
+				<h1 class="text-2xl font-semibold">Library migration conflicts</h1>
+				@components.PendingIndicator("workshop-conflicts-pending")
 			</div>
-		}
+			<p class="text-sm text-base-content/70">Deployments of these configs had different libraries attached before libraries moved to configs. Keep all of them (union) or only one (override).</p>
+			@WorkshopConflictsList(data)
+		</div>
 	}
 }
 
-// conflictCard renders one conflict: its GameConfig, one row per candidate
-// naming the library and the deployment it came from (FR12's acceptance
-// criterion 1 -- nothing is silently dropped or guessed), and the
-// union/override resolution controls (acceptance criterion 2). Exactly
-// two forms are rendered -- no third option, matching #2359's Out of
-// scope note.
-//
-// Union posts resolution="union" with no keep_library_id: every candidate
-// library becomes the GameConfig's attached set, so it discards nothing
-// and needs no confirmation.
-//
-// Override requires picking exactly one candidate via a native radio
-// group (name="keep_library_id", each option `required`) -- submitting
-// with nothing selected is rejected client-side by the browser before any
-// request is sent (issue #2368's Testing section: "override with no
-// selection ... never silently submitted"). The submit button's
-// `onclick="return confirm(...)"` states plainly that every other
-// candidate is discarded, matching the plain-`<form>` confirm precedent
-// used elsewhere for destructive actions (e.g. config_detail.templ's
-// "Delete this volume?"), since this page's forms are plain POSTs rather
-// than htmx (no hx-confirm available).
+// WorkshopConflictsList is the conflicts list a resolution swaps in place.
+templ WorkshopConflictsList(data WorkshopLibraryConflictsPageData) {
+	<div id={ WorkshopConflictsID } class="space-y-4">
+		if data.ResolutionError != "" {
+			<div role="alert" class="alert alert-warning alert-soft text-sm" data-conflict-error>{ data.ResolutionError }</div>
+		}
+		if len(data.Conflicts) == 0 {
+			<div class="bg-base-100 rounded-box border border-base-300 p-8 text-center">
+				<h2 class="text-lg font-semibold mb-1">No unresolved conflicts</h2>
+				<p class="text-base-content/70">Every config's migrated Workshop libraries are settled.</p>
+			</div>
+		} else {
+			for _, conflict := range data.Conflicts {
+				@conflictCard(conflict)
+			}
+		}
+	</div>
+}
+
+func conflictResolveAttrs(formID string) templ.Attributes {
+	attrs := templ.Attributes{
+		"method":       "POST",
+		"action":       "/workshop/conflicts/resolve",
+		"hx-post":      "/workshop/conflicts/resolve",
+		"hx-target":    "#" + WorkshopConflictsID,
+		"hx-swap":      "outerHTML",
+		"hx-indicator": "#workshop-conflicts-pending",
+	}
+	if formID != "" {
+		attrs["id"] = formID
+	}
+	return attrs
+}
+
+// conflictCard renders one conflict: each candidate library with the
+// deployment it came from, and exactly two resolutions. Union keeps every
+// candidate; override keeps the picked one (the radio group is required)
+// and confirms first because it discards the rest.
 templ conflictCard(conflict ConflictViewData) {
-	<div class="card bg-base-100 border border-base-300 shadow-sm p-4">
-		<div class="flex justify-between items-center mb-3">
+	<div class="card bg-base-100 border border-base-300" data-conflict-id={ fmt.Sprint(conflict.ConflictID) }>
+		<div class="card-body gap-3">
 			<div>
-				<h3 class="font-semibold text-base-content">{ conflict.ConfigName }</h3>
-				<p class="text-sm text-base-content/60">{ conflict.GameName }</p>
+				<h2 class="card-title">{ conflict.ConfigName }</h2>
+				<p class="text-sm text-base-content/70">{ conflict.GameName }</p>
+			</div>
+			<div class="overflow-x-auto">
+				<table class="table table-sm">
+					<thead>
+						<tr>
+							<th></th>
+							<th>Library</th>
+							<th>Source deployment</th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, candidate := range conflict.Candidates {
+							<tr>
+								<td>
+									<input
+										type="radio"
+										form={ fmt.Sprintf("override-form-%d", conflict.ConflictID) }
+										name="keep_library_id"
+										value={ fmt.Sprintf("%d", candidate.LibraryID) }
+										id={ fmt.Sprintf("keep-%d-%d", conflict.ConflictID, candidate.LibraryID) }
+										required
+										class="radio radio-sm"
+									/>
+								</td>
+								<td>
+									<label for={ fmt.Sprintf("keep-%d-%d", conflict.ConflictID, candidate.LibraryID) }>{ candidate.LibraryName }</label>
+								</td>
+								<td>{ candidate.DeploymentName }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+			<div class="flex flex-wrap items-center gap-2">
+				<form { conflictResolveAttrs("")... }>
+					<input type="hidden" name="conflict_id" value={ fmt.Sprintf("%d", conflict.ConflictID) }/>
+					<input type="hidden" name="resolution" value="union"/>
+					<button type="submit" class="btn btn-sm btn-primary">
+						{ fmt.Sprintf("Union: keep all %d libraries", len(conflict.Candidates)) }
+					</button>
+				</form>
+				<form
+					{ conflictResolveAttrs(fmt.Sprintf("override-form-%d", conflict.ConflictID))... }
+					hx-confirm="Keep only the selected library and discard every other candidate for this config?"
+				>
+					<input type="hidden" name="conflict_id" value={ fmt.Sprintf("%d", conflict.ConflictID) }/>
+					<input type="hidden" name="resolution" value="override"/>
+					<button type="submit" class="btn btn-sm btn-error btn-outline">Override: keep only the selected library</button>
+				</form>
 			</div>
 		</div>
-		<table class="table table-sm mb-4">
-			<thead>
-				<tr>
-					<th></th>
-					<th>Library</th>
-					<th>Source deployment</th>
-				</tr>
-			</thead>
-			<tbody>
-				for _, candidate := range conflict.Candidates {
-					<tr>
-						<td>
-							<input
-								type="radio"
-								form={ fmt.Sprintf("override-form-%d", conflict.ConflictID) }
-								name="keep_library_id"
-								value={ fmt.Sprintf("%d", candidate.LibraryID) }
-								id={ fmt.Sprintf("keep-%d-%d", conflict.ConflictID, candidate.LibraryID) }
-								required
-								class="radio radio-sm"
-							/>
-						</td>
-						<td>
-							<label for={ fmt.Sprintf("keep-%d-%d", conflict.ConflictID, candidate.LibraryID) }>{ candidate.LibraryName }</label>
-						</td>
-						<td>{ candidate.DeploymentName }</td>
-					</tr>
-				}
-			</tbody>
-		</table>
-		<div class="flex flex-wrap items-center gap-3">
-			<form method="POST" action="/workshop/conflicts/resolve">
-				<input type="hidden" name="conflict_id" value={ fmt.Sprintf("%d", conflict.ConflictID) }/>
-				<input type="hidden" name="resolution" value="union"/>
-				<button type="submit" class="btn btn-primary btn-sm">
-					Union -- attach all { fmt.Sprintf("%d", len(conflict.Candidates)) } candidates
-				</button>
-			</form>
-			<form id={ fmt.Sprintf("override-form-%d", conflict.ConflictID) } method="POST" action="/workshop/conflicts/resolve">
-				<input type="hidden" name="conflict_id" value={ fmt.Sprintf("%d", conflict.ConflictID) }/>
-				<input type="hidden" name="resolution" value="override"/>
-				<button
-					type="submit"
-					onclick="return confirm('This keeps only the selected library and discards every other candidate library for this GameConfig. Continue?')"
-					class="btn btn-outline btn-error btn-sm"
-				>
-					Override -- keep only the selected library
-				</button>
-			</form>
-		</div>
-		<p class="text-xs text-base-content/60 mt-2">
-			Union attaches every candidate library above. Override keeps only the library you select and discards the rest for this GameConfig.
-		</p>
 	</div>
 }

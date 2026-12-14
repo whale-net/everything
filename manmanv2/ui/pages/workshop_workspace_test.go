@@ -173,3 +173,168 @@ func TestWorkshopCacheTab_NoAddons(t *testing.T) {
 		t.Errorf("expected empty state, got: %s", body)
 	}
 }
+
+func workshopLibrariesFixture() WorkshopWorkspaceData {
+	qol := &manmanpb.WorkshopLibrary{LibraryId: 1, GameId: 1, Name: "QoL Plugins"}
+	ui := &manmanpb.WorkshopLibrary{LibraryId: 2, GameId: 1, Name: "UI tweaks"}
+	building := &manmanpb.WorkshopLibrary{LibraryId: 3, GameId: 1, Name: "Building"}
+	return WorkshopWorkspaceData{
+		Tab: WorkshopTabLibraries,
+		Libraries: WorkshopPageData{
+			Games:  []*manmanpb.Game{{GameId: 1, Name: "Valheim"}},
+			GameID: 1,
+			Tree: []WorkshopLibraryNode{
+				{Library: qol, AddonCount: 2, Children: []WorkshopLibraryNode{{Library: ui, AddonCount: 1}}},
+				{Library: building},
+			},
+			Selected: &WorkshopLibraryView{
+				Library: qol,
+				Addons: []WorkshopAddonRow{
+					{Addon: &manmanpb.WorkshopAddon{AddonId: 11, Name: "BetterUI", FileSizeBytes: 184320}, Installed: 3},
+					{Addon: &manmanpb.WorkshopAddon{AddonId: 12, Name: "Craft", IsDeprecated: true}, Installed: 2, Installing: 1},
+				},
+				Includes:    []*manmanpb.WorkshopLibrary{ui},
+				Includable:  []*manmanpb.WorkshopLibrary{building},
+				Attached:    []WorkshopConfigRef{{GameID: 1, ConfigID: 11, Name: "vanilla"}, {GameID: 1, ConfigID: 12, Name: "modded-plus"}},
+				Deployments: 3,
+			},
+			Presets: []*manmanpb.GameAddonPathPreset{{PresetId: 5, Name: "Mods", InstallationPath: "/mods"}},
+		},
+	}
+}
+
+// formsPosting returns each <form> in body that posts to route.
+func formsPosting(body, route string) []string {
+	var out []string
+	for _, chunk := range strings.Split(body, "<form")[1:] {
+		form := chunk[:strings.Index(chunk, "</form>")]
+		if strings.Contains(form, `hx-post="`+route+`"`) {
+			out = append(out, form)
+		}
+	}
+	return out
+}
+
+// Every mutation on the Libraries tab is an htmx post that shows the
+// pending spinner and swaps the tab panel back (never a full page).
+func TestWorkshopLibrariesTab_MutationsShowPendingAndSwapInPlace(t *testing.T) {
+	body := renderPage(t, WorkshopTabPanel(workshopLibrariesFixture()))
+	if !strings.Contains(body, `id="`+WorkshopPendingID+`"`) {
+		t.Fatalf("expected the pending indicator, got: %s", body)
+	}
+	for _, route := range []string{
+		"/workshop/create-library", "/workshop/update-library", "/workshop/delete-library",
+		"/workshop/remove-addon-from-library", "/workshop/add-library-reference", "/workshop/remove-library-reference",
+		"/workshop/bulk-add-collection", "/workshop/batch-create-addons",
+	} {
+		forms := formsPosting(body, route)
+		if len(forms) == 0 {
+			t.Errorf("no htmx form posts to %s", route)
+		}
+		for _, f := range forms {
+			for _, want := range []string{`hx-target="#` + WorkshopTabPanelID + `"`, `hx-swap="outerHTML"`, `hx-indicator="#` + WorkshopPendingID + `"`} {
+				if !strings.Contains(f, want) {
+					t.Errorf("%s form missing %s: %s", route, want, f)
+				}
+			}
+		}
+	}
+	// Destructive edits confirm first.
+	for _, route := range []string{"/workshop/delete-library", "/workshop/remove-addon-from-library"} {
+		for _, f := range formsPosting(body, route) {
+			if !strings.Contains(f, "hx-confirm=") {
+				t.Errorf("%s should confirm first: %s", route, f)
+			}
+		}
+	}
+}
+
+// "Installed N of M" is toned by state, and the deprecated addon is badged.
+func TestWorkshopLibrariesTab_InstalledBadges(t *testing.T) {
+	body := renderPage(t, WorkshopTabPanel(workshopLibrariesFixture()))
+	for _, want := range []string{
+		`badge badge-sm badge-soft badge-success">3 of 3<`,
+		`badge badge-sm badge-soft badge-warning">2 of 3<`, ">installing<",
+		">Deprecated<", ">180 KB<",
+		"QoL Plugins", "2 addons, includes UI tweaks",
+		"Added addons install on every deployment of vanilla and modded-plus.",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q, got: %s", want, body)
+		}
+	}
+}
+
+// The Add addons card opens on the tab the last action used.
+func TestWorkshopLibrariesTab_AddTabsOpenOnRequestedTab(t *testing.T) {
+	for _, tab := range []string{WorkshopAddSearch, WorkshopAddCollection, WorkshopAddIDs} {
+		data := workshopLibrariesFixture()
+		data.Libraries.Add.Tab = tab
+		body := renderPage(t, WorkshopTabPanel(data))
+		for _, other := range []string{WorkshopAddSearch, WorkshopAddCollection, WorkshopAddIDs} {
+			at := strings.Index(body, `data-workshop-add-panel="`+other+`"`)
+			panel := body[strings.LastIndex(body[:at], "<div"):]
+			panel = panel[:strings.Index(panel, ">")]
+			hidden := strings.Contains(panel, "display: none")
+			if hidden == (other == tab) {
+				t.Errorf("open tab %s: panel %s hidden=%v: %s", tab, other, hidden, panel)
+			}
+		}
+		at := strings.Index(body, `data-workshop-add-tab="`+tab+`"`)
+		button := body[strings.LastIndex(body[:at], "<button"):at]
+		if !strings.Contains(button, `class="tab tab-active"`) {
+			t.Errorf("expected the %s tab to start active, got: %s", tab, button)
+		}
+	}
+	// The import forms offer the game's path presets.
+	body := renderPage(t, WorkshopTabPanel(workshopLibrariesFixture()))
+	if !strings.Contains(body, `<option value="5">Mods (/mods)</option>`) {
+		t.Errorf("expected the preset option, got: %s", body)
+	}
+}
+
+// An import's outcome shows above the tabs with a link to its results.
+func TestWorkshopLibrariesTab_BatchResult(t *testing.T) {
+	data := workshopLibrariesFixture()
+	data.Libraries.Add.LastBatch = &WorkshopBatchResult{BatchJobID: 9, Total: 3, Succeeded: 2, Failed: 1,
+		Failures: []*manmanpb.BatchItemResult{{RawInput: "bad-line", ErrorMessage: "not a workshop id"}}}
+	body := renderPage(t, WorkshopTabPanel(data))
+	for _, want := range []string{"Added 2 of 3; 1 failed.", "bad-line", "not a workshop id", `href="/workshop/batch-status?batch_job_id=9"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q, got: %s", want, body)
+		}
+	}
+}
+
+func TestWorkshopLibrariesTab_EmptyStates(t *testing.T) {
+	body := renderPage(t, WorkshopTabPanel(WorkshopWorkspaceData{Tab: WorkshopTabLibraries}))
+	if !strings.Contains(body, "No games yet") || strings.Contains(body, "New library") {
+		t.Errorf("no games: expected the empty state and no New library, got: %s", body)
+	}
+	data := WorkshopWorkspaceData{Tab: WorkshopTabLibraries, Libraries: WorkshopPageData{
+		Games: []*manmanpb.Game{{GameId: 1, Name: "Valheim"}}, GameID: 1,
+	}}
+	body = renderPage(t, WorkshopTabPanel(data))
+	if !strings.Contains(body, "No libraries for Valheim yet") || strings.Count(body, ">New library<") != 1 {
+		t.Errorf("no libraries: expected the empty state and New library, got: %s", body)
+	}
+	data.Libraries.UnresolvedConflictCount = 2
+	body = renderPage(t, WorkshopTabPanel(data))
+	if !strings.Contains(body, "2 library migration conflicts still to resolve") || !strings.Contains(body, `href="/workshop/conflicts"`) {
+		t.Errorf("expected the conflicts banner, got: %s", body)
+	}
+}
+
+func TestWorkshopSearchResults(t *testing.T) {
+	body := renderPage(t, WorkshopSearchResults(WorkshopSearchResultsData{GameID: 1, LibraryID: 2, Query: "map",
+		Addons: []*manmanpb.WorkshopAddon{{AddonId: 21, Name: "Better Map Pins", FileSizeBytes: 225280}, {AddonId: 22, Name: "Pins", IsCollection: true}}, More: true}))
+	for _, want := range []string{"Better Map Pins", ">Collection<", `name="addon_id" value="21"`, `name="library_id" value="2"`, `name="add_tab" value="search"`, "More match"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q, got: %s", want, body)
+		}
+	}
+	body = renderPage(t, WorkshopSearchResults(WorkshopSearchResultsData{Query: "zzz"}))
+	if !strings.Contains(body, "No catalogued addon matches &#34;zzz&#34;") {
+		t.Errorf("expected the no-match message, got: %s", body)
+	}
+}
