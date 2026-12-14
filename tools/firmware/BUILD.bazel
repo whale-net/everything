@@ -105,3 +105,23 @@ py_library(
     name = "sign_image_lib",
     srcs = ["sign_image.py"],
 )
+
+# Provenance sidecar generator used by esp32_firmware().
+py_binary(
+    name = "provenance",
+    srcs = ["provenance.py"],
+    main = "provenance.py",
+    deps = [":trust_anchor_marker_lib"],
+)
+
+py_test(
+    name = "provenance_test",
+    srcs = ["provenance_test.py", "provenance.py"],
+    main = "provenance_test.py",
+    data = [
+        "//firmware/network:signing_keys.cc",
+        "//firmware/network:trust_anchors.cc",
+        "//leaflab/sensorboard:sensorboard_provenance",
+    ],
+    deps = [":trust_anchor_marker_lib"],
+)
