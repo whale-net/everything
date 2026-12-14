@@ -68,45 +68,6 @@ func actionSubmitAttrs(action *manmanpb.ActionDefinition) templ.Attributes {
 
 templ SessionDetail(data SessionDetailPageData) {
 	@components.WorkspaceLayout(components.WorkspaceData{Layout: data.Layout, Active: components.SectionActivity}) {
-		<style>
-			[x-cloak] { display: none !important; }
-			.log-viewer-container {
-				background: #1e1e1e;
-				max-height: 600px;
-				overflow: hidden;
-			}
-			[data-theme="oled"] .log-viewer-container {
-				background: #000000;
-			}
-			.log-viewer-output {
-				margin: 0;
-				padding: 1rem;
-				color: #d4d4d4;
-				font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-				font-size: 0.875rem;
-				line-height: 1.5;
-				overflow-y: auto;
-				overflow-x: auto;
-				max-height: 600px;
-				white-space: pre-wrap;
-				word-wrap: break-word;
-			}
-			.log-viewer-container.collapsed .log-viewer-output {
-				display: none;
-			}
-			.log-line { display: block; }
-			.log-stdout { color: #d4d4d4; }
-			.log-stderr { color: #f48771; }
-			.log-host { color: #4fc1ff; }
-			.log-info { color: #4fc1ff; }
-			.log-warning { color: #f9c74f; }
-			.log-error { color: #f48771; }
-			.log-timestamp { color: #858585; margin-right: 0.5rem; }
-			#log-histogram {
-				border: 1px solid var(--color-base-300);
-				border-radius: 4px;
-			}
-		</style>
 		@components.LevelPath(sessionLevelPath(data))
 		<div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
 			<div>
@@ -199,8 +160,8 @@ templ SessionDetail(data SessionDetailPageData) {
 						<span id="log-status" class="text-sm text-base-content/60">Connecting...</span>
 					</div>
 				</div>
-				<div id="log-viewer" class="log-viewer-container">
-					<pre id="log-output" class="log-viewer-output"></pre>
+				<div id="log-viewer" class={ LogViewerContainerClass }>
+					<pre id="log-output" class={ LogViewerOutputClass }></pre>
 				</div>
 				<div class="border-t border-base-300">
 					<form id="stdin-form" class="flex gap-2 p-3 bg-neutral">
@@ -225,7 +186,7 @@ templ SessionDetail(data SessionDetailPageData) {
 
 					function appendLogLine(container, timestamp, source, message) {
 						const line = document.createElement('span');
-						line.className = 'log-line log-' + source;
+						line.className = 'block ' + ({ stderr: 'text-error', error: 'text-error', warning: 'text-warning', host: 'text-info', info: 'text-info' }[source] || '');
 						line.textContent = '[' + timestamp + '] [' + source + '] ' + message;
 						container.appendChild(line);
 						container.appendChild(document.createTextNode('\n'));
@@ -238,7 +199,7 @@ templ SessionDetail(data SessionDetailPageData) {
 						evtSource = new EventSource(url);
 						evtSource.onopen = () => {
 							logStatus.textContent = '● Connected';
-							logStatus.style.color = '#4fc1ff';
+							logStatus.className = 'text-sm text-info';
 						};
 						evtSource.onmessage = (event) => {
 							const d = JSON.parse(event.data);
@@ -257,15 +218,15 @@ templ SessionDetail(data SessionDetailPageData) {
 						};
 						evtSource.onerror = () => {
 							logStatus.textContent = '● Disconnected';
-							logStatus.style.color = '#f48771';
+							logStatus.className = 'text-sm text-error';
 							evtSource.close();
 							setTimeout(connect, 2000);
 						};
 					}
 
 					toggleBtn.onclick = () => {
-						logViewer.classList.toggle('collapsed');
-						toggleBtn.textContent = logViewer.classList.contains('collapsed') ? 'Show' : 'Hide';
+						logOutput.classList.toggle('hidden');
+						toggleBtn.textContent = logOutput.classList.contains('hidden') ? 'Show' : 'Hide';
 					};
 					clearBtn.onclick = () => { logOutput.textContent = ''; };
 					logOutput.onscroll = () => {
@@ -279,6 +240,10 @@ templ SessionDetail(data SessionDetailPageData) {
 					const stdinInput = document.getElementById('stdin-input');
 					const stdinSubmit = document.getElementById('stdin-submit');
 					const stdinStatus = document.getElementById('stdin-status');
+					function setStdinTone(tone) {
+						stdinStatus.classList.remove('text-neutral-content/60', 'text-info', 'text-error');
+						stdinStatus.classList.add(tone);
+					}
 					stdinForm.onsubmit = async (e) => {
 						e.preventDefault();
 						const input = stdinInput.value;
@@ -286,7 +251,7 @@ templ SessionDetail(data SessionDetailPageData) {
 						stdinInput.disabled = true;
 						stdinSubmit.disabled = true;
 						stdinStatus.textContent = 'Sending...';
-						stdinStatus.style.color = '#4fc1ff';
+						setStdinTone('text-info');
 						try {
 							const response = await fetch('/api/sessions/' + sessionId + '/stdin', {
 								method: 'POST',
@@ -297,11 +262,11 @@ templ SessionDetail(data SessionDetailPageData) {
 							if (!response.ok) throw new Error('HTTP ' + response.status + ': ' + await response.text());
 							stdinInput.value = '';
 							stdinStatus.textContent = '✓ Sent';
-							stdinStatus.style.color = '#4fc1ff';
+							setStdinTone('text-info');
 							setTimeout(() => { stdinStatus.textContent = ''; }, 2000);
 						} catch (err) {
 							stdinStatus.textContent = '✗ Error: ' + err.message;
-							stdinStatus.style.color = '#f48771';
+							setStdinTone('text-error');
 						} finally {
 							stdinInput.disabled = false;
 							stdinSubmit.disabled = false;
@@ -469,3 +434,10 @@ templ SessionDetail(data SessionDetailPageData) {
 		}
 	}
 }
+
+// LogViewerContainerClass and LogViewerOutputClass style the session log
+// viewer with theme colours; the historical log fragment reuses them.
+const (
+	LogViewerContainerClass = "bg-neutral text-neutral-content overflow-hidden"
+	LogViewerOutputClass    = "m-0 p-4 font-mono text-sm leading-normal overflow-auto max-h-[600px] whitespace-pre-wrap break-words"
+)

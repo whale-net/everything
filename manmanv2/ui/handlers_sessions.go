@@ -777,7 +777,7 @@ func (app *App) handleLoadHistoricalLogs(w http.ResponseWriter, r *http.Request)
 	w.Header().Set("Content-Type", "text/html")
 
 	// Render log content
-	fmt.Fprintf(w, `<div class="log-viewer-container"><pre id="log-output" class="log-viewer-output">`)
+	fmt.Fprintf(w, `<div class="%s"><pre id="log-output" class="%s">`, pages.LogViewerContainerClass, pages.LogViewerOutputClass)
 	for _, batch := range resp.Batches {
 		fmt.Fprintf(w, "%s", batch.Content)
 	}
