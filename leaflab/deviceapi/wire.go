@@ -20,3 +20,19 @@ type EnrolResponse struct {
 type ErrorResponse struct {
 	Error string `json:"error"`
 }
+
+// TokenRequest is the body of POST /v1/token.
+type TokenRequest struct {
+	DeviceID   string `json:"device_id"`
+	Credential string `json:"credential"`
+}
+
+// TokenResponse carries the broker login. Offer is omitted unless a
+// firmware offer is queued.
+type TokenResponse struct {
+	Username  string `json:"username"`
+	ClientID  string `json:"client_id"`
+	Password  string `json:"password"` // the JWT
+	ExpiresAt int64  `json:"expires_at"`
+	Offer     any    `json:"offer,omitempty"`
+}

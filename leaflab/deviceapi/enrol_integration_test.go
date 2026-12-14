@@ -70,7 +70,7 @@ func credHashes(t *testing.T, pool *pgxpool.Pool, boardID int64) (current string
 func TestEnrol_Integration(t *testing.T) {
 	ctx := context.Background()
 	pool := newLeafLabTestPool(t)
-	h := NewServer(NewPostgresStore(pool)).Handler()
+	h := NewServer(NewPostgresStore(pool), nil, TokenConfig{}).Handler()
 	alice := seedUser(t, pool, "alice")
 	bob := seedUser(t, pool, "bob")
 	now := time.Now()
@@ -184,7 +184,7 @@ func TestEnrol_NoSecretsInLogs_Integration(t *testing.T) {
 
 	ctx := context.Background()
 	pool := newLeafLabTestPool(t)
-	h := NewServer(NewPostgresStore(pool)).Handler()
+	h := NewServer(NewPostgresStore(pool), nil, TokenConfig{}).Handler()
 	alice := seedUser(t, pool, "alice")
 	code, _, err := enrolment.Issue(ctx, pool, enrolment.KindEnrol, alice, nil, time.Now())
 	require.NoError(t, err)

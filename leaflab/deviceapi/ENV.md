@@ -7,5 +7,12 @@
 | `HOST` | `0.0.0.0` | HTTP listen address |
 | `PORT` | `8080` | HTTP listen port |
 | `PG_DATABASE_URL` | `""` | PostgreSQL connection string (leaflab database) |
+| `OPENBAO_ADDR` | `""` | OpenBao address. When set, broker JWTs are signed by transit key `OPENBAO_TRANSIT_KEY` (ES256, JWS marshaling); when unset, an in-process dev signer is used (Tilt/local; keys regenerate on restart, so tokens from before a restart fail verification) |
+| `OPENBAO_TOKEN` | `""` | OpenBao token allowed to sign and read the transit key |
+| `OPENBAO_TRANSIT_MOUNT` | `transit` | Transit mount path |
+| `OPENBAO_TRANSIT_KEY` | `leaflab-mqtt-jwt` | Transit key name. Retain old key versions at least 24h (`min_available_version`) so JWKS keeps serving them after rotation |
+| `TOKEN_ISSUER` | `leaflab-device-api` | JWT `iss` |
+| `MQTT_RESOURCE_SERVER_ID` | `rabbitmq` | JWT `aud` and scope prefix (RabbitMQ `resource_server_id`) |
+| `MQTT_VHOST` | `*` | Vhost segment in JWT scopes |
 
 Logging/tracing export uses the shared `libs/go/logging` OTLP variables.

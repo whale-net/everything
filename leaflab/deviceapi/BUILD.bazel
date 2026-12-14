@@ -7,7 +7,9 @@ go_library(
         "main.go",
         "postgres_store.go",
         "server.go",
+        "signer.go",
         "store.go",
+        "token.go",
         "wire.go",
     ],
     importpath = "github.com/whale-net/everything/leaflab/deviceapi",
@@ -16,6 +18,7 @@ go_library(
         "//leaflab/enrolment",
         "//libs/go/db",
         "//libs/go/logging",
+        "@com_github_go_jose_go_jose_v4//:go-jose",
         "@com_github_jackc_pgx_v5//:pgx",
         "@com_github_jackc_pgx_v5//pgxpool",
         "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",
@@ -26,6 +29,17 @@ go_binary(
     name = "deviceapi",
     embed = [":deviceapi_lib"],
     visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "deviceapi_test",
+    srcs = ["token_test.go"],
+    embed = [":deviceapi_lib"],
+    deps = [
+        "@com_github_go_jose_go_jose_v4//:go-jose",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
 )
 
 # Real-Postgres tests for enrolment ownership rules. Requires Docker:
