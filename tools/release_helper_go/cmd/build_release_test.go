@@ -252,6 +252,15 @@ func TestExecuteBuildReleaseArtifacts_CLIBinariesAndAppSkip(t *testing.T) {
 				{"app": "release_helper_go", "domain": "tools", "version": "v1.0.0"},
 			},
 		},
+		Binaries: []DistributableBinary{{
+			Domain: "tools", App: "release_helper_go",
+			Platforms: []BinaryPlatform{
+				{Name: "linux_amd64", OS: "linux", Arch: "amd64"},
+				{Name: "linux_arm64", OS: "linux", Arch: "arm64"},
+				{Name: "darwin_arm64", OS: "darwin", Arch: "arm64"},
+				{Name: "darwin_amd64", OS: "darwin", Arch: "amd64"},
+			},
+		}},
 	}
 
 	result, err := ExecuteBuildReleaseArtifacts(BuildReleaseArtifactsParams{
@@ -274,11 +283,45 @@ func TestExecuteBuildReleaseArtifacts_CLIBinariesAndAppSkip(t *testing.T) {
 		t.Fatalf("expected release_helper_go (a cli app) to be skipped for image build, got %+v", result.Apps)
 	}
 
-	assets, ok := result.CLIBinaries["release_helper_go"]
+	assets, ok := result.CLIBinaries["tools/release_helper_go"]
 	if !ok {
 		t.Fatalf("expected release_helper_go to be packaged as a cli binary, got %+v", result.CLIBinaries)
 	}
 	if len(assets) != 4 {
 		t.Fatalf("expected 4 platform assets, got %d: %+v", len(assets), assets)
+	}
+}
+
+// A plan with no declared binaries packages nothing, even when the matrix
+// contains an app that other plans declare as a binary.
+func TestExecuteBuildReleaseArtifacts_NoPlanBinaries_PackagesNothing(t *testing.T) {
+	tmpDir := t.TempDir()
+	customJSON := []byte(`{"name":"release_helper_go","domain":"tools","language":"go","app_type":"cli","registry":"ghcr.io","organization":"whale-net","repo_name":"tools-release_helper_go","binary_target":"@@//tools/release_helper_go:release_helper_go","version":"latest"}`)
+	_, fakeBazel := buildFakeInfra([]fakeApp{
+		{pkg: "tools/release_helper_go", targetSuffix: "release_helper_go_metadata", name: "release_helper_go", domain: "tools", customJSON: customJSON},
+	})
+	plan := PlanResult{
+		Matrix: map[string]interface{}{
+			"include": []map[string]string{
+				{"app": "release_helper_go", "domain": "tools", "version": "v1.0.0"},
+			},
+		},
+	}
+	result, err := ExecuteBuildReleaseArtifacts(BuildReleaseArtifactsParams{
+		Plan:                 plan,
+		GitSHA:               "deadbeef",
+		AppsOutputDir:        filepath.Join(tmpDir, "apps"),
+		ChartsOutputDir:      filepath.Join(tmpDir, "charts"),
+		OpenAPIOutputDir:     filepath.Join(tmpDir, "openapi"),
+		CLIBinariesOutputDir: filepath.Join(tmpDir, "cli"),
+		Bazel:                fakeBazel,
+		FS:                   defaultFS,
+		WorkspaceRoot:        filepath.Join(tmpDir, "ws"),
+	})
+	if err != nil {
+		t.Fatalf("ExecuteBuildReleaseArtifacts failed: %v", err)
+	}
+	if len(result.CLIBinaries) != 0 {
+		t.Fatalf("expected no binaries packaged, got %+v", result.CLIBinaries)
 	}
 }

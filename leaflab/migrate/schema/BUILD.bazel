@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 # Embeds the real golang-migrate SQL so both the migration binary
 # (//leaflab/migrate) and Postgres integration tests across leaflab apply
@@ -9,4 +9,31 @@ go_library(
     embedsrcs = glob(["migrations/*"]),
     importpath = "github.com/whale-net/everything/leaflab/migrate/schema",
     visibility = ["//visibility:public"],
+)
+
+# Postgres integration test for the device-enrolment migration. Needs Docker;
+# excluded from `bazel test //...` (see //libs/go/dbtest README).
+#   bazel test //leaflab/migrate/schema:schema_integration_test --test_output=all
+go_test(
+    name = "schema_integration_test",
+    size = "large",
+    timeout = "long",
+    srcs = ["migration_019_integration_test.go"],
+    gotags = ["integration"],
+    tags = [
+        "external",
+        "integration",
+        "manual",
+        "no-cache",
+        "no-sandbox",
+        "requires-network",
+    ],
+    deps = [
+        ":schema",
+        "//libs/go/dbtest",
+        "//libs/go/migrate",
+        "@com_github_jackc_pgx_v5//stdlib",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
 )

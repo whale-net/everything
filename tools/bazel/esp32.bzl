@@ -27,7 +27,7 @@ ESP32_COMPAT = [
     "//tools/firmware:cpu_xtensa",
 ]
 
-def esp32_firmware(name, srcs, deps = [], copts = [], flash_config = None, flash_name = "flash", **kwargs):
+def esp32_firmware(name, srcs, deps = [], copts = [], flash_config = None, flash_name = "flash", reenrol_name = None, identity_generator = None, identity_data = [], **kwargs):
     """Creates {name}_lib, {name}_elf, {name}_bin, {name}_merged_bin, and :flash targets.
 
     Args:
@@ -37,6 +37,10 @@ def esp32_firmware(name, srcs, deps = [], copts = [], flash_config = None, flash
         copts:        Extra compiler options forwarded to cc_library.
         flash_config: A flash config struct from tools/firmware/esp32/flash_config.bzl.
                       Defaults to ESP32_DIO_80M (DIO 80 MHz, 4 MB flash).
+        reenrol_name: If set, also creates this full-erase re-enrol flash target
+                      (requires identity_generator).
+        identity_generator: Python file that writes the initial identity image.
+        identity_data: Extra runfiles identity_generator needs.
         **kwargs:     Forwarded to cc_library (e.g. visibility, includes).
     """
     if flash_config == None:
@@ -138,19 +142,27 @@ def esp32_firmware(name, srcs, deps = [], copts = [], flash_config = None, flash
         ],
     )
 
+    bin_cmd = [
+        "$(location //tools/firmware/esp32:esptool_wrapper)",
+        "--chip esp32 elf2image",
+        flash_config.write_flash_args,
+        "-o $@",
+        "$<",
+    ]
+    bin_tools = ["//tools/firmware/esp32:esptool_wrapper"]
+    app_max_size = getattr(flash_config, "app_max_size", None)
+    if app_max_size:
+        # An image larger than one OTA slot can never be installed; fail the build.
+        bin_cmd += ["&& $(location //tools/firmware/esp32:check_image_size) $@", app_max_size]
+        bin_tools.append("//tools/firmware/esp32:check_image_size")
+
     native.genrule(
         name = name + "_bin",
         srcs = [":" + name + "_elf"],
         outs = [name + ".bin"],
-        cmd = " ".join([
-            "$(location //tools/firmware/esp32:esptool_wrapper)",
-            "--chip esp32 elf2image",
-            flash_config.write_flash_args,
-            "-o $@",
-            "$<",
-        ]),
+        cmd = " ".join(bin_cmd),
         target_compatible_with = ESP32_COMPAT,
-        tools = ["//tools/firmware/esp32:esptool_wrapper"],
+        tools = bin_tools,
     )
 
     merged_cmd_parts = [
@@ -177,3 +189,13 @@ def esp32_firmware(name, srcs, deps = [], copts = [], flash_config = None, flash
         firmware_name = name,
         board_config = flash_config,
     )
+
+    if reenrol_name:
+        flash_firmware(
+            name = reenrol_name,
+            firmware_name = name,
+            board_config = flash_config,
+            reenrol = True,
+            identity_generator = identity_generator,
+            identity_data = identity_data,
+        )

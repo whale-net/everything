@@ -447,20 +447,12 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	// Documentation routes
 	mux.HandleFunc("/docs/config-strategies", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleConfigStrategiesDocs)))
 
-	// Protected routes - Servers: retired to redirects onto Infrastructure
-	// (task #2372, FR16) -- "/servers/<id>" preserves the host id as
-	// "?manage=<id>" (Infrastructure has no per-host route of its own); see
-	// handlers_navigation_redirects.go's doc comment.
-	mux.HandleFunc("/servers", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleServersRedirect)))
-	mux.HandleFunc("/servers/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleServerDetailRedirect)))
-
-	// Protected routes - Infrastructure (#2369, M6 FR1/FR2/FR3/FR4, C29):
-	// now the nav-facing surface "/servers" redirects onto (task #2372,
-	// FR16). "/infrastructure/{id}/update-address" and
-	// "/infrastructure/{id}/ports/*" (task #2372) fold in the host
-	// public-address and allowed-port-ranges management that
-	// pages/server_detail.templ used to own, before that page retired --
-	// see pages.InfrastructureHost's doc comment.
+	// Protected routes - Servers: the SPA Servers page ("/servers",
+	// "/servers/{id}"). "/infrastructure" redirects onto it; the host
+	// drain/undrain/address/port-range mutations stay under
+	// "/infrastructure/{id}/...".
+	mux.HandleFunc("/servers", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleServers)))
+	mux.HandleFunc("/servers/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleServers)))
 	mux.HandleFunc("/infrastructure", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleInfrastructure)))
 	mux.HandleFunc("/infrastructure/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleInfrastructureAction)))
 
@@ -569,7 +561,7 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	// and from the existing "/sgc/" and "/games/" catch-alls, per
 	// main.go:384-392's precedence note above.
 	mux.HandleFunc("/deployments", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDeploymentsListRedirect)))
-	mux.HandleFunc("/deployments/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDeploymentDetailRedirectRoute)))
+	mux.HandleFunc("/deployments/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDeploymentRoutes)))
 
 	// Protected routes - Deployment Settings blade lazy fetch (task
 	// #2274, FR11/FR2). Deliberately a separate top-level prefix, not

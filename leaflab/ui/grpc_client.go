@@ -111,6 +111,24 @@ func (c *LeafLabClient) RenameBoard(ctx context.Context, boardID int64, name str
 	return resp, nil
 }
 
+// CreateEnrolmentCode issues a one-time enrolment code for the caller.
+func (c *LeafLabClient) CreateEnrolmentCode(ctx context.Context) (*leaflabapipb.CreateEnrolmentCodeResponse, error) {
+	resp, err := c.api.CreateEnrolmentCode(ctx, &leaflabapipb.CreateEnrolmentCodeRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create enrolment code: %w", err)
+	}
+	return resp, nil
+}
+
+// CreateRepairCode issues a one-time re-pair code for a board the caller owns.
+func (c *LeafLabClient) CreateRepairCode(ctx context.Context, boardID int64) (*leaflabapipb.CreateRepairCodeResponse, error) {
+	resp, err := c.api.CreateRepairCode(ctx, &leaflabapipb.CreateRepairCodeRequest{BoardId: boardID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create re-pair code for board %d: %w", boardID, err)
+	}
+	return resp, nil
+}
+
 // RenameSensor renames a sensor on a board the calling user owns (FR4).
 func (c *LeafLabClient) RenameSensor(ctx context.Context, sensorID int64, name string) (*leaflabapipb.RenameSensorResponse, error) {
 	resp, err := c.api.RenameSensor(ctx, &leaflabapipb.RenameSensorRequest{SensorId: sensorID, Name: name})

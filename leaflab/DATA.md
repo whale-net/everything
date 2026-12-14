@@ -149,6 +149,55 @@ erDiagram
         timestamptz valid_to
     }
 
+    enrolment_code {
+        bigserial   enrolment_code_id PK
+        text        code_hash
+        text        kind
+        bigint      issuer_leaflab_user_id FK
+        bigint      board_id FK
+        timestamptz issued_at
+        timestamptz expires_at
+        int         failed_attempts
+        timestamptz consumed_at
+        timestamptz invalidated_at
+    }
+
+    device_credential {
+        bigserial   device_credential_id PK
+        bigint      board_id FK
+        text        credential_hash
+        timestamptz valid_from
+        timestamptz valid_to
+    }
+
+    firmware_offer {
+        bigserial   firmware_offer_id PK
+        bigint      board_id FK
+        text        channel
+        bigint      build_number
+        text        image_sha256
+        bigint      size_bytes
+        text        download_location
+        bigint      queued_by_leaflab_user_id FK
+        timestamptz queued_at
+        timestamptz superseded_at
+    }
+
+    board_firmware_report {
+        bigserial   board_firmware_report_id PK
+        bigint      board_id FK
+        timestamptz reported_at
+        bigint      running_build
+        text        hardware_target
+        text        trust_anchor_marker
+        bigint      anti_rollback_mark
+        boolean     dev_ota
+        text        last_update_result
+        text        last_update_reason
+        text        login_kind
+        timestamptz last_connect_at
+    }
+
     board            ||--o{ sensor               : "hosts"
     sensor_type      ||--o{ sensor               : "classifies"
     region           |o--o{ sensor               : "current placement"
@@ -171,6 +220,12 @@ erDiagram
     region           ||--o{ board_region_history : "records"
     region           ||--o{ region_parent_history: "parent history"
     region           |o--o{ region_parent_history: "parent of (history)"
+    leaflab_user     ||--o{ enrolment_code       : "issues"
+    board            |o--o{ enrolment_code       : "re-pair target"
+    board            ||--o{ device_credential    : "credential history"
+    board            ||--o{ firmware_offer       : "offered"
+    leaflab_user     ||--o{ firmware_offer       : "queues"
+    board            ||--o{ board_firmware_report: "reports"
 ```
 
 Ownership (`leaflab_user`, `board_owner_history`, and the `owner_leaflab_user_id`

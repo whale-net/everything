@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	configpb "github.com/whale-net/everything/firmware/proto/config"
 	firmwarepb "github.com/whale-net/everything/firmware/proto"
+	configpb "github.com/whale-net/everything/firmware/proto/config"
 	"github.com/whale-net/everything/leaflab/configcompose"
 	"github.com/whale-net/everything/libs/go/rmq"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -65,6 +65,9 @@ type SensorRepository interface {
 	// user-initiated push and a corrective push for the same board can never
 	// collide on one device_config.version.
 	InsertCorrectiveConfigNextVersion(ctx context.Context, boardID, sensorID int64, configJSON []byte) (version int64, err error)
+
+	// InsertFirmwareReport appends a board_firmware_report row.
+	InsertFirmwareReport(ctx context.Context, boardID int64, r FirmwareReportRow) error
 }
 
 // correctivePublisher is the one *rmq.Publisher method the FR9 convergence
@@ -81,10 +84,13 @@ type MessageHandler struct {
 	repo      SensorRepository
 	cache     *SensorCache
 	publisher correctivePublisher
+	// sharedUsername is the broker user legacy boards share; any other
+	// reported username is a board's own login.
+	sharedUsername string
 }
 
 func NewMessageHandler(logger *slog.Logger, repo SensorRepository, cache *SensorCache, publisher correctivePublisher) *MessageHandler {
-	return &MessageHandler{logger: logger, repo: repo, cache: cache, publisher: publisher}
+	return &MessageHandler{logger: logger, repo: repo, cache: cache, publisher: publisher, sharedUsername: "rabbit"}
 }
 
 func (h *MessageHandler) Handle(ctx context.Context, msg rmq.Message) error {
@@ -100,6 +106,8 @@ func (h *MessageHandler) Handle(ctx context.Context, msg rmq.Message) error {
 		return h.handleManifest(ctx, deviceID, msg.Body)
 	case len(parts) == 4 && parts[2] == "sensor":
 		return h.handleSensorReading(ctx, deviceID, parts[3], msg.Body)
+	case len(parts) == 4 && parts[2] == "firmware" && parts[3] == "report":
+		return h.handleFirmwareReport(ctx, deviceID, msg.Body)
 	case len(parts) == 3 && parts[2] == "config":
 		return h.handleConfigPush(ctx, deviceID, msg.Body)
 	case len(parts) == 4 && parts[2] == "config" && parts[3] == "ack":

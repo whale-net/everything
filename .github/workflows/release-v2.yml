@@ -518,9 +518,8 @@ jobs:
         (needs.plan-release.outputs.release-matrix != '' && fromJson(needs.plan-release.outputs.release-matrix).include[0] != null) ||
         github.event.inputs.helm_charts != '' ||
         (needs.plan-release.outputs.has-specs == 'true' && github.event.inputs.dry_run == 'false') ||
-        (github.event.inputs.dry_run == 'false' && needs.plan-release.outputs.release-matrix != '' &&
-         (contains(needs.plan-release.outputs.release-matrix, '"app":"release_helper_go"') ||
-          contains(needs.plan-release.outputs.release-matrix, '"app":"app-registry"')))
+        (github.event.inputs.dry_run == 'false' && needs.plan-release.outputs.resolved-plan != '' &&
+         fromJson(needs.plan-release.outputs.resolved-plan).binaries[0] != null)
       )
     permissions:
       contents: read
@@ -654,9 +653,8 @@ jobs:
       - name: Upload CLI binaries artifact
         if: |
           github.event.inputs.dry_run == 'false' &&
-          needs.plan-release.outputs.release-matrix != '' &&
-          (contains(needs.plan-release.outputs.release-matrix, '"app":"release_helper_go"') ||
-           contains(needs.plan-release.outputs.release-matrix, '"app":"app-registry"'))
+          needs.plan-release.outputs.resolved-plan != '' &&
+          fromJson(needs.plan-release.outputs.resolved-plan).binaries[0] != null
         uses: actions/upload-artifact@v7
         with:
           name: cli-binaries

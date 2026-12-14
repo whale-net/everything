@@ -67,7 +67,7 @@ _exec_hosted_tool = rule(
     },
 )
 
-def flash_firmware(name, firmware_name, board_config, tags = None, visibility = None):
+def flash_firmware(name, firmware_name, board_config, reenrol = False, identity_generator = None, identity_data = [], tags = None, visibility = None):
     """Create a 'bazel run' target that flashes a firmware binary to a board.
 
     Args:
@@ -76,6 +76,14 @@ def flash_firmware(name, firmware_name, board_config, tags = None, visibility = 
                        Used to locate <firmware_name>.bin in the package.
         board_config:  A flash config struct (e.g. ESP32_DIO_80M from
                        //tools/firmware/esp32:flash_config.bzl).
+        reenrol:       If True, erase the whole chip and also write an initial
+                       identity image (board_config.identity_offset) produced at
+                       run time by identity_generator. If False and the config
+                       has an identity partition, flash.py refuses any segment
+                       that overlaps it.
+        identity_generator: Source file (label in this package) of a script run as
+                       `python3 gen.py OUT_PATH` to write the identity image.
+        identity_data: Extra runfiles identity_generator needs (e.g. a sibling module).
         tags:          Extra tags; "manual" is always added automatically.
         visibility:    Target visibility.
     """
@@ -111,6 +119,9 @@ def flash_firmware(name, firmware_name, board_config, tags = None, visibility = 
     ]
 
     tool = board_config.tool
+    identity_offset = getattr(board_config, "identity_offset", None)
+    if reenrol and (tool != "esptool" or not identity_offset or not identity_generator):
+        fail("flash_firmware(reenrol=True) needs an esptool config with identity_offset and an identity_generator")
 
     if tool == "esptool":
         esptool_label = board_config.esptool
@@ -127,9 +138,16 @@ def flash_firmware(name, firmware_name, board_config, tags = None, visibility = 
                 _runfile_path(seg.label, seg.output),
             ))
 
+        if reenrol:
+            lines += [
+                'IDENTITY_GEN="$(rlocation _main/{}/{})"'.format(pkg, identity_generator),
+                'IDENTITY_BIN="$(mktemp)"',
+                'trap \'rm -f "$IDENTITY_BIN"\' EXIT',
+                'python3 "$IDENTITY_GEN" "$IDENTITY_BIN"',
+            ]
         lines += [
             "",
-            'exec python3 "$FLASH_PY" \\',
+            ("" if reenrol else "exec ") + 'python3 "$FLASH_PY" \\',
             '    --port "$PORT" \\',
             "    --tool esptool \\",
             "    --chip {} \\".format(board_config.chip),
@@ -143,10 +161,15 @@ def flash_firmware(name, firmware_name, board_config, tags = None, visibility = 
             var = "SEG_" + seg.addr.replace("0x", "x").upper()
             lines.append('    --segment "{}=${}" \\'.format(seg.addr, var))
 
-        lines += [
-            '    --segment "{}=$APP_BIN" \\'.format(board_config.app_offset),
-            '    --esptool "$ESPTOOL"',
-        ]
+        lines.append('    --segment "{}=$APP_BIN" \\'.format(board_config.app_offset))
+        if reenrol:
+            lines += [
+                '    --segment "{}=$IDENTITY_BIN" \\'.format(identity_offset),
+                "    --erase-all \\",
+            ]
+        elif identity_offset:
+            lines.append("    --protect {}:{} \\".format(identity_offset, board_config.identity_size))
+        lines.append('    --esptool "$ESPTOOL"')
 
     elif tool == "avrdude":
         lines += [
@@ -184,6 +207,8 @@ def flash_firmware(name, firmware_name, board_config, tags = None, visibility = 
         "//tools/firmware/flash:flash.py",
         ":" + firmware_name + "_bin",
     ]
+    if reenrol:
+        data += [identity_generator] + identity_data
     if tool == "esptool":
         # Wrap esptool in an exec-cfg target so it is always built for the host
         # platform, not the embedded target platform (e.g. ESP32 / os:none).
