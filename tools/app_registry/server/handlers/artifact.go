@@ -1134,17 +1134,12 @@ func (s *ArtifactServer) ResolvePromotedBinary(ctx context.Context, req *pb.Reso
 		}
 		return nil, mapRepoErr(err)
 	}
-	promo, err := s.repo.Promotions().GetCurrent(ctx, env.EnvironmentID, repository.TargetKey(repository.ArtifactKindBinary, app.FullName()))
+	promo, err := s.repo.Promotions().GetCurrent(ctx, env.EnvironmentID, repository.BinaryTargetKey(app.Domain, app.Name))
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, notPromoted
 		}
 		return nil, mapRepoErr(err)
-	}
-	// The target key is domain+"-"+name, which can collide across domains;
-	// the promotion's own app id disambiguates.
-	if promo.AppID != "" && promo.AppID != app.AppID {
-		return nil, notPromoted
 	}
 	resp := &pb.ResolvePromotedBinaryResponse{Version: promo.Version}
 	if req.Os != "" {

@@ -81,7 +81,7 @@ Backed by `CREATE UNIQUE INDEX ON promotion(environment_id, target_key) WHERE
 valid_to IS NULL` — this both accelerates the hot query and makes
 double-promotion structurally impossible.
 
-`target_key` is the promoted thing's identity (`<kind>:<owner_full_name>`),
+`target_key` is the promoted thing's identity (`<kind>:<owner_full_name>`; binaries use `binary:<domain>/<name>`, which cannot collide across domains),
 denormalized so the partial unique index is expressible without a nullable
 two-column target.
 

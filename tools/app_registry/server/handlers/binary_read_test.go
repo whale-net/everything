@@ -55,6 +55,13 @@ func (f *binaryReadFixture) publish(t *testing.T, owner, version string, plats [
 	}
 }
 
+// binaryKeyFromOwner maps a "domain-name" test owner to the domain/name key
+// at its first dash.
+func binaryKeyFromOwner(owner string) string {
+	i := strings.Index(owner, "-")
+	return repository.BinaryTargetKey(owner[:i], owner[i+1:])
+}
+
 func (f *binaryReadFixture) promote(t *testing.T, env, owner, version string) {
 	t.Helper()
 	e, _, err := f.repo.Environments().Upsert(context.Background(), repository.Environment{Key: env})
@@ -62,7 +69,7 @@ func (f *binaryReadFixture) promote(t *testing.T, env, owner, version string) {
 		t.Fatalf("env: %v", err)
 	}
 	if _, _, err := f.repo.Promotions().Promote(context.Background(), repository.Promotion{
-		EnvironmentID: e.EnvironmentID, TargetKey: repository.TargetKey(repository.ArtifactKindBinary, owner),
+		EnvironmentID: e.EnvironmentID, TargetKey: binaryKeyFromOwner(owner),
 		Kind: repository.ArtifactKindBinary, Version: version,
 	}); err != nil {
 		t.Fatalf("promote: %v", err)
@@ -215,7 +222,7 @@ func TestResolvePromotedBinary_CollidingFullNames(t *testing.T) {
 	}
 	promote := func(domain, name, version string) {
 		if _, _, err := repo.Promotions().Promote(ctx, repository.Promotion{
-			EnvironmentID: env.EnvironmentID, TargetKey: repository.TargetKey(repository.ArtifactKindBinary, domain+"-"+name),
+			EnvironmentID: env.EnvironmentID, TargetKey: repository.BinaryTargetKey(domain, name),
 			Kind: repository.ArtifactKindBinary, Version: version, AppID: appID(domain, name),
 		}); err != nil {
 			t.Fatalf("promote: %v", err)
@@ -228,5 +235,12 @@ func TestResolvePromotedBinary_CollidingFullNames(t *testing.T) {
 	}
 	if _, err := srv.ResolvePromotedBinary(ctx, &pb.ResolvePromotedBinaryRequest{Binary: "a/b-c", Environment: "prod"}); status.Code(err) != codes.NotFound {
 		t.Fatalf("a/b-c must not see a-b/c's promotion: %v", err)
+	}
+	promote("a", "b-c", "v2")
+	for bin, want := range map[string]string{"a-b/c": "v1", "a/b-c": "v2"} {
+		resp, err := srv.ResolvePromotedBinary(ctx, &pb.ResolvePromotedBinaryRequest{Binary: bin, Environment: "prod"})
+		if err != nil || resp.Version != want {
+			t.Fatalf("%s: want %s, resp=%v err=%v", bin, want, resp, err)
+		}
 	}
 }
