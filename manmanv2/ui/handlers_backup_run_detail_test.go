@@ -70,7 +70,7 @@ func TestHandleBackupRunDetail_CompletedRunRendersStatusS3SizeAndActions(t *test
 		t.Fatalf("status = %d, want %d; body: %s", code, http.StatusOK, body)
 	}
 
-	for _, want := range []string{"completed", "s3://backups/run-1.tar.gz", "2.0 MB", "Flush database", "Snapshot volume", "scheduled", "Download", "Restore to deployment", `data-unsupported="true"`, "Not yet supported"} {
+	for _, want := range []string{"Completed", "s3://backups/run-1.tar.gz", "2.0 MB", "Flush database", "Snapshot volume", "Scheduled", "Download"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expected %q in rendered detail page, got: %s", want, body)
 		}
@@ -79,8 +79,8 @@ func TestHandleBackupRunDetail_CompletedRunRendersStatusS3SizeAndActions(t *test
 	if !strings.Contains(body, `href="/backups/runs/1/download"`) {
 		t.Errorf("expected a Download link for a completed run, got: %s", body)
 	}
-	if strings.Contains(body, `hx-post="/backups/runs/1/restore"`) {
-		t.Errorf("expected no enabled restore action in rendered detail page, got: %s", body)
+	if strings.Contains(body, "Restore") || strings.Contains(body, `data-unsupported="true"`) {
+		t.Errorf("expected no restore control in the run pane, got: %s", body)
 	}
 }
 
@@ -106,10 +106,9 @@ func TestHandleBackupRunDetail_FailedRunRendersErrorMessageVerbatim(t *testing.T
 	if !strings.Contains(body, errMsg) {
 		t.Errorf("expected the stored error_message verbatim in the rendered page, got: %s", body)
 	}
-	// FR2/FR3's honesty rule applies here too: an empty trigger_source must
-	// render as "unknown", not be guessed as "manual".
-	if !strings.Contains(body, "unknown") {
-		t.Errorf("expected the empty-trigger_source run to render its origin as %q, got: %s", "unknown", body)
+	// An empty trigger_source renders as Unknown, never guessed as Manual.
+	if !strings.Contains(body, "<dd>Unknown, no schedule</dd>") {
+		t.Errorf("expected the empty-trigger_source run to render its trigger as %q, got: %s", "Unknown", body)
 	}
 }
 

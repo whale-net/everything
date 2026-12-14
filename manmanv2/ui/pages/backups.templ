@@ -273,7 +273,6 @@ templ backupRunRow(data BackupRunsFragmentData, item *manmanpb.BackupListItem) {
 			<a href={ templ.SafeURL(BackupRunsURL(data.Filter, item.Backup.BackupId)) } class="link-hover">
 				if game := data.GameNames[item.Backup.VolumeId]; game != "" {
 					<span class="text-base-content/70">{ game } /</span>
-					{ " " }
 				}
 				{ backupRunDeploymentName(item) }
 			</a>

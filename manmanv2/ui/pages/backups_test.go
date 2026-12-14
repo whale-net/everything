@@ -65,11 +65,13 @@ func TestBackupRunSize_OnlyRendersOnceCompleted(t *testing.T) {
 		backup *manmanpb.Backup
 		want   string
 	}{
-		{"pending, no size yet", &manmanpb.Backup{Status: "pending", SizeBytes: 0}, "-"},
-		{"running, no size yet", &manmanpb.Backup{Status: "running", SizeBytes: 0}, "-"},
-		{"failed, never got a size", &manmanpb.Backup{Status: "failed", SizeBytes: 0}, "-"},
-		{"completed with a stale zero size", &manmanpb.Backup{Status: "completed", SizeBytes: 0}, "-"},
-		{"completed with a real size", &manmanpb.Backup{Status: "completed", SizeBytes: 2097152}, "2.0 MB"},
+		{"pending, no size yet", &manmanpb.Backup{Status: "pending", SizeBytes: 0}, "None yet"},
+		{"running, no size yet", &manmanpb.Backup{Status: "running", SizeBytes: 0}, "None yet"},
+		{"failed, never got a size", &manmanpb.Backup{Status: "failed", SizeBytes: 0}, "None"},
+		{"failed with a stray size", &manmanpb.Backup{Status: "failed", SizeBytes: 4096}, "None"},
+		{"completed with a stale zero size", &manmanpb.Backup{Status: "completed", SizeBytes: 0}, "None"},
+		{"completed under 10 MB", &manmanpb.Backup{Status: "completed", SizeBytes: 2097152}, "2.0 MB"},
+		{"completed, whole megabytes", &manmanpb.Backup{Status: "completed", SizeBytes: 212 << 20}, "212 MB"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
