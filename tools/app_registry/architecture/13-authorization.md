@@ -8,6 +8,7 @@ in `server/auth`:
 | Role | Services | Credential |
 |---|---|---|
 | `app-registry-builder` | `AppRegistry` (writes), `ArtifactRegistry` (writes except `AdoptArtifact`) | Keycloak service account, CI/all workflows |
+| `app-registry-firmware-publisher` | `ArtifactRegistry.RecordFirmwareArtifact`; also `RequestBlobUpload`/`CommitBlobUpload` (kind-agnostic CAS upload allow-list: builder or firmware-publisher) | Keycloak service account `app-registry-firmware-publisher-<env>` for `release-firmware.yml`; cannot promote, `RecordBuild`, `SetArtifactVersionBlobs` or record other kinds; the registry never signs |
 | `app-registry-promoter-dev` | `PromotionRegistry` (writes), `dev` only | Keycloak service account scoped to the `dev` GitHub Environment; humans |
 | `app-registry-promoter-stage` | `PromotionRegistry` (writes), `stage` only | Keycloak service account scoped to the `stage` GitHub Environment; humans |
 | `app-registry-promoter-prod` | `PromotionRegistry` (writes), `prod` only | Keycloak service account scoped to the `prod` GitHub Environment; a small human group |

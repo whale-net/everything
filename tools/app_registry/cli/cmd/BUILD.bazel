@@ -28,6 +28,7 @@ go_library(
         "@com_github_google_uuid//:uuid",
         "@com_github_spf13_cobra//:cobra",
         "@org_golang_google_genproto_googleapis_rpc//errdetails",
+        "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
         "@org_golang_google_protobuf//encoding/protojson",
@@ -39,6 +40,7 @@ go_test(
     name = "cmd_test",
     srcs = [
         "artifacts_test.go",
+        "blob_test.go",
         "builds_test.go",
         "promote_test.go",
         "root_test.go",
@@ -48,6 +50,7 @@ go_test(
         "//tools/app_registry/apierrors",
         "//tools/app_registry/protos:appregistrypb",
         "@org_golang_google_genproto_googleapis_rpc//errdetails",
+        "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
     ],
