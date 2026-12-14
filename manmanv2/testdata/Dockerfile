@@ -1,5 +1,5 @@
 # Test game server container for wrapper integration tests
-FROM alpine:3.19
+FROM alpine:3.25
 
 # Install bash for better script compatibility
 RUN apk add --no-cache bash
