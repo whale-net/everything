@@ -207,8 +207,7 @@ templ GamesTreeLive(data GamesTreeData) {
 		for _, c := range g.Configs {
 			if c.Paired {
 				@pairedTreeRow(c, c.Deployments[0], data.Selection, true)
-			} else if len(c.Deployments) > 0 {
-				@treeRollupBadge(components.LevelConfig, c.ID(), c.Rollup(), true)
+			} else {
 				for _, d := range c.Deployments {
 					@deploymentTreeRow(d, data.Selection, true)
 				}
@@ -261,6 +260,8 @@ templ gameTreeRow(g TreeGameRow, sel TreeSelection) {
 			Selected:    sel.Kind == components.LevelGame && sel.ID == g.ID(),
 			Expandable:  len(g.Configs) > 0,
 			Collapsed:   GameCollapsed(g, sel),
+			Attention:   g.NeedsAttention(),
+			Ancestor:    sel.InGame(g) && sel.Kind != components.LevelGame,
 			Label:       gameLabel(g, sel),
 			Action:      gameAction(g),
 		}) {
@@ -276,21 +277,16 @@ templ configLabel(c TreeConfigRow, sel TreeSelection) {
 	if n := c.OverridingDeployments(); n > 0 {
 		<span class="badge badge-sm badge-soft badge-accent" title="Deployments that override this config">{ pluralize(n, "deployment overrides", "deployments override") }</span>
 	}
-	if len(c.Deployments) > 0 {
-		@treeRollupBadge(components.LevelConfig, c.ID(), c.Rollup(), false)
-	}
 }
 
 templ configDetail(c TreeConfigRow) {
 	if len(c.Deployments) == 0 {
 		Not running anywhere yet.
 	} else {
-		<span class="flex flex-wrap items-center gap-3">
-			<span>{ pluralize(len(c.Deployments), "deployment", "deployments") }</span>
-			if img := c.Config.GetImage(); img != "" {
-				<span class="font-mono">{ img }</span>
-			}
-		</span>
+		<span>{ pluralize(len(c.Deployments), "deployment", "deployments") }</span>
+		if img := c.Config.GetImage(); img != "" {
+			<span class="font-mono">{ img }</span>
+		}
 	}
 }
 
@@ -328,6 +324,7 @@ templ configTreeRow(c TreeConfigRow, sel TreeSelection) {
 				SelectAttrs: treeSelectAttrsWithKey(components.LevelConfig, c.ID()),
 				Selected:    sel.Kind == components.LevelConfig && sel.ID == c.ID(),
 				Expandable:  true,
+				Ancestor:    sel.Kind == components.LevelDeployment && sel.InConfig(c),
 				Label:       configLabel(c, sel),
 				Detail:      configDetail(c),
 			}) {
@@ -346,19 +343,25 @@ templ deploymentLabel(d TreeDeploymentRow, onPath bool) {
 }
 
 templ deploymentDetail(d TreeDeploymentRow) {
-	<span class="flex flex-wrap items-center gap-3">
-		if text := d.DetailText(time.Now()); text != "" {
-			<span>{ text }</span>
-		}
-		if d.OverrideCount > 0 {
-			<span class="badge badge-sm badge-soft badge-accent">{ pluralize(d.OverrideCount, "override", "overrides") }</span>
-		}
-	</span>
+	if text := d.DetailText(time.Now()); text != "" {
+		<span>{ text }</span>
+	}
+	if d.Status != "running" {
+		@overridesBadge(d)
+	}
 }
 
-// deploymentAside is the connect address and its copy button while running.
+// deploymentAside is the connect address and its copy button while running,
+// then the override count, matching the wireframe's order.
 templ deploymentAside(d TreeDeploymentRow) {
-	@components.ConnectAddressDisplay(d.Connect)
+	@components.ConnectAddressInline(d.Connect)
+	@overridesBadge(d)
+}
+
+templ overridesBadge(d TreeDeploymentRow) {
+	if d.OverrideCount > 0 {
+		<span class="badge badge-sm badge-soft badge-accent">{ pluralize(d.OverrideCount, "override", "overrides") }</span>
+	}
 }
 
 func deploymentAsideSlot(d TreeDeploymentRow) templ.Component {
@@ -387,10 +390,12 @@ templ deploymentRowAction(d TreeDeploymentRow) {
 		if d.RowAction() == TreeActionStop {
 			hx-confirm={ "Stop " + d.HostName() + "? Anyone connected is disconnected." }
 		}
-		class="flex items-center gap-2"
+		class="relative"
 	>
 		<input type="hidden" name="from" value={ GamesTreeRowFrom }/>
-		@components.PendingIndicator(treePendingID(d.ID()))
+		<span class="absolute right-full top-1/2 mr-2 -translate-y-1/2">
+			@components.PendingIndicator(treePendingID(d.ID()))
+		</span>
 		<button type="submit" class={ treeActionClass(d.RowAction()) } data-control={ d.RowAction() }>{ treeActionLabel(d.RowAction()) }</button>
 	</form>
 }

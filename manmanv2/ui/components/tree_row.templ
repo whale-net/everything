@@ -23,56 +23,79 @@ type TreeRowData struct {
 	Collapsed  bool
 	// Dashed draws a dashed border, for rows with nothing deployed yet.
 	Dashed bool
+	// Attention outlines the row in red: something under it needs attention.
+	Attention bool
+	// Ancestor shades a row above the selected one, so the path reads at a glance.
+	Ancestor bool
 	// Label, Detail and Action are the row's slots; nil slots render nothing.
 	// Aside holds interactive detail (e.g. a copy button) that must sit
-	// outside the row's select link.
+	// outside the row's select link. Label, Detail and Aside flow on one
+	// wrapping line; Action sits at the end.
 	Label  templ.Component
 	Detail templ.Component
 	Aside  templ.Component
 	Action templ.Component
 }
 
-// Row looks for the selected and unselected states. daisyUI colours only
-// exist as plain classes, so select() swaps these with aria-current.
+// Row looks for the selected state; unselected rows take their border from
+// data-border and a shaded background when they are an ancestor of the
+// selection. daisyUI colours only exist as plain classes, so select()
+// swaps these with aria-current.
 const (
-	treeRowSelectedClass   = "border-primary bg-primary/10"
-	treeRowUnselectedClass = "border-base-300 bg-base-100"
+	treeRowSelectedClass = "border-primary bg-primary/10"
+	treeRowAncestorBg    = "bg-base-200"
+	treeRowPlainBg       = "bg-base-100"
+	treeRowBorder        = "border-base-300"
+	treeRowAttnBorder    = "border-error/40"
 )
 
-// treeSelectData moves aria-current and the highlight to the clicked row so
-// a selection never leaves a stale one behind.
+// treeSelectData moves aria-current, the highlight and the ancestor shading
+// to the clicked row so a selection never leaves a stale one behind.
 const treeSelectData = `{
 	select(link) {
-		const on = '` + treeRowSelectedClass + `'.split(' '), off = '` + treeRowUnselectedClass + `'.split(' ');
-		link.closest('[data-tree]').querySelectorAll('[data-tree-select][aria-current]').forEach(a => {
-			a.removeAttribute('aria-current');
-			a.closest('[data-tree-row]').classList.remove(...on);
-			a.closest('[data-tree-row]').classList.add(...off);
-		});
+		const tree = link.closest('[data-tree]');
+		const all = '` + treeRowSelectedClass + ` ` + treeRowAncestorBg + ` ` + treeRowPlainBg + ` ` + treeRowBorder + ` ` + treeRowAttnBorder + `'.split(' ');
+		tree.querySelectorAll('[data-tree-select][aria-current]').forEach(a => a.removeAttribute('aria-current'));
+		const path = new Set();
+		for (let n = link.closest('[data-tree-node]').parentElement?.closest('[data-tree-node]'); n; n = n.parentElement?.closest('[data-tree-node]')) {
+			path.add(n.querySelector(':scope > [data-tree-row]'));
+		}
 		link.setAttribute('aria-current', 'page');
-		link.closest('[data-tree-row]').classList.remove(...off);
-		link.closest('[data-tree-row]').classList.add(...on);
+		const current = link.closest('[data-tree-row]');
+		tree.querySelectorAll('[data-tree-row]').forEach(row => {
+			row.classList.remove(...all);
+			if (row === current) {
+				row.classList.add(...'` + treeRowSelectedClass + `'.split(' '));
+			} else {
+				row.classList.add(row.dataset.border, path.has(row) ? '` + treeRowAncestorBg + `' : '` + treeRowPlainBg + `');
+			}
+		});
 	}
 }`
 
-func treeRowClass(selected, dashed bool) string {
-	base := "flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 "
-	if dashed {
-		base += "border-dashed "
+// treeRowClickData makes the whole row select it, not just the label text,
+// while clicks on the row's own controls keep their meaning.
+const treeRowClickData = "if (!$event.target.closest('a,button,form,input,label')) $el.querySelector('[data-tree-select]').click()"
+
+func treeRowBorderClass(row TreeRowData) string {
+	if row.Attention {
+		return treeRowAttnBorder
 	}
-	if selected {
-		return base + treeRowSelectedClass
-	}
-	return base + treeRowUnselectedClass
+	return treeRowBorder
 }
 
-// treeLinkClass is the select link; it stops short of an Aside so the aside
-// sits beside the label rather than at the far end.
-func treeLinkClass(hasAside bool) string {
-	if hasAside {
-		return "flex min-w-0 flex-wrap items-center gap-3"
+func treeRowClass(row TreeRowData) string {
+	base := "flex flex-wrap items-center gap-3 rounded-box border px-3 py-2 hover:bg-base-200 cursor-pointer "
+	if row.Dashed {
+		base += "border-dashed "
 	}
-	return "flex min-w-0 flex-1 flex-wrap items-center gap-3"
+	switch {
+	case row.Selected:
+		return base + treeRowSelectedClass
+	case row.Ancestor:
+		return base + treeRowBorderClass(row) + " " + treeRowAncestorBg
+	}
+	return base + treeRowBorderClass(row) + " " + treeRowPlainBg
 }
 
 // treeCaretClass rotates the caret from the button's aria-expanded, so the
@@ -89,7 +112,7 @@ func TreeDotClass(status string) string {
 
 // TreeView wraps a tree and keeps exactly one row selected.
 templ TreeView(label string) {
-	<div data-tree role="group" aria-label={ label } class="space-y-2" x-data={ treeSelectData }>
+	<div data-tree role="group" aria-label={ label } class="space-y-4" x-data={ treeSelectData }>
 		{ children... }
 	</div>
 }
@@ -110,12 +133,14 @@ templ TreeRow(row TreeRowData) {
 			if row.Status != "" && statusDimmed(row.Status) {
 				data-dimmed
 			}
-			class={ treeRowClass(row.Selected, row.Dashed) }
+			data-border={ treeRowBorderClass(row) }
+			class={ treeRowClass(row) }
+			x-on:click={ treeRowClickData }
 		>
 			if row.Expandable {
 				<button
 					type="button"
-					class="group btn btn-ghost btn-sm btn-square"
+					class="group cursor-pointer"
 					aria-controls={ row.ID + "-children" }
 					aria-expanded={ strconv.FormatBool(!row.Collapsed) }
 					aria-label="Toggle children"
@@ -131,7 +156,7 @@ templ TreeRow(row TreeRowData) {
 			<a
 				href={ templ.SafeURL(row.Href) }
 				data-tree-select
-				class={ treeLinkClass(row.Aside != nil) }
+				class="contents"
 				if row.Selected {
 					aria-current="page"
 				}
@@ -145,15 +170,13 @@ templ TreeRow(row TreeRowData) {
 					@row.Label
 				}
 				if row.Detail != nil {
-					<span class="text-sm text-base-content/70">
+					<span class="contents text-sm text-base-content/70">
 						@row.Detail
 					</span>
 				}
 			</a>
 			if row.Aside != nil {
-				<div class="shrink-0">
-					@row.Aside
-				</div>
+				@row.Aside
 			}
 			if row.Action != nil {
 				<div class="ml-auto shrink-0">

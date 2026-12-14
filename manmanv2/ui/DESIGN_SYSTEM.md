@@ -137,6 +137,7 @@ For other badges use `badge badge-sm` with a semantic colour, soft
 | `TimeAgo(t)` | Relative time ("5 min ago") with the absolute time on hover; zero renders "Never" |
 | `TimeAgoUnix(sec)` | `TimeAgo` for a proto unix-seconds field |
 | `RelativeTime(t, now)` / `AbsoluteTime(t)` | The same strings for your own markup |
+| `RelativeTimeShort(t, now)` | Compact form for dense rows: "12m ago", "3d ago" |
 | `HumanDuration(d)` | Uptimes and run lengths: "2 h 14 min" |
 
 ```templ
@@ -227,7 +228,11 @@ rather than an overwrite.
 `Action`, a status dot from `Status`, and its children one guide line
 deeper. `Label` and `Detail` sit inside the row's select link; put anything
 clickable besides the action (a copy button) in `Aside`, which renders
-outside it. `Dashed` marks rows with nothing deployed yet. Used by the Games tree (game > config > deployment) and Workshop
+outside it. Label, Detail and Aside share one wrapping line with the action
+at the end. `Dashed` marks rows with nothing deployed yet, `Attention` gives
+a red border, and `Ancestor` shades rows above the selection (kept current
+on click). For a connect address in a row use `ConnectAddressInline`: the
+address itself copies. Used by the Games tree (game > config > deployment) and Workshop
 (library > addon).
 
 ```templ

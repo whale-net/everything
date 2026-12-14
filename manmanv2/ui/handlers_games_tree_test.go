@@ -432,7 +432,7 @@ func TestGamesTree_LiveRefreshFragment(t *testing.T) {
 	if strings.Contains(body, "<html") || strings.Contains(body, `id="quick-look-pane"`) {
 		t.Errorf("live refresh must return only out-of-band rows, got: %s", body)
 	}
-	for _, id := range []string{"tree-dep-100", "tree-dep-200", "tree-dep-201", "tree-rollup-game-1", "tree-rollup-game-2", "tree-rollup-config-20", "tree-attention-count", "games-tree-live"} {
+	for _, id := range []string{"tree-dep-100", "tree-dep-200", "tree-dep-201", "tree-rollup-game-1", "tree-rollup-game-2", "tree-attention-count", "games-tree-live"} {
 		if !regexp.MustCompile(`id="` + id + `"[^>]*hx-swap-oob="true"`).MatchString(body) {
 			t.Errorf("expected %s swapped out of band", id)
 		}

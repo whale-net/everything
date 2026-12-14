@@ -409,13 +409,13 @@ func TestDeploymentDetailText(t *testing.T) {
 		row  TreeDeploymentRow
 		want string
 	}{
-		"crashed":        {row("crashed", 990_000, 1_000_000-12*60, 137), "exit 137, 12 min ago"},
-		"crashed no rc":  {row("crashed", 990_000, 1_000_000-60, 0), "1 min ago"},
+		"crashed":        {row("crashed", 990_000, 1_000_000-12*60, 137), "exit 137, 12m ago"},
+		"crashed no rc":  {row("crashed", 990_000, 1_000_000-60, 0), "1m ago"},
 		"crashed no ts":  {row("crashed", 0, 0, 137), "exit 137"},
 		"stopped no ts":  {row("stopped", 0, 0, 0), ""},
 		"starting no ts": {row("starting", 0, 0, 0), ""},
-		"stopped":        {row("stopped", 0, 1_000_000-3*86400, 0), "last ran 3 d ago"},
-		"starting":       {row("starting", 1_000_000-120, 0, 0), "started 2 min ago"},
+		"stopped":        {row("stopped", 0, 1_000_000-3*86400, 0), "last ran 3d ago"},
+		"starting":       {row("starting", 1_000_000-120, 0, 0), "started 2m ago"},
 		"running":        {row("running", 1_000_000-3600, 0, 0), ""},
 		"never":          {TreeDeploymentRow{Status: TreeStatusNeverStarted}, "Not started yet."},
 	}
@@ -520,10 +520,10 @@ func TestGamesTree_DetailLine(t *testing.T) {
 	if strings.Contains(link, "<button") || strings.Contains(link, "203.0.113.7") {
 		t.Errorf("connect address and copy must be outside the select link, got link: %s", link)
 	}
-	if !strings.Contains(rows["211"], "exit 137, 12 min ago") {
+	if !strings.Contains(rows["211"], "exit 137, 12m ago") {
 		t.Errorf("crashed row: expected crash summary, got: %s", rows["211"])
 	}
-	if !strings.Contains(rows["200"], "last ran 3 d ago") {
+	if !strings.Contains(rows["200"], "last ran 3d ago") {
 		t.Errorf("stopped row: expected last ran")
 	}
 	if strings.Contains(rows["200"], "Copy connect address") {
@@ -546,7 +546,7 @@ func TestGamesTreeLive_OutOfBandRows(t *testing.T) {
 	games := treeFixture()
 	sel := TreeSelection{Kind: components.LevelDeployment, ID: 211}
 	body := renderPage(t, GamesTreeLive(GamesTreeData{Games: games, Selection: sel, Counts: CountGamesTree(games)}))
-	for _, id := range []string{"tree-dep-100", "tree-dep-200", "tree-dep-210", "tree-dep-211", "tree-rollup-game-1", "tree-rollup-game-2", "tree-rollup-config-21", "tree-attention-count", "games-tree-live"} {
+	for _, id := range []string{"tree-dep-100", "tree-dep-200", "tree-dep-210", "tree-dep-211", "tree-rollup-game-1", "tree-rollup-game-2", "tree-attention-count", "games-tree-live"} {
 		if !regexp.MustCompile(`id="` + id + `"[^>]*hx-swap-oob="true"`).MatchString(body) {
 			t.Errorf("expected %s out of band", id)
 		}
@@ -557,8 +557,8 @@ func TestGamesTreeLive_OutOfBandRows(t *testing.T) {
 	if !strings.Contains(body, `hx-trigger="every 15s"`) {
 		t.Errorf("a settled tree polls slowly")
 	}
-	if strings.Contains(body, "tree-rollup-config-22") {
-		t.Errorf("a config with no deployments has no rollup badge to refresh")
+	if strings.Contains(body, "tree-rollup-config-") {
+		t.Errorf("config rows carry no rollup badge to refresh")
 	}
 
 	games[1].Configs[0].Deployments[0] = treeDep(100, 7, "alpha-box", "stopping")
@@ -585,5 +585,46 @@ func TestGameCollapsed(t *testing.T) {
 	}
 	if GameCollapsed(treeFixture()[0], TreeSelection{}) {
 		t.Errorf("a game with running deployments stays open")
+	}
+}
+
+// rowClass returns the class of the tree row whose select link has key sel.
+func rowClass(t *testing.T, body, sel string) string {
+	t.Helper()
+	re := regexp.MustCompile(`(?s)<div data-tree-row[^>]*class="([^"]*)"[^>]*>\s*(?:<button[^>]*>\s*<span[^>]*>▾</span>\s*</button>\s*)?<a [^>]*data-sel="` + regexp.QuoteMeta(sel) + `"`)
+	m := re.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("no row for %s", sel)
+	}
+	return m[1]
+}
+
+func TestGamesTree_AttentionBorderAndAncestorShading(t *testing.T) {
+	body := renderPage(t, GamesTree(GamesTreeData{Games: treeFixture(), Selection: TreeSelection{Kind: components.LevelDeployment, ID: 210}}))
+	if c := rowClass(t, body, "game:2"); !strings.Contains(c, "border-error/40") || !strings.Contains(c, "bg-base-200") {
+		t.Errorf("Valheim needs attention and holds the selection: %q", c)
+	}
+	if c := rowClass(t, body, "config:21"); !strings.Contains(c, "bg-base-200") || strings.Contains(c, "border-error") {
+		t.Errorf("Hardcore is an ancestor of the selection: %q", c)
+	}
+	if c := rowClass(t, body, "deployment:210"); !strings.Contains(c, "border-primary bg-primary/10") {
+		t.Errorf("selected row highlight: %q", c)
+	}
+	if c := rowClass(t, body, "game:1"); !strings.Contains(c, "border-base-300 bg-base-100") {
+		t.Errorf("Ark is neither: %q", c)
+	}
+	if strings.Contains(body, `id="tree-rollup-config-`) {
+		t.Errorf("config rows show no rollup badge")
+	}
+}
+
+func TestSortGamesTree_ConfigsByCreation(t *testing.T) {
+	games := []TreeGameRow{{Game: &manmanpb.Game{GameId: 1}, Configs: []TreeConfigRow{
+		{Config: &manmanpb.GameConfig{ConfigId: 12, Name: "modded-plus"}, Deployments: []TreeDeploymentRow{treeDep(1, 1, "a", "running")}},
+		{Config: &manmanpb.GameConfig{ConfigId: 11, Name: "vanilla"}, Deployments: []TreeDeploymentRow{treeDep(2, 1, "a", "running")}},
+	}}}
+	SortGamesTree(games)
+	if got := games[0].Configs[0].Config.GetName(); got != "vanilla" {
+		t.Errorf("configs[0] = %q, want vanilla (created first)", got)
 	}
 }

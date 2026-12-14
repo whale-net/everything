@@ -229,8 +229,8 @@ func activityRank(status string) int {
 }
 
 // SortGamesTree orders siblings so a subtree needing attention sorts first.
-// Games then go by activity (running first), configs and deployments by
-// name. It also sets each config's Paired flag.
+// Games then go by activity (running first), configs by creation (id) and
+// deployments by name. It also sets each config's Paired flag.
 func SortGamesTree(games []TreeGameRow) {
 	for gi := range games {
 		configs := games[gi].Configs
@@ -243,8 +243,10 @@ func SortGamesTree(games []TreeGameRow) {
 			configs[ci].Paired = len(deps) == 1
 		}
 		sort.SliceStable(configs, func(i, j int) bool {
-			return lessByAttentionThenName(configs[i].NeedsAttention(), configs[j].NeedsAttention(),
-				configs[i].Config.GetName(), configs[j].Config.GetName(), configs[i].ID(), configs[j].ID())
+			if ai, aj := configs[i].NeedsAttention(), configs[j].NeedsAttention(); ai != aj {
+				return ai
+			}
+			return configs[i].ID() < configs[j].ID()
 		})
 	}
 	sort.SliceStable(games, func(i, j int) bool {
@@ -462,18 +464,18 @@ func (d TreeDeploymentRow) DetailText(now time.Time) string {
 			parts = append(parts, fmt.Sprintf("exit %d", s.GetExitCode()))
 		}
 		if !ended.IsZero() {
-			parts = append(parts, components.RelativeTime(ended, now))
+			parts = append(parts, components.RelativeTimeShort(ended, now))
 		}
 		return strings.Join(parts, ", ")
 	case components.IsTransientStatus(d.Status):
 		if started.IsZero() {
 			return ""
 		}
-		return "started " + components.RelativeTime(started, now)
+		return "started " + components.RelativeTimeShort(started, now)
 	case d.Status == "running" || ended.IsZero():
 		return ""
 	}
-	return "last ran " + components.RelativeTime(ended, now)
+	return "last ran " + components.RelativeTimeShort(ended, now)
 }
 
 // OverridingDeployments counts the config's deployments that override it.
