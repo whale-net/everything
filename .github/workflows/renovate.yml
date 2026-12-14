@@ -73,6 +73,8 @@ jobs:
           # signed by the App.
           RENOVATE_PLATFORM_COMMIT: enabled
           RENOVATE_BINARY_SOURCE: global
+          # postUpgradeTasks allowlist (renovate.json gomod rule).
+          RENOVATE_ALLOWED_COMMANDS: '["^go mod download all$"]'
           DRY_RUN: ${{ inputs.dry_run }}
           LOG_LEVEL: ${{ inputs.log_level || 'info' }}
           # Public github.com lookups (github-releases/tags datasources).
