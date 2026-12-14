@@ -17,6 +17,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	firmwarepb "github.com/whale-net/everything/firmware/proto"
+	configpb "github.com/whale-net/everything/firmware/proto/config"
+	"github.com/whale-net/everything/leaflab/configcompose"
 )
 
 // tickGranularity is the reading loop's single ticker period. Per-sensor
@@ -70,6 +72,8 @@ type RunnerDeps struct {
 	// Logger receives lifecycle/connect/publish-failure logs. Defaults to
 	// slog.Default() if nil.
 	Logger *slog.Logger
+	// MQTTUsername is the broker username echoed in the firmware report.
+	MQTTUsername string
 }
 
 // Runner drives one simulated board's MQTT lifecycle: connect, publish
@@ -97,6 +101,9 @@ type Runner struct {
 	// emulator's equivalent of "survives reboot" is a fresh device_id on
 	// `tilt down`/`tilt up` (see deriveDeviceID), not NVS persistence.
 	configVersion uint64
+	// appliedConfig is the last accepted DeviceConfig, hashed into the
+	// firmware report; nil means none applied.
+	appliedConfig *configpb.DeviceConfig
 }
 
 // NewRunner constructs a Runner for board, publishing through transport.
@@ -183,6 +190,9 @@ func intervalFor(defaultInterval time.Duration, s Sensor) time.Duration {
 
 func statusTopic(deviceID string) string   { return fmt.Sprintf("leaflab/%s/status", deviceID) }
 func manifestTopic(deviceID string) string { return fmt.Sprintf("leaflab/%s/manifest", deviceID) }
+func firmwareReportTopic(deviceID string) string {
+	return fmt.Sprintf("leaflab/%s/firmware/report", deviceID)
+}
 func sensorTopic(deviceID, name string) string {
 	return fmt.Sprintf("leaflab/%s/sensor/%s", deviceID, name)
 }
@@ -277,6 +287,7 @@ func (r *Runner) onConnect() {
 	// lands on the broker.
 	r.deps.Logger.Debug("onConnect: subscribing to config", "device_id", board.DeviceID, "elapsed_since_connect", r.clock.Now().Sub(connectStart))
 	r.subscribeConfig()
+	r.publishFirmwareReport(board.DeviceID)
 	r.deps.Logger.Debug("onConnect: subscribe complete", "device_id", board.DeviceID, "elapsed_since_connect", r.clock.Now().Sub(connectStart))
 
 	r.ensureLoopStarted()
@@ -305,6 +316,38 @@ func (r *Runner) publishManifest(board Board) *firmwarepb.DeviceManifest {
 		r.deps.Logger.Warn("retried manifest publish", "device_id", board.DeviceID, "error", err)
 	}
 	return manifest
+}
+
+// publishFirmwareReport publishes the connect-time FirmwareReport, carrying
+// the hash of the applied config (empty when none) so the server can re-send
+// its last accepted config. Published after the config subscribe so the
+// re-sent config is not missed.
+func (r *Runner) publishFirmwareReport(deviceID string) {
+	r.mu.Lock()
+	applied := r.appliedConfig
+	r.mu.Unlock()
+	rep := &firmwarepb.FirmwareReport{
+		HardwareTarget: "emulator",
+		ConfigHash:     configcompose.ConfigHash(applied),
+		MqttUsername:   r.deps.MQTTUsername,
+	}
+	payload, err := proto.Marshal(rep)
+	if err != nil {
+		r.deps.Logger.Error("failed to marshal firmware report", "device_id", deviceID, "error", err)
+		return
+	}
+	if err := r.transport.Publish(firmwareReportTopic(deviceID), 1, false, payload); err != nil {
+		r.deps.Logger.Warn("retried firmware report publish", "device_id", deviceID, "error", err)
+	}
+}
+
+// ClearConfig forgets the applied config, as a board that lost its NVS
+// config would; the next connect reports no config and the server re-sends.
+func (r *Runner) ClearConfig() {
+	r.mu.Lock()
+	r.appliedConfig = nil
+	r.configVersion = 0
+	r.mu.Unlock()
 }
 
 // ensureLoopStarted starts the per-sensor reading loop goroutine the first
