@@ -161,7 +161,7 @@ func (a *Activities) ResolvePlan(ctx context.Context, targets []ReleaseTarget) (
 
 	var appsMetadata []appMetadataInput
 	var chartsMetadata []chartMetadataInput
-	for _, t := range targets {
+	for i, t := range targets {
 		switch t.Kind {
 		case repository.ArtifactKindImage:
 			app, err := a.Registry.Apps().GetAppByFullName(ctx, t.OwnerFullName)
@@ -181,6 +181,21 @@ func (a *Activities) ResolvePlan(ctx context.Context, targets []ReleaseTarget) (
 				return ResolvedPlan{}, fmt.Errorf("resolve plan: look up chart %q: %w", t.OwnerFullName, err)
 			}
 			chartsMetadata = append(chartsMetadata, chartMetadataInput{Domain: chart.Domain, Name: chart.Name})
+		case repository.ArtifactKindFirmware:
+			app, err := a.Registry.Apps().GetAppByFullName(ctx, t.OwnerFullName)
+			if err != nil {
+				if errors.Is(err, repository.ErrNotFound) {
+					return ResolvedPlan{}, fmt.Errorf("resolve plan: no App Registry app named %q", t.OwnerFullName)
+				}
+				return ResolvedPlan{}, fmt.Errorf("resolve plan: look up app %q: %w", t.OwnerFullName, err)
+			}
+			if app.HardwareTarget == "" {
+				return ResolvedPlan{}, fmt.Errorf("resolve plan: firmware app %q has no hardware_target in its manifest", t.OwnerFullName)
+			}
+			targets[i].HardwareTarget = app.HardwareTarget
+			// Version allocation reuses the app path; the app is stripped
+			// from every CLI matrix below.
+			appsMetadata = append(appsMetadata, appMetadataInput{Domain: app.Domain, Name: app.Name, AppType: app.AppType, RepoName: repoNameFromImageRepository(app.ImageRepository)})
 		default:
 			return ResolvedPlan{}, fmt.Errorf("resolve plan: unsupported target kind %q for %s", t.Kind, t.OwnerFullName)
 		}
@@ -294,6 +309,18 @@ func (a *Activities) ResolvePlan(ctx context.Context, targets []ReleaseTarget) (
 		versions[t.key()] = v
 	}
 
+	raw := stdout.Bytes()
+	firmware, err := a.planFirmware(ctx, targets, versions)
+	if err != nil {
+		return ResolvedPlan{}, err
+	}
+	if len(firmware) > 0 {
+		raw, err = embedFirmware(raw, firmware)
+		if err != nil {
+			return ResolvedPlan{}, fmt.Errorf("resolve plan: %w", err)
+		}
+	}
+
 	workerLog.Info("release plan resolved", "target_count", len(targets), "versions", versions)
-	return ResolvedPlan{Versions: versions, RawJSON: stdout.Bytes(), Binaries: parsed.Binaries}, nil
+	return ResolvedPlan{Versions: versions, RawJSON: raw, Binaries: parsed.Binaries, Firmware: firmware}, nil
 }

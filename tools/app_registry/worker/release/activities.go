@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/whale-net/everything/libs/go/logging"
 	"github.com/whale-net/everything/tools/app_registry/events"
@@ -28,6 +29,9 @@ var workerLog = logging.Get("app-registry-worker-release")
 // explicit "not configured" error) unless the required GitHub App env vars
 // are set, mirroring worker/writeback's stub/gitops selection.
 type Activities struct {
+	// Now is the clock for dev firmware build numbers; time.Now when nil.
+	Now func() time.Time
+
 	// Registry is the direct Postgres-backed repository.Registry
 	// VerifyPublished/RecordTargetState read/write through -- see record.go's
 	// package doc comment for why this bypasses the gRPC API (which has no

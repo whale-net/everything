@@ -335,6 +335,13 @@ func TestTriggerRelease_AlreadyReleasing_AfterTerminal_Allowed(t *testing.T) {
 	}
 }
 
+func TestTriggerRelease_AcceptsFirmware(t *testing.T) {
+	srv, _ := newReleaseFixture()
+	if _, err := srv.TriggerRelease(authedCtx(), triggerReq("demo", target("leaflab-sensorboard", pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE, ""))); err != nil {
+		t.Fatalf("TriggerRelease firmware: %v", err)
+	}
+}
+
 // TestTriggerRelease_InvalidArgument covers the request-shape validation
 // this handler owns (targets required, owner_full_name required, kind
 // restricted to IMAGE/CHART -- see ReleaseRunTarget's doc comment).
@@ -345,7 +352,7 @@ func TestTriggerRelease_InvalidArgument(t *testing.T) {
 	}{
 		{"no targets", triggerReq("demo")},
 		{"missing owner", triggerReq("demo", target("", pb.ArtifactKind_ARTIFACT_KIND_IMAGE, ""))},
-		{"unsupported kind", triggerReq("demo", target("demo-fw", pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE, ""))},
+		{"unsupported kind", triggerReq("demo", target("demo-bin", pb.ArtifactKind_ARTIFACT_KIND_BINARY, ""))},
 		{"unspecified kind", triggerReq("demo", target("demo-svc", pb.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, ""))},
 		{"garbage version_selection", triggerReq("demo", targetWithVersion("demo-svc", pb.ArtifactKind_ARTIFACT_KIND_IMAGE, "not-a-version"))},
 		{"version_selection missing v prefix", triggerReq("demo", targetWithVersion("demo-svc", pb.ArtifactKind_ARTIFACT_KIND_IMAGE, "1.2.3"))},
