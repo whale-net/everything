@@ -13,9 +13,9 @@
 //   key "mqtt_pass"  — MQTT password              (optional; "" if absent)
 //   key "mqtt_tls"   — "1" to enable TLS          (optional; false if absent)
 //
-// Provision the device:
+// Provision the device (only named keys change; others are kept):
 //   bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 \
-//     wifi_ssid=MySSID wifi_pass=MyPass mqtt_host=192.168.1.42
+//     --wifi-ssid MySSID --wifi-pass MyPass mqtt_host=192.168.1.42
 //
 // Credentials survive firmware reflashes because they live in a separate
 // NVS partition at 0x9000 — independent of the application binary at 0x10000.

@@ -15,16 +15,6 @@ import (
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 )
 
-// cliBinaryAppNames is the fixed set of apps FR7 of #979 packages
-// multi-platform CLI binaries for -- not every CLI app, just these two.
-var cliBinaryAppNames = []string{"release_helper_go", "app-registry"}
-
-// cliPlatformNames is the fixed multi-platform set FR7 of #979 packages CLI
-// binaries for -- deliberately explicit rather than PackageAppAssets'
-// DefaultCLIPlatforms (which omits darwin_amd64), matching what
-// release-v2.yml's former build-cli-binaries job always passed.
-var cliPlatformNames = []string{"linux_amd64", "linux_arm64", "darwin_arm64", "darwin_amd64"}
-
 // BuildOpenAPISpecResult is one OpenAPI spec's build-openapi outcome.
 type BuildOpenAPISpecResult struct {
 	App      string `json:"app"`
@@ -127,15 +117,6 @@ func parseOpenAPIMatrixItems(matrix map[string]interface{}) ([]openAPISpecEntry,
 		return nil, fmt.Errorf("unmarshal openapi matrix: %w", err)
 	}
 	return wrapper.Include, nil
-}
-
-func matrixHasApp(items []matrixItem, app string) bool {
-	for _, item := range items {
-		if item.App == app {
-			return true
-		}
-	}
-	return false
 }
 
 // BuildReleaseArtifactsParams configures ExecuteBuildReleaseArtifacts.
@@ -349,45 +330,44 @@ func ExecuteBuildReleaseArtifacts(p BuildReleaseArtifactsParams) (*BuildReleaseA
 		fmt.Printf("Built %d openapi spec(s) in %s\n", len(result.OpenAPISpecs), time.Since(specsStart).Round(time.Second))
 	}
 
-	// CLI binaries -- mirrors the former build-cli-binaries job's
-	// `if: dry_run == 'false' && release-matrix contains release_helper_go
-	// or app-registry`. Only package whichever of the two is actually
-	// present, same as the original bash loop.
-	if !p.DryRun {
-		var cliApps []string
-		for _, name := range cliBinaryAppNames {
-			if matrixHasApp(matrixItems, name) {
-				cliApps = append(cliApps, name)
-			}
+	// Distributable binaries: built and packaged for every platform the plan
+	// declares, under <cli-output>/<domain>/<app>/ so same-named apps in
+	// different domains never collide.
+	if !p.DryRun && len(p.Plan.Binaries) > 0 {
+		cliStart := time.Now()
+		allApps, err := ListAllApps(bazel, fs, workspaceRoot)
+		if err != nil {
+			return nil, fmt.Errorf("list all apps: %w", err)
 		}
-		if len(cliApps) > 0 {
-			cliStart := time.Now()
-			allApps, err := ListAllApps(bazel, fs, workspaceRoot)
+		result.CLIBinaries = make(map[string][]PackagedAsset, len(p.Plan.Binaries))
+		for _, bin := range p.Plan.Binaries {
+			var app *AppMetadata
+			for i := range allApps {
+				if allApps[i].Domain == bin.Domain && allApps[i].Name == bin.App {
+					app = &allApps[i]
+					break
+				}
+			}
+			if app == nil {
+				return nil, fmt.Errorf("binary %s/%s not found among discovered apps", bin.Domain, bin.App)
+			}
+			platforms := make([]string, 0, len(bin.Platforms))
+			for _, pl := range bin.Platforms {
+				name := pl.Name
+				if name == "" {
+					name = pl.OS + "_" + pl.Arch
+				}
+				platforms = append(platforms, name)
+			}
+			appStart := time.Now()
+			assets, err := PackageAppAssets(bazel, fs, workspaceRoot, *app, filepath.Join(cliOutputDir, bin.Domain, bin.App), platforms)
 			if err != nil {
-				return nil, fmt.Errorf("list all apps: %w", err)
+				return nil, fmt.Errorf("package binaries for %s/%s: %w", bin.Domain, bin.App, err)
 			}
-			result.CLIBinaries = make(map[string][]PackagedAsset, len(cliApps))
-			for _, name := range cliApps {
-				// resolveApps only matches full names ("tools-<app>") and
-				// domain sweeps, not bare app names -- a bare name can
-				// collide with an unrelated same-named domain (e.g.
-				// "app-registry" is both this CLI's bare name and the
-				// app-registry domain). Matches release-v2.yml's former
-				// bash loop's identical fix for this same collision risk.
-				resolved, err := resolveApps([]string{"tools-" + name}, allApps)
-				if err != nil {
-					return nil, fmt.Errorf("resolve app %s: %w", name, err)
-				}
-				appStart := time.Now()
-				assets, err := PackageAppAssets(bazel, fs, workspaceRoot, resolved[0], filepath.Join(cliOutputDir, name), cliPlatformNames)
-				if err != nil {
-					return nil, fmt.Errorf("package cli binaries for %s: %w", name, err)
-				}
-				result.CLIBinaries[name] = assets
-				fmt.Printf("Packaged %d cli-binary asset(s) for %s in %s\n", len(assets), name, time.Since(appStart).Round(time.Second))
-			}
-			fmt.Printf("Built %d cli-binary app(s) in %s\n", len(result.CLIBinaries), time.Since(cliStart).Round(time.Second))
+			result.CLIBinaries[bin.Domain+"/"+bin.App] = assets
+			fmt.Printf("Packaged %d binary asset(s) for %s/%s in %s\n", len(assets), bin.Domain, bin.App, time.Since(appStart).Round(time.Second))
 		}
+		fmt.Printf("Built %d binary app(s) in %s\n", len(result.CLIBinaries), time.Since(cliStart).Round(time.Second))
 	}
 
 	fmt.Printf("build-release finished in %s\n", time.Since(overallStart).Round(time.Second))

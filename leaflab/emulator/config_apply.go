@@ -114,6 +114,7 @@ func (r *Runner) handleConfig(_ string, payload []byte) {
 	r.reconcileLoopStateLocked(r.board.Sensors, newSensors)
 	r.board.Sensors = newSensors
 	r.configVersion = cfg.GetVersion()
+	r.appliedConfig = proto.Clone(&cfg).(*configpb.DeviceConfig)
 	board := r.board
 	version := r.configVersion
 	r.mu.Unlock()

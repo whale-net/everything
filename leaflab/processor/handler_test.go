@@ -74,6 +74,10 @@ func (s *stubRepo) AckDeviceConfig(_ context.Context, _ int64, _ int64, _ bool, 
 	return nil
 }
 
+func (s *stubRepo) InsertFirmwareReport(_ context.Context, _ int64, _ FirmwareReportRow) error {
+	return nil
+}
+
 func (s *stubRepo) SetSensorChipID(_ context.Context, _ int64, _ string) error { return nil }
 
 func (s *stubRepo) IsKnownChipAddress(_ context.Context, _ string, _ uint32) (bool, error) {

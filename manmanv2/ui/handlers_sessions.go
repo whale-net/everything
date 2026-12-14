@@ -205,10 +205,10 @@ func (app *App) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	breadcrumbs := []components.Breadcrumb{
-		{Label: "Sessions", URL: "/sessions"},
+		{Label: "Activity", URL: components.ActivityURL()},
 		{Label: "Session " + sessionIDStr, URL: ""},
 	}
-	layoutData, err := app.buildTemplLayoutData(r, "Session "+sessionIDStr, "sessions", user, breadcrumbs)
+	layoutData, err := app.buildTemplLayoutData(r, "Session "+sessionIDStr, "Activity", user, breadcrumbs)
 	if err != nil {
 		log.Printf("Error building layout data: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
@@ -224,6 +224,14 @@ func (app *App) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 		Actions:       actions,
 		Libraries:     libraries,
 		Installations: installations,
+	}
+	if sgc != nil {
+		for _, server := range layoutData.Servers {
+			if server.ServerId == sgc.ServerId {
+				pageData.ServerName = server.Name
+				break
+			}
+		}
 	}
 
 	RenderTempl(w, r, "Session "+sessionIDStr, pages.SessionDetail(pageData))
