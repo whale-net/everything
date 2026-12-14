@@ -4,9 +4,18 @@
 namespace firmware::network {
 namespace {
 
-// Production slots are filled by the release build; empty = unprovisioned.
-constexpr char kProdKey0[] = "";
-constexpr char kProdKey1[] = "";
+// Prod slot 0 is the active key; slot 1 is reserved for rotation. Private
+// halves are held offline.
+constexpr char kProdKey0[] =
+    "-----BEGIN PUBLIC KEY-----\n"
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwSkST4rVWKd/2QmHxBDt/8tbAHhP\n"
+    "kdiiG+IIoA3tQoz0LmvmN4jF+rLMUc02ExletK6fPIKJiW4lZKxVNw0A4Q==\n"
+    "-----END PUBLIC KEY-----\n";
+constexpr char kProdKey1[] =
+    "-----BEGIN PUBLIC KEY-----\n"
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE6fhJGX2sfZcvpewvhKvLh6a4DvU5\n"
+    "lOKihrYQEbUFQqu8hT3kgOpLtWq1Mrbctl7lIqfIwHC9obxQKus9CoIElw==\n"
+    "-----END PUBLIC KEY-----\n";
 
 // Dev key: private half stays on the operator workstation.
 constexpr char kDevKey[] =
