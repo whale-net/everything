@@ -466,42 +466,6 @@ func (r *Repository) GetLeafLabUserIDBySub(ctx context.Context, oidcSub string) 
 	return id, true, nil
 }
 
-// ErrBoardAlreadyOwned is returned by ClaimBoard when boardID already has
-// an open board_owner_history row -- mapped from Postgres' 23505
-// unique-violation on idx_board_owner_history_current (NFR2). Never
-// returned for any other condition; a genuine DB failure comes back as a
-// plain wrapped error instead.
-var ErrBoardAlreadyOwned = errors.New("board already owned")
-
-// ClaimBoard opens a board_owner_history row for leaflabUserID on boardID
-// (FR1, FR2). Race-safe by construction (NFR2): this is a plain INSERT with
-// no prior read -- resolving a race between two simultaneous claims is left
-// entirely to idx_board_owner_history_current (013_ownership.up.sql's
-// partial UNIQUE index on board_id WHERE valid_to IS NULL), not to an
-// application-level check. Exactly one of two concurrent INSERTs for the
-// same board_id can ever commit; the other fails with SQLSTATE 23505,
-// mapped here to ErrBoardAlreadyOwned via errors.As against *pgconn.PgError
-// (not string-matching, per tools/app_registry/server/repository/postgres/
-// errors.go's translatePgError precedent).
-//
-// Never UPDATEs or closes an existing open row: claiming does not reassign
-// an already-owned board -- that is the admin-only ReassignBoardOwner path
-// (FR12), a distinct RPC this function has no part in.
-func (r *Repository) ClaimBoard(ctx context.Context, boardID, leaflabUserID int64) error {
-	_, err := r.db.Exec(ctx, `
-		INSERT INTO board_owner_history (board_id, leaflab_user_id)
-		VALUES ($1, $2)
-	`, boardID, leaflabUserID)
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return ErrBoardAlreadyOwned
-		}
-		return fmt.Errorf("claim board %d for user %d: %w", boardID, leaflabUserID, err)
-	}
-	return nil
-}
-
 // CreateEnrolmentCode stores a hashed one-time code (see package enrolment)
 // and returns the plaintext once, with its expiry.
 func (r *Repository) CreateEnrolmentCode(ctx context.Context, kind string, issuerUserID int64, boardID *int64) (string, time.Time, error) {

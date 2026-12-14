@@ -112,7 +112,7 @@ templ boardNameCell(boardName, deviceID string) {
 
 // boardOwnerCell renders FR1/FR2's three owner states: "You" when the
 // calling user owns the board, the owner's display name for anyone else's
-// board, or "Unowned" plus a Claim button (#1765) when no one owns it yet.
+// board, or "Unowned" when no one owns it (boards are enrolled, not claimed).
 // ownedByCaller is trusted as the sole signal for the "You" case -- never
 // re-derived by comparing owner IDs client-side, since the caller's own
 // leaflab_user_id is not exposed to this page.
@@ -122,10 +122,7 @@ templ boardOwnerCell(boardID int64, ownedByCaller bool, owner *leaflabapipb.Leaf
 	} else if owner != nil {
 		<span>{ ownerDisplayName(owner) }</span>
 	} else {
-		<div class="flex items-center gap-2">
-			<span class="text-base-content/60">Unowned</span>
-			@claimForm(boardID)
-		</div>
+		<span class="text-base-content/60">Unowned</span>
 	}
 }
 
@@ -152,23 +149,6 @@ func ownerDisplayName(owner *leaflabapipb.LeafLabUser) string {
 		return owner.GetPreferredUsername()
 	}
 	return "Unknown user"
-}
-
-// claimForm is the Claim button (FR1) rendered wherever a board is unowned
-// -- the boards list (boardOwnerCell) and the board detail header
-// (board_detail.templ). A plain HTML form POST, not an hx-post fragment
-// swap: leaflab's UI has no existing fragment-render endpoint to target
-// (see handlers_boards.go's handleClaimBoard doc comment for the
-// redirect-based flow this posts into), and NFR1 already rules out any
-// live-update mechanism this button could piggyback on. This is a
-// convenience only (NFR1's server-side note) -- ClaimBoard itself is the
-// actual enforcement point.
-templ claimForm(boardID int64) {
-	<form method="POST" action={ templ.URL(fmt.Sprintf("/boards/%d/claim", boardID)) }>
-		@htmxui.Button(htmxui.ButtonPrimary, htmxui.ButtonSizeSM, false, templ.Attributes{"type": "submit"}) {
-			Claim
-		}
-	</form>
 }
 
 // boardStateCell renders exactly one of FR5's three states (reporting,

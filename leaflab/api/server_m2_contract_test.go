@@ -1,6 +1,6 @@
 package main
 
-// Contract-only tests for #1760: the seven M2 RPCs (ClaimBoard, RenameBoard,
+// Contract-only tests for #1760: the seven M2 RPCs (RenameBoard,
 // RenameSensor, ListOwnedBoards, ReassignBoardOwner, ClearBoardOwner,
 // ListUsers) are stubs at this stage -- their handler logic lands in later
 // tasks, which supersede (not delete) the reachability test below by
@@ -114,30 +114,6 @@ func TestM2RPCs_ReachableAndUnimplemented(t *testing.T) {
 	client := pb.NewLeafLabAPIClient(conn)
 	ctx := context.Background()
 
-	// ClaimBoard's own task (#1765) landed: this subtest is superseded per
-	// this test's doc comment above, in place rather than deleted. Its own
-	// FR1/FR2/NFR2 behavior (claim succeeds, refusal on an already-owned
-	// board, no implicit provisioning, etc.) is covered directly against
-	// LeafLabAPIServer in server_test.go's "#1765 ClaimBoard tests" section
-	// -- what's left to prove here is only the same reachability guarantee
-	// every other subtest proves: a call with no auth claims reaches the
-	// real handler (codes.Unauthenticated, from callerUserID) rather than
-	// grpc-go's own "unknown service"/"unknown method" Unimplemented for an
-	// RPC that was never registered.
-	t.Run("ClaimBoard", func(t *testing.T) {
-		_, err := client.ClaimBoard(ctx, &pb.ClaimBoardRequest{BoardId: 1})
-		st, ok := status.FromError(err)
-		if !ok {
-			t.Fatalf("ClaimBoard: expected a gRPC status error, got %v", err)
-		}
-		if st.Code() != codes.Unauthenticated {
-			t.Fatalf("ClaimBoard: expected codes.Unauthenticated (reachable, real handler, no claims in ctx), got %v (%v)", st.Code(), err)
-		}
-		if strings.Contains(st.Message(), "unknown service") || strings.Contains(st.Message(), "unknown method") {
-			t.Fatalf("ClaimBoard: got grpc's own %q -- the RPC was never registered/never reached the handler", st.Message())
-		}
-	})
-
 	// RenameBoard is implemented (#1767, FR3) -- superseded per this test's
 	// own doc comment. Its real behavior (owner-only, non-empty-only,
 	// unknown-board_id NotFound, no publish) is covered against a fake
@@ -155,7 +131,7 @@ func TestM2RPCs_ReachableAndUnimplemented(t *testing.T) {
 	// ListOwnedBoards/ReassignBoardOwner/ClearBoardOwner/ListUsers' own task
 	// (#1777, FR11-FR14) landed: these four subtests are superseded per
 	// this test's doc comment above, in place rather than deleted --
-	// exactly the same shape as the ClaimBoard subtest above. Each RPC now
+	// exactly the same shape as the RPC subtests above. Each RPC now
 	// calls requireAdmin first (server.go), which resolves the caller via
 	// callerUserID before ever touching the repository -- with no auth
 	// claims in ctx, that's codes.Unauthenticated, proving the RPC is

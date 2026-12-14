@@ -119,7 +119,7 @@ templ ownershipControls(boardID int64, users []*leaflabapipb.LeafLabUser) {
 			hx-post={ fmt.Sprintf("/admin/boards/%d/clear", boardID) }
 			hx-target="#owned-boards-table"
 			hx-swap="outerHTML"
-			hx-confirm="Clear ownership of this board? It will become unowned and claimable by anyone."
+			hx-confirm="Clear ownership of this board? It will become unowned."
 		>
 			<button type="submit" class="btn btn-sm btn-error btn-outline">Clear</button>
 		</form>
