@@ -203,12 +203,12 @@ Every path redirects (GET 301, other methods 303); nothing is rendered or writte
 
 | Pattern | Method(s) | Handler | Operation | Kind | M10 home |
 |---------|-----------|---------|-----------|------|----------|
-| `/infrastructure/{server_id}/drain` | POST | `handleInfrastructureAction` | Drain host | mutation | Servers quick look Drain, [50-servers](design/wireframes-spa/screens/50-servers.html) |
-| `/infrastructure/{server_id}/undrain` | POST | `handleInfrastructureAction` | Undrain host | mutation | Servers quick look, [50-servers](design/wireframes-spa/screens/50-servers.html) |
-| `/infrastructure/{server_id}/update-address` | POST | `handleInfrastructureUpdateAddress` | Set host public address | mutation | Servers quick look, [50-servers](design/wireframes-spa/screens/50-servers.html) |
-| `/infrastructure/{server_id}/ports/set` | POST | `handleServerPortRangeSet` | Add allowed port range | mutation | Servers quick look port ranges, [50-servers](design/wireframes-spa/screens/50-servers.html) |
-| `/infrastructure/{server_id}/ports/remove` | POST | `handleServerPortRangeRemove` | Remove allowed port range | mutation | Servers quick look port ranges, [50-servers](design/wireframes-spa/screens/50-servers.html) |
-| `/infrastructure/{server_id}/ports/edit` | GET | `handleServerPortRangeEdit` | Port range edit form | fragment | Servers quick look port ranges, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/hosts` | GET | `handleServersLive` | Host rows and header counts the Servers page polls (`?sel={id}` keeps the selection) | fragment | Servers hosts table, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/{server_id}/drain` | POST | `handleServerDrain` | Drain host (confirmed); swaps the drain controls and Scheduling cell, toast | mutation | Servers manage pane Drain, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/{server_id}/undrain` | POST | `handleServerDrain` | Undrain host; swaps the drain controls and Scheduling cell, toast | mutation | Servers manage pane Undrain, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/{server_id}/network` | GET, POST | `handleServerNetwork` | Network editor: GET loads/discards, POST applies a range op or saves address and ranges together | fragment | Servers manage pane Network, [50-servers](design/wireframes-spa/screens/50-servers.html) |
+| `/infrastructure/{server_id}/update-address` | GET, POST | `handleInfrastructureAction` | Retired address form | redirect | retired -> redirect to /servers/{id} (Network editor) |
+| `/infrastructure/{server_id}/ports/{set,remove,edit}` | GET, POST | `handleInfrastructureAction` | Retired port-range forms | redirect | retired -> redirect to /servers/{id} (Network editor) |
 
 ### `/backups/runs/` -- `handleBackupRunRoute`
 

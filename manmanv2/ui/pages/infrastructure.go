@@ -2,121 +2,198 @@ package pages
 
 import (
 	"fmt"
+	"strings"
+	"time"
 
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
 )
 
-// InfrastructureHost is the Infrastructure page's per-host view model
-// (task #2369, manmanv2 M6, FR2). It exists because the health
-// indicators the issue calls for -- allocated ports -- come from a
-// separate RPC (ListAllocatedPorts) than the Server itself, and the page
-// data needs somewhere to carry that per-host fan-out result. AllocatedPorts
-// is nil (not an empty non-nil slice) when the fetch failed or a host has
-// none; the FR2 floor (name + drain state) never depends on it.
-//
-// ManageOpen/PortsNotice/PortsEdit (task #2372, M6 navigation/disposition)
-// back the per-host "Manage" panel folded into this page when
-// pages/server_detail.templ retired -- see this file's serverStatusVariant
-// doc comment and ServerPortRangesSection's doc comment for why that
-// capability moved here rather than disappearing (NFR6).
+// InfrastructureHost is one host on the Servers page: the Server plus the
+// deployments placed on it and the host ports they hold.
 type InfrastructureHost struct {
 	Server         *manmanpb.Server
 	AllocatedPorts []*manmanpb.AllocatedPort
-
-	// ManageOpen is true when this host's "Manage" <details> panel (public
-	// address edit + allowed port ranges) should render open on page load:
-	// either the request carried "?manage=<this host's id>" (FR16's
-	// /servers/<id> redirect target, preserving the identifier -- see
-	// handlers_navigation_redirects.go) or a ports/address action just
-	// round-tripped through this host and needs its panel to stay open to
-	// show the result.
-	ManageOpen bool
-	// PortsNotice/PortsEdit mirror ServerPortRangesSection's own
-	// parameters, populated only for the one host handleServerPortRangeEdit
-	// (handlers_server_ports.go) is currently editing; every other host's
-	// values are the zero value ("" / nil).
-	PortsNotice string
-	PortsEdit   *manmanpb.PortRange
+	Deployments    []HostDeployment
 }
 
-// drainStateLabel renders Server.drain_state (#2360) as display text.
-// The field is empty for hosts that existed before drain_state was
-// introduced -- those are schedulable, so an empty value renders as such
-// rather than blank.
-func drainStateLabel(state string) string {
-	if state == "" {
-		return "schedulable"
-	}
-	return state
+// HostDeployment is one deployment placed on a host.
+type HostDeployment struct {
+	ID       int64
+	ConfigID int64
+	// Label reads "Game / config"; only resolved for the selected host.
+	Label string
+	// Status is the latest session's status, "never_deployed" without one.
+	Status string
+	Ports  []*manmanpb.PortBinding
 }
 
-// drainStateVariant maps drain_state to the shared status-badge vocabulary
-// (statusBadgeVariant/components.StatusBadgeVariant), not a new colour
-// table: schedulable reads as "success" (fully in service), draining as
-// "warning" (in-flight transition, FR2's transient state), drained as
-// "danger" (out of service).
-func drainStateVariant(state string) string {
+// Drain states as Server.drain_state stores them; empty reads as schedulable.
+const (
+	drainSchedulable = "schedulable"
+	drainDraining    = "draining"
+	drainDrained     = "drained"
+)
+
+// SchedulingLabel is the host's drain state as the Scheduling column shows it.
+func SchedulingLabel(state string) string {
 	switch state {
-	case "draining":
-		return "warning"
-	case "drained":
-		return "danger"
+	case drainDraining:
+		return "Draining"
+	case drainDrained:
+		return "Drained"
 	default:
-		return "success"
+		return "Accepting"
 	}
 }
 
-// canDrain reports whether the Drain action (FR3) should be offered for a
-// host's current drain state. Only a schedulable host can be drained --
-// draining and drained hosts already have an in-flight or completed drain,
-// so Drain and Undrain are mutually exclusive per host state.
-func canDrain(state string) bool {
-	return state == "" || state == "schedulable"
-}
-
-// canUndrain reports whether the Undrain action (FR4) should be offered.
-// Per the issue body, undrain is offered for a "drained/draining" host --
-// draining is included so an Admin who changes their mind mid-drain is not
-// stuck waiting for eviction to finish before they can back out.
-func canUndrain(state string) bool {
-	return state == "draining" || state == "drained"
-}
-
-// drainConfirmMessage is FR3's confirm-affordance copy (US2): the Admin
-// must be told the one action both stops new placement AND stops every
-// session currently running on the host, not just that it "drains" it.
-func drainConfirmMessage(hostName string) string {
-	return fmt.Sprintf("Drain %s? This stops new placement on this host and stops every session currently running on it.", hostName)
-}
-
-// undrainConfirmMessage is FR4's confirm-affordance copy: it must state
-// plainly that undraining does not restart anything that was drain-stopped
-// -- a Server Manager restarts manually if wanted.
-func undrainConfirmMessage(hostName string) string {
-	return fmt.Sprintf("Undrain %s? This does not restart anything that was stopped by draining -- restart deployments manually if wanted.", hostName)
-}
-
-// serverStatusVariant maps Server.status to the shared status-badge
-// vocabulary. Moved here from the retired pages/servers.templ (task #2372,
-// M6 navigation/disposition) -- this page is now its sole caller.
-func serverStatusVariant(status string) string {
-	switch status {
-	case "online":
-		return "success"
-	case "offline":
-		return "secondary"
+// schedulingBadgeClass colours Accepting green, Draining yellow, Drained grey.
+func schedulingBadgeClass(state string) string {
+	base := "badge badge-sm badge-soft "
+	switch state {
+	case drainDraining:
+		return base + "badge-warning"
+	case drainDrained:
+		return base + "badge-neutral"
 	default:
-		return "secondary"
+		return base + "badge-success"
 	}
 }
 
-// allocatedPortsSummary renders a host's FR2 allocated-ports health
-// indicator, bounded by NFR5 (ListAllocatedPorts already exists; this adds
-// no new collection). Nil/empty renders as "not reported" per the issue's
-// explicit floor for hosts with no such data.
-func allocatedPortsSummary(ports []*manmanpb.AllocatedPort) string {
-	if len(ports) == 0 {
-		return "None allocated"
+// CanDrain reports whether Drain is the host's action; otherwise Undrain is.
+func CanDrain(state string) bool {
+	return state == "" || state == drainSchedulable
+}
+
+// DrainExplanation is the copy beside Drain or Undrain. Neither touches
+// running deployments, and the copy says so.
+func DrainExplanation(state string) string {
+	if CanDrain(state) {
+		return "Stops new deployments here. Running ones keep going until you stop them in Games."
 	}
-	return fmt.Sprintf("%d port(s) allocated", len(ports))
+	return "Accepts new deployments here again. Running ones are not affected."
+}
+
+// DrainConfirmMessage is Drain's confirmation prompt.
+func DrainConfirmMessage(hostName string) string {
+	return fmt.Sprintf("Drain %s? New deployments stop being placed here. Running ones keep going until you stop them in Games.", hostName)
+}
+
+// DrainToast is the success toast after Drain or Undrain.
+func DrainToast(hostName string, drained bool) string {
+	if drained {
+		return fmt.Sprintf("Draining %s. Running deployments keep going.", hostName)
+	}
+	return fmt.Sprintf("%s accepts new deployments again.", hostName)
+}
+
+// RunningCount is how many of the host's deployments are running.
+func (h *InfrastructureHost) RunningCount() int {
+	return h.countStatus("running")
+}
+
+// CrashedCount is how many of the host's deployments last crashed.
+func (h *InfrastructureHost) CrashedCount() int {
+	return h.countStatus("crashed")
+}
+
+func (h *InfrastructureHost) countStatus(status string) int {
+	n := 0
+	for _, d := range h.Deployments {
+		if d.Status == status {
+			n++
+		}
+	}
+	return n
+}
+
+// DeploymentsSummary is the Deployments column: "2 running of 2", or "None".
+func (h *InfrastructureHost) DeploymentsSummary() string {
+	if len(h.Deployments) == 0 {
+		return "None"
+	}
+	return fmt.Sprintf("%d running of %d", h.RunningCount(), len(h.Deployments))
+}
+
+// hostPortsLabel lists a deployment's host ports: "2456/udp, 2457/udp".
+func hostPortsLabel(bindings []*manmanpb.PortBinding) string {
+	parts := make([]string, 0, len(bindings))
+	for _, b := range bindings {
+		parts = append(parts, fmt.Sprintf("%d/%s", b.GetHostPort(), strings.ToLower(b.GetProtocol())))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// LastSeenLabel is a heartbeat age: seconds under a minute, since hosts
+// report every few seconds, then the shared short relative form.
+func LastSeenLabel(lastSeen int64, now time.Time) string {
+	if lastSeen == 0 {
+		return "Never"
+	}
+	t := components.UnixTime(lastSeen)
+	if d := now.Sub(t); d >= 0 && d < time.Minute {
+		return fmt.Sprintf("%ds ago", int(d/time.Second))
+	}
+	return components.RelativeTimeShort(t, now)
+}
+
+// InUsePort is a host port a deployment holds, by protocol.
+type InUsePort struct {
+	Port     int32
+	Protocol string
+}
+
+// HostInUsePorts is every host port in use on a host: current allocations
+// plus the bindings saved on its deployments, de-duplicated.
+func HostInUsePorts(host *InfrastructureHost) []InUsePort {
+	seen := map[InUsePort]bool{}
+	var out []InUsePort
+	add := func(port int32, proto string) {
+		p := InUsePort{Port: port, Protocol: strings.ToUpper(proto)}
+		if port <= 0 || seen[p] {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	for _, a := range host.AllocatedPorts {
+		add(a.GetPort(), a.GetProtocol())
+	}
+	for _, d := range host.Deployments {
+		for _, b := range d.Ports {
+			add(b.GetHostPort(), b.GetProtocol())
+		}
+	}
+	return out
+}
+
+// PortInRanges reports whether p falls in one of ranges with its protocol.
+func PortInRanges(p InUsePort, ranges []*manmanpb.PortRange) bool {
+	for _, r := range ranges {
+		if strings.EqualFold(r.GetProtocol(), p.Protocol) && p.Port >= r.GetStart() && p.Port <= r.GetEnd() {
+			return true
+		}
+	}
+	return false
+}
+
+// PortsInUseLabel summarises range capacity: "2 of 116 ports in use".
+// No ranges leaves host-port assignment unconstrained.
+func PortsInUseLabel(ranges []*manmanpb.PortRange, inUse []InUsePort) string {
+	if len(ranges) == 0 {
+		return "No ranges set, so any host port can be assigned."
+	}
+	total := 0
+	for _, r := range ranges {
+		if r.GetEnd() >= r.GetStart() {
+			total += int(r.GetEnd()-r.GetStart()) + 1
+		}
+	}
+	used := 0
+	for _, p := range inUse {
+		if PortInRanges(p, ranges) {
+			used++
+		}
+	}
+	return fmt.Sprintf("%d of %d ports in use", used, total)
 }

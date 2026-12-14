@@ -74,10 +74,6 @@ var allowlistA = map[string]bool{
 	"components/log_histogram.templ": true,
 
 
-	// Servers page
-	"pages/server_port_ranges.templ": true,
-
-
 	// Backup schedules tab
 	"pages/backups.templ":           true,
 	"pages/backups_workspace.templ": true,
