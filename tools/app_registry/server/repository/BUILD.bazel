@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "repository",
     srcs = [
+        "blob.go",
         "models.go",
         "promotability.go",
         "repository.go",

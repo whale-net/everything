@@ -249,6 +249,16 @@ type ArtifactRepository interface {
 	RecordBinaryPlatforms(ctx context.Context, artifactID, storagePrefix string, platforms []BinaryPlatform) error
 	// ListBinaryPlatforms returns an artifact's platforms ordered by (os, arch).
 	ListBinaryPlatforms(ctx context.Context, artifactID string) ([]BinaryPlatform, error)
+	// GetBlob returns the blob with digest, or ErrNotFound.
+	GetBlob(ctx context.Context, digest string) (*Blob, error)
+	// InsertBlob records a blob; idempotent on digest (an existing row is left untouched).
+	InsertBlob(ctx context.Context, b Blob) error
+	// UpsertVersionBlobRef links an artifact to a blob under role; idempotent on
+	// (artifact, role), repointing the role at the given blob. ErrNotFound if
+	// the artifact or blob is missing. Never touches artifact.digest.
+	UpsertVersionBlobRef(ctx context.Context, ref VersionBlobRef) error
+	// ListVersionBlobRefs returns an artifact's blob refs ordered by role.
+	ListVersionBlobRefs(ctx context.Context, artifactID string) ([]VersionBlobRef, error)
 	// ListBinaryArtifactsByApp returns published binary artifacts of the app
 	// (domain, name) with their platforms, newest first.
 	ListBinaryArtifactsByApp(ctx context.Context, domain, name string) ([]BinaryArtifact, error)

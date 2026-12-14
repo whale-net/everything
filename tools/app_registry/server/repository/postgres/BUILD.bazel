@@ -6,6 +6,7 @@ go_library(
         "app.go",
         "app_build_log.go",
         "artifact.go",
+        "blob.go",
         "environment.go",
         "errors.go",
         "idempotency.go",
