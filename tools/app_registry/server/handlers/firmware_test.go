@@ -225,3 +225,55 @@ func TestListFirmwareArtifacts_UnknownApp(t *testing.T) {
 	_, err := srv.ListFirmwareArtifacts(authedCtx(), &pb.ListFirmwareArtifactsRequest{Owner: "leaflab/nope"})
 	requireCode(t, err, codes.NotFound, "unknown app")
 }
+
+func TestListFirmwareArtifacts_DevRowsDoNotShortenPages(t *testing.T) {
+	srv := newFirmwareServer(t)
+	app, err := srv.repo.Apps().GetAppByFullName(authedCtx(), "leaflab-fw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []int64{1, 2, 3} {
+		sha := "d" + string(rune('0'+b))
+		build, _, err := srv.repo.Builds().RecordBuild(authedCtx(), repository.Build{
+			GitSHA: "abc", WorkflowRunID: "dev-" + sha, WorkflowAttempt: 1, Actor: "t",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo := "s3://blobs/" + sha
+		if _, err := srv.repo.Artifacts().BeginPublish(authedCtx(), repository.ArtifactKindFirmware, app.AppID,
+			firmwareVersion(b), build.BuildID, repo, repository.VersionSourceTag); err != nil {
+			t.Fatal(err)
+		}
+		art, _, err := srv.repo.Artifacts().RecordArtifact(authedCtx(), repository.Artifact{
+			Kind: repository.ArtifactKindFirmware, AppID: app.AppID, Repository: repo,
+			Version: firmwareVersion(b), Digest: "sha256:" + sha, BuildID: build.BuildID,
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := srv.repo.Artifacts().InsertFirmwareProvenance(authedCtx(), repository.FirmwareProvenance{
+			ArtifactID: art.ArtifactID, AppID: app.AppID, BuildNumber: b, Channel: "dev", ImageSHA256: sha,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recordFw(t, srv, 4, "a4")
+	recordFw(t, srv, 5, "a5")
+	recordFw(t, srv, 6, "a6")
+
+	r, err := srv.ListFirmwareArtifacts(authedCtx(), &pb.ListFirmwareArtifactsRequest{Owner: "leaflab/fw", PageSize: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Firmware) != 2 || r.Firmware[0].BuildNumber != 4 || r.Firmware[1].BuildNumber != 5 || r.NextPageToken != "5" {
+		t.Fatalf("page 1 = %v token %q, want [4 5] token 5", r.Firmware, r.NextPageToken)
+	}
+	r, err = srv.ListFirmwareArtifacts(authedCtx(), &pb.ListFirmwareArtifactsRequest{Owner: "leaflab/fw", PageSize: 2, PageToken: "5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Firmware) != 1 || r.Firmware[0].BuildNumber != 6 || r.NextPageToken != "" {
+		t.Fatalf("page 2 = %v token %q", r.Firmware, r.NextPageToken)
+	}
+}

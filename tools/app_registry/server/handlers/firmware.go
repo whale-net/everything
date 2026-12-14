@@ -267,9 +267,23 @@ func (s *ArtifactServer) ListFirmwareArtifacts(ctx context.Context, req *pb.List
 	if err != nil {
 		return nil, status.Errorf(codes.NotFound, "app %q not found", req.Owner)
 	}
-	recs, err := s.repo.Artifacts().ListFirmwareProvenanceAfterBuild(ctx, app.AppID, cursor, size+1)
-	if err != nil {
-		return nil, mapRepoErr(err)
+	// Dev records are filtered here, so keep fetching until the page (plus one
+	// look-ahead row) is full or the app's builds are exhausted.
+	var recs []repository.FirmwareProvenance
+	for len(recs) <= size {
+		batch, err := s.repo.Artifacts().ListFirmwareProvenanceAfterBuild(ctx, app.AppID, cursor, size+1)
+		if err != nil {
+			return nil, mapRepoErr(err)
+		}
+		for _, p := range batch {
+			if !strings.EqualFold(p.Channel, "dev") {
+				recs = append(recs, p)
+			}
+		}
+		if len(batch) < size+1 {
+			break
+		}
+		cursor = batch[len(batch)-1].BuildNumber
 	}
 	resp := &pb.ListFirmwareArtifactsResponse{}
 	if len(recs) > size {
@@ -277,9 +291,6 @@ func (s *ArtifactServer) ListFirmwareArtifacts(ctx context.Context, req *pb.List
 		resp.NextPageToken = strconv.FormatInt(recs[size-1].BuildNumber, 10)
 	}
 	for _, p := range recs {
-		if strings.EqualFold(p.Channel, "dev") {
-			continue
-		}
 		fw, err := s.firmwareToPB(ctx, p)
 		if err != nil {
 			return nil, mapRepoErr(err)
