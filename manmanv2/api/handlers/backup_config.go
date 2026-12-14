@@ -299,7 +299,7 @@ func (h *BackupConfigHandler) TriggerBackup(ctx context.Context, req *pb.Trigger
 	}
 
 	// Build pre-action commands (render templates with no inputs)
-	actions, err := h.backupConfigRepo.ListActions(ctx, cfg.BackupConfigID)
+	actions, err := h.backupConfigRepo.ListEffectiveActions(ctx, cfg.BackupConfigID)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to list pre-backup actions: %v", err)
 	}

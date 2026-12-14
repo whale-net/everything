@@ -429,6 +429,23 @@ type ContainedImageInput struct {
 // "allocated" row never has one). BeginPublishBatch (AR-7d) writes straight
 // to "publishing", carrying build_id, precisely so a target it covers is
 // never left in "allocated" with nothing to filter on here.
+// BinaryPlatform is one OS/arch build of a binary artifact. SHA256 is a
+// download checksum only -- never artifact.digest, never a content-addressing key.
+type BinaryPlatform struct {
+	OS        string
+	Arch      string
+	SHA256    string
+	ObjectKey string
+}
+
+// BinaryArtifact is a published binary artifact with its storage prefix
+// (empty = legacy "<app>/<version>/" layout) and platforms.
+type BinaryArtifact struct {
+	Artifact      Artifact
+	StoragePrefix string
+	Platforms     []BinaryPlatform
+}
+
 type ArtifactListFilter struct {
 	OwnerFullName  string
 	Kind           ArtifactKind

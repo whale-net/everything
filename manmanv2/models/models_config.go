@@ -31,6 +31,8 @@ type ConfigurationPatch struct {
 	VolumeID     *int64    `db:"volume_id"`     // Optional FK to game_config_volumes
 	PathOverride *string   `db:"path_override"` // Optional relative path override
 	PatchOrder   int       `db:"patch_order"`   // Application order (lower = earlier = lower priority)
+	Label        *string   `db:"label"`         // Optional editor label (migration 051)
+	Disabled     bool      `db:"disabled"`      // Kept but skipped when rendering (migration 051)
 	CreatedAt    time.Time `db:"created_at"`
 	UpdatedAt    time.Time `db:"updated_at"`
 	// DeletedAt is the soft-delete marker (migration 050): nil = live patch.

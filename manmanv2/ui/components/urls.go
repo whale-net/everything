@@ -51,12 +51,12 @@ func ActivityURL() string { return "/activity" }
 
 func SessionURL(sessionID int64) string { return fmt.Sprintf("/sessions/%d", sessionID) }
 
-// ServersURL returns the Servers page, with hostID's quick look open when non-zero.
+// ServersURL returns the Servers page, with hostID's manage pane open when non-zero.
 func ServersURL(hostID int64) string {
 	if hostID == 0 {
-		return "/infrastructure"
+		return "/servers"
 	}
-	return fmt.Sprintf("/infrastructure?manage=%d", hostID)
+	return fmt.Sprintf("/servers/%d", hostID)
 }
 
 func BackupsURL() string { return "/backups" }

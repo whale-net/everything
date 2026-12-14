@@ -46,3 +46,27 @@ ESP32_QIO_80M = struct(
     ],
     esptool = "//tools/firmware/esp32:esptool_wrapper",
 )
+
+# 4 MB OTA layout (LB7 one-way door). Layout is in partitions_ota_4MB.csv:
+#   nvs 0x9000/0x5000, otadata 0xe000/0x2000, ota_0 0x10000/0x1E0000,
+#   ota_1 0x1F0000/0x1E0000, identity 0x3D0000/0x20000, coredump 0x3F0000/0x10000.
+# Stock bootloader (app rollback compiled in). pre_segments never include the
+# identity partition; only flash_firmware(reenrol=True) writes it.
+ESP32_OTA_4MB_DIO_80M = struct(
+    tool = "esptool",
+    chip = "esp32",
+    baud = 921600,
+    before = "default-reset",
+    after = "hard-reset",
+    write_flash_args = "--flash-mode dio --flash-freq 80m --flash-size 4MB",
+    app_offset = "0x10000",
+    app_max_size = "0x1E0000",
+    identity_offset = "0x3D0000",
+    identity_size = "0x20000",
+    pre_segments = [
+        _seg("0x1000", "//tools/firmware/esp32:bootloader_dio_80m_bin", "bootloader_dio_80m.bin"),
+        _seg("0x8000", "//tools/firmware/esp32:partitions_ota_4MB_bin", "partitions_ota_4MB.bin"),
+        _seg("0xe000", "//tools/firmware/esp32:otadata_initial_bin", "otadata_initial.bin"),
+    ],
+    esptool = "//tools/firmware/esp32:esptool_wrapper",
+)
