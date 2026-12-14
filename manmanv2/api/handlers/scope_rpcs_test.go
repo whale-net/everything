@@ -16,14 +16,6 @@ func TestScopeRPCsUnimplemented(t *testing.T) {
 	s := &APIServer{}
 	ctx := context.Background()
 	calls := map[string]func() error{
-		"GetGameConfigVolumeScope": func() error {
-			_, err := s.GetGameConfigVolumeScope(ctx, &pb.GetGameConfigVolumeScopeRequest{})
-			return err
-		},
-		"SaveGameConfigVolumeScope": func() error {
-			_, err := s.SaveGameConfigVolumeScope(ctx, &pb.SaveGameConfigVolumeScopeRequest{})
-			return err
-		},
 		"GetActionScope": func() error {
 			_, err := s.GetActionScope(ctx, &pb.GetActionScopeRequest{})
 			return err
