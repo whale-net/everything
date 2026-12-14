@@ -121,11 +121,11 @@ templ DeploymentPage(data DeploymentPageData) {
 	@components.WorkspaceLayout(data.Workspace) {
 		@components.DeploymentHeader(data.Header)
 		<div role="tablist" class="tabs tabs-border mb-4">
-			@deploymentTabLink(data.SGCID, DeploymentTabOverview, "Overview", data.Tab, 0)
-			@deploymentTabLink(data.SGCID, DeploymentTabSettings, "Settings", data.Tab, data.OverrideCount)
-			@deploymentTabLink(data.SGCID, DeploymentTabSessions, "Sessions", data.Tab, 0)
+			@deploymentTabLink(data.SGCID, DeploymentTabOverview, "Overview", data.activeTab(), 0)
+			@deploymentTabLink(data.SGCID, DeploymentTabSettings, "Settings", data.activeTab(), data.OverrideCount)
+			@deploymentTabLink(data.SGCID, DeploymentTabSessions, "Sessions", data.activeTab(), 0)
 		</div>
-		switch data.Tab {
+		switch data.activeTab() {
 			case DeploymentTabSessions:
 				@deploymentSessionsTab(data)
 			case DeploymentTabSettings:
@@ -134,6 +134,14 @@ templ DeploymentPage(data DeploymentPageData) {
 				@deploymentOverviewTab(data)
 		}
 	}
+}
+
+// activeTab is Tab, with anything but Settings or Sessions meaning Overview.
+func (d DeploymentPageData) activeTab() DeploymentTab {
+	if d.Tab == DeploymentTabSettings || d.Tab == DeploymentTabSessions {
+		return d.Tab
+	}
+	return DeploymentTabOverview
 }
 
 func deploymentTabClass(tab, active DeploymentTab) string {

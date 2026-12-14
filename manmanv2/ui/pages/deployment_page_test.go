@@ -27,7 +27,7 @@ func deploymentPageFixture(tab DeploymentTab) DeploymentPageData {
 		Path:  path,
 		SGCID: 7, GameID: 1, ConfigID: 3, ConfigName: "vanilla", ServerName: "host-01",
 		DisplayName: "vanilla on host-01", Tab: tab,
-		Header:      components.DeploymentHeaderData{SGCID: 7, Path: path, Name: "vanilla on host-01"},
+		Header:        components.DeploymentHeaderData{SGCID: 7, Path: path, Name: "vanilla on host-01"},
 		OverrideCount: 1,
 		Env: []DeploymentEnvSetting{
 			{Key: "BASE_ONLY", Value: "g", Source: components.SourceGameDefault},
@@ -136,5 +136,28 @@ func TestDeploymentPage_PortsEditor(t *testing.T) {
 	}
 	if strings.Contains(editor, "disabled") {
 		t.Errorf("ports editor controls must be enabled:\n%s", editor)
+	}
+}
+
+// Overview is the bare page URL and the default tab; Settings carries the
+// override count.
+func TestDeploymentPage_OverviewTabDefault(t *testing.T) {
+	if got := DeploymentTabURL(7, DeploymentTabOverview); got != "/deployments/7" {
+		t.Errorf("Overview URL = %q, want /deployments/7", got)
+	}
+	data := deploymentPageFixture("")
+	data.Overview = DeploymentOverview{LiveSessionID: 92}
+	body := renderDeploymentPage(t, data)
+	if !strings.Contains(body, `data-testid="deployment-overview-tab"`) {
+		t.Fatalf("an unset tab should render Overview")
+	}
+	if !strings.Contains(body, `class="tab tab-active" aria-selected="true" href="/deployments/7"`) {
+		t.Errorf("Overview tab should be active")
+	}
+	if !strings.Contains(body, ">1 override</span>") {
+		t.Errorf("Settings tab should badge 1 override")
+	}
+	if !strings.Contains(body, "data-deployment-rail") || !strings.Contains(body, "data-deployment-header") {
+		t.Errorf("Overview should render the shared header and rail")
 	}
 }

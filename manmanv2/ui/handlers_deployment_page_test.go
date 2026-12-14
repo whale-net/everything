@@ -7,10 +7,14 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/whale-net/everything/manmanv2/envlayers"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 	"github.com/whale-net/everything/manmanv2/ui/pages"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // fakeDeploymentPageAPIClient is a stateful fake for the Deployment page:
@@ -30,6 +34,19 @@ type fakeDeploymentPageAPIClient struct {
 	updatePatchReqs []*manmanpb.UpdateConfigurationPatchRequest
 	deletePatchIDs  []int64
 	listSessionReqs []*manmanpb.ListSessionsRequest
+
+	actions     []*manmanpb.ActionDefinition
+	definitions []*manmanpb.ActionDefinition
+	backups     []*manmanpb.Backup
+
+	sendInputs   []*manmanpb.SendInputRequest
+	sendInputErr error
+	executeReqs  []*manmanpb.ExecuteActionRequest
+	executeResp  *manmanpb.ExecuteActionResponse
+	triggerReqs  []*manmanpb.TriggerBackupRequest
+	triggerErr   error
+	restartReqs  []*manmanpb.RestartDeploymentRequest
+	restartErr   error
 }
 
 func (f *fakeDeploymentPageAPIClient) GetServerGameConfig(ctx context.Context, in *manmanpb.GetServerGameConfigRequest, opts ...grpc.CallOption) (*manmanpb.GetServerGameConfigResponse, error) {
@@ -67,9 +84,67 @@ func (f *fakeDeploymentPageAPIClient) ListPendingRestarts(ctx context.Context, i
 }
 
 func (f *fakeDeploymentPageAPIClient) GetSessionActions(ctx context.Context, in *manmanpb.GetSessionActionsRequest, opts ...grpc.CallOption) (*manmanpb.GetSessionActionsResponse, error) {
+	if f.actions != nil {
+		return &manmanpb.GetSessionActionsResponse{Actions: f.actions}, nil
+	}
 	return &manmanpb.GetSessionActionsResponse{Actions: []*manmanpb.ActionDefinition{
 		{ActionId: 9, Name: "save", Label: "Save world", Enabled: true},
 	}}, nil
+}
+
+// ListActionDefinitions returns the definitions at the requested level.
+func (f *fakeDeploymentPageAPIClient) ListActionDefinitions(ctx context.Context, in *manmanpb.ListActionDefinitionsRequest, opts ...grpc.CallOption) (*manmanpb.ListActionDefinitionsResponse, error) {
+	level, id := "game", in.GetGameId()
+	switch {
+	case in.ConfigId != nil:
+		level, id = "game_config", in.GetConfigId()
+	case in.SgcId != nil:
+		level, id = "server_game_config", in.GetSgcId()
+	}
+	var out []*manmanpb.ActionDefinition
+	for _, d := range f.definitions {
+		if d.DefinitionLevel == level && d.EntityId == id {
+			out = append(out, d)
+		}
+	}
+	return &manmanpb.ListActionDefinitionsResponse{Actions: out}, nil
+}
+
+func (f *fakeDeploymentPageAPIClient) ListBackups(ctx context.Context, in *manmanpb.ListBackupsRequest, opts ...grpc.CallOption) (*manmanpb.ListBackupsResponse, error) {
+	return &manmanpb.ListBackupsResponse{Backups: f.backups}, nil
+}
+
+func (f *fakeDeploymentPageAPIClient) TriggerBackup(ctx context.Context, in *manmanpb.TriggerBackupRequest, opts ...grpc.CallOption) (*manmanpb.TriggerBackupResponse, error) {
+	f.triggerReqs = append(f.triggerReqs, in)
+	if f.triggerErr != nil {
+		return nil, f.triggerErr
+	}
+	f.backups = append([]*manmanpb.Backup{{BackupId: 999, ServerGameConfigId: in.ServerGameConfigId, Status: "pending", CreatedAt: time.Now().Unix()}}, f.backups...)
+	return &manmanpb.TriggerBackupResponse{BackupId: 999}, nil
+}
+
+func (f *fakeDeploymentPageAPIClient) SendInput(ctx context.Context, in *manmanpb.SendInputRequest, opts ...grpc.CallOption) (*manmanpb.SendInputResponse, error) {
+	f.sendInputs = append(f.sendInputs, in)
+	if f.sendInputErr != nil {
+		return nil, f.sendInputErr
+	}
+	return &manmanpb.SendInputResponse{}, nil
+}
+
+func (f *fakeDeploymentPageAPIClient) ExecuteAction(ctx context.Context, in *manmanpb.ExecuteActionRequest, opts ...grpc.CallOption) (*manmanpb.ExecuteActionResponse, error) {
+	f.executeReqs = append(f.executeReqs, in)
+	if f.executeResp != nil {
+		return f.executeResp, nil
+	}
+	return &manmanpb.ExecuteActionResponse{Success: true, RenderedCommand: "say " + in.InputValues["message"]}, nil
+}
+
+func (f *fakeDeploymentPageAPIClient) RestartDeployment(ctx context.Context, in *manmanpb.RestartDeploymentRequest, opts ...grpc.CallOption) (*manmanpb.RestartDeploymentResponse, error) {
+	f.restartReqs = append(f.restartReqs, in)
+	if f.restartErr != nil {
+		return nil, f.restartErr
+	}
+	return &manmanpb.RestartDeploymentResponse{}, nil
 }
 
 func (f *fakeDeploymentPageAPIClient) ListGameConfigVolumes(ctx context.Context, in *manmanpb.ListGameConfigVolumesRequest, opts ...grpc.CallOption) (*manmanpb.ListGameConfigVolumesResponse, error) {
@@ -209,7 +284,7 @@ func envRowHTML(t *testing.T, body, key string) string {
 
 func TestDeploymentPage_SettingsBadgePerLayer(t *testing.T) {
 	api := newDeploymentPageFixtures()
-	w := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7")
+	w := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7?tab=settings")
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, body: %s", w.Code, w.Body.String())
 	}
@@ -253,7 +328,7 @@ func TestDeploymentPage_SettingsBadgePerLayer(t *testing.T) {
 
 func TestDeploymentPage_LevelPathAndPorts(t *testing.T) {
 	api := newDeploymentPageFixtures()
-	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7").Body.String()
+	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7?tab=settings").Body.String()
 	for _, needle := range []string{"Valheim", "vanilla", "host-01", "vanilla on host-01", `&#34;container_port&#34;:2456,&#34;host_port&#34;:32456,&#34;protocol&#34;:&#34;UDP&#34;`} {
 		if !strings.Contains(body, needle) {
 			t.Errorf("page missing %q", needle)
@@ -282,7 +357,7 @@ func TestDeploymentPage_OverrideHereCreatesPatchAndReRenders(t *testing.T) {
 		t.Errorf("unexpected create request: %+v", req)
 	}
 
-	body := getDeploymentPage(t, app, "/deployments/7").Body.String()
+	body := getDeploymentPage(t, app, "/deployments/7?tab=settings").Body.String()
 	if src := envRowSources(body)["BASE_ONLY"]; src != "deployment" {
 		t.Errorf("after override BASE_ONLY source = %q, want deployment", src)
 	}
@@ -315,7 +390,7 @@ func TestDeploymentPage_RevertFallsBack(t *testing.T) {
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, body: %s", w.Code, w.Body.String())
 	}
-	body := getDeploymentPage(t, app, "/deployments/7").Body.String()
+	body := getDeploymentPage(t, app, "/deployments/7?tab=settings").Body.String()
 	if src := envRowSources(body)["SHARED"]; src != "config" {
 		t.Errorf("after revert SHARED source = %q, want config", src)
 	}
@@ -336,12 +411,25 @@ func TestDeploymentPage_TabsRender(t *testing.T) {
 	api := newDeploymentPageFixtures()
 	app := deploymentPageTestApp(api)
 
-	settings := getDeploymentPage(t, app, "/deployments/7").Body.String()
-	if !strings.Contains(settings, `data-testid="deployment-settings-tab"`) || strings.Contains(settings, `data-testid="deployment-sessions-tab"`) {
-		t.Errorf("default tab should be Settings only")
+	overview := getDeploymentPage(t, app, "/deployments/7").Body.String()
+	if !strings.Contains(overview, `data-testid="deployment-overview-tab"`) || strings.Contains(overview, `data-testid="deployment-settings-tab"`) || strings.Contains(overview, `data-testid="deployment-sessions-tab"`) {
+		t.Errorf("default tab should be Overview only")
 	}
-	if !strings.Contains(settings, `href="/deployments/7?tab=sessions"`) {
-		t.Errorf("Sessions tab link missing")
+	if !strings.Contains(overview, `class="tab tab-active" aria-selected="true" href="/deployments/7"`) {
+		t.Errorf("Overview tab should be active by default")
+	}
+	for _, href := range []string{`href="/deployments/7?tab=settings"`, `href="/deployments/7?tab=sessions"`} {
+		if !strings.Contains(overview, href) {
+			t.Errorf("tab link %s missing", href)
+		}
+	}
+	if !strings.Contains(overview, ">2 overrides</span>") {
+		t.Errorf("Settings tab should badge the deployment's 2 overrides")
+	}
+
+	settings := getDeploymentPage(t, app, "/deployments/7?tab=settings").Body.String()
+	if !strings.Contains(settings, `data-testid="deployment-settings-tab"`) || strings.Contains(settings, `data-testid="deployment-overview-tab"`) {
+		t.Errorf("?tab=settings should render the Settings tab only")
 	}
 
 	sessions := getDeploymentPage(t, app, "/deployments/7?tab=sessions").Body.String()
@@ -359,7 +447,7 @@ func TestDeploymentPage_TabsRender(t *testing.T) {
 
 func TestDeploymentPage_UnsupportedVolumeOpsDisabled(t *testing.T) {
 	api := newDeploymentPageFixtures()
-	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7").Body.String()
+	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7?tab=settings").Body.String()
 	for _, label := range []string{"Location", "Size", "Browse files", "Restore from backup", "Wipe", "Copy from another deployment"} {
 		re := regexp.MustCompile(`<button[^>]*disabled[^>]*>` + regexp.QuoteMeta(label) + `</button>`)
 		if !re.MatchString(body) {
@@ -375,11 +463,12 @@ func TestDeploymentPage_LiveSessionControls(t *testing.T) {
 	api := newDeploymentPageFixtures()
 	api.sessions = append(api.sessions, &manmanpb.Session{SessionId: 92, ServerGameConfigId: 7, Status: "running", StartedAt: 1700020000})
 	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7").Body.String()
-	if !strings.Contains(body, `data-testid="deployment-live-actions"`) || !strings.Contains(body, "Save world") {
-		t.Errorf("live session game commands missing")
+	commands := testIDSection(t, body, "deployment-commands")
+	if !strings.Contains(commands, "Save world") || !strings.Contains(commands, `hx-post="/sgc/7/actions/run"`) || !strings.Contains(commands, `name="action_id" value="9"`) {
+		t.Errorf("live game command should post its action to /sgc/7/actions/run:\n%s", commands)
 	}
-	if !strings.Contains(body, "/sessions/92/actions/execute") {
-		t.Errorf("run action should target the live session")
+	if strings.Contains(commands, "disabled") {
+		t.Errorf("commands must be enabled while the server runs:\n%s", commands)
 	}
 }
 
@@ -399,23 +488,393 @@ func TestDeploymentPage_BadRequests(t *testing.T) {
 // The header badge follows the latest session, not the record's active flag.
 func TestDeploymentPage_HeaderStatusFollowsLiveSession(t *testing.T) {
 	api := newDeploymentPageFixtures()
-	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7").Body.String()
-	if !strings.Contains(body, `data-deployment-status>Crashed</span>`) {
-		t.Errorf("expected the latest session's status (Crashed) in the header, got: %s", body)
+	statusRe := regexp.MustCompile(`data-deployment-status>\s*<span[^>]*>([^<]+)</span>`)
+	headerStatus := func() string {
+		body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7").Body.String()
+		m := statusRe.FindStringSubmatch(body)
+		if m == nil {
+			t.Fatalf("no header status badge")
+		}
+		return m[1]
 	}
-	if strings.Contains(body, `data-deployment-status>active`) || strings.Contains(body, `data-deployment-status>Active`) {
-		t.Errorf("header must not show the deployment record's active flag")
+	if got := headerStatus(); got != "Crashed" {
+		t.Errorf("header status = %q, want the latest session's Crashed", got)
 	}
-
 	api.sessions = append(api.sessions, &manmanpb.Session{SessionId: 92, ServerGameConfigId: 7, Status: "running", StartedAt: 1700020000})
-	body = getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7").Body.String()
-	if !strings.Contains(body, `data-deployment-status>Running</span>`) {
-		t.Errorf("expected Running in the header for a live session")
+	if got := headerStatus(); got != "Running" {
+		t.Errorf("header status = %q, want Running for a live session", got)
+	}
+	api.sessions = nil
+	if got := headerStatus(); got != "Never deployed" {
+		t.Errorf("header status = %q, want Never deployed with no sessions", got)
+	}
+}
+
+// testIDSection returns the markup from data-testid=id up to the next
+// data-testid (or the end of the page).
+func testIDSection(t *testing.T, body, id string) string {
+	t.Helper()
+	marker := `data-testid="` + id + `"`
+	start := strings.Index(body, marker)
+	if start < 0 {
+		t.Fatalf("no %s in page", marker)
+	}
+	rest := body[start+len(marker):]
+	if end := strings.Index(rest, `data-testid="`); end >= 0 {
+		return marker + rest[:end]
+	}
+	return marker + rest
+}
+
+// postSGC posts a form to an /sgc/ route as htmx (or plain when htmx is false).
+func postSGC(t *testing.T, app *App, target string, form map[string]string, htmx bool) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(formEncode(form)))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if htmx {
+		req.Header.Set("HX-Request", "true")
+	}
+	w := httptest.NewRecorder()
+	app.handleSGCRoutes(w, req)
+	return w
+}
+
+func withLiveSession(api *fakeDeploymentPageAPIClient) *fakeDeploymentPageAPIClient {
+	api.sessions = append(api.sessions, &manmanpb.Session{SessionId: 92, ServerGameConfigId: 7, Status: "running", StartedAt: time.Now().Add(-(3*time.Hour + 12*time.Minute)).Unix()})
+	return api
+}
+
+// The Overview tab holds the console, game commands, recent backups,
+// recent sessions and the shared rail, under the shared header.
+func TestDeploymentOverview_Sections(t *testing.T) {
+	api := withLiveSession(newDeploymentPageFixtures())
+	now := time.Now()
+	api.backups = []*manmanpb.Backup{
+		{BackupId: 70, ServerGameConfigId: 7, Status: "completed", SizeBytes: 212 << 20, CreatedAt: now.Add(-74 * time.Minute).Unix()},
+		{BackupId: 71, ServerGameConfigId: 7, Status: "failed", CreatedAt: now.Add(-14 * time.Minute).Unix()},
+	}
+	w := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body: %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+
+	console := testIDSection(t, body, "deployment-console")
+	for _, want := range []string{`data-session-id="92"`, `hx-post="/sgc/7/console"`, `name="command"`, `hx-indicator="#deployment-console-pending"`, ">Live<", ">Warnings<", ">Errors<"} {
+		if !strings.Contains(console, want) {
+			t.Errorf("console missing %s:\n%s", want, console)
+		}
+	}
+	if !strings.Contains(body, `id="deployment-console-pending"`) {
+		t.Errorf("console pending indicator missing")
 	}
 
-	api.sessions = nil
-	body = getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7").Body.String()
-	if !strings.Contains(body, `data-deployment-status>Never started</span>`) {
-		t.Errorf("expected Never started in the header with no sessions")
+	backups := testIDSection(t, body, "deployment-recent-backups")
+	for _, want := range []string{`hx-post="/deployments/7/backup"`, `name="backup_config_id" value="44"`, `name="from" value="overview"`, `hx-indicator="#deployment-backup-pending"`, ">Back up now<", "14m ago", "1h 14m ago", ">212 MB<", ">None<", `href="/backups?run=71"`} {
+		if !strings.Contains(backups, want) {
+			t.Errorf("recent backups missing %s:\n%s", want, backups)
+		}
+	}
+	if strings.Index(backups, "run=71") > strings.Index(backups, "run=70") {
+		t.Errorf("recent backups should list newest first")
+	}
+
+	sessions := testIDSection(t, body, "deployment-recent-sessions")
+	for _, want := range []string{`href="/sessions/92"`, `href="/sessions/91"`, `href="/sessions/90"`, ">Running<", ">Crashed<", `href="/deployments/7?tab=sessions"`} {
+		if !strings.Contains(sessions, want) {
+			t.Errorf("recent sessions missing %s:\n%s", want, sessions)
+		}
+	}
+
+	rail := body[strings.Index(body, "data-deployment-rail"):]
+	for _, want := range []string{"Up for", "3h 12m", "Last backup", "14m ago", `href="/backups?run=71"`, ">host-01</a>", ">vanilla</a>"} {
+		if !strings.Contains(rail, want) {
+			t.Errorf("rail missing %s", want)
+		}
+	}
+}
+
+// Restart is a ghost button and Stop is red; both confirm first and post
+// from the header so the handler swaps the header back.
+func TestDeploymentOverview_HeaderActionsConfirm(t *testing.T) {
+	api := withLiveSession(newDeploymentPageFixtures())
+	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7").Body.String()
+	header := body[strings.Index(body, `id="deployment-header-7"`):strings.Index(body, `role="tablist"`)]
+	for verb, class := range map[string]string{"restart": `class="btn btn-ghost">Restart<`, "stop": `class="btn btn-error">Stop<`} {
+		re := regexp.MustCompile(`(?s)<form[^>]*hx-post="/sessions/deployments/7/` + verb + `"[^>]*hx-confirm="[^"]+"[^>]*>.*?name="from" value="deployment-header".*?</form>`)
+		form := re.FindString(header)
+		if form == "" {
+			t.Fatalf("%s form missing, not confirmed, or not posting from the header:\n%s", verb, header)
+		}
+		if !strings.Contains(form, class) {
+			t.Errorf("%s button should be %s:\n%s", verb, class, form)
+		}
+	}
+	if !strings.Contains(header, `hx-target="#deployment-header-7"`) {
+		t.Errorf("header actions should swap the header")
+	}
+}
+
+// Game commands with arguments render them inline as shared fields.
+func TestDeploymentOverview_CommandInputsUseSharedFields(t *testing.T) {
+	api := withLiveSession(newDeploymentPageFixtures())
+	api.actions = []*manmanpb.ActionDefinition{
+		{ActionId: 5, Name: "broadcast", Label: "Broadcast message", Description: "Shows a message to everyone online.", DefinitionLevel: "game_config", Enabled: true,
+			CommandTemplate: "say {{.message}}",
+			InputFields: []*manmanpb.ActionInputField{
+				{Name: "message", Label: "Message", FieldType: "text", Required: true, DefaultValue: "Restarting soon", HelpText: "Shown to every player."},
+				{Name: "color", Label: "Colour", FieldType: "select", DisplayOrder: 1, Options: []*manmanpb.ActionInputOption{{Value: "red", Label: "Red"}, {Value: "blue", Label: "Blue", IsDefault: true}}},
+			}},
+		{ActionId: 6, Name: "reset", Label: "Reset raids", Enabled: true, RequiresConfirmation: true, ConfirmationMessage: "Reset every raid?"},
+		{ActionId: 7, Name: "off", Label: "Disabled one", Enabled: false},
+	}
+	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7").Body.String()
+	commands := testIDSection(t, body, "deployment-commands")
+
+	row := commands[strings.Index(commands, `data-command="5"`):strings.Index(commands, `data-command="6"`)]
+	for _, want := range []string{
+		`<label class="fieldset" for="command-5-message"><span class="fieldset-legend">Message</span>`,
+		`name="message" value="Restarting soon"`,
+		"Shown to every player.",
+		`<span class="fieldset-legend">Colour</span>`,
+		`<option value="blue" selected>Blue</option>`,
+		`hx-post="/sgc/7/actions/run"`, `name="action_id" value="5"`,
+		">Config<", "say {{.message}}", ">Run…<",
+	} {
+		if !strings.Contains(row, want) {
+			t.Errorf("broadcast row missing %s:\n%s", want, row)
+		}
+	}
+	reset := commands[strings.Index(commands, `data-command="6"`):]
+	if !strings.Contains(reset, `hx-confirm="Reset every raid?"`) || !strings.Contains(reset, ">Confirms<") {
+		t.Errorf("confirming command should ask first:\n%s", reset)
+	}
+	if strings.Contains(commands, "Disabled one") {
+		t.Errorf("disabled actions must not be listed")
+	}
+}
+
+// With no live session commands are listed from their definitions but
+// disabled with a reason, and the console can't send.
+func TestDeploymentOverview_NotRunningDisablesCommandsAndConsole(t *testing.T) {
+	api := newDeploymentPageFixtures()
+	api.definitions = []*manmanpb.ActionDefinition{
+		{ActionId: 1, Label: "Save world", DefinitionLevel: "game", EntityId: 1, Enabled: true},
+		{ActionId: 2, Label: "Kick all", DefinitionLevel: "server_game_config", EntityId: 7, Enabled: true},
+	}
+	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7").Body.String()
+	commands := testIDSection(t, body, "deployment-commands")
+	for _, want := range []string{"Save world", "Kick all", ">Game default<", ">Deployment override<", `disabled title="The server is not running"`} {
+		if !strings.Contains(commands, want) {
+			t.Errorf("commands missing %s:\n%s", want, commands)
+		}
+	}
+	if strings.Contains(commands, "hx-post") {
+		t.Errorf("commands must not post while the server is stopped:\n%s", commands)
+	}
+	console := testIDSection(t, body, "deployment-console")
+	if strings.Contains(console, "data-session-id") || !strings.Contains(console, ">Not running<") || !strings.Contains(console, "Start the server to send console commands.") {
+		t.Errorf("console should be idle while stopped:\n%s", console)
+	}
+}
+
+func TestDeploymentConsole_SendsToLiveSession(t *testing.T) {
+	api := withLiveSession(newDeploymentPageFixtures())
+	w := postSGC(t, deploymentPageTestApp(api), "/sgc/7/console", map[string]string{"command": "say hello"}, true)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body: %s", w.Code, w.Body.String())
+	}
+	if len(api.sendInputs) != 1 || api.sendInputs[0].SessionId != 92 || string(api.sendInputs[0].Input) != "say hello\n" {
+		t.Fatalf("SendInput calls = %+v, want one to session 92 with a trailing newline", api.sendInputs)
+	}
+	trigger := w.Header().Get("HX-Trigger")
+	if !strings.Contains(trigger, `"type":"success"`) || !strings.Contains(trigger, "Sent: say hello") {
+		t.Errorf("success toast missing: %s", trigger)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, `id="deployment-console-form"`) || strings.Contains(body, "say hello") {
+		t.Errorf("response should be the empty console form: %s", body)
+	}
+}
+
+func TestDeploymentConsole_Failures(t *testing.T) {
+	t.Run("not running", func(t *testing.T) {
+		api := newDeploymentPageFixtures()
+		w := postSGC(t, deploymentPageTestApp(api), "/sgc/7/console", map[string]string{"command": "say hi"}, true)
+		if w.Code != http.StatusConflict || w.Header().Get("HX-Reswap") != "none" || !strings.Contains(w.Header().Get("HX-Trigger"), "not running") {
+			t.Errorf("status=%d reswap=%q trigger=%q", w.Code, w.Header().Get("HX-Reswap"), w.Header().Get("HX-Trigger"))
+		}
+		if len(api.sendInputs) != 0 {
+			t.Errorf("must not send without a live session")
+		}
+	})
+	t.Run("empty command", func(t *testing.T) {
+		api := withLiveSession(newDeploymentPageFixtures())
+		w := postSGC(t, deploymentPageTestApp(api), "/sgc/7/console", map[string]string{"command": "  "}, true)
+		if w.Code != http.StatusBadRequest || len(api.sendInputs) != 0 {
+			t.Errorf("status=%d sends=%d", w.Code, len(api.sendInputs))
+		}
+	})
+	t.Run("send fails", func(t *testing.T) {
+		api := withLiveSession(newDeploymentPageFixtures())
+		api.sendInputErr = status.Error(codes.Unavailable, "host is offline")
+		w := postSGC(t, deploymentPageTestApp(api), "/sgc/7/console", map[string]string{"command": "say hi"}, true)
+		trigger := w.Header().Get("HX-Trigger")
+		if w.Header().Get("HX-Reswap") != "none" || !strings.Contains(trigger, `"type":"error"`) || !strings.Contains(trigger, "Could not send the command") {
+			t.Errorf("status=%d reswap=%q trigger=%q", w.Code, w.Header().Get("HX-Reswap"), trigger)
+		}
+	})
+	t.Run("GET", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/sgc/7/console", nil)
+		w := httptest.NewRecorder()
+		deploymentPageTestApp(newDeploymentPageFixtures()).handleSGCRoutes(w, req)
+		if w.Code != http.StatusMethodNotAllowed {
+			t.Errorf("GET status = %d, want 405", w.Code)
+		}
+	})
+}
+
+func TestDeploymentRunAction(t *testing.T) {
+	api := withLiveSession(newDeploymentPageFixtures())
+	w := postSGC(t, deploymentPageTestApp(api), "/sgc/7/actions/run", map[string]string{"action_id": "5", "message": "Restarting in 5 minutes"}, true)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, body: %s", w.Code, w.Body.String())
+	}
+	if len(api.executeReqs) != 1 {
+		t.Fatalf("ExecuteAction calls = %d", len(api.executeReqs))
+	}
+	req := api.executeReqs[0]
+	if req.SessionId != 92 || req.ActionId != 5 || req.InputValues["message"] != "Restarting in 5 minutes" || len(req.InputValues) != 1 {
+		t.Errorf("unexpected execute request: %+v", req)
+	}
+	if trigger := w.Header().Get("HX-Trigger"); !strings.Contains(trigger, "Sent: say Restarting in 5 minutes") {
+		t.Errorf("success toast missing: %s", trigger)
+	}
+
+	api.executeResp = &manmanpb.ExecuteActionResponse{Success: false, ErrorMessage: "message is required"}
+	w = postSGC(t, deploymentPageTestApp(api), "/sgc/7/actions/run", map[string]string{"action_id": "5"}, true)
+	if w.Header().Get("HX-Reswap") != "none" || !strings.Contains(w.Header().Get("HX-Trigger"), "message is required") {
+		t.Errorf("failed run should toast the reason: status=%d trigger=%q", w.Code, w.Header().Get("HX-Trigger"))
+	}
+
+	stopped := newDeploymentPageFixtures()
+	w = postSGC(t, deploymentPageTestApp(stopped), "/sgc/7/actions/run", map[string]string{"action_id": "5"}, true)
+	if w.Code != http.StatusConflict || len(stopped.executeReqs) != 0 {
+		t.Errorf("run without a live session: status=%d calls=%d", w.Code, len(stopped.executeReqs))
+	}
+}
+
+// Back up now from the Overview swaps the Recent backups card with a toast.
+func TestDeploymentOverview_BackUpNowSwapsCard(t *testing.T) {
+	api := newDeploymentPageFixtures()
+	req := httptest.NewRequest(http.MethodPost, "/deployments/7/backup", strings.NewReader("backup_config_id=44&from=overview"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	w := httptest.NewRecorder()
+	deploymentPageTestApp(api).handleDeploymentRoutes(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body: %s", w.Code, w.Body.String())
+	}
+	if len(api.triggerReqs) != 1 || api.triggerReqs[0].BackupConfigId != 44 || api.triggerReqs[0].ServerGameConfigId != 7 {
+		t.Fatalf("TriggerBackup calls = %+v", api.triggerReqs)
+	}
+	if w.Header().Get("HX-Redirect") != "" {
+		t.Errorf("Overview backup must swap in place, not redirect")
+	}
+	if trigger := w.Header().Get("HX-Trigger"); !strings.Contains(trigger, "Backup started.") || !strings.Contains(trigger, `"type":"success"`) {
+		t.Errorf("success toast missing: %s", trigger)
+	}
+	body := w.Body.String()
+	if !strings.HasPrefix(strings.TrimSpace(body), `<div id="deployment-recent-backups"`) || !strings.Contains(body, `data-backup="999"`) || !strings.Contains(body, ">Pending<") {
+		t.Errorf("response should be the refreshed card with the new run: %s", body)
+	}
+
+	api.triggerErr = status.Error(codes.FailedPrecondition, "a backup is already running")
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/deployments/7/backup", strings.NewReader("backup_config_id=44&from=overview"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	deploymentPageTestApp(api).handleDeploymentRoutes(w, req)
+	if w.Header().Get("HX-Reswap") != "none" || !strings.Contains(w.Header().Get("HX-Trigger"), `"type":"error"`) {
+		t.Errorf("failed backup should toast an error without swapping: status=%d trigger=%q", w.Code, w.Header().Get("HX-Trigger"))
+	}
+}
+
+// A header Restart/Stop swaps the header back with a toast.
+func TestDeploymentHeaderAction_ReRendersHeaderWithToast(t *testing.T) {
+	api := withLiveSession(newDeploymentPageFixtures())
+	app := deploymentPageTestApp(api)
+	post := func(htmx bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/sessions/deployments/7/restart", strings.NewReader("from=deployment-header"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if htmx {
+			req.Header.Set("HX-Request", "true")
+		}
+		w := httptest.NewRecorder()
+		app.handleDeploymentAction(w, req)
+		return w
+	}
+
+	w := post(true)
+	if w.Code != http.StatusOK || len(api.restartReqs) != 1 {
+		t.Fatalf("status=%d restarts=%d body=%s", w.Code, len(api.restartReqs), w.Body.String())
+	}
+	body := w.Body.String()
+	if !strings.HasPrefix(strings.TrimSpace(body), `<div id="deployment-header-7" data-deployment-header>`) || !strings.Contains(body, "vanilla on host-01") {
+		t.Errorf("response should be the deployment header: %s", body)
+	}
+	if strings.Contains(body, "<tr") {
+		t.Errorf("header action must not answer with a deployment row")
+	}
+	if trigger := w.Header().Get("HX-Trigger"); !strings.Contains(trigger, "Restart requested.") || !strings.Contains(trigger, `"type":"success"`) {
+		t.Errorf("success toast missing: %s", trigger)
+	}
+
+	api.restartErr = status.Error(codes.Unavailable, "down")
+	w = post(true)
+	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("HX-Trigger"), `"type":"error"`) || !strings.Contains(w.Header().Get("HX-Trigger"), "Failed to restart") {
+		t.Errorf("failed restart: status=%d trigger=%q", w.Code, w.Header().Get("HX-Trigger"))
+	}
+
+	w = post(false)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/deployments/7" {
+		t.Errorf("no-JS header action should return to the page: status=%d location=%q", w.Code, w.Header().Get("Location"))
+	}
+}
+
+func TestDeploymentJoinPassword(t *testing.T) {
+	env := func(kv ...string) map[string]envlayers.Entry {
+		m := map[string]envlayers.Entry{}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i]] = envlayers.Entry{Value: kv[i+1]}
+		}
+		return m
+	}
+	cases := []struct {
+		name string
+		env  map[string]envlayers.Entry
+		want string
+	}{
+		{"server pass", env("SERVER_PASS", "midgard42", "WORLD", "Midgard"), "midgard42"},
+		{"password suffix", env("JOIN_PASSWORD", "secret"), "secret"},
+		{"admin and rcon skipped", env("ADMIN_PASSWORD", "a", "RCON_PASSWORD", "r"), ""},
+		{"empty value skipped", env("SERVER_PASS", " ", "GAME_PASSWORD", "g"), "g"},
+		{"none", env("WORLD", "Midgard"), ""},
+	}
+	for _, c := range cases {
+		if got := deploymentJoinPassword(c.env); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// The header shows the join password from the deployment's effective env.
+func TestDeploymentOverview_HeaderShowsJoinPassword(t *testing.T) {
+	api := withLiveSession(newDeploymentPageFixtures())
+	api.patches = append(api.patches, &manmanpb.ConfigurationPatch{PatchId: 13, StrategyId: 55, PatchLevel: "server_game_config", EntityId: 7, PatchContent: "SERVER_PASS=midgard42", PatchFormat: "properties"})
+	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7").Body.String()
+	header := body[strings.Index(body, `id="deployment-header-7"`):strings.Index(body, `role="tablist"`)]
+	if !strings.Contains(header, "data-password") || !strings.Contains(header, "midgard42") {
+		t.Errorf("header should offer the join password:\n%s", header)
 	}
 }
