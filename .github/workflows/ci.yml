@@ -57,6 +57,7 @@ jobs:
 
     - name: Download release tools
       id: download_tools
+      continue-on-error: true
       uses: ./.github/actions/download-release-tools
       with:
         binaries: |
@@ -65,6 +66,27 @@ jobs:
         registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
         source: published
         target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
+
+    # Bootstrap: until the registry serves a published binary, build from source.
+    - name: Setup Build Environment (release tools source fallback)
+      if: steps.download_tools.outcome == 'failure'
+      uses: ./.github/actions/setup-build-env
+      with:
+        cache-suffix: 'ci'
+        bazel-remote-cache-url: ${{ secrets.BAZEL_REMOTE_CACHE_URL || vars.BAZEL_REMOTE_CACHE_URL }}
+        bazel-remote-cache-user: ${{ secrets.BAZEL_REMOTE_CACHE_USER || vars.BAZEL_REMOTE_CACHE_USER }}
+        bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD || vars.BAZEL_REMOTE_CACHE_PASSWORD }}
+        bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
+
+    - name: Build release tools from source (published unavailable)
+      id: download_source
+      if: steps.download_tools.outcome == 'failure'
+      uses: ./.github/actions/download-release-tools
+      with:
+        binaries: |
+          tools/release_helper_go
+          tools/app-registry
+        source: source
 
     - name: Reconcile apps/charts in App Registry
       if: ${{ vars.APP_REGISTRY_CICD_OPT_IN == 'true' }}
@@ -78,8 +100,8 @@ jobs:
         git-sha: ${{ github.sha }}
         idempotency-key: ${{ github.run_id }}-${{ github.run_attempt }}-reconcile
         fast-mode: ${{ vars.RELEASE_HELPER_FAST_MODE }}
-        release-helper: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/release_helper_go'] }}
-        app-registry-cli: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/app-registry'] }}
+        release-helper: ${{ fromJSON(steps.download_tools.outputs.paths || steps.download_source.outputs.paths)['tools/release_helper_go'] }}
+        app-registry-cli: ${{ fromJSON(steps.download_tools.outputs.paths || steps.download_source.outputs.paths)['tools/app-registry'] }}
 
     # FR8 (issue #923): unconditional per-app/chart build log, one row per
     # discovered app/chart, EVERY push -- no digest-diff or content gating
@@ -93,7 +115,7 @@ jobs:
       id: record-build
       shell: bash
       env:
-        APP_REGISTRY_CLI: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/app-registry'] }}
+        APP_REGISTRY_CLI: ${{ fromJSON(steps.download_tools.outputs.paths || steps.download_source.outputs.paths)['tools/app-registry'] }}
       run: |
         set -euo pipefail
         RESP="$("$APP_REGISTRY_CLI" builds record \
@@ -115,7 +137,7 @@ jobs:
       timeout-minutes: 5
       shell: bash
       env:
-        APP_REGISTRY_CLI: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/app-registry'] }}
+        APP_REGISTRY_CLI: ${{ fromJSON(steps.download_tools.outputs.paths || steps.download_source.outputs.paths)['tools/app-registry'] }}
       run: |
         "$APP_REGISTRY_CLI" apps record-build-log \
           --from-plan "$RUNNER_TEMP/manifest-set.json" \
@@ -483,6 +505,7 @@ jobs:
 
     - name: Download release tools
       id: download_tools
+      continue-on-error: true
       uses: ./.github/actions/download-release-tools
       with:
         binaries: |
@@ -491,10 +514,20 @@ jobs:
         source: published
         target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
 
+    # Bootstrap: until the registry serves a published binary, build from source.
+    - name: Build release tools from source (published unavailable)
+      id: download_source
+      if: steps.download_tools.outcome == 'failure'
+      uses: ./.github/actions/download-release-tools
+      with:
+        binaries: |
+          tools/release_helper_go
+        source: source
+
     - name: Plan Docker builds using release tool
       id: plan
       env:
-        RELEASE_HELPER: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/release_helper_go'] }}
+        RELEASE_HELPER: ${{ fromJSON(steps.download_tools.outputs.paths || steps.download_source.outputs.paths)['tools/release_helper_go'] }}
         GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
         FAST_MODE: ${{ vars.RELEASE_HELPER_FAST_MODE }}
       run: |
@@ -571,6 +604,7 @@ jobs:
 
     - name: Download release tools
       id: download_tools
+      continue-on-error: true
       uses: ./.github/actions/download-release-tools
       with:
         binaries: |
@@ -579,9 +613,19 @@ jobs:
         source: published
         target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
 
+    # Bootstrap: until the registry serves a published binary, build from source.
+    - name: Build release tools from source (published unavailable)
+      id: download_source
+      if: steps.download_tools.outcome == 'failure'
+      uses: ./.github/actions/download-release-tools
+      with:
+        binaries: |
+          tools/release_helper_go
+        source: source
+
     - name: Build Docker images
       env:
-        RELEASE_HELPER: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/release_helper_go'] }}
+        RELEASE_HELPER: ${{ fromJSON(steps.download_tools.outputs.paths || steps.download_source.outputs.paths)['tools/release_helper_go'] }}
         GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
         APPS_TO_BUILD: ${{ needs.plan-docker.outputs.apps }}
       run: |
