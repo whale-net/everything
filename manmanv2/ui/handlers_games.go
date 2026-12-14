@@ -343,69 +343,88 @@ func buildGameDeploymentRow(game *manmanpb.Game, cfg *manmanpb.GameConfig, serve
 }
 
 func (app *App) handleGameNew(w http.ResponseWriter, r *http.Request) {
+	app.renderGameFormPage(w, r, pages.GameFormFromGame(nil))
+}
+
+// renderGameFormPage renders the create or edit game form in the workspace.
+func (app *App) renderGameFormPage(w http.ResponseWriter, r *http.Request, form pages.GameFormData) {
 	user := htmxauth.GetUser(r.Context())
-
-	game := &manmanpb.Game{
-		Metadata: &manmanpb.GameMetadata{},
+	title := "New game"
+	if form.Edit() {
+		title = "Edit " + form.SavedName
 	}
-
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Games", URL: "/games"},
-		{Label: "Create", URL: "/games/new"},
-	}
-
-	layoutData, err := app.buildTemplLayoutData(r, "Create Game", "Games", user, breadcrumbs)
+	layoutData, err := app.buildTemplLayoutData(r, title, "Games", user, nil)
 	if err != nil {
 		log.Printf("Error building layout data: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-
-	if err := RenderTempl(w, r, "Create Game", pages.GameForm(layoutData, game, false)); err != nil {
+	form.Workspace = components.WorkspaceData{Layout: layoutData, Active: components.SectionGames}
+	if err := RenderTempl(w, r, title, pages.GameFormPage(form)); err != nil {
 		log.Printf("Error rendering template: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 	}
 }
 
-func (app *App) handleGameCreate(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form data", http.StatusBadRequest)
-		return
+// parseGameForm reads the posted game fields, returning the form as typed
+// with any inline errors and the metadata to save.
+func parseGameForm(r *http.Request, gameID int64, savedName string) (pages.GameFormData, *manmanpb.GameMetadata) {
+	form := pages.GameFormData{
+		GameID:     gameID,
+		SavedName:  savedName,
+		Name:       strings.TrimSpace(r.FormValue("name")),
+		SteamAppID: strings.TrimSpace(r.FormValue("steam_app_id")),
+		Genre:      strings.TrimSpace(r.FormValue("genre")),
+		Publisher:  strings.TrimSpace(r.FormValue("publisher")),
+		Tags:       r.FormValue("tags"),
+		Errors:     map[string]string{},
 	}
-	
-	ctx := r.Context()
-	
-	// Parse form data
-	name := r.FormValue("name")
-	steamAppID := r.FormValue("steam_app_id")
-	genre := r.FormValue("genre")
-	publisher := r.FormValue("publisher")
-	tags := r.FormValue("tags")
-	
-	// Parse tags (comma-separated)
+	if form.Name == "" {
+		form.Errors["name"] = "Name the game."
+	}
 	var tagList []string
-	if tags != "" {
-		for _, tag := range strings.Split(tags, ",") {
-			tagList = append(tagList, strings.TrimSpace(tag))
+	for _, tag := range strings.Split(form.Tags, ",") {
+		if tag = strings.TrimSpace(tag); tag != "" {
+			tagList = append(tagList, tag)
 		}
 	}
-	
-	metadata := &manmanpb.GameMetadata{
-		Genre:     genre,
-		Publisher: publisher,
-		Tags:      tagList,
-	}
-	
-	game, err := app.grpc.CreateGame(ctx, name, steamAppID, metadata)
-	if err != nil {
-		log.Printf("Error creating game: %v", err)
-		http.Error(w, "Failed to create game", http.StatusInternalServerError)
+	return form, &manmanpb.GameMetadata{Genre: form.Genre, Publisher: form.Publisher, Tags: tagList}
+}
+
+// redirectAfterGameSave sends the browser to the game's page.
+func redirectAfterGameSave(w http.ResponseWriter, r *http.Request, gameID int64) {
+	target := components.GamePageURL(gameID)
+	if isHTMXRequest(r) {
+		w.Header().Set("HX-Redirect", target)
+		w.WriteHeader(http.StatusOK)
 		return
 	}
-	
-	// Redirect to game detail page
-	w.Header().Set("HX-Redirect", "/games/"+strconv.FormatInt(game.GameId, 10))
-	w.WriteHeader(http.StatusOK)
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+func (app *App) handleGameCreate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeHTMXError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		writeHTMXError(w, r, http.StatusBadRequest, "The form could not be read. Your input is still on screen.")
+		return
+	}
+	form, metadata := parseGameForm(r, 0, "")
+	if len(form.Errors) > 0 {
+		renderFormWithErrors(w, r, pages.GameForm(form), "")
+		return
+	}
+	game, err := app.grpc.CreateGame(r.Context(), form.Name, form.SteamAppID, metadata)
+	if err != nil {
+		log.Printf("WARNING: create game %q: %v", form.Name, err)
+		renderFormWithErrors(w, r, pages.GameForm(form), actionErrorMessage(err, "create this game"))
+		return
+	}
+	log.Printf("INFO: created game %d (%s)", game.GetGameId(), game.GetName())
+	setToast(w, toastSuccess, "Created "+game.GetName()+".")
+	redirectAfterGameSave(w, r, game.GetGameId())
 }
 
 func (app *App) handleGameDetail(w http.ResponseWriter, r *http.Request) {
@@ -431,6 +450,14 @@ func (app *App) handleGameDetail(w http.ResponseWriter, r *http.Request) {
 			return
 		case "actions":
 			app.handleGameActions(w, r)
+			return
+		case "default-env":
+			gameID, err := strconv.ParseInt(gameIDStr, 10, 64)
+			if err != nil {
+				writeHTMXError(w, r, http.StatusBadRequest, "Invalid game ID")
+				return
+			}
+			app.handleGameDefaultEnv(w, r, gameID)
 			return
 		case "overview":
 			app.handleGameOverview(w, r, gameIDStr)
@@ -471,82 +498,83 @@ func (app *App) handleGameDetail(w http.ResponseWriter, r *http.Request) {
 	app.renderGamePage(w, r, gameID)
 }
 
+// handleGameEdit serves /games/{id}/edit: GET renders the edit form, POST
+// saves it; a rejected save keeps the typed input.
 func (app *App) handleGameEdit(w http.ResponseWriter, r *http.Request, gameIDStr string) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	
 	gameID, err := strconv.ParseInt(gameIDStr, 10, 64)
 	if err != nil {
-		http.Error(w, "Invalid game ID", http.StatusBadRequest)
+		writeHTMXError(w, r, http.StatusBadRequest, "Invalid game ID")
 		return
 	}
-	
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form data", http.StatusBadRequest)
-		return
-	}
-	
 	ctx := r.Context()
-	
-	// Parse form data
-	name := r.FormValue("name")
-	steamAppID := r.FormValue("steam_app_id")
-	genre := r.FormValue("genre")
-	publisher := r.FormValue("publisher")
-	tags := r.FormValue("tags")
-	
-	// Parse tags (comma-separated)
-	var tagList []string
-	if tags != "" {
-		for _, tag := range strings.Split(tags, ",") {
-			tagList = append(tagList, strings.TrimSpace(tag))
-		}
-	}
-	
-	metadata := &manmanpb.GameMetadata{
-		Genre:     genre,
-		Publisher: publisher,
-		Tags:      tagList,
-	}
-	
-	_, err = app.grpc.UpdateGame(ctx, gameID, name, steamAppID, metadata)
+	game, err := app.grpc.GetGame(ctx, gameID)
 	if err != nil {
-		log.Printf("Error updating game: %v", err)
-		http.Error(w, "Failed to update game", http.StatusInternalServerError)
+		log.Printf("WARNING: edit game %d: get game: %v", gameID, err)
+		writeHTMXError(w, r, http.StatusNotFound, "This game no longer exists.")
 		return
 	}
-	
-	// Redirect back to game detail
-	w.Header().Set("HX-Redirect", "/games/"+gameIDStr)
-	w.WriteHeader(http.StatusOK)
+	switch r.Method {
+	case http.MethodGet:
+		app.renderGameFormPage(w, r, pages.GameFormFromGame(game))
+		return
+	case http.MethodPost:
+	default:
+		writeHTMXError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		writeHTMXError(w, r, http.StatusBadRequest, "The form could not be read. Your input is still on screen.")
+		return
+	}
+	form, metadata := parseGameForm(r, gameID, game.GetName())
+	if len(form.Errors) > 0 {
+		renderFormWithErrors(w, r, pages.GameForm(form), "")
+		return
+	}
+	if _, err := app.grpc.UpdateGame(ctx, gameID, form.Name, form.SteamAppID, metadata); err != nil {
+		log.Printf("WARNING: update game %d: %v", gameID, err)
+		renderFormWithErrors(w, r, pages.GameForm(form), actionErrorMessage(err, "save this game"))
+		return
+	}
+	log.Printf("INFO: updated game %d", gameID)
+	setToast(w, toastSuccess, "Saved "+form.Name+".")
+	redirectAfterGameSave(w, r, gameID)
 }
 
+// handleGameDelete deletes a game once the danger zone's acknowledgement
+// is ticked.
 func (app *App) handleGameDelete(w http.ResponseWriter, r *http.Request, gameIDStr string) {
 	if r.Method != http.MethodDelete && r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		writeHTMXError(w, r, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	
 	gameID, err := strconv.ParseInt(gameIDStr, 10, 64)
 	if err != nil {
-		http.Error(w, "Invalid game ID", http.StatusBadRequest)
+		writeHTMXError(w, r, http.StatusBadRequest, "Invalid game ID")
 		return
 	}
-	
-	ctx := r.Context()
-	
-	err = app.grpc.DeleteGame(ctx, gameID)
-	if err != nil {
-		log.Printf("Error deleting game: %v", err)
-		http.Error(w, "Failed to delete game", http.StatusInternalServerError)
+	if err := r.ParseForm(); err != nil {
+		writeHTMXError(w, r, http.StatusBadRequest, "Invalid form data")
 		return
 	}
-	
-	// Redirect to games list
-	w.Header().Set("HX-Redirect", "/games")
-	w.WriteHeader(http.StatusOK)
+	if r.Form.Get("acknowledge") != "1" {
+		writeHTMXError(w, r, http.StatusBadRequest, "Tick the acknowledgement to delete this game.")
+		return
+	}
+	if err := app.grpc.DeleteGame(r.Context(), gameID); err != nil {
+		log.Printf("WARNING: delete game %d: %v", gameID, err)
+		writeHTMXError(w, r, httpStatusForError(err), actionErrorMessage(err, "delete this game"))
+		return
+	}
+	log.Printf("INFO: deleted game %d", gameID)
+	setToast(w, toastSuccess, "Game deleted.")
+	target := components.GamesTreeURL("")
+	if isHTMXRequest(r) {
+		w.Header().Set("HX-Redirect", target)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 // GameConfigDetailPageData holds data for config detail page
