@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"math/rand"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +18,8 @@ import (
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
 	"github.com/whale-net/everything/manmanv2/ui/components"
 	"github.com/whale-net/everything/manmanv2/ui/pages"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // deploymentSessionsPageSize bounds the Sessions tab list.
@@ -193,7 +197,7 @@ func (app *App) buildDeploymentPageData(ctx context.Context, sgc *manmanpb.Serve
 	}
 	if v.envErr == nil {
 		data.Env = deploymentEnvSettings(v.env, gameID, configID)
-		data.OverrideCount = pages.DeploymentOverrideCount(data.Env)
+		data.OverrideCount = pages.DeploymentOverrideCount(data.Env, len(sgc.GetPortBindings()))
 	}
 
 	switch tab {
@@ -204,17 +208,22 @@ func (app *App) buildDeploymentPageData(ctx context.Context, sgc *manmanpb.Serve
 		if v.envErr != nil {
 			return data, v.envErr
 		}
-		data.Ports = deploymentPortSettings(sgc.GetPortBindings())
+		st, err := app.loadDeploymentSettings(ctx, v)
+		if err != nil {
+			return data, err
+		}
+		data.Settings = st.view(st.savedDraft())
 		volumes, err := app.deploymentVolumes(ctx, configID)
 		if err != nil {
 			return data, err
 		}
 		data.Volumes = volumes
-		if resp, err := app.grpc.ListConfigurationStrategies(ctx, &manmanpb.ListConfigurationStrategiesRequest{GameId: gameID}); err != nil {
-			log.Printf("WARNING: deployment page %d: list configuration strategies: %v", sgcID, err)
-		} else {
-			data.Files = configFileEntries(resp.GetStrategies())
+		data.Files = app.deploymentFiles(ctx, sgcID, gameID, configID)
+		backups, _, err := app.deploymentBackups(ctx, sgcID, configID)
+		if err != nil {
+			log.Printf("WARNING: deployment page %d: last backup: %v", sgcID, err)
 		}
+		data.Rail = v.rail(pages.DeploymentOverview{Backups: backups}, user)
 		return data, nil
 	}
 
@@ -346,14 +355,34 @@ func (v *deploymentView) rail(o pages.DeploymentOverview, user *htmxauth.UserInf
 // the config env template and config-level env patches, then
 // deployment-level env patches.
 func (app *App) resolveDeploymentEnv(ctx context.Context, sgc *manmanpb.ServerGameConfig, gc *manmanpb.GameConfig) (map[string]envlayers.Entry, error) {
+	layers, _, err := app.deploymentEnvLayers(ctx, sgc, gc)
+	if err != nil {
+		return nil, err
+	}
+	return envlayers.Resolve(layers)
+}
+
+// deploymentEnvLayers returns the env layers in precedence order (game
+// default, config, deployment override) and the game's env_vars strategy
+// id holding the deployment's overrides (0 when the game has none).
+func (app *App) deploymentEnvLayers(ctx context.Context, sgc *manmanpb.ServerGameConfig, gc *manmanpb.GameConfig) ([]envlayers.Layer, int64, error) {
 	strategiesResp, err := app.grpc.GetAPI().ListConfigurationStrategies(ctx, &manmanpb.ListConfigurationStrategiesRequest{
 		GameId: gc.GetGameId(),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list configuration strategies: %w", err)
+		return nil, 0, fmt.Errorf("list configuration strategies: %w", err)
 	}
 	strategies := append([]*manmanpb.ConfigurationStrategy(nil), strategiesResp.GetStrategies()...)
 	sort.SliceStable(strategies, func(i, j int) bool { return strategies[i].GetApplyOrder() < strategies[j].GetApplyOrder() })
+	// Overrides are written to the first env_vars strategy the API lists
+	// (sgcEnvOverridePatch), so its scope carries the overrides' version.
+	var envStrategyID int64
+	for _, s := range strategiesResp.GetStrategies() {
+		if s.GetStrategyType() == manman.StrategyTypeEnvVars {
+			envStrategyID = s.GetStrategyId()
+			break
+		}
+	}
 	envStrategies := map[int64]bool{}
 	var baseContents []string
 	for _, s := range strategies {
@@ -389,18 +418,18 @@ func (app *App) resolveDeploymentEnv(ctx context.Context, sgc *manmanpb.ServerGa
 	}
 	gcContents, err := levelContents(manman.PatchLevelGameConfig, gc.GetConfigId())
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	sgcContents, err := levelContents(manman.PatchLevelServerGameConfig, sgc.GetServerGameConfigId())
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
-	return envlayers.Resolve([]envlayers.Layer{
+	return []envlayers.Layer{
 		{Source: envlayers.GameDefault, Contents: baseContents},
 		{Source: envlayers.Config, Template: gc.GetEnvTemplate(), Contents: gcContents},
 		{Source: envlayers.DeploymentOverride, Contents: sgcContents},
-	})
+	}, envStrategyID, nil
 }
 
 // settingSource maps an envlayers source onto the page's badge source.
@@ -436,21 +465,6 @@ func deploymentEnvSettings(entries map[string]envlayers.Entry, gameID, configID 
 			row.ConfigURL = configEnvFieldURL(gameID, configID, k)
 		}
 		out = append(out, row)
-	}
-	return out
-}
-
-// deploymentPortSettings lists port bindings; bindings are set only on the
-// deployment, so each is sourced there.
-func deploymentPortSettings(bindings []*manmanpb.PortBinding) []pages.DeploymentPortSetting {
-	out := make([]pages.DeploymentPortSetting, 0, len(bindings))
-	for _, b := range bindings {
-		out = append(out, pages.DeploymentPortSetting{
-			ContainerPort: b.GetContainerPort(),
-			HostPort:      b.GetHostPort(),
-			Protocol:      b.GetProtocol(),
-			Source:        components.SourceDeploymentOverride,
-		})
 	}
 	return out
 }
@@ -730,4 +744,534 @@ func redirectToDeploymentSettings(w http.ResponseWriter, r *http.Request, sgcID 
 		return
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+// deploymentSettingsState is the saved Settings a draft is shown over and
+// diffed against: inherited env, saved overrides with their version, and
+// the saved port bindings with the server's port guidance.
+type deploymentSettingsState struct {
+	sgcID, gameID, configID int64
+	serverName, serverURL   string
+	inherited               map[string]envlayers.Entry
+	saved                   map[string]string
+	envStrategyID           int64
+	version                 int64
+	ports                   []*manmanpb.PortBinding
+	portCtx                 *SGCPortContext
+}
+
+// deploymentSettingsDraft is the Settings editor's draft: the env
+// overrides, the port bindings as typed, and an override being added.
+type deploymentSettingsDraft struct {
+	overrides map[string]string
+	ports     []pages.DeploymentPortRow
+	newKey    string
+	newValue  string
+}
+
+// loadDeploymentSettings reads the saved Settings for v's deployment.
+func (app *App) loadDeploymentSettings(ctx context.Context, v *deploymentView) (*deploymentSettingsState, error) {
+	sgcID := v.sgc.GetServerGameConfigId()
+	layers, strategyID, err := app.deploymentEnvLayers(ctx, v.sgc, v.gc)
+	if err != nil {
+		return nil, err
+	}
+	inherited, err := envlayers.Resolve(layers[:2])
+	if err != nil {
+		return nil, err
+	}
+	overrides, err := envlayers.Resolve(layers[2:])
+	if err != nil {
+		return nil, err
+	}
+	version, err := app.deploymentEnvVersion(ctx, strategyID, sgcID)
+	if err != nil {
+		return nil, err
+	}
+	return &deploymentSettingsState{
+		sgcID:         sgcID,
+		gameID:        v.gc.GetGameId(),
+		configID:      v.gc.GetConfigId(),
+		serverName:    v.serverName(),
+		serverURL:     components.ServersURL(v.sgc.GetServerId()),
+		inherited:     inherited,
+		saved:         envlayers.Values(overrides),
+		envStrategyID: strategyID,
+		version:       version,
+		ports:         v.sgc.GetPortBindings(),
+		portCtx:       buildSGCPortContext(ctx, app.grpc.GetAPI(), v.sgc.GetServerId(), sgcID),
+	}, nil
+}
+
+// deploymentEnvVersion is the version of the deployment's env override
+// scope; 0 while the game has no env_vars strategy.
+func (app *App) deploymentEnvVersion(ctx context.Context, strategyID, sgcID int64) (int64, error) {
+	if strategyID == 0 {
+		return 0, nil
+	}
+	scope, err := app.grpc.GetConfigurationPatchScope(ctx, strategyID, manman.PatchLevelServerGameConfig, sgcID)
+	if err != nil {
+		return 0, fmt.Errorf("load env override version: %w", err)
+	}
+	return scope.GetVersion(), nil
+}
+
+// savedDraft is the draft equal to the saved Settings.
+func (st *deploymentSettingsState) savedDraft() deploymentSettingsDraft {
+	d := deploymentSettingsDraft{overrides: make(map[string]string, len(st.saved))}
+	for k, v := range st.saved {
+		d.overrides[k] = v
+	}
+	for _, b := range st.ports {
+		d.ports = append(d.ports, pages.DeploymentPortRow{
+			ContainerPort: strconv.Itoa(int(b.GetContainerPort())),
+			Protocol:      strings.ToUpper(b.GetProtocol()),
+			HostPort:      strconv.Itoa(int(b.GetHostPort())),
+		})
+	}
+	return d
+}
+
+// postedIndices returns the row indices N posted as "<prefix>.N.<field>".
+func postedIndices(form url.Values, prefix string) []int {
+	seen := map[int]bool{}
+	var out []int
+	for k := range form {
+		rest, ok := strings.CutPrefix(k, prefix+".")
+		if !ok {
+			continue
+		}
+		n, _, ok := strings.Cut(rest, ".")
+		if !ok {
+			continue
+		}
+		i, err := strconv.Atoi(n)
+		if err != nil || i < 0 || seen[i] {
+			continue
+		}
+		seen[i] = true
+		out = append(out, i)
+	}
+	sort.Ints(out)
+	return out
+}
+
+// parseDeploymentSettingsDraft reads the posted Settings draft.
+func parseDeploymentSettingsDraft(form url.Values) deploymentSettingsDraft {
+	d := deploymentSettingsDraft{
+		overrides: map[string]string{},
+		newKey:    strings.TrimSpace(form.Get("new_key")),
+		newValue:  form.Get("new_value"),
+	}
+	for _, i := range postedIndices(form, "env") {
+		key := strings.TrimSpace(form.Get(fmt.Sprintf("env.%d.key", i)))
+		if key != "" {
+			d.overrides[key] = form.Get(fmt.Sprintf("env.%d.value", i))
+		}
+	}
+	for _, i := range postedIndices(form, "port") {
+		d.ports = append(d.ports, pages.DeploymentPortRow{
+			ContainerPort: strings.TrimSpace(form.Get(fmt.Sprintf("port.%d.container", i))),
+			Protocol:      strings.ToUpper(strings.TrimSpace(form.Get(fmt.Sprintf("port.%d.protocol", i)))),
+			HostPort:      strings.TrimSpace(form.Get(fmt.Sprintf("port.%d.host", i))),
+			New:           form.Get(fmt.Sprintf("port.%d.new", i)) == "1",
+		})
+	}
+	return d
+}
+
+// frame is the Settings editor's clean EditorFrame at the saved version.
+func (st *deploymentSettingsState) frame() components.EditorFrameData {
+	target := pages.DeploymentSettingsURL(st.sgcID)
+	return components.EditorFrameData{
+		Scope:      fmt.Sprintf("deployment:%d:settings", st.sgcID),
+		Version:    st.version,
+		SaveURL:    target,
+		DiscardURL: target,
+	}
+}
+
+// checkPorts validates the draft's bindings, returning them as rows with
+// their inline errors and warnings plus the bindings Save would write.
+func (st *deploymentSettingsState) checkPorts(rows []pages.DeploymentPortRow) ([]pages.DeploymentPortRow, []*manmanpb.PortBinding) {
+	out := make([]pages.DeploymentPortRow, 0, len(rows))
+	var bindings []*manmanpb.PortBinding
+	seen := map[string]bool{}
+	for _, row := range rows {
+		c := checkPortBinding(st.portCtx, st.serverName, row.ContainerPort, row.Protocol, row.HostPort, st.ports, seen)
+		row.Error = c.Error
+		if c.Warning != "" || row.Error != "" {
+			row.Warning = c.Warning
+		}
+		if c.Binding != nil {
+			bindings = append(bindings, c.Binding)
+		}
+		out = append(out, row)
+	}
+	return out, bindings
+}
+
+// view renders draft d over the saved Settings, with inline errors.
+func (st *deploymentSettingsState) view(d deploymentSettingsDraft) pages.DeploymentSettings {
+	keys := make([]string, 0, len(st.inherited)+len(d.overrides))
+	for k := range st.inherited {
+		keys = append(keys, k)
+	}
+	for k := range d.overrides {
+		if _, ok := st.inherited[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	// Overrides first, then the rest, each by name.
+	sort.Slice(keys, func(i, j int) bool {
+		_, oi := d.overrides[keys[i]]
+		_, oj := d.overrides[keys[j]]
+		if oi != oj {
+			return oi
+		}
+		return keys[i] < keys[j]
+	})
+	env := make([]pages.DeploymentEnvRow, 0, len(keys))
+	for _, k := range keys {
+		row := pages.DeploymentEnvRow{Key: k}
+		inh, inherited := st.inherited[k]
+		if inherited {
+			row.InheritedValue = inh.Value
+			row.InheritedSource = settingSource(inh.Source)
+		}
+		if v, ok := d.overrides[k]; ok {
+			row.Value = v
+			row.Source = components.SourceDeploymentOverride
+			if err := validateEnvOverrideValue(v); err != nil {
+				row.Error = "Values must be one line."
+			}
+		} else {
+			row.Value = inh.Value
+			row.Source = settingSource(inh.Source)
+			if inh.Source == envlayers.Config {
+				row.ConfigURL = configEnvFieldURL(st.gameID, st.configID, k)
+			}
+		}
+		env = append(env, row)
+	}
+	ports, _ := st.checkPorts(d.ports)
+	return pages.DeploymentSettings{
+		Frame:      st.frame(),
+		Env:        env,
+		Ports:      ports,
+		PortRanges: portRangeLabels(st.portCtx),
+		ServerName: st.serverName,
+		ServerURL:  st.serverURL,
+		NewKey:     d.newKey,
+		NewValue:   d.newValue,
+	}
+}
+
+// changes counts the overrides and bindings the draft changes.
+func (st *deploymentSettingsState) changes(d deploymentSettingsDraft) int {
+	n := 0
+	for k, sv := range st.saved {
+		if dv, ok := d.overrides[k]; !ok || dv != sv {
+			n++
+		}
+	}
+	for k := range d.overrides {
+		if _, ok := st.saved[k]; !ok {
+			n++
+		}
+	}
+	saved := st.savedDraft().ports
+	for i := 0; i < max(len(saved), len(d.ports)); i++ {
+		if i >= len(saved) || i >= len(d.ports) || !samePortRow(saved[i], d.ports[i]) {
+			n++
+		}
+	}
+	if d.newKey != "" {
+		n++
+	}
+	return n
+}
+
+func samePortRow(a, b pages.DeploymentPortRow) bool {
+	return a.ContainerPort == b.ContainerPort && a.Protocol == b.Protocol && a.HostPort == b.HostPort
+}
+
+// settingsErrors lists the draft's blocking errors for the editor frame.
+func settingsErrors(s pages.DeploymentSettings) []components.FieldError {
+	var errs []components.FieldError
+	for _, p := range s.Ports {
+		if p.Error != "" {
+			label := "New binding"
+			if p.ContainerPort != "" {
+				label = "Port " + p.ContainerPort + "/" + strings.ToLower(p.Protocol)
+			}
+			errs = append(errs, components.FieldError{Field: label, Message: p.Error})
+		}
+	}
+	for _, e := range s.Env {
+		if e.Error != "" {
+			errs = append(errs, components.FieldError{Field: e.Key, Message: e.Error})
+		}
+	}
+	if s.NewKeyError != "" {
+		errs = append(errs, components.FieldError{Field: "New override", Message: s.NewKeyError})
+	}
+	return errs
+}
+
+// applyOp applies one draft op. It returns the add-override field's error,
+// or an error for an op it cannot read.
+func (st *deploymentSettingsState) applyOp(d *deploymentSettingsDraft, op string) (string, error) {
+	name, arg, _ := strings.Cut(op, ":")
+	switch name {
+	case pages.DeploymentOpEnvOverride:
+		if _, ok := d.overrides[arg]; !ok {
+			d.overrides[arg] = st.inherited[arg].Value
+		}
+	case pages.DeploymentOpEnvRevert:
+		delete(d.overrides, arg)
+	case pages.DeploymentOpEnvAdd:
+		if err := validateEnvOverrideKey(d.newKey); err != nil {
+			return capitalize(err.Error()) + ".", nil
+		}
+		if err := validateEnvOverrideValue(d.newValue); err != nil {
+			return capitalize(err.Error()) + ".", nil
+		}
+		d.overrides[d.newKey] = d.newValue
+		d.newKey, d.newValue = "", ""
+	case pages.DeploymentOpPortAdd:
+		d.ports = append(d.ports, pages.DeploymentPortRow{Protocol: "TCP", New: true})
+	case pages.DeploymentOpPortRemove, pages.DeploymentOpPortRandom:
+		i, err := strconv.Atoi(arg)
+		if err != nil || i < 0 || i >= len(d.ports) {
+			return "", fmt.Errorf("unknown port binding %q", arg)
+		}
+		if name == pages.DeploymentOpPortRemove {
+			d.ports = append(d.ports[:i], d.ports[i+1:]...)
+			return "", nil
+		}
+		port, err := pickRandomAvailablePort(rand.New(rand.NewSource(rand.Int63())), st.portCtx, d.ports[i].Protocol)
+		if err != nil {
+			d.ports[i].Warning = capitalize(err.Error()) + "."
+			return "", nil
+		}
+		d.ports[i].HostPort = strconv.Itoa(int(port))
+	default:
+		return "", fmt.Errorf("unknown op %q", op)
+	}
+	return "", nil
+}
+
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// deploymentSettingsConflict is the error a save at a stale version gets.
+func deploymentSettingsConflict(current int64) error {
+	st := status.New(codes.FailedPrecondition, "the deployment's overrides changed since this draft was loaded")
+	if withDetails, err := st.WithDetails(&manmanpb.ScopeConflict{CurrentVersion: current}); err == nil {
+		st = withDetails
+	}
+	return st.Err()
+}
+
+// saveDeploymentSettings writes draft d if the overrides are still at
+// version, then reloads the saved Settings. Port bindings are written in
+// one update; env overrides per key.
+func (app *App) saveDeploymentSettings(ctx context.Context, v *deploymentView, st *deploymentSettingsState, d deploymentSettingsDraft, bindings []*manmanpb.PortBinding, version int64) (*deploymentSettingsState, error) {
+	current, err := app.deploymentEnvVersion(ctx, st.envStrategyID, st.sgcID)
+	if err != nil {
+		return nil, err
+	}
+	if current != version {
+		return nil, deploymentSettingsConflict(current)
+	}
+	saved := st.savedDraft().ports
+	portsChanged := len(saved) != len(d.ports)
+	for i := 0; !portsChanged && i < len(saved); i++ {
+		portsChanged = !samePortRow(saved[i], d.ports[i])
+	}
+	if portsChanged {
+		if _, err := app.grpc.UpdateServerGameConfig(ctx, &manmanpb.UpdateServerGameConfigRequest{
+			ServerGameConfigId: st.sgcID,
+			PortBindings:       bindings,
+			UpdatePaths:        []string{"port_bindings"},
+		}); err != nil {
+			return nil, err
+		}
+	}
+	if err := app.applyDeploymentEnvDraft(ctx, st.gameID, st.sgcID, st.saved, d.overrides); err != nil {
+		return nil, err
+	}
+	fresh, err := app.fetchSGC(ctx, st.sgcID)
+	if err != nil || fresh == nil {
+		return nil, fmt.Errorf("reload deployment: %w", err)
+	}
+	reloaded := *v
+	reloaded.sgc = fresh
+	return app.loadDeploymentSettings(ctx, &reloaded)
+}
+
+// handleDeploymentSettings is /deployments/{id}/settings, the Settings
+// override editor: GET renders it saved (Discard); POST with op applies a
+// draft op, and without one saves the draft. Every outcome re-renders the
+// form, keeping the draft unless it saved.
+func (app *App) handleDeploymentSettings(w http.ResponseWriter, r *http.Request, sgcIDStr string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	sgcID, err := strconv.ParseInt(sgcIDStr, 10, 64)
+	if err != nil || sgcID <= 0 {
+		writeHTMXError(w, r, http.StatusBadRequest, "Invalid deployment ID.")
+		return
+	}
+	ctx := r.Context()
+	sgc, err := app.fetchSGC(ctx, sgcID)
+	if err != nil || sgc == nil {
+		writeHTMXError(w, r, http.StatusNotFound, "This deployment no longer exists.")
+		return
+	}
+	gc, err := app.fetchGameConfig(ctx, sgc.GetGameConfigId())
+	if err != nil || gc == nil {
+		writeHTMXError(w, r, http.StatusNotFound, "This deployment's config no longer exists.")
+		return
+	}
+	v := &deploymentView{sgc: sgc, gc: gc}
+	if resp, err := app.grpc.GetAPI().GetServer(ctx, &manmanpb.GetServerRequest{ServerId: sgc.GetServerId()}); err == nil {
+		v.server = resp.GetServer()
+	} else {
+		log.Printf("WARNING: deployment %d settings: get server %d: %v", sgcID, sgc.GetServerId(), err)
+	}
+	st, err := app.loadDeploymentSettings(ctx, v)
+	if err != nil {
+		log.Printf("ERROR: deployment %d settings: load: %v", sgcID, err)
+		writeEditorLoadError(w, r, "Could not load this deployment's settings. Your draft is still on screen; try again.")
+		return
+	}
+	if r.Method == http.MethodGet {
+		writeDeploymentSettingsForm(w, r, st.view(st.savedDraft()))
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		writeEditorToastError(w, r, http.StatusBadRequest, "The draft could not be read. Your edits are still on screen.")
+		return
+	}
+
+	d := parseDeploymentSettingsDraft(r.PostForm)
+	draftVersion, _, verErr := postedEditorVersions(r.PostForm)
+	if op := r.PostForm.Get(components.EditorOpField); op != "" {
+		keyErr, opErr := st.applyOp(&d, op)
+		if opErr != nil {
+			log.Printf("WARNING: deployment %d settings: %v", sgcID, opErr)
+		}
+		s := st.view(d)
+		s.NewKeyError = keyErr
+		s.Frame.Version = draftVersion
+		s.Frame = draftSettingsFrame(s, st.changes(d))
+		if verErr != nil {
+			s.Frame = editorFailedFrame(s.Frame, lostVersionMessage)
+		}
+		writeDeploymentSettingsForm(w, r, s)
+		return
+	}
+
+	// A typed but not yet added override saves with the draft.
+	var keyErr string
+	if d.newKey != "" {
+		keyErr, _ = st.applyOp(&d, pages.DeploymentOpEnvAdd)
+	}
+	s := st.view(d)
+	s.NewKeyError = keyErr
+	s.Frame.Version = draftVersion
+	if errs := settingsErrors(s); len(errs) > 0 {
+		s.Frame.State = components.EditorInvalid
+		s.Frame.Errors = errs
+		s.Frame.Changes = st.changes(d)
+		writeDeploymentSettingsForm(w, r, s)
+		return
+	}
+	_, bindings := st.checkPorts(d.ports)
+	var saved *deploymentSettingsState
+	res := saveEditorDraft(s.Frame, r.PostForm, func(version int64) (int64, error) {
+		next, err := app.saveDeploymentSettings(ctx, v, st, d, bindings, version)
+		if err != nil {
+			return 0, err
+		}
+		saved = next
+		return next.version, nil
+	}, nil)
+	if saved == nil {
+		log.Printf("WARNING: deployment %d settings: save: state=%d %s", sgcID, res.Frame.State, res.Frame.SaveError)
+		s.Frame = res.Frame
+		s.Frame.Changes = st.changes(d)
+		writeDeploymentSettingsForm(w, r, s)
+		return
+	}
+	log.Printf("INFO: saved settings for deployment %d (overrides v%d)", sgcID, saved.version)
+	out := saved.view(saved.savedDraft())
+	out.Frame = res.Frame
+	setToast(w, toastSuccess, fmt.Sprintf("Saved overrides on %s. They apply from the next session start.", saved.serverName))
+	writeDeploymentSettingsForm(w, r, out)
+}
+
+// draftSettingsFrame marks a re-rendered draft Dirty, Clean, or Invalid when
+// it has errors that block Save.
+func draftSettingsFrame(s pages.DeploymentSettings, changes int) components.EditorFrameData {
+	f := s.Frame
+	f.Changes = changes
+	switch {
+	case len(settingsErrors(s)) > 0:
+		f.State = components.EditorInvalid
+		f.Errors = settingsErrors(s)
+	case changes > 0:
+		f.State = components.EditorDirty
+	default:
+		f.State = components.EditorClean
+	}
+	return f
+}
+
+// writeDeploymentSettingsForm writes the Settings editor form alone, 200.
+func writeDeploymentSettingsForm(w http.ResponseWriter, r *http.Request, s pages.DeploymentSettings) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := pages.DeploymentSettingsForm(s).Render(r.Context(), w); err != nil {
+		log.Printf("ERROR: render deployment settings form: %v", err)
+	}
+}
+
+// deploymentFiles lists the game's config files with how many config and
+// deployment patches each has; counts degrade to 0 with a warning.
+func (app *App) deploymentFiles(ctx context.Context, sgcID, gameID, configID int64) []pages.DeploymentFileEntry {
+	resp, err := app.grpc.ListConfigurationStrategies(ctx, &manmanpb.ListConfigurationStrategiesRequest{GameId: gameID})
+	if err != nil {
+		log.Printf("WARNING: deployment page %d: list configuration strategies: %v", sgcID, err)
+		return nil
+	}
+	count := func(level string, entityID int64) map[int64]int {
+		out := map[int64]int{}
+		patches, err := app.grpc.GetAPI().ListConfigurationPatches(ctx, &manmanpb.ListConfigurationPatchesRequest{PatchLevel: &level, EntityId: &entityID})
+		if err != nil {
+			log.Printf("WARNING: deployment page %d: list %s patches: %v", sgcID, level, err)
+			return out
+		}
+		for _, p := range patches.GetPatches() {
+			out[p.GetStrategyId()]++
+		}
+		return out
+	}
+	configCounts := count(manman.PatchLevelGameConfig, configID)
+	deploymentCounts := count(manman.PatchLevelServerGameConfig, sgcID)
+	var out []pages.DeploymentFileEntry
+	for _, f := range configFileEntries(resp.GetStrategies()) {
+		out = append(out, pages.DeploymentFileEntry{
+			ConfigFileEntry:   f,
+			ConfigPatches:     configCounts[f.StrategyID],
+			DeploymentPatches: deploymentCounts[f.StrategyID],
+		})
+	}
+	return out
 }
