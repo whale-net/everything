@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "activities.go",
         "approval.go",
+        "buildnumber.go",
         "buildref.go",
         "finalize.go",
         "github.go",
@@ -32,6 +33,7 @@ go_test(
     name = "release_test",
     srcs = [
         "activities_test.go",
+        "buildnumber_test.go",
         "buildref_test.go",
         "finalize_test.go",
         "github_test.go",
