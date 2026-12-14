@@ -49,6 +49,7 @@ go_test(
         "manifest_test.go",
         "runner_test.go",
         "scenario_test.go",
+        "secrets_test.go",
         "soak_test.go",
         "transport_test.go",
         "valuegen_test.go",
@@ -58,6 +59,8 @@ go_test(
     deps = [
         "//firmware/proto:configpb",
         "//firmware/proto:firmwarepb",
+        "//leaflab/secretscheck",
+        "//libs/go/logging",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@org_golang_google_protobuf//proto",

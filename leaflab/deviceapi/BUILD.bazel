@@ -54,6 +54,7 @@ go_test(
     srcs = [
         "broker_integration_test.go",
         "enrol_integration_test.go",
+        "secrets_integration_test.go",
         "testdb_integration_test.go",
     ],
     embed = [":deviceapi_lib"],
@@ -69,6 +70,8 @@ go_test(
     deps = [
         "//leaflab/enrolment",
         "//leaflab/migrate/schema",
+        "//leaflab/secretscheck",
+        "//libs/go/db",
         "//libs/go/dbtest",
         "//libs/go/migrate",
         "@com_github_eclipse_paho_mqtt_golang//:paho_mqtt_golang",
