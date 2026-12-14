@@ -11,9 +11,10 @@ import (
 // wireframe of its own; 10-fleet.html is the reference for the top bar.
 func init() {
 	Register(Fixture{
-		Key:       "whagent-link",
-		Wireframe: "10-fleet.html",
-		Title:     "Link whagent-net identity",
+		Key:        "whagent-link",
+		Wireframe:  "10-fleet.html",
+		Title:      "Link whagent-net identity",
+		Standalone: true,
 		Page: func() templ.Component {
 			return pages.WhagentLinkConfirm(pages.WhagentLinkConfirmData{
 				Layout:       components.PageMeta{Title: "Link whagent-net identity", User: fixtureUser},

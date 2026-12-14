@@ -1,8 +1,6 @@
 package pages
 
 import (
-	"fmt"
-
 	"github.com/whale-net/everything/libs/go/htmxui"
 	"github.com/whale-net/everything/manmanv2/ui/components"
 )

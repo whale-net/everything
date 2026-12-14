@@ -51,8 +51,8 @@ func TestRegister_InvalidFixturePanics(t *testing.T) {
 	}
 }
 
-// Every registered fixture must render inside the workspace shell in both
-// themes without a running stack.
+// Every registered fixture must render in both themes without a running
+// stack, inside the workspace shell unless it is a standalone page.
 func TestRegisteredFixtures_Render(t *testing.T) {
 	require.NotEmpty(t, Keys())
 	for _, k := range Keys() {
@@ -62,7 +62,11 @@ func TestRegisteredFixtures_Render(t *testing.T) {
 			require.NoError(t, err, "%s/%s", k, theme)
 			s := string(doc)
 			assert.Contains(t, s, `data-theme="`+theme+`"`, "%s/%s", k, theme)
-			assert.Contains(t, s, `drawer`, "%s/%s: workspace shell missing", k, theme)
+			if f.Standalone {
+				assert.NotContains(t, s, `drawer`, "%s/%s: standalone page in the workspace shell", k, theme)
+			} else {
+				assert.Contains(t, s, `drawer`, "%s/%s: workspace shell missing", k, theme)
+			}
 		}
 	}
 }

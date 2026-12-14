@@ -19,6 +19,9 @@ type Fixture struct {
 	Title string
 	// Page returns the full page (workspace shell included) to render.
 	Page func() templ.Component
+	// Standalone marks a page entered from outside the workspace, which
+	// renders on the auth layout instead of the workspace shell.
+	Standalone bool
 }
 
 var (
