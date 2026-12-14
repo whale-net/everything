@@ -407,6 +407,7 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 
 	// Screens 30/31/32 (#649): builds, build detail, reconcile runs.
 	mux.HandleFunc("/builds", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBuilds)))
+	mux.HandleFunc("/firmware", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleFirmware)))
 	mux.HandleFunc("/builds/lookup", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBuildLookup)))
 	mux.HandleFunc("/builds/{id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBuildDetail)))
 	mux.HandleFunc("/reconcile-runs", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleReconcileRuns)))

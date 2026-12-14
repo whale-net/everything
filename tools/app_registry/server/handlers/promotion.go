@@ -213,6 +213,9 @@ func (s *PromotionServer) Promote(ctx context.Context, req *pb.PromoteRequest) (
 // populated here -- not left for a later join -- so both dry_run responses
 // and the fake repository (which does no SQL joins) see a complete row.
 func (s *PromotionServer) buildCandidatePromotion(ctx context.Context, env repository.Environment, artifact repository.Artifact, allowOverride bool) (repository.Promotion, error) {
+	if artifact.Kind == repository.ArtifactKindFirmware {
+		return repository.Promotion{}, status.Errorf(codes.FailedPrecondition, "artifact %s is kind FIRMWARE, which is never promotable", artifact.ArtifactID)
+	}
 	isOverride := false
 	switch artifact.Promotability {
 	case repository.PromotabilityNotPromotable:
@@ -329,6 +332,9 @@ func (s *PromotionServer) Rollback(ctx context.Context, req *pb.RollbackRequest)
 		return nil, status.Errorf(codes.InvalidArgument, "reason is required to roll back %q (rank %d)", env.Key, env.Rank)
 	}
 
+	if kind == repository.ArtifactKindFirmware {
+		return nil, status.Errorf(codes.FailedPrecondition, "kind FIRMWARE is never promoted, so there is nothing to roll back for %s", req.OwnerFullName)
+	}
 	targetKey := repository.TargetKey(kind, req.OwnerFullName)
 	if kind == repository.ArtifactKindBinary {
 		app, aerr := s.repo.Apps().GetAppByFullName(ctx, req.OwnerFullName)

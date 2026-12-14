@@ -22,6 +22,7 @@ go_library(
         "handlers_dashboard.go",
         "handlers_deployments.go",
         "handlers_drift.go",
+        "handlers_firmware.go",
         "handlers_environment_diff.go",
         "handlers_environments.go",
         "handlers_promote.go",
@@ -83,6 +84,7 @@ go_test(
     srcs = [
         "build_commit_cache_test.go",
         "handlers_binaries_test.go",
+        "handlers_firmware_test.go",
         "handlers_builds_test.go",
         "handlers_promote_rollback_test.go",
         "handlers_promo_fragment_test.go",
