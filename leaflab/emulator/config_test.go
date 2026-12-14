@@ -12,8 +12,8 @@ func clearEmulatorEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
 		"MQTT_BROKER_URL",
-		"MQTT_USERNAME",
-		"MQTT_PASSWORD",
+		"DEVICE_API_URL",
+		"LEAFLAB_API_URL",
 		"SCENARIO_DIR",
 		"EMULATOR_BOARDS",
 		"PUBLISH_INTERVAL",
@@ -30,8 +30,8 @@ func TestLoadConfig_Defaults(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "tcp://localhost:1883", cfg.MQTTBrokerURL)
-	assert.Equal(t, "rabbit", cfg.MQTTUsername)
-	assert.Equal(t, "password", cfg.MQTTPassword)
+	assert.Equal(t, "http://localhost:8081", cfg.DeviceAPIURL)
+	assert.Equal(t, "localhost:50051", cfg.LeafLabAPIURL)
 	assert.Equal(t, "leaflab/scripts/scenarios", cfg.ScenarioDir)
 	assert.Equal(t, "", cfg.EmulatorBoards)
 	assert.Equal(t, 5*time.Second, cfg.PublishInterval)
@@ -42,8 +42,8 @@ func TestLoadConfig_Overrides(t *testing.T) {
 	clearEmulatorEnv(t)
 
 	t.Setenv("MQTT_BROKER_URL", "tcp://broker.example.com:1883")
-	t.Setenv("MQTT_USERNAME", "custom-user")
-	t.Setenv("MQTT_PASSWORD", "custom-pass")
+	t.Setenv("DEVICE_API_URL", "http://device-api:8080")
+	t.Setenv("LEAFLAB_API_URL", "leaflab-api:50051")
 	t.Setenv("SCENARIO_DIR", "/tmp/scenarios")
 	t.Setenv("EMULATOR_BOARDS", "board1,board2")
 	t.Setenv("PUBLISH_INTERVAL", "10s")
@@ -53,8 +53,8 @@ func TestLoadConfig_Overrides(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "tcp://broker.example.com:1883", cfg.MQTTBrokerURL)
-	assert.Equal(t, "custom-user", cfg.MQTTUsername)
-	assert.Equal(t, "custom-pass", cfg.MQTTPassword)
+	assert.Equal(t, "http://device-api:8080", cfg.DeviceAPIURL)
+	assert.Equal(t, "leaflab-api:50051", cfg.LeafLabAPIURL)
 	assert.Equal(t, "/tmp/scenarios", cfg.ScenarioDir)
 	assert.Equal(t, "board1,board2", cfg.EmulatorBoards)
 	assert.Equal(t, 10*time.Second, cfg.PublishInterval)

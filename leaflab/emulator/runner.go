@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"hash/fnv"
 	"log/slog"
@@ -82,7 +83,9 @@ type RunnerDeps struct {
 type Runner struct {
 	board     Board
 	transport Transport
-	client    mqtt.Client // set only by NewPahoRunner; nil when transport is a test double
+	client    mqtt.Client    // set only by NewPahoRunner; nil when transport is a test double
+	auth      *Authenticator // per-board broker login; nil for test doubles
+	renewStop chan struct{}  // closed by Stop to end the login-renewal goroutine
 	deps      RunnerDeps
 	clock     runnerClock
 
@@ -133,14 +136,28 @@ func NewRunner(board Board, transport Transport, deps RunnerDeps) *Runner {
 // emulator itself -- FR16), auto-reconnect, and an OnConnect handler that
 // re-runs the full connect sequence on every connect, including
 // reconnects. Call Start (or Connect) to actually dial the broker.
-func NewPahoRunner(board Board, cfg *Config, deps RunnerDeps) *Runner {
+//
+// Broker credentials come from auth: the paho credentials provider asks it
+// for the current JWT on every (re)connect, so a reconnect after expiry
+// never presents a stale login.
+func NewPahoRunner(board Board, cfg *Config, deps RunnerDeps, auth *Authenticator) *Runner {
 	r := NewRunner(board, nil, deps)
+	r.auth = auth
+	r.renewStop = make(chan struct{})
 
 	statusTopic := statusTopic(board.DeviceID)
 	opts := mqtt.NewClientOptions().
 		AddBroker(cfg.MQTTBrokerURL).
-		SetUsername(cfg.MQTTUsername).
-		SetPassword(cfg.MQTTPassword).
+		SetCredentialsProvider(func() (string, string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			l, err := auth.Token(ctx)
+			if err != nil {
+				r.deps.Logger.Error("broker login unavailable", "device_id", board.DeviceID, "error", err)
+				return board.DeviceID, ""
+			}
+			return l.Username, l.Password
+		}).
 		SetClientID(board.DeviceID).
 		SetCleanSession(true).
 		SetAutoReconnect(true).
@@ -211,10 +228,47 @@ func (r *Runner) Start() error {
 			r.deps.Logger.Error("board terminal connect failure", "device_id", r.board.DeviceID, "error", err)
 			return err
 		}
+		if r.auth != nil {
+			go r.renewLoop()
+		}
 		return nil
 	}
 	r.onConnect()
 	return nil
+}
+
+// renewLoop swaps in a fresh broker login before the current one expires.
+// The broker drops a connection whose token has expired, so the renewal
+// reconnects; onConnect then re-runs as for any reconnect.
+func (r *Runner) renewLoop() {
+	for {
+		wait := time.Until(r.auth.NextRenewal())
+		if wait < time.Second {
+			wait = time.Second
+		}
+		select {
+		case <-r.renewStop:
+			return
+		case <-time.After(wait):
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, err := r.auth.Refresh(ctx)
+		cancel()
+		if err != nil {
+			r.deps.Logger.Warn("broker login renewal failed; will retry", "device_id", r.board.DeviceID, "error", err)
+			select {
+			case <-r.renewStop:
+				return
+			case <-time.After(30 * time.Second):
+			}
+			continue
+		}
+		r.deps.Logger.Info("broker login renewed; reconnecting", "device_id", r.board.DeviceID)
+		r.client.Disconnect(250)
+		if tok := r.client.Connect(); tok.Wait() && tok.Error() != nil {
+			r.deps.Logger.Warn("reconnect after renewal failed; auto-reconnect not active", "device_id", r.board.DeviceID, "error", tok.Error())
+		}
+	}
 }
 
 // onConnect runs the connect sequence (leaflab/MQTT.md, this issue's
@@ -326,10 +380,18 @@ func (r *Runner) publishFirmwareReport(deviceID string) {
 	r.mu.Lock()
 	applied := r.appliedConfig
 	r.mu.Unlock()
+	username := r.deps.MQTTUsername
+	if r.auth != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if l, err := r.auth.Token(ctx); err == nil {
+			username = l.Username
+		}
+		cancel()
+	}
 	rep := &firmwarepb.FirmwareReport{
 		HardwareTarget: "emulator",
 		ConfigHash:     configcompose.ConfigHash(applied),
-		MqttUsername:   r.deps.MQTTUsername,
+		MqttUsername:   username,
 	}
 	payload, err := proto.Marshal(rep)
 	if err != nil {
@@ -500,6 +562,9 @@ func (r *Runner) Stop() {
 		return
 	}
 	r.stopped = true
+	if r.renewStop != nil {
+		close(r.renewStop)
+	}
 	started := r.loopStarted
 	stopCh := r.stopCh
 	doneCh := r.doneCh

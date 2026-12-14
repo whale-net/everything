@@ -32,7 +32,10 @@ it speaks the same MQTT wire contract ([`MQTT.md`](MQTT.md)) with synthetic
 sensor values instead of real hardware. It is **dev-only and never
 deployed**: `release_app`'s `deploy_unit = "none"`
 (`emulator/BUILD.bazel`) keeps it out of `leaflab_chart` and every K8s
-environment; `tilt up` is its only home. See
+environment; `tilt up` is its only home. Like a real board it enrols with
+`leaflab-device-api` and connects to the broker with its own JWT (local
+RabbitMQ runs `rabbitmq_auth_backend_oauth2` against the device API's JWKS);
+no shared broker user is configured. See
 [`emulator/README.md`](emulator/README.md).
 
 ---

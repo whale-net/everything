@@ -99,7 +99,9 @@ func TestTokenSuccessClaimsAndExpiry(t *testing.T) {
 	scope := c["scope"].(string)
 	assert.Contains(t, scope, "rabbitmq.read:*/amq.topic/leaflab.dev1.*")
 	assert.Contains(t, scope, "rabbitmq.write:*/amq.topic/leaflab.dev1.*")
-	assert.Contains(t, scope, "rabbitmq.configure:*/mqtt-subscription-dev1qos*")
+	for _, perm := range []string{"configure", "write", "read"} {
+		assert.Contains(t, scope, "rabbitmq."+perm+":*/mqtt-subscription-dev1qos*")
+	}
 	assert.NotContains(t, scope, "dev2")
 }
 

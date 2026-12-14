@@ -2,13 +2,19 @@
 
 > Read this when configuring, deploying, or debugging the board emulator.
 
-## MQTT
+## Broker and enrolment
+
+Each simulated board enrols itself (`POST /v1/enrol` with a one-time code from
+leaflab-api), exchanges its own credential for a 24h broker JWT
+(`POST /v1/token`), and connects to MQTT with it. The JWT is renewed 10 minutes
+before expiry (the board reconnects with the new login). There is no shared
+broker user.
 
 | Variable | Default | Required | Description |
 |----------|---------|----------|-------------|
-| `MQTT_BROKER_URL` | `tcp://localhost:1883` | No | Broker address, e.g. `tcp://rabbitmq-dev-mqtt.leaflab-local-dev.svc.cluster.local:1883` |
-| `MQTT_USERNAME` | `rabbit` | No | Broker user |
-| `MQTT_PASSWORD` | `password` | No | Broker password |
+| `MQTT_BROKER_URL` | `tcp://localhost:1883` | No | Broker address, e.g. `tcp://leaflab-rabbitmq.leaflab-local-dev.svc.cluster.local:1883` |
+| `DEVICE_API_URL` | `http://localhost:8081` | No | leaflab-device-api base URL (enrol, token) |
+| `LEAFLAB_API_URL` | `localhost:50051` | No | leaflab-api gRPC address; the emulator calls `CreateEnrolmentCode` as the local `dev-user`, which must have a `leaflab_user` row (Tilt seeds it) |
 
 ## Emulation
 
@@ -35,7 +41,7 @@ apply.
 All values are injected from the Tiltfile. No `.env` file is needed.
 
 ```bash
-MQTT_BROKER_URL=tcp://rabbitmq-dev-mqtt.leaflab-local-dev.svc.cluster.local:1883
-MQTT_USERNAME=rabbit
-MQTT_PASSWORD=password
+MQTT_BROKER_URL=tcp://leaflab-rabbitmq.leaflab-local-dev.svc.cluster.local:1883
+DEVICE_API_URL=http://leaflab-device-api.leaflab-local-dev.svc.cluster.local:8080
+LEAFLAB_API_URL=leaflab-api.leaflab-local-dev.svc.cluster.local:50051
 ```

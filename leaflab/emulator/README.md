@@ -24,19 +24,25 @@ hardware.
 scenario fixtures baked into its image and starts one simulated board per
 scenario file.
 
-**Standalone, against a running Tilt broker:**
+**Standalone, against a running Tilt stack:**
 
 ```bash
 MQTT_BROKER_URL=tcp://localhost:1883 \
-MQTT_USERNAME=rabbit \
-MQTT_PASSWORD=password \
+DEVICE_API_URL=http://localhost:8081 \
+LEAFLAB_API_URL=localhost:50051 \
 SCENARIO_DIR=leaflab/scripts/scenarios \
 bazel run //leaflab/emulator:emulator
 ```
 
+Each board enrols with a one-time code issued by leaflab-api (as the local
+`dev-user`), gets its own broker login from leaflab-device-api, and renews it
+before it expires. No broker username or password is configured; a board's
+login only permits its own `leaflab/<device_id>/...` topics, so publishing or
+subscribing to another board's topics (including its `config` topic) is
+refused by the broker.
+
 `MQTT_BROKER_URL=tcp://localhost:1883` targets Tilt's host port-forward for
-the RabbitMQ MQTT plugin — the same broker `mosquitto_sub` and physical
-boards use, so a standalone run and a `tilt up`-managed run are
+the RabbitMQ MQTT plugin, so a standalone run and a `tilt up`-managed run are
 indistinguishable on the wire. See [`ENV.md`](ENV.md) for every variable and
 its default.
 
