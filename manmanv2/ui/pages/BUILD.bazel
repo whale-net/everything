@@ -67,3 +67,13 @@ go_test(
         "@org_golang_x_net//html",
     ],
 )
+
+# Lints every operator .templ under pages/ and components/ for banned legacy
+# daisyUI classes and legacy Layout/HeroHeader references, with shrink-only
+# allowlists. Source-only: it reads the .templ files as data, not the pages lib.
+go_test(
+    name = "legacy_lint_test",
+    size = "small",
+    srcs = ["legacy_lint_test.go"],
+    data = glob(["*.templ"]) + ["//manmanv2/ui/components:templ_srcs"],
+)
