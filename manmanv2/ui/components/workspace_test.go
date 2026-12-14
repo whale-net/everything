@@ -111,3 +111,27 @@ func TestUnsupportedControl_DisabledTaggedAndInert(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceLayout_ToastRegionAndErrorRouting(t *testing.T) {
+	html := renderComponent(t, WorkspaceLayout(WorkspaceData{Active: SectionGames}))
+	if n := strings.Count(html, `id="toast"`); n != 1 {
+		t.Fatalf("want exactly one toast region, got %d", n)
+	}
+	if !strings.Contains(html, `aria-live="polite"`) {
+		t.Error("toast region must announce toasts (aria-live)")
+	}
+	for _, want := range []string{"htmx:response:error", "ctx.swap = 'none'", "showToast", "htmx:error"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("error routing script missing %q", want)
+		}
+	}
+}
+
+func TestPendingIndicator_IsHTMXIndicator(t *testing.T) {
+	html := renderComponent(t, PendingIndicator("deploy-pending"))
+	for _, want := range []string{`id="deploy-pending"`, "htmx-indicator", "loading-spinner", `role="status"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("PendingIndicator missing %q: %s", want, html)
+		}
+	}
+}

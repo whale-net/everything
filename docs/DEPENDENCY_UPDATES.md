@@ -161,8 +161,20 @@ schedule, so `gh workflow run` always does real work), and Bazel isn't set
 up on the runner yet (Phase 2 needs it). CI runs the full suite on
 `renovate/**` branches because `changed-targets` drops `*.lock` files and can't
 attribute `go.mod`/`go.sum`.
-Security fixes bypass `prConcurrentLimit`, so `vulnerabilityAlerts` groups them
-into one PR per manager (e.g. `renovate/gomod-security-fixes`).
+At most 5 Renovate PRs/branches are open at once (`prConcurrentLimit`,
+`branchConcurrentLimit`).
+`vulnerabilityAlerts` is off: security PRs bypass the concurrency limit, dashboard
+approval, and the release-age cooldown, so the first run opened jumps such as
+starlette 0.x→1.x and a bogus otel `sdk/log` v0→v1. Security fixes ride the
+normal groups; `osv-scanner` in CI (Phase 4) is the planned vulnerability signal.
+Go: `go get ./...` and `go mod tidy` fail on Bazel-generated packages that
+aren't checked in, which left `go.sum` stale. Renovate now runs `go get` only on
+`goGetDirs` (one plain package), then a `postUpgradeTasks` step runs
+`go mod download all` to fill `go.sum`. That command is allowlisted in the workflow
+(`RENOVATE_ALLOWED_COMMANDS`).
+Pins with hardcoded checksums (grpcurl, helm, xtensa GCC, arduino-esp32,
+pubsubclient, openapi-generator) need a dashboard checkbox until `//tools/deps:rehash`
+exists.
 
 Original plan:
 

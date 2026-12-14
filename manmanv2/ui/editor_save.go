@@ -55,13 +55,10 @@ func writeEditorLoadError(w http.ResponseWriter, r *http.Request, message string
 	writeEditorToastError(w, r, http.StatusBadGateway, message)
 }
 
-// writeEditorToastError answers with an error status, which htmx does not
-// swap, so the form and its draft stay as typed; the reason goes to a toast.
+// writeEditorToastError answers with an error status that htmx is told not
+// to swap, so the form and its draft stay as typed; the reason goes to a toast.
 func writeEditorToastError(w http.ResponseWriter, r *http.Request, code int, message string) {
-	if r.Header.Get("HX-Request") != "" {
-		setToast(w, "error", message)
-	}
-	http.Error(w, message, code)
+	writeHTMXError(w, r, code, message)
 }
 
 // setToast shows a toast after an htmx response via the body's showToast
