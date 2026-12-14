@@ -77,10 +77,10 @@ func volumesEditorFake() *fakeVolumesEditorAPIClient {
 			EntityId: 1,
 			Inherited: []*manmanpb.InheritedActionOverlay{
 				{GameActionId: 10, GameAction: &manmanpb.ActionDefinition{ActionId: 10, Name: "save", Label: "Save world"},
-					OverrideAction: &manmanpb.ActionDefinition{ActionId: 11, Name: "save", Label: "Save world (config)"}, DisplayOrder: 1},
+					OverrideAction: &manmanpb.ActionDefinition{ActionId: 11, Name: "save", Label: "Save world (config)", CommandTemplate: "save"}, DisplayOrder: 1},
 				{GameActionId: 12, GameAction: &manmanpb.ActionDefinition{ActionId: 12, Name: "kick", Label: "Kick all"}, Hidden: true, DisplayOrder: 2},
 			},
-			OwnActions: []*manmanpb.ActionDefinition{{ActionId: 13, Name: "announce", Label: "Announce", DisplayOrder: 0}},
+			OwnActions: []*manmanpb.ActionDefinition{{ActionId: 13, Name: "announce", Label: "Announce", CommandTemplate: "say Backing up…", DisplayOrder: 0}},
 		},
 	}
 }
@@ -519,4 +519,64 @@ func TestConfigVolumesEditor_SavedNewVolumeStaysSelected(t *testing.T) {
 	_, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
 	require.Len(t, f.saveReqs, 1)
 	assert.Contains(t, body, `name="selected" value="volume-102"`)
+}
+
+// A pre-backup step row shows its action's command text from the scope.
+func TestConfigVolumesEditor_StepRowShowsCommand(t *testing.T) {
+	f := volumesEditorFake()
+	form := savedVolumesForm()
+	form["volumes[0].pre_backup_action_ids"] = []string{"11", "13", ""}
+	form.Set("op", "volume.0.step:down:0")
+	_, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	assert.Regexp(t, `(?s)data-volume-step="13".*Announce</span> <span class="font-mono text-base-content/70" data-volume-step-command>say Backing up…</span>`, body)
+	assert.Regexp(t, `(?s)data-volume-step="11".*Save world \(config\)</span> <span class="font-mono text-base-content/70" data-volume-step-command>save</span>`, body)
+}
+
+// Enter in a field submits the form's default button, which posts no op:
+// the draft saves instead of running the first add/move/remove op.
+func TestConfigVolumesEditor_EnterSaves(t *testing.T) {
+	f := volumesEditorFake()
+	_, _, page := volumesEditorServe(t, f, http.MethodGet, volumesEditorPath, nil, true)
+	def := strings.Index(page, "data-editor-default-submit")
+	first := strings.Index(page, `type="submit"`)
+	op := strings.Index(page, `name="op"`)
+	require.True(t, def > 0 && first > 0 && op > 0, page)
+	assert.LessOrEqual(t, first, def, "the default save must be the form's first submit")
+	assert.Less(t, def, op, "the default save must precede every op button")
+	tag := page[strings.LastIndex(page[:def], "<button"):def]
+	assert.NotContains(t, tag, "name=", "the default submit must post no op")
+
+	form := savedVolumesForm()
+	form.Set("volumes[0].description", "Typed then Enter")
+	code, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	require.Equal(t, http.StatusOK, code, body)
+	require.Len(t, f.saveReqs, 1, "a post with no op is a save")
+	assert.Equal(t, "Typed then Enter", f.saveReqs[0].GetVolumes()[0].GetDescription())
+	assert.Contains(t, body, `name="expected_version" value="5"`)
+}
+
+// A blocked save turns the one unsaved bar red and lists every error in it.
+func TestConfigVolumesEditor_BlockedSaveShowsRedBarWithErrors(t *testing.T) {
+	f := volumesEditorFake()
+	form := savedVolumesForm()
+	form.Set("volumes[1].container_path", "/data/mods/")
+	form.Set("volumes[0].has_backup", "on")
+	form.Set("volumes[0].cadence_minutes", "")
+
+	code, _, body := volumesEditorServe(t, f, http.MethodPost, volumesEditorPath, form, true)
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Empty(t, f.saveReqs)
+
+	start := strings.Index(body, "<div data-editor-unsaved-bar")
+	require.GreaterOrEqual(t, start, 0, body)
+	end := strings.Index(body[start:], "</ul>")
+	require.Greater(t, end, 0, body)
+	bar := body[start : start+end]
+	assert.Contains(t, bar, "border-error bg-error/10")
+	assert.Contains(t, bar, "Fix 2 errors to save. Your draft is kept.")
+	assert.Contains(t, bar, "data-editor-save disabled")
+	assert.Contains(t, bar, "data-editor-validation-errors")
+	assert.Contains(t, bar, "volumes[1].container_path")
+	assert.Contains(t, bar, "volumes[0].cadence_minutes")
+	assert.Equal(t, 1, strings.Count(body, "data-editor-validation-errors"), "errors render once, inside the bar")
 }

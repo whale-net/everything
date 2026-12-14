@@ -22,12 +22,12 @@ func init() {
 func volumesFixtureData() pages.ConfigVolumesEditorData {
 	u := components.ConfigVolumesEditorURL(1, 11)
 	return pages.ConfigVolumesEditorData{
-		Layout: components.LayoutData{Title: "vanilla volumes - Valheim", Active: "games", User: fixtureUser, Servers: gamesFixtureServers},
+		Layout:   components.LayoutData{Title: "vanilla volumes - Valheim", Active: "games", User: fixtureUser, Servers: gamesFixtureServers},
 		Game:     &manmanpb.Game{GameId: 1, Name: "Valheim"},
 		GameID:   1,
 		ConfigID: 11,
 		Selected: pages.VolumeKeyForID(2),
-		Config: &manmanpb.GameConfig{ConfigId: 11, GameId: 1, Name: "vanilla"},
+		Config:   &manmanpb.GameConfig{ConfigId: 11, GameId: 1, Name: "vanilla"},
 		Frame: components.EditorFrameData{
 			Scope: "config:11:volumes", Version: 9, SaveURL: u, DiscardURL: u,
 			State: components.EditorDirty, Changes: 1,
@@ -45,9 +45,9 @@ func volumesFixtureData() pages.ConfigVolumesEditorData {
 				CadenceMinutes: 60, BackupPath: ".", BackupEnabled: true},
 		},
 		Actions: []pages.VolumeActionChoice{
-			{ActionID: 1, Name: "Save world", Source: components.SourceGameDefault},
-			{ActionID: 2, Name: "Broadcast message", Source: components.SourceConfig},
-			{ActionID: 3, Name: "Reset raids", Source: components.SourceConfig},
+			{ActionID: 1, Name: "Save world", Command: "save", Source: components.SourceGameDefault},
+			{ActionID: 2, Name: "Broadcast message", Command: "say Backing up…", Source: components.SourceConfig},
+			{ActionID: 3, Name: "Reset raids", Command: "removeallraids", Source: components.SourceConfig},
 		},
 	}
 }

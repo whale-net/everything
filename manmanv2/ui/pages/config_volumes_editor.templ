@@ -45,7 +45,9 @@ type VolumeEditorRow struct {
 type VolumeActionChoice struct {
 	ActionID int64
 	Name     string
-	Source   components.SettingSource
+	// Command is the action's command template, shown under the step name.
+	Command string
+	Source  components.SettingSource
 }
 
 // ConfigVolumesEditorData drives the config volumes editor.
@@ -222,6 +224,15 @@ func actionChoiceLabel(actions []VolumeActionChoice, id int64) string {
 		}
 	}
 	return fmt.Sprintf("Action %d (no longer available)", id)
+}
+
+func actionChoiceCommand(actions []VolumeActionChoice, id int64) string {
+	for _, a := range actions {
+		if a.ActionID == id {
+			return a.Command
+		}
+	}
+	return ""
 }
 
 func actionChoiceSource(actions []VolumeActionChoice, id int64) (components.SettingSource, bool) {
@@ -531,6 +542,9 @@ templ volumeStepBody(data ConfigVolumesEditorData, i, j int, id int64) {
 	<span class="flex flex-wrap items-center gap-2 text-sm min-h-8" data-volume-step={ strconv.FormatInt(id, 10) }>
 		<span class="text-base-content/70">{ strconv.Itoa(j + 1) }.</span>
 		<span class="font-medium">{ actionChoiceLabel(data.Actions, id) }</span>
+		if cmd := actionChoiceCommand(data.Actions, id); cmd != "" {
+			<span class="font-mono text-base-content/70" data-volume-step-command>{ cmd }</span>
+		}
 		if src, ok := actionChoiceSource(data.Actions, id); ok {
 			@components.SourceBadgeShort(src)
 		}

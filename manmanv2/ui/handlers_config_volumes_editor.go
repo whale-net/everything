@@ -221,13 +221,13 @@ func effectiveVolumeActionChoices(scope *manmanpb.ActionScope) []pages.VolumeAct
 		if a == nil || a.GetActionId() == 0 {
 			continue
 		}
-		list = append(list, ordered{inh.GetDisplayOrder(), pages.VolumeActionChoice{ActionID: a.GetActionId(), Name: actionDisplayName(a), Source: src}})
+		list = append(list, ordered{inh.GetDisplayOrder(), pages.VolumeActionChoice{ActionID: a.GetActionId(), Name: actionDisplayName(a), Command: a.GetCommandTemplate(), Source: src}})
 	}
 	for _, a := range scope.GetOwnActions() {
 		if a.GetActionId() == 0 {
 			continue
 		}
-		list = append(list, ordered{a.GetDisplayOrder(), pages.VolumeActionChoice{ActionID: a.GetActionId(), Name: actionDisplayName(a), Source: components.SourceConfig}})
+		list = append(list, ordered{a.GetDisplayOrder(), pages.VolumeActionChoice{ActionID: a.GetActionId(), Name: actionDisplayName(a), Command: a.GetCommandTemplate(), Source: components.SourceConfig}})
 	}
 	sort.SliceStable(list, func(i, j int) bool { return list[i].order < list[j].order })
 	out := make([]pages.VolumeActionChoice, 0, len(list))
