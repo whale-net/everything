@@ -696,26 +696,43 @@ func (app *App) handleGameConfigDeploy(w http.ResponseWriter, r *http.Request, g
 		return
 	}
 
-	serverIDStr := strings.TrimSpace(r.FormValue("server_id"))
-	if serverIDStr == "" {
-		http.Error(w, "Missing server_id", http.StatusBadRequest)
-		return
-	}
+	// The Games tree keeps the user in place and shows the outcome there.
+	fromTree := isGamesTreeAction(r)
+	configSel := pages.TreeSelection{Kind: components.LevelConfig, ID: configID}
 
+	serverIDStr := strings.TrimSpace(r.FormValue("server_id"))
 	serverID, err := strconv.ParseInt(serverIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "Invalid server_id", http.StatusBadRequest)
+	if err != nil || serverID <= 0 {
+		if fromTree {
+			app.renderGamesTreeWithSelection(w, r, configSel, "", "Pick a server to deploy to.")
+			return
+		}
+		http.Error(w, "Missing or invalid server_id", http.StatusBadRequest)
 		return
 	}
 
 	portBindings, err := parsePortBindingsJSON(r.FormValue("port_bindings_json"))
 	if err != nil {
+		if fromTree {
+			app.renderGamesTreeWithSelection(w, r, configSel, "", err.Error())
+			return
+		}
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
 	ctx := r.Context()
-	_, err = app.grpc.DeployGameConfig(ctx, serverID, configID, portBindings)
+	sgc, err := app.grpc.DeployGameConfig(ctx, serverID, configID, portBindings)
+	if fromTree {
+		if err != nil {
+			log.Printf("Error deploying game config %d to server %d from the games tree: %v", configID, serverID, err)
+			app.renderGamesTreeWithSelection(w, r, configSel, "", "Deploy failed: "+grpcErrorMessage(err))
+			return
+		}
+		log.Printf("INFO: game config %d deployed to server %d from the games tree (deployment %d)", configID, serverID, sgc.GetServerGameConfigId())
+		app.renderGamesTreeWithSelection(w, r, pages.TreeSelection{Kind: components.LevelDeployment, ID: sgc.GetServerGameConfigId()}, "Deployed. Start it from here when you are ready.", "")
+		return
+	}
 	if err != nil {
 		log.Printf("Error deploying game config: %v", err)
 		redirectURL := "/games/" + gameIDStr + "/configs/" + configIDStr + "?deploy_error=Failed%20to%20deploy%20config"

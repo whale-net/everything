@@ -196,10 +196,12 @@ func conflictInfo(c *manmanpb.ScopeConflict, renderCurrent func(any) string) *co
 // grpcErrorMessage is an API error as a user-facing reason: the server's own
 // message for rule and lookup failures, a retry hint for anything else.
 func grpcErrorMessage(err error) string {
-	st, ok := status.FromError(err)
-	if !ok {
+	// Unwrap to the API's own status so client-side wrapping text is dropped.
+	var se interface{ GRPCStatus() *status.Status }
+	if !errors.As(err, &se) {
 		return "the control API did not answer. Try again."
 	}
+	st := se.GRPCStatus()
 	switch st.Code() {
 	case codes.InvalidArgument, codes.FailedPrecondition, codes.NotFound, codes.AlreadyExists, codes.PermissionDenied:
 		if st.Message() != "" {

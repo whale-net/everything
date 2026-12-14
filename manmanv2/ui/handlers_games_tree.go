@@ -54,14 +54,19 @@ func isGamesTreeAction(r *http.Request) bool {
 // renderGamesTreeAfterAction swaps the Games workspace back after a row
 // action, with the acted-on deployment selected and the outcome shown.
 func (app *App) renderGamesTreeAfterAction(w http.ResponseWriter, r *http.Request, sgcID int64, notice, actionErr string) {
-	sel := pages.TreeSelection{Kind: components.LevelDeployment, ID: sgcID}
+	app.renderGamesTreeWithSelection(w, r, pages.TreeSelection{Kind: components.LevelDeployment, ID: sgcID}, notice, actionErr)
+}
+
+// renderGamesTreeWithSelection swaps the Games workspace back with sel
+// selected and the outcome shown; without htmx it redirects to the tree.
+func (app *App) renderGamesTreeWithSelection(w http.ResponseWriter, r *http.Request, sel pages.TreeSelection, notice, actionErr string) {
 	if r.Header.Get("HX-Request") == "" {
 		http.Redirect(w, r, components.GamesTreeURL(sel.Key()), http.StatusSeeOther)
 		return
 	}
 	data, err := app.buildGamesTreeData(r, sel)
 	if err != nil {
-		log.Printf("Error building games tree after action on deployment %d: %v", sgcID, err)
+		log.Printf("Error building games tree after action on %s: %v", sel.Key(), err)
 		http.Error(w, "Failed to fetch games", http.StatusInternalServerError)
 		return
 	}

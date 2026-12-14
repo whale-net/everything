@@ -395,3 +395,27 @@ func TestDeploymentPage_BadRequests(t *testing.T) {
 		t.Errorf("GET override status = %d, want 405", w.Code)
 	}
 }
+
+// The header badge follows the latest session, not the record's active flag.
+func TestDeploymentPage_HeaderStatusFollowsLiveSession(t *testing.T) {
+	api := newDeploymentPageFixtures()
+	body := getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7").Body.String()
+	if !strings.Contains(body, `data-deployment-status>Crashed</span>`) {
+		t.Errorf("expected the latest session's status (Crashed) in the header, got: %s", body)
+	}
+	if strings.Contains(body, `data-deployment-status>active`) || strings.Contains(body, `data-deployment-status>Active`) {
+		t.Errorf("header must not show the deployment record's active flag")
+	}
+
+	api.sessions = append(api.sessions, &manmanpb.Session{SessionId: 92, ServerGameConfigId: 7, Status: "running", StartedAt: 1700020000})
+	body = getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7").Body.String()
+	if !strings.Contains(body, `data-deployment-status>Running</span>`) {
+		t.Errorf("expected Running in the header for a live session")
+	}
+
+	api.sessions = nil
+	body = getDeploymentPage(t, deploymentPageTestApp(api), "/deployments/7").Body.String()
+	if !strings.Contains(body, `data-deployment-status>Never started</span>`) {
+		t.Errorf("expected Never started in the header with no sessions")
+	}
+}

@@ -346,9 +346,12 @@ templ configBlock(g TreeGameRow, c TreeConfigRow, servers []*manmanpb.Server) {
 			method="post"
 			action={ templ.SafeURL(ConfigDeployURL(g.ID(), c.ID())) }
 			hx-post={ ConfigDeployURL(g.ID(), c.ID()) }
+			hx-target="#games-workspace"
+			hx-swap="outerHTML"
 			class="flex items-end gap-2"
 			data-control="deploy"
 		>
+			<input type="hidden" name="from" value={ GamesTreeFrom }/>
 			<label class="form-control flex-1">
 				<span class="label-text text-xs">Deploy to server</span>
 				<select name="server_id" class="select select-sm w-full" required>
