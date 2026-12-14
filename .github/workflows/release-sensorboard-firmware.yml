@@ -1,0 +1,87 @@
+# Manual release of the leaflab sensorboard firmware: builds the unsigned image
+# and the app-registry CLI, then hands off to release-firmware.yml (sign in the
+# protected Environment, upload to CAS, record). Does not use release-v2.yml.
+name: Release Sensorboard Firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Release channel; dev builds only, prod signs and records'
+        type: choice
+        options: [dev, prod]
+        default: prod
+      build_number:
+        description: 'Positive integer (fits u32); empty uses the run number'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build image and CLI
+    runs-on: ubuntu-latest
+    outputs:
+      build_number: ${{ steps.bn.outputs.build_number }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve build number
+        id: bn
+        env:
+          INPUT_BUILD: ${{ inputs.build_number }}
+        run: |
+          BN="${INPUT_BUILD:-${{ github.run_number }}}"
+          if ! [[ "$BN" =~ ^[1-9][0-9]*$ ]] || (( BN > 4294967295 )); then
+            echo "build_number must be a positive integer fitting u32: $BN" >&2
+            exit 1
+          fi
+          echo "build_number=$BN" >> "$GITHUB_OUTPUT"
+      - name: Setup Build Environment
+        uses: ./.github/actions/setup-build-env
+        with:
+          cache-suffix: 'firmware'
+          bazel-remote-cache-url: ${{ secrets.BAZEL_REMOTE_CACHE_URL || vars.BAZEL_REMOTE_CACHE_URL }}
+          bazel-remote-cache-user: ${{ secrets.BAZEL_REMOTE_CACHE_USER || vars.BAZEL_REMOTE_CACHE_USER }}
+          bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD || vars.BAZEL_REMOTE_CACHE_PASSWORD }}
+          bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
+      # Same build-number override the dev_ota tool uses.
+      - name: Build firmware and CLI
+        run: |
+          bazel build --config=esp32 \
+            --copt=-UFIRMWARE_BUILD_NUMBER \
+            --copt=-DFIRMWARE_BUILD_NUMBER=${{ steps.bn.outputs.build_number }} \
+            //leaflab/sensorboard:sensorboard_bin //leaflab/sensorboard:sensorboard_provenance
+          bazel build //tools/app_registry/cli:app-registry
+      - name: Stage artifacts
+        run: |
+          mkdir -p image cli
+          cp bazel-bin/leaflab/sensorboard/sensorboard.bin image/image.bin
+          cp bazel-bin/leaflab/sensorboard/sensorboard.provenance.json image/build.provenance.json
+          cp bazel-bin/tools/app_registry/cli/app-registry_/app-registry cli/app-registry
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sensorboard-image-${{ steps.bn.outputs.build_number }}
+          path: image/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-registry-cli-${{ steps.bn.outputs.build_number }}
+          path: cli/
+          if-no-files-found: error
+
+  release:
+    name: Release firmware
+    needs: build
+    uses: ./.github/workflows/release-firmware.yml
+    secrets: inherit
+    with:
+      app: leaflab/sensorboard
+      channel: ${{ inputs.channel }}
+      build_number: ${{ needs.build.outputs.build_number }}
+      git_commit: ${{ github.sha }}
+      hardware_target: esp32-elegoo
+      storage_bucket: ${{ vars.FIRMWARE_STORAGE_BUCKET }}
+      image_artifact: sensorboard-image-${{ needs.build.outputs.build_number }}
+      app_registry_cli_artifact: app-registry-cli-${{ needs.build.outputs.build_number }}
