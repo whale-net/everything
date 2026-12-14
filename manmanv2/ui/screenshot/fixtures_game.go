@@ -48,7 +48,7 @@ func gameFixtureGame() *manmanpb.Game {
 
 func gameFixtureWorkspace(title string) components.WorkspaceData {
 	return components.WorkspaceData{
-		Layout: components.LayoutData{Title: title, Active: "games", User: fixtureUser, Servers: gamesFixtureServers},
+		Layout: components.PageMeta{Title: title, User: fixtureUser},
 		Active: components.SectionGames,
 		Status: &components.ShellStatus{RunningDeployments: 3, CrashedDeployments: 1, FailedBackupRuns: 1},
 	}

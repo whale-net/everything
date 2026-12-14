@@ -31,9 +31,8 @@ type UserMenuData struct {
 // this single implementation instead of each maintaining their own:
 // app-registry's tools/app_registry/ui/components/layout.templ Shell()
 // today renders only `<span>{ user.PreferredUsername }</span>` -- identity
-// with no logout control at all -- and manmanv2's
-// manmanv2/ui/components/layout.templ Nav() renders
-// `Logout ({ data.User.Name })` as a bare link, duplicated a second time
+// with no logout control at all -- and manmanv2's retired pre-htmxui
+// Nav() rendered `Logout ({ data.User.Name })` as a bare link, duplicated a second time
 // for its mobile menu. UserMenu covers both: it always shows identity
 // alongside a visible logout affordance.
 //
@@ -49,7 +48,7 @@ type UserMenuData struct {
 // renders nothing" (shell.templ).
 //
 // Composition, not folding (FR8): UserMenu takes no app-specific
-// parameters, and app-specific extras -- e.g. manmanv2's ServerSelector --
+// parameters, and app-specific extras -- e.g. an app's own selector --
 // are never passed into it. Instead, a caller composes UserMenu and its own
 // extras together into a single templ.Component and passes that combined
 // component as ShellData.HeaderRight (shell.templ); Shell renders

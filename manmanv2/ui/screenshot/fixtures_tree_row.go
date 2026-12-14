@@ -95,7 +95,7 @@ func treeRowFixturePage() templ.Component {
 	})
 	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
 		return components.WorkspaceLayout(components.WorkspaceData{
-			Layout: components.LayoutData{Title: "Tree row", Active: "games", User: fixtureUser},
+			Layout: components.PageMeta{Title: "Tree row", User: fixtureUser},
 			Active: components.SectionGames,
 		}).Render(templ.WithChildren(ctx, body), w)
 	})

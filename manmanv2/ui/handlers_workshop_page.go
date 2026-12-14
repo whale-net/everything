@@ -49,12 +49,7 @@ func (app *App) handleWorkshopPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	layoutData, err := app.buildTemplLayoutData(r, "Workshop", "Workshop", user, nil)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
+	layoutData := pageMeta("Workshop", user)
 	data.Workspace = components.WorkspaceData{Layout: layoutData, Active: components.SectionWorkshop}
 
 	if err := RenderTempl(w, r, "Workshop", pages.WorkshopWorkspacePage(data)); err != nil {

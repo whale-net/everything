@@ -191,14 +191,9 @@ var manmanv2RouteTable = []string{
 	"/workshop/install",
 	"/workshop/remove",
 	"/workshop/reset",
-	"/workshop/fetch-metadata",
-	"/workshop/create-addon",
 	"/workshop/update-addon-details",
 	"/workshop/update-library",
 	"/workshop/delete-addon",
-	"/workshop/api/available-addons",
-	"/workshop/api/available-libraries",
-	"/workshop/api/presets-for-game",
 	"/workshop/bulk-add-collection",
 	"/workshop/batch-create-addons",
 	"/sgc/1", // #1530-#1532's deployment page; retired to a redirect by #2279 (FR16) -- still its own auth-gated route
@@ -211,7 +206,7 @@ var manmanv2RouteTable = []string{
 	"/backup-configs/1",
 	"/backups",                 // #2812 M7: fleet-wide backup management surface shell (FR1, FR3, FR4)
 	"/backups/runs",            // #2812 M7: "Backup runs" tab's htmx fragment (filter submit + "Load more")
-	"/backups/configs",         // #2816 M7: "Backup configs" tab's htmx fragment (filter submit + "Load more")
+	"/backups/configs",         // retired; redirects to the Schedules tab
 	"/backups/trigger-form",    // #2813 M7: fleet-wide "trigger a backup run" picker fragment (FR5)
 	"/backups/trigger",         // #2813 M7: fleet-wide "trigger a backup run" submit target (FR5)
 	"/backups/runs/1",          // #2814 M7: single backup-run detail view (FR6)
@@ -338,13 +333,13 @@ func TestDeploymentsRouteExistsWithNoNavEntry(t *testing.T) {
 	}
 
 	var buf strings.Builder
-	if err := components.Layout(components.LayoutData{Title: "Dashboard"}).Render(context.Background(), &buf); err != nil {
-		t.Fatalf("Layout render failed: %v", err)
+	if err := components.WorkspaceLayout(components.WorkspaceData{Active: components.SectionGames}).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("WorkspaceLayout render failed: %v", err)
 	}
 	nav := buf.String()
 	for _, needle := range []string{">Deployments<", `href="/deployments"`, `href="/sgc"`} {
 		if strings.Contains(nav, needle) {
-			t.Errorf("expected no deployments-index nav entry in components.Layout's emitted nav, found %q", needle)
+			t.Errorf("expected no deployments-index nav entry in the workspace sidebar, found %q", needle)
 		}
 	}
 }

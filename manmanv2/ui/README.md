@@ -28,8 +28,8 @@ Type-safe, component-based UI built with Go + templ + HTMX + Tailwind CSS.
 1. **Define types** in `types/`:
    ```go
    type MyPageData struct {
-       Layout LayoutData
-       Items  []*manmanpb.Item
+       Workspace components.WorkspaceData // PageMeta (title, user) + sidebar section
+       Items     []*manmanpb.Item
    }
    ```
 
@@ -66,8 +66,7 @@ place instead of a legacy deployment row.
 
 ## One-Click Deployment Actions (M2, C21)
 
-The legacy Games list (`pages/games.templ`, `handleGames`, no longer routed) renders each deployment
-as a `pages.DeploymentRow` (`pages/deployment_row.templ`) with Start/Stop/
+Each deployment row is a `pages.DeploymentRow` (`pages/deployment_row.templ`) with Start/Stop/
 Restart controls directly on each row -- no navigation to a detail page is
 required for any of the three actions. (`DeploymentRow` originally lived on
 the `/sessions` list page's own "Game Server Containers (GSCs) Status"
@@ -266,8 +265,8 @@ sub-route below is unaffected -- this page targets each pre-existing
 handler unchanged rather than duplicating any logic, and NFR6 requires
 every one of them to keep working exactly as before.
 
-`pages.WorkshopPage` (`pages/workshop.templ`) renders inside the shared M5
-nav shell (`components.Layout`) and integrates the following fleet-scale
+`pages.WorkshopPage` (`pages/workshop.templ`) renders inside the workspace
+shell (`components.WorkspaceLayout`) and integrates the following fleet-scale
 actions, each targeting its pre-existing handler unchanged rather than
 duplicating any logic:
 
@@ -280,7 +279,7 @@ duplicating any logic:
 | `/workshop/batch-create-addons` | `handleBatchCreateAddons` | FR7 batch-addon-create (C34) | Page-level "+ Batch Create" Blade, zero-request open |
 | `/workshop/batch-status` | `handleWorkshopBatchStatus` | Shared progress surface for both batch flows above | Linked from "Recent Batch Jobs" and from a successful collection-add/batch-create submit |
 | `/workshop/cache/verify`, `/workshop/cache/evict` | `handlers_workshop.go` | Verify/evict a cache entry | Host cache tab rows: Verify swaps the row to Verifying, which polls `/workshop/cache?cache_entry_id=...` until the entry's verified time moves; Evict removes the row |
-| `/workshop/search`, `/workshop/fetch-metadata`, `/workshop/create-addon` | `handlers_workshop.go` | Addon search/create | Search links out; fetch-metadata is an inline form in the Cache section |
+| `/workshop/search` | `handlers_workshop.go` | Addon search | Libraries tab Add addons > Search |
 
 Each library's Manage Blade (`workshopLibraryPanel`) and the two
 collection-add/batch-create Blades are pre-rendered into `<template>`
@@ -337,10 +336,12 @@ that host (`infrastructureManageRedirectTarget`, `handlers_infrastructure.go`).
 fleet-wide backup management surface (root plan #2777, FR1, FR3, FR4): the
 one place a Server Manager sees backup runs across every deployment and
 volume, no per-deployment page required. Two tabs, switched client-side
-with no navigation: "Backup runs" (this task) and "Backup configs"
-(placeholder, filled in by #2816).
+("Backup runs" and "Schedules"). The old "Backup configs" fragment, its
+pre-backup action panel and the trigger picker are retired to redirects
+(see [ROUTES.md](ROUTES.md)).
 
-`pages.BackupsPage` (`pages/backups.templ`) renders the "Backup runs" tab's
+`pages.BackupsWorkspacePage` (`pages/backups_workspace.templ`, with the run
+list in `pages/backup_runs.templ`) renders the "Backup runs" tab's
 filter bar (SGC, volume, BackupConfig, status -- FR4) and table (deployment,
 volume, status, created time, size-once-completed, and trigger origin --
 FR3) via `pages.BackupRunsFragment`, an htmx fragment also served directly
@@ -365,8 +366,11 @@ picker alone rather than failing the page.
 ## M10 Page Structure
 
 Every page renders inside `components.WorkspaceLayout` (sidebar + top bar).
-The legacy Dashboard, the Game/Config detail blades and the Deployment
-Settings blade are retired; their URLs redirect per [ROUTES.md](ROUTES.md).
+The whagent link/unlink confirmation (entered from outside the workspace)
+uses the standalone `components.AuthLayout`. The legacy `components.Layout`
+shell, Dashboard, Games list, Daily Ops panel, Config Editor blade and the
+Game/Config detail and Deployment Settings blades are retired; their URLs
+redirect per [ROUTES.md](ROUTES.md).
 
 | Page / state | Route | Templ | Render / handler tests |
 |--------------|-------|-------|------------------------|

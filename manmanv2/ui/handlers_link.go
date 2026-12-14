@@ -56,8 +56,8 @@ type whagentLinkHandlers struct {
 
 func (h *whagentLinkHandlers) logger() *slog.Logger { return logging.Get("manmanv2/ui/link") }
 
-func (h *whagentLinkHandlers) layout(r *http.Request, title string) components.LayoutData {
-	return components.LayoutData{Title: title, User: htmxauth.GetUser(r.Context())}
+func (h *whagentLinkHandlers) layout(r *http.Request, title string) components.PageMeta {
+	return components.PageMeta{Title: title, User: htmxauth.GetUser(r.Context())}
 }
 
 // verify checks token, its return-URL origin, and replay state. On failure it

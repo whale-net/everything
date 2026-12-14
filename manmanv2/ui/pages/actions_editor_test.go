@@ -218,7 +218,7 @@ func TestActionsEditor_WorkspaceShell(t *testing.T) {
 	data := configActionsData(components.EditorClean)
 	data.EntityName = "vanilla"
 	var sb strings.Builder
-	if err := ActionsEditor(components.LayoutData{Title: "vanilla actions"}, data).Render(context.Background(), &sb); err != nil {
+	if err := ActionsEditor(components.PageMeta{Title: "vanilla actions"}, data).Render(context.Background(), &sb); err != nil {
 		t.Fatalf("render: %v", err)
 	}
 	body := sb.String()

@@ -161,7 +161,7 @@ func ActivityNotes(row ActivityHistoryRow) string {
 
 // Activity is the /activity page: fleet-wide live sessions and session
 // history. Observation-only -- start/stop lives on the deployment.
-templ Activity(layout components.LayoutData, data ActivityPageData) {
+templ Activity(layout components.PageMeta, data ActivityPageData) {
 	@components.WorkspaceLayout(components.WorkspaceData{Layout: layout, Active: components.SectionActivity}) {
 		if data.LiveUpdatesEnabled {
 			@components.LiveRegion(components.LiveRegionOptions{

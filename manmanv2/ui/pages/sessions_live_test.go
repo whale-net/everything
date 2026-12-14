@@ -22,7 +22,7 @@ import (
 // this file's. What remains here (tests 4-5 from the original numbering)
 // is DeploymentRow-specific and still applies verbatim: the row itself is
 // unchanged by the page split (pages/deployment_row.templ), still reached
-// from Games (pages/games.templ) and the #1627/#1628 action/refresh
+// from the #1627/#1628 action/refresh
 // endpoints.
 //
 // mutation-tested (verified red, by hand, then reverted): temporarily

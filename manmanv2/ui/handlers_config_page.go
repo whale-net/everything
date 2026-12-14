@@ -94,10 +94,7 @@ func (app *App) loadConfigPage(r *http.Request, gameID, configID int64) (*config
 		log.Printf("WARNING: config page %d: load deployments: %v", configID, err)
 	}
 
-	layoutData, err := app.buildTemplLayoutData(r, cfg.GetName()+" - "+game.GetName(), "Games", user, nil)
-	if err != nil {
-		return nil, http.StatusInternalServerError, fmt.Errorf("Failed to build layout")
-	}
+	layoutData := pageMeta(cfg.GetName()+" - "+game.GetName(), user)
 
 	volumeScope, err := app.grpc.GetGameConfigVolumeScope(ctx, configID)
 	if err != nil {

@@ -11,7 +11,7 @@ import (
 
 func configPageFixture(isAdmin bool) ConfigPageData {
 	return ConfigPageData{
-		Layout:  components.LayoutData{Title: "Survival - Valheim"},
+		Layout:  components.PageMeta{Title: "Survival - Valheim"},
 		Game:    &manmanpb.Game{GameId: 7, Name: "Valheim"},
 		Config:  &manmanpb.GameConfig{ConfigId: 11, GameId: 7, Name: "Survival", Image: "valheim:latest"},
 		IsAdmin: isAdmin,
@@ -322,7 +322,7 @@ func TestConfigDeleteAcknowledgement(t *testing.T) {
 
 func TestConfigForm_RendersInWorkspaceShell(t *testing.T) {
 	game := &manmanpb.Game{GameId: 7, Name: "Valheim"}
-	create := renderPage(t, ConfigForm(components.LayoutData{Title: "New config"}, game, nil, false))
+	create := renderPage(t, ConfigForm(components.PageMeta{Title: "New config"}, game, nil, false))
 	for _, want := range []string{`aria-label="Level path"`, `hx-post="/games/7/configs/create"`, `<span class="fieldset-legend">Name</span>`, `<span class="fieldset-legend">Image</span>`, "Create config", "novalidate"} {
 		if !strings.Contains(create, want) {
 			t.Errorf("expected %q in create form", want)
@@ -331,7 +331,7 @@ func TestConfigForm_RendersInWorkspaceShell(t *testing.T) {
 	if !strings.Contains(create, "Jump to a game, config, or deployment") || !strings.Contains(create, `id="toast"`) {
 		t.Errorf("create form must render inside the workspace shell")
 	}
-	edit := renderPage(t, ConfigForm(components.LayoutData{Title: "Edit"}, game, &manmanpb.GameConfig{ConfigId: 11, Name: "Survival", Image: "valheim:latest"}, true))
+	edit := renderPage(t, ConfigForm(components.PageMeta{Title: "Edit"}, game, &manmanpb.GameConfig{ConfigId: 11, Name: "Survival", Image: "valheim:latest"}, true))
 	for _, want := range []string{`hx-post="/games/7/configs/11/edit"`, `value="Survival"`, "Save config", `href="/games/7/configs/11"`} {
 		if !strings.Contains(edit, want) {
 			t.Errorf("expected %q in edit form", want)

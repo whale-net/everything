@@ -787,8 +787,8 @@ func TestUserMenu_LogoutHrefIsParameterised(t *testing.T) {
 
 // TestUserMenu_ComposesAlongsideHeaderRightSlot is the direct
 // composition-not-folding regression guard (FR8): a caller composes
-// UserMenu with its own app-specific extras (e.g. manmanv2's
-// ServerSelector) into a single templ.Component and passes that as
+// UserMenu with its own app-specific extras (e.g. an app's own
+// selector) into a single templ.Component and passes that as
 // ShellData.HeaderRight -- UserMenu itself takes no app-specific
 // parameters. This asserts the extra's markup renders as a sibling of
 // UserMenu's dropdown container, not nested inside it, i.e. genuine

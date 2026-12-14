@@ -148,16 +148,7 @@ func (app *App) handleActivity(w http.ResponseWriter, r *http.Request) {
 	data.HeartbeatIntervalMs = heartbeatIntervalMs(app.config)
 	data.LiveUpdatesEnabled = app.sseHub != nil && len(data.LiveTopics) > 0
 
-	breadcrumbs := []components.Breadcrumb{
-		{Label: "Activity", URL: "/activity"},
-	}
-
-	layoutData, err := app.buildTemplLayoutData(r, "Activity", "Activity", user, breadcrumbs)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
+	layoutData := pageMeta("Activity", user)
 
 	if err := RenderTempl(w, r, "Activity", pages.Activity(layoutData, data)); err != nil {
 		log.Printf("Error rendering template: %v", err)
@@ -426,26 +417,4 @@ func (app *App) buildActivityPageData(ctx context.Context, r *http.Request) Acti
 		GameOptions:  gameOptions,
 		LiveTopics:   liveTopics,
 	}
-}
-
-// computeUptime formats a session's running time from its start unix time.
-func computeUptime(startedAt int64) string {
-	if startedAt == 0 {
-		return "—"
-	}
-	d := time.Since(time.Unix(startedAt, 0))
-	if d < time.Minute {
-		return "< 1m"
-	}
-	if d < time.Hour {
-		return fmt.Sprintf("%dm", int(d.Minutes()))
-	}
-	hours := int(d.Hours())
-	mins := int(d.Minutes()) % 60
-	if hours < 24 {
-		return fmt.Sprintf("%dh %dm", hours, mins)
-	}
-	days := hours / 24
-	hours = hours % 24
-	return fmt.Sprintf("%dd %dh", days, hours)
 }

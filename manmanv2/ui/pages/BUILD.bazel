@@ -39,24 +39,21 @@ go_test(
     srcs = [
         "actions_editor_test.go",
         "activity_test.go",
-        "backups_test.go",
+        "backup_runs_test.go",
         "backups_workspace_test.go",
-        "config_editor_test.go",
         "config_page_test.go",
         "config_volumes_editor_test.go",
         "daisyui_migration_test.go",
         "deployment_page_test.go",
-        "game_detail_test.go",
         "game_page_test.go",
-        "games_test.go",
         "games_tree_test.go",
         "operations_reachable_test.go",
+        "patches_editor_test.go",
         "server_port_ranges_test.go",
         "servers_test.go",
+        "session_crash_test.go",
         "sessions_deployment_row_test.go",
         "sessions_live_test.go",
-        "session_crash_test.go",
-        "patches_editor_test.go",
         "unsupported_controls_test.go",
         "workshop_workspace_test.go",
     ],
@@ -72,8 +69,8 @@ go_test(
 )
 
 # Lints every operator .templ under pages/ and components/ for banned legacy
-# daisyUI classes and legacy Layout/HeroHeader references, with shrink-only
-# allowlists. Source-only: it reads the .templ files as data, not the pages lib.
+# daisyUI classes and legacy Layout/HeroHeader references; no file may
+# violate either check. Source-only: it reads the .templ files as data, not the pages lib.
 go_test(
     name = "legacy_lint_test",
     size = "small",

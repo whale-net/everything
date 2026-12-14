@@ -60,7 +60,7 @@ Backend / platform work implied by the proposal screens:
 |----------------------|---------------|
 | Connect address (`public_ip:port`) per deployment, copyable; shown on game rows | **No public IP anywhere in the system.** Host manager must report it; API must expose it. Biggest blocker. |
 | Player counts (`4/10`) and aggregate game status ("2 running") | No player telemetry or per-game rollup endpoint; needs verification/instrumentation. |
-| Ports editable on the Game Config (Config Editor "Ports — new") | **Shipped (M3).** Config Editor's Ports tab (`manmanv2/ui/pages/config_editor.templ`) edits `port_bindings` on the deployment directly (WD10). |
+| Ports editable on the Game Config (Config Editor "Ports — new") | **Shipped (M3).** Ports are edited on the Deployment page Settings tab (`manmanv2/ui/pages/deployment_page.templ`), which edits `port_bindings` on the deployment directly (WD10). |
 | Start/Stop directly on a deployment row; Restart on a crashed game | Start is a separate sessions flow today; no deploy-and-start composite; no one-click restart. |
 | Per-deployment env overrides (Deployment Settings) | **Shipped (M3).** The Deployment Settings blade (`manmanv2/ui/pages/deployment_settings.templ`) renders the env-override layer stack per DESIGN_SGC_ENV_OVERRIDES.md's accepted Option B design. |
 | GC-level libraries + per-deployment extra addons | Schema/API change (libraries are SGC-level today); not covered by any work plan yet. |
@@ -98,8 +98,8 @@ Backend / platform work implied by the proposal screens:
 The nav is now exactly decision 4's five-entry IA -- **Dashboard · Games ·
 Activity · Infrastructure · Workshop** -- with no "Sessions" entry (the
 interim six-entry list, amendment A4 to M5's FR1, is superseded now that
-`/sessions` itself redirects; see `manmanv2/ui/components/layout.templ`'s
-`navItems`). Every pre-redesign URL below permanently redirects (301) to
+`/sessions` itself redirects; this top nav was later replaced by the M10
+workspace sidebar in `manmanv2/ui/components/workspace.templ`). Every pre-redesign URL below permanently redirects (301) to
 its replacement, per the shipped M5 pattern
 (`manmanv2/ui/handlers_deployment_redirects.go`, task #2279):
 

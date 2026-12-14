@@ -303,8 +303,9 @@ it; set `Active` to the page's `WorkspaceSection`.
   refreshes the counts and swaps every badge out of band.
 - When `Status` is nil the counts load lazily from `ShellStatusPath`.
 
-The legacy `components.Layout` shell and `HeroHeader` are retired; see the
-lint section.
+Pages entered from outside the workspace (whagent link/unlink) use
+`components.AuthLayout`: brand, theme switcher and user menu, no sidebar.
+Both layouts take `components.PageMeta` (title and signed-in user).
 
 ---
 
@@ -353,14 +354,7 @@ htmx 4 swaps 4xx/5xx bodies by default. The UI never wants that, so:
 - **Check B — legacy shell:** any reference to `components.Layout` or
   `components.HeroHeader` (use `WorkspaceLayout` and a plain page header).
 
-Both allowlists (`allowlistA`, `allowlistB`) are **shrink-only**:
-
-- Never add an entry. New or touched code must pass without one.
-- When you migrate a file, delete its entry. The test fails if an
-  allowlisted file is clean or no longer exists.
-- Entries are grouped by owning task with two blank lines between groups,
-  so parallel removals do not conflict. Keep that spacing.
-- Both lists must be empty when M11 closes.
+There is no allowlist: any file that violates either check fails the test.
 
 Raw colour utilities are not linted yet; reviewers reject them.
 
@@ -408,17 +402,12 @@ as the shared components do.
 
 ## Legacy Components
 
-Still present while pages migrate; do not add new uses.
+Still present; do not add new uses.
 
-- `components.Layout` and `components.HeroHeader` — replaced by
-  `WorkspaceLayout` and a plain page header (lint Check B).
-- `FormInput`, `FormSelect`, `FormTextarea` (`components/ui.templ`) —
-  replaced by the field components.
 - `components.Alert` — use `htmxui.Alert` for inline banners and toasts for
   request results.
 
-Still current from `components/ui.templ`: `EmptyState`, `DLItem*`,
-`Table`/`TableInline`. Shared primitives (`htmxui.Button`, `Badge`,
+Still current from `components/ui.templ`: `EmptyState`. Shared primitives (`htmxui.Button`, `Badge`,
 `Card`, `Confirm`, `Alert`) come from `libs/go/htmxui`; do not rebuild
 them locally.
 

@@ -68,7 +68,7 @@ func buildHead() string {
 // early as possible in <head> — before any body content paints — to
 // avoid a flash of the wrong theme on load (the same goal the old
 // pre-migration themeInit script had). It never calls location.reload()
-// (FR5): htmxui's ThemeSwitcher (mounted by components.Layout) also
+// (FR5): htmxui's ThemeSwitcher (mounted by the workspace and auth layouts) also
 // re-applies the stored theme on every page load, so this script only
 // needs to get the *first* paint right.
 //

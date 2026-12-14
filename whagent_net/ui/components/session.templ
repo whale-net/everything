@@ -122,8 +122,7 @@ func stateBadgeVariant(state string) htmxui.BadgeVariant {
 // running, an adjacent spinner signals live activity to any viewer (FR4/
 // FR5 -- not gated behind IsOwner); every other state is unchanged. htmxui.
 // Badge has no children/slot support and is reused repo-wide, so the
-// spinner sits beside it rather than inside (manmanv2/ui/pages/
-// game_detail.templ's overviewStatusBadge is the same pattern).
+// spinner sits beside it rather than inside.
 templ stateBadge(state string) {
 	<span class="inline-flex items-center gap-2">
 		if state == "running" {
@@ -348,7 +347,7 @@ templ OwnerControls(sessionID string, state string) {
 
 // sendIcon is the composer's submit button glyph -- a plain up-arrow, the
 // send-button convention shared by every mainstream AI chat UI today.
-// Hand-written inline (mirrors manmanv2/ui/components/layout.templ's own
+// Hand-written inline (mirrors manmanv2's former components/layout.templ
 // inline-SVG buttons) rather than routed through htmxui.Button, which has
 // no icon-only/circular variant to hang this on.
 templ sendIcon() {

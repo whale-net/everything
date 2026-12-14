@@ -80,12 +80,7 @@ func (app *App) renderWorkshopLibraryConflicts(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	layoutData, err := app.buildTemplLayoutData(r, "Library migration conflicts", "Workshop", user, nil)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
+	layoutData := pageMeta("Library migration conflicts", user)
 	pageData.Workspace = components.WorkspaceData{Layout: layoutData, Active: components.SectionWorkshop}
 
 	if err := RenderTempl(w, r, "Library migration conflicts", pages.WorkshopLibraryConflictsPage(pageData)); err != nil {
@@ -97,7 +92,7 @@ func (app *App) renderWorkshopLibraryConflicts(w http.ResponseWriter, r *http.Re
 // buildConflictViews resolves each WorkshopLibraryMigrationConflict's bare
 // ids into names: the GameConfig and Game it belongs to, and per candidate
 // the library and the "<config> on <server>" deployment it came from
-// (games.templ's naming, FR2). A lookup failure degrades to a numbered
+// (the UI's deployment naming, FR2). A lookup failure degrades to a numbered
 // fallback ("config 12", "library 34", "deployment 56") rather than
 // failing the whole page -- a conflict must still be resolvable even if
 // one candidate's underlying SGC has since been deleted.
@@ -146,11 +141,10 @@ func (app *App) buildConflictViews(ctx context.Context, conflicts []*manmanpb.Wo
 }
 
 // resolveConflictDeploymentName renders "<configName> on <server>" for a
-// candidate sgcID (games.templ's "config on server" naming, FR2). No
+// candidate sgcID (the UI's "config on server" naming, FR2). No
 // ControlClient wrapper exists for GetServerGameConfig (unlike
-// ListServerGameConfigs) -- handlers_sgc.go's handleSGCAvailableLibraries
-// establishes the same app.grpc.GetAPI().GetServerGameConfig(...) direct-call
-// precedent this follows.
+// ListServerGameConfigs), so this calls app.grpc.GetAPI().GetServerGameConfig
+// directly.
 func (app *App) resolveConflictDeploymentName(ctx context.Context, sgcID int64, configName string, serverNames map[int64]string) string {
 	sgcResp, err := app.grpc.GetAPI().GetServerGameConfig(ctx, &manmanpb.GetServerGameConfigRequest{
 		ServerGameConfigId: sgcID,

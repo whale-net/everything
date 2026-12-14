@@ -7,7 +7,7 @@ import (
 // WhagentLinkConfirmData is the confirmation shown after a whagent-net
 // assertion verifies and the user is signed in.
 type WhagentLinkConfirmData struct {
-	Layout       components.LayoutData
+	Layout       components.PageMeta
 	UserLabel    string
 	SubjectLabel string
 	Token        string
@@ -16,7 +16,7 @@ type WhagentLinkConfirmData struct {
 // WhagentLinkConfirm asks the signed-in user to confirm linking their
 // whagent-net identity to their manmanv2 account.
 templ WhagentLinkConfirm(data WhagentLinkConfirmData) {
-	@components.Layout(data.Layout) {
+	@components.AuthLayout(data.Layout) {
 		<div class="card bg-base-100 border border-base-300 shadow-sm max-w-xl">
 			<div class="card-body">
 				<h1 class="card-title">Link whagent-net identity</h1>
@@ -38,7 +38,7 @@ templ WhagentLinkConfirm(data WhagentLinkConfirmData) {
 // WhagentUnlinkConfirm asks the signed-in user to confirm removing the link
 // between a whagent-net identity and manmanv2.
 templ WhagentUnlinkConfirm(data WhagentLinkConfirmData) {
-	@components.Layout(data.Layout) {
+	@components.AuthLayout(data.Layout) {
 		<div class="card bg-base-100 border border-base-300 shadow-sm max-w-xl">
 			<div class="card-body">
 				<h1 class="card-title">Unlink whagent-net identity</h1>
@@ -58,8 +58,8 @@ templ WhagentUnlinkConfirm(data WhagentLinkConfirmData) {
 }
 
 // WhagentLinkRejected explains a link request that could not be verified.
-templ WhagentLinkRejected(layout components.LayoutData) {
-	@components.Layout(layout) {
+templ WhagentLinkRejected(layout components.PageMeta) {
+	@components.AuthLayout(layout) {
 		<div class="card bg-base-100 border border-base-300 shadow-sm max-w-xl">
 			<div class="card-body">
 				<h1 class="card-title">Link request rejected</h1>

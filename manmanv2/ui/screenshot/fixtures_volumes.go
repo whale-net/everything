@@ -22,7 +22,7 @@ func init() {
 func volumesFixtureData() pages.ConfigVolumesEditorData {
 	u := components.ConfigVolumesEditorURL(1, 11)
 	return pages.ConfigVolumesEditorData{
-		Layout:   components.LayoutData{Title: "vanilla volumes - Valheim", Active: "games", User: fixtureUser, Servers: gamesFixtureServers},
+		Layout:   components.PageMeta{Title: "vanilla volumes - Valheim", User: fixtureUser},
 		Game:     &manmanpb.Game{GameId: 1, Name: "Valheim"},
 		GameID:   1,
 		ConfigID: 11,

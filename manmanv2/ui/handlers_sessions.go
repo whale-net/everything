@@ -133,12 +133,7 @@ func (app *App) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 	session := sessionResp.GetSession()
 	now := time.Now()
 
-	layoutData, err := app.buildTemplLayoutData(r, pages.SessionTitle(session, now), "Activity", user, nil)
-	if err != nil {
-		log.Printf("Error building layout data: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
+	layoutData := pageMeta(pages.SessionTitle(session, now), user)
 
 	pageData := pages.SessionDetailPageData{Layout: layoutData, Session: session, Now: now}
 	app.loadSessionDeployment(ctx, &pageData, user)

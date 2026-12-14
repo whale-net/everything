@@ -123,12 +123,7 @@ func gamesFixtureData(sel pages.TreeSelection) pages.GamesTreeData {
 	q.Detail = quickLookFixtureDetail(sel)
 	return pages.GamesTreeData{
 		Workspace: components.WorkspaceData{
-			Layout: components.LayoutData{
-				Title:   "Games",
-				Active:  "games",
-				User:    fixtureUser,
-				Servers: servers,
-			},
+			Layout: components.PageMeta{Title: "Games", User: fixtureUser},
 			Active: components.SectionGames,
 			Status: &components.ShellStatus{RunningDeployments: 2, CrashedDeployments: 1},
 		},

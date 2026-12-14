@@ -66,7 +66,7 @@ func (app *App) handleDeploymentPage(w http.ResponseWriter, r *http.Request, sgc
 		return
 	}
 	data.Workspace = components.WorkspaceData{
-		Layout: components.LayoutData{Title: data.DisplayName, User: user},
+		Layout: components.PageMeta{Title: data.DisplayName, User: user},
 		Active: components.SectionGames,
 	}
 	if err := RenderTempl(w, r, data.DisplayName, pages.DeploymentPage(data)); err != nil {

@@ -9,7 +9,7 @@ import (
 
 // ConfigForm creates a config (edit=false) or edits one in the workspace
 // shell. Editing posts to the Config page's settings editor fields.
-templ ConfigForm(layout components.LayoutData, game *manmanpb.Game, config *manmanpb.GameConfig, edit bool) {
+templ ConfigForm(layout components.PageMeta, game *manmanpb.Game, config *manmanpb.GameConfig, edit bool) {
 	@components.WorkspaceLayout(components.WorkspaceData{Layout: layout, Active: components.SectionGames}) {
 		@components.LevelPath(configFormLevelPath(game, config, edit))
 		<header class="flex flex-wrap items-center gap-3 mb-4">

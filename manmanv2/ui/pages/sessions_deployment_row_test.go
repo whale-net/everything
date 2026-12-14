@@ -459,5 +459,5 @@ func TestDeploymentRow_ActionButtonsExplicitTitles(t *testing.T) {
 // its "loops rows and includes an Actions header" coverage retired along
 // with pages/sessions.templ (task #2372, M6 navigation/disposition, FR17)
 // -- DeploymentRow/DeploymentRowInner above are the surviving shared piece,
-// now reached only via pages/games.templ's gameDeploymentRow and the
+// now reached only via the
 // #1627/#1628 action/refresh endpoints.

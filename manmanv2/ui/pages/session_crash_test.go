@@ -61,7 +61,7 @@ func TestActivityHistoryTable_CrashedRowShowsExitCodeAndReason(t *testing.T) {
 func TestActivity_CrashedChipRendered(t *testing.T) {
 	data := activityFixtureData()
 	data.FilterStatus = ActivityFilterCrashed
-	body := renderPage(t, Activity(components.LayoutData{Title: "Activity"}, data))
+	body := renderPage(t, Activity(components.PageMeta{Title: "Activity"}, data))
 	want := `class="btn btn-sm join-item btn-active" href="/activity?status=crashed" aria-current="true" data-status-chip="crashed">Crashed<`
 	if !strings.Contains(body, want) {
 		t.Errorf("expected an active Crashed chip linking to status=crashed, got body: %s", body)
@@ -87,7 +87,7 @@ func sessionPageFixture(status string, exitCode int32) SessionDetailPageData {
 		ParseSessionLogLine("[2026-12-03T11:55:01Z] [stdout] Container killed"),
 	}
 	return SessionDetailPageData{
-		Layout:     components.LayoutData{Title: "Session"},
+		Layout:     components.PageMeta{Title: "Session"},
 		Session:    s,
 		SGC:        &manmanpb.ServerGameConfig{ServerGameConfigId: 55, ServerId: 10, GameConfigId: 900},
 		GameConfig: &manmanpb.GameConfig{ConfigId: 900, GameId: 9000, Name: "Survival"},

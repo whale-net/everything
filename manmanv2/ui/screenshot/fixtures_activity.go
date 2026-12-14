@@ -21,7 +21,7 @@ func init() {
 }
 
 func activityFixturePage() templ.Component {
-	layout := components.LayoutData{Title: "Activity", Active: "Activity", User: fixtureUser}
+	layout := components.PageMeta{Title: "Activity", User: fixtureUser}
 	return pages.Activity(layout, activityFixtureData())
 }
 

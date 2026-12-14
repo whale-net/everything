@@ -58,7 +58,7 @@ func workshopFixtureData() pages.WorkshopWorkspaceData {
 	}
 	return pages.WorkshopWorkspaceData{
 		Workspace: components.WorkspaceData{
-			Layout: components.LayoutData{Title: "Workshop", Active: "Workshop", User: fixtureUser},
+			Layout: components.PageMeta{Title: "Workshop", User: fixtureUser},
 			Active: components.SectionWorkshop,
 			Status: &components.ShellStatus{RunningDeployments: 3, CrashedDeployments: 1},
 		},

@@ -172,7 +172,7 @@ func TestBackupsWorkspacePage_BackUpNowMenuPostsWithPendingIndicator(t *testing.
 	body := renderPage(t, BackupsWorkspacePage(data))
 
 	for _, want := range []string{
-		`<summary class="btn btn-primary">Back up now</summary>`,
+		`<summary class="btn btn-success">Back up now</summary>`,
 		`<li class="menu-title">Pick a deployment</li>`,
 		`hx-post="/backups/trigger" hx-target="#backup-runs-panel" hx-swap="innerHTML" hx-indicator="#backup-runs-pending"`,
 		`<input type="hidden" name="server_game_config_id" value="101"> <input type="hidden" name="backup_config_id" value="7"> <input type="hidden" name="from" value="runs"> <button type="submit" class="w-full text-left">vanilla on host-01</button>`,
@@ -186,7 +186,7 @@ func TestBackupsWorkspacePage_BackUpNowMenuPostsWithPendingIndicator(t *testing.
 
 	data.BackupNow = nil
 	body = renderPage(t, BackupsWorkspacePage(data))
-	if !strings.Contains(body, `<button type="button" class="btn btn-primary" disabled title="No deployment has a backup schedule" data-backup-trigger>Back up now</button>`) {
+	if !strings.Contains(body, `<button type="button" class="btn btn-success" disabled title="No deployment has a backup schedule" data-backup-trigger>Back up now</button>`) {
 		t.Errorf("expected Back up now disabled with a reason when nothing is scheduled, got: %s", body)
 	}
 }

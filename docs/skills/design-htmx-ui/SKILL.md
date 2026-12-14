@@ -129,9 +129,9 @@ Workspace rules:
   header, tabs for the object's facets, a main column, and a right
   **properties rail**: status, owner, dates and links, as label/value rows,
   editable in place. Below `lg` the rail stacks under the main column.
-- **Quick look.** Use a right-side blade (`manmanv2/ui/components/blade.templ`)
-  to view or edit a row without leaving the list. Blades go one level deep
-  only.
+- **Quick look.** Use a detail pane beside the list (`manmanv2/ui/pages/games_quick_look.templ`)
+  to view or act on a row without leaving the list. Quick looks go one level
+  deep only.
 
 Console rules:
 
@@ -217,7 +217,7 @@ Each of these failures is present in at least one app today:
 - **Feedback.**
   - Validation errors go inline under the field.
   - Operation results go in a toast via the `HX-Trigger` `showToast` event
-    (`manmanv2/ui/components/layout.templ`).
+    (`manmanv2/ui/components/workspace.templ`'s `ToastRegion`).
   - Use a persistent `alert` only for conditions that still hold, such as a
     misconfiguration.
 - **Loading.** Any request that can take over ~300ms shows `hx-indicator` on
@@ -309,9 +309,6 @@ is split as follows.
   - identical cards for every item.
 - **Allowed with a reason:** `font-mono` for actual machine values (IDs,
   addresses, hashes, code), never as a style for labels.
-- **Legacy:** manmanv2's uppercase table headers and gradient hero headers
-  (`HeroHeader`). Replace them with plain page headers when you touch the
-  page.
 
 ## Review checklist
 

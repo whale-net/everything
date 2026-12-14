@@ -62,7 +62,7 @@ func (f *fakeRedirectAPIClient) GetGame(ctx context.Context, in *manmanpb.GetGam
 	return &manmanpb.GetGameResponse{Game: f.game}, nil
 }
 
-// ListServers and ListGames back (*App).buildTemplLayoutData and
+// ListServers and ListGames back the page handlers and
 // handleWorkshopSearch respectively -- both reached by
 // TestRetainedWorkshopAndAPISessionsEndpoints_NotRedirected's "/workshop/search"
 // case below (task #2372's validation gap: retained pages must still
@@ -393,9 +393,6 @@ func TestRetainedWorkshopAndAPISessionsEndpoints_NotRedirected(t *testing.T) {
 		// absent, without ever reaching app.grpc.
 		{"/workshop/addon", http.StatusBadRequest},
 		{"/workshop/library-detail", http.StatusBadRequest},
-		{"/workshop/api/available-addons", http.StatusBadRequest},
-		{"/workshop/api/available-libraries", http.StatusBadRequest},
-		{"/workshop/api/presets-for-game", http.StatusBadRequest},
 		{"/workshop/batch-status", http.StatusBadRequest},
 		{"/api/sessions/historical-logs", http.StatusBadRequest},
 
@@ -410,8 +407,6 @@ func TestRetainedWorkshopAndAPISessionsEndpoints_NotRedirected(t *testing.T) {
 		{"/workshop/install", http.StatusMethodNotAllowed},
 		{"/workshop/remove", http.StatusMethodNotAllowed},
 		{"/workshop/reset", http.StatusMethodNotAllowed},
-		{"/workshop/fetch-metadata", http.StatusMethodNotAllowed},
-		{"/workshop/create-addon", http.StatusMethodNotAllowed},
 		{"/workshop/update-addon-details", http.StatusMethodNotAllowed},
 		{"/workshop/update-library", http.StatusMethodNotAllowed},
 		{"/workshop/delete-addon", http.StatusMethodNotAllowed},
@@ -578,5 +573,45 @@ func TestDashboardFragments_Retired(t *testing.T) {
 		if w := doRedirectGet(mux, path); w.Code != http.StatusNotFound {
 			t.Errorf("GET %s = %d, want 404", path, w.Code)
 		}
+	}
+}
+
+// Routes retired with the legacy layout redirect to the page that replaced
+// them: 301 for a GET, 303 for a stale form post, HX-Redirect for htmx.
+func TestLegacyLayoutRoutes_RedirectToSupersedingPage(t *testing.T) {
+	_, mux := newRedirectTestApp(t, &fakeRedirectAPIClient{})
+	cases := []struct{ method, path, want string }{
+		{http.MethodGet, "/docs/config-strategies", "/games"},
+		{http.MethodGet, "/backups/configs", "/backups?tab=schedules"},
+		{http.MethodGet, "/backups/configs/7/actions", "/backups?tab=schedules"},
+		{http.MethodPost, "/backups/configs/7/actions/reorder", "/backups?tab=schedules"},
+		{http.MethodGet, "/backups/trigger-form", "/backups"},
+		{http.MethodGet, "/games/3/overview", "/games/3"},
+		{http.MethodPost, "/games/3/overview/action", "/games/3"},
+		{http.MethodGet, "/games/3/configs/9/editor", "/games/3/configs/9"},
+		{http.MethodPost, "/games/3/configs/9/update-env", "/games/3/configs/9"},
+		{http.MethodGet, "/games/x/configs/9/editor", "/games"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			wantCode := http.StatusMovedPermanently
+			if tc.method != http.MethodGet {
+				wantCode = http.StatusSeeOther
+			}
+			if w.Code != wantCode || w.Header().Get("Location") != tc.want {
+				t.Fatalf("got %d Location %q, want %d %q", w.Code, w.Header().Get("Location"), wantCode, tc.want)
+			}
+
+			req = httptest.NewRequest(tc.method, tc.path, nil)
+			req.Header.Set("HX-Request", "true")
+			w = httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			if got := w.Header().Get("HX-Redirect"); got != tc.want {
+				t.Errorf("htmx: HX-Redirect = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

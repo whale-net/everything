@@ -35,8 +35,8 @@ const ThemeSwitcherStorageKey = "htmxui-theme"
 //   - on click, sets data-theme on <html> and writes the choice to
 //     localStorage.
 //
-// It deliberately never calls location.reload(). manmanv2's current
-// manmanv2/ui/components/layout.templ themeManagement() script reloads
+// It deliberately never calls location.reload(). manmanv2's retired
+// pre-htmxui themeManagement() script reloaded
 // the page after every theme change (worked around its Tailwind CDN
 // build needing a fresh stylesheet recompute); that reload behavior is
 // manmanv2-specific and must not carry forward into a shared component.

@@ -28,7 +28,7 @@ func configFixtureData() pages.ConfigPageData {
 	}
 	host01 := []pages.ConfigOverride{{SGCID: 101, ServerName: "host-01", Value: "true"}}
 	return pages.ConfigPageData{
-		Layout:  components.LayoutData{Title: "vanilla - Valheim", Active: "games", User: fixtureUser, Servers: gamesFixtureServers},
+		Layout:  components.PageMeta{Title: "vanilla - Valheim", User: fixtureUser},
 		Status:  &components.ShellStatus{RunningDeployments: 3, CrashedDeployments: 1},
 		Game:    game,
 		Config:  cfg,

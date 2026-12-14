@@ -10,7 +10,7 @@ import (
 
 // SessionDetailPageData drives the Session page: one session, read-only.
 type SessionDetailPageData struct {
-	Layout     components.LayoutData
+	Layout     components.PageMeta
 	Session    *manmanpb.Session
 	SGC        *manmanpb.ServerGameConfig
 	GameConfig *manmanpb.GameConfig

@@ -162,7 +162,7 @@ func TestEditorFrame_ConflictShowsWhoAndWhen(t *testing.T) {
 		CurrentContent: "port = 1234",
 	}
 	html := renderEditorFrame(t, d)
-	for _, want := range []string{"alice saved v8", "2026-12-01 10:30 UTC", "port = 1234"} {
+	for _, want := range []string{"alice saved v8", AbsoluteTime(d.Conflict.SavedAt), "port = 1234"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("conflict alert missing %q", want)
 		}
