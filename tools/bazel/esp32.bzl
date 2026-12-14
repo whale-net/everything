@@ -27,7 +27,7 @@ ESP32_COMPAT = [
     "//tools/firmware:cpu_xtensa",
 ]
 
-def esp32_firmware(name, srcs, deps = [], copts = [], flash_config = None, flash_name = "flash", reenrol_name = None, identity_generator = None, identity_data = [], **kwargs):
+def esp32_firmware(name, srcs, deps = [], copts = [], hardware_target = None, build_number = 0, flash_config = None, flash_name = "flash", reenrol_name = None, identity_generator = None, identity_data = [], **kwargs):
     """Creates {name}_lib, {name}_elf, {name}_bin, {name}_merged_bin, and :flash targets.
 
     Args:
@@ -35,6 +35,9 @@ def esp32_firmware(name, srcs, deps = [], copts = [], flash_config = None, flash
         srcs:         Source files (.cc / .cpp) containing setup() and loop().
         deps:         Additional cc_library dependencies.
         copts:        Extra compiler options forwarded to cc_library.
+        hardware_target: Static board name compiled into the image and reported
+                      to the server; independent of Bazel target names.
+        build_number: Build number compiled into the image (release overrides).
         flash_config: A flash config struct from tools/firmware/esp32/flash_config.bzl.
                       Defaults to ESP32_DIO_80M (DIO 80 MHz, 4 MB flash).
         reenrol_name: If set, also creates this full-erase re-enrol flash target
@@ -46,10 +49,17 @@ def esp32_firmware(name, srcs, deps = [], copts = [], flash_config = None, flash
     if flash_config == None:
         flash_config = ESP32_DIO_80M
 
+    if hardware_target == None:
+        hardware_target = "unspecified"
+
     cc_library(
         name = name + "_lib",
         srcs = srcs,
         copts = copts,
+        local_defines = [
+            'FIRMWARE_HARDWARE_TARGET=\\"%s\\"' % hardware_target,
+            "FIRMWARE_BUILD_NUMBER=%d" % build_number,
+        ],
         target_compatible_with = ESP32_COMPAT,
         deps = deps + [
             "@arduino_esp32//:core_lib",

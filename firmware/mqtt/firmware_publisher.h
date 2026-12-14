@@ -7,6 +7,7 @@
 //   leaflab/<device_id>/manifest          — DeviceManifest proto, retained
 //   leaflab/<device_id>/sensor/<name>     — SensorReading proto, each loop
 //   leaflab/<device_id>/config/ack        — DeviceConfigAck proto (on config push)
+//   leaflab/<device_id>/firmware/report   — FirmwareReport proto, after every connect
 //
 // Topics subscribed:
 //   leaflab/<device_id>/config            — DeviceConfig proto (from server)
@@ -26,6 +27,7 @@
 #include "firmware/config/config_applier.h"
 #include "firmware/config/config_store.h"
 #include "firmware/device_id/device_id.h"
+#include "firmware/mqtt/update_state.h"
 #include "firmware/network/network_manager.h"
 #include "firmware/proto/config.pb.h"
 #include "firmware/sensor/sensor.h"
@@ -46,6 +48,14 @@ class FirmwarePublisher {
   // Call once each time the network transitions to kReady.
   void OnConnect();
 
+  // Identity of the running image, reported after every connect. `state`
+  // supplies the persisted update result / mark / dev_ota; may be null.
+  void SetReportSource(uint64_t running_build, const char* hardware_target,
+                       IUpdateState* state);
+
+  // Record the applied config so its hash is reported ("none" until set).
+  void SetAppliedConfig(const firmware_DeviceConfig& cfg);
+
   // Read enabled sensors and publish SensorReading protos for valid readings.
   // Non-blocking. Call every loop() pass while kReady.
   void PublishReadings();
@@ -59,6 +69,7 @@ class FirmwarePublisher {
 
  private:
   void PublishManifest();
+  void PublishFirmwareReport();
   void PublishStatus(const char* status);
   void TrySubscriptions();
   void HandleConfigMessage(const uint8_t* payload, size_t length);
@@ -78,6 +89,12 @@ class FirmwarePublisher {
   firmware_DeviceConfig pending_config_ = firmware_DeviceConfig_init_zero;
 
   PendingReset pending_reset_ = PendingReset::kNone;
+
+  uint64_t      running_build_   = 0;
+  const char*   hardware_target_ = "";
+  IUpdateState* update_state_    = nullptr;
+  bool          has_config_hash_ = false;
+  uint8_t       config_hash_[32] = {};
 
   const IDeviceId& device_id_;
   NetworkManager&  net_;

@@ -15,6 +15,7 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 # Re-enrol from scratch (erases identity): //leaflab/sensorboard:flash_reenrol_from_scratch
 esp32_firmware(
     name = "sensorboard",
+    hardware_target = "esp32-elegoo",
     flash_config = ESP32_OTA_4MB_DIO_80M,
     reenrol_name = "flash_reenrol_from_scratch",
     identity_generator = "identity_image.py",
@@ -34,6 +35,7 @@ esp32_firmware(
         "//firmware/i2c:arduino_i2c_bus",
         "//firmware/i2c:tca9548a_bus",
         "//firmware/mqtt:firmware_publisher",
+        "//firmware/mqtt:nvs_update_state",
         "//firmware/network:esp32_platform",
         "@arduino_esp32//:Wire",
     ],

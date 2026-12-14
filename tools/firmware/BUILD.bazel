@@ -8,6 +8,7 @@ Adding a new board:
 """
 
 load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("//tools/firmware:pins.bzl", "board_pins_registry")
 
 package(default_visibility = ["//visibility:public"])
@@ -61,3 +62,26 @@ board_pins_registry(
 
 # Empty fallback for host builds (tests that don't target a specific board).
 cc_library(name = "no_board_pins")
+
+# Shared by the release build and the firmware cross-check test.
+py_library(
+    name = "trust_anchor_marker_lib",
+    srcs = ["trust_anchor_marker.py"],
+)
+
+py_binary(
+    name = "trust_anchor_marker",
+    srcs = ["trust_anchor_marker.py"],
+    main = "trust_anchor_marker.py",
+)
+
+py_test(
+    name = "trust_anchor_marker_test",
+    srcs = ["trust_anchor_marker_test.py"],
+    main = "trust_anchor_marker_test.py",
+    data = [
+        "//firmware/network:trust_anchor_marker_print",
+        "//firmware/network:trust_anchors.cc",
+    ],
+    deps = [":trust_anchor_marker_lib"],
+)
