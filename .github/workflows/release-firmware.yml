@@ -44,8 +44,36 @@ permissions:
   contents: read
 
 jobs:
+  # Fails fast on empty or malformed inputs, before the Environment-bound
+  # sign job can prompt a reviewer for approval.
+  validate:
+    name: Validate inputs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate
+        env:
+          APP: ${{ inputs.app }}
+          CHANNEL: ${{ inputs.channel }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          GIT_COMMIT: ${{ inputs.git_commit }}
+          IMAGE_ARTIFACT: ${{ inputs.image_artifact }}
+          HARDWARE_TARGET: ${{ inputs.hardware_target }}
+          STORAGE_BUCKET: ${{ inputs.storage_bucket }}
+          CLI_ARTIFACT: ${{ inputs.app_registry_cli_artifact }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$APP" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || fail "app must be <domain>/<app>, got '$APP'"
+          [[ "$CHANNEL" == "prod" || "$CHANNEL" == "dev" ]] || fail "channel must be prod or dev, got '$CHANNEL'"
+          [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] && (( ${#BUILD_NUMBER} <= 10 && BUILD_NUMBER <= 4294967295 )) || fail "build_number must be a positive u32, got '$BUILD_NUMBER'"
+          [[ "$GIT_COMMIT" =~ ^[0-9a-f]{7,40}$ ]] || fail "git_commit must be a hex SHA, got '$GIT_COMMIT'"
+          [[ -n "$IMAGE_ARTIFACT" ]] || fail "image_artifact is empty"
+          [[ -n "$HARDWARE_TARGET" ]] || fail "hardware_target is empty"
+          [[ -n "$STORAGE_BUCKET" ]] || fail "storage_bucket is empty"
+          [[ -n "$CLI_ARTIFACT" ]] || fail "app_registry_cli_artifact is empty"
+
   sign:
     name: Sign firmware
+    needs: validate
     if: inputs.channel != 'dev'
     runs-on: ubuntu-latest
     environment: firmware-signing
