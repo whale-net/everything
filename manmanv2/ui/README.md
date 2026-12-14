@@ -386,8 +386,9 @@ Settings blade are retired; their URLs redirect per [ROUTES.md](ROUTES.md).
 `pages/unsupported_controls_test.go` renders every row above and fails on
 any enabled control (text, `title` or `aria-label`) naming restore, wipe,
 copy, download, history, browse or "data left"; deferred operations must
-use `components.UnsupportedControl`. The connect-address copy button is the
-one listed exception. `pages/operations_reachable_test.go` checks every
+use `components.UnsupportedControl`. The connect-address copy button and a
+backup run's snapshot Download (`data-backup-download`) are the listed
+exceptions. `pages/operations_reachable_test.go` checks every
 pre-M10 operation (create game/config/deployment, deploy, start/stop/
 restart, back up now, run an action) still has a control on an M10 page.
 

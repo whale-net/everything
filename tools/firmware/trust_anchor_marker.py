@@ -34,6 +34,11 @@ def roots_from_cc(text):
     return roots
 
 
+def keys_from_cc(text):
+    """Non-empty provisioned signing-key PEMs from signing_keys.cc, in slot order."""
+    return [k for k in roots_from_cc(text) if k]
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("trust_anchors_cc")

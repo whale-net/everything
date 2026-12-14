@@ -37,6 +37,8 @@ esp32_firmware(
         "//firmware/mqtt:firmware_publisher",
         "//firmware/mqtt:nvs_update_state",
         "//firmware/network:esp32_platform",
+        "//firmware/network:tls_gate",
+        "//firmware/ota:esp32_ota",
         "@arduino_esp32//:Wire",
     ],
 )

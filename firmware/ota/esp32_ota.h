@@ -1,0 +1,40 @@
+#pragma once
+
+// ESP32 OTA client: download the offered image over verified TLS into the
+// inactive slot, verify, restart into it, and confirm or roll back after boot.
+// Device-only; the decision logic lives in updater.h (host-tested).
+
+#include <cstdint>
+
+namespace firmware::ota {
+
+class Esp32Ota {
+ public:
+  // `hardware_target` is the board's compiled-in static target name.
+  explicit Esp32Ota(const char* hardware_target) : target_(hardware_target) {}
+
+  // Call once from setup(); detects whether this boot is a pending-verify
+  // image and starts the 5-minute window.
+  void OnBoot(uint32_t now_ms);
+
+  // Progress signals for the deferred mark-valid.
+  void NoteClockSet() { clock_ = true; }
+  void NoteTokenObtained() { token_ = true; }
+  void NoteBrokerConnected() { broker_ = true; }
+
+  // Call from loop(): confirms the running image or rolls back at the deadline.
+  void Tick(uint32_t now_ms);
+
+  // Handles the offer object of a token response; restarts on install.
+  // dev-update mode is read only from local NVS, never from the offer.
+  void HandleOffer(const char* offer_json);
+
+ private:
+  const char* target_;
+  bool pending_ = false;
+  bool clock_ = false, token_ = false, broker_ = false;
+  uint32_t boot_ms_ = 0;
+  bool decided_ = false;
+};
+
+}  // namespace firmware::ota

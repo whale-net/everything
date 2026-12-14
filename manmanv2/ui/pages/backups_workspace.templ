@@ -124,8 +124,7 @@ templ BackupsWorkspacePage(data BackupsWorkspaceData) {
 }
 
 // BackupRunDetailPane is the selected run's detail beside the runs list.
-// Restore and snapshot download are deferred and render only as
-// UnsupportedControl.
+// Restore is deferred and renders only as UnsupportedControl.
 templ BackupRunDetailPane(data BackupRunDetailData) {
 	<aside id="backup-run-detail-pane" class="card bg-base-100 border border-base-300 lg:w-96" data-backup-run-detail-pane>
 		<div class="card-body gap-3 text-sm">
@@ -170,7 +169,7 @@ templ BackupRunDetailPane(data BackupRunDetailData) {
 				}
 			</div>
 			<div class="card-actions flex-wrap gap-2">
-				@components.UnsupportedControl("Download")
+				@backupRunDownloadControl(data.Backup)
 				@components.UnsupportedControl("Restore to deployment")
 			</div>
 		</div>
@@ -222,4 +221,27 @@ templ backupScheduleRow(item *manmanpb.BackupConfigListItem) {
 			<a href={ templ.SafeURL(backupScheduleEditorURL(item)) } class="btn btn-ghost btn-xs">Edit in volumes editor</a>
 		</td>
 	</tr>
+}
+
+// backupRunDownloadControl links a completed run's snapshot download, or
+// shows Download disabled with the reason it is unavailable.
+templ backupRunDownloadControl(backup *manmanpb.Backup) {
+	if reason := backupRunDownloadUnavailable(backup); reason == "" {
+		<a href={ templ.SafeURL(fmt.Sprintf("/backups/runs/%d/download", backup.BackupId)) } class="btn btn-sm btn-ghost" data-backup-download>Download</a>
+	} else {
+		<button type="button" class="btn btn-sm btn-ghost" disabled aria-disabled="true" title={ reason } data-backup-download>Download</button>
+	}
+}
+
+// backupRunDownloadUnavailable is why a run has no snapshot to download,
+// or "" when it can be downloaded.
+func backupRunDownloadUnavailable(backup *manmanpb.Backup) string {
+	if backup.Status == "completed" && backup.S3Url != "" {
+		return ""
+	}
+	_, _, reason := backupRunS3State(backup)
+	if reason == "" || backup.S3Url != "" {
+		return "Only completed runs can be downloaded."
+	}
+	return reason
 }

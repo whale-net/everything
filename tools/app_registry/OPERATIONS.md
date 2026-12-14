@@ -807,6 +807,24 @@ promoted `tools-release_helper_go` / `tools-app-registry` version resolves
 (`app-registry artifacts` / `ResolveBinaryURL` returns a URL per platform), and
 re-running reports `backfilled=0`. Run in dev before prod.
 
+## Backfilling published binaries into CAS
+
+Copies each published binary platform's legacy object (bare or prefixed layout) to its content-addressed key and records the blob and version reference. Legacy objects are never modified or deleted; `checksums.txt` has no platform row and is not backfilled.
+
+Run the `//tools/app_registry/backfill:backfill_bin` target with:
+
+- `BACKFILL_MODE=cas`
+- `PG_DATABASE_URL`
+- `RELEASE_TOOLS_S3_BUCKET`, `_ENDPOINT`, `_REGION`, `_ACCESS_KEY`, `_SECRET_KEY` (the registry's own storage credential)
+
+Each row's object is hashed and compared to `binary_platform.sha256`. A mismatch, missing object or write error is logged at ERROR, counted as failed, and skipped. The run ends with one INFO line:
+
+    backfill cas finished migrated=N skipped=N failed=N
+
+The process exits non-zero when `failed` > 0.
+
+Re-running is safe: rows that already have a blob reference are skipped, an existing blob is not re-uploaded, and an interrupted run resumes where it stopped. Do not remove the legacy read fallback or `RELEASE_TOOLS_S3_*` credentials until a run reports `failed=0`.
+
 ## Related
 
 - [DEPLOY.md](DEPLOY.md) — first-time setup: Keycloak clients, GitHub

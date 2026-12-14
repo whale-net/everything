@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "firmware/network/sha256.h"
+#include "firmware/network/signing_keys.h"
 #include "firmware/network/trust_anchors.h"
 
 namespace firmware::network {
@@ -43,8 +44,13 @@ bool CompiledTrustAnchorMarker(char* out, size_t cap) {
   const char* roots[kTrustAnchorCount];
   const TrustAnchor* a = TrustAnchors();
   for (size_t i = 0; i < kTrustAnchorCount; ++i) roots[i] = a[i].pem;
-  // OTA signing keys are not compiled in yet; the list is empty.
-  MarkerInput in{roots, kTrustAnchorCount, nullptr, 0};
+  // Provisioned signing keys only; empty slots are skipped.
+  const char* keys[kSigningKeyCount];
+  size_t nkeys = 0;
+  for (size_t i = 0; i < kSigningKeyCount; ++i) {
+    if (SigningKey(i)[0] != '\0') keys[nkeys++] = SigningKey(i);
+  }
+  MarkerInput in{roots, kTrustAnchorCount, keys, nkeys};
   return ComputeTrustAnchorMarker(in, out, cap);
 }
 

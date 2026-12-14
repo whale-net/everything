@@ -27,7 +27,10 @@ class MarkerTest(unittest.TestCase):
         with open(_rloc("firmware/network/trust_anchors.cc")) as f:
             roots = tam.roots_from_cc(f.read())
         self.assertEqual(len(roots), 2)
-        self.assertEqual(self._fw(), tam.marker(roots))
+        with open(_rloc("firmware/network/signing_keys.cc")) as f:
+            keys = tam.keys_from_cc(f.read())
+        self.assertEqual(len(keys), 1)  # dev key; prod slots unprovisioned
+        self.assertEqual(self._fw(), tam.marker(roots, keys))
         self.assertEqual(len(self._fw()), tam.HEX_LEN)
 
     def test_changed_root_changes_marker(self):

@@ -23,6 +23,9 @@ Board-agnostic C++ libraries for embedded sensor applications. All libraries com
 **Understanding the MQTT pipeline:**
 → [README.md § MQTTWriter](README.md#mqttwriter-firmwaremqttmqtt_writerh)
 
+**OTA receive path (signing, accept/reject, rollback):**
+→ [ota/README.md](ota/README.md)
+
 ## Related Docs
 
 - [tools/firmware/README.md](../tools/firmware/README.md) — Build toolchain, esp32_firmware() macro, flashing

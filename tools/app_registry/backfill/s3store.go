@@ -18,3 +18,9 @@ func (s S3Store) Download(ctx context.Context, key string) ([]byte, error) {
 }
 
 func (S3Store) IsNotFound(err error) bool { return s3.IsNoSuchKey(err) }
+
+// Upload writes data to key (CAS copy target).
+func (s S3Store) Upload(ctx context.Context, key string, data []byte) error {
+	_, err := s.Client.Upload(ctx, key, data, nil)
+	return err
+}

@@ -52,6 +52,7 @@ go_test(
         "binary_read_test.go",
         "blob_sweeper_test.go",
         "blob_test.go",
+        "resolve_cas_test.go",
         "chart_hermeticity_test.go",
         "environment_test.go",
         "list_builds_test.go",

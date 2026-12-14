@@ -50,6 +50,16 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if os.Getenv("BACKFILL_MODE") == "cas" {
+		cres, err := backfill.RunCAS(ctx, reg.Artifacts(), backfill.S3Store{Client: client}, targets)
+		if err != nil {
+			return err
+		}
+		if cres.Failed > 0 {
+			return fmt.Errorf("cas backfill: %d rows failed", cres.Failed)
+		}
+		return nil
+	}
 	res, err := backfill.Run(ctx, reg.Artifacts(), backfill.S3Store{Client: client}, targets)
 	slog.Info("backfill finished", "targets", len(targets), "backfilled", res.Backfilled, "skipped", res.Skipped, "missing", res.Missing)
 	return err

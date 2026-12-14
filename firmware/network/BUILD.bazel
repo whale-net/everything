@@ -104,6 +104,12 @@ cc_test(
 )
 
 cc_library(
+    name = "signing_keys",
+    srcs = ["signing_keys.cc"],
+    hdrs = ["signing_keys.h"],
+)
+
+cc_library(
     name = "sha256",
     hdrs = ["sha256.h"],
 )
@@ -115,6 +121,7 @@ cc_library(
     hdrs = ["trust_anchor_marker.h"],
     deps = [
         ":sha256",
+        ":signing_keys",
         ":trust_anchors",
     ],
 )
@@ -125,4 +132,7 @@ cc_binary(
     deps = [":trust_anchor_marker"],
 )
 
-exports_files(["trust_anchors.cc"])
+exports_files([
+    "signing_keys.cc",
+    "trust_anchors.cc",
+])

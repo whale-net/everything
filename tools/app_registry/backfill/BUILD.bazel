@@ -4,6 +4,7 @@ go_library(
     name = "backfill",
     srcs = [
         "backfill.go",
+        "cas.go",
         "s3store.go",
         "targets.go",
     ],
@@ -29,7 +30,10 @@ go_binary(
 
 go_test(
     name = "backfill_test",
-    srcs = ["backfill_test.go"],
+    srcs = [
+        "backfill_test.go",
+        "cas_test.go",
+    ],
     embed = [":backfill"],
     deps = [
         "//tools/app_registry/server/repository",
