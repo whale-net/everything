@@ -1,0 +1,28 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+
+# Page fixtures live one-per-page in fixtures_<page>.go and register
+# themselves via init(); the glob means a page task adds only its own file.
+go_library(
+    name = "screenshot_lib",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    importpath = "github.com/whale-net/everything/manmanv2/ui/screenshot",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//libs/go/htmxbase",
+        "//libs/go/htmxui",
+        "//manmanv2/protos:manmanpb",
+        "//manmanv2/ui/components",
+        "//manmanv2/ui/pages",
+        "@com_github_a_h_templ//:templ",
+    ],
+)
+
+# bazel run //manmanv2/ui/screenshot -- <page-key> [--out DIR]
+go_binary(
+    name = "screenshot",
+    embed = [":screenshot_lib"],
+    visibility = ["//visibility:public"],
+)
