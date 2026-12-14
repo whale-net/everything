@@ -256,6 +256,9 @@ func (f *FakeAppRegistryClient) SetChartArgoApplicationNameOverride(ctx context.
 
 // FakeArtifactRegistryClient is an in-memory test implementation of pb.ArtifactRegistryClient.
 type FakeArtifactRegistryClient struct {
+	// Embedded so RPCs the release helper never calls (e.g. blob uploads) need no stub.
+	pb.ArtifactRegistryClient
+
 	RecordBuildFn           func(ctx context.Context, in *pb.RecordBuildRequest, opts ...grpc.CallOption) (*pb.RecordBuildResponse, error)
 	RecordBuildLogFn        func(ctx context.Context, in *pb.RecordBuildLogRequest, opts ...grpc.CallOption) (*pb.RecordBuildLogResponse, error)
 	RecordArtifactFn        func(ctx context.Context, in *pb.RecordArtifactRequest, opts ...grpc.CallOption) (*pb.RecordArtifactResponse, error)

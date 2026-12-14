@@ -24,6 +24,13 @@ templ_library(
     ],
 )
 
+# Raw .templ sources, scanned as data by //manmanv2/ui/pages:legacy_lint_test.
+filegroup(
+    name = "templ_srcs",
+    srcs = glob(["*.templ"]),
+    visibility = ["//manmanv2/ui:__subpackages__"],
+)
+
 # Chrome migration guards (#1007, FR5/FR6/FR1a): Layout()'s adoption of
 # htmxui.Shell/htmxui.ThemeSwitcher still reaches manmanv2's own nav, server
 # selector, and logout affordance through the FR1a slots; OLED is reachable

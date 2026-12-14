@@ -239,6 +239,18 @@ func (c *Client) Download(ctx context.Context, key string) ([]byte, error) {
 	return data, nil
 }
 
+// Open returns a streaming reader over the object at key. The caller closes it.
+func (c *Client) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	result, err := c.s3Client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(c.bucket),
+		Key:    aws.String(key),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to open S3 object: %w", err)
+	}
+	return result.Body, nil
+}
+
 // Delete deletes an object from S3
 func (c *Client) Delete(ctx context.Context, key string) error {
 	_, err := c.s3Client.DeleteObject(ctx, &s3.DeleteObjectInput{
@@ -418,6 +430,32 @@ func (c *Client) List(ctx context.Context, prefix string) ([]string, error) {
 		}
 	}
 	return keys, nil
+}
+
+// ObjectInfo is an object key with its last-modified time.
+type ObjectInfo struct {
+	Key          string
+	LastModified time.Time
+}
+
+// ListObjects returns every object under prefix with its last-modified time,
+// following pagination.
+func (c *Client) ListObjects(ctx context.Context, prefix string) ([]ObjectInfo, error) {
+	var out []ObjectInfo
+	p := s3.NewListObjectsV2Paginator(c.s3Client, &s3.ListObjectsV2Input{
+		Bucket: aws.String(c.bucket),
+		Prefix: aws.String(prefix),
+	})
+	for p.HasMorePages() {
+		page, err := p.NextPage(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to list S3 objects under %q: %w", prefix, err)
+		}
+		for _, o := range page.Contents {
+			out = append(out, ObjectInfo{Key: aws.ToString(o.Key), LastModified: aws.ToTime(o.LastModified)})
+		}
+	}
+	return out, nil
 }
 
 // Append appends data to an existing S3 object

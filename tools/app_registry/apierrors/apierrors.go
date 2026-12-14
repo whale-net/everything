@@ -31,3 +31,8 @@ const ErrorDomain = "app-registry.whale-net"
 // that gap is an accepted tradeoff rather than something release.yml patches
 // over itself.
 const ReasonOwnerNotReconciled = "APP_REGISTRY_OWNER_NOT_RECONCILED"
+
+// ReasonDigestMismatch identifies CommitBlobUpload's failure when the stored
+// object's SHA-256 or size differs from the declaration; the object is
+// deleted. Distinct from every other commit failure.
+const ReasonDigestMismatch = "APP_REGISTRY_BLOB_DIGEST_MISMATCH"
