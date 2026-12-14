@@ -1,6 +1,6 @@
 """Network state machine (Wi-Fi + MQTT)."""
 
-load("@rules_cc//cc:defs.bzl", "cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -102,3 +102,27 @@ cc_test(
         "@pigweed//pw_unit_test:logging_main",
     ],
 )
+
+cc_library(
+    name = "sha256",
+    hdrs = ["sha256.h"],
+)
+
+# Trust-anchor marker; tools/firmware:trust_anchor_marker.py is the host twin.
+cc_library(
+    name = "trust_anchor_marker",
+    srcs = ["trust_anchor_marker.cc"],
+    hdrs = ["trust_anchor_marker.h"],
+    deps = [
+        ":sha256",
+        ":trust_anchors",
+    ],
+)
+
+cc_binary(
+    name = "trust_anchor_marker_print",
+    srcs = ["trust_anchor_marker_print.cc"],
+    deps = [":trust_anchor_marker"],
+)
+
+exports_files(["trust_anchors.cc"])

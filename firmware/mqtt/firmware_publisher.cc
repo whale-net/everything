@@ -8,6 +8,9 @@
 
 #include <Arduino.h>
 
+#include "firmware/mqtt/firmware_report.h"
+#include "firmware/network/sha256.h"
+#include "firmware/network/trust_anchor_marker.h"
 #include "firmware/proto/config.pb.h"
 #include "firmware/proto/firmware.pb.h"
 #include "firmware/sensor/sensor.h"
@@ -41,6 +44,7 @@ void FirmwarePublisher::OnConnect() {
     TrySubscriptions();
     PublishStatus("online");
     PublishManifest();
+    PublishFirmwareReport();
 }
 
 void FirmwarePublisher::TrySubscriptions() {
@@ -135,6 +139,59 @@ void FirmwarePublisher::PublishManifest() {
     }
 }
 
+void FirmwarePublisher::SetReportSource(uint64_t running_build,
+                                        const char* hardware_target,
+                                        IUpdateState* state) {
+    running_build_   = running_build;
+    hardware_target_ = hardware_target;
+    update_state_    = state;
+}
+
+void FirmwarePublisher::SetAppliedConfig(const firmware_DeviceConfig& cfg) {
+    uint8_t buf[firmware_DeviceConfig_size];
+    pb_ostream_t stream = pb_ostream_from_buffer(buf, sizeof(buf));
+    if (!pb_encode(&stream, firmware_DeviceConfig_fields, &cfg)) {
+        has_config_hash_ = false;
+        return;
+    }
+    network::Sha256 h;
+    h.Update(buf, stream.bytes_written);
+    h.Final(config_hash_);
+    has_config_hash_ = true;
+}
+
+void FirmwarePublisher::PublishFirmwareReport() {
+    char marker[network::kMarkerHexLen + 1] = {};
+    network::CompiledTrustAnchorMarker(marker, sizeof(marker));
+
+    UpdateStateSnapshot st;
+    if (update_state_ != nullptr) st = update_state_->Load();
+
+    ReportInputs in;
+    in.running_build        = running_build_;
+    in.hardware_target      = hardware_target_;
+    in.trust_anchor_marker  = marker;
+    in.anti_rollback_mark   = st.anti_rollback_mark;
+    in.dev_ota              = st.dev_ota;
+    in.last_update_result   = st.last_result;
+    in.update_reason        = st.reason;
+    in.config_hash          = has_config_hash_ ? config_hash_ : nullptr;
+    in.mqtt_username        = net_.mqtt_user();
+
+    uint8_t buf[firmware_FirmwareReport_size];
+    size_t n = 0;
+    if (!EncodeFirmwareReport(in, buf, sizeof(buf), &n)) {
+        PW_LOG_ERROR("FirmwarePublisher: firmware report encode failed");
+        return;
+    }
+
+    pw::StringBuffer<kTopicBufSize> topic;
+    topic << "leaflab/" << device_id_.Get() << "/firmware/report";
+    if (!net_.Publish(topic.c_str(), buf, n).ok()) {
+        PW_LOG_WARN("FirmwarePublisher: firmware report publish failed");
+    }
+}
+
 void FirmwarePublisher::PublishStatus(const char* status) {
     pw::StringBuffer<kTopicBufSize> topic;
     topic << "leaflab/" << device_id_.Get() << "/status";
@@ -224,6 +281,7 @@ FirmwarePublisher::PendingReset FirmwarePublisher::ProcessPending() {
         if (config_store_ && !config_store_->Save(pending_config_).ok()) {
             PW_LOG_ERROR("FirmwarePublisher: failed to persist config to NVS");
         }
+        SetAppliedConfig(pending_config_);
         PublishManifest();
         PublishConfigAck(pending_config_.version, true, "");
         PW_LOG_INFO("FirmwarePublisher: config v%" PRIu64 " applied",
