@@ -271,8 +271,6 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/boards", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoards)))
 	// handleBoardDetail (#1503: FR6, FR7) -- every sensor on one board.
 	mux.HandleFunc("/boards/{board_id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoardDetail)))
-	// handleClaimBoard (#1765: FR1, FR2) -- the Claim button's POST target.
-	mux.HandleFunc("POST /boards/{board_id}/claim", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleClaimBoard)))
 	// handleRenameBoard (#1767: FR3) -- owner-only inline board rename,
 	// re-renders the "#board-header" fragment via HTMX.
 	mux.HandleFunc("POST /enrolment-codes", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateEnrolmentCode)))

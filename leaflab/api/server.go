@@ -77,9 +77,6 @@ type repositoryStore interface {
 	ListSensorDetailsForBoard(ctx context.Context, boardID int64) ([]SensorDetailRow, error)
 	SensorExists(ctx context.Context, sensorID int64) (bool, error)
 	GetSensorReadingHistory(ctx context.Context, sensorID int64, from, to time.Time) (*SensorReadingHistory, error)
-	// ClaimBoard is ClaimBoard's own write path (FR1, FR2, NFR2) -- see
-	// repository.go's doc comment for the race-safety argument.
-	ClaimBoard(ctx context.Context, boardID, leaflabUserID int64) error
 	// The following five methods back the admin ownership screen (#1777:
 	// FR11-FR14) -- ListOwnedBoards, ReassignBoardOwner, ClearBoardOwner,
 	// LeafLabUserExists, and ListUsers.
@@ -230,8 +227,7 @@ func boardNameOrEmpty(name *string) string {
 
 // authorizeBoardWrite returns nil iff the caller is boardID's current
 // owner. Returns codes.PermissionDenied both for a different owner AND for
-// an unowned board (FR6) -- ClaimBoard is the sole write path that does not
-// call this helper. Consults no role information: FR5 has no admin
+// an unowned board (FR6). Consults no role information: FR5 has no admin
 // exception here.
 func (s *LeafLabAPIServer) authorizeBoardWrite(ctx context.Context, boardID int64) (callerUserID int64, err error) {
 	callerUserID, err = s.callerUserID(ctx)
@@ -672,48 +668,6 @@ func (s *LeafLabAPIServer) GetSensorReadingHistory(ctx context.Context, req *pb.
 		"capped", history.Capped,
 	)
 	return resp, nil
-}
-
-// ClaimBoard opens ownership of an unowned board for the calling user (FR1,
-// FR2). Deliberately does not call authorizeBoardWrite: that helper denies
-// writes to an unowned board, and claiming an unowned board is exactly the
-// one write FR6 carves out as the explicit exception to that rule.
-//
-// Any signed-in user may claim -- no role required, no prior relationship
-// to the board required. callerUserID (not callerUserIDForRead) is used
-// here on purpose: a claim is a write, so a caller with no leaflab_user row
-// is codes.PermissionDenied, not silently treated as "no owner" the way a
-// read-side caller would be.
-//
-// The board-exists check and the claim are two separate statements, not one
-// transaction: NFR2's race is between two *claims*, which
-// idx_board_owner_history_current (013_ownership.up.sql) resolves at the
-// INSERT itself regardless of what this handler did beforehand. This
-// existence check only distinguishes codes.NotFound from
-// codes.FailedPrecondition for an unknown board_id -- it does not, and does
-// not need to, participate in the race.
-func (s *LeafLabAPIServer) ClaimBoard(ctx context.Context, req *pb.ClaimBoardRequest) (*pb.ClaimBoardResponse, error) {
-	callerUserID, err := s.callerUserID(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	if _, err := s.repo.GetBoardIdentity(ctx, req.BoardId); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, status.Errorf(codes.NotFound, "board %d not found", req.BoardId)
-		}
-		return nil, status.Errorf(codes.Internal, "get board identity: %v", err)
-	}
-
-	if err := s.repo.ClaimBoard(ctx, req.BoardId, callerUserID); err != nil {
-		if errors.Is(err, ErrBoardAlreadyOwned) {
-			return nil, status.Errorf(codes.FailedPrecondition, "board %d is already owned", req.BoardId)
-		}
-		return nil, status.Errorf(codes.Internal, "claim board: %v", err)
-	}
-
-	s.logger.Info("board claimed", "board_id", req.BoardId, "leaflab_user_id", callerUserID)
-	return &pb.ClaimBoardResponse{}, nil
 }
 
 // CreateEnrolmentCode issues a one-time enrolment code to any signed-in user.

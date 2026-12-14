@@ -35,11 +35,6 @@ service LeafLabAPI {
   // shape.
   rpc GetSensorReadingHistory(GetSensorReadingHistoryRequest) returns (GetSensorReadingHistoryResponse);
 
-  // Claim an unowned board for the calling user (FR1, FR2). The "already
-  // owned" case is a codes.FailedPrecondition status, not a response field —
-  // there is no success flag to ignore.
-  rpc ClaimBoard(ClaimBoardRequest) returns (ClaimBoardResponse);
-
   // Issue a one-time enrolment code for the calling user. The code is
   // returned once and only its hash is stored.
   rpc CreateEnrolmentCode(CreateEnrolmentCodeRequest) returns (CreateEnrolmentCodeResponse);
@@ -324,12 +319,6 @@ message LeafLabUser {
   string preferred_username = 3;
   string email = 4;
 }
-
-message ClaimBoardRequest {
-  int64 board_id = 1;
-}
-
-message ClaimBoardResponse {}
 
 message CreateEnrolmentCodeRequest {}
 
