@@ -151,6 +151,29 @@ const executionSchema = `
 		UNIQUE(field_id, value)
 	);
 
+	-- Scope versioning and config overlay (migration 050): action writes
+	-- bump the owner's scope version in the same transaction.
+	CREATE TABLE action_scope_versions (
+		definition_level VARCHAR(50) NOT NULL,
+		entity_id BIGINT NOT NULL,
+		version BIGINT NOT NULL CHECK (version > 0),
+		saved_by TEXT NOT NULL,
+		saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		snapshot JSONB NOT NULL,
+		reason TEXT,
+		PRIMARY KEY (definition_level, entity_id, version)
+	);
+
+	CREATE TABLE game_config_action_overlays (
+		config_id BIGINT NOT NULL REFERENCES game_configs(config_id) ON DELETE CASCADE,
+		action_id BIGINT NOT NULL REFERENCES action_definitions(action_id),
+		hidden BOOLEAN NOT NULL DEFAULT FALSE,
+		display_order INT,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (config_id, action_id)
+	);
+
 	CREATE TABLE action_executions (
 		execution_id BIGSERIAL PRIMARY KEY,
 		-- CASCADE: this file must work on the pre-037 stack (hard DELETE)

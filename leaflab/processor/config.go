@@ -10,13 +10,17 @@ type Config struct {
 	RabbitMQURL string
 	QueueName   string
 	DatabaseURL string // PG_DATABASE_URL — postgres://user:pass@host:5432/dbname
+	// SharedMQTTUsername is the legacy shared broker user; reports from any
+	// other username are recorded as the board's own login.
+	SharedMQTTUsername string
 }
 
 func LoadConfig() (*Config, error) {
 	cfg := &Config{
-		RabbitMQURL: getEnv("RABBITMQ_URL", ""),
-		QueueName:   getEnv("QUEUE_NAME", "leaflab-processor"),
-		DatabaseURL: getEnv("PG_DATABASE_URL", ""),
+		RabbitMQURL:        getEnv("RABBITMQ_URL", ""),
+		QueueName:          getEnv("QUEUE_NAME", "leaflab-processor"),
+		DatabaseURL:        getEnv("PG_DATABASE_URL", ""),
+		SharedMQTTUsername: getEnv("SHARED_MQTT_USERNAME", "rabbit"),
 	}
 
 	if cfg.RabbitMQURL == "" {

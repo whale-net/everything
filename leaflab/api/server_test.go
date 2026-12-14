@@ -132,6 +132,8 @@ type fakeRepository struct {
 	// exactly like a fresh leaflab_user_role table would report.
 	admins map[int64]bool
 
+	issuedCodes []issuedCode
+
 	insertedConfigs []insertedConfig
 	nextVersion     int64
 
@@ -631,6 +633,18 @@ func (f *fakeRepository) ListSensorRegionsForBoard(_ context.Context, boardID in
 // fake mirrors the real method's shape without re-implementing the CTE.
 func (f *fakeRepository) GetRegionTree(_ context.Context, rootRegionID int64) ([]RegionTreeRow, error) {
 	return f.regionTreeRows[rootRegionID], nil
+}
+
+// CreateEnrolmentCode records the issue and returns a fixed fake code.
+func (f *fakeRepository) CreateEnrolmentCode(_ context.Context, kind string, issuerUserID int64, boardID *int64) (string, time.Time, error) {
+	f.issuedCodes = append(f.issuedCodes, issuedCode{kind: kind, issuer: issuerUserID, boardID: boardID})
+	return "ABCDE-FGHJK", time.Now().Add(15 * time.Minute), nil
+}
+
+type issuedCode struct {
+	kind    string
+	issuer  int64
+	boardID *int64
 }
 
 // fakePublisher is an in-memory configPublisher double: Publish always

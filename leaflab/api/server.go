@@ -15,6 +15,7 @@ import (
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/configcompose"
+	"github.com/whale-net/everything/leaflab/enrolment"
 	"github.com/whale-net/everything/libs/go/grpcauth"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -123,6 +124,9 @@ type repositoryStore interface {
 	// GetRegionTree backs GetRegionTree (#2316: FR6 tree view with
 	// drill-down). Read-only; see repository.GetRegionTree.
 	GetRegionTree(ctx context.Context, rootRegionID int64) ([]RegionTreeRow, error)
+	// CreateEnrolmentCode stores a new code's hash and returns the plaintext
+	// (shown once) and its expiry. boardID is set only for kind "repair".
+	CreateEnrolmentCode(ctx context.Context, kind string, issuerUserID int64, boardID *int64) (string, time.Time, error)
 }
 
 // configPublisher is the one *rmq.Publisher method PushDeviceConfig calls,
@@ -710,6 +714,43 @@ func (s *LeafLabAPIServer) ClaimBoard(ctx context.Context, req *pb.ClaimBoardReq
 
 	s.logger.Info("board claimed", "board_id", req.BoardId, "leaflab_user_id", callerUserID)
 	return &pb.ClaimBoardResponse{}, nil
+}
+
+// CreateEnrolmentCode issues a one-time enrolment code to any signed-in user.
+// The code is returned in the response only; it is never logged.
+func (s *LeafLabAPIServer) CreateEnrolmentCode(ctx context.Context, _ *pb.CreateEnrolmentCodeRequest) (*pb.CreateEnrolmentCodeResponse, error) {
+	callerUserID, err := s.callerUserID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	code, expires, err := s.repo.CreateEnrolmentCode(ctx, enrolment.KindEnrol, callerUserID, nil)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "create enrolment code failed")
+	}
+	s.logger.Info("enrolment code issued", "leaflab_user_id", callerUserID, "kind", enrolment.KindEnrol)
+	return &pb.CreateEnrolmentCodeResponse{Code: code, ExpiresAt: timestamppb.New(expires)}, nil
+}
+
+// CreateRepairCode issues a re-pair code for a board the caller currently
+// owns; any other caller (including for an unowned board) is refused.
+func (s *LeafLabAPIServer) CreateRepairCode(ctx context.Context, req *pb.CreateRepairCodeRequest) (*pb.CreateRepairCodeResponse, error) {
+	if _, err := s.repo.GetBoardIdentity(ctx, req.BoardId); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, status.Errorf(codes.NotFound, "board %d not found", req.BoardId)
+		}
+		return nil, status.Errorf(codes.Internal, "get board identity: %v", err)
+	}
+	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
+	if err != nil {
+		return nil, err
+	}
+	boardID := req.BoardId
+	code, expires, err := s.repo.CreateEnrolmentCode(ctx, enrolment.KindRepair, callerUserID, &boardID)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "create re-pair code failed")
+	}
+	s.logger.Info("re-pair code issued", "leaflab_user_id", callerUserID, "board_id", boardID, "kind", enrolment.KindRepair)
+	return &pb.CreateRepairCodeResponse{Code: code, ExpiresAt: timestamppb.New(expires)}, nil
 }
 
 // RenameBoard renames a board the calling user owns (FR3). The write goes

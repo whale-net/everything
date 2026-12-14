@@ -1,0 +1,209 @@
+syntax = "proto3";
+
+package manman.v1;
+
+option go_package = "github.com/whale-net/everything/manmanv2/protos;manmanpb";
+
+import "manmanv2/protos/messages.proto";
+
+// ============================================================================
+// Scope save/load RPCs (atomic list save with optimistic concurrency)
+// ============================================================================
+//
+// A scope is one editor's whole list: the patches of one file at one level,
+// the volumes of one config, or the actions of one owner. Every scope carries
+// a version:
+//   - Get returns the scope's current version; a scope never saved reports 0.
+//   - Save takes expected_version and the full list, and diffs it against the
+//     stored list in one transaction. Items with an id are updated, items
+//     without one are created, and stored items absent from the list are
+//     soft-deleted.
+//   - A save that changes anything increments the version by exactly 1.
+//   - A no-op save (submitted list equals the stored list) writes nothing and
+//     returns the unchanged version.
+//   - expected_version != current version: FAILED_PRECONDITION carrying a
+//     ScopeConflict status detail; nothing is written.
+//   - Validation failure: INVALID_ARGUMENT carrying a google.rpc.BadRequest
+//     status detail whose field_violations name the offending item
+//     (e.g. "patches[2].volume_id"); nothing is written.
+
+// ScopeConflict is the FAILED_PRECONDITION status detail of a Save whose
+// expected_version is stale. It carries the current scope so the client can
+// build a merge without a second read.
+message ScopeConflict {
+  int64 current_version = 1;
+  string saved_by = 2;  // Who saved current_version
+  int64 saved_at = 3;  // Unix timestamp of current_version's save
+  oneof current_content {
+    ConfigurationPatchScope patch_scope = 4;
+    GameConfigVolumeScope volume_scope = 5;
+    ActionScope action_scope = 6;
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Configuration patch scope: all patches of one file (strategy) at one level.
+// ----------------------------------------------------------------------------
+
+message ScopedConfigurationPatch {
+  int64 patch_id = 1;  // 0 = create
+  string patch_content = 2;  // Preserved byte for byte, including whitespace
+  string patch_format = 3;  // Empty = the strategy type's default
+  int32 patch_order = 4;  // Application order within the scope (lower first)
+  bool disabled = 5;  // Kept in the scope but skipped by the renderer
+  string label = 6;
+  int64 volume_id = 7;  // Target volume; 0 = none. All patches of a scope must agree.
+  string path_override = 8;  // Target path relative to the volume; empty = strategy default
+}
+
+message ConfigurationPatchScope {
+  int64 strategy_id = 1;
+  string level = 2;  // "game_config" | "server_game_config"
+  int64 entity_id = 3;  // config_id or server_game_config_id per level
+  int64 version = 4;
+  repeated ScopedConfigurationPatch patches = 5;
+}
+
+message GetConfigurationPatchScopeRequest {
+  int64 strategy_id = 1;
+  string level = 2;  // "game_config" | "server_game_config"
+  int64 entity_id = 3;
+}
+
+message GetConfigurationPatchScopeResponse {
+  ConfigurationPatchScope scope = 1;
+}
+
+message SaveConfigurationPatchScopeRequest {
+  int64 strategy_id = 1;
+  string level = 2;  // "game_config" | "server_game_config"
+  int64 entity_id = 3;
+  int64 expected_version = 4;
+  repeated ScopedConfigurationPatch patches = 5;  // The full list, not a delta
+}
+
+message SaveConfigurationPatchScopeResponse {
+  ConfigurationPatchScope scope = 1;  // As stored, with the resulting version
+  // Non-blocking findings, e.g. a patch key absent from the strategy's base
+  // template. The save succeeded.
+  repeated string warnings = 2;
+}
+
+// ----------------------------------------------------------------------------
+// GameConfig volume scope: all volumes of one config.
+// ----------------------------------------------------------------------------
+
+// VolumeDataChoice acknowledges what happens to a volume's data when its
+// identity (name or bind/named type) changes.
+enum VolumeDataChoice {
+  VOLUME_DATA_CHOICE_UNSPECIFIED = 0;
+  // Each deployment uses a new, empty location; the old data stays on the
+  // host and is not cleaned up.
+  VOLUME_DATA_CHOICE_START_EMPTY = 1;
+  // Copy the old data to the new location. Deferred: rejected with
+  // INVALID_ARGUMENT until supported.
+  VOLUME_DATA_CHOICE_MOVE = 2;
+}
+
+// VolumeIdentityAck is required on a saved volume whose name or volume_type
+// changes; without it the save is rejected with INVALID_ARGUMENT.
+message VolumeIdentityAck {
+  VolumeDataChoice data_choice = 1;
+}
+
+// ScopedBackupSchedule is a volume's backup schedule; unset = no schedule.
+message ScopedBackupSchedule {
+  int64 backup_config_id = 1;  // 0 = create
+  int32 cadence_minutes = 2;
+  string backup_path = 3;
+  bool enabled = 4;
+  repeated int64 pre_backup_action_ids = 5;  // Run in this order before each backup
+}
+
+message ScopedGameConfigVolume {
+  int64 volume_id = 1;  // 0 = create
+  string name = 2;
+  string description = 3;
+  string volume_type = 4;  // "bind" | "named"
+  string container_path = 5;
+  string host_subpath = 6;
+  bool read_only = 7;
+  ScopedBackupSchedule backup = 8;
+  // Request-only acknowledgements; never set on reads.
+  VolumeIdentityAck identity_ack = 9;
+  // Acknowledges that creating a volume with a deleted volume's name
+  // reattaches that volume's existing data. Required in that case.
+  bool reattach_ack = 10;
+}
+
+message GameConfigVolumeScope {
+  int64 game_config_id = 1;
+  int64 version = 2;
+  repeated ScopedGameConfigVolume volumes = 3;
+}
+
+message GetGameConfigVolumeScopeRequest {
+  int64 game_config_id = 1;
+}
+
+message GetGameConfigVolumeScopeResponse {
+  GameConfigVolumeScope scope = 1;
+}
+
+message SaveGameConfigVolumeScopeRequest {
+  int64 game_config_id = 1;
+  int64 expected_version = 2;
+  repeated ScopedGameConfigVolume volumes = 3;  // The full list, not a delta
+}
+
+message SaveGameConfigVolumeScopeResponse {
+  GameConfigVolumeScope scope = 1;  // As stored, with the resulting version
+}
+
+// ----------------------------------------------------------------------------
+// Action scope: the action list of one owner (game or config).
+// ----------------------------------------------------------------------------
+
+// InheritedActionOverlay is a config's view of one inherited game action.
+// Only valid at level "game_config".
+message InheritedActionOverlay {
+  int64 game_action_id = 1;
+  ActionDefinition game_action = 2;  // Read-only: the inherited game action
+  bool hidden = 3;  // Omit from this config's sessions
+  // Replaces the game action of the same name for this config; unset = none.
+  ActionDefinition override_action = 4;
+  int32 display_order = 5;  // Shares one ordering with own_actions
+}
+
+message ActionScope {
+  string level = 1;  // "game" | "game_config"
+  int64 entity_id = 2;  // game_id or config_id per level
+  int64 version = 3;
+  // Actions defined at this level, with input fields and options.
+  // action_id 0 = create; display_order orders them with inherited overlays.
+  repeated ActionDefinition own_actions = 4;
+  repeated InheritedActionOverlay inherited = 5;  // Empty at level "game"
+}
+
+message GetActionScopeRequest {
+  string level = 1;  // "game" | "game_config"
+  int64 entity_id = 2;
+}
+
+message GetActionScopeResponse {
+  ActionScope scope = 1;
+}
+
+// Hiding or deleting an action a volume uses as a pre-backup step is rejected
+// with INVALID_ARGUMENT naming those volumes.
+message SaveActionScopeRequest {
+  string level = 1;  // "game" | "game_config"
+  int64 entity_id = 2;
+  int64 expected_version = 3;
+  repeated ActionDefinition own_actions = 4;  // The full list, not a delta
+  repeated InheritedActionOverlay inherited = 5;  // game_action is ignored on save
+}
+
+message SaveActionScopeResponse {
+  ActionScope scope = 1;  // As stored, with the resulting version
+}

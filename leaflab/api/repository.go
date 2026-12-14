@@ -14,6 +14,7 @@ import (
 	firmwarepb "github.com/whale-net/everything/firmware/proto"
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	"github.com/whale-net/everything/leaflab/configcompose"
+	"github.com/whale-net/everything/leaflab/enrolment"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -499,6 +500,12 @@ func (r *Repository) ClaimBoard(ctx context.Context, boardID, leaflabUserID int6
 		return fmt.Errorf("claim board %d for user %d: %w", boardID, leaflabUserID, err)
 	}
 	return nil
+}
+
+// CreateEnrolmentCode stores a hashed one-time code (see package enrolment)
+// and returns the plaintext once, with its expiry.
+func (r *Repository) CreateEnrolmentCode(ctx context.Context, kind string, issuerUserID int64, boardID *int64) (string, time.Time, error) {
+	return enrolment.Issue(ctx, r.db, kind, issuerUserID, boardID, time.Now())
 }
 
 // GetCurrentBoardOwner returns the leaflab_user_id of a board's current

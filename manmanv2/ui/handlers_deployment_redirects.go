@@ -11,11 +11,9 @@ import (
 // two pages FR16 retires -- the deployment list at "/sgc/" and the SGC
 // detail page at "/sgc/<id>" -- are what M5's Games page (#2270, #2272)
 // fully replaced, so neither renders anything of its own anymore: both
-// permanently redirect to the equivalent new view (NFR8). "/deployments"
-// and "/deployments/<id>" (A3) are the new deployment-first names for those
-// same two retired pages and carry identical behaviour -- registered
-// separately so a bookmark or runbook written against either name resolves
-// the same way.
+// permanently redirect to the equivalent new view (NFR8). The bare
+// "/deployments" list alias redirects the same way; "/deployments/<id>"
+// renders the Deployment page.
 //
 // Do not add a third code path here: A2 is explicit that the three
 // non-page "/sgc/..." routes (add-library, remove-library,
@@ -31,19 +29,31 @@ func (app *App) handleDeploymentsListRedirect(w http.ResponseWriter, r *http.Req
 	http.Redirect(w, r, "/games", http.StatusMovedPermanently)
 }
 
-// handleDeploymentDetailRedirectRoute is "/deployments/"'s handler: it
-// parses the deployment (ServerGameConfig) id out of the path and defers to
-// handleSGCDetailRedirect below -- the same lookup-and-redirect "/sgc/<id>"
-// uses via handleSGCRoutes (main.go). A bare "/deployments/" with no id
-// segment falls back to the list redirect, mirroring handleSGCRoutes' own
-// bare-"/sgc/" case.
-func (app *App) handleDeploymentDetailRedirectRoute(w http.ResponseWriter, r *http.Request) {
+// handleDeploymentRoutes is "/deployments/"'s handler: "/deployments/<id>"
+// renders the Deployment page (handlers_deployment_page.go), its POST
+// sub-routes are env/override, env/revert and backup; a bare
+// "/deployments/" falls back to the list redirect.
+func (app *App) handleDeploymentRoutes(w http.ResponseWriter, r *http.Request) {
 	pathParts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	if len(pathParts) < 2 || pathParts[1] == "" {
 		app.handleDeploymentsListRedirect(w, r)
 		return
 	}
-	app.handleSGCDetailRedirect(w, r, pathParts[1])
+	switch {
+	case len(pathParts) == 2:
+		app.handleDeploymentPage(w, r, pathParts[1])
+		return
+	case len(pathParts) == 3 && pathParts[2] == "backup":
+		app.handleDeploymentBackupNow(w, r, pathParts[1])
+		return
+	case len(pathParts) == 4 && pathParts[2] == "env" && pathParts[3] == "override":
+		app.handleDeploymentEnvOverride(w, r, pathParts[1])
+		return
+	case len(pathParts) == 4 && pathParts[2] == "env" && pathParts[3] == "revert":
+		app.handleDeploymentEnvRevert(w, r, pathParts[1])
+		return
+	}
+	http.NotFound(w, r)
 }
 
 // handleSGCDetailRedirect retires the "/sgc/<id>" SGC detail page (FR16,

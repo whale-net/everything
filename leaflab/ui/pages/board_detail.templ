@@ -85,6 +85,11 @@ templ BoardDetail(data components.LayoutData, resp *leaflabapipb.GetBoardDetailR
 				<span>{ claimErr }</span>
 			</div>
 		}
+		if resp.GetOwnedByCaller() {
+			<div class="mb-4">
+				@CodePanel("repair-code-panel", fmt.Sprintf("/boards/%d/repair-code", resp.GetBoardId()), "Re-pair this board (create re-pair code)", "", "", "")
+			</div>
+		}
 		@BoardRegionCard(resp.GetBoardId(), resp.GetOwnedByCaller(), boardDetailRecordedRegionID(resp), resp.GetRecordedRegionName(), allRegions, regionNudge, regionErr)
 		if loadErr != nil {
 			<div role="alert" class="alert alert-error shadow-md">
