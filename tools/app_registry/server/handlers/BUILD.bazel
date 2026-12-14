@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "app.go",
         "artifact.go",
+        "blob.go",
         "chart_hermeticity.go",
         "convert.go",
         "environment.go",

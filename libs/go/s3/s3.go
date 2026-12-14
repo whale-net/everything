@@ -239,6 +239,18 @@ func (c *Client) Download(ctx context.Context, key string) ([]byte, error) {
 	return data, nil
 }
 
+// Open returns a streaming reader over the object at key. The caller closes it.
+func (c *Client) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	result, err := c.s3Client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(c.bucket),
+		Key:    aws.String(key),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to open S3 object: %w", err)
+	}
+	return result.Body, nil
+}
+
 // Delete deletes an object from S3
 func (c *Client) Delete(ctx context.Context, key string) error {
 	_, err := c.s3Client.DeleteObject(ctx, &s3.DeleteObjectInput{
