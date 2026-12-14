@@ -30,13 +30,6 @@ import (
 //     e.g. "danger" onto a neutral/success colour is a silent operator-
 //     facing defect (FR7's explicit "do not silently re-map a danger
 //     state to a neutral badge" rule) with no compile-time signal.
-//
-// Also guarded: the Danger Zone sections (sgc_detail/game_detail) deliberately did NOT
-// adopt htmxui.Confirm -- collapsing their existing Alpine x-show
-// click-to-reveal-then-confirm gate into Confirm's always-visible
-// single-submit shape would itself be an observable behavior change,
-// which FR7 forbids (see be60c947's commit message and each file's
-// Danger Zone comment).
 
 func renderPage(t *testing.T, c templ.Component) string {
 	t.Helper()

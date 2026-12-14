@@ -309,9 +309,6 @@ is split as follows.
   - identical cards for every item.
 - **Allowed with a reason:** `font-mono` for actual machine values (IDs,
   addresses, hashes, code), never as a style for labels.
-- **Legacy:** manmanv2's uppercase table headers and gradient hero headers
-  (`HeroHeader`). Replace them with plain page headers when you touch the
-  page.
 
 ## Review checklist
 
