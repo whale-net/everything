@@ -531,7 +531,7 @@ func ReleaseWorkflow(ctx workflow.Context, in ReleaseWorkflowInput) (ReleaseWork
 		return recordFailure(ctx, in, fmt.Errorf("poll build: %w", err))
 	}
 	if !buildStatus.Succeeded {
-		return recordFailure(ctx, in, fmt.Errorf("build did not succeed: %s", buildStatus.Detail))
+		return recordBuildFailure(ctx, in, buildStatus.Detail)
 	}
 
 	// Issue #928: the merged build job (buildRef) only built and pushed
@@ -620,6 +620,51 @@ func recordFailure(ctx workflow.Context, in ReleaseWorkflowInput, cause error) (
 	return result, cause
 }
 
+// Firmware signing-gate reasons: the Environment gate ending the sign job
+// is reported through the notify detail, and surfaces on the target as one
+// of these phrases.
+const (
+	GateReasonRejected = "rejected"
+	GateReasonTimedOut = "timed out"
+)
+
+// firmwareGateReason classifies a failed build's notify detail as a
+// signing-gate rejection or wait-limit timeout; "" when it is neither.
+func firmwareGateReason(detail string) string {
+	d := strings.ToLower(detail)
+	switch {
+	case strings.Contains(d, "rejected"):
+		return GateReasonRejected
+	case strings.Contains(d, "timed out"), strings.Contains(d, "timed_out"), strings.Contains(d, "timeout"), strings.Contains(d, "expired"):
+		return GateReasonTimedOut
+	}
+	return ""
+}
+
+// recordBuildFailure fails every target for an unsuccessful build. A
+// firmware target whose sign gate was rejected or timed out carries that
+// reason; nothing is finalized or recorded on this path.
+func recordBuildFailure(ctx workflow.Context, in ReleaseWorkflowInput, detail string) (ReleaseWorkflowResult, error) {
+	cause := fmt.Errorf("build did not succeed: %s", detail)
+	reason := firmwareGateReason(detail)
+	result := ReleaseWorkflowResult{ReleaseRunID: in.ReleaseRunID}
+	for _, t := range in.Targets {
+		d := cause.Error()
+		if t.Kind == repository.ArtifactKindFirmware && reason != "" {
+			d = fmt.Sprintf("firmware signing %s: %s", reason, detail)
+		}
+		// Best-effort: must not mask the build failure itself.
+		_ = recordTargetState(ctx, in.ReleaseRunID, t, repository.ReleaseRunTargetStateFailed, "", d)
+		result.Targets = append(result.Targets, ReleaseTargetResult{
+			OwnerFullName: t.OwnerFullName,
+			Kind:          t.Kind,
+			State:         repository.ReleaseRunTargetStateFailed,
+			ErrorDetail:   d,
+		})
+	}
+	return result, cause
+}
+
 // digestOverrides builds DispatchBuild's digestOverrides map from
 // in.Targets, keyed by ReleaseTarget.key().
 func digestOverrides(targets []ReleaseTarget) map[string]string {
@@ -695,6 +740,10 @@ func awaitBuildCompletion(ctx workflow.Context, releaseRunID, buildID string, ta
 	// arrives instead of letting a pointless poll keep running.
 	pollCtx, cancelPoll := workflow.WithCancel(workflow.WithActivityOptions(ctx, pollBuildActivityOptions))
 	pollFuture := workflow.ExecuteActivity(pollCtx, ActivityPollBuild, ref)
+	// A release run can legitimately outlast one poll activity's retry
+	// budget (a firmware sign job waiting on Environment approval for
+	// days), so a poll that merely timed out is restarted rather than
+	// treated as the build's outcome: the workflow imposes no wait limit.
 	signalCh := workflow.GetSignalChannel(ctx, SignalBuildCompleted)
 	progressCh := workflow.GetSignalChannel(ctx, SignalTargetProgress)
 	logger := workflow.GetLogger(ctx)
@@ -706,6 +755,11 @@ func awaitBuildCompletion(ctx workflow.Context, releaseRunID, buildID string, ta
 		sel := workflow.NewSelector(ctx)
 		sel.AddFuture(pollFuture, func(f workflow.Future) {
 			if gerr := f.Get(ctx, &status); gerr != nil {
+				if temporal.IsTimeoutError(gerr) {
+					logger.Info("poll build timed out; restarting poll", "release_run_id", releaseRunID)
+					pollFuture = workflow.ExecuteActivity(pollCtx, ActivityPollBuild, ref)
+					return
+				}
 				statusErr = gerr
 			}
 			decided = true
