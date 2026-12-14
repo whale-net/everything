@@ -65,3 +65,15 @@ func TestRequireAuthenticated(t *testing.T) {
 		t.Fatalf("expected any authenticated principal (even with no roles) to pass, got %v", err)
 	}
 }
+
+func TestRequireAny(t *testing.T) {
+	if err := RequireAny(ctxWithRoles(RoleFirmwarePublisher), RoleBuilder, RoleFirmwarePublisher); err != nil {
+		t.Fatalf("any-of match: %v", err)
+	}
+	if status.Code(RequireAny(ctxWithRoles(RoleAdmin), RoleBuilder, RoleFirmwarePublisher)) != codes.PermissionDenied {
+		t.Fatal("expected PermissionDenied")
+	}
+	if status.Code(RequireAny(context.Background(), RoleBuilder)) != codes.Unauthenticated {
+		t.Fatal("expected Unauthenticated")
+	}
+}

@@ -64,7 +64,7 @@ func (s *ArtifactServer) blobs() (BlobStore, error) {
 // RequestBlobUpload returns a fresh presigned PUT for the digest's CAS key,
 // or exists=true with no URL when the blob is already stored.
 func (s *ArtifactServer) RequestBlobUpload(ctx context.Context, req *pb.RequestBlobUploadRequest) (*pb.RequestBlobUploadResponse, error) {
-	if err := auth.Require(ctx, auth.RoleBuilder); err != nil {
+	if err := auth.RequireAny(ctx, auth.RoleBuilder, auth.RoleFirmwarePublisher); err != nil {
 		return nil, err
 	}
 	key, err := repository.CASKey(req.Digest)
@@ -93,7 +93,7 @@ func (s *ArtifactServer) RequestBlobUpload(ctx context.Context, req *pb.RequestB
 // CommitBlobUpload recomputes the stored object's SHA-256 and size; on a
 // mismatch it deletes the object and fails with ReasonDigestMismatch.
 func (s *ArtifactServer) CommitBlobUpload(ctx context.Context, req *pb.CommitBlobUploadRequest) (*pb.CommitBlobUploadResponse, error) {
-	if err := auth.Require(ctx, auth.RoleBuilder); err != nil {
+	if err := auth.RequireAny(ctx, auth.RoleBuilder, auth.RoleFirmwarePublisher); err != nil {
 		return nil, err
 	}
 	key, err := repository.CASKey(req.Digest)
