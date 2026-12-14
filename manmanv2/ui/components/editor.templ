@@ -13,6 +13,9 @@ templ EditorFrame(data EditorFrameData) {
 		hx-swap="outerHTML"
 		novalidate
 	>
+		// First submit in the form, so Enter in a field saves instead of
+		// pressing the first add/move/remove op button.
+		<button type="submit" hidden tabindex="-1" aria-hidden="true" data-editor-default-submit></button>
 		<input type="hidden" name="expected_version" value={ strconv.FormatInt(data.Version, 10) }/>
 		if data.Conflict != nil {
 			@ConflictAlert(*data.Conflict)
@@ -20,7 +23,10 @@ templ EditorFrame(data EditorFrameData) {
 		if data.SaveError != "" {
 			@SaveFailedAlert(data.SaveError)
 		}
-		@ValidationErrors(data.Errors, data.Warnings)
+		if !data.IsDirty() {
+			@ValidationErrors(data.Errors, nil)
+		}
+		@ValidationErrors(nil, data.Warnings)
 		<div data-editor-bar-slot>
 			if data.IsDirty() {
 				@UnsavedBar(data)
@@ -39,14 +45,18 @@ templ EditorFrame(data EditorFrameData) {
 	</form>
 }
 
-// UnsavedBar shows the pending change count with Discard and Save.
+// UnsavedBar shows the pending change count with Discard and Save. With
+// blocking errors it turns red and lists them, as the one save-state bar.
 templ UnsavedBar(data EditorFrameData) {
-	<div data-editor-unsaved-bar class="flex flex-wrap items-center gap-3 rounded-box border border-warning bg-warning/10 px-3 py-2 mb-4 text-sm">
+	<div data-editor-unsaved-bar class={ unsavedBarClass(data) }>
 		<span class="badge badge-sm badge-soft badge-warning">Unsaved</span>
 		<span>
 			<span class="font-medium" data-editor-change-count>{ data.ChangeLabel() }</span>
-			<span class="text-base-content/70">since v{ strconv.FormatInt(data.Version, 10) }. Saves together, or not at all.</span>
+			<span class="text-base-content/70">{ data.SinceLabel() } Saves together, or not at all.</span>
 		</span>
+		if data.HasBlockingErrors() {
+			<span class="text-error" data-editor-bar-errors>{ data.FixLabel() }</span>
+		}
 		<div class="ml-auto flex gap-2">
 			if data.DiscardURL != "" {
 				<button
@@ -60,6 +70,18 @@ templ UnsavedBar(data EditorFrameData) {
 			}
 			<button type="submit" class="btn btn-sm btn-success" data-editor-save disabled?={ data.HasBlockingErrors() }>Save changes</button>
 		</div>
+		if data.HasBlockingErrors() {
+			<ul class="basis-full list-disc ml-5" data-editor-validation-errors>
+				for _, e := range data.Errors {
+					<li>
+						if e.Field != "" {
+							<span class="font-mono">{ e.Field }</span>: 
+						}
+						{ e.Message }
+					</li>
+				}
+			</ul>
+		}
 	</div>
 }
 

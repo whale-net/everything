@@ -597,6 +597,10 @@ func (app *App) handleGameConfigDetail(w http.ResponseWriter, r *http.Request, g
 		case "update-env":
 			app.handleGameConfigUpdateEnv(w, r, gameIDStr, configIDStr)
 			return
+		case "settings":
+			// Config page settings editor; see handlers_config_page.go.
+			app.handleConfigSettings(w, r, gameIDStr, configIDStr)
+			return
 		case "delete":
 			app.handleGameConfigDelete(w, r, gameIDStr, configIDStr)
 			return
@@ -699,13 +703,19 @@ func (app *App) handleGameConfigDeploy(w http.ResponseWriter, r *http.Request, g
 		return
 	}
 
-	// The Games tree keeps the user in place and shows the outcome there.
+	// The Games tree and the Config page keep the user in place and show
+	// the outcome there.
 	fromTree := isGamesTreeAction(r)
+	fromConfigPage := r.FormValue("from") == "config-page"
 	configSel := pages.TreeSelection{Kind: components.LevelConfig, ID: configID}
 
 	serverIDStr := strings.TrimSpace(r.FormValue("server_id"))
 	serverID, err := strconv.ParseInt(serverIDStr, 10, 64)
 	if err != nil || serverID <= 0 {
+		if fromConfigPage {
+			writeHTMXError(w, r, http.StatusBadRequest, "Pick a server to deploy to.")
+			return
+		}
 		if fromTree {
 			app.renderGamesTreeWithSelection(w, r, configSel, "", "Pick a server to deploy to.")
 			return
@@ -726,6 +736,10 @@ func (app *App) handleGameConfigDeploy(w http.ResponseWriter, r *http.Request, g
 
 	ctx := r.Context()
 	sgc, err := app.grpc.DeployGameConfig(ctx, serverID, configID, portBindings)
+	if fromConfigPage {
+		app.finishConfigPageDeploy(w, r, gameID, configID, sgc, err)
+		return
+	}
 	if fromTree {
 		if err != nil {
 			log.Printf("Error deploying game config %d to server %d from the games tree: %v", configID, serverID, err)
@@ -915,10 +929,14 @@ func (app *App) handleGameConfigCreate(w http.ResponseWriter, r *http.Request, g
 	ctx := r.Context()
 	
 	// Parse form data
-	name := r.FormValue("name")
-	image := r.FormValue("image")
+	name := strings.TrimSpace(r.FormValue("name"))
+	image := strings.TrimSpace(r.FormValue("image"))
 	argsTemplate := r.FormValue("args_template")
-	
+	if name == "" || image == "" {
+		writeHTMXError(w, r, http.StatusBadRequest, "Name and image are required.")
+		return
+	}
+
 	req := &manmanpb.CreateGameConfigRequest{
 		GameId:        gameID,
 		Name:          name,
@@ -930,7 +948,7 @@ func (app *App) handleGameConfigCreate(w http.ResponseWriter, r *http.Request, g
 	config, err := app.grpc.CreateGameConfig(ctx, req)
 	if err != nil {
 		log.Printf("Error creating config: %v", err)
-		http.Error(w, "Failed to create config", http.StatusInternalServerError)
+		writeHTMXError(w, r, httpStatusForError(err), actionErrorMessage(err, "create this config"))
 		return
 	}
 	
