@@ -15,6 +15,9 @@ go_library(
         "patch.go",
         "pending_restart.go",
         "repository.go",
+        "scope_action.go",
+        "scope_save.go",
+        "scope_version.go",
         "server.go",
         "server_capability.go",
         "server_port.go",
@@ -84,6 +87,7 @@ go_test(
 go_test(
     name = "postgres_test",
     srcs = [
+        "scope_diff_test.go",
         "server_port_test.go",
         "server_test.go",
         "workshop_addon_property_test.go",
@@ -91,7 +95,10 @@ go_test(
         "workshop_library_property_test.go",
     ],
     embed = [":postgres"],
-    deps = ["//manmanv2/models"],
+    deps = [
+        "//manmanv2/api/repository",
+        "//manmanv2/models",
+    ],
 )
 
 # Real-Postgres coverage for the FR6 action edit round-trip (task #2091,
@@ -105,7 +112,12 @@ go_test(
     name = "action_integration_test",
     size = "large",
     timeout = "long",
-    srcs = ["action_integration_test.go"],
+    srcs = [
+        "action_integration_test.go",
+        "action_scope_integration_test.go",
+        "migrations_harness_integration_test.go",
+        "scope_fixture_integration_test.go",
+    ],
     embed = [":postgres"],
     gotags = ["integration"],
     tags = [
@@ -118,8 +130,12 @@ go_test(
     ],
     deps = [
         "//libs/go/dbtest",
+        "//libs/go/migrate",
+        "//manmanv2/api/repository",
+        "//manmanv2/migrate/schema",
         "//manmanv2/models",
         "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_jackc_pgx_v5//stdlib",
     ],
 )
 
@@ -170,7 +186,12 @@ go_test(
     name = "backup_config_actions_integration_test",
     size = "large",
     timeout = "long",
-    srcs = ["backup_config_actions_integration_test.go"],
+    srcs = [
+        "backup_config_actions_integration_test.go",
+        "backup_effective_actions_integration_test.go",
+        "migrations_harness_integration_test.go",
+        "scope_fixture_integration_test.go",
+    ],
     embed = [":postgres"],
     gotags = ["integration"],
     tags = [
@@ -183,7 +204,12 @@ go_test(
     ],
     deps = [
         "//libs/go/dbtest",
+        "//libs/go/migrate",
+        "//manmanv2/api/repository",
+        "//manmanv2/migrate/schema",
+        "//manmanv2/models",
         "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_jackc_pgx_v5//stdlib",
     ],
 )
 
@@ -614,6 +640,8 @@ go_test(
     srcs = [
         "gameconfigvolume_integration_test.go",
         "migrations_harness_integration_test.go",
+        "scope_fixture_integration_test.go",
+        "volume_scope_integration_test.go",
     ],
     embed = [":postgres"],
     gotags = ["integration"],
@@ -628,6 +656,7 @@ go_test(
     deps = [
         "//libs/go/dbtest",
         "//libs/go/migrate",
+        "//manmanv2/api/repository",
         "//manmanv2/migrate/schema",
         "//manmanv2/models",
         "@com_github_jackc_pgx_v5//pgxpool",
@@ -759,6 +788,8 @@ go_test(
     srcs = [
         "configuration_patch_integration_test.go",
         "migrations_harness_integration_test.go",
+        "patch_scope_integration_test.go",
+        "scope_fixture_integration_test.go",
     ],
     embed = [":postgres"],
     gotags = ["integration"],
@@ -773,6 +804,7 @@ go_test(
     deps = [
         "//libs/go/dbtest",
         "//libs/go/migrate",
+        "//manmanv2/api/repository",
         "//manmanv2/migrate/schema",
         "//manmanv2/models",
         "@com_github_jackc_pgx_v5//pgxpool",
@@ -839,5 +871,42 @@ go_test(
     deps = [
         "//manmanv2/api/repository",
         "@com_github_jackc_pgx_v5//pgxpool",
+    ],
+)
+
+# Real-Postgres coverage for soft delete through the patch, volume and action
+# scope editors (SAVE_SAFETY.md test plan #6): deleted_at is set, reads hide
+# the row, the row is kept, and a deleted volume's name reattaches it.
+#
+# Run it explicitly (requires a working Docker daemon):
+#   bazel test //manmanv2/api/repository/postgres:soft_delete_restore_integration_test --test_output=all
+go_test(
+    # keep
+    name = "soft_delete_restore_integration_test",
+    size = "large",
+    timeout = "long",
+    srcs = [
+        "migrations_harness_integration_test.go",
+        "scope_fixture_integration_test.go",
+        "soft_delete_restore_integration_test.go",
+    ],
+    embed = [":postgres"],
+    gotags = ["integration"],
+    tags = [
+        "external",
+        "integration",
+        "manual",
+        "no-cache",
+        "no-sandbox",
+        "requires-network",
+    ],
+    deps = [
+        "//libs/go/dbtest",
+        "//libs/go/migrate",
+        "//manmanv2/api/repository",
+        "//manmanv2/migrate/schema",
+        "//manmanv2/models",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_jackc_pgx_v5//stdlib",
     ],
 )
