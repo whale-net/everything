@@ -380,6 +380,45 @@ func TestActivities_RecordTargetState_DefensiveNoOpOnContradictingTerminalState(
 	require.Equal(t, repository.ReleaseRunTargetStateSucceeded, targets[0].State, "the first terminal write must stick")
 }
 
+func TestActivities_RecordTargetState_AwaitingApprovalThenBuildingThenSucceeded(t *testing.T) {
+	repo := newTestRegistry(t)
+	run, _ := createTestReleaseRun(t, repo, []repository.ReleaseRunTarget{
+		{OwnerFullName: "demo-widget", Kind: repository.ArtifactKindImage},
+	})
+	a := &Activities{Registry: repo}
+	target := ReleaseTarget{OwnerFullName: "demo-widget", Kind: repository.ArtifactKindImage}
+	ctx := context.Background()
+	state := func() repository.ReleaseRunTargetState {
+		_, targets, err := repo.ReleaseRuns().GetReleaseRun(ctx, run.ReleaseRunID)
+		require.NoError(t, err)
+		return targets[0].State
+	}
+
+	require.NoError(t, a.RecordTargetState(ctx, run.ReleaseRunID, target, repository.ReleaseRunTargetStateAwaitingApproval, "", ""))
+	require.Equal(t, repository.ReleaseRunTargetStateAwaitingApproval, state())
+
+	require.NoError(t, a.RecordTargetState(ctx, run.ReleaseRunID, target, repository.ReleaseRunTargetStateBuilding, "", ""))
+	require.Equal(t, repository.ReleaseRunTargetStateBuilding, state())
+
+	require.NoError(t, a.RecordTargetState(ctx, run.ReleaseRunID, target, repository.ReleaseRunTargetStateSucceeded, "b1", ""))
+	require.Equal(t, repository.ReleaseRunTargetStateSucceeded, state())
+}
+
+func TestActivities_RecordTargetState_AwaitingApprovalThenFailed(t *testing.T) {
+	repo := newTestRegistry(t)
+	run, _ := createTestReleaseRun(t, repo, []repository.ReleaseRunTarget{
+		{OwnerFullName: "demo-widget", Kind: repository.ArtifactKindImage},
+	})
+	a := &Activities{Registry: repo}
+	target := ReleaseTarget{OwnerFullName: "demo-widget", Kind: repository.ArtifactKindImage}
+	ctx := context.Background()
+	require.NoError(t, a.RecordTargetState(ctx, run.ReleaseRunID, target, repository.ReleaseRunTargetStateAwaitingApproval, "", ""))
+	require.NoError(t, a.RecordTargetState(ctx, run.ReleaseRunID, target, repository.ReleaseRunTargetStateFailed, "", "rejected"))
+	_, targets, err := repo.ReleaseRuns().GetReleaseRun(ctx, run.ReleaseRunID)
+	require.NoError(t, err)
+	require.Equal(t, repository.ReleaseRunTargetStateFailed, targets[0].State)
+}
+
 // --- RecordTargetState publish (FR7, issue #1702) ---
 
 // TestActivities_RecordTargetState_PublishesOncePerLandedWrite drives a

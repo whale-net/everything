@@ -158,6 +158,7 @@ func TestReleaseRunTargetStateBadge_ExactLabelAndClassPerValue(t *testing.T) {
 	}{
 		{pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_QUEUED, "Queued", "badge-neutral"},
 		{pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_BUILDING, "Building", "badge-info"},
+		{pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_AWAITING_APPROVAL, "Awaiting approval", "badge-warning"},
 		{pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_PUBLISHING, "Publishing", "badge-info"},
 		{pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_RECORDING, "Recording", "badge-info"},
 		{pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_SUCCEEDED, "Succeeded", "badge-success"},
