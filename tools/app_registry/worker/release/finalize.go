@@ -988,10 +988,12 @@ func (a *Activities) publishPlanBinaries(ctx context.Context, releaseRunID strin
 
 		if buildID != "" {
 			a.recordTargetStateBestEffort(ctx, releaseRunID, target, repository.ReleaseRunTargetStateRecording, buildID)
-			if err := a.recordBinaryArtifact(ctx, bin, version, buildID, checksumsData, plats, refs); err != nil {
+			effective, err := a.recordBinaryArtifact(ctx, bin, version, buildID, checksumsData, plats, refs)
+			if err != nil {
 				fail(fmt.Sprintf("%s: record published artifact in App Registry: %v", fullName, err))
 				continue
 			}
+			version = effective
 		}
 		workerLog.Info("binary published", "target", fullName, "version", version, "platforms", len(plats))
 		finalizeTargets[key] = FinalizeTargetOutcome{EffectiveVersion: version}
@@ -1003,16 +1005,20 @@ func (a *Activities) publishPlanBinaries(ctx context.Context, releaseRunID strin
 // publishing to published and stores the storage prefix and one platform row
 // per platform. artifact.digest is a hash of checksums.txt; per-platform
 // SHA-256s live only in the platform rows.
-func (a *Activities) recordBinaryArtifact(ctx context.Context, bin PlanBinary, version, buildID string, checksumsData []byte, plats []repository.BinaryPlatform, refs []*pb.ArtifactBlobRef) error {
+//
+// A rebuild whose checksums.txt matches an already-published version of the
+// same app is a no-op: it returns that version instead of recording a
+// duplicate, which the digest uniqueness index would reject.
+func (a *Activities) recordBinaryArtifact(ctx context.Context, bin PlanBinary, version, buildID string, checksumsData []byte, plats []repository.BinaryPlatform, refs []*pb.ArtifactBlobRef) (string, error) {
 	if len(checksumsData) == 0 {
-		return fmt.Errorf("no checksums.txt content to derive a digest from")
+		return "", fmt.Errorf("no checksums.txt content to derive a digest from")
 	}
 	sum := sha256.Sum256(checksumsData)
 	digest := "sha256:" + hex.EncodeToString(sum[:])
 
 	apps, err := a.Registry.Apps().ListApps(ctx, repository.AppListFilter{Domain: bin.Domain})
 	if err != nil {
-		return fmt.Errorf("list apps in domain %q: %w", bin.Domain, err)
+		return "", fmt.Errorf("list apps in domain %q: %w", bin.Domain, err)
 	}
 	var app *repository.App
 	for i := range apps {
@@ -1022,12 +1028,17 @@ func (a *Activities) recordBinaryArtifact(ctx context.Context, bin PlanBinary, v
 		}
 	}
 	if app == nil {
-		return fmt.Errorf("app %s/%s not found in registry", bin.Domain, bin.App)
+		return "", fmt.Errorf("app %s/%s not found in registry", bin.Domain, bin.App)
+	}
+	if existing, gerr := a.Registry.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{Digest: digest}); gerr == nil &&
+		existing.Kind == repository.ArtifactKindBinary && existing.AppID == app.AppID && existing.State == repository.ArtifactStatePublished {
+		workerLog.Info("binary unchanged, reusing published version", "target", bin.Domain+"/"+bin.App, "version", existing.Version, "requested_version", version)
+		return existing.Version, nil
 	}
 	repositoryHint := fmt.Sprintf("github.com/%s/%s", a.GitHub.Config.Owner, a.GitHub.Config.Repo)
 
 	if _, err := a.Registry.Artifacts().BeginPublish(ctx, repository.ArtifactKindBinary, app.AppID, version, buildID, repositoryHint, repository.VersionSourceRegistry); err != nil {
-		return fmt.Errorf("begin publish: %w", err)
+		return "", fmt.Errorf("begin publish: %w", err)
 	}
 	artifact, _, err := a.Registry.Artifacts().RecordArtifact(ctx, repository.Artifact{
 		Kind:        repository.ArtifactKindBinary,
@@ -1039,15 +1050,15 @@ func (a *Activities) recordBinaryArtifact(ctx context.Context, bin PlanBinary, v
 		PublishedAt: time.Now(),
 	}, nil)
 	if err != nil {
-		return fmt.Errorf("record artifact: %w", err)
+		return "", fmt.Errorf("record artifact: %w", err)
 	}
 	if err := a.Registry.Artifacts().RecordBinaryPlatforms(ctx, artifact.ArtifactID, "", plats); err != nil {
-		return fmt.Errorf("record binary platforms: %w", err)
+		return "", fmt.Errorf("record binary platforms: %w", err)
 	}
 	if _, err := a.Broker.SetArtifactVersionBlobs(ctx, &pb.SetArtifactVersionBlobsRequest{ArtifactId: artifact.ArtifactID, Refs: refs}); err != nil {
-		return fmt.Errorf("set artifact version blobs: %w", err)
+		return "", fmt.Errorf("set artifact version blobs: %w", err)
 	}
-	return nil
+	return version, nil
 }
 
 // planBuildID extracts the App Registry build_id field from

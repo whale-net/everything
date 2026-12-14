@@ -1417,3 +1417,20 @@ func TestActivities_RecordTargetState_RetryIdempotency_PerTargetLoop(t *testing.
 	require.Equal(t, cleanByOwner["demo-widget"], byOwner["demo-widget"], "retried loop must converge on the same final state a single clean run reaches")
 	require.Equal(t, cleanByOwner["demo-gadget"], byOwner["demo-gadget"], "retried loop must converge on the same final state a single clean run reaches")
 }
+
+// A rebuild with byte-identical binaries gets a new planned version but must
+// reuse the already-published one, not fail on the duplicate digest.
+func TestPublishPlanBinaries_UnchangedRebuild_ReusesPublishedVersion(t *testing.T) {
+	dir := t.TempDir()
+	writeBinaryFiles(t, dir, "tools", "cli")
+	repo := newTestRegistry(t)
+	seedCLIApp(t, repo, "tools", "cli")
+	a := &Activities{Broker: newFakeBroker(t), Registry: repo, GitHub: &GitHubDispatcher{}}
+
+	for _, v := range []string{"v1.0.0", "v1.0.1"} {
+		targets := map[string]FinalizeTargetOutcome{}
+		failures := a.publishPlanBinaries(context.Background(), "run-1", []string{"tools-cli"}, binaryPlan(v, [2]string{"tools", "cli"}), targets, dir, true, "build-1")
+		require.Empty(t, failures, v)
+		require.Equal(t, "v1.0.0", targets["image:tools-cli"].EffectiveVersion, v)
+	}
+}
