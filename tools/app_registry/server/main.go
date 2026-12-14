@@ -65,6 +65,7 @@ func run() error {
 	// reads -- ResolveBinaryURL presigns with these instead. See ENV.md's
 	// "CLI binary S3" section.
 	releaseToolsS3Bucket := getEnv("RELEASE_TOOLS_S3_BUCKET", "")
+	releaseToolsS3Endpoint := getEnv("RELEASE_TOOLS_S3_ENDPOINT", "")
 	releaseToolsS3PublicEndpoint := getEnv("RELEASE_TOOLS_S3_PUBLIC_ENDPOINT", "")
 	releaseToolsS3Region := getEnv("RELEASE_TOOLS_S3_REGION", "")
 	releaseToolsS3AccessKey := getEnv("RELEASE_TOOLS_S3_ACCESS_KEY", "")
@@ -128,10 +129,10 @@ func run() error {
 
 	publisher := initializePublisher(ctx, logger)
 
-	healthServer := registerServices(grpcServer, repo, temporalClient, publisher, releaseToolsS3Bucket, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey)
+	healthServer := registerServices(grpcServer, repo, temporalClient, publisher, releaseToolsS3Bucket, releaseToolsS3Endpoint, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey)
 
 	if releaseToolsS3Bucket != "" && releaseToolsS3PublicEndpoint != "" {
-		sweeper, err := handlers.NewS3BlobSweeper(ctx, repo, releaseToolsS3Bucket, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey)
+		sweeper, err := handlers.NewS3BlobSweeper(ctx, repo, releaseToolsS3Bucket, releaseToolsS3Endpoint, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey)
 		if err != nil {
 			return fmt.Errorf("failed to construct blob sweeper: %w", err)
 		}
@@ -176,7 +177,7 @@ func run() error {
 // real database or gRPC auth setup required — see main_test.go, which passes
 // a fake repository.Registry (and a nil temporalClient -- see
 // handlers.ReleaseServer's temporal field doc comment).
-func registerServices(grpcServer *grpc.Server, repo repository.Registry, temporalClient client.Client, publisher events.PublisherInterface, releaseToolsS3Bucket, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey string) *health.Server {
+func registerServices(grpcServer *grpc.Server, repo repository.Registry, temporalClient client.Client, publisher events.PublisherInterface, releaseToolsS3Bucket, releaseToolsS3Endpoint, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey string) *health.Server {
 	// AppRegistry and ArtifactRegistry are real as of AR-2a (AllocateVersion
 	// stays Unimplemented — that's AR-5). EnvironmentRegistry is real as of
 	// AR-3b. PromotionRegistry is real as of AR-3c. ReleaseRegistry is real
@@ -184,7 +185,7 @@ func registerServices(grpcServer *grpc.Server, repo repository.Registry, tempora
 	// temporalClient; #888 landed TriggerRelease/GetRelease's repository
 	// half first).
 	pb.RegisterAppRegistryServer(grpcServer, handlers.NewAppServer(repo))
-	pb.RegisterArtifactRegistryServer(grpcServer, handlers.NewArtifactServer(repo, handlers.WithReleaseToolsS3(releaseToolsS3Bucket, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey)))
+	pb.RegisterArtifactRegistryServer(grpcServer, handlers.NewArtifactServer(repo, handlers.WithReleaseToolsS3(releaseToolsS3Bucket, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey), handlers.WithReleaseToolsS3Endpoint(releaseToolsS3Endpoint)))
 	pb.RegisterPromotionRegistryServer(grpcServer, handlers.NewPromotionServer(repo, temporalClient, publisher))
 	pb.RegisterEnvironmentRegistryServer(grpcServer, handlers.NewEnvironmentServer(repo))
 	pb.RegisterReleaseRegistryServer(grpcServer, handlers.NewReleaseServer(repo, temporalClient, publisher))

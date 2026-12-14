@@ -87,8 +87,8 @@ func (b *BlobSweeper) Run(ctx context.Context, interval time.Duration) {
 }
 
 // NewS3BlobSweeper builds a sweeper over the release-tools bucket.
-func NewS3BlobSweeper(ctx context.Context, repo repository.Registry, bucket, publicEndpoint, region, accessKey, secretKey string) (*BlobSweeper, error) {
-	c, err := s3.NewClient(ctx, s3.Config{Bucket: bucket, PublicEndpoint: publicEndpoint, Region: region, AccessKey: accessKey, SecretKey: secretKey})
+func NewS3BlobSweeper(ctx context.Context, repo repository.Registry, bucket, endpoint, publicEndpoint, region, accessKey, secretKey string) (*BlobSweeper, error) {
+	c, err := s3.NewClient(ctx, s3.Config{Bucket: bucket, Endpoint: cmpOr(endpoint, publicEndpoint), PublicEndpoint: publicEndpoint, Region: region, AccessKey: accessKey, SecretKey: secretKey})
 	if err != nil {
 		return nil, err
 	}
