@@ -76,6 +76,7 @@ import (
 // this with a real shared type.
 type planCLIResult struct {
 	Versions map[string]string `json:"versions"`
+	Binaries []PlanBinary      `json:"binaries,omitempty"`
 }
 
 // appMetadataInput/chartMetadataInput mirror
@@ -294,5 +295,5 @@ func (a *Activities) ResolvePlan(ctx context.Context, targets []ReleaseTarget) (
 	}
 
 	workerLog.Info("release plan resolved", "target_count", len(targets), "versions", versions)
-	return ResolvedPlan{Versions: versions, RawJSON: stdout.Bytes()}, nil
+	return ResolvedPlan{Versions: versions, RawJSON: stdout.Bytes(), Binaries: parsed.Binaries}, nil
 }
