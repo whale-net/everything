@@ -1,0 +1,93 @@
+package pages
+
+import (
+	"time"
+
+	"github.com/whale-net/everything/manmanv2/ui/components"
+)
+
+// QuickLookFleet is the fleet summary the pane shows with nothing selected.
+type QuickLookFleet struct {
+	Running       int
+	Attention     int
+	ServersOnline int
+	ServersTotal  int
+}
+
+// QuickLookDetail is what the pane shows beyond the tree rows, loaded only
+// for the selection's own levels.
+type QuickLookDetail struct {
+	Game       QuickLookGameDetail
+	Config     QuickLookConfigDetail
+	Deployment QuickLookDeploymentDetail
+}
+
+// QuickLookGameDetail is the game level: shared env and commands, libraries.
+type QuickLookGameDetail struct {
+	DefaultEnvCount int
+	CommandCount    int
+	LibraryCount    int
+}
+
+// QuickLookVolume is one config volume; BackupEveryMinutes is 0 without a schedule.
+type QuickLookVolume struct {
+	Name               string
+	BackupEveryMinutes int32
+}
+
+// QuickLookLibrary is one Workshop library attached to a config.
+type QuickLookLibrary struct {
+	ID         int64
+	Name       string
+	AddonCount int
+}
+
+// QuickLookConfigDetail is the config level: what every deployment inherits.
+type QuickLookConfigDetail struct {
+	Args           string
+	ContainerPorts string
+	EnvCount       int
+	Volumes        []QuickLookVolume
+	// GameCommands and OwnCommands count the game's and the config's own
+	// actions; HiddenCommands counts the disabled ones among them.
+	GameCommands   int
+	OwnCommands    int
+	HiddenCommands int
+	Libraries      []QuickLookLibrary
+	// OverrideKeys lists each deployment's overridden settings by deployment id.
+	OverrideKeys map[int64][]string
+}
+
+// QuickLookDiff is one setting a deployment overrides from its config.
+type QuickLookDiff struct {
+	Label  string
+	Value  string
+	Source components.SettingSource
+}
+
+// QuickLookDeploymentDetail is the deployment level.
+type QuickLookDeploymentDetail struct {
+	Password string
+	// LiveSessionID is the running session, 0 when none is live.
+	LiveSessionID int64
+	Console       []DeploymentConsoleLine
+	// LastLog is the last line of a session that is no longer running.
+	LastLog         string
+	LastBackup      *DeploymentBackupRow
+	Commands        []DeploymentCommand
+	CommandsEditURL string
+	Differs         []QuickLookDiff
+}
+
+// quickLookNow anchors the pane's relative times.
+func (q QuickLookData) now() time.Time {
+	if q.Now.IsZero() {
+		return time.Now()
+	}
+	return q.Now
+}
+
+// quickLookFleetTiles are the fleet stats shown with nothing selected.
+templ quickLookFleetTiles(f QuickLookFleet) {
+	<div class="stats stats-vertical border border-base-300" data-quick-look="fleet"></div>
+}
