@@ -16,6 +16,7 @@ go_library(
         "//leaflab/enrolment",
         "//libs/go/db",
         "//libs/go/logging",
+        "@com_github_jackc_pgx_v5//:pgx",
         "@com_github_jackc_pgx_v5//pgxpool",
         "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",
     ],

@@ -2,10 +2,16 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/whale-net/everything/leaflab/enrolment"
 )
 
 // PostgresStore implements Store over the leaflab database.
@@ -15,6 +21,89 @@ type PostgresStore struct {
 
 func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore { return &PostgresStore{pool: pool} }
 
+// hashCredential is the only stored form of a device credential.
+func hashCredential(cred string) string {
+	h := sha256.Sum256([]byte(cred))
+	return hex.EncodeToString(h[:])
+}
+
+// Enrol validates the code, applies the ownership rule and, on success,
+// writes board, owner, credential and code consumption in one transaction.
+// Every refusal returns ErrRefused and changes nothing but failed_attempts.
 func (p *PostgresStore) Enrol(ctx context.Context, req EnrolRequest, now time.Time) (int64, error) {
-	return 0, errors.New("not implemented")
+	// Wrong-code failures are counted on the pool so they persist.
+	code, err := enrolment.Validate(ctx, p.pool, req.Code, now)
+	if err != nil {
+		if errors.Is(err, enrolment.ErrInvalidCode) {
+			return 0, ErrRefused
+		}
+		return 0, err
+	}
+
+	boardID, err := p.enrolTx(ctx, req, code, now)
+	if errors.Is(err, ErrRefused) {
+		// A matching code used against a disallowed enrolment counts as a failed attempt.
+		if ferr := enrolment.RecordFailure(ctx, p.pool, code.ID, now); ferr != nil {
+			return 0, ferr
+		}
+	}
+	return boardID, err
+}
+
+func (p *PostgresStore) enrolTx(ctx context.Context, req EnrolRequest, code *enrolment.Code, now time.Time) (int64, error) {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin enrol tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	// Ensure the board row exists, then lock it to serialize concurrent enrolments.
+	var boardID int64
+	if _, err := tx.Exec(ctx, `INSERT INTO board (device_id) VALUES ($1) ON CONFLICT (device_id) DO NOTHING`, req.DeviceID); err != nil {
+		return 0, fmt.Errorf("ensure board: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT board_id FROM board WHERE device_id = $1 FOR UPDATE`, req.DeviceID).Scan(&boardID); err != nil {
+		return 0, fmt.Errorf("lock board: %w", err)
+	}
+
+	var ownerID int64
+	hasOwner := true
+	err = tx.QueryRow(ctx, `SELECT leaflab_user_id FROM board_owner_history WHERE board_id = $1 AND valid_to IS NULL`, boardID).Scan(&ownerID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		hasOwner = false
+	} else if err != nil {
+		return 0, fmt.Errorf("read owner: %w", err)
+	}
+
+	// A re-pair code only works for its own board, issued by that board's current owner.
+	if code.Kind == enrolment.KindRepair && (code.BoardID == nil || *code.BoardID != boardID || !hasOwner || ownerID != code.IssuerUserID) {
+		return 0, ErrRefused
+	}
+	if hasOwner && ownerID != code.IssuerUserID {
+		return 0, ErrRefused
+	}
+
+	if err := enrolment.Consume(ctx, tx, code.ID, now); err != nil {
+		if errors.Is(err, enrolment.ErrInvalidCode) {
+			return 0, ErrRefused
+		}
+		return 0, err
+	}
+	if !hasOwner {
+		if _, err := tx.Exec(ctx, `INSERT INTO board_owner_history (board_id, leaflab_user_id, valid_from) VALUES ($1, $2, $3)`,
+			boardID, code.IssuerUserID, now); err != nil {
+			return 0, fmt.Errorf("open owner: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE device_credential SET valid_to = $2 WHERE board_id = $1 AND valid_to IS NULL`, boardID, now); err != nil {
+		return 0, fmt.Errorf("close credential: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO device_credential (board_id, credential_hash, valid_from) VALUES ($1, $2, $3)`,
+		boardID, hashCredential(req.Credential), now); err != nil {
+		return 0, fmt.Errorf("open credential: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit enrol: %w", err)
+	}
+	return boardID, nil
 }

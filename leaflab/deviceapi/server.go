@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
+	"github.com/whale-net/everything/libs/go/logging"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
@@ -28,8 +30,23 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) handleEnrol(w http.ResponseWriter, r *http.Request) {
-	// Implementation lane.
-	writeJSON(w, http.StatusNotImplemented, ErrorResponse{Error: "not implemented"})
+	var req EnrolRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.DeviceID == "" || req.Code == "" || req.Credential == "" {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid request"})
+		return
+	}
+	boardID, err := s.store.Enrol(r.Context(), req, s.now())
+	switch {
+	case errors.Is(err, ErrRefused):
+		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "enrolment refused"})
+	case err != nil:
+		// The error text never carries request secrets.
+		logging.Get("enrol").Error("enrol failed", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "internal error"})
+	default:
+		writeJSON(w, http.StatusOK, EnrolResponse{BoardID: boardID})
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
