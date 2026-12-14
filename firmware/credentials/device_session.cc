@@ -97,7 +97,8 @@ bool DeviceSession::Poll(uint32_t now_ms, int64_t now_epoch_s) {
     if (!enrol_retry_.Due(now_ms) || !Enrol(now_ms)) return false;
   }
   if (now_epoch_s <= 0) return false;  // lifetime unknown until SNTP sets clock
-  if (!schedule_.Due(now_ms)) return false;
+  if (!force_exchange_ && !schedule_.Due(now_ms)) return false;
+  force_exchange_ = false;
   return FetchToken(now_ms, now_epoch_s);
 }
 

@@ -269,6 +269,9 @@ void FirmwarePublisher::HandleCommandMessage(const uint8_t* payload,
     } else if (strcmp(cmd, "reset") == 0) {
         PW_LOG_INFO("FirmwarePublisher: reset command received");
         pending_reset_ = PendingReset::kSoft;
+    } else if (strcmp(cmd, "ota_check") == 0) {
+        PW_LOG_INFO("FirmwarePublisher: ota_check command received");
+        ota_check_pending_ = true;
     } else {
         PW_LOG_WARN("FirmwarePublisher: unknown command '%s'", cmd);
     }

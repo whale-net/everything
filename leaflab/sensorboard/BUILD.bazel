@@ -157,3 +157,12 @@ py_test(
         "//tools/firmware/flash:flash.py",
     ],
 )
+
+# ── One-command dev OTA ──────────────────────────────────────────────────────
+# Builds, dev-signs, uploads, offers and nudges a dev-mode board, then waits
+# for its result. See README.md "Dev over-the-air update".
+#   bazel run //leaflab/sensorboard:dev_ota -- --board leaflab-<mac>
+alias(
+    name = "dev_ota",
+    actual = "//leaflab/sensorboard/devota:dev_ota",
+)

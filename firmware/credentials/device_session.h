@@ -60,6 +60,10 @@ class DeviceSession {
   // new broker login was just obtained (caller reconnects with it).
   bool Poll(uint32_t now_ms, int64_t now_epoch_s);
 
+  // Makes the next Poll() fetch a token now (OTA nudge), regardless of the
+  // renewal schedule. Ignored until the board is enrolled.
+  void RequestImmediateExchange() { force_exchange_ = true; }
+
   Phase phase() const { return phase_; }
   const deviceapi::TokenResponse& token() const { return token_; }
   // Optional offer from the last token response; nullptr if none.
@@ -76,6 +80,7 @@ class DeviceSession {
   IIdentityStore* store_;
   IHttpClient* http_;
   IEntropy* entropy_;
+  bool force_exchange_ = false;
   Phase phase_ = Phase::kNeedsProvisioning;
   char credential_[kCredentialHexLen + 1] = {};
   char code_[33] = {};

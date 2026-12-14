@@ -11,7 +11,7 @@
 //
 // Topics subscribed:
 //   leaflab/<device_id>/config            — DeviceConfig proto (from server)
-//   leaflab/<device_id>/command           — text command ("reset", "factory_reset")
+//   leaflab/<device_id>/command           — text command ("reset", "factory_reset", "ota_check")
 //
 // Usage:
 //   // On every transition to kReady:
@@ -64,6 +64,13 @@ class FirmwarePublisher {
   // return any pending reset type. kNone if nothing is pending.
   PendingReset ProcessPending();
 
+  // True once per "ota_check" command; the caller triggers a token exchange.
+  bool TakeOtaCheck() {
+    bool v = ota_check_pending_;
+    ota_check_pending_ = false;
+    return v;
+  }
+
   // Publish "offline" status. Call before executing a reset.
   void PublishOffline() { PublishStatus("offline"); }
 
@@ -89,6 +96,7 @@ class FirmwarePublisher {
   firmware_DeviceConfig pending_config_ = firmware_DeviceConfig_init_zero;
 
   PendingReset pending_reset_ = PendingReset::kNone;
+  bool ota_check_pending_ = false;
 
   uint64_t      running_build_   = 0;
   const char*   hardware_target_ = "";

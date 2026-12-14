@@ -105,6 +105,19 @@ TEST(DeviceSession, RenewsAtEightyPercentOfLifetime) {
   EXPECT_EQ(http.token_calls, 2);
 }
 
+TEST(DeviceSession, ImmediateExchangeSkipsSchedule) {
+  FakeStore store; store.cred = std::string(64, 'a');
+  FakeHttp http; FakeEntropy ent;
+  DeviceSession s("dev1", &store, &http, &ent);
+  s.Init();
+  EXPECT_TRUE(s.Poll(0, kNow));
+  EXPECT_FALSE(s.Poll(1000, kNow + 1));
+  s.RequestImmediateExchange();
+  EXPECT_TRUE(s.Poll(2000, kNow + 2));
+  EXPECT_EQ(http.token_calls, 2);
+  EXPECT_FALSE(s.Poll(3000, kNow + 3));  // one-shot
+}
+
 TEST(DeviceSession, RetriesWhileServiceDownThenRecovers) {
   FakeStore store; store.cred = std::string(64, 'a');
   FakeHttp http; FakeEntropy ent;
