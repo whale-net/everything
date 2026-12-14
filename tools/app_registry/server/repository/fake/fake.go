@@ -50,6 +50,8 @@ type state struct {
 	Artifacts map[string]repository.Artifact
 	// BinaryPlatforms/StoragePrefixes are keyed by artifact id.
 	BinaryPlatforms map[string][]repository.BinaryPlatform
+	Blobs           map[string]repository.Blob
+	VersionBlobRefs map[string]map[string]string
 	StoragePrefixes map[string]string
 	// Idempotency is keyed by idempotency key, then by method -- mirroring
 	// postgres's composite (idempotency_key, method) primary key (migration
@@ -97,6 +99,8 @@ type state struct {
 func newState() *state {
 	return &state{
 		BinaryPlatforms:     map[string][]repository.BinaryPlatform{},
+		Blobs:               map[string]repository.Blob{},
+		VersionBlobRefs:     map[string]map[string]string{},
 		StoragePrefixes:     map[string]string{},
 		Apps:                map[string]repository.App{},
 		Charts:              map[string]repository.Chart{},
