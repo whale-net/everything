@@ -90,6 +90,15 @@ func (s *ArtifactServer) RecordFirmwareArtifact(ctx context.Context, req *pb.Rec
 			return err
 		}
 
+		// The artifact digest index is unique per (app, major, minor); every b<N>
+		// is 0.0, so one image cannot be recorded under two builds of an app.
+		switch dup, derr := r.Artifacts().GetFirmwareProvenanceBySHA256(ctx, req.ImageSha256); {
+		case derr == nil && dup.AppID == appID:
+			return status.Errorf(codes.AlreadyExists, "image_sha256 for build %d is already recorded under build %d", req.BuildNumber, dup.BuildNumber)
+		case derr != nil && !errors.Is(derr, repository.ErrNotFound):
+			return derr
+		}
+
 		build, _, err := r.Builds().RecordBuild(ctx, repository.Build{
 			GitSHA:          req.GitCommit,
 			WorkflowRunID:   fmt.Sprintf("firmware-%s-%d", appID, req.BuildNumber),

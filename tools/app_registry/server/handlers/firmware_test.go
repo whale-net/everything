@@ -121,3 +121,19 @@ func TestRecordFirmwareArtifact_Authorization(t *testing.T) {
 	_, err = srv.RecordBuild(ctxWithRoles(auth.RoleFirmwarePublisher), &pb.RecordBuildRequest{GitSha: "a", WorkflowRunId: "r", IdempotencyKey: "k"})
 	requireCode(t, err, codes.PermissionDenied, "RecordBuild")
 }
+
+func TestRecordFirmwareArtifact_SameSHAUnderTwoBuilds(t *testing.T) {
+	srv := newFirmwareServer(t)
+	ctx := ctxWithRoles(auth.RoleFirmwarePublisher)
+	if _, err := srv.RecordFirmwareArtifact(ctx, fwReq(5, "aa")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := srv.RecordFirmwareArtifact(ctx, fwReq(6, "aa"))
+	requireCode(t, err, codes.AlreadyExists, "RecordFirmwareArtifact")
+	if m := err.Error(); !strings.Contains(m, "build 6") || !strings.Contains(m, "build 5") {
+		t.Fatalf("error %q should name both builds", m)
+	}
+	if arts, _, _ := srv.repo.Artifacts().ListArtifacts(authedCtx(), repository.ArtifactListFilter{}, 100, ""); len(arts) != 1 {
+		t.Fatalf("got %d artifacts, want 1", len(arts))
+	}
+}
