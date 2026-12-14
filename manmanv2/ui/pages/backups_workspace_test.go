@@ -84,7 +84,7 @@ func TestBackupsWorkspacePage_SchedulesTabLinksViaVolumesEditorHelper(t *testing
 	for _, want := range []string{
 		`href="` + components.ConfigVolumesEditorURL(7, 42) + `"`,
 		`href="` + components.ConfigVolumesEditorURL(8, 43) + `"`,
-		"Every 2h", "Every 30m", ">active<", ">disabled<", "Valheim / Survival", "data-backup-trigger",
+		"Every 2h", "Every 30m", ">Active<", ">Disabled<", "Valheim / Survival", "data-backup-trigger",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expected %q in schedules tab, got: %s", want, body)

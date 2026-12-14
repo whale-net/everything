@@ -60,6 +60,18 @@ demo/blink/
 
 ---
 
+## Provenance sidecar
+
+`esp32_firmware()` takes `hardware_target` (static board string compiled into the image as `FIRMWARE_HARDWARE_TARGET`; never derived from a Bazel label) and `build_number` (compiled in as `FIRMWARE_BUILD_NUMBER`). It also emits `{name}_provenance` -> `{name}.provenance.json` with `hardware_target`, `build_number`, `trust_anchor_marker` (opaque, deterministic hash of the compiled-in CA and signing-key slots) and `key_slots`. CI reads it; no signing happens in Bazel.
+
+```bash
+bazel build //leaflab/sensorboard:sensorboard_provenance
+cat bazel-bin/leaflab/sensorboard/sensorboard.provenance.json
+bazel test //tools/firmware:provenance_test
+```
+
+---
+
 ## Supported Boards
 
 | Board | CPU | Toolchain | Flash tool |

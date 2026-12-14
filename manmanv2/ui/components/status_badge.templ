@@ -6,37 +6,107 @@ import (
 	"unicode/utf8"
 )
 
+// statusTone buckets a status into a daisyUI colour: success, warning,
+// error, primary or neutral.
+func statusTone(status string) string {
+	switch normalizeStatus(status) {
+	case "running", "active", "online", "success", "succeeded", "completed", "ready", "healthy", "installed":
+		return "success"
+	case "pending", "starting", "stopping", "queued", "in_progress", "installing", "downloading", "draining", "drained", "dispatched", "restarting", "warning":
+		return "warning"
+	case "crashed", "failed", "error", "lost", "unhealthy", "expired", "validation_error", "no_host_available":
+		return "error"
+	case "deployed", "scheduled", "started":
+		return "primary"
+	default:
+		return "neutral"
+	}
+}
+
 // StatusBadgeClass maps a status to its daisyUI badge color: green for
 // running/healthy, yellow for transitional, red for failures, grey otherwise.
 func StatusBadgeClass(status string) string {
 	base := "badge badge-sm badge-soft "
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "running", "active", "online", "success", "succeeded", "completed", "ready", "healthy":
+	switch statusTone(status) {
+	case "success":
 		return base + "badge-success"
-	case "pending", "starting", "stopping", "queued", "in_progress", "installing", "draining", "drained", "warning":
+	case "warning":
 		return base + "badge-warning"
-	case "crashed", "failed", "error", "lost", "unhealthy":
+	case "error":
 		return base + "badge-error"
-	case "deployed", "scheduled":
+	case "primary":
 		return base + "badge-primary"
 	default:
 		return base + "badge-neutral"
 	}
 }
 
-// StatusBadge renders one status as a daisyUI badge for any row kind
-// (game, config, deployment, session, backup, host).
+// StatusBadge renders one status as a sentence-case daisyUI badge for any
+// row kind (game, config, deployment, session, backup, host).
 templ StatusBadge(status string) {
-	<span class={ StatusBadgeClass(status) }>{ status }</span>
+	<span class={ StatusBadgeClass(status) }>{ StatusLabel(status) }</span>
 }
 
-// StatusLabel is a status as a sentence-case label: "never started" becomes
-// "Never started", "in_progress" becomes "In progress".
+// statusLabels overrides the generic sentence-casing where it reads badly.
+var statusLabels = map[string]string{
+	"":                  "Unknown",
+	"never_deployed":    "Never deployed",
+	"never_started":     "Never started",
+	"no_host_available": "No host available",
+	"success":           "Succeeded",
+	"validation_error":  "Validation error",
+}
+
+// normalizeStatus lowercases a status and joins words with underscores, so
+// "Never deployed", "never-deployed" and "NEVER_DEPLOYED" compare equal.
+func normalizeStatus(status string) string {
+	s := strings.ToLower(strings.TrimSpace(status))
+	return strings.NewReplacer(" ", "_", "-", "_").Replace(s)
+}
+
+// StatusLabel is a status as a sentence-case label: "never_deployed" becomes
+// "Never deployed", "RUNNING" becomes "Running"; never a raw enum.
 func StatusLabel(status string) string {
-	s := strings.ReplaceAll(strings.TrimSpace(status), "_", " ")
-	r, n := utf8.DecodeRuneInString(s)
-	if n == 0 {
-		return s
+	key := normalizeStatus(status)
+	if label, ok := statusLabels[key]; ok {
+		return label
 	}
+	s := strings.ReplaceAll(key, "_", " ")
+	r, n := utf8.DecodeRuneInString(s)
 	return string(unicode.ToUpper(r)) + s[n:]
+}
+
+// statusDimmed reports statuses whose dot is greyed out: nothing is running.
+func statusDimmed(status string) bool {
+	switch normalizeStatus(status) {
+	case "stopped", "never_deployed", "never_started", "offline", "inactive", "":
+		return true
+	}
+	return false
+}
+
+// StatusDotClass is the dot colour for a status; stopped and never-deployed
+// rows are dimmed.
+func StatusDotClass(status string) string {
+	base := "inline-block size-2 shrink-0 rounded-full "
+	if statusDimmed(status) {
+		return base + "bg-base-content opacity-40"
+	}
+	switch statusTone(status) {
+	case "success":
+		return base + "bg-success"
+	case "warning":
+		return base + "bg-warning"
+	case "error":
+		return base + "bg-error"
+	case "primary":
+		return base + "bg-primary"
+	default:
+		return base + "bg-neutral"
+	}
+}
+
+// StatusDot is a small coloured status dot for tree rows and the top bar.
+templ StatusDot(status string) {
+	<span class={ StatusDotClass(status) } title={ StatusLabel(status) } aria-hidden="true"></span>
 }
