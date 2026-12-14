@@ -10,6 +10,7 @@ templ_library(
         "deployment_actions.go",
         "deployment_status.go",
         "editor.go",
+        "field.go",
         "restart_state.go",
         "roles.go",
         "urls.go",
