@@ -1,8 +1,6 @@
 package components
 
 import (
-	"fmt"
-
 	"github.com/whale-net/everything/libs/go/htmxui"
 )
 
@@ -67,54 +65,19 @@ templ HeroHeader(title, subtitle string) {
 	</div>
 }
 
+// FormInput, FormSelect and FormTextarea keep their original signatures for
+// existing callers and render through the shared field components.
+
 templ FormInput(label, name, inputType, value string) {
-	<div class="form-control w-full mb-4">
-		<label class="label" for={ name }>
-			<span class="label-text">{ label }</span>
-		</label>
-		<input
-			type={ inputType }
-			id={ name }
-			name={ name }
-			value={ value }
-			class="input input-bordered w-full"
-		/>
-	</div>
+	@TextField(Field{Label: label, Name: name, InputType: inputType, Value: value})
 }
 
 templ FormSelect(label, name string, options []SelectOption, selected string) {
-	<div class="form-control w-full mb-4">
-		<label class="label" for={ name }>
-			<span class="label-text">{ label }</span>
-		</label>
-		<select
-			id={ name }
-			name={ name }
-			class="select select-bordered w-full"
-		>
-			for _, opt := range options {
-				if opt.Value == selected {
-					<option value={ opt.Value } selected>{ opt.Label }</option>
-				} else {
-					<option value={ opt.Value }>{ opt.Label }</option>
-				}
-			}
-		</select>
-	</div>
+	@SelectField(Field{Label: label, Name: name, Value: selected}, options)
 }
 
 templ FormTextarea(label, name, value string, rows int) {
-	<div class="form-control w-full mb-4">
-		<label class="label" for={ name }>
-			<span class="label-text">{ label }</span>
-		</label>
-		<textarea
-			id={ name }
-			name={ name }
-			rows={ fmt.Sprintf("%d", rows) }
-			class="textarea textarea-bordered w-full"
-		>{ value }</textarea>
-	</div>
+	@TextareaField(Field{Label: label, Name: name, Value: value}, rows)
 }
 
 type SelectOption struct {
