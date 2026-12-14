@@ -217,8 +217,8 @@ Every path redirects (GET 301, other methods 303); nothing is rendered or writte
 
 | Pattern | Method(s) | Handler | Operation | Kind | M10 home |
 |---------|-----------|---------|-----------|------|----------|
-| `/backups/runs/{backup_id}` | GET | `handleBackupRunDetail` | Backup run detail | fragment | Backups run quick look, [60-backups](design/wireframes-spa/screens/60-backups.html) |
-| `/backups/runs/{backup_id}/delete` | POST | `handleBackupRunDelete` | Delete backup run | mutation | Backups run quick look, [60-backups](design/wireframes-spa/screens/60-backups.html) |
+| `/backups/runs/{backup_id}` | GET | `handleBackupRunDetail` | Backup run pane (htmx), else the Backups page with the run open | fragment | Backups run quick look, [60-backups](design/wireframes-spa/screens/60-backups.html) |
+| `/backups/runs/{backup_id}/delete` | POST | `handleBackupRunDelete` | Delete backup run (no runs-grid control) | mutation | Backups run quick look, [60-backups](design/wireframes-spa/screens/60-backups.html) |
 | `/backups/runs/{backup_id}/download` | GET | `handleBackupRunDownload` | Download backup archive | page | Backups run quick look, [60-backups](design/wireframes-spa/screens/60-backups.html) |
 
 ### `/backups/configs/` -- `handleBackupConfigActionsRoute`

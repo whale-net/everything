@@ -2,63 +2,79 @@ package pages
 
 import (
 	"fmt"
+	"strings"
+	"time"
 
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
+	"github.com/whale-net/everything/manmanv2/ui/components"
 )
 
-// BackupRunDetailData backs the Backups page's run detail pane: a single
-// backup run's diagnosable detail. Unlike
-// BackupRunsFragmentData's BackupListItem rows, GetBackup returns the bare
-// Backup with no display-context fields, so ServerGameConfigName/
-// VolumeName/BackupConfigLabel are resolved separately
-// (handlers_backups_fleet.go's resolveBackupRunDisplayNames) and may be
-// empty if resolution failed or found nothing -- the template then falls
-// back to the raw id rather than showing a blank field.
+// BackupRunDetailData backs the Backups page's run pane. GetBackup returns
+// the bare Backup, so the names, schedule and last good backup are resolved
+// separately (handlers_backups_fleet.go) and may be empty; the pane then
+// falls back to raw ids rather than a blank field.
 type BackupRunDetailData struct {
 	Backup *manmanpb.Backup
 
-	ServerGameConfigName string
-	VolumeName           string
+	GameName   string
+	ConfigName string
+	ServerName string
+	VolumeName string
 	// BackupConfigLabel is "" whenever HasBackupConfig is false (manual
 	// backup, no config) or the config could not be resolved.
 	BackupConfigLabel string
 
 	// HasBackupConfig distinguishes "this run has a backup_config_id" from
-	// "resolving that config's label failed" -- only the former decides
-	// whether the Actions section renders the explicit "none" state.
+	// "resolving that config failed"; only the former decides whether the
+	// actions section renders the explicit "none" state.
 	HasBackupConfig bool
-	// Actions is the BackupConfig's pre-backup Actions in display_order --
-	// there is no per-run execution record in the schema, so this is
-	// explicitly labelled as configured-for-the-BackupConfig, not
-	// executed-for-this-run (see this task's issue body).
+	// Schedule is the run's backup schedule (cadence, path) when resolved;
+	// ScheduleGameID/ScheduleGameConfigID locate its volumes editor.
+	Schedule             *manmanpb.BackupConfig
+	ScheduleGameID       int64
+	ScheduleGameConfigID int64
+	// Actions are the schedule's pre-backup actions in display_order. Runs
+	// record no per-action outcome, so these are what is configured.
 	Actions []*manmanpb.BackupConfigActionItem
+
+	// LastGood is the newest completed run of the same deployment volume,
+	// shown when this run has no snapshot of its own.
+	LastGood *manmanpb.Backup
+
+	// CloseURL returns to the runs list with its filters; "" is /backups.
+	CloseURL string
+	// Now anchors relative times; zero means time.Now().
+	Now time.Time
 }
 
-// backupRunDetailField renders one label/value pair in the summary grid,
-// matching workshop_batch_status.templ's uppercase-label-over-value card
-// convention so this detail view doesn't invent a second field layout.
-templ backupRunDetailField(label, value string) {
-	<div>
-		<div class="text-xs font-semibold text-base-content/60 uppercase tracking-wider mb-1">{ label }</div>
-		<div>{ value }</div>
-	</div>
+func (d BackupRunDetailData) now() time.Time {
+	if d.Now.IsZero() {
+		return time.Now()
+	}
+	return d.Now
 }
 
-// backupRunDeploymentDisplay falls back to a raw SGC id when the fleet-wide
-// name resolution found nothing (server drained, deleted, or the lookup
-// itself failed) -- never a blank field.
+func (d BackupRunDetailData) closeURL() string {
+	if d.CloseURL == "" {
+		return components.BackupsURL()
+	}
+	return d.CloseURL
+}
+
+// backupRunDeploymentDisplay is "vanilla on host-01", falling back to the
+// raw deployment id when the names did not resolve -- never a blank field.
 func backupRunDeploymentDisplay(data BackupRunDetailData) string {
-	if data.ServerGameConfigName != "" {
-		return data.ServerGameConfigName
+	if data.ConfigName != "" && data.ServerName != "" {
+		return BackupDeploymentLabel(data.ConfigName, data.ServerName)
 	}
 	if data.Backup.ServerGameConfigId == 0 {
 		return "-"
 	}
-	return fmt.Sprintf("SGC #%d", data.Backup.ServerGameConfigId)
+	return fmt.Sprintf("Deployment #%d", data.Backup.ServerGameConfigId)
 }
 
 // backupRunVolumeDisplay mirrors backupRunDeploymentDisplay's raw-id
-// fallback for the volume field.
+// fallback for the volume.
 func backupRunVolumeDisplay(data BackupRunDetailData) string {
 	if data.VolumeName != "" {
 		return data.VolumeName
@@ -69,24 +85,31 @@ func backupRunVolumeDisplay(data BackupRunDetailData) string {
 	return fmt.Sprintf("Volume #%d", data.Backup.VolumeId)
 }
 
-// backupRunConfigDisplay renders the honest "manual, no config" state
-// (HasBackupConfig false) distinctly from "has a config but its label
-// didn't resolve" (HasBackupConfig true, label empty) -- the latter falls
-// back to the raw id rather than claiming "none".
-func backupRunConfigDisplay(data BackupRunDetailData) string {
-	if !data.HasBackupConfig {
-		return "None (manual backup, no BackupConfig)"
+// backupRunContext is the pane's context line: game / deployment / volume.
+func backupRunContext(data BackupRunDetailData) string {
+	parts := []string{}
+	if data.GameName != "" {
+		parts = append(parts, data.GameName)
 	}
-	if data.BackupConfigLabel != "" {
-		return data.BackupConfigLabel
-	}
-	return fmt.Sprintf("BackupConfig #%d", data.Backup.BackupConfigId)
+	parts = append(parts, backupRunDeploymentDisplay(data), backupRunVolumeDisplay(data))
+	return strings.Join(parts, " / ")
 }
 
-// backupRunS3State renders FR6's "S3 location once completed, explicitly
-// absent-with-reason otherwise" rule: an empty s3_url is never rendered as
-// a blank or broken link, and the reason names the actual run state rather
-// than a generic "not available".
+// backupRunTriggerDetail is "Scheduled, every 60m" for a scheduled run with
+// a resolved cadence, otherwise just the trigger.
+func backupRunTriggerDetail(data BackupRunDetailData) string {
+	label := BackupRunTriggerLabel(data.Backup)
+	if data.Backup.TriggerSource == "scheduled" && data.Schedule != nil && data.Schedule.CadenceMinutes > 0 {
+		return fmt.Sprintf("%s, every %s", label, components.HumanDuration(time.Duration(data.Schedule.CadenceMinutes)*time.Minute))
+	}
+	if !data.HasBackupConfig {
+		return label + ", no schedule"
+	}
+	return label
+}
+
+// backupRunS3State is the run's snapshot location once uploaded, otherwise
+// the reason there is none, naming the run's actual state.
 func backupRunS3State(backup *manmanpb.Backup) (url string, hasURL bool, reason string) {
 	if backup.S3Url != "" {
 		return backup.S3Url, true, ""
@@ -97,8 +120,61 @@ func backupRunS3State(backup *manmanpb.Backup) (url string, hasURL bool, reason 
 	case "running":
 		return "", false, "Not yet available -- this run is still in progress."
 	case "failed":
-		return "", false, "No S3 object was created -- this run failed before completing."
+		return "", false, "Not uploaded -- this run failed before completing."
 	default:
-		return "", false, "No S3 object recorded for this run."
+		return "", false, "No snapshot recorded for this run."
 	}
+}
+
+// backupRunCanRetry reports whether Retry can re-run a failed run: it needs
+// the schedule the run came from.
+func backupRunCanRetry(backup *manmanpb.Backup) bool {
+	return backup.Status == "failed" && backup.BackupConfigId != 0 && backup.ServerGameConfigId != 0
+}
+
+// backupRunLastGoodSummary is "1h 14m ago, 212 MB".
+func backupRunLastGoodSummary(b *manmanpb.Backup, now time.Time) string {
+	return components.RelativeTime(components.UnixTime(b.CreatedAt), now) + ", " + backupRunSize(b)
+}
+
+// backupRunActions lists the schedule's pre-backup actions with the command
+// each sends.
+templ backupRunActions(data BackupRunDetailData) {
+	<div data-backup-run-actions>
+		<h3 class="font-semibold mb-2">Pre-backup actions</h3>
+		if !data.HasBackupConfig {
+			<p class="text-sm text-base-content/70">None -- manual backup with no schedule.</p>
+		} else if len(data.Actions) == 0 {
+			<p class="text-sm text-base-content/70">No actions attached to this schedule.</p>
+		} else {
+			<ol class="text-sm space-y-1">
+				for i, action := range data.Actions {
+					<li class="flex flex-wrap items-center gap-2">
+						{ fmt.Sprintf("%d. %s", i+1, action.Name) }
+						if action.CommandTemplate != "" {
+							<span class="font-mono text-base-content/70">{ action.CommandTemplate }</span>
+						}
+					</li>
+				}
+			</ol>
+			<p class="text-sm text-base-content/70 mt-1">Configured on this schedule; a run does not record each action's outcome.</p>
+		}
+	</div>
+}
+
+// backupRunLastGood is the newest completed backup of the same volume, with
+// its download, for a run that has no snapshot of its own.
+templ backupRunLastGood(data BackupRunDetailData) {
+	<div class="rounded-box border border-base-300 p-3 text-sm space-y-2" data-backup-last-good>
+		if data.LastGood != nil {
+			<div class="font-semibold">Last good backup: { backupRunLastGoodSummary(data.LastGood, data.now()) }</div>
+			<div class="flex gap-2">
+				@backupRunDownloadControl(data.LastGood)
+				<a href={ templ.SafeURL(BackupRunSelectURL(data.LastGood.BackupId)) } class="btn btn-sm btn-ghost">Open</a>
+			</div>
+		} else {
+			<div class="font-semibold">Last good backup: none</div>
+			<p class="text-base-content/70">This volume has no completed backup yet.</p>
+		}
+	</div>
 }

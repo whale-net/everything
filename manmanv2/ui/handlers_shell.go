@@ -248,9 +248,6 @@ func assembleShellStatus(
 	failedBackups []*manmanpb.Backup,
 	servers []*manmanpb.Server,
 ) components.ShellStatus {
-	y, m, d := now.Date()
-	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location()).Unix()
-
 	var st components.ShellStatus
 	bySGC := make(map[int64][]*manmanpb.Session)
 	for _, s := range sessions {
@@ -267,11 +264,7 @@ func assembleShellStatus(
 		}
 	}
 	st.CrashedSessions = countSessionsCrashedToday(crashedSessions, now)
-	for _, b := range failedBackups {
-		if b.GetStatus() == "failed" && b.GetCreatedAt() >= today {
-			st.FailedBackupRuns++
-		}
-	}
+	st.FailedBackupRuns = backupRunsFailedToday(failedBackups, now)
 	if admin {
 		st.ShowServers = true
 		for _, s := range servers {

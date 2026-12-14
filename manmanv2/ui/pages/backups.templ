@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/whale-net/everything/libs/go/htmxui"
 	manmanpb "github.com/whale-net/everything/manmanv2/protos"
@@ -20,15 +21,10 @@ type BackupConfigsFilterOptions struct {
 	GameConfigs []components.SelectOption
 }
 
-// BackupRunsFilterOptions holds the fleet-wide name-based picker options
-// for the filter bar's SGC (deployment), volume and BackupConfig fields
-// (handlers_backups_fleet.go's backupRunsFilterOptions) -- each entry's
-// Value is the underlying int64 ID as a string, Label the display name a
-// Server Manager recognizes, matching components.SelectOption's shape.
+// BackupRunsFilterOptions holds the runs filter bar's deployment picker:
+// every deployment (SGC) fleet-wide, labelled "vanilla on host-01".
 type BackupRunsFilterOptions struct {
 	ServerGameConfigs []components.SelectOption
-	Volumes           []components.SelectOption
-	BackupConfigs     []components.SelectOption
 }
 
 // BackupRunsFragmentData backs both the initial "/backups" page render and
@@ -57,6 +53,12 @@ type BackupRunsFragmentData struct {
 	// expected precondition, "error" for an unexpected failure).
 	DeleteNotice        string
 	DeleteNoticeVariant string
+	// SelectedID is the run open in the pane; its row is highlighted.
+	SelectedID int64
+	// GameNames maps a volume id to its game, leading each row's deployment.
+	GameNames map[int64]string
+	// Now anchors the When column; zero means time.Now().
+	Now time.Time
 }
 
 // BackupRunsFilterValues holds the filter bar's current values as strings
@@ -71,10 +73,56 @@ type BackupRunsFilterValues struct {
 	Status             string
 }
 
-// backupRunStatuses is the fixed status filter option set (FR4), matching
-// ListBackupsRequest.status's documented values
-// (api_messages_backup.proto: "pending|running|completed|failed").
-var backupRunStatuses = []string{"pending", "running", "completed", "failed"}
+// backupRunStatusChips are the runs filter's joined status chips, All first.
+var backupRunStatusChips = []struct{ Status, Label string }{
+	{"", "All"},
+	{"failed", "Failed"},
+	{"running", "Running"},
+}
+
+// BackupRunsFrom marks a trigger posted from the runs tab (Back up now,
+// Retry), which answers with the refreshed run list and a toast.
+const BackupRunsFrom = "runs"
+
+// backupRunsPendingID is the runs tab's in-flight spinner.
+const backupRunsPendingID = "backup-runs-pending"
+
+// BackupRunsURL is /backups showing the given filters, with runID's pane
+// open when runID > 0.
+func BackupRunsURL(filter BackupRunsFilterValues, runID int64) string {
+	v := backupRunsQuery(filter)
+	if runID > 0 {
+		v.Set("run", strconv.FormatInt(runID, 10))
+	}
+	if len(v) == 0 {
+		return components.BackupsURL()
+	}
+	return components.BackupsURL() + "?" + v.Encode()
+}
+
+// backupRunsQuery encodes the set filters; unset ones are omitted.
+func backupRunsQuery(filter BackupRunsFilterValues) url.Values {
+	v := url.Values{}
+	if filter.ServerGameConfigID != "" {
+		v.Set("server_game_config_id", filter.ServerGameConfigID)
+	}
+	if filter.VolumeID != "" {
+		v.Set("volume_id", filter.VolumeID)
+	}
+	if filter.BackupConfigID != "" {
+		v.Set("backup_config_id", filter.BackupConfigID)
+	}
+	if filter.Status != "" {
+		v.Set("status", filter.Status)
+	}
+	return v
+}
+
+// BackupDeploymentLabel names a deployment as the runs tab does:
+// "vanilla on host-01".
+func BackupDeploymentLabel(configName, serverName string) string {
+	return configName + " on " + serverName
+}
 
 // backupTriggerBladeOpenerScript is games.templ's data-open-blade-template
 // click delegate, duplicated here rather than shared -- see
@@ -95,38 +143,53 @@ script backupTriggerBladeOpenerScript() {
 	});
 }
 
-// backupRunsFilterBar is the FR4 filter bar: SGC (deployment), volume and
-// BackupConfig each render as a name-based <select> (backupRunsSelect)
-// rather than a raw ID input -- Scaffold shipped these as plain number
-// inputs and left resolving them to name-based pickers as this
-// Implementation phase's job; options come from
-// handlers_backups_fleet.go's backupRunsFilterOptions. Status stays a
-// fixed select (FR4), its option set never varying with fleet data.
-// Submits via htmx GET to "/backups/runs", swapping "#backup-runs-panel"
-// in place; hx-push-url keeps the current filters in the address bar so a
-// filtered view is linkable (NFR4's pagination sibling requirement).
+// backupRunsFilterBar is the runs filter: a deployment select that submits on
+// change, and joined status chips. Both keep the other filter.
 templ backupRunsFilterBar(filter BackupRunsFilterValues, options BackupRunsFilterOptions) {
-	<form
-		hx-get="/backups/runs"
-		hx-target="#backup-runs-panel"
-		hx-swap="innerHTML"
-		hx-push-url="true"
-		class="flex flex-wrap gap-4 items-end mb-4 bg-base-100 border border-base-300 rounded-box p-4"
-	>
-		@backupRunsSelect("backup-runs-filter-sgc", "server_game_config_id", "Deployment", "All deployments", filter.ServerGameConfigID, options.ServerGameConfigs)
-		@backupRunsSelect("backup-runs-filter-volume", "volume_id", "Volume", "All volumes", filter.VolumeID, options.Volumes)
-		@backupRunsSelect("backup-runs-filter-config", "backup_config_id", "Backup Config", "All backup configs", filter.BackupConfigID, options.BackupConfigs)
-		<div>
-			<label class="block text-sm font-medium text-base-content mb-1" for="backup-runs-filter-status">Status</label>
-			<select id="backup-runs-filter-status" name="status" class="select select-bordered select-sm w-40">
-				<option value="" selected?={ filter.Status == "" }>All</option>
-				for _, status := range backupRunStatuses {
-					<option value={ status } selected?={ filter.Status == status }>{ status }</option>
+	<div class="flex flex-wrap items-center gap-2" data-backup-runs-filter>
+		<form method="GET" action={ templ.SafeURL(components.BackupsURL()) }>
+			<label for="backup-runs-filter-sgc" class="sr-only">Deployment</label>
+			<select id="backup-runs-filter-sgc" name="server_game_config_id" class="select select-sm w-48" onchange="this.form.submit()">
+				<option value="" selected?={ filter.ServerGameConfigID == "" }>All deployments</option>
+				for _, opt := range options.ServerGameConfigs {
+					<option value={ opt.Value } selected?={ filter.ServerGameConfigID == opt.Value }>{ opt.Label }</option>
 				}
 			</select>
+			for _, kv := range backupRunsHiddenFilters(filter) {
+				<input type="hidden" name={ kv[0] } value={ kv[1] }/>
+			}
+			<noscript><button type="submit" class="btn btn-sm">Apply</button></noscript>
+		</form>
+		<div class="join" role="group" aria-label="Filter runs by status">
+			for _, chip := range backupRunStatusChips {
+				<a
+					class={ sessionFilterClass(chip.Status == filter.Status) }
+					href={ templ.SafeURL(BackupRunsURL(backupRunsWithStatus(filter, chip.Status), 0)) }
+					if chip.Status == filter.Status {
+						aria-current="true"
+					}
+					data-status-chip={ chip.Status }
+				>{ chip.Label }</a>
+			}
 		</div>
-		<button type="submit" class="btn btn-primary btn-sm">Filter</button>
-	</form>
+	</div>
+}
+
+// backupRunsHiddenFilters are the filters the deployment select carries
+// along besides its own, as name/value pairs.
+func backupRunsHiddenFilters(filter BackupRunsFilterValues) [][2]string {
+	var out [][2]string
+	for _, kv := range [][2]string{{"volume_id", filter.VolumeID}, {"backup_config_id", filter.BackupConfigID}, {"status", filter.Status}} {
+		if kv[1] != "" {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+func backupRunsWithStatus(filter BackupRunsFilterValues, status string) BackupRunsFilterValues {
+	filter.Status = status
+	return filter
 }
 
 // backupRunsSelect renders one name-based filter picker: an "all" option
@@ -146,10 +209,9 @@ templ backupRunsSelect(id, name, label, allLabel, selected string, opts []compon
 	</div>
 }
 
-// BackupRunsFragment renders the backup-run table plus its "Load more"
-// pagination control (NFR4) -- exported because handlers_backups_fleet.go
-// renders it directly for "/backups/runs" htmx requests, in addition to
-// BackupsPage using it for the initial unfiltered render.
+// BackupRunsFragment renders the runs grid (sticky header) plus its "Load
+// more" control. handlers_backups_fleet.go renders it directly for the
+// "/backups/runs" fragment and after a trigger from the runs tab.
 templ BackupRunsFragment(data BackupRunsFragmentData) {
 	if data.Err != "" {
 		@components.Alert("error", data.Err)
@@ -162,22 +224,21 @@ templ BackupRunsFragment(data BackupRunsFragmentData) {
 		if data.DeleteNotice != "" {
 			@components.Alert(data.DeleteNoticeVariant, data.DeleteNotice)
 		}
-		<div class="bg-base-100 rounded-box border border-base-300 overflow-x-auto">
-			<table class="table">
+		<div class="overflow-auto max-h-screen">
+			<table class="table table-sm table-pin-rows" data-backup-runs-grid>
 				<thead>
 					<tr>
 						<th>Deployment</th>
 						<th>Volume</th>
 						<th>Status</th>
-						<th>Created</th>
+						<th>Trigger</th>
 						<th>Size</th>
-						<th>Origin</th>
-						<th></th>
+						<th>When</th>
 					</tr>
 				</thead>
 				<tbody>
 					for _, item := range data.Items {
-						@backupRunRow(item)
+						@backupRunRow(data, item)
 					}
 				</tbody>
 			</table>
@@ -187,7 +248,7 @@ templ BackupRunsFragment(data BackupRunsFragmentData) {
 				<button
 					type="button"
 					class="btn btn-sm"
-					hx-get={ fmt.Sprintf("/backups/runs?%s", nextPageQuery(data.Filter, data.NextPageToken)) }
+					hx-get={ backupRunsNextPageURL(data) }
 					hx-target="#backup-runs-panel"
 					hx-swap="innerHTML"
 				>
@@ -198,41 +259,93 @@ templ BackupRunsFragment(data BackupRunsFragmentData) {
 	}
 }
 
-// backupRunRow is one run's row. The deployment link opens the run's detail
-// pane in place (full-page fallback via BackupRunSelectURL); Delete
-// re-renders this fragment with an inline notice on failure.
-templ backupRunRow(item *manmanpb.BackupListItem) {
-	<tr>
+// backupRunRow is one run's row; the deployment link opens the run's pane
+// and keeps the current filters. Runs are never deleted from here.
+templ backupRunRow(data BackupRunsFragmentData, item *manmanpb.BackupListItem) {
+	<tr
+		class={ "hover", templ.KV("bg-primary/10", item.Backup.BackupId == data.SelectedID) }
+		if item.Backup.BackupId == data.SelectedID {
+			aria-current="true"
+		}
+		data-backup-run={ strconv.FormatInt(item.Backup.BackupId, 10) }
+	>
 		<td>
-			<a
-				href={ templ.SafeURL(BackupRunSelectURL(item.Backup.BackupId)) }
-				hx-get={ fmt.Sprintf("/backups/runs/%d", item.Backup.BackupId) }
-				hx-target={ "#" + backupRunDetailSlotID }
-				hx-swap="innerHTML"
-				hx-push-url={ BackupRunSelectURL(item.Backup.BackupId) }
-				class="link link-primary"
-			>{ item.ServerGameConfigName }</a>
+			<a href={ templ.SafeURL(BackupRunsURL(data.Filter, item.Backup.BackupId)) } class="link-hover">
+				if game := data.GameNames[item.Backup.VolumeId]; game != "" {
+					<span class="text-base-content/70">{ game } /</span>
+					{ " " }
+				}
+				{ backupRunDeploymentName(item) }
+			</a>
 		</td>
 		<td>{ item.VolumeName }</td>
 		<td>
-			@htmxui.Badge(item.Backup.Status, statusBadgeVariant(item.Backup.Status), htmxui.BadgeSizeSM, true, nil)
+			@BackupRunStatusBadge(item.Backup.Status)
 		</td>
-		<td>{ timeAgo(item.Backup.CreatedAt) }</td>
-		<td>{ backupRunSize(item.Backup) }</td>
-		<td>{ backupRunOrigin(item.Backup) }</td>
-		<td class="text-right">
-			<button
-				type="button"
-				class="btn btn-error btn-xs"
-				hx-post={ fmt.Sprintf("/backups/runs/%d/delete", item.Backup.BackupId) }
-				hx-confirm="Delete this backup run? This also removes its stored archive."
-				hx-target="#backup-runs-panel"
-				hx-swap="innerHTML"
-			>
-				Delete
-			</button>
+		<td><span class="badge badge-sm badge-ghost">{ BackupRunTriggerLabel(item.Backup) }</span></td>
+		if size := backupRunSize(item.Backup); size == "None" || size == "None yet" {
+			<td class="text-base-content/70">{ size }</td>
+		} else {
+			<td>{ size }</td>
+		}
+		<td>
+			<time title={ components.AbsoluteTime(components.UnixTime(item.Backup.CreatedAt)) }>{ backupRunWhen(item.Backup.CreatedAt, data.now()) }</time>
 		</td>
 	</tr>
+}
+
+// backupRunsNextPageURL is "Load more"'s target, keeping the open run.
+func backupRunsNextPageURL(data BackupRunsFragmentData) string {
+	u := "/backups/runs?" + nextPageQuery(data.Filter, data.NextPageToken)
+	if data.SelectedID > 0 {
+		u += fmt.Sprintf("&run=%d", data.SelectedID)
+	}
+	return u
+}
+
+func (d BackupRunsFragmentData) now() time.Time {
+	if d.Now.IsZero() {
+		return time.Now()
+	}
+	return d.Now
+}
+
+// backupRunDeploymentName is "vanilla on host-01", or the API's combined
+// name when the list item lacks the parts.
+func backupRunDeploymentName(item *manmanpb.BackupListItem) string {
+	if item.GameConfigName != "" && item.ServerName != "" {
+		return BackupDeploymentLabel(item.GameConfigName, item.ServerName)
+	}
+	return item.ServerGameConfigName
+}
+
+// BackupRunStatusBadge is a run's status badge. A run in progress reads as
+// warning (work under way), unlike a running session's success.
+templ BackupRunStatusBadge(status string) {
+	<span class={ backupRunStatusClass(status) }>{ components.StatusLabel(status) }</span>
+}
+
+func backupRunStatusClass(status string) string {
+	if status == "running" {
+		return "badge badge-sm badge-soft badge-warning"
+	}
+	return components.StatusBadgeClass(status)
+}
+
+// BackupRunTriggerLabel is a run's origin in sentence case: Scheduled,
+// Manual or Unknown.
+func BackupRunTriggerLabel(backup *manmanpb.Backup) string {
+	return components.StatusLabel(backupRunOrigin(backup))
+}
+
+// backupRunWhen is recent runs relative ("14m ago", "1h 14m ago") and older
+// ones by day and time ("Today 09:00").
+func backupRunWhen(createdAt int64, now time.Time) string {
+	t := components.UnixTime(createdAt)
+	if !t.IsZero() && now.Sub(t) >= 3*time.Hour {
+		return components.DayTime(t, now)
+	}
+	return components.RelativeTime(t, now)
 }
 
 // backupTriggerFormID is the one stable container id the Blade's lazy-load
@@ -576,16 +689,20 @@ func nextConfigPageQuery(filter BackupConfigsFilterValues, pageToken string) str
 	return v.Encode()
 }
 
-// backupRunSize renders Backup.SizeBytes only once the run has completed
-// (FR3: "size once completed") -- pending/running/failed rows show a dash
-// rather than a stale or zero size, matching cacheEntrySize's
-// (workshop_cache.templ) "%.1f MB" convention for a byte count elsewhere
-// in this UI.
+// backupRunSize renders Backup.SizeBytes only once the run has completed:
+// a run still in progress has "None yet", a failed one "None".
 func backupRunSize(backup *manmanpb.Backup) string {
-	if backup.Status != "completed" || backup.SizeBytes <= 0 {
-		return "-"
+	switch {
+	case backup.Status == "pending" || backup.Status == "running":
+		return "None yet"
+	case backup.Status != "completed" || backup.SizeBytes <= 0:
+		return "None"
 	}
-	return fmt.Sprintf("%.1f MB", float64(backup.SizeBytes)/1048576)
+	mb := float64(backup.SizeBytes) / 1048576
+	if mb >= 10 {
+		return fmt.Sprintf("%.0f MB", mb)
+	}
+	return fmt.Sprintf("%.1f MB", mb)
 }
 
 // backupRunOrigin renders Backup.TriggerSource verbatim (FR2/FR3's core
@@ -601,23 +718,9 @@ func backupRunOrigin(backup *manmanpb.Backup) string {
 }
 
 // nextPageQuery carries the current filter values plus the next page token
-// into "Load more"'s hx-get target, so paging never drops an active filter
-// (NFR4's server-side-pagination requirement implies paging composes with
-// filtering, not resets it).
+// into "Load more"'s hx-get target, so paging never drops an active filter.
 func nextPageQuery(filter BackupRunsFilterValues, pageToken string) string {
-	v := url.Values{}
-	if filter.ServerGameConfigID != "" {
-		v.Set("server_game_config_id", filter.ServerGameConfigID)
-	}
-	if filter.VolumeID != "" {
-		v.Set("volume_id", filter.VolumeID)
-	}
-	if filter.BackupConfigID != "" {
-		v.Set("backup_config_id", filter.BackupConfigID)
-	}
-	if filter.Status != "" {
-		v.Set("status", filter.Status)
-	}
+	v := backupRunsQuery(filter)
 	v.Set("page_token", pageToken)
 	return v.Encode()
 }
