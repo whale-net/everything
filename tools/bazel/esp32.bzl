@@ -15,6 +15,8 @@ This generates:
   {name}_elf  — cc_binary (ELF, inspect with readelf / objdump)
   {name}_bin  — genrule → flashable .bin (via esptool elf2image)
   {name}_merged_bin — genrule → merged flashable .bin at 0x0 (via esptool merge_bin)
+  {name}_provenance — genrule → {name}.provenance.json (hardware_target, build number,
+                      trust-anchor marker, key slots) for CI; no signing
   flash       — sh_binary: bazel run //{pkg}:flash -- /dev/ttyUSB0
 """
 
@@ -192,6 +194,25 @@ def esp32_firmware(name, srcs, deps = [], copts = [], hardware_target = None, bu
         cmd = " ".join(merged_cmd_parts),
         target_compatible_with = ESP32_COMPAT,
         tools = ["//tools/firmware/esp32:esptool_wrapper"],
+    )
+
+    native.genrule(
+        name = name + "_provenance",
+        srcs = [
+            "//firmware/network:trust_anchors.cc",
+            "//firmware/network:signing_keys.cc",
+        ],
+        outs = [name + ".provenance.json"],
+        cmd = " ".join([
+            "$(location //tools/firmware:provenance)",
+            "--hardware-target=%s" % hardware_target,
+            "--build-number=%d" % build_number,
+            "--trust-anchors=$(location //firmware/network:trust_anchors.cc)",
+            "--signing-keys=$(location //firmware/network:signing_keys.cc)",
+            "--out=$@",
+        ]),
+        tools = ["//tools/firmware:provenance"],
+        visibility = ["//visibility:public"],
     )
 
     flash_firmware(
