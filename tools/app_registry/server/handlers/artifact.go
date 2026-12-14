@@ -1146,7 +1146,8 @@ func (s *ArtifactServer) resolveBinaryPlatform(ctx context.Context, app *reposit
 		return "", "", err
 	}
 	if digest != "" {
-		return u, digest, nil
+		// Wire format is bare hex on both CAS and legacy paths.
+		return u, strings.TrimPrefix(digest, "sha256:"), nil
 	}
 	return u, p.SHA256, nil
 }

@@ -11,7 +11,10 @@ templ_library(
         "servers.go",
         "session_crash.go",
     ],
-    visibility = ["//manmanv2/ui:__pkg__"],
+    visibility = [
+        "//manmanv2/ui:__pkg__",
+        "//manmanv2/ui/screenshot:__pkg__",
+    ],
     deps = [
         "//libs/go/htmxauth",
         "//libs/go/htmxui",

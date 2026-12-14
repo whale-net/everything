@@ -64,6 +64,43 @@ templ WorkspaceLayout(data WorkspaceData) {
 			</aside>
 		</div>
 	</div>
-	<div id="toast" class="toast toast-end"></div>
+	@ToastRegion()
+}
+
+// ToastRegion is the single place success/error toasts land.
+templ ToastRegion() {
+	<div id="toast" class="toast toast-end z-50" role="status" aria-live="polite"></div>
 	@toastScript()
+	@htmxErrorRouting()
+}
+
+// htmxErrorRouting stops htmx 4 from swapping a 4xx/5xx body into a form or
+// pane: the swap is cancelled and the reason goes to the toast region. A
+// response that sets HX-Reswap or an element with hx-status:* opts out.
+script htmxErrorRouting() {
+	function showError(message) {
+		document.body.dispatchEvent(new CustomEvent('showToast', {detail: {type: 'error', message: message}}));
+	}
+	document.addEventListener('htmx:response:error', function(evt) {
+		const ctx = evt.detail && evt.detail.ctx;
+		if (!ctx) return;
+		const hx = ctx.hx || {};
+		if (hx.reswap) return;
+		ctx.swap = 'none';
+		if (hx.trigger && hx.trigger.indexOf('showToast') !== -1) return;
+		let text = (ctx.text || '').trim();
+		if (!text || text.charAt(0) === '<') {
+			text = 'Request failed (' + ctx.response.status + '). Try again.';
+		}
+		showError(text.slice(0, 300));
+	});
+	document.addEventListener('htmx:error', function(evt) {
+		if (evt.detail && evt.detail.ctx) showError("Couldn't reach the server. Try again.");
+	});
+}
+
+// PendingIndicator is a spinner shown while a request is in flight; point an
+// element's hx-indicator at "#"+id.
+templ PendingIndicator(id string) {
+	<span id={ id } class="htmx-indicator loading loading-spinner loading-sm" role="status" aria-label="Working"></span>
 }

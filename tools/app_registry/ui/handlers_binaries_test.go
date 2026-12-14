@@ -147,3 +147,20 @@ func TestBinaryResolve_VersionPin(t *testing.T) {
 		t.Errorf("pin must bypass promotion: promoted=%d pinned=%d", len(fake.resolveReqs), len(fake.pinReqs))
 	}
 }
+
+// The HTTPS resolver forwards the registry's sha256 verbatim; clients compare
+// it against bare hex, so a "sha256:" prefix must never appear.
+func TestBinaryResolve_Sha256BareHex(t *testing.T) {
+	bare := strings.Repeat("a", 64)
+	for _, tc := range []struct{ name, sha string }{{"cas", bare}, {"legacy", "legacyhex"}} {
+		fake := &fakeBinaryArtifactClient{resolveResp: &pb.ResolvePromotedBinaryResponse{Version: "v1", DownloadUrl: "https://dl/x", Sha256: tc.sha}}
+		rec := serveBinaries(fake, "/binaries/tools/x?os=linux&arch=amd64")
+		var got binaryResolution
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.SHA256 != tc.sha || strings.HasPrefix(got.SHA256, "sha256:") {
+			t.Errorf("%s: sha256 = %q", tc.name, got.SHA256)
+		}
+	}
+}

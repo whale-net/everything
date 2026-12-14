@@ -57,6 +57,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,8 +67,9 @@ import (
 	"go.temporal.io/sdk/activity"
 
 	"github.com/google/uuid"
-	"github.com/whale-net/everything/libs/go/s3"
+	pb "github.com/whale-net/everything/tools/app_registry/protos"
 	"github.com/whale-net/everything/tools/app_registry/server/repository"
+	"google.golang.org/grpc"
 )
 
 // Workflow artifact names the merged release-trigger GHA job uploads and
@@ -95,18 +97,64 @@ func binaryTargets(binaries []PlanBinary) map[string]PlanBinary {
 	return out
 }
 
-// binaryUploader is the S3 upload seam FinalizePublish's CLI-binary publish
-// step uses -- satisfied by *s3.Client's Upload method (libs/go/s3, no
-// changes needed there per issue #984's Implementation scope) and
-// substituted by a fake in finalize_test.go. Deliberately narrow (just
-// Upload, matching libs/go/s3.Client.Upload's exact signature) since that is
-// the only method this step needs -- see Activities.S3Uploader's doc
-// comment.
-type binaryUploader interface {
-	Upload(ctx context.Context, key string, data []byte, opts *s3.UploadOptions) (string, error)
+// BlobBroker is the registry's brokered CAS upload surface (satisfied by
+// pb.ArtifactRegistryClient); the worker holds no storage credential for it.
+type BlobBroker interface {
+	RequestBlobUpload(ctx context.Context, in *pb.RequestBlobUploadRequest, opts ...grpc.CallOption) (*pb.RequestBlobUploadResponse, error)
+	CommitBlobUpload(ctx context.Context, in *pb.CommitBlobUploadRequest, opts ...grpc.CallOption) (*pb.CommitBlobUploadResponse, error)
+	SetArtifactVersionBlobs(ctx context.Context, in *pb.SetArtifactVersionBlobsRequest, opts ...grpc.CallOption) (*pb.SetArtifactVersionBlobsResponse, error)
 }
 
-var _ binaryUploader = (*s3.Client)(nil)
+var _ BlobBroker = pb.ArtifactRegistryClient(nil)
+
+// blobMediaKind is the media kind recorded for published CLI blobs.
+const blobMediaKind = "application/octet-stream"
+
+// putBlob PUTs data to a presigned URL.
+func (a *Activities) putBlob(ctx context.Context, url string, data []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	client := a.HTTPClient
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("PUT status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// uploadBlob publishes data through the broker (request, optional PUT,
+// commit) and returns its sha256:<hex> digest. No direct-storage fallback.
+func (a *Activities) uploadBlob(ctx context.Context, data []byte) (string, error) {
+	if a.Broker == nil {
+		return "", fmt.Errorf("blob broker not configured")
+	}
+	sum := sha256.Sum256(data)
+	digest := "sha256:" + hex.EncodeToString(sum[:])
+	size := int64(len(data))
+	resp, err := a.Broker.RequestBlobUpload(ctx, &pb.RequestBlobUploadRequest{Digest: digest, Size: size, MediaKind: blobMediaKind})
+	if err != nil {
+		return "", fmt.Errorf("request blob upload: %w", err)
+	}
+	if resp.Exists {
+		return digest, nil
+	}
+	if err := a.putBlob(ctx, resp.UploadUrl, data); err != nil {
+		return "", fmt.Errorf("upload blob %s: %w", digest, err)
+	}
+	if _, err := a.Broker.CommitBlobUpload(ctx, &pb.CommitBlobUploadRequest{Digest: digest, Size: size, MediaKind: blobMediaKind}); err != nil {
+		return "", fmt.Errorf("commit blob %s: %w", digest, err)
+	}
+	return digest, nil
+}
 
 // buildAppManifest mirrors release_helper_go/cmd/build_app.go's
 // BuildAppManifest JSON shape -- decoded from each <full_name>.json file
@@ -864,34 +912,6 @@ func loadChartManifest(dir string) (map[string]buildChartManifestEntry, error) {
 	return out, nil
 }
 
-// binaryUploaderFor returns the binaryUploader FinalizePublish's CLI-binary
-// publish step should use: a.S3Uploader if the caller (a test, per
-// Activities.S3Uploader's doc comment) already substituted one, otherwise a
-// real libs/go/s3.Client constructed from a.ReleaseToolsS3*. Constructed
-// once per FinalizePublish call, not per file (per issue #984's
-// Implementation scope) -- callers must only invoke this when the batch
-// actually has at least one cliBinaryTargets entry, so a release with no
-// release_helper_go/app-registry target never requires S3 credentials to be
-// configured at all.
-func (a *Activities) binaryUploaderFor(ctx context.Context) (binaryUploader, error) {
-	if a.S3Uploader != nil {
-		return a.S3Uploader, nil
-	}
-	return s3.NewClient(ctx, s3.Config{
-		Bucket:    a.ReleaseToolsS3Bucket,
-		Endpoint:  a.ReleaseToolsS3Endpoint,
-		Region:    a.ReleaseToolsS3Region,
-		AccessKey: a.ReleaseToolsS3AccessKey,
-		SecretKey: a.ReleaseToolsS3SecretKey,
-	})
-}
-
-// binaryS3Key is the domain-separated object key for one file of a
-// published binary: "<domain>/<app>/<version>/<fileName>".
-func binaryS3Key(domain, app, version, fileName string) string {
-	return fmt.Sprintf("%s/%s/%s/%s", domain, app, version, fileName)
-}
-
 // publishPlanBinaries uploads every binary in plan.Binaries that is also a
 // target in apps (and has a plan version) to S3 under
 // "<domain>/<app>/<version>/", one object per plan platform plus
@@ -902,7 +922,6 @@ func binaryS3Key(domain, app, version, fileName string) string {
 // never needs S3 credentials.
 func (a *Activities) publishPlanBinaries(ctx context.Context, releaseRunID string, apps []string, plan ResolvedPlan, finalizeTargets map[string]FinalizeTargetOutcome, binariesDir string, haveBinaries bool, buildID string) []string {
 	var failures []string
-	var uploader binaryUploader
 	targets := binaryTargets(plan.Binaries)
 
 	for _, fullName := range apps {
@@ -925,15 +944,6 @@ func (a *Activities) publishPlanBinaries(ctx context.Context, releaseRunID strin
 
 		a.recordTargetStateBestEffort(ctx, releaseRunID, target, repository.ReleaseRunTargetStatePublishing, buildID)
 
-		if uploader == nil {
-			u, err := a.binaryUploaderFor(ctx)
-			if err != nil {
-				fail(fmt.Sprintf("%s: construct release-tools S3 client: %v", fullName, err))
-				continue
-			}
-			uploader = u
-		}
-
 		binDir := filepath.Join(binariesDir, bin.Domain, bin.App)
 		if entries, err := os.ReadDir(binDir); !haveBinaries || err != nil || len(entries) == 0 {
 			fail(fmt.Sprintf("%s: no binaries artifact entry for %s/%s (expected dir %s)", fullName, bin.Domain, bin.App, binDir))
@@ -941,6 +951,7 @@ func (a *Activities) publishPlanBinaries(ctx context.Context, releaseRunID strin
 		}
 
 		var plats []repository.BinaryPlatform
+		var refs []*pb.ArtifactBlobRef
 		var checksumsData []byte
 		var pubErr error
 		for _, pl := range bin.Platforms {
@@ -950,21 +961,24 @@ func (a *Activities) publishPlanBinaries(ctx context.Context, releaseRunID strin
 				pubErr = fmt.Errorf("read %s: %w", fileName, err)
 				break
 			}
-			objectKey := binaryS3Key(bin.Domain, bin.App, version, fileName)
-			if _, err := uploader.Upload(ctx, objectKey, data, nil); err != nil {
-				pubErr = fmt.Errorf("upload %s: %w", objectKey, err)
+			digest, err := a.uploadBlob(ctx, data)
+			if err != nil {
+				pubErr = fmt.Errorf("publish %s: %w", fileName, err)
 				break
 			}
-			sum := sha256.Sum256(data)
-			plats = append(plats, repository.BinaryPlatform{OS: pl.OS, Arch: pl.Arch, SHA256: hex.EncodeToString(sum[:]), ObjectKey: objectKey})
+			refs = append(refs, &pb.ArtifactBlobRef{Role: pl.OS + "-" + pl.Arch, Digest: digest})
+			key, _ := repository.CASKey(digest)
+			plats = append(plats, repository.BinaryPlatform{OS: pl.OS, Arch: pl.Arch, SHA256: strings.TrimPrefix(digest, "sha256:"), ObjectKey: key})
 		}
 		if pubErr == nil {
 			var err error
 			checksumsData, err = os.ReadFile(filepath.Join(binDir, "checksums.txt"))
 			if err != nil {
 				pubErr = fmt.Errorf("read checksums.txt: %w", err)
-			} else if _, err := uploader.Upload(ctx, binaryS3Key(bin.Domain, bin.App, version, "checksums.txt"), checksumsData, nil); err != nil {
-				pubErr = fmt.Errorf("upload checksums.txt: %w", err)
+			} else if digest, err := a.uploadBlob(ctx, checksumsData); err != nil {
+				pubErr = fmt.Errorf("publish checksums.txt: %w", err)
+			} else {
+				refs = append(refs, &pb.ArtifactBlobRef{Role: "checksums.txt", Digest: digest})
 			}
 		}
 		if pubErr != nil {
@@ -974,8 +988,7 @@ func (a *Activities) publishPlanBinaries(ctx context.Context, releaseRunID strin
 
 		if buildID != "" {
 			a.recordTargetStateBestEffort(ctx, releaseRunID, target, repository.ReleaseRunTargetStateRecording, buildID)
-			prefix := fmt.Sprintf("%s/%s/%s/", bin.Domain, bin.App, version)
-			if err := a.recordBinaryArtifact(ctx, bin, version, buildID, prefix, checksumsData, plats); err != nil {
+			if err := a.recordBinaryArtifact(ctx, bin, version, buildID, checksumsData, plats, refs); err != nil {
 				fail(fmt.Sprintf("%s: record published artifact in App Registry: %v", fullName, err))
 				continue
 			}
@@ -990,7 +1003,7 @@ func (a *Activities) publishPlanBinaries(ctx context.Context, releaseRunID strin
 // publishing to published and stores the storage prefix and one platform row
 // per platform. artifact.digest is a hash of checksums.txt; per-platform
 // SHA-256s live only in the platform rows.
-func (a *Activities) recordBinaryArtifact(ctx context.Context, bin PlanBinary, version, buildID, storagePrefix string, checksumsData []byte, plats []repository.BinaryPlatform) error {
+func (a *Activities) recordBinaryArtifact(ctx context.Context, bin PlanBinary, version, buildID string, checksumsData []byte, plats []repository.BinaryPlatform, refs []*pb.ArtifactBlobRef) error {
 	if len(checksumsData) == 0 {
 		return fmt.Errorf("no checksums.txt content to derive a digest from")
 	}
@@ -1028,8 +1041,11 @@ func (a *Activities) recordBinaryArtifact(ctx context.Context, bin PlanBinary, v
 	if err != nil {
 		return fmt.Errorf("record artifact: %w", err)
 	}
-	if err := a.Registry.Artifacts().RecordBinaryPlatforms(ctx, artifact.ArtifactID, storagePrefix, plats); err != nil {
+	if err := a.Registry.Artifacts().RecordBinaryPlatforms(ctx, artifact.ArtifactID, "", plats); err != nil {
 		return fmt.Errorf("record binary platforms: %w", err)
+	}
+	if _, err := a.Broker.SetArtifactVersionBlobs(ctx, &pb.SetArtifactVersionBlobsRequest{ArtifactId: artifact.ArtifactID, Refs: refs}); err != nil {
+		return fmt.Errorf("set artifact version blobs: %w", err)
 	}
 	return nil
 }
