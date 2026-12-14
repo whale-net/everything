@@ -52,9 +52,21 @@ Type-safe, component-based UI built with Go + templ + HTMX + Tailwind CSS.
    bazel build //manmanv2/ui/pages/mypage:mypage
    ```
 
+## Games Tree (M10)
+
+`GET /games` (`handlers_games_tree.go`, `pages/games_tree.templ`) renders
+every game, its configs and their deployments as one tree beside a quick
+look pane; `/` redirects here. `?sel=game:N|config:N|deployment:N` selects
+a row, and rows fetch the pane alone with `pane=1` so selection never leaves
+the page. A config with one deployment renders as one Paired row, and a
+subtree with a crashed/lost deployment sorts above its siblings. Row
+Start/Stop/Restart and quick-look "Back up now" post `from=games-tree` to
+the existing action routes, which then swap `#games-workspace` back in
+place instead of a legacy deployment row.
+
 ## One-Click Deployment Actions (M2, C21)
 
-The Games page (`pages/games.templ`, `GET /games`) renders each deployment
+The legacy Games list (`pages/games.templ`, `handleGames`, no longer routed) renders each deployment
 as a `pages.DeploymentRow` (`pages/deployment_row.templ`) with Start/Stop/
 Restart controls directly on each row -- no navigation to a detail page is
 required for any of the three actions. (`DeploymentRow` originally lived on

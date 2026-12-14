@@ -48,6 +48,9 @@ type state struct {
 	// gone, folded in here exactly as the real schema folded it into
 	// `artifact`.
 	Artifacts map[string]repository.Artifact
+	// BinaryPlatforms/StoragePrefixes are keyed by artifact id.
+	BinaryPlatforms map[string][]repository.BinaryPlatform
+	StoragePrefixes map[string]string
 	// Idempotency is keyed by idempotency key, then by method -- mirroring
 	// postgres's composite (idempotency_key, method) primary key (migration
 	// 009, issue #575): a key reused across two different RPCs must resolve
@@ -93,6 +96,8 @@ type state struct {
 
 func newState() *state {
 	return &state{
+		BinaryPlatforms:     map[string][]repository.BinaryPlatform{},
+		StoragePrefixes:     map[string]string{},
 		Apps:                map[string]repository.App{},
 		Charts:              map[string]repository.Chart{},
 		Builds:              map[string]repository.Build{},

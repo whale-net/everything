@@ -4521,8 +4521,8 @@ func TestHandleIdeaDetail_NullIdeaThreadNote_NotRenderedOnAnyIdeaDetailPage(t *t
 
 // TestHandleSaveNote_ReplayWithDifferentIdeaAndThread_OriginalNoteIdeaUnchanged
 // is this task's "impossible by construction" case: a thread's idea_id has
-// no update path (store.ThreadStore exposes only FindOrCreate/GetByID/
-// ListByChannel, no setter), and web/research exposes no edit-note
+// no update path (store.ThreadStore's only setter, Rename, changes the
+// title alone), and web/research exposes no edit-note
 // endpoint at all -- the ONLY web-facing call that could even be suspected
 // of moving an existing note to a different Idea is a POST replay under the
 // note's own idempotency_key. store.researchStore.SaveNote's idempotency

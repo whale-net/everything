@@ -81,7 +81,7 @@ you it wasn't one — `status` and `get_design_session` both surface this.
       and round number (it reads the ruling's open questions itself —
       CONVENTIONS.md "Subagent dispatch: ids, not bodies"), instructing it
       to fold in every **sustained** item via an `answer` event (and a
-      follow-up `propose_entities` call if a Requirement needs to change)
+      follow-up entity create or `amend_*` call if a Requirement needs to change)
       and resolve the overruled items' `SR-` questions.
    c. Dispatch `krill-design:architect` for a fresh `reconciliation`. Loop
       producer↔architect exactly as `design` steps 5-6 do until sign-off
