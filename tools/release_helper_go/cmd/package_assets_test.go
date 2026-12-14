@@ -211,7 +211,7 @@ func TestRecordPublishedArtifact_BinaryAndFirmware(t *testing.T) {
 				t.Fatalf("recordPublishedArtifact CLI failed: %v", err)
 			}
 
-			// Record firmware
+			// Firmware is skipped: release-firmware.yml owns it.
 			err = recordPublishedArtifact(context.Background(), warn, fwApp, "v0.2.0", "sha256:112233445566", "whale-net", "everything", "build-2")
 			if err != nil {
 				t.Fatalf("recordPublishedArtifact Firmware failed: %v", err)
@@ -219,8 +219,8 @@ func TestRecordPublishedArtifact_BinaryAndFirmware(t *testing.T) {
 		})
 	})
 
-	if len(fakeRecorder.recorded) != 2 {
-		t.Fatalf("Expected 2 recorded artifacts, got %d", len(fakeRecorder.recorded))
+	if len(fakeRecorder.recorded) != 1 {
+		t.Fatalf("Expected 1 recorded artifacts, got %d", len(fakeRecorder.recorded))
 	}
 
 	recCLI := fakeRecorder.recorded[0]
@@ -232,17 +232,6 @@ func TestRecordPublishedArtifact_BinaryAndFirmware(t *testing.T) {
 	}
 	if recCLI.Digest != "sha256:abcdef1234567890" {
 		t.Errorf("Expected sha256:abcdef1234567890, got %s", recCLI.Digest)
-	}
-
-	recFW := fakeRecorder.recorded[1]
-	if recFW.Kind != pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE {
-		t.Errorf("Expected ARTIFACT_KIND_FIRMWARE, got %v", recFW.Kind)
-	}
-	if recFW.OwnerFullName != "demo-blink" {
-		t.Errorf("Expected demo-blink, got %s", recFW.OwnerFullName)
-	}
-	if recFW.Digest != "sha256:112233445566" {
-		t.Errorf("Expected sha256:112233445566, got %s", recFW.Digest)
 	}
 }
 

@@ -85,9 +85,6 @@ func TestRecordArtifact_PromotabilityDerivation(t *testing.T) {
 		{"chart-app", pb.ArtifactKind_ARTIFACT_KIND_BINARY, pb.Promotability_PROMOTABILITY_PROMOTABLE},
 		{"image-app", pb.ArtifactKind_ARTIFACT_KIND_BINARY, pb.Promotability_PROMOTABILITY_PROMOTABLE},
 		{"none-app", pb.ArtifactKind_ARTIFACT_KIND_BINARY, pb.Promotability_PROMOTABILITY_PROMOTABLE},
-		{"chart-app", pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE, pb.Promotability_PROMOTABILITY_NOT_PROMOTABLE},
-		{"image-app", pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE, pb.Promotability_PROMOTABILITY_NOT_PROMOTABLE},
-		{"none-app", pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE, pb.Promotability_PROMOTABILITY_NOT_PROMOTABLE},
 	}
 	for _, tc := range cases {
 		name := fmt.Sprintf("%s-%v", tc.appName, tc.kind)
@@ -2170,5 +2167,41 @@ func TestGetArtifact_LatestPublished(t *testing.T) {
 	})
 	if status.Code(err) != codes.NotFound {
 		t.Fatalf("expected NotFound for before_version=v1.0.0, got %v", err)
+	}
+}
+
+func TestGenericPublishRPCs_RejectFirmware(t *testing.T) {
+	_, artifactSrv, _ := setup(t)
+	ctx := authedCtx()
+	build := recordBuild(t, artifactSrv, "run-fw-reject")
+	fw := pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE
+
+	_, err := artifactSrv.BeginPublish(ctx, &pb.BeginPublishRequest{
+		BuildId: build.BuildId, Kind: fw, OwnerFullName: "demo-none-app", Version: "v1.0.0", IdempotencyKey: "fw-begin",
+	})
+	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "RecordFirmwareArtifact") {
+		t.Errorf("BeginPublish: want InvalidArgument pointing to RecordFirmwareArtifact, got %v", err)
+	}
+	_, err = artifactSrv.RecordArtifact(ctx, &pb.RecordArtifactRequest{
+		BuildId: build.BuildId, Kind: fw, OwnerFullName: "demo-none-app", Digest: "sha256:abc", Version: "v1.0.0", IdempotencyKey: "fw-rec",
+	})
+	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "RecordFirmwareArtifact") {
+		t.Errorf("RecordArtifact: want InvalidArgument, got %v", err)
+	}
+	_, err = artifactSrv.FailPublish(ctx, &pb.FailPublishRequest{
+		Kind: fw, OwnerFullName: "demo-none-app", Version: "v1.0.0", Reason: "x", IdempotencyKey: "fw-fail",
+	})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Errorf("FailPublish: want InvalidArgument, got %v", err)
+	}
+	resp, err := artifactSrv.BeginPublishBatch(ctx, &pb.BeginPublishBatchRequest{
+		BuildId: build.BuildId, IdempotencyKeyPrefix: "fw-batch",
+		Targets: []*pb.BeginPublishBatchTarget{{Kind: fw, OwnerFullName: "demo-none-app", Version: "v1.0.0"}},
+	})
+	if err != nil {
+		t.Fatalf("BeginPublishBatch: %v", err)
+	}
+	if len(resp.Results) != 1 || !strings.Contains(resp.Results[0].Error, "RecordFirmwareArtifact") {
+		t.Errorf("BeginPublishBatch: want per-target firmware error, got %+v", resp.Results)
 	}
 }
