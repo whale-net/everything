@@ -59,6 +59,10 @@ func treeRowClass(selected bool) string {
 	return base + treeRowUnselectedClass
 }
 
+// treeCaretClass rotates the caret from the button's aria-expanded, so the
+// server-rendered state and Alpine's toggles both drive it.
+const treeCaretClass = "opacity-60 transition-transform group-aria-[expanded=false]:-rotate-90"
+
 // treeGuideClass draws one level's indented guide line.
 const treeGuideClass = "ml-4 pl-4 border-l border-base-300 space-y-2"
 
@@ -99,7 +103,7 @@ templ TreeRow(row TreeRowData) {
 			if row.Expandable {
 				<button
 					type="button"
-					class="btn btn-ghost btn-sm btn-square"
+					class="group btn btn-ghost btn-sm btn-square"
 					aria-controls={ row.ID + "-children" }
 					aria-expanded={ strconv.FormatBool(!row.Collapsed) }
 					aria-label="Toggle children"
@@ -107,8 +111,7 @@ templ TreeRow(row TreeRowData) {
 					x-bind:aria-expanded="open"
 				>
 					<span
-						class={ "opacity-60 transition-transform", templ.KV("-rotate-90", row.Collapsed) }
-						x-bind:class="open ? '' : '-rotate-90'"
+						class={ treeCaretClass }
 						aria-hidden="true"
 					>▾</span>
 				</button>

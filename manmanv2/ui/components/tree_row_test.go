@@ -170,3 +170,20 @@ func TestTreeRow_CaretAndCollapse(t *testing.T) {
 		t.Errorf("action slot not rendered trailing: %s", leaf)
 	}
 }
+
+// The caret's rotation must follow aria-expanded only: a static -rotate-90
+// survives Alpine's x-bind:class and pins an expanded row's caret at ▸.
+func TestTreeRow_CaretRotationFollowsAriaExpanded(t *testing.T) {
+	for _, collapsed := range []bool{false, true} {
+		out := renderComponent(t, TreeRow(TreeRowData{ID: "g", Href: "/g", Expandable: true, Collapsed: collapsed}))
+		if regexp.MustCompile(`class="(?:[^"]* )?-rotate-90`).MatchString(out) {
+			t.Errorf("collapsed=%v: static -rotate-90 emitted: %s", collapsed, out)
+		}
+		if strings.Contains(out, "x-bind:class") {
+			t.Errorf("collapsed=%v: caret class bound reactively on top of static classes", collapsed)
+		}
+		if !strings.Contains(out, `class="group btn`) || !strings.Contains(out, "group-aria-[expanded=false]:-rotate-90") {
+			t.Errorf("collapsed=%v: caret not driven by the button's aria-expanded: %s", collapsed, out)
+		}
+	}
+}
