@@ -80,9 +80,12 @@ The release workflows and `ci.yml` don't build `release_helper_go` or the
 `app-registry` CLI on every run. They download prebuilt, checksum-verified
 binaries with
 [`download-release-tools`](../.github/actions/download-release-tools/action.yml).
-The version is whatever is currently promoted in the App Registry for
-`APP_REGISTRY_BUILDER_ENV`. That action sets `$RELEASE_HELPER` and
-`$APP_REGISTRY_CLI` for later steps.
+Callers name the binaries they need (`binaries: tools/release_helper_go
+tools/app-registry`), and the action resolves each `<domain>/<app>` through the
+registry's HTTPS endpoint (`vars.APP_REGISTRY_UI_URL`): the version promoted for
+`APP_REGISTRY_BUILDER_ENV` (or a `versions:` override), verified against the
+published SHA-256. It outputs `paths`, a JSON map of `<domain>/<app>` to the
+binary's path; callers read it with `fromJSON`.
 
 In `release.yml` and `release-v2.yml`, a `build-release-tools` job probes
 once whether the prebuilt binaries are actually fetchable. If they aren't,

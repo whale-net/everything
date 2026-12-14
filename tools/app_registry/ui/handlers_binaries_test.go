@@ -21,6 +21,12 @@ type fakeBinaryArtifactClient struct {
 	resolveErr  error
 	resolveReqs []*pb.ResolvePromotedBinaryRequest
 	listResp    *pb.ListBinariesResponse
+	pinReqs     []*pb.ResolveBinaryRequest
+}
+
+func (f *fakeBinaryArtifactClient) ResolveBinary(ctx context.Context, in *pb.ResolveBinaryRequest, opts ...grpc.CallOption) (*pb.ResolveBinaryResponse, error) {
+	f.pinReqs = append(f.pinReqs, in)
+	return &pb.ResolveBinaryResponse{DownloadUrl: "https://dl/pinned", Sha256: "pin256"}, nil
 }
 
 func (f *fakeBinaryArtifactClient) ResolvePromotedBinary(ctx context.Context, in *pb.ResolvePromotedBinaryRequest, opts ...grpc.CallOption) (*pb.ResolvePromotedBinaryResponse, error) {
@@ -124,5 +130,20 @@ func TestBinaryList(t *testing.T) {
 	}
 	if strings.Contains(body, "secret/key") {
 		t.Error("object key leaked")
+	}
+}
+
+func TestBinaryResolve_VersionPin(t *testing.T) {
+	fake := &fakeBinaryArtifactClient{}
+	rec := serveBinaries(fake, "/binaries/tools/x?os=linux&arch=amd64&version=v9.9.9")
+	var got binaryResolution
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != "v9.9.9" || got.URL != "https://dl/pinned" || got.SHA256 != "pin256" {
+		t.Errorf("got %+v", got)
+	}
+	if len(fake.resolveReqs) != 0 || len(fake.pinReqs) != 1 {
+		t.Errorf("pin must bypass promotion: promoted=%d pinned=%d", len(fake.resolveReqs), len(fake.pinReqs))
 	}
 }

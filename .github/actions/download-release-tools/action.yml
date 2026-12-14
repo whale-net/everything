@@ -118,26 +118,83 @@ runs:
 
         # resolve_binary <domain>/<app> [version]: prints "<version> <url> <sha256>".
         resolve_binary() {
-          echo "::error::resolve_binary not implemented" >&2
-          return 1
+          local bin="$1" ver="${2:-}" body
+          if [[ -z "$REGISTRY_URL" ]]; then
+            echo "::error::cannot resolve $bin (env=$TARGET_ENV_INPUT, ${TARGET_OS}/${TARGET_ARCH}): registry_url / APP_REGISTRY_UI_URL not set" >&2
+            return 1
+          fi
+          local url="${REGISTRY_URL%/}/binaries/$bin"
+          local args=(--get --data-urlencode "os=$TARGET_OS" --data-urlencode "arch=$TARGET_ARCH" --data-urlencode "env=$TARGET_ENV_INPUT")
+          [[ -n "$ver" ]] && args+=(--data-urlencode "version=$ver")
+          local code
+          code="$(curl -sS --retry 3 -o "$DEST_DIR/.resolve.json" -w '%{http_code}' "${args[@]}" "$url" || true)"
+          body="$(cat "$DEST_DIR/.resolve.json" 2>/dev/null || true)"
+          rm -f "$DEST_DIR/.resolve.json"
+          if [[ "$code" != "200" ]]; then
+            echo "::error::registry resolve failed for $bin (env=$TARGET_ENV_INPUT, ${TARGET_OS}/${TARGET_ARCH}${ver:+, version=$ver}): HTTP ${code:-000}: $body" >&2
+            return 1
+          fi
+          if ! jq -er '[.version, .url, .sha256] | join(" ")' <<< "$body"; then
+            echo "::error::malformed registry response for $bin (env=$TARGET_ENV_INPUT, ${TARGET_OS}/${TARGET_ARCH}): $body" >&2
+            return 1
+          fi
         }
 
         # download_verified <binary> <url> <sha256> <dest>: verifies ONLY against <sha256>.
         download_verified() {
-          echo "::error::download_verified not implemented" >&2
-          return 1
+          local bin="$1" url="$2" sha="$3" dest="$4"
+          if [[ -z "$url" || -z "$sha" ]]; then
+            echo "::error::registry returned no url/sha256 for $bin (env=$TARGET_ENV_INPUT, ${TARGET_OS}/${TARGET_ARCH})" >&2
+            return 1
+          fi
+          if ! curl -fsSL --retry 3 -o "$dest" "$url"; then
+            echo "::error::download failed for $bin (env=$TARGET_ENV_INPUT, ${TARGET_OS}/${TARGET_ARCH}) from $url" >&2
+            return 1
+          fi
+          local got
+          got="$(compute_sha256 "$dest")"
+          if [[ "$got" != "$sha" ]]; then
+            rm -f "$dest"
+            echo "::error::SHA-256 mismatch for $bin (env=$TARGET_ENV_INPUT, ${TARGET_OS}/${TARGET_ARCH}): published $sha, got $got" >&2
+            return 1
+          fi
         }
 
-        # bazel_target_for <domain>/<app>: resolves via release plan / bazel query, never hardcoded.
+        # bazel_target_for <domain>/<app>: finds the release_app metadata whose
+        # domain/app_name match and prints its binary_target label.
         bazel_target_for() {
-          echo "::error::bazel_target_for not implemented" >&2
-          return 1
+          local bin="$1" label
+          if ! label="$(bazel query 'kind(app_metadata, //...)' --output=xml 2>/dev/null |
+            python3 -I -c '
+        import sys, xml.etree.ElementTree as ET
+        want = sys.argv[1]
+        for rule in ET.parse(sys.stdin).getroot().iter("rule"):
+            a = {e.get("name"): e.get("value") for e in rule if e.get("value") is not None}
+            if "%s/%s" % (a.get("domain"), a.get("app_name")) == want and a.get("binary_target"):
+                print(a["binary_target"]); break
+        ' "$bin")" || [[ -z "$label" ]]; then
+            echo "::error::no release_app declaration maps to $bin (bazel query on app_metadata found none)" >&2
+            return 1
+          fi
+          echo "$label"
         }
 
         # build_from_source <domain>/<app> <dest>
         build_from_source() {
-          echo "::error::build_from_source not implemented" >&2
-          return 1
+          local bin="$1" dest="$2" target built
+          target="$(bazel_target_for "$bin")" || return 1
+          echo "Building $bin from $target"
+          if ! bazel build --config=ci-images "$target" && ! bazel build "$target"; then
+            echo "::error::bazel build of $target failed for $bin" >&2
+            return 1
+          fi
+          built="$(bazel cquery --config=ci-images --output=files "$target" 2>/dev/null | head -n1 || true)"
+          [[ -n "$built" ]] || built="$(bazel cquery --output=files "$target" 2>/dev/null | head -n1 || true)"
+          if [[ -z "$built" || ! -f "$built" ]]; then
+            echo "::error::built output for $bin ($target) not found" >&2
+            return 1
+          fi
+          cp "$built" "$dest"
         }
 
         TARGET_OS="$(detect_os "$TARGET_OS_INPUT")"
@@ -160,7 +217,8 @@ runs:
             artifact) [[ -f "$out" ]] || { echo "::error::$bin missing from artifact" >&2; exit 1; } ;;
             published)
               ver="$(version_override "$bin")"
-              read -r ver url sha <<< "$(resolve_binary "$bin" "$ver")"
+              resolved="$(resolve_binary "$bin" "$ver")" || exit 1
+              read -r ver url sha <<< "$resolved"
               download_verified "$bin" "$url" "$sha" "$out" ;;
             source) build_from_source "$bin" "$out" ;;
             *) echo "::error::unknown source mode '$SOURCE_MODE'" >&2; exit 1 ;;

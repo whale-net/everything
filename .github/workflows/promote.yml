@@ -128,12 +128,15 @@ jobs:
       id: download_tools
       uses: ./.github/actions/download-release-tools
       with:
+        binaries: tools/app-registry
+        registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
         source: ${{ (inputs.use_source_tools == true || inputs.use_source_tools == 'true') && 'source' || 'published' }}
         target_env: ${{ inputs.registry_environment }}
 
     - name: Promote
       if: inputs.action == 'promote'
       env:
+        APP_REGISTRY_CLI: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/app-registry'] }}
         ENVIRONMENT: ${{ inputs.registry_environment }}
         OWNER_FULL_NAME: ${{ inputs.owner_full_name }}
         KIND: ${{ inputs.kind }}
@@ -158,6 +161,7 @@ jobs:
     - name: Rollback
       if: inputs.action == 'rollback'
       env:
+        APP_REGISTRY_CLI: ${{ fromJSON(steps.download_tools.outputs.paths)['tools/app-registry'] }}
         ENVIRONMENT: ${{ inputs.registry_environment }}
         OWNER_FULL_NAME: ${{ inputs.owner_full_name }}
         KIND: ${{ inputs.kind }}

@@ -24,7 +24,7 @@ type binaryResolution struct {
 }
 
 // handleBinaryResolve resolves the promoted version of <domain>/<app> for an
-// os/arch/env to a download URL and SHA-256. Public: no credentials needed.
+// os/arch/env to a download URL and SHA-256 (or the ?version= pin if given). Public: no credentials needed.
 func (app *App) handleBinaryResolve(w http.ResponseWriter, r *http.Request) {
 	binary := r.PathValue("domain") + "/" + r.PathValue("app")
 	q := r.URL.Query()
@@ -35,6 +35,21 @@ func (app *App) handleBinaryResolve(w http.ResponseWriter, r *http.Request) {
 	}
 	if osName == "" || arch == "" {
 		http.Error(w, "os and arch query parameters are required", http.StatusBadRequest)
+		return
+	}
+	if ver := q.Get("version"); ver != "" {
+		// Explicit version pin: bypasses promotion, env is ignored.
+		r, err := app.registry.Artifact.ResolveBinary(r.Context(), &pb.ResolveBinaryRequest{
+			Binary: binary, Version: ver, Os: osName, Arch: arch,
+		})
+		if err != nil {
+			writeBinaryError(w, err)
+			return
+		}
+		writeJSON(w, binaryResolution{
+			Binary: binary, Version: ver, OS: osName, Arch: arch,
+			URL: r.GetDownloadUrl(), SHA256: r.GetSha256(),
+		})
 		return
 	}
 	resp, err := app.registry.Artifact.ResolvePromotedBinary(r.Context(), &pb.ResolvePromotedBinaryRequest{
