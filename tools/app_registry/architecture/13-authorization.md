@@ -15,12 +15,21 @@ in `server/auth`:
 | `app-registry-builder` | `ReleaseRegistry.NotifyBuildComplete` | Same builder credential CI already holds -- the build job reports its own terminal state onto the release run's Temporal workflow (the notify half of the notify-vs-poll split, see `architecture/08-release-lifecycle/04-run-log.md`); see `server/handlers/release.go`'s `NotifyBuildComplete` doc comment |
 | `app-registry-builder` | `ReleaseRegistry.ReportTargetProgress` | Same builder credential -- `release_helper_go` reports one target's intra-build progress (building/built/pushed), ahead of `NotifyBuildComplete`'s batch-wide terminal signal; `building` is accepted for any target kind, `built`/`pushed` are image-only; see `server/handlers/release.go`'s `ReportTargetProgress` doc comment |
 | `app-registry-admin` | `EnvironmentRegistry` (writes), `SetAppStatus`, `AdoptArtifact` (AR-7e) | Human only |
-| *(public / anonymous)* | All read RPCs (`GetApp`, `ListApps`, `ListCharts`, `GetArtifact`, `ListArtifacts`, `ResolveArtifact`, `ListArtifactPins`, `ResolveBinaryURL`, `ListBinaries`, `ResolveBinary`, `ResolvePromotedBinary`, `CheckChartHermeticity`, `GetEnvironmentState`, `ListPromotions`, `ListPromotionEvents`, `GetPromotionDetails`, `GetEnvironment`, `ListEnvironments`, `GetReleaseRun`, `ListBuilds`, `GetBuild`, `ListReconcileRuns`, `GetRelease`, `ListReleases`, `ListReleaseAttempts`) | None (anonymous access permitted) |
+| *(public / anonymous)* | All read RPCs (`GetApp`, `ListApps`, `ListCharts`, `GetArtifact`, `ListArtifacts`, `ResolveArtifact`, `ListArtifactPins`, `ResolveBinaryURL`, `ListBinaries`, `ResolveBinary`, `ResolvePromotedBinary`, `CheckChartHermeticity`, `GetEnvironmentState`, `ListPromotions`, `ListPromotionEvents`, `GetPromotionDetails`, `GetEnvironment`, `ListEnvironments`, `GetReleaseRun`, `ListBuilds`, `GetBuild`, `ListReconcileRuns`, `GetRelease`, `ListReleases`, `ListReleaseAttempts`, `GetFirmwareArtifact`, `ListFirmwareArtifacts`) | None (anonymous access permitted) |
 
 Roles are flat and explicit — `app-registry-admin` does not imply
 `app-registry-builder` or any promoter role, and a promoter role for one
 environment does not imply another. A principal must hold literally every
 role a call requires; see `server/auth.Require`'s doc comment.
+
+**Firmware reads:** `GetFirmwareArtifact` (by owner + build number, or by
+image SHA-256) and `ListFirmwareArtifacts` (every record of an app numbered above
+`after_build_number`, ascending, paged by `page_token` = last build returned) are
+public reads like the rest; only `RecordFirmwareArtifact` is role-gated
+(`app-registry-firmware-publisher`). The list is prod-channel only: `dev`
+records are omitted (a page may therefore be short while `next_page_token` is
+still set), whereas `GetFirmwareArtifact` returns any recorded channel. Responses
+carry bucket + key + SHA-256, never a presigned URL.
 
 **Public Read Paths (#853):**
 Similar to container registries and Helm chart repositories, read-only discovery
