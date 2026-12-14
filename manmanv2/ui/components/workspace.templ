@@ -154,7 +154,7 @@ templ WorkspaceLayout(data WorkspaceData) {
 							@ShellCounts(*data.Status)
 						</div>
 					} else {
-						<div id="shell-status" class="flex items-center gap-1" hx-get={ ShellStatusPath } hx-trigger="load, every 60s" hx-swap="innerHTML"></div>
+						<div id="shell-status" class="flex items-center gap-1" hx-get={ ShellStatusPath } hx-trigger="load" hx-swap="innerHTML"></div>
 					}
 					@htmxui.ThemeSwitcher(manmanThemes)
 					@htmxui.UserMenu(htmxui.UserMenuData{

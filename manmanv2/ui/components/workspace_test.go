@@ -18,7 +18,7 @@ func renderComponent(t *testing.T, c templ.Component) string {
 	return buf.String()
 }
 
-var activeLinkRe = regexp.MustCompile(`<a href="([^"]*)" class="menu-active" aria-current="page">([^<]*)</a>`)
+var activeLinkRe = regexp.MustCompile(`<a href="([^"]*)" class="menu-active" aria-current="page"><span>([^<]*)</span>`)
 
 func TestWorkspaceLayout_SidebarMarksActiveSection(t *testing.T) {
 	cases := []struct {
@@ -45,7 +45,7 @@ func TestWorkspaceLayout_SidebarMarksActiveSection(t *testing.T) {
 				t.Errorf("active link = %q -> %q, want %q -> %q", m[2], m[1], tc.section, tc.href)
 			}
 			for _, other := range cases {
-				if !strings.Contains(html, ">"+string(other.section)+"</a>") {
+				if !strings.Contains(html, "<span>"+string(other.section)+"</span>") {
 					t.Errorf("sidebar missing %q", other.section)
 				}
 			}
@@ -133,5 +133,70 @@ func TestPendingIndicator_IsHTMXIndicator(t *testing.T) {
 		if !strings.Contains(html, want) {
 			t.Errorf("PendingIndicator missing %q: %s", want, html)
 		}
+	}
+}
+
+func TestWorkspaceLayout_StatusLazyLoadsWhenNil(t *testing.T) {
+	html := renderComponent(t, WorkspaceLayout(WorkspaceData{Active: SectionGames}))
+	if !regexp.MustCompile(`id="shell-status"[^>]*hx-get="/shell/status"[^>]*hx-trigger="load`).MatchString(html) {
+		t.Errorf("nil Status must lazy-load counts from /shell/status:\n%s", html)
+	}
+	if strings.Contains(html, `class="badge badge-sm badge-error"`) {
+		t.Errorf("no badges expected before status loads:\n%s", html)
+	}
+	for _, s := range []string{"games", "activity", "servers", "backups", "workshop"} {
+		if !strings.Contains(html, `id="nav-badge-`+s+`"`) {
+			t.Errorf("missing badge slot for %s", s)
+		}
+	}
+	if !strings.Contains(html, `hx-get="/shell/search"`) || !strings.Contains(html, `id="jump-results"`) {
+		t.Errorf("jump search box missing:\n%s", html)
+	}
+}
+
+func TestWorkspaceLayout_CountsLinkToFilteredTree(t *testing.T) {
+	html := renderComponent(t, WorkspaceLayout(WorkspaceData{
+		Active: SectionGames,
+		Status: &ShellStatus{RunningDeployments: 3, CrashedDeployments: 1},
+	}))
+	if strings.Contains(html, `hx-get="/shell/status"`) {
+		t.Error("inline Status must not also lazy-load")
+	}
+	running := regexp.MustCompile(`<a href="/games\?filter=running"[^>]*data-count="running">[\s\S]*?3 running`)
+	crashed := regexp.MustCompile(`<a href="/games\?filter=attention"[^>]*data-count="crashed">[\s\S]*?1 crashed`)
+	if !running.MatchString(html) || !crashed.MatchString(html) {
+		t.Errorf("counts must link to the filtered Games tree:\n%s", html)
+	}
+}
+
+func TestSectionBadge_RulesAndAdminOnlyServers(t *testing.T) {
+	st := &ShellStatus{CrashedDeployments: 2, CrashedSessions: 3, FailedBackupRuns: 4, OfflineHosts: 5}
+	badge := regexp.MustCompile(`<span class="badge badge-sm badge-error"[^>]*>(\d+)</span>`)
+	want := map[WorkspaceSection]string{SectionGames: "2", SectionActivity: "3", SectionBackups: "4", SectionServers: "", SectionWorkshop: ""}
+	for section, n := range want {
+		m := badge.FindStringSubmatch(renderComponent(t, SectionBadge(section, st, false)))
+		got := ""
+		if m != nil {
+			got = m[1]
+		}
+		if got != n {
+			t.Errorf("%s badge = %q, want %q (non-Admin)", section, got, n)
+		}
+	}
+	st.ShowServers = true
+	if m := badge.FindStringSubmatch(renderComponent(t, SectionBadge(SectionServers, st, false))); m == nil || m[1] != "5" {
+		t.Errorf("Admin Servers badge = %v, want 5", m)
+	}
+	if html := renderComponent(t, SectionBadge(SectionGames, st, true)); !strings.Contains(html, `hx-swap-oob="true"`) {
+		t.Errorf("oob badge must carry hx-swap-oob: %s", html)
+	}
+}
+
+func TestJumpResults_EmptyQueryAndNoMatches(t *testing.T) {
+	if html := strings.TrimSpace(renderComponent(t, JumpResults("", nil))); html != "" {
+		t.Errorf("empty query must render nothing, got %q", html)
+	}
+	if html := renderComponent(t, JumpResults("zzz", nil)); !strings.Contains(html, "No matches") {
+		t.Errorf("no-match message missing: %s", html)
 	}
 }
