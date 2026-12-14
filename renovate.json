@@ -4,15 +4,13 @@
   "extends": ["config:recommended", ":dependencyDashboard", ":semanticCommits"],
   "timezone": "America/New_York",
   "minimumReleaseAge": "3 days",
-  "prConcurrentLimit": 6,
+  "prConcurrentLimit": 5,
+  "branchConcurrentLimit": 5,
   "prHourlyLimit": 0,
   "labels": ["dependencies"],
-  "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
-    "description": "Security fixes skip prConcurrentLimit, so batch them into one PR per manager (gomod, pep621, ...).",
-    "groupName": "{{{manager}}} security fixes",
-    "minimumReleaseAge": null,
-    "labels": ["dependencies", "security"]
+    "description": "Off: security PRs bypass prConcurrentLimit, dashboard approval and minimumReleaseAge, so they jumped straight to new majors. Fixes ride the normal groups instead.",
+    "enabled": false
   },
   "ignorePaths": [
     "**/node_modules/**",
@@ -22,12 +20,21 @@
     "generated/**",
     "manman/**"
   ],
-  "postUpdateOptions": ["gomodTidy"],
+  "goGetDirs": ["./libs/go/htmxbase"],
   "packageRules": [
     {
       "description": "Majors wait for a checkbox on the Dependency Dashboard.",
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": "go get/tidy over ./... fails on Bazel-generated packages, so Renovate only go-gets one plain package and go.sum is filled from the module graph.",
+      "matchManagers": ["gomod"],
+      "postUpgradeTasks": {
+        "commands": ["go mod download all"],
+        "fileFilters": ["go.sum"],
+        "executionMode": "branch"
+      }
     },
     {
       "matchManagers": ["gomod"],
@@ -69,6 +76,18 @@
     {
       "matchDepNames": ["espressif/crosstool-NG", "espressif/arduino-esp32", "knolleary/pubsubclient"],
       "groupName": "firmware toolchain"
+    },
+    {
+      "description": "Pins with hardcoded sha256/checksums Renovate can't recompute; wait for a dashboard checkbox until the rehash tool exists.",
+      "matchDepNames": [
+        "espressif/crosstool-NG",
+        "espressif/arduino-esp32",
+        "knolleary/pubsubclient",
+        "helm/helm",
+        "fullstorydev/grpcurl",
+        "org.openapitools:openapi-generator-cli"
+      ],
+      "dependencyDashboardApproval": true
     },
     {
       "matchDepNames": ["temporalio/temporal", "timescale/timescaledb", "ingress-nginx"],
