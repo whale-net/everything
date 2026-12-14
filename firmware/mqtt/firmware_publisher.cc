@@ -2,6 +2,8 @@
 
 #include "firmware/mqtt/firmware_publisher.h"
 
+#include "firmware/mqtt/command.h"
+
 #include <cinttypes>
 #include <cstdio>
 #include <cstring>
@@ -259,18 +261,22 @@ void FirmwarePublisher::HandleConfigMessage(const uint8_t* payload,
 
 void FirmwarePublisher::HandleCommandMessage(const uint8_t* payload,
                                               size_t length) {
-    char cmd[32] = {};
-    size_t copy_len = length < sizeof(cmd) - 1 ? length : sizeof(cmd) - 1;
-    memcpy(cmd, payload, copy_len);
-
-    if (strcmp(cmd, "factory_reset") == 0) {
-        PW_LOG_INFO("FirmwarePublisher: factory_reset command received");
-        pending_reset_ = PendingReset::kFactory;
-    } else if (strcmp(cmd, "reset") == 0) {
-        PW_LOG_INFO("FirmwarePublisher: reset command received");
-        pending_reset_ = PendingReset::kSoft;
-    } else {
-        PW_LOG_WARN("FirmwarePublisher: unknown command '%s'", cmd);
+    switch (ParseCommand(payload, length)) {
+        case Command::kFactoryReset:
+            PW_LOG_INFO("FirmwarePublisher: factory_reset command received");
+            pending_reset_ = PendingReset::kFactory;
+            break;
+        case Command::kReset:
+            PW_LOG_INFO("FirmwarePublisher: reset command received");
+            pending_reset_ = PendingReset::kSoft;
+            break;
+        case Command::kOtaCheck:
+            PW_LOG_INFO("FirmwarePublisher: ota_check command received");
+            ota_check_pending_ = true;
+            break;
+        case Command::kUnknown:
+            PW_LOG_WARN("FirmwarePublisher: unknown command");
+            break;
     }
 }
 

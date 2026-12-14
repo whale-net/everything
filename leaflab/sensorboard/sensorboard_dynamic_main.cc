@@ -4,6 +4,7 @@
 //   - Power cycle / normal boot: load NVS config → apply → connect.
 //   - MQTT config push: queued in callback, applied from loop() (I2C-safe).
 //   - MQTT "reset" command: soft restart, config preserved.
+//   - MQTT "ota_check" command: immediate token exchange to pick up an offer.
 //   - MQTT "factory_reset" command: clear NVS config → restart (blank slate).
 //   - GPIO 0 (BOOT button, active-low): soft restart.
 //
@@ -118,6 +119,8 @@ void loop() {
     static uint32_t last_publish_ms = 0;
 
     if (auto* session = GetDeviceSession()) {
+        // An ota_check nudge fetches a token (and any offer) right away.
+        if (GetPublisher().TakeOtaCheck()) session->RequestImmediateExchange();
         bool fresh = session->Poll(millis(), PlatformEpochSec());
         if (fresh) {
             const auto& t = session->token();

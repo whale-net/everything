@@ -90,6 +90,10 @@ Scenarios are JSON files in `leaflab/scripts/scenarios/`. Each entry needs `chip
      -t 'leaflab/<device_id>/config/ack' -v
    ```
 
+## Dev OTA (no USB)
+
+`bazel run //leaflab/sensorboard:dev_ota -- --board <device_id>` builds with a fresh build number, dev-signs, uploads to S3, calls `QueueDevOffer`, publishes `ota_check` to the board's command topic, then polls `GetBoardFirmwareStatus` and prints build + result. Board must have dev-update mode on. Env and flags: see README.md "Dev over-the-air update".
+
 ## Reset lifecycle
 
 | Trigger | Effect |
@@ -98,6 +102,7 @@ Scenarios are JSON files in `leaflab/scripts/scenarios/`. Each entry needs `chip
 | MQTT config push (`leaflab/<device_id>/config`) | Queued in callback, applied from `loop()` (I2C-safe) |
 | MQTT command `"reset"` (`leaflab/<device_id>/command`) | Publish offline → soft restart (config preserved) |
 | MQTT command `"factory_reset"` | Publish offline → erase NVS config → restart |
+| MQTT command `"ota_check"` | Immediate credential exchange; picks up any queued offer (used by `dev_ota`) |
 | GPIO 0 (BOOT button, hold) | Soft restart (config preserved) |
 
 Send a reset command:

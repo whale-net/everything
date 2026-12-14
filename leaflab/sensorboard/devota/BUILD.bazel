@@ -1,0 +1,34 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+
+go_library(
+    name = "devota_lib",
+    srcs = [
+        "devota.go",
+        "main.go",
+    ],
+    importpath = "github.com/whale-net/everything/leaflab/sensorboard/devota",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//leaflab/api/proto:leaflabapipb",
+        "//libs/go/grpcauth",
+        "//libs/go/grpcclient",
+        "//libs/go/rmq",
+        "//libs/go/s3",
+    ],
+)
+
+go_binary(
+    name = "dev_ota",
+    embed = [":devota_lib"],
+    visibility = ["//leaflab/sensorboard:__pkg__"],
+)
+
+go_test(
+    name = "devota_test",
+    srcs = ["devota_test.go"],
+    embed = [":devota_lib"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
