@@ -28,6 +28,8 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/GetDeviceConfig":         true,
 	"/leaflab.api.v1.LeafLabAPI/ListBoards":              true,
 	"/leaflab.api.v1.LeafLabAPI/RenameBoard":             true,
+	"/leaflab.api.v1.LeafLabAPI/QueueDevOffer":           true,
+	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus":  true,
 	"/leaflab.api.v1.LeafLabAPI/CreateEnrolmentCode":     true,
 	"/leaflab.api.v1.LeafLabAPI/CreateRepairCode":        true,
 	"/leaflab.api.v1.LeafLabAPI/RenameSensor":            true,

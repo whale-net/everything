@@ -196,3 +196,31 @@ func TestEnrol_NoSecretsInLogs_Integration(t *testing.T) {
 		assert.NotContains(t, out, secret)
 	}
 }
+
+func TestCurrentOffer_Integration(t *testing.T) {
+	ctx := context.Background()
+	pool := newLeafLabTestPool(t)
+	st := NewPostgresStore(pool)
+	user := seedUser(t, pool, "offer-user")
+	board := seedBoard(t, pool, "dev-offer", user)
+
+	o, err := st.CurrentOffer(ctx, "dev-offer")
+	require.NoError(t, err)
+	assert.Nil(t, o)
+
+	_, err = pool.Exec(ctx, `INSERT INTO firmware_offer (board_id, channel, build_number, image_sha256, size_bytes, download_location, queued_by_leaflab_user_id, superseded_at)
+		VALUES ($1,'dev',1,'aa',10,'old',$2,NOW())`, board, user)
+	require.NoError(t, err)
+	o, err = st.CurrentOffer(ctx, "dev-offer")
+	require.NoError(t, err)
+	assert.Nil(t, o, "superseded offer is not carried")
+
+	_, err = pool.Exec(ctx, `INSERT INTO firmware_offer (board_id, channel, build_number, image_sha256, size_bytes, download_location, queued_by_leaflab_user_id)
+		VALUES ($1,'dev',2,'bb',20,'new',$2)`, board, user)
+	require.NoError(t, err)
+	o, err = st.CurrentOffer(ctx, "dev-offer")
+	require.NoError(t, err)
+	require.NotNil(t, o)
+	assert.EqualValues(t, 2, o.Build)
+	assert.Equal(t, "new", o.Location)
+}

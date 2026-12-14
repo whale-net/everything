@@ -221,6 +221,10 @@ library.
 
 ---
 
+### Workstation (CLI) access
+
+`leaflab-api` validates any OIDC bearer token for its audience, so an operator's CLI authenticates with a token from the OIDC device/CLI flow (same issuer and audience as the UI's service token; the subject must already map to a `leaflab_user`, i.e. have signed in once). No UI session is involved. `QueueDevOffer` and `GetBoardFirmwareStatus` are owner-only via `authorizeBoardWrite`. Offers live in `firmware_offer` (durable object key); `leaflab-device-api` presigns a 15 minute URL per `/v1/token` response and never logs it.
+
 ## Ownership and authorization (M2, NFR1, FR5, FR6, FR7)
 
 `authenticatedMethods` in `leaflab/api/auth.go` now fences every RPC —

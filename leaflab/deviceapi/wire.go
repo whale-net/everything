@@ -30,9 +30,18 @@ type TokenRequest struct {
 // TokenResponse carries the broker login. Offer is omitted unless a
 // firmware offer is queued.
 type TokenResponse struct {
-	Username  string `json:"username"`
-	ClientID  string `json:"client_id"`
-	Password  string `json:"password"` // the JWT
-	ExpiresAt int64  `json:"expires_at"`
-	Offer     any    `json:"offer,omitempty"`
+	Username  string         `json:"username"`
+	ClientID  string         `json:"client_id"`
+	Password  string         `json:"password"` // the JWT
+	ExpiresAt int64          `json:"expires_at"`
+	Offer     *OfferResponse `json:"offer,omitempty"`
+}
+
+// OfferResponse is a firmware offer. URL is short-lived and secret.
+type OfferResponse struct {
+	Build        int64  `json:"build"`
+	SHA256       string `json:"sha256"`
+	Size         int64  `json:"size"`
+	URL          string `json:"url"`
+	URLExpiresAt int64  `json:"url_expires_at"`
 }

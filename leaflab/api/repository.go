@@ -1587,3 +1587,66 @@ func (r *Repository) GetRegionTree(ctx context.Context, rootRegionID int64) ([]R
 	}
 	return regions, rows.Err()
 }
+
+// DevOfferInput is a dev firmware offer to queue for one board.
+type DevOfferInput struct {
+	Build    int64
+	SHA256   string
+	Size     int64
+	Location string
+}
+
+// FirmwareStatusRow is a board's most recent firmware report.
+type FirmwareStatusRow struct {
+	ReportedAt       time.Time
+	RunningBuild     *int64
+	DevOTA           bool
+	LastUpdateResult *string
+	LastUpdateReason *string
+	LoginKind        string
+	LastConnectAt    *time.Time
+}
+
+// QueueDevOffer closes the board's current dev offer and opens the new one in
+// one transaction, so a newer offer always supersedes the older.
+func (r *Repository) QueueDevOffer(ctx context.Context, boardID, queuedByUserID int64, in DevOfferInput) (time.Time, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("begin queue offer tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	now := time.Now()
+	if _, err := tx.Exec(ctx, `UPDATE firmware_offer SET superseded_at = $2
+		WHERE board_id = $1 AND channel = 'dev' AND superseded_at IS NULL`, boardID, now); err != nil {
+		return time.Time{}, fmt.Errorf("supersede offer for board %d: %w", boardID, err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO firmware_offer
+		(board_id, channel, build_number, image_sha256, size_bytes, download_location, queued_by_leaflab_user_id, queued_at)
+		VALUES ($1, 'dev', $2, $3, $4, $5, $6, $7)`,
+		boardID, in.Build, in.SHA256, in.Size, in.Location, queuedByUserID, now); err != nil {
+		return time.Time{}, fmt.Errorf("insert offer for board %d: %w", boardID, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return time.Time{}, fmt.Errorf("commit queue offer: %w", err)
+	}
+	return now, nil
+}
+
+// GetLatestFirmwareReport returns the board's newest firmware report;
+// found=false when it has never reported.
+func (r *Repository) GetLatestFirmwareReport(ctx context.Context, boardID int64) (FirmwareStatusRow, bool, error) {
+	var row FirmwareStatusRow
+	err := r.db.QueryRow(ctx, `SELECT reported_at, running_build, dev_ota, last_update_result,
+			last_update_reason, login_kind, last_connect_at
+		FROM board_firmware_report WHERE board_id = $1
+		ORDER BY reported_at DESC, board_firmware_report_id DESC LIMIT 1`, boardID).Scan(
+		&row.ReportedAt, &row.RunningBuild, &row.DevOTA, &row.LastUpdateResult,
+		&row.LastUpdateReason, &row.LoginKind, &row.LastConnectAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return FirmwareStatusRow{}, false, nil
+	}
+	if err != nil {
+		return FirmwareStatusRow{}, false, fmt.Errorf("get firmware report for board %d: %w", boardID, err)
+	}
+	return row, true, nil
+}
