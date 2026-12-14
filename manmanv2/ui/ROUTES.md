@@ -161,7 +161,7 @@ Dispatched on `pathParts[4]`; `new`/`create` as the config id, else the Config d
 
 ### `/sessions/deployments/` -- `handleDeploymentAction`
 
-Path is `/sessions/deployments/{sgc_id}/{verb}`; re-renders the deployment row.
+Path is `/sessions/deployments/{sgc_id}/{verb}`; re-renders the deployment row. A post with `from=games-tree` re-renders the Games workspace; one with `from=deployment-header` (the Deployment page header) re-renders the header in place with a toast.
 
 | Pattern | Method(s) | Handler | Operation | Kind | M10 home |
 |---------|-----------|---------|-----------|------|----------|
@@ -171,13 +171,15 @@ Path is `/sessions/deployments/{sgc_id}/{verb}`; re-renders the deployment row.
 
 ### `/sgc/` -- `handleSGCRoutes`
 
-Only back-up-now is still served under `/sgc/`; the retired Deployment Settings blade writes redirect to the Settings tab and any other `/sgc/*` path redirects to the Games tree.
+Back-up-now, the Deployment page port editor, console and game commands are served under `/sgc/`; the retired Deployment Settings blade writes redirect to the Settings tab and any other `/sgc/*` path redirects to the Games tree.
 
 | Pattern | Method(s) | Handler | Operation | Kind | M10 home |
 |---------|-----------|---------|-----------|------|----------|
 | `/sgc/{id}/backup/trigger` | POST | `handleTriggerBackup` | Back up a deployment now | mutation | Games tree deployment row / quick look "Back up now", [10-fleet](design/wireframes-spa/screens/10-fleet.html), [12-fleet-paired](design/wireframes-spa/screens/12-fleet-paired.html) (the Deployment page posts `/deployments/{sgc_id}/backup`) |
 | `/sgc/{id}/update-ports` | POST | `handleSGCUpdatePorts` | Save deployment port bindings | mutation | Deployment page Settings tab Port bindings editor, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html) |
 | `/sgc/{id}/random-port` | GET | `handleSGCRandomPort` | Suggest a free in-range host port | fragment | internal fragment kept (Deployment page Settings tab Port bindings "Random", [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html)) |
+| `/sgc/{id}/console` | POST | `handleSGCConsole` | Send a console command to the live session | mutation | Deployment page Overview console, [30-deployment](design/wireframes-spa/screens/30-deployment.html) |
+| `/sgc/{id}/actions/run` | POST | `handleSGCRunAction` | Run a game command (with its arguments) on the live session | mutation | Deployment page Overview game commands, [30-deployment](design/wireframes-spa/screens/30-deployment.html) |
 | `/sgc/{id}/env/set` | POST | `redirectToDeploymentSettingsTab` | Retired blade env override set | redirect | retired -> redirect to /deployments/{id}?tab=settings (Deployment Settings tab, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html)) |
 | `/sgc/{id}/env/remove` | POST | `redirectToDeploymentSettingsTab` | Retired blade env override remove | redirect | retired -> redirect to /deployments/{id}?tab=settings (Deployment Settings tab, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html)) |
 | `/sgc/{id}/env/edit` | GET | `redirectToDeploymentSettingsTab` | Retired blade env override edit form | redirect | retired -> redirect to /deployments/{id}?tab=settings (Deployment Settings tab, [31-deployment-settings](design/wireframes-spa/screens/31-deployment-settings.html)) |

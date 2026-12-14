@@ -88,6 +88,11 @@ func ExecuteRelease(p ReleaseParams) (*ReleaseResult, error) {
 	if p.Releaser == nil {
 		return nil, fmt.Errorf("releaser is required")
 	}
+	// Firmware is signed and recorded by release-firmware.yml, never here.
+	if p.Releaser.Kind() == pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE {
+		fmt.Printf("::notice title=Firmware skipped (%s)::firmware is released by release-firmware.yml; skipping generic release.\n", p.OwnerFullName)
+		return &ReleaseResult{OwnerFullName: p.OwnerFullName, Version: p.Version}, nil
+	}
 
 	ctx := p.Ctx
 	if ctx == nil {

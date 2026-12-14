@@ -151,7 +151,8 @@ func (c *ghReleaseClient) uploadAsset(releaseID int, filePath, assetName string)
 	return fmt.Errorf("upload asset %s: HTTP %d", assetName, resp.StatusCode)
 }
 
-// recordPublishedArtifact records a published binary or firmware artifact in
+// recordPublishedArtifact records a published binary artifact (firmware apps
+// are skipped: release-firmware.yml signs and records them) in
 // App Registry, via the same BeginPublish -> RecordArtifact/FailPublish
 // sequence releaser.go uses for apps/charts -- required because
 // RecordArtifact never accepts a direct create with no prior BeginPublish.
@@ -173,8 +174,6 @@ func recordPublishedArtifact(ctx context.Context, warn func(string), meta AppMet
 	}
 	var kind pb.ArtifactKind
 	switch meta.AppType {
-	case "firmware":
-		kind = pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE
 	case "cli", "binary":
 		kind = pb.ArtifactKind_ARTIFACT_KIND_BINARY
 	default:

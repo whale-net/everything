@@ -3,6 +3,7 @@ package pages
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/whale-net/everything/manmanv2/ui/components"
 )
@@ -11,6 +12,7 @@ import (
 type DeploymentTab string
 
 const (
+	DeploymentTabOverview DeploymentTab = "overview"
 	DeploymentTabSettings DeploymentTab = "settings"
 	DeploymentTabSessions DeploymentTab = "sessions"
 )
@@ -39,6 +41,8 @@ type DeploymentSessionRow struct {
 	Status    string
 	StartedAt string
 	EndedAt   string
+	Started   time.Time
+	ExitCode  int32
 }
 
 // DeploymentVolume is one of the config's volumes as this deployment mounts
@@ -52,16 +56,6 @@ type DeploymentVolume struct {
 	BackupConfigIDs []int64
 }
 
-// DeploymentLiveAction is one game action runnable on the live session.
-// Actions needing input are run from the Session page.
-type DeploymentLiveAction struct {
-	ActionID     int64
-	Label        string
-	NeedsInput   bool
-	Confirm      bool
-	Confirmation string
-}
-
 // DeploymentPageData drives the Deployment page.
 type DeploymentPageData struct {
 	Workspace   components.WorkspaceData
@@ -72,8 +66,13 @@ type DeploymentPageData struct {
 	ConfigName  string
 	ServerName  string
 	DisplayName string
-	Status      string
 	Tab         DeploymentTab
+	// Header and Rail are the shared deployment header and right rail.
+	Header components.DeploymentHeaderData
+	Rail   components.DeploymentRailData
+	// OverrideCount badges the Settings tab.
+	OverrideCount int
+	Overview      DeploymentOverview
 	Env         []DeploymentEnvSetting
 	Ports       []DeploymentPortSetting
 	Volumes     []DeploymentVolume
@@ -81,11 +80,6 @@ type DeploymentPageData struct {
 	// patch editor link.
 	Files    []ConfigFileEntry
 	Sessions []DeploymentSessionRow
-	// Row drives the start/stop/restart controls.
-	Row DeploymentRowData
-	// LiveSessionID is the running session's id, 0 when none is live.
-	LiveSessionID int64
-	LiveActions   []DeploymentLiveAction
 }
 
 // DeploymentEnvOverrideURL is the POST target for "Override here".
@@ -103,7 +97,8 @@ func DeploymentPageBackupURL(sgcID int64) string {
 	return components.DeploymentPageURL(sgcID) + "/backup"
 }
 
-func overrideCount(env []DeploymentEnvSetting) int {
+// DeploymentOverrideCount counts variables set by a deployment override.
+func DeploymentOverrideCount(env []DeploymentEnvSetting) int {
 	n := 0
 	for _, e := range env {
 		if e.Source == components.SourceDeploymentOverride {
@@ -113,99 +108,70 @@ func overrideCount(env []DeploymentEnvSetting) int {
 	return n
 }
 
-func actionConfirmAttrs(a DeploymentLiveAction) templ.Attributes {
-	if !a.Confirm {
-		return templ.Attributes{}
-	}
-	msg := a.Confirmation
-	if msg == "" {
-		msg = "Run " + a.Label + "?"
-	}
-	return templ.Attributes{"hx-confirm": msg}
-}
-
-// DeploymentTabURL returns the Deployment page on the given tab.
+// DeploymentTabURL returns the Deployment page on the given tab; Overview
+// is the bare page.
 func DeploymentTabURL(sgcID int64, tab DeploymentTab) string {
+	if tab == DeploymentTabOverview || tab == "" {
+		return components.DeploymentPageURL(sgcID)
+	}
 	return fmt.Sprintf("%s?tab=%s", components.DeploymentPageURL(sgcID), tab)
 }
 
 templ DeploymentPage(data DeploymentPageData) {
 	@components.WorkspaceLayout(data.Workspace) {
-		@components.LevelPath(data.Path)
-		<div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-			<div>
-				<p class="text-xs uppercase text-base-content/60">Deployment</p>
-				<h1 class="text-2xl font-semibold">{ data.DisplayName }</h1>
-			</div>
-			<span class={ components.StatusBadgeClass(data.Status) } data-deployment-status>{ components.StatusLabel(data.Status) }</span>
-		</div>
-		@deploymentPageControls(data)
+		@components.DeploymentHeader(data.Header)
 		<div role="tablist" class="tabs tabs-border mb-4">
-			@deploymentTabLink(data.SGCID, DeploymentTabSettings, "Settings", data.Tab)
-			@deploymentTabLink(data.SGCID, DeploymentTabSessions, "Sessions", data.Tab)
+			@deploymentTabLink(data.SGCID, DeploymentTabOverview, "Overview", data.activeTab(), 0)
+			@deploymentTabLink(data.SGCID, DeploymentTabSettings, "Settings", data.activeTab(), data.OverrideCount)
+			@deploymentTabLink(data.SGCID, DeploymentTabSessions, "Sessions", data.activeTab(), 0)
 		</div>
-		if data.Tab == DeploymentTabSessions {
-			@deploymentSessionsTab(data)
-		} else {
-			@deploymentSettingsTab(data)
+		switch data.activeTab() {
+			case DeploymentTabSessions:
+				@deploymentSessionsTab(data)
+			case DeploymentTabSettings:
+				@deploymentSettingsTab(data)
+			default:
+				@deploymentOverviewTab(data)
 		}
 	}
 }
 
-templ deploymentTabLink(sgcID int64, tab DeploymentTab, label string, active DeploymentTab) {
-	if tab == active {
-		<a role="tab" class="tab tab-active" aria-selected="true" href={ templ.SafeURL(DeploymentTabURL(sgcID, tab)) }>{ label }</a>
-	} else {
-		<a role="tab" class="tab" href={ templ.SafeURL(DeploymentTabURL(sgcID, tab)) }>{ label }</a>
+// activeTab is Tab, with anything but Settings or Sessions meaning Overview.
+func (d DeploymentPageData) activeTab() DeploymentTab {
+	if d.Tab == DeploymentTabSettings || d.Tab == DeploymentTabSessions {
+		return d.Tab
 	}
+	return DeploymentTabOverview
 }
 
-// deploymentPageControls holds start/stop/restart (the shared deployment row,
-// swapped in place by its action endpoints) and live-session game actions.
-templ deploymentPageControls(data DeploymentPageData) {
-	<section class="card bg-base-100 border border-base-300 mb-4" data-testid="deployment-controls">
-		<div class="card-body p-4 gap-3">
-			<div class="overflow-x-auto">
-				<table class="table table-sm">
-					<thead>
-						<tr><th>Deployment</th><th>Status</th><th>Live session</th><th>Actions</th></tr>
-					</thead>
-					<tbody>
-						@DeploymentRow(data.Row)
-					</tbody>
-				</table>
-			</div>
-			if data.LiveSessionID != 0 {
-				<div data-testid="deployment-live-actions">
-					<h2 class="font-semibold mb-2">Game commands</h2>
-					if len(data.LiveActions) == 0 {
-						<p class="text-sm text-base-content/60">No game commands for this session.</p>
-					} else {
-						<div class="flex flex-wrap gap-2">
-							for _, a := range data.LiveActions {
-								if a.NeedsInput {
-									<a class="btn btn-sm btn-outline" href={ templ.SafeURL(components.SessionURL(data.LiveSessionID)) }>{ a.Label }…</a>
-								} else {
-									<form
-										method="POST"
-										action={ templ.SafeURL(fmt.Sprintf("/sessions/%d/actions/execute", data.LiveSessionID)) }
-										hx-post={ fmt.Sprintf("/sessions/%d/actions/execute", data.LiveSessionID) }
-										hx-target="#deployment-action-result"
-										hx-swap="innerHTML"
-										{ actionConfirmAttrs(a)... }
-									>
-										<input type="hidden" name="action_id" value={ fmt.Sprint(a.ActionID) }/>
-										<button type="submit" class="btn btn-sm btn-outline">{ a.Label }</button>
-									</form>
-								}
-							}
-						</div>
-					}
-					<div id="deployment-action-result" class="mt-2"></div>
-				</div>
-			}
-		</div>
-	</section>
+func deploymentTabClass(tab, active DeploymentTab) string {
+	if tab == active {
+		return "tab tab-active"
+	}
+	return "tab"
+}
+
+templ deploymentTabLink(sgcID int64, tab DeploymentTab, label string, active DeploymentTab, overrides int) {
+	<a
+		role="tab"
+		class={ deploymentTabClass(tab, active) }
+		if tab == active {
+			aria-selected="true"
+		}
+		href={ templ.SafeURL(DeploymentTabURL(sgcID, tab)) }
+	>
+		{ label }
+		if overrides > 0 {
+			<span class="badge badge-sm badge-soft badge-accent ml-1">{ overridesLabel(overrides) }</span>
+		}
+	</a>
+}
+
+func overridesLabel(n int) string {
+	if n == 1 {
+		return "1 override"
+	}
+	return fmt.Sprintf("%d overrides", n)
 }
 
 templ deploymentSettingsTab(data DeploymentPageData) {
@@ -214,7 +180,7 @@ templ deploymentSettingsTab(data DeploymentPageData) {
 		<div id="deployment-env">
 			<div class="flex items-center gap-2 mb-2">
 				<h2 class="font-semibold">Environment</h2>
-				if n := overrideCount(data.Env); n > 0 {
+				if n := DeploymentOverrideCount(data.Env); n > 0 {
 					<span class="badge badge-sm badge-ghost">{ fmt.Sprintf("%d overrides", n) }</span>
 				}
 			</div>

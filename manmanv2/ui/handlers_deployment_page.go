@@ -44,14 +44,15 @@ func (app *App) handleDeploymentPage(w http.ResponseWriter, r *http.Request, sgc
 		return
 	}
 
-	data, err := app.buildDeploymentPageData(ctx, sgc, gc, deploymentTabFromRequest(r))
+	user := htmxauth.GetUser(ctx)
+	data, err := app.buildDeploymentPageData(ctx, sgc, gc, deploymentTabFromRequest(r), user)
 	if err != nil {
 		log.Printf("ERROR: build deployment page %d: %v", sgcID, err)
 		http.Error(w, "Failed to load deployment", http.StatusInternalServerError)
 		return
 	}
 	data.Workspace = components.WorkspaceData{
-		Layout: components.LayoutData{Title: data.DisplayName, User: htmxauth.GetUser(ctx)},
+		Layout: components.LayoutData{Title: data.DisplayName, User: user},
 		Active: components.SectionGames,
 	}
 	if err := RenderTempl(w, r, data.DisplayName, pages.DeploymentPage(data)); err != nil {
@@ -59,97 +60,285 @@ func (app *App) handleDeploymentPage(w http.ResponseWriter, r *http.Request, sgc
 	}
 }
 
-// deploymentTabFromRequest reads ?tab=, defaulting to Settings.
+// deploymentTabFromRequest reads ?tab=, defaulting to Overview.
 func deploymentTabFromRequest(r *http.Request) pages.DeploymentTab {
-	if pages.DeploymentTab(r.URL.Query().Get("tab")) == pages.DeploymentTabSessions {
-		return pages.DeploymentTabSessions
+	switch tab := pages.DeploymentTab(r.URL.Query().Get("tab")); tab {
+	case pages.DeploymentTabSettings, pages.DeploymentTabSessions:
+		return tab
 	}
-	return pages.DeploymentTabSettings
+	return pages.DeploymentTabOverview
 }
 
-// buildDeploymentPageData assembles the Deployment page: level path,
-// effective settings with sources, volumes, actions, and sessions.
-func (app *App) buildDeploymentPageData(ctx context.Context, sgc *manmanpb.ServerGameConfig, gc *manmanpb.GameConfig, tab pages.DeploymentTab) (pages.DeploymentPageData, error) {
+// deploymentView is what every Deployment page tab and the header share:
+// the deployment, where it runs, its sessions and its effective env.
+type deploymentView struct {
+	sgc      *manmanpb.ServerGameConfig
+	gc       *manmanpb.GameConfig
+	gameName string
+	server   *manmanpb.Server
+	sessions []*manmanpb.Session
+	latest   *manmanpb.Session
+	live     *manmanpb.Session
+	env      map[string]envlayers.Entry
+	envErr   error
+}
+
+func (v *deploymentView) serverName() string {
+	if n := v.server.GetName(); n != "" {
+		return n
+	}
+	return fmt.Sprintf("server %d", v.sgc.GetServerId())
+}
+
+func (v *deploymentView) displayName() string {
+	return fmt.Sprintf("%s on %s", v.gc.GetName(), v.serverName())
+}
+
+// loadDeploymentView fetches the game, server, sessions and effective env.
+// Only the session list is required; the rest degrade with a warning.
+func (app *App) loadDeploymentView(ctx context.Context, sgc *manmanpb.ServerGameConfig, gc *manmanpb.GameConfig) (*deploymentView, error) {
+	sgcID := sgc.GetServerGameConfigId()
+	v := &deploymentView{sgc: sgc, gc: gc, gameName: fmt.Sprintf("Game %d", gc.GetGameId())}
+	if game, err := app.grpc.GetGame(ctx, gc.GetGameId()); err == nil && game != nil {
+		v.gameName = game.GetName()
+	} else if err != nil {
+		log.Printf("WARNING: deployment %d: get game %d: %v", sgcID, gc.GetGameId(), err)
+	}
+	if resp, err := app.grpc.GetAPI().GetServer(ctx, &manmanpb.GetServerRequest{ServerId: sgc.GetServerId()}); err == nil {
+		v.server = resp.GetServer()
+	} else {
+		log.Printf("WARNING: deployment %d: get server %d: %v", sgcID, sgc.GetServerId(), err)
+	}
+	sessions, err := app.grpc.ListSessionsWithFilters(ctx, &manmanpb.ListSessionsRequest{
+		ServerGameConfigId: sgcID,
+		PageSize:           deploymentSessionsPageSize,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	v.sessions = sessions
+	v.latest = components.LatestSession(sessions)
+	if v.live, err = app.getLiveSession(ctx, sgcID); err != nil {
+		log.Printf("WARNING: deployment %d: get live session: %v", sgcID, err)
+	}
+	v.env, v.envErr = app.resolveDeploymentEnv(ctx, sgc, gc)
+	if v.envErr != nil {
+		log.Printf("WARNING: deployment %d: resolve env: %v", sgcID, v.envErr)
+	}
+	return v, nil
+}
+
+// header is the shared deployment header for this deployment.
+func (v *deploymentView) header() components.DeploymentHeaderData {
+	sgcID := v.sgc.GetServerGameConfigId()
+	return components.DeploymentHeaderData{
+		SGCID: sgcID,
+		Path: []components.LevelPathItem{
+			{Level: components.LevelGame, Name: v.gameName, URL: components.GamePageURL(v.gc.GetGameId())},
+			{Level: components.LevelConfig, Name: v.gc.GetName(), URL: components.ConfigPageURL(v.gc.GetGameId(), v.gc.GetConfigId())},
+			{Level: components.LevelDeployment, Name: v.serverName()},
+		},
+		Name:     v.displayName(),
+		Latest:   v.latest,
+		Connect:  components.BuildConnectAddressView(v.server.GetHostPublicAddress(), v.sgc.GetPortBindings()),
+		Password: deploymentJoinPassword(v.env),
+	}
+}
+
+// deploymentJoinPassword picks the join password from the effective env:
+// the first *PASS/*PASSWORD variable that isn't an admin or RCON secret.
+func deploymentJoinPassword(env map[string]envlayers.Entry) string {
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		u := strings.ToUpper(k)
+		if !strings.HasSuffix(u, "PASS") && !strings.HasSuffix(u, "PASSWORD") {
+			continue
+		}
+		if strings.Contains(u, "ADMIN") || strings.Contains(u, "RCON") {
+			continue
+		}
+		if val := strings.TrimSpace(env[k].Value); val != "" {
+			return val
+		}
+	}
+	return ""
+}
+
+// buildDeploymentPageData assembles the Deployment page: header, tabs, and
+// the selected tab's content.
+func (app *App) buildDeploymentPageData(ctx context.Context, sgc *manmanpb.ServerGameConfig, gc *manmanpb.GameConfig, tab pages.DeploymentTab, user *htmxauth.UserInfo) (pages.DeploymentPageData, error) {
 	sgcID := sgc.GetServerGameConfigId()
 	gameID := gc.GetGameId()
 	configID := gc.GetConfigId()
 
-	gameName := fmt.Sprintf("Game %d", gameID)
-	if game, err := app.grpc.GetGame(ctx, gameID); err == nil && game != nil {
-		gameName = game.GetName()
-	} else if err != nil {
-		log.Printf("Warning: deployment page %d: get game %d: %v", sgcID, gameID, err)
+	v, err := app.loadDeploymentView(ctx, sgc, gc)
+	if err != nil {
+		return pages.DeploymentPageData{}, err
 	}
-	serverName := fmt.Sprintf("server %d", sgc.GetServerId())
-	if resp, err := app.grpc.GetAPI().GetServer(ctx, &manmanpb.GetServerRequest{ServerId: sgc.GetServerId()}); err == nil && resp.GetServer() != nil {
-		serverName = resp.GetServer().GetName()
-	} else if err != nil {
-		log.Printf("Warning: deployment page %d: get server %d: %v", sgcID, sgc.GetServerId(), err)
-	}
-
+	header := v.header()
 	data := pages.DeploymentPageData{
-		Path: []components.LevelPathItem{
-			{Level: components.LevelGame, Name: gameName, URL: components.GamePageURL(gameID)},
-			{Level: components.LevelConfig, Name: gc.GetName(), URL: components.ConfigPageURL(gameID, configID)},
-			{Level: components.LevelDeployment, Name: serverName, URL: components.DeploymentPageURL(sgcID)},
-		},
+		Path:        header.Path,
 		SGCID:       sgcID,
 		GameID:      gameID,
 		ConfigID:    configID,
 		ConfigName:  gc.GetName(),
-		ServerName:  serverName,
-		DisplayName: fmt.Sprintf("%s on %s", gc.GetName(), serverName),
+		ServerName:  v.serverName(),
+		DisplayName: v.displayName(),
 		Tab:         tab,
+		Header:      header,
+	}
+	if v.envErr == nil {
+		data.Env = deploymentEnvSettings(v.env, gameID, configID)
+		data.OverrideCount = pages.DeploymentOverrideCount(data.Env)
 	}
 
-	row, err := app.buildDeploymentRowData(ctx, sgcID)
-	if err != nil {
-		return data, err
-	}
-	data.Row = row
-	// The header shows whether the server is running, not the record's
-	// deploy state.
-	data.Status = pages.TreeDeploymentStatus(row.LatestSession)
-	if row.LiveSession != nil {
-		data.LiveSessionID = row.LiveSession.GetSessionId()
-		actions, err := app.grpc.GetSessionActions(ctx, data.LiveSessionID)
-		if err != nil {
-			log.Printf("Warning: deployment page %d: get session %d actions: %v", sgcID, data.LiveSessionID, err)
+	switch tab {
+	case pages.DeploymentTabSessions:
+		data.Sessions = deploymentSessionRows(v.sessions)
+		return data, nil
+	case pages.DeploymentTabSettings:
+		if v.envErr != nil {
+			return data, v.envErr
 		}
-		data.LiveActions = deploymentLiveActions(actions)
-	}
-
-	if tab == pages.DeploymentTabSessions {
-		sessions, err := app.grpc.ListSessionsWithFilters(ctx, &manmanpb.ListSessionsRequest{
-			ServerGameConfigId: sgcID,
-			PageSize:           deploymentSessionsPageSize,
-		})
+		data.Ports = deploymentPortSettings(sgc.GetPortBindings())
+		volumes, err := app.deploymentVolumes(ctx, configID)
 		if err != nil {
 			return data, err
 		}
-		data.Sessions = deploymentSessionRows(sessions)
+		data.Volumes = volumes
+		if resp, err := app.grpc.ListConfigurationStrategies(ctx, &manmanpb.ListConfigurationStrategiesRequest{GameId: gameID}); err != nil {
+			log.Printf("WARNING: deployment page %d: list configuration strategies: %v", sgcID, err)
+		} else {
+			data.Files = configFileEntries(resp.GetStrategies())
+		}
 		return data, nil
 	}
 
-	entries, err := app.resolveDeploymentEnv(ctx, sgc, gc)
-	if err != nil {
-		return data, err
-	}
-	data.Env = deploymentEnvSettings(entries, gameID, configID)
-	data.Ports = deploymentPortSettings(sgc.GetPortBindings())
-
-	volumes, err := app.deploymentVolumes(ctx, configID)
-	if err != nil {
-		return data, err
-	}
-	data.Volumes = volumes
-
-	if resp, err := app.grpc.ListConfigurationStrategies(ctx, &manmanpb.ListConfigurationStrategiesRequest{GameId: gameID}); err != nil {
-		log.Printf("Warning: deployment page %d: list configuration strategies: %v", sgcID, err)
-	} else {
-		data.Files = configFileEntries(resp.GetStrategies())
-	}
+	data.Overview = app.buildDeploymentOverview(ctx, v, user)
+	data.Rail = v.rail(data.Overview, user)
 	return data, nil
+}
+
+// deploymentOverviewBackups and deploymentOverviewSessions bound the
+// Overview tab's recent lists.
+const (
+	deploymentOverviewBackups  = 3
+	deploymentOverviewSessions = 3
+)
+
+// buildDeploymentOverview assembles the Overview tab. Every part degrades
+// to empty with a warning so one failing RPC never blanks the page.
+func (app *App) buildDeploymentOverview(ctx context.Context, v *deploymentView, user *htmxauth.UserInfo) pages.DeploymentOverview {
+	sgcID := v.sgc.GetServerGameConfigId()
+	o := pages.DeploymentOverview{Sessions: deploymentSessionRows(v.sessions)}
+	if len(o.Sessions) > deploymentOverviewSessions {
+		o.Sessions = o.Sessions[:deploymentOverviewSessions]
+	}
+	if v.live != nil {
+		o.LiveSessionID = v.live.GetSessionId()
+	}
+	if components.HasAdminRole(user) {
+		o.CommandsEditURL = components.ConfigActionsEditorURL(v.gc.GetGameId(), v.gc.GetConfigId())
+	}
+	o.Commands = deploymentCommands(app.deploymentActions(ctx, v))
+
+	backups, options, err := app.deploymentBackups(ctx, sgcID, v.gc.GetConfigId())
+	if err != nil {
+		log.Printf("WARNING: deployment page %d: recent backups: %v", sgcID, err)
+	}
+	o.Backups, o.BackupOptions = backups, options
+	return o
+}
+
+// deploymentActions lists the game commands for the live session, or every
+// command defined for the deployment's game, config and itself when no
+// session is live (shown disabled).
+func (app *App) deploymentActions(ctx context.Context, v *deploymentView) []*manmanpb.ActionDefinition {
+	sgcID := v.sgc.GetServerGameConfigId()
+	if v.live != nil {
+		actions, err := app.grpc.GetSessionActions(ctx, v.live.GetSessionId())
+		if err != nil {
+			log.Printf("WARNING: deployment page %d: get session %d actions: %v", sgcID, v.live.GetSessionId(), err)
+		}
+		return actions
+	}
+	gameID, configID := v.gc.GetGameId(), v.gc.GetConfigId()
+	var out []*manmanpb.ActionDefinition
+	for _, q := range []struct{ game, config, sgc *int64 }{{game: &gameID}, {config: &configID}, {sgc: &sgcID}} {
+		actions, err := app.grpc.ListActionDefinitions(ctx, q.game, q.config, q.sgc)
+		if err != nil {
+			log.Printf("WARNING: deployment page %d: list action definitions: %v", sgcID, err)
+			continue
+		}
+		out = append(out, actions...)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].GetDisplayOrder() < out[j].GetDisplayOrder() })
+	return out
+}
+
+// deploymentBackups lists the deployment's recent backup runs and the
+// backup configs "Back up now" can run.
+func (app *App) deploymentBackups(ctx context.Context, sgcID, configID int64) ([]pages.DeploymentBackupRow, []pages.DeploymentBackupOption, error) {
+	var options []pages.DeploymentBackupOption
+	vols, err := app.grpc.ListGameConfigVolumes(ctx, configID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list volumes for config %d: %w", configID, err)
+	}
+	for _, vol := range vols {
+		cfgs, err := app.grpc.ListBackupConfigs(ctx, vol.GetVolumeId())
+		if err != nil {
+			log.Printf("WARNING: deployment %d: list backup configs for volume %d: %v", sgcID, vol.GetVolumeId(), err)
+			continue
+		}
+		for _, c := range cfgs {
+			options = append(options, pages.DeploymentBackupOption{BackupConfigID: c.GetBackupConfigId(), Label: vol.GetName()})
+		}
+	}
+	resp, err := app.grpc.ListBackups(ctx, BackupListFilter{ServerGameConfigID: sgcID, PageSize: deploymentOverviewBackups})
+	if err != nil {
+		return nil, options, fmt.Errorf("list backups: %w", err)
+	}
+	runs := append([]*manmanpb.Backup(nil), resp.GetBackups()...)
+	sort.SliceStable(runs, func(i, j int) bool { return runs[i].GetCreatedAt() > runs[j].GetCreatedAt() })
+	if len(runs) > deploymentOverviewBackups {
+		runs = runs[:deploymentOverviewBackups]
+	}
+	rows := make([]pages.DeploymentBackupRow, 0, len(runs))
+	for _, b := range runs {
+		rows = append(rows, pages.DeploymentBackupRow{
+			BackupID:  b.GetBackupId(),
+			Status:    b.GetStatus(),
+			At:        components.UnixTime(b.GetCreatedAt()),
+			SizeBytes: b.GetSizeBytes(),
+		})
+	}
+	return rows, options, nil
+}
+
+// rail is the shared deployment rail; the last backup comes from the
+// Overview's recent backups.
+func (v *deploymentView) rail(o pages.DeploymentOverview, user *htmxauth.UserInfo) components.DeploymentRailData {
+	sgcID := v.sgc.GetServerGameConfigId()
+	rail := components.DeploymentRailData{
+		Status:       pages.TreeDeploymentStatus(v.latest),
+		ServerName:   v.serverName(),
+		ServerURL:    components.ServersURL(v.sgc.GetServerId()),
+		ServerStatus: v.server.GetStatus(),
+		ConfigName:   v.gc.GetName(),
+		ConfigURL:    components.ConfigPageURL(v.gc.GetGameId(), v.gc.GetConfigId()),
+		LiveSession:  v.live,
+		Links:        components.DeploymentQuickLinks(sgcID, v.sgc.GetServerId(), v.gc.GetGameId(), v.gc.GetConfigId()),
+		User:         user,
+	}
+	if len(o.Backups) > 0 {
+		b := o.Backups[0]
+		rail.LastBackup = &components.RailBackup{Status: b.Status, At: b.At, URL: pages.BackupRunSelectURL(b.BackupID)}
+	}
+	return rail
 }
 
 // resolveDeploymentEnv resolves the deployment's effective env with the same
@@ -294,9 +483,10 @@ func (app *App) deploymentVolumes(ctx context.Context, configID int64) ([]pages.
 	return out, nil
 }
 
-// deploymentLiveActions lists enabled actions runnable on the live session.
-func deploymentLiveActions(actions []*manmanpb.ActionDefinition) []pages.DeploymentLiveAction {
-	out := make([]pages.DeploymentLiveAction, 0, len(actions))
+// deploymentCommands lists enabled game commands with their argument
+// fields, sourced from the level that defines each.
+func deploymentCommands(actions []*manmanpb.ActionDefinition) []pages.DeploymentCommand {
+	out := make([]pages.DeploymentCommand, 0, len(actions))
 	for _, a := range actions {
 		if !a.GetEnabled() {
 			continue
@@ -305,15 +495,79 @@ func deploymentLiveActions(actions []*manmanpb.ActionDefinition) []pages.Deploym
 		if label == "" {
 			label = a.GetName()
 		}
-		out = append(out, pages.DeploymentLiveAction{
-			ActionID:     a.GetActionId(),
-			Label:        label,
-			NeedsInput:   len(a.GetInputFields()) > 0,
-			Confirmation: a.GetConfirmationMessage(),
-			Confirm:      a.GetRequiresConfirmation(),
-		})
+		c := pages.DeploymentCommand{
+			ActionID:        a.GetActionId(),
+			Label:           label,
+			Description:     a.GetDescription(),
+			CommandTemplate: a.GetCommandTemplate(),
+			Source:          actionSource(a.GetDefinitionLevel()),
+			Confirm:         a.GetRequiresConfirmation(),
+			Confirmation:    a.GetConfirmationMessage(),
+		}
+		fields := append([]*manmanpb.ActionInputField(nil), a.GetInputFields()...)
+		sort.SliceStable(fields, func(i, j int) bool { return fields[i].GetDisplayOrder() < fields[j].GetDisplayOrder() })
+		for _, f := range fields {
+			c.Inputs = append(c.Inputs, deploymentCommandInput(a.GetActionId(), f))
+		}
+		out = append(out, c)
 	}
 	return out
+}
+
+// actionSource maps an action's definition level onto its source badge.
+func actionSource(level string) components.SettingSource {
+	switch level {
+	case "game_config":
+		return components.SourceConfig
+	case "server_game_config":
+		return components.SourceDeploymentOverride
+	default:
+		return components.SourceGameDefault
+	}
+}
+
+// deploymentCommandInput maps an action input field onto a shared field.
+func deploymentCommandInput(actionID int64, f *manmanpb.ActionInputField) pages.DeploymentCommandInput {
+	label := f.GetLabel()
+	if label == "" {
+		label = f.GetName()
+	}
+	in := pages.DeploymentCommandInput{
+		Kind: f.GetFieldType(),
+		Field: components.Field{
+			Label:       label,
+			Name:        f.GetName(),
+			ID:          fmt.Sprintf("command-%d-%s", actionID, f.GetName()),
+			Value:       f.GetDefaultValue(),
+			Hint:        f.GetHelpText(),
+			Placeholder: f.GetPlaceholder(),
+			Required:    f.GetRequired(),
+		},
+	}
+	switch in.Kind {
+	case "number":
+		if f.GetMinValue() != 0 || f.GetMaxValue() != 0 {
+			in.Field.Min = strconv.FormatFloat(f.GetMinValue(), 'f', -1, 64)
+			in.Field.Max = strconv.FormatFloat(f.GetMaxValue(), 'f', -1, 64)
+		}
+	case "select", "radio":
+		opts := append([]*manmanpb.ActionInputOption(nil), f.GetOptions()...)
+		sort.SliceStable(opts, func(i, j int) bool { return opts[i].GetDisplayOrder() < opts[j].GetDisplayOrder() })
+		for _, o := range opts {
+			l := o.GetLabel()
+			if l == "" {
+				l = o.GetValue()
+			}
+			in.Options = append(in.Options, components.SelectOption{Value: o.GetValue(), Label: l})
+			if o.GetIsDefault() && in.Field.Value == "" {
+				in.Field.Value = o.GetValue()
+			}
+		}
+	case "checkbox":
+		in.Checked = f.GetDefaultValue() == "true"
+		in.Field.Value = "true"
+	}
+	return in
 }
 
 // deploymentSessionRows formats sessions for the Sessions tab, newest first.
@@ -327,6 +581,8 @@ func deploymentSessionRows(sessions []*manmanpb.Session) []pages.DeploymentSessi
 			Status:    s.GetStatus(),
 			StartedAt: formatUnixUTC(s.GetStartedAt()),
 			EndedAt:   formatUnixUTC(s.GetEndedAt()),
+			Started:   components.UnixTime(s.GetStartedAt()),
+			ExitCode:  s.GetExitCode(),
 		})
 	}
 	return out
@@ -424,14 +680,44 @@ func (app *App) handleDeploymentBackupNow(w http.ResponseWriter, r *http.Request
 		http.Error(w, "Invalid backup_config_id", http.StatusBadRequest)
 		return
 	}
-	backupID, err := app.grpc.TriggerBackup(r.Context(), sgcID, backupConfigID)
+	ctx := r.Context()
+	backupID, err := app.grpc.TriggerBackup(ctx, sgcID, backupConfigID)
 	if err != nil {
 		log.Printf("ERROR: deployment %d trigger backup config %d: %v", sgcID, backupConfigID, err)
-		http.Error(w, backupTriggerErrorMessage(err), http.StatusInternalServerError)
+		writeHTMXError(w, r, http.StatusInternalServerError, backupTriggerErrorMessage(err))
 		return
 	}
 	log.Printf("INFO: triggered backup %d for deployment %d", backupID, sgcID)
+	if isHTMXRequest(r) && r.FormValue("from") == deploymentOverviewFrom {
+		app.renderDeploymentRecentBackups(w, r, sgcID, "Backup started.")
+		return
+	}
 	redirectToDeploymentSettings(w, r, sgcID)
+}
+
+// deploymentOverviewFrom marks a post from the Overview tab, which swaps
+// its card in place instead of redirecting.
+const deploymentOverviewFrom = "overview"
+
+// renderDeploymentRecentBackups swaps the Overview's Recent backups card
+// with a success toast.
+func (app *App) renderDeploymentRecentBackups(w http.ResponseWriter, r *http.Request, sgcID int64, toast string) {
+	ctx := r.Context()
+	sgc, err := app.fetchSGC(ctx, sgcID)
+	if err != nil || sgc == nil {
+		writeHTMXError(w, r, http.StatusNotFound, "Deployment not found.")
+		return
+	}
+	o := pages.DeploymentOverview{}
+	o.Backups, o.BackupOptions, err = app.deploymentBackups(ctx, sgcID, sgc.GetGameConfigId())
+	if err != nil {
+		log.Printf("WARNING: deployment %d: recent backups after backup now: %v", sgcID, err)
+	}
+	setToast(w, toastSuccess, toast)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := pages.DeploymentRecentBackups(sgcID, o).Render(ctx, w); err != nil {
+		log.Printf("ERROR: render deployment %d recent backups: %v", sgcID, err)
+	}
 }
 
 // redirectToDeploymentSettings returns the browser to the Settings tab,
