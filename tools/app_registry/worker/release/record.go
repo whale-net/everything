@@ -107,6 +107,10 @@ func (a *Activities) VerifyPublished(ctx context.Context, releaseRunID string, e
 
 	result := VerifyResult{AllPublished: true}
 	for _, t := range targets {
+		// Firmware is verified solely by VerifyFirmwareRecorded (dev is never recorded).
+		if t.Kind == repository.ArtifactKindFirmware {
+			continue
+		}
 		key := repository.TargetKey(t.Kind, t.OwnerFullName)
 		// Every app target's Kind on the release_run_target row itself is
 		// ArtifactKindImage regardless of the app's own AppType -- see
