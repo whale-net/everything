@@ -158,6 +158,9 @@ func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerRelea
 		if t.GetDev() && kind != repository.ArtifactKindFirmware {
 			return nil, status.Errorf(codes.InvalidArgument, "targets[].dev for %s is only valid for FIRMWARE targets", t.GetOwnerFullName())
 		}
+		if t.GetDigest() != "" && kind == repository.ArtifactKindFirmware {
+			return nil, status.Errorf(codes.InvalidArgument, "targets[].digest for %s is not valid for FIRMWARE targets; firmware is built fresh and has no digest override", t.GetOwnerFullName())
+		}
 		key := t.GetOwnerFullName() + "\x00" + string(kind)
 		if seen[key] {
 			return nil, status.Errorf(codes.InvalidArgument, "targets[] contains %s (%s) more than once in the same request", t.GetOwnerFullName(), kind)

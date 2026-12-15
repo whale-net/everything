@@ -343,6 +343,24 @@ func TestTriggerRelease_AcceptsFirmware(t *testing.T) {
 	}
 }
 
+// A digest override on a FIRMWARE target is rejected up front with no run
+// created; the same target without an override is still accepted.
+func TestTriggerRelease_FirmwareDigestOverride_Rejected(t *testing.T) {
+	repo := fake.New()
+	pub := NewFakePublisher()
+	srv := NewReleaseServer(repo, nil, pub)
+	fw := pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE
+
+	_, err := srv.TriggerRelease(authedCtx(), triggerReq("demo", target("leaflab-sensorboard", fw, "sha256:abc")))
+	requireCode(t, err, codes.InvalidArgument, "TriggerRelease firmware+digest")
+	if got := len(pub.GetReleaseRunPublishedEvents()); got != 0 {
+		t.Fatalf("expected no release run created/published, got %d events", got)
+	}
+	if _, err := srv.TriggerRelease(authedCtx(), triggerReq("demo", target("leaflab-sensorboard", fw, ""))); err != nil {
+		t.Fatalf("firmware without override must be accepted (and not blocked by a phantom run): %v", err)
+	}
+}
+
 // TestTriggerRelease_InvalidArgument covers the request-shape validation
 // this handler owns (targets required, owner_full_name required, kind
 // restricted to IMAGE/CHART -- see ReleaseRunTarget's doc comment).
