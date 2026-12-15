@@ -38,7 +38,7 @@ func (a *Activities) planFirmware(ctx context.Context, targets []ReleaseTarget, 
 			return nil, fmt.Errorf("resolve plan: %w", err)
 		}
 		if !t.Dev {
-			if err := a.checkFirmwareMaximum(ctx, t.OwnerFullName, version, n); err != nil {
+			if err := a.checkFirmwareMaximum(ctx, t.OwnerFullName, version, t.ReleaseRunID, n); err != nil {
 				return nil, err
 			}
 		}
@@ -49,10 +49,11 @@ func (a *Activities) planFirmware(ctx context.Context, targets []ReleaseTarget, 
 
 // checkFirmwareMaximum fails a prod number at or below the highest recorded
 // (firmware_provenance) or planned (prod release_run plans) number, except
-// a re-plan of an unpublished run holding exactly that number.
-func (a *Activities) checkFirmwareMaximum(ctx context.Context, app, version string, derived uint32) error {
+// a re-plan by the unpublished run (runID) holding exactly that number.
+func (a *Activities) checkFirmwareMaximum(ctx context.Context, app, version, runID string, derived uint32) error {
 	var maxN int64 = -1
 	published := false
+	holders := map[string]bool{}
 
 	fw, err := a.Registry.Apps().GetAppByFullName(ctx, app)
 	if err != nil {
@@ -70,6 +71,7 @@ func (a *Activities) checkFirmwareMaximum(ctx context.Context, app, version stri
 		cursor = page[len(page)-1].BuildNumber
 		if cursor > maxN {
 			maxN, published = cursor, true
+			holders = map[string]bool{}
 		}
 	}
 
@@ -84,14 +86,16 @@ func (a *Activities) checkFirmwareMaximum(ctx context.Context, app, version stri
 			}
 			if int64(f.BuildNumber) > maxN {
 				maxN, published = int64(f.BuildNumber), false
+				holders = map[string]bool{}
 			}
+			holders[r.ReleaseRunID] = true
 		}
 	}
 
 	if maxN < 0 || int64(derived) > maxN {
 		return nil
 	}
-	if int64(derived) == maxN && !published {
+	if int64(derived) == maxN && !published && runID != "" && holders[runID] {
 		return nil // re-run of the run holding N
 	}
 	return fmt.Errorf("resolve plan: firmware app %q version %q: build number %d does not exceed the recorded maximum %d (build numbers must strictly increase); pick a version whose number exceeds %d, or re-run the run holding %d", app, version, derived, maxN, maxN, maxN)
