@@ -775,6 +775,26 @@ jobs:
           path: ${{ runner.temp }}/firmware/
           if-no-files-found: error
 
+  # build_ref can be a branch name ('main' when app_build_log has no current
+  # row); release-firmware requires a hex SHA, so pin the checked-out commit.
+  resolve-commit:
+    name: Resolve Commit
+    runs-on: ubuntu-latest
+    needs: [authorize-trigger, plan-release]
+    if: |
+      needs.authorize-trigger.result == 'success' &&
+      needs.plan-release.outputs.firmware-sign-matrix != ''
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.build_ref || github.sha }}
+      - name: Resolve SHA
+        id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   # Signs and records each prod firmware image as a job of this same run
   # (no separate dispatch). The sign job waits on the firmware-signing
   # Environment; notify-temporal waits for it. Skipped when no firmware built
@@ -782,7 +802,7 @@ jobs:
   # bound to the firmware-signing Environment is scheduled for dev.
   release-firmware:
     name: Release Firmware (${{ matrix.app_full }})
-    needs: [plan-release, build-firmware, build-release-tools]
+    needs: [plan-release, build-firmware, build-release-tools, resolve-commit]
     if: needs.build-firmware.result == 'success' && needs.plan-release.outputs.firmware-sign-matrix != ''
     strategy:
       fail-fast: false
@@ -795,7 +815,7 @@ jobs:
       app: ${{ matrix.domain }}/${{ matrix.app }}
       channel: ${{ matrix.channel }}
       build_number: ${{ matrix.build_number }}
-      git_commit: ${{ github.event.inputs.build_ref || github.sha }}
+      git_commit: ${{ needs.resolve-commit.outputs.sha }}
       image_artifact: firmware-unsigned-${{ matrix.domain }}-${{ matrix.app }}
       signed_artifact: signed-firmware-${{ matrix.domain }}-${{ matrix.app }}-${{ matrix.build_number }}
       hardware_target: ${{ matrix.hardware_target }}
