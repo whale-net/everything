@@ -752,3 +752,21 @@ func TestReleaseRun_ListReleaseRuns_UnscopedAndOwnerScopedWithPagination(t *test
 		t.Fatalf("expected no further page after exhausting both rows, got %q", page2Token)
 	}
 }
+
+func TestReleaseRun_CreateReleaseRun_FirmwareTargetRoundTrips(t *testing.T) {
+	reg, _ := newTestRegistry(t)
+
+	run, _, err := createReleaseRunTx(t, reg, newReleaseRun("wf-firmware-1"), []repository.ReleaseRunTarget{
+		{OwnerFullName: "acme-fw", Kind: repository.ArtifactKindFirmware},
+	})
+	if err != nil {
+		t.Fatalf("CreateReleaseRun: %v", err)
+	}
+	_, got, err := reg.ReleaseRuns().GetReleaseRun(context.Background(), run.ReleaseRunID)
+	if err != nil {
+		t.Fatalf("GetReleaseRun: %v", err)
+	}
+	if len(got) != 1 || got[0].Kind != repository.ArtifactKindFirmware {
+		t.Fatalf("targets = %+v, want one firmware target", got)
+	}
+}
