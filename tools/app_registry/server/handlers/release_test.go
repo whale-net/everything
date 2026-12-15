@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
+	appmetapb "github.com/whale-net/everything/tools/appmeta/proto"
 	"github.com/whale-net/everything/tools/app_registry/server/auth"
 	"github.com/whale-net/everything/tools/app_registry/server/repository"
 	"github.com/whale-net/everything/tools/app_registry/server/repository/fake"
@@ -1000,5 +1001,85 @@ func TestTriggerRelease_FirmwareDevWritesNoProvenance(t *testing.T) {
 	arts, _, _ := repo.Artifacts().ListArtifacts(context.Background(), repository.ArtifactListFilter{}, 100, "")
 	if len(arts) != 0 {
 		t.Fatalf("expected no artifacts, got %d", len(arts))
+	}
+}
+
+// execCapture records ExecuteWorkflow's input; every other method panics.
+type execCapture struct {
+	client.Client
+	input release.ReleaseWorkflowInput
+	id    string
+}
+
+func (e *execCapture) ExecuteWorkflow(ctx context.Context, o client.StartWorkflowOptions, w interface{}, args ...interface{}) (client.WorkflowRun, error) {
+	e.id = o.ID
+	e.input = args[0].(release.ReleaseWorkflowInput)
+	return nil, nil
+}
+
+func seedApp(t *testing.T, repo repository.Registry, name, appType string) {
+	t.Helper()
+	_, err := NewAppServer(repo).ReconcileApps(authedCtx(), &pb.ReconcileAppsRequest{
+		Manifests: manifestSet([]*appmetapb.AppManifest{{
+			Domain: "demo", Name: name, Language: "go", AppType: appType,
+			DeployUnit: appmetapb.DeployUnit_DEPLOY_UNIT_IMAGE,
+		}}, nil),
+		IdempotencyKey: "seed-" + name,
+	})
+	if err != nil {
+		t.Fatalf("seed %s: %v", name, err)
+	}
+}
+
+func TestTriggerRelease_KindNormalization(t *testing.T) {
+	img, chart, fw := pb.ArtifactKind_ARTIFACT_KIND_IMAGE, pb.ArtifactKind_ARTIFACT_KIND_CHART, pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE
+	cases := []struct {
+		name  string
+		owner string
+		in    pb.ArtifactKind
+		dev   bool
+		want  repository.ArtifactKind
+		fails bool
+	}{
+		{"image app stays image", "demo-svc", img, false, repository.ArtifactKindImage, false},
+		{"cli app stays image", "demo-tool", img, false, repository.ArtifactKindImage, false},
+		{"chart stays chart", "demo-svc", chart, false, repository.ArtifactKindChart, false},
+		{"firmware sent as image", "demo-fw", img, false, repository.ArtifactKindFirmware, false},
+		{"firmware sent as firmware", "demo-fw", fw, false, repository.ArtifactKindFirmware, false},
+		{"unknown app unchanged", "demo-nope", img, false, repository.ArtifactKindImage, false},
+		{"dev on image app rejected", "demo-svc", img, true, "", true},
+		{"dev on firmware sent as image", "demo-fw", img, true, repository.ArtifactKindFirmware, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := fake.New()
+			seedApp(t, repo, "svc", "worker")
+			seedApp(t, repo, "tool", "cli")
+			seedApp(t, repo, "fw", "firmware")
+			tmp := &execCapture{}
+			srv := NewReleaseServer(repo, tmp, nil)
+			in := target(tc.owner, tc.in, "")
+			in.Dev = tc.dev
+			resp, err := srv.TriggerRelease(authedCtx(), triggerReq("demo", in))
+			if tc.fails {
+				if err == nil {
+					t.Fatal("expected rejection")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("TriggerRelease: %v", err)
+			}
+			_, rows, err := repo.ReleaseRuns().GetReleaseRun(context.Background(), resp.ReleaseRunId)
+			if err != nil || len(rows) != 1 || rows[0].Kind != tc.want {
+				t.Fatalf("persisted kind: rows=%+v err=%v want %s", rows, err, tc.want)
+			}
+			if len(tmp.input.Targets) != 1 || tmp.input.Targets[0].Kind != tc.want {
+				t.Fatalf("workflow input kind: %+v want %s", tmp.input.Targets, tc.want)
+			}
+			if want := release.WorkflowID(tmp.input.Targets); tmp.id != want {
+				t.Fatalf("workflow id %q != %q", tmp.id, want)
+			}
+		})
 	}
 }

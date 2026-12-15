@@ -146,6 +146,9 @@ func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerRelea
 			return nil, status.Error(codes.InvalidArgument, "targets[].owner_full_name is required")
 		}
 		kind := artifactKindFromPB(t.GetKind())
+		if kind == repository.ArtifactKindImage {
+			kind = s.normalizeAppKind(ctx, t.GetOwnerFullName(), kind)
+		}
 		if kind != repository.ArtifactKindImage && kind != repository.ArtifactKindChart && kind != repository.ArtifactKindFirmware {
 			return nil, status.Errorf(codes.InvalidArgument, "targets[].kind must be IMAGE, CHART or FIRMWARE, got %v", t.GetKind())
 		}
@@ -441,6 +444,20 @@ func (s *ReleaseServer) ReportTargetProgress(ctx context.Context, req *pb.Report
 		slog.String("state", string(state)),
 	)
 	return &pb.ReportTargetProgressResponse{Signaled: true}, nil
+}
+
+// normalizeAppKind promotes an IMAGE-kind target to FIRMWARE when the named
+// app's AppType is "firmware" (callers send IMAGE for every app). Unknown apps
+// and lookup errors keep the given kind so downstream behavior is unchanged.
+func (s *ReleaseServer) normalizeAppKind(ctx context.Context, ownerFullName string, kind repository.ArtifactKind) repository.ArtifactKind {
+	app, err := s.repo.Apps().GetAppByFullName(ctx, ownerFullName)
+	if err != nil || app == nil {
+		return kind
+	}
+	if app.AppType == "firmware" {
+		return repository.ArtifactKindFirmware
+	}
+	return kind
 }
 
 // rejectIfAlreadyReleasing implements FR5's fast-fail check: it returns
