@@ -493,6 +493,36 @@ job in GitHub; the registry shows the target as awaiting approval until then.
 A dev release builds only: sign and publish are skipped, no key is read and
 nothing is recorded, so dev firmware stays `NOT_PROMOTABLE`.
 
+**Dev from the trigger UI.** The release trigger page shows a channel control
+(prod or dev) whenever a firmware app is in scope. Choosing dev marks only the
+firmware-app targets dev (decided by AppType; chart and non-firmware targets are
+never dev). The UI sends the same artifact kind for every app and the server
+normalizes the firmware kind by AppType, so the UI never sends FIRMWARE itself.
+Dev is built but never signed or recorded. Retry on the release status page
+preserves the dev channel of the original request.
+
+**Operator bootstrap order.** First-time setup, in order:
+
+1. Deploy the registry and UI images.
+2. Run the pre-M4 and CAS backfills.
+3. Apply the argok8s Keycloak clients and the GitHub secrets, variables and the
+   `firmware-signing` Environment listed above.
+4. Set repo variable `RELEASE_TOOLS_FORCE_SOURCE=true`, then release
+   `tools-release_helper_go` and `tools-app-registry` (they build from source,
+   because the published tools predate the current metadata).
+5. Promote those two releases.
+6. Unset `RELEASE_TOOLS_FORCE_SOURCE` so runs use published tools again.
+7. Confirm the `ci.yml` reconcile registered `leaflab-sensorboard` with its
+   `hardware_target`.
+8. Trigger the firmware release.
+
+**`RELEASE_TOOLS_FORCE_SOURCE`.** A GitHub repo variable read by
+`release-v2.yml`'s `build-release-tools` job. When `true`, the job skips the
+published-tools download and builds `release_helper_go` and `app-registry` from
+source via Bazel, as `use_source_tools` does. Registry-dispatched runs cannot
+pass `use_source_tools`, so set it only while the published tools lag the repo
+(the bootstrap above), then unset it: it costs a Bazel build on every run.
+
 **Version to build number.** The planner derives the u32 build number, not the
 operator: prod `MAJOR*1,000,000 + MINOR*1,000 + PATCH`, from a plain
 `vMAJOR.MINOR.PATCH` only (no pre-release or build suffix). MINOR and PATCH must
