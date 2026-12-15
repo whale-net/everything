@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -272,5 +273,73 @@ func TestDevFirmwareNeverReachesSigning(t *testing.T) {
 	}
 	if f.Jobs["sign"].Environment != "firmware-signing" {
 		t.Errorf("sign job must bind firmware-signing, got %v", f.Jobs["sign"].Environment)
+	}
+}
+
+// A firmware-only batch has an empty image/chart matrix; the summary job
+// must stay non-blocking and release-firmware must get a hex SHA even when
+// build_ref is a branch name such as the 'main' fallback.
+func TestFirmwareOnlyReleaseSummaryAndCommitPin(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(githubDir(t), "workflows", "release-v2.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		Jobs map[string]struct {
+			Needs any            `yaml:"needs"`
+			If    string         `yaml:"if"`
+			With  map[string]any `yaml:"with"`
+			Steps []struct {
+				ID  string `yaml:"id"`
+				Run string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &w); err != nil {
+		t.Fatal(err)
+	}
+	sum := w.Jobs["release-summary"]
+	if !strings.Contains(sum.If, "always()") {
+		t.Errorf("release-summary must run with always(), if=%q", sum.If)
+	}
+	for _, n := range needsOf(graphJob{Needs: sum.Needs}) {
+		if n == "build-firmware" || n == "release-firmware" || n == "resolve-commit" {
+			t.Errorf("release-summary must not depend on firmware job %s", n)
+		}
+	}
+	rc, ok := w.Jobs["resolve-commit"]
+	if !ok {
+		t.Fatal("resolve-commit job missing")
+	}
+	var script string
+	for _, s := range rc.Steps {
+		script += s.Run + "\n"
+	}
+	if !strings.Contains(script, "git rev-parse HEAD") {
+		t.Error("resolve-commit must emit git rev-parse HEAD")
+	}
+	rf := w.Jobs["release-firmware"]
+	if got := rf.With["git_commit"]; got != "${{ needs.resolve-commit.outputs.sha }}" {
+		t.Errorf("git_commit = %v, want resolve-commit output", got)
+	}
+	if !strings.Contains(strings.Join(needsOf(graphJob{Needs: rf.Needs}), ","), "resolve-commit") {
+		t.Error("release-firmware must need resolve-commit")
+	}
+
+	// The validate step's regex rejects a branch name but accepts a SHA.
+	fw, err := os.ReadFile(filepath.Join(githubDir(t), "workflows", "release-firmware.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`=~ (\^\[0-9a-f\]\{7,40\}\$) \]\] \|\| fail "git_commit`).FindSubmatch(fw)
+	if m == nil {
+		t.Fatal("git_commit regex not found in release-firmware.yml")
+	}
+	re := regexp.MustCompile(string(m[1]))
+	if re.MatchString("main") {
+		t.Error("regex must reject a branch name")
+	}
+	if !re.MatchString("0b5ea334b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6") {
+		t.Error("regex must accept a 40-hex SHA")
 	}
 }

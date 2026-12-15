@@ -120,3 +120,26 @@ func TestAppBuildLog_GetCurrentBuildLog_NoRowYet_ReturnsNotFound(t *testing.T) {
 		t.Fatalf("expected repository.ErrNotFound, got %v", err)
 	}
 }
+
+// A firmware app is recorded by ci.yml as an image-kind build log row (the
+// CLI does not distinguish app kinds); the current-row lookup is keyed by
+// owner id, so a release resolving the firmware app finds that commit.
+func TestAppBuildLog_FirmwareApp_RecordedByCI_ResolvesAtCommit(t *testing.T) {
+	reg, pool := newTestRegistry(t)
+	appID := seedApp(t, pool, "leaflab", "sensorboard", "none")
+	build := seedBuild(t, pool, "run-fw")
+	recordBuildLogTx(t, reg, appID, repository.ArtifactKindImage, "0b5ea334b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6", build)
+
+	var got *repository.AppBuildLog
+	err := reg.WithTx(context.Background(), func(ctx context.Context, r repository.Registry) error {
+		var ferr error
+		got, ferr = r.AppBuildLogs().GetCurrentBuildLog(ctx, appID)
+		return ferr
+	})
+	if err != nil {
+		t.Fatalf("GetCurrentBuildLog: %v", err)
+	}
+	if got.GitSHA != "0b5ea334b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6" {
+		t.Fatalf("git sha = %s", got.GitSHA)
+	}
+}
