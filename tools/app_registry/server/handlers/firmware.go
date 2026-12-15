@@ -56,12 +56,33 @@ func validateFirmwareRequest(req *pb.RecordFirmwareArtifactRequest) error {
 	return nil
 }
 
+// reconcileFirmwareBucket pins the recorded bucket to the registry's configured
+// RELEASE_TOOLS_S3_BUCKET: an empty request bucket is derived, a differing one
+// is rejected. With no bucket configured the request value is used as given.
+func (s *ArtifactServer) reconcileFirmwareBucket(req *pb.RecordFirmwareArtifactRequest) error {
+	cfg := s.releaseToolsS3Bucket
+	if cfg == "" {
+		return nil
+	}
+	if req.StorageBucket == "" {
+		req.StorageBucket = cfg
+		return nil
+	}
+	if req.StorageBucket != cfg {
+		return status.Errorf(codes.InvalidArgument, "storage_bucket %q for build %d does not match the registry's RELEASE_TOOLS_S3_BUCKET %q", req.StorageBucket, req.BuildNumber, cfg)
+	}
+	return nil
+}
+
 // RecordFirmwareArtifact records a caller-signed firmware image and its
 // provenance. The registry stores the supplied signature digest; it never
 // signs. Re-recording an identical (app, build, sha256) returns the existing
 // record; there is no amend path.
 func (s *ArtifactServer) RecordFirmwareArtifact(ctx context.Context, req *pb.RecordFirmwareArtifactRequest) (*pb.RecordFirmwareArtifactResponse, error) {
 	if err := auth.Require(ctx, auth.RoleFirmwarePublisher); err != nil {
+		return nil, err
+	}
+	if err := s.reconcileFirmwareBucket(req); err != nil {
 		return nil, err
 	}
 	if err := validateFirmwareRequest(req); err != nil {

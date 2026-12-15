@@ -103,7 +103,7 @@ granting that consumer S3 access of its own.
 
 | Variable | Default | Description |
 |----------|---------|--------------|
-| `RELEASE_TOOLS_S3_BUCKET` | `""` | Bucket name for CLI binary artifacts. Required for `ResolveBinaryURL` to return a usable URL. |
+| `RELEASE_TOOLS_S3_BUCKET` | `""` | Bucket name for CLI binary artifacts. Required for `ResolveBinaryURL` to return a usable URL. Also the only bucket `RecordFirmwareArtifact` accepts as `storage_bucket` (empty is derived; a different value is rejected), so the firmware storage bucket must equal this. |
 | `RELEASE_TOOLS_S3_PUBLIC_ENDPOINT` | `""` | Public-facing endpoint `ResolveBinaryURL`'s presigned URLs are addressed against, virtual-hosted-style (OVH's public endpoint rejects path-style with HTTP 400): `PresignPublicGetURL(key)` signs a request to `"<scheme>://<bucket>.<endpoint-host>/<key>"`. |
 | `RELEASE_TOOLS_S3_REGION` | `""` | Region for the server-side (read/presign) `s3.Client`. |
 | `RELEASE_TOOLS_S3_ACCESS_KEY` | `""` | Static access key for the server-side (read/presign) `s3.Client`. Needs read access to `RELEASE_TOOLS_S3_BUCKET` — reusing the publish side's write credentials below is sufficient. |
