@@ -290,3 +290,30 @@ func TestReleaseToolsRetentionCoversSignedArtifact(t *testing.T) {
 		t.Errorf("release-tools retention-days %d < signed-firmware %d; publish re-run needs the CLI", tools, signed)
 	}
 }
+
+func TestReleaseFirmwarePublishPassesTrustAnchorMarkerToRecord(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(githubDir(t), "workflows", "release-firmware.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Run string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &w); err != nil {
+		t.Fatal(err)
+	}
+	var script string
+	for _, s := range w.Jobs["publish"].Steps {
+		script += s.Run + "\n"
+	}
+	if !strings.Contains(script, "trust_anchor_marker // empty' signed/provenance.json") {
+		t.Error("publish does not read trust_anchor_marker from signed/provenance.json")
+	}
+	if !strings.Contains(script, `firmware record`) || !strings.Contains(script, `--trust-anchor-marker "$MARKER"`) {
+		t.Error("firmware record call does not receive --trust-anchor-marker")
+	}
+}
