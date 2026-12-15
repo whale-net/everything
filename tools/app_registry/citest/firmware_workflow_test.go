@@ -112,3 +112,57 @@ func TestReleaseFirmwarePublishRecordsViaFirmwareOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseFirmwareRerunReusesSignedArtifact(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(githubDir(t), "workflows", "release-firmware.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				ID   string         `yaml:"id"`
+				Name string         `yaml:"name"`
+				If   string         `yaml:"if"`
+				Uses string         `yaml:"uses"`
+				Run  string         `yaml:"run"`
+				With map[string]any `yaml:"with"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &w); err != nil {
+		t.Fatal(err)
+	}
+	signedUpload := false
+	for _, s := range w.Jobs["sign"].Steps {
+		if strings.HasPrefix(s.Uses, "actions/upload-artifact") && strings.HasPrefix(s.With["name"].(string), "signed-firmware-") {
+			signedUpload = true
+			if r, ok := s.With["retention-days"]; !ok || r == nil {
+				t.Error("signed-firmware upload must set retention-days")
+			}
+		}
+	}
+	if !signedUpload {
+		t.Error("sign job does not upload signed-firmware artifact")
+	}
+	downloads, expiry := false, false
+	for _, s := range w.Jobs["publish"].Steps {
+		if strings.Contains(s.Run, "sign") && strings.Contains(s.Run, "SIGN_COMMAND") {
+			t.Error("publish must not sign")
+		}
+		if strings.HasPrefix(s.Uses, "actions/download-artifact") {
+			if n, _ := s.With["name"].(string); strings.HasPrefix(n, "signed-firmware-") {
+				downloads = true
+			}
+		}
+		if strings.Contains(s.If, "download_signed") && strings.Contains(s.Run, "expired") && strings.Contains(s.Run, "new release run is required") {
+			expiry = true
+		}
+	}
+	if !downloads {
+		t.Error("publish must download the signed-firmware artifact")
+	}
+	if !expiry {
+		t.Error("publish lacks the expired-artifact failure step")
+	}
+}
