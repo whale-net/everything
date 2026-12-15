@@ -100,6 +100,7 @@ func (app *App) loadReleasePickerGroups(r *http.Request, s *pages.ReleaseTrigger
 		return
 	}
 	s.PickerGroups = pages.BuildDomainPickerGroups(cat.apps, cat.charts)
+	s.FirmwareApps = firmwareAppSet(cat.apps)
 }
 
 // handleReleaseTriggerSubmit handles both steps of this screen's form,
@@ -183,6 +184,14 @@ func (app *App) handleReleaseTriggerSubmit(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.ResolvedTargets = targets
+
+	// Channel: dev applies only to firmware-app targets (by AppType, since
+	// the UI sends IMAGE for every app); the server rejects dev elsewhere.
+	s.FirmwareInScope = applyReleaseChannel(targets, s.FirmwareApps, r.FormValue("channel") == "dev")
+	s.Channel = "prod"
+	if s.FirmwareInScope && r.FormValue("channel") == "dev" {
+		s.Channel = "dev"
+	}
 
 	// FR2: the digest input only makes sense against a single resolved
 	// target -- a batch selection (a domain, or several apps/charts) has no

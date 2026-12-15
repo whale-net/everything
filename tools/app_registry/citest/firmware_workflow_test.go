@@ -203,6 +203,52 @@ func TestReleaseFirmwareEmptyBucketNamesRepoVariable(t *testing.T) {
 	}
 }
 
+// The release-tools artifact holds tools/app-registry at its root; the publish
+// job's download path joined with that must equal the path the run step invokes.
+func TestReleaseFirmwarePublishCLIPathResolves(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(githubDir(t), "workflows", "release-firmware.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Uses string            `yaml:"uses"`
+				With map[string]string `yaml:"with"`
+				Run  string            `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &w); err != nil {
+		t.Fatal(err)
+	}
+	var dlPath, script string
+	found := false
+	for _, s := range w.Jobs["publish"].Steps {
+		if strings.HasPrefix(s.Uses, "actions/download-artifact") && strings.Contains(s.With["name"], "app_registry_cli_artifact") {
+			dlPath, found = s.With["path"], true
+		}
+		script += s.Run + "\n"
+	}
+	if !found {
+		t.Fatal("publish job does not download the app-registry CLI artifact")
+	}
+	got := filepath.Clean(filepath.Join(dlPath, "tools", "app-registry"))
+	want := ""
+	for _, line := range strings.Split(script, "\n") {
+		if i := strings.Index(line, `APP_REGISTRY_CLI="$PWD/`); i >= 0 {
+			rest := line[i+len(`APP_REGISTRY_CLI="$PWD/`):]
+			want = filepath.Clean(strings.TrimSuffix(strings.TrimSpace(rest), `"`))
+		}
+	}
+	if want == "" {
+		t.Fatal("publish job does not set APP_REGISTRY_CLI from $PWD")
+	}
+	if got != want {
+		t.Errorf("artifact lands at %q but publish invokes %q", got, want)
+	}
+}
+
 func TestReleaseFirmwarePublishPassesTrustAnchorMarkerToRecord(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(githubDir(t), "workflows", "release-firmware.yml"))
 	if err != nil {
