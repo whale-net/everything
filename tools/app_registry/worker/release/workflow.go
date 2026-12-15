@@ -72,6 +72,7 @@ const (
 	ActivityPollBuild          = "PollBuild"
 	ActivityFinalizePublish    = "FinalizePublish"
 	ActivityVerifyPublished    = "VerifyPublished"
+	ActivityVerifyFirmware     = "VerifyFirmwareRecorded"
 	ActivityRecordTargetState  = "RecordTargetState"
 )
 
@@ -354,6 +355,11 @@ type ReleaseActivities interface {
 	// correctly instead of being misreported as a mismatch.
 	VerifyPublished(ctx context.Context, releaseRunID string, expectedVersions map[string]string) (VerifyResult, error)
 
+	// VerifyFirmwareRecorded checks each prod firmware in fw has a
+	// firmware_provenance row for its app and planned build number, returning
+	// failure detail by target key for each that does not.
+	VerifyFirmwareRecorded(ctx context.Context, fw []PlanFirmware) (map[string]string, error)
+
 	// RecordTargetState updates the release_run_target row identified by
 	// releaseRunID+target (see ReleaseTarget's doc comment on why this
 	// resolves the row id itself rather than taking one) to newState,
@@ -578,6 +584,21 @@ func ReleaseWorkflow(ctx workflow.Context, in ReleaseWorkflowInput) (ReleaseWork
 		return recordFailure(ctx, in, fmt.Errorf("verify published: %w", err))
 	}
 
+	// Dev firmware is never recorded, so only prod firmware is verified.
+	var prodFirmware []PlanFirmware
+	for _, f := range plan.Firmware {
+		if !f.Dev {
+			prodFirmware = append(prodFirmware, f)
+		}
+	}
+	var firmwareFailures map[string]string
+	if len(prodFirmware) > 0 {
+		firmwareFailures, err = verifyFirmwareRecorded(ctx, prodFirmware)
+		if err != nil {
+			return recordFailure(ctx, in, fmt.Errorf("verify firmware recorded: %w", err))
+		}
+	}
+
 	result := ReleaseWorkflowResult{ReleaseRunID: in.ReleaseRunID}
 	for _, t := range in.Targets {
 		state := repository.ReleaseRunTargetStateSucceeded
@@ -597,6 +618,10 @@ func ReleaseWorkflow(ctx workflow.Context, in ReleaseWorkflowInput) (ReleaseWork
 				state = repository.ReleaseRunTargetStateFailed
 				detail = d
 			}
+		}
+		if d, failed := firmwareFailures[t.key()]; failed && state == repository.ReleaseRunTargetStateSucceeded {
+			state = repository.ReleaseRunTargetStateFailed
+			detail = d
 		}
 		if recErr := recordTargetState(ctx, in.ReleaseRunID, t, state, buildID, detail); recErr != nil {
 			return ReleaseWorkflowResult{}, fmt.Errorf("record target state for %s: %w", t.key(), recErr)
@@ -843,6 +868,12 @@ func verifyPublished(ctx workflow.Context, releaseRunID string, expectedVersions
 	var result VerifyResult
 	err := workflow.ExecuteActivity(ctx, ActivityVerifyPublished, releaseRunID, expectedVersions).Get(ctx, &result)
 	return result, err
+}
+
+func verifyFirmwareRecorded(ctx workflow.Context, fw []PlanFirmware) (map[string]string, error) {
+	var failed map[string]string
+	err := workflow.ExecuteActivity(ctx, ActivityVerifyFirmware, fw).Get(ctx, &failed)
+	return failed, err
 }
 
 func recordTargetState(ctx workflow.Context, releaseRunID string, target ReleaseTarget, state repository.ReleaseRunTargetState, buildID, errorDetail string) error {
