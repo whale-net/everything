@@ -1058,3 +1058,49 @@ func TestReleaseWorkflow_RealActivities_MixedStillVerifiesImage(t *testing.T) {
 	require.Equal(t, repository.ReleaseRunTargetStateSucceeded, states["demo-fw"])
 	require.Equal(t, repository.ReleaseRunTargetStateFailed, states["demo-widget"])
 }
+
+// Real ReleaseWorkflow with the real RecordTargetState against the fake
+// repo: a firmware target's approval then pushed progress signals persist
+// without a "cannot walk" error.
+func TestReleaseWorkflow_Firmware_PushedProgressWalksRealState(t *testing.T) {
+	repo := newTestRegistry(t)
+	fw := firmwareTarget()
+	run, _ := createTestReleaseRun(t, repo, []repository.ReleaseRunTarget{{OwnerFullName: fw.OwnerFullName, Kind: fw.Kind}})
+	runID := run.ReleaseRunID
+	a := &Activities{Registry: repo}
+
+	ts := testsuite.WorkflowTestSuite{}
+	env := ts.NewTestWorkflowEnvironment()
+	var polls atomic.Int32
+	registerActivityStubsWithPoll(env, func(ctx context.Context, ref BuildRef) (BuildStatus, error) {
+		if polls.Add(1) <= 7 {
+			return BuildStatus{}, temporal.NewTimeoutError(enumspb.TIMEOUT_TYPE_START_TO_CLOSE, nil)
+		}
+		return BuildStatus{Succeeded: true}, nil
+	})
+	in := ReleaseWorkflowInput{ReleaseRunID: runID, Targets: []ReleaseTarget{fw}}
+	plan := ResolvedPlan{ReleaseRunID: runID, Versions: map[string]string{fw.key(): "v1.0.1"}}
+	ref := BuildRef{ReleaseRunID: runID, RunID: "900"}
+	env.OnActivity(ActivityCheckApproval, mock.Anything, runID).Return(true, nil).Once()
+	env.OnActivity(ActivityResolvePlan, mock.Anything, in.Targets).Return(plan, nil).Once()
+	env.OnActivity(ActivityDispatchBuild, mock.Anything, plan, map[string]string{}).Return(ref, nil).Once()
+	env.OnActivity(ActivityFinalizePublish, mock.Anything, runID, plan, ref).Return(FinalizeResult{Succeeded: true}, nil).Maybe()
+	env.OnActivity(ActivityVerifyPublished, mock.Anything, runID, mock.Anything).Return(VerifyResult{AllPublished: true}, nil).Maybe()
+	env.OnActivity(ActivityRecordTargetState, mock.Anything, runID, fw, mock.Anything, mock.Anything, mock.Anything).Return(
+		func(ctx context.Context, id string, tg ReleaseTarget, st repository.ReleaseRunTargetState, b, d string) error {
+			return a.RecordTargetState(ctx, id, tg, st, b, d)
+		})
+	for i, st := range []repository.ReleaseRunTargetState{repository.ReleaseRunTargetStateAwaitingApproval, repository.ReleaseRunTargetStatePushed} {
+		st := st
+		env.RegisterDelayedCallback(func() {
+			env.SignalWorkflow(SignalTargetProgress, TargetProgressSignal{GitHubRunID: "900", OwnerFullName: fw.OwnerFullName, Kind: fw.Kind, State: st})
+		}, time.Duration(i+1)*time.Millisecond)
+	}
+	env.ExecuteWorkflow(ReleaseWorkflow, in)
+
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+	_, targets, err := repo.ReleaseRuns().GetReleaseRun(context.Background(), runID)
+	require.NoError(t, err)
+	require.Equal(t, repository.ReleaseRunTargetStateSucceeded, targets[0].State)
+}
