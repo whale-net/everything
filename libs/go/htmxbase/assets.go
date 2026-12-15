@@ -4,13 +4,13 @@ package htmxbase
 // the annotation comments; keep each value a plain quoted string.
 const (
 	// renovate: datasource=npm depName=htmx.org
-	HTMXVersion = "4.0.0"
+	HTMXVersion = "4.0.2"
 	// renovate: datasource=npm depName=alpinejs
-	AlpineVersion = "3.17.4"
+	AlpineVersion = "3.17.6"
 	// renovate: datasource=npm depName=@tailwindcss/browser
-	TailwindBrowserVersion = "4.3.3"
+	TailwindBrowserVersion = "4.3.5"
 	// renovate: datasource=npm depName=daisyui
-	DaisyUIVersion = "5.6.18"
+	DaisyUIVersion = "5.8.3"
 )
 
 // Full asset URLs built from the pins above.
