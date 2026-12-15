@@ -295,3 +295,40 @@ func TestRecordFirmwareArtifact_LinksWorkflowRun(t *testing.T) {
 		t.Fatalf("build for workflow run not linked: %v %v", b, err)
 	}
 }
+
+func TestRecordFirmwareArtifact_BucketMustMatchRegistry(t *testing.T) {
+	ctx := ctxWithRoles(auth.RoleFirmwarePublisher)
+	newSrv := func(t *testing.T) *ArtifactServer {
+		srv := newFirmwareServer(t)
+		WithReleaseToolsS3("blobs", "", "", "", "")(srv)
+		return srv
+	}
+	t.Run("matching", func(t *testing.T) {
+		if _, err := newSrv(t).RecordFirmwareArtifact(ctx, fwReq(7, "aa")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("empty derived", func(t *testing.T) {
+		req := fwReq(7, "aa")
+		req.StorageBucket = ""
+		if _, err := newSrv(t).RecordFirmwareArtifact(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		if req.StorageBucket != "blobs" {
+			t.Fatalf("bucket = %q, want blobs", req.StorageBucket)
+		}
+	})
+	t.Run("mismatch rejected", func(t *testing.T) {
+		srv := newSrv(t)
+		req := fwReq(7, "aa")
+		req.StorageBucket = "other"
+		_, err := srv.RecordFirmwareArtifact(ctx, req)
+		requireCode(t, err, codes.InvalidArgument, "RecordFirmwareArtifact")
+		if m := err.Error(); !strings.Contains(m, "other") || !strings.Contains(m, "blobs") {
+			t.Fatalf("error %q should name both buckets", m)
+		}
+		if arts, _, _ := srv.repo.Artifacts().ListArtifacts(authedCtx(), repository.ArtifactListFilter{}, 100, ""); len(arts) != 0 {
+			t.Fatalf("recorded %d artifacts on rejection", len(arts))
+		}
+	})
+}

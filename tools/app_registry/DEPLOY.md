@@ -477,7 +477,7 @@ only YAML validity and CLI invocations are tested.
 |---|---|---|
 | `firmware-signing` | GitHub Environment | Protected, required reviewers; holds signing secrets |
 | `FIRMWARE_SIGN_COMMAND` | Environment variable | Set to `tools/firmware/ci_sign.py`. Run as `$CMD unsigned/image.bin signed/image.bin signed/provenance.json`; writes `{signature_digest, key_slot_id, trust_anchor_marker?}` |
-| `APP_REGISTRY_FIRMWARE_BUCKET` | Repo variable | CAS bucket release-v2 passes to the firmware workflow as `storage_bucket`. Must be set by a human: until it exists the firmware workflow's validate job fails early with `storage_bucket is empty: set the repo variable APP_REGISTRY_FIRMWARE_BUCKET` |
+| `APP_REGISTRY_FIRMWARE_BUCKET` | Repo variable | CAS bucket release-v2 passes to the firmware workflow as `storage_bucket`. Must be set by a human: **Must equal the registry's `RELEASE_TOOLS_S3_BUCKET`**: `RecordFirmwareArtifact` rejects a differing `storage_bucket` with InvalidArgument (an empty one is derived from `RELEASE_TOOLS_S3_BUCKET`). Until it exists the firmware workflow's validate job fails early with `storage_bucket is empty: set the repo variable APP_REGISTRY_FIRMWARE_BUCKET` |
 | `FIRMWARE_KEY_SLOT` | Environment or repo variable | Prod key slot the secret corresponds to (`0` active, `1` rotation); defaults to `0` |
 | `FIRMWARE_SIGNING_KEY` | Environment secret | Key material, read only by the sign job |
 | `APP_REGISTRY_FIRMWARE_PUBLISHER_CLIENT_SECRET` | Repo/org secret | Secret of Keycloak client `app-registry-firmware-publisher-<dev\|prod>` |
