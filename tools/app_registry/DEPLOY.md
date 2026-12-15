@@ -477,10 +477,22 @@ only YAML validity and CLI invocations are tested.
 |---|---|---|
 | `firmware-signing` | GitHub Environment | Protected, required reviewers; holds signing secrets |
 | `FIRMWARE_SIGN_COMMAND` | Environment variable | Set to `tools/firmware/ci_sign.py`. Run as `$CMD unsigned/image.bin signed/image.bin signed/provenance.json`; writes `{signature_digest, key_slot_id, trust_anchor_marker?}` |
+| `APP_REGISTRY_FIRMWARE_BUCKET` | Repo variable | CAS bucket release-v2 passes to the firmware workflow as `storage_bucket` |
 | `FIRMWARE_KEY_SLOT` | Environment or repo variable | Prod key slot the secret corresponds to (`0` active, `1` rotation); defaults to `0` |
 | `FIRMWARE_SIGNING_KEY` | Environment secret | Key material, read only by the sign job |
 | `APP_REGISTRY_FIRMWARE_PUBLISHER_CLIENT_SECRET` | Repo/org secret | Secret of Keycloak client `app-registry-firmware-publisher-<dev\|prod>` |
 | `app-registry-firmware-publisher-<env>` | Keycloak client | See Clients table; short-lived tokens, no S3 keys |
+
+release-v2.yml calls `release-firmware.yml` as a job of the same run (no
+separate dispatch) after `build-firmware` succeeds; `notify-temporal` needs it.
+The workflow reports AWAITING_APPROVAL before the sign job waits, BUILDING once
+approved, and PUSHED after record.
+
+**Environment wait limit.** The repository administrator configures the
+`firmware-signing` Environment's wait limit in GitHub (Settings, Environments).
+The default in effect is assumed to be GitHub's 30-day approval expiry (to be
+confirmed live). `ReleaseWorkflow` sets no wait timeout of its own; a rejection
+or expiry fails the target with the reason `rejected` or `timed out`.
 
 The sign job exports `BUILD_NUMBER`, `HARDWARE_TARGET`, `CHANNEL`, `KEY_SLOT`
 and `SIGNING_KEY` to `tools/firmware/ci_sign.py`, which refuses non-prod, signs,
