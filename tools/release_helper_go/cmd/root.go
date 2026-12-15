@@ -57,6 +57,7 @@ func NewRootCmd() *cobra.Command {
 		newFinalizeAppCmd(),
 		newFinalizeChartCmd(),
 		newNotifyBuildCmd(),
+		newReportProgressCmd(),
 		newCreateCombinedGithubReleaseCmd(),
 		newManifestSetCmd(),
 		newReadChartLockfileCmd(),

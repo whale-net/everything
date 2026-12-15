@@ -44,6 +44,8 @@ func targetProgressReporter(ctx context.Context, releaseRunID string, githubRunI
 			pbState = pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_BUILT
 		case "pushed":
 			pbState = pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_PUSHED
+		case "awaiting_approval":
+			pbState = pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_AWAITING_APPROVAL
 		default:
 			slog.Warn("target progress: unknown state; skipping report",
 				slog.String("owner_full_name", ownerFullName), slog.String("state", state))

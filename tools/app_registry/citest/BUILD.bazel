@@ -17,7 +17,10 @@ go_test(
     ],
     # The real workflow/action YAML, not a copy -- the whole point is to
     # test what CI actually runs. See //.github:ci_config.
-    data = ["//.github:ci_config"],
+    data = [
+        "//.github:ci_config",
+        "//tools/app_registry:DEPLOY.md",
+    ],
     embed = [":citest"],
     deps = [
         "//tools/app_registry/cli/cmd",

@@ -155,3 +155,69 @@ func TestNotifyTemporalNeedsFirmwareAndRunsAlways(t *testing.T) {
 		t.Errorf("notify-temporal must run with always(), if=%q", n.If)
 	}
 }
+
+type callerJob struct {
+	Uses  string         `yaml:"uses"`
+	Needs any            `yaml:"needs"`
+	With  map[string]any `yaml:"with"`
+}
+
+// TestReleaseV2CallsFirmwareWorkflow pins the in-run sign/publish call.
+func TestReleaseV2CallsFirmwareWorkflow(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(githubDir(t), "workflows", "release-v2.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		On   map[string]any       `yaml:"on"`
+		Jobs map[string]callerJob `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &w); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.On) != 1 || w.On["workflow_dispatch"] == nil {
+		t.Errorf("release-v2 must keep workflow_dispatch as its only trigger, got %v", w.On)
+	}
+	var callers []string
+	for name, j := range w.Jobs {
+		if j.Uses == "./.github/workflows/release-firmware.yml" {
+			callers = append(callers, name)
+			for _, in := range []string{"app", "channel", "build_number", "git_commit", "image_artifact", "hardware_target"} {
+				if v, ok := j.With[in]; !ok || v == "" {
+					t.Errorf("%s: input %q not passed", name, in)
+				}
+			}
+			needs := needsOf(graphJob{Needs: j.Needs})
+			if !strings.Contains(strings.Join(needs, ","), "build-firmware") {
+				t.Errorf("%s must need build-firmware, needs=%v", name, needs)
+			}
+		}
+	}
+	if len(callers) != 1 {
+		t.Fatalf("want exactly one job using release-firmware.yml, got %v", callers)
+	}
+	n := w.Jobs["notify-temporal"]
+	if !strings.Contains(strings.Join(needsOf(graphJob{Needs: n.Needs}), ","), callers[0]) {
+		t.Errorf("notify-temporal must need %s", callers[0])
+	}
+	// No step dispatches a firmware workflow separately.
+	if strings.Contains(string(data), "workflows/release-firmware.yml/dispatches") ||
+		strings.Contains(string(data), "gh workflow run release-firmware") {
+		t.Error("release-v2 must not dispatch release-firmware.yml")
+	}
+}
+
+func TestDeployDocNamesWaitLimitOwner(t *testing.T) {
+	for _, p := range []string{"tools/app_registry/DEPLOY.md", "../DEPLOY.md", "DEPLOY.md"} {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		s := string(b)
+		if !strings.Contains(s, "repository administrator configures") || !strings.Contains(s, "30-day") {
+			t.Error("DEPLOY.md must name the wait-limit owner and the 30-day default")
+		}
+		return
+	}
+	t.Fatal("DEPLOY.md not found; check the data dependency")
+}

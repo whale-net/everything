@@ -43,3 +43,4 @@ filegroup(
     srcs = ["BUILD.bazel"],
     visibility = ["//tools/app_registry:__subpackages__"],
 )
+exports_files(["DEPLOY.md"])

@@ -1,0 +1,57 @@
+name: 'Report Firmware Progress'
+description: >-
+  Best-effort report of a firmware target's state (awaiting_approval,
+  building, pushed) to the App Registry release run. Never fails the job;
+  a no-op without a release_run_id. Needs a checkout (local action).
+
+inputs:
+  release-run-id:
+    description: 'Release run id (empty: skip)'
+    required: false
+    default: ''
+  owner:
+    description: 'Release-run owner full name (<domain>-<app>)'
+    required: true
+  state:
+    description: 'awaiting_approval | building | pushed'
+    required: true
+  tools-source:
+    description: 'download-release-tools source (artifact | published)'
+    required: false
+    default: 'published'
+  client-secret:
+    description: 'app-registry-builder client secret'
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Download release tools
+      id: tools
+      if: inputs.release-run-id != ''
+      continue-on-error: true
+      uses: ./.github/actions/download-release-tools
+      with:
+        binaries: |
+          tools/release_helper_go
+        registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
+        source: ${{ inputs.tools-source }}
+        target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
+
+    - name: Report progress
+      if: inputs.release-run-id != '' && steps.tools.outcome == 'success'
+      continue-on-error: true
+      shell: bash
+      env:
+        RELEASE_HELPER: ${{ fromJSON(steps.tools.outputs.paths || '{}')['tools/release_helper_go'] }}
+        APP_REGISTRY_ADDRESS: ${{ vars.APP_REGISTRY_ADDRESS }}
+        GRPC_AUTH_MODE: oidc
+        GRPC_AUTH_TOKEN_URL: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
+        GRPC_AUTH_CLIENT_ID: app-registry-builder-${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
+        GRPC_AUTH_CLIENT_SECRET: ${{ inputs.client-secret }}
+        RELEASE_RUN_ID: ${{ inputs.release-run-id }}
+        OWNER: ${{ inputs.owner }}
+        STATE: ${{ inputs.state }}
+      run: |
+        "$RELEASE_HELPER" report-progress --release-run-id "$RELEASE_RUN_ID" \
+          --run-id "${{ github.run_id }}" --owner "$OWNER" --state "$STATE"

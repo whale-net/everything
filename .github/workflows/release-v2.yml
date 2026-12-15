@@ -770,6 +770,34 @@ jobs:
           path: ${{ runner.temp }}/firmware/
           if-no-files-found: error
 
+  # Signs and records each prod firmware image as a job of this same run
+  # (no separate dispatch). The sign job waits on the firmware-signing
+  # Environment; notify-temporal waits for it. Skipped when no firmware built.
+  release-firmware:
+    name: Release Firmware (${{ matrix.app_full }})
+    needs: [plan-release, build-firmware, build-release-tools]
+    if: needs.build-firmware.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan-release.outputs.firmware-matrix || '{"include":[]}') }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-firmware.yml
+    with:
+      app: ${{ matrix.domain }}/${{ matrix.app }}
+      channel: ${{ matrix.channel }}
+      build_number: ${{ matrix.build_number }}
+      git_commit: ${{ github.event.inputs.build_ref || github.sha }}
+      image_artifact: firmware-unsigned-${{ matrix.domain }}-${{ matrix.app }}
+      hardware_target: ${{ matrix.hardware_target }}
+      storage_bucket: ${{ vars.APP_REGISTRY_FIRMWARE_BUCKET }}
+      app_registry_cli_artifact: release-tools
+      release_run_id: ${{ github.event.inputs.release_run_id || '' }}
+      owner_full_name: ${{ matrix.app_full }}
+      release_tools_source: ${{ needs.build-release-tools.outputs.source || 'published' }}
+    secrets: inherit
+
   release-summary:
     name: Release Summary
     runs-on: ubuntu-latest
@@ -850,8 +878,11 @@ jobs:
   notify-temporal:
     name: Notify Temporal Release Workflow
     runs-on: ubuntu-latest
-    needs: [authorize-trigger, plan-release, build-release-artifacts, build-firmware, build-release-tools]
+    needs: [authorize-trigger, plan-release, build-release-artifacts, build-firmware, release-firmware, build-release-tools]
     if: needs.authorize-trigger.result == 'success' && always()
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -884,6 +915,7 @@ jobs:
           GRPC_AUTH_TOKEN_URL: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
           GRPC_AUTH_CLIENT_ID: app-registry-builder-${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
           GRPC_AUTH_CLIENT_SECRET: ${{ secrets.APP_REGISTRY_BUILDER_CLIENT_SECRET }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Map this run's job results onto notify-build's --status, using
           # GitHub's own job-result vocabulary (needs.<job>.result):
@@ -893,16 +925,36 @@ jobs:
           # signal must not contradict it.
           PLAN_RESULT="${{ needs.plan-release.result }}"
           BUILD_RESULT="${{ needs.build-release-artifacts.result }}"
-          FIRMWARE_RESULT="${{ needs.build-firmware.result }}"
+          FIRMWARE_BUILD_RESULT="${{ needs.build-firmware.result }}"
+          FIRMWARE_SIGN_RESULT="${{ needs.release-firmware.result }}"
+          # Firmware build and sign/publish fold into one result: any failure
+          # fails, else any cancel cancels, else success (skipped counts).
+          FIRMWARE_RESULT=success
+          for r in "$FIRMWARE_BUILD_RESULT" "$FIRMWARE_SIGN_RESULT"; do
+            [[ "$r" == "cancelled" && "$FIRMWARE_RESULT" == "success" ]] && FIRMWARE_RESULT=cancelled
+            [[ "$r" == "failure" ]] && FIRMWARE_RESULT=failure
+          done
           case "${PLAN_RESULT}/${BUILD_RESULT}/${FIRMWARE_RESULT}" in
-            success/success/success|success/success/skipped|success/skipped/success|success/skipped/skipped) STATUS=success ;;
+            success/success/success|success/skipped/success) STATUS=success ;;
             success/cancelled/*|success/*/cancelled) STATUS=cancelled ;;
             *)                                       STATUS=failure ;;
           esac
+          # The signing Environment gate ends the sign job before any step
+          # runs: failure = reviewer rejected, cancelled = wait limit expired.
+          # Unverified live; the worker surfaces these words on the target.
+          GATE=""
+          if [[ "$FIRMWARE_SIGN_RESULT" == "failure" || "$FIRMWARE_SIGN_RESULT" == "cancelled" ]]; then
+            GATE_CONCLUSION=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name | test("Sign firmware")) | select((.steps | length) == 0) | .conclusion] | first // ""' 2>/dev/null || true)
+            case "$GATE_CONCLUSION" in
+              failure)   GATE=" firmware-sign-gate=rejected" ;;
+              cancelled|timed_out) GATE=" firmware-sign-gate=timed out" ;;
+            esac
+          fi
           ARGS=(notify-build --run-id "${{ github.run_id }}" --status "$STATUS")
           if [[ -n "${{ github.event.inputs.release_run_id || '' }}" ]]; then
             ARGS+=(--release-run-id "${{ github.event.inputs.release_run_id }}")
           fi
-          ARGS+=(--detail "plan-release=${PLAN_RESULT} build-release-artifacts=${BUILD_RESULT} build-firmware=${FIRMWARE_RESULT}; run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}")
+          ARGS+=(--detail "plan-release=${PLAN_RESULT} build-release-artifacts=${BUILD_RESULT} build-firmware=${FIRMWARE_BUILD_RESULT} release-firmware=${FIRMWARE_SIGN_RESULT}${GATE}; run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}")
           "$RELEASE_HELPER" "${ARGS[@]}"
 
