@@ -182,7 +182,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: ${{ inputs.app_registry_cli_artifact }}
-          path: tools
+          path: .
       - name: Export registry auth
         uses: ./.github/actions/app-registry-auth
         with:
