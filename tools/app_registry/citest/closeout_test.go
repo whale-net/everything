@@ -67,11 +67,7 @@ func TestNoHandDispatchedFirmwareWorkflow(t *testing.T) {
 	if !strings.Contains(string(rf), "vars.FIRMWARE_SIGN_COMMAND") {
 		t.Error("sign job must invoke FIRMWARE_SIGN_COMMAND")
 	}
-	if _, err := os.Stat("../../firmware/ci_sign.py"); err != nil {
-		if _, err2 := os.Stat("tools/firmware/ci_sign.py"); err2 != nil {
-			t.Log("ci_sign.py not visible in runfiles layout")
-		}
-	}
+	readFirst(t, "../../firmware/ci_sign.py", "tools/firmware/ci_sign.py")
 }
 
 func TestDocsDescribeSingleFlow(t *testing.T) {
