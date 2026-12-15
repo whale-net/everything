@@ -60,6 +60,9 @@ func registerActivityStubsWithPoll(env *testsuite.TestWorkflowEnvironment, pollF
 	env.RegisterActivityWithOptions(func(ctx context.Context, releaseRunID string, expectedVersions map[string]string) (VerifyResult, error) {
 		return VerifyResult{}, nil
 	}, activity.RegisterOptions{Name: ActivityVerifyPublished})
+	env.RegisterActivityWithOptions(func(ctx context.Context, fw []PlanFirmware) (map[string]string, error) {
+		return nil, nil
+	}, activity.RegisterOptions{Name: ActivityVerifyFirmware})
 	env.RegisterActivityWithOptions(func(ctx context.Context, releaseRunID string, target ReleaseTarget, state repository.ReleaseRunTargetState, buildID, errorDetail string) error {
 		return nil
 	}, activity.RegisterOptions{Name: ActivityRecordTargetState})
@@ -919,4 +922,55 @@ func TestReleaseWorkflow_Firmware_PreSignBuildFailure(t *testing.T) {
 	require.Error(t, env.GetWorkflowError())
 	require.False(t, *finalized)
 	require.Contains(t, (*recorded)[repository.ReleaseRunTargetStateFailed], "compile error")
+}
+
+// runFirmwareVerify runs a one-target firmware release whose plan carries
+// fw, with VerifyFirmwareRecorded returning verdict (nil when expectCall is false).
+func runFirmwareVerify(t *testing.T, fw PlanFirmware, verdict map[string]string, expectCall bool, wantState repository.ReleaseRunTargetState, wantDetail string) {
+	t.Helper()
+	ts := testsuite.WorkflowTestSuite{}
+	env := ts.NewTestWorkflowEnvironment()
+	registerActivityStubs(env)
+
+	tgt := firmwareTarget()
+	in := ReleaseWorkflowInput{ReleaseRunID: "fwv", Targets: []ReleaseTarget{tgt}}
+	plan := ResolvedPlan{ReleaseRunID: "fwv", Versions: map[string]string{tgt.key(): "v1.0.0"}, Firmware: []PlanFirmware{fw}}
+	ref := BuildRef{ReleaseRunID: "fwv", RunID: "1"}
+
+	env.OnActivity(ActivityCheckApproval, mock.Anything, "fwv").Return(true, nil).Once()
+	env.OnActivity(ActivityResolvePlan, mock.Anything, in.Targets).Return(plan, nil).Once()
+	env.OnActivity(ActivityDispatchBuild, mock.Anything, plan, map[string]string{}).Return(ref, nil).Once()
+	env.OnActivity(ActivityPollBuild, mock.Anything, ref).Return(BuildStatus{Succeeded: true}, nil).Once()
+	env.OnActivity(ActivityFinalizePublish, mock.Anything, "fwv", plan, ref).Return(FinalizeResult{Succeeded: true}, nil).Once()
+	env.OnActivity(ActivityVerifyPublished, mock.Anything, "fwv", mock.Anything).Return(VerifyResult{AllPublished: true}, nil).Once()
+	var verifyCalls int
+	env.OnActivity(ActivityVerifyFirmware, mock.Anything, mock.Anything).Return(verdict, nil).Maybe().
+		Run(func(args mock.Arguments) { verifyCalls++ })
+	env.OnActivity(ActivityRecordTargetState, mock.Anything, "fwv", tgt, wantState, mock.Anything, wantDetail).Return(nil).Once()
+
+	env.ExecuteWorkflow(ReleaseWorkflow, in)
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+	var got ReleaseWorkflowResult
+	require.NoError(t, env.GetWorkflowResult(&got))
+	require.Len(t, got.Targets, 1)
+	require.Equal(t, wantState, got.Targets[0].State)
+	if expectCall {
+		require.Equal(t, 1, verifyCalls)
+	} else {
+		require.Zero(t, verifyCalls, "dev firmware must not be verified")
+	}
+}
+
+func TestReleaseWorkflow_FirmwareRecorded_Succeeds(t *testing.T) {
+	runFirmwareVerify(t, PlanFirmware{App: "demo-fw", Kind: "FIRMWARE", BuildNumber: 7}, map[string]string{}, true, repository.ReleaseRunTargetStateSucceeded, "")
+}
+
+func TestReleaseWorkflow_FirmwareMissing_Fails(t *testing.T) {
+	d := "firmware demo-fw build 7 was not recorded (no firmware_provenance row)"
+	runFirmwareVerify(t, PlanFirmware{App: "demo-fw", Kind: "FIRMWARE", BuildNumber: 7}, map[string]string{firmwareTarget().key(): d}, true, repository.ReleaseRunTargetStateFailed, d)
+}
+
+func TestReleaseWorkflow_FirmwareDev_NotVerified(t *testing.T) {
+	runFirmwareVerify(t, PlanFirmware{App: "demo-fw", Kind: "FIRMWARE", BuildNumber: 7, Dev: true}, nil, false, repository.ReleaseRunTargetStateSucceeded, "")
 }

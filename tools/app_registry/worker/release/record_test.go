@@ -602,3 +602,23 @@ func TestActivities_RecordTargetState_NilPublisher_NoPanic(t *testing.T) {
 	failTarget := ReleaseTarget{OwnerFullName: "demo-gadget", Kind: repository.ArtifactKindImage}
 	require.NoError(t, a.RecordTargetState(context.Background(), run.ReleaseRunID, failTarget, repository.ReleaseRunTargetStateFailed, "", "boom"))
 }
+
+func TestActivities_VerifyFirmwareRecorded(t *testing.T) {
+	ctx := context.Background()
+	repo := newTestRegistry(t)
+	appID := seedApp(t, repo, "demo", "fw")
+	art := repo.SeedArtifact(repository.Artifact{Kind: repository.ArtifactKindFirmware, AppID: appID, Version: "v1.0.0"})
+	require.NoError(t, repo.Artifacts().InsertFirmwareProvenance(ctx, repository.FirmwareProvenance{ArtifactID: art.ArtifactID, AppID: appID, BuildNumber: 7, ImageSHA256: "s"}))
+
+	a := &Activities{Registry: repo}
+	failed, err := a.VerifyFirmwareRecorded(ctx, []PlanFirmware{
+		{App: "demo-fw", BuildNumber: 7},
+		{App: "demo-fw", BuildNumber: 8},
+	})
+	require.NoError(t, err)
+	require.Len(t, failed, 1)
+	for _, d := range failed {
+		require.Contains(t, d, "demo-fw")
+		require.Contains(t, d, "build 8")
+	}
+}
