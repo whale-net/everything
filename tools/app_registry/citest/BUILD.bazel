@@ -13,6 +13,7 @@ go_test(
         "contract_test.go",
         "firmware_workflow_test.go",
         "isolation_test.go",
+        "needs_graph_test.go",
     ],
     # The real workflow/action YAML, not a copy -- the whole point is to
     # test what CI actually runs. See //.github:ci_config.

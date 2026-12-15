@@ -277,6 +277,8 @@ jobs:
       # the whole plan to `release-helper build-release --from-resolved-plan`
       # verbatim instead of reconstructing it field-by-field in YAML.
       resolved-plan: ${{ steps.plan.outputs.resolved_plan || steps.resolved-plan.outputs.resolved_plan }}
+      # One include per FIRMWARE app (empty when the plan has none).
+      firmware-matrix: ${{ steps.plan.outputs.firmware_matrix || steps.resolved-plan.outputs.firmware_matrix }}
     steps:
       # Issue #927/#929: when App Registry's Temporal DispatchBuild has
       # already computed the full release plan (the normal case for this
@@ -695,6 +697,79 @@ jobs:
   # (tools/release_helper_go/cmd/summary.go) makes no client/registry
   # calls at all; it only formats plan-release's own outputs into a
   # string, appended to $GITHUB_STEP_SUMMARY. Read-only. Clean.
+  # One job per firmware app, under the esp32 Bazel config, separate from the
+  # image/binary job. Builds unsigned image.bin + provenance.json with the
+  # planned build number baked in. Never reads a signing key; signing happens
+  # in release-firmware.yml. An empty firmware matrix skips this job.
+  build-firmware:
+    name: Build Firmware (${{ matrix.app_full }})
+    runs-on: ubuntu-latest
+    needs: [authorize-trigger, plan-release, build-release-tools]
+    if: |
+      needs.authorize-trigger.result == 'success' &&
+      needs.plan-release.outputs.firmware-matrix != ''
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan-release.outputs.firmware-matrix || '{"include":[]}') }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.build_ref || github.sha }}
+
+      - name: Setup Build Environment
+        uses: ./.github/actions/setup-build-env
+        with:
+          cache-suffix: 'firmware'
+          bazel-remote-cache-url: ${{ secrets.BAZEL_REMOTE_CACHE_URL || vars.BAZEL_REMOTE_CACHE_URL }}
+          bazel-remote-cache-user: ${{ secrets.BAZEL_REMOTE_CACHE_USER || vars.BAZEL_REMOTE_CACHE_USER }}
+          bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD || vars.BAZEL_REMOTE_CACHE_PASSWORD }}
+          bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
+
+      - name: Download release tools
+        id: download-tools-firmware
+        continue-on-error: true
+        uses: ./.github/actions/download-release-tools
+        with:
+          binaries: |
+            tools/release_helper_go
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
+          source: ${{ needs.build-release-tools.outputs.source || 'published' }}
+          target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
+
+      - name: Build release tools from source (fallback safety valve)
+        id: valve-firmware
+        if: steps.download-tools-firmware.outcome == 'failure' && vars.RELEASE_TOOLS_FALLBACK_TO_SOURCE == 'true'
+        uses: ./.github/actions/download-release-tools
+        with:
+          binaries: |
+            tools/release_helper_go
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
+          source: 'source'
+
+      - name: Build firmware
+        env:
+          RELEASE_HELPER: ${{ fromJSON(steps.download-tools-firmware.outputs.paths || steps.valve-firmware.outputs.paths || '{}')['tools/release_helper_go'] }}
+          FW_DOMAIN: ${{ matrix.domain }}
+          FW_APP: ${{ matrix.app }}
+          FW_BUILD_NUMBER: ${{ matrix.build_number }}
+        run: |
+          if [[ -z "${RELEASE_HELPER:-}" ]]; then
+            echo "::error::Failed to acquire release_helper_go"
+            exit 1
+          fi
+          "$RELEASE_HELPER" build-firmware --domain "$FW_DOMAIN" --app "$FW_APP" \
+            --build-number "$FW_BUILD_NUMBER" --output-dir "$RUNNER_TEMP/firmware"
+
+      - name: Upload unsigned firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: firmware-unsigned-${{ matrix.domain }}-${{ matrix.app }}
+          path: ${{ runner.temp }}/firmware/
+          if-no-files-found: error
+
   release-summary:
     name: Release Summary
     runs-on: ubuntu-latest
@@ -775,7 +850,7 @@ jobs:
   notify-temporal:
     name: Notify Temporal Release Workflow
     runs-on: ubuntu-latest
-    needs: [authorize-trigger, plan-release, build-release-artifacts, build-release-tools]
+    needs: [authorize-trigger, plan-release, build-release-artifacts, build-firmware, build-release-tools]
     if: needs.authorize-trigger.result == 'success' && always()
     steps:
       - name: Checkout code
@@ -818,15 +893,16 @@ jobs:
           # signal must not contradict it.
           PLAN_RESULT="${{ needs.plan-release.result }}"
           BUILD_RESULT="${{ needs.build-release-artifacts.result }}"
-          case "${PLAN_RESULT}/${BUILD_RESULT}" in
-            success/success|success/skipped) STATUS=success ;;
-            success/cancelled)               STATUS=cancelled ;;
-            *)                               STATUS=failure ;;
+          FIRMWARE_RESULT="${{ needs.build-firmware.result }}"
+          case "${PLAN_RESULT}/${BUILD_RESULT}/${FIRMWARE_RESULT}" in
+            success/success/success|success/success/skipped|success/skipped/success|success/skipped/skipped) STATUS=success ;;
+            success/cancelled/*|success/*/cancelled) STATUS=cancelled ;;
+            *)                                       STATUS=failure ;;
           esac
           ARGS=(notify-build --run-id "${{ github.run_id }}" --status "$STATUS")
           if [[ -n "${{ github.event.inputs.release_run_id || '' }}" ]]; then
             ARGS+=(--release-run-id "${{ github.event.inputs.release_run_id }}")
           fi
-          ARGS+=(--detail "plan-release=${PLAN_RESULT} build-release-artifacts=${BUILD_RESULT}; run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}")
+          ARGS+=(--detail "plan-release=${PLAN_RESULT} build-release-artifacts=${BUILD_RESULT} build-firmware=${FIRMWARE_RESULT}; run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}")
           "$RELEASE_HELPER" "${ARGS[@]}"
 

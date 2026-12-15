@@ -106,6 +106,42 @@ type PlanResult struct {
 	// Binaries lists each released app declared as a distributable binary
 	// (release_app app_type cli/binary), derived only from BUILD declarations.
 	Binaries []DistributableBinary `json:"binaries,omitempty"`
+	// Firmware lists the plan's FIRMWARE apps (each with its planned build
+	// number); they are never part of the image matrix.
+	Firmware []PlanFirmware `json:"firmware,omitempty"`
+}
+
+// PlanFirmware mirrors one resolved_plan.firmware entry.
+type PlanFirmware struct {
+	App            string `json:"app"`
+	Kind           string `json:"kind"`
+	Version        string `json:"version"`
+	BuildNumber    uint32 `json:"build_number"`
+	HardwareTarget string `json:"hardware_target,omitempty"`
+	Dev            bool   `json:"dev,omitempty"`
+}
+
+// firmwareMatrix renders the plan's firmware apps as a GitHub matrix, one
+// include per app. Empty when the plan has none.
+func firmwareMatrix(fw []PlanFirmware) map[string]interface{} {
+	include := []map[string]interface{}{}
+	for _, f := range fw {
+		domain, name, _ := strings.Cut(f.App, "-")
+		channel := "prod"
+		if f.Dev {
+			channel = "dev"
+		}
+		include = append(include, map[string]interface{}{
+			"app_full":        f.App,
+			"domain":          domain,
+			"app":             name,
+			"version":         f.Version,
+			"build_number":    f.BuildNumber,
+			"hardware_target": f.HardwareTarget,
+			"channel":         channel,
+		})
+	}
+	return map[string]interface{}{"include": include}
 }
 
 // DistributableBinary is one released app a workflow can build per platform
@@ -363,6 +399,10 @@ func newPlanCmd() *cobra.Command {
 					} else {
 						fmt.Fprintln(cmd.OutOrStdout(), "has_specs=false")
 					}
+				}
+				if len(result.Firmware) > 0 {
+					fwJSON, _ := json.Marshal(firmwareMatrix(result.Firmware))
+					fmt.Fprintf(cmd.OutOrStdout(), "firmware_matrix=%s\n", fwJSON)
 				}
 				if result.BuildID != "" {
 					fmt.Fprintf(cmd.OutOrStdout(), "build_id=%s\n", result.BuildID)
