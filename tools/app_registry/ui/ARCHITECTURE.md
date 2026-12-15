@@ -196,3 +196,13 @@ the generic `htmxui.Badge`, and the confirm/danger-zone pattern (screens
 `htmxui.Confirm`. `libs/go/htmxui/README.md` documents the shared
 primitives themselves; this file and `ui/README.md` document only how
 app-registry composes them.
+
+## Release trigger: firmware channel
+
+The Draft step of `/releases/trigger` shows a prod (default) / dev channel
+choice only when a resolved target is an app with `AppType == "firmware"`
+(the UI sends IMAGE for every app; the server normalizes to FIRMWARE). Dev is
+set on `ReleaseTargetInput.dev` for firmware targets only; the server rejects
+dev elsewhere. Dev builds are not signed or recorded. The run response has no
+channel field, so Retry reads `resolved_plan_json` (`firmware[].dev`) and
+re-posts `channel=dev` through the legacy scope path, preserving dev.
