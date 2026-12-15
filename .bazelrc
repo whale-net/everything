@@ -2,6 +2,11 @@
 build --symlink_prefix=bazel-
 build --incompatible_strict_action_env
 build --python_version=PY3
+
+# Use protobuf's prebuilt protoc binary instead of compiling protobuf C++/abseil
+# from source for every proto codegen action.
+common --incompatible_enable_proto_toolchain_resolution
+common --@protobuf//bazel/toolchains:prefer_prebuilt_protoc=true
 build:fast --jobs=auto
 
 # Remote cache configuration (optional)

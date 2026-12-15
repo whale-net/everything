@@ -192,3 +192,20 @@ func (l *lazyGitRunner) Run(args ...string) (string, error) {
 	}
 	return l.inner.Run(args...)
 }
+
+// configBazelRunner inserts --config=<config> right after the bazel
+// subcommand, so .bazelrc's <command>:<config> lines apply.
+type configBazelRunner struct {
+	inner  BazelRunner
+	config string
+}
+
+func (c *configBazelRunner) Run(args ...string) (string, error) {
+	if len(args) == 0 {
+		return c.inner.Run(args...)
+	}
+	withConfig := make([]string, 0, len(args)+1)
+	withConfig = append(withConfig, args[0], "--config="+c.config)
+	withConfig = append(withConfig, args[1:]...)
+	return c.inner.Run(withConfig...)
+}

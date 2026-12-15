@@ -217,7 +217,7 @@ jobs:
           git fetch --no-tags origin main
           MAIN_SHA=$(git rev-parse FETCH_HEAD)
           echo "::group::Filtering to targets affected since main ($MAIN_SHA)"
-          TARGETS=$(bazel run --config=ci //tools:release -- changed-targets \
+          TARGETS=$(bazel run --config=ci //tools:release -- changed-targets --bazel-config=ci \
             --base-commit="$MAIN_SHA" \
             --candidates='tests(//...)' \
             | tr '\n' ' ')
@@ -226,10 +226,10 @@ jobs:
           if [ -z "${TARGETS// /}" ]; then
             echo "No targets affected by this change; skipping."
           else
-            bazel coverage --config=ci $TARGETS
+            bazel coverage --config=ci --profile=/tmp/bazel-coverage.profile.gz $TARGETS
           fi
         else
-          bazel coverage --config=ci //...
+          bazel coverage --config=ci --profile=/tmp/bazel-coverage.profile.gz //...
         fi
         # Shutdown Bazel server to prevent hanging
         bazel shutdown
@@ -249,6 +249,16 @@ jobs:
       with:
         name: test-results
         path: bazel-testlogs/
+        retention-days: 7
+
+    # Inspect with `bazel analyze-profile` or chrome://tracing.
+    - name: Upload coverage Bazel profile
+      uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: bazel-coverage-profile
+        path: /tmp/bazel-coverage.profile.gz
+        if-no-files-found: ignore
         retention-days: 7
 
   # Bazel Cache Image (POC) -- DISABLED. Measured negative result: pulling
@@ -435,7 +445,7 @@ jobs:
           git fetch --no-tags origin main
           MAIN_SHA=$(git rev-parse FETCH_HEAD)
           echo "Diffing against main's tip ($MAIN_SHA)"
-          TARGETS=$(bazel run --config=ci //tools:release -- changed-targets \
+          TARGETS=$(bazel run --config=ci //tools:release -- changed-targets --bazel-config=ci \
             --base-commit="$MAIN_SHA" \
             --candidates="$CANDIDATES" \
             | tr '\n' ' ')
