@@ -171,3 +171,66 @@ func TestResolvePlan_FirmwareWithoutManifestHardwareTargetFails(t *testing.T) {
 	_, err = runResolvePlan(t, a, []ReleaseTarget{{OwnerFullName: "leaflab-nohw", Kind: repository.ArtifactKindFirmware}})
 	require.ErrorContains(t, err, "no hardware_target")
 }
+
+// allocFirmware allocates the next firmware version for appID.
+func allocFirmware(t *testing.T, repo *fake.Registry, appID string) string {
+	t.Helper()
+	alloc, err := repo.Artifacts().AllocateVersion(context.Background(), repository.ArtifactKindFirmware, appID, "leaflab/sensorboard", "patch", "")
+	require.NoError(t, err)
+	return alloc.Version
+}
+
+func reapAll(t *testing.T, repo *fake.Registry) {
+	t.Helper()
+	n, err := repo.Artifacts().ExpireStale(context.Background(), -time.Minute)
+	require.NoError(t, err)
+	require.Positive(t, n, "reaper must fail the allocated row")
+}
+
+// A prod run on v0.0.1 (build 1) is reaped; the next allocation must move
+// forward to v0.0.2 and pass the recorded-maximum check.
+func TestResolvePlan_ReapedProdRunNextAllocationPassesMaximum(t *testing.T) {
+	_, repo, appID := fwFixture(t, "v0.0.1")
+	v1 := allocFirmware(t, repo, appID)
+	require.Equal(t, "v0.0.1", v1)
+	seedRunWithPlan(t, repo, repository.ReleaseRunTargetStateFailed, PlanFirmware{App: fwApp, Version: v1, BuildNumber: 1})
+	reapAll(t, repo)
+
+	v2 := allocFirmware(t, repo, appID)
+	require.Equal(t, "v0.0.2", v2)
+	a2, _, _ := fwFixture(t, v2)
+	a2.Registry = repo
+	plan, err := runResolvePlan(t, a2, fwTargets(false))
+	require.NoError(t, err)
+	require.Equal(t, uint32(2), plan.Firmware[0].BuildNumber)
+}
+
+// A reaped dev run (unix-time number) must not raise the maximum for the
+// next prod plan.
+func TestResolvePlan_ReapedDevRunDoesNotRaiseProdMaximum(t *testing.T) {
+	a, repo, appID := fwFixture(t, "v0.0.1")
+	dev, err := runResolvePlan(t, a, fwTargets(true))
+	require.NoError(t, err)
+	require.Equal(t, uint32(1_900_000_000), dev.Firmware[0].BuildNumber)
+	allocFirmware(t, repo, appID)
+	seedRunWithPlan(t, repo, repository.ReleaseRunTargetStateFailed, dev.Firmware[0])
+	reapAll(t, repo)
+
+	v := allocFirmware(t, repo, appID)
+	require.Equal(t, "v0.0.2", v)
+	a2, _, _ := fwFixture(t, v)
+	a2.Registry = repo
+	plan, err := runResolvePlan(t, a2, fwTargets(false))
+	require.NoError(t, err)
+	require.Equal(t, uint32(2), plan.Firmware[0].BuildNumber)
+}
+
+// Contrast: re-planning the reaped prod run's version (the old reuse
+// behaviour) is rejected by the maximum check.
+func TestResolvePlan_ReusingReapedProdVersionFailsMaximum(t *testing.T) {
+	a, repo, _ := fwFixture(t, "v0.0.1")
+	seedRunWithPlan(t, repo, repository.ReleaseRunTargetStateFailed, PlanFirmware{App: fwApp, Version: "v0.0.1", BuildNumber: 1})
+	_, err := runResolvePlan(t, a, fwTargets(false))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "does not exceed the recorded maximum")
+}
