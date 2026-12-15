@@ -220,7 +220,7 @@ jobs:
         with:
           name: release-tools
           path: ${{ runner.temp }}/release-tools/
-          retention-days: 1
+          retention-days: 14
 
   # Issue #986 (FR21/FR22 of #979): reviewed this job (both the
   # --from-resolved-plan path above and the fallback `release-helper plan`
