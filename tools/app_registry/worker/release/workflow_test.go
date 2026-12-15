@@ -15,6 +15,7 @@ import (
 	"go.temporal.io/sdk/testsuite"
 
 	"github.com/whale-net/everything/tools/app_registry/server/repository"
+	"github.com/whale-net/everything/tools/app_registry/server/repository/fake"
 )
 
 // registerActivityStubs registers a placeholder function under each
@@ -973,4 +974,87 @@ func TestReleaseWorkflow_FirmwareMissing_Fails(t *testing.T) {
 
 func TestReleaseWorkflow_FirmwareDev_NotVerified(t *testing.T) {
 	runFirmwareVerify(t, PlanFirmware{App: "demo-fw", Kind: "FIRMWARE", BuildNumber: 7, Dev: true}, nil, false, repository.ReleaseRunTargetStateSucceeded, "")
+}
+
+// runRealVerifyWorkflow runs ReleaseWorkflow with real VerifyPublished,
+// VerifyFirmwareRecorded and RecordTargetState activities over a fake registry.
+func runRealVerifyWorkflow(t *testing.T, repo repository.Registry, targets []ReleaseTarget, plan ResolvedPlan, runID string) ReleaseWorkflowResult {
+	t.Helper()
+	ts := testsuite.WorkflowTestSuite{}
+	env := ts.NewTestWorkflowEnvironment()
+	registerActivityStubs(env)
+	a := &Activities{Registry: repo}
+	env.RegisterActivityWithOptions(a.VerifyPublished, activity.RegisterOptions{Name: ActivityVerifyPublished})
+	env.RegisterActivityWithOptions(a.VerifyFirmwareRecorded, activity.RegisterOptions{Name: ActivityVerifyFirmware})
+	env.RegisterActivityWithOptions(a.RecordTargetState, activity.RegisterOptions{Name: ActivityRecordTargetState})
+
+	in := ReleaseWorkflowInput{ReleaseRunID: runID, Targets: targets}
+	ref := BuildRef{ReleaseRunID: runID, RunID: "1"}
+	fin := FinalizeResult{Succeeded: true, Targets: map[string]FinalizeTargetOutcome{}}
+	for _, tg := range targets {
+		if tg.Kind != repository.ArtifactKindFirmware {
+			fin.Targets[tg.key()] = FinalizeTargetOutcome{EffectiveVersion: plan.Versions[tg.key()]}
+		}
+	}
+	env.OnActivity(ActivityCheckApproval, mock.Anything, runID).Return(true, nil).Once()
+	env.OnActivity(ActivityResolvePlan, mock.Anything, in.Targets).Return(plan, nil).Once()
+	env.OnActivity(ActivityDispatchBuild, mock.Anything, plan, mock.Anything).Return(ref, nil).Once()
+	env.OnActivity(ActivityPollBuild, mock.Anything, ref).Return(BuildStatus{Succeeded: true}, nil).Once()
+	env.OnActivity(ActivityFinalizePublish, mock.Anything, runID, plan, ref).Return(fin, nil).Once()
+
+	env.ExecuteWorkflow(ReleaseWorkflow, in)
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+	var got ReleaseWorkflowResult
+	require.NoError(t, env.GetWorkflowResult(&got))
+	return got
+}
+
+func realFirmwareRun(t *testing.T, extra ...repository.ReleaseRunTarget) (*fake.Registry, string, string) {
+	t.Helper()
+	repo := newTestRegistry(t)
+	appID := seedApp(t, repo, "demo", "fw")
+	run, _ := createTestReleaseRun(t, repo, append([]repository.ReleaseRunTarget{{OwnerFullName: "demo-fw", Kind: repository.ArtifactKindFirmware}}, extra...))
+	return repo, appID, run.ReleaseRunID
+}
+
+func TestReleaseWorkflow_RealActivities_DevFirmwareSucceeds(t *testing.T) {
+	repo, _, runID := realFirmwareRun(t)
+	plan := ResolvedPlan{ReleaseRunID: runID, Versions: map[string]string{}, Firmware: []PlanFirmware{{App: "demo-fw", Kind: "FIRMWARE", BuildNumber: 7, Dev: true}}}
+	got := runRealVerifyWorkflow(t, repo, []ReleaseTarget{firmwareTarget()}, plan, runID)
+	require.Equal(t, repository.ReleaseRunTargetStateSucceeded, got.Targets[0].State, got.Targets[0].ErrorDetail)
+}
+
+func TestReleaseWorkflow_RealActivities_ProdFirmware(t *testing.T) {
+	repo, appID, runID := realFirmwareRun(t)
+	plan := ResolvedPlan{ReleaseRunID: runID, Versions: map[string]string{}, Firmware: []PlanFirmware{{App: "demo-fw", Kind: "FIRMWARE", BuildNumber: 7}}}
+
+	got := runRealVerifyWorkflow(t, repo, []ReleaseTarget{firmwareTarget()}, plan, runID)
+	require.Equal(t, repository.ReleaseRunTargetStateFailed, got.Targets[0].State)
+	require.Contains(t, got.Targets[0].ErrorDetail, "demo-fw")
+	require.Contains(t, got.Targets[0].ErrorDetail, "build 7")
+
+	art := repo.SeedArtifact(repository.Artifact{Kind: repository.ArtifactKindFirmware, AppID: appID, Version: "v1.0.0"})
+	require.NoError(t, repo.Artifacts().InsertFirmwareProvenance(context.Background(), repository.FirmwareProvenance{ArtifactID: art.ArtifactID, AppID: appID, BuildNumber: 7, ImageSHA256: "s"}))
+	_, _, runID2 := func() (int, int, string) {
+		run, _ := createTestReleaseRun(t, repo, []repository.ReleaseRunTarget{{OwnerFullName: "demo-fw", Kind: repository.ArtifactKindFirmware}})
+		return 0, 0, run.ReleaseRunID
+	}()
+	plan.ReleaseRunID = runID2
+	got = runRealVerifyWorkflow(t, repo, []ReleaseTarget{firmwareTarget()}, plan, runID2)
+	require.Equal(t, repository.ReleaseRunTargetStateSucceeded, got.Targets[0].State, got.Targets[0].ErrorDetail)
+}
+
+func TestReleaseWorkflow_RealActivities_MixedStillVerifiesImage(t *testing.T) {
+	repo, _, runID := realFirmwareRun(t, repository.ReleaseRunTarget{OwnerFullName: "demo-widget", Kind: repository.ArtifactKindImage})
+	seedApp(t, repo, "demo", "widget") // image app with no published artifact
+	img := testTarget()
+	plan := ResolvedPlan{ReleaseRunID: runID, Versions: map[string]string{img.key(): "v1.0.0"}, Firmware: []PlanFirmware{{App: "demo-fw", Kind: "FIRMWARE", BuildNumber: 7, Dev: true}}}
+	got := runRealVerifyWorkflow(t, repo, []ReleaseTarget{firmwareTarget(), img}, plan, runID)
+	states := map[string]repository.ReleaseRunTargetState{}
+	for _, tr := range got.Targets {
+		states[tr.OwnerFullName] = tr.State
+	}
+	require.Equal(t, repository.ReleaseRunTargetStateSucceeded, states["demo-fw"])
+	require.Equal(t, repository.ReleaseRunTargetStateFailed, states["demo-widget"])
 }
