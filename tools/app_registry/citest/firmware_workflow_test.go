@@ -133,9 +133,19 @@ func TestReleaseFirmwareRerunReusesSignedArtifact(t *testing.T) {
 	if err := yaml.Unmarshal(data, &w); err != nil {
 		t.Fatal(err)
 	}
+	if strings.Contains(string(data), "signed-firmware-${{ inputs.build_number }}") {
+		t.Error("bare signed-firmware-<build> name found; the artifact name must include the app")
+	}
+	v2, err := os.ReadFile(filepath.Join(githubDir(t), "workflows", "release-v2.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(v2), "signed_artifact: signed-firmware-${{ matrix.domain }}-${{ matrix.app }}-${{ matrix.build_number }}") {
+		t.Error("release-v2 must pass a signed_artifact name that includes domain, app and build number")
+	}
 	signedUpload := false
 	for _, s := range w.Jobs["sign"].Steps {
-		if strings.HasPrefix(s.Uses, "actions/upload-artifact") && strings.HasPrefix(s.With["name"].(string), "signed-firmware-") {
+		if strings.HasPrefix(s.Uses, "actions/upload-artifact") && s.With["name"] == "${{ inputs.signed_artifact }}" {
 			signedUpload = true
 			if r, ok := s.With["retention-days"]; !ok || r == nil {
 				t.Error("signed-firmware upload must set retention-days")
@@ -151,7 +161,7 @@ func TestReleaseFirmwareRerunReusesSignedArtifact(t *testing.T) {
 			t.Error("publish must not sign")
 		}
 		if strings.HasPrefix(s.Uses, "actions/download-artifact") {
-			if n, _ := s.With["name"].(string); strings.HasPrefix(n, "signed-firmware-") {
+			if n, _ := s.With["name"].(string); n == "${{ inputs.signed_artifact }}" {
 				downloads = true
 			}
 		}

@@ -794,6 +794,7 @@ jobs:
       build_number: ${{ matrix.build_number }}
       git_commit: ${{ github.event.inputs.build_ref || github.sha }}
       image_artifact: firmware-unsigned-${{ matrix.domain }}-${{ matrix.app }}
+      signed_artifact: signed-firmware-${{ matrix.domain }}-${{ matrix.app }}-${{ matrix.build_number }}
       hardware_target: ${{ matrix.hardware_target }}
       storage_bucket: ${{ vars.APP_REGISTRY_FIRMWARE_BUCKET }}
       app_registry_cli_artifact: release-tools
