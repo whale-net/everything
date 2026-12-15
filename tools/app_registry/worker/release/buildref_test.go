@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/whale-net/everything/tools/app_registry/server/repository"
+	appmetapb "github.com/whale-net/everything/tools/appmeta/proto"
 )
 
 // TestResolveBuildRef_CurrentRowPresent_ResolvesToItsGitSHA proves FR9: a
@@ -130,4 +131,20 @@ func TestResolveBuildRef_UnknownOwner_ReturnsError(t *testing.T) {
 	repo := newTestRegistry(t)
 	_, err := resolveBuildRef(context.Background(), repo, "demo-nonexistent", repository.ArtifactKindImage, "main")
 	require.Error(t, err)
+}
+
+// TestResolveBuildLogOwnerID_Firmware_ResolvesViaApps proves a firmware app
+// resolves to its app id like an image app.
+func TestResolveBuildLogOwnerID_Firmware_ResolvesViaApps(t *testing.T) {
+	repo := newTestRegistry(t)
+	_, err := repo.Reconcile(context.Background(), []*appmetapb.AppManifest{
+		{Domain: "leaflab", Name: "sensorboard", AppType: "firmware", HardwareTarget: "esp32-s3", DeployUnit: appmetapb.DeployUnit_DEPLOY_UNIT_NONE},
+	}, nil, repository.ReconcileSource{DiscoveredAt: 1}, false)
+	require.NoError(t, err)
+	app, err := repo.Apps().GetAppByFullName(context.Background(), "leaflab-sensorboard")
+	require.NoError(t, err)
+
+	id, err := resolveBuildLogOwnerID(context.Background(), repo, "leaflab-sensorboard", repository.ArtifactKindFirmware)
+	require.NoError(t, err)
+	require.Equal(t, app.AppID, id)
 }

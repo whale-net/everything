@@ -180,6 +180,20 @@ func TestSplitPlanTargets(t *testing.T) {
 	require.Equal(t, []string{"demo-widget"}, apps)
 	require.Equal(t, []string{"demo-achart"}, charts)
 
+	// Firmware keys are skipped (handled by release-firmware.yml).
+	apps, charts, err = splitPlanTargets(map[string]string{
+		"firmware:leaflab-sensorboard": "v1.0.0",
+		"image:demo-widget":            "v1.0.0",
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"demo-widget"}, apps)
+	require.Empty(t, charts)
+
+	apps, charts, err = splitPlanTargets(map[string]string{"firmware:leaflab-sensorboard": "v1.0.0"})
+	require.NoError(t, err)
+	require.Empty(t, apps)
+	require.Empty(t, charts)
+
 	_, _, err = splitPlanTargets(map[string]string{"binary:demo-tool": "v1.0.0"})
 	require.Error(t, err)
 
