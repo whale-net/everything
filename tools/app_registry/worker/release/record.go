@@ -235,9 +235,9 @@ var releaseRunTargetStateOrderImage = []repository.ReleaseRunTargetState{
 
 // releaseRunTargetStateOrderFor returns the linear walk order for kind --
 // see releaseRunTargetStateOrder/releaseRunTargetStateOrderImage's doc
-// comments for why these differ only for image targets.
+// comments. Firmware shares the image walk: its notify path reports pushed.
 func releaseRunTargetStateOrderFor(kind repository.ArtifactKind) []repository.ReleaseRunTargetState {
-	if kind == repository.ArtifactKindImage {
+	if kind == repository.ArtifactKindImage || kind == repository.ArtifactKindFirmware {
 		return releaseRunTargetStateOrderImage
 	}
 	return releaseRunTargetStateOrder

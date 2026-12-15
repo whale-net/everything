@@ -622,3 +622,48 @@ func TestActivities_VerifyFirmwareRecorded(t *testing.T) {
 		require.Contains(t, d, "build 8")
 	}
 }
+
+// Firmware targets walk BUILDING -> AWAITING_APPROVAL -> BUILDING -> PUSHED
+// through the real RecordTargetState and persisted repo state, then on to
+// succeeded.
+func TestActivities_RecordTargetState_FirmwareApprovalThenPushed(t *testing.T) {
+	repo := newTestRegistry(t)
+	run, _ := createTestReleaseRun(t, repo, []repository.ReleaseRunTarget{
+		{OwnerFullName: "demo-fw", Kind: repository.ArtifactKindFirmware},
+	})
+	a := &Activities{Registry: repo}
+	target := ReleaseTarget{OwnerFullName: "demo-fw", Kind: repository.ArtifactKindFirmware}
+	ctx := context.Background()
+	state := func() repository.ReleaseRunTargetState {
+		_, targets, err := repo.ReleaseRuns().GetReleaseRun(ctx, run.ReleaseRunID)
+		require.NoError(t, err)
+		return targets[0].State
+	}
+	for _, step := range []repository.ReleaseRunTargetState{
+		repository.ReleaseRunTargetStateBuilding,
+		repository.ReleaseRunTargetStateAwaitingApproval,
+		repository.ReleaseRunTargetStateBuilding,
+		repository.ReleaseRunTargetStatePushed,
+		repository.ReleaseRunTargetStateSucceeded,
+	} {
+		require.NoError(t, a.RecordTargetState(ctx, run.ReleaseRunID, target, step, "", ""))
+		require.Equal(t, step, state())
+	}
+}
+
+// A firmware target sitting in AWAITING_APPROVAL that receives pushed
+// directly resumes building and lands on pushed.
+func TestActivities_RecordTargetState_FirmwareAwaitingApprovalDirectToPushed(t *testing.T) {
+	repo := newTestRegistry(t)
+	run, _ := createTestReleaseRun(t, repo, []repository.ReleaseRunTarget{
+		{OwnerFullName: "demo-fw", Kind: repository.ArtifactKindFirmware},
+	})
+	a := &Activities{Registry: repo}
+	target := ReleaseTarget{OwnerFullName: "demo-fw", Kind: repository.ArtifactKindFirmware}
+	ctx := context.Background()
+	require.NoError(t, a.RecordTargetState(ctx, run.ReleaseRunID, target, repository.ReleaseRunTargetStateAwaitingApproval, "", ""))
+	require.NoError(t, a.RecordTargetState(ctx, run.ReleaseRunID, target, repository.ReleaseRunTargetStatePushed, "", ""))
+	_, targets, err := repo.ReleaseRuns().GetReleaseRun(ctx, run.ReleaseRunID)
+	require.NoError(t, err)
+	require.Equal(t, repository.ReleaseRunTargetStatePushed, targets[0].State)
+}
