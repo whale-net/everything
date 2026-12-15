@@ -940,3 +940,102 @@ func TestHandleReleaseHistory_RPCFailure_RendersErrorBanner(t *testing.T) {
 		t.Errorf("expected an error banner on RPC failure; body = %s", body)
 	}
 }
+
+// --- firmware channel (dev/prod) --------------------------------------
+
+func channelApps() []*pb.App {
+	return []*pb.App{
+		{AppId: "f1", FullName: "leaflab-sensorboard", Name: "sensorboard", Domain: "leaflab", Status: pb.AppStatus_APP_STATUS_ACTIVE, AppType: "firmware"},
+		{AppId: "a1", FullName: "platform-worker", Name: "worker", Domain: "platform", Status: pb.AppStatus_APP_STATUS_ACTIVE, AppType: "service"},
+	}
+}
+
+func triggerWithChannel(t *testing.T, form url.Values) (*fakeReleaseClient, *httptest.ResponseRecorder) {
+	t.Helper()
+	rel := &fakeReleaseClient{}
+	app := &App{registry: &RegistryClient{App: &releaseAppClient{apps: channelApps()}, Release: rel}}
+	w := httptest.NewRecorder()
+	devUserAuth(t).RequireAuthFunc(app.handleReleaseTriggerSubmit)(w, newReleaseTriggerPickerRequest(t, form))
+	return rel, w
+}
+
+func devByOwner(t *testing.T, rel *fakeReleaseClient) map[string]bool {
+	t.Helper()
+	if len(rel.triggerCalls) != 1 {
+		t.Fatalf("TriggerRelease calls = %d, want 1", len(rel.triggerCalls))
+	}
+	m := map[string]bool{}
+	for _, tgt := range rel.triggerCalls[0].GetTargets() {
+		m[tgt.GetOwnerFullName()] = tgt.GetDev()
+	}
+	return m
+}
+
+func TestTrigger_DevChannel_SetsDevOnFirmwareTargetOnly(t *testing.T) {
+	rel, _ := triggerWithChannel(t, url.Values{
+		"target":  {"app:leaflab-sensorboard", "app:platform-worker"},
+		"channel": {"dev"}, "do": {"trigger"},
+	})
+	got := devByOwner(t, rel)
+	if !got["leaflab-sensorboard"] || got["platform-worker"] {
+		t.Errorf("dev by owner = %v, want firmware dev only", got)
+	}
+}
+
+func TestTrigger_DefaultChannel_LeavesDevFalse(t *testing.T) {
+	rel, _ := triggerWithChannel(t, url.Values{
+		"target": {"app:leaflab-sensorboard", "app:platform-worker"}, "do": {"trigger"},
+	})
+	for o, d := range devByOwner(t, rel) {
+		if d {
+			t.Errorf("%s dev = true on default channel", o)
+		}
+	}
+}
+
+func TestTrigger_DevChannelWithoutFirmware_NeverSendsDev(t *testing.T) {
+	rel, _ := triggerWithChannel(t, url.Values{
+		"target": {"app:platform-worker"}, "channel": {"dev"}, "do": {"trigger"},
+	})
+	if devByOwner(t, rel)["platform-worker"] {
+		t.Error("dev sent on non-firmware target")
+	}
+}
+
+func TestTrigger_DraftShowsChannelControlOnlyWithFirmware(t *testing.T) {
+	_, w := triggerWithChannel(t, url.Values{"target": {"app:leaflab-sensorboard"}})
+	if !strings.Contains(w.Body.String(), `name="channel"`) || !strings.Contains(w.Body.String(), "not signed or recorded") {
+		t.Errorf("expected channel control with plain copy; body = %s", w.Body.String())
+	}
+	_, w = triggerWithChannel(t, url.Values{"target": {"app:platform-worker"}})
+	if strings.Contains(w.Body.String(), `name="channel"`) {
+		t.Error("channel control shown without a firmware target")
+	}
+}
+
+func TestRetry_PreservesDevChannel(t *testing.T) {
+	plan := func(dev bool) string {
+		return fmt.Sprintf(`{"firmware":[{"app":"leaflab-sensorboard","dev":%v}]}`, dev)
+	}
+	render := func(p string) string {
+		rel := &fakeReleaseClient{getResp: &pb.GetReleaseResponse{ReleaseRunId: "r", RequestedScope: "leaflab-sensorboard", ResolvedPlanJson: p}}
+		app := &App{registry: &RegistryClient{Release: rel}, sseHub: newReleaseStatusTestHub()}
+		req := httptest.NewRequest(http.MethodGet, "/releases/r", nil)
+		req.SetPathValue("id", "r")
+		w := httptest.NewRecorder()
+		app.handleReleaseStatus(w, req)
+		return w.Body.String()
+	}
+	if !strings.Contains(render(plan(true)), `name="channel" value="dev"`) {
+		t.Error("retry of a dev run lost channel=dev")
+	}
+	if strings.Contains(render(plan(false)), `name="channel"`) {
+		t.Error("retry of a prod run carries a channel")
+	}
+
+	// Legacy-scope retry with channel=dev lands as Dev on the firmware target.
+	rel, _ := triggerWithChannel(t, url.Values{"scope": {"leaflab-sensorboard"}, "channel": {"dev"}, "do": {"trigger"}})
+	if !devByOwner(t, rel)["leaflab-sensorboard"] {
+		t.Error("legacy-scope retry did not preserve dev")
+	}
+}

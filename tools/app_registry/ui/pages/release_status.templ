@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -83,6 +84,25 @@ func releaseHeaderName(rel *pb.GetReleaseResponse) string {
 		return fmt.Sprintf("%s (%d targets)", rel.GetRequestedScope(), len(targets))
 	}
 	return "Release"
+}
+
+// planHasDevFirmware reports whether the resolved plan holds a dev firmware
+// target, so Retry re-posts channel=dev (the run response has no channel field).
+func planHasDevFirmware(planJSON string) bool {
+	var p struct {
+		Firmware []struct {
+			Dev bool `json:"dev"`
+		} `json:"firmware"`
+	}
+	if json.Unmarshal([]byte(planJSON), &p) != nil {
+		return false
+	}
+	for _, f := range p.Firmware {
+		if f.Dev {
+			return true
+		}
+	}
+	return false
 }
 
 // copyReleaseRunID is a templ script template mirroring components/
@@ -179,6 +199,9 @@ templ releaseStatusDetail(rel *pb.GetReleaseResponse, commits map[string]BuildCo
 		<form method="post" action="/releases/trigger">
 			<input type="hidden" name="scope" value={ rel.GetRequestedScope() }/>
 			<input type="hidden" name="do" value="trigger"/>
+			if planHasDevFirmware(rel.GetResolvedPlanJson()) {
+				<input type="hidden" name="channel" value="dev"/>
+			}
 			@htmxui.Button(htmxui.ButtonWarning, htmxui.ButtonSizeMD, false, templ.Attributes{
 				"type":  "submit",
 				"title": "Re-submits this run's original scope straight to TriggerRelease -- FR6/FR11: retry IS re-triggering, no separate resume/retry-from-step action.",
