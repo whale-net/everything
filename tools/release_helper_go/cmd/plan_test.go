@@ -1650,6 +1650,34 @@ func TestPlanCmd_FromResolvedPlanEmitsFirmwareMatrix(t *testing.T) {
 			t.Errorf("firmware_matrix %q missing %s", line, want)
 		}
 	}
+	if strings.Contains(out, "firmware_sign_matrix=") {
+		t.Errorf("all-dev plan must emit no firmware_sign_matrix: %s", out)
+	}
+}
+
+func TestPlanCmd_FirmwareSignMatrixIsProdOnly(t *testing.T) {
+	plan := `{"matrix":{"include":[]},"apps":[],"versions":{},"event_type":"workflow_dispatch","firmware":[` +
+		`{"app":"leaflab-devboard","kind":"FIRMWARE","version":"v1.0.0","build_number":1700000000,"hardware_target":"esp32","dev":true},` +
+		`{"app":"leaflab-sensorboard","kind":"FIRMWARE","version":"v1.2.3","build_number":1002003,"hardware_target":"esp32"}]}`
+	out, stderr, err := runTest([]string{"plan", "--format", "github", "--from-resolved-plan", plan})
+	if err != nil {
+		t.Fatalf("unexpected error: %v (stderr: %s)", err, stderr)
+	}
+	var build, sign string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "firmware_matrix=") {
+			build = l
+		}
+		if strings.HasPrefix(l, "firmware_sign_matrix=") {
+			sign = l
+		}
+	}
+	if !strings.Contains(build, "devboard") || !strings.Contains(build, "sensorboard") {
+		t.Errorf("build matrix must hold both apps: %s", build)
+	}
+	if !strings.Contains(sign, "sensorboard") || strings.Contains(sign, "devboard") || strings.Contains(sign, `"channel":"dev"`) {
+		t.Errorf("sign matrix must hold prod only: %q", sign)
+	}
 }
 
 func TestPlanCmd_NoFirmwareEmitsNoFirmwareMatrix(t *testing.T) {

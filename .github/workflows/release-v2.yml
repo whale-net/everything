@@ -279,6 +279,8 @@ jobs:
       resolved-plan: ${{ steps.plan.outputs.resolved_plan || steps.resolved-plan.outputs.resolved_plan }}
       # One include per FIRMWARE app (empty when the plan has none).
       firmware-matrix: ${{ steps.plan.outputs.firmware_matrix || steps.resolved-plan.outputs.firmware_matrix }}
+      # Prod-channel subset of the above; empty when every firmware app is dev.
+      firmware-sign-matrix: ${{ steps.plan.outputs.firmware_sign_matrix || steps.resolved-plan.outputs.firmware_sign_matrix }}
     steps:
       # Issue #927/#929: when App Registry's Temporal DispatchBuild has
       # already computed the full release plan (the normal case for this
@@ -772,14 +774,16 @@ jobs:
 
   # Signs and records each prod firmware image as a job of this same run
   # (no separate dispatch). The sign job waits on the firmware-signing
-  # Environment; notify-temporal waits for it. Skipped when no firmware built.
+  # Environment; notify-temporal waits for it. Skipped when no firmware built
+  # and for the dev channel (built only): the matrix is prod-only, so no job
+  # bound to the firmware-signing Environment is scheduled for dev.
   release-firmware:
     name: Release Firmware (${{ matrix.app_full }})
     needs: [plan-release, build-firmware, build-release-tools]
-    if: needs.build-firmware.result == 'success'
+    if: needs.build-firmware.result == 'success' && needs.plan-release.outputs.firmware-sign-matrix != ''
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan-release.outputs.firmware-matrix || '{"include":[]}') }}
+      matrix: ${{ fromJSON(needs.plan-release.outputs.firmware-sign-matrix || '{"include":[]}') }}
     permissions:
       contents: read
       actions: read

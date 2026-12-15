@@ -944,3 +944,11 @@ func TestReportTargetProgress_WorkflowNotFound(t *testing.T) {
 		t.Fatalf("expected Signaled=false when the workflow execution is unknown")
 	}
 }
+
+// dev selects the firmware dev channel and is rejected for other kinds.
+func TestTriggerRelease_DevOnlyForFirmware(t *testing.T) {
+	srv, _ := newReleaseFixture()
+	_, err := srv.TriggerRelease(authedCtx(), triggerReq("demo",
+		&pb.ReleaseTargetInput{OwnerFullName: "demo-svc", Kind: pb.ArtifactKind_ARTIFACT_KIND_IMAGE, Dev: true}))
+	requireCode(t, err, codes.InvalidArgument, "TriggerRelease dev image")
+}

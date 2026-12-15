@@ -144,6 +144,21 @@ func firmwareMatrix(fw []PlanFirmware) map[string]interface{} {
 	return map[string]interface{}{"include": include}
 }
 
+// firmwareSignMatrix is firmwareMatrix restricted to prod-channel apps; nil
+// when every firmware app is dev.
+func firmwareSignMatrix(fw []PlanFirmware) map[string]interface{} {
+	var prod []PlanFirmware
+	for _, f := range fw {
+		if !f.Dev {
+			prod = append(prod, f)
+		}
+	}
+	if len(prod) == 0 {
+		return nil
+	}
+	return firmwareMatrix(prod)
+}
+
 // DistributableBinary is one released app a workflow can build per platform
 // without naming the tool.
 type DistributableBinary struct {
@@ -403,6 +418,12 @@ func newPlanCmd() *cobra.Command {
 				if len(result.Firmware) > 0 {
 					fwJSON, _ := json.Marshal(firmwareMatrix(result.Firmware))
 					fmt.Fprintf(cmd.OutOrStdout(), "firmware_matrix=%s\n", fwJSON)
+					// Dev firmware is built but never signed or recorded, so the
+					// sign/publish matrix carries prod entries only.
+					if prod := firmwareSignMatrix(result.Firmware); prod != nil {
+						prodJSON, _ := json.Marshal(prod)
+						fmt.Fprintf(cmd.OutOrStdout(), "firmware_sign_matrix=%s\n", prodJSON)
+					}
 				}
 				if result.BuildID != "" {
 					fmt.Fprintf(cmd.OutOrStdout(), "build_id=%s\n", result.BuildID)
