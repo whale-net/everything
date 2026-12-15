@@ -86,3 +86,16 @@ go_test(
         "@org_golang_google_grpc//status",
     ],
 )
+
+# Grep-style guard: upload broker, blob and resolve code stay firmware-agnostic.
+go_test(
+    name = "no_firmware_branch_test",
+    size = "small",
+    srcs = ["no_firmware_branch_test.go"],
+    data = [
+        "artifact.go",
+        "blob.go",
+        "blob_sweeper.go",
+        "//tools/app_registry/server/repository:blob.go",
+    ],
+)

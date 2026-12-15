@@ -30,3 +30,4 @@ go_test(
         "//tools/appmeta/proto:appmetapb",
     ],
 )
+exports_files(["blob.go"])

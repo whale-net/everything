@@ -483,6 +483,24 @@ only YAML validity and CLI invocations are tested.
 | `APP_REGISTRY_FIRMWARE_PUBLISHER_CLIENT_SECRET` | Repo/org secret | Secret of Keycloak client `app-registry-firmware-publisher-<dev\|prod>` |
 | `app-registry-firmware-publisher-<env>` | Keycloak client | See Clients table; short-lived tokens, no S3 keys |
 
+**Triggering a firmware release.** The only supported flow is the registry's
+`TriggerRelease` (start `ReleaseWorkflow` for the firmware app with a plain
+`vMAJOR.MINOR.PATCH` version, or `dev`), which dispatches `release-v2.yml`.
+There is no separate firmware workflow to dispatch by hand, and signing happens
+nowhere else. For a prod release the run pauses at the `firmware-signing`
+Environment's approval step: a required reviewer approves (or rejects) the sign
+job in GitHub; the registry shows the target as awaiting approval until then.
+A dev release builds only: sign and publish are skipped, no key is read and
+nothing is recorded, so dev firmware stays `NOT_PROMOTABLE`.
+
+**Version to build number.** The planner derives the u32 build number, not the
+operator: prod `MAJOR*1,000,000 + MINOR*1,000 + PATCH`, from a plain
+`vMAJOR.MINOR.PATCH` only (no pre-release or build suffix). MINOR and PATCH must
+be below 1000 and the result must fit u32 (max 4294967295), so MAJOR is at most
+4294. A prod number must strictly exceed the highest recorded or planned number
+for the app; otherwise planning fails naming that maximum. Dev uses Unix
+seconds at plan time, accepts any version string, and is never recorded.
+
 release-v2.yml calls `release-firmware.yml` as a job of the same run (no
 separate dispatch) after `build-firmware` succeeds; `notify-temporal` needs it.
 The workflow reports AWAITING_APPROVAL before the sign job waits, BUILDING once
@@ -510,3 +528,21 @@ it expired and that a new release run is required.
 cleared by re-running that run's failed jobs in GitHub (not through the
 registry). No database edit is needed; the re-run records it under the same
 build number. Live GitHub re-run and expiry behaviour is unverified.
+
+### Firmware release: live-only checks (unverified)
+
+Automated tests cover plan output, build-number derivation, workflow YAML and
+needs-graph validity, CLI invocations, idempotent recording and the
+firmware-awareness grep test. None of the following has been verified; each is
+a manual check against a live cluster and GitHub:
+
+- [ ] `firmware-signing` Environment approval prompt appears for a prod run
+- [ ] Real signing with the prod key via `ci_sign.py`
+- [ ] Brokered CAS upload from the publish job
+- [ ] AWAITING_APPROVAL callback reaches the registry before the sign job waits
+- [ ] Temporal wait behavior while approval is pending
+- [ ] A board accepts the signed prod image
+- [ ] The esp32 Bazel config builds inside the release-v2 runner setup
+- [ ] The skipped-build-number bump after a failed or abandoned run
+- [ ] An approval that outlasts the Environment wait limit fails as `timed out`
+- [ ] A dev board accepts a Unix-time dev image as newer
