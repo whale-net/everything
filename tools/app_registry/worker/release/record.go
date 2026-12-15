@@ -11,6 +11,7 @@ package release
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/whale-net/everything/tools/app_registry/server/repository"
@@ -407,4 +408,28 @@ func indexOfState(order []repository.ReleaseRunTargetState, s repository.Release
 		}
 	}
 	return -1
+}
+
+// VerifyFirmwareRecorded implements ReleaseActivities.VerifyFirmwareRecorded.
+func (a *Activities) VerifyFirmwareRecorded(ctx context.Context, fw []PlanFirmware) (map[string]string, error) {
+	if a.Registry == nil {
+		return nil, fmt.Errorf("verify firmware recorded: Activities.Registry not configured")
+	}
+	failed := map[string]string{}
+	for _, f := range fw {
+		key := repository.TargetKey(repository.ArtifactKindFirmware, f.App)
+		app, err := a.Registry.Apps().GetAppByFullName(ctx, f.App)
+		if err != nil {
+			failed[key] = fmt.Sprintf("firmware %s build %d: look up app: %v", f.App, f.BuildNumber, err)
+			continue
+		}
+		if _, err := a.Registry.Artifacts().GetFirmwareProvenanceByBuild(ctx, app.AppID, int64(f.BuildNumber)); err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				failed[key] = fmt.Sprintf("firmware %s build %d was not recorded (no firmware_provenance row)", f.App, f.BuildNumber)
+				continue
+			}
+			return nil, fmt.Errorf("verify firmware recorded for %s build %d: %w", f.App, f.BuildNumber, err)
+		}
+	}
+	return failed, nil
 }

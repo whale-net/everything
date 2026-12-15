@@ -265,6 +265,7 @@ func run() error {
 	w.RegisterActivityWithOptions(releaseActivities.PollBuild, activityOptions(release.ActivityPollBuild))
 	w.RegisterActivityWithOptions(releaseActivities.FinalizePublish, activityOptions(release.ActivityFinalizePublish))
 	w.RegisterActivityWithOptions(releaseActivities.VerifyPublished, activityOptions(release.ActivityVerifyPublished))
+	w.RegisterActivityWithOptions(releaseActivities.VerifyFirmwareRecorded, activityOptions(release.ActivityVerifyFirmware))
 	w.RegisterActivityWithOptions(releaseActivities.RecordTargetState, activityOptions(release.ActivityRecordTargetState))
 
 	// Outbox drain loop, running alongside the Temporal worker in this same
