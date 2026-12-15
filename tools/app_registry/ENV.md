@@ -276,6 +276,18 @@ workspace (see `worker/release/activities.go`).
 | `RELEASE_PLAN_BINARY_PATH` | `release_helper_go` (resolved via `PATH`) | Path to the `release_helper_go` binary `ResolvePlan`'s interim CLI shell-out invokes — see `worker/release/plan.go`'s package doc comment for why this is a shell-out rather than an in-process library call. Reused by `FinalizePublish`'s `finalize-app`/`finalize-chart` shell-outs (issue #928, `worker/release/finalize.go`) — same binary, one flag. The worker's own image (`worker/BUILD.bazel`'s `release_app`) bundles this binary at `/usr/local/bin/release_helper_go` via `additional_tars` (`//tools/release_helper_go:release_helper_go_tar`), which the PATH-resolved default already finds — this var only needs setting to point at a different binary. |
 | `RELEASE_WORKSPACE_ROOT` | *(unset)* — optional | Working directory `ResolvePlan` runs `RELEASE_PLAN_BINARY_PATH plan` from. **No longer required to be a full monorepo checkout.** `ResolvePlan` resolves each target's Domain/Name/AppType via the registry itself and passes it as `--apps-metadata`/`--charts-metadata` (bazel-free — see `worker/release/plan.go`'s package doc comment); when unset, it uses a fresh scratch temp directory per invocation. `FinalizePublish` does **not** read this variable at all: its `finalize-app`/`finalize-chart` shell-outs always run against their own `os.MkdirTemp("", "release-finalize-")` scratch directory (`worker/release/finalize.go`) rather than a configurable workspace, since neither needs a real git checkout (retag uses `--repository`/`--digest`; chart packaging uses an absolute `--chart-dir` under that scratch dir) — see `finalize.go`'s package doc comment and `activities.go`'s `Activities.WorkspaceRoot` field doc comment, which both spell out that `FinalizePublish` reuses `RELEASE_PLAN_BINARY_PATH` but not this var. Only `helm` needs to be on `PATH` for `FinalizePublish` (bundled into the worker's image via `//tools/helm_cli:helm_cli_tar`) — `git` is not required by `finalize-app`/`finalize-chart`. |
 
+### Firmware release (GitHub side)
+
+No new registry environment variables. Firmware signing is configured in
+GitHub, not the registry (see DEPLOY.md "Firmware release: REQUIRED SETUP"):
+the `firmware-signing` Environment (required reviewers, secret
+`FIRMWARE_SIGNING_KEY`, variables `FIRMWARE_SIGN_COMMAND` and optional
+`FIRMWARE_KEY_SLOT`), the repo variable `APP_REGISTRY_FIRMWARE_BUCKET`, and the
+secret `APP_REGISTRY_FIRMWARE_PUBLISHER_CLIENT_SECRET`. A firmware release is
+started with `TriggerRelease`; prod waits for Environment approval. Build number
+is `MAJOR*1,000,000 + MINOR*1,000 + PATCH` for plain prod versions (MINOR/PATCH
+below 1000, u32), Unix seconds for dev (never recorded).
+
 ### FinalizePublish (issue #928)
 
 `FinalizePublish` runs after `PollBuild` reports the merged release-trigger GHA job (`release-v2.yml`'s `build-release-artifacts`) succeeded, and before `VerifyPublished` — see `worker/release/finalize.go`'s package doc comment for the full design (why this step exists, how build outputs get from GHA back to Temporal, and the credential-locality reasoning below). It reuses `RELEASE_GITHUB_APP_*`/`RELEASE_GITHUB_REPO_*`/`RELEASE_PLAN_BINARY_PATH` above unchanged, plus:

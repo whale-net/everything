@@ -11,6 +11,8 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("//tools/firmware:pins.bzl", "board_pins_registry")
 
+exports_files(["ci_sign.py"])
+
 package(default_visibility = ["//visibility:public"])
 
 # ── CPU family constraint ────────────────────────────────────────────────────

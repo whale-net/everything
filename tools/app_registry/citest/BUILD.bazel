@@ -14,12 +14,15 @@ go_test(
         "firmware_workflow_test.go",
         "isolation_test.go",
         "needs_graph_test.go",
+        "closeout_test.go",
     ],
     # The real workflow/action YAML, not a copy -- the whole point is to
     # test what CI actually runs. See //.github:ci_config.
     data = [
         "//.github:ci_config",
         "//tools/app_registry:DEPLOY.md",
+        "//tools/app_registry:ENV.md",
+        "//tools/firmware:ci_sign.py",
     ],
     embed = [":citest"],
     deps = [
