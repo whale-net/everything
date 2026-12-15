@@ -66,6 +66,10 @@ message ReleaseTargetInput {
   // target, bypassing auto-increment entirely. Validated server-side
   // (TriggerRelease) against exactly these shapes.
   string version_selection = 4;
+
+  // dev selects the dev channel for a FIRMWARE target: the image is built but
+  // never signed, uploaded or recorded. Rejected for non-FIRMWARE targets.
+  bool dev = 5;
 }
 
 message TriggerReleaseRequest {

@@ -944,3 +944,61 @@ func TestReportTargetProgress_WorkflowNotFound(t *testing.T) {
 		t.Fatalf("expected Signaled=false when the workflow execution is unknown")
 	}
 }
+
+// dev selects the firmware dev channel and is rejected for other kinds.
+func TestTriggerRelease_DevOnlyForFirmware(t *testing.T) {
+	srv, _ := newReleaseFixture()
+	_, err := srv.TriggerRelease(authedCtx(), triggerReq("demo",
+		&pb.ReleaseTargetInput{OwnerFullName: "demo-svc", Kind: pb.ArtifactKind_ARTIFACT_KIND_IMAGE, Dev: true}))
+	requireCode(t, err, codes.InvalidArgument, "TriggerRelease dev image")
+}
+
+// startCapturingTemporal records the ReleaseWorkflowInput TriggerRelease
+// starts the workflow with.
+type startCapturingTemporal struct {
+	client.Client
+	inputs []release.ReleaseWorkflowInput
+}
+
+func (c *startCapturingTemporal) ExecuteWorkflow(ctx context.Context, opts client.StartWorkflowOptions, wf interface{}, args ...interface{}) (client.WorkflowRun, error) {
+	c.inputs = append(c.inputs, args[0].(release.ReleaseWorkflowInput))
+	return nil, nil
+}
+
+// dev=true on a FIRMWARE target reaches the workflow input (which feeds
+// ResolvePlan's resolved_plan); dev=false stays prod.
+func TestTriggerRelease_FirmwareDevMapsToReleaseTarget(t *testing.T) {
+	for _, dev := range []bool{true, false} {
+		tc := &startCapturingTemporal{}
+		srv := NewReleaseServer(fake.New(), tc, nil)
+		_, err := srv.TriggerRelease(authedCtx(), triggerReq("demo",
+			&pb.ReleaseTargetInput{OwnerFullName: "leaflab-sensorboard", Kind: pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE, Dev: dev}))
+		if err != nil {
+			t.Fatalf("dev=%v: TriggerRelease: %v", dev, err)
+		}
+		if len(tc.inputs) != 1 || len(tc.inputs[0].Targets) != 1 {
+			t.Fatalf("dev=%v: expected one started workflow with one target, got %+v", dev, tc.inputs)
+		}
+		if got := tc.inputs[0].Targets[0].Dev; got != dev {
+			t.Fatalf("dev=%v: ReleaseTarget.Dev = %v", dev, got)
+		}
+	}
+}
+
+// Triggering a dev firmware release records no firmware provenance and no
+// artifact: only RecordFirmwareArtifact writes them, and a dev run never calls it.
+func TestTriggerRelease_FirmwareDevWritesNoProvenance(t *testing.T) {
+	srv, repo := newReleaseFixture()
+	if _, err := srv.TriggerRelease(authedCtx(), triggerReq("demo",
+		&pb.ReleaseTargetInput{OwnerFullName: "leaflab-sensorboard", Kind: pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE, Dev: true})); err != nil {
+		t.Fatalf("TriggerRelease: %v", err)
+	}
+	prov, err := repo.Artifacts().ListFirmwareProvenanceAfterBuild(context.Background(), "leaflab-sensorboard", 0, 100)
+	if err != nil || len(prov) != 0 {
+		t.Fatalf("expected no firmware_provenance rows, got %d (err %v)", len(prov), err)
+	}
+	arts, _, _ := repo.Artifacts().ListArtifacts(context.Background(), repository.ArtifactListFilter{}, 100, "")
+	if len(arts) != 0 {
+		t.Fatalf("expected no artifacts, got %d", len(arts))
+	}
+}

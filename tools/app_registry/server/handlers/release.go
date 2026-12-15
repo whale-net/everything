@@ -152,6 +152,9 @@ func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerRelea
 		if sel := t.GetVersionSelection(); sel != "" && !isValidVersionSelection(sel) {
 			return nil, status.Errorf(codes.InvalidArgument, `targets[].version_selection for %s must be "major", "minor", "patch", or "vMAJOR.MINOR.PATCH", got %q`, t.GetOwnerFullName(), sel)
 		}
+		if t.GetDev() && kind != repository.ArtifactKindFirmware {
+			return nil, status.Errorf(codes.InvalidArgument, "targets[].dev for %s is only valid for FIRMWARE targets", t.GetOwnerFullName())
+		}
 		key := t.GetOwnerFullName() + "\x00" + string(kind)
 		if seen[key] {
 			return nil, status.Errorf(codes.InvalidArgument, "targets[] contains %s (%s) more than once in the same request", t.GetOwnerFullName(), kind)
@@ -171,6 +174,7 @@ func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerRelea
 			Kind:             kind,
 			Digest:           t.GetDigest(),
 			VersionSelection: t.GetVersionSelection(),
+			Dev:              t.GetDev(),
 		})
 		if t.GetDigest() != "" {
 			digests[t.GetOwnerFullName()] = t.GetDigest()

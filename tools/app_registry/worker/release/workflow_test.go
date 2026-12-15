@@ -799,6 +799,10 @@ func firmwareTarget() ReleaseTarget {
 // and returns the env plus the RecordTargetState error details observed
 // per state and whether FinalizePublish ran.
 func firmwareGateEnv(t *testing.T, runID string, pollTimeouts int) (*testsuite.TestWorkflowEnvironment, ReleaseWorkflowInput, *map[repository.ReleaseRunTargetState]string, *bool) {
+	return firmwareGateEnvFor(t, runID, pollTimeouts, firmwareTarget())
+}
+
+func firmwareGateEnvFor(t *testing.T, runID string, pollTimeouts int, fw ReleaseTarget) (*testsuite.TestWorkflowEnvironment, ReleaseWorkflowInput, *map[repository.ReleaseRunTargetState]string, *bool) {
 	ts := testsuite.WorkflowTestSuite{}
 	env := ts.NewTestWorkflowEnvironment()
 	var polls atomic.Int32
@@ -812,8 +816,8 @@ func firmwareGateEnv(t *testing.T, runID string, pollTimeouts int) (*testsuite.T
 		<-ctx.Done()
 		return BuildStatus{}, ctx.Err()
 	})
-	in := ReleaseWorkflowInput{ReleaseRunID: runID, Targets: []ReleaseTarget{firmwareTarget()}}
-	plan := ResolvedPlan{ReleaseRunID: runID, Versions: map[string]string{firmwareTarget().key(): "v1.0.1"}}
+	in := ReleaseWorkflowInput{ReleaseRunID: runID, Targets: []ReleaseTarget{fw}}
+	plan := ResolvedPlan{ReleaseRunID: runID, Versions: map[string]string{fw.key(): "v1.0.1"}}
 	ref := BuildRef{ReleaseRunID: runID, RunID: "900"}
 	recorded := map[repository.ReleaseRunTargetState]string{}
 	finalized := false
@@ -826,7 +830,7 @@ func firmwareGateEnv(t *testing.T, runID string, pollTimeouts int) (*testsuite.T
 			return FinalizeResult{Succeeded: true}, nil
 		}).Maybe()
 	env.OnActivity(ActivityVerifyPublished, mock.Anything, runID, mock.Anything).Return(VerifyResult{AllPublished: true}, nil).Maybe()
-	env.OnActivity(ActivityRecordTargetState, mock.Anything, runID, firmwareTarget(), mock.Anything, mock.Anything, mock.Anything).Return(
+	env.OnActivity(ActivityRecordTargetState, mock.Anything, runID, fw, mock.Anything, mock.Anything, mock.Anything).Return(
 		func(ctx context.Context, _ string, _ ReleaseTarget, st repository.ReleaseRunTargetState, _, detail string) error {
 			recorded[st] = detail
 			return nil
@@ -875,6 +879,25 @@ func TestReleaseWorkflow_Firmware_GateEnds(t *testing.T) {
 			require.NotContains(t, *recorded, repository.ReleaseRunTargetStateSucceeded)
 		})
 	}
+}
+
+// A dev firmware run builds only: sign/publish are skipped, so the build
+// completes success with no progress signals and nothing is recorded.
+func TestReleaseWorkflow_Firmware_DevSkippedSignPublishSucceeds(t *testing.T) {
+	dev := firmwareTarget()
+	dev.Dev = true
+	env, in, recorded, finalized := firmwareGateEnvFor(t, "fw-dev", 0, dev)
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SignalBuildCompleted, BuildCompletedSignal{GitHubRunID: "900", Succeeded: true, Detail: "build-firmware=success release-firmware=skipped"})
+	}, 5*time.Millisecond)
+	env.ExecuteWorkflow(ReleaseWorkflow, in)
+
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+	_ = finalized
+	require.Contains(t, *recorded, repository.ReleaseRunTargetStateSucceeded)
+	require.NotContains(t, *recorded, repository.ReleaseRunTargetStateFailed)
+	require.NotContains(t, *recorded, repository.ReleaseRunTargetStateAwaitingApproval)
 }
 
 // A firmware build failing before sign starts ends failure, not BUILDING.
