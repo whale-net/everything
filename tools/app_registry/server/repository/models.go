@@ -914,6 +914,9 @@ type ReleaseRun struct {
 	// DigestInput is FR2's per-target digest map, serialized as JSON; nil
 	// means "build fresh" rather than "pinned to an empty set".
 	DigestInput []byte
+	// Dev marks a dev-channel firmware run; persisted at trigger time so
+	// Retry can read it even when no plan was stored.
+	Dev bool
 	// ResolvedPlan is the single plan resolved for this release (FR7/FR8),
 	// serialized as JSON. nil/NULL until ReleaseRunRepository.SetResolvedPlan
 	// stamps it -- CreateReleaseRun does NOT populate this itself (issue

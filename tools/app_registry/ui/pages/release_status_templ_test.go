@@ -374,3 +374,22 @@ func TestReleaseStatus_FR14_HeartbeatIntervalBinding(t *testing.T) {
 		t.Errorf("FR14: timeout threshold must be 2x heartbeat interval; got %q", body)
 	}
 }
+
+// Retry re-posts channel=dev from the persisted run flag even when no plan
+// was stored, and stays prod otherwise.
+func TestReleaseStatus_RetryPreservesDevChannel(t *testing.T) {
+	render := func(rel *pb.GetReleaseResponse) string {
+		rel.ReleaseRunId = "run-r"
+		return renderComponent(t, ReleaseStatus(adminUser(), ReleaseStatusViewState{ReleaseRunID: "run-r", Release: rel, HeartbeatIntervalMs: 30000}))
+	}
+	const dev = `name="channel" value="dev"`
+	if !strings.Contains(render(&pb.GetReleaseResponse{Dev: true}), dev) {
+		t.Error("dev run with no stored plan: Retry must post channel=dev")
+	}
+	if !strings.Contains(render(&pb.GetReleaseResponse{ResolvedPlanJson: `{"firmware":[{"dev":true}]}`}), dev) {
+		t.Error("legacy row with dev plan: Retry must post channel=dev")
+	}
+	if strings.Contains(render(&pb.GetReleaseResponse{ResolvedPlanJson: `{"firmware":[{"dev":false}]}`}), dev) {
+		t.Error("prod run: Retry must not post channel=dev")
+	}
+}

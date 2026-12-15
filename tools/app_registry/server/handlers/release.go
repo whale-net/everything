@@ -198,6 +198,7 @@ func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerRelea
 		TriggeredBy:        actorFromCtx(ctx),
 		RequestedScope:     req.GetRequestedScope(),
 		DigestInput:        digestInput,
+		Dev:                anyDev(releaseTargets),
 		TemporalWorkflowID: workflowID,
 	}
 
@@ -576,6 +577,7 @@ func releaseRunToPB(run repository.ReleaseRun, targets []repository.ReleaseRunTa
 		TriggeredBy:        run.TriggeredBy,
 		RequestedScope:     run.RequestedScope,
 		ResolvedPlanJson:   string(run.ResolvedPlan),
+		Dev:                run.Dev,
 		Targets:            pbTargets,
 		TemporalWorkflowId: run.TemporalWorkflowID,
 	}
@@ -635,4 +637,14 @@ func isValidVersionSelection(sel string) bool {
 	}
 	_, err := semver.ParseRelease(sel)
 	return err == nil
+}
+
+// anyDev reports whether any target selects the dev channel.
+func anyDev(ts []release.ReleaseTarget) bool {
+	for _, t := range ts {
+		if t.Dev {
+			return true
+		}
+	}
+	return false
 }

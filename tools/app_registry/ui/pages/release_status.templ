@@ -86,6 +86,12 @@ func releaseHeaderName(rel *pb.GetReleaseResponse) string {
 	return "Release"
 }
 
+// releaseIsDev reports whether Retry should re-post channel=dev: the persisted
+// run flag, else the resolved plan for rows that predate it.
+func releaseIsDev(rel *pb.GetReleaseResponse) bool {
+	return rel.GetDev() || planHasDevFirmware(rel.GetResolvedPlanJson())
+}
+
 // planHasDevFirmware reports whether the resolved plan holds a dev firmware
 // target, so Retry re-posts channel=dev (the run response has no channel field).
 func planHasDevFirmware(planJSON string) bool {
@@ -199,7 +205,7 @@ templ releaseStatusDetail(rel *pb.GetReleaseResponse, commits map[string]BuildCo
 		<form method="post" action="/releases/trigger">
 			<input type="hidden" name="scope" value={ rel.GetRequestedScope() }/>
 			<input type="hidden" name="do" value="trigger"/>
-			if planHasDevFirmware(rel.GetResolvedPlanJson()) {
+			if releaseIsDev(rel) {
 				<input type="hidden" name="channel" value="dev"/>
 			}
 			@htmxui.Button(htmxui.ButtonWarning, htmxui.ButtonSizeMD, false, templ.Attributes{

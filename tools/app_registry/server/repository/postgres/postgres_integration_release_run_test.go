@@ -770,3 +770,34 @@ func TestReleaseRun_CreateReleaseRun_FirmwareTargetRoundTrips(t *testing.T) {
 		t.Fatalf("targets = %+v, want one firmware target", got)
 	}
 }
+
+// TestReleaseRun_DevFlagPersistedWithoutPlan proves dev round-trips through
+// Get/List with no resolved plan stored, and prod stays false.
+func TestReleaseRun_DevFlagPersistedWithoutPlan(t *testing.T) {
+	reg, _ := newTestRegistry(t)
+	tg := []repository.ReleaseRunTarget{{OwnerFullName: "fw", Kind: repository.ArtifactKindFirmware}}
+	for _, tc := range []struct {
+		wf    string
+		scope string
+		dev   bool
+	}{{"wf-dev-scope", "fw", true}, {"wf-dev-picker", "", true}, {"wf-prod", "fw", false}} {
+		run := newReleaseRun(tc.wf)
+		run.ResolvedPlan = nil
+		run.RequestedScope = tc.scope
+		run.Dev = tc.dev
+		created, _, err := createReleaseRunTx(t, reg, run, tg)
+		if err != nil {
+			t.Fatalf("%s: create: %v", tc.wf, err)
+		}
+		if created.Dev != tc.dev {
+			t.Errorf("%s: created.Dev = %v, want %v", tc.wf, created.Dev, tc.dev)
+		}
+		got, _, err := reg.ReleaseRuns().GetReleaseRun(context.Background(), created.ReleaseRunID)
+		if err != nil {
+			t.Fatalf("%s: get: %v", tc.wf, err)
+		}
+		if got.Dev != tc.dev || got.ResolvedPlan != nil {
+			t.Errorf("%s: Dev=%v plan=%s, want Dev=%v nil plan", tc.wf, got.Dev, got.ResolvedPlan, tc.dev)
+		}
+	}
+}
