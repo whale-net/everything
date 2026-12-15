@@ -1083,3 +1083,14 @@ func TestTriggerRelease_KindNormalization(t *testing.T) {
 		})
 	}
 }
+
+// TestReleaseRunTargetToPB_FirmwareKind pins the firmware kind mapping both ways.
+func TestReleaseRunTargetToPB_FirmwareKind(t *testing.T) {
+	got := releaseRunTargetToPB(repository.ReleaseRunTarget{OwnerFullName: "fw", Kind: repository.ArtifactKindFirmware})
+	if got.Kind != pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE {
+		t.Fatalf("to pb: got %s", got.Kind)
+	}
+	if k := artifactKindFromPB(got.Kind); k != repository.ArtifactKindFirmware {
+		t.Fatalf("from pb: got %q", k)
+	}
+}
