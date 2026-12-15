@@ -100,9 +100,13 @@ func (s *ArtifactServer) RecordFirmwareArtifact(ctx context.Context, req *pb.Rec
 			return derr
 		}
 
+		runID := req.WorkflowRunId
+		if runID == "" {
+			runID = fmt.Sprintf("firmware-%s-%d", appID, req.BuildNumber)
+		}
 		build, _, err := r.Builds().RecordBuild(ctx, repository.Build{
 			GitSHA:          req.GitCommit,
-			WorkflowRunID:   fmt.Sprintf("firmware-%s-%d", appID, req.BuildNumber),
+			WorkflowRunID:   runID,
 			WorkflowAttempt: 1,
 			Actor:           "firmware-publisher",
 		})

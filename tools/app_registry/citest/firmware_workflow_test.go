@@ -3,6 +3,7 @@ package citest
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -74,5 +75,40 @@ func TestReleaseFirmwareValidationPrecedesSign(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("sign job must need validate, needs=%v", sign.Needs)
+	}
+}
+
+func TestReleaseFirmwarePublishRecordsViaFirmwareOnly(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(githubDir(t), "workflows", "release-firmware.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Run string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &w); err != nil {
+		t.Fatal(err)
+	}
+	pub, ok := w.Jobs["publish"]
+	if !ok {
+		t.Fatal("no publish job")
+	}
+	var script string
+	for _, s := range pub.Steps {
+		script += s.Run + "\n"
+	}
+	for _, want := range []string{"blob upload", "firmware record", "--workflow-run-id", "--build-number"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("publish job does not run %q", want)
+		}
+	}
+	for _, bad := range []string{"release-helper", "finalize", "artifact publish", "release publish"} {
+		if strings.Contains(script, bad) {
+			t.Errorf("publish job must not use the generic path (%q)", bad)
+		}
 	}
 }
