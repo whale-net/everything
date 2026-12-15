@@ -248,3 +248,45 @@ func TestReleaseFirmwarePublishCLIPathResolves(t *testing.T) {
 		t.Errorf("artifact lands at %q but publish invokes %q", got, want)
 	}
 }
+
+// artifactRetention returns retention-days of the upload-artifact step with the given artifact name
+// ("" matches an expression-valued name such as ${{ inputs.signed_artifact }} via prefix "${{").
+func artifactRetention(t *testing.T, file, namePrefix string) int {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(githubDir(t), "workflows", file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Uses string         `yaml:"uses"`
+				With map[string]any `yaml:"with"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &w); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range w.Jobs {
+		for _, s := range j.Steps {
+			name, _ := s.With["name"].(string)
+			if strings.HasPrefix(s.Uses, "actions/upload-artifact") && strings.HasPrefix(name, namePrefix) {
+				if n, ok := s.With["retention-days"].(int); ok {
+					return n
+				}
+				t.Fatalf("%s: upload of %q has no integer retention-days", file, namePrefix)
+			}
+		}
+	}
+	t.Fatalf("%s: no upload-artifact step named %q", file, namePrefix)
+	return 0
+}
+
+func TestReleaseToolsRetentionCoversSignedArtifact(t *testing.T) {
+	tools := artifactRetention(t, "release-v2.yml", "release-tools")
+	signed := artifactRetention(t, "release-firmware.yml", "${{ inputs.signed_artifact")
+	if tools < signed {
+		t.Errorf("release-tools retention-days %d < signed-firmware %d; publish re-run needs the CLI", tools, signed)
+	}
+}
