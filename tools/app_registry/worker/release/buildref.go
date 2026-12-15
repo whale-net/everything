@@ -89,7 +89,7 @@ func resolveDispatchRef(ctx context.Context, reg repository.Registry, versions m
 
 func resolveBuildLogOwnerID(ctx context.Context, reg repository.Registry, ownerFullName string, kind repository.ArtifactKind) (string, error) {
 	switch kind {
-	case repository.ArtifactKindImage:
+	case repository.ArtifactKindImage, repository.ArtifactKindFirmware:
 		app, err := reg.Apps().GetAppByFullName(ctx, ownerFullName)
 		if err != nil {
 			return "", fmt.Errorf("resolve build ref: lookup app %s: %w", ownerFullName, err)

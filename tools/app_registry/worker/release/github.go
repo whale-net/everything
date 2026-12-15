@@ -499,6 +499,8 @@ func splitPlanTargets(versions map[string]string) (apps, charts []string, err er
 			apps = append(apps, owner)
 		case repository.ArtifactKindChart:
 			charts = append(charts, owner)
+		case repository.ArtifactKindFirmware:
+			// Firmware is built/recorded by release-firmware.yml, not the generic publish path.
 		default:
 			return nil, nil, fmt.Errorf("resolved-plan target key %q has unsupported kind %q", key, kind)
 		}
