@@ -893,7 +893,8 @@ func (r *Registry) AllocateVersion(ctx context.Context, kind repository.Artifact
 	// SAME version rather than permanently burning a version slot per
 	// attempt. Deliberately NOT allocated/publishing -- those may still be
 	// legitimately in flight from a concurrent caller.
-	if explicitVersion == "" && hasPrevious && latest.State == repository.ArtifactStateFailed {
+	// Firmware is exempt (versions only move forward; see postgres).
+	if explicitVersion == "" && hasPrevious && kind != repository.ArtifactKindFirmware && latest.State == repository.ArtifactStateFailed {
 		return &repository.VersionAllocation{Version: latest.Version, PreviousVersion: r.latestPublishedVersion(kind, owner)}, nil
 	}
 

@@ -1279,7 +1279,11 @@ func (r *artifactRepo) AllocateVersion(ctx context.Context, kind repository.Arti
 	// (ExpireStale), just with the reaper's timeout as a bound instead of
 	// being immediate. explicitVersion bypasses this entirely: an explicit
 	// request always gets exactly what it asked for, reuse or not.
-	if explicitVersion == "" && hasPrevious && curState == string(repository.ArtifactStateFailed) {
+	//
+	// Firmware is exempt: its build number is derived from the version and
+	// must exceed the recorded maximum, so a reaped dev/failed row's version
+	// is never reused -- versions only move forward.
+	if explicitVersion == "" && hasPrevious && kind != repository.ArtifactKindFirmware && curState == string(repository.ArtifactStateFailed) {
 		prevPublished, perr := r.latestPublishedVersion(ctx, ownerID, kind)
 		if perr != nil {
 			return nil, perr

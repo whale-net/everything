@@ -2667,3 +2667,73 @@ func TestGetArtifact_LatestPublished_Integration(t *testing.T) {
 		t.Fatalf("expected ErrNotFound for BeforeVersion=v1.0.0, got %v", err)
 	}
 }
+
+// allocAndReap allocates the next version for (kind, appID), backdates the
+// resulting row and runs the reaper so it ends up failed/stale.
+func allocAndReap(t *testing.T, reg *Registry, pool *pgxpool.Pool, kind repository.ArtifactKind, appID, repo string) string {
+	t.Helper()
+	ctx := context.Background()
+	alloc, err := reg.Artifacts().AllocateVersion(ctx, kind, appID, repo, "patch", "")
+	if err != nil {
+		t.Fatalf("AllocateVersion: %v", err)
+	}
+	var id string
+	if err := pool.QueryRow(ctx, `SELECT artifact_id FROM artifact WHERE owner_id=$1 AND kind=$2 AND version=$3`,
+		appID, string(kind), alloc.Version).Scan(&id); err != nil {
+		t.Fatalf("lookup allocated row: %v", err)
+	}
+	backdateStateChangedAt(t, pool, id, 2*time.Hour)
+	if _, err := reg.Artifacts().ExpireStale(ctx, time.Hour); err != nil {
+		t.Fatalf("ExpireStale: %v", err)
+	}
+	if state, _, _, _ := artifactStateRow(t, pool, id); state != "failed" {
+		t.Fatalf("expected reaped row failed, got %s", state)
+	}
+	return alloc.Version
+}
+
+// TestAllocateVersion_FirmwareNeverReusesReapedVersion: a dev firmware run
+// allocates and is reaped; the next prod firmware run must get a later
+// version (so its derived build number exceeds the recorded maximum) and
+// both rows must remain, distinct.
+func TestAllocateVersion_FirmwareNeverReusesReapedVersion(t *testing.T) {
+	reg, pool := newTestRegistry(t)
+	appID := seedApp(t, pool, "firmware", "fw-seq", "none")
+
+	devVersion := allocAndReap(t, reg, pool, repository.ArtifactKindFirmware, appID, "firmware/fw-seq")
+	if devVersion != "v0.0.1" {
+		t.Fatalf("expected first firmware allocation v0.0.1, got %q", devVersion)
+	}
+
+	prod, err := reg.Artifacts().AllocateVersion(context.Background(), repository.ArtifactKindFirmware, appID, "firmware/fw-seq", "patch", "")
+	if err != nil {
+		t.Fatalf("prod AllocateVersion: %v", err)
+	}
+	if prod.Version != "v0.0.2" {
+		t.Fatalf("expected prod firmware run to move forward to v0.0.2, got %q", prod.Version)
+	}
+
+	var n int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM artifact WHERE owner_id=$1 AND kind='firmware'`, appID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("expected 2 firmware rows (reaped + new), got %d", n)
+	}
+}
+
+// TestAllocateVersion_ImageStillReusesReapedVersion guards the unchanged
+// reuse behaviour for non-firmware kinds.
+func TestAllocateVersion_ImageStillReusesReapedVersion(t *testing.T) {
+	reg, pool := newTestRegistry(t)
+	appID := seedApp(t, pool, "acme", "img-reuse", "image")
+
+	first := allocAndReap(t, reg, pool, repository.ArtifactKindImage, appID, "acme/img-reuse")
+	again, err := reg.Artifacts().AllocateVersion(context.Background(), repository.ArtifactKindImage, appID, "acme/img-reuse", "patch", "")
+	if err != nil {
+		t.Fatalf("AllocateVersion: %v", err)
+	}
+	if again.Version != first {
+		t.Fatalf("expected image reuse of %q, got %q", first, again.Version)
+	}
+}
