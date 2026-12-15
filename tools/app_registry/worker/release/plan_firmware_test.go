@@ -46,7 +46,7 @@ func seedProvenance(t *testing.T, repo *fake.Registry, appID string, build int64
 	require.NoError(t, repo.Artifacts().InsertFirmwareProvenance(context.Background(), repository.FirmwareProvenance{ArtifactID: art.ArtifactID, AppID: appID, BuildNumber: build, ImageSHA256: art.ArtifactID}))
 }
 
-func seedRunWithPlan(t *testing.T, repo *fake.Registry, state repository.ReleaseRunTargetState, f PlanFirmware) {
+func seedRunWithPlan(t *testing.T, repo *fake.Registry, state repository.ReleaseRunTargetState, f PlanFirmware) string {
 	t.Helper()
 	run, ts := createTestReleaseRun(t, repo, []repository.ReleaseRunTarget{{OwnerFullName: fwApp, Kind: repository.ArtifactKindFirmware}})
 	raw, err := json.Marshal(map[string]any{"firmware": []PlanFirmware{f}})
@@ -59,6 +59,7 @@ func seedRunWithPlan(t *testing.T, repo *fake.Registry, state repository.Release
 	for _, st := range path {
 		require.NoError(t, repo.ReleaseRuns().UpdateTargetState(context.Background(), ts[0].ReleaseRunTargetID, st, "", ""))
 	}
+	return run.ReleaseRunID
 }
 
 func TestResolvePlan_FirmwareInResolvedPlanOnly(t *testing.T) {
@@ -113,10 +114,25 @@ func TestResolvePlan_FirmwareNumberAtOrBelowInFlightRunFails(t *testing.T) {
 
 func TestResolvePlan_FirmwareRerunOfMaximumHolderPasses(t *testing.T) {
 	a, repo, _ := fwFixture(t, "v1.2.3")
-	seedRunWithPlan(t, repo, repository.ReleaseRunTargetStateFailed, PlanFirmware{App: fwApp, Version: "v1.2.3", BuildNumber: 1_002_003})
-	plan, err := runResolvePlan(t, a, fwTargets(false))
+	runID := seedRunWithPlan(t, repo, repository.ReleaseRunTargetStateFailed, PlanFirmware{App: fwApp, Version: "v1.2.3", BuildNumber: 1_002_003})
+	targets := fwTargets(false)
+	targets[0].ReleaseRunID = runID
+	plan, err := runResolvePlan(t, a, targets)
 	require.NoError(t, err)
 	require.Equal(t, uint32(1_002_003), plan.Firmware[0].BuildNumber)
+}
+
+func TestResolvePlan_FirmwareNewRunAtHeldNumberFails(t *testing.T) {
+	a, repo, _ := fwFixture(t, "v1.2.3")
+	seedRunWithPlan(t, repo, repository.ReleaseRunTargetStateFailed, PlanFirmware{App: fwApp, Version: "v1.2.3", BuildNumber: 1_002_003})
+	for _, id := range []string{"", "some-other-run"} {
+		targets := fwTargets(false)
+		targets[0].ReleaseRunID = id
+		_, err := runResolvePlan(t, a, targets)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "recorded maximum")
+		require.Contains(t, err.Error(), "re-run the run holding")
+	}
 }
 
 func TestResolvePlan_DevNumberNeverRaisesProdMaximum(t *testing.T) {

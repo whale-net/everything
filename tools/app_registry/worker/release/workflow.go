@@ -107,6 +107,9 @@ type ReleaseTarget struct {
 	// HardwareTarget is a FIRMWARE target's discovered hardware_target,
 	// carried into the resolved plan verbatim.
 	HardwareTarget string `json:",omitempty"`
+	// ReleaseRunID is the run this target belongs to; the firmware build
+	// number ratchet exempts only the run already holding the number.
+	ReleaseRunID string `json:",omitempty"`
 }
 
 // key returns the same "<kind>:<owner>" identity repository.TargetKey uses

@@ -215,6 +215,9 @@ func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerRelea
 	// just created are real regardless of whether the workflow start below
 	// succeeds, so this fires unconditionally on that success -- not
 	// gated on s.temporal's outcome.
+	for i := range releaseTargets {
+		releaseTargets[i].ReleaseRunID = created.ReleaseRunID
+	}
 	if s.pub != nil {
 		s.pub.PublishReleaseRun(ctx, created.ReleaseRunID, "release_target_queued", "pending")
 	}
