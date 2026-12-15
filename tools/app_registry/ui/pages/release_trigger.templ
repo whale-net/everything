@@ -174,6 +174,13 @@ type ReleaseTriggerViewState struct {
 	// operator's in-progress selection.
 	Selected map[string]bool
 
+	// FirmwareApps is the set of firmware-app full names in the catalog;
+	// FirmwareInScope is true when a resolved target is one of them, and
+	// Channel ("prod" default | "dev") is the chosen release channel.
+	FirmwareApps    map[string]bool
+	FirmwareInScope bool
+	Channel         string
+
 	// Digest (optional) still pins the target to a pre-existing digest
 	// instead of building fresh (FR2) -- only meaningful once the picker
 	// resolves to exactly one target, same rule as before.
@@ -367,6 +374,9 @@ templ releaseDraftBody(s ReleaseTriggerViewState) {
 			}
 			<input type="hidden" name="digest" value={ s.Digest }/>
 			<input type="hidden" name="do" value="trigger"/>
+			if s.FirmwareInScope {
+				@releaseChannelControl(s.Channel)
+			}
 			<table class="table table-sm">
 				<thead>
 					<tr>
@@ -390,6 +400,21 @@ templ releaseDraftBody(s ReleaseTriggerViewState) {
 			</div>
 		</form>
 	}
+}
+
+// releaseChannelControl is shown only when a firmware app is in scope.
+templ releaseChannelControl(channel string) {
+	<fieldset class="mb-4">
+		<legend class="font-semibold text-sm mb-1">Firmware channel</legend>
+		<label class="label cursor-pointer justify-start gap-2">
+			<input type="radio" name="channel" value="prod" class="radio radio-sm" checked?={ channel != "dev" }/>
+			<span class="label-text">Prod (default) — signed after approval and recorded</span>
+		</label>
+		<label class="label cursor-pointer justify-start gap-2">
+			<input type="radio" name="channel" value="dev" class="radio radio-sm" checked?={ channel == "dev" }/>
+			<span class="label-text">Dev — built only; not signed or recorded, and never promotable</span>
+		</label>
+	</fieldset>
 }
 
 // releaseDraftRow's commit param is the digest-pinned target's resolved
