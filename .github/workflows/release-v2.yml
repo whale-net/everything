@@ -121,6 +121,9 @@ jobs:
   # When prebuilt releases exist and use_source_tools is false, this job completes in seconds.
   # If prebuilt releases do not exist or use_source_tools is true, this builds the tools ONCE
   # via Bazel and uploads them as a workflow artifact for all downstream jobs to reuse.
+  # Repo variable RELEASE_TOOLS_FORCE_SOURCE=true also forces the source build, for
+  # registry-dispatched runs that cannot pass use_source_tools (e.g. when the published
+  # tools predate a metadata change the repo now contains).
   build-release-tools:
     name: Build Release Tools
     runs-on: ubuntu-latest
@@ -145,7 +148,7 @@ jobs:
           ref: ${{ github.event.inputs.build_ref || github.sha }}
 
       - name: App Registry Auth
-        if: inputs.use_source_tools != true && github.event.inputs.use_source_tools != 'true'
+        if: inputs.use_source_tools != true && github.event.inputs.use_source_tools != 'true' && vars.RELEASE_TOOLS_FORCE_SOURCE != 'true'
         continue-on-error: true
         uses: ./.github/actions/app-registry-auth
         with:
@@ -165,7 +168,7 @@ jobs:
       # original fast-path-by-default behavior.
       - name: Acquire release tools (published)
         id: acquire-published
-        if: inputs.use_source_tools != true && github.event.inputs.use_source_tools != 'true'
+        if: inputs.use_source_tools != true && github.event.inputs.use_source_tools != 'true' && vars.RELEASE_TOOLS_FORCE_SOURCE != 'true'
         continue-on-error: true
         uses: ./.github/actions/download-release-tools
         with:
