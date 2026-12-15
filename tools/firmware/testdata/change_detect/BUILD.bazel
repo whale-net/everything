@@ -1,0 +1,28 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load("//tools/bazel:esp32.bzl", "firmware_change_detect_srcs")
+
+# Stand-in for an esp32_firmware: lib -> elf, with a host-analyzable provenance target.
+cc_library(
+    name = "fake_lib",
+    srcs = ["fake_lib.cc"],
+)
+
+cc_binary(
+    name = "fake_elf",
+    srcs = ["fake_main.cc"],
+    deps = [":fake_lib"],
+)
+
+genrule(
+    name = "fake_provenance",
+    srcs = ["fake_main.cc"] + firmware_change_detect_srcs(":fake_elf"),
+    outs = ["fake.provenance.json"],
+    cmd = "echo '{}' > $@",
+)
+
+genquery(
+    name = "lib_source_rdeps",
+    expression = "rdeps(//tools/firmware/testdata/change_detect:fake_provenance, //tools/firmware/testdata/change_detect:fake_lib.cc)",
+    scope = [":fake_provenance"],
+    visibility = ["//tools/firmware:__pkg__"],
+)
