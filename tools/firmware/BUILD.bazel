@@ -141,3 +141,19 @@ py_test(
     ],
     deps = [":trust_anchor_marker_lib"],
 )
+
+# Change detection: which app_metadata targets does rdeps reach from a source?
+genquery(
+    name = "image_app_rdeps",
+    expression = "rdeps(//demo/hello_go:hello-go_metadata, //libs/go:go)",
+    scope = ["//demo/hello_go:hello-go_metadata"],
+)
+
+sh_test(
+    name = "change_detect_test",
+    srcs = ["change_detect_test.sh"],
+    data = [
+        "//tools/firmware/testdata/change_detect:lib_source_rdeps",
+        ":image_app_rdeps",
+    ],
+)

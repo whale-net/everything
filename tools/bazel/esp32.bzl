@@ -29,6 +29,16 @@ ESP32_COMPAT = [
     "//tools/firmware:cpu_xtensa",
 ]
 
+def firmware_change_detect_srcs(elf):
+    """Edge from a host-built target to the ESP32 ELF so rdeps from firmware sources reaches it.
+
+    Only active on the xtensa platform; host builds keep the ELF out of the graph.
+    """
+    return select({
+        "//tools/firmware:cpu_xtensa": [elf],
+        "//conditions:default": [],
+    })
+
 def esp32_firmware(name, srcs, deps = [], copts = [], hardware_target = None, build_number = 0, flash_config = None, flash_name = "flash", reenrol_name = None, identity_generator = None, identity_data = [], **kwargs):
     """Creates {name}_lib, {name}_elf, {name}_bin, {name}_merged_bin, and :flash targets.
 
@@ -201,7 +211,7 @@ def esp32_firmware(name, srcs, deps = [], copts = [], hardware_target = None, bu
         srcs = [
             "//firmware/network:trust_anchors.cc",
             "//firmware/network:signing_keys.cc",
-        ],
+        ] + firmware_change_detect_srcs(":" + name + "_elf"),
         outs = [name + ".provenance.json"],
         cmd = " ".join([
             "$(location //tools/firmware:provenance)",
