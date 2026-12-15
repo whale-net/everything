@@ -283,3 +283,15 @@ func TestListFirmwareArtifacts_DevRowsDoNotShortenPages(t *testing.T) {
 		t.Fatalf("page 2 = %v token %q", r.Firmware, r.NextPageToken)
 	}
 }
+
+func TestRecordFirmwareArtifact_LinksWorkflowRun(t *testing.T) {
+	srv := newFirmwareServer(t)
+	req := fwReq(9, "bb")
+	req.WorkflowRunId = "run-4242"
+	if _, err := srv.RecordFirmwareArtifact(ctxWithRoles(auth.RoleFirmwarePublisher), req); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := srv.repo.Builds().GetBuildByWorkflowRun(authedCtx(), "run-4242", 1); err != nil || b.GitSHA != "abc" {
+		t.Fatalf("build for workflow run not linked: %v %v", b, err)
+	}
+}

@@ -155,6 +155,9 @@ message RecordFirmwareArtifactRequest {
   string image_sha256 = 10;
   string storage_bucket = 11;
   string storage_key = 12;
+  // CI workflow run that signed and recorded the image; links the record to
+  // its release run's build. Empty falls back to a per-build synthetic id.
+  string workflow_run_id = 13;
 }
 
 message RecordFirmwareArtifactResponse {

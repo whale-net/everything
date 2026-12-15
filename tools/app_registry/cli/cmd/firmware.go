@@ -46,6 +46,7 @@ func newFirmwareRecordCmd() *cobra.Command {
 	f.StringVar(&req.ImageSha256, "image-sha256", "", "Bare-hex sha256 of the image")
 	f.StringVar(&req.StorageBucket, "storage-bucket", "", "Bucket holding the CAS object")
 	f.StringVar(&req.StorageKey, "storage-key", "", "CAS object key")
+	f.StringVar(&req.WorkflowRunId, "workflow-run-id", "", "CI workflow run id linking the record to its release run")
 	return c
 }
 
