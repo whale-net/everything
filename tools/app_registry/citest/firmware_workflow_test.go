@@ -166,3 +166,29 @@ func TestReleaseFirmwareRerunReusesSignedArtifact(t *testing.T) {
 		t.Error("publish lacks the expired-artifact failure step")
 	}
 }
+
+func TestReleaseFirmwareEmptyBucketNamesRepoVariable(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(githubDir(t), "workflows", "release-firmware.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Run string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &w); err != nil {
+		t.Fatal(err)
+	}
+	ok := false
+	for _, s := range w.Jobs["validate"].Steps {
+		if strings.Contains(s.Run, "storage_bucket is empty") && strings.Contains(s.Run, "APP_REGISTRY_FIRMWARE_BUCKET") {
+			ok = true
+		}
+	}
+	if !ok {
+		t.Error("validate empty-bucket failure must name APP_REGISTRY_FIRMWARE_BUCKET")
+	}
+}
