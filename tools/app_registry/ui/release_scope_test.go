@@ -455,3 +455,21 @@ func TestResolveSelectedTargets_NoSelections_IsRejected(t *testing.T) {
 		t.Fatal("expected an error when nothing is selected, got nil")
 	}
 }
+
+// The UI sends IMAGE for every app type (firmware included); the server
+// normalizes firmware by AppType.
+func TestTargetsFromAppsAndCharts_AppsAlwaysImageKind(t *testing.T) {
+	var apps []*pb.App
+	for _, at := range []string{"service", "worker", "cli", "binary", "firmware"} {
+		apps = append(apps, &pb.App{FullName: "demo-" + at, AppType: at})
+	}
+	for _, tgt := range targetsFromAppsAndCharts(apps, []*pb.Chart{{FullName: "demo-chart"}}) {
+		want := pb.ArtifactKind_ARTIFACT_KIND_IMAGE
+		if tgt.GetOwnerFullName() == "demo-chart" {
+			want = pb.ArtifactKind_ARTIFACT_KIND_CHART
+		}
+		if tgt.GetKind() != want {
+			t.Errorf("%s: kind %v, want %v", tgt.GetOwnerFullName(), tgt.GetKind(), want)
+		}
+	}
+}
