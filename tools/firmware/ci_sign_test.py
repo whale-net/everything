@@ -25,15 +25,19 @@ class CiSignTest(unittest.TestCase):
             f.write(b"payload" * 100)
         self.dst = os.path.join(self.d, "out.bin")
         self.prov = os.path.join(self.d, "p.json")
+        self.write_sidecar("provenance.json", {})
         self.env = {"SIGNING_KEY": self.key, "BUILD_NUMBER": "42",
                     "HARDWARE_TARGET": "esp32-elegoo", "CHANNEL": "prod"}
+
+    def write_sidecar(self, name, body):
+        with open(os.path.join(self.d, name), "w") as f:
+            json.dump(body, f)
 
     def run_wrapper(self, **over):
         ci_sign.main([self.src, self.dst, self.prov], {**self.env, **over})
 
     def test_signs_and_writes_provenance(self):
-        with open(os.path.join(self.d, "build.provenance.json"), "w") as f:
-            json.dump({"trust_anchor_marker": "abc"}, f)
+        self.write_sidecar("provenance.json", {"trust_anchor_marker": "abc"})
         self.run_wrapper()
         img = open(self.dst, "rb").read()
         self.assertEqual(img[:4], b"LOTA")
@@ -59,6 +63,18 @@ class CiSignTest(unittest.TestCase):
                        check=True, stdout=subprocess.DEVNULL)
         self.assertEqual(json.load(open(self.prov))["key_slot_id"], "1")
         self.assertNotIn("trust_anchor_marker", json.load(open(self.prov)))
+
+    def test_legacy_sidecar_name_accepted(self):
+        os.unlink(os.path.join(self.d, "provenance.json"))
+        self.write_sidecar("build.provenance.json", {"trust_anchor_marker": "old"})
+        self.run_wrapper()
+        self.assertEqual(json.load(open(self.prov))["trust_anchor_marker"], "old")
+
+    def test_missing_sidecar_errors_clearly(self):
+        os.unlink(os.path.join(self.d, "provenance.json"))
+        with self.assertRaises(SystemExit) as cm:
+            self.run_wrapper()
+        self.assertIn("provenance sidecar not found", str(cm.exception))
 
     def test_refuses_dev_and_missing_key(self):
         with self.assertRaises(SystemExit):

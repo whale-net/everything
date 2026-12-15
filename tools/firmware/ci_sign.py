@@ -5,8 +5,9 @@
 
 Env: SIGNING_KEY (PEM text), BUILD_NUMBER, HARDWARE_TARGET, CHANNEL (prod only),
 KEY_SLOT (default 0). The key is written to a mode-600 temp file removed on
-exit and is never printed. If a `build.provenance.json` sidecar sits next to
-UNSIGNED_IN, its trust_anchor_marker is copied into the output provenance.
+exit and is never printed. A provenance sidecar must sit next to UNSIGNED_IN (`provenance.json` as
+written by release_helper build-firmware, or legacy `build.provenance.json`);
+its trust_anchor_marker is copied into the output provenance.
 """
 
 import hashlib
@@ -18,7 +19,8 @@ import tempfile
 
 SIG_LEN_OFFSET = 80
 SIGN_IMAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sign_image.py")
-SIDECAR = "build.provenance.json"
+# build-firmware writes provenance.json; the legacy name is accepted as fallback.
+SIDECARS = ("provenance.json", "build.provenance.json")
 
 
 def signature_digest(image):
@@ -63,12 +65,16 @@ def main(argv, env):
 
     with open(dst, "rb") as f:
         prov = {"signature_digest": signature_digest(f.read()), "key_slot_id": slot}
-    sidecar = os.path.join(os.path.dirname(os.path.abspath(src)), SIDECAR)
-    if os.path.exists(sidecar):
-        with open(sidecar) as f:
-            marker = json.load(f).get("trust_anchor_marker")
-        if marker:
-            prov["trust_anchor_marker"] = marker
+    src_dir = os.path.dirname(os.path.abspath(src))
+    sidecar = next((p for p in (os.path.join(src_dir, n) for n in SIDECARS)
+                    if os.path.exists(p)), None)
+    if sidecar is None:
+        sys.exit("ci_sign: provenance sidecar not found next to %s (looked for %s)"
+                 % (src, ", ".join(SIDECARS)))
+    with open(sidecar) as f:
+        marker = json.load(f).get("trust_anchor_marker")
+    if marker:
+        prov["trust_anchor_marker"] = marker
     with open(prov_out, "w") as f:
         json.dump(prov, f, indent=2, sort_keys=True)
         f.write("\n")
