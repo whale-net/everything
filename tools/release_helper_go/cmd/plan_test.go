@@ -1631,3 +1631,34 @@ func TestBuildPlanResultBinaries(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanCmd_FromResolvedPlanEmitsFirmwareMatrix(t *testing.T) {
+	plan := `{"matrix":{"include":[]},"apps":[],"versions":{},"event_type":"workflow_dispatch","firmware":[` +
+		`{"app":"leaflab-sensorboard","kind":"FIRMWARE","version":"v1.2.3","build_number":1002003,"hardware_target":"esp32","dev":true}]}`
+	out, stderr, err := runTest([]string{"plan", "--format", "github", "--from-resolved-plan", plan})
+	if err != nil {
+		t.Fatalf("unexpected error: %v (stderr: %s)", err, stderr)
+	}
+	var line string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "firmware_matrix=") {
+			line = strings.TrimPrefix(l, "firmware_matrix=")
+		}
+	}
+	for _, want := range []string{`"domain":"leaflab"`, `"app":"sensorboard"`, `"build_number":1002003`, `"channel":"dev"`, `"hardware_target":"esp32"`} {
+		if !strings.Contains(line, want) {
+			t.Errorf("firmware_matrix %q missing %s", line, want)
+		}
+	}
+}
+
+func TestPlanCmd_NoFirmwareEmitsNoFirmwareMatrix(t *testing.T) {
+	plan := `{"matrix":{"include":[]},"apps":[],"versions":{},"event_type":"workflow_dispatch"}`
+	out, _, err := runTest([]string{"plan", "--format", "github", "--from-resolved-plan", plan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "firmware_matrix=") {
+		t.Errorf("unexpected firmware_matrix output: %s", out)
+	}
+}
