@@ -331,3 +331,50 @@ func TestActivities_DispatchBuild_AppVersions_OmittedWhenNoImageTargets(t *testi
 	_, ok := sawInputs["app_versions"]
 	require.False(t, ok, "expected no app_versions input for a chart-only batch, got %v", sawInputs["app_versions"])
 }
+
+// dispatchFirmwarePlan runs DispatchBuild against a plan and returns the
+// dispatched inputs.
+func dispatchFirmwarePlan(t *testing.T, versions map[string]string) map[string]any {
+	t.Helper()
+	var sawInputs map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("/app/installations/1/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"token":"ghs_test"}`))
+	})
+	mux.HandleFunc("/repos/whale-net/everything/actions/workflows/release-v2.yml/dispatches", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		sawInputs, _ = body["inputs"].(map[string]any)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/repos/whale-net/everything/actions/workflows/release-v2.yml/runs", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"workflow_runs":[{"id":99,"html_url":"https://example/99","created_at":"` + time.Now().UTC().Format(time.RFC3339) + `"}]}`))
+	})
+	repo := newTestRegistry(t)
+	seedApp(t, repo, "demo", "widget")
+	_, err := repo.Reconcile(context.Background(), []*appmetapb.AppManifest{
+		{Domain: "leaflab", Name: "sensorboard", AppType: "firmware", HardwareTarget: "esp32-s3", DeployUnit: appmetapb.DeployUnit_DEPLOY_UNIT_NONE},
+	}, nil, repository.ReconcileSource{DiscoveredAt: 2}, false)
+	require.NoError(t, err)
+
+	a := &Activities{GitHub: newTestDispatcher(t, mux), Registry: repo}
+	ref, err := a.DispatchBuild(context.Background(), ResolvedPlan{ReleaseRunID: "release-run-1", Versions: versions}, nil)
+	require.NoError(t, err)
+	require.Equal(t, "99", ref.RunID)
+	return sawInputs
+}
+
+func TestActivities_DispatchBuild_FirmwareOnly_Dispatches(t *testing.T) {
+	inputs := dispatchFirmwarePlan(t, map[string]string{"firmware:leaflab-sensorboard": "v1.2.3"})
+	require.Equal(t, "v1.2.3", inputs["version"])
+	require.Empty(t, inputs["apps"])
+}
+
+func TestActivities_DispatchBuild_FirmwareAndImage_DispatchesImageOnly(t *testing.T) {
+	inputs := dispatchFirmwarePlan(t, map[string]string{
+		"firmware:leaflab-sensorboard": "v1.2.3",
+		"image:demo-widget":            "v1.2.3",
+	})
+	require.Equal(t, "demo-widget", inputs["apps"])
+}

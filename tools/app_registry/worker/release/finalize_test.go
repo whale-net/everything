@@ -1434,3 +1434,60 @@ func TestPublishPlanBinaries_UnchangedRebuild_ReusesPublishedVersion(t *testing.
 		require.Equal(t, "v1.0.0", targets["image:tools-cli"].EffectiveVersion, v)
 	}
 }
+
+// finalizeFirmwareFixture returns activities with a fake release-helper and a
+// registry holding the image app and a firmware app.
+func finalizeFirmwareFixture(t *testing.T, mux *http.ServeMux) (*Activities, *fake.Registry) {
+	t.Helper()
+	repo := newTestRegistry(t)
+	_, err := repo.Reconcile(context.Background(), []*appmetapb.AppManifest{
+		{Domain: "demo", Name: "widget", DeployUnit: appmetapb.DeployUnit_DEPLOY_UNIT_IMAGE},
+		{Domain: "leaflab", Name: "sensorboard", AppType: "firmware", HardwareTarget: "esp32-s3", DeployUnit: appmetapb.DeployUnit_DEPLOY_UNIT_NONE},
+	}, nil, repository.ReconcileSource{DiscoveredAt: 1}, false)
+	require.NoError(t, err)
+	bin := filepath.Join(t.TempDir(), "fake-release-helper-go")
+	require.NoError(t, os.WriteFile(bin, fakeFinalizeAppScript(), 0o755))
+	return &Activities{Registry: repo, GitHub: newTestDispatcher(t, mux), PlanBinaryPath: bin, GHCRToken: "test-ghcr-token"}, repo
+}
+
+func finalizeMux(artifacts string, zip []byte) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/app/installations/1/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"token":"ghs_test"}`))
+	})
+	mux.HandleFunc("/repos/whale-net/everything/actions/runs/42/artifacts", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(artifacts))
+	})
+	mux.HandleFunc("/repos/whale-net/everything/actions/artifacts/7/zip", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(zip)
+	})
+	return mux
+}
+
+// A firmware-only batch has no apps or charts, so no build-manifest is needed.
+func TestActivities_FinalizePublish_FirmwareOnly_NoManifestGuardError(t *testing.T) {
+	a, _ := finalizeFirmwareFixture(t, finalizeMux(`{"artifacts":[]}`, nil))
+	plan := ResolvedPlan{ReleaseRunID: "release-run-1", Versions: map[string]string{"firmware:leaflab-sensorboard": "v1.2.3"}}
+	result, err := runFinalizePublish(t, a, plan, BuildRef{ReleaseRunID: "release-run-1", RunID: "42"})
+	require.NoError(t, err)
+	require.True(t, result.Succeeded, "detail: %s", result.Detail)
+}
+
+// A mixed batch finalizes only the image target; firmware is left to its own workflow.
+func TestActivities_FinalizePublish_FirmwareAndImage_FinalizesImageOnly(t *testing.T) {
+	appManifest := `{"domain":"demo","app":"widget","full_name":"demo-widget","repository":"ghcr.io/whale-net/demo-widget","digest":"sha256:aaa"}`
+	mux := finalizeMux(`{"artifacts":[{"id":7,"name":"build-manifest","expired":false}]}`, zipDir(t, map[string]string{"demo-widget.json": appManifest}))
+	a, repo := finalizeFirmwareFixture(t, mux)
+	plan := ResolvedPlan{ReleaseRunID: "release-run-1", Versions: map[string]string{
+		"firmware:leaflab-sensorboard": "v1.2.3",
+		"image:demo-widget":            "v1.2.3",
+	}}
+	result, err := runFinalizePublish(t, a, plan, BuildRef{ReleaseRunID: "release-run-1", RunID: "42"})
+	require.NoError(t, err)
+	require.True(t, result.Succeeded, "detail: %s", result.Detail)
+	_, ok := result.Targets["firmware:leaflab-sensorboard"]
+	require.False(t, ok, "firmware must not be finalized by the generic path")
+	_, err = repo.Artifacts().GetArtifact(context.Background(), repository.ArtifactLookup{OwnerFullName: "leaflab-sensorboard", Kind: repository.ArtifactKindFirmware, LatestPublished: true})
+	require.Error(t, err)
+}
