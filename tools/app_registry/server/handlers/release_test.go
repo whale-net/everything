@@ -972,10 +972,15 @@ func TestTriggerRelease_FirmwareDevMapsToReleaseTarget(t *testing.T) {
 	for _, dev := range []bool{true, false} {
 		tc := &startCapturingTemporal{}
 		srv := NewReleaseServer(fake.New(), tc, nil)
-		_, err := srv.TriggerRelease(authedCtx(), triggerReq("demo",
+		resp, err := srv.TriggerRelease(authedCtx(), triggerReq("",
 			&pb.ReleaseTargetInput{OwnerFullName: "leaflab-sensorboard", Kind: pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE, Dev: dev}))
 		if err != nil {
 			t.Fatalf("dev=%v: TriggerRelease: %v", dev, err)
+		}
+		// The flag is persisted at trigger time (no plan stored yet) for Retry.
+		got, err := srv.GetRelease(authedCtx(), &pb.GetReleaseRequest{ReleaseRunId: resp.GetReleaseRunId()})
+		if err != nil || got.GetDev() != dev || got.GetResolvedPlanJson() != "" {
+			t.Fatalf("dev=%v: GetRelease dev=%v plan=%q err=%v", dev, got.GetDev(), got.GetResolvedPlanJson(), err)
 		}
 		if len(tc.inputs) != 1 || len(tc.inputs[0].Targets) != 1 {
 			t.Fatalf("dev=%v: expected one started workflow with one target, got %+v", dev, tc.inputs)

@@ -116,6 +116,8 @@ message GetReleaseResponse {
   string resolved_plan_json = 4;
   repeated ReleaseRunTarget targets = 5;
   string temporal_workflow_id = 6;
+  // dev is true when the run was triggered on the dev firmware channel.
+  bool dev = 7;
 }
 
 // ListReleasesRequest scopes to one owner's release history -- NFR4:
