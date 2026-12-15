@@ -121,10 +121,9 @@ func filterChartsExcludingDomain(charts []*pb.Chart, domain string) []*pb.Chart 
 // (server/handlers/release.go only accepts IMAGE/CHART), hiding release
 // support that already exists end to end.
 //
-// Firmware apps have no equivalent downstream support (no Firmware case in
-// ResolvePlan, no firmware handling in finalize.go) and none are currently
-// registered; if one ever is, ResolvePlan's default case reports it as an
-// unsupported target kind.
+// Firmware apps are sent as IMAGE too: TriggerRelease normalizes an IMAGE
+// target to FIRMWARE server-side from the app's AppType, and ResolvePlan has
+// a FIRMWARE case.
 func targetsFromAppsAndCharts(apps []*pb.App, charts []*pb.Chart) []*pb.ReleaseTargetInput {
 	targets := make([]*pb.ReleaseTargetInput, 0, len(apps)+len(charts))
 	for _, a := range apps {
