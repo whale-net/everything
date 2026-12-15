@@ -518,7 +518,7 @@ and takes `trust_anchor_marker` from the sidecar next to the image. Prod images
 only install on boards already carrying the prod public keys (USB or dev-OTA).
 
 **Signed artifact retention and re-runs.** The sign job uploads
-`signed-firmware-<build_number>` with `retention-days: 14`. The publish job only
+`signed-firmware-<domain>-<app>-<build_number>` (per app, so two firmware apps sharing a build number do not collide) with `retention-days: 14`. The publish job only
 downloads it, so after a publish failure, "Re-run failed jobs" on that run in
 GitHub reuses the signed artifact: no re-sign and no new Environment approval.
 If the artifact has expired (after 14 days) publish fails with a message saying

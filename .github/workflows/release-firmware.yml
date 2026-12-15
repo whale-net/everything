@@ -1,7 +1,7 @@
 # Reusable workflow: sign a firmware image in a protected Environment, then
 # upload it to registry CAS and record it. Signing keys live only in the
 # `firmware-signing` Environment; the registry never signs or holds keys.
-# Re-running only the failed jobs reuses the signed-firmware artifact, so a
+# Re-running only the failed jobs reuses the signed artifact, so a
 # record failure never re-signs or re-prompts Environment approval.
 # Live behaviour (protected Environment, real signing, registry calls) is
 # unverified: only YAML validity and CLI invocations are tested (citest).
@@ -26,6 +26,10 @@ on:
         required: true
       image_artifact:
         description: 'Workflow artifact holding the unsigned image (image.bin)'
+        type: string
+        required: true
+      signed_artifact:
+        description: 'Workflow artifact name for the signed image: signed-firmware-<domain>-<app>-<build_number>'
         type: string
         required: true
       hardware_target:
@@ -147,7 +151,7 @@ jobs:
           "$SIGN_COMMAND" unsigned/image.bin signed/image.bin signed/provenance.json
       - uses: actions/upload-artifact@v7
         with:
-          name: signed-firmware-${{ inputs.build_number }}
+          name: ${{ inputs.signed_artifact }}
           path: signed/
           if-no-files-found: error
           retention-days: 14
@@ -168,12 +172,12 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
-          name: signed-firmware-${{ inputs.build_number }}
+          name: ${{ inputs.signed_artifact }}
           path: signed
       - name: Fail if signed artifact expired
         if: steps.download_signed.outcome == 'failure'
         run: |
-          echo "::error::The signed-firmware-${{ inputs.build_number }} artifact has expired or is missing (retention 14 days). It cannot be re-signed here; a new release run is required."
+          echo "::error::The ${{ inputs.signed_artifact }} artifact has expired or is missing (retention 14 days). It cannot be re-signed here; a new release run is required."
           exit 1
       - uses: actions/download-artifact@v8
         with:
