@@ -566,6 +566,10 @@ type PromotionEvent struct {
 	TemporalWorkflowID string
 	TemporalRunID      string
 	OccurredAt         time.Time
+	// AcknowledgeAntiRollback/AcknowledgedBy record an operator's explicit
+	// consent to promote a firmware build below the prod ratchet (migration 035).
+	AcknowledgeAntiRollback bool
+	AcknowledgedBy          string
 }
 
 // PromotionSyncEvent is the append-only ArgoCD sync/health observation log
