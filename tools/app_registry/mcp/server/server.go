@@ -38,6 +38,7 @@ func registerTools(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, confi
 	registerGetRelease(srv, reg, uiBaseURL)
 	registerTriggerRelease(srv, reg, uiBaseURL, confirmer)
 	registerRollback(srv, reg, uiBaseURL, confirmer)
+	registerGetReleaseFailureLogs(srv, reg, uiBaseURL)
 	registerPromote(srv, reg, uiBaseURL, confirmer)
 	registerGetPromotion(srv, reg, uiBaseURL)
 	registerGetConsequenceReport(srv, reg, uiBaseURL)
