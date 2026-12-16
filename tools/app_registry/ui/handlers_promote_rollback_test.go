@@ -1082,3 +1082,28 @@ func TestPromote_DevBelowRatchetWarningRendered(t *testing.T) {
 		t.Fatalf("expected inline warning (200), got %d: %s", code, body)
 	}
 }
+
+type firmwarePickerClient struct {
+	*fakeArtifactClient
+	fw    *pb.ListFirmwareArtifactsResponse
+	calls int
+}
+
+func (f *firmwarePickerClient) ListFirmwareArtifacts(ctx context.Context, in *pb.ListFirmwareArtifactsRequest, opts ...grpc.CallOption) (*pb.ListFirmwareArtifactsResponse, error) {
+	f.calls++
+	return f.fw, nil
+}
+
+func TestPromote_FirmwarePickerUsesListFirmwareArtifacts(t *testing.T) {
+	art := &firmwarePickerClient{
+		fakeArtifactClient: &fakeArtifactClient{},
+		fw: &pb.ListFirmwareArtifactsResponse{Firmware: []*pb.FirmwareArtifact{
+			{Artifact: &pb.Artifact{ArtifactId: "fw-art-7", Version: "b7"}, BuildNumber: 7},
+		}},
+	}
+	app := newPromoteTestApp(&fakeEnvironmentClient{}, art, &fakePromotionClient{})
+	code, body := getPromote(t, app, "leaflab/sensor", "firmware", "dev")
+	if code != http.StatusOK || art.calls != 1 || !strings.Contains(body, "fw-art-7") {
+		t.Fatalf("code=%d calls=%d body=%s", code, art.calls, body)
+	}
+}

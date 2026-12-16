@@ -84,6 +84,20 @@ func promoteFingerprint(owner, kind, envKey, artifactID string, overrideAck bool
 // unfiltered call — inspecting the first row's Promotability, which speaks
 // for the whole owner — when that comes back empty.
 func loadPromoteCandidates(ctx context.Context, registry *RegistryClient, owner string, kind pb.ArtifactKind) (candidates []*pb.Artifact, requireOverride, notPromotable, noArtifacts bool, err error) {
+	if kind == pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE {
+		// Firmware builds are listed from the firmware table, which only holds
+		// recorded (signed) builds; every one is promotable.
+		fwResp, err := registry.Artifact.ListFirmwareArtifacts(ctx, &pb.ListFirmwareArtifactsRequest{Owner: owner})
+		if err != nil {
+			return nil, false, false, false, err
+		}
+		for _, fw := range fwResp.GetFirmware() {
+			if a := fw.GetArtifact(); a != nil {
+				candidates = append(candidates, a)
+			}
+		}
+		return candidates, false, false, len(candidates) == 0, nil
+	}
 	promResp, err := registry.Artifact.ListArtifacts(ctx, &pb.ListArtifactsRequest{
 		OwnerFullName:  owner,
 		Kind:           kind,
