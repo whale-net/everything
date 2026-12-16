@@ -185,6 +185,7 @@ returns the caller's subject and confirms the registry accepts their token.
 ```bash
 bazel build //tools/app_registry/mcp/...
 OIDC_ISSUER=https://<keycloak>/realms/<realm> OIDC_CLIENT_ID=<client> \
+  CONFIRM_SIGNING_KEY="$(openssl rand -base64 48)" \
   REGISTRY_API_URL=localhost:50061 bazel run //tools/app_registry/mcp
 ```
 
