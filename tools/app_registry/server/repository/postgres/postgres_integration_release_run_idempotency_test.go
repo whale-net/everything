@@ -6,9 +6,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/whale-net/everything/libs/go/dbtest"
@@ -67,6 +69,51 @@ func TestReleaseRun_IdempotencyKey_DuplicateRejectedAndLookedUp(t *testing.T) {
 	}
 	if _, err := reg.ReleaseRuns().GetReleaseRunByIdempotencyKey(context.Background(), "missing"); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("unknown key: got %v, want ErrNotFound", err)
+	}
+	if n := countReleaseRuns(t, reg); n != 1 {
+		t.Fatalf("release_run rows = %d, want 1", n)
+	}
+}
+
+// keyCheckMissesOnce makes the first idempotency-key EXISTS check report
+// the key unused, as if a same-key run committed right after that check.
+type keyCheckMissesOnce struct {
+	dbtx
+	missed bool
+}
+
+type falseRow struct{}
+
+func (falseRow) Scan(dest ...any) error {
+	*dest[0].(*bool) = false
+	return nil
+}
+
+func (k *keyCheckMissesOnce) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if !k.missed && strings.Contains(sql, "WHERE idempotency_key = $1") {
+		k.missed = true
+		return falseRow{}
+	}
+	return k.dbtx.QueryRow(ctx, sql, args...)
+}
+
+// A same-key run committed between the key check and the in-progress check
+// is reported as ErrIdempotencyKeyExists, not the plain in-progress conflict.
+func TestReleaseRun_IdempotencyKey_InProgressConflictReportsKey(t *testing.T) {
+	reg, _ := newTestRegistry(t)
+	targets := []repository.ReleaseRunTarget{{OwnerFullName: "acme-widget", Kind: repository.ArtifactKindImage}}
+	if _, _, err := createReleaseRunTx(t, reg, keyedReleaseRun("wf-late", "k-late"), targets); err != nil {
+		t.Fatalf("first CreateReleaseRun: %v", err)
+	}
+
+	ex := &keyCheckMissesOnce{dbtx: reg.pool}
+	repo := &releaseRunRepo{ex: ex}
+	_, _, err := repo.CreateReleaseRun(context.Background(), keyedReleaseRun("wf-late", "k-late"), targets)
+	if !ex.missed {
+		t.Fatalf("key check was never intercepted")
+	}
+	if !errors.Is(err, repository.ErrIdempotencyKeyExists) {
+		t.Fatalf("got %v, want ErrIdempotencyKeyExists", err)
 	}
 	if n := countReleaseRuns(t, reg); n != 1 {
 		t.Fatalf("release_run rows = %d, want 1", n)

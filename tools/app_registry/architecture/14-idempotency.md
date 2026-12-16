@@ -35,7 +35,12 @@ non-NULL keys) rather than in the `(key, method)` table. A repeat call with
 a key a run already holds — in flight or finished — returns that run's
 `release_run_id`/`temporal_workflow_id` and starts no workflow. The lookup
 runs before the in-flight-release checks, and a concurrent same-key insert
-is caught by `ON CONFLICT DO NOTHING` on that index and replayed too.
+is caught by `ON CONFLICT DO NOTHING` on that index and replayed too. A
+same-key run that commits after the lookup but before the in-flight checks
+is the conflicting release itself: the handler's in-flight rejection and
+`CreateReleaseRun`'s in-progress check both re-check the key first, so the
+call replays that run instead of failing. A keyed call whose key no run
+holds still gets the normal in-flight conflict.
 
 ## Fixed: cross-method replay via a reused key (issue #575)
 
