@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+# Release scope resolution shared by the UI's release-trigger screen and the
+# MCP trigger-release tool, so both resolve the same target list.
+go_library(
+    name = "releasescope",
+    srcs = ["releasescope.go"],
+    importpath = "github.com/whale-net/everything/tools/app_registry/releasescope",
+    visibility = ["//tools/app_registry:__subpackages__"],
+    deps = [
+        "//tools/app_registry/protos:appregistrypb",
+        "@org_golang_google_grpc//:grpc",
+    ],
+)
+
+go_test(
+    name = "releasescope_test",
+    size = "small",
+    srcs = ["releasescope_test.go"],
+    embed = [":releasescope"],
+    deps = ["//tools/app_registry/protos:appregistrypb"],
+)
