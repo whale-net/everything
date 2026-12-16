@@ -442,6 +442,8 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/releases", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleReleaseHistory)))
 	mux.HandleFunc("/releases/trigger", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleReleaseTrigger)))
 	mux.HandleFunc("/releases/{id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleReleaseStatus)))
+	// Lazily loaded failure-log fragment for a run with failed targets.
+	mux.HandleFunc("/releases/{id}/failure-logs", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleReleaseFailureLogs)))
 	// SSE route for release-run status updates (#1699 FR8-FR10, FR12,
 	// FR16). Same composition as /promotions/{id}/status/sse above: wrapped
 	// with noRedirectWriter, does NOT use WithAccessToken. "/releases/{id}"

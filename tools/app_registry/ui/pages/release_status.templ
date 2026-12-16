@@ -196,6 +196,11 @@ templ releaseStatusDetail(rel *pb.GetReleaseResponse, commits map[string]BuildCo
 	<div class="mb-4">
 		@htmxui.Card(nil, releaseStatusLiveSwap(rel, commits, releaseRunID), nil, nil)
 	</div>
+	if ReleaseHasFailedTarget(rel) {
+		<div class="mb-4">
+			@htmxui.Card(nil, ReleaseFailureLogsLoader(releaseRunID), nil, nil)
+		</div>
+	}
 	if rel.GetResolvedPlanJson() != "" {
 		<div class="mb-4">
 			@htmxui.Card(nil, releaseStatusResolvedPlanBody(rel), nil, nil)

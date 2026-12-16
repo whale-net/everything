@@ -17,7 +17,8 @@ service account, no RabbitMQ connection, and no registry rules of its own.
 | `mcp/server/release.go` | `get_release` tool |
 | `mcp/server/rollback.go` | `rollback` tool |
 | `mcp/server/promote.go` | `promote` tool |
-| `mcp/server/promotion.go` | `get_promotion` tool; `ReadPromotion` is the reusable read+mapping other tools summarise |
+| `mcp/server/promotion.go` | `get_promotion` tool; `ReadPromotion` is the reusable read+mapping other tools summarise, over `readPromotionDetails`, the one `GetPromotionDetails` read every promotion tool shares |
+| `mcp/server/consequence_report.go` | `get_consequence_report` tool — summarises the `get_promotion` read via `//tools/app_registry/consequence` |
 | `mcp/server/urlref.go` | `ResolveRef` — turns a pasted web UI URL (`/releases/{id}`, `/promotions/{id}`) into an id; `PageURL` builds the reverse |
 | `mcp/server/trigger_release.go` | `trigger_release` tool |
 
@@ -75,6 +76,7 @@ from `ToolCallCaller`.
 | `promote` | Mutating, behind `confirm.Gate`: promotes an `artifact_id` (as `get_release` returns it) to an environment. Preview is `GetArtifact` plus a dry-run `Promote` as the caller, giving the from/to transition; an image of a chart-deployed app (`PROMOTABILITY_VIA_CHART`, the UI's RequireOverride) is dry-run with `allow_override` and flagged `override_required` with the reason. A confirmed call without `acknowledge_override` on such an artifact is refused before any write. `reason` is passed through unchanged (the registry requires it only above dev); `idempotency_key` is forwarded, so a retry returns the original promotion. Result: promotion id, `/promotions/{id}` URL, state as returned, and `terminal` (`pending_approval` is not terminal) |
 | `get_promotion` | Read-only: a promotion by id or pasted `/promotions/{id}` URL — the `GetPromotionDetails` read the promotion detail page makes. Returns requester, request time, from/to versions, writeback outcome, the full ArgoCD sync/health history (oldest first), the derived `sync_outcome`, and a `terminal` flag (sync settled as `synced_healthy`/`sync_failed`, or state `failed`/`superseded`); `pending_approval` is a distinct, non-terminal state |
 | `trigger_release` | Mutating, gated by `confirm.Gate`: `domain` or `apps`/`charts` (exactly one) plus a required `idempotency_key`. Resolves targets with `releasescope.ResolveSelections` — the UI picker's resolver — at the UI's default version selection (patch bump, prod channel). Without `confirmation_token` returns the target list and a token; a confirmed call re-resolves and calls `TriggerRelease` with the key, so a retry returns the original run. An in-flight conflict (`FailedPrecondition`) fails as `already releasing`. Returns `release_run_id` and its `/releases/{id}` URL |
+| `get_consequence_report` | Read-only: a promotion by id or pasted `/promotions/{id}` URL, summarised — the same `GetPromotionDetails` read as `get_promotion` passed through `consequence.Summarize` (no extra registry call). Returns a one-line `artifact: from -> to in environment` summary (`(rollback)` suffix on a rollback), the artifact, from/to versions, environment, and the registry's promotion outcome unchanged (`pending`, `synced healthy`, `sync failed`) — the values the promotion detail page's consequence section shows |
 
 New tools register in `registerTools` and must obtain their context from
 `CallerContext`.
