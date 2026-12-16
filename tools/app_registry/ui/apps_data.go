@@ -6,11 +6,12 @@ import (
 	"sort"
 
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
+	"github.com/whale-net/everything/tools/app_registry/releasescope"
 	"github.com/whale-net/everything/tools/app_registry/ui/matrix"
 	appmetapb "github.com/whale-net/everything/tools/appmeta/proto"
 )
 
-// hideDemoDomain reports whether demoDomain rows should be dropped from the
+// hideDemoDomain reports whether releasescope.DemoDomain rows should be dropped from the
 // Apps Catalog (issue #750). A nil config (e.g. an App built directly in a
 // test fixture without LoadConfig) is treated the same as the documented
 // default — hidden — rather than panicking.
@@ -43,12 +44,12 @@ func (app *App) buildAppsCatalog(ctx context.Context) ([]*pb.Environment, []matr
 
 	rows := make([]matrix.AppCatalogRow, 0, len(chartsResp.GetCharts())+len(appsResp.GetApps()))
 	for _, c := range chartsResp.GetCharts() {
-		// demoDomain (release_scope.go) is hidden from the catalog by
+		// releasescope.DemoDomain is hidden from the catalog by
 		// default (issue #750) — same "demo" domain release.yml's
-		// include_demo input and resolveReleaseScope's includeDemo param
+		// include_demo input and releasescope.ResolveScope's includeDemo param
 		// exclude by default; ShowDemoDomain (APP_REGISTRY_UI_SHOW_DEMO_DOMAIN)
 		// opts back in.
-		if c.GetDomain() == demoDomain && app.hideDemoDomain() {
+		if c.GetDomain() == releasescope.DemoDomain && app.hideDemoDomain() {
 			continue
 		}
 		rows = append(rows, matrix.AppCatalogRow{
@@ -61,7 +62,7 @@ func (app *App) buildAppsCatalog(ctx context.Context) ([]*pb.Environment, []matr
 		})
 	}
 	for _, a := range appsResp.GetApps() {
-		if a.GetDomain() == demoDomain && app.hideDemoDomain() {
+		if a.GetDomain() == releasescope.DemoDomain && app.hideDemoDomain() {
 			continue
 		}
 		rows = append(rows, matrix.AppCatalogRow{
@@ -176,7 +177,7 @@ func (app *App) buildAppDetail(ctx context.Context, fullName string) (*matrix.Ap
 		syncOutcomes = app.fetchPromotionSyncOutcomes(ctx, promotionIDs)
 	}
 
-	latestArtifact := app.fetchLatestArtifact(ctx, a.GetFullName(), releaseTargetKindFromApp(a))
+	latestArtifact := app.fetchLatestArtifact(ctx, a.GetFullName(), releasescope.TargetKindFromApp(a))
 
 	return &matrix.AppDetailData{
 		App:            a,
@@ -195,7 +196,7 @@ func (app *App) buildAppDetail(ctx context.Context, fullName string) (*matrix.Ap
 // postgres/artifact.go and fake/fake.go's ListArtifacts -- the same order
 // app_history_data.go's buildAppVersionHistory already relies on),
 // filtered client-side to the first PUBLISHED row since Kind alone doesn't
-// filter by state. kind comes from releaseTargetKindFromApp so a
+// filter by state. kind comes from releasescope.TargetKindFromApp so a
 // build-only (DEPLOY_UNIT_NONE) cli/binary tool's own artifact kind
 // (BINARY) is queried instead of the IMAGE default buildAppVersionHistory
 // hardcodes for its own, image-only screen. Best-effort: an RPC error or

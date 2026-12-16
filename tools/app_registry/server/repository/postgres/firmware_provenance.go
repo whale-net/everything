@@ -49,6 +49,10 @@ func (r *artifactRepo) GetFirmwareProvenanceByBuild(ctx context.Context, appID s
 	return scanFirmware(r.ex.QueryRow(ctx, `SELECT `+firmwareCols+` FROM firmware_provenance WHERE app_id = $1 AND build_number = $2`, appID, build))
 }
 
+func (r *artifactRepo) GetFirmwareProvenanceByArtifactID(ctx context.Context, artifactID string) (*repository.FirmwareProvenance, error) {
+	return scanFirmware(r.ex.QueryRow(ctx, `SELECT `+firmwareCols+` FROM firmware_provenance WHERE artifact_id = $1`, artifactID))
+}
+
 func (r *artifactRepo) GetFirmwareProvenanceBySHA256(ctx context.Context, sha256 string) (*repository.FirmwareProvenance, error) {
 	return scanFirmware(r.ex.QueryRow(ctx, `SELECT `+firmwareCols+` FROM firmware_provenance WHERE image_sha256 = $1 ORDER BY build_number LIMIT 1`, sha256))
 }

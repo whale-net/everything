@@ -59,6 +59,13 @@ func (f releaseRunFake) CreateReleaseRun(ctx context.Context, run repository.Rel
 	if len(targets) == 0 {
 		return nil, nil, fmt.Errorf("%w: release run must cover at least one target", repository.ErrInvalidArgument)
 	}
+	if run.IdempotencyKey != "" {
+		for _, existing := range f.r.state.ReleaseRuns {
+			if existing.IdempotencyKey == run.IdempotencyKey {
+				return nil, nil, repository.ErrIdempotencyKeyExists
+			}
+		}
+	}
 	// Non-terminal-scoped duplicate check (issue #889, FR11, migration
 	// 017) mirroring postgres's releaseRunRepo.CreateReleaseRun -- a prior
 	// release_run sharing this workflow id only conflicts while at least
@@ -97,6 +104,21 @@ func (f releaseRunFake) CreateReleaseRun(ctx context.Context, run repository.Rel
 
 	created := run
 	return &created, outTargets, nil
+}
+
+// GetReleaseRunByIdempotencyKey mirrors postgres's
+// releaseRunRepo.GetReleaseRunByIdempotencyKey.
+func (f releaseRunFake) GetReleaseRunByIdempotencyKey(ctx context.Context, key string) (*repository.ReleaseRun, error) {
+	if key == "" {
+		return nil, fmt.Errorf("%w: idempotency key must not be empty", repository.ErrInvalidArgument)
+	}
+	for _, existing := range f.r.state.ReleaseRuns {
+		if existing.IdempotencyKey == key {
+			run := existing
+			return &run, nil
+		}
+	}
+	return nil, repository.ErrNotFound
 }
 
 // SetResolvedPlan mirrors postgres's releaseRunRepo.SetResolvedPlan (issue

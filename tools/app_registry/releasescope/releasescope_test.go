@@ -1,7 +1,8 @@
-package main
+package releasescope
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -10,19 +11,14 @@ import (
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 )
 
-// This file directly unit-tests resolveReleaseScope (release_scope.go) --
-// FR1's "all" / single-domain / comma-list grammar, including default
-// demo-domain exclusion (FR1) and the malformed/ambiguous-entry cases the
-// handler layer doesn't otherwise exercise. handlers_release_test.go's own
-// doc comment claims this coverage exists ("release_scope_test.go already
-// covers"); before this file, it did not -- resolveReleaseScope had no
-// direct test coverage at all, only incidental coverage through two
-// handler tests (a single full-name scope and a two-app domain scope).
+// Unit tests for ResolveScope's "all" / single-domain / comma-list grammar,
+// including default demo-domain exclusion and malformed/ambiguous entries.
 
-// scopeTestClient is a minimal stand-in for pb.AppRegistryClient, feeding
-// resolveReleaseScope a fixed apps+charts catalog.
+// The generated registry client must satisfy the narrow interface.
+var _ CatalogClient = pb.AppRegistryClient(nil)
+
+// scopeTestClient is a CatalogClient stand-in feeding a fixed catalog.
 type scopeTestClient struct {
-	pb.AppRegistryClient
 	apps   []*pb.App
 	charts []*pb.Chart
 }
@@ -79,11 +75,11 @@ func containsAll(got []string, want ...string) bool {
 
 func TestResolveReleaseScope_All_DefaultExcludesDemoDomain(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
-	targets, err := resolveReleaseScope(context.Background(), registry, "all", false)
+	targets, err := ResolveScope(context.Background(), registry, "all", false)
 	if err != nil {
-		t.Fatalf("resolveReleaseScope(all) error: %v", err)
+		t.Fatalf("ResolveScope(all) error: %v", err)
 	}
 
 	names := fullNames(targets)
@@ -102,11 +98,11 @@ func TestResolveReleaseScope_All_DefaultExcludesDemoDomain(t *testing.T) {
 
 func TestResolveReleaseScope_All_IncludeDemo_ResolvesDemoTargetsToo(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
-	targets, err := resolveReleaseScope(context.Background(), registry, "all", true)
+	targets, err := ResolveScope(context.Background(), registry, "all", true)
 	if err != nil {
-		t.Fatalf("resolveReleaseScope(all, includeDemo) error: %v", err)
+		t.Fatalf("ResolveScope(all, includeDemo) error: %v", err)
 	}
 
 	names := fullNames(targets)
@@ -117,11 +113,11 @@ func TestResolveReleaseScope_All_IncludeDemo_ResolvesDemoTargetsToo(t *testing.T
 
 func TestResolveReleaseScope_All_CaseInsensitive(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
-	targets, err := resolveReleaseScope(context.Background(), registry, "ALL", false)
+	targets, err := ResolveScope(context.Background(), registry, "ALL", false)
 	if err != nil {
-		t.Fatalf("resolveReleaseScope(ALL) error: %v", err)
+		t.Fatalf("ResolveScope(ALL) error: %v", err)
 	}
 	if len(targets) == 0 {
 		t.Fatal("expected \"ALL\" to resolve case-insensitively like \"all\"")
@@ -132,11 +128,11 @@ func TestResolveReleaseScope_All_CaseInsensitive(t *testing.T) {
 
 func TestResolveReleaseScope_SingleDomain_ResolvesEveryTargetInThatDomain(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
-	targets, err := resolveReleaseScope(context.Background(), registry, "platform", false)
+	targets, err := ResolveScope(context.Background(), registry, "platform", false)
 	if err != nil {
-		t.Fatalf("resolveReleaseScope(platform) error: %v", err)
+		t.Fatalf("ResolveScope(platform) error: %v", err)
 	}
 
 	names := fullNames(targets)
@@ -152,15 +148,15 @@ func TestResolveReleaseScope_SingleDomain_ResolvesEveryTargetInThatDomain(t *tes
 
 // A domain named explicitly (not via "all") must NOT be demo-filtered --
 // only "all"'s default exclusion applies to the demo domain (matches
-// release.yml's include_demo semantics, per release_scope.go's doc
+// release.yml's include_demo semantics, per ResolveScope's doc
 // comment).
 func TestResolveReleaseScope_ExplicitDemoDomain_IsNeverFiltered(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
-	targets, err := resolveReleaseScope(context.Background(), registry, "demo", false)
+	targets, err := ResolveScope(context.Background(), registry, "demo", false)
 	if err != nil {
-		t.Fatalf("resolveReleaseScope(demo) error: %v", err)
+		t.Fatalf("ResolveScope(demo) error: %v", err)
 	}
 
 	names := fullNames(targets)
@@ -173,15 +169,15 @@ func TestResolveReleaseScope_ExplicitDemoDomain_IsNeverFiltered(t *testing.T) {
 
 func TestResolveReleaseScope_CommaList_MixesFullNamesDomainsAndShortNames(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
 	// "platform-api" (full name), "demo" (a whole domain as one list
 	// entry), "chart" would be ambiguous (matches both platform-chart and
 	// demo-chart by short name) so use the unambiguous full name instead
 	// where a short name is intentionally tested separately below.
-	targets, err := resolveReleaseScope(context.Background(), registry, "platform-api, demo", false)
+	targets, err := ResolveScope(context.Background(), registry, "platform-api, demo", false)
 	if err != nil {
-		t.Fatalf("resolveReleaseScope(comma-list) error: %v", err)
+		t.Fatalf("ResolveScope(comma-list) error: %v", err)
 	}
 
 	names := fullNames(targets)
@@ -195,12 +191,12 @@ func TestResolveReleaseScope_CommaList_MixesFullNamesDomainsAndShortNames(t *tes
 
 func TestResolveReleaseScope_CommaList_UnambiguousShortName_Resolves(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
 	// "api" is unique across the whole catalog (only platform-api).
-	targets, err := resolveReleaseScope(context.Background(), registry, "api", false)
+	targets, err := ResolveScope(context.Background(), registry, "api", false)
 	if err != nil {
-		t.Fatalf("resolveReleaseScope(api) error: %v", err)
+		t.Fatalf("ResolveScope(api) error: %v", err)
 	}
 	names := fullNames(targets)
 	if len(names) != 1 || names[0] != "platform-api" {
@@ -210,11 +206,11 @@ func TestResolveReleaseScope_CommaList_UnambiguousShortName_Resolves(t *testing.
 
 func TestResolveReleaseScope_CommaList_MalformedEntries_ExtraCommasAndWhitespaceIgnored(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
-	targets, err := resolveReleaseScope(context.Background(), registry, "  platform-api ,, platform-chart ,  ", false)
+	targets, err := ResolveScope(context.Background(), registry, "  platform-api ,, platform-chart ,  ", false)
 	if err != nil {
-		t.Fatalf("resolveReleaseScope with stray commas/whitespace error: %v", err)
+		t.Fatalf("ResolveScope with stray commas/whitespace error: %v", err)
 	}
 	names := fullNames(targets)
 	if !containsAll(names, "platform-api", "platform-chart") || len(names) != 2 {
@@ -224,10 +220,10 @@ func TestResolveReleaseScope_CommaList_MalformedEntries_ExtraCommasAndWhitespace
 
 func TestResolveReleaseScope_CommaList_AmbiguousShortName_IsRejected(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
 	// "worker" matches both platform-worker and demo-worker by short name.
-	_, err := resolveReleaseScope(context.Background(), registry, "worker", false)
+	_, err := ResolveScope(context.Background(), registry, "worker", false)
 	if err == nil {
 		t.Fatal("expected an error for an ambiguous short name, got nil")
 	}
@@ -238,9 +234,9 @@ func TestResolveReleaseScope_CommaList_AmbiguousShortName_IsRejected(t *testing.
 
 func TestResolveReleaseScope_CommaList_UnknownEntry_IsRejected(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
-	_, err := resolveReleaseScope(context.Background(), registry, "platform-api, does-not-exist", false)
+	_, err := ResolveScope(context.Background(), registry, "platform-api, does-not-exist", false)
 	if err == nil {
 		t.Fatal("expected an error for an unknown scope entry, got nil")
 	}
@@ -251,9 +247,9 @@ func TestResolveReleaseScope_CommaList_UnknownEntry_IsRejected(t *testing.T) {
 
 func TestResolveReleaseScope_ArchivedApp_NeverResolvesByFullName(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
-	_, err := resolveReleaseScope(context.Background(), registry, "platform-archived", false)
+	_, err := ResolveScope(context.Background(), registry, "platform-archived", false)
 	if err == nil {
 		t.Fatal("expected an archived app to be unreleasable (not found in the catalog), got nil")
 	}
@@ -278,9 +274,9 @@ func TestResolveReleaseScope_All_CliAppResolvesAsImageKind(t *testing.T) {
 		{AppId: "a1", FullName: "tools-app-registry", Name: "app-registry", Domain: "tools", Status: pb.AppStatus_APP_STATUS_ACTIVE, AppType: "service"},
 		{AppId: "a2", FullName: "tools-release_helper_go", Name: "release_helper_go", Domain: "tools", Status: pb.AppStatus_APP_STATUS_ACTIVE, AppType: "cli"},
 	}
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps}}
+	registry := &scopeTestClient{apps: apps}
 
-	targets, err := resolveReleaseScope(context.Background(), registry, "all", true)
+	targets, err := ResolveScope(context.Background(), registry, "all", true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -299,9 +295,9 @@ func TestResolveReleaseScope_FullName_CliApp_ResolvesAsImageKind(t *testing.T) {
 	apps := []*pb.App{
 		{AppId: "a1", FullName: "tools-release_helper_go", Name: "release_helper_go", Domain: "tools", Status: pb.AppStatus_APP_STATUS_ACTIVE, AppType: "cli"},
 	}
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps}}
+	registry := &scopeTestClient{apps: apps}
 
-	targets, err := resolveReleaseScope(context.Background(), registry, "tools-release_helper_go", true)
+	targets, err := ResolveScope(context.Background(), registry, "tools-release_helper_go", true)
 	if err != nil {
 		t.Fatalf("unexpected error resolving a cli app by full name: %v", err)
 	}
@@ -315,9 +311,9 @@ func TestResolveSelectedTargets_DomainToken_IncludesCliAppAsImageKind(t *testing
 		{AppId: "a1", FullName: "tools-app-registry", Name: "app-registry", Domain: "tools", Status: pb.AppStatus_APP_STATUS_ACTIVE, AppType: "service"},
 		{AppId: "a2", FullName: "tools-release_helper_go", Name: "release_helper_go", Domain: "tools", Status: pb.AppStatus_APP_STATUS_ACTIVE, AppType: "cli"},
 	}
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps}}
+	registry := &scopeTestClient{apps: apps}
 
-	targets, err := resolveSelectedTargets(context.Background(), registry, []string{"domain:tools"})
+	targets, err := ResolveSelections(context.Background(), registry, []string{"domain:tools"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -335,9 +331,9 @@ func TestResolveSelectedTargets_DomainToken_IncludesCliAppAsImageKind(t *testing
 // --- edge cases ------------------------------------------------------------
 
 func TestResolveReleaseScope_EmptyScope_IsRejected(t *testing.T) {
-	registry := &RegistryClient{App: &scopeTestClient{}}
+	registry := &scopeTestClient{}
 
-	_, err := resolveReleaseScope(context.Background(), registry, "   ", false)
+	_, err := ResolveScope(context.Background(), registry, "   ", false)
 	if err == nil {
 		t.Fatal("expected an error for an empty/whitespace-only scope, got nil")
 	}
@@ -347,28 +343,28 @@ func TestResolveReleaseScope_All_ResolvesToNothing_IsRejected(t *testing.T) {
 	// Every app/chart is in the demo domain; excluding it by default
 	// leaves nothing releasable.
 	apps := []*pb.App{{AppId: "a1", FullName: "demo-worker", Name: "worker", Domain: "demo", Status: pb.AppStatus_APP_STATUS_ACTIVE}}
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps}}
+	registry := &scopeTestClient{apps: apps}
 
-	_, err := resolveReleaseScope(context.Background(), registry, "all", false)
+	_, err := ResolveScope(context.Background(), registry, "all", false)
 	if err == nil {
 		t.Fatal("expected scope \"all\" resolving to nothing (all-demo catalog, demo excluded by default) to error, got nil")
 	}
 }
 
-// --- resolveSelectedTargets (issue #889 follow-up: the checkbox-tree picker) ---
+// --- ResolveSelections (the checkbox-tree picker) ---
 
-// This directly unit-tests resolveSelectedTargets (release_scope.go) --
+// This directly unit-tests ResolveSelections --
 // the picker's "domain:<name>" | "app:<full_name>" | "chart:<full_name>"
-// token grammar, the picker's counterpart to resolveReleaseScope's
+// token grammar, the picker's counterpart to ResolveScope's
 // comma-string grammar above. Reuses scopeTestCatalog/scopeTestClient.
 
 func TestResolveSelectedTargets_DomainToken_ResolvesEverythingUnderIt(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
-	targets, err := resolveSelectedTargets(context.Background(), registry, []string{"domain:platform"})
+	targets, err := ResolveSelections(context.Background(), registry, []string{"domain:platform"})
 	if err != nil {
-		t.Fatalf("resolveSelectedTargets: %v", err)
+		t.Fatalf("ResolveSelections: %v", err)
 	}
 	names := fullNames(targets)
 	if !containsAll(names, "platform-worker", "platform-api", "platform-chart") {
@@ -381,14 +377,14 @@ func TestResolveSelectedTargets_DomainToken_ResolvesEverythingUnderIt(t *testing
 
 func TestResolveSelectedTargets_AppToken_DoesNotRequireItsChart(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
 	// The user's explicit requirement: picking one chart never implies or
 	// requires picking its member apps, and vice versa -- an app token
 	// alone must resolve to exactly that one app, nothing else.
-	targets, err := resolveSelectedTargets(context.Background(), registry, []string{"app:platform-worker"})
+	targets, err := ResolveSelections(context.Background(), registry, []string{"app:platform-worker"})
 	if err != nil {
-		t.Fatalf("resolveSelectedTargets: %v", err)
+		t.Fatalf("ResolveSelections: %v", err)
 	}
 	if names := fullNames(targets); len(names) != 1 || names[0] != "platform-worker" {
 		t.Errorf("expected exactly [platform-worker], got %v", names)
@@ -397,11 +393,11 @@ func TestResolveSelectedTargets_AppToken_DoesNotRequireItsChart(t *testing.T) {
 
 func TestResolveSelectedTargets_ChartToken_DoesNotRequireItsApps(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
-	targets, err := resolveSelectedTargets(context.Background(), registry, []string{"chart:platform-chart"})
+	targets, err := ResolveSelections(context.Background(), registry, []string{"chart:platform-chart"})
 	if err != nil {
-		t.Fatalf("resolveSelectedTargets: %v", err)
+		t.Fatalf("ResolveSelections: %v", err)
 	}
 	if names := fullNames(targets); len(names) != 1 || names[0] != "platform-chart" {
 		t.Errorf("expected exactly [platform-chart], got %v", names)
@@ -410,13 +406,13 @@ func TestResolveSelectedTargets_ChartToken_DoesNotRequireItsApps(t *testing.T) {
 
 func TestResolveSelectedTargets_MixedTokens_UnionsAcrossKinds(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
-	targets, err := resolveSelectedTargets(context.Background(), registry, []string{
+	targets, err := ResolveSelections(context.Background(), registry, []string{
 		"app:platform-api", "chart:demo-chart", "domain:demo",
 	})
 	if err != nil {
-		t.Fatalf("resolveSelectedTargets: %v", err)
+		t.Fatalf("ResolveSelections: %v", err)
 	}
 	names := fullNames(targets)
 	if !containsAll(names, "platform-api", "demo-chart", "demo-worker") {
@@ -429,9 +425,9 @@ func TestResolveSelectedTargets_MixedTokens_UnionsAcrossKinds(t *testing.T) {
 
 func TestResolveSelectedTargets_UnknownApp_IsRejected(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
-	_, err := resolveSelectedTargets(context.Background(), registry, []string{"app:nonexistent-app"})
+	_, err := ResolveSelections(context.Background(), registry, []string{"app:nonexistent-app"})
 	if err == nil {
 		t.Fatal("expected an error for a selection naming a nonexistent app, got nil")
 	}
@@ -439,18 +435,18 @@ func TestResolveSelectedTargets_UnknownApp_IsRejected(t *testing.T) {
 
 func TestResolveSelectedTargets_MalformedToken_IsRejected(t *testing.T) {
 	apps, charts := scopeTestCatalog()
-	registry := &RegistryClient{App: &scopeTestClient{apps: apps, charts: charts}}
+	registry := &scopeTestClient{apps: apps, charts: charts}
 
-	_, err := resolveSelectedTargets(context.Background(), registry, []string{"platform-worker"})
+	_, err := ResolveSelections(context.Background(), registry, []string{"platform-worker"})
 	if err == nil {
 		t.Fatal("expected an error for a token with no \"kind:\" prefix, got nil")
 	}
 }
 
 func TestResolveSelectedTargets_NoSelections_IsRejected(t *testing.T) {
-	registry := &RegistryClient{App: &scopeTestClient{}}
+	registry := &scopeTestClient{}
 
-	_, err := resolveSelectedTargets(context.Background(), registry, nil)
+	_, err := ResolveSelections(context.Background(), registry, nil)
 	if err == nil {
 		t.Fatal("expected an error when nothing is selected, got nil")
 	}
@@ -470,6 +466,104 @@ func TestTargetsFromAppsAndCharts_AppsAlwaysImageKind(t *testing.T) {
 		}
 		if tgt.GetKind() != want {
 			t.Errorf("%s: kind %v, want %v", tgt.GetOwnerFullName(), tgt.GetKind(), want)
+		}
+	}
+}
+
+// --- FetchCatalog / target shape ------------------------------------------
+
+// errCatalogClient fails whichever List RPC is configured to fail.
+type errCatalogClient struct {
+	scopeTestClient
+	appsErr, chartsErr error
+}
+
+func (f *errCatalogClient) ListApps(ctx context.Context, in *pb.ListAppsRequest, opts ...grpc.CallOption) (*pb.ListAppsResponse, error) {
+	if f.appsErr != nil {
+		return nil, f.appsErr
+	}
+	return f.scopeTestClient.ListApps(ctx, in, opts...)
+}
+
+func (f *errCatalogClient) ListCharts(ctx context.Context, in *pb.ListChartsRequest, opts ...grpc.CallOption) (*pb.ListChartsResponse, error) {
+	if f.chartsErr != nil {
+		return nil, f.chartsErr
+	}
+	return f.scopeTestClient.ListCharts(ctx, in, opts...)
+}
+
+func TestFetchCatalog_KeepsOnlyActiveAppsAndCharts(t *testing.T) {
+	apps, charts := scopeTestCatalog()
+	charts = append(charts, &pb.Chart{ChartId: "c3", FullName: "platform-missing", Name: "missing", Domain: "platform", Status: pb.AppStatus_APP_STATUS_MISSING})
+	cat, err := FetchCatalog(context.Background(), &scopeTestClient{apps: apps, charts: charts})
+	if err != nil {
+		t.Fatalf("FetchCatalog: %v", err)
+	}
+	for _, a := range cat.Apps {
+		if a.GetStatus() != pb.AppStatus_APP_STATUS_ACTIVE {
+			t.Errorf("non-active app %q in catalog", a.GetFullName())
+		}
+	}
+	for _, c := range cat.Charts {
+		if c.GetStatus() != pb.AppStatus_APP_STATUS_ACTIVE {
+			t.Errorf("non-active chart %q in catalog", c.GetFullName())
+		}
+	}
+	if len(cat.Apps) != 3 || len(cat.Charts) != 2 {
+		t.Errorf("got %d apps / %d charts, want 3 / 2", len(cat.Apps), len(cat.Charts))
+	}
+}
+
+func TestFetchCatalog_PropagatesListErrors(t *testing.T) {
+	boom := errors.New("boom")
+	for name, client := range map[string]*errCatalogClient{
+		"ListApps":   {appsErr: boom},
+		"ListCharts": {chartsErr: boom},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := FetchCatalog(context.Background(), client); !errors.Is(err, boom) {
+				t.Fatalf("FetchCatalog err = %v, want wrapping %v", err, boom)
+			}
+			if _, err := ResolveScope(context.Background(), client, "all", false); !errors.Is(err, boom) {
+				t.Fatalf("ResolveScope err = %v, want wrapping %v", err, boom)
+			}
+			if _, err := ResolveSelections(context.Background(), client, []string{"domain:platform"}); !errors.Is(err, boom) {
+				t.Fatalf("ResolveSelections err = %v, want wrapping %v", err, boom)
+			}
+		})
+	}
+}
+
+// Resolved targets carry only owner+kind: empty version_selection means the
+// server's default patch bump, matching the UI's default selection.
+func TestResolveScope_TargetsUseDefaultVersionSelectionAndAreSorted(t *testing.T) {
+	apps, charts := scopeTestCatalog()
+	targets, err := ResolveScope(context.Background(), &scopeTestClient{apps: apps, charts: charts}, "all", true)
+	if err != nil {
+		t.Fatalf("ResolveScope: %v", err)
+	}
+	want := []string{"demo-chart", "demo-worker", "platform-api", "platform-chart", "platform-worker"}
+	if got := fullNames(targets); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("targets = %v, want %v", got, want)
+	}
+	for _, tgt := range targets {
+		if tgt.GetVersionSelection() != "" || tgt.GetDigest() != "" || tgt.GetDev() {
+			t.Errorf("target %q has non-default fields: %v", tgt.GetOwnerFullName(), tgt)
+		}
+	}
+}
+
+func TestTargetKindFromApp(t *testing.T) {
+	cases := map[string]pb.ArtifactKind{
+		"cli":      pb.ArtifactKind_ARTIFACT_KIND_BINARY,
+		"binary":   pb.ArtifactKind_ARTIFACT_KIND_BINARY,
+		"firmware": pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE,
+		"service":  pb.ArtifactKind_ARTIFACT_KIND_IMAGE,
+		"":         pb.ArtifactKind_ARTIFACT_KIND_IMAGE,
+	}
+	for appType, want := range cases {
+		if got := TargetKindFromApp(&pb.App{AppType: appType}); got != want {
+			t.Errorf("TargetKindFromApp(%q) = %v, want %v", appType, got, want)
 		}
 	}
 }

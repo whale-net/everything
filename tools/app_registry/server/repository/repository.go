@@ -57,6 +57,11 @@ var (
 	// ErrOwnerNotReconciled (which wraps ErrInvalidArgument -- an unknown
 	// owner is a caller mistake, not a state conflict).
 	ErrOwnerArchived = fmt.Errorf("%w: owner is archived", ErrFailedPrecondition)
+
+	// ErrIdempotencyKeyExists: CreateReleaseRun found a release_run already
+	// holding run.IdempotencyKey. Wraps ErrAlreadyExists; TriggerRelease
+	// answers it by returning that original run, not an error.
+	ErrIdempotencyKeyExists = fmt.Errorf("%w: idempotency key already used", ErrAlreadyExists)
 )
 
 // AppRepository covers App and Chart identity — the two tables ReconcileApps
@@ -265,6 +270,8 @@ type ArtifactRepository interface {
 	InsertFirmwareProvenance(ctx context.Context, p FirmwareProvenance) error
 	// GetFirmwareProvenanceByBuild returns the record for (app, build), or ErrNotFound.
 	GetFirmwareProvenanceByBuild(ctx context.Context, appID string, build int64) (*FirmwareProvenance, error)
+	// GetFirmwareProvenanceByArtifactID returns the record for a firmware artifact, or ErrNotFound.
+	GetFirmwareProvenanceByArtifactID(ctx context.Context, artifactID string) (*FirmwareProvenance, error)
 	// GetFirmwareProvenanceBySHA256 returns the record with image_sha256, or ErrNotFound.
 	GetFirmwareProvenanceBySHA256(ctx context.Context, sha256 string) (*FirmwareProvenance, error)
 	// ListFirmwareProvenanceAfterBuild returns up to limit records of the app with
@@ -501,6 +508,15 @@ type PromotionRepository interface {
 	// page.
 	ListPromotions(ctx context.Context, filter PromotionListFilter, pageSize int32, pageToken string) (promotions []Promotion, nextPageToken string, err error)
 
+	// MaxProdPromotedBuild returns the highest firmware build ever promoted to
+	// the prod environment for targetKey, counting closed (valid_to NOT NULL)
+	// rows. ok is false when nothing was ever promoted there.
+	MaxProdPromotedBuild(ctx context.Context, targetKey string) (build int64, ok bool, err error)
+
+	// LockTargetKey takes a transaction-scoped lock serializing promotions of
+	// targetKey; call inside WithTx before reading the ratchet and Promote.
+	LockTargetKey(ctx context.Context, targetKey string) error
+
 	// RecordEvent appends one row to promotion_event. Not SCD2 — see
 	// AGENTS.md, event logs get their own shape.
 	RecordEvent(ctx context.Context, e PromotionEvent) (*PromotionEvent, error)
@@ -618,7 +634,17 @@ type ReleaseRunRepository interface {
 	// (AllowDuplicate: a new execution may start under a previously-used id
 	// once the prior execution is terminal) rather than forbidding it
 	// forever.
+	//
+	// A non-empty run.IdempotencyKey already held by any release_run (in
+	// flight or finished) rejects with ErrIdempotencyKeyExists, checked
+	// before the in-progress rule and enforced race-safely by the partial
+	// unique index (migration 036). An empty key is stored as NULL and
+	// never conflicts.
 	CreateReleaseRun(ctx context.Context, run ReleaseRun, targets []ReleaseRunTarget) (*ReleaseRun, []ReleaseRunTarget, error)
+
+	// GetReleaseRunByIdempotencyKey returns the release_run created with
+	// key, or ErrNotFound. key must be non-empty.
+	GetReleaseRunByIdempotencyKey(ctx context.Context, key string) (*ReleaseRun, error)
 
 	// SetResolvedPlan stamps release_run.resolved_plan for releaseRunID
 	// (issue #906, validation finding #903). CreateReleaseRun leaves

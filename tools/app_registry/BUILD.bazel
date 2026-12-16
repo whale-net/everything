@@ -44,3 +44,14 @@ filegroup(
     visibility = ["//tools/app_registry:__subpackages__"],
 )
 exports_files(["DEPLOY.md", "ENV.md"])
+
+# Plugin MCP configs, as data for //tools/app_registry/conformance's
+# config-shape test.
+filegroup(
+    name = "plugin_mcp_configs",
+    srcs = [
+        ".mcp.json",
+        "mcp_config.json",
+    ],
+    visibility = ["//tools/app_registry:__subpackages__"],
+)

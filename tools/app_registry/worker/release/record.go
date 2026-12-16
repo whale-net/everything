@@ -114,7 +114,7 @@ func (a *Activities) VerifyPublished(ctx context.Context, releaseRunID string, e
 		key := repository.TargetKey(t.Kind, t.OwnerFullName)
 		// Every app target's Kind on the release_run_target row itself is
 		// ArtifactKindImage regardless of the app's own AppType -- see
-		// targetsFromAppsAndCharts' doc comment (ui/release_scope.go) for
+		// targetsFromAppsAndCharts' doc comment (releasescope) for
 		// why: TriggerRelease's Kind only distinguishes "app" from "chart"
 		// (server/handlers/release.go only accepts IMAGE/CHART), and the
 		// real image-vs-CLI-binary distinction is meant to be "resolved
@@ -132,8 +132,8 @@ func (a *Activities) VerifyPublished(ctx context.Context, releaseRunID string, e
 		// extra Registry.Apps() lookup, same one recordCLIBinaryArtifact
 		// already does) rather than a hardcoded app-name list, so a future
 		// cli/binary app is covered automatically instead of needing a
-		// second edit to keep in sync -- mirrors ui/release_scope.go's
-		// releaseTargetKindFromApp and cmd/metadata.go's
+		// second edit to keep in sync -- mirrors
+		// releasescope.TargetKindFromApp and cmd/metadata.go's
 		// determineArtifactKind (both intentionally duplicated rather than
 		// imported across those packages' boundaries; this one can't be
 		// merged into either without introducing a new cross-package
