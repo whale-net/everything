@@ -1,0 +1,22 @@
+package pages
+
+import (
+	pb "github.com/whale-net/everything/tools/app_registry/protos"
+)
+
+// ReleaseFailureLogsViewState is the release run page's failure-log block:
+// one entry per failed build from GetReleaseFailureLogs. LoadErr is set when
+// the read itself failed; the block then degrades without affecting the page.
+type ReleaseFailureLogsViewState struct {
+	ReleaseRunID string
+	Failures     []*pb.ReleaseFailureLog
+	LoadErr      string
+}
+
+// ReleaseFailureLogs renders the failure-log block: one card section per
+// failed build, shared by every target in that build.
+templ ReleaseFailureLogs(s ReleaseFailureLogsViewState) {
+	<div id="release-failure-logs">
+		<h3 class="card-title text-base">Build failure logs</h3>
+	</div>
+}

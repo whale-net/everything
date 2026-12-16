@@ -34,6 +34,7 @@ go_library(
         "main.go",
         "noredirect_writer.go",
         "promotion_sync_outcome_data.go",
+        "release_failure_logs.go",
         "release_scope.go",
         "templ_render.go",
     ],
