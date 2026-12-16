@@ -501,6 +501,15 @@ type PromotionRepository interface {
 	// page.
 	ListPromotions(ctx context.Context, filter PromotionListFilter, pageSize int32, pageToken string) (promotions []Promotion, nextPageToken string, err error)
 
+	// MaxProdPromotedBuild returns the highest firmware build ever promoted to
+	// the prod environment for targetKey, counting closed (valid_to NOT NULL)
+	// rows. ok is false when nothing was ever promoted there.
+	MaxProdPromotedBuild(ctx context.Context, targetKey string) (build int64, ok bool, err error)
+
+	// LockTargetKey takes a transaction-scoped lock serializing promotions of
+	// targetKey; call inside WithTx before reading the ratchet and Promote.
+	LockTargetKey(ctx context.Context, targetKey string) error
+
 	// RecordEvent appends one row to promotion_event. Not SCD2 — see
 	// AGENTS.md, event logs get their own shape.
 	RecordEvent(ctx context.Context, e PromotionEvent) (*PromotionEvent, error)
