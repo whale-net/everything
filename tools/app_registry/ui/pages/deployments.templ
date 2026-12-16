@@ -33,6 +33,8 @@ func rowArtifactKind(k matrix.RowKind) string {
 		return "chart"
 	case matrix.RowKindStandaloneBinary:
 		return "binary"
+	case matrix.RowKindStandaloneFirmware:
+		return "firmware"
 	default:
 		return "image"
 	}
