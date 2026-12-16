@@ -1,0 +1,43 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//tools/bazel:release.bzl", "release_app")
+
+go_library(
+    name = "mcp_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/whale-net/everything/tools/app_registry/mcp",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//libs/go/grpcauth",
+        "//libs/go/logging",
+        "//libs/go/mcpobs",
+        "//tools/app_registry/mcp/server",
+        "//tools/app_registry/mcp/server/confirm",
+        "@com_github_modelcontextprotocol_go_sdk//mcp",
+    ],
+)
+
+go_binary(
+    name = "mcp",
+    embed = [":mcp_lib"],
+    visibility = ["//visibility:public"],
+)
+
+# domain "app-registry" + name "mcp" yields the "app-registry-mcp" image/app
+# identity, alongside "app-registry-api" and "app-registry-ui". Not yet in
+# APP_REGISTRY_APPS: chart/ingress wiring is a later deployment task.
+release_app(
+    name = "mcp",
+    app_type = "external-api",
+    binary_name = ":mcp",
+    description = "App Registry MCP server: tools over app-registry-api acting as the calling user",
+    domain = "app-registry",
+    language = "go",
+    port = 8001,
+)
+
+# Source + doc files for //tools/app_registry/conformance static checks.
+filegroup(
+    name = "conformance_srcs",
+    srcs = glob(["*.go"]),
+    visibility = ["//tools/app_registry:__subpackages__"],
+)

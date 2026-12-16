@@ -68,8 +68,8 @@ type Config struct {
 
 	// ShowDemoDomain controls whether the "demo" domain's apps/charts
 	// appear in the Apps Catalog (issue #750). Mirrors release.yml's
-	// include_demo workflow_dispatch input / resolveReleaseScope's
-	// includeDemo param (release_scope.go's demoDomain const) — "demo" is
+	// include_demo workflow_dispatch input / releasescope.ResolveScope's
+	// includeDemo param (releasescope.DemoDomain) — "demo" is
 	// hidden from this UI by default, with an explicit opt-in to show it.
 	ShowDemoDomain bool
 }

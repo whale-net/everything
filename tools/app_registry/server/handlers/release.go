@@ -564,7 +564,93 @@ func (s *ReleaseServer) GetRelease(ctx context.Context, req *pb.GetReleaseReques
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	return releaseRunToPB(*run, targets), nil
+	resp := releaseRunToPB(*run, targets)
+	if err := s.fillTargetArtifactIDs(ctx, *run, targets, resp.Targets); err != nil {
+		return nil, mapRepoErr(err)
+	}
+	return resp, nil
+}
+
+// fillTargetArtifactIDs sets each target's artifact_id to the published
+// artifact it produced (owner/kind/build_id), falling back to the run's
+// pinned digest for that owner. Left empty when neither resolves.
+func (s *ReleaseServer) fillTargetArtifactIDs(ctx context.Context, run repository.ReleaseRun, targets []repository.ReleaseRunTarget, out []*pb.ReleaseRunTarget) error {
+	var pinned map[string]string
+	if len(run.DigestInput) > 0 {
+		if err := json.Unmarshal(run.DigestInput, &pinned); err != nil {
+			releaseLog.Warn("release run digest_input unreadable; skipping pinned artifact resolution",
+				slog.String("release_run_id", run.ReleaseRunID), slog.Any("error", err))
+			pinned = nil
+		}
+	}
+	for i, t := range targets {
+		id, err := s.publishedArtifactForBuild(ctx, t.OwnerFullName, t.Kind, t.BuildID)
+		if err != nil {
+			return err
+		}
+		if id == "" {
+			if id, err = s.publishedArtifactForDigest(ctx, t.OwnerFullName, t.Kind, pinned[t.OwnerFullName]); err != nil {
+				return err
+			}
+		}
+		out[i].ArtifactId = id
+	}
+	return nil
+}
+
+// publishedArtifactForBuild returns the published artifact owner/kind
+// produced under buildID, or "" when there is none.
+func (s *ReleaseServer) publishedArtifactForBuild(ctx context.Context, owner string, kind repository.ArtifactKind, buildID string) (string, error) {
+	if buildID == "" {
+		return "", nil
+	}
+	arts, _, err := s.repo.Artifacts().ListArtifacts(ctx, repository.ArtifactListFilter{
+		OwnerFullName: owner,
+		Kind:          kind,
+		BuildID:       buildID,
+	}, 0, "")
+	if err != nil {
+		return "", err
+	}
+	for _, a := range arts {
+		if a.State == repository.ArtifactStatePublished {
+			return a.ArtifactID, nil
+		}
+	}
+	return "", nil
+}
+
+// publishedArtifactForDigest resolves a pinned digest to its published
+// artifact, provided it belongs to owner/kind; "" otherwise.
+func (s *ReleaseServer) publishedArtifactForDigest(ctx context.Context, owner string, kind repository.ArtifactKind, digest string) (string, error) {
+	if digest == "" {
+		return "", nil
+	}
+	a, err := s.repo.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{Digest: digest})
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	if a.Kind != kind || a.State != repository.ArtifactStatePublished {
+		return "", nil
+	}
+	// The digest lookup carries no owner, so confirm it via the owner filter.
+	arts, _, err := s.repo.Artifacts().ListArtifacts(ctx, repository.ArtifactListFilter{
+		OwnerFullName: owner,
+		Kind:          kind,
+		BuildID:       a.BuildID,
+	}, 0, "")
+	if err != nil {
+		return "", err
+	}
+	for _, o := range arts {
+		if o.ArtifactID == a.ArtifactID {
+			return a.ArtifactID, nil
+		}
+	}
+	return "", nil
 }
 
 // ListReleases reads straight from

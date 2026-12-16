@@ -63,6 +63,7 @@ go_test(
         "promotion_retry_test.go",
         "promotion_firmware_test.go",
         "promotion_test.go",
+        "release_artifact_id_test.go",
         "release_idempotency_test.go",
         "release_test.go",
         "resolve_binary_url_test.go",
