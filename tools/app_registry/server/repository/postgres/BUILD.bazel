@@ -78,6 +78,7 @@ go_test(
         "postgres_integration_promotion_details_test.go",
         "postgres_integration_promotion_sync_event_test.go",
         "postgres_integration_promotion_test.go",
+        "postgres_integration_release_run_idempotency_test.go",
         "postgres_integration_release_run_test.go",
     ],
     embed = [":postgres"],
