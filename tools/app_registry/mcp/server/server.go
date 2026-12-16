@@ -15,22 +15,24 @@ import (
 
 	"github.com/whale-net/everything/libs/go/grpcauth"
 	"github.com/whale-net/everything/libs/go/mcpobs"
+	"github.com/whale-net/everything/tools/app_registry/mcp/server/confirm"
 )
 
-// NewServer builds the MCP server and registers its tools against reg.
-// The tool-call observability middleware is added last so it runs
-// outermost and also covers refused calls.
-func NewServer(reg *RegistryClient, tracer trace.Tracer, logger *slog.Logger) *mcp.Server {
+// NewServer builds the MCP server and registers its tools against reg;
+// mutating tools gate on confirmer. The tool-call observability middleware
+// is added last so it runs outermost and also covers refused calls.
+func NewServer(reg *RegistryClient, confirmer *confirm.Confirmer, tracer trace.Tracer, logger *slog.Logger) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "app-registry-mcp", Version: "v0"}, nil)
-	registerTools(srv, reg)
+	registerTools(srv, reg, confirmer)
 	srv.AddReceivingMiddleware(mcpobs.ToolCallMiddleware(tracer, logger, ToolCallCaller))
 	return srv
 }
 
 // registerTools adds every tool to srv. Each tool obtains its outbound
 // context from CallerContext, so a call without the caller's token is
-// refused before any registry RPC is made.
-func registerTools(srv *mcp.Server, reg *RegistryClient) {
+// refused before any registry RPC is made. Mutating tools wrap their
+// registry write in confirm.Gate.
+func registerTools(srv *mcp.Server, reg *RegistryClient, _ *confirm.Confirmer) {
 	registerWhoami(srv, reg)
 }
 
