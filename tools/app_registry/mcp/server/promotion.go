@@ -87,11 +87,21 @@ func registerGetPromotion(srv *mcp.Server, reg *RegistryClient, uiBaseURL string
 // ReadPromotion is the promotion detail page's GetPromotionDetails read,
 // mapped to a PromotionReport.
 func ReadPromotion(ctx context.Context, reg *RegistryClient, uiBaseURL, id string) (PromotionReport, error) {
+	d, err := readPromotionDetails(ctx, reg, id)
+	if err != nil {
+		return PromotionReport{}, err
+	}
+	return mapPromotionDetails(d, uiBaseURL, id), nil
+}
+
+// readPromotionDetails is the single GetPromotionDetails read every
+// promotion tool shares.
+func readPromotionDetails(ctx context.Context, reg *RegistryClient, id string) (*pb.PromotionDetails, error) {
 	resp, err := reg.Promotion.GetPromotionDetails(ctx, &pb.GetPromotionDetailsRequest{PromotionId: id})
 	if err != nil {
-		return PromotionReport{}, fmt.Errorf("app-registry-api GetPromotionDetails(%q): %w", id, err)
+		return nil, fmt.Errorf("app-registry-api GetPromotionDetails(%q): %w", id, err)
 	}
-	return mapPromotionDetails(resp.GetDetails(), uiBaseURL, id), nil
+	return resp.GetDetails(), nil
 }
 
 func mapPromotionDetails(d *pb.PromotionDetails, uiBaseURL, id string) PromotionReport {

@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "auth.go",
         "client.go",
+        "consequence_report.go",
         "promote.go",
         "promotion.go",
         "release.go",
@@ -19,6 +20,7 @@ go_library(
         "//libs/go/grpcauth",
         "//libs/go/grpcclient",
         "//libs/go/mcpobs",
+        "//tools/app_registry/consequence",
         "//tools/app_registry/mcp/server/confirm",
         "//tools/app_registry/protos:appregistrypb",
         "@com_github_modelcontextprotocol_go_sdk//auth",
@@ -33,6 +35,7 @@ go_library(
 go_test(
     name = "server_test",
     srcs = [
+        "consequence_report_test.go",
         "promote_test.go",
         "promotion_test.go",
         "release_test.go",
@@ -42,6 +45,7 @@ go_test(
     embed = [":server"],
     deps = [
         "//libs/go/grpcauth",
+        "//tools/app_registry/consequence",
         "//tools/app_registry/mcp/server/confirm",
         "//tools/app_registry/protos:appregistrypb",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
