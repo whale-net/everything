@@ -22,6 +22,19 @@ inputs:
   client-secret:
     description: 'app-registry-builder client secret'
     required: true
+  registry-url:
+    description: 'App Registry UI base URL (caller passes vars.APP_REGISTRY_UI_URL)'
+    required: true
+  registry-address:
+    description: 'app-registry-api address (caller passes vars.APP_REGISTRY_ADDRESS)'
+    required: true
+  auth-token-url:
+    description: 'Keycloak token endpoint (caller passes vars.APP_REGISTRY_AUTH_TOKEN_URL)'
+    required: true
+  builder-env:
+    description: 'Builder environment (caller passes vars.APP_REGISTRY_BUILDER_ENV)'
+    required: false
+    default: 'dev'
 
 runs:
   using: composite
@@ -34,9 +47,9 @@ runs:
       with:
         binaries: |
           tools/release_helper_go
-        registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
+        registry_url: ${{ inputs.registry-url }}
         source: ${{ inputs.tools-source }}
-        target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
+        target_env: ${{ inputs.builder-env }}
 
     - name: Report progress
       if: inputs.release-run-id != '' && steps.tools.outcome == 'success'
@@ -44,10 +57,10 @@ runs:
       shell: bash
       env:
         RELEASE_HELPER: ${{ fromJSON(steps.tools.outputs.paths || '{}')['tools/release_helper_go'] }}
-        APP_REGISTRY_ADDRESS: ${{ vars.APP_REGISTRY_ADDRESS }}
+        APP_REGISTRY_ADDRESS: ${{ inputs.registry-address }}
         GRPC_AUTH_MODE: oidc
-        GRPC_AUTH_TOKEN_URL: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
-        GRPC_AUTH_CLIENT_ID: app-registry-builder-${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
+        GRPC_AUTH_TOKEN_URL: ${{ inputs.auth-token-url }}
+        GRPC_AUTH_CLIENT_ID: app-registry-builder-${{ inputs.builder-env }}
         GRPC_AUTH_CLIENT_SECRET: ${{ inputs.client-secret }}
         RELEASE_RUN_ID: ${{ inputs.release-run-id }}
         OWNER: ${{ inputs.owner }}
