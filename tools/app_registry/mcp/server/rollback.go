@@ -3,10 +3,15 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/whale-net/everything/tools/app_registry/mcp/server/confirm"
+	pb "github.com/whale-net/everything/tools/app_registry/protos"
 )
 
 // RollbackToolName re-promotes the previously current artifact for an app or
@@ -56,8 +61,6 @@ type rollbackResult struct {
 
 type rollbackOut = confirm.Outcome[rollbackPreview, rollbackResult]
 
-var errRollbackNotImplemented = errors.New("rollback: not implemented")
-
 func registerRollback(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, confirmer *confirm.Confirmer) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        RollbackToolName,
@@ -80,12 +83,154 @@ func registerRollback(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, co
 	})
 }
 
-// previewRollback computes the transition with a dry-run Rollback; it never writes.
-func previewRollback(_ context.Context, _ *RegistryClient, _ rollbackIn) (rollbackPreview, error) {
-	return rollbackPreview{}, errRollbackNotImplemented
+// resolveRollbackTarget validates in and names the registry target from
+// either input form.
+// An artifact_id is read back to its owning app or chart, as the registry
+// keys Rollback by (owner_full_name, kind) and not by artifact.
+func resolveRollbackTarget(ctx context.Context, reg *RegistryClient, in rollbackIn) (rollbackTarget, pb.ArtifactKind, error) {
+	if strings.TrimSpace(in.IdempotencyKey) == "" {
+		return rollbackTarget{}, 0, errors.New("idempotency_key is required")
+	}
+	env := strings.TrimSpace(in.Environment)
+	if env == "" {
+		return rollbackTarget{}, 0, errors.New("environment is required")
+	}
+	artifactID := strings.TrimSpace(in.ArtifactID)
+	owner := strings.TrimSpace(in.OwnerFullName)
+	switch {
+	case artifactID != "" && (owner != "" || strings.TrimSpace(in.Kind) != ""):
+		return rollbackTarget{}, 0, errors.New("set artifact_id or owner_full_name+kind, not both")
+	case artifactID != "":
+		resp, err := reg.Artifact.GetArtifact(ctx, &pb.GetArtifactRequest{ArtifactId: artifactID})
+		if err != nil {
+			return rollbackTarget{}, 0, fmt.Errorf("app-registry-api GetArtifact(%q): %w", artifactID, err)
+		}
+		a := resp.GetArtifact()
+		owner, err := artifactOwnerFullName(ctx, reg, a)
+		if err != nil {
+			return rollbackTarget{}, 0, err
+		}
+		return rollbackTarget{OwnerFullName: owner, Kind: kindName(a.GetKind()), Environment: env}, a.GetKind(), nil
+	case owner != "":
+		kind, err := parseRollbackKind(in.Kind)
+		if err != nil {
+			return rollbackTarget{}, 0, err
+		}
+		return rollbackTarget{OwnerFullName: owner, Kind: kindName(kind), Environment: env}, kind, nil
+	default:
+		return rollbackTarget{}, 0, errors.New("artifact_id or owner_full_name+kind is required")
+	}
 }
 
-// performRollback issues the Rollback RPC with the caller's token and key.
-func performRollback(_ context.Context, _ *RegistryClient, _ string, _ rollbackIn) (rollbackResult, error) {
-	return rollbackResult{}, errRollbackNotImplemented
+// parseRollbackKind accepts the lowercase kind names kindName produces.
+func parseRollbackKind(raw string) (pb.ArtifactKind, error) {
+	k := strings.ToLower(strings.TrimSpace(raw))
+	v, ok := pb.ArtifactKind_value["ARTIFACT_KIND_"+strings.ToUpper(k)]
+	if k == "" || !ok || v == int32(pb.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED) {
+		return 0, fmt.Errorf("kind %q is not one of image, chart, binary, firmware", raw)
+	}
+	return pb.ArtifactKind(v), nil
+}
+
+// artifactOwnerFullName is the web UI app or chart name owning a.
+func artifactOwnerFullName(ctx context.Context, reg *RegistryClient, a *pb.Artifact) (string, error) {
+	if a.GetKind() != pb.ArtifactKind_ARTIFACT_KIND_CHART {
+		resp, err := reg.App.GetApp(ctx, &pb.GetAppRequest{AppId: a.GetAppId()})
+		if err != nil {
+			return "", fmt.Errorf("app-registry-api GetApp(%q): %w", a.GetAppId(), err)
+		}
+		return resp.GetApp().GetFullName(), nil
+	}
+	// No GetChart RPC: page ListCharts across every status for the chart_id.
+	req := &pb.ListChartsRequest{Statuses: []pb.AppStatus{
+		pb.AppStatus_APP_STATUS_ACTIVE, pb.AppStatus_APP_STATUS_MISSING, pb.AppStatus_APP_STATUS_ARCHIVED,
+	}}
+	for {
+		resp, err := reg.App.ListCharts(ctx, req)
+		if err != nil {
+			return "", fmt.Errorf("app-registry-api ListCharts: %w", err)
+		}
+		for _, c := range resp.GetCharts() {
+			if c.GetChartId() == a.GetChartId() {
+				return c.GetFullName(), nil
+			}
+		}
+		next := resp.GetPage().GetNextPageToken()
+		if next == "" {
+			return "", fmt.Errorf("chart %q owning artifact %q not found", a.GetChartId(), a.GetArtifactId())
+		}
+		req.Page = &pb.PageRequest{PageToken: next}
+	}
+}
+
+func rollbackRequest(t rollbackTarget, kind pb.ArtifactKind, reason string) *pb.RollbackRequest {
+	return &pb.RollbackRequest{
+		EnvironmentKey: t.Environment,
+		OwnerFullName:  t.OwnerFullName,
+		Kind:           kind,
+		Reason:         reason,
+	}
+}
+
+// rollbackError maps the registry's only Rollback FailedPrecondition,
+// "no prior promotion", to a plain error; anything else is wrapped as is.
+func rollbackError(t rollbackTarget, err error) error {
+	if st, ok := status.FromError(err); ok && st.Code() == codes.FailedPrecondition {
+		return fmt.Errorf("nothing to roll back for %s %s in %s: %s", t.Kind, t.OwnerFullName, t.Environment, st.Message())
+	}
+	return fmt.Errorf("app-registry-api Rollback(%s %s in %s): %w", t.Kind, t.OwnerFullName, t.Environment, err)
+}
+
+func rollbackSideOf(p *pb.Promotion) rollbackSide {
+	return rollbackSide{
+		PromotionID: p.GetPromotionId(),
+		ArtifactID:  p.GetArtifactId(),
+		Version:     p.GetVersion(),
+		Digest:      p.GetDigest(),
+	}
+}
+
+// rollbackStateName is the lowercase promotion state, e.g. "active", "pending_approval".
+func rollbackStateName(s pb.PromotionState) string {
+	return strings.ToLower(strings.TrimPrefix(s.String(), "PROMOTION_STATE_"))
+}
+
+// previewRollback computes the transition with a dry-run Rollback as the
+// caller; it never writes. The caller's reason is sent unchanged, so the
+// registry's above-dev reason rule surfaces here rather than at confirm.
+func previewRollback(ctx context.Context, reg *RegistryClient, in rollbackIn) (rollbackPreview, error) {
+	t, kind, err := resolveRollbackTarget(ctx, reg, in)
+	if err != nil {
+		return rollbackPreview{}, err
+	}
+	req := rollbackRequest(t, kind, in.Reason)
+	req.DryRun = true
+	resp, err := reg.Promotion.Rollback(ctx, req)
+	if err != nil {
+		return rollbackPreview{}, rollbackError(t, err)
+	}
+	return rollbackPreview{Target: t, From: rollbackSideOf(resp.GetSuperseded()), To: rollbackSideOf(resp.GetPromotion())}, nil
+}
+
+// performRollback issues the Rollback RPC with the caller's token and key;
+// the registry deduplicates on the key, so a retry returns the original.
+func performRollback(ctx context.Context, reg *RegistryClient, uiBaseURL string, in rollbackIn) (rollbackResult, error) {
+	t, kind, err := resolveRollbackTarget(ctx, reg, in)
+	if err != nil {
+		return rollbackResult{}, err
+	}
+	req := rollbackRequest(t, kind, in.Reason)
+	req.IdempotencyKey = in.IdempotencyKey
+	resp, err := reg.Promotion.Rollback(ctx, req)
+	if err != nil {
+		return rollbackResult{}, rollbackError(t, err)
+	}
+	p := resp.GetPromotion()
+	return rollbackResult{
+		PromotionID: p.GetPromotionId(),
+		URL:         PageURL(uiBaseURL, RefPromotion, p.GetPromotionId()),
+		State:       rollbackStateName(p.GetState()),
+		Target:      t,
+		To:          rollbackSideOf(p),
+	}, nil
 }

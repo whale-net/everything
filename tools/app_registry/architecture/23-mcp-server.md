@@ -68,7 +68,7 @@ from `ToolCallCaller`.
 |---|---|
 | `whoami` | Read-only passthrough check: returns the caller's subject and how many environments `ListEnvironments` returned with their token |
 | `get_release` | Read-only: a release run by id or pasted `/releases/{id}` URL — `GetRelease` plus one `GetBuild` per distinct build for the commit, as the UI page does. Returns per-target state, error detail, build (`/builds/{workflow_run_id}`) and commit links, the server-derived `artifact_id` Promote accepts (a succeeded target without one is marked `nothing_new_to_promote`), the resolved plan, and a run-level `terminal` flag (every target succeeded or failed) |
-| `rollback` | Mutating, preview/confirm (scaffold: registered, not yet implemented): rolls an app or chart (named by `artifact_id` or `owner_full_name`+`kind`) in an environment back to its previously current artifact via `Rollback`. Preview is the from/to transition; result is the new promotion id and `/promotions/{id}` URL. Idempotent on `idempotency_key` |
+| `rollback` | Mutating, preview/confirm: rolls an app or chart (named by `artifact_id` — read back via `GetArtifact` plus `GetApp`, or `ListCharts` for a chart — or by `owner_full_name`+`kind`) in an environment back to its previously current artifact via `Rollback`. Preview is a dry-run `Rollback` as the caller with the caller's reason unchanged (the registry's above-dev reason rule applies, not tightened), returning the from/to transition; no prior promotion fails with nothing changed; result is the new promotion id and `/promotions/{id}` URL. Idempotent on `idempotency_key` |
 
 New tools register in `registerTools` and must obtain their context from
 `CallerContext`.
