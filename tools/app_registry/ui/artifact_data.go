@@ -61,8 +61,20 @@ func (app *App) buildArtifactDetail(ctx context.Context, digest string) (*viewda
 		}
 
 	case pb.ArtifactKind_ARTIFACT_KIND_BINARY, pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE:
-		if appResp, err := app.registry.App.GetApp(ctx, &pb.GetAppRequest{AppId: artifact.GetAppId()}); err == nil {
-			data.OwnerFullName = appResp.GetApp().GetFullName()
+		appResp, err := app.registry.App.GetApp(ctx, &pb.GetAppRequest{AppId: artifact.GetAppId()})
+		if err != nil {
+			break
+		}
+		data.OwnerFullName = appResp.GetApp().GetFullName()
+		if artifact.GetKind() == pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE {
+			owner := appResp.GetApp().GetDomain() + "/" + appResp.GetApp().GetName()
+			if rows, err := app.buildFirmwareRows(ctx, owner); err == nil {
+				for _, row := range rows {
+					if row.Firmware.GetArtifact().GetArtifactId() == artifact.GetArtifactId() {
+						data.Firmware = row
+					}
+				}
+			}
 		}
 
 	case pb.ArtifactKind_ARTIFACT_KIND_CHART:
