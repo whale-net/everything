@@ -1,0 +1,16 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "consequence",
+    srcs = ["consequence.go"],
+    importpath = "github.com/whale-net/everything/tools/app_registry/consequence",
+    visibility = ["//visibility:public"],
+    deps = ["//tools/app_registry/protos:appregistrypb"],
+)
+
+go_test(
+    name = "consequence_test",
+    srcs = ["consequence_test.go"],
+    embed = [":consequence"],
+    deps = ["//tools/app_registry/protos:appregistrypb"],
+)
