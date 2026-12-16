@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -43,7 +44,46 @@ func (app *App) buildDeploymentMatrix(ctx context.Context, at int64) (*matrix.Ma
 
 	m := matrix.Build(chartsResp.GetCharts(), appsResp.GetApps(), environments, columns)
 	m.AsOf = at
+	app.applyFirmwareRatchets(ctx, m)
 	return m, nil
+}
+
+// applyFirmwareRatchets annotates firmware cells that sit below the prod
+// anti-rollback ratchet. A history lookup failure only drops the badge.
+func (app *App) applyFirmwareRatchets(ctx context.Context, m *matrix.Matrix) {
+	for _, row := range m.Rows {
+		if row.Kind != matrix.RowKindStandaloneFirmware {
+			continue
+		}
+		promos, err := app.listPromotionHistory(ctx, row.FullName)
+		if err != nil {
+			log.Printf("ListPromotions(%q) for ratchet badge failed: %v", row.FullName, err)
+			continue
+		}
+		matrix.ApplyFirmwareRatchet(row.Cells, promos)
+	}
+}
+
+// listPromotionHistory returns every promotion (current and superseded,
+// all environments) recorded for owner.
+func (app *App) listPromotionHistory(ctx context.Context, owner string) ([]*pb.Promotion, error) {
+	var out []*pb.Promotion
+	token := ""
+	for {
+		resp, err := app.registry.Promotion.ListPromotions(ctx, &pb.ListPromotionsRequest{
+			OwnerFullName:  owner,
+			IncludeHistory: true,
+			Page:           &pb.PageRequest{PageToken: token},
+		})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, resp.GetPromotions()...)
+		token = resp.GetPage().GetNextPageToken()
+		if token == "" {
+			return out, nil
+		}
+	}
 }
 
 // fetchEnvironmentColumns fans out one GetEnvironmentState call per

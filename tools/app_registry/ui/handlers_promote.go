@@ -390,7 +390,7 @@ func (app *App) runPromoteCommit(w http.ResponseWriter, r *http.Request, user *h
 	// response under it (see idempotency.go), so it must never be reused
 	// for a different future intent (issue #575). A later render starts
 	// fresh via handlePromoteShow.
-	if !resp.GetAlreadyPromoted() {
+	if !resp.GetAlreadyPromoted() && resp.GetBelowRatchetWarning() == "" {
 		// A genuine write landed a new promotion -- send the operator to
 		// its own page (which live-updates via #1113's SSE work) instead
 		// of re-rendering /promote inline (#1266). already_promoted stays
@@ -402,12 +402,15 @@ func (app *App) runPromoteCommit(w http.ResponseWriter, r *http.Request, user *h
 	}
 
 	outcome := &pages.CommitOutcome{
-		Promotion:       resp.GetPromotion(),
-		Superseded:      resp.GetSuperseded(),
-		Event:           resp.GetEvent(),
-		AlreadyPromoted: true,
+		Promotion:           resp.GetPromotion(),
+		Superseded:          resp.GetSuperseded(),
+		Event:               resp.GetEvent(),
+		AlreadyPromoted:     resp.GetAlreadyPromoted(),
+		BelowRatchetWarning: resp.GetBelowRatchetWarning(),
 	}
-	app.attachEarlierEvent(r.Context(), outcome)
+	if outcome.AlreadyPromoted {
+		app.attachEarlierEvent(r.Context(), outcome)
+	}
 	s.Committed = outcome
 
 	if renderErr := RenderTempl(w, r, "Promote", pages.Promote(user, s)); renderErr != nil {

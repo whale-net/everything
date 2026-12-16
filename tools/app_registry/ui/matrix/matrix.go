@@ -60,6 +60,12 @@ type Cell struct {
 	// longer matching this chart's pin (FR-9). Only meaningful on chart
 	// rows; the drift entries themselves name which composed app diverged.
 	Drifted bool
+
+	// BelowRatchet is the prod anti-rollback ratchet build when this firmware
+	// cell points at a lower build; zero otherwise. AckBy names who
+	// acknowledged it, when recorded.
+	BelowRatchet int64
+	AckBy        string
 }
 
 // Row is one top-level PROMOTABLE entity, or (via Children) the VIA_CHART
@@ -429,4 +435,59 @@ func (m *Matrix) DriftRows() []DriftRow {
 		return out[i].AppFullName < out[j].AppFullName
 	})
 	return out
+}
+
+// FirmwareBuild parses a "b<N>" firmware version into its build number.
+func FirmwareBuild(version string) (int64, bool) {
+	if len(version) < 2 || version[0] != 'b' {
+		return 0, false
+	}
+	var n int64
+	for _, c := range version[1:] {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int64(c-'0')
+	}
+	return n, n > 0
+}
+
+// ProdRatchet is the highest firmware build ever promoted to prod across the
+// given promotion history (0 when none).
+func ProdRatchet(promotions []*pb.Promotion) int64 {
+	var max int64
+	for _, p := range promotions {
+		if p.GetEnvironmentKey() != "prod" {
+			continue
+		}
+		if n, ok := FirmwareBuild(p.GetVersion()); ok && n > max {
+			max = n
+		}
+	}
+	return max
+}
+
+// ApplyFirmwareRatchet marks every cell whose current build is below the prod
+// ratchet, recording who acknowledged the below-ratchet promotion. promotions
+// is one firmware app's full history (current and superseded rows).
+func ApplyFirmwareRatchet(cells []*Cell, promotions []*pb.Promotion) {
+	ratchet := ProdRatchet(promotions)
+	if ratchet == 0 {
+		return
+	}
+	for _, c := range cells {
+		if c.Entry == nil {
+			continue
+		}
+		n, ok := FirmwareBuild(c.Entry.GetArtifact().GetVersion())
+		if !ok || n >= ratchet {
+			continue
+		}
+		c.BelowRatchet = ratchet
+		for _, p := range promotions {
+			if p.GetEnvironmentKey() == c.EnvKey && p.GetValidTo() == 0 && p.GetAntiRollbackAcknowledged() {
+				c.AckBy = p.GetAntiRollbackAcknowledgedBy()
+			}
+		}
+	}
 }

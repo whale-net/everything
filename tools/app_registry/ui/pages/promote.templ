@@ -25,6 +25,10 @@ type CommitOutcome struct {
 
 	AlreadyPromoted bool
 
+	// BelowRatchetWarning is set when a firmware promotion landed below the
+	// prod anti-rollback ratchet (non-prod only).
+	BelowRatchetWarning string
+
 	// EarlierEvent is the most recent PromotionEvent for Promotion.PromotionId,
 	// resolved via ListPromotionEvents when AlreadyPromoted is true. It is
 	// the EARLIER promotion's event, never this submission's -- rendered
@@ -243,6 +247,9 @@ templ dryRunResultBanner(resp *pb.PromoteResponse) {
 	<div role="alert" class="alert alert-warning shadow-md mb-4">
 		<div>
 			<span class="font-semibold">Dry run only — no write performed.</span>
+			if resp.GetBelowRatchetWarning() != "" {
+				<div class="text-sm mt-1"><span class="badge badge-soft badge-warning badge-xs">below ratchet</span> { resp.GetBelowRatchetWarning() }</div>
+			}
 			<div class="text-sm mt-1">
 				if resp.GetAlreadyPromoted() {
 					This would be a no-op: the selected artifact is already current for this target.
@@ -280,6 +287,9 @@ templ commitOutcome(s PromoteViewState) {
 		<div role="alert" class="alert alert-success shadow-md mb-4">
 			<span class="font-semibold">Promotion recorded.</span>
 		</div>
+		if c.BelowRatchetWarning != "" {
+			<div role="alert" class="alert alert-warning shadow-md mb-4"><span>{ c.BelowRatchetWarning }</span></div>
+		}
 	}
 	<div class="mb-4">
 		@htmxui.Card(nil, promoteCurrentStateBody(s), nil, nil)
