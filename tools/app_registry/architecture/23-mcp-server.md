@@ -14,6 +14,7 @@ service account, no RabbitMQ connection, and no registry rules of its own.
 | `mcp/server/client.go` | `RegistryClient` — gRPC stubs to `app-registry-api` via `libs/go/grpcclient` |
 | `mcp/server/whoami.go` | `whoami` tool |
 | `mcp/server/release.go` | `get_release` tool |
+| `mcp/server/promotion.go` | `get_promotion` tool; `ReadPromotion` is the reusable read+mapping other tools summarise |
 | `mcp/server/urlref.go` | `ResolveRef` — turns a pasted web UI URL (`/releases/{id}`, `/promotions/{id}`) into an id; `PageURL` builds the reverse |
 
 ## Auth: bearer-token passthrough
@@ -48,6 +49,7 @@ from `ToolCallCaller`.
 |---|---|
 | `whoami` | Read-only passthrough check: returns the caller's subject and how many environments `ListEnvironments` returned with their token |
 | `get_release` | Read-only: a release run by id or pasted `/releases/{id}` URL — `GetRelease` plus one `GetBuild` per distinct build for the commit, as the UI page does. Returns per-target state, error detail, build (`/builds/{workflow_run_id}`) and commit links, the server-derived `artifact_id` Promote accepts (a succeeded target without one is marked `nothing_new_to_promote`), the resolved plan, and a run-level `terminal` flag (every target succeeded or failed) |
+| `get_promotion` | Read-only: a promotion by id or pasted `/promotions/{id}` URL — the `GetPromotionDetails` read the promotion detail page makes. Returns requester, request time, from/to versions, writeback outcome, the full ArgoCD sync/health history (oldest first), and a `terminal` flag; `pending_approval` is a distinct, non-terminal state |
 
 New tools register in `registerTools` and must obtain their context from
 `CallerContext`.
