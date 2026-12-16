@@ -23,6 +23,7 @@ import (
 	"github.com/whale-net/everything/tools/app_registry/events"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 	registryauth "github.com/whale-net/everything/tools/app_registry/server/auth"
+	"github.com/whale-net/everything/tools/app_registry/server/githubactions"
 	"github.com/whale-net/everything/tools/app_registry/server/handlers"
 	"github.com/whale-net/everything/tools/app_registry/server/repository"
 	"github.com/whale-net/everything/tools/app_registry/server/repository/postgres"
@@ -70,6 +71,16 @@ func run() error {
 	releaseToolsS3Region := getEnv("RELEASE_TOOLS_S3_REGION", "")
 	releaseToolsS3AccessKey := getEnv("RELEASE_TOOLS_S3_ACCESS_KEY", "")
 	releaseToolsS3SecretKey := getEnv("RELEASE_TOOLS_S3_SECRET_KEY", "")
+
+	// Read-only GitHub Actions credential for the failure-log read. Never
+	// required: startup, readiness and recording RPCs ignore it.
+	githubActionsCfg := loadGitHubActionsConfig()
+	if githubActionsCfg.Configured() {
+		logger.Info("github actions read credential configured", "owner", githubActionsCfg.Owner, "repo", githubActionsCfg.Repo)
+	} else {
+		logger.Info("SERVER_GITHUB_ACTIONS_APP_ID not set; failure-log reads will report the credential as missing")
+	}
+	_ = githubactions.New(githubActionsCfg)
 
 	// Initialize database pool (reads PG_DATABASE_URL)
 	logger.Info("connecting to database")
@@ -228,6 +239,18 @@ func initializePublisher(ctx context.Context, logger *slog.Logger) events.Publis
 	}
 
 	return events.NewPublisher(ctx, conn, logger, 100, rmq.NewPublisherWithExchange)
+}
+
+// loadGitHubActionsConfig reads the server's actions:read GitHub App,
+// separate from the worker's RELEASE_GITHUB_APP_* and WRITEBACK_GITHUB_APP_*.
+func loadGitHubActionsConfig() githubactions.Config {
+	return githubactions.Config{
+		AppID:          os.Getenv("SERVER_GITHUB_ACTIONS_APP_ID"),
+		InstallationID: os.Getenv("SERVER_GITHUB_ACTIONS_APP_INSTALLATION_ID"),
+		PrivateKeyPEM:  os.Getenv("SERVER_GITHUB_ACTIONS_APP_PRIVATE_KEY"),
+		Owner:          getEnv("RELEASE_GITHUB_REPO_OWNER", "whale-net"),
+		Repo:           getEnv("RELEASE_GITHUB_REPO_NAME", "everything"),
+	}
 }
 
 func getEnv(key, defaultValue string) string {

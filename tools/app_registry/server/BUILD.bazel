@@ -15,6 +15,7 @@ go_library(
         "//tools/app_registry/events",
         "//tools/app_registry/protos:appregistrypb",
         "//tools/app_registry/server/auth",
+        "//tools/app_registry/server/githubactions",
         "//tools/app_registry/server/handlers",
         "//tools/app_registry/server/repository",
         "//tools/app_registry/server/repository/postgres",
