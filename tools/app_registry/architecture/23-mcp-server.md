@@ -15,6 +15,7 @@ service account, no RabbitMQ connection, and no registry rules of its own.
 | `mcp/server/whoami.go` | `whoami` tool |
 | `mcp/server/release.go` | `get_release` tool |
 | `mcp/server/promotion.go` | `get_promotion` tool; `ReadPromotion` is the reusable read+mapping other tools summarise |
+| `mcp/server/consequence_report.go` | `get_consequence_report` tool — summarises the `get_promotion` read via `//tools/app_registry/consequence` |
 | `mcp/server/urlref.go` | `ResolveRef` — turns a pasted web UI URL (`/releases/{id}`, `/promotions/{id}`) into an id; `PageURL` builds the reverse |
 
 ## Auth: bearer-token passthrough

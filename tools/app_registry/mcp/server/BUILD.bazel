@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "auth.go",
         "client.go",
+        "consequence_report.go",
         "promotion.go",
         "release.go",
         "server.go",
