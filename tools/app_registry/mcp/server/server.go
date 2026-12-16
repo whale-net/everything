@@ -27,8 +27,12 @@ func NewServer(reg *RegistryClient, tracer trace.Tracer, logger *slog.Logger) *m
 	return srv
 }
 
-// registerTools adds every tool to srv.
-func registerTools(_ *mcp.Server, _ *RegistryClient) {}
+// registerTools adds every tool to srv. Each tool obtains its outbound
+// context from CallerContext, so a call without the caller's token is
+// refused before any registry RPC is made.
+func registerTools(srv *mcp.Server, reg *RegistryClient) {
+	registerWhoami(srv, reg)
+}
 
 // NewHandler serves mcpHandler behind HTTPAuth, with /healthz and RFC 9728
 // protected-resource metadata outside it. publicURL is the externally
