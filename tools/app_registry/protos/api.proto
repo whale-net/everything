@@ -229,6 +229,12 @@ service ReleaseRegistry {
   // Role: app-registry-builder (server/auth.RoleBuilder), same as
   // NotifyBuildComplete.
   rpc ReportTargetProgress(ReportTargetProgressRequest) returns (ReportTargetProgressResponse);
+
+  // Read-only: a release run's failing GitHub Actions job, step and log
+  // tail per failed build, or why the log is unavailable. GitHub errors
+  // never fail the RPC; they become unavailable reasons. Role: any (same as
+  // GetRelease). Only the server holds the actions:read credential.
+  rpc GetReleaseFailureLogs(GetReleaseFailureLogsRequest) returns (GetReleaseFailureLogsResponse);
 }
 
 // ============================================================================
