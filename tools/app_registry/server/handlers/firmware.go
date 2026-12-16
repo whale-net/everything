@@ -50,8 +50,8 @@ func validateFirmwareRequest(req *pb.RecordFirmwareArtifactRequest) error {
 	case req.StorageKey == "":
 		return missing("storage_key")
 	}
-	if strings.EqualFold(req.Channel, "dev") {
-		return status.Errorf(codes.InvalidArgument, "channel %q is not publishable for build %d", req.Channel, b)
+	if req.Channel != "prod" {
+		return status.Errorf(codes.InvalidArgument, "channel %q is not recordable for build %d: only \"prod\" builds enter the registry", req.Channel, b)
 	}
 	return nil
 }
