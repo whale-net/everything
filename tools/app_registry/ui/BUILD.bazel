@@ -22,6 +22,7 @@ go_library(
         "handlers_dashboard.go",
         "handlers_deployments.go",
         "handlers_drift.go",
+        "firmware_data.go",
         "handlers_firmware.go",
         "handlers_environment_diff.go",
         "handlers_environments.go",

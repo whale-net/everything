@@ -7,10 +7,11 @@ import (
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 	"github.com/whale-net/everything/tools/app_registry/ui/pages"
+	"github.com/whale-net/everything/tools/app_registry/ui/viewdata"
 )
 
-// handleFirmware lists recorded prod firmware for the chosen app. Read-only:
-// promotion goes through the generic promote flow, not this list.
+// handleFirmware lists every recorded build for the chosen app. Read-only:
+// promotion lives on /deployments, so no promote action is offered here.
 func (app *App) handleFirmware(w http.ResponseWriter, r *http.Request) {
 	user := htmxauth.GetUser(r.Context())
 	owner := r.URL.Query().Get("owner")
@@ -26,22 +27,35 @@ func (app *App) handleFirmware(w http.ResponseWriter, r *http.Request) {
 		owners = append(owners, a.GetDomain()+"/"+a.GetName())
 	}
 
-	var rows []*pb.FirmwareArtifact
-	var next, errMsg string
+	var rows []*viewdata.FirmwareBuildRow
+	var errMsg string
 	if owner != "" {
-		resp, err := app.registry.Artifact.ListFirmwareArtifacts(r.Context(), &pb.ListFirmwareArtifactsRequest{
-			Owner: owner, PageToken: r.URL.Query().Get("page_token"),
-		})
+		rows, err = app.buildFirmwareRows(r.Context(), owner)
 		if err != nil {
-			log.Printf("ListFirmwareArtifacts failed: %v", err)
+			log.Printf("buildFirmwareRows(%q) failed: %v", owner, err)
 			errMsg = "Failed to load firmware: " + err.Error()
-		} else {
-			rows, next = resp.GetFirmware(), resp.GetNextPageToken()
 		}
 	}
 
-	if err := RenderTempl(w, r, "Firmware", pages.Firmware(user, owners, owner, rows, next, errMsg)); err != nil {
+	if err := RenderTempl(w, r, "Firmware", pages.Firmware(user, owners, owner, rows, errMsg)); err != nil {
 		log.Printf("Failed to render firmware page: %v", err)
 		http.Error(w, "Failed to render page", http.StatusInternalServerError)
 	}
+}
+
+// handleFirmwareDownload redirects to the presigned URL for one firmware
+// build so the browser starts the download.
+func (app *App) handleFirmwareDownload(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("artifact_id")
+	if id == "" {
+		http.Error(w, "artifact_id is required", http.StatusBadRequest)
+		return
+	}
+	resp, err := app.registry.Artifact.DownloadFirmware(r.Context(), &pb.DownloadFirmwareRequest{ArtifactId: id})
+	if err != nil {
+		log.Printf("DownloadFirmware(%q) failed: %v", id, err)
+		http.Error(w, "Failed to prepare download: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	http.Redirect(w, r, resp.GetUrl(), http.StatusFound)
 }

@@ -1,11 +1,13 @@
 package pages
 
 import (
+	"net/url"
 	"strconv"
 
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 	"github.com/whale-net/everything/tools/app_registry/ui/components"
+	"github.com/whale-net/everything/tools/app_registry/ui/viewdata"
 )
 
 // trustAnchorLabel renders an unset trust-anchor marker as "absent" and
@@ -17,13 +19,13 @@ func trustAnchorLabel(f *pb.FirmwareArtifact) (string, bool) {
 	return f.GetTrustAnchorMarker(), false
 }
 
-// Firmware lists recorded prod firmware provenance for one owner. Promotion
-// happens on the Deployments grid.
-templ Firmware(user *htmxauth.UserInfo, owners []string, owner string, rows []*pb.FirmwareArtifact, nextToken string, errMsg string) {
+// Firmware lists every recorded build for one owner. Promotion lives on
+// /deployments, so the page has no promote or rollback action.
+templ Firmware(user *htmxauth.UserInfo, owners []string, owner string, rows []*viewdata.FirmwareBuildRow, errMsg string) {
 	@components.Shell("Firmware", user) {
 		<div class="p-6 md:p-8 mb-6 shadow-lg rounded-box bg-base-100 text-base-content">
 			<h1 class="text-2xl md:text-3xl font-bold mb-2">Firmware</h1>
-			<p class="text-sm opacity-80">Signed LeafLab firmware images and their recorded provenance. Environment changes happen on the Deployments grid; per-board approval lives in LeafLab.</p>
+			<p class="text-sm opacity-80">Every recorded build of a signed LeafLab firmware image. Environment changes are made on Deployments.</p>
 		</div>
 		<form method="get" action="/firmware" class="flex gap-3 mb-4">
 			<select name="owner" class="select select-bordered select-sm w-full md:w-72" onchange="this.form.submit()">
@@ -50,38 +52,71 @@ templ Firmware(user *htmxauth.UserInfo, owners []string, owner string, rows []*p
 								<th>Hardware target</th>
 								<th class="text-right">Image size</th>
 								<th>Trust anchor</th>
-								<th>Kind</th>
+								<th>Status</th>
+								<th></th>
 							</tr>
 						</thead>
 						<tbody>
 							if len(rows) == 0 {
-								<tr><td colspan="8" class="text-sm opacity-60 p-4">No firmware recorded for this app.</td></tr>
+								<tr><td colspan="9" class="text-sm opacity-60 p-4">No firmware recorded for this app.</td></tr>
 							}
-							for _, f := range rows {
-								<tr class="hover">
-									<td class="font-mono text-sm">#{ strconv.FormatInt(f.GetBuildNumber(), 10) }</td>
-									<td class="font-mono text-xs">{ gitShaShort(f.GetGitCommit()) }</td>
-									<td><span class="badge badge-ghost">{ f.GetChannel() }</span></td>
-									<td class="font-mono text-xs">{ f.GetKeySlotId() }</td>
-									<td>{ f.GetHardwareTarget() }</td>
-									<td class="text-right">{ strconv.FormatInt(f.GetImageSize(), 10) } B</td>
-									<td>
-										if label, absent := trustAnchorLabel(f); absent {
-											<span class="badge badge-warning badge-outline">{ label }</span>
-										} else {
-											<span class="font-mono text-xs">{ label }</span>
-										}
-									</td>
-									<td><span class="badge badge-neutral" title="Firmware">firmware</span></td>
-								</tr>
+							for _, row := range rows {
+								@firmwareRow(row)
 							}
 						</tbody>
 					</table>
 				</div>
 			</div>
-			if nextToken != "" {
-				<a class="btn btn-sm btn-outline mt-4" href={ templ.URL("/firmware?owner=" + owner + "&page_token=" + nextToken) }>Next page →</a>
-			}
 		}
 	}
+}
+
+// firmwareRow renders one build with its status badges and Download link.
+templ firmwareRow(row *viewdata.FirmwareBuildRow) {
+	{{ f := row.Firmware }}
+								
+								<tr class="hover">
+		<td class="font-mono text-sm">
+			<a href={ templ.URL("/artifacts/" + f.GetArtifact().GetDigest()) } class="link">#{ strconv.FormatInt(f.GetBuildNumber(), 10) }</a>
+		</td>
+		<td class="font-mono text-xs">{ gitShaShort(f.GetGitCommit()) }</td>
+		<td><span class="badge badge-ghost">{ f.GetChannel() }</span></td>
+		<td class="font-mono text-xs">{ f.GetKeySlotId() }</td>
+		<td>{ f.GetHardwareTarget() }</td>
+		<td class="text-right">{ strconv.FormatInt(f.GetImageSize(), 10) } B</td>
+		<td>
+			if label, absent := trustAnchorLabel(f); absent {
+				<span class="badge badge-warning badge-outline">{ label }</span>
+			} else {
+				<span class="font-mono text-xs">{ label }</span>
+			}
+		</td>
+		<td>@firmwareStatus(row)</td>
+		<td>@firmwareDownload(f)</td>
+	</tr>
+}
+
+// firmwareStatus renders the built-not-promoted hint and below-ratchet badge.
+templ firmwareStatus(row *viewdata.FirmwareBuildRow) {
+	<div class="flex flex-wrap gap-1">
+		if row.NotPromoted {
+			<span class="badge badge-ghost" title="Recorded but never promoted to any environment">built, not promoted</span>
+		}
+		for _, env := range row.PromotedEnvs {
+			<span class="badge badge-info badge-outline">{ env }</span>
+		}
+		if row.BelowRatchet {
+			<span class="badge badge-warning" title="Below the prod anti-rollback ratchet">
+				below ratchet (build #{ strconv.FormatInt(row.RatchetBuild, 10) })
+				if row.AckedBy != "" {
+					, acknowledged by { row.AckedBy }
+				}
+			</span>
+		}
+	</div>
+}
+
+// firmwareDownload links to the handler that redirects to the presigned URL.
+templ firmwareDownload(f *pb.FirmwareArtifact) {
+	<a class="btn btn-xs btn-outline" href={ templ.URL("/firmware/download?artifact_id=" + url.QueryEscape(f.GetArtifact().GetArtifactId())) }>Download</a>
 }
