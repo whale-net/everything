@@ -105,6 +105,23 @@ func (s *PromotionServer) Promote(ctx context.Context, req *pb.PromoteRequest) (
 
 	if req.DryRun {
 		resp := &pb.PromoteResponse{DryRun: true, Promotion: promotionToPB(candidate)}
+		if artifact.Kind == repository.ArtifactKindFirmware {
+			build, berr := firmwareBuildNumber(artifact.Version)
+			if berr != nil {
+				return nil, berr
+			}
+			cur, cerr := s.repo.Promotions().GetCurrent(ctx, env.EnvironmentID, candidate.TargetKey)
+			if cerr != nil && !errors.Is(cerr, repository.ErrNotFound) {
+				return nil, mapRepoErr(cerr)
+			}
+			if cerr != nil || cur.ArtifactID != artifact.ArtifactID {
+				w, _, gerr := gateFirmwareBuild(ctx, s.repo, *env, candidate.TargetKey, build, false)
+				if gerr != nil {
+					return nil, gerr
+				}
+				resp.BelowRatchetWarning = w
+			}
+		}
 		if current, cerr := s.repo.Promotions().GetCurrent(ctx, env.EnvironmentID, candidate.TargetKey); cerr == nil {
 			resp.Superseded = promotionToPB(*current)
 			resp.AlreadyPromoted = current.ArtifactID == artifact.ArtifactID && current.IsOverride == candidate.IsOverride
@@ -121,6 +138,11 @@ func (s *PromotionServer) Promote(ctx context.Context, req *pb.PromoteRequest) (
 	resp, replayed, err := runIdempotent(ctx, s.repo, req.IdempotencyKey, "Promote",
 		func() proto.Message { return &pb.PromoteResponse{} },
 		func(ctx context.Context, r repository.Registry) (proto.Message, error) {
+			if artifact.Kind == repository.ArtifactKindFirmware {
+				if lerr := r.Promotions().LockTargetKey(ctx, candidate.TargetKey); lerr != nil {
+					return nil, lerr
+				}
+			}
 			// Short-circuit an already-current artifact rather than writing
 			// an identical, redundant SCD2 row -- the whole point of a
 			// distinct AlreadyPromoted flag on the response.
@@ -132,6 +154,18 @@ func (s *PromotionServer) Promote(ctx context.Context, req *pb.PromoteRequest) (
 				return nil, gerr
 			}
 
+			var warning string
+			if artifact.Kind == repository.ArtifactKindFirmware {
+				build, berr := firmwareBuildNumber(artifact.Version)
+				if berr != nil {
+					return nil, berr
+				}
+				w, _, gerr := gateFirmwareBuild(ctx, r, *env, candidate.TargetKey, build, false)
+				if gerr != nil {
+					return nil, gerr
+				}
+				warning = w
+			}
 			current, superseded, perr := r.Promotions().Promote(ctx, candidate)
 			if perr != nil {
 				return nil, perr
@@ -168,7 +202,7 @@ func (s *PromotionServer) Promote(ctx context.Context, req *pb.PromoteRequest) (
 					return nil, werr
 				}
 			}
-			out := &pb.PromoteResponse{Promotion: promotionToPB(*current), Event: promotionEventToPB(*event)}
+			out := &pb.PromoteResponse{Promotion: promotionToPB(*current), Event: promotionEventToPB(*event), BelowRatchetWarning: warning}
 			if superseded != nil {
 				out.Superseded = promotionToPB(*superseded)
 			}
@@ -213,9 +247,6 @@ func (s *PromotionServer) Promote(ctx context.Context, req *pb.PromoteRequest) (
 // populated here -- not left for a later join -- so both dry_run responses
 // and the fake repository (which does no SQL joins) see a complete row.
 func (s *PromotionServer) buildCandidatePromotion(ctx context.Context, env repository.Environment, artifact repository.Artifact, allowOverride bool) (repository.Promotion, error) {
-	if artifact.Kind == repository.ArtifactKindFirmware {
-		return repository.Promotion{}, status.Errorf(codes.FailedPrecondition, "artifact %s is kind FIRMWARE, which is never promotable", artifact.ArtifactID)
-	}
 	isOverride := false
 	switch artifact.Promotability {
 	case repository.PromotabilityNotPromotable:
@@ -257,10 +288,13 @@ func (s *PromotionServer) buildCandidatePromotion(ctx context.Context, env repos
 // promotionTargetKey returns the promotion target key for artifact; binaries
 // use the separator-safe domain/name key.
 func (s *PromotionServer) promotionTargetKey(ctx context.Context, a repository.Artifact) (string, error) {
-	if a.Kind == repository.ArtifactKindBinary {
+	if a.Kind == repository.ArtifactKindBinary || a.Kind == repository.ArtifactKindFirmware {
 		app, err := s.repo.Apps().GetAppByID(ctx, a.AppID)
 		if err != nil {
 			return "", err
+		}
+		if a.Kind == repository.ArtifactKindFirmware {
+			return repository.FirmwareTargetKey(app.Domain, app.Name), nil
 		}
 		return repository.BinaryTargetKey(app.Domain, app.Name), nil
 	}
@@ -332,16 +366,16 @@ func (s *PromotionServer) Rollback(ctx context.Context, req *pb.RollbackRequest)
 		return nil, status.Errorf(codes.InvalidArgument, "reason is required to roll back %q (rank %d)", env.Key, env.Rank)
 	}
 
-	if kind == repository.ArtifactKindFirmware {
-		return nil, status.Errorf(codes.FailedPrecondition, "kind FIRMWARE is never promoted, so there is nothing to roll back for %s", req.OwnerFullName)
-	}
 	targetKey := repository.TargetKey(kind, req.OwnerFullName)
-	if kind == repository.ArtifactKindBinary {
+	if kind == repository.ArtifactKindBinary || kind == repository.ArtifactKindFirmware {
 		app, aerr := s.repo.Apps().GetAppByFullName(ctx, req.OwnerFullName)
 		if aerr != nil {
 			return nil, mapRepoErr(aerr)
 		}
 		targetKey = repository.BinaryTargetKey(app.Domain, app.Name)
+		if kind == repository.ArtifactKindFirmware {
+			targetKey = repository.FirmwareTargetKey(app.Domain, app.Name)
+		}
 	}
 	previous, err := s.repo.Promotions().GetPrevious(ctx, env.EnvironmentID, targetKey)
 	if err != nil {
@@ -374,16 +408,36 @@ func (s *PromotionServer) Rollback(ctx context.Context, req *pb.RollbackRequest)
 	resp, replayed, err := runIdempotent(ctx, s.repo, req.IdempotencyKey, "Rollback",
 		func() proto.Message { return &pb.RollbackResponse{} },
 		func(ctx context.Context, r repository.Registry) (proto.Message, error) {
+			ackUsed := false
+			if kind == repository.ArtifactKindFirmware {
+				if lerr := r.Promotions().LockTargetKey(ctx, targetKey); lerr != nil {
+					return nil, lerr
+				}
+				build, berr := firmwareBuildNumber(candidate.Version)
+				if berr != nil {
+					return nil, berr
+				}
+				_, used, gerr := gateFirmwareBuild(ctx, r, *env, targetKey, build, req.AcknowledgeAntiRollback)
+				if gerr != nil {
+					return nil, gerr
+				}
+				ackUsed = used
+			}
 			current, superseded, perr := r.Promotions().Promote(ctx, candidate)
 			if perr != nil {
 				return nil, perr
 			}
-			event, eerr := r.Promotions().RecordEvent(ctx, repository.PromotionEvent{
+			ev := repository.PromotionEvent{
 				PromotionID: current.PromotionID,
 				Action:      repository.PromotionActionRollback,
 				Actor:       actorFromCtx(ctx),
 				Reason:      req.Reason,
-			})
+			}
+			if ackUsed {
+				ev.AcknowledgeAntiRollback = true
+				ev.AcknowledgedBy = actorFromCtx(ctx)
+			}
+			event, eerr := r.Promotions().RecordEvent(ctx, ev)
 			if eerr != nil {
 				return nil, eerr
 			}

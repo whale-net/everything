@@ -1027,7 +1027,7 @@ func (r *artifactRepo) ListArtifacts(ctx context.Context, filter repository.Arti
 	// comparison): chart and binary artifacts are unconditionally
 	// PROMOTABLE; an image artifact is PROMOTABLE only when its owning app's
 	// CURRENT deploy_unit (including the app_release_fallback tier -- see
-	// artifactSelectBase's doc comment) is 'image'; firmware is never
+	// artifactSelectBase's doc comment) is 'image'; firmware is always
 	// PROMOTABLE. Must be kept in sync with promotability.go's
 	// DerivePromotability by hand -- there are only four ArtifactKind values
 	// and this rule changes rarely (see #810's history), so a shared SQL/Go
@@ -1036,7 +1036,7 @@ func (r *artifactRepo) ListArtifacts(ctx context.Context, filter repository.Arti
 	// Promotability for published rows, and this predicate must match that
 	// same nullability.
 	if filter.PromotableOnly {
-		query += ` AND a.state = 'published' AND (a.kind = 'binary' OR a.kind = 'chart' OR (a.kind = 'image' AND COALESCE(app_release_fallback.deploy_unit, app.deploy_unit) = 'image'))`
+		query += ` AND a.state = 'published' AND (a.kind = 'binary' OR a.kind = 'chart' OR a.kind = 'firmware' OR (a.kind = 'image' AND COALESCE(app_release_fallback.deploy_unit, app.deploy_unit) = 'image'))`
 	}
 	if pageToken != "" {
 		cursorTS, cursorID, err := decodeKeysetCursor(pageToken)
