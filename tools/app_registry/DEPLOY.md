@@ -641,14 +641,10 @@ environment (`dev` or `prod`). The response carries `build_number`, `version`,
   through `ResolvePromotedFirmware` only.
 - Build 4 resolves `NotFound` in both environments until its first promotion.
 
-**Dev from the trigger UI.** The release trigger page shows a release-mode control
-(prod or dev) whenever a firmware app is in scope; this is separate from the
-dev environment that firmware is promoted to. Choosing dev marks only the
-firmware-app targets dev (decided by AppType; chart and non-firmware targets are
-never dev). The UI sends the same artifact kind for every app and the server
-normalizes the firmware kind by AppType, so the UI never sends FIRMWARE itself.
-Dev is built but never signed or recorded. Retry on the release status page
-preserves the dev channel of the original request.
+**Trigger UI.** The release trigger page has no channel control: every new
+firmware release is prod-signed and recorded. The page only emits a hidden
+`channel=dev` when retrying a legacy dev run, which preserves the original
+request's channel. Legacy dev runs are built but never signed or recorded.
 
 **Operator bootstrap order.** First-time setup, in order:
 

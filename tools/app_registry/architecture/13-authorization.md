@@ -27,9 +27,7 @@ role a call requires; see `server/auth.Require`'s doc comment.
 image SHA-256) and `ListFirmwareArtifacts` (every record of an app numbered above
 `after_build_number`, ascending, paged by `page_token` = last build returned) are
 public reads like the rest; only `RecordFirmwareArtifact` is role-gated
-(`app-registry-firmware-publisher`). The list is prod-channel only: `dev`
-records are omitted (a page may therefore be short while `next_page_token` is
-still set), whereas `GetFirmwareArtifact` returns any recorded channel. Responses
+(`app-registry-firmware-publisher`). The list returns every recorded build, including legacy `dev` records. Responses
 carry bucket + key + SHA-256, never a presigned URL.
 
 **Public Read Paths (#853):**
