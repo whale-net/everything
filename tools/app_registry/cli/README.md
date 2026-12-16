@@ -99,6 +99,14 @@ Both commands print a `dry run: no write performed` note to stderr on
   highest build ever promoted to `prod`.
 - A build that is not recorded exits non-zero with a "not recorded" message
   pointing at `firmware list`.
+- `firmware download <app> --build <N> [-o file]` resolves the build, calls
+  `DownloadFirmware`, fetches the URL and verifies the SHA-256 against the
+  recorded digest. On mismatch it exits non-zero and leaves no file (the
+  download goes to a temp file renamed only after verification). Default
+  output is `<app>-<N>.bin`.
+- `firmware latest <domain/name> [--env <dev|prod>]` (default `prod`) calls
+  `ResolvePromotedFirmware` and prints build number, version and SHA-256.
+  Nothing promoted exits non-zero with a clear message.
 
 ### `status`
 

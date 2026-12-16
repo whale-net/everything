@@ -12,6 +12,7 @@ go_library(
         "env.go",
         "blob.go",
         "firmware.go",
+        "firmware_download.go",
         "firmware_promote.go",
         "promote.go",
         "reconcile_runs.go",

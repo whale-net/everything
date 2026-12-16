@@ -9,7 +9,7 @@ import (
 
 func newFirmwareCmd() *cobra.Command {
 	c := &cobra.Command{Use: "firmware", Short: "Signed firmware artifacts"}
-	c.AddCommand(newFirmwareRecordCmd(), newFirmwareGetCmd(), newFirmwareListCmd(), newFirmwarePromoteCmd(), newFirmwareRollbackCmd())
+	c.AddCommand(newFirmwareRecordCmd(), newFirmwareGetCmd(), newFirmwareListCmd(), newFirmwarePromoteCmd(), newFirmwareRollbackCmd(), newFirmwareDownloadCmd(), newFirmwareLatestCmd())
 	return c
 }
 
