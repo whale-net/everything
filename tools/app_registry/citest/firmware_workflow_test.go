@@ -55,10 +55,9 @@ func TestReleaseFirmwareInputsTypedAndRequired(t *testing.T) {
 	}
 }
 
-func TestReleaseFirmwareChannelOptionalDefaultsProd(t *testing.T) {
-	in, ok := loadFirmwareWorkflow(t).On.WorkflowCall.Inputs["channel"]
-	if !ok || in.Required {
-		t.Errorf("channel must be declared and optional, got %+v ok=%v", in, ok)
+func TestReleaseFirmwareHasNoChannelInput(t *testing.T) {
+	if _, ok := loadFirmwareWorkflow(t).On.WorkflowCall.Inputs["channel"]; ok {
+		t.Error("channel input must not be declared; every run is prod")
 	}
 }
 

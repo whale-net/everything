@@ -650,7 +650,7 @@ The default in effect is assumed to be GitHub's 30-day approval expiry (to be
 confirmed live). `ReleaseWorkflow` sets no wait timeout of its own; a rejection
 or expiry fails the target with the reason `rejected` or `timed out`.
 
-The sign job exports `BUILD_NUMBER`, `HARDWARE_TARGET`, `CHANNEL`, `KEY_SLOT`
+The sign job exports `BUILD_NUMBER`, `HARDWARE_TARGET`, `CHANNEL=prod`, `KEY_SLOT`
 and `SIGNING_KEY` to `tools/firmware/ci_sign.py`, which refuses non-prod, signs,
 and takes `trust_anchor_marker` from the sidecar next to the image. Prod images
 only install on boards already carrying the prod public keys (USB or dev-OTA).
