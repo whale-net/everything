@@ -27,7 +27,7 @@ func newFirmwareServer(t *testing.T) *ArtifactServer {
 func fwReq(build int64, sha string) *pb.RecordFirmwareArtifactRequest {
 	return &pb.RecordFirmwareArtifactRequest{
 		Owner: "leaflab/fw", BuildNumber: build, GitCommit: "abc", SignatureDigest: "sig",
-		KeySlotId: "slot0", Channel: "stable", HardwareTarget: "esp32s3", ImageSize: 100,
+		KeySlotId: "slot0", Channel: "prod", HardwareTarget: "esp32s3", ImageSize: 100,
 		ImageSha256: sha, StorageBucket: "blobs", StorageKey: "blobs/sha256/" + sha,
 	}
 }
@@ -82,6 +82,38 @@ func TestRecordFirmwareArtifact_DevChannelRejected(t *testing.T) {
 	requireCode(t, err, codes.InvalidArgument, "RecordFirmwareArtifact")
 	if !strings.Contains(err.Error(), `"dev"`) {
 		t.Fatalf("error %q should name channel", err)
+	}
+}
+
+func TestRecordFirmwareArtifact_NonProdChannelRejected(t *testing.T) {
+	srv := newFirmwareServer(t)
+	for _, ch := range []string{"stable", "beta", "staging", "Dev", "PROD"} {
+		req := fwReq(5, "aa")
+		req.Channel = ch
+		_, err := srv.RecordFirmwareArtifact(ctxWithRoles(auth.RoleFirmwarePublisher), req)
+		requireCode(t, err, codes.InvalidArgument, "RecordFirmwareArtifact")
+	}
+}
+
+func TestRecordFirmwareArtifact_RetryIsIdempotentAndNeverPromotes(t *testing.T) {
+	srv := newFirmwareServer(t)
+	ctx := ctxWithRoles(auth.RoleFirmwarePublisher)
+	first, err := srv.RecordFirmwareArtifact(ctx, fwReq(20, "dd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		again, err := srv.RecordFirmwareArtifact(ctx, fwReq(20, "dd"))
+		if err != nil || !again.AlreadyRecorded || again.Artifact.ArtifactId != first.Artifact.ArtifactId {
+			t.Fatalf("retry %d: %+v %v", i, again, err)
+		}
+	}
+	if arts, _, _ := srv.repo.Artifacts().ListArtifacts(authedCtx(), repository.ArtifactListFilter{}, 100, ""); len(arts) != 1 {
+		t.Fatalf("got %d artifacts, want 1", len(arts))
+	}
+	proms, _, err := srv.repo.Promotions().ListPromotions(authedCtx(), repository.PromotionListFilter{}, 100, "")
+	if err != nil || len(proms) != 0 {
+		t.Fatalf("promotions after record: %d, %v; want none", len(proms), err)
 	}
 }
 
@@ -164,7 +196,7 @@ func TestGetFirmwareArtifact(t *testing.T) {
 	}
 	for _, fw := range []*pb.FirmwareArtifact{byBuild.Firmware, bySHA.Firmware} {
 		if fw.Owner != "leaflab/fw" || fw.BuildNumber != 5 || fw.GitCommit != "abc" || fw.SignatureDigest != "sig" ||
-			fw.KeySlotId != "slot0" || fw.Channel != "stable" || fw.HardwareTarget != "esp32s3" || fw.ImageSize != 100 ||
+			fw.KeySlotId != "slot0" || fw.Channel != "prod" || fw.HardwareTarget != "esp32s3" || fw.ImageSize != 100 ||
 			fw.ImageSha256 != "aa" || fw.StorageBucket != "blobs" || fw.StorageKey != "blobs/sha256/aa" {
 			t.Fatalf("incomplete record: %v", fw)
 		}
