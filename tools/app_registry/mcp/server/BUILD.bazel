@@ -30,6 +30,7 @@ go_library(
 go_test(
     name = "server_test",
     srcs = [
+        "consequence_report_test.go",
         "promotion_test.go",
         "release_test.go",
         "server_test.go",
@@ -37,6 +38,7 @@ go_test(
     embed = [":server"],
     deps = [
         "//libs/go/grpcauth",
+        "//tools/app_registry/consequence",
         "//tools/app_registry/protos:appregistrypb",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
         "@io_opentelemetry_go_otel_sdk//trace",
