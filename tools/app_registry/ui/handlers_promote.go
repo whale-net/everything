@@ -24,9 +24,7 @@ import (
 // kind value here at all, so every promote attempt against them 404'd on
 // "invalid kind" or (with kind=image, since that was the only kind anyone
 // thought to try) rendered NOT_PROMOTABLE for the wrong artifact kind.
-// "firmware" is deliberately not included: DerivePromotability always
-// returns NOT_PROMOTABLE for it, so a promote screen for it would never have
-// anything to show.
+// "firmware" is accepted: firmware apps are promotable per environment.
 func promoteKindFromQuery(raw string) (pb.ArtifactKind, error) {
 	switch raw {
 	case "image":
@@ -35,6 +33,8 @@ func promoteKindFromQuery(raw string) (pb.ArtifactKind, error) {
 		return pb.ArtifactKind_ARTIFACT_KIND_CHART, nil
 	case "binary":
 		return pb.ArtifactKind_ARTIFACT_KIND_BINARY, nil
+	case "firmware":
+		return pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE, nil
 	default:
 		return pb.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, &kindError{raw: raw}
 	}
@@ -43,7 +43,7 @@ func promoteKindFromQuery(raw string) (pb.ArtifactKind, error) {
 type kindError struct{ raw string }
 
 func (e *kindError) Error() string {
-	return "invalid or missing 'kind' (expected 'image', 'chart', or 'binary'), got " + e.raw
+	return "invalid or missing 'kind' (expected 'image', 'chart', 'binary', or 'firmware'), got " + e.raw
 }
 
 // promoteFingerprint is FR-51's intent identity: a hash of every field a

@@ -39,6 +39,7 @@ const (
 	RowKindStandaloneImage
 	RowKindStandaloneBinary
 	RowKindViaChartApp
+	RowKindStandaloneFirmware
 )
 
 // Cell is one (row, environment) intersection.
@@ -146,6 +147,10 @@ func CellsForKey(environments []*pb.Environment, columns map[string]ColumnResult
 // standalone row here. releasescope.TargetKindFromApp
 // duplicates this exact cli/binary distinction for a different purpose
 // (release-target kind) -- keep both in sync if AppType grows a new value.
+func isFirmwareApp(app *pb.App) bool {
+	return app.GetAppType() == "firmware"
+}
+
 func isBinaryTool(app *pb.App) bool {
 	return app.GetAppType() == "cli" || app.GetAppType() == "binary"
 }
@@ -231,7 +236,8 @@ func Build(charts []*pb.Chart, apps []*pb.App, environments []*pb.Environment, c
 
 	for _, app := range apps {
 		isBinary := isBinaryTool(app)
-		if app.GetDeployUnit() != appmetapb.DeployUnit_DEPLOY_UNIT_IMAGE && !isBinary {
+		isFirmware := isFirmwareApp(app)
+		if app.GetDeployUnit() != appmetapb.DeployUnit_DEPLOY_UNIT_IMAGE && !isBinary && !isFirmware {
 			continue
 		}
 		// Guard against inconsistent data: a standalone app should
@@ -243,6 +249,9 @@ func Build(charts []*pb.Chart, apps []*pb.App, environments []*pb.Environment, c
 		rowKind := RowKindStandaloneImage
 		if isBinary {
 			rowKind = RowKindStandaloneBinary
+		}
+		if isFirmware {
+			rowKind = RowKindStandaloneFirmware
 		}
 		key := "app:" + app.GetAppId()
 		rows = append(rows, &Row{
