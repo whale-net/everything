@@ -118,7 +118,7 @@ func NewReleaseServer(repo repository.Registry, temporalClient client.Client, pu
 // follow-up rather than implemented here.
 //
 // With req.idempotency_key set, a call whose key a release_run already
-// holds returns that run's response and starts nothing (migration 035);
+// holds returns that run's response and starts nothing (migration 036);
 // keyless calls take the path above unchanged.
 func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerReleaseRequest) (*pb.TriggerReleaseResponse, error) {
 	if err := auth.RequirePromoter(ctx, releaseTriggerEnv); err != nil {

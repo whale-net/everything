@@ -959,7 +959,7 @@ type ReleaseRun struct {
 	BuildRefRunURL string
 	CreatedAt      time.Time
 	// IdempotencyKey is the caller-supplied TriggerRelease dedup key
-	// (migration 035); empty (NULL) for keyless triggers.
+	// (migration 036); empty (NULL) for keyless triggers.
 	IdempotencyKey string
 }
 
