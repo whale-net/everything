@@ -12,6 +12,7 @@ import (
 
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
+	"github.com/whale-net/everything/tools/app_registry/releasescope"
 	"github.com/whale-net/everything/tools/app_registry/ui/components"
 	"github.com/whale-net/everything/tools/app_registry/ui/pages"
 )
@@ -86,21 +87,21 @@ func (app *App) handleReleaseTriggerShow(w http.ResponseWriter, r *http.Request)
 }
 
 // loadReleasePickerGroups fetches the releasable catalog and groups it by
-// domain for the picker (fetchReleasableCatalog, release_scope.go) -- a
-// plain read, same RPCs resolveReleaseScope/resolveSelectedTargets already
+// domain for the picker (releasescope.FetchCatalog) -- a
+// plain read, same RPCs releasescope.ResolveScope/ResolveSelections already
 // make, just surfaced up front now that the picker needs live data to
 // render checkboxes rather than accepting free-form text. A fetch failure
 // is surfaced as PickErr rather than a raw 500: the picker degrades to an
 // empty (but still rendered) tree with an explanatory error, matching this
 // screen's existing error-banner pattern for every other failure mode.
 func (app *App) loadReleasePickerGroups(r *http.Request, s *pages.ReleaseTriggerViewState) {
-	cat, err := fetchReleasableCatalog(r.Context(), app.registry)
+	cat, err := releasescope.FetchCatalog(r.Context(), app.registry.App)
 	if err != nil {
 		s.PickErr = fmt.Sprintf("failed to load releasable apps/charts: %v", err)
 		return
 	}
-	s.PickerGroups = pages.BuildDomainPickerGroups(cat.apps, cat.charts)
-	s.FirmwareApps = firmwareAppSet(cat.apps)
+	s.PickerGroups = pages.BuildDomainPickerGroups(cat.Apps, cat.Charts)
+	s.FirmwareApps = firmwareAppSet(cat.Apps)
 }
 
 // handleReleaseTriggerSubmit handles both steps of this screen's form,
@@ -108,8 +109,8 @@ func (app *App) loadReleasePickerGroups(r *http.Request, s *pages.ReleaseTrigger
 //
 //   - "" (or anything other than "trigger") -- the "Resolve selection"
 //     step: resolves the submitted picker checkboxes into a concrete
-//     target list (FR1, issue #889 follow-up -- see release_scope.go's
-//     resolveSelectedTargets) and re-renders the page with that resolution
+//     target list (FR1, issue #889 follow-up -- see
+//     releasescope.ResolveSelections) and re-renders the page with that resolution
 //     as the Draft step (pages.releaseDraft), one version-selection row per
 //     target. No RPC beyond the read used to resolve -- nothing mutates,
 //     safe to hit repeatedly while iterating on the selection.
@@ -164,7 +165,7 @@ func (app *App) handleReleaseTriggerSubmit(w http.ResponseWriter, r *http.Reques
 	// Retry action (FR6/FR11) still posts requested_scope's original
 	// free-form string directly, predating the picker, and there is no
 	// stored per-target selection to reconstruct picker tokens from. Retry
-	// therefore still goes through resolveReleaseScope's grammar unchanged,
+	// therefore still goes through releasescope.ResolveScope's grammar unchanged,
 	// with its own pre-existing documented limitations (include_demo always
 	// false, a retried digest-pinned release re-resolves to "build fresh" --
 	// see release_status.templ's doc comment on this function's caller).
@@ -172,9 +173,9 @@ func (app *App) handleReleaseTriggerSubmit(w http.ResponseWriter, r *http.Reques
 	var err error
 	switch {
 	case len(selections) > 0:
-		targets, err = resolveSelectedTargets(r.Context(), app.registry, selections)
+		targets, err = releasescope.ResolveSelections(r.Context(), app.registry.App, selections)
 	case legacyScope != "":
-		targets, err = resolveReleaseScope(r.Context(), app.registry, legacyScope, false)
+		targets, err = releasescope.ResolveScope(r.Context(), app.registry.App, legacyScope, false)
 	default:
 		err = fmt.Errorf("select at least one domain, app, or chart to release")
 	}

@@ -5,6 +5,7 @@ import (
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	"github.com/whale-net/everything/libs/go/htmxsse/liveindicator"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
+	"github.com/whale-net/everything/tools/app_registry/consequence"
 	"github.com/whale-net/everything/tools/app_registry/ui/components"
 )
 
@@ -151,6 +152,7 @@ templ PromotionDetailsBody(user *htmxauth.UserInfo, d *pb.PromotionDetails) {
 			@retryArgoSyncButton(user, d.GetPromotion().GetPromotionId())
 		</div>
 	</div>
+	@consequenceReportCard(consequence.Summarize(d))
 	<div class="card bg-base-100 border border-base-300 shadow-sm mb-4">
 		<div class="card-body">
 			<h3 class="card-title text-base">Request</h3>
@@ -272,6 +274,40 @@ templ PromotionDetailsBody(user *htmxauth.UserInfo, d *pb.PromotionDetails) {
 		</div>
 	</div>
 	@components.PromotionReadinessBanner(d.GetOutcome(), d.GetCurrentSyncStatus(), d.GetCurrentHealthStatus(), d.GetCurrentOperationPhase())
+}
+
+// consequenceReportCard shows what the promotion changed and the registry's
+// own outcome -- the same consequence.Summarize values the MCP report returns.
+templ consequenceReportCard(r consequence.Report) {
+	<div class="card bg-base-100 border border-base-300 shadow-sm mb-4" data-testid="consequence-report">
+		<div class="card-body">
+			<h3 class="card-title text-base">
+				Consequence
+				if r.IsRollback {
+					<span class="badge badge-soft badge-warning">Rollback</span>
+				}
+			</h3>
+			<p class="text-sm font-mono" data-testid="consequence-summary">{ r.Summary }</p>
+			<dl class="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-sm">
+				<dt class="text-base-content/70">Artifact</dt>
+				<dd class="font-mono">{ r.Artifact }</dd>
+				<dt class="text-base-content/70">Environment</dt>
+				<dd>{ r.Environment }</dd>
+				<dt class="text-base-content/70">From version</dt>
+				<dd class="font-mono">
+					if r.FromVersion != "" {
+						{ r.FromVersion }
+					} else {
+						<span class="text-base-content/70">None (first promotion)</span>
+					}
+				</dd>
+				<dt class="text-base-content/70">To version</dt>
+				<dd class="font-mono">{ r.ToVersion }</dd>
+				<dt class="text-base-content/70">Outcome</dt>
+				<dd><span class={ "badge", components.PromotionSyncOutcomeClass(r.Outcome) } data-testid="consequence-outcome">{ r.OutcomeLabel }</span></dd>
+			</dl>
+		</div>
+	</div>
 }
 
 // retryArgoSyncButton is FR10-FR13's manual-retry action (issue #1033):

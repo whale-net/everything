@@ -298,6 +298,10 @@ message Promotion {
 
   int64 valid_from = 12;
   int64 valid_to = 13;  // 0 == still current
+
+  // True when created by a rollback below the anti-rollback ratchet.
+  bool anti_rollback_acknowledged = 14;
+  string anti_rollback_acknowledged_by = 15;  // acknowledging actor
 }
 
 // PromotionEvent is the append-only audit log. One Promote call writes exactly
@@ -317,6 +321,9 @@ message PromotionEvent {
   string temporal_run_id = 7;
 
   int64 occurred_at = 8;
+
+  bool anti_rollback_acknowledged = 9;
+  string anti_rollback_acknowledged_by = 10;  // acknowledging actor
 }
 
 // ============================================================================

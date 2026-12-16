@@ -116,12 +116,25 @@ func NewReleaseServer(repo repository.Registry, temporalClient client.Client, pu
 // drain loop retries the ExecuteWorkflow call instead of this RPC call
 // doing it inline and best-effort) would close this gap; documented as
 // follow-up rather than implemented here.
+//
+// With req.idempotency_key set, a call whose key a release_run already
+// holds returns that run's response and starts nothing (migration 035);
+// keyless calls take the path above unchanged.
 func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerReleaseRequest) (*pb.TriggerReleaseResponse, error) {
 	if err := auth.RequirePromoter(ctx, releaseTriggerEnv); err != nil {
 		return nil, err
 	}
 	if len(req.GetTargets()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "targets is required")
+	}
+
+	// A keyed retry returns the original run, in flight or finished, before
+	// the in-flight checks below could reject it.
+	idemKey := req.GetIdempotencyKey()
+	if idemKey != "" {
+		if resp, err := s.replayKeyedTrigger(ctx, idemKey); resp != nil || err != nil {
+			return resp, err
+		}
 	}
 
 	targets := make([]repository.ReleaseRunTarget, 0, len(req.GetTargets()))
@@ -168,6 +181,12 @@ func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerRelea
 		seen[key] = true
 
 		if err := s.rejectIfAlreadyReleasing(ctx, t.GetOwnerFullName(), kind); err != nil {
+			// A same-key trigger may have committed since the replay above.
+			if idemKey != "" && status.Code(err) == codes.FailedPrecondition {
+				if resp, rerr := s.replayKeyedTrigger(ctx, idemKey); resp != nil || rerr != nil {
+					return resp, rerr
+				}
+			}
 			return nil, err
 		}
 
@@ -203,6 +222,7 @@ func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerRelea
 		DigestInput:        digestInput,
 		Dev:                anyDev(releaseTargets),
 		TemporalWorkflowID: workflowID,
+		IdempotencyKey:     idemKey,
 	}
 
 	var created *repository.ReleaseRun
@@ -214,6 +234,13 @@ func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerRelea
 		created = out
 		return nil
 	}); err != nil {
+		// A concurrent same-key trigger committed first (surfacing as either
+		// the key conflict or the in-progress conflict): replay its run.
+		if idemKey != "" && errors.Is(err, repository.ErrAlreadyExists) {
+			if resp, rerr := s.replayKeyedTrigger(ctx, idemKey); resp != nil || rerr != nil {
+				return resp, rerr
+			}
+		}
 		return nil, mapRepoErr(err)
 	}
 
@@ -263,6 +290,27 @@ func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerRelea
 	return &pb.TriggerReleaseResponse{
 		ReleaseRunId:       created.ReleaseRunID,
 		TemporalWorkflowId: created.TemporalWorkflowID,
+	}, nil
+}
+
+// replayKeyedTrigger returns the original TriggerReleaseResponse for a
+// release_run created with key, or (nil, nil) when no run holds it yet.
+func (s *ReleaseServer) replayKeyedTrigger(ctx context.Context, key string) (*pb.TriggerReleaseResponse, error) {
+	run, err := s.repo.ReleaseRuns().GetReleaseRunByIdempotencyKey(ctx, key)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	releaseLog.Info("release trigger replayed by idempotency key",
+		slog.String("release_run_id", run.ReleaseRunID),
+		slog.String("workflow_id", run.TemporalWorkflowID),
+		slog.String("triggered_by", actorFromCtx(ctx)),
+	)
+	return &pb.TriggerReleaseResponse{
+		ReleaseRunId:       run.ReleaseRunID,
+		TemporalWorkflowId: run.TemporalWorkflowID,
 	}, nil
 }
 

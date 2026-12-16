@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -184,11 +183,6 @@ func overrideRequiredReason(a *pb.Artifact) string {
 
 func refOf(p *pb.Promotion) promotionRef {
 	return promotionRef{ArtifactID: p.GetArtifactId(), Version: p.GetVersion(), Digest: p.GetDigest()}
-}
-
-// promotionStateName is the lowercase state, e.g. "active", "pending_approval".
-func promotionStateName(s pb.PromotionState) string {
-	return strings.ToLower(strings.TrimPrefix(s.String(), "PROMOTION_STATE_"))
 }
 
 // isTerminalPromotionState: pending approval and unspecified are not terminal.

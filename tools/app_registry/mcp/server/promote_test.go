@@ -45,7 +45,7 @@ type fakePromotionRegistry struct {
 	writes    int
 }
 
-func newFakePromotionRegistry() *fakePromotionRegistry {
+func newFakePromoteRegistry() *fakePromotionRegistry {
 	return &fakePromotionRegistry{
 		artifacts: map[string]*pb.Artifact{
 			"art-api": {ArtifactId: "art-api", Kind: pb.ArtifactKind_ARTIFACT_KIND_IMAGE, Repository: "ghcr.io/demo/api",
@@ -144,7 +144,7 @@ type promoteHarness struct {
 // user-token dial option to an in-process fake registry.
 func newPromoteHarness(t *testing.T) *promoteHarness {
 	t.Helper()
-	backend := newFakePromotionRegistry()
+	backend := newFakePromoteRegistry()
 	lis := bufconn.Listen(1 << 20)
 	gs := grpc.NewServer()
 	pb.RegisterPromotionRegistryServer(gs, backend)
