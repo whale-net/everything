@@ -49,6 +49,7 @@ from `ToolCallCaller`.
 |---|---|
 | `whoami` | Read-only passthrough check: returns the caller's subject and how many environments `ListEnvironments` returned with their token |
 | `get_release` | Read-only: a release run by id or pasted `/releases/{id}` URL — `GetRelease` plus one `GetBuild` per distinct build for the commit, as the UI page does. Returns per-target state, error detail, build (`/builds/{workflow_run_id}`) and commit links, the server-derived `artifact_id` Promote accepts (a succeeded target without one is marked `nothing_new_to_promote`), the resolved plan, and a run-level `terminal` flag (every target succeeded or failed) |
+| `get_release_failure_logs` | Read-only: a release run's failed-build logs by id or pasted `/releases/{id}` URL — one `GetReleaseFailureLogs` call (the registry server holds the GitHub credential; the MCP holds none). Per failed build: failing job and step, the last 200 lines of the step log, the targets sharing that build (with their error detail) and the GitHub Actions link; or `unavailable.reason` (`logs_expired`, `build_never_started`, `github_unreachable`, `credential_missing_or_expired`, `failed_after_build`) with detail, still with the link |
 
 New tools register in `registerTools` and must obtain their context from
 `CallerContext`.

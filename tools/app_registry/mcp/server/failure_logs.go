@@ -2,9 +2,12 @@ package server
 
 import (
 	"context"
-	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	pb "github.com/whale-net/everything/tools/app_registry/protos"
 )
 
 // GetReleaseFailureLogsToolName reads a release run's failed-build log tails,
@@ -68,7 +71,48 @@ func registerGetReleaseFailureLogs(srv *mcp.Server, reg *RegistryClient, uiBaseU
 	})
 }
 
-// readFailureLogs is one GetReleaseFailureLogs call.
+// readFailureLogs is one GetReleaseFailureLogs call; the registry server
+// holds the GitHub credential, so every unavailable reason comes from it.
 func readFailureLogs(ctx context.Context, reg *RegistryClient, uiBaseURL, id string) (failureLogsOut, error) {
-	return failureLogsOut{}, errors.New("get_release_failure_logs: not implemented")
+	resp, err := reg.Release.GetReleaseFailureLogs(ctx, &pb.GetReleaseFailureLogsRequest{ReleaseRunId: id})
+	if err != nil {
+		return failureLogsOut{}, fmt.Errorf("app-registry-api GetReleaseFailureLogs(%q): %w", id, err)
+	}
+	out := failureLogsOut{
+		ReleaseRunID: resp.GetReleaseRunId(),
+		Failures:     make([]failureLog, 0, len(resp.GetFailures())),
+	}
+	if out.ReleaseRunID == "" {
+		out.ReleaseRunID = id
+	}
+	out.URL = PageURL(uiBaseURL, RefReleaseRun, out.ReleaseRunID)
+	for _, f := range resp.GetFailures() {
+		fl := failureLog{
+			Targets:          make([]failureLogTarget, 0, len(f.GetTargets())),
+			GitHubActionsURL: f.GetGithubActionsUrl(),
+			FailingJobName:   f.GetFailingJobName(),
+			FailingStepName:  f.GetFailingStepName(),
+			LogTail:          f.GetLogTail(),
+		}
+		for _, t := range f.GetTargets() {
+			fl.Targets = append(fl.Targets, failureLogTarget{
+				OwnerFullName: t.GetOwnerFullName(),
+				Kind:          kindName(t.GetKind()),
+				ErrorDetail:   t.GetErrorDetail(),
+			})
+		}
+		if r := f.GetUnavailableReason(); r != pb.FailureLogUnavailableReason_FAILURE_LOG_UNAVAILABLE_REASON_UNSPECIFIED {
+			fl.Unavailable = &failureLogUnavailable{
+				Reason: unavailableReasonName(r),
+				Detail: f.GetUnavailableDetail(),
+			}
+		}
+		out.Failures = append(out.Failures, fl)
+	}
+	return out, nil
+}
+
+// unavailableReasonName is the lowercase reason, e.g. "logs_expired".
+func unavailableReasonName(r pb.FailureLogUnavailableReason) string {
+	return strings.ToLower(strings.TrimPrefix(r.String(), "FAILURE_LOG_UNAVAILABLE_REASON_"))
 }
