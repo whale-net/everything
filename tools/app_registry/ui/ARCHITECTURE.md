@@ -176,6 +176,18 @@ adopt from. There is no scope in this plan (#629) that reintroduces it —
 if screen 52 is picked up, it is a new issue, not an extension of screen
 40.
 
+## Promotion consequence report
+
+The Promotion Details page (`/promotions/{id}`) renders a "Consequence"
+card above the request/writeback/sync history: artifact, environment,
+from/to version and the registry's promotion outcome (pending, synced
+healthy, sync failed). It comes from `//tools/app_registry/consequence`'s
+`Summarize`, a pure function over the same `GetPromotionDetails` read the
+page already makes; the MCP consequence-report tool uses the same function,
+so both surfaces show identical values. The card sits inside
+`PromotionDetailsBody`, so it live-updates on the existing promotion SSE
+push. It only observes: nothing acts on the outcome it reports.
+
 ## Design system
 
 See `ui/README.md`'s "Design system" and "Styling" sections for the badge
