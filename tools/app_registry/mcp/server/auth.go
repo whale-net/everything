@@ -76,3 +76,10 @@ func ToolCallCaller(req mcp.Request) (string, string, bool) {
 	}
 	return "subject", extra.TokenInfo.UserID, true
 }
+
+// CallerSubject returns the verified caller's subject, the identity a
+// confirmation token is bound to.
+func CallerSubject(req mcp.Request) (string, bool) {
+	_, subject, ok := ToolCallCaller(req)
+	return subject, ok
+}

@@ -357,7 +357,7 @@ for defaults below.
 | `GRPC_AUTH_MODE` | `none` | gRPC token-forwarding mode: `none` or `oidc` — should match `app-registry-api`'s own `GRPC_AUTH_MODE` |
 | `PG_DATABASE_URL` | *(required, no fallback)* | PostgreSQL connection string for `htmxauth`'s DB-backed session store (the `ui_sessions` table) — **same variable name as the rest of App Registry** (see Database above), deliberately not `DATABASE_URL` |
 | `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` / `OIDC_REDIRECT_URI` | `""` | Required when `AUTH_MODE=oidc` — OIDC provider URL, client ID/secret, and callback URL |
-| `APP_REGISTRY_UI_SHOW_DEMO_DOMAIN` | `false` | Issue #750: when `false` (default), the Apps Catalog (screen 20) hides every app/chart whose domain is `demo` — the same `demoDomain` (`release_scope.go`) release.yml's `include_demo` input and `resolveReleaseScope`'s `includeDemo` param exclude by default. Set to `true`/`1` (parsed via `strconv.ParseBool`) to show them. Only gates the catalog listing; a demo app's detail page (`/apps/{full_name}`) remains reachable by direct URL either way. |
+| `APP_REGISTRY_UI_SHOW_DEMO_DOMAIN` | `false` | Issue #750: when `false` (default), the Apps Catalog (screen 20) hides every app/chart whose domain is `demo` — the same `releasescope.DemoDomain` (`releasescope/releasescope.go`) release.yml's `include_demo` input and `releasescope.ResolveScope`'s `includeDemo` param exclude by default. Set to `true`/`1` (parsed via `strconv.ParseBool`) to show them. Only gates the catalog listing; a demo app's detail page (`/apps/{full_name}`) remains reachable by direct URL either way. |
 | `OIDC_POST_LOGOUT_REDIRECT_URI` | `""` | Optional. Where the OIDC provider sends the browser after RP-initiated logout (issue #763). `htmxauth` derives a default from `OIDC_REDIRECT_URI`'s origin when unset; set this only if that derived value isn't a registered post-logout redirect URI with the provider (Keycloak validates it against the client's `post.logout.redirect.uris`) |
 | `APP_REGISTRY_SSE_HEARTBEAT_INTERVAL` | `5s` | Issue #1537. Worst-case staleness for the Promotion Details page's SSE stream when a broker-pushed update for the promotion being watched never arrives (dropped/never-published event, or `RABBITMQ_URL` unset entirely — see RabbitMQ Message Queue above). Broker-pushed updates are unaffected and still land immediately. Parsed via `time.ParseDuration` (e.g. `10s`, `1m`); an unparseable value falls back to the default. Overrides `htmxsse.DefaultConfig()`'s own 30s default — see `ui/main.go`'s `initializeSSEHub`. |
 
@@ -426,8 +426,37 @@ the registry.
 | `REGISTRY_API_URL` | `app-registry-api:50051` | `app-registry-api` gRPC address; TLS via `GRPC_USE_TLS` etc. (see `libs/go/grpcclient`) |
 | `PORT` | `8001` | HTTP listen port for the streamable-HTTP MCP endpoint and `/healthz` |
 | `APP_REGISTRY_UI_URL` | *(unset)* | Web UI base URL (e.g. `https://registry.example`) used to build release run, build and promotion links in tool output. Unset logs a warning and links are omitted |
+| `CONFIRM_SIGNING_KEY` | *(required, >= 32 bytes)* | HMAC-SHA256 key signing the preview/confirmation tokens of mutating tools (`mcp/server/confirm`). Tokens are stateless, so every replica must share the same key; rotating it invalidates outstanding tokens (callers just re-preview). Supply via a Kubernetes secret, e.g. `openssl rand -base64 48` |
 | `MCP_PUBLIC_URL` | *(unset)* | Externally reachable MCP URL; when set, RFC 9728 metadata is served at `/.well-known/oauth-protected-resource`. Unset logs a warning and clients cannot discover OAuth |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | *(Helm-injected)* | OTLP collector for traces and logs (`libs/go/logging`); disable with `OTEL_SDK_DISABLED`, never in code |
+
+Deployed values: `OIDC_ISSUER=https://<keycloak>/realms/whalenet`,
+`OIDC_CLIENT_ID=app-registry-mcp`, `MCP_PUBLIC_URL` = the env's MCP ingress
+URL (the Keycloak client and its two audience mappers are in
+[DEPLOY.md](DEPLOY.md) "The MCP client").
+
+### Plugin entries (Claude Code / AGY)
+
+The `app-registry` plugin wires two streamable-HTTP entries, alongside the
+Postgres MCP servers below:
+
+| Server | URL |
+|---|---|
+| `app-registry-mcp-dev` | `https://dev-mcp.app-registry.whalenet.dev` |
+| `app-registry-mcp-prod` | `https://mcp.app-registry.whalenet.app` |
+
+`.mcp.json` (Claude Code) pins `oauth: {clientId: app-registry-mcp,
+callbackPort: 8766}`; `mcp_config.json` (AGY) carries `serverUrl` only. No
+secret is committed: Claude Code runs the PKCE login against the realm the
+MCP advertises. These hosts are the intended ingress names; the MCP has no
+chart/ingress yet, so the entries fail to connect until it is deployed with a
+matching `ingress_host`.
+
+**No Tilt entry.** The MCP has no unauthenticated mode (it always verifies
+the inbound token against `OIDC_ISSUER`), Tilt has no Keycloak, and Tilt's
+API runs `GRPC_AUTH_MODE=none`, so a local MCP could never show the registry
+accepting or denying a real token. Exercise it against dev, or run it by hand
+against a real realm (README "MCP server").
 
 ## Local Development (Tilt)
 

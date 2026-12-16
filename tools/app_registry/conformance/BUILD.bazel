@@ -9,11 +9,13 @@ go_test(
         "env_doc_test.go",
         "nfr3_test.go",
         "paths_test.go",
+        "plugin_mcp_config_test.go",
         "tiltfile_test.go",
     ],
     data = [
         "//tools/app_registry:build_file",
         "//tools/app_registry:docs",
+        "//tools/app_registry:plugin_mcp_configs",
         "//tools/app_registry:tiltfile",
         "//tools/app_registry/ui:conformance_srcs",
         "//tools/app_registry/ui/components:conformance_srcs",
