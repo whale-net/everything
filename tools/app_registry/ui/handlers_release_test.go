@@ -986,14 +986,15 @@ func devByOwner(t *testing.T, rel *fakeReleaseClient) map[string]bool {
 	return m
 }
 
-func TestTrigger_DevChannel_SetsDevOnFirmwareTargetOnly(t *testing.T) {
+func TestTrigger_CraftedChannelDev_NeverSetsDev(t *testing.T) {
 	rel, _ := triggerWithChannel(t, url.Values{
 		"target":  {"app:leaflab-sensorboard", "app:platform-worker"},
 		"channel": {"dev"}, "do": {"trigger"},
 	})
-	got := devByOwner(t, rel)
-	if !got["leaflab-sensorboard"] || got["platform-worker"] {
-		t.Errorf("dev by owner = %v, want firmware dev only", got)
+	for o, d := range devByOwner(t, rel) {
+		if d {
+			t.Errorf("%s dev = true from crafted channel=dev", o)
+		}
 	}
 }
 
@@ -1044,11 +1045,5 @@ func TestRetry_PreservesDevChannel(t *testing.T) {
 	}
 	if strings.Contains(render(plan(false)), `name="channel"`) {
 		t.Error("retry of a prod run carries a channel")
-	}
-
-	// Legacy-scope retry with channel=dev lands as Dev on the firmware target.
-	rel, _ := triggerWithChannel(t, url.Values{"scope": {"leaflab-sensorboard"}, "channel": {"dev"}, "do": {"trigger"}})
-	if !devByOwner(t, rel)["leaflab-sensorboard"] {
-		t.Error("legacy-scope retry did not preserve dev")
 	}
 }
