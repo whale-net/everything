@@ -298,6 +298,13 @@ workspace (see `worker/release/activities.go`).
 | `RELEASE_PLAN_BINARY_PATH` | `release_helper_go` (resolved via `PATH`) | Path to the `release_helper_go` binary `ResolvePlan`'s interim CLI shell-out invokes — see `worker/release/plan.go`'s package doc comment for why this is a shell-out rather than an in-process library call. Reused by `FinalizePublish`'s `finalize-app`/`finalize-chart` shell-outs (issue #928, `worker/release/finalize.go`) — same binary, one flag. The worker's own image (`worker/BUILD.bazel`'s `release_app`) bundles this binary at `/usr/local/bin/release_helper_go` via `additional_tars` (`//tools/release_helper_go:release_helper_go_tar`), which the PATH-resolved default already finds — this var only needs setting to point at a different binary. |
 | `RELEASE_WORKSPACE_ROOT` | *(unset)* — optional | Working directory `ResolvePlan` runs `RELEASE_PLAN_BINARY_PATH plan` from. **No longer required to be a full monorepo checkout.** `ResolvePlan` resolves each target's Domain/Name/AppType via the registry itself and passes it as `--apps-metadata`/`--charts-metadata` (bazel-free — see `worker/release/plan.go`'s package doc comment); when unset, it uses a fresh scratch temp directory per invocation. `FinalizePublish` does **not** read this variable at all: its `finalize-app`/`finalize-chart` shell-outs always run against their own `os.MkdirTemp("", "release-finalize-")` scratch directory (`worker/release/finalize.go`) rather than a configurable workspace, since neither needs a real git checkout (retag uses `--repository`/`--digest`; chart packaging uses an absolute `--chart-dir` under that scratch dir) — see `finalize.go`'s package doc comment and `activities.go`'s `Activities.WorkspaceRoot` field doc comment, which both spell out that `FinalizePublish` reuses `RELEASE_PLAN_BINARY_PATH` but not this var. Only `helm` needs to be on `PATH` for `FinalizePublish` (bundled into the worker's image via `//tools/helm_cli:helm_cli_tar`) — `git` is not required by `finalize-app`/`finalize-chart`. |
 
+### Firmware promotion and device lookup
+
+No new environment variables. `DownloadFirmware` and `ResolvePromotedFirmware`
+presign firmware objects with the same S3 settings as CLI binaries, so the
+registry needs read access (`s3:GetObject`) to `RELEASE_TOOLS_S3_BUCKET`.
+Presigned firmware URLs expire after 15 minutes (fixed, not configurable).
+
 ### Firmware release (GitHub side)
 
 No new registry environment variables. Firmware signing is configured in
