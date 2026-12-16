@@ -34,12 +34,14 @@ go_test(
     srcs = [
         "release_test.go",
         "server_test.go",
+        "trigger_release_test.go",
     ],
     embed = [":server"],
     deps = [
         "//libs/go/grpcauth",
         "//tools/app_registry/mcp/server/confirm",
         "//tools/app_registry/protos:appregistrypb",
+        "//tools/app_registry/releasescope",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
         "@io_opentelemetry_go_otel_sdk//trace",
         "@io_opentelemetry_go_otel_sdk//trace/tracetest",
