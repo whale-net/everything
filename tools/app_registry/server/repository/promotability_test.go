@@ -22,11 +22,10 @@ func TestDerivePromotability(t *testing.T) {
 		{"binary/deploy_unit_image", ArtifactKindBinary, appmetapb.DeployUnit_DEPLOY_UNIT_IMAGE, PromotabilityPromotable},
 		{"binary/deploy_unit_chart", ArtifactKindBinary, appmetapb.DeployUnit_DEPLOY_UNIT_CHART, PromotabilityPromotable},
 
-		// Firmware is never promotable, regardless of owner deploy unit
-		// (regression check -- must not be affected by the binary change).
-		{"firmware/deploy_unit_none", ArtifactKindFirmware, appmetapb.DeployUnit_DEPLOY_UNIT_NONE, PromotabilityNotPromotable},
-		{"firmware/deploy_unit_image", ArtifactKindFirmware, appmetapb.DeployUnit_DEPLOY_UNIT_IMAGE, PromotabilityNotPromotable},
-		{"firmware/deploy_unit_chart", ArtifactKindFirmware, appmetapb.DeployUnit_DEPLOY_UNIT_CHART, PromotabilityNotPromotable},
+		// Firmware is promotable regardless of owner deploy unit.
+		{"firmware/deploy_unit_none", ArtifactKindFirmware, appmetapb.DeployUnit_DEPLOY_UNIT_NONE, PromotabilityPromotable},
+		{"firmware/deploy_unit_image", ArtifactKindFirmware, appmetapb.DeployUnit_DEPLOY_UNIT_IMAGE, PromotabilityPromotable},
+		{"firmware/deploy_unit_chart", ArtifactKindFirmware, appmetapb.DeployUnit_DEPLOY_UNIT_CHART, PromotabilityPromotable},
 
 		// Image artifacts: PROMOTABLE under an image-deploy-unit owner,
 		// VIA_CHART under a chart-deploy-unit owner, NOT_PROMOTABLE otherwise.

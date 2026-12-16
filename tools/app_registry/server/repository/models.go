@@ -528,6 +528,12 @@ func BinaryTargetKey(domain, name string) string {
 	return string(ArtifactKindBinary) + ":" + domain + "/" + name
 }
 
+// FirmwareTargetKey is the separator-safe promotion target key for a firmware
+// app: "firmware:<domain>/<name>", never the owner full_name.
+func FirmwareTargetKey(domain, name string) string {
+	return string(ArtifactKindFirmware) + ":" + domain + "/" + name
+}
+
 // Promotion is SCD2 state: what is deployed to an environment right now, or
 // at any past instant. Follows the repo-wide valid_from/valid_to convention
 // — see AGENTS.md "SCD2". AppID/ChartID/Repository/Version/Digest are

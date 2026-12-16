@@ -19,10 +19,9 @@ and "deployable via Helm" are separate, unrelated concerns: binaries are
 promotable so CI can resolve "what version of this tool is current in env X"
 (see #780 — `download-release-tools` queries `PromotionRegistry` for this),
 but that promotability never makes a binary eligible for chart composition.
-Firmware stays `NOT_PROMOTABLE` unconditionally — it has no CI
-version-resolution use case analogous to tool binaries. `Promote` and
-`Rollback` reject a FIRMWARE artifact with an error naming the kind, and the
-UI `/firmware` list renders no promote action.
+Firmware artifacts are `PROMOTABLE` unconditionally once recorded; `Promote` and
+`Rollback` accept them under the `firmware:<domain>/<name>` target key. The UI
+`/firmware` list renders no promote action.
 
 **Derived live, not stored (issue #833).** Every read (`GetArtifact`,
 `ListArtifacts`, `ResolveArtifact`, ...) computes `Promotability` fresh, by

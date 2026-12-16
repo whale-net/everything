@@ -14,6 +14,7 @@ go_library(
         "errors.go",
         "idempotency.go",
         "promotion.go",
+        "promotion_firmware.go",
         "release.go",
         "release_failure_logs.go",
     ],

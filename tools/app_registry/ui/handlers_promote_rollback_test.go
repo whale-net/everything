@@ -865,9 +865,7 @@ func TestRollback_ConfirmationRendersResponseIdentityNotForm(t *testing.T) {
 // tools-app-registry at all, so promote attempts against them either 404'd
 // on "invalid kind" or (with kind=image, the only value anyone thought to
 // try) rendered NOT_PROMOTABLE for the wrong artifact kind. "firmware" is
-// deliberately still rejected: DerivePromotability always returns
-// NOT_PROMOTABLE for it, so a promote screen for it would never have
-// anything to show.
+// deliberately still rejected here: the UI has no firmware promote screen.
 func TestPromoteKindFromQuery(t *testing.T) {
 	cases := []struct {
 		raw     string

@@ -430,6 +430,9 @@ func promotionEventToPB(e repository.PromotionEvent) *pb.PromotionEvent {
 		TemporalWorkflowId: e.TemporalWorkflowID,
 		TemporalRunId:      e.TemporalRunID,
 		OccurredAt:         timeToUnix(e.OccurredAt),
+
+		AntiRollbackAcknowledged:   e.AcknowledgeAntiRollback,
+		AntiRollbackAcknowledgedBy: e.AcknowledgedBy,
 	}
 }
 
