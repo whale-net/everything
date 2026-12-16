@@ -12,6 +12,7 @@ service account, no RabbitMQ connection, and no registry rules of its own.
 | `mcp/server/server.go` | `NewServer` (tool registration + tracing middleware) and `NewHandler` (`/healthz`, RFC 9728 metadata, authenticated MCP endpoint) |
 | `mcp/server/auth.go` | `HTTPAuth`, `CallerContext`, `ToolCallCaller` — inbound token verification and outbound forwarding |
 | `mcp/server/client.go` | `RegistryClient` — gRPC stubs to `app-registry-api` via `libs/go/grpcclient` |
+| `mcp/server/confirm` | Stateless preview/confirmation tokens and the `Gate` helper every mutating tool uses |
 | `mcp/server/whoami.go` | `whoami` tool |
 | `mcp/server/release.go` | `get_release` tool |
 | `mcp/server/urlref.go` | `ResolveRef` — turns a pasted web UI URL (`/releases/{id}`, `/promotions/{id}`) into an id; `PageURL` builds the reverse |
@@ -33,6 +34,24 @@ There is **no service-account fallback**: the MCP server never holds a
 credential of its own, so a tool can do nothing the caller couldn't do
 directly. `/healthz` and the metadata endpoint are the only unauthenticated
 routes.
+
+## Preview and confirm
+
+Every mutating tool wraps its registry write in `confirm.Gate`:
+
+- **No `confirmation_token`** — Gate runs only the tool's preview (no
+  registry write) and returns it with a token valid for 10 minutes.
+- **Token present** — `Confirmer.Verify` must pass before the write runs.
+  A token bound to a different tool, caller subject or argument set returns
+  `ErrArgsDiffer`; past its window `ErrExpired`; altered `ErrMalformed`. None
+  of these reach the registry.
+
+The token is `base64url(claims).base64url(HMAC-SHA256)`, where claims hold
+the tool name, caller subject (`CallerSubject`), expiry and a SHA-256 of the
+canonical arguments (`confirm.Canonical`: sorted-key JSON of the full input
+minus `confirmation_token`, so the idempotency key and any override
+acknowledgement are bound). Nothing is stored, so tokens survive restarts
+and work across replicas sharing `CONFIRM_SIGNING_KEY`.
 
 ## Observability
 

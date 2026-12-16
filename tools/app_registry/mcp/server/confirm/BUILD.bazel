@@ -1,0 +1,17 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "confirm",
+    srcs = [
+        "confirm.go",
+        "gate.go",
+    ],
+    importpath = "github.com/whale-net/everything/tools/app_registry/mcp/server/confirm",
+    visibility = ["//tools/app_registry/mcp:__subpackages__"],
+)
+
+go_test(
+    name = "confirm_test",
+    srcs = ["confirm_test.go"],
+    embed = [":confirm"],
+)
