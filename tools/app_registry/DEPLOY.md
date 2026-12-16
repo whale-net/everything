@@ -59,6 +59,7 @@ every call returns `Unauthenticated`.
 | `app-registry-promoter-prod` | Promote to `prod` (via `promote.yml`) | Same shape, realm role `app-registry-promoter-prod` | **now** — needed before `promote.yml` can run against `prod` |
 | `app-registry-worker` | The writeback worker's own calls back into the API (`GetEnvironmentState`) | Confidential, **Service accounts roles** only, audience mapper → `app-registry-api`. **No realm role** — those reads only require an authenticated caller | **now, if you run the worker** |
 | `app-registry-ui` | The admin UI (FR-47/48/49) — the only client a human logs into interactively | Confidential, **Standard flow (authorization code)** checked, **Direct access grants** and **Service accounts roles** unchecked, redirect URIs below, two protocol mappers below | **now, if you deploy the UI** |
+| `app-registry-mcp` | The MCP server (`//tools/app_registry/mcp`): Claude Code logs the human in and the MCP forwards that token to the API | Public, **Standard flow** + PKCE only, redirect `http://localhost:8766/callback`, two audience mappers below | **only if you deploy the MCP** |
 
 #### The interactive UI client (`app-registry-ui`)
 
@@ -124,6 +125,21 @@ service-account clients above:
      line by default; every role-gated control in the UI just disappears as
      if the user held no roles at all (see `auth.go`'s doc comment on
      `parseRealmRoles`).
+
+#### The MCP client (`app-registry-mcp`)
+
+Claude Code does the OAuth login itself (authorization code + PKCE against
+the realm); the MCP never holds a secret. The MCP advertises the realm as its
+authorization server via RFC 9728 metadata at
+`<MCP_PUBLIC_URL>/.well-known/oauth-protected-resource` (`OIDC_ISSUER`, see
+[ENV.md](ENV.md) "MCP"), and `mcp_config.json` pins
+`oauth.clientId: app-registry-mcp`, `oauth.callbackPort: 8766`.
+
+Audience mappers on `app-registry-mcp-dedicated`: `app-registry-mcp` (the
+MCP's own `OIDC_CLIENT_ID` check) and `app-registry-api` (the registry's
+`GRPC_OIDC_CLIENT_ID` check on the forwarded token). No server change.
+
+<!-- TODO: console steps (implementation lane) -->
 
 ### Realm roles
 
