@@ -599,10 +599,51 @@ nowhere else. For a prod release the run pauses at the `firmware-signing`
 Environment's approval step: a required reviewer approves (or rejects) the sign
 job in GitHub; the registry shows the target as awaiting approval until then.
 A dev release builds only: sign and publish are skipped, no key is read and
-nothing is recorded, so there is no dev firmware artifact to promote.
+nothing is recorded, so a dev-trigger build never appears for promotion.
 
-**Dev from the trigger UI.** The release trigger page shows a channel control
-(prod or dev) whenever a firmware app is in scope. Choosing dev marks only the
+**Promoting firmware.** `release-firmware` has no `channel` input: every
+recorded build is prod-signed and starts unpromoted. Nothing reaches a device
+until an operator promotes it, dev first and then prod, from the `/firmware`
+grid in the UI or the CLI:
+
+```
+app-registry firmware promote <domain/name> --env dev  --build <N>
+app-registry firmware promote <domain/name> --env prod --build <N> --reason "..."
+app-registry firmware rollback <domain/name> --env <env> [--acknowledge-anti-rollback]
+app-registry firmware list <domain/name>
+```
+
+Moving prod below the anti-rollback ratchet is refused unless acknowledged
+explicitly (`acknowledge_anti_rollback` on `Rollback`, `--acknowledge-anti-rollback`
+on the CLI, or the matching UI confirmation).
+
+**Anti-rollback ratchet.** The ratchet for a firmware app is the highest build
+ever promoted to prod, including builds later rolled back from. Prod promotion
+or rollback to a lower build fails with FailedPrecondition unless acknowledged;
+dev only returns a warning naming the ratchet build. Re-promoting the build that
+is already current is a no-op. A dev promotion below the ratchet is allowed but
+can strand dev devices: a board that already took a higher build refuses to
+install a lower one.
+
+**Device-facing lookup.** A device (or the CLI's `firmware latest`) calls
+`ResolvePromotedFirmware` with `domain=leaflab`, `name=sensorboard` and its own
+environment (`dev` or `prod`). The response carries `build_number`, `version`,
+`sha256`, `size_bytes`, a presigned `url` and `expires_at`. Rules for clients:
+
+- The URL lives 15 minutes; call again for a fresh one after `expires_at`.
+- Verify the SHA-256 and the build number on every download.
+- Compare build numbers before installing. A registry rollback only moves the
+  environment pointer; it does not force a downgrade, so a device on a higher
+  build stays put.
+- `NotFound` means nothing is promoted to that environment: stay on the current
+  build. Dev never falls back to prod.
+- `DownloadFirmware` is not anonymous, so devices follow the environment pointer
+  through `ResolvePromotedFirmware` only.
+- Build 4 resolves `NotFound` in both environments until its first promotion.
+
+**Dev from the trigger UI.** The release trigger page shows a release-mode control
+(prod or dev) whenever a firmware app is in scope; this is separate from the
+dev environment that firmware is promoted to. Choosing dev marks only the
 firmware-app targets dev (decided by AppType; chart and non-firmware targets are
 never dev). The UI sends the same artifact kind for every app and the server
 normalizes the firmware kind by AppType, so the UI never sends FIRMWARE itself.
