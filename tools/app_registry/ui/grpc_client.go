@@ -20,7 +20,8 @@ import (
 // from all three). ArtifactRegistry is wired up for the builds/build-detail
 // screens (#649) — ListBuilds, GetReleaseRun. ReleaseRegistry is wired up
 // for the release trigger/status screens (#890) — TriggerRelease,
-// GetRelease, ListReleases (see ../protos/api_messages_release.proto).
+// GetRelease, ListReleases, GetReleaseFailureLogs (see
+// ../protos/api_messages_release.proto).
 type RegistryClient struct {
 	conn        *grpcclient.Client
 	Environment pb.EnvironmentRegistryClient

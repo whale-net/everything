@@ -35,6 +35,7 @@ go_library(
         "noredirect_writer.go",
         "promotion_sync_outcome_data.go",
         "release_channel.go",
+        "release_failure_logs.go",
         "templ_render.go",
     ],
     embedsrcs = [
@@ -91,6 +92,7 @@ go_test(
         "handlers_promo_fragment_test.go",
         "handlers_promotion_details_test.go",
         "handlers_read_screens_test.go",
+        "handlers_release_failure_logs_test.go",
         "handlers_release_sse_test.go",
         "handlers_release_test.go",
         "handlers_retry_argosync_test.go",
