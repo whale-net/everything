@@ -111,6 +111,10 @@ jobs:
           state: awaiting_approval
           tools-source: ${{ inputs.release_tools_source }}
           client-secret: ${{ secrets.APP_REGISTRY_BUILDER_CLIENT_SECRET }}
+          registry-url: ${{ vars.APP_REGISTRY_UI_URL }}
+          registry-address: ${{ vars.APP_REGISTRY_ADDRESS }}
+          auth-token-url: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
+          builder-env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
 
   sign:
     name: Sign firmware
@@ -130,6 +134,10 @@ jobs:
           state: building
           tools-source: ${{ inputs.release_tools_source }}
           client-secret: ${{ secrets.APP_REGISTRY_BUILDER_CLIENT_SECRET }}
+          registry-url: ${{ vars.APP_REGISTRY_UI_URL }}
+          registry-address: ${{ vars.APP_REGISTRY_ADDRESS }}
+          auth-token-url: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
+          builder-env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
       - uses: actions/download-artifact@v8
         with:
           name: ${{ inputs.image_artifact }}
@@ -221,3 +229,7 @@ jobs:
           state: pushed
           tools-source: ${{ inputs.release_tools_source }}
           client-secret: ${{ secrets.APP_REGISTRY_BUILDER_CLIENT_SECRET }}
+          registry-url: ${{ vars.APP_REGISTRY_UI_URL }}
+          registry-address: ${{ vars.APP_REGISTRY_ADDRESS }}
+          auth-token-url: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
+          builder-env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
