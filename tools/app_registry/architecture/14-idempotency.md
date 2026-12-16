@@ -26,6 +26,17 @@ under a different method behaves exactly like no stored response at all
 key was already globally unique, so it stays unique alongside its own method
 with no backfill or data loss.
 
+## TriggerRelease: optional key on `release_run`
+
+`TriggerRelease` is the exception: its `idempotency_key` is optional, so
+keyless callers (UI, CLI) behave as before. A keyed call stores the key on
+`release_run.idempotency_key` (migration 035, partial unique index over
+non-NULL keys) rather than in the `(key, method)` table. A repeat call with
+a key a run already holds — in flight or finished — returns that run's
+`release_run_id`/`temporal_workflow_id` and starts no workflow. The lookup
+runs before the in-flight-release checks, and a concurrent same-key insert
+is caught by `ON CONFLICT DO NOTHING` on that index and replayed too.
+
 ## Fixed: cross-method replay via a reused key (issue #575)
 
 `release.yml` gave `BeginPublish` and `RecordArtifact` the SAME idempotency
