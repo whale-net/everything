@@ -20,6 +20,12 @@
       "env": {
         "DATABASE_URI": "${APP_REGISTRY_PROD_DATABASE_URI}"
       }
+    },
+    "app-registry-mcp-dev": {
+      "serverUrl": "https://dev-app-registry-mcp.whalenet.dev"
+    },
+    "app-registry-mcp-prod": {
+      "serverUrl": "https://app-registry-mcp.whalenet.app"
     }
   }
 }

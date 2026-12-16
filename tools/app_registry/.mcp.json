@@ -20,6 +20,16 @@
       "env": {
         "DATABASE_URI": "${APP_REGISTRY_PROD_DATABASE_URI}"
       }
+    },
+    "app-registry-mcp-dev": {
+      "type": "http",
+      "url": "https://dev-app-registry-mcp.whalenet.dev",
+      "oauth": { "clientId": "app-registry-mcp", "callbackPort": 8766 }
+    },
+    "app-registry-mcp-prod": {
+      "type": "http",
+      "url": "https://app-registry-mcp.whalenet.app",
+      "oauth": { "clientId": "app-registry-mcp", "callbackPort": 8766 }
     }
   }
 }

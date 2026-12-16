@@ -135,11 +135,54 @@ authorization server via RFC 9728 metadata at
 [ENV.md](ENV.md) "MCP"), and `mcp_config.json` pins
 `oauth.clientId: app-registry-mcp`, `oauth.callbackPort: 8766`.
 
-Audience mappers on `app-registry-mcp-dedicated`: `app-registry-mcp` (the
-MCP's own `OIDC_CLIENT_ID` check) and `app-registry-api` (the registry's
-`GRPC_OIDC_CLIENT_ID` check on the forwarded token). No server change.
+The MCP forwards the caller's token unchanged, so that one token must pass
+two audience checks: the MCP's own verifier (`aud` contains `OIDC_CLIENT_ID`
+= `app-registry-mcp`) and `app-registry-api`'s `grpcauth` verifier (`aud`
+contains `GRPC_OIDC_CLIENT_ID` = `app-registry-api`). Both are satisfied by
+audience mappers, so **no server change is needed**: `grpcauth` never gates
+on `azp`, and roles still come from `realm_access.roles` exactly as for a UI
+or CLI caller.
 
-<!-- TODO: console steps (implementation lane) -->
+Manual steps (Keycloak console, realm `whalenet`; do this once per realm that
+serves an MCP deployment):
+
+1. **Clients** → **Create client** → Client ID `app-registry-mcp` → Next
+2. **Client authentication**: **Off** (public — Claude Code runs on the
+   user's machine and cannot keep a secret)
+3. Authentication flow: check **Standard flow** only. Uncheck **Direct
+   access grants**, **Implicit flow**, **OAuth 2.0 Device Authorization
+   Grant** and (greyed out for public clients) **Service accounts roles**.
+4. **Valid redirect URIs**: `http://localhost:8766/callback` — Claude Code's
+   loopback listener, pinned by `oauth.callbackPort` in `.mcp.json` (8765 is
+   already used by `media-upload-claude-code`). **Web origins**: leave empty.
+5. **Save**, then **Advanced** tab → **Advanced settings** → **Proof Key for
+   Code Exchange Code Challenge Method**: `S256` → **Save**.
+6. **Client scopes** tab → confirm the default `roles` scope is assigned
+   (it puts `realm_access.roles` into the access token, which is where
+   `grpcauth` reads roles).
+7. **Client scopes** tab → `app-registry-mcp-dedicated` → **Add mapper** →
+   **By configuration** → **Audience**, twice:
+   - Name `aud-app-registry-mcp`, **Included Client Audience**
+     `app-registry-mcp`, **Add to access token** On.
+     *Failure mode if omitted:* the MCP itself answers every request `401`
+     (`invalid_token`); no tool call ever reaches the registry.
+   - Name `aud-app-registry-api`, **Included Client Audience**
+     `app-registry-api`, **Add to access token** On.
+     *Failure mode if omitted:* the MCP accepts the token but every tool call
+     comes back `Unauthenticated` from `app-registry-api` (`whoami` included).
+8. No realm role on the client: the MCP acts only as the logged-in human, so
+   what a caller can do is exactly the roles assigned to that human (see
+   "Humans" below). A caller lacking e.g. `app-registry-promoter-prod` gets
+   the same `PermissionDenied` through the MCP as through the UI.
+
+Check a token by hand after login: decode it and confirm
+`"aud": ["app-registry-mcp", "app-registry-api"]`, `"azp": "app-registry-mcp"`
+and the expected `realm_access.roles`.
+
+Each MCP deployment also needs `OIDC_ISSUER=https://<keycloak>/realms/whalenet`,
+`OIDC_CLIENT_ID=app-registry-mcp` and `MCP_PUBLIC_URL` set to its ingress URL
+(ENV.md "MCP") — without `MCP_PUBLIC_URL`, Claude Code cannot discover the
+realm and the OAuth login never starts.
 
 ### Realm roles
 

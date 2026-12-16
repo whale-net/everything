@@ -188,7 +188,9 @@ OIDC_ISSUER=https://<keycloak>/realms/<realm> OIDC_CLIENT_ID=<client> \
   REGISTRY_API_URL=localhost:50061 bazel run //tools/app_registry/mcp
 ```
 
-Not yet deployed or in Tilt. See
+Not yet deployed or in Tilt; the plugin's `app-registry-mcp-{dev,prod}`
+entries and the Keycloak client are described in ENV.md "Plugin entries" and
+DEPLOY.md "The MCP client". See
 [architecture/23-mcp-server.md](architecture/23-mcp-server.md) and ENV.md "MCP".
 
 ## Status
