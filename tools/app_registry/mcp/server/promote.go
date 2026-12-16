@@ -3,10 +3,13 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/whale-net/everything/tools/app_registry/mcp/server/confirm"
+	pb "github.com/whale-net/everything/tools/app_registry/protos"
 )
 
 // PromoteToolName promotes one artifact to one environment, the write the
@@ -24,11 +27,11 @@ type promoteIn struct {
 
 // promotePreview is the from/to transition a confirmed call would make.
 type promotePreview struct {
-	Environment   string        `json:"environment"`
-	OwnerFullName string        `json:"owner_full_name"`
-	Kind          string        `json:"kind"`
-	From          *promotionRef `json:"from,omitempty"`
-	To            promotionRef  `json:"to"`
+	Environment string        `json:"environment"`
+	Repository  string        `json:"repository"`
+	Kind        string        `json:"kind"`
+	From        *promotionRef `json:"from,omitempty"`
+	To          promotionRef  `json:"to"`
 	// AlreadyPromoted is true when the artifact is already current there.
 	AlreadyPromoted bool `json:"already_promoted,omitempty"`
 	// OverrideRequired means a confirmed call must set acknowledge_override.
@@ -56,8 +59,9 @@ type promoteResult struct {
 
 type promoteOut = confirm.Outcome[promotePreview, promoteResult]
 
-// errNotImplemented marks scaffold stubs filled in by the implementation lane.
-var errNotImplemented = errors.New("app-registry mcp: promote not implemented")
+// ErrOverrideNotAcknowledged refuses a confirmed promote that needs an
+// override without acknowledge_override; nothing is written.
+var ErrOverrideNotAcknowledged = errors.New("app-registry mcp: override required but not acknowledged")
 
 func registerPromote(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, confirmer *confirm.Confirmer) {
 	mcp.AddTool(srv, &mcp.Tool{
@@ -81,12 +85,119 @@ func registerPromote(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, con
 	})
 }
 
-// previewPromote is a dry-run Promote as the caller; it writes nothing.
-func previewPromote(_ context.Context, _ *RegistryClient, _ promoteIn) (promotePreview, error) {
-	return promotePreview{}, errNotImplemented
+// previewPromote is a dry-run Promote as the caller; it writes nothing. An
+// image of a chart-deployed app is dry-run with allow_override so the
+// preview still shows the transition, flagged as needing acknowledgement.
+func previewPromote(ctx context.Context, reg *RegistryClient, in promoteIn) (promotePreview, error) {
+	art, err := lookupArtifact(ctx, reg, in.ArtifactID)
+	if err != nil {
+		return promotePreview{}, err
+	}
+	overrideReason := overrideRequiredReason(art)
+	resp, err := reg.Promotion.Promote(ctx, &pb.PromoteRequest{
+		EnvironmentKey: in.Environment,
+		ArtifactId:     art.GetArtifactId(),
+		Reason:         in.Reason,
+		AllowOverride:  overrideReason != "",
+		DryRun:         true,
+		IdempotencyKey: in.IdempotencyKey,
+	})
+	if err != nil {
+		return promotePreview{}, fmt.Errorf("app-registry-api Promote(dry_run, %q -> %q): %w", in.ArtifactID, in.Environment, err)
+	}
+	p := promotePreview{
+		Environment:      in.Environment,
+		Repository:       art.GetRepository(),
+		Kind:             kindName(art.GetKind()),
+		To:               refOf(resp.GetPromotion()),
+		AlreadyPromoted:  resp.GetAlreadyPromoted(),
+		OverrideRequired: overrideReason != "",
+		OverrideReason:   overrideReason,
+	}
+	if p.To.ArtifactID == "" {
+		p.To = promotionRef{ArtifactID: art.GetArtifactId(), Version: art.GetVersion(), Digest: art.GetDigest()}
+	}
+	if sup := resp.GetSuperseded(); sup.GetPromotionId() != "" || sup.GetArtifactId() != "" {
+		from := refOf(sup)
+		p.From = &from
+	}
+	return p, nil
 }
 
-// performPromote is the confirmed Promote as the caller.
-func performPromote(_ context.Context, _ *RegistryClient, _ string, _ promoteIn) (promoteResult, error) {
-	return promoteResult{}, errNotImplemented
+// performPromote is the confirmed Promote as the caller. When an override
+// is required but not acknowledged it refuses before any write.
+func performPromote(ctx context.Context, reg *RegistryClient, uiBaseURL string, in promoteIn) (promoteResult, error) {
+	if !in.AcknowledgeOverride {
+		art, err := lookupArtifact(ctx, reg, in.ArtifactID)
+		if err != nil {
+			return promoteResult{}, err
+		}
+		if why := overrideRequiredReason(art); why != "" {
+			return promoteResult{}, fmt.Errorf("%w: %s; preview and confirm again with acknowledge_override=true", ErrOverrideNotAcknowledged, why)
+		}
+	}
+	resp, err := reg.Promotion.Promote(ctx, &pb.PromoteRequest{
+		EnvironmentKey: in.Environment,
+		ArtifactId:     in.ArtifactID,
+		Reason:         in.Reason,
+		AllowOverride:  in.AcknowledgeOverride,
+		IdempotencyKey: in.IdempotencyKey,
+	})
+	if err != nil {
+		return promoteResult{}, fmt.Errorf("app-registry-api Promote(%q -> %q): %w", in.ArtifactID, in.Environment, err)
+	}
+	prom := resp.GetPromotion()
+	return promoteResult{
+		PromotionID:     prom.GetPromotionId(),
+		URL:             PageURL(uiBaseURL, RefPromotion, prom.GetPromotionId()),
+		State:           promotionStateName(prom.GetState()),
+		Terminal:        isTerminalPromotionState(prom.GetState()),
+		AlreadyPromoted: resp.GetAlreadyPromoted(),
+	}, nil
+}
+
+// lookupArtifact reads the artifact by the id get_release returned.
+func lookupArtifact(ctx context.Context, reg *RegistryClient, artifactID string) (*pb.Artifact, error) {
+	if artifactID == "" {
+		return nil, errors.New("artifact_id is required (a target's artifact_id from get_release)")
+	}
+	resp, err := reg.Artifact.GetArtifact(ctx, &pb.GetArtifactRequest{ArtifactId: artifactID})
+	if err != nil {
+		return nil, fmt.Errorf("app-registry-api GetArtifact(%q): %w", artifactID, err)
+	}
+	if resp.GetArtifact() == nil {
+		return nil, fmt.Errorf("app-registry-api GetArtifact(%q): no artifact returned", artifactID)
+	}
+	return resp.GetArtifact(), nil
+}
+
+// overrideRequiredReason mirrors the UI promote page's RequireOverride: an
+// artifact promotable only via its chart needs an acknowledged override.
+// Empty when no override is needed.
+func overrideRequiredReason(a *pb.Artifact) string {
+	if a.GetPromotability() != pb.Promotability_PROMOTABILITY_VIA_CHART {
+		return ""
+	}
+	return fmt.Sprintf("artifact %s (%s %s) belongs to a chart-deployed app; promoting it directly bypasses its chart and is recorded as an override, reported as drift against the chart's pinned digest",
+		a.GetArtifactId(), a.GetRepository(), a.GetVersion())
+}
+
+func refOf(p *pb.Promotion) promotionRef {
+	return promotionRef{ArtifactID: p.GetArtifactId(), Version: p.GetVersion(), Digest: p.GetDigest()}
+}
+
+// promotionStateName is the lowercase state, e.g. "active", "pending_approval".
+func promotionStateName(s pb.PromotionState) string {
+	return strings.ToLower(strings.TrimPrefix(s.String(), "PROMOTION_STATE_"))
+}
+
+// isTerminalPromotionState: pending approval and unspecified are not terminal.
+func isTerminalPromotionState(s pb.PromotionState) bool {
+	switch s {
+	case pb.PromotionState_PROMOTION_STATE_ACTIVE,
+		pb.PromotionState_PROMOTION_STATE_SUPERSEDED,
+		pb.PromotionState_PROMOTION_STATE_FAILED:
+		return true
+	}
+	return false
 }
