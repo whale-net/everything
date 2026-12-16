@@ -5,7 +5,10 @@ go_library(
     srcs = [
         "auth.go",
         "client.go",
+        "promote.go",
+        "promotion.go",
         "release.go",
+        "rollback.go",
         "server.go",
         "urlref.go",
         "whoami.go",
@@ -22,13 +25,18 @@ go_library(
         "@com_github_modelcontextprotocol_go_sdk//mcp",
         "@com_github_modelcontextprotocol_go_sdk//oauthex",
         "@io_opentelemetry_go_otel_trace//:trace",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
     ],
 )
 
 go_test(
     name = "server_test",
     srcs = [
+        "promote_test.go",
+        "promotion_test.go",
         "release_test.go",
+        "rollback_test.go",
         "server_test.go",
     ],
     embed = [":server"],

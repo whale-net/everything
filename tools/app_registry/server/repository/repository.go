@@ -270,6 +270,8 @@ type ArtifactRepository interface {
 	InsertFirmwareProvenance(ctx context.Context, p FirmwareProvenance) error
 	// GetFirmwareProvenanceByBuild returns the record for (app, build), or ErrNotFound.
 	GetFirmwareProvenanceByBuild(ctx context.Context, appID string, build int64) (*FirmwareProvenance, error)
+	// GetFirmwareProvenanceByArtifactID returns the record for a firmware artifact, or ErrNotFound.
+	GetFirmwareProvenanceByArtifactID(ctx context.Context, artifactID string) (*FirmwareProvenance, error)
 	// GetFirmwareProvenanceBySHA256 returns the record with image_sha256, or ErrNotFound.
 	GetFirmwareProvenanceBySHA256(ctx context.Context, sha256 string) (*FirmwareProvenance, error)
 	// ListFirmwareProvenanceAfterBuild returns up to limit records of the app with
@@ -636,7 +638,7 @@ type ReleaseRunRepository interface {
 	// A non-empty run.IdempotencyKey already held by any release_run (in
 	// flight or finished) rejects with ErrIdempotencyKeyExists, checked
 	// before the in-progress rule and enforced race-safely by the partial
-	// unique index (migration 035). An empty key is stored as NULL and
+	// unique index (migration 036). An empty key is stored as NULL and
 	// never conflicts.
 	CreateReleaseRun(ctx context.Context, run ReleaseRun, targets []ReleaseRunTarget) (*ReleaseRun, []ReleaseRunTarget, error)
 
