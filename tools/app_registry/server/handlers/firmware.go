@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 	"github.com/whale-net/everything/tools/app_registry/server/auth"
@@ -309,4 +310,13 @@ func (s *ArtifactServer) ListFirmwareArtifacts(ctx context.Context, req *pb.List
 		resp.Firmware = append(resp.Firmware, fw)
 	}
 	return resp, nil
+}
+
+// downloadFirmwareTTL bounds how long a DownloadFirmware URL stays valid.
+const downloadFirmwareTTL = 15 * time.Minute
+
+// DownloadFirmware returns a presigned GET for a firmware artifact's stored
+// object, signed against the configured bucket only.
+func (s *ArtifactServer) DownloadFirmware(ctx context.Context, req *pb.DownloadFirmwareRequest) (*pb.DownloadFirmwareResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "DownloadFirmware not yet implemented")
 }
