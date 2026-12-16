@@ -17,13 +17,13 @@ func trustAnchorLabel(f *pb.FirmwareArtifact) (string, bool) {
 	return f.GetTrustAnchorMarker(), false
 }
 
-// Firmware lists recorded prod firmware provenance for one owner. Firmware is
-// never promotable, so the page has no promote or rollback action.
+// Firmware lists recorded prod firmware provenance for one owner. Promotion
+// happens on the Deployments grid.
 templ Firmware(user *htmxauth.UserInfo, owners []string, owner string, rows []*pb.FirmwareArtifact, nextToken string, errMsg string) {
 	@components.Shell("Firmware", user) {
 		<div class="p-6 md:p-8 mb-6 shadow-lg rounded-box bg-base-100 text-base-content">
 			<h1 class="text-2xl md:text-3xl font-bold mb-2">Firmware</h1>
-			<p class="text-sm opacity-80">Signed LeafLab firmware images and their recorded provenance. Firmware is not promotable; per-board approval lives in LeafLab.</p>
+			<p class="text-sm opacity-80">Signed LeafLab firmware images and their recorded provenance. Environment changes happen on the Deployments grid; per-board approval lives in LeafLab.</p>
 		</div>
 		<form method="get" action="/firmware" class="flex gap-3 mb-4">
 			<select name="owner" class="select select-bordered select-sm w-full md:w-72" onchange="this.form.submit()">

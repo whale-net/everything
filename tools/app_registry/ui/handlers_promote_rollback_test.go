@@ -94,6 +94,8 @@ type fakePromotionClient struct {
 	rollbackPreviewResp *pb.RollbackResponse
 	rollbackPreviewErr  error
 
+	listPromotionsResp *pb.ListPromotionsResponse
+
 	listEventsCalls []*pb.ListPromotionEventsRequest
 	listEventsResp  *pb.ListPromotionEventsResponse
 	listEventsErr   error
@@ -144,6 +146,13 @@ func (f *fakePromotionClient) Rollback(ctx context.Context, in *pb.RollbackReque
 		return f.rollbackResp, nil
 	}
 	return &pb.RollbackResponse{Promotion: &pb.Promotion{PromotionId: "rb-1"}, Superseded: &pb.Promotion{PromotionId: "prev-1"}}, nil
+}
+
+func (f *fakePromotionClient) ListPromotions(ctx context.Context, in *pb.ListPromotionsRequest, opts ...grpc.CallOption) (*pb.ListPromotionsResponse, error) {
+	if f.listPromotionsResp != nil {
+		return f.listPromotionsResp, nil
+	}
+	return &pb.ListPromotionsResponse{}, nil
 }
 
 func (f *fakePromotionClient) ListPromotionEvents(ctx context.Context, in *pb.ListPromotionEventsRequest, opts ...grpc.CallOption) (*pb.ListPromotionEventsResponse, error) {
@@ -865,7 +874,7 @@ func TestRollback_ConfirmationRendersResponseIdentityNotForm(t *testing.T) {
 // tools-app-registry at all, so promote attempts against them either 404'd
 // on "invalid kind" or (with kind=image, the only value anyone thought to
 // try) rendered NOT_PROMOTABLE for the wrong artifact kind. "firmware" is
-// deliberately still rejected here: the UI has no firmware promote screen.
+// accepted: firmware apps are promotable per environment.
 func TestPromoteKindFromQuery(t *testing.T) {
 	cases := []struct {
 		raw     string
@@ -875,7 +884,7 @@ func TestPromoteKindFromQuery(t *testing.T) {
 		{"image", pb.ArtifactKind_ARTIFACT_KIND_IMAGE, false},
 		{"chart", pb.ArtifactKind_ARTIFACT_KIND_CHART, false},
 		{"binary", pb.ArtifactKind_ARTIFACT_KIND_BINARY, false},
-		{"firmware", pb.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, true},
+		{"firmware", pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE, false},
 		{"", pb.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, true},
 		{"bogus", pb.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, true},
 	}
@@ -993,5 +1002,108 @@ func TestPromote_BinaryToolApp_RendersCandidatesAndAllowsPromotion(t *testing.T)
 
 	if !strings.Contains(body, "v0.3.0") {
 		t.Errorf("expected candidate version v0.3.0 in promote form, got: %s", body)
+	}
+}
+
+func firmwareRollbackApp(promo *fakePromotionClient) *App {
+	env := &fakeEnvironmentClient{resp: &pb.GetEnvironmentResponse{Environment: &pb.Environment{Key: "prod", Rank: 1}}}
+	return newPromoteTestApp(env, defaultArtifactClient(), promo)
+}
+
+func belowRatchetPromo() *fakePromotionClient {
+	return &fakePromotionClient{
+		rollbackPreviewResp: &pb.RollbackResponse{DryRun: true, Promotion: &pb.Promotion{PromotionId: "rb-1", Version: "b3"}, Superseded: &pb.Promotion{PromotionId: "cur-1", Version: "b9"}},
+		listPromotionsResp: &pb.ListPromotionsResponse{Promotions: []*pb.Promotion{
+			{EnvironmentKey: "prod", Version: "b9", ValidTo: 0},
+			{EnvironmentKey: "prod", Version: "b3", ValidTo: 5},
+		}},
+	}
+}
+
+func firmwareRollbackForm(ack bool) url.Values {
+	f := baseRollbackForm("k", "")
+	f.Set("owner", "leaflab/sensor")
+	f.Set("kind", "firmware")
+	f.Set("env", "prod")
+	if ack {
+		f.Set("acknowledge_anti_rollback", "true")
+	}
+	return f
+}
+
+func TestRollback_FirmwareBelowRatchetShowsRatchetAndCheckbox(t *testing.T) {
+	app := firmwareRollbackApp(belowRatchetPromo())
+	_, body := getRollback(t, app, "leaflab/sensor", "firmware", "prod")
+	if !strings.Contains(body, "acknowledge_anti_rollback") || !strings.Contains(body, "b9") {
+		t.Fatalf("expected ack checkbox naming ratchet b9, body: %s", body)
+	}
+}
+
+func TestRollback_FirmwareBelowRatchetRequiresAckThenSendsIt(t *testing.T) {
+	promo := belowRatchetPromo()
+	app := firmwareRollbackApp(promo)
+	_, body := postRollback(t, app, firmwareRollbackForm(false))
+	if !strings.Contains(body, "Tick the acknowledgement") {
+		t.Fatalf("expected ack-required message, body: %s", body)
+	}
+	for _, c := range promo.rollbackCalls {
+		if !c.GetDryRun() {
+			t.Fatalf("commit RPC must not be called without acknowledgement")
+		}
+	}
+	_, body = postRollback(t, app, firmwareRollbackForm(true))
+	last := promo.rollbackCalls[len(promo.rollbackCalls)-1]
+	if last.GetDryRun() || !last.GetAcknowledgeAntiRollback() {
+		t.Fatalf("expected committed rollback with acknowledge_anti_rollback, got %+v; body: %s", last, body)
+	}
+}
+
+func TestPromote_RatchetFailedPreconditionRendersMessage(t *testing.T) {
+	promo := &fakePromotionClient{promoteErr: status.Error(codes.FailedPrecondition, "build 3 is below the prod anti-rollback ratchet (build 9)")}
+	env := &fakeEnvironmentClient{resp: &pb.GetEnvironmentResponse{Environment: &pb.Environment{Key: "dev", Rank: 0}}}
+	app := newPromoteTestApp(env, defaultArtifactClient(), promo)
+	_, body := postPromote(t, app, baseCommitForm("k", "", ""))
+	if !strings.Contains(body, "anti-rollback ratchet (build 9)") {
+		t.Fatalf("expected ratchet message, body: %s", body)
+	}
+}
+
+func TestPromote_DevBelowRatchetWarningRendered(t *testing.T) {
+	promo := &fakePromotionClient{promoteResp: &pb.PromoteResponse{
+		Promotion:           &pb.Promotion{PromotionId: "p1", Version: "b3"},
+		BelowRatchetWarning: "build 3 is below the prod anti-rollback ratchet (build 9)",
+	}}
+	env := &fakeEnvironmentClient{resp: &pb.GetEnvironmentResponse{Environment: &pb.Environment{Key: "dev", Rank: 0}}}
+	app := newPromoteTestApp(env, defaultArtifactClient(), promo)
+	form := baseCommitForm("k", "", "")
+	form.Set("action", "commit")
+	code, body := postPromote(t, app, form)
+	if code != http.StatusOK || !strings.Contains(body, "anti-rollback ratchet (build 9)") {
+		t.Fatalf("expected inline warning (200), got %d: %s", code, body)
+	}
+}
+
+type firmwarePickerClient struct {
+	*fakeArtifactClient
+	fw    *pb.ListFirmwareArtifactsResponse
+	calls int
+}
+
+func (f *firmwarePickerClient) ListFirmwareArtifacts(ctx context.Context, in *pb.ListFirmwareArtifactsRequest, opts ...grpc.CallOption) (*pb.ListFirmwareArtifactsResponse, error) {
+	f.calls++
+	return f.fw, nil
+}
+
+func TestPromote_FirmwarePickerUsesListFirmwareArtifacts(t *testing.T) {
+	art := &firmwarePickerClient{
+		fakeArtifactClient: &fakeArtifactClient{},
+		fw: &pb.ListFirmwareArtifactsResponse{Firmware: []*pb.FirmwareArtifact{
+			{Artifact: &pb.Artifact{ArtifactId: "fw-art-7", Version: "b7"}, BuildNumber: 7},
+		}},
+	}
+	app := newPromoteTestApp(&fakeEnvironmentClient{}, art, &fakePromotionClient{})
+	code, body := getPromote(t, app, "leaflab/sensor", "firmware", "dev")
+	if code != http.StatusOK || art.calls != 1 || !strings.Contains(body, "fw-art-7") {
+		t.Fatalf("code=%d calls=%d body=%s", code, art.calls, body)
 	}
 }

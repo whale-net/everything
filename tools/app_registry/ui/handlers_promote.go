@@ -24,9 +24,7 @@ import (
 // kind value here at all, so every promote attempt against them 404'd on
 // "invalid kind" or (with kind=image, since that was the only kind anyone
 // thought to try) rendered NOT_PROMOTABLE for the wrong artifact kind.
-// "firmware" is deliberately not included: DerivePromotability always
-// returns NOT_PROMOTABLE for it, so a promote screen for it would never have
-// anything to show.
+// "firmware" is accepted: firmware apps are promotable per environment.
 func promoteKindFromQuery(raw string) (pb.ArtifactKind, error) {
 	switch raw {
 	case "image":
@@ -35,6 +33,8 @@ func promoteKindFromQuery(raw string) (pb.ArtifactKind, error) {
 		return pb.ArtifactKind_ARTIFACT_KIND_CHART, nil
 	case "binary":
 		return pb.ArtifactKind_ARTIFACT_KIND_BINARY, nil
+	case "firmware":
+		return pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE, nil
 	default:
 		return pb.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, &kindError{raw: raw}
 	}
@@ -43,7 +43,7 @@ func promoteKindFromQuery(raw string) (pb.ArtifactKind, error) {
 type kindError struct{ raw string }
 
 func (e *kindError) Error() string {
-	return "invalid or missing 'kind' (expected 'image', 'chart', or 'binary'), got " + e.raw
+	return "invalid or missing 'kind' (expected 'image', 'chart', 'binary', or 'firmware'), got " + e.raw
 }
 
 // promoteFingerprint is FR-51's intent identity: a hash of every field a
@@ -84,6 +84,20 @@ func promoteFingerprint(owner, kind, envKey, artifactID string, overrideAck bool
 // unfiltered call — inspecting the first row's Promotability, which speaks
 // for the whole owner — when that comes back empty.
 func loadPromoteCandidates(ctx context.Context, registry *RegistryClient, owner string, kind pb.ArtifactKind) (candidates []*pb.Artifact, requireOverride, notPromotable, noArtifacts bool, err error) {
+	if kind == pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE {
+		// Firmware builds are listed from the firmware table, which only holds
+		// recorded (signed) builds; every one is promotable.
+		fwResp, err := registry.Artifact.ListFirmwareArtifacts(ctx, &pb.ListFirmwareArtifactsRequest{Owner: owner})
+		if err != nil {
+			return nil, false, false, false, err
+		}
+		for _, fw := range fwResp.GetFirmware() {
+			if a := fw.GetArtifact(); a != nil {
+				candidates = append(candidates, a)
+			}
+		}
+		return candidates, false, false, len(candidates) == 0, nil
+	}
 	promResp, err := registry.Artifact.ListArtifacts(ctx, &pb.ListArtifactsRequest{
 		OwnerFullName:  owner,
 		Kind:           kind,
@@ -390,7 +404,7 @@ func (app *App) runPromoteCommit(w http.ResponseWriter, r *http.Request, user *h
 	// response under it (see idempotency.go), so it must never be reused
 	// for a different future intent (issue #575). A later render starts
 	// fresh via handlePromoteShow.
-	if !resp.GetAlreadyPromoted() {
+	if !resp.GetAlreadyPromoted() && resp.GetBelowRatchetWarning() == "" {
 		// A genuine write landed a new promotion -- send the operator to
 		// its own page (which live-updates via #1113's SSE work) instead
 		// of re-rendering /promote inline (#1266). already_promoted stays
@@ -402,12 +416,15 @@ func (app *App) runPromoteCommit(w http.ResponseWriter, r *http.Request, user *h
 	}
 
 	outcome := &pages.CommitOutcome{
-		Promotion:       resp.GetPromotion(),
-		Superseded:      resp.GetSuperseded(),
-		Event:           resp.GetEvent(),
-		AlreadyPromoted: true,
+		Promotion:           resp.GetPromotion(),
+		Superseded:          resp.GetSuperseded(),
+		Event:               resp.GetEvent(),
+		AlreadyPromoted:     resp.GetAlreadyPromoted(),
+		BelowRatchetWarning: resp.GetBelowRatchetWarning(),
 	}
-	app.attachEarlierEvent(r.Context(), outcome)
+	if outcome.AlreadyPromoted {
+		app.attachEarlierEvent(r.Context(), outcome)
+	}
 	s.Committed = outcome
 
 	if renderErr := RenderTempl(w, r, "Promote", pages.Promote(user, s)); renderErr != nil {

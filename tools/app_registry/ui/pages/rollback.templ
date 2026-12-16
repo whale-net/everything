@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"fmt"
+
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	"github.com/whale-net/everything/libs/go/htmxui"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
@@ -59,6 +61,12 @@ type RollbackViewState struct {
 	// Target's own previous live window ended.
 	Target  *pb.Promotion
 	Current *pb.Promotion
+
+	// BelowRatchet is set for a prod firmware rollback whose target build is
+	// under RatchetBuild; the commit then needs an explicit acknowledgement.
+	BelowRatchet    bool
+	AckAntiRollback bool
+	RatchetBuild int64
 
 	// Reason is echoed across a validation re-render (FR-16).
 	Reason string
@@ -169,6 +177,21 @@ templ rollbackForm(s RollbackViewState) {
 			SubmitLabel: rollbackSubmitLabel(s),
 			CancelHref:  "/deployments",
 		}, nil) {
+			if s.BelowRatchet {
+				<div role="alert" class="alert alert-error shadow-md mb-4">
+					<span>
+						<span class="badge badge-soft badge-warning badge-xs">below ratchet</span>
+						The prod anti-rollback ratchet is <strong>b{ fmt.Sprint(s.RatchetBuild) }</strong>.
+						This rollback targets an older build.
+					</span>
+				</div>
+				<div class="form-control mb-4">
+					<label class="label cursor-pointer justify-start gap-3">
+						<input type="checkbox" name="acknowledge_anti_rollback" value="true" class="checkbox checkbox-error" checked?={ s.AckAntiRollback }/>
+						<span class="label-text">I acknowledge rolling prod back below ratchet build b{ fmt.Sprint(s.RatchetBuild) }; this is recorded against my identity.</span>
+					</label>
+				</div>
+			}
 			<div class="form-control mb-6">
 				<label class="label">
 					<span class="label-text">

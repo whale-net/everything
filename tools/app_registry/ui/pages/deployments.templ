@@ -33,9 +33,21 @@ func rowArtifactKind(k matrix.RowKind) string {
 		return "chart"
 	case matrix.RowKindStandaloneBinary:
 		return "binary"
+	case matrix.RowKindStandaloneFirmware:
+		return "firmware"
 	default:
 		return "image"
 	}
+}
+
+// belowRatchetLabel names the ratchet build and, when recorded, who
+// acknowledged the below-ratchet promotion.
+func belowRatchetLabel(c *matrix.Cell) string {
+	l := fmt.Sprintf("below ratchet b%d", c.BelowRatchet)
+	if c.AckBy != "" {
+		l += " (ack " + c.AckBy + ")"
+	}
+	return l
 }
 
 func entityActionHref(path, ownerFullName, kind, envKey string, allowOverride bool) string {
@@ -171,8 +183,13 @@ templ matrixRow(user *htmxauth.UserInfo, environments []*pb.Environment, row *ma
 		<div class="bg-base-100 border-b border-base-300">
 			<div class="grid gap-2 px-4 py-3 items-center" style={ gridTemplateColumns(len(environments)) }>
 				<div class="flex items-center gap-2 pl-6">
-					<span class="font-mono text-sm">{ row.FullName }</span>
-					<span class="badge badge-soft badge-info badge-xs">image</span>
+					if row.Kind == matrix.RowKindStandaloneFirmware {
+						<a href={ templ.SafeURL("/firmware?owner=" + url.QueryEscape(row.FullName)) } class="font-mono text-sm link link-hover" title="Build history">{ row.FullName }</a>
+						<span class="badge badge-soft badge-warning badge-xs">firmware</span>
+					} else {
+						<span class="font-mono text-sm">{ row.FullName }</span>
+						<span class="badge badge-soft badge-info badge-xs">image</span>
+					}
 				</div>
 				for i, env := range environments {
 					@matrixCell(user, env, row.Cells[i], row.FullName, rowArtifactKind(row.Kind), asOfActive, true)
@@ -206,6 +223,9 @@ templ matrixCell(user *htmxauth.UserInfo, env *pb.Environment, cell *matrix.Cell
 			}
 			if cell.Drifted {
 				<span class="badge badge-soft badge-error badge-xs">drift</span>
+			}
+			if cell.BelowRatchet > 0 {
+				<span class="badge badge-soft badge-warning badge-xs" title="Below the prod anti-rollback ratchet">{ belowRatchetLabel(cell) }</span>
 			}
 			if showFullControls {
 				<span onclick="event.stopPropagation()" class="flex items-center gap-1">

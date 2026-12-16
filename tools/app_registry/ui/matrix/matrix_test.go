@@ -199,3 +199,23 @@ func TestIsDeployable(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyFirmwareRatchet_BadgesBelowRatchetCellsWithAcker(t *testing.T) {
+	cell := func(env, v string) *Cell {
+		return &Cell{EnvKey: env, Entry: &pb.EnvironmentStateEntry{Artifact: &pb.Artifact{Version: v}}}
+	}
+	dev, prod := cell("dev", "b2"), cell("prod", "b7")
+	promos := []*pb.Promotion{
+		{EnvironmentKey: "prod", Version: "b9", ValidTo: 4},
+		{EnvironmentKey: "prod", Version: "b7", ValidTo: 0, AntiRollbackAcknowledged: true, AntiRollbackAcknowledgedBy: "alice"},
+	}
+	ApplyFirmwareRatchet([]*Cell{dev, prod}, promos)
+	if dev.BelowRatchet != 9 || prod.BelowRatchet != 9 || prod.AckBy != "alice" || dev.AckBy != "" {
+		t.Fatalf("unexpected: dev=%+v prod=%+v", dev, prod)
+	}
+	ok := cell("prod", "b9")
+	ApplyFirmwareRatchet([]*Cell{ok}, promos)
+	if ok.BelowRatchet != 0 {
+		t.Fatalf("b9 is at the ratchet, must not badge: %+v", ok)
+	}
+}
