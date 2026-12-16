@@ -5,9 +5,9 @@ The rule the whole system hangs on. Each app declares its `deploy_unit` in its
 
 | App/Chart `deploy_unit` | Image artifacts | Chart artifacts | Binary artifacts | Firmware |
 |---|---|---|---|---|
-| `chart` | `VIA_CHART` | `PROMOTABLE` | `NOT_PROMOTABLE` | `NOT_PROMOTABLE` |
-| `image` | `PROMOTABLE` | n/a | `PROMOTABLE` | `NOT_PROMOTABLE` |
-| `none` | `NOT_PROMOTABLE` | n/a | `PROMOTABLE` | `NOT_PROMOTABLE` |
+| `chart` | `VIA_CHART` | `PROMOTABLE` | `NOT_PROMOTABLE` | `PROMOTABLE` |
+| `image` | `PROMOTABLE` | n/a | `PROMOTABLE` | `PROMOTABLE` |
+| `none` | `NOT_PROMOTABLE` | n/a | `PROMOTABLE` | `PROMOTABLE` |
 
 **Binary artifacts are `PROMOTABLE` regardless of `ownerDeployUnit`** (see
 `DerivePromotability` in `server/repository/promotability.go`). Tool binaries
@@ -20,8 +20,17 @@ promotable so CI can resolve "what version of this tool is current in env X"
 (see #780 — `download-release-tools` queries `PromotionRegistry` for this),
 but that promotability never makes a binary eligible for chart composition.
 Firmware artifacts are `PROMOTABLE` unconditionally once recorded; `Promote` and
-`Rollback` accept them under the `firmware:<domain>/<name>` target key. The UI
-`/firmware` list renders no promote action.
+`Rollback` accept them under the `firmware:<domain>/<name>` target key, one
+promotion-table pointer per firmware app and environment. Consumers resolve the
+pointer with `ResolvePromotedFirmware` and fetch the image with
+`DownloadFirmware` (presigned GET).
+
+**Prod anti-rollback ratchet.** Promoting a firmware build below the prod
+ratchet build is refused in prod; in other environments it only returns a
+warning naming the ratchet. An acknowledged `Rollback`
+(`acknowledge_anti_rollback`) is the only way down, and the acknowledgement is
+recorded on the promotion event (`gateFirmwareBuild` in
+`server/handlers/promotion_firmware.go`).
 
 **Derived live, not stored (issue #833).** Every read (`GetArtifact`,
 `ListArtifacts`, `ResolveArtifact`, ...) computes `Promotability` fresh, by

@@ -599,7 +599,7 @@ nowhere else. For a prod release the run pauses at the `firmware-signing`
 Environment's approval step: a required reviewer approves (or rejects) the sign
 job in GitHub; the registry shows the target as awaiting approval until then.
 A dev release builds only: sign and publish are skipped, no key is read and
-nothing is recorded, so dev firmware stays `NOT_PROMOTABLE`.
+nothing is recorded, so there is no dev firmware artifact to promote.
 
 **Dev from the trigger UI.** The release trigger page shows a channel control
 (prod or dev) whenever a firmware app is in scope. Choosing dev marks only the

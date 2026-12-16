@@ -10,7 +10,7 @@ import (
 )
 
 // handleFirmware lists recorded prod firmware for the chosen app. Read-only:
-// firmware is never promotable, so no promote action is offered.
+// promotion goes through the generic promote flow, not this list.
 func (app *App) handleFirmware(w http.ResponseWriter, r *http.Request) {
 	user := htmxauth.GetUser(r.Context())
 	owner := r.URL.Query().Get("owner")
