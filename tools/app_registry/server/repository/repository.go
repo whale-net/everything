@@ -57,6 +57,11 @@ var (
 	// ErrOwnerNotReconciled (which wraps ErrInvalidArgument -- an unknown
 	// owner is a caller mistake, not a state conflict).
 	ErrOwnerArchived = fmt.Errorf("%w: owner is archived", ErrFailedPrecondition)
+
+	// ErrIdempotencyKeyExists: CreateReleaseRun found a release_run already
+	// holding run.IdempotencyKey. Wraps ErrAlreadyExists; TriggerRelease
+	// answers it by returning that original run, not an error.
+	ErrIdempotencyKeyExists = fmt.Errorf("%w: idempotency key already used", ErrAlreadyExists)
 )
 
 // AppRepository covers App and Chart identity — the two tables ReconcileApps
@@ -627,7 +632,17 @@ type ReleaseRunRepository interface {
 	// (AllowDuplicate: a new execution may start under a previously-used id
 	// once the prior execution is terminal) rather than forbidding it
 	// forever.
+	//
+	// A non-empty run.IdempotencyKey already held by any release_run (in
+	// flight or finished) rejects with ErrIdempotencyKeyExists, checked
+	// before the in-progress rule and enforced race-safely by the partial
+	// unique index (migration 035). An empty key is stored as NULL and
+	// never conflicts.
 	CreateReleaseRun(ctx context.Context, run ReleaseRun, targets []ReleaseRunTarget) (*ReleaseRun, []ReleaseRunTarget, error)
+
+	// GetReleaseRunByIdempotencyKey returns the release_run created with
+	// key, or ErrNotFound. key must be non-empty.
+	GetReleaseRunByIdempotencyKey(ctx context.Context, key string) (*ReleaseRun, error)
 
 	// SetResolvedPlan stamps release_run.resolved_plan for releaseRunID
 	// (issue #906, validation finding #903). CreateReleaseRun leaves

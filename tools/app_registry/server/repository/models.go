@@ -958,6 +958,9 @@ type ReleaseRun struct {
 	BuildRefRunID  string
 	BuildRefRunURL string
 	CreatedAt      time.Time
+	// IdempotencyKey is the caller-supplied TriggerRelease dedup key
+	// (migration 035); empty (NULL) for keyless triggers.
+	IdempotencyKey string
 }
 
 // ReleaseRunTarget is one row per target (app or chart) in a ReleaseRun's
