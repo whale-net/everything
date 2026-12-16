@@ -86,6 +86,28 @@ Standard `libs/go/logging` environment auto-detection also applies
 (`APP_NAME`, `APP_DOMAIN`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_*_DISABLED`,
 etc.) — see that package's doc comment for the full list.
 
+### GitHub Actions read credential (failure logs)
+
+A GitHub App the server uses to read a failed release build's jobs, steps
+and job log (`server/githubactions`). It is separate from the worker's
+`RELEASE_GITHUB_APP_*` (dispatch) and `WRITEBACK_GITHUB_APP_*` (gitops push)
+Apps and needs **only the `actions:read` repository permission** — grant
+nothing else.
+
+All three are optional. Leave all unset and the server starts, passes
+readiness and serves every recording RPC normally; only the failure-log
+read reports the credential as missing. Setting some but not all three, a
+malformed key, or a key GitHub rejects likewise fails only that read
+("invalid or expired"), never startup.
+
+| Variable | Default | Description |
+|----------|---------|--------------|
+| `SERVER_GITHUB_ACTIONS_APP_ID` | *(unset)*, optional | GitHub App ID of the `actions:read` App. No default. |
+| `SERVER_GITHUB_ACTIONS_APP_INSTALLATION_ID` | *(unset)*, required when `SERVER_GITHUB_ACTIONS_APP_ID` is set | Installation ID of that App on the repo named by `RELEASE_GITHUB_REPO_OWNER`/`RELEASE_GITHUB_REPO_NAME`. No default. |
+| `SERVER_GITHUB_ACTIONS_APP_PRIVATE_KEY` | *(unset)*, required when `SERVER_GITHUB_ACTIONS_APP_ID` is set | Raw multi-line PEM private key (PKCS#1 as GitHub downloads it, or PKCS#8) used to sign the installation-token JWT. Never logged. Delivered via chart `secretEnv` in argok8s's own `<env>/values.yaml`, never committed here — see [DEPLOY.md](DEPLOY.md) "GitHub Actions read credential". |
+| `RELEASE_GITHUB_REPO_OWNER` | `whale-net` | Owner of the repo whose workflow runs are read. Same variable (and default) the worker uses for dispatch — see "ReleaseWorkflow" below. |
+| `RELEASE_GITHUB_REPO_NAME` | `everything` | Repo whose workflow runs are read. Same variable the worker uses. |
+
 ### CLI binary S3 (issue #979/#983)
 
 `ArtifactRegistry.ResolveBinaryURL` resolves a CLI binary (`<domain>/<app>`) + version + platform to a *presigned* S3 download URL,
