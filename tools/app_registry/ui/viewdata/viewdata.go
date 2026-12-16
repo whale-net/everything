@@ -191,4 +191,26 @@ type ArtifactDetailData struct {
 	// with app full name and provenance, matching ChartEnvPins.Images's
 	// shape (see chart_data.go).
 	Contains []PinnedImage
+
+	// Firmware is only set for kind == FIRMWARE: the build's provenance and
+	// promotion status, nil when the build row could not be found.
+	Firmware *FirmwareBuildRow
+}
+
+// FirmwareBuildRow is one recorded firmware build with its derived promotion
+// status. Firmware carries no promotion concept of its own; this is read-only
+// context from /deployments' promotions.
+type FirmwareBuildRow struct {
+	Firmware *pb.FirmwareArtifact
+
+	// PromotedEnvs are the environments this build is currently promoted to.
+	PromotedEnvs []string
+	// NotPromoted is true when the build was never promoted to any env.
+	NotPromoted bool
+
+	// BelowRatchet is true when the build is below the prod ratchet build.
+	BelowRatchet bool
+	RatchetBuild int64
+	// AckedBy is the actor who acknowledged rolling prod back to this build.
+	AckedBy string
 }

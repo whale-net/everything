@@ -102,6 +102,15 @@ templ ArtifactDetail(user *htmxauth.UserInfo, data *viewdata.ArtifactDetailData)
 				</table>
 			</div>
 		</div>
+		if data.Firmware != nil {
+			<div class="card bg-base-100 shadow-md mb-4">
+				<div class="card-body">
+					<h2 class="card-title">Firmware build #{ strconv.FormatInt(data.Firmware.Firmware.GetBuildNumber(), 10) }</h2>
+					@firmwareStatus(data.Firmware)
+					<div class="mt-2">@firmwareDownload(data.Firmware.Firmware)</div>
+				</div>
+			</div>
+		}
 		if data.Artifact.GetKind() == pb.ArtifactKind_ARTIFACT_KIND_CHART {
 			@artifactPinsCard(data)
 		} else {
