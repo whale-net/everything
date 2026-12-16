@@ -14,6 +14,8 @@ service account, no RabbitMQ connection, and no registry rules of its own.
 | `mcp/server/client.go` | `RegistryClient` — gRPC stubs to `app-registry-api` via `libs/go/grpcclient` |
 | `mcp/server/confirm` | Stateless preview/confirmation tokens and the `Gate` helper every mutating tool uses |
 | `mcp/server/whoami.go` | `whoami` tool |
+| `mcp/server/release.go` | `get_release` tool |
+| `mcp/server/urlref.go` | `ResolveRef` — turns a pasted web UI URL (`/releases/{id}`, `/promotions/{id}`) into an id; `PageURL` builds the reverse |
 | `mcp/server/trigger_release.go` | `trigger_release` tool (scaffold: input/preview/result types registered; handler not yet implemented) |
 
 ## Auth: bearer-token passthrough
@@ -65,6 +67,7 @@ from `ToolCallCaller`.
 | Tool | What it does |
 |---|---|
 | `whoami` | Read-only passthrough check: returns the caller's subject and how many environments `ListEnvironments` returned with their token |
+| `get_release` | Read-only: a release run by id or pasted `/releases/{id}` URL — `GetRelease` plus one `GetBuild` per distinct build for the commit, as the UI page does. Returns per-target state, error detail, build (`/builds/{workflow_run_id}`) and commit links, the server-derived `artifact_id` Promote accepts (a succeeded target without one is marked `nothing_new_to_promote`), the resolved plan, and a run-level `terminal` flag (every target succeeded or failed) |
 
 New tools register in `registerTools` and must obtain their context from
 `CallerContext`.
