@@ -12,7 +12,10 @@ service account, no RabbitMQ connection, and no registry rules of its own.
 | `mcp/server/server.go` | `NewServer` (tool registration + tracing middleware) and `NewHandler` (`/healthz`, RFC 9728 metadata, authenticated MCP endpoint) |
 | `mcp/server/auth.go` | `HTTPAuth`, `CallerContext`, `ToolCallCaller` — inbound token verification and outbound forwarding |
 | `mcp/server/client.go` | `RegistryClient` — gRPC stubs to `app-registry-api` via `libs/go/grpcclient` |
+| `mcp/server/confirm` | Stateless preview/confirmation tokens and the `Gate` helper every mutating tool uses |
 | `mcp/server/whoami.go` | `whoami` tool |
+| `mcp/server/release.go` | `get_release` tool |
+| `mcp/server/urlref.go` | `ResolveRef` — turns a pasted web UI URL (`/releases/{id}`, `/promotions/{id}`) into an id; `PageURL` builds the reverse |
 
 ## Auth: bearer-token passthrough
 
@@ -32,6 +35,24 @@ credential of its own, so a tool can do nothing the caller couldn't do
 directly. `/healthz` and the metadata endpoint are the only unauthenticated
 routes.
 
+## Preview and confirm
+
+Every mutating tool wraps its registry write in `confirm.Gate`:
+
+- **No `confirmation_token`** — Gate runs only the tool's preview (no
+  registry write) and returns it with a token valid for 10 minutes.
+- **Token present** — `Confirmer.Verify` must pass before the write runs.
+  A token bound to a different tool, caller subject or argument set returns
+  `ErrArgsDiffer`; past its window `ErrExpired`; altered `ErrMalformed`. None
+  of these reach the registry.
+
+The token is `base64url(claims).base64url(HMAC-SHA256)`, where claims hold
+the tool name, caller subject (`CallerSubject`), expiry and a SHA-256 of the
+canonical arguments (`confirm.Canonical`: sorted-key JSON of the full input
+minus `confirmation_token`, so the idempotency key and any override
+acknowledgement are bound). Nothing is stored, so tokens survive restarts
+and work across replicas sharing `CONFIRM_SIGNING_KEY`.
+
 ## Observability
 
 `main.go` configures `libs/go/logging` with `EnableOTLP` and `EnableTracing`.
@@ -45,6 +66,7 @@ from `ToolCallCaller`.
 | Tool | What it does |
 |---|---|
 | `whoami` | Read-only passthrough check: returns the caller's subject and how many environments `ListEnvironments` returned with their token |
+| `get_release` | Read-only: a release run by id or pasted `/releases/{id}` URL — `GetRelease` plus one `GetBuild` per distinct build for the commit, as the UI page does. Returns per-target state, error detail, build (`/builds/{workflow_run_id}`) and commit links, the server-derived `artifact_id` Promote accepts (a succeeded target without one is marked `nothing_new_to_promote`), the resolved plan, and a run-level `terminal` flag (every target succeeded or failed) |
 
 New tools register in `registerTools` and must obtain their context from
 `CallerContext`.
@@ -53,4 +75,7 @@ New tools register in `registerTools` and must obtain their context from
 
 `release_app` `mcp` (domain `app-registry`, port 8001) defines the
 `app-registry-mcp` image, but it is not yet in `APP_REGISTRY_APPS` — no
-chart/ingress or Tilt wiring yet. Env vars: [ENV.md "MCP"](../ENV.md#mcp-app-registry-mcp).
+chart/ingress or Tilt wiring yet. The plugin already lists
+`app-registry-mcp-{dev,prod}` and the `app-registry-mcp` Keycloak client is
+documented in [DEPLOY.md](../DEPLOY.md) (audience mappers, no server change).
+Env vars: [ENV.md "MCP"](../ENV.md#mcp-app-registry-mcp).

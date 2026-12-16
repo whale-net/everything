@@ -192,6 +192,13 @@ func promotionSyncOutcomeLabel(o pb.PromotionSyncOutcome) (label, class string) 
 	}
 }
 
+// PromotionSyncOutcomeClass returns o's daisyUI badge modifier class, for
+// call sites that render the outcome under a different label.
+func PromotionSyncOutcomeClass(o pb.PromotionSyncOutcome) string {
+	_, class := promotionSyncOutcomeLabel(o)
+	return class
+}
+
 // PromotionSyncOutcomeBadge is the one place a promotion's ArgoCD sync
 // outcome renders anywhere in this UI (issue #1032): the Promotion Details
 // page (pages.PromotionDetails) and, inline, the promotion-history timeline

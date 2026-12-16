@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/whale-net/everything/libs/go/grpcauth"
+	"github.com/whale-net/everything/tools/app_registry/mcp/server/confirm"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 )
 
@@ -96,7 +97,11 @@ func newHarness(t *testing.T) *harness {
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
 	logs := &bytes.Buffer{}
 	reg := &RegistryClient{Environment: pb.NewEnvironmentRegistryClient(conn)}
-	srv := NewServer(reg, tp.Tracer("test"), slog.New(slog.NewJSONHandler(logs, nil)))
+	confirmer, err := confirm.New(bytes.Repeat([]byte("k"), confirm.MinKeyLen), confirm.MinValidity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(reg, "", confirmer, tp.Tracer("test"), slog.New(slog.NewJSONHandler(logs, nil)))
 	return &harness{backend: backend, reg: reg, spans: spans, logs: logs, srv: srv}
 }
 

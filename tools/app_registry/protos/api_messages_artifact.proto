@@ -609,6 +609,34 @@ message ResolvePromotedBinaryResponse {
   string sha256 = 3;
 }
 
+message DownloadFirmwareRequest {
+  string artifact_id = 1;
+}
+
+message DownloadFirmwareResponse {
+  string url = 1;
+  string sha256 = 2;  // bare lowercase hex
+  int64 size_bytes = 3;
+  int64 expires_at = 4;  // unix seconds
+}
+
+// ResolvePromotedFirmwareRequest names a firmware app by domain/name and the
+// environment whose promoted build to resolve.
+message ResolvePromotedFirmwareRequest {
+  string domain = 1;
+  string name = 2;
+  string environment = 3;
+}
+
+message ResolvePromotedFirmwareResponse {
+  int64 build_number = 1;
+  string version = 2;
+  string sha256 = 3;  // bare lowercase hex
+  int64 size_bytes = 4;
+  string url = 5;
+  int64 expires_at = 6;  // unix seconds
+}
+
 // ============================================================================
 // Version allocation (phase AR-5)
 // ============================================================================

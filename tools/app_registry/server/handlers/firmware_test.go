@@ -232,7 +232,7 @@ func TestListFirmwareArtifacts_UnknownApp(t *testing.T) {
 	requireCode(t, err, codes.NotFound, "unknown app")
 }
 
-func TestListFirmwareArtifacts_DevRowsDoNotShortenPages(t *testing.T) {
+func TestListFirmwareArtifacts_ReturnsEveryChannel(t *testing.T) {
 	srv := newFirmwareServer(t)
 	app, err := srv.repo.Apps().GetAppByFullName(authedCtx(), "leaflab-fw")
 	if err != nil {
@@ -268,19 +268,28 @@ func TestListFirmwareArtifacts_DevRowsDoNotShortenPages(t *testing.T) {
 	recordFw(t, srv, 5, "a5")
 	recordFw(t, srv, 6, "a6")
 
-	r, err := srv.ListFirmwareArtifacts(authedCtx(), &pb.ListFirmwareArtifactsRequest{Owner: "leaflab/fw", PageSize: 2})
-	if err != nil {
-		t.Fatal(err)
+	var got []int64
+	tok := ""
+	for i := 0; i < 6; i++ {
+		r, err := srv.ListFirmwareArtifacts(authedCtx(), &pb.ListFirmwareArtifactsRequest{Owner: "leaflab/fw", PageSize: 2, PageToken: tok})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range r.Firmware {
+			got = append(got, f.BuildNumber)
+		}
+		if tok = r.NextPageToken; tok == "" {
+			break
+		}
 	}
-	if len(r.Firmware) != 2 || r.Firmware[0].BuildNumber != 4 || r.Firmware[1].BuildNumber != 5 || r.NextPageToken != "5" {
-		t.Fatalf("page 1 = %v token %q, want [4 5] token 5", r.Firmware, r.NextPageToken)
+	want := []int64{1, 2, 3, 4, 5, 6}
+	if len(got) != len(want) {
+		t.Fatalf("builds = %v, want %v", got, want)
 	}
-	r, err = srv.ListFirmwareArtifacts(authedCtx(), &pb.ListFirmwareArtifactsRequest{Owner: "leaflab/fw", PageSize: 2, PageToken: "5"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(r.Firmware) != 1 || r.Firmware[0].BuildNumber != 6 || r.NextPageToken != "" {
-		t.Fatalf("page 2 = %v token %q", r.Firmware, r.NextPageToken)
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("builds = %v, want %v", got, want)
+		}
 	}
 }
 
