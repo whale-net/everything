@@ -183,10 +183,13 @@ func TestReleaseV2CallsFirmwareWorkflow(t *testing.T) {
 	for name, j := range w.Jobs {
 		if j.Uses == "./.github/workflows/release-firmware.yml" {
 			callers = append(callers, name)
-			for _, in := range []string{"app", "channel", "build_number", "git_commit", "image_artifact", "hardware_target"} {
+			for _, in := range []string{"app", "build_number", "git_commit", "image_artifact", "hardware_target"} {
 				if v, ok := j.With[in]; !ok || v == "" {
 					t.Errorf("%s: input %q not passed", name, in)
 				}
+			}
+			if _, ok := j.With["channel"]; ok {
+				t.Errorf("%s: channel must not be passed (prod default)", name)
 			}
 			needs := needsOf(graphJob{Needs: j.Needs})
 			if !strings.Contains(strings.Join(needs, ","), "build-firmware") {

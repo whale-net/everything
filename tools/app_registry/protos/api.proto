@@ -128,6 +128,10 @@ service ArtifactRegistry {
   rpc ListBinaries(ListBinariesRequest) returns (ListBinariesResponse);
   rpc ResolveBinary(ResolveBinaryRequest) returns (ResolveBinaryResponse);
   rpc ResolvePromotedBinary(ResolvePromotedBinaryRequest) returns (ResolvePromotedBinaryResponse);
+  // Anonymous. Resolves the firmware build promoted to an environment.
+  rpc ResolvePromotedFirmware(ResolvePromotedFirmwareRequest) returns (ResolvePromotedFirmwareResponse);
+  // Presigned download for a firmware artifact.
+  rpc DownloadFirmware(DownloadFirmwareRequest) returns (DownloadFirmwareResponse);
 
   // Phase AR-5: transactional version allocation, replacing git-tag scanning.
   rpc AllocateVersion(AllocateVersionRequest) returns (AllocateVersionResponse);

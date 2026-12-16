@@ -77,7 +77,7 @@ type AppDetailData struct {
 	States []AppEnvState // aligned with Environments
 
 	// LatestArtifact is the most recently published artifact recorded for
-	// this app (any kind -- see releaseTargetKindFromApp), independent of
+	// this app (any kind -- see releasescope.TargetKindFromApp), independent of
 	// whether it is promoted anywhere (#774). Shown even for a
 	// non-deployable (build-only) app -- see IsDeployable -- and, for a
 	// deployable app, prepended ahead of the real per-environment States

@@ -50,8 +50,8 @@ func validateFirmwareRequest(req *pb.RecordFirmwareArtifactRequest) error {
 	case req.StorageKey == "":
 		return missing("storage_key")
 	}
-	if strings.EqualFold(req.Channel, "dev") {
-		return status.Errorf(codes.InvalidArgument, "channel %q is not publishable for build %d", req.Channel, b)
+	if req.Channel != "prod" {
+		return status.Errorf(codes.InvalidArgument, "channel %q is not recordable for build %d: only \"prod\" builds enter the registry", req.Channel, b)
 	}
 	return nil
 }
@@ -262,7 +262,7 @@ func (s *ArtifactServer) GetFirmwareArtifact(ctx context.Context, req *pb.GetFir
 	return &pb.GetFirmwareArtifactResponse{Firmware: fw}, nil
 }
 
-// ListFirmwareArtifacts returns prod records of an app numbered above the
+// ListFirmwareArtifacts returns every recorded build of an app numbered above the
 // cursor, ascending by build number. page_token is the last build returned.
 func (s *ArtifactServer) ListFirmwareArtifacts(ctx context.Context, req *pb.ListFirmwareArtifactsRequest) (*pb.ListFirmwareArtifactsResponse, error) {
 	if err := validOwner(req.Owner); err != nil {
@@ -292,23 +292,9 @@ func (s *ArtifactServer) ListFirmwareArtifacts(ctx context.Context, req *pb.List
 	if err != nil {
 		return nil, status.Errorf(codes.NotFound, "app %q not found", req.Owner)
 	}
-	// Dev records are filtered here, so keep fetching until the page (plus one
-	// look-ahead row) is full or the app's builds are exhausted.
-	var recs []repository.FirmwareProvenance
-	for len(recs) <= size {
-		batch, err := s.repo.Artifacts().ListFirmwareProvenanceAfterBuild(ctx, app.AppID, cursor, size+1)
-		if err != nil {
-			return nil, mapRepoErr(err)
-		}
-		for _, p := range batch {
-			if !strings.EqualFold(p.Channel, "dev") {
-				recs = append(recs, p)
-			}
-		}
-		if len(batch) < size+1 {
-			break
-		}
-		cursor = batch[len(batch)-1].BuildNumber
+	recs, err := s.repo.Artifacts().ListFirmwareProvenanceAfterBuild(ctx, app.AppID, cursor, size+1)
+	if err != nil {
+		return nil, mapRepoErr(err)
 	}
 	resp := &pb.ListFirmwareArtifactsResponse{}
 	if len(recs) > size {

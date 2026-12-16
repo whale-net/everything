@@ -201,7 +201,7 @@ func callGetPromotion(t *testing.T, s *mcp.ClientSession, ref string) *mcp.CallT
 func TestGetPromotionToolIDAndURLIdentical(t *testing.T) {
 	reg, f := newFakePromotionRegistry()
 	tp := sdktrace.NewTracerProvider()
-	srv := NewServer(reg, testUIBase, tp.Tracer("test"), slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	srv := NewServer(reg, testUIBase, nil, tp.Tracer("test"), slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	mh := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
 	ts := httptest.NewServer(NewHandler(mh, fakeVerifier{"tok": {Subject: "alice"}}, "https://issuer.example", ""))
 	defer ts.Close()

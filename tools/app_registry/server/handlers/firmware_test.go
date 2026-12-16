@@ -27,7 +27,7 @@ func newFirmwareServer(t *testing.T) *ArtifactServer {
 func fwReq(build int64, sha string) *pb.RecordFirmwareArtifactRequest {
 	return &pb.RecordFirmwareArtifactRequest{
 		Owner: "leaflab/fw", BuildNumber: build, GitCommit: "abc", SignatureDigest: "sig",
-		KeySlotId: "slot0", Channel: "stable", HardwareTarget: "esp32s3", ImageSize: 100,
+		KeySlotId: "slot0", Channel: "prod", HardwareTarget: "esp32s3", ImageSize: 100,
 		ImageSha256: sha, StorageBucket: "blobs", StorageKey: "blobs/sha256/" + sha,
 	}
 }
@@ -82,6 +82,38 @@ func TestRecordFirmwareArtifact_DevChannelRejected(t *testing.T) {
 	requireCode(t, err, codes.InvalidArgument, "RecordFirmwareArtifact")
 	if !strings.Contains(err.Error(), `"dev"`) {
 		t.Fatalf("error %q should name channel", err)
+	}
+}
+
+func TestRecordFirmwareArtifact_NonProdChannelRejected(t *testing.T) {
+	srv := newFirmwareServer(t)
+	for _, ch := range []string{"stable", "beta", "staging", "Dev", "PROD"} {
+		req := fwReq(5, "aa")
+		req.Channel = ch
+		_, err := srv.RecordFirmwareArtifact(ctxWithRoles(auth.RoleFirmwarePublisher), req)
+		requireCode(t, err, codes.InvalidArgument, "RecordFirmwareArtifact")
+	}
+}
+
+func TestRecordFirmwareArtifact_RetryIsIdempotentAndNeverPromotes(t *testing.T) {
+	srv := newFirmwareServer(t)
+	ctx := ctxWithRoles(auth.RoleFirmwarePublisher)
+	first, err := srv.RecordFirmwareArtifact(ctx, fwReq(20, "dd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		again, err := srv.RecordFirmwareArtifact(ctx, fwReq(20, "dd"))
+		if err != nil || !again.AlreadyRecorded || again.Artifact.ArtifactId != first.Artifact.ArtifactId {
+			t.Fatalf("retry %d: %+v %v", i, again, err)
+		}
+	}
+	if arts, _, _ := srv.repo.Artifacts().ListArtifacts(authedCtx(), repository.ArtifactListFilter{}, 100, ""); len(arts) != 1 {
+		t.Fatalf("got %d artifacts, want 1", len(arts))
+	}
+	proms, _, err := srv.repo.Promotions().ListPromotions(authedCtx(), repository.PromotionListFilter{}, 100, "")
+	if err != nil || len(proms) != 0 {
+		t.Fatalf("promotions after record: %d, %v; want none", len(proms), err)
 	}
 }
 
@@ -164,7 +196,7 @@ func TestGetFirmwareArtifact(t *testing.T) {
 	}
 	for _, fw := range []*pb.FirmwareArtifact{byBuild.Firmware, bySHA.Firmware} {
 		if fw.Owner != "leaflab/fw" || fw.BuildNumber != 5 || fw.GitCommit != "abc" || fw.SignatureDigest != "sig" ||
-			fw.KeySlotId != "slot0" || fw.Channel != "stable" || fw.HardwareTarget != "esp32s3" || fw.ImageSize != 100 ||
+			fw.KeySlotId != "slot0" || fw.Channel != "prod" || fw.HardwareTarget != "esp32s3" || fw.ImageSize != 100 ||
 			fw.ImageSha256 != "aa" || fw.StorageBucket != "blobs" || fw.StorageKey != "blobs/sha256/aa" {
 			t.Fatalf("incomplete record: %v", fw)
 		}
@@ -232,7 +264,7 @@ func TestListFirmwareArtifacts_UnknownApp(t *testing.T) {
 	requireCode(t, err, codes.NotFound, "unknown app")
 }
 
-func TestListFirmwareArtifacts_DevRowsDoNotShortenPages(t *testing.T) {
+func TestListFirmwareArtifacts_ReturnsEveryChannel(t *testing.T) {
 	srv := newFirmwareServer(t)
 	app, err := srv.repo.Apps().GetAppByFullName(authedCtx(), "leaflab-fw")
 	if err != nil {
@@ -268,19 +300,28 @@ func TestListFirmwareArtifacts_DevRowsDoNotShortenPages(t *testing.T) {
 	recordFw(t, srv, 5, "a5")
 	recordFw(t, srv, 6, "a6")
 
-	r, err := srv.ListFirmwareArtifacts(authedCtx(), &pb.ListFirmwareArtifactsRequest{Owner: "leaflab/fw", PageSize: 2})
-	if err != nil {
-		t.Fatal(err)
+	var got []int64
+	tok := ""
+	for i := 0; i < 6; i++ {
+		r, err := srv.ListFirmwareArtifacts(authedCtx(), &pb.ListFirmwareArtifactsRequest{Owner: "leaflab/fw", PageSize: 2, PageToken: tok})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range r.Firmware {
+			got = append(got, f.BuildNumber)
+		}
+		if tok = r.NextPageToken; tok == "" {
+			break
+		}
 	}
-	if len(r.Firmware) != 2 || r.Firmware[0].BuildNumber != 4 || r.Firmware[1].BuildNumber != 5 || r.NextPageToken != "5" {
-		t.Fatalf("page 1 = %v token %q, want [4 5] token 5", r.Firmware, r.NextPageToken)
+	want := []int64{1, 2, 3, 4, 5, 6}
+	if len(got) != len(want) {
+		t.Fatalf("builds = %v, want %v", got, want)
 	}
-	r, err = srv.ListFirmwareArtifacts(authedCtx(), &pb.ListFirmwareArtifactsRequest{Owner: "leaflab/fw", PageSize: 2, PageToken: "5"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(r.Firmware) != 1 || r.Firmware[0].BuildNumber != 6 || r.NextPageToken != "" {
-		t.Fatalf("page 2 = %v token %q", r.Firmware, r.NextPageToken)
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("builds = %v, want %v", got, want)
+		}
 	}
 }
 

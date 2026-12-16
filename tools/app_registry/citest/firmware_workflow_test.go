@@ -40,7 +40,7 @@ func loadFirmwareWorkflow(t *testing.T) firmwareWorkflow {
 
 func TestReleaseFirmwareInputsTypedAndRequired(t *testing.T) {
 	w := loadFirmwareWorkflow(t)
-	for _, name := range []string{"app", "channel", "build_number", "git_commit", "image_artifact", "hardware_target"} {
+	for _, name := range []string{"app", "build_number", "git_commit", "image_artifact", "hardware_target"} {
 		in, ok := w.On.WorkflowCall.Inputs[name]
 		if !ok {
 			t.Errorf("workflow_call input %q not declared", name)
@@ -52,6 +52,13 @@ func TestReleaseFirmwareInputsTypedAndRequired(t *testing.T) {
 		if !in.Required {
 			t.Errorf("input %q is not required: true", name)
 		}
+	}
+}
+
+func TestReleaseFirmwareChannelOptionalDefaultsProd(t *testing.T) {
+	in, ok := loadFirmwareWorkflow(t).On.WorkflowCall.Inputs["channel"]
+	if !ok || in.Required {
+		t.Errorf("channel must be declared and optional, got %+v ok=%v", in, ok)
 	}
 }
 

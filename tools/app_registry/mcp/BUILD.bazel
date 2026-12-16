@@ -11,6 +11,7 @@ go_library(
         "//libs/go/logging",
         "//libs/go/mcpobs",
         "//tools/app_registry/mcp/server",
+        "//tools/app_registry/mcp/server/confirm",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
     ],
 )
