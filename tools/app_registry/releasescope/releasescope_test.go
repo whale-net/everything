@@ -2,6 +2,7 @@ package releasescope
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -465,6 +466,104 @@ func TestTargetsFromAppsAndCharts_AppsAlwaysImageKind(t *testing.T) {
 		}
 		if tgt.GetKind() != want {
 			t.Errorf("%s: kind %v, want %v", tgt.GetOwnerFullName(), tgt.GetKind(), want)
+		}
+	}
+}
+
+// --- FetchCatalog / target shape ------------------------------------------
+
+// errCatalogClient fails whichever List RPC is configured to fail.
+type errCatalogClient struct {
+	scopeTestClient
+	appsErr, chartsErr error
+}
+
+func (f *errCatalogClient) ListApps(ctx context.Context, in *pb.ListAppsRequest, opts ...grpc.CallOption) (*pb.ListAppsResponse, error) {
+	if f.appsErr != nil {
+		return nil, f.appsErr
+	}
+	return f.scopeTestClient.ListApps(ctx, in, opts...)
+}
+
+func (f *errCatalogClient) ListCharts(ctx context.Context, in *pb.ListChartsRequest, opts ...grpc.CallOption) (*pb.ListChartsResponse, error) {
+	if f.chartsErr != nil {
+		return nil, f.chartsErr
+	}
+	return f.scopeTestClient.ListCharts(ctx, in, opts...)
+}
+
+func TestFetchCatalog_KeepsOnlyActiveAppsAndCharts(t *testing.T) {
+	apps, charts := scopeTestCatalog()
+	charts = append(charts, &pb.Chart{ChartId: "c3", FullName: "platform-missing", Name: "missing", Domain: "platform", Status: pb.AppStatus_APP_STATUS_MISSING})
+	cat, err := FetchCatalog(context.Background(), &scopeTestClient{apps: apps, charts: charts})
+	if err != nil {
+		t.Fatalf("FetchCatalog: %v", err)
+	}
+	for _, a := range cat.Apps {
+		if a.GetStatus() != pb.AppStatus_APP_STATUS_ACTIVE {
+			t.Errorf("non-active app %q in catalog", a.GetFullName())
+		}
+	}
+	for _, c := range cat.Charts {
+		if c.GetStatus() != pb.AppStatus_APP_STATUS_ACTIVE {
+			t.Errorf("non-active chart %q in catalog", c.GetFullName())
+		}
+	}
+	if len(cat.Apps) != 3 || len(cat.Charts) != 2 {
+		t.Errorf("got %d apps / %d charts, want 3 / 2", len(cat.Apps), len(cat.Charts))
+	}
+}
+
+func TestFetchCatalog_PropagatesListErrors(t *testing.T) {
+	boom := errors.New("boom")
+	for name, client := range map[string]*errCatalogClient{
+		"ListApps":   {appsErr: boom},
+		"ListCharts": {chartsErr: boom},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := FetchCatalog(context.Background(), client); !errors.Is(err, boom) {
+				t.Fatalf("FetchCatalog err = %v, want wrapping %v", err, boom)
+			}
+			if _, err := ResolveScope(context.Background(), client, "all", false); !errors.Is(err, boom) {
+				t.Fatalf("ResolveScope err = %v, want wrapping %v", err, boom)
+			}
+			if _, err := ResolveSelections(context.Background(), client, []string{"domain:platform"}); !errors.Is(err, boom) {
+				t.Fatalf("ResolveSelections err = %v, want wrapping %v", err, boom)
+			}
+		})
+	}
+}
+
+// Resolved targets carry only owner+kind: empty version_selection means the
+// server's default patch bump, matching the UI's default selection.
+func TestResolveScope_TargetsUseDefaultVersionSelectionAndAreSorted(t *testing.T) {
+	apps, charts := scopeTestCatalog()
+	targets, err := ResolveScope(context.Background(), &scopeTestClient{apps: apps, charts: charts}, "all", true)
+	if err != nil {
+		t.Fatalf("ResolveScope: %v", err)
+	}
+	want := []string{"demo-chart", "demo-worker", "platform-api", "platform-chart", "platform-worker"}
+	if got := fullNames(targets); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("targets = %v, want %v", got, want)
+	}
+	for _, tgt := range targets {
+		if tgt.GetVersionSelection() != "" || tgt.GetDigest() != "" || tgt.GetDev() {
+			t.Errorf("target %q has non-default fields: %v", tgt.GetOwnerFullName(), tgt)
+		}
+	}
+}
+
+func TestTargetKindFromApp(t *testing.T) {
+	cases := map[string]pb.ArtifactKind{
+		"cli":      pb.ArtifactKind_ARTIFACT_KIND_BINARY,
+		"binary":   pb.ArtifactKind_ARTIFACT_KIND_BINARY,
+		"firmware": pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE,
+		"service":  pb.ArtifactKind_ARTIFACT_KIND_IMAGE,
+		"":         pb.ArtifactKind_ARTIFACT_KIND_IMAGE,
+	}
+	for appType, want := range cases {
+		if got := TargetKindFromApp(&pb.App{AppType: appType}); got != want {
+			t.Errorf("TargetKindFromApp(%q) = %v, want %v", appType, got, want)
 		}
 	}
 }
