@@ -206,3 +206,16 @@ set on `ReleaseTargetInput.dev` for firmware targets only; the server rejects
 dev elsewhere. Dev builds are not signed or recorded. The run response has no
 channel field, so Retry reads `resolved_plan_json` (`firmware[].dev`) and
 re-posts `channel=dev` through the legacy scope path, preserving dev.
+
+## Release run: build failure logs
+
+When a run has a failed target, `/releases/{id}` renders a placeholder card
+that loads `/releases/{id}/failure-logs` once on page load (`hx-trigger="load"`),
+outside the SSE-swapped Targets region, so the GitHub log read never slows the
+page or its live updates. That fragment is the registry's
+`GetReleaseFailureLogs` read rendered as-is (the same RPC the MCP failure-logs
+tool reads): per failed build, the targets it covers, the failing job and step,
+and the log tail in a collapsible `<pre>`, or "Logs unavailable" with the reason
+badge and detail (for a post-build failure, each target's error detail). The
+GitHub Actions link shows whenever the read returns one. An RPC error renders an
+inline warning in the block only; the fragment still returns 200.

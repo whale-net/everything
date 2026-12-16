@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"github.com/whale-net/everything/libs/go/htmxui"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 )
 
@@ -13,10 +14,128 @@ type ReleaseFailureLogsViewState struct {
 	LoadErr      string
 }
 
-// ReleaseFailureLogs renders the failure-log block: one card section per
-// failed build, shared by every target in that build.
+// ReleaseHasFailedTarget reports whether any target in the run failed, so
+// the status page only loads the failure-log block when there is one.
+func ReleaseHasFailedTarget(rel *pb.GetReleaseResponse) bool {
+	for _, t := range rel.GetTargets() {
+		if t.GetState() == pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_FAILED {
+			return true
+		}
+	}
+	return false
+}
+
+// FailureLogUnavailableLabel names an unavailable reason in the operator's
+// words.
+func FailureLogUnavailableLabel(r pb.FailureLogUnavailableReason) string {
+	switch r {
+	case pb.FailureLogUnavailableReason_FAILURE_LOG_UNAVAILABLE_REASON_LOGS_EXPIRED:
+		return "Logs expired"
+	case pb.FailureLogUnavailableReason_FAILURE_LOG_UNAVAILABLE_REASON_BUILD_NEVER_STARTED:
+		return "Build never started"
+	case pb.FailureLogUnavailableReason_FAILURE_LOG_UNAVAILABLE_REASON_GITHUB_UNREACHABLE:
+		return "GitHub unreachable"
+	case pb.FailureLogUnavailableReason_FAILURE_LOG_UNAVAILABLE_REASON_CREDENTIAL_MISSING_OR_EXPIRED:
+		return "GitHub credential missing or expired"
+	case pb.FailureLogUnavailableReason_FAILURE_LOG_UNAVAILABLE_REASON_FAILED_AFTER_BUILD:
+		return "Failed after the build"
+	default:
+		return "Unknown reason"
+	}
+}
+
+func failureLogAvailable(f *pb.ReleaseFailureLog) bool {
+	return f.GetUnavailableReason() == pb.FailureLogUnavailableReason_FAILURE_LOG_UNAVAILABLE_REASON_UNSPECIFIED
+}
+
+func failureLogIsPostBuild(f *pb.ReleaseFailureLog) bool {
+	return f.GetUnavailableReason() == pb.FailureLogUnavailableReason_FAILURE_LOG_UNAVAILABLE_REASON_FAILED_AFTER_BUILD
+}
+
+// ReleaseFailureLogsLoader is the status page's lazy placeholder: it fetches
+// the failure-log fragment after page load so the GitHub log read never
+// delays the page or its live updates.
+templ ReleaseFailureLogsLoader(releaseRunID string) {
+	<div
+		id="release-failure-logs"
+		hx-get={ "/releases/" + releaseRunID + "/failure-logs" }
+		hx-trigger="load"
+		hx-swap="outerHTML"
+	>
+		<h3 class="card-title text-base">Build failure logs</h3>
+		<div class="flex items-center gap-2 text-sm text-base-content/70">
+			<span class="loading loading-spinner loading-sm" aria-hidden="true"></span>
+			<span>Loading failure logs from GitHub Actions</span>
+		</div>
+	</div>
+}
+
+// ReleaseFailureLogs renders the failure-log block: one section per failed
+// build, shared by every target in that build.
 templ ReleaseFailureLogs(s ReleaseFailureLogsViewState) {
 	<div id="release-failure-logs">
 		<h3 class="card-title text-base">Build failure logs</h3>
+		if s.LoadErr != "" {
+			@htmxui.Alert(htmxui.AlertWarning, "Failure logs could not be loaded: "+s.LoadErr, nil)
+		} else if len(s.Failures) == 0 {
+			<p class="text-sm text-base-content/70">No failed builds in this run.</p>
+		} else {
+			<div class="flex flex-col gap-4">
+				for _, f := range s.Failures {
+					@releaseFailureLogEntry(f)
+				}
+			</div>
+		}
 	</div>
+}
+
+templ releaseFailureLogEntry(f *pb.ReleaseFailureLog) {
+	<section class="border border-base-300 rounded-box p-3" data-failure-log>
+		<div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+			<div class="flex flex-wrap gap-1">
+				for _, t := range f.GetTargets() {
+					<span class="badge badge-ghost font-mono" title={ releaseTargetKindLabel(t.GetKind()) }>{ t.GetOwnerFullName() }</span>
+				}
+			</div>
+			if f.GetGithubActionsUrl() != "" {
+				<a href={ templ.URL(f.GetGithubActionsUrl()) } target="_blank" rel="noopener" class="link link-hover text-sm">
+					Open in GitHub Actions
+				</a>
+			}
+		</div>
+		if failureLogAvailable(f) {
+			<dl class="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-sm mb-2">
+				<dt class="text-base-content/70">Failing job</dt>
+				<dd class="font-mono">{ f.GetFailingJobName() }</dd>
+				<dt class="text-base-content/70">Failing step</dt>
+				<dd class="font-mono">{ f.GetFailingStepName() }</dd>
+			</dl>
+			<details open>
+				<summary class="cursor-pointer text-sm">Step log tail</summary>
+				<pre class="text-xs font-mono overflow-x-auto max-h-96 bg-base-200 p-3 rounded mt-2 whitespace-pre">{ f.GetLogTail() }</pre>
+			</details>
+		} else {
+			<div class="flex flex-wrap items-center gap-2 text-sm">
+				<span>Logs unavailable</span>
+				@htmxui.Badge(FailureLogUnavailableLabel(f.GetUnavailableReason()), htmxui.BadgeWarning, htmxui.BadgeSizeSM, true, nil)
+			</div>
+			if f.GetUnavailableDetail() != "" {
+				<p class="text-sm text-base-content/70 mt-1">{ f.GetUnavailableDetail() }</p>
+			}
+			if failureLogIsPostBuild(f) {
+				<dl class="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-sm mt-2">
+					for _, t := range f.GetTargets() {
+						<dt class="font-mono">{ t.GetOwnerFullName() }</dt>
+						<dd class="text-error">
+							if t.GetErrorDetail() != "" {
+								{ t.GetErrorDetail() }
+							} else {
+								<span class="text-base-content/70">No error detail recorded</span>
+							}
+						</dd>
+					}
+				</dl>
+			}
+		}
+	</section>
 }
