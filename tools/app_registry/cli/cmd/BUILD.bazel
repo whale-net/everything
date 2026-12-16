@@ -44,6 +44,7 @@ go_test(
         "artifacts_test.go",
         "blob_test.go",
         "builds_test.go",
+        "firmware_download_test.go",
         "firmware_promote_test.go",
         "promote_test.go",
         "root_test.go",
