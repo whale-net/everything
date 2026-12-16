@@ -6,6 +6,7 @@ go_library(
         "auth.go",
         "client.go",
         "consequence_report.go",
+        "failure_logs.go",
         "promote.go",
         "promotion.go",
         "release.go",
@@ -36,6 +37,7 @@ go_test(
     name = "server_test",
     srcs = [
         "consequence_report_test.go",
+        "failure_logs_test.go",
         "promote_test.go",
         "promotion_test.go",
         "release_test.go",
