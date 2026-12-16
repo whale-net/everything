@@ -282,7 +282,7 @@ jobs:
       resolved-plan: ${{ steps.plan.outputs.resolved_plan || steps.resolved-plan.outputs.resolved_plan }}
       # One include per FIRMWARE app (empty when the plan has none).
       firmware-matrix: ${{ steps.plan.outputs.firmware_matrix || steps.resolved-plan.outputs.firmware_matrix }}
-      # Prod-channel subset of the above; empty when every firmware app is dev.
+      # Firmware sign matrix: one include per firmware app to sign; empty when none.
       firmware-sign-matrix: ${{ steps.plan.outputs.firmware_sign_matrix || steps.resolved-plan.outputs.firmware_sign_matrix }}
     steps:
       # Issue #927/#929: when App Registry's Temporal DispatchBuild has
@@ -797,9 +797,7 @@ jobs:
 
   # Signs and records each prod firmware image as a job of this same run
   # (no separate dispatch). The sign job waits on the firmware-signing
-  # Environment; notify-temporal waits for it. Skipped when no firmware built
-  # and for the dev channel (built only): the matrix is prod-only, so no job
-  # bound to the firmware-signing Environment is scheduled for dev.
+  # Environment; notify-temporal waits for it. Skipped when no firmware built.
   release-firmware:
     name: Release Firmware (${{ matrix.app_full }})
     needs: [plan-release, build-firmware, build-release-tools, resolve-commit]
