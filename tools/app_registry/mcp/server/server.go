@@ -33,9 +33,10 @@ func NewServer(reg *RegistryClient, uiBaseURL string, confirmer *confirm.Confirm
 // context from CallerContext, so a call without the caller's token is
 // refused before any registry RPC is made. Mutating tools wrap their
 // registry write in confirm.Gate.
-func registerTools(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, _ *confirm.Confirmer) {
+func registerTools(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, confirmer *confirm.Confirmer) {
 	registerWhoami(srv, reg)
 	registerGetRelease(srv, reg, uiBaseURL)
+	registerRollback(srv, reg, uiBaseURL, confirmer)
 }
 
 // NewHandler serves mcpHandler behind HTTPAuth, with /healthz and RFC 9728

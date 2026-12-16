@@ -6,6 +6,7 @@ go_library(
         "auth.go",
         "client.go",
         "release.go",
+        "rollback.go",
         "server.go",
         "urlref.go",
         "whoami.go",
