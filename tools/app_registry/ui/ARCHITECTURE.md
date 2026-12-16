@@ -199,10 +199,8 @@ app-registry composes them.
 
 ## Release trigger: firmware channel
 
-The Draft step of `/releases/trigger` shows a prod (default) / dev channel
-choice only when a resolved target is an app with `AppType == "firmware"`
-(the UI sends IMAGE for every app; the server normalizes to FIRMWARE). Dev is
-set on `ReleaseTargetInput.dev` for firmware targets only; the server rejects
-dev elsewhere. Dev builds are not signed or recorded. The run response has no
-channel field, so Retry reads `resolved_plan_json` (`firmware[].dev`) and
-re-posts `channel=dev` through the legacy scope path, preserving dev.
+The Draft step of `/releases/trigger` no longer offers a channel control; new
+releases are always prod and the UI sends no `dev`. Only Retry of a legacy
+dev run re-posts `channel=dev` (read from `resolved_plan_json`
+`firmware[].dev`), carried as a hidden input. The `dev` column/field stays
+readable.

@@ -15,9 +15,10 @@ on:
         type: string
         required: true
       channel:
-        description: 'Release channel; dev skips sign, upload and record'
+        description: 'Release channel; callers omit it (prod). dev skips sign, upload and record'
         type: string
-        required: true
+        required: false
+        default: prod
       build_number:
         type: string
         required: true
