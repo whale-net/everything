@@ -207,13 +207,7 @@ templ matrixCell(user *htmxauth.UserInfo, env *pb.Environment, cell *matrix.Cell
 			<span class="text-xs opacity-50">not promoted</span>
 			if showFullControls {
 				<span onclick="event.stopPropagation()">
-					@components.GatedLinkAction(
-						components.GateCellAction(user, components.EnvironmentPromoterRole(env.GetKey()), asOfActive),
-						"⬆",
-						"btn-xs btn-primary btn-square",
-						entityActionHref("/promote", ownerFullName, kind, env.GetKey(), false),
-						"Promote "+ownerFullName+" to "+env.GetKey(),
-					)
+					@promoteAction(user, env, ownerFullName, kind, asOfActive)
 				</span>
 			}
 		} else {
@@ -229,20 +223,8 @@ templ matrixCell(user *htmxauth.UserInfo, env *pb.Environment, cell *matrix.Cell
 			}
 			if showFullControls {
 				<span onclick="event.stopPropagation()" class="flex items-center gap-1">
-					@components.GatedLinkAction(
-						components.GateCellAction(user, components.EnvironmentPromoterRole(env.GetKey()), asOfActive),
-						"⬆",
-						"btn-xs btn-primary btn-square",
-						entityActionHref("/promote", ownerFullName, kind, env.GetKey(), false),
-						"Promote "+ownerFullName+" to "+env.GetKey(),
-					)
-					@components.GatedLinkAction(
-						components.GateCellAction(user, components.EnvironmentPromoterRole(env.GetKey()), asOfActive),
-						"↺",
-						"btn-xs btn-secondary btn-square",
-						entityActionHref("/rollback", ownerFullName, kind, env.GetKey(), false),
-						"Rollback "+env.GetKey(),
-					)
+					@promoteAction(user, env, ownerFullName, kind, asOfActive)
+					@rollbackAction(user, env, ownerFullName, kind, asOfActive)
 				</span>
 			} else {
 				<span onclick="event.stopPropagation()">
@@ -256,5 +238,52 @@ templ matrixCell(user *htmxauth.UserInfo, env *pb.Environment, cell *matrix.Cell
 				</span>
 			}
 		}
+		if kind == "firmware" && showFullControls && cell.ColumnErr == nil {
+		@CellPanelSlot(ownerFullName, env.GetKey())
+	}
 	</div>
+}
+
+// promoteAction opens the in-cell build picker for firmware and the
+// full-page /promote screen for every other kind.
+templ promoteAction(user *htmxauth.UserInfo, env *pb.Environment, owner, kind string, asOfActive bool) {
+	if kind == "firmware" {
+		@components.GatedHxAction(
+			components.GateCellAction(user, components.EnvironmentPromoterRole(env.GetKey()), asOfActive),
+			"⬆",
+			"btn-xs btn-primary btn-square",
+			CellPanelHref("promote", owner, kind, env.GetKey()),
+			"#"+CellPanelID(owner, env.GetKey()),
+			"Promote "+owner+" to "+env.GetKey(),
+		)
+	} else {
+		@components.GatedLinkAction(
+			components.GateCellAction(user, components.EnvironmentPromoterRole(env.GetKey()), asOfActive),
+			"⬆",
+			"btn-xs btn-primary btn-square",
+			entityActionHref("/promote", owner, kind, env.GetKey(), false),
+			"Promote "+owner+" to "+env.GetKey(),
+		)
+	}
+}
+
+templ rollbackAction(user *htmxauth.UserInfo, env *pb.Environment, owner, kind string, asOfActive bool) {
+	if kind == "firmware" {
+		@components.GatedHxAction(
+			components.GateCellAction(user, components.EnvironmentPromoterRole(env.GetKey()), asOfActive),
+			"↺",
+			"btn-xs btn-secondary btn-square",
+			CellPanelHref("rollback", owner, kind, env.GetKey()),
+			"#"+CellPanelID(owner, env.GetKey()),
+			"Rollback "+env.GetKey(),
+		)
+	} else {
+		@components.GatedLinkAction(
+			components.GateCellAction(user, components.EnvironmentPromoterRole(env.GetKey()), asOfActive),
+			"↺",
+			"btn-xs btn-secondary btn-square",
+			entityActionHref("/rollback", owner, kind, env.GetKey(), false),
+			"Rollback "+env.GetKey(),
+		)
+	}
 }

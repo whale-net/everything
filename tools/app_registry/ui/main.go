@@ -420,6 +420,10 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/environments/save", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleEnvironmentSave)))
 	mux.HandleFunc("/environments/archive", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleEnvironmentArchive)))
 
+	// Firmware matrix-cell panels swap in place (htmx).
+	mux.HandleFunc("/deployments/cell/promote", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCellPromote)))
+	mux.HandleFunc("/deployments/cell/rollback", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCellRollback)))
+
 	// Screen 50 (#647): promote, opened pre-scoped to (entity, environment)
 	// from a deployments-matrix cell (FR-6) — GET renders the form, POST
 	// handles both the dry-run and commit submit buttons.

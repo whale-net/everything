@@ -52,3 +52,18 @@ templ GatedLinkAction(decision GateDecision, label string, class string, href st
 		</button>
 	}
 }
+
+// GatedHxAction is GatedLinkAction's in-place sibling: it keeps the href as
+// a non-JS fallback but, under htmx, GETs the panel into target without
+// navigating away.
+templ GatedHxAction(decision GateDecision, label string, class string, href string, target string, title string) {
+	if decision.Allowed {
+		<a href={ templ.URL(href) } hx-get={ href } hx-target={ target } hx-swap="innerHTML" class={ "btn", class } title={ title }>{ label }</a>
+	} else {
+		{{ denyReason := decision.Reason }}
+		if denyReason == "" {
+			{{ denyReason = "Requires role: " + decision.MissingRole }}
+		}
+		<button type="button" class={ "btn", class, "btn-disabled" } disabled title={ denyReason }>{ label }</button>
+	}
+}
