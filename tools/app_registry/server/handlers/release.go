@@ -181,6 +181,12 @@ func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerRelea
 		seen[key] = true
 
 		if err := s.rejectIfAlreadyReleasing(ctx, t.GetOwnerFullName(), kind); err != nil {
+			// A same-key trigger may have committed since the replay above.
+			if idemKey != "" && status.Code(err) == codes.FailedPrecondition {
+				if resp, rerr := s.replayKeyedTrigger(ctx, idemKey); resp != nil || rerr != nil {
+					return resp, rerr
+				}
+			}
 			return nil, err
 		}
 
@@ -228,8 +234,9 @@ func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerRelea
 		created = out
 		return nil
 	}); err != nil {
-		// A concurrent same-key trigger committed first: replay its run.
-		if idemKey != "" && errors.Is(err, repository.ErrIdempotencyKeyExists) {
+		// A concurrent same-key trigger committed first (surfacing as either
+		// the key conflict or the in-progress conflict): replay its run.
+		if idemKey != "" && errors.Is(err, repository.ErrAlreadyExists) {
 			if resp, rerr := s.replayKeyedTrigger(ctx, idemKey); resp != nil || rerr != nil {
 				return resp, rerr
 			}

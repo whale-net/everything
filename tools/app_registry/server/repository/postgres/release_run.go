@@ -118,6 +118,23 @@ var legalReleaseRunTargetTransitions = map[repository.ReleaseRunTargetState]map[
 	},
 }
 
+// rejectUsedIdempotencyKey returns ErrIdempotencyKeyExists when a non-empty
+// key is already held by a committed release_run.
+func (r *releaseRunRepo) rejectUsedIdempotencyKey(ctx context.Context, key string) error {
+	if key == "" {
+		return nil
+	}
+	var used bool
+	if err := r.ex.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM release_run WHERE idempotency_key = $1)`,
+		key).Scan(&used); err != nil {
+		return fmt.Errorf("create release run: check idempotency key: %w", err)
+	}
+	if used {
+		return repository.ErrIdempotencyKeyExists
+	}
+	return nil
+}
+
 // CreateReleaseRun implements repository.ReleaseRunRepository.CreateReleaseRun
 // -- one INSERT into release_run plus one INSERT per target into
 // release_run_target, all starting 'queued'. Callers MUST invoke this inside
@@ -131,15 +148,8 @@ func (r *releaseRunRepo) CreateReleaseRun(ctx context.Context, run repository.Re
 
 	// A key already used wins over the in-progress rule, so a retry of a
 	// still-running keyed trigger replays instead of conflicting.
-	if run.IdempotencyKey != "" {
-		var used bool
-		if err := r.ex.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM release_run WHERE idempotency_key = $1)`,
-			run.IdempotencyKey).Scan(&used); err != nil {
-			return nil, nil, fmt.Errorf("create release run: check idempotency key: %w", err)
-		}
-		if used {
-			return nil, nil, repository.ErrIdempotencyKeyExists
-		}
+	if err := r.rejectUsedIdempotencyKey(ctx, run.IdempotencyKey); err != nil {
+		return nil, nil, err
 	}
 
 	// Non-terminal-scoped duplicate check (issue #889, FR11, migration
@@ -157,6 +167,11 @@ func (r *releaseRunRepo) CreateReleaseRun(ctx context.Context, run repository.Re
 		return nil, nil, fmt.Errorf("create release run for workflow %s: check in-progress: %w", run.TemporalWorkflowID, err)
 	}
 	if inProgress {
+		// A same-key run committed between the key check and this one is
+		// the conflicting run: report the key so the caller replays it.
+		if err := r.rejectUsedIdempotencyKey(ctx, run.IdempotencyKey); err != nil {
+			return nil, nil, err
+		}
 		return nil, nil, fmt.Errorf("%w: release run for workflow %s already in progress", repository.ErrAlreadyExists, run.TemporalWorkflowID)
 	}
 
