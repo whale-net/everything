@@ -32,6 +32,13 @@ func (r *Registry) GetFirmwareProvenanceByBuild(ctx context.Context, appID strin
 	return nil, repository.ErrNotFound
 }
 
+func (r *Registry) GetFirmwareProvenanceByArtifactID(ctx context.Context, artifactID string) (*repository.FirmwareProvenance, error) {
+	if e, ok := r.state.Firmware[artifactID]; ok {
+		return &e, nil
+	}
+	return nil, repository.ErrNotFound
+}
+
 func (r *Registry) GetFirmwareProvenanceBySHA256(ctx context.Context, sha256 string) (*repository.FirmwareProvenance, error) {
 	for _, e := range r.state.Firmware {
 		if e.ImageSHA256 == sha256 {

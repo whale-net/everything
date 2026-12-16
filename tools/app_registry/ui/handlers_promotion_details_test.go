@@ -335,3 +335,69 @@ func extractBadgeText(body string) string {
 	}
 	return strings.TrimSpace(rest[:end])
 }
+
+// --- Consequence report ----------------------------------------------------
+
+// TestHandlePromotionDetails_ConsequenceReport_RendersAboveHistory proves
+// the consequence card renders consequence.Summarize's values (the same ones
+// the MCP report returns) and sits above the sync history.
+func TestHandlePromotionDetails_ConsequenceReport_RendersAboveHistory(t *testing.T) {
+	tests := []struct {
+		name       string
+		outcome    pb.PromotionSyncOutcome
+		action     pb.PromotionAction
+		wantLabel  string
+		wantClass  string
+		wantSumm   string
+		wantRollbk bool
+	}{
+		{"synced healthy", pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_SYNCED_HEALTHY, pb.PromotionAction_PROMOTION_ACTION_PROMOTE,
+			"synced healthy", "badge-success", "app-registry-ui: v1.0.0 -&gt; v2.0.0 in staging", false},
+		{"sync failed", pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_SYNC_FAILED, pb.PromotionAction_PROMOTION_ACTION_PROMOTE,
+			"sync failed", "badge-error", "app-registry-ui: v1.0.0 -&gt; v2.0.0 in staging", false},
+		{"pending rollback", pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_PENDING, pb.PromotionAction_PROMOTION_ACTION_ROLLBACK,
+			"pending", "badge-neutral", "app-registry-ui: v1.0.0 -&gt; v2.0.0 in staging (rollback)", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			promo := &fakePromotionClient{getDetailsFunc: func(in *pb.GetPromotionDetailsRequest) (*pb.GetPromotionDetailsResponse, error) {
+				return &pb.GetPromotionDetailsResponse{Details: &pb.PromotionDetails{
+					Promotion:    &pb.Promotion{PromotionId: in.GetPromotionId(), EnvironmentKey: "staging", Repository: "app-registry-ui"},
+					RequestEvent: &pb.PromotionEvent{Action: tt.action},
+					FromVersion:  "v1.0.0",
+					ToVersion:    "v2.0.0",
+					Outcome:      tt.outcome,
+				}}, nil
+			}}
+			app := newPromotionDetailsTestApp(promo)
+
+			req := httptest.NewRequest(http.MethodGet, "/promotions/promo-1", nil)
+			req.SetPathValue("id", "promo-1")
+			w := httptest.NewRecorder()
+			app.handlePromotionDetails(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+			}
+			body := w.Body.String()
+			report := strings.Index(body, `data-testid="consequence-report"`)
+			history := strings.Index(body, "Sync history")
+			if report < 0 {
+				t.Fatalf("consequence report not rendered; body = %s", body)
+			}
+			if history < 0 || report > history {
+				t.Errorf("consequence report (at %d) must render above sync history (at %d)", report, history)
+			}
+			if !strings.Contains(body, `data-testid="consequence-summary">`+tt.wantSumm+`</p>`) {
+				t.Errorf("summary %q not rendered; body = %s", tt.wantSumm, body)
+			}
+			wantBadge := `<span class="badge ` + tt.wantClass + `" data-testid="consequence-outcome">` + tt.wantLabel + `</span>`
+			if !strings.Contains(body, wantBadge) {
+				t.Errorf("outcome badge %q not rendered; body = %s", wantBadge, body)
+			}
+			if got := strings.Contains(body[report:], "Rollback</span>"); got != tt.wantRollbk {
+				t.Errorf("rollback badge rendered = %v, want %v", got, tt.wantRollbk)
+			}
+		})
+	}
+}

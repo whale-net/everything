@@ -10,6 +10,7 @@ templ_library(
         "//libs/go/htmxauth",
         "//libs/go/htmxsse/liveindicator",
         "//libs/go/htmxui",
+        "//tools/app_registry/consequence",
         "//tools/app_registry/protos:appregistrypb",
         "//tools/app_registry/ui/components",
         "//tools/app_registry/ui/matrix",

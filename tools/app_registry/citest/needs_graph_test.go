@@ -183,10 +183,13 @@ func TestReleaseV2CallsFirmwareWorkflow(t *testing.T) {
 	for name, j := range w.Jobs {
 		if j.Uses == "./.github/workflows/release-firmware.yml" {
 			callers = append(callers, name)
-			for _, in := range []string{"app", "channel", "build_number", "git_commit", "image_artifact", "hardware_target"} {
+			for _, in := range []string{"app", "build_number", "git_commit", "image_artifact", "hardware_target"} {
 				if v, ok := j.With[in]; !ok || v == "" {
 					t.Errorf("%s: input %q not passed", name, in)
 				}
+			}
+			if _, ok := j.With["channel"]; ok {
+				t.Errorf("%s: channel must not be passed (prod default)", name)
 			}
 			needs := needsOf(graphJob{Needs: j.Needs})
 			if !strings.Contains(strings.Join(needs, ","), "build-firmware") {
@@ -223,8 +226,8 @@ func TestDeployDocNamesWaitLimitOwner(t *testing.T) {
 	t.Fatal("DEPLOY.md not found; check the data dependency")
 }
 
-// TestDevFirmwareNeverReachesSigning pins that the caller of the
-// Environment-bound sign job excludes the dev channel at both levels.
+// TestDevFirmwareNeverReachesSigning pins that the caller only runs the
+// prod sign matrix and release-firmware.yml has no channel input.
 func TestDevFirmwareNeverReachesSigning(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(githubDir(t), "workflows", "release-v2.yml"))
 	if err != nil {
@@ -266,10 +269,8 @@ func TestDevFirmwareNeverReachesSigning(t *testing.T) {
 	if err := yaml.Unmarshal(rf, &f); err != nil {
 		t.Fatal(err)
 	}
-	for name, j := range f.Jobs {
-		if (j.Environment != nil || name == "publish" || name == "report-awaiting") && !strings.Contains(j.If, "inputs.channel != 'dev'") {
-			t.Errorf("release-firmware.yml job %q must exclude channel dev, if=%q", name, j.If)
-		}
+	if strings.Contains(string(rf), "inputs.channel") {
+		t.Error("release-firmware.yml must not reference inputs.channel; every run is prod-signed")
 	}
 	if f.Jobs["sign"].Environment != "firmware-signing" {
 		t.Errorf("sign job must bind firmware-signing, got %v", f.Jobs["sign"].Environment)

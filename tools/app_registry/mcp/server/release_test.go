@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/whale-net/everything/tools/app_registry/mcp/server/confirm"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 )
 
@@ -214,7 +215,11 @@ func resultText(res *mcp.CallToolResult) string {
 func TestGetReleaseToolIDAndURLIdentical(t *testing.T) {
 	reg, rel := newFakeRegistry()
 	tp := sdktrace.NewTracerProvider()
-	srv := NewServer(reg, testUIBase, tp.Tracer("test"), slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	confirmer, err := confirm.New([]byte(strings.Repeat("k", confirm.MinKeyLen)), confirm.MinValidity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(reg, testUIBase, confirmer, tp.Tracer("test"), slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	mh := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
 	ts := httptest.NewServer(NewHandler(mh, fakeVerifier{"tok": {Subject: "alice"}}, "https://issuer.example", ""))
 	defer ts.Close()

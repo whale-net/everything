@@ -187,10 +187,13 @@ why the log is unavailable); the full list is in the architecture doc below.
 ```bash
 bazel build //tools/app_registry/mcp/...
 OIDC_ISSUER=https://<keycloak>/realms/<realm> OIDC_CLIENT_ID=<client> \
+  CONFIRM_SIGNING_KEY="$(openssl rand -base64 48)" \
   REGISTRY_API_URL=localhost:50061 bazel run //tools/app_registry/mcp
 ```
 
-Not yet deployed or in Tilt. See
+Not yet deployed or in Tilt; the plugin's `app-registry-mcp-{dev,prod}`
+entries and the Keycloak client are described in ENV.md "Plugin entries" and
+DEPLOY.md "The MCP client". See
 [architecture/23-mcp-server.md](architecture/23-mcp-server.md) and ENV.md "MCP".
 
 ## Status

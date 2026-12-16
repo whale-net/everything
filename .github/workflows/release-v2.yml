@@ -813,7 +813,6 @@ jobs:
     uses: ./.github/workflows/release-firmware.yml
     with:
       app: ${{ matrix.domain }}/${{ matrix.app }}
-      channel: ${{ matrix.channel }}
       build_number: ${{ matrix.build_number }}
       git_commit: ${{ needs.resolve-commit.outputs.sha }}
       image_artifact: firmware-unsigned-${{ matrix.domain }}-${{ matrix.app }}
