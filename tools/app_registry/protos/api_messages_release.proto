@@ -100,6 +100,9 @@ message ReleaseRunTarget {
   int64 state_changed_at = 4;
   string build_id = 5;
   string error_detail = 6;
+  // Server-derived identity of the artifact this target published, in the
+  // form PromoteRequest.artifact_id accepts. Empty when nothing was published.
+  string artifact_id = 7;
 }
 
 message GetReleaseRequest {
