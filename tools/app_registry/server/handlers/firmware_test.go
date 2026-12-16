@@ -494,6 +494,20 @@ func TestResolvePromotedFirmware_PerEnvironmentNoFallback(t *testing.T) {
 	}
 }
 
+func TestResolvePromotedFirmware_AnonymousAuthorization(t *testing.T) {
+	f := newResolveFirmwareFixture(t, "blobs")
+	if _, err := fwPromote(f, "dev", 5, "p-dev"); err != nil {
+		t.Fatal(err)
+	}
+	req := &pb.ResolvePromotedFirmwareRequest{Domain: "leaflab", Name: "fw", Environment: "dev"}
+	// No principal at all, and an authenticated caller with no roles, both succeed.
+	for name, ctx := range map[string]context.Context{"anonymous": context.Background(), "roleless": ctxWithRoles()} {
+		if _, err := f.art.ResolvePromotedFirmware(ctx, req); err != nil {
+			t.Fatalf("%s caller denied: %v", name, err)
+		}
+	}
+}
+
 func TestResolvePromotedFirmware_RecordedButUnpromotedIsNotFound(t *testing.T) {
 	f := newResolveFirmwareFixture(t, "blobs")
 	recordFwBuild(t, f, 4, "dd")
