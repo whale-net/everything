@@ -32,6 +32,7 @@ go_test(
     name = "server_test",
     srcs = [
         "release_test.go",
+        "rollback_test.go",
         "server_test.go",
     ],
     embed = [":server"],
