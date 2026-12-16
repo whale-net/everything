@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/url"
 	"strings"
 	"testing"
@@ -449,4 +450,89 @@ func TestDownloadFirmware_Authorization(t *testing.T) {
 	if _, err := srv.DownloadFirmware(ctxWithRoles(), &pb.DownloadFirmwareRequest{ArtifactId: id}); err != nil {
 		t.Fatalf("role-less caller denied: %v", err)
 	}
+}
+
+func newResolveFirmwareFixture(t *testing.T, bucket string) *promotionFixture {
+	t.Helper()
+	f := fwProdFixture(t)
+	WithReleaseToolsS3(bucket, "https://s3.example.com/", "us-east-1", "ak", "sk")(f.art)
+	return f
+}
+
+func TestResolvePromotedFirmware_PerEnvironmentNoFallback(t *testing.T) {
+	f := newResolveFirmwareFixture(t, "blobs")
+	// Build 9 is recorded but unpromoted everywhere; 5 is promoted to dev only.
+	if _, err := fwPromote(f, "dev", 5, "p-dev"); err != nil {
+		t.Fatal(err)
+	}
+	anon := context.Background()
+	resp, err := f.art.ResolvePromotedFirmware(anon, &pb.ResolvePromotedFirmwareRequest{Domain: "leaflab", Name: "fw", Environment: "dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.BuildNumber != 5 || resp.Version != "b5" || resp.Sha256 != "aa" || resp.SizeBytes != 100 {
+		t.Fatalf("unexpected response %+v", resp)
+	}
+	assertPresignedURL(t, "url", resp.Url, "blobs.s3.example.com", "/blobs/sha256/aa")
+	if got := resp.ExpiresAt - time.Now().Unix(); got < 14*60 || got > 15*60 {
+		t.Fatalf("expires in %ds, want ~15m", got)
+	}
+	// Nothing promoted to prod: NotFound, no fallback to dev's build.
+	_, err = f.art.ResolvePromotedFirmware(anon, &pb.ResolvePromotedFirmwareRequest{Domain: "leaflab", Name: "fw", Environment: "prod"})
+	requireCode(t, err, codes.NotFound, "prod unpromoted")
+	// Prod promotion does not leak into dev.
+	if _, err := fwPromote(f, "prod", 7, "p-prod"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err = f.art.ResolvePromotedFirmware(anon, &pb.ResolvePromotedFirmwareRequest{Domain: "leaflab", Name: "fw", Environment: "prod"})
+	if err != nil || resp.BuildNumber != 7 {
+		t.Fatalf("prod: %v, %v", resp, err)
+	}
+	resp, err = f.art.ResolvePromotedFirmware(anon, &pb.ResolvePromotedFirmwareRequest{Domain: "leaflab", Name: "fw", Environment: "dev"})
+	if err != nil || resp.BuildNumber != 5 {
+		t.Fatalf("dev: %v, %v", resp, err)
+	}
+}
+
+func TestResolvePromotedFirmware_AnonymousAuthorization(t *testing.T) {
+	f := newResolveFirmwareFixture(t, "blobs")
+	if _, err := fwPromote(f, "dev", 5, "p-dev"); err != nil {
+		t.Fatal(err)
+	}
+	req := &pb.ResolvePromotedFirmwareRequest{Domain: "leaflab", Name: "fw", Environment: "dev"}
+	// No principal at all, and an authenticated caller with no roles, both succeed.
+	for name, ctx := range map[string]context.Context{"anonymous": context.Background(), "roleless": ctxWithRoles()} {
+		if _, err := f.art.ResolvePromotedFirmware(ctx, req); err != nil {
+			t.Fatalf("%s caller denied: %v", name, err)
+		}
+	}
+}
+
+func TestResolvePromotedFirmware_RecordedButUnpromotedIsNotFound(t *testing.T) {
+	f := newResolveFirmwareFixture(t, "blobs")
+	recordFwBuild(t, f, 4, "dd")
+	for _, env := range []string{"dev", "prod", "nope"} {
+		_, err := f.art.ResolvePromotedFirmware(context.Background(), &pb.ResolvePromotedFirmwareRequest{Domain: "leaflab", Name: "fw", Environment: env})
+		requireCode(t, err, codes.NotFound, env)
+	}
+}
+
+func TestResolvePromotedFirmware_Errors(t *testing.T) {
+	f := newResolveFirmwareFixture(t, "blobs")
+	ctx := context.Background()
+	_, err := f.art.ResolvePromotedFirmware(ctx, &pb.ResolvePromotedFirmwareRequest{Domain: "leaflab", Name: "fw"})
+	requireCode(t, err, codes.InvalidArgument, "no env")
+	_, err = f.art.ResolvePromotedFirmware(ctx, &pb.ResolvePromotedFirmwareRequest{Name: "fw", Environment: "dev"})
+	requireCode(t, err, codes.InvalidArgument, "no domain")
+
+	if _, err := fwPromote(f, "dev", 5, "p-dev"); err != nil {
+		t.Fatal(err)
+	}
+	req := &pb.ResolvePromotedFirmwareRequest{Domain: "leaflab", Name: "fw", Environment: "dev"}
+	WithReleaseToolsS3("other", "https://s3.example.com/", "us-east-1", "ak", "sk")(f.art)
+	_, err = f.art.ResolvePromotedFirmware(ctx, req)
+	requireCode(t, err, codes.FailedPrecondition, "bucket mismatch")
+	WithReleaseToolsS3("blobs", "://bad", "us-east-1", "ak", "sk")(f.art)
+	_, err = f.art.ResolvePromotedFirmware(ctx, req)
+	requireCode(t, err, codes.Internal, "presign failure")
 }
