@@ -403,6 +403,7 @@ the registry.
 | `OIDC_CLIENT_ID` | *(required)* | Expected audience of inbound tokens (the MCP's Keycloak client) |
 | `REGISTRY_API_URL` | `app-registry-api:50051` | `app-registry-api` gRPC address; TLS via `GRPC_USE_TLS` etc. (see `libs/go/grpcclient`) |
 | `PORT` | `8001` | HTTP listen port for the streamable-HTTP MCP endpoint and `/healthz` |
+| `APP_REGISTRY_UI_URL` | *(unset)* | Web UI base URL (e.g. `https://registry.example`) used to build release run, build and promotion links in tool output. Unset logs a warning and links are omitted |
 | `MCP_PUBLIC_URL` | *(unset)* | Externally reachable MCP URL; when set, RFC 9728 metadata is served at `/.well-known/oauth-protected-resource`. Unset logs a warning and clients cannot discover OAuth |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | *(Helm-injected)* | OTLP collector for traces and logs (`libs/go/logging`); disable with `OTEL_SDK_DISABLED`, never in code |
 

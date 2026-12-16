@@ -67,7 +67,11 @@ func run(logger *slog.Logger) error {
 	}
 	defer reg.Close()
 
-	srv := server.NewServer(reg, logging.Tracer("app_registry/mcp"), logging.Get("app_registry/mcp/tools"))
+	uiBaseURL := getEnv("APP_REGISTRY_UI_URL", "")
+	if uiBaseURL == "" {
+		logger.Warn("APP_REGISTRY_UI_URL unset: tool output carries no web UI links")
+	}
+	srv := server.NewServer(reg, uiBaseURL, logging.Tracer("app_registry/mcp"), logging.Get("app_registry/mcp/tools"))
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
 	publicURL := getEnv("MCP_PUBLIC_URL", "")
 	if publicURL == "" {

@@ -13,6 +13,8 @@ service account, no RabbitMQ connection, and no registry rules of its own.
 | `mcp/server/auth.go` | `HTTPAuth`, `CallerContext`, `ToolCallCaller` — inbound token verification and outbound forwarding |
 | `mcp/server/client.go` | `RegistryClient` — gRPC stubs to `app-registry-api` via `libs/go/grpcclient` |
 | `mcp/server/whoami.go` | `whoami` tool |
+| `mcp/server/release.go` | `get_release` tool |
+| `mcp/server/urlref.go` | `ResolveRef` — turns a pasted web UI URL (`/releases/{id}`, `/promotions/{id}`) into an id; `PageURL` builds the reverse |
 
 ## Auth: bearer-token passthrough
 
@@ -45,6 +47,7 @@ from `ToolCallCaller`.
 | Tool | What it does |
 |---|---|
 | `whoami` | Read-only passthrough check: returns the caller's subject and how many environments `ListEnvironments` returned with their token |
+| `get_release` | Read-only: a release run by id or pasted `/releases/{id}` URL — per-target state, error detail, build/commit links, promotable `artifact_id`, run-level `terminal` flag (scaffold; not yet implemented) |
 
 New tools register in `registerTools` and must obtain their context from
 `CallerContext`.

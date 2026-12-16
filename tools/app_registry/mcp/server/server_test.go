@@ -96,7 +96,7 @@ func newHarness(t *testing.T) *harness {
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
 	logs := &bytes.Buffer{}
 	reg := &RegistryClient{Environment: pb.NewEnvironmentRegistryClient(conn)}
-	srv := NewServer(reg, tp.Tracer("test"), slog.New(slog.NewJSONHandler(logs, nil)))
+	srv := NewServer(reg, "", tp.Tracer("test"), slog.New(slog.NewJSONHandler(logs, nil)))
 	return &harness{backend: backend, reg: reg, spans: spans, logs: logs, srv: srv}
 }
 

@@ -18,11 +18,11 @@ import (
 )
 
 // NewServer builds the MCP server and registers its tools against reg.
-// The tool-call observability middleware is added last so it runs
+// uiBaseURL is the web UI root used for links in tool output. The tool-call observability middleware is added last so it runs
 // outermost and also covers refused calls.
-func NewServer(reg *RegistryClient, tracer trace.Tracer, logger *slog.Logger) *mcp.Server {
+func NewServer(reg *RegistryClient, uiBaseURL string, tracer trace.Tracer, logger *slog.Logger) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "app-registry-mcp", Version: "v0"}, nil)
-	registerTools(srv, reg)
+	registerTools(srv, reg, uiBaseURL)
 	srv.AddReceivingMiddleware(mcpobs.ToolCallMiddleware(tracer, logger, ToolCallCaller))
 	return srv
 }
@@ -30,8 +30,9 @@ func NewServer(reg *RegistryClient, tracer trace.Tracer, logger *slog.Logger) *m
 // registerTools adds every tool to srv. Each tool obtains its outbound
 // context from CallerContext, so a call without the caller's token is
 // refused before any registry RPC is made.
-func registerTools(srv *mcp.Server, reg *RegistryClient) {
+func registerTools(srv *mcp.Server, reg *RegistryClient, uiBaseURL string) {
 	registerWhoami(srv, reg)
+	registerGetRelease(srv, reg, uiBaseURL)
 }
 
 // NewHandler serves mcpHandler behind HTTPAuth, with /healthz and RFC 9728
