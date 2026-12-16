@@ -168,10 +168,28 @@ graph LR
 | `//tools/app_registry/server` | gRPC server (`app-registry-api`) |
 | `//tools/app_registry/worker` | Temporal worker (`app-registry-worker`) — gitops writeback |
 | `//tools/app_registry/cli` | Thin gRPC client (`app-registry`) |
+| `//tools/app_registry/mcp` | MCP server (`app-registry-mcp`) — tools over the API, acting as the caller |
 | `//tools/app_registry/migrate` | Schema migrations (`app-registry-migration`) |
 
 The CLI is deliberately **thin** — no version math, no promotion-legality
 checks. All rules live server-side so a future UI cannot drift from it.
+
+### MCP server
+
+`app-registry-mcp` serves MCP over streamable HTTP (port 8001). Every tool
+forwards the caller's own Keycloak bearer token to `app-registry-api`; a call
+without one is refused, and there is no service-account fallback. Each tool
+call is traced via `libs/go/mcpobs`. The only tool today is `whoami`, which
+returns the caller's subject and confirms the registry accepts their token.
+
+```bash
+bazel build //tools/app_registry/mcp/...
+OIDC_ISSUER=https://<keycloak>/realms/<realm> OIDC_CLIENT_ID=<client> \
+  REGISTRY_API_URL=localhost:50061 bazel run //tools/app_registry/mcp
+```
+
+Not yet deployed or in Tilt. See
+[architecture/23-mcp-server.md](architecture/23-mcp-server.md) and ENV.md "MCP".
 
 ## Status
 
