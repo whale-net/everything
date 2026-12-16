@@ -190,7 +190,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: ${{ inputs.app_registry_cli_artifact }}
-          path: .
+          path: release-tools-bin
       - name: Export registry auth
         uses: ./.github/actions/app-registry-auth
         with:
@@ -208,7 +208,7 @@ jobs:
           STORAGE_BUCKET: ${{ inputs.storage_bucket }}
           WORKFLOW_RUN_ID: ${{ github.run_id }}
         run: |
-          APP_REGISTRY_CLI="$PWD/tools/app-registry"
+          APP_REGISTRY_CLI="$PWD/release-tools-bin/tools/app-registry"
           chmod +x "$APP_REGISTRY_CLI"
           UPLOAD=$("$APP_REGISTRY_CLI" blob upload --file signed/image.bin --media-kind firmware)
           SHA=$(jq -r .image_sha256 <<<"$UPLOAD")
