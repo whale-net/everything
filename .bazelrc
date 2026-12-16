@@ -8,6 +8,10 @@ build:fast --jobs=auto
 # Uses try-import to conditionally load remote cache config if available
 try-import %workspace%/.bazelrc.remote
 
+# Per-checkout overrides (optional, git-ignored). krill-work's implement
+# skill writes one into each task worktree to cap --jobs and server idle time.
+try-import %workspace%/.bazelrc.local
+
 # Performance: Merge analysis and execution phases to reduce overhead
 build --experimental_merged_skyframe_analysis_execution
 

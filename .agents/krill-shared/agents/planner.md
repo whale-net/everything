@@ -43,7 +43,31 @@ event with `signoff_status: approved`, plus the Milestone id:
    endpoint or interface nothing calls yet) need no dependency beyond
    scaffolding; a task that changes or removes something callers rely on depends
    on every task that migrates those callers first, so each lands on trunk
-   safely on its own. For each task:
+   safely on its own.
+
+   Tasks with no edge between them are built in parallel on branches that
+   can't see each other, so plan for that:
+   - **Name what each task adds.** Every body lists the files it creates
+     and the exported symbols, RPCs and shared test helpers it introduces;
+     `worker` reads its siblings' lists to avoid duplicating them. A symbol
+     two tasks need belongs to exactly one, and the other depends on it.
+   - **Choke-point files.** When several tasks must make more than a
+     one-line list addition to the same file (one proto, one page template,
+     one handler), either give all of that file's edits to a single task
+     the others depend on, or chain them with dependency edges. Appending
+     one entry to a shared `BUILD.bazel` list or a routes table needs
+     neither; `mergepush` merges those.
+
+   **More than ~12 tasks on a milestone with no milepebbles:** don't create
+   them all on the parent. Milepebbles are cut with `create_milepebble`/
+   `add_milepebble_scope`, which live on krill's design mount; this
+   persona's tools reach only the work mount, so you can't cut them
+   yourself. Create nothing, and report a proposed split instead (each
+   milepebble's name, one-sentence outcome, and the Feature/Requirement ids
+   it takes, each independently mergeable) for the dispatcher to cut and
+   re-dispatch you against.
+
+   For each task:
    ```
    create_task {
      krill_session_id, milestone_id,

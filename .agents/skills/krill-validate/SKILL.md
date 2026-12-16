@@ -34,7 +34,8 @@ Define once per conversation via `define_subagent`:
    `krill-system-validator`: a local, never-pushed branch off freshly pulled
    `main` (`git branch -D pm-<milestone>-integration 2>/dev/null; git checkout
    main && git pull && git checkout -b pm-<milestone>-integration`, then `git
-   merge --no-edit <tip>` for every task's topmost branch). A conflict here is
+   merge --no-edit <tip>` for each task branch whose PR hasn't merged — a
+   merged task is already on `main` and its branch is gone). A conflict here is
    real cross-task integration work; resolve it and re-run.
 3. Dispatch `krill-system-validator` via `invoke_subagent` (`Model: "inherit"`,
    `Workspace: "inherit"`) with the FeatureSet id and Milestone id. It calls
