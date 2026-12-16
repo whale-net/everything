@@ -78,6 +78,10 @@ message TriggerReleaseRequest {
   // only. Not interpreted here; see ReleaseTargetInput's doc comment.
   string requested_scope = 1;
   repeated ReleaseTargetInput targets = 2;
+  // Optional dedup key: a repeat trigger with the same key returns the
+  // original run's response instead of starting a new release. Unset keeps
+  // the keyless behavior.
+  optional string idempotency_key = 3;
 }
 
 message TriggerReleaseResponse {
