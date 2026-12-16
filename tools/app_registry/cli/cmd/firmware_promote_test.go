@@ -51,3 +51,38 @@ func TestWrapNotRecorded(t *testing.T) {
 		t.Fatal("non-NotFound must pass through")
 	}
 }
+
+func TestWrapRollbackErr(t *testing.T) {
+	fp := status.Error(codes.FailedPrecondition, "below ratchet build 5")
+	got := wrapRollbackErr(fp, "d/app", false)
+	if !strings.Contains(got.Error(), "ratchet build 5") || !strings.Contains(got.Error(), "--acknowledge-anti-rollback") {
+		t.Fatalf("got %v", got)
+	}
+	if wrapRollbackErr(fp, "d/app", true) != fp {
+		t.Fatal("with ack the error must pass through unchanged")
+	}
+	nf := wrapRollbackErr(status.Error(codes.NotFound, "none"), "d/app", false)
+	if !strings.Contains(nf.Error(), "not recorded") || !strings.Contains(nf.Error(), "firmware list d/app") {
+		t.Fatalf("got %v", nf)
+	}
+	if wrapRollbackErr(status.Error(codes.Internal, "boom"), "d/app", false).Error() != status.Error(codes.Internal, "boom").Error() {
+		t.Fatal("other errors pass through")
+	}
+}
+
+func TestBuildFirmwareRowsNoProdAndOrdering(t *testing.T) {
+	builds := []*pb.FirmwareArtifact{fwBuild(2, "b"), fwBuild(1, "a")}
+	promos := []*pb.Promotion{{ArtifactId: "b", EnvironmentKey: "dev"}, {ArtifactId: "zzz", EnvironmentKey: "prod"}}
+	rows, ratchet := buildFirmwareRows(builds, promos)
+	if ratchet != 0 {
+		t.Fatalf("dev-only promotions must not set a ratchet, got %d", ratchet)
+	}
+	if rows[0].Build != 1 || rows[1].Build != 2 || rows[0].BelowRatchet || rows[1].BelowRatchet {
+		t.Fatalf("rows = %+v", rows)
+	}
+	var buf bytes.Buffer
+	_ = renderFirmwareRows(&buf, rows, ratchet)
+	if strings.Contains(buf.String(), "ratchet") || strings.Count(buf.String(), "built, not promoted") != 1 {
+		t.Errorf("unexpected output:\n%s", buf.String())
+	}
+}

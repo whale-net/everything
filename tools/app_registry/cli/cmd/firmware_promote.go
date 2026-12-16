@@ -31,6 +31,19 @@ func wrapNotRecorded(err error, app string, build int64) error {
 	return err
 }
 
+// wrapRollbackErr adds not-recorded and ratchet-acknowledge guidance to a Rollback error.
+func wrapRollbackErr(err error, app string, ack bool) error {
+	switch status.Code(err) {
+	case codes.NotFound:
+		return fmt.Errorf("%w (%s)", notRecordedErr(app, 0), status.Convert(err).Message())
+	case codes.FailedPrecondition:
+		if !ack {
+			return fmt.Errorf("%s\nre-run with --acknowledge-anti-rollback to roll back below the ratchet", status.Convert(err).Message())
+		}
+	}
+	return err
+}
+
 func newFirmwarePromoteCmd() *cobra.Command {
 	var env, reason string
 	var build int64
@@ -102,13 +115,7 @@ func newFirmwareRollbackCmd() *cobra.Command {
 					AcknowledgeAntiRollback: ack,
 				})
 				if err != nil {
-					if status.Code(err) == codes.NotFound {
-						return fmt.Errorf("%w (%s)", notRecordedErr(app, 0), status.Convert(err).Message())
-					}
-					if status.Code(err) == codes.FailedPrecondition && !ack {
-						return fmt.Errorf("%s\nre-run with --acknowledge-anti-rollback to roll back below the ratchet", status.Convert(err).Message())
-					}
-					return err
+					return wrapRollbackErr(err, app, ack)
 				}
 				if resp.GetDryRun() {
 					fmt.Fprintln(os.Stderr, "dry run: no write performed")
