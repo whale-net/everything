@@ -1137,11 +1137,17 @@ func binaryObjectKey(legacy *repository.BinaryPlatform, refs []repository.Versio
 }
 
 func (s *ArtifactServer) presignBinaryKey(ctx context.Context, key string) (string, error) {
+	return s.presignReleaseToolsKey(ctx, key, resolveBinaryURLTTL)
+}
+
+// presignReleaseToolsKey presigns a GET for key in the configured
+// RELEASE_TOOLS_S3_BUCKET. Shared by binary and firmware downloads.
+func (s *ArtifactServer) presignReleaseToolsKey(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	client, err := s.releaseToolsS3PresignClient()
 	if err != nil {
 		return "", err
 	}
-	u, err := client.PresignPublicGetURL(ctx, key, resolveBinaryURLTTL)
+	u, err := client.PresignPublicGetURL(ctx, key, ttl)
 	if err != nil {
 		return "", status.Errorf(codes.Internal, "failed to presign download URL: %v", err)
 	}

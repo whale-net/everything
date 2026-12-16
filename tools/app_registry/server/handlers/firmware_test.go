@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 	"github.com/whale-net/everything/tools/app_registry/server/auth"
@@ -372,4 +374,79 @@ func TestRecordFirmwareArtifact_BucketMustMatchRegistry(t *testing.T) {
 			t.Fatalf("recorded %d artifacts on rejection", len(arts))
 		}
 	})
+}
+
+func newDownloadServer(t *testing.T, bucket string) (*ArtifactServer, string) {
+	t.Helper()
+	srv := newFirmwareServer(t)
+	recordFw(t, srv, 5, "aa")
+	WithReleaseToolsS3(bucket, "https://s3.example.com/", "us-east-1", "ak", "sk")(srv)
+	arts, _, err := srv.repo.Artifacts().ListArtifacts(authedCtx(), repository.ArtifactListFilter{}, 100, "")
+	if err != nil || len(arts) != 1 {
+		t.Fatalf("list artifacts: %v (%d)", err, len(arts))
+	}
+	return srv, arts[0].ArtifactID
+}
+
+func TestDownloadFirmware_PresignsStoredKeyInConfiguredBucket(t *testing.T) {
+	srv, id := newDownloadServer(t, "blobs")
+	resp, err := srv.DownloadFirmware(authedCtx(), &pb.DownloadFirmwareRequest{ArtifactId: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPresignedURL(t, "url", resp.Url, "blobs.s3.example.com", "/blobs/sha256/aa")
+	if resp.Sha256 != "aa" || resp.SizeBytes != 100 {
+		t.Fatalf("sha/size = %q/%d", resp.Sha256, resp.SizeBytes)
+	}
+	if got := resp.ExpiresAt - time.Now().Unix(); got < 14*60 || got > 15*60 {
+		t.Fatalf("expires in %ds, want ~15m", got)
+	}
+	u, _ := url.Parse(resp.Url)
+	if u.Query().Get("X-Amz-Expires") != "900" {
+		t.Fatalf("X-Amz-Expires = %q, want 900", u.Query().Get("X-Amz-Expires"))
+	}
+}
+
+func TestDownloadFirmware_BucketMismatchFailedPrecondition(t *testing.T) {
+	srv, id := newDownloadServer(t, "other")
+	resp, err := srv.DownloadFirmware(authedCtx(), &pb.DownloadFirmwareRequest{ArtifactId: id})
+	requireCode(t, err, codes.FailedPrecondition, "DownloadFirmware")
+	if resp != nil {
+		t.Fatalf("got a response on mismatch: %v", resp)
+	}
+}
+
+func TestDownloadFirmware_Errors(t *testing.T) {
+	srv, _ := newDownloadServer(t, "blobs")
+	_, err := srv.DownloadFirmware(authedCtx(), &pb.DownloadFirmwareRequest{})
+	requireCode(t, err, codes.InvalidArgument, "empty id")
+	_, err = srv.DownloadFirmware(authedCtx(), &pb.DownloadFirmwareRequest{ArtifactId: "00000000-0000-0000-0000-000000000000"})
+	requireCode(t, err, codes.NotFound, "unknown id")
+
+	f := seedBinaries(t)
+	arts, _, _ := f.repo.Artifacts().ListArtifacts(authedCtx(), repository.ArtifactListFilter{}, 100, "")
+	if len(arts) == 0 {
+		t.Fatal("no binary artifacts seeded")
+	}
+	_, err = f.srv.DownloadFirmware(authedCtx(), &pb.DownloadFirmwareRequest{ArtifactId: arts[0].ArtifactID})
+	requireCode(t, err, codes.InvalidArgument, "non-firmware")
+}
+
+func TestDownloadFirmware_PresignClientFailureIsInternal(t *testing.T) {
+	srv, id := newDownloadServer(t, "blobs")
+	// Unparseable endpoint: presigning fails.
+	WithReleaseToolsS3("blobs", "://bad", "us-east-1", "ak", "sk")(srv)
+	resp, err := srv.DownloadFirmware(authedCtx(), &pb.DownloadFirmwareRequest{ArtifactId: id})
+	requireCode(t, err, codes.Internal, "DownloadFirmware")
+	if resp != nil {
+		t.Fatalf("got a response on failure: %v", resp)
+	}
+}
+
+func TestDownloadFirmware_Authorization(t *testing.T) {
+	srv, id := newDownloadServer(t, "blobs")
+	// Any authenticated caller, even with no roles, may download.
+	if _, err := srv.DownloadFirmware(ctxWithRoles(), &pb.DownloadFirmwareRequest{ArtifactId: id}); err != nil {
+		t.Fatalf("role-less caller denied: %v", err)
+	}
 }

@@ -30,7 +30,7 @@ with no backfill or data loss.
 
 `TriggerRelease` is the exception: its `idempotency_key` is optional, so
 keyless callers (UI, CLI) behave as before. A keyed call stores the key on
-`release_run.idempotency_key` (migration 035, partial unique index over
+`release_run.idempotency_key` (migration 036, partial unique index over
 non-NULL keys) rather than in the `(key, method)` table. A repeat call with
 a key a run already holds — in flight or finished — returns that run's
 `release_run_id`/`temporal_workflow_id` and starts no workflow. The lookup

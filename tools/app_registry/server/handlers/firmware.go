@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 	"github.com/whale-net/everything/tools/app_registry/server/auth"
@@ -309,4 +310,45 @@ func (s *ArtifactServer) ListFirmwareArtifacts(ctx context.Context, req *pb.List
 		resp.Firmware = append(resp.Firmware, fw)
 	}
 	return resp, nil
+}
+
+// downloadFirmwareTTL bounds how long a DownloadFirmware URL stays valid.
+const downloadFirmwareTTL = 15 * time.Minute
+
+// DownloadFirmware returns a presigned GET for a firmware artifact's stored
+// object, signed against the configured bucket only.
+func (s *ArtifactServer) DownloadFirmware(ctx context.Context, req *pb.DownloadFirmwareRequest) (*pb.DownloadFirmwareResponse, error) {
+	if req.ArtifactId == "" {
+		return nil, status.Error(codes.InvalidArgument, "artifact_id is required")
+	}
+	art, err := s.repo.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{ArtifactID: req.ArtifactId})
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, status.Errorf(codes.NotFound, "artifact %q not found", req.ArtifactId)
+	}
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	if art.Kind != repository.ArtifactKindFirmware {
+		return nil, status.Errorf(codes.InvalidArgument, "artifact %q is not a firmware artifact", req.ArtifactId)
+	}
+	rec, err := s.repo.Artifacts().GetFirmwareProvenanceByArtifactID(ctx, art.ArtifactID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, status.Errorf(codes.NotFound, "firmware record for artifact %q not found", req.ArtifactId)
+	}
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	if s.releaseToolsS3Bucket == "" || rec.StorageBucket != s.releaseToolsS3Bucket {
+		return nil, status.Errorf(codes.FailedPrecondition, "firmware object bucket %q is not the registry's configured release-tools bucket", rec.StorageBucket)
+	}
+	url, err := s.presignReleaseToolsKey(ctx, rec.StorageKey, downloadFirmwareTTL)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.DownloadFirmwareResponse{
+		Url:       url,
+		Sha256:    rec.ImageSHA256,
+		SizeBytes: rec.ImageSize,
+		ExpiresAt: time.Now().Add(downloadFirmwareTTL).Unix(),
+	}, nil
 }
