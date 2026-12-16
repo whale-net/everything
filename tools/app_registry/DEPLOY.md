@@ -593,13 +593,13 @@ only YAML validity and CLI invocations are tested.
 
 **Triggering a firmware release.** The only supported flow is the registry's
 `TriggerRelease` (start `ReleaseWorkflow` for the firmware app with a plain
-`vMAJOR.MINOR.PATCH` version, or `dev`), which dispatches `release-v2.yml`.
+`vMAJOR.MINOR.PATCH` version), which dispatches `release-v2.yml`.
 There is no separate firmware workflow to dispatch by hand, and signing happens
 nowhere else. For a prod release the run pauses at the `firmware-signing`
 Environment's approval step: a required reviewer approves (or rejects) the sign
 job in GitHub; the registry shows the target as awaiting approval until then.
-A dev release builds only: sign and publish are skipped, no key is read and
-nothing is recorded, so a dev-trigger build never appears for promotion.
+Every run is prod-signed and recorded unpromoted; local dev-key builds stay
+outside the registry.
 
 **Promoting firmware.** `release-firmware` has no `channel` input: every
 recorded build is prod-signed and starts unpromoted. Nothing reaches a device
