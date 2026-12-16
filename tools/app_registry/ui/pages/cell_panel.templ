@@ -1,0 +1,155 @@
+package pages
+
+import (
+	"fmt"
+	"net/url"
+	"strings"
+
+	pb "github.com/whale-net/everything/tools/app_registry/protos"
+)
+
+// CellPanelState is the render state of the in-cell promote/rollback panel
+// swapped into a firmware matrix cell (no full-page navigation).
+type CellPanelState struct {
+	Mode   string // "promote" | "rollback"
+	Owner  string
+	Kind   string
+	EnvKey string
+
+	Candidates         []*pb.Artifact
+	SelectedArtifactID string
+	Reason             string
+	IdemKey            string
+	IntentFP           string
+
+	// Rollback preview.
+	Target          *pb.Promotion
+	BelowRatchet    bool
+	RatchetBuild    int64
+	AckAntiRollback bool
+
+	// Err is a blocking message (e.g. ratchet FailedPrecondition) shown in
+	// the cell; Info is a non-error explanation (nothing to promote/roll
+	// back to).
+	Err  string
+	Info string
+
+	// Done is set after a committed write.
+	Done *CellDone
+}
+
+// CellDone is the committed-write result shown in the cell.
+type CellDone struct {
+	PromotionID     string
+	Version         string
+	AlreadyPromoted bool
+	Warning         string // below-ratchet warning on a non-prod promote
+}
+
+// CellPanelID is the DOM id of one cell's panel container.
+func CellPanelID(owner, env string) string {
+	var b strings.Builder
+	b.WriteString("cell-panel-")
+	for _, r := range owner + "-" + env {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+// CellPanelPath is the htmx endpoint for a mode ("promote" | "rollback").
+func CellPanelPath(mode string) string { return "/deployments/cell/" + mode }
+
+// CellPanelHref is the GET url that opens a cell panel.
+func CellPanelHref(mode, owner, kind, env string) string {
+	v := url.Values{}
+	v.Set("owner", owner)
+	v.Set("kind", kind)
+	v.Set("env", env)
+	return CellPanelPath(mode) + "?" + v.Encode()
+}
+
+templ CellPanel(s CellPanelState) {
+	<div class="w-full mt-2 p-2 rounded-box bg-base-200 text-xs space-y-2" data-cell-panel>
+		if s.Done != nil {
+			<div role="alert" class="alert alert-success alert-soft text-xs">
+				<span>
+					if s.Done.AlreadyPromoted {
+						Already at { s.Done.Version }; no change written.
+					} else if s.Mode == "rollback" {
+						Rolled back to { s.Done.Version }.
+					} else {
+						Promoted { s.Done.Version }.
+					}
+					if s.Done.PromotionID != "" {
+						<a class="link" href={ templ.SafeURL("/promotions/" + s.Done.PromotionID) }>View promotion</a>
+					}
+				</span>
+			</div>
+			if s.Done.Warning != "" {
+				<div role="alert" class="alert alert-warning alert-soft text-xs"><span>{ s.Done.Warning }</span></div>
+			}
+			<button type="button" class="btn btn-xs btn-ghost" hx-on:click="this.closest('[data-cell-panel]').remove()">Close</button>
+		} else {
+			if s.Err != "" {
+				<div role="alert" class="alert alert-error alert-soft text-xs"><span>{ s.Err }</span></div>
+			}
+			if s.Info != "" {
+				<div class="opacity-70">{ s.Info }</div>
+			}
+			if s.IdemKey != "" {
+				<form
+					hx-post={ CellPanelPath(s.Mode) }
+					hx-target={ "#" + CellPanelID(s.Owner, s.EnvKey) }
+					hx-swap="innerHTML"
+					class="space-y-2"
+				>
+					<input type="hidden" name="owner" value={ s.Owner }/>
+					<input type="hidden" name="kind" value={ s.Kind }/>
+					<input type="hidden" name="env" value={ s.EnvKey }/>
+					<input type="hidden" name="idem_key" value={ s.IdemKey }/>
+					<input type="hidden" name="intent_fp" value={ s.IntentFP }/>
+					if s.Mode == "promote" {
+						<select name="artifact_id" class="select select-xs select-bordered w-full" aria-label="Firmware build">
+							for _, c := range s.Candidates {
+								<option value={ c.GetArtifactId() } selected?={ c.GetArtifactId() == s.SelectedArtifactID }>{ c.GetVersion() }</option>
+							}
+						</select>
+					} else if s.Target != nil {
+						<div>
+							Roll back to <span class="font-mono">{ s.Target.GetVersion() }</span>
+						</div>
+					}
+					if s.BelowRatchet {
+						<div role="alert" class="alert alert-warning alert-soft text-xs">
+							<span>{ fmt.Sprintf("Below the prod anti-rollback ratchet (build %d).", s.RatchetBuild) }</span>
+						</div>
+						<label class="flex items-center gap-2">
+							<input type="checkbox" name="acknowledge_anti_rollback" value="true" class="checkbox checkbox-xs" checked?={ s.AckAntiRollback }/>
+							<span>I acknowledge rolling prod below the ratchet</span>
+						</label>
+					}
+					<input type="text" name="reason" value={ s.Reason } placeholder="Reason" required class="input input-xs input-bordered w-full"/>
+					<div class="flex gap-1">
+						if s.Mode == "promote" {
+							<button type="submit" class="btn btn-xs btn-primary">Promote</button>
+						} else {
+							<button type="submit" class="btn btn-xs btn-secondary">Roll back</button>
+						}
+						<button type="button" class="btn btn-xs btn-ghost" hx-on:click="this.closest('[data-cell-panel]').remove()">Cancel</button>
+					</div>
+				</form>
+			} else {
+				<button type="button" class="btn btn-xs btn-ghost" hx-on:click="this.closest('[data-cell-panel]').remove()">Close</button>
+			}
+		}
+	</div>
+}
+
+// CellPanelSlot is the (initially empty) container buttons swap panels into.
+templ CellPanelSlot(owner, env string) {
+	<div id={ CellPanelID(owner, env) } class="w-full empty:hidden"></div>
+}
