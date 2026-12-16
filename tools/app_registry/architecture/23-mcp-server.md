@@ -47,7 +47,7 @@ from `ToolCallCaller`.
 | Tool | What it does |
 |---|---|
 | `whoami` | Read-only passthrough check: returns the caller's subject and how many environments `ListEnvironments` returned with their token |
-| `get_release` | Read-only: a release run by id or pasted `/releases/{id}` URL — per-target state, error detail, build/commit links, promotable `artifact_id`, run-level `terminal` flag (scaffold; not yet implemented) |
+| `get_release` | Read-only: a release run by id or pasted `/releases/{id}` URL — `GetRelease` plus one `GetBuild` per distinct build for the commit, as the UI page does. Returns per-target state, error detail, build (`/builds/{workflow_run_id}`) and commit links, the server-derived `artifact_id` Promote accepts (a succeeded target without one is marked `nothing_new_to_promote`), the resolved plan, and a run-level `terminal` flag (every target succeeded or failed) |
 
 New tools register in `registerTools` and must obtain their context from
 `CallerContext`.
