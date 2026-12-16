@@ -418,8 +418,8 @@ Postgres MCP servers below:
 
 | Server | URL |
 |---|---|
-| `app-registry-mcp-dev` | `https://dev-app-registry-mcp.whalenet.dev` |
-| `app-registry-mcp-prod` | `https://app-registry-mcp.whalenet.app` |
+| `app-registry-mcp-dev` | `https://dev-mcp.app-registry.whalenet.dev` |
+| `app-registry-mcp-prod` | `https://mcp.app-registry.whalenet.app` |
 
 `.mcp.json` (Claude Code) pins `oauth: {clientId: app-registry-mcp,
 callbackPort: 8766}`; `mcp_config.json` (AGY) carries `serverUrl` only. No

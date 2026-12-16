@@ -22,10 +22,10 @@
       }
     },
     "app-registry-mcp-dev": {
-      "serverUrl": "https://dev-app-registry-mcp.whalenet.dev"
+      "serverUrl": "https://dev-mcp.app-registry.whalenet.dev"
     },
     "app-registry-mcp-prod": {
-      "serverUrl": "https://app-registry-mcp.whalenet.app"
+      "serverUrl": "https://mcp.app-registry.whalenet.app"
     }
   }
 }
