@@ -1,7 +1,7 @@
 # App Registry — Environment Variables
 
 > All environment variables read by `app-registry-api`,
-> `app-registry-migration`, `app-registry-worker`, and `app-registry-ui` —
+> `app-registry-migration`, `app-registry-worker`, `app-registry-ui`, and `app-registry-mcp` —
 > one `ENV.md` per domain per `AGENTS.md`; the UI does **not** get its own
 > file. See "UI (`app-registry-ui`)" below.
 >
@@ -389,6 +389,22 @@ apps:
 chart). See `tools/helm/README.md`'s "How do I add environment variables?"
 FAQ for the full secretEnv/envFrom mechanism, and DEPLOY.md for the rest of
 this service's deployment checklist.
+
+## MCP (`app-registry-mcp`)
+
+Read by `mcp/main.go`. The MCP server has no database, no service account,
+and no RabbitMQ connection: every registry call forwards the caller's own
+Keycloak bearer token, and a call without one is refused before it reaches
+the registry.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `OIDC_ISSUER` | *(required)* | Keycloak realm URL; inbound bearer tokens are verified against it, and it is advertised as the authorization server in protected-resource metadata |
+| `OIDC_CLIENT_ID` | *(required)* | Expected audience of inbound tokens (the MCP's Keycloak client) |
+| `REGISTRY_API_URL` | `app-registry-api:50051` | `app-registry-api` gRPC address; TLS via `GRPC_USE_TLS` etc. (see `libs/go/grpcclient`) |
+| `PORT` | `8001` | HTTP listen port for the streamable-HTTP MCP endpoint and `/healthz` |
+| `MCP_PUBLIC_URL` | *(unset)* | Externally reachable MCP URL; when set, RFC 9728 metadata is served at `/.well-known/oauth-protected-resource`. Unset logs a warning and clients cannot discover OAuth |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | *(Helm-injected)* | OTLP collector for traces and logs (`libs/go/logging`); disable with `OTEL_SDK_DISABLED`, never in code |
 
 ## Local Development (Tilt)
 
