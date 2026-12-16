@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "auth.go",
         "client.go",
+        "promote.go",
         "release.go",
         "server.go",
         "urlref.go",
