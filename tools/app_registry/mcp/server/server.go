@@ -33,6 +33,7 @@ func NewServer(reg *RegistryClient, uiBaseURL string, tracer trace.Tracer, logge
 func registerTools(srv *mcp.Server, reg *RegistryClient, uiBaseURL string) {
 	registerWhoami(srv, reg)
 	registerGetRelease(srv, reg, uiBaseURL)
+	registerGetReleaseFailureLogs(srv, reg, uiBaseURL)
 }
 
 // NewHandler serves mcpHandler behind HTTPAuth, with /healthz and RFC 9728
