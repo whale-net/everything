@@ -18,12 +18,12 @@ import (
 // style).
 type releaseRunRepo struct{ ex dbtx }
 
-const releaseRunColumns = `release_run_id, triggered_by, requested_scope, digest_input, resolved_plan, temporal_workflow_id, temporal_run_id, build_ref_run_id, build_ref_run_url, created_at, dev`
+const releaseRunColumns = `release_run_id, triggered_by, requested_scope, digest_input, resolved_plan, temporal_workflow_id, temporal_run_id, build_ref_run_id, build_ref_run_url, created_at, dev, idempotency_key`
 
 // releaseRunColumnsPrefixed is releaseRunColumns qualified with the `rr`
 // alias ListReleaseRunsByTarget's join uses -- release_run_id exists on both
 // joined tables, so an unqualified SELECT list would be ambiguous there.
-const releaseRunColumnsPrefixed = `rr.release_run_id, rr.triggered_by, rr.requested_scope, rr.digest_input, rr.resolved_plan, rr.temporal_workflow_id, rr.temporal_run_id, rr.build_ref_run_id, rr.build_ref_run_url, rr.created_at, rr.dev`
+const releaseRunColumnsPrefixed = `rr.release_run_id, rr.triggered_by, rr.requested_scope, rr.digest_input, rr.resolved_plan, rr.temporal_workflow_id, rr.temporal_run_id, rr.build_ref_run_id, rr.build_ref_run_url, rr.created_at, rr.dev, rr.idempotency_key`
 
 const releaseRunTargetColumns = `release_run_target_id, release_run_id, owner_full_name, kind, state, state_changed_at, build_id, error_detail`
 
@@ -36,11 +36,16 @@ func scanReleaseRun(row pgx.Row) (repository.ReleaseRun, error) {
 	// means "not resolved yet" -- see ReleaseRun.ResolvedPlan's doc
 	// comment.
 	var digestInput, resolvedPlan *[]byte
+	var idempotencyKey *string
 	if err := row.Scan(
 		&rr.ReleaseRunID, &rr.TriggeredBy, &rr.RequestedScope, &digestInput, &resolvedPlan,
 		&rr.TemporalWorkflowID, &rr.TemporalRunID, &rr.BuildRefRunID, &rr.BuildRefRunURL, &rr.CreatedAt, &rr.Dev,
+		&idempotencyKey,
 	); err != nil {
 		return repository.ReleaseRun{}, err
+	}
+	if idempotencyKey != nil {
+		rr.IdempotencyKey = *idempotencyKey
 	}
 	if digestInput != nil {
 		rr.DigestInput = *digestInput
@@ -113,6 +118,23 @@ var legalReleaseRunTargetTransitions = map[repository.ReleaseRunTargetState]map[
 	},
 }
 
+// rejectUsedIdempotencyKey returns ErrIdempotencyKeyExists when a non-empty
+// key is already held by a committed release_run.
+func (r *releaseRunRepo) rejectUsedIdempotencyKey(ctx context.Context, key string) error {
+	if key == "" {
+		return nil
+	}
+	var used bool
+	if err := r.ex.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM release_run WHERE idempotency_key = $1)`,
+		key).Scan(&used); err != nil {
+		return fmt.Errorf("create release run: check idempotency key: %w", err)
+	}
+	if used {
+		return repository.ErrIdempotencyKeyExists
+	}
+	return nil
+}
+
 // CreateReleaseRun implements repository.ReleaseRunRepository.CreateReleaseRun
 // -- one INSERT into release_run plus one INSERT per target into
 // release_run_target, all starting 'queued'. Callers MUST invoke this inside
@@ -122,6 +144,12 @@ var legalReleaseRunTargetTransitions = map[repository.ReleaseRunTargetState]map[
 func (r *releaseRunRepo) CreateReleaseRun(ctx context.Context, run repository.ReleaseRun, targets []repository.ReleaseRunTarget) (*repository.ReleaseRun, []repository.ReleaseRunTarget, error) {
 	if len(targets) == 0 {
 		return nil, nil, fmt.Errorf("%w: release run must cover at least one target", repository.ErrInvalidArgument)
+	}
+
+	// A key already used wins over the in-progress rule, so a retry of a
+	// still-running keyed trigger replays instead of conflicting.
+	if err := r.rejectUsedIdempotencyKey(ctx, run.IdempotencyKey); err != nil {
+		return nil, nil, err
 	}
 
 	// Non-terminal-scoped duplicate check (issue #889, FR11, migration
@@ -139,6 +167,11 @@ func (r *releaseRunRepo) CreateReleaseRun(ctx context.Context, run repository.Re
 		return nil, nil, fmt.Errorf("create release run for workflow %s: check in-progress: %w", run.TemporalWorkflowID, err)
 	}
 	if inProgress {
+		// A same-key run committed between the key check and this one is
+		// the conflicting run: report the key so the caller replays it.
+		if err := r.rejectUsedIdempotencyKey(ctx, run.IdempotencyKey); err != nil {
+			return nil, nil, err
+		}
 		return nil, nil, fmt.Errorf("%w: release run for workflow %s already in progress", repository.ErrAlreadyExists, run.TemporalWorkflowID)
 	}
 
@@ -164,12 +197,23 @@ func (r *releaseRunRepo) CreateReleaseRun(ctx context.Context, run repository.Re
 		resolvedPlan = string(run.ResolvedPlan)
 	}
 
+	var idempotencyKey any
+	if run.IdempotencyKey != "" {
+		idempotencyKey = run.IdempotencyKey
+	}
+
+	// ON CONFLICT covers a concurrent same-key insert that committed after
+	// the check above: no row comes back and the caller replays that run.
 	row := r.ex.QueryRow(ctx, `
-		INSERT INTO release_run (triggered_by, requested_scope, digest_input, resolved_plan, temporal_workflow_id, dev)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO release_run (triggered_by, requested_scope, digest_input, resolved_plan, temporal_workflow_id, dev, idempotency_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 		RETURNING `+releaseRunColumns,
-		run.TriggeredBy, run.RequestedScope, digestInput, resolvedPlan, run.TemporalWorkflowID, run.Dev)
+		run.TriggeredBy, run.RequestedScope, digestInput, resolvedPlan, run.TemporalWorkflowID, run.Dev, idempotencyKey)
 	created, err := scanReleaseRun(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, repository.ErrIdempotencyKeyExists
+	}
 	if err != nil {
 		if de, ok := translatePgError(err, fmt.Sprintf("release run for workflow %s already exists", run.TemporalWorkflowID)); ok {
 			return nil, nil, de
@@ -326,6 +370,22 @@ func (r *releaseRunRepo) GetReleaseRun(ctx context.Context, releaseRunID string)
 		return nil, nil, err
 	}
 	return &run, targets, nil
+}
+
+// GetReleaseRunByIdempotencyKey implements
+// repository.ReleaseRunRepository.GetReleaseRunByIdempotencyKey.
+func (r *releaseRunRepo) GetReleaseRunByIdempotencyKey(ctx context.Context, key string) (*repository.ReleaseRun, error) {
+	if key == "" {
+		return nil, fmt.Errorf("%w: idempotency key must not be empty", repository.ErrInvalidArgument)
+	}
+	run, err := scanReleaseRun(r.ex.QueryRow(ctx, `SELECT `+releaseRunColumns+` FROM release_run WHERE idempotency_key = $1`, key))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, repository.ErrNotFound
+		}
+		return nil, fmt.Errorf("get release run by idempotency key: %w", err)
+	}
+	return &run, nil
 }
 
 // ListReleaseRunsByTarget implements

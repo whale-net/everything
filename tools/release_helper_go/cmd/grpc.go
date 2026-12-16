@@ -532,3 +532,7 @@ func (f *FakeReleaseRegistryClient) ReportTargetProgress(ctx context.Context, in
 	}
 	return &pb.ReportTargetProgressResponse{Signaled: true}, nil
 }
+
+func (f *FakeReleaseRegistryClient) GetReleaseFailureLogs(ctx context.Context, in *pb.GetReleaseFailureLogsRequest, opts ...grpc.CallOption) (*pb.GetReleaseFailureLogsResponse, error) {
+	return &pb.GetReleaseFailureLogsResponse{}, nil
+}

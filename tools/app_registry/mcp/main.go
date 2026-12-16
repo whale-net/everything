@@ -19,6 +19,7 @@ import (
 	"github.com/whale-net/everything/libs/go/logging"
 	"github.com/whale-net/everything/libs/go/mcpobs"
 	"github.com/whale-net/everything/tools/app_registry/mcp/server"
+	"github.com/whale-net/everything/tools/app_registry/mcp/server/confirm"
 )
 
 func main() {
@@ -71,7 +72,12 @@ func run(logger *slog.Logger) error {
 	if uiBaseURL == "" {
 		logger.Warn("APP_REGISTRY_UI_URL unset: tool output carries no web UI links")
 	}
-	srv := server.NewServer(reg, uiBaseURL, logging.Tracer("app_registry/mcp"), logging.Get("app_registry/mcp/tools"))
+	confirmer, err := confirm.New([]byte(os.Getenv("CONFIRM_SIGNING_KEY")), confirm.MinValidity)
+	if err != nil {
+		return fmt.Errorf("CONFIRM_SIGNING_KEY: %w", err)
+	}
+
+	srv := server.NewServer(reg, uiBaseURL, confirmer, logging.Tracer("app_registry/mcp"), logging.Get("app_registry/mcp/tools"))
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
 	publicURL := getEnv("MCP_PUBLIC_URL", "")
 	if publicURL == "" {

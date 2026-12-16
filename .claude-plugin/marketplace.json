@@ -11,7 +11,7 @@
     },
     {
       "name": "app-registry",
-      "description": "Postgres MCP access (crystaldba postgres-mcp) to the App Registry database across tilt/dev/prod",
+      "description": "Streamable-HTTP MCP access to the App Registry API (dev/prod, acting as the logged-in user), plus Postgres MCP access (crystaldba postgres-mcp) to its database across tilt/dev/prod",
       "source": "./tools/app_registry"
     },
     {

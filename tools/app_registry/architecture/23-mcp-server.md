@@ -12,9 +12,12 @@ service account, no RabbitMQ connection, and no registry rules of its own.
 | `mcp/server/server.go` | `NewServer` (tool registration + tracing middleware) and `NewHandler` (`/healthz`, RFC 9728 metadata, authenticated MCP endpoint) |
 | `mcp/server/auth.go` | `HTTPAuth`, `CallerContext`, `ToolCallCaller` — inbound token verification and outbound forwarding |
 | `mcp/server/client.go` | `RegistryClient` — gRPC stubs to `app-registry-api` via `libs/go/grpcclient` |
+| `mcp/server/confirm` | Stateless preview/confirmation tokens and the `Gate` helper every mutating tool uses |
 | `mcp/server/whoami.go` | `whoami` tool |
 | `mcp/server/release.go` | `get_release` tool |
-| `mcp/server/promotion.go` | `get_promotion` tool; `readPromotionDetails` is the one `GetPromotionDetails` read every promotion tool shares |
+| `mcp/server/rollback.go` | `rollback` tool |
+| `mcp/server/promote.go` | `promote` tool |
+| `mcp/server/promotion.go` | `get_promotion` tool; `ReadPromotion` is the reusable read+mapping other tools summarise, over `readPromotionDetails`, the one `GetPromotionDetails` read every promotion tool shares |
 | `mcp/server/consequence_report.go` | `get_consequence_report` tool — summarises the `get_promotion` read via `//tools/app_registry/consequence` |
 | `mcp/server/urlref.go` | `ResolveRef` — turns a pasted web UI URL (`/releases/{id}`, `/promotions/{id}`) into an id; `PageURL` builds the reverse |
 
@@ -36,6 +39,24 @@ credential of its own, so a tool can do nothing the caller couldn't do
 directly. `/healthz` and the metadata endpoint are the only unauthenticated
 routes.
 
+## Preview and confirm
+
+Every mutating tool wraps its registry write in `confirm.Gate`:
+
+- **No `confirmation_token`** — Gate runs only the tool's preview (no
+  registry write) and returns it with a token valid for 10 minutes.
+- **Token present** — `Confirmer.Verify` must pass before the write runs.
+  A token bound to a different tool, caller subject or argument set returns
+  `ErrArgsDiffer`; past its window `ErrExpired`; altered `ErrMalformed`. None
+  of these reach the registry.
+
+The token is `base64url(claims).base64url(HMAC-SHA256)`, where claims hold
+the tool name, caller subject (`CallerSubject`), expiry and a SHA-256 of the
+canonical arguments (`confirm.Canonical`: sorted-key JSON of the full input
+minus `confirmation_token`, so the idempotency key and any override
+acknowledgement are bound). Nothing is stored, so tokens survive restarts
+and work across replicas sharing `CONFIRM_SIGNING_KEY`.
+
 ## Observability
 
 `main.go` configures `libs/go/logging` with `EnableOTLP` and `EnableTracing`.
@@ -50,6 +71,8 @@ from `ToolCallCaller`.
 |---|---|
 | `whoami` | Read-only passthrough check: returns the caller's subject and how many environments `ListEnvironments` returned with their token |
 | `get_release` | Read-only: a release run by id or pasted `/releases/{id}` URL — `GetRelease` plus one `GetBuild` per distinct build for the commit, as the UI page does. Returns per-target state, error detail, build (`/builds/{workflow_run_id}`) and commit links, the server-derived `artifact_id` Promote accepts (a succeeded target without one is marked `nothing_new_to_promote`), the resolved plan, and a run-level `terminal` flag (every target succeeded or failed) |
+| `rollback` | Mutating, preview/confirm: rolls an app or chart (named by `artifact_id` — read back via `GetArtifact` plus `GetApp`, or `ListCharts` for a chart — or by `owner_full_name`+`kind`) in an environment back to its previously current artifact via `Rollback`. Preview is a dry-run `Rollback` as the caller with the caller's reason unchanged (the registry's above-dev reason rule applies, not tightened), returning the from/to transition; no prior promotion fails with nothing changed; result is the new promotion id and `/promotions/{id}` URL. Idempotent on `idempotency_key` |
+| `promote` | Mutating, behind `confirm.Gate`: promotes an `artifact_id` (as `get_release` returns it) to an environment. Preview is `GetArtifact` plus a dry-run `Promote` as the caller, giving the from/to transition; an image of a chart-deployed app (`PROMOTABILITY_VIA_CHART`, the UI's RequireOverride) is dry-run with `allow_override` and flagged `override_required` with the reason. A confirmed call without `acknowledge_override` on such an artifact is refused before any write. `reason` is passed through unchanged (the registry requires it only above dev); `idempotency_key` is forwarded, so a retry returns the original promotion. Result: promotion id, `/promotions/{id}` URL, state as returned, and `terminal` (`pending_approval` is not terminal) |
 | `get_promotion` | Read-only: a promotion by id or pasted `/promotions/{id}` URL — the `GetPromotionDetails` read the promotion detail page makes. Returns requester, request time, from/to versions, writeback outcome, the full ArgoCD sync/health history (oldest first), the derived `sync_outcome`, and a `terminal` flag (sync settled as `synced_healthy`/`sync_failed`, or state `failed`/`superseded`); `pending_approval` is a distinct, non-terminal state |
 | `get_consequence_report` | Read-only: a promotion by id or pasted `/promotions/{id}` URL, summarised — the same `GetPromotionDetails` read as `get_promotion` passed through `consequence.Summarize` (no extra registry call). Returns a one-line `artifact: from -> to in environment` summary (`(rollback)` suffix on a rollback), the artifact, from/to versions, environment, and the registry's promotion outcome unchanged (`pending`, `synced healthy`, `sync failed`) — the values the promotion detail page's consequence section shows |
 
@@ -60,4 +83,7 @@ New tools register in `registerTools` and must obtain their context from
 
 `release_app` `mcp` (domain `app-registry`, port 8001) defines the
 `app-registry-mcp` image, but it is not yet in `APP_REGISTRY_APPS` — no
-chart/ingress or Tilt wiring yet. Env vars: [ENV.md "MCP"](../ENV.md#mcp-app-registry-mcp).
+chart/ingress or Tilt wiring yet. The plugin already lists
+`app-registry-mcp-{dev,prod}` and the `app-registry-mcp` Keycloak client is
+documented in [DEPLOY.md](../DEPLOY.md) (audience mappers, no server change).
+Env vars: [ENV.md "MCP"](../ENV.md#mcp-app-registry-mcp).

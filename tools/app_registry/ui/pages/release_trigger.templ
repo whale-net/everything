@@ -15,11 +15,8 @@ import (
 // checkbox-value prefixes this screen's picker checkboxes use (issue #889
 // follow-up: a domain/app/chart multi-select replacing the original
 // free-form scope text field) -- "domain:<name>" | "app:<full_name>" |
-// "chart:<full_name>". The release-trigger handler's resolveSelectedTargets
-// (release_scope.go, package main) parses these same string values back;
-// duplicated rather than shared from a common package since pages cannot
-// import main (the reverse: main already imports pages) -- see that
-// package's identical doc comment on this exact coupling.
+// "chart:<full_name>". releasescope.ResolveSelections parses these same
+// strings back (releasescope.PickerKind* mirror these prefixes).
 const (
 	PickerKindDomain = "domain"
 	PickerKindApp    = "app"
@@ -59,7 +56,7 @@ type PickerApp struct {
 // BuildDomainPickerGroups groups apps/charts by domain for the picker,
 // sorted by domain name, with apps/charts within each domain sorted by
 // full name -- deterministic rendering regardless of ListApps/ListCharts'
-// own ordering (same rationale as release_scope.go's targetsFromAppsAndCharts
+// own ordering (same rationale as releasescope's targetsFromAppsAndCharts
 // sort).
 func BuildDomainPickerGroups(apps []*pb.App, charts []*pb.Chart) []DomainPickerGroup {
 	// chartTokensByAppID indexes every chart's declared composition
@@ -216,7 +213,7 @@ type ReleaseTriggerViewState struct {
 // releaseTargetKindLabel matches the CLI's --kind flag values ("image" |
 // "chart" | "binary" | "firmware"), rendering ResolvedTargets' own Kind
 // field (t.GetKind() below). Only "image" and "chart" are reachable today:
-// release_scope.go's targetsFromAppsAndCharts always sets ARTIFACT_KIND_
+// releasescope's targetsFromAppsAndCharts always sets ARTIFACT_KIND_
 // IMAGE for app targets -- including cli/binary apps, which are
 // releasable via this screen despite building a non-image artifact (see
 // that function's doc comment) -- and ARTIFACT_KIND_CHART for chart
@@ -374,8 +371,8 @@ templ releaseDraftBody(s ReleaseTriggerViewState) {
 			}
 			<input type="hidden" name="digest" value={ s.Digest }/>
 			<input type="hidden" name="do" value="trigger"/>
-			if s.FirmwareInScope {
-				@releaseChannelControl(s.Channel)
+			if s.FirmwareInScope && s.Channel == "dev" {
+				<input type="hidden" name="channel" value="dev"/>
 			}
 			<table class="table table-sm">
 				<thead>
@@ -400,21 +397,6 @@ templ releaseDraftBody(s ReleaseTriggerViewState) {
 			</div>
 		</form>
 	}
-}
-
-// releaseChannelControl is shown only when a firmware app is in scope.
-templ releaseChannelControl(channel string) {
-	<fieldset class="mb-4">
-		<legend class="font-semibold text-sm mb-1">Firmware channel</legend>
-		<label class="label cursor-pointer justify-start gap-2">
-			<input type="radio" name="channel" value="prod" class="radio radio-sm" checked?={ channel != "dev" }/>
-			<span class="label-text">Prod (default) — signed after approval and recorded</span>
-		</label>
-		<label class="label cursor-pointer justify-start gap-2">
-			<input type="radio" name="channel" value="dev" class="radio radio-sm" checked?={ channel == "dev" }/>
-			<span class="label-text">Dev — built only; not signed or recorded, and never promotable</span>
-		</label>
-	</fieldset>
 }
 
 // releaseDraftRow's commit param is the digest-pinned target's resolved

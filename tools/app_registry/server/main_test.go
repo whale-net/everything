@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/whale-net/everything/libs/go/grpcauth"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 	registryauth "github.com/whale-net/everything/tools/app_registry/server/auth"
+	"github.com/whale-net/everything/tools/app_registry/server/githubactions"
 	"github.com/whale-net/everything/tools/app_registry/server/repository/fake"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -45,7 +47,7 @@ func startTestServer(t *testing.T) *grpc.ClientConn {
 		grpc.ChainUnaryInterceptor(unaryInt),
 		grpc.ChainStreamInterceptor(streamInt),
 	)
-	registerServices(grpcServer, fake.New(), nil, nil, "", "", "", "", "", "")
+	registerServices(grpcServer, fake.New(), nil, nil, nil, "", "", "", "", "", "")
 
 	go func() {
 		// Serve returns a non-nil error on Stop()/GracefulStop() too; the
@@ -220,5 +222,33 @@ func TestRegisterServices_HealthCheckServing(t *testing.T) {
 	}
 	if resp.Status != grpc_health_v1.HealthCheckResponse_SERVING {
 		t.Fatalf("expected SERVING, got %v", resp.Status)
+	}
+}
+
+// With the actions:read credential unset the server still registers every
+// service and reports SERVING; only the client's calls fail, with
+// ErrCredentialMissing.
+func TestGitHubActionsCredentialUnset_ServerUnaffected(t *testing.T) {
+	for _, k := range []string{"SERVER_GITHUB_ACTIONS_APP_ID", "SERVER_GITHUB_ACTIONS_APP_INSTALLATION_ID", "SERVER_GITHUB_ACTIONS_APP_PRIVATE_KEY"} {
+		t.Setenv(k, "")
+	}
+	cfg := loadGitHubActionsConfig()
+	if cfg.Configured() {
+		t.Fatalf("config reports configured with every variable unset: %+v", cfg)
+	}
+	if cfg.Owner != "whale-net" || cfg.Repo != "everything" {
+		t.Errorf("owner/repo = %s/%s, want whale-net/everything defaults", cfg.Owner, cfg.Repo)
+	}
+	if _, err := githubactions.New(cfg).RunJobs(context.Background(), 1); !errors.Is(err, githubactions.ErrCredentialMissing) {
+		t.Errorf("RunJobs err = %v, want ErrCredentialMissing", err)
+	}
+
+	conn := startTestServer(t)
+	resp, err := grpc_health_v1.NewHealthClient(conn).Check(context.Background(), &grpc_health_v1.HealthCheckRequest{})
+	if err != nil {
+		t.Fatalf("health check: %v", err)
+	}
+	if resp.GetStatus() != grpc_health_v1.HealthCheckResponse_SERVING {
+		t.Errorf("health = %v, want SERVING", resp.GetStatus())
 	}
 }
