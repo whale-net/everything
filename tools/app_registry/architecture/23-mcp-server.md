@@ -16,7 +16,7 @@ service account, no RabbitMQ connection, and no registry rules of its own.
 | `mcp/server/whoami.go` | `whoami` tool |
 | `mcp/server/release.go` | `get_release` tool |
 | `mcp/server/urlref.go` | `ResolveRef` — turns a pasted web UI URL (`/releases/{id}`, `/promotions/{id}`) into an id; `PageURL` builds the reverse |
-| `mcp/server/trigger_release.go` | `trigger_release` tool (scaffold: input/preview/result types registered; handler not yet implemented) |
+| `mcp/server/trigger_release.go` | `trigger_release` tool |
 
 ## Auth: bearer-token passthrough
 
@@ -68,6 +68,7 @@ from `ToolCallCaller`.
 |---|---|
 | `whoami` | Read-only passthrough check: returns the caller's subject and how many environments `ListEnvironments` returned with their token |
 | `get_release` | Read-only: a release run by id or pasted `/releases/{id}` URL — `GetRelease` plus one `GetBuild` per distinct build for the commit, as the UI page does. Returns per-target state, error detail, build (`/builds/{workflow_run_id}`) and commit links, the server-derived `artifact_id` Promote accepts (a succeeded target without one is marked `nothing_new_to_promote`), the resolved plan, and a run-level `terminal` flag (every target succeeded or failed) |
+| `trigger_release` | Mutating, gated by `confirm.Gate`: `domain` or `apps`/`charts` (exactly one) plus a required `idempotency_key`. Resolves targets with `releasescope.ResolveSelections` — the UI picker's resolver — at the UI's default version selection (patch bump, prod channel). Without `confirmation_token` returns the target list and a token; a confirmed call re-resolves and calls `TriggerRelease` with the key, so a retry returns the original run. An in-flight conflict (`FailedPrecondition`) fails as `already releasing`. Returns `release_run_id` and its `/releases/{id}` URL |
 
 New tools register in `registerTools` and must obtain their context from
 `CallerContext`.
