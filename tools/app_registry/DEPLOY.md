@@ -290,6 +290,55 @@ allows the pod to reach Keycloak before flipping the mode.
 environment in a values override — no `ingress_host` is baked into the
 manifest, deliberately.
 
+### GitHub Actions read credential (optional)
+
+Lets the server show a failed release build's failing job, step and log
+tail. Optional: without it the server boots and records releases normally,
+and the failure-log read reports the credential as missing. Variables are
+in [ENV.md](ENV.md) "GitHub Actions read credential".
+
+1. **Create the App.** GitHub → org Settings → Developer settings → GitHub
+   Apps → New GitHub App. Untick Webhook. Under *Repository permissions*
+   set **Actions: Read-only** and nothing else (Metadata: Read-only is
+   added automatically). Do not reuse the worker's dispatch or writeback
+   App — those hold write permissions this server must not have.
+2. **Note the App ID** from the App's General page →
+   `SERVER_GITHUB_ACTIONS_APP_ID`.
+3. **Generate a private key** (General → Private keys → Generate). Keep the
+   downloaded `.pem`; it is the only copy.
+4. **Install the App** (Install App → the org → *Only select repositories* →
+   the repo named by `RELEASE_GITHUB_REPO_OWNER`/`RELEASE_GITHUB_REPO_NAME`,
+   default `whale-net/everything`). The installation ID is the number at the
+   end of the installation's settings URL
+   (`.../settings/installations/<id>`) →
+   `SERVER_GITHUB_ACTIONS_APP_INSTALLATION_ID`.
+5. **Store the key as a Kubernetes Secret** in the app-registry namespace,
+   created out of band (never committed):
+   `kubectl create secret generic app-registry-github-actions-read -n <namespace> --from-file=private-key=<app>.pem`.
+6. **Deliver it via chart `secretEnv`** on `app-registry-server` in argok8s's
+   own `<env>/values.yaml` — the PEM itself never appears in any values file
+   or in this repo:
+
+   ```yaml
+   apps:
+     app-registry-server:
+       env:
+         SERVER_GITHUB_ACTIONS_APP_ID: "<app id>"
+         SERVER_GITHUB_ACTIONS_APP_INSTALLATION_ID: "<installation id>"
+       secretEnv:
+         - name: SERVER_GITHUB_ACTIONS_APP_PRIVATE_KEY
+           secretName: app-registry-github-actions-read
+           key: private-key
+   ```
+
+   `RELEASE_GITHUB_REPO_OWNER`/`RELEASE_GITHUB_REPO_NAME` default to
+   `whale-net`/`everything`; set them only if the release repo differs.
+7. **Check it.** On startup the server logs `github actions read credential
+   configured` with the owner/repo. A wrong ID or key does not stop the
+   server — it shows up only as "credential invalid or expired" on the
+   failure-log read. To rotate, generate a new key, update the Secret,
+   restart the pod, then delete the old key in GitHub.
+
 ---
 
 ## 4. CI credentials
