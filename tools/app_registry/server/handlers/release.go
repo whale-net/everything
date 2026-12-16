@@ -62,12 +62,19 @@ type ReleaseServer struct {
 	// (initializePublisher, server/main.go) or in tests that don't
 	// construct one.
 	pub events.PublisherInterface
+	// github reads failed runs' jobs and logs for GetReleaseFailureLogs;
+	// nil means no credential is wired.
+	github GitHubActionsReader
 }
 
 // NewReleaseServer constructs a ReleaseServer over repo, starting
 // ReleaseWorkflow executions via temporalClient (see TriggerRelease).
-func NewReleaseServer(repo repository.Registry, temporalClient client.Client, pub events.PublisherInterface) *ReleaseServer {
-	return &ReleaseServer{repo: repo, temporal: temporalClient, pub: pub}
+func NewReleaseServer(repo repository.Registry, temporalClient client.Client, pub events.PublisherInterface, opts ...ReleaseServerOption) *ReleaseServer {
+	s := &ReleaseServer{repo: repo, temporal: temporalClient, pub: pub}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // TriggerRelease dedup-checks the batch against any already-non-terminal
@@ -118,7 +125,7 @@ func NewReleaseServer(repo repository.Registry, temporalClient client.Client, pu
 // follow-up rather than implemented here.
 //
 // With req.idempotency_key set, a call whose key a release_run already
-// holds returns that run's response and starts nothing (migration 035);
+// holds returns that run's response and starts nothing (migration 036);
 // keyless calls take the path above unchanged.
 func (s *ReleaseServer) TriggerRelease(ctx context.Context, req *pb.TriggerReleaseRequest) (*pb.TriggerReleaseResponse, error) {
 	if err := auth.RequirePromoter(ctx, releaseTriggerEnv); err != nil {

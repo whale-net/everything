@@ -1790,3 +1790,25 @@ func sortApps(apps []repository.App) {
 func sortCharts(charts []repository.Chart) {
 	sort.Slice(charts, func(i, j int) bool { return charts[i].FullName() < charts[j].FullName() })
 }
+
+// MaxProdPromotedBuild mirrors postgres: closed rows count.
+func (f promotionFake) MaxProdPromotedBuild(ctx context.Context, targetKey string) (int64, bool, error) {
+	var max int64
+	found := false
+	for _, p := range f.r.state.Promotions {
+		if p.TargetKey != targetKey || p.EnvironmentKey != "prod" {
+			continue
+		}
+		fp, ok := f.r.state.Firmware[p.ArtifactID]
+		if !ok {
+			continue
+		}
+		if !found || fp.BuildNumber > max {
+			max, found = fp.BuildNumber, true
+		}
+	}
+	return max, found, nil
+}
+
+// LockTargetKey is a no-op: the fake serializes all access under r.mu.
+func (f promotionFake) LockTargetKey(ctx context.Context, targetKey string) error { return nil }

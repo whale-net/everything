@@ -1002,14 +1002,12 @@ func TestTrigger_DevChannelWithoutFirmware_NeverSendsDev(t *testing.T) {
 	}
 }
 
-func TestTrigger_DraftShowsChannelControlOnlyWithFirmware(t *testing.T) {
-	_, w := triggerWithChannel(t, url.Values{"target": {"app:leaflab-sensorboard"}})
-	if !strings.Contains(w.Body.String(), `name="channel"`) || !strings.Contains(w.Body.String(), "not signed or recorded") {
-		t.Errorf("expected channel control with plain copy; body = %s", w.Body.String())
-	}
-	_, w = triggerWithChannel(t, url.Values{"target": {"app:platform-worker"}})
-	if strings.Contains(w.Body.String(), `name="channel"`) {
-		t.Error("channel control shown without a firmware target")
+func TestTrigger_DraftRendersNoChannelControl(t *testing.T) {
+	for _, tgt := range []string{"app:leaflab-sensorboard", "app:platform-worker"} {
+		_, w := triggerWithChannel(t, url.Values{"target": {tgt}})
+		if strings.Contains(w.Body.String(), `name="channel"`) || strings.Contains(w.Body.String(), "Firmware channel") {
+			t.Errorf("%s: channel control rendered", tgt)
+		}
 	}
 }
 

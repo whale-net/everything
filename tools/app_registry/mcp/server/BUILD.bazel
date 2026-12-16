@@ -5,7 +5,10 @@ go_library(
     srcs = [
         "auth.go",
         "client.go",
+        "promote.go",
+        "promotion.go",
         "release.go",
+        "rollback.go",
         "server.go",
         "trigger_release.go",
         "urlref.go",
@@ -32,7 +35,10 @@ go_library(
 go_test(
     name = "server_test",
     srcs = [
+        "promote_test.go",
+        "promotion_test.go",
         "release_test.go",
+        "rollback_test.go",
         "server_test.go",
         "trigger_release_test.go",
     ],

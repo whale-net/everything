@@ -238,7 +238,7 @@ func TestMigration_ReleaseRunIdempotencyKey(t *testing.T) {
 	if err != nil || latest == 0 {
 		t.Fatalf("LatestVersion = %d, %v", latest, err)
 	}
-	const subject = 35
+	const subject = 36
 	if err := runner.Migrate(subject - 1); err != nil {
 		t.Fatalf("Migrate(%d): %v", subject-1, err)
 	}

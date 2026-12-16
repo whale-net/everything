@@ -34,9 +34,11 @@ type fakeGitHub struct {
 	// jobsStatus / logStatus override the 200 response when non-zero.
 	jobsStatus int
 	logStatus  int
-	jobsPages  [][]map[string]any
-	totalJobs  int
-	log        string
+	// logHeader is set on the log response before logStatus is written.
+	logHeader map[string]string
+	jobsPages [][]map[string]any
+	totalJobs int
+	log       string
 	// rejectToken makes data endpoints answer 401 regardless of token.
 	rejectToken bool
 }
@@ -76,6 +78,9 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/logs") {
+			for k, v := range f.logHeader {
+				w.Header().Set(k, v)
+			}
 			if f.logStatus != 0 {
 				w.WriteHeader(f.logStatus)
 				return
@@ -237,6 +242,20 @@ func TestTypedErrors(t *testing.T) {
 		{"data 403 invalid", func(f *fakeGitHub) { f.logStatus = http.StatusForbidden }, callJobLog, ErrCredentialInvalid},
 		{"mint 401 invalid", func(f *fakeGitHub) { f.mintStatus = http.StatusUnauthorized }, callRunJobs, ErrCredentialInvalid},
 		{"mint 404 invalid", func(f *fakeGitHub) { f.mintStatus = http.StatusNotFound }, callJobLog, ErrCredentialInvalid},
+		{"log 429 rate limited", func(f *fakeGitHub) { f.logStatus = http.StatusTooManyRequests }, callJobLog, ErrRateLimited},
+		{"log 403 remaining 0 rate limited", func(f *fakeGitHub) {
+			f.logStatus = http.StatusForbidden
+			f.logHeader = map[string]string{"X-RateLimit-Remaining": "0"}
+		}, callJobLog, ErrRateLimited},
+		{"log 403 retry-after rate limited", func(f *fakeGitHub) {
+			f.logStatus = http.StatusForbidden
+			f.logHeader = map[string]string{"Retry-After": "60"}
+		}, callJobLog, ErrRateLimited},
+		{"log 403 remaining nonzero invalid", func(f *fakeGitHub) {
+			f.logStatus = http.StatusForbidden
+			f.logHeader = map[string]string{"X-RateLimit-Remaining": "4999"}
+		}, callJobLog, ErrCredentialInvalid},
+		{"mint 429 rate limited", func(f *fakeGitHub) { f.mintStatus = http.StatusTooManyRequests }, callRunJobs, ErrRateLimited},
 		{"mint 503 unreachable", func(f *fakeGitHub) { f.mintStatus = http.StatusServiceUnavailable }, callJobLog, ErrUnreachable},
 	}
 	for _, tt := range tests {
