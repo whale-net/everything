@@ -429,6 +429,34 @@ the registry.
 | `MCP_PUBLIC_URL` | *(unset)* | Externally reachable MCP URL; when set, RFC 9728 metadata is served at `/.well-known/oauth-protected-resource`. Unset logs a warning and clients cannot discover OAuth |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | *(Helm-injected)* | OTLP collector for traces and logs (`libs/go/logging`); disable with `OTEL_SDK_DISABLED`, never in code |
 
+Deployed values: `OIDC_ISSUER=https://<keycloak>/realms/whalenet`,
+`OIDC_CLIENT_ID=app-registry-mcp`, `MCP_PUBLIC_URL` = the env's MCP ingress
+URL (the Keycloak client and its two audience mappers are in
+[DEPLOY.md](DEPLOY.md) "The MCP client").
+
+### Plugin entries (Claude Code / AGY)
+
+The `app-registry` plugin wires two streamable-HTTP entries, alongside the
+Postgres MCP servers below:
+
+| Server | URL |
+|---|---|
+| `app-registry-mcp-dev` | `https://dev-mcp.app-registry.whalenet.dev` |
+| `app-registry-mcp-prod` | `https://mcp.app-registry.whalenet.app` |
+
+`.mcp.json` (Claude Code) pins `oauth: {clientId: app-registry-mcp,
+callbackPort: 8766}`; `mcp_config.json` (AGY) carries `serverUrl` only. No
+secret is committed: Claude Code runs the PKCE login against the realm the
+MCP advertises. These hosts are the intended ingress names; the MCP has no
+chart/ingress yet, so the entries fail to connect until it is deployed with a
+matching `ingress_host`.
+
+**No Tilt entry.** The MCP has no unauthenticated mode (it always verifies
+the inbound token against `OIDC_ISSUER`), Tilt has no Keycloak, and Tilt's
+API runs `GRPC_AUTH_MODE=none`, so a local MCP could never show the registry
+accepting or denying a real token. Exercise it against dev, or run it by hand
+against a real realm (README "MCP server").
+
 ## Local Development (Tilt)
 
 ```bash
