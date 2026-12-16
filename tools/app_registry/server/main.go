@@ -80,7 +80,7 @@ func run() error {
 	} else {
 		logger.Info("SERVER_GITHUB_ACTIONS_APP_ID not set; failure-log reads will report the credential as missing")
 	}
-	_ = githubactions.New(githubActionsCfg)
+	githubActionsClient := githubactions.New(githubActionsCfg)
 
 	// Initialize database pool (reads PG_DATABASE_URL)
 	logger.Info("connecting to database")
@@ -140,7 +140,7 @@ func run() error {
 
 	publisher := initializePublisher(ctx, logger)
 
-	healthServer := registerServices(grpcServer, repo, temporalClient, publisher, releaseToolsS3Bucket, releaseToolsS3Endpoint, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey)
+	healthServer := registerServices(grpcServer, repo, temporalClient, publisher, githubActionsClient, releaseToolsS3Bucket, releaseToolsS3Endpoint, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey)
 
 	if releaseToolsS3Bucket != "" && releaseToolsS3PublicEndpoint != "" {
 		sweeper, err := handlers.NewS3BlobSweeper(ctx, repo, releaseToolsS3Bucket, releaseToolsS3Endpoint, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey)
@@ -188,7 +188,7 @@ func run() error {
 // real database or gRPC auth setup required — see main_test.go, which passes
 // a fake repository.Registry (and a nil temporalClient -- see
 // handlers.ReleaseServer's temporal field doc comment).
-func registerServices(grpcServer *grpc.Server, repo repository.Registry, temporalClient client.Client, publisher events.PublisherInterface, releaseToolsS3Bucket, releaseToolsS3Endpoint, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey string) *health.Server {
+func registerServices(grpcServer *grpc.Server, repo repository.Registry, temporalClient client.Client, publisher events.PublisherInterface, githubActionsClient handlers.GitHubActionsReader, releaseToolsS3Bucket, releaseToolsS3Endpoint, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey string) *health.Server {
 	// AppRegistry and ArtifactRegistry are real as of AR-2a (AllocateVersion
 	// stays Unimplemented — that's AR-5). EnvironmentRegistry is real as of
 	// AR-3b. PromotionRegistry is real as of AR-3c. ReleaseRegistry is real
@@ -199,7 +199,7 @@ func registerServices(grpcServer *grpc.Server, repo repository.Registry, tempora
 	pb.RegisterArtifactRegistryServer(grpcServer, handlers.NewArtifactServer(repo, handlers.WithReleaseToolsS3(releaseToolsS3Bucket, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey), handlers.WithReleaseToolsS3Endpoint(releaseToolsS3Endpoint)))
 	pb.RegisterPromotionRegistryServer(grpcServer, handlers.NewPromotionServer(repo, temporalClient, publisher))
 	pb.RegisterEnvironmentRegistryServer(grpcServer, handlers.NewEnvironmentServer(repo))
-	pb.RegisterReleaseRegistryServer(grpcServer, handlers.NewReleaseServer(repo, temporalClient, publisher))
+	pb.RegisterReleaseRegistryServer(grpcServer, handlers.NewReleaseServer(repo, temporalClient, publisher, handlers.WithGitHubActions(githubActionsClient)))
 
 	// Health check — reports SERVING once the process is up. AR-1 has no
 	// downstream dependency to gate on beyond the DB pool, which is already

@@ -220,3 +220,56 @@ message ReportTargetProgressResponse {
   // finished), never an error.
   bool signaled = 1;
 }
+
+// FailureLogUnavailableReason says why a failed build's log tail could not
+// be returned.
+enum FailureLogUnavailableReason {
+  FAILURE_LOG_UNAVAILABLE_REASON_UNSPECIFIED = 0;
+  // GitHub no longer holds the run's or job's logs.
+  FAILURE_LOG_UNAVAILABLE_REASON_LOGS_EXPIRED = 1;
+  // No GitHub Actions run was recorded for the release run.
+  FAILURE_LOG_UNAVAILABLE_REASON_BUILD_NEVER_STARTED = 2;
+  // GitHub could not be reached, returned a server error, or rate-limited
+  // the read (unavailable_detail says which).
+  FAILURE_LOG_UNAVAILABLE_REASON_GITHUB_UNREACHABLE = 3;
+  // The server's actions:read credential is unset, invalid or expired.
+  FAILURE_LOG_UNAVAILABLE_REASON_CREDENTIAL_MISSING_OR_EXPIRED = 4;
+  // The GitHub build succeeded and the target failed afterwards (publish,
+  // record); see the target's error_detail.
+  FAILURE_LOG_UNAVAILABLE_REASON_FAILED_AFTER_BUILD = 5;
+}
+
+// FailureLogTarget is one failed target covered by a ReleaseFailureLog.
+message FailureLogTarget {
+  string owner_full_name = 1;
+  ArtifactKind kind = 2;
+  // The target's recorded error detail (release_run_target.error_detail).
+  string error_detail = 3;
+}
+
+// ReleaseFailureLog is one failed build's result, shared by every target in
+// `targets`. Either the job/step/log_tail fields are set, or
+// unavailable_reason is.
+message ReleaseFailureLog {
+  repeated FailureLogTarget targets = 1;
+  // Link to the GitHub Actions run; set whenever one was recorded.
+  string github_actions_url = 2;
+  string failing_job_name = 3;
+  string failing_step_name = 4;
+  // Last 200 lines of the failing step's log (all of it if shorter).
+  string log_tail = 5;
+  FailureLogUnavailableReason unavailable_reason = 6;
+  // Human-readable elaboration of unavailable_reason (e.g. "rate limited",
+  // or a pointer to the target's error_detail for FAILED_AFTER_BUILD).
+  string unavailable_detail = 7;
+}
+
+message GetReleaseFailureLogsRequest {
+  string release_run_id = 1;
+}
+
+message GetReleaseFailureLogsResponse {
+  string release_run_id = 1;
+  // One entry per failed build; empty when no target failed.
+  repeated ReleaseFailureLog failures = 2;
+}

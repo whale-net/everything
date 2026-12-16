@@ -96,9 +96,9 @@ nothing else.
 
 All three are optional. Leave all unset and the server starts, passes
 readiness and serves every recording RPC normally; only the failure-log
-read reports the credential as missing. Setting some but not all three, a
-malformed key, or a key GitHub rejects likewise fails only that read
-("invalid or expired"), never startup.
+read (`ReleaseRegistry.GetReleaseFailureLogs`) reports the credential as
+missing. Setting some but not all three, a malformed key, or a key GitHub
+rejects likewise fails only that read ("invalid or expired"), never startup.
 
 | Variable | Default | Description |
 |----------|---------|--------------|
