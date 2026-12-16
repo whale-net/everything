@@ -284,3 +284,30 @@ Concretely:
   workflow — a resume, not a blind retry, since every already-`published`
   child's recording calls replay idempotently rather than re-executing.
 
+
+## Failure logs: `GetReleaseFailureLogs`
+
+`ReleaseRegistry.GetReleaseFailureLogs(release_run_id)`
+(`server/handlers/release_failure_logs.go`) is the one read the release run
+page and the MCP tool both show for a failed release run. It is read-only
+and anonymous, like `GetRelease`; only the server holds the `actions:read`
+credential it uses (`server/githubactions`, see ENV.md).
+
+- Only `failed` targets are covered; a run with none returns no entries.
+- The release run's recorded `build_ref_run_id` is the GitHub run read. Its
+  failed jobs (`failure`/`timed_out`, then `cancelled`) are listed; a target
+  goes to the matrix job naming it (`Build Firmware (<owner_full_name>)`),
+  otherwise to the first non-matrix failed job. Targets sharing a job share
+  one entry.
+- Per job: job name, first failed step's name, and the last 200 lines of
+  that step's section of the job log -- from the last `##[group]Run` header
+  before the last `##[error]` line through that line, timestamps stripped
+  (the whole log if there is no error marker).
+- Otherwise the entry carries an `unavailable_reason`, never an RPC error:
+  `BUILD_NEVER_STARTED` (no run recorded, or the run has no jobs),
+  `CREDENTIAL_MISSING_OR_EXPIRED` (unset, malformed or rejected credential),
+  `LOGS_EXPIRED` (GitHub 404/410), `GITHUB_UNREACHABLE` (network, 5xx, or
+  rate limiting -- `unavailable_detail` is `rate limited` for a 429 or a 403
+  with `x-ratelimit-remaining: 0`/`Retry-After`), and `FAILED_AFTER_BUILD`
+  (no GitHub job failed; read each target's `error_detail`). The GitHub
+  Actions URL is set on every entry whenever a run was recorded.

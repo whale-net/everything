@@ -62,12 +62,19 @@ type ReleaseServer struct {
 	// (initializePublisher, server/main.go) or in tests that don't
 	// construct one.
 	pub events.PublisherInterface
+	// github reads failed runs' jobs and logs for GetReleaseFailureLogs;
+	// nil means no credential is wired.
+	github GitHubActionsReader
 }
 
 // NewReleaseServer constructs a ReleaseServer over repo, starting
 // ReleaseWorkflow executions via temporalClient (see TriggerRelease).
-func NewReleaseServer(repo repository.Registry, temporalClient client.Client, pub events.PublisherInterface) *ReleaseServer {
-	return &ReleaseServer{repo: repo, temporal: temporalClient, pub: pub}
+func NewReleaseServer(repo repository.Registry, temporalClient client.Client, pub events.PublisherInterface, opts ...ReleaseServerOption) *ReleaseServer {
+	s := &ReleaseServer{repo: repo, temporal: temporalClient, pub: pub}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // TriggerRelease dedup-checks the batch against any already-non-terminal

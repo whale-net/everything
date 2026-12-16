@@ -57,6 +57,9 @@ var (
 	ErrLogsExpired = errors.New("github actions logs expired")
 	// ErrUnreachable: GitHub could not be reached or returned a server error.
 	ErrUnreachable = errors.New("github unreachable")
+	// ErrRateLimited: GitHub rate-limited the request (429, or 403 with
+	// x-ratelimit-remaining: 0 or Retry-After).
+	ErrRateLimited = errors.New("github rate limited")
 )
 
 // Step is one step of a workflow job.
@@ -193,18 +196,34 @@ func (c *Client) get(ctx context.Context, path string) (*http.Response, error) {
 		c.token = ""
 		c.mu.Unlock()
 	}
-	return nil, statusError(resp.StatusCode)
+	return nil, statusError(resp)
 }
 
-// statusError maps a GitHub API response status to a typed error.
-func statusError(code int) error {
+// statusError maps a non-2xx GitHub API response to a typed error.
+func statusError(resp *http.Response) error {
+	code := resp.StatusCode
 	switch {
+	case isRateLimited(resp):
+		return fmt.Errorf("%w: status %d", ErrRateLimited, code)
 	case code == http.StatusNotFound || code == http.StatusGone:
 		return fmt.Errorf("%w: status %d", ErrLogsExpired, code)
 	case code == http.StatusUnauthorized || code == http.StatusForbidden:
 		return fmt.Errorf("%w: status %d", ErrCredentialInvalid, code)
 	default:
 		return fmt.Errorf("%w: status %d", ErrUnreachable, code)
+	}
+}
+
+// isRateLimited reports whether resp is GitHub's primary or secondary rate
+// limit response rather than a permission denial.
+func isRateLimited(resp *http.Response) bool {
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests:
+		return true
+	case http.StatusForbidden:
+		return resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""
+	default:
+		return false
 	}
 }
 
@@ -246,6 +265,8 @@ func (c *Client) installationToken(ctx context.Context) (string, error) {
 	defer resp.Body.Close() //nolint:errcheck
 	switch {
 	case resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusOK:
+	case isRateLimited(resp):
+		return "", fmt.Errorf("mint installation token: %w: status %d", ErrRateLimited, resp.StatusCode)
 	case resp.StatusCode >= 500:
 		return "", fmt.Errorf("mint installation token: %w: status %d", ErrUnreachable, resp.StatusCode)
 	default:
