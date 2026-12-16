@@ -55,13 +55,20 @@ Define two reusable subagent types once per conversation via `define_subagent`:
    invoke `lookup_skill` on `krill-implement` with `<milestone-id>` (plus
    `--max-subagents <N>` if given), let it finish, then report back *only*
    whether every task reached `Done` and, per task, its id, branch, and PR
-   number/URL (`<plan-branches>`). Keep this `{task → branch → PR}` list for
-   step 6. If tasks remain blocked, surface it to the user and stop.
+   number/URL. Keep this `{task → branch → PR}` list for
+   step 6. Never dispatch a second implement runner while one is still
+   running or may be: confirm the earlier one is stopped first, then the new
+   one resumes from the milestone's on-disk ledger (`CONVENTIONS.md`
+   "Integration state on disk"). If its report has a `BLOCKING` list (a
+   `Done` task with no PR, or an unmerged one), the phase is unfinished:
+   re-dispatch it to drain, and surface it to the user if the same task is
+   still listed after that. If tasks remain blocked, surface it to the user
+   and stop.
 
 4. **Validate phase (subagent).** Dispatch a fresh `krill-phase-runner`:
    invoke `lookup_skill` on `krill-validate` with `<milestone-id>`, let it
    finish, then report back *only*:
-   - **Clean pass:** the finalized `<plan-branches>` (branch → PR number/URL, all merged).
+   - **Clean pass:** the final task list (branch → PR number/URL, all merged).
    - **Findings:** the new follow-up task ids `validate` had `planner` create.
 
 5. **Loop control.** Clean pass → step 6. Findings → increment the iteration
