@@ -2347,7 +2347,7 @@ func TestRecordArtifact_BinaryAndFirmwareKinds(t *testing.T) {
 		Digest:        "sha256:firmware-test-digest-456",
 		Version:       "v0.1.0",
 		BuildID:       buildID,
-		Promotability: repository.PromotabilityNotPromotable,
+		Promotability: repository.PromotabilityPromotable,
 	}
 	if _, err := reg.Artifacts().BeginPublish(ctx, fwArt.Kind, fwArt.AppID, fwArt.Version, fwArt.BuildID, fwArt.Repository, repository.VersionSourceTag); err != nil {
 		t.Fatalf("BeginPublish firmware: %v", err)
@@ -2362,8 +2362,8 @@ func TestRecordArtifact_BinaryAndFirmwareKinds(t *testing.T) {
 	if recordedFw.Kind != repository.ArtifactKindFirmware {
 		t.Errorf("got kind %v, want %v", recordedFw.Kind, repository.ArtifactKindFirmware)
 	}
-	if recordedFw.Promotability != repository.PromotabilityNotPromotable {
-		t.Errorf("got promotability %v, want %v", recordedFw.Promotability, repository.PromotabilityNotPromotable)
+	if recordedFw.Promotability != repository.PromotabilityPromotable {
+		t.Errorf("got promotability %v, want %v", recordedFw.Promotability, repository.PromotabilityPromotable)
 	}
 
 	// Record binary artifact for an app with deploy_unit = "image" (promotable binary tool)
