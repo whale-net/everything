@@ -16,6 +16,10 @@ func mapRepoErr(err error) error {
 	if err == nil {
 		return nil
 	}
+	// Handler-raised statuses (e.g. the firmware ratchet) pass through intact.
+	if st, ok := status.FromError(err); ok {
+		return st.Err()
+	}
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		return status.Error(codes.NotFound, err.Error())
