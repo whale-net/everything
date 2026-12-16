@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -1105,5 +1106,45 @@ func TestPromote_FirmwarePickerUsesListFirmwareArtifacts(t *testing.T) {
 	code, body := getPromote(t, app, "leaflab/sensor", "firmware", "dev")
 	if code != http.StatusOK || art.calls != 1 || !strings.Contains(body, "fw-art-7") {
 		t.Fatalf("code=%d calls=%d body=%s", code, art.calls, body)
+	}
+}
+
+// pagedFirmwareClient serves 60 builds in pages of 50, ascending.
+type pagedFirmwareClient struct {
+	*fakeArtifactClient
+	calls int
+}
+
+func (f *pagedFirmwareClient) ListFirmwareArtifacts(ctx context.Context, in *pb.ListFirmwareArtifactsRequest, opts ...grpc.CallOption) (*pb.ListFirmwareArtifactsResponse, error) {
+	f.calls++
+	lo, hi, next := 1, 50, "p2"
+	if in.GetPageToken() == "p2" {
+		lo, hi, next = 51, 60, ""
+	}
+	resp := &pb.ListFirmwareArtifactsResponse{NextPageToken: next}
+	for n := lo; n <= hi; n++ {
+		resp.Firmware = append(resp.Firmware, &pb.FirmwareArtifact{
+			Artifact:    &pb.Artifact{ArtifactId: fmt.Sprintf("fw-art-%d", n), Version: fmt.Sprintf("b%d", n)},
+			BuildNumber: int64(n),
+		})
+	}
+	return resp, nil
+}
+
+func TestPromote_FirmwarePickerIncludesNewestBeyondFirstPage(t *testing.T) {
+	art := &pagedFirmwareClient{fakeArtifactClient: &fakeArtifactClient{}}
+	app := newPromoteTestApp(&fakeEnvironmentClient{}, art, &fakePromotionClient{})
+	code, body := getPromote(t, app, "leaflab/sensor", "firmware", "dev")
+	if code != http.StatusOK || art.calls != 2 || !strings.Contains(body, "fw-art-60") {
+		t.Fatalf("code=%d calls=%d newest missing", code, art.calls)
+	}
+}
+
+func TestFirmwareHistory_IncludesNewestBeyondFirstPage(t *testing.T) {
+	art := &pagedFirmwareClient{fakeArtifactClient: &fakeArtifactClient{}}
+	app := &App{registry: &RegistryClient{Artifact: art, Promotion: &fakeFirmwarePromoClient{}}}
+	rows, err := app.buildFirmwareRows(context.Background(), "leaflab/sensor")
+	if err != nil || len(rows) != 60 {
+		t.Fatalf("err=%v rows=%d", err, len(rows))
 	}
 }
