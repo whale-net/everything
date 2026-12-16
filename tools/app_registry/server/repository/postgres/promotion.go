@@ -246,20 +246,20 @@ func (r *promotionRepo) RecordEvent(ctx context.Context, e repository.PromotionE
 		e.OccurredAt = time.Now().UTC()
 	}
 	if _, err := r.ex.Exec(ctx, `
-		INSERT INTO promotion_event (event_id, promotion_id, action, actor, reason, temporal_workflow_id, temporal_run_id, occurred_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		e.EventID, e.PromotionID, string(e.Action), e.Actor, e.Reason, e.TemporalWorkflowID, e.TemporalRunID, e.OccurredAt); err != nil {
+		INSERT INTO promotion_event (event_id, promotion_id, action, actor, reason, temporal_workflow_id, temporal_run_id, occurred_at, acknowledge_anti_rollback, acknowledged_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		e.EventID, e.PromotionID, string(e.Action), e.Actor, e.Reason, e.TemporalWorkflowID, e.TemporalRunID, e.OccurredAt, e.AcknowledgeAntiRollback, e.AcknowledgedBy); err != nil {
 		return nil, fmt.Errorf("record promotion event for %s: %w", e.PromotionID, err)
 	}
 	return &e, nil
 }
 
-const promotionEventColumns = `pe.event_id, pe.promotion_id, pe.action, pe.actor, pe.reason, pe.temporal_workflow_id, pe.temporal_run_id, pe.occurred_at`
+const promotionEventColumns = `pe.event_id, pe.promotion_id, pe.action, pe.actor, pe.reason, pe.temporal_workflow_id, pe.temporal_run_id, pe.occurred_at, pe.acknowledge_anti_rollback, pe.acknowledged_by`
 
 func scanPromotionEvent(row pgx.Row) (repository.PromotionEvent, error) {
 	var e repository.PromotionEvent
 	var action string
-	if err := row.Scan(&e.EventID, &e.PromotionID, &action, &e.Actor, &e.Reason, &e.TemporalWorkflowID, &e.TemporalRunID, &e.OccurredAt); err != nil {
+	if err := row.Scan(&e.EventID, &e.PromotionID, &action, &e.Actor, &e.Reason, &e.TemporalWorkflowID, &e.TemporalRunID, &e.OccurredAt, &e.AcknowledgeAntiRollback, &e.AcknowledgedBy); err != nil {
 		return repository.PromotionEvent{}, err
 	}
 	e.Action = repository.PromotionAction(action)
@@ -352,4 +352,30 @@ func (r *promotionRepo) ListEvents(ctx context.Context, filter repository.Promot
 		out = out[:pageSize]
 	}
 	return out, nextPageToken, nil
+}
+
+// MaxProdPromotedBuild implements repository.PromotionRepository; history
+// includes closed rows so a rolled-back promotion still raises the ratchet.
+func (r *promotionRepo) MaxProdPromotedBuild(ctx context.Context, targetKey string) (int64, bool, error) {
+	var max *int64
+	if err := r.ex.QueryRow(ctx, `
+		SELECT MAX(fp.build_number)
+		FROM promotion p
+		JOIN environment e ON e.environment_id = p.environment_id
+		JOIN firmware_provenance fp ON fp.artifact_id = p.artifact_id
+		WHERE p.target_key = $1 AND e.key = 'prod'`, targetKey).Scan(&max); err != nil {
+		return 0, false, fmt.Errorf("max prod promoted build for %s: %w", targetKey, err)
+	}
+	if max == nil {
+		return 0, false, nil
+	}
+	return *max, true, nil
+}
+
+// LockTargetKey implements repository.PromotionRepository.
+func (r *promotionRepo) LockTargetKey(ctx context.Context, targetKey string) error {
+	if _, err := r.ex.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, targetKey); err != nil {
+		return fmt.Errorf("lock target key %s: %w", targetKey, err)
+	}
+	return nil
 }

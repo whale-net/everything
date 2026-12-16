@@ -78,6 +78,10 @@ message TriggerReleaseRequest {
   // only. Not interpreted here; see ReleaseTargetInput's doc comment.
   string requested_scope = 1;
   repeated ReleaseTargetInput targets = 2;
+  // Optional dedup key: a repeat trigger with the same key returns the
+  // original run's response instead of starting a new release. Unset keeps
+  // the keyless behavior.
+  optional string idempotency_key = 3;
 }
 
 message TriggerReleaseResponse {
@@ -100,6 +104,9 @@ message ReleaseRunTarget {
   int64 state_changed_at = 4;
   string build_id = 5;
   string error_detail = 6;
+  // Server-derived identity of the artifact this target published, in the
+  // form PromoteRequest.artifact_id accepts. Empty when nothing was published.
+  string artifact_id = 7;
 }
 
 message GetReleaseRequest {

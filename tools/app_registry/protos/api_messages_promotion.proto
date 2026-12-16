@@ -52,6 +52,10 @@ message PromoteResponse {
 
   bool dry_run = 5;
   bool already_promoted = 6;
+
+  // Set when a firmware promotion targets a build below the environment's
+  // anti-rollback ratchet; names the ratchet build N. Empty otherwise.
+  string below_ratchet_warning = 7;
 }
 
 // RollbackRequest is sugar over Promote: it re-promotes whatever was
@@ -64,6 +68,9 @@ message RollbackRequest {
   string reason = 4;
   bool dry_run = 5;
   string idempotency_key = 6;
+
+  // Required to roll firmware back below the anti-rollback ratchet.
+  bool acknowledge_anti_rollback = 7;
 }
 
 message RollbackResponse {

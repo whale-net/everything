@@ -236,7 +236,7 @@ func TestActivities_VerifyPublished_NoExpectedVersionEntry_FallsBackToPresenceCh
 // TestActivities_VerifyPublished_CLIBinaryTarget_LooksUpUnderBinaryKind is a
 // regression test for a real prod incident: release_run_target rows for
 // tools-app-registry/tools-release_helper_go always carry Kind
-// ArtifactKindImage (ui/release_scope.go's targetsFromAppsAndCharts tags
+// ArtifactKindImage (releasescope's targetsFromAppsAndCharts tags
 // every app target IMAGE at the TriggerRelease layer, regardless of
 // AppType -- these two are app_type "cli"), but recordCLIBinaryArtifact
 // (finalize.go) actually records their published artifact under

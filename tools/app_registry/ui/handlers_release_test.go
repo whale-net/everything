@@ -39,9 +39,9 @@ func newReleaseStatusTestHub() *htmxsse.Hub {
 // --- fakes ------------------------------------------------------------
 
 // releaseAppClient is a minimal stand-in for pb.AppRegistryClient, feeding
-// resolveReleaseScope (release_scope.go) a single-app catalog so scope
-// resolution in these tests is deterministic without exercising every case
-// release_scope_test.go already covers.
+// releasescope.ResolveScope a single-app catalog so scope resolution in
+// these tests is deterministic without exercising every case
+// releasescope_test.go already covers.
 type releaseAppClient struct {
 	pb.AppRegistryClient
 	apps   []*pb.App
@@ -858,7 +858,7 @@ func TestHandleReleaseTriggerSubmit_ExplicitModeWithEmptyValue_RejectedBeforeCal
 }
 
 // A "domain:" picker token must resolve to every app/chart under that
-// domain, mirroring resolveReleaseScope's single-domain-name behavior.
+// domain, mirroring releasescope.ResolveScope's single-domain-name behavior.
 func TestHandleReleaseTriggerSubmit_PickerDomainToken_ResolvesEverythingUnderIt(t *testing.T) {
 	rel := &fakeReleaseClient{triggerResp: &pb.TriggerReleaseResponse{ReleaseRunId: "run-1"}}
 	app := &App{registry: &RegistryClient{
@@ -1017,14 +1017,12 @@ func TestTrigger_DevChannelWithoutFirmware_NeverSendsDev(t *testing.T) {
 	}
 }
 
-func TestTrigger_DraftShowsChannelControlOnlyWithFirmware(t *testing.T) {
-	_, w := triggerWithChannel(t, url.Values{"target": {"app:leaflab-sensorboard"}})
-	if !strings.Contains(w.Body.String(), `name="channel"`) || !strings.Contains(w.Body.String(), "not signed or recorded") {
-		t.Errorf("expected channel control with plain copy; body = %s", w.Body.String())
-	}
-	_, w = triggerWithChannel(t, url.Values{"target": {"app:platform-worker"}})
-	if strings.Contains(w.Body.String(), `name="channel"`) {
-		t.Error("channel control shown without a firmware target")
+func TestTrigger_DraftRendersNoChannelControl(t *testing.T) {
+	for _, tgt := range []string{"app:leaflab-sensorboard", "app:platform-worker"} {
+		_, w := triggerWithChannel(t, url.Values{"target": {tgt}})
+		if strings.Contains(w.Body.String(), `name="channel"`) || strings.Contains(w.Body.String(), "Firmware channel") {
+			t.Errorf("%s: channel control rendered", tgt)
+		}
 	}
 }
 

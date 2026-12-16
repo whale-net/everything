@@ -176,6 +176,18 @@ adopt from. There is no scope in this plan (#629) that reintroduces it —
 if screen 52 is picked up, it is a new issue, not an extension of screen
 40.
 
+## Promotion consequence report
+
+The Promotion Details page (`/promotions/{id}`) renders a "Consequence"
+card above the request/writeback/sync history: artifact, environment,
+from/to version and the registry's promotion outcome (pending, synced
+healthy, sync failed). It comes from `//tools/app_registry/consequence`'s
+`Summarize`, a pure function over the same `GetPromotionDetails` read the
+page already makes; the MCP consequence-report tool uses the same function,
+so both surfaces show identical values. The card sits inside
+`PromotionDetailsBody`, so it live-updates on the existing promotion SSE
+push. It only observes: nothing acts on the outcome it reports.
+
 ## Design system
 
 See `ui/README.md`'s "Design system" and "Styling" sections for the badge
@@ -199,13 +211,11 @@ app-registry composes them.
 
 ## Release trigger: firmware channel
 
-The Draft step of `/releases/trigger` shows a prod (default) / dev channel
-choice only when a resolved target is an app with `AppType == "firmware"`
-(the UI sends IMAGE for every app; the server normalizes to FIRMWARE). Dev is
-set on `ReleaseTargetInput.dev` for firmware targets only; the server rejects
-dev elsewhere. Dev builds are not signed or recorded. The run response has no
-channel field, so Retry reads `resolved_plan_json` (`firmware[].dev`) and
-re-posts `channel=dev` through the legacy scope path, preserving dev.
+The Draft step of `/releases/trigger` no longer offers a channel control; new
+releases are always prod and the UI sends no `dev`. Only Retry of a legacy
+dev run re-posts `channel=dev` (read from `resolved_plan_json`
+`firmware[].dev`), carried as a hidden input. The `dev` column/field stays
+readable.
 
 ## Release run: build failure logs
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 	"github.com/whale-net/everything/tools/app_registry/server/auth"
@@ -50,8 +51,8 @@ func validateFirmwareRequest(req *pb.RecordFirmwareArtifactRequest) error {
 	case req.StorageKey == "":
 		return missing("storage_key")
 	}
-	if strings.EqualFold(req.Channel, "dev") {
-		return status.Errorf(codes.InvalidArgument, "channel %q is not publishable for build %d", req.Channel, b)
+	if req.Channel != "prod" {
+		return status.Errorf(codes.InvalidArgument, "channel %q is not recordable for build %d: only \"prod\" builds enter the registry", req.Channel, b)
 	}
 	return nil
 }
@@ -262,7 +263,7 @@ func (s *ArtifactServer) GetFirmwareArtifact(ctx context.Context, req *pb.GetFir
 	return &pb.GetFirmwareArtifactResponse{Firmware: fw}, nil
 }
 
-// ListFirmwareArtifacts returns prod records of an app numbered above the
+// ListFirmwareArtifacts returns every recorded build of an app numbered above the
 // cursor, ascending by build number. page_token is the last build returned.
 func (s *ArtifactServer) ListFirmwareArtifacts(ctx context.Context, req *pb.ListFirmwareArtifactsRequest) (*pb.ListFirmwareArtifactsResponse, error) {
 	if err := validOwner(req.Owner); err != nil {
@@ -292,23 +293,9 @@ func (s *ArtifactServer) ListFirmwareArtifacts(ctx context.Context, req *pb.List
 	if err != nil {
 		return nil, status.Errorf(codes.NotFound, "app %q not found", req.Owner)
 	}
-	// Dev records are filtered here, so keep fetching until the page (plus one
-	// look-ahead row) is full or the app's builds are exhausted.
-	var recs []repository.FirmwareProvenance
-	for len(recs) <= size {
-		batch, err := s.repo.Artifacts().ListFirmwareProvenanceAfterBuild(ctx, app.AppID, cursor, size+1)
-		if err != nil {
-			return nil, mapRepoErr(err)
-		}
-		for _, p := range batch {
-			if !strings.EqualFold(p.Channel, "dev") {
-				recs = append(recs, p)
-			}
-		}
-		if len(batch) < size+1 {
-			break
-		}
-		cursor = batch[len(batch)-1].BuildNumber
+	recs, err := s.repo.Artifacts().ListFirmwareProvenanceAfterBuild(ctx, app.AppID, cursor, size+1)
+	if err != nil {
+		return nil, mapRepoErr(err)
 	}
 	resp := &pb.ListFirmwareArtifactsResponse{}
 	if len(recs) > size {
@@ -323,4 +310,45 @@ func (s *ArtifactServer) ListFirmwareArtifacts(ctx context.Context, req *pb.List
 		resp.Firmware = append(resp.Firmware, fw)
 	}
 	return resp, nil
+}
+
+// downloadFirmwareTTL bounds how long a DownloadFirmware URL stays valid.
+const downloadFirmwareTTL = 15 * time.Minute
+
+// DownloadFirmware returns a presigned GET for a firmware artifact's stored
+// object, signed against the configured bucket only.
+func (s *ArtifactServer) DownloadFirmware(ctx context.Context, req *pb.DownloadFirmwareRequest) (*pb.DownloadFirmwareResponse, error) {
+	if req.ArtifactId == "" {
+		return nil, status.Error(codes.InvalidArgument, "artifact_id is required")
+	}
+	art, err := s.repo.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{ArtifactID: req.ArtifactId})
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, status.Errorf(codes.NotFound, "artifact %q not found", req.ArtifactId)
+	}
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	if art.Kind != repository.ArtifactKindFirmware {
+		return nil, status.Errorf(codes.InvalidArgument, "artifact %q is not a firmware artifact", req.ArtifactId)
+	}
+	rec, err := s.repo.Artifacts().GetFirmwareProvenanceByArtifactID(ctx, art.ArtifactID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, status.Errorf(codes.NotFound, "firmware record for artifact %q not found", req.ArtifactId)
+	}
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	if s.releaseToolsS3Bucket == "" || rec.StorageBucket != s.releaseToolsS3Bucket {
+		return nil, status.Errorf(codes.FailedPrecondition, "firmware object bucket %q is not the registry's configured release-tools bucket", rec.StorageBucket)
+	}
+	url, err := s.presignReleaseToolsKey(ctx, rec.StorageKey, downloadFirmwareTTL)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.DownloadFirmwareResponse{
+		Url:       url,
+		Sha256:    rec.ImageSHA256,
+		SizeBytes: rec.ImageSize,
+		ExpiresAt: time.Now().Add(downloadFirmwareTTL).Unix(),
+	}, nil
 }

@@ -566,6 +566,10 @@ type PromotionEvent struct {
 	TemporalWorkflowID string
 	TemporalRunID      string
 	OccurredAt         time.Time
+	// AcknowledgeAntiRollback/AcknowledgedBy record an operator's explicit
+	// consent to promote a firmware build below the prod ratchet (migration 035).
+	AcknowledgeAntiRollback bool
+	AcknowledgedBy          string
 }
 
 // PromotionSyncEvent is the append-only ArgoCD sync/health observation log
@@ -954,6 +958,9 @@ type ReleaseRun struct {
 	BuildRefRunID  string
 	BuildRefRunURL string
 	CreatedAt      time.Time
+	// IdempotencyKey is the caller-supplied TriggerRelease dedup key
+	// (migration 036); empty (NULL) for keyless triggers.
+	IdempotencyKey string
 }
 
 // ReleaseRunTarget is one row per target (app or chart) in a ReleaseRun's
