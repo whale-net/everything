@@ -161,9 +161,10 @@ Firmware has no wireframe screen. `pages/firmware.templ` (`handlers_firmware.go`
 is a read-only list per owner app (build, commit, channel, key slot, hardware
 target, image size, trust-anchor marker; an absent trust anchor renders as a
 distinct badge). It is reached by URL and from the Builds screen, not the
-primary nav. Firmware is always `NOT_PROMOTABLE`, so the page has no
-promote or rollback control, and the server rejects a Promote/Rollback of a
-FIRMWARE artifact by naming the kind.
+primary nav. Firmware is promotable (target key `firmware:<domain>/<name>`),
+but this page is read-only and offers no promote or rollback control; promotion
+goes through the generic promote flow, and prod rollbacks below the anti-rollback
+ratchet need an acknowledgement.
 
 ### Screen 52 (Adopt) — not implemented
 

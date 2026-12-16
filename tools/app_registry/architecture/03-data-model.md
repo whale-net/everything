@@ -65,7 +65,8 @@ opaque) or the CAS blob key. `trust_anchor_marker` is opaque and nullable
 `storage_bucket`/`storage_key` locate the stored object using M5's CAS shape:
 bucket is the object-store bucket and key is `blobs/sha256/<64 hex>` of the stored
 bytes (the `blob.digest` hex without the `sha256:` prefix). They are location
-only; `image_sha256` is recorded separately.
+only; `image_sha256` is recorded separately. Firmware promotion pointers live
+in the ordinary promotion table under target key `firmware:<domain>/<name>`.
 
 ## SCD2 on `promotion`
 
