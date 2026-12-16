@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 	"github.com/whale-net/everything/tools/app_registry/ui/components"
+	"github.com/whale-net/everything/tools/app_registry/ui/matrix"
 	"github.com/whale-net/everything/tools/app_registry/ui/pages"
 )
 
@@ -148,6 +150,29 @@ func (app *App) loadRollbackPreview(ctx context.Context, s *pages.RollbackViewSt
 	}
 	s.Target = resp.GetPromotion()
 	s.Current = resp.GetSuperseded()
+	app.markBelowRatchet(ctx, s, owner, kind, envKey)
+}
+
+// markBelowRatchet flags a prod firmware rollback whose target build is under
+// the prod ratchet, so the form demands an explicit acknowledgement. A history
+// lookup failure leaves it unflagged; the server still refuses unacknowledged.
+func (app *App) markBelowRatchet(ctx context.Context, s *pages.RollbackViewState, owner string, kind pb.ArtifactKind, envKey string) {
+	if kind != pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE || envKey != "prod" || s.Target == nil {
+		return
+	}
+	build, ok := matrix.FirmwareBuild(s.Target.GetVersion())
+	if !ok {
+		return
+	}
+	promos, err := app.listPromotionHistory(ctx, owner)
+	if err != nil {
+		log.Printf("ListPromotions(%q) for rollback ratchet failed: %v", owner, err)
+		return
+	}
+	if ratchet := matrix.ProdRatchet(promos); build < ratchet {
+		s.BelowRatchet = true
+		s.RatchetBuild = ratchet
+	}
 }
 
 // handleRollbackSubmit handles the single "Confirm rollback" submit against
@@ -166,6 +191,7 @@ func (app *App) handleRollbackSubmit(w http.ResponseWriter, r *http.Request) {
 	reason := strings.TrimSpace(r.FormValue("reason"))
 	postedIdemKey := r.FormValue("idem_key")
 	postedIntentFP := r.FormValue("intent_fp")
+	ackAntiRollback := r.FormValue("acknowledge_anti_rollback") == "true"
 
 	kind, err := promoteKindFromQuery(kindRaw)
 	if owner == "" || envKey == "" || err != nil {
@@ -178,6 +204,8 @@ func (app *App) handleRollbackSubmit(w http.ResponseWriter, r *http.Request) {
 		Kind:   kindRaw,
 		EnvKey: envKey,
 		Reason: reason,
+
+		AckAntiRollback: ackAntiRollback,
 	}
 
 	envResp, err := app.registry.Environment.GetEnvironment(r.Context(), &pb.GetEnvironmentRequest{Key: envKey})
@@ -227,13 +255,20 @@ func (app *App) handleRollbackSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.BelowRatchet && !ackAntiRollback {
+		s.FormErr = fmt.Sprintf("This rolls prod below the anti-rollback ratchet (build %d). Tick the acknowledgement to proceed.", s.RatchetBuild)
+		app.renderRollback(w, r, user, s)
+		return
+	}
+
 	resp, err := app.registry.Promotion.Rollback(r.Context(), &pb.RollbackRequest{
-		EnvironmentKey: envKey,
-		OwnerFullName:  owner,
-		Kind:           kind,
-		Reason:         reason,
-		DryRun:         false,
-		IdempotencyKey: s.IdemKey,
+		EnvironmentKey:          envKey,
+		OwnerFullName:           owner,
+		Kind:                    kind,
+		Reason:                  reason,
+		DryRun:                  false,
+		IdempotencyKey:          s.IdemKey,
+		AcknowledgeAntiRollback: s.BelowRatchet && ackAntiRollback,
 	})
 	if err != nil {
 		log.Printf("Rollback(commit) failed: %v", err)

@@ -84,6 +84,22 @@ explicit note to stderr rather than letting that look like a write happened.
 Both commands print a `dry run: no write performed` note to stderr on
 `--dry-run`, for the same reason.
 
+### `firmware promote` / `rollback` / `list`
+
+- `firmware promote <app> --env <dev|prod> --build <N>` resolves the recorded
+  build to its artifact and calls `Promote`. A below-ratchet dev promotion
+  prints the server's warning to stderr; a prod promotion refused by the
+  anti-rollback ratchet exits non-zero with the server's message.
+- `firmware rollback <app> --env <env> [--acknowledge-anti-rollback]` calls
+  `Rollback`. Without the flag, a prod rollback below the ratchet exits
+  non-zero printing the ratchet build.
+- `firmware list <app>` prints every recorded build: build number, version,
+  environments promoted to, and notes (built-but-not-promoted, below the prod
+  ratchet, who acknowledged a below-ratchet rollback). The ratchet is the
+  highest build ever promoted to `prod`.
+- A build that is not recorded exits non-zero with a "not recorded" message
+  pointing at `firmware list`.
+
 ### `status`
 
 Renders `GetEnvironmentState`. Because a drifted environment (a `VIA_CHART`

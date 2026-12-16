@@ -338,6 +338,12 @@ func (s *ArtifactServer) DownloadFirmware(ctx context.Context, req *pb.DownloadF
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
+	return s.presignFirmware(ctx, rec)
+}
+
+// presignFirmware presigns a firmware record's stored object, signed against
+// the configured bucket only; a bucket mismatch is FailedPrecondition.
+func (s *ArtifactServer) presignFirmware(ctx context.Context, rec *repository.FirmwareProvenance) (*pb.DownloadFirmwareResponse, error) {
 	if s.releaseToolsS3Bucket == "" || rec.StorageBucket != s.releaseToolsS3Bucket {
 		return nil, status.Errorf(codes.FailedPrecondition, "firmware object bucket %q is not the registry's configured release-tools bucket", rec.StorageBucket)
 	}
@@ -350,5 +356,52 @@ func (s *ArtifactServer) DownloadFirmware(ctx context.Context, req *pb.DownloadF
 		Sha256:    rec.ImageSHA256,
 		SizeBytes: rec.ImageSize,
 		ExpiresAt: time.Now().Add(downloadFirmwareTTL).Unix(),
+	}, nil
+}
+
+// ResolvePromotedFirmware resolves the firmware build currently promoted to an
+// environment, with a presigned download. Anonymous; never falls back to
+// another environment.
+func (s *ArtifactServer) ResolvePromotedFirmware(ctx context.Context, req *pb.ResolvePromotedFirmwareRequest) (*pb.ResolvePromotedFirmwareResponse, error) {
+	if req.Environment == "" {
+		return nil, status.Error(codes.InvalidArgument, "environment is required")
+	}
+	if req.Domain == "" || req.Name == "" || strings.Contains(req.Name, "/") {
+		return nil, status.Errorf(codes.InvalidArgument, "domain and name are required (got %q/%q)", req.Domain, req.Name)
+	}
+	owner := req.Domain + "/" + req.Name
+	notPromoted := status.Errorf(codes.NotFound, "firmware %q has no build promoted to environment %q", owner, req.Environment)
+	env, err := s.repo.Environments().Get(ctx, req.Environment)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, notPromoted
+		}
+		return nil, mapRepoErr(err)
+	}
+	promo, err := s.repo.Promotions().GetCurrent(ctx, env.EnvironmentID, repository.FirmwareTargetKey(req.Domain, req.Name))
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, notPromoted
+		}
+		return nil, mapRepoErr(err)
+	}
+	rec, err := s.repo.Artifacts().GetFirmwareProvenanceByArtifactID(ctx, promo.ArtifactID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, notPromoted
+		}
+		return nil, mapRepoErr(err)
+	}
+	dl, err := s.presignFirmware(ctx, rec)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.ResolvePromotedFirmwareResponse{
+		BuildNumber: rec.BuildNumber,
+		Version:     promo.Version,
+		Sha256:      dl.Sha256,
+		SizeBytes:   dl.SizeBytes,
+		Url:         dl.Url,
+		ExpiresAt:   dl.ExpiresAt,
 	}, nil
 }

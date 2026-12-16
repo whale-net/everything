@@ -38,6 +38,8 @@ func grpcErrorMessage(err error) string {
 		return "Rejected: " + st.Message()
 	case codes.NotFound:
 		return "Not found: " + st.Message()
+	case codes.FailedPrecondition:
+		return "Blocked: " + st.Message()
 	default:
 		return "Transport or server failure calling app-registry-api (" + st.Code().String() + "): " + st.Message()
 	}
