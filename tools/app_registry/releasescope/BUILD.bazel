@@ -18,5 +18,8 @@ go_test(
     size = "small",
     srcs = ["releasescope_test.go"],
     embed = [":releasescope"],
-    deps = ["//tools/app_registry/protos:appregistrypb"],
+    deps = [
+        "//tools/app_registry/protos:appregistrypb",
+        "@org_golang_google_grpc//:grpc",
+    ],
 )

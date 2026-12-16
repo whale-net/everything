@@ -15,11 +15,8 @@ import (
 // checkbox-value prefixes this screen's picker checkboxes use (issue #889
 // follow-up: a domain/app/chart multi-select replacing the original
 // free-form scope text field) -- "domain:<name>" | "app:<full_name>" |
-// "chart:<full_name>". The release-trigger handler's resolveSelectedTargets
-// (release_scope.go, package main) parses these same string values back;
-// duplicated rather than shared from a common package since pages cannot
-// import main (the reverse: main already imports pages) -- see that
-// package's identical doc comment on this exact coupling.
+// "chart:<full_name>". releasescope.ResolveSelections parses these same
+// strings back (releasescope.PickerKind* mirror these prefixes).
 const (
 	PickerKindDomain = "domain"
 	PickerKindApp    = "app"
@@ -59,7 +56,7 @@ type PickerApp struct {
 // BuildDomainPickerGroups groups apps/charts by domain for the picker,
 // sorted by domain name, with apps/charts within each domain sorted by
 // full name -- deterministic rendering regardless of ListApps/ListCharts'
-// own ordering (same rationale as release_scope.go's targetsFromAppsAndCharts
+// own ordering (same rationale as releasescope's targetsFromAppsAndCharts
 // sort).
 func BuildDomainPickerGroups(apps []*pb.App, charts []*pb.Chart) []DomainPickerGroup {
 	// chartTokensByAppID indexes every chart's declared composition
@@ -216,7 +213,7 @@ type ReleaseTriggerViewState struct {
 // releaseTargetKindLabel matches the CLI's --kind flag values ("image" |
 // "chart" | "binary" | "firmware"), rendering ResolvedTargets' own Kind
 // field (t.GetKind() below). Only "image" and "chart" are reachable today:
-// release_scope.go's targetsFromAppsAndCharts always sets ARTIFACT_KIND_
+// releasescope's targetsFromAppsAndCharts always sets ARTIFACT_KIND_
 // IMAGE for app targets -- including cli/binary apps, which are
 // releasable via this screen despite building a non-image artifact (see
 // that function's doc comment) -- and ARTIFACT_KIND_CHART for chart
