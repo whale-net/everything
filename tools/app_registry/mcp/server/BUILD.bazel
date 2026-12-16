@@ -6,6 +6,7 @@ go_library(
         "auth.go",
         "client.go",
         "server.go",
+        "trigger_release.go",
         "whoami.go",
     ],
     importpath = "github.com/whale-net/everything/tools/app_registry/mcp/server",

@@ -14,6 +14,7 @@ service account, no RabbitMQ connection, and no registry rules of its own.
 | `mcp/server/client.go` | `RegistryClient` — gRPC stubs to `app-registry-api` via `libs/go/grpcclient` |
 | `mcp/server/confirm` | Stateless preview/confirmation tokens and the `Gate` helper every mutating tool uses |
 | `mcp/server/whoami.go` | `whoami` tool |
+| `mcp/server/trigger_release.go` | `trigger_release` tool (scaffold: input/preview/result types registered; handler not yet implemented) |
 
 ## Auth: bearer-token passthrough
 
