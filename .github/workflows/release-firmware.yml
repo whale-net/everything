@@ -14,11 +14,6 @@ on:
         description: '<domain>/<app> of the firmware app'
         type: string
         required: true
-      channel:
-        description: 'Release channel; callers omit it (prod). dev skips sign, upload and record'
-        type: string
-        required: false
-        default: prod
       build_number:
         type: string
         required: true
@@ -77,7 +72,6 @@ jobs:
       - name: Validate
         env:
           APP: ${{ inputs.app }}
-          CHANNEL: ${{ inputs.channel }}
           BUILD_NUMBER: ${{ inputs.build_number }}
           GIT_COMMIT: ${{ inputs.git_commit }}
           IMAGE_ARTIFACT: ${{ inputs.image_artifact }}
@@ -87,7 +81,6 @@ jobs:
         run: |
           fail() { echo "::error::$1"; exit 1; }
           [[ "$APP" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || fail "app must be <domain>/<app>, got '$APP'"
-          [[ "$CHANNEL" == "prod" || "$CHANNEL" == "dev" ]] || fail "channel must be prod or dev, got '$CHANNEL'"
           [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] && (( ${#BUILD_NUMBER} <= 10 && BUILD_NUMBER <= 4294967295 )) || fail "build_number must be a positive u32, got '$BUILD_NUMBER'"
           [[ "$GIT_COMMIT" =~ ^[0-9a-f]{7,40}$ ]] || fail "git_commit must be a hex SHA, got '$GIT_COMMIT'"
           [[ -n "$IMAGE_ARTIFACT" ]] || fail "image_artifact is empty"
@@ -99,7 +92,6 @@ jobs:
   report-awaiting:
     name: Report awaiting approval
     needs: validate
-    if: inputs.channel != 'dev'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -120,7 +112,7 @@ jobs:
   sign:
     name: Sign firmware
     needs: [validate, report-awaiting]
-    if: ${{ !cancelled() && needs.validate.result == 'success' && inputs.channel != 'dev' }}
+    if: ${{ !cancelled() && needs.validate.result == 'success' }}
     runs-on: ubuntu-latest
     environment: firmware-signing
     steps:
@@ -153,7 +145,7 @@ jobs:
           SIGNING_KEY: ${{ secrets.FIRMWARE_SIGNING_KEY }}
           BUILD_NUMBER: ${{ inputs.build_number }}
           HARDWARE_TARGET: ${{ inputs.hardware_target }}
-          CHANNEL: ${{ inputs.channel }}
+          CHANNEL: prod
           KEY_SLOT: ${{ vars.FIRMWARE_KEY_SLOT || '0' }}
         run: |
           mkdir -p signed
@@ -168,7 +160,6 @@ jobs:
   publish:
     name: Upload and record firmware
     needs: sign
-    if: inputs.channel != 'dev'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -202,7 +193,6 @@ jobs:
       - name: Upload to CAS and record
         env:
           APP: ${{ inputs.app }}
-          CHANNEL: ${{ inputs.channel }}
           BUILD_NUMBER: ${{ inputs.build_number }}
           GIT_COMMIT: ${{ inputs.git_commit }}
           HARDWARE_TARGET: ${{ inputs.hardware_target }}
@@ -219,9 +209,9 @@ jobs:
           SLOT=$(jq -r .key_slot_id signed/provenance.json)
           MARKER=$(jq -r '.trust_anchor_marker // empty' signed/provenance.json)
           if [[ -n "$MARKER" ]]; then
-            "$APP_REGISTRY_CLI" firmware record --owner "$APP" --build-number "$BUILD_NUMBER" --git-commit "$GIT_COMMIT" --signature-digest "$SIG" --key-slot-id "$SLOT" --channel "$CHANNEL" --hardware-target "$HARDWARE_TARGET" --image-size "$SIZE" --image-sha256 "$SHA" --storage-bucket "$STORAGE_BUCKET" --storage-key "$KEY" --workflow-run-id "$WORKFLOW_RUN_ID" --trust-anchor-marker "$MARKER"
+            "$APP_REGISTRY_CLI" firmware record --owner "$APP" --build-number "$BUILD_NUMBER" --git-commit "$GIT_COMMIT" --signature-digest "$SIG" --key-slot-id "$SLOT" --channel prod --hardware-target "$HARDWARE_TARGET" --image-size "$SIZE" --image-sha256 "$SHA" --storage-bucket "$STORAGE_BUCKET" --storage-key "$KEY" --workflow-run-id "$WORKFLOW_RUN_ID" --trust-anchor-marker "$MARKER"
           else
-            "$APP_REGISTRY_CLI" firmware record --owner "$APP" --build-number "$BUILD_NUMBER" --git-commit "$GIT_COMMIT" --signature-digest "$SIG" --key-slot-id "$SLOT" --channel "$CHANNEL" --hardware-target "$HARDWARE_TARGET" --image-size "$SIZE" --image-sha256 "$SHA" --storage-bucket "$STORAGE_BUCKET" --storage-key "$KEY" --workflow-run-id "$WORKFLOW_RUN_ID"
+            "$APP_REGISTRY_CLI" firmware record --owner "$APP" --build-number "$BUILD_NUMBER" --git-commit "$GIT_COMMIT" --signature-digest "$SIG" --key-slot-id "$SLOT" --channel prod --hardware-target "$HARDWARE_TARGET" --image-size "$SIZE" --image-sha256 "$SHA" --storage-bucket "$STORAGE_BUCKET" --storage-key "$KEY" --workflow-run-id "$WORKFLOW_RUN_ID"
           fi
       - uses: ./.github/actions/report-firmware-progress
         with:
