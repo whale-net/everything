@@ -14,6 +14,7 @@ go_library(
         "errors.go",
         "idempotency.go",
         "promotion.go",
+        "promotion_firmware.go",
         "release.go",
     ],
     importpath = "github.com/whale-net/everything/tools/app_registry/server/handlers",
