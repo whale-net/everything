@@ -638,7 +638,7 @@ type ReleaseRunRepository interface {
 	// A non-empty run.IdempotencyKey already held by any release_run (in
 	// flight or finished) rejects with ErrIdempotencyKeyExists, checked
 	// before the in-progress rule and enforced race-safely by the partial
-	// unique index (migration 035). An empty key is stored as NULL and
+	// unique index (migration 036). An empty key is stored as NULL and
 	// never conflicts.
 	CreateReleaseRun(ctx context.Context, run ReleaseRun, targets []ReleaseRunTarget) (*ReleaseRun, []ReleaseRunTarget, error)
 
