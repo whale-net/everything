@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
-	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/whale-net/everything/tools/app_registry/consequence"
+	pb "github.com/whale-net/everything/tools/app_registry/protos"
 )
 
 // GetConsequenceReportToolName summarises one promotion: the same read
@@ -31,8 +33,6 @@ type ConsequenceReport struct {
 	IsRollback bool   `json:"is_rollback,omitempty"`
 }
 
-var errConsequenceReportNotImplemented = errors.New("get_consequence_report: not implemented")
-
 func registerGetConsequenceReport(srv *mcp.Server, reg *RegistryClient, uiBaseURL string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        GetConsequenceReportToolName,
@@ -56,5 +56,29 @@ func registerGetConsequenceReport(srv *mcp.Server, reg *RegistryClient, uiBaseUR
 
 // ReadConsequenceReport makes get_promotion's registry read and summarises it.
 func ReadConsequenceReport(ctx context.Context, reg *RegistryClient, uiBaseURL, id string) (ConsequenceReport, error) {
-	return ConsequenceReport{}, errConsequenceReportNotImplemented
+	d, err := readPromotionDetails(ctx, reg, id)
+	if err != nil {
+		return ConsequenceReport{}, err
+	}
+	return mapConsequenceReport(d, uiBaseURL, id), nil
+}
+
+// mapConsequenceReport passes consequence.Summarize's values through unchanged.
+func mapConsequenceReport(d *pb.PromotionDetails, uiBaseURL, id string) ConsequenceReport {
+	r := consequence.Summarize(d)
+	promotionID := d.GetPromotion().GetPromotionId()
+	if promotionID == "" {
+		promotionID = id
+	}
+	return ConsequenceReport{
+		PromotionID: promotionID,
+		URL:         PageURL(uiBaseURL, RefPromotion, promotionID),
+		Summary:     r.Summary,
+		Artifact:    r.Artifact,
+		FromVersion: r.FromVersion,
+		ToVersion:   r.ToVersion,
+		Environment: r.Environment,
+		Outcome:     r.OutcomeLabel,
+		IsRollback:  r.IsRollback,
+	}
 }
