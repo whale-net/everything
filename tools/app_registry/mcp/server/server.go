@@ -18,12 +18,13 @@ import (
 	"github.com/whale-net/everything/tools/app_registry/mcp/server/confirm"
 )
 
-// NewServer builds the MCP server and registers its tools against reg;
-// mutating tools gate on confirmer. The tool-call observability middleware
-// is added last so it runs outermost and also covers refused calls.
-func NewServer(reg *RegistryClient, confirmer *confirm.Confirmer, tracer trace.Tracer, logger *slog.Logger) *mcp.Server {
+// NewServer builds the MCP server and registers its tools against reg.
+// uiBaseURL is the web UI root used for links in tool output; mutating tools
+// gate on confirmer. The tool-call observability middleware is added last so
+// it runs outermost and also covers refused calls.
+func NewServer(reg *RegistryClient, uiBaseURL string, confirmer *confirm.Confirmer, tracer trace.Tracer, logger *slog.Logger) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "app-registry-mcp", Version: "v0"}, nil)
-	registerTools(srv, reg, confirmer)
+	registerTools(srv, reg, uiBaseURL, confirmer)
 	srv.AddReceivingMiddleware(mcpobs.ToolCallMiddleware(tracer, logger, ToolCallCaller))
 	return srv
 }
@@ -32,8 +33,9 @@ func NewServer(reg *RegistryClient, confirmer *confirm.Confirmer, tracer trace.T
 // context from CallerContext, so a call without the caller's token is
 // refused before any registry RPC is made. Mutating tools wrap their
 // registry write in confirm.Gate.
-func registerTools(srv *mcp.Server, reg *RegistryClient, _ *confirm.Confirmer) {
+func registerTools(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, _ *confirm.Confirmer) {
 	registerWhoami(srv, reg)
+	registerGetRelease(srv, reg, uiBaseURL)
 }
 
 // NewHandler serves mcpHandler behind HTTPAuth, with /healthz and RFC 9728

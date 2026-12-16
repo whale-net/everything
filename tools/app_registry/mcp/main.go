@@ -68,12 +68,16 @@ func run(logger *slog.Logger) error {
 	}
 	defer reg.Close()
 
+	uiBaseURL := getEnv("APP_REGISTRY_UI_URL", "")
+	if uiBaseURL == "" {
+		logger.Warn("APP_REGISTRY_UI_URL unset: tool output carries no web UI links")
+	}
 	confirmer, err := confirm.New([]byte(os.Getenv("CONFIRM_SIGNING_KEY")), confirm.MinValidity)
 	if err != nil {
 		return fmt.Errorf("CONFIRM_SIGNING_KEY: %w", err)
 	}
 
-	srv := server.NewServer(reg, confirmer, logging.Tracer("app_registry/mcp"), logging.Get("app_registry/mcp/tools"))
+	srv := server.NewServer(reg, uiBaseURL, confirmer, logging.Tracer("app_registry/mcp"), logging.Get("app_registry/mcp/tools"))
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
 	publicURL := getEnv("MCP_PUBLIC_URL", "")
 	if publicURL == "" {

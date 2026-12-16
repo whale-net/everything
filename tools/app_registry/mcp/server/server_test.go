@@ -101,7 +101,7 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(reg, confirmer, tp.Tracer("test"), slog.New(slog.NewJSONHandler(logs, nil)))
+	srv := NewServer(reg, "", confirmer, tp.Tracer("test"), slog.New(slog.NewJSONHandler(logs, nil)))
 	return &harness{backend: backend, reg: reg, spans: spans, logs: logs, srv: srv}
 }
 
