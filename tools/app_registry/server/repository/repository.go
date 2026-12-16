@@ -265,6 +265,8 @@ type ArtifactRepository interface {
 	InsertFirmwareProvenance(ctx context.Context, p FirmwareProvenance) error
 	// GetFirmwareProvenanceByBuild returns the record for (app, build), or ErrNotFound.
 	GetFirmwareProvenanceByBuild(ctx context.Context, appID string, build int64) (*FirmwareProvenance, error)
+	// GetFirmwareProvenanceByArtifactID returns the record for a firmware artifact, or ErrNotFound.
+	GetFirmwareProvenanceByArtifactID(ctx context.Context, artifactID string) (*FirmwareProvenance, error)
 	// GetFirmwareProvenanceBySHA256 returns the record with image_sha256, or ErrNotFound.
 	GetFirmwareProvenanceBySHA256(ctx context.Context, sha256 string) (*FirmwareProvenance, error)
 	// ListFirmwareProvenanceAfterBuild returns up to limit records of the app with
