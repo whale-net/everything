@@ -15,6 +15,7 @@ service account, no RabbitMQ connection, and no registry rules of its own.
 | `mcp/server/confirm` | Stateless preview/confirmation tokens and the `Gate` helper every mutating tool uses |
 | `mcp/server/whoami.go` | `whoami` tool |
 | `mcp/server/release.go` | `get_release` tool |
+| `mcp/server/rollback.go` | `rollback` tool |
 | `mcp/server/promote.go` | `promote` tool |
 | `mcp/server/promotion.go` | `get_promotion` tool; `ReadPromotion` is the reusable read+mapping other tools summarise |
 | `mcp/server/urlref.go` | `ResolveRef` — turns a pasted web UI URL (`/releases/{id}`, `/promotions/{id}`) into an id; `PageURL` builds the reverse |
@@ -69,6 +70,7 @@ from `ToolCallCaller`.
 |---|---|
 | `whoami` | Read-only passthrough check: returns the caller's subject and how many environments `ListEnvironments` returned with their token |
 | `get_release` | Read-only: a release run by id or pasted `/releases/{id}` URL — `GetRelease` plus one `GetBuild` per distinct build for the commit, as the UI page does. Returns per-target state, error detail, build (`/builds/{workflow_run_id}`) and commit links, the server-derived `artifact_id` Promote accepts (a succeeded target without one is marked `nothing_new_to_promote`), the resolved plan, and a run-level `terminal` flag (every target succeeded or failed) |
+| `rollback` | Mutating, preview/confirm: rolls an app or chart (named by `artifact_id` — read back via `GetArtifact` plus `GetApp`, or `ListCharts` for a chart — or by `owner_full_name`+`kind`) in an environment back to its previously current artifact via `Rollback`. Preview is a dry-run `Rollback` as the caller with the caller's reason unchanged (the registry's above-dev reason rule applies, not tightened), returning the from/to transition; no prior promotion fails with nothing changed; result is the new promotion id and `/promotions/{id}` URL. Idempotent on `idempotency_key` |
 | `promote` | Mutating, behind `confirm.Gate`: promotes an `artifact_id` (as `get_release` returns it) to an environment. Preview is `GetArtifact` plus a dry-run `Promote` as the caller, giving the from/to transition; an image of a chart-deployed app (`PROMOTABILITY_VIA_CHART`, the UI's RequireOverride) is dry-run with `allow_override` and flagged `override_required` with the reason. A confirmed call without `acknowledge_override` on such an artifact is refused before any write. `reason` is passed through unchanged (the registry requires it only above dev); `idempotency_key` is forwarded, so a retry returns the original promotion. Result: promotion id, `/promotions/{id}` URL, state as returned, and `terminal` (`pending_approval` is not terminal) |
 | `get_promotion` | Read-only: a promotion by id or pasted `/promotions/{id}` URL — the `GetPromotionDetails` read the promotion detail page makes. Returns requester, request time, from/to versions, writeback outcome, the full ArgoCD sync/health history (oldest first), the derived `sync_outcome`, and a `terminal` flag (sync settled as `synced_healthy`/`sync_failed`, or state `failed`/`superseded`); `pending_approval` is a distinct, non-terminal state |
 
