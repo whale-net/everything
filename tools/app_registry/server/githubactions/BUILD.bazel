@@ -1,0 +1,15 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "githubactions",
+    srcs = ["githubactions.go"],
+    importpath = "github.com/whale-net/everything/tools/app_registry/server/githubactions",
+    visibility = ["//tools/app_registry:__subpackages__"],
+)
+
+go_test(
+    name = "githubactions_test",
+    size = "small",
+    srcs = ["githubactions_test.go"],
+    embed = [":githubactions"],
+)
