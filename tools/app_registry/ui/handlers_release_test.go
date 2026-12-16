@@ -73,6 +73,21 @@ type fakeReleaseClient struct {
 
 	listAttemptsResp *pb.ListReleaseAttemptsResponse
 	listAttemptsErr  error
+
+	failureLogsResp  *pb.GetReleaseFailureLogsResponse
+	failureLogsErr   error
+	failureLogsCalls []*pb.GetReleaseFailureLogsRequest
+}
+
+func (f *fakeReleaseClient) GetReleaseFailureLogs(ctx context.Context, in *pb.GetReleaseFailureLogsRequest, opts ...grpc.CallOption) (*pb.GetReleaseFailureLogsResponse, error) {
+	f.failureLogsCalls = append(f.failureLogsCalls, in)
+	if f.failureLogsErr != nil {
+		return nil, f.failureLogsErr
+	}
+	if f.failureLogsResp != nil {
+		return f.failureLogsResp, nil
+	}
+	return &pb.GetReleaseFailureLogsResponse{ReleaseRunId: in.GetReleaseRunId()}, nil
 }
 
 func (f *fakeReleaseClient) TriggerRelease(ctx context.Context, in *pb.TriggerReleaseRequest, opts ...grpc.CallOption) (*pb.TriggerReleaseResponse, error) {
