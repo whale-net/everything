@@ -327,7 +327,7 @@ use_repo(lock_repos, "pypi")
 go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
 # Keep in step with the `go` directive in go.mod (Renovate groups them).
 # renovate: datasource=golang-version depName=go
-GO_SDK_VERSION = "1.25.0"
+GO_SDK_VERSION = "1.27.5"
 
 go_sdk.download(version = GO_SDK_VERSION)
 
