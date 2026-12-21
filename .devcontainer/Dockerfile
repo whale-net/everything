@@ -43,7 +43,7 @@ RUN apt-get update \
 # Bazelisk resolves the exact version pinned by .bazelversion (8.3.1 today),
 # matching what CI and local devs use -- never hardcode a Bazel version here.
 # renovate: datasource=github-releases depName=bazelbuild/bazelisk extractVersion=^v(?<version>.+)$
-ARG BAZELISK_VERSION=v1.20.0
+ARG BAZELISK_VERSION=v1.31.0
 RUN curl -fsSL -o /usr/local/bin/bazel \
       "https://github.com/bazelbuild/bazelisk/releases/download/${BAZELISK_VERSION}/bazelisk-linux-$(dpkg --print-architecture)" \
     && chmod +x /usr/local/bin/bazel
