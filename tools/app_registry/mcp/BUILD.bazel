@@ -23,8 +23,8 @@ go_binary(
 )
 
 # domain "app-registry" + name "mcp" yields the "app-registry-mcp" image/app
-# identity, alongside "app-registry-api" and "app-registry-ui". Not yet in
-# APP_REGISTRY_APPS: chart/ingress wiring is a later deployment task.
+# identity, alongside "app-registry-api" and "app-registry-ui"; shipped in the
+# app-registry chart via APP_REGISTRY_APPS.
 release_app(
     name = "mcp",
     app_type = "external-api",

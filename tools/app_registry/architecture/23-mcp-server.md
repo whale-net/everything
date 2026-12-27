@@ -86,8 +86,9 @@ New tools register in `registerTools` and must obtain their context from
 ## Deployment status
 
 `release_app` `mcp` (domain `app-registry`, port 8001) defines the
-`app-registry-mcp` image, but it is not yet in `APP_REGISTRY_APPS` — no
-chart/ingress or Tilt wiring yet. The plugin already lists
+`app-registry-mcp` image and is in `APP_REGISTRY_APPS`, so the app-registry
+chart ships it; its ingress host and secrets are set in argok8s values. There is
+no Tilt wiring (see ENV.md "No Tilt entry"). The plugin already lists
 `app-registry-mcp-{dev,prod}` and the `app-registry-mcp` Keycloak client is
 documented in [DEPLOY.md](../DEPLOY.md) (audience mappers, no server change).
 Env vars: [ENV.md "MCP"](../ENV.md#mcp-app-registry-mcp).

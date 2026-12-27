@@ -455,9 +455,9 @@ Postgres MCP servers below:
 `.mcp.json` (Claude Code) pins `oauth: {clientId: app-registry-mcp,
 callbackPort: 8766}`; `mcp_config.json` (AGY) carries `serverUrl` only. No
 secret is committed: Claude Code runs the PKCE login against the realm the
-MCP advertises. These hosts are the intended ingress names; the MCP has no
-chart/ingress yet, so the entries fail to connect until it is deployed with a
-matching `ingress_host`.
+MCP advertises. These hosts are the ingress names the argok8s values must set
+for the chart's `app-registry-mcp` app; the entries fail to connect until it is
+deployed.
 
 **No Tilt entry.** The MCP has no unauthenticated mode (it always verifies
 the inbound token against `OIDC_ISSUER`), Tilt has no Keycloak, and Tilt's
