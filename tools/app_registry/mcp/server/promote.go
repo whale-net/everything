@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -62,7 +63,7 @@ type promoteOut = confirm.Outcome[promotePreview, promoteResult]
 // override without acknowledge_override; nothing is written.
 var ErrOverrideNotAcknowledged = errors.New("app-registry mcp: override required but not acknowledged")
 
-func registerPromote(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, confirmer *confirm.Confirmer) {
+func registerPromote(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, confirmer *confirm.Confirmer, logger *slog.Logger) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        PromoteToolName,
 		Description: "Promote an artifact (artifact_id from get_release) to an environment. Without confirmation_token it changes nothing and returns the from/to preview plus a token; repeat the identical call with that token to promote.",
@@ -75,7 +76,9 @@ func registerPromote(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, con
 		out, err := confirm.Gate(callCtx, confirmer,
 			confirm.Call{Tool: PromoteToolName, Args: in, Token: in.ConfirmationToken, Subject: subject},
 			func(ctx context.Context) (promotePreview, error) { return previewPromote(ctx, reg, in) },
-			func(ctx context.Context) (promoteResult, error) { return performPromote(ctx, reg, uiBaseURL, in) },
+			func(ctx context.Context) (promoteResult, error) {
+				return performPromote(ctx, reg, uiBaseURL, logger, in)
+			},
 		)
 		if err != nil {
 			return nil, promoteOut{}, err
@@ -125,7 +128,7 @@ func previewPromote(ctx context.Context, reg *RegistryClient, in promoteIn) (pro
 
 // performPromote is the confirmed Promote as the caller. When an override
 // is required but not acknowledged it refuses before any write.
-func performPromote(ctx context.Context, reg *RegistryClient, uiBaseURL string, in promoteIn) (promoteResult, error) {
+func performPromote(ctx context.Context, reg *RegistryClient, uiBaseURL string, logger *slog.Logger, in promoteIn) (promoteResult, error) {
 	if !in.AcknowledgeOverride {
 		art, err := lookupArtifact(ctx, reg, in.ArtifactID)
 		if err != nil {
@@ -146,13 +149,36 @@ func performPromote(ctx context.Context, reg *RegistryClient, uiBaseURL string, 
 		return promoteResult{}, fmt.Errorf("app-registry-api Promote(%q -> %q): %w", in.ArtifactID, in.Environment, err)
 	}
 	prom := resp.GetPromotion()
+	state, outcome := promotionTerminalInputs(ctx, reg, logger, prom)
 	return promoteResult{
 		PromotionID:     prom.GetPromotionId(),
 		URL:             PageURL(uiBaseURL, RefPromotion, prom.GetPromotionId()),
-		State:           promotionStateName(prom.GetState()),
-		Terminal:        isTerminalPromotionState(prom.GetState()),
+		State:           promotionStateName(state),
+		Terminal:        isTerminalPromotion(state, outcome),
 		AlreadyPromoted: resp.GetAlreadyPromoted(),
 	}, nil
+}
+
+// promotionTerminalInputs returns the state and sync outcome terminal is
+// derived from. Promote carries no sync outcome, so an ACTIVE promotion (which
+// may be an idempotent replay whose sync already settled) is read once via
+// get_promotion's read; if that read fails, sync is treated as pending and a
+// warning is logged.
+func promotionTerminalInputs(ctx context.Context, reg *RegistryClient, logger *slog.Logger, prom *pb.Promotion) (pb.PromotionState, pb.PromotionSyncOutcome) {
+	pending := pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_PENDING
+	if prom.GetState() != pb.PromotionState_PROMOTION_STATE_ACTIVE || prom.GetPromotionId() == "" {
+		return prom.GetState(), pending
+	}
+	d, err := readPromotionDetails(ctx, reg, prom.GetPromotionId())
+	if err == nil && d.GetPromotion() == nil {
+		err = errors.New("no promotion returned")
+	}
+	if err != nil {
+		logger.WarnContext(ctx, "promote: promotion details read failed; reporting sync as pending",
+			"promotion_id", prom.GetPromotionId(), "error", err)
+		return prom.GetState(), pending
+	}
+	return d.GetPromotion().GetState(), d.GetOutcome()
 }
 
 // lookupArtifact reads the artifact by the id get_release returned.
@@ -183,15 +209,4 @@ func overrideRequiredReason(a *pb.Artifact) string {
 
 func refOf(p *pb.Promotion) promotionRef {
 	return promotionRef{ArtifactID: p.GetArtifactId(), Version: p.GetVersion(), Digest: p.GetDigest()}
-}
-
-// isTerminalPromotionState: pending approval and unspecified are not terminal.
-func isTerminalPromotionState(s pb.PromotionState) bool {
-	switch s {
-	case pb.PromotionState_PROMOTION_STATE_ACTIVE,
-		pb.PromotionState_PROMOTION_STATE_SUPERSEDED,
-		pb.PromotionState_PROMOTION_STATE_FAILED:
-		return true
-	}
-	return false
 }
