@@ -375,9 +375,13 @@ in [ENV.md](ENV.md) "GitHub Actions read credential".
    end of the installation's settings URL
    (`.../settings/installations/<id>`) →
    `SERVER_GITHUB_ACTIONS_APP_INSTALLATION_ID`.
-5. **Store the key as a Kubernetes Secret** in the app-registry namespace,
-   created out of band (never committed):
-   `kubectl create secret generic app-registry-github-actions-read -n <namespace> --from-file=private-key=<app>.pem`.
+5. **Store the key in OpenBao** (mount `app`) at
+   `app-registry/<env>/app-registry-api/github-actions-read`, property
+   `private_key`. In argok8s, add an `ExternalSecret` (target
+   `app-registry-github-actions-read`, `secretKey: private-key`) to
+   `app-registry/app-registry-app-registry/<env>/manual-secrets/openbao-secretstore.yaml`,
+   beside the existing ones; the `app-registry-<env>` Bao role must be able
+   to read the path.
 6. **Deliver it via chart `secretEnv`** on `app-registry-api` in argok8s's
    own `<env>/values.yaml` — the PEM itself never appears in any values file
    or in this repo:
