@@ -433,7 +433,7 @@ the registry.
 | `REGISTRY_API_URL` | `app-registry-api:50051` | `app-registry-api` gRPC address; TLS via `GRPC_USE_TLS` etc. (see `libs/go/grpcclient`) |
 | `PORT` | `8001` | HTTP listen port for the streamable-HTTP MCP endpoint and `/healthz` |
 | `APP_REGISTRY_UI_URL` | *(unset)* | Web UI base URL (e.g. `https://registry.example`) used to build release run, build and promotion links in tool output. Unset logs a warning and links are omitted |
-| `CONFIRM_SIGNING_KEY` | *(required, >= 32 bytes)* | HMAC-SHA256 key signing the preview/confirmation tokens of mutating tools (`mcp/server/confirm`). Tokens are stateless, so every replica must share the same key; rotating it invalidates outstanding tokens (callers just re-preview). Supply via a Kubernetes secret, e.g. `openssl rand -base64 48` |
+| `CONFIRM_SIGNING_KEY` | *(required, >= 32 bytes)* | HMAC-SHA256 key signing the preview/confirmation tokens of mutating tools (`mcp/server/confirm`). Tokens are stateless, so every replica must share the same key; rotating it invalidates outstanding tokens (callers just re-preview). Generate with `openssl rand -base64 48`, store in OpenBao at `app-registry/<env>/app-registry-mcp/confirm` (property `signing_key`), and deliver via an argok8s `ExternalSecret` (target `app-registry-mcp-confirm`, key `signing-key`) plus chart `secretEnv` |
 | `MCP_PUBLIC_URL` | *(unset)* | Externally reachable MCP URL; when set, RFC 9728 metadata is served at `/.well-known/oauth-protected-resource`. Unset logs a warning and clients cannot discover OAuth |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | *(Helm-injected)* | OTLP collector for traces and logs (`libs/go/logging`); disable with `OTEL_SDK_DISABLED`, never in code |
 
