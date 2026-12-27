@@ -413,3 +413,33 @@ func (f *discoveryFakeRegistry) GetPromotionDetails(ctx context.Context, in *pb.
 	}
 	return nil, status.Errorf(codes.NotFound, "promotion %q not found", in.GetPromotionId())
 }
+
+// Promote serves dry runs only: it accepts a non-archived environment key
+// and a known artifact, and refuses any real write.
+func (f *discoveryFakeRegistry) Promote(ctx context.Context, in *pb.PromoteRequest) (*pb.PromoteResponse, error) {
+	if err := f.record(ctx, "Promote"); err != nil {
+		return nil, err
+	}
+	if !in.GetDryRun() {
+		return nil, status.Error(codes.FailedPrecondition, "discovery fake serves dry-run promotes only")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var env *pb.Environment
+	for _, e := range f.Environments {
+		if e.GetKey() == in.GetEnvironmentKey() && !e.GetArchived() {
+			env = e
+		}
+	}
+	if env == nil {
+		return nil, status.Errorf(codes.NotFound, "environment %q not found", in.GetEnvironmentKey())
+	}
+	a, ok := f.Artifacts[in.GetArtifactId()]
+	if !ok {
+		return nil, status.Errorf(codes.NotFound, "artifact %q not found", in.GetArtifactId())
+	}
+	return &pb.PromoteResponse{Promotion: &pb.Promotion{
+		EnvironmentId: env.GetEnvironmentId(), EnvironmentKey: env.GetKey(), AppId: a.GetAppId(), ChartId: a.GetChartId(),
+		ArtifactId: a.GetArtifactId(), Repository: a.GetRepository(), Version: a.GetVersion(), Digest: a.GetDigest(),
+	}}, nil
+}
