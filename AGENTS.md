@@ -42,7 +42,7 @@ Do not log expected/handled control flow at WARNING or ERROR — reserve those f
 
 ## Observability
 
-Every long-running Go service (server, worker, UI, MCP) calls `logging.Configure` with `EnableOTLP: true` and `EnableTracing: true`, and runs `logging.Shutdown` on every exit path, including before `os.Exit`. Both flags default to off, and a missing one fails silently: `otelhttp`/`otelgrpc` wrappers record to a no-op tracer and the service is absent from Grafana. MCP servers also need per-tool-call spans from `libs/go/mcpobs`. Before adding or reviewing a `main.go` or an MCP server, load the `architecture-observability` skill.
+Every long-running Go service (server, worker, UI, MCP) calls `logging.Configure` with `EnableOTLP: true` and `EnableTracing: true`, and runs `logging.Shutdown` on every exit path, including before `os.Exit`. Both flags default to off, and a missing one fails silently: `otelhttp`/`otelgrpc` wrappers record to a no-op tracer and the service is absent from Grafana. MCP servers also need per-tool-call spans from `libs/go/mcpobs`, and serve their endpoint with `mcpobs.NewStreamableHandler` (stateless, so any replica can answer). Before adding or reviewing a `main.go` or an MCP server, load the `architecture-observability` skill.
 
 ## Effective Subagent Usage
 

@@ -20,7 +20,6 @@ go_library(
         "//manmanv2/mcp/server",
         "@com_github_jackc_pgx_v5//stdlib",
         "//manmanv2/protos:manmanpb",
-        "@com_github_modelcontextprotocol_go_sdk//mcp",
     ],
 )
 

@@ -21,6 +21,14 @@ func NewHTTPHandler(h http.Handler, operation string) http.Handler {
 	return otelhttp.NewHandler(inject, operation)
 }
 
+// NewStreamableHandler is the repo's default streamable-HTTP handler for an
+// MCP server: stateless (no Mcp-Session-Id), so any replica can serve any
+// request. Server->client requests such as elicitation are unavailable.
+func NewStreamableHandler(srv *mcp.Server) http.Handler {
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
+		&mcp.StreamableHTTPOptions{Stateless: true})
+}
+
 // RequestHeader returns the HTTP headers of the request that carried req,
 // or nil when req did not arrive over HTTP.
 func RequestHeader(req mcp.Request) http.Header {

@@ -13,7 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/whale-net/everything/libs/go/grpcauth"
 	"github.com/whale-net/everything/libs/go/logging"
@@ -78,10 +77,7 @@ func run(logger *slog.Logger) error {
 	}
 
 	srv := server.NewServer(reg, uiBaseURL, confirmer, logging.Tracer("app_registry/mcp"), logging.Get("app_registry/mcp/tools"))
-	// Stateless: no Mcp-Session-Id, so any replica can serve any request (the
-	// chart runs several; confirm tokens are already replica-independent).
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
-		&mcp.StreamableHTTPOptions{Stateless: true})
+	mcpHandler := mcpobs.NewStreamableHandler(srv)
 	publicURL := getEnv("MCP_PUBLIC_URL", "")
 	if publicURL == "" {
 		logger.Warn("MCP_PUBLIC_URL unset: no protected-resource metadata served, clients cannot discover OAuth")
