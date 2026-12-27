@@ -66,6 +66,7 @@ var ErrOverrideNotAcknowledged = errors.New("app-registry mcp: override required
 func registerPromote(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, confirmer *confirm.Confirmer, logger *slog.Logger) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        PromoteToolName,
+		Annotations: DestructiveAnnotations(),
 		Description: "Promote an artifact (artifact_id from get_release) to an environment. Without confirmation_token it changes nothing and returns the from/to preview plus a token; repeat the identical call with that token to promote.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in promoteIn) (*mcp.CallToolResult, promoteOut, error) {
 		callCtx, err := CallerContext(ctx, req)

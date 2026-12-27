@@ -36,6 +36,7 @@ type ConsequenceReport struct {
 func registerGetConsequenceReport(srv *mcp.Server, reg *RegistryClient, uiBaseURL string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        GetConsequenceReportToolName,
+		Annotations: ReadOnlyAnnotations(),
 		Description: "Summarise a promotion by id or pasted web UI URL: a one-line artifact from -> to version in environment, plus the registry's promotion outcome (pending, synced healthy, sync failed) unchanged (read-only).",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in getConsequenceReportIn) (*mcp.CallToolResult, ConsequenceReport, error) {
 		id, err := ResolveRef(in.Promotion, RefPromotion)

@@ -66,6 +66,7 @@ type PromotionSyncEntry struct {
 func registerGetPromotion(srv *mcp.Server, reg *RegistryClient, uiBaseURL string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        GetPromotionToolName,
+		Annotations: ReadOnlyAnnotations(),
 		Description: "Read a promotion by id or pasted web UI URL: requester, request time, from/to versions, writeback outcome, full ArgoCD sync/health history, and whether it is terminal; pending approval is reported distinctly (read-only).",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in getPromotionIn) (*mcp.CallToolResult, PromotionReport, error) {
 		id, err := ResolveRef(in.Promotion, RefPromotion)

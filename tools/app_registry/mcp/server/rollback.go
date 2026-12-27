@@ -21,7 +21,7 @@ const RollbackToolName = "rollback"
 type rollbackIn struct {
 	ArtifactID        string `json:"artifact_id,omitempty" jsonschema:"artifact_id as get_release returns it; names the app or chart to roll back. Set this or owner_full_name+kind, not both"`
 	OwnerFullName     string `json:"owner_full_name,omitempty" jsonschema:"web UI app or chart name, e.g. manmanv2-control-api; requires kind"`
-	Kind              string `json:"kind,omitempty" jsonschema:"artifact kind for owner_full_name: image, chart or binary"`
+	Kind              string `json:"kind,omitempty" jsonschema:"artifact kind for owner_full_name: image, chart, binary or firmware"`
 	Environment       string `json:"environment" jsonschema:"environment key to roll back in, e.g. staging"`
 	Reason            string `json:"reason,omitempty" jsonschema:"audit reason; the registry requires it above dev"`
 	IdempotencyKey    string `json:"idempotency_key" jsonschema:"client-generated key; a retry with the same key returns the original rollback"`
@@ -64,7 +64,8 @@ type rollbackOut = confirm.Outcome[rollbackPreview, rollbackResult]
 func registerRollback(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, confirmer *confirm.Confirmer) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        RollbackToolName,
-		Description: "Roll back an app or chart in an environment to its previously current artifact. Without confirmation_token returns the from/to preview and a token and changes nothing; with it, performs the rollback. Idempotent on idempotency_key.",
+		Annotations: DestructiveAnnotations(),
+		Description: "Roll back an app, chart or firmware in an environment to its previously current artifact. Without confirmation_token returns the from/to preview and a token and changes nothing; with it, performs the rollback. Idempotent on idempotency_key.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in rollbackIn) (*mcp.CallToolResult, rollbackOut, error) {
 		callCtx, err := CallerContext(ctx, req)
 		if err != nil {
