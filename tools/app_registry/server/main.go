@@ -78,7 +78,7 @@ func run() error {
 	if githubActionsCfg.Configured() {
 		logger.Info("github actions read credential configured", "owner", githubActionsCfg.Owner, "repo", githubActionsCfg.Repo)
 	} else {
-		logger.Info("SERVER_GITHUB_ACTIONS_APP_ID not set; failure-log reads will report the credential as missing")
+		logger.Warn("SERVER_GITHUB_ACTIONS_APP_ID not set; failure-log reads will report the credential as missing")
 	}
 	githubActionsClient := githubactions.New(githubActionsCfg)
 
