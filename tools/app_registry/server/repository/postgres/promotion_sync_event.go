@@ -80,3 +80,8 @@ func (r *promotionRepo) ListSyncEvents(ctx context.Context, promotionID string) 
 	}
 	return out, nil
 }
+
+// LatestSyncEvents implements repository.PromotionRepository.LatestSyncEvents.
+func (r *promotionRepo) LatestSyncEvents(ctx context.Context, promotionIDs []string) (map[string]repository.PromotionSyncEvent, error) {
+	return nil, fmt.Errorf("latest promotion sync events: not implemented")
+}
