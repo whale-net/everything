@@ -23,8 +23,10 @@ dispatch.**
 
 ## Process
 
-`<krill-session-id>`, `<task-id>`, and `<worktree-path>` (a git worktree
-already checked out on this task's own branch) are provided by the caller.
+`<krill-session-id>`, `<task-id>`, `<worktree-path>` (a git worktree
+already checked out on this task's own branch), and `<sibling-task-ids>`
+(tasks being built in parallel whose work is not on your branch) are
+provided by the caller.
 If no session id was provided, or a call rejects it as unknown or expired,
 call `init_session {}` yourself and use that id.
 Run every command below — including `git` and `bazel` — with
@@ -41,6 +43,9 @@ concurrently against a different task's worktree.
    phase criteria. `task.current_lane` tells you which phase you're
    executing — don't assume it matches what you expected to be dispatched
    for.
+   Then `get_task {id}` each of `<sibling-task-ids>` and note the files
+   and symbols its body says it adds: that code will land on `main` next to
+   yours even though you can't see it.
 3. `heartbeat_task {krill_session_id, task_id, claim_id}` is best-effort:
    call it when you happen to be between long steps. A lapsed lease only
    matters if another session claims the task or a reclaim sweep runs;
@@ -74,6 +79,17 @@ claim with no lane change so the task goes back to claimable.
   scope note: `record_note {krill_session_id, task_id, kind: "scope-note",
   body: "..."}`; `planner`'s triage step reads these via
   `task.notes[]`/`get_task`.
+- Don't collide with a sibling. Never add a helper, method, or constant a
+  sibling's body says it adds; if you need one and it isn't on your branch,
+  `abandon_task` with reason "needs <symbol> from task <id>" so the
+  orchestrator can order the two. Give new files and package-level test
+  identifiers names specific to this task's subject (`scopeEditorConfigID`,
+  not `testConfigID`), and `grep` the package before adding one.
+- When several tasks append to one shared list (a `BUILD.bazel` `deps`,
+  a routes table), add only your own entries and leave the rest of the
+  list untouched, so the merge stays a pure addition.
+- `<worktree-path>/.bazelrc.local` caps Bazel for this run; never delete it
+  or override `--jobs`/`--max_idle_secs`.
 - A failing test is a valid outcome to report — report it honestly rather
   than weakening the test to make it pass.
 - Pushing, opening/merging a PR, and anything outside `<worktree-path>` is

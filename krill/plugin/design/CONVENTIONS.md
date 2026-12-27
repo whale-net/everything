@@ -433,10 +433,14 @@ new planning.
 ## Git hygiene
 
 Each task gets its own branch and worktree and, once pushed, its own small
-PR based on its real dependency's branch (or `main`), merged into `main`
-continuously as soon as the task is `Done` and its dependencies are already
-on trunk. The PR is the code-review mechanism only; it carries no issue,
-board, or label bookkeeping, and task state lives in krill.
+PR against `main`, merged continuously as soon as the task is `Done`. The
+pipeline is **merge-as-you-go**: a dependent task starts only after every
+dependency's PR has merged, and always forks from fresh `origin/main`. A
+branch never forks from another task's branch and never merges one in —
+after a squash-merge that leaves the child conflicting with `main` on every
+file its parent touched. The PR is the code-review mechanism only; it
+carries no issue, board, or label bookkeeping, and task state lives in
+krill.
 - Only `implement`, `validate`, and `mergepush` run `git push`/`gh pr`;
   `worker`/`validator` write code only inside the worktree they're handed.
 - Branch name: `pm[<attempt>]-<milestone>/<task>-<slug>` (ids are the krill
@@ -445,25 +449,61 @@ board, or label bookkeeping, and task state lives in krill.
   branch (local, then remote) and reuse it; mint `pm2-`, `pm3-`, ... only
   when a branch must be abandoned. Never delete and recreate the same name.
 - Create with `git fetch origin main` then `git worktree add
-  .claude/worktrees/<task> -b <branch> <fork-point>`, where `<fork-point>`
-  is `origin/main` (never local `main`) or the single dependency's branch;
-  with several dependency branches, fork from one and `git merge --no-edit`
-  the rest inside the worktree, resolving conflicts before dispatching a
-  worker. Set `git config rerere.enabled true` once.
+  .claude/worktrees/<task> -b <branch> origin/main` (never local `main`).
+  Set `git config rerere.enabled true` once. The worktree lives until the
+  task's PR merges.
+- Every new worktree gets a `.bazelrc.local` (git-ignored, imported by the
+  repo's `.bazelrc`) with `startup --max_idle_secs=120` and a `build
+  --jobs` share of the machine, so idle Bazel servers exit on their own and
+  parallel workers can't oversubscribe it. Check free disk before each
+  batch.
 - Phase commits use `scaffold:` / `feat:` / `test:` prefixes with
   `krill task: <task-id>` in the body.
 - `mergepush` pushes each branch from its worktree, opens/finds its PR
-  (`gh pr create --head <branch> --base <parent>`; title = task title,
+  (`gh pr create --head <branch> --base main`; title = task title,
   body = `krill task: <task-id>` plus 2-3 sentences of context, no closing
   keyword), then merges `Done` tasks in dependency order with
   `gh pr merge <branch> --squash` only when `mergeable` is `MERGEABLE` and
   every check has finished green. Pending/failing checks are a
   wait-for-next-batch condition, never a reason to merge anyway.
+- A branch that conflicts with `main` is brought up to date by merging
+  `origin/main` into it in its own worktree. `mergepush` resolves a
+  conflict only when both sides added separate entries to the same list
+  (BUILD `srcs`/`deps`, a markdown table, an import block); anything else
+  it aborts and reports, and the orchestrator resolves it.
+- A failed check is compared against `main` first (`gh run list --branch
+  main`): when the same workflow is red on `main`, the failure isn't the
+  task's — report `main` as broken instead of retrying or "fixing" the PR.
+  Otherwise rerun the failed jobs once before treating it as the task's.
+- Once a PR merges, `mergepush` runs `bazel shutdown` in the worktree,
+  deletes its Bazel output base, and removes the worktree and local branch.
+- `implement` doesn't finish while a `Done` task has no PR or an unmerged
+  one; its report lists those under `BLOCKING`.
 - Before system validation, build a local, never-pushed integration branch
   `pm-<milestone>-integration` from `main` by merging every task's tip.
 - Closing out: dispatch `mergepush` once more with every task as done and
   verify every PR is `MERGED` with one `gh pr list --json
   number,url,headRefName` call.
+
+### Integration state on disk
+
+Push/PR/merge progress for a milestone is kept under
+`$(git rev-parse --path-format=absolute --git-common-dir)/krill-work/<milestone-id>/`
+— inside `.git`, so it is shared by every worktree and never committed:
+
+- `ledger.tsv` — append-only, one tab-separated line per state change:
+  task id, branch, worktree path, PR URL (or `-`), state, UTC time. The
+  last line for a task is its current state (`worktree`, `pr-open`,
+  `rerun:<sha>`, `merged`, `failed:<reason>`, `conflict`, `main-red`).
+  `implement` reads it on start, so a session killed mid-batch (a usage
+  limit, a crash) resumes without rebuilding state from `gh`/`git`. It is
+  a cache of integration progress only: a task's lane still comes from
+  krill.
+- `mergepush.lock/` — a directory `mergepush` creates with `mkdir` (atomic)
+  before touching anything and removes when it finishes, so a retried or
+  stale integrator can't run alongside a live one. A second integrator that
+  finds it stops and reports `locked`; only the orchestrator removes a
+  leftover lock, after confirming its owner is dead.
 
 ## System validation and scope notes
 
@@ -550,7 +590,7 @@ Per-persona defaults:
 | stakeholder | `haiku` | Bounded single-persona critique; runs once per persona in parallel, so cost multiplies |
 | reviewer | `sonnet` | Stands in for a human judgment call (`loop-design-panel` only) |
 | worker, validator | `haiku` | Fast, cost-efficient execution of scoped swimlane tasks |
-| mergepush | `haiku` | Mechanical push/PR integration — no reasoning about code |
+| mergepush | `haiku` | Mechanical push/PR integration; resolves only additive-list merge conflicts and escalates the rest |
 | system-validator | `sonnet` (effort: max) | Comprehensive whole-system validation in a running environment |
 | help | `haiku` | Bounded single-turn triage against a known decision table |
 

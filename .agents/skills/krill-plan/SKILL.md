@@ -59,6 +59,16 @@ another milestone of the same product already delivers: re-cut it with
    milestone's `Delivers` set, creates krill Tasks with
    `create_task`/`declare_task_dependencies`, sets the milestone's status, and
    returns the task manifest.
+   **If `krill-planner` returns a proposed milepebble split instead of a
+   manifest** (a large milestone with none cut): it can't cut them, since
+   `create_milepebble`/`add_milepebble_scope` are design-mount tools its
+   work-mount tool set doesn't include. Show the user the split; once they
+   agree, cut each one yourself when this session has krill's design-mount
+   tools (`create_milepebble {krill_session_id, milestone_id, name, outcome,
+   fr_budget: 12}` then `add_milepebble_scope` per entity), or hand it to
+   `/krill-design <product-id> --milestone M<n>` when it doesn't. Then
+   re-dispatch `krill-planner` once per milepebble id, so each batch of
+   tasks can be implemented and merged on its own.
 3. **Report.** Relay `krill-planner`'s full task manifest (every task id,
    title, starting lane, dependency edges) to the user verbatim — **this is
    the only durable record of what was just created**. Tell the user

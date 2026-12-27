@@ -10,6 +10,7 @@ wires up the remote cache.
 | `.bazelversion` | Bazel version Bazelisk downloads (8.3.1) |
 | `.bazelrc` | Repo-wide flags and the named configs below |
 | `.bazelrc.remote` | Remote cache flags, written by CI and `try-import`ed by `.bazelrc`. Gitignored |
+| `.bazelrc.local` | Per-checkout overrides, `try-import`ed by `.bazelrc`. Gitignored. krill-work's `implement` writes one per task worktree to cap `--jobs` and `--max_idle_secs` |
 | `.bazelrc.user.example` | Template for your personal `~/.bazelrc` |
 | `MODULE.bazel` / `MODULE.bazel.lock` | External deps (bzlmod): rules, toolchains, Go and Python deps, OCI bases |
 | `go.mod` / `go.sum` | Go dependencies, read by `go_deps.from_file` |

@@ -29,9 +29,10 @@ model; CONVENTIONS.md "Model tiers").
    system-validator: a local, never-pushed branch off freshly pulled
    `main` (`git branch -D pm-<milestone>-integration 2>/dev/null; git
    checkout main && git pull && git checkout -b pm-<milestone>-integration`,
-   then `git merge --no-edit <tip>` for every task's topmost branch —
-   merging an already-merged tip is a harmless no-op). A conflict here is
-   real cross-task integration work; resolve it and re-run.
+   then `git merge --no-edit <tip>` for each task branch whose PR hasn't
+   merged — a merged task is already on `main` and its branch is gone;
+   after a clean `implement` run there are none). A conflict here is real
+   cross-task integration work; resolve it and re-run.
 3. Dispatch `krill-work:system-validator` with the FeatureSet id (and
    Milestone id). It calls `get_feature_set_slice {id}` for the live
    Requirements, brings the system up via Tilt, exercises it, and reports

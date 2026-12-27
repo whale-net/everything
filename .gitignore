@@ -2,6 +2,7 @@
 bazel-*
 .bazel
 .bazelrc.remote
+.bazelrc.local
 
 # Generated OpenAPI clients (synced from Bazel)
 # Regenerate with: ./tools/scripts/sync_go_clients.sh

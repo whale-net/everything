@@ -74,8 +74,16 @@ stop.
    subagent: invoke `Skill` with `skill: "krill-work:implement"`, args
    `<milestone-id>` (plus `--max-subagents <N>` if given), let it finish, then report
    back *only* whether every task reached `Done` and, per task, its id,
-   branch, and PR number/URL (`implement`'s `<plan-branches>`). Keep this
-   `{task → branch → PR}` list for step 6. If tasks remain blocked (not
+   branch, and PR number/URL (the milestone ledger's rows). Keep this
+   `{task → branch → PR}` list for step 6. Never dispatch a second
+   `implement` subagent while one is still running or may be (a retry
+   after a usage-limit kill included): confirm the earlier one is stopped
+   first, then the new one resumes from the milestone's on-disk ledger
+   (CONVENTIONS.md "Integration state on disk"). If its report has a
+   `BLOCKING` list (a `Done` task with no PR, or an unmerged one), treat
+   the phase as unfinished: re-dispatch `implement` to drain it, and
+   surface it to the user if the same task is still listed after that.
+   If tasks remain blocked (not
    `Done`, not merely waiting on a dependency that will clear next pass),
    surface it to the user and stop — a stuck task is a condition for a
    human.
@@ -83,7 +91,7 @@ stop.
 4. **Validate phase (subagent).** Dispatch a fresh `general-purpose`
    subagent: invoke `Skill` with `skill: "krill-work:validate"`, args
    `<milestone-id>` (plus `--with-strong-models` if given), let it finish, then report back *only*:
-   - **Clean pass:** the finalized `<plan-branches>` (branch → PR
+   - **Clean pass:** the final task list (branch → PR
      number/URL, all merged).
    - **Findings:** the new follow-up task ids `validate` had `planner`
      create.

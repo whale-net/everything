@@ -70,6 +70,17 @@ than opening a second owner.
    `create_task`/`declare_task_dependencies`, and sets the milestone's
    status — every one of these works from this dispatch today (see
    `agents/planner.md`) — and returns the task manifest.
+   **If `planner` returns a proposed milepebble split instead of a
+   manifest** (a large milestone with none cut): `planner` can't cut them,
+   since `create_milepebble`/`add_milepebble_scope` are design-mount tools
+   the `krill-work` plugin doesn't register. Show the user the split; once
+   they agree, cut each one yourself when this session has the
+   `krill-design` plugin's tools (`create_milepebble {krill_session_id,
+   milestone_id, name, outcome, fr_budget: 12}` then `add_milepebble_scope`
+   per entity, with a design-mount `init_session` id), or hand it to
+   `/krill-design:design <product-id> --milestone M<n>` when it doesn't.
+   Then re-dispatch `planner` once per milepebble id, so each batch of
+   tasks can be implemented and merged on its own.
 3. **Report.** Relay `planner`'s full task manifest (every task id, title,
    starting lane, dependency edges) to the user verbatim — **this is the
    only durable record of what was just created**; nothing else can
