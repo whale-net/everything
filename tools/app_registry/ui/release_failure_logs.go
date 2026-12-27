@@ -36,7 +36,11 @@ func (app *App) handleReleaseFailureLogs(w http.ResponseWriter, r *http.Request)
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if renderErr := pages.ReleaseFailureLogs(s).Render(r.Context(), w); renderErr != nil {
+	component := pages.ReleaseFailureLogs(s)
+	if r.URL.Query().Get(pages.ReleaseFailureLogsCardParam) != "" {
+		component = pages.ReleaseFailureLogsCard(s)
+	}
+	if renderErr := component.Render(r.Context(), w); renderErr != nil {
 		log.Printf("ERROR: render release failure logs fragment: %v", renderErr)
 	}
 }
