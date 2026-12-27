@@ -59,6 +59,11 @@ minus `confirmation_token`, so the idempotency key and any override
 acknowledgement are bound). Nothing is stored, so tokens survive restarts
 and work across replicas sharing `CONFIRM_SIGNING_KEY`.
 
+The streamable-HTTP handler runs `Stateless` (no `Mcp-Session-Id`), so a
+request can land on any replica; with in-memory sessions a multi-replica
+deployment answers `404 session not found` once a client's next request
+reaches a different pod.
+
 ## Observability
 
 `main.go` configures `libs/go/logging` with `EnableOTLP` and `EnableTracing`.
