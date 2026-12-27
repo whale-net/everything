@@ -9,6 +9,7 @@ go_library(
         "consequence_report.go",
         "cursor.go",
         "failure_logs.go",
+        "list_apps.go",
         "promote.go",
         "promotion.go",
         "release.go",
