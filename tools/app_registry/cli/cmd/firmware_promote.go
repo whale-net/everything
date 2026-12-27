@@ -44,6 +44,12 @@ func wrapRollbackErr(err error, app string, ack bool) error {
 	return err
 }
 
+// firmwareFullName maps the "<domain>/<app>" firmware owner to the
+// "<domain>-<app>" owner full name the promotion RPCs take.
+func firmwareFullName(owner string) string {
+	return strings.Replace(owner, "/", "-", 1)
+}
+
 func newFirmwarePromoteCmd() *cobra.Command {
 	var env, reason string
 	var build int64
@@ -107,7 +113,7 @@ func newFirmwareRollbackCmd() *cobra.Command {
 			return withClient(cmd, func(rc *registryClient) error {
 				resp, err := rc.Promotion.Rollback(cmd.Context(), &pb.RollbackRequest{
 					EnvironmentKey:          env,
-					OwnerFullName:           app,
+					OwnerFullName:           firmwareFullName(app),
 					Kind:                    pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE,
 					Reason:                  reason,
 					DryRun:                  dryRun,
@@ -167,7 +173,7 @@ func fetchFirmwareRows(ctx context.Context, rc *registryClient, app string) ([]f
 	var promos []*pb.Promotion
 	var pageTok *pb.PageRequest
 	for {
-		resp, err := rc.Promotion.ListPromotions(ctx, &pb.ListPromotionsRequest{OwnerFullName: app, IncludeHistory: true, Page: pageTok})
+		resp, err := rc.Promotion.ListPromotions(ctx, &pb.ListPromotionsRequest{OwnerFullName: firmwareFullName(app), IncludeHistory: true, Page: pageTok})
 		if err != nil {
 			return nil, 0, fmt.Errorf("listing promotions: %w", err)
 		}
