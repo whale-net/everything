@@ -139,18 +139,10 @@ templ PromotionDetails(user *htmxauth.UserInfo, s PromotionDetailsViewState) {
 }
 
 templ PromotionDetailsBody(user *htmxauth.UserInfo, d *pb.PromotionDetails) {
+	<!-- From/to, environment and outcome live only in the Consequence card, worded as the MCP report words them. -->
 	<div class="flex justify-between items-center mb-4">
-		<h2 class="text-xl font-bold">
-			{ d.GetPromotion().GetEnvironmentKey() }: { d.GetFromVersion() }
-			if d.GetFromVersion() != "" {
-				→
-			}
-			{ d.GetToVersion() }
-		</h2>
-		<div class="flex items-center gap-2">
-			@components.PromotionSyncOutcomeBadge(d.GetOutcome())
-			@retryArgoSyncButton(user, d.GetPromotion().GetPromotionId())
-		</div>
+		<h2 class="text-xl font-bold">Promotion</h2>
+		@retryArgoSyncButton(user, d.GetPromotion().GetPromotionId())
 	</div>
 	@consequenceReportCard(consequence.Summarize(d))
 	<div class="card bg-base-100 border border-base-300 shadow-sm mb-4">
