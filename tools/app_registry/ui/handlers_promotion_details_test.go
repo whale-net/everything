@@ -218,8 +218,8 @@ func TestHandlePromotionDetails_Outcome_SyncedHealthy(t *testing.T) {
 	app.handlePromotionDetails(w, req)
 
 	body := w.Body.String()
-	if !strings.Contains(body, ">Synced<") {
-		t.Errorf("expected the Synced outcome badge; body = %s", body)
+	if got := consequenceOutcomeText(body); got != "synced healthy" {
+		t.Errorf("consequence outcome = %q, want %q; body = %s", got, "synced healthy", body)
 	}
 	if strings.Contains(body, "Sync failed:") {
 		t.Errorf("a synced/healthy outcome must never also render the sync-failed reason banner; body = %s", body)
@@ -243,8 +243,8 @@ func TestHandlePromotionDetails_Outcome_SyncFailed_ReasonVisible(t *testing.T) {
 	app.handlePromotionDetails(w, req)
 
 	body := w.Body.String()
-	if !strings.Contains(body, ">Sync failed<") {
-		t.Errorf("expected the Sync failed outcome badge; body = %s", body)
+	if got := consequenceOutcomeText(body); got != "sync failed" {
+		t.Errorf("consequence outcome = %q, want %q; body = %s", got, "sync failed", body)
 	}
 	// FR8: the raw ArgoCD strings ARE the reason -- no separate free-text
 	// field, so they must be visible verbatim alongside the failure state.
@@ -268,11 +268,11 @@ func TestHandlePromotionDetails_Outcome_Pending(t *testing.T) {
 	app.handlePromotionDetails(w, req)
 
 	body := w.Body.String()
-	if !strings.Contains(body, ">Pending<") {
-		t.Errorf("expected the Pending outcome badge; body = %s", body)
+	if got := consequenceOutcomeText(body); got != "pending" {
+		t.Errorf("consequence outcome = %q, want %q; body = %s", got, "pending", body)
 	}
-	if strings.Contains(body, ">Synced<") || strings.Contains(body, ">Sync failed<") {
-		t.Errorf("a pending outcome must render only the Pending badge, never Synced or Sync failed; body = %s", body)
+	if strings.Contains(body, "synced healthy") || strings.Contains(body, "sync failed") {
+		t.Errorf("a pending outcome must never render a synced or failed label; body = %s", body)
 	}
 }
 
@@ -299,7 +299,7 @@ func TestHandlePromotionDetails_ThreeOutcomes_AreVisiblyDistinct(t *testing.T) {
 		w := httptest.NewRecorder()
 		app.handlePromotionDetails(w, req)
 
-		badge := extractBadgeText(w.Body.String())
+		badge := consequenceOutcomeText(w.Body.String())
 		if badge == "" {
 			t.Fatalf("outcome %v: no badge text found in body: %s", outcome, w.Body.String())
 		}
@@ -313,22 +313,15 @@ func TestHandlePromotionDetails_ThreeOutcomes_AreVisiblyDistinct(t *testing.T) {
 	}
 }
 
-// extractBadgeText pulls the first "badge" span's text out of a rendered
-// promotion-details page body -- good enough for this test's purpose
-// (asserting distinctness across three known-shape renders), not a general
-// HTML parser.
-func extractBadgeText(body string) string {
-	const marker = `<span class="badge`
+// consequenceOutcomeText returns the consequence card's outcome badge text
+// -- the page's only outcome label.
+func consequenceOutcomeText(body string) string {
+	const marker = `data-testid="consequence-outcome">`
 	i := strings.Index(body, marker)
 	if i < 0 {
 		return ""
 	}
-	rest := body[i:]
-	open := strings.Index(rest, ">")
-	if open < 0 {
-		return ""
-	}
-	rest = rest[open+1:]
+	rest := body[i+len(marker):]
 	end := strings.Index(rest, "<")
 	if end < 0 {
 		return ""
@@ -397,6 +390,52 @@ func TestHandlePromotionDetails_ConsequenceReport_RendersAboveHistory(t *testing
 			}
 			if got := strings.Contains(body[report:], "Rollback</span>"); got != tt.wantRollbk {
 				t.Errorf("rollback badge rendered = %v, want %v", got, tt.wantRollbk)
+			}
+		})
+	}
+}
+
+// TestHandlePromotionDetails_OutcomeAndVersions_RenderedOnce proves the page
+// shows from/to and the outcome only in the consequence card, worded as the
+// MCP report words them -- no header badge with conflicting wording.
+func TestHandlePromotionDetails_OutcomeAndVersions_RenderedOnce(t *testing.T) {
+	tests := []struct {
+		outcome   pb.PromotionSyncOutcome
+		wantLabel string
+		oldLabel  string
+	}{
+		{pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_SYNCED_HEALTHY, "synced healthy", ">Synced<"},
+		{pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_SYNC_FAILED, "sync failed", ">Sync failed<"},
+		{pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_PENDING, "pending", ">Pending<"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.wantLabel, func(t *testing.T) {
+			promo := &fakePromotionClient{getDetailsFunc: func(in *pb.GetPromotionDetailsRequest) (*pb.GetPromotionDetailsResponse, error) {
+				return &pb.GetPromotionDetailsResponse{Details: &pb.PromotionDetails{
+					Promotion:   &pb.Promotion{PromotionId: in.GetPromotionId(), EnvironmentKey: "staging", Repository: "app-registry-ui"},
+					FromVersion: "v1.0.0",
+					ToVersion:   "v2.0.0",
+					Outcome:     tt.outcome,
+				}}, nil
+			}}
+			app := newPromotionDetailsTestApp(promo)
+			req := httptest.NewRequest(http.MethodGet, "/promotions/promo-1", nil)
+			req.SetPathValue("id", "promo-1")
+			w := httptest.NewRecorder()
+			app.handlePromotionDetails(w, req)
+			body := w.Body.String()
+
+			if n := strings.Count(body, ">"+tt.wantLabel+"<"); n != 1 {
+				t.Errorf("outcome label %q rendered %d times, want 1; body = %s", tt.wantLabel, n, body)
+			}
+			if strings.Contains(body, tt.oldLabel) {
+				t.Errorf("header badge wording %q must not render alongside the consequence label; body = %s", tt.oldLabel, body)
+			}
+			if strings.Contains(body, "staging: v1.0.0") {
+				t.Errorf("header must not repeat the card's env: from -> to; body = %s", body)
+			}
+			if n := strings.Count(body, `<dd class="font-mono">v1.0.0</dd>`); n != 1 {
+				t.Errorf("from version rendered %d times in the card, want 1; body = %s", n, body)
 			}
 		})
 	}
