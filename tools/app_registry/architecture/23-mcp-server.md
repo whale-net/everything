@@ -23,6 +23,7 @@ service account, no RabbitMQ connection, and no registry rules of its own.
 | `mcp/server/urlref.go` | `ResolveRef` — turns a pasted web UI URL (`/releases/{id}`, `/promotions/{id}`) into an id; `PageURL` builds the reverse |
 | `mcp/server/trigger_release.go` | `trigger_release` tool |
 | `mcp/server/annotations.go` | `ReadOnlyAnnotations` / `DestructiveAnnotations` — the MCP tool annotations every registration sets |
+| `mcp/server/list_apps.go` | `list_apps` and `list_charts` tools |
 
 ## Auth: bearer-token passthrough
 
@@ -85,6 +86,7 @@ from `ToolCallCaller`.
 | `get_promotion` | Read-only: a promotion by id or pasted `/promotions/{id}` URL — the `GetPromotionDetails` read the promotion detail page makes. Returns requester, request time, from/to versions, writeback outcome, the full ArgoCD sync/health history (oldest first), the derived `sync_outcome`, and a `terminal` flag (sync settled as `synced_healthy`/`sync_failed`, or state `failed`/`superseded`); `pending_approval` is a distinct, non-terminal state |
 | `trigger_release` | Mutating, gated by `confirm.Gate`: `domain` or `apps`/`charts` (exactly one) plus a required `idempotency_key`. Resolves targets with `releasescope.ResolveSelections` — the UI picker's resolver — at the UI's default version selection (patch bump, prod channel). Without `confirmation_token` returns the target list and a token; a confirmed call re-resolves and calls `TriggerRelease` with the key, so a retry returns the original run. An in-flight conflict (`FailedPrecondition`) fails as `already releasing`. Returns `release_run_id` and its `/releases/{id}` URL |
 | `get_consequence_report` | Read-only: a promotion by id or pasted `/promotions/{id}` URL, summarised — the same `GetPromotionDetails` read as `get_promotion` passed through `consequence.Summarize` (no extra registry call). Returns a one-line `artifact: from -> to in environment` summary (`(rollback)` suffix on a rollback), the artifact, from/to versions, environment, and the registry's promotion outcome unchanged (`pending`, `synced healthy`, `sync failed`) — the values the promotion detail page's consequence section shows |
+| `list_apps` / `list_charts` | Read-only: every app (`ListApps`) or chart (`ListCharts`) for an optional `domain` (omitted = every domain), as the web UI catalog lists them — `ACTIVE` and `MISSING`, plus `ARCHIVED` with `include_archived`. Each entry has `domain`, `name` (the full name `trigger_release`, `rollback`'s `owner_full_name`, `get_environment_state` and `get_promotion_history` accept), `kind` in rollback's spelling (`image`, `binary`, `firmware` from `releasescope.TargetKindFromApp`; always `chart` for charts) and `status`. Firmware apps are listed with the other apps. Paged via `PaginateRegistry` (`more`/`next_cursor`, cursor bound to tool+filters); an unknown domain fails with `ResolveDomain`'s error listing the known domains |
 
 New tools register in `registerTools` and must obtain their context from
 `CallerContext`. Every tool sets `Annotations`: `trigger_release`, `promote`
