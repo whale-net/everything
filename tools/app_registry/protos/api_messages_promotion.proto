@@ -106,6 +106,33 @@ message EnvironmentStateEntry {
   // Set when an image belonging to this chart was separately promoted with
   // allow_override, so the running digest differs from the chart's pin.
   repeated DriftEntry drift = 4;
+
+  // Server-computed latest ArgoCD observation for promotion. The entry's
+  // outcome is promotion.state; this carries only sync/health.
+  LatestSyncStatus latest_sync = 5;
+}
+
+// SyncApplicability separates "firmware, never synced by ArgoCD" from
+// "ArgoCD-synced but nothing observed yet".
+enum SyncApplicability {
+  SYNC_APPLICABILITY_UNSPECIFIED = 0;
+  // A sync event exists; the status fields below are its values.
+  SYNC_APPLICABILITY_OBSERVED = 1;
+  // ArgoCD-synced kind with no promotion_sync_event row yet.
+  SYNC_APPLICABILITY_NOT_OBSERVED = 2;
+  // Firmware: sync and health do not apply.
+  SYNC_APPLICABILITY_NOT_APPLICABLE = 3;
+}
+
+// LatestSyncStatus is the most recent promotion_sync_event row for one
+// promotion. Fields are "" / 0 unless applicability is OBSERVED.
+message LatestSyncStatus {
+  SyncApplicability applicability = 1;
+  string sync_status = 2;
+  string health_status = 3;
+  string operation_phase = 4;
+  // Unix seconds of the observation.
+  int64 observed_at = 5;
 }
 
 // DriftEntry reports a divergence between what a chart pins and what is

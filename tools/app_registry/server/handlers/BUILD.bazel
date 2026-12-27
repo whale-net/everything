@@ -67,6 +67,7 @@ go_test(
         "promotion_details_test.go",
         "promotion_retry_test.go",
         "promotion_firmware_test.go",
+        "promotion_latest_sync_test.go",
         "promotion_test.go",
         "release_artifact_id_test.go",
         "release_failure_logs_test.go",

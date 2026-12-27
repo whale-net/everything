@@ -50,3 +50,28 @@ func (f promotionFake) ListSyncEvents(ctx context.Context, promotionID string) (
 	})
 	return out, nil
 }
+
+// LatestSyncEvents mirrors postgres's promotionRepo.LatestSyncEvents: the
+// newest *_observed row per requested promotion, ties broken by the
+// greater id.
+func (f promotionFake) LatestSyncEvents(ctx context.Context, promotionIDs []string) (map[string]repository.PromotionSyncEvent, error) {
+	want := make(map[string]struct{}, len(promotionIDs))
+	for _, id := range promotionIDs {
+		want[id] = struct{}{}
+	}
+	out := map[string]repository.PromotionSyncEvent{}
+	for _, e := range f.r.state.PromotionSyncEvents {
+		if _, ok := want[e.PromotionID]; !ok {
+			continue
+		}
+		if e.Source != repository.PromotionSyncEventSourcePollObserved && e.Source != repository.PromotionSyncEventSourceRetryObserved {
+			continue
+		}
+		cur, seen := out[e.PromotionID]
+		if !seen || e.OccurredAt.After(cur.OccurredAt) ||
+			(e.OccurredAt.Equal(cur.OccurredAt) && e.SyncEventID > cur.SyncEventID) {
+			out[e.PromotionID] = e
+		}
+	}
+	return out, nil
+}

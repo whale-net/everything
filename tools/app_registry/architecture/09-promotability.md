@@ -52,6 +52,16 @@ caller passes `allow_override`. When allowed, the promotion is stored with
 against the chart's pinned digest. This makes the manmanv2-host-manager style
 of hotfix possible without making it invisible.
 
+**Server-computed sync/health on `GetEnvironmentState`.** Each entry's
+`latest_sync` is the newest `*_observed` `promotion_sync_event` row for its
+promotion, read for all non-firmware entries in one batched
+`LatestSyncEvents` query (`DISTINCT ON (promotion_id)`). `applicability`
+separates `OBSERVED`, `NOT_OBSERVED` (ArgoCD-synced kind, no observation yet)
+and `NOT_APPLICABLE` (firmware). The entry's outcome stays
+`promotion.state`. `latest_sync` is excluded from `state_hash`, so sync
+polling never triggers a writeback, and is left unset for historical (`at`)
+reads.
+
 **Why this is on the app, not the artifact:** it is a property of how the app is
 deployed, which is declarative and belongs next to the code — the same place
 `app_type` and `port` already live. The registry reads it; it does not own it.
