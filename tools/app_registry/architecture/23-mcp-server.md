@@ -23,6 +23,7 @@ service account, no RabbitMQ connection, and no registry rules of its own.
 | `mcp/server/urlref.go` | `ResolveRef` — turns a pasted web UI URL (`/releases/{id}`, `/promotions/{id}`) into an id; `PageURL` builds the reverse |
 | `mcp/server/trigger_release.go` | `trigger_release` tool |
 | `mcp/server/annotations.go` | `ReadOnlyAnnotations` / `DestructiveAnnotations` — the MCP tool annotations every registration sets |
+| `mcp/server/firmware_builds.go` | `list_firmware_builds` tool |
 
 ## Auth: bearer-token passthrough
 
@@ -85,6 +86,7 @@ from `ToolCallCaller`.
 | `get_promotion` | Read-only: a promotion by id or pasted `/promotions/{id}` URL — the `GetPromotionDetails` read the promotion detail page makes. Returns requester, request time, from/to versions, writeback outcome, the full ArgoCD sync/health history (oldest first), the derived `sync_outcome`, and a `terminal` flag (sync settled as `synced_healthy`/`sync_failed`, or state `failed`/`superseded`); `pending_approval` is a distinct, non-terminal state |
 | `trigger_release` | Mutating, gated by `confirm.Gate`: `domain` or `apps`/`charts` (exactly one) plus a required `idempotency_key`. Resolves targets with `releasescope.ResolveSelections` — the UI picker's resolver — at the UI's default version selection (patch bump, prod channel). Without `confirmation_token` returns the target list and a token; a confirmed call re-resolves and calls `TriggerRelease` with the key, so a retry returns the original run. An in-flight conflict (`FailedPrecondition`) fails as `already releasing`. Returns `release_run_id` and its `/releases/{id}` URL |
 | `get_consequence_report` | Read-only: a promotion by id or pasted `/promotions/{id}` URL, summarised — the same `GetPromotionDetails` read as `get_promotion` passed through `consequence.Summarize` (no extra registry call). Returns a one-line `artifact: from -> to in environment` summary (`(rollback)` suffix on a rollback), the artifact, from/to versions, environment, and the registry's promotion outcome unchanged (`pending`, `synced healthy`, `sync failed`) — the values the promotion detail page's consequence section shows |
+| `list_firmware_builds` | Read-only: a firmware app's recorded builds (named as `list_apps` returns a `kind: firmware` entry), newest first — every `ListFirmwareArtifacts` page as the caller, as the UI firmware page reads them. Per build: `artifact_id` (feeds `promote`), version, build number, published time, git commit, hardware target, channel, key slot, image sha256/size. A non-firmware name is rejected as not firmware; an unknown name lists valid firmware names. Paged by the shared cursor, pinned to the newest build at the first page so later builds never shift a walk |
 
 New tools register in `registerTools` and must obtain their context from
 `CallerContext`. Every tool sets `Annotations`: `trigger_release`, `promote`
