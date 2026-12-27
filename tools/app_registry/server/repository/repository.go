@@ -546,8 +546,9 @@ type PromotionRepository interface {
 	ListSyncEvents(ctx context.Context, promotionID string) ([]PromotionSyncEvent, error)
 
 	// LatestSyncEvents returns, keyed by promotion id, the most recent
-	// promotion_sync_event row for each of promotionIDs in one read.
-	// Promotions with no rows are absent from the map.
+	// *_observed promotion_sync_event row for each of promotionIDs in one
+	// read (*_triggered rows carry no status). Promotions with none are
+	// absent from the map.
 	LatestSyncEvents(ctx context.Context, promotionIDs []string) (map[string]PromotionSyncEvent, error)
 
 	// GetDetails assembles one promotion's full lifecycle (FR7-FR9, issue

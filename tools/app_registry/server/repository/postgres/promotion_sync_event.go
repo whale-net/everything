@@ -83,5 +83,30 @@ func (r *promotionRepo) ListSyncEvents(ctx context.Context, promotionID string) 
 
 // LatestSyncEvents implements repository.PromotionRepository.LatestSyncEvents.
 func (r *promotionRepo) LatestSyncEvents(ctx context.Context, promotionIDs []string) (map[string]repository.PromotionSyncEvent, error) {
-	return nil, fmt.Errorf("latest promotion sync events: not implemented")
+	out := make(map[string]repository.PromotionSyncEvent, len(promotionIDs))
+	if len(promotionIDs) == 0 {
+		return out, nil
+	}
+	// One query for the whole batch; ties on occurred_at go to the greater id.
+	rows, err := r.ex.Query(ctx, `
+		SELECT DISTINCT ON (promotion_id) `+promotionSyncEventColumns+`
+		FROM promotion_sync_event
+		WHERE promotion_id = ANY($1::uuid[])
+		  AND source IN ('poll_observed', 'retry_observed')
+		ORDER BY promotion_id, occurred_at DESC, sync_event_id DESC`, promotionIDs)
+	if err != nil {
+		return nil, fmt.Errorf("latest promotion sync events: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		e, err := scanPromotionSyncEvent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[e.PromotionID] = e
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

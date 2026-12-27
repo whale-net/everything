@@ -561,6 +561,13 @@ func (s *PromotionServer) GetEnvironmentState(ctx context.Context, req *pb.GetEn
 		})
 	}
 
+	// Current state only: a historical (`at`) read leaves latest_sync unset.
+	if at == nil {
+		if err := s.attachLatestSync(ctx, entries); err != nil {
+			return nil, mapRepoErr(err)
+		}
+	}
+
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Promotion.PromotionId < entries[j].Promotion.PromotionId })
 
 	asOf := req.At
@@ -574,6 +581,41 @@ func (s *PromotionServer) GetEnvironmentState(ctx context.Context, req *pb.GetEn
 		AsOf:        asOf,
 		StateHash:   stateHash(hashed),
 	}, nil
+}
+
+// attachLatestSync sets each entry's latest_sync from one batched
+// LatestSyncEvents read. Firmware is never ArgoCD-synced, so it reports
+// NOT_APPLICABLE. Not part of state_hash.
+func (s *PromotionServer) attachLatestSync(ctx context.Context, entries []*pb.EnvironmentStateEntry) error {
+	ids := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.GetArtifact().GetKind() != pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE {
+			ids = append(ids, e.Promotion.PromotionId)
+		}
+	}
+	latest, err := s.repo.Promotions().LatestSyncEvents(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.GetArtifact().GetKind() == pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE {
+			e.LatestSync = &pb.LatestSyncStatus{Applicability: pb.SyncApplicability_SYNC_APPLICABILITY_NOT_APPLICABLE}
+			continue
+		}
+		ev, ok := latest[e.Promotion.PromotionId]
+		if !ok {
+			e.LatestSync = &pb.LatestSyncStatus{Applicability: pb.SyncApplicability_SYNC_APPLICABILITY_NOT_OBSERVED}
+			continue
+		}
+		e.LatestSync = &pb.LatestSyncStatus{
+			Applicability:  pb.SyncApplicability_SYNC_APPLICABILITY_OBSERVED,
+			SyncStatus:     ev.SyncStatus,
+			HealthStatus:   ev.HealthStatus,
+			OperationPhase: ev.OperationPhase,
+			ObservedAt:     ev.OccurredAt.Unix(),
+		}
+	}
+	return nil
 }
 
 // shouldEnqueueWriteback implements FR9/#881's DeployUnit-aware writeback
