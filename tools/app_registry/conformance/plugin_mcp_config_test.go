@@ -14,9 +14,11 @@ var wantMCPURLs = map[string]string{
 	"app-registry-mcp-prod": "https://mcp.app-registry.whalenet.app",
 }
 
+// Each entry's OAuth client is the per-environment Keycloak client named after
+// the server entry (app-registry-mcp-<env>); dev and prod share one realm.
 const (
-	mcpOAuthClientID     = "app-registry-mcp"
-	mcpOAuthCallbackPort = 8766
+	mcpOAuthClientIDPattern = "app-registry-mcp-<env>"
+	mcpOAuthCallbackPort    = 8766
 )
 
 type mcpServerEntry struct {
@@ -69,8 +71,8 @@ func TestPluginMCPConfig_ClaudeCode(t *testing.T) {
 			t.Errorf(".mcp.json %s: missing oauth block", name)
 			continue
 		}
-		if e.OAuth.ClientID != mcpOAuthClientID {
-			t.Errorf(".mcp.json %s: oauth.clientId = %q, want %q", name, e.OAuth.ClientID, mcpOAuthClientID)
+		if e.OAuth.ClientID != name {
+			t.Errorf(".mcp.json %s: oauth.clientId = %q, want %q", name, e.OAuth.ClientID, name)
 		}
 		if e.OAuth.CallbackPort != mcpOAuthCallbackPort {
 			t.Errorf(".mcp.json %s: oauth.callbackPort = %d, want %d", name, e.OAuth.CallbackPort, mcpOAuthCallbackPort)
@@ -123,7 +125,7 @@ func TestPluginMCPConfig_NoCommittedSecrets(t *testing.T) {
 func TestPluginMCPConfig_MatchesDeployDoc(t *testing.T) {
 	deploy := mustReadFile(t, "DEPLOY.md")
 	for _, s := range []string{
-		"Client ID `" + mcpOAuthClientID + "`",
+		"Client ID `" + mcpOAuthClientIDPattern + "`",
 		"http://localhost:8766/callback",
 	} {
 		if !strings.Contains(deploy, s) {

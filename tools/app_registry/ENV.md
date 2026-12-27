@@ -438,7 +438,7 @@ the registry.
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | *(Helm-injected)* | OTLP collector for traces and logs (`libs/go/logging`); disable with `OTEL_SDK_DISABLED`, never in code |
 
 Deployed values: `OIDC_ISSUER=https://<keycloak>/realms/whalenet`,
-`OIDC_CLIENT_ID=app-registry-mcp`, `MCP_PUBLIC_URL` = the env's MCP ingress
+`OIDC_CLIENT_ID=app-registry-mcp-<env>`, `MCP_PUBLIC_URL` = the env's MCP ingress
 URL (the Keycloak client and its two audience mappers are in
 [DEPLOY.md](DEPLOY.md) "The MCP client").
 
@@ -452,7 +452,7 @@ Postgres MCP servers below:
 | `app-registry-mcp-dev` | `https://dev-mcp.app-registry.whalenet.dev` |
 | `app-registry-mcp-prod` | `https://mcp.app-registry.whalenet.app` |
 
-`.mcp.json` (Claude Code) pins `oauth: {clientId: app-registry-mcp,
+`.mcp.json` (Claude Code) pins `oauth: {clientId: app-registry-mcp-<env>,
 callbackPort: 8766}`; `mcp_config.json` (AGY) carries `serverUrl` only. No
 secret is committed: Claude Code runs the PKCE login against the realm the
 MCP advertises. These hosts are the ingress names the argok8s values must set

@@ -59,7 +59,7 @@ every call returns `Unauthenticated`.
 | `app-registry-promoter-prod` | Promote to `prod` (via `promote.yml`) | Same shape, realm role `app-registry-promoter-prod` | **now** — needed before `promote.yml` can run against `prod` |
 | `app-registry-worker` | The writeback worker's own calls back into the API (`GetEnvironmentState`) | Confidential, **Service accounts roles** only, audience mapper → `app-registry-api`. **No realm role** — those reads only require an authenticated caller | **now, if you run the worker** |
 | `app-registry-ui` | The admin UI (FR-47/48/49) — the only client a human logs into interactively | Confidential, **Standard flow (authorization code)** checked, **Direct access grants** and **Service accounts roles** unchecked, redirect URIs below, two protocol mappers below | **now, if you deploy the UI** |
-| `app-registry-mcp` | The MCP server (`//tools/app_registry/mcp`): Claude Code logs the human in and the MCP forwards that token to the API | Public, **Standard flow** + PKCE only, redirect `http://localhost:8766/callback`, two audience mappers below | **only if you deploy the MCP** |
+| `app-registry-mcp-dev` / `-prod` | The MCP server (`//tools/app_registry/mcp`): Claude Code logs the human in and the MCP forwards that token to the API | Public, **Standard flow** + PKCE only, redirect `http://localhost:8766/callback`, two audience mappers below | **only if you deploy the MCP** |
 
 #### The interactive UI client (`app-registry-ui`)
 
@@ -126,27 +126,31 @@ service-account clients above:
      if the user held no roles at all (see `auth.go`'s doc comment on
      `parseRealmRoles`).
 
-#### The MCP client (`app-registry-mcp`)
+#### The MCP client (`app-registry-mcp-<env>`)
 
 Claude Code does the OAuth login itself (authorization code + PKCE against
 the realm); the MCP never holds a secret. The MCP advertises the realm as its
 authorization server via RFC 9728 metadata at
 `<MCP_PUBLIC_URL>/.well-known/oauth-protected-resource` (`OIDC_ISSUER`, see
-[ENV.md](ENV.md) "MCP"), and `mcp_config.json` pins
-`oauth.clientId: app-registry-mcp`, `oauth.callbackPort: 8766`.
+[ENV.md](ENV.md) "MCP"), and `.mcp.json` pins
+`oauth.clientId: app-registry-mcp-<env>`, `oauth.callbackPort: 8766`.
+
+One client per environment (`app-registry-mcp-dev`, `app-registry-mcp-prod`),
+matching the API's own `app-registry-api-<env>` clients: dev and prod share the
+`whalenet` realm, so a single MCP client would mint tokens both APIs accept.
 
 The MCP forwards the caller's token unchanged, so that one token must pass
 two audience checks: the MCP's own verifier (`aud` contains `OIDC_CLIENT_ID`
-= `app-registry-mcp`) and `app-registry-api`'s `grpcauth` verifier (`aud`
-contains `GRPC_OIDC_CLIENT_ID` = `app-registry-api`). Both are satisfied by
+= `app-registry-mcp-<env>`) and `app-registry-api`'s `grpcauth` verifier (`aud`
+contains `GRPC_OIDC_CLIENT_ID` = `app-registry-api-<env>`). Both are satisfied by
 audience mappers, so **no server change is needed**: `grpcauth` never gates
 on `azp`, and roles still come from `realm_access.roles` exactly as for a UI
 or CLI caller.
 
-Manual steps (Keycloak console, realm `whalenet`; do this once per realm that
-serves an MCP deployment):
+Steps (realm `whalenet`, once per environment; in argok8s these belong in
+`app-registry/opentofu/keycloak/<env>/main.tf` beside `app-registry-cli-<env>`):
 
-1. **Clients** → **Create client** → Client ID `app-registry-mcp` → Next
+1. **Clients** → **Create client** → Client ID `app-registry-mcp-<env>` → Next
 2. **Client authentication**: **Off** (public — Claude Code runs on the
    user's machine and cannot keep a secret)
 3. Authentication flow: check **Standard flow** only. Uncheck **Direct
@@ -160,14 +164,14 @@ serves an MCP deployment):
 6. **Client scopes** tab → confirm the default `roles` scope is assigned
    (it puts `realm_access.roles` into the access token, which is where
    `grpcauth` reads roles).
-7. **Client scopes** tab → `app-registry-mcp-dedicated` → **Add mapper** →
+7. **Client scopes** tab → `app-registry-mcp-<env>-dedicated` → **Add mapper** →
    **By configuration** → **Audience**, twice:
    - Name `aud-app-registry-mcp`, **Included Client Audience**
-     `app-registry-mcp`, **Add to access token** On.
+     `app-registry-mcp-<env>`, **Add to access token** On.
      *Failure mode if omitted:* the MCP itself answers every request `401`
      (`invalid_token`); no tool call ever reaches the registry.
    - Name `aud-app-registry-api`, **Included Client Audience**
-     `app-registry-api`, **Add to access token** On.
+     `app-registry-api-<env>`, **Add to access token** On.
      *Failure mode if omitted:* the MCP accepts the token but every tool call
      comes back `Unauthenticated` from `app-registry-api` (`whoami` included).
 8. No realm role on the client: the MCP acts only as the logged-in human, so
@@ -176,11 +180,11 @@ serves an MCP deployment):
    the same `PermissionDenied` through the MCP as through the UI.
 
 Check a token by hand after login: decode it and confirm
-`"aud": ["app-registry-mcp", "app-registry-api"]`, `"azp": "app-registry-mcp"`
+`"aud": ["app-registry-mcp-<env>", "app-registry-api-<env>"]`, `"azp": "app-registry-mcp-<env>"`
 and the expected `realm_access.roles`.
 
 Each MCP deployment also needs `OIDC_ISSUER=https://<keycloak>/realms/whalenet`,
-`OIDC_CLIENT_ID=app-registry-mcp` and `MCP_PUBLIC_URL` set to its ingress URL
+`OIDC_CLIENT_ID=app-registry-mcp-<env>` and `MCP_PUBLIC_URL` set to its ingress URL
 (ENV.md "MCP") — without `MCP_PUBLIC_URL`, Claude Code cannot discover the
 realm and the OAuth login never starts.
 
@@ -374,13 +378,13 @@ in [ENV.md](ENV.md) "GitHub Actions read credential".
 5. **Store the key as a Kubernetes Secret** in the app-registry namespace,
    created out of band (never committed):
    `kubectl create secret generic app-registry-github-actions-read -n <namespace> --from-file=private-key=<app>.pem`.
-6. **Deliver it via chart `secretEnv`** on `app-registry-server` in argok8s's
+6. **Deliver it via chart `secretEnv`** on `app-registry-api` in argok8s's
    own `<env>/values.yaml` — the PEM itself never appears in any values file
    or in this repo:
 
    ```yaml
    apps:
-     app-registry-server:
+     app-registry-api:
        env:
          SERVER_GITHUB_ACTIONS_APP_ID: "<app id>"
          SERVER_GITHUB_ACTIONS_APP_INSTALLATION_ID: "<installation id>"
