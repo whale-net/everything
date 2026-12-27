@@ -16,7 +16,7 @@ import (
 // live GitHub API call from this UI, so this is a link only, never a
 // fetch.
 func githubActionsRunURL(workflowRunID string) string {
-	return "https://github.com/whale-net/everything/actions/runs/" + workflowRunID
+	return pages.GitHubActionsRunURL(workflowRunID)
 }
 
 // githubCommitURL builds a GitHub commit deep link from a git_sha -- the

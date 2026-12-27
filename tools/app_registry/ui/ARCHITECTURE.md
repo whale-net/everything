@@ -160,8 +160,8 @@ mirrors.
 Firmware has no wireframe screen. `pages/firmware.templ` (`handlers_firmware.go`)
 is a read-only list per owner app (build, commit, channel, key slot, hardware
 target, image size, trust-anchor marker; an absent trust anchor renders as a
-distinct badge). It is reached by URL and from the Builds screen, not the
-primary nav. Firmware is promotable (target key `firmware:<domain>/<name>`),
+distinct badge), offering only apps whose app_type is `firmware`. It is in the
+primary nav beside Builds. Firmware is promotable (target key `firmware:<domain>/<name>`),
 but this page is read-only and offers no promote or rollback control; promotion
 goes through the generic promote flow, and prod rollbacks below the anti-rollback
 ratchet need an acknowledgement.
@@ -230,3 +230,10 @@ and the log tail in a collapsible `<pre>`, or "Logs unavailable" with the reason
 badge and detail (for a post-build failure, each target's error detail). The
 GitHub Actions link shows whenever the read returns one. An RPC error renders an
 inline warning in the block only; the fragment still returns 200.
+
+## Release run: firmware signing approval
+
+When a firmware target is `awaiting_approval`, the SSE-swapped Targets region
+on `/releases/{id}` shows a callout and a per-row link to the GitHub Actions
+run (`GetReleaseResponse.build_ref_run_id`) where the `firmware-signing`
+environment approval is pending. Both are hidden until the run id is known.

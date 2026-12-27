@@ -42,7 +42,7 @@ func serveFirmware(art *fakeFirmwareArtifactClient, target string) string {
 }
 
 func serveFirmwarePromos(art *fakeFirmwareArtifactClient, promos []*pb.Promotion, target string) string {
-	apps := &fakeAppClient{listAppsResp: &pb.ListAppsResponse{Apps: []*pb.App{{Domain: "leaflab", Name: "fw"}}}}
+	apps := &fakeAppClient{listAppsResp: &pb.ListAppsResponse{Apps: []*pb.App{{Domain: "leaflab", Name: "fw", AppType: "firmware"}}}}
 	app := &App{registry: &RegistryClient{Artifact: art, App: apps, Promotion: &fakeFirmwarePromoClient{promos: promos}}}
 	rec := httptest.NewRecorder()
 	app.handleFirmware(rec, httptest.NewRequest(http.MethodGet, target, nil))
@@ -107,5 +107,25 @@ func TestFirmwareDownload_Redirects(t *testing.T) {
 	app.handleFirmwareDownload(rec, httptest.NewRequest(http.MethodGet, "/firmware/download?artifact_id=a1", nil))
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "https://s3.example/x?sig=1" {
 		t.Errorf("code=%d loc=%q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestFirmwareList_OffersOnlyFirmwareApps(t *testing.T) {
+	apps := &fakeAppClient{listAppsResp: &pb.ListAppsResponse{Apps: []*pb.App{
+		{Domain: "leaflab", Name: "fw", AppType: "firmware"},
+		{Domain: "manmanv2", Name: "control-api", AppType: "external-api"},
+		{Domain: "tools", Name: "cli", AppType: "binary"},
+	}}}
+	app := &App{registry: &RegistryClient{Artifact: &fakeFirmwareArtifactClient{}, App: apps, Promotion: &fakeFirmwarePromoClient{}}}
+	rec := httptest.NewRecorder()
+	app.handleFirmware(rec, httptest.NewRequest(http.MethodGet, "/firmware", nil))
+	body := rec.Body.String()
+	if !strings.Contains(body, "leaflab/fw") {
+		t.Errorf("expected firmware app leaflab/fw in picker; got %q", body)
+	}
+	for _, bad := range []string{"manmanv2/control-api", "tools/cli"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("non-firmware app %s must not be offered; got %q", bad, body)
+		}
 	}
 }

@@ -393,3 +393,33 @@ func TestReleaseStatus_RetryPreservesDevChannel(t *testing.T) {
 		t.Error("prod run: Retry must not post channel=dev")
 	}
 }
+
+func TestReleaseStatus_SigningApprovalLink(t *testing.T) {
+	const want = `href="https://github.com/whale-net/everything/actions/runs/777"`
+	awaiting := &pb.ReleaseRunTarget{
+		OwnerFullName: "leaflab-fw",
+		Kind:          pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE,
+		State:         pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_AWAITING_APPROVAL,
+	}
+	cases := []struct {
+		name     string
+		rel      *pb.GetReleaseResponse
+		wantLink bool
+	}{
+		{"awaiting with run id", &pb.GetReleaseResponse{BuildRefRunId: "777", Targets: []*pb.ReleaseRunTarget{awaiting}}, true},
+		{"awaiting without run id", &pb.GetReleaseResponse{Targets: []*pb.ReleaseRunTarget{awaiting}}, false},
+		{"firmware building", &pb.GetReleaseResponse{BuildRefRunId: "777", Targets: []*pb.ReleaseRunTarget{{
+			OwnerFullName: "leaflab-fw", Kind: pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE,
+			State: pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_BUILDING,
+		}}}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := renderComponent(t, ReleaseStatusLiveBody(tc.rel, nil))
+			got := strings.Contains(body, want) && strings.Contains(body, "Approve signing on GitHub")
+			if got != tc.wantLink {
+				t.Errorf("signing link present = %v, want %v; body %q", got, tc.wantLink, body)
+			}
+		})
+	}
+}
