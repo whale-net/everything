@@ -24,7 +24,7 @@ import (
 // it runs outermost and also covers refused calls.
 func NewServer(reg *RegistryClient, uiBaseURL string, confirmer *confirm.Confirmer, tracer trace.Tracer, logger *slog.Logger) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "app-registry-mcp", Version: "v0"}, nil)
-	registerTools(srv, reg, uiBaseURL, confirmer)
+	registerTools(srv, reg, uiBaseURL, confirmer, logger)
 	srv.AddReceivingMiddleware(mcpobs.ToolCallMiddleware(tracer, logger, ToolCallCaller))
 	return srv
 }
@@ -33,13 +33,13 @@ func NewServer(reg *RegistryClient, uiBaseURL string, confirmer *confirm.Confirm
 // context from CallerContext, so a call without the caller's token is
 // refused before any registry RPC is made. Mutating tools wrap their
 // registry write in confirm.Gate.
-func registerTools(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, confirmer *confirm.Confirmer) {
+func registerTools(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, confirmer *confirm.Confirmer, logger *slog.Logger) {
 	registerWhoami(srv, reg)
 	registerGetRelease(srv, reg, uiBaseURL)
 	registerTriggerRelease(srv, reg, uiBaseURL, confirmer)
 	registerRollback(srv, reg, uiBaseURL, confirmer)
 	registerGetReleaseFailureLogs(srv, reg, uiBaseURL)
-	registerPromote(srv, reg, uiBaseURL, confirmer)
+	registerPromote(srv, reg, uiBaseURL, confirmer, logger)
 	registerGetPromotion(srv, reg, uiBaseURL)
 	registerGetConsequenceReport(srv, reg, uiBaseURL)
 }

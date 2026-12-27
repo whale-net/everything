@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -65,7 +64,7 @@ func newFakePromoteRegistry() *fakePromotionRegistry {
 		byKey:    map[string]*pb.PromoteResponse{},
 		byID:     map[string]*pb.Promotion{},
 		outcomes: map[string]pb.PromotionSyncOutcome{},
-		current: map[string]*pb.Promotion{"staging/ghcr.io/demo/api": {PromotionId: "p-old", ArtifactId: "art-old", Version: "v1.1.0", Digest: "sha256:old", State: pb.PromotionState_PROMOTION_STATE_ACTIVE}},
+		current:  map[string]*pb.Promotion{"staging/ghcr.io/demo/api": {PromotionId: "p-old", ArtifactId: "art-old", Version: "v1.1.0", Digest: "sha256:old", State: pb.PromotionState_PROMOTION_STATE_ACTIVE}},
 	}
 }
 
@@ -173,6 +172,25 @@ func (f *fakePromotionRegistry) lastRequest() *pb.PromoteRequest {
 type promoteHarness struct {
 	backend *fakePromotionRegistry
 	url     string
+	logs    *syncBuffer
+}
+
+// syncBuffer is a goroutine-safe log sink for asserting server log output.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // newPromoteHarness serves the real MCP server over HTTP with the real
@@ -201,14 +219,15 @@ func newPromoteHarness(t *testing.T) *promoteHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(reg, testUIBase, confirmer, sdktrace.NewTracerProvider().Tracer("test"), slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	logs := &syncBuffer{}
+	srv := NewServer(reg, testUIBase, confirmer, sdktrace.NewTracerProvider().Tracer("test"), slog.New(slog.NewJSONHandler(logs, nil)))
 	mh := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
 	ts := httptest.NewServer(NewHandler(mh, fakeVerifier{
 		"tok-alice":  {Subject: "alice"},
 		"tok-viewer": {Subject: "viewer"},
 	}, "https://issuer.example", ""))
 	t.Cleanup(ts.Close)
-	return &promoteHarness{backend: backend, url: ts.URL}
+	return &promoteHarness{backend: backend, url: ts.URL, logs: logs}
 }
 
 func (h *promoteHarness) session(t *testing.T, token string) *mcp.ClientSession {
@@ -551,4 +570,23 @@ func TestPromoteDetailsReadFailureNonTerminal(t *testing.T) {
 	if out.Result.State != "active" || out.Result.Terminal {
 		t.Errorf("result = %+v, want active and non-terminal", out.Result)
 	}
+	assertDetailsReadWarning(t, h.logs.String(), out.Result.PromotionID)
+}
+
+// assertDetailsReadWarning finds a WARN record naming the promotion and error.
+func assertDetailsReadWarning(t *testing.T, logs, promotionID string) {
+	t.Helper()
+	for _, line := range strings.Split(strings.TrimSpace(logs), "\n") {
+		var rec map[string]any
+		if json.Unmarshal([]byte(line), &rec) != nil {
+			continue
+		}
+		if rec["level"] == "WARN" && rec["promotion_id"] == promotionID {
+			if e, _ := rec["error"].(string); e == "" {
+				t.Errorf("warning has no error: %s", line)
+			}
+			return
+		}
+	}
+	t.Errorf("no WARN log with promotion_id %q; logs:\n%s", promotionID, logs)
 }
