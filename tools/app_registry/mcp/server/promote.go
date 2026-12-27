@@ -146,11 +146,12 @@ func performPromote(ctx context.Context, reg *RegistryClient, uiBaseURL string, 
 		return promoteResult{}, fmt.Errorf("app-registry-api Promote(%q -> %q): %w", in.ArtifactID, in.Environment, err)
 	}
 	prom := resp.GetPromotion()
+	// Promote carries no sync outcome; a fresh promotion's sync is pending.
 	return promoteResult{
 		PromotionID:     prom.GetPromotionId(),
 		URL:             PageURL(uiBaseURL, RefPromotion, prom.GetPromotionId()),
 		State:           promotionStateName(prom.GetState()),
-		Terminal:        isTerminalPromotionState(prom.GetState()),
+		Terminal:        isTerminalPromotion(prom.GetState(), pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_PENDING),
 		AlreadyPromoted: resp.GetAlreadyPromoted(),
 	}, nil
 }
@@ -183,15 +184,4 @@ func overrideRequiredReason(a *pb.Artifact) string {
 
 func refOf(p *pb.Promotion) promotionRef {
 	return promotionRef{ArtifactID: p.GetArtifactId(), Version: p.GetVersion(), Digest: p.GetDigest()}
-}
-
-// isTerminalPromotionState: pending approval and unspecified are not terminal.
-func isTerminalPromotionState(s pb.PromotionState) bool {
-	switch s {
-	case pb.PromotionState_PROMOTION_STATE_ACTIVE,
-		pb.PromotionState_PROMOTION_STATE_SUPERSEDED,
-		pb.PromotionState_PROMOTION_STATE_FAILED:
-		return true
-	}
-	return false
 }
