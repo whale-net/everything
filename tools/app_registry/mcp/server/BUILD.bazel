@@ -8,6 +8,7 @@ go_library(
         "client.go",
         "consequence_report.go",
         "cursor.go",
+        "environment_state.go",
         "failure_logs.go",
         "promote.go",
         "promotion.go",
