@@ -23,6 +23,7 @@ type whoamiOut struct {
 func registerWhoami(srv *mcp.Server, reg *RegistryClient) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        WhoamiToolName,
+		Annotations: ReadOnlyAnnotations(),
 		Description: "Report the caller's subject and confirm app-registry-api accepts their token (read-only).",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, whoamiOut, error) {
 		callCtx, err := CallerContext(ctx, req)
