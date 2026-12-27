@@ -48,3 +48,19 @@ message ArchiveEnvironmentRequest {
 message ArchiveEnvironmentResponse {
   Environment environment = 1;
 }
+
+message GetCallerAccessRequest {}
+
+message GetCallerAccessResponse {
+  string subject = 1;
+  // Roles the caller holds that this registry recognises, sorted.
+  repeated string roles = 2;
+  // Every non-archived environment, rank ascending.
+  repeated EnvironmentAccess environments = 3;
+}
+
+message EnvironmentAccess {
+  string environment_key = 1;
+  // True iff Promote's role check passes for this caller and environment.
+  bool can_promote = 2;
+}
