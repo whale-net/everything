@@ -11,6 +11,7 @@ go_library(
         "failure_logs.go",
         "promote.go",
         "promotion.go",
+        "promotion_history.go",
         "release.go",
         "resolve.go",
         "rollback.go",
