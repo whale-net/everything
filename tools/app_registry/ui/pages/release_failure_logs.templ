@@ -70,6 +70,37 @@ templ ReleaseFailureLogsLoader(releaseRunID string) {
 	</div>
 }
 
+// ReleaseFailureLogsSlotID is the status page's failure-log container. It
+// sits outside the SSE-swapped region so a loaded block survives live swaps.
+const ReleaseFailureLogsSlotID = "release-failure-logs-slot"
+
+// ReleaseFailureLogsCardParam asks the failure-logs route for the block
+// wrapped in its card, for filling the empty slot from the live region.
+const ReleaseFailureLogsCardParam = "card"
+
+// ReleaseFailureLogsLiveTrigger is emitted inside the live-swapped region
+// while the run has a failed target. It fills the slot only while the slot
+// is empty, so a target failing after page load shows the block once and
+// later swaps never re-fetch the GitHub log.
+templ ReleaseFailureLogsLiveTrigger(releaseRunID string) {
+	<div
+		hidden
+		data-release-failure-logs-trigger
+		hx-get={ "/releases/" + releaseRunID + "/failure-logs?" + ReleaseFailureLogsCardParam + "=1" }
+		hx-trigger={ "load[!document.querySelector('#" + ReleaseFailureLogsSlotID + " > *')]" }
+		hx-target={ "#" + ReleaseFailureLogsSlotID }
+		hx-swap="innerHTML"
+	></div>
+}
+
+// ReleaseFailureLogsCard is ReleaseFailureLogs in the same card chrome the
+// status page gives its first-render loader.
+templ ReleaseFailureLogsCard(s ReleaseFailureLogsViewState) {
+	<div class="mb-4">
+		@htmxui.Card(nil, ReleaseFailureLogs(s), nil, nil)
+	</div>
+}
+
 // ReleaseFailureLogs renders the failure-log block: one section per failed
 // build, shared by every target in that build.
 templ ReleaseFailureLogs(s ReleaseFailureLogsViewState) {

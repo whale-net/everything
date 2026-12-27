@@ -191,3 +191,33 @@ func TestReleaseStatusPage_NoFailedTarget_NoFailureLogBlock(t *testing.T) {
 		t.Errorf("a run with no failed target must not load the failure-log block; body = %s", body)
 	}
 }
+
+// The live trigger fills the empty slot with ?card=1, so the handler wraps
+// the block in the same card chrome the first-render loader gets.
+func TestHandleReleaseFailureLogs_CardParam_WrapsBlockInCard(t *testing.T) {
+	rel := &fakeReleaseClient{failureLogsResp: &pb.GetReleaseFailureLogsResponse{
+		ReleaseRunId: "run-9",
+		Failures: []*pb.ReleaseFailureLog{{
+			FailingJobName:   "build",
+			FailingStepName:  "bazel test",
+			LogTail:          "boom",
+			GithubActionsUrl: testActionsURL,
+		}},
+	}}
+	app := &App{registry: &RegistryClient{Release: rel}}
+	req := httptest.NewRequest(http.MethodGet, "/releases/run-9/failure-logs?card=1", nil)
+	req.SetPathValue("id", "run-9")
+	w := httptest.NewRecorder()
+	app.handleReleaseFailureLogs(w, req)
+
+	body := w.Body.String()
+	if !strings.HasPrefix(strings.TrimSpace(body), `<div class="mb-4">`) {
+		t.Errorf("?card=1 must wrap the block in the mb-4 card wrapper; body = %s", body)
+	}
+	assertContains(t, body, `class="card bg-base-100`, `id="release-failure-logs"`, "build", "bazel test", "boom")
+
+	plain := serveFailureLogs(t, rel).Body.String()
+	if strings.Contains(plain, `class="card bg-base-100`) {
+		t.Errorf("without ?card the handler must return the bare block; body = %s", plain)
+	}
+}
