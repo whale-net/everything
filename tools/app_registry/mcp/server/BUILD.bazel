@@ -47,6 +47,7 @@ go_test(
         "cursor_test.go",
         "discovery_fake_test.go",
         "failure_logs_test.go",
+        "list_environments_test.go",
         "promote_test.go",
         "promotion_test.go",
         "release_test.go",
