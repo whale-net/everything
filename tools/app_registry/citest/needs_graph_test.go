@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -278,8 +279,9 @@ func TestDevFirmwareNeverReachesSigning(t *testing.T) {
 }
 
 // A firmware-only batch has an empty image/chart matrix; the summary job
-// must stay non-blocking and release-firmware must get a hex SHA even when
-// build_ref is a branch name such as the 'main' fallback.
+// waits for the firmware compile but never for the human-gated signing, and
+// release-firmware must get a hex SHA even when build_ref is a branch name
+// such as the 'main' fallback.
 func TestFirmwareOnlyReleaseSummaryAndCommitPin(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(githubDir(t), "workflows", "release-v2.yml"))
 	if err != nil {
@@ -303,9 +305,13 @@ func TestFirmwareOnlyReleaseSummaryAndCommitPin(t *testing.T) {
 	if !strings.Contains(sum.If, "always()") {
 		t.Errorf("release-summary must run with always(), if=%q", sum.If)
 	}
-	for _, n := range needsOf(graphJob{Needs: sum.Needs}) {
-		if n == "build-firmware" || n == "release-firmware" || n == "resolve-commit" {
-			t.Errorf("release-summary must not depend on firmware job %s", n)
+	sumNeeds := needsOf(graphJob{Needs: sum.Needs})
+	if !slices.Contains(sumNeeds, "build-firmware") {
+		t.Error("release-summary must wait for build-firmware so firmware-only runs summarize the compile")
+	}
+	for _, n := range sumNeeds {
+		if n == "release-firmware" || n == "resolve-commit" {
+			t.Errorf("release-summary must not depend on %s (signing waits on human approval)", n)
 		}
 	}
 	rc, ok := w.Jobs["resolve-commit"]
