@@ -9,6 +9,7 @@ APP_REGISTRY_APPS = [
     "//tools/app_registry/migrate:migration_metadata",
     "//tools/app_registry/worker:worker_metadata",
     "//tools/app_registry/ui:ui_metadata",
+    "//tools/app_registry/mcp:mcp_metadata",
 ]
 
 # App Registry Helm chart. Chart tags use the format

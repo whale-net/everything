@@ -24,12 +24,12 @@
     "app-registry-mcp-dev": {
       "type": "http",
       "url": "https://dev-mcp.app-registry.whalenet.dev",
-      "oauth": { "clientId": "app-registry-mcp", "callbackPort": 8766 }
+      "oauth": { "clientId": "app-registry-mcp-dev", "callbackPort": 8766 }
     },
     "app-registry-mcp-prod": {
       "type": "http",
       "url": "https://mcp.app-registry.whalenet.app",
-      "oauth": { "clientId": "app-registry-mcp", "callbackPort": 8766 }
+      "oauth": { "clientId": "app-registry-mcp-prod", "callbackPort": 8766 }
     }
   }
 }
