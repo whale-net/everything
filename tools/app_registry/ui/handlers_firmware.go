@@ -30,6 +30,11 @@ func (app *App) handleFirmware(w http.ResponseWriter, r *http.Request) {
 	var rows []*viewdata.FirmwareBuildRow
 	var errMsg string
 	if owner != "" {
+		// Links from /deployments carry the owner full name; normalise so the
+		// picker selection matches the domain/app list.
+		if norm, nerr := firmwareOwner(r.Context(), app.registry, owner); nerr == nil {
+			owner = norm
+		}
 		rows, err = app.buildFirmwareRows(r.Context(), owner)
 		if err != nil {
 			log.Printf("buildFirmwareRows(%q) failed: %v", owner, err)

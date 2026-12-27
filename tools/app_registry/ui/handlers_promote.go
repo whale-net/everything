@@ -87,9 +87,13 @@ func loadPromoteCandidates(ctx context.Context, registry *RegistryClient, owner 
 	if kind == pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE {
 		// Firmware builds are listed from the firmware table, which only holds
 		// recorded (signed) builds; every one is promotable.
+		fwOwner, err := firmwareOwner(ctx, registry, owner)
+		if err != nil {
+			return nil, false, false, false, err
+		}
 		token := ""
 		for i := 0; i < firmwareMaxPages; i++ {
-			fwResp, err := registry.Artifact.ListFirmwareArtifacts(ctx, &pb.ListFirmwareArtifactsRequest{Owner: owner, PageToken: token})
+			fwResp, err := registry.Artifact.ListFirmwareArtifacts(ctx, &pb.ListFirmwareArtifactsRequest{Owner: fwOwner, PageToken: token})
 			if err != nil {
 				return nil, false, false, false, err
 			}
