@@ -43,6 +43,11 @@ type fakePromotionRegistry struct {
 	current   map[string]*pb.Promotion // env/repository -> current promotion
 	requests  []*pb.PromoteRequest
 	writes    int
+	byID      map[string]*pb.Promotion
+	// outcomes is each written promotion's sync outcome; absent means pending.
+	outcomes map[string]pb.PromotionSyncOutcome
+	// detailsUnavailable makes GetPromotionDetails fail.
+	detailsUnavailable bool
 }
 
 func newFakePromoteRegistry() *fakePromotionRegistry {
@@ -57,7 +62,9 @@ func newFakePromoteRegistry() *fakePromotionRegistry {
 			"tok-alice":  {"dev": true, "staging": true, "prod": true},
 			"tok-viewer": {},
 		},
-		byKey:   map[string]*pb.PromoteResponse{},
+		byKey:    map[string]*pb.PromoteResponse{},
+		byID:     map[string]*pb.Promotion{},
+		outcomes: map[string]pb.PromotionSyncOutcome{},
 		current: map[string]*pb.Promotion{"staging/ghcr.io/demo/api": {PromotionId: "p-old", ArtifactId: "art-old", Version: "v1.1.0", Digest: "sha256:old", State: pb.PromotionState_PROMOTION_STATE_ACTIVE}},
 	}
 }
@@ -110,8 +117,36 @@ func (f *fakePromotionRegistry) Promote(ctx context.Context, in *pb.PromoteReque
 	cand.PromotionId = fmt.Sprintf("p-%d", f.writes)
 	resp := &pb.PromoteResponse{Promotion: cand, Superseded: f.current[target]}
 	f.current[target] = cand
+	f.byID[cand.PromotionId] = cand
 	f.byKey[in.GetIdempotencyKey()] = resp
 	return resp, nil
+}
+
+func (f *fakePromotionRegistry) GetPromotionDetails(_ context.Context, in *pb.GetPromotionDetailsRequest) (*pb.GetPromotionDetailsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.detailsUnavailable {
+		return nil, status.Error(codes.Unavailable, "details unavailable")
+	}
+	p, ok := f.byID[in.GetPromotionId()]
+	if !ok {
+		return nil, status.Error(codes.NotFound, "promotion not found")
+	}
+	oc, ok := f.outcomes[p.GetPromotionId()]
+	if !ok {
+		oc = pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_PENDING
+	}
+	return &pb.GetPromotionDetailsResponse{Details: &pb.PromotionDetails{Promotion: p, Outcome: oc}}, nil
+}
+
+// settle sets a promotion's sync outcome and, optionally, its state.
+func (f *fakePromotionRegistry) settle(id string, oc pb.PromotionSyncOutcome, st pb.PromotionState) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.outcomes[id] = oc
+	if st != pb.PromotionState_PROMOTION_STATE_UNSPECIFIED {
+		f.byID[id].State = st
+	}
 }
 
 func (f *fakePromotionRegistry) setPromoter(token, env string, ok bool) {
@@ -363,7 +398,7 @@ func TestPromoteRetrySameKeyReturnsSamePromotion(t *testing.T) {
 		t.Fatalf("first: %q", resultText(res))
 	}
 	r := first.Result
-	if r.PromotionID == "" || r.URL != "https://registry.example/promotions/"+r.PromotionID || r.State != "active" || !r.Terminal {
+	if r.PromotionID == "" || r.URL != "https://registry.example/promotions/"+r.PromotionID || r.State != "active" || r.Terminal {
 		t.Errorf("first result = %+v", r)
 	}
 	if h.backend.lastRequest().GetIdempotencyKey() != "k-same" {
@@ -407,16 +442,113 @@ func TestPromotePendingApprovalReportedNonTerminal(t *testing.T) {
 	}
 }
 
-func TestIsTerminalPromotionState(t *testing.T) {
-	for s, want := range map[pb.PromotionState]bool{
-		pb.PromotionState_PROMOTION_STATE_UNSPECIFIED:      false,
-		pb.PromotionState_PROMOTION_STATE_PENDING_APPROVAL: false,
-		pb.PromotionState_PROMOTION_STATE_ACTIVE:           true,
-		pb.PromotionState_PROMOTION_STATE_SUPERSEDED:       true,
-		pb.PromotionState_PROMOTION_STATE_FAILED:           true,
+func TestIsTerminalPromotion(t *testing.T) {
+	pending := pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_PENDING
+	healthy := pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_SYNCED_HEALTHY
+	failed := pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_SYNC_FAILED
+	for _, c := range []struct {
+		state   pb.PromotionState
+		outcome pb.PromotionSyncOutcome
+		want    bool
+	}{
+		{pb.PromotionState_PROMOTION_STATE_UNSPECIFIED, pending, false},
+		{pb.PromotionState_PROMOTION_STATE_PENDING_APPROVAL, pending, false},
+		{pb.PromotionState_PROMOTION_STATE_PENDING_APPROVAL, healthy, false},
+		{pb.PromotionState_PROMOTION_STATE_ACTIVE, pending, false},
+		{pb.PromotionState_PROMOTION_STATE_ACTIVE, pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_UNSPECIFIED, false},
+		{pb.PromotionState_PROMOTION_STATE_ACTIVE, healthy, true},
+		{pb.PromotionState_PROMOTION_STATE_ACTIVE, failed, true},
+		{pb.PromotionState_PROMOTION_STATE_FAILED, pending, true},
+		{pb.PromotionState_PROMOTION_STATE_SUPERSEDED, pending, true},
 	} {
-		if got := isTerminalPromotionState(s); got != want {
-			t.Errorf("isTerminalPromotionState(%s) = %v, want %v", s, got, want)
+		if got := isTerminalPromotion(c.state, c.outcome); got != c.want {
+			t.Errorf("isTerminalPromotion(%s, %s) = %v, want %v", c.state, c.outcome, got, c.want)
 		}
+	}
+}
+
+// getPromotionTerminal reads the same promotion through get_promotion.
+func getPromotionTerminal(t *testing.T, s *mcp.ClientSession, id string) bool {
+	t.Helper()
+	res, err := s.CallTool(context.Background(), &mcp.CallToolParams{Name: GetPromotionToolName, Arguments: map[string]any{"promotion": id}})
+	if err != nil || res.IsError {
+		t.Fatalf("get_promotion(%s): %v %q", id, err, resultText(res))
+	}
+	var rep PromotionReport
+	raw, _ := json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		t.Fatalf("decode get_promotion %s: %v", raw, err)
+	}
+	return rep.Terminal
+}
+
+func TestPromoteFreshActiveSyncPendingNonTerminal(t *testing.T) {
+	h := newPromoteHarness(t)
+	s := h.session(t, "tok-alice")
+	out, res := previewThenConfirm(t, s, map[string]any{"artifact_id": "art-api", "environment": "dev", "idempotency_key": "k-fresh"})
+	if res.IsError || out.Result == nil {
+		t.Fatalf("promote: %q", resultText(res))
+	}
+	if out.Result.State != "active" || out.Result.Terminal {
+		t.Errorf("fresh result = %+v, want active and non-terminal", out.Result)
+	}
+	if got := getPromotionTerminal(t, s, out.Result.PromotionID); got != out.Result.Terminal {
+		t.Errorf("get_promotion terminal = %v, promote terminal = %v", got, out.Result.Terminal)
+	}
+}
+
+// A replay of a settled promotion reports the same terminal as get_promotion.
+func TestPromoteReplayAgreesWithGetPromotion(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		env     string
+		outcome pb.PromotionSyncOutcome
+		state   pb.PromotionState
+		want    bool
+	}{
+		{"pending approval", "prod", pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_PENDING, pb.PromotionState_PROMOTION_STATE_UNSPECIFIED, false},
+		{"active sync pending", "dev", pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_PENDING, pb.PromotionState_PROMOTION_STATE_UNSPECIFIED, false},
+		{"active synced healthy", "dev", pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_SYNCED_HEALTHY, pb.PromotionState_PROMOTION_STATE_UNSPECIFIED, true},
+		{"active sync failed", "dev", pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_SYNC_FAILED, pb.PromotionState_PROMOTION_STATE_UNSPECIFIED, true},
+		{"failed", "dev", pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_PENDING, pb.PromotionState_PROMOTION_STATE_FAILED, true},
+		{"superseded", "dev", pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_PENDING, pb.PromotionState_PROMOTION_STATE_SUPERSEDED, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newPromoteHarness(t)
+			s := h.session(t, "tok-alice")
+			args := map[string]any{"artifact_id": "art-api", "environment": c.env, "reason": "release", "idempotency_key": "k-replay"}
+			first, res := previewThenConfirm(t, s, args)
+			if res.IsError || first.Result == nil {
+				t.Fatalf("first: %q", resultText(res))
+			}
+			id := first.Result.PromotionID
+			h.backend.settle(id, c.outcome, c.state)
+
+			again, res := previewThenConfirm(t, s, args)
+			if res.IsError || again.Result == nil || again.Result.PromotionID != id {
+				t.Fatalf("replay: %q %+v", resultText(res), again.Result)
+			}
+			if n := h.backend.writeCount(); n != 1 {
+				t.Fatalf("replay wrote %d promotions, want 1", n)
+			}
+			got := getPromotionTerminal(t, s, id)
+			if again.Result.Terminal != c.want || got != c.want {
+				t.Errorf("promote terminal = %v, get_promotion terminal = %v, want %v", again.Result.Terminal, got, c.want)
+			}
+		})
+	}
+}
+
+// When the details read fails, ACTIVE is reported with sync pending.
+func TestPromoteDetailsReadFailureNonTerminal(t *testing.T) {
+	h := newPromoteHarness(t)
+	h.backend.detailsUnavailable = true
+	s := h.session(t, "tok-alice")
+	out, res := previewThenConfirm(t, s, map[string]any{"artifact_id": "art-api", "environment": "dev", "idempotency_key": "k-down"})
+	if res.IsError || out.Result == nil {
+		t.Fatalf("promote: %q", resultText(res))
+	}
+	if out.Result.State != "active" || out.Result.Terminal {
+		t.Errorf("result = %+v, want active and non-terminal", out.Result)
 	}
 }

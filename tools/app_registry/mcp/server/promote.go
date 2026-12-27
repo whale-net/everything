@@ -146,14 +146,30 @@ func performPromote(ctx context.Context, reg *RegistryClient, uiBaseURL string, 
 		return promoteResult{}, fmt.Errorf("app-registry-api Promote(%q -> %q): %w", in.ArtifactID, in.Environment, err)
 	}
 	prom := resp.GetPromotion()
-	// Promote carries no sync outcome; a fresh promotion's sync is pending.
+	state, outcome := promotionTerminalInputs(ctx, reg, prom)
 	return promoteResult{
 		PromotionID:     prom.GetPromotionId(),
 		URL:             PageURL(uiBaseURL, RefPromotion, prom.GetPromotionId()),
-		State:           promotionStateName(prom.GetState()),
-		Terminal:        isTerminalPromotion(prom.GetState(), pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_PENDING),
+		State:           promotionStateName(state),
+		Terminal:        isTerminalPromotion(state, outcome),
 		AlreadyPromoted: resp.GetAlreadyPromoted(),
 	}, nil
+}
+
+// promotionTerminalInputs returns the state and sync outcome terminal is
+// derived from. Promote carries no sync outcome, so an ACTIVE promotion (which
+// may be an idempotent replay whose sync already settled) is read once via
+// get_promotion's read; if that read fails, sync is treated as pending.
+func promotionTerminalInputs(ctx context.Context, reg *RegistryClient, prom *pb.Promotion) (pb.PromotionState, pb.PromotionSyncOutcome) {
+	pending := pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_PENDING
+	if prom.GetState() != pb.PromotionState_PROMOTION_STATE_ACTIVE || prom.GetPromotionId() == "" {
+		return prom.GetState(), pending
+	}
+	d, err := readPromotionDetails(ctx, reg, prom.GetPromotionId())
+	if err != nil || d.GetPromotion() == nil {
+		return prom.GetState(), pending
+	}
+	return d.GetPromotion().GetState(), d.GetOutcome()
 }
 
 // lookupArtifact reads the artifact by the id get_release returned.
