@@ -78,7 +78,10 @@ func run(logger *slog.Logger) error {
 	}
 
 	srv := server.NewServer(reg, uiBaseURL, confirmer, logging.Tracer("app_registry/mcp"), logging.Get("app_registry/mcp/tools"))
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
+	// Stateless: no Mcp-Session-Id, so any replica can serve any request (the
+	// chart runs several; confirm tokens are already replica-independent).
+	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
+		&mcp.StreamableHTTPOptions{Stateless: true})
 	publicURL := getEnv("MCP_PUBLIC_URL", "")
 	if publicURL == "" {
 		logger.Warn("MCP_PUBLIC_URL unset: no protected-resource metadata served, clients cannot discover OAuth")
