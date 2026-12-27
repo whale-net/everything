@@ -13,6 +13,15 @@ Use `mcpobs.NewHTTPHandler(handler, "<service>")` in place of
 it rewrites the request's `traceparent` header to name the server span,
 which is how tool-call spans find the POST to nest under (see below).
 
+## Streamable-HTTP handler: `NewStreamableHandler`
+
+Build every MCP server's endpoint with `mcpobs.NewStreamableHandler(srv)`
+instead of `mcp.NewStreamableHTTPHandler`. It is stateless: no
+`Mcp-Session-Id`, so a multi-replica deployment never answers
+`404 session not found` when a client's next request reaches another pod.
+The cost is no server->client requests (elicitation, sampling); confirm
+mutating calls with a stateless token instead.
+
 ## Server side: `InstrumentToolCall`
 
 Wrap every tool registration path a domain's MCP server has (read, write,

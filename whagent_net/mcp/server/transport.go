@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/whale-net/everything/libs/go/mcpobs"
 	"net/http"
 
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
@@ -44,9 +45,7 @@ type ResourceMetadataConfig = auth.ProtectedResourceMetadataConfig
 // WHAGENT_UI_PUBLIC_URL unset) skips mounting the metadata endpoint
 // entirely -- the manual-token recipe never depends on it.
 func NewHTTPHandler(srv *mcp.Server, credentials auth.CredentialStore, resourceMeta ResourceMetadataConfig) http.Handler {
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
-		return srv
-	}, nil)
+	mcpHandler := mcpobs.NewStreamableHandler(srv)
 
 	opts := auth.ResourceServerBearerOptions(resourceMeta)
 	opts.AllowMissingExpiration = true

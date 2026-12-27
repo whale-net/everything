@@ -16,7 +16,6 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/db"
@@ -110,7 +109,7 @@ func run(logger *slog.Logger) error {
 	server.AddActionDefinitionTools(srv, apiClient, &server.Gate{Store: server.SQLConfirmationStore{DB: db}})
 	server.AddWorkshopTools(srv, manmanpb.NewWorkshopServiceClient(conn.GetConnection()), &server.Gate{Store: server.SQLConfirmationStore{DB: db}})
 
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
+	mcpHandler := mcpobs.NewStreamableHandler(srv)
 	verify, authServer, ex, err := callerVerifier(ctx, logger, dbURL, verifier, issuer)
 	if err != nil {
 		return err

@@ -47,7 +47,7 @@ defer logging.Shutdown(ctx) //nolint:errcheck
 | gRPC server | `grpc.StatsHandler(otelgrpc.NewServerHandler())` plus `logging.New{Unary,Stream}ServerLoggingInterceptor` first in the chain |
 | gRPC client | `libs/go/grpcclient` (adds `otelgrpc` for you) |
 | HTTP client | `otelhttp.NewTransport`, or `logging.WrapDefaultHTTPTransport()` for `http.DefaultClient` |
-| MCP server | `mcpobs.NewHTTPHandler` on the HTTP handler (not bare `otelhttp`) **and** `libs/go/mcpobs` per tool call (below) |
+| MCP server | `mcpobs.NewStreamableHandler(srv)` for the endpoint (stateless; never bare `mcp.NewStreamableHTTPHandler`), `mcpobs.NewHTTPHandler` on the HTTP handler (not bare `otelhttp`) **and** `libs/go/mcpobs` per tool call (below) |
 | MCP client | `mcpobs.WrapClientTransport` |
 | RabbitMQ publish / consume | `libs/go/rmq` `Publisher`/`Consumer` (producer and consumer spans, headers propagated for you); never call `amqp.Channel.Publish*` directly. Handlers that spawn goroutines pass `context.WithoutCancel(ctx)`, not `context.Background()` |
 

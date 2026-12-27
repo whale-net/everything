@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/whale-net/everything/libs/go/mcpobs"
 	"net/http"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -87,9 +88,7 @@ type ResourceMetadataConfig = auth.ProtectedResourceMetadataConfig
 // NewDualAuthHTTPHandler wrap in their own caller-auth guard before handing
 // to newMux.
 func mcpHandlerFor(srv *mcp.Server) http.Handler {
-	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
-		return srv
-	}, nil)
+	return mcpobs.NewStreamableHandler(srv)
 }
 
 // NewHTTPHandler builds the mux `mcp`'s main.go binds to its listen

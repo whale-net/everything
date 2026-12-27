@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/whale-net/everything/libs/go/mcpobs"
 	"net/http"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -31,9 +32,7 @@ type ResourceMetadataConfig = auth.ProtectedResourceMetadataConfig
 // (LB4: statelessness lives in Postgres, never in per-request *mcp.Server
 // construction).
 func NewHTTPHandler(srv *mcp.Server, credentials auth.CredentialStore, resourceMeta ResourceMetadataConfig) http.Handler {
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
-		return srv
-	}, nil)
+	mcpHandler := mcpobs.NewStreamableHandler(srv)
 
 	requireBearer := auth.RequireBearerToken(credentials, auth.ResourceServerBearerOptions(resourceMeta))
 
@@ -50,9 +49,7 @@ func NewHTTPHandler(srv *mcp.Server, credentials auth.CredentialStore, resourceM
 // as it was (existing tests/callers keep building and passing unchanged)
 // for any caller that only ever wants the single, pre-existing path.
 func NewDualAuthHTTPHandler(srv *mcp.Server, credentials auth.CredentialStore, whagentCfg WhagentAuthConfig, resourceMeta ResourceMetadataConfig) http.Handler {
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
-		return srv
-	}, nil)
+	mcpHandler := mcpobs.NewStreamableHandler(srv)
 
 	guarded := DualAuthHTTPHandler(mcpHandler, credentials, whagentCfg, auth.ResourceServerBearerOptions(resourceMeta))
 

@@ -113,7 +113,7 @@ func run(logger *slog.Logger) error {
 	opts := auth.ResourceServerBearerOptions(meta)
 	opts.AllowMissingExpiration = true
 	guard := sdkauth.RequireBearerToken(oidcTokenVerifier(verifier, os.Getenv("MEDIA_REQUIRED_ROLE")), opts)
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
+	mcpHandler := mcpobs.NewStreamableHandler(srv)
 	handler := auth.NewResourceServerMux(meta, map[string]http.Handler{"/": guard(mcpHandler)})
 
 	httpSrv := &http.Server{
