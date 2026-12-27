@@ -53,6 +53,7 @@ type failureLogUnavailable struct {
 func registerGetReleaseFailureLogs(srv *mcp.Server, reg *RegistryClient, uiBaseURL string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        GetReleaseFailureLogsToolName,
+		Annotations: ReadOnlyAnnotations(),
 		Description: "Read a release run's failed-build logs by id or pasted web UI URL: per failed build, the failing job and step, the last 200 lines of the step log, the targets sharing it and the GitHub Actions link, or why the log is unavailable (read-only).",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in getReleaseFailureLogsIn) (*mcp.CallToolResult, failureLogsOut, error) {
 		id, err := ResolveRef(in.Release, RefReleaseRun)

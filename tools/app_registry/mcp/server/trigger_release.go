@@ -51,7 +51,8 @@ type triggerReleaseOut = confirm.Outcome[triggerReleasePreview, triggerReleaseRe
 
 func registerTriggerRelease(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, confirmer *confirm.Confirmer) {
 	mcp.AddTool(srv, &mcp.Tool{
-		Name: TriggerReleaseToolName,
+		Name:        TriggerReleaseToolName,
+		Annotations: DestructiveAnnotations(),
 		Description: "Release a domain, or a list of apps and charts, at the default version bump. " +
 			"Without confirmation_token returns the resolved targets and a token; call again with the token and identical arguments to trigger.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in triggerReleaseIn) (*mcp.CallToolResult, triggerReleaseOut, error) {

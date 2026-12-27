@@ -249,4 +249,7 @@ service EnvironmentRegistry {
   rpc GetEnvironment(GetEnvironmentRequest) returns (GetEnvironmentResponse);
   rpc ListEnvironments(ListEnvironmentsRequest) returns (ListEnvironmentsResponse);
   rpc ArchiveEnvironment(ArchiveEnvironmentRequest) returns (ArchiveEnvironmentResponse);
+  // Read-only: the caller's recognised roles and, per environment, whether
+  // Promote's role check would pass for it.
+  rpc GetCallerAccess(GetCallerAccessRequest) returns (GetCallerAccessResponse);
 }

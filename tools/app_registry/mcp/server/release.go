@@ -55,6 +55,7 @@ type releaseTarget struct {
 func registerGetRelease(srv *mcp.Server, reg *RegistryClient, uiBaseURL string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        GetReleaseToolName,
+		Annotations: ReadOnlyAnnotations(),
 		Description: "Read a release run by id or pasted web UI URL: per-target state, error detail, build and commit links, promotable artifact_id, and whether the run is terminal (read-only).",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in getReleaseIn) (*mcp.CallToolResult, releaseOut, error) {
 		id, err := ResolveRef(in.Release, RefReleaseRun)
