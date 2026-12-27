@@ -8,6 +8,7 @@ go_library(
         "firmware.go",
         "blob.go",
         "blob_sweeper.go",
+        "caller_access.go",
         "chart_hermeticity.go",
         "convert.go",
         "environment.go",
