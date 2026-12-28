@@ -290,7 +290,7 @@ func TestSelectiveUnary_OIDCMode_QueryReadingsNoToken_Unauthenticated(t *testing
 	if err != nil {
 		t.Fatalf("constructing interceptors: %v", err)
 	}
-	interceptor := selectiveUnaryInterceptor(unaryAuth)
+	interceptor := selectiveUnaryInterceptor(unaryAuth, nil)
 
 	handler, reached := reachedHandler()
 	_, err = interceptor(context.Background(), nil,
