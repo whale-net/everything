@@ -15,6 +15,7 @@ type TokenConfig struct {
 	Issuer           string // iss
 	ResourceServerID string // aud, and scope prefix
 	Vhost            string // RabbitMQ vhost the scopes apply to
+	LoginVhost       string // vhost boards connect to; "" means the broker default
 }
 
 // mintToken builds a minimal JWT for the device: scopes confine it to its
@@ -45,4 +46,13 @@ func mintToken(ctx context.Context, sg Signer, cfg TokenConfig, deviceID string,
 	}
 	tok, err := sg.Sign(ctx, payload)
 	return tok, exp, err
+}
+
+// mqttUsername is the username a board logs in with. RabbitMQ's MQTT plugin
+// reads a "vhost:user" prefix as the vhost to connect to.
+func (c TokenConfig) mqttUsername(deviceID string) string {
+	if c.LoginVhost == "" {
+		return deviceID
+	}
+	return c.LoginVhost + ":" + deviceID
 }

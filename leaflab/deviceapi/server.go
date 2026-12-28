@@ -84,7 +84,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "internal error"})
 		return
 	}
-	resp := TokenResponse{Username: req.DeviceID, ClientID: req.DeviceID, Password: tok, ExpiresAt: exp.Unix()}
+	resp := TokenResponse{Username: s.cfg.mqttUsername(req.DeviceID), ClientID: req.DeviceID, Password: tok, ExpiresAt: exp.Unix()}
 	offer, err := s.offerFor(r.Context(), req.DeviceID)
 	if err != nil {
 		// The error never carries the location or signed URL.

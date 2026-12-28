@@ -219,3 +219,8 @@ type failingSigner struct{}
 func (failingSigner) SignURL(context.Context, string, time.Duration) (string, error) {
 	return "", assert.AnError
 }
+
+func TestMQTTUsernameCarriesVhost(t *testing.T) {
+	assert.Equal(t, "dev1", TokenConfig{}.mqttUsername("dev1"))
+	assert.Equal(t, "lab:dev1", TokenConfig{LoginVhost: "lab"}.mqttUsername("dev1"))
+}

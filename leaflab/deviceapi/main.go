@@ -50,6 +50,7 @@ func run() int {
 		Issuer:           getEnv("TOKEN_ISSUER", "leaflab-device-api"),
 		ResourceServerID: getEnv("MQTT_RESOURCE_SERVER_ID", "rabbitmq"),
 		Vhost:            getEnv("MQTT_VHOST", "*"),
+		LoginVhost:       getEnv("MQTT_LOGIN_VHOST", ""),
 	}
 
 	urlSigner, err := newURLSigner(ctx)

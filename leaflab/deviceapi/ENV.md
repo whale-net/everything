@@ -17,6 +17,7 @@
 | `TOKEN_ISSUER` | `leaflab-device-api` | JWT `iss` |
 | `MQTT_RESOURCE_SERVER_ID` | `rabbitmq` | JWT `aud` and scope prefix (RabbitMQ `resource_server_id`) |
 | `MQTT_VHOST` | `*` | Vhost segment in JWT scopes |
+| `MQTT_LOGIN_VHOST` | `""` | Vhost boards connect to. When set, the returned username is `<vhost>:<device id>`; when unset, boards land in the broker's default MQTT vhost. Must match the vhost the processor consumes from |
 | `FIRMWARE_S3_BUCKET` | `""` | Bucket holding firmware images. When set, offer locations are object keys presigned (15 min GET) for boards; when unset, locations pass through unchanged (local dev) |
 | `FIRMWARE_S3_REGION` | `us-east-1` | S3 region |
 | `FIRMWARE_S3_ENDPOINT` | `""` | Internal S3 endpoint (MinIO/OVH) |
