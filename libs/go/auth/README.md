@@ -346,7 +346,10 @@ Binding: &auth.ResourceBinding{
 
 - `/token` checks the resource after the code, so a bad code always gets
   `invalid_grant`. A refused exchange uses the code up.
-- With `Binding` set, `/authorize` refuses a query it cannot fully parse with
+- A POST to either endpoint must name the resource in its form body. Any
+  `resource` in the URL query, even one that is empty or matches the body, is
+  refused with `invalid_target`, and so is a query that cannot be fully parsed.
+- `GET /authorize` refuses a query it cannot fully parse with
   `invalid_request`, because the unreadable part might be the resource.
 - Bound credentials need a persona. If `Resolver` supplies none (see
   `PersonaCaller`), a bound sign-in gets `access_denied`.
@@ -618,6 +621,8 @@ Pure-Go unit tests cover, no database required, run via
   records.
 - `resource_binding_test.go` — sign-in with `Binding` set, and that the
   `resource` parameter changes nothing without it.
+- `resource_query_test.go` — a POST whose URL query names a resource is refused
+  with `Binding` set and unaffected without it.
 
 Integration tests against a real Postgres (`//go:build integration`, using
 `//libs/go/dbtest`) cover what pure-Go tests cannot:

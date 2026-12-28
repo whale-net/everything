@@ -1,6 +1,9 @@
 package auth
 
-import "errors"
+import (
+	"errors"
+	"net/url"
+)
 
 // ResourceKind says how a sign-in for a requested resource is handled.
 type ResourceKind int
@@ -67,6 +70,18 @@ func (b *ResourceBinding) resolve(values []string) (kind ResourceKind, canonical
 		return ResourceUnbound, ""
 	}
 	return ResourceInvalid, ""
+}
+
+// postQueryNamesResource reports whether a POST's URL query names a resource,
+// even an empty one, or cannot be parsed and so might. Resources are read only
+// from the body, so such a request must be refused, not treated as unbound.
+// A nil b reports false: without Binding the parameter is ignored.
+func (b *ResourceBinding) postQueryNamesResource(rawQuery string) bool {
+	if b == nil {
+		return false
+	}
+	q, err := url.ParseQuery(rawQuery)
+	return err != nil || q.Has("resource")
 }
 
 // allowsExchange reports whether a code granted for granted ("" is unbound)
