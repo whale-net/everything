@@ -157,3 +157,19 @@ func TestTimeSeriesChartScopesIDs(t *testing.T) {
 		}
 	}
 }
+
+// TestTimeSeriesChartScriptContract checks the client script keeps the gap
+// break, the rangeselect event, the public refresh hook, and no polling.
+func TestTimeSeriesChartScriptContract(t *testing.T) {
+	out := renderTimeSeriesChartForTest(t, "chart-script", TimeSeriesData{TimeZone: "UTC"}, "/data")
+	for _, want := range []string{"p.gap_before", "'rangeselect'", "root.refresh = async function", "document.currentScript"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("script missing %q", want)
+		}
+	}
+	for _, banned := range []string{"setInterval", "setTimeout"} {
+		if strings.Contains(out, banned) {
+			t.Errorf("script must not poll, found %q", banned)
+		}
+	}
+}
