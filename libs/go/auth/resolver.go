@@ -3,6 +3,8 @@ package auth
 import (
 	"context"
 	"net/http"
+
+	"github.com/whale-net/everything/libs/go/auth/internal/credential"
 )
 
 // CallerResolver resolves the already-authenticated caller behind an HTTP
@@ -70,16 +72,13 @@ type PersonaCaller interface {
 	ResolveCallerPersona(r *http.Request) (persona string, ok bool)
 }
 
-type personaCtxKey struct{}
-
 // WithPersona returns ctx carrying persona for Mint to persist. Only the
 // Provider's own handlers set it, from a persona already vetted at
 // /authorize or /credentials.
 func WithPersona(ctx context.Context, persona string) context.Context {
-	return context.WithValue(ctx, personaCtxKey{}, persona)
+	return credential.WithPersona(ctx, persona)
 }
 
 func personaFromContext(ctx context.Context) string {
-	p, _ := ctx.Value(personaCtxKey{}).(string)
-	return p
+	return credential.PersonaFromContext(ctx)
 }

@@ -6,6 +6,8 @@ go_library(
         "auth.go",
         "authcode.go",
         "authorize.go",
+        "bound.go",
+        "bound_authcode.go",
         "clients.go",
         "consent.go",
         "credential.go",
@@ -22,6 +24,7 @@ go_library(
     importpath = "github.com/whale-net/everything/libs/go/auth",
     visibility = ["//visibility:public"],
     deps = [
+        "//libs/go/auth/internal/credential",
         "//libs/go/htmxbase",
         "@com_github_google_uuid//:uuid",
         "@com_github_jackc_pgx_v5//:pgx",

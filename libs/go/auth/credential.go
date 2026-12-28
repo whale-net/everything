@@ -9,35 +9,25 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/whale-net/everything/libs/go/auth/internal/credential"
 )
 
-// Credential is one row of the consuming domain's auth credential table.
-// TokenHash is always the hex-encoded SHA-256 hash of the raw bearer token
-// (NFR1) — the raw token itself is never persisted and never appears on
-// this struct.
-type Credential struct {
-	ID         uuid.UUID
-	Identity   string
-	TokenHash  string
-	CreatedAt  time.Time
-	LastUsedAt *time.Time
-	RevokedAt  *time.Time
+// Credential is one row of the consuming domain's auth credential table. It
+// never carries the raw bearer token, only its hash (NFR1).
+type Credential = credential.Credential
 
-	// Persona is the persona resolved at Mint time. Empty unless the store
-	// was configured with StoreConfig.PersonaColumn (opt-in).
-	Persona string
-
-	// Name is the operator-chosen label on the credential. Empty unless the
-	// store was configured with StoreConfig.NameColumn (opt-in) — a store
-	// without one neither reads nor writes a name.
-	Name string
-}
+// Values of Credential.Origin: how a credential was created.
+const (
+	OriginSignIn    = credential.OriginSignIn    // POST /token
+	OriginSelfServe = credential.OriginSelfServe // POST /credentials
+	OriginNamed     = credential.OriginNamed     // MintNamed
+)
 
 // PersonaResolver resolves an identity to the persona persisted on a newly
 // minted credential. Optional: only consulted when
@@ -94,7 +84,7 @@ const (
 // are all indistinguishable to a caller (FR6, NFR1) — the error value and
 // its message never vary, and never include the presented token or its
 // hash.
-var ErrInvalidCredential = errors.New("auth: invalid or revoked credential")
+var ErrInvalidCredential = credential.ErrInvalid
 
 // ErrCredentialNameRequired is returned by MintNamed for an empty or
 // whitespace-only name — a refusal the caller must be able to state in its
@@ -181,6 +171,12 @@ type StoreConfig struct {
 	// byte-for-byte unchanged, so a consuming domain whose table has no
 	// name column is unaffected and needs no migration.
 	NameColumn string
+
+	// OriginColumn, when set, names a nullable TEXT column the store records
+	// how each credential was created in (see the Origin constants). Unset
+	// (the default) leaves every generated SQL string unchanged, so a table
+	// with no such column needs no migration.
+	OriginColumn string
 }
 
 // NamedCredentialStore is a CredentialStore whose backing table also carries
