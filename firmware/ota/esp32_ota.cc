@@ -93,7 +93,7 @@ class HttpsDownloader final : public IDownloader {
     if (network::ConcatenatedTrustAnchors(roots, sizeof(roots)) == 0) return false;
     WiFiClientSecure client;
     client.setCACert(roots);
-    client.setTimeout(15);
+    client.setTimeout(15000);  // milliseconds
     if (!client.connect(host, 443)) return false;
     client.printf("GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n", path,
                   host);

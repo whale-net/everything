@@ -73,10 +73,11 @@ bool DeviceSession::FetchToken(uint32_t now_ms, int64_t now_epoch_s) {
     schedule_.OnFailure(now_ms);
     return false;
   }
-  char resp[1536];
+  // Static: too large for the loop task stack.
+  static char resp[2560];
   int status = http_->PostJson("/v1/token", body, resp, sizeof(resp));
   memset(body, 0, sizeof(body));
-  deviceapi::TokenResponse parsed;
+  static deviceapi::TokenResponse parsed;
   if (status != 200 ||
       !deviceapi::ParseTokenResponse(resp, strlen(resp), &parsed)) {
     PW_LOG_WARN("Token: exchange failed (status %d), will retry", status);
