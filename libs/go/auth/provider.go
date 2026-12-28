@@ -81,6 +81,10 @@ type ProviderConfig struct {
 	// (defaultAuthCodeTTL), per OAuth 2.1 guidance that codes be
 	// short-lived.
 	AuthCodeTTL time.Duration
+
+	// Binding, when set, binds a token to the resource the client asks for.
+	// Nil (the default) ignores the resource parameter.
+	Binding *ResourceBinding
 }
 
 // Provider is the object every OAuth2 endpoint this package serves hangs off:
@@ -117,6 +121,11 @@ func NewProvider(cfg ProviderConfig) (*Provider, error) {
 	}
 	if cfg.Credentials == nil {
 		return nil, errors.New("auth: ProviderConfig.Credentials is required")
+	}
+	if cfg.Binding != nil {
+		if err := cfg.Binding.validate(); err != nil {
+			return nil, err
+		}
 	}
 	if cfg.Clients == nil {
 		cfg.Clients = NewMemoryClientRegistry()
