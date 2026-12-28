@@ -68,7 +68,7 @@ oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")
 # Uses Bazel's hermetic Python toolchain, so no Python installation needed in base image
 oci.pull(
     name = "ubuntu_base",
-    digest = "sha256:728785b59223d755e3e5c5af178fab1be7031f3522c5ccd7a0b32b80d8248123",
+    digest = "sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09",
     image = "ubuntu:24.04",
     platforms = [
         "linux/amd64",
