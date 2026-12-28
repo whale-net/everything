@@ -183,10 +183,8 @@ func TestInferredRegionParent(t *testing.T) {
 	require.True(t, inferredColumnExists(t, db))
 	assert.Len(t, regionParentIntervals(t, db, childID), 2)
 
-	// Confirm the runner reports the latest embedded migration version.
-	latest, err := runner.LatestVersion()
-	require.NoError(t, err)
+	// Confirm the runner returned to migration 23 after down/up.
 	ver, _, err := runner.Version()
 	require.NoError(t, err)
-	assert.Equal(t, latest, ver)
+	assert.Equal(t, uint(23), ver)
 }

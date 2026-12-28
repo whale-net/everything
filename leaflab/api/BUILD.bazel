@@ -13,6 +13,7 @@ go_library(
         "query_repository.go",
         "repository.go",
         "server.go",
+        "user_settings.go",
     ],
     importpath = "github.com/whale-net/everything/leaflab/api",
     visibility = ["//visibility:private"],
@@ -64,6 +65,7 @@ go_test(
         "server_firmware_test.go",
         "server_m2_contract_test.go",
         "server_test.go",
+        "user_settings_test.go",
     ],
     embed = [":api_lib"],
     deps = [
@@ -189,6 +191,7 @@ go_test(
         "region_tree_integration_test.go",
         "repository_integration_test.go",
         "testdb_integration_test.go",
+        "user_settings_integration_test.go",
     ],
     embed = [":api_lib"],
     gotags = ["integration"],
