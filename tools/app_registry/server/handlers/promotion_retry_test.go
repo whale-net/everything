@@ -139,6 +139,31 @@ func TestRetryArgoSync_Success_StartsWorkflowWithCorrectInput(t *testing.T) {
 	temporalClient.AssertExpectations(t)
 }
 
+// TestRetryArgoSync_UsesApplicationNameOverride: a chart with a per-env ArgoCD
+// Application name override is retried against that name, not the convention.
+func TestRetryArgoSync_UsesApplicationNameOverride(t *testing.T) {
+	f := newPromotionFixture(t)
+	promotionID := promoteChart(t, f, "dev", "retry-override")
+	srv, temporalClient := newMockTemporalPromotionServer(f)
+
+	details, err := f.repo.Promotions().GetDetails(t.Context(), promotionID)
+	if err != nil {
+		t.Fatalf("GetDetails: %v", err)
+	}
+	if _, err := f.repo.Apps().SetChartArgoApplicationNameOverride(t.Context(), details.Promotion.ChartID, "dev", "legacy-achart"); err != nil {
+		t.Fatalf("SetChartArgoApplicationNameOverride: %v", err)
+	}
+	run := &mocks.WorkflowRun{}
+	temporalClient.On("ExecuteWorkflow", mock.Anything, mock.Anything, mock.Anything,
+		mock.MatchedBy(func(in writeback.ArgoSyncInput) bool { return in.ApplicationName == "legacy-achart" }),
+	).Return(run, nil)
+
+	if _, err := srv.RetryArgoSync(ctxWithRoles(auth.RoleAdmin), &pb.RetryArgoSyncRequest{PromotionId: promotionID}); err != nil {
+		t.Fatalf("RetryArgoSync: %v", err)
+	}
+	temporalClient.AssertExpectations(t)
+}
+
 // TestRetryArgoSync_WorkflowAlreadyStarted_FailedPrecondition proves
 // serviceerror.WorkflowExecutionAlreadyStarted from ExecuteWorkflow is
 // translated into codes.FailedPrecondition -- mirroring TriggerRelease's
