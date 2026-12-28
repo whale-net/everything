@@ -24,8 +24,8 @@ generated/py/
 .env.local
 .env.*.local
 
-# Pi project-scope runtime state (pi-claude-marketplace reconciles this at
-# session load from the committed .pi/claude-plugins.json — see issue #2264)
+# Pi project-scope local config (generated on demand with
+# `bazel run //tools/scripts:sync_plugins -- pi ...`) and legacy runtime state
 .pi/claude-plugins.local.json
 .pi/pi-claude-marketplace/
 .pi/agents/

@@ -80,7 +80,13 @@ picks which apps to rebuild.
 
 [AGENTS.md](AGENTS.md) holds the conventions coding agents follow here.
 Humans should read it too, since it covers logging levels, SCD2 tables,
-migration tests, and UI rules. The `project-manager` plugin installs
-automatically in [pi](https://pi.dev) sessions here via
-[.pi/claude-plugins.json](.pi/claude-plugins.json). Put local overrides in
-`.pi/claude-plugins.local.json`, which is gitignored.
+migration tests, and UI rules. Each plugin keeps canonical `plugin.json` and
+`.mcp.json` files (listed in [.claude-plugin/marketplace.json](.claude-plugin/marketplace.json)).
+Run `bazel run //tools/scripts:sync_plugins` to reconcile Claude symlinks,
+AGY `mcp_config.json`, and `.agents/plugins{,.json}`. For [pi](https://pi.dev),
+generate the gitignored `.pi/mcp.json` with:
+
+```bash
+bazel run //tools/scripts:sync_plugins -- pi --list
+bazel run //tools/scripts:sync_plugins -- pi --plugins krill-design,krill-work
+```

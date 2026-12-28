@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "media-upload-mcp-prod": {
+      "serverUrl": "https://mcp.media-upload.whalenet.app"
+    }
+  }
+}

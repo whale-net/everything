@@ -511,9 +511,11 @@ into a guaranteed-crash loop.
 
 ## Postgres MCP (AGY and Claude Code plugin)
 
-`mcp_config.json` at the plugin root (`tools/app_registry/mcp_config.json`, exposed
-for AGY via `.agents/plugins/app-registry` and symlinked to `.mcp.json` for Claude
-Code — see `.claude-plugin/marketplace.json`) wires up three read-restricted
+`.mcp.json` at the plugin root (`tools/app_registry/.mcp.json`) is canonical
+(used directly by Claude Code and Pi; `mcp_config.json` is generated from it
+for AGY via `bazel run //tools/scripts:sync_plugins` and exposed via
+`.agents/plugins/app-registry` — see `.claude-plugin/marketplace.json`) wires up
+three read-restricted
 (`--access-mode=restricted`) crystaldba `postgres-mcp` servers via `uvx`, one
 per environment:
 
