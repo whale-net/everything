@@ -25,7 +25,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Lane is one of task.lane_sequence's/task.current_lane's five fixed
@@ -538,7 +537,7 @@ func errNotADeliveryTarget(id uuid.UUID, kind string) error {
 }
 
 // taskStore is the pgx-backed TaskStore implementation.
-type taskStore struct{ pool *pgxpool.Pool }
+type taskStore struct{ pool database }
 
 var _ TaskStore = taskStore{}
 

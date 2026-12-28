@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // LBProtectsStore covers `lb_protects_feature` (migration 033): the
@@ -31,7 +30,7 @@ type LBProtectsStore interface {
 	ListActiveByFeatures(ctx context.Context, featureIDs []uuid.UUID) ([]LBProtectsFeature, error)
 }
 
-type lbProtectsStore struct{ pool *pgxpool.Pool }
+type lbProtectsStore struct{ pool database }
 
 var _ LBProtectsStore = lbProtectsStore{}
 

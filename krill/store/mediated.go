@@ -16,7 +16,6 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // MediatedEntityKind discriminates which of M1's two proposable entity
@@ -145,7 +144,7 @@ type MediatedWriteStore interface {
 }
 
 // mediatedWriteStore is the pgx-backed MediatedWriteStore implementation.
-type mediatedWriteStore struct{ pool *pgxpool.Pool }
+type mediatedWriteStore struct{ pool database }
 
 var _ MediatedWriteStore = mediatedWriteStore{}
 

@@ -17,7 +17,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // AmendStore is the write side of SCD2 supersession: closing an entity's
@@ -115,7 +114,7 @@ type AmendStore interface {
 	AmendDeferral(ctx context.Context, id uuid.UUID, body, destination string, capabilityID *uuid.UUID) (MilestoneDeferral, error)
 }
 
-type amendStore struct{ pool *pgxpool.Pool }
+type amendStore struct{ pool database }
 
 var _ AmendStore = amendStore{}
 
@@ -134,7 +133,7 @@ var _ AmendStore = amendStore{}
 // injection risk (matches currentRowExists' same note in errors.go).
 func supersede[T any](
 	ctx context.Context,
-	pool *pgxpool.Pool,
+	pool database,
 	table, columns string,
 	scan func(pgx.Row) (T, error),
 	id uuid.UUID,

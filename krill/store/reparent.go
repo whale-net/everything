@@ -17,7 +17,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // ReparentStore is the spec axis's one placement verb: it moves an entity
@@ -64,7 +63,7 @@ type ReparentStore interface {
 	ReparentFeature(ctx context.Context, id, featureSetID uuid.UUID) (Feature, error)
 }
 
-type reparentStore struct{ pool *pgxpool.Pool }
+type reparentStore struct{ pool database }
 
 var _ ReparentStore = reparentStore{}
 

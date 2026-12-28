@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // WithdrawalStore withdraws wrong delivery-axis edges (entity_milestone rows,
@@ -28,7 +27,7 @@ type WithdrawalStore interface {
 	WithdrawDelivers(ctx context.Context, scopeID, milestoneID, entityID uuid.UUID, reason string, acting, onBehalfOf Subject) error
 }
 
-type withdrawalStore struct{ pool *pgxpool.Pool }
+type withdrawalStore struct{ pool database }
 
 var _ WithdrawalStore = withdrawalStore{}
 

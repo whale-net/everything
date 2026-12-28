@@ -38,10 +38,21 @@ var tracer = logging.Tracer("krill/mcp/server")
 // unauthenticated/forbidden paths those functions check before invoking
 // the product handler -- not just the product handler itself.
 func instrumentToolCall[Out any](ctx context.Context, toolName string, req *mcp.CallToolRequest, fn func(context.Context) (*mcp.CallToolResult, Out, error)) (*mcp.CallToolResult, Out, error) {
+	ctx = context.WithValue(ctx, toolNameContextKey{}, toolName)
 	return mcpobs.InstrumentToolCall(ctx, tracer, logger, toolName, mcpobs.RequestHeader(req), func(ctx context.Context) (string, string, bool) {
 		if persona := PersonaFromContext(ctx); persona != "" {
 			return "persona", string(persona), true
 		}
 		return "", "", false
 	}, fn)
+}
+
+// toolNameContextKey is the context key for the name of the running tool.
+type toolNameContextKey struct{}
+
+// LogRefusedWrite reports a write the database refused in read-only mode. It
+// is an ERROR because it means a tool that writes is registered as a read.
+func LogRefusedWrite(ctx context.Context, err error) {
+	tool, _ := ctx.Value(toolNameContextKey{}).(string)
+	logger.ErrorContext(ctx, "read-only mcp tool attempted a write; the database refused it", "tool", tool, "error", err.Error())
 }

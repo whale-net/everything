@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // ProductStore covers `product` (migration 002) -- the top of the spec
@@ -30,7 +29,7 @@ type ProductStore interface {
 	ListCurrentByScope(ctx context.Context, scopeID uuid.UUID) ([]Product, error)
 }
 
-type productStore struct{ pool *pgxpool.Pool }
+type productStore struct{ pool database }
 
 var _ ProductStore = productStore{}
 

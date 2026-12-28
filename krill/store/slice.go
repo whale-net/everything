@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // SliceStore covers the cross-table reads FR5's GetFeatureSetSlice and
@@ -79,7 +78,7 @@ type SliceStore interface {
 	ListDecisionsCurrentByIDs(ctx context.Context, ids []uuid.UUID) ([]LoadBearingDecision, error)
 }
 
-type sliceStore struct{ pool *pgxpool.Pool }
+type sliceStore struct{ pool database }
 
 var _ SliceStore = sliceStore{}
 

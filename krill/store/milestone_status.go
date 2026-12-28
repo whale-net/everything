@@ -17,7 +17,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // MilestoneStatusEventStore covers `milestone_status_event` (migration
@@ -61,7 +60,7 @@ type MilestoneStatusEventStore interface {
 
 // milestoneStatusEventStore is the pgx-backed MilestoneStatusEventStore
 // implementation.
-type milestoneStatusEventStore struct{ pool *pgxpool.Pool }
+type milestoneStatusEventStore struct{ pool database }
 
 var _ MilestoneStatusEventStore = milestoneStatusEventStore{}
 

@@ -17,7 +17,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // MilestoneAuthoringStore covers the authoring fields on `milestone_ref`
@@ -174,7 +173,7 @@ type DiscoveredScopeResult struct {
 
 // milestoneAuthoringStore is the pgx-backed MilestoneAuthoringStore
 // implementation.
-type milestoneAuthoringStore struct{ pool *pgxpool.Pool }
+type milestoneAuthoringStore struct{ pool database }
 
 var _ MilestoneAuthoringStore = milestoneAuthoringStore{}
 

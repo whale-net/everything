@@ -25,6 +25,38 @@ tokens and nothing deployed issues one, so every call is refused with 401.
 - A tool's own persona check still applies: a filter narrows what is offered
   and never grants access.
 
+## How read-only is enforced
+
+`?mode=readonly` leaves out every tool not registered as a pure read, and
+Postgres refuses a write from any tool that is wrongly registered as one.
+
+- `tools.Catalog` gives read-only servers their own store, sessions, querier
+  and assembler, all derived from `store.Store.ReadOnly`. Every statement and
+  explicit transaction made through them runs in a `BEGIN READ ONLY`
+  transaction, including one started after the tool has returned.
+- It uses the normal pool and adds no connections. No connection or session
+  setting is involved, so reused and re-established connections are covered,
+  and so is a connection pooler that shares sessions between clients, should a
+  deployment have one.
+- **It fails closed.** Each transaction starts by checking that
+  `transaction_read_only` is on. If that cannot be confirmed, the statement is
+  not sent and the tool call fails. There is no fallback to a writable
+  transaction, and other URLs are unaffected.
+- **A refused write logs one ERROR** with the tool's name: register that tool
+  with `RegisterSideEffectRead` or a write registration instead. A write
+  started without the call's context is still refused, but its log line has no
+  tool name.
+- Credential checks and the credential's last-used time do not go through this
+  store and still write.
+
+The limit: this guards against a tool that writes by mistake. SQL that itself
+ends the transaction can still write, because the database role may. Only a
+separate role without write privileges would prevent that.
+
+A new tool must reach the database only through the dependencies its
+registration function is given. A pool or store obtained any other way is not
+guarded.
+
 ## What happens to a request
 
 1. **Filter.** An invalid one gets 400 naming the invalid part, with or
