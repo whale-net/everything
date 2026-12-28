@@ -490,6 +490,27 @@ func TestRenderServiceAccount_NilOrMissingType_OmitsComponentLabel(t *testing.T)
 	}
 }
 
+// A hook ServiceAccount is deleted and recreated on every sync, which breaks
+// the tokens of running Pods, so only job accounts may be hooks.
+func TestRenderServiceAccount_OnlyJobsAreHooks(t *testing.T) {
+	root := defaultHelmRoot(map[string]interface{}{
+		"global": map[string]interface{}{"namespace": "ns", "environment": "dev"},
+		"apps": map[string]interface{}{
+			"server":  map[string]interface{}{"type": "external-api"},
+			"migrate": map[string]interface{}{"type": "job"},
+		},
+	})
+	for _, doc := range strings.Split(renderTemplateFile(t, serviceAccountTemplatePath, root), "\n---") {
+		hook := strings.Contains(doc, "helm.sh/hook")
+		if strings.Contains(doc, "name: server") && hook {
+			t.Errorf("server ServiceAccount must not be a hook:\n%s", doc)
+		}
+		if strings.Contains(doc, "name: migrate") && !hook {
+			t.Errorf("job ServiceAccount must be a hook:\n%s", doc)
+		}
+	}
+}
+
 // TestRenderPDB_NilOrMissingType_OmitsComponentLabel is the pdb.yaml.tmpl
 // analog of TestRenderServiceAccount_NilOrMissingType_OmitsComponentLabel --
 // pdb.yaml.tmpl only requires `type != "job"` to render its component
