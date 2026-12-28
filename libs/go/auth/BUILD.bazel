@@ -49,6 +49,7 @@ go_test(
         "pkce_test.go",
         "provider_test.go",
         "resolver_test.go",
+        "resource_binding_test.go",
         "selfserve_test.go",
         "token_test.go",
         "verify_test.go",
@@ -88,6 +89,7 @@ go_test(
         "bound_integration_test.go",
         "clients_integration_test.go",
         "credential_integration_test.go",
+        "resource_binding_integration_test.go",
     ],
     embed = [":auth"],
     gotags = ["integration"],
@@ -100,6 +102,7 @@ go_test(
         "requires-network",
     ],
     deps = [
+        "//libs/go/auth/authtest",
         "//libs/go/dbtest",
         "@com_github_google_uuid//:uuid",
         "@com_github_modelcontextprotocol_go_sdk//oauthex",

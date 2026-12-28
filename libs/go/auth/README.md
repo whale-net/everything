@@ -613,6 +613,8 @@ Pure-Go unit tests cover, no database required, run via
 - `bound_test.go` — the `authtest` and in-memory bound stores, against the
   shared rules in `bound_contract_test.go`, and which origin each endpoint
   records.
+- `resource_binding_test.go` — sign-in with `Binding` set, and that the
+  `resource` parameter changes nothing without it.
 
 Integration tests against a real Postgres (`//go:build integration`, using
 `//libs/go/dbtest`) cover what pure-Go tests cannot:
@@ -633,6 +635,8 @@ Integration tests against a real Postgres (`//go:build integration`, using
 - `bound_integration_test.go` — the same `bound_contract_test.go` rules against
   the Postgres bound stores, and that the unbound stores refuse bound tokens
   and codes in a shared database.
+- `resource_binding_integration_test.go` — a replica with `Binding` and one
+  without, sharing a database.
 
 Run explicitly (requires a working Docker daemon):
 
