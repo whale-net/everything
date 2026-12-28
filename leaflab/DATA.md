@@ -131,6 +131,7 @@ erDiagram
         text        preferred_username
         text        email
         text        display_name
+        text        time_zone
         timestamptz created_at
         timestamptz last_seen_at
     }
@@ -269,6 +270,10 @@ terminate on a row, never on a missing one. `board.region_id` (nullable
 mirror column) plus `board_region_history` records which region a board sits
 in; both are bookkeeping only and never affect reading attribution (FR10) --
 readings snapshot `sensor.region_id`, never the board's.
+
+`leaflab_user.time_zone` (migration 024) stores an optional IANA time zone
+name per user (`NULL` means unset / UTC). There is no deployment-wide time
+zone setting or environment variable.
 
 `leaflab_user_role` (FR10, migration 016) is leaflab-local role storage --
 it is never read from OIDC `realm_access.roles`. It is SCD2-shaped like
