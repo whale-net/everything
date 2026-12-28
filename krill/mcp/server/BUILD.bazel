@@ -96,7 +96,8 @@ go_test(
 # tools' byte-identical document round trip (LB7) against a real
 # //krill/slice.Querier, and the filtered /mcp endpoint beside the original
 # mounts (endpoint_integration_test.go), and the proof that no tool offered
-# by ?mode=readonly changes the database (readonly_integration_test.go).
+# by ?mode=readonly changes the database (readonly_integration_test.go) even
+# if a tool tries to (readonly_guard_integration_test.go).
 # Deliberately NOT part of `bazel test //...` --
 # see //libs/go/dbtest's README for the full rationale, mirrored by
 # //krill/slice:query_integration_test.
@@ -109,6 +110,7 @@ go_test(
     timeout = "long",
     srcs = [
         "endpoint_integration_test.go",
+        "readonly_guard_integration_test.go",
         "readonly_integration_test.go",
         "server_integration_test.go",
     ],
@@ -137,6 +139,7 @@ go_test(
         "//libs/go/whagent",
         "@com_github_google_uuid//:uuid",
         "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgconn",
         "@com_github_jackc_pgx_v5//pgxpool",
         "@com_github_jackc_pgx_v5//stdlib",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
