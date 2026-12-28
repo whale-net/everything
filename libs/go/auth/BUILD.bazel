@@ -42,6 +42,7 @@ go_test(
         "authorize_test.go",
         "bound_contract_test.go",
         "bound_test.go",
+        "bound_verify_test.go",
         "clients_test.go",
         "consent_test.go",
         "credential_test.go",

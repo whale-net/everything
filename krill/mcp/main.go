@@ -53,6 +53,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/whale-net/everything/krill/mcp/server"
@@ -213,12 +214,8 @@ func run() error {
 		handler = server.NewHTTPHandler(specSrv, designSrv, workSrv, opsSrv, credentials, resourceMeta)
 	}
 
-	boundCredentials, err := auth.NewBoundCredentialStore(ctx, auth.BoundStoreConfig{Pool: pool})
-	if err != nil {
-		logger.Warn("bound credential store unavailable; /mcp will reject every token until its migration is applied", "error", err)
-	}
 	catalog := tools.NewCatalog(entities, sessions, assembler, querier)
-	handler = server.WithEndpoint(handler, newEndpointConfig(cfg, catalog, boundCredentials, logger))
+	handler = server.WithEndpoint(handler, newEndpointConfig(ctx, cfg, pool, catalog, logger))
 
 	httpServer := newHTTPServer(cfg.MCPAddr, handler)
 
@@ -244,9 +241,14 @@ func run() error {
 	return nil
 }
 
-// newEndpointConfig wires the filtered /mcp endpoint. Without a usable public
-// URL the endpoint still exists but refuses every token.
-func newEndpointConfig(cfg config, catalog *tools.Catalog, credentials auth.BoundCredentialStore, logger *slog.Logger) server.EndpointConfig {
+// newEndpointConfig wires the filtered /mcp endpoint. Without the bound-token
+// table or a usable public URL the endpoint still exists but refuses every
+// token.
+func newEndpointConfig(ctx context.Context, cfg config, pool *pgxpool.Pool, catalog *tools.Catalog, logger *slog.Logger) server.EndpointConfig {
+	credentials, err := auth.NewBoundCredentialStore(ctx, auth.BoundStoreConfig{Pool: pool})
+	if err != nil {
+		logger.Warn("bound credential store unavailable; /mcp will reject every token until its migration is applied", "error", err)
+	}
 	urls, err := mcpurl.New(cfg.MCPPublicURL)
 	if err != nil {
 		logger.Warn("KRILL_MCP_PUBLIC_URL is unusable; /mcp will reject every token", "error", err)
