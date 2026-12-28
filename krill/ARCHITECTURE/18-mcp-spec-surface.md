@@ -28,13 +28,17 @@ M2's write tools (`open_design_session`, `append_revision_event`,
 surface" below), but the work axis's own task-lifecycle tools
 (`create_task` and its siblings, issue #2719 onward) mount on a fourth
 surface of their own, `/mcp/work` — `mcp/main.go` builds four
-`*mcp.Server`s in total (`/mcp/spec`, `/mcp/design`, `/mcp/work`,
-`/mcp/ops`), not the two this section originally described. This sentence
+`*mcp.Server`s for the original mounts (`/mcp/spec`, `/mcp/design`,
+`/mcp/work`, `/mcp/ops`), not the two this section originally described.
+They are not the only surfaces: `/mcp` offers every tool, narrowed by the
+URL, behind its own door (see
+[`38-filtered-mcp-endpoint.md`](38-filtered-mcp-endpoint.md)). This sentence
 used to read "there is no `RegisterWrite` in `krill/mcp/server` at all" —
 that stopped being true as of issue #2547, which adds `RegisterWrite` to
 `registry.go`; `/mcp/spec` itself still carries zero write tools.
 
-**Two front doors, one mount point, authorized by persona (NFR1).**
+**Two front doors, one mount point, authorized by persona (NFR1).** This
+describes the original mounts; `/mcp` has neither of these doors.
 `krill/mcp/server/auth.go` (auth/human) and `whagent_auth.go`
 (whagent-net/agent) are structured identically to
 `audience_score_system/mcp/server`'s own `auth.go`/`whagent_auth.go`
@@ -72,7 +76,7 @@ authorization-code + PKCE flow itself (a headless script, a non-MCP-aware
 HTTP client) — sign into `krill/ui` once, `POST /credentials` from that
 same session, and use the returned token as `Authorization: Bearer <token>`
 against `/mcp/spec` directly, same as a token obtained through
-`/authorize`/`/token`. See `libs/go/auth/README.md`'s "Self-serve
+`/authorize`/`/token`. It works on the original mounts only, never on `/mcp`. See `libs/go/auth/README.md`'s "Self-serve
 credential API" section for the full contract.
 
 **The auth door's migration (`006_mcpauth_credential`) now exists.**

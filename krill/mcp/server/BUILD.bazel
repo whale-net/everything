@@ -8,6 +8,7 @@ go_library(
     name = "server",
     srcs = [
         "auth.go",
+        "endpoint.go",
         "observability.go",
         "registry.go",
         "roles.go",
@@ -19,6 +20,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//krill/caller",
+        "//krill/mcpurl",
         "//libs/go/logging",
         "//libs/go/auth",
         "//libs/go/mcpobs",
@@ -26,6 +28,8 @@ go_library(
         "@com_github_google_jsonschema_go//jsonschema",
         "@com_github_modelcontextprotocol_go_sdk//auth",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_trace//:trace",
     ],
 )
 
@@ -41,6 +45,7 @@ go_test(
     name = "server_test",
     srcs = [
         "auth_test.go",
+        "endpoint_test.go",
         "fakes_test.go",
         "registry_kind_test.go",
         "registry_test.go",
@@ -49,13 +54,18 @@ go_test(
     ],
     embed = [":server"],
     deps = [
+        "//krill/mcpurl",
         "//libs/go/auth",
+        "//libs/go/auth/authtest",
         "//libs/go/whagent",
         "@com_github_google_uuid//:uuid",
         "@com_github_modelcontextprotocol_go_sdk//auth",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_sdk//trace",
+        "@io_opentelemetry_go_otel_sdk//trace/tracetest",
     ],
 )
 
@@ -84,7 +94,8 @@ go_test(
 # caller-auth front doors (auth-package and whagent-net) mounted at the same
 # spec-surface mount point, end to end, plus each of the four FR5-FR8
 # tools' byte-identical document round trip (LB7) against a real
-# //krill/slice.Querier. Deliberately NOT part of `bazel test //...` --
+# //krill/slice.Querier, and the filtered /mcp endpoint beside the original
+# mounts (endpoint_integration_test.go). Deliberately NOT part of `bazel test //...` --
 # see //libs/go/dbtest's README for the full rationale, mirrored by
 # //krill/slice:query_integration_test.
 #
@@ -94,7 +105,10 @@ go_test(
     name = "server_integration_test",
     size = "large",
     timeout = "long",
-    srcs = ["server_integration_test.go"],
+    srcs = [
+        "endpoint_integration_test.go",
+        "server_integration_test.go",
+    ],
     gotags = ["integration"],
     tags = [
         "external",
@@ -106,18 +120,23 @@ go_test(
     ],
     deps = [
         ":server",
+        "//krill/identity",
         "//krill/mcp/tools",
+        "//krill/mcpurl",
         "//krill/migrate/schema",
         "//krill/slice",
         "//krill/store",
+        "//krill/work",
         "//libs/go/dbtest",
         "//libs/go/auth",
+        "//libs/go/mcpobs",
         "//libs/go/migrate",
         "//libs/go/whagent",
         "@com_github_google_uuid//:uuid",
         "@com_github_jackc_pgx_v5//pgxpool",
         "@com_github_jackc_pgx_v5//stdlib",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
+        "@com_github_modelcontextprotocol_go_sdk//oauthex",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

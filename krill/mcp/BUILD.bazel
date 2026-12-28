@@ -12,6 +12,7 @@ go_library(
     deps = [
         "//krill/mcp/server",
         "//krill/mcp/tools",
+        "//krill/mcpurl",
         "//krill/slice",
         "//krill/store",
         "//krill/work",
@@ -21,6 +22,7 @@ go_library(
         "//libs/go/auth",
         "//libs/go/whagent",
         "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//pgxpool",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
     ],
 )
@@ -54,6 +56,24 @@ go_test(
         "//libs/go/auth",
         "@com_github_modelcontextprotocol_go_sdk//auth",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# How `mcp` boots when /mcp cannot verify tokens. No database: nothing listens
+# at the address the test uses.
+go_test(
+    name = "endpoint_boot_test",
+    srcs = ["endpoint_boot_test.go"],
+    embed = [":mcp_lib"],
+    deps = [
+        "//krill/mcp/server",
+        "//krill/mcp/tools",
+        "//krill/slice",
+        "//krill/store",
+        "//krill/work",
+        "@com_github_jackc_pgx_v5//pgxpool",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

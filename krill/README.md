@@ -16,7 +16,7 @@ milestone hangs off. No spec entities exist yet — that is later M1 work.
 | `migrate` | `//krill/migrate` | job | Applies `krill/migrate/schema/migrations` and seeds the one `scope` row with this repo's forge coordinates (LB1, NFR2). |
 | `api` | `//krill/api` | external-api | HTTP server; `/healthz` (a live DB ping), `POST /sessions/init` (FR3's `init` primitive, issue #2489), the M1 entity write API (FR1/FR2/FR4, issue #2490), the FR5-FR9 scoped-slice query surface (`GET /slices/{feature-sets,features,requirements,products}/{id}`, issue #2491), the pointer-artifact create endpoint (`POST /pointer-artifacts`, FR20, issue #2496), and (M3, issues #2683-#2689) the delivery-axis surface -- milestone/milepebble authoring, status, shipment, re-cut, backlog, and abandon. See "Delivery-axis endpoints" below. |
 | `import` | `//krill/importer/cmd` | CLI (not deployed) | The one-way markdown importer (FR16, FR17, issue #2492): parses a `PRODUCT.md` + `product/*.md` doc set into `krill/store`'s spec entities and prints the entity-id report. Gated on a valid `init` session, same as every other write path. Records a one-time, one-way `import_completion` marker after a successful run and refuses a second import for the same path before parsing (FR12, NFR3, issue #2548). Run with `bazel run //krill/importer/cmd:import -- --path <dir> --session-id <uuid> --source-revision <sha>`. See `ARCHITECTURE.md` "The markdown importer and the delivery-axis association". |
-| `mcp` | `//krill/mcp` | external-api | krill's MCP surface: the FR5-FR9 scoped-slice query over MCP at `/mcp/spec`, the FR1-FR10 design-session/mediated-intake surface plus (M3, issues #2683-#2689) the delivery-axis tool set at `/mcp/design` (issue #2547), the work axis's task-lifecycle tool set at `/mcp/work` (M4, `init_session`/`get_task`/`list_tasks`/`abandon_task` also on `/mcp/design`), and (M5, issues #2867-#2876) the Swarm Operator-only console-query and operator-verb tool set at `/mcp/ops` -- all four behind the auth (human) + whagent-net (agent) two-front-door auth pattern. See "MCP spec surface", "Design-session MCP surface", "Operator MCP surface", and "Delivery-axis endpoints" below. |
+| `mcp` | `//krill/mcp` | external-api | krill's MCP surface: the FR5-FR9 scoped-slice query over MCP at `/mcp/spec`, the FR1-FR10 design-session/mediated-intake surface plus (M3, issues #2683-#2689) the delivery-axis tool set at `/mcp/design` (issue #2547), the work axis's task-lifecycle tool set at `/mcp/work` (M4, `init_session`/`get_task`/`list_tasks`/`abandon_task` also on `/mcp/design`), and (M5, issues #2867-#2876) the Swarm Operator-only console-query and operator-verb tool set at `/mcp/ops` -- all four behind the auth (human) + whagent-net (agent) two-front-door auth pattern. `/mcp` offers every tool, narrowed by the URL's filters, and accepts only a token bound to that exact URL. See "Filtered MCP endpoint", "MCP spec surface", "Design-session MCP surface", "Operator MCP surface", and "Delivery-axis endpoints" below. |
 | `ui` | `//krill/ui` | external-api | Keycloak sign-in plus the operator nav shell behind it: gives auth's `/authorize` endpoint (mounted here) a `SignInURL` to redirect a not-yet-signed-in caller to, so the human front door above can actually mint a credential end to end, and serves a persistent nav (ops console, design-session browser, spec+delivery browser, credential widget) once signed in. See "The sign-in flow and the operator nav shell" below. |
 
 ## Endpoints
@@ -353,6 +353,9 @@ Operator / Requirement Contributor / Agent), never individual identity:
 - agent callers via the `//libs/go/whagent` verifier -- resolves to
   `PersonaAgent` unconditionally.
 
+These tokens work on the original mounts only; `/mcp` takes neither (see
+"Filtered MCP endpoint" below).
+
 See `ARCHITECTURE.md` "The MCP spec surface" for the full design.
 
 ## Design-session MCP surface (FR1-FR10 over MCP, NFR4, issue #2547)
@@ -408,6 +411,30 @@ concept at all.
 
 See `krill/mcp/server/transport.go`'s `opsMountPath` doc comment for the
 full reasoning.
+
+## Filtered MCP endpoint (`/mcp`)
+
+`mcp` also serves every tool at one endpoint, `/mcp`. The URL decides which
+tools a client sees:
+
+| URL | Tools |
+|-----|-------|
+| `/mcp` | every krill tool |
+| `/mcp?personas=spec,work` | the union of the named sets (`spec`, `design`, `work`, `ops`) |
+| `/mcp?mode=readonly` | only tools that change nothing; combines with `personas` |
+
+Every set includes `get_scope` and `list_products`, plus `init_session` when a
+tool in it needs a krill session. An invalid filter gets 400 naming the invalid
+part.
+
+**Tokens.** `/mcp` accepts only a token bound to the exact URL requested,
+filters included. A token from `POST /credentials`, one issued for the original
+mounts, and a whagent-net token are all refused with 401.
+
+**Sign-in for `/mcp` is not switched on yet**, so no accepted token can be
+issued and every call gets 401. Keep using the original mounts.
+
+See `ARCHITECTURE.md` "The filtered `/mcp` endpoint" for the full design.
 
 ## The sign-in flow and the operator nav shell (`ui`)
 
