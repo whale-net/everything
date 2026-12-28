@@ -20,6 +20,9 @@ import (
 func (f *fakeRepository) QuerySensors(context.Context, []int64) ([]querySensor, error) {
 	return nil, nil
 }
+func (f *fakeRepository) QueryMeasureIntervals(context.Context, []int64, time.Time, time.Time) ([]measureInterval, error) {
+	return nil, nil
+}
 func (f *fakeRepository) CountValidReadings(context.Context, int64, time.Time, time.Time, int) (int, error) {
 	return 0, nil
 }
@@ -36,10 +39,13 @@ func (f *fakeRepository) BucketReadings(context.Context, int64, time.Time, time.
 type queryFakeRepo struct {
 	*fakeRepository
 	sensors       map[int64]querySensor
+	intervals     map[int64][]measureInterval
 	validCounts   map[int64]int
 	invalidCounts map[int64]uint32
+	invalidTimes  map[int64][]time.Time
 	raw           map[int64][]ReadingPoint
 	buckets       map[int64][]bucketAgg
+	bucketsByFrom map[int64]map[time.Time][]bucketAgg
 	queryCalls    int
 	lastBounds    []time.Time
 }
@@ -48,10 +54,13 @@ func newQueryFakeRepo() *queryFakeRepo {
 	return &queryFakeRepo{
 		fakeRepository: newFakeRepository(),
 		sensors:        map[int64]querySensor{},
+		intervals:      map[int64][]measureInterval{},
 		validCounts:    map[int64]int{},
 		invalidCounts:  map[int64]uint32{},
+		invalidTimes:   map[int64][]time.Time{},
 		raw:            map[int64][]ReadingPoint{},
 		buckets:        map[int64][]bucketAgg{},
+		bucketsByFrom:  map[int64]map[time.Time][]bucketAgg{},
 	}
 }
 
@@ -67,10 +76,42 @@ func (q *queryFakeRepo) QuerySensors(_ context.Context, sensorIDs []int64) ([]qu
 	return out, nil
 }
 
-func (q *queryFakeRepo) CountValidReadings(_ context.Context, sensorID int64, _, _ time.Time, limit int) (int, error) {
-	c, ok := q.validCounts[sensorID]
-	if !ok {
-		c = len(q.raw[sensorID])
+func (q *queryFakeRepo) QueryMeasureIntervals(_ context.Context, sensorIDs []int64, from, to time.Time) ([]measureInterval, error) {
+	var out []measureInterval
+	for _, id := range sensorIDs {
+		for _, iv := range q.intervals[id] {
+			if iv.ValidFrom.Before(to) && iv.ValidTo.After(from) {
+				start := iv.ValidFrom
+				if start.Before(from) {
+					start = from
+				}
+				end := iv.ValidTo
+				if end.After(to) {
+					end = to
+				}
+				out = append(out, measureInterval{
+					SensorID:   iv.SensorID,
+					SensorType: iv.SensorType,
+					Unit:       iv.Unit,
+					ValidFrom:  start,
+					ValidTo:    end,
+				})
+			}
+		}
+	}
+	return out, nil
+}
+
+func (q *queryFakeRepo) CountValidReadings(_ context.Context, sensorID int64, from, to time.Time, limit int) (int, error) {
+	var c int
+	if preset, ok := q.validCounts[sensorID]; ok {
+		c = preset
+	} else {
+		for _, p := range q.raw[sensorID] {
+			if !p.RecordedAt.Before(from) && p.RecordedAt.Before(to) {
+				c++
+			}
+		}
 	}
 	if c > limit {
 		return limit, nil
@@ -78,16 +119,34 @@ func (q *queryFakeRepo) CountValidReadings(_ context.Context, sensorID int64, _,
 	return c, nil
 }
 
-func (q *queryFakeRepo) CountInvalidReadings(_ context.Context, sensorID int64, _, _ time.Time) (uint32, error) {
+func (q *queryFakeRepo) CountInvalidReadings(_ context.Context, sensorID int64, from, to time.Time) (uint32, error) {
+	if times, ok := q.invalidTimes[sensorID]; ok {
+		var c uint32
+		for _, ts := range times {
+			if !ts.Before(from) && ts.Before(to) {
+				c++
+			}
+		}
+		return c, nil
+	}
 	return q.invalidCounts[sensorID], nil
 }
 
-func (q *queryFakeRepo) RawReadings(_ context.Context, sensorID int64, _, _ time.Time) ([]ReadingPoint, error) {
-	return q.raw[sensorID], nil
+func (q *queryFakeRepo) RawReadings(_ context.Context, sensorID int64, from, to time.Time) ([]ReadingPoint, error) {
+	var out []ReadingPoint
+	for _, p := range q.raw[sensorID] {
+		if !p.RecordedAt.Before(from) && p.RecordedAt.Before(to) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
 }
 
-func (q *queryFakeRepo) BucketReadings(_ context.Context, sensorID int64, _, _ time.Time, bounds []time.Time) ([]bucketAgg, error) {
+func (q *queryFakeRepo) BucketReadings(_ context.Context, sensorID int64, from, _ time.Time, bounds []time.Time) ([]bucketAgg, error) {
 	q.lastBounds = bounds
+	if byFrom, ok := q.bucketsByFrom[sensorID]; ok {
+		return byFrom[from], nil
+	}
 	return q.buckets[sensorID], nil
 }
 
@@ -316,7 +375,7 @@ func TestQueryReadings_Raw_SingleAndDedupeAndOrdering(t *testing.T) {
 	assert.Equal(t, "temp-a", s1.Label)
 	assert.Equal(t, int64(10), s1.BoardId)
 	assert.Equal(t, "temperature", s1.SensorType)
-	assert.Equal(t, "C", s1.Unit)
+	assert.Equal(t, "degC", s1.Unit)
 	assert.Equal(t, minGap, s1.GapThreshold.AsDuration())
 	assert.Equal(t, uint32(2), s1.ExcludedInvalidCount)
 	require.Len(t, s1.Points, 3)
@@ -502,4 +561,161 @@ func TestQueryReadings_RejectsUnsupportedM8bFields(t *testing.T) {
 			assert.Equal(t, 0, repo.queryCalls, "validation must reject before querying repo")
 		})
 	}
+}
+
+func TestQueryReadings_SplitsOnUnitAndTypeChange(t *testing.T) {
+	repo := newQueryFakeRepo()
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	mid := from.Add(30 * time.Minute)
+	to := from.Add(time.Hour)
+
+	repo.sensors[1] = querySensor{SensorID: 1, BoardID: 10, Name: "probe", SensorType: "humidity", Unit: "%"}
+	repo.intervals[1] = []measureInterval{
+		{SensorID: 1, SensorType: "temperature", Unit: "C", ValidFrom: from, ValidTo: mid},
+		{SensorID: 1, SensorType: "humidity", Unit: "%RH", ValidFrom: mid, ValidTo: to},
+	}
+	repo.raw[1] = []ReadingPoint{
+		{RecordedAt: from.Add(5 * time.Minute), Value: 21.0},
+		{RecordedAt: from.Add(15 * time.Minute), Value: 22.0},
+		{RecordedAt: mid.Add(5 * time.Minute), Value: 55.0},
+	}
+	repo.invalidTimes[1] = []time.Time{
+		from.Add(10 * time.Minute),
+		mid.Add(10 * time.Minute),
+		mid.Add(12 * time.Minute),
+	}
+
+	srv := newQueryTestServer(repo)
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, uint32(3), resp.ExcludedInvalidCount)
+	require.Len(t, resp.Series, 2)
+
+	assert.Equal(t, "temperature", resp.Series[0].SensorType)
+	assert.Equal(t, "degC", resp.Series[0].Unit)
+	assert.Equal(t, uint32(1), resp.Series[0].ExcludedInvalidCount)
+	require.Len(t, resp.Series[0].Points, 2)
+	assert.Equal(t, 21.0, resp.Series[0].Points[0].Average)
+	assert.Equal(t, 22.0, resp.Series[0].Points[1].Average)
+
+	assert.Equal(t, "humidity", resp.Series[1].SensorType)
+	assert.Equal(t, "pct", resp.Series[1].Unit)
+	assert.Equal(t, uint32(2), resp.Series[1].ExcludedInvalidCount)
+	require.Len(t, resp.Series[1].Points, 1)
+	assert.Equal(t, 55.0, resp.Series[1].Points[0].Average)
+}
+
+func TestQueryReadings_RespellingStaysOneSeriesRawAndBucketed(t *testing.T) {
+	repo := newQueryFakeRepo()
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	mid := from.Add(30 * time.Minute)
+	to := from.Add(time.Hour)
+
+	repo.sensors[1] = querySensor{SensorID: 1, BoardID: 10, Name: "temp", SensorType: "temperature", Unit: "degC"}
+	repo.intervals[1] = []measureInterval{
+		{SensorID: 1, SensorType: "temperature", Unit: "C", ValidFrom: from, ValidTo: mid},
+		{SensorID: 1, SensorType: "temperature", Unit: "°C", ValidFrom: mid, ValidTo: to},
+	}
+	repo.raw[1] = []ReadingPoint{
+		{RecordedAt: from.Add(10 * time.Minute), Value: 20.0},
+		{RecordedAt: mid.Add(10 * time.Minute), Value: 24.0},
+	}
+
+	srv := newQueryTestServer(repo)
+
+	// Raw mode
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.Series, 1)
+	assert.Equal(t, "temperature", resp.Series[0].SensorType)
+	assert.Equal(t, "degC", resp.Series[0].Unit)
+	require.Len(t, resp.Series[0].Points, 2)
+	assert.Equal(t, 20.0, resp.Series[0].Points[0].Average)
+	assert.Equal(t, 24.0, resp.Series[0].Points[1].Average)
+
+	// Bucketed mode where one 1h bucket straddles the respelling timestamp.
+	repo.bucketsByFrom[1] = map[time.Time][]bucketAgg{
+		from: {{Index: 0, Avg: 20.0, Min: 19.0, Max: 21.0, Count: 2}},
+		mid:  {{Index: 0, Avg: 26.0, Min: 25.0, Max: 27.0, Count: 1}},
+	}
+	bresp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter:      &pb.ReadingFilter{SensorIds: []int64{1}},
+		From:        timestamppb.New(from),
+		To:          timestamppb.New(to),
+		BucketWidth: durationpb.New(time.Hour),
+	})
+	require.NoError(t, err)
+	require.Len(t, bresp.Series, 1)
+	require.Len(t, bresp.Series[0].Points, 1)
+	assert.InDelta(t, 22.0, bresp.Series[0].Points[0].Average, 1e-9)
+	assert.Equal(t, 19.0, bresp.Series[0].Points[0].Min)
+	assert.Equal(t, 27.0, bresp.Series[0].Points[0].Max)
+	assert.Equal(t, uint32(3), bresp.Series[0].Points[0].Count)
+}
+
+func TestQueryReadings_MaxSeriesAppliesAfterSplit(t *testing.T) {
+	repo := newQueryFakeRepo()
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	mid := from.Add(30 * time.Minute)
+	to := from.Add(time.Hour)
+
+	ids := make([]int64, 0, maxSeries)
+	for i := 1; i <= maxSeries; i++ {
+		id := int64(i)
+		repo.sensors[id] = querySensor{SensorID: id, BoardID: 1, Name: "s", SensorType: "temperature", Unit: "degC"}
+		ids = append(ids, id)
+	}
+	// Split sensor 1 into two non-empty series -> total maxSeries+1.
+	repo.intervals[1] = []measureInterval{
+		{SensorID: 1, SensorType: "temperature", Unit: "degC", ValidFrom: from, ValidTo: mid},
+		{SensorID: 1, SensorType: "temperature", Unit: "degF", ValidFrom: mid, ValidTo: to},
+	}
+	repo.raw[1] = []ReadingPoint{
+		{RecordedAt: from.Add(5 * time.Minute), Value: 20.0},
+		{RecordedAt: mid.Add(5 * time.Minute), Value: 68.0},
+	}
+
+	srv := newQueryTestServer(repo)
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{SensorIds: ids},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.Error(t, err)
+	assert.Nil(t, resp)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Contains(t, err.Error(), "too many series")
+}
+
+func TestQueryReadings_EmptySensorUsesCurrentTypeAndUnit(t *testing.T) {
+	repo := newQueryFakeRepo()
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	mid := from.Add(30 * time.Minute)
+	to := from.Add(time.Hour)
+
+	repo.sensors[1] = querySensor{SensorID: 1, BoardID: 10, Name: "empty", SensorType: "humidity", Unit: "%RH"}
+	repo.intervals[1] = []measureInterval{
+		{SensorID: 1, SensorType: "temperature", Unit: "C", ValidFrom: from, ValidTo: mid},
+		{SensorID: 1, SensorType: "humidity", Unit: "%RH", ValidFrom: mid, ValidTo: to},
+	}
+
+	srv := newQueryTestServer(repo)
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.Series, 1)
+	assert.Equal(t, "humidity", resp.Series[0].SensorType)
+	assert.Equal(t, "pct", resp.Series[0].Unit)
+	assert.Empty(t, resp.Series[0].Points)
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"math"
 	"sort"
 	"time"
 
@@ -15,10 +16,168 @@ import (
 // readingQueryStore is the subset of *Repository methods QueryReadings uses.
 type readingQueryStore interface {
 	QuerySensors(ctx context.Context, sensorIDs []int64) ([]querySensor, error)
+	QueryMeasureIntervals(ctx context.Context, sensorIDs []int64, from, to time.Time) ([]measureInterval, error)
 	CountValidReadings(ctx context.Context, sensorID int64, from, to time.Time, limit int) (int, error)
 	CountInvalidReadings(ctx context.Context, sensorID int64, from, to time.Time) (uint32, error)
 	RawReadings(ctx context.Context, sensorID int64, from, to time.Time) ([]ReadingPoint, error)
 	BucketReadings(ctx context.Context, sensorID int64, from, to time.Time, bounds []time.Time) ([]bucketAgg, error)
+}
+
+type seriesKey struct {
+	sensorType string
+	unit       string
+}
+
+type seriesPlan struct {
+	sensor      querySensor
+	sensorType  string
+	unit        string
+	firstFrom   time.Time
+	slices      []timeRange
+	hasExcluded bool
+	excluded    uint32
+	hasValid    bool
+	validCount  int
+}
+
+// groupSensorIntervals groups a sensor's historical measure intervals by
+// (sensorType, canonicalUnit), ordered by earliest slice start time.
+// If intervals is empty, a single fallback group covering [from, to) uses the
+// sensor's current type and unit.
+func groupSensorIntervals(sensor querySensor, intervals []measureInterval, from, to time.Time) []seriesPlan {
+	if len(intervals) == 0 {
+		return []seriesPlan{{
+			sensor:     sensor,
+			sensorType: sensor.SensorType,
+			unit:       seriesUnit(sensor.SensorType, sensor.Unit),
+			firstFrom:  from,
+			slices:     []timeRange{{From: from, To: to}},
+		}}
+	}
+
+	byKey := make(map[seriesKey]int)
+	var plans []seriesPlan
+	for _, iv := range intervals {
+		if !iv.ValidTo.After(iv.ValidFrom) {
+			continue
+		}
+		u := seriesUnit(iv.SensorType, iv.Unit)
+		key := seriesKey{sensorType: iv.SensorType, unit: u}
+		sl := timeRange{From: iv.ValidFrom, To: iv.ValidTo}
+		if idx, ok := byKey[key]; ok {
+			plans[idx].slices = append(plans[idx].slices, sl)
+			if sl.From.Before(plans[idx].firstFrom) {
+				plans[idx].firstFrom = sl.From
+			}
+			continue
+		}
+		byKey[key] = len(plans)
+		plans = append(plans, seriesPlan{
+			sensor:     sensor,
+			sensorType: iv.SensorType,
+			unit:       u,
+			firstFrom:  sl.From,
+			slices:     []timeRange{sl},
+		})
+	}
+
+	if len(plans) == 0 {
+		return []seriesPlan{{
+			sensor:     sensor,
+			sensorType: sensor.SensorType,
+			unit:       seriesUnit(sensor.SensorType, sensor.Unit),
+			firstFrom:  from,
+			slices:     []timeRange{{From: from, To: to}},
+		}}
+	}
+
+	for i := range plans {
+		sort.Slice(plans[i].slices, func(a, b int) bool {
+			return plans[i].slices[a].From.Before(plans[i].slices[b].From)
+		})
+	}
+	sort.Slice(plans, func(i, j int) bool {
+		if !plans[i].firstFrom.Equal(plans[j].firstFrom) {
+			return plans[i].firstFrom.Before(plans[j].firstFrom)
+		}
+		if plans[i].sensorType != plans[j].sensorType {
+			return plans[i].sensorType < plans[j].sensorType
+		}
+		return plans[i].unit < plans[j].unit
+	})
+	return plans
+}
+
+func (s *LeafLabAPIServer) countValidSlices(ctx context.Context, sensorID int64, slices []timeRange, limit int) (int, error) {
+	total := 0
+	for _, sl := range slices {
+		remaining := limit - total
+		if remaining <= 0 {
+			return limit, nil
+		}
+		c, err := s.repo.CountValidReadings(ctx, sensorID, sl.From, sl.To, remaining)
+		if err != nil {
+			return 0, err
+		}
+		total += c
+	}
+	return total, nil
+}
+
+func (s *LeafLabAPIServer) countInvalidSlices(ctx context.Context, sensorID int64, slices []timeRange) (uint32, error) {
+	var total uint32
+	for _, sl := range slices {
+		c, err := s.repo.CountInvalidReadings(ctx, sensorID, sl.From, sl.To)
+		if err != nil {
+			return 0, err
+		}
+		total += c
+	}
+	return total, nil
+}
+
+func (s *LeafLabAPIServer) rawSlices(ctx context.Context, sensorID int64, slices []timeRange) ([]ReadingPoint, error) {
+	var out []ReadingPoint
+	for _, sl := range slices {
+		pts, err := s.repo.RawReadings(ctx, sensorID, sl.From, sl.To)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, pts...)
+	}
+	return out, nil
+}
+
+func (s *LeafLabAPIServer) bucketSlices(ctx context.Context, sensorID int64, slices []timeRange, bounds []time.Time) ([]bucketAgg, error) {
+	if len(slices) == 1 {
+		return s.repo.BucketReadings(ctx, sensorID, slices[0].From, slices[0].To, bounds)
+	}
+	merged := make(map[int]bucketAgg)
+	for _, sl := range slices {
+		buckets, err := s.repo.BucketReadings(ctx, sensorID, sl.From, sl.To, bounds)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range buckets {
+			cur, ok := merged[b.Index]
+			if !ok {
+				merged[b.Index] = b
+				continue
+			}
+			totalCount := cur.Count + b.Count
+			cur.Avg = (cur.Avg*float64(cur.Count) + b.Avg*float64(b.Count)) / float64(totalCount)
+			cur.Min = math.Min(cur.Min, b.Min)
+			cur.Max = math.Max(cur.Max, b.Max)
+			cur.Count = totalCount
+			merged[b.Index] = cur
+		}
+	}
+	out := make([]bucketAgg, 0, len(merged))
+	for _, b := range merged {
+		out = append(out, b)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Index < out[j].Index })
+	return out, nil
 }
 
 func isValidBucketWidth(d time.Duration) bool {
@@ -157,17 +316,75 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 	}
 	sort.Slice(sensors, func(i, j int) bool { return sensors[i].SensorID < sensors[j].SensorID })
 
+	intervals, err := s.repo.QueryMeasureIntervals(ctx, sensorIDs, from, to)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "query measure intervals: %v", err)
+	}
+	intervalsBySensor := make(map[int64][]measureInterval, len(sensors))
+	for _, iv := range intervals {
+		intervalsBySensor[iv.SensorID] = append(intervalsBySensor[iv.SensorID], iv)
+	}
+
+	var planned []seriesPlan
+	for _, sensor := range sensors {
+		groups := groupSensorIntervals(sensor, intervalsBySensor[sensor.SensorID], from, to)
+		if len(groups) == 1 {
+			planned = append(planned, groups[0])
+			continue
+		}
+		var nonEmpty []seriesPlan
+		for _, g := range groups {
+			validCount, err := s.countValidSlices(ctx, g.sensor.SensorID, g.slices, maxPoints+1)
+			if err != nil {
+				return nil, status.Errorf(codes.Internal, "count valid readings for sensor %d: %v", g.sensor.SensorID, err)
+			}
+			excluded, err := s.countInvalidSlices(ctx, g.sensor.SensorID, g.slices)
+			if err != nil {
+				return nil, status.Errorf(codes.Internal, "count invalid readings for sensor %d: %v", g.sensor.SensorID, err)
+			}
+			g.validCount = validCount
+			g.hasValid = true
+			g.excluded = excluded
+			g.hasExcluded = true
+			if validCount > 0 || excluded > 0 {
+				nonEmpty = append(nonEmpty, g)
+			}
+		}
+		if len(nonEmpty) == 0 {
+			planned = append(planned, seriesPlan{
+				sensor:     sensor,
+				sensorType: sensor.SensorType,
+				unit:       seriesUnit(sensor.SensorType, sensor.Unit),
+				firstFrom:  from,
+			})
+		} else {
+			planned = append(planned, nonEmpty...)
+		}
+	}
+
+	if len(planned) > maxSeries {
+		return nil, status.Errorf(codes.InvalidArgument, "too many series: %d exceeds limit %d", len(planned), maxSeries)
+	}
+
 	var width time.Duration
 	if hasRequestedWidth {
 		width = requestedWidth
 	} else {
 		needsBucketing := false
-		for _, sensor := range sensors {
-			count, err := s.repo.CountValidReadings(ctx, sensor.SensorID, from, to, maxPoints+1)
-			if err != nil {
-				return nil, status.Errorf(codes.Internal, "count valid readings for sensor %d: %v", sensor.SensorID, err)
+		for i := range planned {
+			p := &planned[i]
+			if len(p.slices) == 0 {
+				continue
 			}
-			if count > maxPoints {
+			if !p.hasValid {
+				count, err := s.countValidSlices(ctx, p.sensor.SensorID, p.slices, maxPoints+1)
+				if err != nil {
+					return nil, status.Errorf(codes.Internal, "count valid readings for sensor %d: %v", p.sensor.SensorID, err)
+				}
+				p.validCount = count
+				p.hasValid = true
+			}
+			if p.validCount > maxPoints {
 				needsBucketing = true
 				break
 			}
@@ -193,7 +410,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 	}
 
 	resp := &pb.QueryReadingsResponse{
-		Series:   make([]*pb.ReadingSeries, 0, len(sensors)),
+		Series:   make([]*pb.ReadingSeries, 0, len(planned)),
 		From:     timestamppb.New(from),
 		To:       timestamppb.New(to),
 		TimeZone: tzName,
@@ -203,46 +420,55 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 	}
 
 	var totalExcluded uint32
-	for _, sensor := range sensors {
-		excluded, err := s.repo.CountInvalidReadings(ctx, sensor.SensorID, from, to)
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "count invalid readings for sensor %d: %v", sensor.SensorID, err)
+	for _, p := range planned {
+		excluded := p.excluded
+		if !p.hasExcluded && len(p.slices) > 0 {
+			var err error
+			excluded, err = s.countInvalidSlices(ctx, p.sensor.SensorID, p.slices)
+			if err != nil {
+				return nil, status.Errorf(codes.Internal, "count invalid readings for sensor %d: %v", p.sensor.SensorID, err)
+			}
 		}
 		totalExcluded += excluded
 
 		series := &pb.ReadingSeries{
-			Label:                sensor.Name,
-			SensorId:             sensor.SensorID,
-			BoardId:              sensor.BoardID,
-			SensorType:           sensor.SensorType,
-			Unit:                 sensor.Unit,
+			Label:                p.sensor.Name,
+			SensorId:             p.sensor.SensorID,
+			BoardId:              p.sensor.BoardID,
+			SensorType:           p.sensorType,
+			Unit:                 p.unit,
 			GapThreshold:         gapThresholdPB,
 			ExcludedInvalidCount: excluded,
 		}
 
+		if len(p.slices) == 0 {
+			resp.Series = append(resp.Series, series)
+			continue
+		}
+
 		if width == 0 {
-			raw, err := s.repo.RawReadings(ctx, sensor.SensorID, from, to)
+			raw, err := s.rawSlices(ctx, p.sensor.SensorID, p.slices)
 			if err != nil {
-				return nil, status.Errorf(codes.Internal, "raw readings for sensor %d: %v", sensor.SensorID, err)
+				return nil, status.Errorf(codes.Internal, "raw readings for sensor %d: %v", p.sensor.SensorID, err)
 			}
 			series.Points = make([]*pb.SeriesPoint, 0, len(raw))
 			var prevTime time.Time
-			for i, p := range raw {
-				gap := i > 0 && gapBefore(prevTime, p.RecordedAt, 0)
-				prevTime = p.RecordedAt
+			for i, pt := range raw {
+				gap := i > 0 && gapBefore(prevTime, pt.RecordedAt, 0)
+				prevTime = pt.RecordedAt
 				series.Points = append(series.Points, &pb.SeriesPoint{
-					Time:      timestamppb.New(p.RecordedAt),
-					Average:   p.Value,
-					Min:       p.Value,
-					Max:       p.Value,
+					Time:      timestamppb.New(pt.RecordedAt),
+					Average:   pt.Value,
+					Min:       pt.Value,
+					Max:       pt.Value,
 					Count:     1,
 					GapBefore: gap,
 				})
 			}
 		} else {
-			buckets, err := s.repo.BucketReadings(ctx, sensor.SensorID, from, to, bounds)
+			buckets, err := s.bucketSlices(ctx, p.sensor.SensorID, p.slices, bounds)
 			if err != nil {
-				return nil, status.Errorf(codes.Internal, "bucket readings for sensor %d: %v", sensor.SensorID, err)
+				return nil, status.Errorf(codes.Internal, "bucket readings for sensor %d: %v", p.sensor.SensorID, err)
 			}
 			series.Points = make([]*pb.SeriesPoint, 0, len(buckets))
 			var prevTime time.Time
@@ -273,6 +499,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 
 	s.logger.Info("readings queried",
 		"sensor_count", len(sensors),
+		"series_count", len(resp.Series),
 		"from", from,
 		"to", to,
 		"time_zone", tzName,
