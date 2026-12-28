@@ -23,6 +23,11 @@ token is 401. Two doors verify it:
   `aud` mapper). The persona comes from `realm_access.roles` only, never
   client roles. The door is off unless both variables are set.
 
+Each accepted call records its door as `krill.auth.door` on the server span,
+and one accepted with an MCP credential also logs the credential id, method
+and route pattern, never the token or the caller. `ENV.md` "Finding calls
+accepted with an MCP credential" has the queries.
+
 `krill/mcp` keeps its own two doors (mcpauth for humans, whagent for agents;
 agents reach krill through MCP, not `api`) and shares the role mapping
 (`server.RoleConfig`). OIDC configuration is `api`-only.
@@ -33,9 +38,8 @@ Authorization is by persona: reads need reader or operator (operator
 implies read); every non-GET/HEAD request needs operator, else 403.
 `KRILL_ROLE_OPERATOR` / `KRILL_ROLE_READER` name the Keycloak realm roles.
 **If `KRILL_ROLE_OPERATOR` is unset no identity is an operator, so every
-write is refused.** Service accounts that write -- the importer, the
-renderer, and the plugins' accounts -- must be granted the operator role in
-Keycloak.
+write is refused.** A service account that writes, such as the importer's,
+must be granted the operator role in Keycloak.
 
 ### `init`
 

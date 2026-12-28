@@ -57,15 +57,64 @@ token: an opaque mcpauth credential (looked up in `mcp_credential`, whose
 
 Keycloak setup: create the two realm roles named by the variables above and
 grant them to the right principals. Machine callers need the **operator**
-role on their service account if they write: the importer, the renderer, and
-the Claude Code plugins' service accounts. Read-only callers need the reader
-role.
+role on their service account if they write, as the importer does. Read-only
+callers need the reader role. (`krill/render` reads Postgres directly and the
+Claude Code plugins call `mcp`, so neither calls `api`.)
 
 `api` also builds an `auth.CredentialStore` over the same `PG_DATABASE_URL`
 pool with `PersonaColumn: "persona"` (migrations 027/028 add `persona` to
 `mcp_credential` and `mcp_auth_code`). If the store cannot be built (table
 missing), `api` logs a warning and rejects opaque tokens rather than failing
 to boot; the Keycloak door is unaffected.
+
+#### Finding calls accepted with an MCP credential
+
+Only the `krill-api` app records this, so the running `krill-api` release
+must include it. Each accepted call sets `krill.auth.door` on its server span
+(`mcp_credential`, `oidc` or `dev_token`). A call accepted with an MCP
+credential also logs one INFO line, `api call accepted with mcp credential`,
+with `credential_id`, `method` and `route` (the route pattern, or `unmatched`
+for a 404/405). Calls refused with 401 or 403 record neither.
+
+1. In Grafana, Explore, Loki (LogQL), set the time range to the period being
+   checked and run this as an instant query. No rows means no such calls.
+
+   ```logql
+   sum by (deployment_environment, k8s_namespace_name, credential_id, method, route) (
+     count_over_time({service_name="krill-api"} |= "api call accepted with mcp credential" [$__range])
+   )
+   ```
+
+   For the individual lines, run only the part from `{service_name` up to
+   the `[`.
+
+2. An empty result counts only if telemetry was arriving. Check both, over
+   the same period and in the same environment:
+
+   - Loki: `{service_name="krill-api"} |= "logging configured"` shows each
+     start of `krill-api`; its `service_version` is the release. Widen the
+     range if it started earlier.
+   - Tempo (TraceQL): the query below lists the accepted calls and the door
+     each used. Every known caller should appear with `oidc`. Change
+     `!= nil` to `= "mcp_credential"` to cross-check step 1.
+
+     ```traceql
+     { resource.service.name = "krill-api" && span.krill.auth.door != nil } | select(span.krill.auth.door)
+     ```
+
+3. To find a credential's owner, look up the logged id in that environment's
+   krill database (read-only):
+
+   ```sql
+   SELECT identity, name, persona, created_at, last_used_at, revoked_at
+   FROM mcp_credential WHERE id = '<credential_id>';
+   ```
+
+   `last_used_at` alone does not show API use: `mcp` updates it too.
+
+These queries assume the collector's usual OTLP mapping to Loki labels and
+structured metadata. If `service_name` matches nothing, pick the `krill-api`
+stream in the label browser and keep the message filter.
 
 ### Importer client credentials
 

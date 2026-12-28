@@ -11,10 +11,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/whale-net/everything/krill/caller"
 	"github.com/whale-net/everything/krill/mcp/server"
@@ -23,7 +27,24 @@ import (
 	"github.com/whale-net/everything/libs/go/logging"
 )
 
-var logger = logging.Get("krill/api/authdoor")
+// logger is resolved per call: a package-level logger would predate
+// logging.Configure and lose its structured fields and trace context.
+func logger() *slog.Logger { return logging.Get("krill/api/authdoor") }
+
+// Door names the credential type that authenticated a call.
+type Door string
+
+const (
+	DoorMCPCredential Door = "mcp_credential"
+	DoorOIDC          Door = "oidc"
+	DoorDevToken      Door = "dev_token"
+)
+
+// doorAttribute is the server-span attribute carrying an accepted call's Door.
+const doorAttribute = "krill.auth.door"
+
+// mcpAcceptedMessage is what ENV.md's log query matches; change both together.
+const mcpAcceptedMessage = "api call accepted with mcp credential"
 
 // Config wires the two doors. A nil Credentials or OIDC verifier disables
 // that door (its tokens are rejected).
@@ -51,6 +72,9 @@ const (
 type Caller struct {
 	Identity caller.Identity
 	Persona  server.Persona
+	Door     Door
+	// CredentialID is the mcp_credential row; uuid.Nil for the other doors.
+	CredentialID uuid.UUID
 }
 
 type ctxKey struct{}
@@ -90,15 +114,32 @@ func Middleware(cfg Config) func(http.Handler) http.Handler {
 			case errors.Is(err, errForbidden):
 				http.Error(w, "forbidden", http.StatusForbidden)
 			case err != nil:
-				logger.WarnContext(r.Context(), "api credential rejected", "error", err)
+				logger().WarnContext(r.Context(), "api credential rejected", "error", err)
 				http.Error(w, "unauthenticated", http.StatusUnauthorized)
 			case !isRead(r) && c.Persona != server.PersonaSwarmOperator:
 				http.Error(w, "forbidden: operator role required", http.StatusForbidden)
 			default:
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, c)))
+				serveAccepted(next, w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, c)), c)
 			}
 		})
 	}
+}
+
+// serveAccepted runs next, recording which door admitted the call.
+func serveAccepted(next http.Handler, w http.ResponseWriter, r *http.Request, c Caller) {
+	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String(doorAttribute, string(c.Door)))
+	if c.Door == DoorMCPCredential {
+		// Deferred because the mux sets r.Pattern only while serving.
+		defer func() {
+			route := r.Pattern
+			if route == "" {
+				route = "unmatched"
+			}
+			logger().InfoContext(r.Context(), mcpAcceptedMessage,
+				"credential_id", c.CredentialID.String(), "method", r.Method, "route", route)
+		}()
+	}
+	next.ServeHTTP(w, r)
 }
 
 func (cfg Config) resolve(ctx context.Context, token string) (Caller, error) {
@@ -107,7 +148,7 @@ func (cfg Config) resolve(ctx context.Context, token string) (Caller, error) {
 		if err != nil {
 			return Caller{}, err
 		}
-		return Caller{Identity: id, Persona: server.PersonaSwarmOperator}, nil
+		return Caller{Identity: id, Persona: server.PersonaSwarmOperator, Door: DoorDevToken}, nil
 	}
 	if !isJWTShaped(token) {
 		return cfg.resolveOpaque(ctx, token)
@@ -128,7 +169,7 @@ func (cfg Config) resolve(ctx context.Context, token string) (Caller, error) {
 	if !ok {
 		return Caller{}, errForbidden
 	}
-	return Caller{Identity: id, Persona: persona}, nil
+	return Caller{Identity: id, Persona: persona, Door: DoorOIDC}, nil
 }
 
 func (cfg Config) resolveOpaque(ctx context.Context, token string) (Caller, error) {
@@ -147,7 +188,7 @@ func (cfg Config) resolveOpaque(ctx context.Context, token string) (Caller, erro
 	if persona != server.PersonaSwarmOperator && persona != server.PersonaReader {
 		return Caller{}, errForbidden
 	}
-	return Caller{Identity: id, Persona: persona}, nil
+	return Caller{Identity: id, Persona: persona, Door: DoorMCPCredential, CredentialID: cred.ID}, nil
 }
 
 func isJWTShaped(token string) bool {
