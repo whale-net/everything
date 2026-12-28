@@ -22,8 +22,7 @@ import (
 // value and override only the method(s) a given handler test exercises).
 // handleBoards only ever calls ListBoardsWithState; handleBoardDetail
 // (#1503) only ever calls GetBoardDetail; handleSensorHistory/
-// handleSensorHistoryData (#1504, handlers_sensors_test.go) only ever call
-// GetSensorReadingHistory.
+// handleSensorHistoryData only ever call QueryReadings.
 type fakeLeafLabAPIClient struct {
 	leaflabapipb.LeafLabAPIClient
 
@@ -33,8 +32,9 @@ type fakeLeafLabAPIClient struct {
 	boardDetailResp *leaflabapipb.GetBoardDetailResponse
 	boardDetailErr  error
 
-	historyResp *leaflabapipb.GetSensorReadingHistoryResponse
-	historyErr  error
+	queryReadingsResp *leaflabapipb.QueryReadingsResponse
+	queryReadingsErr  error
+	queryReadingsReqs []*leaflabapipb.QueryReadingsRequest
 
 	renameBoardResp *leaflabapipb.RenameBoardResponse
 	renameBoardErr  error
@@ -106,11 +106,15 @@ func (f *fakeLeafLabAPIClient) GetBoardDetail(ctx context.Context, in *leaflabap
 	return f.boardDetailResp, nil
 }
 
-func (f *fakeLeafLabAPIClient) GetSensorReadingHistory(ctx context.Context, in *leaflabapipb.GetSensorReadingHistoryRequest, opts ...grpc.CallOption) (*leaflabapipb.GetSensorReadingHistoryResponse, error) {
-	if f.historyErr != nil {
-		return nil, f.historyErr
+func (f *fakeLeafLabAPIClient) QueryReadings(ctx context.Context, in *leaflabapipb.QueryReadingsRequest, opts ...grpc.CallOption) (*leaflabapipb.QueryReadingsResponse, error) {
+	f.queryReadingsReqs = append(f.queryReadingsReqs, in)
+	if f.queryReadingsErr != nil {
+		return nil, f.queryReadingsErr
 	}
-	return f.historyResp, nil
+	if f.queryReadingsResp != nil {
+		return f.queryReadingsResp, nil
+	}
+	return &leaflabapipb.QueryReadingsResponse{}, nil
 }
 
 func (f *fakeLeafLabAPIClient) RenameBoard(ctx context.Context, in *leaflabapipb.RenameBoardRequest, opts ...grpc.CallOption) (*leaflabapipb.RenameBoardResponse, error) {
