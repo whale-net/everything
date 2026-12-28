@@ -147,16 +147,17 @@ func CellsForKey(environments []*pb.Environment, columns map[string]ColumnResult
 	return cells
 }
 
+// IsFirmwareApp reports whether app is a firmware image (app_type "firmware").
+func IsFirmwareApp(app *pb.App) bool {
+	return app.GetAppType() == "firmware"
+}
+
 // isBinaryTool reports whether app is a CLI/binary tool -- packaged with
 // DEPLOY_UNIT_NONE (#534/NFR-4, see architecture/09-promotability.md) but
 // still PROMOTABLE regardless of deploy_unit, so it still earns a
 // standalone row here. releasescope.TargetKindFromApp
 // duplicates this exact cli/binary distinction for a different purpose
 // (release-target kind) -- keep both in sync if AppType grows a new value.
-func isFirmwareApp(app *pb.App) bool {
-	return app.GetAppType() == "firmware"
-}
-
 func isBinaryTool(app *pb.App) bool {
 	return app.GetAppType() == "cli" || app.GetAppType() == "binary"
 }
@@ -242,7 +243,7 @@ func Build(charts []*pb.Chart, apps []*pb.App, environments []*pb.Environment, c
 
 	for _, app := range apps {
 		isBinary := isBinaryTool(app)
-		isFirmware := isFirmwareApp(app)
+		isFirmware := IsFirmwareApp(app)
 		if app.GetDeployUnit() != appmetapb.DeployUnit_DEPLOY_UNIT_IMAGE && !isBinary && !isFirmware {
 			continue
 		}

@@ -36,6 +36,8 @@ const logoutHref = "/auth/logout"
 // ShellData.UserLabel is left unset here to avoid rendering the identity
 // twice.
 //
+// Firmware sits beside Builds as the firmware build history.
+//
 // Nav deliberately keeps "Deployments" (state, screen 10) as a top-level,
 // day-to-day item separate from "Environments" (configuration, screen 09)
 // (FR-2) — they answer different questions ("what's the pair topology /
@@ -43,7 +45,7 @@ const logoutHref = "/auth/logout"
 // Environments no longer gets its own top-level slot either: it now lives
 // in the "Admin" dropdown alongside "Reconcile Runs" and "Drift & Audit" —
 // config/admin/audit tooling reached for occasionally, distinct from the
-// items (Deployments, Apps, Builds, Trigger Release) hit day-to-day.
+// items (Deployments, Apps, Builds, Firmware, Trigger Release) hit day-to-day.
 //
 // MisconfigBanner renders here, once, so every screen gets the FR-59
 // banner for free instead of each page having to remember to include it.
@@ -67,22 +69,75 @@ templ Shell(title string, user *htmxauth.UserInfo) {
 	}
 }
 
+type navLink struct{ Href, Label string }
+
+var primaryNav = []navLink{
+	{"/deployments", "Deployments"},
+	{"/apps", "Apps"},
+	{"/builds", "Builds"},
+	{"/firmware", "Firmware"},
+	{"/releases/trigger", "Trigger Release"},
+}
+
+var adminNav = []navLink{
+	{"/environments", "Environments"},
+	{"/releases", "Release History"},
+	{"/reconcile-runs", "Reconcile Runs"},
+	{"/drift-audit", "Drift & Audit"},
+}
+
+// navActiveInit highlights, per menu, the link whose href is the longest
+// prefix of the current path (/releases/trigger is Trigger Release, not
+// Release History). menu-active alone is invisible on the neutral navbar.
+const navActiveInit = `$el.querySelectorAll('[data-nav-menu]').forEach((menu) => {
+	const p = location.pathname;
+	let best = null;
+	menu.querySelectorAll('a[href]').forEach((a) => {
+		const h = a.getAttribute('href');
+		if ((p === h || p.startsWith(h + '/')) && (!best || h.length > best.getAttribute('href').length)) best = a;
+	});
+	if (!best) return;
+	best.classList.add('menu-active');
+	best.setAttribute('aria-current', 'page');
+	if (menu.hasAttribute('data-nav-primary')) {
+		const sub = best.closest('details');
+		(sub ? sub.querySelector('summary') : best).classList.add('bg-neutral-content/20');
+	}
+})`
+
+// shellNav is a horizontal menu at lg and up, collapsing to a single
+// dropdown below that. Admin uses daisyUI's navbar submenu (details/summary)
+// so it aligns with its siblings and opens beneath them.
 templ shellNav() {
-	<ul class="menu menu-horizontal px-1">
-		<li><a href="/deployments">Deployments</a></li>
-		<li><a href="/apps">Apps</a></li>
-		<li><a href="/builds">Builds</a></li>
-		<li><a href="/releases/trigger">Trigger Release</a></li>
-		<li>
-			<div class="dropdown">
-				<div tabindex="0" role="button" class="btn btn-ghost">Admin</div>
-				<ul tabindex="0" class="dropdown-content menu bg-neutral text-neutral-content rounded-box z-10 w-48 p-2 shadow-sm">
-					<li><a href="/environments">Environments</a></li>
-					<li><a href="/releases">Release History</a></li>
-					<li><a href="/reconcile-runs">Reconcile Runs</a></li>
-					<li><a href="/drift-audit">Drift &amp; Audit</a></li>
-				</ul>
-			</div>
-		</li>
-	</ul>
+	<div class="flex items-center" x-data x-init={ navActiveInit }>
+		<details class="dropdown dropdown-end lg:hidden" x-data @click.outside="$el.open = false" @keydown.escape="$el.open = false">
+			<summary class="btn btn-ghost" aria-label="Open navigation">
+				<svg xmlns="http://www.w3.org/2000/svg" class="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"></path></svg>
+			</summary>
+			<ul class="menu dropdown-content bg-base-100 text-base-content rounded-box z-20 mt-2 w-56 p-2 shadow-lg" data-nav-menu>
+				for _, l := range primaryNav {
+					<li><a href={ templ.URL(l.Href) }>{ l.Label }</a></li>
+				}
+				<li class="menu-title">Admin</li>
+				for _, l := range adminNav {
+					<li><a href={ templ.URL(l.Href) }>{ l.Label }</a></li>
+				}
+			</ul>
+		</details>
+		<ul class="menu menu-horizontal hidden lg:flex items-center gap-1 px-1" data-nav-menu data-nav-primary>
+			for _, l := range primaryNav {
+				<li><a href={ templ.URL(l.Href) }>{ l.Label }</a></li>
+			}
+			<li>
+				<details x-data @click.outside="$el.open = false" @keydown.escape="$el.open = false">
+					<summary>Admin</summary>
+					<ul class="bg-base-100 text-base-content rounded-box z-20 w-52 p-2 shadow-lg">
+						for _, l := range adminNav {
+							<li><a href={ templ.URL(l.Href) }>{ l.Label }</a></li>
+						}
+					</ul>
+				</details>
+			</li>
+		</ul>
+	</div>
 }

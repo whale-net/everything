@@ -724,6 +724,7 @@ func releaseRunToPB(run repository.ReleaseRun, targets []repository.ReleaseRunTa
 		Dev:                run.Dev,
 		Targets:            pbTargets,
 		TemporalWorkflowId: run.TemporalWorkflowID,
+		BuildRefRunId:      run.BuildRefRunID,
 	}
 }
 

@@ -68,3 +68,9 @@ func prettyJSON(raw string) string {
 	}
 	return string(b)
 }
+
+// GitHubActionsRunURL deep-links a GitHub Actions run. Link only: this UI
+// never calls the GitHub API.
+func GitHubActionsRunURL(workflowRunID string) string {
+	return "https://github.com/whale-net/everything/actions/runs/" + workflowRunID
+}

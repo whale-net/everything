@@ -125,6 +125,9 @@ message GetReleaseResponse {
   string temporal_workflow_id = 6;
   // dev is true when the run was triggered on the dev firmware channel.
   bool dev = 7;
+  // GitHub Actions run id of the dispatched build workflow; empty until the
+  // workflow reports back.
+  string build_ref_run_id = 8;
 }
 
 // ListReleasesRequest scopes to one owner's release history -- NFR4:
