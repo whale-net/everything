@@ -221,6 +221,7 @@ go_test(
         "nav_badge_test.go",
         "credentials_test.go",
         "credentials_revoke_test.go",
+        "credentials_bound_test.go",
         "legacy_urls_test.go",
         "needs_attention_test.go",
         "needs_attention_filter_test.go",
@@ -300,6 +301,7 @@ go_test(
         # the task detail's document is checked against the one get_task
         # embeds rather than against a re-statement of it.
         "//krill/work",
+        "//libs/go/auth",
         "//libs/go/auth/authtest",
         "//libs/go/htmxauth",
         "//libs/go/htmxui",
@@ -369,5 +371,37 @@ go_test(
         # gets wrong.
         "@org_golang_x_net//html",
         "@org_golang_x_net//html/atom",
+    ],
+)
+
+# Sign-in, minting and the credentials page over real Postgres: how each
+# credential's origin is recorded, that sign-in issues no URL-bound token, and
+# that ui works when it starts before the bound-credential migration. Needs a
+# Docker daemon, so it is not part of `bazel test //...`:
+#   bazel test //krill/ui:credentials_integration_test --test_output=all
+go_test(
+    name = "credentials_integration_test",
+    size = "large",
+    srcs = ["credentials_integration_test.go"],
+    embed = [":ui_lib"],
+    gotags = ["integration"],
+    tags = [
+        "external",
+        "integration",
+        "manual",
+        "no-cache",
+        "no-sandbox",
+        "requires-network",
+    ],
+    deps = [
+        "//krill/migrate/schema",
+        "//libs/go/auth",
+        "//libs/go/dbtest",
+        "//libs/go/htmxauth",
+        "//libs/go/migrate",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_jackc_pgx_v5//stdlib",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )
