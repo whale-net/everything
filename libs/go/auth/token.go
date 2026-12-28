@@ -61,7 +61,8 @@ type tokenResponse struct {
 // bearer credential via ProviderConfig.Credentials.Mint and responds with
 // exactly {"access_token", "token_type": "Bearer"}. With ProviderConfig.Binding
 // set, a code granted for one URL mints through Binding.Credentials instead,
-// and an exchange naming any other resource is refused with invalid_target.
+// and an exchange naming any other resource, or any resource in the URL
+// query, is refused with invalid_target.
 //
 // Never logs the raw code, code_verifier, or minted token (NFR1) — nothing
 // in this function or its callees logs at all.
@@ -72,7 +73,10 @@ func (p *Provider) handleToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := r.ParseForm(); err != nil {
+	// ParseForm also fails on a bad query. With Binding set that is refused
+	// below, once the code has been used up.
+	refuseTarget := p.cfg.Binding.postQueryNamesResource(r.URL.RawQuery)
+	if err := r.ParseForm(); err != nil && !refuseTarget {
 		writeTokenError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
@@ -128,7 +132,7 @@ func (p *Provider) handleToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Checked last, so a bad code gets invalid_grant whatever resource is named.
-	if p.cfg.Binding != nil && !p.cfg.Binding.allowsExchange(authCode.Resource, r.PostForm["resource"]) {
+	if p.cfg.Binding != nil && (refuseTarget || !p.cfg.Binding.allowsExchange(authCode.Resource, r.PostForm["resource"])) {
 		writeTokenError(w, http.StatusBadRequest, "invalid_target")
 		return
 	}

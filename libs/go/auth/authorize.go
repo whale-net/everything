@@ -23,7 +23,8 @@ import (
 // redirects to that validated redirect_uri with `error=` + `state=`.
 //
 // With ProviderConfig.Binding set, the requested resource decides whether the
-// code is bound to one URL; without it the resource parameter is ignored.
+// code is bound to one URL; without it the resource parameter is ignored. A POST
+// must name the resource in its body: one in the URL query is invalid_target.
 //
 // Never logs the raw authorization code (NFR1) — nothing in this function
 // or its callees logs at all.
@@ -32,13 +33,20 @@ func (p *Provider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	requestURI := r.URL.RequestURI()
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(w, r.Body, maxConsentFormBytes)
-		if err := r.ParseForm(); err != nil {
+		refuseTarget := p.cfg.Binding.postQueryNamesResource(r.URL.RawQuery)
+		// ParseForm also fails on a bad query, which is refused below instead.
+		if err := r.ParseForm(); err != nil && !refuseTarget {
 			http.Error(w, "auth: invalid form", http.StatusBadRequest)
 			return
 		}
 		q = pickAuthorizeParams(r.PostForm)
 		if resources := r.PostForm["resource"]; p.cfg.Binding != nil && len(resources) > 1 {
 			q["resource"] = resources // kept so the check below refuses them
+		}
+		if refuseTarget {
+			// Two resources are always invalid. Marking the parameters keeps
+			// the refusal in place if the user has to sign in again first.
+			q["resource"] = []string{"", ""}
 		}
 		requestURI = authorizePath + "?" + q.Encode()
 	}
@@ -130,8 +138,9 @@ func (p *Provider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	var boundTo string            // canonical URL, empty for an unbound sign-in
 	if p.cfg.Binding != nil {
 		// r.URL.Query drops pairs it cannot parse. A dropped resource would
-		// turn a bound sign-in into an unbound one.
-		if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+		// turn a bound sign-in into an unbound one. A POST's query was checked
+		// above.
+		if _, err := url.ParseQuery(r.URL.RawQuery); err != nil && r.Method != http.MethodPost {
 			writeAuthorizeRedirectError(w, r, redirectURI, state, "invalid_request")
 			return
 		}
