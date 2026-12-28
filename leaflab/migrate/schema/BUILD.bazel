@@ -21,6 +21,7 @@ go_test(
     srcs = [
         "migration_019_integration_test.go",
         "migration_020_integration_test.go",
+        "migration_021_integration_test.go",
     ],
     gotags = ["integration"],
     tags = [
