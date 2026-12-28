@@ -88,5 +88,7 @@ generate the gitignored `.pi/mcp.json` with:
 
 ```bash
 bazel run //tools/scripts:sync_plugins -- pi --list
-bazel run //tools/scripts:sync_plugins -- pi --plugins krill-design,krill-work
+bazel run //tools/scripts:sync_plugins -- pi --add krill-design,krill-work
+bazel run //tools/scripts:sync_plugins -- pi --remove krill-work
+# Pass --replace to drop servers outside root .mcp.json + selected plugins
 ```

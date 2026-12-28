@@ -121,6 +121,67 @@ class SyncPluginsTest(unittest.TestCase):
         )
         self.assertTrue(any("serverUrl" in msg for msg in issues))
 
+    def test_pi_incremental_preserves_external_and_existing_plugins(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._make_repo(tmp)
+            out = root / ".pi" / "mcp.json"
+            _write_json(
+                out,
+                {
+                    "mcpServers": {
+                        "external-mcp": {
+                            "url": "https://external.example.app/mcp",
+                        }
+                    }
+                },
+            )
+
+            args = sync_plugins.build_parser().parse_args(
+                ["pi", "--add", "alpha", "--enable", "grafana", "--output", str(out)]
+            )
+            self.assertEqual(sync_plugins.cmd_pi(root, args), 0)
+            cfg = json.loads(out.read_text())
+            self.assertIn("external-mcp", cfg["mcpServers"])
+            self.assertIn("alpha-http", cfg["mcpServers"])
+            self.assertNotIn("enabled", cfg["mcpServers"]["grafana"])
+            self.assertEqual(cfg["mcpServers"]["alpha-http"]["enabled"], False)
+
+            # Simulate user enabling alpha-http via /mcp, then add beta incrementally.
+            del cfg["mcpServers"]["alpha-http"]["enabled"]
+            cfg["mcpServers"]["alpha-http"]["exposure"] = "deferred"
+            _write_json(out, cfg)
+
+            args2 = sync_plugins.build_parser().parse_args(
+                ["pi", "--add", "beta", "--output", str(out)]
+            )
+            self.assertEqual(sync_plugins.cmd_pi(root, args2), 0)
+            cfg2 = json.loads(out.read_text())
+            self.assertIn("external-mcp", cfg2["mcpServers"])
+            self.assertIn("alpha-http", cfg2["mcpServers"])
+            self.assertIn("beta-http", cfg2["mcpServers"])
+            self.assertNotIn("enabled", cfg2["mcpServers"]["alpha-http"])
+            self.assertEqual(cfg2["mcpServers"]["alpha-http"]["exposure"], "deferred")
+
+            # Remove beta only; external-mcp and alpha (including shared alpha-http) stay intact.
+            args3 = sync_plugins.build_parser().parse_args(
+                ["pi", "--remove", "beta", "--output", str(out)]
+            )
+            self.assertEqual(sync_plugins.cmd_pi(root, args3), 0)
+            cfg3 = json.loads(out.read_text())
+            self.assertIn("external-mcp", cfg3["mcpServers"])
+            self.assertNotIn("beta-http", cfg3["mcpServers"])
+            self.assertIn("alpha-http", cfg3["mcpServers"])
+            self.assertIn("alpha-stdio", cfg3["mcpServers"])
+
+            # --replace explicitly drops external and unselected plugin servers.
+            args4 = sync_plugins.build_parser().parse_args(
+                ["pi", "--replace", "--plugins", "alpha", "--output", str(out)]
+            )
+            self.assertEqual(sync_plugins.cmd_pi(root, args4), 0)
+            cfg4 = json.loads(out.read_text())
+            self.assertNotIn("external-mcp", cfg4["mcpServers"])
+            self.assertIn("alpha-http", cfg4["mcpServers"])
+
     def test_pi_preserves_toggles_and_dedupes_identical(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = self._make_repo(tmp)
@@ -135,13 +196,13 @@ class SyncPluginsTest(unittest.TestCase):
             self.assertEqual(cfg["mcpServers"]["alpha-http"]["enabled"], False)
             self.assertEqual(cfg["mcpServers"]["beta-http"]["enabled"], False)
 
-            # Simulate user enabling alpha-http via /mcp and re-running with only alpha.
+            # Simulate user enabling alpha-http via /mcp and re-running with --replace.
             del cfg["mcpServers"]["alpha-http"]["enabled"]
             cfg["mcpServers"]["alpha-http"]["exposure"] = "deferred"
             _write_json(out, cfg)
 
             args2 = sync_plugins.build_parser().parse_args(
-                ["pi", "--plugins", "alpha", "--output", str(out)]
+                ["pi", "--replace", "--plugins", "alpha", "--output", str(out)]
             )
             self.assertEqual(sync_plugins.cmd_pi(root, args2), 0)
             cfg2 = json.loads(out.read_text())
