@@ -176,3 +176,35 @@ func TestAPIToken_StreamRefusesEveryToken(t *testing.T) {
 		t.Fatalf("want PermissionDenied, got %v", err)
 	}
 }
+
+// A method added to the proto but to neither map must refuse API tokens: the
+// token check runs before the JWT allowlist, so the default is refusal.
+func TestAPIToken_UnlistedNewUnaryMethodRefusedByDefault(t *testing.T) {
+	const newRPC = "/leaflab.api.v1.LeafLabAPI/BrandNewUnaryRPC"
+	if authenticatedMethods[newRPC] || apiTokenMethods[newRPC] {
+		t.Fatalf("test method %s must be absent from both allowlists", newRPC)
+	}
+	store := &apiTokenFakeStore{}
+	interceptor := selectiveUnaryInterceptor(jwtFailingAuth(t), store)
+	handler, reached := reachedHandler()
+	_, err := interceptor(apiTokenCtx(apiTokenTestRaw), nil, &grpc.UnaryServerInfo{FullMethod: newRPC}, handler)
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("want PermissionDenied for an unlisted method, got %v", err)
+	}
+	if *reached {
+		t.Fatal("handler reached for an unlisted method with an API token")
+	}
+	if store.Verified() != 0 {
+		t.Fatal("token verified for an unlisted method")
+	}
+}
+
+// Every method that accepts API tokens must also be an authenticated method,
+// so an allowed token call can never skip the JWT audience policy.
+func TestAPIToken_AllowedMethodsAreAuthenticated(t *testing.T) {
+	for method := range apiTokenMethods {
+		if !authenticatedMethods[method] {
+			t.Errorf("%s accepts API tokens but is not in authenticatedMethods", method)
+		}
+	}
+}

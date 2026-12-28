@@ -55,6 +55,7 @@ go_test(
     size = "small",
     srcs = [
         "handlers_admin_test.go",
+        "handlers_apitokens_test.go",
         "handlers_auth_test.go",
         "handlers_boards_test.go",
         "handlers_enrolment_test.go",
@@ -66,7 +67,9 @@ go_test(
     embed = [":ui_lib"],
     deps = [
         "//leaflab/api/proto:leaflabapipb",
+        "//libs/go/auth",
         "//libs/go/htmxauth",
+        "@com_github_google_uuid//:uuid",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
@@ -91,6 +94,7 @@ go_test(
     size = "large",
     timeout = "long",
     srcs = [
+        "handlers_apitokens_integration_test.go",
         "handlers_auth_integration_test.go",
         "testdb_integration_test.go",
     ],
@@ -105,7 +109,9 @@ go_test(
         "requires-network",
     ],
     deps = [
+        "//leaflab/apitoken",
         "//leaflab/migrate/schema",
+        "//libs/go/auth",
         "//libs/go/dbtest",
         "//libs/go/htmxauth",
         "//libs/go/migrate",
