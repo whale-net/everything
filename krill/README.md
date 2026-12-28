@@ -276,7 +276,7 @@ as complete for the resolved session's scope refuses before parsing
 anything; see `ARCHITECTURE.md` "The markdown importer and the
 delivery-axis association" for the one-time, one-way guarantee.
 
-`$KRILL_TOKEN` is a Keycloak access token (or mcpauth credential) with the operator role. Or bring up the whole domain (Postgres + migrate + api) via Tilt (the Tiltfile runs api with `KRILL_ENV=dev` and a static `KRILL_DEV_AUTH_TOKEN`, and `ui` forwards it, so UI writes work locally; for curl use `KRILL_TOKEN=krill-dev-token`):
+`$KRILL_TOKEN` is a Keycloak access token with the operator role. Or bring up the whole domain (Postgres + migrate + api) via Tilt (the Tiltfile runs api with `KRILL_ENV=dev` and a static `KRILL_DEV_AUTH_TOKEN`, and `ui` forwards it, so UI writes work locally; for curl use `KRILL_TOKEN=krill-dev-token`):
 
 ```sh
 cd krill && tilt up
