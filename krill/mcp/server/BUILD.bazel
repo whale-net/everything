@@ -42,6 +42,7 @@ go_test(
     srcs = [
         "auth_test.go",
         "fakes_test.go",
+        "registry_kind_test.go",
         "registry_test.go",
         "roles_test.go",
         "whagent_auth_test.go",

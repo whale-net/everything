@@ -69,6 +69,30 @@ go_library(
     ],
 )
 
+# No-database test of the filtered tool sets. The package source is data so
+# the test can prove every registration belongs to a persona set.
+go_test(
+    name = "catalog_test",
+    srcs = ["catalog_test.go"],
+    data = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    deps = [
+        ":tools",
+        "//krill/mcp/server",
+        "//krill/mcpurl",
+        "//krill/slice",
+        "//krill/store",
+        "//krill/work",
+        "//libs/go/auth",
+        "@com_github_modelcontextprotocol_go_sdk//auth",
+        "@com_github_modelcontextprotocol_go_sdk//mcp",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
 # No-database unit test (issue #2685's Testing item 5's MCP-layer half of
 # NFR2): RegisterMilestoneStatusAll registers exactly
 # {set_milestone_status, get_milestone_status, get_milestone_status_history}
