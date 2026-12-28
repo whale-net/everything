@@ -126,6 +126,7 @@ type repositoryStore interface {
 	// CreateEnrolmentCode stores a new code's hash and returns the plaintext
 	// (shown once) and its expiry. boardID is set only for kind "repair".
 	CreateEnrolmentCode(ctx context.Context, kind string, issuerUserID int64, boardID *int64) (string, time.Time, error)
+	readingQueryStore
 }
 
 // configPublisher is the one *rmq.Publisher method PushDeviceConfig calls,

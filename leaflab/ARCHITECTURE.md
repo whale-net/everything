@@ -197,6 +197,8 @@ The enriched view uses `sensor_reading.region_id` (the insert-time snapshot), no
 
 See [DATA.md](DATA.md#analytical-views) for the full view reference and example queries.
 
+Every chart, figure, and export about sensor readings goes through the single `QueryReadings` RPC in `leaflab-api` (`leaflab/api/query.go`). It returns labelled series over `[from, to)` either raw or bucketed at one shared width chosen to fit `max_points`, with no maximum range cap. `GetSensorReadingHistory` remains the raw single-sensor history contract.
+
 ---
 
 ## API Authentication (M1→M2, NFR1, NFR2)

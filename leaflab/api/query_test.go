@@ -1,0 +1,429 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	pb "github.com/whale-net/everything/leaflab/api/proto"
+)
+
+// Satisfy readingQueryStore on fakeRepository so existing server_test.go tests compile unchanged.
+func (f *fakeRepository) QuerySensors(context.Context, []int64) ([]querySensor, error) {
+	return nil, nil
+}
+func (f *fakeRepository) CountValidReadings(context.Context, int64, time.Time, time.Time, int) (int, error) {
+	return 0, nil
+}
+func (f *fakeRepository) CountInvalidReadings(context.Context, int64, time.Time, time.Time) (uint32, error) {
+	return 0, nil
+}
+func (f *fakeRepository) RawReadings(context.Context, int64, time.Time, time.Time) ([]ReadingPoint, error) {
+	return nil, nil
+}
+func (f *fakeRepository) BucketReadings(context.Context, int64, time.Time, time.Time, []time.Time) ([]bucketAgg, error) {
+	return nil, nil
+}
+
+type queryFakeRepo struct {
+	*fakeRepository
+	sensors       map[int64]querySensor
+	validCounts   map[int64]int
+	invalidCounts map[int64]uint32
+	raw           map[int64][]ReadingPoint
+	buckets       map[int64][]bucketAgg
+	queryCalls    int
+	lastBounds    []time.Time
+}
+
+func newQueryFakeRepo() *queryFakeRepo {
+	return &queryFakeRepo{
+		fakeRepository: newFakeRepository(),
+		sensors:        map[int64]querySensor{},
+		validCounts:    map[int64]int{},
+		invalidCounts:  map[int64]uint32{},
+		raw:            map[int64][]ReadingPoint{},
+		buckets:        map[int64][]bucketAgg{},
+	}
+}
+
+func (q *queryFakeRepo) QuerySensors(_ context.Context, sensorIDs []int64) ([]querySensor, error) {
+	q.queryCalls++
+	var out []querySensor
+	// Deliberately iterate in reverse to verify handler sorts by sensor_id.
+	for i := len(sensorIDs) - 1; i >= 0; i-- {
+		if s, ok := q.sensors[sensorIDs[i]]; ok {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+func (q *queryFakeRepo) CountValidReadings(_ context.Context, sensorID int64, _, _ time.Time, limit int) (int, error) {
+	c, ok := q.validCounts[sensorID]
+	if !ok {
+		c = len(q.raw[sensorID])
+	}
+	if c > limit {
+		return limit, nil
+	}
+	return c, nil
+}
+
+func (q *queryFakeRepo) CountInvalidReadings(_ context.Context, sensorID int64, _, _ time.Time) (uint32, error) {
+	return q.invalidCounts[sensorID], nil
+}
+
+func (q *queryFakeRepo) RawReadings(_ context.Context, sensorID int64, _, _ time.Time) ([]ReadingPoint, error) {
+	return q.raw[sensorID], nil
+}
+
+func (q *queryFakeRepo) BucketReadings(_ context.Context, sensorID int64, _, _ time.Time, bounds []time.Time) ([]bucketAgg, error) {
+	q.lastBounds = bounds
+	return q.buckets[sensorID], nil
+}
+
+func newQueryTestServer(repo *queryFakeRepo) *LeafLabAPIServer {
+	return NewLeafLabAPIServer(repo, nil, slog.Default())
+}
+
+func TestQueryReadings_Validation_InvalidArgument(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	basePB := timestamppb.New(base)
+	endPB := timestamppb.New(base.Add(time.Hour))
+
+	tooMany := make([]int64, maxSeries+1)
+	for i := range tooMany {
+		tooMany[i] = int64(i + 1)
+	}
+
+	reqUnknown := &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
+		From:   basePB,
+		To:     endPB,
+	}
+	// Field 99 varint 1.
+	reqUnknown.ProtoReflect().SetUnknown([]byte{0x98, 0x06, 0x01})
+
+	filterUnknown := &pb.ReadingFilter{SensorIds: []int64{1}}
+	filterUnknown.ProtoReflect().SetUnknown([]byte{0x98, 0x06, 0x01})
+
+	cases := []struct {
+		name string
+		req  *pb.QueryReadingsRequest
+	}{
+		{name: "nil request", req: nil},
+		{name: "unknown field on request", req: reqUnknown},
+		{
+			name: "unknown field on filter",
+			req: &pb.QueryReadingsRequest{
+				Filter: filterUnknown,
+				From:   basePB,
+				To:     endPB,
+			},
+		},
+		{
+			name: "missing from",
+			req: &pb.QueryReadingsRequest{
+				Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
+				To:     endPB,
+			},
+		},
+		{
+			name: "missing to",
+			req: &pb.QueryReadingsRequest{
+				Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
+				From:   basePB,
+			},
+		},
+		{
+			name: "to equal from",
+			req: &pb.QueryReadingsRequest{
+				Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
+				From:   basePB,
+				To:     basePB,
+			},
+		},
+		{
+			name: "to before from",
+			req: &pb.QueryReadingsRequest{
+				Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
+				From:   endPB,
+				To:     basePB,
+			},
+		},
+		{
+			name: "nil filter",
+			req: &pb.QueryReadingsRequest{
+				From: basePB,
+				To:   endPB,
+			},
+		},
+		{
+			name: "empty sensor_ids",
+			req: &pb.QueryReadingsRequest{
+				Filter: &pb.ReadingFilter{},
+				From:   basePB,
+				To:     endPB,
+			},
+		},
+		{
+			name: "too many distinct sensor_ids",
+			req: &pb.QueryReadingsRequest{
+				Filter: &pb.ReadingFilter{SensorIds: tooMany},
+				From:   basePB,
+				To:     endPB,
+			},
+		},
+		{
+			name: "max_points over limit",
+			req: &pb.QueryReadingsRequest{
+				Filter:    &pb.ReadingFilter{SensorIds: []int64{1}},
+				From:      basePB,
+				To:        endPB,
+				MaxPoints: maxMaxPoints + 1,
+			},
+		},
+		{
+			name: "unknown time_zone",
+			req: &pb.QueryReadingsRequest{
+				Filter:   &pb.ReadingFilter{SensorIds: []int64{1}},
+				From:     basePB,
+				To:       endPB,
+				TimeZone: "Mars/Olympus_Mons",
+			},
+		},
+		{
+			name: "Local time_zone rejected",
+			req: &pb.QueryReadingsRequest{
+				Filter:   &pb.ReadingFilter{SensorIds: []int64{1}},
+				From:     basePB,
+				To:       endPB,
+				TimeZone: "Local",
+			},
+		},
+		{
+			name: "unsupported bucket_width",
+			req: &pb.QueryReadingsRequest{
+				Filter:      &pb.ReadingFilter{SensorIds: []int64{1}},
+				From:        basePB,
+				To:          endPB,
+				BucketWidth: durationpb.New(7 * time.Minute),
+			},
+		},
+		{
+			name: "bucket_width produces more than max_points",
+			req: &pb.QueryReadingsRequest{
+				Filter:      &pb.ReadingFilter{SensorIds: []int64{1}},
+				From:        basePB,
+				To:          endPB,
+				MaxPoints:   10,
+				BucketWidth: durationpb.New(time.Minute),
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newQueryFakeRepo()
+			srv := newQueryTestServer(repo)
+			resp, err := srv.QueryReadings(context.Background(), tc.req)
+			require.Error(t, err)
+			assert.Nil(t, resp)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			assert.Equal(t, 0, repo.queryCalls, "validation must reject before querying repo")
+		})
+	}
+}
+
+func TestQueryReadings_NoWidthFits_InvalidArgument(t *testing.T) {
+	repo := newQueryFakeRepo()
+	repo.sensors[1] = querySensor{SensorID: 1, BoardID: 10, Name: "temp", SensorType: "temperature", Unit: "C"}
+	repo.validCounts[1] = 2
+
+	srv := newQueryTestServer(repo)
+	from := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(20 * 365 * 24 * time.Hour)
+
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter:    &pb.ReadingFilter{SensorIds: []int64{1}},
+		From:      timestamppb.New(from),
+		To:        timestamppb.New(to),
+		MaxPoints: 1,
+	})
+	require.Error(t, err)
+	assert.Nil(t, resp)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+}
+
+func TestQueryReadings_UnknownSensor_NotFound(t *testing.T) {
+	repo := newQueryFakeRepo()
+	repo.sensors[1] = querySensor{SensorID: 1, BoardID: 10, Name: "temp", SensorType: "temperature", Unit: "C"}
+	srv := newQueryTestServer(repo)
+
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{SensorIds: []int64{1, 999}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(from.Add(time.Hour)),
+	})
+	require.Error(t, err)
+	assert.Nil(t, resp)
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	assert.Contains(t, err.Error(), "999")
+}
+
+func TestQueryReadings_Raw_SingleAndDedupeAndOrdering(t *testing.T) {
+	repo := newQueryFakeRepo()
+	repo.sensors[1] = querySensor{SensorID: 1, BoardID: 10, Name: "temp-a", SensorType: "temperature", Unit: "C"}
+	repo.sensors[2] = querySensor{SensorID: 2, BoardID: 10, Name: "hum-b", SensorType: "humidity", Unit: "%"}
+	repo.invalidCounts[1] = 2
+	repo.invalidCounts[2] = 3
+
+	from := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+	repo.raw[1] = []ReadingPoint{
+		{RecordedAt: from.Add(1 * time.Minute), Value: 20.5},
+		{RecordedAt: from.Add(4 * time.Minute), Value: 21.0},
+		{RecordedAt: from.Add(10 * time.Minute), Value: 22.0}, // 6m gap > 5m minGap
+	}
+	// Sensor 2 intentionally has zero readings.
+
+	srv := newQueryTestServer(repo)
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{SensorIds: []int64{2, 1, 2, 1}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	assert.Nil(t, resp.BucketWidth)
+	assert.Equal(t, "UTC", resp.TimeZone)
+	assert.True(t, resp.From.AsTime().Equal(from))
+	assert.True(t, resp.To.AsTime().Equal(to))
+	assert.Equal(t, uint32(5), resp.ExcludedInvalidCount)
+
+	require.Len(t, resp.Series, 2)
+	s1, s2 := resp.Series[0], resp.Series[1]
+	assert.Equal(t, int64(1), s1.SensorId)
+	assert.Equal(t, "temp-a", s1.Label)
+	assert.Equal(t, int64(10), s1.BoardId)
+	assert.Equal(t, "temperature", s1.SensorType)
+	assert.Equal(t, "C", s1.Unit)
+	assert.Equal(t, minGap, s1.GapThreshold.AsDuration())
+	assert.Equal(t, uint32(2), s1.ExcludedInvalidCount)
+	require.Len(t, s1.Points, 3)
+
+	assert.Equal(t, 20.5, s1.Points[0].Average)
+	assert.Equal(t, 20.5, s1.Points[0].Min)
+	assert.Equal(t, 20.5, s1.Points[0].Max)
+	assert.Equal(t, uint32(1), s1.Points[0].Count)
+	assert.False(t, s1.Points[0].GapBefore)
+	assert.False(t, s1.Points[1].GapBefore)
+	assert.True(t, s1.Points[2].GapBefore)
+
+	assert.Equal(t, int64(2), s2.SensorId)
+	assert.Equal(t, "hum-b", s2.Label)
+	assert.Empty(t, s2.Points)
+	assert.Equal(t, uint32(3), s2.ExcludedInvalidCount)
+}
+
+func TestQueryReadings_AutoBucketSharedWidthAndOver30Days(t *testing.T) {
+	repo := newQueryFakeRepo()
+	repo.sensors[1] = querySensor{SensorID: 1, BoardID: 10, Name: "s1", SensorType: "temp", Unit: "C"}
+	repo.sensors[2] = querySensor{SensorID: 2, BoardID: 10, Name: "s2", SensorType: "temp", Unit: "C"}
+	repo.validCounts[1] = 2 // would fit raw
+	repo.validCounts[2] = 5000
+
+	from := time.Date(2025, 1, 1, 0, 15, 0, 0, time.UTC)
+	to := from.Add(400 * 24 * time.Hour) // > 30 days, allowed
+	repo.buckets[1] = []bucketAgg{
+		{Index: 0, Avg: 10, Min: 9, Max: 11, Count: 5},
+		{Index: 2, Avg: 12, Min: 11, Max: 13, Count: 4},
+	}
+
+	srv := newQueryTestServer(repo)
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter:    &pb.ReadingFilter{SensorIds: []int64{1, 2}},
+		From:      timestamppb.New(from),
+		To:        timestamppb.New(to),
+		MaxPoints: 1000,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, resp.BucketWidth)
+	w := resp.BucketWidth.AsDuration()
+	assert.True(t, isValidBucketWidth(w))
+
+	require.Len(t, resp.Series, 2)
+	s1 := resp.Series[0]
+	assert.Equal(t, w, s1.GapThreshold.AsDuration())
+	require.Len(t, s1.Points, 2)
+	// First bucket starts before from, so clamped to from.
+	assert.True(t, s1.Points[0].Time.AsTime().Equal(from))
+	assert.False(t, s1.Points[0].GapBefore)
+	assert.True(t, s1.Points[1].GapBefore)
+	assert.Equal(t, float64(10), s1.Points[0].Average)
+	assert.Equal(t, float64(9), s1.Points[0].Min)
+	assert.Equal(t, float64(11), s1.Points[0].Max)
+	assert.Equal(t, uint32(5), s1.Points[0].Count)
+}
+
+func TestQueryReadings_ExplicitBucketWidthAndDSTGap(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+
+	// Spring-forward day in New York: 2026-03-08 is 23 hours long.
+	from := time.Date(2026, 3, 8, 0, 0, 0, 0, loc)
+	to := time.Date(2026, 3, 10, 0, 0, 0, 0, loc)
+
+	repo := newQueryFakeRepo()
+	repo.sensors[1] = querySensor{SensorID: 1, BoardID: 10, Name: "s1", SensorType: "temp", Unit: "C"}
+	repo.buckets[1] = []bucketAgg{
+		{Index: 0, Avg: 1, Min: 1, Max: 1, Count: 1},
+		{Index: 1, Avg: 2, Min: 2, Max: 2, Count: 1},
+	}
+
+	srv := newQueryTestServer(repo)
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter:      &pb.ReadingFilter{SensorIds: []int64{1}},
+		From:        timestamppb.New(from),
+		To:          timestamppb.New(to),
+		BucketWidth: durationpb.New(24 * time.Hour),
+		TimeZone:    "America/New_York",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "America/New_York", resp.TimeZone)
+	assert.Equal(t, 24*time.Hour, resp.BucketWidth.AsDuration())
+	require.Len(t, resp.Series, 1)
+	require.Len(t, resp.Series[0].Points, 2)
+	// Consecutive buckets across the 23h DST day must NOT be marked as a gap.
+	assert.False(t, resp.Series[0].Points[1].GapBefore)
+}
+
+func TestQueryReadings_MaxSeriesWithDuplicates_Succeeds(t *testing.T) {
+	repo := newQueryFakeRepo()
+	ids := make([]int64, 0, maxSeries+5)
+	for i := 1; i <= maxSeries; i++ {
+		id := int64(i)
+		repo.sensors[id] = querySensor{SensorID: id, BoardID: 1, Name: "s", SensorType: "t", Unit: "u"}
+		ids = append(ids, id)
+	}
+	ids = append(ids, 1, 2, 3, 4, 5) // duplicates
+
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	srv := newQueryTestServer(repo)
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{SensorIds: ids},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(from.Add(time.Hour)),
+	})
+	require.NoError(t, err)
+	assert.Len(t, resp.Series, maxSeries)
+}
