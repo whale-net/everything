@@ -122,6 +122,8 @@ func sortKeys(set *jose.JSONWebKeySet) {
 type TransitSigner struct {
 	Addr, Token, Mount, Key string
 	HTTP                    *http.Client
+	// Login, when set, supplies the token in place of the static Token.
+	Login *KubernetesLogin
 }
 
 func (t *TransitSigner) client() *http.Client {
@@ -131,7 +133,7 @@ func (t *TransitSigner) client() *http.Client {
 	return &http.Client{Timeout: 5 * time.Second}
 }
 
-func (t *TransitSigner) do(ctx context.Context, method, path string, body any, out any) error {
+func (t *TransitSigner) send(ctx context.Context, method, path, token string, body any) (*http.Response, error) {
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -139,12 +141,37 @@ func (t *TransitSigner) do(ctx context.Context, method, path string, body any, o
 	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(t.Addr, "/")+"/v1/"+t.Mount+path, rd)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	req.Header.Set("X-Vault-Token", t.Token)
+	req.Header.Set("X-Vault-Token", token)
 	resp, err := t.client().Do(req)
 	if err != nil {
-		return fmt.Errorf("transit request: %w", err)
+		return nil, fmt.Errorf("transit request: %w", err)
+	}
+	return resp, nil
+}
+
+func (t *TransitSigner) do(ctx context.Context, method, path string, body any, out any) error {
+	token := t.Token
+	var err error
+	if t.Login != nil {
+		if token, err = t.Login.token(ctx, t.client(), t.Addr, ""); err != nil {
+			return err
+		}
+	}
+	resp, err := t.send(ctx, method, path, token, body)
+	if err != nil {
+		return err
+	}
+	// A 403 can mean the token was revoked before its lease ran out.
+	if resp.StatusCode == http.StatusForbidden && t.Login != nil {
+		resp.Body.Close()
+		if token, err = t.Login.token(ctx, t.client(), t.Addr, token); err != nil {
+			return err
+		}
+		if resp, err = t.send(ctx, method, path, token, body); err != nil {
+			return err
+		}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
