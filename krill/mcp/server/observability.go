@@ -54,5 +54,7 @@ type toolNameContextKey struct{}
 // is an ERROR because it means a tool that writes is registered as a read.
 func LogRefusedWrite(ctx context.Context, err error) {
 	tool, _ := ctx.Value(toolNameContextKey{}).(string)
-	logger.ErrorContext(ctx, "read-only mcp tool attempted a write; the database refused it", "tool", tool, "error", err.Error())
+	// Not the package logger: it is created before logging is configured, and
+	// slog then relabels everything it logs as INFO.
+	logging.Get("krill/mcp/server").ErrorContext(ctx, "read-only mcp tool attempted a write; the database refused it", "tool", tool, "error", err.Error())
 }
