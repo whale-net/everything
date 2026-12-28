@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "main.go",
         "offer_url.go",
+        "openbao_auth.go",
         "postgres_store.go",
         "server.go",
         "signer.go",
@@ -35,7 +36,10 @@ go_binary(
 
 go_test(
     name = "deviceapi_test",
-    srcs = ["token_test.go"],
+    srcs = [
+        "openbao_auth_test.go",
+        "token_test.go",
+    ],
     embed = [":deviceapi_lib"],
     deps = [
         "@com_github_go_jose_go_jose_v4//:go-jose",

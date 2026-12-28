@@ -8,7 +8,10 @@
 | `PORT` | `8080` | HTTP listen port |
 | `PG_DATABASE_URL` | `""` | PostgreSQL connection string (leaflab database) |
 | `OPENBAO_ADDR` | `""` | OpenBao address. When set, broker JWTs are signed by transit key `OPENBAO_TRANSIT_KEY` (ES256, JWS marshaling); when unset, an in-process dev signer is used (Tilt/local; keys regenerate on restart, so tokens from before a restart fail verification) |
-| `OPENBAO_TOKEN` | `""` | OpenBao token allowed to sign and read the transit key |
+| `OPENBAO_TOKEN` | `""` | Static OpenBao token allowed to sign and read the transit key. Ignored when `OPENBAO_K8S_ROLE` is set |
+| `OPENBAO_K8S_ROLE` | `""` | OpenBao Kubernetes-auth role. When set, the service logs in with its pod ServiceAccount token and re-logs in as the lease runs out (use this in a cluster) |
+| `OPENBAO_K8S_MOUNT` | `kubernetes` | Kubernetes auth mount path |
+| `OPENBAO_K8S_TOKEN_PATH` | `/var/run/secrets/kubernetes.io/serviceaccount/token` | ServiceAccount token file |
 | `OPENBAO_TRANSIT_MOUNT` | `transit` | Transit mount path |
 | `OPENBAO_TRANSIT_KEY` | `leaflab-mqtt-jwt` | Transit key name. Retain old key versions at least 24h (`min_available_version`) so JWKS keeps serving them after rotation |
 | `TOKEN_ISSUER` | `leaflab-device-api` | JWT `iss` |

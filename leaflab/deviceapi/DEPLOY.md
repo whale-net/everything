@@ -15,23 +15,19 @@
 
 ## OpenBao transit key and policy
 
-```sh
-bao secrets enable transit   # if not already mounted
-bao write -f transit/keys/leaflab-mqtt-jwt type=ecdsa-p256
-# retain old versions >= 24h after rotation (broker logins live 24h)
-bao write transit/keys/leaflab-mqtt-jwt/config min_decryption_version=1 min_available_version=1
-```
-
-Rotate with `bao write -f transit/keys/leaflab-mqtt-jwt/rotate`; raise `min_available_version` only for versions older than 24h.
-
-Policy `leaflab-device-api`:
+The `transit` mount, the `leaflab-mqtt-jwt` key (`ecdsa-p256`), the policy and the
+Kubernetes-auth role are declared in argok8s (`services/openbao/opentofu`) and
+applied through Atlantis. The policy grants only:
 
 ```hcl
-path "transit/sign/leaflab-mqtt-jwt"  { capabilities = ["update"] }
-path "transit/keys/leaflab-mqtt-jwt"  { capabilities = ["read"] }
+path "transit/sign/leaflab-mqtt-jwt/sha2-256" { capabilities = ["update"] }
+path "transit/keys/leaflab-mqtt-jwt"          { capabilities = ["read"] }
 ```
 
-Bind it to the service's auth (Kubernetes auth role for the `leaflab-device-api` service account, or a token in `OPENBAO_TOKEN`) and set `OPENBAO_ADDR` on the deployment. See [ENV.md](ENV.md).
+On the deployment set `OPENBAO_ADDR` and `OPENBAO_K8S_ROLE`. See [ENV.md](ENV.md).
+
+Rotating the key is an operator action (`bao write -f transit/keys/leaflab-mqtt-jwt/rotate`).
+Keep old versions for at least 24h, the lifetime of a broker login.
 
 ## Verify
 
