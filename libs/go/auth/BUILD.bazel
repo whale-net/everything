@@ -8,6 +8,7 @@ go_library(
         "authorize.go",
         "bound.go",
         "bound_authcode.go",
+        "bound_verify.go",
         "clients.go",
         "consent.go",
         "credential.go",
