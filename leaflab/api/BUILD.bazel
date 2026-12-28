@@ -13,6 +13,7 @@ go_library(
         "query_repository.go",
         "repository.go",
         "server.go",
+        "units.go",
     ],
     importpath = "github.com/whale-net/everything/leaflab/api",
     visibility = ["//visibility:private"],
@@ -64,6 +65,7 @@ go_test(
         "server_firmware_test.go",
         "server_m2_contract_test.go",
         "server_test.go",
+        "units_test.go",
     ],
     embed = [":api_lib"],
     deps = [
@@ -213,6 +215,7 @@ go_test(
         "@com_github_stretchr_testify//require",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
+        "@org_golang_google_protobuf//types/known/durationpb",
         "@org_golang_google_protobuf//types/known/timestamppb",
     ],
 )

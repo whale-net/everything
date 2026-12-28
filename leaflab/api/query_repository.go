@@ -15,6 +15,21 @@ type querySensor struct {
 	Unit       string
 }
 
+// timeRange is a half-open [From, To) time slice.
+type timeRange struct {
+	From time.Time
+	To   time.Time
+}
+
+// measureInterval is one sensor_measure_history row clamped to the query range [from, to).
+type measureInterval struct {
+	SensorID   int64
+	SensorType string
+	Unit       string
+	ValidFrom  time.Time
+	ValidTo    time.Time
+}
+
 // bucketAgg is one non-empty bucket: its index into the bounds slice and its aggregates.
 type bucketAgg struct {
 	Index int
@@ -58,6 +73,49 @@ func (r *Repository) QuerySensors(ctx context.Context, sensorIDs []int64) ([]que
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate query sensors: %w", err)
+	}
+	return out, nil
+}
+
+// QueryMeasureIntervals returns sensor_measure_history intervals overlapping
+// [from, to) for the given sensors, clamped to [from, to) and ordered by
+// sensor_id then valid_from. Clamping avoids scanning '-infinity' into time.Time.
+func (r *Repository) QueryMeasureIntervals(ctx context.Context, sensorIDs []int64, from, to time.Time) ([]measureInterval, error) {
+	if len(sensorIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT
+			h.sensor_id,
+			st.name AS sensor_type,
+			h.unit,
+			GREATEST(h.valid_from, $2::timestamptz) AS valid_from,
+			CASE
+				WHEN h.valid_to IS NULL OR h.valid_to >= $3::timestamptz THEN $3::timestamptz
+				ELSE h.valid_to
+			END AS valid_to
+		FROM sensor_measure_history h
+		JOIN sensor_type st ON st.sensor_type_id = h.sensor_type_id
+		WHERE h.sensor_id = ANY($1::bigint[])
+		  AND h.valid_from < $3::timestamptz
+		  AND (h.valid_to IS NULL OR h.valid_to > $2::timestamptz)
+		ORDER BY h.sensor_id, h.valid_from
+	`, sensorIDs, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("query measure intervals: %w", err)
+	}
+	defer rows.Close()
+
+	var out []measureInterval
+	for rows.Next() {
+		var iv measureInterval
+		if err := rows.Scan(&iv.SensorID, &iv.SensorType, &iv.Unit, &iv.ValidFrom, &iv.ValidTo); err != nil {
+			return nil, fmt.Errorf("scan measure interval: %w", err)
+		}
+		out = append(out, iv)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate measure intervals: %w", err)
 	}
 	return out, nil
 }
