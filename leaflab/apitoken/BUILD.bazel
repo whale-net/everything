@@ -1,0 +1,18 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "apitoken",
+    srcs = ["apitoken.go"],
+    importpath = "github.com/whale-net/everything/leaflab/apitoken",
+    visibility = ["//leaflab:__subpackages__"],
+    deps = [
+        "//libs/go/auth",
+        "@com_github_jackc_pgx_v5//pgxpool",
+    ],
+)
+
+go_test(
+    name = "apitoken_test",
+    srcs = ["apitoken_test.go"],
+    embed = [":apitoken"],
+)

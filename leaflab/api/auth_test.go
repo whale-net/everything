@@ -225,7 +225,7 @@ func TestSelectiveUnary_AuthModeNone_EveryRPCSucceedsWithoutCredential(t *testin
 	if err != nil {
 		t.Fatalf("constructing interceptors: %v", err)
 	}
-	interceptor := selectiveUnaryInterceptor(unaryAuth)
+	interceptor := selectiveUnaryInterceptor(unaryAuth, nil)
 
 	for _, method := range allAuthenticatedMethods() {
 		t.Run(method, func(t *testing.T) {
@@ -261,7 +261,7 @@ func TestSelectiveUnary_OIDCMode_NoToken_EveryMethodRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("constructing interceptors: %v", err)
 	}
-	interceptor := selectiveUnaryInterceptor(unaryAuth)
+	interceptor := selectiveUnaryInterceptor(unaryAuth, nil)
 
 	for _, method := range allAuthenticatedMethods() {
 		t.Run(method, func(t *testing.T) {
@@ -293,7 +293,7 @@ func TestSelectiveUnary_OIDCMode_WrongAudience_EveryMethodRejected(t *testing.T)
 	if err != nil {
 		t.Fatalf("constructing interceptors: %v", err)
 	}
-	interceptor := selectiveUnaryInterceptor(unaryAuth)
+	interceptor := selectiveUnaryInterceptor(unaryAuth, nil)
 
 	token := signToken(t, priv, srv.URL, "leaflab-ui", "user-1")
 	md := metadata.Pairs("authorization", "Bearer "+token)
@@ -329,7 +329,7 @@ func TestSelectiveUnary_OIDCMode_ValidToken_EveryMethodReachesHandlerWithClaims(
 	if err != nil {
 		t.Fatalf("constructing interceptors: %v", err)
 	}
-	interceptor := selectiveUnaryInterceptor(unaryAuth)
+	interceptor := selectiveUnaryInterceptor(unaryAuth, nil)
 
 	token := signToken(t, priv, srv.URL, "leaflab-api", "user-42")
 	md := metadata.Pairs("authorization", "Bearer "+token)
@@ -378,7 +378,7 @@ func TestSelectiveStream_OIDCMode_NoToken_Rejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("constructing interceptors: %v", err)
 	}
-	interceptor := selectiveStreamInterceptor(streamAuth)
+	interceptor := selectiveStreamInterceptor(streamAuth, nil)
 
 	methods := allAuthenticatedMethods()
 	if len(methods) == 0 {
