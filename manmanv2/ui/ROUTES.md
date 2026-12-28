@@ -251,7 +251,8 @@ serve MCP clients, not the operator UI; none has an M10 screen.
 | `/.well-known/oauth-protected-resource` | GET, OPTIONS | `auth.Provider` | OAuth protected-resource metadata | auth/infra | internal fragment kept (MCP OAuth) |
 | `/.well-known/oauth-authorization-server` | GET, OPTIONS | `auth.Provider` | OAuth authorization-server metadata | auth/infra | internal fragment kept (MCP OAuth) |
 | `POST /register` | POST | `auth.Provider` | Dynamic client registration | auth/infra | internal fragment kept (MCP OAuth) |
-| `GET /authorize` | GET | `auth.Provider` (gated by `grantflow.Consent`) | Authorize, consent gate | auth/infra | internal fragment kept (MCP OAuth) |
+| `GET /authorize` | GET | `auth.Provider` (gated by `grantflow.Consent`) | Authorize, consent gate, then the app consent page | auth/infra | internal fragment kept (MCP OAuth) |
+| `POST /authorize` | POST | `auth.Provider` | Answers the app consent page; the only route that issues a code | auth/infra | internal fragment kept (MCP OAuth) |
 | `POST /token` | POST | `auth.Provider` | Token exchange | auth/infra | internal fragment kept (MCP OAuth) |
 | `GET /mcp/consent/callback` | GET | `grantflow.Consent.HandleCallback` | Keycloak consent callback | auth/infra | internal fragment kept (MCP OAuth) |
 

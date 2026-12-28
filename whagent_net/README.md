@@ -141,7 +141,7 @@ Point your MCP client at `mcp`'s streamable-HTTP endpoint with no
 authorization server. From there the client performs RFC 8414 discovery
 against `ui`, dynamically registers itself (RFC 7591, `POST /register`),
 and opens `ui`'s `/authorize` in a browser: if you're already signed in to
-`ui` it mints a credential immediately, otherwise it sends you to `/login`
+`ui` it asks you to confirm the app and where access will be sent, otherwise it sends you to `/login`
 first (your normal Keycloak sign-in) and resumes `/authorize` once that
 completes. `POST /token` then exchanges the resulting code for the bearer
 credential the client uses on every subsequent `mcp` call -- functionally

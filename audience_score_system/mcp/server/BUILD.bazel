@@ -130,6 +130,7 @@ go_test(
         "//libs/go/db",
         "//libs/go/dbtest",
         "//libs/go/auth",
+        "//libs/go/auth/authtest",
         "//libs/go/migrate",
         "//libs/go/whagent",
         "@com_github_google_uuid//:uuid",

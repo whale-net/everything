@@ -161,7 +161,8 @@ client ultimately calls is `mcp`. So:
   URL (`mcp`) → follow its `authorization_servers[0]` (`web`'s issuer,
   `ASS_OAUTH_REDIRECT_BASE_URL`) → GET `web`'s
   `/.well-known/oauth-authorization-server` → `POST /register` → `GET
-  /authorize` (real session cookie) → `POST /token` → bearer credential,
+  /authorize` (real session cookie, shows the consent page) → `POST
+  /authorize` (approve) → `POST /token` → bearer credential,
   now usable against `mcp`. No step in this chain is ASS- or
   client-specific (NFR4) — see
   `mcp/server/oauth_bootstrap_integration_test.go` for the test that drives
