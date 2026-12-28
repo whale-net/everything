@@ -15,24 +15,42 @@ import (
 // Catalog builds the MCP server for any /mcp filter from the same bundles the
 // original mounts use. It is safe for concurrent use.
 type Catalog struct {
-	entities  *store.Store
-	sessions  store.SessionStore
-	assembler *work.Assembler
-	querier   *slice.Querier
+	full     toolDeps
+	readOnly toolDeps
 
 	mu sync.Mutex
 	// servers is bounded: mcpurl.Filter has at most 32 distinct values.
 	servers map[mcpurl.Filter]*mcp.Server
 }
 
-// NewCatalog returns a Catalog whose tools use the given dependencies.
+// toolDeps is everything a tool can reach the database through.
+type toolDeps struct {
+	entities  *store.Store
+	sessions  store.SessionStore
+	assembler *work.Assembler
+	querier   *slice.Querier
+}
+
+// newReadOnlyDeps returns dependencies through which the database refuses
+// every write, all derived from entities so that none can be left writable.
+func newReadOnlyDeps(entities *store.Store) toolDeps {
+	ro := entities.ReadOnly(server.LogRefusedWrite)
+	querier := slice.NewQuerier(ro)
+	return toolDeps{
+		entities:  ro,
+		sessions:  ro.Sessions(),
+		assembler: work.NewAssembler(ro.Tasks(), querier),
+		querier:   querier,
+	}
+}
+
+// NewCatalog returns a Catalog whose tools use the given dependencies, except
+// that read-only servers use their own, derived from entities.
 func NewCatalog(entities *store.Store, sessions store.SessionStore, assembler *work.Assembler, querier *slice.Querier) *Catalog {
 	return &Catalog{
-		entities:  entities,
-		sessions:  sessions,
-		assembler: assembler,
-		querier:   querier,
-		servers:   map[mcpurl.Filter]*mcp.Server{},
+		full:     toolDeps{entities: entities, sessions: sessions, assembler: assembler, querier: querier},
+		readOnly: newReadOnlyDeps(entities),
+		servers:  map[mcpurl.Filter]*mcp.Server{},
 	}
 }
 
@@ -53,13 +71,13 @@ func (c *Catalog) Server(f mcpurl.Filter) *mcp.Server {
 
 func (c *Catalog) build(f mcpurl.Filter) *mcp.Server {
 	srv := server.New()
-	reg := server.NewRegistry(srv)
+	reg, deps := server.NewRegistry(srv), c.full
 	if f.ReadOnly() {
-		reg = server.NewReadOnlyRegistry(srv)
+		reg, deps = server.NewReadOnlyRegistry(srv), c.readOnly
 	}
 
-	RegisterGetScope(reg, c.entities.Scopes())
-	RegisterListProducts(reg, c.entities.Products())
+	RegisterGetScope(reg, deps.entities.Scopes())
+	RegisterListProducts(reg, deps.entities.Products())
 
 	personas := f.Personas()
 	if len(personas) == 0 {
@@ -68,24 +86,24 @@ func (c *Catalog) build(f mcpurl.Filter) *mcp.Server {
 	// A tool in several bundles is registered again under the same name,
 	// which replaces it: the server still lists it once.
 	for _, persona := range personas {
-		c.registerPersona(reg, persona)
+		deps.registerPersona(reg, persona)
 	}
 
 	if reg.NeedsKrillSession() {
-		RegisterInitSession(reg, c.sessions, c.entities.Scopes())
+		RegisterInitSession(reg, deps.sessions, deps.entities.Scopes())
 	}
 	return srv
 }
 
-func (c *Catalog) registerPersona(reg *server.Registry, persona string) {
+func (d toolDeps) registerPersona(reg *server.Registry, persona string) {
 	switch persona {
 	case mcpurl.PersonaSpec:
-		RegisterAll(reg, c.querier)
+		RegisterAll(reg, d.querier)
 	case mcpurl.PersonaDesign:
-		RegisterDesignSurface(reg, c.entities, c.sessions, c.assembler, c.querier)
+		RegisterDesignSurface(reg, d.entities, d.sessions, d.assembler, d.querier)
 	case mcpurl.PersonaWork:
-		RegisterWorkAll(reg, c.entities, c.sessions, c.assembler, c.querier)
+		RegisterWorkAll(reg, d.entities, d.sessions, d.assembler, d.querier)
 	case mcpurl.PersonaOps:
-		RegisterOpsSurface(reg, c.entities, c.sessions, c.assembler)
+		RegisterOpsSurface(reg, d.entities, d.sessions, d.assembler)
 	}
 }

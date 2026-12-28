@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // LoadBearingDecisionStore covers `load_bearing_decision` (migration 002)
@@ -50,7 +49,7 @@ type LoadBearingDecisionStore interface {
 	ListCurrentByFeatureSet(ctx context.Context, featureSetID uuid.UUID) ([]LoadBearingDecision, error)
 }
 
-type decisionStore struct{ pool *pgxpool.Pool }
+type decisionStore struct{ pool database }
 
 var _ LoadBearingDecisionStore = decisionStore{}
 

@@ -23,7 +23,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // RecutStore covers the backlog bucket and the scope-move primitive
@@ -139,7 +138,7 @@ type RecutStore interface {
 }
 
 // recutStore is the pgx-backed RecutStore implementation.
-type recutStore struct{ pool *pgxpool.Pool }
+type recutStore struct{ pool database }
 
 var _ RecutStore = recutStore{}
 

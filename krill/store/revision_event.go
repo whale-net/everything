@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // RevisionEventStore covers `revision_event` (migration 008) -- the
@@ -63,7 +62,7 @@ type RevisionEventStore interface {
 }
 
 // revisionEventStore is the pgx-backed RevisionEventStore implementation.
-type revisionEventStore struct{ pool *pgxpool.Pool }
+type revisionEventStore struct{ pool database }
 
 var _ RevisionEventStore = revisionEventStore{}
 

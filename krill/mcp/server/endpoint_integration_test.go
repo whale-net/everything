@@ -47,6 +47,7 @@ var endpointMounts = []string{"spec", "design", "work", "ops"}
 type endpointWorld struct {
 	base     string // the public URL, which is also where the server listens
 	pool     *pgxpool.Pool
+	entities *store.Store
 	bound    auth.BoundCredentialStore
 	unbound  auth.CredentialStore
 	signer   *whagent.Signer
@@ -55,12 +56,24 @@ type endpointWorld struct {
 	catalog  *tools.Catalog
 }
 
-func newEndpointWorld(t *testing.T) *endpointWorld {
+// newEndpointWorld applies configure to the settings of the one pool that the
+// server uses.
+func newEndpointWorld(t *testing.T, configure ...func(*pgxpool.Config)) *endpointWorld {
 	t.Helper()
 	ctx := t.Context()
 	entities, pool := newTestStore(t)
+	if len(configure) > 0 {
+		cfg := pool.Config()
+		for _, f := range configure {
+			f(cfg)
+		}
+		configured, err := pgxpool.NewWithConfig(ctx, cfg)
+		require.NoError(t, err)
+		t.Cleanup(configured.Close)
+		entities, pool = store.New(configured), configured
+	}
 	scopeID := createScope(t, ctx, pool, "whale-net/krill-mcp-endpoint-test")
-	w := &endpointWorld{pool: pool, world: seedWorld(t, ctx, entities, scopeID)}
+	w := &endpointWorld{pool: pool, entities: entities, world: seedWorld(t, ctx, entities, scopeID)}
 
 	var err error
 	w.bound, err = auth.NewBoundCredentialStore(ctx, auth.BoundStoreConfig{Pool: pool})

@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // ScopeStore is a read-only view of `scope` (migration 001, issue #2487,
@@ -40,7 +39,7 @@ type ScopeStore interface {
 // than one scope: no credential-to-scope mapping exists to pick one.
 var ErrAmbiguousScope = errors.New("multiple scopes: no credential-to-scope mapping exists")
 
-type scopeStore struct{ pool *pgxpool.Pool }
+type scopeStore struct{ pool database }
 
 var _ ScopeStore = scopeStore{}
 

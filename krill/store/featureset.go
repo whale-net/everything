@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // FeatureSetStore covers `feature_set` (migration 002). Single parent:
@@ -28,7 +27,7 @@ type FeatureSetStore interface {
 	ListCurrentByProduct(ctx context.Context, productID uuid.UUID) ([]FeatureSet, error)
 }
 
-type featureSetStore struct{ pool *pgxpool.Pool }
+type featureSetStore struct{ pool database }
 
 var _ FeatureSetStore = featureSetStore{}
 

@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // MilestoneStore covers `milestone_ref` and `entity_milestone` (migration
@@ -83,7 +82,7 @@ type MilestoneStore interface {
 	ListRefsByProduct(ctx context.Context, scopeID, productID uuid.UUID) ([]MilestoneRef, error)
 }
 
-type milestoneStore struct{ pool *pgxpool.Pool }
+type milestoneStore struct{ pool database }
 
 var _ MilestoneStore = milestoneStore{}
 

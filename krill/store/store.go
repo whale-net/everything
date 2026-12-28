@@ -25,13 +25,16 @@ import "github.com/jackc/pgx/v5/pgxpool"
 // FeatureStore.GetCurrentByID share a method name but return different
 // types.
 type Store struct {
-	pool *pgxpool.Pool
+	pool database
 }
 
 // New returns a Store backed by pool (see //libs/go/db.NewPool).
 func New(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
+
+// Sessions returns the SessionStore implementation.
+func (s *Store) Sessions() SessionStore { return sessionStore{pool: s.pool} }
 
 // Products returns the ProductStore implementation.
 func (s *Store) Products() ProductStore { return productStore{pool: s.pool} }

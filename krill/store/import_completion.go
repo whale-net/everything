@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // ImportCompletion is one row of `import_completion` (migration 009,
@@ -70,7 +69,7 @@ type ImportCompletionStore interface {
 	ListByScope(ctx context.Context, scopeID uuid.UUID) ([]ImportCompletion, error)
 }
 
-type importCompletionStore struct{ pool *pgxpool.Pool }
+type importCompletionStore struct{ pool database }
 
 var _ ImportCompletionStore = importCompletionStore{}
 

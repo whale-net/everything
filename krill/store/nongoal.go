@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // NonGoalStore covers `non_goal` (migration 002) -- the other
@@ -30,7 +29,7 @@ type NonGoalStore interface {
 	ListCurrentByProduct(ctx context.Context, productID uuid.UUID) ([]NonGoal, error)
 }
 
-type nonGoalStore struct{ pool *pgxpool.Pool }
+type nonGoalStore struct{ pool database }
 
 var _ NonGoalStore = nonGoalStore{}
 

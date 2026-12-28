@@ -18,7 +18,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // ResolveOutcome is the choice a resolve operation makes. There is no
@@ -112,7 +111,7 @@ type ResolveStore interface {
 	ListNonGoalPromotions(ctx context.Context, scopeID uuid.UUID, productID *uuid.UUID) ([]NonGoalPromotion, error)
 }
 
-type resolveStore struct{ pool *pgxpool.Pool }
+type resolveStore struct{ pool database }
 
 var _ ResolveStore = resolveStore{}
 

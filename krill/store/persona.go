@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // PersonaStore covers `persona` (migration 002) -- a product-level spec
@@ -29,7 +28,7 @@ type PersonaStore interface {
 	ListCurrentByProduct(ctx context.Context, productID uuid.UUID) ([]Persona, error)
 }
 
-type personaStore struct{ pool *pgxpool.Pool }
+type personaStore struct{ pool database }
 
 var _ PersonaStore = personaStore{}
 
