@@ -10,6 +10,7 @@ package tools_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/google/uuid"
@@ -167,7 +168,7 @@ func TestListTasks_ReturnsMilestoneTasks(t *testing.T) {
 		"id":             taskID.String(),
 		"title":          "wire it",
 		"current_lane":   "Testing",
-		"attempt_count":  float64(1),
+		"attempt_count":  json.Number("1"),
 		"has_live_claim": true,
 	}, tasks[0])
 }

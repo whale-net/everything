@@ -142,6 +142,7 @@ func TestPresignPublicRoundTrip_LocalMinIO(t *testing.T) {
 			t.Fatalf("build PUT request: %v", err)
 		}
 		putReq.ContentLength = int64(len(body))
+		putReq.Header.Set("Content-Type", "application/gzip")
 		putResp, err := http.DefaultClient.Do(putReq)
 		if err != nil {
 			t.Fatalf("PUT presigned URL: %v", err)

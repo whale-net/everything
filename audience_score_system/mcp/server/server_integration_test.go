@@ -34,6 +34,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
@@ -446,9 +447,17 @@ func decodeCount(t *testing.T, res *mcp.CallToolResult) countOutput {
 	require.False(t, res.IsError, "unexpected error: %s", textOf(res))
 	m, ok := res.StructuredContent.(map[string]any)
 	require.True(t, ok, "StructuredContent must decode to an object")
-	calls, ok := m["calls"].(float64)
-	require.True(t, ok, "StructuredContent must carry a numeric calls field")
-	return countOutput{Calls: int(calls)}
+	switch v := m["calls"].(type) {
+	case json.Number:
+		calls, err := v.Int64()
+		require.NoError(t, err, "StructuredContent calls must be an integer")
+		return countOutput{Calls: int(calls)}
+	case float64:
+		return countOutput{Calls: int(v)}
+	default:
+		require.FailNow(t, "StructuredContent must carry a numeric calls field", "got %T (%v)", m["calls"], m["calls"])
+		return countOutput{}
+	}
 }
 
 // ── statelessness: two independently constructed server instances ─────────
