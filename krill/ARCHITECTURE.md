@@ -42,6 +42,8 @@ the new path.
         │       external-api: the FR10/NFR1 spec surface -- /mcp/spec,
         │       the same FR5-FR9 slice query as `api`'s /slices/...
         │       routes, over MCP
+        │       (/mcp/design, /mcp/work, /mcp/ops and the filtered /mcp
+        │       are its other surfaces: ARCHITECTURE/18, 19, 31, 38)
         │
    external-api: /healthz, /sessions/init, the M1 entity write API (issue
    #2490 — create/attach only), and the FR5-FR9 scoped-slice query surface
@@ -111,3 +113,4 @@ query" section below).
 
 | [`ARCHITECTURE/36-resolve-deferred-non-goal.md`](ARCHITECTURE/36-resolve-deferred-non-goal.md) | Resolve — the third LB3 shape (FR d0021a0f, FR 19123858) — promote (close + successor, re-kinded) vs retire (close without successor, reusing void), the `deferred`-only check, and why promote needs its own register rather than a row in `void_event` |
 | [`ARCHITECTURE/37-product-task-progress-nesting.md`](ARCHITECTURE/37-product-task-progress-nesting.md) | Per-container task progress (FR 59f664ff) — one grouped statement rather than a query per container, why a milestone's `PerLane` spans its whole cut while a milepebble's spans only itself, the lane-count partition and `Done`-is-the-Done-lane rule, the `CancelledTaskCounting` rule, and the non-additivity hazard with `CountProductTasks` as the honest product-wide total |
+| [`ARCHITECTURE/38-filtered-mcp-endpoint.md`](ARCHITECTURE/38-filtered-mcp-endpoint.md) | The filtered `/mcp` endpoint — `?personas=` and `?mode=readonly`, tokens bound to one URL, per-URL sign-in metadata, and why any MCP session id is refused |

@@ -21,6 +21,10 @@
 // identically. Each mount's tool set is declared by one bundle in ./tools:
 // RegisterAll, RegisterDesignSurface, RegisterWorkAll, RegisterOpsSurface.
 //
+// server.WithEndpoint adds /mcp in front of them: one endpoint offering every
+// tool, narrowed by ?personas= and ?mode=readonly, that accepts only a token
+// bound to the exact URL requested. See ../ARCHITECTURE/38-filtered-mcp-endpoint.md.
+//
 // workMountPath is a deliberate split from designMountPath (originally
 // the work axis rode on /mcp/design entirely): the krill-design and
 // krill-work Claude Code plugins each need a distinct write surface --
@@ -53,6 +57,7 @@ import (
 
 	"github.com/whale-net/everything/krill/mcp/server"
 	"github.com/whale-net/everything/krill/mcp/tools"
+	"github.com/whale-net/everything/krill/mcpurl"
 	"github.com/whale-net/everything/krill/slice"
 	"github.com/whale-net/everything/krill/store"
 	"github.com/whale-net/everything/krill/work"
@@ -77,8 +82,9 @@ type config struct {
 
 	// MCPPublicURL is this instance's own externally reachable URL
 	// (KRILL_MCP_PUBLIC_URL) -- passed as
-	// server.ResourceMetadataConfig.Resource and as the audience every
-	// whagent Claim this instance verifies must carry.
+	// server.ResourceMetadataConfig.Resource, as the audience every
+	// whagent Claim this instance verifies must carry, and as the base of
+	// every URL a /mcp token is bound to.
 	MCPPublicURL string
 
 	// OAuthIssuer is the auth front door's OAuth2 authorization
@@ -207,6 +213,13 @@ func run() error {
 		handler = server.NewHTTPHandler(specSrv, designSrv, workSrv, opsSrv, credentials, resourceMeta)
 	}
 
+	boundCredentials, err := auth.NewBoundCredentialStore(ctx, auth.BoundStoreConfig{Pool: pool})
+	if err != nil {
+		logger.Warn("bound credential store unavailable; /mcp will reject every token until its migration is applied", "error", err)
+	}
+	catalog := tools.NewCatalog(entities, sessions, assembler, querier)
+	handler = server.WithEndpoint(handler, newEndpointConfig(cfg, catalog, boundCredentials, logger))
+
 	httpServer := newHTTPServer(cfg.MCPAddr, handler)
 
 	shutdownCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -229,6 +242,22 @@ func run() error {
 		logger.Warn("graceful shutdown did not complete cleanly", "error", err)
 	}
 	return nil
+}
+
+// newEndpointConfig wires the filtered /mcp endpoint. Without a usable public
+// URL the endpoint still exists but refuses every token.
+func newEndpointConfig(cfg config, catalog *tools.Catalog, credentials auth.BoundCredentialStore, logger *slog.Logger) server.EndpointConfig {
+	urls, err := mcpurl.New(cfg.MCPPublicURL)
+	if err != nil {
+		logger.Warn("KRILL_MCP_PUBLIC_URL is unusable; /mcp will reject every token", "error", err)
+	}
+	return server.EndpointConfig{
+		Servers:             catalog.Server,
+		Credentials:         credentials,
+		URLs:                urls,
+		AuthorizationServer: cfg.OAuthIssuer,
+		ResourceName:        "krill MCP",
+	}
 }
 
 // mounts holds the *mcp.Server behind each of the four original mount points.

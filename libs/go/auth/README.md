@@ -307,6 +307,9 @@ migration or configuration. `Provider` does not use them.
 **Every refusal looks the same.** Wrong resource, revoked, expired and unknown
 tokens all return `ErrInvalidCredential` and leave `last_used_at` alone.
 
+**Resource servers** verify with `BoundTokenVerifier(store, resource)`
+(`bound_verify.go`), which is `TokenVerifier` for one URL.
+
 **Never put bound rows in the unbound tables.** A server that only knows
 `mcp_credential` checks the hash and `revoked_at`, so it would accept a bound
 token everywhere, and one that only knows `mcp_auth_code` would redeem a bound

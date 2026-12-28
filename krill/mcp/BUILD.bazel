@@ -12,6 +12,7 @@ go_library(
     deps = [
         "//krill/mcp/server",
         "//krill/mcp/tools",
+        "//krill/mcpurl",
         "//krill/slice",
         "//krill/store",
         "//krill/work",

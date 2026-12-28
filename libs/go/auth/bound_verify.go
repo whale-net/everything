@@ -13,6 +13,13 @@ import (
 // pair it with AllowMissingExpiration: the store enforces any expiry.
 func BoundTokenVerifier(store BoundCredentialStore, resource string) sdkauth.TokenVerifier {
 	return func(ctx context.Context, token string, _ *http.Request) (*sdkauth.TokenInfo, error) {
-		return nil, errInvalidToken
+		identity, cred, err := store.Verify(ctx, token, resource)
+		if err != nil {
+			return nil, errInvalidToken
+		}
+		return &sdkauth.TokenInfo{
+			UserID: identity,
+			Extra:  map[string]any{TokenInfoPersonaKey: cred.Persona},
+		}, nil
 	}
 }
