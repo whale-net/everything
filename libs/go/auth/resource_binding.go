@@ -20,7 +20,7 @@ const (
 )
 
 // ResourceBinding makes Provider bind a token to the resource the client asks
-// for (RFC 8707). Every field is required.
+// for (RFC 8707). Every field except RequireBound is required.
 //
 // Turn it on only once every server that accepts the bound URLs verifies
 // tokens with BoundCredentialStore.Verify.
@@ -40,7 +40,16 @@ type ResourceBinding struct {
 	// AuthCodes holds pending codes for bound sign-ins. A multi-replica
 	// deployment needs NewPostgresBoundAuthCodeStore.
 	AuthCodes BoundAuthCodeStore
+
+	// RequireBound stops this Provider from issuing unbound credentials: a
+	// sign-in whose resource is absent, empty or ResourceUnbound gets
+	// invalid_target, and so does an exchange of an unbound code issued
+	// earlier. Self-serve minting, which is always unbound, is refused too.
+	RequireBound bool
 }
+
+// refusesUnbound reports whether unbound credentials may not be issued.
+func (b *ResourceBinding) refusesUnbound() bool { return b != nil && b.RequireBound }
 
 func (b *ResourceBinding) validate() error {
 	switch {
@@ -89,7 +98,7 @@ func (b *ResourceBinding) postQueryNamesResource(rawQuery string) bool {
 func (b *ResourceBinding) allowsExchange(granted string, values []string) bool {
 	kind, canonical := b.resolve(values)
 	if granted == "" {
-		return kind == ResourceUnbound
+		return kind == ResourceUnbound && !b.RequireBound
 	}
 	namesNone := kind == ResourceUnbound && (len(values) == 0 || values[0] == "")
 	return namesNone || (kind == ResourceBound && canonical == granted)
