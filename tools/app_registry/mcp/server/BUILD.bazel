@@ -49,6 +49,7 @@ go_test(
         "failure_logs_test.go",
         "promote_test.go",
         "promotion_test.go",
+        "promotion_history_test.go",
         "release_test.go",
         "resolve_test.go",
         "rollback_test.go",
