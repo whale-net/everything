@@ -2,12 +2,27 @@ package main
 
 import (
 	"context"
+	"strings"
 
-	"github.com/whale-net/everything/libs/go/grpcauth"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+
+	"github.com/whale-net/everything/leaflab/apitoken"
+	"github.com/whale-net/everything/libs/go/auth"
+	"github.com/whale-net/everything/libs/go/grpcauth"
 )
+
+// apiTokenMethods are the only RPCs that accept an opaque API token (a bearer
+// minted in the LeafLab UI). A token on any other method is refused before
+// it is verified, so the refusal does not reveal whether the token is valid.
+var apiTokenMethods = map[string]bool{
+	"/leaflab.api.v1.LeafLabAPI/ListBoards":             true,
+	"/leaflab.api.v1.LeafLabAPI/RequestDevUpload":       true,
+	"/leaflab.api.v1.LeafLabAPI/QueueDevOffer":          true,
+	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus": true,
+}
 
 // authenticatedMethods is the explicit allowlist of RPCs that require a
 // valid access token for this API's audience (NFR2). A method missing from
@@ -65,8 +80,18 @@ var authenticatedMethods = map[string]bool{
 // when GRPC_AUTH_MODE=oidc and the caller sent no (or an invalid) token.
 // grpcauth's oidcVerifier itself rejects an invalid or wrong-audience token
 // before returning, so that case never reaches requireClaims at all.
-func selectiveUnaryInterceptor(auth grpc.UnaryServerInterceptor) grpc.UnaryServerInterceptor {
+//
+// A call bearing an opaque API token never reaches auth: tokens are verified
+// by tokens and accepted only on apiTokenMethods (see apiTokenContext).
+func selectiveUnaryInterceptor(auth grpc.UnaryServerInterceptor, tokens auth.CredentialStore) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
+		if raw, ok := bearerFromContext(ctx); ok && apitoken.IsAPIToken(raw) {
+			tokenCtx, err := apiTokenContext(ctx, tokens, raw, info.FullMethod)
+			if err != nil {
+				return nil, err
+			}
+			return requireClaims(handler)(tokenCtx, req)
+		}
 		if !authenticatedMethods[info.FullMethod] {
 			return handler(ctx, req)
 		}
@@ -78,8 +103,13 @@ func selectiveUnaryInterceptor(auth grpc.UnaryServerInterceptor) grpc.UnaryServe
 // None of the M1 RPCs are streaming today, but wiring both keeps this
 // wrapper a drop-in replacement for grpcauth's interceptor pair if a
 // streaming RPC is added to authenticatedMethods later.
-func selectiveStreamInterceptor(auth grpc.StreamServerInterceptor) grpc.StreamServerInterceptor {
+//
+// No streaming RPC is in apiTokenMethods, so an API token on a stream is refused.
+func selectiveStreamInterceptor(auth grpc.StreamServerInterceptor, tokens auth.CredentialStore) grpc.StreamServerInterceptor {
 	return func(srv interface{}, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		if raw, ok := bearerFromContext(ss.Context()); ok && apitoken.IsAPIToken(raw) {
+			return status.Error(codes.PermissionDenied, "API tokens are not accepted on streaming RPCs")
+		}
 		if !authenticatedMethods[info.FullMethod] {
 			return handler(srv, ss)
 		}
@@ -110,4 +140,39 @@ func requireClaimsStream(handler grpc.StreamHandler) grpc.StreamHandler {
 		}
 		return handler(srv, ss)
 	}
+}
+
+// apiTokenContext verifies an API token for fullMethod and returns ctx with
+// claims for the token's owner. The method check runs first, so a refused
+// method learns nothing about the token.
+func apiTokenContext(ctx context.Context, tokens auth.CredentialStore, raw, fullMethod string) (context.Context, error) {
+	if !apiTokenMethods[fullMethod] {
+		return nil, status.Error(codes.PermissionDenied, "this method does not accept API tokens")
+	}
+	if tokens == nil {
+		return nil, status.Error(codes.Unauthenticated, "API tokens are not enabled")
+	}
+	identity, _, err := tokens.Verify(ctx, raw)
+	if err != nil {
+		return nil, status.Error(codes.Unauthenticated, "invalid API token")
+	}
+	return grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Issuer: apitoken.Issuer, Subject: identity}), nil
+}
+
+// bearerFromContext returns the bearer token in the call's authorization
+// metadata, if any. The token is never logged.
+func bearerFromContext(ctx context.Context) (string, bool) {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return "", false
+	}
+	values := md.Get("authorization")
+	if len(values) == 0 {
+		return "", false
+	}
+	token, ok := strings.CutPrefix(strings.TrimSpace(values[0]), "Bearer ")
+	if !ok || token == "" {
+		return "", false
+	}
+	return token, true
 }

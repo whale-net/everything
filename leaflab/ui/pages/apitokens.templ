@@ -1,0 +1,81 @@
+package pages
+
+import "github.com/whale-net/everything/leaflab/ui/components"
+
+// APITokenRow is one live API token the signed-in user owns. The raw token
+// is never part of a row; it appears only in APITokensData.NewToken.
+type APITokenRow struct {
+	ID        string
+	Name      string
+	CreatedAt string
+	LastUsed  string
+}
+
+// APITokensData is the API tokens screen's state. NewToken is set only in
+// the response that minted it, so the value is shown exactly once.
+type APITokensData struct {
+	Rows         []APITokenRow
+	NewToken     string
+	NewTokenName string
+	Error        string
+	RevokeError  string
+}
+
+// APITokens is the screen where a user mints, lists and revokes their own
+// API tokens (leaflab/apitoken). Tokens act as the signed-in user on the
+// dev firmware upload calls only.
+templ APITokens(data components.LayoutData, d APITokensData) {
+	@components.Layout(data) {
+		<h1 class="text-2xl font-bold mb-4">API tokens</h1>
+		<p class="mb-4 text-sm">
+			An API token signs calls to leaflab-api as you. Set it as LEAFLAB_API_TOKEN for dev_ota or CI.
+			It works only for listing boards and the dev firmware upload and offer calls.
+		</p>
+		if d.NewToken != "" {
+			<div role="alert" class="alert alert-success mb-4">
+				<div class="flex flex-col gap-1">
+					<span class="text-sm">Token "{ d.NewTokenName }" created. Copy it now; it is shown once.</span>
+					<span class="font-mono text-sm break-all select-all" data-leaflab="api-token-value">{ d.NewToken }</span>
+				</div>
+			</div>
+		}
+		if d.Error != "" {
+			<div role="alert" class="alert alert-error mb-4"><span class="text-sm">{ d.Error }</span></div>
+		}
+		<form method="POST" action="/tokens" class="flex flex-wrap gap-2 mb-6 items-end">
+			<label class="form-control">
+				<span class="label-text text-sm">Name</span>
+				<input type="text" name="name" required maxlength="64" class="input input-bordered input-sm" placeholder="e.g. workstation" />
+			</label>
+			<button type="submit" class="btn btn-sm btn-primary">Create token</button>
+		</form>
+		if d.RevokeError != "" {
+			<div role="alert" class="alert alert-error mb-4"><span class="text-sm">{ d.RevokeError }</span></div>
+		}
+		if len(d.Rows) == 0 {
+			<p class="text-sm">You have no API tokens.</p>
+		} else {
+			<div class="overflow-x-auto">
+				<table class="table table-sm">
+					<thead>
+						<tr><th>Name</th><th>Created</th><th>Last used</th><th></th></tr>
+					</thead>
+					<tbody>
+						for _, row := range d.Rows {
+							<tr data-leaflab="api-token-row">
+								<td>{ row.Name }</td>
+								<td>{ row.CreatedAt }</td>
+								<td>{ row.LastUsed }</td>
+								<td>
+									<form method="POST" action={ "/tokens/" + row.ID + "/revoke" } onsubmit="return confirm('Revoke this token? Anything using it stops working immediately.');">
+										<button type="submit" class="btn btn-xs btn-error btn-outline">Revoke</button>
+									</form>
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+	}
+}

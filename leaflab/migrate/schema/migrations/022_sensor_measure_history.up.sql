@@ -1,4 +1,4 @@
--- Migration 021: SCD2 history of a sensor's unit and sensor type.
+-- Migration 022: SCD2 history of a sensor's unit and sensor type.
 --
 -- sensor.unit and sensor.sensor_type_id are overwritten in place, which would
 -- relabel readings taken before the change. sensor_measure_history keeps the

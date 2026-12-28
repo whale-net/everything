@@ -113,8 +113,10 @@ For a product: `product` once, then that same flow per milestone — `design <pr
 
 ## MCP Servers
 
-`mcp_config.json` at the plugin root (exposed for AGY via `.agents/plugins/project-manager`
-and symlinked to `.mcp.json` for Claude Code — see `.claude-plugin/marketplace.json`) wires up:
+`.mcp.json` at the plugin root is canonical (used directly by Claude Code and Pi;
+`mcp_config.json` is generated from it for AGY via `bazel run //tools/scripts:sync_plugins`
+and exposed via `.agents/plugins/project-manager` — see `.claude-plugin/marketplace.json`)
+wires up:
 
 | Server | Purpose |
 |---|---|

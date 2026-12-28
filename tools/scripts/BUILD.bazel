@@ -1,6 +1,6 @@
 # Utility scripts for the monorepo
 
-load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -37,6 +37,27 @@ py_binary(
     srcs = ["version_resolver.py"],
     main = "version_resolver.py",
     visibility = ["//visibility:public"],
+)
+
+# Sync canonical plugin manifests (.mcp.json, plugin.json) to Claude, AGY, and Pi configs
+py_library(
+    name = "sync_plugins_lib",
+    srcs = ["sync_plugins.py"],
+    visibility = ["//visibility:private"],
+)
+
+py_binary(
+    name = "sync_plugins",
+    srcs = ["sync_plugins.py"],
+    main = "sync_plugins.py",
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "test_sync_plugins",
+    size = "small",
+    srcs = ["test_sync_plugins.py"],
+    deps = [":sync_plugins_lib"],
 )
 
 sh_test(

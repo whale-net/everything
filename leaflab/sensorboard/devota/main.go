@@ -28,11 +28,36 @@ func getEnv(k, d string) string {
 	return d
 }
 
+// environment holds the per-environment defaults for dev_ota. Flags and
+// LEAFLAB_API_HOST / GRPC_AUTH_MODE override them.
+type environment struct {
+	apiHost  string
+	authMode string
+}
+
+var environments = map[string]environment{
+	// dev-api is reached over TLS (port 443), no port-forward. Calls carry the
+	// API token from LEAFLAB_API_TOKEN, so the client sends it in oidc mode.
+	"dev":   {apiHost: "dev-api.leaflab.whalenet.dev:443", authMode: "oidc"},
+	"local": {apiHost: "localhost:50051", authMode: "none"},
+}
+
+// resolveEnvironment returns the defaults for name, or an error naming the
+// valid environments.
+func resolveEnvironment(name string) (environment, error) {
+	env, ok := environments[name]
+	if !ok {
+		return environment{}, fmt.Errorf("unknown --env %q (want dev or local)", name)
+	}
+	return env, nil
+}
+
 func main() {
 	var (
 		deviceID = flag.String("board", "", "device_id of the board to update (required)")
 		keyPath  = flag.String("key", getEnv("LEAFLAB_DEV_SIGNING_KEY", filepath.Join(os.Getenv("HOME"), ".config/leaflab/dev_signing_key.pem")), "dev signing private key (PEM)")
-		apiHost  = flag.String("api", getEnv("LEAFLAB_API_HOST", "localhost:50051"), "leaflab-api gRPC host:port")
+		envName  = flag.String("env", "dev", "environment whose API host and auth mode to use: dev or local")
+		apiHost  = flag.String("api", "", "leaflab-api gRPC host:port (default: LEAFLAB_API_HOST, else the --env default)")
 		target   = flag.String("target", "//leaflab/sensorboard:sensorboard_bin", "firmware bin target")
 		hwTarget = flag.String("hardware-target", "esp32-elegoo", "hardware target declared in the image")
 		build    = flag.Int64("build", 0, "build number (default: current unix time)")
@@ -43,14 +68,28 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: dev_ota --board <device_id> [flags]")
 		os.Exit(2)
 	}
-	if err := run(*deviceID, *keyPath, *apiHost, *target, *hwTarget, *build, *timeout); err != nil {
+	env, err := resolveEnvironment(*envName)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(2)
+	}
+	host := *apiHost
+	if host == "" {
+		host = getEnv("LEAFLAB_API_HOST", env.apiHost)
+	}
+	authMode := getEnv("GRPC_AUTH_MODE", env.authMode)
+	if err := run(*deviceID, *keyPath, host, authMode, *target, *hwTarget, *build, *timeout); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
 }
 
-func run(deviceID, keyPath, apiHost, target, hwTarget string, build int64, timeout time.Duration) error {
+func run(deviceID, keyPath, apiHost, authMode, target, hwTarget string, build int64, timeout time.Duration) error {
 	ctx := context.Background()
+	token := os.Getenv("LEAFLAB_API_TOKEN")
+	if authMode == "oidc" && token == "" {
+		return fmt.Errorf("LEAFLAB_API_TOKEN is not set: mint an API token at the LeafLab UI's API tokens page and export it")
+	}
 	if build == 0 {
 		build = DefaultBuild(time.Now())
 	}
@@ -66,15 +105,15 @@ func run(deviceID, keyPath, apiHost, target, hwTarget string, build int64, timeo
 		return err
 	}
 
-	client, err := grpcclient.NewClient(ctx, apiHost, grpcauth.NewUserTokenDialOption(grpcauth.AuthMode(getEnv("GRPC_AUTH_MODE", "none"))))
+	client, err := grpcclient.NewClient(ctx, apiHost, grpcauth.NewUserTokenDialOption(grpcauth.AuthMode(authMode)))
 	if err != nil {
 		return fmt.Errorf("connect api: %w", err)
 	}
 	defer client.Close()
 	api := pb.NewLeafLabAPIClient(client.GetConnection())
 	callCtx := ctx
-	if tok := os.Getenv("LEAFLAB_API_TOKEN"); tok != "" {
-		callCtx = grpcauth.WithUserToken(ctx, tok)
+	if token != "" {
+		callCtx = grpcauth.WithUserToken(ctx, token)
 	}
 
 	boards, err := api.ListBoards(callCtx, &pb.ListBoardsRequest{})
