@@ -22,8 +22,10 @@ func (s *EnvironmentServer) GetCallerAccess(ctx context.Context, req *pb.GetCall
 		return nil, mapRepoErr(err)
 	}
 
+	envKeys := make([]string, 0, len(envs))
 	access := make([]*pb.EnvironmentAccess, 0, len(envs))
 	for _, env := range envs {
+		envKeys = append(envKeys, env.Key)
 		access = append(access, &pb.EnvironmentAccess{
 			EnvironmentKey: env.Key,
 			// Same call Promote makes, so the two can never disagree.
@@ -33,17 +35,20 @@ func (s *EnvironmentServer) GetCallerAccess(ctx context.Context, req *pb.GetCall
 
 	return &pb.GetCallerAccessResponse{
 		Subject:      claims.Subject,
-		Roles:        recognisedRoles(claims.Roles),
+		Roles:        recognisedRoles(claims.Roles, envKeys),
 		Environments: access,
 	}, nil
 }
 
-// recognisedRoles keeps only roles auth.AllRoles defines, deduplicated and
-// sorted; never nil so a role-less caller gets an empty list.
-func recognisedRoles(held []string) []string {
+// recognisedRoles keeps only roles auth.AllRoles defines or the promoter role
+// of a listed environment, deduplicated and sorted; never nil.
+func recognisedRoles(held, envKeys []string) []string {
 	known := make(map[string]bool)
 	for _, r := range auth.AllRoles() {
 		known[r] = true
+	}
+	for _, k := range envKeys {
+		known[auth.PromoterRole(k)] = true
 	}
 	seen := make(map[string]bool)
 	out := []string{}

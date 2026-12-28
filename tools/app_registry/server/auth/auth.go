@@ -81,7 +81,12 @@ func RequireAny(ctx context.Context, roles ...string) error {
 // unmodified for PromotionRegistry writes — the whole point of doing auth
 // first is that this mapping needs no change once promotion logic exists.
 func RequirePromoter(ctx context.Context, env string) error {
-	return Require(ctx, "app-registry-promoter-"+env)
+	return Require(ctx, PromoterRole(env))
+}
+
+// PromoterRole returns the promoter role name for an environment key.
+func PromoterRole(env string) string {
+	return "app-registry-promoter-" + env
 }
 
 // RequireAuthenticated returns codes.Unauthenticated if ctx carries no
