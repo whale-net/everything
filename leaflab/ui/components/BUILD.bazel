@@ -1,3 +1,4 @@
+load("@rules_go//go:def.bzl", "go_test")
 load("//tools:templ.bzl", "templ_library")
 
 templ_library(
@@ -8,4 +9,11 @@ templ_library(
         "//libs/go/htmxauth",
         "//libs/go/htmxui",
     ],
+)
+
+go_test(
+    name = "components_test",
+    size = "small",
+    srcs = ["timeseries_chart_test.go"],
+    embed = [":components"],
 )

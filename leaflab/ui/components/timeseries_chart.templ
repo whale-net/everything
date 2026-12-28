@@ -1,0 +1,40 @@
+package components
+
+// TimeSeriesPoint is one plotted point: an average with the min/max and
+// count of the readings it covers, or a single raw reading (Count 1).
+// GapBefore breaks the line before this point; no value is ever
+// interpolated across a gap.
+type TimeSeriesPoint struct {
+	T         int64   `json:"t"`
+	V         float64 `json:"v"`
+	Min       float64 `json:"min"`
+	Max       float64 `json:"max"`
+	Count     uint32  `json:"count"`
+	GapBefore bool    `json:"gap_before"`
+}
+
+// TimeSeries is one labelled line. Series with different units get separate
+// y scales.
+type TimeSeries struct {
+	Label  string            `json:"label"`
+	Unit   string            `json:"unit"`
+	Points []TimeSeriesPoint `json:"points"`
+}
+
+// TimeSeriesData is the generic chart state, and the JSON wire shape for both
+// the initial render and fetch responses. It carries no domain vocabulary.
+type TimeSeriesData struct {
+	From     int64        `json:"from"`
+	To       int64        `json:"to"`
+	TimeZone string       `json:"time_zone"`
+	Bucketed bool         `json:"bucketed"`
+	Series   []TimeSeries `json:"series"`
+	Notices  []string     `json:"notices"`
+}
+
+// TimeSeriesChart renders a generic multi-series chart. Scaffold stub: the
+// canvas and client script land in the Implementation phase.
+templ TimeSeriesChart(id string, data TimeSeriesData, dataURL string) {
+	<div id={ id } class="timeseries-chart" data-url={ dataURL } data-initial={ templ.JSONString(data) }>
+	</div>
+}
