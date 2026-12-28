@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"testing"
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
+	pb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/libs/go/grpcauth"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -164,6 +166,47 @@ func TestAuthenticatedMethods_PlaceSensorAndSetBoardRegionPresent(t *testing.T) 
 		t.Run(tt.method, func(t *testing.T) {
 			if !authenticatedMethods[tt.method] {
 				t.Fatalf("%s is missing from authenticatedMethods -- it will skip the grpcauth interceptor and always return Unauthenticated", tt.method)
+			}
+		})
+	}
+}
+
+// TestAuthenticatedMethods_CoversEveryServiceRPC fails for any RPC of the
+// LeafLabAPI service that is missing from authenticatedMethods, so a new RPC
+// cannot skip auth by omission. It also fails for any map entry that names
+// no RPC, so renames surface here. Method names come from a registered
+// grpc.Server's service info (GetServiceInfo includes streams), since the
+// generated service descriptor is unexported.
+func TestAuthenticatedMethods_CoversEveryServiceRPC(t *testing.T) {
+	gs := grpc.NewServer()
+	defer gs.Stop()
+	pb.RegisterLeafLabAPIServer(gs, &pb.UnimplementedLeafLabAPIServer{})
+
+	known := make(map[string]bool)
+	var names []string
+	for svc, info := range gs.GetServiceInfo() {
+		for _, m := range info.Methods {
+			full := "/" + svc + "/" + m.Name
+			known[full] = true
+			names = append(names, full)
+		}
+	}
+	sort.Strings(names)
+
+	for _, method := range names {
+		t.Run(method, func(t *testing.T) {
+			if !authenticatedMethods[method] {
+				t.Fatalf("%s is missing from authenticatedMethods -- it would reach its handler unauthenticated", method)
+			}
+		})
+	}
+
+	stale := allAuthenticatedMethods()
+	sort.Strings(stale)
+	for _, method := range stale {
+		t.Run("allowlist/"+method, func(t *testing.T) {
+			if !known[method] {
+				t.Fatalf("authenticatedMethods lists %s, which is not an RPC of the LeafLabAPI service", method)
 			}
 		})
 	}

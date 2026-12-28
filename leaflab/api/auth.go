@@ -10,8 +10,9 @@ import (
 )
 
 // authenticatedMethods is the explicit allowlist of RPCs that require a
-// valid access token for this API's audience (NFR2). A method added later
-// defaults to unauthenticated unless it is deliberately listed here.
+// valid access token for this API's audience (NFR2). A method missing from
+// this map is served unauthenticated, so TestAuthenticatedMethods_CoversEveryServiceRPC
+// fails until every service RPC is listed here.
 //
 // M1 fenced only the three read RPCs it added and left PushDeviceConfig,
 // GetDeviceConfig, and ListBoards unauthenticated (they predate M1). M2
@@ -48,6 +49,8 @@ var authenticatedMethods = map[string]bool{
 	// this interceptor entirely and always returned Unauthenticated.
 	"/leaflab.api.v1.LeafLabAPI/PlaceSensor":    true,
 	"/leaflab.api.v1.LeafLabAPI/SetBoardRegion": true,
+	// M3 region tree view: FR6. A read, but it still requires a signed-in user (NFR2).
+	"/leaflab.api.v1.LeafLabAPI/GetRegionTree": true,
 }
 
 // selectiveUnaryInterceptor routes calls to authenticatedMethods through
