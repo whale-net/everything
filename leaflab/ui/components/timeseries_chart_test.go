@@ -158,6 +158,18 @@ func TestTimeSeriesChartScopesIDs(t *testing.T) {
 	}
 }
 
+// TestTimeSeriesChartTooltipShowsSummaryForEveryBucket checks a bucketed point
+// shows avg, min, max and count even when its count is 1.
+func TestTimeSeriesChartTooltipShowsSummaryForEveryBucket(t *testing.T) {
+	out := renderTimeSeriesChartForTest(t, "chart-tip", TimeSeriesData{TimeZone: "UTC", Bucketed: true}, "/data")
+	if regexp.MustCompile(`p\.count\s*!==\s*1`).MatchString(out) {
+		t.Error("tooltip must not hide the summary for count-1 buckets")
+	}
+	if !regexp.MustCompile(`data\.bucketed\s*\?\s*h\.series\.label`).MatchString(out) {
+		t.Error("tooltip must choose the summary form from data.bucketed alone")
+	}
+}
+
 // TestTimeSeriesChartScriptContract checks the client script keeps the gap
 // break, the rangeselect event, the public refresh hook, and no polling.
 func TestTimeSeriesChartScriptContract(t *testing.T) {

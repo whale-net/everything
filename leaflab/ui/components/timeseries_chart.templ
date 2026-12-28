@@ -335,7 +335,7 @@ templ TimeSeriesChart(id string, data TimeSeriesData, dataURL string) {
 						const unit = h.series.unit ? ' ' + h.series.unit : '';
 						const line = document.createElement('div');
 						const p = h.point;
-						line.textContent = data.bucketed && p.count !== 1
+						line.textContent = data.bucketed
 							? h.series.label + ': avg ' + p.v + unit + ', min ' + p.min + ', max ' + p.max + ', count ' + p.count
 							: h.series.label + ': ' + p.v + unit;
 						tooltip.appendChild(line);
