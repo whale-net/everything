@@ -58,6 +58,7 @@ go_test(
         "blob_sweeper_test.go",
         "blob_test.go",
         "caller_access_test.go",
+        "caller_access_promote_parity_test.go",
         "resolve_cas_test.go",
         "chart_hermeticity_test.go",
         "environment_test.go",

@@ -55,6 +55,8 @@ type discoveryFakeRegistry struct {
 	// CallerAccess is each caller token's GetCallerAccess answer; a token
 	// with no entry holds no roles and may promote nowhere.
 	CallerAccess map[string]*pb.GetCallerAccessResponse
+	// CallerAccessErr, when set, is GetCallerAccess's error for every caller.
+	CallerAccessErr error
 
 	calls []discoveryFakeCall
 }
@@ -226,6 +228,9 @@ func (f *discoveryFakeRegistry) GetCallerAccess(ctx context.Context, _ *pb.GetCa
 	token := strings.TrimPrefix(strings.Join(md.Get("authorization"), ","), "Bearer ")
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.CallerAccessErr != nil {
+		return nil, f.CallerAccessErr
+	}
 	if r, ok := f.CallerAccess[token]; ok {
 		return r, nil
 	}
