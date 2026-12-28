@@ -55,7 +55,7 @@ int HttpsDeviceApiClient::PostJson(const char* path, const char* body,
   }
   WiFiClientSecure client;
   client.setCACert(roots);
-  client.setTimeout(10);
+  client.setTimeout(10000);  // milliseconds
   if (!client.connect(host_, 443)) return -1;
   size_t blen = strlen(body);
   client.printf(

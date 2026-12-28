@@ -8,7 +8,7 @@
 
 namespace firmware::deviceapi {
 
-inline constexpr size_t kMaxJwt = 768;
+inline constexpr size_t kMaxJwt = 1536;
 inline constexpr size_t kMaxOffer = 512;
 
 struct TokenResponse {

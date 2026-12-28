@@ -140,6 +140,20 @@ TEST(DeviceSession, RetriesWhileServiceDownThenRecovers) {
   EXPECT_TRUE(got);
 }
 
+TEST(DeviceSession, ParsesBrokerSizedToken) {
+  // device-api tokens with five scoped permissions run to about 850 bytes.
+  static char json[1200];
+  static char jwt[901];
+  memset(jwt, 'a', sizeof(jwt) - 1);
+  snprintf(json, sizeof(json),
+           "{\"username\":\"leaf-lab-prod:leaflab-ccdba79f5fac\","
+           "\"password\":\"%s\",\"expires_at\":1800000000}",
+           jwt);
+  static deviceapi::TokenResponse r;
+  ASSERT_TRUE(deviceapi::ParseTokenResponse(json, strlen(json), &r));
+  EXPECT_EQ(strlen(r.password), sizeof(jwt) - 1);
+}
+
 TEST(DeviceSession, KeepsOptionalOffer) {
   FakeStore store; store.cred = std::string(64, 'a');
   FakeHttp http; FakeEntropy ent;
