@@ -271,17 +271,27 @@ def cmd_pi(root: Path, args: argparse.Namespace) -> int:
             )
         return 0
 
-    selected_plugins: list[dict[str, str]] = []
-    if args.all:
-        selected_plugins = list(plugins)
-    else:
-        for name in sorted(parse_csv_set(args.plugins)):
-            if name not in plugins_by_name:
-                raise SystemExit(
-                    f"unknown plugin {name!r}; available: {', '.join(sorted(plugins_by_name))}"
-                )
-            selected_plugins.append(plugins_by_name[name])
+    if args.replace and args.remove:
+        raise SystemExit("--replace cannot be combined with --remove")
 
+    add_names = parse_csv_set(args.add) | parse_csv_set(args.plugins)
+    remove_names = parse_csv_set(args.remove)
+
+    for name in sorted(add_names | remove_names):
+        if name not in plugins_by_name:
+            raise SystemExit(
+                f"unknown plugin {name!r}; available: {', '.join(sorted(plugins_by_name))}"
+            )
+
+    overlap_plugins = add_names & remove_names
+    if overlap_plugins:
+        raise SystemExit(f"plugins specified in both --add and --remove: {sorted(overlap_plugins)}")
+
+    selected_plugins: list[dict[str, str]] = (
+        list(plugins) if args.all else [plugins_by_name[n] for n in sorted(add_names)]
+    )
+
+    adding_any = bool(args.replace or args.all or selected_plugins)
     merged: dict[str, dict[str, Any]] = {}
     sources: dict[str, str] = {}
 
@@ -302,45 +312,79 @@ def cmd_pi(root: Path, args: argparse.Namespace) -> int:
             merged[sname] = dict(scfg)
             sources[sname] = label
 
-    if not args.no_root:
+    if adding_any and not args.no_root:
         add_servers(str(ROOT_MCP_REL), root / ROOT_MCP_REL)
 
     for p in selected_plugins:
         add_servers(p["name"], root / p["source"] / ".mcp.json")
 
-    all_server_names = set(merged.keys())
-    selected_plugin_servers = {
-        p["name"]: [s for s in plugin_servers[p["name"]] if s in all_server_names]
-        for p in selected_plugins
+    if args.replace:
+        final_servers: dict[str, dict[str, Any]] = {}
+        for sname, scfg in merged.items():
+            entry = dict(scfg)
+            prev = existing.get(sname)
+            if isinstance(prev, dict):
+                for key in PRESERVED_PI_KEYS:
+                    if key in prev:
+                        entry[key] = prev[key]
+            elif not args.enable_new:
+                entry["enabled"] = False
+            final_servers[sname] = entry
+    else:
+        remove_server_names: set[str] = set()
+        for name in remove_names:
+            remove_server_names.update(plugin_servers[name])
+        # Keep any server still owned by root (if present), an added plugin,
+        # or another currently-installed plugin.
+        keep_server_names: set[str] = set(merged.keys())
+        root_mcp_path = root / ROOT_MCP_REL
+        if root_mcp_path.is_file():
+            keep_server_names.update(
+                s for s in load_json(root_mcp_path).get("mcpServers", {}) if s in existing
+            )
+        for pname, pservers in plugin_servers.items():
+            if pname in remove_names or not pservers:
+                continue
+            if all(s in existing for s in pservers):
+                keep_server_names.update(pservers)
+        remove_server_names -= keep_server_names
+
+        final_servers = {
+            sname: dict(scfg)
+            for sname, scfg in existing.items()
+            if sname not in remove_server_names
+        }
+        for sname, scfg in merged.items():
+            entry = dict(scfg)
+            prev = existing.get(sname)
+            if isinstance(prev, dict):
+                for key in PRESERVED_PI_KEYS:
+                    if key in prev:
+                        entry[key] = prev[key]
+            elif not args.enable_new:
+                entry["enabled"] = False
+            final_servers[sname] = entry
+
+    all_server_names = set(final_servers.keys())
+    known_plugin_servers = {
+        name: [s for s in snames if s in all_server_names]
+        for name, snames in plugin_servers.items()
     }
     enable_set = expand_targets(
-        parse_csv_set(args.enable), selected_plugin_servers, all_server_names
+        parse_csv_set(args.enable), known_plugin_servers, all_server_names
     )
     disable_set = expand_targets(
-        parse_csv_set(args.disable), selected_plugin_servers, all_server_names
+        parse_csv_set(args.disable), known_plugin_servers, all_server_names
     )
 
     overlap = enable_set & disable_set
     if overlap:
         raise SystemExit(f"servers specified in both --enable and --disable: {sorted(overlap)}")
 
-    final_servers: dict[str, dict[str, Any]] = {}
-    for sname, scfg in merged.items():
-        entry = dict(scfg)
-        prev = existing.get(sname)
-        if isinstance(prev, dict):
-            for key in PRESERVED_PI_KEYS:
-                if key in prev:
-                    entry[key] = prev[key]
-        elif not args.enable_new:
-            entry["enabled"] = False
-
-        if sname in enable_set:
-            entry.pop("enabled", None)
-        elif sname in disable_set:
-            entry["enabled"] = False
-
-        final_servers[sname] = entry
+    for sname in enable_set:
+        final_servers[sname].pop("enabled", None)
+    for sname in disable_set:
+        final_servers[sname]["enabled"] = False
 
     output = {
         "$schema": PI_SCHEMA,
@@ -363,8 +407,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     pi_p = sub.add_parser("pi", help="Generate or update Pi's mcp.json from canonical .mcp.json files")
     pi_p.add_argument("--list", action="store_true", help="List marketplace plugins and current Pi status")
-    pi_p.add_argument("--all", action="store_true", help="Include every plugin in the marketplace")
-    pi_p.add_argument("--plugins", action="append", help="Comma-separated plugin names to include")
+    pi_p.add_argument("--all", action="store_true", help="Add/refresh every plugin in the marketplace")
+    pi_p.add_argument("--add", action="append", help="Comma-separated plugin names to add or refresh")
+    pi_p.add_argument("--plugins", action="append", help="Alias for --add (or full set with --replace)")
+    pi_p.add_argument("--remove", action="append", help="Comma-separated plugin names to remove")
+    pi_p.add_argument(
+        "--replace",
+        action="store_true",
+        help="Replace mcpServers with only root .mcp.json + selected plugins (drops other entries)",
+    )
     pi_p.add_argument("--no-root", action="store_true", help="Do not include root .mcp.json servers")
     pi_p.add_argument("--enable", action="append", help="Comma-separated server or plugin names to enable")
     pi_p.add_argument("--disable", action="append", help="Comma-separated server or plugin names to disable")
