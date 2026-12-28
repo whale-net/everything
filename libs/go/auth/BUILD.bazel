@@ -16,6 +16,7 @@ go_library(
         "postgres.go",
         "provider.go",
         "resolver.go",
+        "resource_binding.go",
         "resourceserver.go",
         "selfserve.go",
         "token.go",
