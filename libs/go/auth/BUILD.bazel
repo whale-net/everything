@@ -39,6 +39,8 @@ go_test(
     name = "auth_test",
     srcs = [
         "authorize_test.go",
+        "bound_contract_test.go",
+        "bound_test.go",
         "clients_test.go",
         "consent_test.go",
         "credential_test.go",
@@ -81,6 +83,8 @@ go_test(
     timeout = "long",
     srcs = [
         "authcode_integration_test.go",
+        "bound_contract_test.go",
+        "bound_integration_test.go",
         "clients_integration_test.go",
         "credential_integration_test.go",
     ],
