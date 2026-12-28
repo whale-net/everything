@@ -157,3 +157,38 @@ func TestGetCallerAccess_ForeignRolesFiltered(t *testing.T) {
 		t.Fatalf("can_promote = %v, want prod only", got)
 	}
 }
+
+// A promoter role for any listed (non-archived) environment is recognised,
+// so roles and can_promote agree beyond dev/stage/prod.
+func TestGetCallerAccess_NonStandardEnvPromoterRole(t *testing.T) {
+	srv := NewEnvironmentServer(fake.New())
+	admin := authedCtx()
+	for _, k := range []string{"dev", "qa", "legacy"} {
+		if _, err := srv.UpsertEnvironment(admin, upsertReq(k)); err != nil {
+			t.Fatalf("upsert %s: %v", k, err)
+		}
+	}
+	if _, err := srv.ArchiveEnvironment(admin, &pb.ArchiveEnvironmentRequest{Key: "legacy", Reason: "retired"}); err != nil {
+		t.Fatalf("archive legacy: %v", err)
+	}
+	ctx := ctxWithRoles(auth.PromoterRole("qa"), auth.PromoterRole("legacy"), auth.PromoterRole("nope"))
+	resp, err := srv.GetCallerAccess(ctx, &pb.GetCallerAccessRequest{})
+	if err != nil {
+		t.Fatalf("GetCallerAccess: %v", err)
+	}
+	if len(resp.Roles) != 1 || resp.Roles[0] != auth.PromoterRole("qa") {
+		t.Fatalf("roles = %v, want [%s] (archived/unknown env promoter roles filtered)", resp.Roles, auth.PromoterRole("qa"))
+	}
+	got := callerAccessMap(t, resp)
+	if len(got) != 2 || !got["qa"] || got["dev"] {
+		t.Fatalf("can_promote = %v, want qa only among dev, qa", got)
+	}
+}
+
+func TestPromoterRole_MatchesStaticRoles(t *testing.T) {
+	for env, want := range map[string]string{"dev": auth.RolePromoterDev, "stage": auth.RolePromoterStage, "prod": auth.RolePromoterProd} {
+		if got := auth.PromoterRole(env); got != want {
+			t.Fatalf("PromoterRole(%q) = %q, want %q", env, got, want)
+		}
+	}
+}
