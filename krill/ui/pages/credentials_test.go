@@ -34,10 +34,10 @@ func revokeRow(id, name string) CredentialRow {
 	return row
 }
 
-// The four columns the FR names, in its order. A table that grows a status
+// The five columns the FRs name, in order. A table that grows a status
 // column would be how a revoked credential lingers looking live, so the
 // header row is pinned rather than left to "whatever renders".
-func TestCredentialsResults_TableCarriesTheFourColumns(t *testing.T) {
+func TestCredentialsResults_TableCarriesTheFiveColumns(t *testing.T) {
 	body := renderBody(t, CredentialsResults(CredentialsData{
 		MintAction: "/account/credentials",
 		NewHref:    "/account/credentials/new",
@@ -46,7 +46,7 @@ func TestCredentialsResults_TableCarriesTheFourColumns(t *testing.T) {
 	}))
 
 	assert.Contains(t, body, `data-krill="credentials-table"`)
-	for _, header := range []string{"Name", "Created", "Last used", "Actions"} {
+	for _, header := range []string{"Name", "URL", "Created", "Last used", "Actions"} {
 		assert.Contains(t, body, header+"</th>", "missing the %q column", header)
 	}
 	assert.NotContains(t, body, "<th>Status</th>", "a revoked row must not linger looking live")

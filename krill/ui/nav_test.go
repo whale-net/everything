@@ -18,6 +18,7 @@ import (
 	"github.com/whale-net/everything/krill/store"
 	"github.com/whale-net/everything/krill/ui/components"
 	"github.com/whale-net/everything/libs/go/auth"
+	"github.com/whale-net/everything/libs/go/auth/authtest"
 	"github.com/whale-net/everything/libs/go/htmxauth"
 )
 
@@ -54,7 +55,8 @@ func newTestApp(t *testing.T) *App {
 		// shell walk that reaches the credentials page really does call the
 		// store -- it must be a fake, as every other reader the shell
 		// touches already is.
-		credentials: &fakeCredentials{},
+		credentials:      &fakeCredentials{},
+		boundCredentials: authtest.NewBoundCredentialStore(),
 	}
 }
 

@@ -124,6 +124,9 @@ type App struct {
 	// the named variant lets the page mint with an operator-chosen name.
 	credentials auth.NamedCredentialStore
 
+	// boundCredentials lists and revokes credentials that work for one URL.
+	boundCredentials boundCredentials
+
 	// writes issues krill writes under a session minted for the signed-in
 	// operator (writeclient.go).
 	writes *writeClient
@@ -222,6 +225,7 @@ func NewApp(ctx context.Context, cfg config) (*App, error) {
 	}
 	app.mcpProvider = mcpProvider
 	app.credentials = credentials
+	app.boundCredentials = newBoundCredentials(ctx, pool)
 
 	writes, err := newWriteClient(writeClientConfig{BaseURL: cfg.APIBaseURL})
 	if err != nil {
