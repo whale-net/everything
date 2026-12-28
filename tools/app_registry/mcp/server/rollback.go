@@ -136,12 +136,26 @@ func parseRollbackKind(raw string) (pb.ArtifactKind, error) {
 // artifactOwnerFullName is the web UI app or chart name owning a.
 func artifactOwnerFullName(ctx context.Context, reg *RegistryClient, a *pb.Artifact) (string, error) {
 	if a.GetKind() != pb.ArtifactKind_ARTIFACT_KIND_CHART {
-		resp, err := reg.App.GetApp(ctx, &pb.GetAppRequest{AppId: a.GetAppId()})
-		if err != nil {
-			return "", fmt.Errorf("app-registry-api GetApp(%q): %w", a.GetAppId(), err)
-		}
-		return resp.GetApp().GetFullName(), nil
+		return appFullName(ctx, reg, a.GetAppId())
 	}
+	name, err := chartFullName(ctx, reg, a.GetChartId())
+	if err != nil {
+		return "", fmt.Errorf("%w (owning artifact %q)", err, a.GetArtifactId())
+	}
+	return name, nil
+}
+
+// appFullName is the web UI name of app appID.
+func appFullName(ctx context.Context, reg *RegistryClient, appID string) (string, error) {
+	resp, err := reg.App.GetApp(ctx, &pb.GetAppRequest{AppId: appID})
+	if err != nil {
+		return "", fmt.Errorf("app-registry-api GetApp(%q): %w", appID, err)
+	}
+	return resp.GetApp().GetFullName(), nil
+}
+
+// chartFullName is the web UI name of chart chartID.
+func chartFullName(ctx context.Context, reg *RegistryClient, chartID string) (string, error) {
 	// No GetChart RPC: page ListCharts across every status for the chart_id.
 	req := &pb.ListChartsRequest{Statuses: []pb.AppStatus{
 		pb.AppStatus_APP_STATUS_ACTIVE, pb.AppStatus_APP_STATUS_MISSING, pb.AppStatus_APP_STATUS_ARCHIVED,
@@ -152,13 +166,13 @@ func artifactOwnerFullName(ctx context.Context, reg *RegistryClient, a *pb.Artif
 			return "", fmt.Errorf("app-registry-api ListCharts: %w", err)
 		}
 		for _, c := range resp.GetCharts() {
-			if c.GetChartId() == a.GetChartId() {
+			if c.GetChartId() == chartID {
 				return c.GetFullName(), nil
 			}
 		}
 		next := resp.GetPage().GetNextPageToken()
 		if next == "" {
-			return "", fmt.Errorf("chart %q owning artifact %q not found", a.GetChartId(), a.GetArtifactId())
+			return "", fmt.Errorf("chart %q not found", chartID)
 		}
 		req.Page = &pb.PageRequest{PageToken: next}
 	}

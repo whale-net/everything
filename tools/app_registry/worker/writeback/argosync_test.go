@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 
 	"github.com/whale-net/everything/libs/go/argocd"
@@ -508,4 +509,46 @@ func TestArgoSyncActivities_PollArgoSyncStatus_PreviousReleaseFailureNotTerminal
 	require.NoError(t, err)
 	require.True(t, result.Terminal)
 	require.Equal(t, "Succeeded", result.OperationPhase)
+}
+
+// TestArgoSyncActivities_PollArgoSyncStatus_WorkerStopReturnsRetryableError
+// proves a poll interrupted by its own worker shutting down returns a
+// retryable error promptly, so Temporal reschedules it on another worker
+// instead of losing it with the pod.
+func TestArgoSyncActivities_PollArgoSyncStatus_WorkerStopReturnsRetryableError(t *testing.T) {
+	a, _, promotionID := newTestArgoSyncActivities(t, argoStatusServer([][3]string{{"Synced", "Progressing", "Succeeded"}}))
+	a.PollInterval = time.Hour
+
+	ts := testsuite.WorkflowTestSuite{}
+	env := ts.NewTestActivityEnvironment()
+	stop := make(chan struct{})
+	close(stop)
+	env.SetWorkerStopChannel(stop)
+	env.RegisterActivity(a.PollArgoSyncStatus)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := env.ExecuteActivity(a.PollArgoSyncStatus, ArgoSyncInput{PromotionID: promotionID, Domain: "acme", ApplicationName: "foo-stage"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.Error(t, err)
+		require.Contains(t, err.Error(), errWorkerStopping.Error())
+		var appErr *temporal.ApplicationError
+		require.ErrorAs(t, err, &appErr)
+		require.False(t, appErr.NonRetryable(), "a worker-stop interruption must stay retryable")
+	case <-time.After(10 * time.Second):
+		t.Fatal("PollArgoSyncStatus kept sleeping after its worker stopped")
+	}
+}
+
+// TestPollArgoSyncActivityOptions_Heartbeat proves the poll has a heartbeat
+// timeout, so a poll whose worker was killed is retried within a minute
+// rather than after the whole StartToClose window.
+func TestPollArgoSyncActivityOptions_Heartbeat(t *testing.T) {
+	ao := pollArgoSyncActivityOptions()
+	require.Equal(t, pollArgoSyncHeartbeatTimeout, ao.HeartbeatTimeout)
+	require.Less(t, ao.HeartbeatTimeout, ao.StartToCloseTimeout)
+	require.Greater(t, ao.HeartbeatTimeout, 2*pollArgoSyncInterval, "heartbeats are sent once per poll interval")
 }

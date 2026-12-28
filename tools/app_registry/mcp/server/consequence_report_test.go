@@ -158,3 +158,37 @@ func TestGetConsequenceReportToolIDAndURLIdentical(t *testing.T) {
 		t.Errorf("bad URL reached the registry")
 	}
 }
+
+// A chart promotion has no artifact repository: the report names the chart
+// (looked up by chart_id) instead of returning a blank artifact.
+func TestReadConsequenceReportNamesChartPromotion(t *testing.T) {
+	reg, f := newFakeConsequenceRegistry()
+	chart := promoDetails("p-chart", psActive, ocPending)
+	chart.Promotion.Repository, chart.Promotion.AppId, chart.Promotion.ChartId = "", "", "chart-ar"
+	chart.FromVersion, chart.ToVersion = "v0.6.30", "v0.6.31"
+	f.promo["p-chart"] = chart
+	orphan := promoDetails("p-orphan", psActive, ocPending)
+	orphan.Promotion.Repository, orphan.Promotion.AppId, orphan.Promotion.ChartId = "", "", "chart-gone"
+	f.promo["p-orphan"] = orphan
+	reg.App = &rollbackFakeApps{charts: [][]*pb.Chart{
+		{{ChartId: "chart-other", FullName: "demo-other"}},
+		{{ChartId: "chart-ar", FullName: "app-registry-app-registry"}},
+	}}
+
+	got, err := ReadConsequenceReport(context.Background(), reg, testUIBase, "p-chart")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Artifact != "app-registry-app-registry" || got.Summary != "app-registry-app-registry: v0.6.30 -> v0.6.31 in prod" {
+		t.Errorf("artifact=%q summary=%q", got.Artifact, got.Summary)
+	}
+
+	// An unresolvable chart still renders, named by its id.
+	got, err = ReadConsequenceReport(context.Background(), reg, testUIBase, "p-orphan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Artifact != "chart-gone" {
+		t.Errorf("orphan artifact = %q, want chart-gone", got.Artifact)
+	}
+}

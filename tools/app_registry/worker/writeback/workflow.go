@@ -276,13 +276,7 @@ func WritebackWorkflow(ctx workflow.Context, in WritebackInput) (PublishResult, 
 	// StartToCloseTimeout than the 30s `ao` used for the rest of this
 	// workflow -- reusing `ao` here would time out the activity partway
 	// through its own bounded poll loop.
-	pollAO := workflow.ActivityOptions{
-		StartToCloseTimeout: pollArgoSyncStartToClose,
-		RetryPolicy: &temporal.RetryPolicy{
-			MaximumAttempts: 3,
-		},
-	}
-	pollCtx := workflow.WithActivityOptions(ctx, pollAO)
+	pollCtx := workflow.WithActivityOptions(ctx, pollArgoSyncActivityOptions())
 	if err := workflow.ExecuteActivity(pollCtx, ActivityPollArgoSyncStatus, argoIn).Get(pollCtx, nil); err != nil {
 		workflow.GetLogger(ctx).Error("poll argo sync status failed after successful publish", "promotion_id", in.PromotionID, "error", err)
 	}
