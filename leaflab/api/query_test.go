@@ -427,3 +427,79 @@ func TestQueryReadings_MaxSeriesWithDuplicates_Succeeds(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, resp.Series, maxSeries)
 }
+
+func TestQueryReadings_RejectsUnsupportedM8bFields(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	basePB := timestamppb.New(base)
+	endPB := timestamppb.New(base.Add(time.Hour))
+
+	cases := []struct {
+		name string
+		req  *pb.QueryReadingsRequest
+	}{
+		{
+			name: "filter.region_ids",
+			req: &pb.QueryReadingsRequest{
+				Filter: &pb.ReadingFilter{SensorIds: []int64{1}, RegionIds: []int64{10}},
+				From:   basePB,
+				To:     endPB,
+			},
+		},
+		{
+			name: "filter.board_ids",
+			req: &pb.QueryReadingsRequest{
+				Filter: &pb.ReadingFilter{SensorIds: []int64{1}, BoardIds: []int64{20}},
+				From:   basePB,
+				To:     endPB,
+			},
+		},
+		{
+			name: "filter.sensor_types",
+			req: &pb.QueryReadingsRequest{
+				Filter: &pb.ReadingFilter{SensorIds: []int64{1}, SensorTypes: []string{"temperature"}},
+				From:   basePB,
+				To:     endPB,
+			},
+		},
+		{
+			name: "grouping average",
+			req: &pb.QueryReadingsRequest{
+				Filter:   &pb.ReadingFilter{SensorIds: []int64{1}},
+				From:     basePB,
+				To:       endPB,
+				Grouping: pb.Grouping_GROUPING_AVERAGE,
+			},
+		},
+		{
+			name: "whole_period",
+			req: &pb.QueryReadingsRequest{
+				Filter:      &pb.ReadingFilter{SensorIds: []int64{1}},
+				From:        basePB,
+				To:          endPB,
+				WholePeriod: true,
+			},
+		},
+		{
+			name: "period",
+			req: &pb.QueryReadingsRequest{
+				Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
+				From:   basePB,
+				To:     endPB,
+				Period: pb.CalendarPeriod_CALENDAR_PERIOD_TODAY,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newQueryFakeRepo()
+			srv := newQueryTestServer(repo)
+			resp, err := srv.QueryReadings(context.Background(), tc.req)
+			require.Error(t, err)
+			assert.Nil(t, resp)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			assert.Contains(t, err.Error(), "not yet supported")
+			assert.Equal(t, 0, repo.queryCalls, "validation must reject before querying repo")
+		})
+	}
+}
