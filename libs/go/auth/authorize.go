@@ -6,11 +6,13 @@ import (
 	"time"
 )
 
-// handleAuthorize serves the OAuth2 authorization-code + PKCE GET
-// /authorize endpoint: resolves the already-signed-in caller via
+// handleAuthorize serves the OAuth2 authorization-code + PKCE /authorize
+// endpoint. GET validates the request and shows the consent page (consent.go);
+// POST is that page's form, and only an approved one issues a code. Both
+// methods run every check below, so the form is never trusted. It resolves the already-signed-in caller via
 // ProviderConfig.Resolver (FR2 — never a login form, never a password
 // prompt), validates response_type/client_id/redirect_uri/code_challenge/
-// code_challenge_method, and on success mints a single-use authorization
+// code_challenge_method, and once the user approves mints a single-use authorization
 // code and 302s back to the client's redirect_uri with `code` and the
 // echoed `state`.
 //
@@ -24,6 +26,16 @@ import (
 // or its callees logs at all.
 func (p *Provider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	requestURI := r.URL.RequestURI()
+	if r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, maxConsentFormBytes)
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "auth: invalid form", http.StatusBadRequest)
+			return
+		}
+		q = pickAuthorizeParams(r.PostForm)
+		requestURI = authorizePath + "?" + q.Encode()
+	}
 
 	// Step 1 (#1642): resolve the already-signed-in caller. This must run
 	// before any parameter validation below — FR2 requires /authorize to
@@ -45,8 +57,9 @@ func (p *Provider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		// The return-to target is this exact /authorize request — query
 		// string intact — reconstructed from the validated Issuer (not
 		// r.Host/r.TLS, which a request can spoof) plus the raw
-		// request-target the client actually sent.
-		returnTo := p.cfg.Issuer + r.URL.RequestURI()
+		// request-target the client actually sent. A session that ends
+		// while the consent page is open returns to a fresh GET.
+		returnTo := p.cfg.Issuer + requestURI
 		values := signIn.Query()
 		values.Set(p.cfg.SignInReturnParam, returnTo)
 		signIn.RawQuery = values.Encode()
@@ -105,6 +118,18 @@ func (p *Provider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			writeAuthorizeRedirectError(w, r, redirectURI, state, "access_denied")
 			return
 		}
+	}
+
+	// Registration is open to anyone and a signed-in browser answers a
+	// crafted link by itself, so the user must confirm each request.
+	switch p.consentDecision(r) {
+	case consentApprove:
+	case consentDeny:
+		writeAuthorizeRedirectError(w, r, redirectURI, state, "access_denied")
+		return
+	default:
+		p.renderConsent(w, r, client, pickAuthorizeParams(q), persona)
+		return
 	}
 
 	// Step 3 (#1642): mint a single-use authorization code. The raw code

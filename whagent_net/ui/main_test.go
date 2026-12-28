@@ -167,6 +167,7 @@ var whagentRouteTable = []struct {
 	{http.MethodGet, "/.well-known/oauth-authorization-server"},
 	{http.MethodPost, "/register"},
 	{http.MethodGet, "/authorize"},
+	{http.MethodPost, "/authorize"},
 	{http.MethodPost, "/token"},
 	// Protected.
 	{http.MethodGet, "/"},

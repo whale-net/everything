@@ -216,7 +216,7 @@ never a raw Go error string.
 
 ## OAuth2 authorization-code + PKCE flow — memory vs. Postgres, and its schema contract
 
-`Provider`'s `GET /authorize` (`authorize.go`) and `POST /token`
+`Provider`'s `/authorize` (`authorize.go`) and `POST /token`
 (`token.go`) implement the authorization-code + PKCE flow (RFC 6749 +
 PKCE `S256` only — no `plain`, no device-code, no client-credentials).
 Between those two requests, a pending authorization code is held in a
@@ -284,6 +284,27 @@ parameter named by `ProviderConfig.SignInReturnParam` (defaults to
 domain's sign-in flow is expected to redirect back to that URL once the
 caller is signed in, and `/authorize` re-runs from the top — this is a
 plain redirect round trip, not a callback URL this package calls itself.
+
+## Consent page
+
+Client registration is open to anyone, and a signed-in browser would answer a
+crafted `/authorize` link by itself. So `GET /authorize` never issues a code:
+it shows a page naming the app, where access will be sent, the service and the
+user's role. Only `POST /authorize` from that page issues a code; **Don't
+allow** returns `error=access_denied` to the client. The page appears on every
+sign-in; no approval is remembered.
+
+- The form token must match an `HttpOnly` cookie (`__Host-` prefixed on https),
+  so another site or a sibling subdomain cannot submit the form. It needs no
+  server-side state, so any replica can answer.
+- The client name is self-asserted and shown as such. The redirect host is the
+  trustworthy part and is always shown.
+- The page runs no scripts and refuses framing. A host app must not weaken
+  its `Content-Security-Policy` or `X-Frame-Options` headers.
+- Both methods must reach the provider: `Provider.Mount` registers `GET` and
+  `POST /authorize`.
+
+Tests that need a code use `authtest.Decide` to answer the page.
 
 ## Self-serve credential API (no OAuth2 dance, no DB access)
 

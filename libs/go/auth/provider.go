@@ -202,7 +202,8 @@ const ProtectedResourceMetadataPath = protectedResourceMetadataPath
 // paths matching the metadata it advertises (see the path constants
 // above): discovery metadata (RFC 9728/8414), dynamic client registration
 // (RFC 7591), and — landed by #1642 — the authorization-code + PKCE
-// `/authorize` (GET) and `/token` (POST) endpoints.
+// `/authorize` (GET shows the consent page, POST answers it) and `/token`
+// (POST) endpoints.
 func (p *Provider) Mount(mux *http.ServeMux) {
 	// The two metadata endpoints are registered on the bare path, not a
 	// "GET <path>" method-restricted pattern: both handlers answer OPTIONS
@@ -213,6 +214,7 @@ func (p *Provider) Mount(mux *http.ServeMux) {
 	mux.Handle(authServerMetadataPath, p.authServerMetadataHandler())
 	mux.HandleFunc("POST "+registerPath, p.handleRegister)
 	mux.HandleFunc("GET "+authorizePath, p.handleAuthorize)
+	mux.HandleFunc("POST "+authorizePath, p.handleAuthorize)
 	mux.HandleFunc("POST "+tokenPath, p.handleToken)
 }
 

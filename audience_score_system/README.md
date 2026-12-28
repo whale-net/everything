@@ -112,8 +112,9 @@ ASS-specific configuration beyond the endpoint URL**:
    to `/authorize` afterward -- `web/auth.HandleLogin`'s existing `?next=`
    support round-trips this automatically.
 4. `/authorize` resolves your already-signed-in ASS session (no separate
-   password or form -- `web/auth.Authenticator.MCPCallerResolver()`) and
-   issues an authorization code back to the client, which exchanges it at
+   password -- `web/auth.Authenticator.MCPCallerResolver()`) and shows a
+   confirmation page. Check where access will be sent, then choose **Allow
+   access**: that issues an authorization code back to the client, which exchanges it at
    `/token` for a bearer credential scoped to your Person.
 5. Call `whoami` first to confirm the credential resolves to the expected
    Person, then any Channel-scoped tool (e.g. `list_research_notes`,

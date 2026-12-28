@@ -54,6 +54,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/whale-net/everything/libs/go/auth"
+	"github.com/whale-net/everything/libs/go/auth/authtest"
 	"github.com/whale-net/everything/libs/go/dbtest"
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	"github.com/whale-net/everything/libs/go/migrate"
@@ -322,7 +323,7 @@ func TestOAuthBootstrap_DiscoveryToToken_MintsCredentialWithEncodedIdentity(t *t
 	require.NotEmpty(t, clientReg.ClientID)
 
 	// Step 3: /authorize with the real signed-in session cookie + S256
-	// challenge -> code.
+	// challenge, then approve the consent page -> code.
 	verifier, challenge := pkcePair(t)
 	authClient := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	authReq, err := http.NewRequest(http.MethodGet, asMeta.AuthorizationEndpoint+"?"+url.Values{
@@ -335,7 +336,9 @@ func TestOAuthBootstrap_DiscoveryToToken_MintsCredentialWithEncodedIdentity(t *t
 	}.Encode(), nil)
 	require.NoError(t, err)
 	authReq.AddCookie(cookie)
-	respAuth, err := authClient.Do(authReq)
+	pageAuth, err := authClient.Do(authReq)
+	require.NoError(t, err)
+	respAuth, err := authtest.Decide(authClient, pageAuth, "approve", cookie)
 	require.NoError(t, err)
 	respAuth.Body.Close()
 	require.Equal(t, http.StatusFound, respAuth.StatusCode)

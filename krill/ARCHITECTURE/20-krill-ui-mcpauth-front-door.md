@@ -31,7 +31,7 @@ via the new `//krill/identity` package (mirroring
 `whagent_net/mcpidentity`'s encoding exactly) — krill has no person/user
 table to key an identity to instead (NFR1). This completes the
 authorization-code + PKCE round trip end to end (discovery → registration
-→ sign-in → `/authorize` → `/token` → a credential `mcp`'s
+→ sign-in → `/authorize` → consent page → `/token` → a credential `mcp`'s
 `NewCredentialStore` can verify), but deliberately does **not** touch
 persona resolution: `krill/mcp/server/auth.go`'s `PersonaMiddleware` still
 resolves every auth-authenticated caller to `PersonaSwarmOperator`

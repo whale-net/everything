@@ -13,6 +13,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/whale-net/everything/libs/go/auth/authtest"
 )
 
 // ── shared authorize/token test fixtures ────────────────────────────────
@@ -128,6 +130,18 @@ func (ts *authTestServer) doAuthorize(t *testing.T, params url.Values) *http.Res
 	return resp
 }
 
+// approveAuthorize issues GET /authorize and approves the consent page it
+// returns, like a user clicking Allow.
+func (ts *authTestServer) approveAuthorize(t *testing.T, params url.Values) *http.Response {
+	t.Helper()
+	page := ts.doAuthorize(t, params)
+	require.Equal(t, http.StatusOK, page.StatusCode)
+	resp, err := authtest.Decide(ts.client, page, "approve")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
 // completeAuthorize drives a full, successful /authorize round trip
 // (resolved caller, registered client, valid PKCE params) and returns the
 // raw authorization code plus everything needed to redeem it at /token.
@@ -152,7 +166,7 @@ func (ts *authTestServer) completeAuthorize(t *testing.T, identity, state string
 		params.Set("state", state)
 	}
 
-	resp := ts.doAuthorize(t, params)
+	resp := ts.approveAuthorize(t, params)
 	require.Equal(t, http.StatusFound, resp.StatusCode)
 
 	loc, err := url.Parse(resp.Header.Get("Location"))
@@ -175,7 +189,7 @@ func TestAuthorize_HappyPath_IssuesCodeAndEchoesState(t *testing.T) {
 	ts.resolver.identity = "person-1"
 	ts.resolver.ok = true
 
-	resp := ts.doAuthorize(t, url.Values{
+	resp := ts.approveAuthorize(t, url.Values{
 		"response_type":         {"code"},
 		"client_id":             {client.ClientID},
 		"redirect_uri":          {redirectURI},
@@ -429,7 +443,7 @@ func TestAuthorize_PersonaCaller_ResolvedPersonaIssuesCode(t *testing.T) {
 	client := ts.registerClient(t, redirectURI)
 	_, challenge := genPKCEPair(t)
 
-	resp := ts.doAuthorize(t, url.Values{
+	resp := ts.approveAuthorize(t, url.Values{
 		"response_type":         {"code"},
 		"client_id":             {client.ClientID},
 		"redirect_uri":          {redirectURI},
