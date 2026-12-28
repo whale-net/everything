@@ -35,7 +35,7 @@ func (p *PostgresStore) Enrol(ctx context.Context, req EnrolRequest, now time.Ti
 	code, err := enrolment.Validate(ctx, p.pool, req.Code, now)
 	if err != nil {
 		if errors.Is(err, enrolment.ErrInvalidCode) {
-			return 0, ErrRefused
+			return p.repeatedEnrol(ctx, req)
 		}
 		return 0, err
 	}
@@ -48,6 +48,33 @@ func (p *PostgresStore) Enrol(ctx context.Context, req EnrolRequest, now time.Ti
 		}
 	}
 	return boardID, err
+}
+
+// repeatedEnrol answers a board that never received its enrolment reply: the
+// code is used, but the board holds the credential that enrolment stored and
+// the code's issuer still owns it. Nothing is written.
+func (p *PostgresStore) repeatedEnrol(ctx context.Context, req EnrolRequest) (int64, error) {
+	issuer, ok, err := enrolment.ConsumedBy(ctx, p.pool, req.Code)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, ErrRefused
+	}
+	var boardID int64
+	err = p.pool.QueryRow(ctx, `
+		SELECT b.board_id FROM board b
+		JOIN device_credential c ON c.board_id = b.board_id AND c.valid_to IS NULL
+		JOIN board_owner_history o ON o.board_id = b.board_id AND o.valid_to IS NULL
+		WHERE b.device_id = $1 AND c.credential_hash = $2 AND o.leaflab_user_id = $3`,
+		req.DeviceID, hashCredential(req.Credential), issuer).Scan(&boardID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrRefused
+	}
+	if err != nil {
+		return 0, fmt.Errorf("check repeated enrol: %w", err)
+	}
+	return boardID, nil
 }
 
 func (p *PostgresStore) enrolTx(ctx context.Context, req EnrolRequest, code *enrolment.Code, now time.Time) (int64, error) {
