@@ -16,4 +16,5 @@ go_test(
     size = "small",
     srcs = ["timeseries_chart_test.go"],
     embed = [":components"],
+    deps = ["@com_github_a_h_templ//:templ"],
 )

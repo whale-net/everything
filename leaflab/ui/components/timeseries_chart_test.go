@@ -1,9 +1,15 @@
 package components
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"html"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/a-h/templ"
 )
 
 // TestTimeSeriesDataWireKeys pins the JSON keys the chart's client script reads.
@@ -13,8 +19,8 @@ func TestTimeSeriesDataWireKeys(t *testing.T) {
 		To:       200,
 		TimeZone: "UTC",
 		Series: []TimeSeries{{
-			Label: "s",
-			Unit:  "C",
+			Label:  "s",
+			Unit:   "C",
 			Points: []TimeSeriesPoint{{T: 150, V: 1.5, Min: 1, Max: 2, Count: 3, GapBefore: true}},
 		}},
 		Notices: []string{},
@@ -28,6 +34,126 @@ func TestTimeSeriesDataWireKeys(t *testing.T) {
 		`"label":"s"`, `"unit":"C"`, `"gap_before":true`, `"count":3`, `"min":1`, `"max":2`, `"notices":[]`} {
 		if !strings.Contains(out, key) {
 			t.Errorf("marshalled data missing %s: %s", key, out)
+		}
+	}
+}
+
+var timeSeriesChartDataAttr = regexp.MustCompile(`data-initial="([^"]*)"`)
+
+// renderTimeSeriesChartForTest renders the component to an HTML string.
+func renderTimeSeriesChartForTest(t *testing.T, id string, data TimeSeriesData, dataURL string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := TimeSeriesChart(id, data, dataURL).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	return buf.String()
+}
+
+// TestTimeSeriesChartEmbedsDataRoundTrip checks the initial JSON survives the
+// HTML attribute encoding and decodes back to the same data.
+func TestTimeSeriesChartEmbedsDataRoundTrip(t *testing.T) {
+	want := TimeSeriesData{
+		From:     1000,
+		To:       2000,
+		TimeZone: "America/New_York",
+		Bucketed: true,
+		Series: []TimeSeries{{
+			Label: "Trace \"A\"",
+			Unit:  "C",
+			Points: []TimeSeriesPoint{
+				{T: 1100, V: 2.5, Min: 1, Max: 4, Count: 6},
+				{T: 1500, V: 3, Min: 3, Max: 3, Count: 1, GapBefore: true},
+			},
+		}},
+		Notices: []string{"Coverage note."},
+	}
+	out := renderTimeSeriesChartForTest(t, "chart-rt", want, "/data")
+
+	m := timeSeriesChartDataAttr.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no data-initial attribute in output: %s", out)
+	}
+	var got TimeSeriesData
+	if err := json.Unmarshal([]byte(html.UnescapeString(m[1])), &got); err != nil {
+		t.Fatalf("embedded JSON does not decode: %v", err)
+	}
+	if got.From != want.From || got.To != want.To || got.TimeZone != want.TimeZone || !got.Bucketed {
+		t.Errorf("header fields changed: got %+v", got)
+	}
+	if len(got.Series) != 1 || got.Series[0].Label != want.Series[0].Label {
+		t.Fatalf("series changed: got %+v", got.Series)
+	}
+	if !got.Series[0].Points[1].GapBefore || got.Series[0].Points[1].Count != 1 {
+		t.Errorf("point fields changed: got %+v", got.Series[0].Points)
+	}
+}
+
+// TestTimeSeriesChartRendersNotices checks notices render as status text above the plot.
+func TestTimeSeriesChartRendersNotices(t *testing.T) {
+	data := TimeSeriesData{
+		TimeZone: "UTC",
+		Series:   []TimeSeries{{Label: "x", Points: []TimeSeriesPoint{{T: 1, V: 1, Min: 1, Max: 1, Count: 1}}}},
+		Notices:  []string{"First notice text.", "Second notice text."},
+	}
+	out := renderTimeSeriesChartForTest(t, "chart-notice", data, "/data")
+	for _, want := range []string{"First notice text.", "Second notice text."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing notice %q", want)
+		}
+	}
+	if strings.Index(out, "First notice text.") > strings.Index(out, "<canvas") {
+		t.Error("notices must render above the canvas")
+	}
+}
+
+// TestTimeSeriesChartEmptyState checks an empty render shows the empty message
+// and carries no LeafLab vocabulary.
+func TestTimeSeriesChartEmptyState(t *testing.T) {
+	out := renderTimeSeriesChartForTest(t, "chart-empty", TimeSeriesData{TimeZone: "UTC"}, "/data")
+	if !strings.Contains(out, "No data in this range.") {
+		t.Errorf("empty render missing empty-state message: %s", out)
+	}
+	lower := strings.ToLower(out)
+	for _, word := range []string{"sensor", "board", "reading", "region"} {
+		if strings.Contains(lower, word) {
+			t.Errorf("empty render contains LeafLab word %q", word)
+		}
+	}
+}
+
+// TestTimeSeriesChartHidesEmptyMessageWithPoints checks the empty message is hidden when a series has points.
+func TestTimeSeriesChartHidesEmptyMessageWithPoints(t *testing.T) {
+	data := TimeSeriesData{
+		TimeZone: "UTC",
+		Series:   []TimeSeries{{Label: "x", Points: []TimeSeriesPoint{{T: 1, V: 1, Min: 1, Max: 1, Count: 1}}}},
+	}
+	out := renderTimeSeriesChartForTest(t, "chart-hidden", data, "/data")
+	start := strings.Index(out, `class="timeseries-chart-empty`)
+	if start < 0 {
+		t.Fatalf("empty message element missing")
+	}
+	tag := out[start:]
+	tag = tag[:strings.Index(tag, ">")]
+	if !strings.Contains(tag, " hidden") {
+		t.Errorf("empty message should be hidden when points exist, tag: %s", tag)
+	}
+}
+
+// TestTimeSeriesChartScopesIDs checks two charts on one page get distinct, id-scoped canvases.
+func TestTimeSeriesChartScopesIDs(t *testing.T) {
+	var buf bytes.Buffer
+	page := templ.Join(
+		TimeSeriesChart("chart-a", TimeSeriesData{TimeZone: "UTC"}, "/a"),
+		TimeSeriesChart("chart-b", TimeSeriesData{TimeZone: "UTC"}, "/b"),
+	)
+	if err := page.Render(context.Background(), &buf); err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{`id="chart-a-canvas"`, `id="chart-b-canvas"`, `id="chart-a"`, `id="chart-b"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %s", want)
 		}
 	}
 }
