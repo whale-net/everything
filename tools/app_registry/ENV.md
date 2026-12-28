@@ -347,6 +347,22 @@ drainer, sweeping `artifact` rows stuck in `allocated`/`publishing` to
 | `ARTIFACT_REAPER_TIMEOUT` | `30m` | How long an `artifact` row may sit in `allocated` or `publishing` (measured from `state_changed_at`) before the next sweep moves it to `failed` with `fail_reason = 'stale'`. Go duration syntax. **AR-7d (issue #558): `state_changed_at` is stamped once, at plan time, for every target in a release run** — `release.yml`'s `plan-release` job calls `BeginPublishBatch` for the whole matrix before it fans out (see ARCHITECTURE.md "The run log" -> "As built (AR-7d)"), so a target whose matrix leg hasn't started yet has been "publishing" since plan time, not since its own push began. `release.yml`'s per-leg `Begin publish (image)` step re-arms this clock (a `publishing -> publishing` heartbeat) immediately before that leg's own push, and revives (`failed -> publishing`) a row the reaper already expired while the leg was still queued — so a reap that races a slow-to-schedule leg does not lose the eventual push, but it does cost that leg a transient, misleading `failed` state in `app-registry builds status` until it runs. **Set this comfortably longer than the WHOLE release run** (every matrix leg's cross-arch image build, end to end, plus queueing delay) **, not just the slowest individual leg** — a value sized only for one leg reaps every target that hasn't started yet almost immediately after plan time. |
 | `ARTIFACT_REAPER_POLL_INTERVAL` | `5m` | Delay between sweep passes (Go duration syntax). Coarser than `WRITEBACK_POLL_INTERVAL` — this is a background hygiene sweep, not a redelivery loop reacting to a worker crash. |
 
+### ArgoCD sync sweep
+
+`writeback.SyncSweeper` runs as another loop in `app-registry-worker`, only
+when `ARGOCD_SERVER` is set and `DISABLE_DEPLOYMENT` is not. It re-observes
+ArgoCD for current, active chart promotions that already have sync history
+but whose outcome is still pending after their own poll ended, and records a
+`poll_observed` row when the observation changed. See
+`architecture/12-writeback-outbox-temporal.md` "Surviving a worker restart
+mid-poll".
+
+| Variable | Default | Description |
+|----------|---------|--------------|
+| `ARGO_SYNC_SWEEP_INTERVAL` | `2m` | Delay between sweep passes. The first pass runs on worker startup. Go duration syntax. |
+| `ARGO_SYNC_SWEEP_QUIET_FOR` | `20m` | A promotion is skipped until its newest `promotion_sync_event` is at least this old. Keep it longer than one `PollArgoSyncStatus` attempt (17m StartToClose) so the sweep never races a live poll. |
+| `ARGO_SYNC_SWEEP_MAX_AGE` | `24h` | Only promotions whose `valid_from` is newer than this are swept. Older pending promotions stay pending. |
+
 ## UI (`app-registry-ui`)
 
 HTMX admin UI (FR-47/48/49). Records promotions; never deploys anything

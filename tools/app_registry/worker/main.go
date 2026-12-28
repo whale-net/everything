@@ -102,7 +102,9 @@ func run() error {
 	}
 	defer temporalClient.Close()
 
-	w := temporallib.NewWorker(temporalClient, temporalCfg.TaskQueue, worker.Options{})
+	// WorkerStopTimeout gives in-flight activities time to report back on
+	// SIGTERM, so Temporal retries an interrupted poll on another worker.
+	w := temporallib.NewWorker(temporalClient, temporalCfg.TaskQueue, worker.Options{WorkerStopTimeout: workerStopTimeout})
 	w.RegisterWorkflow(writeback.WritebackWorkflow)
 	// RetryArgoSyncWorkflow (FR12, issue #1033): a standalone execution
 	// started by server/handlers/promotion.go's RetryArgoSync RPC, on the
@@ -291,7 +293,21 @@ func run() error {
 		Logger:       logger,
 	}
 
-	done := make(chan error, 3)
+	// Re-observes ArgoCD for chart promotions whose own poll ended while
+	// still pending -- see writeback.SyncSweeper. Only with real ArgoCD.
+	var syncSweeper *writeback.SyncSweeper
+	if real, ok := argoSync.(*writeback.ArgoSyncActivities); ok {
+		syncSweeper = &writeback.SyncSweeper{
+			Argo:     real,
+			Interval: getEnvDuration("ARGO_SYNC_SWEEP_INTERVAL", writeback.DefaultSyncSweepInterval),
+			QuietFor: getEnvDuration("ARGO_SYNC_SWEEP_QUIET_FOR", writeback.DefaultSyncSweepQuietFor),
+			MaxAge:   getEnvDuration("ARGO_SYNC_SWEEP_MAX_AGE", writeback.DefaultSyncSweepMaxAge),
+			Logger:   logger,
+		}
+	}
+
+	const loops = 4
+	done := make(chan error, loops)
 	go func() {
 		if err := w.Run(worker.InterruptCh()); err != nil {
 			done <- fmt.Errorf("temporal worker: %w", err)
@@ -314,6 +330,18 @@ func run() error {
 		done <- nil
 	}()
 
+	go func() {
+		if syncSweeper == nil {
+			done <- nil
+			return
+		}
+		if err := syncSweeper.Run(ctx); err != nil && ctx.Err() == nil {
+			done <- fmt.Errorf("argo sync sweeper: %w", err)
+			return
+		}
+		done <- nil
+	}()
+
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	select {
@@ -324,9 +352,17 @@ func run() error {
 		cancel()
 		return err
 	}
-	<-done
+	// Wait for every loop, including the Temporal worker, so the client and
+	// pool deferred above stay open until in-flight activities have reported.
+	for range loops {
+		<-done
+	}
 	return nil
 }
+
+// workerStopTimeout is how long a stopping worker waits for in-flight
+// activities; it must stay under the pod's termination grace period.
+const workerStopTimeout = 10 * time.Second
 
 // activityOptions names an activity registration -- see
 // writeback.ActivityRenderEnvironmentState/ActivityPublish's doc comment on

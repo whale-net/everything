@@ -117,3 +117,25 @@ func TestSummarize_Nil(t *testing.T) {
 		t.Errorf("Summarize(nil) = %+v, want zero Report", got)
 	}
 }
+
+// A chart promotion carries no repository; SummarizeAs names it by its
+// chart instead of leaving the artifact blank.
+func TestSummarizeAs_ChartPromotionWithoutRepository(t *testing.T) {
+	d := details(pb.PromotionState_PROMOTION_STATE_ACTIVE, pb.PromotionAction_PROMOTION_ACTION_PROMOTE,
+		"v0.6.30", "v0.6.31", pb.PromotionSyncOutcome_PROMOTION_SYNC_OUTCOME_PENDING)
+	d.Promotion.Repository = ""
+	d.Promotion.ChartId = "chart-1"
+
+	r := SummarizeAs(d, "app-registry-app-registry")
+	if r.Artifact != "app-registry-app-registry" {
+		t.Errorf("Artifact = %q, want app-registry-app-registry", r.Artifact)
+	}
+	if want := "app-registry-app-registry: v0.6.30 -> v0.6.31 in prod"; r.Summary != want {
+		t.Errorf("Summary = %q, want %q", r.Summary, want)
+	}
+	// A repository, when present, still wins.
+	d.Promotion.Repository = "ghcr.io/demo/api"
+	if r := SummarizeAs(d, "ignored"); r.Artifact != "ghcr.io/demo/api" {
+		t.Errorf("Artifact = %q, want the repository", r.Artifact)
+	}
+}
