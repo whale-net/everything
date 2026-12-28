@@ -18,7 +18,10 @@ go_test(
     name = "schema_integration_test",
     size = "large",
     timeout = "long",
-    srcs = ["migration_019_integration_test.go"],
+    srcs = [
+        "migration_019_integration_test.go",
+        "migration_020_integration_test.go",
+    ],
     gotags = ["integration"],
     tags = [
         "external",

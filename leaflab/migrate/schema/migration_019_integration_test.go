@@ -35,10 +35,9 @@ func TestDeviceEnrolmentTables(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
+	// Absolute target so the Steps(±1) hop below stays anchored to 019 as later migrations land.
 	runner := migrate.NewRunner(db, schema.Migrations, schema.Dir)
-	head, err := runner.LatestVersion()
-	require.NoError(t, err)
-	require.NoError(t, runner.Migrate(head))
+	require.NoError(t, runner.Migrate(19))
 
 	var userID, boardA, boardB int64
 	require.NoError(t, db.QueryRow(`INSERT INTO leaflab_user (oidc_sub) VALUES ('u1') RETURNING leaflab_user_id`).Scan(&userID))

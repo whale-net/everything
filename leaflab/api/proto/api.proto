@@ -45,8 +45,13 @@ service LeafLabAPI {
   // Queue a dev firmware offer for a board the caller owns. A newer offer
   // supersedes the board's previous one; the board's next credential
   // exchange carries it. Callable from a workstation with an OIDC bearer
-  // token for this API's audience (no UI session needed).
+  // token for this API's audience (no UI session needed). The server derives
+  // the storage key and publishes the board's ota_check nudge itself.
   rpc QueueDevOffer(QueueDevOfferRequest) returns (QueueDevOfferResponse);
+
+  // Presigned PUT URL for uploading a dev image for a board the caller owns.
+  // The key is derived server-side; the URL expires after a short TTL.
+  rpc RequestDevUpload(RequestDevUploadRequest) returns (RequestDevUploadResponse);
 
   // Read a board's latest firmware report (running build, dev-update mode,
   // last update result, last broker connect, login kind) for an owned board.
@@ -351,11 +356,23 @@ message QueueDevOfferRequest {
   int64 build = 2;
   string sha256 = 3;  // hex, 64 chars
   int64 size = 4;     // bytes, > 0
-  string location = 5; // durable storage location of the image
+  // Ignored: the server derives the storage key. Kept for wire compatibility.
+  string location = 5;
+  string git_commit = 6; // source commit the image was built from; may be empty
 }
 
 message QueueDevOfferResponse {
   google.protobuf.Timestamp queued_at = 1;
+}
+
+message RequestDevUploadRequest {
+  int64 board_id = 1;
+  int64 build = 2;  // > 0
+  int64 size = 3;   // bytes, > 0
+}
+
+message RequestDevUploadResponse {
+  string upload_url = 1; // presigned PUT; send the image bytes with the Content-Type it pins
 }
 
 message GetBoardFirmwareStatusRequest {

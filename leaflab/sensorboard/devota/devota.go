@@ -8,16 +8,19 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 )
 
+// uploadContentType must match the Content-Type leaflab-api pins in the
+// presigned PUT, or S3 rejects the signature.
+const uploadContentType = "application/gzip"
+
 // Offer is what the API stores for the board's next credential exchange.
 type Offer struct {
-	Build    int64
-	SHA256   string
-	Size     int64
-	Location string
+	Build     int64
+	SHA256    string
+	Size      int64
+	GitCommit string
 }
 
 // Status is the board's latest firmware report.
@@ -32,27 +35,23 @@ type Status struct {
 
 // Steps are the side-effecting operations Run orchestrates.
 type Steps struct {
-	BuildAndSign func(ctx context.Context, build int64) ([]byte, error)
-	Upload       func(ctx context.Context, key string, image []byte) error
-	QueueOffer   func(ctx context.Context, o Offer) error
-	Nudge        func(ctx context.Context) error
-	Status       func(ctx context.Context) (Status, error)
-	Now          func() time.Time
-	Sleep        func(time.Duration)
+	BuildAndSign  func(ctx context.Context, build int64) ([]byte, error)
+	RequestUpload func(ctx context.Context, build, size int64) (uploadURL string, err error)
+	PutImage      func(ctx context.Context, uploadURL string, image []byte) error
+	QueueOffer    func(ctx context.Context, o Offer) error
+	Status        func(ctx context.Context) (Status, error)
+	Now           func() time.Time
+	Sleep         func(time.Duration)
 }
 
 // Options tune a run.
 type Options struct {
 	DeviceID     string
 	Build        int64
+	GitCommit    string
 	PollInterval time.Duration
 	Timeout      time.Duration
 	Out          io.Writer
-}
-
-// ObjectKey is the durable-storage key for a board's dev image.
-func ObjectKey(deviceID string, build int64) string {
-	return fmt.Sprintf("leaflab/firmware/dev/%s/%d.ota", deviceID, build)
 }
 
 // DefaultBuild returns a monotonically increasing build number from the clock.
@@ -75,7 +74,7 @@ func Outcome(s Status, build int64, since time.Time) (done, ok bool) {
 }
 
 // Run executes the full flow; it returns nil only when the board reports the
-// new build running.
+// new build running. leaflab-api stores the offer and nudges the board.
 func Run(ctx context.Context, st Steps, opt Options) error {
 	out := func(f string, a ...any) { fmt.Fprintf(opt.Out, f+"\n", a...) }
 
@@ -85,19 +84,22 @@ func Run(ctx context.Context, st Steps, opt Options) error {
 		return fmt.Errorf("build/sign: %w", err)
 	}
 	sum := sha256.Sum256(image)
-	key := ObjectKey(opt.DeviceID, opt.Build)
-	out("uploading %d bytes to %s", len(image), key)
-	if err := st.Upload(ctx, key, image); err != nil {
+	size := int64(len(image))
+	uploadURL, err := st.RequestUpload(ctx, opt.Build, size)
+	if err != nil {
+		return fmt.Errorf("request upload: %w", err)
+	}
+	out("uploading %d bytes", size)
+	if err := st.PutImage(ctx, uploadURL, image); err != nil {
 		return fmt.Errorf("upload: %w", err)
 	}
-	if err := st.QueueOffer(ctx, Offer{Build: opt.Build, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(image)), Location: key}); err != nil {
+	// Captured before the offer is queued: the API nudges the board during
+	// QueueOffer, so only reports after this instant can be for this build.
+	nudgedAt := st.Now()
+	if err := st.QueueOffer(ctx, Offer{Build: opt.Build, SHA256: hex.EncodeToString(sum[:]), Size: size, GitCommit: opt.GitCommit}); err != nil {
 		return fmt.Errorf("queue offer: %w", err)
 	}
-	out("offer queued; nudging board")
-	nudgedAt := st.Now()
-	if err := st.Nudge(ctx); err != nil {
-		return fmt.Errorf("nudge: %w", err)
-	}
+	out("offer queued; board nudged")
 
 	deadline := nudgedAt.Add(opt.Timeout)
 	for {
@@ -118,10 +120,4 @@ func Run(ctx context.Context, st Steps, opt Options) error {
 		}
 		st.Sleep(opt.PollInterval)
 	}
-}
-
-// NudgeRoutingKey is the AMQP routing key for a board's MQTT command topic
-// (MQTT '/' maps to AMQP '.').
-func NudgeRoutingKey(deviceID string) string {
-	return "leaflab." + strings.ReplaceAll(deviceID, "/", ".") + ".command"
 }
