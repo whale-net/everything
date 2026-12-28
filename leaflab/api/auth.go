@@ -69,6 +69,9 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/GetRegionTree": true,
 	// M8a reading query: a read, requires a signed-in user (NFR2).
 	"/leaflab.api.v1.LeafLabAPI/QueryReadings": true,
+	// M8b user settings: requires a signed-in user (NFR2).
+	"/leaflab.api.v1.LeafLabAPI/GetUserSettings": true,
+	"/leaflab.api.v1.LeafLabAPI/SetUserTimeZone": true,
 }
 
 // selectiveUnaryInterceptor routes calls to authenticatedMethods through

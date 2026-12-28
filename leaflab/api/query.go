@@ -46,6 +46,31 @@ func dedupeSortedIDs(ids []int64) []int64 {
 	return out
 }
 
+// rejectUnsupportedM8bFields refuses M8b request fields that are defined in
+// the proto contract but not yet implemented, so callers never get silent
+// no-ops.
+func rejectUnsupportedM8bFields(req *pb.QueryReadingsRequest) error {
+	if req.Filter != nil && len(req.Filter.RegionIds) > 0 {
+		return status.Error(codes.InvalidArgument, "filter.region_ids is not yet supported")
+	}
+	if req.Filter != nil && len(req.Filter.BoardIds) > 0 {
+		return status.Error(codes.InvalidArgument, "filter.board_ids is not yet supported")
+	}
+	if req.Filter != nil && len(req.Filter.SensorTypes) > 0 {
+		return status.Error(codes.InvalidArgument, "filter.sensor_types is not yet supported")
+	}
+	if req.Grouping == pb.Grouping_GROUPING_AVERAGE {
+		return status.Error(codes.InvalidArgument, "grouping GROUPING_AVERAGE is not yet supported")
+	}
+	if req.WholePeriod {
+		return status.Error(codes.InvalidArgument, "whole_period is not yet supported")
+	}
+	if req.Period != pb.CalendarPeriod_CALENDAR_PERIOD_UNSPECIFIED {
+		return status.Error(codes.InvalidArgument, "period is not yet supported")
+	}
+	return nil
+}
+
 // QueryReadings returns labelled reading series for one or more sensors over
 // [from, to), either raw or bucketed at a single shared width.
 func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadingsRequest) (*pb.QueryReadingsResponse, error) {
@@ -57,6 +82,9 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 	}
 	if req.Filter != nil && len(req.Filter.ProtoReflect().GetUnknown()) > 0 {
 		return nil, status.Error(codes.InvalidArgument, "unknown fields are not allowed on ReadingFilter")
+	}
+	if err := rejectUnsupportedM8bFields(req); err != nil {
+		return nil, err
 	}
 
 	if req.From == nil || req.To == nil {
