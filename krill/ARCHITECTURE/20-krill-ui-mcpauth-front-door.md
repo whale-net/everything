@@ -39,3 +39,22 @@ unconditionally, exactly as before. Widening that resolution to a real
 identity → persona lookup is C12's own job (`PRODUCT.md`'s M2), not this
 gap-fix's — see `auth.go`'s doc comment.
 
+## URL-bound tokens have their own tables
+
+Migration `040_mcp_bound_credential` adds `mcp_bound_credential` and
+`mcp_bound_auth_code` for tokens and sign-in codes that work for one URL only,
+through `//libs/go/auth`'s `BoundCredentialStore` and `BoundAuthCodeStore`. No
+krill binary constructs either store yet, so none can issue a bound token.
+
+- **Why not a column on `mcp_credential`:** a server without the binding check
+  looks only at the token hash and `revoked_at`. During a rollout or after a
+  rollback it would ignore the column and accept the token everywhere. It never
+  queries the new table, so it refuses the token instead.
+- **Why codes too:** a `krill/ui` replica without the binding check would redeem
+  a bound code from `mcp_auth_code` for an unbound token.
+- **Rule:** never write a bound token to `mcp_credential` or a bound code to
+  `mcp_auth_code`. The down migration drops the bound tables without copying
+  their rows: rolling back may end a bound token, never unbind it.
+
+The same migration adds a nullable `mcp_credential.origin`, for recording how a
+credential was created. No krill binary writes it yet; NULL means unknown.

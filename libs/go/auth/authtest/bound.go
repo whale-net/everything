@@ -1,0 +1,111 @@
+package authtest
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/whale-net/everything/libs/go/auth/internal/credential"
+)
+
+// BoundCredentialStore is an in-memory auth.BoundCredentialStore that follows
+// the Postgres store's rules.
+type BoundCredentialStore struct {
+	mu    sync.Mutex
+	creds []*credential.BoundCredential // oldest first
+}
+
+// NewBoundCredentialStore returns an empty BoundCredentialStore.
+func NewBoundCredentialStore() *BoundCredentialStore {
+	return &BoundCredentialStore{}
+}
+
+func hash(rawToken string) string {
+	sum := sha256.Sum256([]byte(rawToken))
+	return hex.EncodeToString(sum[:])
+}
+
+// MintBound implements auth.BoundCredentialStore.
+func (s *BoundCredentialStore) MintBound(ctx context.Context, identity, resource string) (string, credential.BoundCredential, error) {
+	persona := credential.PersonaFromContext(ctx)
+	if err := credential.CheckBoundMint(resource, persona); err != nil {
+		return "", credential.BoundCredential{}, err
+	}
+	rawToken := "bound-" + uuid.NewString()
+	c := &credential.BoundCredential{
+		Credential: credential.Credential{
+			ID:        uuid.New(),
+			Identity:  identity,
+			TokenHash: hash(rawToken),
+			CreatedAt: time.Now(),
+			Persona:   persona,
+			Origin:    credential.OriginSignIn,
+		},
+		Resource: resource,
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.creds = append(s.creds, c)
+	return rawToken, *c, nil
+}
+
+// Verify implements auth.BoundCredentialStore.
+func (s *BoundCredentialStore) Verify(_ context.Context, rawToken, resource string) (string, credential.BoundCredential, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for _, c := range s.creds {
+		if c.TokenHash == hash(rawToken) && c.Resource == resource && c.RevokedAt == nil &&
+			(c.ExpiresAt == nil || c.ExpiresAt.After(now)) {
+			c.LastUsedAt = &now
+			return c.Identity, *c, nil
+		}
+	}
+	return "", credential.BoundCredential{}, credential.ErrInvalid
+}
+
+// Revoke implements auth.BoundCredentialStore.
+func (s *BoundCredentialStore) Revoke(_ context.Context, id uuid.UUID, identity string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.creds {
+		if c.ID == id && c.Identity == identity && c.RevokedAt == nil {
+			now := time.Now()
+			c.RevokedAt = &now
+		}
+	}
+	return nil
+}
+
+// List implements auth.BoundCredentialStore.
+func (s *BoundCredentialStore) List(_ context.Context, identity string) ([]credential.BoundCredential, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []credential.BoundCredential
+	for _, c := range slices.Backward(s.creds) {
+		if c.Identity == identity {
+			out = append(out, *c)
+		}
+	}
+	return out, nil
+}
+
+// SetExpiry sets when a stored credential expires; nil means never. The
+// auth.BoundCredentialStore interface has no way to do this.
+func (s *BoundCredentialStore) SetExpiry(id uuid.UUID, at *time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.creds {
+		if c.ID == id {
+			c.ExpiresAt = at
+			return nil
+		}
+	}
+	return fmt.Errorf("authtest: no bound credential %s", id)
+}

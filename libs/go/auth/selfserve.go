@@ -111,7 +111,7 @@ func (p *Provider) handleMintCredential(w http.ResponseWriter, r *http.Request) 
 		ctx = WithPersona(ctx, persona)
 	}
 
-	rawToken, cred, err := p.cfg.Credentials.Mint(ctx, identity)
+	rawToken, cred, err := p.cfg.Credentials.Mint(withOrigin(ctx, OriginSelfServe), identity)
 	if err != nil {
 		writeSelfServeError(w, http.StatusInternalServerError, "mint_failed")
 		return

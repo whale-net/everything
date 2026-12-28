@@ -46,12 +46,22 @@
 //     already-established session — minting its own opaque bearer
 //     credential for a caller CallerResolver already vouches for — not
 //     upstream of it doing IdP verification itself.
-//   - Not an access/refresh-token lifecycle. There is no expiry, rotation,
-//     or refresh flow — a credential is live until it is explicitly
-//     revoked. This is deliberately simpler than typical OAuth2 access
-//     tokens because MCP bearer credentials are meant to be long-lived and
-//     managed by the human who minted them, not silently rotated
-//     underneath a running client.
+//   - Not an access/refresh-token lifecycle. There is no rotation or
+//     refresh flow, and a CredentialStore credential has no expiry — it is
+//     live until it is explicitly revoked. This is deliberately simpler
+//     than typical OAuth2 access tokens because MCP bearer credentials are
+//     meant to be long-lived and managed by the human who minted them, not
+//     silently rotated underneath a running client. The opt-in
+//     BoundCredentialStore (bound.go) refuses a credential past its
+//     expires_at, but nothing in this package sets one.
+//
+// # URL-bound credentials (opt-in)
+//
+// BoundCredentialStore and BoundAuthCodeStore hold credentials and sign-in
+// codes that work for one URL only. They have their own tables, which
+// CredentialStore and AuthCodeStore never read: a server that does not know
+// about binding must not find a bound token, because it would accept it
+// everywhere. Provider does not use either store.
 //
 // # NFR2 boundary — zero domain-specific types
 //

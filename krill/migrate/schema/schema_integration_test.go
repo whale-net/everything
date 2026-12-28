@@ -566,7 +566,7 @@ func TestMigration002_NoDisplayNumberColumnsOrJoinTables(t *testing.T) {
 
 	expected := append([]string{
 		"schema_migrations", "scope", "krill_session", "milestone_ref", "entity_milestone", "entity_milestone_active", "milestone_deferral", "milestone_ships_alongside", "pointer_artifact",
-		"mcp_credential", "mcp_oauth_client", "mcp_auth_code", "ui_sessions", "design_session", "revision_event", "import_completion",
+		"mcp_credential", "mcp_oauth_client", "mcp_auth_code", "mcp_bound_credential", "mcp_bound_auth_code", "ui_sessions", "design_session", "revision_event", "import_completion",
 		"milestone_status_event", "delivery_shipment",
 		"lb_protects_feature", "lb_protects_feature_active",
 		"task", "task_dependency", "task_claim", "task_lease_event", "task_attempt", "task_note",
@@ -585,7 +585,7 @@ func TestMigration002_NoDisplayNumberColumnsOrJoinTables(t *testing.T) {
 		"non_goal_promotion",
 	}, specTables...)
 	sort.Strings(expected)
-	assert.Equal(t, expected, tables, "the public schema must contain exactly scope + the seven spec tables + krill_session (003_session, issue #2489) + milestone_ref + entity_milestone (+ entity_milestone_active view, 029) (004_milestone_assoc, issue #2492) + pointer_artifact (005_pointer_artifact, issue #2496) + mcp_credential/mcp_oauth_client/mcp_auth_code (006_mcpauth_credential) + ui_sessions (007_ui_sessions) + design_session/revision_event (008_design_session, issue #2542) + import_completion (009_import_completion, issue #2548) + milestone_deferral (010_milestone_authoring, issue #2683) + milestone_status_event (012_milestone_status, issue #2685) + delivery_shipment (013_delivery_shipment, issue #2686) + task/task_dependency/task_claim/task_lease_event/task_attempt/task_note (015_work_axis, issue #2719) + task_escalation_event/task_intervention_event/task_note_lifecycle_event (016_escalation_axis, issue #2868) + void_event (021_void_event) + non_goal_promotion (022_non_goal_promotion) + golang-migrate's schema_migrations -- no fourth parallel table (e.g. \"capability\") and no join/bridge table for parentage (LB2)")
+	assert.Equal(t, expected, tables, "the public schema must contain exactly scope + the seven spec tables + krill_session (003_session, issue #2489) + milestone_ref + entity_milestone (+ entity_milestone_active view, 029) (004_milestone_assoc, issue #2492) + pointer_artifact (005_pointer_artifact, issue #2496) + mcp_credential/mcp_oauth_client/mcp_auth_code (006_mcpauth_credential) + mcp_bound_credential/mcp_bound_auth_code (040_mcp_bound_credential) + ui_sessions (007_ui_sessions) + design_session/revision_event (008_design_session, issue #2542) + import_completion (009_import_completion, issue #2548) + milestone_deferral (010_milestone_authoring, issue #2683) + milestone_status_event (012_milestone_status, issue #2685) + delivery_shipment (013_delivery_shipment, issue #2686) + task/task_dependency/task_claim/task_lease_event/task_attempt/task_note (015_work_axis, issue #2719) + task_escalation_event/task_intervention_event/task_note_lifecycle_event (016_escalation_axis, issue #2868) + void_event (021_void_event) + non_goal_promotion (022_non_goal_promotion) + golang-migrate's schema_migrations -- no fourth parallel table (e.g. \"capability\") and no join/bridge table for parentage (LB2)")
 
 	// No display-number-shaped column on any spec table EXCEPT feature and
 	// load_bearing_decision -- migration 017 (issue #2969) reversed LB2's
@@ -3692,4 +3692,102 @@ func TestMigration039_IndexEnforcesItsPromise(t *testing.T) {
 	// Two revoked rows sharing a name are harmless history.
 	insert("identity-b", ptr("retired"), true)
 	insert("identity-b", ptr("retired"), true)
+}
+
+// ── 040_mcp_bound_credential ─────────────────────────────────────────────
+
+// TestMigration040_BoundTokensNeverBecomeUnbound rolls back past a live bound
+// token and a pending bound code. Both must be gone, not moved to the tables
+// older servers read, and the existing unbound credential must survive.
+func TestMigration040_BoundTokensNeverBecomeUnbound(t *testing.T) {
+	ctx := context.Background()
+	db := dbtest.NewPostgres(ctx, t, dbtest.Options{})
+	sqlDB, err := sql.Open("pgx", db.ConnString)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	runner := migrate.NewRunner(sqlDB, schema.Migrations, schema.Dir)
+	latest, err := runner.LatestVersion()
+	require.NoError(t, err)
+
+	exec := func(query string, args ...any) {
+		t.Helper()
+		_, err := db.Pool.Exec(ctx, query, args...)
+		require.NoError(t, err)
+	}
+	hashes := func(table, column string) []string {
+		t.Helper()
+		var got []string
+		require.NoError(t, db.Pool.QueryRow(ctx,
+			fmt.Sprintf("SELECT COALESCE(array_agg(%s::text), '{}') FROM %s", column, table)).Scan(&got))
+		return got
+	}
+
+	require.NoError(t, runner.Migrate(39))
+	exec("INSERT INTO mcp_credential (identity, token_hash) VALUES ('a', 'unbound')")
+
+	require.NoError(t, runner.Up())
+	var origin *string
+	require.NoError(t, db.Pool.QueryRow(ctx, "SELECT origin FROM mcp_credential WHERE token_hash = 'unbound'").Scan(&origin))
+	assert.Nil(t, origin, "a row from before the column has no known origin")
+	exec(`INSERT INTO mcp_bound_credential (identity, token_hash, persona, resource, origin)
+		VALUES ('a', 'bound', 'swarm-operator', 'https://mcp.example.com/mcp', 'sign_in')`)
+	exec(`INSERT INTO mcp_bound_auth_code
+		(code_hash, client_id, redirect_uri, identity, code_challenge, code_challenge_method, expires_at, persona, resource)
+		VALUES ('bound-code', 'c', 'https://client.example.com', 'a', 'x', 'S256', NOW() + INTERVAL '1 hour', 'swarm-operator', 'https://mcp.example.com/mcp')`)
+
+	require.NoError(t, runner.Migrate(39))
+	assert.False(t, tableExists(t, ctx, db, "mcp_bound_credential"))
+	assert.False(t, tableExists(t, ctx, db, "mcp_bound_auth_code"))
+	assert.False(t, columnExists(t, ctx, db, "mcp_credential", "origin"))
+	assert.Equal(t, []string{"unbound"}, hashes("mcp_credential", "token_hash"))
+	assert.Empty(t, hashes("mcp_auth_code", "code_hash"))
+
+	require.NoError(t, runner.Up())
+	version, dirty, err := runner.Version()
+	require.NoError(t, err)
+	assert.False(t, dirty)
+	assert.Equal(t, latest, version)
+	assert.Equal(t, []string{"unbound"}, hashes("mcp_credential", "token_hash"))
+	assert.Empty(t, hashes("mcp_bound_credential", "token_hash"))
+	assert.Empty(t, hashes("mcp_bound_auth_code", "code_hash"))
+}
+
+func TestMigration040_SchemaContract(t *testing.T) {
+	ctx := context.Background()
+	db := dbtest.NewPostgres(ctx, t, dbtest.Options{})
+	sqlDB, err := sql.Open("pgx", db.ConnString)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, migrate.NewRunner(sqlDB, schema.Migrations, schema.Dir).Up())
+
+	for column, want := range map[string]string{
+		"identity": "NO", "token_hash": "NO", "persona": "NO", "resource": "NO", "origin": "NO",
+		"name": "YES", "created_at": "NO", "last_used_at": "YES", "expires_at": "YES", "revoked_at": "YES",
+	} {
+		_, nullable := nullableColumn(t, ctx, db, "mcp_bound_credential", column)
+		assert.Equal(t, want, nullable, "mcp_bound_credential.%s nullable", column)
+	}
+	assert.Contains(t, indexDefinition(t, ctx, db, "mcp_bound_credential_token_hash"), "(token_hash) where (revoked_at is null)")
+	assert.Contains(t, indexDefinition(t, ctx, db, "mcp_bound_credential_identity"), "(identity)")
+
+	// A bound code has every column an unbound one has, plus its resource.
+	assert.ElementsMatch(t,
+		append(columnNames(t, ctx, db, "mcp_auth_code"), "resource"),
+		columnNames(t, ctx, db, "mcp_bound_auth_code"))
+	_, nullable := nullableColumn(t, ctx, db, "mcp_bound_auth_code", "resource")
+	assert.Equal(t, "NO", nullable)
+
+	dataType, nullable := nullableColumn(t, ctx, db, "mcp_credential", "origin")
+	assert.Equal(t, "text", dataType)
+	assert.Equal(t, "YES", nullable)
+
+	insert := `INSERT INTO mcp_bound_credential (identity, token_hash, persona, resource, origin) VALUES ('a', $1, $2, $3, 'sign_in')`
+	_, err = db.Pool.Exec(ctx, insert, "h1", "swarm-operator", "https://mcp.example.com/mcp")
+	require.NoError(t, err)
+	_, err = db.Pool.Exec(ctx, insert, "h1", "swarm-operator", "https://mcp.example.com/mcp")
+	assert.Error(t, err, "token_hash must be unique")
+	_, err = db.Pool.Exec(ctx, insert, "h2", "swarm-operator", "")
+	assert.Error(t, err, "an empty resource must be refused")
+	_, err = db.Pool.Exec(ctx, insert, "h3", "", "https://mcp.example.com/mcp")
+	assert.Error(t, err, "an empty persona must be refused")
 }
