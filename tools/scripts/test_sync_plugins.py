@@ -210,6 +210,31 @@ class SyncPluginsTest(unittest.TestCase):
             self.assertNotIn("enabled", cfg2["mcpServers"]["alpha-http"])
             self.assertEqual(cfg2["mcpServers"]["alpha-http"]["exposure"], "deferred")
 
+    def test_to_pi_mcp_entry_adds_localhost_callback_url(self) -> None:
+        converted = sync_plugins.to_pi_mcp_entry(
+            {
+                "type": "http",
+                "url": "https://mcp.example.app",
+                "oauth": {"clientId": "example", "callbackPort": 8766},
+            }
+        )
+        self.assertEqual(
+            converted["oauth"]["callbackUrl"],
+            "http://localhost:8766/callback",
+        )
+        explicit = sync_plugins.to_pi_mcp_entry(
+            {
+                "type": "http",
+                "url": "https://mcp.example.app",
+                "oauth": {
+                    "clientId": "example",
+                    "callbackPort": 8766,
+                    "callbackUrl": "http://127.0.0.1:8766/custom",
+                },
+            }
+        )
+        self.assertEqual(explicit["oauth"]["callbackUrl"], "http://127.0.0.1:8766/custom")
+
     def test_pi_rejects_conflicting_server_definitions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = self._make_repo(tmp)

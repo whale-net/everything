@@ -70,6 +70,18 @@ def load_marketplace(root: Path) -> list[dict[str, str]]:
     return plugins
 
 
+def to_pi_mcp_entry(scfg: dict[str, Any]) -> dict[str, Any]:
+    entry = dict(scfg)
+    oauth = entry.get("oauth")
+    if isinstance(oauth, dict):
+        oauth_copy = dict(oauth)
+        # Pi defaults callbackPort to 127.0.0.1; match Claude Code / Keycloak's localhost URI.
+        if "callbackPort" in oauth_copy and "callbackUrl" not in oauth_copy:
+            oauth_copy["callbackUrl"] = f"http://localhost:{oauth_copy['callbackPort']}/callback"
+        entry["oauth"] = oauth_copy
+    return entry
+
+
 def to_agy_mcp_config(canonical: dict[str, Any]) -> dict[str, Any]:
     out_servers: dict[str, Any] = {}
     for name, cfg in canonical.get("mcpServers", {}).items():
@@ -321,7 +333,7 @@ def cmd_pi(root: Path, args: argparse.Namespace) -> int:
     if args.replace:
         final_servers: dict[str, dict[str, Any]] = {}
         for sname, scfg in merged.items():
-            entry = dict(scfg)
+            entry = to_pi_mcp_entry(scfg)
             prev = existing.get(sname)
             if isinstance(prev, dict):
                 for key in PRESERVED_PI_KEYS:
@@ -355,7 +367,7 @@ def cmd_pi(root: Path, args: argparse.Namespace) -> int:
             if sname not in remove_server_names
         }
         for sname, scfg in merged.items():
-            entry = dict(scfg)
+            entry = to_pi_mcp_entry(scfg)
             prev = existing.get(sname)
             if isinstance(prev, dict):
                 for key in PRESERVED_PI_KEYS:
