@@ -5,17 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"net"
 	"os"
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/libs/go/db"
 	"github.com/whale-net/everything/libs/go/grpcauth"
 	"github.com/whale-net/everything/libs/go/logging"
 	"github.com/whale-net/everything/libs/go/rmq"
+	"github.com/whale-net/everything/libs/go/s3"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
@@ -72,8 +75,13 @@ func run() error {
 	}
 	defer publisher.Close() //nolint:errcheck
 
+	uploads, err := newDevUploadPresigner(ctx, logger)
+	if err != nil {
+		return err
+	}
+
 	repo := NewRepository(pool)
-	apiServer := NewLeafLabAPIServer(repo, publisher, logging.Get("api"))
+	apiServer := NewLeafLabAPIServer(repo, publisher, logging.Get("api")).WithDevUploads(uploads)
 
 	// grpcauth's interceptor pair applies globally, so it is wrapped here to
 	// authenticate only authenticatedMethods (leaflab/api/auth.go) -- as of
@@ -125,6 +133,43 @@ func run() error {
 	}()
 
 	return <-done
+}
+
+// s3DevUploads presigns dev image PUTs against the firmware bucket.
+type s3DevUploads struct {
+	client *s3.Client
+	public bool
+}
+
+func (u s3DevUploads) PresignPut(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	if u.public {
+		return u.client.PresignPublicPutURL(ctx, key, ttl)
+	}
+	return u.client.PresignPutURL(ctx, key, ttl)
+}
+
+// newDevUploadPresigner returns nil when FIRMWARE_S3_BUCKET is unset, which
+// disables RequestDevUpload rather than failing startup.
+func newDevUploadPresigner(ctx context.Context, logger *slog.Logger) (devUploadPresigner, error) {
+	bucket := os.Getenv("FIRMWARE_S3_BUCKET")
+	if bucket == "" {
+		logger.Warn("FIRMWARE_S3_BUCKET unset: dev firmware uploads are disabled")
+		return nil, nil
+	}
+	publicEndpoint := os.Getenv("FIRMWARE_S3_PUBLIC_ENDPOINT")
+	c, err := s3.NewClient(ctx, s3.Config{
+		Bucket:             bucket,
+		Region:             getEnv("FIRMWARE_S3_REGION", "us-east-1"),
+		Endpoint:           os.Getenv("FIRMWARE_S3_ENDPOINT"),
+		PublicEndpoint:     publicEndpoint,
+		PublicUsePathStyle: os.Getenv("FIRMWARE_S3_PUBLIC_PATH_STYLE") == "true",
+		AccessKey:          os.Getenv("FIRMWARE_S3_ACCESS_KEY"),
+		SecretKey:          os.Getenv("FIRMWARE_S3_SECRET_KEY"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("s3: %w", err)
+	}
+	return s3DevUploads{client: c, public: publicEndpoint != ""}, nil
 }
 
 func getEnv(key, def string) string {

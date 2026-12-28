@@ -11,7 +11,13 @@
 | `PG_DATABASE_URL` | `""` | PostgreSQL connection string |
 | `GRPC_AUTH_MODE` | `none` | `none` or `oidc` — see `libs/go/grpcauth`. `none` is the local-development and integration-test default; `leaflab/Tiltfile` sets no OIDC config and relies on it. |
 | `GRPC_OIDC_ISSUER` | `""` | Keycloak/OIDC realm URL; required when `GRPC_AUTH_MODE=oidc` |
-| `GRPC_OIDC_CLIENT_ID` | `""` | **This API's own** client/audience, not the UI's. `grpcauth` validates that an incoming token's `aud` includes this value, so a token minted for a different client (e.g. the leaflab UI) is rejected here unless the UI's client is configured to include this API in its access token's audience. See `libs/go/grpcauth/KEYCLOAK.md`'s audience-mapper step. |
+| `FIRMWARE_S3_BUCKET` | `""` | Bucket for dev firmware images. Required for `RequestDevUpload`; when unset the RPC returns `FailedPrecondition` and a WARN is logged at startup |
+| `FIRMWARE_S3_REGION` | `us-east-1` | S3 region |
+| `FIRMWARE_S3_ENDPOINT` | `""` | Internal S3 endpoint (MinIO/OVH) |
+| `FIRMWARE_S3_PUBLIC_ENDPOINT` | `""` | Endpoint the developer workstation reaches; presigned PUTs use it when set, else the internal endpoint |
+| `FIRMWARE_S3_PUBLIC_PATH_STYLE` | `false` | `true` for path-style presigned URLs (MinIO) |
+| `FIRMWARE_S3_ACCESS_KEY` / `FIRMWARE_S3_SECRET_KEY` | `""` | Static credentials (MinIO); else default AWS chain |
+| `GRPC_OIDC_CLIENT_ID` | `""` **This API's own** client/audience, not the UI's. `grpcauth` validates that an incoming token's `aud` includes this value, so a token minted for a different client (e.g. the leaflab UI) is rejected here unless the UI's client is configured to include this API in its access token's audience. See `libs/go/grpcauth/KEYCLOAK.md`'s audience-mapper step. |
 
 ## What's authenticated (NFR2)
 

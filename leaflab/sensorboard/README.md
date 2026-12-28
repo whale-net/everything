@@ -127,12 +127,12 @@ bazel run //leaflab/sensorboard:dev_ota -- --board leaflab-<mac>
 Prerequisites on the workstation:
 - Dev signing key (`bazel run //tools/firmware:sign_image -- keygen ~/.config/leaflab/dev_signing_key.pem`, or `--key` / `LEAFLAB_DEV_SIGNING_KEY`). Its public half must be the one compiled into `firmware/network/signing_keys.cc`.
 - `LEAFLAB_API_HOST` (default `localhost:50051`), plus `LEAFLAB_API_TOKEN` (OIDC bearer for the API audience) and `GRPC_AUTH_MODE=oidc` when the API enforces auth. The token's user must own the board.
-- `FIRMWARE_S3_BUCKET` and, as the device API uses, `FIRMWARE_S3_REGION`, `FIRMWARE_S3_ENDPOINT`, `FIRMWARE_S3_PUBLIC_ENDPOINT`, `FIRMWARE_S3_ACCESS_KEY`, `FIRMWARE_S3_SECRET_KEY` (write access).
-- `RABBITMQ_URL` (default `amqp://guest:guest@localhost:5672/`) to publish the nudge.
+
+No S3 or RabbitMQ credentials are needed: leaflab-api presigns the upload, stores the offer (with the build's git commit, `-dirty` when the tree has uncommitted changes) and publishes the nudge.
 
 Flags: `--build N` (default: unix time), `--timeout` (default 8m), `--target`, `--hardware-target`. It exits 0 only when the board reports the new build running with result `applied`; a rejection, download failure or rollback prints the reason and exits 1.
 
-The `ota_check` command on `leaflab/<device_id>/command` makes the board do a credential exchange immediately, so a dev-mode board starts installing within a minute instead of waiting for its renewal.
+leaflab-api publishes `ota_check` on `leaflab/<device_id>/command` after storing the offer. That command makes the board do a credential exchange immediately, so a dev-mode board starts installing within a minute instead of waiting for its renewal.
 
 ## Code Structure
 

@@ -135,11 +135,28 @@ type configPublisher interface {
 	Publish(ctx context.Context, exchange, routingKey string, body interface{}) error
 }
 
+// devUploadPresigner presigns a PUT for a dev image key. main.go supplies the
+// S3-backed implementation; nil means dev uploads are unavailable.
+type devUploadPresigner interface {
+	PresignPut(ctx context.Context, key string, ttl time.Duration) (string, error)
+}
+
+// devUploadTTL bounds how long a presigned dev image PUT stays valid.
+const devUploadTTL = 15 * time.Minute
+
 type LeafLabAPIServer struct {
 	pb.UnimplementedLeafLabAPIServer
-	repo      repositoryStore
-	publisher configPublisher
-	logger    *slog.Logger
+	repo       repositoryStore
+	publisher  configPublisher
+	devUploads devUploadPresigner
+	logger     *slog.Logger
+}
+
+// WithDevUploads enables RequestDevUpload. Without it the RPC returns
+// FailedPrecondition.
+func (s *LeafLabAPIServer) WithDevUploads(p devUploadPresigner) *LeafLabAPIServer {
+	s.devUploads = p
+	return s
 }
 
 func NewLeafLabAPIServer(repo repositoryStore, publisher configPublisher, logger *slog.Logger) *LeafLabAPIServer {
@@ -709,8 +726,52 @@ func (s *LeafLabAPIServer) CreateRepairCode(ctx context.Context, req *pb.CreateR
 	return &pb.CreateRepairCodeResponse{Code: code, ExpiresAt: timestamppb.New(expires)}, nil
 }
 
+// devOfferObjectKey is the storage key for a board's dev build. Derived only
+// server-side, so a caller cannot choose where an image lands.
+func devOfferObjectKey(deviceID string, build int64) string {
+	return fmt.Sprintf("leaflab/firmware/dev/%s/%d.ota", deviceID, build)
+}
+
+// devOfferNudgeRoutingKey is the AMQP routing key for a board's MQTT command
+// topic (MQTT '/' maps to AMQP '.').
+func devOfferNudgeRoutingKey(deviceID string) string {
+	return fmt.Sprintf("leaflab.%s.command", strings.ReplaceAll(deviceID, "/", "."))
+}
+
+// RequestDevUpload returns a short-lived presigned PUT for a dev image for a
+// board the caller owns. The URL is never logged.
+func (s *LeafLabAPIServer) RequestDevUpload(ctx context.Context, req *pb.RequestDevUploadRequest) (*pb.RequestDevUploadResponse, error) {
+	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
+	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
+	if err != nil {
+		return nil, err
+	}
+	if req.Build <= 0 || req.Size <= 0 {
+		return nil, status.Error(codes.InvalidArgument, "build and size must be positive")
+	}
+	if s.devUploads == nil {
+		return nil, status.Error(codes.FailedPrecondition, "dev uploads are not configured on this server")
+	}
+	identity, err := s.repo.GetBoardIdentity(ctx, req.BoardId)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get board identity: %v", err)
+	}
+	url, err := s.devUploads.PresignPut(ctx, devOfferObjectKey(identity.DeviceID, req.Build), devUploadTTL)
+	if err != nil {
+		s.logger.Error("presign dev upload failed", "board_id", req.BoardId, "build", req.Build, "error", err)
+		return nil, status.Error(codes.Internal, "presign dev upload failed")
+	}
+	s.logger.Info("dev upload url issued", "leaflab_user_id", callerUserID, "board_id", req.BoardId, "build", req.Build)
+	return &pb.RequestDevUploadResponse{UploadUrl: url}, nil
+}
+
 // QueueDevOffer queues a dev firmware offer for a board the caller owns,
-// superseding any earlier one. The download location is never logged.
+// superseding any earlier one, then nudges the board to check now. The
+// storage key is derived here; the request's location is ignored. A failed
+// nudge is logged and does not fail the call: the board picks the offer up
+// at its next credential exchange.
 func (s *LeafLabAPIServer) QueueDevOffer(ctx context.Context, req *pb.QueueDevOfferRequest) (*pb.QueueDevOfferResponse, error) {
 	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
 		return nil, err
@@ -719,16 +780,27 @@ func (s *LeafLabAPIServer) QueueDevOffer(ctx context.Context, req *pb.QueueDevOf
 	if err != nil {
 		return nil, err
 	}
-	if req.Build <= 0 || req.Size <= 0 || strings.TrimSpace(req.Location) == "" || !sha256Hex.MatchString(req.Sha256) {
-		return nil, status.Error(codes.InvalidArgument, "build and size must be positive, sha256 64 hex chars, location non-empty")
+	if req.Build <= 0 || req.Size <= 0 || !sha256Hex.MatchString(req.Sha256) {
+		return nil, status.Error(codes.InvalidArgument, "build and size must be positive, sha256 64 hex chars")
+	}
+	identity, err := s.repo.GetBoardIdentity(ctx, req.BoardId)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get board identity: %v", err)
 	}
 	queuedAt, err := s.repo.QueueDevOffer(ctx, req.BoardId, callerUserID, DevOfferInput{
-		Build: req.Build, SHA256: strings.ToLower(req.Sha256), Size: req.Size, Location: req.Location,
+		Build:     req.Build,
+		SHA256:    strings.ToLower(req.Sha256),
+		Size:      req.Size,
+		Location:  devOfferObjectKey(identity.DeviceID, req.Build),
+		GitCommit: strings.TrimSpace(req.GitCommit),
 	})
 	if err != nil {
 		return nil, status.Error(codes.Internal, "queue dev offer failed")
 	}
 	s.logger.Info("dev offer queued", "leaflab_user_id", callerUserID, "board_id", req.BoardId, "build", req.Build)
+	if err := s.publisher.Publish(ctx, mqttExchange, devOfferNudgeRoutingKey(identity.DeviceID), []byte("ota_check")); err != nil {
+		s.logger.Warn("dev offer nudge failed; board picks it up at next credential exchange", "board_id", req.BoardId, "error", err)
+	}
 	return &pb.QueueDevOfferResponse{QueuedAt: timestamppb.New(queuedAt)}, nil
 }
 

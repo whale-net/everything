@@ -92,7 +92,7 @@ Scenarios are JSON files in `leaflab/scripts/scenarios/`. Each entry needs `chip
 
 ## Dev OTA (no USB)
 
-`bazel run //leaflab/sensorboard:dev_ota -- --board <device_id>` builds with a fresh build number, dev-signs, uploads to S3, calls `QueueDevOffer`, publishes `ota_check` to the board's command topic, then polls `GetBoardFirmwareStatus` and prints build + result. Board must have dev-update mode on. Env and flags: see README.md "Dev over-the-air update".
+`bazel run //leaflab/sensorboard:dev_ota -- --board <device_id>` builds with a fresh build number, dev-signs, requests a presigned upload (`RequestDevUpload`), PUTs the image, calls `QueueDevOffer` (which nudges the board), then polls `GetBoardFirmwareStatus` and prints build + result. Board must have dev-update mode on. Env and flags: see README.md "Dev over-the-air update".
 
 ## Reset lifecycle
 

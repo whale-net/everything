@@ -1590,10 +1590,11 @@ func (r *Repository) GetRegionTree(ctx context.Context, rootRegionID int64) ([]R
 
 // DevOfferInput is a dev firmware offer to queue for one board.
 type DevOfferInput struct {
-	Build    int64
-	SHA256   string
-	Size     int64
-	Location string
+	Build     int64
+	SHA256    string
+	Size      int64
+	Location  string
+	GitCommit string // empty when the uploader did not report one
 }
 
 // FirmwareStatusRow is a board's most recent firmware report.
@@ -1621,9 +1622,9 @@ func (r *Repository) QueueDevOffer(ctx context.Context, boardID, queuedByUserID 
 		return time.Time{}, fmt.Errorf("supersede offer for board %d: %w", boardID, err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO firmware_offer
-		(board_id, channel, build_number, image_sha256, size_bytes, download_location, queued_by_leaflab_user_id, queued_at)
-		VALUES ($1, 'dev', $2, $3, $4, $5, $6, $7)`,
-		boardID, in.Build, in.SHA256, in.Size, in.Location, queuedByUserID, now); err != nil {
+		(board_id, channel, build_number, image_sha256, size_bytes, download_location, queued_by_leaflab_user_id, queued_at, git_commit)
+		VALUES ($1, 'dev', $2, $3, $4, $5, $6, $7, NULLIF($8, ''))`,
+		boardID, in.Build, in.SHA256, in.Size, in.Location, queuedByUserID, now, in.GitCommit); err != nil {
 		return time.Time{}, fmt.Errorf("insert offer for board %d: %w", boardID, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
