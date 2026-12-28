@@ -45,11 +45,6 @@
       "source": "./krill/plugin/readonly"
     },
     {
-      "name": "krill-work",
-      "description": "Work-axis krill plugin: MCP access to krill's spec surface plus the milestone/delivery-axis tools and create_task, plus planner/worker/validator/system-validator/mergepush personas and plan/implement/validate skills forked from project-manager",
-      "source": "./krill/plugin/work"
-    },
-    {
       "name": "krill-data",
       "description": "Postgres MCP access (crystaldba postgres-mcp) to the krill database across tilt/dev/prod",
       "source": "./krill/plugin/data"

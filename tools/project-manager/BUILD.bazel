@@ -1,0 +1,9 @@
+# Checked by //krill/plugin:agent_tools_test.
+filegroup(
+    name = "mcp_manifests",
+    srcs = [
+        ".mcp.json",
+        "mcp_config.json",
+    ],
+    visibility = ["//krill/plugin:__pkg__"],
+)

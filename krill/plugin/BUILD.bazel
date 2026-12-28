@@ -21,7 +21,11 @@ go_test(
         "agent_tools_test.go",
         "manifest_test.go",
     ],
-    data = [":plugin_files"],
+    data = [
+        ":plugin_files",
+        "//:.claude-plugin/marketplace.json",
+        "//tools/project-manager:mcp_manifests",
+    ],
     deps = [
         "//krill/mcp/tools",
         "//krill/mcpurl",

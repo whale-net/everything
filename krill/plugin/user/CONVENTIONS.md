@@ -3,9 +3,10 @@
 Shared contract for the `krill` plugin's personas and skills. Fallback for
 mechanics not covered in a persona file itself.
 
-This is the only copy. Antigravity's skills (`.agents/skills/krill-*`) link to
-it: there, read `/krill:<skill>` as `/krill-<skill>` and `krill:<persona>` as
-`krill-<persona>`.
+This file and `agents/*.md` are the only copies. Antigravity's skills
+(`.agents/skills/krill-*`) link to them: there, read `/krill:<skill>` as
+`/krill-<skill>`, `krill:<persona>` as `krill-<persona>` and `SendMessage` as
+`send_message`, and ignore a persona file's `tools:` line.
 
 ## Known limitations
 

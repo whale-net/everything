@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -31,6 +32,9 @@ func manifestServers(t *testing.T, rel string) map[string]string {
 
 	urls := map[string]string{}
 	for name, server := range manifest.Servers {
+		if _, local := server["command"]; local {
+			continue
+		}
 		key := "serverUrl"
 		if filepath.Base(rel) == ".mcp.json" {
 			key = "url"
@@ -56,6 +60,35 @@ func TestManifests_OneConnectionAndOneVariable(t *testing.T) {
 		assert.Equal(t, map[string]string{"krill": envBase + path}, manifestServers(t, "krill/plugin/"+dir+"/.mcp.json"))
 		assert.Equal(t, map[string]string{"krill": prodBase + path}, manifestServers(t, "krill/plugin/"+dir+"/mcp_config.json"))
 	}
+}
+
+// Other plugins reach krill at the same address, with a filter.
+func TestManifests_ProjectManagerUsesTheSameAddress(t *testing.T) {
+	const query = "/mcp?mode=readonly"
+	assert.Equal(t, map[string]string{"krill": envBase + query}, manifestServers(t, "tools/project-manager/.mcp.json"))
+	assert.Equal(t, map[string]string{"krill": prodBase + query}, manifestServers(t, "tools/project-manager/mcp_config.json"))
+	assert.Subset(t, servedTools(t, "mode=readonly"), []string{"get_milestone", "get_product_slice"})
+}
+
+// .agents/plugins.json, the Antigravity listing, is outside Bazel (.bazelignore).
+func TestMarketplace_OffersOnlyTheCurrentKrillPlugins(t *testing.T) {
+	raw, err := os.ReadFile(repoFile(t, ".claude-plugin/marketplace.json"))
+	require.NoError(t, err)
+	var marketplace struct {
+		Plugins []struct{ Name, Source string }
+	}
+	require.NoError(t, json.Unmarshal(raw, &marketplace))
+	offered := map[string]string{}
+	for _, p := range marketplace.Plugins {
+		if strings.HasPrefix(p.Name, "krill") || strings.HasPrefix(p.Source, "./krill/") {
+			offered[p.Name] = p.Source
+		}
+	}
+	assert.Equal(t, map[string]string{
+		"krill":          "./krill/plugin/user",
+		"krill-readonly": "./krill/plugin/readonly",
+		"krill-data":     "./krill/plugin/data",
+	}, offered)
 }
 
 func TestReadonlyPlugin_IsOnlyManifestsAndOffersNoWrite(t *testing.T) {

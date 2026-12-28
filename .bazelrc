@@ -8,7 +8,7 @@ build:fast --jobs=auto
 # Uses try-import to conditionally load remote cache config if available
 try-import %workspace%/.bazelrc.remote
 
-# Per-checkout overrides (optional, git-ignored). krill-work's implement
+# Per-checkout overrides (optional, git-ignored). The krill plugin's implement
 # skill writes one into each task worktree to cap --jobs and server idle time.
 try-import %workspace%/.bazelrc.local
 

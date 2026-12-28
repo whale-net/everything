@@ -8,6 +8,7 @@ exports_files([
     "uv.lock",
     "MODULE.bazel",
     "MODULE.bazel.lock",
+    ".claude-plugin/marketplace.json",
 ])
 
 

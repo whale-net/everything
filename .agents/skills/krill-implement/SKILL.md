@@ -1,6 +1,6 @@
 ---
 name: krill-implement
-description: Runs the swimlane execution phase of a krill-work plan — orchestrates worker and validator personas in parallel batches, via per-task branches created in dedicated worktrees, over ready krill Tasks from planner's manifest until every task reaches Done, then hands each batch's push/PR integration and continuous trunk-merge off to a mergepush subagent. Requires a krill Milestone with the tasks /krill-plan created; with none, it stops and says to cut the milestone first.
+description: Runs the swimlane execution phase of a krill plan — orchestrates worker and validator personas in parallel batches, via per-task branches created in dedicated worktrees, over ready krill Tasks from planner's manifest until every task reaches Done, then hands each batch's push/PR integration and continuous trunk-merge off to a mergepush subagent. Requires a krill Milestone with the tasks /krill-plan created; with none, it stops and says to cut the milestone first.
 ---
 
 # krill-implement
@@ -61,7 +61,7 @@ Define once per conversation via `define_subagent`:
    rejects it as unknown or expired); `git config rerere.enabled true`,
    `git config remote.pushDefault origin`, `git fetch origin main`. Set
    `<state>` to `$(git rev-parse --path-format=absolute
-   --git-common-dir)/krill-work/<milestone-id>` and `mkdir -p` it.
+   --git-common-dir)/krill/<milestone-id>` and `mkdir -p` it.
    **Resume from it:** if `<state>/ledger.tsv` exists, its last line per
    task (`task`, `branch`, `worktree`, `PR`, `state`, time) is where a
    previous run left off — read it instead of rebuilding from `gh`, then

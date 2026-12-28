@@ -1,6 +1,6 @@
 ---
 name: krill-validate
-description: Runs whole-system validation for a krill-work plan — dispatches system-validator to exercise the merged result in Tilt against the FeatureSet's Requirements (read live from krill), then routes any findings to planner for follow-up tasks. Takes a krill Milestone id; with none, it stops and says to cut the milestone first.
+description: Runs whole-system validation for a krill plan — dispatches system-validator to exercise the merged result in Tilt against the FeatureSet's Requirements (read live from krill), then routes any findings to planner for follow-up tasks. Takes a krill Milestone id; with none, it stops and says to cut the milestone first.
 ---
 
 # krill-validate
