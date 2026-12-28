@@ -621,6 +621,8 @@ Pure-Go unit tests cover, no database required, run via
   records.
 - `resource_binding_test.go` — sign-in with `Binding` set, and that the
   `resource` parameter changes nothing without it.
+- `resource_query_test.go` — a POST whose URL query names a resource is refused
+  with `Binding` set and unaffected without it.
 
 Integration tests against a real Postgres (`//go:build integration`, using
 `//libs/go/dbtest`) cover what pure-Go tests cannot:

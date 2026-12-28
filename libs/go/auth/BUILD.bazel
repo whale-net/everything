@@ -52,6 +52,7 @@ go_test(
         "provider_test.go",
         "resolver_test.go",
         "resource_binding_test.go",
+        "resource_query_test.go",
         "selfserve_test.go",
         "token_test.go",
         "verify_test.go",
