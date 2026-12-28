@@ -8,6 +8,7 @@ go_library(
     srcs = [
         "auth.go",
         "main.go",
+        "query_buckets.go",
         "repository.go",
         "server.go",
     ],
@@ -49,6 +50,7 @@ go_test(
     srcs = [
         "auth_test.go",
         "history_test.go",
+        "query_buckets_test.go",
         "secrets_test.go",
         "server_enrolment_test.go",
         "server_firmware_test.go",

@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	_ "time/tzdata"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/libs/go/db"
 	"github.com/whale-net/everything/libs/go/grpcauth"
