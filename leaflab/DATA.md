@@ -50,6 +50,15 @@ erDiagram
         timestamptz valid_to
     }
 
+    sensor_measure_history {
+        bigserial   history_id PK
+        bigint      sensor_id FK
+        bigint      sensor_type_id FK
+        varchar     unit
+        timestamptz valid_from
+        timestamptz valid_to
+    }
+
     region {
         bigserial   region_id PK
         bigint      parent_region_id FK
@@ -204,6 +213,7 @@ erDiagram
     region           |o--o{ region               : "parent of"
     sensor           ||--o{ sensor_name_history   : "name history"
     sensor           ||--o{ sensor_hw_history    : "wiring history"
+    sensor           ||--o{ sensor_measure_history : "unit and type history"
     sensor           ||--o{ sensor_region_history: "location history"
     region           ||--o{ sensor_region_history: "hosts"
     sensor           ||--o{ sensor_reading       : "produces"
@@ -489,6 +499,7 @@ SCD2 tables in this schema:
 | `sensor_name_history` | Sensor logical name |
 | `sensor_region_history` | Sensor region assignment |
 | `sensor_hw_history` | Sensor I2C address + mux path |
+| `sensor_measure_history` | Sensor unit + sensor type (`sensor.unit`, `sensor.sensor_type_id`); maintained by trigger on `sensor` |
 | `board_owner_history` | Board ownership (`leaflab_user_id`) |
 | `leaflab_user_role` | leaflab-local role grants (e.g. `'admin'`) -- not OIDC-derived |
 | `region_parent_history` | Region hierarchy position (`parent_region_id`; `NULL` = top-level) |
