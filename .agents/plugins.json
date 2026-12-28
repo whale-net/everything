@@ -16,6 +16,9 @@
       "path": "krill/plugin/user"
     },
     {
+      "path": "krill/plugin/readonly"
+    },
+    {
       "path": "krill/plugin/work"
     }
   ]

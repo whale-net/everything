@@ -40,6 +40,11 @@
       "source": "./krill/plugin/user"
     },
     {
+      "name": "krill-readonly",
+      "description": "Read-only access to krill: the tools of /mcp?mode=readonly and nothing else",
+      "source": "./krill/plugin/readonly"
+    },
+    {
       "name": "krill-work",
       "description": "Work-axis krill plugin: MCP access to krill's spec surface plus the milestone/delivery-axis tools and create_task, plus planner/worker/validator/system-validator/mergepush personas and plan/implement/validate skills forked from project-manager",
       "source": "./krill/plugin/work"

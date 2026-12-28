@@ -6,6 +6,7 @@ filegroup(
     name = "plugin_files",
     srcs = glob([
         "data/**",
+        "readonly/**",
         "user/**",
     ]),
     visibility = ["//visibility:public"],

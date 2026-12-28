@@ -2,6 +2,7 @@ package plugin_test
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -49,9 +50,28 @@ func manifestServers(t *testing.T, rel string) map[string]string {
 // Antigravity does not, so its manifest names prod.
 func TestManifests_OneConnectionAndOneVariable(t *testing.T) {
 	for dir, path := range map[string]string{
-		"user": "/mcp",
+		"user":     "/mcp",
+		"readonly": "/mcp?mode=readonly",
 	} {
 		assert.Equal(t, map[string]string{"krill": envBase + path}, manifestServers(t, "krill/plugin/"+dir+"/.mcp.json"))
 		assert.Equal(t, map[string]string{"krill": prodBase + path}, manifestServers(t, "krill/plugin/"+dir+"/mcp_config.json"))
 	}
+}
+
+func TestReadonlyPlugin_IsOnlyManifestsAndOffersNoWrite(t *testing.T) {
+	root := filepath.Join(pluginRoot(t), "readonly")
+	var files []string
+	require.NoError(t, filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel(root, path)
+			files = append(files, rel)
+		}
+		return err
+	}))
+	assert.ElementsMatch(t, []string{".claude-plugin/plugin.json", ".mcp.json", "mcp_config.json", "plugin.json"}, files)
+
+	offered := servedTools(t, "mode=readonly")
+	assert.Contains(t, offered, "get_product_slice")
+	assert.NotContains(t, offered, "init_session", "nothing it offers needs a krill session")
+	assert.NotContains(t, offered, "create_task")
 }
