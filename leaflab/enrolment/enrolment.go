@@ -199,6 +199,29 @@ func RecordFailure(ctx context.Context, db DB, id int64, now time.Time) error {
 	return nil
 }
 
+// ConsumedBy returns who issued an already used code. ok is false if the code
+// was never consumed.
+func ConsumedBy(ctx context.Context, db DB, code string) (issuerUserID int64, ok bool, err error) {
+	lookup, stored := hashes(Normalize(code))
+	if lookup == "" {
+		return 0, false, nil
+	}
+	rows, err := db.Query(ctx, `
+		SELECT issuer_leaflab_user_id FROM enrolment_code
+		WHERE code_hash = $1 AND consumed_at IS NOT NULL`, stored)
+	if err != nil {
+		return 0, false, fmt.Errorf("look up used enrolment code: %w", err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		if err := rows.Scan(&issuerUserID); err != nil {
+			return 0, false, fmt.Errorf("scan used enrolment code: %w", err)
+		}
+		ok = true
+	}
+	return issuerUserID, ok, rows.Err()
+}
+
 // Consume marks the code used. It returns ErrInvalidCode if another enrolment
 // consumed (or the lockout/expiry closed) it first, making each code single
 // use even under concurrent enrolments.

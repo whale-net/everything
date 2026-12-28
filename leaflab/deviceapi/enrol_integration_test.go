@@ -96,6 +96,13 @@ func TestEnrol_Integration(t *testing.T) {
 		// code is single use
 		status, _ = post(t, h, "dev-new2", code, "x")
 		assert.Equal(t, 403, status)
+		// a board that lost the reply repeats the same request
+		status, body = post(t, h, "dev-new", code, "cred-new-secret")
+		assert.Equal(t, 200, status, body)
+		_, total = credHashes(t, pool, bid)
+		assert.Equal(t, 1, total, "repeat writes nothing")
+		status, _ = post(t, h, "dev-new", code, "other-cred")
+		assert.Equal(t, 403, status)
 	})
 
 	t.Run("board with no owner is claimed, history stays on board", func(t *testing.T) {
