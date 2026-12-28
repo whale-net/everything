@@ -300,6 +300,7 @@ go_test(
         # the task detail's document is checked against the one get_task
         # embeds rather than against a re-statement of it.
         "//krill/work",
+        "//libs/go/auth/authtest",
         "//libs/go/htmxauth",
         "//libs/go/htmxui",
         "@com_github_a_h_templ//:templ",

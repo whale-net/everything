@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,9 +33,45 @@ func credentialRowPath(id string) string {
 	return credentialsPath + "/" + id
 }
 
+// liveCredentials is identity's usable credentials from both stores, newest
+// first. An unbound one has an empty Resource.
+func (app *App) liveCredentials(ctx context.Context, identity string, now time.Time) ([]auth.BoundCredential, error) {
+	unbound, err := app.credentials.List(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
+	creds, err := app.boundCredentials.List(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range unbound {
+		creds = append(creds, auth.BoundCredential{Credential: c})
+	}
+	creds = slices.DeleteFunc(creds, func(c auth.BoundCredential) bool {
+		return c.RevokedAt != nil || (c.ExpiresAt != nil && !c.ExpiresAt.After(now))
+	})
+	slices.SortStableFunc(creds, func(a, b auth.BoundCredential) int {
+		return b.CreatedAt.Compare(a.CreatedAt)
+	})
+	return creds, nil
+}
+
+// credentialLabel is the name shown for a credential. A nameless one of unknown
+// origin predates origin recording, when nearly all came from signing in.
+func credentialLabel(c auth.BoundCredential) string {
+	switch {
+	case c.Name != "":
+		return c.Name
+	case c.Origin == auth.OriginSignIn, c.Origin == "":
+		return "Sign-in"
+	default:
+		return "Unnamed"
+	}
+}
+
 // credentialsData lists the caller's live credentials, newest first. Revoked
-// ones are dropped because the table has no status column; list errors render
-// inline.
+// and expired ones are dropped because the table has no status column; list
+// errors render inline.
 func (app *App) credentialsData(r *http.Request) pages.CredentialsData {
 	return app.credentialsDataConfirming(r, "")
 }
@@ -53,20 +91,18 @@ func (app *App) credentialsDataConfirming(r *http.Request, confirming string) pa
 		d.Error = "Could not resolve your identity; sign in again."
 		return d
 	}
-	creds, err := app.credentials.List(r.Context(), identity)
+	creds, err := app.liveCredentials(r.Context(), identity, now)
 	if err != nil {
 		slog.Error("list credentials failed", "error", err)
 		d.Error = "Could not load credentials."
 		return d
 	}
 	for _, c := range creds {
-		if c.RevokedAt != nil {
-			continue
-		}
 		id := c.ID.String()
 		row := pages.CredentialRow{
 			ID:                id,
-			Name:              c.Name,
+			Name:              credentialLabel(c),
+			URL:               c.Resource,
 			CreatedRelative:   relativeTime(c.CreatedAt, now),
 			CreatedExact:      c.CreatedAt.UTC().Format(time.RFC3339),
 			RevokeAction:      credentialRevokePath(id),
@@ -240,13 +276,26 @@ func (app *App) handleRevokeCredential(w http.ResponseWriter, r *http.Request) {
 	// Read the name before the write removes the row; a foreign or revoked id
 	// yields no name and so no confirmation.
 	name := app.credentialRowName(r, id.String())
-	err = app.credentials.Revoke(r.Context(), id, identity)
-	if err != nil {
+	if err := app.revokeCredential(r.Context(), id, identity); err != nil {
 		slog.Error("revoke credential failed", "error", err)
 		app.renderRevokeOutcome(w, r, "Could not revoke the credential.", "")
 		return
 	}
 	app.renderRevokeOutcome(w, r, "", name)
+}
+
+// revokeCredential revokes id in the store that holds it. The store is chosen
+// by looking id up among identity's own bound credentials; both stores ignore
+// an id identity does not own.
+func (app *App) revokeCredential(ctx context.Context, id uuid.UUID, identity string) error {
+	bound, err := app.boundCredentials.List(ctx, identity)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(bound, func(c auth.BoundCredential) bool { return c.ID == id }) {
+		return app.boundCredentials.Revoke(ctx, id, identity)
+	}
+	return app.credentials.Revoke(ctx, id, identity)
 }
 
 // credentialRowName returns the credential's name if the caller holds it live,

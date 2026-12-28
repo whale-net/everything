@@ -25,7 +25,7 @@ shell pages and none may ever be wrapped in `components.Shell`:**
 |---|---|
 | `/login`, `/auth/login`, `/auth/callback`, `/logout` | The sign-in flow itself; it has to render before there is a signed-in user to put in the chrome. |
 | `/authorize`, `/token`, `/register`, both discovery documents | Reachable before any credential exists. |
-| `POST`/`GET` `/credentials`, `DELETE` `/credentials/{id}` | `MountSelfServe`'s **JSON** self-serve API, not a page. The credentials *page* (`/account/credentials`) is htmx and talks to the same `auth.CredentialStore` directly (`credentials_page.go`), not to this API. |
+| `POST`/`GET` `/credentials`, `DELETE` `/credentials/{id}` | `MountSelfServe`'s **JSON** self-serve API, not a page. The credentials *page* (`/account/credentials`) is htmx and talks to the credential stores directly (see "The credentials page"), not to this API. |
 | `/healthz` | JSON. |
 | `/favicon.ico` | A static asset, unauthenticated on purpose. |
 
@@ -563,6 +563,34 @@ in sync. `krill/ui/components/status.go` is a `.go` rather than a
 
 `libs/go/htmxui`'s own `templ_library` carries a `# keep` marker so
 gazelle does not collapse it. The app-level ones do not.
+
+## The credentials page
+
+`/account/credentials` (`credentials_page.go`) lists the caller's live MCP
+credentials from two stores in one table, newest first:
+
+- `auth.NamedCredentialStore` (`mcp_credential`): credentials not tied to a URL,
+  shown as "Unbound". The create form mints here; the result works on the
+  original mounts, not at `/mcp`.
+- `auth.BoundCredentialStore` (`mcp_bound_credential`): credentials that work
+  for exactly one `/mcp` URL, shown in full with its filters. This binary only
+  lists and revokes them. Sign-in does not issue them yet.
+
+Revoked and expired rows are left out. The Name column shows the chosen name,
+"Sign-in" for a nameless credential made by signing in, or "Unnamed" for one
+made through the JSON self-serve API. A nameless row with no recorded origin
+shows as "Sign-in". Revoke finds the row among the caller's own to pick the
+store.
+
+If `ui` starts before migration `040_mcp_bound_credential` is applied, it logs a
+WARNING for each missing piece and keeps working:
+
+- **`mcp_bound_credential` missing:** the page lists unbound credentials and
+  looks for the table again on each request.
+- **`mcp_credential.origin` missing:** sign-in and minting work, but do not
+  record an origin until `ui` restarts. The column is looked for only at boot,
+  so restart `ui` after rolling the migration back too: with the column gone,
+  sign-in and this page fail until it does.
 
 ## Product-scoped URLs
 

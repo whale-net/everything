@@ -191,7 +191,9 @@ that sign-in. It reads no variable the nav shell does not already read.
 It shares `PG_DATABASE_URL` with `api`/`mcp` (its own `ui_sessions` table,
 migration `007_ui_sessions`, plus the same `mcp_credential`/
 `mcp_oauth_client`/`mcp_auth_code` tables `mcp` verifies against,
-migration `006_mcpauth_credential`).
+migration `006_mcpauth_credential`). Its credentials page also reads migration
+`040_mcp_bound_credential`; `krill/ui/README.md` "The credentials page" says
+what happens when that is not applied yet.
 
 | Variable | Default | Description |
 |----------|---------|--------------|

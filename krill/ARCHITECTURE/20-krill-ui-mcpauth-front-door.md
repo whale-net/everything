@@ -56,5 +56,6 @@ krill binary constructs either store yet, so none can issue a bound token.
   `mcp_auth_code`. The down migration drops the bound tables without copying
   their rows: rolling back may end a bound token, never unbind it.
 
-The same migration adds a nullable `mcp_credential.origin`, for recording how a
-credential was created. No krill binary writes it yet; NULL means unknown.
+The same migration adds a nullable `mcp_credential.origin`, in which `krill/ui`
+records how a credential was created; NULL means unknown. `krill/ui` also lists
+and revokes bound credentials on its credentials page (`krill/ui/README.md`).
