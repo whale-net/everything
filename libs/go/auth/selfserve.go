@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/google/uuid"
 )
@@ -17,6 +18,8 @@ import (
 // the same CallerResolver (ProviderConfig.Resolver) /authorize already
 // uses — a self-serve mint is not a second credential lifecycle, just a
 // second, script-friendly way to reach the one this package already has.
+// With ProviderConfig.Binding set, listing and revoking also cover the
+// caller's URL-bound credentials; minting stays unbound.
 //
 // Unlike /authorize, an unresolved caller here gets a plain 401, never a
 // SignInURL redirect — this is a JSON API a script or fetch() call hits
@@ -48,6 +51,9 @@ type credentialResponse struct {
 	CreatedAt  string  `json:"created_at"`
 	LastUsedAt *string `json:"last_used_at,omitempty"`
 	RevokedAt  *string `json:"revoked_at,omitempty"`
+
+	// Resource is the one URL a bound credential works for.
+	Resource string `json:"resource,omitempty"`
 }
 
 // mintResponse is POST /credentials' success body: the raw token, shown
@@ -135,7 +141,8 @@ type listCredentialsResponse struct {
 // handleListCredentials serves GET /credentials: every credential (live
 // and revoked) the resolved caller has ever minted, most recent first.
 // Never renders a raw token or a token_hash — once a credential is minted,
-// this is the only way to see it again, and it is metadata-only.
+// this is the only way to see it again, and it is metadata-only. With
+// ProviderConfig.Binding set it includes bound credentials.
 func (p *Provider) handleListCredentials(w http.ResponseWriter, r *http.Request) {
 	identity, ok := p.resolveSelfServeCaller(w, r)
 	if !ok {
@@ -148,9 +155,25 @@ func (p *Provider) handleListCredentials(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	resp := listCredentialsResponse{Credentials: []credentialResponse{}}
+	rows := make([]BoundCredential, 0, len(creds))
 	for _, c := range creds {
-		resp.Credentials = append(resp.Credentials, toCredentialResponse(c))
+		rows = append(rows, BoundCredential{Credential: c})
+	}
+	if p.cfg.Binding != nil {
+		bound, err := p.cfg.Binding.Credentials.List(r.Context(), identity)
+		if err != nil {
+			writeSelfServeError(w, http.StatusInternalServerError, "list_failed")
+			return
+		}
+		rows = append(rows, bound...)
+		slices.SortStableFunc(rows, func(a, b BoundCredential) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	}
+
+	resp := listCredentialsResponse{Credentials: []credentialResponse{}}
+	for _, c := range rows {
+		row := toCredentialResponse(c.Credential)
+		row.Resource = c.Resource
+		resp.Credentials = append(resp.Credentials, row)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -178,6 +201,13 @@ func (p *Provider) handleRevokeCredential(w http.ResponseWriter, r *http.Request
 	if err := p.cfg.Credentials.Revoke(r.Context(), id, identity); err != nil {
 		writeSelfServeError(w, http.StatusInternalServerError, "revoke_failed")
 		return
+	}
+	// The id is in at most one store; revoking in the other is a no-op.
+	if p.cfg.Binding != nil {
+		if err := p.cfg.Binding.Credentials.Revoke(r.Context(), id, identity); err != nil {
+			writeSelfServeError(w, http.StatusInternalServerError, "revoke_failed")
+			return
+		}
 	}
 
 	w.WriteHeader(http.StatusNoContent)

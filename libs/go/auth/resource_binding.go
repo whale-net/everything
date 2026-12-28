@@ -50,3 +50,32 @@ func (b *ResourceBinding) validate() error {
 	}
 	return nil
 }
+
+// resolve classifies a request's resource parameters. More than one is
+// invalid: a token is bound to a single URL.
+func (b *ResourceBinding) resolve(values []string) (kind ResourceKind, canonical string) {
+	if len(values) > 1 {
+		return ResourceInvalid, ""
+	}
+	if len(values) == 0 || values[0] == "" {
+		return ResourceUnbound, ""
+	}
+	switch kind, canonical = b.Classify(values[0]); {
+	case kind == ResourceBound && canonical != "":
+		return ResourceBound, canonical
+	case kind == ResourceUnbound:
+		return ResourceUnbound, ""
+	}
+	return ResourceInvalid, ""
+}
+
+// allowsExchange reports whether a code granted for granted ("" is unbound)
+// may be exchanged by a token request with these resource parameters.
+func (b *ResourceBinding) allowsExchange(granted string, values []string) bool {
+	kind, canonical := b.resolve(values)
+	if granted == "" {
+		return kind == ResourceUnbound
+	}
+	namesNone := kind == ResourceUnbound && (len(values) == 0 || values[0] == "")
+	return namesNone || (kind == ResourceBound && canonical == granted)
+}
