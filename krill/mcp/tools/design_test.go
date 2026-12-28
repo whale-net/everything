@@ -5,9 +5,8 @@
 // file krill/mcp/server/server_integration_test.go's own doc comment
 // points to for the design-session surface's end-to-end coverage, and
 // this task's Testing section's numbered criteria 2-8 (criterion 1 --
-// exactly six tools on /mcp/design, none on /mcp/spec -- is covered by
-// ../server/registry_tools_test.go's pure-Go negative test, which needs
-// no database at all since tool registration never queries).
+// exactly which tools the design and spec sets hold -- is covered by
+// catalog_test.go, which needs no database).
 //
 // Mirrors server_integration_test.go's seeding/HTTP/auth plumbing
 // (duplicated here, not imported: that file's helpers are unexported in
@@ -39,6 +38,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/whale-net/everything/krill/api/handlers"
+	"github.com/whale-net/everything/krill/mcp/mcptest"
 	"github.com/whale-net/everything/krill/mcp/server"
 	"github.com/whale-net/everything/krill/mcp/tools"
 	"github.com/whale-net/everything/krill/migrate/schema"
@@ -229,42 +229,21 @@ func TestMCPDesignSurface_EndToEnd(t *testing.T) {
 	designReg := server.NewRegistry(designSrv)
 	tools.RegisterDesignAll(designReg, entities, sessions, querier)
 
-	// workSrv/opsSrv exist only so server.NewDualAuthHTTPHandler's
-	// four-mount signature (issues #2719, #2867) is satisfied here, at
-	// /mcp/work and /mcp/ops, alongside specSrv/designSrv -- no tool is
-	// registered on either, and this file's own coverage stays scoped to
-	// /mcp/spec and /mcp/design.
-	workSrv := server.New()
-	opsSrv := server.New()
-
-	// Mirrors ../main.go's own construction order exactly: WhagentPersonaMiddleware
-	// added AFTER server.New() (which already wired PersonaMiddleware) so it
-	// runs BEFORE it -- see that middleware's own doc comment for the
-	// coexistence contract. Without this, every caller (whagent- or
-	// auth-authenticated) resolves PersonaSwarmOperator, and this file's
-	// "succeeds for whagent door" coverage (criterion 3) could never
-	// distinguish the two doors.
-	specSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-	designSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-	workSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-	opsSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-
-	handler := server.NewDualAuthHTTPHandler(specSrv, designSrv, workSrv, opsSrv, credentials, server.WhagentAuthConfig{
-		Verifier: verifier,
-		Audience: testWhagentAudience,
-	}, server.ResourceMetadataConfig{})
+	handler := mcptest.Handler(designSrv, credentials, verifier, testWhagentAudience)
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
-	designURL := ts.URL + "/mcp/design"
-	specURL := ts.URL + "/mcp/spec"
+	designURL := ts.URL
+	spec := httptest.NewServer(mcptest.Handler(specSrv, credentials, verifier, testWhagentAudience))
+	t.Cleanup(spec.Close)
+	specURL := spec.URL
 
 	humanToken := credentials.validToken
 	agentToken := mintWhagentToken(t, signer, "human-e2e-1")
 
-	// ── criterion 8: both front doors still work on /mcp/spec (regression) ──
+	// ── criterion 8: the spec tools answer a person and an agent ──
 
-	t.Run("both front doors still work on /mcp/spec after adding /mcp/design", func(t *testing.T) {
+	t.Run("the spec tools answer a person and an agent", func(t *testing.T) {
 		fsDoc, err := querier.GetFeatureSetSlice(ctx, featureSet.ID)
 		require.NoError(t, err)
 

@@ -228,7 +228,7 @@ var amendToolNames = map[string]struct {
 }
 
 // reparentFeatureToolName is registered by the same fan-out as the amends:
-// an amend refusal that names a verb the mount does not have is a dead end.
+// an amend refusal that names a verb the surface does not have is a dead end.
 const reparentFeatureToolName = "reparent_feature"
 
 func TestRegisterAmendAll_RegistersEverySpecAxisKind(t *testing.T) {

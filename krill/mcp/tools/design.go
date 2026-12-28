@@ -4,9 +4,8 @@
 // slice.Querier, mirroring krill/api/handlers' HTTP surface for the same
 // FR1-FR10 capability (design_session.go, revision_event.go, mediated.go,
 // open_questions.go, session_slice.go) rather than reimplementing it.
-// Registered on server's design-session mount (../server/transport.go's
-// designMountPath, "/mcp/design"), never on the FR5-FR8 spec mount
-// slice.go registers on -- see RegisterDesignAll's doc comment and
+// Registered on the design surface, never on the spec one slice.go
+// registers on -- see RegisterDesignAll's doc comment and
 // ../../ARCHITECTURE.md "The design-session MCP surface".
 //
 // LB7 applied literally, exactly like slice.go: no tool handler in this
@@ -292,10 +291,9 @@ type proposeEntitiesInput struct {
 //
 // Allow-listed to PersonaAgent and PersonaSwarmOperator (issue #2926):
 // PersonaAgent alone made this tool unreachable end-to-end from any
-// mcpauth-authenticated caller, including every krill-design subagent,
-// which share the parent session's mcpauth connection and can never
-// resolve PersonaAgent themselves (that persona is produced only by the
-// whagent-net front door, whagent_auth.go). FR9/FR10's actual mediation
+// person's sign-in, including every krill plugin subagent, which shares
+// the parent session's connection and can never resolve PersonaAgent (that
+// persona comes only from a whagent-net claim). FR9/FR10's actual mediation
 // guarantee -- "acting must differ from on-behalf-of" -- is unaffected:
 // it's enforced independently, against the resolved krill_session's own
 // Acting/OnBehalfOf identities, regardless of which persona is calling.

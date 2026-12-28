@@ -33,8 +33,7 @@ func newEndpointHarness(t *testing.T) *endpointHarness {
 	urls, err := mcpurl.New(endpointTestBase)
 	require.NoError(t, err)
 	h := &endpointHarness{store: authtest.NewBoundCredentialStore()}
-	original := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTeapot) })
-	h.handler = WithEndpoint(original, EndpointConfig{
+	h.handler = NewHandler(EndpointConfig{
 		Servers: func(f mcpurl.Filter) *mcp.Server {
 			h.served = append(h.served, f)
 			return New()
@@ -116,11 +115,20 @@ func TestEndpoint_RefusalsInOrder(t *testing.T) {
 	assert.Empty(t, h.served, "no refused request may reach the tools")
 }
 
-func TestEndpoint_OtherPathsStayWithTheOriginalHandler(t *testing.T) {
+func TestEndpoint_ServesNothingElse(t *testing.T) {
 	h := newEndpointHarness(t)
-	for _, target := range []string{"/healthz", "/mcp/spec", "/mcp/ops", "/mcp/", "/.well-known/oauth-protected-resource"} {
-		assert.Equal(t, http.StatusTeapot, h.do(httptest.NewRequest(http.MethodGet, target, nil)).Code, target)
+	assert.Equal(t, http.StatusOK, h.do(httptest.NewRequest(http.MethodGet, "/healthz", nil)).Code)
+
+	unfiltered := h.mint(t, "swarm_operator", endpointTestBase+"/mcp")
+	for _, path := range []string{"/mcp/spec", "/mcp/design", "/mcp/work", "/mcp/ops", "/mcp/", "/", "/.well-known/oauth-protected-resource"} {
+		// A credential bound to the very path asked for must not help either.
+		for _, token := range []string{"", "unknown", unfiltered, h.mint(t, "swarm_operator", endpointTestBase+path)} {
+			w := h.do(endpointListRequest(path, token))
+			assert.Equal(t, http.StatusNotFound, w.Code, path)
+			assert.Empty(t, w.Header().Get("WWW-Authenticate"), "%s must not ask for a sign-in", path)
+		}
 	}
+	assert.Empty(t, h.served)
 }
 
 func TestEndpointMetadata_CORSAndMethods(t *testing.T) {

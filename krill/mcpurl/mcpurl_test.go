@@ -139,7 +139,6 @@ func TestResolve_Unbound(t *testing.T) {
 	r := newTestResolver(t, testBase)
 	for _, resource := range []string{
 		"", testBase, testBase + "/", testBase + ":443", "HTTPS://KRILL-MCP.example.com/",
-		testBase + "/mcp/spec", testBase + "/mcp/design", testBase + "/mcp/work", testBase + "/mcp/ops",
 	} {
 		t.Run(resource, func(t *testing.T) {
 			got, err := r.Resolve(resource)
@@ -161,6 +160,7 @@ func TestResolve_Invalid(t *testing.T) {
 		testBase + "/mcp#frag",
 		testBase + "/mcp/spec#frag",
 		testBase + "#",
+		testBase + "/mcp/spec", testBase + "/mcp/design", testBase + "/mcp/work", testBase + "/mcp/ops",
 		"https://user@krill-mcp.example.com/mcp",
 		"https://user:pw@krill-mcp.example.com/mcp",
 		"https://@krill-mcp.example.com/mcp",
@@ -225,7 +225,7 @@ func TestResolve_BaseWithPathOwnsOnlyThatPath(t *testing.T) {
 	for resource, want := range map[string]Kind{
 		"https://example.com/krill":          KindUnbound,
 		"https://example.com/krill/":         KindUnbound,
-		"https://example.com/krill/mcp/spec": KindUnbound,
+		"https://example.com/krill/mcp/spec": KindInvalid,
 		"https://example.com/":               KindInvalid,
 		"https://example.com/mcp":            KindInvalid,
 		"https://example.com/krillx/mcp":     KindInvalid,

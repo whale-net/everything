@@ -2,7 +2,7 @@
 // (task_release.go, task_escalate.go, issue #2872's Testing section,
 // "MCP: a non-swarm_operator persona is refused on both tools"). Both
 // tools are registered via server.RegisterOpsWrite (registry.go, issue
-// #2867), which restricts the /mcp/ops mount to PersonaSwarmOperator
+// #2867), which restricts the ops tools to PersonaSwarmOperator
 // only; this file proves that restriction actually reaches these two
 // tools specifically, not merely the generic mechanism
 // (krill/mcp/server/registry_test.go already covers registerOpsGated
@@ -10,11 +10,11 @@
 //
 // This needs a real HTTP round trip (not the bare in-memory transport
 // registration_test.go files in this package use) because
-// WhagentPersonaMiddleware only ever resolves PersonaAgent -- the one
+// PersonaMiddleware resolves PersonaAgent -- the one
 // realistic non-operator persona a real caller can present today
 // (PersonaRequirementContributor has no code path yet, per auth.go's own
 // doc comment) -- from a genuinely verified whagent-net bearer token
-// carried over the wire, mirroring design_test.go's own dual-auth
+// carried over the wire, mirroring design_test.go's own
 // plumbing (duplicated here at the width this file needs, not imported:
 // that file is `//go:build integration`-gated and lives in a different
 // build). No Postgres is required: rejection happens in the registry gate
@@ -39,6 +39,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/whale-net/everything/krill/mcp/mcptest"
 	"github.com/whale-net/everything/krill/mcp/server"
 	"github.com/whale-net/everything/krill/mcp/tools"
 	"github.com/whale-net/everything/libs/go/auth"
@@ -80,7 +81,7 @@ const personaTestWhagentAudience = "https://krill-mcp.example.test"
 
 // personaTestBearerRoundTripper attaches a fixed bearer token to every
 // outgoing request -- the minimal client-side half of the
-// auth/whagent-net dual-auth handshake.
+// auth/whagent-net handshake.
 type personaTestBearerRoundTripper struct{ token string }
 
 func (rt personaTestBearerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -121,7 +122,7 @@ func personaTestTextOf(res *mcp.CallToolResult) string {
 // #2872's Testing section "MCP: a non-swarm_operator persona is refused
 // on both tools": a genuinely whagent-authenticated caller (PersonaAgent)
 // is rejected calling either release_task or escalate_task on the ops
-// mount with a "forbidden" error, and a genuinely auth-authenticated
+// surface with a "forbidden" error, and a genuinely auth-authenticated
 // caller (PersonaSwarmOperator) reaches past the persona gate (its own
 // distinct, non-persona rejection -- "required" from
 // requireKrillSession's empty-krill_session_id check -- proves the gate
@@ -138,36 +139,16 @@ func TestReleaseTaskAndEscalateTask_NonOperatorPersona_Refused(t *testing.T) {
 	verifier, err := whagent.NewVerifierFromKey(pub, "https://whagent.example.test")
 	require.NoError(t, err)
 
-	// specSrv/designSrv/workSrv exist only so NewDualAuthHTTPHandler's
-	// four-mount signature is satisfied -- no tool is registered on any of
-	// them, and this file's own coverage stays scoped to /mcp/ops,
-	// mirroring design_test.go's own "opsSrv exists only so..." precedent
-	// inverted.
-	specSrv := server.New()
-	designSrv := server.New()
-	workSrv := server.New()
-
 	opsSrv := server.New()
 	opsReg := server.NewRegistry(opsSrv)
 	tools.RegisterReleaseTask(opsReg, nil, nil, nil)
 	tools.RegisterEscalateTask(opsReg, nil, nil, nil)
 
-	// Mirrors main.go's own construction order: WhagentPersonaMiddleware
-	// added AFTER server.New() (which already wired PersonaMiddleware) so
-	// it runs BEFORE it.
-	specSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-	designSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-	workSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-	opsSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-
-	handler := server.NewDualAuthHTTPHandler(specSrv, designSrv, workSrv, opsSrv, credentials, server.WhagentAuthConfig{
-		Verifier: verifier,
-		Audience: personaTestWhagentAudience,
-	}, server.ResourceMetadataConfig{})
+	handler := mcptest.Handler(opsSrv, credentials, verifier, personaTestWhagentAudience)
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
-	opsURL := ts.URL + "/mcp/ops"
+	opsURL := ts.URL
 
 	agentToken, err := signer.Mint(ctx, whagent.MintRequest{
 		Subject:       "human-1",
@@ -188,7 +169,7 @@ func TestReleaseTaskAndEscalateTask_NonOperatorPersona_Refused(t *testing.T) {
 				Arguments: map[string]any{"krill_session_id": uuid.New().String(), "task_id": uuid.New().String()},
 			})
 			require.NoError(t, err, "a rejected call is a tool error, not a protocol error")
-			assert.True(t, res.IsError, "PersonaAgent must never be allowed to call %s -- the /mcp/ops mount is PersonaSwarmOperator-only", toolName)
+			assert.True(t, res.IsError, "PersonaAgent must never be allowed to call %s -- the ops tools are PersonaSwarmOperator-only", toolName)
 			assert.Contains(t, personaTestTextOf(res), "forbidden")
 		})
 

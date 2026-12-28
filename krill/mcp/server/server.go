@@ -1,13 +1,8 @@
-// Package server is `mcp`'s bootstrap for krill's FR10/NFR1 spec surface:
-// building the *mcp.Server every slice-query tool plugs into (../tools),
-// wiring the caller-persona middleware (auth.go/whagent_auth.go), and
-// exposing it over streamable HTTP (transport.go) at its own pre-filtered
-// mount point (`/mcp/spec`), following the two-front-door pattern already
-// shipped in `audience_score_system/mcp` and `whagent_net/mcp` (see
-// ../../ARCHITECTURE.md "The MCP spec surface (FR10/NFR1, issue #2494)").
-//
-// Every mount, and every server ../tools' Catalog builds, comes from New;
-// which tools each one offers is decided by the bundles in ../tools.
+// Package server builds krill's MCP server: the *mcp.Server that ../tools
+// registers onto, the persona check every call passes (auth.go), the
+// registration functions that apply it per tool (registry.go), and the
+// filtered HTTP endpoint (endpoint.go). See
+// ../../ARCHITECTURE/38-filtered-mcp-endpoint.md.
 package server
 
 import (
@@ -20,20 +15,8 @@ var Implementation = &mcp.Implementation{
 	Version: "0.1.0",
 }
 
-// New builds the mcp.Server every krill spec-slice tool plugs into, with
-// PersonaMiddleware (auth.go) wired to resolve every caller -- whichever
-// front door authenticated it -- to a Persona before any tool handler
-// runs. main.go additionally mounts WhagentPersonaMiddleware
-// (whagent_auth.go) OUTSIDE this call (i.e. so it executes BEFORE
-// PersonaMiddleware) when the agent front door is configured -- see that
-// middleware's doc comment for the coexistence contract, mirroring
-// audience_score_system/mcp/server.New's own construction order exactly.
-//
-// Holds no state of its own: every tool handler this server dispatches to
-// receives a *slice.Querier directly (../tools' RegisterXxx functions),
-// never a package-level or server-held reference -- there is nothing here
-// that varies per request/session (statelessness mirrors
-// audience_score_system/mcp/server.New's own doc comment).
+// New builds an mcp.Server that resolves every caller to a Persona before any
+// tool handler runs. ../tools' Catalog builds one per filter.
 func New() *mcp.Server {
 	srv := mcp.NewServer(Implementation, nil)
 	srv.AddReceivingMiddleware(PersonaMiddleware())

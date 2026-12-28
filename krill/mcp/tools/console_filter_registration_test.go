@@ -381,7 +381,7 @@ func (f *consoleCountTaskStore) CountConsoleOverview(_ context.Context, params s
 }
 
 // connectConsoleCountTools stands up every count tool on one registry
-// behind the real operator persona, exactly as mcp/main.go mounts them.
+// behind the real operator persona, exactly as RegisterOpsSurface adds them.
 func connectConsoleCountTools(t *testing.T, tasks store.TaskStore) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()

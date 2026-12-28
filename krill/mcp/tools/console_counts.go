@@ -1,7 +1,7 @@
 // This file (FR c4ab6c68) is the console count MCP surface: the twins of
-// krill/api/handlers/console_counts.go's count endpoints, mounted on the
-// same operator surface as the list tools they count (PersonaSwarmOperator
-// only, enforced by the mount -- see console.go's own doc comment).
+// krill/api/handlers/console_counts.go's count endpoints, registered on
+// the same operator surface as the list tools they count (PersonaSwarmOperator
+// only -- see console.go's own doc comment).
 //
 // Each count tool reuses its HTTP twin's exported wire types
 // (handlers.ConsoleCountWire, handlers.ConsoleOverviewWire) rather than

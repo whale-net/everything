@@ -39,6 +39,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/whale-net/everything/krill/mcp/mcptest"
 	"github.com/whale-net/everything/krill/mcp/server"
 	"github.com/whale-net/everything/krill/mcp/tools"
 	"github.com/whale-net/everything/krill/migrate/schema"
@@ -200,22 +201,11 @@ func TestMCPEntityCreateSurface_EndToEnd(t *testing.T) {
 	designReg := server.NewRegistry(designSrv)
 	tools.RegisterEntityCreateAll(designReg, sessions, entities.Products(), entities.FeatureSets(), entities.Decisions(), entities.Personas(), entities.NonGoals(), entities.Features(), entities.Requirements())
 
-	// Mirrors ../main.go's own construction order exactly (see
-	// milestone_test.go's identical comment): every entity-create write
-	// tool is registered for PersonaRequirementContributor/PersonaAgent/
-	// PersonaSwarmOperator (issue #2926), and PersonaRequirementContributor
-	// has no real front door yet -- both the whagent-net (PersonaAgent) and
-	// auth (PersonaSwarmOperator) doors can call these tools today.
-	designSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-
-	handler := server.NewDualAuthHTTPHandler(server.New(), designSrv, server.New(), server.New(), credentials, server.WhagentAuthConfig{
-		Verifier: verifier,
-		Audience: entityTestWhagentAudience,
-	}, server.ResourceMetadataConfig{})
+	handler := mcptest.Handler(designSrv, credentials, verifier, entityTestWhagentAudience)
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
-	designURL := ts.URL + "/mcp/design"
+	designURL := ts.URL
 	agentToken := mintEntityWhagentToken(t, signer, "human-e2e-1")
 	humanToken := credentials.validToken
 

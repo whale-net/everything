@@ -1,39 +1,9 @@
 //go:build integration
 
-// Real-Postgres + real-HTTP-transport MCP client coverage for krill's
-// FR10/NFR1 spec surface (issue #2494) -- the properties this package's
-// pure-Go suites (auth_test.go, whagent_auth_test.go, registry_test.go,
-// registry_tools_test.go) cannot prove without a genuine
-// caller-authenticated HTTP request and a genuine //krill/slice.Querier
-// result:
-//
-//   - an unauthenticated call is rejected before the MCP session even
-//     opens;
-//   - a human (OAuth2-shaped) identity through the auth front door
-//     resolves PersonaSwarmOperator and can call a spec-surface tool;
-//   - an agent identity through the whagent-net front door resolves
-//     PersonaAgent and can call every FR5-FR8 granularity;
-//   - each of the four tools' response is the exact same document
-//     //krill/slice's Querier produces for the same id -- schema_version
-//     intact, nothing reshaped (LB7) -- proven by comparing the tool
-//     call's StructuredContent against querier's own output run through
-//     the identical JSON encoding, not merely spot-checking a few fields.
-//
-// Also covers the operator surface (M5, issue #2867):
-// TestMCPOpsSurface_EndToEnd_SameCredentialPathPersonaGated proves
-// /mcp/ops is guarded by the same two-front-door credential path as
-// /mcp/spec and /mcp/design (transport.go's newMux), refuses an
-// unauthenticated request identically, and rejects a real, validly
-// authenticated PersonaAgent caller at the mount's own persona gate
-// (registry.go's registerOpsGated) while letting PersonaSwarmOperator
-// through.
-//
-// auth's CredentialStore here is a hand-rolled in-memory fake, not the
-// real Postgres-backed one: krill has not yet shipped its own
-// mcp_credential-shaped migration (see mcp/main.go's
-// rejectingCredentialStore doc comment for that interim gap) -- there is
-// no real table this test could preflight against. The whagent-net front
-// door has no such gap and is exercised against a real signed JWT here.
+// Seeding and client plumbing for this package's integration tests, plus what
+// needs a real database and a real caller but not the /mcp endpoint: the
+// slice tools return exactly the document krill/slice produces, and an agent
+// is refused the operator tools.
 //
 // See //libs/go/dbtest's README and krill/slice/query_integration_test.go
 // for the seeding pattern this file follows.
@@ -61,6 +31,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/whale-net/everything/krill/mcp/mcptest"
 	"github.com/whale-net/everything/krill/mcp/server"
 	"github.com/whale-net/everything/krill/mcp/tools"
 	"github.com/whale-net/everything/krill/migrate/schema"
@@ -137,7 +108,7 @@ func seedWorld(t *testing.T, ctx context.Context, entities *store.Store, scopeID
 	return world{Product: product, FeatureSet: featureSet, Feature: feature, Requirement: requirement, Decision: decision}
 }
 
-// ── fake auth.CredentialStore (no real migration to preflight against yet) ─
+// ── fake auth.CredentialStore ───────────────────────────────────────────────
 
 type fakeCredentialStore struct {
 	validToken string
@@ -195,17 +166,6 @@ func mintWhagentToken(t *testing.T, signer *whagent.Signer, sub string) string {
 
 // ── HTTP server + real MCP client plumbing ──────────────────────────────────
 
-type testServer struct {
-	url    string // /mcp/spec
-	opsURL string // /mcp/ops (issue #2867)
-}
-
-// opsProbeInput/opsProbeOutput/opsProbeHandler are a synthetic stand-in for
-// a real ops-mount tool -- issue #2867 ships the empty, authorized /mcp/ops
-// mount itself, with no operator verb or console query registered yet (see
-// registry.go's RegisterOpsRead/RegisterOpsWrite doc comments), so there is
-// no real ops tool this file could call to prove the mount's two-front-door
-// authentication and PersonaSwarmOperator authorization actually apply.
 type opsProbeInput struct{}
 type opsProbeOutput struct{}
 
@@ -213,61 +173,14 @@ func opsProbeHandler(context.Context, *mcp.CallToolRequest, opsProbeInput) (*mcp
 	return nil, opsProbeOutput{}, nil
 }
 
-func newTestDualAuthServer(t *testing.T, querier *slice.Querier, credentials auth.CredentialStore, verifier *whagent.Verifier) *testServer {
+// serveTools serves the tools register adds and returns the server's URL.
+func serveTools(t *testing.T, credentials auth.CredentialStore, verifier *whagent.Verifier, register func(*server.Registry)) string {
 	t.Helper()
-
-	specSrv := server.New()
-	specReg := server.NewRegistry(specSrv)
-	tools.RegisterAll(specReg, querier)
-
-	// This file's own coverage (its doc comment) is scoped to specMountPath
-	// -- the FR5-FR8 spec surface's two-front-door round trip. designSrv/
-	// workSrv below have no tool registered: they exist only so
-	// server.NewDualAuthHTTPHandler's four-mount signature (issues #2547,
-	// #2719, #2867) is satisfied here, at /mcp/design and /mcp/work,
-	// alongside specSrv. See krill/mcp/tools/design_test.go and this
-	// package's registry_tools_test.go (this task's Testing phase) for the
-	// design-session and work-axis surfaces' own coverage.
-	designSrv := server.New()
-	workSrv := server.New()
-
-	// opsSrv carries one synthetic tool (opsProbeHandler, gated by
-	// server.RegisterOpsRead) so this file's own ops-mount subtest below has
-	// something to actually call -- proving the same two-front-door
-	// authentication path applies at /mcp/ops as at /mcp/spec, and that
-	// PersonaSwarmOperator (resolved by the auth door) is let through
-	// while PersonaAgent (resolved by the whagent door) is rejected by the
-	// mount's own persona gate.
-	opsSrv := server.New()
-	opsReg := server.NewRegistry(opsSrv)
-	server.RegisterOpsRead(opsReg, &mcp.Tool{Name: "ops_probe"}, opsProbeHandler)
-
-	// mirrors mcp/main.go's real construction order: WhagentPersonaMiddleware
-	// mounted OUTSIDE (i.e. before) server.New's own PersonaMiddleware, on
-	// every mount, whenever the agent front door is configured -- without
-	// this, a whagent-routed call's non-empty TokenInfo.UserID would still
-	// satisfy PersonaMiddleware's own check and get resolved to
-	// PersonaSwarmOperator (auth.go), never PersonaAgent, silently making
-	// TestMCPOpsSurface_EndToEnd_SameCredentialPathPersonaGated's rejection
-	// case unable to fail the way it's meant to.
-	specSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-	designSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-	workSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-	opsSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-
-	handler := server.NewDualAuthHTTPHandler(specSrv, designSrv, workSrv, opsSrv, credentials, server.WhagentAuthConfig{
-		Verifier: verifier,
-		Audience: testWhagentAudience,
-	}, server.ResourceMetadataConfig{})
-	ts := httptest.NewServer(handler)
+	srv := server.New()
+	register(server.NewRegistry(srv))
+	ts := httptest.NewServer(mcptest.Handler(srv, credentials, verifier, testWhagentAudience))
 	t.Cleanup(ts.Close)
-
-	// transport.go's newMux mounts the guarded MCP handler at
-	// specMountPath ("/mcp/spec") and opsMountPath ("/mcp/ops") --
-	// unexported, duplicated here as literals since this file is package
-	// server_test -- not at the mux root, unlike audience_score_system's
-	// own testServer, which mounts at "/".
-	return &testServer{url: ts.URL + "/mcp/spec", opsURL: ts.URL + "/mcp/ops"}
+	return ts.URL
 }
 
 type bearerRoundTripper struct{ token string }
@@ -296,18 +209,6 @@ func connectTo(t *testing.T, endpoint, token string) (*mcp.ClientSession, error)
 	return cs, err
 }
 
-func (ts *testServer) connect(t *testing.T, token string) (*mcp.ClientSession, error) {
-	t.Helper()
-	return connectTo(t, ts.url, token)
-}
-
-// connectOps is (ts *testServer) connect's opsURL twin -- same bearer-token
-// plumbing, aimed at the ops mount instead of the spec mount.
-func (ts *testServer) connectOps(t *testing.T, token string) (*mcp.ClientSession, error) {
-	t.Helper()
-	return connectTo(t, ts.opsURL, token)
-}
-
 // sliceCallInput mirrors tools.sliceInput's wire shape (unexported in that
 // package) -- the one argument every FR5-FR8 tool takes.
 type sliceCallInput struct {
@@ -329,7 +230,7 @@ func asStructuredContent(t *testing.T, doc slice.Document) map[string]any {
 
 // ── the end-to-end test ──────────────────────────────────────────────────────
 
-func TestMCPSpecSurface_EndToEnd_BothFrontDoorsAndDocumentRoundTrip(t *testing.T) {
+func TestSliceTools_ReturnTheQueriersDocumentUnchanged(t *testing.T) {
 	ctx := context.Background()
 	entities, pool := newTestStore(t)
 	scopeID := createScope(t, ctx, pool, "whale-net/krill-mcp-e2e-test")
@@ -339,15 +240,15 @@ func TestMCPSpecSurface_EndToEnd_BothFrontDoorsAndDocumentRoundTrip(t *testing.T
 	credentials := fakeCredentialStore{validToken: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef01234567", identity: "swarm-operator-1"}
 	signer, verifier := newTestWhagentVerifier(t, "https://whagent.example.test")
 
-	ts := newTestDualAuthServer(t, querier, credentials, verifier)
+	specURL := serveTools(t, credentials, verifier, func(reg *server.Registry) { tools.RegisterAll(reg, querier) })
 
 	t.Run("unauthenticated call is rejected before the MCP session even opens", func(t *testing.T) {
-		_, err := ts.connect(t, "")
+		_, err := connectTo(t, specURL, "")
 		require.Error(t, err, "a request with no bearer token must be rejected at the HTTP layer, before any MCP session opens")
 	})
 
-	t.Run("human identity through the auth door resolves PersonaSwarmOperator and round-trips the feature-set slice", func(t *testing.T) {
-		cs, err := ts.connect(t, credentials.validToken)
+	t.Run("human identity resolves PersonaSwarmOperator and round-trips the feature-set slice", func(t *testing.T) {
+		cs, err := connectTo(t, specURL, credentials.validToken)
 		require.NoError(t, err)
 
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{
@@ -359,11 +260,11 @@ func TestMCPSpecSurface_EndToEnd_BothFrontDoorsAndDocumentRoundTrip(t *testing.T
 
 		expected, err := querier.GetFeatureSetSlice(ctx, w.FeatureSet.ID)
 		require.NoError(t, err)
-		assert.Equal(t, asStructuredContent(t, expected), res.StructuredContent, "the auth door's tool response must be byte-identical to the querier's own document (LB7) -- no second projection")
+		assert.Equal(t, asStructuredContent(t, expected), res.StructuredContent, "the tool response must be byte-identical to the querier's own document (LB7) -- no second projection")
 	})
 
-	t.Run("agent identity through the whagent door resolves PersonaAgent and round-trips all four granularities", func(t *testing.T) {
-		cs, err := ts.connect(t, mintWhagentToken(t, signer, "human-e2e-1"))
+	t.Run("agent identity resolves PersonaAgent and round-trips all four granularities", func(t *testing.T) {
+		cs, err := connectTo(t, specURL, mintWhagentToken(t, signer, "human-e2e-1"))
 		require.NoError(t, err)
 
 		callAndCompare := func(t *testing.T, toolName string, id uuid.UUID, expected slice.Document) {
@@ -399,63 +300,27 @@ func TestMCPSpecSurface_EndToEnd_BothFrontDoorsAndDocumentRoundTrip(t *testing.T
 	})
 
 	t.Run("an invalid auth credential is rejected and never resolves a persona", func(t *testing.T) {
-		_, err := ts.connect(t, "0000000000000000000000000000000000000000000000000000000000000000")
+		_, err := connectTo(t, specURL, "0000000000000000000000000000000000000000000000000000000000000000")
 		require.Error(t, err)
 	})
 }
 
-// TestMCPOpsSurface_EndToEnd_SameCredentialPathPersonaGated is issue
-// #2867's Testing section: "/mcp/ops is served and authenticated by the
-// same credential path the other two mounts use; an unauthenticated
-// request is refused identically." It reuses newTestDualAuthServer's
-// opsSrv (opsProbeHandler, registered via server.RegisterOpsRead) rather
-// than a real operator verb -- this task ships the empty, authorized
-// surface only (see registry.go's RegisterOpsRead/RegisterOpsWrite doc
-// comments) -- and proves three things the pure-Go suites cannot:
-//
-//   - an unauthenticated request against /mcp/ops is refused before the
-//     MCP session opens, exactly like /mcp/spec (same requireBearer/
-//     DualAuthHTTPHandler guard, transport.go's newMux);
-//   - the auth door's human identity, which resolves
-//     PersonaSwarmOperator (auth.go), can call the ops tool;
-//   - the whagent door's agent identity, which resolves PersonaAgent, is
-//     rejected -- not by the HTTP layer (the credential itself is valid,
-//     same as it is against /mcp/spec/design) but by registry.go's
-//     registerOpsGated persona check, proving the ops mount's
-//     authorization boundary is enforced on this real transport, not just
-//     in registry_test.go's in-memory-transport coverage.
-func TestMCPOpsSurface_EndToEnd_SameCredentialPathPersonaGated(t *testing.T) {
-	ctx := context.Background()
-	entities, pool := newTestStore(t)
-	scopeID := createScope(t, ctx, pool, "whale-net/krill-mcp-ops-e2e-test")
-	seedWorld(t, ctx, entities, scopeID)
-	querier := slice.NewQuerier(entities)
-
+// The caller's token is valid in both cases; only its persona differs.
+func TestOpsTools_AdmitAnOperatorAndRefuseAnAgent(t *testing.T) {
 	credentials := fakeCredentialStore{validToken: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd", identity: "swarm-operator-1"}
 	signer, verifier := newTestWhagentVerifier(t, "https://whagent.example.test")
-
-	ts := newTestDualAuthServer(t, querier, credentials, verifier)
-
-	t.Run("unauthenticated request against /mcp/ops is refused before the MCP session opens", func(t *testing.T) {
-		_, err := ts.connectOps(t, "")
-		require.Error(t, err, "a request with no bearer token must be rejected at the HTTP layer, before any MCP session opens -- identical to /mcp/spec")
+	opsURL := serveTools(t, credentials, verifier, func(reg *server.Registry) {
+		server.RegisterOpsRead(reg, &mcp.Tool{Name: "ops_probe"}, opsProbeHandler)
 	})
 
-	t.Run("PersonaSwarmOperator (auth door) can call an ops tool", func(t *testing.T) {
-		cs, err := ts.connectOps(t, credentials.validToken)
-		require.NoError(t, err, "the auth door must authenticate against /mcp/ops the same way it does against /mcp/spec")
-
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "ops_probe", Arguments: opsProbeInput{}})
+	for token, refused := range map[string]bool{
+		credentials.validToken:                         false,
+		mintWhagentToken(t, signer, "human-ops-e2e-1"): true,
+	} {
+		cs, err := connectTo(t, opsURL, token)
 		require.NoError(t, err)
-		assert.False(t, res.IsError, "PersonaSwarmOperator must be let through the ops mount's persona gate: %v", res.Content)
-	})
-
-	t.Run("PersonaAgent (whagent door) is rejected by the ops mount's persona gate", func(t *testing.T) {
-		cs, err := ts.connectOps(t, mintWhagentToken(t, signer, "human-ops-e2e-1"))
-		require.NoError(t, err, "the whagent door's credential itself is valid -- the same door accepted at /mcp/spec -- so the MCP session must still open")
-
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "ops_probe", Arguments: opsProbeInput{}})
-		require.NoError(t, err, "a rejected call is a tool error, not a protocol error")
-		assert.True(t, res.IsError, "PersonaAgent must be rejected by the ops mount's PersonaSwarmOperator-only gate (registry.go's registerOpsGated)")
-	})
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "ops_probe", Arguments: opsProbeInput{}})
+		require.NoError(t, err, "a refused call is a tool error, not a protocol error")
+		assert.Equal(t, refused, res.IsError, "%v", res.Content)
+	}
 }

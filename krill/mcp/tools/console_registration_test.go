@@ -6,7 +6,7 @@
 // transport technique, so it needs no Docker and is part of
 // `bazel test //...`. Both tools are registered on the same registry
 // (mirroring mcp/main.go's opsReg placement of both) -- this is the
-// operator-mount console-read pair list_open_notes joins.
+// operator-surface console-read pair list_open_notes joins.
 package tools_test
 
 import (

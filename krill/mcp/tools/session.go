@@ -32,7 +32,7 @@ type getScopeInput struct{}
 func RegisterInitSession(reg *server.Registry, sessions store.SessionStore, scopes store.ScopeStore) {
 	server.RegisterWrite(reg, &mcp.Tool{
 		Name: "init_session",
-		Description: "Mint a krill_session_id (FR3): the session id every other write tool on this mount requires as " +
+		Description: "Mint a krill_session_id (FR3): the session id every other write tool requires as " +
 			"input. Takes no arguments -- your identity and scope are derived server-side from your credential. " +
 			"Call this first -- every other write tool rejects a missing or unknown krill_session_id. " +
 			"The response also carries scope_id, the value list_products, list_tasks, and the ops console tools take as input.",

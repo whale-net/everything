@@ -4,7 +4,7 @@
 // holds the *pgxpool.Pool but never dials it at construction, and
 // mcp.AddTool registration never queries -- it only builds the tool's
 // schema and handler closure -- so no Postgres is required for this file,
-// mirroring krill/mcp/server/registry_tools_test.go's own package-doc
+// mirroring this package's sibling registration tests' own package-doc
 // comment for the identical reasoning. sessions is passed as a nil
 // store.SessionStore interface value for the same reason: registration
 // only closes over it, it never calls a method on it.

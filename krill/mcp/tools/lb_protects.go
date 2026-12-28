@@ -134,7 +134,7 @@ func RegisterListProtectingDecisions(reg *server.Registry, edges store.LBProtect
 	})
 }
 
-// RegisterLBProtectsAll registers the LB-protects tool group on the design mount.
+// RegisterLBProtectsAll registers the LB-protects tool group on the design surface.
 func RegisterLBProtectsAll(reg *server.Registry, sessions store.SessionStore, edges store.LBProtectsStore, decisions store.LoadBearingDecisionStore) {
 	RegisterAddLBProtects(reg, sessions, edges)
 	RegisterWithdrawLBProtects(reg, sessions, edges)

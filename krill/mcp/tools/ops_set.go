@@ -8,8 +8,7 @@ import (
 
 // RegisterOpsSurface registers the whole operator surface against reg: the
 // console queries, their counts, and the operator task actions. Every tool in
-// it admits only PersonaSwarmOperator. It backs both /mcp/ops and the
-// catalog's ops persona.
+// it admits only PersonaSwarmOperator. It is the catalog's ops persona.
 func RegisterOpsSurface(reg *server.Registry, entities *store.Store, sessions store.SessionStore, assembler *work.Assembler) {
 	tasks := entities.Tasks()
 

@@ -42,7 +42,7 @@ type resolveNonGoalInput struct {
 // listNonGoalPromotionsInput is list_non_goal_promotions's argument
 // schema. Like list_products and list_void_events, it takes scope_id
 // explicitly rather than deriving it from a session: it is a read, and
-// every read tool on this mount is ungated.
+// every read tool on this surface is ungated.
 type listNonGoalPromotionsInput struct {
 	ScopeID   string `json:"scope_id" jsonschema:"The scope to list Non-Goal promotions for, as a UUID string. Use init_session's scope_id, or list_products to discover one."`
 	ProductID string `json:"product_id,omitempty" jsonschema:"Narrow to one product. Omit for every product in the scope."`
@@ -107,7 +107,7 @@ func RegisterResolveNonGoal(reg *server.Registry, sessions store.SessionStore, r
 // current row, so the SCD2 table records only that `kind` changed -- not
 // that it changed by resolution rather than by a create that reused the id.
 // This is how a caller recovers that fact. Ungated, like every other read
-// on this mount.
+// on this surface.
 func RegisterListNonGoalPromotions(reg *server.Registry, resolve store.ResolveStore) {
 	server.RegisterRead(reg, &mcp.Tool{
 		Name: "list_non_goal_promotions",

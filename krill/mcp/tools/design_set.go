@@ -10,8 +10,8 @@ import (
 
 // RegisterDesignSurface registers the whole design surface against reg: spec
 // entities and their notes, design sessions, milestones and delivery, plus
-// reading, listing and abandoning tasks. It backs both /mcp/design and the
-// catalog's design persona.
+// reading, listing and abandoning tasks. It is the catalog's
+// design persona.
 func RegisterDesignSurface(reg *server.Registry, entities *store.Store, sessions store.SessionStore, assembler *work.Assembler, querier *slice.Querier) {
 	// Session and discovery: every write below needs a krill_session_id, and
 	// every product-scoped tool needs an id only discovery can supply.

@@ -12,8 +12,8 @@ import (
 	"github.com/whale-net/everything/krill/work"
 )
 
-// Catalog builds the MCP server for any /mcp filter from the same bundles the
-// original mounts use. It is safe for concurrent use.
+// Catalog builds the MCP server for any /mcp filter from one bundle
+// per persona. It is safe for concurrent use.
 type Catalog struct {
 	full     toolDeps
 	readOnly toolDeps

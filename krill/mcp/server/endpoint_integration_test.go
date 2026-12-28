@@ -40,10 +40,13 @@ const (
 	endpointSessionHdr = "Mcp-Session-Id"
 )
 
-var endpointMounts = []string{"spec", "design", "work", "ops"}
+// endpointPersonas are the filter's personas. Each was once a URL of its own,
+// /mcp/<persona>.
+var endpointPersonas = []string{"spec", "design", "work", "ops"}
 
 // endpointWorld is the MCP server as main.go wires it, on real Postgres and
-// real HTTP, with both credential stores and the whagent-net door.
+// real HTTP. The unbound store and the whagent-net signer make tokens that it
+// must refuse.
 type endpointWorld struct {
 	base     string // the public URL, which is also where the server listens
 	pool     *pgxpool.Pool
@@ -83,9 +86,7 @@ func newEndpointWorld(t *testing.T, configure ...func(*pgxpool.Config)) *endpoin
 	w.identity, err = identity.Encode(endpointHumanIss, endpointHumanSub)
 	require.NoError(t, err)
 
-	const whagentIssuer = "https://whagent.example.test"
-	signer, verifier := newTestWhagentVerifier(t, whagentIssuer)
-	w.signer = signer
+	w.signer, _ = newTestWhagentVerifier(t, "https://whagent.example.test")
 
 	sessions := store.NewSessionStore(pool)
 	querier := slice.NewQuerier(entities)
@@ -94,22 +95,10 @@ func newEndpointWorld(t *testing.T, configure ...func(*pgxpool.Config)) *endpoin
 	ts := httptest.NewUnstartedServer(nil)
 	w.base = "http://" + ts.Listener.Addr().String()
 
-	specSrv, designSrv, workSrv, opsSrv := server.New(), server.New(), server.New(), server.New()
-	tools.RegisterAll(server.NewRegistry(specSrv), querier)
-	tools.RegisterDesignSurface(server.NewRegistry(designSrv), entities, sessions, assembler, querier)
-	tools.RegisterWorkAll(server.NewRegistry(workSrv), entities, sessions, assembler, querier)
-	tools.RegisterOpsSurface(server.NewRegistry(opsSrv), entities, sessions, assembler)
-	for _, srv := range []*mcp.Server{specSrv, designSrv, workSrv, opsSrv} {
-		srv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-	}
-	original := server.NewDualAuthHTTPHandler(specSrv, designSrv, workSrv, opsSrv, w.unbound,
-		server.WhagentAuthConfig{Verifier: verifier, Audience: testWhagentAudience, Issuer: whagentIssuer},
-		server.ResourceMetadataConfig{Resource: w.base, AuthorizationServer: endpointIssuer})
-
 	urls, err := mcpurl.New(w.base)
 	require.NoError(t, err)
 	w.catalog = tools.NewCatalog(entities, sessions, assembler, querier)
-	ts.Config.Handler = mcpobs.NewHTTPHandler(server.WithEndpoint(original, server.EndpointConfig{
+	ts.Config.Handler = mcpobs.NewHTTPHandler(server.NewHandler(server.EndpointConfig{
 		Servers:             w.catalog.Server,
 		Credentials:         w.bound,
 		URLs:                urls,
@@ -217,17 +206,39 @@ func isPureRead(tool string) bool {
 	return false
 }
 
+// bundleToolNames lists the tools each persona's bundle registers.
+func bundleToolNames(t *testing.T, w *endpointWorld) map[string][]string {
+	t.Helper()
+	sessions, querier := store.NewSessionStore(w.pool), slice.NewQuerier(w.entities)
+	assembler := work.NewAssembler(w.entities.Tasks(), querier)
+	out := map[string][]string{}
+	for persona, register := range map[string]func(*server.Registry){
+		"spec":   func(reg *server.Registry) { tools.RegisterAll(reg, querier) },
+		"design": func(reg *server.Registry) { tools.RegisterDesignSurface(reg, w.entities, sessions, assembler, querier) },
+		"work":   func(reg *server.Registry) { tools.RegisterWorkAll(reg, w.entities, sessions, assembler, querier) },
+		"ops":    func(reg *server.Registry) { tools.RegisterOpsSurface(reg, w.entities, sessions, assembler) },
+	} {
+		srv := mcp.NewServer(server.Implementation, nil)
+		register(server.NewRegistry(srv))
+		serverTransport, clientTransport := mcp.NewInMemoryTransports()
+		_, err := srv.Connect(t.Context(), serverTransport, nil)
+		require.NoError(t, err)
+		cs, err := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0.0.1"}, nil).Connect(t.Context(), clientTransport, nil)
+		require.NoError(t, err)
+		out[persona] = endpointToolNames(t, cs)
+		_ = cs.Close()
+	}
+	return out
+}
+
 func TestEndpointHTTP_EachURLServesExactlyItsTools(t *testing.T) {
 	w := newEndpointWorld(t)
 
-	mounted := map[string][]string{}
+	offered := bundleToolNames(t, w)
 	every := map[string]bool{"init_session": true, "get_scope": true, "list_products": true}
-	for _, mount := range endpointMounts {
-		cs, err := connectTo(t, w.url("/"+mount), w.mintUnbound(t))
-		require.NoError(t, err)
-		mounted[mount] = endpointToolNames(t, cs)
-		require.NotEmpty(t, mounted[mount])
-		for _, name := range mounted[mount] {
+	for _, names := range offered {
+		require.NotEmpty(t, names)
+		for _, name := range names {
 			every[name] = true
 		}
 	}
@@ -238,13 +249,13 @@ func TestEndpointHTTP_EachURLServesExactlyItsTools(t *testing.T) {
 		readOnly bool
 		session  bool
 	}{
-		{"", endpointMounts, false, true},
+		{"", endpointPersonas, false, true},
 		{"?personas=spec", []string{"spec"}, false, false},
 		{"?personas=design", []string{"design"}, false, true},
 		{"?personas=work", []string{"work"}, false, true},
 		{"?personas=ops", []string{"ops"}, false, true},
 		{"?personas=ops,spec", []string{"ops", "spec"}, false, true},
-		{"?mode=readonly", endpointMounts, true, false},
+		{"?mode=readonly", endpointPersonas, true, false},
 		{"?mode=readonly&personas=work", []string{"work"}, true, false},
 	} {
 		t.Run("/mcp"+tc.query, func(t *testing.T) {
@@ -253,7 +264,7 @@ func TestEndpointHTTP_EachURLServesExactlyItsTools(t *testing.T) {
 				want["init_session"] = true
 			}
 			for _, persona := range tc.personas {
-				for _, name := range mounted[persona] {
+				for _, name := range offered[persona] {
 					if !tc.readOnly || isPureRead(name) {
 						want[name] = true
 					}
@@ -346,9 +357,6 @@ func TestEndpointHTTP_TokenWorksOnlyAtItsOwnURL(t *testing.T) {
 			}
 			assert.Equal(t, want, w.listStatus(t, w.url(requested), token), "token for /mcp%s at /mcp%s", boundTo, requested)
 		}
-		for _, mount := range endpointMounts {
-			assert.Equal(t, http.StatusUnauthorized, w.listStatus(t, w.url("/"+mount), token), "token for /mcp%s at /mcp/%s", boundTo, mount)
-		}
 	}
 
 	revoked, cred := w.mintBound(t, "swarm_operator", w.url(""))
@@ -365,10 +373,26 @@ func TestEndpointHTTP_TokenWorksOnlyAtItsOwnURL(t *testing.T) {
 			assert.Equal(t, http.StatusUnauthorized, w.listStatus(t, w.url(query), token), "%s token at /mcp%s", name, query)
 		}
 	}
-	// The same unbound and agent tokens are good where they belong.
-	for _, mount := range endpointMounts {
-		assert.Equal(t, http.StatusOK, w.listStatus(t, w.url("/"+mount), unbound), mount)
-		assert.Equal(t, http.StatusOK, w.listStatus(t, w.url("/"+mount), agent), mount)
+}
+
+// The four URLs the server used to serve are gone, whatever token is sent.
+func TestEndpointHTTP_RemovedURLsAre404(t *testing.T) {
+	w := newEndpointWorld(t)
+	unfiltered, _ := w.mintBound(t, "swarm_operator", w.url(""))
+	for _, persona := range endpointPersonas {
+		filtered, _ := w.mintBound(t, "swarm_operator", w.url("?personas="+persona))
+		itself, _ := w.mintBound(t, "swarm_operator", w.url("/"+persona))
+		for name, token := range map[string]string{
+			"none": "", "unknown": strings.Repeat("0", 64), "unbound": w.mintUnbound(t), "whagent": mintWhagentToken(t, w.signer, "human-e2e-1"),
+			"unfiltered": unfiltered, "filtered": filtered, "bound to it": itself,
+		} {
+			for _, query := range []string{"", "?mode=readonly"} {
+				resp, body := w.post(t, w.url("/"+persona+query), token, "tools/list", `{}`, nil)
+				assert.Equal(t, http.StatusNotFound, resp.StatusCode, "%s token at /mcp/%s%s", name, persona, query)
+				assert.Empty(t, resp.Header.Values("WWW-Authenticate"))
+				assert.NotContains(t, body, "get_")
+			}
+		}
 	}
 }
 
@@ -414,16 +438,6 @@ func TestEndpointHTTP_ChallengeLeadsToTheRequestedURL(t *testing.T) {
 			assert.Equal(t, []string{endpointIssuer}, meta.AuthorizationServers)
 		})
 	}
-
-	t.Run("the original mounts still point to the root document", func(t *testing.T) {
-		for _, mount := range endpointMounts {
-			resp, _ := w.post(t, w.url("/"+mount), "", "tools/list", `{}`, nil)
-			metaURL := endpointChallenge(t, resp)
-			assert.Equal(t, w.base+endpointMetaPath, metaURL)
-			_, err := oauthex.GetProtectedResourceMetadata(t.Context(), metaURL, w.base, http.DefaultClient)
-			assert.NoError(t, err)
-		}
-	})
 }
 
 func TestEndpointHTTP_SessionIDsAreNeverIssuedOrAccepted(t *testing.T) {

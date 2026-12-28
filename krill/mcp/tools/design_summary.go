@@ -4,7 +4,7 @@
 // krill/api/handlers/design_session_summary.go's
 // GET /products/{id}/design-sessions for the same capability (LB7) by
 // reusing its exported wire type rather than declaring an MCP-local mirror
-// of the same data. Registered on the design-session mount alongside the
+// of the same data. Registered on the design surface alongside the
 // other six tools in design.go -- see that file's package doc comment.
 package tools
 
@@ -31,8 +31,8 @@ type listProductDesignSessionsInput struct {
 // RegisterListProductDesignSessions registers list_product_design_sessions:
 // a product's whole design-session aggregate in one call -- every session
 // with its derived stage and open blocking/non-blocking question counts,
-// newest first, plus the product-level blocking totals. Mounted via
-// server.RegisterRead on the design-session mount.
+// newest first, plus the product-level blocking totals. Registered via
+// server.RegisterRead on the design surface.
 func RegisterListProductDesignSessions(reg *server.Registry, designSessions store.DesignSessionStore) {
 	server.RegisterRead(reg, &mcp.Tool{
 		Name:        "list_product_design_sessions",

@@ -9,7 +9,7 @@
 // reasoning. Both tools are registered on the same registry (mirroring
 // mcp/main.go's designReg placement of both) -- the regression guard this
 // proves is that transition_note_lifecycle is registered exactly once and
-// never duplicated onto a second mount.
+// never duplicated onto a second surface.
 package tools_test
 
 import (

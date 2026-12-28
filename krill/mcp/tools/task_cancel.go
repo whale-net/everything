@@ -2,10 +2,9 @@
 // cancel MCP tool: cancel_task, a thin wrapper over
 // store.TaskStore.CancelTask (krill/store/task_cancel.go), mirroring
 // krill/api/handlers/task_cancel.go's HTTP surface for the same
-// capability (LB7). Registered on the operator surface (../server/
-// transport.go's opsMountPath, /mcp/ops, issue #2867) via
-// server.RegisterOpsWrite -- PersonaSwarmOperator only, enforced by the
-// mount itself.
+// capability (LB7). Registered on the operator surface
+// (RegisterOpsSurface) via server.RegisterOpsWrite -- PersonaSwarmOperator
+// only.
 package tools
 
 import (

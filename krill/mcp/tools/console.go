@@ -1,8 +1,7 @@
 // This file (issue #2869, FR4, NFR6) is M5's console query MCP surface:
-// the home for every console read tool this milestone adds, mounted on
-// the operator surface (../server/registry.go's RegisterOpsRead,
-// transport.go's opsMountPath, /mcp/ops, issue #2867) -- PersonaSwarmOperator
-// only, enforced by the mount itself rather than a per-tool allow-list.
+// the home for every console read tool this milestone adds, registered on
+// the operator surface (RegisterOpsSurface) via server.RegisterOpsRead --
+// PersonaSwarmOperator only.
 // This task ships list_claimed_tasks (FR4), mirroring
 // krill/api/handlers/console.go's HTTP surface for the same capability
 // 1:1 (LB7) by reusing its exported wire types rather than an MCP-local
@@ -76,7 +75,7 @@ type listClaimedTasksOutput struct {
 // lane, lease expiry, attempt count, title, and delivery reference -- via
 // store.TaskStore.ListClaimedTasks, mirroring
 // krill/api/handlers/console.go's ListClaimedTasksHandler for the same
-// capability. Mounted via server.RegisterOpsRead -- PersonaSwarmOperator
+// capability. Registered via server.RegisterOpsRead -- PersonaSwarmOperator
 // only.
 func RegisterListClaimedTasks(reg *server.Registry, tasks store.TaskStore) {
 	server.RegisterOpsRead(reg, &mcp.Tool{
@@ -143,7 +142,7 @@ type listCancelledTasksOutput struct {
 // and the cancellation's own acting/on-behalf-of subjects and timestamp --
 // via store.TaskStore.ListCancelledTasks, mirroring
 // krill/api/handlers/console.go's ListCancelledTasksHandler for the same
-// capability. Mounted via server.RegisterOpsRead -- PersonaSwarmOperator
+// capability. Registered via server.RegisterOpsRead -- PersonaSwarmOperator
 // only.
 func RegisterListCancelledTasks(reg *server.Registry, tasks store.TaskStore) {
 	server.RegisterOpsRead(reg, &mcp.Tool{
@@ -208,7 +207,7 @@ type listOpenNotesOutput struct {
 // at NoteLifecycleStatusNoted in a scope, across both target shapes a note
 // can name, via store.TaskStore.ListOpenNotes, mirroring
 // krill/api/handlers/console.go's ListOpenNotesHandler for the same
-// capability. Mounted via server.RegisterOpsRead -- PersonaSwarmOperator
+// capability. Registered via server.RegisterOpsRead -- PersonaSwarmOperator
 // only.
 func RegisterListOpenNotes(reg *server.Registry, tasks store.TaskStore) {
 	server.RegisterOpsRead(reg, &mcp.Tool{
@@ -279,7 +278,7 @@ type listEscalatedTasksOutput struct {
 // verdict/note history inline, FR5/NFR6/#2851 Assumption 11) -- via
 // store.TaskStore.ListEscalatedTasks, mirroring
 // krill/api/handlers/console.go's ListEscalatedTasksHandler for the same
-// capability. Mounted via server.RegisterOpsRead -- PersonaSwarmOperator
+// capability. Registered via server.RegisterOpsRead -- PersonaSwarmOperator
 // only.
 func RegisterListEscalatedTasks(reg *server.Registry, tasks store.TaskStore) {
 	server.RegisterOpsRead(reg, &mcp.Tool{

@@ -39,6 +39,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/whale-net/everything/krill/mcp/mcptest"
 	"github.com/whale-net/everything/krill/mcp/server"
 	"github.com/whale-net/everything/krill/mcp/tools"
 	"github.com/whale-net/everything/krill/migrate/schema"
@@ -224,21 +225,11 @@ func TestMCPDeliveryShipmentSurface_EndToEnd(t *testing.T) {
 	designReg := server.NewRegistry(designSrv)
 	tools.RegisterDeliveryShipmentAll(designReg, sessions, entities.DeliveryShipments(), entities.MilestoneStatus(), querier)
 
-	// Mirrors ../main.go's own construction order exactly (see
-	// milestone_status_test.go's identical comment): every write tool is
-	// registered for PersonaRequirementContributor/PersonaAgent, and
-	// PersonaRequirementContributor has no real front door yet -- only the
-	// whagent-net (PersonaAgent) door can call these tools today.
-	designSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-
-	handler := server.NewDualAuthHTTPHandler(server.New(), designSrv, server.New(), server.New(), credentials, server.WhagentAuthConfig{
-		Verifier: verifier,
-		Audience: deliveryShipmentTestWhagentAudience,
-	}, server.ResourceMetadataConfig{})
+	handler := mcptest.Handler(designSrv, credentials, verifier, deliveryShipmentTestWhagentAudience)
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
-	designURL := ts.URL + "/mcp/design"
+	designURL := ts.URL
 
 	humanToken := credentials.validToken
 	agentToken := mintDeliveryShipmentWhagentToken(t, signer, "human-e2e-4")

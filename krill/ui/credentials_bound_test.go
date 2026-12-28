@@ -197,10 +197,10 @@ func TestCredentialsPage_BoundReadFailureIsNeverSilent(t *testing.T) {
 	assert.Empty(t, store.revokedIDs)
 }
 
-func TestCredentialsBlade_SaysWhereTheCredentialWorks(t *testing.T) {
+func TestCredentialsBlade_SaysTheCredentialDoesNotWorkAtMCP(t *testing.T) {
 	_, mux := newCredentialsApp(t, &fakeCredentials{})
 	assert.Contains(t, credentialsGet(t, mux, credentialsNewPath, true).Body.String(),
-		"This credential works only on /mcp/spec, /mcp/design, /mcp/work and /mcp/ops, not at /mcp.")
+		"This credential does not work at /mcp. To connect an MCP client, sign in from the client.")
 }
 
 // Sign-in must not issue URL-bound tokens until every server that accepts them
