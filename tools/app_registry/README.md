@@ -179,8 +179,9 @@ checks. All rules live server-side so a future UI cannot drift from it.
 `app-registry-mcp` serves MCP over streamable HTTP (port 8001). Every tool
 forwards the caller's own Keycloak bearer token to `app-registry-api`; a call
 without one is refused, and there is no service-account fallback. Each tool
-call is traced via `libs/go/mcpobs`. Tools include `whoami` (confirms the
-registry accepts the caller's token), `get_release`, and
+call is traced via `libs/go/mcpobs`. Tools include `whoami` (the caller's registry
+roles and, per environment, whether a promote there is allowed),
+`get_release`, and
 `get_release_failure_logs` (a failed run's failing job/step and log tail, or
 why the log is unavailable); the full list is in the architecture doc below.
 

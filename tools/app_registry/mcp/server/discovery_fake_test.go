@@ -52,6 +52,11 @@ type discoveryFakeRegistry struct {
 	PageCap int
 	// Denied tokens get PermissionDenied on every call.
 	Denied map[string]bool
+	// CallerAccess is each caller token's GetCallerAccess answer; a token
+	// with no entry holds no roles and may promote nowhere.
+	CallerAccess map[string]*pb.GetCallerAccessResponse
+	// CallerAccessErr, when set, is GetCallerAccess's error for every caller.
+	CallerAccessErr error
 
 	calls []discoveryFakeCall
 }
@@ -211,6 +216,33 @@ func (f *discoveryFakeRegistry) ListEnvironments(ctx context.Context, in *pb.Lis
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].GetRank() < out[j].GetRank() })
 	return &pb.ListEnvironmentsResponse{Environments: out}, nil
+}
+
+// GetCallerAccess answers from CallerAccess, listing every non-archived
+// environment in rank order as the registry does.
+func (f *discoveryFakeRegistry) GetCallerAccess(ctx context.Context, _ *pb.GetCallerAccessRequest) (*pb.GetCallerAccessResponse, error) {
+	if err := f.record(ctx, "GetCallerAccess"); err != nil {
+		return nil, err
+	}
+	md, _ := metadata.FromIncomingContext(ctx)
+	token := strings.TrimPrefix(strings.Join(md.Get("authorization"), ","), "Bearer ")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.CallerAccessErr != nil {
+		return nil, f.CallerAccessErr
+	}
+	if r, ok := f.CallerAccess[token]; ok {
+		return r, nil
+	}
+	envs := slices.Clone(f.Environments)
+	sort.SliceStable(envs, func(i, j int) bool { return envs[i].GetRank() < envs[j].GetRank() })
+	resp := &pb.GetCallerAccessResponse{Roles: []string{}}
+	for _, e := range envs {
+		if !e.GetArchived() {
+			resp.Environments = append(resp.Environments, &pb.EnvironmentAccess{EnvironmentKey: e.GetKey()})
+		}
+	}
+	return resp, nil
 }
 
 func (f *discoveryFakeRegistry) ListApps(ctx context.Context, in *pb.ListAppsRequest) (*pb.ListAppsResponse, error) {
