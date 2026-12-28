@@ -48,6 +48,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/whale-net/everything/krill/api/handlers"
 	"github.com/whale-net/everything/krill/mcp/server"
@@ -156,6 +157,87 @@ func run() error {
 	querier := slice.NewQuerier(entities)
 	assembler := work.NewAssembler(entities.Tasks(), querier)
 
+	mounted := newMounts(entities, sessions, querier, assembler)
+	specSrv, designSrv, workSrv, opsSrv := mounted.spec, mounted.design, mounted.work, mounted.ops
+
+	// The auth (human) front door's CredentialStore preflights the
+	// consuming domain's credential table at boot -- exactly like
+	// audience_score_system/mcp/main.go's own NewCredentialStore call.
+	// krill has not yet shipped that migration (no later M1 task numbers
+	// one in ../ARCHITECTURE.md's migration table as of this task) --
+	// until it does, this degrades to an always-reject store rather than
+	// a fatal boot error, mirroring whagent_net/mcp/main.go's
+	// initializeAuthDeps degrade-and-log convention for every other
+	// optional dependency: the agent front door below never depends on
+	// this succeeding.
+	credentials, err := auth.NewCredentialStore(ctx, auth.StoreConfig{Pool: pool, PersonaColumn: "persona"})
+	if err != nil {
+		logger.Warn("auth credential store unavailable; the auth (human) front door will reject every call until its migration is applied", "error", err)
+		credentials = rejectingCredentialStore{}
+	}
+
+	resourceMeta := server.ResourceMetadataConfig{
+		Resource:            cfg.MCPPublicURL,
+		AuthorizationServer: cfg.OAuthIssuer,
+		ResourceName:        "krill MCP",
+	}
+
+	// Mount the agent (whagent-net) front door ALONGSIDE the auth one
+	// -- never in place of it -- whenever it's configured (NFR1: "both
+	// front doors at the same mount point, each env-gated"). Both
+	// KRILL_MCP_WHAGENT_JWKS_URL and KRILL_MCP_WHAGENT_ISSUER unset falls
+	// back to the auth-only handler, exactly mirroring
+	// audience_score_system/mcp/main.go's own FR12(a) fallback.
+	var handler http.Handler
+	if cfg.WhagentJWKSURL != "" && cfg.WhagentIssuer != "" {
+		whagentVerifier, err := whagent.NewVerifier(ctx, cfg.WhagentJWKSURL, cfg.WhagentIssuer)
+		if err != nil {
+			return fmt.Errorf("whagent verifier: %w", err)
+		}
+		specSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
+		designSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
+		workSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
+		opsSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
+		handler = server.NewDualAuthHTTPHandler(specSrv, designSrv, workSrv, opsSrv, credentials, server.WhagentAuthConfig{
+			Verifier: whagentVerifier,
+			Audience: cfg.MCPPublicURL,
+			Issuer:   cfg.WhagentIssuer,
+		}, resourceMeta)
+	} else {
+		handler = server.NewHTTPHandler(specSrv, designSrv, workSrv, opsSrv, credentials, resourceMeta)
+	}
+
+	httpServer := newHTTPServer(cfg.MCPAddr, handler)
+
+	shutdownCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		logger.Info("listening", "addr", cfg.MCPAddr)
+		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed { //nolint:errorlint // net/http documents this exact sentinel
+			logger.Error("server failed", "error", err)
+			os.Exit(1)
+		}
+	}()
+
+	<-shutdownCtx.Done()
+	logger.Info("shutdown signal received, draining in-flight requests")
+
+	drainCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := httpServer.Shutdown(drainCtx); err != nil {
+		logger.Warn("graceful shutdown did not complete cleanly", "error", err)
+	}
+	return nil
+}
+
+// mounts holds the *mcp.Server behind each of the four original mount points.
+type mounts struct {
+	spec, design, work, ops *mcp.Server
+}
+
+// newMounts builds the four servers and registers each mount's tools.
+func newMounts(entities *store.Store, sessions store.SessionStore, querier *slice.Querier, assembler *work.Assembler) mounts {
 	// Four *mcp.Server instances, one per mount (server/transport.go's
 	// specMountPath, designMountPath, workMountPath, and opsMountPath) --
 	// registering a tool is a per-server operation (mcp.AddTool), so the
@@ -338,75 +420,7 @@ func run() error {
 	// mount itself).
 	tools.RegisterRequeueTask(opsReg, sessions, entities.Tasks(), assembler)
 
-	// The auth (human) front door's CredentialStore preflights the
-	// consuming domain's credential table at boot -- exactly like
-	// audience_score_system/mcp/main.go's own NewCredentialStore call.
-	// krill has not yet shipped that migration (no later M1 task numbers
-	// one in ../ARCHITECTURE.md's migration table as of this task) --
-	// until it does, this degrades to an always-reject store rather than
-	// a fatal boot error, mirroring whagent_net/mcp/main.go's
-	// initializeAuthDeps degrade-and-log convention for every other
-	// optional dependency: the agent front door below never depends on
-	// this succeeding.
-	credentials, err := auth.NewCredentialStore(ctx, auth.StoreConfig{Pool: pool, PersonaColumn: "persona"})
-	if err != nil {
-		logger.Warn("auth credential store unavailable; the auth (human) front door will reject every call until its migration is applied", "error", err)
-		credentials = rejectingCredentialStore{}
-	}
-
-	resourceMeta := server.ResourceMetadataConfig{
-		Resource:            cfg.MCPPublicURL,
-		AuthorizationServer: cfg.OAuthIssuer,
-		ResourceName:        "krill MCP",
-	}
-
-	// Mount the agent (whagent-net) front door ALONGSIDE the auth one
-	// -- never in place of it -- whenever it's configured (NFR1: "both
-	// front doors at the same mount point, each env-gated"). Both
-	// KRILL_MCP_WHAGENT_JWKS_URL and KRILL_MCP_WHAGENT_ISSUER unset falls
-	// back to the auth-only handler, exactly mirroring
-	// audience_score_system/mcp/main.go's own FR12(a) fallback.
-	var handler http.Handler
-	if cfg.WhagentJWKSURL != "" && cfg.WhagentIssuer != "" {
-		whagentVerifier, err := whagent.NewVerifier(ctx, cfg.WhagentJWKSURL, cfg.WhagentIssuer)
-		if err != nil {
-			return fmt.Errorf("whagent verifier: %w", err)
-		}
-		specSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-		designSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-		workSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-		opsSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-		handler = server.NewDualAuthHTTPHandler(specSrv, designSrv, workSrv, opsSrv, credentials, server.WhagentAuthConfig{
-			Verifier: whagentVerifier,
-			Audience: cfg.MCPPublicURL,
-			Issuer:   cfg.WhagentIssuer,
-		}, resourceMeta)
-	} else {
-		handler = server.NewHTTPHandler(specSrv, designSrv, workSrv, opsSrv, credentials, resourceMeta)
-	}
-
-	httpServer := newHTTPServer(cfg.MCPAddr, handler)
-
-	shutdownCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	go func() {
-		logger.Info("listening", "addr", cfg.MCPAddr)
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed { //nolint:errorlint // net/http documents this exact sentinel
-			logger.Error("server failed", "error", err)
-			os.Exit(1)
-		}
-	}()
-
-	<-shutdownCtx.Done()
-	logger.Info("shutdown signal received, draining in-flight requests")
-
-	drainCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := httpServer.Shutdown(drainCtx); err != nil {
-		logger.Warn("graceful shutdown did not complete cleanly", "error", err)
-	}
-	return nil
+	return mounts{spec: specSrv, design: designSrv, work: workSrv, ops: opsSrv}
 }
 
 // newHTTPServer builds the http.Server `mcp` listens on, wrapped in the
