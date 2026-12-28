@@ -52,6 +52,8 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/SetBoardRegion": true,
 	// M3 region tree view: FR6. A read, but it still requires a signed-in user (NFR2).
 	"/leaflab.api.v1.LeafLabAPI/GetRegionTree": true,
+	// M8a reading query: a read, requires a signed-in user (NFR2).
+	"/leaflab.api.v1.LeafLabAPI/QueryReadings": true,
 }
 
 // selectiveUnaryInterceptor routes calls to authenticatedMethods through

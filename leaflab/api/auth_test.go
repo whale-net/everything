@@ -277,6 +277,32 @@ func TestSelectiveUnary_OIDCMode_NoToken_EveryMethodRejected(t *testing.T) {
 	}
 }
 
+// TestSelectiveUnary_OIDCMode_QueryReadingsNoToken_Unauthenticated pins the
+// reading query's sign-in requirement: an anonymous QueryReadings call is
+// rejected before reaching its handler.
+func TestSelectiveUnary_OIDCMode_QueryReadingsNoToken_Unauthenticated(t *testing.T) {
+	srv, _ := newFakeOIDCServer(t)
+	unaryAuth, _, err := grpcauth.NewServerInterceptors(context.Background(), grpcauth.ServerConfig{
+		Mode:      grpcauth.AuthModeOIDC,
+		IssuerURL: srv.URL,
+		ClientID:  "leaflab-api",
+	})
+	if err != nil {
+		t.Fatalf("constructing interceptors: %v", err)
+	}
+	interceptor := selectiveUnaryInterceptor(unaryAuth)
+
+	handler, reached := reachedHandler()
+	_, err = interceptor(context.Background(), nil,
+		&grpc.UnaryServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/QueryReadings"}, handler)
+	if status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("expected Unauthenticated for anonymous QueryReadings, got %v", err)
+	}
+	if *reached {
+		t.Fatal("handler must not be reached without a credential")
+	}
+}
+
 // --- OIDC mode, wrong-audience token -------------------------------------
 
 // TestSelectiveUnary_OIDCMode_WrongAudience_EveryMethodRejected proves a
