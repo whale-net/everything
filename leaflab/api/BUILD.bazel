@@ -181,6 +181,7 @@ go_test(
         "migration_017_integration_test.go",
         "migration_018_integration_test.go",
         "placement_integration_test.go",
+        "query_perf_integration_test.go",
         "query_repository_integration_test.go",
         "region_lifecycle_integration_test.go",
         "enrolment_integration_test.go",
@@ -212,5 +213,6 @@ go_test(
         "@com_github_stretchr_testify//require",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
+        "@org_golang_google_protobuf//types/known/timestamppb",
     ],
 )

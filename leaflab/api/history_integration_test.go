@@ -313,3 +313,54 @@ func TestGetSensorReadingHistory_Server_OnlyInvalidReadings_OKZeroPointsNonZeroI
 	assert.Equal(t, uint32(5), resp.ExcludedInvalidCount,
 		"excluded_invalid_count is what lets the UI explain the empty chart")
 }
+
+func TestGetSensorReadingHistory_UnchangedContract(t *testing.T) {
+	ctx := context.Background()
+	srv, pool := newHistoryTestServer(t)
+	sensorID := insertSensor(t, ctx, pool)
+
+	const totalValid = historyPointCap + 10
+	const totalInvalid = 7
+	start := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	insertReadings(t, ctx, pool, sensorID, totalValid, start, true)
+	insertReadings(t, ctx, pool, sensorID, totalInvalid, start.Add(-time.Minute), false)
+
+	from := start.Add(-time.Hour)
+	to := start.Add(time.Duration(totalValid)*time.Second + time.Hour)
+
+	resp, err := srv.GetSensorReadingHistory(ctx, &pb.GetSensorReadingHistoryRequest{
+		SensorId: sensorID,
+		From:     timestamppb.New(from),
+		To:       timestamppb.New(to),
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, uint32(historyPointCap), resp.PointCap)
+	assert.Equal(t, uint32(15000), resp.PointCap)
+	assert.True(t, resp.Capped)
+	require.Len(t, resp.Points, historyPointCap)
+	assert.Equal(t, uint32(totalInvalid), resp.ExcludedInvalidCount)
+
+	// Points remain raw (unbucketed, 1s spacing) and cover the most recent 15,000 valid readings.
+	wantFirst := start.Add(10 * time.Second)
+	wantLast := start.Add(time.Duration(totalValid-1) * time.Second)
+	assert.True(t, resp.Points[0].RecordedAt.AsTime().Equal(wantFirst))
+	assert.True(t, resp.Points[len(resp.Points)-1].RecordedAt.AsTime().Equal(wantLast))
+	assert.Equal(t, float64(10), resp.Points[0].Value)
+	assert.Equal(t, float64(totalValid-1), resp.Points[len(resp.Points)-1].Value)
+	assert.True(t, resp.CoveredFrom.AsTime().Equal(resp.Points[0].RecordedAt.AsTime()))
+	assert.True(t, resp.CoveredTo.AsTime().Equal(resp.Points[len(resp.Points)-1].RecordedAt.AsTime()))
+	for i := 1; i < len(resp.Points); i++ {
+		assert.Equal(t, time.Second, resp.Points[i].RecordedAt.AsTime().Sub(resp.Points[i-1].RecordedAt.AsTime()))
+	}
+
+	// Range over 30 days is still rejected.
+	_, err = srv.GetSensorReadingHistory(ctx, &pb.GetSensorReadingHistoryRequest{
+		SensorId: sensorID,
+		From:     timestamppb.New(from),
+		To:       timestamppb.New(from.Add(31 * 24 * time.Hour)),
+	})
+	require.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Contains(t, err.Error(), "30")
+}
