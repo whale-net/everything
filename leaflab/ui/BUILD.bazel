@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "grpc_client.go",
         "handlers_admin.go",
+        "handlers_apitokens.go",
         "handlers_auth.go",
         "handlers_boards.go",
         "handlers_enrolment.go",
@@ -20,8 +21,10 @@ go_library(
     visibility = ["//visibility:private"],
     deps = [
         "//leaflab/api/proto:leaflabapipb",
+        "//leaflab/apitoken",
         "//leaflab/ui/components",
         "//leaflab/ui/pages",
+        "//libs/go/auth",
         "//libs/go/db",
         "//libs/go/grpcauth",
         "//libs/go/grpcclient",
@@ -30,6 +33,7 @@ go_library(
         "//libs/go/htmxui",
         "//libs/go/logging",
         "@com_github_a_h_templ//:templ",
+        "@com_github_google_uuid//:uuid",
         "@com_github_jackc_pgx_v5//:pgx",
         "@com_github_jackc_pgx_v5//pgxpool",
         "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",

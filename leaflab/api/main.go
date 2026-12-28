@@ -14,6 +14,7 @@ import (
 	"time"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/leaflab/apitoken"
 	"github.com/whale-net/everything/libs/go/db"
 	"github.com/whale-net/everything/libs/go/grpcauth"
 	"github.com/whale-net/everything/libs/go/logging"
@@ -96,10 +97,17 @@ func run() error {
 		return fmt.Errorf("grpcauth: %w", err)
 	}
 
+	// API tokens (leaflab/apitoken) are accepted alongside JWTs on the
+	// methods in apiTokenMethods only.
+	apiTokens, err := apitoken.NewStore(ctx, pool)
+	if err != nil {
+		return fmt.Errorf("api tokens: %w", err)
+	}
+
 	grpcServer := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
-		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptor(unaryAuth)),
-		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptor(streamAuth)),
+		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptor(unaryAuth, apiTokens)),
+		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptor(streamAuth, apiTokens)),
 	)
 	pb.RegisterLeafLabAPIServer(grpcServer, apiServer)
 	reflection.Register(grpcServer)
