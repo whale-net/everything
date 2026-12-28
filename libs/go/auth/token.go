@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -58,7 +59,9 @@ type tokenResponse struct {
 // verifies it against code_verifier (verifyCodeChallenge, pkce.go) plus
 // client_id/redirect_uri/expiry, and on success mints the long-lived
 // bearer credential via ProviderConfig.Credentials.Mint and responds with
-// exactly {"access_token", "token_type": "Bearer"}.
+// exactly {"access_token", "token_type": "Bearer"}. With ProviderConfig.Binding
+// set, a code granted for one URL mints through Binding.Credentials instead,
+// and an exchange naming any other resource is refused with invalid_target.
 //
 // Never logs the raw code, code_verifier, or minted token (NFR1) — nothing
 // in this function or its callees logs at all.
@@ -98,7 +101,7 @@ func (p *Provider) handleToken(w http.ResponseWriter, r *http.Request) {
 	// the in-process map (memoryAuthCodeStore) or Postgres (pgxAuthCodeStore,
 	// whose DELETE ... RETURNING makes this Postgres's own atomicity
 	// guarantee, not an in-process lock).
-	authCode, err := p.cfg.AuthCodes.Consume(r.Context(), code)
+	authCode, err := p.consumeCode(r.Context(), code)
 	if err != nil {
 		// Unknown, never-issued, and already-consumed codes all land here
 		// and all render the same invalid_grant body as every other
@@ -124,8 +127,19 @@ func (p *Provider) handleToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Checked last, so a bad code gets invalid_grant whatever resource is named.
+	if p.cfg.Binding != nil && !p.cfg.Binding.allowsExchange(authCode.Resource, r.PostForm["resource"]) {
+		writeTokenError(w, http.StatusBadRequest, "invalid_target")
+		return
+	}
+
 	ctx := withOrigin(WithPersona(r.Context(), authCode.Persona), OriginSignIn)
-	rawToken, _, err := p.cfg.Credentials.Mint(ctx, authCode.Identity)
+	var rawToken string
+	if authCode.Resource != "" {
+		rawToken, _, err = p.cfg.Binding.Credentials.MintBound(ctx, authCode.Identity, authCode.Resource)
+	} else {
+		rawToken, _, err = p.cfg.Credentials.Mint(ctx, authCode.Identity)
+	}
 	if err != nil {
 		writeTokenError(w, http.StatusInternalServerError, "server_error")
 		return
@@ -139,4 +153,18 @@ func (p *Provider) handleToken(w http.ResponseWriter, r *http.Request) {
 		AccessToken: rawToken,
 		TokenType:   "Bearer",
 	})
+}
+
+// consumeCode redeems rawCode from whichever store holds it. Resource is empty
+// for an unbound code. The unbound store goes first so that unbound sign-ins
+// never depend on the bound one.
+func (p *Provider) consumeCode(ctx context.Context, rawCode string) (BoundAuthCode, error) {
+	code, err := p.cfg.AuthCodes.Consume(ctx, rawCode)
+	if err == nil {
+		return BoundAuthCode{AuthCode: code}, nil
+	}
+	if p.cfg.Binding == nil {
+		return BoundAuthCode{}, err
+	}
+	return p.cfg.Binding.AuthCodes.Consume(ctx, rawCode)
 }

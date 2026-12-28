@@ -121,8 +121,8 @@ type consentPageData struct {
 }
 
 // renderConsent shows who is asking, where access will be sent, and what is
-// granted. It never redirects and never issues a code.
-func (p *Provider) renderConsent(w http.ResponseWriter, r *http.Request, client OAuthClient, params url.Values, persona string) {
+// granted at resourceURL. It never redirects and never issues a code.
+func (p *Provider) renderConsent(w http.ResponseWriter, r *http.Request, client OAuthClient, params url.Values, persona, resourceURL string) {
 	token, err := p.consentToken(w, r)
 	if err != nil {
 		http.Error(w, "auth: could not prepare the confirmation page", http.StatusInternalServerError)
@@ -137,7 +137,7 @@ func (p *Provider) renderConsent(w http.ResponseWriter, r *http.Request, client 
 		StylesheetURL: htmxbase.DaisyUICSSURL,
 		ClientName:    displayClientName(client.Metadata.ClientName),
 		ResourceName:  resourceName,
-		ResourceURL:   p.cfg.Resource,
+		ResourceURL:   resourceURL,
 		Persona:       strings.ReplaceAll(persona, "_", " "),
 		Destination:   dest,
 		ThisComputer:  local,

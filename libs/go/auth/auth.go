@@ -61,7 +61,9 @@
 // codes that work for one URL only. They have their own tables, which
 // CredentialStore and AuthCodeStore never read: a server that does not know
 // about binding must not find a bound token, because it would accept it
-// everywhere. Provider does not use either store.
+// everywhere. Provider uses them only when ProviderConfig.Binding is set: it
+// then binds a token to the resource the client asks for. Without it, Provider
+// ignores the resource parameter.
 //
 // # NFR2 boundary — zero domain-specific types
 //

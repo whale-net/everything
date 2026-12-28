@@ -258,6 +258,9 @@ yield a redeemable code.
 redeemable before `/token` rejects it as expired. Defaults to 60 seconds,
 per OAuth 2.1 guidance that codes be short-lived.
 
+Both endpoints ignore the `resource` parameter unless `ProviderConfig.Binding`
+is set: see "Signing in to one URL".
+
 ### Schema contract
 
 Exactly like `mcp_credential` and `mcp_oauth_client` above, `auth` does
@@ -289,7 +292,8 @@ runtime uses.
 `BoundCredentialStore` (`bound.go`) and `BoundAuthCodeStore`
 (`bound_authcode.go`) store credentials and sign-in codes that work for exactly
 one URL, the `resource`. A domain that does not construct them needs no
-migration or configuration. `Provider` does not use them.
+migration or configuration. `Provider` uses them only when
+`ProviderConfig.Binding` is set.
 
 - `NewBoundCredentialStore(ctx, BoundStoreConfig{Pool: pool})`:
   `MintBound(ctx, identity, resource)` takes the persona from the context
@@ -313,6 +317,40 @@ token everywhere, and one that only knows `mcp_auth_code` would redeem a bound
 code for an unbound token. During a rollout or after a rollback both kinds of
 server share the database. A down migration must therefore drop bound rows, not
 copy them across.
+
+### Signing in to one URL
+
+`ProviderConfig.Binding` (also on `PostgresProviderConfig`) binds each token to
+the resource the client asks for (RFC 8707). It is nil by default, and then the
+`resource` parameter is ignored. All three fields are required:
+
+```go
+Binding: &auth.ResourceBinding{
+    Classify:    classify,    // func(resource string) (auth.ResourceKind, string)
+    Credentials: boundCreds,  // NewBoundCredentialStore
+    AuthCodes:   boundCodes,  // NewPostgresBoundAuthCodeStore
+}
+```
+
+`Classify` returns `ResourceBound` with the canonical URL, `ResourceUnbound`, or
+`ResourceInvalid`. An absent or empty resource is always unbound.
+
+| Requested resource | `/authorize` | `/token` |
+|---|---|---|
+| Bound | Code saved only in the bound store | Mints through `BoundCredentialStore`. The exchange may name the same URL in any spelling, or no resource |
+| Unbound or absent | As without `Binding` | As without `Binding`, but refused if the exchange names a bound URL |
+| Invalid, or sent more than once | Redirects with `error=invalid_target`, no code | `400 invalid_target`, no token |
+
+- `/token` checks the resource after the code, so a bad code always gets
+  `invalid_grant`. A refused exchange uses the code up.
+- With `Binding` set, `/authorize` refuses a query it cannot fully parse with
+  `invalid_request`, because the unreadable part might be the resource.
+- Bound credentials need a persona. If `Resolver` supplies none (see
+  `PersonaCaller`), a bound sign-in gets `access_denied`.
+- Bound tokens carry no `expires_in` or `refresh_token`.
+
+**Order of rollout.** Set `Binding` only once every server that accepts the
+bound URLs verifies with `BoundCredentialStore.Verify`.
 
 ### Schema contract
 
@@ -385,6 +423,8 @@ sign-in; no approval is remembered.
   server-side state, so any replica can answer.
 - The client name is self-asserted and shown as such. The redirect host is the
   trustworthy part and is always shown.
+- The service shown is `ProviderConfig.Resource`. For a sign-in bound to one URL
+  it is that URL in canonical form, filters included.
 - The page runs no scripts and refuses framing. A host app must not weaken
   its `Content-Security-Policy` or `X-Frame-Options` headers.
 - Both methods must reach the provider: `Provider.Mount` registers `GET` and
@@ -433,6 +473,10 @@ curl -X POST https://ui.example.com/credentials --cookie "<session cookie>"
 The response's `token` is shown exactly once (`GET /credentials` never
 renders it again, only metadata) — the same one-time-display contract
 `CredentialStore.Mint` itself has.
+
+With `ProviderConfig.Binding` set, `GET` also lists the caller's URL-bound
+credentials, each with a `resource` field, and `DELETE` revokes them. `POST`
+always creates an unbound credential.
 
 ## Split authorization-server / resource-server binaries
 
@@ -569,6 +613,8 @@ Pure-Go unit tests cover, no database required, run via
 - `bound_test.go` — the `authtest` and in-memory bound stores, against the
   shared rules in `bound_contract_test.go`, and which origin each endpoint
   records.
+- `resource_binding_test.go` — sign-in with `Binding` set, and that the
+  `resource` parameter changes nothing without it.
 
 Integration tests against a real Postgres (`//go:build integration`, using
 `//libs/go/dbtest`) cover what pure-Go tests cannot:
@@ -589,6 +635,8 @@ Integration tests against a real Postgres (`//go:build integration`, using
 - `bound_integration_test.go` — the same `bound_contract_test.go` rules against
   the Postgres bound stores, and that the unbound stores refuse bound tokens
   and codes in a shared database.
+- `resource_binding_integration_test.go` — a replica with `Binding` and one
+  without, sharing a database.
 
 Run explicitly (requires a working Docker daemon):
 

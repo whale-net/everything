@@ -22,6 +22,9 @@ import (
 // reachable once client_id and redirect_uri have both been validated, and
 // redirects to that validated redirect_uri with `error=` + `state=`.
 //
+// With ProviderConfig.Binding set, the requested resource decides whether the
+// code is bound to one URL; without it the resource parameter is ignored.
+//
 // Never logs the raw authorization code (NFR1) — nothing in this function
 // or its callees logs at all.
 func (p *Provider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +37,9 @@ func (p *Provider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		q = pickAuthorizeParams(r.PostForm)
+		if resources := r.PostForm["resource"]; p.cfg.Binding != nil && len(resources) > 1 {
+			q["resource"] = resources // kept so the check below refuses them
+		}
 		requestURI = authorizePath + "?" + q.Encode()
 	}
 
@@ -120,6 +126,29 @@ func (p *Provider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	resourceURL := p.cfg.Resource // what the consent page shows
+	var boundTo string            // canonical URL, empty for an unbound sign-in
+	if p.cfg.Binding != nil {
+		// r.URL.Query drops pairs it cannot parse. A dropped resource would
+		// turn a bound sign-in into an unbound one.
+		if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+			writeAuthorizeRedirectError(w, r, redirectURI, state, "invalid_request")
+			return
+		}
+		kind, canonical := p.cfg.Binding.resolve(q["resource"])
+		switch {
+		case kind == ResourceInvalid:
+			writeAuthorizeRedirectError(w, r, redirectURI, state, "invalid_target")
+			return
+		case kind == ResourceBound && persona == "":
+			// Bound credentials require a persona, so the code would be useless.
+			writeAuthorizeRedirectError(w, r, redirectURI, state, "access_denied")
+			return
+		case kind == ResourceBound:
+			boundTo, resourceURL = canonical, canonical
+		}
+	}
+
 	// Registration is open to anyone and a signed-in browser answers a
 	// crafted link by itself, so the user must confirm each request.
 	switch p.consentDecision(r) {
@@ -128,14 +157,15 @@ func (p *Provider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		writeAuthorizeRedirectError(w, r, redirectURI, state, "access_denied")
 		return
 	default:
-		p.renderConsent(w, r, client, pickAuthorizeParams(q), persona)
+		p.renderConsent(w, r, client, pickAuthorizeParams(q), persona, resourceURL)
 		return
 	}
 
 	// Step 3 (#1642): mint a single-use authorization code. The raw code
 	// is generated here and handed to the client in the redirect below;
 	// only its SHA-256 hash (NFR1) is ever persisted via AuthCodeStore.Save
-	// — see AuthCode.Code's doc. Never logged (NFR1).
+	// — see AuthCode.Code's doc. Never logged (NFR1). A bound code goes only to
+	// the bound store, where a server that ignores binding cannot redeem it.
 	rawCode, err := generateAuthCode()
 	if err != nil {
 		writeAuthorizeRedirectError(w, r, redirectURI, state, "server_error")
@@ -152,7 +182,12 @@ func (p *Provider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		CodeChallengeMethod: "S256",
 		ExpiresAt:           time.Now().Add(p.cfg.AuthCodeTTL),
 	}
-	if err := p.cfg.AuthCodes.Save(r.Context(), authCode); err != nil {
+	if boundTo != "" {
+		err = p.cfg.Binding.AuthCodes.Save(r.Context(), BoundAuthCode{AuthCode: authCode, Resource: boundTo})
+	} else {
+		err = p.cfg.AuthCodes.Save(r.Context(), authCode)
+	}
+	if err != nil {
 		writeAuthorizeRedirectError(w, r, redirectURI, state, "server_error")
 		return
 	}
