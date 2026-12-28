@@ -513,7 +513,8 @@ manifests (`mcp_config.json`) always name prod.
 `plugin/readonly/` is the `krill-readonly` plugin: only a manifest for
 `/mcp?mode=readonly`, with no agents or skills. It can be installed beside
 `krill` or alone, and has its own sign-in, because a token works for one URL
-only.
+only. Claude Code connects only one of two plugins that name the same URL, so
+give each plugin its own filter.
 
 To add another filtered plugin, for example one with only the spec tools:
 

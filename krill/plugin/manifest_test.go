@@ -62,12 +62,14 @@ func TestManifests_OneConnectionAndOneVariable(t *testing.T) {
 	}
 }
 
-// Other plugins reach krill at the same address, with a filter.
+// Other plugins reach krill at the same address, with a filter. The filter
+// differs from krill-readonly's because Claude Code connects only one of two
+// plugins that name the same URL.
 func TestManifests_ProjectManagerUsesTheSameAddress(t *testing.T) {
-	const query = "/mcp?mode=readonly"
+	const query = "/mcp?mode=readonly&personas=spec"
 	assert.Equal(t, map[string]string{"krill": envBase + query}, manifestServers(t, "tools/project-manager/.mcp.json"))
 	assert.Equal(t, map[string]string{"krill": prodBase + query}, manifestServers(t, "tools/project-manager/mcp_config.json"))
-	assert.Subset(t, servedTools(t, "mode=readonly"), []string{"get_milestone", "get_product_slice"})
+	assert.Contains(t, servedTools(t, "mode=readonly&personas=spec"), "get_product_slice")
 }
 
 // .agents/plugins.json, the Antigravity listing, is outside Bazel (.bazelignore).

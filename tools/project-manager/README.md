@@ -119,7 +119,7 @@ with `.mcp.json` as its Claude Code twin — see `.claude-plugin/marketplace.jso
 | Server | Purpose |
 |---|---|
 | `agentsync-mcp` | Cross-agent-session rendezvous (`start_session`/`join_session`/`sync`/`leave_session`/`end_session`) — lets a parent orchestrator (e.g. `/project-manager:implement`) start a session and hand its id to worker/validator subagents so they can coordinate directly instead of only relaying through the parent. See `tools/agentsync-mcp/README.md`. |
-| `krill` | Read-only krill (`/mcp?mode=readonly`), for `design` to read krill's own milestones live. Prod unless `KRILL_MCP_URL` names another krill MCP server; Antigravity always uses prod. |
+| `krill` | Read-only krill spec tools (`/mcp?mode=readonly&personas=spec`), for `design` to read krill's own milestones live. Prod unless `KRILL_MCP_URL` names another krill MCP server; Antigravity always uses prod. |
 
 ## Setup & Usage
 
