@@ -42,6 +42,12 @@ func registerTools(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, confi
 	registerPromote(srv, reg, uiBaseURL, confirmer, logger)
 	registerGetPromotion(srv, reg, uiBaseURL)
 	registerGetConsequenceReport(srv, reg, uiBaseURL)
+	registerListApps(srv, reg)
+	registerListCharts(srv, reg)
+	registerListEnvironments(srv, reg)
+	registerListFirmwareBuilds(srv, reg)
+	registerGetEnvironmentState(srv, reg)
+	registerGetPromotionHistory(srv, reg)
 }
 
 // NewHandler serves mcpHandler behind HTTPAuth, with /healthz and RFC 9728
