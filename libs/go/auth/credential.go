@@ -250,6 +250,12 @@ func NewCredentialStore(ctx context.Context, cfg StoreConfig) (CredentialStore, 
 		}
 	}
 
+	if cfg.OriginColumn != "" {
+		if err := validateIdentifier(cfg.OriginColumn, "OriginColumn"); err != nil {
+			return nil, err
+		}
+	}
+
 	s := &pgxCredentialStore{cfg: cfg}
 
 	if err := s.probeTable(ctx); err != nil {
@@ -290,6 +296,9 @@ func (s *pgxCredentialStore) columns() string {
 	if s.cfg.NameColumn != "" {
 		cols += ", " + s.cfg.NameColumn
 	}
+	if s.cfg.OriginColumn != "" {
+		cols += ", " + s.cfg.OriginColumn
+	}
 	return cols
 }
 
@@ -310,7 +319,7 @@ func (s *pgxCredentialStore) identityPlaceholder(paramNum int) string {
 
 func (s *pgxCredentialStore) scanCredential(row pgx.Row) (Credential, error) {
 	var c Credential
-	var persona, name *string
+	var persona, name, origin *string
 	dest := []any{&c.ID, &c.Identity, &c.TokenHash, &c.CreatedAt, &c.LastUsedAt, &c.RevokedAt}
 	if s.cfg.PersonaColumn != "" {
 		dest = append(dest, &persona)
@@ -318,12 +327,18 @@ func (s *pgxCredentialStore) scanCredential(row pgx.Row) (Credential, error) {
 	if s.cfg.NameColumn != "" {
 		dest = append(dest, &name)
 	}
+	if s.cfg.OriginColumn != "" {
+		dest = append(dest, &origin)
+	}
 	err := row.Scan(dest...)
 	if persona != nil {
 		c.Persona = *persona
 	}
 	if name != nil {
 		c.Name = *name
+	}
+	if origin != nil {
+		c.Origin = *origin
 	}
 	return c, err
 }
@@ -338,8 +353,9 @@ func (s *pgxCredentialStore) mintQuery() string {
 
 // insertQuery renders the INSERT with the persona parameter included when
 // PersonaColumn is set and, when withName is true, the name parameter
-// included when NameColumn is set. Parameters follow the same order as
-// columns: identity, token_hash, persona, name.
+// included when NameColumn is set. The origin parameter is included when
+// OriginColumn is set. Parameters follow the same order as columns: identity,
+// token_hash, persona, name, origin.
 func (s *pgxCredentialStore) insertQuery(withName bool) string {
 	cols := fmt.Sprintf("%s, token_hash", s.cfg.IdentityColumn)
 	values := fmt.Sprintf("$1%s, $2", s.identityCastSuffix())
@@ -351,6 +367,11 @@ func (s *pgxCredentialStore) insertQuery(withName bool) string {
 	}
 	if withName && s.cfg.NameColumn != "" {
 		cols += ", " + s.cfg.NameColumn
+		values += fmt.Sprintf(", $%d", next)
+		next++
+	}
+	if s.cfg.OriginColumn != "" {
+		cols += ", " + s.cfg.OriginColumn
 		values += fmt.Sprintf(", $%d", next)
 	}
 	return fmt.Sprintf(`
@@ -409,6 +430,9 @@ func (s *pgxCredentialStore) MintNamed(ctx context.Context, identity, name strin
 		args = append(args, persona)
 	}
 	args = append(args, name)
+	if s.cfg.OriginColumn != "" {
+		args = append(args, OriginNamed)
+	}
 
 	cred, err := s.scanCredential(s.cfg.Pool.QueryRow(ctx, s.insertQuery(true), args...))
 	if err != nil {
@@ -436,6 +460,9 @@ func (s *pgxCredentialStore) Mint(ctx context.Context, identity string) (string,
 	}
 	if persona != nil {
 		args = append(args, persona)
+	}
+	if s.cfg.OriginColumn != "" {
+		args = append(args, originArg(ctx))
 	}
 
 	cred, err := s.scanCredential(s.cfg.Pool.QueryRow(ctx, s.mintQuery(), args...))
@@ -465,6 +492,23 @@ func (s *pgxCredentialStore) resolvePersonaArg(ctx context.Context, identity str
 		return nil, nil
 	}
 	return &p, nil
+}
+
+type originCtxKey struct{}
+
+// withOrigin returns ctx carrying how the credential Mint is about to write
+// was requested. Only this package's own handlers know that.
+func withOrigin(ctx context.Context, origin string) context.Context {
+	return context.WithValue(ctx, originCtxKey{}, origin)
+}
+
+// originArg returns the origin to bind at Mint time, or nil to write NULL for
+// a caller that did not say.
+func originArg(ctx context.Context) *string {
+	if o, ok := ctx.Value(originCtxKey{}).(string); ok && o != "" {
+		return &o
+	}
+	return nil
 }
 
 // isCredentialNameTaken reports whether err is the unique index on

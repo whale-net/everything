@@ -3,8 +3,10 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/whale-net/everything/libs/go/auth/internal/credential"
@@ -59,5 +61,115 @@ type BoundStoreConfig struct {
 // NewBoundCredentialStore constructs a Postgres-backed BoundCredentialStore.
 // It fails, naming the table, if the table is missing or lacks a column.
 func NewBoundCredentialStore(ctx context.Context, cfg BoundStoreConfig) (BoundCredentialStore, error) {
-	return nil, errors.New("auth: bound credential store is not implemented")
+	if cfg.Pool == nil {
+		return nil, errors.New("auth: BoundStoreConfig.Pool is required")
+	}
+	if cfg.TableName == "" {
+		cfg.TableName = defaultBoundTableName
+	}
+	if err := validateIdentifier(cfg.TableName, "TableName"); err != nil {
+		return nil, err
+	}
+
+	s := &pgxBoundCredentialStore{pool: cfg.Pool, table: cfg.TableName}
+
+	// Naming every column also refuses a TableName pointed at a table of
+	// unbound credentials.
+	if _, err := s.pool.Exec(ctx, "SELECT "+boundColumns+" FROM "+s.table+" LIMIT 0"); err != nil {
+		return nil, fmt.Errorf(
+			"auth: bound credential table preflight failed for table %q — apply your domain's mcp_bound_credential migration (see libs/go/auth/README.md schema contract) before calling NewBoundCredentialStore: %w",
+			s.table, err,
+		)
+	}
+	return s, nil
+}
+
+// boundColumns is the RETURNING/SELECT column list, in scanBound's order.
+const boundColumns = "id, identity, token_hash, persona, resource, origin, name, created_at, last_used_at, expires_at, revoked_at"
+
+type pgxBoundCredentialStore struct {
+	pool  *pgxpool.Pool
+	table string
+}
+
+var _ BoundCredentialStore = (*pgxBoundCredentialStore)(nil)
+
+func scanBound(row pgx.Row) (BoundCredential, error) {
+	var c BoundCredential
+	var name *string
+	err := row.Scan(
+		&c.ID, &c.Identity, &c.TokenHash, &c.Persona, &c.Resource, &c.Origin,
+		&name, &c.CreatedAt, &c.LastUsedAt, &c.ExpiresAt, &c.RevokedAt,
+	)
+	if name != nil {
+		c.Name = *name
+	}
+	return c, err
+}
+
+func (s *pgxBoundCredentialStore) MintBound(ctx context.Context, identity, resource string) (string, BoundCredential, error) {
+	persona := personaFromContext(ctx)
+	if err := credential.CheckBoundMint(resource, persona); err != nil {
+		return "", BoundCredential{}, err
+	}
+	rawToken, err := generateToken()
+	if err != nil {
+		return "", BoundCredential{}, fmt.Errorf("auth: generate credential token: %w", err)
+	}
+
+	query := fmt.Sprintf(`
+		INSERT INTO %s (identity, token_hash, persona, resource, origin)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING %s
+	`, s.table, boundColumns)
+	cred, err := scanBound(s.pool.QueryRow(ctx, query, identity, hashToken(rawToken), persona, resource, OriginSignIn))
+	if err != nil {
+		return "", BoundCredential{}, fmt.Errorf("auth: insert bound credential: %w", err)
+	}
+	return rawToken, cred, nil
+}
+
+func (s *pgxBoundCredentialStore) Verify(ctx context.Context, rawToken, resource string) (string, BoundCredential, error) {
+	query := fmt.Sprintf(`
+		UPDATE %s SET last_used_at = NOW()
+		WHERE token_hash = $1 AND resource = $2 AND revoked_at IS NULL
+		  AND (expires_at IS NULL OR expires_at > NOW())
+		RETURNING %s
+	`, s.table, boundColumns)
+	cred, err := scanBound(s.pool.QueryRow(ctx, query, hashToken(rawToken), resource))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", BoundCredential{}, ErrInvalidCredential
+	}
+	if err != nil {
+		return "", BoundCredential{}, fmt.Errorf("auth: verify bound credential: %w", err)
+	}
+	return cred.Identity, cred, nil
+}
+
+func (s *pgxBoundCredentialStore) Revoke(ctx context.Context, id uuid.UUID, identity string) error {
+	query := fmt.Sprintf(`
+		UPDATE %s SET revoked_at = NOW()
+		WHERE id = $1 AND identity = $2 AND revoked_at IS NULL
+	`, s.table)
+	if _, err := s.pool.Exec(ctx, query, id, identity); err != nil {
+		return fmt.Errorf("auth: revoke bound credential: %w", err)
+	}
+	return nil
+}
+
+func (s *pgxBoundCredentialStore) List(ctx context.Context, identity string) ([]BoundCredential, error) {
+	query := fmt.Sprintf(`
+		SELECT %s FROM %s
+		WHERE identity = $1
+		ORDER BY created_at DESC, id
+	`, boundColumns, s.table)
+	// A Query error surfaces through CollectRows.
+	rows, _ := s.pool.Query(ctx, query, identity)
+	creds, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (BoundCredential, error) {
+		return scanBound(row)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("auth: list bound credentials: %w", err)
+	}
+	return creds, nil
 }

@@ -1,4 +1,5 @@
-// Package authtest drives libs/go/auth's consent page in tests.
+// Package authtest helps tests of code built on libs/go/auth: it answers the
+// consent page and provides in-memory stores.
 package authtest
 
 import (

@@ -3,7 +3,14 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "authtest",
     testonly = True,
-    srcs = ["authtest.go"],
+    srcs = [
+        "authtest.go",
+        "bound.go",
+    ],
     importpath = "github.com/whale-net/everything/libs/go/auth/authtest",
     visibility = ["//visibility:public"],
+    deps = [
+        "//libs/go/auth/internal/credential",
+        "@com_github_google_uuid//:uuid",
+    ],
 )

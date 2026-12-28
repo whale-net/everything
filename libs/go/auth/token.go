@@ -124,7 +124,8 @@ func (p *Provider) handleToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rawToken, _, err := p.cfg.Credentials.Mint(WithPersona(r.Context(), authCode.Persona), authCode.Identity)
+	ctx := withOrigin(WithPersona(r.Context(), authCode.Persona), OriginSignIn)
+	rawToken, _, err := p.cfg.Credentials.Mint(ctx, authCode.Identity)
 	if err != nil {
 		writeTokenError(w, http.StatusInternalServerError, "server_error")
 		return

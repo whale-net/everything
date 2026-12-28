@@ -19,7 +19,9 @@ already-established identity back off the request. The credential this
 library then mints is a long-lived, database-backed, individually
 revocable bearer token an MCP client presents on every subsequent call.
 See `auth.go`'s package doc for the full "what this is not" boundary
-(no external-IdP verification, no access/refresh-token lifecycle).
+(no external-IdP verification, no access/refresh-token lifecycle). A second,
+opt-in store holds credentials that work for one URL only: see "URL-bound
+credentials and codes".
 
 This package has **zero domain-specific types or imports** (NFR2) —
 `Identity` is a plain `string`. The worked precedent this behavior was
@@ -100,6 +102,21 @@ an empty name (`ErrCredentialNameRequired`) and a name already live on
 another of that identity's credentials (`ErrCredentialNameTaken`) — the two
 refusals a UI has to tell apart. `Mint` itself is unchanged on a
 name-configured store: it writes NULL.
+
+**Optional `origin` column.** A consumer that wants to show how each
+credential was created adds
+
+```sql
+ALTER TABLE mcp_credential ADD COLUMN origin TEXT;
+```
+
+and sets `StoreConfig.OriginColumn: "origin"`. The store then writes
+`sign_in` (`POST /token`), `self_serve` (`POST /credentials`) or `named`
+(`MintNamed`) and reads it back as `Credential.Origin`. It writes NULL when
+`Mint` is called directly, so keep the column nullable with no default. NULL
+means "unknown", which also covers rows from before the column and rows
+written by a server that does not set `OriginColumn`. Unset, all generated SQL
+is unchanged.
 
 **Not SCD2.** The lifecycle here is mint-then-revoke — a one-way
 `revoked_at` soft close, not a dimension whose value changes over time and
@@ -266,6 +283,75 @@ CREATE INDEX mcp_auth_code_expires_at ON mcp_auth_code(expires_at);
 `StoreConfig.TableName`, it names an **unqualified** table so the
 boot-time preflight probe resolves through the same `search_path` the
 runtime uses.
+
+## URL-bound credentials and codes (opt-in)
+
+`BoundCredentialStore` (`bound.go`) and `BoundAuthCodeStore`
+(`bound_authcode.go`) store credentials and sign-in codes that work for exactly
+one URL, the `resource`. A domain that does not construct them needs no
+migration or configuration. `Provider` does not use them.
+
+- `NewBoundCredentialStore(ctx, BoundStoreConfig{Pool: pool})`:
+  `MintBound(ctx, identity, resource)` takes the persona from the context
+  (`WithPersona`) and refuses an empty resource or persona.
+  `Verify(ctx, rawToken, resource)` compares the resource byte for byte, so
+  pass the same canonical form to both.
+- `NewPostgresBoundAuthCodeStore(ctx, BoundAuthCodeStoreConfig{Pool: pool})`,
+  or `NewMemoryBoundAuthCodeStore()` for a single replica.
+- Tests can use `authtest.NewBoundCredentialStore()`.
+
+**Expiry is honoured, never set.** `Verify` refuses a credential whose
+`expires_at` has passed; NULL never expires. No method in this package writes
+`expires_at`.
+
+**Every refusal looks the same.** Wrong resource, revoked, expired and unknown
+tokens all return `ErrInvalidCredential` and leave `last_used_at` alone.
+
+**Never put bound rows in the unbound tables.** A server that only knows
+`mcp_credential` checks the hash and `revoked_at`, so it would accept a bound
+token everywhere, and one that only knows `mcp_auth_code` would redeem a bound
+code for an unbound token. During a rollout or after a rollback both kinds of
+server share the database. A down migration must therefore drop bound rows, not
+copy them across.
+
+### Schema contract
+
+The consuming domain owns this migration too:
+
+```sql
+CREATE TABLE mcp_bound_credential (
+    id           UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    identity     TEXT        NOT NULL,
+    token_hash   TEXT        NOT NULL UNIQUE,
+    persona      TEXT        NOT NULL CHECK (persona <> ''),
+    resource     TEXT        NOT NULL CHECK (resource <> ''),
+    origin       TEXT        NOT NULL,
+    name         TEXT,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_used_at TIMESTAMPTZ,
+    expires_at   TIMESTAMPTZ,
+    revoked_at   TIMESTAMPTZ
+);
+CREATE INDEX mcp_bound_credential_token_hash ON mcp_bound_credential(token_hash) WHERE revoked_at IS NULL;
+CREATE INDEX mcp_bound_credential_identity ON mcp_bound_credential(identity);
+
+CREATE TABLE mcp_bound_auth_code (
+    code_hash             TEXT        PRIMARY KEY,
+    client_id             TEXT        NOT NULL,
+    redirect_uri          TEXT        NOT NULL,
+    identity              TEXT        NOT NULL,
+    code_challenge        TEXT        NOT NULL,
+    code_challenge_method TEXT        NOT NULL,
+    expires_at            TIMESTAMPTZ NOT NULL,
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    persona               TEXT,
+    resource              TEXT        NOT NULL CHECK (resource <> '')
+);
+CREATE INDEX mcp_bound_auth_code_expires_at ON mcp_bound_auth_code(expires_at);
+```
+
+`TableName` overrides either name. Both constructors check that the table
+exists with every column they use.
 
 ## Caller resolution and the sign-in redirect
 
