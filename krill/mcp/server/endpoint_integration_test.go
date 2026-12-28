@@ -52,6 +52,7 @@ type endpointWorld struct {
 	signer   *whagent.Signer
 	identity string
 	world    world
+	catalog  *tools.Catalog
 }
 
 func newEndpointWorld(t *testing.T) *endpointWorld {
@@ -94,8 +95,9 @@ func newEndpointWorld(t *testing.T) *endpointWorld {
 
 	urls, err := mcpurl.New(w.base)
 	require.NoError(t, err)
+	w.catalog = tools.NewCatalog(entities, sessions, assembler, querier)
 	ts.Config.Handler = mcpobs.NewHTTPHandler(server.WithEndpoint(original, server.EndpointConfig{
-		Servers:             tools.NewCatalog(entities, sessions, assembler, querier).Server,
+		Servers:             w.catalog.Server,
 		Credentials:         w.bound,
 		URLs:                urls,
 		AuthorizationServer: endpointIssuer,
