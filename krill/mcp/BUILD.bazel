@@ -10,7 +10,6 @@ go_library(
     importpath = "github.com/whale-net/everything/krill/mcp",
     visibility = ["//visibility:private"],
     deps = [
-        "//krill/api/handlers",
         "//krill/mcp/server",
         "//krill/mcp/tools",
         "//krill/slice",
@@ -22,6 +21,7 @@ go_library(
         "//libs/go/auth",
         "//libs/go/whagent",
         "@com_github_google_uuid//:uuid",
+        "@com_github_modelcontextprotocol_go_sdk//mcp",
     ],
 )
 
@@ -36,6 +36,24 @@ go_test(
     srcs = ["httpserver_test.go"],
     embed = [":mcp_lib"],
     deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Pins the exact tool-name set of each original mount as the binary wires it.
+# No database: registration never queries.
+go_test(
+    name = "mounts_test",
+    srcs = ["mounts_test.go"],
+    embed = [":mcp_lib"],
+    deps = [
+        "//krill/slice",
+        "//krill/store",
+        "//krill/work",
+        "//libs/go/auth",
+        "@com_github_modelcontextprotocol_go_sdk//auth",
+        "@com_github_modelcontextprotocol_go_sdk//mcp",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

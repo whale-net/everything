@@ -14,16 +14,19 @@ go_library(
     srcs = [
         "abandon.go",
         "amend.go",
+        "catalog.go",
         "console.go",
         "console_counts.go",
         "delivery_shipment.go",
         "design.go",
+        "design_mount.go",
         "design_summary.go",
         "entity.go",
         "entity_note.go",
         "milestone.go",
         "milestone_status.go",
         "lb_protects.go",
+        "ops_mount.go",
         "persona_nongoal.go",
         "product.go",
         "recut.go",
@@ -55,6 +58,7 @@ go_library(
         "//krill/api/handlers",
         "//krill/caller",
         "//krill/mcp/server",
+        "//krill/mcpurl",
         "//krill/slice",
         "//krill/store",
         "//krill/work",
@@ -62,6 +66,30 @@ go_library(
         "@com_github_google_uuid//:uuid",
         "@com_github_modelcontextprotocol_go_sdk//auth",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
+    ],
+)
+
+# No-database test of the filtered tool sets. The package source is data so
+# the test can prove every registration belongs to a persona set.
+go_test(
+    name = "catalog_test",
+    srcs = ["catalog_test.go"],
+    data = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    deps = [
+        ":tools",
+        "//krill/mcp/server",
+        "//krill/mcpurl",
+        "//krill/slice",
+        "//krill/store",
+        "//krill/work",
+        "//libs/go/auth",
+        "@com_github_modelcontextprotocol_go_sdk//auth",
+        "@com_github_modelcontextprotocol_go_sdk//mcp",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )
 

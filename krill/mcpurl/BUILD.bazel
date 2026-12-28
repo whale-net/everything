@@ -1,0 +1,21 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "mcpurl",
+    srcs = [
+        "filter.go",
+        "resolver.go",
+    ],
+    importpath = "github.com/whale-net/everything/krill/mcpurl",
+    visibility = ["//krill:__subpackages__"],
+)
+
+go_test(
+    name = "mcpurl_test",
+    srcs = ["mcpurl_test.go"],
+    embed = [":mcpurl"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

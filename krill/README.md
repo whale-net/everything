@@ -129,7 +129,7 @@ unless noted otherwise.
 | `GET /{products,feature-sets,features,requirements,load-bearing-decisions}/{id}/notes` | Lists every note recorded against that spec-axis entity, oldest first, any lifecycle status; scope resolved from the entity. Returns `{"entity_kind", "entity_id", "notes"}`. Never gated. |
 
 The MCP surface below mirrors every endpoint above one-to-one, mounted on
-its own `/mcp/work` server (`krill/mcp/main.go`'s `workReg`) rather than
+its own `/mcp/work` server (`krill/mcp/tools`' `RegisterWorkAll`) rather than
 the `/mcp/design` mount the delivery-axis tools above use — so the
 `krill-work` Claude Code plugin (see "Claude Code plugins" below) never
 needs the design-session/milestone/delivery write surface just to reach

@@ -373,9 +373,8 @@ func RegisterCreateRequirement(reg *server.Registry, sessions store.SessionStore
 // RegisterEntityCreateAll registers every non-mediated entity creation tool
 // this file exposes against reg -- create_product, create_feature_set,
 // create_load_bearing_decision, create_persona, create_non_goal,
-// create_feature, and create_requirement. The caller (../main.go) mounts reg
-// at the design mount (server.designMountPath via designReg), the same
-// mount every other write tool in this package registers on.
+// create_feature, and create_requirement. The caller
+// (RegisterDesignSurface) puts it on the design surface, the same one every other write tool in this package registers on.
 func RegisterEntityCreateAll(reg *server.Registry, sessions store.SessionStore, products store.ProductStore, featureSets store.FeatureSetStore, decisions store.LoadBearingDecisionStore, personas store.PersonaStore, nonGoals store.NonGoalStore, features store.FeatureStore, requirements store.RequirementStore) {
 	RegisterCreateProduct(reg, sessions, products)
 	RegisterCreateFeatureSet(reg, sessions, featureSets)

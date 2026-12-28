@@ -6,8 +6,8 @@
 // krill/api/handlers/milestone.go's HTTP surface for the same capability,
 // via the same handlers.IDResponse/handlers.NewMilestoneResponse this
 // package's other write/read tools reuse (LB7). Registered from
-// RegisterMilestoneAll (below) onto the design mount
-// (../main.go's designReg) -- these write tools attribute the LB4
+// RegisterMilestoneAll (below) onto the design surface
+// (RegisterDesignSurface) -- these write tools attribute the LB4
 // subject pair from a resolved krill session (krillSessionInput,
 // requireKrillSession -- design.go), the same shape every other write
 // tool on that mount already uses, never from a caller-supplied field.
@@ -626,8 +626,8 @@ func RegisterListProductDelivery(reg *server.Registry, products store.ProductSto
 // milestone exposes against reg -- create_milestone/set_fr_budget/
 // add_delivers/add_must_not_foreclose/add_deferral/create_milepebble/
 // add_milepebble_scope/add_discovered_scope (write) and get_milestone/
-// list_milepebbles/list_product_delivery (read). The caller (../main.go)
-// mounts reg at the design mount (server.designMountPath via designReg),
+// list_milepebbles/list_product_delivery (read). The caller
+// (RegisterDesignSurface) puts it on the design surface,
 // never the read-only spec mount: every write tool here needs a resolved
 // krill session for its LB4 subject pair, the same shape every other
 // write tool on that mount already requires (see this file's package doc
