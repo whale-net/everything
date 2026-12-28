@@ -52,6 +52,9 @@ type discoveryFakeRegistry struct {
 	PageCap int
 	// Denied tokens get PermissionDenied on every call.
 	Denied map[string]bool
+	// CallerAccess is each caller token's GetCallerAccess answer; a token
+	// with no entry holds no roles and may promote nowhere.
+	CallerAccess map[string]*pb.GetCallerAccessResponse
 
 	calls []discoveryFakeCall
 }
@@ -211,6 +214,30 @@ func (f *discoveryFakeRegistry) ListEnvironments(ctx context.Context, in *pb.Lis
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].GetRank() < out[j].GetRank() })
 	return &pb.ListEnvironmentsResponse{Environments: out}, nil
+}
+
+// GetCallerAccess answers from CallerAccess, listing every non-archived
+// environment in rank order as the registry does.
+func (f *discoveryFakeRegistry) GetCallerAccess(ctx context.Context, _ *pb.GetCallerAccessRequest) (*pb.GetCallerAccessResponse, error) {
+	if err := f.record(ctx, "GetCallerAccess"); err != nil {
+		return nil, err
+	}
+	md, _ := metadata.FromIncomingContext(ctx)
+	token := strings.TrimPrefix(strings.Join(md.Get("authorization"), ","), "Bearer ")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r, ok := f.CallerAccess[token]; ok {
+		return r, nil
+	}
+	envs := slices.Clone(f.Environments)
+	sort.SliceStable(envs, func(i, j int) bool { return envs[i].GetRank() < envs[j].GetRank() })
+	resp := &pb.GetCallerAccessResponse{Roles: []string{}}
+	for _, e := range envs {
+		if !e.GetArchived() {
+			resp.Environments = append(resp.Environments, &pb.EnvironmentAccess{EnvironmentKey: e.GetKey()})
+		}
+	}
+	return resp, nil
 }
 
 func (f *discoveryFakeRegistry) ListApps(ctx context.Context, in *pb.ListAppsRequest) (*pb.ListAppsResponse, error) {
@@ -412,4 +439,34 @@ func (f *discoveryFakeRegistry) GetPromotionDetails(ctx context.Context, in *pb.
 		return &pb.GetPromotionDetailsResponse{Details: d}, nil
 	}
 	return nil, status.Errorf(codes.NotFound, "promotion %q not found", in.GetPromotionId())
+}
+
+// Promote serves dry runs only: it accepts a non-archived environment key
+// and a known artifact, and refuses any real write.
+func (f *discoveryFakeRegistry) Promote(ctx context.Context, in *pb.PromoteRequest) (*pb.PromoteResponse, error) {
+	if err := f.record(ctx, "Promote"); err != nil {
+		return nil, err
+	}
+	if !in.GetDryRun() {
+		return nil, status.Error(codes.FailedPrecondition, "discovery fake serves dry-run promotes only")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var env *pb.Environment
+	for _, e := range f.Environments {
+		if e.GetKey() == in.GetEnvironmentKey() && !e.GetArchived() {
+			env = e
+		}
+	}
+	if env == nil {
+		return nil, status.Errorf(codes.NotFound, "environment %q not found", in.GetEnvironmentKey())
+	}
+	a, ok := f.Artifacts[in.GetArtifactId()]
+	if !ok {
+		return nil, status.Errorf(codes.NotFound, "artifact %q not found", in.GetArtifactId())
+	}
+	return &pb.PromoteResponse{Promotion: &pb.Promotion{
+		EnvironmentId: env.GetEnvironmentId(), EnvironmentKey: env.GetKey(), AppId: a.GetAppId(), ChartId: a.GetChartId(),
+		ArtifactId: a.GetArtifactId(), Repository: a.GetRepository(), Version: a.GetVersion(), Digest: a.GetDigest(),
+	}}, nil
 }

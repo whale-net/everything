@@ -53,6 +53,7 @@ go_test(
         "rollback_test.go",
         "server_test.go",
         "trigger_release_test.go",
+        "whoami_test.go",
     ],
     embed = [":server"],
     deps = [

@@ -40,6 +40,15 @@ func (f *fakeEnvRegistry) ListEnvironments(ctx context.Context, _ *pb.ListEnviro
 	return &pb.ListEnvironmentsResponse{Environments: []*pb.Environment{{}, {}}}, nil
 }
 
+func (f *fakeEnvRegistry) GetCallerAccess(ctx context.Context, _ *pb.GetCallerAccessRequest) (*pb.GetCallerAccessResponse, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	f.mu.Lock()
+	f.auths = append(f.auths, strings.Join(md.Get("authorization"), ","))
+	f.mu.Unlock()
+	return &pb.GetCallerAccessResponse{Roles: []string{}, Environments: []*pb.EnvironmentAccess{
+		{EnvironmentKey: "dev", CanPromote: true}, {EnvironmentKey: "prod"}}}, nil
+}
+
 func (f *fakeEnvRegistry) calls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -139,7 +148,8 @@ func TestInboundTokenForwardedAsAuthorizationMetadata(t *testing.T) {
 			t.Fatalf("%s: whoami failed: err=%v res=%+v", tc.token, err, res)
 		}
 		out, _ := res.StructuredContent.(map[string]any)
-		if out["subject"] != tc.subject || out["environment_count"] != float64(2) {
+		envs, _ := out["environments"].([]any)
+		if out["subject"] != tc.subject || len(envs) != 2 {
 			t.Errorf("%s: whoami = %v", tc.token, out)
 		}
 	}
