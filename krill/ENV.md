@@ -110,7 +110,8 @@ for a 404/405). Calls refused with 401 or 403 record neither.
    FROM mcp_credential WHERE id = '<credential_id>';
    ```
 
-   `last_used_at` alone does not show API use: `mcp` updates it too.
+   `last_used_at` alone does not show recent API use: `mcp` updated it too while it
+accepted these credentials.
 
 These queries assume the collector's usual OTLP mapping to Loki labels and
 structured metadata. If `service_name` matches nothing, pick the `krill-api`
@@ -148,22 +149,16 @@ below for the one extra variable it reads.
 |----------|-----------|---------|-------------|
 | `KRILL_GITHUB_TOKEN` | api | `""` | Bearer token `//krill/forge.GitHubClient` sends when creating a Product's thin pointer issue (`POST /pointer-artifacts`). Needs "Issues: write" on the scope's `repo_full_name` (a fine-grained PAT or GitHub App installation token is enough — no GitHub App credential set like `tools/app_registry`'s `GitHubDispatcherConfig` is needed for this one write). Unset leaves every other endpoint unaffected; only `POST /pointer-artifacts` fails (a GitHub 401) if it is missing or invalid. |
 
-## `mcp` server (FR10/NFR1, issue #2494)
+## `mcp` server
 
-`mcp` exposes the FR5-FR9 scoped-slice query over MCP at `/mcp/spec`,
-behind the two-front-door auth pattern already shipped in
-`audience_score_system/mcp` and `whagent_net/mcp` -- see
-`ARCHITECTURE.md` "The MCP spec surface" for the full design. It shares
-`PG_DATABASE_URL` with `api` (same pool, both the `//krill/slice` query
-layer and the auth credential store read from it).
+`mcp` serves every krill tool at `/mcp` -- see `ARCHITECTURE.md` "The filtered
+`/mcp` endpoint". It shares `PG_DATABASE_URL` with `api`.
 
 | Variable | Default | Description |
 |----------|---------|--------------|
 | `KRILL_MCP_ADDR` | `:8080` | Address `mcp`'s HTTP surface listens on. |
-| `KRILL_MCP_PUBLIC_URL` | — | This instance's own externally reachable URL. Passed as the RFC 9728 protected-resource `resource` value and as the audience every whagent Claim this instance verifies must carry. Leaving it unset skips serving RFC 9728 metadata (`server.ResourceMetadataConfig.enabled`). It is also the base of every URL a `/mcp` token is bound to: unset or not an absolute http(s) URL, `/mcp` refuses every token (one WARNING at boot) and the original mounts are unaffected. Changing it invalidates every bound token. |
-| `KRILL_MCP_OAUTH_ISSUER` | — | The auth (human) front door's OAuth2 authorization server issuer identifier, advertised in RFC 9728 metadata's `authorization_servers`. |
-| `KRILL_MCP_WHAGENT_JWKS_URL` | — | whagent-net's own JWKS endpoint. Both this and `KRILL_MCP_WHAGENT_ISSUER` must be set to enable the agent front door (`server.WhagentAuthConfig`) -- left unset, `mcp` mounts only the auth door, mirroring `audience_score_system/mcp`'s own pre-FR12(a) fallback. |
-| `KRILL_MCP_WHAGENT_ISSUER` | — | whagent-net's own issuer identifier, verified against every whagent Claim `mcp` accepts. |
+| `KRILL_MCP_PUBLIC_URL` | — | This instance's own externally reachable URL, the base of every URL a token is bound to. Unset or not an absolute http(s) URL, `/mcp` refuses every token (one WARNING at boot) and serves no RFC 9728 metadata. Changing it invalidates every bound token. |
+| `KRILL_MCP_OAUTH_ISSUER` | — | The OAuth2 authorization server's issuer identifier, advertised in RFC 9728 metadata's `authorization_servers`. Unset serves no metadata. |
 | `KRILL_ROLE_OPERATOR` | api, mcp | `""` | Keycloak realm role (from `realm_access.roles`) that resolves to the `swarm_operator` persona. Unset means no identity is an operator. |
 | `KRILL_ROLE_READER` | api, mcp | `""` | Keycloak realm role that resolves to the `reader` persona (operator implies read). Unset means no identity is a reader. |
 | `KRILL_OIDC_ISSUER` | api | `""` | Keycloak issuer for the api's OIDC door; a JWT is verified only if its unverified `iss` equals this exactly. Needs `KRILL_OIDC_CLIENT_ID` too. |
@@ -171,18 +166,8 @@ layer and the auth credential store read from it).
 | `KRILL_ENV` | api | `""` | Deployment environment; only `dev` permits `KRILL_DEV_AUTH_TOKEN`. |
 | `KRILL_DEV_AUTH_TOKEN` | api | `""` | Dev only. A static bearer that authenticates as a fixed operator (`krill-dev\|dev-operator`). The api refuses to boot if set while `KRILL_ENV` is not `dev`. Never set in prod. |
 
-The auth (human OAuth2) front door additionally requires its
-`mcp_credential`-shaped table to exist against the same `PG_DATABASE_URL`
-pool (`libs/go/auth.NewCredentialStore`'s preflight). Migration
-`006_mcpauth_credential` now provides it (mirroring
-`audience_score_system`'s own migration 006 and `whagent_net`'s migration
-004) -- until it is applied, `mcp` still degrades that door to reject
-every call (`main.go`'s `rejectingCredentialStore`) rather than failing to
-boot; the agent front door never depends on it either way.
-
-The filtered `/mcp` endpoint needs migration `040_mcp_bound_credential` in the
-same way: until it is applied, `/mcp` refuses every token, `mcp` logs one
-WARNING, and the original mounts are unaffected.
+`/mcp` needs migration `040_mcp_bound_credential`: until it is applied, `/mcp`
+refuses every token and `mcp` logs one WARNING.
 
 ## `ui` (Keycloak sign-in plus the operator nav shell)
 
@@ -194,8 +179,8 @@ before this binary existed -- and serves the operator nav shell behind
 that sign-in. It reads no variable the nav shell does not already read.
 It shares `PG_DATABASE_URL` with `api`/`mcp` (its own `ui_sessions` table,
 migration `007_ui_sessions`, plus the same `mcp_credential`/
-`mcp_oauth_client`/`mcp_auth_code` tables `mcp` verifies against,
-migration `006_mcpauth_credential`). Its credentials page also reads migration
+`mcp_oauth_client`/`mcp_auth_code` tables, migration
+`006_mcpauth_credential`). Its credentials page also reads migration
 `040_mcp_bound_credential`; `krill/ui/README.md` "The credentials page" says
 what happens when that is not applied yet.
 
@@ -233,9 +218,13 @@ the shared `store.DefaultAttemptCap` (both `task_claim.go`), and the
 console queries' `store.DefaultConsolePageSize`/`store.MaxConsolePageSize`
 (`paging.go`) — is a provisional Go constant, the same "config-free in
 this milestone" posture `ARCHITECTURE/28-work-axis-m4.md` already
-documents for `DefaultAttemptCap`/`DefaultLeaseDuration`. `/mcp/ops`
-(the M5 operator mount) shares `mcp`'s own `KRILL_MCP_*` variables above
-verbatim — it is a third mount on the same binary, not a separate one.
+documents for `DefaultAttemptCap`/`DefaultLeaseDuration`.
+
+## Claude Code plugins
+
+| Variable | Default | Description |
+|---|---|---|
+| `KRILL_MCP_URL` | `https://mcp.krill.whalenet.app` | Read by Claude Code, not by a krill binary: the base address, without `/mcp`, of the server the krill plugins and `project-manager` connect to. Unset it for prod; an empty value is not a valid address. Antigravity ignores it. See `README.md` "Using another krill server". |
 
 ## Postgres MCP (Claude Code plugin)
 
@@ -255,10 +244,8 @@ plugin pattern:
 These are separate from `PG_DATABASE_URL` above (which `migrate`/`api`/
 `mcp` read) so that tilt, dev, and prod can be queried side by side from
 the same Claude Code session without swapping a single variable. This is
-also separate from the `krill-design`/`krill-work` plugins
-(`krill/plugin/design`, `krill/plugin/work`), which give streamable-HTTP MCP
-access to `mcp`'s own FR5-FR9 slice query tools (and, for `krill-design`,
-the design-session surface) rather than direct Postgres access.
+also separate from the `krill` plugin (`krill/plugin/user`), which connects to
+`mcp`'s tools rather than to Postgres.
 
 ## Telemetry
 

@@ -170,7 +170,7 @@ func TestMCPInitSession_EndToEnd(t *testing.T) {
 	agentToken, err := signer.Mint(ctx, whagent.MintRequest{
 		Subject:       "contributor-1",
 		SubjectIssuer: sessionToolsHumanIss,
-		Actor:         whagent.Actor{Subject: "agent-actor-1", AgentID: "krill-design-agent-v1"},
+		Actor:         whagent.Actor{Subject: "agent-actor-1", AgentID: "krill-agent-v1"},
 		SessionID:     "whagent-session-42",
 		Audience:      sessionToolsAudience,
 	})

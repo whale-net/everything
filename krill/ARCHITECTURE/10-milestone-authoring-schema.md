@@ -41,10 +41,10 @@ are implemented over `milestone_ref`/`milestone_deferral`/
 `entity_milestone`, `api/handlers/milestone.go`'s six endpoints are wired
 into `routes.go` (five behind `RequireSession`, `GET /milestones/{id}`
 ungated), and `mcp/tools/milestone.go`'s `RegisterMilestoneAll` is wired
-onto the design mount (`RegisterDesignSurface`, alongside
-`RegisterDesignAll`) -- not the read-only spec mount -- since
+into the `design` tool set (`RegisterDesignSurface`, alongside
+`RegisterDesignAll`) -- not the read-only `spec` one -- since
 `create_milestone`/`set_fr_budget` need the same krill-session-derived
-LB4 subject pair every other write tool on that mount already resolves
+LB4 subject pair every other write tool in that set already resolves
 (`krillSessionInput`/`requireKrillSession`, design.go).
 
 Two schema-shape consequences worth calling out:

@@ -8,7 +8,7 @@
 // this milestone's Swarm Operator persona is not named against FR11 at
 // all -- but also allow-listed to PersonaSwarmOperator as of issue #2926's
 // follow-up (see task_claim.go's doc comment for why: no whagent-net
-// JWT-minting path exists for krill-work yet, issue #2932).
+// JWT-minting path exists for krill agents yet).
 //
 // transition_note_lifecycle (issue #2874, root plan #2851, FR11) is the
 // sibling write tool over store.TaskStore.TransitionNoteLifecycle,

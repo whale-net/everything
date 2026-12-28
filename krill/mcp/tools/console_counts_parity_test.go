@@ -653,7 +653,7 @@ func TestCountProductTasksParity_BadArgumentsAreRejected(t *testing.T) {
 // fail-don't-degrade rule and LB1's refusal both reach an MCP caller
 // intact: a store failure, a container outside the product, an unknown
 // product and a product-lookup failure are each a distinct tool error, none
-// of them a successful total of zero. A krill-work agent handed
+// of them a successful total of zero. An agent handed
 // {"count": 0} would conclude the product has no work.
 func TestCountProductTasksParity_FailuresAreToolErrors(t *testing.T) {
 	productID, scopeID, containerID := uuid.New(), uuid.New(), uuid.New()

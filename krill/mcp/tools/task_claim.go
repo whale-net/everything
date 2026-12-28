@@ -5,7 +5,7 @@
 // PersonaAgent only -- root plan issue #2717's Personas section states the
 // Agent, not the Swarm Operator, "claims a task" in this milestone -- but
 // also allow-listed to PersonaSwarmOperator as of issue #2926's follow-up:
-// no mechanism in this repo mints a whagent-net JWT for krill-work today
+// no mechanism in this repo mints a whagent-net JWT for krill agents today
 // (issue #2932), so PersonaAgent alone made this tool unreachable from any
 // actual caller. Stopgap until #2932 lands a real whagent-net path.
 package tools

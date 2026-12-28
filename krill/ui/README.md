@@ -570,8 +570,8 @@ gazelle does not collapse it. The app-level ones do not.
 credentials from two stores in one table, newest first:
 
 - `auth.NamedCredentialStore` (`mcp_credential`): credentials not tied to a URL,
-  shown as "Unbound". The create form mints here; the result works on the
-  original mounts, not at `/mcp`.
+  shown as "Unbound". The create form mints here, but `/mcp`
+  does not accept the result.
 - `auth.BoundCredentialStore` (`mcp_bound_credential`): credentials that work
   for exactly one `/mcp` URL, shown in full with its filters. This binary only
   lists and revokes them. Sign-in does not issue them yet.

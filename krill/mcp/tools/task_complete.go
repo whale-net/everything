@@ -7,7 +7,7 @@
 // names the Agent, not the Swarm Operator, as the one that completes a
 // claimed task -- but also allow-listed to PersonaSwarmOperator as of
 // issue #2926's follow-up (see task_claim.go's doc comment for why: no
-// whagent-net JWT-minting path exists for krill-work yet, issue #2932).
+// whagent-net JWT-minting path exists for krill agents yet).
 // completeTaskInput declares no lane/destination field of any kind (FR8):
 // the completing Agent reports only a verdict, never a destination lane.
 package tools

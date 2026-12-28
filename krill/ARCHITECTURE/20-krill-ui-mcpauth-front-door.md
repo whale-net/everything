@@ -18,6 +18,9 @@ binary that does nothing but (1) Keycloak sign-in via `//libs/go/htmxauth`
 `auth.Provider` (migration `006_mcpauth_credential`, shared with `mcp`)
 with `SignInURL: "/login"`.
 
+> `mcp` has since stopped reading `mcp_credential`: it accepts only the
+> URL-bound tokens described at the end of this file.
+>
 > `krill/ui` has since grown well past that minimum. The persistent nav
 > shell and its four areas — ops console, design-session browser,
 > spec+delivery browser, credential widget — now live behind the sign-in,

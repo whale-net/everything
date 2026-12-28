@@ -9,24 +9,15 @@ wording. This is M2's — and this codebase's — first MCP **write** path:
 until this task, every tool `krill/mcp` registered anywhere was
 `RegisterRead`-only.
 
-**A second mount, not a second tool on the first one.** The tools —
-`open_design_session`, `append_revision_event`, `propose_entities` (write);
-`get_design_session`, `get_design_session_slice`, `list_open_questions`,
-`list_product_design_sessions` (read) — are registered on their
-own `*mcp.Server`, mounted at
-`krill/mcp/server`'s `designMountPath` (`/mcp/design`), never at
-`specMountPath`. `mcp/main.go` builds an independent `*mcp.Server`/
-`Registry` pair per mount, each filled by its own bundle in `mcp/tools`, precisely
-because registering a tool is a per-`*mcp.Server` operation
-(`mcp.AddTool`) — the only way to guarantee a write tool can never end up
-reachable from `/mcp/spec` is to never register it on the `*mcp.Server`
-that backs that mount. (The filtered `/mcp` endpoint is separate and does
-offer these tools: see
-[`38-filtered-mcp-endpoint.md`](38-filtered-mcp-endpoint.md).) Both front doors (auth/human, whagent-net/agent)
-apply identically to both mounts: `server.NewHTTPHandler`/
-`NewDualAuthHTTPHandler` now each take both `*mcp.Server`s and mount them
-under their own `newMux`-built mux, so the two caller-auth entry points can
-never drift on which mounts exist or how they're guarded.
+**Its own bundle.** The tools — `open_design_session`,
+`append_revision_event`, `propose_entities` (write); `get_design_session`,
+`get_design_session_slice`, `list_open_questions`,
+`list_product_design_sessions` (read) — are registered by
+`RegisterDesignAll`, part of the `design` tool set and never of the `spec`
+one. `tools.Catalog` builds a separate `*mcp.Server` per filter, because
+registering a tool is a per-server operation (`mcp.AddTool`): a write tool
+that no bundle in the filter registers cannot be reached through it. See
+[`38-filtered-mcp-endpoint.md`](38-filtered-mcp-endpoint.md).
 
 **`RegisterWrite`, and the one persona allow-list this milestone needs
 (NFR1).** `krill/mcp/server/registry.go` now has `RegisterRead` (unchanged)
@@ -47,9 +38,8 @@ write requires the resolved `krill_session`'s "acting must differ from
 on-behalf-of" identities, enforced independently of which persona is
 calling; the persona allow-list itself was widened from `PersonaAgent`-only
 by issue #2926, since that made the tool unreachable end-to-end from any
-mcpauth-authenticated caller (every krill-design/krill-work subagent
-included, since they share the parent session's mcpauth connection and can
-never resolve `PersonaAgent`). This is a bare allow-list per tool (a
+person's sign-in (every krill plugin subagent included, since they share the
+parent session's connection and can never resolve `PersonaAgent`). This is a bare allow-list per tool (a
 `[]Persona` slice `RegisterWrite` checks membership against), not a policy
 engine — nothing here needs more than that.
 

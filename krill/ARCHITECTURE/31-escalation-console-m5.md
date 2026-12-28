@@ -16,23 +16,8 @@ plus the NFR1-NFR6 audit named below — see its own doc comment and
 
 M5 adds no new binary and no new component box to the top-level map in
 `ARCHITECTURE.md` — it widens `api` (new routes), `krill/store` (new
-tables, new `TaskStore` methods), and `mcp` (a fourth MCP mount,
-`/mcp/ops`, alongside `specMountPath`/`designMountPath`/`workMountPath` —
-the last of those a later revision added, splitting the work axis off
-`/mcp/design` onto its own mount):
-
-```
-        mcp
-   ┌─────────────┬──────────────┬─────────────┬─────────────┐
-   │  /mcp/spec  │ /mcp/design  │  /mcp/work  │  /mcp/ops   │
-   │ (every      │ (every       │ (every      │ (Persona-   │
-   │  resolved   │  resolved    │  resolved   │  SwarmOper- │
-   │  persona)   │  persona,    │  persona,   │  ator only, │
-   │             │  per-tool    │  per-tool   │  the mount  │
-   │             │  allow-list) │  allow-list)│  itself is  │
-   │             │              │             │  the gate)  │
-   └─────────────┴──────────────┴─────────────┴─────────────┘
-```
+tables, new `TaskStore` methods), and `mcp` (the operator-only `ops` tool
+set).
 
 One migration, `016_escalation_axis` (issue #2868), carries the whole
 axis — `task_escalation_event`, `task_intervention_event`,
@@ -118,33 +103,24 @@ genuinely additional conditions, never implied by the claim predicate
 alone. The index and the Go check are defense in depth for the same one
 rule, never two different rules that could disagree.
 
-## `/mcp/ops`: its own mount, not a per-call check on an existing one (issue #2867)
+## Operator-only tools: fixed at registration (issue #2867)
 
-FR6-FR9 all name their actor as "a Swarm Operator" — root plan #2851's
-own design note leaves *how* that restriction is enforced open ("mount
-routing vs. per-call auth check... at the altitude M1 already placed
-it"). M5 resolves it as its own MCP mount, `/mcp/ops`
-(`krill/mcp/server/transport.go`'s `opsMountPath`, the third at the time
-M5 shipped, now the fourth alongside a later-added `workMountPath`) —
-alongside `specMountPath`/`designMountPath` — never a per-tool allow-list
-layered onto an existing mount. `registry.go`'s
-`RegisterOpsRead`/`RegisterOpsWrite`
-fix the allowed persona to `PersonaSwarmOperator` with no allow-list
-parameter to vary, because the mount itself already answers "who may call
-anything registered here" — the same way `specMountPath`'s complete
-absence of `RegisterWrite` calls is what keeps that mount read-only.
-"No write/read tool crossover on a mount" stays a per-mount,
-grep-verifiable invariant, never a per-tool one to audit individually.
+FR6-FR9 all name their actor as "a Swarm Operator". `registry.go`'s
+`RegisterOpsRead`/`RegisterOpsWrite` fix the allowed persona to
+`PersonaSwarmOperator`, with no allow-list parameter to vary. The check is on
+the tool, so it holds at every URL whose filter includes the tool, `/mcp` with
+no filter included. The tools form their own set, `ops`, so a client can also
+leave them out.
 
 Both M5's operator verbs (`release`, `escalate`, `requeue`, `cancel` —
 write) and M5's console queries (`list_claimed_tasks`,
 `list_escalated_tasks`, `list_cancelled_tasks`, `list_open_notes` — read)
-register on this one mount. This restriction is **MCP-only**: the
+register this way. This restriction is **MCP-only**: the
 matching HTTP endpoints (`krill/api/routes.go`) keep using the existing
 session-only `gate(...)` write gate (`api/handlers/gate.go`), which has no
 persona concept at all — a later task must not add a second, divergent
-persona check on the HTTP side; `/mcp/ops` is the one place the Swarm
-Operator restriction lives.
+persona check on the HTTP side; these two functions are the one place the
+Swarm Operator restriction lives.
 
 ## The console paging contract (NFR6)
 

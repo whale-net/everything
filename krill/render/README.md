@@ -56,7 +56,7 @@ relationships, and data flow anyway. `ARCHITECTURE.md`, `README.md`,
 `ENV.md`, and `TOC.md` stay hand-written for a krill-migrated domain.
 
 A Product may also store a survey in krill (`set_product_current_state`
-on the design mount; read back with `get_product_current_state` or
+over MCP; read back with `get_product_current_state` or
 `get_product_slice`). `product/01-current-state.md` then renders it
 after the renderer's own `# Current state` title. A leading `# Current state`
 heading and a leading "Part of the [... product brief](...)" sentence in the

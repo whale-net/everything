@@ -6,7 +6,7 @@
 // Operator, is the one actively working a claimed task -- but also
 // allow-listed to PersonaSwarmOperator as of issue #2926's follow-up (see
 // task_claim.go's doc comment for why: no whagent-net JWT-minting path
-// exists for krill-work yet, issue #2932).
+// exists for krill agents yet).
 package tools
 
 import (

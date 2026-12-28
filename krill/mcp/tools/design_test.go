@@ -129,7 +129,7 @@ func mintWhagentToken(t *testing.T, signer *whagent.Signer, sub string) string {
 	token, err := signer.Mint(context.Background(), whagent.MintRequest{
 		Subject:       sub,
 		SubjectIssuer: "https://keycloak.example.test/realms/humans",
-		Actor:         whagent.Actor{Subject: "agent-actor-1", AgentID: "krill-design-agent-v1"},
+		Actor:         whagent.Actor{Subject: "agent-actor-1", AgentID: "krill-agent-v1"},
 		SessionID:     "session-1",
 		Audience:      testWhagentAudience,
 	})
@@ -545,7 +545,7 @@ func TestMCPDesignSurface_EndToEnd(t *testing.T) {
 	//
 	// PersonaSwarmOperator is allow-listed alongside PersonaAgent (issue
 	// #2926): every auth-authenticated caller -- including an ordinary
-	// interactive Claude Code session and every krill-design subagent, which
+	// interactive Claude Code session and every krill plugin subagent, which
 	// share that same auth connection and can never resolve PersonaAgent
 	// -- resolves PersonaSwarmOperator, so a persona-only restriction to
 	// PersonaAgent made this tool unreachable end-to-end from any of them.
