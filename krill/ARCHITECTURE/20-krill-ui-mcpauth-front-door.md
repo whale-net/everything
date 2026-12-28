@@ -43,8 +43,10 @@ gap-fix's — see `auth.go`'s doc comment.
 
 Migration `040_mcp_bound_credential` adds `mcp_bound_credential` and
 `mcp_bound_auth_code` for tokens and sign-in codes that work for one URL only,
-through `//libs/go/auth`'s `BoundCredentialStore` and `BoundAuthCodeStore`. No
-krill binary constructs either store yet, so none can issue a bound token.
+through `//libs/go/auth`'s `BoundCredentialStore` and `BoundAuthCodeStore`. `mcp`
+verifies bound tokens at `/mcp` (see
+[`38-filtered-mcp-endpoint.md`](38-filtered-mcp-endpoint.md)). No krill binary
+issues one yet.
 
 - **Why not a column on `mcp_credential`:** a server without the binding check
   looks only at the token hash and `revoked_at`. During a rollout or after a

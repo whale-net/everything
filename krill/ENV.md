@@ -160,7 +160,7 @@ layer and the auth credential store read from it).
 | Variable | Default | Description |
 |----------|---------|--------------|
 | `KRILL_MCP_ADDR` | `:8080` | Address `mcp`'s HTTP surface listens on. |
-| `KRILL_MCP_PUBLIC_URL` | — | This instance's own externally reachable URL. Passed as the RFC 9728 protected-resource `resource` value and as the audience every whagent Claim this instance verifies must carry. Leaving it unset skips serving RFC 9728 metadata (`server.ResourceMetadataConfig.enabled`). |
+| `KRILL_MCP_PUBLIC_URL` | — | This instance's own externally reachable URL. Passed as the RFC 9728 protected-resource `resource` value and as the audience every whagent Claim this instance verifies must carry. Leaving it unset skips serving RFC 9728 metadata (`server.ResourceMetadataConfig.enabled`). It is also the base of every URL a `/mcp` token is bound to: unset or not an absolute http(s) URL, `/mcp` refuses every token (one WARNING at boot) and the original mounts are unaffected. Changing it invalidates every bound token. |
 | `KRILL_MCP_OAUTH_ISSUER` | — | The auth (human) front door's OAuth2 authorization server issuer identifier, advertised in RFC 9728 metadata's `authorization_servers`. |
 | `KRILL_MCP_WHAGENT_JWKS_URL` | — | whagent-net's own JWKS endpoint. Both this and `KRILL_MCP_WHAGENT_ISSUER` must be set to enable the agent front door (`server.WhagentAuthConfig`) -- left unset, `mcp` mounts only the auth door, mirroring `audience_score_system/mcp`'s own pre-FR12(a) fallback. |
 | `KRILL_MCP_WHAGENT_ISSUER` | — | whagent-net's own issuer identifier, verified against every whagent Claim `mcp` accepts. |
@@ -179,6 +179,10 @@ pool (`libs/go/auth.NewCredentialStore`'s preflight). Migration
 004) -- until it is applied, `mcp` still degrades that door to reject
 every call (`main.go`'s `rejectingCredentialStore`) rather than failing to
 boot; the agent front door never depends on it either way.
+
+The filtered `/mcp` endpoint needs migration `040_mcp_bound_credential` in the
+same way: until it is applied, `/mcp` refuses every token, `mcp` logs one
+WARNING, and the original mounts are unaffected.
 
 ## `ui` (Keycloak sign-in plus the operator nav shell)
 
