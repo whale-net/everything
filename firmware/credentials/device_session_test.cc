@@ -168,6 +168,24 @@ TEST(DeviceSession, KeepsOptionalOffer) {
   EXPECT_STREQ(s.token().client_id, "d");
 }
 
+TEST(Wire, KeepsSignedLinkSizedOfferAndDropsOversizedOne) {
+  static char json[4096];
+  static char link[2001];
+  static deviceapi::TokenResponse r;
+  const char* fmt =
+      "{\"username\":\"d\",\"password\":\"J\",\"expires_at\":1,"
+      "\"offer\":{\"build\":5,\"url\":\"https://%s\"}}";
+  memset(link, 'a', sizeof(link) - 1);
+  link[700] = '\0';
+  snprintf(json, sizeof(json), fmt, link);
+  ASSERT_TRUE(deviceapi::ParseTokenResponse(json, strlen(json), &r));
+  EXPECT_TRUE(r.has_offer);
+  link[700] = 'a';
+  snprintf(json, sizeof(json), fmt, link);
+  ASSERT_TRUE(deviceapi::ParseTokenResponse(json, strlen(json), &r));
+  EXPECT_FALSE(r.has_offer);
+}
+
 TEST(Wire, RejectsMalformedToken) {
   deviceapi::TokenResponse r;
   const char* bad = "{\"username\":\"d\"}";

@@ -12,7 +12,8 @@ namespace firmware::ota {
 struct ParsedOffer {
   uint32_t build = 0;
   uint32_t size = 0;
-  char url[384] = {};
+  // Presigned S3 links run to about 450 bytes.
+  char url[1024] = {};
 };
 
 // False if build/size/url are missing, non-positive, or the url does not fit.
