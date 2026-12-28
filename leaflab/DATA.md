@@ -74,6 +74,7 @@ erDiagram
         bigint      parent_region_id FK
         timestamptz valid_from
         timestamptz valid_to
+        boolean     inferred
     }
 
     sensor_region_history {
@@ -534,7 +535,7 @@ Nine plain views (prefixed `v_`) expose the schema to downstream consumers (Graf
 
 ### Temporal accuracy
 
-- **Region** is historically accurate: `sensor_reading.region_id` is snapshotted at insert, so the views join the snapshot — not the sensor's current region — and the region path (ancestor chain) is resolved by walking `region_parent_history` filtered to `valid_from <= recorded_at AND (valid_to IS NULL OR valid_to > recorded_at)` at each step. Re-parenting a region never changes the roll-up of readings recorded before the re-parent. Readings recorded before `region_parent_history` existed (migration 017's backfill) resolve to their snapshot region alone, without ancestors.
+- **Region** is historically accurate: `sensor_reading.region_id` is snapshotted at insert, so the views join the snapshot — not the sensor's current region — and the region path (ancestor chain) is resolved by walking `region_parent_history` filtered to `valid_from <= recorded_at AND (valid_to IS NULL OR valid_to > recorded_at)` at each step. Re-parenting a region never changes the roll-up of readings recorded before the re-parent. For pre-migration-017 nested regions, migration 023 inserts closed rows with `inferred = true` from `GREATEST(child.created_at, parent.created_at)` to the original backfill's `valid_from`, so `v_sensor_reading_enriched` walks those inferred parents automatically; regions without a covering row still resolve to their snapshot region alone.
 - **Config version** is historically accurate: `sensor_reading.config_version` is stamped at insert from the in-memory cache.
 - **Sensor name** is the *current* name from `sensor_name_history WHERE valid_to IS NULL`. For dashboards showing live or recent data this is almost always correct; for strict point-in-time name lookups query `sensor_name_history` directly.
 - **Plant** is resolved at query time: plants active in the reading's snapshot region at `recorded_at`.
