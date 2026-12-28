@@ -3,6 +3,7 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -13,7 +14,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/whale-net/everything/krill/mcp/server"
+	"github.com/whale-net/everything/krill/mcpurl"
 )
 
 const readonlyQuery = "?mode=readonly"
@@ -509,4 +515,104 @@ func TestReadonly_CallingEveryListedToolChangesNothing(t *testing.T) {
 		t.Errorf("%s:\n%s", tool, strings.Join(found, "\n"))
 	}
 	t.Logf("successful calls by tool: %v", called)
+}
+
+func TestReadonly_ChangesAreDetectedAndRefusedCallsMakeNone(t *testing.T) {
+	w := newEndpointWorld(t)
+	args := seedReadonlyArgs(t, w)
+	wide, wideCred := w.mintBound(t, "swarm_operator", w.url(""))
+	narrow, narrowCred := w.mintBound(t, "swarm_operator", w.url(readonlyQuery))
+
+	calls := map[string]map[string]any{
+		"get_backlog":               {"product_id": args.unbucketed},
+		"init_session":              {},
+		"set_product_current_state": {"krill_session_id": args.values["krill_session_id"][0], "id": args.unbucketed, "current_state": "changed"},
+	}
+	for tool, toolArgs := range calls {
+		t.Run(tool, func(t *testing.T) {
+			before := w.readonlySnap(t, narrowCred.ID)
+			_, failure := w.readonlyCall(t, readonlyQuery, narrow, tool, toolArgs)
+			assert.Contains(t, failure, "unknown tool")
+			assert.Empty(t, readonlyDiff(before, w.readonlySnap(t, narrowCred.ID)), "a refused call must write nothing")
+
+			// The same call does write where the tool is offered.
+			before = w.readonlySnap(t, wideCred.ID)
+			_, failure = w.readonlyCall(t, "", wide, tool, toolArgs)
+			require.Empty(t, failure)
+			assert.NotEmpty(t, readonlyDiff(before, w.readonlySnap(t, wideCred.ID)))
+		})
+	}
+
+	for name, tc := range map[string]struct {
+		sql  string
+		want string
+	}{
+		"update":                    {`UPDATE product SET vision = 'changed' WHERE name = 'no-bucket'`, "public.product lost"},
+		"delete":                    {`DELETE FROM task_dependency`, "public.task_dependency lost"},
+		"new table":                 {`CREATE TABLE readonly_probe (id INT)`, "table created: public.readonly_probe"},
+		"another credential's use":  {`UPDATE mcp_bound_credential SET last_used_at = NOW() + INTERVAL '1 hour' WHERE id = '` + wideCred.ID.String() + `'`, "public.mcp_bound_credential"},
+		"caller's other columns":    {`UPDATE mcp_bound_credential SET name = 'changed' WHERE id = '` + narrowCred.ID.String() + `'`, "public.mcp_bound_credential"},
+		"caller's last use, exempt": {`UPDATE mcp_bound_credential SET last_used_at = NOW() + INTERVAL '1 hour' WHERE id = '` + narrowCred.ID.String() + `'`, ""},
+	} {
+		t.Run("detects "+name, func(t *testing.T) {
+			before := w.readonlySnap(t, narrowCred.ID)
+			tag, err := w.pool.Exec(t.Context(), tc.sql)
+			require.NoError(t, err)
+			if tag.Update() || tag.Delete() {
+				require.NotZero(t, tag.RowsAffected())
+			}
+			diff := readonlyDiff(before, w.readonlySnap(t, narrowCred.ID))
+			if tc.want == "" {
+				assert.Empty(t, diff)
+				return
+			}
+			assert.Contains(t, strings.Join(diff, "\n"), tc.want)
+		})
+	}
+}
+
+// A tool registered as read-only is swept without the test naming it, and one
+// the sweep cannot vouch for is a problem rather than skipped.
+func TestReadonly_NewlyRegisteredToolsAreSwept(t *testing.T) {
+	w := newEndpointWorld(t)
+	args := seedReadonlyArgs(t, w)
+
+	filter, err := mcpurl.ParseFilter(strings.TrimPrefix(readonlyQuery, "?"))
+	require.NoError(t, err)
+	reg := server.NewReadOnlyRegistry(w.catalog.Server(filter))
+	type output struct {
+		Rows int64 `json:"rows"`
+	}
+	type product struct {
+		ProductID string `json:"product_id"`
+	}
+	exec := func(sql string) mcp.ToolHandlerFor[product, output] {
+		return func(ctx context.Context, _ *mcp.CallToolRequest, in product) (*mcp.CallToolResult, output, error) {
+			tag, err := w.pool.Exec(ctx, sql, in.ProductID)
+			return nil, output{Rows: tag.RowsAffected()}, err
+		}
+	}
+	server.RegisterRead(reg, &mcp.Tool{Name: "probe_reads"}, exec(`SELECT 1 FROM product WHERE id = $1`))
+	server.RegisterRead(reg, &mcp.Tool{Name: "probe_updates"}, exec(`UPDATE product SET vision = vision || '!' WHERE id = $1`))
+	server.RegisterRead(reg, &mcp.Tool{Name: "probe_fails"}, exec(`SELECT 1 / 0 FROM product WHERE id = $1`))
+	server.RegisterRead(reg, &mcp.Tool{Name: "probe_finds_nothing"}, exec(`SELECT 1 FROM product WHERE id = $1 AND false`))
+	server.RegisterRead(reg, &mcp.Tool{Name: "probe_unknown_argument"},
+		func(context.Context, *mcp.CallToolRequest, struct {
+			Novel string `json:"novel,omitempty"`
+		}) (*mcp.CallToolResult, output, error) {
+			return nil, output{Rows: 1}, nil
+		})
+
+	called, problems := w.readonlySweep(t, args)
+	assert.NotZero(t, called["probe_reads"])
+	for tool, want := range map[string]string{
+		"probe_updates":          "changed the database",
+		"probe_fails":            "division by zero",
+		"probe_finds_nothing":    "no call returned any data",
+		"probe_unknown_argument": `no value for argument "novel"`,
+	} {
+		assert.Contains(t, strings.Join(problems[tool], "\n"), want, tool)
+		delete(problems, tool)
+	}
+	assert.Empty(t, problems)
 }
