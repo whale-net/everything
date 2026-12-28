@@ -2,45 +2,110 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Registry wraps *mcp.Server so every tool registration on the spec
-// surface (/mcp/spec), the design-session surface (/mcp/design), or the
-// operator surface (/mcp/ops, issue #2867) goes through
-// RegisterRead/RegisterWrite/RegisterOpsRead/RegisterOpsWrite rather than
-// mcp.AddTool directly -- the choke point registry_tools_test.go's
-// negative tests check against ("no write/mutation tool is registered on
-// the spec endpoint" and "no tool is registered on both mounts").
-// RegisterWrite (below) is new as of issue #2547: M1 shipped no write
-// tools at all (see ../../ARCHITECTURE.md "The MCP spec surface" for that
-// now-corrected sentence); M2's design-session surface is the first
-// milestone that needs one. RegisterOpsRead/RegisterOpsWrite (also below)
-// are new as of issue #2867: M5's operator surface is the first mount
-// whose authorization boundary is the mount itself, not a per-tool
-// allow-list a caller opts into.
+// Registry wraps *mcp.Server so every krill tool is registered through
+// RegisterRead, RegisterSideEffectRead, RegisterWrite, RegisterOpsRead or
+// RegisterOpsWrite rather than mcp.AddTool directly. That one path gives
+// every tool its persona check and tracing, and classifies it, which is what
+// lets a read-only Registry leave out everything that is not a pure read.
 type Registry struct {
-	server *mcp.Server
+	server       *mcp.Server
+	readOnly     bool
+	needsSession bool
 }
 
-// NewRegistry wraps srv for tool registration.
+// NewRegistry wraps srv and adds every tool registered through it.
 func NewRegistry(srv *mcp.Server) *Registry {
 	return &Registry{server: srv}
+}
+
+// NewReadOnlyRegistry wraps srv and adds only tools that change nothing; any
+// other registration is silently left out, so the same bundles can be used.
+func NewReadOnlyRegistry(srv *mcp.Server) *Registry {
+	return &Registry{server: srv, readOnly: true}
+}
+
+// NeedsKrillSession reports whether any tool added so far takes a
+// krill_session_id, which only init_session can mint.
+func (r *Registry) NeedsKrillSession() bool { return r.needsSession }
+
+// toolKind classifies a tool by what calling it can change.
+type toolKind int
+
+const (
+	// kindUnclassified is the zero value so that a registration path which
+	// forgets to classify a tool keeps it out of read-only servers.
+	kindUnclassified toolKind = iota
+	kindRead
+	kindSideEffectRead
+	kindWrite
+)
+
+// addTool is the only caller of mcp.AddTool in krill.
+func addTool[In, Out any](reg *Registry, kind toolKind, tool *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+	if reg.readOnly && kind != kindRead {
+		return
+	}
+	mcp.AddTool(reg.server, tool, h)
+	reg.needsSession = reg.needsSession || takesKrillSession[In](tool)
+}
+
+// takesKrillSession reports whether tool's input schema has a
+// krill_session_id property, using the schema mcp.AddTool advertises: the
+// tool's own when set, otherwise the one inferred from In.
+func takesKrillSession[In any](tool *mcp.Tool) bool {
+	schema := tool.InputSchema
+	if schema == nil {
+		inferred, err := jsonschema.For[In](&jsonschema.ForOptions{})
+		if err != nil {
+			panic(fmt.Errorf("krill/mcp/server: input schema of %s: %w", tool.Name, err))
+		}
+		schema = inferred
+	}
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		panic(fmt.Errorf("krill/mcp/server: input schema of %s: %w", tool.Name, err))
+	}
+	var object struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &object); err != nil {
+		panic(fmt.Errorf("krill/mcp/server: input schema of %s: %w", tool.Name, err))
+	}
+	_, ok := object.Properties["krill_session_id"]
+	return ok
 }
 
 // readPersonas are the personas that may call any read tool.
 var readPersonas = []Persona{PersonaReader, PersonaSwarmOperator, PersonaAgent}
 
-// RegisterRead adds a read-only tool. Every call requires a Persona to have
-// been resolved by PersonaMiddleware or WhagentPersonaMiddleware before h
-// runs (NFR1: authorization is by persona, never individual identity), and
+// RegisterRead adds a tool that changes nothing. Use RegisterSideEffectRead
+// for a read that can create or change a record.
+//
+// Every call requires a Persona to have been resolved by PersonaMiddleware
+// or WhagentPersonaMiddleware before h runs (NFR1: authorization is by persona, never individual identity), and
 // admits exactly reader, operator, and agent -- there is no per-tool
 // allow-list on the read side. A call with no resolved persona is rejected
 // before h is ever entered. Every call -- authorized or rejected -- is
 // traced and logged by instrumentToolCall (observability.go).
 func RegisterRead[In, Out any](reg *Registry, tool *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+	registerRead(reg, kindRead, tool, h)
+}
+
+// RegisterSideEffectRead adds a read that can create or change a krill record
+// while answering. Callers and their access are the same as RegisterRead; the
+// only difference is that a read-only Registry leaves it out.
+func RegisterSideEffectRead[In, Out any](reg *Registry, tool *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+	registerRead(reg, kindSideEffectRead, tool, h)
+}
+
+func registerRead[In, Out any](reg *Registry, kind toolKind, tool *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
 	wrapped := func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		return instrumentToolCall(ctx, tool.Name, req, func(ctx context.Context) (*mcp.CallToolResult, Out, error) {
 			var zero Out
@@ -54,15 +119,12 @@ func RegisterRead[In, Out any](reg *Registry, tool *mcp.Tool, h mcp.ToolHandlerF
 			return h(ctx, req, in)
 		})
 	}
-	mcp.AddTool(reg.server, tool, wrapped)
+	addTool(reg, kind, tool, wrapped)
 }
 
-// RegisterWrite adds a write tool to whichever mount reg backs --
-// originally only the design-session surface (/mcp/design, transport.go's
-// designMountPath, M2's first MCP write path, issue #2547), now also the
-// work-axis surface (/mcp/work, transport.go's workMountPath, M4). Exactly
-// like RegisterRead, every call requires a Persona to have been resolved
-// before h runs.
+// RegisterWrite adds a write tool to whichever server reg backs, unless reg
+// is read-only. Exactly like RegisterRead, every call requires a Persona to
+// have been resolved before h runs.
 //
 // allowedPersonas is the explicit per-tool allow-list: every persona not
 // named in it is rejected, and an empty list rejects every persona (fail
@@ -118,7 +180,7 @@ func RegisterWrite[In, Out any](reg *Registry, tool *mcp.Tool, allowedPersonas [
 			return h(ctx, req, in)
 		})
 	}
-	mcp.AddTool(reg.server, tool, wrapped)
+	addTool(reg, kindWrite, tool, wrapped)
 }
 
 // personaAllowed reports whether persona appears in allowed.
@@ -133,12 +195,11 @@ func personaAllowed(persona Persona, allowed []Persona) bool {
 
 // registerOpsGated is the persona gate RegisterOpsRead and RegisterOpsWrite
 // share: exactly PersonaSwarmOperator may reach h, fixed rather than taken
-// as an allow-list parameter -- transport.go's opsMountPath doc comment
-// makes that one persona the operator mount's entire reason to exist, so
-// there is nothing for a caller-supplied allow-list to ever vary. Mirrors
+// as an allow-list parameter. The check is on the tool, so it holds on any
+// server the tool is registered on, not only the /mcp/ops one. Mirrors
 // RegisterRead/RegisterWrite's own "no resolved persona -> unauthenticated"
 // gate first.
-func registerOpsGated[In, Out any](reg *Registry, tool *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+func registerOpsGated[In, Out any](reg *Registry, kind toolKind, tool *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
 	wrapped := func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		return instrumentToolCall(ctx, tool.Name, req, func(ctx context.Context) (*mcp.CallToolResult, Out, error) {
 			var zero Out
@@ -152,27 +213,19 @@ func registerOpsGated[In, Out any](reg *Registry, tool *mcp.Tool, h mcp.ToolHand
 			return h(ctx, req, in)
 		})
 	}
-	mcp.AddTool(reg.server, tool, wrapped)
+	addTool(reg, kind, tool, wrapped)
 }
 
-// RegisterOpsRead adds a read-only tool to the operator surface
-// (transport.go's opsMountPath, /mcp/ops) -- M5's console queries
-// (FR4/FR5/FR10/FR12, issue #2867). Unlike RegisterRead (open to any
-// resolved persona on the spec/design mounts), every tool registered here
-// -- read or write -- requires PersonaSwarmOperator specifically: the ops
-// mount's authorization boundary IS this persona restriction, enforced at
-// the mount rather than layered onto individual tools elsewhere (see
-// transport.go's opsMountPath doc comment).
+// RegisterOpsRead adds a tool that changes nothing to the operator surface:
+// the console queries. Unlike RegisterRead, only PersonaSwarmOperator may
+// call it.
 func RegisterOpsRead[In, Out any](reg *Registry, tool *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
-	registerOpsGated(reg, tool, h)
+	registerOpsGated(reg, kindRead, tool, h)
 }
 
-// RegisterOpsWrite adds a write tool to the operator surface
-// (transport.go's opsMountPath, /mcp/ops) -- M5's operator verbs
-// (FR6-FR9, issue #2867). Gated identically to RegisterOpsRead; kept as
-// its own function (rather than one shared entry point) so the read/write
-// distinction RegisterRead/RegisterWrite already model on the other two
-// mounts stays visible here too, per this package's doc comment.
+// RegisterOpsWrite adds a write tool to the operator surface: the operator
+// task actions. Gated identically to RegisterOpsRead, and left out by a
+// read-only Registry.
 func RegisterOpsWrite[In, Out any](reg *Registry, tool *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
-	registerOpsGated(reg, tool, h)
+	registerOpsGated(reg, kindWrite, tool, h)
 }

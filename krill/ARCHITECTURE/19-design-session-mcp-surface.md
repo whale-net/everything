@@ -15,8 +15,8 @@ until this task, every tool `krill/mcp` registered anywhere was
 `list_product_design_sessions` (read) — are registered on their
 own `*mcp.Server`, mounted at
 `krill/mcp/server`'s `designMountPath` (`/mcp/design`), never at
-`specMountPath`. `mcp/main.go` builds two independent `*mcp.Server`/
-`Registry` pairs (`specSrv`/`specReg` and `designSrv`/`designReg`) precisely
+`specMountPath`. `mcp/main.go` builds an independent `*mcp.Server`/
+`Registry` pair per mount, each filled by its own bundle in `mcp/tools`, precisely
 because registering a tool is a per-`*mcp.Server` operation
 (`mcp.AddTool`) — the only way to guarantee a write tool can never end up
 reachable from `/mcp/spec` is to never register it on the `*mcp.Server`

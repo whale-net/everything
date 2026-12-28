@@ -6,11 +6,8 @@
 // shipped in `audience_score_system/mcp` and `whagent_net/mcp` (see
 // ../../ARCHITECTURE.md "The MCP spec surface (FR10/NFR1, issue #2494)").
 //
-// M1 shipped only this spec-scoped mount; M4 (root plan issue #2717)
-// begins the work-axis surface -- its write tools (e.g. create_task,
-// issue #2719) mount on the same design-scoped *mcp.Server this file
-// builds (../tools.RegisterCreateTask et al., wired from ../main.go),
-// never a third mount of their own.
+// Every mount, and every server ../tools' Catalog builds, comes from New;
+// which tools each one offers is decided by the bundles in ../tools.
 package server
 
 import (

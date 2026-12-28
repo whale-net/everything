@@ -23,6 +23,7 @@ go_library(
         "//libs/go/auth",
         "//libs/go/mcpobs",
         "//libs/go/whagent",
+        "@com_github_google_jsonschema_go//jsonschema",
         "@com_github_modelcontextprotocol_go_sdk//auth",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
     ],

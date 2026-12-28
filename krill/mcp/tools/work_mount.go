@@ -58,9 +58,9 @@ var expectedWorkSurfaceToolNames = []string{
 // comment): krill-work personas must not reach design-session authoring or
 // milestone/delivery WRITES. Every dual-mounted tool here is either ungated
 // (the discovery reads, which take no krill_session_id) or one of the four
-// already shared with designReg for a stated reason (get_task, list_tasks,
-// abandon_task, init_session). No work-axis write that designReg does not
-// already carry is reachable from this mount.
+// already shared with RegisterDesignSurface for a stated reason (get_task,
+// list_tasks, abandon_task, init_session). It also backs the catalog's work
+// persona.
 func RegisterWorkAll(reg *server.Registry, entities *store.Store, sessions store.SessionStore, assembler *work.Assembler, querier *slice.Querier) {
 	// Ungated discovery. A persona holding a task or milestone id cannot use
 	// it without resolving the product it belongs to (issue #3028).

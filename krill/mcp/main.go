@@ -15,10 +15,11 @@
 // lifecycle surface at /mcp/work (create_task, declare_task_dependencies,
 // claim_task, heartbeat_task, complete_task, record_note,
 // transition_note_lifecycle; init_session, get_task, list_tasks, and
-// abandon_task also mount here, see below), and, as of M5 (issue #2867),
-// the Swarm Operator-only surface at /mcp/ops, mounted but with no tool
-// registered yet (the rest of M5 registers onto it). Both front doors
-// (auth/human, whagent-net/agent) apply to all four mounts identically.
+// abandon_task also mount here, see below), and the Swarm Operator-only
+// surface at /mcp/ops: the console queries and the operator task actions.
+// Both front doors (auth/human, whagent-net/agent) apply to all four mounts
+// identically. Each mount's tool set is declared by one bundle in ./tools:
+// RegisterAll, RegisterDesignSurface, RegisterWorkAll, RegisterOpsSurface.
 //
 // workMountPath is a deliberate split from designMountPath (originally
 // the work axis rode on /mcp/design entirely): the krill-design and
@@ -50,7 +51,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/whale-net/everything/krill/api/handlers"
 	"github.com/whale-net/everything/krill/mcp/server"
 	"github.com/whale-net/everything/krill/mcp/tools"
 	"github.com/whale-net/everything/krill/slice"
@@ -236,191 +236,15 @@ type mounts struct {
 	spec, design, work, ops *mcp.Server
 }
 
-// newMounts builds the four servers and registers each mount's tools.
+// newMounts builds the four servers. Registration is per server, so a tool is
+// reachable from a mount only if that mount's bundle in ./tools registers it.
 func newMounts(entities *store.Store, sessions store.SessionStore, querier *slice.Querier, assembler *work.Assembler) mounts {
-	// Four *mcp.Server instances, one per mount (server/transport.go's
-	// specMountPath, designMountPath, workMountPath, and opsMountPath) --
-	// registering a tool is a per-server operation (mcp.AddTool), so the
-	// only way to guarantee a write tool can never end up reachable from
-	// specMountPath is to never register it on the same *mcp.Server that
-	// backs it. tools.RegisterAll (FR5-FR8, read-only) is unchanged;
-	// tools.RegisterInitSession (the krill_session_id minting tool, issue
-	// #2827 -- MUST register before every other designReg call below,
-	// since every one of them requires a session id this tool is the only
-	// MCP-reachable way to obtain), tools.RegisterEntityCreateAll
-	// (create_product/create_feature_set/create_load_bearing_decision/
-	// create_feature/create_requirement, the non-mediated spec entity
-	// creation tools that previously existed only over HTTP -- plus
-	// create_persona/create_non_goal), tools.RegisterAmendAll,
-	// tools.RegisterVoidAll (void_entity, the tombstone verb, plus its
-	// list_void_events audit read), tools.RegisterResolveAll
-	// (resolve_non_goal, settling a `deferred` Non-Goal, plus its
-	// list_non_goal_promotions audit read),
-	// tools.RegisterListProducts, tools.RegisterListPersonas/
-	// RegisterListNonGoals, tools.RegisterDesignAll (issue #2547),
-	// tools.RegisterMilestoneAll (milestone authoring, issue #2683),
-	// tools.RegisterMilestoneStatusAll (status history, issue #2685),
-	// tools.RegisterDeliveryShipmentAll (per-item shipment, issue #2686),
-	// tools.RegisterRecutAll (delivery-axis re-cut plus the backlog
-	// bucket, issue #2687), and tools.RegisterAbandonAll (the composed
-	// abandon verb, issue #2688) all mount on designReg only --
-	// create_milestone/set_fr_budget/add_delivers/add_must_not_foreclose/
-	// add_deferral/set_milestone_status/mark_delivered_item_shipped/
-	// move_delivery_scope/abandon_milestone all need the same
-	// krill-session-derived LB4 subject pair every write tool on that
-	// mount already resolves.
-	//
-	// The work axis's own task-lifecycle tools mount on workReg instead,
-	// not designReg (see main.go's package doc comment for why):
-	// tools.RegisterGetTaskPayload (the work-axis by-task-id fetch tool,
-	// issue #2721, FR4/FR10 -- ungated read, NFR6), tools.RegisterListTasks
-	// (ungated per-milestone/milepebble task discovery, feeding get_task
-	// its ids), and tools.RegisterAbandonTask (the work-axis abandon tool,
-	// issue #2726, FR9 -- distinct from tools.RegisterAbandonAll's
-	// delivery-axis abandon_milestone above) also mount on designReg, so a
-	// krill-design caller retains ad hoc task discovery/read/cleanup
-	// access.
-	specSrv := server.New()
-	specReg := server.NewRegistry(specSrv)
-	tools.RegisterAll(specReg, querier)
-
-	designSrv := server.New()
-	designReg := server.NewRegistry(designSrv)
-	tools.RegisterInitSession(designReg, sessions, entities.Scopes())
-	tools.RegisterGetScope(designReg, entities.Scopes())
-	tools.RegisterEntityCreateAll(designReg, sessions, entities.Products(), entities.FeatureSets(), entities.Decisions(), entities.Personas(), entities.NonGoals(), entities.Features(), entities.Requirements())
-	// amend_requirement/amend_load_bearing_decision: SCD2 corrections, the MCP twin of POST /{requirements,load-bearing-decisions}/{id}/amend.
-	// reparent_feature rides the same fan-out: it is the move verb an amend
-	// refusal names, so the two have to land on the same mount together.
-	tools.RegisterAmendAll(designReg, sessions, entities.Amend(), entities.Reparent())
-	// amend_note: append-only note correction (new row superseding the old).
-	tools.RegisterAmendNote(designReg, sessions, entities.Tasks())
-	// void_entity: the tombstone verb (the SCD2 close-WITHOUT-successor),
-	// and list_void_events, its audit read. The MCP twin of the seven
-	// POST /{kind}/{id}/void routes, with the kind as an argument rather
-	// than a path segment.
-	tools.RegisterVoidAll(designReg, sessions, entities.Void())
-	// withdraw_delivers/withdraw_must_not_foreclose: correct a wrong delivery edge.
-	tools.RegisterWithdrawAll(designReg, sessions, entities.Withdrawal())
-	// resolve_non_goal: settles a `deferred` Non-Goal by promote or retire
-	// (FR d0021a0f), plus list_non_goal_promotions, its audit read. The MCP
-	// twin of POST /non-goals/{id}/resolve, with the outcome as an argument
-	// rather than a body field.
-	tools.RegisterResolveAll(designReg, sessions, entities.Resolve())
-	// list_products: ungated Product discovery, the entry point for every get_*_slice product_id.
-	tools.RegisterListProducts(designReg, entities.Products())
-	tools.RegisterSetProductCurrentState(designReg, sessions, entities.Amend())
-	tools.RegisterGetProductCurrentState(designReg, entities.Products())
-	// list_personas/list_non_goals: ungated discovery for the two entity kinds create_persona/create_non_goal mint, with no other MCP-reachable read path (not part of the slice.Document either).
-	tools.RegisterListPersonas(designReg, entities.Personas())
-	tools.RegisterListNonGoals(designReg, entities.NonGoals())
-	tools.RegisterDesignAll(designReg, entities, sessions, querier)
-	tools.RegisterMilestoneAll(designReg, sessions, entities.MilestoneAuthoring(), entities.Products(), querier)
-	tools.RegisterMilestoneStatusAll(designReg, sessions, entities.MilestoneStatus())
-	tools.RegisterDeliveryShipmentAll(designReg, sessions, entities.DeliveryShipments(), entities.MilestoneStatus(), querier)
-	tools.RegisterRecutAll(designReg, sessions, entities.Recut(), querier)
-	tools.RegisterAbandonAll(designReg, sessions, entities.Abandon())
-	// add_lb_protects/withdraw_lb_protects/list_protecting_decisions: LB -> Feature protects association.
-	tools.RegisterLBProtectsAll(designReg, sessions, entities.LBProtects(), entities.Decisions())
-	tools.RegisterGetTaskPayload(designReg, entities.Tasks(), assembler)
-	// list_tasks: ungated per-milestone/milepebble task discovery, feeding get_task its ids -- also registered on workReg below, the same shared-mount exception get_task/abandon_task get.
-	tools.RegisterListTasks(designReg, entities.Tasks())
-	tools.RegisterAbandonTask(designReg, sessions, entities.Tasks(), assembler)
-	// list_entity_notes: ungated read-back of record_note's spec-axis entity notes.
-	tools.RegisterListEntityNotes(designReg, handlers.NoteEntityScopes{
-		Products:     entities.Products(),
-		FeatureSets:  entities.FeatureSets(),
-		Features:     entities.Features(),
-		Requirements: entities.Requirements(),
-		Decisions:    entities.Decisions(),
-	}, entities.Tasks())
-
-	// workReg is the work axis's own mount (server/transport.go's
-	// workMountPath, /mcp/work): create_task (issue #2719, FR1),
-	// declare_task_dependencies (issue #2720, FR2), claim_task (issue
-	// #2722, FR3/FR5), heartbeat_task (issue #2723, FR6), complete_task
-	// (issue #2725, FR8), record_note and transition_note_lifecycle
-	// (issue #2727/#2874, FR11/FR12) live ONLY here -- the krill-work
-	// plugin's manifest points at this mount instead of designMountPath,
-	// so it never gains the design-session/milestone/delivery write
-	// surface above. get_task, list_tasks, and abandon_task are
-	// registered here too (see designReg above), the deliberate exception
-	// to "a tool lives on exactly one mount." tools.RegisterInitSession
-	// also registers here (as well as designReg): every work-axis write
-	// tool requires a krill_session_id, and a krill-work-only caller (its
-	// manifest no longer includes designMountPath) would otherwise have no
-	// MCP-reachable way to mint one at all. For the same reason the six
-	// ungated milestone/product discovery reads dual-mount here (issue
-	// #3028): a krill-work persona holding a milestone or task id still
-	// needs to resolve the product and read the milestone it belongs to,
-	// and with only the task-lifecycle verbs above it could not do either.
-	// These are reads -- no work-axis write is reachable from this mount
-	// that designReg does not already carry.
-	workSrv := server.New()
-	workReg := server.NewRegistry(workSrv)
-	// RegisterWorkAll (mcp/tools/work_mount.go) is the single call site for
-	// this mount's tool set, so work_mount_registration_test.go can pin the
-	// exact set rather than re-deriving it here.
-	tools.RegisterWorkAll(workReg, entities, sessions, assembler, querier)
-
-	// opsSrv/opsReg is M5's operator surface (issue #2867, /mcp/ops):
-	// its own *mcp.Server so an operator verb or console query
-	// (registered by later M5 tasks, via server.RegisterOpsRead/
-	// RegisterOpsWrite -- registry.go) can never end up reachable from
-	// specMountPath, designMountPath, or workMountPath, the same isolation
-	// specSrv/designSrv/workSrv give each other above.
-	//
-	// tools.RegisterListClaimedTasks (issue #2869, FR4) was the first
-	// tool registered here: list_claimed_tasks, PersonaSwarmOperator only
-	// (enforced by RegisterOpsRead/the mount itself, not a per-tool
-	// allow-list). tools.RegisterCancelTask (issue #2873, FR7) and
-	// tools.RegisterListCancelledTasks (issue #2873, FR10) are the next
-	// two: cancel_task (write) and list_cancelled_tasks (read), the same
-	// PersonaSwarmOperator-only posture. tools.RegisterListOpenNotes (issue
-	// #2874, FR12) mounts the same way, just below. tools.RegisterReleaseTask/
-	// RegisterEscalateTask (issue #2872, FR8/FR9) are the next two:
-	// release_task and escalate_task (both write), the same
-	// PersonaSwarmOperator-only posture.
-	opsSrv := server.New()
-	opsReg := server.NewRegistry(opsSrv)
-	tools.RegisterListClaimedTasks(opsReg, entities.Tasks())
-	tools.RegisterCancelTask(opsReg, sessions, entities.Tasks(), assembler)
-	tools.RegisterListCancelledTasks(opsReg, entities.Tasks())
-
-	// tools.RegisterListOpenNotes (issue #2874, FR12): list_open_notes,
-	// PersonaSwarmOperator only (RegisterOpsRead/the mount itself).
-	tools.RegisterListOpenNotes(opsReg, entities.Tasks())
-
-	// tools.RegisterReleaseTask/RegisterEscalateTask (issue #2872, FR8/FR9):
-	// release_task and escalate_task, PersonaSwarmOperator only
-	// (RegisterOpsWrite/the mount itself).
-	tools.RegisterReleaseTask(opsReg, sessions, entities.Tasks(), assembler)
-	tools.RegisterEscalateTask(opsReg, sessions, entities.Tasks(), assembler)
-
-	// tools.RegisterListEscalatedTasks (issue #2875, FR5): list_escalated_tasks,
-	// this milestone's headline console query, PersonaSwarmOperator only
-	// (RegisterOpsRead/the mount itself).
-	tools.RegisterListEscalatedTasks(opsReg, entities.Tasks())
-
-	// The console's counts (FR c4ab6c68): count_claimed_tasks,
-	// count_cancelled_tasks, count_escalated_tasks, count_open_notes and
-	// console_overview_counts -- each the twin of the queue's own list
-	// tool above, taking the same scope_id so a figure and the list it is
-	// printed beside can never take different filters. The same
-	// PersonaSwarmOperator-only posture (RegisterOpsRead/the mount itself).
-	tools.RegisterCountClaimedTasks(opsReg, entities.Tasks())
-	tools.RegisterCountCancelledTasks(opsReg, entities.Tasks())
-	tools.RegisterCountEscalatedTasks(opsReg, entities.Tasks())
-	tools.RegisterCountOpenNotes(opsReg, entities.Tasks())
-	tools.RegisterConsoleOverviewCounts(opsReg, entities.Tasks())
-
-	// tools.RegisterRequeueTask (issue #2876, FR6): requeue_task, the
-	// recover half of the recover-or-terminate pair cancel_task is the
-	// other half of, PersonaSwarmOperator only (RegisterOpsWrite/the
-	// mount itself).
-	tools.RegisterRequeueTask(opsReg, sessions, entities.Tasks(), assembler)
-
-	return mounts{spec: specSrv, design: designSrv, work: workSrv, ops: opsSrv}
+	m := mounts{spec: server.New(), design: server.New(), work: server.New(), ops: server.New()}
+	tools.RegisterAll(server.NewRegistry(m.spec), querier)
+	tools.RegisterDesignSurface(server.NewRegistry(m.design), entities, sessions, assembler, querier)
+	tools.RegisterWorkAll(server.NewRegistry(m.work), entities, sessions, assembler, querier)
+	tools.RegisterOpsSurface(server.NewRegistry(m.ops), entities, sessions, assembler)
+	return m
 }
 
 // newHTTPServer builds the http.Server `mcp` listens on, wrapped in the

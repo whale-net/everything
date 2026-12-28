@@ -476,8 +476,7 @@ func RegisterListOpenQuestions(reg *server.Registry, designSessions store.Design
 
 // RegisterDesignAll registers every FR1-FR10 design-session tool this
 // milestone exposes against reg, backed by entities/sessions/querier. The
-// caller (../main.go) must register reg's underlying *mcp.Server at
-// server's designMountPath (../server/transport.go), never at specMountPath
+// caller is RegisterDesignSurface; these never belong on the spec surface
 // -- see this file's package doc comment.
 func RegisterDesignAll(reg *server.Registry, entities *store.Store, sessions store.SessionStore, querier *slice.Querier) {
 	RegisterOpenDesignSession(reg, sessions, entities.DesignSessions())
