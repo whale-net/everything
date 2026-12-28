@@ -74,7 +74,7 @@ bool DeviceSession::FetchToken(uint32_t now_ms, int64_t now_epoch_s) {
     return false;
   }
   // Static: too large for the loop task stack.
-  static char resp[2560];
+  static char resp[4096];
   int status = http_->PostJson("/v1/token", body, resp, sizeof(resp));
   memset(body, 0, sizeof(body));
   static deviceapi::TokenResponse parsed;

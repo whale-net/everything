@@ -23,6 +23,8 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"google.golang.org/grpc"
 
+	"github.com/whale-net/everything/leaflab/apitoken"
+	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/db"
 	"github.com/whale-net/everything/libs/go/grpcauth"
 	"github.com/whale-net/everything/libs/go/htmxauth"
@@ -103,6 +105,9 @@ type App struct {
 	// (NFR2: this UI never queries board/sensor/sensor_reading/v_* itself).
 	pool   *pgxpool.Pool
 	logger *slog.Logger
+	// apiTokens mints, lists and revokes the signed-in user's API tokens
+	// (handlers_apitokens.go) over the leaflab_api_token table.
+	apiTokens auth.NamedCredentialStore
 }
 
 // NewApp creates a new application instance.
@@ -153,6 +158,11 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize session store: %w", err)
 	}
+	apiTokens, err := apitoken.NewStore(ctx, pool)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize API token store: %w", err)
+	}
+
 	auth, err := htmxauth.NewAuthenticatorWithDB(ctx, authConfig, store)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize authenticator: %w", err)
@@ -175,6 +185,7 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 		sessionMgr:  store,
 		pool:        pool,
 		logger:      logger,
+		apiTokens:   apiTokens,
 	}, nil
 }
 
@@ -309,6 +320,12 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	// authz is enforced server-side by the backing RPCs (NFR2); RegionTreeNode
 	// carries no ownership signal, so this UI adds no local ownership check
 	// and renders the forms for every region.
+	// API tokens (handlers_apitokens.go): the signed-in user's own tokens for
+	// dev_ota and CI. The page and revoke need only a signed-in user; the
+	// store scopes every read and write to that user's sub.
+	mux.HandleFunc("/tokens", app.auth.RequireAuthFunc(app.handleAPITokens))
+	mux.HandleFunc("POST /tokens", app.auth.RequireAuthFunc(app.handleCreateAPIToken))
+	mux.HandleFunc("POST /tokens/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeAPIToken))
 	mux.HandleFunc("/regions", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRegions)))
 	mux.HandleFunc("/regions/{region_id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRegionDetail)))
 	mux.HandleFunc("POST /regions/create", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateRegion)))

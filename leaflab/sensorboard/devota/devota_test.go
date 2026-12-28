@@ -107,3 +107,18 @@ func TestOutcomeRequiresApplied(t *testing.T) {
 	assert.False(t, done)
 	assert.False(t, ok)
 }
+
+func TestResolveEnvironment_DevDefaultsToTLSAPIWithToken(t *testing.T) {
+	env, err := resolveEnvironment("dev")
+	require.NoError(t, err)
+	assert.Equal(t, "dev-api.leaflab.whalenet.dev:443", env.apiHost)
+	assert.Equal(t, "oidc", env.authMode)
+
+	local, err := resolveEnvironment("local")
+	require.NoError(t, err)
+	assert.Equal(t, "localhost:50051", local.apiHost)
+	assert.Equal(t, "none", local.authMode)
+
+	_, err = resolveEnvironment("prod")
+	assert.Error(t, err)
+}

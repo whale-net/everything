@@ -126,7 +126,11 @@ bazel run //leaflab/sensorboard:dev_ota -- --board leaflab-<mac>
 
 Prerequisites on the workstation:
 - Dev signing key (`bazel run //tools/firmware:sign_image -- keygen ~/.config/leaflab/dev_signing_key.pem`, or `--key` / `LEAFLAB_DEV_SIGNING_KEY`). Its public half must be the one compiled into `firmware/network/signing_keys.cc`.
-- `LEAFLAB_API_HOST` (default `localhost:50051`), plus `LEAFLAB_API_TOKEN` (OIDC bearer for the API audience) and `GRPC_AUTH_MODE=oidc` when the API enforces auth. The token's user must own the board.
+- An API token: sign in to the LeafLab UI, open **API tokens**, create one, and copy it (shown once). Export it as `LEAFLAB_API_TOKEN` (CI sets the same variable from a secret). The token acts as you; the board must be owned by you.
+- `--env dev` (the default) calls `dev-api.leaflab.whalenet.dev:443` over TLS, with no port-forward, and sends `LEAFLAB_API_TOKEN` as the bearer. `--env local` calls `localhost:50051` without auth (a Tilt stack in `GRPC_AUTH_MODE=none`).
+- Overrides: `--api host:port` or `LEAFLAB_API_HOST` replaces the environment's host; `GRPC_AUTH_MODE` replaces its auth mode. A token is only accepted on `ListBoards`, `RequestDevUpload`, `QueueDevOffer` and `GetBoardFirmwareStatus`.
+
+Verify it end to end: export the token, run `bazel run //leaflab/sensorboard:dev_ota -- --board leaflab-<mac>`, and confirm it prints the board's new build with result `applied`. To check the token alone, unset `LEAFLAB_API_TOKEN` and confirm `dev_ota` stops with "LEAFLAB_API_TOKEN is not set".
 
 No S3 or RabbitMQ credentials are needed: leaflab-api presigns the upload, stores the offer (with the build's git commit, `-dirty` when the tree has uncommitted changes) and publishes the nudge.
 
