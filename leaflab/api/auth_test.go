@@ -113,19 +113,26 @@ func newFakeOIDCServer(t *testing.T) (*httptest.Server, *ecdsa.PrivateKey) {
 // audience, and subject using priv (from newFakeOIDCServer).
 func signToken(t *testing.T, priv *ecdsa.PrivateKey, issuer, audience, subject string) string {
 	t.Helper()
+	return signTokenWithAzp(t, priv, issuer, audience, subject, "", nil)
+}
+
+// signTokenWithAzp mints a signed, one-hour-valid JWT with optional azp and
+// Keycloak-shaped realm_access.roles claims.
+func signTokenWithAzp(t *testing.T, priv *ecdsa.PrivateKey, issuer, audience, subject, azp string, roles []string) string {
+	t.Helper()
 	now := time.Now()
-	claims := struct {
-		Iss string `json:"iss"`
-		Sub string `json:"sub"`
-		Aud string `json:"aud"`
-		Exp int64  `json:"exp"`
-		Iat int64  `json:"iat"`
-	}{
-		Iss: issuer,
-		Sub: subject,
-		Aud: audience,
-		Exp: now.Add(time.Hour).Unix(),
-		Iat: now.Add(-time.Minute).Unix(),
+	claims := map[string]interface{}{
+		"iss": issuer,
+		"sub": subject,
+		"aud": audience,
+		"exp": now.Add(time.Hour).Unix(),
+		"iat": now.Add(-time.Minute).Unix(),
+	}
+	if azp != "" {
+		claims["azp"] = azp
+	}
+	if len(roles) > 0 {
+		claims["realm_access"] = map[string]interface{}{"roles": roles}
 	}
 	payload, err := json.Marshal(claims)
 	if err != nil {
@@ -455,5 +462,295 @@ func TestSelectiveStream_OIDCMode_NoToken_Rejected(t *testing.T) {
 	}
 	if reached {
 		t.Fatal("handler must not be reached without a credential")
+	}
+}
+
+// --- methodAccess & closed-by-default tests (M10c 49ac6728) --------------
+
+// TestMethodAccess_CoversEveryServiceRPC walks the full protobuf service
+// descriptor (api.proto) and fails if any RPC lacks either an explicit
+// read/write classification in methodAccess or an explicit public/auth
+// declaration. Also fails for stale entries in methodAccess.
+func TestMethodAccess_CoversEveryServiceRPC(t *testing.T) {
+	services := pb.File_leaflab_api_proto_api_proto.Services()
+	if services.Len() == 0 {
+		t.Fatal("expected at least one service in api.proto descriptor")
+	}
+
+	known := make(map[string]bool)
+	var names []string
+	for i := 0; i < services.Len(); i++ {
+		svc := services.Get(i)
+		methods := svc.Methods()
+		for j := 0; j < methods.Len(); j++ {
+			m := methods.Get(j)
+			full := "/" + string(svc.FullName()) + "/" + string(m.Name())
+			known[full] = true
+			names = append(names, full)
+		}
+	}
+	sort.Strings(names)
+
+	for _, method := range names {
+		t.Run(method, func(t *testing.T) {
+			kind, ok := methodAccess[method]
+			if !ok || (kind != accessRead && kind != accessWrite) {
+				t.Fatalf("%s lacks explicit accessRead or accessWrite classification in methodAccess (got %v, ok=%v)", method, kind, ok)
+			}
+			_, declaredPublic := publicMethods[method]
+			if !declaredPublic && !authenticatedMethods[method] {
+				t.Fatalf("%s lacks explicit publicMethods or authenticatedMethods declaration", method)
+			}
+			if publicMethods[method] {
+				t.Fatalf("%s is declared public; LeafLabAPI RPCs must be closed by default", method)
+			}
+		})
+	}
+
+	var classified []string
+	for method := range methodAccess {
+		classified = append(classified, method)
+	}
+	sort.Strings(classified)
+	for _, method := range classified {
+		t.Run("methodAccess/"+method, func(t *testing.T) {
+			if !known[method] {
+				t.Fatalf("methodAccess lists %s, which is not an RPC in api.proto", method)
+			}
+		})
+	}
+}
+
+func TestIsWriteMethod_UnclassifiedTreatedAsWrite(t *testing.T) {
+	const unclassified = "/leaflab.api.v1.LeafLabAPI/UnclassifiedFutureRPC"
+	if _, ok := methodAccess[unclassified]; ok {
+		t.Fatalf("%s must not be in methodAccess", unclassified)
+	}
+	if !isWriteMethod(unclassified) {
+		t.Fatalf("unclassified RPC %s must be treated as write", unclassified)
+	}
+
+	srv, priv := newFakeOIDCServer(t)
+	unaryAuth, _, err := grpcauth.NewServerInterceptors(context.Background(), grpcauth.ServerConfig{
+		Mode:      grpcauth.AuthModeOIDC,
+		IssuerURL: srv.URL,
+		ClientID:  "leaflab-api",
+	})
+	if err != nil {
+		t.Fatalf("constructing interceptors: %v", err)
+	}
+	interceptor := selectiveUnaryInterceptor(unaryAuth, nil, "leaflab-ui")
+
+	token := signTokenWithAzp(t, priv, srv.URL, "leaflab-api", "user-1", "read-only-client", []string{"admin"})
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+token))
+	handler, reached := reachedHandler()
+	_, err = interceptor(ctx, nil, &grpc.UnaryServerInfo{FullMethod: unclassified}, handler)
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("expected PermissionDenied for unclassified RPC from non-listed azp, got %v", err)
+	}
+	if *reached {
+		t.Fatal("handler must not be reached")
+	}
+}
+
+func TestSelectiveUnary_OIDCMode_UnlistedMethodClosedByDefault(t *testing.T) {
+	const unlisted = "/leaflab.api.v1.LeafLabAPI/BrandNewUnlistedRPC"
+	if publicMethods[unlisted] || authenticatedMethods[unlisted] {
+		t.Fatalf("%s must not be in publicMethods or authenticatedMethods", unlisted)
+	}
+
+	srv, _ := newFakeOIDCServer(t)
+	unaryAuth, _, err := grpcauth.NewServerInterceptors(context.Background(), grpcauth.ServerConfig{
+		Mode:      grpcauth.AuthModeOIDC,
+		IssuerURL: srv.URL,
+		ClientID:  "leaflab-api",
+	})
+	if err != nil {
+		t.Fatalf("constructing interceptors: %v", err)
+	}
+	interceptor := selectiveUnaryInterceptor(unaryAuth, nil, "leaflab-ui")
+
+	handler, reached := reachedHandler()
+	_, err = interceptor(context.Background(), nil, &grpc.UnaryServerInfo{FullMethod: unlisted}, handler)
+	if status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("expected Unauthenticated for unlisted RPC without token, got %v", err)
+	}
+	if *reached {
+		t.Fatal("handler must not be reached without a credential")
+	}
+}
+
+func TestSelectiveUnary_OIDCMode_WriteClientIDs(t *testing.T) {
+	srv, priv := newFakeOIDCServer(t)
+	unaryAuth, _, err := grpcauth.NewServerInterceptors(context.Background(), grpcauth.ServerConfig{
+		Mode:      grpcauth.AuthModeOIDC,
+		IssuerURL: srv.URL,
+		ClientID:  "leaflab-api",
+	})
+	if err != nil {
+		t.Fatalf("constructing interceptors: %v", err)
+	}
+	interceptor := selectiveUnaryInterceptor(unaryAuth, nil, "leaflab-ui")
+
+	nonListedToken := signTokenWithAzp(t, priv, srv.URL, "leaflab-api", "user-admin", "notebook-client", []string{"admin"})
+	listedToken := signTokenWithAzp(t, priv, srv.URL, "leaflab-api", "user-ui", "leaflab-ui", nil)
+	noAzpToken := signTokenWithAzp(t, priv, srv.URL, "leaflab-api", "user-no-azp", "", []string{"admin"})
+
+	var methods []string
+	for m := range methodAccess {
+		methods = append(methods, m)
+	}
+	sort.Strings(methods)
+
+	for _, method := range methods {
+		kind := methodAccess[method]
+		t.Run("non-listed-azp/"+method, func(t *testing.T) {
+			ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+nonListedToken))
+			handler, reached := reachedHandler()
+			_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{FullMethod: method}, handler)
+			if kind == accessWrite {
+				if status.Code(err) != codes.PermissionDenied {
+					t.Fatalf("write RPC %s with non-listed azp (even admin): want PermissionDenied, got %v", method, err)
+				}
+				if *reached {
+					t.Fatalf("write handler %s must not be reached", method)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("read RPC %s with non-listed azp: unexpected error %v", method, err)
+			}
+			if !*reached {
+				t.Fatalf("read handler %s should be reached", method)
+			}
+		})
+
+		t.Run("listed-azp/"+method, func(t *testing.T) {
+			ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+listedToken))
+			handler, reached := reachedHandler()
+			_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{FullMethod: method}, handler)
+			if err != nil {
+				t.Fatalf("RPC %s with listed azp: unexpected error %v", method, err)
+			}
+			if !*reached {
+				t.Fatalf("handler %s should be reached", method)
+			}
+		})
+
+		t.Run("missing-azp/"+method, func(t *testing.T) {
+			ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+noAzpToken))
+			handler, reached := reachedHandler()
+			_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{FullMethod: method}, handler)
+			if kind == accessWrite {
+				if status.Code(err) != codes.PermissionDenied {
+					t.Fatalf("write RPC %s with missing azp: want PermissionDenied, got %v", method, err)
+				}
+				if *reached {
+					t.Fatalf("write handler %s must not be reached", method)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("read RPC %s with missing azp: unexpected error %v", method, err)
+			}
+			if !*reached {
+				t.Fatalf("read handler %s should be reached", method)
+			}
+		})
+	}
+}
+
+func TestSelectiveStream_OIDCMode_ReflectionPublicAndWriteClientEnforcement(t *testing.T) {
+	srv, priv := newFakeOIDCServer(t)
+	_, streamAuth, err := grpcauth.NewServerInterceptors(context.Background(), grpcauth.ServerConfig{
+		Mode:      grpcauth.AuthModeOIDC,
+		IssuerURL: srv.URL,
+		ClientID:  "leaflab-api",
+	})
+	if err != nil {
+		t.Fatalf("constructing interceptors: %v", err)
+	}
+	interceptor := selectiveStreamInterceptor(streamAuth, nil, "leaflab-ui")
+
+	for _, reflMethod := range []string{
+		"/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo",
+		"/grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
+	} {
+		t.Run("reflection/"+reflMethod, func(t *testing.T) {
+			reached := false
+			err := interceptor(nil, &fakeServerStream{ctx: context.Background()},
+				&grpc.StreamServerInfo{FullMethod: reflMethod},
+				func(srv interface{}, ss grpc.ServerStream) error {
+					reached = true
+					return nil
+				})
+			if err != nil {
+				t.Fatalf("reflection %s should stay reachable without auth, got %v", reflMethod, err)
+			}
+			if !reached {
+				t.Fatalf("reflection %s handler was not reached", reflMethod)
+			}
+		})
+	}
+
+	nonListedToken := signTokenWithAzp(t, priv, srv.URL, "leaflab-api", "user-1", "notebook-client", []string{"admin"})
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+nonListedToken))
+
+	t.Run("non-listed-azp-write-stream-denied", func(t *testing.T) {
+		reached := false
+		err := interceptor(nil, &fakeServerStream{ctx: ctx},
+			&grpc.StreamServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/PushDeviceConfig"},
+			func(srv interface{}, ss grpc.ServerStream) error {
+				reached = true
+				return nil
+			})
+		if status.Code(err) != codes.PermissionDenied {
+			t.Fatalf("want PermissionDenied, got %v", err)
+		}
+		if reached {
+			t.Fatal("handler must not be reached")
+		}
+	})
+
+	t.Run("non-listed-azp-read-stream-allowed", func(t *testing.T) {
+		reached := false
+		err := interceptor(nil, &fakeServerStream{ctx: ctx},
+			&grpc.StreamServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/ListBoards"},
+			func(srv interface{}, ss grpc.ServerStream) error {
+				reached = true
+				return nil
+			})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !reached {
+			t.Fatal("handler should be reached")
+		}
+	})
+}
+
+func TestParseWriteClientIDs(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want []string
+	}{
+		{"", nil},
+		{"   ", nil},
+		{", ,", nil},
+		{"leaflab-ui", []string{"leaflab-ui"}},
+		{" leaflab-ui , leaflab-cli , ", []string{"leaflab-ui", "leaflab-cli"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.raw, func(t *testing.T) {
+			got := parseWriteClientIDs(tt.raw)
+			if len(got) != len(tt.want) {
+				t.Fatalf("parseWriteClientIDs(%q) = %v, want %v", tt.raw, got, tt.want)
+			}
+			for i := range got {
+				if got[i] != tt.want[i] {
+					t.Fatalf("parseWriteClientIDs(%q)[%d] = %q, want %q", tt.raw, i, got[i], tt.want[i])
+				}
+			}
+		})
 	}
 }
