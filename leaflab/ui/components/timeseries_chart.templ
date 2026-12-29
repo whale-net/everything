@@ -14,11 +14,13 @@ type TimeSeriesPoint struct {
 }
 
 // TimeSeries is one labelled line. Series with different units get separate
-// y scales.
+// y scales. IsAverage marks a group-average line drawn thicker, dashed, and
+// on top of individual sensor lines.
 type TimeSeries struct {
-	Label  string            `json:"label"`
-	Unit   string            `json:"unit"`
-	Points []TimeSeriesPoint `json:"points"`
+	Label     string            `json:"label"`
+	Unit      string            `json:"unit"`
+	Points    []TimeSeriesPoint `json:"points"`
+	IsAverage bool              `json:"is_average,omitempty"`
 }
 
 // TimeSeriesData is the generic chart state, and the JSON wire shape for both
@@ -81,6 +83,7 @@ templ TimeSeriesChart(id string, data TimeSeriesData, dataURL string) {
 				const emptyBox = root.querySelector('.timeseries-chart-empty');
 				const legendBox = root.querySelector('.timeseries-chart-legend');
 				const palette = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#14b8a6', '#ec4899', '#64748b'];
+				const avgColor = '#0f172a';
 				const panelH = 200;
 				const padL = 56, padR = 16, padT = 10, padB = 8, axisH = 24;
 
@@ -116,15 +119,21 @@ templ TimeSeriesChart(id string, data TimeSeriesData, dataURL string) {
 				}
 
 				// One panel per distinct unit, in first-seen order.
+				function seriesColor(s, i) {
+					return s.is_average ? avgColor : palette[i % palette.length];
+				}
 				function buildPanels() {
 					const byUnit = new Map();
 					(data && data.series || []).forEach(function(s, i) {
 						const key = s.unit || '';
 						if (!byUnit.has(key)) byUnit.set(key, []);
-						byUnit.get(key).push({ series: s, color: palette[i % palette.length] });
+						byUnit.get(key).push({ series: s, color: seriesColor(s, i) });
 					});
 					panels = [];
 					byUnit.forEach(function(members, unit) {
+						members.sort(function(a, b) {
+							return (a.series.is_average ? 1 : 0) - (b.series.is_average ? 1 : 0);
+						});
 						let lo = Infinity, hi = -Infinity;
 						members.forEach(function(m) {
 							m.series.points.forEach(function(p) {
@@ -196,7 +205,7 @@ templ TimeSeriesChart(id string, data TimeSeriesData, dataURL string) {
 					ctx.rect(plotLeft, panelIndex * panelH, plotRight - plotLeft, panelH);
 					ctx.clip();
 
-					if (data.bucketed) {
+					if (data.bucketed && !member.series.is_average) {
 						pts.forEach(function(p, i) {
 							if (!(p.count > 0) || p.max <= p.min) return;
 							const x = xOf(p.t, w);
@@ -209,18 +218,25 @@ templ TimeSeriesChart(id string, data TimeSeriesData, dataURL string) {
 					}
 
 					ctx.strokeStyle = color;
-					ctx.lineWidth = 1.5;
+					if (member.series.is_average) {
+						ctx.lineWidth = 2.5;
+						ctx.setLineDash([6, 4]);
+					} else {
+						ctx.lineWidth = 1.5;
+						ctx.setLineDash([]);
+					}
 					ctx.beginPath();
 					pts.forEach(function(p, i) {
 						const x = xOf(p.t, w), y = yOf(panelIndex, p.v);
 						if (i === 0 || p.gap_before) ctx.moveTo(x, y); else ctx.lineTo(x, y);
 					});
 					ctx.stroke();
+					ctx.setLineDash([]);
 
 					ctx.fillStyle = color;
 					pts.forEach(function(p) {
 						ctx.beginPath();
-						ctx.arc(xOf(p.t, w), yOf(panelIndex, p.v), data.bucketed ? 1.5 : 2, 0, Math.PI * 2);
+						ctx.arc(xOf(p.t, w), yOf(panelIndex, p.v), member.series.is_average ? 2 : (data.bucketed ? 1.5 : 2), 0, Math.PI * 2);
 						ctx.fill();
 					});
 					ctx.restore();
@@ -250,14 +266,25 @@ templ TimeSeriesChart(id string, data TimeSeriesData, dataURL string) {
 					(data && data.series || []).forEach(function(s, i) {
 						const item = document.createElement('span');
 						item.className = 'inline-flex items-center gap-1';
+						if (s.is_average) item.classList.add('font-semibold');
 						const swatch = document.createElement('span');
 						swatch.style.display = 'inline-block';
-						swatch.style.width = '10px';
-						swatch.style.height = '10px';
-						swatch.style.borderRadius = '2px';
-						swatch.style.background = palette[i % palette.length];
+						if (s.is_average) {
+							swatch.style.width = '16px';
+							swatch.style.height = '0';
+							swatch.style.borderTop = '2.5px dashed ' + seriesColor(s, i);
+						} else {
+							swatch.style.width = '10px';
+							swatch.style.height = '10px';
+							swatch.style.borderRadius = '2px';
+							swatch.style.background = seriesColor(s, i);
+						}
 						const label = document.createElement('span');
-						label.textContent = s.label + (s.unit ? ' (' + s.unit + ')' : '');
+						let text = s.label + (s.unit ? ' (' + s.unit + ')' : '');
+						if (s.is_average && text.toLowerCase().indexOf('avg') === -1 && text.toLowerCase().indexOf('average') === -1) {
+							text += ' (avg)';
+						}
+						label.textContent = text;
 						item.appendChild(swatch);
 						item.appendChild(label);
 						legendBox.appendChild(item);
@@ -317,7 +344,7 @@ templ TimeSeriesChart(id string, data TimeSeriesData, dataURL string) {
 							const d = Math.abs(p.t - t);
 							if (d < dist) { dist = d; best = p; }
 						});
-						if (best) out.push({ series: s, point: best, color: palette[i % palette.length] });
+						if (best) out.push({ series: s, point: best, color: seriesColor(s, i) });
 					});
 					return out;
 				}

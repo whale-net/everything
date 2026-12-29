@@ -4,6 +4,7 @@ load("//tools/bazel:release.bzl", "release_app")
 go_library(
     name = "ui_lib",
     srcs = [
+        "dashboards.go",
         "grpc_client.go",
         "handlers_admin.go",
         "handlers_apitokens.go",
@@ -56,6 +57,7 @@ go_test(
     name = "ui_test",
     size = "small",
     srcs = [
+        "dashboards_test.go",
         "handlers_admin_test.go",
         "handlers_apitokens_test.go",
         "handlers_auth_test.go",
