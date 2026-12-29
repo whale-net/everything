@@ -29,6 +29,7 @@ type InventorySensor struct {
 	MuxPath    []*configpb.MuxHop
 	I2CAddress uint32
 	RegionID   *int64 // nil = sensor has never been placed in a region
+	Retired    bool   // retired sensors are never composed
 }
 
 // ComposeDesiredSensors merges, in this precedence order (lowest first):

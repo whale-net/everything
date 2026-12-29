@@ -129,7 +129,7 @@ func (r *Repository) UpsertSensor(ctx context.Context, boardID, sensorTypeID int
 	err := r.db.QueryRow(ctx, `
 		INSERT INTO sensor (board_id, sensor_type_id, name, unit, i2c_address, mux_path, registered_at)
 		VALUES ($1, $2, $3, $4, $5, $6::jsonb, NOW())
-		ON CONFLICT (board_id, name) DO UPDATE
+		ON CONFLICT (board_id, name) WHERE holds_name DO UPDATE
 			SET sensor_type_id = EXCLUDED.sensor_type_id,
 			    unit            = EXCLUDED.unit,
 			    i2c_address     = COALESCE(EXCLUDED.i2c_address, sensor.i2c_address),
@@ -188,7 +188,7 @@ func (r *Repository) GetSensor(ctx context.Context, deviceID, sensorName string)
 		SELECT s.sensor_id
 		FROM sensor s
 		JOIN board b ON b.board_id = s.board_id
-		WHERE b.device_id = $1 AND s.name = $2
+		WHERE b.device_id = $1 AND s.name = $2 AND s.holds_name
 	`, deviceID, sensorName).Scan(&info.SensorID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -206,6 +206,7 @@ func (r *Repository) LoadSensorCache(ctx context.Context) (map[string]map[string
 		SELECT b.device_id, s.name, s.sensor_id
 		FROM sensor s
 		JOIN board b ON b.board_id = s.board_id
+		WHERE s.holds_name
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("load sensor cache: %w", err)

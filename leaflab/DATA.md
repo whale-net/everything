@@ -347,6 +347,19 @@ guarding against in practice.
 
 ---
 
+## Desired Sensor State and Retirement
+
+Migration 031. What the owner wants is stored apart from what the board last
+accepted (`device_config`).
+
+| Table / column | Meaning |
+|---|---|
+| `sensor_desired_change` | One SCD2 row per owner change to one field (`name`, `wiring`, `enabled`, `poll_interval`, or `add` for a sensor not yet reported). The open row is the wanted value; a rejection other than `stale_version` closes it. |
+| `sensor_retirement_history` | SCD2; a sensor is retired while it has an open row. |
+| `sensor.holds_name` | `FALSE` once a sensor is displaced from its name. Name uniqueness per board applies only to holders. |
+
+---
+
 ## Sensor Identity Through Time
 
 `sensor` is a stable anchor — its `sensor_id` never changes even when the

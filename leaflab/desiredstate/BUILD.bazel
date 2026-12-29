@@ -1,0 +1,13 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "desiredstate",
+    srcs = ["desiredstate.go"],
+    importpath = "github.com/whale-net/everything/leaflab/desiredstate",
+    visibility = ["//leaflab:__subpackages__"],
+    deps = [
+        "//leaflab/configcompose",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgconn",
+    ],
+)
