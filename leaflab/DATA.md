@@ -177,6 +177,7 @@ erDiagram
         bigserial   device_credential_id PK
         bigint      board_id FK
         text        credential_hash
+        text        pending_hash "replacement awaiting first use"
         timestamptz valid_from
         timestamptz valid_to
     }

@@ -58,6 +58,7 @@ go_test(
     srcs = [
         "broker_integration_test.go",
         "enrol_integration_test.go",
+        "replace_integration_test.go",
         "secrets_integration_test.go",
         "testdb_integration_test.go",
     ],

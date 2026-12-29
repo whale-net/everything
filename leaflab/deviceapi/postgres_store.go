@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/whale-net/everything/leaflab/enrolment"
+	"github.com/whale-net/everything/libs/go/logging"
 )
 
 // PostgresStore implements Store over the leaflab database.
@@ -135,16 +136,83 @@ func (p *PostgresStore) enrolTx(ctx context.Context, req EnrolRequest, code *enr
 	return boardID, nil
 }
 
-// Authenticate accepts only the board's current (valid_to IS NULL) credential.
+// Authenticate accepts the board's current (valid_to IS NULL) credential, or
+// its pending replacement, which this first use promotes to current.
 func (p *PostgresStore) Authenticate(ctx context.Context, deviceID, credential string) error {
+	hash := hashCredential(credential)
+	err := checkCurrentCredential(ctx, p.pool, deviceID, hash)
+	if !errors.Is(err, ErrRefused) {
+		return err
+	}
+	return p.promoteReplacement(ctx, deviceID, hash)
+}
+
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func checkCurrentCredential(ctx context.Context, q rowQuerier, deviceID, hash string) error {
 	var one int
-	err := p.pool.QueryRow(ctx, `SELECT 1 FROM device_credential dc JOIN board b ON b.board_id = dc.board_id
+	err := q.QueryRow(ctx, `SELECT 1 FROM device_credential dc JOIN board b ON b.board_id = dc.board_id
 		WHERE b.device_id = $1 AND dc.credential_hash = $2 AND dc.valid_to IS NULL`,
-		deviceID, hashCredential(credential)).Scan(&one)
+		deviceID, hash).Scan(&one)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrRefused
 	}
 	return err
+}
+
+// promoteReplacement closes the current credential and opens the pending one in
+// one transaction; ErrRefused when hash is not the device's pending credential.
+func (p *PostgresStore) promoteReplacement(ctx context.Context, deviceID, hash string) error {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin promote tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	// The board lock serializes with enrolment and concurrent promotions.
+	var boardID int64
+	err = tx.QueryRow(ctx, `SELECT board_id FROM board WHERE device_id = $1 FOR UPDATE`, deviceID).Scan(&boardID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrRefused
+	}
+	if err != nil {
+		return fmt.Errorf("lock board: %w", err)
+	}
+	tag, err := tx.Exec(ctx, `UPDATE device_credential SET valid_to = NOW()
+		WHERE board_id = $1 AND pending_hash = $2 AND valid_to IS NULL`, boardID, hash)
+	if err != nil {
+		return fmt.Errorf("supersede credential: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		// A concurrent exchange may have promoted it while we waited for the lock.
+		return checkCurrentCredential(ctx, tx, deviceID, hash)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO device_credential (board_id, credential_hash, valid_from) VALUES ($1, $2, NOW())`,
+		boardID, hash); err != nil {
+		return fmt.Errorf("open replacement credential: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit promote: %w", err)
+	}
+	logging.Get("token").Info("replacement credential promoted", "board_id", boardID)
+	return nil
+}
+
+// RegisterReplacement stores replacement's hash as pending on the current
+// credential row, overwriting an earlier pending one.
+func (p *PostgresStore) RegisterReplacement(ctx context.Context, deviceID, current, replacement string) error {
+	tag, err := p.pool.Exec(ctx, `UPDATE device_credential dc SET pending_hash = $3 FROM board b
+		WHERE b.board_id = dc.board_id AND b.device_id = $1 AND dc.credential_hash = $2 AND dc.valid_to IS NULL`,
+		deviceID, hashCredential(current), hashCredential(replacement))
+	if err != nil {
+		return fmt.Errorf("register replacement: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrRefused
+	}
+	return nil
 }
 
 // CurrentOffer returns the board's open dev offer (superseded_at IS NULL).
