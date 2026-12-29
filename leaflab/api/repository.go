@@ -1651,3 +1651,254 @@ func (r *Repository) GetLatestFirmwareReport(ctx context.Context, boardID int64)
 	}
 	return row, true, nil
 }
+
+var (
+	// ErrFirmwareReleaseNotNewer means the build number does not exceed every
+	// recorded release's, withdrawn ones included.
+	ErrFirmwareReleaseNotNewer = errors.New("firmware release build number is not newer")
+	// ErrFirmwareReleaseNotFound means no release has the given id.
+	ErrFirmwareReleaseNotFound = errors.New("firmware release not found")
+	// ErrFirmwareReleaseWithdrawn means a withdrawn release was approved.
+	ErrFirmwareReleaseWithdrawn = errors.New("firmware release is withdrawn")
+)
+
+// FirmwareReleaseInput is a verified production release to record.
+type FirmwareReleaseInput struct {
+	BuildNumber        int64
+	HardwareTarget     string
+	TrustAnchorMarker  string
+	SigningKeySlot     int32
+	ImageSHA256        string // whole signed file
+	PayloadSizeBytes   int64
+	PayloadSHA256      string
+	GitCommit          string
+	ObjectKey          string // LeafLab's own storage key, never a URL
+	RegistryArtifactID string
+}
+
+// FirmwareReleaseRow is a recorded release. WithdrawnAt is nil while published.
+type FirmwareReleaseRow struct {
+	ReleaseID int64
+	FirmwareReleaseInput
+	PublishedAt    time.Time
+	WithdrawnAt    *time.Time
+	WithdrawnBy    *string
+	WithdrawReason *string
+}
+
+// FirmwareApprovalRow is one board's approval of a release.
+type FirmwareApprovalRow struct {
+	ApprovalID     int64
+	BoardID        int64
+	ReleaseID      int64
+	ApprovedBy     int64
+	ApprovedAt     time.Time
+	State          string // pending, installed, cancelled or superseded
+	StateChangedAt time.Time
+}
+
+const firmwareReleaseColumns = `firmware_release_id, build_number, hardware_target,
+	trust_anchor_marker, signing_key_slot, image_sha256, payload_size_bytes, payload_sha256,
+	git_commit, object_key, registry_artifact_id, published_at,
+	withdrawn_at, withdrawn_by, withdraw_reason`
+
+const firmwareApprovalColumns = `firmware_release_approval_id, board_id, firmware_release_id,
+	approved_by_leaflab_user_id, approved_at, state, state_changed_at`
+
+func scanFirmwareRelease(row pgx.Row) (FirmwareReleaseRow, error) {
+	var out FirmwareReleaseRow
+	err := row.Scan(&out.ReleaseID, &out.BuildNumber, &out.HardwareTarget,
+		&out.TrustAnchorMarker, &out.SigningKeySlot, &out.ImageSHA256, &out.PayloadSizeBytes, &out.PayloadSHA256,
+		&out.GitCommit, &out.ObjectKey, &out.RegistryArtifactID, &out.PublishedAt,
+		&out.WithdrawnAt, &out.WithdrawnBy, &out.WithdrawReason)
+	return out, err
+}
+
+func scanFirmwareApproval(row pgx.Row) (FirmwareApprovalRow, error) {
+	var out FirmwareApprovalRow
+	err := row.Scan(&out.ApprovalID, &out.BoardID, &out.ReleaseID,
+		&out.ApprovedBy, &out.ApprovedAt, &out.State, &out.StateChangedAt)
+	return out, err
+}
+
+// InsertFirmwareRelease records a release, or returns ErrFirmwareReleaseNotNewer.
+func (r *Repository) InsertFirmwareRelease(ctx context.Context, in FirmwareReleaseInput) (FirmwareReleaseRow, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return FirmwareReleaseRow{}, fmt.Errorf("begin firmware release tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op once Commit succeeds
+
+	// Serializes writers (readers are unaffected) so the max below cannot go stale.
+	if _, err := tx.Exec(ctx, `LOCK TABLE firmware_release IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return FirmwareReleaseRow{}, fmt.Errorf("lock firmware_release: %w", err)
+	}
+	var newest int64
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(build_number), 0) FROM firmware_release`).Scan(&newest); err != nil {
+		return FirmwareReleaseRow{}, fmt.Errorf("read max firmware build: %w", err)
+	}
+	if in.BuildNumber <= newest {
+		return FirmwareReleaseRow{}, ErrFirmwareReleaseNotNewer
+	}
+	out, err := scanFirmwareRelease(tx.QueryRow(ctx, `
+		INSERT INTO firmware_release (build_number, hardware_target, trust_anchor_marker,
+			signing_key_slot, image_sha256, payload_size_bytes, payload_sha256, git_commit,
+			object_key, registry_artifact_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		RETURNING `+firmwareReleaseColumns,
+		in.BuildNumber, in.HardwareTarget, in.TrustAnchorMarker,
+		in.SigningKeySlot, in.ImageSHA256, in.PayloadSizeBytes, in.PayloadSHA256, in.GitCommit,
+		in.ObjectKey, in.RegistryArtifactID))
+	if err != nil {
+		return FirmwareReleaseRow{}, fmt.Errorf("insert firmware release build %d: %w", in.BuildNumber, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return FirmwareReleaseRow{}, fmt.Errorf("commit firmware release build %d: %w", in.BuildNumber, err)
+	}
+	return out, nil
+}
+
+// MaxFirmwareBuildNumber returns the highest build ever recorded, withdrawn
+// releases included, or 0 when there is none.
+func (r *Repository) MaxFirmwareBuildNumber(ctx context.Context) (int64, error) {
+	var newest int64
+	if err := r.db.QueryRow(ctx, `SELECT COALESCE(MAX(build_number), 0) FROM firmware_release`).Scan(&newest); err != nil {
+		return 0, fmt.Errorf("read max firmware build: %w", err)
+	}
+	return newest, nil
+}
+
+// ListPublishedFirmwareReleases returns a hardware target's non-withdrawn
+// releases, newest build first.
+func (r *Repository) ListPublishedFirmwareReleases(ctx context.Context, hardwareTarget string) ([]FirmwareReleaseRow, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT `+firmwareReleaseColumns+`
+		FROM firmware_release
+		WHERE hardware_target = $1 AND withdrawn_at IS NULL
+		ORDER BY build_number DESC`, hardwareTarget)
+	if err != nil {
+		return nil, fmt.Errorf("list firmware releases for %q: %w", hardwareTarget, err)
+	}
+	defer rows.Close()
+	var out []FirmwareReleaseRow
+	for rows.Next() {
+		row, err := scanFirmwareRelease(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan firmware release: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list firmware releases for %q: %w", hardwareTarget, err)
+	}
+	return out, nil
+}
+
+// WithdrawFirmwareRelease withdraws a release and cancels its pending approvals
+// in one transaction. Withdrawing again keeps the first withdrawal.
+func (r *Repository) WithdrawFirmwareRelease(ctx context.Context, releaseID int64, withdrawnBy, reason string) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin withdraw tx for release %d: %w", releaseID, err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op once Commit succeeds
+
+	// Takes the row lock that InsertFirmwareApproval's FOR SHARE waits on.
+	tag, err := tx.Exec(ctx, `
+		UPDATE firmware_release
+		SET withdrawn_at = NOW(), withdrawn_by = $2, withdraw_reason = $3
+		WHERE firmware_release_id = $1 AND withdrawn_at IS NULL`, releaseID, withdrawnBy, reason)
+	if err != nil {
+		return fmt.Errorf("withdraw firmware release %d: %w", releaseID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM firmware_release WHERE firmware_release_id = $1)`, releaseID).Scan(&exists); err != nil {
+			return fmt.Errorf("look up firmware release %d: %w", releaseID, err)
+		}
+		if !exists {
+			return ErrFirmwareReleaseNotFound
+		}
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE firmware_release_approval SET state = 'cancelled', state_changed_at = NOW()
+		WHERE firmware_release_id = $1 AND state = 'pending'`, releaseID); err != nil {
+		return fmt.Errorf("cancel approvals of release %d: %w", releaseID, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit withdraw of release %d: %w", releaseID, err)
+	}
+	return nil
+}
+
+// InsertFirmwareApproval opens a pending approval, superseding the board's
+// older pending one. A withdrawn release is refused.
+func (r *Repository) InsertFirmwareApproval(ctx context.Context, boardID, releaseID, approvedByUserID int64) (FirmwareApprovalRow, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return FirmwareApprovalRow{}, fmt.Errorf("begin approval tx for board %d: %w", boardID, err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op once Commit succeeds
+
+	// Serializes approvals of one board, so both cannot open a pending row.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM board WHERE board_id = $1 FOR NO KEY UPDATE`, boardID); err != nil {
+		return FirmwareApprovalRow{}, fmt.Errorf("lock board %d: %w", boardID, err)
+	}
+	// Holds off a concurrent withdrawal until this approval is visible to it.
+	var withdrawnAt *time.Time
+	err = tx.QueryRow(ctx, `SELECT withdrawn_at FROM firmware_release WHERE firmware_release_id = $1 FOR SHARE`, releaseID).Scan(&withdrawnAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return FirmwareApprovalRow{}, ErrFirmwareReleaseNotFound
+	}
+	if err != nil {
+		return FirmwareApprovalRow{}, fmt.Errorf("lock firmware release %d: %w", releaseID, err)
+	}
+	if withdrawnAt != nil {
+		return FirmwareApprovalRow{}, ErrFirmwareReleaseWithdrawn
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE firmware_release_approval SET state = 'superseded', state_changed_at = NOW()
+		WHERE board_id = $1 AND state = 'pending'`, boardID); err != nil {
+		return FirmwareApprovalRow{}, fmt.Errorf("supersede approval for board %d: %w", boardID, err)
+	}
+	out, err := scanFirmwareApproval(tx.QueryRow(ctx, `
+		INSERT INTO firmware_release_approval (board_id, firmware_release_id, approved_by_leaflab_user_id)
+		VALUES ($1, $2, $3)
+		RETURNING `+firmwareApprovalColumns, boardID, releaseID, approvedByUserID))
+	if err != nil {
+		return FirmwareApprovalRow{}, fmt.Errorf("insert approval for board %d: %w", boardID, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return FirmwareApprovalRow{}, fmt.Errorf("commit approval for board %d: %w", boardID, err)
+	}
+	return out, nil
+}
+
+// CancelFirmwareApproval cancels the board's pending approval; false when
+// there is none.
+func (r *Repository) CancelFirmwareApproval(ctx context.Context, boardID int64) (bool, error) {
+	tag, err := r.db.Exec(ctx, `
+		UPDATE firmware_release_approval SET state = 'cancelled', state_changed_at = NOW()
+		WHERE board_id = $1 AND state = 'pending'`, boardID)
+	if err != nil {
+		return false, fmt.Errorf("cancel approval for board %d: %w", boardID, err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// GetPendingFirmwareApproval returns the board's pending approval; found=false
+// when there is none.
+func (r *Repository) GetPendingFirmwareApproval(ctx context.Context, boardID int64) (FirmwareApprovalRow, bool, error) {
+	out, err := scanFirmwareApproval(r.db.QueryRow(ctx, `
+		SELECT `+firmwareApprovalColumns+`
+		FROM firmware_release_approval
+		WHERE board_id = $1 AND state = 'pending'`, boardID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return FirmwareApprovalRow{}, false, nil
+	}
+	if err != nil {
+		return FirmwareApprovalRow{}, false, fmt.Errorf("get pending approval for board %d: %w", boardID, err)
+	}
+	return out, true, nil
+}

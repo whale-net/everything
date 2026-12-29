@@ -8,6 +8,13 @@ PING_GROUP_CREATE_ACTION = "ping_group_create"
 PING_GROUP_DELETE_ACTION = "ping_group_delete"
 PING_GROUP_CREATE_CALLBACK = "ping_group_create_modal"
 PING_GROUP_NAME_BLOCK = "ping_group_name"
+PING_MEMBERS_ACTION = "ping_group_members"
+PING_JOIN_ACTION = "ping_group_join"
+PING_LEAVE_ACTION = "ping_group_leave"
+PING_ADD_MEMBERS_ACTION = "ping_group_add_members"
+PING_REMOVE_MEMBERS_ACTION = "ping_group_remove_members"
+PING_ADD_MEMBERS_BLOCK = "ping_group_add_members_block"
+PING_REMOVE_MEMBERS_BLOCK = "ping_group_remove_members_block"
 _VALUE = "value"
 
 
@@ -39,6 +46,19 @@ def build_ping_group_menu(groups: list[PingGroup]) -> list[dict]:
                 },
             }
         )
+        blocks.append(
+            {
+                "type": "actions",
+                "elements": [
+                    {
+                        "type": "button",
+                        "action_id": PING_MEMBERS_ACTION,
+                        "text": _plain("Members"),
+                        "value": str(group.id),
+                    }
+                ],
+            }
+        )
     blocks.append(
         {
             "type": "actions",
@@ -54,6 +74,67 @@ def build_ping_group_menu(groups: list[PingGroup]) -> list[dict]:
         }
     )
     return blocks
+
+
+def build_ping_group_member_view(group: PingGroup, member_user_ids: list[str]) -> dict:
+    """Modal for one group: its members, Join/Leave, and add/remove selects."""
+    members = ", ".join(f"<@{user_id}>" for user_id in member_user_ids) or "No members yet."
+    blocks: list[dict] = [
+        {"type": "section", "text": {"type": "mrkdwn", "text": f"*{group.name}*"}},
+        {"type": "section", "text": {"type": "mrkdwn", "text": members}},
+        {
+            "type": "actions",
+            "elements": [
+                {
+                    "type": "button",
+                    "action_id": PING_JOIN_ACTION,
+                    "text": _plain("Join"),
+                    "style": "primary",
+                    "value": str(group.id),
+                },
+                {
+                    "type": "button",
+                    "action_id": PING_LEAVE_ACTION,
+                    "text": _plain("Leave"),
+                    "style": "danger",
+                    "value": str(group.id),
+                },
+            ],
+        },
+        {
+            "type": "input",
+            "block_id": f"{PING_ADD_MEMBERS_BLOCK}:{group.id}",
+            "label": _plain("Add members"),
+            "element": {
+                "type": "multi_users_select",
+                "action_id": PING_ADD_MEMBERS_ACTION,
+                "placeholder": _plain("Select users"),
+            },
+        },
+    ]
+    if member_user_ids:
+        blocks.append(
+            {
+                "type": "input",
+                "block_id": f"{PING_REMOVE_MEMBERS_BLOCK}:{group.id}",
+                "label": _plain("Remove members"),
+                "element": {
+                    "type": "multi_static_select",
+                    "action_id": PING_REMOVE_MEMBERS_ACTION,
+                    "placeholder": _plain("Select members"),
+                    "options": [
+                        {"text": _plain(user_id), "value": user_id}
+                        for user_id in member_user_ids
+                    ],
+                },
+            }
+        )
+    return {
+        "type": "modal",
+        "title": _plain(group.name[:24]),
+        "close": _plain("Close"),
+        "blocks": blocks,
+    }
 
 
 def build_ping_group_create_modal() -> dict:

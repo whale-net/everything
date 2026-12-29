@@ -157,6 +157,8 @@ device_config             — pushed DeviceConfig blobs as JSONB, with accepted 
 sensor_chip               — known chip models (BH1750, SHT3x, ...)
 sensor_chip_address       — known valid I2C addresses per chip (for manifest validation)
 sensor_chip_type          — many-to-many: which measurement types each chip produces
+firmware_release          — imported production builds; immutable apart from one withdrawal
+firmware_release_approval — owner approval per board; at most one pending
 ```
 
 All three `*_history` tables are SCD-2 using the uniform `valid_from` / `valid_to` column convention. `valid_to IS NULL` is the current open row; a partial index makes that lookup O(1).

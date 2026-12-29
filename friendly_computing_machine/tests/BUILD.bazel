@@ -419,6 +419,63 @@ py_test(
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )
 
+# Ping queue open/join/creator-close/time-left: DAL, handlers, rendering (SQLite-backed).
+py_test(
+    name = "test_ping_queue",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_queue_dal.py",
+        "ping/test_ping_queue_handler.py",
+        "ping/test_ping_queue_render.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Ping queue tick activity: refresh and expiry (SQLite-backed, fake Slack client).
+py_test(
+    name = "test_ping_queue_tick",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_queue_tick.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Ping queue tick schedule: 60s interval, SKIP overlap, idempotent registration.
+py_test(
+    name = "test_ping_queue_schedule",
+    size = "small",
+    srcs = [
+        "ping/test_ping_queue_schedule.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Ping queue expiry after restart: close_at survives engine disposal/reopen.
+py_test(
+    name = "test_ping_queue_restart",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_queue_restart.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Ping group membership: join/leave/add/remove DAL and handlers (SQLite-backed)
+py_test(
+    name = "test_ping_membership",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_membership_dal.py",
+        "ping/test_ping_membership_handler.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
 # Slack reaction migration: chains after the control-plane head, round-trips.
 py_test(
     name = "test_slack_reaction_migration",

@@ -58,6 +58,21 @@ type credentialResponse struct {
 
 	// LapsesAt is when a renewable sign-in ends unless renewed first.
 	LapsesAt string `json:"lapses_at,omitempty"`
+
+	// ExpiresAt is when a bound credential stops working. Absent means never.
+	ExpiresAt *string `json:"expires_at,omitempty"`
+}
+
+// toBoundCredentialResponse renders a bound credential's metadata, including
+// its URL and expiry.
+func toBoundCredentialResponse(c BoundCredential) credentialResponse {
+	resp := toCredentialResponse(c.Credential)
+	resp.Resource = c.Resource
+	if c.ExpiresAt != nil {
+		s := c.ExpiresAt.Format(timeFormat)
+		resp.ExpiresAt = &s
+	}
+	return resp
 }
 
 // mintResponse is POST /credentials' success body: the raw token, shown
@@ -85,8 +100,8 @@ func toCredentialResponse(c Credential) credentialResponse {
 }
 
 // isSignInAccessToken reports whether a bound credential is an hourly access
-// token of a renewable sign-in. Only SignInStore sets ExpiresAt on a bound
-// credential, so a hand-made one is never taken for an access token.
+// token of a renewable sign-in: it came from a sign-in and expires. A
+// hand-made credential expires too, but its origin is not sign-in.
 func isSignInAccessToken(c BoundCredential) bool {
 	return c.Origin == OriginSignIn && c.ExpiresAt != nil
 }
@@ -133,6 +148,10 @@ func (p *Provider) handleMintCredential(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	if p.cfg.Binding != nil && p.cfg.Binding.HandMadeLifetime > 0 {
+		p.handleMintHandMade(w, r, identity)
+		return
+	}
 
 	ctx := r.Context()
 	if pc, ok := p.cfg.Resolver.(PersonaCaller); ok {
@@ -157,6 +176,94 @@ func (p *Provider) handleMintCredential(w http.ResponseWriter, r *http.Request) 
 	_ = json.NewEncoder(w).Encode(mintResponse{
 		Token:              rawToken,
 		credentialResponse: toCredentialResponse(cred),
+	})
+}
+
+// handMadeRefusal is the 400 body for a hand-made creation that named no
+// usable resource. error is the code; error_description explains it.
+type handMadeRefusal struct {
+	Error            string `json:"error"`
+	ErrorDescription string `json:"error_description"`
+}
+
+// writeHandMadeRefusal writes a 400 handMadeRefusal. Nothing was stored.
+func writeHandMadeRefusal(w http.ResponseWriter, code, description string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	w.WriteHeader(http.StatusBadRequest)
+	_ = json.NewEncoder(w).Encode(handMadeRefusal{Error: code, ErrorDescription: description})
+}
+
+// handMadeResource returns the canonical URL the form body names, exactly
+// one. The body is read only; a resource in the URL query is refused, as on
+// /token. It writes the refusal and returns ok false otherwise.
+func (p *Provider) handMadeResource(w http.ResponseWriter, r *http.Request) (canonical string, ok bool) {
+	if p.cfg.Binding.postQueryNamesResource(r.URL.RawQuery) {
+		writeHandMadeRefusal(w, "resource_in_query", "Send the resource in the form body, not the URL query.")
+		return "", false
+	}
+	if err := r.ParseForm(); err != nil {
+		writeHandMadeRefusal(w, "invalid_body", "The request body must be form-encoded.")
+		return "", false
+	}
+	values := r.PostForm["resource"]
+	switch {
+	case len(values) == 0 || values[0] == "":
+		writeHandMadeRefusal(w, "resource_missing", "Name the /mcp URL this credential works for: resource=<URL>.")
+		return "", false
+	case len(values) > 1:
+		writeHandMadeRefusal(w, "resource_repeated", "Name exactly one resource, not several.")
+		return "", false
+	}
+	kind, canonical := p.cfg.Binding.resolve(values)
+	if kind != ResourceBound {
+		writeHandMadeRefusal(w, "resource_not_bound", "That address is not an /mcp URL this server binds credentials to.")
+		return "", false
+	}
+	return canonical, true
+}
+
+// handleMintHandMade is POST /credentials when ResourceBinding.HandMadeLifetime
+// is set: it mints a credential bound to the one URL in the body that
+// expires HandMadeLifetime from now. Every refusal happens before anything
+// is stored.
+func (p *Provider) handleMintHandMade(w http.ResponseWriter, r *http.Request, identity string) {
+	canonical, ok := p.handMadeResource(w, r)
+	if !ok {
+		return
+	}
+
+	persona := ""
+	if pc, isPC := p.cfg.Resolver.(PersonaCaller); isPC {
+		var resolved bool
+		persona, resolved = pc.ResolveCallerPersona(r)
+		if !resolved {
+			writeSelfServeError(w, http.StatusForbidden, "access_denied")
+			return
+		}
+	}
+	if persona == "" {
+		writeSelfServeError(w, http.StatusForbidden, "access_denied")
+		return
+	}
+
+	expiresAt := time.Now().Add(p.cfg.Binding.HandMadeLifetime)
+	rawToken, cred, err := p.cfg.Binding.Credentials.MintHandMade(
+		WithPersona(r.Context(), persona), identity, canonical, "", OriginSelfServe, expiresAt,
+	)
+	if err != nil {
+		writeSelfServeError(w, http.StatusInternalServerError, "mint_failed")
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(mintResponse{
+		Token:              rawToken,
+		credentialResponse: toBoundCredentialResponse(cred),
 	})
 }
 
@@ -204,9 +311,7 @@ func (p *Provider) handleListCredentials(w http.ResponseWriter, r *http.Request)
 			if binding.SignIns != nil && isSignInAccessToken(c) {
 				continue
 			}
-			row := toCredentialResponse(c.Credential)
-			row.Resource = c.Resource
-			rows = append(rows, listedCredential{createdAt: c.CreatedAt, resp: row})
+			rows = append(rows, listedCredential{createdAt: c.CreatedAt, resp: toBoundCredentialResponse(c)})
 		}
 		if binding.SignIns != nil {
 			signIns, err := binding.SignIns.List(r.Context(), identity)

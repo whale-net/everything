@@ -29,6 +29,9 @@ const boundSchema = `
 		expires_at   TIMESTAMPTZ,
 		revoked_at   TIMESTAMPTZ
 	);
+	CREATE UNIQUE INDEX mcp_bound_credential_identity_name_live
+		ON mcp_bound_credential(identity, name)
+		WHERE revoked_at IS NULL AND name IS NOT NULL;
 	CREATE TABLE mcp_bound_auth_code (
 		code_hash             TEXT        PRIMARY KEY,
 		client_id             TEXT        NOT NULL,

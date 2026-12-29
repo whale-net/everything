@@ -39,6 +39,7 @@ func newBoundRowsApp(t *testing.T, unbound ...auth.Credential) (*http.ServeMux, 
 	app.now = nil
 	bound := authtest.NewBoundCredentialStore()
 	app.boundCredentials = bound
+	app.signIns = &fakeSignIns{accessIDs: map[uuid.UUID]bool{}}
 	return mux, store, bound, credentialsCallerIdentity(t, app)
 }
 
@@ -58,7 +59,7 @@ func credentialRowsShown(t *testing.T, mux *http.ServeMux, hx bool) [][2]string 
 				cells = append(cells, strings.TrimSpace(textContent(c)))
 			}
 		}
-		require.Len(t, cells, 5)
+		require.Len(t, cells, 6)
 		rows = append(rows, [2]string{cells[0], cells[1]})
 	}
 	return rows

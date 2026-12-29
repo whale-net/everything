@@ -586,8 +586,38 @@ renders it again, only metadata) — the same one-time-display contract
 `CredentialStore.Mint` itself has.
 
 With `ProviderConfig.Binding` set, `GET` also lists the caller's URL-bound
-credentials, each with a `resource` field, and `DELETE` revokes them. `POST`
-always creates an unbound credential.
+credentials, each with a `resource` and an `expires_at` field, and `DELETE`
+revokes them. `POST` creates an unbound credential unless
+`ResourceBinding.HandMadeLifetime` is set.
+
+### Hand-made bound credentials (opt-in)
+
+With `ResourceBinding.HandMadeLifetime` > 0, `POST /credentials` creates a
+credential bound to one URL that expires that long after creation. It has no
+renewal token and cannot be renewed. The request body (form-encoded) must name
+exactly one resource:
+
+```
+curl -X POST https://ui.example.com/credentials --cookie "<session cookie>" \
+  --data-urlencode "resource=https://mcp.example.com/mcp?personas=spec"
+# {"token":"...","id":"...","created_at":"...","resource":"...","expires_at":"..."}
+```
+
+A missing, repeated, unbound or query-borne resource gets `400` with
+`error` (`resource_missing`, `resource_repeated`, `resource_not_bound`,
+`resource_in_query`, `invalid_body`) and `error_description`; nothing is
+stored. The token is shown once. Zero `HandMadeLifetime` keeps creation
+unbound, so enabling `Binding` alone does not change `POST`.
+
+The library mint is `BoundCredentialStore.MintHandMade(ctx, identity,
+resource, name, origin, expiresAt)`. A non-empty `name` is unique among live
+credentials of an identity (`ErrCredentialNameTaken`). An expired credential
+of that name is revoked in the same transaction, so the name is reusable.
+Unnamed credentials (`name == ""`) never collide.
+
+To turn it on, set `Binding.HandMadeLifetime` to the desired lifetime
+(krill uses 30 days) and make sure every server that accepts the bound URLs
+verifies tokens with `BoundCredentialStore.Verify`, which refuses expired rows.
 
 ## Split authorization-server / resource-server binaries
 
