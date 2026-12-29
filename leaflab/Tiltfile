@@ -267,6 +267,10 @@ APPS = {
         'bazel_target': '//leaflab/ui:leaflab-ui_image_load',
         'image_name': 'leaflab-leaflab-ui',
     },
+    'mcp': {
+        'bazel_target': '//leaflab/mcp:leaflab-mcp_image_load',
+        'image_name': 'leaflab-leaflab-mcp',
+    },
     'deviceapi': {
         'bazel_target': '//leaflab/deviceapi:leaflab-device-api_image_load',
         'image_name': 'leaflab-leaflab-device-api',
@@ -461,6 +465,60 @@ k8s_resource(
     port_forwards=['8080:8000'],
 )
 
+# MCP — stateless read-only MCP server (leaflab/mcp).
+k8s_yaml(blob("""
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: leaflab-mcp
+  namespace: {namespace}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: leaflab-mcp
+  template:
+    metadata:
+      labels:
+        app: leaflab-mcp
+    spec:
+      containers:
+      - name: mcp
+        image: leaflab-leaflab-mcp
+        ports:
+        - containerPort: 8082
+          name: http
+        env:
+        - name: LEAFLAB_MCP_ADDR
+          value: ":8082"
+        - name: GRPC_AUTH_MODE
+          value: "none"
+        - name: PG_DATABASE_URL
+          value: "{pg_url}"
+        - name: LEAFLAB_API_URL
+          value: "leaflab-api.{namespace}.svc.cluster.local:50051"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: leaflab-mcp
+  namespace: {namespace}
+spec:
+  selector:
+    app: leaflab-mcp
+  ports:
+    - name: http
+      port: 8082
+      targetPort: 8082
+""".format(namespace=namespace, pg_url=pg_url)))
+
+k8s_resource(
+    'leaflab-mcp',
+    resource_deps=['leaflab-api', 'leaflab-migrate'],
+    labels=['leaflab'],
+    port_forwards=['8082:8082'],
+)
+
 # Device-facing API — board enrolment and broker-login (JWT) exchange. With
 # OPENBAO_ADDR unset it signs with an in-process dev key (regenerated on
 # restart) and serves the matching JWKS to RabbitMQ; no OpenBao is needed.
@@ -585,6 +643,7 @@ print("  RabbitMQ Mgmt:   http://localhost:15672")
 print("  PostgreSQL:      localhost:5432 (user: postgres, pass: password, db: leaflab)")
 print("  LeafLab gRPC:   localhost:50051 (grpcurl -plaintext)")
 print("  LeafLab UI:      http://localhost:8080")
+print("  LeafLab MCP:     http://localhost:8082")
 print("="*60)
 print("")
 print("Push a device config:")

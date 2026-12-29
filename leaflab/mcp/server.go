@@ -5,11 +5,13 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/grpc"
 
 	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/logging"
 	"github.com/whale-net/everything/libs/go/mcpobs"
 )
@@ -20,6 +22,8 @@ type Config struct {
 	DatabaseURL  string
 	APIURL       string
 	GRPCAuthMode string
+	PublicURL    string
+	OIDCIssuer   string
 	LogLevel     string
 }
 
@@ -58,7 +62,16 @@ func NewMCPHandler(cfg Config, client LeafLabMCPClient, verifier TokenVerifier) 
 
 	streamable := mcpobs.NewStreamableHandler(srv)
 	authed := AuthMiddleware(verifier, logger, streamable)
-	return mcpobs.NewHTTPHandler(authed, "leaflab-mcp"), nil
+
+	mux := http.NewServeMux()
+	// Serve RFC 9728 protected-resource metadata outside bearer auth so MCP clients can discover OAuth.
+	auth.MountProtectedResourceMetadata(mux, auth.ProtectedResourceMetadataConfig{
+		Resource:            strings.TrimRight(cfg.PublicURL, "/"),
+		AuthorizationServer: strings.TrimRight(cfg.OIDCIssuer, "/"),
+		ResourceName:        "LeafLab MCP",
+	})
+	mux.Handle("/", authed)
+	return mcpobs.NewHTTPHandler(mux, "leaflab-mcp"), nil
 }
 
 func toolCallObsMiddleware(logger *slog.Logger) mcp.Middleware {
