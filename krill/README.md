@@ -447,6 +447,16 @@ works only at that exact URL: another filter, the base address and the original
 mounts all refuse it with 401. To end it, revoke it on the Credentials page
 (`/account/credentials`); the client loses access at once.
 
+**How long a sign-in lasts.** An access token works for one hour, and the
+token response states it (`expires_in: 3600`). A client holding the renewal
+token gets a new access token without a browser, and its open MCP session
+continues. A sign-in ends when it has gone 30 days without a renewal, when it
+is revoked, or when an old renewal token is reused after its replacement was
+used. Then the client must sign in again. Revoking refuses the access token and
+the renewal token at once. Renewal keeps the sign-in's role and URL and never
+looks the user's role up again, so a role revoked elsewhere does not end a live
+sign-in; revoke the sign-in on the Credentials page to end it.
+
 Keep using the original mounts (`/mcp/spec`, `/mcp/design`, `/mcp/work`,
 `/mcp/ops`) for clients already configured with them. Their sign-ins are
 unchanged until the mounts are removed.
