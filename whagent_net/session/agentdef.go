@@ -40,6 +40,12 @@ const (
 	ToolLoadingModeSearch ToolLoadingMode = "search"
 )
 
+// Bounds of AgentDefinition.WebSearchMaxSearches.
+const (
+	DefaultWebSearchMaxSearches = 1
+	MaxWebSearchMaxSearches     = 5
+)
+
 // AgentDefinition is an `agent_definition` row (LB5/NFR6): a named,
 // role-shaped tool set plus the model and guardrail defaults a session
 // inherits unless overridden (FR5/FR6/FR7, FR9's required_role).
@@ -94,7 +100,12 @@ type AgentDefinition struct {
 	// IdleTimeoutSeconds is the optional idle timeout (nil = platform default),
 	// stored as integer seconds on the SCD2 row (migration 021).
 	IdleTimeoutSeconds *int32
-	CreatedAt          time.Time
+	// WebSearch allows this agent's model calls to search the web.
+	WebSearch bool
+	// WebSearchMaxSearches bounds searches, 1..MaxWebSearchMaxSearches.
+	// Zero is stored as DefaultWebSearchMaxSearches.
+	WebSearchMaxSearches int
+	CreatedAt            time.Time
 	// ValidFrom/ValidTo are the SCD2 window; ValidTo nil marks the current row.
 	ValidFrom time.Time
 	ValidTo   *time.Time
@@ -171,14 +182,14 @@ type agentDefinitionStore struct{ pool *pgxpool.Pool }
 
 var _ AgentDefinitionStore = agentDefinitionStore{}
 
-const agentDefinitionColumns = `id, agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, system_prompt, idle_timeout_seconds, created_at, valid_from, valid_to`
+const agentDefinitionColumns = `id, agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, created_at, valid_from, valid_to`
 
 func scanAgentDefinition(row pgx.Row) (*AgentDefinition, error) {
 	var def AgentDefinition
 	var toolSet json.RawMessage
 	if err := row.Scan(
 		&def.ID, &def.AgentID, &def.Scope, &def.Model, &def.ModelDefinitionID, &toolSet,
-		&def.MaxTurns, &def.MaxCostUSD, &def.MaxToolIterations, &def.RequiredRole, &def.ToolLoadingMode, &def.SystemPrompt, &def.IdleTimeoutSeconds, &def.CreatedAt, &def.ValidFrom, &def.ValidTo,
+		&def.MaxTurns, &def.MaxCostUSD, &def.MaxToolIterations, &def.RequiredRole, &def.ToolLoadingMode, &def.SystemPrompt, &def.IdleTimeoutSeconds, &def.WebSearch, &def.WebSearchMaxSearches, &def.CreatedAt, &def.ValidFrom, &def.ValidTo,
 	); err != nil {
 		return nil, err
 	}
@@ -245,6 +256,15 @@ func (s agentDefinitionStore) GetByID(ctx context.Context, id uuid.UUID) (*Agent
 	return def, nil
 }
 
+// webSearchMaxSearchesOrDefault maps an unset (zero) bound to the default.
+// The explicit-column INSERTs bypass the schema default.
+func webSearchMaxSearchesOrDefault(n int) int {
+	if n == 0 {
+		return DefaultWebSearchMaxSearches
+	}
+	return n
+}
+
 // Upsert inserts def as agentID's new current row. It never rewrites an
 // existing row in place; an already-open row for AgentID is a unique-index
 // violation. Fills in ID, CreatedAt and ValidFrom.
@@ -262,16 +282,18 @@ func (s agentDefinitionStore) Upsert(ctx context.Context, def *AgentDefinition) 
 	if toolLoadingMode == "" {
 		toolLoadingMode = ToolLoadingModeBulk
 	}
+	maxSearches := webSearchMaxSearchesOrDefault(def.WebSearchMaxSearches)
 
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, system_prompt, idle_timeout_seconds)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		RETURNING id, created_at, valid_from
-	`, def.AgentID, def.Scope, def.Model, def.ModelDefinitionID, toolSet, def.MaxTurns, def.MaxCostUSD, def.MaxToolIterations, def.RequiredRole, toolLoadingMode, def.SystemPrompt, def.IdleTimeoutSeconds).Scan(&def.ID, &def.CreatedAt, &def.ValidFrom)
+	`, def.AgentID, def.Scope, def.Model, def.ModelDefinitionID, toolSet, def.MaxTurns, def.MaxCostUSD, def.MaxToolIterations, def.RequiredRole, toolLoadingMode, def.SystemPrompt, def.IdleTimeoutSeconds, def.WebSearch, maxSearches).Scan(&def.ID, &def.CreatedAt, &def.ValidFrom)
 	if err != nil {
 		return fmt.Errorf("insert agent definition: %w", err)
 	}
 	def.ToolLoadingMode = toolLoadingMode
+	def.WebSearchMaxSearches = maxSearches
 	return nil
 }
 
@@ -349,14 +371,15 @@ func RegisterAgentDefinition(ctx context.Context, q Querier, def *AgentDefinitio
 	if toolLoadingMode == "" {
 		toolLoadingMode = ToolLoadingModeBulk
 	}
+	maxSearches := webSearchMaxSearchesOrDefault(def.WebSearchMaxSearches)
 
 	err = q.QueryRow(ctx, `
-		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, system_prompt, idle_timeout_seconds)
-		SELECT $1::text, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches)
+		SELECT $1::text, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
 		WHERE NOT EXISTS (SELECT 1 FROM agent_definition WHERE agent_id = $1::text AND valid_to IS NULL)
 		ON CONFLICT (agent_id) WHERE valid_to IS NULL DO NOTHING
 		RETURNING id, created_at, valid_from
-	`, def.AgentID, def.Scope, def.Model, def.ModelDefinitionID, toolSet, def.MaxTurns, def.MaxCostUSD, def.MaxToolIterations, def.RequiredRole, string(toolLoadingMode), def.SystemPrompt, def.IdleTimeoutSeconds).Scan(&def.ID, &def.CreatedAt, &def.ValidFrom)
+	`, def.AgentID, def.Scope, def.Model, def.ModelDefinitionID, toolSet, def.MaxTurns, def.MaxCostUSD, def.MaxToolIterations, def.RequiredRole, string(toolLoadingMode), def.SystemPrompt, def.IdleTimeoutSeconds, def.WebSearch, maxSearches).Scan(&def.ID, &def.CreatedAt, &def.ValidFrom)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
@@ -364,6 +387,7 @@ func RegisterAgentDefinition(ctx context.Context, q Querier, def *AgentDefinitio
 		return false, fmt.Errorf("register agent definition: %w", err)
 	}
 	def.ToolLoadingMode = toolLoadingMode
+	def.WebSearchMaxSearches = maxSearches
 	return true, nil
 }
 
@@ -459,12 +483,13 @@ func (s agentDefinitionStore) Supersede(ctx context.Context, agentID string, new
 	out := *newDef
 	out.AgentID = agentID
 	out.ToolLoadingMode = mode
+	out.WebSearchMaxSearches = webSearchMaxSearchesOrDefault(out.WebSearchMaxSearches)
 	out.ValidTo = nil
 	err = tx.QueryRow(ctx, `
-		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, system_prompt, idle_timeout_seconds, valid_from)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, valid_from)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		RETURNING id, created_at, valid_from
-	`, agentID, out.Scope, out.Model, out.ModelDefinitionID, toolSet, out.MaxTurns, out.MaxCostUSD, out.MaxToolIterations, out.RequiredRole, mode, out.SystemPrompt, out.IdleTimeoutSeconds, now).Scan(&out.ID, &out.CreatedAt, &out.ValidFrom)
+	`, agentID, out.Scope, out.Model, out.ModelDefinitionID, toolSet, out.MaxTurns, out.MaxCostUSD, out.MaxToolIterations, out.RequiredRole, mode, out.SystemPrompt, out.IdleTimeoutSeconds, out.WebSearch, out.WebSearchMaxSearches, now).Scan(&out.ID, &out.CreatedAt, &out.ValidFrom)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
