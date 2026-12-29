@@ -41,6 +41,7 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/GetBoardDetail":          accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetSensorReadingHistory": accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus":  accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareHistory": accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ListOwnedBoards":         accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ListUsers":               accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetRegionTree":           accessRead,
@@ -163,6 +164,7 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/QueueDevOffer":           true,
 	"/leaflab.api.v1.LeafLabAPI/RequestDevUpload":        true,
 	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus":  true,
+	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareHistory": true,
 	"/leaflab.api.v1.LeafLabAPI/CreateEnrolmentCode":     true,
 	// M7a firmware releases: not accepted with API tokens (apiTokenMethods).
 	"/leaflab.api.v1.LeafLabAPI/ImportFirmwareRelease":   true,

@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
 )
@@ -26,6 +27,31 @@ type firmwareAPIFake struct {
 
 	approveErr  error
 	approveReqs []*leaflabapipb.ApproveReleaseRequest
+
+	history     []*leaflabapipb.BoardFirmwareHistoryEntry
+	historyErr  error
+	historyReqs int
+}
+
+// GetBoardFirmwareHistory answers with history, or with the status fixture's
+// approvable releases.
+func (f *firmwareAPIFake) GetBoardFirmwareHistory(context.Context, *leaflabapipb.GetBoardFirmwareHistoryRequest, ...grpc.CallOption) (*leaflabapipb.GetBoardFirmwareHistoryResponse, error) {
+	f.historyReqs++
+	if f.historyErr != nil {
+		return nil, f.historyErr
+	}
+	entries := f.history
+	if entries == nil {
+		for _, r := range f.status.GetApprovableReleases() {
+			pending := r.GetReleaseId() == f.status.GetPendingRelease().GetReleaseId()
+			e := &leaflabapipb.BoardFirmwareHistoryEntry{Release: r, Approvable: !pending}
+			if pending {
+				e.ApprovalState = leaflabapipb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_PENDING
+			}
+			entries = append(entries, e)
+		}
+	}
+	return &leaflabapipb.GetBoardFirmwareHistoryResponse{Releases: entries}, nil
 }
 
 func (f *firmwareAPIFake) GetBoardFirmwareStatus(_ context.Context, in *leaflabapipb.GetBoardFirmwareStatusRequest, _ ...grpc.CallOption) (*leaflabapipb.GetBoardFirmwareStatusResponse, error) {
@@ -67,6 +93,9 @@ func firmwarePage(t *testing.T, f *firmwareAPIFake, query string) string {
 	t.Helper()
 	req := newBoardDetailRequest("7")
 	req.URL.RawQuery = query
+	if query == "" {
+		req.URL.RawQuery = "tab=history"
+	}
 	rec := httptest.NewRecorder()
 	firmwareApp(f).handleBoardDetail(rec, req)
 	if rec.Code != http.StatusOK {
@@ -75,18 +104,18 @@ func firmwarePage(t *testing.T, f *firmwareAPIFake, query string) string {
 	return rec.Body.String()
 }
 
-// firmwarePanel cuts the page down to the firmware card and what follows it.
+// firmwarePanel cuts the page down to the page body: notices, tabs and tab.
 func firmwarePanel(t *testing.T, body string) string {
 	t.Helper()
-	i := strings.Index(body, `id="board-firmware-panel"`)
+	i := strings.Index(body, `id="board-page"`)
 	if i < 0 {
-		t.Fatalf("no firmware panel in %q", body)
+		t.Fatalf("no board page in %q", body)
 	}
 	return body[i:]
 }
 
 func approveRequest(boardID, releaseID string, hx bool) *http.Request {
-	form := url.Values{"release_id": {releaseID}}
+	form := url.Values{"release_id": {releaseID}, "tab": {"history"}}
 	req := httptest.NewRequest(http.MethodPost, "/boards/"+boardID+"/firmware/approve", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.SetPathValue("board_id", boardID)
@@ -129,14 +158,15 @@ func TestBoardFirmwarePanel_Owner(t *testing.T) {
 	panel := firmwarePanel(t, body)
 	assertContains(t, panel, "Running build", "41", "Dev updates", "Off", "None reported",
 		`hx-post="/boards/7/firmware/approve"`, `action="/boards/7/firmware/approve"`,
-		`hx-target="#board-firmware-panel"`, `hx-swap="outerHTML"`,
+		`hx-target="#board-page"`, `hx-swap="outerHTML"`,
 		`hx-confirm="Install build 43 on this board?`, `name="release_id" value="3"`,
 		"Approve build 43", "Approve build 42")
 	// One primary action: only the newest release.
 	if n := strings.Count(panel, "btn-primary"); n != 1 {
 		t.Errorf("btn-primary count = %d, want 1", n)
 	}
-	if n := strings.Count(body, `id="repair-code-panel"`); n != 1 {
+	edit := firmwarePage(t, f, "tab=edit")
+	if n := strings.Count(edit, `id="repair-code-panel"`); n != 1 {
 		t.Errorf("repair-code-panel count = %d, want 1", n)
 	}
 }
@@ -144,9 +174,9 @@ func TestBoardFirmwarePanel_Owner(t *testing.T) {
 func TestBoardFirmwarePanel_NonOwnerSeesNothing(t *testing.T) {
 	f := newFirmwareAPIFake(false)
 	body := firmwarePage(t, f, "firmware_error=planted-message")
-	assertNotContains(t, body, "board-firmware-panel", "/firmware/approve", "Approve build", "planted-message")
-	if len(f.statusReqs) != 0 {
-		t.Errorf("owner-only status RPC called for a non-owner")
+	assertNotContains(t, body, "Build history", "/firmware/approve", "Approve build", "planted-message")
+	if len(f.statusReqs) != 0 || f.historyReqs != 0 {
+		t.Errorf("owner-only firmware RPCs called for a non-owner")
 	}
 }
 
@@ -203,10 +233,10 @@ func TestBoardFirmwarePanel_PendingLeftOutOfApproveList(t *testing.T) {
 	f.status.ApprovableReleases = []*leaflabapipb.FirmwareRelease{firmwareRelease(3, 43)}
 	panel = firmwarePanel(t, firmwarePage(t, f, ""))
 	assertContains(t, panel, "Build 43 is approved and waiting")
-	assertNotContains(t, panel, "Approve build", "No newer release")
+	assertNotContains(t, panel, "Approve build", "No releases have been published")
 
 	f.status.PendingRelease, f.status.ApprovableReleases = nil, nil
-	assertContains(t, firmwarePanel(t, firmwarePage(t, f, "")), "No newer release to approve.")
+	assertContains(t, firmwarePanel(t, firmwarePage(t, f, "")), "No releases have been published")
 }
 
 func TestHandleApproveRelease_HTMXSuccessSwapsPanel(t *testing.T) {
@@ -220,7 +250,7 @@ func TestHandleApproveRelease_HTMXSuccessSwapsPanel(t *testing.T) {
 		t.Fatalf("approve requests = %v, want board 7 release 3", f.approveReqs)
 	}
 	body := rec.Body.String()
-	assertContains(t, body, `id="board-firmware-panel"`, "Build 43 is approved and waiting")
+	assertContains(t, body, `id="board-page"`, "Build 43 is approved and waiting")
 	assertNotContains(t, body, "<html", "alert-warning")
 }
 
@@ -247,7 +277,7 @@ func TestHandleApproveRelease_Refusals(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want 200 so htmx swaps the refusal in", rec.Code)
 			}
-			assertContains(t, rec.Body.String(), `id="board-firmware-panel"`, "alert-warning", escaped, "Approve build 43")
+			assertContains(t, rec.Body.String(), `id="board-page"`, "alert-warning", escaped, "Approve build 43")
 			assertNotContains(t, rec.Body.String(), "<html", "rpc error", "failed to approve release")
 		})
 		t.Run(name+"/redirect", func(t *testing.T) {
@@ -261,7 +291,7 @@ func TestHandleApproveRelease_Refusals(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if location.Path != "/boards/7" || location.Query().Get("firmware_error") != tc.want {
+			if location.Path != "/boards/7" || location.Query().Get("tab") != "history" || location.Query().Get("firmware_error") != tc.want {
 				t.Fatalf("Location = %q, want /boards/7 carrying %q", location, tc.want)
 			}
 			assertContains(t, firmwarePanel(t, firmwarePage(t, f, location.RawQuery)), "alert-warning", escaped)
@@ -271,7 +301,7 @@ func TestHandleApproveRelease_Refusals(t *testing.T) {
 
 func TestHandleApproveRelease_RedirectSuccessCarriesNoError(t *testing.T) {
 	rec := postApproval(newFirmwareAPIFake(true), "3", false)
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/boards/7" {
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/boards/7?tab=history" {
 		t.Errorf("status = %d, Location = %q", rec.Code, rec.Header().Get("Location"))
 	}
 }
@@ -336,6 +366,44 @@ func TestBoardFirmwarePanel_CraftedErrorIsEscaped(t *testing.T) {
 			inner := alert[strings.Index(alert, "<span>")+len("<span>") : strings.Index(alert, "</span>")]
 			if strings.ContainsAny(inner, `<>"`) {
 				t.Errorf("alert text has unescaped markup: %q", inner)
+			}
+		})
+	}
+}
+
+func TestBoardHistory_ReleaseStates(t *testing.T) {
+	f := newFirmwareAPIFake(true)
+	entry := func(build int64, state leaflabapipb.FirmwareApprovalState) *leaflabapipb.BoardFirmwareHistoryEntry {
+		return &leaflabapipb.BoardFirmwareHistoryEntry{Release: firmwareRelease(build, build), ApprovalState: state}
+	}
+	running := entry(41, leaflabapipb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_INSTALLED)
+	running.Running = true
+	withdrawn := entry(40, leaflabapipb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_CANCELLED)
+	withdrawn.Release.WithdrawnAt = timestamppb.Now()
+	f.history = []*leaflabapipb.BoardFirmwareHistoryEntry{
+		running, withdrawn,
+		entry(39, leaflabapipb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_SUPERSEDED),
+		entry(38, leaflabapipb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_UNSPECIFIED),
+	}
+	body := firmwarePage(t, f, "")
+	assertContains(t, body, "Running", "Installed", "Cancelled", "Withdrawn", "Superseded", "Too old to install")
+	assertNotContains(t, body, "Approve build")
+}
+
+// Each tab fetches only its own data, and the notices show on all of them.
+func TestBoardTabs_LoadOnlyTheirOwnData(t *testing.T) {
+	for tab, want := range map[string]struct{ figures, history, forest int }{
+		"overview": {figures: 1},
+		"history":  {history: 1},
+		"edit":     {forest: 1},
+	} {
+		t.Run(tab, func(t *testing.T) {
+			f := newFirmwareAPIFake(true)
+			f.status.PendingRelease = firmwareRelease(3, 43)
+			body := firmwarePage(t, f, "tab="+tab)
+			assertContains(t, body, "Build 43 is approved and waiting", "Build 41")
+			if len(f.queryReadingsReqs) != want.figures || f.historyReqs != want.history || len(f.regionTreeRoots) != want.forest {
+				t.Errorf("figures=%d history=%d forest=%d, want %+v", len(f.queryReadingsReqs), f.historyReqs, len(f.regionTreeRoots), want)
 			}
 		})
 	}

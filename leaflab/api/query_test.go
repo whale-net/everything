@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -81,6 +82,7 @@ type queryFakeReading struct {
 }
 
 type queryFakeRepo struct {
+	mu sync.Mutex
 	*fakeRepository
 	sensors         map[int64]querySensor
 	knownRegions    map[int64]struct{}
@@ -409,7 +411,9 @@ func (q *queryFakeRepo) RawReadings(_ context.Context, sensorID int64, from, to 
 }
 
 func (q *queryFakeRepo) BucketReadings(_ context.Context, sensorID int64, from, _ time.Time, bounds []time.Time) ([]bucketAgg, error) {
+	q.mu.Lock()
 	q.lastBounds = bounds
+	q.mu.Unlock()
 	if byFrom, ok := q.bucketsByFrom[sensorID]; ok {
 		return byFrom[from], nil
 	}
@@ -1542,4 +1546,28 @@ func TestQueryReadings_SeriesIdentityMetadata(t *testing.T) {
 	assert.Equal(t, "Unplaced Probe", resp.Series[1].SensorName)
 	assert.Equal(t, "Greenhouse Board", resp.Series[1].BoardName)
 	assert.Empty(t, resp.Series[1].LocationPaths)
+}
+
+// omit_location_paths drops the paths and leaves the figures unchanged.
+func TestQueryReadings_OmitLocationPaths(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	repo := &queryFakeRepo{
+		fakeRepository: newFakeRepository(),
+		sensors:        map[int64]querySensor{1: {SensorID: 1, Name: "a"}, 2: {SensorID: 2, Name: "b"}},
+		buckets:        map[int64][]bucketAgg{1: {{Avg: 1, Count: 1}}, 2: {{Avg: 2, Count: 1}}},
+	}
+	resp, err := newQueryTestServer(repo).QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter:            &pb.ReadingFilter{SensorIds: []int64{1, 2}},
+		From:              timestamppb.New(base),
+		To:                timestamppb.New(base.Add(time.Hour)),
+		WholePeriod:       true,
+		OmitLocationPaths: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.GetSeries(), 2)
+	for i, series := range resp.GetSeries() {
+		assert.Empty(t, series.GetLocationPaths())
+		require.Len(t, series.GetPoints(), 1)
+		assert.EqualValues(t, i+1, series.GetPoints()[0].GetAverage())
+	}
 }

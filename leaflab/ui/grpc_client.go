@@ -101,6 +101,15 @@ func (c *LeafLabClient) RenameBoard(ctx context.Context, boardID int64, name str
 	return resp, nil
 }
 
+// GetBoardFirmwareHistory lists the releases for an owned board's hardware.
+func (c *LeafLabClient) GetBoardFirmwareHistory(ctx context.Context, boardID int64) (*leaflabapipb.GetBoardFirmwareHistoryResponse, error) {
+	resp, err := c.api.GetBoardFirmwareHistory(ctx, &leaflabapipb.GetBoardFirmwareHistoryRequest{BoardId: boardID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get firmware history for board %d: %w", boardID, err)
+	}
+	return resp, nil
+}
+
 // GetBoardFirmwareStatus reads an owned board's firmware report, pending
 // approval and approvable releases.
 func (c *LeafLabClient) GetBoardFirmwareStatus(ctx context.Context, boardID int64) (*leaflabapipb.GetBoardFirmwareStatusResponse, error) {

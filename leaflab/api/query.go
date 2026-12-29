@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
@@ -167,6 +169,34 @@ func (s *LeafLabAPIServer) countInvalidSlices(ctx context.Context, sensorID int6
 		total += c
 	}
 	return total, nil
+}
+
+// bucketConcurrency bounds the database connections one query holds at once.
+const bucketConcurrency = 4
+
+// bucketSeries buckets each planned series, running a few at a time. Each
+// series scans its own readings, so wall time otherwise grows with the count.
+func (s *LeafLabAPIServer) bucketSeries(ctx context.Context, plans []seriesPlan, regions []regionInterval, bounds []time.Time) ([][]bucketAgg, error) {
+	out := make([][]bucketAgg, len(plans))
+	errs := make([]error, len(plans))
+	slots := make(chan struct{}, bucketConcurrency)
+	var wg sync.WaitGroup
+	for i, p := range plans {
+		if len(p.slices) == 0 {
+			continue
+		}
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			buckets, err := s.bucketSlices(ctx, p.sensor.SensorID, p.slices, regions, bounds)
+			if err != nil {
+				errs[i] = fmt.Errorf("bucket readings for sensor %d: %w", p.sensor.SensorID, err)
+			}
+			out[i] = buckets
+		})
+	}
+	wg.Wait()
+	return out, errors.Join(errs...)
 }
 
 func (s *LeafLabAPIServer) rawSlices(ctx context.Context, sensorID int64, slices []timeRange, regions []regionInterval) ([]ReadingPoint, error) {
@@ -937,6 +967,9 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 
 		var locSlices []seriesLocationSlice
 		for i, p := range pagePlanned {
+			if req.OmitLocationPaths {
+				break
+			}
 			for _, sl := range p.slices {
 				locSlices = append(locSlices, seriesLocationSlice{
 					SeriesIdx: i,
@@ -949,6 +982,14 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		locPathsByIdx, err := s.repo.QuerySeriesLocationPaths(ctx, locSlices, regions, from, to)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "query series location paths: %v", err)
+		}
+
+		var prefetched [][]bucketAgg
+		if len(bounds) > 0 {
+			prefetched, err = s.bucketSeries(ctx, pagePlanned, regions, bounds)
+			if err != nil {
+				return nil, status.Errorf(codes.Internal, "%v", err)
+			}
 		}
 
 		resp.Series = make([]*pb.ReadingSeries, 0, len(pagePlanned))
@@ -1002,10 +1043,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 					})
 				}
 			} else {
-				buckets, err := s.bucketSlices(ctx, p.sensor.SensorID, p.slices, regions, bounds)
-				if err != nil {
-					return nil, status.Errorf(codes.Internal, "bucket readings for sensor %d: %v", p.sensor.SensorID, err)
-				}
+				buckets := prefetched[i]
 				series.Points = make([]*pb.SeriesPoint, 0, len(buckets))
 				var prevTime time.Time
 				var prevBucketLen time.Duration

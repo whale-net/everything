@@ -247,7 +247,7 @@ func TestHandleRenameSensor_NonHXRequest_RedirectsToBoardDetail(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want %d (redirect)", rec.Code, http.StatusSeeOther)
 	}
-	if got, want := rec.Header().Get("Location"), "/boards/7"; got != want {
+	if got, want := rec.Header().Get("Location"), "/boards/7?tab=edit"; got != want {
 		t.Errorf("Location = %q, want %q", got, want)
 	}
 }
