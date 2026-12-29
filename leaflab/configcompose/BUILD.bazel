@@ -27,7 +27,10 @@ go_library(
 
 go_test(
     name = "configcompose_test",
-    srcs = ["configcompose_test.go"],
+    srcs = [
+        "compose_test.go",
+        "configcompose_test.go",
+    ],
     embed = [":configcompose"],
     deps = [
         "//firmware/proto:configpb",
