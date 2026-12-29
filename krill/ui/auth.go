@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/whale-net/everything/krill/mcpurl"
 	"github.com/whale-net/everything/libs/go/auth"
 )
 
@@ -66,6 +67,13 @@ func mcpProviderConfig(pool *pgxpool.Pool, cfg config, resolver auth.CallerResol
 		Resolver:     resolver,
 		Credentials:  credentials,
 	}
+}
+
+// mcpURLBinding builds the RFC 8707 binding that makes a sign-in's token bound
+// to the /mcp URL the client names. Scaffold: wiring point for the Implementation
+// lane, which fills Classify and the bound stores, and not yet called.
+func mcpURLBinding(ctx context.Context, pool *pgxpool.Pool, urls *mcpurl.Resolver) (*auth.ResourceBinding, error) {
+	return nil, errors.New("krill/ui: URL-bound sign-in is not wired yet")
 }
 
 // hasOriginColumn reports whether mcp_credential has the origin column. The

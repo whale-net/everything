@@ -54,6 +54,7 @@ go_library(
         "//krill/apiclient",
         "//krill/identity",
         "//krill/mcp/server",
+        "//krill/mcpurl",
         # The feature quick-look blade cites a requirement by the same
         # FRn/NFRn number the rendered PRODUCT.md does, so it shares
         # render.RequirementCitations rather than numbering its own way
@@ -372,6 +373,23 @@ go_test(
         # gets wrong.
         "@org_golang_x_net//html",
         "@org_golang_x_net//html/atom",
+    ],
+)
+
+# Scaffold placeholder for URL-bound sign-in end to end
+# (mcp_url_sign_in_integration_test.go); the Testing lane adds the cases and deps.
+go_test(
+    name = "mcp_url_sign_in_integration_test",
+    srcs = ["mcp_url_sign_in_integration_test.go"],
+    embed = [":ui_lib"],
+    gotags = ["integration"],
+    tags = [
+        "external",
+        "integration",
+        "manual",
+        "no-cache",
+        "no-sandbox",
+        "requires-network",
     ],
 )
 
