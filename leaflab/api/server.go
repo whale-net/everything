@@ -77,6 +77,8 @@ type repositoryStore interface {
 	GetLatestFirmwareReport(ctx context.Context, boardID int64) (FirmwareStatusRow, bool, error)
 	GetFirmwareRelease(ctx context.Context, releaseID int64) (FirmwareReleaseRow, bool, error)
 	InsertFirmwareApproval(ctx context.Context, boardID, releaseID, approvedByUserID int64) (FirmwareApprovalRow, error)
+	GetPendingFirmwareApproval(ctx context.Context, boardID int64) (FirmwareApprovalRow, bool, error)
+	ListPublishedFirmwareReleases(ctx context.Context, hardwareTarget string) ([]FirmwareReleaseRow, error)
 	RenameBoard(ctx context.Context, boardID int64, name string) error
 	ListSensorDetailsForBoard(ctx context.Context, boardID int64) ([]SensorDetailRow, error)
 	SensorExists(ctx context.Context, sensorID int64) (bool, error)

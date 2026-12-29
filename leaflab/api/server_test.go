@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -425,6 +427,27 @@ func (f *fakeRepository) InsertFirmwareApproval(_ context.Context, boardID, rele
 	row := FirmwareApprovalRow{BoardID: boardID, ReleaseID: releaseID, ApprovedBy: by, ApprovedAt: time.Now()}
 	f.approvals = append(f.approvals, row)
 	return row, nil
+}
+
+// GetPendingFirmwareApproval returns the board's last recorded approval.
+func (f *fakeRepository) GetPendingFirmwareApproval(_ context.Context, boardID int64) (FirmwareApprovalRow, bool, error) {
+	for i := len(f.approvals) - 1; i >= 0; i-- {
+		if f.approvals[i].BoardID == boardID {
+			return f.approvals[i], true, nil
+		}
+	}
+	return FirmwareApprovalRow{}, false, nil
+}
+
+func (f *fakeRepository) ListPublishedFirmwareReleases(_ context.Context, hardwareTarget string) ([]FirmwareReleaseRow, error) {
+	var out []FirmwareReleaseRow
+	for _, r := range f.firmwareReleases {
+		if r.HardwareTarget == hardwareTarget && r.WithdrawnAt == nil {
+			out = append(out, r)
+		}
+	}
+	slices.SortFunc(out, func(a, b FirmwareReleaseRow) int { return cmp.Compare(b.BuildNumber, a.BuildNumber) })
+	return out, nil
 }
 
 type queuedOffer struct {

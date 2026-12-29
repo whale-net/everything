@@ -1,0 +1,10 @@
+package pages
+
+import leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
+
+// BoardFirmwarePanel is the board page's owner-only firmware card: running
+// build, dev-update mode, last update result, pending approval and the
+// approve control. It is the "#board-firmware-panel" swap target.
+templ BoardFirmwarePanel(boardID int64, status *leaflabapipb.GetBoardFirmwareStatusResponse, actionErr string) {
+	<div id="board-firmware-panel"></div>
+}
