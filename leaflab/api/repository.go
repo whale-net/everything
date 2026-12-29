@@ -1651,3 +1651,91 @@ func (r *Repository) GetLatestFirmwareReport(ctx context.Context, boardID int64)
 	}
 	return row, true, nil
 }
+
+// errFirmwareReleaseUnimplemented marks the release methods that have no body yet.
+var errFirmwareReleaseUnimplemented = errors.New("firmware release repository: not implemented")
+
+var (
+	// ErrFirmwareReleaseNotNewer means the build number does not exceed every
+	// recorded release's, withdrawn ones included.
+	ErrFirmwareReleaseNotNewer = errors.New("firmware release build number is not newer")
+	// ErrFirmwareReleaseNotFound means no release has the given id.
+	ErrFirmwareReleaseNotFound = errors.New("firmware release not found")
+	// ErrFirmwareReleaseWithdrawn means a withdrawn release was approved.
+	ErrFirmwareReleaseWithdrawn = errors.New("firmware release is withdrawn")
+)
+
+// FirmwareReleaseInput is a verified production release to record.
+type FirmwareReleaseInput struct {
+	BuildNumber        int64
+	HardwareTarget     string
+	TrustAnchorMarker  string
+	SigningKeySlot     int32
+	PayloadSizeBytes   int64
+	PayloadSHA256      string
+	GitCommit          string
+	ObjectKey          string // LeafLab's own storage key, never a URL
+	RegistryArtifactID string
+}
+
+// FirmwareReleaseRow is a recorded release. WithdrawnAt is nil while published.
+type FirmwareReleaseRow struct {
+	ReleaseID int64
+	FirmwareReleaseInput
+	PublishedAt    time.Time
+	WithdrawnAt    *time.Time
+	WithdrawnBy    *string
+	WithdrawReason *string
+}
+
+// FirmwareApprovalRow is one board's approval of a release.
+type FirmwareApprovalRow struct {
+	ApprovalID     int64
+	BoardID        int64
+	ReleaseID      int64
+	ApprovedBy     int64
+	ApprovedAt     time.Time
+	State          string // pending, installed, cancelled or superseded
+	StateChangedAt time.Time
+}
+
+// InsertFirmwareRelease records a release, or returns ErrFirmwareReleaseNotNewer.
+func (r *Repository) InsertFirmwareRelease(ctx context.Context, in FirmwareReleaseInput) (FirmwareReleaseRow, error) {
+	return FirmwareReleaseRow{}, errFirmwareReleaseUnimplemented
+}
+
+// MaxFirmwareBuildNumber returns the highest build ever recorded, withdrawn
+// releases included, or 0 when there is none.
+func (r *Repository) MaxFirmwareBuildNumber(ctx context.Context) (int64, error) {
+	return 0, errFirmwareReleaseUnimplemented
+}
+
+// ListPublishedFirmwareReleases returns a hardware target's non-withdrawn
+// releases, newest build first.
+func (r *Repository) ListPublishedFirmwareReleases(ctx context.Context, hardwareTarget string) ([]FirmwareReleaseRow, error) {
+	return nil, errFirmwareReleaseUnimplemented
+}
+
+// WithdrawFirmwareRelease withdraws a release and cancels its pending approvals
+// in one transaction. Withdrawing again keeps the first withdrawal.
+func (r *Repository) WithdrawFirmwareRelease(ctx context.Context, releaseID int64, withdrawnBy, reason string) error {
+	return errFirmwareReleaseUnimplemented
+}
+
+// InsertFirmwareApproval opens a pending approval, superseding the board's
+// older pending one. A withdrawn release is refused.
+func (r *Repository) InsertFirmwareApproval(ctx context.Context, boardID, releaseID, approvedByUserID int64) (FirmwareApprovalRow, error) {
+	return FirmwareApprovalRow{}, errFirmwareReleaseUnimplemented
+}
+
+// CancelFirmwareApproval cancels the board's pending approval; false when
+// there is none.
+func (r *Repository) CancelFirmwareApproval(ctx context.Context, boardID int64) (bool, error) {
+	return false, errFirmwareReleaseUnimplemented
+}
+
+// GetPendingFirmwareApproval returns the board's pending approval; found=false
+// when there is none.
+func (r *Repository) GetPendingFirmwareApproval(ctx context.Context, boardID int64) (FirmwareApprovalRow, bool, error) {
+	return FirmwareApprovalRow{}, false, errFirmwareReleaseUnimplemented
+}
