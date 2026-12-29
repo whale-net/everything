@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -33,27 +34,83 @@ func credentialRowPath(id string) string {
 	return credentialsPath + "/" + id
 }
 
-// liveCredentials is identity's usable credentials from both stores, newest
-// first. An unbound one has an empty Resource.
-func (app *App) liveCredentials(ctx context.Context, identity string, now time.Time) ([]auth.BoundCredential, error) {
+// liveEntry is one table row before it is rendered: a live sign-in, or a live
+// hand-made credential, bound or unbound. An unbound one has an empty URL.
+type liveEntry struct {
+	id         uuid.UUID
+	label      string
+	url        string
+	createdAt  time.Time
+	lastUsedAt *time.Time
+	// expiresAt is when the row stops working; nil means never.
+	expiresAt *time.Time
+	signIn    bool
+}
+
+// liveCredentials is identity's usable credentials from all three kinds, newest
+// first. A sign-in's access tokens are left out: the sign-in is their row.
+func (app *App) liveCredentials(ctx context.Context, identity string, now time.Time) ([]liveEntry, error) {
+	accessTokens, err := app.signIns.AccessTokenIDs(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
+	signIns, err := app.signIns.List(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
+	bound, err := app.boundCredentials.List(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
 	unbound, err := app.credentials.List(ctx, identity)
 	if err != nil {
 		return nil, err
 	}
-	creds, err := app.boundCredentials.List(ctx, identity)
-	if err != nil {
-		return nil, err
+
+	var entries []liveEntry
+	for _, s := range signIns {
+		if !s.LapsesAt.After(now) {
+			continue
+		}
+		lapsesAt := s.LapsesAt
+		entries = append(entries, liveEntry{
+			id:         s.ID,
+			label:      "Sign-in",
+			url:        s.Resource,
+			createdAt:  s.CreatedAt,
+			lastUsedAt: s.LastUsedAt,
+			expiresAt:  &lapsesAt,
+			signIn:     true,
+		})
+	}
+	for _, c := range bound {
+		if c.RevokedAt != nil || accessTokens[c.ID] || (c.ExpiresAt != nil && !c.ExpiresAt.After(now)) {
+			continue
+		}
+		entries = append(entries, liveEntry{
+			id:         c.ID,
+			label:      credentialLabel(c),
+			url:        c.Resource,
+			createdAt:  c.CreatedAt,
+			lastUsedAt: c.LastUsedAt,
+			expiresAt:  c.ExpiresAt,
+		})
 	}
 	for _, c := range unbound {
-		creds = append(creds, auth.BoundCredential{Credential: c})
+		if c.RevokedAt != nil {
+			continue
+		}
+		entries = append(entries, liveEntry{
+			id:         c.ID,
+			label:      credentialLabel(auth.BoundCredential{Credential: c}),
+			createdAt:  c.CreatedAt,
+			lastUsedAt: c.LastUsedAt,
+		})
 	}
-	creds = slices.DeleteFunc(creds, func(c auth.BoundCredential) bool {
-		return c.RevokedAt != nil || (c.ExpiresAt != nil && !c.ExpiresAt.After(now))
+	slices.SortStableFunc(entries, func(a, b liveEntry) int {
+		return b.createdAt.Compare(a.createdAt)
 	})
-	slices.SortStableFunc(creds, func(a, b auth.BoundCredential) int {
-		return b.CreatedAt.Compare(a.CreatedAt)
-	})
-	return creds, nil
+	return entries, nil
 }
 
 // credentialLabel is the name shown for a credential. A nameless one of unknown
@@ -98,25 +155,44 @@ func (app *App) credentialsDataConfirming(r *http.Request, confirming string) pa
 		return d
 	}
 	for _, c := range creds {
-		id := c.ID.String()
+		id := c.id.String()
 		row := pages.CredentialRow{
 			ID:                id,
-			Name:              credentialLabel(c),
-			URL:               c.Resource,
-			CreatedRelative:   relativeTime(c.CreatedAt, now),
-			CreatedExact:      c.CreatedAt.UTC().Format(time.RFC3339),
+			Name:              c.label,
+			URL:               c.url,
+			CreatedRelative:   relativeTime(c.createdAt, now),
+			CreatedExact:      c.createdAt.UTC().Format(time.RFC3339),
 			RevokeAction:      credentialRevokePath(id),
 			RevokeConfirmHref: credentialRevokePath(id),
 			RevokeDismissHref: credentialRowPath(id),
 			Confirming:        confirming != "" && confirming == id,
 		}
-		if c.LastUsedAt != nil {
-			row.LastUsedRelative = relativeTime(*c.LastUsedAt, now)
-			row.LastUsedExact = c.LastUsedAt.UTC().Format(time.RFC3339)
+		if c.lastUsedAt != nil {
+			row.LastUsedRelative = relativeTime(*c.lastUsedAt, now)
+			row.LastUsedExact = c.lastUsedAt.UTC().Format(time.RFC3339)
+		}
+		if c.expiresAt != nil {
+			row.ExpiresRelative = relativeUntil(*c.expiresAt, now)
+			row.ExpiresExact = c.expiresAt.UTC().Format(time.RFC3339)
 		}
 		d.Rows = append(d.Rows, row)
 	}
 	return d
+}
+
+// relativeUntil is the time left until t, or "now" once it has passed.
+func relativeUntil(t, now time.Time) string {
+	d := t.Sub(now)
+	switch {
+	case d < time.Minute:
+		return "now"
+	case d < time.Hour:
+		return fmt.Sprintf("in %d min", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("in %d h", int(d.Hours()))
+	default:
+		return fmt.Sprintf("in %d days", int(d.Hours()/24))
+	}
 }
 
 // renderCredentials answers htmx with the results block and a plain request
@@ -284,10 +360,24 @@ func (app *App) handleRevokeCredential(w http.ResponseWriter, r *http.Request) {
 	app.renderRevokeOutcome(w, r, "", name)
 }
 
-// revokeCredential revokes id in the store that holds it. The store is chosen
-// by looking id up among identity's own bound credentials; both stores ignore
-// an id identity does not own.
+// revokeCredential revokes id in the store that holds it. A sign-in's access
+// token is not a row, so its id is a no-op; every store ignores an id identity
+// does not own.
 func (app *App) revokeCredential(ctx context.Context, id uuid.UUID, identity string) error {
+	accessTokens, err := app.signIns.AccessTokenIDs(ctx, identity)
+	if err != nil {
+		return err
+	}
+	if accessTokens[id] {
+		return nil
+	}
+	signIns, err := app.signIns.List(ctx, identity)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(signIns, func(s auth.SignIn) bool { return s.ID == id }) {
+		return app.signIns.Revoke(ctx, id, identity)
+	}
 	bound, err := app.boundCredentials.List(ctx, identity)
 	if err != nil {
 		return err

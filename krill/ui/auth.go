@@ -159,3 +159,103 @@ func (l *lazyBoundCredentials) Revoke(ctx context.Context, id uuid.UUID, identit
 	}
 	return store.Revoke(ctx, id, identity)
 }
+
+// signInStore is the part of auth.SignInStore this binary uses, plus the ids of
+// the bound credentials that are a sign-in's access tokens. Those are never
+// listed as rows of their own: the sign-in is the row.
+type signInStore interface {
+	List(ctx context.Context, identity string) ([]auth.SignIn, error)
+	Revoke(ctx context.Context, id uuid.UUID, identity string) error
+	AccessTokenIDs(ctx context.Context, identity string) (map[uuid.UUID]bool, error)
+}
+
+// lazySignIns opens the sign-in store on first use and retries until it opens,
+// so a replica that started before migration 041 picks the table up later.
+// While the table is missing there are no sign-ins.
+type lazySignIns struct {
+	pool *pgxpool.Pool
+
+	mu    sync.Mutex
+	store auth.SignInStore
+}
+
+// newSignIns logs one warning if the table is missing at boot.
+func newSignIns(ctx context.Context, pool *pgxpool.Pool) *lazySignIns {
+	l := &lazySignIns{pool: pool}
+	if _, err := l.open(ctx); err != nil {
+		slog.Warn("sign-in store unavailable; the credentials page will retry on each request", "error", err)
+	}
+	return l
+}
+
+func (l *lazySignIns) open(ctx context.Context) (auth.SignInStore, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.store == nil {
+		store, err := auth.NewPostgresSignInStore(ctx, auth.SignInStoreConfig{Pool: l.pool})
+		if err != nil {
+			return nil, err
+		}
+		l.store = store
+	}
+	return l.store, nil
+}
+
+// missingSignInSchema reports whether err says the sign-in table, or the
+// sign_in_id column on the bound table, is not there yet.
+func missingSignInSchema(err error) bool {
+	code := pgErrorCode(err)
+	return code == pgUndefinedTable || code == pgUndefinedColumn
+}
+
+func (l *lazySignIns) List(ctx context.Context, identity string) ([]auth.SignIn, error) {
+	store, err := l.open(ctx)
+	if err == nil {
+		var signIns []auth.SignIn
+		if signIns, err = store.List(ctx, identity); err == nil {
+			return signIns, nil
+		}
+	}
+	if missingSignInSchema(err) {
+		return nil, nil
+	}
+	return nil, err
+}
+
+func (l *lazySignIns) Revoke(ctx context.Context, id uuid.UUID, identity string) error {
+	store, err := l.open(ctx)
+	if err != nil {
+		return err
+	}
+	return store.Revoke(ctx, id, identity)
+}
+
+// AccessTokenIDs reads which of identity's bound credentials are sign-in access
+// tokens. auth.BoundCredential does not carry sign_in_id, so this reads the
+// column directly, as the mcp_credential origin preflight does.
+func (l *lazySignIns) AccessTokenIDs(ctx context.Context, identity string) (map[uuid.UUID]bool, error) {
+	rows, err := l.pool.Query(ctx,
+		"SELECT id FROM mcp_bound_credential WHERE identity = $1 AND sign_in_id IS NOT NULL", identity)
+	if err != nil {
+		if missingSignInSchema(err) {
+			return map[uuid.UUID]bool{}, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	ids := map[uuid.UUID]bool{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		if missingSignInSchema(err) {
+			return map[uuid.UUID]bool{}, nil
+		}
+		return nil, err
+	}
+	return ids, nil
+}

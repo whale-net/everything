@@ -222,6 +222,7 @@ go_test(
         "credentials_test.go",
         "credentials_revoke_test.go",
         "credentials_bound_test.go",
+        "credentials_signins_test.go",
         "legacy_urls_test.go",
         "needs_attention_test.go",
         "needs_attention_filter_test.go",
