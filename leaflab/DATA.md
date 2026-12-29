@@ -50,6 +50,15 @@ erDiagram
         timestamptz valid_to
     }
 
+    sensor_measure_history {
+        bigserial   history_id PK
+        bigint      sensor_id FK
+        bigint      sensor_type_id FK
+        varchar     unit
+        timestamptz valid_from
+        timestamptz valid_to
+    }
+
     region {
         bigserial   region_id PK
         bigint      parent_region_id FK
@@ -65,6 +74,7 @@ erDiagram
         bigint      parent_region_id FK
         timestamptz valid_from
         timestamptz valid_to
+        boolean     inferred
     }
 
     sensor_region_history {
@@ -121,6 +131,7 @@ erDiagram
         text        preferred_username
         text        email
         text        display_name
+        text        time_zone
         timestamptz created_at
         timestamptz last_seen_at
     }
@@ -204,6 +215,7 @@ erDiagram
     region           |o--o{ region               : "parent of"
     sensor           ||--o{ sensor_name_history   : "name history"
     sensor           ||--o{ sensor_hw_history    : "wiring history"
+    sensor           ||--o{ sensor_measure_history : "unit and type history"
     sensor           ||--o{ sensor_region_history: "location history"
     region           ||--o{ sensor_region_history: "hosts"
     sensor           ||--o{ sensor_reading       : "produces"
@@ -258,6 +270,10 @@ terminate on a row, never on a missing one. `board.region_id` (nullable
 mirror column) plus `board_region_history` records which region a board sits
 in; both are bookkeeping only and never affect reading attribution (FR10) --
 readings snapshot `sensor.region_id`, never the board's.
+
+`leaflab_user.time_zone` (migration 024) stores an optional IANA time zone
+name per user (`NULL` means unset / UTC). There is no deployment-wide time
+zone setting or environment variable.
 
 `leaflab_user_role` (FR10, migration 016) is leaflab-local role storage --
 it is never read from OIDC `realm_access.roles`. It is SCD2-shaped like
@@ -489,6 +505,7 @@ SCD2 tables in this schema:
 | `sensor_name_history` | Sensor logical name |
 | `sensor_region_history` | Sensor region assignment |
 | `sensor_hw_history` | Sensor I2C address + mux path |
+| `sensor_measure_history` | Sensor unit + sensor type (`sensor.unit`, `sensor.sensor_type_id`); maintained by trigger on `sensor` |
 | `board_owner_history` | Board ownership (`leaflab_user_id`) |
 | `leaflab_user_role` | leaflab-local role grants (e.g. `'admin'`) -- not OIDC-derived |
 | `region_parent_history` | Region hierarchy position (`parent_region_id`; `NULL` = top-level) |
@@ -523,7 +540,7 @@ Nine plain views (prefixed `v_`) expose the schema to downstream consumers (Graf
 
 ### Temporal accuracy
 
-- **Region** is historically accurate: `sensor_reading.region_id` is snapshotted at insert, so the views join the snapshot — not the sensor's current region — and the region path (ancestor chain) is resolved by walking `region_parent_history` filtered to `valid_from <= recorded_at AND (valid_to IS NULL OR valid_to > recorded_at)` at each step. Re-parenting a region never changes the roll-up of readings recorded before the re-parent. Readings recorded before `region_parent_history` existed (migration 017's backfill) resolve to their snapshot region alone, without ancestors.
+- **Region** is historically accurate: `sensor_reading.region_id` is snapshotted at insert, so the views join the snapshot — not the sensor's current region — and the region path (ancestor chain) is resolved by walking `region_parent_history` filtered to `valid_from <= recorded_at AND (valid_to IS NULL OR valid_to > recorded_at)` at each step. Re-parenting a region never changes the roll-up of readings recorded before the re-parent. For pre-migration-017 nested regions, migration 023 inserts closed rows with `inferred = true` from `GREATEST(child.created_at, parent.created_at)` to the original backfill's `valid_from`, so `v_sensor_reading_enriched` walks those inferred parents automatically; regions without a covering row still resolve to their snapshot region alone.
 - **Config version** is historically accurate: `sensor_reading.config_version` is stamped at insert from the in-memory cache.
 - **Sensor name** is the *current* name from `sensor_name_history WHERE valid_to IS NULL`. For dashboards showing live or recent data this is almost always correct; for strict point-in-time name lookups query `sensor_name_history` directly.
 - **Plant** is resolved at query time: plants active in the reading's snapshot region at `recorded_at`.

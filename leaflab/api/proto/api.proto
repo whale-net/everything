@@ -5,6 +5,7 @@ package leaflab.api.v1;
 option go_package = "github.com/whale-net/everything/leaflab/api/proto;leaflabapipb";
 
 import "firmware/proto/config.proto";
+import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 // LeafLabAPI is the control-plane API for managing leaflab sensor boards.
@@ -113,6 +114,17 @@ service LeafLabAPI {
   // CURRENT tree (v_region_path semantics) from CURRENT placements (open
   // sensor_region_history rows). Siblings are ordered alphabetically.
   rpc GetRegionTree(GetRegionTreeRequest) returns (GetRegionTreeResponse);
+
+  // General reading query: labelled series for one or more sensors over
+  // [from, to), bucketed or raw. The one aggregation RPC; GetSensorReadingHistory
+  // stays raw and gains no aggregation fields.
+  rpc QueryReadings(QueryReadingsRequest) returns (QueryReadingsResponse);
+
+  // Read the calling user's persisted settings (time zone).
+  rpc GetUserSettings(GetUserSettingsRequest) returns (GetUserSettingsResponse);
+
+  // Set or clear the calling user's persisted time zone.
+  rpc SetUserTimeZone(SetUserTimeZoneRequest) returns (SetUserTimeZoneResponse);
 }
 
 // ReportingState classifies a board or sensor by recency of its most recent
@@ -269,22 +281,10 @@ message LatestReading {
   bool valid = 3;
 }
 
-// GetSensorReadingHistoryRequest/Response are the NFR4-sensitive contract:
-// server-side aggregation arrives in a later milestone as a strictly
-// additive change against this same RPC. When that lands:
-//   - Aggregation parameters arrive as a *new* request field (e.g. a bucket
-//     interval); `from`/`to` are unchanged.
-//   - Aggregated values arrive as *additional* response fields (e.g. a
-//     bucket min/max alongside a representative value) -- averaging raw
-//     points would flatten spikes that the aggregated view must still be
-//     able to show.
-//   - No field defined here is ever removed, renamed, or repurposed.
-//   - A UI written against this M1 response must still render an M1-shaped
-//     response unchanged after aggregation is added.
-//   - Aggregation must not require a second RPC.
-// Reserve nothing for this ahead of time: no field numbers here are
-// reserved, and none need to be -- any unused field number is already
-// available headroom for the additive fields described above.
+// GetSensorReadingHistoryRequest/Response stay the raw single-sensor history
+// contract. Aggregation is not added here: aggregated reads go through
+// QueryReadings. No field defined here is removed, renamed, or repurposed,
+// and no new fields are added for aggregation.
 message GetSensorReadingHistoryRequest {
   int64 sensor_id = 1;
   // Absolute range bounds, not a preset enum: the UI's drag-select (FR8)
@@ -323,6 +323,132 @@ message GetSensorReadingHistoryResponse {
   // excluded_invalid_count > 0 is the all-invalid case; zero `points` with
   // excluded_invalid_count == 0 is the no-readings-at-all case.
   uint32 excluded_invalid_count = 6;
+}
+
+// ReadingFilter selects the sensors a QueryReadings call covers.
+message ReadingFilter {
+  // Sensor ids to include; each id yields its own series.
+  repeated int64 sensor_ids = 1;
+  // Region ids to include.
+  repeated int64 region_ids = 2;
+  // Board ids to include.
+  repeated int64 board_ids = 3;
+  // Sensor types to include (sensor_type.name values).
+  repeated string sensor_types = 4;
+}
+
+// Grouping selects whether matching sensors are plotted individually or
+// averaged together.
+enum Grouping {
+  GROUPING_UNSPECIFIED = 0;
+  GROUPING_PER_SENSOR = 1;
+  GROUPING_AVERAGE = 2;
+}
+
+// CalendarPeriod selects a calendar-aligned query range; weeks start Monday.
+enum CalendarPeriod {
+  CALENDAR_PERIOD_UNSPECIFIED = 0;
+  CALENDAR_PERIOD_TODAY = 1;
+  CALENDAR_PERIOD_YESTERDAY = 2;
+  CALENDAR_PERIOD_THIS_WEEK = 3;
+  CALENDAR_PERIOD_LAST_WEEK = 4;
+  CALENDAR_PERIOD_THIS_MONTH = 5;
+  CALENDAR_PERIOD_LAST_MONTH = 6;
+}
+
+// QueryReadingsRequest asks for labelled reading series over [from, to).
+// The range includes `from` and excludes `to`.
+message QueryReadingsRequest {
+  ReadingFilter filter = 1;
+  // Range start, inclusive.
+  google.protobuf.Timestamp from = 2;
+  // Range end, exclusive.
+  google.protobuf.Timestamp to = 3;
+  // Maximum points per series; 0 means the server default.
+  uint32 max_points = 4;
+  // Bucket width; unset means the server chooses a width that fits max_points.
+  google.protobuf.Duration bucket_width = 5;
+  // IANA time zone for bucket boundaries; empty means the server default.
+  string time_zone = 6;
+  // How to group matching sensors in the response.
+  Grouping grouping = 7;
+  // Aggregate the entire range into a single point per series.
+  bool whole_period = 8;
+  // Calendar-aligned period; weeks start Monday.
+  CalendarPeriod period = 9;
+}
+
+// SeriesPoint is one plotted point. A raw reading has average = min = max =
+// its value and count = 1. A bucket reports the average, lowest, and highest
+// of the readings it covers, and how many there were.
+message SeriesPoint {
+  // Raw reading time, or the start of the bucket.
+  google.protobuf.Timestamp time = 1;
+  double average = 2;
+  double min = 3;
+  double max = 4;
+  uint32 count = 5;
+  // True when a gap (no readings) precedes this point; the line breaks here.
+  bool gap_before = 6;
+  // Number of distinct sensors contributing to this point.
+  uint32 sensor_count = 7;
+  // Time and sensor of the minimum reading in this point.
+  google.protobuf.Timestamp min_time = 8;
+  int64 min_sensor_id = 9;
+  // Time and sensor of the maximum reading in this point.
+  google.protobuf.Timestamp max_time = 10;
+  int64 max_sensor_id = 11;
+  // Labels of the sensors that produced min and max.
+  string min_sensor_label = 12;
+  string max_sensor_label = 13;
+}
+
+// ReadingSeries is one labelled series of points for a single sensor.
+message ReadingSeries {
+  string label = 1;
+  int64 sensor_id = 2;
+  int64 board_id = 3;
+  string sensor_type = 4;
+  string unit = 5;
+  repeated SeriesPoint points = 6;
+  // Time between successive points beyond which the line breaks.
+  google.protobuf.Duration gap_threshold = 7;
+  // Readings in the range marked invalid and left out of this series.
+  uint32 excluded_invalid_count = 8;
+}
+
+// QueryReadingsResponse echoes the coverage actually used for the series.
+message QueryReadingsResponse {
+  repeated ReadingSeries series = 1;
+  // Range start, inclusive, as applied.
+  google.protobuf.Timestamp from = 2;
+  // Range end, exclusive, as applied.
+  google.protobuf.Timestamp to = 3;
+  // Time zone used for bucket boundaries.
+  string time_zone = 4;
+  // Bucket width used; unset means raw readings were returned.
+  google.protobuf.Duration bucket_width = 5;
+  // Readings in the range marked invalid, across all series.
+  uint32 excluded_invalid_count = 6;
+  // True when sensor placement was inferred rather than recorded at reading time.
+  bool placement_inferred = 7;
+  // True when requested averaging kept incompatible series separate.
+  bool kept_apart = 8;
+}
+
+message GetUserSettingsRequest {}
+
+message GetUserSettingsResponse {
+  string time_zone = 1;
+}
+
+message SetUserTimeZoneRequest {
+  // IANA time zone name; empty clears the stored setting.
+  string time_zone = 1;
+}
+
+message SetUserTimeZoneResponse {
+  string time_zone = 1;
 }
 
 // LeafLabUser is the wire-safe projection of a leaflab_user row. Never

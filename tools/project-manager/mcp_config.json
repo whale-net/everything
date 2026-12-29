@@ -2,7 +2,11 @@
   "mcpServers": {
     "agentsync-mcp": {
       "command": "bazel",
-      "args": ["run", "--noshow_progress", "//tools/agentsync-mcp:agentsync-mcp-server"]
+      "args": [
+        "run",
+        "--noshow_progress",
+        "//tools/agentsync-mcp:agentsync-mcp-server"
+      ]
     },
     "krill": {
       "serverUrl": "https://mcp.krill.whalenet.app/mcp?mode=readonly&personas=spec"

@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	otellog "go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/log/global"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 )
@@ -329,8 +329,8 @@ func TestEmitOTEL_IncludesBoundAttrs(t *testing.T) {
 	got := capture.records[0]
 	assert.Equal(t, "hello", got.Body().AsString())
 
-	attrs := map[string]otellog.Value{}
-	got.WalkAttributes(func(kv otellog.KeyValue) bool {
+	attrs := map[string]attribute.Value{}
+	got.WalkAttributes(func(kv attribute.KeyValue) bool {
 		attrs[string(kv.Key)] = kv.Value
 		return true
 	})

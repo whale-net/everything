@@ -1,7 +1,1 @@
-{
-  "name": "krill-readonly",
-  "description": "Read-only access to krill: the tools of /mcp?mode=readonly and nothing else",
-  "author": {
-    "name": "whale_net"
-  }
-}
+../plugin.json

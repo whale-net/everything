@@ -60,7 +60,7 @@ func TestEndpointBoot_NoPublicURLFailsClosed(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(log.String(), "KRILL_MCP_PUBLIC_URL"), log.String())
 	w := bootGet(h, "/mcp")
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
-	assert.Empty(t, w.Header().Get("WWW-Authenticate"), "there is no URL to sign in for")
+	assert.NotContains(t, w.Header().Get("WWW-Authenticate"), "resource_metadata", "there is no URL to sign in for")
 	assert.Equal(t, http.StatusBadRequest, bootGet(h, "/mcp?personas=nope").Code)
 	assert.Equal(t, http.StatusNotFound, bootGet(h, "/.well-known/oauth-protected-resource/mcp").Code)
 

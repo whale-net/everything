@@ -22,6 +22,7 @@ package tools_test
 
 import (
 	"context"
+	"encoding/json"
 	"crypto/ed25519"
 	"crypto/rand"
 	"database/sql"
@@ -365,7 +366,7 @@ func TestMCPMilestoneSurface_EndToEnd(t *testing.T) {
 
 		assert.Equal(t, milestoneID, structured["id"])
 		assert.Equal(t, "ship the milestone authoring MCP surface end to end", structured["outcome"])
-		assert.InDelta(t, 2, structured["fr_budget"], 0)
+		assert.Equal(t, json.Number("2"), structured["fr_budget"])
 
 		delivers, ok := structured["delivers"].([]any)
 		require.True(t, ok)

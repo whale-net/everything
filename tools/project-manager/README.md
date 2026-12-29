@@ -113,13 +113,15 @@ For a product: `product` once, then that same flow per milestone — `design <pr
 
 ## MCP Servers
 
-`mcp_config.json` at the plugin root (exposed for AGY via `.agents/plugins/project-manager`
-with `.mcp.json` as its Claude Code twin — see `.claude-plugin/marketplace.json`) wires up:
+`.mcp.json` at the plugin root is canonical (used directly by Claude Code and Pi;
+`mcp_config.json` is generated from it for AGY via `bazel run //tools/scripts:sync_plugins`
+and exposed via `.agents/plugins/project-manager` — see `.claude-plugin/marketplace.json`)
+wires up:
 
 | Server | Purpose |
 |---|---|
 | `agentsync-mcp` | Cross-agent-session rendezvous (`start_session`/`join_session`/`sync`/`leave_session`/`end_session`) — lets a parent orchestrator (e.g. `/project-manager:implement`) start a session and hand its id to worker/validator subagents so they can coordinate directly instead of only relaying through the parent. See `tools/agentsync-mcp/README.md`. |
-| `krill` | Read-only krill spec tools (`/mcp?mode=readonly&personas=spec`), for `design` to read krill's own milestones live. Prod unless `KRILL_MCP_URL` names another krill MCP server; Antigravity always uses prod. |
+| `krill` | Read-only krill spec tools (`/mcp?mode=readonly&personas=spec`), for `design` to read krill's own milestones live. Prod unless `KRILL_MCP_URL` names another krill MCP server; Antigravity always uses prod, and Pi keeps the server chosen when its config was generated. |
 
 ## Setup & Usage
 

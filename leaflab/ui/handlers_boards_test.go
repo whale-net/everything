@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -22,8 +23,7 @@ import (
 // value and override only the method(s) a given handler test exercises).
 // handleBoards only ever calls ListBoardsWithState; handleBoardDetail
 // (#1503) only ever calls GetBoardDetail; handleSensorHistory/
-// handleSensorHistoryData (#1504, handlers_sensors_test.go) only ever call
-// GetSensorReadingHistory.
+// handleSensorHistoryData only ever call QueryReadings.
 type fakeLeafLabAPIClient struct {
 	leaflabapipb.LeafLabAPIClient
 
@@ -33,8 +33,9 @@ type fakeLeafLabAPIClient struct {
 	boardDetailResp *leaflabapipb.GetBoardDetailResponse
 	boardDetailErr  error
 
-	historyResp *leaflabapipb.GetSensorReadingHistoryResponse
-	historyErr  error
+	queryReadingsResp *leaflabapipb.QueryReadingsResponse
+	queryReadingsErr  error
+	queryReadingsReqs []*leaflabapipb.QueryReadingsRequest
 
 	renameBoardResp *leaflabapipb.RenameBoardResponse
 	renameBoardErr  error
@@ -90,6 +91,13 @@ type fakeLeafLabAPIClient struct {
 	setBoardRegionResp *leaflabapipb.SetBoardRegionResponse
 	setBoardRegionErr  error
 	setBoardRegionReqs []*leaflabapipb.SetBoardRegionRequest
+
+	// -- M8b-12: user settings fixtures --
+	userSettingsResp *leaflabapipb.GetUserSettingsResponse
+	userSettingsErr  error
+	setTimeZoneResp  *leaflabapipb.SetUserTimeZoneResponse
+	setTimeZoneErr   error
+	setTimeZoneReqs  []*leaflabapipb.SetUserTimeZoneRequest
 }
 
 func (f *fakeLeafLabAPIClient) ListBoardsWithState(ctx context.Context, in *leaflabapipb.ListBoardsWithStateRequest, opts ...grpc.CallOption) (*leaflabapipb.ListBoardsWithStateResponse, error) {
@@ -106,11 +114,15 @@ func (f *fakeLeafLabAPIClient) GetBoardDetail(ctx context.Context, in *leaflabap
 	return f.boardDetailResp, nil
 }
 
-func (f *fakeLeafLabAPIClient) GetSensorReadingHistory(ctx context.Context, in *leaflabapipb.GetSensorReadingHistoryRequest, opts ...grpc.CallOption) (*leaflabapipb.GetSensorReadingHistoryResponse, error) {
-	if f.historyErr != nil {
-		return nil, f.historyErr
+func (f *fakeLeafLabAPIClient) QueryReadings(ctx context.Context, in *leaflabapipb.QueryReadingsRequest, opts ...grpc.CallOption) (*leaflabapipb.QueryReadingsResponse, error) {
+	f.queryReadingsReqs = append(f.queryReadingsReqs, in)
+	if f.queryReadingsErr != nil {
+		return nil, f.queryReadingsErr
 	}
-	return f.historyResp, nil
+	if f.queryReadingsResp != nil {
+		return f.queryReadingsResp, nil
+	}
+	return &leaflabapipb.QueryReadingsResponse{}, nil
 }
 
 func (f *fakeLeafLabAPIClient) RenameBoard(ctx context.Context, in *leaflabapipb.RenameBoardRequest, opts ...grpc.CallOption) (*leaflabapipb.RenameBoardResponse, error) {
@@ -240,6 +252,29 @@ func (f *fakeLeafLabAPIClient) SetBoardRegion(ctx context.Context, in *leaflabap
 		return f.setBoardRegionResp, nil
 	}
 	return &leaflabapipb.SetBoardRegionResponse{}, nil
+}
+
+// -- M8b-12: user settings fakes -----------------------------------------
+
+func (f *fakeLeafLabAPIClient) GetUserSettings(ctx context.Context, in *leaflabapipb.GetUserSettingsRequest, opts ...grpc.CallOption) (*leaflabapipb.GetUserSettingsResponse, error) {
+	if f.userSettingsErr != nil {
+		return nil, f.userSettingsErr
+	}
+	if f.userSettingsResp != nil {
+		return f.userSettingsResp, nil
+	}
+	return &leaflabapipb.GetUserSettingsResponse{}, nil
+}
+
+func (f *fakeLeafLabAPIClient) SetUserTimeZone(ctx context.Context, in *leaflabapipb.SetUserTimeZoneRequest, opts ...grpc.CallOption) (*leaflabapipb.SetUserTimeZoneResponse, error) {
+	f.setTimeZoneReqs = append(f.setTimeZoneReqs, in)
+	if f.setTimeZoneErr != nil {
+		return nil, f.setTimeZoneErr
+	}
+	if f.setTimeZoneResp != nil {
+		return f.setTimeZoneResp, nil
+	}
+	return &leaflabapipb.SetUserTimeZoneResponse{TimeZone: in.GetTimeZone()}, nil
 }
 
 // TestHandleBoards_RendersBoardsFromAPI covers the happy path: handleBoards
@@ -1198,5 +1233,75 @@ func TestHandleSetBoardRegion_NeverMovesSensors(t *testing.T) {
 				t.Errorf("PlaceSensor called %d time(s) during SetBoardRegion handling, want 0 -- changing a board's recorded region must never move sensors", len(fake.placedSensorReqs))
 			}
 		})
+	}
+}
+
+func TestHandleBoardDetail_QueriesSevenDayFigures(t *testing.T) {
+	fake := &fakeLeafLabAPIClient{
+		boardDetailResp: &leaflabapipb.GetBoardDetailResponse{
+			BoardId:  7,
+			DeviceId: "leaflab-ccdba79f5fac",
+			Sensors: []*leaflabapipb.SensorDetail{
+				{SensorId: 1, SensorName: "Soil Moisture", ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_REPORTING},
+			},
+		},
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	rec := httptest.NewRecorder()
+	app.handleBoardDetail(rec, newBoardDetailRequest("7"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if len(fake.queryReadingsReqs) != 1 {
+		t.Fatalf("QueryReadings calls = %d, want 1", len(fake.queryReadingsReqs))
+	}
+	qr := fake.queryReadingsReqs[0]
+	if got := qr.GetFilter().GetBoardIds(); len(got) != 1 || got[0] != 7 {
+		t.Errorf("BoardIds = %v, want [7]", got)
+	}
+	if len(qr.GetFilter().GetRegionIds()) != 0 {
+		t.Errorf("RegionIds = %v, want empty", qr.GetFilter().GetRegionIds())
+	}
+	if qr.GetGrouping() != leaflabapipb.Grouping_GROUPING_AVERAGE {
+		t.Errorf("Grouping = %v, want GROUPING_AVERAGE", qr.GetGrouping())
+	}
+	if !qr.GetWholePeriod() {
+		t.Errorf("WholePeriod = false, want true")
+	}
+	if got := qr.GetTo().AsTime().Sub(qr.GetFrom().AsTime()); got != 7*24*time.Hour {
+		t.Errorf("range = %v, want 7 days", got)
+	}
+	if !strings.Contains(rec.Body.String(), "Last 7 days") {
+		t.Errorf("expected Last 7 days section on board detail page")
+	}
+}
+
+func TestHandleBoardDetail_FiguresErrorDoesNotBreakPage(t *testing.T) {
+	fake := &fakeLeafLabAPIClient{
+		boardDetailResp: &leaflabapipb.GetBoardDetailResponse{
+			BoardId:  7,
+			DeviceId: "leaflab-ccdba79f5fac",
+			Sensors: []*leaflabapipb.SensorDetail{
+				{SensorId: 1, SensorName: "Soil Moisture", ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_REPORTING},
+			},
+		},
+		queryReadingsErr: status.Error(codes.Internal, "figures unavailable"),
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	rec := httptest.NewRecorder()
+	app.handleBoardDetail(rec, newBoardDetailRequest("7"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Failed to load 7-day figures") {
+		t.Errorf("expected inline figures error, got %s", body)
+	}
+	if !strings.Contains(body, "Soil Moisture") {
+		t.Errorf("expected sensors table to still render when figures fail, got %s", body)
 	}
 }

@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/ui/components"
@@ -16,16 +20,11 @@ import (
 	"github.com/whale-net/everything/libs/go/htmxauth"
 )
 
-// defaultHistoryPreset is the range handleSensorHistory loads on first
-// page view, before the user picks a preset or drags a selection. Not a
-// fifth preset -- reading_chart.templ's ReadingChart still offers exactly
-// the same four buttons (1h/24h/7d/30d); this only picks which of them the
-// page starts on.
-const defaultHistoryPreset = "24h"
+const (
+	defaultHistoryPreset   = "24h"
+	sensorHistoryMaxPoints = uint32(2000)
+)
 
-// presetDurations is FR8's complete, closed preset set -- exactly these
-// four trailing windows and no others (no free-form date/time picker, no
-// range over 30 days constructible through this map).
 var presetDurations = map[string]time.Duration{
 	"1h":  time.Hour,
 	"24h": 24 * time.Hour,
@@ -33,10 +32,6 @@ var presetDurations = map[string]time.Duration{
 	"30d": 30 * 24 * time.Hour,
 }
 
-// presetRange computes a trailing window ending at now for one of FR8's
-// four fixed presets. ok is false for anything else, including an attempt
-// to smuggle a longer span through this parameter -- presetDurations above
-// is the complete set, not a lookup with a fallback.
 func presetRange(preset string, now time.Time) (from, to time.Time, ok bool) {
 	d, ok := presetDurations[preset]
 	if !ok {
@@ -45,58 +40,444 @@ func presetRange(preset string, now time.Time) (from, to time.Time, ok bool) {
 	return now.Add(-d), now, true
 }
 
-// toChartData converts one GetSensorReadingHistoryResponse plus the
-// absolute range that was requested into reading_chart.templ's
-// components.ReadingChartData -- the only place this conversion happens,
-// shared by handleSensorHistory's initial server-rendered load and
-// handleSensorHistoryData's JSON responses, so both take the exact same
-// path from protobuf response to wire/render shape.
-func toChartData(sensorID int64, unit string, from, to time.Time, resp *leaflabapipb.GetSensorReadingHistoryResponse) components.ReadingChartData {
-	data := components.ReadingChartData{
-		SensorID:             sensorID,
-		Unit:                 unit,
-		FromUnix:             from.Unix(),
-		ToUnix:               to.Unix(),
-		Capped:               resp.GetCapped(),
-		PointCap:             resp.GetPointCap(),
-		ExcludedInvalidCount: resp.GetExcludedInvalidCount(),
+func (app *App) userTimeZone(ctx context.Context) (string, *time.Location) {
+	resp, err := app.api.GetUserSettings(ctx)
+	if err != nil {
+		if !isUnauthenticatedErr(err) {
+			app.log().Warn("GetUserSettings failed; defaulting to UTC", "err", err)
+		}
+		return "UTC", time.UTC
 	}
-	if resp.GetCoveredFrom() != nil {
-		data.CoveredFromUnix = resp.GetCoveredFrom().AsTime().Unix()
+	tz := resp.GetTimeZone()
+	if tz == "" {
+		return "UTC", time.UTC
 	}
-	if resp.GetCoveredTo() != nil {
-		data.CoveredToUnix = resp.GetCoveredTo().AsTime().Unix()
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		app.log().Warn("invalid saved time zone; defaulting to UTC", "time_zone", tz, "err", err)
+		return "UTC", time.UTC
 	}
-	for _, p := range resp.GetPoints() {
-		data.Points = append(data.Points, components.ReadingPointData{
-			RecordedAtUnix: p.GetRecordedAt().AsTime().Unix(),
-			Value:          p.GetValue(),
-		})
-	}
-	return data
+	return tz, loc
 }
 
-// handleSensorHistory is the sensor reading-history chart page (#1504:
-// FR8, FR9, FR10, NFR1), routed at "/sensors/{sensor_id}/history". It
-// loads defaultHistoryPreset's range via GetSensorReadingHistory on
-// leaflab-api with the signed-in user's own access token (NFR2, forwarded
-// by htmxauth.Authenticator.WithAccessToken in setupRoutes) so the chart
-// paints on first load without an extra client round trip; every
-// subsequent preset click or drag-select goes through
-// handleSensorHistoryData instead (NFR1: nothing here polls). This
-// handler runs no SQL and touches no board/sensor/sensor_reading table
-// itself.
-//
-// board_id/device_id/sensor_name/unit arrive as query parameters from
-// board_detail.templ's link -- see sensor_history.templ's doc comment for
-// why (no RPC maps a sensor_id back to its board or name). Their absence
-// is handled the same non-blocking way FR10 handles an empty range: the
-// page still renders in full, just with less chrome.
-//
-// A malformed or unknown sensor_id gets a real HTTP 404 (matching
-// handleBoardDetail's board_id handling), distinguishable from a
-// zero-point range (which is FR10's non-blocking empty-range indicator,
-// not a 404).
+func parseHistoryBound(raw string, loc *time.Location) (time.Time, error) {
+	if unix, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		return time.Unix(unix, 0).UTC(), nil
+	}
+	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04"} {
+		if t, err := time.ParseInLocation(layout, raw, loc); err == nil {
+			return t.UTC(), nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("invalid timestamp %q", raw)
+}
+
+func parseHistoryRange(query url.Values, now time.Time, loc *time.Location, allowDefault bool) (from, to time.Time, errMsg string) {
+	if preset := query.Get("preset"); preset != "" {
+		var ok bool
+		from, to, ok = presetRange(preset, now)
+		if !ok {
+			return time.Time{}, time.Time{}, fmt.Sprintf("unknown preset %q", preset)
+		}
+		return from, to, ""
+	}
+	fromStr := query.Get("from")
+	toStr := query.Get("to")
+	if fromStr != "" || toStr != "" {
+		if loc == nil {
+			loc = time.UTC
+		}
+		var fromErr, toErr error
+		from, fromErr = parseHistoryBound(fromStr, loc)
+		to, toErr = parseHistoryBound(toStr, loc)
+		if fromErr != nil || toErr != nil {
+			return time.Time{}, time.Time{}, "from and to (unix seconds or local datetime) query params are required"
+		}
+		return from, to, ""
+	}
+	if allowDefault {
+		from, to, _ = presetRange(defaultHistoryPreset, now)
+		return from, to, ""
+	}
+	return time.Time{}, time.Time{}, "either preset or from/to (unix seconds or local datetime) query params are required"
+}
+
+func parseIDList(values []string, exclude int64) []int64 {
+	seen := make(map[int64]struct{}, len(values))
+	var out []int64
+	for _, raw := range values {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 || id == exclude {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+func isBucketWidthRefusal(err error) bool {
+	st, ok := status.FromError(err)
+	if !ok || st.Code() != codes.InvalidArgument {
+		return false
+	}
+	return strings.Contains(strings.ToLower(st.Message()), "bucket_width")
+}
+
+func apiErrorMessage(err error) string {
+	if st, ok := status.FromError(err); ok && st.Message() != "" {
+		return st.Message()
+	}
+	return err.Error()
+}
+
+func buildQueryReadingsRequest(sensorID int64, overlaySensorIDs []int64, from, to time.Time) *leaflabapipb.QueryReadingsRequest {
+	ids := make([]int64, 0, 1+len(overlaySensorIDs))
+	ids = append(ids, sensorID)
+	ids = append(ids, overlaySensorIDs...)
+	return &leaflabapipb.QueryReadingsRequest{
+		Filter: &leaflabapipb.ReadingFilter{
+			SensorIds: ids,
+		},
+		From:      timestamppb.New(from),
+		To:        timestamppb.New(to),
+		MaxPoints: sensorHistoryMaxPoints,
+	}
+}
+
+func formatBucketWidth(d time.Duration) string {
+	switch {
+	case d >= 24*time.Hour && d%(24*time.Hour) == 0:
+		return pluralizeUnit(int(d/(24*time.Hour)), "day")
+	case d >= time.Hour && d%time.Hour == 0:
+		return pluralizeUnit(int(d/time.Hour), "hour")
+	case d >= time.Minute && d%time.Minute == 0:
+		return pluralizeUnit(int(d/time.Minute), "minute")
+	default:
+		return pluralizeUnit(int(d/time.Second), "second")
+	}
+}
+
+func pluralizeUnit(n int, unit string) string {
+	if n == 1 {
+		return fmt.Sprintf("1 %s", unit)
+	}
+	return fmt.Sprintf("%d %ss", n, unit)
+}
+
+func convertPoints(pts []*leaflabapipb.SeriesPoint) []components.TimeSeriesPoint {
+	points := make([]components.TimeSeriesPoint, 0, len(pts))
+	for _, p := range pts {
+		points = append(points, components.TimeSeriesPoint{
+			T:         p.GetTime().AsTime().Unix(),
+			V:         p.GetAverage(),
+			Min:       p.GetMin(),
+			Max:       p.GetMax(),
+			Count:     p.GetCount(),
+			GapBefore: p.GetGapBefore(),
+		})
+	}
+	return points
+}
+
+func sensorCountNotice(label string, pts []*leaflabapipb.SeriesPoint) string {
+	var minCount, maxCount uint32
+	for _, p := range pts {
+		c := p.GetSensorCount()
+		if c == 0 {
+			continue
+		}
+		if minCount == 0 || c < minCount {
+			minCount = c
+		}
+		if c > maxCount {
+			maxCount = c
+		}
+	}
+	if maxCount == 0 {
+		return ""
+	}
+	if minCount == maxCount {
+		return fmt.Sprintf("%s averages %s.", label, pluralizeUnit(int(minCount), "sensor"))
+	}
+	return fmt.Sprintf("%s averages %d–%d sensors.", label, minCount, maxCount)
+}
+
+func mainSeriesOf(sensorID int64, resp *leaflabapipb.QueryReadingsResponse) *leaflabapipb.ReadingSeries {
+	for _, s := range resp.GetSeries() {
+		if s.GetSensorId() == sensorID {
+			return s
+		}
+	}
+	if len(resp.GetSeries()) > 0 {
+		return resp.GetSeries()[0]
+	}
+	return nil
+}
+
+func (app *App) loadSensorHistoryData(
+	ctx context.Context,
+	sensorID int64,
+	sensorName, unit string,
+	from, to time.Time,
+	overlaySensorIDs, overlayRegionIDs []int64,
+	regionNames map[int64]string,
+) (components.TimeSeriesData, *leaflabapipb.QueryReadingsResponse, error) {
+	mainResp, err := app.api.QueryReadings(ctx, buildQueryReadingsRequest(sensorID, overlaySensorIDs, from, to))
+	if err != nil {
+		return components.TimeSeriesData{}, nil, err
+	}
+
+	resFrom := from
+	if mainResp.GetFrom() != nil {
+		resFrom = mainResp.GetFrom().AsTime()
+	}
+	resTo := to
+	if mainResp.GetTo() != nil {
+		resTo = mainResp.GetTo().AsTime()
+	}
+	tz := mainResp.GetTimeZone()
+	if tz == "" {
+		tz = "UTC"
+	}
+
+	mainSeries := mainSeriesOf(sensorID, mainResp)
+	mainType := mainSeries.GetSensorType()
+	mainUnit := mainSeries.GetUnit()
+	if mainUnit == "" {
+		mainUnit = unit
+	}
+
+	mainWidth := mainResp.GetBucketWidth()
+	mainBucketed := mainWidth != nil && mainWidth.AsDuration() > 0
+	bucketed := mainBucketed
+	placementInferred := mainResp.GetPlacementInferred()
+
+	var notices []string
+	if n := mainResp.GetExcludedInvalidCount(); n > 0 {
+		notices = append(notices, fmt.Sprintf("%d readings in this range were marked invalid and left out.", n))
+	}
+	if mainBucketed {
+		notices = append(notices, fmt.Sprintf("Bucketed into %s averages; shaded band shows lowest and highest.", formatBucketWidth(mainWidth.AsDuration())))
+	}
+
+	var series []components.TimeSeries
+	for _, s := range mainResp.GetSeries() {
+		label := s.GetLabel()
+		if label == "" {
+			if s.GetSensorId() == sensorID && sensorName != "" {
+				label = sensorName
+			} else {
+				label = fmt.Sprintf("Sensor %d", s.GetSensorId())
+			}
+		}
+		sUnit := s.GetUnit()
+		if s.GetSensorId() != sensorID && mainUnit != "" && sUnit != "" && sUnit != mainUnit {
+			notices = append(notices, fmt.Sprintf("Skipped %q: unit %q does not match %q.", label, sUnit, mainUnit))
+			continue
+		}
+		if sUnit == "" {
+			sUnit = mainUnit
+		}
+		series = append(series, components.TimeSeries{
+			Label:  label,
+			Unit:   sUnit,
+			Points: convertPoints(s.GetPoints()),
+		})
+	}
+
+	for _, regionID := range overlayRegionIDs {
+		regionLabel := regionNames[regionID]
+		if regionLabel == "" {
+			regionLabel = fmt.Sprintf("Region %d", regionID)
+		}
+		if mainType == "" {
+			notices = append(notices, fmt.Sprintf("Skipped %q: sensor type is unavailable.", regionLabel))
+			continue
+		}
+		regionReq := &leaflabapipb.QueryReadingsRequest{
+			Filter: &leaflabapipb.ReadingFilter{
+				RegionIds:   []int64{regionID},
+				SensorTypes: []string{mainType},
+			},
+			From:        timestamppb.New(resFrom),
+			To:          timestamppb.New(resTo),
+			TimeZone:    tz,
+			MaxPoints:   sensorHistoryMaxPoints,
+			Grouping:    leaflabapipb.Grouping_GROUPING_AVERAGE,
+			BucketWidth: mainWidth,
+		}
+		regionResp, rErr := app.api.QueryReadings(ctx, regionReq)
+		if rErr != nil && regionReq.BucketWidth != nil && isBucketWidthRefusal(rErr) {
+			regionReq.BucketWidth = nil
+			regionResp, rErr = app.api.QueryReadings(ctx, regionReq)
+		}
+		if rErr != nil {
+			notices = append(notices, fmt.Sprintf("Failed to load %q: %s", regionLabel, apiErrorMessage(rErr)))
+			continue
+		}
+
+		if n := regionResp.GetExcludedInvalidCount(); n > 0 {
+			notices = append(notices, fmt.Sprintf("%d readings for %q were marked invalid and left out.", n, regionLabel))
+		}
+		if regionResp.GetPlacementInferred() {
+			placementInferred = true
+		}
+		if rw := regionResp.GetBucketWidth(); rw != nil && rw.AsDuration() > 0 {
+			bucketed = true
+			if !mainBucketed || mainWidth.AsDuration() != rw.AsDuration() {
+				notices = append(notices, fmt.Sprintf("%s bucketed into %s averages; shaded band shows lowest and highest.", regionLabel, formatBucketWidth(rw.AsDuration())))
+			}
+		}
+
+		for _, s := range regionResp.GetSeries() {
+			sLabel := s.GetLabel()
+			if sLabel == "" {
+				sLabel = regionLabel
+			}
+			sUnit := s.GetUnit()
+			if mainUnit != "" && sUnit != "" && sUnit != mainUnit {
+				notices = append(notices, fmt.Sprintf("Skipped %q: unit %q does not match %q.", sLabel, sUnit, mainUnit))
+				continue
+			}
+			if sUnit == "" {
+				sUnit = mainUnit
+			}
+			if msg := sensorCountNotice(sLabel, s.GetPoints()); msg != "" {
+				notices = append(notices, msg)
+			}
+			series = append(series, components.TimeSeries{
+				Label:  sLabel,
+				Unit:   sUnit,
+				Points: convertPoints(s.GetPoints()),
+			})
+		}
+	}
+
+	if placementInferred {
+		notices = append(notices, "Sensor placement was inferred from current placement rather than recorded at reading time.")
+	}
+
+	return components.TimeSeriesData{
+		From:     resFrom.Unix(),
+		To:       resTo.Unix(),
+		TimeZone: tz,
+		Bucketed: bucketed,
+		Series:   series,
+		Notices:  notices,
+	}, mainResp, nil
+}
+
+func (app *App) loadOverlayPicker(
+	ctx context.Context,
+	sensorID int64,
+	mainResp *leaflabapipb.QueryReadingsResponse,
+	from, to time.Time,
+	overlaySensorIDs, overlayRegionIDs []int64,
+	allRegions []*leaflabapipb.RegionTreeNode,
+) pages.SensorHistoryOverlays {
+	selectedSensors := make(map[int64]struct{}, len(overlaySensorIDs))
+	for _, id := range overlaySensorIDs {
+		selectedSensors[id] = struct{}{}
+	}
+	selectedRegions := make(map[int64]struct{}, len(overlayRegionIDs))
+	for _, id := range overlayRegionIDs {
+		selectedRegions[id] = struct{}{}
+	}
+
+	sensorNames := make(map[int64]string)
+	for _, s := range mainResp.GetSeries() {
+		if s.GetSensorId() > 0 && s.GetLabel() != "" {
+			sensorNames[s.GetSensorId()] = s.GetLabel()
+		}
+	}
+
+	var out pages.SensorHistoryOverlays
+	resFrom := from
+	if mainResp.GetFrom() != nil {
+		resFrom = mainResp.GetFrom().AsTime()
+	}
+	resTo := to
+	if mainResp.GetTo() != nil {
+		resTo = mainResp.GetTo().AsTime()
+	}
+	tz := mainResp.GetTimeZone()
+	if tz == "" {
+		tz = "UTC"
+	}
+
+	if mainType := mainSeriesOf(sensorID, mainResp).GetSensorType(); mainType != "" {
+		peerResp, err := app.api.QueryReadings(ctx, &leaflabapipb.QueryReadingsRequest{
+			Filter: &leaflabapipb.ReadingFilter{
+				SensorTypes: []string{mainType},
+			},
+			From:        timestamppb.New(resFrom),
+			To:          timestamppb.New(resTo),
+			TimeZone:    tz,
+			WholePeriod: true,
+		})
+		if err != nil {
+			app.log().Warn("QueryReadings peer picker failed", "sensor_id", sensorID, "sensor_type", mainType, "err", err)
+		} else {
+			for _, s := range peerResp.GetSeries() {
+				id := s.GetSensorId()
+				if id <= 0 || id == sensorID {
+					continue
+				}
+				label := s.GetLabel()
+				if label == "" {
+					label = fmt.Sprintf("Sensor %d", id)
+				}
+				sensorNames[id] = label
+				if _, sel := selectedSensors[id]; !sel {
+					out.SensorOptions = append(out.SensorOptions, pages.OverlayOption{ID: id, Label: label})
+				}
+			}
+		}
+	}
+
+	regionNames := make(map[int64]string, len(allRegions))
+	for _, r := range allRegions {
+		id := r.GetRegionId()
+		if id <= 0 {
+			continue
+		}
+		label := r.GetName()
+		if label == "" {
+			label = fmt.Sprintf("Region %d", id)
+		}
+		regionNames[id] = label
+		if _, sel := selectedRegions[id]; !sel {
+			out.RegionOptions = append(out.RegionOptions, pages.OverlayOption{ID: id, Label: label})
+		}
+	}
+
+	for _, id := range overlaySensorIDs {
+		label := sensorNames[id]
+		if label == "" {
+			label = fmt.Sprintf("Sensor %d", id)
+		}
+		out.SelectedSensors = append(out.SelectedSensors, pages.OverlayOption{ID: id, Label: label})
+	}
+	for _, id := range overlayRegionIDs {
+		label := regionNames[id]
+		if label == "" {
+			label = fmt.Sprintf("Region %d", id)
+		}
+		out.SelectedRegions = append(out.SelectedRegions, pages.OverlayOption{ID: id, Label: label})
+	}
+
+	return out
+}
+
+// handleSensorHistory serves "/sensors/{sensor_id}/history". It loads the
+// requested range (defaulting to 24h) via QueryReadings on leaflab-api with
+// the signed-in user's access token; preset changes, custom UTC ranges, and
+// drag-select zoom refetch from handleSensorHistoryData. No SQL, no
+// aggregation, and no polling.
 func (app *App) handleSensorHistory(w http.ResponseWriter, r *http.Request) {
 	user := htmxauth.GetUser(r.Context())
 
@@ -111,18 +492,34 @@ func (app *App) handleSensorHistory(w http.ResponseWriter, r *http.Request) {
 	deviceID := query.Get("device_id")
 	sensorName := query.Get("sensor_name")
 	unit := query.Get("unit")
+	overlaySensorIDs := parseIDList(query["overlay_sensor"], sensorID)
+	overlayRegionIDs := parseIDList(query["overlay_region"], 0)
 
-	from, to, _ := presetRange(defaultHistoryPreset, time.Now())
+	userTZ, userLoc := app.userTimeZone(r.Context())
+	from, to, rangeErr := parseHistoryRange(query, time.Now().UTC(), userLoc, true)
+	if rangeErr != "" {
+		http.Error(w, rangeErr, http.StatusBadRequest)
+		return
+	}
 
-	resp, err := app.api.GetSensorReadingHistory(r.Context(), sensorID, from, to)
+	var allRegions []*leaflabapipb.RegionTreeNode
+	regionNames := make(map[int64]string)
+	if forest, rErr := app.api.GetRegionTree(r.Context(), 0); rErr != nil {
+		app.log().Warn("GetRegionTree failed for sensor history picker", "sensor_id", sensorID, "err", rErr)
+	} else {
+		allRegions = pages.FlattenRegions(forest.GetRegions())
+		for _, reg := range allRegions {
+			if reg.GetRegionId() > 0 && reg.GetName() != "" {
+				regionNames[reg.GetRegionId()] = reg.GetName()
+			}
+		}
+	}
+
+	chartData, mainResp, err := app.loadSensorHistoryData(r.Context(), sensorID, sensorName, unit, from, to, overlaySensorIDs, overlayRegionIDs, regionNames)
 	if err != nil {
 		if st, ok := status.FromError(err); ok {
 			switch st.Code() {
 			case codes.Unauthenticated:
-				// Same re-authenticate flow as handleBoards'/
-				// handleBoardDetail's identical branch -- see
-				// handlers_boards.go's comment for why this is a
-				// redirect, not an error page.
 				loginURL := fmt.Sprintf("/auth/login?next=%s", r.URL.RequestURI())
 				if r.Header.Get("HX-Request") == "true" {
 					w.Header().Set("HX-Redirect", loginURL)
@@ -134,9 +531,20 @@ func (app *App) handleSensorHistory(w http.ResponseWriter, r *http.Request) {
 			case codes.NotFound:
 				http.NotFound(w, r)
 				return
+			case codes.InvalidArgument:
+				http.Error(w, st.Message(), http.StatusBadRequest)
+				return
 			}
 		}
-		app.log().Warn("GetSensorReadingHistory failed", "sensor_id", sensorID, "err", err)
+		app.log().Warn("QueryReadings failed", "sensor_id", sensorID, "err", err)
+	}
+
+	var overlays pages.SensorHistoryOverlays
+	if err == nil {
+		if mainResp.GetTimeZone() == "" {
+			chartData.TimeZone = userTZ
+		}
+		overlays = app.loadOverlayPicker(r.Context(), sensorID, mainResp, from, to, overlaySensorIDs, overlayRegionIDs, allRegions)
 	}
 
 	layoutData := components.LayoutData{
@@ -144,32 +552,17 @@ func (app *App) handleSensorHistory(w http.ResponseWriter, r *http.Request) {
 		User:  user,
 	}
 
-	var chartData components.ReadingChartData
-	if err == nil {
-		chartData = toChartData(sensorID, unit, from, to, resp)
-		if resp.GetCapped() {
-			app.log().Warn("sensor history chart truncated — response hit the point cap",
-				"sensor_id", sensorID, "point_cap", resp.GetPointCap())
-		}
-	}
-
-	if renderErr := RenderTempl(w, r, "Sensor History", pages.SensorHistory(layoutData, boardID, deviceID, sensorID, sensorName, chartData, err)); renderErr != nil {
+	if renderErr := RenderTempl(w, r, "Sensor History", pages.SensorHistory(layoutData, boardID, deviceID, sensorID, sensorName, chartData, overlays, query, err)); renderErr != nil {
 		app.log().Error("failed to render sensor history page", "sensor_id", sensorID, "err", renderErr)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 	}
 }
 
-// handleSensorHistoryData is the small JSON endpoint reading_chart.templ's
-// script fetches from on every preset click or drag-select (FR8) -- never
-// on a timer (NFR1). It accepts either "?preset=<1h|24h|7d|30d>" (computed
-// to absolute bounds here via presetRange, so the client never constructs
-// its own preset math) or an explicit "?from=<unix>&to=<unix>" pair (a
-// drag-select's exact endpoints, computed client-side from the
-// already-rendered chart's own domain -- see reading_chart.templ's
-// xToTime). It calls GetSensorReadingHistory on leaflab-api with the
-// signed-in user's own access token (NFR2) and returns exactly what the
-// API reports, reshaped to JSON via toChartData: no client-side
-// aggregation, downsampling, or smoothing (FR9), and no SQL here.
+// handleSensorHistoryData serves "/sensors/{sensor_id}/history/data" as JSON
+// for preset buttons, custom UTC start/end inputs, and drag-select zoom. It
+// accepts "?preset=<1h|24h|7d|30d>" or "?from=<unix>&to=<unix>" with no max
+// range, forwards the call to QueryReadings, and returns TimeSeriesData
+// without aggregation or SQL.
 func (app *App) handleSensorHistoryData(w http.ResponseWriter, r *http.Request) {
 	sensorID, parseErr := strconv.ParseInt(r.PathValue("sensor_id"), 10, 64)
 	if parseErr != nil {
@@ -177,27 +570,18 @@ func (app *App) handleSensorHistoryData(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	_, userLoc := app.userTimeZone(r.Context())
 	query := r.URL.Query()
-	var from, to time.Time
-	if preset := query.Get("preset"); preset != "" {
-		var ok bool
-		from, to, ok = presetRange(preset, time.Now())
-		if !ok {
-			http.Error(w, fmt.Sprintf("unknown preset %q", preset), http.StatusBadRequest)
-			return
-		}
-	} else {
-		fromUnix, fromErr := strconv.ParseInt(query.Get("from"), 10, 64)
-		toUnix, toErr := strconv.ParseInt(query.Get("to"), 10, 64)
-		if fromErr != nil || toErr != nil {
-			http.Error(w, "either preset or from/to (unix seconds) query params are required", http.StatusBadRequest)
-			return
-		}
-		from = time.Unix(fromUnix, 0).UTC()
-		to = time.Unix(toUnix, 0).UTC()
+	from, to, rangeErr := parseHistoryRange(query, time.Now().UTC(), userLoc, false)
+	if rangeErr != "" {
+		http.Error(w, rangeErr, http.StatusBadRequest)
+		return
 	}
 
-	resp, err := app.api.GetSensorReadingHistory(r.Context(), sensorID, from, to)
+	overlaySensorIDs := parseIDList(query["overlay_sensor"], sensorID)
+	overlayRegionIDs := parseIDList(query["overlay_region"], 0)
+
+	data, _, err := app.loadSensorHistoryData(r.Context(), sensorID, query.Get("sensor_name"), query.Get("unit"), from, to, overlaySensorIDs, overlayRegionIDs, nil)
 	if err != nil {
 		if st, ok := status.FromError(err); ok {
 			switch st.Code() {
@@ -212,20 +596,10 @@ func (app *App) handleSensorHistoryData(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 		}
-		app.log().Warn("GetSensorReadingHistory failed", "sensor_id", sensorID, "err", err)
+		app.log().Warn("QueryReadings failed", "sensor_id", sensorID, "err", err)
 		http.Error(w, "failed to load reading history", http.StatusBadGateway)
 		return
 	}
-
-	if resp.GetCapped() {
-		app.log().Warn("sensor history chart data truncated — response hit the point cap",
-			"sensor_id", sensorID, "point_cap", resp.GetPointCap())
-	}
-
-	// unit is not carried on the wire response (ReadingChartData tags it
-	// json:"-") -- the JS already has it from data-unit -- so it is left
-	// blank in this conversion.
-	data := toChartData(sensorID, "", from, to, resp)
 
 	w.Header().Set("Content-Type", "application/json")
 	if encErr := json.NewEncoder(w).Encode(data); encErr != nil {

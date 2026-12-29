@@ -1,0 +1,381 @@
+package components
+
+// TimeSeriesPoint is one plotted point: an average with the min/max and
+// count of the values it covers, or a single raw value (Count 1).
+// GapBefore breaks the line before this point; no value is ever
+// interpolated across a gap.
+type TimeSeriesPoint struct {
+	T         int64   `json:"t"`
+	V         float64 `json:"v"`
+	Min       float64 `json:"min"`
+	Max       float64 `json:"max"`
+	Count     uint32  `json:"count"`
+	GapBefore bool    `json:"gap_before"`
+}
+
+// TimeSeries is one labelled line. Series with different units get separate
+// y scales.
+type TimeSeries struct {
+	Label  string            `json:"label"`
+	Unit   string            `json:"unit"`
+	Points []TimeSeriesPoint `json:"points"`
+}
+
+// TimeSeriesData is the generic chart state, and the JSON wire shape for both
+// the initial render and fetch responses. It carries no domain vocabulary.
+type TimeSeriesData struct {
+	From     int64        `json:"from"`
+	To       int64        `json:"to"`
+	TimeZone string       `json:"time_zone"`
+	Bucketed bool         `json:"bucketed"`
+	Series   []TimeSeries `json:"series"`
+	Notices  []string     `json:"notices"`
+}
+
+// timeSeriesHasPoints reports whether any series carries at least one point.
+func timeSeriesHasPoints(data TimeSeriesData) bool {
+	for _, s := range data.Series {
+		if len(s.Points) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// TimeSeriesChart renders a generic multi-series chart on a hand-rolled
+// <canvas>, with one stacked panel per distinct unit, min/max bands when
+// bucketed, and drag-select. The script is scoped to this chart's id, so
+// several charts can share a page. Public JS on the root element:
+// refresh(queryString) fetches dataURL + "?" + queryString and re-renders.
+// Drag-select dispatches a bubbling "rangeselect" CustomEvent with {from, to}.
+// Nothing polls.
+templ TimeSeriesChart(id string, data TimeSeriesData, dataURL string) {
+	<div id={ id } class="timeseries-chart card bg-base-100 border border-base-300 shadow-sm" data-url={ dataURL } data-initial={ templ.JSONString(data) }>
+		<div class="card-body">
+			<div class="timeseries-chart-notices flex flex-col gap-2 mb-2">
+				for _, notice := range data.Notices {
+					<div role="status" class="alert alert-info py-2 timeseries-chart-notice">
+						<span>{ notice }</span>
+					</div>
+				}
+			</div>
+			<div role="status" class="timeseries-chart-empty text-base-content/60 text-sm py-2 mb-2" hidden?={ timeSeriesHasPoints(data) }>
+				No data in this range.
+			</div>
+			<div class="timeseries-chart-legend flex flex-wrap gap-3 text-sm mb-2"></div>
+			<div style="position: relative;">
+				<canvas id={ id + "-canvas" } class="timeseries-chart-canvas" style="width: 100%; height: 260px; cursor: crosshair;"></canvas>
+				<div class="timeseries-chart-tooltip" style="position: absolute; display: none; background: rgba(0,0,0,0.85); color: white; padding: 6px 8px; border-radius: 4px; font-size: 12px; pointer-events: none; z-index: 1000; white-space: nowrap;"></div>
+			</div>
+			<div class="timeseries-chart-zone text-xs text-base-content/60 mt-1">Times in { data.TimeZone }</div>
+		</div>
+		<script type="text/javascript">
+			(function() {
+				const script = document.currentScript;
+				const root = script ? script.parentElement : null;
+				if (!root) return;
+				const canvas = root.querySelector('canvas.timeseries-chart-canvas');
+				const ctx = canvas.getContext('2d');
+				const tooltip = root.querySelector('.timeseries-chart-tooltip');
+				const noticesBox = root.querySelector('.timeseries-chart-notices');
+				const emptyBox = root.querySelector('.timeseries-chart-empty');
+				const legendBox = root.querySelector('.timeseries-chart-legend');
+				const palette = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#14b8a6', '#ec4899', '#64748b'];
+				const panelH = 200;
+				const padL = 56, padR = 16, padT = 10, padB = 8, axisH = 24;
+
+				let data = null;
+				try { data = JSON.parse(root.dataset.initial || 'null'); } catch (e) { data = null; }
+				let panels = [];
+				let selection = null;
+				let dragging = false;
+
+				function tzOpts(extra) {
+					const o = Object.assign({}, extra);
+					if (data && data.time_zone) o.timeZone = data.time_zone;
+					return o;
+				}
+				function fmt(opts) {
+					try { return new Intl.DateTimeFormat(undefined, tzOpts(opts)); }
+					catch (e) { return new Intl.DateTimeFormat(undefined, Object.assign({}, opts, { timeZone: 'UTC' })); }
+				}
+				const tipFmt = { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' };
+				const tickFmt = { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' };
+
+				function domain() {
+					if (!data || data.to <= data.from) return [0, 1];
+					return [data.from, data.to];
+				}
+				function xOf(t, w) {
+					const d = domain();
+					return padL + ((t - d[0]) / (d[1] - d[0])) * (w - padL - padR);
+				}
+				function tOf(x, w) {
+					const d = domain();
+					return d[0] + ((x - padL) / (w - padL - padR)) * (d[1] - d[0]);
+				}
+
+				// One panel per distinct unit, in first-seen order.
+				function buildPanels() {
+					const byUnit = new Map();
+					(data && data.series || []).forEach(function(s, i) {
+						const key = s.unit || '';
+						if (!byUnit.has(key)) byUnit.set(key, []);
+						byUnit.get(key).push({ series: s, color: palette[i % palette.length] });
+					});
+					panels = [];
+					byUnit.forEach(function(members, unit) {
+						let lo = Infinity, hi = -Infinity;
+						members.forEach(function(m) {
+							m.series.points.forEach(function(p) {
+								lo = Math.min(lo, p.min, p.v);
+								hi = Math.max(hi, p.max, p.v);
+							});
+						});
+						if (lo === Infinity) { lo = 0; hi = 1; }
+						if (lo === hi) { lo -= 1; hi += 1; }
+						panels.push({ unit: unit, members: members, lo: lo, hi: hi });
+					});
+				}
+
+				function totalHeight() { return Math.max(1, panels.length) * panelH + axisH; }
+
+				function resize() {
+					const dpr = window.devicePixelRatio || 1;
+					const w = root.clientWidth || 600;
+					const h = totalHeight();
+					canvas.width = w * dpr;
+					canvas.height = h * dpr;
+					canvas.style.height = h + 'px';
+					ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+					render();
+				}
+
+				function yOf(panelIndex, v) {
+					const p = panels[panelIndex];
+					const top = panelIndex * panelH + padT;
+					const bottom = (panelIndex + 1) * panelH - padB;
+					return bottom - ((v - p.lo) / (p.hi - p.lo)) * (bottom - top);
+				}
+
+				function drawAxes(w) {
+					const bottomY = panels.length * panelH;
+					ctx.strokeStyle = '#9ca3af';
+					ctx.lineWidth = 1;
+					ctx.fillStyle = '#6b7280';
+					ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+					panels.forEach(function(p, i) {
+						const top = i * panelH + padT;
+						const bottom = (i + 1) * panelH - padB;
+						ctx.beginPath();
+						ctx.moveTo(padL, top);
+						ctx.lineTo(padL, bottom);
+						ctx.lineTo(w - padR, bottom);
+						ctx.stroke();
+						ctx.textAlign = 'right';
+						[p.lo, (p.lo + p.hi) / 2, p.hi].forEach(function(v) {
+							ctx.fillText(v.toFixed(1) + (p.unit ? ' ' + p.unit : ''), padL - 6, yOf(i, v) + 3);
+						});
+					});
+					const tickFormat = fmt(tickFmt);
+					const d = domain();
+					ctx.textAlign = 'center';
+					for (let k = 0; k <= 4; k++) {
+						const t = d[0] + ((d[1] - d[0]) * k) / 4;
+						const x = xOf(t, w);
+						ctx.fillText(tickFormat.format(new Date(t * 1000)), x, bottomY + 16);
+					}
+				}
+
+				function drawSeries(w, panelIndex, member) {
+					const pts = member.series.points;
+					const color = member.color;
+					const plotLeft = padL, plotRight = w - padR;
+					ctx.save();
+					ctx.beginPath();
+					ctx.rect(plotLeft, panelIndex * panelH, plotRight - plotLeft, panelH);
+					ctx.clip();
+
+					if (data.bucketed) {
+						pts.forEach(function(p, i) {
+							if (!(p.count > 0) || p.max <= p.min) return;
+							const x = xOf(p.t, w);
+							let spacing = 4;
+							if (i + 1 < pts.length) spacing = Math.max(2, xOf(pts[i + 1].t, w) - x);
+							else if (i > 0) spacing = Math.max(2, x - xOf(pts[i - 1].t, w));
+							ctx.fillStyle = color + '33';
+							ctx.fillRect(x - spacing / 2, yOf(panelIndex, p.max), spacing, yOf(panelIndex, p.min) - yOf(panelIndex, p.max));
+						});
+					}
+
+					ctx.strokeStyle = color;
+					ctx.lineWidth = 1.5;
+					ctx.beginPath();
+					pts.forEach(function(p, i) {
+						const x = xOf(p.t, w), y = yOf(panelIndex, p.v);
+						if (i === 0 || p.gap_before) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+					});
+					ctx.stroke();
+
+					ctx.fillStyle = color;
+					pts.forEach(function(p) {
+						ctx.beginPath();
+						ctx.arc(xOf(p.t, w), yOf(panelIndex, p.v), data.bucketed ? 1.5 : 2, 0, Math.PI * 2);
+						ctx.fill();
+					});
+					ctx.restore();
+				}
+
+				function render() {
+					const w = root.clientWidth || 600;
+					ctx.clearRect(0, 0, w, totalHeight());
+					const anyPoints = !!data && data.series.some(function(s) { return s.points.length > 0; });
+					emptyBox.hidden = anyPoints;
+					renderLegend();
+					if (!anyPoints) return;
+					drawAxes(w);
+					panels.forEach(function(p, i) {
+						p.members.forEach(function(m) { drawSeries(w, i, m); });
+					});
+					if (selection) {
+						const sx = Math.min(selection.startX, selection.endX);
+						const ex = Math.max(selection.startX, selection.endX);
+						ctx.fillStyle = 'rgba(59, 130, 246, 0.15)';
+						ctx.fillRect(sx, 0, ex - sx, panels.length * panelH);
+					}
+				}
+
+				function renderLegend() {
+					legendBox.textContent = '';
+					(data && data.series || []).forEach(function(s, i) {
+						const item = document.createElement('span');
+						item.className = 'inline-flex items-center gap-1';
+						const swatch = document.createElement('span');
+						swatch.style.display = 'inline-block';
+						swatch.style.width = '10px';
+						swatch.style.height = '10px';
+						swatch.style.borderRadius = '2px';
+						swatch.style.background = palette[i % palette.length];
+						const label = document.createElement('span');
+						label.textContent = s.label + (s.unit ? ' (' + s.unit + ')' : '');
+						item.appendChild(swatch);
+						item.appendChild(label);
+						legendBox.appendChild(item);
+					});
+				}
+
+				function renderNotices(list) {
+					noticesBox.textContent = '';
+					(list || []).forEach(function(text) {
+						const div = document.createElement('div');
+						div.setAttribute('role', 'status');
+						div.className = 'alert alert-info py-2 timeseries-chart-notice';
+						const span = document.createElement('span');
+						span.textContent = text;
+						div.appendChild(span);
+						noticesBox.appendChild(div);
+					});
+				}
+
+				// Go encodes nil slices as null; normalise so the paths below can index them.
+				function apply(next) {
+					data = next;
+					data.series = data.series || [];
+					data.series.forEach(function(s) { s.points = s.points || []; });
+					data.notices = data.notices || [];
+					selection = null;
+					renderNotices(data.notices);
+					buildPanels();
+					resize();
+				}
+
+				function showError(message) {
+					noticesBox.textContent = '';
+					const div = document.createElement('div');
+					div.setAttribute('role', 'alert');
+					div.className = 'alert alert-warning py-2 timeseries-chart-fetch-failed';
+					const span = document.createElement('span');
+					span.textContent = message;
+					div.appendChild(span);
+					noticesBox.appendChild(div);
+				}
+
+				root.refresh = async function(queryString) {
+					const url = root.dataset.url + (queryString ? '?' + queryString : '');
+					let resp;
+					try { resp = await fetch(url); }
+					catch (e) { showError('Failed to load the chart data.'); return; }
+					if (!resp.ok) { showError('Failed to load the chart data.'); return; }
+					apply(await resp.json());
+				};
+
+				function nearestPoints(t) {
+					const out = [];
+					(data && data.series || []).forEach(function(s, i) {
+						let best = null, dist = Infinity;
+						s.points.forEach(function(p) {
+							const d = Math.abs(p.t - t);
+							if (d < dist) { dist = d; best = p; }
+						});
+						if (best) out.push({ series: s, point: best, color: palette[i % palette.length] });
+					});
+					return out;
+				}
+
+				function showTooltip(x, y, rect) {
+					const w = rect.width;
+					const hits = nearestPoints(tOf(x, w));
+					if (hits.length === 0) { tooltip.style.display = 'none'; return; }
+					const tf = fmt(tipFmt);
+					tooltip.textContent = '';
+					const head = document.createElement('div');
+					head.textContent = tf.format(new Date(hits[0].point.t * 1000));
+					tooltip.appendChild(head);
+					hits.forEach(function(h) {
+						const unit = h.series.unit ? ' ' + h.series.unit : '';
+						const line = document.createElement('div');
+						const p = h.point;
+						line.textContent = data.bucketed
+							? h.series.label + ': avg ' + p.v + unit + ', min ' + p.min + ', max ' + p.max + ', count ' + p.count
+							: h.series.label + ': ' + p.v + unit;
+						tooltip.appendChild(line);
+					});
+					tooltip.style.display = 'block';
+					tooltip.style.left = Math.min(x + 10, w - 200) + 'px';
+					tooltip.style.top = (y + 10) + 'px';
+				}
+
+				canvas.addEventListener('mousedown', function(e) {
+					const x = e.clientX - canvas.getBoundingClientRect().left;
+					dragging = true;
+					selection = { startX: x, endX: x };
+				});
+				canvas.addEventListener('mousemove', function(e) {
+					const rect = canvas.getBoundingClientRect();
+					const x = e.clientX - rect.left;
+					if (dragging) { selection.endX = x; render(); return; }
+					showTooltip(x, e.clientY - rect.top, rect);
+				});
+				canvas.addEventListener('mouseleave', function() {
+					tooltip.style.display = 'none';
+					if (dragging) { dragging = false; selection = null; render(); }
+				});
+				canvas.addEventListener('mouseup', function() {
+					if (!dragging) return;
+					dragging = false;
+					const sel = selection;
+					selection = null;
+					if (!sel || Math.abs(sel.endX - sel.startX) < 4) { render(); return; }
+					const w = canvas.getBoundingClientRect().width;
+					const from = Math.round(tOf(Math.max(padL, Math.min(sel.startX, sel.endX)), w));
+					const to = Math.round(tOf(Math.min(w - padR, Math.max(sel.startX, sel.endX)), w));
+					render();
+					root.dispatchEvent(new CustomEvent('rangeselect', { bubbles: true, detail: { from: from, to: to } }));
+				});
+
+				window.addEventListener('resize', resize);
+				apply(data || { from: 0, to: 0, time_zone: 'UTC', bucketed: false, series: [], notices: [] });
+			})();
+		</script>
+	</div>
+}

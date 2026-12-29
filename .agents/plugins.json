@@ -1,22 +1,34 @@
 {
   "entries": [
     {
-      "path": "tools/app_registry"
+      "path": "tools/project-manager"
     },
     {
-      "path": "tools/project-manager"
+      "path": "tools/app_registry"
     },
     {
       "path": "audience_score_system/plugin/user"
     },
     {
-      "path": "whagent_net/plugin/user"
+      "path": "audience_score_system/plugin/data"
+    },
+    {
+      "path": "leaflab/plugin/data"
+    },
+    {
+      "path": "tools/media_upload/plugin"
     },
     {
       "path": "krill/plugin/user"
     },
     {
       "path": "krill/plugin/readonly"
+    },
+    {
+      "path": "krill/plugin/data"
+    },
+    {
+      "path": "whagent_net/plugin/user"
     }
   ]
 }

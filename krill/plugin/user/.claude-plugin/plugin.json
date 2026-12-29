@@ -1,7 +1,1 @@
-{
-  "name": "krill",
-  "description": "krill for agent sessions: one MCP connection to every krill tool, plus the design personas and skills (product, design, review) and the work personas and skills (plan, implement, validate). Work is tracked entirely in krill and needs a krill Milestone; see CONVENTIONS.md.",
-  "author": {
-    "name": "whale_net"
-  }
-}
+../plugin.json

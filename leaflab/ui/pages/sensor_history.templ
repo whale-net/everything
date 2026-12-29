@@ -2,29 +2,77 @@ package pages
 
 import (
 	"fmt"
+	"net/url"
+	"strconv"
+	"time"
 
 	"github.com/whale-net/everything/leaflab/ui/components"
 )
 
-// SensorHistory is the sensor reading-history chart page (#1504: FR8,
-// FR9, FR10, NFR1), routed at "/sensors/{sensor_id}/history". chartData
-// and loadErr are mutually exclusive, mirroring board_detail.templ's
-// sensors/loadErr shape: handlers_sensors.go passes a zero-value chartData
-// on a load failure and a nil loadErr on success.
-//
-// boardID/deviceID/sensorName come from the board detail page's link
-// query string (board_detail.templ), not from a dedicated RPC -- no RPC
-// in api.proto maps a sensor_id back to its board or name (see
-// GetSensorReadingHistoryResponse's fields: it carries neither). A direct
-// navigation to this URL with none of them set still renders in full
-// (FR10-style non-blocking chrome): the board link falls back to the
-// boards list and the heading falls back to the bare sensor id, never an
-// error.
-//
-// NFR1: this page has no hx-trigger polling interval, no hx-sse:connect, and
-// no WebSocket -- see reading_chart.templ's ReadingChart doc comment for
-// the chart's own guarantee. Do not add any of those here.
-templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, sensorID int64, sensorName string, chartData components.ReadingChartData, loadErr error) {
+// OverlayOption represents one selectable or active overlay series on the
+// sensor history chart.
+type OverlayOption struct {
+	ID    int64
+	Label string
+}
+
+// SensorHistoryOverlays carries the picker options and active selections for
+// the sensor history page's "Add series" control.
+type SensorHistoryOverlays struct {
+	SensorOptions   []OverlayOption
+	RegionOptions   []OverlayOption
+	SelectedSensors []OverlayOption
+	SelectedRegions []OverlayOption
+}
+
+func displayTimeZone(tzName string) string {
+	if tzName == "" {
+		return "UTC"
+	}
+	return tzName
+}
+
+func formatDateTimeInput(unix int64, tzName string) string {
+	if unix <= 0 {
+		return ""
+	}
+	loc := time.UTC
+	if tzName != "" {
+		if l, err := time.LoadLocation(tzName); err == nil {
+			loc = l
+		}
+	}
+	return time.Unix(unix, 0).In(loc).Format("2006-01-02T15:04:05")
+}
+
+func overlayRemoveURL(basePath string, baseQuery url.Values, param string, removeID int64) string {
+	target := strconv.FormatInt(removeID, 10)
+	q := make(url.Values, len(baseQuery))
+	for k, vs := range baseQuery {
+		if k == param {
+			for _, v := range vs {
+				if v != target {
+					q.Add(k, v)
+				}
+			}
+			continue
+		}
+		cp := make([]string, len(vs))
+		copy(cp, vs)
+		q[k] = cp
+	}
+	if enc := q.Encode(); enc != "" {
+		return basePath + "?" + enc
+	}
+	return basePath
+}
+
+// SensorHistory is the sensor reading-history chart page routed at
+// "/sensors/{sensor_id}/history". chartData and loadErr are mutually
+// exclusive. Range presets (1h/24h/7d/30d), custom UTC start/end inputs
+// (no maximum range), and drag-select zoom all refetch from the JSON data
+// endpoint via components.TimeSeriesChart. Nothing polls.
+templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, sensorID int64, sensorName string, chartData components.TimeSeriesData, overlays SensorHistoryOverlays, baseQuery url.Values, loadErr error) {
 	@components.Layout(data) {
 		<div class="mb-4">
 			if boardID > 0 {
@@ -48,7 +96,173 @@ templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, 
 				<span>Failed to load reading history from leaflab-api: { loadErr.Error() }</span>
 			</div>
 		} else {
-			@components.ReadingChart(chartData)
+			<div id={ fmt.Sprintf("sensor-history-controls-%d", sensorID) } data-chart-id={ fmt.Sprintf("sensor-history-chart-%d", sensorID) } data-timezone={ displayTimeZone(chartData.TimeZone) } class="flex flex-col gap-3 mb-4">
+				<div class="flex flex-wrap items-end gap-3">
+					<div class="flex flex-wrap items-center gap-2">
+						<span class="text-sm font-medium text-base-content/70">Range:</span>
+						<button type="button" class="btn btn-sm sensor-history-preset-btn" data-preset="1h">1h</button>
+						<button type="button" class="btn btn-sm sensor-history-preset-btn" data-preset="24h">24h</button>
+						<button type="button" class="btn btn-sm sensor-history-preset-btn" data-preset="7d">7d</button>
+						<button type="button" class="btn btn-sm sensor-history-preset-btn" data-preset="30d">30d</button>
+					</div>
+					<form class="sensor-history-range-form flex flex-wrap items-end gap-2">
+						<label class="form-control">
+							<span class="label-text text-xs">Start ({ displayTimeZone(chartData.TimeZone) })</span>
+							<input type="datetime-local" step="1" name="from" class="input input-bordered input-sm sensor-history-from" value={ formatDateTimeInput(chartData.From, chartData.TimeZone) } required/>
+						</label>
+						<label class="form-control">
+							<span class="label-text text-xs">End ({ displayTimeZone(chartData.TimeZone) })</span>
+							<input type="datetime-local" step="1" name="to" class="input input-bordered input-sm sensor-history-to" value={ formatDateTimeInput(chartData.To, chartData.TimeZone) } required/>
+						</label>
+						<button type="submit" class="btn btn-sm btn-primary">Apply</button>
+					</form>
+				</div>
+				<div class="flex flex-wrap items-center gap-2">
+					if len(overlays.SensorOptions) > 0 || len(overlays.RegionOptions) > 0 {
+						<form class="sensor-history-overlay-form flex flex-wrap items-center gap-2">
+							<label class="text-sm font-medium text-base-content/70" for={ fmt.Sprintf("sensor-history-overlay-select-%d", sensorID) }>Add series:</label>
+							<select id={ fmt.Sprintf("sensor-history-overlay-select-%d", sensorID) } class="select select-bordered select-sm sensor-history-overlay-select">
+								<option value="">Choose a series…</option>
+								if len(overlays.SensorOptions) > 0 {
+									<optgroup label="Other sensors">
+										for _, opt := range overlays.SensorOptions {
+											<option value={ fmt.Sprintf("sensor:%d", opt.ID) }>{ opt.Label }</option>
+										}
+									</optgroup>
+								}
+								if len(overlays.RegionOptions) > 0 {
+									<optgroup label="Location averages">
+										for _, opt := range overlays.RegionOptions {
+											<option value={ fmt.Sprintf("region:%d", opt.ID) }>{ opt.Label }</option>
+										}
+									</optgroup>
+								}
+							</select>
+							<button type="submit" class="btn btn-sm btn-outline">Add</button>
+						</form>
+					}
+					for _, sel := range overlays.SelectedSensors {
+						<span class="badge badge-outline gap-1 sensor-history-overlay-chip">
+							<span>{ sel.Label }</span>
+							<a href={ templ.URL(overlayRemoveURL(fmt.Sprintf("/sensors/%d/history", sensorID), baseQuery, "overlay_sensor", sel.ID)) } class="link link-hover" aria-label={ fmt.Sprintf("Remove %s", sel.Label) }>&times;</a>
+						</span>
+					}
+					for _, sel := range overlays.SelectedRegions {
+						<span class="badge badge-outline badge-info gap-1 sensor-history-overlay-chip">
+							<span>{ sel.Label } (avg)</span>
+							<a href={ templ.URL(overlayRemoveURL(fmt.Sprintf("/sensors/%d/history", sensorID), baseQuery, "overlay_region", sel.ID)) } class="link link-hover" aria-label={ fmt.Sprintf("Remove %s", sel.Label) }>&times;</a>
+						</span>
+					}
+				</div>
+			</div>
+			@components.TimeSeriesChart(fmt.Sprintf("sensor-history-chart-%d", sensorID), chartData, fmt.Sprintf("/sensors/%d/history/data", sensorID))
+			<script type="text/javascript">
+				(function() {
+					const script = document.currentScript;
+					const chart = script ? script.previousElementSibling : null;
+					const controls = chart ? chart.previousElementSibling : null;
+					if (!chart || !controls) return;
+					const form = controls.querySelector('.sensor-history-range-form');
+					const fromInput = controls.querySelector('.sensor-history-from');
+					const toInput = controls.querySelector('.sensor-history-to');
+					const overlayForm = controls.querySelector('.sensor-history-overlay-form');
+					const overlaySelect = controls.querySelector('.sensor-history-overlay-select');
+
+					const timeZone = controls.getAttribute('data-timezone') || 'UTC';
+					function formatZoneInput(unixSeconds) {
+						try {
+							const parts = new Intl.DateTimeFormat('en-CA', {
+								timeZone: timeZone,
+								year: 'numeric',
+								month: '2-digit',
+								day: '2-digit',
+								hour: '2-digit',
+								minute: '2-digit',
+								second: '2-digit',
+								hourCycle: 'h23'
+							}).formatToParts(new Date(unixSeconds * 1000));
+							const m = {};
+							parts.forEach(function(p) { m[p.type] = p.value; });
+							return m.year + '-' + m.month + '-' + m.day + 'T' + m.hour + ':' + m.minute + ':' + m.second;
+						} catch (_) {
+							return new Date(unixSeconds * 1000).toISOString().slice(0, 19);
+						}
+					}
+					function overlayQueryString() {
+						const url = new URL(window.location.href);
+						const out = new URLSearchParams();
+						url.searchParams.getAll('overlay_sensor').forEach(function(v) { out.append('overlay_sensor', v); });
+						url.searchParams.getAll('overlay_region').forEach(function(v) { out.append('overlay_region', v); });
+						return out.toString();
+					}
+					function withOverlays(rangeQS) {
+						const ov = overlayQueryString();
+						return ov ? (rangeQS ? rangeQS + '&' + ov : ov) : rangeQS;
+					}
+					function updateURLRange(from, to) {
+						const url = new URL(window.location.href);
+						url.searchParams.delete('preset');
+						url.searchParams.set('from', String(from));
+						url.searchParams.set('to', String(to));
+						window.history.replaceState(null, '', url.toString());
+					}
+					function updateURLPreset(preset) {
+						const url = new URL(window.location.href);
+						url.searchParams.delete('from');
+						url.searchParams.delete('to');
+						url.searchParams.set('preset', preset);
+						window.history.replaceState(null, '', url.toString());
+					}
+
+					controls.querySelectorAll('.sensor-history-preset-btn').forEach(function(btn) {
+						btn.addEventListener('click', function() {
+							const preset = btn.getAttribute('data-preset');
+							if (!preset) return;
+							updateURLPreset(preset);
+							chart.refresh(withOverlays('preset=' + encodeURIComponent(preset)));
+						});
+					});
+
+					if (form) {
+						form.addEventListener('submit', function(e) {
+							e.preventDefault();
+							const from = fromInput.value;
+							const to = toInput.value;
+							if (!from || !to) return;
+							updateURLRange(from, to);
+							chart.refresh(withOverlays('from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to)));
+						});
+					}
+
+					if (overlayForm && overlaySelect) {
+						overlayForm.addEventListener('submit', function(e) {
+							e.preventDefault();
+							const val = overlaySelect.value;
+							if (!val) return;
+							const sep = val.indexOf(':');
+							if (sep <= 0) return;
+							const kind = val.slice(0, sep);
+							const id = val.slice(sep + 1);
+							const param = kind === 'region' ? 'overlay_region' : 'overlay_sensor';
+							const url = new URL(window.location.href);
+							if (!url.searchParams.getAll(param).includes(id)) {
+								url.searchParams.append(param, id);
+							}
+							window.location.href = url.toString();
+						});
+					}
+
+					chart.addEventListener('rangeselect', function(e) {
+						const from = e.detail && e.detail.from;
+						const to = e.detail && e.detail.to;
+						if (typeof from !== 'number' || typeof to !== 'number') return;
+						if (fromInput) fromInput.value = formatZoneInput(from);
+						if (toInput) toInput.value = formatZoneInput(to);
+						updateURLRange(from, to);
+						chart.refresh(withOverlays('from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to)));
+					});
+				})();
+			</script>
 		}
 	}
 }

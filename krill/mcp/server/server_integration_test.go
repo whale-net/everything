@@ -18,6 +18,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"database/sql"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -224,7 +225,9 @@ func asStructuredContent(t *testing.T, doc slice.Document) map[string]any {
 	b, err := json.Marshal(doc)
 	require.NoError(t, err)
 	var m map[string]any
-	require.NoError(t, json.Unmarshal(b, &m))
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	require.NoError(t, dec.Decode(&m))
 	return m
 }
 

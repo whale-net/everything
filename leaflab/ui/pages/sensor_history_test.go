@@ -2,223 +2,169 @@ package pages
 
 import (
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/whale-net/everything/leaflab/ui/components"
 )
 
-// --- SensorHistory (#1504: FR8, FR9, FR10, NFR1) ------------------------
+func TestSensorHistory_RendersTimeSeriesChartAndNotices(t *testing.T) {
+	chartData := components.TimeSeriesData{
+		From:     1700000000,
+		To:       1700086400,
+		TimeZone: "UTC",
+		Bucketed: true,
+		Series: []components.TimeSeries{{
+			Label: "Soil Moisture",
+			Unit:  "%",
+			Points: []components.TimeSeriesPoint{
+				{T: 1700003600, V: 42.5, Min: 40, Max: 45, Count: 5},
+			},
+		}},
+		Notices: []string{
+			"7 readings in this range were marked invalid and left out.",
+			"Bucketed into 15 minutes averages; shaded band shows lowest and highest.",
+		},
+	}
+	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, SensorHistoryOverlays{}, nil, nil))
 
-// TestSensorHistory_Capped_RendersCoverageNoticeFromCoveredRange covers
-// the Testing section's "Capped response fixture -> the coverage notice
-// renders, phrased from covered_from/covered_to, and point_cap (not a
-// literal 15000) is the source of any count shown."
-func TestSensorHistory_Capped_RendersCoverageNoticeFromCoveredRange(t *testing.T) {
-	chartData := components.ReadingChartData{
-		SensorID:        1,
-		Unit:            "%",
-		FromUnix:        0,
-		ToUnix:          30 * 24 * 3600,
-		Capped:          true,
-		CoveredFromUnix: 20 * 24 * 3600,
-		CoveredToUnix:   30 * 24 * 3600,
-		PointCap:        5000,
-		Points:          []components.ReadingPointData{{RecordedAtUnix: 25 * 24 * 3600, Value: 1}},
-	}
-	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, nil))
-
-	if !strings.Contains(body, "10 days") || !strings.Contains(body, "30 days") {
-		t.Errorf("expected the coverage notice phrased from the covered (10 day) and requested (30 day) spans, got %q", body)
-	}
-	if strings.Contains(body, "15000") || strings.Contains(body, "15,000") {
-		t.Errorf("expected no literal 15000 point cap, got %q", body)
-	}
-	if !strings.Contains(body, "5000") {
-		t.Errorf("expected the actual point_cap (5000) to be the source of any count shown, got %q", body)
-	}
-}
-
-// Exact opening tags reading_chart.templ's ReadingChart emits for each
-// notice. These are used, instead of a bare class-name substring check,
-// because reading_chart.templ's own inline <script> mirrors the same
-// class names and phrase fragments as JS string literals (for the
-// notices it re-renders on a later preset/drag-select fetch) -- a bare
-// substring check against e.g. "reading-chart-excluded-notice" or
-// "excluded" would pass even if the SSR conditional that actually gates
-// this notice were broken, since that text is unconditionally present in
-// the page's <script> block too. The exact "<div role=... class=...>"
-// tag syntax below is never written by the script (it builds elements via
-// createElement/className, not by writing this angle-bracket form), so it
-// only ever appears when ReadingChart's own if-branch rendered it.
-const (
-	coverageNoticeOpenTag = `<div role="status" class="alert alert-info py-2 reading-chart-coverage-notice">`
-	excludedNoticeOpenTag = `<div role="status" class="alert alert-warning py-2 reading-chart-excluded-notice">`
-	emptyNoticeOpenTag    = `<div role="status" class="text-base-content/60 text-sm py-2 reading-chart-empty-notice">`
-)
-
-// TestSensorHistory_ExcludedInvalid_RendersExcludedNotice covers "Invalid-
-// exclusion fixture -> the excluded-count note renders."
-func TestSensorHistory_ExcludedInvalid_RendersExcludedNotice(t *testing.T) {
-	chartData := components.ReadingChartData{
-		SensorID:             1,
-		ExcludedInvalidCount: 7,
-		Points:               []components.ReadingPointData{{RecordedAtUnix: 1, Value: 1}},
-	}
-	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, nil))
-
-	if !strings.Contains(body, excludedNoticeOpenTag) {
-		t.Errorf("expected the excluded notice's markup to render, got %q", body)
-	}
-	if !strings.Contains(body, "7 readings in this range were excluded for being marked invalid.") {
-		t.Errorf("expected the excluded-count note's exact phrasing, got %q", body)
-	}
-}
-
-// TestSensorHistory_CappedAndExcluded_BothRenderIndependently covers the
-// Testing section's "Capped and invalid together -> both notices render
-// in the same output. The independence assertion."
-func TestSensorHistory_CappedAndExcluded_BothRenderIndependently(t *testing.T) {
-	chartData := components.ReadingChartData{
-		SensorID:             1,
-		FromUnix:             0,
-		ToUnix:               30 * 24 * 3600,
-		Capped:               true,
-		CoveredFromUnix:      20 * 24 * 3600,
-		CoveredToUnix:        30 * 24 * 3600,
-		PointCap:             5000,
-		ExcludedInvalidCount: 12,
-		Points:               []components.ReadingPointData{{RecordedAtUnix: 25 * 24 * 3600, Value: 1}},
-	}
-	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, nil))
-
-	if !strings.Contains(body, coverageNoticeOpenTag) {
-		t.Errorf("expected the coverage notice's markup to render alongside the excluded notice, got %q", body)
-	}
-	if !strings.Contains(body, excludedNoticeOpenTag) {
-		t.Errorf("expected the excluded notice's markup to render alongside the coverage notice, got %q", body)
-	}
-	if !strings.Contains(body, "12 readings in this range were excluded for being marked invalid.") {
-		t.Errorf("expected the excluded count (12) in the rendered output, got %q", body)
-	}
-}
-
-// TestSensorHistory_EmptyRange_ZeroExcluded_RendersEmptyIndicator covers
-// "Zero points, zero excluded -> the empty-range indicator, page renders
-// fully, no error markup."
-func TestSensorHistory_EmptyRange_ZeroExcluded_RendersEmptyIndicator(t *testing.T) {
-	chartData := components.ReadingChartData{SensorID: 1}
-	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, nil))
-
-	if !strings.Contains(body, emptyNoticeOpenTag) {
-		t.Errorf("expected the empty-range indicator's markup, got %q", body)
-	}
-	if strings.Contains(body, "alert-error") {
-		t.Errorf("expected no page-level error styling for an empty range, got %q", body)
-	}
-}
-
-// TestSensorHistory_EmptyRange_NonZeroExcluded_ShowsBothTogether covers
-// "Zero points, non-zero excluded -> the empty indicator and the excluded
-// count together."
-func TestSensorHistory_EmptyRange_NonZeroExcluded_ShowsBothTogether(t *testing.T) {
-	chartData := components.ReadingChartData{SensorID: 1, ExcludedInvalidCount: 4}
-	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, nil))
-
-	if !strings.Contains(body, emptyNoticeOpenTag) {
-		t.Errorf("expected the empty-range indicator's markup, got %q", body)
-	}
-	if !strings.Contains(body, "All 4 readings in this range were marked invalid.") {
-		t.Errorf("expected the all-invalid explanation naming the count, got %q", body)
-	}
-}
-
-// TestSensorHistory_NoDatePickerOrPanControl guards the "Do not build a
-// free-form date/time picker... Do not build a pan control either"
-// instruction: assert the rendered output contains no date/time input
-// element and no pan control.
-func TestSensorHistory_NoDatePickerOrPanControl(t *testing.T) {
-	chartData := components.ReadingChartData{SensorID: 1, Points: []components.ReadingPointData{{RecordedAtUnix: 1, Value: 1}}}
-	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, nil))
-
-	for _, banned := range []string{`type="date"`, `type="datetime-local"`, `type="time"`, "pan-left", "pan-right", "pan-control"} {
-		if strings.Contains(body, banned) {
-			t.Errorf("expected no %q in the rendered output (no free-form picker, no pan control), got %q", banned, body)
+	for _, want := range []string{
+		`id="sensor-history-chart-1"`,
+		`data-url="/sensors/1/history/data"`,
+		"7 readings in this range were marked invalid and left out.",
+		"Bucketed into 15 minutes averages; shaded band shows lowest and highest.",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in rendered output, got %q", want, body)
 		}
 	}
 }
 
-// TestSensorHistory_NoAutoRefreshMarkup is NFR1's guard: no hx-trigger
-// polling interval, no hx-sse:connect, across every state this page can
-// render.
+func TestSensorHistory_EmptyRange_RendersEmptyIndicator(t *testing.T) {
+	chartData := components.TimeSeriesData{From: 1700000000, To: 1700086400, TimeZone: "UTC"}
+	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, SensorHistoryOverlays{}, nil, nil))
+
+	if !strings.Contains(body, "No data in this range.") {
+		t.Errorf("expected empty-range indicator, got %q", body)
+	}
+	if strings.Contains(body, "alert-error") {
+		t.Errorf("expected no alert-error for empty range, got %q", body)
+	}
+}
+
+func TestSensorHistory_UTCRangeInputsAndFourPresets(t *testing.T) {
+	chartData := components.TimeSeriesData{From: 1700000000, To: 1700086400, TimeZone: "UTC"}
+	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, SensorHistoryOverlays{}, nil, nil))
+
+	for _, want := range []string{
+		`data-preset="1h"`,
+		`data-preset="24h"`,
+		`data-preset="7d"`,
+		`data-preset="30d"`,
+		`Start (UTC)`,
+		`End (UTC)`,
+		`type="datetime-local"`,
+		`value="2023-11-14T22:13:20"`,
+		`value="2023-11-15T22:13:20"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in rendered output, got %q", want, body)
+		}
+	}
+	if got := strings.Count(body, `class="btn btn-sm sensor-history-preset-btn"`); got != 4 {
+		t.Errorf("expected 4 preset buttons, got %d", got)
+	}
+}
+
 func TestSensorHistory_NoAutoRefreshMarkup(t *testing.T) {
 	fixtures := map[string]struct {
-		chartData components.ReadingChartData
+		chartData components.TimeSeriesData
 		loadErr   error
 	}{
-		"with points": {chartData: components.ReadingChartData{SensorID: 1, Points: []components.ReadingPointData{{RecordedAtUnix: 1, Value: 1}}}},
-		"empty":       {chartData: components.ReadingChartData{SensorID: 1}},
-		"capped":      {chartData: components.ReadingChartData{SensorID: 1, Capped: true, PointCap: 5000, Points: []components.ReadingPointData{{RecordedAtUnix: 1, Value: 1}}}},
+		"with points": {chartData: components.TimeSeriesData{TimeZone: "UTC", Series: []components.TimeSeries{{Label: "S", Points: []components.TimeSeriesPoint{{T: 1, V: 1}}}}}},
+		"empty":       {chartData: components.TimeSeriesData{TimeZone: "UTC"}},
 		"load error":  {loadErr: errors.New("leaflab-api unavailable")},
 	}
 	for name, f := range fixtures {
 		t.Run(name, func(t *testing.T) {
-			body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", f.chartData, f.loadErr))
+			body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", f.chartData, SensorHistoryOverlays{}, nil, f.loadErr))
 			if strings.Contains(body, "hx-sse:connect") {
-				t.Errorf("[%s] expected no hx-sse:connect anywhere on the sensor history page (NFR1), got %q", name, body)
+				t.Errorf("[%s] expected no hx-sse:connect", name)
 			}
 			if strings.Contains(body, "hx-trigger") {
-				t.Errorf("[%s] expected no hx-trigger anywhere on the sensor history page (NFR1: no polling interval), got %q", name, body)
+				t.Errorf("[%s] expected no hx-trigger", name)
 			}
 		})
 	}
 }
 
-// TestSensorHistory_LoadError_RendersErrorState covers a real load
-// failure, distinct from the zero-points empty state.
 func TestSensorHistory_LoadError_RendersErrorState(t *testing.T) {
-	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", components.ReadingChartData{}, errors.New("leaflab-api unavailable")))
+	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", components.TimeSeriesData{}, SensorHistoryOverlays{}, nil, errors.New("leaflab-api unavailable")))
 
 	if !strings.Contains(body, "alert-error") {
-		t.Errorf("expected alert-error styling on a load failure, got %q", body)
+		t.Errorf("expected alert-error styling, got %q", body)
 	}
 	if !strings.Contains(body, "leaflab-api unavailable") {
-		t.Errorf("expected the load error's message in the rendered output, got %q", body)
-	}
-	if strings.Contains(body, "No readings in this range") {
-		t.Errorf("expected the error state, not the empty-range message, got %q", body)
+		t.Errorf("expected error message, got %q", body)
 	}
 }
 
-// TestSensorHistory_NoContext_FallsBackWithoutError covers a direct
-// navigation with no board/device/sensor-name context (FR10-style
-// non-blocking chrome): the page still renders in full.
 func TestSensorHistory_NoContext_FallsBackWithoutError(t *testing.T) {
-	body := renderPage(t, SensorHistory(layoutData(), 0, "", 7, "", components.ReadingChartData{SensorID: 7}, nil))
+	body := renderPage(t, SensorHistory(layoutData(), 0, "", 7, "", components.TimeSeriesData{TimeZone: "UTC"}, SensorHistoryOverlays{}, nil, nil))
 
 	if !strings.Contains(body, "Sensor 7") {
-		t.Errorf("expected the bare-sensor-id fallback heading, got %q", body)
+		t.Errorf("expected bare-sensor-id fallback heading, got %q", body)
 	}
 	if !strings.Contains(body, "/boards") {
-		t.Errorf("expected a fallback link to the boards list, got %q", body)
+		t.Errorf("expected fallback link to /boards, got %q", body)
 	}
 	if strings.Contains(body, "alert-error") {
-		t.Errorf("expected no error styling from missing context alone, got %q", body)
+		t.Errorf("expected no error styling from missing context, got %q", body)
 	}
 }
 
-// TestSensorHistory_ExactlyFourPresets guards FR8's "these four and no
-// others" -- the preset button set the rendered markup exposes.
-func TestSensorHistory_ExactlyFourPresets(t *testing.T) {
-	chartData := components.ReadingChartData{SensorID: 1, Points: []components.ReadingPointData{{RecordedAtUnix: 1, Value: 1}}}
-	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, nil))
+func TestSensorHistory_OverlayPickerAndChipsPreserveParams(t *testing.T) {
+	overlays := SensorHistoryOverlays{
+		SensorOptions:   []OverlayOption{{ID: 9, Label: "Bench Soil"}},
+		RegionOptions:   []OverlayOption{{ID: 4, Label: "Greenhouse"}},
+		SelectedSensors: []OverlayOption{{ID: 8, Label: "Patio Soil"}},
+		SelectedRegions: []OverlayOption{{ID: 5, Label: "Backyard"}},
+	}
+	q := url.Values{
+		"from":           {"1700000000"},
+		"to":             {"1700086400"},
+		"overlay_sensor": {"8"},
+		"overlay_region": {"5"},
+	}
+	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", components.TimeSeriesData{From: 1700000000, To: 1700086400, TimeZone: "UTC"}, overlays, q, nil))
 
-	for _, preset := range []string{`data-preset="1h"`, `data-preset="24h"`, `data-preset="7d"`, `data-preset="30d"`} {
-		if !strings.Contains(body, preset) {
-			t.Errorf("expected preset button %q, got %q", preset, body)
+	for _, want := range []string{
+		`Add series:`,
+		`<optgroup label="Other sensors">`,
+		`<option value="sensor:9">Bench Soil</option>`,
+		`<optgroup label="Location averages">`,
+		`<option value="region:4">Greenhouse</option>`,
+		`Patio Soil`,
+		`Backyard (avg)`,
+		`aria-label="Remove Patio Soil"`,
+		`aria-label="Remove Backyard"`,
+		`overlayQueryString`,
+		`withOverlays`,
+		`updateURLPreset`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in rendered output, got %q", want, body)
 		}
 	}
-	if got := strings.Count(body, `class="btn btn-sm reading-chart-preset-btn"`); got != 4 {
-		t.Errorf("expected exactly 4 preset buttons, got %d in %q", got, body)
+
+	removeSensorURL := overlayRemoveURL("/sensors/1/history", q, "overlay_sensor", 8)
+	if strings.Contains(removeSensorURL, "overlay_sensor=8") {
+		t.Errorf("expected overlay_sensor=8 removed from %q", removeSensorURL)
+	}
+	for _, keep := range []string{"from=1700000000", "to=1700086400", "overlay_region=5"} {
+		if !strings.Contains(removeSensorURL, keep) {
+			t.Errorf("expected %q preserved in %q", keep, removeSensorURL)
+		}
 	}
 }

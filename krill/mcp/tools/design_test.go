@@ -24,6 +24,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"database/sql"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -185,7 +186,9 @@ func asMap(t *testing.T, v any) map[string]any {
 	b, err := json.Marshal(v)
 	require.NoError(t, err)
 	var m map[string]any
-	require.NoError(t, json.Unmarshal(b, &m))
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	require.NoError(t, dec.Decode(&m))
 	return m
 }
 
@@ -379,8 +382,10 @@ func TestMCPDesignSurface_EndToEnd(t *testing.T) {
 
 		structured, ok := res.StructuredContent.(map[string]any)
 		require.True(t, ok)
-		appendedSeqNo, ok = structured["seq_no"].(float64)
+		seqNo, ok := structured["seq_no"].(json.Number)
 		require.True(t, ok)
+		appendedSeqNo, err = seqNo.Float64()
+		require.NoError(t, err)
 		assert.Equal(t, float64(1), appendedSeqNo, "first event on a fresh session must be seq_no 1")
 	})
 
@@ -470,10 +475,10 @@ func TestMCPDesignSurface_EndToEnd(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, designSessionID, row["id"])
 		assert.Equal(t, string(store.StageInDraft), row["stage"], "the only revision event on this session is a draft, so the derived stage is in_draft")
-		assert.Equal(t, float64(1), row["open_blocking_questions"], "q1 was opened blocking by the append round above")
-		assert.Equal(t, float64(0), row["open_non_blocking_questions"])
-		assert.Equal(t, float64(1), structured["open_blocking_question_count"])
-		assert.Equal(t, float64(1), structured["sessions_holding_open_blocking"])
+		assert.Equal(t, json.Number("1"), row["open_blocking_questions"], "q1 was opened blocking by the append round above")
+		assert.Equal(t, json.Number("0"), row["open_non_blocking_questions"])
+		assert.Equal(t, json.Number("1"), structured["open_blocking_question_count"])
+		assert.Equal(t, json.Number("1"), structured["sessions_holding_open_blocking"])
 	})
 
 	t.Run("list_product_design_sessions on an unknown product is a tool error, not an empty listing", func(t *testing.T) {
