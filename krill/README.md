@@ -353,7 +353,8 @@ Operator / Requirement Contributor / Agent), never individual identity:
 - agent callers via the `//libs/go/whagent` verifier -- resolves to
   `PersonaAgent` unconditionally.
 
-These tokens work on the original mounts only; `/mcp` takes neither (see
+Both doors also exist at `/mcp`, but there a token must name the exact URL
+requested, so a token for the original mounts does not work there (see
 "Filtered MCP endpoint" below).
 
 See `ARCHITECTURE.md` "The MCP spec surface" for the full design.
@@ -428,11 +429,18 @@ tool in it needs a krill session. An invalid filter gets 400 naming the invalid
 part.
 
 **Tokens.** `/mcp` accepts only a token bound to the exact URL requested,
-filters included. A token from `POST /credentials`, one issued for the original
-mounts, and a whagent-net token are all refused with 401.
+filters included. A token from `POST /credentials` and one issued for the
+original mounts are refused with 401.
 
-**Sign-in for `/mcp` is not switched on yet**, so no accepted token can be
-issued and every call gets 401. Keep using the original mounts.
+**Agents.** A whagent-net token is accepted when its one audience is the
+requested `/mcp` URL. whagent-net uses the tool server's configured URL as the
+audience, so configure the full `/mcp` URL there, filters included. Slug order
+and percent-encoding do not matter. A token for the base address or for another
+filter gets 401. An agent may call the same tools it can on the original mounts,
+narrowed by the filter.
+
+**Sign-in for `/mcp` is not switched on yet**, so people cannot get an accepted
+token and their calls get 401. Keep using the original mounts.
 
 See `ARCHITECTURE.md` "The filtered `/mcp` endpoint" for the full design.
 

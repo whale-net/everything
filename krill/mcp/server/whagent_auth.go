@@ -96,21 +96,33 @@ func isWhagentShapedToken(token string) bool {
 // "" when the payload does not decode. It is used only to pick which
 // verifier sees the token -- never to grant access.
 func peekIssuer(token string) string {
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return ""
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return ""
-	}
 	var claims struct {
 		Iss string `json:"iss"`
 	}
-	if err := json.Unmarshal(payload, &claims); err != nil {
+	if !peekPayload(token, &claims) {
 		return ""
 	}
 	return claims.Iss
+}
+
+// peekSoleAudience returns the unverified `aud` of a JWT that has exactly one.
+// It decodes the same type Verifier does, so both read the same audience.
+func peekSoleAudience(token string) (string, bool) {
+	var claim whagent.Claim
+	if !peekPayload(token, &claim) || len(claim.Audience) != 1 {
+		return "", false
+	}
+	return claim.Audience[0], true
+}
+
+// peekPayload decodes a JWT's payload into v without verifying anything.
+func peekPayload(token string, v any) bool {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	return err == nil && json.Unmarshal(payload, v) == nil
 }
 
 // bearerToken extracts the raw bearer token from r's Authorization header

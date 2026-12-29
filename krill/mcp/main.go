@@ -84,8 +84,8 @@ type config struct {
 	// MCPPublicURL is this instance's own externally reachable URL
 	// (KRILL_MCP_PUBLIC_URL) -- passed as
 	// server.ResourceMetadataConfig.Resource, as the audience every
-	// whagent Claim this instance verifies must carry, and as the base of
-	// every URL a /mcp token is bound to.
+	// whagent Claim presented at the original mounts must carry, and as the
+	// base of every URL a /mcp token is bound to.
 	MCPPublicURL string
 
 	// OAuthIssuer is the auth front door's OAuth2 authorization
@@ -196,8 +196,9 @@ func run() error {
 	// back to the auth-only handler, exactly mirroring
 	// audience_score_system/mcp/main.go's own FR12(a) fallback.
 	var handler http.Handler
+	var whagentVerifier *whagent.Verifier // nil when not configured
 	if cfg.WhagentJWKSURL != "" && cfg.WhagentIssuer != "" {
-		whagentVerifier, err := whagent.NewVerifier(ctx, cfg.WhagentJWKSURL, cfg.WhagentIssuer)
+		whagentVerifier, err = whagent.NewVerifier(ctx, cfg.WhagentJWKSURL, cfg.WhagentIssuer)
 		if err != nil {
 			return fmt.Errorf("whagent verifier: %w", err)
 		}
@@ -215,7 +216,9 @@ func run() error {
 	}
 
 	catalog := tools.NewCatalog(entities, sessions, assembler, querier)
-	handler = server.WithEndpoint(handler, newEndpointConfig(ctx, cfg, pool, catalog, logger))
+	endpoint := newEndpointConfig(ctx, cfg, pool, catalog, logger)
+	endpoint.Whagent, endpoint.WhagentIssuer = whagentVerifier, cfg.WhagentIssuer
+	handler = server.WithEndpoint(handler, endpoint)
 
 	httpServer := newHTTPServer(cfg.MCPAddr, handler)
 
@@ -241,13 +244,13 @@ func run() error {
 	return nil
 }
 
-// newEndpointConfig wires the filtered /mcp endpoint. Without the bound-token
-// table or a usable public URL the endpoint still exists but refuses every
-// token.
+// newEndpointConfig wires the filtered /mcp endpoint, except for its whagent
+// door. Without the bound-token table the endpoint refuses every sign-in
+// token, and without a usable public URL it refuses every token.
 func newEndpointConfig(ctx context.Context, cfg config, pool *pgxpool.Pool, catalog *tools.Catalog, logger *slog.Logger) server.EndpointConfig {
 	credentials, err := auth.NewBoundCredentialStore(ctx, auth.BoundStoreConfig{Pool: pool})
 	if err != nil {
-		logger.Warn("bound credential store unavailable; /mcp will reject every token until its migration is applied", "error", err)
+		logger.Warn("bound credential store unavailable; /mcp will reject every sign-in token until its migration is applied", "error", err)
 	}
 	urls, err := mcpurl.New(cfg.MCPPublicURL)
 	if err != nil {

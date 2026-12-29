@@ -71,6 +71,7 @@ func (c *Catalog) Server(f mcpurl.Filter) *mcp.Server {
 
 func (c *Catalog) build(f mcpurl.Filter) *mcp.Server {
 	srv := server.New()
+	srv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
 	reg, deps := server.NewRegistry(srv), c.full
 	if f.ReadOnly() {
 		reg, deps = server.NewReadOnlyRegistry(srv), c.readOnly
