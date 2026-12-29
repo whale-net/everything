@@ -114,6 +114,49 @@ func TestParseDashboardRangeRFC3339AndErrors(t *testing.T) {
 	}
 }
 
+func TestParseDashboardRangeUnixAbsolute(t *testing.T) {
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	req := httptest.NewRequest("GET", "/regions/9/dashboard?from=1700000000&to=1700086400&type=humidity", nil)
+
+	got, err := ParseDashboardRange(req, time.UTC, now)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.NeedsRedirect {
+		t.Errorf("expected NeedsRedirect=false for Unix timestamps")
+	}
+	if got.From.Unix() != 1700000000 || got.To.Unix() != 1700086400 {
+		t.Fatalf("got [%d, %d), want [1700000000, 1700086400)", got.From.Unix(), got.To.Unix())
+	}
+	if !strings.Contains(got.CanonicalURL, "type=humidity") {
+		t.Errorf("expected extra query param preserved: %s", got.CanonicalURL)
+	}
+}
+
+func TestFetchAllSeriesPropagatesError(t *testing.T) {
+	wantErr := fmt.Errorf("backend unavailable")
+	client := &fakePagedReadingsClient{
+		failErr: wantErr,
+	}
+	if _, err := FetchAllSeries(context.Background(), client, &leaflabapipb.QueryReadingsRequest{}); err == nil {
+		t.Fatal("expected error from QueryReadings to propagate")
+	}
+}
+
+func TestFormatSeriesLabelFallbacks(t *testing.T) {
+	idOnly := &leaflabapipb.ReadingSeries{SensorId: 7, BoardId: 3}
+	if got := FormatSeriesLabel(idOnly); got != "Sensor 7 · Board 3" {
+		t.Errorf("id fallback label = %q, want %q", got, "Sensor 7 · Board 3")
+	}
+	labelOnly := &leaflabapipb.ReadingSeries{Label: "Custom"}
+	if got := FormatSeriesLabel(labelOnly); got != "Custom" {
+		t.Errorf("label fallback = %q, want Custom", got)
+	}
+	if got := FormatSeriesLabel(nil); got != "" {
+		t.Errorf("nil series label = %q, want empty", got)
+	}
+}
+
 type fakePagedReadingsClient struct {
 	pages   map[string]*leaflabapipb.QueryReadingsResponse
 	calls   []*leaflabapipb.QueryReadingsRequest
