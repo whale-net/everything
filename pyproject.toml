@@ -15,6 +15,7 @@ dependencies = [
     "gunicorn",
     # OIDC login (fcm's Slack->Keycloak link web endpoint) and Starlette session signing
     "authlib",
+    "cryptography",
     "itsdangerous",
     
     # Database and ORM
