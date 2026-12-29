@@ -283,6 +283,7 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/boards", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoards)))
 	// handleBoardDetail (#1503: FR6, FR7) -- every sensor on one board.
 	mux.HandleFunc("/boards/{board_id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoardDetail)))
+	mux.HandleFunc("GET /boards/{board_id}/dashboard", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoardDashboard)))
 	// handleRenameBoard (#1767: FR3) -- owner-only inline board rename,
 	// re-renders the "#board-header" fragment via HTMX.
 	mux.HandleFunc("POST /enrolment-codes", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateEnrolmentCode)))
@@ -331,9 +332,12 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /settings/time-zone", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetUserTimeZone)))
 	mux.HandleFunc("/regions", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRegions)))
 	mux.HandleFunc("/regions/{region_id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRegionDetail)))
+	mux.HandleFunc("GET /regions/{region_id}/dashboard", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleLocationDashboard)))
 	mux.HandleFunc("POST /regions/create", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateRegion)))
 	mux.HandleFunc("POST /regions/{region_id}/rename", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRenameRegion)))
 	mux.HandleFunc("POST /regions/{region_id}/reparent", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleReparentRegion)))
+	mux.HandleFunc("GET /dashboards/types", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorTypePicker)))
+	mux.HandleFunc("GET /dashboards/types/{sensor_type}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorTypeDashboard)))
 }
 
 func (app *App) handleHealth(w http.ResponseWriter, r *http.Request) {

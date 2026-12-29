@@ -98,6 +98,13 @@ type fakeLeafLabAPIClient struct {
 	setTimeZoneResp  *leaflabapipb.SetUserTimeZoneResponse
 	setTimeZoneErr   error
 	setTimeZoneReqs  []*leaflabapipb.SetUserTimeZoneRequest
+
+	// -- M9-8: sensor-type dashboard fixtures --
+	listSensorTypesResp *leaflabapipb.ListSensorTypesResponse
+	listSensorTypesErr  error
+	listSensorsResp     *leaflabapipb.ListSensorsResponse
+	listSensorsErr      error
+	listSensorsReqs     []*leaflabapipb.ListSensorsRequest
 }
 
 func (f *fakeLeafLabAPIClient) ListBoardsWithState(ctx context.Context, in *leaflabapipb.ListBoardsWithStateRequest, opts ...grpc.CallOption) (*leaflabapipb.ListBoardsWithStateResponse, error) {
@@ -112,6 +119,27 @@ func (f *fakeLeafLabAPIClient) GetBoardDetail(ctx context.Context, in *leaflabap
 		return nil, f.boardDetailErr
 	}
 	return f.boardDetailResp, nil
+}
+
+func (f *fakeLeafLabAPIClient) ListSensorTypes(ctx context.Context, in *leaflabapipb.ListSensorTypesRequest, opts ...grpc.CallOption) (*leaflabapipb.ListSensorTypesResponse, error) {
+	if f.listSensorTypesErr != nil {
+		return nil, f.listSensorTypesErr
+	}
+	if f.listSensorTypesResp != nil {
+		return f.listSensorTypesResp, nil
+	}
+	return &leaflabapipb.ListSensorTypesResponse{}, nil
+}
+
+func (f *fakeLeafLabAPIClient) ListSensors(ctx context.Context, in *leaflabapipb.ListSensorsRequest, opts ...grpc.CallOption) (*leaflabapipb.ListSensorsResponse, error) {
+	f.listSensorsReqs = append(f.listSensorsReqs, in)
+	if f.listSensorsErr != nil {
+		return nil, f.listSensorsErr
+	}
+	if f.listSensorsResp != nil {
+		return f.listSensorsResp, nil
+	}
+	return &leaflabapipb.ListSensorsResponse{}, nil
 }
 
 func (f *fakeLeafLabAPIClient) QueryReadings(ctx context.Context, in *leaflabapipb.QueryReadingsRequest, opts ...grpc.CallOption) (*leaflabapipb.QueryReadingsResponse, error) {

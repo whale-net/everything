@@ -37,7 +37,10 @@ go_test(
     name = "schema_integration_test",
     size = "large",
     timeout = "long",
-    srcs = ["schema_integration_test.go"],
+    srcs = [
+        "mcp_sign_in_integration_test.go",
+        "schema_integration_test.go",
+    ],
     gotags = ["integration"],
     tags = [
         "external",
@@ -49,6 +52,7 @@ go_test(
     ],
     deps = [
         ":schema",
+        "//libs/go/auth",
         "//libs/go/dbtest",
         "//libs/go/migrate",
         "@com_github_google_uuid//:uuid",

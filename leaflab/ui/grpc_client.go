@@ -286,3 +286,25 @@ func (c *LeafLabClient) SetUserTimeZone(ctx context.Context, timeZone string) (*
 	}
 	return resp, nil
 }
+
+// ListSensorTypes lists distinct sensor type names visible to the calling user.
+func (c *LeafLabClient) ListSensorTypes(ctx context.Context) (*leaflabapipb.ListSensorTypesResponse, error) {
+	resp, err := c.api.ListSensorTypes(ctx, &leaflabapipb.ListSensorTypesRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list sensor types: %w", err)
+	}
+	return resp, nil
+}
+
+// ListSensors lists current sensors visible to the calling user matching the
+// optional region, board, or sensor type filter.
+func (c *LeafLabClient) ListSensors(ctx context.Context, req *leaflabapipb.ListSensorsRequest) (*leaflabapipb.ListSensorsResponse, error) {
+	if req == nil {
+		req = &leaflabapipb.ListSensorsRequest{}
+	}
+	resp, err := c.api.ListSensors(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list sensors: %w", err)
+	}
+	return resp, nil
+}

@@ -58,6 +58,12 @@ issues one yet.
   `mcp_auth_code`. The down migration drops the bound tables without copying
   their rows: rolling back may end a bound token, never unbind it.
 
-The same migration adds a nullable `mcp_credential.origin`, in which `krill/ui`
+Migration `mcp_sign_in` adds `mcp_sign_in` and `mcp_renewal_token` for
+sign-ins that renew their access tokens. No krill binary uses them yet. Access
+tokens stay in `mcp_bound_credential`, where a deployed `mcp` already honours
+expiry and revocation. A renewal token must never be written there or to
+`mcp_credential`, where it would work as a bearer token.
+
+Migration 040 also adds a nullable `mcp_credential.origin`, in which `krill/ui`
 records how a credential was created; NULL means unknown. `krill/ui` also lists
 and revokes bound credentials on its credentials page (`krill/ui/README.md`).
