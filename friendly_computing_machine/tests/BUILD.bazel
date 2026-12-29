@@ -405,6 +405,20 @@ py_test(
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )
 
+# Ping group create/soft-delete: DAL, menu handlers, and the ping_group migration.
+py_test(
+    name = "test_ping_group",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_group_dal.py",
+        "ping/test_ping_group_menu.py",
+        "ping/test_ping_group_migration.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
 # Slack reaction migration: chains after the control-plane head, round-trips.
 py_test(
     name = "test_slack_reaction_migration",
