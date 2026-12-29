@@ -42,6 +42,8 @@ _VALUE = "value"
 DEFAULT_DURATION_MINUTES = 10
 MIN_DURATION_MINUTES = 1
 MAX_DURATION_MINUTES = 120
+# Slack rejects a multi_static_select with more than 100 options.
+MAX_TAG_OPTIONS = 100
 USAGE = (
     "Usage: /queue or /queue <N>m, for example /queue 30m. "
     "Duration is 1-120 minutes; the default is 10 minutes."
@@ -86,6 +88,13 @@ def build_queue_tag_modal(groups, channel_id, team_id, duration_minutes):
         }
     ]
     if groups:
+        if len(groups) > MAX_TAG_OPTIONS:
+            logger.warning(
+                "ping group dropdown truncated to %s of %s groups",
+                MAX_TAG_OPTIONS,
+                len(groups),
+            )
+            groups = groups[:MAX_TAG_OPTIONS]
         blocks.append(
             {
                 "type": "input",
