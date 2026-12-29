@@ -135,6 +135,13 @@ type App struct {
 	// grantConsent handles the one-time Keycloak consent callback when the
 	// dedicated grant client is configured (GRANT_OIDC_CLIENT_ID / grantflow).
 	grantConsent *grantflow.Consent
+	// exportExchanger exchanges a verified named/self-serve credential's
+	// subject for a read-only grant-client JWT used by GET /api/v1/export.
+	exportExchanger exportTokenExchanger
+	// exportClientOverride and exportAudit allow unit tests to inject fakes
+	// for GET /api/v1/export without a live gRPC server or Postgres pool.
+	exportClientOverride exportReadingsClient
+	exportAudit          exportAuditRecorder
 }
 
 // NewApp creates a new application instance.
@@ -191,6 +198,7 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 	}
 
 	var grantConsent *grantflow.Consent
+	var exportExchanger exportTokenExchanger
 	if config.GrantClientID != "" || config.GrantClientSecret != "" || config.GrantRedirectURI != "" || config.GrantEncryptionKey != "" {
 		grantComponents, err := grantflow.Build(ctx, grantflow.Config{
 			Issuer:              config.OIDCIssuer,
@@ -216,6 +224,18 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 			Logger:         logger,
 			ResumePrefixes: []string{"/agents"},
 		}
+		if config.OIDCIssuer != "" {
+			verifierAudience := getEnv("GRPC_OIDC_CLIENT_ID", config.GrantClientID)
+			verifier, err := grpcauth.NewOIDCVerifier(ctx, config.OIDCIssuer, verifierAudience)
+			if err != nil {
+				return nil, fmt.Errorf("failed to initialize export token verifier: %w", err)
+			}
+			exportExchanger = grantflow.Exchanger{
+				Source:   grantComponents.Source,
+				Grant:    grantflow.DefaultGrant,
+				Verifier: verifier,
+			}
+		}
 	}
 
 	auth, err := htmxauth.NewAuthenticatorWithDB(ctx, authConfig, store)
@@ -233,15 +253,17 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 	}
 
 	return &App{
-		config:      config,
-		auth:        auth,
-		api:         api,
-		userAuthOpt: userAuthOpt,
-		sessionMgr:  store,
-		pool:        pool,
-		logger:       logger,
-		apiTokens:    apiTokens,
-		grantConsent: grantConsent,
+		config:          config,
+		auth:            auth,
+		api:             api,
+		userAuthOpt:     userAuthOpt,
+		sessionMgr:      store,
+		pool:            pool,
+		logger:          logger,
+		apiTokens:       apiTokens,
+		grantConsent:    grantConsent,
+		exportExchanger: exportExchanger,
+		exportAudit:     pgExportAuditRecorder{pool: pool},
 	}, nil
 }
 
@@ -325,6 +347,7 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	// Public routes — must sit outside the auth wrapper, or the sign-in
 	// page itself would redirect to sign-in.
 	mux.HandleFunc("/health", app.handleHealth)
+	mux.HandleFunc("GET /api/v1/export", app.handleExport)
 	mux.HandleFunc("/auth/login", app.auth.HandleLogin)
 	// handleAuthCallback wraps htmxauth's HandleCallback with the FR2
 	// leaflab_user upsert-on-sign-in — see handlers_auth.go.
