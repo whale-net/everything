@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/whale-net/everything/krill/mcpurl"
 	"github.com/whale-net/everything/krill/migrate/schema"
 	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/dbtest"
@@ -68,6 +69,9 @@ func startCredentialsWorld(t *testing.T, pool *pgxpool.Pool) credentialsWorld {
 	app.credentials = credentials
 	app.boundCredentials = newBoundCredentials(ctx, pool)
 	app.signIns = newSignIns(ctx, pool)
+	urls, err := mcpurl.New(itMCPURL)
+	require.NoError(t, err)
+	app.mcpURLs = urls
 
 	mux := http.NewServeMux()
 	provider.Mount(mux)
@@ -167,31 +171,38 @@ func (w credentialsWorld) signIn(t *testing.T, resource string) string {
 	return issued.AccessToken
 }
 
-// A sign-in naming the base address is unbound. Filtered /mcp sign-ins are
-// bound, see TestCredentials_SignInToFilteredURLIsBound.
-func TestCredentials_EveryWayOfMintingIsRecordedAndUnbound(t *testing.T) {
+// Every way of minting lands in the right table with its origin. A sign-in to
+// the base address and a store-named credential are unbound; the page and the
+// self-serve API create only URL-bound credentials.
+func TestCredentials_EveryWayOfMintingIsRecorded(t *testing.T) {
 	pool, runner := newCredentialsDB(t)
 	require.NoError(t, runner.Up())
 	w := startCredentialsWorld(t, pool)
+	ctx := auth.WithPersona(t.Context(), "swarm_operator")
 
 	token := w.signIn(t, itMCPURL)
 	_, cred, err := w.app.credentials.Verify(t.Context(), token)
 	require.NoError(t, err)
 	assert.Equal(t, auth.OriginSignIn, cred.Origin)
-	require.Equal(t, http.StatusOK, w.postForm(credentialsMintPath, url.Values{"name": {"ci runner"}}).Code)
-	require.Less(t, w.postForm("/credentials", nil).Code, 300)
+	_, _, err = w.app.credentials.MintNamed(ctx, w.identity(t), "ci runner")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, w.postForm(credentialsMintPath, url.Values{
+		"name": {"page runner"}, "tools": {"some"}, "tool_set": {"spec"}, "readonly": {"1"},
+	}).Code)
+	require.Equal(t, http.StatusCreated, w.postForm("/credentials", url.Values{"resource": {itFilteredURL}}).Code)
 
 	assert.Equal(t, 1, w.count(t, `SELECT count(*) FROM mcp_credential WHERE origin = 'sign_in' AND name IS NULL`))
 	assert.Equal(t, 1, w.count(t, `SELECT count(*) FROM mcp_credential WHERE origin = 'named' AND name = 'ci runner'`))
-	assert.Equal(t, 1, w.count(t, `SELECT count(*) FROM mcp_credential WHERE origin = 'self_serve' AND name IS NULL`))
-	assert.Zero(t, w.count(t, `SELECT count(*) FROM mcp_bound_credential`))
+	assert.Equal(t, 1, w.count(t, `SELECT count(*) FROM mcp_bound_credential WHERE origin = 'named' AND name = 'page runner' AND resource = '`+itFilteredURL+`'`))
+	assert.Equal(t, 1, w.count(t, `SELECT count(*) FROM mcp_bound_credential WHERE origin = 'self_serve' AND name IS NULL AND resource = '`+itFilteredURL+`'`))
+	assert.Equal(t, 2, w.count(t, `SELECT count(*) FROM mcp_bound_credential`))
 	assert.Zero(t, w.count(t, `SELECT count(*) FROM mcp_bound_auth_code`))
 
 	body := w.page(t)
-	for _, name := range []string{"Sign-in", "ci runner", "Unnamed"} {
+	for _, name := range []string{"Sign-in", "ci runner", "page runner", "Unnamed"} {
 		assert.Contains(t, body, ">"+name+"</td>")
 	}
-	assert.Equal(t, 3, strings.Count(body, `data-krill="credential-unbound"`))
+	assert.Equal(t, 2, strings.Count(body, `data-krill="credential-unbound"`))
 }
 
 // A sign-in naming a filtered /mcp URL issues a token bound to that URL and
@@ -241,15 +252,29 @@ func TestCredentials_RevokingABoundRowRefusesItsTokenAtOnce(t *testing.T) {
 }
 
 // A replica that starts before the migration must keep sign-in and the page
-// working, and must show bound rows once the table exists.
+// working, and must show bound rows once the table exists. With no bound table,
+// a URL-bound creation fails cleanly and never yields an unbound token.
 func TestCredentials_StartingBeforeTheMigration(t *testing.T) {
 	pool, runner := newCredentialsDB(t)
 	require.NoError(t, runner.Migrate(beforeBoundCredentials))
 	w := startCredentialsWorld(t, pool)
+	ctx := auth.WithPersona(t.Context(), "swarm_operator")
 
 	_, _, err := w.app.credentials.Verify(t.Context(), w.signIn(t, itMCPURL))
 	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, w.postForm(credentialsMintPath, url.Values{"name": {"ci runner"}}).Code)
+	plainBefore := w.count(t, `SELECT count(*) FROM mcp_credential`)
+
+	page := w.postForm(credentialsMintPath, url.Values{"name": {"ci runner"}, "tools": {"all"}})
+	require.Equal(t, http.StatusOK, page.Code)
+	assert.NotContains(t, page.Body.String(), "credentials-new-token-value", "no token is shown")
+	assert.Contains(t, page.Body.String(), "Could not create the credential.")
+	api := w.postForm("/credentials", url.Values{"resource": {itFilteredURL}})
+	assert.NotEqual(t, http.StatusCreated, api.Code)
+	assert.NotContains(t, api.Body.String(), `"token"`)
+	assert.Equal(t, plainBefore, w.count(t, `SELECT count(*) FROM mcp_credential`), "the refused creations store nothing")
+
+	_, _, err = w.app.credentials.MintNamed(ctx, w.identity(t), "ci runner")
+	require.NoError(t, err)
 	body := w.page(t)
 	assert.Contains(t, body, ">Sign-in</td>")
 	assert.Contains(t, body, ">ci runner</td>")
@@ -258,7 +283,7 @@ func TestCredentials_StartingBeforeTheMigration(t *testing.T) {
 	require.NoError(t, runner.Up())
 	bound, err := auth.NewBoundCredentialStore(t.Context(), auth.BoundStoreConfig{Pool: pool})
 	require.NoError(t, err)
-	_, cred, err := bound.MintBound(auth.WithPersona(t.Context(), "swarm_operator"), w.identity(t), itMCPURL+"/mcp")
+	_, cred, err := bound.MintBound(ctx, w.identity(t), itMCPURL+"/mcp")
 	require.NoError(t, err)
 
 	w.signIn(t, itMCPURL)

@@ -484,6 +484,7 @@ go_test(
         "requires-network",
     ],
     deps = [
+        "//krill/mcpurl",
         "//krill/migrate/schema",
         "//libs/go/auth",
         "//libs/go/dbtest",

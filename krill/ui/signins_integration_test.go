@@ -7,8 +7,6 @@
 package main
 
 import (
-	"net/http"
-	"net/url"
 	"strings"
 	"testing"
 
@@ -212,7 +210,8 @@ func TestSignInsIntegration_PageListsCredentialsWithSignInTablesMissing(t *testi
 	require.NoError(t, err)
 	_, hand, err := bound.MintBound(ctx, identity, itMCPURL+"/mcp")
 	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, w.postForm(credentialsMintPath, url.Values{"name": {"ci runner"}}).Code)
+	_, _, err = w.app.credentials.MintNamed(ctx, identity, "ci runner")
+	require.NoError(t, err)
 	require.Equal(t, 0, w.count(t, `SELECT count(*) FROM information_schema.tables WHERE table_name = 'mcp_sign_in'`))
 
 	ids, err := w.app.signIns.AccessTokenIDs(t.Context(), identity)

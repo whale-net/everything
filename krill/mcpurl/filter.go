@@ -65,16 +65,20 @@ func (f Filter) Query() string {
 }
 
 // FilterFor builds the filter for a chosen set of tool sets and read-only
-// mode. No personas means every tool. It refuses an unknown or repeated slug.
+// mode. No personas means every tool. Each element must be exactly one of the
+// known slugs; anything else, including text that would split into more
+// parameters, is refused and no filter is returned.
 func FilterFor(personas []string, readOnly bool) (Filter, error) {
-	var parts []string
-	if readOnly {
-		parts = append(parts, paramMode+"="+modeReadOnly)
+	var f Filter
+	f.readOnly = readOnly
+	for _, slug := range personas {
+		i := slices.Index(slugs, slug)
+		if i < 0 {
+			return Filter{}, fmt.Errorf("unknown persona %q", slug)
+		}
+		f.personas |= 1 << i
 	}
-	if len(personas) > 0 {
-		parts = append(parts, paramPersonas+"="+strings.Join(personas, ","))
-	}
-	return ParseFilter(strings.Join(parts, "&"))
+	return f, nil
 }
 
 // ParseFilter parses the raw query of a /mcp URL. An invalid query returns an
