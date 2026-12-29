@@ -1,0 +1,154 @@
+package pages
+
+import (
+	"fmt"
+	"time"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
+)
+
+// PeriodFigures renders the whole-period summary card for a location or
+// board over the last 7 days, verbatim from QueryReadingsResponse.
+templ PeriodFigures(resp *leaflabapipb.QueryReadingsResponse, loadErr error) {
+	<div class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+		<div class="card-body py-4">
+			<h2 class="card-title text-base">Last 7 days</h2>
+			if loadErr != nil {
+				<div role="alert" class="alert alert-error text-sm">
+					<span>Failed to load 7-day figures from leaflab-api: { loadErr.Error() }</span>
+				</div>
+			} else {
+				{{ loc, tzLabel := periodFiguresLocation(resp.GetTimeZone()) }}
+				if resp.GetFrom() != nil || resp.GetTo() != nil {
+					<p class="text-xs text-base-content/60">
+						{ formatPeriodTime(resp.GetFrom(), loc) } to { formatPeriodTime(resp.GetTo(), loc) } ({ tzLabel })
+					</p>
+				}
+				if resp.GetExcludedInvalidCount() > 0 {
+					<p class="text-xs text-base-content/70">{ formatExcludedInvalidNote(resp.GetExcludedInvalidCount()) }</p>
+				}
+				if resp.GetPlacementInferred() {
+					<p class="text-xs text-base-content/70">Some sensor placements are inferred from before location history began.</p>
+				}
+				if resp.GetKeptApart() {
+					<p class="text-xs text-base-content/70">Different sensor types and units are not averaged together.</p>
+				}
+				if !periodFiguresHasData(resp) {
+					<p class="text-sm text-base-content/60">No data in the last 7 days</p>
+				} else {
+					<div class="overflow-x-auto">
+						<table class="table table-sm">
+							<thead>
+								<tr>
+									<th>Series</th>
+									<th>Average</th>
+									<th>Highest</th>
+									<th>Lowest</th>
+								</tr>
+							</thead>
+							<tbody>
+								for _, s := range resp.GetSeries() {
+									if len(s.GetPoints()) > 0 {
+										{{ p := s.GetPoints()[0] }}
+										<tr>
+											<td class="font-medium">{ periodFiguresSeriesHeading(s) }</td>
+											<td>
+												<div class="flex flex-col">
+													<span>{ formatFigureValue(p.GetAverage(), s.GetUnit()) }</span>
+													<span class="text-xs text-base-content/60">{ pluralizeSensors(p.GetSensorCount()) }</span>
+												</div>
+											</td>
+											<td>
+												<div class="flex flex-col">
+													<span>{ formatFigureValue(p.GetMax(), s.GetUnit()) }</span>
+													<span class="text-xs text-base-content/60">{ periodFiguresSensorLabel(p.GetMaxSensorLabel(), p.GetMaxSensorId()) } · { formatPeriodTime(p.GetMaxTime(), loc) }</span>
+												</div>
+											</td>
+											<td>
+												<div class="flex flex-col">
+													<span>{ formatFigureValue(p.GetMin(), s.GetUnit()) }</span>
+													<span class="text-xs text-base-content/60">{ periodFiguresSensorLabel(p.GetMinSensorLabel(), p.GetMinSensorId()) } · { formatPeriodTime(p.GetMinTime(), loc) }</span>
+												</div>
+											</td>
+										</tr>
+									}
+								}
+							</tbody>
+						</table>
+					</div>
+				}
+			}
+		</div>
+	</div>
+}
+
+func periodFiguresLocation(tz string) (*time.Location, string) {
+	if tz == "" {
+		return time.UTC, "UTC"
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return time.UTC, "UTC"
+	}
+	return loc, tz
+}
+
+func formatPeriodTime(ts *timestamppb.Timestamp, loc *time.Location) string {
+	if ts == nil {
+		return "—"
+	}
+	return ts.AsTime().In(loc).Format("2006-01-02 15:04")
+}
+
+func formatFigureValue(v float64, unit string) string {
+	if unit == "" {
+		return fmt.Sprintf("%g", v)
+	}
+	return fmt.Sprintf("%g %s", v, unit)
+}
+
+func periodFiguresHasData(resp *leaflabapipb.QueryReadingsResponse) bool {
+	for _, s := range resp.GetSeries() {
+		if len(s.GetPoints()) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func periodFiguresSeriesHeading(s *leaflabapipb.ReadingSeries) string {
+	name := s.GetSensorType()
+	if name == "" {
+		name = s.GetLabel()
+	}
+	if s.GetUnit() == "" {
+		return name
+	}
+	return fmt.Sprintf("%s (%s)", name, s.GetUnit())
+}
+
+func periodFiguresSensorLabel(label string, sensorID int64) string {
+	if label != "" {
+		return label
+	}
+	if sensorID != 0 {
+		return fmt.Sprintf("Sensor %d", sensorID)
+	}
+	return "—"
+}
+
+func pluralizeSensors(n uint32) string {
+	if n == 1 {
+		return "1 sensor"
+	}
+	return fmt.Sprintf("%d sensors", n)
+}
+
+func formatExcludedInvalidNote(n uint32) string {
+	if n == 1 {
+		return "1 invalid reading was excluded."
+	}
+	return fmt.Sprintf("%d invalid readings were excluded.", n)
+}

@@ -11,6 +11,7 @@ templ_library(
         "//leaflab/ui/components",
         "//libs/go/htmxauth",
         "//libs/go/htmxui",
+        "@org_golang_google_protobuf//types/known/timestamppb",
     ],
 )
 
@@ -30,6 +31,7 @@ go_test(
         "board_detail_test.go",
         "boards_test.go",
         "helpers_test.go",
+        "period_figures_test.go",
         "sensor_history_test.go",
     ],
     embed = [":pages"],

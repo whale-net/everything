@@ -70,7 +70,7 @@ type BoardRegionNudge struct {
 // render test guarding it. (The hx-post forms below swap fragments in
 // response to explicit user submissions -- the same mechanism the rename
 // controls already use -- not a live-refresh mechanism.)
-templ BoardDetail(data components.LayoutData, resp *leaflabapipb.GetBoardDetailResponse, loadErr error, regionErr string, regionNudge *BoardRegionNudge, allRegions []*leaflabapipb.RegionTreeNode) {
+templ BoardDetail(data components.LayoutData, resp *leaflabapipb.GetBoardDetailResponse, loadErr error, regionErr string, regionNudge *BoardRegionNudge, allRegions []*leaflabapipb.RegionTreeNode, figures *leaflabapipb.QueryReadingsResponse, figuresErr error) {
 	@components.Layout(data) {
 		@BoardHeader(resp.GetBoardId(), resp.GetDeviceId(), resp.GetBoardName(), resp.GetOwnedByCaller(), "")
 		<div class="mb-4">@boardOwnerCell(resp.GetBoardId(), resp.GetOwnedByCaller(), resp.GetOwner())</div>
@@ -85,6 +85,9 @@ templ BoardDetail(data components.LayoutData, resp *leaflabapipb.GetBoardDetailR
 			</div>
 		}
 		@BoardRegionCard(resp.GetBoardId(), resp.GetOwnedByCaller(), boardDetailRecordedRegionID(resp), resp.GetRecordedRegionName(), allRegions, regionNudge, regionErr)
+		if loadErr == nil {
+			@PeriodFigures(figures, figuresErr)
+		}
 		if loadErr != nil {
 			<div role="alert" class="alert alert-error shadow-md">
 				<span>Failed to load board detail from leaflab-api: { loadErr.Error() }</span>
