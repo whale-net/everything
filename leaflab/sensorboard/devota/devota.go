@@ -15,6 +15,9 @@ import (
 // presigned PUT, or S3 rejects the signature.
 const uploadContentType = "application/gzip"
 
+// envelopeHeaderSize is the signed header sign_image puts before the firmware.
+const envelopeHeaderSize = 160
+
 // Offer is what the API stores for the board's next credential exchange.
 type Offer struct {
 	Build     int64
@@ -83,7 +86,12 @@ func Run(ctx context.Context, st Steps, opt Options) error {
 	if err != nil {
 		return fmt.Errorf("build/sign: %w", err)
 	}
-	sum := sha256.Sum256(image)
+	if len(image) <= envelopeHeaderSize {
+		return fmt.Errorf("signed image is only %d bytes", len(image))
+	}
+	// The board checks the offer against the firmware, not the signed file.
+	payload := image[envelopeHeaderSize:]
+	sum := sha256.Sum256(payload)
 	size := int64(len(image))
 	uploadURL, err := st.RequestUpload(ctx, opt.Build, size)
 	if err != nil {
@@ -96,7 +104,7 @@ func Run(ctx context.Context, st Steps, opt Options) error {
 	// Captured before the offer is queued: the API nudges the board during
 	// QueueOffer, so only reports after this instant can be for this build.
 	nudgedAt := st.Now()
-	if err := st.QueueOffer(ctx, Offer{Build: opt.Build, SHA256: hex.EncodeToString(sum[:]), Size: size, GitCommit: opt.GitCommit}); err != nil {
+	if err := st.QueueOffer(ctx, Offer{Build: opt.Build, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(payload)), GitCommit: opt.GitCommit}); err != nil {
 		return fmt.Errorf("queue offer: %w", err)
 	}
 	out("offer queued; board nudged")
