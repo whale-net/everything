@@ -265,3 +265,24 @@ func (c *LeafLabClient) SetBoardRegion(ctx context.Context, boardID int64, regio
 	}
 	return resp, nil
 }
+
+// GetUserSettings fetches the signed-in user's saved settings (time zone).
+// The error is returned wrapped with %w so callers can inspect the gRPC status.
+func (c *LeafLabClient) GetUserSettings(ctx context.Context) (*leaflabapipb.GetUserSettingsResponse, error) {
+	resp, err := c.api.GetUserSettings(ctx, &leaflabapipb.GetUserSettingsRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get user settings: %w", err)
+	}
+	return resp, nil
+}
+
+// SetUserTimeZone sets or clears the signed-in user's saved IANA time zone.
+// Passing an empty string clears the setting (defaulting back to UTC).
+// The error is returned wrapped with %w so callers can inspect the gRPC status.
+func (c *LeafLabClient) SetUserTimeZone(ctx context.Context, timeZone string) (*leaflabapipb.SetUserTimeZoneResponse, error) {
+	resp, err := c.api.SetUserTimeZone(ctx, &leaflabapipb.SetUserTimeZoneRequest{TimeZone: timeZone})
+	if err != nil {
+		return nil, fmt.Errorf("failed to set user time zone: %w", err)
+	}
+	return resp, nil
+}

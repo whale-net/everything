@@ -91,6 +91,13 @@ type fakeLeafLabAPIClient struct {
 	setBoardRegionResp *leaflabapipb.SetBoardRegionResponse
 	setBoardRegionErr  error
 	setBoardRegionReqs []*leaflabapipb.SetBoardRegionRequest
+
+	// -- M8b-12: user settings fixtures --
+	userSettingsResp *leaflabapipb.GetUserSettingsResponse
+	userSettingsErr  error
+	setTimeZoneResp  *leaflabapipb.SetUserTimeZoneResponse
+	setTimeZoneErr   error
+	setTimeZoneReqs  []*leaflabapipb.SetUserTimeZoneRequest
 }
 
 func (f *fakeLeafLabAPIClient) ListBoardsWithState(ctx context.Context, in *leaflabapipb.ListBoardsWithStateRequest, opts ...grpc.CallOption) (*leaflabapipb.ListBoardsWithStateResponse, error) {
@@ -245,6 +252,29 @@ func (f *fakeLeafLabAPIClient) SetBoardRegion(ctx context.Context, in *leaflabap
 		return f.setBoardRegionResp, nil
 	}
 	return &leaflabapipb.SetBoardRegionResponse{}, nil
+}
+
+// -- M8b-12: user settings fakes -----------------------------------------
+
+func (f *fakeLeafLabAPIClient) GetUserSettings(ctx context.Context, in *leaflabapipb.GetUserSettingsRequest, opts ...grpc.CallOption) (*leaflabapipb.GetUserSettingsResponse, error) {
+	if f.userSettingsErr != nil {
+		return nil, f.userSettingsErr
+	}
+	if f.userSettingsResp != nil {
+		return f.userSettingsResp, nil
+	}
+	return &leaflabapipb.GetUserSettingsResponse{}, nil
+}
+
+func (f *fakeLeafLabAPIClient) SetUserTimeZone(ctx context.Context, in *leaflabapipb.SetUserTimeZoneRequest, opts ...grpc.CallOption) (*leaflabapipb.SetUserTimeZoneResponse, error) {
+	f.setTimeZoneReqs = append(f.setTimeZoneReqs, in)
+	if f.setTimeZoneErr != nil {
+		return nil, f.setTimeZoneErr
+	}
+	if f.setTimeZoneResp != nil {
+		return f.setTimeZoneResp, nil
+	}
+	return &leaflabapipb.SetUserTimeZoneResponse{TimeZone: in.GetTimeZone()}, nil
 }
 
 // TestHandleBoards_RendersBoardsFromAPI covers the happy path: handleBoards

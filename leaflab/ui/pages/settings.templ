@@ -1,0 +1,60 @@
+package pages
+
+import "github.com/whale-net/everything/leaflab/ui/components"
+
+// SettingsData carries the state for the user settings page.
+type SettingsData struct {
+	CurrentTimeZone string
+	TimeZones       []string
+	Saved           bool
+	Error           string
+}
+
+// Settings renders the user preferences screen routed at "/settings".
+// Users pick an IANA time zone from a fixed list (plus the current saved value
+// if not already listed) or clear it back to the UTC default.
+templ Settings(data components.LayoutData, d SettingsData) {
+	@components.Layout(data) {
+		<h1 class="text-2xl font-bold mb-4">Settings</h1>
+		<div class="card bg-base-100 shadow-md max-w-lg">
+			<div class="card-body">
+				<h2 class="card-title text-lg">Time zone</h2>
+				<p class="text-sm text-base-content/70 mb-2">
+					Choose the time zone used for sensor history charts and range inputs.
+					Current setting:
+					<span class="font-mono font-medium">
+						if d.CurrentTimeZone != "" {
+							{ d.CurrentTimeZone }
+						} else {
+							UTC (default)
+						}
+					</span>
+				</p>
+				if d.Saved {
+					<div role="alert" class="alert alert-success mb-3">
+						<span class="text-sm">Time zone saved.</span>
+					</div>
+				}
+				if d.Error != "" {
+					<div role="alert" class="alert alert-error mb-3">
+						<span class="text-sm">{ d.Error }</span>
+					</div>
+				}
+				<form method="POST" action="/settings/time-zone" class="flex flex-col gap-3">
+					<label class="form-control w-full">
+						<span class="label-text text-sm mb-1">Time zone</span>
+						<select name="time_zone" class="select select-bordered select-sm w-full">
+							<option value="" selected?={ d.CurrentTimeZone == "" }>Use default (UTC)</option>
+							for _, tz := range d.TimeZones {
+								<option value={ tz } selected?={ tz == d.CurrentTimeZone }>{ tz }</option>
+							}
+						</select>
+					</label>
+					<div>
+						<button type="submit" class="btn btn-sm btn-primary">Save</button>
+					</div>
+				</form>
+			</div>
+		</div>
+	}
+}
