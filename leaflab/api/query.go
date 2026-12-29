@@ -7,6 +7,7 @@ import (
 	"time"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/libs/go/grpcauth"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -356,16 +357,6 @@ func groupPlansForAverage(planned []seriesPlan) []avgGroup {
 	return groups
 }
 
-// rejectUnsupportedM8bFields refuses M8b request fields that are defined in
-// the proto contract but not yet implemented, so callers never get silent
-// no-ops.
-func rejectUnsupportedM8bFields(req *pb.QueryReadingsRequest) error {
-	if req.Period != pb.CalendarPeriod_CALENDAR_PERIOD_UNSPECIFIED {
-		return status.Error(codes.InvalidArgument, "period is not yet supported")
-	}
-	return nil
-}
-
 // QueryReadings returns labelled reading series for one or more sensors over
 // [from, to), either raw or bucketed at a single shared width.
 func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadingsRequest) (*pb.QueryReadingsResponse, error) {
@@ -378,23 +369,29 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 	if req.Filter != nil && len(req.Filter.ProtoReflect().GetUnknown()) > 0 {
 		return nil, status.Error(codes.InvalidArgument, "unknown fields are not allowed on ReadingFilter")
 	}
-	if err := rejectUnsupportedM8bFields(req); err != nil {
-		return nil, err
+
+	hasPeriod := req.Period != pb.CalendarPeriod_CALENDAR_PERIOD_UNSPECIFIED
+	hasBounds := req.From != nil || req.To != nil
+	if hasPeriod && hasBounds {
+		return nil, status.Error(codes.InvalidArgument, "period cannot be combined with from or to")
+	}
+	if !hasPeriod && (req.From == nil || req.To == nil) {
+		return nil, status.Error(codes.InvalidArgument, "either period or both from and to are required")
 	}
 
-	if req.From == nil || req.To == nil {
-		return nil, status.Error(codes.InvalidArgument, "from and to are required")
-	}
-	if err := req.From.CheckValid(); err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "invalid from timestamp: %v", err)
-	}
-	if err := req.To.CheckValid(); err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "invalid to timestamp: %v", err)
-	}
-	from := req.From.AsTime()
-	to := req.To.AsTime()
-	if !to.After(from) {
-		return nil, status.Error(codes.InvalidArgument, "to must be after from")
+	var from, to time.Time
+	if !hasPeriod {
+		if err := req.From.CheckValid(); err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "invalid from timestamp: %v", err)
+		}
+		if err := req.To.CheckValid(); err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "invalid to timestamp: %v", err)
+		}
+		from = req.From.AsTime()
+		to = req.To.AsTime()
+		if !to.After(from) {
+			return nil, status.Error(codes.InvalidArgument, "to must be after from")
+		}
 	}
 
 	if req.Filter == nil ||
@@ -423,11 +420,37 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 
 	tzName := req.TimeZone
 	if tzName == "" {
+		if _, ok := grpcauth.ClaimsFromContext(ctx); ok {
+			userID, err := s.callerUserIDForRead(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if userID > 0 {
+				saved, err := s.repo.GetUserTimeZone(ctx, userID)
+				if err != nil {
+					return nil, status.Errorf(codes.Internal, "get user time zone: %v", err)
+				}
+				tzName = saved
+			}
+		}
+	}
+	if tzName == "" {
 		tzName = "UTC"
 	}
-	loc, err := loadZone(req.TimeZone)
+	loc, err := loadZone(tzName)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
+	if hasPeriod {
+		nowFn := s.now
+		if nowFn == nil {
+			nowFn = time.Now
+		}
+		from, to, err = resolvePeriod(req.Period, nowFn(), loc)
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
 	}
 
 	var requestedWidth time.Duration
