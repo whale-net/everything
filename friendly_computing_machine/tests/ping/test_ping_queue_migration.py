@@ -153,3 +153,30 @@ def test_ping_queue_capacity_reping_round_trip(
             "SELECT slack_channel_id FROM fcm.ping_queue ORDER BY slack_channel_id"
         ).scalars().all()
     assert remaining == ["C1", "C2"]
+
+
+def test_ping_queue_model_capacity_and_reping_columns():
+    import datetime
+
+    from friendly_computing_machine.src.friendly_computing_machine.models.ping import (
+        PingQueue,
+    )
+
+    table = PingQueue.__table__
+    for col_name in _NEW_COLUMNS:
+        assert col_name in table.c
+        assert table.c[col_name].nullable is True
+    assert table.c["repinged_at"].type.timezone is True
+
+    now = datetime.datetime(2026, 12, 29, 12, 0, tzinfo=datetime.timezone.utc)
+    queue = PingQueue(
+        slack_team_id="T1",
+        slack_channel_id="C1",
+        creator_slack_user_id="U1",
+        opened_at=now,
+        close_at=now + datetime.timedelta(hours=1),
+    )
+    assert queue.capacity is None
+    assert queue.repinged_at is None
+    assert queue.repinged_by_slack_user_id is None
+
