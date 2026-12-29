@@ -256,7 +256,15 @@ def _seed(engine, attributes=True) -> dict:
         revision = ShitposterPersonaRevision(persona_id=persona.id, persona_text="seed")
         s.add(revision)
         s.flush()
-        s.add(SlackChannel(id=1, slack_id="C1", name="general", channel_type="channel"))
+        s.add(
+            SlackChannel(
+                id=1,
+                slack_id="C1",
+                slack_team_slack_id="T1",
+                name="general",
+                channel_type="channel",
+            )
+        )
         s.flush()
         ids = {"persona_id": persona.id, "revision_id": revision.id}
         if attributes:

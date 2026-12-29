@@ -46,10 +46,13 @@ CREATE_REFUSED_MESSAGE = (
 )
 
 
-def _record_command(user_id: str, text: str, channel_id: str | None) -> None:
+def _record_command(
+    user_id: str, text: str, channel_id: str | None, team_id: str = ""
+) -> None:
     insert_slack_command(
         SlackCommandCreate(
             caller_slack_user_id=user_id,
+            slack_team_slack_id=team_id,
             command_base=PING_GROUP_COMMAND,
             command_text=text,
             slack_channel_slack_id=channel_id,
@@ -96,7 +99,9 @@ def _rerender_member_view(body, client: SlackWebClientFCM, group_id: int, team_i
 def handle_ping_group_command(ack: Ack, command, client: SlackWebClientFCM):
     ack()
     user_id = command["user_id"]
-    _record_command(user_id, command.get("text", ""), command["channel_id"])
+    _record_command(
+        user_id, command.get("text", ""), command["channel_id"], command.get("team_id", "")
+    )
     groups = list_live_ping_groups(command["team_id"])
     client.views_open(trigger_id=command["trigger_id"], view=_menu_view(groups))
 

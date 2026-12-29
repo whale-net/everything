@@ -125,7 +125,10 @@ def client(monkeypatch):
 def _channel(engine, slack_id: str = CHANNEL_SLACK_ID) -> SlackChannel:
     with Session(engine) as session:
         channel = SlackChannel(
-            slack_id=slack_id, name="music", channel_type="public_channel"
+            slack_id=slack_id,
+            slack_team_slack_id="T1",
+            name="music",
+            channel_type="public_channel",
         )
         session.add(channel)
         session.commit()
