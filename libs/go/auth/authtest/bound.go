@@ -20,6 +20,10 @@ type BoundCredentialStore struct {
 	mu    sync.Mutex
 	creds []*credential.BoundCredential // oldest first
 	now   func() time.Time
+
+	// RequireExpiry mirrors auth.BoundStoreConfig.RequireExpiry: Verify
+	// refuses a credential with no expiry. Set it before use.
+	RequireExpiry bool
 }
 
 // NewBoundCredentialStore returns an empty BoundCredentialStore.
@@ -104,12 +108,20 @@ func (s *BoundCredentialStore) Verify(_ context.Context, rawToken, resource stri
 	now := s.now()
 	for _, c := range s.creds {
 		if c.TokenHash == hash(rawToken) && c.Resource == resource && c.RevokedAt == nil &&
-			(c.ExpiresAt == nil || c.ExpiresAt.After(now)) {
+			s.unexpired(c, now) {
 			c.LastUsedAt = &now
 			return c.Identity, *c, nil
 		}
 	}
 	return "", credential.BoundCredential{}, credential.ErrInvalid
+}
+
+// unexpired reports whether Verify may accept c at now. Callers hold s.mu.
+func (s *BoundCredentialStore) unexpired(c *credential.BoundCredential, now time.Time) bool {
+	if c.ExpiresAt == nil {
+		return !s.RequireExpiry
+	}
+	return c.ExpiresAt.After(now)
 }
 
 // Revoke implements auth.BoundCredentialStore.
