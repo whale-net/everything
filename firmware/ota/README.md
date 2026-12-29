@@ -3,7 +3,7 @@
 OTA receive path for ESP32 boards.
 
 - `envelope.h` - signed image format (160-byte header + app image).
-- `ota_policy.h` - accept/reject rules, download backoff, rolled-back build retry limit.
+- `ota_policy.h` - accept/reject rules, download backoff, rolled-back build retry limit. Unprompted (periodic) checks never repeat a build already tried or rolled back.
 - `receiver.h` / `updater.h` - streaming verify-then-write, 3-attempt download, deferred mark-valid (5 min), persisted state interfaces. Host-tested.
 - `esp32_ota.cc` - device glue (esp_ota, mbedtls ECDSA P-256, HTTPS, NVS).
 

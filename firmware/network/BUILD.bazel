@@ -28,6 +28,27 @@ cc_library(
     ],
 )
 
+# The ESP32 hooks against fake Arduino headers.
+cc_test(
+    name = "esp32_platform_test",
+    srcs = [
+        "esp32_platform.cc",
+        "esp32_platform.h",
+        "esp32_platform_test.cc",
+        "fakes/PubSubClient.h",
+        "fakes/WiFi.h",
+        "fakes/WiFiClientSecure.h",
+    ],
+    includes = ["fakes"],
+    deps = [
+        ":tls_gate",
+        ":trust_anchors",
+        "@pigweed//pw_log",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
 # IPublisher adapter that forwards to NetworkManager::Publish().
 # Header-only; depends only on network_manager + mqtt_writer (both host-safe).
 cc_library(

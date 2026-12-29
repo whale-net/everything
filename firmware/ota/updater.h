@@ -59,6 +59,7 @@ struct OfferInfo {
 enum class Outcome : uint8_t {
   kSkippedRollbackLimit,  // build rolled back too often
   kSkippedRunning,        // offer is for the build already running
+  kSkippedAlreadyTried,   // unprompted check re-offered a failed build
   kInstalled,             // slot committed; caller restarts into it
   kRejected,
   kDownloadFailed,
@@ -66,13 +67,19 @@ enum class Outcome : uint8_t {
 
 class Updater {
  public:
+  // `tried_build` outlives the Updater: the last build attempted this boot.
   Updater(IOtaStore* store, IDownloader* dl, ISleeper* sleeper,
-          ISlotWriter* slot, ISignatureVerifier* verifier)
-      : store_(store), dl_(dl), sleeper_(sleeper), slot_(slot), verifier_(verifier) {}
+          ISlotWriter* slot, ISignatureVerifier* verifier,
+          uint32_t* tried_build)
+      : store_(store), dl_(dl), sleeper_(sleeper), slot_(slot),
+        verifier_(verifier), tried_build_(tried_build) {}
 
   // Handles one offer from a credential exchange. Never reads dev_ota from
-  // the offer: `board` comes from local persisted state only.
-  Outcome Handle(const BoardState& board, const OfferInfo& offer);
+  // the offer: `board` comes from local persisted state only. An unprompted
+  // (periodic) check starts only a build not yet attempted or rolled back, so
+  // it cannot loop on a failing one or use up its retries.
+  Outcome Handle(const BoardState& board, const OfferInfo& offer,
+                 bool unprompted = false);
 
  private:
   IOtaStore* store_;
@@ -80,6 +87,7 @@ class Updater {
   ISleeper* sleeper_;
   ISlotWriter* slot_;
   ISignatureVerifier* verifier_;
+  uint32_t* tried_build_;
 };
 
 // Deferred mark-valid for a freshly installed image.

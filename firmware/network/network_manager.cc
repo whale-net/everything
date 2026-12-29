@@ -166,6 +166,7 @@ void NetworkManager::TransitionTo(State next) {
                StateToString(state_), StateToString(next));
   state_ = next;
   state_entered_ms_ = PlatformNowMs();
+  if (next == State::kReady) ++connect_count_;
   if (next == State::kConnecting) {
     WiFiConnect();
   }

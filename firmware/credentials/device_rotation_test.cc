@@ -170,7 +170,7 @@ TEST(Rotation, StoresPendingBeforeSendingThenPromotes) {
 
   rig.server.replace_down = 0;
   rig.server.token_down = 0;
-  s.RequestImmediateExchange();
+  s.RequestOfferCheck();
   ASSERT_TRUE(s.Poll(2000, kNow + 2));
   EXPECT_EQ(rig.store.cred, next);
   EXPECT_STREQ(s.credential(), next.c_str());
@@ -285,7 +285,7 @@ TEST(Rotation, LostReplyAfterPromotionIsRecovered) {
   EXPECT_EQ(rig.server.current, next);
   EXPECT_EQ(rig.store.cred, kOld);
   rig.server.lose_token_reply = false;
-  s.RequestImmediateExchange();
+  s.RequestOfferCheck();
   EXPECT_TRUE(s.Poll(1000, kNow + 1));
   EXPECT_EQ(rig.store.cred, next);
   EXPECT_TRUE(rig.store.pending.empty());
