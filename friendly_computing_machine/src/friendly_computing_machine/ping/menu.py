@@ -105,6 +105,7 @@ def build_ping_group_member_view(group: PingGroup, member_user_ids: list[str]) -
         {
             "type": "input",
             "block_id": f"{PING_ADD_MEMBERS_BLOCK}:{group.id}",
+            "optional": True,
             "label": _plain("Add members"),
             "element": {
                 "type": "multi_users_select",
@@ -118,6 +119,7 @@ def build_ping_group_member_view(group: PingGroup, member_user_ids: list[str]) -
             {
                 "type": "input",
                 "block_id": f"{PING_REMOVE_MEMBERS_BLOCK}:{group.id}",
+                "optional": True,
                 "label": _plain("Remove members"),
                 "element": {
                     "type": "multi_static_select",
@@ -132,7 +134,9 @@ def build_ping_group_member_view(group: PingGroup, member_user_ids: list[str]) -
         )
     return {
         "type": "modal",
+        "callback_id": PING_GROUP_MEMBERS_CALLBACK,
         "title": _plain(group.name[:24]),
+        "submit": _plain("Save"),
         "close": _plain("Close"),
         "blocks": blocks,
     }
