@@ -18,13 +18,20 @@ import (
 
 // Config holds leaflab-mcp configuration loaded from environment variables.
 type Config struct {
-	Addr         string
-	DatabaseURL  string
-	APIURL       string
-	GRPCAuthMode string
-	PublicURL    string
-	OIDCIssuer   string
-	LogLevel     string
+	Addr          string
+	DatabaseURL   string
+	APIURL        string
+	GRPCAuthMode  string
+	PublicURL     string
+	AuthServerURL string
+	OIDCIssuer    string
+	LogLevel      string
+
+	GrantClientID      string
+	GrantClientSecret  string
+	GrantRedirectURI   string
+	GrantEncryptionKey string
+	GRPCOIDCClientID   string
 }
 
 // LeafLabMCPClient is the read-only subset of leaflab-api RPCs used by leaflab-mcp.
@@ -44,6 +51,12 @@ var Implementation = &mcp.Implementation{
 // NewMCPHandler builds a stateless streamable-HTTP MCP handler protected by
 // AuthMiddleware and instrumented with mcpobs spans and logs.
 func NewMCPHandler(cfg Config, client LeafLabMCPClient, verifier TokenVerifier) (http.Handler, error) {
+	return NewMCPHandlerWithOptions(cfg, client, verifier, nil)
+}
+
+// NewMCPHandlerWithOptions builds the MCP handler with an optional
+// TokenExchanger that turns verified sign_in subjects into grant-client JWTs.
+func NewMCPHandlerWithOptions(cfg Config, client LeafLabMCPClient, verifier TokenVerifier, exchanger TokenExchanger) (http.Handler, error) {
 	if client == nil {
 		return nil, errors.New("leaflab-mcp: client is required")
 	}
@@ -60,16 +73,25 @@ func NewMCPHandler(cfg Config, client LeafLabMCPClient, verifier TokenVerifier) 
 	// tool name, caller identity, and outcome.
 	srv.AddReceivingMiddleware(toolCallObsMiddleware(logger))
 
+	metaCfg := auth.ProtectedResourceMetadataConfig{
+		Resource:            strings.TrimRight(cfg.PublicURL, "/"),
+		AuthorizationServer: strings.TrimRight(cfg.AuthServerURL, "/"),
+		ResourceName:        "LeafLab MCP",
+	}
+	var resourceMetadataURL string
+	if metaCfg.Enabled() {
+		resourceMetadataURL = auth.ProtectedResourceMetadataURL(metaCfg.Resource)
+	}
+
 	streamable := mcpobs.NewStreamableHandler(srv)
-	authed := AuthMiddleware(verifier, logger, streamable)
+	authed := AuthMiddlewareWithOptions(verifier, logger, AuthOptions{
+		ResourceMetadataURL: resourceMetadataURL,
+		Exchanger:           exchanger,
+	}, streamable)
 
 	mux := http.NewServeMux()
 	// Serve RFC 9728 protected-resource metadata outside bearer auth so MCP clients can discover OAuth.
-	auth.MountProtectedResourceMetadata(mux, auth.ProtectedResourceMetadataConfig{
-		Resource:            strings.TrimRight(cfg.PublicURL, "/"),
-		AuthorizationServer: strings.TrimRight(cfg.OIDCIssuer, "/"),
-		ResourceName:        "LeafLab MCP",
-	})
+	auth.MountProtectedResourceMetadata(mux, metaCfg)
 	mux.Handle("/", authed)
 	return mcpobs.NewHTTPHandler(mux, "leaflab-mcp"), nil
 }

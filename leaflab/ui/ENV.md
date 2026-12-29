@@ -20,6 +20,8 @@
 | `GRANT_OIDC_CLIENT_SECRET` | `""` | Client secret for `GRANT_OIDC_CLIENT_ID`. Falls back to `GRANT_CLIENT_SECRET`. |
 | `GRANT_REDIRECT_URI` | `""` | Allow-listed redirect URI for the grant consent callback (e.g. `https://<host>/agents/consent/callback`). |
 | `GRANT_ENCRYPTION_KEY` | `""` | Secret used to derive the encryption key for stored delegated grants. Required when any `GRANT_*` variable is set. |
+| `MCP_PUBLIC_URL` | `""` | Optional public URL of `leaflab-mcp`. When set, `leaflab-ui` mounts `libs/go/auth`'s OAuth2 authorization-server routes (`/authorize`, `/token`, `/register`, discovery) backed by `mcp_oauth_client` and `mcp_auth_code` (migration 029), issuing `sign_in` credentials in `leaflab_api_token`. |
+| `UI_PUBLIC_URL` | Origin of `OIDC_REDIRECT_URI` | Public issuer URL advertised by the mounted `libs/go/auth` OAuth2 authorization server. |
 
 ## Dedicated grant client (`grantflow`)
 
