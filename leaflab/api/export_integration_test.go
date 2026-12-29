@@ -93,11 +93,11 @@ func TestExportReadings_Integration(t *testing.T) {
 
 	// Valid reading inside window, invalid reading inside window, reading after startedAt.
 	_, err = pool.Exec(ctx, `
-		INSERT INTO sensor_reading (sensor_id, region_id, recorded_at, value, valid)
+		INSERT INTO sensor_reading (sensor_id, region_id, recorded_at, value, valid, uptime_s)
 		VALUES
-			($1, $2, $3, 22.5, TRUE),
-			($1, $2, $4, -999.0, FALSE),
-			($1, $2, $5, 99.0, TRUE)
+			($1, $2, $3, 22.5, TRUE, 1),
+			($1, $2, $4, -999.0, FALSE, 2),
+			($1, $2, $5, 99.0, TRUE, 3)
 	`, sensorID, regionID,
 		startedAt.Add(-10*time.Minute),
 		startedAt.Add(-5*time.Minute),
