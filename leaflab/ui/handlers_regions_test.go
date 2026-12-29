@@ -327,6 +327,52 @@ func TestHandleRegions_Unauthenticated_RedirectsToLogin(t *testing.T) {
 	}
 }
 
+func TestRedirectToLoginOnUnauthenticated_PreservesQueryStringAndEscapes(t *testing.T) {
+	app := &App{}
+	rawURI := "/regions/1/dashboard?from=2026-01-01T00:00:00Z&to=2026-01-08T00:00:00Z"
+	wantLoginURL := "/auth/login?next=" + url.QueryEscape(rawURI)
+	unauthErr := status.Error(codes.Unauthenticated, "token revoked")
+
+	t.Run("standard request", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, rawURI, nil)
+		rec := httptest.NewRecorder()
+
+		if !app.redirectToLoginOnUnauthenticated(rec, req, unauthErr) {
+			t.Fatal("expected redirectToLoginOnUnauthenticated to return true")
+		}
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusSeeOther)
+		}
+		got := rec.Header().Get("Location")
+		if got != wantLoginURL {
+			t.Errorf("Location = %q, want %q", got, wantLoginURL)
+		}
+		parsed, err := url.Parse(got)
+		if err != nil {
+			t.Fatalf("url.Parse(%q): %v", got, err)
+		}
+		if next := parsed.Query().Get("next"); next != rawURI {
+			t.Errorf("decoded next = %q, want %q", next, rawURI)
+		}
+	})
+
+	t.Run("hx request", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, rawURI, nil)
+		req.Header.Set("HX-Request", "true")
+		rec := httptest.NewRecorder()
+
+		if !app.redirectToLoginOnUnauthenticated(rec, req, unauthErr) {
+			t.Fatal("expected redirectToLoginOnUnauthenticated to return true")
+		}
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+		}
+		if got := rec.Header().Get("HX-Redirect"); got != wantLoginURL {
+			t.Errorf("HX-Redirect = %q, want %q", got, wantLoginURL)
+		}
+	})
+}
+
 // TestHandleRegionDetail_RendersSubtreeWithCountsAndForestPickers is FR6's
 // drill-down: GetRegionTree with the drilled region as root renders that
 // subtree alone (its descendants' names, links, and both counts) while the
