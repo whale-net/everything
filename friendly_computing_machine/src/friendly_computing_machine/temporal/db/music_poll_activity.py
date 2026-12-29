@@ -54,6 +54,9 @@ from friendly_computing_machine.src.friendly_computing_machine.models.scheduled_
     ScheduledPollRun,
     ScheduledPollRunOption,
 )
+from friendly_computing_machine.src.friendly_computing_machine.models.slack import (
+    SlackChannel,
+)
 from friendly_computing_machine.src.friendly_computing_machine.poll.publish import (
     publish_scheduled_poll,
 )
@@ -249,8 +252,6 @@ async def post_scheduled_poll_activity(
     crash between recording the run and posting neither
     posts nor closes again.
     """
-    client = get_slack_web_client()
-
     with SessionManager() as session:
         run = session.get(ScheduledPollRun, scheduled_poll_run_id)
         if run is None:
@@ -264,6 +265,36 @@ async def post_scheduled_poll_activity(
                 slack_message_ts=run.slack_message_ts,
                 closed_previous_poll_id=None,
                 error=None,
+            )
+        channel = session.exec(
+            select(SlackChannel).where(
+                SlackChannel.slack_id == slack_channel_slack_id
+            )
+        ).first()
+        team_id = channel.slack_team_slack_id if channel is not None else None
+        if not team_id:
+            logger.warning(
+                "skipping scheduled poll post in %s: no owning SlackChannel/team_id found",
+                slack_channel_slack_id,
+            )
+            return PostScheduledPollOutcome(
+                poll_id=None,
+                slack_message_ts=None,
+                closed_previous_poll_id=None,
+                error=f"no team_id for channel {slack_channel_slack_id}",
+            )
+        client = get_slack_web_client(team_id)
+        if client is None:
+            logger.warning(
+                "skipping scheduled poll post in %s: no active Slack client for team_id=%s",
+                slack_channel_slack_id,
+                team_id,
+            )
+            return PostScheduledPollOutcome(
+                poll_id=None,
+                slack_message_ts=None,
+                closed_previous_poll_id=None,
+                error=f"inactive installation for team {team_id}",
             )
         closed_previous_poll_id = _close_previous_scheduled_poll(
             session, client, slack_channel_slack_id

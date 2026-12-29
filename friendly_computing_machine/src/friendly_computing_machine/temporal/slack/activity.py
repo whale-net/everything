@@ -12,6 +12,7 @@ from friendly_computing_machine.src.friendly_computing_machine.bot.app import (
 from friendly_computing_machine.src.friendly_computing_machine.db.dal import (
     get_genai_texts_by_slack_channel,
     get_user_teams_from_messages,
+    select_distinct_slack_team_slack_id_from_slack_message,
 )
 from friendly_computing_machine.src.friendly_computing_machine.models.genai import (
     GenAIText,
@@ -74,44 +75,47 @@ async def backfill_slack_user_info_activity(
     Backfill slack user info.
     """
 
-    slack_client = (
-        get_slack_web_client(team_id) if team_id is not None else get_slack_web_client()
-    )
-    if slack_client is None:
-        logger.warning("no active Slack client for team_id=%s", team_id)
-        return []
-    resolved_team_id = team_id
-    if resolved_team_id is None:
-        slack_client.team_info()
-        resolved_team_id = slack_client.team_id
-    # The user set is derived from stored slackmessage rows, not from a Slack
-    # user list, so it only covers users who spoke in a channel the message
-    # handler stored. Resolving an actor through this table would therefore
-    # fall back to FCM's service account for everyone else.
-    slack_user_team_pairs = get_user_teams_from_messages(
-        slack_team_slack_id=resolved_team_id
+    team_ids = (
+        [team_id]
+        if team_id is not None
+        else sorted(select_distinct_slack_team_slack_id_from_slack_message())
     )
     slack_user_creates = []
-    for slack_user_slack_id, slack_team_slack_id in slack_user_team_pairs:
-        try:
-            slack_user_profile_response = slack_client.users_profile_get(
-                user=slack_user_slack_id
+    for resolved_team_id in team_ids:
+        slack_client = get_slack_web_client(resolved_team_id)
+        if slack_client is None:
+            logger.warning(
+                "skipping user info backfill: no active Slack client for team_id=%s",
+                resolved_team_id,
             )
-            if slack_user_profile_response.status_code != 200:
-                raise RuntimeError(f"status not 200 {slack_user_profile_response}")
-            slack_user_profile = slack_user_profile_response.get("profile")
-            slack_user_creates.append(
-                SlackUserCreate(
-                    slack_id=slack_user_slack_id,
-                    name=slack_user_profile.get("display_name")
-                    or slack_user_profile.get("real_name"),
-                    slack_team_slack_id=slack_team_slack_id,
-                    display_name=slack_user_profile.get("display_name") or None,
-                    real_name=slack_user_profile.get("real_name") or None,
+            continue
+        # The user set is derived from stored slackmessage rows, not from a Slack
+        # user list, so it only covers users who spoke in a channel the message
+        # handler stored. Resolving an actor through this table would therefore
+        # fall back to FCM's service account for everyone else.
+        slack_user_team_pairs = get_user_teams_from_messages(
+            slack_team_slack_id=resolved_team_id
+        )
+        for slack_user_slack_id, slack_team_slack_id in slack_user_team_pairs:
+            try:
+                slack_user_profile_response = slack_client.users_profile_get(
+                    user=slack_user_slack_id
                 )
-            )
-        except Exception as e:
-            logger.exception(e)
+                if slack_user_profile_response.status_code != 200:
+                    raise RuntimeError(f"status not 200 {slack_user_profile_response}")
+                slack_user_profile = slack_user_profile_response.get("profile")
+                slack_user_creates.append(
+                    SlackUserCreate(
+                        slack_id=slack_user_slack_id,
+                        name=slack_user_profile.get("display_name")
+                        or slack_user_profile.get("real_name"),
+                        slack_team_slack_id=slack_team_slack_id,
+                        display_name=slack_user_profile.get("display_name") or None,
+                        real_name=slack_user_profile.get("real_name") or None,
+                    )
+                )
+            except Exception as e:
+                logger.exception(e)
 
     # TODO - persist these some other way to avoid passing back via temporal?
     # maybe not so bad for my purposes, but definitely not scalable

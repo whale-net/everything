@@ -114,7 +114,7 @@ def client(monkeypatch):
         "ts": "123.456",
     }
     monkeypatch.setattr(
-        music_poll_activity, "get_slack_web_client", lambda: client
+        music_poll_activity, "get_slack_web_client", lambda team_id=None: client
     )
     return client
 
