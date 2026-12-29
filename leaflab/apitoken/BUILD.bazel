@@ -16,6 +16,9 @@ go_library(
 
 go_test(
     name = "apitoken_test",
-    srcs = ["apitoken_test.go"],
+    srcs = [
+        "apitoken_test.go",
+        "header_test.go",
+    ],
     embed = [":apitoken"],
 )
