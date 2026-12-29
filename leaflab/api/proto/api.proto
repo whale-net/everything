@@ -246,6 +246,9 @@ message BoardWithState {
   // deliberately independent of where the board's sensors are placed.
   optional int64 recorded_region_id = 8;
   string recorded_region_name = 9;
+  // The board needs a release approved to keep working. Only ever true when
+  // owned_by_caller.
+  bool needs_firmware_approval = 10;
 }
 
 message GetBoardDetailRequest {
@@ -581,6 +584,10 @@ message GetBoardFirmwareStatusResponse {
   // Published releases the owner can approve now (matching hardware target,
   // newer than the anti-rollback mark), newest first.
   repeated FirmwareRelease approvable_releases = 10;
+  // The release the board needs approved to keep working: the newest
+  // approvable one whose trust-anchor marker differs from the board's reported
+  // marker. Unset when none, or when it is already pending or installed.
+  FirmwareRelease approval_needed_release = 11;
 }
 
 message RenameBoardRequest {

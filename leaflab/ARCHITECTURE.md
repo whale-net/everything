@@ -233,6 +233,8 @@ library.
 
 **Release approval.** `ApproveRelease` is owner-only (no admin bypass) and refuses a board that has not reported its build, a withdrawn release, a build not newer than the board's anti-rollback mark, or a hardware target mismatch. It supersedes the board's pending approval and open dev offer, then publishes `ota_check` to the board; an offline board gets the offer at its next credential exchange. `leaflab-device-api` adds the offer to `/v1/token` (precedence with dev offers: `deviceapi/README.md`), and `leaflab-processor` marks the approval installed when a firmware report shows the approved build running. The owner's board page shows the running build, dev-update mode, last update result and pending approval, and lists the releases `GetBoardFirmwareStatus` reports as approvable.
 
+**Needs-approval notice.** A board needs approval when an approvable release (published, matching hardware target, newer than the anti-rollback mark) carries a trust-anchor marker different from the one the board last reported, and the newest such release is neither pending nor installed for it. Only the marker is compared, so USB-flashed and dev images count; a report with no marker never does. The owner's board list shows the notice (`ListBoardsWithState`, batched across boards) and the board page adds an approve action for that release.
+
 ## Ownership and authorization (M2, NFR1, FR5, FR6, FR7)
 
 `authenticatedMethods` in `leaflab/api/auth.go` now fences every RPC —
