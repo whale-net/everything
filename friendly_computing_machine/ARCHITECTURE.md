@@ -96,6 +96,11 @@ in one transaction, and every write must name a cause.
 - **whagent-net** — `@mention`-triggered AI sessions. The bot queues a turn, the workflow worker calls
   whagent-net's `api` over gRPC with a service-account Keycloak token, and the reply is posted back to
   the Slack thread. See [docs/whagent_integration.md](docs/whagent_integration.md).
+- **Shitposter** — fixed-persona posts in admin-opted-in channels, gated by the workspace kill
+  switch and per-channel opt-in (both uncached SCD2 reads): a per-channel Temporal schedule
+  (4–12h), `/shitpost` summons, and thread riffs, generated via whagent-net with guardrails
+  re-checked before posting. Control plane, capture (live + daily backfill), commands, and the
+  out-of-band kill path are in [docs/shitposter.md](docs/shitposter.md).
 - **ManMan** — none. The manman V1 integration (server-control actions, the server-select
   shortcut, the `/test` debug command, the `subscribe` release app, and the RabbitMQ `subscribe`
   relay) was removed; see [docs/deploy_recovery.md](docs/deploy_recovery.md) for what the removal
