@@ -164,6 +164,14 @@ def engine(monkeypatch):
         s.add(persona)
         s.flush()
         s.add(ShitposterPersonaRevision(persona_id=persona.id, persona_text=PERSONA_TEXT))
+        s.add(
+            SlackChannel(
+                slack_id=CHAN,
+                slack_team_slack_id="T1",
+                name="shitpost",
+                channel_type="public_channel",
+            )
+        )
         s.add(SlackUser(slack_id="U_BOB", name="Bobby Tables", slack_team_slack_id="T1"))
         s.commit()
     shitposter_dal.set_channel_opt_in(CHAN, True, "U_ADMIN")
