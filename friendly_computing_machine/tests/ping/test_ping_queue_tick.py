@@ -1,6 +1,8 @@
 """Ping queue tick: refresh open queues, expire due queues, idempotent."""
 
 import datetime
+import logging
+import re
 from unittest.mock import Mock
 
 import pytest
@@ -11,6 +13,7 @@ from sqlmodel import Session, create_engine, select
 from friendly_computing_machine.src.friendly_computing_machine.db import util as db_util
 from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue_dal import (
     get_queue_snapshot,
+    list_open_queues,
     open_queue,
     set_queue_message,
 )
@@ -94,6 +97,64 @@ def test_tick_closes_expired_queue_with_reason_expired(db):
         assert snap.queue.close_reason == "expired"
     client.chat_update.assert_called_once()
     assert "Closed" in _block_text(client.chat_update.call_args.kwargs)
+
+
+def _tick_minutes_left(kwargs) -> int:
+    match = re.search(r"(\d+) minutes? left", _block_text(kwargs))
+    assert match, _block_text(kwargs)
+    return int(match.group(1))
+
+
+def test_tick_rerenders_open_queue_each_tick(db):
+    _open_posted(minutes=10)
+    client = Mock()
+    for step in range(1, 4):
+        tick_ping_queues(client, NOW + datetime.timedelta(minutes=step))
+    assert client.chat_update.call_count == 3
+    minutes = [_tick_minutes_left(c.kwargs) for c in client.chat_update.call_args_list]
+    assert minutes == [9, 8, 7]
+
+
+def test_tick_continues_after_one_queue_fails(db, caplog):
+    _open_posted()
+    second = open_queue(TEAM, CHANNEL, CREATOR, datetime.timedelta(minutes=10), NOW)
+    set_queue_message(second.id, "333.444")
+
+    client = Mock()
+
+    def chat_update(**kwargs):
+        if kwargs["ts"] == "111.222":
+            raise RuntimeError("ratelimited")
+
+    client.chat_update.side_effect = chat_update
+    with caplog.at_level(logging.ERROR):
+        tick_ping_queues(client, NOW + datetime.timedelta(minutes=1))
+
+    assert [c.kwargs["ts"] for c in client.chat_update.call_args_list] == [
+        "111.222",
+        "333.444",
+    ]
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1
+
+
+def test_tick_closes_due_queue_as_expired(db):
+    queue = _open_posted(minutes=3)
+    client = Mock()
+    tick_ping_queues(client, NOW + datetime.timedelta(minutes=2))
+    with Session(db) as session:
+        assert get_queue_snapshot(queue.id, session=session).queue.closed_at is None
+
+    close_time = NOW + datetime.timedelta(minutes=3)
+    tick_ping_queues(client, close_time)
+    with Session(db) as session:
+        snap = get_queue_snapshot(queue.id, session=session)
+        assert snap.queue.closed_at == close_time.replace(tzinfo=None)
+        assert snap.queue.close_reason == "expired"
+        assert list_open_queues(session=session) == []
+    last_text = _block_text(client.chat_update.call_args.kwargs)
+    assert "Closed" in last_text
+    assert "minutes left" not in last_text
 
 
 def test_tick_is_idempotent(db):
