@@ -82,6 +82,7 @@ type repositoryStore interface {
 	InsertFirmwareApproval(ctx context.Context, boardID, releaseID, approvedByUserID int64) (FirmwareApprovalRow, error)
 	GetPendingFirmwareApproval(ctx context.Context, boardID int64) (FirmwareApprovalRow, bool, error)
 	ListPublishedFirmwareReleases(ctx context.Context, hardwareTarget string) ([]FirmwareReleaseRow, error)
+	ListBoardFirmwareHistory(ctx context.Context, boardID int64, hardwareTarget string) ([]BoardReleaseRow, error)
 	ListLatestFirmwareReports(ctx context.Context, boardIDs []int64) (map[int64]FirmwareStatusRow, error)
 	ListFirmwareApprovalsInEffect(ctx context.Context, boardIDs []int64) ([]FirmwareApprovalRow, error)
 	RenameBoard(ctx context.Context, boardID int64, name string) error
@@ -860,6 +861,55 @@ func (s *LeafLabAPIServer) GetBoardFirmwareStatus(ctx context.Context, req *pb.G
 	if err := s.fillFirmwareReleases(ctx, req.BoardId, row, resp); err != nil {
 		s.logger.Error("get board firmware releases failed", "board_id", req.BoardId, "error", err)
 		return nil, status.Error(codes.Internal, "get firmware status failed")
+	}
+	return resp, nil
+}
+
+var firmwareApprovalStates = map[string]pb.FirmwareApprovalState{
+	"pending":    pb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_PENDING,
+	"installed":  pb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_INSTALLED,
+	"superseded": pb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_SUPERSEDED,
+	"cancelled":  pb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_CANCELLED,
+}
+
+// GetBoardFirmwareHistory lists the releases for an owned board's reported
+// hardware target.
+func (s *LeafLabAPIServer) GetBoardFirmwareHistory(ctx context.Context, req *pb.GetBoardFirmwareHistoryRequest) (*pb.GetBoardFirmwareHistoryResponse, error) {
+	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
+	if _, err := s.authorizeBoardWrite(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
+	report, reported, err := s.repo.GetLatestFirmwareReport(ctx, req.BoardId)
+	if err != nil {
+		s.logger.Error("get firmware report failed", "board_id", req.BoardId, "error", err)
+		return nil, status.Error(codes.Internal, "get firmware history failed")
+	}
+	resp := &pb.GetBoardFirmwareHistoryResponse{}
+	if !reported || report.HardwareTarget == nil {
+		return resp, nil
+	}
+	rows, err := s.repo.ListBoardFirmwareHistory(ctx, req.BoardId, *report.HardwareTarget)
+	if err != nil {
+		s.logger.Error("list firmware history failed", "board_id", req.BoardId, "error", err)
+		return nil, status.Error(codes.Internal, "get firmware history failed")
+	}
+	for _, row := range rows {
+		entry := &pb.BoardFirmwareHistoryEntry{
+			Release: firmwareReleasePB(row.FirmwareReleaseRow),
+			Running: report.RunningBuild != nil && *report.RunningBuild == row.BuildNumber,
+		}
+		if row.ApprovalState != nil {
+			entry.ApprovalState = firmwareApprovalStates[*row.ApprovalState]
+		}
+		if row.ApprovalChanged != nil {
+			entry.ApprovalChangedAt = timestamppb.New(*row.ApprovalChanged)
+		}
+		entry.Approvable = !entry.Running &&
+			entry.ApprovalState != pb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_PENDING &&
+			checkApprovable(row.FirmwareReleaseRow, report, true) == nil
+		resp.Releases = append(resp.Releases, entry)
 	}
 	return resp, nil
 }

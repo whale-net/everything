@@ -1874,6 +1874,51 @@ func (r *Repository) ListPublishedFirmwareReleases(ctx context.Context, hardware
 	return out, nil
 }
 
+// BoardReleaseRow is a release plus the board's most recent approval of it,
+// both approval fields nil when it was never approved.
+type BoardReleaseRow struct {
+	FirmwareReleaseRow
+	ApprovalState   *string
+	ApprovalChanged *time.Time
+}
+
+// ListBoardFirmwareHistory returns every release for a hardware target,
+// withdrawn ones included, newest build first.
+func (r *Repository) ListBoardFirmwareHistory(ctx context.Context, boardID int64, hardwareTarget string) ([]BoardReleaseRow, error) {
+	rows, err := r.db.Query(ctx, `
+		WITH latest AS (
+			SELECT DISTINCT ON (firmware_release_id) firmware_release_id, state, state_changed_at
+			FROM firmware_release_approval
+			WHERE board_id = $1
+			ORDER BY firmware_release_id, firmware_release_approval_id DESC
+		)
+		SELECT `+firmwareReleaseColumns+`, latest.state, latest.state_changed_at
+		FROM firmware_release
+		LEFT JOIN latest USING (firmware_release_id)
+		WHERE hardware_target = $2
+		ORDER BY build_number DESC`, boardID, hardwareTarget)
+	if err != nil {
+		return nil, fmt.Errorf("list firmware history for board %d: %w", boardID, err)
+	}
+	defer rows.Close()
+	var out []BoardReleaseRow
+	for rows.Next() {
+		var row BoardReleaseRow
+		if err := rows.Scan(&row.ReleaseID, &row.BuildNumber, &row.HardwareTarget,
+			&row.TrustAnchorMarker, &row.SigningKeySlot, &row.ImageSHA256, &row.PayloadSizeBytes, &row.PayloadSHA256,
+			&row.GitCommit, &row.ObjectKey, &row.RegistryArtifactID, &row.PublishedAt,
+			&row.WithdrawnAt, &row.WithdrawnBy, &row.WithdrawReason,
+			&row.ApprovalState, &row.ApprovalChanged); err != nil {
+			return nil, fmt.Errorf("scan firmware history: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list firmware history for board %d: %w", boardID, err)
+	}
+	return out, nil
+}
+
 // WithdrawFirmwareRelease withdraws a release and cancels its pending approvals
 // in one transaction. Withdrawing again keeps the first withdrawal.
 func (r *Repository) WithdrawFirmwareRelease(ctx context.Context, releaseID int64, withdrawnBy, reason string) error {

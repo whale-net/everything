@@ -90,3 +90,44 @@ func TestGetBoardFirmwareStatus_ReleasesHiddenFromNonOwners(t *testing.T) {
 		assert.Nil(t, resp, subject)
 	}
 }
+
+func TestGetBoardFirmwareHistory(t *testing.T) {
+	repo, srv := statusReleasesFixture()
+	report := repo.firmwareReports[approveBoardID]
+	running := int64(4)
+	report.RunningBuild = &running
+	repo.firmwareReports[approveBoardID] = report
+	_, err := approve(srv, "owner", approveBoardID, approveReleaseID)
+	require.NoError(t, err)
+
+	resp, err := srv.GetBoardFirmwareHistory(claimsCtx("owner"), &pb.GetBoardFirmwareHistoryRequest{BoardId: approveBoardID})
+	require.NoError(t, err)
+	var builds []int64
+	byBuild := map[int64]*pb.BoardFirmwareHistoryEntry{}
+	for _, e := range resp.GetReleases() {
+		builds = append(builds, e.GetRelease().GetBuildNumber())
+		byBuild[e.GetRelease().GetBuildNumber()] = e
+	}
+	// Newest first, withdrawn included, other hardware left out.
+	assert.Equal(t, []int64{9, 8, 5, 4, 3}, builds)
+	assert.NotNil(t, byBuild[9].GetRelease().GetWithdrawnAt())
+	assert.False(t, byBuild[9].GetApprovable())
+	assert.True(t, byBuild[8].GetApprovable())
+	assert.Equal(t, pb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_PENDING, byBuild[5].GetApprovalState())
+	assert.False(t, byBuild[5].GetApprovable())
+	assert.True(t, byBuild[4].GetRunning())
+	assert.False(t, byBuild[3].GetApprovable())
+
+	for _, subject := range []string{"other", "admin"} {
+		_, err := srv.GetBoardFirmwareHistory(claimsCtx(subject), &pb.GetBoardFirmwareHistoryRequest{BoardId: approveBoardID})
+		assert.Equal(t, codes.PermissionDenied, status.Code(err), subject)
+	}
+}
+
+func TestGetBoardFirmwareHistory_NeverReported(t *testing.T) {
+	repo, srv := statusReleasesFixture()
+	delete(repo.firmwareReports, approveBoardID)
+	resp, err := srv.GetBoardFirmwareHistory(claimsCtx("owner"), &pb.GetBoardFirmwareHistoryRequest{BoardId: approveBoardID})
+	require.NoError(t, err)
+	assert.Empty(t, resp.GetReleases())
+}

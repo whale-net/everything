@@ -89,7 +89,7 @@ func (app *App) handleRenameSensor(w http.ResponseWriter, r *http.Request) {
 // fragment, the same split handleClaimBoard already uses.
 func (app *App) renderSensorRow(w http.ResponseWriter, r *http.Request, boardID, sensorID int64, renameErr, placementErr string) {
 	if r.Header.Get("HX-Request") != "true" {
-		http.Redirect(w, r, fmt.Sprintf("/boards/%d", boardID), http.StatusSeeOther)
+		http.Redirect(w, r, fmt.Sprintf("/boards/%d?tab=edit", boardID), http.StatusSeeOther)
 		return
 	}
 

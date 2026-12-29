@@ -320,3 +320,35 @@ func TestFirmwareRelease_WithdrawDuringApproval_Integration(t *testing.T) {
 	assert.Equal(t, "cancelled", releaseTestState(t, pool, approval.ApprovalID))
 	assert.Equal(t, "superseded", releaseTestState(t, pool, previous.ApprovalID))
 }
+
+// The history query keeps each release's latest approval for this board only.
+func TestListBoardFirmwareHistory_LatestApprovalPerRelease(t *testing.T) {
+	ctx := context.Background()
+	pool := newLeafLabTestPool(t)
+	repo := NewRepository(pool)
+
+	var boardID, userID int64
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO board (device_id) VALUES ('leaflab-history') RETURNING board_id`).Scan(&boardID))
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO leaflab_user (oidc_sub) VALUES ('history') RETURNING leaflab_user_id`).Scan(&userID))
+	ids := map[int]int64{}
+	for _, build := range []int{1, 2} {
+		var id int64
+		require.NoError(t, pool.QueryRow(ctx, `INSERT INTO firmware_release (build_number, hardware_target, trust_anchor_marker,
+			signing_key_slot, image_sha256, payload_size_bytes, payload_sha256, git_commit, object_key, registry_artifact_id)
+			VALUES ($1, 'esp32', 'm', 0, repeat('a', 64), 1, repeat('b', 64), 'c', 'k', $2) RETURNING firmware_release_id`, build, fmt.Sprintf("art-%d", build)).Scan(&id))
+		ids[build] = id
+	}
+	for _, state := range []string{"cancelled", "installed"} {
+		_, err := pool.Exec(ctx, `INSERT INTO firmware_release_approval (board_id, firmware_release_id, approved_by_leaflab_user_id, state)
+			VALUES ($1, $2, $3, $4)`, boardID, ids[1], userID, state)
+		require.NoError(t, err)
+	}
+
+	rows, err := repo.ListBoardFirmwareHistory(ctx, boardID, "esp32")
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.EqualValues(t, 2, rows[0].BuildNumber)
+	assert.Nil(t, rows[0].ApprovalState)
+	require.NotNil(t, rows[1].ApprovalState)
+	assert.Equal(t, "installed", *rows[1].ApprovalState)
+}

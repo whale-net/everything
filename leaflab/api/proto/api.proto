@@ -58,6 +58,10 @@ service LeafLabAPI {
   // last update result, last broker connect, login kind) for an owned board.
   rpc GetBoardFirmwareStatus(GetBoardFirmwareStatusRequest) returns (GetBoardFirmwareStatusResponse);
 
+  // Every release for an owned board's hardware target, newest first, with what
+  // happened to each on this board. Withdrawn releases are included.
+  rpc GetBoardFirmwareHistory(GetBoardFirmwareHistoryRequest) returns (GetBoardFirmwareHistoryResponse);
+
   // Import one production build from App Registry into LeafLab's release
   // table. The caller names only the build number; every fact and byte is read
   // from the registry and the signed image. Callable only by the release CI
@@ -409,6 +413,9 @@ message QueryReadingsRequest {
   uint32 page_size = 10;
   // Opaque cursor for subsequent pages.
   string page_token = 11;
+  // Leave ReadingSeries.location_paths empty. Finding them scans every reading
+  // in the range, so callers that do not show them should set this.
+  bool omit_location_paths = 12;
 }
 
 // SeriesPoint is one plotted point. A raw reading has average = min = max =
@@ -804,6 +811,34 @@ message FirmwareRelease {
   google.protobuf.Timestamp published_at = 9;
   // Unset while the release is published.
   google.protobuf.Timestamp withdrawn_at = 10;
+}
+
+// The state of a release's most recent approval on one board.
+enum FirmwareApprovalState {
+  FIRMWARE_APPROVAL_STATE_UNSPECIFIED = 0; // never approved for this board
+  FIRMWARE_APPROVAL_STATE_PENDING = 1;
+  FIRMWARE_APPROVAL_STATE_INSTALLED = 2;
+  FIRMWARE_APPROVAL_STATE_SUPERSEDED = 3;
+  FIRMWARE_APPROVAL_STATE_CANCELLED = 4;
+}
+
+message BoardFirmwareHistoryEntry {
+  FirmwareRelease release = 1; // withdrawn_at is set for a withdrawn release
+  bool running = 2;            // the board's latest report runs this build
+  FirmwareApprovalState approval_state = 3;
+  // When the approval entered approval_state; unset when never approved.
+  google.protobuf.Timestamp approval_changed_at = 4;
+  // ApproveRelease would accept it and it is neither pending nor running.
+  bool approvable = 5;
+}
+
+message GetBoardFirmwareHistoryRequest {
+  int64 board_id = 1;
+}
+
+message GetBoardFirmwareHistoryResponse {
+  // Empty when the board has never reported its hardware target.
+  repeated BoardFirmwareHistoryEntry releases = 1;
 }
 
 message ImportFirmwareReleaseRequest {

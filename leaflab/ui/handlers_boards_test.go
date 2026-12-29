@@ -402,6 +402,12 @@ func newBoardDetailRequest(boardID string) *http.Request {
 	return req
 }
 
+func newBoardTabRequest(boardID, tab string) *http.Request {
+	req := newBoardDetailRequest(boardID)
+	req.URL.RawQuery = "tab=" + tab
+	return req
+}
+
 // TestHandleBoardDetail_RendersEverySensorFromAPI covers the happy path:
 // handleBoardDetail calls GetBoardDetail via app.api (no SQL) and renders
 // every sensor the API returns, including the full-length device_id.
@@ -731,7 +737,7 @@ func TestHandleBoardDetail_RendersSensorRegionsAndRecordedRegion(t *testing.T) {
 	app := &App{api: &LeafLabClient{api: fake}}
 
 	rec := httptest.NewRecorder()
-	app.handleBoardDetail(rec, newBoardDetailRequest("7"))
+	app.handleBoardDetail(rec, newBoardTabRequest("7", "edit"))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /boards/7 status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
@@ -893,7 +899,7 @@ func TestHandlePlaceSensor_NonHXRequest_RedirectsToBoardDetail(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want %d (redirect)", rec.Code, http.StatusSeeOther)
 	}
-	if got, want := rec.Header().Get("Location"), "/boards/7"; got != want {
+	if got, want := rec.Header().Get("Location"), "/boards/7?tab=edit"; got != want {
 		t.Errorf("Location = %q, want %q", got, want)
 	}
 }
@@ -1147,7 +1153,7 @@ func TestHandleSetBoardRegion_NoJS_Success_RedirectsWithNudgeParam(t *testing.T)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want %d (redirect)", rec.Code, http.StatusSeeOther)
 	}
-	if got, want := rec.Header().Get("Location"), "/boards/7?region_nudge=1"; got != want {
+	if got, want := rec.Header().Get("Location"), "/boards/7?tab=edit&region_nudge=1"; got != want {
 		t.Errorf("Location = %q, want %q", got, want)
 	}
 }
@@ -1292,8 +1298,8 @@ func TestHandleBoardDetail_QueriesSevenDayFigures(t *testing.T) {
 	if len(qr.GetFilter().GetRegionIds()) != 0 {
 		t.Errorf("RegionIds = %v, want empty", qr.GetFilter().GetRegionIds())
 	}
-	if qr.GetGrouping() != leaflabapipb.Grouping_GROUPING_AVERAGE {
-		t.Errorf("Grouping = %v, want GROUPING_AVERAGE", qr.GetGrouping())
+	if qr.GetGrouping() != leaflabapipb.Grouping_GROUPING_PER_SENSOR {
+		t.Errorf("Grouping = %v, want GROUPING_PER_SENSOR", qr.GetGrouping())
 	}
 	if !qr.GetWholePeriod() {
 		t.Errorf("WholePeriod = false, want true")

@@ -471,6 +471,28 @@ func (f *fakeRepository) ListPublishedFirmwareReleases(_ context.Context, hardwa
 	return out, nil
 }
 
+func (f *fakeRepository) ListBoardFirmwareHistory(_ context.Context, boardID int64, hardwareTarget string) ([]BoardReleaseRow, error) {
+	var out []BoardReleaseRow
+	for _, r := range f.firmwareReleases {
+		if r.HardwareTarget != hardwareTarget {
+			continue
+		}
+		row := BoardReleaseRow{FirmwareReleaseRow: r}
+		for _, a := range f.approvals {
+			if a.BoardID == boardID && a.ReleaseID == r.ReleaseID {
+				state := a.State
+				if state == "" {
+					state = "pending"
+				}
+				row.ApprovalState = &state
+			}
+		}
+		out = append(out, row)
+	}
+	slices.SortFunc(out, func(a, b BoardReleaseRow) int { return cmp.Compare(b.BuildNumber, a.BuildNumber) })
+	return out, nil
+}
+
 type queuedOffer struct {
 	boardID, by int64
 	in          DevOfferInput
