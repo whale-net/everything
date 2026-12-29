@@ -2,10 +2,28 @@ package pages
 
 import (
 	"fmt"
+	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/whale-net/everything/leaflab/ui/components"
 )
+
+// OverlayOption represents one selectable or active overlay series on the
+// sensor history chart.
+type OverlayOption struct {
+	ID    int64
+	Label string
+}
+
+// SensorHistoryOverlays carries the picker options and active selections for
+// the sensor history page's "Add series" control.
+type SensorHistoryOverlays struct {
+	SensorOptions   []OverlayOption
+	RegionOptions   []OverlayOption
+	SelectedSensors []OverlayOption
+	SelectedRegions []OverlayOption
+}
 
 func formatUTCDateTimeInput(unix int64) string {
 	if unix <= 0 {
@@ -14,12 +32,34 @@ func formatUTCDateTimeInput(unix int64) string {
 	return time.Unix(unix, 0).UTC().Format("2006-01-02T15:04:05")
 }
 
+func overlayRemoveURL(basePath string, baseQuery url.Values, param string, removeID int64) string {
+	target := strconv.FormatInt(removeID, 10)
+	q := make(url.Values, len(baseQuery))
+	for k, vs := range baseQuery {
+		if k == param {
+			for _, v := range vs {
+				if v != target {
+					q.Add(k, v)
+				}
+			}
+			continue
+		}
+		cp := make([]string, len(vs))
+		copy(cp, vs)
+		q[k] = cp
+	}
+	if enc := q.Encode(); enc != "" {
+		return basePath + "?" + enc
+	}
+	return basePath
+}
+
 // SensorHistory is the sensor reading-history chart page routed at
 // "/sensors/{sensor_id}/history". chartData and loadErr are mutually
 // exclusive. Range presets (1h/24h/7d/30d), custom UTC start/end inputs
 // (no maximum range), and drag-select zoom all refetch from the JSON data
 // endpoint via components.TimeSeriesChart. Nothing polls.
-templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, sensorID int64, sensorName string, chartData components.TimeSeriesData, loadErr error) {
+templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, sensorID int64, sensorName string, chartData components.TimeSeriesData, overlays SensorHistoryOverlays, baseQuery url.Values, loadErr error) {
 	@components.Layout(data) {
 		<div class="mb-4">
 			if boardID > 0 {
@@ -43,25 +83,64 @@ templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, 
 				<span>Failed to load reading history from leaflab-api: { loadErr.Error() }</span>
 			</div>
 		} else {
-			<div id={ fmt.Sprintf("sensor-history-controls-%d", sensorID) } data-chart-id={ fmt.Sprintf("sensor-history-chart-%d", sensorID) } class="flex flex-wrap items-end gap-3 mb-4">
-				<div class="flex flex-wrap items-center gap-2">
-					<span class="text-sm font-medium text-base-content/70">Range:</span>
-					<button type="button" class="btn btn-sm sensor-history-preset-btn" data-preset="1h">1h</button>
-					<button type="button" class="btn btn-sm sensor-history-preset-btn" data-preset="24h">24h</button>
-					<button type="button" class="btn btn-sm sensor-history-preset-btn" data-preset="7d">7d</button>
-					<button type="button" class="btn btn-sm sensor-history-preset-btn" data-preset="30d">30d</button>
+			<div id={ fmt.Sprintf("sensor-history-controls-%d", sensorID) } data-chart-id={ fmt.Sprintf("sensor-history-chart-%d", sensorID) } class="flex flex-col gap-3 mb-4">
+				<div class="flex flex-wrap items-end gap-3">
+					<div class="flex flex-wrap items-center gap-2">
+						<span class="text-sm font-medium text-base-content/70">Range:</span>
+						<button type="button" class="btn btn-sm sensor-history-preset-btn" data-preset="1h">1h</button>
+						<button type="button" class="btn btn-sm sensor-history-preset-btn" data-preset="24h">24h</button>
+						<button type="button" class="btn btn-sm sensor-history-preset-btn" data-preset="7d">7d</button>
+						<button type="button" class="btn btn-sm sensor-history-preset-btn" data-preset="30d">30d</button>
+					</div>
+					<form class="sensor-history-range-form flex flex-wrap items-end gap-2">
+						<label class="form-control">
+							<span class="label-text text-xs">Start (UTC)</span>
+							<input type="datetime-local" step="1" name="from" class="input input-bordered input-sm sensor-history-from" value={ formatUTCDateTimeInput(chartData.From) } required/>
+						</label>
+						<label class="form-control">
+							<span class="label-text text-xs">End (UTC)</span>
+							<input type="datetime-local" step="1" name="to" class="input input-bordered input-sm sensor-history-to" value={ formatUTCDateTimeInput(chartData.To) } required/>
+						</label>
+						<button type="submit" class="btn btn-sm btn-primary">Apply</button>
+					</form>
 				</div>
-				<form class="sensor-history-range-form flex flex-wrap items-end gap-2">
-					<label class="form-control">
-						<span class="label-text text-xs">Start (UTC)</span>
-						<input type="datetime-local" step="1" name="from" class="input input-bordered input-sm sensor-history-from" value={ formatUTCDateTimeInput(chartData.From) } required/>
-					</label>
-					<label class="form-control">
-						<span class="label-text text-xs">End (UTC)</span>
-						<input type="datetime-local" step="1" name="to" class="input input-bordered input-sm sensor-history-to" value={ formatUTCDateTimeInput(chartData.To) } required/>
-					</label>
-					<button type="submit" class="btn btn-sm btn-primary">Apply</button>
-				</form>
+				<div class="flex flex-wrap items-center gap-2">
+					if len(overlays.SensorOptions) > 0 || len(overlays.RegionOptions) > 0 {
+						<form class="sensor-history-overlay-form flex flex-wrap items-center gap-2">
+							<label class="text-sm font-medium text-base-content/70" for={ fmt.Sprintf("sensor-history-overlay-select-%d", sensorID) }>Add series:</label>
+							<select id={ fmt.Sprintf("sensor-history-overlay-select-%d", sensorID) } class="select select-bordered select-sm sensor-history-overlay-select">
+								<option value="">Choose a series…</option>
+								if len(overlays.SensorOptions) > 0 {
+									<optgroup label="Other sensors">
+										for _, opt := range overlays.SensorOptions {
+											<option value={ fmt.Sprintf("sensor:%d", opt.ID) }>{ opt.Label }</option>
+										}
+									</optgroup>
+								}
+								if len(overlays.RegionOptions) > 0 {
+									<optgroup label="Location averages">
+										for _, opt := range overlays.RegionOptions {
+											<option value={ fmt.Sprintf("region:%d", opt.ID) }>{ opt.Label }</option>
+										}
+									</optgroup>
+								}
+							</select>
+							<button type="submit" class="btn btn-sm btn-outline">Add</button>
+						</form>
+					}
+					for _, sel := range overlays.SelectedSensors {
+						<span class="badge badge-outline gap-1 sensor-history-overlay-chip">
+							<span>{ sel.Label }</span>
+							<a href={ templ.URL(overlayRemoveURL(fmt.Sprintf("/sensors/%d/history", sensorID), baseQuery, "overlay_sensor", sel.ID)) } class="link link-hover" aria-label={ fmt.Sprintf("Remove %s", sel.Label) }>&times;</a>
+						</span>
+					}
+					for _, sel := range overlays.SelectedRegions {
+						<span class="badge badge-outline badge-info gap-1 sensor-history-overlay-chip">
+							<span>{ sel.Label } (avg)</span>
+							<a href={ templ.URL(overlayRemoveURL(fmt.Sprintf("/sensors/%d/history", sensorID), baseQuery, "overlay_region", sel.ID)) } class="link link-hover" aria-label={ fmt.Sprintf("Remove %s", sel.Label) }>&times;</a>
+						</span>
+					}
+				</div>
 			</div>
 			@components.TimeSeriesChart(fmt.Sprintf("sensor-history-chart-%d", sensorID), chartData, fmt.Sprintf("/sensors/%d/history/data", sensorID))
 			<script type="text/javascript">
@@ -73,6 +152,8 @@ templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, 
 					const form = controls.querySelector('.sensor-history-range-form');
 					const fromInput = controls.querySelector('.sensor-history-from');
 					const toInput = controls.querySelector('.sensor-history-to');
+					const overlayForm = controls.querySelector('.sensor-history-overlay-form');
+					const overlaySelect = controls.querySelector('.sensor-history-overlay-select');
 
 					function parseUTCInput(value) {
 						if (!value) return NaN;
@@ -83,6 +164,17 @@ templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, 
 					function formatUTCInput(unixSeconds) {
 						return new Date(unixSeconds * 1000).toISOString().slice(0, 19);
 					}
+					function overlayQueryString() {
+						const url = new URL(window.location.href);
+						const out = new URLSearchParams();
+						url.searchParams.getAll('overlay_sensor').forEach(function(v) { out.append('overlay_sensor', v); });
+						url.searchParams.getAll('overlay_region').forEach(function(v) { out.append('overlay_region', v); });
+						return out.toString();
+					}
+					function withOverlays(rangeQS) {
+						const ov = overlayQueryString();
+						return ov ? (rangeQS ? rangeQS + '&' + ov : ov) : rangeQS;
+					}
 					function updateURLRange(from, to) {
 						const url = new URL(window.location.href);
 						url.searchParams.delete('preset');
@@ -90,12 +182,20 @@ templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, 
 						url.searchParams.set('to', String(to));
 						window.history.replaceState(null, '', url.toString());
 					}
+					function updateURLPreset(preset) {
+						const url = new URL(window.location.href);
+						url.searchParams.delete('from');
+						url.searchParams.delete('to');
+						url.searchParams.set('preset', preset);
+						window.history.replaceState(null, '', url.toString());
+					}
 
 					controls.querySelectorAll('.sensor-history-preset-btn').forEach(function(btn) {
 						btn.addEventListener('click', function() {
 							const preset = btn.getAttribute('data-preset');
 							if (!preset) return;
-							chart.refresh('preset=' + encodeURIComponent(preset));
+							updateURLPreset(preset);
+							chart.refresh(withOverlays('preset=' + encodeURIComponent(preset)));
 						});
 					});
 
@@ -106,7 +206,25 @@ templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, 
 							const to = parseUTCInput(toInput.value);
 							if (isNaN(from) || isNaN(to)) return;
 							updateURLRange(from, to);
-							chart.refresh('from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
+							chart.refresh(withOverlays('from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to)));
+						});
+					}
+
+					if (overlayForm && overlaySelect) {
+						overlayForm.addEventListener('submit', function(e) {
+							e.preventDefault();
+							const val = overlaySelect.value;
+							if (!val) return;
+							const sep = val.indexOf(':');
+							if (sep <= 0) return;
+							const kind = val.slice(0, sep);
+							const id = val.slice(sep + 1);
+							const param = kind === 'region' ? 'overlay_region' : 'overlay_sensor';
+							const url = new URL(window.location.href);
+							if (!url.searchParams.getAll(param).includes(id)) {
+								url.searchParams.append(param, id);
+							}
+							window.location.href = url.toString();
 						});
 					}
 
@@ -117,7 +235,7 @@ templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, 
 						if (fromInput) fromInput.value = formatUTCInput(from);
 						if (toInput) toInput.value = formatUTCInput(to);
 						updateURLRange(from, to);
-						chart.refresh('from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
+						chart.refresh(withOverlays('from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to)));
 					});
 				})();
 			</script>

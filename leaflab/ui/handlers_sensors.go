@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -64,10 +66,45 @@ func parseHistoryRange(query url.Values, now time.Time, allowDefault bool) (from
 	return time.Time{}, time.Time{}, "either preset or from/to (unix seconds) query params are required"
 }
 
-func buildQueryReadingsRequest(sensorID int64, from, to time.Time) *leaflabapipb.QueryReadingsRequest {
+func parseIDList(values []string, exclude int64) []int64 {
+	seen := make(map[int64]struct{}, len(values))
+	var out []int64
+	for _, raw := range values {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 || id == exclude {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+func isBucketWidthRefusal(err error) bool {
+	st, ok := status.FromError(err)
+	if !ok || st.Code() != codes.InvalidArgument {
+		return false
+	}
+	return strings.Contains(strings.ToLower(st.Message()), "bucket_width")
+}
+
+func apiErrorMessage(err error) string {
+	if st, ok := status.FromError(err); ok && st.Message() != "" {
+		return st.Message()
+	}
+	return err.Error()
+}
+
+func buildQueryReadingsRequest(sensorID int64, overlaySensorIDs []int64, from, to time.Time) *leaflabapipb.QueryReadingsRequest {
+	ids := make([]int64, 0, 1+len(overlaySensorIDs))
+	ids = append(ids, sensorID)
+	ids = append(ids, overlaySensorIDs...)
 	return &leaflabapipb.QueryReadingsRequest{
 		Filter: &leaflabapipb.ReadingFilter{
-			SensorIds: []int64{sensorID},
+			SensorIds: ids,
 		},
 		From:      timestamppb.New(from),
 		To:        timestamppb.New(to),
@@ -95,65 +132,309 @@ func pluralizeUnit(n int, unit string) string {
 	return fmt.Sprintf("%d %ss", n, unit)
 }
 
-func toTimeSeriesData(sensorName, unit string, from, to time.Time, resp *leaflabapipb.QueryReadingsResponse) components.TimeSeriesData {
-	resFrom := from.Unix()
-	if resp.GetFrom() != nil {
-		resFrom = resp.GetFrom().AsTime().Unix()
+func convertPoints(pts []*leaflabapipb.SeriesPoint) []components.TimeSeriesPoint {
+	points := make([]components.TimeSeriesPoint, 0, len(pts))
+	for _, p := range pts {
+		points = append(points, components.TimeSeriesPoint{
+			T:         p.GetTime().AsTime().Unix(),
+			V:         p.GetAverage(),
+			Min:       p.GetMin(),
+			Max:       p.GetMax(),
+			Count:     p.GetCount(),
+			GapBefore: p.GetGapBefore(),
+		})
 	}
-	resTo := to.Unix()
-	if resp.GetTo() != nil {
-		resTo = resp.GetTo().AsTime().Unix()
+	return points
+}
+
+func sensorCountNotice(label string, pts []*leaflabapipb.SeriesPoint) string {
+	var minCount, maxCount uint32
+	for _, p := range pts {
+		c := p.GetSensorCount()
+		if c == 0 {
+			continue
+		}
+		if minCount == 0 || c < minCount {
+			minCount = c
+		}
+		if c > maxCount {
+			maxCount = c
+		}
 	}
-	tz := resp.GetTimeZone()
+	if maxCount == 0 {
+		return ""
+	}
+	if minCount == maxCount {
+		return fmt.Sprintf("%s averages %s.", label, pluralizeUnit(int(minCount), "sensor"))
+	}
+	return fmt.Sprintf("%s averages %d–%d sensors.", label, minCount, maxCount)
+}
+
+func mainSeriesOf(sensorID int64, resp *leaflabapipb.QueryReadingsResponse) *leaflabapipb.ReadingSeries {
+	for _, s := range resp.GetSeries() {
+		if s.GetSensorId() == sensorID {
+			return s
+		}
+	}
+	if len(resp.GetSeries()) > 0 {
+		return resp.GetSeries()[0]
+	}
+	return nil
+}
+
+func (app *App) loadSensorHistoryData(
+	ctx context.Context,
+	sensorID int64,
+	sensorName, unit string,
+	from, to time.Time,
+	overlaySensorIDs, overlayRegionIDs []int64,
+	regionNames map[int64]string,
+) (components.TimeSeriesData, *leaflabapipb.QueryReadingsResponse, error) {
+	mainResp, err := app.api.QueryReadings(ctx, buildQueryReadingsRequest(sensorID, overlaySensorIDs, from, to))
+	if err != nil {
+		return components.TimeSeriesData{}, nil, err
+	}
+
+	resFrom := from
+	if mainResp.GetFrom() != nil {
+		resFrom = mainResp.GetFrom().AsTime()
+	}
+	resTo := to
+	if mainResp.GetTo() != nil {
+		resTo = mainResp.GetTo().AsTime()
+	}
+	tz := mainResp.GetTimeZone()
 	if tz == "" {
 		tz = "UTC"
 	}
-	bucketed := resp.GetBucketWidth() != nil && resp.GetBucketWidth().AsDuration() > 0
+
+	mainSeries := mainSeriesOf(sensorID, mainResp)
+	mainType := mainSeries.GetSensorType()
+	mainUnit := mainSeries.GetUnit()
+	if mainUnit == "" {
+		mainUnit = unit
+	}
+
+	mainWidth := mainResp.GetBucketWidth()
+	mainBucketed := mainWidth != nil && mainWidth.AsDuration() > 0
+	bucketed := mainBucketed
+	placementInferred := mainResp.GetPlacementInferred()
 
 	var notices []string
-	if n := resp.GetExcludedInvalidCount(); n > 0 {
+	if n := mainResp.GetExcludedInvalidCount(); n > 0 {
 		notices = append(notices, fmt.Sprintf("%d readings in this range were marked invalid and left out.", n))
 	}
-	if bucketed {
-		notices = append(notices, fmt.Sprintf("Bucketed into %s averages; shaded band shows lowest and highest.", formatBucketWidth(resp.GetBucketWidth().AsDuration())))
+	if mainBucketed {
+		notices = append(notices, fmt.Sprintf("Bucketed into %s averages; shaded band shows lowest and highest.", formatBucketWidth(mainWidth.AsDuration())))
 	}
 
 	var series []components.TimeSeries
-	for _, s := range resp.GetSeries() {
+	for _, s := range mainResp.GetSeries() {
 		label := s.GetLabel()
 		if label == "" {
-			label = sensorName
+			if s.GetSensorId() == sensorID && sensorName != "" {
+				label = sensorName
+			} else {
+				label = fmt.Sprintf("Sensor %d", s.GetSensorId())
+			}
 		}
 		sUnit := s.GetUnit()
-		if sUnit == "" {
-			sUnit = unit
+		if s.GetSensorId() != sensorID && mainUnit != "" && sUnit != "" && sUnit != mainUnit {
+			notices = append(notices, fmt.Sprintf("Skipped %q: unit %q does not match %q.", label, sUnit, mainUnit))
+			continue
 		}
-		points := make([]components.TimeSeriesPoint, 0, len(s.GetPoints()))
-		for _, p := range s.GetPoints() {
-			points = append(points, components.TimeSeriesPoint{
-				T:         p.GetTime().AsTime().Unix(),
-				V:         p.GetAverage(),
-				Min:       p.GetMin(),
-				Max:       p.GetMax(),
-				Count:     p.GetCount(),
-				GapBefore: p.GetGapBefore(),
-			})
+		if sUnit == "" {
+			sUnit = mainUnit
 		}
 		series = append(series, components.TimeSeries{
 			Label:  label,
 			Unit:   sUnit,
-			Points: points,
+			Points: convertPoints(s.GetPoints()),
 		})
 	}
 
+	for _, regionID := range overlayRegionIDs {
+		regionLabel := regionNames[regionID]
+		if regionLabel == "" {
+			regionLabel = fmt.Sprintf("Region %d", regionID)
+		}
+		if mainType == "" {
+			notices = append(notices, fmt.Sprintf("Skipped %q: sensor type is unavailable.", regionLabel))
+			continue
+		}
+		regionReq := &leaflabapipb.QueryReadingsRequest{
+			Filter: &leaflabapipb.ReadingFilter{
+				RegionIds:   []int64{regionID},
+				SensorTypes: []string{mainType},
+			},
+			From:        timestamppb.New(resFrom),
+			To:          timestamppb.New(resTo),
+			TimeZone:    tz,
+			MaxPoints:   sensorHistoryMaxPoints,
+			Grouping:    leaflabapipb.Grouping_GROUPING_AVERAGE,
+			BucketWidth: mainWidth,
+		}
+		regionResp, rErr := app.api.QueryReadings(ctx, regionReq)
+		if rErr != nil && regionReq.BucketWidth != nil && isBucketWidthRefusal(rErr) {
+			regionReq.BucketWidth = nil
+			regionResp, rErr = app.api.QueryReadings(ctx, regionReq)
+		}
+		if rErr != nil {
+			notices = append(notices, fmt.Sprintf("Failed to load %q: %s", regionLabel, apiErrorMessage(rErr)))
+			continue
+		}
+
+		if n := regionResp.GetExcludedInvalidCount(); n > 0 {
+			notices = append(notices, fmt.Sprintf("%d readings for %q were marked invalid and left out.", n, regionLabel))
+		}
+		if regionResp.GetPlacementInferred() {
+			placementInferred = true
+		}
+		if rw := regionResp.GetBucketWidth(); rw != nil && rw.AsDuration() > 0 {
+			bucketed = true
+			if !mainBucketed || mainWidth.AsDuration() != rw.AsDuration() {
+				notices = append(notices, fmt.Sprintf("%s bucketed into %s averages; shaded band shows lowest and highest.", regionLabel, formatBucketWidth(rw.AsDuration())))
+			}
+		}
+
+		for _, s := range regionResp.GetSeries() {
+			sLabel := s.GetLabel()
+			if sLabel == "" {
+				sLabel = regionLabel
+			}
+			sUnit := s.GetUnit()
+			if mainUnit != "" && sUnit != "" && sUnit != mainUnit {
+				notices = append(notices, fmt.Sprintf("Skipped %q: unit %q does not match %q.", sLabel, sUnit, mainUnit))
+				continue
+			}
+			if sUnit == "" {
+				sUnit = mainUnit
+			}
+			if msg := sensorCountNotice(sLabel, s.GetPoints()); msg != "" {
+				notices = append(notices, msg)
+			}
+			series = append(series, components.TimeSeries{
+				Label:  sLabel,
+				Unit:   sUnit,
+				Points: convertPoints(s.GetPoints()),
+			})
+		}
+	}
+
+	if placementInferred {
+		notices = append(notices, "Sensor placement was inferred from current placement rather than recorded at reading time.")
+	}
+
 	return components.TimeSeriesData{
-		From:     resFrom,
-		To:       resTo,
+		From:     resFrom.Unix(),
+		To:       resTo.Unix(),
 		TimeZone: tz,
 		Bucketed: bucketed,
 		Series:   series,
 		Notices:  notices,
+	}, mainResp, nil
+}
+
+func (app *App) loadOverlayPicker(
+	ctx context.Context,
+	sensorID int64,
+	mainResp *leaflabapipb.QueryReadingsResponse,
+	from, to time.Time,
+	overlaySensorIDs, overlayRegionIDs []int64,
+	allRegions []*leaflabapipb.RegionTreeNode,
+) pages.SensorHistoryOverlays {
+	selectedSensors := make(map[int64]struct{}, len(overlaySensorIDs))
+	for _, id := range overlaySensorIDs {
+		selectedSensors[id] = struct{}{}
 	}
+	selectedRegions := make(map[int64]struct{}, len(overlayRegionIDs))
+	for _, id := range overlayRegionIDs {
+		selectedRegions[id] = struct{}{}
+	}
+
+	sensorNames := make(map[int64]string)
+	for _, s := range mainResp.GetSeries() {
+		if s.GetSensorId() > 0 && s.GetLabel() != "" {
+			sensorNames[s.GetSensorId()] = s.GetLabel()
+		}
+	}
+
+	var out pages.SensorHistoryOverlays
+	resFrom := from
+	if mainResp.GetFrom() != nil {
+		resFrom = mainResp.GetFrom().AsTime()
+	}
+	resTo := to
+	if mainResp.GetTo() != nil {
+		resTo = mainResp.GetTo().AsTime()
+	}
+	tz := mainResp.GetTimeZone()
+	if tz == "" {
+		tz = "UTC"
+	}
+
+	if mainType := mainSeriesOf(sensorID, mainResp).GetSensorType(); mainType != "" {
+		peerResp, err := app.api.QueryReadings(ctx, &leaflabapipb.QueryReadingsRequest{
+			Filter: &leaflabapipb.ReadingFilter{
+				SensorTypes: []string{mainType},
+			},
+			From:        timestamppb.New(resFrom),
+			To:          timestamppb.New(resTo),
+			TimeZone:    tz,
+			WholePeriod: true,
+		})
+		if err != nil {
+			app.log().Warn("QueryReadings peer picker failed", "sensor_id", sensorID, "sensor_type", mainType, "err", err)
+		} else {
+			for _, s := range peerResp.GetSeries() {
+				id := s.GetSensorId()
+				if id <= 0 || id == sensorID {
+					continue
+				}
+				label := s.GetLabel()
+				if label == "" {
+					label = fmt.Sprintf("Sensor %d", id)
+				}
+				sensorNames[id] = label
+				if _, sel := selectedSensors[id]; !sel {
+					out.SensorOptions = append(out.SensorOptions, pages.OverlayOption{ID: id, Label: label})
+				}
+			}
+		}
+	}
+
+	regionNames := make(map[int64]string, len(allRegions))
+	for _, r := range allRegions {
+		id := r.GetRegionId()
+		if id <= 0 {
+			continue
+		}
+		label := r.GetName()
+		if label == "" {
+			label = fmt.Sprintf("Region %d", id)
+		}
+		regionNames[id] = label
+		if _, sel := selectedRegions[id]; !sel {
+			out.RegionOptions = append(out.RegionOptions, pages.OverlayOption{ID: id, Label: label})
+		}
+	}
+
+	for _, id := range overlaySensorIDs {
+		label := sensorNames[id]
+		if label == "" {
+			label = fmt.Sprintf("Sensor %d", id)
+		}
+		out.SelectedSensors = append(out.SelectedSensors, pages.OverlayOption{ID: id, Label: label})
+	}
+	for _, id := range overlayRegionIDs {
+		label := regionNames[id]
+		if label == "" {
+			label = fmt.Sprintf("Region %d", id)
+		}
+		out.SelectedRegions = append(out.SelectedRegions, pages.OverlayOption{ID: id, Label: label})
+	}
+
+	return out
 }
 
 // handleSensorHistory serves "/sensors/{sensor_id}/history". It loads the
@@ -175,6 +456,8 @@ func (app *App) handleSensorHistory(w http.ResponseWriter, r *http.Request) {
 	deviceID := query.Get("device_id")
 	sensorName := query.Get("sensor_name")
 	unit := query.Get("unit")
+	overlaySensorIDs := parseIDList(query["overlay_sensor"], sensorID)
+	overlayRegionIDs := parseIDList(query["overlay_region"], 0)
 
 	from, to, rangeErr := parseHistoryRange(query, time.Now().UTC(), true)
 	if rangeErr != "" {
@@ -182,7 +465,20 @@ func (app *App) handleSensorHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := app.api.QueryReadings(r.Context(), buildQueryReadingsRequest(sensorID, from, to))
+	var allRegions []*leaflabapipb.RegionTreeNode
+	regionNames := make(map[int64]string)
+	if forest, rErr := app.api.GetRegionTree(r.Context(), 0); rErr != nil {
+		app.log().Warn("GetRegionTree failed for sensor history picker", "sensor_id", sensorID, "err", rErr)
+	} else {
+		allRegions = pages.FlattenRegions(forest.GetRegions())
+		for _, reg := range allRegions {
+			if reg.GetRegionId() > 0 && reg.GetName() != "" {
+				regionNames[reg.GetRegionId()] = reg.GetName()
+			}
+		}
+	}
+
+	chartData, mainResp, err := app.loadSensorHistoryData(r.Context(), sensorID, sensorName, unit, from, to, overlaySensorIDs, overlayRegionIDs, regionNames)
 	if err != nil {
 		if st, ok := status.FromError(err); ok {
 			switch st.Code() {
@@ -206,17 +502,17 @@ func (app *App) handleSensorHistory(w http.ResponseWriter, r *http.Request) {
 		app.log().Warn("QueryReadings failed", "sensor_id", sensorID, "err", err)
 	}
 
+	var overlays pages.SensorHistoryOverlays
+	if err == nil {
+		overlays = app.loadOverlayPicker(r.Context(), sensorID, mainResp, from, to, overlaySensorIDs, overlayRegionIDs, allRegions)
+	}
+
 	layoutData := components.LayoutData{
 		Title: "Sensor History",
 		User:  user,
 	}
 
-	var chartData components.TimeSeriesData
-	if err == nil {
-		chartData = toTimeSeriesData(sensorName, unit, from, to, resp)
-	}
-
-	if renderErr := RenderTempl(w, r, "Sensor History", pages.SensorHistory(layoutData, boardID, deviceID, sensorID, sensorName, chartData, err)); renderErr != nil {
+	if renderErr := RenderTempl(w, r, "Sensor History", pages.SensorHistory(layoutData, boardID, deviceID, sensorID, sensorName, chartData, overlays, query, err)); renderErr != nil {
 		app.log().Error("failed to render sensor history page", "sensor_id", sensorID, "err", renderErr)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 	}
@@ -241,7 +537,10 @@ func (app *App) handleSensorHistoryData(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	resp, err := app.api.QueryReadings(r.Context(), buildQueryReadingsRequest(sensorID, from, to))
+	overlaySensorIDs := parseIDList(query["overlay_sensor"], sensorID)
+	overlayRegionIDs := parseIDList(query["overlay_region"], 0)
+
+	data, _, err := app.loadSensorHistoryData(r.Context(), sensorID, query.Get("sensor_name"), query.Get("unit"), from, to, overlaySensorIDs, overlayRegionIDs, nil)
 	if err != nil {
 		if st, ok := status.FromError(err); ok {
 			switch st.Code() {
@@ -260,8 +559,6 @@ func (app *App) handleSensorHistoryData(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "failed to load reading history", http.StatusBadGateway)
 		return
 	}
-
-	data := toTimeSeriesData(query.Get("sensor_name"), query.Get("unit"), from, to, resp)
 
 	w.Header().Set("Content-Type", "application/json")
 	if encErr := json.NewEncoder(w).Encode(data); encErr != nil {
