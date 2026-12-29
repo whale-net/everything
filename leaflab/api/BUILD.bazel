@@ -185,6 +185,7 @@ go_test(
     timeout = "long",
     srcs = [
         "board_region_integration_test.go",
+        "dashboard_perf_integration_test.go",
         "membership_integration_test.go",
         "migration_016_integration_test.go",
         "migration_017_integration_test.go",
