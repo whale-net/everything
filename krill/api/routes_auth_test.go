@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -18,19 +19,9 @@ import (
 	"github.com/whale-net/everything/krill/caller"
 	"github.com/whale-net/everything/krill/mcp/server"
 	"github.com/whale-net/everything/libs/go/auth"
+	"github.com/whale-net/everything/libs/go/auth/authtest"
+	"github.com/whale-net/everything/libs/go/grpcauth"
 )
-
-type credStore struct{ auth.CredentialStore }
-
-func (credStore) Verify(_ context.Context, raw string) (string, auth.Credential, error) {
-	switch raw {
-	case "reader":
-		return "https://kc.example|r1", auth.Credential{Persona: "reader"}, nil
-	case "operator":
-		return "https://kc.example|o1", auth.Credential{Persona: "swarm_operator"}, nil
-	}
-	return "", auth.Credential{}, auth.ErrInvalidCredential
-}
 
 // registeredRoutes lists every "METHOD /path" pattern setupRoutes registers.
 // Literal patterns come from routes.go's AST; the one loop-built family
@@ -70,7 +61,34 @@ func registeredRoutes(t *testing.T) []string {
 	return patterns
 }
 
-func realHandler(t *testing.T) (http.Handler, *http.ServeMux) {
+const (
+	testIssuer   = "https://kc.example/realms/x"
+	testDevToken = "dev-secret"
+)
+
+// keycloak accepts any JWT the door routes to it and gives it these roles.
+type keycloak struct{ roles []string }
+
+func (k keycloak) Verify(context.Context, string) (*grpcauth.Claims, error) {
+	return &grpcauth.Claims{Issuer: testIssuer, Subject: "u1", Roles: k.roles}, nil
+}
+
+func jwtFrom(iss string) string {
+	e := base64.RawURLEncoding.EncodeToString
+	return e([]byte(`{"alg":"ES256"}`)) + "." + e([]byte(`{"sub":"u1","iss":"`+iss+`"}`)) + ".sig"
+}
+
+// doorConfig gives every Keycloak token the named realm roles.
+func doorConfig(roles ...string) authdoor.Config {
+	return authdoor.Config{
+		OIDC:       keycloak{roles: roles},
+		OIDCIssuer: testIssuer,
+		Roles:      server.RoleConfig{OperatorRole: "op", ReaderRole: "ro"},
+		DevToken:   testDevToken,
+	}
+}
+
+func realMux(t *testing.T) *http.ServeMux {
 	pool, err := pgxpool.New(context.Background(), "postgres://u:p@127.0.0.1:1/db")
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
@@ -79,40 +97,106 @@ func realHandler(t *testing.T) (http.Handler, *http.ServeMux) {
 		c, ok := authdoor.FromContext(r.Context())
 		return c.Identity, ok
 	})
-	h := authdoor.Middleware(authdoor.Config{
-		Credentials: credStore{},
-		Roles:       server.RoleConfig{OperatorRole: "op", ReaderRole: "ro"},
-	})(mux)
-	return h, mux
+	return mux
 }
 
-func TestEveryRegisteredRouteEnforcesAuth(t *testing.T) {
-	h, mux := realHandler(t)
+func request(pattern, token string) *http.Request {
+	method, path, ok := strings.Cut(pattern, " ")
+	if !ok {
+		method, path = http.MethodGet, pattern
+	}
+	r := httptest.NewRequest(method, strings.ReplaceAll(path, "{id}", "x"), nil)
+	if token != "" {
+		r.Header.Set("Authorization", "Bearer "+token)
+	}
+	return r
+}
+
+// serve runs one request through the door; reached reports whether it got past.
+func serve(cfg authdoor.Config, r *http.Request) (code int, reached bool) {
+	h := authdoor.Middleware(cfg)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	return rec.Code, reached
+}
+
+// protectedRoutes is every registered route except the health probe.
+func protectedRoutes(t *testing.T) []string {
+	mux := realMux(t)
+	var routes []string
 	for _, p := range registeredRoutes(t) {
-		if p == "/healthz" {
-			continue // probe, exempt by design
-		}
-		method, path, _ := strings.Cut(p, " ")
-		path = strings.ReplaceAll(path, "{id}", "x")
-		mk := func(token string) *http.Request {
-			r := httptest.NewRequest(method, path, nil)
-			if token != "" {
-				r.Header.Set("Authorization", "Bearer "+token)
-			}
-			return r
-		}
-		if _, matched := mux.Handler(mk("")); matched == "" {
+		if _, matched := mux.Handler(request(p, "")); matched == "" {
 			t.Fatalf("%s: not served by the real mux", p)
 		}
-		for _, tok := range []string{"", "bogus"} {
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, mk(tok))
-			require.Equal(t, 401, rec.Code, p+" token="+tok)
+		if p != "/healthz" {
+			routes = append(routes, p)
 		}
-		if method != http.MethodGet {
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, mk("reader"))
-			require.Equal(t, 403, rec.Code, p+" reader")
-		}
+	}
+	return routes
+}
+
+func TestEveryRouteRefusesAllButKeycloakTokens(t *testing.T) {
+	const resource = "https://krill.example/mcp?personas=work"
+	store := authtest.NewBoundCredentialStore()
+	bound, _, err := store.MintBound(auth.WithPersona(t.Context(), string(server.PersonaSwarmOperator)), testIssuer+"|u1", resource)
+	require.NoError(t, err)
+	_, _, err = store.Verify(t.Context(), bound, resource)
+	require.NoError(t, err, "the token must be valid at its own URL")
+
+	// An unbound credential is random hex: its role is stored with its hash,
+	// so the token itself carries none.
+	unbound := func(fill string) string { return strings.Repeat(fill, 64) }
+	// Keycloak would grant operator, so only the door's routing can refuse.
+	cfg := doorConfig("op")
+	for name, token := range map[string]string{
+		"missing":                  "",
+		"unbound operator":         unbound("a"),
+		"unbound reader":           unbound("b"),
+		"bound":                    bound,
+		"whagent jwt":              jwtFrom("https://whagent.example"),
+		"other issuer jwt":         jwtFrom("https://other.example/realms/x"),
+		"issuer with a slash more": jwtFrom(testIssuer + "/"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, p := range protectedRoutes(t) {
+				code, reached := serve(cfg, request(p, token))
+				require.Equal(t, 401, code, p)
+				require.False(t, reached, p)
+			}
+		})
+	}
+}
+
+func TestEveryRouteEnforcesRole(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		cfg         authdoor.Config
+		token       string
+		read, write int
+	}{
+		{"keycloak operator", doorConfig("op"), jwtFrom(testIssuer), 200, 200},
+		{"keycloak reader", doorConfig("ro"), jwtFrom(testIssuer), 200, 403},
+		{"keycloak no role", doorConfig(), jwtFrom(testIssuer), 403, 403},
+		{"dev token", doorConfig(), testDevToken, 200, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, p := range protectedRoutes(t) {
+				r := request(p, tc.token)
+				want := tc.write
+				if r.Method == http.MethodGet {
+					want = tc.read
+				}
+				code, reached := serve(tc.cfg, r)
+				require.Equal(t, want, code, p)
+				require.Equal(t, want == 200, reached, p)
+			}
+		})
+	}
+}
+
+func TestProbesStayOpen(t *testing.T) {
+	for _, p := range []string{"/healthz", "/readyz"} {
+		_, reached := serve(doorConfig(), request(p, ""))
+		require.True(t, reached, p)
 	}
 }

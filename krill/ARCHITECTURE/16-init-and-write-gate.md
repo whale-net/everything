@@ -8,25 +8,22 @@ authentication verified -- the caller never asserts an identity.
 
 `api/authdoor` wraps the whole mux (`api/main.go`). Every route except
 `/healthz` and `/readyz` needs `Authorization: Bearer`; a missing or invalid
-token is 401. Two doors verify it:
+token is 401. Two doors verify it, and any other token is refused:
 
-- **Opaque mcpauth credential** (a token not shaped like a JWT): verified by
-  an `auth.CredentialStore` over `mcp_credential`, wired with
-  `PersonaColumn: "persona"`. The persona is the one stored at mint time
-  (migrations 027/028 add the column to `mcp_credential` and
-  `mcp_auth_code`). A credential with no persona -- anything minted before the
-  rollout -- is refused (403); the holder must re-authenticate.
 - **Keycloak JWT**: routed by its *unverified* `iss`, which must equal
   `KRILL_OIDC_ISSUER` exactly (the in-cluster and public URLs differ, so
   configure the one tokens actually carry), then verified against the
   issuer's JWKS with audience `KRILL_OIDC_CLIENT_ID` (the client needs an
   `aud` mapper). The persona comes from `realm_access.roles` only, never
   client roles. The door is off unless both variables are set.
+- **Static dev token**: `KRILL_DEV_AUTH_TOKEN` resolves to a fixed operator
+  identity. `api` refuses to boot with it set unless `KRILL_ENV=dev`.
 
-Each accepted call records its door as `krill.auth.door` on the server span,
-and one accepted with an MCP credential also logs the credential id, method
-and route pattern, never the token or the caller. `ENV.md` "Finding calls
-accepted with an MCP credential" has the queries.
+MCP tokens, bound to a URL or not, and whagent JWTs are always 401 here:
+`api` never reads the tables that hold MCP credentials.
+
+Each accepted call records its door as `krill.auth.door` on the server span;
+`ENV.md` "Seeing which door a call used" has the query.
 
 `krill/mcp` keeps its own two doors (mcpauth for humans, whagent for agents;
 agents reach krill through MCP, not `api`) and shares the role mapping

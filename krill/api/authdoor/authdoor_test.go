@@ -11,23 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/whale-net/everything/krill/mcp/server"
-	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/grpcauth"
 )
 
 const issuer = "https://kc.example/realms/x"
-
-type fakeStore struct{ auth.CredentialStore }
-
-func (fakeStore) Verify(_ context.Context, raw string) (string, auth.Credential, error) {
-	switch raw {
-	case "opaque-op":
-		return "https://kc.example/realms/x|u1", auth.Credential{Persona: "swarm_operator"}, nil
-	case "opaque-nopersona":
-		return "https://kc.example/realms/x|u1", auth.Credential{}, nil
-	}
-	return "", auth.Credential{}, auth.ErrInvalidCredential
-}
 
 type fakeOIDC struct{ claims *grpcauth.Claims }
 
@@ -64,10 +51,9 @@ func do(cfg Config, token string) (int, Caller, bool) {
 
 func baseCfg() Config {
 	return Config{
-		Credentials: fakeStore{},
-		OIDC:        fakeOIDC{claims: &grpcauth.Claims{Issuer: issuer, Subject: "u1", Roles: []string{"krill-op"}}},
-		OIDCIssuer:  issuer,
-		Roles:       server.RoleConfig{OperatorRole: "krill-op"},
+		OIDC:       fakeOIDC{claims: &grpcauth.Claims{Issuer: issuer, Subject: "u1", Roles: []string{"krill-op"}}},
+		OIDCIssuer: issuer,
+		Roles:      server.RoleConfig{OperatorRole: "krill-op"},
 	}
 }
 
@@ -96,15 +82,24 @@ func TestOIDC_NoRoleForbidden(t *testing.T) {
 	require.Equal(t, 403, code)
 }
 
-func TestOpaque_ResolvesViaStoreWithPersona(t *testing.T) {
-	code, c, ok := do(baseCfg(), "opaque-op")
-	require.Equal(t, 200, code)
-	require.True(t, ok)
-	require.Equal(t, server.PersonaSwarmOperator, c.Persona)
-	code, _, _ = do(baseCfg(), "opaque-nopersona")
-	require.Equal(t, 403, code)
-	code, _, _ = do(baseCfg(), "nope")
-	require.Equal(t, 401, code)
+func TestTokenThatIsNotAJWTRejected(t *testing.T) {
+	for _, tok := range []string{"opaque", "two.parts", "four.dot.parts.x", "empty..part"} {
+		code, _, ok := do(baseCfg(), tok)
+		require.Equal(t, 401, code, tok)
+		require.False(t, ok, tok)
+	}
+}
+
+func TestOIDC_DoorOffRejectsJWT(t *testing.T) {
+	noVerifier := baseCfg()
+	noVerifier.OIDC = nil
+	noIssuer := baseCfg()
+	noIssuer.OIDCIssuer = ""
+	for _, cfg := range []Config{noVerifier, noIssuer} {
+		code, _, ok := do(cfg, jwt(issuer))
+		require.Equal(t, 401, code)
+		require.False(t, ok)
+	}
 }
 
 func doReq(cfg Config, method, path, token string) int {
@@ -151,7 +146,7 @@ func TestReaderReadsOKWritesForbidden(t *testing.T) {
 
 func TestOperatorAllowedEverywhere(t *testing.T) {
 	for _, rt := range routeTable {
-		require.Equal(t, 200, doReq(baseCfg(), rt.method, rt.path, "opaque-op"), rt.method+" "+rt.path)
+		require.Equal(t, 200, doReq(baseCfg(), rt.method, rt.path, jwt(issuer)), rt.method+" "+rt.path)
 	}
 }
 

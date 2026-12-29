@@ -1,8 +1,9 @@
 // Package authdoor is the api binary's auth front door: it verifies a
-// presented bearer token (opaque mcpauth credential or Keycloak JWT),
-// resolves the caller's identity and persona, and attaches both to the
-// request context. Every route except /healthz requires a token (401);
-// reads need reader or operator, writes need operator (403).
+// presented bearer token (a Keycloak JWT, or the static dev token), resolves
+// the caller's identity and persona, and attaches both to the request
+// context. MCP tokens are not accepted. Every route except the probes
+// requires a token (401); reads need reader or operator, writes need
+// operator (403).
 package authdoor
 
 import (
@@ -15,14 +16,12 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/google/uuid"
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/whale-net/everything/krill/caller"
 	"github.com/whale-net/everything/krill/mcp/server"
-	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/grpcauth"
 	"github.com/whale-net/everything/libs/go/logging"
 )
@@ -35,22 +34,16 @@ func logger() *slog.Logger { return logging.Get("krill/api/authdoor") }
 type Door string
 
 const (
-	DoorMCPCredential Door = "mcp_credential"
-	DoorOIDC          Door = "oidc"
-	DoorDevToken      Door = "dev_token"
+	DoorOIDC     Door = "oidc"
+	DoorDevToken Door = "dev_token"
 )
 
 // doorAttribute is the server-span attribute carrying an accepted call's Door.
 const doorAttribute = "krill.auth.door"
 
-// mcpAcceptedMessage is what ENV.md's log query matches; change both together.
-const mcpAcceptedMessage = "api call accepted with mcp credential"
-
-// Config wires the two doors. A nil Credentials or OIDC verifier disables
-// that door (its tokens are rejected).
+// Config wires the two doors. A nil OIDC verifier or empty OIDCIssuer
+// disables the Keycloak door (its tokens are rejected).
 type Config struct {
-	// Credentials verifies opaque mcpauth tokens and supplies their persona.
-	Credentials auth.CredentialStore
 	// OIDC verifies Keycloak JWTs; used only when a token's unverified iss
 	// exactly equals OIDCIssuer.
 	OIDC       grpcauth.TokenVerifier
@@ -73,8 +66,6 @@ type Caller struct {
 	Identity caller.Identity
 	Persona  server.Persona
 	Door     Door
-	// CredentialID is the mcp_credential row; uuid.Nil for the other doors.
-	CredentialID uuid.UUID
 }
 
 type ctxKey struct{}
@@ -128,17 +119,6 @@ func Middleware(cfg Config) func(http.Handler) http.Handler {
 // serveAccepted runs next, recording which door admitted the call.
 func serveAccepted(next http.Handler, w http.ResponseWriter, r *http.Request, c Caller) {
 	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String(doorAttribute, string(c.Door)))
-	if c.Door == DoorMCPCredential {
-		// Deferred because the mux sets r.Pattern only while serving.
-		defer func() {
-			route := r.Pattern
-			if route == "" {
-				route = "unmatched"
-			}
-			logger().InfoContext(r.Context(), mcpAcceptedMessage,
-				"credential_id", c.CredentialID.String(), "method", r.Method, "route", route)
-		}()
-	}
 	next.ServeHTTP(w, r)
 }
 
@@ -151,7 +131,7 @@ func (cfg Config) resolve(ctx context.Context, token string) (Caller, error) {
 		return Caller{Identity: id, Persona: server.PersonaSwarmOperator, Door: DoorDevToken}, nil
 	}
 	if !isJWTShaped(token) {
-		return cfg.resolveOpaque(ctx, token)
+		return Caller{}, caller.ErrUnauthenticated
 	}
 	iss, ok := unverifiedIssuer(token)
 	if !ok || cfg.OIDC == nil || cfg.OIDCIssuer == "" || iss != cfg.OIDCIssuer {
@@ -170,25 +150,6 @@ func (cfg Config) resolve(ctx context.Context, token string) (Caller, error) {
 		return Caller{}, errForbidden
 	}
 	return Caller{Identity: id, Persona: persona, Door: DoorOIDC}, nil
-}
-
-func (cfg Config) resolveOpaque(ctx context.Context, token string) (Caller, error) {
-	if cfg.Credentials == nil {
-		return Caller{}, caller.ErrUnauthenticated
-	}
-	identity, cred, err := cfg.Credentials.Verify(ctx, token)
-	if err != nil {
-		return Caller{}, caller.ErrUnauthenticated
-	}
-	id, err := caller.FromTokenInfo(&sdkauth.TokenInfo{UserID: identity})
-	if err != nil {
-		return Caller{}, err
-	}
-	persona := server.Persona(cred.Persona)
-	if persona != server.PersonaSwarmOperator && persona != server.PersonaReader {
-		return Caller{}, errForbidden
-	}
-	return Caller{Identity: id, Persona: persona, Door: DoorMCPCredential, CredentialID: cred.ID}, nil
 }
 
 func isJWTShaped(token string) bool {

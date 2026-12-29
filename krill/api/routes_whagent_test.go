@@ -31,13 +31,12 @@ func (v *acceptAnyOIDC) Verify(context.Context, string) (*grpcauth.Claims, error
 
 // The API has no door for agent tokens, whichever URL they name.
 func TestEveryRegisteredRouteRefusesWhagentTokens(t *testing.T) {
-	_, mux := realHandler(t)
+	mux := realMux(t)
 	oidc := &acceptAnyOIDC{}
 	h := authdoor.Middleware(authdoor.Config{
-		Credentials: credStore{},
-		OIDC:        oidc,
-		OIDCIssuer:  agentTokenKeycloak,
-		Roles:       server.RoleConfig{OperatorRole: "op", ReaderRole: "ro"},
+		OIDC:       oidc,
+		OIDCIssuer: agentTokenKeycloak,
+		Roles:      server.RoleConfig{OperatorRole: "op", ReaderRole: "ro"},
 	})(mux)
 	status := func(method, path, token string) int {
 		r := httptest.NewRequest(method, path, nil)
