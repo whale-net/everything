@@ -21,19 +21,30 @@
 
 ## Firmware releases (M7a)
 
-`ImportFirmwareRelease` and `WithdrawFirmwareRelease` are declared but return
-`Unimplemented`; the server does not read the variables below yet.
+`ImportFirmwareRelease` copies one App Registry build into LeafLab;
+`WithdrawFirmwareRelease` withdraws it. The server starts without any of the
+variables below: import then fails with `FailedPrecondition` naming what is
+missing, and everything else, withdraw included, keeps working.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `APP_REGISTRY_ADDRESS` | `""` | `app-registry-api` host:port that import reads from |
+| `APP_REGISTRY_ADDRESS` | `""` | `app-registry-api` host:port that import reads from; unset disables import. TLS follows the `GRPC_USE_TLS` family (auto on `:443`) |
 | `APP_REGISTRY_AUTH_MODE` | `none` | `none` or `oidc`, for calls to the registry |
 | `APP_REGISTRY_OIDC_TOKEN_URL` | `""` | Keycloak token endpoint; required under `oidc` |
 | `APP_REGISTRY_CLIENT_ID` / `APP_REGISTRY_CLIENT_SECRET` | `""` | LeafLab's confidential client for reading the registry. It needs no registry role, only a token the registry accepts |
 | `FIRMWARE_REGISTRY_OWNER` | `leaflab/sensorboard` | `<domain>/<app>` whose builds are imported |
-| `FIRMWARE_PROD_PUBLIC_KEY_0` / `_1` | `""` | PEM public keys for prod slots 0 and 1; must match `firmware/network/signing_keys.cc` |
 
-Imported images are copied into `FIRMWARE_S3_BUCKET`.
+Imported images are copied into `FIRMWARE_S3_BUCKET` under
+`leaflab/firmware/releases/`; an unset bucket also disables import. The
+registry's download URL must be reachable from this server.
+
+The production public keys are not configuration: the build embeds them from
+`firmware/network/signing_keys.cc`, so server and firmware cannot differ. A key
+rotation needs this server rebuilt and deployed before builds signed with the
+new key are imported.
+
+A missed import is caught up by calling `ImportFirmwareRelease` again; there is
+no background polling.
 
 ### Release CI identity
 
@@ -41,7 +52,8 @@ The release workflow calls as a Keycloak service account (client credentials)
 whose token has this API's `aud` and the realm role
 `leaflab-firmware-publisher`. Give the role to no human or other client.
 `ImportFirmwareRelease` requires it; `WithdrawFirmwareRelease` accepts it or a
-LeafLab `admin`.
+LeafLab `admin`. Under `GRPC_AUTH_MODE=none` the dev identity is not a service
+account, so import is refused; withdraw works with a LeafLab `admin` grant.
 
 ## What's authenticated (NFR2)
 

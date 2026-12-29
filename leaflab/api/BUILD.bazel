@@ -3,10 +3,20 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 load("//tools/bazel:release.bzl", "release_app")
 
+# Production image-signing public keys, taken from the firmware's own source.
+genrule(
+    name = "firmware_prod_keys",
+    outs = ["firmware_prod_keys.bin"],
+    cmd = "$(execpath //firmware/network:prod_signing_keys_print) > $@",
+    tools = ["//firmware/network:prod_signing_keys_print"],
+)
+
 go_library(
     name = "api_lib",
     srcs = [
         "auth.go",
+        "firmware_envelope.go",
+        "firmware_registry.go",
         "firmware_release.go",
         "main.go",
         "membership.go",
@@ -19,6 +29,7 @@ go_library(
         "units.go",
         "user_settings.go",
     ],
+    embedsrcs = ["firmware_prod_keys.bin"],
     importpath = "github.com/whale-net/everything/leaflab/api",
     visibility = ["//visibility:private"],
     deps = [
@@ -31,9 +42,11 @@ go_library(
         "//libs/go/auth",
         "//libs/go/db",
         "//libs/go/grpcauth",
+        "//libs/go/grpcclient",
         "//libs/go/logging",
         "//libs/go/rmq",
         "//libs/go/s3",
+        "//tools/app_registry/protos:appregistrypb",
         "@com_github_jackc_pgx_v5//:pgx",
         "@com_github_jackc_pgx_v5//pgconn",
         "@com_github_jackc_pgx_v5//pgxpool",

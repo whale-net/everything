@@ -3,9 +3,18 @@ package main
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/whale-net/everything/libs/go/grpcauth"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
 )
@@ -42,6 +51,7 @@ type firmwareImageStore interface {
 // firmwareReleaseStore is the release subset of *Repository.
 type firmwareReleaseStore interface {
 	GetFirmwareReleaseByBuild(ctx context.Context, buildNumber int64) (FirmwareReleaseRow, bool, error)
+	MaxFirmwareBuildNumber(ctx context.Context) (int64, error)
 	InsertFirmwareRelease(ctx context.Context, in FirmwareReleaseInput) (FirmwareReleaseRow, error)
 	WithdrawFirmwareRelease(ctx context.Context, releaseID int64, withdrawnBy, reason string) error
 }
@@ -49,7 +59,8 @@ type firmwareReleaseStore interface {
 var _ firmwareReleaseStore = (*Repository)(nil)
 
 // firmwareReleaseDeps is what the release RPCs need. registry and images are
-// used only by import, so withdraw works while App Registry is down.
+// used only by import, so withdraw works while App Registry is down; either is
+// nil when unconfigured.
 type firmwareReleaseDeps struct {
 	store    firmwareReleaseStore
 	registry firmwareRegistry
@@ -58,12 +69,195 @@ type firmwareReleaseDeps struct {
 	prodKeys []*ecdsa.PublicKey
 }
 
-// ImportFirmwareRelease is not implemented yet.
-func (s *LeafLabAPIServer) ImportFirmwareRelease(context.Context, *pb.ImportFirmwareReleaseRequest) (*pb.ImportFirmwareReleaseResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "ImportFirmwareRelease is not implemented")
+// WithFirmwareReleases enables the release RPCs.
+func (s *LeafLabAPIServer) WithFirmwareReleases(d *firmwareReleaseDeps) *LeafLabAPIServer {
+	s.releases = d
+	return s
 }
 
-// WithdrawFirmwareRelease is not implemented yet.
-func (s *LeafLabAPIServer) WithdrawFirmwareRelease(context.Context, *pb.WithdrawFirmwareReleaseRequest) (*pb.WithdrawFirmwareReleaseResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "WithdrawFirmwareRelease is not implemented")
+// releaseObjectKey is where LeafLab keeps its copy of a release.
+func releaseObjectKey(buildNumber int64, imageSHA256 string) string {
+	return fmt.Sprintf("leaflab/firmware/releases/%d-%s.ota", buildNumber, imageSHA256)
+}
+
+// releasePublisher returns the caller's identity when it is the release CI
+// service account.
+func releasePublisher(ctx context.Context) (string, bool) {
+	claims, ok := grpcauth.ClaimsFromContext(ctx)
+	if !ok || !claims.IsServiceAccount || !slices.Contains(claims.Roles, firmwarePublisherRole) {
+		return "", false
+	}
+	if claims.ClientID != "" {
+		return claims.ClientID, true
+	}
+	return claims.Subject, true
+}
+
+// ImportFirmwareRelease copies one App Registry build into LeafLab after
+// verifying it. A refusal stores nothing.
+func (s *LeafLabAPIServer) ImportFirmwareRelease(ctx context.Context, req *pb.ImportFirmwareReleaseRequest) (*pb.ImportFirmwareReleaseResponse, error) {
+	caller, ok := releasePublisher(ctx)
+	if !ok {
+		return nil, status.Error(codes.PermissionDenied, "only the release CI identity may import firmware")
+	}
+	build := req.GetBuildNumber()
+	if build <= 0 {
+		return nil, status.Error(codes.InvalidArgument, "build_number must be positive")
+	}
+	deps := s.releases
+	if deps == nil {
+		return nil, status.Error(codes.FailedPrecondition, "firmware releases are not configured")
+	}
+
+	if resp, err := s.importedRelease(ctx, build); resp != nil || err != nil {
+		return resp, err
+	}
+	if deps.registry == nil {
+		return nil, status.Error(codes.FailedPrecondition, "App Registry is not configured (APP_REGISTRY_ADDRESS); see leaflab/api/ENV.md")
+	}
+	if deps.images == nil {
+		return nil, status.Error(codes.FailedPrecondition, "firmware storage is not configured (FIRMWARE_S3_BUCKET); see leaflab/api/ENV.md")
+	}
+	newest, err := deps.store.MaxFirmwareBuildNumber(ctx)
+	if err != nil {
+		s.logger.Error("read newest firmware build failed", "build_number", build, "error", err)
+		return nil, status.Error(codes.Internal, "import firmware release failed")
+	}
+	if build <= newest {
+		return s.refuseNotNewer(ctx, build)
+	}
+
+	fw, err := deps.registry.FetchFirmware(ctx, build)
+	if err != nil {
+		s.logger.Error("fetch firmware from App Registry failed", "build_number", build, "error", err)
+		return nil, err
+	}
+	input, err := verifyRegistryFirmware(fw, build, deps.prodKeys)
+	if err != nil {
+		return nil, status.Errorf(codes.FailedPrecondition, "build %d refused: %v", build, err)
+	}
+	if err := deps.images.PutReleaseImage(ctx, input.ObjectKey, fw.Image); err != nil {
+		s.logger.Error("store firmware image failed", "build_number", build, "error", err)
+		return nil, status.Error(codes.Unavailable, "storing the firmware image failed")
+	}
+	row, err := deps.store.InsertFirmwareRelease(ctx, input)
+	if errors.Is(err, ErrFirmwareReleaseNotNewer) {
+		return s.refuseNotNewer(ctx, build)
+	}
+	if err != nil {
+		s.logger.Error("record firmware release failed", "build_number", build, "error", err)
+		return nil, status.Error(codes.Internal, "record firmware release failed")
+	}
+	s.logger.Info("firmware release imported", "release_id", row.ReleaseID, "build_number", row.BuildNumber,
+		"hardware_target", row.HardwareTarget, "imported_by", caller)
+	return &pb.ImportFirmwareReleaseResponse{Release: firmwareReleasePB(row)}, nil
+}
+
+// importedRelease returns the response for an already-imported build, or nil.
+func (s *LeafLabAPIServer) importedRelease(ctx context.Context, build int64) (*pb.ImportFirmwareReleaseResponse, error) {
+	row, found, err := s.releases.store.GetFirmwareReleaseByBuild(ctx, build)
+	if err != nil {
+		s.logger.Error("look up firmware release failed", "build_number", build, "error", err)
+		return nil, status.Error(codes.Internal, "import firmware release failed")
+	}
+	if !found {
+		return nil, nil
+	}
+	return &pb.ImportFirmwareReleaseResponse{Release: firmwareReleasePB(row), AlreadyImported: true}, nil
+}
+
+// refuseNotNewer refuses a build, unless a concurrent import just recorded it.
+func (s *LeafLabAPIServer) refuseNotNewer(ctx context.Context, build int64) (*pb.ImportFirmwareReleaseResponse, error) {
+	if resp, err := s.importedRelease(ctx, build); resp != nil || err != nil {
+		return resp, err
+	}
+	return nil, status.Errorf(codes.FailedPrecondition, "build %d refused: it is not newer than every earlier release", build)
+}
+
+// verifyRegistryFirmware checks the signed image against the registry's record
+// and returns what to record.
+func verifyRegistryFirmware(fw registryFirmware, build int64, keys []*ecdsa.PublicKey) (FirmwareReleaseInput, error) {
+	image, err := verifyProdImage(fw.Image, keys)
+	if err != nil {
+		return FirmwareReleaseInput{}, err
+	}
+	sum := sha256.Sum256(fw.Image)
+	imageSHA := hex.EncodeToString(sum[:])
+	switch {
+	case fw.Channel != "prod":
+		err = errors.New("App Registry does not record it on the prod channel")
+	case image.BuildNumber != build || fw.BuildNumber != build:
+		err = fmt.Errorf("build numbers disagree (signed header %d, App Registry %d)", image.BuildNumber, fw.BuildNumber)
+	case image.HardwareTarget == "" || image.HardwareTarget != fw.HardwareTarget:
+		err = fmt.Errorf("hardware targets disagree (signed header %q, App Registry %q)", image.HardwareTarget, fw.HardwareTarget)
+	case fw.TrustAnchorMarker == "":
+		err = errors.New("App Registry records no trust-anchor marker")
+	case !strings.EqualFold(imageSHA, fw.ImageSHA256):
+		err = errors.New("downloaded image does not match App Registry's SHA-256")
+	case fw.ArtifactID == "":
+		err = errors.New("App Registry returned no artifact id")
+	}
+	if err != nil {
+		return FirmwareReleaseInput{}, err
+	}
+	return FirmwareReleaseInput{
+		BuildNumber:        build,
+		HardwareTarget:     image.HardwareTarget,
+		TrustAnchorMarker:  fw.TrustAnchorMarker,
+		SigningKeySlot:     image.KeySlot,
+		ImageSHA256:        imageSHA,
+		PayloadSizeBytes:   int64(len(image.Payload)),
+		PayloadSHA256:      hex.EncodeToString(image.PayloadSHA256[:]),
+		GitCommit:          fw.GitCommit,
+		ObjectKey:          releaseObjectKey(build, imageSHA),
+		RegistryArtifactID: fw.ArtifactID,
+	}, nil
+}
+
+// WithdrawFirmwareRelease is allowed to the release CI identity and LeafLab
+// admins. It needs neither App Registry nor object storage.
+func (s *LeafLabAPIServer) WithdrawFirmwareRelease(ctx context.Context, req *pb.WithdrawFirmwareReleaseRequest) (*pb.WithdrawFirmwareReleaseResponse, error) {
+	by, ok := releasePublisher(ctx)
+	if !ok {
+		userID, err := s.requireAdmin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		by = fmt.Sprintf("leaflab_user:%d", userID)
+	}
+	reason := strings.TrimSpace(req.GetReason())
+	if req.GetReleaseId() <= 0 || reason == "" {
+		return nil, status.Error(codes.InvalidArgument, "release_id and reason are required")
+	}
+	if s.releases == nil {
+		return nil, status.Error(codes.FailedPrecondition, "firmware releases are not configured")
+	}
+	err := s.releases.store.WithdrawFirmwareRelease(ctx, req.GetReleaseId(), by, reason)
+	if errors.Is(err, ErrFirmwareReleaseNotFound) {
+		return nil, status.Errorf(codes.NotFound, "release %d not found", req.GetReleaseId())
+	}
+	if err != nil {
+		s.logger.Error("withdraw firmware release failed", "release_id", req.GetReleaseId(), "error", err)
+		return nil, status.Error(codes.Internal, "withdraw firmware release failed")
+	}
+	s.logger.Info("firmware release withdrawn", "release_id", req.GetReleaseId(), "withdrawn_by", by)
+	return &pb.WithdrawFirmwareReleaseResponse{}, nil
+}
+
+func firmwareReleasePB(row FirmwareReleaseRow) *pb.FirmwareRelease {
+	out := &pb.FirmwareRelease{
+		ReleaseId:         row.ReleaseID,
+		BuildNumber:       row.BuildNumber,
+		HardwareTarget:    row.HardwareTarget,
+		TrustAnchorMarker: row.TrustAnchorMarker,
+		SigningKeySlot:    row.SigningKeySlot,
+		GitCommit:         row.GitCommit,
+		PayloadSizeBytes:  row.PayloadSizeBytes,
+		PayloadSha256:     row.PayloadSHA256,
+		PublishedAt:       timestamppb.New(row.PublishedAt),
+	}
+	if row.WithdrawnAt != nil {
+		out.WithdrawnAt = timestamppb.New(*row.WithdrawnAt)
+	}
+	return out
 }

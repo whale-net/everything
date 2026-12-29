@@ -1761,7 +1761,15 @@ func (r *Repository) InsertFirmwareRelease(ctx context.Context, in FirmwareRelea
 // GetFirmwareReleaseByBuild returns the release imported for a build number,
 // withdrawn or not; found is false when the build was never imported.
 func (r *Repository) GetFirmwareReleaseByBuild(ctx context.Context, buildNumber int64) (FirmwareReleaseRow, bool, error) {
-	return FirmwareReleaseRow{}, false, errors.New("GetFirmwareReleaseByBuild: not implemented")
+	out, err := scanFirmwareRelease(r.db.QueryRow(ctx, `SELECT `+firmwareReleaseColumns+`
+		FROM firmware_release WHERE build_number = $1`, buildNumber))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return FirmwareReleaseRow{}, false, nil
+	}
+	if err != nil {
+		return FirmwareReleaseRow{}, false, fmt.Errorf("get firmware release build %d: %w", buildNumber, err)
+	}
+	return out, true, nil
 }
 
 // MaxFirmwareBuildNumber returns the highest build ever recorded, withdrawn
