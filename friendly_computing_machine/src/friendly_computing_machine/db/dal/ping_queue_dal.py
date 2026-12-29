@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 
 from friendly_computing_machine.src.friendly_computing_machine.db.util import (
     SessionManager,
@@ -22,10 +22,35 @@ from friendly_computing_machine.src.friendly_computing_machine.models.ping impor
 logger = logging.getLogger(__name__)
 
 
+WITHDRAW_GRACE = datetime.timedelta(minutes=15)
+REPING_MIN_DELAY = datetime.timedelta(minutes=5)
+REPING_MAX_DELAY = datetime.timedelta(hours=2)
+
+
 class JoinOutcome(StrEnum):
     JOINED = "joined"
     ALREADY_JOINED = "already_joined"
+    FULL = "full"
+    CREATOR_EXCLUDED = "creator_excluded"
     NOT_OPEN = "not_open"
+    NOT_FOUND = "not_found"
+
+
+class WithdrawOutcome(StrEnum):
+    WITHDRAWN = "withdrawn"
+    NOT_SIGNED_UP = "not_signed_up"
+    GRACE_EXPIRED = "grace_expired"
+    CLOSED = "closed"
+    NOT_FOUND = "not_found"
+
+
+class RepingOutcome(StrEnum):
+    ALLOWED = "allowed"
+    NOT_CLOSED = "not_closed"
+    TOO_SOON = "too_soon"
+    TOO_LATE = "too_late"
+    ALREADY_REPINGED = "already_repinged"
+    NOT_CREATOR = "not_creator"
     NOT_FOUND = "not_found"
 
 
@@ -102,6 +127,21 @@ def _snapshot(session: Session, queue_id: int) -> PingQueueSnapshot | None:
     )
 
 
+def _lock_queue(session: Session, queue_id: int) -> PingQueue | None:
+    return session.exec(
+        select(PingQueue).where(PingQueue.id == queue_id).with_for_update()
+    ).first()
+
+
+def _snapshot_for_caller(
+    owned: Session, queue_id: int, caller_session: Session | None
+) -> PingQueueSnapshot | None:
+    snap = _snapshot(owned, queue_id)
+    if snap is not None and caller_session is None:
+        owned.expunge_all()
+    return snap
+
+
 def open_queue(
     team_id: str,
     channel_id: str,
@@ -110,12 +150,16 @@ def open_queue(
     now: datetime.datetime,
     session: Session | None = None,
     title: str | None = None,
+    capacity: int | None = None,
 ) -> PingQueue:
+    if capacity is not None and capacity < 1:
+        raise ValueError(f"capacity must be >= 1, got {capacity}")
     with SessionManager(session) as owned:
         queue = PingQueue(
             slack_team_id=team_id,
             slack_channel_id=channel_id,
             title=title,
+            capacity=capacity,
             creator_slack_user_id=creator_user_id,
             opened_at=now,
             close_at=now + duration,
@@ -137,22 +181,52 @@ def set_queue_message(queue_id: int, message_ts: str, session: Session | None = 
         owned.commit()
 
 
-def join_queue(
+def join_queue_atomic(
     queue_id: int,
     team_id: str,
     user_id: str,
     now: datetime.datetime,
     session: Session | None = None,
-) -> JoinOutcome:
+) -> tuple[JoinOutcome, PingQueueSnapshot | None, bool]:
     with SessionManager(session) as owned:
-        queue = owned.get(PingQueue, queue_id)
+        queue = _lock_queue(owned, queue_id)
         if queue is None or queue.slack_team_id != team_id:
             owned.rollback()
-            return JoinOutcome.NOT_FOUND
+            return JoinOutcome.NOT_FOUND, None, False
         past_close = not (_as_aware(queue.close_at) > _as_aware(now))
-        if queue.closed_at is not None or past_close:
-            owned.rollback()
-            return JoinOutcome.NOT_OPEN
+        if past_close or (queue.closed_at is not None and queue.close_reason != "full"):
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return JoinOutcome.NOT_OPEN, snap, False
+        if queue.capacity is not None and user_id == queue.creator_slack_user_id:
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return JoinOutcome.CREATOR_EXCLUDED, snap, False
+        existing = owned.exec(
+            select(PingQueueSignup).where(
+                PingQueueSignup.queue_id == queue_id,
+                PingQueueSignup.slack_team_id == team_id,
+                PingQueueSignup.slack_user_id == user_id,
+                PingQueueSignup.withdrawn_at.is_(None),
+            )
+        ).first()
+        if existing is not None:
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return JoinOutcome.ALREADY_JOINED, snap, False
+        if queue.closed_at is not None:
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return JoinOutcome.FULL, snap, False
+        active_count = 0
+        if queue.capacity is not None:
+            active_count = owned.exec(
+                select(func.count())
+                .select_from(PingQueueSignup)
+                .where(
+                    PingQueueSignup.queue_id == queue_id,
+                    PingQueueSignup.withdrawn_at.is_(None),
+                )
+            ).one()
+            if active_count >= queue.capacity:
+                snap = _snapshot_for_caller(owned, queue_id, session)
+                return JoinOutcome.FULL, snap, False
         owned.add(
             PingQueueSignup(
                 queue_id=queue_id,
@@ -161,13 +235,124 @@ def join_queue(
                 signed_up_at=now,
             )
         )
+        just_filled = False
+        if queue.capacity is not None and active_count + 1 == queue.capacity:
+            queue.closed_at = now
+            queue.close_reason = "full"
+            just_filled = True
         try:
             owned.commit()
         except IntegrityError:
             owned.rollback()
             logger.info("user %s already joined queue %s", user_id, queue_id)
-            return JoinOutcome.ALREADY_JOINED
-        return JoinOutcome.JOINED
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return JoinOutcome.ALREADY_JOINED, snap, False
+        snap = _snapshot_for_caller(owned, queue_id, session)
+        return JoinOutcome.JOINED, snap, just_filled
+
+
+def join_queue(
+    queue_id: int,
+    team_id: str,
+    user_id: str,
+    now: datetime.datetime,
+    session: Session | None = None,
+) -> JoinOutcome:
+    outcome, _, _ = join_queue_atomic(queue_id, team_id, user_id, now, session=session)
+    return outcome
+
+
+def withdraw_queue(
+    queue_id: int,
+    team_id: str,
+    user_id: str,
+    now: datetime.datetime,
+    session: Session | None = None,
+) -> tuple[WithdrawOutcome, PingQueueSnapshot | None, bool]:
+    with SessionManager(session) as owned:
+        queue = _lock_queue(owned, queue_id)
+        if queue is None or queue.slack_team_id != team_id:
+            owned.rollback()
+            return WithdrawOutcome.NOT_FOUND, None, False
+        signup = owned.exec(
+            select(PingQueueSignup).where(
+                PingQueueSignup.queue_id == queue_id,
+                PingQueueSignup.slack_team_id == team_id,
+                PingQueueSignup.slack_user_id == user_id,
+                PingQueueSignup.withdrawn_at.is_(None),
+            )
+        ).first()
+        if signup is None:
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return WithdrawOutcome.NOT_SIGNED_UP, snap, False
+        reopened = False
+        if queue.capacity is not None:
+            elapsed = _as_aware(now) - _as_aware(signup.signed_up_at)
+            if elapsed > WITHDRAW_GRACE:
+                snap = _snapshot_for_caller(owned, queue_id, session)
+                return WithdrawOutcome.GRACE_EXPIRED, snap, False
+            if queue.closed_at is not None and queue.close_reason in ("creator", "expired"):
+                snap = _snapshot_for_caller(owned, queue_id, session)
+                return WithdrawOutcome.CLOSED, snap, False
+            if (
+                queue.closed_at is not None
+                and queue.close_reason == "full"
+                and _as_aware(now) >= _as_aware(queue.close_at)
+            ):
+                snap = _snapshot_for_caller(owned, queue_id, session)
+                return WithdrawOutcome.CLOSED, snap, False
+            signup.withdrawn_at = now
+            if (
+                queue.closed_at is not None
+                and queue.close_reason == "full"
+                and _as_aware(now) < _as_aware(queue.close_at)
+            ):
+                queue.closed_at = None
+                queue.close_reason = None
+                reopened = True
+        else:
+            if queue.closed_at is not None:
+                snap = _snapshot_for_caller(owned, queue_id, session)
+                return WithdrawOutcome.CLOSED, snap, False
+            signup.withdrawn_at = now
+        owned.commit()
+        snap = _snapshot_for_caller(owned, queue_id, session)
+        return WithdrawOutcome.WITHDRAWN, snap, reopened
+
+
+def claim_reping(
+    queue_id: int,
+    team_id: str,
+    actor_user_id: str,
+    now: datetime.datetime,
+    session: Session | None = None,
+) -> tuple[RepingOutcome, PingQueueSnapshot | None]:
+    with SessionManager(session) as owned:
+        queue = _lock_queue(owned, queue_id)
+        if queue is None or queue.slack_team_id != team_id:
+            owned.rollback()
+            return RepingOutcome.NOT_FOUND, None
+        if actor_user_id != queue.creator_slack_user_id:
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return RepingOutcome.NOT_CREATOR, snap
+        if queue.closed_at is None:
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return RepingOutcome.NOT_CLOSED, snap
+        if queue.repinged_at is not None:
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return RepingOutcome.ALREADY_REPINGED, snap
+        elapsed = _as_aware(now) - _as_aware(queue.closed_at)
+        if elapsed < REPING_MIN_DELAY:
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return RepingOutcome.TOO_SOON, snap
+        if elapsed > REPING_MAX_DELAY:
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return RepingOutcome.TOO_LATE, snap
+        queue.repinged_at = now
+        queue.repinged_by_slack_user_id = actor_user_id
+        owned.commit()
+        snap = _snapshot_for_caller(owned, queue_id, session)
+        return RepingOutcome.ALLOWED, snap
 
 
 def close_queue(
