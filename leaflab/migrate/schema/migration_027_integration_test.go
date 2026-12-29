@@ -80,14 +80,17 @@ func TestExportAuditMigration(t *testing.T) {
 		"error_code",
 	}, cols)
 
-	// Down one step drops leaflab_export_audit.
+	// Anchor to version 27 before stepping down so later migrations do not shift Steps(-1).
+	require.NoError(t, runner.Migrate(27))
 	require.NoError(t, runner.Steps(-1))
 	assert.False(t, exportAuditTableExists(t, db), "leaflab_export_audit must be dropped by down migration")
 
-	// Re-applying up recreates leaflab_export_audit at latest.
+	// Re-applying up recreates leaflab_export_audit at version 27.
 	require.NoError(t, runner.Steps(1))
 	assert.True(t, exportAuditTableExists(t, db), "leaflab_export_audit must exist after re-applying up migration")
 	ver, _, err = runner.Version()
 	require.NoError(t, err)
-	assert.Equal(t, latest, ver)
+	assert.Equal(t, uint(27), ver)
+	// Return to latest so the schema state matches the start of the test.
+	require.NoError(t, runner.Migrate(latest))
 }
