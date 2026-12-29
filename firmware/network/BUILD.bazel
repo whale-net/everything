@@ -109,6 +109,13 @@ cc_library(
     hdrs = ["signing_keys.h"],
 )
 
+# Production signing keys for host binaries that verify signed images.
+cc_binary(
+    name = "prod_signing_keys_print",
+    srcs = ["prod_signing_keys_print.cc"],
+    deps = [":signing_keys"],
+)
+
 cc_library(
     name = "sha256",
     hdrs = ["sha256.h"],

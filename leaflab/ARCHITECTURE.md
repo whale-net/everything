@@ -229,6 +229,8 @@ library.
 
 `leaflab-api` validates any OIDC bearer token for its audience, so an operator's CLI authenticates with a token from the OIDC device/CLI flow (same issuer and audience as the UI's service token; the subject must already map to a `leaflab_user`, i.e. have signed in once). No UI session is involved. `QueueDevOffer` and `GetBoardFirmwareStatus` are owner-only via `authorizeBoardWrite`. Offers live in `firmware_offer` (durable object key); `leaflab-device-api` presigns a 15 minute URL per `/v1/token` response and never logs it.
 
+**Production releases.** Release CI calls `ImportFirmwareRelease(build)`; `leaflab-api` reads that build's record and signed image from App Registry, verifies the header against the production keys embedded at build time from `firmware/network/signing_keys.cc`, requires a build newer than every earlier release, and copies the image into its own bucket. Publishing, approving and installing imported builds do not depend on App Registry. Settings are in `api/ENV.md`.
+
 ## Ownership and authorization (M2, NFR1, FR5, FR6, FR7)
 
 `authenticatedMethods` in `leaflab/api/auth.go` now fences every RPC —
