@@ -419,6 +419,30 @@ py_test(
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )
 
+# Ping queue open/join/creator-close/time-left: DAL, handlers, rendering (SQLite-backed).
+py_test(
+    name = "test_ping_queue",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_queue_dal.py",
+        "ping/test_ping_queue_handler.py",
+        "ping/test_ping_queue_render.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Ping queue tick activity: refresh and expiry (SQLite-backed, fake Slack client).
+py_test(
+    name = "test_ping_queue_tick",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_queue_tick.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
 # Slack reaction migration: chains after the control-plane head, round-trips.
 py_test(
     name = "test_slack_reaction_migration",
