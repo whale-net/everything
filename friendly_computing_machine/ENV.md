@@ -112,6 +112,20 @@ Scheduled shitposts run as the FCM service subject with no `on_behalf_of`; whage
 | `FCM_SHITPOSTER_WEIGHT_MIN_POSTS` | no | Posts each group (with / without the source's lore) needs before that source's weight moves (default `10`); below it the weight is unchanged. Must be a positive integer; otherwise the default is used with a warning. |
 | `FCM_WEB_PORT` | no | Port the app listens on (default `8000`). |
 
+### Slack multi-workspace OAuth install (`web run`)
+
+Optional on `web run` when serving `GET /slack/install` and
+`GET /slack/oauth_redirect`. Tokens are encrypted at rest with Fernet before
+being written to Postgres and are never logged.
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `SLACK_CLIENT_ID` | for Slack OAuth | Slack app OAuth client ID used on `/slack/install` and `/slack/oauth_redirect`. |
+| `SLACK_CLIENT_SECRET` | for Slack OAuth | Slack app OAuth client secret used when exchanging `code` via `oauth.v2.access`. Never logged. |
+| `SLACK_OAUTH_SCOPES` | for Slack OAuth | Comma-separated bot OAuth scopes requested during `/slack/install` (e.g. `chat:write,commands`). |
+| `SLACK_OAUTH_REDIRECT_URI` | no | Explicit redirect URI registered in the Slack app config. Defaults to `${FCM_WEB_PUBLIC_URL}/slack/oauth_redirect` when unset. |
+| `FCM_SLACK_TOKEN_ENCRYPTION_KEY` | for Slack OAuth | Base64-encoded Fernet key used to encrypt/decrypt Slack bot tokens in Postgres. Never logged. |
+
 Required Keycloak client config (provisioned through normal release/human steps, not by this repo):
 - Type: **Confidential**, standard flow enabled.
 - Valid redirect URI: exactly `${FCM_WEB_PUBLIC_URL}/link/callback`.
