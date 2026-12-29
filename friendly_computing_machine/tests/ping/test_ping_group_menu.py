@@ -48,13 +48,19 @@ from friendly_computing_machine.src.friendly_computing_machine.models.base impor
 )
 from friendly_computing_machine.src.friendly_computing_machine.models.ping import (  # noqa: E402
     PingGroup,
+    PingGroupMember,
 )
 from friendly_computing_machine.src.friendly_computing_machine.models.slack import (  # noqa: E402
     SlackCommand,
 )
 from friendly_computing_machine.src.friendly_computing_machine.ping.menu import (  # noqa: E402
+    PING_GROUP_DELETE_ACTION,
     PING_GROUP_MEMBERS_CALLBACK,
     PING_GROUP_NAME_BLOCK,
+    PING_GROUP_SELECT_ACTION,
+    PING_JOIN_ACTION,
+    PING_LEAVE_ACTION,
+    PING_MEMBERS_ACTION,
     build_ping_group_member_view,
 )
 
@@ -73,7 +79,9 @@ def db(monkeypatch):
     def _attach_schema(dbapi_conn, _):
         dbapi_conn.execute("ATTACH DATABASE ':memory:' AS fcm")
 
-    Base.metadata.create_all(engine, tables=[PingGroup.__table__, SlackCommand.__table__])
+    Base.metadata.create_all(
+        engine, tables=[PingGroup.__table__, PingGroupMember.__table__, SlackCommand.__table__]
+    )
     monkeypatch.setitem(db_util.__GLOBALS, "engine", engine)
     yield engine
 
@@ -91,6 +99,23 @@ def _delete_button_values(blocks: list[dict]) -> list[str]:
         b["accessory"]["value"]
         for b in blocks
         if b.get("type") == "section" and "accessory" in b
+    ]
+
+
+def _select_options(blocks: list[dict]) -> list[dict]:
+    for b in blocks:
+        accessory = b.get("accessory") or {}
+        if accessory.get("type") == "static_select" and accessory.get("action_id") == PING_GROUP_SELECT_ACTION:
+            return accessory.get("options", [])
+    return []
+
+
+def _action_ids(blocks: list[dict]) -> list[str]:
+    return [
+        el["action_id"]
+        for b in blocks
+        if b.get("type") == "actions"
+        for el in b.get("elements", [])
     ]
 
 
@@ -113,10 +138,31 @@ def test_menu_lists_only_live_groups(db):
     ping_handlers.handle_ping_group_command(Mock(), _command(), client)
 
     view = client.views_open.call_args.kwargs["view"]
-    texts = _section_texts(view["blocks"])
-    assert "*keep-me*" in texts
-    assert not any("drop-me" in t for t in texts)
-    assert _delete_button_values(view["blocks"]) == [str(keep.id)]
+    options = _select_options(view["blocks"])
+    assert [(o["text"]["text"], o["value"]) for o in options] == [("keep-me", str(keep.id))]
+
+
+def test_select_action_shows_group_actions(db):
+    group = create_ping_group(TEAM, "raid-night", USER)
+    body = {
+        "team": {"id": TEAM},
+        "user": {"id": USER},
+        "actions": [{"selected_option": {"value": str(group.id)}}],
+        "view": {"id": "V_MENU", "hash": "h1"},
+    }
+    ack = Mock()
+    client = Mock()
+
+    ping_handlers.handle_ping_group_select(ack, body, client)
+
+    ack.assert_called_once()
+    view = client.views_update.call_args.kwargs["view"]
+    assert any("*raid-night*" in t for t in _section_texts(view["blocks"]))
+    ids = _action_ids(view["blocks"])
+    assert PING_JOIN_ACTION in ids
+    assert PING_LEAVE_ACTION in ids
+    assert PING_MEMBERS_ACTION in ids
+    assert PING_GROUP_DELETE_ACTION in ids
 
 
 @pytest.mark.parametrize("member_ids", [[], ["U_BOB"]], ids=["no-members", "with-members"])
@@ -174,7 +220,6 @@ def test_delete_action_removes_group_from_menu(db):
 
     ack.assert_called_once()
     view = client.views_update.call_args.kwargs["view"]
-    texts = _section_texts(view["blocks"])
-    assert not any("raid-night" in t for t in texts)
-    assert "*tanks*" in texts
-    assert str(group.id) not in _delete_button_values(view["blocks"])
+    options = _select_options(view["blocks"])
+    assert [o["text"]["text"] for o in options] == ["tanks"]
+    assert str(group.id) not in [o["value"] for o in options]
