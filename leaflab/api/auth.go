@@ -45,6 +45,7 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/ListUsers":               accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetRegionTree":           accessRead,
 	"/leaflab.api.v1.LeafLabAPI/QueryReadings":           accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ExportReadings":          accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetUserSettings":         accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ListSensorTypes":         accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ListSensors":             accessRead,
@@ -187,6 +188,8 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/GetRegionTree": true,
 	// M8a reading query: a read, requires a signed-in user (NFR2).
 	"/leaflab.api.v1.LeafLabAPI/QueryReadings": true,
+	// M10b streaming export: a read, requires a signed-in OIDC user (API tokens rejected on streams).
+	"/leaflab.api.v1.LeafLabAPI/ExportReadings": true,
 	// M8b user settings: requires a signed-in user (NFR2).
 	"/leaflab.api.v1.LeafLabAPI/GetUserSettings": true,
 	"/leaflab.api.v1.LeafLabAPI/SetUserTimeZone": true,

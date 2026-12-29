@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -137,6 +138,7 @@ type repositoryStore interface {
 	readingQueryStore
 	userSettingsStore
 	membershipStore
+	exportStore
 }
 
 // configPublisher is the one *rmq.Publisher method PushDeviceConfig calls,
@@ -157,12 +159,14 @@ const devUploadTTL = 15 * time.Minute
 
 type LeafLabAPIServer struct {
 	pb.UnimplementedLeafLabAPIServer
-	repo       repositoryStore
-	publisher  configPublisher
-	devUploads devUploadPresigner
-	releases   *firmwareReleaseDeps
-	logger     *slog.Logger
-	now        func() time.Time
+	repo          repositoryStore
+	publisher     configPublisher
+	devUploads    devUploadPresigner
+	releases      *firmwareReleaseDeps
+	logger        *slog.Logger
+	now           func() time.Time
+	exportSemOnce sync.Once
+	exportSem     chan struct{}
 }
 
 // WithDevUploads enables RequestDevUpload. Without it the RPC returns
