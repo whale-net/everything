@@ -273,6 +273,15 @@ a board it doesn't own). Both are SCD2 close-and-open (reassign) or
 close-only (clear) against `board_owner_history`, same as every other
 write to that table — never an in-place `UPDATE` of `leaflab_user_id`.
 
+**Release and hand-over.** `ReleaseBoard` is owner-only: it closes the
+ownership row and the device credential, so the next `/v1/token` exchange is
+refused (the existing broker login lasts up to 24 hours), and the board can be
+enrolled again with an ordinary code. Every ownership change (release,
+reassign, clear, enrolment of an unowned board) cancels the board's pending
+release approval and open dev offers. Firmware history shows approval states
+from the current ownership period only. Sensor readings stay unscoped by
+ownership; `board_owner_history` intervals say whose period each falls in.
+
 M3's region lifecycle RPCs (`CreateRegion`, `RenameRegion`, `ReparentRegion`)
 add a second per-owner write chokepoint, `authorizeRegionWrite`
 (`leaflab/api/server.go`), and it DOES consult the admin role: NFR2 lets an

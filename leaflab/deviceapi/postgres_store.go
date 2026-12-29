@@ -122,6 +122,14 @@ func (p *PostgresStore) enrolTx(ctx context.Context, req EnrolRequest, code *enr
 			boardID, code.IssuerUserID, now); err != nil {
 			return 0, fmt.Errorf("open owner: %w", err)
 		}
+		// Firmware queued under an earlier ownership never carries over.
+		if _, err := tx.Exec(ctx, `WITH cancelled AS (
+				UPDATE firmware_release_approval SET state = 'cancelled', state_changed_at = NOW()
+				WHERE board_id = $1 AND state = 'pending')
+			UPDATE firmware_offer SET superseded_at = NOW() WHERE board_id = $1 AND superseded_at IS NULL`,
+			boardID); err != nil {
+			return 0, fmt.Errorf("cancel queued firmware: %w", err)
+		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE device_credential SET valid_to = $2 WHERE board_id = $1 AND valid_to IS NULL`, boardID, now); err != nil {
 		return 0, fmt.Errorf("close credential: %w", err)

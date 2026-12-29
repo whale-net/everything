@@ -63,6 +63,8 @@ type BoardPageData struct {
 	AllRegions  []*leaflabapipb.RegionTreeNode
 	RegionNudge *BoardRegionNudge
 	RegionErr   string
+	// A refused release.
+	ReleaseErr string
 }
 
 // BoardDetail is the board page. A board_id that does not exist never reaches
@@ -268,6 +270,11 @@ templ sensorWeek(s *leaflabapipb.ReadingSeries, timeZone string) {
 // non-owner is presentation only; the API authorizes each write.
 templ boardEditTab(page BoardPageData) {
 	{{ d := page.Detail }}
+	if page.ReleaseErr != "" {
+		<div role="alert" class="alert alert-error mb-4">
+			<span>{ page.ReleaseErr }</span>
+		</div>
+	}
 	@BoardRegionCard(d.GetBoardId(), d.GetOwnedByCaller(), boardDetailRecordedRegionID(d), d.GetRecordedRegionName(), page.AllRegions, page.RegionNudge, page.RegionErr)
 	if len(d.GetSensors()) == 0 {
 		@boardNoSensors()
@@ -278,7 +285,25 @@ templ boardEditTab(page BoardPageData) {
 		<div class="mt-4">
 			@CodePanel("repair-code-panel", fmt.Sprintf("/boards/%d/repair-code", d.GetBoardId()), "Re-pair this board (create re-pair code)", "", "", "")
 		</div>
+		@releaseBoardZone(d.GetBoardId())
 	}
+}
+
+// releaseBoardZone is the owner's danger zone on the edit view.
+templ releaseBoardZone(boardID int64) {
+	<form method="POST" action={ templ.URL(fmt.Sprintf("/boards/%d/release", boardID)) } class="mt-8">
+		@htmxui.Confirm(htmxui.ConfirmProps{
+			Intent:      htmxui.ConfirmDestructive,
+			ZoneTitle:   "Release this board",
+			Summary:     "You stop owning this board, its device credential is revoked and firmware queued for it is cancelled. It may keep reporting for up to 24 hours. Using it again needs a new enrolment code.",
+			SubmitLabel: "Release board",
+		}, nil) {
+			<label class="label cursor-pointer justify-start gap-2">
+				<input type="checkbox" name="confirm" value="1" class="checkbox checkbox-error" required/>
+				<span class="label-text">I understand this board may keep reporting for up to 24 hours.</span>
+			</label>
+		}
+	</form>
 }
 
 // BoardRegionCard is the board detail screen's recorded-region card

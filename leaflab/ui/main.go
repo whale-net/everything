@@ -424,6 +424,7 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /enrolment-codes", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateEnrolmentCode)))
 	mux.HandleFunc("POST /boards/{board_id}/repair-code", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateRepairCode)))
 	mux.HandleFunc("POST /boards/{board_id}/rename", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRenameBoard)))
+	mux.HandleFunc("POST /boards/{board_id}/release", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleReleaseBoard)))
 	mux.HandleFunc("POST /boards/{board_id}/firmware/approve", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleApproveRelease)))
 	// handleSetBoardRegion (#2318: FR10, FR11) -- the recorded-region
 	// set/change/clear control's POST target, re-renders the

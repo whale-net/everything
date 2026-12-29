@@ -1088,6 +1088,9 @@ func (s *LeafLabAPIServer) ApproveRelease(ctx context.Context, req *pb.ApproveRe
 	if errors.Is(err, ErrFirmwareReleaseWithdrawn) {
 		return nil, errReleaseWithdrawn(release.BuildNumber)
 	}
+	if errors.Is(err, ErrNotBoardOwner) {
+		return nil, status.Error(codes.PermissionDenied, "caller does not own this board")
+	}
 	if err != nil {
 		s.logger.Error("insert firmware approval failed", "board_id", req.BoardId, "release_id", req.ReleaseId, "error", err)
 		return nil, status.Error(codes.Internal, "approve release failed")
@@ -1391,9 +1394,25 @@ func (s *LeafLabAPIServer) ClearBoardOwner(ctx context.Context, req *pb.ClearBoa
 	return &pb.ClearBoardOwnerResponse{}, nil
 }
 
-// ReleaseBoard ends the caller's ownership of a board (not yet implemented).
+// ReleaseBoard ends the caller's ownership of a board and revokes its device
+// credential. Owner only, with no admin bypass (admins use ClearBoardOwner).
 func (s *LeafLabAPIServer) ReleaseBoard(ctx context.Context, req *pb.ReleaseBoardRequest) (*pb.ReleaseBoardResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "release board is not implemented")
+	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
+	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.ReleaseBoard(ctx, req.BoardId, callerUserID); err != nil {
+		if errors.Is(err, ErrNotBoardOwner) {
+			return nil, status.Error(codes.PermissionDenied, "caller does not own this board")
+		}
+		s.logger.Error("release board failed", "board_id", req.BoardId, "error", err)
+		return nil, status.Error(codes.Internal, "release board failed")
+	}
+	s.logger.Info("board released", "board_id", req.BoardId, "previous_owner_leaflab_user_id", callerUserID)
+	return &pb.ReleaseBoardResponse{}, nil
 }
 
 // ListUsers returns every leaflab_user row, the admin reassign picker's

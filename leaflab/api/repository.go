@@ -1061,18 +1061,43 @@ func (r *Repository) ListOwnedBoards(ctx context.Context) ([]OwnedBoardRow, erro
 	return result, rows.Err()
 }
 
-// ReassignBoardOwner closes boardID's open board_owner_history row and
-// opens a new one for newOwnerUserID, in one transaction (FR12): SCD2
-// close-and-open per AGENTS.md section SCD2. Never UPDATEs the existing
-// row's leaflab_user_id in place -- the prior ownership must stay recorded
-// as a closed interval. Callers (server.go's ReassignBoardOwner RPC) are
-// responsible for the unowned-board, reassign-to-current-owner, and
-// unknown-user checks before calling this -- this method performs the
-// close-and-open unconditionally, mirroring GrantRole's tx shape.
-func (r *Repository) ReassignBoardOwner(ctx context.Context, boardID, newOwnerUserID int64) error {
+// ErrNotBoardOwner means the user does not currently own the board.
+var ErrNotBoardOwner = errors.New("user is not the board's current owner")
+
+// beginHandover opens an ownership-change transaction holding the board's row
+// lock, which approvals, enrolment and credential promotion also take, and
+// cancels the firmware queued under the outgoing ownership.
+func (r *Repository) beginHandover(ctx context.Context, boardID int64) (pgx.Tx, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin reassign board owner transaction: %w", err)
+		return nil, fmt.Errorf("begin handover of board %d: %w", boardID, err)
+	}
+	for _, stmt := range []string{
+		`SELECT 1 FROM board WHERE board_id = $1 FOR UPDATE`,
+		`UPDATE firmware_release_approval SET state = 'cancelled', state_changed_at = NOW()
+		 WHERE board_id = $1 AND state = 'pending'`,
+		`UPDATE firmware_offer SET superseded_at = NOW()
+		 WHERE board_id = $1 AND superseded_at IS NULL`,
+	} {
+		if _, err := tx.Exec(ctx, stmt, boardID); err != nil {
+			_ = tx.Rollback(ctx)
+			return nil, fmt.Errorf("handover of board %d: %w", boardID, err)
+		}
+	}
+	return tx, nil
+}
+
+// ReassignBoardOwner closes boardID's open board_owner_history row and
+// opens one for newOwnerUserID, in a single transaction (FR12: SCD2
+// close-and-open, AGENTS.md section SCD2) -- never a mutation of the
+// existing row's leaflab_user_id, so the prior owner's association survives
+// as a closed interval. Callers (server.go's ReassignBoardOwner RPC) are
+// responsible for the unowned-board, same-owner, and unknown-user checks
+// before calling this.
+func (r *Repository) ReassignBoardOwner(ctx context.Context, boardID, newOwnerUserID int64) error {
+	tx, err := r.beginHandover(ctx, boardID)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
@@ -1102,18 +1127,54 @@ func (r *Repository) ReassignBoardOwner(ctx context.Context, boardID, newOwnerUs
 // ClearBoardOwner RPC) are responsible for the unowned-board check before
 // calling this.
 func (r *Repository) ClearBoardOwner(ctx context.Context, boardID int64) error {
-	if _, err := r.db.Exec(ctx, `
+	tx, err := r.beginHandover(ctx, boardID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `
 		UPDATE board_owner_history SET valid_to = NOW()
 		WHERE board_id = $1 AND valid_to IS NULL
 	`, boardID); err != nil {
 		return fmt.Errorf("close current ownership for board %d: %w", boardID, err)
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit clear board owner transaction: %w", err)
+	}
 	return nil
 }
 
-// ReleaseBoard ends ownerUserID's ownership of boardID (not yet implemented).
+// ReleaseBoard ends ownerUserID's ownership of boardID and revokes its device
+// credential, so the next credential exchange is refused. ErrNotBoardOwner,
+// with nothing changed, when ownerUserID no longer owns the board.
 func (r *Repository) ReleaseBoard(ctx context.Context, boardID, ownerUserID int64) error {
-	return errors.New("release board is not implemented")
+	tx, err := r.beginHandover(ctx, boardID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	tag, err := tx.Exec(ctx, `
+		UPDATE board_owner_history SET valid_to = NOW()
+		WHERE board_id = $1 AND leaflab_user_id = $2 AND valid_to IS NULL
+	`, boardID, ownerUserID)
+	if err != nil {
+		return fmt.Errorf("close ownership of board %d: %w", boardID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotBoardOwner
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE device_credential SET valid_to = NOW()
+		WHERE board_id = $1 AND valid_to IS NULL
+	`, boardID); err != nil {
+		return fmt.Errorf("revoke credential of board %d: %w", boardID, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit release of board %d: %w", boardID, err)
+	}
+	return nil
 }
 
 // LeafLabUserExists reports whether leaflabUserID names a leaflab_user row
@@ -1937,6 +1998,9 @@ func (r *Repository) ListBoardFirmwareHistory(ctx context.Context, boardID int64
 			SELECT DISTINCT ON (firmware_release_id) firmware_release_id, state, state_changed_at
 			FROM firmware_release_approval
 			WHERE board_id = $1
+			  -- An earlier owner's approvals are not the current owner's history.
+			  AND approved_at >= COALESCE((SELECT valid_from FROM board_owner_history
+			      WHERE board_id = $1 AND valid_to IS NULL), '-infinity')
 			ORDER BY firmware_release_id, firmware_release_approval_id DESC
 		)
 		SELECT `+firmwareReleaseColumns+`,
@@ -2018,6 +2082,18 @@ func (r *Repository) InsertFirmwareApproval(ctx context.Context, boardID, releas
 	// Serializes approvals of one board, so both cannot open a pending row.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM board WHERE board_id = $1 FOR NO KEY UPDATE`, boardID); err != nil {
 		return FirmwareApprovalRow{}, fmt.Errorf("lock board %d: %w", boardID, err)
+	}
+	// The board may have changed hands since the caller was authorized.
+	var handedOver bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM board_owner_history WHERE board_id = $1)
+		   AND NOT EXISTS(SELECT 1 FROM board_owner_history
+		                  WHERE board_id = $1 AND leaflab_user_id = $2 AND valid_to IS NULL)`,
+		boardID, approvedByUserID).Scan(&handedOver); err != nil {
+		return FirmwareApprovalRow{}, fmt.Errorf("check owner of board %d: %w", boardID, err)
+	}
+	if handedOver {
+		return FirmwareApprovalRow{}, ErrNotBoardOwner
 	}
 	// Holds off a concurrent withdrawal until this approval is visible to it.
 	var withdrawnAt *time.Time

@@ -120,6 +120,14 @@ func (c *LeafLabClient) GetBoardFirmwareStatus(ctx context.Context, boardID int6
 	return resp, nil
 }
 
+// ReleaseBoard ends the caller's ownership of a board.
+func (c *LeafLabClient) ReleaseBoard(ctx context.Context, boardID int64) error {
+	if _, err := c.api.ReleaseBoard(ctx, &leaflabapipb.ReleaseBoardRequest{BoardId: boardID}); err != nil {
+		return fmt.Errorf("failed to release board %d: %w", boardID, err)
+	}
+	return nil
+}
+
 // ApproveRelease approves a published release for a board the caller owns.
 func (c *LeafLabClient) ApproveRelease(ctx context.Context, boardID, releaseID int64) (*leaflabapipb.ApproveReleaseResponse, error) {
 	resp, err := c.api.ApproveRelease(ctx, &leaflabapipb.ApproveReleaseRequest{BoardId: boardID, ReleaseId: releaseID})
