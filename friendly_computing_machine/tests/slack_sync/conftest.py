@@ -106,7 +106,9 @@ def slack_db(monkeypatch):
 
 
 def _add_channel(session, slack_id: str):
-    channel = SlackChannel(slack_id=slack_id, name=slack_id, channel_type="public")
+    channel = SlackChannel(
+        slack_id=slack_id, slack_team_slack_id="T1", name=slack_id, channel_type="public"
+    )
     session.add(channel)
     session.commit()
     session.refresh(channel)

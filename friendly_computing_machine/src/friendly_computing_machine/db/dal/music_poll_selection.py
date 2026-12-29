@@ -202,12 +202,16 @@ def _select_for_channel(
     slack_channel_slack_id: str,
     now: datetime.datetime,
     rng: random.Random,
+    slack_team_slack_id: str | None = None,
 ) -> list[SelectedOption] | None:
-    polls = session.exec(
-        select(MusicPoll).join(
-            SlackChannel, MusicPoll.slack_channel_id == SlackChannel.id
-        ).where(SlackChannel.slack_id == slack_channel_slack_id)
-    ).all()
+    stmt = (
+        select(MusicPoll)
+        .join(SlackChannel, MusicPoll.slack_channel_id == SlackChannel.id)
+        .where(SlackChannel.slack_id == slack_channel_slack_id)
+    )
+    if slack_team_slack_id is not None:
+        stmt = stmt.where(SlackChannel.slack_team_slack_id == slack_team_slack_id)
+    polls = session.exec(stmt).all()
 
     closed_instance_ids: set[int] = set()
     grace_instance_ids: set[int] = set()

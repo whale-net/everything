@@ -94,12 +94,18 @@ def set_channel_opt_in(
 ) -> bool:
     """SCD2 close-and-open in one transaction. Returns False on a no-op."""
     with SessionManager(session) as session:
-        channel = session.exec(
-            select(SlackChannel).where(SlackChannel.slack_id == slack_channel_slack_id)
-        ).one_or_none()
+        stmt = select(SlackChannel).where(
+            SlackChannel.slack_id == slack_channel_slack_id
+        )
+        if actor_slack_team_id is not None:
+            stmt = stmt.where(
+                SlackChannel.slack_team_slack_id == actor_slack_team_id
+            )
+        channel = session.exec(stmt).one_or_none()
         if channel is None:
             channel = SlackChannel(
                 slack_id=slack_channel_slack_id,
+                slack_team_slack_id=actor_slack_team_id or "",
                 name=channel_name or slack_channel_slack_id,
                 channel_type="channel",
             )

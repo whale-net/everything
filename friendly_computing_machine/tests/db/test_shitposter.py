@@ -122,7 +122,9 @@ def session(engine):
 
 @pytest.fixture
 def channel(session) -> SlackChannel:
-    ch = SlackChannel(slack_id="C1", name="general", channel_type="public")
+    ch = SlackChannel(
+        slack_id="C1", slack_team_slack_id="T1", name="general", channel_type="public"
+    )
     session.add(ch)
     session.commit()
     session.refresh(ch)
