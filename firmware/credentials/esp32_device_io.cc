@@ -44,16 +44,25 @@ bool NvsIdentityStore::EraseEnrolCode() {
   return ok;
 }
 
-// Not yet implemented: nothing is ever pending, so no rotation can start.
-bool NvsIdentityStore::LoadPendingCredential(char* /*out*/, size_t /*cap*/) {
-  return false;
+bool NvsIdentityStore::LoadPendingCredential(char* out, size_t cap) {
+  return ReadKey("identity", "pending_cred", out, cap);
 }
 
-bool NvsIdentityStore::SavePendingCredential(const char* /*credential*/) {
-  return false;
+bool NvsIdentityStore::SavePendingCredential(const char* credential) {
+  Preferences p;
+  if (!p.begin("identity", /*readOnly=*/false)) return false;
+  bool ok = p.putString("pending_cred", credential) > 0;
+  p.end();
+  return ok;
 }
 
-bool NvsIdentityStore::ErasePendingCredential() { return false; }
+bool NvsIdentityStore::ErasePendingCredential() {
+  Preferences p;
+  if (!p.begin("identity", /*readOnly=*/false)) return false;
+  bool ok = !p.isKey("pending_cred") || p.remove("pending_cred");
+  p.end();
+  return ok;
+}
 
 int HttpsDeviceApiClient::PostJson(const char* path, const char* body,
                                    char* resp, size_t resp_cap) {

@@ -119,10 +119,14 @@ size_t BuildTokenBody(char* out, size_t cap, const char* device_id,
   return (n > 0 && static_cast<size_t>(n) < cap) ? static_cast<size_t>(n) : 0;
 }
 
-size_t BuildReplaceBody(char* /*out*/, size_t /*cap*/,
-                        const char* /*device_id*/, const char* /*credential*/,
-                        const char* /*new_credential*/) {
-  return 0;  // not yet implemented
+size_t BuildReplaceBody(char* out, size_t cap, const char* device_id,
+                        const char* credential, const char* new_credential) {
+  if (!Plain(device_id) || !Plain(credential) || !Plain(new_credential)) return 0;
+  int n = snprintf(out, cap,
+                   "{\"device_id\":\"%s\",\"credential\":\"%s\","
+                   "\"new_credential\":\"%s\"}",
+                   device_id, credential, new_credential);
+  return (n > 0 && static_cast<size_t>(n) < cap) ? static_cast<size_t>(n) : 0;
 }
 
 bool ParseTokenResponse(const char* json, size_t len, TokenResponse* out) {

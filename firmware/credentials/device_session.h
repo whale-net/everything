@@ -70,8 +70,11 @@ class DeviceSession {
   void RequestImmediateExchange() { force_exchange_ = true; }
 
   // Asks the next exchange to move to a new credential (operator command).
-  // Ignored until the board is enrolled.
-  void RequestRotation() { rotation_requested_ = true; }
+  // Ignored until the board is enrolled. If a rotation is already in flight
+  // it is retried with the same replacement.
+  void RequestRotation() {
+    if (phase_ == Phase::kHasCredential) rotation_requested_ = true;
+  }
 
   Phase phase() const { return phase_; }
   const deviceapi::TokenResponse& token() const { return token_; }
@@ -85,6 +88,15 @@ class DeviceSession {
  private:
   bool Enrol(uint32_t now_ms);
   bool FetchToken(uint32_t now_ms, int64_t now_epoch_s);
+  // Generates and stores a replacement, unless one is already pending.
+  void StartRotation();
+  // Registers the pending credential and tries to log in with it, falling
+  // back to the current one if it is refused.
+  bool Rotate(uint32_t now_ms, int64_t now_epoch_s);
+  // One /v1/token call; adopts the login and returns 200 on success,
+  // otherwise the HTTP status (<= 0 if there is no usable answer).
+  int Exchange(const char* credential, uint32_t now_ms, int64_t now_epoch_s);
+  void DiscardPending();
 
   const char* device_id_;
   IIdentityStore* store_;
