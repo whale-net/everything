@@ -85,7 +85,9 @@ def _run_sync(users, monkeypatch):
     """Run the real sync: teams from messages, pairs from messages, profiles
     from the Slack API, then the real upsert."""
     client = _fake_slack_client(users)
-    monkeypatch.setattr(slack_activity, "get_slack_web_client", lambda: client)
+    monkeypatch.setattr(
+        slack_activity, "get_slack_web_client", lambda team_id=None: client
+    )
     asyncio.run(backfill_teams_from_messages_activity())
     creates = asyncio.run(slack_activity.backfill_slack_user_info_activity())
     asyncio.run(upsert_slack_user_creates_activity(creates))
