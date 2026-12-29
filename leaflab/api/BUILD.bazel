@@ -7,6 +7,7 @@ go_library(
     name = "api_lib",
     srcs = [
         "auth.go",
+        "export_audit.go",
         "main.go",
         "membership.go",
         "periods.go",
