@@ -78,8 +78,8 @@ func TestExportReadings_Integration(t *testing.T) {
 
 	var typeID int64
 	require.NoError(t, pool.QueryRow(ctx, `
-		INSERT INTO sensor_type (name)
-		VALUES ('export_temp')
+		INSERT INTO sensor_type (name, default_unit)
+		VALUES ('export_temp', 'C')
 		ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
 		RETURNING sensor_type_id
 	`).Scan(&typeID))
