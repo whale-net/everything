@@ -233,7 +233,7 @@ func TestToolRules_CatchEveryBrokenList(t *testing.T) {
 		"empty value":              {"tools:", "no tools list"},
 		"unknown tool":             {"tools: [mcp__plugin_krill_krill__get_tsak]", "names no tool"},
 		"unknown connection":       {"tools: [mcp__plugin_krill_krill-prod__get_task]", "names no tool"},
-		"another plugin":           {"tools: [mcp__plugin_krill-readonly_krill__get_task]", "names no tool"},
+		"another plugin":           {"tools: [mcp__plugin_krill-readonly_krill-readonly__get_task]", "names no tool"},
 		"not a plugin tool":        {"tools: [mcp__krill__get_task]", "names no tool"},
 	} {
 		t.Run(name, func(t *testing.T) {

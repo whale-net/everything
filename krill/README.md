@@ -486,9 +486,22 @@ tool that only the `ops` set offers, and `bazel test
 //krill/plugin:agent_tools_test` fails if one does, or if a list names a tool
 or connection the plugin does not provide.
 
-**Upgrading from the `krill-design` and `krill-work` plugins.** Uninstall both,
-remove any krill MCP server you added by hand, install `krill`, and sign in
-once through `/mcp`. Old credentials no longer work.
+**Upgrading from the `krill-design` and `krill-work` plugins.** Old credentials
+no longer work, so sign in once at the end.
+
+- *Claude Code and Antigravity:* uninstall both plugins, remove any krill MCP
+  server you added by hand, install `krill`, and sign in through `/mcp`.
+- *Pi:* run the command below, adding `--global` if your servers are in
+  `~/.pi/agent/mcp.json`. It removes the old krill servers and leaves every
+  other server alone. If an old krill server was enabled, `krill` starts
+  enabled, with its exposure settings. Then run `/mcp login krill` in Pi.
+
+  ```bash
+  bazel run //tools/scripts:sync_plugins -- pi --add krill --remove krill-design,krill-work
+  ```
+
+  If you also use `project-manager`, add it to `--add`: its krill server is now
+  `krill-spec`, which starts disabled.
 
 ### Using another krill server
 
@@ -508,6 +521,13 @@ through the same flow.
 Antigravity does not expand variables in a plugin's MCP address, so its
 manifests (`mcp_config.json`) always name prod.
 
+Pi does not expand them either, so `sync_plugins` writes the address into Pi's
+config. Set the variable when you run it, and run it again to change server:
+
+```bash
+KRILL_MCP_URL=http://localhost:8084 bazel run //tools/scripts:sync_plugins -- pi --add krill
+```
+
 ### Filtered plugins
 
 `plugin/readonly/` is the `krill-readonly` plugin: only a manifest for
@@ -516,17 +536,19 @@ manifests (`mcp_config.json`) always name prod.
 only. Claude Code connects only one of two plugins that name the same URL, so
 give each plugin its own filter.
 
-To add another filtered plugin, for example one with only the spec tools:
+To add another filtered plugin, for example one with only the ops tools:
 
-1. Copy `plugin/readonly/` to `plugin/spec/`.
-2. In both `plugin.json` files, set `name` to `krill-spec`, and describe it.
-3. In `.mcp.json` and `mcp_config.json`, change the URL's query to
-   `?personas=spec`. See "Filtered MCP endpoint" above for the filters.
-4. List it: an entry in `.claude-plugin/marketplace.json`, one in
-   `.agents/plugins.json`, and a symlink in `.agents/plugins/`.
+1. Copy `plugin/readonly/` to `plugin/ops/`.
+2. Name it `krill-ops`, both as `name` in `plugin.json` and as the server in
+   `.mcp.json`. Pi keeps every plugin's servers in one list, so the server name
+   must be unique.
+3. In `.mcp.json`, change the URL's query to `?personas=ops`. See "Filtered MCP
+   endpoint" above for the filters.
+4. Add an entry to `.claude-plugin/marketplace.json`, then run
+   `bazel run //tools/scripts:sync_plugins` to generate the rest.
 5. Add it to `plugin/BUILD.bazel`'s glob and to the two tables in
    `plugin/manifest_test.go`, then run
-   `bazel test //krill/plugin:agent_tools_test`.
+   `bazel test //krill/plugin:agent_tools_test //tools/scripts:test_sync_plugins`.
 
 ### Direct Postgres access
 

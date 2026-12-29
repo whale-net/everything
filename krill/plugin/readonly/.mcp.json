@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "krill": {
+    "krill-readonly": {
       "type": "http",
       "url": "${KRILL_MCP_URL:-https://mcp.krill.whalenet.app}/mcp?mode=readonly"
     }

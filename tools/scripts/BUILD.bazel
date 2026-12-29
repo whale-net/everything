@@ -57,6 +57,19 @@ py_test(
     name = "test_sync_plugins",
     size = "small",
     srcs = ["test_sync_plugins.py"],
+    # The real marketplace. A plugin added to it needs its .mcp.json here.
+    data = [
+        "//:.claude-plugin/marketplace.json",
+        "//:.mcp.json",
+        "//audience_score_system:plugin/data/.mcp.json",
+        "//audience_score_system:plugin/user/.mcp.json",
+        "//krill/plugin:plugin_files",
+        "//leaflab:plugin/data/.mcp.json",
+        "//tools/app_registry:plugin_mcp_configs",
+        "//tools/media_upload:plugin/.mcp.json",
+        "//tools/project-manager:mcp_manifests",
+        "//whagent_net:plugin/user/.mcp.json",
+    ],
     deps = [":sync_plugins_lib"],
 )
 

@@ -53,22 +53,23 @@ func manifestServers(t *testing.T, rel string) map[string]string {
 // Claude Code expands a variable with a default in a plugin's server URL.
 // Antigravity does not, so its manifest names prod.
 func TestManifests_OneConnectionAndOneVariable(t *testing.T) {
-	for dir, path := range map[string]string{
-		"user":     "/mcp",
-		"readonly": "/mcp?mode=readonly",
+	for dir, want := range map[string]struct{ server, path string }{
+		"user":     {"krill", "/mcp"},
+		"readonly": {"krill-readonly", "/mcp?mode=readonly"},
 	} {
-		assert.Equal(t, map[string]string{"krill": envBase + path}, manifestServers(t, "krill/plugin/"+dir+"/.mcp.json"))
-		assert.Equal(t, map[string]string{"krill": prodBase + path}, manifestServers(t, "krill/plugin/"+dir+"/mcp_config.json"))
+		assert.Equal(t, map[string]string{want.server: envBase + want.path}, manifestServers(t, "krill/plugin/"+dir+"/.mcp.json"))
+		assert.Equal(t, map[string]string{want.server: prodBase + want.path}, manifestServers(t, "krill/plugin/"+dir+"/mcp_config.json"))
 	}
 }
 
 // Other plugins reach krill at the same address, with a filter. The filter
 // differs from krill-readonly's because Claude Code connects only one of two
-// plugins that name the same URL.
+// plugins that name the same URL. The connection's name differs because Pi
+// keeps every plugin's servers in one list.
 func TestManifests_ProjectManagerUsesTheSameAddress(t *testing.T) {
 	const query = "/mcp?mode=readonly&personas=spec"
-	assert.Equal(t, map[string]string{"krill": envBase + query}, manifestServers(t, "tools/project-manager/.mcp.json"))
-	assert.Equal(t, map[string]string{"krill": prodBase + query}, manifestServers(t, "tools/project-manager/mcp_config.json"))
+	assert.Equal(t, map[string]string{"krill-spec": envBase + query}, manifestServers(t, "tools/project-manager/.mcp.json"))
+	assert.Equal(t, map[string]string{"krill-spec": prodBase + query}, manifestServers(t, "tools/project-manager/mcp_config.json"))
 	assert.Contains(t, servedTools(t, "mode=readonly&personas=spec"), "get_product_slice")
 }
 

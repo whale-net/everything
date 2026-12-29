@@ -8,7 +8,7 @@
         "//tools/agentsync-mcp:agentsync-mcp-server"
       ]
     },
-    "krill": {
+    "krill-spec": {
       "serverUrl": "https://mcp.krill.whalenet.app/mcp?mode=readonly&personas=spec"
     }
   }

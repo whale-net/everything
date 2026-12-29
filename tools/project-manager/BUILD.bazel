@@ -1,9 +1,12 @@
-# Checked by //krill/plugin:agent_tools_test.
+# Checked by //krill/plugin:agent_tools_test and //tools/scripts:test_sync_plugins.
 filegroup(
     name = "mcp_manifests",
     srcs = [
         ".mcp.json",
         "mcp_config.json",
     ],
-    visibility = ["//krill/plugin:__pkg__"],
+    visibility = [
+        "//krill/plugin:__pkg__",
+        "//tools/scripts:__pkg__",
+    ],
 )

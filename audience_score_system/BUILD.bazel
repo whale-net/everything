@@ -26,3 +26,12 @@ release_helm_chart(
     ],
     visibility = ["//visibility:public"],
 )
+
+# Checked by //tools/scripts:test_sync_plugins.
+exports_files(
+    [
+        "plugin/data/.mcp.json",
+        "plugin/user/.mcp.json",
+    ],
+    visibility = ["//tools/scripts:__pkg__"],
+)

@@ -7,9 +7,12 @@ Canonical sources per plugin in .claude-plugin/marketplace.json:
 
 Generated outputs:
   - <plugin>/mcp_config.json        (AGY format: url -> serverUrl, drop type/oauth)
+    A ${VAR:-default} in a url becomes its default: AGY does not expand it.
   - .agents/plugins/<name>          (symlinks to each plugin dir)
   - .agents/plugins.json            (AGY plugin index)
   - .pi/mcp.json (on demand, via `pi` subcommand; gitignored)
+    A ${VAR:-default} in a url is resolved from this command's environment,
+    because Pi expands variables only in env and headers.
 """
 
 from __future__ import annotations
@@ -17,7 +20,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +34,32 @@ PI_MCP_REL = Path(".pi/mcp.json")
 PI_GLOBAL_MCP = Path.home() / ".pi" / "agent" / "mcp.json"
 PI_SCHEMA = "https://pi.dev/schemas/mcp.schema.json"
 PRESERVED_PI_KEYS = ("enabled", "exposure", "toolExposure")
+URL_VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+# Plugins no longer in the marketplace, so `pi --remove` can still clean up a
+# config that holds their servers. "replacement" is the server that takes over
+# their enabled and exposure settings when it is added in the same command.
+_OLD_KRILL_SPEC = ["krill-mcp-prod", "krill-mcp-dev", "krill-mcp-tilt"]
+RETIRED_PLUGINS: dict[str, dict[str, Any]] = {
+    "krill-design": {
+        "replacement": "krill",
+        "servers": [
+            *_OLD_KRILL_SPEC,
+            "krill-mcp-design-prod",
+            "krill-mcp-design-dev",
+            "krill-mcp-design-tilt",
+        ],
+    },
+    "krill-work": {
+        "replacement": "krill",
+        "servers": [
+            *_OLD_KRILL_SPEC,
+            "krill-mcp-work-prod",
+            "krill-mcp-work-dev",
+            "krill-mcp-work-tilt",
+        ],
+    },
+}
 
 
 def find_repo_root(start: Path | None = None) -> Path:
@@ -70,8 +101,25 @@ def load_marketplace(root: Path) -> list[dict[str, str]]:
     return plugins
 
 
-def to_pi_mcp_entry(scfg: dict[str, Any]) -> dict[str, Any]:
+def resolve_url(url: str, env: Mapping[str, str]) -> str:
+    """Expand ${VAR} and ${VAR:-default}. As in a shell, an empty VAR takes the default."""
+
+    def value(match: re.Match[str]) -> str:
+        name, default = match.groups()
+        resolved = env.get(name) or default
+        if resolved is None:
+            raise SystemExit(f"{name} is not set, and {url!r} gives no default for it")
+        return resolved
+
+    return URL_VARIABLE.sub(value, url)
+
+
+def to_pi_mcp_entry(
+    scfg: dict[str, Any], env: Mapping[str, str] | None = None
+) -> dict[str, Any]:
     entry = dict(scfg)
+    if "url" in entry:
+        entry["url"] = resolve_url(entry["url"], os.environ if env is None else env)
     oauth = entry.get("oauth")
     if isinstance(oauth, dict):
         oauth_copy = dict(oauth)
@@ -86,7 +134,7 @@ def to_agy_mcp_config(canonical: dict[str, Any]) -> dict[str, Any]:
     out_servers: dict[str, Any] = {}
     for name, cfg in canonical.get("mcpServers", {}).items():
         if "url" in cfg:
-            agy_entry: dict[str, Any] = {"serverUrl": cfg["url"]}
+            agy_entry: dict[str, Any] = {"serverUrl": resolve_url(cfg["url"], {})}
             for key, value in cfg.items():
                 if key in ("type", "url", "oauth"):
                     continue
@@ -95,6 +143,10 @@ def to_agy_mcp_config(canonical: dict[str, Any]) -> dict[str, Any]:
         else:
             out_servers[name] = dict(cfg)
     return {"mcpServers": out_servers}
+
+
+def _url_variables(url: str) -> list[tuple[str, str | None]]:
+    return [(m.group(1), m.group(2)) for m in URL_VARIABLE.finditer(url)]
 
 
 def validate_canonical_mcp(rel_path: Path, data: dict[str, Any]) -> list[str]:
@@ -117,6 +169,10 @@ def validate_canonical_mcp(rel_path: Path, data: dict[str, Any]) -> list[str]:
         if has_cmd == has_url:
             issues.append(
                 f"{rel_path}: server {name!r} must define exactly one of 'command' or 'url'"
+            )
+        if any(default is None for _, default in _url_variables(cfg.get("url", ""))):
+            issues.append(
+                f"{rel_path}: server {name!r} url needs a default, as in ${{VAR:-https://...}}"
             )
     return issues
 
@@ -173,7 +229,10 @@ def reconcile(root: Path, write: bool) -> list[str]:
             issues.append(f"{source}/.mcp.json: missing canonical MCP config")
         else:
             canonical_mcp = load_json(mcp_json)
-            issues.extend(validate_canonical_mcp(Path(source) / ".mcp.json", canonical_mcp))
+            mcp_issues = validate_canonical_mcp(Path(source) / ".mcp.json", canonical_mcp)
+            issues.extend(mcp_issues)
+            if mcp_issues:
+                continue
             want_agy = dump_json(to_agy_mcp_config(canonical_mcp))
             agy_path = plugin_dir / "mcp_config.json"
             have_agy = agy_path.read_text(encoding="utf-8") if agy_path.is_file() else None
@@ -247,6 +306,29 @@ def expand_targets(
     return expanded
 
 
+def inherit_pi_settings(retired: list[dict[str, Any]]) -> dict[str, Any]:
+    """Settings a replacement server takes from the ones it replaces.
+
+    It is enabled if any of them was. Exposure comes only from the enabled ones,
+    and only when they agree, because they had different tools.
+    """
+    enabled = [s for s in retired if s.get("enabled", True) is not False]
+    settings: dict[str, Any] = {} if enabled else {"enabled": False}
+    active = enabled or retired
+    exposures = {s.get("exposure") for s in active}
+    if len(exposures) == 1 and None not in exposures:
+        settings["exposure"] = exposures.pop()
+    elif len(exposures) > 1:
+        print("note: the replaced servers had different exposures; set it again with /mcp in Pi")
+    tool_exposure: dict[str, Any] = {}
+    for server in active:
+        for tool, exposure in server.get("toolExposure", {}).items():
+            tool_exposure.setdefault(tool, exposure)
+    if tool_exposure:
+        settings["toolExposure"] = tool_exposure
+    return settings
+
+
 def cmd_pi(root: Path, args: argparse.Namespace) -> int:
     plugins = load_marketplace(root)
     plugins_by_name = {p["name"]: p for p in plugins}
@@ -281,6 +363,13 @@ def cmd_pi(root: Path, args: argparse.Namespace) -> int:
                 f"{p['name']:28s} {len(present)}/{len(names)} present, "
                 f"{len(enabled)} enabled  ({p['source']})"
             )
+        for name, old in RETIRED_PLUGINS.items():
+            present = [n for n in old["servers"] if n in existing]
+            if name not in plugins_by_name and present:
+                print(
+                    f"{name:28s} {len(present)} old servers present; replaced by "
+                    f"{old['replacement']!r}, clean up with --remove {name}"
+                )
         return 0
 
     if args.replace and args.remove:
@@ -289,7 +378,8 @@ def cmd_pi(root: Path, args: argparse.Namespace) -> int:
     add_names = parse_csv_set(args.add) | parse_csv_set(args.plugins)
     remove_names = parse_csv_set(args.remove)
 
-    for name in sorted(add_names | remove_names):
+    retired_names = {n for n in remove_names if n in RETIRED_PLUGINS and n not in plugins_by_name}
+    for name in sorted((add_names | remove_names) - retired_names):
         if name not in plugins_by_name:
             raise SystemExit(
                 f"unknown plugin {name!r}; available: {', '.join(sorted(plugins_by_name))}"
@@ -344,8 +434,20 @@ def cmd_pi(root: Path, args: argparse.Namespace) -> int:
             final_servers[sname] = entry
     else:
         remove_server_names: set[str] = set()
-        for name in remove_names:
+        for name in remove_names - retired_names:
             remove_server_names.update(plugin_servers[name])
+        inherited: dict[str, dict[str, Any]] = {}
+        for replacement in {RETIRED_PLUGINS[n]["replacement"] for n in retired_names}:
+            old_names = dict.fromkeys(
+                s
+                for n in sorted(retired_names)
+                if RETIRED_PLUGINS[n]["replacement"] == replacement
+                for s in RETIRED_PLUGINS[n]["servers"]
+                if s in existing
+            )
+            remove_server_names.update(old_names)
+            if old_names and replacement in merged and replacement not in existing:
+                inherited[replacement] = inherit_pi_settings([existing[s] for s in old_names])
         # Keep any server still owned by root (if present), an added plugin,
         # or another currently-installed plugin.
         keep_server_names: set[str] = set(merged.keys())
@@ -373,6 +475,8 @@ def cmd_pi(root: Path, args: argparse.Namespace) -> int:
                 for key in PRESERVED_PI_KEYS:
                     if key in prev:
                         entry[key] = prev[key]
+            elif sname in inherited:
+                entry.update(inherited[sname])
             elif not args.enable_new:
                 entry["enabled"] = False
             final_servers[sname] = entry
@@ -422,7 +526,7 @@ def build_parser() -> argparse.ArgumentParser:
     pi_p.add_argument("--all", action="store_true", help="Add/refresh every plugin in the marketplace")
     pi_p.add_argument("--add", action="append", help="Comma-separated plugin names to add or refresh")
     pi_p.add_argument("--plugins", action="append", help="Alias for --add (or full set with --replace)")
-    pi_p.add_argument("--remove", action="append", help="Comma-separated plugin names to remove")
+    pi_p.add_argument("--remove", action="append", help="Comma-separated plugin names to remove, including retired ones")
     pi_p.add_argument(
         "--replace",
         action="store_true",

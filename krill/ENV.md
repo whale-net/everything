@@ -224,7 +224,7 @@ documents for `DefaultAttemptCap`/`DefaultLeaseDuration`.
 
 | Variable | Default | Description |
 |---|---|---|
-| `KRILL_MCP_URL` | `https://mcp.krill.whalenet.app` | Read by Claude Code, not by a krill binary: the base address, without `/mcp`, of the server the krill plugins and `project-manager` connect to. Unset it for prod; an empty value is not a valid address. Antigravity ignores it. See `README.md` "Using another krill server". |
+| `KRILL_MCP_URL` | `https://mcp.krill.whalenet.app` | Read by Claude Code and `//tools/scripts:sync_plugins`, not by a krill binary: the base address, without `/mcp`, of the server the krill plugins and `project-manager` connect to. Unset it for prod; an empty value is not a valid address. Antigravity ignores it; for Pi, set it when running `sync_plugins`. See `README.md` "Using another krill server". |
 
 ## Postgres MCP (Claude Code plugin)
 

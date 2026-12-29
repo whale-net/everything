@@ -54,5 +54,8 @@ filegroup(
         ".mcp.json",
         "mcp_config.json",
     ],
-    visibility = ["//tools/app_registry:__subpackages__"],
+    visibility = [
+        "//tools/app_registry:__subpackages__",
+        "//tools/scripts:__pkg__",
+    ],
 )
