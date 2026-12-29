@@ -67,6 +67,7 @@ func startCredentialsWorld(t *testing.T, pool *pgxpool.Pool) credentialsWorld {
 	require.NoError(t, err)
 	app.credentials = credentials
 	app.boundCredentials = newBoundCredentials(ctx, pool)
+	app.signIns = newSignIns(ctx, pool)
 
 	mux := http.NewServeMux()
 	provider.Mount(mux)
