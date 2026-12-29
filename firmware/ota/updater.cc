@@ -15,6 +15,9 @@ const char* VerdictReason(Verdict v) {
 }
 
 Outcome Updater::Handle(const BoardState& board, const OfferInfo& offer) {
+  // The server keeps offering a build after it has been installed.
+  if (offer.build == board.running_build) return Outcome::kSkippedRunning;
+
   RollbackTracker tracker = store_->LoadTracker();
   if (!tracker.MayAttempt(offer.build)) {
     store_->SaveTracker(tracker);

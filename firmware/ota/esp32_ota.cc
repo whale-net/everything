@@ -18,6 +18,10 @@
 #include "firmware/ota/updater.h"
 #include "pw_log/log.h"
 
+// Stops the Arduino core confirming a new image at startup, so it stays
+// pending until Tick() sees it reconnect and can otherwise be rolled back.
+extern "C" bool verifyRollbackLater() { return true; }
+
 namespace firmware::ota {
 namespace {
 
@@ -249,7 +253,9 @@ void Esp32Ota::HandleOffer(const char* offer_json) {
   static NvsOtaStore store;
   Updater u(&store, &dl, &sleeper, &slot, &verifier);
   OfferInfo o{parsed.build, parsed.size, parsed.url};
-  switch (u.Handle(LoadBoardState(target_), o)) {
+  BoardState board = LoadBoardState(target_);
+  board.running_build = running_build_;
+  switch (u.Handle(board, o)) {
     case Outcome::kInstalled:
       PW_LOG_INFO("Image installed; restarting");
       delay(200);
@@ -263,6 +269,8 @@ void Esp32Ota::HandleOffer(const char* offer_json) {
       break;
     case Outcome::kSkippedRollbackLimit:
       PW_LOG_INFO("Offered build previously rolled back; skipped");
+      break;
+    case Outcome::kSkippedRunning:
       break;
   }
 }

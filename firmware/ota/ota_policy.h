@@ -30,6 +30,7 @@ struct Offer {
 struct BoardState {
   const char* hardware_target = "";
   uint32_t anti_rollback_mark = 0;
+  uint32_t running_build = 0;
   bool dev_ota = false;
 };
 

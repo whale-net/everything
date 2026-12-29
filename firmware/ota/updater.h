@@ -58,6 +58,7 @@ struct OfferInfo {
 
 enum class Outcome : uint8_t {
   kSkippedRollbackLimit,  // build rolled back too often
+  kSkippedRunning,        // offer is for the build already running
   kInstalled,             // slot committed; caller restarts into it
   kRejected,
   kDownloadFailed,
