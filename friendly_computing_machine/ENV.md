@@ -118,12 +118,12 @@ Optional on `web run` when serving `GET /slack/install` and
 `GET /slack/oauth_redirect`. Tokens are encrypted at rest with Fernet before
 being written to Postgres and are never logged.
 
-| Variable | Required | Purpose |
-|---|---|---|
-| `SLACK_CLIENT_ID` | for Slack OAuth | Slack app OAuth client ID used on `/slack/install` and `/slack/oauth_redirect`. |
-| `SLACK_CLIENT_SECRET` | for Slack OAuth | Slack app OAuth client secret used when exchanging `code` via `oauth.v2.access`. Never logged. |
-| `SLACK_OAUTH_SCOPES` | for Slack OAuth | Comma-separated bot OAuth scopes requested during `/slack/install` (e.g. `chat:write,commands`). |
-| `SLACK_OAUTH_REDIRECT_URI` | no | Explicit redirect URI registered in the Slack app config. Defaults to `${FCM_WEB_PUBLIC_URL}/slack/oauth_redirect` when unset. |
+| Variable | Required | Read by | Purpose |
+|---|---|---|---|
+| `SLACK_CLIENT_ID` | for Slack OAuth | `web` | Slack app OAuth client ID used on `/slack/install` and `/slack/oauth_redirect`. |
+| `SLACK_CLIENT_SECRET` | for Slack OAuth | `web` | Slack app OAuth client secret used when exchanging `code` via `oauth.v2.access`. Never logged. |
+| `SLACK_OAUTH_SCOPES` | for Slack OAuth | `web` | Comma-separated bot OAuth scopes requested during `/slack/install` (e.g. `chat:write,commands`). |
+| `SLACK_OAUTH_REDIRECT_URI` | no | `web` | Explicit redirect URI registered in the Slack app config. Defaults to `${FCM_WEB_PUBLIC_URL}/slack/oauth_redirect` when unset. |
 | `FCM_SLACK_TOKEN_ENCRYPTION_KEY` | for Slack OAuth / multi-workspace | `web`, `bot`, `taskpool`, `worker` | Base64-encoded Fernet key used to encrypt bot tokens on OAuth install (`web`) and decrypt them when resolving per-workspace clients/authorization (`bot`, `taskpool`, `worker`). Never logged. |
 
 Required Keycloak client config (provisioned through normal release/human steps, not by this repo):
