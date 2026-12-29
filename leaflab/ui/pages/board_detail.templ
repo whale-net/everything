@@ -73,7 +73,12 @@ type BoardRegionNudge struct {
 templ BoardDetail(data components.LayoutData, resp *leaflabapipb.GetBoardDetailResponse, loadErr error, regionErr string, regionNudge *BoardRegionNudge, allRegions []*leaflabapipb.RegionTreeNode, figures *leaflabapipb.QueryReadingsResponse, figuresErr error) {
 	@components.Layout(data) {
 		@BoardHeader(resp.GetBoardId(), resp.GetDeviceId(), resp.GetBoardName(), resp.GetOwnedByCaller(), "")
-		<div class="mb-4">@boardOwnerCell(resp.GetBoardId(), resp.GetOwnedByCaller(), resp.GetOwner())</div>
+		<div class="mb-4 flex flex-wrap items-center gap-2">
+			@boardOwnerCell(resp.GetBoardId(), resp.GetOwnedByCaller(), resp.GetOwner())
+			if loadErr == nil {
+				<a href={ templ.URL(fmt.Sprintf("/boards/%d/dashboard", resp.GetBoardId())) } class="btn btn-sm btn-outline">Dashboard</a>
+			}
+		</div>
 		if resp.GetOwnedByCaller() {
 			<div class="mb-4">
 				@CodePanel("repair-code-panel", fmt.Sprintf("/boards/%d/repair-code", resp.GetBoardId()), "Re-pair this board (create re-pair code)", "", "", "")
