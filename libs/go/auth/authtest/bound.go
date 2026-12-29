@@ -56,6 +56,47 @@ func (s *BoundCredentialStore) MintBound(ctx context.Context, identity, resource
 	return rawToken, *c, nil
 }
 
+// MintHandMade implements auth.BoundCredentialStore.
+func (s *BoundCredentialStore) MintHandMade(ctx context.Context, identity, resource, name, origin string, expiresAt time.Time) (string, credential.BoundCredential, error) {
+	persona := credential.PersonaFromContext(ctx)
+	if err := credential.CheckHandMadeMint(resource, persona, origin, expiresAt); err != nil {
+		return "", credential.BoundCredential{}, err
+	}
+	rawToken := "bound-" + uuid.NewString()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	if name != "" {
+		// Same order as the Postgres mint: close an expired holder of the
+		// name, then refuse if a live one remains.
+		for _, c := range s.creds {
+			if c.Identity != identity || c.Name != name || c.RevokedAt != nil {
+				continue
+			}
+			if c.ExpiresAt != nil && !c.ExpiresAt.After(now) {
+				c.RevokedAt = &now
+				continue
+			}
+			return "", credential.BoundCredential{}, credential.ErrNameTaken
+		}
+	}
+	c := &credential.BoundCredential{
+		Credential: credential.Credential{
+			ID:        uuid.New(),
+			Identity:  identity,
+			TokenHash: hash(rawToken),
+			CreatedAt: now,
+			Persona:   persona,
+			Name:      name,
+			Origin:    origin,
+		},
+		Resource:  resource,
+		ExpiresAt: &expiresAt,
+	}
+	s.creds = append(s.creds, c)
+	return rawToken, *c, nil
+}
+
 // Verify implements auth.BoundCredentialStore.
 func (s *BoundCredentialStore) Verify(_ context.Context, rawToken, resource string) (string, credential.BoundCredential, error) {
 	s.mu.Lock()
