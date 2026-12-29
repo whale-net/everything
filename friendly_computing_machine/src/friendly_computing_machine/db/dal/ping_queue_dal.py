@@ -12,8 +12,11 @@ from friendly_computing_machine.src.friendly_computing_machine.db.util import (
     SessionManager,
 )
 from friendly_computing_machine.src.friendly_computing_machine.models.ping import (
+    PingGroup,
     PingQueue,
+    PingQueueMention,
     PingQueueSignup,
+    PingQueueTag,
 )
 
 logger = logging.getLogger(__name__)
@@ -30,6 +33,9 @@ class JoinOutcome(StrEnum):
 class PingQueueSnapshot:
     queue: PingQueue
     signups: list[PingQueueSignup] = field(default_factory=list)
+    tags: list[PingQueueTag] = field(default_factory=list)
+    tagged_groups: list[PingGroup] = field(default_factory=list)
+    mentions: list[PingQueueMention] = field(default_factory=list)
 
     @property
     def joined_count(self) -> int:
@@ -38,6 +44,18 @@ class PingQueueSnapshot:
     @property
     def joined_user_ids(self) -> list[str]:
         return [s.slack_user_id for s in self.signups]
+
+    @property
+    def tagged_group_ids(self) -> list[int]:
+        return [t.ping_group_id for t in self.tags]
+
+    @property
+    def reached_mentions(self) -> list[PingQueueMention]:
+        return [m for m in self.mentions if m.reached]
+
+    @property
+    def unreached_mentions(self) -> list[PingQueueMention]:
+        return [m for m in self.mentions if not m.reached]
 
 
 def _as_aware(when: datetime.datetime) -> datetime.datetime:
@@ -60,7 +78,28 @@ def _snapshot(session: Session, queue_id: int) -> PingQueueSnapshot | None:
             .order_by(PingQueueSignup.signed_up_at, PingQueueSignup.id)
         ).all()
     )
-    return PingQueueSnapshot(queue=queue, signups=signups)
+    tags = list(
+        session.exec(
+            select(PingQueueTag)
+            .where(PingQueueTag.queue_id == queue_id)
+            .order_by(PingQueueTag.id)
+        ).all()
+    )
+    tagged_groups = [
+        group
+        for tag in tags
+        if (group := session.get(PingGroup, tag.ping_group_id)) is not None
+    ]
+    mentions = list(
+        session.exec(
+            select(PingQueueMention)
+            .where(PingQueueMention.queue_id == queue_id)
+            .order_by(PingQueueMention.id)
+        ).all()
+    )
+    return PingQueueSnapshot(
+        queue=queue, signups=signups, tags=tags, tagged_groups=tagged_groups, mentions=mentions
+    )
 
 
 def open_queue(
@@ -157,6 +196,118 @@ def get_queue_snapshot(queue_id: int, session: Session | None = None) -> PingQue
         if snap is not None and session is None:
             owned.expunge_all()
         return snap
+
+
+def tag_groups(
+    queue_id: int,
+    group_ids,
+    actor_user_id: str,
+    now: datetime.datetime,
+    session: Session | None = None,
+) -> list[int]:
+    """Tag live groups by id; raise ValueError writing nothing if any is not live."""
+    unique_ids = list(dict.fromkeys(int(g) for g in group_ids or ()))
+    with SessionManager(session) as owned:
+        queue = owned.get(PingQueue, queue_id)
+        if queue is None:
+            raise ValueError(f"unknown queue {queue_id}")
+        for group_id in unique_ids:
+            group = owned.get(PingGroup, group_id)
+            if (
+                group is None
+                or group.deleted_at is not None
+                or group.slack_team_id != queue.slack_team_id
+            ):
+                raise ValueError(f"ping group {group_id} is not live")
+        existing = {
+            t.ping_group_id
+            for t in owned.exec(
+                select(PingQueueTag).where(PingQueueTag.queue_id == queue_id)
+            ).all()
+        }
+        for group_id in unique_ids:
+            if group_id not in existing:
+                owned.add(
+                    PingQueueTag(
+                        queue_id=queue_id,
+                        ping_group_id=group_id,
+                        tagged_by_slack_user_id=actor_user_id,
+                        tagged_at=now,
+                    )
+                )
+        try:
+            owned.commit()
+        except IntegrityError:
+            owned.rollback()
+            raise ValueError(f"ping group already tagged on queue {queue_id}") from None
+        return unique_ids
+
+
+def list_tags(queue_id: int, session: Session | None = None) -> list[PingQueueTag]:
+    with SessionManager(session) as owned:
+        tags = list(
+            owned.exec(
+                select(PingQueueTag)
+                .where(PingQueueTag.queue_id == queue_id)
+                .order_by(PingQueueTag.id)
+            ).all()
+        )
+        if session is None:
+            owned.expunge_all()
+        return tags
+
+
+def list_mentions(
+    queue_id: int, session: Session | None = None
+) -> list[PingQueueMention]:
+    with SessionManager(session) as owned:
+        mentions = list(
+            owned.exec(
+                select(PingQueueMention)
+                .where(PingQueueMention.queue_id == queue_id)
+                .order_by(PingQueueMention.id)
+            ).all()
+        )
+        if session is None:
+            owned.expunge_all()
+        return mentions
+
+
+def record_mentions(queue_id: int, rows, session: Session | None = None) -> int:
+    """Insert `(group_id, team_id, user_id, reached)` rows, skipping present members."""
+    seen: dict[tuple[str, str], tuple] = {}
+    for row in rows or ():
+        seen.setdefault((row[1], row[2]), row)
+    with SessionManager(session) as owned:
+        existing = {
+            (m.slack_team_id, m.slack_user_id)
+            for m in owned.exec(
+                select(PingQueueMention).where(PingQueueMention.queue_id == queue_id)
+            ).all()
+        }
+        inserted = 0
+        now = datetime.datetime.now(datetime.UTC)
+        for (team_id, user_id), row in seen.items():
+            if (team_id, user_id) in existing:
+                continue
+            owned.add(
+                PingQueueMention(
+                    queue_id=queue_id,
+                    ping_group_id=int(row[0]),
+                    slack_team_id=team_id,
+                    slack_user_id=user_id,
+                    reached=bool(row[3]),
+                    created_at=now,
+                )
+            )
+            inserted += 1
+        try:
+            owned.commit()
+        except IntegrityError:
+            owned.rollback()
+            logger.warning("mention recording raced for queue %s", queue_id)
+            return 0
+        return inserted
 
 
 def list_open_queues(session: Session | None = None) -> list[PingQueue]:
