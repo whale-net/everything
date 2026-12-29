@@ -98,7 +98,10 @@ bearer that is not a Keycloak JWT is an opaque API token minted in the LeafLab
 UI (`leaflab/apitoken`, table `leaflab_api_token`, migration 021). It is
 accepted only on `ListBoards`, `RequestDevUpload`, `QueueDevOffer`, `PushDeviceConfig` (owner only) and
 `GetBoardFirmwareStatus`; every other RPC, and every streaming RPC, refuses it
-with `PermissionDenied` before the token is checked. Tokens are stored as
+with `PermissionDenied` before the token is checked. The changing calls
+(`RequestDevUpload`, `QueueDevOffer`, `PushDeviceConfig`) also require a token
+minted on the UI's `/tokens` page (origin `tokens_page`); notebook, agent
+sign-in, self-serve and older tokens are read-only. Tokens are stored as
 SHA-256 hashes, and the caller acts as the token owner's OIDC sub. No env var
 configures this; the table must exist before the server starts.
 

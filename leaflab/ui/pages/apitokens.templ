@@ -22,14 +22,15 @@ type APITokensData struct {
 }
 
 // APITokens is the screen where a user mints, lists and revokes their own
-// API tokens (leaflab/apitoken). Tokens act as the signed-in user on the
-// dev firmware upload calls only.
+// API tokens (leaflab/apitoken). Tokens created here act as the signed-in user
+// on the board listing, config push and dev firmware calls.
 templ APITokens(data components.LayoutData, d APITokensData) {
 	@components.Layout(data) {
 		<h1 class="text-2xl font-bold mb-4">API tokens</h1>
 		<p class="mb-4 text-sm">
 			An API token signs calls to leaflab-api as you. Set it as LEAFLAB_API_TOKEN for dev_ota or CI.
-			It works only for listing boards and the dev firmware upload and offer calls.
+			It works only for listing boards, config push and the dev firmware upload and offer calls.
+			Only tokens created on this page can make changes; recreate any older token that needs to.
 		</p>
 		if d.NewToken != "" {
 			<div role="alert" class="alert alert-success mb-4">

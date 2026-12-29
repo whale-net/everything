@@ -140,6 +140,8 @@ type App struct {
 	// apiTokens mints, lists and revokes the signed-in user's API tokens
 	// (handlers_apitokens.go) over the leaflab_api_token table.
 	apiTokens auth.NamedCredentialStore
+	// tokensPage mints the write-capable tokens of the /tokens page.
+	tokensPage tokensPageMinter
 	// grantConsent handles the one-time Keycloak consent callback when the
 	// dedicated grant client is configured (GRANT_OIDC_CLIENT_ID / grantflow).
 	grantConsent *grantflow.Consent
@@ -309,6 +311,7 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 		pool:            pool,
 		logger:          logger,
 		apiTokens:       apiTokens,
+		tokensPage:      apiTokens,
 		grantConsent:    grantConsent,
 		mcpProvider:     mcpProvider,
 		exportExchanger: exportExchanger,

@@ -280,7 +280,8 @@ func requireClaimsAndAccessStream(handler grpc.StreamHandler, fullMethod string,
 
 // apiTokenContext verifies an API token for fullMethod and returns ctx with
 // claims for the token's owner. The method check runs first, so a refused
-// method learns nothing about the token.
+// method learns nothing about the token. Changing methods additionally need a
+// token minted on the /tokens page; every other origin is read-only.
 func apiTokenContext(ctx context.Context, tokens auth.CredentialStore, raw, fullMethod string) (context.Context, error) {
 	if !apiTokenMethods[fullMethod] {
 		return nil, status.Error(codes.PermissionDenied, "this method does not accept API tokens")
@@ -288,9 +289,12 @@ func apiTokenContext(ctx context.Context, tokens auth.CredentialStore, raw, full
 	if tokens == nil {
 		return nil, status.Error(codes.Unauthenticated, "API tokens are not enabled")
 	}
-	identity, _, err := tokens.Verify(ctx, raw)
+	identity, cred, err := tokens.Verify(ctx, raw)
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, "invalid API token")
+	}
+	if isWriteMethod(fullMethod) && cred.Origin != apitoken.OriginTokensPage {
+		return nil, status.Error(codes.PermissionDenied, "this API token is read-only; create a token on the /tokens page")
 	}
 	return grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Issuer: apitoken.Issuer, Subject: identity}), nil
 }

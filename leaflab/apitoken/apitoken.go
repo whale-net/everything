@@ -28,6 +28,9 @@ const (
 	OriginSignIn    = auth.OriginSignIn
 	OriginNamed     = auth.OriginNamed
 	OriginSelfServe = auth.OriginSelfServe
+	// OriginTokensPage marks a token the user minted on the UI's /tokens page,
+	// the only origin allowed to call leaflab-api's changing methods.
+	OriginTokensPage = "tokens_page"
 )
 
 // ErrWrongOrigin is returned by VerifyWithOrigin when a verified credential's
@@ -50,7 +53,7 @@ func VerifyWithOrigin(ctx context.Context, store auth.CredentialStore, raw strin
 
 // NewStore returns the named-credential store over TableName. It fails at
 // construction if the migration has not been applied.
-func NewStore(ctx context.Context, pool *pgxpool.Pool) (auth.NamedCredentialStore, error) {
+func NewStore(ctx context.Context, pool *pgxpool.Pool) (*Store, error) {
 	store, err := auth.NewCredentialStore(ctx, auth.StoreConfig{
 		Pool:         pool,
 		TableName:    TableName,
@@ -64,7 +67,28 @@ func NewStore(ctx context.Context, pool *pgxpool.Pool) (auth.NamedCredentialStor
 	if !ok {
 		return nil, errors.New("apitoken: credential store does not support named credentials")
 	}
-	return named, nil
+	return &Store{NamedCredentialStore: named, pool: pool}, nil
+}
+
+// Store is the named-credential store over TableName.
+type Store struct {
+	auth.NamedCredentialStore
+	pool *pgxpool.Pool
+}
+
+// MintTokensPage mints a named token with OriginTokensPage. If the origin
+// cannot be recorded, the token is revoked and never returned.
+func (s *Store) MintTokensPage(ctx context.Context, identity, name string) (string, auth.Credential, error) {
+	raw, cred, err := s.MintNamed(ctx, identity, name)
+	if err != nil {
+		return "", auth.Credential{}, err
+	}
+	_, err = s.pool.Exec(ctx, "UPDATE "+TableName+" SET origin = $1 WHERE id = $2", OriginTokensPage, cred.ID)
+	if err != nil {
+		return "", auth.Credential{}, errors.Join(err, s.Revoke(context.WithoutCancel(ctx), cred.ID, identity))
+	}
+	cred.Origin = OriginTokensPage
+	return raw, cred, nil
 }
 
 // IsAPIToken reports whether a bearer token is an opaque API token rather
