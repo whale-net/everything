@@ -8,6 +8,8 @@ CREATE TABLE firmware_release (
     hardware_target      TEXT        NOT NULL CHECK (hardware_target <> ''),
     trust_anchor_marker  TEXT        NOT NULL CHECK (trust_anchor_marker <> ''),
     signing_key_slot     INT         NOT NULL CHECK (signing_key_slot >= 0),
+    -- Digest of the whole signed image file.
+    image_sha256         TEXT        NOT NULL CHECK (image_sha256 ~ '^[0-9a-f]{64}$'),
     -- Size and digest of the payload after the signed header, as offered to boards.
     payload_size_bytes   BIGINT      NOT NULL CHECK (payload_size_bytes > 0),
     payload_sha256       TEXT        NOT NULL CHECK (payload_sha256 ~ '^[0-9a-f]{64}$'),
