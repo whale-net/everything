@@ -376,10 +376,14 @@ go_test(
     ],
 )
 
-# Scaffold placeholder for URL-bound sign-in end to end
-# (mcp_url_sign_in_integration_test.go); the Testing lane adds the cases and deps.
+# URL-bound sign-in end to end over real Postgres: krill-ui's provider and
+# credentials page, krill-mcp's endpoint and original mounts, and the API's
+# auth door, each on its own listener. Needs a Docker daemon, so it is not part
+# of `bazel test //...`:
+#   bazel test //krill/ui:mcp_url_sign_in_integration_test --test_output=all
 go_test(
     name = "mcp_url_sign_in_integration_test",
+    size = "large",
     srcs = ["mcp_url_sign_in_integration_test.go"],
     embed = [":ui_lib"],
     gotags = ["integration"],
@@ -390,6 +394,25 @@ go_test(
         "no-cache",
         "no-sandbox",
         "requires-network",
+    ],
+    deps = [
+        "//krill/api/authdoor",
+        "//krill/mcp/server",
+        "//krill/mcp/tools",
+        "//krill/mcpurl",
+        "//krill/migrate/schema",
+        "//krill/slice",
+        "//krill/store",
+        "//krill/work",
+        "//libs/go/auth",
+        "//libs/go/dbtest",
+        "//libs/go/htmxauth",
+        "//libs/go/mcpobs",
+        "//libs/go/migrate",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_jackc_pgx_v5//stdlib",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )
 
