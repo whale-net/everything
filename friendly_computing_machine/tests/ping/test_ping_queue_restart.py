@@ -9,9 +9,15 @@ from sqlmodel import Session, create_engine
 
 from friendly_computing_machine.src.friendly_computing_machine.db import util as db_util
 from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue_dal import (
+    JoinOutcome,
+    RepingOutcome,
+    WithdrawOutcome,
+    claim_reping,
     get_queue_snapshot,
+    join_queue_atomic,
     open_queue,
     set_queue_message,
+    withdraw_queue,
 )
 from friendly_computing_machine.src.friendly_computing_machine.models.base import Base
 from friendly_computing_machine.src.friendly_computing_machine.models.ping import (
@@ -61,10 +67,15 @@ def db_path(tmp_path):
     return tmp_path / "ping_queue.db"
 
 
-def _open_posted(monkeypatch, db_path, minutes=10):
+def _open_posted(monkeypatch, db_path, minutes=10, capacity=None):
     engine = _make_engine(db_path, monkeypatch)
     queue = open_queue(
-        TEAM, CHANNEL, CREATOR, datetime.timedelta(minutes=minutes), NOW
+        TEAM,
+        CHANNEL,
+        CREATOR,
+        datetime.timedelta(minutes=minutes),
+        NOW,
+        capacity=capacity,
     )
     set_queue_message(queue.id, "111.222")
     close_at = queue.close_at
@@ -135,3 +146,75 @@ def test_close_decision_reads_close_at_from_column(monkeypatch, db_path):
     assert queue.closed_at is None
     assert queue.close_reason is None
     client.chat_update.assert_called_once()
+
+
+def test_full_queue_survives_restart_without_expiring(monkeypatch, db_path):
+    queue_id, _ = _open_posted(monkeypatch, db_path, minutes=10, capacity=1)
+    _, engine = _restarted_snapshot(queue_id, monkeypatch, db_path)
+    fill_time = NOW + datetime.timedelta(minutes=1)
+    outcome, _, just_filled = join_queue_atomic(queue_id, TEAM, "U_P1", fill_time)
+    assert outcome == JoinOutcome.JOINED
+    assert just_filled is True
+    engine.dispose()
+
+    _restarted_snapshot(queue_id, monkeypatch, db_path)
+    client = Mock()
+    tick_ping_queues(client, NOW + datetime.timedelta(minutes=3))
+    tick_ping_queues(client, NOW + datetime.timedelta(minutes=15))
+    client.chat_update.assert_not_called()
+
+    queue, _ = _restarted_snapshot(queue_id, monkeypatch, db_path)
+    assert queue.closed_at == fill_time.replace(tzinfo=None)
+    assert queue.close_reason == "full"
+
+
+def test_reopened_queue_expires_at_original_close_at_after_restart(monkeypatch, db_path):
+    queue_id, _ = _open_posted(monkeypatch, db_path, minutes=10, capacity=1)
+    _, engine = _restarted_snapshot(queue_id, monkeypatch, db_path)
+    fill_time = NOW + datetime.timedelta(minutes=1)
+    outcome, _, just_filled = join_queue_atomic(queue_id, TEAM, "U_P1", fill_time)
+    assert outcome == JoinOutcome.JOINED
+    assert just_filled is True
+
+    withdraw_time = NOW + datetime.timedelta(minutes=3)
+    w_outcome, _, reopened = withdraw_queue(queue_id, TEAM, "U_P1", withdraw_time)
+    assert w_outcome == WithdrawOutcome.WITHDRAWN
+    assert reopened is True
+    engine.dispose()
+
+    _restarted_snapshot(queue_id, monkeypatch, db_path)
+    client = Mock()
+    tick_ping_queues(client, NOW + datetime.timedelta(minutes=4))
+    assert "6 minutes remain" in _block_text(client.chat_update.call_args.kwargs)
+
+    close_time = NOW + datetime.timedelta(minutes=10)
+    tick_ping_queues(client, close_time)
+    queue, _ = _restarted_snapshot(queue_id, monkeypatch, db_path)
+    assert queue.closed_at == close_time.replace(tzinfo=None)
+    assert queue.close_reason == "expired"
+    assert "Closed" in _block_text(client.chat_update.call_args.kwargs)
+
+
+def test_repinged_closed_queue_survives_restart_intact(monkeypatch, db_path):
+    queue_id, _ = _open_posted(monkeypatch, db_path, minutes=10, capacity=1)
+    _, engine = _restarted_snapshot(queue_id, monkeypatch, db_path)
+    fill_time = NOW + datetime.timedelta(minutes=1)
+    outcome, _, just_filled = join_queue_atomic(queue_id, TEAM, "U_P1", fill_time)
+    assert outcome == JoinOutcome.JOINED
+    assert just_filled is True
+
+    reping_time = fill_time + datetime.timedelta(minutes=5)
+    r_outcome, _ = claim_reping(queue_id, TEAM, CREATOR, reping_time)
+    assert r_outcome == RepingOutcome.ALLOWED
+    engine.dispose()
+
+    _restarted_snapshot(queue_id, monkeypatch, db_path)
+    client = Mock()
+    tick_ping_queues(client, NOW + datetime.timedelta(minutes=15))
+    client.chat_update.assert_not_called()
+
+    queue, _ = _restarted_snapshot(queue_id, monkeypatch, db_path)
+    assert queue.close_reason == "full"
+    assert queue.closed_at == fill_time.replace(tzinfo=None)
+    assert queue.repinged_at == reping_time.replace(tzinfo=None)
+    assert queue.repinged_by_slack_user_id == CREATOR
