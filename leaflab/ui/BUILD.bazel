@@ -17,6 +17,7 @@ go_library(
         "handlers_enrolment.go",
         "handlers_firmware.go",
         "handlers_home.go",
+        "handlers_notebook_credentials.go",
         "handlers_regions.go",
         "handlers_rename.go",
         "handlers_sensors.go",
