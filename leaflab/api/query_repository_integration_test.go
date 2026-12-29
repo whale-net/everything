@@ -174,13 +174,17 @@ func TestBucketReadings_EmptyAbsentAndSpikePreserved(t *testing.T) {
 	assert.Equal(t, 0, got[0].Index)
 	assert.InDelta(t, 20.0, got[0].Avg, 1e-9)
 	assert.Equal(t, 10.0, got[0].Min)
+	assert.True(t, got[0].MinTime.Equal(from))
 	assert.Equal(t, 40.0, got[0].Max)
+	assert.True(t, got[0].MaxTime.Equal(from.Add(30*time.Minute)))
 	assert.Equal(t, uint32(3), got[0].Count)
 
 	assert.Equal(t, 2, got[1].Index)
 	assert.InDelta(t, -3.5, got[1].Avg, 1e-9)
 	assert.Equal(t, -3.5, got[1].Min)
+	assert.True(t, got[1].MinTime.Equal(b2.Add(5*time.Minute)))
 	assert.Equal(t, -3.5, got[1].Max)
+	assert.True(t, got[1].MaxTime.Equal(b2.Add(5*time.Minute)))
 	assert.Equal(t, uint32(1), got[1].Count)
 }
 
@@ -600,4 +604,178 @@ func TestQueryReadings_NestedThreeDeepAndPlacementInferred(t *testing.T) {
 	assert.False(t, bothResp.PlacementInferred)
 	require.Len(t, bothResp.Series, 1)
 	require.Len(t, bothResp.Series[0].Points, 2)
+}
+
+func TestQueryReadings_GroupingAverageAndExtremes(t *testing.T) {
+	ctx := context.Background()
+	pool := newLeafLabTestPool(t)
+	repo := NewRepository(pool)
+	srv := NewLeafLabAPIServer(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	from := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(3 * time.Hour)
+
+	_, s1 := insertQuerySensorFixture(t, ctx, pool, "qr-avg-b1", "dense-temp", "temperature", "degC")
+	_, s2 := insertQuerySensorFixture(t, ctx, pool, "qr-avg-b2", "sparse-temp", "temperature", "C")
+
+	// Bucket 0 [00:00, 01:00): s1 has 10 readings of 10.0; s2 has 1 reading of 20.0.
+	// Equal-weight average of sensor means = (10 + 20) / 2 = 15.0 (NOT (100+20)/11).
+	for i := 0; i < 10; i++ {
+		insertQueryReading(t, ctx, pool, s1, from.Add(time.Duration(i)*time.Minute), 10.0, true)
+	}
+	s2MaxTime := from.Add(25 * time.Minute)
+	insertQueryReading(t, ctx, pool, s2, s2MaxTime, 20.0, true)
+
+	// Bucket 1 [01:00, 02:00): empty -> no point.
+	// Bucket 2 [02:00, 03:00): only s1 reading -> sensor_count = 1.
+	b2Time := from.Add(2*time.Hour + 10*time.Minute)
+	insertQueryReading(t, ctx, pool, s1, b2Time, 30.0, true)
+
+	resp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter:      &pb.ReadingFilter{SensorIds: []int64{s1, s2}},
+		From:        timestamppb.New(from),
+		To:          timestamppb.New(to),
+		BucketWidth: durationpb.New(time.Hour),
+		Grouping:    pb.Grouping_GROUPING_AVERAGE,
+	})
+	require.NoError(t, err)
+	assert.False(t, resp.KeptApart)
+	require.Len(t, resp.Series, 1)
+
+	series := resp.Series[0]
+	assert.Equal(t, "temperature average (degC)", series.Label)
+	assert.Equal(t, int64(0), series.SensorId)
+	assert.Equal(t, int64(0), series.BoardId)
+	assert.Equal(t, "temperature", series.SensorType)
+	assert.Equal(t, "degC", series.Unit)
+	require.Len(t, series.Points, 2)
+
+	p0 := series.Points[0]
+	assert.InDelta(t, 15.0, p0.Average, 1e-9)
+	assert.Equal(t, 10.0, p0.Min)
+	assert.True(t, p0.MinTime.AsTime().Equal(from))
+	assert.Equal(t, s1, p0.MinSensorId)
+	assert.Equal(t, "dense-temp", p0.MinSensorLabel)
+	assert.Equal(t, 20.0, p0.Max)
+	assert.True(t, p0.MaxTime.AsTime().Equal(s2MaxTime))
+	assert.Equal(t, s2, p0.MaxSensorId)
+	assert.Equal(t, "sparse-temp", p0.MaxSensorLabel)
+	assert.Equal(t, uint32(11), p0.Count)
+	assert.Equal(t, uint32(2), p0.SensorCount)
+
+	p1 := series.Points[1]
+	assert.True(t, p1.Time.AsTime().Equal(from.Add(2*time.Hour)))
+	assert.True(t, p1.GapBefore)
+	assert.InDelta(t, 30.0, p1.Average, 1e-9)
+	assert.Equal(t, uint32(1), p1.Count)
+	assert.Equal(t, uint32(1), p1.SensorCount)
+	assert.Equal(t, s1, p1.MinSensorId)
+	assert.Equal(t, "dense-temp", p1.MinSensorLabel)
+	assert.True(t, p1.MinTime.AsTime().Equal(b2Time))
+}
+
+func TestQueryReadings_GroupingAverage_IncompatibleAndUnknownUnitsKeptApart(t *testing.T) {
+	ctx := context.Background()
+	pool := newLeafLabTestPool(t)
+	repo := NewRepository(pool)
+	srv := NewLeafLabAPIServer(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	from := time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+
+	_, sC := insertQuerySensorFixture(t, ctx, pool, "qr-apart-b1", "temp-c", "temperature", "degC")
+	_, sF := insertQuerySensorFixture(t, ctx, pool, "qr-apart-b1", "temp-f", "temperature", "degF")
+	_, sU1 := insertQuerySensorFixture(t, ctx, pool, "qr-apart-b1", "temp-u1", "temperature", "flurb")
+	_, sU2 := insertQuerySensorFixture(t, ctx, pool, "qr-apart-b1", "temp-u2", "temperature", "flurb")
+
+	insertQueryReading(t, ctx, pool, sC, from.Add(5*time.Minute), 20.0, true)
+	insertQueryReading(t, ctx, pool, sF, from.Add(5*time.Minute), 68.0, true)
+	insertQueryReading(t, ctx, pool, sU1, from.Add(5*time.Minute), 1.0, true)
+	insertQueryReading(t, ctx, pool, sU2, from.Add(5*time.Minute), 2.0, true)
+
+	resp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter:   &pb.ReadingFilter{SensorIds: []int64{sC, sF, sU1, sU2}},
+		From:     timestamppb.New(from),
+		To:       timestamppb.New(to),
+		Grouping: pb.Grouping_GROUPING_AVERAGE,
+	})
+	require.NoError(t, err)
+	assert.True(t, resp.KeptApart)
+	require.Len(t, resp.Series, 4)
+
+	assert.Equal(t, "temperature average (degC)", resp.Series[0].Label)
+	assert.Equal(t, "temperature average (degF)", resp.Series[1].Label)
+	assert.Equal(t, "temperature average (flurb)", resp.Series[2].Label)
+	assert.Equal(t, "temperature average (flurb)", resp.Series[3].Label)
+}
+
+func TestQueryReadings_WholePeriod_SkewedFixtureAndEmpty(t *testing.T) {
+	ctx := context.Background()
+	pool := newLeafLabTestPool(t)
+	repo := NewRepository(pool)
+	srv := NewLeafLabAPIServer(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	from := time.Date(2026, 5, 3, 0, 0, 0, 0, time.UTC)
+	to := from.Add(2 * time.Hour)
+
+	_, sID := insertQuerySensorFixture(t, ctx, pool, "qr-wp-b1", "skewed-temp", "temperature", "degC")
+	_, emptyID := insertQuerySensorFixture(t, ctx, pool, "qr-wp-b1", "empty-temp", "temperature", "degC")
+
+	// Hour 0: 1 reading of 100.0
+	maxTime := from.Add(10 * time.Minute)
+	insertQueryReading(t, ctx, pool, sID, maxTime, 100.0, true)
+	// Hour 1: 9 readings of 10.0
+	minTime := from.Add(time.Hour + 5*time.Minute)
+	for i := 0; i < 9; i++ {
+		insertQueryReading(t, ctx, pool, sID, minTime.Add(time.Duration(i)*time.Minute), 10.0, true)
+	}
+
+	// Whole-period average of readings = (100 + 9*10) / 10 = 19.0
+	// (Mean of 1h buckets would be (100 + 10) / 2 = 55.0.)
+	resp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter:      &pb.ReadingFilter{SensorIds: []int64{sID}},
+		From:        timestamppb.New(from),
+		To:          timestamppb.New(to),
+		WholePeriod: true,
+	})
+	require.NoError(t, err)
+	assert.Nil(t, resp.BucketWidth)
+	require.Len(t, resp.Series, 1)
+	require.Len(t, resp.Series[0].Points, 1)
+	pt := resp.Series[0].Points[0]
+	assert.True(t, pt.Time.AsTime().Equal(from))
+	assert.InDelta(t, 19.0, pt.Average, 1e-9)
+	assert.Greater(t, 55.0-pt.Average, 1.0)
+	assert.Equal(t, 10.0, pt.Min)
+	assert.True(t, pt.MinTime.AsTime().Equal(minTime))
+	assert.Equal(t, sID, pt.MinSensorId)
+	assert.Equal(t, "skewed-temp", pt.MinSensorLabel)
+	assert.Equal(t, 100.0, pt.Max)
+	assert.True(t, pt.MaxTime.AsTime().Equal(maxTime))
+	assert.Equal(t, sID, pt.MaxSensorId)
+	assert.Equal(t, "skewed-temp", pt.MaxSensorLabel)
+	assert.Equal(t, uint32(10), pt.Count)
+
+	// Empty sensor with whole_period returns no points, never a zero.
+	emptyResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter:      &pb.ReadingFilter{SensorIds: []int64{emptyID}},
+		From:        timestamppb.New(from),
+		To:          timestamppb.New(to),
+		WholePeriod: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, emptyResp.Series, 1)
+	assert.Empty(t, emptyResp.Series[0].Points)
+
+	// Empty sensor with GROUPING_AVERAGE returns no series, never a zero.
+	emptyAvgResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter:      &pb.ReadingFilter{SensorIds: []int64{emptyID}},
+		From:        timestamppb.New(from),
+		To:          timestamppb.New(to),
+		Grouping:    pb.Grouping_GROUPING_AVERAGE,
+		WholePeriod: true,
+	})
+	require.NoError(t, err)
+	assert.False(t, emptyAvgResp.KeptApart)
+	assert.Empty(t, emptyAvgResp.Series)
 }

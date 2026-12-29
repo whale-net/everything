@@ -76,11 +76,13 @@ func unpackExactRegionIntervals(intervals []regionInterval) (ids []int64, froms,
 
 // bucketAgg is one non-empty bucket: its index into the bounds slice and its aggregates.
 type bucketAgg struct {
-	Index int
-	Avg   float64
-	Min   float64
-	Max   float64
-	Count uint32
+	Index   int
+	Avg     float64
+	Min     float64
+	MinTime time.Time
+	Max     float64
+	MaxTime time.Time
+	Count   uint32
 }
 
 // QuerySensors returns metadata for the given sensor ids; unknown ids are absent.
@@ -662,39 +664,63 @@ func (r *Repository) BucketReadingsInRegions(ctx context.Context, sensorID int64
 	)
 	if len(regions) == 0 {
 		rows, err = r.db.Query(ctx, `
-			SELECT
-				bucket_idx,
-				AVG(value),
-				MIN(value),
-				MAX(value),
-				COUNT(*)
-			FROM (
+			WITH bucketed AS (
 				SELECT
 					width_bucket(recorded_at, $4::timestamptz[]) - 1 AS bucket_idx,
-					value
+					value,
+					recorded_at
 				FROM sensor_reading
 				WHERE sensor_id = $1
 				  AND recorded_at >= $2
 				  AND recorded_at < $3
 				  AND valid = TRUE
-			) bucketed
-			WHERE bucket_idx >= 0 AND bucket_idx < $5
-			GROUP BY bucket_idx
-			ORDER BY bucket_idx ASC
+			),
+			filtered AS (
+				SELECT bucket_idx, value, recorded_at
+				FROM bucketed
+				WHERE bucket_idx >= 0 AND bucket_idx < $5
+			),
+			agg AS (
+				SELECT
+					bucket_idx,
+					AVG(value) AS avg_val,
+					MIN(value) AS min_val,
+					MAX(value) AS max_val,
+					COUNT(*)   AS cnt
+				FROM filtered
+				GROUP BY bucket_idx
+			),
+			mins AS (
+				SELECT DISTINCT ON (bucket_idx) bucket_idx, recorded_at AS min_time
+				FROM filtered
+				ORDER BY bucket_idx, value ASC, recorded_at ASC
+			),
+			maxs AS (
+				SELECT DISTINCT ON (bucket_idx) bucket_idx, recorded_at AS max_time
+				FROM filtered
+				ORDER BY bucket_idx, value DESC, recorded_at ASC
+			)
+			SELECT
+				a.bucket_idx,
+				a.avg_val,
+				a.min_val,
+				mn.min_time,
+				a.max_val,
+				mx.max_time,
+				a.cnt
+			FROM agg a
+			JOIN mins mn ON mn.bucket_idx = a.bucket_idx
+			JOIN maxs mx ON mx.bucket_idx = a.bucket_idx
+			ORDER BY a.bucket_idx ASC
 		`, sensorID, from, to, bounds, numBuckets)
 	} else {
 		rIDs, rFroms, rTos := unpackRegionIntervals(regions)
 		rows, err = r.db.Query(ctx, `
-			SELECT
-				bucket_idx,
-				AVG(value),
-				MIN(value),
-				MAX(value),
-				COUNT(*)
-			FROM (
+			WITH bucketed AS (
 				SELECT
 					width_bucket(sr.recorded_at, $4::timestamptz[]) - 1 AS bucket_idx,
-					sr.value
+					sr.value,
+					sr.recorded_at
 				FROM sensor_reading sr
 				WHERE sr.sensor_id = $1
 				  AND sr.recorded_at >= $2
@@ -707,10 +733,44 @@ func (r *Repository) BucketReadingsInRegions(ctx context.Context, sensorID int64
 				        AND sr.recorded_at >= ri.valid_from
 				        AND sr.recorded_at < ri.valid_to
 				  )
-			) bucketed
-			WHERE bucket_idx >= 0 AND bucket_idx < $5
-			GROUP BY bucket_idx
-			ORDER BY bucket_idx ASC
+			),
+			filtered AS (
+				SELECT bucket_idx, value, recorded_at
+				FROM bucketed
+				WHERE bucket_idx >= 0 AND bucket_idx < $5
+			),
+			agg AS (
+				SELECT
+					bucket_idx,
+					AVG(value) AS avg_val,
+					MIN(value) AS min_val,
+					MAX(value) AS max_val,
+					COUNT(*)   AS cnt
+				FROM filtered
+				GROUP BY bucket_idx
+			),
+			mins AS (
+				SELECT DISTINCT ON (bucket_idx) bucket_idx, recorded_at AS min_time
+				FROM filtered
+				ORDER BY bucket_idx, value ASC, recorded_at ASC
+			),
+			maxs AS (
+				SELECT DISTINCT ON (bucket_idx) bucket_idx, recorded_at AS max_time
+				FROM filtered
+				ORDER BY bucket_idx, value DESC, recorded_at ASC
+			)
+			SELECT
+				a.bucket_idx,
+				a.avg_val,
+				a.min_val,
+				mn.min_time,
+				a.max_val,
+				mx.max_time,
+				a.cnt
+			FROM agg a
+			JOIN mins mn ON mn.bucket_idx = a.bucket_idx
+			JOIN maxs mx ON mx.bucket_idx = a.bucket_idx
+			ORDER BY a.bucket_idx ASC
 		`, sensorID, from, to, bounds, numBuckets, rIDs, rFroms, rTos)
 	}
 	if err != nil {
@@ -722,7 +782,7 @@ func (r *Repository) BucketReadingsInRegions(ctx context.Context, sensorID int64
 	for rows.Next() {
 		var b bucketAgg
 		var count int64
-		if err := rows.Scan(&b.Index, &b.Avg, &b.Min, &b.Max, &count); err != nil {
+		if err := rows.Scan(&b.Index, &b.Avg, &b.Min, &b.MinTime, &b.Max, &b.MaxTime, &count); err != nil {
 			return nil, fmt.Errorf("scan bucket reading for sensor %d: %w", sensorID, err)
 		}
 		b.Count = uint32(count)
