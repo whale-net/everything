@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 )
 
@@ -60,6 +61,86 @@ func unpackRegionIntervals(intervals []regionInterval) (ids []int64, froms, tos 
 		tos[i] = iv.ValidTo
 	}
 	return ids, froms, tos
+}
+
+// mergeRegionIntervals coalesces overlapping or adjacent [ValidFrom, ValidTo)
+// intervals per RegionID (ignoring Inferred) so SQL predicates stay minimal.
+func mergeRegionIntervals(intervals []regionInterval) []regionInterval {
+	if len(intervals) == 0 {
+		return nil
+	}
+	sorted := make([]regionInterval, 0, len(intervals))
+	for _, iv := range intervals {
+		if iv.ValidTo.After(iv.ValidFrom) {
+			sorted = append(sorted, iv)
+		}
+	}
+	if len(sorted) == 0 {
+		return nil
+	}
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].RegionID != sorted[j].RegionID {
+			return sorted[i].RegionID < sorted[j].RegionID
+		}
+		if !sorted[i].ValidFrom.Equal(sorted[j].ValidFrom) {
+			return sorted[i].ValidFrom.Before(sorted[j].ValidFrom)
+		}
+		return sorted[i].ValidTo.Before(sorted[j].ValidTo)
+	})
+	merged := make([]regionInterval, 0, len(sorted))
+	cur := sorted[0]
+	for _, next := range sorted[1:] {
+		if next.RegionID == cur.RegionID && !next.ValidFrom.After(cur.ValidTo) {
+			if next.ValidTo.After(cur.ValidTo) {
+				cur.ValidTo = next.ValidTo
+			}
+			continue
+		}
+		merged = append(merged, cur)
+		cur = next
+	}
+	merged = append(merged, cur)
+	return merged
+}
+
+// regionFilterClause returns a SQL predicate (without leading AND) and bound
+// args for filtering alias.region_id / alias.recorded_at against regions over
+// [from, to). Regions whose merged interval covers all of [from, to) use a
+// simple = ANY($n::bigint[]) check instead of a per-row unnest SubPlan.
+func regionFilterClause(alias string, regions []regionInterval, from, to time.Time, startArg int) (clause string, args []any) {
+	merged := mergeRegionIntervals(regions)
+	if len(merged) == 0 {
+		return "FALSE", nil
+	}
+	var fullIDs []int64
+	var partial []regionInterval
+	for _, iv := range merged {
+		if !iv.ValidFrom.After(from) && !iv.ValidTo.Before(to) {
+			fullIDs = append(fullIDs, iv.RegionID)
+		} else {
+			partial = append(partial, iv)
+		}
+	}
+	if len(partial) == 0 {
+		return fmt.Sprintf("%s.region_id = ANY($%d::bigint[])", alias, startArg), []any{fullIDs}
+	}
+	pIDs, pFroms, pTos := unpackRegionIntervals(partial)
+	if len(fullIDs) == 0 {
+		return fmt.Sprintf(`EXISTS (
+			SELECT 1
+			FROM unnest($%d::bigint[], $%d::timestamptz[], $%d::timestamptz[]) AS ri(region_id, valid_from, valid_to)
+			WHERE %s.region_id = ri.region_id
+			  AND %s.recorded_at >= ri.valid_from
+			  AND %s.recorded_at < ri.valid_to
+		)`, startArg, startArg+1, startArg+2, alias, alias, alias), []any{pIDs, pFroms, pTos}
+	}
+	return fmt.Sprintf(`(%s.region_id = ANY($%d::bigint[]) OR EXISTS (
+			SELECT 1
+			FROM unnest($%d::bigint[], $%d::timestamptz[], $%d::timestamptz[]) AS ri(region_id, valid_from, valid_to)
+			WHERE %s.region_id = ri.region_id
+			  AND %s.recorded_at >= ri.valid_from
+			  AND %s.recorded_at < ri.valid_to
+		))`, alias, startArg, startArg+1, startArg+2, startArg+3, alias, alias, alias), []any{fullIDs, pIDs, pFroms, pTos}
 }
 
 func unpackExactRegionIntervals(intervals []regionInterval) (ids []int64, froms, tos []time.Time) {
@@ -300,18 +381,10 @@ func (r *Repository) QueryMatchingSensorIDs(
 	`, fromArg, toArg)
 
 	if len(regions) > 0 {
-		rIDs, rFroms, rTos := unpackRegionIntervals(regions)
-		query += fmt.Sprintf(`
-			  AND EXISTS (
-			      SELECT 1
-			      FROM unnest($%d::bigint[], $%d::timestamptz[], $%d::timestamptz[]) AS ri(region_id, valid_from, valid_to)
-			      WHERE sr.region_id = ri.region_id
-			        AND sr.recorded_at >= ri.valid_from
-			        AND sr.recorded_at < ri.valid_to
-			  )
-		`, argIdx, argIdx+1, argIdx+2)
-		args = append(args, rIDs, rFroms, rTos)
-		argIdx += 3
+		clause, rArgs := regionFilterClause("sr", regions, from, to, argIdx)
+		query += "\n\t\t\t  AND " + clause + "\n"
+		args = append(args, rArgs...)
+		argIdx += len(rArgs)
 	}
 
 	if len(sensorTypes) > 0 {
@@ -507,8 +580,9 @@ func (r *Repository) CountValidReadingsInRegions(ctx context.Context, sensorID i
 			) capped
 		`, sensorID, from, to, limit).Scan(&count)
 	} else {
-		rIDs, rFroms, rTos := unpackRegionIntervals(regions)
-		err = r.db.QueryRow(ctx, `
+		clause, rArgs := regionFilterClause("sr", regions, from, to, 5)
+		args := append([]any{sensorID, from, to, limit}, rArgs...)
+		err = r.db.QueryRow(ctx, fmt.Sprintf(`
 			SELECT COUNT(*)
 			FROM (
 				SELECT 1
@@ -517,16 +591,10 @@ func (r *Repository) CountValidReadingsInRegions(ctx context.Context, sensorID i
 				  AND sr.recorded_at >= $2
 				  AND sr.recorded_at < $3
 				  AND sr.valid = TRUE
-				  AND EXISTS (
-				      SELECT 1
-				      FROM unnest($5::bigint[], $6::timestamptz[], $7::timestamptz[]) AS ri(region_id, valid_from, valid_to)
-				      WHERE sr.region_id = ri.region_id
-				        AND sr.recorded_at >= ri.valid_from
-				        AND sr.recorded_at < ri.valid_to
-				  )
+				  AND %s
 				LIMIT $4
 			) capped
-		`, sensorID, from, to, limit, rIDs, rFroms, rTos).Scan(&count)
+		`, clause), args...).Scan(&count)
 	}
 	if err != nil {
 		return 0, fmt.Errorf("count valid readings for sensor %d: %w", sensorID, err)
@@ -553,22 +621,17 @@ func (r *Repository) CountInvalidReadingsInRegions(ctx context.Context, sensorID
 			  AND valid = FALSE
 		`, sensorID, from, to).Scan(&count)
 	} else {
-		rIDs, rFroms, rTos := unpackRegionIntervals(regions)
-		err = r.db.QueryRow(ctx, `
+		clause, rArgs := regionFilterClause("sr", regions, from, to, 4)
+		args := append([]any{sensorID, from, to}, rArgs...)
+		err = r.db.QueryRow(ctx, fmt.Sprintf(`
 			SELECT COUNT(*)
 			FROM sensor_reading sr
 			WHERE sr.sensor_id = $1
 			  AND sr.recorded_at >= $2
 			  AND sr.recorded_at < $3
 			  AND sr.valid = FALSE
-			  AND EXISTS (
-			      SELECT 1
-			      FROM unnest($4::bigint[], $5::timestamptz[], $6::timestamptz[]) AS ri(region_id, valid_from, valid_to)
-			      WHERE sr.region_id = ri.region_id
-			        AND sr.recorded_at >= ri.valid_from
-			        AND sr.recorded_at < ri.valid_to
-			  )
-		`, sensorID, from, to, rIDs, rFroms, rTos).Scan(&count)
+			  AND %s
+		`, clause), args...).Scan(&count)
 	}
 	if err != nil {
 		return 0, fmt.Errorf("count invalid readings for sensor %d: %w", sensorID, err)
@@ -603,23 +666,18 @@ func (r *Repository) RawReadingsInRegions(ctx context.Context, sensorID int64, f
 			ORDER BY recorded_at ASC
 		`, sensorID, from, to)
 	} else {
-		rIDs, rFroms, rTos := unpackRegionIntervals(regions)
-		rows, err = r.db.Query(ctx, `
+		clause, rArgs := regionFilterClause("sr", regions, from, to, 4)
+		args := append([]any{sensorID, from, to}, rArgs...)
+		rows, err = r.db.Query(ctx, fmt.Sprintf(`
 			SELECT sr.recorded_at, sr.value
 			FROM sensor_reading sr
 			WHERE sr.sensor_id = $1
 			  AND sr.recorded_at >= $2
 			  AND sr.recorded_at < $3
 			  AND sr.valid = TRUE
-			  AND EXISTS (
-			      SELECT 1
-			      FROM unnest($4::bigint[], $5::timestamptz[], $6::timestamptz[]) AS ri(region_id, valid_from, valid_to)
-			      WHERE sr.region_id = ri.region_id
-			        AND sr.recorded_at >= ri.valid_from
-			        AND sr.recorded_at < ri.valid_to
-			  )
+			  AND %s
 			ORDER BY sr.recorded_at ASC
-		`, sensorID, from, to, rIDs, rFroms, rTos)
+		`, clause), args...)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("raw readings for sensor %d: %w", sensorID, err)
@@ -714,8 +772,9 @@ func (r *Repository) BucketReadingsInRegions(ctx context.Context, sensorID int64
 			ORDER BY a.bucket_idx ASC
 		`, sensorID, from, to, bounds, numBuckets)
 	} else {
-		rIDs, rFroms, rTos := unpackRegionIntervals(regions)
-		rows, err = r.db.Query(ctx, `
+		clause, rArgs := regionFilterClause("sr", regions, from, to, 6)
+		args := append([]any{sensorID, from, to, bounds, numBuckets}, rArgs...)
+		rows, err = r.db.Query(ctx, fmt.Sprintf(`
 			WITH bucketed AS (
 				SELECT
 					width_bucket(sr.recorded_at, $4::timestamptz[]) - 1 AS bucket_idx,
@@ -726,13 +785,7 @@ func (r *Repository) BucketReadingsInRegions(ctx context.Context, sensorID int64
 				  AND sr.recorded_at >= $2
 				  AND sr.recorded_at < $3
 				  AND sr.valid = TRUE
-				  AND EXISTS (
-				      SELECT 1
-				      FROM unnest($6::bigint[], $7::timestamptz[], $8::timestamptz[]) AS ri(region_id, valid_from, valid_to)
-				      WHERE sr.region_id = ri.region_id
-				        AND sr.recorded_at >= ri.valid_from
-				        AND sr.recorded_at < ri.valid_to
-				  )
+				  AND %s
 			),
 			filtered AS (
 				SELECT bucket_idx, value, recorded_at
@@ -771,7 +824,7 @@ func (r *Repository) BucketReadingsInRegions(ctx context.Context, sensorID int64
 			JOIN mins mn ON mn.bucket_idx = a.bucket_idx
 			JOIN maxs mx ON mx.bucket_idx = a.bucket_idx
 			ORDER BY a.bucket_idx ASC
-		`, sensorID, from, to, bounds, numBuckets, rIDs, rFroms, rTos)
+		`, clause), args...)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("bucket readings for sensor %d: %w", sensorID, err)

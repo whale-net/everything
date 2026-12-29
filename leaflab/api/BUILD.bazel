@@ -185,6 +185,7 @@ go_test(
         "migration_017_integration_test.go",
         "migration_018_integration_test.go",
         "placement_integration_test.go",
+        "query_nested_perf_integration_test.go",
         "query_perf_integration_test.go",
         "query_repository_integration_test.go",
         "region_lifecycle_integration_test.go",
