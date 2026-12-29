@@ -310,12 +310,12 @@ def test_db_row_isolation_across_all_workspace_stores(db_engine):
         assert [p.music_poll.name for p in get_music_poll_channels(slack_team_slack_id=TEAM_A, session=session)] == ["poll-a"]
         assert [p.music_poll.name for p in get_music_poll_channels(slack_team_slack_id=TEAM_B, session=session)] == ["poll-b"]
 
-        # Ping groups: distinct names because uq_ping_group_live_name is currently
-        # global on lower(name) without slack_team_id (tracked in follow-up).
-        group_a = create_ping_group(TEAM_A, "crew-a", "U_SHARED", session=session)
-        group_b = create_ping_group(TEAM_B, "crew-b", "U_SHARED", session=session)
+        # Ping groups: same live name succeeds across workspaces, rejected within one.
+        group_a = create_ping_group(TEAM_A, "crew", "U_SHARED", session=session)
+        group_b = create_ping_group(TEAM_B, "crew", "U_SHARED", session=session)
         assert group_a is not None and group_b is not None
         assert group_a.id != group_b.id
+        assert create_ping_group(TEAM_A, "CREW", "U_SHARED", session=session) is None
         assert [g.id for g in list_live_ping_groups(TEAM_A, session=session)] == [group_a.id]
         assert [g.id for g in list_live_ping_groups(TEAM_B, session=session)] == [group_b.id]
 
