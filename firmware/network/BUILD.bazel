@@ -147,6 +147,30 @@ cc_test(
     ],
 )
 
+# Production signing key slots, overridable per local build, e.g.
+# --//firmware/network:prod_key_slot_1=//some:test_key.pem
+label_flag(
+    name = "prod_key_slot_0",
+    build_setting_default = "//firmware/network/keys:prod_slot_0.pem",
+)
+
+label_flag(
+    name = "prod_key_slot_1",
+    build_setting_default = "//firmware/network/keys:prod_slot_1.pem",
+)
+
+genrule(
+    name = "signing_keys_gen",
+    srcs = [
+        ":prod_key_slot_0",
+        ":prod_key_slot_1",
+        "//firmware/network/keys:dev.pem",
+    ],
+    outs = ["signing_keys.cc"],
+    cmd = "$(location //tools/firmware:key_slots) gen $(location :prod_key_slot_0) $(location :prod_key_slot_1) $(location //firmware/network/keys:dev.pem) $@",
+    tools = ["//tools/firmware:key_slots"],
+)
+
 cc_library(
     name = "signing_keys",
     srcs = ["signing_keys.cc"],
@@ -182,7 +206,3 @@ cc_binary(
     srcs = ["trust_anchor_marker_print.cc"],
     deps = [":trust_anchor_marker"],
 )
-
-exports_files([
-    "signing_keys.cc",
-])
