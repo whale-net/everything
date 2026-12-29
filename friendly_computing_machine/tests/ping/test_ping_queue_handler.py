@@ -247,3 +247,29 @@ def test_close_action_creator_closes(db):
     rows = _queue_rows(db)
     assert rows[0].closed_at is not None
     assert rows[0].close_reason == "creator"
+
+
+def test_tag_submit_passes_selected_group_ids(monkeypatch):
+    publish = Mock()
+    monkeypatch.setattr(queue_handlers, "publish_queue", publish)
+    ack, client = Mock(), Mock()
+    view = {
+        "private_metadata": json.dumps(
+            {"channel_id": CHANNEL, "team_id": TEAM, "duration_minutes": 10}
+        ),
+        "state": {
+            "values": {
+                queue_handlers.PING_QUEUE_GROUPS_BLOCK: {
+                    "value": {"selected_options": [{"value": "3"}, {"value": "5"}]}
+                }
+            }
+        },
+    }
+    body = {"user": {"id": CREATOR}, "team": {"id": TEAM}}
+
+    queue_handlers.handle_queue_tag_submit(ack, body, view, client)
+
+    ack.assert_called_once_with()
+    publish.assert_called_once()
+    assert publish.call_args.args[1:4] == (TEAM, CHANNEL, CREATOR)
+    assert publish.call_args.kwargs["group_ids"] == (3, 5)
