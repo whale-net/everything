@@ -25,11 +25,13 @@ const (
 )
 
 // mintBoundRow stores a bound credential for identity the way a URL-bound
-// sign-in will.
+// sign-in will, with an expiry an hour out: /mcp refuses bound rows with none.
 func mintBoundRow(t *testing.T, store *authtest.BoundCredentialStore, identity, resource string) (string, uuid.UUID) {
 	t.Helper()
 	raw, cred, err := store.MintBound(auth.WithPersona(t.Context(), "swarm_operator"), identity, resource)
 	require.NoError(t, err)
+	expiry := time.Now().Add(time.Hour)
+	require.NoError(t, store.SetExpiry(cred.ID, &expiry))
 	return raw, cred.ID
 }
 

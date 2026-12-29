@@ -141,3 +141,14 @@ it is never accepted as a bearer token.
 and revocation. A `krill-ui` rolled back to before this change cannot renew,
 issues tokens without an expiry, and its Revoke ends one access token but not
 the sign-in. Revoke again after rolling forward.
+
+**Release order for `/mcp` refusing bound tokens with no expiry.** `mcp` sets
+`RequireExpiry`, so a URL-bound token with no `expires_at` gets 401. Roll out
+the UI first: every `krill-ui` replica must issue expiries before `mcp` refuses
+their absence.
+
+- **Rolling back the UI** to before this change: roll `mcp` back to before
+  this change first, or new sign-ins get 401. An older `mcp` accepts tokens
+  without an expiry again, but still refuses expired and revoked ones.
+- **Tokens issued before the expiry requirement** (no `expires_at`) stop
+  working at `/mcp`. Their holders sign in once more.

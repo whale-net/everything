@@ -176,13 +176,14 @@ func TestCredentialsPage_ExpiresColumnPerKind(t *testing.T) {
 	_, handMade := mintBoundRow(t, bound, identity, boundRowFilteredURL)
 	expiry := time.Now().Add(10*24*time.Hour + time.Hour)
 	require.NoError(t, bound.SetExpiry(handMade, &expiry))
-	// No recorded expiry, as a row from before lifetimes existed.
-	mintBoundRow(t, bound, identity, boundRowURL)
+	// No recorded expiry, as a row from before lifetimes existed: /mcp refuses it,
+	// so the page must not list it.
+	_, _, err := bound.MintBound(auth.WithPersona(t.Context(), "swarm_operator"), identity, boundRowURL)
+	require.NoError(t, err)
 
-	// Newest first: the legacy bound row and the hand-made one, then the sign-in
-	// (created 3h ago), then the unbound one (created 4h ago).
+	// Newest first: the hand-made one, then the sign-in (created 3h ago), then the
+	// unbound one (created 4h ago).
 	want := [][]string{
-		{"Sign-in", boundRowURL, "Never"},
 		{"Sign-in", boundRowFilteredURL, "in 10 days"},
 		{"Sign-in", boundRowURL, "in 29 days"},
 		{"ci runner", "Unbound", "Never"},

@@ -160,3 +160,28 @@ func TestOriginColumn_RejectsUnsafeIdentifier(t *testing.T) {
 	_, err := NewCredentialStore(ctx, StoreConfig{Pool: db.Pool, OriginColumn: "x; DROP TABLE y"})
 	assert.ErrorContains(t, err, "OriginColumn")
 }
+
+// A RequireExpiry store refuses a bound row with no expiry, without stamping
+// last_used_at, and accepts it once an expiry is recorded.
+func TestPostgresBoundCredentialStore_RequireExpiryRefusesNoExpiry(t *testing.T) {
+	ctx := WithPersona(t.Context(), boundTestPersona)
+	db := dbtest.NewPostgres(ctx, t, dbtest.Options{Schema: boundSchema})
+	strict, err := NewBoundCredentialStore(ctx, BoundStoreConfig{Pool: db.Pool, RequireExpiry: true})
+	require.NoError(t, err)
+	lenient, err := NewBoundCredentialStore(ctx, BoundStoreConfig{Pool: db.Pool})
+	require.NoError(t, err)
+
+	raw, cred, err := lenient.MintBound(ctx, "person-1", boundTestResource)
+	require.NoError(t, err)
+	_, _, err = strict.Verify(ctx, raw, boundTestResource)
+	assert.ErrorIs(t, err, ErrInvalidCredential)
+	var stamped *time.Time
+	require.NoError(t, db.Pool.QueryRow(ctx, "SELECT last_used_at FROM mcp_bound_credential WHERE id = $1", cred.ID).Scan(&stamped))
+	assert.Nil(t, stamped, "a refused credential is not stamped as used")
+
+	later := time.Now().Add(time.Hour)
+	_, err = db.Pool.Exec(ctx, "UPDATE mcp_bound_credential SET expires_at = $2 WHERE id = $1", cred.ID, later)
+	require.NoError(t, err)
+	_, _, err = strict.Verify(ctx, raw, boundTestResource)
+	assert.NoError(t, err)
+}

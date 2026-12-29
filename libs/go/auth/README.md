@@ -307,8 +307,14 @@ migration or configuration. `Provider` uses them only when
 - Tests can use `authtest.NewBoundCredentialStore()`.
 
 **Expiry is honoured, never set.** `Verify` refuses a credential whose
-`expires_at` has passed; NULL never expires. `MintBound` leaves it NULL; only
-`SignInStore` sets it.
+`expires_at` has passed. NULL never expires by default. `MintBound` leaves it
+NULL; only `SignInStore` and `MintHandMade` set it.
+
+Set `BoundStoreConfig.RequireExpiry` on a resource server that must refuse a
+credential with no recorded expiry, such as one created before lifetimes
+existed. Then `Verify` refuses NULL like an expired credential and does not
+stamp `last_used_at`. `authtest.BoundCredentialStore` has the same
+`RequireExpiry` field. `krill/mcp` sets it for `/mcp`.
 
 **Every refusal looks the same.** Wrong resource, revoked, expired and unknown
 tokens all return `ErrInvalidCredential` and leave `last_used_at` alone.
