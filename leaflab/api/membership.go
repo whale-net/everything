@@ -84,6 +84,12 @@ func (r *Repository) ListSensors(ctx context.Context, filter SensorFilter) ([]Se
 		args = append(args, *filter.SensorType)
 		where = append(where, fmt.Sprintf("st.name = $%d", len(args)))
 	}
+	if filter.NameQuery != nil {
+		if q := strings.TrimSpace(*filter.NameQuery); q != "" {
+			args = append(args, q)
+			where = append(where, fmt.Sprintf("POSITION(LOWER($%d) IN LOWER(COALESCE(snh.name, s.name))) > 0", len(args)))
+		}
+	}
 
 	query := `
 		SELECT
@@ -93,7 +99,8 @@ func (r *Repository) ListSensors(ctx context.Context, filter SensorFilter) ([]Se
 			COALESCE(b.name, '')       AS board_name,
 			st.name                    AS sensor_type,
 			s.unit,
-			COALESCE(rp.path_name, '') AS current_location_path
+			COALESCE(rp.path_name, '') AS current_location_path,
+			srh.region_id
 		FROM sensor s
 		JOIN board b ON b.board_id = s.board_id
 		JOIN sensor_type st ON st.sensor_type_id = s.sensor_type_id
@@ -126,6 +133,7 @@ func (r *Repository) ListSensors(ctx context.Context, filter SensorFilter) ([]Se
 			&row.SensorType,
 			&row.Unit,
 			&row.CurrentLocationPath,
+			&row.RegionID,
 		); err != nil {
 			return nil, fmt.Errorf("scan sensor summary: %w", err)
 		}
@@ -165,6 +173,7 @@ func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsR
 		filter.RegionID = req.RegionId
 		filter.BoardID = req.BoardId
 		filter.SensorType = req.SensorType
+		filter.NameQuery = req.NameQuery
 	}
 
 	rows, err := s.repo.ListSensors(ctx, filter)
@@ -182,6 +191,7 @@ func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsR
 			SensorType:          row.SensorType,
 			Unit:                row.Unit,
 			CurrentLocationPath: row.CurrentLocationPath,
+			RegionId:            row.RegionID,
 		})
 	}
 	return &pb.ListSensorsResponse{Sensors: sensors}, nil

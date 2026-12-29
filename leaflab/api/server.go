@@ -1648,6 +1648,8 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 			Name:                 r.Name,
 			SensorCount:          r.SensorCount,
 			InclusiveSensorCount: r.SensorCount, // seed; descendant counts folded in below
+			OwnerDisplayName:     r.OwnerDisplayName,
+			FullPath:             r.FullPath,
 		}
 	}
 	for _, r := range rows {
@@ -1673,6 +1675,13 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 	}
 	for _, root := range roots {
 		foldInclusive(root)
+	}
+
+	if strings.TrimSpace(req.NameQuery) != "" {
+		matches := filterRegionTreeByName(nodes, req.NameQuery)
+		s.logger.Info("region tree filtered by name",
+			"root_region_id", req.RootRegionId, "regions", len(rows), "matches", len(matches))
+		return &pb.GetRegionTreeResponse{Regions: matches}, nil
 	}
 
 	s.logger.Info("region tree fetched",
