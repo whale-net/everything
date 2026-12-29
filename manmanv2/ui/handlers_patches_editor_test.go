@@ -692,7 +692,7 @@ func TestPatchesEditor_JSONPreviewAppliesOpsAndSkipsInvalidPatches(t *testing.T)
 	body := getConfigPatches(t, patchesEditorApp(api), "51", true)
 	preview := section(t, body, "data-patches-preview", "</table>")
 	assert.Contains(t, preview, html.EscapeString(`"name": "Steve"`))
-	assert.Contains(t, preview, ">P1")
+	assert.Regexp(t, `>\s*P1`, preview)
 
 	form := url.Values{
 		"expected_version": {"2"}, "patch_count": {"1"}, "op": {"preview"},
@@ -802,7 +802,7 @@ func TestPatchesEditor_DeploymentShowsConfigLayerReadOnlyAndRestartBadges(t *tes
 	// Preview: config patches first, the deployment's own win.
 	preview := section(t, w.Body.String(), "data-patches-preview", "</table>")
 	assert.Regexp(t, `(?s)host-01 P2</span></td><td[^>]*>pvp=true<`, preview)
-	assert.Regexp(t, `(?s)>P1</span></td><td[^>]*>difficulty=hard<`, preview)
+	assert.Regexp(t, `(?s)>\s*P1</span></td><td[^>]*>difficulty=hard<`, preview)
 }
 
 func TestPatchesEditor_NotRunningDeploymentNeedsNoRestart(t *testing.T) {

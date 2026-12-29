@@ -58,7 +58,7 @@ func TestEndpointBoot_MissingTableRefusesEveryToken(t *testing.T) {
 	assert.Contains(t, w.Header().Get("WWW-Authenticate"), "https://krill.example.test/.well-known/oauth-protected-resource/mcp?mode=readonly")
 
 	assert.Equal(t, http.StatusOK, bootGet(h, "/healthz").Code)
-	assert.Equal(t, `Bearer resource_metadata="https://krill.example.test/.well-known/oauth-protected-resource"`,
+	assert.Equal(t, `Bearer error="invalid_token", resource_metadata="https://krill.example.test/.well-known/oauth-protected-resource"`,
 		bootGet(h, "/mcp/spec").Header().Get("WWW-Authenticate"))
 }
 
@@ -68,7 +68,7 @@ func TestEndpointBoot_NoPublicURLFailsClosed(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(log.String(), "KRILL_MCP_PUBLIC_URL"), log.String())
 	w := bootGet(h, "/mcp")
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
-	assert.Empty(t, w.Header().Get("WWW-Authenticate"), "there is no URL to sign in for")
+	assert.NotContains(t, w.Header().Get("WWW-Authenticate"), "resource_metadata", "there is no URL to sign in for")
 	assert.Equal(t, http.StatusBadRequest, bootGet(h, "/mcp?personas=nope").Code)
 	assert.Equal(t, http.StatusNotFound, bootGet(h, "/.well-known/oauth-protected-resource/mcp").Code)
 

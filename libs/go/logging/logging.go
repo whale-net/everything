@@ -362,14 +362,14 @@ func emitOTEL(ctx context.Context, r slog.Record, cfg Config, boundAttrs []slog.
 
 	var rec otellog.Record
 	rec.SetTimestamp(r.Time)
-	rec.SetBody(otellog.StringValue(r.Message))
+	rec.SetBody(attribute.StringValue(r.Message))
 	rec.SetSeverity(slogToOTELSeverity(r.Level))
 	rec.SetSeverityText(r.Level.String())
 
 	// Bound attrs first, then per-call attrs — matching the precedence
 	// used by the JSON/console handlers, where per-call attrs are applied
 	// after (and can override) the handler's bound attrs.
-	attrs := make([]otellog.KeyValue, 0, len(boundAttrs)+r.NumAttrs())
+	attrs := make([]attribute.KeyValue, 0, len(boundAttrs)+r.NumAttrs())
 	for _, a := range boundAttrs {
 		attrs = append(attrs, slogAttrToOTEL(a))
 	}
@@ -385,19 +385,19 @@ func emitOTEL(ctx context.Context, r slog.Record, cfg Config, boundAttrs []slog.
 
 // slogAttrToOTEL converts a slog.Attr to an OTel log KeyValue, preserving
 // the underlying type instead of flattening everything to a string.
-func slogAttrToOTEL(a slog.Attr) otellog.KeyValue {
+func slogAttrToOTEL(a slog.Attr) attribute.KeyValue {
 	v := a.Value.Resolve()
 	switch v.Kind() {
 	case slog.KindInt64:
-		return otellog.Int64(a.Key, v.Int64())
+		return attribute.Int64(a.Key, v.Int64())
 	case slog.KindUint64:
-		return otellog.Int64(a.Key, int64(v.Uint64()))
+		return attribute.Int64(a.Key, int64(v.Uint64()))
 	case slog.KindFloat64:
-		return otellog.Float64(a.Key, v.Float64())
+		return attribute.Float64(a.Key, v.Float64())
 	case slog.KindBool:
-		return otellog.Bool(a.Key, v.Bool())
+		return attribute.Bool(a.Key, v.Bool())
 	default:
-		return otellog.String(a.Key, v.String())
+		return attribute.String(a.Key, v.String())
 	}
 }
 
