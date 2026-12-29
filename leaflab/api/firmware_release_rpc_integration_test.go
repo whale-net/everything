@@ -240,6 +240,7 @@ func TestFirmwareRPC_StartupWithoutRegistry_Integration(t *testing.T) {
 		"PG_DATABASE_URL=" + pool.Config().ConnString(),
 		"RABBITMQ_URL=amqp://guest:guest@" + amqp + "/",
 		"GRPC_AUTH_MODE=oidc", "GRPC_OIDC_ISSUER=" + issuer, "GRPC_OIDC_CLIENT_ID=leaflab-api",
+		"GRPC_WRITE_CLIENT_IDS=release-ci",
 		"OTEL_SDK_DISABLED=true",
 	}
 	cmd.Stdout, cmd.Stderr = log, log

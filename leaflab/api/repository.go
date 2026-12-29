@@ -1530,10 +1530,12 @@ func (r *Repository) SetBoardRegion(ctx context.Context, boardID int64, regionID
 // (region + descendants) is computed by the caller over the assembled
 // tree, not here.
 type RegionTreeRow struct {
-	RegionID       int64
-	ParentRegionID *int64
-	Name           string
-	SensorCount    int64
+	RegionID         int64
+	ParentRegionID   *int64
+	Name             string
+	SensorCount      int64
+	OwnerDisplayName string
+	FullPath         string
 }
 
 // GetRegionTree returns every region of the current tree with each
@@ -1553,11 +1555,11 @@ type RegionTreeRow struct {
 func (r *Repository) GetRegionTree(ctx context.Context, rootRegionID int64) ([]RegionTreeRow, error) {
 	rows, err := r.db.Query(ctx, `
 		WITH RECURSIVE subtree AS (
-			SELECT region_id, parent_region_id, name
+			SELECT region_id, parent_region_id, name, owner_leaflab_user_id
 			FROM region
 			WHERE ($1 = 0 AND parent_region_id IS NULL) OR region_id = $1
 			UNION ALL
-			SELECT rg.region_id, rg.parent_region_id, rg.name
+			SELECT rg.region_id, rg.parent_region_id, rg.name, rg.owner_leaflab_user_id
 			FROM region rg
 			JOIN subtree st ON rg.parent_region_id = st.region_id
 		),
@@ -1568,9 +1570,13 @@ func (r *Repository) GetRegionTree(ctx context.Context, rootRegionID int64) ([]R
 			GROUP BY srh.region_id
 		)
 		SELECT st.region_id, st.parent_region_id, st.name,
-		       COALESCE(c.sensor_count, 0)::BIGINT
+		       COALESCE(c.sensor_count, 0)::BIGINT,
+		       COALESCE(u.display_name, ''),
+		       COALESCE(rp.path_name, st.name)
 		FROM subtree st
 		LEFT JOIN counts c ON c.region_id = st.region_id
+		LEFT JOIN leaflab_user u ON u.leaflab_user_id = st.owner_leaflab_user_id
+		LEFT JOIN v_region_path rp ON rp.region_id = st.region_id
 	`, rootRegionID)
 	if err != nil {
 		return nil, fmt.Errorf("query region tree (root %d): %w", rootRegionID, err)
@@ -1580,7 +1586,14 @@ func (r *Repository) GetRegionTree(ctx context.Context, rootRegionID int64) ([]R
 	var regions []RegionTreeRow
 	for rows.Next() {
 		var row RegionTreeRow
-		if err := rows.Scan(&row.RegionID, &row.ParentRegionID, &row.Name, &row.SensorCount); err != nil {
+		if err := rows.Scan(
+			&row.RegionID,
+			&row.ParentRegionID,
+			&row.Name,
+			&row.SensorCount,
+			&row.OwnerDisplayName,
+			&row.FullPath,
+		); err != nil {
 			return nil, fmt.Errorf("scan region tree row: %w", err)
 		}
 		regions = append(regions, row)

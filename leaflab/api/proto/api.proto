@@ -484,6 +484,8 @@ message ListSensorsRequest {
   optional int64 region_id = 1;
   optional int64 board_id = 2;
   optional string sensor_type = 3;
+  // Optional case-insensitive substring filter on sensor name.
+  optional string name_query = 4;
 }
 
 message ListSensorsResponse {
@@ -498,6 +500,8 @@ message SensorSummary {
   string sensor_type = 5;
   string unit = 6;
   string current_location_path = 7;
+  // Current placement region ID; unset when the sensor is unplaced.
+  optional int64 region_id = 8;
 }
 
 message GetUserSettingsRequest {}
@@ -745,6 +749,10 @@ message GetRegionTreeRequest {
   // for root_region_id itself is returned as the response's single top
   // element. Unknown region_id is codes.NotFound.
   int64 root_region_id = 1;
+  // Optional case-insensitive substring filter on region name. When non-empty,
+  // all matching regions are returned flat (none preferred), with an empty
+  // list when nothing matches.
+  string name_query = 2;
 }
 
 // RegionTreeNode is one region in the tree view. Nesting depth is unbounded
@@ -761,6 +769,10 @@ message RegionTreeNode {
   int64 sensor_count = 4;
   // Sensors currently placed in this region or any of its descendants.
   int64 inclusive_sensor_count = 5;
+  // Display name of the region's owner only; never email or oidc_sub.
+  string owner_display_name = 6;
+  // Full slash-separated location path from the tree root (v_region_path semantics).
+  string full_path = 7;
 }
 
 message GetRegionTreeResponse {
