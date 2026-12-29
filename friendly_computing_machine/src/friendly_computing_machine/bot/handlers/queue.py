@@ -42,7 +42,10 @@ _VALUE = "value"
 DEFAULT_DURATION_MINUTES = 10
 MIN_DURATION_MINUTES = 1
 MAX_DURATION_MINUTES = 120
-USAGE = "Usage: /queue or /queue with a duration like 30m (1-120 minutes)."
+USAGE = (
+    "Usage: /queue or /queue <N>m, for example /queue 30m. "
+    "Duration is 1-120 minutes; the default is 10 minutes."
+)
 
 _queue_locks = defaultdict(threading.Lock)
 

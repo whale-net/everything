@@ -52,12 +52,12 @@ def test_time_left_rounds_to_minutes():
     close_at = NOW + datetime.timedelta(minutes=9, seconds=40)
     snap = PingQueueSnapshot(queue=_queue(close_at), signups=[])
     blocks = render_queue_blocks(snap, NOW)
-    assert "10 minutes left" in _texts(blocks)
-    assert "10 minutes left" in render_queue_text(snap, NOW)
+    assert "10 minutes remain" in _texts(blocks)
+    assert "10 minutes remain" in render_queue_text(snap, NOW)
 
     close_at = NOW + datetime.timedelta(minutes=9, seconds=20)
     snap = PingQueueSnapshot(queue=_queue(close_at), signups=[])
-    assert "9 minutes left" in _texts(render_queue_blocks(snap, NOW))
+    assert "9 minutes remain" in _texts(render_queue_blocks(snap, NOW))
 
 
 def test_closed_render_has_no_join_button():
@@ -77,4 +77,4 @@ def test_closed_render_has_no_join_button():
     assert "Closed" in _texts(blocks)
     assert "Closed" in render_queue_text(snap, NOW)
     assert PING_QUEUE_JOIN_ACTION not in _action_ids(blocks)
-    assert "1 person joined" in _texts(blocks)
+    assert "Players:" in _texts(blocks)

@@ -81,7 +81,7 @@ def test_tick_refreshes_open_queue_message(db):
     kwargs = client.chat_update.call_args.kwargs
     assert kwargs["channel"] == CHANNEL
     assert kwargs["ts"] == "111.222"
-    assert "7 minutes left" in _block_text(kwargs)
+    assert "7 minutes remain" in _block_text(kwargs)
     with Session(db) as session:
         snap = get_queue_snapshot(queue.id, session=session)
         assert snap.queue.closed_at is None

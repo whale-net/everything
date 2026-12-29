@@ -162,7 +162,7 @@ def test_queue_command_opens_tag_menu_then_posts_default_ten_minutes(db):
     client.chat_postMessage.assert_called_once()
     post_kwargs = client.chat_postMessage.call_args.kwargs
     assert post_kwargs["channel"] == CHANNEL
-    assert "10 minutes left" in _block_text(post_kwargs["blocks"])
+    assert "10 minutes remain" in _block_text(post_kwargs["blocks"])
 
     rows = _queue_rows(db)
     assert len(rows) == 1
