@@ -2,6 +2,8 @@ import logging
 import re
 from dataclasses import dataclass
 
+from typing import Optional
+
 from temporalio import activity
 
 from friendly_computing_machine.src.friendly_computing_machine.bot.app import (
@@ -65,19 +67,29 @@ async def generate_context_prompt(params: GenerateContextPromptParams) -> str:
 
 
 @activity.defn
-async def backfill_slack_user_info_activity() -> list[SlackUserCreate]:
+async def backfill_slack_user_info_activity(
+    team_id: Optional[str] = None,
+) -> list[SlackUserCreate]:
     """
     Backfill slack user info.
     """
 
-    slack_client = get_slack_web_client()
-    slack_client.team_info()
+    slack_client = (
+        get_slack_web_client(team_id) if team_id is not None else get_slack_web_client()
+    )
+    if slack_client is None:
+        logger.warning("no active Slack client for team_id=%s", team_id)
+        return []
+    resolved_team_id = team_id
+    if resolved_team_id is None:
+        slack_client.team_info()
+        resolved_team_id = slack_client.team_id
     # The user set is derived from stored slackmessage rows, not from a Slack
     # user list, so it only covers users who spoke in a channel the message
     # handler stored. Resolving an actor through this table would therefore
     # fall back to FCM's service account for everyone else.
     slack_user_team_pairs = get_user_teams_from_messages(
-        slack_team_slack_id=slack_client.team_id
+        slack_team_slack_id=resolved_team_id
     )
     slack_user_creates = []
     for slack_user_slack_id, slack_team_slack_id in slack_user_team_pairs:

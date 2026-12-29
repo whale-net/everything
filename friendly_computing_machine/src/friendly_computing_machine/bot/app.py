@@ -1,4 +1,5 @@
 import logging
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from threading import Lock
@@ -9,11 +10,15 @@ from slack_bolt import App
 from friendly_computing_machine.src.friendly_computing_machine.bot.slack_client import (
     SlackWebClientFCM,
 )
+from friendly_computing_machine.src.friendly_computing_machine.bot.token_crypto import (
+    decrypt_token,
+)
 from friendly_computing_machine.src.friendly_computing_machine.db.dal import (
     get_agent_link_for_channel,
     get_bot_slack_user_slack_ids,
     get_music_polls,
     get_slack_channel,
+    get_slack_installation,
 )
 from friendly_computing_machine.src.friendly_computing_machine.models.music_poll import (
     MusicPoll,
@@ -36,6 +41,7 @@ def init_web_client(slack_bot_token: str):
         token=slack_bot_token,
         logger=logging.getLogger("slack_web"),
     )
+    __GLOBALS["fallback_slack_bot_token"] = slack_bot_token
 
 
 # Slack app instance (initialized lazily)
@@ -119,10 +125,91 @@ def get_bot_config(should_ignore_cache: bool = False) -> SlackBotConfig:
     return config
 
 
-def get_slack_web_client() -> SlackWebClientFCM:
-    client = __GLOBALS.get("slack_web_client")
-    if client is None:
+SLACK_CLIENT_CACHE_TTL = timedelta(minutes=1)
+_slack_client_cache_lock = Lock()
+_slack_client_by_team: dict[str, tuple[Optional[SlackWebClientFCM], datetime]] = {}
+
+
+def _get_fallback_slack_bot_token() -> str:
+    env_token = os.environ.get("SLACK_BOT_TOKEN", "").strip()
+    if env_token:
+        return env_token
+    return str(__GLOBALS.get("fallback_slack_bot_token", "") or "").strip()
+
+
+def evict_slack_web_client(team_id: str) -> None:
+    """Immediately drop any cached SlackWebClientFCM for team_id."""
+    with _slack_client_cache_lock:
+        _slack_client_by_team.pop(team_id, None)
+
+
+def get_slack_web_client(team_id: Optional[str] = None) -> Optional[SlackWebClientFCM]:
+    """Resolve a SlackWebClientFCM for team_id via a short-TTL cache over Postgres.
+
+    When team_id is provided:
+    - Active DB installation rows are decrypted in memory and cached.
+    - Inactive DB rows (active=False) return None without env fallback.
+    - Missing DB rows fall back to SLACK_BOT_TOKEN (or init_web_client token)
+      with a WARNING log, or return None if no fallback token is set.
+
+    When team_id is omitted (legacy callers not yet migrated), returns the
+    single-token client initialized via init_web_client or SLACK_BOT_TOKEN.
+    """
+    if team_id is None:
+        client = __GLOBALS.get("slack_web_client")
+        if client is not None:
+            return client
+        fallback_token = _get_fallback_slack_bot_token()
+        if fallback_token:
+            logger.warning(
+                "get_slack_web_client() called without team_id; falling back to SLACK_BOT_TOKEN"
+            )
+            return SlackWebClientFCM(
+                token=fallback_token,
+                logger=logging.getLogger("slack_web"),
+            )
         raise RuntimeError("client not init")
+
+    if not team_id:
+        return None
+
+    now = datetime.now()
+    with _slack_client_cache_lock:
+        cached = _slack_client_by_team.get(team_id)
+        if cached is not None and cached[1] + SLACK_CLIENT_CACHE_TTL >= now:
+            return cached[0]
+
+    installation = get_slack_installation(team_id, active_only=False)
+    client: Optional[SlackWebClientFCM]
+    if installation is not None:
+        if not installation.active:
+            logger.info(
+                "Slack installation inactive for team_id=%s; skipping SLACK_BOT_TOKEN fallback",
+                team_id,
+            )
+            client = None
+        else:
+            token = decrypt_token(installation.bot_token_enc)
+            client = SlackWebClientFCM(
+                token=token,
+                logger=logging.getLogger("slack_web"),
+            )
+    else:
+        fallback_token = _get_fallback_slack_bot_token()
+        if fallback_token:
+            logger.warning(
+                "No Slack installation row for team_id=%s; falling back to SLACK_BOT_TOKEN",
+                team_id,
+            )
+            client = SlackWebClientFCM(
+                token=fallback_token,
+                logger=logging.getLogger("slack_web"),
+            )
+        else:
+            client = None
+
+    with _slack_client_cache_lock:
+        _slack_client_by_team[team_id] = (client, now)
     return client
 
 

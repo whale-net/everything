@@ -104,8 +104,11 @@ def riff_thread_reply(event, client=None) -> bool:
             span.set_attribute("shitposter.riff.gated", True)
             return True
 
-        client = client or get_slack_web_client()
         team_id = _slack_team_id(event)
+        client = client or get_slack_web_client(team_id)
+        if client is None:
+            logger.warning("no active Slack client for team_id=%s", team_id)
+            return True
         identity = get_keycloak_identity(team_id, user_id)
 
         owner = root.thread_owner_slack_user_id

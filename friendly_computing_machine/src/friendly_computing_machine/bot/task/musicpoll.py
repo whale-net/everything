@@ -243,6 +243,7 @@ class MusicPollArchiveMessages(AbstractTask):
         slack_client: SlackWebClientFCM,
         max_ts_offset: Optional[float] = None,
         reaction_state: Optional["_ReactionBackfillState"] = None,
+        team_slack_id: Optional[str] = None,
     ) -> None:
         if max_ts_offset is None:
             # 30 day lookback by default, should be enough
@@ -261,13 +262,16 @@ class MusicPollArchiveMessages(AbstractTask):
             ids = []
             thread_batch = []
             msg_batch = m_batch + t_batch
+            resolved_team_id = (
+                team_slack_id if team_slack_id is not None else slack_client.team_id
+            )
             for msg in msg_batch:
                 # upsert the message
                 create = SlackMessageCreate.from_slack_message_json(
                     msg,
                     # specify because we pulled it down and I don't think it's included in the response
                     slack_channel_slack_id=slack_channel_slack_id,
-                    team_slack_id=slack_client.team_id,
+                    team_slack_id=resolved_team_id,
                 )
                 # this is too much info but was useful for debug, although not useful enough
                 # logger.info('upserting message %s %s %s', create.slack_id, create.ts, create.text)
