@@ -15,6 +15,7 @@ go_library(
     name = "api_lib",
     srcs = [
         "auth.go",
+        "export_audit.go",
         "firmware_envelope.go",
         "firmware_registry.go",
         "firmware_release.go",
@@ -74,6 +75,7 @@ go_test(
     srcs = [
         "apitoken_auth_test.go",
         "auth_test.go",
+        "export_audit_test.go",
         "firmware_approval_test.go",
         "firmware_needs_approval_test.go",
         "firmware_release_fakes_test.go",
