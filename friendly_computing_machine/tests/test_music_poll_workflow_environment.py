@@ -163,6 +163,7 @@ def _seed(engine) -> None:
     with Session(engine) as session:
         channel = SlackChannel(
             slack_id=CHANNEL_SLACK_ID,
+            slack_team_slack_id="T1",
             name="music",
             channel_type="public_channel",
         )

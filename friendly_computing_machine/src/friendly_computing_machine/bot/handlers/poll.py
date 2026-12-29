@@ -80,10 +80,13 @@ def _refresh_message(client: SlackWebClientFCM, snapshot: PollSnapshot) -> None:
     )
 
 
-def _record_command(user_id: str, channel_id: str, text: str) -> None:
+def _record_command(
+    user_id: str, channel_id: str, text: str, team_id: str = ""
+) -> None:
     insert_slack_command(
         SlackCommandCreate(
             caller_slack_user_id=user_id,
+            slack_team_slack_id=team_id,
             command_base=POLL_COMMAND,
             command_text=text,
             slack_channel_slack_id=channel_id,
@@ -117,7 +120,7 @@ def handle_poll_command(ack: Ack, respond: Respond, command, client: SlackWebCli
             return
         ack()
 
-        _record_command(user_id, channel_id, text)
+        _record_command(user_id, channel_id, text, command.get("team_id", ""))
         error = publish_poll(client, spec, channel_id, user_id)
         if error:
             respond(text=error, response_type="ephemeral")
@@ -153,7 +156,12 @@ def handle_poll_modal_submit(ack: Ack, body, view, client: SlackWebClientFCM):
             ack(response_action="errors", errors=e.errors)
             return
 
-        _record_command(user_id, channel_id, json.dumps(asdict(spec)))
+        _record_command(
+            user_id,
+            channel_id,
+            json.dumps(asdict(spec)),
+            body.get("team", {}).get("id", ""),
+        )
         # post before acking so a failure can be shown in the still-open modal
         error = publish_poll(client, spec, channel_id, user_id)
         if error:

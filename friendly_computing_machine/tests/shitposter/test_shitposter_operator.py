@@ -152,7 +152,12 @@ def revision(persona):
 
 @pytest.fixture
 def channel(session) -> SlackChannel:
-    row = SlackChannel(slack_id=CHAN_SLACK_ID, name="general", channel_type="public")
+    row = SlackChannel(
+        slack_id=CHAN_SLACK_ID,
+        slack_team_slack_id="T1",
+        name="general",
+        channel_type="public",
+    )
     session.add(row)
     session.commit()
     session.refresh(row)

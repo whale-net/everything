@@ -13,6 +13,9 @@
       "path": "audience_score_system/plugin/data"
     },
     {
+      "path": "leaflab/plugin/user"
+    },
+    {
       "path": "leaflab/plugin/data"
     },
     {

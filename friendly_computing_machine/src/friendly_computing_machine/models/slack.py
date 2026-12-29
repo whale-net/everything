@@ -125,7 +125,8 @@ class SlackMessageCreate(SlackMessageBase):
 # -----
 # channel
 class SlackChannelBase(Base):
-    slack_id: str = Field(index=True, unique=True)
+    slack_id: str = Field(index=True)
+    slack_team_slack_id: str = Field(index=True)
     name: str
     channel_type: str
     # TODO deprecated
@@ -133,6 +134,14 @@ class SlackChannelBase(Base):
 
 
 class SlackChannel(SlackChannelBase, table=True):
+    __table_args__ = (
+        UniqueConstraint(
+            "slack_team_slack_id",
+            "slack_id",
+            name="uq_slackchannel_team_slack_id",
+        ),
+    )
+
     id: int = Field(default=None, nullable=False, primary_key=True)
 
 
@@ -144,6 +153,7 @@ class SlackChannelCreate(SlackChannelBase):
 # commands
 class SlackCommandBase(Base):
     caller_slack_user_id: str = Field(index=True)
+    slack_team_slack_id: str = Field(index=True)
     command_base: str
     command_text: str
     slack_channel_slack_id: Optional[str]
@@ -164,6 +174,7 @@ class SlackCommand(SlackCommandBase, table=True):
     def from_slack_command_create(cls, create: "SlackCommandCreate") -> "SlackCommand":
         return cls(
             caller_slack_user_id=create.caller_slack_user_id,
+            slack_team_slack_id=create.slack_team_slack_id,
             command_base=create.command_base,
             command_text=create.command_text,
             slack_channel_slack_id=create.slack_channel_slack_id,
