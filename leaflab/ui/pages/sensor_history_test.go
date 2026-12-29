@@ -2,6 +2,7 @@ package pages
 
 import (
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -26,7 +27,7 @@ func TestSensorHistory_RendersTimeSeriesChartAndNotices(t *testing.T) {
 			"Bucketed into 15 minutes averages; shaded band shows lowest and highest.",
 		},
 	}
-	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, nil))
+	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, SensorHistoryOverlays{}, nil, nil))
 
 	for _, want := range []string{
 		`id="sensor-history-chart-1"`,
@@ -42,7 +43,7 @@ func TestSensorHistory_RendersTimeSeriesChartAndNotices(t *testing.T) {
 
 func TestSensorHistory_EmptyRange_RendersEmptyIndicator(t *testing.T) {
 	chartData := components.TimeSeriesData{From: 1700000000, To: 1700086400, TimeZone: "UTC"}
-	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, nil))
+	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, SensorHistoryOverlays{}, nil, nil))
 
 	if !strings.Contains(body, "No data in this range.") {
 		t.Errorf("expected empty-range indicator, got %q", body)
@@ -54,7 +55,7 @@ func TestSensorHistory_EmptyRange_RendersEmptyIndicator(t *testing.T) {
 
 func TestSensorHistory_UTCRangeInputsAndFourPresets(t *testing.T) {
 	chartData := components.TimeSeriesData{From: 1700000000, To: 1700086400, TimeZone: "UTC"}
-	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, nil))
+	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", chartData, SensorHistoryOverlays{}, nil, nil))
 
 	for _, want := range []string{
 		`data-preset="1h"`,
@@ -87,7 +88,7 @@ func TestSensorHistory_NoAutoRefreshMarkup(t *testing.T) {
 	}
 	for name, f := range fixtures {
 		t.Run(name, func(t *testing.T) {
-			body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", f.chartData, f.loadErr))
+			body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", f.chartData, SensorHistoryOverlays{}, nil, f.loadErr))
 			if strings.Contains(body, "hx-sse:connect") {
 				t.Errorf("[%s] expected no hx-sse:connect", name)
 			}
@@ -99,7 +100,7 @@ func TestSensorHistory_NoAutoRefreshMarkup(t *testing.T) {
 }
 
 func TestSensorHistory_LoadError_RendersErrorState(t *testing.T) {
-	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", components.TimeSeriesData{}, errors.New("leaflab-api unavailable")))
+	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", components.TimeSeriesData{}, SensorHistoryOverlays{}, nil, errors.New("leaflab-api unavailable")))
 
 	if !strings.Contains(body, "alert-error") {
 		t.Errorf("expected alert-error styling, got %q", body)
@@ -110,7 +111,7 @@ func TestSensorHistory_LoadError_RendersErrorState(t *testing.T) {
 }
 
 func TestSensorHistory_NoContext_FallsBackWithoutError(t *testing.T) {
-	body := renderPage(t, SensorHistory(layoutData(), 0, "", 7, "", components.TimeSeriesData{TimeZone: "UTC"}, nil))
+	body := renderPage(t, SensorHistory(layoutData(), 0, "", 7, "", components.TimeSeriesData{TimeZone: "UTC"}, SensorHistoryOverlays{}, nil, nil))
 
 	if !strings.Contains(body, "Sensor 7") {
 		t.Errorf("expected bare-sensor-id fallback heading, got %q", body)
@@ -120,5 +121,50 @@ func TestSensorHistory_NoContext_FallsBackWithoutError(t *testing.T) {
 	}
 	if strings.Contains(body, "alert-error") {
 		t.Errorf("expected no error styling from missing context, got %q", body)
+	}
+}
+
+func TestSensorHistory_OverlayPickerAndChipsPreserveParams(t *testing.T) {
+	overlays := SensorHistoryOverlays{
+		SensorOptions:   []OverlayOption{{ID: 9, Label: "Bench Soil"}},
+		RegionOptions:   []OverlayOption{{ID: 4, Label: "Greenhouse"}},
+		SelectedSensors: []OverlayOption{{ID: 8, Label: "Patio Soil"}},
+		SelectedRegions: []OverlayOption{{ID: 5, Label: "Backyard"}},
+	}
+	q := url.Values{
+		"from":           {"1700000000"},
+		"to":             {"1700086400"},
+		"overlay_sensor": {"8"},
+		"overlay_region": {"5"},
+	}
+	body := renderPage(t, SensorHistory(layoutData(), 3, "leaflab-aaaaaaaaaaaa", 1, "Soil Moisture", components.TimeSeriesData{From: 1700000000, To: 1700086400, TimeZone: "UTC"}, overlays, q, nil))
+
+	for _, want := range []string{
+		`Add series:`,
+		`<optgroup label="Other sensors">`,
+		`<option value="sensor:9">Bench Soil</option>`,
+		`<optgroup label="Location averages">`,
+		`<option value="region:4">Greenhouse</option>`,
+		`Patio Soil`,
+		`Backyard (avg)`,
+		`aria-label="Remove Patio Soil"`,
+		`aria-label="Remove Backyard"`,
+		`overlayQueryString`,
+		`withOverlays`,
+		`updateURLPreset`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in rendered output, got %q", want, body)
+		}
+	}
+
+	removeSensorURL := overlayRemoveURL("/sensors/1/history", q, "overlay_sensor", 8)
+	if strings.Contains(removeSensorURL, "overlay_sensor=8") {
+		t.Errorf("expected overlay_sensor=8 removed from %q", removeSensorURL)
+	}
+	for _, keep := range []string{"from=1700000000", "to=1700086400", "overlay_region=5"} {
+		if !strings.Contains(removeSensorURL, keep) {
+			t.Errorf("expected %q preserved in %q", keep, removeSensorURL)
+		}
 	}
 }
