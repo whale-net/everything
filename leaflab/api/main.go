@@ -91,7 +91,14 @@ func run() error {
 	}
 
 	repo := NewRepository(pool)
-	releases := &firmwareReleaseDeps{store: repo, registry: newFirmwareRegistry(logger), prodKeys: prodKeys}
+	registry := newFirmwareRegistry(logger)
+	releases := &firmwareReleaseDeps{store: repo, prodKeys: prodKeys}
+	if registry != nil {
+		releases.registry = registry
+	}
+	if err := startPromotionSync(ctx, registry, repo, logger); err != nil {
+		return err
+	}
 	apiServer := NewLeafLabAPIServer(repo, publisher, logging.Get("api")).WithFirmwareReleases(releases)
 	// Assigned only when present, so the interfaces stay nil rather than holding nil.
 	if firmwareBucket != nil {
@@ -176,9 +183,32 @@ func (u s3Firmware) PutReleaseImage(ctx context.Context, key string, image []byt
 	return err
 }
 
+// startPromotionSync follows this environment's promotions in App Registry.
+// Unconfigured, the stored history is left as it is.
+func startPromotionSync(ctx context.Context, registry *appRegistryFirmware, store promotionStore, logger *slog.Logger) error {
+	environment := os.Getenv("APP_REGISTRY_ENVIRONMENT")
+	if registry == nil || environment == "" {
+		logger.Warn("APP_REGISTRY_ADDRESS or APP_REGISTRY_ENVIRONMENT unset: promotions are not read, so only boards with dev updates on are offered new releases")
+		return nil
+	}
+	interval, err := time.ParseDuration(getEnv("APP_REGISTRY_SYNC_INTERVAL", "10m"))
+	if err != nil || interval <= 0 {
+		return fmt.Errorf("APP_REGISTRY_SYNC_INTERVAL must be a positive duration")
+	}
+	syncer := newPromotionSync(registry, store, environment, interval, logging.Get("promotions"))
+	go syncer.Run(ctx)
+	url := os.Getenv("APP_REGISTRY_EVENTS_URL")
+	if url == "" {
+		logger.Warn("APP_REGISTRY_EVENTS_URL unset: promotions are picked up by the periodic re-read only")
+		return nil
+	}
+	go listenForPromotions(ctx, url, getEnv("APP_REGISTRY_EVENTS_QUEUE", "leaflab-api.promotions"), syncer.Trigger, logging.Get("promotions"))
+	return nil
+}
+
 // newFirmwareRegistry returns nil, disabling release import, when the registry
 // is not configured or its auth settings are incomplete.
-func newFirmwareRegistry(logger *slog.Logger) firmwareRegistry {
+func newFirmwareRegistry(logger *slog.Logger) *appRegistryFirmware {
 	address := os.Getenv("APP_REGISTRY_ADDRESS")
 	if address == "" {
 		logger.Warn("APP_REGISTRY_ADDRESS unset: firmware release import is disabled")

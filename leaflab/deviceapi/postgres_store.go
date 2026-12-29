@@ -253,13 +253,18 @@ const devOfferSQL = `SELECT o.build_number, o.image_sha256, o.size_bytes, o.down
 
 // The location is the whole signed image; size and digest describe its payload,
 // which is what the board checks. An approval lapses with its approver's ownership.
+// A release not promoted here is held back unless the board has dev updates on;
+// its approval stays pending and is offered again once promoted.
 const approvedOfferSQL = `SELECT r.build_number, r.payload_sha256, r.payload_size_bytes, r.object_key
 	FROM firmware_release_approval a
 	JOIN board b ON b.board_id = a.board_id
 	JOIN firmware_release r ON r.firmware_release_id = a.firmware_release_id AND r.withdrawn_at IS NULL
 	JOIN board_owner_history o ON o.board_id = a.board_id AND o.valid_to IS NULL
 		AND o.leaflab_user_id = a.approved_by_leaflab_user_id
-	WHERE b.device_id = $1 AND a.state = 'pending'`
+	WHERE b.device_id = $1 AND a.state = 'pending'
+		AND (r.firmware_release_id IN (SELECT firmware_release_id FROM firmware_promoted_release)
+			OR COALESCE((SELECT f.dev_ota FROM board_firmware_report f WHERE f.board_id = a.board_id
+				ORDER BY f.reported_at DESC, f.board_firmware_report_id DESC LIMIT 1), FALSE))`
 
 func (p *PostgresStore) queryOffer(ctx context.Context, sql, deviceID string) (*Offer, error) {
 	var o Offer

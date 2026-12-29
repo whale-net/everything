@@ -44,8 +44,26 @@ The production public keys are not configuration: the build embeds them from
 rotation needs this server rebuilt and deployed before builds signed with the
 new key are imported.
 
-A missed import is caught up by calling `ImportFirmwareRelease` again; there is
-no background polling.
+A missed import is caught up by calling `ImportFirmwareRelease` again; imports
+are not polled.
+
+### Promotions
+
+Boards without dev updates are offered only what App Registry promotion allows
+(`leaflab/ARCHITECTURE.md`, "Promotion gate"). `leaflab-api` reads the history
+with the `APP_REGISTRY_*` settings above. All of these are optional: the server
+starts without them, and with the registry or its broker unreachable.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `APP_REGISTRY_ENVIRONMENT` | `""` | App Registry environment key this deployment follows (`dev` or `prod`). Unset, or no `APP_REGISTRY_ADDRESS`: nothing is read, so only boards with dev updates on are offered new releases |
+| `APP_REGISTRY_EVENTS_URL` | `""` | AMQP URL of App Registry's broker and vhost, for promotion events. TLS follows the `RABBITMQ_*` TLS variables. Unset: the backup re-read only |
+| `APP_REGISTRY_EVENTS_QUEUE` | `leaflab-api.promotions` | Name prefix of this process's private, auto-deleted event queue |
+| `APP_REGISTRY_SYNC_INTERVAL` | `10m` | Backup re-read interval |
+
+The broker user needs, on App Registry's vhost: configure and write on
+`<prefix>.*` queues, read on those and on the `app-registry.htmxsse` exchange,
+and topic read `^promotion\.`. It declares no exchange.
 
 ### Release CI identity
 

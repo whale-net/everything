@@ -54,6 +54,15 @@ func approvedOfferApprove(t *testing.T, pool *pgxpool.Pool, board, release, by i
 		approved_by_leaflab_user_id) VALUES ($1, $2, $3)`, board, release, by)
 }
 
+// approvedOfferPromote makes build the currently promoted one.
+func approvedOfferPromote(t *testing.T, pool *pgxpool.Pool, build int64) {
+	t.Helper()
+	approvedOfferExec(t, pool, `UPDATE firmware_promotion SET valid_to = NOW() WHERE valid_to IS NULL`)
+	approvedOfferExec(t, pool, `INSERT INTO firmware_promotion (registry_promotion_id, registry_artifact_id,
+		build_number, valid_from) VALUES (gen_random_uuid()::text, $1, $2, clock_timestamp())`,
+		fmt.Sprintf("artifact-%d", build), build)
+}
+
 // The /v1/token response carries an approved release, and only while the
 // approval stands.
 func TestApprovedOffer_TokenExchange_Integration(t *testing.T) {
@@ -90,6 +99,8 @@ func TestApprovedOffer_TokenExchange_Integration(t *testing.T) {
 	assert.Nil(t, offer("approved-board"), "publishing alone offers nothing")
 
 	approvedOfferApprove(t, pool, board, release, user)
+	assert.Nil(t, offer("approved-board"), "not promoted")
+	approvedOfferPromote(t, pool, 5)
 	got := offer("approved-board")
 	require.NotNil(t, got)
 	assert.EqualValues(t, 5, got.Build)
@@ -127,6 +138,7 @@ func TestApprovedOffer_DevPrecedence_Integration(t *testing.T) {
 	user := seedUser(t, pool, "precedence-owner")
 	board := seedBoard(t, pool, "precedence-board", user)
 	approvedOfferApprove(t, pool, board, approvedOfferRelease(t, pool, 5), user)
+	approvedOfferPromote(t, pool, 5)
 	approvedOfferExec(t, pool, `INSERT INTO firmware_offer (board_id, channel, build_number, image_sha256, size_bytes,
 		download_location, queued_by_leaflab_user_id) VALUES ($1, 'dev', 100, 'aa', 1, 'dev.ota', $2)`, board, user)
 
@@ -146,4 +158,37 @@ func TestApprovedOffer_DevPrecedence_Integration(t *testing.T) {
 	assert.EqualValues(t, 100, build(), "a dev offer queued after approval wins")
 	report(false)
 	assert.EqualValues(t, 5, build(), "a board with dev updates off would reject the dev offer")
+}
+
+// A rollback holds a pending approval back until the build is promoted again;
+// a board with dev updates on is offered it regardless.
+func TestApprovedOffer_Promotion_Integration(t *testing.T) {
+	ctx := context.Background()
+	pool := newLeafLabTestPool(t)
+	st := NewPostgresStore(pool)
+	user := seedUser(t, pool, "promotion-owner")
+	board := seedBoard(t, pool, "promotion-board", user)
+	approvedOfferRelease(t, pool, 4)
+	approvedOfferApprove(t, pool, board, approvedOfferRelease(t, pool, 5), user)
+
+	offered := func() bool {
+		o, err := st.CurrentOffer(ctx, "promotion-board")
+		require.NoError(t, err)
+		return o != nil
+	}
+	report := func(devOTA bool) {
+		approvedOfferExec(t, pool, `INSERT INTO board_firmware_report (board_id, dev_ota, login_kind)
+			VALUES ($1, $2, 'own')`, board, devOTA)
+	}
+
+	approvedOfferPromote(t, pool, 5)
+	assert.True(t, offered())
+	approvedOfferPromote(t, pool, 4)
+	assert.False(t, offered(), "rolled back")
+	report(true)
+	assert.True(t, offered(), "dev updates on")
+	report(false)
+	assert.False(t, offered())
+	approvedOfferPromote(t, pool, 5)
+	assert.True(t, offered(), "promoted again")
 }

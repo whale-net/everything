@@ -126,6 +126,7 @@ func TestNeedsFirmwareApproval_Integration(t *testing.T) {
 		in.TrustAnchorMarker = marker
 		row, err := repo.InsertFirmwareRelease(ctx, in)
 		require.NoError(t, err)
+		releaseTestPromote(t, repo, row)
 		return row
 	}
 	listed := func(subject string) bool {

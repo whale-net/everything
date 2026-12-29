@@ -81,7 +81,8 @@ type repositoryStore interface {
 	GetFirmwareRelease(ctx context.Context, releaseID int64) (FirmwareReleaseRow, bool, error)
 	InsertFirmwareApproval(ctx context.Context, boardID, releaseID, approvedByUserID int64) (FirmwareApprovalRow, error)
 	GetPendingFirmwareApproval(ctx context.Context, boardID int64) (FirmwareApprovalRow, bool, error)
-	ListPublishedFirmwareReleases(ctx context.Context, hardwareTarget string) ([]FirmwareReleaseRow, error)
+	ListPublishedFirmwareReleases(ctx context.Context, hardwareTarget string, promotedOnly bool) ([]FirmwareReleaseRow, error)
+	IsFirmwareReleasePromoted(ctx context.Context, releaseID int64) (bool, error)
 	ListBoardFirmwareHistory(ctx context.Context, boardID int64, hardwareTarget string) ([]BoardReleaseRow, error)
 	ListLatestFirmwareReports(ctx context.Context, boardIDs []int64) (map[int64]FirmwareStatusRow, error)
 	ListFirmwareApprovalsInEffect(ctx context.Context, boardIDs []int64) ([]FirmwareApprovalRow, error)
@@ -873,7 +874,8 @@ var firmwareApprovalStates = map[string]pb.FirmwareApprovalState{
 }
 
 // GetBoardFirmwareHistory lists the releases for an owned board's reported
-// hardware target.
+// hardware target. Without dev updates, only releases promoted here are listed,
+// plus any the board runs or has an approval for.
 func (s *LeafLabAPIServer) GetBoardFirmwareHistory(ctx context.Context, req *pb.GetBoardFirmwareHistoryRequest) (*pb.GetBoardFirmwareHistoryResponse, error) {
 	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
 		return nil, err
@@ -896,9 +898,14 @@ func (s *LeafLabAPIServer) GetBoardFirmwareHistory(ctx context.Context, req *pb.
 		return nil, status.Error(codes.Internal, "get firmware history failed")
 	}
 	for _, row := range rows {
+		running := report.RunningBuild != nil && *report.RunningBuild == row.BuildNumber
+		promoted := report.DevOTA || row.Promoted
+		if !promoted && !running && row.ApprovalState == nil {
+			continue
+		}
 		entry := &pb.BoardFirmwareHistoryEntry{
 			Release: firmwareReleasePB(row.FirmwareReleaseRow),
-			Running: report.RunningBuild != nil && *report.RunningBuild == row.BuildNumber,
+			Running: running,
 		}
 		if row.ApprovalState != nil {
 			entry.ApprovalState = firmwareApprovalStates[*row.ApprovalState]
@@ -906,7 +913,7 @@ func (s *LeafLabAPIServer) GetBoardFirmwareHistory(ctx context.Context, req *pb.
 		if row.ApprovalChanged != nil {
 			entry.ApprovalChangedAt = timestamppb.New(*row.ApprovalChanged)
 		}
-		entry.Approvable = !entry.Running &&
+		entry.Approvable = promoted && !entry.Running &&
 			entry.ApprovalState != pb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_PENDING &&
 			checkApprovable(row.FirmwareReleaseRow, report, true) == nil
 		resp.Releases = append(resp.Releases, entry)
@@ -928,12 +935,19 @@ func (s *LeafLabAPIServer) fillFirmwareReleases(ctx context.Context, boardID int
 		}
 		if found {
 			resp.PendingRelease = firmwareReleasePB(release)
+			if !report.DevOTA {
+				promoted, err := s.repo.IsFirmwareReleasePromoted(ctx, release.ReleaseID)
+				if err != nil {
+					return err
+				}
+				resp.PendingReleaseOnHold = !promoted
+			}
 		}
 	}
 	if report.HardwareTarget == nil {
 		return nil
 	}
-	releases, err := s.repo.ListPublishedFirmwareReleases(ctx, *report.HardwareTarget)
+	releases, err := s.repo.ListPublishedFirmwareReleases(ctx, *report.HardwareTarget, !report.DevOTA)
 	if err != nil {
 		return err
 	}
@@ -983,22 +997,28 @@ func (s *LeafLabAPIServer) flagBoardsNeedingApproval(ctx context.Context, boards
 // approvalNeededReleases returns, for each board that needs one, the release to
 // approve to keep working: the newest approvable release whose trust-anchor
 // marker differs from the board's reported one, unless already pending or
-// installed. Queries per hardware target, never per board.
+// installed. Queries per hardware target and
+// dev-update mode, never per board.
 func (s *LeafLabAPIServer) approvalNeededReleases(ctx context.Context, reports map[int64]FirmwareStatusRow) (map[int64]FirmwareReleaseRow, error) {
-	published := map[string][]FirmwareReleaseRow{}
+	type listing struct {
+		target       string
+		promotedOnly bool
+	}
+	published := map[listing][]FirmwareReleaseRow{}
 	needed := map[int64]FirmwareReleaseRow{}
 	for boardID, report := range reports {
 		if report.HardwareTarget == nil || report.TrustAnchorMarker == nil {
 			continue
 		}
-		releases, listed := published[*report.HardwareTarget]
+		key := listing{target: *report.HardwareTarget, promotedOnly: !report.DevOTA}
+		releases, listed := published[key]
 		if !listed {
 			var err error
-			releases, err = s.repo.ListPublishedFirmwareReleases(ctx, *report.HardwareTarget)
+			releases, err = s.repo.ListPublishedFirmwareReleases(ctx, key.target, key.promotedOnly)
 			if err != nil {
 				return nil, err
 			}
-			published[*report.HardwareTarget] = releases
+			published[key] = releases
 		}
 		for _, release := range releases {
 			if release.TrustAnchorMarker != *report.TrustAnchorMarker && checkApprovable(release, report, true) == nil {
@@ -1048,6 +1068,16 @@ func (s *LeafLabAPIServer) ApproveRelease(ctx context.Context, req *pb.ApproveRe
 	}
 	if err := checkApprovable(release, report, reported); err != nil {
 		return nil, err
+	}
+	if !report.DevOTA {
+		promoted, err := s.repo.IsFirmwareReleasePromoted(ctx, req.ReleaseId)
+		if err != nil {
+			s.logger.Error("check release promotion failed", "release_id", req.ReleaseId, "error", err)
+			return nil, status.Error(codes.Internal, "approve release failed")
+		}
+		if !promoted {
+			return nil, status.Errorf(codes.FailedPrecondition, "build %d is not promoted to this environment", release.BuildNumber)
+		}
 	}
 	identity, err := s.repo.GetBoardIdentity(ctx, req.BoardId)
 	if err != nil {

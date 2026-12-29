@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
@@ -68,6 +69,55 @@ func (a *appRegistryFirmware) FetchFirmware(ctx context.Context, buildNumber int
 		ImageSHA256:       fw.GetImageSha256(),
 		Image:             image,
 	}, nil
+}
+
+// ListFirmwarePromotions returns the environment's promotions, newest first,
+// leaving out ones still awaiting approval and failed ones.
+func (a *appRegistryFirmware) ListFirmwarePromotions(ctx context.Context, environment string) ([]firmwarePromotion, error) {
+	conn, err := grpcclient.NewClient(ctx, a.address, a.auth)
+	if err != nil {
+		return nil, fmt.Errorf("connect to App Registry: %w", err)
+	}
+	defer conn.Close() //nolint:errcheck
+	client := arpb.NewPromotionRegistryClient(conn.GetConnection())
+
+	var out []firmwarePromotion
+	page := &arpb.PageRequest{}
+	for {
+		resp, err := client.ListPromotions(ctx, &arpb.ListPromotionsRequest{
+			EnvironmentKey: environment,
+			// Promotion history names an app <domain>-<name>.
+			OwnerFullName:  strings.Replace(a.owner, "/", "-", 1),
+			IncludeHistory: true,
+			Page:           page,
+		})
+		if err != nil {
+			return nil, registryError("list promotions", err)
+		}
+		for _, p := range resp.GetPromotions() {
+			if s := p.GetState(); s == arpb.PromotionState_PROMOTION_STATE_PENDING_APPROVAL || s == arpb.PromotionState_PROMOTION_STATE_FAILED {
+				continue
+			}
+			build, err := parseFirmwareBuild(p.GetVersion())
+			if err != nil {
+				return nil, err
+			}
+			row := firmwarePromotion{
+				PromotionID: p.GetPromotionId(), ArtifactID: p.GetArtifactId(), BuildNumber: build,
+				ValidFrom: time.Unix(p.GetValidFrom(), 0).UTC(),
+			}
+			if p.GetValidTo() != 0 {
+				to := time.Unix(p.GetValidTo(), 0).UTC()
+				row.ValidTo = &to
+			}
+			out = append(out, row)
+		}
+		token := resp.GetPage().GetNextPageToken()
+		if token == "" {
+			return out, nil
+		}
+		page = &arpb.PageRequest{PageToken: token}
+	}
 }
 
 // registryError keeps NotFound distinct; any other failure is retryable or
