@@ -55,6 +55,25 @@ whose token has this API's `aud` and the realm role
 LeafLab `admin`. Under `GRPC_AUTH_MODE=none` the dev identity is not a service
 account, so import is refused; withdraw works with a LeafLab `admin` grant.
 
+### Release workflow settings
+
+After App Registry records a `leaflab/sensorboard` build,
+`.github/workflows/release-firmware.yml` asks the `dev` and `prod` LeafLab
+environments to import it, using `//leaflab/firmwareimport`. An environment
+missing any setting below is skipped with a warning on the run. `<ENV>` is
+`DEV` or `PROD`.
+
+| Name | Kind | Value |
+|------|------|-------|
+| `LEAFLAB_API_ADDRESS_<ENV>` | Repo variable | `leaflab-api` gRPC host:port reachable from GitHub runners; use `:443` for TLS |
+| `LEAFLAB_AUTH_TOKEN_URL_<ENV>` | Repo variable | Keycloak token endpoint of that environment's realm |
+| `LEAFLAB_FIRMWARE_PUBLISHER_CLIENT_SECRET_<ENV>` | Repo secret | Secret of Keycloak client `leaflab-firmware-publisher-<dev\|prod>` |
+
+Each client is confidential with service accounts only, holds the realm role
+`leaflab-firmware-publisher`, and has an audience mapper adding that
+`leaflab-api`'s `GRPC_OIDC_CLIENT_ID` to `aud`. The environment's `leaflab-api`
+must run with `GRPC_AUTH_MODE=oidc` and have import configured (above).
+
 ## What's authenticated (NFR2)
 
 Every RPC in `api.proto` requires a valid, correctly-audienced access token
