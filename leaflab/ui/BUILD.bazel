@@ -81,6 +81,7 @@ go_test(
         "handlers_needs_approval_test.go",
         "handlers_notebook_credentials_test.go",
         "handlers_regions_test.go",
+        "handlers_release_board_test.go",
         "handlers_rename_test.go",
         "handlers_sensors_test.go",
         "handlers_settings_test.go",
