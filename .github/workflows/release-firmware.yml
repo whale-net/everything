@@ -73,7 +73,17 @@ jobs:
   validate:
     name: Validate inputs
     runs-on: ubuntu-latest
+    outputs:
+      key_slot: ${{ steps.slot.outputs.key_slot }}
     steps:
+      # Repo variable only: the check before approval cannot read Environment variables.
+      - name: Resolve signing key slot
+        id: slot
+        env:
+          KEY_SLOT: ${{ vars.FIRMWARE_KEY_SLOT || '0' }}
+        run: |
+          [[ "$KEY_SLOT" == 0 || "$KEY_SLOT" == 1 ]] || { echo "::error::variable FIRMWARE_KEY_SLOT must be 0 or 1, got '$KEY_SLOT'"; exit 1; }
+          echo "key_slot=$KEY_SLOT" >> "$GITHUB_OUTPUT"
       - name: Validate
         env:
           APP: ${{ inputs.app }}
@@ -140,6 +150,16 @@ jobs:
         run: |
           [[ -n "$ROOTS_REGISTRY_BIN" ]] || { echo "::error::app-registry CLI was not built"; exit 1; }
           python3 -m tools.firmware.root_slots check-rotation --cli "$ROOTS_REGISTRY_BIN" --app "$APP" --build "$BUILD_NUMBER" --commit "$GIT_COMMIT"
+      - name: Require a signing key published releases trust
+        if: inputs.app == 'leaflab/sensorboard'
+        env:
+          APP: ${{ inputs.app }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          GIT_COMMIT: ${{ inputs.git_commit }}
+          KEY_SLOT: ${{ needs.validate.outputs.key_slot }}
+          ROOTS_REGISTRY_BIN: ${{ fromJSON(steps.cli.outputs.paths || '{}')['tools/app-registry'] }}
+        run: |
+          python3 -m tools.firmware.key_slots check-signer --cli "$ROOTS_REGISTRY_BIN" --app "$APP" --build "$BUILD_NUMBER" --commit "$GIT_COMMIT" --slot "$KEY_SLOT"
 
   # Reported before the Environment-bound sign job starts waiting.
   report-awaiting:
@@ -188,6 +208,12 @@ jobs:
         with:
           name: ${{ inputs.image_artifact }}
           path: unsigned
+      - name: Require one key slot setting
+        env:
+          KEY_SLOT: ${{ needs.validate.outputs.key_slot }}
+          ENVIRONMENT_KEY_SLOT: ${{ vars.FIRMWARE_KEY_SLOT }}
+        run: |
+          [[ -z "$ENVIRONMENT_KEY_SLOT" || "$ENVIRONMENT_KEY_SLOT" == "$KEY_SLOT" ]] || { echo "::error::FIRMWARE_KEY_SLOT is $ENVIRONMENT_KEY_SLOT on the firmware-signing Environment but $KEY_SLOT at repo level. Set it as a repo variable only."; exit 1; }
       # SIGN_COMMAND is an Environment variable naming the repo's signing
       # script; it reads the key from Environment secrets and writes
       # signed/image.bin plus signed/provenance.json
@@ -195,11 +221,12 @@ jobs:
       - name: Sign
         env:
           SIGN_COMMAND: ${{ vars.FIRMWARE_SIGN_COMMAND }}
-          SIGNING_KEY: ${{ secrets.FIRMWARE_SIGNING_KEY }}
+          # Only the selected slot's key; a missing secret yields empty, never the other key.
+          SIGNING_KEY: ${{ (needs.validate.outputs.key_slot == '0' && secrets.FIRMWARE_SIGNING_KEY) || (needs.validate.outputs.key_slot == '1' && secrets.FIRMWARE_SIGNING_KEY_SLOT_1) || '' }}
           BUILD_NUMBER: ${{ inputs.build_number }}
           HARDWARE_TARGET: ${{ inputs.hardware_target }}
           CHANNEL: prod
-          KEY_SLOT: ${{ vars.FIRMWARE_KEY_SLOT || '0' }}
+          KEY_SLOT: ${{ needs.validate.outputs.key_slot }}
         run: |
           mkdir -p signed
           "$SIGN_COMMAND" unsigned/image.bin signed/image.bin signed/provenance.json

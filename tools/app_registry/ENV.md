@@ -310,7 +310,7 @@ Presigned firmware URLs expire after 15 minutes (fixed, not configurable).
 No new registry environment variables. Firmware signing is configured in
 GitHub, not the registry (see DEPLOY.md "Firmware release: REQUIRED SETUP"):
 the `firmware-signing` Environment (required reviewers, secret
-`FIRMWARE_SIGNING_KEY`, variables `FIRMWARE_SIGN_COMMAND` and optional
+`FIRMWARE_SIGNING_KEY` and, for slot 1, `FIRMWARE_SIGNING_KEY_SLOT_1`; variables `FIRMWARE_SIGN_COMMAND` and optional repo-level
 `FIRMWARE_KEY_SLOT`), the repo variable `APP_REGISTRY_FIRMWARE_BUCKET` (unset: the validate job fails early with `storage_bucket is empty`), and the
 secret `APP_REGISTRY_FIRMWARE_PUBLISHER_CLIENT_SECRET`. A firmware release is
 started with `TriggerRelease`; prod waits for Environment approval. Build number

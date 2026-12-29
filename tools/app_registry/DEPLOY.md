@@ -594,8 +594,9 @@ only YAML validity and CLI invocations are tested.
 | `firmware-signing` | GitHub Environment | Protected, required reviewers; holds signing secrets |
 | `FIRMWARE_SIGN_COMMAND` | Environment variable | Set to `tools/firmware/ci_sign.py`. Run as `$CMD unsigned/image.bin signed/image.bin signed/provenance.json`; writes `{signature_digest, key_slot_id, trust_anchor_marker?}` |
 | `APP_REGISTRY_FIRMWARE_BUCKET` | Repo variable | CAS bucket release-v2 passes to the firmware workflow as `storage_bucket`. Must be set by a human: **Must equal the registry's `RELEASE_TOOLS_S3_BUCKET`**: `RecordFirmwareArtifact` rejects a differing `storage_bucket` with InvalidArgument (an empty one is derived from `RELEASE_TOOLS_S3_BUCKET`). Until it exists the firmware workflow's validate job fails early with `storage_bucket is empty: set the repo variable APP_REGISTRY_FIRMWARE_BUCKET` |
-| `FIRMWARE_KEY_SLOT` | Environment or repo variable | Prod key slot the secret corresponds to (`0` active, `1` rotation); defaults to `0` |
-| `FIRMWARE_SIGNING_KEY` | Environment secret | Key material, read only by the sign job |
+| `FIRMWARE_KEY_SLOT` | Repo variable | Prod key slot the next release is signed with (`0` or `1`, default `0`). Read before approval, so it must not differ on the Environment |
+| `FIRMWARE_SIGNING_KEY` | Environment secret | Private key of slot 0 (`firmware/network/keys/prod_slot_0.pem`), read only by the sign job |
+| `FIRMWARE_SIGNING_KEY_SLOT_1` | Environment secret | Private key of slot 1; only needed once releases are signed with it. The sign job receives only the selected slot's key, and `ci_sign.py` refuses a key that does not match the slot's public key |
 | `APP_REGISTRY_FIRMWARE_PUBLISHER_CLIENT_SECRET` | Repo/org secret | Secret of Keycloak client `app-registry-firmware-publisher-<dev\|prod>` |
 | `app-registry-firmware-publisher-<env>` | Keycloak client | See Clients table; short-lived tokens, no S3 keys |
 

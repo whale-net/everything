@@ -125,7 +125,7 @@ bazel run //leaflab/sensorboard:dev_ota -- --board leaflab-<mac>
 ```
 
 Prerequisites on the workstation:
-- Dev signing key (`bazel run //tools/firmware:sign_image -- keygen ~/.config/leaflab/dev_signing_key.pem`, or `--key` / `LEAFLAB_DEV_SIGNING_KEY`). Its public half must be the one compiled into `firmware/network/signing_keys.cc`.
+- Dev signing key (`bazel run //tools/firmware:sign_image -- keygen ~/.config/leaflab/dev_signing_key.pem`, or `--key` / `LEAFLAB_DEV_SIGNING_KEY`). Its public half must be the one in `firmware/network/keys/dev.pem`.
 - An API token: sign in to the LeafLab UI, open **API tokens**, create one, and copy it (shown once). Export it as `LEAFLAB_API_TOKEN` (CI sets the same variable from a secret). The token acts as you; the board must be owned by you.
 - `--env dev` (the default) calls `dev-api.leaflab.whalenet.dev:443` over TLS, with no port-forward, and sends `LEAFLAB_API_TOKEN` as the bearer. `--env local` calls `localhost:50051` without auth (a Tilt stack in `GRPC_AUTH_MODE=none`).
 - Overrides: `--api host:port` or `LEAFLAB_API_HOST` replaces the environment's host; `GRPC_AUTH_MODE` replaces its auth mode. A token is only accepted on `ListBoards`, `RequestDevUpload`, `QueueDevOffer`, `GetBoardFirmwareStatus` and `PushDeviceConfig`.
@@ -175,6 +175,22 @@ The build fails if both slots hold the same root, or if the two PEMs exceed the 
 7. Only once every board reports the new marker, move the servers to a chain under the new root. Retire the old root in a later release by replacing its slot.
 
 To try a root locally without committing it: `bazel build //leaflab/sensorboard:sensorboard_bin --config=esp32 --//firmware/network:root_slot_b=//path/to:test_root.pem`. The release workflow only sees the committed slot files, so don't change the defaults in `firmware/network/BUILD.bazel`.
+
+## Rotating the production signing key
+
+A board accepts a release signed by either production key: `firmware/network/keys/prod_slot_0.pem` or `prod_slot_1.pem`. A new key goes into the slot you are **not** signing with, ships in a release signed by the current key, and only then signs releases. The steps below assume slot 0 is current and slot 1 is the spare; swap them the next time.
+
+1. On the machine that will hold the key (never in the repo): `bazel run //tools/firmware:sign_image -- keygen /secure/path/prod_slot_1.pem`. It prints the public key. Keep an offline backup of the private key.
+2. Replace `firmware/network/keys/prod_slot_1.pem` with that public key. `bazel build //leaflab/sensorboard:sensorboard_provenance`: the `trust_anchor_marker` must differ from the previous release's.
+3. Merge, then deploy a `leaflab-api` built from that commit. It embeds both public keys and refuses to import releases signed by a key it was not built with.
+4. With repo variable `FIRMWARE_KEY_SLOT` still `0` (or unset), release `leaflab/sensorboard` and promote it. Its new marker makes each board show **Needs approval to keep working**.
+5. Owners approve the release on the board page. Confirm each board reports the new build and marker. A board that has not installed it will reject every later release.
+6. Add the private key as secret `FIRMWARE_SIGNING_KEY_SLOT_1` on the `firmware-signing` Environment (`gh secret set FIRMWARE_SIGNING_KEY_SLOT_1 --env firmware-signing < /secure/path/prod_slot_1.pem`), set the repo variable `FIRMWARE_KEY_SLOT` to `1`, and release as usual.
+7. Confirm the board installs that release. The old key stays trusted until a later rotation replaces its slot.
+
+The release workflow fails before approval if the newest build ever promoted to prod, or the previous recorded build, does not trust the selected slot's key; and at signing if the secret does not match the slot's public key.
+
+For a local build with a throwaway key: `--//firmware/network:prod_key_slot_1=//path/to:test_pub.pem`. Release builds use only the committed files.
 
 ---
 

@@ -2,6 +2,7 @@
 """The OTA signing key slots: generate signing_keys.cc from the slot files.
 
   key_slots.py gen PROD_0.pem PROD_1.pem DEV.pem OUT.cc
+  key_slots.py check-signer --cli APP_REGISTRY --app DOMAIN/NAME --build N --commit SHA --slot S
 
 A slot file holds exactly one ECDSA P-256 public key PEM, or nothing at all
 for an unprovisioned production slot. Private keys never belong in the repo.
@@ -9,8 +10,16 @@ for an unprovisioned production slot. Private keys never belong in the repo.
 
 import argparse
 import base64
+import json
 import re
 import sys
+
+from tools.firmware import root_slots as rs
+from tools.firmware import trust_anchor_marker as tam
+
+SLOT_PATHS = ("firmware/network/keys/prod_slot_0.pem", "firmware/network/keys/prod_slot_1.pem")
+# Where releases built before the slot files kept the keys (prod slots first).
+LEGACY_PATH = "firmware/network/signing_keys.cc"
 
 _PEM = re.compile(
     r"\A-----BEGIN PUBLIC KEY-----\n((?:[A-Za-z0-9+/=]+\n)+)-----END PUBLIC KEY-----\n\n*\Z")
@@ -73,6 +82,52 @@ const char* SigningKey(size_t slot) {
 """ % (_literal("kProdKey0", prod[0]), _literal("kProdKey1", prod[1]), _literal("kDevKey", dev_pem))
 
 
+def keys_at(commit):
+    """Production key PEMs by slot ("" if unprovisioned) of the build from `commit`."""
+    if rs._run(["git", "cat-file", "-e", commit + "^{commit}"]).returncode != 0:
+        rs._must(["git", "fetch", "--depth=1", "origin", commit])
+
+    def has(path):
+        return rs._run(["git", "cat-file", "-e", "%s:%s" % (commit, path)]).returncode == 0
+
+    def show(path):
+        return rs._must(["git", "show", "%s:%s" % (commit, path)])
+
+    if all(has(p) for p in SLOT_PATHS):
+        return [parse_slot(show(p)) for p in SLOT_PATHS]
+    if has(LEGACY_PATH):
+        keys = tam.roots_from_cc(show(LEGACY_PATH))
+        if len(keys) < len(SLOT_PATHS):
+            raise RuntimeError("cannot read the key slots in %s at %s" % (LEGACY_PATH, commit))
+        return keys[:len(SLOT_PATHS)]
+    return []
+
+
+def check_signer(cli, app, build, commit, slot):
+    """Fail unless boards running the reference releases accept this slot's key."""
+    current = keys_at(commit)
+    if not current or not current[slot]:
+        raise RuntimeError("commit %s has no key in production slot %d; it cannot be signed with it"
+                           % (commit, slot))
+    signer = current[slot]
+    refs = rs.reference_builds(cli, app, build)
+    if not refs:
+        print("no earlier release of %s; no board to satisfy" % app)
+    for ref in refs:
+        rec = json.loads(rs._must([cli, "firmware", "get", "--owner", app, "--build-number", str(ref)]))
+        ref_commit = rec["firmware"]["gitCommit"]
+        trusted = [k for k in keys_at(ref_commit) if k]
+        if not trusted:
+            print("build %d (%s) pinned no keys; skipped" % (ref, ref_commit))
+        elif signer not in trusted:
+            raise RuntimeError(
+                "boards on build %d (%s) do not trust the slot %d key and would reject this release. "
+                "Sign with a key they trust; a new key must first ship, and be promoted, in a release "
+                "signed by the current one." % (ref, ref_commit, slot))
+        else:
+            print("build %d (%s): trusts the slot %d key" % (ref, ref_commit, slot))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -81,13 +136,22 @@ def main(argv=None):
     g.add_argument("prod_1")
     g.add_argument("dev")
     g.add_argument("out")
+    c = sub.add_parser("check-signer")
+    c.add_argument("--cli", required=True)
+    c.add_argument("--app", required=True)
+    c.add_argument("--build", type=int, required=True)
+    c.add_argument("--commit", required=True, help="commit the release is built from")
+    c.add_argument("--slot", type=int, choices=range(len(SLOT_PATHS)), required=True)
     a = p.parse_args(argv)
     try:
-        with open(a.prod_0) as f0, open(a.prod_1) as f1, open(a.dev) as f2:
-            text = generate(f0.read(), f1.read(), f2.read())
-        with open(a.out, "w") as f:
-            f.write(text)
-    except (ValueError, OSError) as e:
+        if a.cmd == "gen":
+            with open(a.prod_0) as f0, open(a.prod_1) as f1, open(a.dev) as f2:
+                text = generate(f0.read(), f1.read(), f2.read())
+            with open(a.out, "w") as f:
+                f.write(text)
+        else:
+            check_signer(a.cli, a.app, a.build, a.commit, a.slot)
+    except (ValueError, KeyError, RuntimeError, OSError) as e:
         sys.exit("key_slots: %s" % e)
 
 

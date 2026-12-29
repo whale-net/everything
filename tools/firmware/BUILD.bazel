@@ -112,8 +112,9 @@ py_test(
 # Signing key slot generator.
 py_binary(
     name = "key_slots",
-    srcs = ["key_slots.py"],
+    srcs = ["key_slots.py", "root_slots.py"],
     main = "key_slots.py",
+    deps = [":trust_anchor_marker_lib"],
 )
 
 # OTA envelope signer; dev private key stays on the operator workstation.
@@ -139,7 +140,11 @@ py_library(
 py_library(
     name = "ci_sign_lib",
     srcs = ["ci_sign.py"],
-    data = ["sign_image.py"],
+    data = [
+        "sign_image.py",
+        "//firmware/network/keys:prod_slot_0.pem",
+        "//firmware/network/keys:prod_slot_1.pem",
+    ],
 )
 
 py_test(
