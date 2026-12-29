@@ -416,6 +416,51 @@ go_test(
     ],
 )
 
+# Hand-made credentials over real Postgres: the page and self-serve API mint
+# only URL-bound 30-day credentials, a refused creation stores nothing, and an
+# unbound credential from before still works on its mount. Reuses the URL-bound
+# world from mcp_url_sign_in_integration_test.go, and runs only its
+# TestHandMade cases. Needs a Docker daemon, so it is not part of `bazel test //...`:
+#   bazel test //krill/ui:handmade_credential_integration_test --test_output=all
+go_test(
+    name = "handmade_credential_integration_test",
+    size = "large",
+    srcs = [
+        "handmade_credential_integration_test.go",
+        "mcp_url_sign_in_integration_test.go",
+    ],
+    args = ["-test.run=^TestHandMade"],
+    embed = [":ui_lib"],
+    gotags = ["integration"],
+    tags = [
+        "external",
+        "integration",
+        "manual",
+        "no-cache",
+        "no-sandbox",
+        "requires-network",
+    ],
+    deps = [
+        "//krill/api/authdoor",
+        "//krill/mcp/server",
+        "//krill/mcp/tools",
+        "//krill/mcpurl",
+        "//krill/migrate/schema",
+        "//krill/slice",
+        "//krill/store",
+        "//krill/work",
+        "//libs/go/auth",
+        "//libs/go/dbtest",
+        "//libs/go/htmxauth",
+        "//libs/go/mcpobs",
+        "//libs/go/migrate",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_jackc_pgx_v5//stdlib",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
 # Sign-in, minting and the credentials page over real Postgres: how each
 # credential's origin is recorded, that sign-in issues no URL-bound token, and
 # that ui works when it starts before the bound-credential migration. Needs a

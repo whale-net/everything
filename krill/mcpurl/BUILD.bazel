@@ -12,7 +12,10 @@ go_library(
 
 go_test(
     name = "mcpurl_test",
-    srcs = ["mcpurl_test.go"],
+    srcs = [
+        "filter_for_test.go",
+        "mcpurl_test.go",
+    ],
     embed = [":mcpurl"],
     deps = [
         "@com_github_stretchr_testify//assert",
