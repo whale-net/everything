@@ -81,6 +81,17 @@ func (c *LeafLabClient) QueryReadings(ctx context.Context, req *leaflabapipb.Que
 	return resp, nil
 }
 
+// ExportReadings opens a server-streaming ExportReadings RPC on leaflab-api.
+// The error is returned wrapped with %w so callers can inspect the underlying
+// gRPC status via status.FromError(err).
+func (c *LeafLabClient) ExportReadings(ctx context.Context, req *leaflabapipb.ExportReadingsRequest) (leaflabapipb.LeafLabAPI_ExportReadingsClient, error) {
+	stream, err := c.api.ExportReadings(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to start readings export: %w", err)
+	}
+	return stream, nil
+}
+
 // RenameBoard renames a board the calling user owns (FR3).
 func (c *LeafLabClient) RenameBoard(ctx context.Context, boardID int64, name string) (*leaflabapipb.RenameBoardResponse, error) {
 	resp, err := c.api.RenameBoard(ctx, &leaflabapipb.RenameBoardRequest{BoardId: boardID, Name: name})

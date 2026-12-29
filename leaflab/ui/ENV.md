@@ -15,6 +15,7 @@
 | `PG_DATABASE_URL` | `""` | PostgreSQL connection string, e.g. `postgres://user:pass@host:5432/leaflab?sslmode=disable`. **Always required** (NFR3) — leaflab-ui hard-fails at startup without it, naming DB-backed sessions as the reason; it never falls back to cookie-only sessions the way `manmanv2/ui` does. Backs both `libs/go/htmxauth`'s session store (`ui_sessions` table, migration 014) and the `leaflab_user` upsert (FR2, migration 013). |
 | `LEAFLAB_API_URL` | `leaflab-api:50051` | `leaflab-api`'s gRPC address. |
 | `GRPC_AUTH_MODE` | `none` | `none` or `oidc` — see `libs/go/grpcauth`. Controls whether the signed-in user's access token is attached to outgoing `leaflab-api` calls. |
+| `GRPC_OIDC_CLIENT_ID` | `GRANT_OIDC_CLIENT_ID` | Optional expected OIDC audience (`aud`) when verifying the read-only grant-client JWT exchanged for `GET /api/v1/export`. |
 | `GRANT_OIDC_CLIENT_ID` | `""` | Optional dedicated Keycloak client ID for the agent offline-grant consent flow (`libs/go/grpcauth/grantflow`). Falls back to `GRANT_CLIENT_ID`. |
 | `GRANT_OIDC_CLIENT_SECRET` | `""` | Client secret for `GRANT_OIDC_CLIENT_ID`. Falls back to `GRANT_CLIENT_SECRET`. |
 | `GRANT_REDIRECT_URI` | `""` | Allow-listed redirect URI for the grant consent callback (e.g. `https://<host>/agents/consent/callback`). |
@@ -54,3 +55,35 @@ environments is that **no deployed configuration enables `AUTH_MODE=none`**.
 Standard `libs/go/logging` environment auto-detection also applies
 (`APP_NAME`, `APP_DOMAIN`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_*_DISABLED`,
 etc.) — see that package's doc comment for the full list.
+
+## Public export endpoint (`GET /api/v1/export`)
+
+`GET /api/v1/export` is exposed outside browser session middleware so scripts
+and notebooks can download raw readings over HTTPS with a single request:
+
+- **Auth:** `Authorization: Bearer <token>` header only. URL query credentials
+  (`token`, `access_token`, `api_key`, `key`, `authorization`), missing or
+  invalid credentials, missing origins, and agent (`sign_in`) credentials are
+  refused. Only `named` and `self_serve` credential origins are accepted.
+- **Token exchange:** Verified credentials are exchanged via `grantflow` for a
+  read-only grant-client JWT forwarded to `leaflab-api.ExportReadings`.
+- **Audit:** Refused auth and parameter requests are recorded in
+  `leaflab_export_audit` with unknown fields left `NULL`; raw credentials are
+  never persisted.
+- **Query parameters:**
+  - `format` (required): `csv` or `parquet`
+  - Filters (at least one required; repeatable or comma-separated): `sensor_id`,
+    `region_id`, `board_id`, `sensor_type`
+  - Window (mutually exclusive): `period` (`today`, `yesterday`, `this_week`,
+    `last_week`, `this_month`, `last_month`) **or** both `from` and `to`
+    (RFC3339 or Unix seconds)
+  - `time_zone` (optional): IANA time zone name
+- **Response headers:** `Content-Type` (`text/csv` or
+  `application/vnd.apache.parquet`), `Content-Disposition`, `Cache-Control:
+  no-store`, `X-Export-Range-Start`, `X-Export-Range-End`, and
+  `X-Export-Time-Zone`.
+- **Error handling:** gRPC `ResourceExhausted` maps to HTTP `429 Too Many
+  Requests` with `Retry-After: 5`; `InvalidArgument` maps to `400`; `NotFound`
+  maps to `404`. Mid-stream errors after headers are sent abort the HTTP
+  response (`http.ErrAbortHandler`) so clients never mistake a truncated
+  download for a clean EOF.
