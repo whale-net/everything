@@ -1,6 +1,9 @@
 package cmd
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestIsTransientBazelError(t *testing.T) {
 	cases := []struct {
@@ -26,5 +29,24 @@ func TestIsTransientBazelError(t *testing.T) {
 				t.Errorf("isTransientBazelError(%q) = %v, want %v", tc.err, got, tc.want)
 			}
 		})
+	}
+}
+
+type recordingBazelRunner struct{ got [][]string }
+
+func (r *recordingBazelRunner) Run(args ...string) (string, error) {
+	r.got = append(r.got, args)
+	return "", nil
+}
+
+func TestConfigBazelRunnerInsertsConfigAfterSubcommand(t *testing.T) {
+	rec := &recordingBazelRunner{}
+	r := &configBazelRunner{inner: rec, config: "ci"}
+	if _, err := r.Run("query", "//...", "--output=label"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"query", "--config=ci", "//...", "--output=label"}
+	if strings.Join(rec.got[0], " ") != strings.Join(want, " ") {
+		t.Fatalf("got %v, want %v", rec.got[0], want)
 	}
 }
