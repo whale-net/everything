@@ -193,6 +193,7 @@ go_test(
         "region_lifecycle_integration_test.go",
         "enrolment_integration_test.go",
         "firmware_integration_test.go",
+        "firmware_release_integration_test.go",
         "region_tree_integration_test.go",
         "repository_integration_test.go",
         "testdb_integration_test.go",
