@@ -419,6 +419,18 @@ py_test(
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )
 
+# Ping group membership: join/leave/add/remove DAL and handlers (SQLite-backed)
+py_test(
+    name = "test_ping_membership",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_membership_dal.py",
+        "ping/test_ping_membership_handler.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
 # Slack reaction migration: chains after the control-plane head, round-trips.
 py_test(
     name = "test_slack_reaction_migration",
