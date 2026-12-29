@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"testing"
@@ -12,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -80,6 +83,7 @@ func TestQuerySensors_CurrentNameFallbackAndUnknownOmitted(t *testing.T) {
 	assert.Equal(t, querySensor{
 		SensorID:   renamedID,
 		BoardID:    boardID,
+		BoardName:  "qr-board-1",
 		Name:       "current-name",
 		SensorType: "temperature",
 		Unit:       "degC",
@@ -87,6 +91,7 @@ func TestQuerySensors_CurrentNameFallbackAndUnknownOmitted(t *testing.T) {
 	assert.Equal(t, querySensor{
 		SensorID:   fallbackID,
 		BoardID:    boardID,
+		BoardName:  "qr-board-1",
 		Name:       "raw-fallback",
 		SensorType: "humidity",
 		Unit:       "pct",
@@ -778,4 +783,112 @@ func TestQueryReadings_WholePeriod_SkewedFixtureAndEmpty(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, emptyAvgResp.KeptApart)
 	assert.Empty(t, emptyAvgResp.Series)
+}
+
+func TestQueryReadings_SeriesIdentityAndReadingLocations(t *testing.T) {
+	ctx := context.Background()
+	pool := newLeafLabTestPool(t)
+	repo := NewRepository(pool)
+	srv := NewLeafLabAPIServer(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	from := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(2 * time.Hour)
+
+	rRoot := insertQueryRegion(t, ctx, pool, "loc-root")
+	rB := insertQueryRegion(t, ctx, pool, "loc-B")
+	rA := insertQueryRegion(t, ctx, pool, "loc-A")
+	_, err := pool.Exec(ctx, `UPDATE region SET parent_region_id = $1 WHERE region_id = $2`, rRoot, rA)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `UPDATE region SET parent_region_id = $1 WHERE region_id = $2`, rRoot, rB)
+	require.NoError(t, err)
+
+	bID, sMoved := insertQuerySensorFixture(t, ctx, pool, "qr-loc-board", "moved-probe", "temperature", "degC")
+	_, sUnplaced := insertQuerySensorFixture(t, ctx, pool, "qr-loc-board", "unplaced-probe", "temperature", "degC")
+	_, err = pool.Exec(ctx, `UPDATE board SET name = $1 WHERE board_id = $2`, "Bench Board", bID)
+	require.NoError(t, err)
+	// Current placement is rB, but earlier readings were taken in rA.
+	_, err = pool.Exec(ctx, `UPDATE sensor SET region_id = $1 WHERE sensor_id = $2`, rB, sMoved)
+	require.NoError(t, err)
+
+	insertQueryReadingInRegion(t, ctx, pool, sMoved, &rA, from.Add(10*time.Minute), 18.0, true)
+	insertQueryReadingInRegion(t, ctx, pool, sMoved, &rB, from.Add(70*time.Minute), 22.0, true)
+	insertQueryReadingInRegion(t, ctx, pool, sUnplaced, nil, from.Add(15*time.Minute), 19.0, true)
+
+	// Query filtered to rA only: moved sensor must retain rA's path (not current rB).
+	respA, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{RegionIds: []int64{rA}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	require.Len(t, respA.Series, 1)
+	assert.Equal(t, "moved-probe", respA.Series[0].SensorName)
+	assert.Equal(t, "Bench Board", respA.Series[0].BoardName)
+	assert.Equal(t, []string{"loc-root / loc-A"}, respA.Series[0].LocationPaths)
+
+	// Unfiltered query over full range: moved sensor lists both distinct paths sorted; unplaced is empty.
+	respAll, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{SensorIds: []int64{sMoved, sUnplaced}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	require.Len(t, respAll.Series, 2)
+	byID := map[int64]*pb.ReadingSeries{}
+	for _, s := range respAll.Series {
+		byID[s.SensorId] = s
+	}
+	assert.Equal(t, []string{"loc-root / loc-A", "loc-root / loc-B"}, byID[sMoved].LocationPaths)
+	assert.Empty(t, byID[sUnplaced].LocationPaths)
+}
+
+func TestQueryReadings_SeriesPaging_IntegrationOverMaxSeries(t *testing.T) {
+	ctx := context.Background()
+	pool := newLeafLabTestPool(t)
+	repo := NewRepository(pool)
+	srv := NewLeafLabAPIServer(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	from := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+	total := maxSeries + 5
+
+	var bID int64
+	for i := 1; i <= total; i++ {
+		id, sID := insertQuerySensorFixture(t, ctx, pool, "qr-page-board", fmt.Sprintf("p-%03d", i), "temperature", "degC")
+		bID = id
+		insertQueryReading(t, ctx, pool, sID, from.Add(time.Minute), float64(i), true)
+	}
+
+	// Unpaged request > maxSeries must still fail.
+	_, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{BoardIds: []int64{bID}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+
+	// Paged walk returns every sensor exactly once.
+	seen := make(map[int64]bool, total)
+	token := ""
+	for {
+		resp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+			Filter:    &pb.ReadingFilter{BoardIds: []int64{bID}},
+			From:      timestamppb.New(from),
+			To:        timestamppb.New(to),
+			PageSize:  40,
+			PageToken: token,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, uint32(total), resp.TotalSeriesCount)
+		for _, s := range resp.Series {
+			assert.False(t, seen[s.SensorId])
+			seen[s.SensorId] = true
+		}
+		if resp.NextPageToken == "" {
+			break
+		}
+		token = resp.NextPageToken
+	}
+	assert.Len(t, seen, total)
 }
