@@ -57,7 +57,7 @@ templ boardHistoryTab(page BoardPageData) {
 			} else if len(page.History.GetReleases()) == 0 {
 				<p class="p-4 text-base-content/70">No releases have been published for this board's hardware.</p>
 			} else {
-				<ul class="divide-y divide-base-300">
+				<ul>
 					{{ primary := primaryReleaseID(page) }}
 					for _, entry := range page.History.GetReleases() {
 						@releaseRow(page, entry, entry.GetRelease().GetReleaseId() == primary)
@@ -70,7 +70,7 @@ templ boardHistoryTab(page BoardPageData) {
 
 templ releaseRow(page BoardPageData, entry *leaflabapipb.BoardFirmwareHistoryEntry, primary bool) {
 	{{ release := entry.GetRelease() }}
-	<li id={ fmt.Sprintf("release-%d", release.GetBuildNumber()) } class="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+	<li id={ fmt.Sprintf("release-%d", release.GetBuildNumber()) } class="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 px-4 py-3 last:border-b-0">
 		<div class="text-sm">
 			<div class="flex flex-wrap items-center gap-2">
 				<span class="font-medium">{ fmt.Sprintf("Build %d", release.GetBuildNumber()) }</span>

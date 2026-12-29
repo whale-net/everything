@@ -199,7 +199,7 @@ templ boardOverviewTab(page BoardPageData) {
 					</p>
 				}
 			</div>
-			<ul class="divide-y divide-base-300">
+			<ul>
 				for _, sensor := range page.Detail.GetSensors() {
 					@sensorSummary(page.Detail.GetBoardId(), page.Detail.GetDeviceId(), sensor, page.Figures, page.FiguresErr)
 				}
@@ -209,7 +209,7 @@ templ boardOverviewTab(page BoardPageData) {
 }
 
 templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorDetail, figures *leaflabapipb.QueryReadingsResponse, figuresErr error) {
-	<li class="grid gap-3 p-4 lg:grid-cols-[minmax(0,1fr)_11rem_minmax(0,2fr)_auto] lg:items-center">
+	<li class="grid gap-3 border-b border-base-300 p-4 last:border-b-0 lg:grid-cols-[minmax(0,1fr)_11rem_minmax(0,2fr)_auto] lg:items-center">
 		<div class="min-w-0">
 			<h3 class="font-medium break-words">{ sensor.GetSensorName() }</h3>
 			<p class="text-sm text-base-content/70">{ sensor.GetSensorTypeName() }</p>
@@ -218,7 +218,7 @@ templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorD
 			}
 			@htmxui.Badge(boardStateLabel(sensor.GetReportingState()), boardStateVariant(sensor.GetReportingState()), htmxui.BadgeSizeSM, true, nil)
 		</div>
-		<div class="text-xl font-semibold">
+		<div class="text-lg">
 			@sensorReadingCell(sensor)
 		</div>
 		<div>
@@ -480,8 +480,6 @@ templ sensorsTable(boardID int64, deviceID string, ownedByCaller bool, sensors [
 					<th>Sensor</th>
 					<th>Type</th>
 					<th>Region</th>
-					<th>State</th>
-					<th>Latest Reading</th>
 					<th></th>
 				</tr>
 			</thead>
@@ -532,8 +530,6 @@ templ SensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaf
 		</td>
 		<td>{ sensor.GetSensorTypeName() }</td>
 		<td>@sensorRegionCell(boardID, ownedByCaller, sensor, allRegions, placementErr)</td>
-		<td>@htmxui.Badge(boardStateLabel(sensor.GetReportingState()), boardStateVariant(sensor.GetReportingState()), htmxui.BadgeSizeSM, true, nil)</td>
-		<td>@sensorReadingCell(sensor)</td>
 		<td class="text-right">
 			<a href={ templ.URL(sensorHistoryHref(boardID, deviceID, sensor)) } class="btn btn-ghost btn-sm">History</a>
 		</td>
@@ -594,7 +590,7 @@ templ placeSensorForm(boardID int64, sensor *leaflabapipb.SensorDetail, allRegio
 		class="flex items-center gap-1"
 	>
 		<input type="hidden" name="board_id" value={ fmt.Sprintf("%d", boardID) }/>
-		<select name="region_id" class="select select-bordered select-sm">
+		<select name="region_id" class="select select-bordered select-sm w-40">
 			for _, n := range allRegions {
 				if sensor.RegionId != nil && n.GetRegionId() == *sensor.RegionId {
 					<option value={ fmt.Sprintf("%d", n.GetRegionId()) } selected>{ n.GetName() }</option>
@@ -655,7 +651,7 @@ func sensorHistoryHref(boardID int64, deviceID string, sensor *leaflabapipb.Sens
 // valid == false is still shown -- FR7 forbids blanking it or falling back
 // to the previous valid reading -- with an added "Invalid" badge; this is
 // orthogonal to reporting_state, so a one-minute-old invalid reading still
-// shows the "Reporting" badge in the State column next to it.
+// shows the sensor as "Reporting".
 templ sensorReadingCell(sensor *leaflabapipb.SensorDetail) {
 	if sensor.GetLatestReading() == nil {
 		<span class="text-base-content/40">—</span>
