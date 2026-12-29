@@ -164,7 +164,7 @@ To verify, watch the serial log for `Rotate: credential replaced`, then check th
 
 A board trusts exactly two TLS roots, one per slot file: `firmware/network/roots/slot_a.pem` and `slot_b.pem`. Each is a `Name: <label>` line followed by one PEM certificate. One release replaces one slot, over the air.
 
-The build fails if both slots hold the same root, or if the two PEMs exceed the firmware's 4096-byte buffer (today's pair leaves about 270 bytes spare, so replacing a root with a larger one can fail). The release workflow's `Check root rotation` job fails, before approval is asked for, unless one of the two roots is also in the build promoted to prod and in the previous recorded build.
+The build fails if both slots hold the same root, or if the two PEMs exceed the firmware's 4096-byte buffer (today's pair leaves about 270 bytes spare, so replacing a root with a larger one can fail). The release workflow's `Check root rotation` job fails, before approval is asked for, unless the released commit keeps a root of both the newest build ever promoted to prod and the previous recorded build.
 
 1. Find which slot the broker and device-api certificates chain to today and **keep that one**: `openssl s_client -connect <host>:<port> -showcerts`. No check can tell this; replacing the root in use takes boards offline.
 2. Overwrite only the other slot file with the new root, and set its `Name:` line.

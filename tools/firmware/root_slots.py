@@ -2,7 +2,7 @@
 """The two trusted TLS root slots: generate trust_anchors.cc, guard rotations.
 
   root_slots.py gen SLOT_A.pem SLOT_B.pem OUT.cc
-  root_slots.py check-rotation --cli APP_REGISTRY --app DOMAIN/NAME --build N
+  root_slots.py check-rotation --cli APP_REGISTRY --app DOMAIN/NAME --build N --commit SHA
 
 A slot file is a "Name: <label>" line followed by exactly one PEM certificate.
 """
@@ -96,22 +96,31 @@ def _must(args):
     return r.stdout
 
 
+def parse_list(text):
+    """{build: [environments]} from `firmware list`; any unknown layout is an error."""
+    lines = [l for l in text.splitlines() if l.strip()]
+    header = lines[0] if lines else ""
+    if not re.match(r"BUILD +VERSION +PROMOTED TO +NOTES *$", header):
+        raise RuntimeError("unrecognised output from firmware list: %r" % text[:200])
+    version, envs, notes = (header.index(c) for c in ("VERSION", "PROMOTED TO", "NOTES"))
+    rows = {}
+    for line in lines[1:]:
+        build, promoted = line[:version].strip(), line[envs:notes].strip()
+        if not build.isdigit() or not re.match(r"(-|[\w-]+(,[\w-]+)*)$", promoted):
+            raise RuntimeError("unrecognised row from firmware list: %r" % line)
+        rows[int(build)] = [] if promoted == "-" else promoted.split(",")
+    return rows
+
+
 def reference_builds(cli, app, build):
-    """Build numbers a rotation must overlap: prod-promoted and previous recorded."""
-    refs = set()
-    r = _run([cli, "firmware", "latest", app, "--env", "prod"])
-    if r.returncode == 0:
-        m = re.search(r"^build:\s*(\d+)$", r.stdout, re.M)
-        if not m:
-            raise RuntimeError("unexpected output from firmware latest: %r" % r.stdout)
-        refs.add(int(m.group(1)))
-    elif "no firmware promoted" not in r.stderr:
-        raise RuntimeError("firmware latest failed: %s" % r.stderr.strip())
-    listed = _must([cli, "firmware", "list", app]).splitlines()
-    earlier = [int(f[0]) for f in (l.split() for l in listed) if f and f[0].isdigit() and int(f[0]) < build]
-    if earlier:
-        refs.add(max(earlier))
-    return sorted(refs)
+    """Builds a rotation must overlap: newest ever promoted to prod, and the previous one.
+
+    Anti-rollback keeps boards on the newest promoted build even after prod rolls back.
+    """
+    rows = parse_list(_must([cli, "firmware", "list", app]))
+    promoted = [b for b, envs in rows.items() if "prod" in envs and b != build]
+    earlier = [b for b in rows if b < build]
+    return sorted({max(found) for found in (promoted, earlier) if found})
 
 
 def roots_at(commit):
@@ -132,12 +141,11 @@ def roots_at(commit):
     return set()
 
 
-def check_rotation(cli, app, build):
-    """Fail unless the current slots keep a root of every reference release."""
-    current = set()
-    for p in SLOT_PATHS:
-        with open(p) as f:
-            current.add(cert_id(parse_slot(f.read())[1]))
+def check_rotation(cli, app, build, commit):
+    """Fail unless the roots at `commit` keep a root of every reference release."""
+    current = roots_at(commit)
+    if not current:
+        raise RuntimeError("commit %s pins no trusted roots; it cannot be released" % commit)
     refs = reference_builds(cli, app, build)
     if not refs:
         print("no earlier release of %s; nothing to overlap" % app)
@@ -166,6 +174,7 @@ def main(argv=None):
     c.add_argument("--cli", required=True)
     c.add_argument("--app", required=True)
     c.add_argument("--build", type=int, required=True)
+    c.add_argument("--commit", required=True, help="commit the release is built from")
     a = p.parse_args(argv)
     try:
         if a.cmd == "gen":
@@ -174,7 +183,7 @@ def main(argv=None):
             with open(a.out, "w") as f:
                 f.write(text)
         else:
-            check_rotation(a.cli, a.app, a.build)
+            check_rotation(a.cli, a.app, a.build, a.commit)
     except (ValueError, KeyError, RuntimeError, OSError) as e:
         sys.exit("root_slots: %s" % e)
 

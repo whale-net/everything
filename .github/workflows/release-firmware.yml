@@ -100,14 +100,28 @@ jobs:
     needs: validate
     runs-on: ubuntu-latest
     steps:
+      # The workflow's own ref, not git_commit: the check and the CLI must be
+      # current even when an older commit is being released.
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.git_commit }}
-      - uses: actions/download-artifact@v8
+      - name: Setup Build Environment
         if: inputs.app == 'leaflab/sensorboard'
+        uses: ./.github/actions/setup-build-env
         with:
-          name: ${{ inputs.app_registry_cli_artifact }}
-          path: release-tools-bin
+          cache-suffix: 'release-tools'
+          bazel-remote-cache-url: ${{ secrets.BAZEL_REMOTE_CACHE_URL || vars.BAZEL_REMOTE_CACHE_URL }}
+          bazel-remote-cache-user: ${{ secrets.BAZEL_REMOTE_CACHE_USER || vars.BAZEL_REMOTE_CACHE_USER }}
+          bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD || vars.BAZEL_REMOTE_CACHE_PASSWORD }}
+          bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
+      # Built from source: the published CLI can lag the output the check reads.
+      - name: Build app-registry CLI
+        id: cli
+        if: inputs.app == 'leaflab/sensorboard'
+        uses: ./.github/actions/download-release-tools
+        with:
+          binaries: |
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
+          source: source
       - name: Export registry auth
         if: inputs.app == 'leaflab/sensorboard'
         uses: ./.github/actions/app-registry-auth
@@ -121,9 +135,11 @@ jobs:
         env:
           APP: ${{ inputs.app }}
           BUILD_NUMBER: ${{ inputs.build_number }}
+          GIT_COMMIT: ${{ inputs.git_commit }}
+          ROOTS_REGISTRY_BIN: ${{ fromJSON(steps.cli.outputs.paths || '{}')['tools/app-registry'] }}
         run: |
-          chmod +x release-tools-bin/tools/app-registry
-          python3 -m tools.firmware.root_slots check-rotation --cli "$PWD/release-tools-bin/tools/app-registry" --app "$APP" --build "$BUILD_NUMBER"
+          [[ -n "$ROOTS_REGISTRY_BIN" ]] || { echo "::error::app-registry CLI was not built"; exit 1; }
+          python3 -m tools.firmware.root_slots check-rotation --cli "$ROOTS_REGISTRY_BIN" --app "$APP" --build "$BUILD_NUMBER" --commit "$GIT_COMMIT"
 
   # Reported before the Environment-bound sign job starts waiting.
   report-awaiting:

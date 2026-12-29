@@ -3,6 +3,7 @@
 import base64
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -60,16 +61,18 @@ FAKE_CLI = """#!%s
 import json, sys
 cmd = sys.argv[2]
 state = json.load(open(sys.argv[0] + ".json"))
-if cmd == "latest":
+if cmd == "list":
     if state.get("broken"):
         sys.exit("Error: connection refused")
-    if state["promoted"] is None:
-        sys.exit("Error: no firmware promoted to prod for x")
-    print("build:   %%d\\nversion: v\\nsha256:  s" %% state["promoted"])
-elif cmd == "list":
+    if state.get("listing") is not None:
+        print(state["listing"])
+        sys.exit()
     print("BUILD  VERSION  PROMOTED TO  NOTES")
     for b in state["commits"]:
-        print("%%s  v  -  built, not promoted" %% b)
+        envs = "dev,prod" if int(b) == state["promoted"] else "-"
+        print("%%-7s%%-9s%%-13s%%s" %% (b, "v0.0." + b, envs, "" if envs != "-" else "built, not promoted"))
+elif cmd != "get":
+    sys.exit("unknown command " + cmd)
 else:
     build = sys.argv[sys.argv.index("--build-number") + 1]
     print(json.dumps({"firmware": {"gitCommit": state["commits"][build]}}))
@@ -109,13 +112,14 @@ class RotationTest(unittest.TestCase):
         self._slots(a, b)
         return self._commit()
 
-    def _check(self, commits, promoted, build=10, **extra):
-        import json
+    def _check(self, commits, promoted, build=10, commit=None, **extra):
+        """Release the working tree (or `commit`) as `build` against `commits`."""
+        commit = commit or self._commit()
         with open(self.cli + ".json", "w") as f:
             json.dump(dict(commits=commits, promoted=promoted, **extra), f)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            rs.check_rotation(self.cli, "leaflab/sensorboard", build)
+            rs.check_rotation(self.cli, "leaflab/sensorboard", build, commit)
         return out.getvalue()
 
     def test_one_slot_replaced_passes(self):
@@ -165,6 +169,32 @@ class RotationTest(unittest.TestCase):
         self._slots("new1", "new2")
         with self.assertRaisesRegex(RuntimeError, "replaces both slots"):
             self._check({"3": c}, 3)
+
+    def test_checks_the_released_commit_not_the_checkout(self):
+        published = self._published("x1", "yr")
+        bad = self._published("new1", "new2")
+        self._slots("x1", "yr")
+        with self.assertRaisesRegex(RuntimeError, "replaces both slots"):
+            self._check({"3": published}, 3, commit=bad)
+
+    def test_commit_without_pinned_roots_is_refused(self):
+        empty = self._commit()
+        with self.assertRaisesRegex(RuntimeError, "pins no trusted roots"):
+            self._check({}, None, commit=empty)
+
+    def test_newer_promoted_build_counts_after_a_rollback_rerun(self):
+        old = self._published("x1", "yr")
+        newer = self._published("z", "w")
+        self._slots("x1", "yr")
+        with self.assertRaisesRegex(RuntimeError, "build 12"):
+            self._check({"3": old, "12": newer}, 12)
+
+    def test_unrecognised_list_output_fails(self):
+        self._slots("x1", "yr")
+        for listing in ("", "BUILD  VERSION  ENVIRONMENTS\n3  v  prod",
+                        "BUILD  VERSION  PROMOTED TO  NOTES\ngarbage", '{"firmware": []}'):
+            with self.subTest(listing=listing), self.assertRaisesRegex(RuntimeError, "unrecognised"):
+                self._check({}, None, listing=listing)
 
     def test_first_release_passes(self):
         self._slots("x1", "yr")
