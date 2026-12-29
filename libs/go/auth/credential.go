@@ -95,7 +95,7 @@ var ErrCredentialNameRequired = errors.New("auth: credential name is required")
 // credentials already holds the name and is still live. It is translated
 // from the partial unique index's violation, so callers never see a driver
 // message or an SQLSTATE.
-var ErrCredentialNameTaken = errors.New("auth: credential name is already in use")
+var ErrCredentialNameTaken = credential.ErrNameTaken
 
 // identifierPattern is the strict allow-list StoreConfig.TableName,
 // StoreConfig.IdentityColumn, and StoreConfig.IdentityCast must match.

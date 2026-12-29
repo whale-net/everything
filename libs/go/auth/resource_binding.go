@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"net/url"
+	"time"
 )
 
 // ResourceKind says how a sign-in for a requested resource is handled.
@@ -44,6 +45,11 @@ type ResourceBinding struct {
 	// SignIns makes a bound sign-in renewable. Optional: nil issues a bound
 	// token with no expiry and no renewal. Provider does not use it yet.
 	SignIns SignInStore
+
+	// HandMadeLifetime, when set, makes self-serve POST /credentials mint a
+	// credential bound to one URL that expires this long after creation. Zero
+	// keeps self-serve creation unbound. Such a credential has no renewal.
+	HandMadeLifetime time.Duration
 }
 
 func (b *ResourceBinding) validate() error {
@@ -54,6 +60,8 @@ func (b *ResourceBinding) validate() error {
 		return errors.New("auth: ResourceBinding.Credentials is required")
 	case b.AuthCodes == nil:
 		return errors.New("auth: ResourceBinding.AuthCodes is required")
+	case b.HandMadeLifetime < 0:
+		return errors.New("auth: ResourceBinding.HandMadeLifetime must not be negative")
 	}
 	return nil
 }
