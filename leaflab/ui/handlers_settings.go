@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -97,14 +96,7 @@ func (app *App) handleSetUserTimeZone(w http.ResponseWriter, r *http.Request) {
 	tz := strings.TrimSpace(r.FormValue("time_zone"))
 
 	if _, err := app.api.SetUserTimeZone(r.Context(), tz); err != nil {
-		if isUnauthenticatedErr(err) {
-			loginURL := fmt.Sprintf("/auth/login?next=%s", r.URL.RequestURI())
-			if r.Header.Get("HX-Request") == "true" {
-				w.Header().Set("HX-Redirect", loginURL)
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			http.Redirect(w, r, loginURL, http.StatusSeeOther)
+		if app.redirectToLoginOnUnauthenticated(w, r, err) {
 			return
 		}
 		app.log().Info("SetUserTimeZone refused or failed", "time_zone", tz, "err", err)
@@ -121,14 +113,7 @@ func (app *App) renderSettings(w http.ResponseWriter, r *http.Request, saved boo
 	var currentTZ string
 	resp, err := app.api.GetUserSettings(r.Context())
 	if err != nil {
-		if isUnauthenticatedErr(err) {
-			loginURL := fmt.Sprintf("/auth/login?next=%s", r.URL.RequestURI())
-			if r.Header.Get("HX-Request") == "true" {
-				w.Header().Set("HX-Redirect", loginURL)
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			http.Redirect(w, r, loginURL, http.StatusSeeOther)
+		if app.redirectToLoginOnUnauthenticated(w, r, err) {
 			return
 		}
 		app.log().Warn("GetUserSettings failed", "err", err)
