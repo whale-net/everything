@@ -319,7 +319,7 @@ this one's.
   rename (FR4) or config push (FR8) the device hasn't actually persisted to
   NVS. On a difference, `leaflab-processor` composes and publishes its own
   corrective config push internally, using the same
-  `leaflab/configcompose.ComposeDesiredSensors` `PushDeviceConfig` uses. It
+  `leaflab/configcompose.Compose` `PushDeviceConfig` uses. It
   supplies no caller-originated content (every value is already-committed DB
   state written by an owner's own FR4-authorized rename) and never touches
   `PushDeviceConfig`. There is no service-identity/machine-auth concept in
@@ -334,31 +334,15 @@ this one's.
 not be able to conjure a board by pushing to an unregistered `device_id`).
 
 **`PushDeviceConfig` composes, rather than passes through, the published
-config (M2, FR8, NFR3).** Once `authorizeBoardWrite` clears the caller,
-`PushDeviceConfig` no longer publishes `req.Sensors` verbatim. It reads the
-board's DB sensor inventory (`Repository.ListSensorInventoryForBoard`) and
-its last accepted config (`GetLatestAcceptedConfig`), then merges them with
-the caller's requested overrides through `ComposeDesiredSensors`
-(`leaflab/configcompose` — a shared package imported by both
-`leaflab/api` and `leaflab/processor`, so the two call sites cannot drift
-into two different composition implementations) — inventory lowest
-precedence, last accepted config next, caller overrides highest, matched by
-hardware identity `(mux_path, i2c_address)` never by name (a rename must not
-fork a sensor into two entries). The result: every sensor the board is known
-to have is in the published `DeviceConfig`, whether or not the caller
-mentioned it, so a single-sensor rename or reconfigure never removes or
-resets the board's other sensors (LB3). `ComposeDesiredSensors` takes no
-DB/transport dependencies so it is independently unit-testable and is the
-same function, not a copy, `leaflab-processor`'s FR9 corrective push calls —
-composition parity by construction. The two added reads are each a
-single indexed query (`idx_sensor_board_id`, the open-interval partial index
-on `sensor_name_history`) — no per-sensor round trip, so a typical board's
-push stays imperceptibly slower (NFR3). `PushDeviceConfig` also resets the
-NFR4 corrective-push counters (`corrective_push_attempts`,
-`corrective_push_outstanding_version`) for exactly the sensors the caller
-named (`configcompose.TouchedSensorIDs`), in the same transaction as the
-version insert — same "explicit push re-arms convergence" contract
-`RenameSensor` already implements for FR4.
+config.** Once `authorizeBoardWrite` clears the caller, it builds the board's
+full sensor list with `configcompose.Compose` — the same composer
+`leaflab-processor`'s automatic sends use — from the sensor inventory, the
+last accepted config, the owner's open changes and what this push changes. A
+single-sensor push therefore never removes the board's other sensors. See
+`DATA.md`'s "Config Push & Sensor Placement". It also resets the NFR4
+corrective-push counters for exactly the sensors the caller named
+(`configcompose.TouchedSensorIDs`), in the same transaction as the version
+insert.
 
 ---
 

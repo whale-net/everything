@@ -18,6 +18,7 @@ go_library(
         "//firmware/proto:configpb",
         "//firmware/proto:firmwarepb",
         "//leaflab/configcompose",
+        "//leaflab/desiredstate",
         "//libs/go/db",
         "//libs/go/logging",
         "//libs/go/rmq",

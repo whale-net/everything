@@ -14,6 +14,7 @@ go_library(
         "configcompose.go",
         "hash.go",
         "holds.go",
+        "plan.go",
     ],
     importpath = "github.com/whale-net/everything/leaflab/configcompose",
     visibility = ["//visibility:public"],

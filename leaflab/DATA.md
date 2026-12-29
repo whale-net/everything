@@ -415,22 +415,23 @@ ack carrying any region value leaves placement history untouched. A
 placement change therefore takes effect for subsequent readings with no
 device round trip — see Reading Write Path below.
 
-**API composes the full desired sensor list (FR8).** Before the `publish`
-step above, `leaflab-api`'s `PushDeviceConfig` (`leaflab/api/server.go`) is
-not a pass-through of the caller's request. It reads the board's current
-`sensor` inventory (`ListSensorInventoryForBoard`) and its last accepted
-config (`GetLatestAcceptedConfig`), then merges them with the caller's
-requested overrides via `ComposeDesiredSensors`
-(`leaflab/api/configcompose.go`) — inventory lowest precedence, last
-accepted config next, caller overrides highest, matched by hardware
-identity `(mux_path, i2c_address)` rather than name. The published
-`DeviceConfig` always carries every sensor the board is known to have,
-whether or not the caller named it, so a push that renames or reconfigures
-one sensor never removes or resets the board's other sensors (LB3).
-`ComposeDesiredSensors` is a pure function with no DB/transport
-dependencies precisely so `leaflab-processor`'s FR9 corrective push (a
-later milestone item) can reuse it and produce an identical desired list
-for the same DB state.
+**One composer builds every outbound config.** `leaflab-api`'s
+`PushDeviceConfig` and `leaflab-processor`'s automatic sends both use
+`configcompose.Compose`. It starts from the `sensor` inventory and the last
+accepted config, applies the owner's open changes (`sensor_desired_change`,
+one row per field, so a later rename never discards a waiting rewire) and
+leaves out retired sensors. It never emits two sensors with one name or two
+claiming the same hardware for the same measurement: the one delivering
+readings is kept, then the one with the newest waiting change. A push records
+only the fields that differ from what would be sent without it, and is refused
+(`FailedPrecondition`) if one of them cannot be carried.
+
+`configcompose.Holds` is the one rule for whether a sensor holds its name,
+position and capacity: delivering readings (judged as of when the board was
+last heard) or with a change waiting. A stored row alone holds nothing.
+
+An accepted ack stamps the changes the version carried. A rejection closes
+them, except `stale_version`, which rejects a version number, not a change.
 
 ---
 

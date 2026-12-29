@@ -70,7 +70,9 @@ type repositoryStore interface {
 	GetCurrentBoardOwner(ctx context.Context, boardID int64) (int64, bool, error)
 	HasRole(ctx context.Context, leaflabUserID int64, role string) (bool, error)
 	GetBoardIDForDeviceID(ctx context.Context, deviceID string) (int64, bool, error)
-	InsertDeviceConfigNextVersion(ctx context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64) (int64, error)
+	InsertDeviceConfigNextVersion(ctx context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, changes []configcompose.DesiredChange) (int64, error)
+	ListOpenChanges(ctx context.Context, boardID int64) ([]configcompose.DesiredChange, error)
+	ListHoldStates(ctx context.Context, boardID int64) (map[int64]configcompose.HoldState, error)
 	GetLatestAcceptedConfig(ctx context.Context, deviceID string) (*configpb.DeviceConfig, error)
 	ListSensorInventoryForBoard(ctx context.Context, boardID int64) ([]configcompose.InventorySensor, error)
 	ListBoards(ctx context.Context) ([]BoardRow, error)
@@ -420,10 +422,8 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 		return nil, err
 	}
 
-	// FR8: compose the board's full desired sensor list rather than
-	// publishing exactly the caller's supplied entries -- see
-	// ComposeDesiredSensors' doc comment. Two indexed reads, no per-sensor
-	// round trips (NFR3).
+	// Compose the board's full desired sensor list: what LeafLab already wants
+	// of the board, plus what this push changes about it.
 	inventory, err := s.repo.ListSensorInventoryForBoard(ctx, boardID)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list sensor inventory: %v", err)
@@ -432,11 +432,31 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "get latest accepted config: %v", err)
 	}
-	var lastAcceptedSensors []*configpb.SensorConfig
-	if lastAccepted != nil {
-		lastAcceptedSensors = lastAccepted.Sensors
+	openChanges, err := s.repo.ListOpenChanges(ctx, boardID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list open changes: %v", err)
 	}
-	composedSensors := configcompose.ComposeDesiredSensors(inventory, lastAcceptedSensors, req.Sensors)
+	holds, err := s.repo.ListHoldStates(ctx, boardID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list hold states: %v", err)
+	}
+	input := configcompose.ComposeInput{
+		Inventory:    inventory,
+		LastAccepted: lastAccepted.GetSensors(),
+		Changes:      openChanges,
+		Holds:        holds,
+	}
+	changes := configcompose.PlanChanges(input, req.Sensors)
+	input.Changes = append(input.Changes, changes...)
+	composedSensors := configcompose.Compose(input)
+	for _, id := range configcompose.Uncarried(input) {
+		for _, c := range changes {
+			if c.ChangeID == id {
+				return nil, status.Errorf(codes.FailedPrecondition,
+					"%s change clashes with another sensor's name or hardware", c.Field)
+			}
+		}
+	}
 
 	// Build the proto with a placeholder version; we need configJSON for the
 	// atomic insert that returns the real version, so marshal without version first.
@@ -455,7 +475,7 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 
 	// Atomically assign version and record the pending push before publishing.
 	// This ensures the DB row always exists before the device can ack.
-	version, err := s.repo.InsertDeviceConfigNextVersion(ctx, boardID, configJSON, resetSensorIDs)
+	version, err := s.repo.InsertDeviceConfigNextVersion(ctx, boardID, configJSON, resetSensorIDs, changes)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "record config push: %v", err)
 	}

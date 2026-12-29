@@ -96,9 +96,11 @@ message FirmwareReport {
 }
 ```
 
-The processor stores it in `board_firmware_report`. If `config_hash` is empty or
-differs from the hash of the last accepted `DeviceConfig`, the processor
-re-publishes that config (same version) to `leaflab/<device_id>/config`.
+The processor stores it in `board_firmware_report`. If a change is unsent, or
+`config_hash` differs from the hash of the newest config the board has not
+rejected, the processor composes what LeafLab wants of the board. If that
+matches the newest config it re-publishes it (same version); otherwise it
+publishes a new version to `leaflab/<device_id>/config`.
 
 ### `DeviceConfig` — pushed server → device
 
@@ -183,8 +185,9 @@ processor's own `sensor`/`sensor_name_history` state — no query to
 drifted from an owner-authorized rename (FR4) or a prior config push (FR8)
 that the device hasn't actually persisted to NVS. The processor then
 composes the board's full desired sensor list — via the same
-`leaflab/configcompose.ComposeDesiredSensors` function `PushDeviceConfig`
-uses, guaranteeing composition parity — and publishes it as a corrective
+`leaflab/configcompose.Compose` function `PushDeviceConfig` uses, so the
+owner's open changes are carried — and, unless a config with that content is
+still unanswered, publishes it as a corrective
 `DeviceConfig`, entirely within its own process (no RPC to `leaflab-api`;
 see `ARCHITECTURE.md`'s FR9 carve-out).
 

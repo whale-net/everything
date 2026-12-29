@@ -1,6 +1,10 @@
 package configcompose
 
-import "time"
+import (
+	"time"
+
+	configpb "github.com/whale-net/everything/firmware/proto/config"
+)
 
 // HoldState is what Holds needs to know about one stored sensor.
 type HoldState struct {
@@ -18,11 +22,29 @@ type HoldState struct {
 	Rejected      bool
 }
 
+// deliveringWindow is the minimum silence after which a sensor no longer counts
+// as delivering; it matches the API's "reporting" threshold.
+const deliveringWindow = 10 * time.Minute
+
+// Delivering reports whether the sensor was still producing readings when its
+// board was last heard.
+func Delivering(s HoldState) bool {
+	if s.LastReadingAt == nil || s.Retired {
+		return false
+	}
+	return s.BoardLastHeardAt.Sub(*s.LastReadingAt) <= max(deliveringWindow, 3*s.PollInterval)
+}
+
 // Holds reports whether a sensor holds its name, hardware position and
 // capacity: only while delivering readings or with a change waiting. A retired
 // or rejected sensor holds none, and a stored row alone holds nothing.
-//
-// Not yet implemented.
 func Holds(s HoldState) bool {
-	return false
+	if s.Retired || s.Rejected {
+		return false
+	}
+	return s.ChangeWaiting || Delivering(s)
+}
+
+func pollDuration(sc *configpb.SensorConfig) time.Duration {
+	return time.Duration(sc.GetPollIntervalMs()) * time.Millisecond
 }

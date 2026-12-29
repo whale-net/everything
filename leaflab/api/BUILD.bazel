@@ -43,6 +43,7 @@ go_library(
         "//leaflab/api/proto:leaflabapipb",
         "//leaflab/apitoken",
         "//leaflab/configcompose",
+        "//leaflab/desiredstate",
         "//leaflab/enrolment",
         "//libs/go/auth",
         "//libs/go/db",
