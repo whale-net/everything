@@ -29,6 +29,13 @@ The workflow worker also hosts the Shitposter brain job runner
 `running` row per persona, with skipped runs recorded. See
 [docs/shitposter_brain_jobs.md](docs/shitposter_brain_jobs.md).
 
+### `/wai` context path
+
+`/wai` grounds its answer in the channel's recent `/wai` exchanges, not in Slack channel
+messages. The context is `get_genai_texts_by_slack_channel` (`db/dal/genai_dal.py:43`,
+`limit=10`, `created_at DESC`) over `fcm.genaitext` rows — prior `/wai` prompts and answers,
+not `fcm.slackmessage`. The lookup is unpartitioned by user and has no turn boundary.
+
 ### Identity-link web app (`web`)
 
 `friendly_computing_machine/src/friendly_computing_machine/web/` is a small FastAPI app. It performs a
