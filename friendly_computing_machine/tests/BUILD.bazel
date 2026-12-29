@@ -175,6 +175,7 @@ py_test(
     size = "small",
     srcs = [
         "conftest.py",
+        "web/test_slack_oauth.py",
         "web/test_web_app.py",
     ],
     deps = ["//friendly_computing_machine/src:fcm_lib"],
