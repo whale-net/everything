@@ -183,6 +183,18 @@ def test_queue_duration_bounds_refused(db):
     assert _queue_rows(db) == []
 
 
+def test_usage_reply_states_format_range_default():
+    ack, respond, client = Mock(), Mock(), _client()
+    queue_handlers.handle_queue_command(ack, respond, _command("soon"), client)
+    respond.assert_called_once()
+    assert respond.call_args.kwargs["response_type"] == "ephemeral"
+    text = respond.call_args.kwargs["text"]
+    assert text == queue_handlers.USAGE
+    assert "/queue 30m" in text
+    assert "1-120 minutes" in text
+    assert "default is 10 minutes" in text
+
+
 def test_join_action_acks_and_rerenders(db):
     queue = _posted_queue(db)
     ack, client = Mock(), Mock()

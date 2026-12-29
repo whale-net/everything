@@ -78,3 +78,87 @@ def test_closed_render_has_no_join_button():
     assert "Closed" in render_queue_text(snap, NOW)
     assert PING_QUEUE_JOIN_ACTION not in _action_ids(blocks)
     assert "Players:" in _texts(blocks)
+
+
+def _signup(user_id, signup_id):
+    return PingQueueSignup(
+        id=signup_id,
+        queue_id=7,
+        slack_team_id="T_PING",
+        slack_user_id=user_id,
+        signed_up_at=NOW,
+    )
+
+
+def test_text_layout_with_title():
+    queue = _queue(NOW + datetime.timedelta(minutes=10))
+    queue.title = "Raid night"
+    snap = PingQueueSnapshot(
+        queue=queue, signups=[_signup("U_BOB", 1), _signup("U_CAROL", 2)]
+    )
+    assert render_queue_text(snap, NOW) == (
+        "<@U_CREATOR> has started a queue: Raid night\n"
+        "10 minutes remain\n"
+        "Players:\n"
+        "- <@U_BOB>\n"
+        "- <@U_CAROL>"
+    )
+
+
+def test_text_layout_without_title():
+    queue = _queue(NOW + datetime.timedelta(minutes=10))
+    queue.title = None
+    snap = PingQueueSnapshot(queue=queue, signups=[])
+    assert render_queue_text(snap, NOW) == (
+        "<@U_CREATOR> has started a queue.\n10 minutes remain\nPlayers:"
+    )
+
+
+def test_players_are_mentions_in_join_order():
+    queue = _queue(NOW + datetime.timedelta(minutes=10))
+    queue.title = "Raid night"
+    snap = PingQueueSnapshot(
+        queue=queue,
+        signups=[
+            _signup("U_CAROL", 1),
+            _signup("U_BOB", 2),
+            _signup("U_DAN", 3),
+        ],
+    )
+    expected_players = ["- <@U_CAROL>", "- <@U_BOB>", "- <@U_DAN>"]
+    assert render_queue_text(snap, NOW).split("\n")[3:] == expected_players
+    block_lines = render_queue_blocks(snap, NOW)[0]["text"]["text"].split("\n")
+    assert block_lines[3:] == expected_players
+
+
+def test_closed_line():
+    queue = _queue(
+        NOW + datetime.timedelta(minutes=10),
+        closed_at=NOW + datetime.timedelta(minutes=3),
+    )
+    queue.title = "Raid night"
+    snap = PingQueueSnapshot(queue=queue, signups=[_signup("U_BOB", 1)])
+    text_lines = render_queue_text(snap, NOW).split("\n")
+    block_lines = render_queue_blocks(snap, NOW)[0]["text"]["text"].split("\n")
+    for lines in (text_lines, block_lines):
+        assert lines[:4] == [
+            "<@U_CREATOR> has started a queue: Raid night",
+            "Closed",
+            "Players:",
+            "- <@U_BOB>",
+        ]
+        assert not any("minutes remain" in line for line in lines)
+
+
+def test_blocks_match_text_layout():
+    for closed_at in (None, NOW + datetime.timedelta(minutes=3)):
+        queue = _queue(
+            NOW + datetime.timedelta(minutes=10), closed_at=closed_at
+        )
+        queue.title = "Raid night"
+        snap = PingQueueSnapshot(
+            queue=queue,
+            signups=[_signup("U_BOB", 1), _signup("U_CAROL", 2)],
+        )
+        blocks = render_queue_blocks(snap, NOW)
+        assert blocks[0]["text"]["text"] == render_queue_text(snap, NOW)

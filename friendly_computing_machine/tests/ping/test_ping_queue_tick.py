@@ -100,7 +100,7 @@ def test_tick_closes_expired_queue_with_reason_expired(db):
 
 
 def _tick_minutes_left(kwargs) -> int:
-    match = re.search(r"(\d+) minutes? left", _block_text(kwargs))
+    match = re.search(r"(\d+) minutes? remain", _block_text(kwargs))
     assert match, _block_text(kwargs)
     return int(match.group(1))
 
