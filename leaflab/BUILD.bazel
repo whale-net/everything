@@ -9,6 +9,7 @@ release_helm_chart(
     apps = [
         "//leaflab/api:leaflab-api_metadata",
         "//leaflab/deviceapi:leaflab-device-api_metadata",
+        "//leaflab/mcp:leaflab-mcp_metadata",
         "//leaflab/migrate:migrate_metadata",
         "//leaflab/processor:processor_metadata",
         "//leaflab/ui:leaflab-ui_metadata",
