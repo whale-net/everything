@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"sync"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -49,24 +51,8 @@ func (app *App) handleBoards(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleBoardDetail is the board detail screen (#1503: FR6, FR7, NFR1;
-// #2318 added the recorded-region card and the sensors' Region column),
-// routed at "/boards/{board_id}". It calls GetBoardDetail on leaflab-api
-// with the signed-in user's own access token (NFR2, forwarded by
-// htmxauth.Authenticator.WithAccessToken in setupRoutes) and renders every
-// sensor the API returns (FR6) with its own reporting state and, when
-// present, its most recent reading including its valid flag (FR7), each
-// sensor's currently-placed region and the board's recorded region (FR12),
-// the owner-only place/move and recorded-region controls (FR7/FR10), and --
-// after a completed recorded-region change via handleSetBoardRegion's
-// redirect -- FR11's non-blocking review notice. This handler runs no SQL
-// and touches no board/sensor/sensor_reading table itself.
-//
-// A malformed or unknown board_id gets a real HTTP 404
-// (http.NotFound/codes.NotFound below) rather than the "loadErr" banner
-// handleBoards uses for a generic failure -- the issue's Empty and error
-// states section requires a 404 be distinguishable from "board has no
-// sensors", which an error banner on a 200 response would not be.
+// handleBoardDetail is the board page, "/boards/{board_id}?tab=". An unknown
+// or malformed board_id is a real 404, distinct from a board with no sensors.
 func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 	user := htmxauth.GetUser(r.Context())
 
@@ -76,69 +62,112 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := app.api.GetBoardDetail(r.Context(), boardID)
-	if err != nil {
-		if app.redirectToLoginOnUnauthenticated(w, r, err) {
-			return
-		}
-		if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound {
-			http.NotFound(w, r)
-			return
-		}
-		app.log().Warn("GetBoardDetail failed", "board_id", boardID, "err", err)
-	}
-
-	layoutData := components.LayoutData{
-		Title: "Board Detail",
-		User:  user,
-	}
-
-	// resp is passed through as-is (nil on the err != nil,
-	// non-Unauthenticated/non-NotFound path above) -- pages.BoardDetail's
-	// own comment covers why that's safe: every field access goes through a
-	// generated proto getter, which nil-checks its receiver.
-	//
-	// The region forest (pickers' option source) is fetched only when the
-	// board loaded and the caller owns it -- the only case in which the
-	// page renders any region picker (the controls are owner-gated, the
-	// region names themselves come from resp). Best-effort: a forest-load
-	// failure leaves the pickers as "No regions yet" hints rather than
-	// failing the page (handleRegionDetail's forest-for-pickers precedent).
-	var allRegions []*leaflabapipb.RegionTreeNode
-	if err == nil && resp.GetOwnedByCaller() {
-		forest, forestErr := app.api.GetRegionTree(r.Context(), 0)
-		if forestErr != nil {
-			app.log().Warn("GetRegionTree (forest for pickers) failed", "board_id", boardID, "err", forestErr)
-		}
-		allRegions = pages.FlattenRegions(forest.GetRegions())
-	}
-
-	// Set only by handleSetBoardRegion's no-JS redirect (#2318) -- the FR11
-	// review notice is rebuilt from the fresh detail (the write response
-	// the notice would otherwise come from no longer exists by the time the
-	// redirected GET runs), empty on a normal navigation. regionErr is the
-	// same redirect's carrier for a refused set/change/clear.
-	var regionNudge *pages.BoardRegionNudge
-	if err == nil && r.URL.Query().Get("region_nudge") == "1" {
-		regionNudge = boardRegionNudgeFromDetail(resp)
-	}
-	regionErr := r.URL.Query().Get("region_error")
-
-	var figures *leaflabapipb.QueryReadingsResponse
-	var figuresErr error
-	if err == nil {
-		figures, figuresErr = app.fetchPeriodFigures(r.Context(), &leaflabapipb.ReadingFilter{
-			BoardIds: []int64{boardID},
-		})
-		if figuresErr != nil {
-			app.log().Warn("QueryReadings (board 7-day figures) failed", "board_id", boardID, "err", figuresErr)
+	q := r.URL.Query()
+	// region_nudge, region_error and firmware_error are how the no-JS
+	// redirects carry a write's outcome; each implies its tab.
+	tab := pages.BoardTab(q.Get("tab"))
+	if tab == "" {
+		switch {
+		case q.Get("region_nudge") != "" || q.Get("region_error") != "" || q.Get("release_error") != "":
+			tab = pages.TabEdit
+		case q.Get("firmware_error") != "":
+			tab = pages.TabHistory
 		}
 	}
 
-	if renderErr := RenderTempl(w, r, "Board Detail", pages.BoardDetail(layoutData, resp, err, regionErr, regionNudge, allRegions, figures, figuresErr)); renderErr != nil {
+	page, ok := app.loadBoardPage(w, r, boardID, tab)
+	if !ok {
+		return
+	}
+	if page.LoadErr == nil {
+		// The FR11 review notice is rebuilt from the fresh detail: the write
+		// response is gone by the time the redirected GET runs.
+		if q.Get("region_nudge") == "1" {
+			page.RegionNudge = boardRegionNudgeFromDetail(page.Detail)
+		}
+		page.RegionErr = q.Get("region_error")
+		page.ReleaseErr = q.Get("release_error")
+		if page.Detail.GetOwnedByCaller() {
+			page.ActionErr = q.Get("firmware_error")
+		}
+	}
+
+	layoutData := components.LayoutData{Title: "Board Detail", User: user}
+	if renderErr := RenderTempl(w, r, "Board Detail", pages.BoardDetail(layoutData, page)); renderErr != nil {
 		app.log().Error("failed to render board detail page", "board_id", boardID, "err", renderErr)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 	}
+}
+
+// loadBoardPage fetches what one tab shows. The board comes first (it decides
+// 404 and ownership); the rest run concurrently. It returns false after
+// writing a response itself. A failed secondary call degrades only its section.
+func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID int64, tab pages.BoardTab) (pages.BoardPageData, bool) {
+	ctx := r.Context()
+	page := pages.BoardPageData{Tab: tab}
+
+	resp, err := app.api.GetBoardDetail(ctx, boardID)
+	if err != nil {
+		if app.redirectToLoginOnUnauthenticated(w, r, err) {
+			return page, false
+		}
+		if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound {
+			http.NotFound(w, r)
+			return page, false
+		}
+		app.log().Warn("GetBoardDetail failed", "board_id", boardID, "err", err)
+		page.LoadErr = err
+		return page, true
+	}
+	page.Detail = resp
+	owned := resp.GetOwnedByCaller()
+	switch {
+	case page.Tab == pages.TabEdit:
+	case page.Tab == pages.TabHistory && owned:
+	default:
+		page.Tab = pages.TabOverview
+	}
+
+	var wg sync.WaitGroup
+	if owned {
+		wg.Go(func() {
+			fw, err := app.api.GetBoardFirmwareStatus(ctx, boardID)
+			if err != nil {
+				app.log().Warn("GetBoardFirmwareStatus failed", "board_id", boardID, "err", err)
+				return
+			}
+			page.Firmware = fw
+		})
+	}
+	switch page.Tab {
+	case pages.TabOverview:
+		wg.Go(func() {
+			page.Figures, page.FiguresErr = app.api.QueryReadings(ctx, buildSensorFiguresRequest(boardID, time.Now()))
+			if page.FiguresErr != nil {
+				app.log().Warn("QueryReadings (board 7-day figures) failed", "board_id", boardID, "err", page.FiguresErr)
+			}
+		})
+	case pages.TabHistory:
+		wg.Go(func() {
+			page.History, page.HistoryErr = app.api.GetBoardFirmwareHistory(ctx, boardID)
+			if page.HistoryErr != nil {
+				app.log().Warn("GetBoardFirmwareHistory failed", "board_id", boardID, "err", page.HistoryErr)
+			}
+		})
+	case pages.TabEdit:
+		// Region pickers render only for the owner.
+		if owned {
+			wg.Go(func() {
+				forest, err := app.api.GetRegionTree(ctx, 0)
+				if err != nil {
+					app.log().Warn("GetRegionTree (forest for pickers) failed", "board_id", boardID, "err", err)
+				}
+				page.AllRegions = pages.FlattenRegions(forest.GetRegions())
+			})
+		}
+	}
+	wg.Wait()
+	return page, true
 }
 
 // handleRenameBoard is FR3's write path, routed at
@@ -212,9 +241,37 @@ func (app *App) handleRenameBoard(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/html")
 	w.WriteHeader(http.StatusOK)
-	if renderErr := pages.BoardHeader(boardID, resp.GetDeviceId(), resp.GetBoardName(), resp.GetOwnedByCaller(), renameErr).Render(r.Context(), w); renderErr != nil {
+	if renderErr := pages.BoardHeader(boardID, resp.GetDeviceId(), resp.GetBoardName(), resp.GetOwnedByCaller(), true, renameErr).Render(r.Context(), w); renderErr != nil {
 		app.log().Error("failed to render board header fragment", "board_id", boardID, "err", renderErr)
 	}
+}
+
+// handleReleaseBoard releases the caller's board. It is a plain form post:
+// success leaves the board page for the list, a refusal returns to the edit tab.
+func (app *App) handleReleaseBoard(w http.ResponseWriter, r *http.Request) {
+	boardID, err := strconv.ParseInt(r.PathValue("board_id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	back := fmt.Sprintf("/boards/%d?tab=edit&release_error=", boardID)
+	if r.FormValue("confirm") != "1" {
+		http.Redirect(w, r, back+url.QueryEscape("Tick the box to confirm the release."), http.StatusSeeOther)
+		return
+	}
+	if err := app.api.ReleaseBoard(r.Context(), boardID); err != nil {
+		if app.redirectToLoginOnUnauthenticated(w, r, err) {
+			return
+		}
+		app.log().Info("release board refused or failed", "board_id", boardID, "err", err)
+		msg := "Could not release the board. Try again."
+		if status.Code(err) == codes.PermissionDenied {
+			msg = "You do not own this board."
+		}
+		http.Redirect(w, r, back+url.QueryEscape(msg), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/boards", http.StatusSeeOther)
 }
 
 // -- #2318: placement UI (FR7 sensor place/move, FR10/FR11 board recorded
@@ -312,8 +369,8 @@ func (app *App) handlePlaceSensor(w http.ResponseWriter, r *http.Request) {
 // re-renders the fragment with the API's message inline -- never a 500,
 // and never a silent no-op. For non-HTMX requests (no-JS fallback), the
 // outcome rides the redirect instead: success lands on
-// "/boards/{id}?region_nudge=1" (the notice rebuilt from a fresh
-// GetBoardDetail), a failure on "/boards/{id}?region_error=..." -- the
+// "/boards/{id}?tab=edit&region_nudge=1" (the notice rebuilt from a fresh
+// GetBoardDetail), a failure on "/boards/{id}?tab=edit&region_error=..." -- the
 // same query-param-carried mechanism handleClaimBoard's claim_error uses.
 func (app *App) handleSetBoardRegion(w http.ResponseWriter, r *http.Request) {
 	boardID, parseErr := strconv.ParseInt(r.PathValue("board_id"), 10, 64)
@@ -355,7 +412,7 @@ func (app *App) handleSetBoardRegion(w http.ResponseWriter, r *http.Request) {
 			app.renderBoardRegionCard(w, r, boardID, nil, nil, boardRegionErrorMessage(err))
 			return
 		}
-		http.Redirect(w, r, fmt.Sprintf("/boards/%d?region_error=%s", boardID, url.QueryEscape(boardRegionErrorMessage(err))), http.StatusSeeOther)
+		http.Redirect(w, r, fmt.Sprintf("/boards/%d?tab=edit&region_error=%s", boardID, url.QueryEscape(boardRegionErrorMessage(err))), http.StatusSeeOther)
 		return
 	}
 
@@ -376,7 +433,7 @@ func (app *App) handleSetBoardRegion(w http.ResponseWriter, r *http.Request) {
 		app.renderBoardRegionCard(w, r, boardID, setResp, nudge, "")
 		return
 	}
-	http.Redirect(w, r, fmt.Sprintf("/boards/%d?region_nudge=1", boardID), http.StatusSeeOther)
+	http.Redirect(w, r, fmt.Sprintf("/boards/%d?tab=edit&region_nudge=1", boardID), http.StatusSeeOther)
 }
 
 // renderBoardRegionCard re-renders the board detail screen's

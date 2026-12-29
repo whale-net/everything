@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"net/url"
+	"time"
 )
 
 // ResourceKind says how a sign-in for a requested resource is handled.
@@ -20,7 +21,8 @@ const (
 )
 
 // ResourceBinding makes Provider bind a token to the resource the client asks
-// for (RFC 8707). Every field except RequireBound is required.
+// for (RFC 8707). Every field except RequireBound, SignIns and HandMadeLifetime
+// is required.
 //
 // Turn it on only once every server that accepts the bound URLs verifies
 // tokens with BoundCredentialStore.Verify.
@@ -44,8 +46,19 @@ type ResourceBinding struct {
 	// RequireBound stops this Provider from issuing unbound credentials: a
 	// sign-in whose resource is absent, empty or ResourceUnbound gets
 	// invalid_target, and so does an exchange of an unbound code issued
-	// earlier. Self-serve minting, which is always unbound, is refused too.
+	// earlier. Self-serve minting is refused too, unless HandMadeLifetime makes
+	// it bound.
 	RequireBound bool
+
+	// SignIns makes a bound sign-in renewable: one-hour access tokens, a
+	// renewal token, and grant_type=refresh_token at /token. Optional: nil
+	// issues a bound token with no expiry and no renewal.
+	SignIns SignInStore
+
+	// HandMadeLifetime, when set, makes self-serve POST /credentials mint a
+	// credential bound to one URL that expires this long after creation. Zero
+	// keeps self-serve creation unbound. Such a credential has no renewal.
+	HandMadeLifetime time.Duration
 }
 
 // refusesUnbound reports whether unbound credentials may not be issued.
@@ -59,6 +72,8 @@ func (b *ResourceBinding) validate() error {
 		return errors.New("auth: ResourceBinding.Credentials is required")
 	case b.AuthCodes == nil:
 		return errors.New("auth: ResourceBinding.AuthCodes is required")
+	case b.HandMadeLifetime < 0:
+		return errors.New("auth: ResourceBinding.HandMadeLifetime must not be negative")
 	}
 	return nil
 }

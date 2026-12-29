@@ -96,6 +96,7 @@ firmware::DeviceSession* GetDeviceSession() {
         if (creds.api_host()[0] == '\0') return nullptr;
         session.Init();
         firmware::GlobalRedactor().Add(session.credential());
+        firmware::GlobalRedactor().Add(session.pending_credential());
         firmware::GlobalRedactor().Add(session.enrol_code());
         firmware::GlobalRedactor().Add(session.token().password);
     }

@@ -570,11 +570,15 @@ gazelle does not collapse it. The app-level ones do not.
 credentials from two stores in one table, newest first:
 
 - `auth.NamedCredentialStore` (`mcp_credential`): credentials not tied to a URL,
-  shown as "Unbound". The create form mints here, but `/mcp`
-  does not accept the result.
+  shown as "Unbound". Migration 042 revoked the live ones. The create form no
+  longer mints here.
 - `auth.BoundCredentialStore` (`mcp_bound_credential`): credentials that work
-  for exactly one `/mcp` URL, shown in full with its filters. This binary only
-  lists and revokes them. Sign-in does not issue them yet.
+  for exactly one `/mcp` URL, shown in full with its filters. The create form
+  mints here, with a 30-day expiry (`handMadeCredentialLifetime` in `auth.go`).
+  The URL is built server-side from the tool and read-only choice by
+  `credentialURL`, and `GET /account/credentials/new/url` previews it; a
+  request's own URL string is never read. A missing or invalid choice re-renders
+  the blade at 200 and stores nothing.
 
 Revoked and expired rows are left out. The Name column shows the chosen name,
 "Sign-in" for a nameless credential made by signing in, or "Unnamed" for one

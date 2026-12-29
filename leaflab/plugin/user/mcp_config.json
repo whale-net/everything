@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "leaflab-mcp-tilt": {
+      "serverUrl": "http://localhost:8082/"
+    },
+    "leaflab-mcp-dev": {
+      "serverUrl": "https://dev-mcp.leaflab.whalenet.dev"
+    },
+    "leaflab-mcp-prod": {
+      "serverUrl": "https://mcp.leaflab.whalenet.app"
+    }
+  }
+}

@@ -73,6 +73,16 @@ from .shitposter_dal import (
     set_state_change_notifier,
     shitposter_gate,
 )
+from .slack_installation_dal import (
+    consume_oauth_state,
+    create_oauth_state,
+    deactivate_slack_installation,
+    delete_slack_installation,
+    get_slack_installation,
+    list_slack_installations,
+    purge_expired_oauth_states,
+    upsert_slack_installation,
+)
 from .slack_reaction_dal import (
     add_reaction,
     list_active_reactions,
@@ -114,6 +124,15 @@ from .task_dal import (
 )
 
 __all__ = [
+    # Slack installations & OAuth state
+    "upsert_slack_installation",
+    "get_slack_installation",
+    "list_slack_installations",
+    "deactivate_slack_installation",
+    "delete_slack_installation",
+    "create_oauth_state",
+    "consume_oauth_state",
+    "purge_expired_oauth_states",
     # Slack reactions
     "add_reaction",
     "remove_reaction",

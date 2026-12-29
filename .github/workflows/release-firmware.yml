@@ -3,6 +3,7 @@
 # `firmware-signing` Environment; the registry never signs or holds keys.
 # Re-running only the failed jobs reuses the signed artifact, so a
 # record failure never re-signs or re-prompts Environment approval.
+# After record, each configured LeafLab environment is told to import the build.
 # Live behaviour (protected Environment, real signing, registry calls) is
 # unverified: only YAML validity and CLI invocations are tested (citest).
 name: Release Firmware
@@ -57,6 +58,10 @@ on:
     secrets:
       APP_REGISTRY_BUILDER_CLIENT_SECRET:
         required: false
+      LEAFLAB_FIRMWARE_PUBLISHER_CLIENT_SECRET_DEV:
+        required: false
+      LEAFLAB_FIRMWARE_PUBLISHER_CLIENT_SECRET_PROD:
+        required: false
 
 permissions:
   contents: read
@@ -68,7 +73,17 @@ jobs:
   validate:
     name: Validate inputs
     runs-on: ubuntu-latest
+    outputs:
+      key_slot: ${{ steps.slot.outputs.key_slot }}
     steps:
+      # Repo variable only: the check before approval cannot read Environment variables.
+      - name: Resolve signing key slot
+        id: slot
+        env:
+          KEY_SLOT: ${{ vars.FIRMWARE_KEY_SLOT || '0' }}
+        run: |
+          [[ "$KEY_SLOT" == 0 || "$KEY_SLOT" == 1 ]] || { echo "::error::variable FIRMWARE_KEY_SLOT must be 0 or 1, got '$KEY_SLOT'"; exit 1; }
+          echo "key_slot=$KEY_SLOT" >> "$GITHUB_OUTPUT"
       - name: Validate
         env:
           APP: ${{ inputs.app }}
@@ -88,10 +103,68 @@ jobs:
           [[ -n "$STORAGE_BUCKET" ]] || fail "storage_bucket is empty: set the repo variable APP_REGISTRY_FIRMWARE_BUCKET (Settings > Secrets and variables > Actions > Variables)"
           [[ -n "$CLI_ARTIFACT" ]] || fail "app_registry_cli_artifact is empty"
 
+  # A release must keep one of the TLS roots boards already trust, or boards
+  # installing it could lose the broker. Runs before anyone is asked to approve.
+  check-roots:
+    name: Check root rotation
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      # The workflow's own ref, not git_commit: the check and the CLI must be
+      # current even when an older commit is being released.
+      - uses: actions/checkout@v7
+      - name: Setup Build Environment
+        if: inputs.app == 'leaflab/sensorboard'
+        uses: ./.github/actions/setup-build-env
+        with:
+          cache-suffix: 'release-tools'
+          bazel-remote-cache-url: ${{ secrets.BAZEL_REMOTE_CACHE_URL || vars.BAZEL_REMOTE_CACHE_URL }}
+          bazel-remote-cache-user: ${{ secrets.BAZEL_REMOTE_CACHE_USER || vars.BAZEL_REMOTE_CACHE_USER }}
+          bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD || vars.BAZEL_REMOTE_CACHE_PASSWORD }}
+          bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
+      # Built from source: the published CLI can lag the output the check reads.
+      - name: Build app-registry CLI
+        id: cli
+        if: inputs.app == 'leaflab/sensorboard'
+        uses: ./.github/actions/download-release-tools
+        with:
+          binaries: |
+            tools/app-registry
+          registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
+          source: source
+      - name: Export registry auth
+        if: inputs.app == 'leaflab/sensorboard'
+        uses: ./.github/actions/app-registry-auth
+        with:
+          address: ${{ vars.APP_REGISTRY_ADDRESS }}
+          token-url: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
+          client-id: app-registry-firmware-publisher-${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
+          client-secret: ${{ secrets.APP_REGISTRY_FIRMWARE_PUBLISHER_CLIENT_SECRET }}
+      - name: Require a root in common with the published release
+        if: inputs.app == 'leaflab/sensorboard'
+        env:
+          APP: ${{ inputs.app }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          GIT_COMMIT: ${{ inputs.git_commit }}
+          ROOTS_REGISTRY_BIN: ${{ fromJSON(steps.cli.outputs.paths || '{}')['tools/app-registry'] }}
+        run: |
+          [[ -n "$ROOTS_REGISTRY_BIN" ]] || { echo "::error::app-registry CLI was not built"; exit 1; }
+          python3 -m tools.firmware.root_slots check-rotation --cli "$ROOTS_REGISTRY_BIN" --app "$APP" --build "$BUILD_NUMBER" --commit "$GIT_COMMIT"
+      - name: Require a signing key published releases trust
+        if: inputs.app == 'leaflab/sensorboard'
+        env:
+          APP: ${{ inputs.app }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          GIT_COMMIT: ${{ inputs.git_commit }}
+          KEY_SLOT: ${{ needs.validate.outputs.key_slot }}
+          ROOTS_REGISTRY_BIN: ${{ fromJSON(steps.cli.outputs.paths || '{}')['tools/app-registry'] }}
+        run: |
+          python3 -m tools.firmware.key_slots check-signer --cli "$ROOTS_REGISTRY_BIN" --app "$APP" --build "$BUILD_NUMBER" --commit "$GIT_COMMIT" --slot "$KEY_SLOT"
+
   # Reported before the Environment-bound sign job starts waiting.
   report-awaiting:
     name: Report awaiting approval
-    needs: validate
+    needs: [validate, check-roots]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -111,8 +184,8 @@ jobs:
 
   sign:
     name: Sign firmware
-    needs: [validate, report-awaiting]
-    if: ${{ !cancelled() && needs.validate.result == 'success' }}
+    needs: [validate, check-roots, report-awaiting]
+    if: ${{ !cancelled() && needs.validate.result == 'success' && needs.check-roots.result == 'success' }}
     runs-on: ubuntu-latest
     environment: firmware-signing
     steps:
@@ -135,6 +208,12 @@ jobs:
         with:
           name: ${{ inputs.image_artifact }}
           path: unsigned
+      - name: Require one key slot setting
+        env:
+          KEY_SLOT: ${{ needs.validate.outputs.key_slot }}
+          ENVIRONMENT_KEY_SLOT: ${{ vars.FIRMWARE_KEY_SLOT }}
+        run: |
+          [[ -z "$ENVIRONMENT_KEY_SLOT" || "$ENVIRONMENT_KEY_SLOT" == "$KEY_SLOT" ]] || { echo "::error::FIRMWARE_KEY_SLOT is $ENVIRONMENT_KEY_SLOT on the firmware-signing Environment but $KEY_SLOT at repo level. Set it as a repo variable only."; exit 1; }
       # SIGN_COMMAND is an Environment variable naming the repo's signing
       # script; it reads the key from Environment secrets and writes
       # signed/image.bin plus signed/provenance.json
@@ -142,11 +221,12 @@ jobs:
       - name: Sign
         env:
           SIGN_COMMAND: ${{ vars.FIRMWARE_SIGN_COMMAND }}
-          SIGNING_KEY: ${{ secrets.FIRMWARE_SIGNING_KEY }}
+          # Only the selected slot's key; a missing secret yields empty, never the other key.
+          SIGNING_KEY: ${{ (needs.validate.outputs.key_slot == '0' && secrets.FIRMWARE_SIGNING_KEY) || (needs.validate.outputs.key_slot == '1' && secrets.FIRMWARE_SIGNING_KEY_SLOT_1) || '' }}
           BUILD_NUMBER: ${{ inputs.build_number }}
           HARDWARE_TARGET: ${{ inputs.hardware_target }}
           CHANNEL: prod
-          KEY_SLOT: ${{ vars.FIRMWARE_KEY_SLOT || '0' }}
+          KEY_SLOT: ${{ needs.validate.outputs.key_slot }}
         run: |
           mkdir -p signed
           "$SIGN_COMMAND" unsigned/image.bin signed/image.bin signed/provenance.json
@@ -224,3 +304,57 @@ jobs:
           registry-address: ${{ vars.APP_REGISTRY_ADDRESS }}
           auth-token-url: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
           builder-env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
+
+  # A separate job so that re-running a failed import repeats only the import,
+  # which LeafLab treats as a no-op for a build it already has.
+  import-leaflab:
+    name: Import into LeafLab (${{ matrix.env }})
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && inputs.app == 'leaflab/sensorboard' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [DEV, PROD]
+    env:
+      LEAFLAB_API_ADDRESS: ${{ vars[format('LEAFLAB_API_ADDRESS_{0}', matrix.env)] }}
+      GRPC_AUTH_TOKEN_URL: ${{ vars[format('LEAFLAB_AUTH_TOKEN_URL_{0}', matrix.env)] }}
+    steps:
+      - name: Check LeafLab configuration
+        id: config
+        env:
+          LEAFLAB_ENV: ${{ matrix.env }}
+          CLIENT_SECRET: ${{ secrets[format('LEAFLAB_FIRMWARE_PUBLISHER_CLIENT_SECRET_{0}', matrix.env)] }}
+        run: |
+          missing=()
+          [[ -n "$LEAFLAB_API_ADDRESS" ]] || missing+=("variable LEAFLAB_API_ADDRESS_$LEAFLAB_ENV")
+          [[ -n "$GRPC_AUTH_TOKEN_URL" ]] || missing+=("variable LEAFLAB_AUTH_TOKEN_URL_$LEAFLAB_ENV")
+          [[ -n "$CLIENT_SECRET" ]] || missing+=("secret LEAFLAB_FIRMWARE_PUBLISHER_CLIENT_SECRET_$LEAFLAB_ENV")
+          if (( ${#missing[@]} )); then
+            list=$(printf '%s, ' "${missing[@]}")
+            echo "::warning title=LeafLab $LEAFLAB_ENV import skipped::Build was recorded in App Registry but not imported into LeafLab $LEAFLAB_ENV. Missing: ${list%, }. See leaflab/api/ENV.md."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      # The workflow's own commit, not inputs.git_commit: the client must match
+      # this workflow even when an older ref is being released.
+      - uses: actions/checkout@v7
+        if: steps.config.outputs.configured == 'true'
+      - uses: ./.github/actions/setup-build-env
+        if: steps.config.outputs.configured == 'true'
+        with:
+          cache-suffix: 'firmware-import'
+          bazel-remote-cache-url: ${{ secrets.BAZEL_REMOTE_CACHE_URL || vars.BAZEL_REMOTE_CACHE_URL }}
+          bazel-remote-cache-user: ${{ secrets.BAZEL_REMOTE_CACHE_USER || vars.BAZEL_REMOTE_CACHE_USER }}
+          bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD || vars.BAZEL_REMOTE_CACHE_PASSWORD }}
+      - name: Import firmware release
+        if: steps.config.outputs.configured == 'true'
+        env:
+          GRPC_AUTH_CLIENT_SECRET: ${{ secrets[format('LEAFLAB_FIRMWARE_PUBLISHER_CLIENT_SECRET_{0}', matrix.env)] }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          LEAFLAB_ENV: ${{ matrix.env }}
+        run: |
+          export GRPC_AUTH_CLIENT_ID="leaflab-firmware-publisher-${LEAFLAB_ENV,,}"
+          bazel run //leaflab/firmwareimport -- --build-number "$BUILD_NUMBER"

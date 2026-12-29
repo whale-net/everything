@@ -1,0 +1,149 @@
+package pages
+
+import (
+	"fmt"
+
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/libs/go/htmxui"
+)
+
+// boardFirmwareNotices is what the owner must see on every tab: a refused
+// approval, a release the board needs, and one waiting to be installed.
+templ boardFirmwareNotices(page BoardPageData) {
+	if page.ActionErr != "" {
+		<div role="alert" class="alert alert-warning shadow-md mb-4">
+			<span>{ page.ActionErr }</span>
+		</div>
+	}
+	if page.Firmware == nil {
+		<div role="alert" class="alert alert-error mb-4">
+			<span>Firmware status could not be loaded. Reload the page to try again.</span>
+		</div>
+	}
+	if needed := page.Firmware.GetApprovalNeededRelease(); needed != nil {
+		<div role="alert" class="alert alert-warning flex flex-wrap items-center justify-between gap-2 mb-4">
+			<span class="font-medium">{ needsApprovalMessage }</span>
+			@approveReleaseForm(page.Detail.GetBoardId(), page.Tab, needed, true)
+		</div>
+	}
+	if pending := page.Firmware.GetPendingRelease(); pending != nil {
+		<div role="status" class="alert alert-info mb-4">
+			if page.Firmware.GetPendingReleaseOnHold() {
+				<span>{ fmt.Sprintf("Build %d is approved but on hold: it is not promoted to this environment.", pending.GetBuildNumber()) }</span>
+			} else {
+				<span>{ fmt.Sprintf("Build %d is approved and waiting for the board to install it.", pending.GetBuildNumber()) }</span>
+			}
+		</div>
+	}
+}
+
+// boardHistoryTab is the board's build status and every release for its
+// hardware, newest first.
+templ boardHistoryTab(page BoardPageData) {
+	if page.Firmware != nil && !page.Firmware.GetReported() {
+		<p class="text-base-content/70">This board has not yet reported its build. Releases can be approved after it connects and reports.</p>
+	} else {
+		if page.Firmware != nil {
+			<div class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+				<div class="card-body py-4">
+					@firmwareReport(page.Firmware)
+				</div>
+			</div>
+		}
+		<div class="card bg-base-100 border border-base-300 shadow-sm">
+			<div class="border-b border-base-300 px-4 py-3">
+				<h2 class="card-title text-base">Releases</h2>
+			</div>
+			if page.HistoryErr != nil {
+				<div role="alert" class="alert alert-error m-4">
+					<span>Release history could not be loaded. Reload the page to try again.</span>
+				</div>
+			} else if len(page.History.GetReleases()) == 0 {
+				<p class="p-4 text-base-content/70">No releases have been published for this board's hardware.</p>
+			} else {
+				<ul>
+					{{ primary := primaryReleaseID(page) }}
+					for _, entry := range page.History.GetReleases() {
+						@releaseRow(page, entry, entry.GetRelease().GetReleaseId() == primary)
+					}
+				</ul>
+			}
+		</div>
+	}
+}
+
+templ releaseRow(page BoardPageData, entry *leaflabapipb.BoardFirmwareHistoryEntry, primary bool) {
+	{{ release := entry.GetRelease() }}
+	<li id={ fmt.Sprintf("release-%d", release.GetBuildNumber()) } class="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 px-4 py-3 last:border-b-0">
+		<div class="text-sm">
+			<div class="flex flex-wrap items-center gap-2">
+				<span class="font-medium">{ fmt.Sprintf("Build %d", release.GetBuildNumber()) }</span>
+				for _, state := range releaseStates(entry) {
+					@htmxui.Badge(state.Label, state.Variant, htmxui.BadgeSizeSM, true, nil)
+				}
+			</div>
+			if release.GetPublishedAt() != nil {
+				<p class="text-base-content/70">{ "Published " + formatReadingTime(release.GetPublishedAt().AsTime()) }</p>
+			}
+		</div>
+		// The needed release is offered once, in the notice above.
+		if page.Firmware != nil && entry.GetApprovable() && release.GetReleaseId() != page.Firmware.GetApprovalNeededRelease().GetReleaseId() {
+			@approveReleaseForm(page.Detail.GetBoardId(), page.Tab, release, primary)
+		}
+	</li>
+}
+
+templ firmwareReport(status *leaflabapipb.GetBoardFirmwareStatusResponse) {
+	<dl class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
+		<div>
+			<dt class="text-base-content/70">Running build</dt>
+			<dd class="font-medium">
+				if status.GetRunningBuild() > 0 {
+					{ fmt.Sprintf("%d", status.GetRunningBuild()) }
+				} else {
+					Unknown
+				}
+			</dd>
+		</div>
+		<div>
+			<dt class="text-base-content/70">Dev updates</dt>
+			<dd>
+				if status.GetDevOta() {
+					@htmxui.Badge("On", htmxui.BadgeWarning, htmxui.BadgeSizeSM, true, nil)
+				} else {
+					@htmxui.Badge("Off", htmxui.BadgeNeutral, htmxui.BadgeSizeSM, true, nil)
+				}
+			</dd>
+		</div>
+		<div>
+			<dt class="text-base-content/70">Last update</dt>
+			<dd>
+				if status.GetLastUpdateResult() == "" {
+					None reported
+				} else {
+					@htmxui.Badge(updateResultLabel(status.GetLastUpdateResult()), updateResultVariant(status.GetLastUpdateResult()), htmxui.BadgeSizeSM, true, nil)
+					if status.GetLastUpdateReason() != "" {
+						<p class="text-base-content/70">{ status.GetLastUpdateReason() }</p>
+					}
+				}
+			</dd>
+		</div>
+	</dl>
+}
+
+templ approveReleaseForm(boardID int64, tab BoardTab, release *leaflabapipb.FirmwareRelease, primary bool) {
+	<form
+		method="post"
+		action={ templ.URL(fmt.Sprintf("/boards/%d/firmware/approve", boardID)) }
+		hx-post={ fmt.Sprintf("/boards/%d/firmware/approve", boardID) }
+		hx-target="#board-page"
+		hx-swap="outerHTML"
+		hx-confirm={ fmt.Sprintf("Install build %d on this board? It updates and restarts without further action from you.", release.GetBuildNumber()) }
+	>
+		<input type="hidden" name="release_id" value={ fmt.Sprintf("%d", release.GetReleaseId()) }/>
+		<input type="hidden" name="tab" value={ string(tab) }/>
+		<button type="submit" class={ "btn", templ.KV("btn-primary", primary), templ.KV("btn-outline", !primary) }>
+			{ fmt.Sprintf("Approve build %d", release.GetBuildNumber()) }
+		</button>
+	</form>
+}

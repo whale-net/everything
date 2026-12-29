@@ -1,6 +1,7 @@
 """CLI subcommand that serves fcm's OIDC identity-link web app with uvicorn."""
 
 import logging
+import os
 
 import typer
 
@@ -70,6 +71,13 @@ def run(
         oidc_client_id=oidc_client_id,
         oidc_client_secret=oidc_client_secret,
         session_secret=web_session_secret,
+        slack_client_id=os.environ.get("SLACK_CLIENT_ID", ""),
+        slack_client_secret=os.environ.get("SLACK_CLIENT_SECRET", ""),
+        slack_oauth_scopes=os.environ.get("SLACK_OAUTH_SCOPES", ""),
+        slack_oauth_redirect_uri=os.environ.get("SLACK_OAUTH_REDIRECT_URI", ""),
+        slack_token_encryption_key=os.environ.get(
+            "FCM_SLACK_TOKEN_ENCRYPTION_KEY", ""
+        ),
     )
     logger.info("starting fcm web identity-link app on port %d", port)
     uvicorn.run(create_app(config), host="0.0.0.0", port=port)

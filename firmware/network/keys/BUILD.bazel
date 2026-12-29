@@ -1,0 +1,10 @@
+"""OTA signing public keys, one PEM per slot. An empty prod file is an unprovisioned slot."""
+
+exports_files(
+    [
+        "prod_slot_0.pem",
+        "prod_slot_1.pem",
+        "dev.pem",
+    ],
+    visibility = ["//visibility:public"],
+)

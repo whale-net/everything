@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/html"
 
+	"github.com/whale-net/everything/krill/mcpurl"
 	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/auth/authtest"
 )
@@ -39,6 +40,7 @@ func newBoundRowsApp(t *testing.T, unbound ...auth.Credential) (*http.ServeMux, 
 	app.now = nil
 	bound := authtest.NewBoundCredentialStore()
 	app.boundCredentials = bound
+	app.signIns = &fakeSignIns{accessIDs: map[uuid.UUID]bool{}}
 	return mux, store, bound, credentialsCallerIdentity(t, app)
 }
 
@@ -58,7 +60,7 @@ func credentialRowsShown(t *testing.T, mux *http.ServeMux, hx bool) [][2]string 
 				cells = append(cells, strings.TrimSpace(textContent(c)))
 			}
 		}
-		require.Len(t, cells, 5)
+		require.Len(t, cells, 6)
 		rows = append(rows, [2]string{cells[0], cells[1]})
 	}
 	return rows
@@ -199,14 +201,72 @@ func TestCredentialsPage_BoundReadFailureIsNeverSilent(t *testing.T) {
 
 func TestCredentialsBlade_SaysTheCredentialDoesNotWorkAtMCP(t *testing.T) {
 	_, mux := newCredentialsApp(t, &fakeCredentials{})
-	assert.Contains(t, credentialsGet(t, mux, credentialsNewPath, true).Body.String(),
-		"This credential does not work at /mcp. To connect an MCP client, sign in from the client.")
+	body := credentialsGet(t, mux, credentialsNewPath, true).Body.String()
+	assert.Contains(t, body, "Works only at the URL shown above, for 30 days.")
+	assert.Contains(t, body, "It cannot be renewed")
+	assert.Contains(t, body, "no other address accepts it")
 }
 
-// Sign-in must not issue URL-bound tokens until every server that accepts them
-// checks the URL. The change that turns binding on replaces this test.
-func TestSignInProvider_HasNoResourceBinding(t *testing.T) {
-	for _, recordOrigin := range []bool{true, false} {
-		assert.Nil(t, mcpProviderConfig(nil, config{}, nil, recordOrigin).Binding)
+// The sign-in rows are read before the access-token ids. A renewal between the
+// two reads then cannot show its new access token as a second sign-in row.
+func TestLiveCredentials_ReadsBoundRowsBeforeAccessTokens(t *testing.T) {
+	app, _ := newCredentialsApp(t, &fakeCredentials{})
+	var reads []string
+	app.boundCredentials = orderedBoundReads{boundCredentials: app.boundCredentials, reads: &reads}
+	app.signIns = orderedSignInReads{signInStore: app.signIns, reads: &reads}
+
+	_, err := app.liveCredentials(t.Context(), credentialsCallerIdentity(t, app), credentialsNow)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"bound", "access"}, reads[:2])
+}
+
+// orderedBoundReads and orderedSignInReads record the order of the two reads.
+type orderedBoundReads struct {
+	boundCredentials
+	reads *[]string
+}
+
+func (o orderedBoundReads) List(ctx context.Context, identity string) ([]auth.BoundCredential, error) {
+	*o.reads = append(*o.reads, "bound")
+	return o.boundCredentials.List(ctx, identity)
+}
+
+type orderedSignInReads struct {
+	signInStore
+	reads *[]string
+}
+
+func (o orderedSignInReads) AccessTokenIDs(ctx context.Context, identity string) (map[uuid.UUID]bool, error) {
+	*o.reads = append(*o.reads, "access")
+	return o.signInStore.AccessTokenIDs(ctx, identity)
+}
+
+// Sign-in classifies each requested resource: a /mcp URL is bound, the base
+// address is unbound, and anything else, including the removed original
+// mounts, is refused.
+func TestMCPURLBinding_ClassifiesByRequestedResource(t *testing.T) {
+	urls, err := mcpurl.New("https://krill-mcp.test")
+	require.NoError(t, err)
+	classify := mcpURLBinding(t.Context(), nil, urls).Classify
+
+	kind, canonical := classify("https://krill-mcp.test/mcp?personas=spec,work")
+	assert.Equal(t, auth.ResourceBound, kind)
+	reordered, reorderedCanonical := classify("https://krill-mcp.test/mcp?personas=work,spec")
+	assert.Equal(t, auth.ResourceBound, reordered)
+	assert.Equal(t, canonical, reorderedCanonical, "the same URL has one canonical spelling")
+
+	for _, resource := range []string{"https://krill-mcp.test", "https://krill-mcp.test/"} {
+		kind, canonical := classify(resource)
+		assert.Equal(t, auth.ResourceUnbound, kind, resource)
+		assert.Empty(t, canonical, resource)
+	}
+	for _, resource := range []string{
+		"https://other.test/mcp",
+		"https://krill-mcp.test/mcp?mode=bogus",
+		"https://krill-mcp.test/unserved",
+		"https://krill-mcp.test/mcp/spec",
+	} {
+		kind, _ := classify(resource)
+		assert.Equal(t, auth.ResourceInvalid, kind, resource)
 	}
 }

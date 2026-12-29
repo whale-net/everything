@@ -175,6 +175,7 @@ py_test(
     size = "small",
     srcs = [
         "conftest.py",
+        "web/test_slack_oauth.py",
         "web/test_web_app.py",
     ],
     deps = ["//friendly_computing_machine/src:fcm_lib"],
@@ -405,6 +406,99 @@ py_test(
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )
 
+# Ping group create/soft-delete: DAL, menu handlers, and the ping_group migration.
+py_test(
+    name = "test_ping_group",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_group_dal.py",
+        "ping/test_ping_group_menu.py",
+        "ping/test_ping_group_migration.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Ping queue open/join/creator-close/time-left: DAL, handlers, rendering (SQLite-backed).
+py_test(
+    name = "test_ping_queue",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_queue_dal.py",
+        "ping/test_ping_queue_handler.py",
+        "ping/test_ping_queue_render.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Ping queue tick activity: refresh and expiry (SQLite-backed, fake Slack client).
+py_test(
+    name = "test_ping_queue_tick",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_queue_tick.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Ping queue tick schedule: 60s interval, SKIP overlap, idempotent registration.
+py_test(
+    name = "test_ping_queue_schedule",
+    size = "small",
+    srcs = [
+        "ping/test_ping_queue_schedule.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Ping queue expiry after restart: close_at survives engine disposal/reopen.
+py_test(
+    name = "test_ping_queue_restart",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_queue_restart.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Ping queue tags: tagging live groups by id, refusing deleted groups (SQLite-backed).
+py_test(
+    name = "test_ping_queue_tags",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_queue_tags.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Ping queue mentions: reached members pinged, unreached listed, no DMs (SQLite-backed, fake Slack client).
+py_test(
+    name = "test_ping_queue_mentions",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_queue_mentions.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Ping group membership: join/leave/add/remove DAL and handlers (SQLite-backed)
+py_test(
+    name = "test_ping_membership",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_membership_dal.py",
+        "ping/test_ping_membership_handler.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
 # Slack reaction migration: chains after the control-plane head, round-trips.
 py_test(
     name = "test_slack_reaction_migration",
@@ -536,6 +630,79 @@ py_test(
     size = "small",
     srcs = [
         "shitposter/test_source_weights.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Multi-workspace Slack installation & OAuth state tables, token encryption,
+# DAL, Bolt stores, and Alembic migration round-trip.
+py_test(
+    name = "test_slack_installation",
+    size = "small",
+    srcs = [
+        "bot/test_slack_installation.py",
+        "conftest.py",
+        "db/test_slack_installation_migration.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Per-workspace Slack client resolver, TTL cache, eviction, env fallback,
+# and caller team_id handling (FR3, NFR1).
+py_test(
+    name = "test_slack_client_resolver",
+    size = "small",
+    srcs = [
+        "bot/test_slack_client_resolver.py",
+        "conftest.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Bolt App authorize callback, app_uninstalled and tokens_revoked handlers (FR4, FR8, FR9).
+py_test(
+    name = "test_bolt_authorize_uninstall",
+    size = "small",
+    srcs = [
+        "bot/test_bolt_authorize_uninstall.py",
+        "conftest.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Multi-workspace slack_team_slack_id migration chain, composite uniqueness,
+# and DAL scoping on SlackChannel, SlackCommand, and MusicPoll queries.
+py_test(
+    name = "test_slack_team_scoping",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "db/test_slack_team_scoping.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Background workers and utilities resolving Slack client by team_id and
+# skipping inactive installations with a WARNING log (FR7).
+py_test(
+    name = "test_worker_team_id_resolution",
+    size = "small",
+    srcs = [
+        "bot/test_worker_team_id_resolution.py",
+        "conftest.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# End-to-end multi-workspace isolation tests (NFR2, verifying FR1-FR8 and NFR1).
+py_test(
+    name = "test_multi_workspace_isolation",
+    size = "small",
+    srcs = [
+        "bot/test_multi_workspace_isolation.py",
+        "conftest.py",
     ],
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )

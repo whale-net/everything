@@ -44,6 +44,26 @@ bool NvsIdentityStore::EraseEnrolCode() {
   return ok;
 }
 
+bool NvsIdentityStore::LoadPendingCredential(char* out, size_t cap) {
+  return ReadKey("identity", "pending_cred", out, cap);
+}
+
+bool NvsIdentityStore::SavePendingCredential(const char* credential) {
+  Preferences p;
+  if (!p.begin("identity", /*readOnly=*/false)) return false;
+  bool ok = p.putString("pending_cred", credential) > 0;
+  p.end();
+  return ok;
+}
+
+bool NvsIdentityStore::ErasePendingCredential() {
+  Preferences p;
+  if (!p.begin("identity", /*readOnly=*/false)) return false;
+  bool ok = !p.isKey("pending_cred") || p.remove("pending_cred");
+  p.end();
+  return ok;
+}
+
 int HttpsDeviceApiClient::PostJson(const char* path, const char* body,
                                    char* resp, size_t resp_cap) {
   static char roots[4096];

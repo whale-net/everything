@@ -78,6 +78,10 @@ func (s *stubRepo) InsertFirmwareReport(_ context.Context, _ int64, _ FirmwareRe
 	return nil
 }
 
+func (s *stubRepo) MarkFirmwareApprovalInstalled(_ context.Context, _ int64, _ uint64) error {
+	return nil
+}
+
 func (s *stubRepo) SetSensorChipID(_ context.Context, _ int64, _ string) error { return nil }
 
 func (s *stubRepo) IsKnownChipAddress(_ context.Context, _ string, _ uint32) (bool, error) {

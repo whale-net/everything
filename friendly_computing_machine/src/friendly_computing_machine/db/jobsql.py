@@ -156,6 +156,10 @@ def backfill_slack_messages_slack_channel_id():
                 slack_channel_id=(
                     select(SlackChannel.id)
                     .where(SlackChannel.slack_id == SlackMessage.slack_channel_slack_id)
+                    .where(
+                        SlackChannel.slack_team_slack_id
+                        == SlackMessage.slack_team_slack_id
+                    )
                     .limit(1)
                     .scalar_subquery()
                 )

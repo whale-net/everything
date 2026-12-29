@@ -26,7 +26,7 @@ leaflab/ui/
 |-------|------|-------|
 | `/` | Home | Landing page. |
 | `/boards` | Boards list | FR4, FR5 — every board, reporting state. |
-| `/boards/{board_id}` | Board detail | FR6-FR9 — sensors, claim, rename, reading history. |
+| `/boards/{board_id}` | Board detail | `?tab=` picks the view, and each loads only its own data. Overview (default): every sensor's latest reading with its last 7 days, nothing editable. `history` (owner only): firmware status and releases. `edit` (the header's Edit action): rename board and sensors, recorded region, sensor placement, re-pair. Owner firmware notices show on every view. |
 | `/sensors/{sensor_id}/history` | Sensor reading history | FR9. |
 | `/regions` | Regions | M3 FR6 — the whole region forest from `GetRegionTree` (siblings alphabetical, per-region "sensors here only" and "sensors here or below" counts), FR1 create form (name + optional parent picker, top-level default), and per-region rename/re-parent controls. Server-rendered; no live refresh. |
 | `/regions/{region_id}` | Region drill-down | M3 FR6 — one region's subtree from `GetRegionTree`, same controls. A malformed or unknown region_id gets a real 404. |

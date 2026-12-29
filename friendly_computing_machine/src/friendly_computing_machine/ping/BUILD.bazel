@@ -1,0 +1,15 @@
+load("@rules_python//python:defs.bzl", "py_library")
+
+package(default_visibility = ["//friendly_computing_machine:__subpackages__"])
+
+# Ping group menu block builders.
+py_library(
+    name = "ping",
+    srcs = glob(["**/*.py"]),
+    visibility = ["//visibility:public"],
+    deps = [
+        "//friendly_computing_machine/src/friendly_computing_machine/db",
+        "//friendly_computing_machine/src/friendly_computing_machine/models",
+        "@pypi//:slack-sdk",
+    ],
+)

@@ -1,6 +1,10 @@
 package pages
 
 import (
+	"math"
+	"strconv"
+
+	"github.com/a-h/templ"
 	"fmt"
 	"time"
 
@@ -36,6 +40,126 @@ func boardStateVariant(state leaflabapipb.ReportingState) htmxui.BadgeVariant {
 	default:
 		return htmxui.BadgeNeutral
 	}
+}
+
+// needsApprovalMessage is the notice shared by the board list and board page.
+const needsApprovalMessage = "Needs approval to keep working"
+
+// updateResultLabel and updateResultVariant map a board's last update result.
+func updateResultLabel(result string) string {
+	switch result {
+	case "applied":
+		return "Applied"
+	case "rejected":
+		return "Rejected"
+	case "download_failed":
+		return "Download failed"
+	case "rolled_back":
+		return "Rolled back"
+	default:
+		return result
+	}
+}
+
+func updateResultVariant(result string) htmxui.BadgeVariant {
+	switch result {
+	case "applied":
+		return htmxui.BadgeSuccess
+	case "rejected", "download_failed":
+		return htmxui.BadgeError
+	case "rolled_back":
+		return htmxui.BadgeWarning
+	default:
+		return htmxui.BadgeNeutral
+	}
+}
+
+// boardReportingState is the best state among a board's sensors.
+func boardReportingState(d *leaflabapipb.GetBoardDetailResponse) leaflabapipb.ReportingState {
+	out := leaflabapipb.ReportingState_REPORTING_STATE_NEVER_REPORTED
+	for _, s := range d.GetSensors() {
+		switch s.GetReportingState() {
+		case leaflabapipb.ReportingState_REPORTING_STATE_REPORTING:
+			return s.GetReportingState()
+		case leaflabapipb.ReportingState_REPORTING_STATE_STALE:
+			out = s.GetReportingState()
+		}
+	}
+	return out
+}
+
+func boardTabHref(boardID int64, tab BoardTab) templ.SafeURL {
+	if tab == TabOverview {
+		return templ.URL(fmt.Sprintf("/boards/%d", boardID))
+	}
+	return templ.URL(fmt.Sprintf("/boards/%d?tab=%s", boardID, tab))
+}
+
+// sensorSeries returns a sensor's series that have figures.
+func sensorSeries(resp *leaflabapipb.QueryReadingsResponse, sensorID int64) []*leaflabapipb.ReadingSeries {
+	var out []*leaflabapipb.ReadingSeries
+	for _, s := range resp.GetSeries() {
+		if s.GetSensorId() == sensorID && len(s.GetPoints()) > 0 {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// formatSummaryValue rounds to two decimals.
+func formatSummaryValue(v float64, unit string) string {
+	out := strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)
+	if unit == "" {
+		return out
+	}
+	return out + " " + unit
+}
+
+type releaseState struct {
+	Label   string
+	Variant htmxui.BadgeVariant
+}
+
+// releaseStates is what a release is to this board, most relevant first.
+func releaseStates(e *leaflabapipb.BoardFirmwareHistoryEntry) []releaseState {
+	var out []releaseState
+	if e.GetRunning() {
+		out = append(out, releaseState{"Running", htmxui.BadgeSuccess})
+	}
+	switch e.GetApprovalState() {
+	case leaflabapipb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_PENDING:
+		out = append(out, releaseState{"Pending", htmxui.BadgeInfo})
+	case leaflabapipb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_INSTALLED:
+		out = append(out, releaseState{"Installed", htmxui.BadgeNeutral})
+	case leaflabapipb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_SUPERSEDED:
+		out = append(out, releaseState{"Superseded", htmxui.BadgeNeutral})
+	case leaflabapipb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_CANCELLED:
+		out = append(out, releaseState{"Cancelled", htmxui.BadgeWarning})
+	}
+	if e.GetRelease().GetWithdrawnAt() != nil {
+		out = append(out, releaseState{"Withdrawn", htmxui.BadgeError})
+	}
+	if len(out) == 0 {
+		if e.GetApprovable() {
+			return []releaseState{{"Not approved", htmxui.BadgeNeutral}}
+		}
+		return []releaseState{{"Too old to install", htmxui.BadgeNeutral}}
+	}
+	return out
+}
+
+// primaryReleaseID is the newest approvable release, or 0 when the page
+// already has a primary action or an approval is pending.
+func primaryReleaseID(page BoardPageData) int64 {
+	if page.Firmware.GetPendingRelease() != nil || page.Firmware.GetApprovalNeededRelease() != nil {
+		return 0
+	}
+	for _, e := range page.History.GetReleases() {
+		if e.GetApprovable() {
+			return e.GetRelease().GetReleaseId()
+		}
+	}
+	return 0
 }
 
 // FlattenRegions walks a forest of RegionTreeNodes depth-first and returns

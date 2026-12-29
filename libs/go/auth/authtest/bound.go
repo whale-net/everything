@@ -19,11 +19,12 @@ import (
 type BoundCredentialStore struct {
 	mu    sync.Mutex
 	creds []*credential.BoundCredential // oldest first
+	now   func() time.Time
 }
 
 // NewBoundCredentialStore returns an empty BoundCredentialStore.
 func NewBoundCredentialStore() *BoundCredentialStore {
-	return &BoundCredentialStore{}
+	return &BoundCredentialStore{now: time.Now}
 }
 
 func hash(rawToken string) string {
@@ -38,19 +39,60 @@ func (s *BoundCredentialStore) MintBound(ctx context.Context, identity, resource
 		return "", credential.BoundCredential{}, err
 	}
 	rawToken := "bound-" + uuid.NewString()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	c := &credential.BoundCredential{
 		Credential: credential.Credential{
 			ID:        uuid.New(),
 			Identity:  identity,
 			TokenHash: hash(rawToken),
-			CreatedAt: time.Now(),
+			CreatedAt: s.now(),
 			Persona:   persona,
 			Origin:    credential.OriginSignIn,
 		},
 		Resource: resource,
 	}
+	s.creds = append(s.creds, c)
+	return rawToken, *c, nil
+}
+
+// MintHandMade implements auth.BoundCredentialStore.
+func (s *BoundCredentialStore) MintHandMade(ctx context.Context, identity, resource, name, origin string, expiresAt time.Time) (string, credential.BoundCredential, error) {
+	persona := credential.PersonaFromContext(ctx)
+	if err := credential.CheckHandMadeMint(resource, persona, origin, expiresAt); err != nil {
+		return "", credential.BoundCredential{}, err
+	}
+	rawToken := "bound-" + uuid.NewString()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.now()
+	if name != "" {
+		// Same order as the Postgres mint: close an expired holder of the
+		// name, then refuse if a live one remains.
+		for _, c := range s.creds {
+			if c.Identity != identity || c.Name != name || c.RevokedAt != nil {
+				continue
+			}
+			if c.ExpiresAt != nil && !c.ExpiresAt.After(now) {
+				c.RevokedAt = &now
+				continue
+			}
+			return "", credential.BoundCredential{}, credential.ErrNameTaken
+		}
+	}
+	c := &credential.BoundCredential{
+		Credential: credential.Credential{
+			ID:        uuid.New(),
+			Identity:  identity,
+			TokenHash: hash(rawToken),
+			CreatedAt: now,
+			Persona:   persona,
+			Name:      name,
+			Origin:    origin,
+		},
+		Resource:  resource,
+		ExpiresAt: &expiresAt,
+	}
 	s.creds = append(s.creds, c)
 	return rawToken, *c, nil
 }
@@ -59,7 +101,7 @@ func (s *BoundCredentialStore) MintBound(ctx context.Context, identity, resource
 func (s *BoundCredentialStore) Verify(_ context.Context, rawToken, resource string) (string, credential.BoundCredential, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now()
+	now := s.now()
 	for _, c := range s.creds {
 		if c.TokenHash == hash(rawToken) && c.Resource == resource && c.RevokedAt == nil &&
 			(c.ExpiresAt == nil || c.ExpiresAt.After(now)) {
@@ -76,7 +118,7 @@ func (s *BoundCredentialStore) Revoke(_ context.Context, id uuid.UUID, identity 
 	defer s.mu.Unlock()
 	for _, c := range s.creds {
 		if c.ID == id && c.Identity == identity && c.RevokedAt == nil {
-			now := time.Now()
+			now := s.now()
 			c.RevokedAt = &now
 		}
 	}

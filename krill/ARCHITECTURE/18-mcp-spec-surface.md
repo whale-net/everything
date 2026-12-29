@@ -33,5 +33,5 @@ per-tool allow-list -- see "The design-session MCP surface".
 
 **Credentials not tied to a URL.** `krill/ui` still mounts `libs/go/auth`'s
 self-serve API (`POST /credentials`), which mints unbound credentials. `/mcp`
-refuses them. Migration `041_revoke_unbound_mcp_credentials` revoked every one
+refuses them. Migration `042_revoke_unbound_mcp_credentials` revoked every one
 that was live when it ran.

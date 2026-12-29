@@ -2,8 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
@@ -25,6 +31,7 @@ type readingQueryStore interface {
 	QueryMatchingSensorIDs(ctx context.Context, sensorIDs, boardIDs []int64, sensorTypes []string, regions []regionInterval, from, to time.Time) ([]int64, error)
 	QueryMeasureIntervals(ctx context.Context, sensorIDs []int64, from, to time.Time) ([]measureInterval, error)
 	HasInferredMatch(ctx context.Context, slices []sensorTimeSlice, regions []regionInterval) (bool, error)
+	QuerySeriesLocationPaths(ctx context.Context, slices []seriesLocationSlice, regions []regionInterval, from, to time.Time) (map[int][]string, error)
 	CountValidReadings(ctx context.Context, sensorID int64, from, to time.Time, limit int) (int, error)
 	CountInvalidReadings(ctx context.Context, sensorID int64, from, to time.Time) (uint32, error)
 	RawReadings(ctx context.Context, sensorID int64, from, to time.Time) ([]ReadingPoint, error)
@@ -162,6 +169,34 @@ func (s *LeafLabAPIServer) countInvalidSlices(ctx context.Context, sensorID int6
 		total += c
 	}
 	return total, nil
+}
+
+// bucketConcurrency bounds the database connections one query holds at once.
+const bucketConcurrency = 4
+
+// bucketSeries buckets each planned series, running a few at a time. Each
+// series scans its own readings, so wall time otherwise grows with the count.
+func (s *LeafLabAPIServer) bucketSeries(ctx context.Context, plans []seriesPlan, regions []regionInterval, bounds []time.Time) ([][]bucketAgg, error) {
+	out := make([][]bucketAgg, len(plans))
+	errs := make([]error, len(plans))
+	slots := make(chan struct{}, bucketConcurrency)
+	var wg sync.WaitGroup
+	for i, p := range plans {
+		if len(p.slices) == 0 {
+			continue
+		}
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			buckets, err := s.bucketSlices(ctx, p.sensor.SensorID, p.slices, regions, bounds)
+			if err != nil {
+				errs[i] = fmt.Errorf("bucket readings for sensor %d: %w", p.sensor.SensorID, err)
+			}
+			out[i] = buckets
+		})
+	}
+	wg.Wait()
+	return out, errors.Join(errs...)
 }
 
 func (s *LeafLabAPIServer) rawSlices(ctx context.Context, sensorID int64, slices []timeRange, regions []regionInterval) ([]ReadingPoint, error) {
@@ -357,6 +392,57 @@ func groupPlansForAverage(planned []seriesPlan) []avgGroup {
 	return groups
 }
 
+func sortSeriesPlans(plans []seriesPlan) {
+	sort.Slice(plans, func(i, j int) bool {
+		if plans[i].sensorType != plans[j].sensorType {
+			return plans[i].sensorType < plans[j].sensorType
+		}
+		if plans[i].unit != plans[j].unit {
+			return plans[i].unit < plans[j].unit
+		}
+		if plans[i].sensor.BoardID != plans[j].sensor.BoardID {
+			return plans[i].sensor.BoardID < plans[j].sensor.BoardID
+		}
+		if plans[i].sensor.SensorID != plans[j].sensor.SensorID {
+			return plans[i].sensor.SensorID < plans[j].sensor.SensorID
+		}
+		return plans[i].firstFrom.Before(plans[j].firstFrom)
+	})
+}
+
+type seriesPageToken struct {
+	Offset      int    `json:"o"`
+	Fingerprint string `json:"fp"`
+}
+
+func pageWindowFingerprint(from, to time.Time, width time.Duration, wholePeriod bool) string {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%d|%d|%d|%t", from.UnixNano(), to.UnixNano(), width.Nanoseconds(), wholePeriod)))
+	return hex.EncodeToString(h[:8])
+}
+
+func encodeSeriesPageToken(offset int, fp string) string {
+	b, _ := json.Marshal(seriesPageToken{Offset: offset, Fingerprint: fp})
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func decodeSeriesPageToken(token, expectedFP string) (int, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return 0, fmt.Errorf("invalid page_token encoding")
+	}
+	var cur seriesPageToken
+	if err := json.Unmarshal(raw, &cur); err != nil {
+		return 0, fmt.Errorf("invalid page_token payload")
+	}
+	if cur.Offset < 0 {
+		return 0, fmt.Errorf("invalid page_token offset")
+	}
+	if cur.Fingerprint != expectedFP {
+		return 0, fmt.Errorf("page_token does not match query window")
+	}
+	return cur.Offset, nil
+}
+
 // QueryReadings returns labelled reading series for one or more sensors over
 // [from, to), either raw or bucketed at a single shared width.
 func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadingsRequest) (*pb.QueryReadingsResponse, error) {
@@ -406,7 +492,13 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 	boardIDs := dedupeSortedIDs(req.Filter.BoardIds)
 	sensorTypes := dedupeSortedStrings(req.Filter.SensorTypes)
 
-	if len(regionIDs) == 0 && len(boardIDs) == 0 && len(sensorTypes) == 0 && len(sensorIDs) > maxSeries {
+	isAverage := req.Grouping == pb.Grouping_GROUPING_AVERAGE
+	isPaged := req.PageSize > 0
+	if req.PageToken != "" && !isPaged {
+		return nil, status.Error(codes.InvalidArgument, "page_token requires page_size > 0")
+	}
+
+	if !isPaged && !isAverage && len(regionIDs) == 0 && len(boardIDs) == 0 && len(sensorTypes) == 0 && len(sensorIDs) > maxSeries {
 		return nil, status.Errorf(codes.InvalidArgument, "too many distinct sensor_ids: %d exceeds limit %d", len(sensorIDs), maxSeries)
 	}
 
@@ -636,7 +728,11 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		}
 	}
 
-	if len(planned) > maxSeries {
+	if isPaged {
+		sortSeriesPlans(planned)
+	}
+
+	if !isPaged && !isAverage && len(planned) > maxSeries {
 		return nil, status.Errorf(codes.InvalidArgument, "too many series: %d exceeds limit %d", len(planned), maxSeries)
 	}
 
@@ -660,7 +756,6 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 
 	var width time.Duration
 	var bounds []time.Time
-	isAverage := req.Grouping == pb.Grouping_GROUPING_AVERAGE
 	if req.WholePeriod {
 		bounds = []time.Time{from, to}
 	} else if hasRequestedWidth {
@@ -839,8 +934,66 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 			resp.Series = append(resp.Series, series)
 		}
 		resp.KeptApart = len(resp.Series) > 1
+		resp.TotalSeriesCount = uint32(len(resp.Series))
 	} else {
-		for _, p := range planned {
+		pagePlanned := planned
+		resp.TotalSeriesCount = uint32(len(planned))
+		if isPaged {
+			effectivePageSize := int(req.PageSize)
+			if effectivePageSize > maxSeries {
+				effectivePageSize = maxSeries
+			}
+			fp := pageWindowFingerprint(from, to, width, req.WholePeriod)
+			offset := 0
+			if req.PageToken != "" {
+				offset, err = decodeSeriesPageToken(req.PageToken, fp)
+				if err != nil {
+					return nil, status.Error(codes.InvalidArgument, err.Error())
+				}
+			}
+			if offset >= len(planned) {
+				pagePlanned = nil
+			} else {
+				end := offset + effectivePageSize
+				if end > len(planned) {
+					end = len(planned)
+				}
+				pagePlanned = planned[offset:end]
+				if end < len(planned) {
+					resp.NextPageToken = encodeSeriesPageToken(end, fp)
+				}
+			}
+		}
+
+		var locSlices []seriesLocationSlice
+		for i, p := range pagePlanned {
+			if req.OmitLocationPaths {
+				break
+			}
+			for _, sl := range p.slices {
+				locSlices = append(locSlices, seriesLocationSlice{
+					SeriesIdx: i,
+					SensorID:  p.sensor.SensorID,
+					From:      sl.From,
+					To:        sl.To,
+				})
+			}
+		}
+		locPathsByIdx, err := s.repo.QuerySeriesLocationPaths(ctx, locSlices, regions, from, to)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "query series location paths: %v", err)
+		}
+
+		var prefetched [][]bucketAgg
+		if len(bounds) > 0 {
+			prefetched, err = s.bucketSeries(ctx, pagePlanned, regions, bounds)
+			if err != nil {
+				return nil, status.Errorf(codes.Internal, "%v", err)
+			}
+		}
+
+		resp.Series = make([]*pb.ReadingSeries, 0, len(pagePlanned))
+		for i, p := range pagePlanned {
 			excluded := p.excluded
 			if !p.hasExcluded && len(p.slices) > 0 {
 				var err error
@@ -859,6 +1012,9 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 				Unit:                 p.unit,
 				GapThreshold:         gapThresholdPB,
 				ExcludedInvalidCount: excluded,
+				SensorName:           p.sensor.Name,
+				BoardName:            p.sensor.BoardName,
+				LocationPaths:        locPathsByIdx[i],
 			}
 
 			if len(p.slices) == 0 {
@@ -887,10 +1043,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 					})
 				}
 			} else {
-				buckets, err := s.bucketSlices(ctx, p.sensor.SensorID, p.slices, regions, bounds)
-				if err != nil {
-					return nil, status.Errorf(codes.Internal, "bucket readings for sensor %d: %v", p.sensor.SensorID, err)
-				}
+				buckets := prefetched[i]
 				series.Points = make([]*pb.SeriesPoint, 0, len(buckets))
 				var prevTime time.Time
 				var prevBucketLen time.Duration

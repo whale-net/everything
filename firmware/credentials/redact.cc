@@ -5,7 +5,7 @@
 namespace firmware {
 
 bool Redactor::Add(const char* secret) {
-  if (secret == nullptr || strlen(secret) < kMinLen) return true;
+  if (secret == nullptr) return true;
   if (count_ >= kMaxSecrets) return false;
   secrets_[count_++] = secret;
   return true;

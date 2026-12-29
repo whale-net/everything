@@ -91,7 +91,11 @@ def persona(engine):
         s.add(revision)
         s.flush()
         channel = SlackChannel(
-            id=1, slack_id=CHANNEL_SLACK_ID, name="general", channel_type="channel"
+            id=1,
+            slack_id=CHANNEL_SLACK_ID,
+            slack_team_slack_id="T1",
+            name="general",
+            channel_type="channel",
         )
         s.add(channel)
         s.add(SlackUser(slack_id="B_BOT", name="shitposter-bot", is_bot=True))

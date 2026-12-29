@@ -566,7 +566,7 @@ func TestMigration002_NoDisplayNumberColumnsOrJoinTables(t *testing.T) {
 
 	expected := append([]string{
 		"schema_migrations", "scope", "krill_session", "milestone_ref", "entity_milestone", "entity_milestone_active", "milestone_deferral", "milestone_ships_alongside", "pointer_artifact",
-		"mcp_credential", "mcp_oauth_client", "mcp_auth_code", "mcp_bound_credential", "mcp_bound_auth_code", "ui_sessions", "design_session", "revision_event", "import_completion",
+		"mcp_credential", "mcp_oauth_client", "mcp_renewal_token", "mcp_sign_in", "mcp_auth_code", "mcp_bound_credential", "mcp_bound_auth_code", "ui_sessions", "design_session", "revision_event", "import_completion",
 		"milestone_status_event", "delivery_shipment",
 		"lb_protects_feature", "lb_protects_feature_active",
 		"task", "task_dependency", "task_claim", "task_lease_event", "task_attempt", "task_note",
@@ -585,7 +585,7 @@ func TestMigration002_NoDisplayNumberColumnsOrJoinTables(t *testing.T) {
 		"non_goal_promotion",
 	}, specTables...)
 	sort.Strings(expected)
-	assert.Equal(t, expected, tables, "the public schema must contain exactly scope + the seven spec tables + krill_session (003_session, issue #2489) + milestone_ref + entity_milestone (+ entity_milestone_active view, 029) (004_milestone_assoc, issue #2492) + pointer_artifact (005_pointer_artifact, issue #2496) + mcp_credential/mcp_oauth_client/mcp_auth_code (006_mcpauth_credential) + mcp_bound_credential/mcp_bound_auth_code (040_mcp_bound_credential) + ui_sessions (007_ui_sessions) + design_session/revision_event (008_design_session, issue #2542) + import_completion (009_import_completion, issue #2548) + milestone_deferral (010_milestone_authoring, issue #2683) + milestone_status_event (012_milestone_status, issue #2685) + delivery_shipment (013_delivery_shipment, issue #2686) + task/task_dependency/task_claim/task_lease_event/task_attempt/task_note (015_work_axis, issue #2719) + task_escalation_event/task_intervention_event/task_note_lifecycle_event (016_escalation_axis, issue #2868) + void_event (021_void_event) + non_goal_promotion (022_non_goal_promotion) + golang-migrate's schema_migrations -- no fourth parallel table (e.g. \"capability\") and no join/bridge table for parentage (LB2)")
+	assert.Equal(t, expected, tables, "the public schema must contain exactly scope + the seven spec tables + krill_session (003_session, issue #2489) + milestone_ref + entity_milestone (+ entity_milestone_active view, 029) (004_milestone_assoc, issue #2492) + pointer_artifact (005_pointer_artifact, issue #2496) + mcp_credential/mcp_oauth_client/mcp_auth_code (006_mcpauth_credential) + mcp_bound_credential/mcp_bound_auth_code (040_mcp_bound_credential) + mcp_sign_in/mcp_renewal_token (mcp_sign_in) + ui_sessions (007_ui_sessions) + design_session/revision_event (008_design_session, issue #2542) + import_completion (009_import_completion, issue #2548) + milestone_deferral (010_milestone_authoring, issue #2683) + milestone_status_event (012_milestone_status, issue #2685) + delivery_shipment (013_delivery_shipment, issue #2686) + task/task_dependency/task_claim/task_lease_event/task_attempt/task_note (015_work_axis, issue #2719) + task_escalation_event/task_intervention_event/task_note_lifecycle_event (016_escalation_axis, issue #2868) + void_event (021_void_event) + non_goal_promotion (022_non_goal_promotion) + golang-migrate's schema_migrations -- no fourth parallel table (e.g. \"capability\") and no join/bridge table for parentage (LB2)")
 
 	// No display-number-shaped column on any spec table EXCEPT feature and
 	// load_bearing_decision -- migration 017 (issue #2969) reversed LB2's
@@ -3792,16 +3792,17 @@ func TestMigration040_SchemaContract(t *testing.T) {
 	assert.Error(t, err, "an empty persona must be refused")
 }
 
-// ── 041_revoke_unbound_mcp_credentials ───────────────────────────────────
+// ── 042_revoke_unbound_mcp_credentials ───────────────────────────────────
 
-func TestMigration041_RevokesOnlyUnboundCredentials(t *testing.T) {
+func TestMigration042_RevokesOnlyUnboundCredentials(t *testing.T) {
 	ctx := context.Background()
 	db := dbtest.NewPostgres(ctx, t, dbtest.Options{})
 	sqlDB, err := sql.Open("pgx", db.ConnString)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	runner := migrate.NewRunner(sqlDB, schema.Migrations, schema.Dir)
-	require.NoError(t, runner.Migrate(40))
+	// 041 is the sign-in migration: its tables must survive 042 untouched.
+	require.NoError(t, runner.Migrate(41))
 
 	for _, stmt := range []string{
 		`INSERT INTO mcp_credential (identity, token_hash) VALUES ('a', 'live'), ('b', 'live-2')`,
@@ -3812,6 +3813,9 @@ func TestMigration041_RevokesOnlyUnboundCredentials(t *testing.T) {
 			VALUES ('code', 'c', 'https://client.example.com', 'a', 'x', 'S256', NOW() + INTERVAL '1 hour')`,
 		`INSERT INTO mcp_bound_auth_code (code_hash, client_id, redirect_uri, identity, code_challenge, code_challenge_method, expires_at, persona, resource)
 			VALUES ('bound-code', 'c', 'https://client.example.com', 'a', 'x', 'S256', NOW() + INTERVAL '1 hour', 'reader', 'https://mcp.example.com/mcp')`,
+		`INSERT INTO mcp_sign_in (identity, persona, resource, client_id) VALUES ('a', 'reader', 'https://mcp.example.com/mcp', 'c')`,
+		`INSERT INTO mcp_bound_credential (identity, token_hash, persona, resource, origin, expires_at, sign_in_id)
+			SELECT 'a', 'sign-in-access', 'reader', 'https://mcp.example.com/mcp', 'sign_in', NOW() + INTERVAL '1 hour', id FROM mcp_sign_in`,
 	} {
 		_, err := db.Pool.Exec(ctx, stmt)
 		require.NoError(t, err)
@@ -3826,13 +3830,14 @@ func TestMigration041_RevokesOnlyUnboundCredentials(t *testing.T) {
 		assert.Zero(t, count("mcp_credential WHERE revoked_at IS NULL"))
 		assert.Equal(t, 3, count("mcp_credential"), "revoked rows are kept as history")
 		assert.Equal(t, 1, count("mcp_credential WHERE revoked_at = '2026-01-02T03:04:05Z'"), "an earlier revocation keeps its time")
-		assert.Equal(t, 1, count("mcp_bound_credential WHERE revoked_at IS NULL"))
+		assert.Equal(t, 2, count("mcp_bound_credential WHERE revoked_at IS NULL"), "bound and sign-in access tokens stay live")
+		assert.Equal(t, 1, count("mcp_sign_in WHERE ended_at IS NULL"), "sign-ins are not ended")
 		assert.Zero(t, count("mcp_auth_code"))
 		assert.Equal(t, 1, count("mcp_bound_auth_code"))
 	}
 
-	require.NoError(t, runner.Migrate(41))
+	require.NoError(t, runner.Migrate(42))
 	check()
-	require.NoError(t, runner.Migrate(40))
+	require.NoError(t, runner.Migrate(41))
 	check()
 }

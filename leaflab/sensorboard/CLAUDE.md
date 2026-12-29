@@ -102,7 +102,9 @@ Scenarios are JSON files in `leaflab/scripts/scenarios/`. Each entry needs `chip
 | MQTT config push (`leaflab/<device_id>/config`) | Queued in callback, applied from `loop()` (I2C-safe) |
 | MQTT command `"reset"` (`leaflab/<device_id>/command`) | Publish offline → soft restart (config preserved) |
 | MQTT command `"factory_reset"` | Publish offline → erase NVS config → restart |
-| MQTT command `"ota_check"` | Immediate credential exchange; picks up any queued offer (used by `dev_ota`) |
+| MQTT command `"ota_check"` | Checks for a queued offer now, without reconnecting (used by `dev_ota`) |
+| Every 3-4 minutes | Same check, for a missed command; see README.md "How a board finds an update" |
+| MQTT command `"rotate_credential"` | Board generates a new device credential and switches to it; the old one is refused afterwards. No restart. Ignored while a new OTA image is unconfirmed |
 | GPIO 0 (BOOT button, hold) | Soft restart (config preserved) |
 
 Send a reset command:

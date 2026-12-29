@@ -64,6 +64,7 @@ class MusicPollChannel:
 
 
 def get_music_poll_channels(
+    slack_team_slack_id: str | None = None,
     session: Optional[Session] = None,
 ) -> list[MusicPollChannel]:
     """Get every music poll joined to its Slack channel.
@@ -75,6 +76,8 @@ def get_music_poll_channels(
         stmt = select(MusicPoll, SlackChannel).join(
             SlackChannel, MusicPoll.slack_channel_id == SlackChannel.id
         )
+        if slack_team_slack_id is not None:
+            stmt = stmt.where(SlackChannel.slack_team_slack_id == slack_team_slack_id)
         return [
             MusicPollChannel(music_poll=music_poll, slack_channel=slack_channel)
             for music_poll, slack_channel in session.exec(stmt).all()

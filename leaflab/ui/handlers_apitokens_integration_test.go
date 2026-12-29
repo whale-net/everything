@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/whale-net/everything/leaflab/apitoken"
-	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/htmxauth"
 )
 
@@ -25,7 +24,7 @@ import (
 const realStoreDevSub = "dev-user"
 
 // newAPITokensRealMux is newAPITokensTestMux over a real Postgres-backed store.
-func newAPITokensRealMux(t *testing.T, store auth.NamedCredentialStore) *http.ServeMux {
+func newAPITokensRealMux(t *testing.T, store *apitoken.Store) *http.ServeMux {
 	t.Helper()
 	authn, err := htmxauth.NewAuthenticator(context.Background(), htmxauth.Config{
 		Mode:          htmxauth.AuthModeNone,
@@ -33,7 +32,7 @@ func newAPITokensRealMux(t *testing.T, store auth.NamedCredentialStore) *http.Se
 		SessionName:   "leaflab-ui-apitokens-integration",
 	})
 	require.NoError(t, err)
-	app := &App{config: &Config{AuthMode: "none"}, auth: authn, apiTokens: store}
+	app := &App{config: &Config{AuthMode: "none"}, auth: authn, apiTokens: store, tokensPage: store}
 	mux := http.NewServeMux()
 	app.setupRoutes(mux)
 	return mux
@@ -58,8 +57,9 @@ func TestAPITokens_RealStore_MintVerifyRevoke(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, creds, 1)
 	raw := extractShownToken(t, rec.Body.String())
-	identity, _, err := store.Verify(ctx, raw)
+	identity, cred, err := store.Verify(ctx, raw)
 	require.NoError(t, err)
+	assert.Equal(t, apitoken.OriginTokensPage, cred.Origin, "a /tokens token may write")
 	assert.Equal(t, realStoreDevSub, identity, "token maps to the caller's sub")
 
 	rev := httptest.NewRequest(http.MethodPost, "/tokens/"+creds[0].ID.String()+"/revoke", nil)
@@ -91,6 +91,20 @@ func TestAPITokens_RealStore_CannotRevokeAnotherUsersToken(t *testing.T) {
 	identity, _, err := store.Verify(ctx, otherRaw)
 	require.NoError(t, err, "another user's token must stay live")
 	assert.Equal(t, "someone-else", identity)
+}
+
+// TestAPITokens_RealStore_NotebookTokenIsNotWriteCapable checks a plain named
+// mint (the /notebooks path) does not get the tokens-page origin.
+func TestAPITokens_RealStore_NotebookTokenIsNotWriteCapable(t *testing.T) {
+	ctx := context.Background()
+	store, err := apitoken.NewStore(ctx, newLeafLabTestPool(t))
+	require.NoError(t, err)
+
+	raw, _, err := store.MintNamed(ctx, realStoreDevSub, "nb")
+	require.NoError(t, err)
+	_, cred, err := store.Verify(ctx, raw)
+	require.NoError(t, err)
+	assert.Equal(t, apitoken.OriginNamed, cred.Origin)
 }
 
 // extractShownToken pulls the raw token from the data-leaflab="api-token-value"

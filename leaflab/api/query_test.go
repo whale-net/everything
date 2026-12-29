@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,6 +46,9 @@ func (f *fakeRepository) QueryMeasureIntervals(context.Context, []int64, time.Ti
 func (f *fakeRepository) HasInferredMatch(context.Context, []sensorTimeSlice, []regionInterval) (bool, error) {
 	return false, nil
 }
+func (f *fakeRepository) QuerySeriesLocationPaths(context.Context, []seriesLocationSlice, []regionInterval, time.Time, time.Time) (map[int][]string, error) {
+	return nil, nil
+}
 func (f *fakeRepository) CountValidReadings(context.Context, int64, time.Time, time.Time, int) (int, error) {
 	return 0, nil
 }
@@ -78,6 +82,7 @@ type queryFakeReading struct {
 }
 
 type queryFakeRepo struct {
+	mu sync.Mutex
 	*fakeRepository
 	sensors         map[int64]querySensor
 	knownRegions    map[int64]struct{}
@@ -95,6 +100,20 @@ type queryFakeRepo struct {
 	queryCalls      int
 	lastBounds      []time.Time
 	userTimeZones   map[int64]string
+	locationPaths   map[int64][]string
+}
+
+func (q *queryFakeRepo) QuerySeriesLocationPaths(_ context.Context, slices []seriesLocationSlice, _ []regionInterval, _, _ time.Time) (map[int][]string, error) {
+	if len(q.locationPaths) == 0 {
+		return nil, nil
+	}
+	out := make(map[int][]string)
+	for _, sl := range slices {
+		if paths, ok := q.locationPaths[sl.SensorID]; ok && len(paths) > 0 {
+			out[sl.SeriesIdx] = append([]string(nil), paths...)
+		}
+	}
+	return out, nil
 }
 
 func (q *queryFakeRepo) GetUserTimeZone(_ context.Context, userID int64) (string, error) {
@@ -117,6 +136,7 @@ func newQueryFakeRepo() *queryFakeRepo {
 		buckets:        map[int64][]bucketAgg{},
 		bucketsByFrom:  map[int64]map[time.Time][]bucketAgg{},
 		userTimeZones:  map[int64]string{},
+		locationPaths:  map[int64][]string{},
 	}
 }
 
@@ -391,7 +411,9 @@ func (q *queryFakeRepo) RawReadings(_ context.Context, sensorID int64, from, to 
 }
 
 func (q *queryFakeRepo) BucketReadings(_ context.Context, sensorID int64, from, _ time.Time, bounds []time.Time) ([]bucketAgg, error) {
+	q.mu.Lock()
 	q.lastBounds = bounds
+	q.mu.Unlock()
 	if byFrom, ok := q.bucketsByFrom[sensorID]; ok {
 		return byFrom[from], nil
 	}
@@ -1266,4 +1288,286 @@ func TestQueryReadings_WholePeriodAndEmpty(t *testing.T) {
 	assert.Nil(t, emptyResp.BucketWidth)
 	assert.False(t, emptyResp.KeptApart)
 	assert.Empty(t, emptyResp.Series)
+}
+
+func TestQueryReadings_SeriesPaging_OverMaxSeriesNoDropsNoDuplicates(t *testing.T) {
+	from := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+	total := maxSeries + 25
+
+	repo := newQueryFakeRepo()
+	repo.knownBoards[1] = struct{}{}
+	repo.knownBoards[2] = struct{}{}
+	for i := 1; i <= total; i++ {
+		id := int64(i)
+		boardID := int64(1 + (i % 2))
+		sensorType := "temperature"
+		unit := "degC"
+		if i%3 == 0 {
+			sensorType = "humidity"
+			unit = "%"
+		}
+		repo.sensors[id] = querySensor{
+			SensorID:   id,
+			BoardID:    boardID,
+			BoardName:  "board",
+			Name:       "sensor",
+			SensorType: sensorType,
+			Unit:       unit,
+		}
+		repo.readings[id] = []queryFakeReading{{RecordedAt: from.Add(time.Minute), Value: float64(i), Valid: true}}
+	}
+
+	srv := newQueryTestServer(repo)
+	seen := make(map[int64]bool, total)
+	var ordered []*pb.ReadingSeries
+	token := ""
+	pages := 0
+	for {
+		resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+			Filter:    &pb.ReadingFilter{BoardIds: []int64{1, 2}},
+			From:      timestamppb.New(from),
+			To:        timestamppb.New(to),
+			PageSize:  40,
+			PageToken: token,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, uint32(total), resp.TotalSeriesCount)
+		pages++
+		for _, s := range resp.Series {
+			assert.False(t, seen[s.SensorId], "duplicate sensor_id %d across pages", s.SensorId)
+			seen[s.SensorId] = true
+			ordered = append(ordered, s)
+		}
+		if resp.NextPageToken == "" {
+			break
+		}
+		token = resp.NextPageToken
+	}
+
+	assert.Equal(t, total, len(seen))
+	assert.Greater(t, pages, 3)
+	for i := 1; i < len(ordered); i++ {
+		a, b := ordered[i-1], ordered[i]
+		lessOrEq := a.SensorType < b.SensorType ||
+			(a.SensorType == b.SensorType && a.Unit < b.Unit) ||
+			(a.SensorType == b.SensorType && a.Unit == b.Unit && a.BoardId < b.BoardId) ||
+			(a.SensorType == b.SensorType && a.Unit == b.Unit && a.BoardId == b.BoardId && a.SensorId < b.SensorId)
+		assert.True(t, lessOrEq, "series order violated at %d: (%s,%s,%d,%d) vs (%s,%s,%d,%d)",
+			i, a.SensorType, a.Unit, a.BoardId, a.SensorId, b.SensorType, b.Unit, b.BoardId, b.SensorId)
+	}
+}
+
+func TestQueryReadings_SeriesPaging_CapsPageSizeAtMaxSeries(t *testing.T) {
+	from := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+	total := maxSeries + 5
+
+	repo := newQueryFakeRepo()
+	ids := make([]int64, 0, total)
+	for i := 1; i <= total; i++ {
+		id := int64(i)
+		ids = append(ids, id)
+		repo.sensors[id] = querySensor{SensorID: id, BoardID: 1, BoardName: "b1", Name: "s", SensorType: "temperature", Unit: "degC"}
+	}
+
+	srv := newQueryTestServer(repo)
+	page1, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter:   &pb.ReadingFilter{SensorIds: ids},
+		From:     timestamppb.New(from),
+		To:       timestamppb.New(to),
+		PageSize: uint32(maxSeries + 50),
+	})
+	require.NoError(t, err)
+	assert.Len(t, page1.Series, maxSeries)
+	assert.Equal(t, uint32(total), page1.TotalSeriesCount)
+	require.NotEmpty(t, page1.NextPageToken)
+
+	page2, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter:    &pb.ReadingFilter{SensorIds: ids},
+		From:      timestamppb.New(from),
+		To:        timestamppb.New(to),
+		PageSize:  uint32(maxSeries + 50),
+		PageToken: page1.NextPageToken,
+	})
+	require.NoError(t, err)
+	assert.Len(t, page2.Series, 5)
+	assert.Equal(t, uint32(total), page2.TotalSeriesCount)
+	assert.Empty(t, page2.NextPageToken)
+}
+
+func TestQueryReadings_SeriesPaging_InvalidAndMismatchedTokens(t *testing.T) {
+	from := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(2 * time.Hour)
+
+	repo := newQueryFakeRepo()
+	for i := int64(1); i <= 5; i++ {
+		repo.sensors[i] = querySensor{SensorID: i, BoardID: 1, BoardName: "b1", Name: "s", SensorType: "temperature", Unit: "degC"}
+	}
+	srv := newQueryTestServer(repo)
+
+	page1, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter:      &pb.ReadingFilter{SensorIds: []int64{1, 2, 3, 4, 5}},
+		From:        timestamppb.New(from),
+		To:          timestamppb.New(to),
+		BucketWidth: durationpb.New(time.Minute * 5),
+		PageSize:    2,
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, page1.NextPageToken)
+
+	cases := []struct {
+		name string
+		req  *pb.QueryReadingsRequest
+	}{
+		{
+			name: "token without page_size",
+			req: &pb.QueryReadingsRequest{
+				Filter:      &pb.ReadingFilter{SensorIds: []int64{1, 2, 3, 4, 5}},
+				From:        timestamppb.New(from),
+				To:          timestamppb.New(to),
+				BucketWidth: durationpb.New(time.Minute * 5),
+				PageToken:   page1.NextPageToken,
+			},
+		},
+		{
+			name: "malformed token",
+			req: &pb.QueryReadingsRequest{
+				Filter:    &pb.ReadingFilter{SensorIds: []int64{1, 2, 3, 4, 5}},
+				From:      timestamppb.New(from),
+				To:        timestamppb.New(to),
+				PageSize:  2,
+				PageToken: "!!!not-base64!!!",
+			},
+		},
+		{
+			name: "negative offset token",
+			req: &pb.QueryReadingsRequest{
+				Filter:      &pb.ReadingFilter{SensorIds: []int64{1, 2, 3, 4, 5}},
+				From:        timestamppb.New(from),
+				To:          timestamppb.New(to),
+				BucketWidth: durationpb.New(time.Minute * 5),
+				PageSize:    2,
+				PageToken:   encodeSeriesPageToken(-1, pageWindowFingerprint(from, to, 5*time.Minute, false)),
+			},
+		},
+		{
+			name: "mismatched from",
+			req: &pb.QueryReadingsRequest{
+				Filter:      &pb.ReadingFilter{SensorIds: []int64{1, 2, 3, 4, 5}},
+				From:        timestamppb.New(from.Add(time.Minute)),
+				To:          timestamppb.New(to),
+				BucketWidth: durationpb.New(time.Minute * 5),
+				PageSize:    2,
+				PageToken:   page1.NextPageToken,
+			},
+		},
+		{
+			name: "mismatched to",
+			req: &pb.QueryReadingsRequest{
+				Filter:      &pb.ReadingFilter{SensorIds: []int64{1, 2, 3, 4, 5}},
+				From:        timestamppb.New(from),
+				To:          timestamppb.New(to.Add(time.Minute)),
+				BucketWidth: durationpb.New(time.Minute * 5),
+				PageSize:    2,
+				PageToken:   page1.NextPageToken,
+			},
+		},
+		{
+			name: "mismatched bucket_width",
+			req: &pb.QueryReadingsRequest{
+				Filter:      &pb.ReadingFilter{SensorIds: []int64{1, 2, 3, 4, 5}},
+				From:        timestamppb.New(from),
+				To:          timestamppb.New(to),
+				BucketWidth: durationpb.New(time.Minute * 15),
+				PageSize:    2,
+				PageToken:   page1.NextPageToken,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := srv.QueryReadings(context.Background(), tc.req)
+			require.Error(t, err)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+		})
+	}
+}
+
+func TestQueryReadings_GroupingAverage_OverMaxSeriesSucceedsWithoutPaging(t *testing.T) {
+	from := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+	total := maxSeries + 10
+
+	repo := newQueryFakeRepo()
+	repo.knownBoards[1] = struct{}{}
+	for i := 1; i <= total; i++ {
+		id := int64(i)
+		repo.sensors[id] = querySensor{SensorID: id, BoardID: 1, BoardName: "b1", Name: "s", SensorType: "temperature", Unit: "degC"}
+		repo.readings[id] = []queryFakeReading{{RecordedAt: from.Add(time.Minute), Value: 20.0, Valid: true}}
+		repo.buckets[id] = []bucketAgg{{Index: 0, Avg: 20.0, Min: 20.0, MinTime: from.Add(time.Minute), Max: 20.0, MaxTime: from.Add(time.Minute), Count: 1}}
+	}
+
+	srv := newQueryTestServer(repo)
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter:   &pb.ReadingFilter{BoardIds: []int64{1}},
+		From:     timestamppb.New(from),
+		To:       timestamppb.New(to),
+		Grouping: pb.Grouping_GROUPING_AVERAGE,
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.Series, 1)
+	assert.Equal(t, uint32(1), resp.TotalSeriesCount)
+	assert.Empty(t, resp.NextPageToken)
+	assert.Equal(t, uint32(total), resp.Series[0].Points[0].SensorCount)
+}
+
+func TestQueryReadings_SeriesIdentityMetadata(t *testing.T) {
+	from := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+
+	repo := newQueryFakeRepo()
+	repo.sensors[1] = querySensor{SensorID: 1, BoardID: 10, BoardName: "Greenhouse Board", Name: "Air Temp", SensorType: "temperature", Unit: "degC"}
+	repo.sensors[2] = querySensor{SensorID: 2, BoardID: 10, BoardName: "Greenhouse Board", Name: "Unplaced Probe", SensorType: "temperature", Unit: "degC"}
+	repo.locationPaths[1] = []string{"Farm / Barn", "Farm / Greenhouse"}
+
+	srv := newQueryTestServer(repo)
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{SensorIds: []int64{1, 2}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.Series, 2)
+	assert.Equal(t, "Air Temp", resp.Series[0].SensorName)
+	assert.Equal(t, "Greenhouse Board", resp.Series[0].BoardName)
+	assert.Equal(t, []string{"Farm / Barn", "Farm / Greenhouse"}, resp.Series[0].LocationPaths)
+	assert.Equal(t, "Unplaced Probe", resp.Series[1].SensorName)
+	assert.Equal(t, "Greenhouse Board", resp.Series[1].BoardName)
+	assert.Empty(t, resp.Series[1].LocationPaths)
+}
+
+// omit_location_paths drops the paths and leaves the figures unchanged.
+func TestQueryReadings_OmitLocationPaths(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	repo := &queryFakeRepo{
+		fakeRepository: newFakeRepository(),
+		sensors:        map[int64]querySensor{1: {SensorID: 1, Name: "a"}, 2: {SensorID: 2, Name: "b"}},
+		buckets:        map[int64][]bucketAgg{1: {{Avg: 1, Count: 1}}, 2: {{Avg: 2, Count: 1}}},
+	}
+	resp, err := newQueryTestServer(repo).QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter:            &pb.ReadingFilter{SensorIds: []int64{1, 2}},
+		From:              timestamppb.New(base),
+		To:                timestamppb.New(base.Add(time.Hour)),
+		WholePeriod:       true,
+		OmitLocationPaths: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.GetSeries(), 2)
+	for i, series := range resp.GetSeries() {
+		assert.Empty(t, series.GetLocationPaths())
+		require.Len(t, series.GetPoints(), 1)
+		assert.EqualValues(t, i+1, series.GetPoints()[0].GetAverage())
+	}
 }

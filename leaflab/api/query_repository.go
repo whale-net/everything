@@ -11,6 +11,7 @@ import (
 type querySensor struct {
 	SensorID   int64
 	BoardID    int64
+	BoardName  string
 	Name       string
 	SensorType string
 	Unit       string
@@ -46,6 +47,15 @@ type sensorTimeSlice struct {
 	SensorID int64
 	From     time.Time
 	To       time.Time
+}
+
+// seriesLocationSlice tags a (sensor, [From, To)) slice with its planned series index
+// so reading-time location paths can be resolved in a single batched query.
+type seriesLocationSlice struct {
+	SeriesIdx int
+	SensorID  int64
+	From      time.Time
+	To        time.Time
 }
 
 func unpackRegionIntervals(intervals []regionInterval) (ids []int64, froms, tos []time.Time) {
@@ -175,10 +185,12 @@ func (r *Repository) QuerySensors(ctx context.Context, sensorIDs []int64) ([]que
 		SELECT
 			s.sensor_id,
 			s.board_id,
-			COALESCE(snh.name, s.name) AS name,
-			st.name                    AS sensor_type,
+			COALESCE(NULLIF(b.name, ''), b.device_id) AS board_name,
+			COALESCE(snh.name, s.name)               AS name,
+			st.name                                  AS sensor_type,
 			s.unit
 		FROM sensor s
+		JOIN board b ON b.board_id = s.board_id
 		JOIN sensor_type st ON st.sensor_type_id = s.sensor_type_id
 		LEFT JOIN sensor_name_history snh
 			ON snh.sensor_id = s.sensor_id AND snh.valid_to IS NULL
@@ -193,7 +205,7 @@ func (r *Repository) QuerySensors(ctx context.Context, sensorIDs []int64) ([]que
 	var out []querySensor
 	for rows.Next() {
 		var qs querySensor
-		if err := rows.Scan(&qs.SensorID, &qs.BoardID, &qs.Name, &qs.SensorType, &qs.Unit); err != nil {
+		if err := rows.Scan(&qs.SensorID, &qs.BoardID, &qs.BoardName, &qs.Name, &qs.SensorType, &qs.Unit); err != nil {
 			return nil, fmt.Errorf("scan query sensor: %w", err)
 		}
 		out = append(out, qs)
@@ -490,6 +502,71 @@ func (r *Repository) HasInferredMatch(ctx context.Context, slices []sensorTimeSl
 		return false, fmt.Errorf("check inferred placement match: %w", err)
 	}
 	return matched, nil
+}
+
+// QuerySeriesLocationPaths returns distinct, sorted reading-time location paths
+// (via v_region_path on sensor_reading.region_id) for each series index across
+// its valid readings in slices (and regions, if non-empty).
+func (r *Repository) QuerySeriesLocationPaths(
+	ctx context.Context,
+	slices []seriesLocationSlice,
+	regions []regionInterval,
+	from, to time.Time,
+) (map[int][]string, error) {
+	if len(slices) == 0 {
+		return nil, nil
+	}
+	idxs := make([]int32, len(slices))
+	sIDs := make([]int64, len(slices))
+	sFroms := make([]time.Time, len(slices))
+	sTos := make([]time.Time, len(slices))
+	for i, sl := range slices {
+		idxs[i] = int32(sl.SeriesIdx)
+		sIDs[i] = sl.SensorID
+		sFroms[i] = sl.From
+		sTos[i] = sl.To
+	}
+
+	args := []any{idxs, sIDs, sFroms, sTos}
+	extraWhere := ""
+	if len(regions) > 0 {
+		clause, rArgs := regionFilterClause("sr", regions, from, to, 5)
+		extraWhere = " AND " + clause
+		args = append(args, rArgs...)
+	}
+
+	query := fmt.Sprintf(`
+		SELECT DISTINCT ss.series_idx, vp.path_name
+		FROM sensor_reading sr
+		JOIN unnest($1::int[], $2::bigint[], $3::timestamptz[], $4::timestamptz[])
+		  AS ss(series_idx, sensor_id, valid_from, valid_to)
+		  ON sr.sensor_id = ss.sensor_id
+		 AND sr.recorded_at >= ss.valid_from
+		 AND sr.recorded_at < ss.valid_to
+		JOIN v_region_path vp ON vp.region_id = sr.region_id
+		WHERE sr.valid = TRUE%s
+		ORDER BY ss.series_idx, vp.path_name
+	`, extraWhere)
+
+	rows, err := r.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query series location paths: %w", err)
+	}
+	defer rows.Close()
+
+	out := make(map[int][]string)
+	for rows.Next() {
+		var idx int
+		var path string
+		if err := rows.Scan(&idx, &path); err != nil {
+			return nil, fmt.Errorf("scan series location path: %w", err)
+		}
+		out[idx] = append(out[idx], path)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate series location paths: %w", err)
+	}
+	return out, nil
 }
 
 func scanInt64Slice(rows interface {

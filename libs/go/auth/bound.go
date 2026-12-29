@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/whale-net/everything/libs/go/auth/internal/credential"
@@ -30,6 +33,15 @@ type BoundCredentialStore interface {
 	// comes from ctx (WithPersona). An empty resource or persona is refused.
 	// The credential does not expire.
 	MintBound(ctx context.Context, identity, resource string) (rawToken string, cred BoundCredential, err error)
+
+	// MintHandMade issues a credential for identity that works only for
+	// resource and stops working at expiresAt. name is the operator's label,
+	// or "" for an unnamed credential; origin is OriginNamed or
+	// OriginSelfServe. resource must be canonical, the persona comes from ctx,
+	// and a zero expiresAt is refused. An expired credential of the same
+	// identity and name is revoked in the same transaction, so its name is
+	// reusable; a live one returns ErrCredentialNameTaken.
+	MintHandMade(ctx context.Context, identity, resource, name, origin string, expiresAt time.Time) (rawToken string, cred BoundCredential, err error)
 
 	// Verify resolves rawToken to its identity and stamps LastUsedAt, only if
 	// the credential is bound to exactly resource, is not revoked and has not
@@ -127,6 +139,68 @@ func (s *pgxBoundCredentialStore) MintBound(ctx context.Context, identity, resou
 		return "", BoundCredential{}, fmt.Errorf("auth: insert bound credential: %w", err)
 	}
 	return rawToken, cred, nil
+}
+
+func (s *pgxBoundCredentialStore) MintHandMade(ctx context.Context, identity, resource, name, origin string, expiresAt time.Time) (string, BoundCredential, error) {
+	persona := personaFromContext(ctx)
+	if err := credential.CheckHandMadeMint(resource, persona, origin, expiresAt); err != nil {
+		return "", BoundCredential{}, err
+	}
+	rawToken, err := generateToken()
+	if err != nil {
+		return "", BoundCredential{}, fmt.Errorf("auth: generate credential token: %w", err)
+	}
+	var nameArg *string
+	if name != "" {
+		nameArg = &name
+	}
+
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return "", BoundCredential{}, fmt.Errorf("auth: begin bound credential mint: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if nameArg != nil {
+		closeExpired := fmt.Sprintf(`
+			UPDATE %s SET revoked_at = NOW()
+			WHERE identity = $1 AND name = $2 AND revoked_at IS NULL AND expires_at <= NOW()
+		`, s.table)
+		if _, err := tx.Exec(ctx, closeExpired, identity, name); err != nil {
+			return "", BoundCredential{}, fmt.Errorf("auth: close expired bound credential name: %w", err)
+		}
+	}
+
+	insert := fmt.Sprintf(`
+		INSERT INTO %s (identity, token_hash, persona, resource, origin, name, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING %s
+	`, s.table, boundColumns)
+	cred, err := scanBound(tx.QueryRow(ctx, insert, identity, hashToken(rawToken), persona, resource, origin, nameArg, expiresAt))
+	if err != nil {
+		if isBoundNameTaken(err) {
+			return "", BoundCredential{}, ErrCredentialNameTaken
+		}
+		return "", BoundCredential{}, fmt.Errorf("auth: insert bound credential: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		if isBoundNameTaken(err) {
+			return "", BoundCredential{}, ErrCredentialNameTaken
+		}
+		return "", BoundCredential{}, fmt.Errorf("auth: commit bound credential mint: %w", err)
+	}
+	return rawToken, cred, nil
+}
+
+// isBoundNameTaken reports whether err is the live (identity, name) unique
+// index refusing a second credential. The token_hash unique constraint is a
+// different failure and is not a name conflict.
+func isBoundNameTaken(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		return false
+	}
+	return strings.Contains(strings.ToLower(pgErr.ConstraintName), "identity_name")
 }
 
 func (s *pgxBoundCredentialStore) Verify(ctx context.Context, rawToken, resource string) (string, BoundCredential, error) {

@@ -41,11 +41,15 @@ def get_slack_message_from_id(
         return session.get(SlackMessage, message_id)
 
 
-def get_music_poll_channel_slack_ids() -> set[str]:
+def get_music_poll_channel_slack_ids(
+    slack_team_slack_id: str | None = None,
+) -> set[str]:
     """Get Slack channel IDs that have music polls."""
     stmt = select(SlackChannel.slack_id).join(
         MusicPoll, MusicPoll.slack_channel_id == SlackChannel.id
     )
+    if slack_team_slack_id is not None:
+        stmt = stmt.where(SlackChannel.slack_team_slack_id == slack_team_slack_id)
     with SessionManager() as session:
         results = session.exec(stmt)
     return {row for row in results}
@@ -260,15 +264,14 @@ def upsert_slack_users_activity(
 def get_slack_channel(
     slack_channel_id: int | None = None,
     slack_channel_slack_id: str | None = None,
+    slack_team_slack_id: str | None = None,
     session: Optional[Session] = None,
 ) -> SlackChannel | None:
     """
     Get a SlackChannel by either slack_channel_id or slack_channel_slack_id.
 
-    :param slack_channel_id: database id
-    :param slack_channel_slack_id: slack id
-    :param session:
-    :return:
+    When slack_team_slack_id is provided with slack_channel_slack_id, the lookup
+    is scoped to that Slack workspace.
     """
     if slack_channel_id is None and slack_channel_slack_id is None:
         raise ValueError(
@@ -285,6 +288,10 @@ def get_slack_channel(
             stmt = stmt.where(SlackChannel.id == slack_channel_id)
         elif slack_channel_slack_id is not None:
             stmt = stmt.where(SlackChannel.slack_id == slack_channel_slack_id)
+            if slack_team_slack_id is not None:
+                stmt = stmt.where(
+                    SlackChannel.slack_team_slack_id == slack_team_slack_id
+                )
         return session.exec(stmt).one_or_none()
 
 

@@ -411,8 +411,36 @@ and percent-encoding do not matter. A token for the base address or for another
 filter gets 401. An agent may call any tool its persona is allowed, narrowed by
 the filter.
 
-**Sign-in for `/mcp` is not switched on yet**, so people cannot get an accepted
-token and their calls get 401.
+**Connecting a client to `/mcp`.** Add the full URL, filters included, to the
+MCP client, for example `http://localhost:8084/mcp?mode=readonly`. The first
+request gets 401 and the client starts sign-in. Sign in with Keycloak; the
+consent page names the URL the token will work for. Approve it. The token then
+works only at that exact URL: another filter and the base address refuse it with
+401. To end it, revoke it on the Credentials page
+(`/account/credentials`); the client loses access at once.
+
+**Creating a credential for a script.** On `/account/credentials`, choose
+"Create credential", a name, and the tools: all tools, or any of `spec`,
+`design`, `work` and `ops`, optionally read-only. The page shows the one `/mcp`
+URL the credential works at and its expiry date, and shows the token once. Set
+the URL and the token in the script's MCP client config. The credential works
+only at that URL, for 30 days, and cannot be renewed; after 30 days its name
+can be used again. A URL must be chosen, so no credential is created at the
+base address.
+
+**How long a sign-in lasts.** An access token works for one hour, and the
+token response states it (`expires_in: 3600`). A client holding the renewal
+token gets a new access token without a browser, and its open MCP session
+continues. A sign-in ends when it has gone 30 days without a renewal, when it
+is revoked, or when an old renewal token is reused after its replacement was
+used. Then the client must sign in again. Revoking refuses the access token and
+the renewal token at once. Renewal keeps the sign-in's role and URL and never
+looks the user's role up again, so a role revoked elsewhere does not end a live
+sign-in; revoke the sign-in on the Credentials page to end it.
+
+The original mounts (`/mcp/spec`, `/mcp/design`, `/mcp/work`, `/mcp/ops`) are
+gone and return 404, with or without a token. Clients still configured with them
+must switch to the `/mcp` URL above.
 
 See `ARCHITECTURE.md` "The filtered `/mcp` endpoint" for the full design.
 

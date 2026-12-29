@@ -98,6 +98,13 @@ type fakeLeafLabAPIClient struct {
 	setTimeZoneResp  *leaflabapipb.SetUserTimeZoneResponse
 	setTimeZoneErr   error
 	setTimeZoneReqs  []*leaflabapipb.SetUserTimeZoneRequest
+
+	// -- M9-8: sensor-type dashboard fixtures --
+	listSensorTypesResp *leaflabapipb.ListSensorTypesResponse
+	listSensorTypesErr  error
+	listSensorsResp     *leaflabapipb.ListSensorsResponse
+	listSensorsErr      error
+	listSensorsReqs     []*leaflabapipb.ListSensorsRequest
 }
 
 func (f *fakeLeafLabAPIClient) ListBoardsWithState(ctx context.Context, in *leaflabapipb.ListBoardsWithStateRequest, opts ...grpc.CallOption) (*leaflabapipb.ListBoardsWithStateResponse, error) {
@@ -112,6 +119,27 @@ func (f *fakeLeafLabAPIClient) GetBoardDetail(ctx context.Context, in *leaflabap
 		return nil, f.boardDetailErr
 	}
 	return f.boardDetailResp, nil
+}
+
+func (f *fakeLeafLabAPIClient) ListSensorTypes(ctx context.Context, in *leaflabapipb.ListSensorTypesRequest, opts ...grpc.CallOption) (*leaflabapipb.ListSensorTypesResponse, error) {
+	if f.listSensorTypesErr != nil {
+		return nil, f.listSensorTypesErr
+	}
+	if f.listSensorTypesResp != nil {
+		return f.listSensorTypesResp, nil
+	}
+	return &leaflabapipb.ListSensorTypesResponse{}, nil
+}
+
+func (f *fakeLeafLabAPIClient) ListSensors(ctx context.Context, in *leaflabapipb.ListSensorsRequest, opts ...grpc.CallOption) (*leaflabapipb.ListSensorsResponse, error) {
+	f.listSensorsReqs = append(f.listSensorsReqs, in)
+	if f.listSensorsErr != nil {
+		return nil, f.listSensorsErr
+	}
+	if f.listSensorsResp != nil {
+		return f.listSensorsResp, nil
+	}
+	return &leaflabapipb.ListSensorsResponse{}, nil
 }
 
 func (f *fakeLeafLabAPIClient) QueryReadings(ctx context.Context, in *leaflabapipb.QueryReadingsRequest, opts ...grpc.CallOption) (*leaflabapipb.QueryReadingsResponse, error) {
@@ -371,6 +399,12 @@ func TestHandleBoards_GenericError_RendersErrorState(t *testing.T) {
 func newBoardDetailRequest(boardID string) *http.Request {
 	req := httptest.NewRequest(http.MethodGet, "/boards/"+boardID, nil)
 	req.SetPathValue("board_id", boardID)
+	return req
+}
+
+func newBoardTabRequest(boardID, tab string) *http.Request {
+	req := newBoardDetailRequest(boardID)
+	req.URL.RawQuery = "tab=" + tab
 	return req
 }
 
@@ -703,7 +737,7 @@ func TestHandleBoardDetail_RendersSensorRegionsAndRecordedRegion(t *testing.T) {
 	app := &App{api: &LeafLabClient{api: fake}}
 
 	rec := httptest.NewRecorder()
-	app.handleBoardDetail(rec, newBoardDetailRequest("7"))
+	app.handleBoardDetail(rec, newBoardTabRequest("7", "edit"))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /boards/7 status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
@@ -865,7 +899,7 @@ func TestHandlePlaceSensor_NonHXRequest_RedirectsToBoardDetail(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want %d (redirect)", rec.Code, http.StatusSeeOther)
 	}
-	if got, want := rec.Header().Get("Location"), "/boards/7"; got != want {
+	if got, want := rec.Header().Get("Location"), "/boards/7?tab=edit"; got != want {
 		t.Errorf("Location = %q, want %q", got, want)
 	}
 }
@@ -1119,7 +1153,7 @@ func TestHandleSetBoardRegion_NoJS_Success_RedirectsWithNudgeParam(t *testing.T)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want %d (redirect)", rec.Code, http.StatusSeeOther)
 	}
-	if got, want := rec.Header().Get("Location"), "/boards/7?region_nudge=1"; got != want {
+	if got, want := rec.Header().Get("Location"), "/boards/7?tab=edit&region_nudge=1"; got != want {
 		t.Errorf("Location = %q, want %q", got, want)
 	}
 }
@@ -1264,8 +1298,8 @@ func TestHandleBoardDetail_QueriesSevenDayFigures(t *testing.T) {
 	if len(qr.GetFilter().GetRegionIds()) != 0 {
 		t.Errorf("RegionIds = %v, want empty", qr.GetFilter().GetRegionIds())
 	}
-	if qr.GetGrouping() != leaflabapipb.Grouping_GROUPING_AVERAGE {
-		t.Errorf("Grouping = %v, want GROUPING_AVERAGE", qr.GetGrouping())
+	if qr.GetGrouping() != leaflabapipb.Grouping_GROUPING_PER_SENSOR {
+		t.Errorf("Grouping = %v, want GROUPING_PER_SENSOR", qr.GetGrouping())
 	}
 	if !qr.GetWholePeriod() {
 		t.Errorf("WholePeriod = false, want true")

@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -75,6 +78,14 @@ type repositoryStore interface {
 	GetBoardIdentity(ctx context.Context, boardID int64) (BoardIdentity, error)
 	QueueDevOffer(ctx context.Context, boardID, queuedByUserID int64, in DevOfferInput) (time.Time, error)
 	GetLatestFirmwareReport(ctx context.Context, boardID int64) (FirmwareStatusRow, bool, error)
+	GetFirmwareRelease(ctx context.Context, releaseID int64) (FirmwareReleaseRow, bool, error)
+	InsertFirmwareApproval(ctx context.Context, boardID, releaseID, approvedByUserID int64) (FirmwareApprovalRow, error)
+	GetPendingFirmwareApproval(ctx context.Context, boardID int64) (FirmwareApprovalRow, bool, error)
+	ListPublishedFirmwareReleases(ctx context.Context, hardwareTarget string, promotedOnly bool) ([]FirmwareReleaseRow, error)
+	IsFirmwareReleasePromoted(ctx context.Context, releaseID int64) (bool, error)
+	ListBoardFirmwareHistory(ctx context.Context, boardID int64, hardwareTarget string) ([]BoardReleaseRow, error)
+	ListLatestFirmwareReports(ctx context.Context, boardIDs []int64) (map[int64]FirmwareStatusRow, error)
+	ListFirmwareApprovalsInEffect(ctx context.Context, boardIDs []int64) ([]FirmwareApprovalRow, error)
 	RenameBoard(ctx context.Context, boardID int64, name string) error
 	ListSensorDetailsForBoard(ctx context.Context, boardID int64) ([]SensorDetailRow, error)
 	SensorExists(ctx context.Context, sensorID int64) (bool, error)
@@ -85,6 +96,7 @@ type repositoryStore interface {
 	ListOwnedBoards(ctx context.Context) ([]OwnedBoardRow, error)
 	ReassignBoardOwner(ctx context.Context, boardID, newOwnerUserID int64) error
 	ClearBoardOwner(ctx context.Context, boardID int64) error
+	ReleaseBoard(ctx context.Context, boardID, ownerUserID int64) error
 	LeafLabUserExists(ctx context.Context, leaflabUserID int64) (bool, error)
 	ListUsers(ctx context.Context) ([]LeafLabUserRow, error)
 	// GetBoardIDForSensor resolves sensor_id -> board_id so RenameSensor
@@ -128,6 +140,8 @@ type repositoryStore interface {
 	CreateEnrolmentCode(ctx context.Context, kind string, issuerUserID int64, boardID *int64) (string, time.Time, error)
 	readingQueryStore
 	userSettingsStore
+	membershipStore
+	exportStore
 }
 
 // configPublisher is the one *rmq.Publisher method PushDeviceConfig calls,
@@ -148,11 +162,14 @@ const devUploadTTL = 15 * time.Minute
 
 type LeafLabAPIServer struct {
 	pb.UnimplementedLeafLabAPIServer
-	repo       repositoryStore
-	publisher  configPublisher
-	devUploads devUploadPresigner
-	logger     *slog.Logger
-	now        func() time.Time
+	repo          repositoryStore
+	publisher     configPublisher
+	devUploads    devUploadPresigner
+	releases      *firmwareReleaseDeps
+	logger        *slog.Logger
+	now           func() time.Time
+	exportSemOnce sync.Once
+	exportSem     chan struct{}
 }
 
 // WithDevUploads enables RequestDevUpload. Without it the RPC returns
@@ -535,6 +552,8 @@ func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, _ *pb.ListBo
 		boards = append(boards, bw)
 	}
 
+	s.flagBoardsNeedingApproval(ctx, boards)
+
 	// caller_is_admin is presentation-only (see the field's proto doc) --
 	// this RPC itself has no auth requirement (FR4: no owner filtering), so
 	// an unresolved caller (no claims, or no leaflab_user row yet) simply
@@ -841,7 +860,276 @@ func (s *LeafLabAPIServer) GetBoardFirmwareStatus(ctx context.Context, req *pb.G
 	if row.LastConnectAt != nil {
 		resp.LastConnectAt = timestamppb.New(*row.LastConnectAt)
 	}
+	if err := s.fillFirmwareReleases(ctx, req.BoardId, row, resp); err != nil {
+		s.logger.Error("get board firmware releases failed", "board_id", req.BoardId, "error", err)
+		return nil, status.Error(codes.Internal, "get firmware status failed")
+	}
 	return resp, nil
+}
+
+var firmwareApprovalStates = map[string]pb.FirmwareApprovalState{
+	"pending":    pb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_PENDING,
+	"installed":  pb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_INSTALLED,
+	"superseded": pb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_SUPERSEDED,
+	"cancelled":  pb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_CANCELLED,
+}
+
+// GetBoardFirmwareHistory lists the releases for an owned board's reported
+// hardware target. Without dev updates, only releases promoted here are listed,
+// plus any the board runs or has an approval for.
+func (s *LeafLabAPIServer) GetBoardFirmwareHistory(ctx context.Context, req *pb.GetBoardFirmwareHistoryRequest) (*pb.GetBoardFirmwareHistoryResponse, error) {
+	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
+	if _, err := s.authorizeBoardWrite(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
+	report, reported, err := s.repo.GetLatestFirmwareReport(ctx, req.BoardId)
+	if err != nil {
+		s.logger.Error("get firmware report failed", "board_id", req.BoardId, "error", err)
+		return nil, status.Error(codes.Internal, "get firmware history failed")
+	}
+	resp := &pb.GetBoardFirmwareHistoryResponse{}
+	if !reported || report.HardwareTarget == nil {
+		return resp, nil
+	}
+	rows, err := s.repo.ListBoardFirmwareHistory(ctx, req.BoardId, *report.HardwareTarget)
+	if err != nil {
+		s.logger.Error("list firmware history failed", "board_id", req.BoardId, "error", err)
+		return nil, status.Error(codes.Internal, "get firmware history failed")
+	}
+	for _, row := range rows {
+		running := report.RunningBuild != nil && *report.RunningBuild == row.BuildNumber
+		promoted := report.DevOTA || row.Promoted
+		if !promoted && !running && row.ApprovalState == nil {
+			continue
+		}
+		entry := &pb.BoardFirmwareHistoryEntry{
+			Release: firmwareReleasePB(row.FirmwareReleaseRow),
+			Running: running,
+		}
+		if row.ApprovalState != nil {
+			entry.ApprovalState = firmwareApprovalStates[*row.ApprovalState]
+		}
+		if row.ApprovalChanged != nil {
+			entry.ApprovalChangedAt = timestamppb.New(*row.ApprovalChanged)
+		}
+		entry.Approvable = promoted && !entry.Running &&
+			entry.ApprovalState != pb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_PENDING &&
+			checkApprovable(row.FirmwareReleaseRow, report, true) == nil
+		resp.Releases = append(resp.Releases, entry)
+	}
+	return resp, nil
+}
+
+// fillFirmwareReleases sets the board's pending release and the releases that
+// ApproveRelease would accept against its latest report.
+func (s *LeafLabAPIServer) fillFirmwareReleases(ctx context.Context, boardID int64, report FirmwareStatusRow, resp *pb.GetBoardFirmwareStatusResponse) error {
+	approval, pending, err := s.repo.GetPendingFirmwareApproval(ctx, boardID)
+	if err != nil {
+		return err
+	}
+	if pending {
+		release, found, err := s.repo.GetFirmwareRelease(ctx, approval.ReleaseID)
+		if err != nil {
+			return err
+		}
+		if found {
+			resp.PendingRelease = firmwareReleasePB(release)
+			if !report.DevOTA {
+				promoted, err := s.repo.IsFirmwareReleasePromoted(ctx, release.ReleaseID)
+				if err != nil {
+					return err
+				}
+				resp.PendingReleaseOnHold = !promoted
+			}
+		}
+	}
+	if report.HardwareTarget == nil {
+		return nil
+	}
+	releases, err := s.repo.ListPublishedFirmwareReleases(ctx, *report.HardwareTarget, !report.DevOTA)
+	if err != nil {
+		return err
+	}
+	for _, release := range releases {
+		if checkApprovable(release, report, true) == nil {
+			resp.ApprovableReleases = append(resp.ApprovableReleases, firmwareReleasePB(release))
+		}
+	}
+	needed, err := s.approvalNeededReleases(ctx, map[int64]FirmwareStatusRow{boardID: report})
+	if err != nil {
+		return err
+	}
+	if release, ok := needed[boardID]; ok {
+		resp.ApprovalNeededRelease = firmwareReleasePB(release)
+	}
+	return nil
+}
+
+// flagBoardsNeedingApproval marks the caller's boards that need a release
+// approved. Firmware data is owner-only, so other boards are never marked. A
+// lookup failure leaves the list unmarked.
+func (s *LeafLabAPIServer) flagBoardsNeedingApproval(ctx context.Context, boards []*pb.BoardWithState) {
+	var owned []int64
+	for _, b := range boards {
+		if b.OwnedByCaller {
+			owned = append(owned, b.BoardId)
+		}
+	}
+	if len(owned) == 0 {
+		return
+	}
+	reports, err := s.repo.ListLatestFirmwareReports(ctx, owned)
+	if err != nil {
+		s.logger.Warn("listing boards without firmware approval notices", "error", err)
+		return
+	}
+	needed, err := s.approvalNeededReleases(ctx, reports)
+	if err != nil {
+		s.logger.Warn("listing boards without firmware approval notices", "error", err)
+		return
+	}
+	for _, b := range boards {
+		_, b.NeedsFirmwareApproval = needed[b.BoardId]
+	}
+}
+
+// approvalNeededReleases returns, for each board that needs one, the release to
+// approve to keep working: the newest approvable release whose trust-anchor
+// marker differs from the board's reported one, unless already pending or
+// installed. Queries per hardware target and
+// dev-update mode, never per board.
+func (s *LeafLabAPIServer) approvalNeededReleases(ctx context.Context, reports map[int64]FirmwareStatusRow) (map[int64]FirmwareReleaseRow, error) {
+	type listing struct {
+		target       string
+		promotedOnly bool
+	}
+	published := map[listing][]FirmwareReleaseRow{}
+	needed := map[int64]FirmwareReleaseRow{}
+	for boardID, report := range reports {
+		if report.HardwareTarget == nil || report.TrustAnchorMarker == nil {
+			continue
+		}
+		key := listing{target: *report.HardwareTarget, promotedOnly: !report.DevOTA}
+		releases, listed := published[key]
+		if !listed {
+			var err error
+			releases, err = s.repo.ListPublishedFirmwareReleases(ctx, key.target, key.promotedOnly)
+			if err != nil {
+				return nil, err
+			}
+			published[key] = releases
+		}
+		for _, release := range releases {
+			if release.TrustAnchorMarker != *report.TrustAnchorMarker && checkApprovable(release, report, true) == nil {
+				needed[boardID] = release
+				break
+			}
+		}
+	}
+	if len(needed) == 0 {
+		return needed, nil
+	}
+	approvals, err := s.repo.ListFirmwareApprovalsInEffect(ctx, slices.Collect(maps.Keys(needed)))
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range approvals {
+		if needed[a.BoardID].ReleaseID == a.ReleaseID {
+			delete(needed, a.BoardID)
+		}
+	}
+	return needed, nil
+}
+
+// ApproveRelease records the owner's approval of a release for one board,
+// superseding any pending one, then nudges the board to check now. There is
+// no admin bypass. A failed nudge is logged and does not fail the call.
+func (s *LeafLabAPIServer) ApproveRelease(ctx context.Context, req *pb.ApproveReleaseRequest) (*pb.ApproveReleaseResponse, error) {
+	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
+	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
+	if err != nil {
+		return nil, err
+	}
+	release, found, err := s.repo.GetFirmwareRelease(ctx, req.ReleaseId)
+	if err != nil {
+		s.logger.Error("get firmware release failed", "release_id", req.ReleaseId, "error", err)
+		return nil, status.Error(codes.Internal, "approve release failed")
+	}
+	if !found {
+		return nil, status.Errorf(codes.NotFound, "release %d not found", req.ReleaseId)
+	}
+	report, reported, err := s.repo.GetLatestFirmwareReport(ctx, req.BoardId)
+	if err != nil {
+		s.logger.Error("get firmware report failed", "board_id", req.BoardId, "error", err)
+		return nil, status.Error(codes.Internal, "approve release failed")
+	}
+	if err := checkApprovable(release, report, reported); err != nil {
+		return nil, err
+	}
+	if !report.DevOTA {
+		promoted, err := s.repo.IsFirmwareReleasePromoted(ctx, req.ReleaseId)
+		if err != nil {
+			s.logger.Error("check release promotion failed", "release_id", req.ReleaseId, "error", err)
+			return nil, status.Error(codes.Internal, "approve release failed")
+		}
+		if !promoted {
+			return nil, status.Errorf(codes.FailedPrecondition, "build %d is not promoted to this environment", release.BuildNumber)
+		}
+	}
+	identity, err := s.repo.GetBoardIdentity(ctx, req.BoardId)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get board identity: %v", err)
+	}
+	approval, err := s.repo.InsertFirmwareApproval(ctx, req.BoardId, req.ReleaseId, callerUserID)
+	if errors.Is(err, ErrFirmwareReleaseWithdrawn) {
+		return nil, errReleaseWithdrawn(release.BuildNumber)
+	}
+	if errors.Is(err, ErrNotBoardOwner) {
+		return nil, status.Error(codes.PermissionDenied, "caller does not own this board")
+	}
+	if err != nil {
+		s.logger.Error("insert firmware approval failed", "board_id", req.BoardId, "release_id", req.ReleaseId, "error", err)
+		return nil, status.Error(codes.Internal, "approve release failed")
+	}
+	s.logger.Info("firmware release approved", "leaflab_user_id", callerUserID, "board_id", req.BoardId,
+		"release_id", req.ReleaseId, "build", release.BuildNumber)
+	if err := s.publisher.Publish(ctx, mqttExchange, devOfferNudgeRoutingKey(identity.DeviceID), []byte("ota_check")); err != nil {
+		s.logger.Warn("approval nudge failed; board picks it up at next credential exchange", "board_id", req.BoardId, "error", err)
+	}
+	return &pb.ApproveReleaseResponse{Release: firmwareReleasePB(release), ApprovedAt: timestamppb.New(approval.ApprovedAt)}, nil
+}
+
+func errReleaseWithdrawn(build int64) error {
+	return status.Errorf(codes.FailedPrecondition, "build %d has been withdrawn", build)
+}
+
+// checkApprovable refuses, with a distinct message per check, a release the
+// board's latest report shows it cannot install.
+func checkApprovable(release FirmwareReleaseRow, report FirmwareStatusRow, reported bool) error {
+	if !reported || report.HardwareTarget == nil {
+		return status.Error(codes.FailedPrecondition, "this board has not yet reported its build")
+	}
+	if release.WithdrawnAt != nil {
+		return errReleaseWithdrawn(release.BuildNumber)
+	}
+	// A zero mark is stored as NULL.
+	var mark int64
+	if report.AntiRollbackMark != nil {
+		mark = *report.AntiRollbackMark
+	}
+	if release.BuildNumber <= mark {
+		return status.Errorf(codes.FailedPrecondition,
+			"build %d is not newer than the board's anti-rollback mark %d", release.BuildNumber, mark)
+	}
+	if release.HardwareTarget != *report.HardwareTarget {
+		return status.Errorf(codes.FailedPrecondition,
+			"release hardware target %q does not match the board's %q", release.HardwareTarget, *report.HardwareTarget)
+	}
+	return nil
 }
 
 func (s *LeafLabAPIServer) requireExistingBoard(ctx context.Context, boardID int64) error {
@@ -1104,6 +1392,27 @@ func (s *LeafLabAPIServer) ClearBoardOwner(ctx context.Context, req *pb.ClearBoa
 
 	s.logger.Info("board owner cleared", "board_id", req.BoardId, "previous_owner_leaflab_user_id", previousOwnerID)
 	return &pb.ClearBoardOwnerResponse{}, nil
+}
+
+// ReleaseBoard ends the caller's ownership of a board and revokes its device
+// credential. Owner only, with no admin bypass (admins use ClearBoardOwner).
+func (s *LeafLabAPIServer) ReleaseBoard(ctx context.Context, req *pb.ReleaseBoardRequest) (*pb.ReleaseBoardResponse, error) {
+	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
+	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.ReleaseBoard(ctx, req.BoardId, callerUserID); err != nil {
+		if errors.Is(err, ErrNotBoardOwner) {
+			return nil, status.Error(codes.PermissionDenied, "caller does not own this board")
+		}
+		s.logger.Error("release board failed", "board_id", req.BoardId, "error", err)
+		return nil, status.Error(codes.Internal, "release board failed")
+	}
+	s.logger.Info("board released", "board_id", req.BoardId, "previous_owner_leaflab_user_id", callerUserID)
+	return &pb.ReleaseBoardResponse{}, nil
 }
 
 // ListUsers returns every leaflab_user row, the admin reassign picker's
@@ -1448,6 +1757,8 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 			Name:                 r.Name,
 			SensorCount:          r.SensorCount,
 			InclusiveSensorCount: r.SensorCount, // seed; descendant counts folded in below
+			OwnerDisplayName:     r.OwnerDisplayName,
+			FullPath:             r.FullPath,
 		}
 	}
 	for _, r := range rows {
@@ -1473,6 +1784,13 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 	}
 	for _, root := range roots {
 		foldInclusive(root)
+	}
+
+	if strings.TrimSpace(req.NameQuery) != "" {
+		matches := filterRegionTreeByName(nodes, req.NameQuery)
+		s.logger.Info("region tree filtered by name",
+			"root_region_id", req.RootRegionId, "regions", len(rows), "matches", len(matches))
+		return &pb.GetRegionTreeResponse{Regions: matches}, nil
 	}
 
 	s.logger.Info("region tree fetched",

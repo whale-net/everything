@@ -11,7 +11,8 @@
 //
 // Topics subscribed:
 //   leaflab/<device_id>/config            — DeviceConfig proto (from server)
-//   leaflab/<device_id>/command           — text command ("reset", "factory_reset", "ota_check")
+//   leaflab/<device_id>/command           — text command ("reset", "factory_reset", "ota_check",
+//                                           "rotate_credential")
 //
 // Usage:
 //   // On every transition to kReady:
@@ -53,6 +54,10 @@ class FirmwarePublisher {
   void SetReportSource(uint64_t running_build, const char* hardware_target,
                        IUpdateState* state);
 
+  // Republish the firmware report when the update result changes while
+  // connected; OnConnect() already sends it.
+  void PublishFirmwareReport();
+
   // Record the applied config so its hash is reported ("none" until set).
   void SetAppliedConfig(const firmware_DeviceConfig& cfg);
 
@@ -71,12 +76,18 @@ class FirmwarePublisher {
     return v;
   }
 
+  // True once per "rotate_credential" command.
+  bool TakeRotateCredential() {
+    bool v = rotate_credential_pending_;
+    rotate_credential_pending_ = false;
+    return v;
+  }
+
   // Publish "offline" status. Call before executing a reset.
   void PublishOffline() { PublishStatus("offline"); }
 
  private:
   void PublishManifest();
-  void PublishFirmwareReport();
   void PublishStatus(const char* status);
   void TrySubscriptions();
   void HandleConfigMessage(const uint8_t* payload, size_t length);
@@ -97,6 +108,7 @@ class FirmwarePublisher {
 
   PendingReset pending_reset_ = PendingReset::kNone;
   bool ota_check_pending_ = false;
+  bool rotate_credential_pending_ = false;
 
   uint64_t      running_build_   = 0;
   const char*   hardware_target_ = "";

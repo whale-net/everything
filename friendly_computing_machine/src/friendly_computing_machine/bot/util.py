@@ -11,6 +11,7 @@ from friendly_computing_machine.src.friendly_computing_machine.bot.slack_models 
     render_blocks_to_text,
 )
 from friendly_computing_machine.src.friendly_computing_machine.db.dal import (
+    get_slack_channel,
     insert_message,
 )
 from friendly_computing_machine.src.friendly_computing_machine.models.slack import (
@@ -24,13 +25,21 @@ from friendly_computing_machine.src.friendly_computing_machine.util import (
 logger = logging.getLogger(__name__)
 
 
+def _resolve_team_id(channel: str, team_id: Optional[str]) -> Optional[str]:
+    if team_id:
+        return team_id
+    slack_channel = get_slack_channel(slack_channel_slack_id=channel)
+    return slack_channel.slack_team_slack_id if slack_channel is not None else None
+
+
 def slack_send_message(
     channel: str,
     message: Union[str, List] = None,
     blocks: Optional[list[Block]] = None,
     thread_ts: Optional[datetime] = None,
     update_ts: Optional[str] = None,
-) -> SlackMessage:
+    team_id: Optional[str] = None,
+) -> Optional[SlackMessage]:
     """
     Send a message to Slack channel with either text or blocks.
 
@@ -40,11 +49,20 @@ def slack_send_message(
         blocks: List of Slack block objects for rich messages
         thread_ts: Optional thread timestamp for threaded replies
         update_ts: Optional message timestamp to update instead of posting new
+        team_id: Optional Slack workspace team ID; resolved from SlackChannel if omitted
 
     Returns:
-        SlackMessage object representing the sent message
+        SlackMessage object representing the sent message, or None if the workspace installation is inactive
     """
-    web_client = get_slack_web_client()
+    resolved_team_id = _resolve_team_id(channel, team_id)
+    web_client = get_slack_web_client(resolved_team_id)
+    if web_client is None:
+        logger.warning(
+            "skipping slack_send_message in channel=%s: no active Slack client for team_id=%s",
+            channel,
+            resolved_team_id,
+        )
+        return None
     # Handle backward compatibility and determine message format
     if blocks is not None:
         # Use blocks parameter (new behavior)
@@ -134,7 +152,8 @@ def slack_post_thread_message(
     thread_ts: Optional[str] = None,
     blocks: Optional[list[Block | dict]] = None,
     unfurl: Optional[bool] = None,
-) -> str:
+    team_id: Optional[str] = None,
+) -> Optional[str]:
     """Post a message to Slack using Slack's own ts string directly.
 
     slack_send_message's thread_ts param is typed datetime and round-trips
@@ -148,9 +167,17 @@ def slack_post_thread_message(
 
     unfurl=False suppresses link and media previews.
 
-    Returns the posted message's ts.
+    Returns the posted message's ts, or None if the workspace installation is inactive.
     """
-    web_client = get_slack_web_client()
+    resolved_team_id = _resolve_team_id(channel, team_id)
+    web_client = get_slack_web_client(resolved_team_id)
+    if web_client is None:
+        logger.warning(
+            "skipping slack_post_thread_message in channel=%s: no active Slack client for team_id=%s",
+            channel,
+            resolved_team_id,
+        )
+        return None
     kwargs = {"channel": channel, "text": text}
     if blocks is not None:
         kwargs["blocks"] = blocks
@@ -168,9 +195,18 @@ def slack_update_message(
     ts: str,
     text: str,
     blocks: Optional[list[Block | dict]] = None,
-) -> str:
+    team_id: Optional[str] = None,
+) -> Optional[str]:
     """Update an existing Slack message by ts. See slack_post_thread_message."""
-    web_client = get_slack_web_client()
+    resolved_team_id = _resolve_team_id(channel, team_id)
+    web_client = get_slack_web_client(resolved_team_id)
+    if web_client is None:
+        logger.warning(
+            "skipping slack_update_message in channel=%s: no active Slack client for team_id=%s",
+            channel,
+            resolved_team_id,
+        )
+        return None
     kwargs = {"channel": channel, "ts": ts, "text": text}
     if blocks is not None:
         kwargs["blocks"] = blocks
@@ -178,6 +214,12 @@ def slack_update_message(
     return response["ts"]
 
 
-def slack_bot_who_am_i():
-    web_client = get_slack_web_client()
+def slack_bot_who_am_i(team_id: Optional[str] = None):
+    web_client = get_slack_web_client(team_id)
+    if web_client is None:
+        logger.warning(
+            "skipping slack_bot_who_am_i: no active Slack client for team_id=%s",
+            team_id,
+        )
+        return None
     return web_client.auth_test()

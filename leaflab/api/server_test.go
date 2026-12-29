@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,6 +137,12 @@ type fakeRepository struct {
 	issuedCodes     []issuedCode
 	queuedOffers    []queuedOffer
 	firmwareReports map[int64]FirmwareStatusRow
+
+	firmwareReleases map[int64]FirmwareReleaseRow
+	approvals        []FirmwareApprovalRow
+	// unpromoted holds release ids not promoted here; the rest are promoted.
+	unpromoted  map[int64]bool
+	approvalErr error
 
 	insertedConfigs []insertedConfig
 	nextVersion     int64
@@ -318,6 +326,7 @@ func newFakeRepository() *fakeRepository {
 	return &fakeRepository{
 		users:                 map[string]int64{},
 		firmwareReports:       map[int64]FirmwareStatusRow{},
+		firmwareReleases:      map[int64]FirmwareReleaseRow{},
 		devices:               map[string]int64{},
 		owners:                map[int64]int64{},
 		admins:                map[int64]bool{},
@@ -408,6 +417,88 @@ func (f *fakeRepository) GetLatestFirmwareReport(_ context.Context, boardID int6
 	return r, ok, nil
 }
 
+func (f *fakeRepository) GetFirmwareRelease(_ context.Context, releaseID int64) (FirmwareReleaseRow, bool, error) {
+	r, ok := f.firmwareReleases[releaseID]
+	return r, ok, nil
+}
+
+func (f *fakeRepository) InsertFirmwareApproval(_ context.Context, boardID, releaseID, by int64) (FirmwareApprovalRow, error) {
+	if f.approvalErr != nil {
+		return FirmwareApprovalRow{}, f.approvalErr
+	}
+	row := FirmwareApprovalRow{BoardID: boardID, ReleaseID: releaseID, ApprovedBy: by, ApprovedAt: time.Now()}
+	f.approvals = append(f.approvals, row)
+	return row, nil
+}
+
+func (f *fakeRepository) ListLatestFirmwareReports(_ context.Context, boardIDs []int64) (map[int64]FirmwareStatusRow, error) {
+	out := map[int64]FirmwareStatusRow{}
+	for _, id := range boardIDs {
+		if r, ok := f.firmwareReports[id]; ok {
+			out[id] = r
+		}
+	}
+	return out, nil
+}
+
+// An approval with no state is one InsertFirmwareApproval left pending.
+func (f *fakeRepository) ListFirmwareApprovalsInEffect(_ context.Context, boardIDs []int64) ([]FirmwareApprovalRow, error) {
+	var out []FirmwareApprovalRow
+	for _, a := range f.approvals {
+		if slices.Contains(boardIDs, a.BoardID) && (a.State == "" || a.State == "pending" || a.State == "installed") {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+// GetPendingFirmwareApproval returns the board's last recorded approval.
+func (f *fakeRepository) GetPendingFirmwareApproval(_ context.Context, boardID int64) (FirmwareApprovalRow, bool, error) {
+	for i := len(f.approvals) - 1; i >= 0; i-- {
+		if f.approvals[i].BoardID == boardID {
+			return f.approvals[i], true, nil
+		}
+	}
+	return FirmwareApprovalRow{}, false, nil
+}
+
+func (f *fakeRepository) IsFirmwareReleasePromoted(_ context.Context, releaseID int64) (bool, error) {
+	return !f.unpromoted[releaseID], nil
+}
+
+func (f *fakeRepository) ListPublishedFirmwareReleases(_ context.Context, hardwareTarget string, promotedOnly bool) ([]FirmwareReleaseRow, error) {
+	var out []FirmwareReleaseRow
+	for _, r := range f.firmwareReleases {
+		if r.HardwareTarget == hardwareTarget && r.WithdrawnAt == nil && !(promotedOnly && f.unpromoted[r.ReleaseID]) {
+			out = append(out, r)
+		}
+	}
+	slices.SortFunc(out, func(a, b FirmwareReleaseRow) int { return cmp.Compare(b.BuildNumber, a.BuildNumber) })
+	return out, nil
+}
+
+func (f *fakeRepository) ListBoardFirmwareHistory(_ context.Context, boardID int64, hardwareTarget string) ([]BoardReleaseRow, error) {
+	var out []BoardReleaseRow
+	for _, r := range f.firmwareReleases {
+		if r.HardwareTarget != hardwareTarget {
+			continue
+		}
+		row := BoardReleaseRow{FirmwareReleaseRow: r, Promoted: !f.unpromoted[r.ReleaseID]}
+		for _, a := range f.approvals {
+			if a.BoardID == boardID && a.ReleaseID == r.ReleaseID {
+				state := a.State
+				if state == "" {
+					state = "pending"
+				}
+				row.ApprovalState = &state
+			}
+		}
+		out = append(out, row)
+	}
+	slices.SortFunc(out, func(a, b BoardReleaseRow) int { return cmp.Compare(b.BuildNumber, a.BuildNumber) })
+	return out, nil
+}
+
 type queuedOffer struct {
 	boardID, by int64
 	in          DevOfferInput
@@ -449,6 +540,11 @@ func (f *fakeRepository) ListOwnedBoards(_ context.Context) ([]OwnedBoardRow, er
 func (f *fakeRepository) ReassignBoardOwner(_ context.Context, boardID, newOwnerUserID int64) error {
 	f.reassignedOwners = append(f.reassignedOwners, reassignedOwner{boardID: boardID, newOwnerUserID: newOwnerUserID})
 	f.owners[boardID] = newOwnerUserID
+	return nil
+}
+
+func (f *fakeRepository) ReleaseBoard(_ context.Context, boardID, _ int64) error {
+	delete(f.owners, boardID)
 	return nil
 }
 

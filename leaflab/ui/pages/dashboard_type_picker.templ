@@ -1,0 +1,57 @@
+package pages
+
+import (
+	"net/url"
+
+	"github.com/whale-net/everything/leaflab/ui/components"
+)
+
+// DashboardTypePickerModel carries the sensor types listed on
+// GET /dashboards/types.
+type DashboardTypePickerModel struct {
+	Layout      components.LayoutData
+	SensorTypes []string
+	LoadErr     error
+}
+
+func sensorTypeDashboardHref(sensorType string) string {
+	return "/dashboards/types/" + url.PathEscape(sensorType)
+}
+
+// DashboardTypePicker renders a list of sensor types linking each to its
+// cross-location, cross-board comparison dashboard.
+templ DashboardTypePicker(model DashboardTypePickerModel) {
+	@components.Layout(model.Layout) {
+		<div class="flex flex-col gap-4">
+			<div>
+				<h1 class="text-2xl font-bold">Sensor Type Dashboards</h1>
+				<p class="text-sm text-base-content/70 mt-1">Compare every sensor of a type across all locations and boards.</p>
+			</div>
+			if model.LoadErr != nil {
+				<div role="alert" class="alert alert-error shadow-md">
+					<span>Failed to load sensor types: { model.LoadErr.Error() }</span>
+				</div>
+			} else if len(model.SensorTypes) == 0 {
+				<div role="status" class="card bg-base-100 border border-base-300 shadow-sm">
+					<div class="card-body py-8 text-center text-base-content/70">
+						<p class="font-medium">No sensor types found</p>
+						<p class="text-sm">Sensor types appear here once sensors are registered on your boards.</p>
+					</div>
+				</div>
+			} else {
+				<div class="card bg-base-100 border border-base-300 shadow-sm">
+					<ul class="divide-y divide-base-200">
+						for _, sensorType := range model.SensorTypes {
+							<li>
+								<a href={ templ.URL(sensorTypeDashboardHref(sensorType)) } class="flex items-center justify-between px-5 py-3 hover:bg-base-200/60 transition-colors">
+									<span class="font-medium">{ sensorType }</span>
+									<span class="text-sm text-base-content/60">View dashboard &rarr;</span>
+								</a>
+							</li>
+						}
+					</ul>
+				</div>
+			}
+		</div>
+	}
+}

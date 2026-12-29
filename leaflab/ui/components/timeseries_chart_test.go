@@ -185,3 +185,34 @@ func TestTimeSeriesChartScriptContract(t *testing.T) {
 		}
 	}
 }
+
+func TestTimeSeriesIsAverageWireAndStyle(t *testing.T) {
+	plain, err := json.Marshal(TimeSeries{Label: "s1", Unit: "C"})
+	if err != nil {
+		t.Fatalf("marshal plain: %v", err)
+	}
+	if strings.Contains(string(plain), "is_average") {
+		t.Errorf("expected is_average omitted when false, got %s", plain)
+	}
+
+	avg, err := json.Marshal(TimeSeries{Label: "avg", Unit: "C", IsAverage: true})
+	if err != nil {
+		t.Fatalf("marshal avg: %v", err)
+	}
+	if !strings.Contains(string(avg), `"is_average":true`) {
+		t.Errorf("expected is_average:true when set, got %s", avg)
+	}
+
+	out := renderTimeSeriesChartForTest(t, "chart-avg", TimeSeriesData{
+		TimeZone: "UTC",
+		Series: []TimeSeries{
+			{Label: "avg", Unit: "C", IsAverage: true, Points: []TimeSeriesPoint{{T: 1, V: 2, Min: 2, Max: 2, Count: 1}}},
+			{Label: "s1", Unit: "C", Points: []TimeSeriesPoint{{T: 1, V: 1, Min: 1, Max: 1, Count: 1}}},
+		},
+	}, "/data")
+	for _, want := range []string{"is_average", "setLineDash", "lineWidth = 2.5", "(avg)", "members.sort"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("rendered chart missing average-series support %q", want)
+		}
+	}
+}

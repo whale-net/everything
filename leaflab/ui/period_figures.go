@@ -24,6 +24,16 @@ func buildPeriodFiguresRequest(filter *leaflabapipb.ReadingFilter, now time.Time
 	}
 }
 
+// buildSensorFiguresRequest asks for one whole-period figure per sensor of a
+// board over the last 7 days.
+func buildSensorFiguresRequest(boardID int64, now time.Time) *leaflabapipb.QueryReadingsRequest {
+	req := buildPeriodFiguresRequest(&leaflabapipb.ReadingFilter{BoardIds: []int64{boardID}}, now)
+	req.Grouping = leaflabapipb.Grouping_GROUPING_PER_SENSOR
+	// The board page shows no location paths.
+	req.OmitLocationPaths = true
+	return req
+}
+
 // fetchPeriodFigures requests whole-period figures from leaflab-api for the
 // given filter over the last 7 days. The UI never computes averages, highs,
 // or lows itself.

@@ -12,7 +12,7 @@ namespace {
 
 class FakeStore : public IIdentityStore {
  public:
-  std::string cred, code;
+  std::string cred, code, pending;
   bool LoadCredential(char* o, size_t c) override {
     if (cred.empty()) return false;
     snprintf(o, c, "%s", cred.c_str());
@@ -25,6 +25,13 @@ class FakeStore : public IIdentityStore {
     return true;
   }
   bool EraseEnrolCode() override { code.clear(); return true; }
+  bool LoadPendingCredential(char* o, size_t c) override {
+    if (pending.empty()) return false;
+    snprintf(o, c, "%s", pending.c_str());
+    return true;
+  }
+  bool SavePendingCredential(const char* v) override { pending = v; return true; }
+  bool ErasePendingCredential() override { pending.clear(); return true; }
 };
 
 class FakeHttp : public IHttpClient {
@@ -105,17 +112,68 @@ TEST(DeviceSession, RenewsAtEightyPercentOfLifetime) {
   EXPECT_EQ(http.token_calls, 2);
 }
 
-TEST(DeviceSession, ImmediateExchangeSkipsSchedule) {
+// A day-long login, so only offer checks happen within the test window.
+constexpr char kDayToken[] =
+    "{\"username\":\"dev1\",\"password\":\"J\",\"expires_at\":1800086400}";
+constexpr uint32_t kLatestCheckMs =
+    DeviceSession::kCheckMinMs + DeviceSession::kCheckJitterMs;
+
+TEST(DeviceSession, RequestedCheckRunsAtOnceWithoutNewLogin) {
   FakeStore store; store.cred = std::string(64, 'a');
-  FakeHttp http; FakeEntropy ent;
+  FakeHttp http; FakeEntropy ent; http.token_body = kDayToken;
   DeviceSession s("dev1", &store, &http, &ent);
   s.Init();
   EXPECT_TRUE(s.Poll(0, kNow));
   EXPECT_FALSE(s.Poll(1000, kNow + 1));
-  s.RequestImmediateExchange();
-  EXPECT_TRUE(s.Poll(2000, kNow + 2));
+  s.RequestOfferCheck();
+  EXPECT_FALSE(s.Poll(2000, kNow + 2));  // no reconnect
+  EXPECT_EQ(s.TakeCheck(), DeviceSession::Check::kRequested);
   EXPECT_EQ(http.token_calls, 2);
   EXPECT_FALSE(s.Poll(3000, kNow + 3));  // one-shot
+  EXPECT_EQ(s.TakeCheck(), DeviceSession::Check::kNone);
+  EXPECT_EQ(http.token_calls, 2);
+}
+
+TEST(DeviceSession, ChecksPeriodicallyWithinFiveMinutes) {
+  FakeStore store; store.cred = std::string(64, 'a');
+  FakeHttp http; FakeEntropy ent; http.token_body = kDayToken;
+  DeviceSession s("dev1", &store, &http, &ent);
+  s.Init();
+  EXPECT_TRUE(s.Poll(0, kNow));
+  EXPECT_FALSE(s.Poll(DeviceSession::kCheckMinMs - 1, kNow + 179));
+  EXPECT_EQ(http.token_calls, 1);
+  EXPECT_FALSE(s.Poll(kLatestCheckMs, kNow + 240));
+  EXPECT_EQ(s.TakeCheck(), DeviceSession::Check::kPeriodic);
+  EXPECT_EQ(http.token_calls, 2);
+  static_assert(kLatestCheckMs < 5 * 60'000);
+}
+
+TEST(DeviceSession, FailedChecksKeepTheirIntervalAndTheRenewalSchedule) {
+  FakeStore store; store.cred = std::string(64, 'a');
+  FakeHttp http; FakeEntropy ent; http.token_body = kDayToken;
+  DeviceSession s("dev1", &store, &http, &ent);
+  s.Init();
+  EXPECT_TRUE(s.Poll(0, kNow));
+  http.token_status = 503;
+  for (uint32_t t = 1000; t <= 3600u * 1000; t += 1000) {
+    EXPECT_FALSE(s.Poll(t, kNow + t / 1000));
+  }
+  EXPECT_LE(http.token_calls, 1 + 3600 / 180);
+  EXPECT_EQ(s.TakeCheck(), DeviceSession::Check::kNone);
+  EXPECT_EQ(s.schedule().consecutive_failures(), 0u);
+}
+
+TEST(DeviceSession, NoPeriodicChecksWhileRenewalIsBackingOff) {
+  FakeStore store; store.cred = std::string(64, 'a');
+  FakeHttp http; FakeEntropy ent;  // 100 s login
+  DeviceSession s("dev1", &store, &http, &ent);
+  s.Init();
+  EXPECT_TRUE(s.Poll(0, kNow));
+  http.token_status = 503;
+  EXPECT_FALSE(s.Poll(80'000, kNow + 80));
+  int calls = http.token_calls;
+  EXPECT_FALSE(s.Poll(80'001, kNow + 80));
+  EXPECT_EQ(http.token_calls, calls);
 }
 
 TEST(DeviceSession, RetriesWhileServiceDownThenRecovers) {

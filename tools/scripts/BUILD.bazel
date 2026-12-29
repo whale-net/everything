@@ -65,6 +65,7 @@ py_test(
         "//audience_score_system:plugin/user/.mcp.json",
         "//krill/plugin:plugin_files",
         "//leaflab:plugin/data/.mcp.json",
+        "//leaflab:plugin/user/.mcp.json",
         "//tools/app_registry:plugin_mcp_configs",
         "//tools/media_upload:plugin/.mcp.json",
         "//tools/project-manager:mcp_manifests",

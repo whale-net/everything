@@ -1,0 +1,7 @@
+{
+  "name": "leaflab",
+  "description": "Streamable-HTTP MCP access to LeafLab's read-only agent server (find_locations, find_sensors, reading_summary, reading_series) across tilt/dev/prod",
+  "author": {
+    "name": "whale_net"
+  }
+}

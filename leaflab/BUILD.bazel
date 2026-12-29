@@ -9,6 +9,7 @@ release_helm_chart(
     apps = [
         "//leaflab/api:leaflab-api_metadata",
         "//leaflab/deviceapi:leaflab-device-api_metadata",
+        "//leaflab/mcp:leaflab-mcp_metadata",
         "//leaflab/migrate:migrate_metadata",
         "//leaflab/processor:processor_metadata",
         "//leaflab/ui:leaflab-ui_metadata",
@@ -17,6 +18,9 @@ release_helm_chart(
 
 # Checked by //tools/scripts:test_sync_plugins.
 exports_files(
-    ["plugin/data/.mcp.json"],
+    [
+        "plugin/data/.mcp.json",
+        "plugin/user/.mcp.json",
+    ],
     visibility = ["//tools/scripts:__pkg__"],
 )

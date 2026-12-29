@@ -24,6 +24,9 @@ go_test(
         "migration_021_integration_test.go",
         "migration_022_integration_test.go",
         "migration_023_integration_test.go",
+        "migration_026_integration_test.go",
+        "migration_027_integration_test.go",
+        "migration_028_integration_test.go",
     ],
     gotags = ["integration"],
     tags = [
@@ -38,6 +41,7 @@ go_test(
         ":schema",
         "//libs/go/dbtest",
         "//libs/go/migrate",
+        "@com_github_jackc_pgx_v5//pgconn",
         "@com_github_jackc_pgx_v5//stdlib",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

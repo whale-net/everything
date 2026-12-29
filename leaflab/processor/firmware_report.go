@@ -80,6 +80,14 @@ func (h *MessageHandler) handleFirmwareReport(ctx context.Context, deviceID stri
 	h.logger.Info("firmware report recorded", "device_id", deviceID,
 		"build", rep.RunningBuild, "login_kind", row.LoginKind)
 
+	// The running build is the proof of installation: a board already on the
+	// approved build ignores the offer and never reports it as applied.
+	if rep.RunningBuild > 0 {
+		if err := h.repo.MarkFirmwareApprovalInstalled(ctx, boardID, rep.RunningBuild); err != nil {
+			return err
+		}
+	}
+
 	return h.resendConfigIfDiverged(ctx, deviceID, rep.ConfigHash)
 }
 

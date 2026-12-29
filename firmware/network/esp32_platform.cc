@@ -144,7 +144,9 @@ bool MQTTSubscribe(const char* topic) {
 
 void MQTTSetCallback(void (*cb)(const char*, const uint8_t*, size_t)) {
     g_mqtt_cb = cb;
-    g_mqtt->setCallback(mqtt_callback_adapter);
+    // Registration precedes connect, which may select either client.
+    mqtt_plain.setCallback(mqtt_callback_adapter);
+    mqtt_tls_client.setCallback(mqtt_callback_adapter);
 }
 
 uint32_t PlatformNowMs() { return millis(); }

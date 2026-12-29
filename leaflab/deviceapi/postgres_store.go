@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/whale-net/everything/leaflab/enrolment"
+	"github.com/whale-net/everything/libs/go/logging"
 )
 
 // PostgresStore implements Store over the leaflab database.
@@ -121,6 +122,14 @@ func (p *PostgresStore) enrolTx(ctx context.Context, req EnrolRequest, code *enr
 			boardID, code.IssuerUserID, now); err != nil {
 			return 0, fmt.Errorf("open owner: %w", err)
 		}
+		// Firmware queued under an earlier ownership never carries over.
+		if _, err := tx.Exec(ctx, `WITH cancelled AS (
+				UPDATE firmware_release_approval SET state = 'cancelled', state_changed_at = NOW()
+				WHERE board_id = $1 AND state = 'pending')
+			UPDATE firmware_offer SET superseded_at = NOW() WHERE board_id = $1 AND superseded_at IS NULL`,
+			boardID); err != nil {
+			return 0, fmt.Errorf("cancel queued firmware: %w", err)
+		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE device_credential SET valid_to = $2 WHERE board_id = $1 AND valid_to IS NULL`, boardID, now); err != nil {
 		return 0, fmt.Errorf("close credential: %w", err)
@@ -135,25 +144,139 @@ func (p *PostgresStore) enrolTx(ctx context.Context, req EnrolRequest, code *enr
 	return boardID, nil
 }
 
-// Authenticate accepts only the board's current (valid_to IS NULL) credential.
+// Authenticate accepts the board's current (valid_to IS NULL) credential, or
+// its pending replacement, which this first use promotes to current.
 func (p *PostgresStore) Authenticate(ctx context.Context, deviceID, credential string) error {
+	hash := hashCredential(credential)
+	err := checkCurrentCredential(ctx, p.pool, deviceID, hash)
+	if !errors.Is(err, ErrRefused) {
+		return err
+	}
+	return p.promoteReplacement(ctx, deviceID, hash)
+}
+
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func checkCurrentCredential(ctx context.Context, q rowQuerier, deviceID, hash string) error {
 	var one int
-	err := p.pool.QueryRow(ctx, `SELECT 1 FROM device_credential dc JOIN board b ON b.board_id = dc.board_id
+	err := q.QueryRow(ctx, `SELECT 1 FROM device_credential dc JOIN board b ON b.board_id = dc.board_id
 		WHERE b.device_id = $1 AND dc.credential_hash = $2 AND dc.valid_to IS NULL`,
-		deviceID, hashCredential(credential)).Scan(&one)
+		deviceID, hash).Scan(&one)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrRefused
 	}
 	return err
 }
 
-// CurrentOffer returns the board's open dev offer (superseded_at IS NULL).
+// promoteReplacement closes the current credential and opens the pending one in
+// one transaction; ErrRefused when hash is not the device's pending credential.
+func (p *PostgresStore) promoteReplacement(ctx context.Context, deviceID, hash string) error {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin promote tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	// The board lock serializes with enrolment and concurrent promotions.
+	var boardID int64
+	err = tx.QueryRow(ctx, `SELECT board_id FROM board WHERE device_id = $1 FOR UPDATE`, deviceID).Scan(&boardID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrRefused
+	}
+	if err != nil {
+		return fmt.Errorf("lock board: %w", err)
+	}
+	tag, err := tx.Exec(ctx, `UPDATE device_credential SET valid_to = NOW()
+		WHERE board_id = $1 AND pending_hash = $2 AND valid_to IS NULL`, boardID, hash)
+	if err != nil {
+		return fmt.Errorf("supersede credential: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		// A concurrent exchange may have promoted it while we waited for the lock.
+		return checkCurrentCredential(ctx, tx, deviceID, hash)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO device_credential (board_id, credential_hash, valid_from) VALUES ($1, $2, NOW())`,
+		boardID, hash); err != nil {
+		return fmt.Errorf("open replacement credential: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit promote: %w", err)
+	}
+	logging.Get("token").Info("replacement credential promoted", "board_id", boardID)
+	return nil
+}
+
+// RegisterReplacement stores replacement's hash as pending on the current
+// credential row, overwriting an earlier pending one.
+func (p *PostgresStore) RegisterReplacement(ctx context.Context, deviceID, current, replacement string) error {
+	tag, err := p.pool.Exec(ctx, `UPDATE device_credential dc SET pending_hash = $3 FROM board b
+		WHERE b.board_id = dc.board_id AND b.device_id = $1 AND dc.credential_hash = $2 AND dc.valid_to IS NULL`,
+		deviceID, hashCredential(current), hashCredential(replacement))
+	if err != nil {
+		return fmt.Errorf("register replacement: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrRefused
+	}
+	return nil
+}
+
+// CurrentOffer returns the offer the board should act on, or nil: its open dev
+// offer or its pending release approval. An approval supersedes the dev offers
+// open at that time, so an open one beside it was queued later and wins, unless
+// the board last reported dev updates off and would reject it.
 func (p *PostgresStore) CurrentOffer(ctx context.Context, deviceID string) (*Offer, error) {
+	prod, err := p.queryOffer(ctx, approvedOfferSQL, deviceID)
+	if err != nil {
+		return nil, fmt.Errorf("approved offer: %w", err)
+	}
+	dev, err := p.queryOffer(ctx, devOfferSQL, deviceID)
+	if err != nil {
+		return nil, fmt.Errorf("dev offer: %w", err)
+	}
+	if prod == nil || dev == nil {
+		if prod != nil {
+			return prod, nil
+		}
+		return dev, nil
+	}
+	var devOTA bool
+	err = p.pool.QueryRow(ctx, `SELECT r.dev_ota FROM board_firmware_report r
+		JOIN board b ON b.board_id = r.board_id WHERE b.device_id = $1
+		ORDER BY r.reported_at DESC, r.board_firmware_report_id DESC LIMIT 1`, deviceID).Scan(&devOTA)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("dev update mode: %w", err)
+	}
+	if devOTA {
+		return dev, nil
+	}
+	return prod, nil
+}
+
+const devOfferSQL = `SELECT o.build_number, o.image_sha256, o.size_bytes, o.download_location
+	FROM firmware_offer o JOIN board b ON b.board_id = o.board_id
+	WHERE b.device_id = $1 AND o.channel = 'dev' AND o.superseded_at IS NULL`
+
+// The location is the whole signed image; size and digest describe its payload,
+// which is what the board checks. An approval lapses with its approver's ownership.
+// A release not promoted here is held back unless the board has dev updates on;
+// its approval stays pending and is offered again once promoted.
+const approvedOfferSQL = `SELECT r.build_number, r.payload_sha256, r.payload_size_bytes, r.object_key
+	FROM firmware_release_approval a
+	JOIN board b ON b.board_id = a.board_id
+	JOIN firmware_release r ON r.firmware_release_id = a.firmware_release_id AND r.withdrawn_at IS NULL
+	JOIN board_owner_history o ON o.board_id = a.board_id AND o.valid_to IS NULL
+		AND o.leaflab_user_id = a.approved_by_leaflab_user_id
+	WHERE b.device_id = $1 AND a.state = 'pending'
+		AND (r.firmware_release_id IN (SELECT firmware_release_id FROM firmware_promoted_release)
+			OR COALESCE((SELECT f.dev_ota FROM board_firmware_report f WHERE f.board_id = a.board_id
+				ORDER BY f.reported_at DESC, f.board_firmware_report_id DESC LIMIT 1), FALSE))`
+
+func (p *PostgresStore) queryOffer(ctx context.Context, sql, deviceID string) (*Offer, error) {
 	var o Offer
-	err := p.pool.QueryRow(ctx, `SELECT o.build_number, o.image_sha256, o.size_bytes, o.download_location
-		FROM firmware_offer o JOIN board b ON b.board_id = o.board_id
-		WHERE b.device_id = $1 AND o.channel = 'dev' AND o.superseded_at IS NULL`, deviceID).
-		Scan(&o.Build, &o.SHA256, &o.Size, &o.Location)
+	err := p.pool.QueryRow(ctx, sql, deviceID).Scan(&o.Build, &o.SHA256, &o.Size, &o.Location)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

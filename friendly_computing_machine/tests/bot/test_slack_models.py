@@ -69,7 +69,10 @@ def test_route_type_lookup_resolves_its_own_channels(session):
     session.commit()
 
     channel = SlackChannel(
-        slack_id="C_ROUTE", name="routed", channel_type="public_channel"
+        slack_id="C_ROUTE",
+        slack_team_slack_id="T1",
+        name="routed",
+        channel_type="public_channel",
     )
     session.add(channel)
     session.commit()

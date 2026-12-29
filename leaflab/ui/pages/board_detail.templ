@@ -28,121 +28,282 @@ type BoardRegionNudge struct {
 	Sensors []*leaflabapipb.BoardSensorRegion
 }
 
-// BoardDetail is the board detail screen (#1503: FR6, FR7, NFR1; #1765
-// added the name/owner header and Claim button; #1767 added the
-// owner-only inline rename control, factored into BoardHeader below) --
-// every sensor on one board, each with its own reporting state and, when
-// present, its most recent reading. resp and loadErr are mutually
-// exclusive, mirroring boards.templ's Boards(..., loadErr error) shape:
-// handlers_boards.go passes a nil resp on a load failure and a nil
-// loadErr on success. Unlike Boards, a codes.NotFound board_id never
-// reaches this template at all -- handleBoardDetail short-circuits to a
-// real HTTP 404 before rendering, so loadErr here is only ever a
-// transport/server failure, distinct from "board has no sensors" (an
-// empty sensors slice with loadErr == nil, handled below).
+// BoardTab selects which view of the board page is shown; it is the page's
+// ?tab= query value.
+type BoardTab string
+
+const (
+	TabOverview BoardTab = "overview"
+	TabHistory  BoardTab = "history"
+	TabEdit     BoardTab = "edit"
+)
+
+// BoardPageData is everything one view of the board page renders. Only the
+// selected tab's fields are loaded; the firmware status (owner only) is loaded
+// for every tab because its notices are always visible.
+type BoardPageData struct {
+	Tab     BoardTab
+	Detail  *leaflabapipb.GetBoardDetailResponse
+	LoadErr error
+
+	// Owner only. Firmware is nil when it could not be loaded.
+	Firmware *leaflabapipb.GetBoardFirmwareStatusResponse
+	// A refused approval.
+	ActionErr string
+
+	// Overview.
+	Figures    *leaflabapipb.QueryReadingsResponse
+	FiguresErr error
+
+	// Build history (owner only).
+	History    *leaflabapipb.GetBoardFirmwareHistoryResponse
+	HistoryErr error
+
+	// Edit.
+	AllRegions  []*leaflabapipb.RegionTreeNode
+	RegionNudge *BoardRegionNudge
+	RegionErr   string
+	// A refused release.
+	ReleaseErr string
+}
+
+// BoardDetail is the board page. A board_id that does not exist never reaches
+// it: the handler answers 404.
 //
-// resp.GetDeviceId() is shown verbatim, monospaced, never truncated -- the
-// same rule boards.templ's device_id column follows -- underneath the
-// board's name (falling back to device_id when unnamed, via
-// boardDisplayName, inside BoardHeader).
-//
-// regionErr carries a failed set/clear of the board's recorded region
-// (#2318, FR10) back onto the page the same way -- the no-JS fallback of
-// handleSetBoardRegion's POST-redirect-GET path renders it as the region
-// card's inline action error. Empty on a normal navigation.
-//
-// regionNudge, when non-nil, renders FR11's non-blocking notice above the
-// region card: the recorded region just changed, and the notice lists the
-// board's sensors with their current placements so the user can review
-// whether any should move -- the system never moves them itself. Only a
-// completed region change (via handleSetBoardRegion's redirect) sets it;
-// a normal navigation renders no nudge.
-//
-// allRegions is every region flattened out of the full region forest
-// (pages.FlattenRegions by the handler), the option source for the place/
-// move pickers and the recorded-region picker. Best-effort: a forest-load
-// failure leaves it empty, which renders the pickers as a "No regions yet"
-// hint rather than failing the page.
-//
-// NFR1: this page has no hx-trigger polling interval, no hx-sse:connect, and
-// no WebSocket -- data reflects the last page load or navigation only. Do
-// not add any of those here; see the task issue's NFR1 section and the
-// render test guarding it. (The hx-post forms below swap fragments in
-// response to explicit user submissions -- the same mechanism the rename
-// controls already use -- not a live-refresh mechanism.)
-templ BoardDetail(data components.LayoutData, resp *leaflabapipb.GetBoardDetailResponse, loadErr error, regionErr string, regionNudge *BoardRegionNudge, allRegions []*leaflabapipb.RegionTreeNode, figures *leaflabapipb.QueryReadingsResponse, figuresErr error) {
+// The page never refreshes itself: no hx-trigger, no SSE. It shows what the
+// last load or explicit submission returned.
+templ BoardDetail(data components.LayoutData, page BoardPageData) {
 	@components.Layout(data) {
-		@BoardHeader(resp.GetBoardId(), resp.GetDeviceId(), resp.GetBoardName(), resp.GetOwnedByCaller(), "")
-		<div class="mb-4">@boardOwnerCell(resp.GetBoardId(), resp.GetOwnedByCaller(), resp.GetOwner())</div>
-		if resp.GetOwnedByCaller() {
-			<div class="mb-4">
-				@CodePanel("repair-code-panel", fmt.Sprintf("/boards/%d/repair-code", resp.GetBoardId()), "Re-pair this board (create re-pair code)", "", "", "")
-			</div>
-		}
-		if resp.GetOwnedByCaller() {
-			<div class="mb-4">
-				@CodePanel("repair-code-panel", fmt.Sprintf("/boards/%d/repair-code", resp.GetBoardId()), "Re-pair this board (create re-pair code)", "", "", "")
-			</div>
-		}
-		@BoardRegionCard(resp.GetBoardId(), resp.GetOwnedByCaller(), boardDetailRecordedRegionID(resp), resp.GetRecordedRegionName(), allRegions, regionNudge, regionErr)
-		if loadErr == nil {
-			@PeriodFigures(figures, figuresErr)
-		}
-		if loadErr != nil {
-			<div role="alert" class="alert alert-error shadow-md">
-				<span>Failed to load board detail from leaflab-api: { loadErr.Error() }</span>
-			</div>
-		} else if len(resp.GetSensors()) == 0 {
-			<div class="card bg-base-100 border border-base-300 shadow-sm">
-				<div class="card-body items-center text-center py-12">
-					<p class="text-base-content/60">This board has no sensors yet.</p>
-				</div>
-			</div>
-		} else {
-			@htmxui.Card(nil, sensorsTable(resp.GetBoardId(), resp.GetDeviceId(), resp.GetOwnedByCaller(), resp.GetSensors(), allRegions), nil, nil)
-		}
+		@BoardPage(page)
 	}
 }
 
-// BoardHeader is the board detail screen's header fragment: the page
-// title, device_id, and (owner only) the inline rename control (#1767,
-// FR3). Factored out of BoardDetail so handleRenameBoard can re-render
-// exactly this fragment via HTMX after a rename attempt, wrapped in the
-// "board-header" id every renameBoardForm submission targets with
-// hx-target="#board-header" hx-swap="outerHTML" -- swapping only the
-// header, never the sensors table below it.
-//
-// renameErr, when non-empty, always renders inline (FR3's Testing
-// criterion 9) -- handleRenameBoard passes the humanized message for
-// InvalidArgument (empty name) or PermissionDenied (non-owner/unowned),
-// never a raw 500; see handlers_boards.go's handleRenameBoard. This must
-// not be gated on ownedByCaller: a PermissionDenied rejection's
-// post-rejection GetBoardDetail refetch reports ownedByCaller == false
-// (the caller was never the owner, or the board is unowned), which would
-// hide renameBoardForm -- and renameErr along with it -- right when the
-// error most needs to be shown. So renameErr renders outside/alongside
-// the owner-gated form, not only inside it.
-//
-// The title uses boardDisplayName (boards.templ), the same board-name
-// fallback rule used everywhere else in the app (falls back to deviceID
-// when the board has no name yet), rather than a static "Board" label --
-// so a non-owner, who never sees renameBoardForm's input value, still has
-// somewhere on the page the actual current name is shown.
-//
-// Hiding the rename control for a non-owner (ownedByCaller == false) is
-// presentation only -- the enforcement point is authorizeBoardWrite inside
-// the RenameBoard RPC itself (NFR1's server-side-is-the-only-real-fence
-// rule), not this check.
-templ BoardHeader(boardID int64, deviceID, boardName string, ownedByCaller bool, renameErr string) {
-	<div id="board-header">
-		<h1 class="text-2xl font-bold mb-1">{ boardDisplayName(boardName, deviceID) }</h1>
-		<p class="font-mono text-sm text-base-content/70 mb-4">{ deviceID }</p>
-		if ownedByCaller {
+// BoardPage is the page body and the "#board-page" swap target an approval
+// re-renders, so the notices and the current tab stay in step.
+templ BoardPage(page BoardPageData) {
+	<div id="board-page">
+		if page.LoadErr != nil {
+			<div role="alert" class="alert alert-error shadow-md">
+				<span>Failed to load board detail from leaflab-api: { page.LoadErr.Error() }</span>
+			</div>
+		} else {
+			@boardPageHeader(page)
+			if page.Detail.GetOwnedByCaller() {
+				@boardFirmwareNotices(page)
+			}
+			@boardTabs(page)
+			switch page.Tab {
+				case TabHistory:
+					@boardHistoryTab(page)
+				case TabEdit:
+					@boardEditTab(page)
+				default:
+					@boardOverviewTab(page)
+			}
+		}
+	</div>
+}
+
+templ boardPageHeader(page BoardPageData) {
+	{{ d := page.Detail }}
+	<div class="mb-4 flex flex-wrap items-start justify-between gap-3">
+		<div class="min-w-0">
+			@BoardHeader(d.GetBoardId(), d.GetDeviceId(), d.GetBoardName(), d.GetOwnedByCaller(), page.Tab == TabEdit, "")
+			<div class="flex flex-wrap items-center gap-2 text-sm">
+				if len(d.GetSensors()) > 0 {
+					@htmxui.Badge(boardStateLabel(boardReportingState(d)), boardStateVariant(boardReportingState(d)), htmxui.BadgeSizeMD, true, nil)
+				}
+				if page.Firmware.GetRunningBuild() > 0 {
+					@htmxui.Badge(fmt.Sprintf("Build %d", page.Firmware.GetRunningBuild()), htmxui.BadgeNeutral, htmxui.BadgeSizeMD, true, nil)
+				}
+				@boardOwnerCell(d.GetBoardId(), d.GetOwnedByCaller(), d.GetOwner())
+				if d.RecordedRegionId != nil {
+					<span class="text-base-content/70">{ "In " + d.GetRecordedRegionName() }</span>
+				}
+			</div>
+		</div>
+		<div class="flex gap-2">
+			<a href={ templ.URL(fmt.Sprintf("/boards/%d/dashboard", d.GetBoardId())) } class="btn btn-ghost">Dashboard</a>
+			if d.GetOwnedByCaller() {
+				if page.Tab == TabEdit {
+					<a href={ boardTabHref(d.GetBoardId(), TabOverview) } class="btn btn-outline">Done</a>
+				} else {
+					<a href={ boardTabHref(d.GetBoardId(), TabEdit) } class="btn btn-ghost">Edit</a>
+				}
+			}
+		</div>
+	</div>
+}
+
+// BoardHeader is the title fragment a rename re-renders ("#board-header"). The
+// rename control shows only to the owner on the edit view; renameErr always
+// shows, since a refused rename can mean the caller no longer owns the board.
+templ BoardHeader(boardID int64, deviceID, boardName string, ownedByCaller, editing bool, renameErr string) {
+	<div id="board-header" class="mb-2">
+		<h1 class="text-2xl font-bold">{ boardDisplayName(boardName, deviceID) }</h1>
+		<p class="font-mono text-sm text-base-content/70 break-all">{ deviceID }</p>
+		if ownedByCaller && editing {
 			@renameBoardForm(boardID, boardName, deviceID, renameErr)
 		} else if renameErr != "" {
 			<span class="text-sm text-error">{ renameErr }</span>
 		}
 	</div>
+}
+
+templ boardTabs(page BoardPageData) {
+	{{ id := page.Detail.GetBoardId() }}
+	<div role="tablist" class="tabs tabs-border mb-4">
+		@boardTabLink(id, TabOverview, "Overview", page.Tab)
+		if page.Detail.GetOwnedByCaller() {
+			@boardTabLink(id, TabHistory, "Build history", page.Tab)
+		}
+		if page.Tab == TabEdit {
+			@boardTabLink(id, TabEdit, "Edit", page.Tab)
+		}
+	</div>
+}
+
+templ boardTabLink(boardID int64, tab BoardTab, label string, current BoardTab) {
+	<a
+		role="tab"
+		href={ boardTabHref(boardID, tab) }
+		class={ "tab", templ.KV("tab-active", tab == current) }
+		aria-selected={ fmt.Sprintf("%t", tab == current) }
+	>{ label }</a>
+}
+
+templ boardNoSensors() {
+	<div class="card bg-base-100 border border-base-300 shadow-sm">
+		<div class="card-body items-center text-center py-12">
+			<p class="text-base-content/70">This board has no sensors yet.</p>
+			<p class="text-sm text-base-content/70">They appear once the board connects and reports them.</p>
+		</div>
+	</div>
+}
+
+// boardOverviewTab lists each sensor's latest reading beside its last seven
+// days. Nothing here is editable.
+templ boardOverviewTab(page BoardPageData) {
+	if len(page.Detail.GetSensors()) == 0 {
+		@boardNoSensors()
+	} else {
+		<div class="card bg-base-100 border border-base-300 shadow-sm">
+			<div class="border-b border-base-300 px-4 py-3">
+				<h2 class="card-title text-base">Last 7 days</h2>
+				if page.FiguresErr != nil {
+					<div role="alert" class="alert alert-error text-sm mt-2">
+						<span>Failed to load 7-day figures from leaflab-api: { page.FiguresErr.Error() }</span>
+					</div>
+				} else if page.Figures.GetFrom() != nil {
+					{{ loc, tzLabel := periodFiguresLocation(page.Figures.GetTimeZone()) }}
+					<p class="text-sm text-base-content/70">
+						{ formatPeriodTime(page.Figures.GetFrom(), loc) } to { formatPeriodTime(page.Figures.GetTo(), loc) } ({ tzLabel })
+					</p>
+				}
+			</div>
+			<ul>
+				for _, sensor := range page.Detail.GetSensors() {
+					@sensorSummary(page.Detail.GetBoardId(), page.Detail.GetDeviceId(), sensor, page.Figures, page.FiguresErr)
+				}
+			</ul>
+		</div>
+	}
+}
+
+templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorDetail, figures *leaflabapipb.QueryReadingsResponse, figuresErr error) {
+	<li class="grid gap-3 border-b border-base-300 p-4 last:border-b-0 lg:grid-cols-[minmax(0,1fr)_11rem_minmax(0,2fr)_auto] lg:items-center">
+		<div class="min-w-0">
+			<h3 class="font-medium break-words">{ sensor.GetSensorName() }</h3>
+			<p class="text-sm text-base-content/70">{ sensor.GetSensorTypeName() }</p>
+			if sensor.RegionId != nil {
+				<p class="text-sm text-base-content/70">{ sensor.GetRegionName() }</p>
+			}
+			@htmxui.Badge(boardStateLabel(sensor.GetReportingState()), boardStateVariant(sensor.GetReportingState()), htmxui.BadgeSizeSM, true, nil)
+		</div>
+		<div class="text-lg">
+			@sensorReadingCell(sensor)
+		</div>
+		<div>
+			if figuresErr == nil {
+				{{ series := sensorSeries(figures, sensor.GetSensorId()) }}
+				if len(series) == 0 {
+					<p class="text-sm text-base-content/70">No data in the last 7 days</p>
+				}
+				for _, s := range series {
+					@sensorWeek(s, figures.GetTimeZone())
+				}
+			}
+		</div>
+		<div class="lg:text-right">
+			<a href={ templ.URL(sensorHistoryHref(boardID, deviceID, sensor)) } class="btn btn-ghost">History</a>
+		</div>
+	</li>
+}
+
+// sensorWeek is one series' whole-period figures. A sensor whose type or unit
+// changed during the week has one series per unit.
+templ sensorWeek(s *leaflabapipb.ReadingSeries, timeZone string) {
+	{{ p := s.GetPoints()[0] }}
+	{{ loc, _ := periodFiguresLocation(timeZone) }}
+	<dl class="grid grid-cols-3 gap-2 text-sm">
+		<div>
+			<dt class="text-base-content/70">Average</dt>
+			<dd class="font-medium">{ formatSummaryValue(p.GetAverage(), s.GetUnit()) }</dd>
+		</div>
+		<div>
+			<dt class="text-base-content/70">Low</dt>
+			<dd class="font-medium">{ formatSummaryValue(p.GetMin(), s.GetUnit()) }</dd>
+			<dd class="text-base-content/70">{ formatPeriodTime(p.GetMinTime(), loc) }</dd>
+		</div>
+		<div>
+			<dt class="text-base-content/70">High</dt>
+			<dd class="font-medium">{ formatSummaryValue(p.GetMax(), s.GetUnit()) }</dd>
+			<dd class="text-base-content/70">{ formatPeriodTime(p.GetMaxTime(), loc) }</dd>
+		</div>
+	</dl>
+	if s.GetExcludedInvalidCount() > 0 {
+		<p class="text-sm text-base-content/70">{ formatExcludedInvalidNote(s.GetExcludedInvalidCount()) }</p>
+	}
+}
+
+// boardEditTab holds every board and sensor control. Hiding them from a
+// non-owner is presentation only; the API authorizes each write.
+templ boardEditTab(page BoardPageData) {
+	{{ d := page.Detail }}
+	if page.ReleaseErr != "" {
+		<div role="alert" class="alert alert-error mb-4">
+			<span>{ page.ReleaseErr }</span>
+		</div>
+	}
+	@BoardRegionCard(d.GetBoardId(), d.GetOwnedByCaller(), boardDetailRecordedRegionID(d), d.GetRecordedRegionName(), page.AllRegions, page.RegionNudge, page.RegionErr)
+	if len(d.GetSensors()) == 0 {
+		@boardNoSensors()
+	} else {
+		@htmxui.Card(nil, sensorsTable(d.GetBoardId(), d.GetDeviceId(), d.GetOwnedByCaller(), d.GetSensors(), page.AllRegions), nil, nil)
+	}
+	if d.GetOwnedByCaller() {
+		<div class="mt-4">
+			@CodePanel("repair-code-panel", fmt.Sprintf("/boards/%d/repair-code", d.GetBoardId()), "Re-pair this board (create re-pair code)", "", "", "")
+		</div>
+		@releaseBoardZone(d.GetBoardId())
+	}
+}
+
+// releaseBoardZone is the owner's danger zone on the edit view.
+templ releaseBoardZone(boardID int64) {
+	<form method="POST" action={ templ.URL(fmt.Sprintf("/boards/%d/release", boardID)) } class="mt-8">
+		@htmxui.Confirm(htmxui.ConfirmProps{
+			Intent:      htmxui.ConfirmDestructive,
+			ZoneTitle:   "Release this board",
+			Summary:     "You stop owning this board, its device credential is revoked and firmware queued for it is cancelled. It may keep reporting for up to 24 hours. Using it again needs a new enrolment code.",
+			SubmitLabel: "Release board",
+		}, nil) {
+			<label class="label cursor-pointer justify-start gap-2">
+				<input type="checkbox" name="confirm" value="1" class="checkbox checkbox-error" required/>
+				<span class="label-text">I understand this board may keep reporting for up to 24 hours.</span>
+			</label>
+		}
+	</form>
 }
 
 // BoardRegionCard is the board detail screen's recorded-region card
@@ -344,8 +505,6 @@ templ sensorsTable(boardID int64, deviceID string, ownedByCaller bool, sensors [
 					<th>Sensor</th>
 					<th>Type</th>
 					<th>Region</th>
-					<th>State</th>
-					<th>Latest Reading</th>
 					<th></th>
 				</tr>
 			</thead>
@@ -396,8 +555,6 @@ templ SensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaf
 		</td>
 		<td>{ sensor.GetSensorTypeName() }</td>
 		<td>@sensorRegionCell(boardID, ownedByCaller, sensor, allRegions, placementErr)</td>
-		<td>@htmxui.Badge(boardStateLabel(sensor.GetReportingState()), boardStateVariant(sensor.GetReportingState()), htmxui.BadgeSizeSM, true, nil)</td>
-		<td>@sensorReadingCell(sensor)</td>
 		<td class="text-right">
 			<a href={ templ.URL(sensorHistoryHref(boardID, deviceID, sensor)) } class="btn btn-ghost btn-sm">History</a>
 		</td>
@@ -458,7 +615,7 @@ templ placeSensorForm(boardID int64, sensor *leaflabapipb.SensorDetail, allRegio
 		class="flex items-center gap-1"
 	>
 		<input type="hidden" name="board_id" value={ fmt.Sprintf("%d", boardID) }/>
-		<select name="region_id" class="select select-bordered select-xs">
+		<select name="region_id" class="select select-bordered select-sm w-40">
 			for _, n := range allRegions {
 				if sensor.RegionId != nil && n.GetRegionId() == *sensor.RegionId {
 					<option value={ fmt.Sprintf("%d", n.GetRegionId()) } selected>{ n.GetName() }</option>
@@ -467,7 +624,7 @@ templ placeSensorForm(boardID int64, sensor *leaflabapipb.SensorDetail, allRegio
 				}
 			}
 		</select>
-		<button type="submit" class="btn btn-xs">Place</button>
+		<button type="submit" class="btn btn-sm">Place</button>
 	</form>
 }
 
@@ -492,9 +649,9 @@ templ renameSensorForm(boardID int64, deviceID string, sensor *leaflabapipb.Sens
 			name="name"
 			value={ sensor.GetSensorName() }
 			required
-			class="input input-bordered input-xs w-32"
+			class="input input-bordered input-sm w-32"
 		/>
-		<button type="submit" class="btn btn-xs">Rename</button>
+		<button type="submit" class="btn btn-sm">Rename</button>
 	</form>
 }
 
@@ -519,7 +676,7 @@ func sensorHistoryHref(boardID int64, deviceID string, sensor *leaflabapipb.Sens
 // valid == false is still shown -- FR7 forbids blanking it or falling back
 // to the previous valid reading -- with an added "Invalid" badge; this is
 // orthogonal to reporting_state, so a one-minute-old invalid reading still
-// shows the "Reporting" badge in the State column next to it.
+// shows the sensor as "Reporting".
 templ sensorReadingCell(sensor *leaflabapipb.SensorDetail) {
 	if sensor.GetLatestReading() == nil {
 		<span class="text-base-content/40">—</span>

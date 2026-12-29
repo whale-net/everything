@@ -218,7 +218,10 @@ def _seed(session, type_name: str, friendly: str, channels: list[str]):
     channel_type = get_slack_special_channel_type_from_name(type_name, session=session)
     for slack_id in channels:
         channel = SlackChannel(
-            slack_id=slack_id, name=slack_id, channel_type="public_channel"
+            slack_id=slack_id,
+            slack_team_slack_id="T1",
+            name=slack_id,
+            channel_type="public_channel",
         )
         session.add(channel)
         session.commit()
