@@ -433,6 +433,18 @@ py_test(
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )
 
+# Ping queue capacity/re-ping migration: single chain head, upgrade/downgrade round-trip.
+py_test(
+    name = "test_ping_queue_migration",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_queue_migration.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
 # Ping queue tick activity: refresh and expiry (SQLite-backed, fake Slack client).
 py_test(
     name = "test_ping_queue_tick",
