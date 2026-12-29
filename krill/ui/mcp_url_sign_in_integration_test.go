@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -521,7 +523,7 @@ func TestURLBoundSignIn_RevokeOnCredentialsPageStopsTokenAtOnce(t *testing.T) {
 
 	var id string
 	require.NoError(t, w.pool.QueryRow(t.Context(),
-		`SELECT id::text FROM mcp_bound_credential WHERE resource = $1`, canonical).Scan(&id))
+		`SELECT id::text FROM mcp_sign_in WHERE resource = $1`, canonical).Scan(&id))
 	resp, body := w.postForm(t, w.ui+credentialRevokePath(id), nil)
 	require.Less(t, resp.StatusCode, 400, body)
 
@@ -577,4 +579,356 @@ func TestURLBoundSignIn_RolledBackProviderCannotRedeemBoundCode(t *testing.T) {
 
 	_, _, err = w.app.credentials.Verify(ctx, issued.AccessToken)
 	assert.ErrorIs(t, err, auth.ErrInvalidCredential, "the plain store refuses a bound token")
+}
+
+// ubPair is one client's sign-in tokens: the access token and renewal token
+// from the token response, and the client that may renew them.
+type ubPair struct {
+	clientID  string
+	access    string
+	renewal   string
+	expiresIn int64
+}
+
+func ubParsePair(t *testing.T, clientID, body string) ubPair {
+	t.Helper()
+	var issued struct {
+		AccessToken  string `json:"access_token"`
+		ExpiresIn    int64  `json:"expires_in"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &issued), body)
+	return ubPair{clientID: clientID, access: issued.AccessToken, renewal: issued.RefreshToken, expiresIn: issued.ExpiresIn}
+}
+
+// signInPair runs a full sign-in for resource and returns its token pair.
+func (w ubWorld) signInPair(t *testing.T, resource string) ubPair {
+	t.Helper()
+	clientID := w.register(t)
+	code, _ := w.approve(t, ubAuthorizeQuery(clientID, resource))
+	resp, body := w.exchange(t, clientID, code, resource)
+	require.Equal(t, http.StatusOK, resp.StatusCode, body)
+	return ubParsePair(t, clientID, body)
+}
+
+// refreshRaw posts grant_type=refresh_token. It uses no testing.T, so it is
+// safe from goroutines. resource "" sends none.
+func (w ubWorld) refreshRaw(clientID, renewal, resource string) (int, string, error) {
+	form := url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {renewal},
+		"client_id":     {clientID},
+	}
+	if resource != "" {
+		form.Set("resource", resource)
+	}
+	req, err := http.NewRequest(http.MethodPost, w.ui+"/token", strings.NewReader(form.Encode()))
+	if err != nil {
+		return 0, "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := w.client.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b), err
+}
+
+// renewPair renews p at resource and returns the new pair; it fails unless the renewal succeeds.
+func (w ubWorld) renewPair(t *testing.T, p ubPair, resource string) ubPair {
+	t.Helper()
+	status, body, err := w.refreshRaw(p.clientID, p.renewal, resource)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status, body)
+	return ubParsePair(t, p.clientID, body)
+}
+
+func (w ubWorld) signInIDFor(t *testing.T, clientID string) string {
+	t.Helper()
+	var id string
+	require.NoError(t, w.pool.QueryRow(t.Context(),
+		`SELECT id::text FROM mcp_sign_in WHERE client_id = $1`, clientID).Scan(&id))
+	return id
+}
+
+// ubAge moves a sign-in's stored timestamps back by d, as if d more time had
+// passed. The store reads its clock from the database, so this is the clock.
+func (w ubWorld) ubAge(t *testing.T, signInID string, d time.Duration) {
+	t.Helper()
+	iv := fmt.Sprintf("%d seconds", int64(d/time.Second))
+	for _, q := range []string{
+		`UPDATE mcp_sign_in SET created_at = created_at - $2::interval,
+			last_renewed_at = last_renewed_at - $2::interval, ended_at = ended_at - $2::interval
+			WHERE id = $1`,
+		`UPDATE mcp_renewal_token SET used_at = used_at - $2::interval, replaced_at = replaced_at - $2::interval
+			WHERE sign_in_id = $1`,
+		`UPDATE mcp_bound_credential SET created_at = created_at - $2::interval,
+			last_used_at = last_used_at - $2::interval, expires_at = expires_at - $2::interval,
+			revoked_at = revoked_at - $2::interval
+			WHERE sign_in_id = $1`,
+	} {
+		_, err := w.pool.Exec(t.Context(), q, signInID, iv)
+		require.NoError(t, err, q)
+	}
+}
+
+// credentialCounts returns the rows in the sign-in, renewal and bound tables.
+func (w ubWorld) credentialCounts(t *testing.T) [3]int {
+	t.Helper()
+	return [3]int{
+		ubCount(t, w.pool, `SELECT count(*) FROM mcp_sign_in`),
+		ubCount(t, w.pool, `SELECT count(*) FROM mcp_renewal_token`),
+		ubCount(t, w.pool, `SELECT count(*) FROM mcp_bound_credential`),
+	}
+}
+
+// apiStatus is the status of GET /products at the API with token as bearer.
+func (w ubWorld) apiStatus(t *testing.T, token string) int {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, w.api+"/products", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, _ := w.do(t, req)
+	return resp.StatusCode
+}
+
+// An hour after sign-in the access token is refused; the client renews without
+// a browser, the new token lists the same tools, and the sign-in keeps its URL and identity.
+func TestURLBoundSignIn_AccessTokenStopsAtOneHourAndRenews(t *testing.T) {
+	w := startURLBoundWorld(t, ubDB(t))
+	canonical := w.mcp + "/mcp?mode=readonly&personas=work"
+	pair := w.signInPair(t, w.mcp+"/mcp?personas=work&mode=readonly")
+	assert.Equal(t, int64(3600), pair.expiresIn, "the token response states the one-hour lifetime")
+	before, status := w.toolNames(t, canonical, pair.access)
+	require.Equal(t, http.StatusOK, status)
+
+	id := w.signInIDFor(t, pair.clientID)
+	w.ubAge(t, id, 61*time.Minute)
+	_, status = w.toolNames(t, canonical, pair.access)
+	assert.Equal(t, http.StatusUnauthorized, status, "the access token is refused an hour after sign-in")
+
+	next := w.renewPair(t, pair, canonical)
+	assert.Equal(t, int64(3600), next.expiresIn)
+	assert.NotEqual(t, pair.access, next.access)
+	after, status := w.toolNames(t, canonical, next.access)
+	require.Equal(t, http.StatusOK, status, "the renewed access token works")
+	assert.Equal(t, before, after, "the renewed token lists the same tools")
+
+	var total, distinct int
+	var resource string
+	require.NoError(t, w.pool.QueryRow(t.Context(),
+		`SELECT count(*), count(DISTINCT (identity, persona, resource)) FROM mcp_bound_credential WHERE sign_in_id = $1`,
+		id).Scan(&total, &distinct))
+	assert.Equal(t, 2, total, "each pair issued one access row")
+	assert.Equal(t, 1, distinct, "identity, persona and URL are unchanged by renewal")
+	require.NoError(t, w.pool.QueryRow(t.Context(),
+		`SELECT DISTINCT resource FROM mcp_bound_credential WHERE sign_in_id = $1`, id).Scan(&resource))
+	assert.Equal(t, canonical, resource)
+}
+
+// Two processes of one client renewing the same token at once both get working tokens.
+func TestURLBoundSignIn_SimultaneousRenewalsBothWork(t *testing.T) {
+	w := startURLBoundWorld(t, ubDB(t))
+	canonical := w.mcp + "/mcp?mode=readonly&personas=work"
+	pair := w.signInPair(t, canonical)
+
+	const n = 2
+	type result struct {
+		status int
+		body   string
+		err    error
+	}
+	results := make([]result, n)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range n {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			results[i].status, results[i].body, results[i].err = w.refreshRaw(pair.clientID, pair.renewal, canonical)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	var pairs []ubPair
+	for _, r := range results {
+		require.NoError(t, r.err)
+		require.Equal(t, http.StatusOK, r.status, r.body)
+		pairs = append(pairs, ubParsePair(t, pair.clientID, r.body))
+	}
+	for _, p := range pairs {
+		_, status := w.toolNames(t, canonical, p.access)
+		assert.Equal(t, http.StatusOK, status, "each renewal's access token works")
+	}
+	id := w.signInIDFor(t, pair.clientID)
+	assert.Zero(t, ubCount(t, w.pool, `SELECT count(*) FROM mcp_sign_in WHERE id = $1 AND ended_at IS NOT NULL`, id),
+		"the sign-in stays live")
+}
+
+// A lost renewal answer: once the replaced token is more than 60 seconds old
+// and nothing from its replacement was used, the old token gets a new pair and
+// the unused one is refused. Using the new pair and then presenting the old
+// token again ends that sign-in only; the user's other sign-in and hand-made
+// credential keep working.
+func TestURLBoundSignIn_LostAnswerRetryAndLateReuse(t *testing.T) {
+	w := startURLBoundWorld(t, ubDB(t))
+	ctx := t.Context()
+	canonical := w.mcp + "/mcp?mode=readonly&personas=work"
+	signed := w.signInPair(t, canonical)
+	other := w.signInPair(t, canonical)
+	id := w.signInIDFor(t, signed.clientID)
+
+	var identity string
+	require.NoError(t, w.pool.QueryRow(ctx, `SELECT identity FROM mcp_sign_in WHERE id = $1`, id).Scan(&identity))
+	var persona string
+	require.NoError(t, w.pool.QueryRow(ctx, `SELECT persona FROM mcp_sign_in WHERE id = $1`, id).Scan(&persona))
+	handToken, _, err := newBoundCredentials(ctx, w.pool).MintHandMade(auth.WithPersona(ctx, persona), identity, canonical,
+		"hand made", auth.OriginSelfServe, time.Now().Add(30*24*time.Hour))
+	require.NoError(t, err)
+
+	// The answer to this renewal is lost: the client never uses the pair it carries.
+	lost := w.renewPair(t, signed, canonical)
+
+	w.ubAge(t, id, 61*time.Second)
+	retry := w.renewPair(t, signed, canonical)
+	_, status := w.toolNames(t, canonical, retry.access)
+	require.Equal(t, http.StatusOK, status, "the retried renewal's access token works")
+	_, status = w.toolNames(t, canonical, lost.access)
+	assert.Equal(t, http.StatusUnauthorized, status, "the unused access token from the lost answer is refused")
+
+	// Late reuse of the old token, after its replacement was used.
+	status, body, err := w.refreshRaw(signed.clientID, signed.renewal, canonical)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, "invalid_grant")
+	assert.NotContains(t, body, "access_token")
+
+	_, status = w.toolNames(t, canonical, retry.access)
+	assert.Equal(t, http.StatusUnauthorized, status, "the sign-in ended: its access token is refused")
+	status, body, err = w.refreshRaw(signed.clientID, retry.renewal, canonical)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, "invalid_grant", "the sign-in's renewal token is refused")
+	assert.NotZero(t, ubCount(t, w.pool, `SELECT count(*) FROM mcp_sign_in WHERE id = $1 AND end_reason = 'reused'`, id))
+
+	_, status = w.toolNames(t, canonical, other.access)
+	assert.Equal(t, http.StatusOK, status, "the user's other sign-in still works")
+	_, status = w.toolNames(t, canonical, handToken)
+	assert.Equal(t, http.StatusOK, status, "the user's hand-made credential still works")
+}
+
+// Revoking on the Credentials page refuses both the access token and the renewal
+// token at once, though the access token's hour has not passed.
+func TestURLBoundSignIn_RevokeRefusesAccessAndRenewalAtOnce(t *testing.T) {
+	w := startURLBoundWorld(t, ubDB(t))
+	canonical := w.mcp + "/mcp?mode=readonly&personas=work"
+	pair := w.signInPair(t, canonical)
+	_, status := w.toolNames(t, canonical, pair.access)
+	require.Equal(t, http.StatusOK, status)
+
+	id := w.signInIDFor(t, pair.clientID)
+	resp, body := w.postForm(t, w.ui+credentialRevokePath(id), nil)
+	require.Less(t, resp.StatusCode, 400, body)
+
+	_, status = w.toolNames(t, canonical, pair.access)
+	assert.Equal(t, http.StatusUnauthorized, status, "the access token is refused at once")
+	status, body, err := w.refreshRaw(pair.clientID, pair.renewal, canonical)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, "invalid_grant", "the renewal token is refused at once")
+	assert.NotContains(t, body, "access_token")
+}
+
+// A renewal token is refused as a bearer token at every MCP address and the API.
+func TestURLBoundSignIn_RenewalTokenIsNotABearerToken(t *testing.T) {
+	w := startURLBoundWorld(t, ubDB(t))
+	canonical := w.mcp + "/mcp?mode=readonly&personas=work"
+	pair := w.signInPair(t, canonical)
+
+	for _, target := range []string{
+		canonical,
+		w.mcp + "/mcp",
+		w.mcp + "/mcp/spec",
+		w.mcp + "/mcp/design",
+		w.mcp + "/mcp/work",
+		w.mcp + "/mcp/ops",
+	} {
+		_, status := w.toolNames(t, target, pair.renewal)
+		assert.Equal(t, http.StatusUnauthorized, status, "renewal token at %s", target)
+	}
+	assert.Equal(t, http.StatusUnauthorized, w.apiStatus(t, pair.renewal), "renewal token at the API")
+}
+
+// A renewal naming another URL, or presented by another client, issues nothing
+// and leaves the renewal token working for its own client. A sign-in unused for
+// 30 days lapses and its renewal is refused.
+func TestURLBoundSignIn_RenewalRefusalsIssueNothing(t *testing.T) {
+	w := startURLBoundWorld(t, ubDB(t))
+	canonical := w.mcp + "/mcp?mode=readonly&personas=work"
+	pair := w.signInPair(t, canonical)
+	stranger := w.register(t)
+	before := w.credentialCounts(t)
+
+	status, body, err := w.refreshRaw(pair.clientID, pair.renewal, w.mcp+"/mcp?personas=spec&mode=readonly")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, "invalid_target")
+	assert.NotContains(t, body, "access_token")
+
+	status, body, err = w.refreshRaw(pair.clientID, pair.renewal, w.mcp+"/mcp/spec")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, "invalid_target")
+
+	status, body, err = w.refreshRaw(stranger, pair.renewal, canonical)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, "invalid_grant", "another client cannot renew")
+	assert.NotContains(t, body, "access_token")
+	assert.Equal(t, before, w.credentialCounts(t), "refusals change no row")
+
+	next := w.renewPair(t, pair, canonical)
+	id := w.signInIDFor(t, pair.clientID)
+	w.ubAge(t, id, 30*24*time.Hour+time.Minute)
+	status, body, err = w.refreshRaw(pair.clientID, next.renewal, canonical)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, "invalid_grant", "a sign-in unused for 30 days lapses")
+	assert.NotContains(t, body, "access_token")
+	assert.Equal(t, before[2]+1, w.credentialCounts(t)[2], "only the renewal before the lapse added a row")
+}
+
+// While mcp_sign_in is missing, a bound sign-in and a renewal fail, issue no
+// token and write no credential row.
+func TestURLBoundSignIn_MissingSignInTableIssuesNoToken(t *testing.T) {
+	pool := ubDB(t)
+	w := startURLBoundWorld(t, pool)
+	ctx := t.Context()
+	canonical := w.mcp + "/mcp?mode=readonly&personas=work"
+	signed := w.signInPair(t, canonical)
+	before := w.credentialCounts(t)
+
+	_, err := pool.Exec(ctx, `ALTER TABLE mcp_sign_in RENAME TO mcp_sign_in_hidden`)
+	require.NoError(t, err)
+
+	clientID := w.register(t)
+	code, _ := w.approve(t, ubAuthorizeQuery(clientID, canonical))
+	resp, body := w.exchange(t, clientID, code, canonical)
+	assert.NotEqual(t, http.StatusOK, resp.StatusCode, body)
+	assert.NotContains(t, body, "access_token", "no sign-in is issued while the table is missing")
+
+	status, body, err := w.refreshRaw(signed.clientID, signed.renewal, canonical)
+	require.NoError(t, err)
+	assert.NotEqual(t, http.StatusOK, status, body)
+	assert.NotContains(t, body, "access_token")
+	assert.NotContains(t, body, "refresh_token")
+
+	assert.Equal(t, [2]int{before[1], before[2]}, [2]int{
+		ubCount(t, pool, `SELECT count(*) FROM mcp_renewal_token`),
+		ubCount(t, pool, `SELECT count(*) FROM mcp_bound_credential`),
+	}, "no row is written while the table is missing")
 }

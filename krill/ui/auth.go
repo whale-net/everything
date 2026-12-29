@@ -96,6 +96,7 @@ func mcpURLBinding(ctx context.Context, pool *pgxpool.Pool, urls *mcpurl.Resolve
 		},
 		Credentials: &lazyBoundCredentials{pool: pool},
 		AuthCodes:   newBoundAuthCodes(ctx, pool),
+		SignIns:     newSignIns(ctx, pool),
 	}
 }
 
@@ -301,6 +302,24 @@ func (l *lazySignIns) open(ctx context.Context) (auth.SignInStore, error) {
 		l.store = store
 	}
 	return l.store, nil
+}
+
+// Start and Renew fail while the table is missing, so a bound sign-in is
+// refused rather than issued a token with no expiry.
+func (l *lazySignIns) Start(ctx context.Context, identity, resource, clientID string) (auth.SignInTokens, error) {
+	store, err := l.open(ctx)
+	if err != nil {
+		return auth.SignInTokens{}, err
+	}
+	return store.Start(ctx, identity, resource, clientID)
+}
+
+func (l *lazySignIns) Renew(ctx context.Context, renewalToken, clientID, resource string) (auth.SignInTokens, error) {
+	store, err := l.open(ctx)
+	if err != nil {
+		return auth.SignInTokens{}, err
+	}
+	return store.Renew(ctx, renewalToken, clientID, resource)
 }
 
 // missingSignInSchema reports whether err says the sign-in table, or the
