@@ -267,6 +267,8 @@ type CallModelInput struct {
 	// forwarded verbatim. Nil/empty means no system message is prepended to
 	// the request -- the historical, still-default behavior.
 	SystemPrompt *string
+	// WebSearch is the agent definition's search setting; nil means off.
+	WebSearch *llm.WebSearchOptions
 }
 
 // CallModelResult is CallModel's activity result.

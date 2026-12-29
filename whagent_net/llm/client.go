@@ -48,6 +48,21 @@ type Message struct {
 	Content    string
 	ToolCallID string
 	ToolCalls  []ToolCall
+	// Sources are the web pages an assistant message drew on, deduplicated
+	// by URL. Recorded only -- never sent back to the model.
+	Sources []Source
+}
+
+// Source is one web page a model response cited.
+type Source struct {
+	URL   string
+	Title string
+}
+
+// WebSearchOptions lets the model search the web during a call.
+type WebSearchOptions struct {
+	// MaxSearches bounds how many searches one model call may run.
+	MaxSearches int
 }
 
 // ToolDefinition is one tool the model may call, in the shape an agent
@@ -85,6 +100,8 @@ type Request struct {
 	// upstream inference vendors (e.g. "Together", "Fireworks") for the
 	// requested model, not a second LLM provider.
 	Provider *ProviderPreferences
+	// WebSearch enables web search for this call; nil means off.
+	WebSearch *WebSearchOptions
 }
 
 // ProviderPreferences is OpenRouter's per-request "provider" object

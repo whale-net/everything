@@ -53,6 +53,9 @@ type UsageReport struct {
 	CompletionTokens int64
 	ProviderCostUSD  *CostUSD
 	GenerationID     string
+	// WebSearchRequests is how many web searches the provider reports for
+	// the call; nil means it reported none either way.
+	WebSearchRequests *int64
 }
 
 // ResolveCost implements FR7/LB6 exactly:
