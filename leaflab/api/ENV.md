@@ -96,7 +96,7 @@ is exempt from the `GRPC_WRITE_CLIENT_IDS` requirement.
 Under `GRPC_AUTH_MODE=oidc` (and `none`, where tokens are still checked), a
 bearer that is not a Keycloak JWT is an opaque API token minted in the LeafLab
 UI (`leaflab/apitoken`, table `leaflab_api_token`, migration 021). It is
-accepted only on `ListBoards`, `RequestDevUpload`, `QueueDevOffer` and
+accepted only on `ListBoards`, `RequestDevUpload`, `QueueDevOffer`, `PushDeviceConfig` (owner only) and
 `GetBoardFirmwareStatus`; every other RPC, and every streaming RPC, refuses it
 with `PermissionDenied` before the token is checked. Tokens are stored as
 SHA-256 hashes, and the caller acts as the token owner's OIDC sub. No env var
