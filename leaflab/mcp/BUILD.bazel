@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
 go_library(
     name = "mcp_lib",
@@ -30,4 +30,32 @@ go_binary(
     name = "leaflab-mcp",
     embed = [":mcp_lib"],
     visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "mcp_test",
+    size = "small",
+    srcs = [
+        "auth_test.go",
+        "server_test.go",
+        "tools_test.go",
+    ],
+    embed = [":mcp_lib"],
+    deps = [
+        "//leaflab/api/proto:leaflabapipb",
+        "//leaflab/apitoken",
+        "//libs/go/auth",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_modelcontextprotocol_go_sdk//mcp",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@io_opentelemetry_go_otel//:otel",
+        "@io_opentelemetry_go_otel//codes",
+        "@io_opentelemetry_go_otel//propagation",
+        "@io_opentelemetry_go_otel_sdk//trace",
+        "@io_opentelemetry_go_otel_sdk//trace/tracetest",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_protobuf//types/known/durationpb",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
 )
