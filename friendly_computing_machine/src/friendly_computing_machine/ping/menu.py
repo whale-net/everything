@@ -7,6 +7,7 @@ from friendly_computing_machine.src.friendly_computing_machine.models.ping impor
 PING_GROUP_CREATE_ACTION = "ping_group_create"
 PING_GROUP_DELETE_ACTION = "ping_group_delete"
 PING_GROUP_CREATE_CALLBACK = "ping_group_create_modal"
+PING_GROUP_MEMBERS_CALLBACK = "ping_group_members_modal"
 PING_GROUP_NAME_BLOCK = "ping_group_name"
 PING_MEMBERS_ACTION = "ping_group_members"
 PING_JOIN_ACTION = "ping_group_join"
