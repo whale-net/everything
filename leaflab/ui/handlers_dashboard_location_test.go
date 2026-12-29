@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,7 +19,7 @@ import (
 )
 
 type locationDashboardFakeAPIClient struct {
-	leaflabapipb.UnimplementedLeafLabAPIClient
+	leaflabapipb.LeafLabAPIClient
 
 	regionTreeResp   *leaflabapipb.GetRegionTreeResponse
 	regionTreeErr    error
@@ -194,7 +195,7 @@ func TestHandleLocationDashboard_Default7dRangeAndSeparateAverage(t *testing.T) 
 		t.Fatalf("sensorsReqs = %+v, want single request with region_id=42", fake.sensorsReqs)
 	}
 
-	body := rec.Body.String()
+	body := html.UnescapeString(rec.Body.String())
 	for _, want := range []string{
 		"Greenhouse Dashboard",
 		`href="/regions/42"`,

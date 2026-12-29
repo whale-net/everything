@@ -166,7 +166,7 @@ func (app *App) handleLocationDashboard(w http.ResponseWriter, r *http.Request) 
 func (app *App) renderLocationDashboardError(
 	w http.ResponseWriter,
 	r *http.Request,
-	user *htmxauth.User,
+	user *htmxauth.UserInfo,
 	title, backHref, basePath, tz string,
 	loadErr error,
 ) {
