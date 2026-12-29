@@ -178,7 +178,7 @@ To try a root locally without committing it: `bazel build //leaflab/sensorboard:
 
 ## Rotating the production signing key
 
-A board accepts a release signed by either production key: `firmware/network/keys/prod_slot_0.pem` or `prod_slot_1.pem`. A new key goes into the slot you are **not** signing with, ships in a release signed by the current key, and only then signs releases. The steps below assume slot 0 is current and slot 1 is the spare; swap them the next time.
+A board accepts a release signed by either production key: `firmware/network/keys/prod_slot_0.pem` or `prod_slot_1.pem`. A new key goes into the slot you are **not** signing with, ships in a release signed by the current key, and only then signs releases. The steps below assume slot 0 is current and slot 1 is the spare; swap them the next time. Both slots already hold a key: if you still have the private half of the spare one, boards trust it today, so start at step 6.
 
 1. On the machine that will hold the key (never in the repo): `bazel run //tools/firmware:sign_image -- keygen /secure/path/prod_slot_1.pem`. It prints the public key. Keep an offline backup of the private key.
 2. Replace `firmware/network/keys/prod_slot_1.pem` with that public key. `bazel build //leaflab/sensorboard:sensorboard_provenance`: the `trust_anchor_marker` must differ from the previous release's.
