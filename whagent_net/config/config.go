@@ -127,6 +127,11 @@ type AgentDefinitionConfig struct {
 	// model call as a RoleSystem message when set (worker/activities.go
 	// CallModel).
 	SystemPrompt string `yaml:"system_prompt,omitempty"`
+	// WebSearch lets the agent's answers draw on the web; off when unset.
+	// It needs no tool_set.
+	WebSearch bool `yaml:"web_search,omitempty"`
+	// WebSearchMaxSearches is 1..5; unset means 1.
+	WebSearchMaxSearches *int `yaml:"web_search_max_searches,omitempty"`
 }
 
 // document is agents.yaml's top-level shape.

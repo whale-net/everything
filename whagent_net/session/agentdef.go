@@ -40,6 +40,12 @@ const (
 	ToolLoadingModeSearch ToolLoadingMode = "search"
 )
 
+// Bounds of AgentDefinition.WebSearchMaxSearches.
+const (
+	DefaultWebSearchMaxSearches = 1
+	MaxWebSearchMaxSearches     = 5
+)
+
 // AgentDefinition is an `agent_definition` row (LB5/NFR6): a named,
 // role-shaped tool set plus the model and guardrail defaults a session
 // inherits unless overridden (FR5/FR6/FR7, FR9's required_role).
@@ -94,7 +100,12 @@ type AgentDefinition struct {
 	// IdleTimeoutSeconds is the optional idle timeout (nil = platform default),
 	// stored as integer seconds on the SCD2 row (migration 021).
 	IdleTimeoutSeconds *int32
-	CreatedAt          time.Time
+	// WebSearch allows this agent's model calls to search the web.
+	WebSearch bool
+	// WebSearchMaxSearches bounds searches, 1..MaxWebSearchMaxSearches.
+	// Zero is stored as DefaultWebSearchMaxSearches.
+	WebSearchMaxSearches int
+	CreatedAt            time.Time
 	// ValidFrom/ValidTo are the SCD2 window; ValidTo nil marks the current row.
 	ValidFrom time.Time
 	ValidTo   *time.Time
