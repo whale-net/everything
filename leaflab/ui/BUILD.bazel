@@ -76,6 +76,7 @@ go_test(
         "handlers_enrolment_test.go",
         "handlers_firmware_test.go",
         "handlers_needs_approval_test.go",
+        "handlers_notebook_credentials_test.go",
         "handlers_regions_test.go",
         "handlers_rename_test.go",
         "handlers_sensors_test.go",
