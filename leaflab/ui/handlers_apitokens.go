@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -16,6 +17,11 @@ import (
 
 // apiTokenNameMax matches the input's maxlength on the tokens page.
 const apiTokenNameMax = 64
+
+// tokensPageMinter is satisfied by *apitoken.Store.
+type tokensPageMinter interface {
+	MintTokensPage(ctx context.Context, identity, name string) (string, auth.Credential, error)
+}
 
 // handleAPITokens renders the signed-in user's live API tokens.
 func (app *App) handleAPITokens(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +43,7 @@ func (app *App) handleCreateAPIToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, cred, err := app.apiTokens.MintNamed(r.Context(), identity, name)
+	token, cred, err := app.tokensPage.MintTokensPage(r.Context(), identity, name)
 	switch {
 	case errors.Is(err, auth.ErrCredentialNameTaken):
 		app.renderAPITokens(w, r, pages.APITokensData{Error: "A live token is already named \"" + name + "\". Revoke it first, or pick another name."})

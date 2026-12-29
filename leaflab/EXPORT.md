@@ -6,10 +6,10 @@ Download full, unsummarised readings over HTTPS for use in Jupyter, pandas, pola
 
 Notebook exports authenticate with a dedicated bearer token created in `leaflab-ui`:
 
-1. Sign in to `leaflab-ui` and open **`/tokens`**.
+1. Sign in to `leaflab-ui` and open **`/notebooks`**.
 2. Create a new **notebook** credential (give it a descriptive label).
 3. Copy the token immediately — it is shown once and stored only as a SHA-256 hash.
-4. To revoke a credential, open **`/tokens`** and click **Revoke** next to that credential. Revocation takes effect immediately.
+4. To revoke a credential, open **`/notebooks`** and click **Revoke** next to that credential. Revocation takes effect immediately.
 
 ## 2. Download an Export (CSV or Parquet)
 

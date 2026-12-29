@@ -24,8 +24,9 @@ const (
 
 // apiTokenFakeStore accepts exactly apiTokenTestRaw and counts Verify calls.
 type apiTokenFakeStore struct {
-	mu    sync.Mutex
-	calls int
+	mu     sync.Mutex
+	calls  int
+	origin string
 }
 
 func (f *apiTokenFakeStore) Verify(_ context.Context, raw string) (string, auth.Credential, error) {
@@ -35,7 +36,7 @@ func (f *apiTokenFakeStore) Verify(_ context.Context, raw string) (string, auth.
 	if raw != apiTokenTestRaw {
 		return "", auth.Credential{}, auth.ErrInvalidCredential
 	}
-	return apiTokenTestSub, auth.Credential{}, nil
+	return apiTokenTestSub, auth.Credential{Origin: f.origin}, nil
 }
 
 func (f *apiTokenFakeStore) Verified() int {
@@ -68,7 +69,7 @@ func jwtFailingAuth(t *testing.T) grpc.UnaryServerInterceptor {
 }
 
 func TestAPIToken_AcceptedOnlyOnFourMethods(t *testing.T) {
-	store := &apiTokenFakeStore{}
+	store := &apiTokenFakeStore{origin: apitoken.OriginTokensPage}
 	interceptor := selectiveUnaryInterceptor(jwtFailingAuth(t), store)
 
 	for _, method := range allAuthenticatedMethods() {
@@ -174,6 +175,25 @@ func TestAPIToken_StreamRefusesEveryToken(t *testing.T) {
 		func(srv interface{}, ss grpc.ServerStream) error { return nil })
 	if status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("want PermissionDenied, got %v", err)
+	}
+}
+
+// Only a /tokens page token may call a changing method; every other origin,
+// including a missing one, is read-only.
+func TestAPIToken_ChangingMethodsNeedTokensPageOrigin(t *testing.T) {
+	for _, origin := range []string{"", apitoken.OriginSignIn, apitoken.OriginNamed, apitoken.OriginSelfServe, apitoken.OriginTokensPage} {
+		interceptor := selectiveUnaryInterceptor(jwtFailingAuth(t), &apiTokenFakeStore{origin: origin})
+		for method := range apiTokenMethods {
+			handler, reached := reachedHandler()
+			_, err := interceptor(apiTokenCtx(apiTokenTestRaw), nil, &grpc.UnaryServerInfo{FullMethod: method}, handler)
+			if allowed := !isWriteMethod(method) || origin == apitoken.OriginTokensPage; allowed {
+				if err != nil || !*reached {
+					t.Errorf("origin %q on %s: want allowed, got %v", origin, method, err)
+				}
+			} else if status.Code(err) != codes.PermissionDenied || *reached {
+				t.Errorf("origin %q on %s: want PermissionDenied, got %v", origin, method, err)
+			}
+		}
 	}
 }
 

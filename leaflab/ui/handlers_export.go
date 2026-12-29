@@ -27,11 +27,12 @@ const (
 	exportRetryAfterSeconds = "5"
 )
 
-// allowedExportOrigins restricts /api/v1/export strictly to named and
+// allowedExportOrigins restricts /api/v1/export strictly to named, tokens-page and
 // self-serve credentials; agent (sign_in) and empty origins are refused.
 var allowedExportOrigins = []string{
 	apitoken.OriginNamed,
 	apitoken.OriginSelfServe,
+	apitoken.OriginTokensPage,
 }
 
 var exportPeriodMap = map[string]leaflabapipb.CalendarPeriod{

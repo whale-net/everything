@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/whale-net/everything/leaflab/apitoken"
 	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/htmxauth"
 )
@@ -64,6 +65,18 @@ func (f *apiTokensFakeStore) MintNamed(_ context.Context, identity, name string)
 	return raw, row.cred, nil
 }
 
+func (f *apiTokensFakeStore) MintTokensPage(ctx context.Context, identity, name string) (string, auth.Credential, error) {
+	raw, cred, err := f.MintNamed(ctx, identity, name)
+	if err != nil {
+		return "", auth.Credential{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rows[len(f.rows)-1].cred.Origin = apitoken.OriginTokensPage
+	cred.Origin = apitoken.OriginTokensPage
+	return raw, cred, nil
+}
+
 func (f *apiTokensFakeStore) Verify(_ context.Context, raw string) (string, auth.Credential, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -112,7 +125,10 @@ func (f *apiTokensFakeStore) seed(t *testing.T, identity, name string) *apiToken
 }
 
 // newAPITokensTestMux wires the real routes against the fake store, signed in as the dev user.
-func newAPITokensTestMux(t *testing.T, store auth.NamedCredentialStore) *http.ServeMux {
+func newAPITokensTestMux(t *testing.T, store interface {
+	auth.NamedCredentialStore
+	tokensPageMinter
+}) *http.ServeMux {
 	t.Helper()
 	authn, err := htmxauth.NewAuthenticator(context.Background(), htmxauth.Config{
 		Mode:          htmxauth.AuthModeNone,
@@ -122,7 +138,7 @@ func newAPITokensTestMux(t *testing.T, store auth.NamedCredentialStore) *http.Se
 	if err != nil {
 		t.Fatalf("htmxauth.NewAuthenticator() error = %v", err)
 	}
-	app := &App{config: &Config{AuthMode: "none"}, auth: authn, apiTokens: store}
+	app := &App{config: &Config{AuthMode: "none"}, auth: authn, apiTokens: store, tokensPage: store}
 	mux := http.NewServeMux()
 	app.setupRoutes(mux)
 	return mux
