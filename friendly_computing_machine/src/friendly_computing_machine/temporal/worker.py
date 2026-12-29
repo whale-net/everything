@@ -37,6 +37,12 @@ from friendly_computing_machine.src.friendly_computing_machine.temporal.db.music
 from friendly_computing_machine.src.friendly_computing_machine.temporal.music_poll.workflow import (
     WeeklyMusicPollWorkflow,
 )
+from friendly_computing_machine.src.friendly_computing_machine.temporal.ping_queue.activity import (
+    tick_ping_queues_activity,
+)
+from friendly_computing_machine.src.friendly_computing_machine.temporal.ping_queue.workflow import (
+    PingQueueTickWorkflow,
+)
 from friendly_computing_machine.src.friendly_computing_machine.temporal.sample import (
     SayHello,
     build_hello_prompt,
@@ -131,6 +137,7 @@ WORKFLOWS = [
     ShitposterSuggestionReplyDrainWorkflow,
     ShitposterSuggestionSweepWorkflow,
     ShitposterBrainJobWorkflow,
+    PingQueueTickWorkflow,
 ]
 ACTIVITIES = [
     generate_context_prompt,
@@ -179,6 +186,7 @@ ACTIVITIES = [
     compute_brain_job_activity,
     apply_brain_job_activity,
     fail_brain_job_activity,
+    tick_ping_queues_activity,
 ]
 
 

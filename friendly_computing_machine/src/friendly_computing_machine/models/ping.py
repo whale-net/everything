@@ -48,6 +48,60 @@ class PingGroupCreate(PingGroupBase):
     pass
 
 
+class PingQueue(Base, table=True):
+    """A time-boxed queue posted to a channel; `close_at` is set when it opens."""
+
+    __tablename__ = "ping_queue"
+
+    id: int = Field(default=None, nullable=False, primary_key=True)
+    slack_team_id: str = Field(index=True)
+    slack_channel_id: str = Field(index=True)
+    # set once the queue message has been posted
+    slack_message_ts: str | None = Field(default=None, nullable=True)
+    # optional title from the tag menu
+    title: str | None = Field(default=None, nullable=True)
+    creator_slack_user_id: str = Field(index=True)
+    opened_at: datetime.datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    close_at: datetime.datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    closed_at: datetime.datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    # 'creator' or 'expired' once closed
+    close_reason: str | None = Field(default=None, nullable=True)
+
+
+class PingQueueSignup(Base, table=True):
+    """One timestamped signup row per joined member; never deleted."""
+
+    __tablename__ = "ping_queue_signup"
+    __table_args__ = (
+        Index(
+            "uq_ping_queue_signup_active",
+            "queue_id",
+            "slack_team_id",
+            "slack_user_id",
+            unique=True,
+            postgresql_where=text("withdrawn_at IS NULL"),
+            sqlite_where=text("withdrawn_at IS NULL"),
+        ),
+    )
+
+    id: int = Field(default=None, nullable=False, primary_key=True)
+    queue_id: int = Field(foreign_key="ping_queue.id", index=True)
+    slack_team_id: str = Field(index=True)
+    slack_user_id: str = Field(index=True)
+    signed_up_at: datetime.datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    # stamps a withdrawal; M9 has no withdraw path
+    withdrawn_at: datetime.datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+
 class PingGroupMemberBase(Base):
     ping_group_id: int = Field(foreign_key="ping_group.id", index=True)
     slack_team_id: str = Field(index=True)
