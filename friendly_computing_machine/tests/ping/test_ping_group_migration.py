@@ -14,11 +14,14 @@ from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import event, inspect
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
 REVISION = "6f08fbd4bbfe"
 PARENT = "9b2d5f7e1c48"
+TEAM_SCOPED_INDEX_REVISION = "e6a0b3c4d5f7"
+TEAM_SCOPED_INDEX_PARENT = "d5f9a2b3c4e6"
 _VERSIONS_REL = "friendly_computing_machine/src/migrations/versions"
 
 
@@ -38,14 +41,23 @@ def _versions_dir() -> Path:
     raise RuntimeError(f"could not locate {_VERSIONS_REL}")
 
 
-@pytest.fixture(scope="module")
-def migration():
-    matches = sorted(_versions_dir().glob(f"*{REVISION}*.py"))
+def _load_migration(revision: str):
+    matches = sorted(_versions_dir().glob(f"*{revision}*.py"))
     assert len(matches) == 1
-    spec = importlib.util.spec_from_file_location("ping_group_migration", matches[0])
+    spec = importlib.util.spec_from_file_location(f"migration_{revision}", matches[0])
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.fixture(scope="module")
+def migration():
+    return _load_migration(REVISION)
+
+
+@pytest.fixture(scope="module")
+def team_scoped_index_migration():
+    return _load_migration(TEAM_SCOPED_INDEX_REVISION)
 
 
 @pytest.fixture
@@ -96,3 +108,60 @@ def test_ping_group_migration_round_trip(migration, engine):
 
     _run(migration, "downgrade", engine)
     assert "ping_group" not in inspect(engine).get_table_names(schema="fcm")
+
+
+def test_ping_group_live_name_by_team_migration_round_trip(
+    migration, team_scoped_index_migration, engine
+):
+    script = ScriptDirectory(str(_versions_dir().parent))
+    heads = script.get_heads()
+    assert len(heads) == 1
+    head_rev = script.get_revision(heads[0])
+    assert head_rev is not None
+    assert script.get_revision(TEAM_SCOPED_INDEX_REVISION).down_revision == (
+        TEAM_SCOPED_INDEX_PARENT
+    )
+
+    _run(migration, "upgrade", engine)
+    _run(team_scoped_index_migration, "upgrade", engine)
+
+    with engine.connect() as conn:
+        live_name_index = conn.exec_driver_sql(
+            "SELECT sql FROM fcm.sqlite_master "
+            "WHERE type = 'index' AND name = 'uq_ping_group_live_name'"
+        ).scalar_one()
+    assert "UNIQUE" in live_name_index
+    assert "slack_team_id" in live_name_index
+    assert "lower(name)" in live_name_index
+    assert "deleted_at IS NULL" in live_name_index
+
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO fcm.ping_group (name, slack_team_id, created_by_slack_user_id) "
+            "VALUES ('crew', 'T_AAA', 'U1')"
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO fcm.ping_group (name, slack_team_id, created_by_slack_user_id) "
+            "VALUES ('crew', 'T_BBB', 'U2')"
+        )
+
+    with pytest.raises(IntegrityError):
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "INSERT INTO fcm.ping_group (name, slack_team_id, created_by_slack_user_id) "
+                "VALUES ('CREW', 'T_AAA', 'U3')"
+            )
+
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM fcm.ping_group")
+
+    _run(team_scoped_index_migration, "downgrade", engine)
+    with engine.connect() as conn:
+        downgraded_index = conn.exec_driver_sql(
+            "SELECT sql FROM fcm.sqlite_master "
+            "WHERE type = 'index' AND name = 'uq_ping_group_live_name'"
+        ).scalar_one()
+    assert "UNIQUE" in downgraded_index
+    assert "slack_team_id" not in downgraded_index
+    assert "lower(name)" in downgraded_index
+    assert "deleted_at IS NULL" in downgraded_index

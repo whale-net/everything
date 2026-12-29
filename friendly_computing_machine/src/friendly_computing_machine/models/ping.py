@@ -23,6 +23,7 @@ class PingGroup(PingGroupBase, table=True):
     __table_args__ = (
         Index(
             "uq_ping_group_live_name",
+            "slack_team_id",
             func.lower(text("name")),
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
