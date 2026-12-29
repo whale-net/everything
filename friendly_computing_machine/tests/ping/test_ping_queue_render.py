@@ -348,3 +348,35 @@ def test_render_reping_message_mentions_all_active_signups():
     assert "<@U_A>" in msg
     assert "<@U_B>" in msg
     assert "<@U_WITHDRAWN>" not in msg
+
+
+def test_withdrawn_signups_excluded_from_blocks_and_text():
+    snap = PingQueueSnapshot(
+        queue=_queue(NOW + datetime.timedelta(minutes=10), capacity=2),
+        signups=[
+            _signup("U_ACTIVE", 1),
+            _signup("U_GONE", 2, withdrawn_at=NOW + datetime.timedelta(minutes=1)),
+        ],
+    )
+    blocks_text = _texts(render_queue_blocks(snap, NOW))
+    fallback_text = render_queue_text(snap, NOW)
+    assert "1 / 2" in blocks_text
+    assert "<@U_ACTIVE>" in blocks_text
+    assert "<@U_GONE>" not in blocks_text
+    assert "1 / 2" in fallback_text
+    assert "<@U_ACTIVE>" in fallback_text
+    assert "<@U_GONE>" not in fallback_text
+
+
+def test_spots_counter_shows_full_suffix_at_capacity():
+    snap = PingQueueSnapshot(
+        queue=_queue(
+            NOW + datetime.timedelta(minutes=10),
+            closed_at=NOW + datetime.timedelta(minutes=2),
+            close_reason="full",
+            capacity=2,
+        ),
+        signups=[_signup("U_A", 1), _signup("U_B", 2)],
+    )
+    blocks_text = _texts(render_queue_blocks(snap, NOW + datetime.timedelta(minutes=3)))
+    assert "`2 / 2` (full)" in blocks_text
