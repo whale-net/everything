@@ -82,7 +82,19 @@ cc_test(
     ],
 )
 
-# Two compiled-in roots (ISRG Root X1 + Root YR); host-safe.
+# Trusted root slots, overridable per build, e.g.
+# --//firmware/network:root_slot_b=//some:test_root.pem
+label_flag(
+    name = "root_slot_a",
+    build_setting_default = "//firmware/network/roots:slot_a.pem",
+)
+
+label_flag(
+    name = "root_slot_b",
+    build_setting_default = "//firmware/network/roots:slot_b.pem",
+)
+
+# Two compiled-in roots, one per slot; host-safe.
 cc_library(
     name = "trust_anchors",
     srcs = ["trust_anchors.cc"],

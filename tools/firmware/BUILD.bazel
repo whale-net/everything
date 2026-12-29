@@ -89,6 +89,14 @@ py_test(
     deps = [":trust_anchor_marker_lib"],
 )
 
+# Trusted-root slot generator and rotation guard.
+py_binary(
+    name = "root_slots",
+    srcs = ["root_slots.py"],
+    main = "root_slots.py",
+    deps = [":trust_anchor_marker_lib"],
+)
+
 # OTA envelope signer; dev private key stays on the operator workstation.
 py_binary(
     name = "sign_image",
