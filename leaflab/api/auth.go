@@ -137,6 +137,7 @@ var apiTokenMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/RequestDevUpload":       true,
 	"/leaflab.api.v1.LeafLabAPI/QueueDevOffer":          true,
 	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus": true,
+	"/leaflab.api.v1.LeafLabAPI/PushDeviceConfig":       true,
 }
 
 // authenticatedMethods is the explicit allowlist of RPCs that require a
