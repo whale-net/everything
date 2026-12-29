@@ -14,6 +14,120 @@ import (
 	"github.com/whale-net/everything/libs/go/grpcauth"
 )
 
+// accessKind classifies an RPC as read or write. The zero value is
+// unclassified and is treated as write by the interceptor.
+type accessKind int
+
+const (
+	accessUnknown accessKind = iota
+	accessRead
+	accessWrite
+)
+
+// publicMethods declares RPCs that do not require authentication.
+// LeafLabAPI RPCs are closed by default; gRPC reflection stays reachable.
+var publicMethods = map[string]bool{
+	"/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo": true,
+	"/grpc.reflection.v1.ServerReflection/ServerReflectionInfo":      true,
+}
+
+// methodAccess classifies every LeafLabAPI RPC as accessRead or accessWrite.
+// Any method absent from this map is treated as accessWrite.
+var methodAccess = map[string]accessKind{
+	// Reads
+	"/leaflab.api.v1.LeafLabAPI/GetDeviceConfig":         accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListBoards":              accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListBoardsWithState":     accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetBoardDetail":          accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetSensorReadingHistory": accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus":  accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListOwnedBoards":         accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListUsers":               accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetRegionTree":           accessRead,
+	"/leaflab.api.v1.LeafLabAPI/QueryReadings":           accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetUserSettings":         accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListSensorTypes":         accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListSensors":             accessRead,
+	// Writes
+	"/leaflab.api.v1.LeafLabAPI/PushDeviceConfig":    accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/CreateEnrolmentCode": accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/CreateRepairCode":    accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/QueueDevOffer":       accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RequestDevUpload":    accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RenameBoard":         accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RenameSensor":        accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/PlaceSensor":         accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ReassignBoardOwner":  accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ClearBoardOwner":     accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/CreateRegion":        accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RenameRegion":        accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ReparentRegion":      accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/SetBoardRegion":          accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/SetUserTimeZone":         accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ImportFirmwareRelease":   accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/WithdrawFirmwareRelease": accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ApproveRelease":          accessWrite,
+}
+
+// isWriteMethod reports whether fullMethod requires a write-capable client.
+// Any unclassified method defaults to write (closed-by-default).
+func isWriteMethod(fullMethod string) bool {
+	return methodAccess[fullMethod] != accessRead
+}
+
+// writeClientSet converts a slice of allowed OIDC client IDs (azp) to a lookup set.
+func writeClientSet(ids []string) map[string]bool {
+	if len(ids) == 0 {
+		return nil
+	}
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			set[trimmed] = true
+		}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	return set
+}
+
+// allowWriteClient checks whether claims may invoke a write RPC.
+// API tokens are scoped by apiTokenMethods instead of OIDC azp.
+// When allowed is empty (AuthModeNone), writes are exempt.
+// Otherwise Claims.ClientID (azp) must appear in allowed regardless of user roles.
+func allowWriteClient(claims *grpcauth.Claims, allowed map[string]bool) bool {
+	if claims == nil {
+		return false
+	}
+	if claims.Issuer == apitoken.Issuer {
+		return true
+	}
+	if len(allowed) == 0 {
+		return true
+	}
+	return allowed[claims.ClientID]
+}
+
+// parseWriteClientIDs parses GRPC_WRITE_CLIENT_IDS (comma-separated OIDC azp
+// client IDs) into a trimmed, non-empty slice.
+func parseWriteClientIDs(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if id := strings.TrimSpace(p); id != "" {
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // apiTokenMethods are the only RPCs that accept an opaque API token (a bearer
 // minted in the LeafLab UI). A token on any other method is refused before
 // it is verified, so the refusal does not reveal whether the token is valid.
@@ -81,74 +195,80 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/ListSensors":     true,
 }
 
-// selectiveUnaryInterceptor routes calls to authenticatedMethods through
-// auth, and passes every other method straight to its handler unauthenticated.
+// selectiveUnaryInterceptor enforces closed-by-default authentication and
+// read/write client authorization for every RPC except those explicitly listed
+// in publicMethods (such as gRPC reflection).
 //
 // grpcauth's OIDC interceptor lets a call with no bearer token proceed
-// anonymously (no error, no claims in context) -- it has no notion of which
-// methods require auth, since that policy is per-service. requireClaims
-// closes that gap for the methods this map does require it: it rejects with
-// codes.Unauthenticated iff auth ran and produced no claims, which happens
-// when GRPC_AUTH_MODE=oidc and the caller sent no (or an invalid) token.
-// grpcauth's oidcVerifier itself rejects an invalid or wrong-audience token
-// before returning, so that case never reaches requireClaims at all.
+// anonymously (no error, no claims in context) -- requireClaimsAndAccess turns
+// that into codes.Unauthenticated for every non-public method. For write RPCs
+// (including any method absent from methodAccess), it also rejects with
+// codes.PermissionDenied when Claims.ClientID (azp) is not in writeClientIDs,
+// regardless of user roles.
 //
 // A call bearing an opaque API token never reaches auth: tokens are verified
 // by tokens and accepted only on apiTokenMethods (see apiTokenContext).
-func selectiveUnaryInterceptor(auth grpc.UnaryServerInterceptor, tokens auth.CredentialStore) grpc.UnaryServerInterceptor {
+func selectiveUnaryInterceptor(auth grpc.UnaryServerInterceptor, tokens auth.CredentialStore, writeClientIDs ...string) grpc.UnaryServerInterceptor {
+	allowed := writeClientSet(writeClientIDs)
 	return func(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
 		if raw, ok := bearerFromContext(ctx); ok && apitoken.IsAPIToken(raw) {
 			tokenCtx, err := apiTokenContext(ctx, tokens, raw, info.FullMethod)
 			if err != nil {
 				return nil, err
 			}
-			return requireClaims(handler)(tokenCtx, req)
+			return requireClaimsAndAccess(handler, info.FullMethod, allowed)(tokenCtx, req)
 		}
-		if !authenticatedMethods[info.FullMethod] {
+		if publicMethods[info.FullMethod] {
 			return handler(ctx, req)
 		}
-		return auth(ctx, req, info, requireClaims(handler))
+		return auth(ctx, req, info, requireClaimsAndAccess(handler, info.FullMethod, allowed))
 	}
 }
 
 // selectiveStreamInterceptor is the stream analog of selectiveUnaryInterceptor.
-// None of the M1 RPCs are streaming today, but wiring both keeps this
-// wrapper a drop-in replacement for grpcauth's interceptor pair if a
-// streaming RPC is added to authenticatedMethods later.
+// Every non-public streaming RPC requires authentication and enforces
+// writeClientIDs for write/unclassified methods.
 //
 // No streaming RPC is in apiTokenMethods, so an API token on a stream is refused.
-func selectiveStreamInterceptor(auth grpc.StreamServerInterceptor, tokens auth.CredentialStore) grpc.StreamServerInterceptor {
+func selectiveStreamInterceptor(auth grpc.StreamServerInterceptor, tokens auth.CredentialStore, writeClientIDs ...string) grpc.StreamServerInterceptor {
+	allowed := writeClientSet(writeClientIDs)
 	return func(srv interface{}, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 		if raw, ok := bearerFromContext(ss.Context()); ok && apitoken.IsAPIToken(raw) {
 			return status.Error(codes.PermissionDenied, "API tokens are not accepted on streaming RPCs")
 		}
-		if !authenticatedMethods[info.FullMethod] {
+		if publicMethods[info.FullMethod] {
 			return handler(srv, ss)
 		}
-		return auth(srv, ss, info, requireClaimsStream(handler))
+		return auth(srv, ss, info, requireClaimsAndAccessStream(handler, info.FullMethod, allowed))
 	}
 }
 
-// requireClaims wraps a unary handler so it rejects with
-// codes.Unauthenticated when no grpcauth.Claims were placed in the context
-// by the time it runs. In AuthModeNone, grpcauth always injects dev claims,
-// so this never fires. In AuthModeOIDC, it is what turns "anonymous, no
-// error" into the Unauthenticated response NFR2 requires for the three
-// fenced RPCs.
-func requireClaims(handler grpc.UnaryHandler) grpc.UnaryHandler {
+// requireClaimsAndAccess wraps a unary handler so it rejects with
+// codes.Unauthenticated when no grpcauth.Claims were placed in the context,
+// and with codes.PermissionDenied when calling a write/unclassified method
+// from an OIDC client (azp) not in allowed.
+func requireClaimsAndAccess(handler grpc.UnaryHandler, fullMethod string, allowed map[string]bool) grpc.UnaryHandler {
 	return func(ctx context.Context, req interface{}) (interface{}, error) {
-		if _, ok := grpcauth.ClaimsFromContext(ctx); !ok {
+		claims, ok := grpcauth.ClaimsFromContext(ctx)
+		if !ok {
 			return nil, status.Error(codes.Unauthenticated, "authentication required")
+		}
+		if isWriteMethod(fullMethod) && !allowWriteClient(claims, allowed) {
+			return nil, status.Error(codes.PermissionDenied, "client is not authorized for write operations")
 		}
 		return handler(ctx, req)
 	}
 }
 
-// requireClaimsStream is requireClaims for a grpc.StreamHandler.
-func requireClaimsStream(handler grpc.StreamHandler) grpc.StreamHandler {
+// requireClaimsAndAccessStream is requireClaimsAndAccess for a grpc.StreamHandler.
+func requireClaimsAndAccessStream(handler grpc.StreamHandler, fullMethod string, allowed map[string]bool) grpc.StreamHandler {
 	return func(srv interface{}, ss grpc.ServerStream) error {
-		if _, ok := grpcauth.ClaimsFromContext(ss.Context()); !ok {
+		claims, ok := grpcauth.ClaimsFromContext(ss.Context())
+		if !ok {
 			return status.Error(codes.Unauthenticated, "authentication required")
+		}
+		if isWriteMethod(fullMethod) && !allowWriteClient(claims, allowed) {
+			return status.Error(codes.PermissionDenied, "client is not authorized for write operations")
 		}
 		return handler(srv, ss)
 	}

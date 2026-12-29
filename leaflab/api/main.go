@@ -53,8 +53,12 @@ func run() error {
 	grpcAuthMode := getEnv("GRPC_AUTH_MODE", "none")
 	grpcOIDCIssuer := getEnv("GRPC_OIDC_ISSUER", "")
 	grpcOIDCClientID := getEnv("GRPC_OIDC_CLIENT_ID", "")
+	writeClientIDs := parseWriteClientIDs(getEnv("GRPC_WRITE_CLIENT_IDS", ""))
 	if grpcAuthMode == "none" {
 		logger.Warn("GRPC_AUTH_MODE=none — leaflab-api is running without authentication (development only)")
+	}
+	if grpcAuthMode == string(grpcauth.AuthModeOIDC) && len(writeClientIDs) == 0 {
+		return fmt.Errorf("GRPC_WRITE_CLIENT_IDS must be non-empty when GRPC_AUTH_MODE=oidc")
 	}
 
 	pool, err := db.NewPool(ctx, databaseURL)
@@ -95,10 +99,9 @@ func run() error {
 		releases.images = *firmwareBucket
 	}
 
-	// grpcauth's interceptor pair applies globally, so it is wrapped here to
-	// authenticate only authenticatedMethods (leaflab/api/auth.go) -- as of
-	// M2 that is every RPC (NFR1); PushDeviceConfig is additionally
-	// authorized against board ownership inside its own handler.
+	// grpcauth's interceptor pair is wrapped here to enforce closed-by-default
+	// authentication and read/write client (azp) authorization (leaflab/api/auth.go).
+	// Only publicMethods (gRPC reflection) bypass authentication.
 	unaryAuth, streamAuth, err := grpcauth.NewServerInterceptors(ctx, grpcauth.ServerConfig{
 		Mode:      grpcauth.AuthMode(grpcAuthMode),
 		IssuerURL: grpcOIDCIssuer,
@@ -117,8 +120,8 @@ func run() error {
 
 	grpcServer := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
-		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptor(unaryAuth, apiTokens)),
-		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptor(streamAuth, apiTokens)),
+		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptor(unaryAuth, apiTokens, writeClientIDs...)),
+		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptor(streamAuth, apiTokens, writeClientIDs...)),
 	)
 	pb.RegisterLeafLabAPIServer(grpcServer, apiServer)
 	reflection.Register(grpcServer)
