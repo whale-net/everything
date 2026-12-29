@@ -517,17 +517,11 @@ func (app *App) handleSensorHistory(w http.ResponseWriter, r *http.Request) {
 
 	chartData, mainResp, err := app.loadSensorHistoryData(r.Context(), sensorID, sensorName, unit, from, to, overlaySensorIDs, overlayRegionIDs, regionNames)
 	if err != nil {
+		if app.redirectToLoginOnUnauthenticated(w, r, err) {
+			return
+		}
 		if st, ok := status.FromError(err); ok {
 			switch st.Code() {
-			case codes.Unauthenticated:
-				loginURL := fmt.Sprintf("/auth/login?next=%s", r.URL.RequestURI())
-				if r.Header.Get("HX-Request") == "true" {
-					w.Header().Set("HX-Redirect", loginURL)
-					w.WriteHeader(http.StatusUnauthorized)
-					return
-				}
-				http.Redirect(w, r, loginURL, http.StatusSeeOther)
-				return
 			case codes.NotFound:
 				http.NotFound(w, r)
 				return
