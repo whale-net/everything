@@ -20,8 +20,29 @@ import (
 func (f *fakeRepository) QuerySensors(context.Context, []int64) ([]querySensor, error) {
 	return nil, nil
 }
+func (f *fakeRepository) ExistingRegionIDs(context.Context, []int64) ([]int64, error) {
+	return nil, nil
+}
+func (f *fakeRepository) ExistingBoardIDs(context.Context, []int64) ([]int64, error) {
+	return nil, nil
+}
+func (f *fakeRepository) ExistingSensorTypes(context.Context, []string) ([]string, error) {
+	return nil, nil
+}
+func (f *fakeRepository) QueryRegionIntervals(context.Context, []int64, time.Time, time.Time) ([]regionInterval, error) {
+	return nil, nil
+}
+func (f *fakeRepository) QueryCandidateSensorIDs(context.Context, []int64, []int64) ([]int64, error) {
+	return nil, nil
+}
+func (f *fakeRepository) QueryMatchingSensorIDs(context.Context, []int64, []int64, []string, []regionInterval, time.Time, time.Time) ([]int64, error) {
+	return nil, nil
+}
 func (f *fakeRepository) QueryMeasureIntervals(context.Context, []int64, time.Time, time.Time) ([]measureInterval, error) {
 	return nil, nil
+}
+func (f *fakeRepository) HasInferredMatch(context.Context, []sensorTimeSlice, []regionInterval) (bool, error) {
+	return false, nil
 }
 func (f *fakeRepository) CountValidReadings(context.Context, int64, time.Time, time.Time, int) (int, error) {
 	return 0, nil
@@ -35,26 +56,54 @@ func (f *fakeRepository) RawReadings(context.Context, int64, time.Time, time.Tim
 func (f *fakeRepository) BucketReadings(context.Context, int64, time.Time, time.Time, []time.Time) ([]bucketAgg, error) {
 	return nil, nil
 }
+func (f *fakeRepository) CountValidReadingsInRegions(context.Context, int64, time.Time, time.Time, []regionInterval, int) (int, error) {
+	return 0, nil
+}
+func (f *fakeRepository) CountInvalidReadingsInRegions(context.Context, int64, time.Time, time.Time, []regionInterval) (uint32, error) {
+	return 0, nil
+}
+func (f *fakeRepository) RawReadingsInRegions(context.Context, int64, time.Time, time.Time, []regionInterval) ([]ReadingPoint, error) {
+	return nil, nil
+}
+func (f *fakeRepository) BucketReadingsInRegions(context.Context, int64, time.Time, time.Time, []regionInterval, []time.Time) ([]bucketAgg, error) {
+	return nil, nil
+}
+
+type queryFakeReading struct {
+	RecordedAt time.Time
+	Value      float64
+	Valid      bool
+	RegionID   int64
+}
 
 type queryFakeRepo struct {
 	*fakeRepository
-	sensors       map[int64]querySensor
-	intervals     map[int64][]measureInterval
-	validCounts   map[int64]int
-	invalidCounts map[int64]uint32
-	invalidTimes  map[int64][]time.Time
-	raw           map[int64][]ReadingPoint
-	buckets       map[int64][]bucketAgg
-	bucketsByFrom map[int64]map[time.Time][]bucketAgg
-	queryCalls    int
-	lastBounds    []time.Time
+	sensors         map[int64]querySensor
+	knownRegions    map[int64]struct{}
+	knownBoards     map[int64]struct{}
+	knownTypes      map[string]struct{}
+	regionIntervals []regionInterval
+	intervals       map[int64][]measureInterval
+	readings        map[int64][]queryFakeReading
+	validCounts     map[int64]int
+	invalidCounts   map[int64]uint32
+	invalidTimes    map[int64][]time.Time
+	raw             map[int64][]ReadingPoint
+	buckets         map[int64][]bucketAgg
+	bucketsByFrom   map[int64]map[time.Time][]bucketAgg
+	queryCalls      int
+	lastBounds      []time.Time
 }
 
 func newQueryFakeRepo() *queryFakeRepo {
 	return &queryFakeRepo{
 		fakeRepository: newFakeRepository(),
 		sensors:        map[int64]querySensor{},
+		knownRegions:   map[int64]struct{}{},
+		knownBoards:    map[int64]struct{}{},
+		knownTypes:     map[string]struct{}{},
 		intervals:      map[int64][]measureInterval{},
+		readings:       map[int64][]queryFakeReading{},
 		validCounts:    map[int64]int{},
 		invalidCounts:  map[int64]uint32{},
 		invalidTimes:   map[int64][]time.Time{},
@@ -62,6 +111,198 @@ func newQueryFakeRepo() *queryFakeRepo {
 		buckets:        map[int64][]bucketAgg{},
 		bucketsByFrom:  map[int64]map[time.Time][]bucketAgg{},
 	}
+}
+
+func (q *queryFakeRepo) ExistingRegionIDs(_ context.Context, regionIDs []int64) ([]int64, error) {
+	q.queryCalls++
+	var out []int64
+	for _, id := range regionIDs {
+		if _, ok := q.knownRegions[id]; ok {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+func (q *queryFakeRepo) ExistingBoardIDs(_ context.Context, boardIDs []int64) ([]int64, error) {
+	q.queryCalls++
+	var out []int64
+	for _, id := range boardIDs {
+		if _, ok := q.knownBoards[id]; ok {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+func (q *queryFakeRepo) ExistingSensorTypes(_ context.Context, names []string) ([]string, error) {
+	q.queryCalls++
+	var out []string
+	for _, name := range names {
+		if _, ok := q.knownTypes[name]; ok {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+func (q *queryFakeRepo) QueryRegionIntervals(_ context.Context, regionIDs []int64, from, to time.Time) ([]regionInterval, error) {
+	if len(q.regionIntervals) > 0 {
+		return q.regionIntervals, nil
+	}
+	out := make([]regionInterval, 0, len(regionIDs))
+	for _, id := range regionIDs {
+		out = append(out, regionInterval{RegionID: id, ValidFrom: from, ValidTo: to, Inferred: false})
+	}
+	return out, nil
+}
+
+func (q *queryFakeRepo) QueryCandidateSensorIDs(_ context.Context, sensorIDs, boardIDs []int64) ([]int64, error) {
+	idSet := make(map[int64]struct{}, len(sensorIDs))
+	for _, id := range sensorIDs {
+		idSet[id] = struct{}{}
+	}
+	boardSet := make(map[int64]struct{}, len(boardIDs))
+	for _, id := range boardIDs {
+		boardSet[id] = struct{}{}
+	}
+	var out []int64
+	for _, s := range q.sensors {
+		if len(idSet) > 0 {
+			if _, ok := idSet[s.SensorID]; !ok {
+				continue
+			}
+		}
+		if len(boardSet) > 0 {
+			if _, ok := boardSet[s.BoardID]; !ok {
+				continue
+			}
+		}
+		out = append(out, s.SensorID)
+	}
+	return dedupeSortedIDs(out), nil
+}
+
+func fakeMatchesRegion(regionID int64, ts time.Time, regions []regionInterval) bool {
+	if len(regions) == 0 {
+		return true
+	}
+	for _, iv := range regions {
+		if iv.RegionID == regionID && !ts.Before(iv.ValidFrom) && ts.Before(iv.ValidTo) {
+			return true
+		}
+	}
+	return false
+}
+
+func fakeMatchesExactRegion(regionID int64, ts time.Time, regions []regionInterval) bool {
+	for _, iv := range regions {
+		if !iv.Inferred && iv.RegionID == regionID && !ts.Before(iv.ValidFrom) && ts.Before(iv.ValidTo) {
+			return true
+		}
+	}
+	return false
+}
+
+func (q *queryFakeRepo) QueryMatchingSensorIDs(_ context.Context, sensorIDs, boardIDs []int64, sensorTypes []string, regions []regionInterval, from, to time.Time) ([]int64, error) {
+	cands, _ := q.QueryCandidateSensorIDs(context.Background(), sensorIDs, boardIDs)
+	typeSet := make(map[string]struct{}, len(sensorTypes))
+	for _, st := range sensorTypes {
+		typeSet[st] = struct{}{}
+	}
+	var out []int64
+	for _, id := range cands {
+		matched := false
+		for _, r := range q.readings[id] {
+			if r.RecordedAt.Before(from) || !r.RecordedAt.Before(to) {
+				continue
+			}
+			if !fakeMatchesRegion(r.RegionID, r.RecordedAt, regions) {
+				continue
+			}
+			if len(typeSet) > 0 {
+				okType := false
+				for _, iv := range q.intervals[id] {
+					if !r.RecordedAt.Before(iv.ValidFrom) && r.RecordedAt.Before(iv.ValidTo) {
+						if _, ok := typeSet[iv.SensorType]; ok {
+							okType = true
+							break
+						}
+					}
+				}
+				if !okType {
+					continue
+				}
+			}
+			matched = true
+			break
+		}
+		if matched {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+func (q *queryFakeRepo) HasInferredMatch(_ context.Context, slices []sensorTimeSlice, regions []regionInterval) (bool, error) {
+	for _, sl := range slices {
+		for _, r := range q.readings[sl.SensorID] {
+			if r.RecordedAt.Before(sl.From) || !r.RecordedAt.Before(sl.To) {
+				continue
+			}
+			if fakeMatchesRegion(r.RegionID, r.RecordedAt, regions) && !fakeMatchesExactRegion(r.RegionID, r.RecordedAt, regions) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+func (q *queryFakeRepo) CountValidReadingsInRegions(_ context.Context, sensorID int64, from, to time.Time, regions []regionInterval, limit int) (int, error) {
+	var c int
+	if len(q.readings[sensorID]) > 0 {
+		for _, r := range q.readings[sensorID] {
+			if r.Valid && !r.RecordedAt.Before(from) && r.RecordedAt.Before(to) && fakeMatchesRegion(r.RegionID, r.RecordedAt, regions) {
+				c++
+			}
+		}
+	} else {
+		return q.CountValidReadings(context.Background(), sensorID, from, to, limit)
+	}
+	if c > limit {
+		return limit, nil
+	}
+	return c, nil
+}
+
+func (q *queryFakeRepo) CountInvalidReadingsInRegions(_ context.Context, sensorID int64, from, to time.Time, regions []regionInterval) (uint32, error) {
+	if len(q.readings[sensorID]) > 0 {
+		var c uint32
+		for _, r := range q.readings[sensorID] {
+			if !r.Valid && !r.RecordedAt.Before(from) && r.RecordedAt.Before(to) && fakeMatchesRegion(r.RegionID, r.RecordedAt, regions) {
+				c++
+			}
+		}
+		return c, nil
+	}
+	return q.CountInvalidReadings(context.Background(), sensorID, from, to)
+}
+
+func (q *queryFakeRepo) RawReadingsInRegions(_ context.Context, sensorID int64, from, to time.Time, regions []regionInterval) ([]ReadingPoint, error) {
+	if len(q.readings[sensorID]) > 0 {
+		var out []ReadingPoint
+		for _, r := range q.readings[sensorID] {
+			if r.Valid && !r.RecordedAt.Before(from) && r.RecordedAt.Before(to) && fakeMatchesRegion(r.RegionID, r.RecordedAt, regions) {
+				out = append(out, ReadingPoint{RecordedAt: r.RecordedAt, Value: r.Value})
+			}
+		}
+		return out, nil
+	}
+	return q.RawReadings(context.Background(), sensorID, from, to)
+}
+
+func (q *queryFakeRepo) BucketReadingsInRegions(_ context.Context, sensorID int64, from, to time.Time, _ []regionInterval, bounds []time.Time) ([]bucketAgg, error) {
+	return q.BucketReadings(context.Background(), sensorID, from, to, bounds)
 }
 
 func (q *queryFakeRepo) QuerySensors(_ context.Context, sensorIDs []int64) ([]querySensor, error) {
@@ -497,30 +738,6 @@ func TestQueryReadings_RejectsUnsupportedM8bFields(t *testing.T) {
 		req  *pb.QueryReadingsRequest
 	}{
 		{
-			name: "filter.region_ids",
-			req: &pb.QueryReadingsRequest{
-				Filter: &pb.ReadingFilter{SensorIds: []int64{1}, RegionIds: []int64{10}},
-				From:   basePB,
-				To:     endPB,
-			},
-		},
-		{
-			name: "filter.board_ids",
-			req: &pb.QueryReadingsRequest{
-				Filter: &pb.ReadingFilter{SensorIds: []int64{1}, BoardIds: []int64{20}},
-				From:   basePB,
-				To:     endPB,
-			},
-		},
-		{
-			name: "filter.sensor_types",
-			req: &pb.QueryReadingsRequest{
-				Filter: &pb.ReadingFilter{SensorIds: []int64{1}, SensorTypes: []string{"temperature"}},
-				From:   basePB,
-				To:     endPB,
-			},
-		},
-		{
 			name: "grouping average",
 			req: &pb.QueryReadingsRequest{
 				Filter:   &pb.ReadingFilter{SensorIds: []int64{1}},
@@ -718,4 +935,117 @@ func TestQueryReadings_EmptySensorUsesCurrentTypeAndUnit(t *testing.T) {
 	assert.Equal(t, "humidity", resp.Series[0].SensorType)
 	assert.Equal(t, "pct", resp.Series[0].Unit)
 	assert.Empty(t, resp.Series[0].Points)
+}
+
+func TestQueryReadings_UnknownFilters_NotFound(t *testing.T) {
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+
+	cases := []struct {
+		name   string
+		filter *pb.ReadingFilter
+		want   string
+	}{
+		{
+			name:   "unknown region",
+			filter: &pb.ReadingFilter{RegionIds: []int64{99}},
+			want:   "99",
+		},
+		{
+			name:   "unknown board",
+			filter: &pb.ReadingFilter{BoardIds: []int64{88}},
+			want:   "88",
+		},
+		{
+			name:   "unknown sensor type",
+			filter: &pb.ReadingFilter{SensorTypes: []string{"barometric"}},
+			want:   "barometric",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newQueryFakeRepo()
+			srv := newQueryTestServer(repo)
+			resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+				Filter: tc.filter,
+				From:   timestamppb.New(from),
+				To:     timestamppb.New(to),
+			})
+			require.Error(t, err)
+			assert.Nil(t, resp)
+			assert.Equal(t, codes.NotFound, status.Code(err))
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+func TestQueryReadings_FilterCombinationsAndZeroPointSemantics(t *testing.T) {
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+
+	repo := newQueryFakeRepo()
+	repo.knownBoards[1] = struct{}{}
+	repo.knownBoards[2] = struct{}{}
+	repo.knownRegions[10] = struct{}{}
+	repo.knownTypes["temperature"] = struct{}{}
+	repo.knownTypes["humidity"] = struct{}{}
+
+	repo.sensors[1] = querySensor{SensorID: 1, BoardID: 1, Name: "b1-temp-empty", SensorType: "temperature", Unit: "degC"}
+	repo.sensors[2] = querySensor{SensorID: 2, BoardID: 2, Name: "b2-temp-empty", SensorType: "temperature", Unit: "degC"}
+	repo.sensors[3] = querySensor{SensorID: 3, BoardID: 1, Name: "b1-hum-empty", SensorType: "humidity", Unit: "pct"}
+
+	srv := newQueryTestServer(repo)
+
+	// Explicitly listed sensor_ids with board_ids & sensor_types (no region filter) keeps matching zero-point series.
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{
+			SensorIds:   []int64{1, 2, 3},
+			BoardIds:    []int64{1},
+			SensorTypes: []string{"temperature"},
+		},
+		From: timestamppb.New(from),
+		To:   timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.Series, 1)
+	assert.Equal(t, int64(1), resp.Series[0].SensorId)
+	assert.Empty(t, resp.Series[0].Points)
+
+	// With a region filter, zero-point explicitly listed sensors are NOT returned.
+	rresp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{
+			SensorIds: []int64{1},
+			RegionIds: []int64{10},
+		},
+		From: timestamppb.New(from),
+		To:   timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	assert.Empty(t, rresp.Series)
+	assert.False(t, rresp.PlacementInferred)
+}
+
+func TestQueryReadings_MaxSeriesRefusesFilteredOverflow(t *testing.T) {
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+
+	repo := newQueryFakeRepo()
+	repo.knownBoards[1] = struct{}{}
+	for i := 1; i <= maxSeries+1; i++ {
+		id := int64(i)
+		repo.sensors[id] = querySensor{SensorID: id, BoardID: 1, Name: "s", SensorType: "temperature", Unit: "degC"}
+		repo.readings[id] = []queryFakeReading{{RecordedAt: from.Add(time.Minute), Value: 20, Valid: true}}
+	}
+
+	srv := newQueryTestServer(repo)
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{BoardIds: []int64{1}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.Error(t, err)
+	assert.Nil(t, resp)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Contains(t, err.Error(), "too many series")
 }
