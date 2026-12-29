@@ -16,10 +16,10 @@ def _as_aware(when):
     return when
 
 
-def _queue_and_count(snapshot):
+def _queue_and_signups(snapshot):
     queue = getattr(snapshot, "queue", snapshot)
     signups = getattr(snapshot, "signups", []) or []
-    return queue, len(signups)
+    return queue, signups
 
 
 def _tagged_names(snapshot):
@@ -50,44 +50,44 @@ def minutes_left(queue, now):
     return max(0, int(seconds / 60 + 0.5))
 
 
-def _joined_text(count):
-    if count == 1:
-        return "1 person joined"
-    return f"{count} people joined"
+def _player_lines(signups):
+    return ["Players:"] + [f"- {_mention_text(s.slack_user_id)}" for s in signups]
+
+
+def _layout_lines(snapshot, now):
+    queue, signups = _queue_and_signups(snapshot)
+    creator = _mention_text(queue.creator_slack_user_id)
+    if queue.title:
+        lines = [f"{creator} has started a queue: {queue.title}"]
+    else:
+        lines = [f"{creator} has started a queue."]
+    if queue.closed_at is not None:
+        lines.append("Closed")
+    else:
+        lines.append(f"{minutes_left(queue, now)} minutes remain")
+    return lines + _player_lines(signups)
 
 
 def render_queue_text(snapshot, now):
-    queue, count = _queue_and_count(snapshot)
-    title = queue.title or "Queue"
-    if queue.closed_at is not None:
-        text = f"{title} - Closed"
-    else:
-        text = f"{title} - {minutes_left(queue, now)} minutes left - {_joined_text(count)}"
+    lines = _layout_lines(snapshot, now)
     names = _tagged_names(snapshot)
     if names:
-        text += f" - Tagged: {', '.join(names)}"
+        lines.append(f"Tagged: {', '.join(names)}")
     reached = [_mention_text(u) for u in _mention_ids(snapshot, True)]
     if reached:
-        text += " " + " ".join(reached)
+        lines.append(" ".join(reached))
     unreached = [_mention_text(u) for u in _mention_ids(snapshot, False)]
     if unreached:
-        text += f" - Not reached: {', '.join(unreached)}"
-    return text
+        lines.append(f"Not reached: {', '.join(unreached)}")
+    return "\n".join(lines)
 
 
 def render_queue_blocks(snapshot, now):
-    queue, count = _queue_and_count(snapshot)
-    title = queue.title or "Queue"
-    if queue.closed_at is not None:
-        header = f"*{title}* - Closed - {_joined_text(count)}"
-    else:
-        mins = minutes_left(queue, now)
-        unit = "minute" if mins == 1 else "minutes"
-        header = f"*{title}* - {mins} {unit} left - {_joined_text(count)}"
+    queue, _ = _queue_and_signups(snapshot)
     blocks = [
         {
             "type": "section",
-            "text": {"type": "mrkdwn", "text": header},
+            "text": {"type": "mrkdwn", "text": "\n".join(_layout_lines(snapshot, now))},
         }
     ]
     names = _tagged_names(snapshot)

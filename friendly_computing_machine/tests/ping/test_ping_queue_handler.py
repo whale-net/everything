@@ -162,7 +162,7 @@ def test_queue_command_opens_tag_menu_then_posts_default_ten_minutes(db):
     client.chat_postMessage.assert_called_once()
     post_kwargs = client.chat_postMessage.call_args.kwargs
     assert post_kwargs["channel"] == CHANNEL
-    assert "10 minutes left" in _block_text(post_kwargs["blocks"])
+    assert "10 minutes remain" in _block_text(post_kwargs["blocks"])
 
     rows = _queue_rows(db)
     assert len(rows) == 1
@@ -181,6 +181,18 @@ def test_queue_duration_bounds_refused(db):
         client.views_open.assert_not_called()
         client.chat_postMessage.assert_not_called()
     assert _queue_rows(db) == []
+
+
+def test_usage_reply_states_format_range_default():
+    ack, respond, client = Mock(), Mock(), _client()
+    queue_handlers.handle_queue_command(ack, respond, _command("soon"), client)
+    respond.assert_called_once()
+    assert respond.call_args.kwargs["response_type"] == "ephemeral"
+    text = respond.call_args.kwargs["text"]
+    assert text == queue_handlers.USAGE
+    assert "/queue 30m" in text
+    assert "1-120 minutes" in text
+    assert "default is 10 minutes" in text
 
 
 def test_join_action_acks_and_rerenders(db):

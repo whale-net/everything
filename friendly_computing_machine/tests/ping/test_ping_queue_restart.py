@@ -102,7 +102,7 @@ def test_tick_after_restart_before_close_at_keeps_queue_open(monkeypatch, db_pat
     client = Mock()
     tick_ping_queues(client, NOW + datetime.timedelta(minutes=3))
     client.chat_update.assert_called_once()
-    assert "7 minutes left" in _block_text(client.chat_update.call_args.kwargs)
+    assert "7 minutes remain" in _block_text(client.chat_update.call_args.kwargs)
     queue, _ = _restarted_snapshot(queue_id, monkeypatch, db_path)
     assert queue.closed_at is None
     assert queue.close_reason is None
