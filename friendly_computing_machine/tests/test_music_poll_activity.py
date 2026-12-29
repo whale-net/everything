@@ -114,7 +114,7 @@ def client(monkeypatch):
         "ts": "123.456",
     }
     monkeypatch.setattr(
-        music_poll_activity, "get_slack_web_client", lambda: client
+        music_poll_activity, "get_slack_web_client", lambda team_id=None: client
     )
     return client
 
@@ -183,6 +183,21 @@ def _run_row(
     run_at: datetime.datetime = FIRE_TIME,
 ) -> ScheduledPollRun:
     with Session(engine) as session:
+        if (
+            session.exec(
+                select(SlackChannel).where(SlackChannel.slack_id == channel_slack_id)
+            ).first()
+            is None
+        ):
+            session.add(
+                SlackChannel(
+                    slack_id=channel_slack_id,
+                    slack_team_slack_id="T1",
+                    name="music",
+                    channel_type="public_channel",
+                )
+            )
+            session.flush()
         run = ScheduledPollRun(
             run_identity=run_identity,
             slack_channel_slack_id=channel_slack_id,

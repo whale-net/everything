@@ -79,12 +79,6 @@ func (w ubWorld) mintOnAPI(t *testing.T, form url.Values) (status int, errCode, 
 }
 
 // apiStatus is the status the API answers a bearer token with.
-func (w ubWorld) apiStatus(t *testing.T, token string) int {
-	t.Helper()
-	resp, _ := w.get(t, w.api+"/products", map[string]string{"Authorization": "Bearer " + token})
-	return resp.StatusCode
-}
-
 // The page refuses a choice that names no URL, keeping the typed name and
 // storing nothing; the API refuses any resource but one /mcp URL.
 func TestHandMadeRefusedCreationsStoreNothing(t *testing.T) {

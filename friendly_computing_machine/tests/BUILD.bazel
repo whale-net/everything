@@ -660,6 +660,17 @@ py_test(
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )
 
+# Bolt App authorize callback, app_uninstalled and tokens_revoked handlers (FR4, FR8, FR9).
+py_test(
+    name = "test_bolt_authorize_uninstall",
+    size = "small",
+    srcs = [
+        "bot/test_bolt_authorize_uninstall.py",
+        "conftest.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
 # Multi-workspace slack_team_slack_id migration chain, composite uniqueness,
 # and DAL scoping on SlackChannel, SlackCommand, and MusicPoll queries.
 py_test(
@@ -670,5 +681,17 @@ py_test(
         "db/test_slack_team_scoping.py",
     ],
     data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Background workers and utilities resolving Slack client by team_id and
+# skipping inactive installations with a WARNING log (FR7).
+py_test(
+    name = "test_worker_team_id_resolution",
+    size = "small",
+    srcs = [
+        "bot/test_worker_team_id_resolution.py",
+        "conftest.py",
+    ],
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )

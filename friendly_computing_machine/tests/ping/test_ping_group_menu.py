@@ -53,7 +53,9 @@ from friendly_computing_machine.src.friendly_computing_machine.models.slack impo
     SlackCommand,
 )
 from friendly_computing_machine.src.friendly_computing_machine.ping.menu import (  # noqa: E402
+    PING_GROUP_MEMBERS_CALLBACK,
     PING_GROUP_NAME_BLOCK,
+    build_ping_group_member_view,
 )
 
 TEAM = "T_PING"
@@ -115,6 +117,22 @@ def test_menu_lists_only_live_groups(db):
     assert "*keep-me*" in texts
     assert not any("drop-me" in t for t in texts)
     assert _delete_button_values(view["blocks"]) == [str(keep.id)]
+
+
+@pytest.mark.parametrize("member_ids", [[], ["U_BOB"]], ids=["no-members", "with-members"])
+def test_member_view_is_valid_modal(db, member_ids):
+    group = create_ping_group(TEAM, "raid-night", USER)
+    view = build_ping_group_member_view(group, member_ids)
+
+    assert view["type"] == "modal"
+    assert view["callback_id"] == PING_GROUP_MEMBERS_CALLBACK
+    assert view["submit"]["text"] == "Save"
+    assert view["close"]["text"] == "Close"
+    assert len(view["title"]["text"]) <= 24
+    input_blocks = [b for b in view["blocks"] if b["type"] == "input"]
+    assert input_blocks
+    assert all(b["optional"] is True for b in input_blocks)
+    assert all(b["block_id"].endswith(f":{group.id}") for b in input_blocks)
 
 
 def test_create_duplicate_shows_ephemeral_error(db):

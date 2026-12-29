@@ -6,6 +6,8 @@ from threading import Lock
 from typing import Optional
 
 from slack_bolt import App
+from slack_bolt.authorization import AuthorizeResult
+from slack_bolt.error import BoltError
 
 from friendly_computing_machine.src.friendly_computing_machine.bot.slack_client import (
     SlackWebClientFCM,
@@ -48,12 +50,58 @@ def init_web_client(slack_bot_token: str):
 _app_instance = None
 
 
+def authorize_workspace(
+    enterprise_id: Optional[str] = None,
+    team_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+) -> AuthorizeResult:
+    """Resolve Bolt authorization for team_id via Postgres with NFR1 fallback.
+
+    Active DB installation rows are decrypted in memory without an auth.test
+    round-trip. Inactive rows (active=False) are rejected without env fallback.
+    Missing rows fall back to SLACK_BOT_TOKEN (or init_web_client token) with a
+    WARNING log.
+    """
+    if team_id:
+        row = get_slack_installation(team_id, active_only=False)
+        if row is not None:
+            if not row.active:
+                logger.info(
+                    "Slack installation inactive for team_id=%s; rejecting Bolt authorization without fallback",
+                    team_id,
+                )
+                raise BoltError(f"Slack installation inactive for team_id={team_id}")
+            token = decrypt_token(row.bot_token_enc)
+            return AuthorizeResult(
+                enterprise_id=row.enterprise_id or enterprise_id,
+                team_id=row.team_id,
+                bot_id=row.bot_user_id,
+                bot_user_id=row.bot_user_id,
+                bot_token=token,
+            )
+
+    fallback_token = _get_fallback_slack_bot_token()
+    if fallback_token:
+        logger.warning(
+            "No Slack installation row for team_id=%s; falling back to SLACK_BOT_TOKEN",
+            team_id or "",
+        )
+        return AuthorizeResult(
+            enterprise_id=enterprise_id,
+            team_id=team_id,
+            bot_token=fallback_token,
+        )
+
+    raise BoltError(f"No active Slack installation found for team_id={team_id or ''}")
+
+
 def get_slack_app() -> App:
     """Get the Slack app instance, initializing it if needed."""
     global _app_instance
     if _app_instance is None:
         _app_instance = App(
-            client=get_slack_web_client(), logger=logging.getLogger("slack_bolt")
+            authorize=authorize_workspace,
+            logger=logging.getLogger("slack_bolt"),
         )
     return _app_instance
 

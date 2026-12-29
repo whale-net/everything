@@ -19,6 +19,7 @@ from friendly_computing_machine.src.friendly_computing_machine.bot.util import s
 from friendly_computing_machine.src.friendly_computing_machine.db.dal import (
     find_poll_instance_messages,
     get_music_poll_responses,
+    get_slack_channel,
     get_unprocessed_music_poll_instances,
     insert_music_poll_instance,
     list_opted_in_channel_slack_ids,
@@ -63,7 +64,15 @@ class MusicPollPostPoll(ScheduledAbstractTask):
             poll_message = slack_send_message(
                 poll_info.slack_channel.slack_id,
                 message=":catjam: any cat jammers? :catjam:",
+                team_id=poll_info.slack_channel.slack_team_slack_id,
             )
+            if poll_message is None:
+                logger.warning(
+                    "skipping music poll post in %s: no active Slack client for team_id=%s",
+                    poll_info.slack_channel.slack_id,
+                    poll_info.slack_channel.slack_team_slack_id,
+                )
+                continue
             logger.info("sent poll message id=%s", poll_message.id)
             insert_music_poll_instance(
                 poll_info.music_poll.to_instance(poll_message.id)
@@ -210,13 +219,40 @@ class MusicPollArchiveMessages(AbstractTask):
         )
         reaction_state = _ReactionBackfillState()
 
-        slack_client = get_slack_web_client()
+        channel_team_ids = {
+            info.slack_channel.slack_id: info.slack_channel.slack_team_slack_id
+            for info in bot_config.music_poll_infos
+        }
         # free slack is 90 days, no need for more
         # one less to avoid any odd off by one errors
         search_start_unix_timestamp = (
             datetime.now(UTC) - timedelta(days=89)
         ).timestamp()
         for channel_slack_id in archive_channel_slack_ids:
+            team_id = channel_team_ids.get(channel_slack_id)
+            if not team_id:
+                slack_channel = get_slack_channel(
+                    slack_channel_slack_id=channel_slack_id
+                )
+                team_id = (
+                    slack_channel.slack_team_slack_id
+                    if slack_channel is not None
+                    else None
+                )
+            if not team_id:
+                logger.warning(
+                    "skipping archive for channel=%s: no owning SlackChannel/team_id found",
+                    channel_slack_id,
+                )
+                continue
+            slack_client = get_slack_web_client(team_id)
+            if slack_client is None:
+                logger.warning(
+                    "skipping archive for channel=%s: no active Slack client for team_id=%s",
+                    channel_slack_id,
+                    team_id,
+                )
+                continue
             MusicPollArchiveMessages._archive_slack_channel(
                 channel_slack_id,
                 slack_client,
@@ -226,6 +262,7 @@ class MusicPollArchiveMessages(AbstractTask):
                     if channel_slack_id in opted_in_channel_slack_ids
                     else None
                 ),
+                team_slack_id=team_id,
             )
         logger.info("primary message backfill completed")
 
