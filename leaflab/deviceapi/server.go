@@ -97,9 +97,27 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// handleReplaceCredential is not implemented yet.
-func (s *Server) handleReplaceCredential(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusNotImplemented, ErrorResponse{Error: "not implemented"})
+// handleReplaceCredential stores a pending replacement for the board's current
+// credential; the first token exchange using it promotes it.
+func (s *Server) handleReplaceCredential(w http.ResponseWriter, r *http.Request) {
+	var req ReplaceCredentialRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.DeviceID == "" || req.Credential == "" ||
+		req.NewCredential == "" || req.NewCredential == req.Credential {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid request"})
+		return
+	}
+	err := s.store.RegisterReplacement(r.Context(), req.DeviceID, req.Credential, req.NewCredential)
+	switch {
+	case errors.Is(err, ErrRefused):
+		writeJSON(w, http.StatusUnauthorized, ErrorResponse{Error: "credential refused"})
+	case err != nil:
+		// The error text never carries request secrets.
+		logging.Get("replace").Error("register replacement failed", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "internal error"})
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 // offerFor returns the device's queued offer with a short-lived URL, or nil.
