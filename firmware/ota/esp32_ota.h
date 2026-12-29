@@ -18,6 +18,9 @@ class Esp32Ota {
   // image and starts the 5-minute window.
   void OnBoot(uint32_t now_ms);
 
+  // True while the running image is unconfirmed and may still be rolled back.
+  bool pending_verify() const { return pending_; }
+
   // Progress signals for the deferred mark-valid.
   void NoteClockSet() { clock_ = true; }
   void NoteTokenObtained() { token_ = true; }

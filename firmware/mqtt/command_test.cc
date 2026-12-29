@@ -15,6 +15,7 @@ TEST(Command, ParsesKnownCommands) {
   EXPECT_EQ(Parse("reset"), Command::kReset);
   EXPECT_EQ(Parse("factory_reset"), Command::kFactoryReset);
   EXPECT_EQ(Parse("ota_check"), Command::kOtaCheck);
+  EXPECT_EQ(Parse("rotate_credential"), Command::kRotateCredential);
 }
 
 TEST(Command, RejectsUnknownAndTruncated) {
