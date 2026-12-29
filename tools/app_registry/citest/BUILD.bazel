@@ -12,6 +12,7 @@ go_test(
     srcs = [
         "contract_test.go",
         "firmware_root_rotation_test.go",
+        "firmware_signing_slot_test.go",
         "firmware_workflow_test.go",
         "isolation_test.go",
         "leaflab_import_workflow_test.go",
