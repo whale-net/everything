@@ -14,6 +14,43 @@ import (
 	"github.com/whale-net/everything/libs/go/grpcauth"
 )
 
+// accessKind classifies an RPC as read or write. The zero value is
+// unclassified and is treated as write by the interceptor.
+type accessKind int
+
+const (
+	accessUnknown accessKind = iota
+	accessRead
+	accessWrite
+)
+
+// publicMethods declares RPCs that do not require authentication.
+// LeafLabAPI RPCs are closed by default; gRPC reflection stays reachable.
+var publicMethods = map[string]bool{}
+
+// methodAccess classifies every LeafLabAPI RPC as accessRead or accessWrite.
+// Any method absent from this map is treated as accessWrite.
+var methodAccess = map[string]accessKind{}
+
+// parseWriteClientIDs parses GRPC_WRITE_CLIENT_IDS (comma-separated OIDC azp
+// client IDs) into a trimmed, non-empty slice.
+func parseWriteClientIDs(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if id := strings.TrimSpace(p); id != "" {
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // apiTokenMethods are the only RPCs that accept an opaque API token (a bearer
 // minted in the LeafLab UI). A token on any other method is refused before
 // it is verified, so the refusal does not reveal whether the token is valid.

@@ -53,9 +53,14 @@ func run() error {
 	grpcAuthMode := getEnv("GRPC_AUTH_MODE", "none")
 	grpcOIDCIssuer := getEnv("GRPC_OIDC_ISSUER", "")
 	grpcOIDCClientID := getEnv("GRPC_OIDC_CLIENT_ID", "")
+	writeClientIDs := parseWriteClientIDs(getEnv("GRPC_WRITE_CLIENT_IDS", ""))
 	if grpcAuthMode == "none" {
 		logger.Warn("GRPC_AUTH_MODE=none — leaflab-api is running without authentication (development only)")
 	}
+	if grpcAuthMode == string(grpcauth.AuthModeOIDC) && len(writeClientIDs) == 0 {
+		return fmt.Errorf("GRPC_WRITE_CLIENT_IDS must be non-empty when GRPC_AUTH_MODE=oidc")
+	}
+	_ = writeClientIDs
 
 	pool, err := db.NewPool(ctx, databaseURL)
 	if err != nil {
