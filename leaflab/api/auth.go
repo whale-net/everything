@@ -61,6 +61,7 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/PlaceSensor":         accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/ReassignBoardOwner":  accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/ClearBoardOwner":     accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ReleaseBoard":        accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/CreateRegion":        accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/RenameRegion":        accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/ReparentRegion":      accessWrite,
@@ -175,6 +176,7 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/ListOwnedBoards":         true,
 	"/leaflab.api.v1.LeafLabAPI/ReassignBoardOwner":      true,
 	"/leaflab.api.v1.LeafLabAPI/ClearBoardOwner":         true,
+	"/leaflab.api.v1.LeafLabAPI/ReleaseBoard":            true,
 	"/leaflab.api.v1.LeafLabAPI/ListUsers":               true,
 	// M3 region lifecycle (#2312): FR1-FR3, FR5. Authentication is NFR2's
 	// floor (a signed-in user); per-write authorization (region owner or

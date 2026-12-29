@@ -68,7 +68,7 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 	tab := pages.BoardTab(q.Get("tab"))
 	if tab == "" {
 		switch {
-		case q.Get("region_nudge") != "" || q.Get("region_error") != "":
+		case q.Get("region_nudge") != "" || q.Get("region_error") != "" || q.Get("release_error") != "":
 			tab = pages.TabEdit
 		case q.Get("firmware_error") != "":
 			tab = pages.TabHistory
@@ -86,6 +86,7 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 			page.RegionNudge = boardRegionNudgeFromDetail(page.Detail)
 		}
 		page.RegionErr = q.Get("region_error")
+		page.ReleaseErr = q.Get("release_error")
 		if page.Detail.GetOwnedByCaller() {
 			page.ActionErr = q.Get("firmware_error")
 		}
@@ -243,6 +244,34 @@ func (app *App) handleRenameBoard(w http.ResponseWriter, r *http.Request) {
 	if renderErr := pages.BoardHeader(boardID, resp.GetDeviceId(), resp.GetBoardName(), resp.GetOwnedByCaller(), true, renameErr).Render(r.Context(), w); renderErr != nil {
 		app.log().Error("failed to render board header fragment", "board_id", boardID, "err", renderErr)
 	}
+}
+
+// handleReleaseBoard releases the caller's board. It is a plain form post:
+// success leaves the board page for the list, a refusal returns to the edit tab.
+func (app *App) handleReleaseBoard(w http.ResponseWriter, r *http.Request) {
+	boardID, err := strconv.ParseInt(r.PathValue("board_id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	back := fmt.Sprintf("/boards/%d?tab=edit&release_error=", boardID)
+	if r.FormValue("confirm") != "1" {
+		http.Redirect(w, r, back+url.QueryEscape("Tick the box to confirm the release."), http.StatusSeeOther)
+		return
+	}
+	if err := app.api.ReleaseBoard(r.Context(), boardID); err != nil {
+		if app.redirectToLoginOnUnauthenticated(w, r, err) {
+			return
+		}
+		app.log().Info("release board refused or failed", "board_id", boardID, "err", err)
+		msg := "Could not release the board. Try again."
+		if status.Code(err) == codes.PermissionDenied {
+			msg = "You do not own this board."
+		}
+		http.Redirect(w, r, back+url.QueryEscape(msg), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/boards", http.StatusSeeOther)
 }
 
 // -- #2318: placement UI (FR7 sensor place/move, FR10/FR11 board recorded
