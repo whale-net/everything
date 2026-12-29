@@ -429,6 +429,15 @@ func (f *fakeRepository) InsertFirmwareApproval(_ context.Context, boardID, rele
 	return row, nil
 }
 
+func (f *fakeRepository) HasFirmwareApproval(_ context.Context, boardID, releaseID int64) (bool, error) {
+	for _, a := range f.approvals {
+		if a.BoardID == boardID && a.ReleaseID == releaseID && (a.State == "" || a.State == "pending" || a.State == "installed") {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // GetPendingFirmwareApproval returns the board's last recorded approval.
 func (f *fakeRepository) GetPendingFirmwareApproval(_ context.Context, boardID int64) (FirmwareApprovalRow, bool, error) {
 	for i := len(f.approvals) - 1; i >= 0; i-- {

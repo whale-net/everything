@@ -38,6 +38,9 @@ func boardStateVariant(state leaflabapipb.ReportingState) htmxui.BadgeVariant {
 	}
 }
 
+// needsApprovalMessage is the notice shared by the board list and board page.
+const needsApprovalMessage = "Needs approval to keep working"
+
 // updateResultLabel and updateResultVariant map a board's last update result.
 func updateResultLabel(result string) string {
 	switch result {

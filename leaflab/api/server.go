@@ -79,6 +79,7 @@ type repositoryStore interface {
 	InsertFirmwareApproval(ctx context.Context, boardID, releaseID, approvedByUserID int64) (FirmwareApprovalRow, error)
 	GetPendingFirmwareApproval(ctx context.Context, boardID int64) (FirmwareApprovalRow, bool, error)
 	ListPublishedFirmwareReleases(ctx context.Context, hardwareTarget string) ([]FirmwareReleaseRow, error)
+	HasFirmwareApproval(ctx context.Context, boardID, releaseID int64) (bool, error)
 	RenameBoard(ctx context.Context, boardID int64, name string) error
 	ListSensorDetailsForBoard(ctx context.Context, boardID int64) ([]SensorDetailRow, error)
 	SensorExists(ctx context.Context, sensorID int64) (bool, error)
@@ -883,6 +884,12 @@ func (s *LeafLabAPIServer) fillFirmwareReleases(ctx context.Context, boardID int
 		}
 	}
 	return nil
+}
+
+// approvalNeededRelease returns the release the board needs approved to keep
+// working, judged against its latest report; false when none.
+func (s *LeafLabAPIServer) approvalNeededRelease(ctx context.Context, boardID int64, report FirmwareStatusRow) (FirmwareReleaseRow, bool, error) {
+	return FirmwareReleaseRow{}, false, nil
 }
 
 // ApproveRelease records the owner's approval of a release for one board,

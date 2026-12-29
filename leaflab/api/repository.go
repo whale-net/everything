@@ -1608,6 +1608,8 @@ type FirmwareStatusRow struct {
 	LastConnectAt    *time.Time
 	HardwareTarget   *string
 	AntiRollbackMark *int64
+	// TrustAnchorMarker is the running image's, as the board reported it.
+	TrustAnchorMarker *string
 }
 
 // QueueDevOffer closes the board's current dev offer and opens the new one in
@@ -1920,6 +1922,12 @@ func (r *Repository) CancelFirmwareApproval(ctx context.Context, boardID int64) 
 		return false, fmt.Errorf("cancel approval for board %d: %w", boardID, err)
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// HasFirmwareApproval reports whether the board has a pending or installed
+// approval of the release.
+func (r *Repository) HasFirmwareApproval(ctx context.Context, boardID, releaseID int64) (bool, error) {
+	return false, errors.New("HasFirmwareApproval: not implemented")
 }
 
 // GetPendingFirmwareApproval returns the board's pending approval; found=false
