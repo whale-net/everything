@@ -12,7 +12,7 @@ namespace {
 
 class FakeStore : public IIdentityStore {
  public:
-  std::string cred, code;
+  std::string cred, code, pending;
   bool LoadCredential(char* o, size_t c) override {
     if (cred.empty()) return false;
     snprintf(o, c, "%s", cred.c_str());
@@ -25,6 +25,13 @@ class FakeStore : public IIdentityStore {
     return true;
   }
   bool EraseEnrolCode() override { code.clear(); return true; }
+  bool LoadPendingCredential(char* o, size_t c) override {
+    if (pending.empty()) return false;
+    snprintf(o, c, "%s", pending.c_str());
+    return true;
+  }
+  bool SavePendingCredential(const char* v) override { pending = v; return true; }
+  bool ErasePendingCredential() override { pending.clear(); return true; }
 };
 
 class FakeHttp : public IHttpClient {

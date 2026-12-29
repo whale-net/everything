@@ -122,6 +122,7 @@ void loop() {
     if (auto* session = GetDeviceSession()) {
         // An ota_check nudge fetches a token (and any offer) right away.
         if (GetPublisher().TakeOtaCheck()) session->RequestImmediateExchange();
+        if (GetPublisher().TakeRotateCredential()) session->RequestRotation();
         bool fresh = session->Poll(millis(), PlatformEpochSec());
         if (fresh) {
             const auto& t = session->token();

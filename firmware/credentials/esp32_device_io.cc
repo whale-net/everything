@@ -44,6 +44,17 @@ bool NvsIdentityStore::EraseEnrolCode() {
   return ok;
 }
 
+// Not yet implemented: nothing is ever pending, so no rotation can start.
+bool NvsIdentityStore::LoadPendingCredential(char* /*out*/, size_t /*cap*/) {
+  return false;
+}
+
+bool NvsIdentityStore::SavePendingCredential(const char* /*credential*/) {
+  return false;
+}
+
+bool NvsIdentityStore::ErasePendingCredential() { return false; }
+
 int HttpsDeviceApiClient::PostJson(const char* path, const char* body,
                                    char* resp, size_t resp_cap) {
   static char roots[4096];

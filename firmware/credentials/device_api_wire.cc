@@ -119,6 +119,12 @@ size_t BuildTokenBody(char* out, size_t cap, const char* device_id,
   return (n > 0 && static_cast<size_t>(n) < cap) ? static_cast<size_t>(n) : 0;
 }
 
+size_t BuildReplaceBody(char* /*out*/, size_t /*cap*/,
+                        const char* /*device_id*/, const char* /*credential*/,
+                        const char* /*new_credential*/) {
+  return 0;  // not yet implemented
+}
+
 bool ParseTokenResponse(const char* json, size_t len, TokenResponse* out) {
   *out = TokenResponse();
   if (!GetString(json, len, "username", out->username, sizeof(out->username)) ||

@@ -27,6 +27,11 @@ class IIdentityStore {
   virtual bool SaveCredential(const char* credential) = 0;
   virtual bool LoadEnrolCode(char* out, size_t cap) = 0;
   virtual bool EraseEnrolCode() = 0;
+  // Replacement credential awaiting promotion, stored beside the current one.
+  // Load returns false if none. Erase is true once none is stored.
+  virtual bool LoadPendingCredential(char* out, size_t cap) = 0;
+  virtual bool SavePendingCredential(const char* credential) = 0;
+  virtual bool ErasePendingCredential() = 0;
 };
 
 class IHttpClient {
@@ -64,11 +69,16 @@ class DeviceSession {
   // renewal schedule. Ignored until the board is enrolled.
   void RequestImmediateExchange() { force_exchange_ = true; }
 
+  // Asks the next exchange to move to a new credential (operator command).
+  // Ignored until the board is enrolled.
+  void RequestRotation() { rotation_requested_ = true; }
+
   Phase phase() const { return phase_; }
   const deviceapi::TokenResponse& token() const { return token_; }
   // Optional offer from the last token response; nullptr if none.
   const char* offer_json() const { return token_.has_offer ? token_.offer : nullptr; }
   const char* credential() const { return credential_; }
+  const char* pending_credential() const { return pending_; }
   const char* enrol_code() const { return code_; }
   const network::TokenSchedule& schedule() const { return schedule_; }
 
@@ -81,8 +91,10 @@ class DeviceSession {
   IHttpClient* http_;
   IEntropy* entropy_;
   bool force_exchange_ = false;
+  bool rotation_requested_ = false;
   Phase phase_ = Phase::kNeedsProvisioning;
   char credential_[kCredentialHexLen + 1] = {};
+  char pending_[kCredentialHexLen + 1] = {};  // "" = no rotation in flight
   char code_[33] = {};
   deviceapi::TokenResponse token_;
   network::TokenSchedule schedule_;
