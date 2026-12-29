@@ -63,17 +63,51 @@ func CallerFromContext(ctx context.Context) (CallerIdentity, bool) {
 	return caller, ok
 }
 
+// TokenExchanger exchanges a verified caller subject for a short-lived
+// grant-client JWT accepted by leaflab-api. Satisfied by grantflow.Exchanger.
+type TokenExchanger interface {
+	Exchange(ctx context.Context, subject string) (string, *grpcauth.Claims, error)
+}
+
+// AuthOptions configures optional AuthMiddleware behavior.
+type AuthOptions struct {
+	// ResourceMetadataURL is advertised in WWW-Authenticate Bearer challenges
+	// on 401 responses when non-empty.
+	ResourceMetadataURL string
+	// Exchanger converts a verified caller subject into a grant-client JWT
+	// before forwarding to leaflab-api. When nil, the raw bearer token is
+	// forwarded unchanged (for local dev with GRPC_AUTH_MODE=none).
+	Exchanger TokenExchanger
+}
+
+func writeUnauthorized(w http.ResponseWriter, resourceMetadataURL string) {
+	if resourceMetadataURL != "" {
+		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+resourceMetadataURL+`"`)
+	} else {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+	}
+	http.Error(w, "unauthorized", http.StatusUnauthorized)
+}
+
 // AuthMiddleware requires a valid sign_in bearer token in the Authorization
 // header, rejecting missing, invalid, URL-carried, missing-origin, and
 // non-sign_in credentials before invoking next.
 func AuthMiddleware(verifier TokenVerifier, logger *slog.Logger, next http.Handler) http.Handler {
+	return AuthMiddlewareWithOptions(verifier, logger, AuthOptions{}, next)
+}
+
+var withUserToken = grpcauth.WithUserToken
+
+// AuthMiddlewareWithOptions is AuthMiddleware with configurable
+// WWW-Authenticate discovery metadata and optional grant-client JWT exchange.
+func AuthMiddlewareWithOptions(verifier TokenVerifier, logger *slog.Logger, opts AuthOptions, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rawToken, err := apitoken.ExtractBearerFromHeader(r)
 		if err != nil {
 			if logger != nil {
 				logger.InfoContext(r.Context(), "mcp auth rejected", "reason", apitoken.RedactToken(err.Error()))
 			}
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			writeUnauthorized(w, opts.ResourceMetadataURL)
 			return
 		}
 		caller, err := verifier.Verify(r.Context(), rawToken)
@@ -88,11 +122,23 @@ func AuthMiddleware(verifier TokenVerifier, logger *slog.Logger, next http.Handl
 			if logger != nil {
 				logger.InfoContext(r.Context(), "mcp auth rejected", "reason", "invalid_token")
 			}
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			writeUnauthorized(w, opts.ResourceMetadataURL)
 			return
 		}
+		upstreamToken := rawToken
+		if opts.Exchanger != nil {
+			accessToken, _, err := opts.Exchanger.Exchange(r.Context(), caller.Identity)
+			if err != nil {
+				if logger != nil {
+					logger.WarnContext(r.Context(), "mcp grant exchange failed", "credential_id", caller.CredentialID, "err", apitoken.RedactToken(err.Error()))
+				}
+				writeUnauthorized(w, opts.ResourceMetadataURL)
+				return
+			}
+			upstreamToken = accessToken
+		}
 		ctx := WithCaller(r.Context(), caller)
-		ctx = grpcauth.WithUserToken(ctx, rawToken)
+		ctx = withUserToken(ctx, upstreamToken)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

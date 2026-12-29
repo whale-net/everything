@@ -17,19 +17,35 @@ import (
 	"github.com/whale-net/everything/leaflab/apitoken"
 	"github.com/whale-net/everything/libs/go/db"
 	"github.com/whale-net/everything/libs/go/grpcauth"
+	"github.com/whale-net/everything/libs/go/grpcauth/grantflow"
 	"github.com/whale-net/everything/libs/go/grpcclient"
 	"github.com/whale-net/everything/libs/go/logging"
 )
 
+func firstEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func loadConfig() Config {
 	return Config{
-		Addr:         getEnv("LEAFLAB_MCP_ADDR", ":8082"),
-		DatabaseURL:  os.Getenv("PG_DATABASE_URL"),
-		APIURL:       getEnv("LEAFLAB_API_URL", "leaflab-api:50051"),
-		GRPCAuthMode: strings.ToLower(getEnv("GRPC_AUTH_MODE", "none")),
-		PublicURL:    strings.TrimRight(getEnv("MCP_PUBLIC_URL", ""), "/"),
-		OIDCIssuer:   strings.TrimRight(getEnv("OIDC_ISSUER", ""), "/"),
-		LogLevel:     strings.ToLower(getEnv("LOG_LEVEL", "info")),
+		Addr:               getEnv("LEAFLAB_MCP_ADDR", ":8082"),
+		DatabaseURL:        os.Getenv("PG_DATABASE_URL"),
+		APIURL:             getEnv("LEAFLAB_API_URL", "leaflab-api:50051"),
+		GRPCAuthMode:       strings.ToLower(getEnv("GRPC_AUTH_MODE", "none")),
+		PublicURL:          strings.TrimRight(getEnv("MCP_PUBLIC_URL", ""), "/"),
+		AuthServerURL:      strings.TrimRight(getEnv("MCP_AUTH_SERVER_URL", ""), "/"),
+		OIDCIssuer:         strings.TrimRight(getEnv("OIDC_ISSUER", ""), "/"),
+		LogLevel:           strings.ToLower(getEnv("LOG_LEVEL", "info")),
+		GrantClientID:      firstEnv("GRANT_OIDC_CLIENT_ID", grantflow.EnvClientID),
+		GrantClientSecret:  firstEnv("GRANT_OIDC_CLIENT_SECRET", grantflow.EnvClientSecret),
+		GrantRedirectURI:   getEnv(grantflow.EnvRedirectURI, ""),
+		GrantEncryptionKey: getEnv(grantflow.EnvEncryptionKey, ""),
+		GRPCOIDCClientID:   getEnv("GRPC_OIDC_CLIENT_ID", ""),
 	}
 }
 
@@ -97,7 +113,34 @@ func run() error {
 	}
 	defer conn.Close()
 
-	handler, err := NewMCPHandler(cfg, leaflabapipb.NewLeafLabAPIClient(conn.GetConnection()), NewStoreTokenVerifier(tokenStore))
+	var exchanger TokenExchanger
+	if cfg.OIDCIssuer != "" && (cfg.GrantClientID != "" || cfg.GrantClientSecret != "" || cfg.GrantRedirectURI != "" || cfg.GrantEncryptionKey != "") {
+		grantComponents, err := grantflow.Build(ctx, grantflow.Config{
+			Issuer:              cfg.OIDCIssuer,
+			ClientID:            cfg.GrantClientID,
+			ClientSecret:        cfg.GrantClientSecret,
+			RedirectURI:         cfg.GrantRedirectURI,
+			EncryptionKeySecret: cfg.GrantEncryptionKey,
+		}, pool)
+		if err != nil {
+			return fmt.Errorf("init grantflow: %w", err)
+		}
+		audience := cfg.GRPCOIDCClientID
+		if audience == "" {
+			audience = cfg.GrantClientID
+		}
+		verifier, err := grpcauth.NewOIDCVerifier(ctx, cfg.OIDCIssuer, audience)
+		if err != nil {
+			return fmt.Errorf("init grant token verifier: %w", err)
+		}
+		exchanger = grantflow.Exchanger{
+			Source:   grantComponents.Source,
+			Grant:    grantflow.DefaultGrant,
+			Verifier: verifier,
+		}
+	}
+
+	handler, err := NewMCPHandlerWithOptions(cfg, leaflabapipb.NewLeafLabAPIClient(conn.GetConnection()), NewStoreTokenVerifier(tokenStore), exchanger)
 	if err != nil {
 		return fmt.Errorf("init mcp handler: %w", err)
 	}
