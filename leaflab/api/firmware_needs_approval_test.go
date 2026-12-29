@@ -192,11 +192,11 @@ func (r needsApprovalBrokenRepo) ListLatestFirmwareReports(ctx context.Context, 
 	return r.fakeRepository.ListLatestFirmwareReports(ctx, ids)
 }
 
-func (r needsApprovalBrokenRepo) ListPublishedFirmwareReleases(ctx context.Context, target string) ([]FirmwareReleaseRow, error) {
+func (r needsApprovalBrokenRepo) ListPublishedFirmwareReleases(ctx context.Context, target string, promotedOnly bool) ([]FirmwareReleaseRow, error) {
 	if r.broken == "releases" {
 		return nil, errNeedsApprovalLookup
 	}
-	return r.fakeRepository.ListPublishedFirmwareReleases(ctx, target)
+	return r.fakeRepository.ListPublishedFirmwareReleases(ctx, target, promotedOnly)
 }
 
 func (r needsApprovalBrokenRepo) ListFirmwareApprovalsInEffect(ctx context.Context, ids []int64) ([]FirmwareApprovalRow, error) {

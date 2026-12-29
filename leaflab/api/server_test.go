@@ -140,7 +140,9 @@ type fakeRepository struct {
 
 	firmwareReleases map[int64]FirmwareReleaseRow
 	approvals        []FirmwareApprovalRow
-	approvalErr      error
+	// unpromoted holds release ids not promoted here; the rest are promoted.
+	unpromoted  map[int64]bool
+	approvalErr error
 
 	insertedConfigs []insertedConfig
 	nextVersion     int64
@@ -460,10 +462,14 @@ func (f *fakeRepository) GetPendingFirmwareApproval(_ context.Context, boardID i
 	return FirmwareApprovalRow{}, false, nil
 }
 
-func (f *fakeRepository) ListPublishedFirmwareReleases(_ context.Context, hardwareTarget string) ([]FirmwareReleaseRow, error) {
+func (f *fakeRepository) IsFirmwareReleasePromoted(_ context.Context, releaseID int64) (bool, error) {
+	return !f.unpromoted[releaseID], nil
+}
+
+func (f *fakeRepository) ListPublishedFirmwareReleases(_ context.Context, hardwareTarget string, promotedOnly bool) ([]FirmwareReleaseRow, error) {
 	var out []FirmwareReleaseRow
 	for _, r := range f.firmwareReleases {
-		if r.HardwareTarget == hardwareTarget && r.WithdrawnAt == nil {
+		if r.HardwareTarget == hardwareTarget && r.WithdrawnAt == nil && !(promotedOnly && f.unpromoted[r.ReleaseID]) {
 			out = append(out, r)
 		}
 	}
@@ -477,7 +483,7 @@ func (f *fakeRepository) ListBoardFirmwareHistory(_ context.Context, boardID int
 		if r.HardwareTarget != hardwareTarget {
 			continue
 		}
-		row := BoardReleaseRow{FirmwareReleaseRow: r}
+		row := BoardReleaseRow{FirmwareReleaseRow: r, Promoted: !f.unpromoted[r.ReleaseID]}
 		for _, a := range f.approvals {
 			if a.BoardID == boardID && a.ReleaseID == r.ReleaseID {
 				state := a.State

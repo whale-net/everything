@@ -36,7 +36,17 @@ func releaseTestInsert(t *testing.T, repo *Repository, build int64, target strin
 	t.Helper()
 	row, err := repo.InsertFirmwareRelease(context.Background(), releaseTestInput(build, target))
 	require.NoError(t, err)
+	releaseTestPromote(t, repo, row)
 	return row
+}
+
+// releaseTestPromote records row as the currently promoted build.
+func releaseTestPromote(t *testing.T, repo *Repository, row FirmwareReleaseRow) {
+	t.Helper()
+	_, err := repo.db.Exec(context.Background(), `INSERT INTO firmware_promotion
+		(registry_promotion_id, registry_artifact_id, build_number, valid_from)
+		VALUES ('promotion-' || $1, $1, $2, clock_timestamp())`, row.RegistryArtifactID, row.BuildNumber)
+	require.NoError(t, err)
 }
 
 func releaseTestState(t *testing.T, pool *pgxpool.Pool, approvalID int64) string {
@@ -89,11 +99,11 @@ func TestFirmwareRelease_InsertListAndMaxBuild_Integration(t *testing.T) {
 	_, err = repo.InsertFirmwareRelease(ctx, releaseTestInput(9, "third"))
 	assert.ErrorIs(t, err, ErrFirmwareReleaseNotNewer)
 
-	listed, err := repo.ListPublishedFirmwareReleases(ctx, "esp32")
+	listed, err := repo.ListPublishedFirmwareReleases(ctx, "esp32", false)
 	require.NoError(t, err)
 	require.Len(t, listed, 2)
 	assert.Equal(t, []int64{second.ReleaseID, first.ReleaseID}, []int64{listed[0].ReleaseID, listed[1].ReleaseID})
-	listed, err = repo.ListPublishedFirmwareReleases(ctx, "third")
+	listed, err = repo.ListPublishedFirmwareReleases(ctx, "third", false)
 	require.NoError(t, err)
 	assert.Empty(t, listed, "refused inserts record nothing")
 }

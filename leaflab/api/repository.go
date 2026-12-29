@@ -1848,14 +1848,55 @@ func (r *Repository) MaxFirmwareBuildNumber(ctx context.Context) (int64, error) 
 	return newest, nil
 }
 
+// ReplaceFirmwarePromotions stores the environment's promotion history.
+func (r *Repository) ReplaceFirmwarePromotions(ctx context.Context, promotions []firmwarePromotion) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin promotion tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op once Commit succeeds
+
+	// Serializes writers (readers are unaffected), so two replicas cannot collide.
+	if _, err := tx.Exec(ctx, `LOCK TABLE firmware_promotion IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return fmt.Errorf("lock firmware_promotion: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM firmware_promotion`); err != nil {
+		return fmt.Errorf("clear firmware_promotion: %w", err)
+	}
+	for _, p := range promotions {
+		if _, err := tx.Exec(ctx, `INSERT INTO firmware_promotion
+			(registry_promotion_id, registry_artifact_id, build_number, valid_from, valid_to)
+			VALUES ($1, $2, $3, $4, $5)`,
+			p.PromotionID, p.ArtifactID, p.BuildNumber, p.ValidFrom, p.ValidTo); err != nil {
+			return fmt.Errorf("insert promotion %s: %w", p.PromotionID, err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit firmware promotions: %w", err)
+	}
+	return nil
+}
+
+// IsFirmwareReleasePromoted reports whether boards without dev updates may
+// have the release.
+func (r *Repository) IsFirmwareReleasePromoted(ctx context.Context, releaseID int64) (bool, error) {
+	var ok bool
+	if err := r.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM firmware_promoted_release
+		WHERE firmware_release_id = $1)`, releaseID).Scan(&ok); err != nil {
+		return false, fmt.Errorf("check promotion of release %d: %w", releaseID, err)
+	}
+	return ok, nil
+}
+
 // ListPublishedFirmwareReleases returns a hardware target's non-withdrawn
-// releases, newest build first.
-func (r *Repository) ListPublishedFirmwareReleases(ctx context.Context, hardwareTarget string) ([]FirmwareReleaseRow, error) {
+// releases, newest build first; promotedOnly keeps those promoted here.
+func (r *Repository) ListPublishedFirmwareReleases(ctx context.Context, hardwareTarget string, promotedOnly bool) ([]FirmwareReleaseRow, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT `+firmwareReleaseColumns+`
 		FROM firmware_release
 		WHERE hardware_target = $1 AND withdrawn_at IS NULL
-		ORDER BY build_number DESC`, hardwareTarget)
+			AND (NOT $2 OR firmware_release_id IN (SELECT firmware_release_id FROM firmware_promoted_release))
+		ORDER BY build_number DESC`, hardwareTarget, promotedOnly)
 	if err != nil {
 		return nil, fmt.Errorf("list firmware releases for %q: %w", hardwareTarget, err)
 	}
@@ -1878,6 +1919,7 @@ func (r *Repository) ListPublishedFirmwareReleases(ctx context.Context, hardware
 // both approval fields nil when it was never approved.
 type BoardReleaseRow struct {
 	FirmwareReleaseRow
+	Promoted        bool
 	ApprovalState   *string
 	ApprovalChanged *time.Time
 }
@@ -1892,7 +1934,9 @@ func (r *Repository) ListBoardFirmwareHistory(ctx context.Context, boardID int64
 			WHERE board_id = $1
 			ORDER BY firmware_release_id, firmware_release_approval_id DESC
 		)
-		SELECT `+firmwareReleaseColumns+`, latest.state, latest.state_changed_at
+		SELECT `+firmwareReleaseColumns+`,
+			firmware_release_id IN (SELECT firmware_release_id FROM firmware_promoted_release),
+			latest.state, latest.state_changed_at
 		FROM firmware_release
 		LEFT JOIN latest USING (firmware_release_id)
 		WHERE hardware_target = $2
@@ -1908,7 +1952,7 @@ func (r *Repository) ListBoardFirmwareHistory(ctx context.Context, boardID int64
 			&row.TrustAnchorMarker, &row.SigningKeySlot, &row.ImageSHA256, &row.PayloadSizeBytes, &row.PayloadSHA256,
 			&row.GitCommit, &row.ObjectKey, &row.RegistryArtifactID, &row.PublishedAt,
 			&row.WithdrawnAt, &row.WithdrawnBy, &row.WithdrawReason,
-			&row.ApprovalState, &row.ApprovalChanged); err != nil {
+			&row.Promoted, &row.ApprovalState, &row.ApprovalChanged); err != nil {
 			return nil, fmt.Errorf("scan firmware history: %w", err)
 		}
 		out = append(out, row)

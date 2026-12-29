@@ -61,13 +61,15 @@ func TestGrantCredentialOriginMigration(t *testing.T) {
 		"sub-a", "hash-named", "laptop", "named")
 	require.NoError(t, err)
 
-	// Down one step drops the origin column.
+	// Down one step from 028 drops the origin column.
+	require.NoError(t, runner.Migrate(28))
 	require.NoError(t, runner.Steps(-1))
 	exists, _ = apiTokenHasOriginColumn(t, db)
 	assert.False(t, exists, "origin column must be dropped by down migration")
 
-	// Re-applying up restores the nullable origin column at latest.
+	// Re-applying up restores the nullable origin column.
 	require.NoError(t, runner.Steps(1))
+	require.NoError(t, runner.Migrate(latest))
 	exists, nullable = apiTokenHasOriginColumn(t, db)
 	assert.True(t, exists, "origin column must exist after re-applying up migration")
 	assert.Equal(t, "YES", nullable, "re-applied origin column must be nullable")

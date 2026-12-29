@@ -604,6 +604,9 @@ message GetBoardFirmwareStatusResponse {
   // approvable one whose trust-anchor marker differs from the board's reported
   // marker. Unset when none, or when it is already pending or installed.
   FirmwareRelease approval_needed_release = 11;
+  // The pending release is not offered now: it is not promoted to this
+  // environment. It resumes if promoted again.
+  bool pending_release_on_hold = 12;
 }
 
 message RenameBoardRequest {

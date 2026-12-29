@@ -28,7 +28,11 @@ templ boardFirmwareNotices(page BoardPageData) {
 	}
 	if pending := page.Firmware.GetPendingRelease(); pending != nil {
 		<div role="status" class="alert alert-info mb-4">
-			<span>{ fmt.Sprintf("Build %d is approved and waiting for the board to install it.", pending.GetBuildNumber()) }</span>
+			if page.Firmware.GetPendingReleaseOnHold() {
+				<span>{ fmt.Sprintf("Build %d is approved but on hold: it is not promoted to this environment.", pending.GetBuildNumber()) }</span>
+			} else {
+				<span>{ fmt.Sprintf("Build %d is approved and waiting for the board to install it.", pending.GetBuildNumber()) }</span>
+			}
 		</div>
 	}
 }

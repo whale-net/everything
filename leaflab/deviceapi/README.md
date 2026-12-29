@@ -9,7 +9,7 @@ Device-facing HTTPS JSON service. Boards call it directly; it never serves opera
 
 ## Which offer
 
-Publishing a release offers nothing. An approved release is offered while its approval is pending, it is not withdrawn and the approver still owns the board; `sha256` and `size` describe the payload, `url` serves the whole signed image.
+Publishing a release offers nothing. An approved release is offered while its approval is pending, it is not withdrawn, the approver still owns the board, and the release is promoted to this environment or the board's latest report has dev updates on (`leaflab/ARCHITECTURE.md`, "Promotion gate"); `sha256` and `size` describe the payload, `url` serves the whole signed image.
 
 Approving supersedes the board's open dev offer. A dev offer queued after the approval wins over it, unless the board's latest report says dev updates are off.
 
