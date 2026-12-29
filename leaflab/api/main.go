@@ -81,13 +81,23 @@ func run() error {
 	}
 	defer publisher.Close() //nolint:errcheck
 
-	uploads, err := newDevUploadPresigner(ctx, logger)
+	firmwareBucket, err := newFirmwareBucket(ctx, logger)
 	if err != nil {
 		return err
 	}
+	prodKeys, err := parseProdKeys(firmwareProdKeysBlob)
+	if err != nil {
+		return fmt.Errorf("firmware signing keys: %w", err)
+	}
 
 	repo := NewRepository(pool)
-	apiServer := NewLeafLabAPIServer(repo, publisher, logging.Get("api")).WithDevUploads(uploads)
+	releases := &firmwareReleaseDeps{store: repo, registry: newFirmwareRegistry(logger), prodKeys: prodKeys}
+	apiServer := NewLeafLabAPIServer(repo, publisher, logging.Get("api")).WithFirmwareReleases(releases)
+	// Assigned only when present, so the interfaces stay nil rather than holding nil.
+	if firmwareBucket != nil {
+		apiServer.WithDevUploads(*firmwareBucket)
+		releases.images = *firmwareBucket
+	}
 
 	// grpcauth's interceptor pair is wrapped here to enforce closed-by-default
 	// authentication and read/write client (azp) authorization (leaflab/api/auth.go).
@@ -147,25 +157,52 @@ func run() error {
 	return <-done
 }
 
-// s3DevUploads presigns dev image PUTs against the firmware bucket.
-type s3DevUploads struct {
+// s3Firmware is the firmware bucket: dev image PUTs are presigned against it and
+// imported release images are copied into it.
+type s3Firmware struct {
 	client *s3.Client
 	public bool
 }
 
-func (u s3DevUploads) PresignPut(ctx context.Context, key string, ttl time.Duration) (string, error) {
+func (u s3Firmware) PresignPut(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	if u.public {
 		return u.client.PresignPublicPutURL(ctx, key, ttl)
 	}
 	return u.client.PresignPutURL(ctx, key, ttl)
 }
 
-// newDevUploadPresigner returns nil when FIRMWARE_S3_BUCKET is unset, which
-// disables RequestDevUpload rather than failing startup.
-func newDevUploadPresigner(ctx context.Context, logger *slog.Logger) (devUploadPresigner, error) {
+func (u s3Firmware) PutReleaseImage(ctx context.Context, key string, image []byte) error {
+	_, err := u.client.Upload(ctx, key, image, &s3.UploadOptions{ContentType: "application/octet-stream"})
+	return err
+}
+
+// newFirmwareRegistry returns nil, disabling release import, when the registry
+// is not configured or its auth settings are incomplete.
+func newFirmwareRegistry(logger *slog.Logger) firmwareRegistry {
+	address := os.Getenv("APP_REGISTRY_ADDRESS")
+	if address == "" {
+		logger.Warn("APP_REGISTRY_ADDRESS unset: firmware release import is disabled")
+		return nil
+	}
+	auth, err := grpcauth.NewServiceAccountDialOption(grpcauth.ClientConfig{
+		Mode:         grpcauth.AuthMode(getEnv("APP_REGISTRY_AUTH_MODE", "none")),
+		TokenURL:     os.Getenv("APP_REGISTRY_OIDC_TOKEN_URL"),
+		ClientID:     os.Getenv("APP_REGISTRY_CLIENT_ID"),
+		ClientSecret: os.Getenv("APP_REGISTRY_CLIENT_SECRET"),
+	})
+	if err != nil {
+		logger.Error("App Registry auth is misconfigured: firmware release import is disabled", "error", err)
+		return nil
+	}
+	return newAppRegistryFirmware(address, getEnv("FIRMWARE_REGISTRY_OWNER", "leaflab/sensorboard"), auth)
+}
+
+// newFirmwareBucket returns nil when FIRMWARE_S3_BUCKET is unset, which
+// disables RequestDevUpload and release import rather than failing startup.
+func newFirmwareBucket(ctx context.Context, logger *slog.Logger) (*s3Firmware, error) {
 	bucket := os.Getenv("FIRMWARE_S3_BUCKET")
 	if bucket == "" {
-		logger.Warn("FIRMWARE_S3_BUCKET unset: dev firmware uploads are disabled")
+		logger.Warn("FIRMWARE_S3_BUCKET unset: dev firmware uploads and release import are disabled")
 		return nil, nil
 	}
 	publicEndpoint := os.Getenv("FIRMWARE_S3_PUBLIC_ENDPOINT")
@@ -181,7 +218,7 @@ func newDevUploadPresigner(ctx context.Context, logger *slog.Logger) (devUploadP
 	if err != nil {
 		return nil, fmt.Errorf("s3: %w", err)
 	}
-	return s3DevUploads{client: c, public: publicEndpoint != ""}, nil
+	return &s3Firmware{client: c, public: publicEndpoint != ""}, nil
 }
 
 func getEnv(key, def string) string {

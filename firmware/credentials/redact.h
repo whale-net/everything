@@ -13,7 +13,8 @@ class Redactor {
   static constexpr size_t kMinLen = 4;
 
   // Registers a secret by pointer (must outlive the Redactor or be re-added);
-  // returns false when full. Empty or very short values are ignored.
+  // returns false when full. The buffer may be empty now and filled later;
+  // values shorter than kMinLen are not masked.
   bool Add(const char* secret);
   void Clear() { count_ = 0; }
 

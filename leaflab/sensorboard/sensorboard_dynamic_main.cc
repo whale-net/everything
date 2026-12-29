@@ -5,6 +5,7 @@
 //   - MQTT config push: queued in callback, applied from loop() (I2C-safe).
 //   - MQTT "reset" command: soft restart, config preserved.
 //   - MQTT "ota_check" command: immediate token exchange to pick up an offer.
+//   - MQTT "rotate_credential" command: replace the device credential.
 //   - MQTT "factory_reset" command: clear NVS config → restart (blank slate).
 //   - GPIO 0 (BOOT button, active-low): soft restart.
 //
@@ -122,6 +123,14 @@ void loop() {
     if (auto* session = GetDeviceSession()) {
         // An ota_check nudge fetches a token (and any offer) right away.
         if (GetPublisher().TakeOtaCheck()) session->RequestImmediateExchange();
+        if (GetPublisher().TakeRotateCredential()) {
+            // A rollback could land on firmware that cannot finish a rotation.
+            if (g_ota.pending_verify()) {
+                PW_LOG_WARN("rotate_credential ignored until the new image is confirmed");
+            } else {
+                session->RequestRotation();
+            }
+        }
         bool fresh = session->Poll(millis(), PlatformEpochSec());
         if (fresh) {
             const auto& t = session->token();

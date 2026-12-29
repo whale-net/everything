@@ -138,6 +138,12 @@ Flags: `--build N` (default: unix time), `--timeout` (default 8m), `--target`, `
 
 leaflab-api publishes `ota_check` on `leaflab/<device_id>/command` after storing the offer. That command makes the board do a credential exchange immediately, so a dev-mode board starts installing within a minute instead of waiting for its renewal.
 
+## Rotating a board's credential
+
+An operator publishes `rotate_credential` on `leaflab/<device_id>/command`. The board generates a replacement, stores it beside the current one, registers it with `POST /v1/credential/replace` and logs in with it at `/v1/token`. The first successful login makes the server refuse the old credential. Until then the board keeps the old one, and an interrupted rotation resumes after a restart. The board ignores the command while a freshly installed OTA image is still unconfirmed; send it again afterwards.
+
+To verify, watch the serial log for `Rotate: credential replaced`, then check the board keeps publishing readings. `replacement refused, keeping current credential` means the server did not accept it.
+
 ## Code Structure
 
 ```

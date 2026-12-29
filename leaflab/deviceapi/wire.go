@@ -35,7 +35,7 @@ type TokenRequest struct {
 }
 
 // TokenResponse carries the broker login. Offer is omitted unless a
-// firmware offer is queued.
+// firmware offer is queued or a release is approved.
 type TokenResponse struct {
 	Username  string         `json:"username"`
 	ClientID  string         `json:"client_id"`

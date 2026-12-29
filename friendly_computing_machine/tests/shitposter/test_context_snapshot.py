@@ -44,7 +44,8 @@ from friendly_computing_machine.src.friendly_computing_machine.temporal.shitpost
     snapshot,
 )
 
-T0 = datetime.datetime(2026, 10, 1, 12, 0, tzinfo=datetime.UTC)
+# Relative to now: a fixed date ages past the 30-day stale-lore fold.
+T0 = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=1)
 SUGGESTION_MARKER = "SUGGESTION-RAW-MARKER-7f3a"
 TABLES = [
     ShitposterPersona.__table__,

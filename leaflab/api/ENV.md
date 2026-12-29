@@ -20,6 +20,61 @@
 | `FIRMWARE_S3_ACCESS_KEY` / `FIRMWARE_S3_SECRET_KEY` | `""` | Static credentials (MinIO); else default AWS chain |
 | `GRPC_OIDC_CLIENT_ID` | `""` **This API's own** client/audience, not the UI's. `grpcauth` validates that an incoming token's `aud` includes this value, so a token minted for a different client (e.g. the leaflab UI) is rejected here unless the UI's client is configured to include this API in its access token's audience. See `libs/go/grpcauth/KEYCLOAK.md`'s audience-mapper step. |
 
+## Firmware releases (M7a)
+
+`ImportFirmwareRelease` copies one App Registry build into LeafLab;
+`WithdrawFirmwareRelease` withdraws it. The server starts without any of the
+variables below: import then fails with `FailedPrecondition` naming what is
+missing, and everything else, withdraw included, keeps working.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `APP_REGISTRY_ADDRESS` | `""` | `app-registry-api` host:port that import reads from; unset disables import. TLS follows the `GRPC_USE_TLS` family (auto on `:443`) |
+| `APP_REGISTRY_AUTH_MODE` | `none` | `none` or `oidc`, for calls to the registry |
+| `APP_REGISTRY_OIDC_TOKEN_URL` | `""` | Keycloak token endpoint; required under `oidc` |
+| `APP_REGISTRY_CLIENT_ID` / `APP_REGISTRY_CLIENT_SECRET` | `""` | LeafLab's confidential client for reading the registry. It needs no registry role, only a token the registry accepts |
+| `FIRMWARE_REGISTRY_OWNER` | `leaflab/sensorboard` | `<domain>/<app>` whose builds are imported |
+
+Imported images are copied into `FIRMWARE_S3_BUCKET` under
+`leaflab/firmware/releases/`; an unset bucket also disables import. The
+registry's download URL must be reachable from this server.
+
+The production public keys are not configuration: the build embeds them from
+`firmware/network/signing_keys.cc`, so server and firmware cannot differ. A key
+rotation needs this server rebuilt and deployed before builds signed with the
+new key are imported.
+
+A missed import is caught up by calling `ImportFirmwareRelease` again; there is
+no background polling.
+
+### Release CI identity
+
+The release workflow calls as a Keycloak service account (client credentials)
+whose token has this API's `aud` and the realm role
+`leaflab-firmware-publisher`. Give the role to no human or other client.
+`ImportFirmwareRelease` requires it; `WithdrawFirmwareRelease` accepts it or a
+LeafLab `admin`. Under `GRPC_AUTH_MODE=none` the dev identity is not a service
+account, so import is refused; withdraw works with a LeafLab `admin` grant.
+
+### Release workflow settings
+
+After App Registry records a `leaflab/sensorboard` build,
+`.github/workflows/release-firmware.yml` asks the `dev` and `prod` LeafLab
+environments to import it, using `//leaflab/firmwareimport`. An environment
+missing any setting below is skipped with a warning on the run. `<ENV>` is
+`DEV` or `PROD`.
+
+| Name | Kind | Value |
+|------|------|-------|
+| `LEAFLAB_API_ADDRESS_<ENV>` | Repo variable | `leaflab-api` gRPC host:port reachable from GitHub runners. TLS is required (the client will not send its token in plaintext) and is enabled by a `:443` address |
+| `LEAFLAB_AUTH_TOKEN_URL_<ENV>` | Repo variable | Keycloak token endpoint of that environment's realm |
+| `LEAFLAB_FIRMWARE_PUBLISHER_CLIENT_SECRET_<ENV>` | Repo secret | Secret of Keycloak client `leaflab-firmware-publisher-<dev\|prod>` |
+
+Each client is confidential with service accounts only, holds the realm role
+`leaflab-firmware-publisher`, and has an audience mapper adding that
+`leaflab-api`'s `GRPC_OIDC_CLIENT_ID` to `aud`. The environment's `leaflab-api`
+must run with `GRPC_AUTH_MODE=oidc` and have import configured (above).
+
 ## What's authenticated
 
 Every `LeafLabAPI` RPC is **closed by default**: it rejects unauthenticated

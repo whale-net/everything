@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,6 +137,10 @@ type fakeRepository struct {
 	issuedCodes     []issuedCode
 	queuedOffers    []queuedOffer
 	firmwareReports map[int64]FirmwareStatusRow
+
+	firmwareReleases map[int64]FirmwareReleaseRow
+	approvals        []FirmwareApprovalRow
+	approvalErr      error
 
 	insertedConfigs []insertedConfig
 	nextVersion     int64
@@ -318,6 +324,7 @@ func newFakeRepository() *fakeRepository {
 	return &fakeRepository{
 		users:                 map[string]int64{},
 		firmwareReports:       map[int64]FirmwareStatusRow{},
+		firmwareReleases:      map[int64]FirmwareReleaseRow{},
 		devices:               map[string]int64{},
 		owners:                map[int64]int64{},
 		admins:                map[int64]bool{},
@@ -406,6 +413,62 @@ func (f *fakeRepository) QueueDevOffer(_ context.Context, boardID, by int64, in 
 func (f *fakeRepository) GetLatestFirmwareReport(_ context.Context, boardID int64) (FirmwareStatusRow, bool, error) {
 	r, ok := f.firmwareReports[boardID]
 	return r, ok, nil
+}
+
+func (f *fakeRepository) GetFirmwareRelease(_ context.Context, releaseID int64) (FirmwareReleaseRow, bool, error) {
+	r, ok := f.firmwareReleases[releaseID]
+	return r, ok, nil
+}
+
+func (f *fakeRepository) InsertFirmwareApproval(_ context.Context, boardID, releaseID, by int64) (FirmwareApprovalRow, error) {
+	if f.approvalErr != nil {
+		return FirmwareApprovalRow{}, f.approvalErr
+	}
+	row := FirmwareApprovalRow{BoardID: boardID, ReleaseID: releaseID, ApprovedBy: by, ApprovedAt: time.Now()}
+	f.approvals = append(f.approvals, row)
+	return row, nil
+}
+
+func (f *fakeRepository) ListLatestFirmwareReports(_ context.Context, boardIDs []int64) (map[int64]FirmwareStatusRow, error) {
+	out := map[int64]FirmwareStatusRow{}
+	for _, id := range boardIDs {
+		if r, ok := f.firmwareReports[id]; ok {
+			out[id] = r
+		}
+	}
+	return out, nil
+}
+
+// An approval with no state is one InsertFirmwareApproval left pending.
+func (f *fakeRepository) ListFirmwareApprovalsInEffect(_ context.Context, boardIDs []int64) ([]FirmwareApprovalRow, error) {
+	var out []FirmwareApprovalRow
+	for _, a := range f.approvals {
+		if slices.Contains(boardIDs, a.BoardID) && (a.State == "" || a.State == "pending" || a.State == "installed") {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+// GetPendingFirmwareApproval returns the board's last recorded approval.
+func (f *fakeRepository) GetPendingFirmwareApproval(_ context.Context, boardID int64) (FirmwareApprovalRow, bool, error) {
+	for i := len(f.approvals) - 1; i >= 0; i-- {
+		if f.approvals[i].BoardID == boardID {
+			return f.approvals[i], true, nil
+		}
+	}
+	return FirmwareApprovalRow{}, false, nil
+}
+
+func (f *fakeRepository) ListPublishedFirmwareReleases(_ context.Context, hardwareTarget string) ([]FirmwareReleaseRow, error) {
+	var out []FirmwareReleaseRow
+	for _, r := range f.firmwareReleases {
+		if r.HardwareTarget == hardwareTarget && r.WithdrawnAt == nil {
+			out = append(out, r)
+		}
+	}
+	slices.SortFunc(out, func(a, b FirmwareReleaseRow) int { return cmp.Compare(b.BuildNumber, a.BuildNumber) })
+	return out, nil
 }
 
 type queuedOffer struct {

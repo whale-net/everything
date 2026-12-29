@@ -127,6 +127,9 @@ type App struct {
 	// boundCredentials lists and revokes credentials that work for one URL.
 	boundCredentials boundCredentials
 
+	// signIns lists and ends sign-ins; their access tokens are bound credentials.
+	signIns signInStore
+
 	// writes issues krill writes under a session minted for the signed-in
 	// operator (writeclient.go).
 	writes *writeClient
@@ -226,6 +229,7 @@ func NewApp(ctx context.Context, cfg config) (*App, error) {
 	app.mcpProvider = mcpProvider
 	app.credentials = credentials
 	app.boundCredentials = newBoundCredentials(ctx, pool)
+	app.signIns = newSignIns(ctx, pool)
 
 	writes, err := newWriteClient(writeClientConfig{BaseURL: cfg.APIBaseURL})
 	if err != nil {

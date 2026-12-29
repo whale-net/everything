@@ -57,6 +57,7 @@ func newTestApp(t *testing.T) *App {
 		// touches already is.
 		credentials:      &fakeCredentials{},
 		boundCredentials: authtest.NewBoundCredentialStore(),
+		signIns:          &fakeSignIns{accessIDs: map[uuid.UUID]bool{}},
 	}
 }
 

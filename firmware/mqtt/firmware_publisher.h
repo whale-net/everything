@@ -11,7 +11,8 @@
 //
 // Topics subscribed:
 //   leaflab/<device_id>/config            — DeviceConfig proto (from server)
-//   leaflab/<device_id>/command           — text command ("reset", "factory_reset", "ota_check")
+//   leaflab/<device_id>/command           — text command ("reset", "factory_reset", "ota_check",
+//                                           "rotate_credential")
 //
 // Usage:
 //   // On every transition to kReady:
@@ -71,6 +72,13 @@ class FirmwarePublisher {
     return v;
   }
 
+  // True once per "rotate_credential" command.
+  bool TakeRotateCredential() {
+    bool v = rotate_credential_pending_;
+    rotate_credential_pending_ = false;
+    return v;
+  }
+
   // Publish "offline" status. Call before executing a reset.
   void PublishOffline() { PublishStatus("offline"); }
 
@@ -97,6 +105,7 @@ class FirmwarePublisher {
 
   PendingReset pending_reset_ = PendingReset::kNone;
   bool ota_check_pending_ = false;
+  bool rotate_credential_pending_ = false;
 
   uint64_t      running_build_   = 0;
   const char*   hardware_target_ = "";

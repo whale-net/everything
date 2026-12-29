@@ -90,6 +90,25 @@ func (c *LeafLabClient) RenameBoard(ctx context.Context, boardID int64, name str
 	return resp, nil
 }
 
+// GetBoardFirmwareStatus reads an owned board's firmware report, pending
+// approval and approvable releases.
+func (c *LeafLabClient) GetBoardFirmwareStatus(ctx context.Context, boardID int64) (*leaflabapipb.GetBoardFirmwareStatusResponse, error) {
+	resp, err := c.api.GetBoardFirmwareStatus(ctx, &leaflabapipb.GetBoardFirmwareStatusRequest{BoardId: boardID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get firmware status for board %d: %w", boardID, err)
+	}
+	return resp, nil
+}
+
+// ApproveRelease approves a published release for a board the caller owns.
+func (c *LeafLabClient) ApproveRelease(ctx context.Context, boardID, releaseID int64) (*leaflabapipb.ApproveReleaseResponse, error) {
+	resp, err := c.api.ApproveRelease(ctx, &leaflabapipb.ApproveReleaseRequest{BoardId: boardID, ReleaseId: releaseID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to approve release %d for board %d: %w", releaseID, boardID, err)
+	}
+	return resp, nil
+}
+
 // CreateEnrolmentCode issues a one-time enrolment code for the caller.
 func (c *LeafLabClient) CreateEnrolmentCode(ctx context.Context) (*leaflabapipb.CreateEnrolmentCodeResponse, error) {
 	resp, err := c.api.CreateEnrolmentCode(ctx, &leaflabapipb.CreateEnrolmentCodeRequest{})

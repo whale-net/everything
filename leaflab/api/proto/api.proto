@@ -58,6 +58,21 @@ service LeafLabAPI {
   // last update result, last broker connect, login kind) for an owned board.
   rpc GetBoardFirmwareStatus(GetBoardFirmwareStatusRequest) returns (GetBoardFirmwareStatusResponse);
 
+  // Import one production build from App Registry into LeafLab's release
+  // table. The caller names only the build number; every fact and byte is read
+  // from the registry and the signed image. Callable only by the release CI
+  // identity. Importing an already-imported build succeeds and changes nothing.
+  rpc ImportFirmwareRelease(ImportFirmwareReleaseRequest) returns (ImportFirmwareReleaseResponse);
+
+  // Withdraw an imported release: it is never offered again, pending approvals
+  // are cancelled, and its build number still counts in the newer-than check.
+  // Callable by a LeafLab admin or the release CI identity.
+  rpc WithdrawFirmwareRelease(WithdrawFirmwareReleaseRequest) returns (WithdrawFirmwareReleaseResponse);
+
+  // Approve a published release for a board; the board is then offered it at
+  // its next credential exchange. Only the board's current owner may call this.
+  rpc ApproveRelease(ApproveReleaseRequest) returns (ApproveReleaseResponse);
+
   // Rename a board the calling user owns (FR3).
   rpc RenameBoard(RenameBoardRequest) returns (RenameBoardResponse);
 
@@ -231,6 +246,9 @@ message BoardWithState {
   // deliberately independent of where the board's sensors are placed.
   optional int64 recorded_region_id = 8;
   string recorded_region_name = 9;
+  // The board needs a release approved to keep working. Only ever true when
+  // owned_by_caller.
+  bool needs_firmware_approval = 10;
 }
 
 message GetBoardDetailRequest {
@@ -561,6 +579,15 @@ message GetBoardFirmwareStatusResponse {
   google.protobuf.Timestamp last_connect_at = 6;
   string login_kind = 7; // own | shared
   google.protobuf.Timestamp reported_at = 8;
+  // The release approved for this board and not yet installed; unset when none.
+  FirmwareRelease pending_release = 9;
+  // Published releases the owner can approve now (matching hardware target,
+  // newer than the anti-rollback mark), newest first.
+  repeated FirmwareRelease approvable_releases = 10;
+  // The release the board needs approved to keep working: the newest
+  // approvable one whose trust-anchor marker differs from the board's reported
+  // marker. Unset when none, or when it is already pending or installed.
+  FirmwareRelease approval_needed_release = 11;
 }
 
 message RenameBoardRequest {
@@ -741,4 +768,51 @@ message GetRegionTreeResponse {
   // (alphabetically ordered) when the request drilled into nothing, or the
   // single drilled-into region when root_region_id was non-zero.
   repeated RegionTreeNode regions = 1;
+}
+
+// -- M7a: firmware releases ---------------------------------------------------
+
+// FirmwareRelease is LeafLab's copy of one production build. It carries no
+// storage key or URL.
+message FirmwareRelease {
+  int64 release_id = 1;
+  int64 build_number = 2;
+  string hardware_target = 3;
+  string trust_anchor_marker = 4;
+  int32 signing_key_slot = 5;
+  string git_commit = 6;
+  // Size and SHA-256 of the payload after the signed header.
+  int64 payload_size_bytes = 7;
+  string payload_sha256 = 8;
+  google.protobuf.Timestamp published_at = 9;
+  // Unset while the release is published.
+  google.protobuf.Timestamp withdrawn_at = 10;
+}
+
+message ImportFirmwareReleaseRequest {
+  int64 build_number = 1;
+}
+
+message ImportFirmwareReleaseResponse {
+  FirmwareRelease release = 1;
+  // True when the build was already imported and nothing changed.
+  bool already_imported = 2;
+}
+
+message WithdrawFirmwareReleaseRequest {
+  int64 release_id = 1;
+  // Required.
+  string reason = 2;
+}
+
+message WithdrawFirmwareReleaseResponse {}
+
+message ApproveReleaseRequest {
+  int64 board_id = 1;
+  int64 release_id = 2;
+}
+
+message ApproveReleaseResponse {
+  FirmwareRelease release = 1;
+  google.protobuf.Timestamp approved_at = 2;
 }
