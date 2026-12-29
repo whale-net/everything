@@ -31,6 +31,7 @@ go_test(
         "board_detail_test.go",
         "boards_test.go",
         "dashboard_test.go",
+        "dashboard_type_picker_test.go",
         "helpers_test.go",
         "period_figures_test.go",
         "sensor_history_test.go",
