@@ -102,6 +102,53 @@ class PingQueueSignup(Base, table=True):
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
 
+class PingQueueTag(Base, table=True):
+    """A ping group tagged on a queue, referenced by surrogate id."""
+
+    __tablename__ = "ping_queue_tag"
+    __table_args__ = (
+        Index(
+            "uq_ping_queue_tag_queue_group",
+            "queue_id",
+            "ping_group_id",
+            unique=True,
+        ),
+    )
+
+    id: int = Field(default=None, nullable=False, primary_key=True)
+    queue_id: int = Field(foreign_key="ping_queue.id", index=True)
+    ping_group_id: int = Field(foreign_key="ping_group.id", index=True)
+    tagged_by_slack_user_id: str
+    tagged_at: datetime.datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+
+
+class PingQueueMention(Base, table=True):
+    """A tagged-group member recorded at publish; reached means in channel."""
+
+    __tablename__ = "ping_queue_mention"
+    __table_args__ = (
+        Index(
+            "uq_ping_queue_mention_queue_member",
+            "queue_id",
+            "slack_team_id",
+            "slack_user_id",
+            unique=True,
+        ),
+    )
+
+    id: int = Field(default=None, nullable=False, primary_key=True)
+    queue_id: int = Field(foreign_key="ping_queue.id", index=True)
+    ping_group_id: int = Field(foreign_key="ping_group.id", index=True)
+    slack_team_id: str = Field(index=True)
+    slack_user_id: str = Field(index=True)
+    reached: bool = Field(default=False)
+    created_at: datetime.datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+
+
 class PingGroupMemberBase(Base):
     ping_group_id: int = Field(foreign_key="ping_group.id", index=True)
     slack_team_id: str = Field(index=True)
