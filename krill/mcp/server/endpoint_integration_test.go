@@ -112,6 +112,8 @@ func newEndpointWorld(t *testing.T, configure ...func(*pgxpool.Config)) *endpoin
 	ts.Config.Handler = mcpobs.NewHTTPHandler(server.WithEndpoint(original, server.EndpointConfig{
 		Servers:             w.catalog.Server,
 		Credentials:         w.bound,
+		Whagent:             verifier,
+		WhagentIssuer:       whagentIssuer,
 		URLs:                urls,
 		AuthorizationServer: endpointIssuer,
 	}), "krill-mcp")
