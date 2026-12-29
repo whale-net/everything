@@ -13,6 +13,7 @@ import (
 
 	"github.com/whale-net/everything/krill/mcpurl"
 	"github.com/whale-net/everything/libs/go/auth"
+	"github.com/whale-net/everything/libs/go/whagent"
 )
 
 // endpointPath is the one endpoint that offers every krill tool, narrowed by
@@ -28,8 +29,14 @@ type EndpointConfig struct {
 	// Servers returns the server offering exactly the filter's tools.
 	Servers func(mcpurl.Filter) *mcp.Server
 
-	// Credentials verifies URL-bound tokens. Nil refuses every token.
+	// Credentials verifies URL-bound tokens. Nil refuses every opaque token.
 	Credentials auth.BoundCredentialStore
+
+	// Whagent verifies whagent-net's agent tokens. Nil refuses every JWT.
+	// WhagentIssuer is the issuer whose JWTs reach it; empty sends it every
+	// JWT, and it still accepts only its own issuer's.
+	Whagent       *whagent.Verifier
+	WhagentIssuer string
 
 	// URLs builds the URL a token must be bound to. Nil, for a server that
 	// does not know its public URL, refuses every token.
@@ -72,12 +79,17 @@ func (cfg EndpointConfig) serveMCP(w http.ResponseWriter, r *http.Request) {
 	if cfg.hasMetadata() {
 		opts.ResourceMetadataURL = cfg.publicBase() + endpointMetadataPath + writtenQuery(r)
 	}
-	guard := sdkauth.RequireBearerToken(cfg.verifier(f), opts)
-	guard(personaGated(refuseSessionID(cfg.toolsHandler(f)))).ServeHTTP(w, r)
+	h := refuseSessionID(cfg.toolsHandler(f))
+	if isWhagentShapedToken(bearerToken(r)) {
+		// An agent's persona comes from the door it used, not from a credential.
+		sdkauth.RequireBearerToken(cfg.agentVerifier(f), opts)(h).ServeHTTP(w, r)
+		return
+	}
+	sdkauth.RequireBearerToken(cfg.verifier(f), opts)(personaGated(h)).ServeHTTP(w, r)
 }
 
-// verifier accepts only a token bound to exactly f's canonical URL. There is
-// no whagent door here: a JWT is just a token the store does not know.
+// verifier accepts only an opaque token bound to exactly f's canonical URL.
+// JWTs go to agentVerifier instead.
 func (cfg EndpointConfig) verifier(f mcpurl.Filter) sdkauth.TokenVerifier {
 	if cfg.URLs == nil || cfg.Credentials == nil {
 		return func(context.Context, string, *http.Request) (*sdkauth.TokenInfo, error) {
@@ -85,6 +97,30 @@ func (cfg EndpointConfig) verifier(f mcpurl.Filter) sdkauth.TokenVerifier {
 		}
 	}
 	return auth.BoundTokenVerifier(cfg.Credentials, cfg.URLs.Canonical(f))
+}
+
+// agentVerifier accepts only a whagent-net token whose single audience names
+// f's URL, in any spelling mcpurl treats as the same.
+func (cfg EndpointConfig) agentVerifier(f mcpurl.Filter) sdkauth.TokenVerifier {
+	return func(ctx context.Context, token string, r *http.Request) (*sdkauth.TokenInfo, error) {
+		if cfg.URLs == nil || cfg.Whagent == nil {
+			return nil, errEndpointUnavailable
+		}
+		if cfg.WhagentIssuer != "" && peekIssuer(token) != cfg.WhagentIssuer {
+			return nil, errWhagentTokenInvalid
+		}
+		audience, ok := peekSoleAudience(token)
+		if !ok {
+			return nil, errWhagentTokenInvalid
+		}
+		target, err := cfg.URLs.Resolve(audience)
+		if err != nil || target.Kind != mcpurl.KindBound || target.URL != cfg.URLs.Canonical(f) {
+			return nil, errWhagentTokenInvalid
+		}
+		// Nothing above is trusted until the signature over this same
+		// audience has been verified.
+		return whagentTokenVerifier(WhagentAuthConfig{Verifier: cfg.Whagent, Audience: audience})(ctx, token, r)
+	}
 }
 
 var errEndpointUnavailable = fmt.Errorf("mcp: this server accepts no tokens at %s: %w", endpointPath, sdkauth.ErrInvalidToken)

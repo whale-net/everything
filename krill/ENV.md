@@ -160,10 +160,10 @@ layer and the auth credential store read from it).
 | Variable | Default | Description |
 |----------|---------|--------------|
 | `KRILL_MCP_ADDR` | `:8080` | Address `mcp`'s HTTP surface listens on. |
-| `KRILL_MCP_PUBLIC_URL` | — | This instance's own externally reachable URL. Passed as the RFC 9728 protected-resource `resource` value and as the audience every whagent Claim this instance verifies must carry. Leaving it unset skips serving RFC 9728 metadata (`server.ResourceMetadataConfig.enabled`). It is also the base of every URL a `/mcp` token is bound to: unset or not an absolute http(s) URL, `/mcp` refuses every token (one WARNING at boot) and the original mounts are unaffected. Changing it invalidates every bound token. |
+| `KRILL_MCP_PUBLIC_URL` | — | This instance's own externally reachable URL. Passed as the RFC 9728 protected-resource `resource` value and as the audience a whagent Claim must carry at the original mounts (at `/mcp` the audience must be the requested `/mcp` URL instead). Leaving it unset skips serving RFC 9728 metadata (`server.ResourceMetadataConfig.enabled`). It is also the base of every URL a `/mcp` token is bound to, whagent tokens included: unset or not an absolute http(s) URL, `/mcp` refuses every token (one WARNING at boot) and the original mounts are unaffected. Changing it invalidates every bound token. |
 | `KRILL_MCP_OAUTH_ISSUER` | — | The auth (human) front door's OAuth2 authorization server issuer identifier, advertised in RFC 9728 metadata's `authorization_servers`. |
-| `KRILL_MCP_WHAGENT_JWKS_URL` | — | whagent-net's own JWKS endpoint. Both this and `KRILL_MCP_WHAGENT_ISSUER` must be set to enable the agent front door (`server.WhagentAuthConfig`) -- left unset, `mcp` mounts only the auth door, mirroring `audience_score_system/mcp`'s own pre-FR12(a) fallback. |
-| `KRILL_MCP_WHAGENT_ISSUER` | — | whagent-net's own issuer identifier, verified against every whagent Claim `mcp` accepts. |
+| `KRILL_MCP_WHAGENT_JWKS_URL` | — | whagent-net's own JWKS endpoint. Both this and `KRILL_MCP_WHAGENT_ISSUER` must be set to enable the agent front door (`server.WhagentAuthConfig`) -- left unset, `mcp` mounts only the auth door, mirroring `audience_score_system/mcp`'s own pre-FR12(a) fallback, and `/mcp` refuses every whagent token. |
+| `KRILL_MCP_WHAGENT_ISSUER` | — | whagent-net's own issuer identifier, verified against every whagent Claim `mcp` accepts, at the original mounts and at `/mcp`. |
 | `KRILL_ROLE_OPERATOR` | api, mcp | `""` | Keycloak realm role (from `realm_access.roles`) that resolves to the `swarm_operator` persona. Unset means no identity is an operator. |
 | `KRILL_ROLE_READER` | api, mcp | `""` | Keycloak realm role that resolves to the `reader` persona (operator implies read). Unset means no identity is a reader. |
 | `KRILL_OIDC_ISSUER` | api | `""` | Keycloak issuer for the api's OIDC door; a JWT is verified only if its unverified `iss` equals this exactly. Needs `KRILL_OIDC_CLIENT_ID` too. |
@@ -181,7 +181,7 @@ every call (`main.go`'s `rejectingCredentialStore`) rather than failing to
 boot; the agent front door never depends on it either way.
 
 The filtered `/mcp` endpoint needs migration `040_mcp_bound_credential` in the
-same way: until it is applied, `/mcp` refuses every token, `mcp` logs one
+same way: until it is applied, `/mcp` refuses every sign-in token, `mcp` logs one
 WARNING, and the original mounts are unaffected.
 
 ## `ui` (Keycloak sign-in plus the operator nav shell)
