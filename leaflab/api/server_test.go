@@ -136,6 +136,10 @@ type fakeRepository struct {
 	queuedOffers    []queuedOffer
 	firmwareReports map[int64]FirmwareStatusRow
 
+	firmwareReleases map[int64]FirmwareReleaseRow
+	approvals        []FirmwareApprovalRow
+	approvalErr      error
+
 	insertedConfigs []insertedConfig
 	nextVersion     int64
 
@@ -318,6 +322,7 @@ func newFakeRepository() *fakeRepository {
 	return &fakeRepository{
 		users:                 map[string]int64{},
 		firmwareReports:       map[int64]FirmwareStatusRow{},
+		firmwareReleases:      map[int64]FirmwareReleaseRow{},
 		devices:               map[string]int64{},
 		owners:                map[int64]int64{},
 		admins:                map[int64]bool{},
@@ -408,12 +413,18 @@ func (f *fakeRepository) GetLatestFirmwareReport(_ context.Context, boardID int6
 	return r, ok, nil
 }
 
-func (f *fakeRepository) GetFirmwareRelease(context.Context, int64) (FirmwareReleaseRow, bool, error) {
-	return FirmwareReleaseRow{}, false, nil
+func (f *fakeRepository) GetFirmwareRelease(_ context.Context, releaseID int64) (FirmwareReleaseRow, bool, error) {
+	r, ok := f.firmwareReleases[releaseID]
+	return r, ok, nil
 }
 
-func (f *fakeRepository) InsertFirmwareApproval(context.Context, int64, int64, int64) (FirmwareApprovalRow, error) {
-	return FirmwareApprovalRow{}, nil
+func (f *fakeRepository) InsertFirmwareApproval(_ context.Context, boardID, releaseID, by int64) (FirmwareApprovalRow, error) {
+	if f.approvalErr != nil {
+		return FirmwareApprovalRow{}, f.approvalErr
+	}
+	row := FirmwareApprovalRow{BoardID: boardID, ReleaseID: releaseID, ApprovedBy: by, ApprovedAt: time.Now()}
+	f.approvals = append(f.approvals, row)
+	return row, nil
 }
 
 type queuedOffer struct {
