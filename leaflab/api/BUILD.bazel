@@ -15,6 +15,7 @@ go_library(
     name = "api_lib",
     srcs = [
         "auth.go",
+        "discovery.go",
         "export_audit.go",
         "firmware_envelope.go",
         "firmware_registry.go",

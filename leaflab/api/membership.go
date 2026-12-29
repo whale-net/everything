@@ -16,6 +16,7 @@ type SensorFilter struct {
 	RegionID   *int64
 	BoardID    *int64
 	SensorType *string
+	NameQuery  *string
 }
 
 // SensorSummaryRow is one sensor's current metadata and placement path.
@@ -27,6 +28,7 @@ type SensorSummaryRow struct {
 	SensorType          string
 	Unit                string
 	CurrentLocationPath string
+	RegionID            *int64
 }
 
 // membershipStore is the subset of *Repository methods used by dashboard

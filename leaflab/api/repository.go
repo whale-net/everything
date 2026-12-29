@@ -1530,10 +1530,12 @@ func (r *Repository) SetBoardRegion(ctx context.Context, boardID int64, regionID
 // (region + descendants) is computed by the caller over the assembled
 // tree, not here.
 type RegionTreeRow struct {
-	RegionID       int64
-	ParentRegionID *int64
-	Name           string
-	SensorCount    int64
+	RegionID         int64
+	ParentRegionID   *int64
+	Name             string
+	SensorCount      int64
+	OwnerDisplayName string
+	FullPath         string
 }
 
 // GetRegionTree returns every region of the current tree with each
