@@ -160,6 +160,24 @@ An operator publishes `rotate_credential` on `leaflab/<device_id>/command`. The 
 
 To verify, watch the serial log for `Rotate: credential replaced`, then check the board keeps publishing readings. `replacement refused, keeping current credential` means the server did not accept it.
 
+## Rotating a trusted root
+
+A board trusts exactly two TLS roots, one per slot file: `firmware/network/roots/slot_a.pem` and `slot_b.pem`. Each is a `Name: <label>` line followed by one PEM certificate. One release replaces one slot, over the air.
+
+The build fails if both slots hold the same root, or if the two PEMs exceed the firmware's 4096-byte buffer (today's pair leaves about 270 bytes spare, so replacing a root with a larger one can fail). The release workflow's `Check root rotation` job fails, before approval is asked for, unless the released commit keeps a root of both the newest build ever promoted to prod and the previous recorded build.
+
+1. Find which slot the broker and device-api certificates chain to today and **keep that one**: `openssl s_client -connect <host>:<port> -showcerts`. No check can tell this; replacing the root in use takes boards offline.
+2. Overwrite only the other slot file with the new root, and set its `Name:` line.
+3. `bazel test //firmware/network:trust_anchors_test` and `bazel build //leaflab/sensorboard:sensorboard_provenance`. The `trust_anchor_marker` in `bazel-bin/leaflab/sensorboard/sensorboard.provenance.json` must differ from the previous release's.
+4. Release `leaflab/sensorboard` as usual and promote it. Its new marker makes each board show **Needs approval to keep working**.
+5. Owners approve the release on the board page.
+6. Confirm per board: it reports the new build and the new trust-anchor marker, and keeps publishing readings.
+7. Only once every board reports the new marker, move the servers to a chain under the new root. Retire the old root in a later release by replacing its slot.
+
+To try a root locally without committing it: `bazel build //leaflab/sensorboard:sensorboard_bin --config=esp32 --//firmware/network:root_slot_b=//path/to:test_root.pem`. The release workflow only sees the committed slot files, so don't change the defaults in `firmware/network/BUILD.bazel`.
+
+---
+
 ## Code Structure
 
 ```

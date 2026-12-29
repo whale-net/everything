@@ -7,10 +7,10 @@
 namespace firmware::network {
 namespace {
 
-TEST(TrustAnchors, ExactlyTwoRootsInOrder) {
+TEST(TrustAnchors, ExactlyTwoDistinctNamedRoots) {
   const TrustAnchor* a = TrustAnchors();
-  EXPECT_STREQ(a[0].name, "ISRG Root X1");
-  EXPECT_STREQ(a[1].name, "ISRG Root YR");
+  EXPECT_STRNE(a[0].name, a[1].name);
+  EXPECT_STRNE(a[0].pem, a[1].pem);
   for (size_t i = 0; i < kTrustAnchorCount; ++i) {
     EXPECT_EQ(std::strncmp(a[i].pem, "-----BEGIN CERTIFICATE-----", 27), 0);
     EXPECT_EQ(std::strlen(a[i].pem) + 1, a[i].len);

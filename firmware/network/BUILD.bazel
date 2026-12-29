@@ -82,7 +82,30 @@ cc_test(
     ],
 )
 
-# Two compiled-in roots (ISRG Root X1 + Root YR); host-safe.
+# Trusted root slots, overridable per build, e.g.
+# --//firmware/network:root_slot_b=//some:test_root.pem
+label_flag(
+    name = "root_slot_a",
+    build_setting_default = "//firmware/network/roots:slot_a.pem",
+)
+
+label_flag(
+    name = "root_slot_b",
+    build_setting_default = "//firmware/network/roots:slot_b.pem",
+)
+
+# Two compiled-in roots, one per slot; host-safe.
+genrule(
+    name = "trust_anchors_gen",
+    srcs = [
+        ":root_slot_a",
+        ":root_slot_b",
+    ],
+    outs = ["trust_anchors.cc"],
+    cmd = "$(location //tools/firmware:root_slots) gen $(location :root_slot_a) $(location :root_slot_b) $@",
+    tools = ["//tools/firmware:root_slots"],
+)
+
 cc_library(
     name = "trust_anchors",
     srcs = ["trust_anchors.cc"],
@@ -162,5 +185,4 @@ cc_binary(
 
 exports_files([
     "signing_keys.cc",
-    "trust_anchors.cc",
 ])
