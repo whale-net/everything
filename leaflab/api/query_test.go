@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/libs/go/grpcauth"
 )
 
 // Satisfy readingQueryStore on fakeRepository so existing server_test.go tests compile unchanged.
@@ -93,6 +94,11 @@ type queryFakeRepo struct {
 	bucketsByFrom   map[int64]map[time.Time][]bucketAgg
 	queryCalls      int
 	lastBounds      []time.Time
+	userTimeZones   map[int64]string
+}
+
+func (q *queryFakeRepo) GetUserTimeZone(_ context.Context, userID int64) (string, error) {
+	return q.userTimeZones[userID], nil
 }
 
 func newQueryFakeRepo() *queryFakeRepo {
@@ -110,6 +116,7 @@ func newQueryFakeRepo() *queryFakeRepo {
 		raw:            map[int64][]ReadingPoint{},
 		buckets:        map[int64][]bucketAgg{},
 		bucketsByFrom:  map[int64]map[time.Time][]bucketAgg{},
+		userTimeZones:  map[int64]string{},
 	}
 }
 
@@ -738,38 +745,110 @@ func TestQueryReadings_MaxSeriesWithDuplicates_Succeeds(t *testing.T) {
 	assert.Len(t, resp.Series, maxSeries)
 }
 
-func TestQueryReadings_RejectsUnsupportedM8bFields(t *testing.T) {
-	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+func TestQueryReadings_PeriodValidationAndZonePrecedence(t *testing.T) {
+	base := time.Date(2026, 5, 13, 15, 30, 0, 0, time.UTC)
 	basePB := timestamppb.New(base)
 	endPB := timestamppb.New(base.Add(time.Hour))
 
-	cases := []struct {
-		name string
-		req  *pb.QueryReadingsRequest
-	}{
-		{
-			name: "period",
-			req: &pb.QueryReadingsRequest{
-				Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
-				From:   basePB,
-				To:     endPB,
-				Period: pb.CalendarPeriod_CALENDAR_PERIOD_TODAY,
-			},
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			repo := newQueryFakeRepo()
-			srv := newQueryTestServer(repo)
-			resp, err := srv.QueryReadings(context.Background(), tc.req)
-			require.Error(t, err)
-			assert.Nil(t, resp)
-			assert.Equal(t, codes.InvalidArgument, status.Code(err))
-			assert.Contains(t, err.Error(), "not yet supported")
-			assert.Equal(t, 0, repo.queryCalls, "validation must reject before querying repo")
+	t.Run("period plus from refused", func(t *testing.T) {
+		repo := newQueryFakeRepo()
+		srv := newQueryTestServer(repo)
+		resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+			Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
+			From:   basePB,
+			Period: pb.CalendarPeriod_CALENDAR_PERIOD_TODAY,
 		})
-	}
+		require.Error(t, err)
+		assert.Nil(t, resp)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err))
+		assert.Equal(t, 0, repo.queryCalls)
+	})
+
+	t.Run("period plus to refused", func(t *testing.T) {
+		repo := newQueryFakeRepo()
+		srv := newQueryTestServer(repo)
+		resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+			Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
+			To:     endPB,
+			Period: pb.CalendarPeriod_CALENDAR_PERIOD_TODAY,
+		})
+		require.Error(t, err)
+		assert.Nil(t, resp)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err))
+		assert.Equal(t, 0, repo.queryCalls)
+	})
+
+	t.Run("neither period nor from/to refused", func(t *testing.T) {
+		repo := newQueryFakeRepo()
+		srv := newQueryTestServer(repo)
+		resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+			Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
+		})
+		require.Error(t, err)
+		assert.Nil(t, resp)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err))
+		assert.Equal(t, 0, repo.queryCalls)
+	})
+
+	t.Run("zone precedence: request > saved > UTC", func(t *testing.T) {
+		repo := newQueryFakeRepo()
+		repo.sensors[1] = querySensor{SensorID: 1, BoardID: 10, Name: "temp", SensorType: "temperature", Unit: "degC"}
+		repo.users["sub-alice"] = 1
+		repo.userTimeZones[1] = "America/New_York"
+		repo.users["sub-bob"] = 2
+
+		srv := newQueryTestServer(repo)
+		srv.now = func() time.Time { return base }
+
+		nyLoc, err := time.LoadLocation("America/New_York")
+		require.NoError(t, err)
+		chiLoc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+
+		aliceCtx := grpcauth.ContextWithClaims(context.Background(), &grpcauth.Claims{Subject: "sub-alice"})
+		bobCtx := grpcauth.ContextWithClaims(context.Background(), &grpcauth.Claims{Subject: "sub-bob"})
+
+		// 1. Request zone wins over saved zone.
+		resp, err := srv.QueryReadings(aliceCtx, &pb.QueryReadingsRequest{
+			Filter:   &pb.ReadingFilter{SensorIds: []int64{1}},
+			Period:   pb.CalendarPeriod_CALENDAR_PERIOD_TODAY,
+			TimeZone: "America/Chicago",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "America/Chicago", resp.TimeZone)
+		assert.True(t, resp.From.AsTime().Equal(time.Date(2026, time.May, 13, 0, 0, 0, 0, chiLoc)))
+		assert.True(t, resp.To.AsTime().Equal(time.Date(2026, time.May, 14, 0, 0, 0, 0, chiLoc)))
+
+		// 2. Saved zone used when request omits time_zone.
+		resp, err = srv.QueryReadings(aliceCtx, &pb.QueryReadingsRequest{
+			Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
+			Period: pb.CalendarPeriod_CALENDAR_PERIOD_TODAY,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "America/New_York", resp.TimeZone)
+		assert.True(t, resp.From.AsTime().Equal(time.Date(2026, time.May, 13, 0, 0, 0, 0, nyLoc)))
+		assert.True(t, resp.To.AsTime().Equal(time.Date(2026, time.May, 14, 0, 0, 0, 0, nyLoc)))
+
+		// 3. UTC fallback when caller has no saved zone.
+		resp, err = srv.QueryReadings(bobCtx, &pb.QueryReadingsRequest{
+			Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
+			Period: pb.CalendarPeriod_CALENDAR_PERIOD_TODAY,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "UTC", resp.TimeZone)
+		assert.True(t, resp.From.AsTime().Equal(time.Date(2026, time.May, 13, 0, 0, 0, 0, time.UTC)))
+		assert.True(t, resp.To.AsTime().Equal(time.Date(2026, time.May, 14, 0, 0, 0, 0, time.UTC)))
+
+		// 4. UTC fallback when unauthenticated.
+		resp, err = srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+			Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
+			Period: pb.CalendarPeriod_CALENDAR_PERIOD_TODAY,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "UTC", resp.TimeZone)
+		assert.True(t, resp.From.AsTime().Equal(time.Date(2026, time.May, 13, 0, 0, 0, 0, time.UTC)))
+		assert.True(t, resp.To.AsTime().Equal(time.Date(2026, time.May, 14, 0, 0, 0, 0, time.UTC)))
+	})
 }
 
 func TestQueryReadings_SplitsOnUnitAndTypeChange(t *testing.T) {

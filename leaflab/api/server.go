@@ -152,6 +152,7 @@ type LeafLabAPIServer struct {
 	publisher  configPublisher
 	devUploads devUploadPresigner
 	logger     *slog.Logger
+	now        func() time.Time
 }
 
 // WithDevUploads enables RequestDevUpload. Without it the RPC returns
@@ -166,6 +167,7 @@ func NewLeafLabAPIServer(repo repositoryStore, publisher configPublisher, logger
 		repo:      repo,
 		publisher: publisher,
 		logger:    logger,
+		now:       time.Now,
 	}
 }
 
