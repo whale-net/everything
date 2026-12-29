@@ -71,8 +71,14 @@ class PingQueue(Base, table=True):
     closed_at: datetime.datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
-    # 'creator' or 'expired' once closed
+    # 'creator', 'expired', or 'full' once closed
     close_reason: str | None = Field(default=None, nullable=True)
+    # optional +N player cap; creator excluded
+    capacity: int | None = Field(default=None, nullable=True)
+    repinged_at: datetime.datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    repinged_by_slack_user_id: str | None = Field(default=None, nullable=True)
 
 
 class PingQueueSignup(Base, table=True):
