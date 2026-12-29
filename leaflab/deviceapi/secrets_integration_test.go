@@ -190,7 +190,7 @@ func TestPlantedSecretsNeverLeak(t *testing.T) {
 		require.NoError(t, crow.Scan(&c))
 		cols = append(cols, c)
 	}
-	assert.ElementsMatch(t, []string{"device_credential_id", "board_id", "credential_hash", "valid_from", "valid_to"}, cols,
+	assert.ElementsMatch(t, []string{"device_credential_id", "board_id", "credential_hash", "pending_hash", "valid_from", "valid_to"}, cols,
 		"device_credential must hold no plaintext column")
 	var n int
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM enrolment_code WHERE code_hash LIKE '%'||$1||'%' OR code_hash LIKE '%'||$2||'%'`,
