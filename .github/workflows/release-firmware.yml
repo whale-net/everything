@@ -93,10 +93,42 @@ jobs:
           [[ -n "$STORAGE_BUCKET" ]] || fail "storage_bucket is empty: set the repo variable APP_REGISTRY_FIRMWARE_BUCKET (Settings > Secrets and variables > Actions > Variables)"
           [[ -n "$CLI_ARTIFACT" ]] || fail "app_registry_cli_artifact is empty"
 
+  # A release must keep one of the TLS roots boards already trust, or boards
+  # installing it could lose the broker. Runs before anyone is asked to approve.
+  check-roots:
+    name: Check root rotation
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.git_commit }}
+      - uses: actions/download-artifact@v8
+        if: inputs.app == 'leaflab/sensorboard'
+        with:
+          name: ${{ inputs.app_registry_cli_artifact }}
+          path: release-tools-bin
+      - name: Export registry auth
+        if: inputs.app == 'leaflab/sensorboard'
+        uses: ./.github/actions/app-registry-auth
+        with:
+          address: ${{ vars.APP_REGISTRY_ADDRESS }}
+          token-url: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
+          client-id: app-registry-firmware-publisher-${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
+          client-secret: ${{ secrets.APP_REGISTRY_FIRMWARE_PUBLISHER_CLIENT_SECRET }}
+      - name: Require a root in common with the published release
+        if: inputs.app == 'leaflab/sensorboard'
+        env:
+          APP: ${{ inputs.app }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          chmod +x release-tools-bin/tools/app-registry
+          python3 -m tools.firmware.root_slots check-rotation --cli "$PWD/release-tools-bin/tools/app-registry" --app "$APP" --build "$BUILD_NUMBER"
+
   # Reported before the Environment-bound sign job starts waiting.
   report-awaiting:
     name: Report awaiting approval
-    needs: validate
+    needs: [validate, check-roots]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -116,8 +148,8 @@ jobs:
 
   sign:
     name: Sign firmware
-    needs: [validate, report-awaiting]
-    if: ${{ !cancelled() && needs.validate.result == 'success' }}
+    needs: [validate, check-roots, report-awaiting]
+    if: ${{ !cancelled() && needs.validate.result == 'success' && needs.check-roots.result == 'success' }}
     runs-on: ubuntu-latest
     environment: firmware-signing
     steps:

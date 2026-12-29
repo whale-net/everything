@@ -64,6 +64,8 @@ demo/blink/
 
 `esp32_firmware()` takes `hardware_target` (static board string compiled into the image as `FIRMWARE_HARDWARE_TARGET`; never derived from a Bazel label) and `build_number` (compiled in as `FIRMWARE_BUILD_NUMBER`). It also emits `{name}_provenance` -> `{name}.provenance.json` with `hardware_target`, `build_number`, `trust_anchor_marker` (opaque, deterministic hash of the compiled-in CA and signing-key slots) and `key_slots`. CI reads it; no signing happens in Bazel.
 
+The trusted TLS roots are two slot files, `firmware/network/roots/slot_{a,b}.pem`; `root_slots.py` generates `trust_anchors.cc` from them. Rotation: [sensorboard README](../../leaflab/sensorboard/README.md#rotating-a-trusted-root).
+
 ```bash
 bazel build //leaflab/sensorboard:sensorboard_provenance
 cat bazel-bin/leaflab/sensorboard/sensorboard.provenance.json
