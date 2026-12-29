@@ -359,7 +359,8 @@ func testSignInContract(t *testing.T, h signInHarness) {
 		h.only(t, "lapse")
 		h.advance(t, 30*day+time.Second)
 		assert.Empty(t, h.list(t, "lapse"))
-		h.assertEnded(t, r0, r1, r2)
+		// The current token first: presenting an old one late could end it.
+		h.assertEnded(t, r2, r1, r0)
 	})
 
 	t.Run("only the owner can revoke", func(t *testing.T) {
