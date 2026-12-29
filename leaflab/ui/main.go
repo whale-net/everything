@@ -327,6 +327,8 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/tokens", app.auth.RequireAuthFunc(app.handleAPITokens))
 	mux.HandleFunc("POST /tokens", app.auth.RequireAuthFunc(app.handleCreateAPIToken))
 	mux.HandleFunc("POST /tokens/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeAPIToken))
+	mux.HandleFunc("/settings", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSettings)))
+	mux.HandleFunc("POST /settings/time-zone", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetUserTimeZone)))
 	mux.HandleFunc("/regions", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRegions)))
 	mux.HandleFunc("/regions/{region_id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRegionDetail)))
 	mux.HandleFunc("POST /regions/create", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateRegion)))

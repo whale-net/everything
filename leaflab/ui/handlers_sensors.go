@@ -40,7 +40,39 @@ func presetRange(preset string, now time.Time) (from, to time.Time, ok bool) {
 	return now.Add(-d), now, true
 }
 
-func parseHistoryRange(query url.Values, now time.Time, allowDefault bool) (from, to time.Time, errMsg string) {
+func (app *App) userTimeZone(ctx context.Context) (string, *time.Location) {
+	resp, err := app.api.GetUserSettings(ctx)
+	if err != nil {
+		if !isUnauthenticatedErr(err) {
+			app.log().Warn("GetUserSettings failed; defaulting to UTC", "err", err)
+		}
+		return "UTC", time.UTC
+	}
+	tz := resp.GetTimeZone()
+	if tz == "" {
+		return "UTC", time.UTC
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		app.log().Warn("invalid saved time zone; defaulting to UTC", "time_zone", tz, "err", err)
+		return "UTC", time.UTC
+	}
+	return tz, loc
+}
+
+func parseHistoryBound(raw string, loc *time.Location) (time.Time, error) {
+	if unix, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		return time.Unix(unix, 0).UTC(), nil
+	}
+	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04"} {
+		if t, err := time.ParseInLocation(layout, raw, loc); err == nil {
+			return t.UTC(), nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("invalid timestamp %q", raw)
+}
+
+func parseHistoryRange(query url.Values, now time.Time, loc *time.Location, allowDefault bool) (from, to time.Time, errMsg string) {
 	if preset := query.Get("preset"); preset != "" {
 		var ok bool
 		from, to, ok = presetRange(preset, now)
@@ -52,18 +84,22 @@ func parseHistoryRange(query url.Values, now time.Time, allowDefault bool) (from
 	fromStr := query.Get("from")
 	toStr := query.Get("to")
 	if fromStr != "" || toStr != "" {
-		fromUnix, fromErr := strconv.ParseInt(fromStr, 10, 64)
-		toUnix, toErr := strconv.ParseInt(toStr, 10, 64)
-		if fromErr != nil || toErr != nil {
-			return time.Time{}, time.Time{}, "from and to (unix seconds) query params are required"
+		if loc == nil {
+			loc = time.UTC
 		}
-		return time.Unix(fromUnix, 0).UTC(), time.Unix(toUnix, 0).UTC(), ""
+		var fromErr, toErr error
+		from, fromErr = parseHistoryBound(fromStr, loc)
+		to, toErr = parseHistoryBound(toStr, loc)
+		if fromErr != nil || toErr != nil {
+			return time.Time{}, time.Time{}, "from and to (unix seconds or local datetime) query params are required"
+		}
+		return from, to, ""
 	}
 	if allowDefault {
 		from, to, _ = presetRange(defaultHistoryPreset, now)
 		return from, to, ""
 	}
-	return time.Time{}, time.Time{}, "either preset or from/to (unix seconds) query params are required"
+	return time.Time{}, time.Time{}, "either preset or from/to (unix seconds or local datetime) query params are required"
 }
 
 func parseIDList(values []string, exclude int64) []int64 {
@@ -459,7 +495,8 @@ func (app *App) handleSensorHistory(w http.ResponseWriter, r *http.Request) {
 	overlaySensorIDs := parseIDList(query["overlay_sensor"], sensorID)
 	overlayRegionIDs := parseIDList(query["overlay_region"], 0)
 
-	from, to, rangeErr := parseHistoryRange(query, time.Now().UTC(), true)
+	userTZ, userLoc := app.userTimeZone(r.Context())
+	from, to, rangeErr := parseHistoryRange(query, time.Now().UTC(), userLoc, true)
 	if rangeErr != "" {
 		http.Error(w, rangeErr, http.StatusBadRequest)
 		return
@@ -504,6 +541,9 @@ func (app *App) handleSensorHistory(w http.ResponseWriter, r *http.Request) {
 
 	var overlays pages.SensorHistoryOverlays
 	if err == nil {
+		if mainResp.GetTimeZone() == "" {
+			chartData.TimeZone = userTZ
+		}
 		overlays = app.loadOverlayPicker(r.Context(), sensorID, mainResp, from, to, overlaySensorIDs, overlayRegionIDs, allRegions)
 	}
 
@@ -530,8 +570,9 @@ func (app *App) handleSensorHistoryData(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	_, userLoc := app.userTimeZone(r.Context())
 	query := r.URL.Query()
-	from, to, rangeErr := parseHistoryRange(query, time.Now().UTC(), false)
+	from, to, rangeErr := parseHistoryRange(query, time.Now().UTC(), userLoc, false)
 	if rangeErr != "" {
 		http.Error(w, rangeErr, http.StatusBadRequest)
 		return

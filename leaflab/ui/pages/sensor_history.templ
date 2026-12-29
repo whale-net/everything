@@ -25,11 +25,24 @@ type SensorHistoryOverlays struct {
 	SelectedRegions []OverlayOption
 }
 
-func formatUTCDateTimeInput(unix int64) string {
+func displayTimeZone(tzName string) string {
+	if tzName == "" {
+		return "UTC"
+	}
+	return tzName
+}
+
+func formatDateTimeInput(unix int64, tzName string) string {
 	if unix <= 0 {
 		return ""
 	}
-	return time.Unix(unix, 0).UTC().Format("2006-01-02T15:04:05")
+	loc := time.UTC
+	if tzName != "" {
+		if l, err := time.LoadLocation(tzName); err == nil {
+			loc = l
+		}
+	}
+	return time.Unix(unix, 0).In(loc).Format("2006-01-02T15:04:05")
 }
 
 func overlayRemoveURL(basePath string, baseQuery url.Values, param string, removeID int64) string {
@@ -83,7 +96,7 @@ templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, 
 				<span>Failed to load reading history from leaflab-api: { loadErr.Error() }</span>
 			</div>
 		} else {
-			<div id={ fmt.Sprintf("sensor-history-controls-%d", sensorID) } data-chart-id={ fmt.Sprintf("sensor-history-chart-%d", sensorID) } class="flex flex-col gap-3 mb-4">
+			<div id={ fmt.Sprintf("sensor-history-controls-%d", sensorID) } data-chart-id={ fmt.Sprintf("sensor-history-chart-%d", sensorID) } data-timezone={ displayTimeZone(chartData.TimeZone) } class="flex flex-col gap-3 mb-4">
 				<div class="flex flex-wrap items-end gap-3">
 					<div class="flex flex-wrap items-center gap-2">
 						<span class="text-sm font-medium text-base-content/70">Range:</span>
@@ -94,12 +107,12 @@ templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, 
 					</div>
 					<form class="sensor-history-range-form flex flex-wrap items-end gap-2">
 						<label class="form-control">
-							<span class="label-text text-xs">Start (UTC)</span>
-							<input type="datetime-local" step="1" name="from" class="input input-bordered input-sm sensor-history-from" value={ formatUTCDateTimeInput(chartData.From) } required/>
+							<span class="label-text text-xs">Start ({ displayTimeZone(chartData.TimeZone) })</span>
+							<input type="datetime-local" step="1" name="from" class="input input-bordered input-sm sensor-history-from" value={ formatDateTimeInput(chartData.From, chartData.TimeZone) } required/>
 						</label>
 						<label class="form-control">
-							<span class="label-text text-xs">End (UTC)</span>
-							<input type="datetime-local" step="1" name="to" class="input input-bordered input-sm sensor-history-to" value={ formatUTCDateTimeInput(chartData.To) } required/>
+							<span class="label-text text-xs">End ({ displayTimeZone(chartData.TimeZone) })</span>
+							<input type="datetime-local" step="1" name="to" class="input input-bordered input-sm sensor-history-to" value={ formatDateTimeInput(chartData.To, chartData.TimeZone) } required/>
 						</label>
 						<button type="submit" class="btn btn-sm btn-primary">Apply</button>
 					</form>
@@ -155,14 +168,25 @@ templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, 
 					const overlayForm = controls.querySelector('.sensor-history-overlay-form');
 					const overlaySelect = controls.querySelector('.sensor-history-overlay-select');
 
-					function parseUTCInput(value) {
-						if (!value) return NaN;
-						const normalized = value.length === 16 ? value + ':00Z' : (value.endsWith('Z') ? value : value + 'Z');
-						const ms = Date.parse(normalized);
-						return isNaN(ms) ? NaN : Math.floor(ms / 1000);
-					}
-					function formatUTCInput(unixSeconds) {
-						return new Date(unixSeconds * 1000).toISOString().slice(0, 19);
+					const timeZone = controls.getAttribute('data-timezone') || 'UTC';
+					function formatZoneInput(unixSeconds) {
+						try {
+							const parts = new Intl.DateTimeFormat('en-CA', {
+								timeZone: timeZone,
+								year: 'numeric',
+								month: '2-digit',
+								day: '2-digit',
+								hour: '2-digit',
+								minute: '2-digit',
+								second: '2-digit',
+								hourCycle: 'h23'
+							}).formatToParts(new Date(unixSeconds * 1000));
+							const m = {};
+							parts.forEach(function(p) { m[p.type] = p.value; });
+							return m.year + '-' + m.month + '-' + m.day + 'T' + m.hour + ':' + m.minute + ':' + m.second;
+						} catch (_) {
+							return new Date(unixSeconds * 1000).toISOString().slice(0, 19);
+						}
 					}
 					function overlayQueryString() {
 						const url = new URL(window.location.href);
@@ -202,9 +226,9 @@ templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, 
 					if (form) {
 						form.addEventListener('submit', function(e) {
 							e.preventDefault();
-							const from = parseUTCInput(fromInput.value);
-							const to = parseUTCInput(toInput.value);
-							if (isNaN(from) || isNaN(to)) return;
+							const from = fromInput.value;
+							const to = toInput.value;
+							if (!from || !to) return;
 							updateURLRange(from, to);
 							chart.refresh(withOverlays('from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to)));
 						});
@@ -232,8 +256,8 @@ templ SensorHistory(data components.LayoutData, boardID int64, deviceID string, 
 						const from = e.detail && e.detail.from;
 						const to = e.detail && e.detail.to;
 						if (typeof from !== 'number' || typeof to !== 'number') return;
-						if (fromInput) fromInput.value = formatUTCInput(from);
-						if (toInput) toInput.value = formatUTCInput(to);
+						if (fromInput) fromInput.value = formatZoneInput(from);
+						if (toInput) toInput.value = formatZoneInput(to);
 						updateURLRange(from, to);
 						chart.refresh(withOverlays('from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to)));
 					});

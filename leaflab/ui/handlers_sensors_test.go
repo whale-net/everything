@@ -412,6 +412,10 @@ func (f *overlayFakeAPIClient) GetRegionTree(ctx context.Context, in *leaflabapi
 	return &leaflabapipb.GetRegionTreeResponse{}, nil
 }
 
+func (f *overlayFakeAPIClient) GetUserSettings(ctx context.Context, in *leaflabapipb.GetUserSettingsRequest, opts ...grpc.CallOption) (*leaflabapipb.GetUserSettingsResponse, error) {
+	return &leaflabapipb.GetUserSettingsResponse{}, nil
+}
+
 func TestHandleSensorHistory_OverlayRequestShapesAndPicker(t *testing.T) {
 	from := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 2, 2, 0, 0, 0, 0, time.UTC)
@@ -653,5 +657,73 @@ func TestHandleSensorHistoryData_TooManySeriesShowsAPIMessage(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "too many distinct sensor_ids: 11 exceeds limit 10") {
 		t.Errorf("expected API refusal message in body, got %q", rec.Body.String())
+	}
+}
+
+func TestHandleSensorHistory_RangeInputParsedInSavedTimeZoneDST(t *testing.T) {
+	// July in America/New_York is EDT (UTC-4), January is EST (UTC-5).
+	fake := &fakeLeafLabAPIClient{
+		userSettingsResp: &leaflabapipb.GetUserSettingsResponse{TimeZone: "America/New_York"},
+		queryReadingsResp: &leaflabapipb.QueryReadingsResponse{
+			TimeZone: "America/New_York",
+		},
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	rec := httptest.NewRecorder()
+	app.handleSensorHistory(rec, newSensorHistoryRequest("7", "from=2026-01-15T12:00:00&to=2026-07-15T12:00:00"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	if len(fake.queryReadingsReqs) != 1 {
+		t.Fatalf("QueryReadings calls = %d, want 1", len(fake.queryReadingsReqs))
+	}
+	got := fake.queryReadingsReqs[0]
+	wantFrom := time.Date(2026, 1, 15, 17, 0, 0, 0, time.UTC) // EST: +5h
+	wantTo := time.Date(2026, 7, 15, 16, 0, 0, 0, time.UTC)   // EDT: +4h
+	if !got.GetFrom().AsTime().Equal(wantFrom) {
+		t.Errorf("from = %v, want %v (EST UTC-5)", got.GetFrom().AsTime(), wantFrom)
+	}
+	if !got.GetTo().AsTime().Equal(wantTo) {
+		t.Errorf("to = %v, want %v (EDT UTC-4)", got.GetTo().AsTime(), wantTo)
+	}
+	if got.GetTimeZone() != "" {
+		t.Errorf("time_zone = %q, want empty", got.GetTimeZone())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"Start (America/New_York)", "End (America/New_York)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in rendered page", want)
+		}
+	}
+}
+
+func TestHandleSensorHistoryData_RangeInputParsedInSavedTimeZoneDST(t *testing.T) {
+	fake := &fakeLeafLabAPIClient{
+		userSettingsResp: &leaflabapipb.GetUserSettingsResponse{TimeZone: "America/New_York"},
+		queryReadingsResp: &leaflabapipb.QueryReadingsResponse{
+			TimeZone: "America/New_York",
+		},
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	rec := httptest.NewRecorder()
+	app.handleSensorHistoryData(rec, newSensorHistoryDataRequest("7", "from=2026-07-15T08:30:00&to=2026-07-15T09:30:00"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	got := fake.queryReadingsReqs[0]
+	wantFrom := time.Date(2026, 7, 15, 12, 30, 0, 0, time.UTC) // EDT: +4h
+	wantTo := time.Date(2026, 7, 15, 13, 30, 0, 0, time.UTC)   // EDT: +4h
+	if !got.GetFrom().AsTime().Equal(wantFrom) {
+		t.Errorf("from = %v, want %v", got.GetFrom().AsTime(), wantFrom)
+	}
+	if !got.GetTo().AsTime().Equal(wantTo) {
+		t.Errorf("to = %v, want %v", got.GetTo().AsTime(), wantTo)
+	}
+	if got.GetTimeZone() != "" {
+		t.Errorf("time_zone = %q, want empty", got.GetTimeZone())
 	}
 }
