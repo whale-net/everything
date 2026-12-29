@@ -23,7 +23,7 @@ const (
 func (app *App) handleCreateEnrolmentCode(w http.ResponseWriter, r *http.Request) {
 	resp, err := app.api.CreateEnrolmentCode(r.Context())
 	if err != nil {
-		if app.redirectIfUnauthenticated(w, r, err) {
+		if app.redirectToLoginOnUnauthenticated(w, r, err) {
 			return
 		}
 		app.log().Info("create enrolment code failed", "code", status.Code(err).String())
@@ -46,7 +46,7 @@ func (app *App) handleCreateRepairCode(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := app.api.CreateRepairCode(r.Context(), boardID)
 	if err != nil {
-		if app.redirectIfUnauthenticated(w, r, err) {
+		if app.redirectToLoginOnUnauthenticated(w, r, err) {
 			return
 		}
 		app.log().Info("create re-pair code refused or failed", "board_id", boardID, "code", status.Code(err).String())
@@ -62,22 +62,6 @@ func (app *App) handleCreateRepairCode(w http.ResponseWriter, r *http.Request) {
 	}
 	app.log().Info("re-pair code issued", "board_id", boardID)
 	renderCodePanel(w, r, pages.CodePanel(repairPanelID, postURL, "Create another code", resp.GetCode(), formatExpiry(resp.GetExpiresAt().AsTime()), ""))
-}
-
-// redirectIfUnauthenticated sends an unauthenticated caller through the
-// login flow and reports whether it did.
-func (app *App) redirectIfUnauthenticated(w http.ResponseWriter, r *http.Request, err error) bool {
-	if status.Code(err) != codes.Unauthenticated {
-		return false
-	}
-	loginURL := fmt.Sprintf("/auth/login?next=%s", r.URL.RequestURI())
-	if r.Header.Get("HX-Request") == "true" {
-		w.Header().Set("HX-Redirect", loginURL)
-		w.WriteHeader(http.StatusUnauthorized)
-		return true
-	}
-	http.Redirect(w, r, loginURL, http.StatusSeeOther)
-	return true
 }
 
 // renderCodePanel writes the panel fragment, uncacheable since it may carry

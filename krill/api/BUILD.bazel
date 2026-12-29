@@ -37,6 +37,7 @@ go_test(
     srcs = [
         "config_test.go",
         "routes_auth_test.go",
+        "routes_whagent_test.go",
     ],
     data = ["routes.go"],
     embed = [":api_lib"],
@@ -47,6 +48,7 @@ go_test(
         "//libs/go/auth",
         "//libs/go/auth/authtest",
         "//libs/go/grpcauth",
+        "//libs/go/whagent",
         "@com_github_jackc_pgx_v5//pgxpool",
         "@com_github_stretchr_testify//require",
     ],

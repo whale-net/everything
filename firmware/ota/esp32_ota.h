@@ -10,8 +10,9 @@ namespace firmware::ota {
 
 class Esp32Ota {
  public:
-  // `hardware_target` is the board's compiled-in static target name.
-  explicit Esp32Ota(const char* hardware_target) : target_(hardware_target) {}
+  // Both are compiled into the image.
+  Esp32Ota(const char* hardware_target, uint32_t running_build)
+      : target_(hardware_target), running_build_(running_build) {}
 
   // Call once from setup(); detects whether this boot is a pending-verify
   // image and starts the 5-minute window.
@@ -31,6 +32,7 @@ class Esp32Ota {
 
  private:
   const char* target_;
+  uint32_t running_build_;
   bool pending_ = false;
   bool clock_ = false, token_ = false, broker_ = false;
   uint32_t boot_ms_ = 0;

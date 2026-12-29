@@ -125,6 +125,12 @@ service LeafLabAPI {
 
   // Set or clear the calling user's persisted time zone.
   rpc SetUserTimeZone(SetUserTimeZoneRequest) returns (SetUserTimeZoneResponse);
+
+  // List distinct sensor type names known to the system.
+  rpc ListSensorTypes(ListSensorTypesRequest) returns (ListSensorTypesResponse);
+
+  // List sensors currently matching the optional region, board, or type filter.
+  rpc ListSensors(ListSensorsRequest) returns (ListSensorsResponse);
 }
 
 // ReportingState classifies a board or sensor by recency of its most recent
@@ -376,6 +382,10 @@ message QueryReadingsRequest {
   bool whole_period = 8;
   // Calendar-aligned period; weeks start Monday.
   CalendarPeriod period = 9;
+  // Maximum series per page; 0 means unpaged.
+  uint32 page_size = 10;
+  // Opaque cursor for subsequent pages.
+  string page_token = 11;
 }
 
 // SeriesPoint is one plotted point. A raw reading has average = min = max =
@@ -415,6 +425,12 @@ message ReadingSeries {
   google.protobuf.Duration gap_threshold = 7;
   // Readings in the range marked invalid and left out of this series.
   uint32 excluded_invalid_count = 8;
+  // Display name of the sensor.
+  string sensor_name = 9;
+  // Display name of the board carrying the sensor.
+  string board_name = 10;
+  // Distinct reading-time location paths where plotted readings were taken; empty if unplaced.
+  repeated string location_paths = 11;
 }
 
 // QueryReadingsResponse echoes the coverage actually used for the series.
@@ -434,6 +450,36 @@ message QueryReadingsResponse {
   bool placement_inferred = 7;
   // True when requested averaging kept incompatible series separate.
   bool kept_apart = 8;
+  // Opaque cursor for the next page; empty when no further pages exist.
+  string next_page_token = 9;
+  // Total series matching the filter before paging.
+  uint32 total_series_count = 10;
+}
+
+message ListSensorTypesRequest {}
+
+message ListSensorTypesResponse {
+  repeated string sensor_types = 1;
+}
+
+message ListSensorsRequest {
+  optional int64 region_id = 1;
+  optional int64 board_id = 2;
+  optional string sensor_type = 3;
+}
+
+message ListSensorsResponse {
+  repeated SensorSummary sensors = 1;
+}
+
+message SensorSummary {
+  int64 sensor_id = 1;
+  string sensor_name = 2;
+  int64 board_id = 3;
+  string board_name = 4;
+  string sensor_type = 5;
+  string unit = 6;
+  string current_location_path = 7;
 }
 
 message GetUserSettingsRequest {}

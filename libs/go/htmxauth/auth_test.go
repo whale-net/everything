@@ -358,6 +358,38 @@ func (s *stubSessionStore) VerifyOAuthState(r *http.Request, state string) (bool
 }
 func (s *stubSessionStore) GetNextURL(w http.ResponseWriter, r *http.Request) string { return "/" }
 
+func TestRequireAuth_Unauthenticated_PreservesRequestURIAndEscapes(t *testing.T) {
+	auth := &Authenticator{
+		config:   Config{Mode: AuthModeOIDC},
+		sessions: &stubSessionStoreWithUserErr{err: fmt.Errorf("not authenticated")},
+	}
+
+	called := false
+	handler := auth.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+	}))
+
+	req := httptest.NewRequest("GET", "/regions/1/dashboard?from=2026-01-01T00:00:00Z&to=2026-01-08T00:00:00Z", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	assert.False(t, called, "next handler must not be invoked when unauthenticated")
+	assert.Equal(t, http.StatusSeeOther, w.Code)
+	assert.Equal(t,
+		"/auth/login?next=%2Fregions%2F1%2Fdashboard%3Ffrom%3D2026-01-01T00%3A00%3A00Z%26to%3D2026-01-08T00%3A00%3A00Z",
+		w.Header().Get("Location"),
+	)
+}
+
+type stubSessionStoreWithUserErr struct {
+	stubSessionStore
+	err error
+}
+
+func (s *stubSessionStoreWithUserErr) GetUserInfo(r *http.Request) (*UserInfo, error) {
+	return nil, s.err
+}
+
 func TestWithAccessToken_AuthModeNone_PassesThroughWithDevToken(t *testing.T) {
 	auth, err := NewAuthenticator(nil, Config{Mode: AuthModeNone, SessionSecret: "test-secret"})
 	require.NoError(t, err)

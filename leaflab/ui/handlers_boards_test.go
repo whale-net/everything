@@ -317,7 +317,7 @@ func TestHandleBoards_Unauthenticated_RedirectsToLogin(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want %d (redirect)", rec.Code, http.StatusSeeOther)
 	}
-	if got, want := rec.Header().Get("Location"), "/auth/login?next=/boards"; got != want {
+	if got, want := rec.Header().Get("Location"), "/auth/login?next=%2Fboards"; got != want {
 		t.Errorf("Location = %q, want %q", got, want)
 	}
 }
@@ -339,7 +339,7 @@ func TestHandleBoards_Unauthenticated_HXRequest_SetsHXRedirectHeader(t *testing.
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
 	}
-	if got, want := rec.Header().Get("HX-Redirect"), "/auth/login?next=/boards"; got != want {
+	if got, want := rec.Header().Get("HX-Redirect"), "/auth/login?next=%2Fboards"; got != want {
 		t.Errorf("HX-Redirect = %q, want %q", got, want)
 	}
 }
@@ -470,7 +470,7 @@ func TestHandleBoardDetail_Unauthenticated_RedirectsToLogin(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want %d (redirect)", rec.Code, http.StatusSeeOther)
 	}
-	if got, want := rec.Header().Get("Location"), "/auth/login?next=/boards/7"; got != want {
+	if got, want := rec.Header().Get("Location"), "/auth/login?next=%2Fboards%2F7"; got != want {
 		t.Errorf("Location = %q, want %q", got, want)
 	}
 }
