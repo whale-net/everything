@@ -22,6 +22,24 @@ const TableName = "leaflab_api_token"
 // so handlers can tell it apart from a Keycloak JWT.
 const Issuer = "leaflab-api-token"
 
+// Origin values persisted in the leaflab_api_token.origin column (migration 028).
+const (
+	OriginSignIn    = auth.OriginSignIn
+	OriginNamed     = auth.OriginNamed
+	OriginSelfServe = auth.OriginSelfServe
+)
+
+// ErrWrongOrigin is returned by VerifyWithOrigin when a verified credential's
+// origin is missing, empty, or not in the caller's allowedOrigins list.
+var ErrWrongOrigin = errors.New("apitoken: credential origin not allowed")
+
+// VerifyWithOrigin verifies raw via store and checks that the credential's
+// origin is present and listed in allowedOrigins. Missing, empty, or
+// non-matching origins are refused with ErrWrongOrigin.
+func VerifyWithOrigin(ctx context.Context, store auth.CredentialStore, raw string, allowedOrigins []string) (identity string, cred auth.Credential, err error) {
+	return "", auth.Credential{}, errors.New("apitoken: VerifyWithOrigin not implemented")
+}
+
 // NewStore returns the named-credential store over TableName. It fails at
 // construction if the migration has not been applied.
 func NewStore(ctx context.Context, pool *pgxpool.Pool) (auth.NamedCredentialStore, error) {

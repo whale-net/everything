@@ -7,6 +7,7 @@ go_library(
         "dashboards.go",
         "grpc_client.go",
         "handlers_admin.go",
+        "handlers_agent_credentials.go",
         "handlers_apitokens.go",
         "handlers_auth.go",
         "handlers_boards.go",
