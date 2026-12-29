@@ -529,6 +529,16 @@ func TestQueryReadings_Validation_InvalidArgument(t *testing.T) {
 				BucketWidth: durationpb.New(time.Minute),
 			},
 		},
+		{
+			name: "whole_period combined with bucket_width",
+			req: &pb.QueryReadingsRequest{
+				Filter:      &pb.ReadingFilter{SensorIds: []int64{1}},
+				From:        basePB,
+				To:          endPB,
+				WholePeriod: true,
+				BucketWidth: durationpb.New(time.Hour),
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -738,24 +748,6 @@ func TestQueryReadings_RejectsUnsupportedM8bFields(t *testing.T) {
 		req  *pb.QueryReadingsRequest
 	}{
 		{
-			name: "grouping average",
-			req: &pb.QueryReadingsRequest{
-				Filter:   &pb.ReadingFilter{SensorIds: []int64{1}},
-				From:     basePB,
-				To:       endPB,
-				Grouping: pb.Grouping_GROUPING_AVERAGE,
-			},
-		},
-		{
-			name: "whole_period",
-			req: &pb.QueryReadingsRequest{
-				Filter:      &pb.ReadingFilter{SensorIds: []int64{1}},
-				From:        basePB,
-				To:          endPB,
-				WholePeriod: true,
-			},
-		},
-		{
 			name: "period",
 			req: &pb.QueryReadingsRequest{
 				Filter: &pb.ReadingFilter{SensorIds: []int64{1}},
@@ -911,7 +903,6 @@ func TestQueryReadings_MaxSeriesAppliesAfterSplit(t *testing.T) {
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 	assert.Contains(t, err.Error(), "too many series")
 }
-
 func TestQueryReadings_EmptySensorUsesCurrentTypeAndUnit(t *testing.T) {
 	repo := newQueryFakeRepo()
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -1048,4 +1039,152 @@ func TestQueryReadings_MaxSeriesRefusesFilteredOverflow(t *testing.T) {
 	assert.Nil(t, resp)
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 	assert.Contains(t, err.Error(), "too many series")
+}
+
+func TestQueryReadings_GroupingAverage_EqualWeightPerSensorAndExtremes(t *testing.T) {
+	from := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(2 * time.Hour)
+
+	repo := newQueryFakeRepo()
+	repo.sensors[1] = querySensor{SensorID: 1, BoardID: 10, Name: "fast-sensor", SensorType: "temperature", Unit: "C"}
+	repo.sensors[2] = querySensor{SensorID: 2, BoardID: 11, Name: "slow-sensor", SensorType: "temperature", Unit: "degC"}
+
+	minT := from.Add(5 * time.Minute)
+	maxT := from.Add(12 * time.Minute)
+	// Bucket 0: sensor 1 has 100 readings averaging 10.0; sensor 2 has 1 reading of 20.0.
+	// Equal weight per sensor => (10.0 + 20.0) / 2 = 15.0 (NOT (1000+20)/101).
+	repo.buckets[1] = []bucketAgg{
+		{Index: 0, Avg: 10.0, Min: 8.0, MinTime: minT, Max: 12.0, MaxTime: from.Add(6 * time.Minute), Count: 100},
+	}
+	repo.buckets[2] = []bucketAgg{
+		{Index: 0, Avg: 20.0, Min: 20.0, MinTime: maxT, Max: 20.0, MaxTime: maxT, Count: 1},
+	}
+	repo.invalidCounts[1] = 2
+	repo.invalidCounts[2] = 1
+
+	srv := newQueryTestServer(repo)
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter:   &pb.ReadingFilter{SensorIds: []int64{1, 2}},
+		From:     timestamppb.New(from),
+		To:       timestamppb.New(to),
+		Grouping: pb.Grouping_GROUPING_AVERAGE,
+	})
+	require.NoError(t, err)
+	// Always bucketed even though raw would fit max_points.
+	require.NotNil(t, resp.BucketWidth)
+	assert.False(t, resp.KeptApart)
+	assert.Equal(t, uint32(3), resp.ExcludedInvalidCount)
+
+	require.Len(t, resp.Series, 1)
+	s := resp.Series[0]
+	assert.Equal(t, "temperature average (degC)", s.Label)
+	assert.Equal(t, int64(0), s.SensorId)
+	assert.Equal(t, int64(0), s.BoardId)
+	assert.Equal(t, "temperature", s.SensorType)
+	assert.Equal(t, "degC", s.Unit)
+	assert.Equal(t, uint32(3), s.ExcludedInvalidCount)
+
+	require.Len(t, s.Points, 1)
+	pt := s.Points[0]
+	assert.InDelta(t, 15.0, pt.Average, 1e-9)
+	assert.Equal(t, 8.0, pt.Min)
+	assert.True(t, pt.MinTime.AsTime().Equal(minT))
+	assert.Equal(t, int64(1), pt.MinSensorId)
+	assert.Equal(t, "fast-sensor", pt.MinSensorLabel)
+	assert.Equal(t, 20.0, pt.Max)
+	assert.True(t, pt.MaxTime.AsTime().Equal(maxT))
+	assert.Equal(t, int64(2), pt.MaxSensorId)
+	assert.Equal(t, "slow-sensor", pt.MaxSensorLabel)
+	assert.Equal(t, uint32(101), pt.Count)
+	assert.Equal(t, uint32(2), pt.SensorCount)
+}
+
+func TestQueryReadings_GroupingAverage_IncompatibleAndUnknownUnitsKeptApart(t *testing.T) {
+	from := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+
+	repo := newQueryFakeRepo()
+	repo.sensors[1] = querySensor{SensorID: 1, BoardID: 1, Name: "s-c", SensorType: "temperature", Unit: "degC"}
+	repo.sensors[2] = querySensor{SensorID: 2, BoardID: 1, Name: "s-f", SensorType: "temperature", Unit: "degF"}
+	repo.sensors[3] = querySensor{SensorID: 3, BoardID: 1, Name: "s-u1", SensorType: "temperature", Unit: "widgets"}
+	repo.sensors[4] = querySensor{SensorID: 4, BoardID: 1, Name: "s-u2", SensorType: "temperature", Unit: "widgets"}
+	for id := int64(1); id <= 4; id++ {
+		repo.buckets[id] = []bucketAgg{
+			{Index: 0, Avg: float64(id * 10), Min: float64(id * 10), MinTime: from.Add(time.Minute), Max: float64(id * 10), MaxTime: from.Add(time.Minute), Count: 1},
+		}
+	}
+
+	srv := newQueryTestServer(repo)
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter:      &pb.ReadingFilter{SensorIds: []int64{1, 2, 3, 4}},
+		From:        timestamppb.New(from),
+		To:          timestamppb.New(to),
+		BucketWidth: durationpb.New(time.Hour),
+		Grouping:    pb.Grouping_GROUPING_AVERAGE,
+	})
+	require.NoError(t, err)
+	assert.True(t, resp.KeptApart)
+	require.Len(t, resp.Series, 4)
+
+	assert.Equal(t, "temperature average (degC)", resp.Series[0].Label)
+	assert.Equal(t, "degC", resp.Series[0].Unit)
+	assert.Equal(t, "temperature average (degF)", resp.Series[1].Label)
+	assert.Equal(t, "degF", resp.Series[1].Unit)
+	assert.Equal(t, "temperature average (widgets)", resp.Series[2].Label)
+	assert.Equal(t, int64(3), resp.Series[2].Points[0].MinSensorId)
+	assert.Equal(t, "temperature average (widgets)", resp.Series[3].Label)
+	assert.Equal(t, int64(4), resp.Series[3].Points[0].MinSensorId)
+}
+
+func TestQueryReadings_WholePeriodAndEmpty(t *testing.T) {
+	from := time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC)
+	to := from.Add(2 * time.Hour)
+	minT := from.Add(15 * time.Minute)
+	maxT := from.Add(90 * time.Minute)
+
+	repo := newQueryFakeRepo()
+	repo.sensors[1] = querySensor{SensorID: 1, BoardID: 10, Name: "temp-1", SensorType: "temperature", Unit: "degC"}
+	repo.buckets[1] = []bucketAgg{
+		{Index: 0, Avg: 19.0, Min: 10.0, MinTime: minT, Max: 100.0, MaxTime: maxT, Count: 10},
+	}
+
+	srv := newQueryTestServer(repo)
+	resp, err := srv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter:      &pb.ReadingFilter{SensorIds: []int64{1}},
+		From:        timestamppb.New(from),
+		To:          timestamppb.New(to),
+		WholePeriod: true,
+	})
+	require.NoError(t, err)
+	assert.Nil(t, resp.BucketWidth)
+	require.Equal(t, []time.Time{from, to}, repo.lastBounds)
+	require.Len(t, resp.Series, 1)
+	require.Len(t, resp.Series[0].Points, 1)
+	pt := resp.Series[0].Points[0]
+	assert.True(t, pt.Time.AsTime().Equal(from))
+	assert.InDelta(t, 19.0, pt.Average, 1e-9)
+	assert.Equal(t, uint32(10), pt.Count)
+	assert.Equal(t, uint32(1), pt.SensorCount)
+	assert.Equal(t, int64(1), pt.MinSensorId)
+	assert.Equal(t, "temp-1", pt.MinSensorLabel)
+	assert.True(t, pt.MinTime.AsTime().Equal(minT))
+	assert.Equal(t, int64(1), pt.MaxSensorId)
+	assert.Equal(t, "temp-1", pt.MaxSensorLabel)
+	assert.True(t, pt.MaxTime.AsTime().Equal(maxT))
+
+	// Empty GROUPING_AVERAGE returns no series, never a zero point.
+	emptyRepo := newQueryFakeRepo()
+	emptyRepo.sensors[1] = querySensor{SensorID: 1, BoardID: 10, Name: "empty", SensorType: "temperature", Unit: "degC"}
+	emptySrv := newQueryTestServer(emptyRepo)
+	emptyResp, err := emptySrv.QueryReadings(context.Background(), &pb.QueryReadingsRequest{
+		Filter:      &pb.ReadingFilter{SensorIds: []int64{1}},
+		From:        timestamppb.New(from),
+		To:          timestamppb.New(to),
+		Grouping:    pb.Grouping_GROUPING_AVERAGE,
+		WholePeriod: true,
+	})
+	require.NoError(t, err)
+	assert.Nil(t, emptyResp.BucketWidth)
+	assert.False(t, emptyResp.KeptApart)
+	assert.Empty(t, emptyResp.Series)
 }

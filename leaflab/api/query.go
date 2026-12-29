@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"math"
+	"fmt"
 	"sort"
 	"time"
 
@@ -212,8 +212,14 @@ func (s *LeafLabAPIServer) bucketSlices(ctx context.Context, sensorID int64, sli
 			}
 			totalCount := cur.Count + b.Count
 			cur.Avg = (cur.Avg*float64(cur.Count) + b.Avg*float64(b.Count)) / float64(totalCount)
-			cur.Min = math.Min(cur.Min, b.Min)
-			cur.Max = math.Max(cur.Max, b.Max)
+			if b.Min < cur.Min || (b.Min == cur.Min && isEarlierExtreme(b.MinTime, cur.MinTime, sensorID, sensorID)) {
+				cur.Min = b.Min
+				cur.MinTime = b.MinTime
+			}
+			if b.Max > cur.Max || (b.Max == cur.Max && isEarlierExtreme(b.MaxTime, cur.MaxTime, sensorID, sensorID)) {
+				cur.Max = b.Max
+				cur.MaxTime = b.MaxTime
+			}
 			cur.Count = totalCount
 			merged[b.Index] = cur
 		}
@@ -280,16 +286,80 @@ func filterMeasureIntervalsByType(intervals []measureInterval, allowed map[strin
 	return out
 }
 
+func isEarlierExtreme(candTime, curTime time.Time, candID, curID int64) bool {
+	if !candTime.IsZero() && !curTime.IsZero() && !candTime.Equal(curTime) {
+		return candTime.Before(curTime)
+	}
+	if !candTime.IsZero() && curTime.IsZero() {
+		return true
+	}
+	if candTime.IsZero() && !curTime.IsZero() {
+		return false
+	}
+	return candID < curID
+}
+
+type avgGroupKey struct {
+	sensorType string
+	unit       string
+	sensorID   int64 // 0 for known units; owning sensor id for unknown units
+}
+
+type avgGroup struct {
+	key   avgGroupKey
+	plans []seriesPlan
+}
+
+type avgBucketAcc struct {
+	index          int
+	sumOfMeans     float64
+	sensorCount    uint32
+	totalCount     uint32
+	min            float64
+	minTime        time.Time
+	minSensorID    int64
+	minSensorLabel string
+	max            float64
+	maxTime        time.Time
+	maxSensorID    int64
+	maxSensorLabel string
+}
+
+func groupPlansForAverage(planned []seriesPlan) []avgGroup {
+	byKey := make(map[avgGroupKey]int)
+	var groups []avgGroup
+	for _, p := range planned {
+		_, known := canonicalUnit(p.sensorType, p.unit)
+		key := avgGroupKey{
+			sensorType: p.sensorType,
+			unit:       p.unit,
+		}
+		if !known {
+			key.sensorID = p.sensor.SensorID
+		}
+		if idx, ok := byKey[key]; ok {
+			groups[idx].plans = append(groups[idx].plans, p)
+			continue
+		}
+		byKey[key] = len(groups)
+		groups = append(groups, avgGroup{key: key, plans: []seriesPlan{p}})
+	}
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].key.sensorType != groups[j].key.sensorType {
+			return groups[i].key.sensorType < groups[j].key.sensorType
+		}
+		if groups[i].key.unit != groups[j].key.unit {
+			return groups[i].key.unit < groups[j].key.unit
+		}
+		return groups[i].key.sensorID < groups[j].key.sensorID
+	})
+	return groups
+}
+
 // rejectUnsupportedM8bFields refuses M8b request fields that are defined in
 // the proto contract but not yet implemented, so callers never get silent
 // no-ops.
 func rejectUnsupportedM8bFields(req *pb.QueryReadingsRequest) error {
-	if req.Grouping == pb.Grouping_GROUPING_AVERAGE {
-		return status.Error(codes.InvalidArgument, "grouping GROUPING_AVERAGE is not yet supported")
-	}
-	if req.WholePeriod {
-		return status.Error(codes.InvalidArgument, "whole_period is not yet supported")
-	}
 	if req.Period != pb.CalendarPeriod_CALENDAR_PERIOD_UNSPECIFIED {
 		return status.Error(codes.InvalidArgument, "period is not yet supported")
 	}
@@ -362,6 +432,9 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 
 	var requestedWidth time.Duration
 	hasRequestedWidth := req.BucketWidth != nil
+	if req.WholePeriod && hasRequestedWidth {
+		return nil, status.Error(codes.InvalidArgument, "whole_period cannot be combined with bucket_width")
+	}
 	if hasRequestedWidth {
 		if err := req.BucketWidth.CheckValid(); err != nil {
 			return nil, status.Errorf(codes.InvalidArgument, "invalid bucket_width: %v", err)
@@ -563,8 +636,21 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 	}
 
 	var width time.Duration
-	if hasRequestedWidth {
+	var bounds []time.Time
+	isAverage := req.Grouping == pb.Grouping_GROUPING_AVERAGE
+	if req.WholePeriod {
+		bounds = []time.Time{from, to}
+	} else if hasRequestedWidth {
 		width = requestedWidth
+		bounds = bucketBounds(from, to, width, loc)
+	} else if isAverage {
+		// GROUPING_AVERAGE is always bucketed, never raw.
+		chosen, ok := chooseWidth(from, to, maxPoints, loc)
+		if !ok {
+			return nil, status.Errorf(codes.InvalidArgument, "no bucket width fits range within max_points %d", maxPoints)
+		}
+		width = chosen
+		bounds = bucketBounds(from, to, width, loc)
 	} else {
 		needsBucketing := false
 		for i := range planned {
@@ -591,6 +677,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 				return nil, status.Errorf(codes.InvalidArgument, "no bucket width fits range within max_points %d", maxPoints)
 			}
 			width = chosen
+			bounds = bucketBounds(from, to, width, loc)
 		}
 	}
 
@@ -599,11 +686,6 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		gapThreshold = width
 	}
 	gapThresholdPB := durationpb.New(gapThreshold)
-
-	var bounds []time.Time
-	if width > 0 {
-		bounds = bucketBounds(from, to, width, loc)
-	}
 
 	resp := &pb.QueryReadingsResponse{
 		Series:            make([]*pb.ReadingSeries, 0, len(planned)),
@@ -617,80 +699,212 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 	}
 
 	var totalExcluded uint32
-	for _, p := range planned {
-		excluded := p.excluded
-		if !p.hasExcluded && len(p.slices) > 0 {
-			var err error
-			excluded, err = s.countInvalidSlices(ctx, p.sensor.SensorID, p.slices, regions)
-			if err != nil {
-				return nil, status.Errorf(codes.Internal, "count invalid readings for sensor %d: %v", p.sensor.SensorID, err)
-			}
-		}
-		totalExcluded += excluded
+	if isAverage {
+		groups := groupPlansForAverage(planned)
+		resp.Series = make([]*pb.ReadingSeries, 0, len(groups))
+		for _, g := range groups {
+			var groupExcluded uint32
+			byBucket := make(map[int]*avgBucketAcc)
+			for _, p := range g.plans {
+				excluded := p.excluded
+				if !p.hasExcluded && len(p.slices) > 0 {
+					var err error
+					excluded, err = s.countInvalidSlices(ctx, p.sensor.SensorID, p.slices, regions)
+					if err != nil {
+						return nil, status.Errorf(codes.Internal, "count invalid readings for sensor %d: %v", p.sensor.SensorID, err)
+					}
+				}
+				groupExcluded += excluded
 
-		series := &pb.ReadingSeries{
-			Label:                p.sensor.Name,
-			SensorId:             p.sensor.SensorID,
-			BoardId:              p.sensor.BoardID,
-			SensorType:           p.sensorType,
-			Unit:                 p.unit,
-			GapThreshold:         gapThresholdPB,
-			ExcludedInvalidCount: excluded,
-		}
+				if len(p.slices) == 0 {
+					continue
+				}
+				buckets, err := s.bucketSlices(ctx, p.sensor.SensorID, p.slices, regions, bounds)
+				if err != nil {
+					return nil, status.Errorf(codes.Internal, "bucket readings for sensor %d: %v", p.sensor.SensorID, err)
+				}
+				for _, b := range buckets {
+					acc, ok := byBucket[b.Index]
+					if !ok {
+						byBucket[b.Index] = &avgBucketAcc{
+							index:          b.Index,
+							sumOfMeans:     b.Avg,
+							sensorCount:    1,
+							totalCount:     b.Count,
+							min:            b.Min,
+							minTime:        b.MinTime,
+							minSensorID:    p.sensor.SensorID,
+							minSensorLabel: p.sensor.Name,
+							max:            b.Max,
+							maxTime:        b.MaxTime,
+							maxSensorID:    p.sensor.SensorID,
+							maxSensorLabel: p.sensor.Name,
+						}
+						continue
+					}
+					acc.sumOfMeans += b.Avg
+					acc.sensorCount++
+					acc.totalCount += b.Count
+					if b.Min < acc.min || (b.Min == acc.min && isEarlierExtreme(b.MinTime, acc.minTime, p.sensor.SensorID, acc.minSensorID)) {
+						acc.min = b.Min
+						acc.minTime = b.MinTime
+						acc.minSensorID = p.sensor.SensorID
+						acc.minSensorLabel = p.sensor.Name
+					}
+					if b.Max > acc.max || (b.Max == acc.max && isEarlierExtreme(b.MaxTime, acc.maxTime, p.sensor.SensorID, acc.maxSensorID)) {
+						acc.max = b.Max
+						acc.maxTime = b.MaxTime
+						acc.maxSensorID = p.sensor.SensorID
+						acc.maxSensorLabel = p.sensor.Name
+					}
+				}
+			}
+			totalExcluded += groupExcluded
 
-		if len(p.slices) == 0 {
-			resp.Series = append(resp.Series, series)
-			continue
-		}
+			if len(byBucket) == 0 {
+				continue
+			}
 
-		if width == 0 {
-			raw, err := s.rawSlices(ctx, p.sensor.SensorID, p.slices, regions)
-			if err != nil {
-				return nil, status.Errorf(codes.Internal, "raw readings for sensor %d: %v", p.sensor.SensorID, err)
+			accs := make([]*avgBucketAcc, 0, len(byBucket))
+			for _, acc := range byBucket {
+				accs = append(accs, acc)
 			}
-			series.Points = make([]*pb.SeriesPoint, 0, len(raw))
-			var prevTime time.Time
-			for i, pt := range raw {
-				gap := i > 0 && gapBefore(prevTime, pt.RecordedAt, 0)
-				prevTime = pt.RecordedAt
-				series.Points = append(series.Points, &pb.SeriesPoint{
-					Time:      timestamppb.New(pt.RecordedAt),
-					Average:   pt.Value,
-					Min:       pt.Value,
-					Max:       pt.Value,
-					Count:     1,
-					GapBefore: gap,
-				})
+			sort.Slice(accs, func(i, j int) bool { return accs[i].index < accs[j].index })
+
+			series := &pb.ReadingSeries{
+				Label:                fmt.Sprintf("%s average (%s)", g.key.sensorType, g.key.unit),
+				SensorId:             0,
+				BoardId:              0,
+				SensorType:           g.key.sensorType,
+				Unit:                 g.key.unit,
+				GapThreshold:         gapThresholdPB,
+				ExcludedInvalidCount: groupExcluded,
+				Points:               make([]*pb.SeriesPoint, 0, len(accs)),
 			}
-		} else {
-			buckets, err := s.bucketSlices(ctx, p.sensor.SensorID, p.slices, regions, bounds)
-			if err != nil {
-				return nil, status.Errorf(codes.Internal, "bucket readings for sensor %d: %v", p.sensor.SensorID, err)
-			}
-			series.Points = make([]*pb.SeriesPoint, 0, len(buckets))
 			var prevTime time.Time
 			var prevBucketLen time.Duration
-			for i, b := range buckets {
-				ptTime := bounds[b.Index]
+			for i, acc := range accs {
+				ptTime := bounds[acc.index]
 				if ptTime.Before(from) {
 					ptTime = from
 				}
-				actualLen := bounds[b.Index+1].Sub(bounds[b.Index])
-				gap := i > 0 && gapBefore(prevTime, ptTime, prevBucketLen)
+				actualLen := bounds[acc.index+1].Sub(bounds[acc.index])
+				gap := !req.WholePeriod && i > 0 && gapBefore(prevTime, ptTime, prevBucketLen)
 				prevTime = ptTime
 				prevBucketLen = actualLen
-				series.Points = append(series.Points, &pb.SeriesPoint{
-					Time:      timestamppb.New(ptTime),
-					Average:   b.Avg,
-					Min:       b.Min,
-					Max:       b.Max,
-					Count:     b.Count,
-					GapBefore: gap,
-				})
+				sp := &pb.SeriesPoint{
+					Time:           timestamppb.New(ptTime),
+					Average:        acc.sumOfMeans / float64(acc.sensorCount),
+					Min:            acc.min,
+					Max:            acc.max,
+					Count:          acc.totalCount,
+					GapBefore:      gap,
+					SensorCount:    acc.sensorCount,
+					MinSensorId:    acc.minSensorID,
+					MinSensorLabel: acc.minSensorLabel,
+					MaxSensorId:    acc.maxSensorID,
+					MaxSensorLabel: acc.maxSensorLabel,
+				}
+				if !acc.minTime.IsZero() {
+					sp.MinTime = timestamppb.New(acc.minTime)
+				}
+				if !acc.maxTime.IsZero() {
+					sp.MaxTime = timestamppb.New(acc.maxTime)
+				}
+				series.Points = append(series.Points, sp)
 			}
+			resp.Series = append(resp.Series, series)
 		}
+		resp.KeptApart = len(resp.Series) > 1
+	} else {
+		for _, p := range planned {
+			excluded := p.excluded
+			if !p.hasExcluded && len(p.slices) > 0 {
+				var err error
+				excluded, err = s.countInvalidSlices(ctx, p.sensor.SensorID, p.slices, regions)
+				if err != nil {
+					return nil, status.Errorf(codes.Internal, "count invalid readings for sensor %d: %v", p.sensor.SensorID, err)
+				}
+			}
+			totalExcluded += excluded
 
-		resp.Series = append(resp.Series, series)
+			series := &pb.ReadingSeries{
+				Label:                p.sensor.Name,
+				SensorId:             p.sensor.SensorID,
+				BoardId:              p.sensor.BoardID,
+				SensorType:           p.sensorType,
+				Unit:                 p.unit,
+				GapThreshold:         gapThresholdPB,
+				ExcludedInvalidCount: excluded,
+			}
+
+			if len(p.slices) == 0 {
+				resp.Series = append(resp.Series, series)
+				continue
+			}
+
+			if len(bounds) == 0 {
+				raw, err := s.rawSlices(ctx, p.sensor.SensorID, p.slices, regions)
+				if err != nil {
+					return nil, status.Errorf(codes.Internal, "raw readings for sensor %d: %v", p.sensor.SensorID, err)
+				}
+				series.Points = make([]*pb.SeriesPoint, 0, len(raw))
+				var prevTime time.Time
+				for i, pt := range raw {
+					gap := i > 0 && gapBefore(prevTime, pt.RecordedAt, 0)
+					prevTime = pt.RecordedAt
+					series.Points = append(series.Points, &pb.SeriesPoint{
+						Time:        timestamppb.New(pt.RecordedAt),
+						Average:     pt.Value,
+						Min:         pt.Value,
+						Max:         pt.Value,
+						Count:       1,
+						GapBefore:   gap,
+						SensorCount: 1,
+					})
+				}
+			} else {
+				buckets, err := s.bucketSlices(ctx, p.sensor.SensorID, p.slices, regions, bounds)
+				if err != nil {
+					return nil, status.Errorf(codes.Internal, "bucket readings for sensor %d: %v", p.sensor.SensorID, err)
+				}
+				series.Points = make([]*pb.SeriesPoint, 0, len(buckets))
+				var prevTime time.Time
+				var prevBucketLen time.Duration
+				for i, b := range buckets {
+					ptTime := bounds[b.Index]
+					if ptTime.Before(from) {
+						ptTime = from
+					}
+					actualLen := bounds[b.Index+1].Sub(bounds[b.Index])
+					gap := !req.WholePeriod && i > 0 && gapBefore(prevTime, ptTime, prevBucketLen)
+					prevTime = ptTime
+					prevBucketLen = actualLen
+					sp := &pb.SeriesPoint{
+						Time:           timestamppb.New(ptTime),
+						Average:        b.Avg,
+						Min:            b.Min,
+						Max:            b.Max,
+						Count:          b.Count,
+						GapBefore:      gap,
+						SensorCount:    1,
+						MinSensorId:    p.sensor.SensorID,
+						MinSensorLabel: p.sensor.Name,
+						MaxSensorId:    p.sensor.SensorID,
+						MaxSensorLabel: p.sensor.Name,
+					}
+					if !b.MinTime.IsZero() {
+						sp.MinTime = timestamppb.New(b.MinTime)
+					}
+					if !b.MaxTime.IsZero() {
+						sp.MaxTime = timestamppb.New(b.MaxTime)
+					}
+					series.Points = append(series.Points, sp)
+				}
+			}
+
+			resp.Series = append(resp.Series, series)
+		}
 	}
 	resp.ExcludedInvalidCount = totalExcluded
 
@@ -701,6 +915,9 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		"to", to,
 		"time_zone", tzName,
 		"bucket_width", width,
+		"grouping", req.Grouping,
+		"whole_period", req.WholePeriod,
+		"kept_apart", resp.KeptApart,
 		"excluded_invalid", totalExcluded,
 		"placement_inferred", placementInferred,
 	)
