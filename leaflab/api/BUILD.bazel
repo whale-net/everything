@@ -16,7 +16,9 @@ go_library(
     srcs = [
         "auth.go",
         "discovery.go",
+        "export.go",
         "export_audit.go",
+        "export_writer.go",
         "firmware_envelope.go",
         "firmware_registry.go",
         "firmware_release.go",

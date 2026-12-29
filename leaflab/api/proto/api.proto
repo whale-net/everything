@@ -135,6 +135,11 @@ service LeafLabAPI {
   // stays raw and gains no aggregation fields.
   rpc QueryReadings(QueryReadingsRequest) returns (QueryReadingsResponse);
 
+  // Stream raw, unsummarised readings matching the filter over [from, to)
+  // in CSV or Parquet format. Unlike QueryReadings, includes invalid readings
+  // marked with is_invalid and applies no point truncation.
+  rpc ExportReadings(ExportReadingsRequest) returns (stream ExportReadingsChunk);
+
   // Read the calling user's persisted settings (time zone).
   rpc GetUserSettings(GetUserSettingsRequest) returns (GetUserSettingsResponse);
 
@@ -827,4 +832,42 @@ message ApproveReleaseRequest {
 message ApproveReleaseResponse {
   FirmwareRelease release = 1;
   google.protobuf.Timestamp approved_at = 2;
+}
+
+// ExportFormat selects the serialization format for ExportReadings.
+enum ExportFormat {
+  EXPORT_FORMAT_UNSPECIFIED = 0;
+  EXPORT_FORMAT_CSV = 1;
+  EXPORT_FORMAT_PARQUET = 2;
+}
+
+// ExportReadingsRequest mirrors QueryReadings' filter, range, period, and
+// time-zone parameters, adding the output format.
+message ExportReadingsRequest {
+  ReadingFilter filter = 1;
+  // Range start, inclusive.
+  google.protobuf.Timestamp from = 2;
+  // Range end, exclusive. Clamped server-side to the export start time.
+  google.protobuf.Timestamp to = 3;
+  // IANA time zone for period resolution and response metadata.
+  string time_zone = 4;
+  // Calendar-aligned period; weeks start Monday.
+  CalendarPeriod period = 5;
+  // Output format (CSV or Parquet).
+  ExportFormat format = 6;
+}
+
+// ExportReadingsChunk carries resolved window metadata and a slice of the
+// serialized export stream. The first chunk always carries start, end, and zone.
+message ExportReadingsChunk {
+  // Resolved inclusive range start.
+  google.protobuf.Timestamp start = 1;
+  // Resolved exclusive range end (clamped to export start time).
+  google.protobuf.Timestamp end = 2;
+  // Resolved IANA time zone name.
+  string zone = 3;
+  // Raw bytes of the CSV or Parquet file stream.
+  bytes payload = 4;
+  // Number of data rows represented in this chunk (0 for header/footer/empty).
+  int64 row_count = 5;
 }
