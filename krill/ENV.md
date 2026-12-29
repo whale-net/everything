@@ -43,16 +43,16 @@ template inference"), since M1 runs against exactly one repo/scope.
 
 Every `api` route except `/healthz` and `/readyz` requires
 `Authorization: Bearer` (401 without a valid one). Reads need the reader or
-operator persona, writes need operator (403 otherwise). Two doors verify the
-token: an opaque mcpauth credential (looked up in `mcp_credential`, whose
-`persona` column supplies the persona) or a Keycloak JWT. See
+operator persona, writes need operator (403 otherwise). The token must be a
+Keycloak JWT or, in a dev stack, the static `KRILL_DEV_AUTH_TOKEN`. MCP tokens
+work only on `mcp`; `api` refuses them all with 401. See
 `ARCHITECTURE/16-init-and-write-gate.md`.
 
 | Variable | Component | Default | Description |
 |----------|-----------|---------|-------------|
 | `KRILL_ROLE_OPERATOR` | api, mcp, ui | `""` | Keycloak realm role (read from `realm_access.roles` only -- never client roles) that resolves to the `swarm_operator` persona. **Unset means no identity is an operator: every write is refused (403).** |
 | `KRILL_ROLE_READER` | api, mcp, ui | `""` | Realm role that resolves to the `reader` persona (operator implies read). Unset means no identity is a reader. |
-| `KRILL_OIDC_ISSUER` | api, ui | `""` | Keycloak issuer. On `api` (which is where OIDC JWTs are verified) a JWT is verified only if its unverified `iss` equals this **exactly** -- the in-cluster and public URLs are different strings, so it must be the issuer the tokens actually carry. Needs `KRILL_OIDC_CLIENT_ID` too; with either unset the OIDC door is off and JWTs are rejected. `mcp` does not read it. |
+| `KRILL_OIDC_ISSUER` | api, ui | `""` | Keycloak issuer. On `api` (which is where OIDC JWTs are verified) a JWT is verified only if its unverified `iss` equals this **exactly** -- the in-cluster and public URLs are different strings, so it must be the issuer the tokens actually carry. Needs `KRILL_OIDC_CLIENT_ID` too; with either unset the OIDC door is off and `api` rejects every token except the dev one. `mcp` does not read it. |
 | `KRILL_OIDC_CLIENT_ID` | api, ui | `""` | On `api`, the audience expected in verified Keycloak tokens: the Keycloak client that mints them must carry an audience mapper (`aud` = this client id); see `libs/go/grpcauth/KEYCLOAK.md`. |
 
 Keycloak setup: create the two realm roles named by the variables above and
@@ -61,60 +61,20 @@ role on their service account if they write, as the importer does. Read-only
 callers need the reader role. (`krill/render` reads Postgres directly and the
 Claude Code plugins call `mcp`, so neither calls `api`.)
 
-`api` also builds an `auth.CredentialStore` over the same `PG_DATABASE_URL`
-pool with `PersonaColumn: "persona"` (migrations 027/028 add `persona` to
-`mcp_credential` and `mcp_auth_code`). If the store cannot be built (table
-missing), `api` logs a warning and rejects opaque tokens rather than failing
-to boot; the Keycloak door is unaffected.
+#### Seeing which door a call used
 
-#### Finding calls accepted with an MCP credential
+Each accepted call sets `krill.auth.door` on `krill-api`'s server span: `oidc`
+or `dev_token`. Calls refused with 401 or 403 do not set it. In Grafana,
+Explore, Tempo (TraceQL):
 
-Only the `krill-api` app records this, so the running `krill-api` release
-must include it. Each accepted call sets `krill.auth.door` on its server span
-(`mcp_credential`, `oidc` or `dev_token`). A call accepted with an MCP
-credential also logs one INFO line, `api call accepted with mcp credential`,
-with `credential_id`, `method` and `route` (the route pattern, or `unmatched`
-for a 404/405). Calls refused with 401 or 403 record neither.
+```traceql
+{ resource.service.name = "krill-api" && span.krill.auth.door != nil } | select(span.krill.auth.door)
+```
 
-1. In Grafana, Explore, Loki (LogQL), set the time range to the period being
-   checked and run this as an instant query. No rows means no such calls.
-
-   ```logql
-   sum by (deployment_environment, k8s_namespace_name, credential_id, method, route) (
-     count_over_time({service_name="krill-api"} |= "api call accepted with mcp credential" [$__range])
-   )
-   ```
-
-   For the individual lines, run only the part from `{service_name` up to
-   the `[`.
-
-2. An empty result counts only if telemetry was arriving. Check both, over
-   the same period and in the same environment:
-
-   - Loki: `{service_name="krill-api"} |= "logging configured"` shows each
-     start of `krill-api`; its `service_version` is the release. Widen the
-     range if it started earlier.
-   - Tempo (TraceQL): the query below lists the accepted calls and the door
-     each used. Every known caller should appear with `oidc`. Change
-     `!= nil` to `= "mcp_credential"` to cross-check step 1.
-
-     ```traceql
-     { resource.service.name = "krill-api" && span.krill.auth.door != nil } | select(span.krill.auth.door)
-     ```
-
-3. To find a credential's owner, look up the logged id in that environment's
-   krill database (read-only):
-
-   ```sql
-   SELECT identity, name, persona, created_at, last_used_at, revoked_at
-   FROM mcp_credential WHERE id = '<credential_id>';
-   ```
-
-   `last_used_at` alone does not show API use: `mcp` updates it too.
-
-These queries assume the collector's usual OTLP mapping to Loki labels and
-structured metadata. If `service_name` matches nothing, pick the `krill-api`
-stream in the label browser and keep the message filter.
+Older `krill-api` releases, v0.0.19 among them, also accepted MCP credentials.
+On v0.0.19 such a call shows `mcp_credential` here and logs `api call accepted
+with mcp credential`. A release that refuses MCP tokens produces neither, so
+finding none there does not show that nobody sends one.
 
 ### Importer client credentials
 
