@@ -40,6 +40,9 @@ from friendly_computing_machine.src.friendly_computing_machine.temporal.music_po
 from friendly_computing_machine.src.friendly_computing_machine.temporal.ping_queue.activity import (
     tick_ping_queues_activity,
 )
+from friendly_computing_machine.src.friendly_computing_machine.temporal.ping_queue.schedule import (
+    register_ping_queue_tick_schedule,
+)
 from friendly_computing_machine.src.friendly_computing_machine.temporal.ping_queue.workflow import (
     PingQueueTickWorkflow,
 )
@@ -210,6 +213,10 @@ async def run_worker(app_env: str):
         await register_brain_schedules_async(client, get_temporal_queue_name("main"), app_env)
     except Exception:
         logger.exception("shitposter brain schedule registration failed")
+    try:
+        await register_ping_queue_tick_schedule(client, get_temporal_queue_name("main"), app_env)
+    except Exception:
+        logger.exception("ping queue tick schedule registration failed")
 
     # Run the worker
     with ThreadPoolExecutor(max_workers=100) as activity_executor:
