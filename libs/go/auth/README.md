@@ -19,9 +19,11 @@ already-established identity back off the request. The credential this
 library then mints is a long-lived, database-backed, individually
 revocable bearer token an MCP client presents on every subsequent call.
 See `auth.go`'s package doc for the full "what this is not" boundary
-(no external-IdP verification, no access/refresh-token lifecycle). A second,
-opt-in store holds credentials that work for one URL only: see "URL-bound
-credentials and codes".
+(no external-IdP verification, no refresh lifecycle for hand-made
+credentials). A second, opt-in store holds credentials that work for one URL
+only: see "URL-bound credentials and codes". Its opt-in renewable sign-ins,
+with one-hour access tokens and a refresh_token grant, are in "Turning
+renewal on".
 
 This package has **zero domain-specific types or imports** (NFR2) —
 `Identity` is a plain `string`. The worked precedent this behavior was
@@ -353,7 +355,8 @@ Binding: &auth.ResourceBinding{
   `invalid_request`, because the unreadable part might be the resource.
 - Bound credentials need a persona. If `Resolver` supplies none (see
   `PersonaCaller`), a bound sign-in gets `access_denied`.
-- Bound tokens carry no `expires_in` or `refresh_token`.
+- Bound tokens carry no `expires_in` or `refresh_token`, unless
+  `ResourceBinding.SignIns` is set (see "Turning renewal on").
 
 **Order of rollout.** Set `Binding` only once every server that accepts the
 bound URLs verifies with `BoundCredentialStore.Verify`.
@@ -400,8 +403,8 @@ exists with every column they use.
 ### Renewable sign-ins: schema contract
 
 `SignInStore` (`signin.go`) stores sign-ins whose one-hour access tokens are
-renewed with a renewal token. `Provider` does not use it yet, so a domain that
-does not construct it needs none of this. It adds to the tables above:
+renewed with a renewal token. A domain that does not set
+`ResourceBinding.SignIns` needs none of this. It adds to the tables above:
 
 ```sql
 CREATE TABLE mcp_sign_in (
@@ -457,6 +460,47 @@ CREATE UNIQUE INDEX mcp_bound_credential_identity_name_live
 
 `SignInStoreConfig` can override all three table names, and
 `NewPostgresSignInStore` checks each table for every column it uses.
+
+### Turning renewal on
+
+Renewal is opt-in and off by default. Set `ResourceBinding.SignIns` only after
+every server that accepts the bound URLs verifies with
+`BoundCredentialStore.Verify`, as for `Binding` itself:
+
+```go
+store, err := auth.NewPostgresSignInStore(ctx, auth.SignInStoreConfig{Pool: pool})
+if err != nil { return err }
+Binding: &auth.ResourceBinding{
+    Classify:    classify,
+    Credentials: boundCreds,
+    AuthCodes:   boundCodes,
+    SignIns:     store, // enables renewal
+},
+```
+
+With it set:
+
+- A bound code's exchange at `/token` returns `access_token`, `token_type`
+  `Bearer`, `expires_in` (3600) and `refresh_token`. The access token works for
+  one hour (`Verify` refuses it after that), and the sign-in lapses after 30
+  days without a renewal.
+- `POST /token` with `grant_type=refresh_token`, `refresh_token` and
+  `client_id` renews the sign-in. The resource is read from the form body only:
+  omit it, or name the sign-in's own URL in any spelling. A different URL, a
+  repeated `resource`, or a `resource` in the URL query gets `invalid_target`
+  and issues nothing. Every other refusal, including an unknown, lapsed or
+  revoked token and a wrong `client_id`, is the same `invalid_grant`.
+- A store failure is a 5xx. Clients discard their sign-in on `invalid_grant`,
+  so it is never used for a database error.
+- `grant_types_supported` lists `refresh_token`, and a client registering it is
+  kept to it. Without `SignIns`, `refresh_token` gets `unsupported_grant_type`.
+- `GET /credentials` lists each live sign-in once, with its `resource`,
+  `last_used_at` and `lapses_at`, and leaves out its hourly access tokens.
+  `DELETE /credentials/{id}` with a sign-in's id ends the sign-in and refuses
+  its tokens at once.
+
+Without `SignIns` none of this applies: bound tokens have no expiry and no
+renewal, and the token endpoint is unchanged.
 
 ## Caller resolution and the sign-in redirect
 

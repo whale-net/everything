@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -54,6 +55,9 @@ type credentialResponse struct {
 
 	// Resource is the one URL a bound credential works for.
 	Resource string `json:"resource,omitempty"`
+
+	// LapsesAt is when a renewable sign-in ends unless renewed first.
+	LapsesAt string `json:"lapses_at,omitempty"`
 }
 
 // mintResponse is POST /credentials' success body: the raw token, shown
@@ -76,6 +80,29 @@ func toCredentialResponse(c Credential) credentialResponse {
 	if c.RevokedAt != nil {
 		s := c.RevokedAt.Format(timeFormat)
 		resp.RevokedAt = &s
+	}
+	return resp
+}
+
+// isSignInAccessToken reports whether a bound credential is an hourly access
+// token of a renewable sign-in. Only SignInStore sets ExpiresAt on a bound
+// credential, so a hand-made one is never taken for an access token.
+func isSignInAccessToken(c BoundCredential) bool {
+	return c.Origin == OriginSignIn && c.ExpiresAt != nil
+}
+
+// toSignInResponse renders a live sign-in as one row. Its ID is the sign-in's,
+// which DELETE /credentials/{id} ends.
+func toSignInResponse(si SignIn) credentialResponse {
+	resp := credentialResponse{
+		ID:        si.ID.String(),
+		CreatedAt: si.CreatedAt.Format(timeFormat),
+		Resource:  si.Resource,
+		LapsesAt:  si.LapsesAt.Format(timeFormat),
+	}
+	if si.LastUsedAt != nil {
+		s := si.LastUsedAt.Format(timeFormat)
+		resp.LastUsedAt = &s
 	}
 	return resp
 }
@@ -138,11 +165,19 @@ type listCredentialsResponse struct {
 	Credentials []credentialResponse `json:"credentials"`
 }
 
+// listedCredential is one row of GET /credentials with the time it sorts by.
+type listedCredential struct {
+	createdAt time.Time
+	resp      credentialResponse
+}
+
 // handleListCredentials serves GET /credentials: every credential (live
 // and revoked) the resolved caller has ever minted, most recent first.
 // Never renders a raw token or a token_hash — once a credential is minted,
 // this is the only way to see it again, and it is metadata-only. With
-// ProviderConfig.Binding set it includes bound credentials.
+// ProviderConfig.Binding set it includes bound credentials. With
+// ResourceBinding.SignIns set, each live sign-in is one row, and the hourly
+// access tokens of sign-ins are left out.
 func (p *Provider) handleListCredentials(w http.ResponseWriter, r *http.Request) {
 	identity, ok := p.resolveSelfServeCaller(w, r)
 	if !ok {
@@ -155,25 +190,40 @@ func (p *Provider) handleListCredentials(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	rows := make([]BoundCredential, 0, len(creds))
+	rows := make([]listedCredential, 0, len(creds))
 	for _, c := range creds {
-		rows = append(rows, BoundCredential{Credential: c})
+		rows = append(rows, listedCredential{createdAt: c.CreatedAt, resp: toCredentialResponse(c)})
 	}
-	if p.cfg.Binding != nil {
-		bound, err := p.cfg.Binding.Credentials.List(r.Context(), identity)
+	if binding := p.cfg.Binding; binding != nil {
+		bound, err := binding.Credentials.List(r.Context(), identity)
 		if err != nil {
 			writeSelfServeError(w, http.StatusInternalServerError, "list_failed")
 			return
 		}
-		rows = append(rows, bound...)
-		slices.SortStableFunc(rows, func(a, b BoundCredential) int { return b.CreatedAt.Compare(a.CreatedAt) })
+		for _, c := range bound {
+			if binding.SignIns != nil && isSignInAccessToken(c) {
+				continue
+			}
+			row := toCredentialResponse(c.Credential)
+			row.Resource = c.Resource
+			rows = append(rows, listedCredential{createdAt: c.CreatedAt, resp: row})
+		}
+		if binding.SignIns != nil {
+			signIns, err := binding.SignIns.List(r.Context(), identity)
+			if err != nil {
+				writeSelfServeError(w, http.StatusInternalServerError, "list_failed")
+				return
+			}
+			for _, si := range signIns {
+				rows = append(rows, listedCredential{createdAt: si.CreatedAt, resp: toSignInResponse(si)})
+			}
+		}
+		slices.SortStableFunc(rows, func(a, b listedCredential) int { return b.createdAt.Compare(a.createdAt) })
 	}
 
 	resp := listCredentialsResponse{Credentials: []credentialResponse{}}
-	for _, c := range rows {
-		row := toCredentialResponse(c.Credential)
-		row.Resource = c.Resource
-		resp.Credentials = append(resp.Credentials, row)
+	for _, row := range rows {
+		resp.Credentials = append(resp.Credentials, row.resp)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -203,10 +253,16 @@ func (p *Provider) handleRevokeCredential(w http.ResponseWriter, r *http.Request
 		return
 	}
 	// The id is in at most one store; revoking in the other is a no-op.
-	if p.cfg.Binding != nil {
-		if err := p.cfg.Binding.Credentials.Revoke(r.Context(), id, identity); err != nil {
+	if binding := p.cfg.Binding; binding != nil {
+		if err := binding.Credentials.Revoke(r.Context(), id, identity); err != nil {
 			writeSelfServeError(w, http.StatusInternalServerError, "revoke_failed")
 			return
+		}
+		if binding.SignIns != nil {
+			if err := binding.SignIns.Revoke(r.Context(), id, identity); err != nil {
+				writeSelfServeError(w, http.StatusInternalServerError, "revoke_failed")
+				return
+			}
 		}
 	}
 

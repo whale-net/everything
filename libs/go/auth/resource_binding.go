@@ -41,8 +41,9 @@ type ResourceBinding struct {
 	// deployment needs NewPostgresBoundAuthCodeStore.
 	AuthCodes BoundAuthCodeStore
 
-	// SignIns makes a bound sign-in renewable. Optional: nil issues a bound
-	// token with no expiry and no renewal. Provider does not use it yet.
+	// SignIns makes a bound sign-in renewable: one-hour access tokens, a
+	// renewal token, and grant_type=refresh_token at /token. Optional: nil
+	// issues a bound token with no expiry and no renewal.
 	SignIns SignInStore
 }
 
