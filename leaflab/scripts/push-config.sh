@@ -103,7 +103,7 @@ ARGS=(-plaintext)
 if [[ "$HOST" == *:443 ]]; then
     : "${LEAFLAB_API_TOKEN:?set LEAFLAB_API_TOKEN to push to a deployed API}"
     export LEAFLAB_API_TOKEN
-    ARGS=(-expand-headers -H 'authorization: Bearer ${LEAFLAB_API_TOKEN}')
+    ARGS=(-expand-headers -rpc-header 'authorization: Bearer ${LEAFLAB_API_TOKEN}')
 fi
 
 RESPONSE="$(grpcurl "${ARGS[@]}" \
