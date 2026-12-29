@@ -6,6 +6,8 @@ from friendly_computing_machine.src.friendly_computing_machine.models.ping impor
 
 PING_GROUP_CREATE_ACTION = "ping_group_create"
 PING_GROUP_DELETE_ACTION = "ping_group_delete"
+PING_GROUP_SELECT_ACTION = "ping_group_select"
+PING_GROUP_SELECT_BLOCK = "ping_group_select_block"
 PING_GROUP_CREATE_CALLBACK = "ping_group_create_modal"
 PING_GROUP_MEMBERS_CALLBACK = "ping_group_members_modal"
 PING_GROUP_NAME_BLOCK = "ping_group_name"
@@ -23,8 +25,12 @@ def _plain(text: str) -> dict:
     return {"type": "plain_text", "text": text}
 
 
-def build_ping_group_menu(groups: list[PingGroup]) -> list[dict]:
-    """Blocks listing live groups, a Create button, and a Delete button per group."""
+def build_ping_group_menu(
+    groups: list[PingGroup],
+    selected_group: PingGroup | None = None,
+    member_user_ids: list[str] | None = None,
+) -> list[dict]:
+    """Blocks with a group-selector dropdown, actions for the selected group, and Create."""
     blocks: list[dict] = []
     if not groups:
         blocks.append(
@@ -33,33 +39,79 @@ def build_ping_group_menu(groups: list[PingGroup]) -> list[dict]:
                 "text": {"type": "mrkdwn", "text": "No ping groups yet."},
             }
         )
-    for group in groups:
+    else:
+        options = [
+            {"text": _plain(group.name[:75]), "value": str(group.id)}
+            for group in groups
+        ]
+        select_element: dict = {
+            "type": "static_select",
+            "action_id": PING_GROUP_SELECT_ACTION,
+            "placeholder": _plain("Select a ping group"),
+            "options": options,
+        }
+        if selected_group is not None:
+            for option in options:
+                if option["value"] == str(selected_group.id):
+                    select_element["initial_option"] = option
+                    break
         blocks.append(
             {
                 "type": "section",
-                "text": {"type": "mrkdwn", "text": f"*{group.name}*"},
-                "accessory": {
-                    "type": "button",
-                    "action_id": PING_GROUP_DELETE_ACTION,
-                    "text": _plain("Delete"),
-                    "style": "danger",
-                    "value": str(group.id),
-                },
+                "block_id": PING_GROUP_SELECT_BLOCK,
+                "text": {"type": "mrkdwn", "text": "*Ping group*"},
+                "accessory": select_element,
             }
         )
-        blocks.append(
-            {
-                "type": "actions",
-                "elements": [
-                    {
-                        "type": "button",
-                        "action_id": PING_MEMBERS_ACTION,
-                        "text": _plain("Members"),
-                        "value": str(group.id),
-                    }
-                ],
-            }
-        )
+        if selected_group is not None:
+            members_text = (
+                ", ".join(f"<@{user_id}>" for user_id in (member_user_ids or []))
+                or "No members yet."
+            )
+            blocks.append({"type": "divider"})
+            blocks.append(
+                {
+                    "type": "section",
+                    "text": {
+                        "type": "mrkdwn",
+                        "text": f"*{selected_group.name}*\n{members_text}",
+                    },
+                }
+            )
+            blocks.append(
+                {
+                    "type": "actions",
+                    "elements": [
+                        {
+                            "type": "button",
+                            "action_id": PING_JOIN_ACTION,
+                            "text": _plain("Join"),
+                            "style": "primary",
+                            "value": str(selected_group.id),
+                        },
+                        {
+                            "type": "button",
+                            "action_id": PING_LEAVE_ACTION,
+                            "text": _plain("Leave"),
+                            "value": str(selected_group.id),
+                        },
+                        {
+                            "type": "button",
+                            "action_id": PING_MEMBERS_ACTION,
+                            "text": _plain("Edit members"),
+                            "value": str(selected_group.id),
+                        },
+                        {
+                            "type": "button",
+                            "action_id": PING_GROUP_DELETE_ACTION,
+                            "text": _plain("Delete"),
+                            "style": "danger",
+                            "value": str(selected_group.id),
+                        },
+                    ],
+                }
+            )
+    blocks.append({"type": "divider"})
     blocks.append(
         {
             "type": "actions",
