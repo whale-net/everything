@@ -408,6 +408,14 @@ func (f *fakeRepository) GetLatestFirmwareReport(_ context.Context, boardID int6
 	return r, ok, nil
 }
 
+func (f *fakeRepository) GetFirmwareRelease(context.Context, int64) (FirmwareReleaseRow, bool, error) {
+	return FirmwareReleaseRow{}, false, nil
+}
+
+func (f *fakeRepository) InsertFirmwareApproval(context.Context, int64, int64, int64) (FirmwareApprovalRow, error) {
+	return FirmwareApprovalRow{}, nil
+}
+
 type queuedOffer struct {
 	boardID, by int64
 	in          DevOfferInput

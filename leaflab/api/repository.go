@@ -1772,6 +1772,19 @@ func (r *Repository) GetFirmwareReleaseByBuild(ctx context.Context, buildNumber 
 	return out, true, nil
 }
 
+// GetFirmwareRelease returns a release by id, withdrawn or not.
+func (r *Repository) GetFirmwareRelease(ctx context.Context, releaseID int64) (FirmwareReleaseRow, bool, error) {
+	out, err := scanFirmwareRelease(r.db.QueryRow(ctx, `SELECT `+firmwareReleaseColumns+`
+		FROM firmware_release WHERE firmware_release_id = $1`, releaseID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return FirmwareReleaseRow{}, false, nil
+	}
+	if err != nil {
+		return FirmwareReleaseRow{}, false, fmt.Errorf("get firmware release %d: %w", releaseID, err)
+	}
+	return out, true, nil
+}
+
 // MaxFirmwareBuildNumber returns the highest build ever recorded, withdrawn
 // releases included, or 0 when there is none.
 func (r *Repository) MaxFirmwareBuildNumber(ctx context.Context) (int64, error) {

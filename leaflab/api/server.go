@@ -75,6 +75,8 @@ type repositoryStore interface {
 	GetBoardIdentity(ctx context.Context, boardID int64) (BoardIdentity, error)
 	QueueDevOffer(ctx context.Context, boardID, queuedByUserID int64, in DevOfferInput) (time.Time, error)
 	GetLatestFirmwareReport(ctx context.Context, boardID int64) (FirmwareStatusRow, bool, error)
+	GetFirmwareRelease(ctx context.Context, releaseID int64) (FirmwareReleaseRow, bool, error)
+	InsertFirmwareApproval(ctx context.Context, boardID, releaseID, approvedByUserID int64) (FirmwareApprovalRow, error)
 	RenameBoard(ctx context.Context, boardID int64, name string) error
 	ListSensorDetailsForBoard(ctx context.Context, boardID int64) ([]SensorDetailRow, error)
 	SensorExists(ctx context.Context, sensorID int64) (bool, error)
@@ -844,6 +846,11 @@ func (s *LeafLabAPIServer) GetBoardFirmwareStatus(ctx context.Context, req *pb.G
 		resp.LastConnectAt = timestamppb.New(*row.LastConnectAt)
 	}
 	return resp, nil
+}
+
+// ApproveRelease records the owner's approval of a release for one board.
+func (s *LeafLabAPIServer) ApproveRelease(ctx context.Context, req *pb.ApproveReleaseRequest) (*pb.ApproveReleaseResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "ApproveRelease is not implemented")
 }
 
 func (s *LeafLabAPIServer) requireExistingBoard(ctx context.Context, boardID int64) error {

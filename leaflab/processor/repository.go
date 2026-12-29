@@ -608,6 +608,11 @@ func (r *Repository) InsertCorrectiveConfigNextVersion(ctx context.Context, boar
 	return version, nil
 }
 
+// MarkFirmwareApprovalInstalled is not yet implemented.
+func (r *Repository) MarkFirmwareApprovalInstalled(_ context.Context, _ int64, _ uint64) error {
+	return nil
+}
+
 // InsertFirmwareReport appends one board_firmware_report row. Empty strings
 // and zero build/mark values are stored as NULL (not reported).
 func (r *Repository) InsertFirmwareReport(ctx context.Context, boardID int64, rep FirmwareReportRow) error {
