@@ -45,8 +45,8 @@ Migration `040_mcp_bound_credential` adds `mcp_bound_credential` and
 `mcp_bound_auth_code` for tokens and sign-in codes that work for one URL only,
 through `//libs/go/auth`'s `BoundCredentialStore` and `BoundAuthCodeStore`. `mcp`
 verifies bound tokens at `/mcp` (see
-[`38-filtered-mcp-endpoint.md`](38-filtered-mcp-endpoint.md)). No krill binary
-issues one yet.
+[`38-filtered-mcp-endpoint.md`](38-filtered-mcp-endpoint.md)). `krill/ui` issues
+them from the Credentials page and from sign-in to a `/mcp` URL.
 
 - **Why not a column on `mcp_credential`:** a server without the binding check
   looks only at the token hash and `revoked_at`. During a rollout or after a
@@ -59,8 +59,8 @@ issues one yet.
   their rows: rolling back may end a bound token, never unbind it.
 
 Migration `mcp_sign_in` adds `mcp_sign_in` and `mcp_renewal_token` for
-sign-ins that renew their access tokens. No krill binary uses them yet. Access
-tokens stay in `mcp_bound_credential`, where a deployed `mcp` already honours
+sign-ins that renew their access tokens. `krill/ui` writes and renews them
+through `auth.SignInStore`. Access tokens stay in `mcp_bound_credential`, where a deployed `mcp` already honours
 expiry and revocation. A renewal token must never be written there or to
 `mcp_credential`, where it would work as a bearer token.
 

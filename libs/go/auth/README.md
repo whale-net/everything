@@ -307,8 +307,10 @@ migration or configuration. `Provider` uses them only when
 - Tests can use `authtest.NewBoundCredentialStore()`.
 
 **Expiry is honoured, never set.** `Verify` refuses a credential whose
-`expires_at` has passed. NULL never expires by default. `MintBound` leaves it
-NULL; only `SignInStore` and `MintHandMade` set it.
+`expires_at` has passed. NULL never expires by default, so a library-mode
+`MintBound` token has no expiry unless the resource server sets
+`RequireExpiry`; `krill/mcp` does, so `/mcp` refuses such a token. `MintBound`
+leaves it NULL; only `SignInStore` and `MintHandMade` set it.
 
 Set `BoundStoreConfig.RequireExpiry` on a resource server that must refuse a
 credential with no recorded expiry, such as one created before lifetimes
@@ -505,8 +507,9 @@ With it set:
   `DELETE /credentials/{id}` with a sign-in's id ends the sign-in and refuses
   its tokens at once.
 
-Without `SignIns` none of this applies: bound tokens have no expiry and no
-renewal, and the token endpoint is unchanged.
+Without `SignIns` none of this applies: bound tokens minted by `MintBound` have
+no expiry and no renewal, and the token endpoint is unchanged. This is library
+mode only; `/mcp` refuses a bound token with no expiry (`RequireExpiry`).
 
 ## Caller resolution and the sign-in redirect
 

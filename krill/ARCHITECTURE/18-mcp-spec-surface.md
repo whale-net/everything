@@ -68,16 +68,20 @@ design-session MCP surface" below.
 **Getting a static token for a non-OAuth2 MCP client.** `krill/ui` mounts
 `libs/go/auth`'s self-serve credential API
 (`Provider.MountSelfServe`, `krill/ui/main.go`'s `setupRoutes`) alongside
-the OAuth2 endpoints: `POST /credentials` mints a long-lived bearer
-credential for the signed-in operator's session, `GET /credentials` lists
-their own (never showing the raw token again), `DELETE /credentials/{id}`
-revokes one. This is for a harness that cannot or should not run the
-authorization-code + PKCE flow itself (a headless script, a non-MCP-aware
-HTTP client) — sign into `krill/ui` once, `POST /credentials` from that
-same session, and use the returned token as `Authorization: Bearer <token>`
-against `/mcp/spec` directly, same as a token obtained through
-`/authorize`/`/token`. It works on the original mounts only, never on `/mcp`. See `libs/go/auth/README.md`'s "Self-serve
-credential API" section for the full contract.
+the OAuth2 endpoints: `POST /credentials` mints a bearer credential for the
+signed-in user's session, `GET /credentials` lists their own (never showing
+the raw token again), `DELETE /credentials/{id}` revokes one. This is for a
+harness that cannot or should not run the authorization-code + PKCE flow
+itself (a headless script, a non-MCP-aware HTTP client). krill turns on
+`ResourceBinding.HandMadeLifetime` (30 days), so a credential made here is
+bound to the one `/mcp` URL named in the form body (`resource=`), expires 30
+days after creation and cannot be renewed. Set that URL and the token in the
+script's MCP client config; the token is refused at every other URL, the
+base address and the original mounts. An unbound credential is no longer
+minted here; existing unbound ones keep working on the original mounts until
+M16. See `libs/go/auth/README.md`'s "Self-serve credential API" and "Hand-made
+bound credentials" sections for the full contract, and `krill/README.md`'s
+"Creating a credential for a script".
 
 **The auth door's migration (`006_mcpauth_credential`) now exists.**
 `libs/go/auth.NewCredentialStore` preflights a `mcp_credential`-shaped
