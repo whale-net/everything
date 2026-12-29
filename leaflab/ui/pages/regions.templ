@@ -52,7 +52,12 @@ templ Regions(data components.LayoutData, view []*leaflabapipb.RegionTreeNode, r
 	@components.Layout(data) {
 		<h1 class="text-2xl font-bold mb-4">Regions</h1>
 		if rootID != 0 {
-			<a href="/regions" class="link link-hover text-sm mb-2 inline-block">← All regions</a>
+			<div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+				<a href="/regions" class="link link-hover text-sm inline-block">← All regions</a>
+				if loadErr == nil {
+					<a href={ templ.URL(fmt.Sprintf("/regions/%d/dashboard", rootID)) } class="btn btn-primary btn-sm">Dashboard</a>
+				}
+			</div>
 		}
 		if rootID != 0 && loadErr == nil {
 			@PeriodFigures(figures, figuresErr)
