@@ -13,6 +13,7 @@ py_library(
         "//friendly_computing_machine/src/friendly_computing_machine/ping",
         "//friendly_computing_machine/src/friendly_computing_machine/temporal",
         "//friendly_computing_machine/src/friendly_computing_machine/whagent",
+        "@pypi//:cryptography",
         "@pypi//:opentelemetry-api",
         "@pypi//:slack-bolt",
         "@pypi//:slack-sdk",

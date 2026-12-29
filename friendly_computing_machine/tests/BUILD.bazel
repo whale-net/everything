@@ -632,3 +632,17 @@ py_test(
     ],
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )
+
+# Multi-workspace Slack installation & OAuth state tables, token encryption,
+# DAL, Bolt stores, and Alembic migration round-trip.
+py_test(
+    name = "test_slack_installation",
+    size = "small",
+    srcs = [
+        "bot/test_slack_installation.py",
+        "conftest.py",
+        "db/test_slack_installation_migration.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
