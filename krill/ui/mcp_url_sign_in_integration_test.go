@@ -521,7 +521,7 @@ func TestURLBoundSignIn_RevokeOnCredentialsPageStopsTokenAtOnce(t *testing.T) {
 
 	var id string
 	require.NoError(t, w.pool.QueryRow(t.Context(),
-		`SELECT id::text FROM mcp_bound_credential WHERE resource = $1`, canonical).Scan(&id))
+		`SELECT id::text FROM mcp_sign_in WHERE resource = $1`, canonical).Scan(&id))
 	resp, body := w.postForm(t, w.ui+credentialRevokePath(id), nil)
 	require.Less(t, resp.StatusCode, 400, body)
 
