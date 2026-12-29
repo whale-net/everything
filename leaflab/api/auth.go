@@ -72,6 +72,9 @@ var authenticatedMethods = map[string]bool{
 	// M8b user settings: requires a signed-in user (NFR2).
 	"/leaflab.api.v1.LeafLabAPI/GetUserSettings": true,
 	"/leaflab.api.v1.LeafLabAPI/SetUserTimeZone": true,
+	// M9 dashboard membership reads: require a signed-in user (NFR2).
+	"/leaflab.api.v1.LeafLabAPI/ListSensorTypes": true,
+	"/leaflab.api.v1.LeafLabAPI/ListSensors":     true,
 }
 
 // selectiveUnaryInterceptor routes calls to authenticatedMethods through

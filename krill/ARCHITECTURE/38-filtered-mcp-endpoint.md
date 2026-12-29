@@ -4,8 +4,9 @@
 URL's query. The only other paths are its metadata and `/healthz`; anything
 else is a 404. The code is `krill/mcp/server/endpoint.go`.
 
-**Sign-in for `/mcp` is not switched on yet.** It accepts only URL-bound
-tokens and nothing deployed issues one, so every call is refused with 401.
+**Sign-in for `/mcp` is not switched on yet.** It accepts only tokens for the
+exact URL, and nothing deployed issues one to a person, so their calls are
+refused with 401. A whagent-net agent token that names the URL works.
 
 ## Filters
 
@@ -61,10 +62,13 @@ guarded.
 
 1. **Filter.** An invalid one gets 400 naming the invalid part, with or
    without a token.
-2. **Token.** `auth.BoundCredentialStore` must know the token as bound to
-   exactly this URL. Anything else gets 401: no token, an unbound token, a
-   token for a wider or narrower URL, a revoked or expired one, and any JWT.
-   whagent-net tokens are not accepted.
+2. **Token.** It must be for exactly this URL. Its shape picks the door:
+   - **Opaque token:** `auth.BoundCredentialStore` must know it as bound to
+     this URL.
+   - **JWT from whagent-net's issuer:** see "Agent tokens" below.
+
+   Anything else gets 401: no token, an unbound token, a token for a wider or
+   narrower URL, a revoked or expired one, and any other JWT.
 3. **Session header.** A request carrying `Mcp-Session-Id` gets 404.
 4. **Tools.** The filter's server handles the call.
 
@@ -77,6 +81,18 @@ one, so an id can only have come from somewhere else. Refusing them all keeps
 an MCP session usable only at the URL that opened it, on every replica, with
 no shared state.
 
+## Agent tokens
+
+whagent-net uses the tool server's configured URL as a token's audience, spelled
+as configured. `/mcp` therefore reads the audience before verifying it, requires
+exactly one, and resolves it with the same `mcpurl` rules as a person's token.
+Only if it names the requested URL is the token verified, against that same
+audience string, so nothing read early counts until the signature holds.
+
+- An audience that is the base address or another filter is refused with 401.
+- The caller is the `agent` persona: it can never call an operator-only tool, and `?mode=readonly` limits it to pure reads.
+- These tokens carry their own expiry and use no krill credential table.
+
 ## Discovery
 
 A 401 points to
@@ -88,11 +104,15 @@ URL they used. There is no document at the bare
 
 ## When it cannot verify
 
-Each of these refuses every token at `/mcp` and logs one WARNING at boot:
+Each of these logs one WARNING at boot:
 
-- migration `040_mcp_bound_credential` has not been applied;
-- `KRILL_MCP_PUBLIC_URL` is unset or not an absolute http(s) URL. The 401 then
-  has no metadata to point to.
+- migration `040_mcp_bound_credential` has not been applied. `/mcp` refuses
+  every opaque token; agent tokens are unaffected.
+- `KRILL_MCP_PUBLIC_URL` is unset or not an absolute http(s) URL. `/mcp` refuses
+  every token, and the 401 has no metadata to point to.
+
+Without `KRILL_MCP_WHAGENT_JWKS_URL` and `KRILL_MCP_WHAGENT_ISSUER`, `/mcp`
+refuses every JWT. That is a normal configuration and logs nothing.
 
 ## Observability
 

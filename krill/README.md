@@ -402,11 +402,17 @@ tool in it needs a krill session. An invalid filter gets 400 naming the invalid
 part.
 
 **Tokens.** `/mcp` accepts only a token bound to the exact URL requested,
-filters included. A token from `POST /credentials` and a whagent-net token are
-both refused with 401.
+filters included. A token from `POST /credentials` is refused with 401.
 
-**Sign-in for `/mcp` is not switched on yet**, so no accepted token can be
-issued and every call gets 401.
+**Agents.** A whagent-net token is accepted when its one audience is the
+requested `/mcp` URL. whagent-net uses the tool server's configured URL as the
+audience, so configure the full `/mcp` URL there, filters included. Slug order
+and percent-encoding do not matter. A token for the base address or for another
+filter gets 401. An agent may call any tool its persona is allowed, narrowed by
+the filter.
+
+**Sign-in for `/mcp` is not switched on yet**, so people cannot get an accepted
+token and their calls get 401.
 
 See `ARCHITECTURE.md` "The filtered `/mcp` endpoint" for the full design.
 

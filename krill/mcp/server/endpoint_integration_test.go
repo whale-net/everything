@@ -86,7 +86,9 @@ func newEndpointWorld(t *testing.T, configure ...func(*pgxpool.Config)) *endpoin
 	w.identity, err = identity.Encode(endpointHumanIss, endpointHumanSub)
 	require.NoError(t, err)
 
-	w.signer, _ = newTestWhagentVerifier(t, "https://whagent.example.test")
+	const whagentIssuer = "https://whagent.example.test"
+	signer, verifier := newTestWhagentVerifier(t, whagentIssuer)
+	w.signer = signer
 
 	sessions := store.NewSessionStore(pool)
 	querier := slice.NewQuerier(entities)
@@ -101,6 +103,8 @@ func newEndpointWorld(t *testing.T, configure ...func(*pgxpool.Config)) *endpoin
 	ts.Config.Handler = mcpobs.NewHTTPHandler(server.NewHandler(server.EndpointConfig{
 		Servers:             w.catalog.Server,
 		Credentials:         w.bound,
+		Whagent:             verifier,
+		WhagentIssuer:       whagentIssuer,
 		URLs:                urls,
 		AuthorizationServer: endpointIssuer,
 	}), "krill-mcp")

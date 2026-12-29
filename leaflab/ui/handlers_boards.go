@@ -29,22 +29,7 @@ func (app *App) handleBoards(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := app.api.ListBoardsWithState(r.Context())
 	if err != nil {
-		// A codes.Unauthenticated response means the token
-		// WithAccessToken already validated locally (session-side) was
-		// rejected server-side -- e.g. revoked or expired between
-		// WithAccessToken's check and this call. The fix is the same
-		// re-authenticate flow WithAccessToken itself takes on a missing/
-		// expired local token (libs/go/htmxauth/auth.go), not an error
-		// page: mirror that redirect here rather than falling through to
-		// the generic loadErr rendering below.
-		if st, ok := status.FromError(err); ok && st.Code() == codes.Unauthenticated {
-			loginURL := fmt.Sprintf("/auth/login?next=%s", r.URL.RequestURI())
-			if r.Header.Get("HX-Request") == "true" {
-				w.Header().Set("HX-Redirect", loginURL)
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			http.Redirect(w, r, loginURL, http.StatusSeeOther)
+		if app.redirectToLoginOnUnauthenticated(w, r, err) {
 			return
 		}
 		app.log().Warn("ListBoardsWithState failed", "err", err)
@@ -93,24 +78,12 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := app.api.GetBoardDetail(r.Context(), boardID)
 	if err != nil {
-		if st, ok := status.FromError(err); ok {
-			switch st.Code() {
-			case codes.Unauthenticated:
-				// Same re-authenticate flow as handleBoards' identical
-				// branch -- see its comment for why this is a redirect,
-				// not an error page.
-				loginURL := fmt.Sprintf("/auth/login?next=%s", r.URL.RequestURI())
-				if r.Header.Get("HX-Request") == "true" {
-					w.Header().Set("HX-Redirect", loginURL)
-					w.WriteHeader(http.StatusUnauthorized)
-					return
-				}
-				http.Redirect(w, r, loginURL, http.StatusSeeOther)
-				return
-			case codes.NotFound:
-				http.NotFound(w, r)
-				return
-			}
+		if app.redirectToLoginOnUnauthenticated(w, r, err) {
+			return
+		}
+		if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound {
+			http.NotFound(w, r)
+			return
 		}
 		app.log().Warn("GetBoardDetail failed", "board_id", boardID, "err", err)
 	}
@@ -210,7 +183,7 @@ func (app *App) handleRenameBoard(w http.ResponseWriter, r *http.Request) {
 				// Same re-authenticate flow as handleBoardDetail's
 				// identical branch -- see its comment for why this is a
 				// redirect, not an error page.
-				loginURL := fmt.Sprintf("/auth/login?next=/boards/%d", boardID)
+				loginURL := "/auth/login?next=" + url.QueryEscape(fmt.Sprintf("/boards/%d", boardID))
 				if r.Header.Get("HX-Request") == "true" {
 					w.Header().Set("HX-Redirect", loginURL)
 					w.WriteHeader(http.StatusUnauthorized)

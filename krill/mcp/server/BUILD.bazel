@@ -12,6 +12,7 @@ go_library(
         "registry.go",
         "roles.go",
         "server.go",
+        "whagent_auth.go",
     ],
     importpath = "github.com/whale-net/everything/krill/mcp/server",
     visibility = ["//visibility:public"],
@@ -37,6 +38,7 @@ go_test(
     srcs = [
         "auth_test.go",
         "endpoint_test.go",
+        "endpoint_whagent_test.go",
         "fakes_test.go",
         "registry_kind_test.go",
         "registry_test.go",
@@ -75,6 +77,7 @@ go_test(
     timeout = "long",
     srcs = [
         "endpoint_integration_test.go",
+        "endpoint_whagent_integration_test.go",
         "readonly_guard_integration_test.go",
         "readonly_integration_test.go",
         "server_integration_test.go",

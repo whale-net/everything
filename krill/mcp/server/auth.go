@@ -43,7 +43,7 @@ const (
 	PersonaRequirementContributor Persona = "requirement_contributor"
 
 	// PersonaAgent is every caller authenticated by a whagent-net claim. A
-	// claim never carries a human profile. /mcp does not accept claims yet.
+	// claim never carries a human profile.
 	PersonaAgent Persona = "agent"
 )
 

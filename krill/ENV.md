@@ -157,8 +157,10 @@ below for the one extra variable it reads.
 | Variable | Default | Description |
 |----------|---------|--------------|
 | `KRILL_MCP_ADDR` | `:8080` | Address `mcp`'s HTTP surface listens on. |
-| `KRILL_MCP_PUBLIC_URL` | — | This instance's own externally reachable URL, the base of every URL a token is bound to. Unset or not an absolute http(s) URL, `/mcp` refuses every token (one WARNING at boot) and serves no RFC 9728 metadata. Changing it invalidates every bound token. |
+| `KRILL_MCP_PUBLIC_URL` | — | This instance's own externally reachable URL, the base of every URL a token names, whagent tokens included. Unset or not an absolute http(s) URL, `/mcp` refuses every token (one WARNING at boot) and serves no RFC 9728 metadata. Changing it invalidates every bound token. |
 | `KRILL_MCP_OAUTH_ISSUER` | — | The OAuth2 authorization server's issuer identifier, advertised in RFC 9728 metadata's `authorization_servers`. Unset serves no metadata. |
+| `KRILL_MCP_WHAGENT_JWKS_URL` | — | whagent-net's JWKS endpoint. Unless both this and `KRILL_MCP_WHAGENT_ISSUER` are set, `/mcp` refuses every whagent token. |
+| `KRILL_MCP_WHAGENT_ISSUER` | — | whagent-net's issuer identifier, verified against every whagent token `/mcp` accepts. |
 | `KRILL_ROLE_OPERATOR` | api, mcp | `""` | Keycloak realm role (from `realm_access.roles`) that resolves to the `swarm_operator` persona. Unset means no identity is an operator. |
 | `KRILL_ROLE_READER` | api, mcp | `""` | Keycloak realm role that resolves to the `reader` persona (operator implies read). Unset means no identity is a reader. |
 | `KRILL_OIDC_ISSUER` | api | `""` | Keycloak issuer for the api's OIDC door; a JWT is verified only if its unverified `iss` equals this exactly. Needs `KRILL_OIDC_CLIENT_ID` too. |
@@ -167,7 +169,8 @@ below for the one extra variable it reads.
 | `KRILL_DEV_AUTH_TOKEN` | api | `""` | Dev only. A static bearer that authenticates as a fixed operator (`krill-dev\|dev-operator`). The api refuses to boot if set while `KRILL_ENV` is not `dev`. Never set in prod. |
 
 `/mcp` needs migration `040_mcp_bound_credential`: until it is applied, `/mcp`
-refuses every token and `mcp` logs one WARNING.
+refuses every sign-in token and `mcp` logs one WARNING. Agent tokens do not
+depend on it.
 
 ## `ui` (Keycloak sign-in plus the operator nav shell)
 

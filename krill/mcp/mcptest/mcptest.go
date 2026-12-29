@@ -1,5 +1,5 @@
-// Package mcptest serves one MCP server over real HTTP for tests that need a
-// caller identity the /mcp endpoint does not hand out: an agent acting for
+// Package mcptest serves one MCP server over real HTTP for tests that need any
+// caller identity without the /mcp endpoint, such as an agent acting for
 // someone else, authenticated by a whagent-net claim.
 package mcptest
 

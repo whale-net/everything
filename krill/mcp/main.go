@@ -1,6 +1,6 @@
 // Command mcp is krill's MCP server. It serves one endpoint, /mcp, which
 // offers every krill tool, narrowed by ?personas= and ?mode=readonly, and
-// accepts only a token bound to the exact URL requested. The tool sets behind
+// accepts only a token for the exact URL requested. The tool sets behind
 // the filters are declared in ./tools; the endpoint itself is in ./server. See
 // ../ARCHITECTURE/38-filtered-mcp-endpoint.md.
 package main
@@ -27,6 +27,7 @@ import (
 	"github.com/whale-net/everything/libs/go/db"
 	"github.com/whale-net/everything/libs/go/logging"
 	"github.com/whale-net/everything/libs/go/mcpobs"
+	"github.com/whale-net/everything/libs/go/whagent"
 )
 
 // config holds `mcp`'s configuration, loaded entirely from environment
@@ -50,6 +51,12 @@ type config struct {
 	// Unset serves no metadata.
 	OAuthIssuer string
 
+	// WhagentJWKSURL and WhagentIssuer (KRILL_MCP_WHAGENT_JWKS_URL /
+	// KRILL_MCP_WHAGENT_ISSUER) are whagent-net's JWKS endpoint and issuer.
+	// Unless both are set, /mcp refuses every agent token.
+	WhagentJWKSURL string
+	WhagentIssuer  string
+
 	// RoleOperator and RoleReader (KRILL_ROLE_OPERATOR / KRILL_ROLE_READER)
 	// are the realm roles that resolve to the operator and reader
 	// personas. Unset means no identity holds that persona.
@@ -59,12 +66,14 @@ type config struct {
 
 func loadConfig() config {
 	return config{
-		MCPAddr:      getEnv("KRILL_MCP_ADDR", ":8080"),
-		DatabaseURL:  os.Getenv("PG_DATABASE_URL"),
-		MCPPublicURL: os.Getenv("KRILL_MCP_PUBLIC_URL"),
-		OAuthIssuer:  os.Getenv("KRILL_MCP_OAUTH_ISSUER"),
-		RoleOperator: os.Getenv("KRILL_ROLE_OPERATOR"),
-		RoleReader:   os.Getenv("KRILL_ROLE_READER"),
+		MCPAddr:        getEnv("KRILL_MCP_ADDR", ":8080"),
+		DatabaseURL:    os.Getenv("PG_DATABASE_URL"),
+		MCPPublicURL:   os.Getenv("KRILL_MCP_PUBLIC_URL"),
+		OAuthIssuer:    os.Getenv("KRILL_MCP_OAUTH_ISSUER"),
+		WhagentJWKSURL: os.Getenv("KRILL_MCP_WHAGENT_JWKS_URL"),
+		WhagentIssuer:  os.Getenv("KRILL_MCP_WHAGENT_ISSUER"),
+		RoleOperator:   os.Getenv("KRILL_ROLE_OPERATOR"),
+		RoleReader:     os.Getenv("KRILL_ROLE_READER"),
 	}
 }
 
@@ -110,7 +119,15 @@ func run() error {
 	assembler := work.NewAssembler(entities.Tasks(), querier)
 
 	catalog := tools.NewCatalog(entities, sessions, assembler, querier)
-	handler := server.NewHandler(newEndpointConfig(ctx, cfg, pool, catalog, logger))
+	endpoint := newEndpointConfig(ctx, cfg, pool, catalog, logger)
+	if cfg.WhagentJWKSURL != "" && cfg.WhagentIssuer != "" {
+		endpoint.Whagent, err = whagent.NewVerifier(ctx, cfg.WhagentJWKSURL, cfg.WhagentIssuer)
+		if err != nil {
+			return fmt.Errorf("whagent verifier: %w", err)
+		}
+		endpoint.WhagentIssuer = cfg.WhagentIssuer
+	}
+	handler := server.NewHandler(endpoint)
 
 	httpServer := newHTTPServer(cfg.MCPAddr, handler)
 
@@ -136,13 +153,13 @@ func run() error {
 	return nil
 }
 
-// newEndpointConfig wires the filtered /mcp endpoint. Without the bound-token
-// table or a usable public URL the endpoint still exists but refuses every
-// token.
+// newEndpointConfig wires the filtered /mcp endpoint, except for its whagent
+// door. Without the bound-token table the endpoint refuses every sign-in
+// token, and without a usable public URL it refuses every token.
 func newEndpointConfig(ctx context.Context, cfg config, pool *pgxpool.Pool, catalog *tools.Catalog, logger *slog.Logger) server.EndpointConfig {
 	credentials, err := auth.NewBoundCredentialStore(ctx, auth.BoundStoreConfig{Pool: pool})
 	if err != nil {
-		logger.Warn("bound credential store unavailable; /mcp will reject every token until its migration is applied", "error", err)
+		logger.Warn("bound credential store unavailable; /mcp will reject every sign-in token until its migration is applied", "error", err)
 	}
 	urls, err := mcpurl.New(cfg.MCPPublicURL)
 	if err != nil {

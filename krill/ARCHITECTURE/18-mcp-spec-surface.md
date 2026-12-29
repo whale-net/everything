@@ -25,8 +25,7 @@ person table anywhere in `krill/mcp`.
 - A person's credential carries the persona (`swarm_operator` or `reader`)
   that `krill/ui` resolved from their Keycloak realm roles at sign-in.
 - A verified whagent-net claim is always `PersonaAgent`, because a claim
-  carries no human profile. `/mcp` does not accept such tokens today, but the
-  rule stays so that it can: `krill/caller` records both the acting and the
+  carries no human profile. `krill/caller` records both the acting and the
   on-behalf-of subject from the same claim (LB4).
 
 `RegisterRead` (`registry.go`) admits every persona. `RegisterWrite` takes a

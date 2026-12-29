@@ -263,8 +263,8 @@ func (a *Authenticator) RequireAuth(next http.Handler) http.Handler {
 		// OIDC mode - check session
 		user, err := a.sessions.GetUserInfo(r)
 		if err != nil {
-			// User not authenticated, redirect to login
-			loginURL := fmt.Sprintf("/auth/login?next=%s", r.URL.Path)
+			// User not authenticated, redirect to login preserving path and query
+			loginURL := fmt.Sprintf("/auth/login?next=%s", url.QueryEscape(r.URL.RequestURI()))
 			http.Redirect(w, r, loginURL, http.StatusSeeOther)
 			return
 		}

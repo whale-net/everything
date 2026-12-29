@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"testing"
 	"time"
@@ -25,7 +27,7 @@ func (f *fakeEnv) steps() Steps {
 	return Steps{
 		BuildAndSign: func(context.Context, int64) ([]byte, error) {
 			f.calls = append(f.calls, "build")
-			return []byte("img"), nil
+			return append(make([]byte, envelopeHeaderSize), "img"...), nil
 		},
 		RequestUpload: func(_ context.Context, build, size int64) (string, error) {
 			f.calls = append(f.calls, "request-upload")
@@ -60,9 +62,12 @@ func TestRunAppliedAfterStaleReports(t *testing.T) {
 	var buf bytes.Buffer
 	require.NoError(t, Run(context.Background(), f.steps(), opts(&buf)))
 	assert.Equal(t, []string{"build", "request-upload", "put", "queue"}, f.calls)
-	assert.Equal(t, []byte("img"), f.uploaded)
+	assert.Len(t, f.uploaded, envelopeHeaderSize+3, "the whole signed file is uploaded")
 	assert.Len(t, f.offer.SHA256, 64)
+	// Size and digest describe the firmware, without the signed header.
 	assert.EqualValues(t, 3, f.offer.Size)
+	sum := sha256.Sum256([]byte("img"))
+	assert.Equal(t, hex.EncodeToString(sum[:]), f.offer.SHA256)
 	assert.Equal(t, "abc123-dirty", f.offer.GitCommit)
 	assert.Contains(t, buf.String(), "running build: 7")
 	assert.Contains(t, buf.String(), "update result: applied")

@@ -14,11 +14,11 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"database/sql"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"

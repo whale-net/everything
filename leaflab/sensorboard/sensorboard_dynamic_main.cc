@@ -73,7 +73,8 @@ static void DoReset(firmware::FirmwarePublisher::PendingReset reset) {
     esp_restart();
 }
 
-static firmware::ota::Esp32Ota g_ota(FIRMWARE_HARDWARE_TARGET);
+static firmware::ota::Esp32Ota g_ota(FIRMWARE_HARDWARE_TARGET,
+                                    FIRMWARE_BUILD_NUMBER);
 
 void setup() {
     Serial.begin(115200);
