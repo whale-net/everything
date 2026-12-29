@@ -46,3 +46,38 @@ class PingGroup(PingGroupBase, table=True):
 
 class PingGroupCreate(PingGroupBase):
     pass
+
+
+class PingGroupMemberBase(Base):
+    ping_group_id: int = Field(foreign_key="ping_group.id", index=True)
+    slack_team_id: str = Field(index=True)
+    slack_user_id: str
+    added_by_slack_user_id: str
+
+
+class PingGroupMember(PingGroupMemberBase, table=True):
+    __tablename__ = "ping_group_member"
+    __table_args__ = (
+        Index(
+            "uq_ping_group_member_live",
+            "ping_group_id",
+            "slack_team_id",
+            "slack_user_id",
+            unique=True,
+            postgresql_where=text("removed_at IS NULL"),
+            sqlite_where=text("removed_at IS NULL"),
+        ),
+    )
+
+    id: int = Field(default=None, nullable=False, primary_key=True)
+    added_at: datetime.datetime = Field(
+        sa_column=Column(
+            DateTime(timezone=True),
+            nullable=False,
+            server_default=func.current_timestamp(),
+        ),
+    )
+    removed_at: datetime.datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    removed_by_slack_user_id: str | None = Field(default=None, nullable=True)
