@@ -96,6 +96,7 @@ type repositoryStore interface {
 	ListOwnedBoards(ctx context.Context) ([]OwnedBoardRow, error)
 	ReassignBoardOwner(ctx context.Context, boardID, newOwnerUserID int64) error
 	ClearBoardOwner(ctx context.Context, boardID int64) error
+	ReleaseBoard(ctx context.Context, boardID, ownerUserID int64) error
 	LeafLabUserExists(ctx context.Context, leaflabUserID int64) (bool, error)
 	ListUsers(ctx context.Context) ([]LeafLabUserRow, error)
 	// GetBoardIDForSensor resolves sensor_id -> board_id so RenameSensor
@@ -1388,6 +1389,11 @@ func (s *LeafLabAPIServer) ClearBoardOwner(ctx context.Context, req *pb.ClearBoa
 
 	s.logger.Info("board owner cleared", "board_id", req.BoardId, "previous_owner_leaflab_user_id", previousOwnerID)
 	return &pb.ClearBoardOwnerResponse{}, nil
+}
+
+// ReleaseBoard ends the caller's ownership of a board (not yet implemented).
+func (s *LeafLabAPIServer) ReleaseBoard(ctx context.Context, req *pb.ReleaseBoardRequest) (*pb.ReleaseBoardResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "release board is not implemented")
 }
 
 // ListUsers returns every leaflab_user row, the admin reassign picker's

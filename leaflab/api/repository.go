@@ -1111,6 +1111,11 @@ func (r *Repository) ClearBoardOwner(ctx context.Context, boardID int64) error {
 	return nil
 }
 
+// ReleaseBoard ends ownerUserID's ownership of boardID (not yet implemented).
+func (r *Repository) ReleaseBoard(ctx context.Context, boardID, ownerUserID int64) error {
+	return errors.New("release board is not implemented")
+}
+
 // LeafLabUserExists reports whether leaflabUserID names a leaflab_user row
 // -- ReassignBoardOwner's unknown-new-owner check (FR12: unknown
 // new_owner_leaflab_user_id -> codes.NotFound).

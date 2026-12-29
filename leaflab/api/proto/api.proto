@@ -102,6 +102,11 @@ service LeafLabAPI {
   // Admin: close the current ownership record and open none (FR13).
   rpc ClearBoardOwner(ClearBoardOwnerRequest) returns (ClearBoardOwnerResponse);
 
+  // Owner-only: end the caller's ownership and revoke the board's device
+  // credential. Pending firmware for the board is cancelled. The board may keep
+  // reporting for up to 24 hours on its existing broker login.
+  rpc ReleaseBoard(ReleaseBoardRequest) returns (ReleaseBoardResponse);
+
   // Admin: the user list the reassign picker selects from (FR11, FR12).
   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
 
@@ -661,6 +666,12 @@ message ClearBoardOwnerRequest {
 }
 
 message ClearBoardOwnerResponse {}
+
+message ReleaseBoardRequest {
+  int64 board_id = 1;
+}
+
+message ReleaseBoardResponse {}
 
 message ListUsersRequest {}
 

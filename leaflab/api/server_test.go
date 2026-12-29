@@ -543,6 +543,11 @@ func (f *fakeRepository) ReassignBoardOwner(_ context.Context, boardID, newOwner
 	return nil
 }
 
+func (f *fakeRepository) ReleaseBoard(_ context.Context, boardID, _ int64) error {
+	delete(f.owners, boardID)
+	return nil
+}
+
 // ClearBoardOwner records the call (clearedOwners) and removes boardID from
 // f.owners -- after this, GetCurrentBoardOwner/authorizeBoardWrite see the
 // board as unowned, exactly like the production "absent key = unowned"
