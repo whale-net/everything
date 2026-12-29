@@ -16,11 +16,22 @@ import (
 // readingQueryStore is the subset of *Repository methods QueryReadings uses.
 type readingQueryStore interface {
 	QuerySensors(ctx context.Context, sensorIDs []int64) ([]querySensor, error)
+	ExistingRegionIDs(ctx context.Context, regionIDs []int64) ([]int64, error)
+	ExistingBoardIDs(ctx context.Context, boardIDs []int64) ([]int64, error)
+	ExistingSensorTypes(ctx context.Context, names []string) ([]string, error)
+	QueryRegionIntervals(ctx context.Context, regionIDs []int64, from, to time.Time) ([]regionInterval, error)
+	QueryCandidateSensorIDs(ctx context.Context, sensorIDs, boardIDs []int64) ([]int64, error)
+	QueryMatchingSensorIDs(ctx context.Context, sensorIDs, boardIDs []int64, sensorTypes []string, regions []regionInterval, from, to time.Time) ([]int64, error)
 	QueryMeasureIntervals(ctx context.Context, sensorIDs []int64, from, to time.Time) ([]measureInterval, error)
+	HasInferredMatch(ctx context.Context, slices []sensorTimeSlice, regions []regionInterval) (bool, error)
 	CountValidReadings(ctx context.Context, sensorID int64, from, to time.Time, limit int) (int, error)
 	CountInvalidReadings(ctx context.Context, sensorID int64, from, to time.Time) (uint32, error)
 	RawReadings(ctx context.Context, sensorID int64, from, to time.Time) ([]ReadingPoint, error)
 	BucketReadings(ctx context.Context, sensorID int64, from, to time.Time, bounds []time.Time) ([]bucketAgg, error)
+	CountValidReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval, limit int) (int, error)
+	CountInvalidReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval) (uint32, error)
+	RawReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval) ([]ReadingPoint, error)
+	BucketReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval, bounds []time.Time) ([]bucketAgg, error)
 }
 
 type seriesKey struct {
@@ -108,14 +119,22 @@ func groupSensorIntervals(sensor querySensor, intervals []measureInterval, from,
 	return plans
 }
 
-func (s *LeafLabAPIServer) countValidSlices(ctx context.Context, sensorID int64, slices []timeRange, limit int) (int, error) {
+func (s *LeafLabAPIServer) countValidSlices(ctx context.Context, sensorID int64, slices []timeRange, regions []regionInterval, limit int) (int, error) {
 	total := 0
 	for _, sl := range slices {
 		remaining := limit - total
 		if remaining <= 0 {
 			return limit, nil
 		}
-		c, err := s.repo.CountValidReadings(ctx, sensorID, sl.From, sl.To, remaining)
+		var (
+			c   int
+			err error
+		)
+		if len(regions) == 0 {
+			c, err = s.repo.CountValidReadings(ctx, sensorID, sl.From, sl.To, remaining)
+		} else {
+			c, err = s.repo.CountValidReadingsInRegions(ctx, sensorID, sl.From, sl.To, regions, remaining)
+		}
 		if err != nil {
 			return 0, err
 		}
@@ -124,10 +143,18 @@ func (s *LeafLabAPIServer) countValidSlices(ctx context.Context, sensorID int64,
 	return total, nil
 }
 
-func (s *LeafLabAPIServer) countInvalidSlices(ctx context.Context, sensorID int64, slices []timeRange) (uint32, error) {
+func (s *LeafLabAPIServer) countInvalidSlices(ctx context.Context, sensorID int64, slices []timeRange, regions []regionInterval) (uint32, error) {
 	var total uint32
 	for _, sl := range slices {
-		c, err := s.repo.CountInvalidReadings(ctx, sensorID, sl.From, sl.To)
+		var (
+			c   uint32
+			err error
+		)
+		if len(regions) == 0 {
+			c, err = s.repo.CountInvalidReadings(ctx, sensorID, sl.From, sl.To)
+		} else {
+			c, err = s.repo.CountInvalidReadingsInRegions(ctx, sensorID, sl.From, sl.To, regions)
+		}
 		if err != nil {
 			return 0, err
 		}
@@ -136,10 +163,18 @@ func (s *LeafLabAPIServer) countInvalidSlices(ctx context.Context, sensorID int6
 	return total, nil
 }
 
-func (s *LeafLabAPIServer) rawSlices(ctx context.Context, sensorID int64, slices []timeRange) ([]ReadingPoint, error) {
+func (s *LeafLabAPIServer) rawSlices(ctx context.Context, sensorID int64, slices []timeRange, regions []regionInterval) ([]ReadingPoint, error) {
 	var out []ReadingPoint
 	for _, sl := range slices {
-		pts, err := s.repo.RawReadings(ctx, sensorID, sl.From, sl.To)
+		var (
+			pts []ReadingPoint
+			err error
+		)
+		if len(regions) == 0 {
+			pts, err = s.repo.RawReadings(ctx, sensorID, sl.From, sl.To)
+		} else {
+			pts, err = s.repo.RawReadingsInRegions(ctx, sensorID, sl.From, sl.To, regions)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -148,13 +183,24 @@ func (s *LeafLabAPIServer) rawSlices(ctx context.Context, sensorID int64, slices
 	return out, nil
 }
 
-func (s *LeafLabAPIServer) bucketSlices(ctx context.Context, sensorID int64, slices []timeRange, bounds []time.Time) ([]bucketAgg, error) {
+func (s *LeafLabAPIServer) bucketSlices(ctx context.Context, sensorID int64, slices []timeRange, regions []regionInterval, bounds []time.Time) ([]bucketAgg, error) {
 	if len(slices) == 1 {
-		return s.repo.BucketReadings(ctx, sensorID, slices[0].From, slices[0].To, bounds)
+		if len(regions) == 0 {
+			return s.repo.BucketReadings(ctx, sensorID, slices[0].From, slices[0].To, bounds)
+		}
+		return s.repo.BucketReadingsInRegions(ctx, sensorID, slices[0].From, slices[0].To, regions, bounds)
 	}
 	merged := make(map[int]bucketAgg)
 	for _, sl := range slices {
-		buckets, err := s.repo.BucketReadings(ctx, sensorID, sl.From, sl.To, bounds)
+		var (
+			buckets []bucketAgg
+			err     error
+		)
+		if len(regions) == 0 {
+			buckets, err = s.repo.BucketReadings(ctx, sensorID, sl.From, sl.To, bounds)
+		} else {
+			buckets, err = s.repo.BucketReadingsInRegions(ctx, sensorID, sl.From, sl.To, regions, bounds)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -205,19 +251,39 @@ func dedupeSortedIDs(ids []int64) []int64 {
 	return out
 }
 
+func dedupeSortedStrings(vals []string) []string {
+	if len(vals) == 0 {
+		return nil
+	}
+	sorted := make([]string, len(vals))
+	copy(sorted, vals)
+	sort.Strings(sorted)
+	out := sorted[:1]
+	for _, v := range sorted[1:] {
+		if v != out[len(out)-1] {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func filterMeasureIntervalsByType(intervals []measureInterval, allowed map[string]struct{}) []measureInterval {
+	if len(allowed) == 0 {
+		return intervals
+	}
+	var out []measureInterval
+	for _, iv := range intervals {
+		if _, ok := allowed[iv.SensorType]; ok {
+			out = append(out, iv)
+		}
+	}
+	return out
+}
+
 // rejectUnsupportedM8bFields refuses M8b request fields that are defined in
 // the proto contract but not yet implemented, so callers never get silent
 // no-ops.
 func rejectUnsupportedM8bFields(req *pb.QueryReadingsRequest) error {
-	if req.Filter != nil && len(req.Filter.RegionIds) > 0 {
-		return status.Error(codes.InvalidArgument, "filter.region_ids is not yet supported")
-	}
-	if req.Filter != nil && len(req.Filter.BoardIds) > 0 {
-		return status.Error(codes.InvalidArgument, "filter.board_ids is not yet supported")
-	}
-	if req.Filter != nil && len(req.Filter.SensorTypes) > 0 {
-		return status.Error(codes.InvalidArgument, "filter.sensor_types is not yet supported")
-	}
 	if req.Grouping == pb.Grouping_GROUPING_AVERAGE {
 		return status.Error(codes.InvalidArgument, "grouping GROUPING_AVERAGE is not yet supported")
 	}
@@ -261,11 +327,19 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		return nil, status.Error(codes.InvalidArgument, "to must be after from")
 	}
 
-	if req.Filter == nil || len(req.Filter.SensorIds) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "filter.sensor_ids must not be empty")
+	if req.Filter == nil ||
+		(len(req.Filter.SensorIds) == 0 &&
+			len(req.Filter.RegionIds) == 0 &&
+			len(req.Filter.BoardIds) == 0 &&
+			len(req.Filter.SensorTypes) == 0) {
+		return nil, status.Error(codes.InvalidArgument, "filter must specify at least one of sensor_ids, region_ids, board_ids, or sensor_types")
 	}
 	sensorIDs := dedupeSortedIDs(req.Filter.SensorIds)
-	if len(sensorIDs) > maxSeries {
+	regionIDs := dedupeSortedIDs(req.Filter.RegionIds)
+	boardIDs := dedupeSortedIDs(req.Filter.BoardIds)
+	sensorTypes := dedupeSortedStrings(req.Filter.SensorTypes)
+
+	if len(regionIDs) == 0 && len(boardIDs) == 0 && len(sensorTypes) == 0 && len(sensorIDs) > maxSeries {
 		return nil, status.Errorf(codes.InvalidArgument, "too many distinct sensor_ids: %d exceeds limit %d", len(sensorIDs), maxSeries)
 	}
 
@@ -301,24 +375,106 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		}
 	}
 
-	sensors, err := s.repo.QuerySensors(ctx, sensorIDs)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "query sensors: %v", err)
-	}
-	found := make(map[int64]struct{}, len(sensors))
-	for _, sensor := range sensors {
-		found[sensor.SensorID] = struct{}{}
-	}
-	for _, id := range sensorIDs {
-		if _, ok := found[id]; !ok {
-			return nil, status.Errorf(codes.NotFound, "sensor %d not found", id)
+	// Verify every explicitly supplied filter value exists.
+	if len(sensorIDs) > 0 {
+		explicitSensors, err := s.repo.QuerySensors(ctx, sensorIDs)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "query sensors: %v", err)
+		}
+		found := make(map[int64]struct{}, len(explicitSensors))
+		for _, sensor := range explicitSensors {
+			found[sensor.SensorID] = struct{}{}
+		}
+		for _, id := range sensorIDs {
+			if _, ok := found[id]; !ok {
+				return nil, status.Errorf(codes.NotFound, "sensor %d not found", id)
+			}
 		}
 	}
-	sort.Slice(sensors, func(i, j int) bool { return sensors[i].SensorID < sensors[j].SensorID })
+	if len(regionIDs) > 0 {
+		existing, err := s.repo.ExistingRegionIDs(ctx, regionIDs)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "query regions: %v", err)
+		}
+		found := make(map[int64]struct{}, len(existing))
+		for _, id := range existing {
+			found[id] = struct{}{}
+		}
+		for _, id := range regionIDs {
+			if _, ok := found[id]; !ok {
+				return nil, status.Errorf(codes.NotFound, "region %d not found", id)
+			}
+		}
+	}
+	if len(boardIDs) > 0 {
+		existing, err := s.repo.ExistingBoardIDs(ctx, boardIDs)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "query boards: %v", err)
+		}
+		found := make(map[int64]struct{}, len(existing))
+		for _, id := range existing {
+			found[id] = struct{}{}
+		}
+		for _, id := range boardIDs {
+			if _, ok := found[id]; !ok {
+				return nil, status.Errorf(codes.NotFound, "board %d not found", id)
+			}
+		}
+	}
+	allowedTypes := make(map[string]struct{}, len(sensorTypes))
+	if len(sensorTypes) > 0 {
+		existing, err := s.repo.ExistingSensorTypes(ctx, sensorTypes)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "query sensor types: %v", err)
+		}
+		found := make(map[string]struct{}, len(existing))
+		for _, name := range existing {
+			found[name] = struct{}{}
+		}
+		for _, name := range sensorTypes {
+			if _, ok := found[name]; !ok {
+				return nil, status.Errorf(codes.NotFound, "sensor type %q not found", name)
+			}
+			allowedTypes[name] = struct{}{}
+		}
+	}
 
-	intervals, err := s.repo.QueryMeasureIntervals(ctx, sensorIDs, from, to)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "query measure intervals: %v", err)
+	var regions []regionInterval
+	if len(regionIDs) > 0 {
+		regions, err = s.repo.QueryRegionIntervals(ctx, regionIDs, from, to)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "query region intervals: %v", err)
+		}
+	}
+
+	var selectedIDs []int64
+	if len(regionIDs) > 0 || len(sensorIDs) == 0 {
+		selectedIDs, err = s.repo.QueryMatchingSensorIDs(ctx, sensorIDs, boardIDs, sensorTypes, regions, from, to)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "query matching sensors: %v", err)
+		}
+	} else {
+		selectedIDs, err = s.repo.QueryCandidateSensorIDs(ctx, sensorIDs, boardIDs)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "query candidate sensors: %v", err)
+		}
+	}
+
+	var sensors []querySensor
+	if len(selectedIDs) > 0 {
+		sensors, err = s.repo.QuerySensors(ctx, selectedIDs)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "query selected sensors: %v", err)
+		}
+		sort.Slice(sensors, func(i, j int) bool { return sensors[i].SensorID < sensors[j].SensorID })
+	}
+
+	var intervals []measureInterval
+	if len(selectedIDs) > 0 {
+		intervals, err = s.repo.QueryMeasureIntervals(ctx, selectedIDs, from, to)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "query measure intervals: %v", err)
+		}
 	}
 	intervalsBySensor := make(map[int64][]measureInterval, len(sensors))
 	for _, iv := range intervals {
@@ -327,18 +483,31 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 
 	var planned []seriesPlan
 	for _, sensor := range sensors {
-		groups := groupSensorIntervals(sensor, intervalsBySensor[sensor.SensorID], from, to)
-		if len(groups) == 1 {
+		rawIntervals := intervalsBySensor[sensor.SensorID]
+		filteredIntervals := filterMeasureIntervalsByType(rawIntervals, allowedTypes)
+		if len(allowedTypes) > 0 {
+			if len(rawIntervals) > 0 && len(filteredIntervals) == 0 {
+				continue
+			}
+			if len(rawIntervals) == 0 {
+				if _, ok := allowedTypes[sensor.SensorType]; !ok {
+					continue
+				}
+			}
+		}
+
+		groups := groupSensorIntervals(sensor, filteredIntervals, from, to)
+		if len(groups) == 1 && len(regionIDs) == 0 {
 			planned = append(planned, groups[0])
 			continue
 		}
 		var nonEmpty []seriesPlan
 		for _, g := range groups {
-			validCount, err := s.countValidSlices(ctx, g.sensor.SensorID, g.slices, maxPoints+1)
+			validCount, err := s.countValidSlices(ctx, g.sensor.SensorID, g.slices, regions, maxPoints+1)
 			if err != nil {
 				return nil, status.Errorf(codes.Internal, "count valid readings for sensor %d: %v", g.sensor.SensorID, err)
 			}
-			excluded, err := s.countInvalidSlices(ctx, g.sensor.SensorID, g.slices)
+			excluded, err := s.countInvalidSlices(ctx, g.sensor.SensorID, g.slices, regions)
 			if err != nil {
 				return nil, status.Errorf(codes.Internal, "count invalid readings for sensor %d: %v", g.sensor.SensorID, err)
 			}
@@ -351,10 +520,19 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 			}
 		}
 		if len(nonEmpty) == 0 {
+			if len(regionIDs) > 0 {
+				continue
+			}
+			zeroType := sensor.SensorType
+			zeroUnit := seriesUnit(sensor.SensorType, sensor.Unit)
+			if len(allowedTypes) > 0 && len(groups) > 0 {
+				zeroType = groups[0].sensorType
+				zeroUnit = groups[0].unit
+			}
 			planned = append(planned, seriesPlan{
 				sensor:     sensor,
-				sensorType: sensor.SensorType,
-				unit:       seriesUnit(sensor.SensorType, sensor.Unit),
+				sensorType: zeroType,
+				unit:       zeroUnit,
 				firstFrom:  from,
 			})
 		} else {
@@ -364,6 +542,24 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 
 	if len(planned) > maxSeries {
 		return nil, status.Errorf(codes.InvalidArgument, "too many series: %d exceeds limit %d", len(planned), maxSeries)
+	}
+
+	var placementInferred bool
+	if len(regions) > 0 && len(planned) > 0 {
+		var allSlices []sensorTimeSlice
+		for _, p := range planned {
+			for _, sl := range p.slices {
+				allSlices = append(allSlices, sensorTimeSlice{
+					SensorID: p.sensor.SensorID,
+					From:     sl.From,
+					To:       sl.To,
+				})
+			}
+		}
+		placementInferred, err = s.repo.HasInferredMatch(ctx, allSlices, regions)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "check inferred placement: %v", err)
+		}
 	}
 
 	var width time.Duration
@@ -377,7 +573,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 				continue
 			}
 			if !p.hasValid {
-				count, err := s.countValidSlices(ctx, p.sensor.SensorID, p.slices, maxPoints+1)
+				count, err := s.countValidSlices(ctx, p.sensor.SensorID, p.slices, regions, maxPoints+1)
 				if err != nil {
 					return nil, status.Errorf(codes.Internal, "count valid readings for sensor %d: %v", p.sensor.SensorID, err)
 				}
@@ -410,10 +606,11 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 	}
 
 	resp := &pb.QueryReadingsResponse{
-		Series:   make([]*pb.ReadingSeries, 0, len(planned)),
-		From:     timestamppb.New(from),
-		To:       timestamppb.New(to),
-		TimeZone: tzName,
+		Series:            make([]*pb.ReadingSeries, 0, len(planned)),
+		From:              timestamppb.New(from),
+		To:                timestamppb.New(to),
+		TimeZone:          tzName,
+		PlacementInferred: placementInferred,
 	}
 	if width > 0 {
 		resp.BucketWidth = durationpb.New(width)
@@ -424,7 +621,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		excluded := p.excluded
 		if !p.hasExcluded && len(p.slices) > 0 {
 			var err error
-			excluded, err = s.countInvalidSlices(ctx, p.sensor.SensorID, p.slices)
+			excluded, err = s.countInvalidSlices(ctx, p.sensor.SensorID, p.slices, regions)
 			if err != nil {
 				return nil, status.Errorf(codes.Internal, "count invalid readings for sensor %d: %v", p.sensor.SensorID, err)
 			}
@@ -447,7 +644,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		}
 
 		if width == 0 {
-			raw, err := s.rawSlices(ctx, p.sensor.SensorID, p.slices)
+			raw, err := s.rawSlices(ctx, p.sensor.SensorID, p.slices, regions)
 			if err != nil {
 				return nil, status.Errorf(codes.Internal, "raw readings for sensor %d: %v", p.sensor.SensorID, err)
 			}
@@ -466,7 +663,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 				})
 			}
 		} else {
-			buckets, err := s.bucketSlices(ctx, p.sensor.SensorID, p.slices, bounds)
+			buckets, err := s.bucketSlices(ctx, p.sensor.SensorID, p.slices, regions, bounds)
 			if err != nil {
 				return nil, status.Errorf(codes.Internal, "bucket readings for sensor %d: %v", p.sensor.SensorID, err)
 			}
@@ -505,6 +702,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		"time_zone", tzName,
 		"bucket_width", width,
 		"excluded_invalid", totalExcluded,
+		"placement_inferred", placementInferred,
 	)
 	return resp, nil
 }

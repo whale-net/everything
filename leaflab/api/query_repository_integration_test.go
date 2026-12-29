@@ -300,3 +300,304 @@ func TestQueryReadings_HistoricalUnitAndTypeChanges(t *testing.T) {
 	assert.Equal(t, 22.0, bresp.Series[0].Points[0].Max)
 	assert.Equal(t, uint32(2), bresp.Series[0].Points[0].Count)
 }
+
+func insertQueryRegion(t *testing.T, ctx context.Context, pool *pgxpool.Pool, name string) int64 {
+	t.Helper()
+	var regionID int64
+	err := pool.QueryRow(ctx, `INSERT INTO region (name) VALUES ($1) RETURNING region_id`, name).Scan(&regionID)
+	require.NoError(t, err, "insert region fixture")
+	return regionID
+}
+
+func setRegionParentHistory(t *testing.T, ctx context.Context, pool *pgxpool.Pool, regionID int64, parentID *int64, validFrom time.Time, validTo *time.Time, inferred bool) {
+	t.Helper()
+	_, err := pool.Exec(ctx, `
+		INSERT INTO region_parent_history (region_id, parent_region_id, valid_from, valid_to, inferred)
+		VALUES ($1, $2, $3, $4, $5)
+	`, regionID, parentID, validFrom, validTo, inferred)
+	require.NoError(t, err, "insert region_parent_history fixture")
+}
+
+func clearRegionParentHistory(t *testing.T, ctx context.Context, pool *pgxpool.Pool, regionID int64) {
+	t.Helper()
+	_, err := pool.Exec(ctx, `DELETE FROM region_parent_history WHERE region_id = $1`, regionID)
+	require.NoError(t, err, "clear region_parent_history fixture")
+}
+
+func insertQueryReadingInRegion(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sensorID int64, regionID *int64, recordedAt time.Time, value float64, valid bool) {
+	t.Helper()
+	_, err := pool.Exec(ctx, `
+		INSERT INTO sensor_reading (sensor_id, region_id, recorded_at, value, valid, uptime_s)
+		VALUES ($1, $2, $3, $4, $5, 0)
+	`, sensorID, regionID, recordedAt, value, valid)
+	require.NoError(t, err, "insert sensor_reading with region fixture")
+}
+
+func TestQueryReadings_SensorMovedMidRange(t *testing.T) {
+	ctx := context.Background()
+	pool := newLeafLabTestPool(t)
+	repo := NewRepository(pool)
+	srv := NewLeafLabAPIServer(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	from := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	mid := from.Add(30 * time.Minute)
+	to := from.Add(time.Hour)
+
+	rA := insertQueryRegion(t, ctx, pool, "move-region-A")
+	rB := insertQueryRegion(t, ctx, pool, "move-region-B")
+	_, sID := insertQuerySensorFixture(t, ctx, pool, "qr-move-board", "moved-temp", "temperature", "degC")
+	// Set current sensor region to B; readings in A must still appear when querying A.
+	_, err := pool.Exec(ctx, `UPDATE sensor SET region_id = $1 WHERE sensor_id = $2`, rB, sID)
+	require.NoError(t, err)
+
+	insertQueryReadingInRegion(t, ctx, pool, sID, &rA, from.Add(5*time.Minute), 10.0, true)
+	insertQueryReadingInRegion(t, ctx, pool, sID, &rA, from.Add(10*time.Minute), -99.0, false)
+	insertQueryReadingInRegion(t, ctx, pool, sID, &rB, mid.Add(5*time.Minute), 20.0, true)
+	insertQueryReadingInRegion(t, ctx, pool, sID, &rB, mid.Add(10*time.Minute), 25.0, true)
+	insertQueryReadingInRegion(t, ctx, pool, sID, &rB, mid.Add(15*time.Minute), 999.0, false)
+
+	respA, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{RegionIds: []int64{rA}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	assert.False(t, respA.PlacementInferred)
+	assert.Equal(t, uint32(1), respA.ExcludedInvalidCount)
+	require.Len(t, respA.Series, 1)
+	assert.Equal(t, sID, respA.Series[0].SensorId)
+	require.Len(t, respA.Series[0].Points, 1)
+	assert.Equal(t, 10.0, respA.Series[0].Points[0].Average)
+
+	respB, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{RegionIds: []int64{rB}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	assert.False(t, respB.PlacementInferred)
+	assert.Equal(t, uint32(1), respB.ExcludedInvalidCount)
+	require.Len(t, respB.Series, 1)
+	require.Len(t, respB.Series[0].Points, 2)
+	assert.Equal(t, 20.0, respB.Series[0].Points[0].Average)
+	assert.Equal(t, 25.0, respB.Series[0].Points[1].Average)
+
+	// Bucketed query on region A must exclude region B readings.
+	bRespA, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter:      &pb.ReadingFilter{RegionIds: []int64{rA}},
+		From:        timestamppb.New(from),
+		To:          timestamppb.New(to),
+		BucketWidth: durationpb.New(time.Hour),
+	})
+	require.NoError(t, err)
+	require.Len(t, bRespA.Series, 1)
+	require.Len(t, bRespA.Series[0].Points, 1)
+	assert.Equal(t, 10.0, bRespA.Series[0].Points[0].Average)
+	assert.Equal(t, uint32(1), bRespA.Series[0].Points[0].Count)
+}
+
+func TestQueryReadings_ReparentedLocationAndBoardRegionIgnored(t *testing.T) {
+	ctx := context.Background()
+	pool := newLeafLabTestPool(t)
+	repo := NewRepository(pool)
+	srv := NewLeafLabAPIServer(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	from := time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC)
+	mid := from.Add(30 * time.Minute)
+	to := from.Add(time.Hour)
+
+	parentOld := insertQueryRegion(t, ctx, pool, "reparent-old")
+	parentNew := insertQueryRegion(t, ctx, pool, "reparent-new")
+	child := insertQueryRegion(t, ctx, pool, "reparent-child")
+	boardOnlyRegion := insertQueryRegion(t, ctx, pool, "board-only-region")
+
+	clearRegionParentHistory(t, ctx, pool, child)
+	setRegionParentHistory(t, ctx, pool, child, &parentOld, from.Add(-time.Hour), &mid, false)
+	setRegionParentHistory(t, ctx, pool, child, &parentNew, mid, nil, false)
+
+	boardID, sID := insertQuerySensorFixture(t, ctx, pool, "qr-reparent-board", "child-temp", "temperature", "degC")
+	_, err := pool.Exec(ctx, `UPDATE board SET region_id = $1 WHERE board_id = $2`, boardOnlyRegion, boardID)
+	require.NoError(t, err)
+
+	insertQueryReadingInRegion(t, ctx, pool, sID, &child, from.Add(10*time.Minute), 15.0, true)
+	insertQueryReadingInRegion(t, ctx, pool, sID, &child, mid.Add(10*time.Minute), 30.0, true)
+
+	// Old parent sees only the reading before re-parenting.
+	oldResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{RegionIds: []int64{parentOld}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	assert.False(t, oldResp.PlacementInferred)
+	require.Len(t, oldResp.Series, 1)
+	require.Len(t, oldResp.Series[0].Points, 1)
+	assert.Equal(t, 15.0, oldResp.Series[0].Points[0].Average)
+
+	// New parent sees only the reading after re-parenting.
+	newResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{RegionIds: []int64{parentNew}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	assert.False(t, newResp.PlacementInferred)
+	require.Len(t, newResp.Series, 1)
+	require.Len(t, newResp.Series[0].Points, 1)
+	assert.Equal(t, 30.0, newResp.Series[0].Points[0].Average)
+
+	// Board's recorded region selects nothing.
+	boardRegionResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{RegionIds: []int64{boardOnlyRegion}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	assert.Empty(t, boardRegionResp.Series)
+	assert.False(t, boardRegionResp.PlacementInferred)
+}
+
+func TestQueryReadings_AndAcrossFilterKindsAndHistoricalType(t *testing.T) {
+	ctx := context.Background()
+	pool := newLeafLabTestPool(t)
+	repo := NewRepository(pool)
+	srv := NewLeafLabAPIServer(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	from := time.Date(2026, 4, 3, 0, 0, 0, 0, time.UTC)
+	mid := from.Add(30 * time.Minute)
+	to := from.Add(time.Hour)
+
+	r1 := insertQueryRegion(t, ctx, pool, "and-r1")
+	r2 := insertQueryRegion(t, ctx, pool, "and-r2")
+
+	// b1s1: board 1, was temperature in [from, mid) and humidity in [mid, to).
+	b1, b1s1 := insertQuerySensorFixture(t, ctx, pool, "qr-and-b1", "b1-repurposed", "humidity", "pct")
+	var tempTypeID, humTypeID int64
+	require.NoError(t, pool.QueryRow(ctx, `SELECT sensor_type_id FROM sensor_type WHERE name = 'temperature'`).Scan(&tempTypeID))
+	require.NoError(t, pool.QueryRow(ctx, `SELECT sensor_type_id FROM sensor_type WHERE name = 'humidity'`).Scan(&humTypeID))
+	_, err := pool.Exec(ctx, `DELETE FROM sensor_measure_history WHERE sensor_id = $1`, b1s1)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO sensor_measure_history (sensor_id, sensor_type_id, unit, valid_from, valid_to)
+		VALUES ($1, $2, 'degC', '-infinity', $4),
+		       ($1, $3, 'pct', $4, NULL)
+	`, b1s1, tempTypeID, humTypeID, mid)
+	require.NoError(t, err)
+	insertQueryReadingInRegion(t, ctx, pool, b1s1, &r1, from.Add(5*time.Minute), 21.0, true)
+	insertQueryReadingInRegion(t, ctx, pool, b1s1, &r1, mid.Add(5*time.Minute), 55.0, true)
+
+	// b2s2: board 2, temperature in r1 (should be excluded by board_ids=[b1]).
+	_, b2s2 := insertQuerySensorFixture(t, ctx, pool, "qr-and-b2", "b2-temp", "temperature", "degC")
+	insertQueryReadingInRegion(t, ctx, pool, b2s2, &r1, from.Add(5*time.Minute), 25.0, true)
+
+	// b1s3: board 1, temperature in r2 (should be excluded by region_ids=[r1]).
+	_, b1s3 := insertQuerySensorFixture(t, ctx, pool, "qr-and-b1", "b1-temp-r2", "temperature", "degC")
+	insertQueryReadingInRegion(t, ctx, pool, b1s3, &r2, from.Add(5*time.Minute), 19.0, true)
+
+	// Filter: region r1 AND board b1 AND type temperature -> only b1s1's [from, mid) reading.
+	resp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{
+			RegionIds:   []int64{r1},
+			BoardIds:    []int64{b1},
+			SensorTypes: []string{"temperature"},
+		},
+		From: timestamppb.New(from),
+		To:   timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.Series, 1)
+	assert.Equal(t, b1s1, resp.Series[0].SensorId)
+	assert.Equal(t, "temperature", resp.Series[0].SensorType)
+	assert.Equal(t, "degC", resp.Series[0].Unit)
+	require.Len(t, resp.Series[0].Points, 1)
+	assert.Equal(t, 21.0, resp.Series[0].Points[0].Average)
+
+	// OR within region_ids=[r1, r2] AND board_ids=[b1] AND sensor_types=[temperature] -> b1s1 + b1s3.
+	orResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{
+			RegionIds:   []int64{r1, r2},
+			BoardIds:    []int64{b1},
+			SensorTypes: []string{"temperature"},
+		},
+		From: timestamppb.New(from),
+		To:   timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	require.Len(t, orResp.Series, 2)
+	assert.Equal(t, b1s1, orResp.Series[0].SensorId)
+	assert.Equal(t, b1s3, orResp.Series[1].SensorId)
+}
+
+func TestQueryReadings_NestedThreeDeepAndPlacementInferred(t *testing.T) {
+	ctx := context.Background()
+	pool := newLeafLabTestPool(t)
+	repo := NewRepository(pool)
+	srv := NewLeafLabAPIServer(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	from := time.Date(2026, 4, 4, 0, 0, 0, 0, time.UTC)
+	mid := from.Add(30 * time.Minute)
+	to := from.Add(time.Hour)
+
+	gp := insertQueryRegion(t, ctx, pool, "deep-gp")
+	parent := insertQueryRegion(t, ctx, pool, "deep-parent")
+	child := insertQueryRegion(t, ctx, pool, "deep-child")
+
+	// parent -> gp is inferred before mid, exact after mid.
+	clearRegionParentHistory(t, ctx, pool, parent)
+	setRegionParentHistory(t, ctx, pool, parent, &gp, from.Add(-time.Hour), &mid, true)
+	setRegionParentHistory(t, ctx, pool, parent, &gp, mid, nil, false)
+
+	// child -> parent is exact for the whole range.
+	clearRegionParentHistory(t, ctx, pool, child)
+	setRegionParentHistory(t, ctx, pool, child, &parent, from.Add(-time.Hour), nil, false)
+
+	_, sID := insertQuerySensorFixture(t, ctx, pool, "qr-deep-board", "deep-temp", "temperature", "degC")
+	// Reading only in the exact half (after mid): placement_inferred must be FALSE.
+	insertQueryReadingInRegion(t, ctx, pool, sID, &child, mid.Add(10*time.Minute), 24.0, true)
+
+	exactResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{RegionIds: []int64{gp}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	assert.False(t, exactResp.PlacementInferred)
+	require.Len(t, exactResp.Series, 1)
+	require.Len(t, exactResp.Series[0].Points, 1)
+	assert.Equal(t, 24.0, exactResp.Series[0].Points[0].Average)
+
+	// Add a reading in the inferred half (before mid): gp now relies on the inferred row.
+	insertQueryReadingInRegion(t, ctx, pool, sID, &child, from.Add(10*time.Minute), 18.0, true)
+
+	inferredResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{RegionIds: []int64{gp}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	assert.True(t, inferredResp.PlacementInferred)
+	require.Len(t, inferredResp.Series, 1)
+	require.Len(t, inferredResp.Series[0].Points, 2)
+
+	// Querying parent directly does NOT traverse the inferred parent->gp link -> FALSE.
+	parentResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{RegionIds: []int64{parent}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	assert.False(t, parentResp.PlacementInferred)
+	require.Len(t, parentResp.Series, 1)
+	require.Len(t, parentResp.Series[0].Points, 2)
+
+	// Querying both gp and child provides an exact anchor for child -> FALSE.
+	bothResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		Filter: &pb.ReadingFilter{RegionIds: []int64{gp, child}},
+		From:   timestamppb.New(from),
+		To:     timestamppb.New(to),
+	})
+	require.NoError(t, err)
+	assert.False(t, bothResp.PlacementInferred)
+	require.Len(t, bothResp.Series, 1)
+	require.Len(t, bothResp.Series[0].Points, 2)
+}

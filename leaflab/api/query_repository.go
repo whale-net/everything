@@ -30,6 +30,50 @@ type measureInterval struct {
 	ValidTo    time.Time
 }
 
+// regionInterval is a half-open [ValidFrom, ValidTo) interval during which a
+// region was one of the requested regions (Inferred=false) or a descendant of
+// one via region_parent_history.
+type regionInterval struct {
+	RegionID  int64
+	ValidFrom time.Time
+	ValidTo   time.Time
+	Inferred  bool
+}
+
+// sensorTimeSlice identifies a (sensor, [From, To)) slice for placement inference checks.
+type sensorTimeSlice struct {
+	SensorID int64
+	From     time.Time
+	To       time.Time
+}
+
+func unpackRegionIntervals(intervals []regionInterval) (ids []int64, froms, tos []time.Time) {
+	if len(intervals) == 0 {
+		return nil, nil, nil
+	}
+	ids = make([]int64, len(intervals))
+	froms = make([]time.Time, len(intervals))
+	tos = make([]time.Time, len(intervals))
+	for i, iv := range intervals {
+		ids[i] = iv.RegionID
+		froms[i] = iv.ValidFrom
+		tos[i] = iv.ValidTo
+	}
+	return ids, froms, tos
+}
+
+func unpackExactRegionIntervals(intervals []regionInterval) (ids []int64, froms, tos []time.Time) {
+	for _, iv := range intervals {
+		if iv.Inferred {
+			continue
+		}
+		ids = append(ids, iv.RegionID)
+		froms = append(froms, iv.ValidFrom)
+		tos = append(tos, iv.ValidTo)
+	}
+	return ids, froms, tos
+}
+
 // bucketAgg is one non-empty bucket: its index into the bounds slice and its aggregates.
 type bucketAgg struct {
 	Index int
@@ -73,6 +117,321 @@ func (r *Repository) QuerySensors(ctx context.Context, sensorIDs []int64) ([]que
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate query sensors: %w", err)
+	}
+	return out, nil
+}
+
+// ExistingRegionIDs returns the subset of regionIDs that exist in the region table.
+func (r *Repository) ExistingRegionIDs(ctx context.Context, regionIDs []int64) ([]int64, error) {
+	if len(regionIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := r.db.Query(ctx, `SELECT region_id FROM region WHERE region_id = ANY($1::bigint[]) ORDER BY region_id`, regionIDs)
+	if err != nil {
+		return nil, fmt.Errorf("existing region ids: %w", err)
+	}
+	defer rows.Close()
+	return scanInt64Slice(rows, "region id")
+}
+
+// ExistingBoardIDs returns the subset of boardIDs that exist in the board table.
+func (r *Repository) ExistingBoardIDs(ctx context.Context, boardIDs []int64) ([]int64, error) {
+	if len(boardIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := r.db.Query(ctx, `SELECT board_id FROM board WHERE board_id = ANY($1::bigint[]) ORDER BY board_id`, boardIDs)
+	if err != nil {
+		return nil, fmt.Errorf("existing board ids: %w", err)
+	}
+	defer rows.Close()
+	return scanInt64Slice(rows, "board id")
+}
+
+// ExistingSensorTypes returns the subset of names that exist in sensor_type.
+func (r *Repository) ExistingSensorTypes(ctx context.Context, names []string) ([]string, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	rows, err := r.db.Query(ctx, `SELECT name FROM sensor_type WHERE name = ANY($1::text[]) ORDER BY name`, names)
+	if err != nil {
+		return nil, fmt.Errorf("existing sensor types: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("scan sensor type: %w", err)
+		}
+		out = append(out, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate sensor types: %w", err)
+	}
+	return out, nil
+}
+
+// QueryRegionIntervals walks region_parent_history downward from regionIDs over [from, to),
+// intersecting history intervals to produce (region_id, valid_from, valid_to, inferred) rows.
+func (r *Repository) QueryRegionIntervals(ctx context.Context, regionIDs []int64, from, to time.Time) ([]regionInterval, error) {
+	if len(regionIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := r.db.Query(ctx, `
+		WITH RECURSIVE region_intervals AS (
+			SELECT
+				r.region_id,
+				$2::timestamptz AS valid_from,
+				$3::timestamptz AS valid_to,
+				FALSE AS inferred,
+				ARRAY[r.region_id]::bigint[] AS path
+			FROM region r
+			WHERE r.region_id = ANY($1::bigint[])
+
+			UNION ALL
+
+			SELECT
+				rph.region_id,
+				GREATEST(ri.valid_from, rph.valid_from) AS valid_from,
+				CASE
+					WHEN rph.valid_to IS NULL OR rph.valid_to >= ri.valid_to THEN ri.valid_to
+					ELSE rph.valid_to
+				END AS valid_to,
+				(ri.inferred OR rph.inferred) AS inferred,
+				ri.path || rph.region_id
+			FROM region_intervals ri
+			JOIN region_parent_history rph
+			  ON rph.parent_region_id = ri.region_id
+			 AND rph.valid_from < ri.valid_to
+			 AND (rph.valid_to IS NULL OR rph.valid_to > ri.valid_from)
+			WHERE NOT (rph.region_id = ANY(ri.path))
+			  AND GREATEST(ri.valid_from, rph.valid_from) < CASE
+			      WHEN rph.valid_to IS NULL OR rph.valid_to >= ri.valid_to THEN ri.valid_to
+			      ELSE rph.valid_to
+			  END
+		)
+		SELECT region_id, valid_from, valid_to, inferred
+		FROM region_intervals
+		ORDER BY region_id, valid_from, inferred
+	`, regionIDs, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("query region intervals: %w", err)
+	}
+	defer rows.Close()
+
+	var out []regionInterval
+	for rows.Next() {
+		var iv regionInterval
+		if err := rows.Scan(&iv.RegionID, &iv.ValidFrom, &iv.ValidTo, &iv.Inferred); err != nil {
+			return nil, fmt.Errorf("scan region interval: %w", err)
+		}
+		out = append(out, iv)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate region intervals: %w", err)
+	}
+	return out, nil
+}
+
+// QueryCandidateSensorIDs returns sensor ids matching the optional sensorIDs and boardIDs filters.
+func (r *Repository) QueryCandidateSensorIDs(ctx context.Context, sensorIDs, boardIDs []int64) ([]int64, error) {
+	query := `SELECT s.sensor_id FROM sensor s WHERE 1=1`
+	var args []any
+	argIdx := 1
+	if len(sensorIDs) > 0 {
+		query += fmt.Sprintf(" AND s.sensor_id = ANY($%d::bigint[])", argIdx)
+		args = append(args, sensorIDs)
+		argIdx++
+	}
+	if len(boardIDs) > 0 {
+		query += fmt.Sprintf(" AND s.board_id = ANY($%d::bigint[])", argIdx)
+		args = append(args, boardIDs)
+	}
+	query += " ORDER BY s.sensor_id"
+	rows, err := r.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query candidate sensor ids: %w", err)
+	}
+	defer rows.Close()
+	return scanInt64Slice(rows, "candidate sensor id")
+}
+
+// QueryMatchingSensorIDs returns sensor ids that have at least one reading (valid or invalid)
+// in [from, to) matching all supplied filters (sensor_ids, board_ids, sensor_types at recorded_at,
+// and sensor_reading.region_id inside regions).
+func (r *Repository) QueryMatchingSensorIDs(
+	ctx context.Context,
+	sensorIDs, boardIDs []int64,
+	sensorTypes []string,
+	regions []regionInterval,
+	from, to time.Time,
+) ([]int64, error) {
+	query := `SELECT DISTINCT s.sensor_id FROM sensor s WHERE 1=1`
+	var args []any
+	argIdx := 1
+
+	if len(sensorIDs) > 0 {
+		query += fmt.Sprintf(" AND s.sensor_id = ANY($%d::bigint[])", argIdx)
+		args = append(args, sensorIDs)
+		argIdx++
+	}
+	if len(boardIDs) > 0 {
+		query += fmt.Sprintf(" AND s.board_id = ANY($%d::bigint[])", argIdx)
+		args = append(args, boardIDs)
+		argIdx++
+	}
+
+	fromArg := argIdx
+	args = append(args, from)
+	argIdx++
+	toArg := argIdx
+	args = append(args, to)
+	argIdx++
+
+	query += fmt.Sprintf(`
+		AND EXISTS (
+			SELECT 1
+			FROM sensor_reading sr
+			WHERE sr.sensor_id = s.sensor_id
+			  AND sr.recorded_at >= $%d
+			  AND sr.recorded_at < $%d
+	`, fromArg, toArg)
+
+	if len(regions) > 0 {
+		rIDs, rFroms, rTos := unpackRegionIntervals(regions)
+		query += fmt.Sprintf(`
+			  AND EXISTS (
+			      SELECT 1
+			      FROM unnest($%d::bigint[], $%d::timestamptz[], $%d::timestamptz[]) AS ri(region_id, valid_from, valid_to)
+			      WHERE sr.region_id = ri.region_id
+			        AND sr.recorded_at >= ri.valid_from
+			        AND sr.recorded_at < ri.valid_to
+			  )
+		`, argIdx, argIdx+1, argIdx+2)
+		args = append(args, rIDs, rFroms, rTos)
+		argIdx += 3
+	}
+
+	if len(sensorTypes) > 0 {
+		query += fmt.Sprintf(`
+			  AND EXISTS (
+			      SELECT 1
+			      FROM sensor_measure_history smh
+			      JOIN sensor_type st ON st.sensor_type_id = smh.sensor_type_id
+			      WHERE smh.sensor_id = sr.sensor_id
+			        AND smh.valid_from <= sr.recorded_at
+			        AND (smh.valid_to IS NULL OR smh.valid_to > sr.recorded_at)
+			        AND st.name = ANY($%d::text[])
+			  )
+		`, argIdx)
+		args = append(args, sensorTypes)
+	}
+
+	query += "\n\t\t)\n\t\tORDER BY s.sensor_id"
+	rows, err := r.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query matching sensor ids: %w", err)
+	}
+	defer rows.Close()
+	return scanInt64Slice(rows, "matching sensor id")
+}
+
+// HasInferredMatch reports whether any reading (valid or invalid) in slices matched
+// regions only through an inferred region_parent_history row.
+func (r *Repository) HasInferredMatch(ctx context.Context, slices []sensorTimeSlice, regions []regionInterval) (bool, error) {
+	if len(slices) == 0 || len(regions) == 0 {
+		return false, nil
+	}
+	hasInferred := false
+	for _, iv := range regions {
+		if iv.Inferred {
+			hasInferred = true
+			break
+		}
+	}
+	if !hasInferred {
+		return false, nil
+	}
+
+	sIDs := make([]int64, len(slices))
+	sFroms := make([]time.Time, len(slices))
+	sTos := make([]time.Time, len(slices))
+	for i, sl := range slices {
+		sIDs[i] = sl.SensorID
+		sFroms[i] = sl.From
+		sTos[i] = sl.To
+	}
+
+	rIDs, rFroms, rTos := unpackRegionIntervals(regions)
+	eIDs, eFroms, eTos := unpackExactRegionIntervals(regions)
+
+	var matched bool
+	var err error
+	if len(eIDs) == 0 {
+		err = r.db.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1
+				FROM sensor_reading sr
+				JOIN unnest($1::bigint[], $2::timestamptz[], $3::timestamptz[]) AS ss(sensor_id, valid_from, valid_to)
+				  ON sr.sensor_id = ss.sensor_id
+				 AND sr.recorded_at >= ss.valid_from
+				 AND sr.recorded_at < ss.valid_to
+				WHERE EXISTS (
+					SELECT 1
+					FROM unnest($4::bigint[], $5::timestamptz[], $6::timestamptz[]) AS ri(region_id, valid_from, valid_to)
+					WHERE sr.region_id = ri.region_id
+					  AND sr.recorded_at >= ri.valid_from
+					  AND sr.recorded_at < ri.valid_to
+				)
+			)
+		`, sIDs, sFroms, sTos, rIDs, rFroms, rTos).Scan(&matched)
+	} else {
+		err = r.db.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1
+				FROM sensor_reading sr
+				JOIN unnest($1::bigint[], $2::timestamptz[], $3::timestamptz[]) AS ss(sensor_id, valid_from, valid_to)
+				  ON sr.sensor_id = ss.sensor_id
+				 AND sr.recorded_at >= ss.valid_from
+				 AND sr.recorded_at < ss.valid_to
+				WHERE EXISTS (
+					SELECT 1
+					FROM unnest($4::bigint[], $5::timestamptz[], $6::timestamptz[]) AS ri(region_id, valid_from, valid_to)
+					WHERE sr.region_id = ri.region_id
+					  AND sr.recorded_at >= ri.valid_from
+					  AND sr.recorded_at < ri.valid_to
+				)
+				AND NOT EXISTS (
+					SELECT 1
+					FROM unnest($7::bigint[], $8::timestamptz[], $9::timestamptz[]) AS ex(region_id, valid_from, valid_to)
+					WHERE sr.region_id = ex.region_id
+					  AND sr.recorded_at >= ex.valid_from
+					  AND sr.recorded_at < ex.valid_to
+				)
+			)
+		`, sIDs, sFroms, sTos, rIDs, rFroms, rTos, eIDs, eFroms, eTos).Scan(&matched)
+	}
+	if err != nil {
+		return false, fmt.Errorf("check inferred placement match: %w", err)
+	}
+	return matched, nil
+}
+
+func scanInt64Slice(rows interface {
+	Next() bool
+	Scan(dest ...any) error
+	Err() error
+}, label string) ([]int64, error) {
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan %s: %w", label, err)
+		}
+		out = append(out, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate %s: %w", label, err)
 	}
 	return out, nil
 }
@@ -122,22 +481,51 @@ func (r *Repository) QueryMeasureIntervals(ctx context.Context, sensorIDs []int6
 
 // CountValidReadings counts valid readings in [from, to), examining at most limit rows.
 func (r *Repository) CountValidReadings(ctx context.Context, sensorID int64, from, to time.Time, limit int) (int, error) {
+	return r.CountValidReadingsInRegions(ctx, sensorID, from, to, nil, limit)
+}
+
+// CountValidReadingsInRegions counts valid readings in [from, to) matching regions (if non-empty), examining at most limit rows.
+func (r *Repository) CountValidReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval, limit int) (int, error) {
 	if limit <= 0 {
 		return 0, nil
 	}
 	var count int
-	err := r.db.QueryRow(ctx, `
-		SELECT COUNT(*)
-		FROM (
-			SELECT 1
-			FROM sensor_reading
-			WHERE sensor_id = $1
-			  AND recorded_at >= $2
-			  AND recorded_at < $3
-			  AND valid = TRUE
-			LIMIT $4
-		) capped
-	`, sensorID, from, to, limit).Scan(&count)
+	var err error
+	if len(regions) == 0 {
+		err = r.db.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM (
+				SELECT 1
+				FROM sensor_reading
+				WHERE sensor_id = $1
+				  AND recorded_at >= $2
+				  AND recorded_at < $3
+				  AND valid = TRUE
+				LIMIT $4
+			) capped
+		`, sensorID, from, to, limit).Scan(&count)
+	} else {
+		rIDs, rFroms, rTos := unpackRegionIntervals(regions)
+		err = r.db.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM (
+				SELECT 1
+				FROM sensor_reading sr
+				WHERE sr.sensor_id = $1
+				  AND sr.recorded_at >= $2
+				  AND sr.recorded_at < $3
+				  AND sr.valid = TRUE
+				  AND EXISTS (
+				      SELECT 1
+				      FROM unnest($5::bigint[], $6::timestamptz[], $7::timestamptz[]) AS ri(region_id, valid_from, valid_to)
+				      WHERE sr.region_id = ri.region_id
+				        AND sr.recorded_at >= ri.valid_from
+				        AND sr.recorded_at < ri.valid_to
+				  )
+				LIMIT $4
+			) capped
+		`, sensorID, from, to, limit, rIDs, rFroms, rTos).Scan(&count)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("count valid readings for sensor %d: %w", sensorID, err)
 	}
@@ -146,15 +534,40 @@ func (r *Repository) CountValidReadings(ctx context.Context, sensorID int64, fro
 
 // CountInvalidReadings counts readings with valid = FALSE in [from, to).
 func (r *Repository) CountInvalidReadings(ctx context.Context, sensorID int64, from, to time.Time) (uint32, error) {
+	return r.CountInvalidReadingsInRegions(ctx, sensorID, from, to, nil)
+}
+
+// CountInvalidReadingsInRegions counts invalid readings in [from, to) matching regions (if non-empty).
+func (r *Repository) CountInvalidReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval) (uint32, error) {
 	var count int64
-	err := r.db.QueryRow(ctx, `
-		SELECT COUNT(*)
-		FROM sensor_reading
-		WHERE sensor_id = $1
-		  AND recorded_at >= $2
-		  AND recorded_at < $3
-		  AND valid = FALSE
-	`, sensorID, from, to).Scan(&count)
+	var err error
+	if len(regions) == 0 {
+		err = r.db.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM sensor_reading
+			WHERE sensor_id = $1
+			  AND recorded_at >= $2
+			  AND recorded_at < $3
+			  AND valid = FALSE
+		`, sensorID, from, to).Scan(&count)
+	} else {
+		rIDs, rFroms, rTos := unpackRegionIntervals(regions)
+		err = r.db.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM sensor_reading sr
+			WHERE sr.sensor_id = $1
+			  AND sr.recorded_at >= $2
+			  AND sr.recorded_at < $3
+			  AND sr.valid = FALSE
+			  AND EXISTS (
+			      SELECT 1
+			      FROM unnest($4::bigint[], $5::timestamptz[], $6::timestamptz[]) AS ri(region_id, valid_from, valid_to)
+			      WHERE sr.region_id = ri.region_id
+			        AND sr.recorded_at >= ri.valid_from
+			        AND sr.recorded_at < ri.valid_to
+			  )
+		`, sensorID, from, to, rIDs, rFroms, rTos).Scan(&count)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("count invalid readings for sensor %d: %w", sensorID, err)
 	}
@@ -163,15 +576,49 @@ func (r *Repository) CountInvalidReadings(ctx context.Context, sensorID int64, f
 
 // RawReadings returns valid readings in [from, to), ascending by recorded_at.
 func (r *Repository) RawReadings(ctx context.Context, sensorID int64, from, to time.Time) ([]ReadingPoint, error) {
-	rows, err := r.db.Query(ctx, `
-		SELECT recorded_at, value
-		FROM sensor_reading
-		WHERE sensor_id = $1
-		  AND recorded_at >= $2
-		  AND recorded_at < $3
-		  AND valid = TRUE
-		ORDER BY recorded_at ASC
-	`, sensorID, from, to)
+	return r.RawReadingsInRegions(ctx, sensorID, from, to, nil)
+}
+
+// RawReadingsInRegions returns valid readings in [from, to) matching regions (if non-empty), ascending by recorded_at.
+func (r *Repository) RawReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval) ([]ReadingPoint, error) {
+	var (
+		rows interface {
+			Next() bool
+			Scan(dest ...any) error
+			Err() error
+			Close()
+		}
+		err error
+	)
+	if len(regions) == 0 {
+		rows, err = r.db.Query(ctx, `
+			SELECT recorded_at, value
+			FROM sensor_reading
+			WHERE sensor_id = $1
+			  AND recorded_at >= $2
+			  AND recorded_at < $3
+			  AND valid = TRUE
+			ORDER BY recorded_at ASC
+		`, sensorID, from, to)
+	} else {
+		rIDs, rFroms, rTos := unpackRegionIntervals(regions)
+		rows, err = r.db.Query(ctx, `
+			SELECT sr.recorded_at, sr.value
+			FROM sensor_reading sr
+			WHERE sr.sensor_id = $1
+			  AND sr.recorded_at >= $2
+			  AND sr.recorded_at < $3
+			  AND sr.valid = TRUE
+			  AND EXISTS (
+			      SELECT 1
+			      FROM unnest($4::bigint[], $5::timestamptz[], $6::timestamptz[]) AS ri(region_id, valid_from, valid_to)
+			      WHERE sr.region_id = ri.region_id
+			        AND sr.recorded_at >= ri.valid_from
+			        AND sr.recorded_at < ri.valid_to
+			  )
+			ORDER BY sr.recorded_at ASC
+		`, sensorID, from, to, rIDs, rFroms, rTos)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("raw readings for sensor %d: %w", sensorID, err)
 	}
@@ -194,31 +641,78 @@ func (r *Repository) RawReadings(ctx context.Context, sensorID int64, from, to t
 // BucketReadings aggregates valid readings in [from, to) into the buckets defined by bounds.
 // Empty buckets produce no row.
 func (r *Repository) BucketReadings(ctx context.Context, sensorID int64, from, to time.Time, bounds []time.Time) ([]bucketAgg, error) {
+	return r.BucketReadingsInRegions(ctx, sensorID, from, to, nil, bounds)
+}
+
+// BucketReadingsInRegions aggregates valid readings in [from, to) matching regions (if non-empty)
+// into the buckets defined by bounds. Empty buckets produce no row.
+func (r *Repository) BucketReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval, bounds []time.Time) ([]bucketAgg, error) {
 	if len(bounds) < 2 {
 		return nil, nil
 	}
 	numBuckets := len(bounds) - 1
-	rows, err := r.db.Query(ctx, `
-		SELECT
-			bucket_idx,
-			AVG(value),
-			MIN(value),
-			MAX(value),
-			COUNT(*)
-		FROM (
+	var (
+		rows interface {
+			Next() bool
+			Scan(dest ...any) error
+			Err() error
+			Close()
+		}
+		err error
+	)
+	if len(regions) == 0 {
+		rows, err = r.db.Query(ctx, `
 			SELECT
-				width_bucket(recorded_at, $4::timestamptz[]) - 1 AS bucket_idx,
-				value
-			FROM sensor_reading
-			WHERE sensor_id = $1
-			  AND recorded_at >= $2
-			  AND recorded_at < $3
-			  AND valid = TRUE
-		) bucketed
-		WHERE bucket_idx >= 0 AND bucket_idx < $5
-		GROUP BY bucket_idx
-		ORDER BY bucket_idx ASC
-	`, sensorID, from, to, bounds, numBuckets)
+				bucket_idx,
+				AVG(value),
+				MIN(value),
+				MAX(value),
+				COUNT(*)
+			FROM (
+				SELECT
+					width_bucket(recorded_at, $4::timestamptz[]) - 1 AS bucket_idx,
+					value
+				FROM sensor_reading
+				WHERE sensor_id = $1
+				  AND recorded_at >= $2
+				  AND recorded_at < $3
+				  AND valid = TRUE
+			) bucketed
+			WHERE bucket_idx >= 0 AND bucket_idx < $5
+			GROUP BY bucket_idx
+			ORDER BY bucket_idx ASC
+		`, sensorID, from, to, bounds, numBuckets)
+	} else {
+		rIDs, rFroms, rTos := unpackRegionIntervals(regions)
+		rows, err = r.db.Query(ctx, `
+			SELECT
+				bucket_idx,
+				AVG(value),
+				MIN(value),
+				MAX(value),
+				COUNT(*)
+			FROM (
+				SELECT
+					width_bucket(sr.recorded_at, $4::timestamptz[]) - 1 AS bucket_idx,
+					sr.value
+				FROM sensor_reading sr
+				WHERE sr.sensor_id = $1
+				  AND sr.recorded_at >= $2
+				  AND sr.recorded_at < $3
+				  AND sr.valid = TRUE
+				  AND EXISTS (
+				      SELECT 1
+				      FROM unnest($6::bigint[], $7::timestamptz[], $8::timestamptz[]) AS ri(region_id, valid_from, valid_to)
+				      WHERE sr.region_id = ri.region_id
+				        AND sr.recorded_at >= ri.valid_from
+				        AND sr.recorded_at < ri.valid_to
+				  )
+			) bucketed
+			WHERE bucket_idx >= 0 AND bucket_idx < $5
+			GROUP BY bucket_idx
+			ORDER BY bucket_idx ASC
+		`, sensorID, from, to, bounds, numBuckets, rIDs, rFroms, rTos)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("bucket readings for sensor %d: %w", sensorID, err)
 	}
