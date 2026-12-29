@@ -695,3 +695,14 @@ py_test(
     ],
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )
+
+# End-to-end multi-workspace isolation tests (NFR2, verifying FR1-FR8 and NFR1).
+py_test(
+    name = "test_multi_workspace_isolation",
+    size = "small",
+    srcs = [
+        "bot/test_multi_workspace_isolation.py",
+        "conftest.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
