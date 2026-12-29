@@ -576,6 +576,11 @@ message GetBoardFirmwareStatusResponse {
   google.protobuf.Timestamp last_connect_at = 6;
   string login_kind = 7; // own | shared
   google.protobuf.Timestamp reported_at = 8;
+  // The release approved for this board and not yet installed; unset when none.
+  FirmwareRelease pending_release = 9;
+  // Published releases the owner can approve now (matching hardware target,
+  // newer than the anti-rollback mark), newest first.
+  repeated FirmwareRelease approvable_releases = 10;
 }
 
 message RenameBoardRequest {

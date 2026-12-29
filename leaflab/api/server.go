@@ -77,6 +77,8 @@ type repositoryStore interface {
 	GetLatestFirmwareReport(ctx context.Context, boardID int64) (FirmwareStatusRow, bool, error)
 	GetFirmwareRelease(ctx context.Context, releaseID int64) (FirmwareReleaseRow, bool, error)
 	InsertFirmwareApproval(ctx context.Context, boardID, releaseID, approvedByUserID int64) (FirmwareApprovalRow, error)
+	GetPendingFirmwareApproval(ctx context.Context, boardID int64) (FirmwareApprovalRow, bool, error)
+	ListPublishedFirmwareReleases(ctx context.Context, hardwareTarget string) ([]FirmwareReleaseRow, error)
 	RenameBoard(ctx context.Context, boardID int64, name string) error
 	ListSensorDetailsForBoard(ctx context.Context, boardID int64) ([]SensorDetailRow, error)
 	SensorExists(ctx context.Context, sensorID int64) (bool, error)
@@ -845,7 +847,42 @@ func (s *LeafLabAPIServer) GetBoardFirmwareStatus(ctx context.Context, req *pb.G
 	if row.LastConnectAt != nil {
 		resp.LastConnectAt = timestamppb.New(*row.LastConnectAt)
 	}
+	if err := s.fillFirmwareReleases(ctx, req.BoardId, row, resp); err != nil {
+		s.logger.Error("get board firmware releases failed", "board_id", req.BoardId, "error", err)
+		return nil, status.Error(codes.Internal, "get firmware status failed")
+	}
 	return resp, nil
+}
+
+// fillFirmwareReleases sets the board's pending release and the releases that
+// ApproveRelease would accept against its latest report.
+func (s *LeafLabAPIServer) fillFirmwareReleases(ctx context.Context, boardID int64, report FirmwareStatusRow, resp *pb.GetBoardFirmwareStatusResponse) error {
+	approval, pending, err := s.repo.GetPendingFirmwareApproval(ctx, boardID)
+	if err != nil {
+		return err
+	}
+	if pending {
+		release, found, err := s.repo.GetFirmwareRelease(ctx, approval.ReleaseID)
+		if err != nil {
+			return err
+		}
+		if found {
+			resp.PendingRelease = firmwareReleasePB(release)
+		}
+	}
+	if report.HardwareTarget == nil {
+		return nil
+	}
+	releases, err := s.repo.ListPublishedFirmwareReleases(ctx, *report.HardwareTarget)
+	if err != nil {
+		return err
+	}
+	for _, release := range releases {
+		if checkApprovable(release, report, true) == nil {
+			resp.ApprovableReleases = append(resp.ApprovableReleases, firmwareReleasePB(release))
+		}
+	}
+	return nil
 }
 
 // ApproveRelease records the owner's approval of a release for one board,

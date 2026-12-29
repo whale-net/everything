@@ -1,0 +1,117 @@
+package pages
+
+import (
+	"fmt"
+
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/libs/go/htmxui"
+)
+
+// BoardFirmwarePanel is the board page's owner-only firmware card: running
+// build, dev-update mode, last update result, pending approval and the
+// approve control. It is the "#board-firmware-panel" swap target. A nil
+// status means it could not be loaded.
+templ BoardFirmwarePanel(boardID int64, status *leaflabapipb.GetBoardFirmwareStatusResponse, actionErr string) {
+	<div id="board-firmware-panel" class="mb-4">
+		if actionErr != "" {
+			<div role="alert" class="alert alert-warning shadow-md mb-2">
+				<span>{ actionErr }</span>
+			</div>
+		}
+		<div class="card bg-base-100 border border-base-300 shadow-sm">
+			<div class="card-body py-4">
+				<h2 class="card-title text-base">Firmware</h2>
+				if status == nil {
+					<p class="text-sm text-error">Firmware status could not be loaded. Reload the page to try again.</p>
+				} else if !status.GetReported() {
+					<p class="text-sm text-base-content/70">This board has not yet reported its build. Releases can be approved after it connects and reports.</p>
+				} else {
+					@firmwareReport(status)
+					@firmwareApproval(boardID, status)
+				}
+			</div>
+		</div>
+	</div>
+}
+
+templ firmwareReport(status *leaflabapipb.GetBoardFirmwareStatusResponse) {
+	<dl class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
+		<div>
+			<dt class="text-base-content/70">Running build</dt>
+			<dd class="font-medium">
+				if status.GetRunningBuild() > 0 {
+					{ fmt.Sprintf("%d", status.GetRunningBuild()) }
+				} else {
+					Unknown
+				}
+			</dd>
+		</div>
+		<div>
+			<dt class="text-base-content/70">Dev updates</dt>
+			<dd>
+				if status.GetDevOta() {
+					@htmxui.Badge("On", htmxui.BadgeWarning, htmxui.BadgeSizeSM, true, nil)
+				} else {
+					@htmxui.Badge("Off", htmxui.BadgeNeutral, htmxui.BadgeSizeSM, true, nil)
+				}
+			</dd>
+		</div>
+		<div>
+			<dt class="text-base-content/70">Last update</dt>
+			<dd>
+				if status.GetLastUpdateResult() == "" {
+					None reported
+				} else {
+					@htmxui.Badge(updateResultLabel(status.GetLastUpdateResult()), updateResultVariant(status.GetLastUpdateResult()), htmxui.BadgeSizeSM, true, nil)
+					if status.GetLastUpdateReason() != "" {
+						<p class="text-base-content/70">{ status.GetLastUpdateReason() }</p>
+					}
+				}
+			</dd>
+		</div>
+	</dl>
+}
+
+// firmwareApproval is the pending approval and the other releases the owner
+// can approve instead, newest first.
+templ firmwareApproval(boardID int64, status *leaflabapipb.GetBoardFirmwareStatusResponse) {
+	if pending := status.GetPendingRelease(); pending != nil {
+		<p class="text-sm flex flex-wrap items-center gap-2">
+			@htmxui.Badge("Pending", htmxui.BadgeInfo, htmxui.BadgeSizeSM, true, nil)
+			{ fmt.Sprintf("Build %d is approved and waiting for the board to install it.", pending.GetBuildNumber()) }
+		</p>
+	}
+	if releases := unapprovedReleases(status); len(releases) > 0 {
+		<ul class="divide-y divide-base-300">
+			for i, release := range releases {
+				<li class="flex flex-wrap items-center justify-between gap-2 py-2">
+					<div class="text-sm">
+						<p class="font-medium">{ fmt.Sprintf("Build %d", release.GetBuildNumber()) }</p>
+						if release.GetPublishedAt() != nil {
+							<p class="text-base-content/70">{ "Published " + formatReadingTime(release.GetPublishedAt().AsTime()) }</p>
+						}
+					</div>
+					@approveReleaseForm(boardID, release, i == 0 && status.GetPendingRelease() == nil)
+				</li>
+			}
+		</ul>
+	} else if status.GetPendingRelease() == nil {
+		<p class="text-sm text-base-content/70">No newer release to approve.</p>
+	}
+}
+
+templ approveReleaseForm(boardID int64, release *leaflabapipb.FirmwareRelease, primary bool) {
+	<form
+		method="post"
+		action={ templ.URL(fmt.Sprintf("/boards/%d/firmware/approve", boardID)) }
+		hx-post={ fmt.Sprintf("/boards/%d/firmware/approve", boardID) }
+		hx-target="#board-firmware-panel"
+		hx-swap="outerHTML"
+		hx-confirm={ fmt.Sprintf("Install build %d on this board? It updates and restarts without further action from you.", release.GetBuildNumber()) }
+	>
+		<input type="hidden" name="release_id" value={ fmt.Sprintf("%d", release.GetReleaseId()) }/>
+		<button type="submit" class={ "btn btn-sm", templ.KV("btn-primary", primary), templ.KV("btn-outline", !primary) }>
+			{ fmt.Sprintf("Approve build %d", release.GetBuildNumber()) }
+		</button>
+	</form>
+}
