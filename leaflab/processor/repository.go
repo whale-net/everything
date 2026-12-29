@@ -608,8 +608,17 @@ func (r *Repository) InsertCorrectiveConfigNextVersion(ctx context.Context, boar
 	return version, nil
 }
 
-// MarkFirmwareApprovalInstalled is not yet implemented.
-func (r *Repository) MarkFirmwareApprovalInstalled(_ context.Context, _ int64, _ uint64) error {
+// MarkFirmwareApprovalInstalled closes the board's pending approval when its
+// release is the running build; otherwise it changes nothing.
+func (r *Repository) MarkFirmwareApprovalInstalled(ctx context.Context, boardID int64, runningBuild uint64) error {
+	if _, err := r.db.Exec(ctx, `
+		UPDATE firmware_release_approval a SET state = 'installed', state_changed_at = NOW()
+		FROM firmware_release fr
+		WHERE fr.firmware_release_id = a.firmware_release_id
+		  AND a.board_id = $1 AND a.state = 'pending' AND fr.build_number = $2
+	`, boardID, int64(runningBuild)); err != nil {
+		return fmt.Errorf("mark firmware approval installed for board %d: %w", boardID, err)
+	}
 	return nil
 }
 

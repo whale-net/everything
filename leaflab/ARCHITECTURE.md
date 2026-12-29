@@ -231,6 +231,8 @@ library.
 
 **Production releases.** Release CI calls `ImportFirmwareRelease(build)`; `leaflab-api` reads that build's record and signed image from App Registry, verifies the header against the production keys embedded at build time from `firmware/network/signing_keys.cc`, requires a build newer than every earlier release, and copies the image into its own bucket. Publishing, approving and installing imported builds do not depend on App Registry. Settings are in `api/ENV.md`.
 
+**Release approval.** `ApproveRelease` is owner-only (no admin bypass) and refuses a board that has not reported its build, a withdrawn release, a build not newer than the board's anti-rollback mark, or a hardware target mismatch. It supersedes the board's pending approval and open dev offer, then publishes `ota_check` to the board; an offline board gets the offer at its next credential exchange. `leaflab-device-api` adds the offer to `/v1/token` (precedence with dev offers: `deviceapi/README.md`), and `leaflab-processor` marks the approval installed when a firmware report shows the approved build running.
+
 ## Ownership and authorization (M2, NFR1, FR5, FR6, FR7)
 
 `authenticatedMethods` in `leaflab/api/auth.go` now fences every RPC —
