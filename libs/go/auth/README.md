@@ -305,8 +305,8 @@ migration or configuration. `Provider` uses them only when
 - Tests can use `authtest.NewBoundCredentialStore()`.
 
 **Expiry is honoured, never set.** `Verify` refuses a credential whose
-`expires_at` has passed; NULL never expires. No method in this package writes
-`expires_at`.
+`expires_at` has passed; NULL never expires. `MintBound` leaves it NULL; only
+`SignInStore` sets it.
 
 **Every refusal looks the same.** Wrong resource, revoked, expired and unknown
 tokens all return `ErrInvalidCredential` and leave `last_used_at` alone.
@@ -325,7 +325,7 @@ copy them across.
 
 `ProviderConfig.Binding` (also on `PostgresProviderConfig`) binds each token to
 the resource the client asks for (RFC 8707). It is nil by default, and then the
-`resource` parameter is ignored. All three fields are required:
+`resource` parameter is ignored. These three fields are required:
 
 ```go
 Binding: &auth.ResourceBinding{
@@ -396,6 +396,67 @@ CREATE INDEX mcp_bound_auth_code_expires_at ON mcp_bound_auth_code(expires_at);
 
 `TableName` overrides either name. Both constructors check that the table
 exists with every column they use.
+
+### Renewable sign-ins: schema contract
+
+`SignInStore` (`signin.go`) stores sign-ins whose one-hour access tokens are
+renewed with a renewal token. `Provider` does not use it yet, so a domain that
+does not construct it needs none of this. It adds to the tables above:
+
+```sql
+CREATE TABLE mcp_sign_in (
+    id              UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    identity        TEXT        NOT NULL,
+    persona         TEXT        NOT NULL CHECK (persona <> ''),
+    resource        TEXT        NOT NULL CHECK (resource <> ''),
+    client_id       TEXT        NOT NULL CHECK (client_id <> ''),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_renewed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ended_at        TIMESTAMPTZ,
+    end_reason      TEXT        CHECK (end_reason IN ('revoked', 'reused')),
+    CHECK ((ended_at IS NULL) = (end_reason IS NULL))
+);
+CREATE INDEX mcp_sign_in_identity ON mcp_sign_in(identity) WHERE ended_at IS NULL;
+
+ALTER TABLE mcp_bound_credential
+    ADD COLUMN sign_in_id UUID REFERENCES mcp_sign_in(id),
+    ADD CONSTRAINT mcp_bound_credential_sign_in_expires
+        CHECK (sign_in_id IS NULL OR expires_at IS NOT NULL);
+CREATE INDEX mcp_bound_credential_sign_in ON mcp_bound_credential(sign_in_id) WHERE sign_in_id IS NOT NULL;
+
+CREATE TABLE mcp_renewal_token (
+    token_hash    TEXT        PRIMARY KEY,
+    sign_in_id    UUID        NOT NULL REFERENCES mcp_sign_in(id),
+    seq           BIGINT      NOT NULL CHECK (seq > 0),
+    credential_id UUID        NOT NULL UNIQUE REFERENCES mcp_bound_credential(id),
+    used_at       TIMESTAMPTZ,
+    replaced_at   TIMESTAMPTZ,
+    replaced_by   BIGINT      CHECK (replaced_by > seq),
+    UNIQUE (sign_in_id, seq),
+    CHECK ((replaced_at IS NULL) = (replaced_by IS NULL)),
+    CHECK (used_at IS NULL OR replaced_at IS NOT NULL)
+);
+
+-- For named bound credentials.
+CREATE UNIQUE INDEX mcp_bound_credential_identity_name_live
+    ON mcp_bound_credential(identity, name)
+    WHERE revoked_at IS NULL AND name IS NOT NULL;
+```
+
+- One `mcp_renewal_token` row is one issued pair: `credential_id` is the access
+  token issued with it, `seq` is the pair's order within the sign-in, and
+  `replaced_by` is the `seq` of the pair that replaced it.
+- **Never write a renewal token to `mcp_credential` or `mcp_bound_credential`.**
+  A server would accept it as a bearer token.
+- Keep replaced renewal tokens and access rows while their sign-in lives:
+  detecting late reuse of a renewal token needs both.
+- `BoundCredentialStore` works with or without these additions.
+- Tests can use `authtest.NewSignInStore(creds)`, whose access tokens `creds`
+  verifies. `SetClock` moves the time for both.
+- A down migration must revoke the access tokens of every sign-in it drops.
+
+`SignInStoreConfig` can override all three table names, and
+`NewPostgresSignInStore` checks each table for every column it uses.
 
 ## Caller resolution and the sign-in redirect
 
@@ -619,6 +680,8 @@ Pure-Go unit tests cover, no database required, run via
 - `bound_test.go` — the `authtest` and in-memory bound stores, against the
   shared rules in `bound_contract_test.go`, and which origin each endpoint
   records.
+- `signin_test.go` — the `authtest` sign-in store against the shared rules in
+  `signin_contract_test.go`, and the exact instants at which tokens lapse.
 - `resource_binding_test.go` — sign-in with `Binding` set, and that the
   `resource` parameter changes nothing without it.
 - `resource_query_test.go` — a POST whose URL query names a resource is refused
@@ -643,6 +706,9 @@ Integration tests against a real Postgres (`//go:build integration`, using
 - `bound_integration_test.go` — the same `bound_contract_test.go` rules against
   the Postgres bound stores, and that the unbound stores refuse bound tokens
   and codes in a shared database.
+- `signin_integration_test.go` — the same `signin_contract_test.go` rules against
+  the Postgres sign-in store, concurrent renewals in each order, and the bound
+  on lock waits.
 - `resource_binding_integration_test.go` — a replica with `Binding` and one
   without, sharing a database.
 
