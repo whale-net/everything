@@ -27,6 +27,8 @@ func loadConfig() Config {
 		DatabaseURL:  os.Getenv("PG_DATABASE_URL"),
 		APIURL:       getEnv("LEAFLAB_API_URL", "leaflab-api:50051"),
 		GRPCAuthMode: strings.ToLower(getEnv("GRPC_AUTH_MODE", "none")),
+		PublicURL:    strings.TrimRight(getEnv("MCP_PUBLIC_URL", ""), "/"),
+		OIDCIssuer:   strings.TrimRight(getEnv("OIDC_ISSUER", ""), "/"),
 		LogLevel:     strings.ToLower(getEnv("LOG_LEVEL", "info")),
 	}
 }
