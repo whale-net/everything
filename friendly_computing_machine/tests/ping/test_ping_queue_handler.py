@@ -44,8 +44,11 @@ from friendly_computing_machine.src.friendly_computing_machine.models.base impor
 )
 from friendly_computing_machine.src.friendly_computing_machine.models.ping import (  # noqa: E402
     PingGroup,
+    PingGroupMember,
     PingQueue,
+    PingQueueMention,
     PingQueueSignup,
+    PingQueueTag,
 )
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_publish import (  # noqa: E402
     publish_queue,
@@ -69,7 +72,14 @@ def db(monkeypatch):
 
     Base.metadata.create_all(
         engine,
-        tables=[PingGroup.__table__, PingQueue.__table__, PingQueueSignup.__table__],
+        tables=[
+            PingGroup.__table__,
+            PingGroupMember.__table__,
+            PingQueue.__table__,
+            PingQueueSignup.__table__,
+            PingQueueTag.__table__,
+            PingQueueMention.__table__,
+        ],
     )
     monkeypatch.setitem(db_util.__GLOBALS, "engine", engine)
     yield engine

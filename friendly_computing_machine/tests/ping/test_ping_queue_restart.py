@@ -15,8 +15,11 @@ from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue
 )
 from friendly_computing_machine.src.friendly_computing_machine.models.base import Base
 from friendly_computing_machine.src.friendly_computing_machine.models.ping import (
+    PingGroup,
     PingQueue,
+    PingQueueMention,
     PingQueueSignup,
+    PingQueueTag,
 )
 from friendly_computing_machine.src.friendly_computing_machine.temporal.ping_queue.activity import (
     tick_ping_queues,
@@ -40,7 +43,14 @@ def _make_engine(path, monkeypatch):
         dbapi_conn.execute(f"ATTACH DATABASE '{path}' AS fcm")
 
     Base.metadata.create_all(
-        engine, tables=[PingQueue.__table__, PingQueueSignup.__table__]
+        engine,
+        tables=[
+            PingGroup.__table__,
+            PingQueue.__table__,
+            PingQueueSignup.__table__,
+            PingQueueTag.__table__,
+            PingQueueMention.__table__,
+        ],
     )
     monkeypatch.setitem(db_util.__GLOBALS, "engine", engine)
     return engine

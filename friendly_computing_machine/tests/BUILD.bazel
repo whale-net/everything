@@ -464,6 +464,28 @@ py_test(
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )
 
+# Ping queue tags: tagging live groups by id, refusing deleted groups (SQLite-backed).
+py_test(
+    name = "test_ping_queue_tags",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_queue_tags.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Ping queue mentions: reached members pinged, unreached listed, no DMs (SQLite-backed, fake Slack client).
+py_test(
+    name = "test_ping_queue_mentions",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_ping_queue_mentions.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
 # Ping group membership: join/leave/add/remove DAL and handlers (SQLite-backed)
 py_test(
     name = "test_ping_membership",

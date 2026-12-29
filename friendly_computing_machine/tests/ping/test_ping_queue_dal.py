@@ -16,8 +16,11 @@ from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue
 )
 from friendly_computing_machine.src.friendly_computing_machine.models.base import Base
 from friendly_computing_machine.src.friendly_computing_machine.models.ping import (
+    PingGroup,
     PingQueue,
+    PingQueueMention,
     PingQueueSignup,
+    PingQueueTag,
 )
 
 TEAM = "T_PING"
@@ -36,7 +39,16 @@ def session():
     def _attach_schema(dbapi_conn, _):
         dbapi_conn.execute("ATTACH DATABASE ':memory:' AS fcm")
 
-    Base.metadata.create_all(engine, tables=[PingQueue.__table__, PingQueueSignup.__table__])
+    Base.metadata.create_all(
+        engine,
+        tables=[
+            PingGroup.__table__,
+            PingQueue.__table__,
+            PingQueueSignup.__table__,
+            PingQueueTag.__table__,
+            PingQueueMention.__table__,
+        ],
+    )
     with Session(engine) as s:
         yield s
 
