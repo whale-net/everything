@@ -97,6 +97,18 @@ py_binary(
     deps = [":trust_anchor_marker_lib"],
 )
 
+py_test(
+    name = "root_slots_test",
+    srcs = ["root_slots_test.py", "root_slots.py"],
+    main = "root_slots_test.py",
+    data = [
+        "//firmware/network:trust_anchors.cc",
+        "//firmware/network/roots:slot_a.pem",
+        "//firmware/network/roots:slot_b.pem",
+    ],
+    deps = [":trust_anchor_marker_lib"],
+)
+
 # OTA envelope signer; dev private key stays on the operator workstation.
 py_binary(
     name = "sign_image",
