@@ -5,6 +5,11 @@ go_library(
     srcs = ["main.go"],
     importpath = "github.com/whale-net/everything/leaflab/firmwareimport",
     visibility = ["//visibility:private"],
+    deps = [
+        "//leaflab/api/proto:leaflabapipb",
+        "//libs/go/grpcauth",
+        "//libs/go/grpcclient",
+    ],
 )
 
 go_binary(

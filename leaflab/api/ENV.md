@@ -65,7 +65,7 @@ missing any setting below is skipped with a warning on the run. `<ENV>` is
 
 | Name | Kind | Value |
 |------|------|-------|
-| `LEAFLAB_API_ADDRESS_<ENV>` | Repo variable | `leaflab-api` gRPC host:port reachable from GitHub runners; use `:443` for TLS |
+| `LEAFLAB_API_ADDRESS_<ENV>` | Repo variable | `leaflab-api` gRPC host:port reachable from GitHub runners. TLS is required (the client will not send its token in plaintext) and is enabled by a `:443` address |
 | `LEAFLAB_AUTH_TOKEN_URL_<ENV>` | Repo variable | Keycloak token endpoint of that environment's realm |
 | `LEAFLAB_FIRMWARE_PUBLISHER_CLIENT_SECRET_<ENV>` | Repo secret | Secret of Keycloak client `leaflab-firmware-publisher-<dev\|prod>` |
 
