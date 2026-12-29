@@ -1,0 +1,84 @@
+# Exporting Readings from LeafLab
+
+Download full, unsummarised readings over HTTPS for use in Jupyter, pandas, polars, or other notebook workflows.
+
+## 1. Create and Revoke a Notebook Credential
+
+Notebook exports authenticate with a dedicated bearer token created in `leaflab-ui`:
+
+1. Sign in to `leaflab-ui` and open **`/tokens`**.
+2. Create a new **notebook** credential (give it a descriptive label).
+3. Copy the token immediately — it is shown once and stored only as a SHA-256 hash.
+4. To revoke a credential, open **`/tokens`** and click **Revoke** next to that credential. Revocation takes effect immediately.
+
+## 2. Download an Export (CSV or Parquet)
+
+Send an authenticated `GET` request to **`/api/v1/export`** on your `leaflab-ui` host with the token in the `Authorization` header:
+
+```bash
+curl --fail-with-body -sS \
+  -H "Authorization: Bearer $LEAFLAB_TOKEN" \
+  "https://<leaflab-ui-host>/api/v1/export?format=parquet&period=last_7d&region_id=4" \
+  -o readings.parquet
+```
+
+For CSV:
+
+```bash
+curl --fail-with-body -sS \
+  -H "Authorization: Bearer $LEAFLAB_TOKEN" \
+  "https://<leaflab-ui-host>/api/v1/export?format=csv&from=2026-12-01T00:00:00Z&to=2026-12-08T00:00:00Z&sensor_id=12" \
+  -o readings.csv
+```
+
+> **Header-only auth:** Always pass the credential via `Authorization: Bearer <token>`. Tokens in URL query parameters are rejected so credentials do not leak into access logs or browser history.
+
+## 3. Load Directly in a Notebook
+
+One-line reads with no post-processing cleanup:
+
+```python
+# pandas — Parquet
+import pandas as pd
+df = pd.read_parquet("readings.parquet")
+
+# pandas — CSV
+df = pd.read_csv("readings.csv")
+
+# polars — Parquet
+import polars as pl
+df = pl.read_parquet("readings.parquet")
+
+# polars — CSV
+df = pl.read_csv("readings.csv")
+```
+
+Parquet exports preserve column types (timestamps, numbers, booleans, and text). Both formats contain the same columns and values.
+
+## 4. Query Parameters & Invalid Readings
+
+An export accepts the same filters, time ranges, named periods, and time zones as LeafLab's reading queries:
+
+- **`format`** (required): `csv` or `parquet`.
+- **Time range** (required): either an explicit `from` / `to` instant range (RFC 3339 timestamps) or a named `period` (e.g. `last_24h`, `last_7d`, `last_30d`, `yesterday`, `today`).
+- **`tz`** (optional): IANA time zone (e.g. `America/New_York`, `UTC`) used to resolve named periods and reported in the response.
+- **Filters** (optional): `region_id`, `board_id`, `sensor_id`, `sensor_type`.
+
+A request with no time range, an unrecognised filter, or an unsupported format is refused and returns no file.
+
+### Invalid readings
+
+Unlike charts and summary queries, exports include readings marked invalid. Each row includes an invalid-reading boolean column so you can filter them out (`df[~df["is_invalid"]]` in pandas or `df.filter(~pl.col("is_invalid"))` in polars) to reproduce LeafLab's reported figures.
+
+### Snapshot semantics
+
+When a range ends at `now` or in the future, the export fixes its upper bound when it starts so readings arriving during the download are excluded. The response states the effective start, end, and time zone used.
+
+## 5. Finding IDs
+
+| Identifier | Where to find it |
+| --- | --- |
+| **Location (`region_id`)** | Open **Regions** (`/regions`) and select a location; the ID is in the URL `/regions/{region_id}`. |
+| **Board (`board_id`)** | Open **Boards** (`/boards`) and select a board; the ID is in the URL `/boards/{board_id}`. |
+| **Sensor (`sensor_id`)** | Open a board page (`/boards/{board_id}`) and click a sensor's history link; the ID is in the URL `/sensors/{sensor_id}/history`. |
+| **Sensor type (`sensor_type`)** | Before the sensor-type dashboard page exists (M9+), sensor type names are listed in the sensor type picker (`/dashboards/types`, URL `/dashboards/types/{sensor_type}`) and on each sensor row of `/boards/{board_id}`. Pass the sensor type name string (not a numeric ID). |
