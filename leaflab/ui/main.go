@@ -386,6 +386,9 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /tokens/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeAPIToken))
 	mux.HandleFunc("GET /agents", app.auth.RequireAuthFunc(app.handleAgentCredentials))
 	mux.HandleFunc("POST /agents/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeAgentCredential))
+	mux.HandleFunc("GET /notebooks", app.auth.RequireAuthFunc(app.handleNotebookCredentials))
+	mux.HandleFunc("POST /notebooks", app.auth.RequireAuthFunc(app.handleCreateNotebookCredential))
+	mux.HandleFunc("POST /notebooks/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeNotebookCredential))
 	if app.grantConsent != nil {
 		mux.HandleFunc("GET "+app.grantConsent.CallbackPath, app.grantConsent.HandleCallback)
 	}
