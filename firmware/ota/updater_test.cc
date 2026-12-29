@@ -223,6 +223,13 @@ TEST(Updater, DigestMismatchAbortsSlot) {
   EXPECT_STREQ(r.store.reason, "size or digest mismatch");
 }
 
+TEST(Updater, SkipsTheBuildAlreadyRunning) {
+  Rig r;
+  r.board.running_build = 10;
+  EXPECT_EQ(r.Run({}), Outcome::kSkippedRunning);
+  EXPECT_EQ(r.dl.calls, 0);
+}
+
 TEST(Updater, SizeMismatchWithOffer) {
   Rig r;
   EXPECT_EQ(r.Run({}, /*offer_size=*/499), Outcome::kRejected);
