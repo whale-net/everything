@@ -16,6 +16,13 @@ type EnrolResponse struct {
 	BoardID int64 `json:"board_id"`
 }
 
+// ReplaceCredentialRequest is the body of POST /v1/credential/replace.
+type ReplaceCredentialRequest struct {
+	DeviceID      string `json:"device_id"`
+	Credential    string `json:"credential"`     // the current credential
+	NewCredential string `json:"new_credential"` // board-generated; only its hash is stored
+}
+
 // ErrorResponse carries a generic, non-revealing refusal reason.
 type ErrorResponse struct {
 	Error string `json:"error"`

@@ -35,6 +35,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/enrol", s.handleEnrol)
 	mux.HandleFunc("POST /v1/token", s.handleToken)
+	mux.HandleFunc("POST /v1/credential/replace", s.handleReplaceCredential)
 	mux.HandleFunc("GET /.well-known/jwks.json", s.handleJWKS)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	return otelhttp.NewHandler(mux, "leaflab-device-api",
@@ -94,6 +95,11 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	}
 	resp.Offer = offer
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// handleReplaceCredential is not implemented yet.
+func (s *Server) handleReplaceCredential(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusNotImplemented, ErrorResponse{Error: "not implemented"})
 }
 
 // offerFor returns the device's queued offer with a short-lived URL, or nil.

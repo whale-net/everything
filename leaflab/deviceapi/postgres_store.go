@@ -147,6 +147,11 @@ func (p *PostgresStore) Authenticate(ctx context.Context, deviceID, credential s
 	return err
 }
 
+// RegisterReplacement is not implemented yet.
+func (p *PostgresStore) RegisterReplacement(ctx context.Context, deviceID, current, replacement string) error {
+	return errors.New("register replacement: not implemented")
+}
+
 // CurrentOffer returns the board's open dev offer (superseded_at IS NULL).
 func (p *PostgresStore) CurrentOffer(ctx context.Context, deviceID string) (*Offer, error) {
 	var o Offer
