@@ -1606,6 +1606,8 @@ type FirmwareStatusRow struct {
 	LastUpdateReason *string
 	LoginKind        string
 	LastConnectAt    *time.Time
+	HardwareTarget   *string
+	AntiRollbackMark *int64
 }
 
 // QueueDevOffer closes the board's current dev offer and opens the new one in
@@ -1638,11 +1640,11 @@ func (r *Repository) QueueDevOffer(ctx context.Context, boardID, queuedByUserID 
 func (r *Repository) GetLatestFirmwareReport(ctx context.Context, boardID int64) (FirmwareStatusRow, bool, error) {
 	var row FirmwareStatusRow
 	err := r.db.QueryRow(ctx, `SELECT reported_at, running_build, dev_ota, last_update_result,
-			last_update_reason, login_kind, last_connect_at
+			last_update_reason, login_kind, last_connect_at, hardware_target, anti_rollback_mark
 		FROM board_firmware_report WHERE board_id = $1
 		ORDER BY reported_at DESC, board_firmware_report_id DESC LIMIT 1`, boardID).Scan(
 		&row.ReportedAt, &row.RunningBuild, &row.DevOTA, &row.LastUpdateResult,
-		&row.LastUpdateReason, &row.LoginKind, &row.LastConnectAt)
+		&row.LastUpdateReason, &row.LoginKind, &row.LastConnectAt, &row.HardwareTarget, &row.AntiRollbackMark)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return FirmwareStatusRow{}, false, nil
 	}
@@ -1772,6 +1774,19 @@ func (r *Repository) GetFirmwareReleaseByBuild(ctx context.Context, buildNumber 
 	return out, true, nil
 }
 
+// GetFirmwareRelease returns a release by id, withdrawn or not.
+func (r *Repository) GetFirmwareRelease(ctx context.Context, releaseID int64) (FirmwareReleaseRow, bool, error) {
+	out, err := scanFirmwareRelease(r.db.QueryRow(ctx, `SELECT `+firmwareReleaseColumns+`
+		FROM firmware_release WHERE firmware_release_id = $1`, releaseID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return FirmwareReleaseRow{}, false, nil
+	}
+	if err != nil {
+		return FirmwareReleaseRow{}, false, fmt.Errorf("get firmware release %d: %w", releaseID, err)
+	}
+	return out, true, nil
+}
+
 // MaxFirmwareBuildNumber returns the highest build ever recorded, withdrawn
 // releases included, or 0 when there is none.
 func (r *Repository) MaxFirmwareBuildNumber(ctx context.Context) (int64, error) {
@@ -1847,7 +1862,7 @@ func (r *Repository) WithdrawFirmwareRelease(ctx context.Context, releaseID int6
 }
 
 // InsertFirmwareApproval opens a pending approval, superseding the board's
-// older pending one. A withdrawn release is refused.
+// older pending one and its open dev offer. A withdrawn release is refused.
 func (r *Repository) InsertFirmwareApproval(ctx context.Context, boardID, releaseID, approvedByUserID int64) (FirmwareApprovalRow, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
@@ -1875,6 +1890,12 @@ func (r *Repository) InsertFirmwareApproval(ctx context.Context, boardID, releas
 		UPDATE firmware_release_approval SET state = 'superseded', state_changed_at = NOW()
 		WHERE board_id = $1 AND state = 'pending'`, boardID); err != nil {
 		return FirmwareApprovalRow{}, fmt.Errorf("supersede approval for board %d: %w", boardID, err)
+	}
+	// Dev offers never close by themselves; an older one would replace the approved build.
+	if _, err := tx.Exec(ctx, `
+		UPDATE firmware_offer SET superseded_at = NOW()
+		WHERE board_id = $1 AND channel = 'dev' AND superseded_at IS NULL`, boardID); err != nil {
+		return FirmwareApprovalRow{}, fmt.Errorf("supersede dev offer for board %d: %w", boardID, err)
 	}
 	out, err := scanFirmwareApproval(tx.QueryRow(ctx, `
 		INSERT INTO firmware_release_approval (board_id, firmware_release_id, approved_by_leaflab_user_id)

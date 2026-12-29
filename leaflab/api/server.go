@@ -75,6 +75,8 @@ type repositoryStore interface {
 	GetBoardIdentity(ctx context.Context, boardID int64) (BoardIdentity, error)
 	QueueDevOffer(ctx context.Context, boardID, queuedByUserID int64, in DevOfferInput) (time.Time, error)
 	GetLatestFirmwareReport(ctx context.Context, boardID int64) (FirmwareStatusRow, bool, error)
+	GetFirmwareRelease(ctx context.Context, releaseID int64) (FirmwareReleaseRow, bool, error)
+	InsertFirmwareApproval(ctx context.Context, boardID, releaseID, approvedByUserID int64) (FirmwareApprovalRow, error)
 	RenameBoard(ctx context.Context, boardID int64, name string) error
 	ListSensorDetailsForBoard(ctx context.Context, boardID int64) ([]SensorDetailRow, error)
 	SensorExists(ctx context.Context, sensorID int64) (bool, error)
@@ -844,6 +846,82 @@ func (s *LeafLabAPIServer) GetBoardFirmwareStatus(ctx context.Context, req *pb.G
 		resp.LastConnectAt = timestamppb.New(*row.LastConnectAt)
 	}
 	return resp, nil
+}
+
+// ApproveRelease records the owner's approval of a release for one board,
+// superseding any pending one, then nudges the board to check now. There is
+// no admin bypass. A failed nudge is logged and does not fail the call.
+func (s *LeafLabAPIServer) ApproveRelease(ctx context.Context, req *pb.ApproveReleaseRequest) (*pb.ApproveReleaseResponse, error) {
+	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
+	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
+	if err != nil {
+		return nil, err
+	}
+	release, found, err := s.repo.GetFirmwareRelease(ctx, req.ReleaseId)
+	if err != nil {
+		s.logger.Error("get firmware release failed", "release_id", req.ReleaseId, "error", err)
+		return nil, status.Error(codes.Internal, "approve release failed")
+	}
+	if !found {
+		return nil, status.Errorf(codes.NotFound, "release %d not found", req.ReleaseId)
+	}
+	report, reported, err := s.repo.GetLatestFirmwareReport(ctx, req.BoardId)
+	if err != nil {
+		s.logger.Error("get firmware report failed", "board_id", req.BoardId, "error", err)
+		return nil, status.Error(codes.Internal, "approve release failed")
+	}
+	if err := checkApprovable(release, report, reported); err != nil {
+		return nil, err
+	}
+	identity, err := s.repo.GetBoardIdentity(ctx, req.BoardId)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get board identity: %v", err)
+	}
+	approval, err := s.repo.InsertFirmwareApproval(ctx, req.BoardId, req.ReleaseId, callerUserID)
+	if errors.Is(err, ErrFirmwareReleaseWithdrawn) {
+		return nil, errReleaseWithdrawn(release.BuildNumber)
+	}
+	if err != nil {
+		s.logger.Error("insert firmware approval failed", "board_id", req.BoardId, "release_id", req.ReleaseId, "error", err)
+		return nil, status.Error(codes.Internal, "approve release failed")
+	}
+	s.logger.Info("firmware release approved", "leaflab_user_id", callerUserID, "board_id", req.BoardId,
+		"release_id", req.ReleaseId, "build", release.BuildNumber)
+	if err := s.publisher.Publish(ctx, mqttExchange, devOfferNudgeRoutingKey(identity.DeviceID), []byte("ota_check")); err != nil {
+		s.logger.Warn("approval nudge failed; board picks it up at next credential exchange", "board_id", req.BoardId, "error", err)
+	}
+	return &pb.ApproveReleaseResponse{Release: firmwareReleasePB(release), ApprovedAt: timestamppb.New(approval.ApprovedAt)}, nil
+}
+
+func errReleaseWithdrawn(build int64) error {
+	return status.Errorf(codes.FailedPrecondition, "build %d has been withdrawn", build)
+}
+
+// checkApprovable refuses, with a distinct message per check, a release the
+// board's latest report shows it cannot install.
+func checkApprovable(release FirmwareReleaseRow, report FirmwareStatusRow, reported bool) error {
+	if !reported || report.HardwareTarget == nil {
+		return status.Error(codes.FailedPrecondition, "this board has not yet reported its build")
+	}
+	if release.WithdrawnAt != nil {
+		return errReleaseWithdrawn(release.BuildNumber)
+	}
+	// A zero mark is stored as NULL.
+	var mark int64
+	if report.AntiRollbackMark != nil {
+		mark = *report.AntiRollbackMark
+	}
+	if release.BuildNumber <= mark {
+		return status.Errorf(codes.FailedPrecondition,
+			"build %d is not newer than the board's anti-rollback mark %d", release.BuildNumber, mark)
+	}
+	if release.HardwareTarget != *report.HardwareTarget {
+		return status.Errorf(codes.FailedPrecondition,
+			"release hardware target %q does not match the board's %q", release.HardwareTarget, *report.HardwareTarget)
+	}
+	return nil
 }
 
 func (s *LeafLabAPIServer) requireExistingBoard(ctx context.Context, boardID int64) error {

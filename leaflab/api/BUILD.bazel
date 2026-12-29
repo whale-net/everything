@@ -74,6 +74,7 @@ go_test(
     srcs = [
         "apitoken_auth_test.go",
         "auth_test.go",
+        "firmware_approval_test.go",
         "firmware_release_fakes_test.go",
         "firmware_release_test.go",
         "history_test.go",
@@ -214,6 +215,7 @@ go_test(
         "query_repository_integration_test.go",
         "region_lifecycle_integration_test.go",
         "enrolment_integration_test.go",
+        "firmware_approval_integration_test.go",
         "firmware_integration_test.go",
         "firmware_release_fakes_test.go",
         "firmware_release_integration_test.go",

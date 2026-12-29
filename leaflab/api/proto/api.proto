@@ -69,6 +69,10 @@ service LeafLabAPI {
   // Callable by a LeafLab admin or the release CI identity.
   rpc WithdrawFirmwareRelease(WithdrawFirmwareReleaseRequest) returns (WithdrawFirmwareReleaseResponse);
 
+  // Approve a published release for a board; the board is then offered it at
+  // its next credential exchange. Only the board's current owner may call this.
+  rpc ApproveRelease(ApproveReleaseRequest) returns (ApproveReleaseResponse);
+
   // Rename a board the calling user owns (FR3).
   rpc RenameBoard(RenameBoardRequest) returns (RenameBoardResponse);
 
@@ -790,3 +794,13 @@ message WithdrawFirmwareReleaseRequest {
 }
 
 message WithdrawFirmwareReleaseResponse {}
+
+message ApproveReleaseRequest {
+  int64 board_id = 1;
+  int64 release_id = 2;
+}
+
+message ApproveReleaseResponse {
+  FirmwareRelease release = 1;
+  google.protobuf.Timestamp approved_at = 2;
+}

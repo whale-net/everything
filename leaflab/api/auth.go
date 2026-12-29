@@ -51,6 +51,7 @@ var authenticatedMethods = map[string]bool{
 	// M7a firmware releases: not accepted with API tokens (apiTokenMethods).
 	"/leaflab.api.v1.LeafLabAPI/ImportFirmwareRelease":   true,
 	"/leaflab.api.v1.LeafLabAPI/WithdrawFirmwareRelease": true,
+	"/leaflab.api.v1.LeafLabAPI/ApproveRelease":          true,
 	"/leaflab.api.v1.LeafLabAPI/CreateRepairCode":        true,
 	"/leaflab.api.v1.LeafLabAPI/RenameSensor":            true,
 	"/leaflab.api.v1.LeafLabAPI/ListOwnedBoards":         true,
