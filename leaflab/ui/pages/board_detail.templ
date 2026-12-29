@@ -64,13 +64,15 @@ type BoardRegionNudge struct {
 // failure leaves it empty, which renders the pickers as a "No regions yet"
 // hint rather than failing the page.
 //
+// firmware is the owner-only BoardFirmwarePanel, nil for everyone else.
+//
 // NFR1: this page has no hx-trigger polling interval, no hx-sse:connect, and
 // no WebSocket -- data reflects the last page load or navigation only. Do
 // not add any of those here; see the task issue's NFR1 section and the
 // render test guarding it. (The hx-post forms below swap fragments in
 // response to explicit user submissions -- the same mechanism the rename
 // controls already use -- not a live-refresh mechanism.)
-templ BoardDetail(data components.LayoutData, resp *leaflabapipb.GetBoardDetailResponse, loadErr error, regionErr string, regionNudge *BoardRegionNudge, allRegions []*leaflabapipb.RegionTreeNode, figures *leaflabapipb.QueryReadingsResponse, figuresErr error) {
+templ BoardDetail(data components.LayoutData, resp *leaflabapipb.GetBoardDetailResponse, loadErr error, regionErr string, regionNudge *BoardRegionNudge, allRegions []*leaflabapipb.RegionTreeNode, figures *leaflabapipb.QueryReadingsResponse, figuresErr error, firmware templ.Component) {
 	@components.Layout(data) {
 		@BoardHeader(resp.GetBoardId(), resp.GetDeviceId(), resp.GetBoardName(), resp.GetOwnedByCaller(), "")
 		<div class="mb-4 flex flex-wrap items-center gap-2">
@@ -84,12 +86,10 @@ templ BoardDetail(data components.LayoutData, resp *leaflabapipb.GetBoardDetailR
 				@CodePanel("repair-code-panel", fmt.Sprintf("/boards/%d/repair-code", resp.GetBoardId()), "Re-pair this board (create re-pair code)", "", "", "")
 			</div>
 		}
-		if resp.GetOwnedByCaller() {
-			<div class="mb-4">
-				@CodePanel("repair-code-panel", fmt.Sprintf("/boards/%d/repair-code", resp.GetBoardId()), "Re-pair this board (create re-pair code)", "", "", "")
-			</div>
-		}
 		@BoardRegionCard(resp.GetBoardId(), resp.GetOwnedByCaller(), boardDetailRecordedRegionID(resp), resp.GetRecordedRegionName(), allRegions, regionNudge, regionErr)
+		if firmware != nil {
+			@firmware
+		}
 		if loadErr == nil {
 			@PeriodFigures(figures, figuresErr)
 		}
