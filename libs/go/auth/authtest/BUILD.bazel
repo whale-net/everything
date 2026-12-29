@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "authtest.go",
         "bound.go",
+        "signin.go",
     ],
     importpath = "github.com/whale-net/everything/libs/go/auth/authtest",
     visibility = ["//visibility:public"],

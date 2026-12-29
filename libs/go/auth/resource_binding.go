@@ -20,7 +20,7 @@ const (
 )
 
 // ResourceBinding makes Provider bind a token to the resource the client asks
-// for (RFC 8707). Every field is required.
+// for (RFC 8707). Every field but SignIns is required.
 //
 // Turn it on only once every server that accepts the bound URLs verifies
 // tokens with BoundCredentialStore.Verify.
@@ -40,6 +40,10 @@ type ResourceBinding struct {
 	// AuthCodes holds pending codes for bound sign-ins. A multi-replica
 	// deployment needs NewPostgresBoundAuthCodeStore.
 	AuthCodes BoundAuthCodeStore
+
+	// SignIns makes a bound sign-in renewable. Optional: nil issues a bound
+	// token with no expiry and no renewal. Provider does not use it yet.
+	SignIns SignInStore
 }
 
 func (b *ResourceBinding) validate() error {

@@ -19,11 +19,12 @@ import (
 type BoundCredentialStore struct {
 	mu    sync.Mutex
 	creds []*credential.BoundCredential // oldest first
+	now   func() time.Time
 }
 
 // NewBoundCredentialStore returns an empty BoundCredentialStore.
 func NewBoundCredentialStore() *BoundCredentialStore {
-	return &BoundCredentialStore{}
+	return &BoundCredentialStore{now: time.Now}
 }
 
 func hash(rawToken string) string {
@@ -38,19 +39,19 @@ func (s *BoundCredentialStore) MintBound(ctx context.Context, identity, resource
 		return "", credential.BoundCredential{}, err
 	}
 	rawToken := "bound-" + uuid.NewString()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	c := &credential.BoundCredential{
 		Credential: credential.Credential{
 			ID:        uuid.New(),
 			Identity:  identity,
 			TokenHash: hash(rawToken),
-			CreatedAt: time.Now(),
+			CreatedAt: s.now(),
 			Persona:   persona,
 			Origin:    credential.OriginSignIn,
 		},
 		Resource: resource,
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.creds = append(s.creds, c)
 	return rawToken, *c, nil
 }
@@ -59,7 +60,7 @@ func (s *BoundCredentialStore) MintBound(ctx context.Context, identity, resource
 func (s *BoundCredentialStore) Verify(_ context.Context, rawToken, resource string) (string, credential.BoundCredential, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now()
+	now := s.now()
 	for _, c := range s.creds {
 		if c.TokenHash == hash(rawToken) && c.Resource == resource && c.RevokedAt == nil &&
 			(c.ExpiresAt == nil || c.ExpiresAt.After(now)) {
@@ -76,7 +77,7 @@ func (s *BoundCredentialStore) Revoke(_ context.Context, id uuid.UUID, identity 
 	defer s.mu.Unlock()
 	for _, c := range s.creds {
 		if c.ID == id && c.Identity == identity && c.RevokedAt == nil {
-			now := time.Now()
+			now := s.now()
 			c.RevokedAt = &now
 		}
 	}
