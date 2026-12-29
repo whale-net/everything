@@ -48,11 +48,14 @@ import (
 // The create form stays rendered below the load-error banner: creating a
 // region does not need the tree, and top-level creation remains possible
 // even while the tree cannot be displayed.
-templ Regions(data components.LayoutData, view []*leaflabapipb.RegionTreeNode, rootID int64, all []*leaflabapipb.RegionTreeNode, actionErr string, loadErr error) {
+templ Regions(data components.LayoutData, view []*leaflabapipb.RegionTreeNode, rootID int64, all []*leaflabapipb.RegionTreeNode, actionErr string, loadErr error, figures *leaflabapipb.QueryReadingsResponse, figuresErr error) {
 	@components.Layout(data) {
 		<h1 class="text-2xl font-bold mb-4">Regions</h1>
 		if rootID != 0 {
 			<a href="/regions" class="link link-hover text-sm mb-2 inline-block">← All regions</a>
+		}
+		if rootID != 0 && loadErr == nil {
+			@PeriodFigures(figures, figuresErr)
 		}
 		if actionErr != "" {
 			<div role="alert" class="alert alert-warning shadow-md mb-4">

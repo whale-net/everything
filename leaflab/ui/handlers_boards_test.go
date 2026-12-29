@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -1202,5 +1203,75 @@ func TestHandleSetBoardRegion_NeverMovesSensors(t *testing.T) {
 				t.Errorf("PlaceSensor called %d time(s) during SetBoardRegion handling, want 0 -- changing a board's recorded region must never move sensors", len(fake.placedSensorReqs))
 			}
 		})
+	}
+}
+
+func TestHandleBoardDetail_QueriesSevenDayFigures(t *testing.T) {
+	fake := &fakeLeafLabAPIClient{
+		boardDetailResp: &leaflabapipb.GetBoardDetailResponse{
+			BoardId:  7,
+			DeviceId: "leaflab-ccdba79f5fac",
+			Sensors: []*leaflabapipb.SensorDetail{
+				{SensorId: 1, SensorName: "Soil Moisture", ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_REPORTING},
+			},
+		},
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	rec := httptest.NewRecorder()
+	app.handleBoardDetail(rec, newBoardDetailRequest("7"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if len(fake.queryReadingsReqs) != 1 {
+		t.Fatalf("QueryReadings calls = %d, want 1", len(fake.queryReadingsReqs))
+	}
+	qr := fake.queryReadingsReqs[0]
+	if got := qr.GetFilter().GetBoardIds(); len(got) != 1 || got[0] != 7 {
+		t.Errorf("BoardIds = %v, want [7]", got)
+	}
+	if len(qr.GetFilter().GetRegionIds()) != 0 {
+		t.Errorf("RegionIds = %v, want empty", qr.GetFilter().GetRegionIds())
+	}
+	if qr.GetGrouping() != leaflabapipb.Grouping_GROUPING_AVERAGE {
+		t.Errorf("Grouping = %v, want GROUPING_AVERAGE", qr.GetGrouping())
+	}
+	if !qr.GetWholePeriod() {
+		t.Errorf("WholePeriod = false, want true")
+	}
+	if got := qr.GetTo().AsTime().Sub(qr.GetFrom().AsTime()); got != 7*24*time.Hour {
+		t.Errorf("range = %v, want 7 days", got)
+	}
+	if !strings.Contains(rec.Body.String(), "Last 7 days") {
+		t.Errorf("expected Last 7 days section on board detail page")
+	}
+}
+
+func TestHandleBoardDetail_FiguresErrorDoesNotBreakPage(t *testing.T) {
+	fake := &fakeLeafLabAPIClient{
+		boardDetailResp: &leaflabapipb.GetBoardDetailResponse{
+			BoardId:  7,
+			DeviceId: "leaflab-ccdba79f5fac",
+			Sensors: []*leaflabapipb.SensorDetail{
+				{SensorId: 1, SensorName: "Soil Moisture", ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_REPORTING},
+			},
+		},
+		queryReadingsErr: status.Error(codes.Internal, "figures unavailable"),
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	rec := httptest.NewRecorder()
+	app.handleBoardDetail(rec, newBoardDetailRequest("7"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Failed to load 7-day figures") {
+		t.Errorf("expected inline figures error, got %s", body)
+	}
+	if !strings.Contains(body, "Soil Moisture") {
+		t.Errorf("expected sensors table to still render when figures fail, got %s", body)
 	}
 }

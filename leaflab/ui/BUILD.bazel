@@ -15,6 +15,7 @@ go_library(
         "handlers_rename.go",
         "handlers_sensors.go",
         "main.go",
+        "period_figures.go",
         "templ_render.go",
     ],
     importpath = "github.com/whale-net/everything/leaflab/ui",

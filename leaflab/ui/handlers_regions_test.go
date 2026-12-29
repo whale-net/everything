@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -877,5 +878,93 @@ func TestHandleReparentRegion_Unauthenticated_RedirectsToLogin(t *testing.T) {
 	}
 	if got, want := rec.Header().Get("Location"), "/auth/login?next=%2Fregions%2F3%2Freparent"; got != want {
 		t.Errorf("Location = %q, want %q", got, want)
+	}
+}
+
+func TestHandleRegions_TopLevelDoesNotQueryPeriodFigures(t *testing.T) {
+	fake := &fakeLeafLabAPIClient{
+		regionTreeByRoot: map[int64]*leaflabapipb.GetRegionTreeResponse{
+			0: {Regions: regionForestFixture()},
+		},
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	rec := httptest.NewRecorder()
+	app.handleRegions(rec, newRegionsGetRequest("/regions"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if len(fake.queryReadingsReqs) != 0 {
+		t.Errorf("expected no QueryReadings call on /regions, got %d", len(fake.queryReadingsReqs))
+	}
+	if strings.Contains(rec.Body.String(), "Last 7 days") {
+		t.Errorf("expected no Last 7 days section on top-level /regions")
+	}
+}
+
+func TestHandleRegionDetail_QueriesSevenDayFigures(t *testing.T) {
+	forest := regionForestFixture()
+	fake := &fakeLeafLabAPIClient{
+		regionTreeByRoot: map[int64]*leaflabapipb.GetRegionTreeResponse{
+			1: {Regions: forest[:1]},
+			0: {Regions: forest},
+		},
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	rec := httptest.NewRecorder()
+	app.handleRegionDetail(rec, newRegionDetailGetRequest("1"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if len(fake.queryReadingsReqs) != 1 {
+		t.Fatalf("QueryReadings calls = %d, want 1", len(fake.queryReadingsReqs))
+	}
+	qr := fake.queryReadingsReqs[0]
+	if got := qr.GetFilter().GetRegionIds(); len(got) != 1 || got[0] != 1 {
+		t.Errorf("RegionIds = %v, want [1]", got)
+	}
+	if len(qr.GetFilter().GetBoardIds()) != 0 {
+		t.Errorf("BoardIds = %v, want empty", qr.GetFilter().GetBoardIds())
+	}
+	if qr.GetGrouping() != leaflabapipb.Grouping_GROUPING_AVERAGE {
+		t.Errorf("Grouping = %v, want GROUPING_AVERAGE", qr.GetGrouping())
+	}
+	if !qr.GetWholePeriod() {
+		t.Errorf("WholePeriod = false, want true")
+	}
+	if got := qr.GetTo().AsTime().Sub(qr.GetFrom().AsTime()); got != 7*24*time.Hour {
+		t.Errorf("range = %v, want 7 days", got)
+	}
+	if !strings.Contains(rec.Body.String(), "Last 7 days") {
+		t.Errorf("expected Last 7 days section on region detail page")
+	}
+}
+
+func TestHandleRegionDetail_FiguresErrorDoesNotBreakPage(t *testing.T) {
+	forest := regionForestFixture()
+	fake := &fakeLeafLabAPIClient{
+		regionTreeByRoot: map[int64]*leaflabapipb.GetRegionTreeResponse{
+			1: {Regions: forest[:1]},
+			0: {Regions: forest},
+		},
+		queryReadingsErr: status.Error(codes.Internal, "figures unavailable"),
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	rec := httptest.NewRecorder()
+	app.handleRegionDetail(rec, newRegionDetailGetRequest("1"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Failed to load 7-day figures") {
+		t.Errorf("expected inline figures error, got %s", body)
+	}
+	if !strings.Contains(body, "Attic") {
+		t.Errorf("expected region tree to still render when figures fail, got %s", body)
 	}
 }

@@ -151,7 +151,18 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	regionErr := r.URL.Query().Get("region_error")
 
-	if renderErr := RenderTempl(w, r, "Board Detail", pages.BoardDetail(layoutData, resp, err, regionErr, regionNudge, allRegions)); renderErr != nil {
+	var figures *leaflabapipb.QueryReadingsResponse
+	var figuresErr error
+	if err == nil {
+		figures, figuresErr = app.fetchPeriodFigures(r.Context(), &leaflabapipb.ReadingFilter{
+			BoardIds: []int64{boardID},
+		})
+		if figuresErr != nil {
+			app.log().Warn("QueryReadings (board 7-day figures) failed", "board_id", boardID, "err", figuresErr)
+		}
+	}
+
+	if renderErr := RenderTempl(w, r, "Board Detail", pages.BoardDetail(layoutData, resp, err, regionErr, regionNudge, allRegions, figures, figuresErr)); renderErr != nil {
 		app.log().Error("failed to render board detail page", "board_id", boardID, "err", renderErr)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 	}
