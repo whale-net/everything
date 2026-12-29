@@ -128,6 +128,7 @@ type repositoryStore interface {
 	CreateEnrolmentCode(ctx context.Context, kind string, issuerUserID int64, boardID *int64) (string, time.Time, error)
 	readingQueryStore
 	userSettingsStore
+	membershipStore
 }
 
 // configPublisher is the one *rmq.Publisher method PushDeviceConfig calls,
