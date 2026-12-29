@@ -8,6 +8,7 @@ package apitoken
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -37,16 +38,24 @@ var ErrWrongOrigin = errors.New("apitoken: credential origin not allowed")
 // origin is present and listed in allowedOrigins. Missing, empty, or
 // non-matching origins are refused with ErrWrongOrigin.
 func VerifyWithOrigin(ctx context.Context, store auth.CredentialStore, raw string, allowedOrigins []string) (identity string, cred auth.Credential, err error) {
-	return "", auth.Credential{}, errors.New("apitoken: VerifyWithOrigin not implemented")
+	identity, cred, err = store.Verify(ctx, raw)
+	if err != nil {
+		return "", auth.Credential{}, err
+	}
+	if cred.Origin == "" || !slices.Contains(allowedOrigins, cred.Origin) {
+		return "", auth.Credential{}, ErrWrongOrigin
+	}
+	return identity, cred, nil
 }
 
 // NewStore returns the named-credential store over TableName. It fails at
 // construction if the migration has not been applied.
 func NewStore(ctx context.Context, pool *pgxpool.Pool) (auth.NamedCredentialStore, error) {
 	store, err := auth.NewCredentialStore(ctx, auth.StoreConfig{
-		Pool:       pool,
-		TableName:  TableName,
-		NameColumn: "name",
+		Pool:         pool,
+		TableName:    TableName,
+		NameColumn:   "name",
+		OriginColumn: "origin",
 	})
 	if err != nil {
 		return nil, err

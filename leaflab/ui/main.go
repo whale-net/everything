@@ -13,6 +13,7 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -28,6 +29,7 @@ import (
 	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/db"
 	"github.com/whale-net/everything/libs/go/grpcauth"
+	"github.com/whale-net/everything/libs/go/grpcauth/grantflow"
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	"github.com/whale-net/everything/libs/go/logging"
 )
@@ -65,6 +67,14 @@ type Config struct {
 	APIURL string
 	// gRPC auth mode for forwarding the user's own token to leaflab-api.
 	GRPCAuthMode string
+
+	// Dedicated OAuth grant client configuration (optional). When any of
+	// these are set, leaflab-ui initializes grantflow.Consent to run the
+	// one-time Keycloak offline-grant consent flow for agent sessions.
+	GrantClientID      string
+	GrantClientSecret  string
+	GrantRedirectURI   string
+	GrantEncryptionKey string
 }
 
 // LoadConfig loads configuration from environment variables.
@@ -82,9 +92,22 @@ func LoadConfig() *Config {
 		// component reads (see ../api/ENV.md) — deliberately not
 		// "DATABASE_URL".
 		DatabaseURL:  getEnv("PG_DATABASE_URL", ""),
-		APIURL:       getEnv("LEAFLAB_API_URL", "leaflab-api:50051"),
-		GRPCAuthMode: strings.ToLower(getEnv("GRPC_AUTH_MODE", "none")),
+		APIURL:             getEnv("LEAFLAB_API_URL", "leaflab-api:50051"),
+		GRPCAuthMode:       strings.ToLower(getEnv("GRPC_AUTH_MODE", "none")),
+		GrantClientID:      firstEnv("GRANT_OIDC_CLIENT_ID", grantflow.EnvClientID),
+		GrantClientSecret:  firstEnv("GRANT_OIDC_CLIENT_SECRET", grantflow.EnvClientSecret),
+		GrantRedirectURI:   getEnv(grantflow.EnvRedirectURI, ""),
+		GrantEncryptionKey: getEnv(grantflow.EnvEncryptionKey, ""),
 	}
+}
+
+func firstEnv(keys ...string) string {
+	for _, k := range keys {
+		if value := os.Getenv(k); value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func getEnv(key, defaultValue string) string {
@@ -109,6 +132,9 @@ type App struct {
 	// apiTokens mints, lists and revokes the signed-in user's API tokens
 	// (handlers_apitokens.go) over the leaflab_api_token table.
 	apiTokens auth.NamedCredentialStore
+	// grantConsent handles the one-time Keycloak consent callback when the
+	// dedicated grant client is configured (GRANT_OIDC_CLIENT_ID / grantflow).
+	grantConsent *grantflow.Consent
 }
 
 // NewApp creates a new application instance.
@@ -164,6 +190,34 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 		return nil, fmt.Errorf("failed to initialize API token store: %w", err)
 	}
 
+	var grantConsent *grantflow.Consent
+	if config.GrantClientID != "" || config.GrantClientSecret != "" || config.GrantRedirectURI != "" || config.GrantEncryptionKey != "" {
+		grantComponents, err := grantflow.Build(ctx, grantflow.Config{
+			Issuer:              config.OIDCIssuer,
+			ClientID:            config.GrantClientID,
+			ClientSecret:        config.GrantClientSecret,
+			RedirectURI:         config.GrantRedirectURI,
+			EncryptionKeySecret: config.GrantEncryptionKey,
+		}, pool)
+		if err != nil {
+			return nil, fmt.Errorf("failed to initialize grantflow: %w", err)
+		}
+		callbackPath := "/agents/consent/callback"
+		if u, err := url.Parse(config.GrantRedirectURI); err == nil && u.Path != "" {
+			callbackPath = u.Path
+		}
+		grantConsent = &grantflow.Consent{
+			Components:     grantComponents,
+			Grant:          grantflow.DefaultGrant,
+			Subject:        apiTokenIdentity,
+			Secret:         config.SessionSecret,
+			CallbackPath:   callbackPath,
+			SignInURL:      "/auth/login",
+			Logger:         logger,
+			ResumePrefixes: []string{"/agents"},
+		}
+	}
+
 	auth, err := htmxauth.NewAuthenticatorWithDB(ctx, authConfig, store)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize authenticator: %w", err)
@@ -185,8 +239,9 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 		userAuthOpt: userAuthOpt,
 		sessionMgr:  store,
 		pool:        pool,
-		logger:      logger,
-		apiTokens:   apiTokens,
+		logger:       logger,
+		apiTokens:    apiTokens,
+		grantConsent: grantConsent,
 	}, nil
 }
 
@@ -331,6 +386,9 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /tokens/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeAPIToken))
 	mux.HandleFunc("GET /agents", app.auth.RequireAuthFunc(app.handleAgentCredentials))
 	mux.HandleFunc("POST /agents/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeAgentCredential))
+	if app.grantConsent != nil {
+		mux.HandleFunc("GET "+app.grantConsent.CallbackPath, app.grantConsent.HandleCallback)
+	}
 	mux.HandleFunc("/settings", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSettings)))
 	mux.HandleFunc("POST /settings/time-zone", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetUserTimeZone)))
 	mux.HandleFunc("/regions", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRegions)))
