@@ -110,7 +110,7 @@ def test_migration_chain_has_single_head_and_parent():
     assert script.get_revision(REVISION).down_revision == PARENT
 
 
-def test_migration_upgrade_adds_nullable_backfills_sets_not_null_and_replaces_unique(
+def test_migration_upgrade_adds_nullable_backfills_and_replaces_unique(
     migration, monkeypatch
 ):
     ops: list[tuple[str, tuple, dict]] = []
@@ -139,13 +139,10 @@ def test_migration_upgrade_adds_nullable_backfills_sets_not_null_and_replaces_un
     assert all(c[1][1].name == "slack_team_slack_id" for c in add_cols)
 
     exec_idx = [i for i, entry in enumerate(ops) if entry[0] == "execute"]
-    alter_idx = [i for i, entry in enumerate(ops) if entry[0] == "alter_column"]
     add_idx = [i for i, entry in enumerate(ops) if entry[0] == "add_column"]
-    assert max(add_idx) < min(exec_idx) < min(alter_idx)
-
-    alter_cols = [ops[i] for i in alter_idx]
-    assert {c[1][0] for c in alter_cols} == {"slackchannel", "slackcommand"}
-    assert all(c[2].get("nullable") is False for c in alter_cols)
+    assert max(add_idx) < min(exec_idx)
+    # Orphan rows can stay NULL, so no NOT NULL is set in this migration.
+    assert not [entry for entry in ops if entry[0] == "alter_column"]
 
     uniq = [entry for entry in ops if entry[0] == "create_unique_constraint"]
     assert len(uniq) == 1
@@ -242,6 +239,11 @@ def test_slack_channel_composite_unique_rejects_duplicate_in_same_team(session):
     with pytest.raises(IntegrityError):
         session.commit()
     session.rollback()
+
+
+def test_slack_team_slack_id_is_nullable_on_table_models():
+    assert SlackChannel.__table__.c.slack_team_slack_id.nullable is True
+    assert SlackCommand.__table__.c.slack_team_slack_id.nullable is True
 
 
 def test_slack_command_from_create_preserves_team_id():
@@ -441,3 +443,72 @@ def test_set_channel_opt_in_scopes_by_team_and_sets_team_id(session):
         ("T01", "general-t1"),
         ("T02", "general-t2"),
     }
+
+
+# ---------------------------------------------------------------------------
+# Postgres end-to-end: orphan rows survive the upgrade to head
+# ---------------------------------------------------------------------------
+
+_PG_URL_ENV = "FCM_MIGRATION_TEST_DATABASE_URL"
+
+
+@pytest.mark.skipif(
+    not os.environ.get(_PG_URL_ENV),
+    reason=f"set {_PG_URL_ENV} to an empty throwaway Postgres database",
+)
+def test_orphan_slackchannel_with_null_team_upgrades_to_head():
+    from alembic import command
+    from alembic.config import Config
+
+    url = os.environ[_PG_URL_ENV]
+    engine = create_engine(url)
+    # Refuse a non-empty database: the cleanup below drops and recreates public.
+    with engine.begin() as conn:
+        if conn.exec_driver_sql(
+            "SELECT to_regnamespace('fcm') IS NOT NULL "
+            "OR EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace) "
+            "OR EXISTS (SELECT 1 FROM pg_type WHERE typnamespace = 'public'::regnamespace)"
+        ).scalar_one():
+            raise RuntimeError(f"{_PG_URL_ENV} must point at an empty database")
+    try:
+        cfg = Config()
+        cfg.set_main_option("script_location", str(_versions_dir().parent))
+        cfg.set_main_option("sqlalchemy.url", url)
+
+        def _upgrade(target: str) -> None:
+            with engine.begin() as conn:
+                cfg.attributes["connection"] = conn
+                command.upgrade(cfg, target)
+
+        _upgrade(PARENT)
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "INSERT INTO fcm.slackchannel "
+                "(slack_id, name, channel_type, is_music_poll) "
+                "VALUES ('C_ORPHAN', 'orphan', 'channel', false)"
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO fcm.slackcommand "
+                "(caller_slack_user_id, command_base, command_text, created_at) "
+                "VALUES ('U_ORPHAN', '/wai', 'hi', now())"
+            )
+
+        _upgrade("head")
+
+        with engine.connect() as conn:
+            channel_team = conn.exec_driver_sql(
+                "SELECT slack_team_slack_id FROM fcm.slackchannel "
+                "WHERE slack_id = 'C_ORPHAN'"
+            ).scalar_one()
+            command_team = conn.exec_driver_sql(
+                "SELECT slack_team_slack_id FROM fcm.slackcommand "
+                "WHERE caller_slack_user_id = 'U_ORPHAN'"
+            ).scalar_one()
+        assert channel_team is None
+        assert command_team is None
+    finally:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("DROP SCHEMA IF EXISTS fcm CASCADE")
+            conn.exec_driver_sql("DROP SCHEMA public CASCADE")
+            conn.exec_driver_sql("CREATE SCHEMA public")
+        engine.dispose()

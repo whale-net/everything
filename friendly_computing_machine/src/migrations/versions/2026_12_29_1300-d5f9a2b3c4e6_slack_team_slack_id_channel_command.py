@@ -119,20 +119,8 @@ def upgrade() -> None:
         """
     )
 
-    op.alter_column(
-        "slackchannel",
-        "slack_team_slack_id",
-        existing_type=sqlmodel.sql.sqltypes.AutoString(),
-        nullable=False,
-        schema="fcm",
-    )
-    op.alter_column(
-        "slackcommand",
-        "slack_team_slack_id",
-        existing_type=sqlmodel.sql.sqltypes.AutoString(),
-        nullable=False,
-        schema="fcm",
-    )
+    # Both columns stay nullable: rows with no matching slackmessage or team stay NULL.
+    # Enforce NOT NULL in a later migration once those orphan rows are cleaned up.
 
     op.create_index(
         op.f("ix_fcm_slackchannel_slack_team_slack_id"),

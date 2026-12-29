@@ -143,6 +143,8 @@ class SlackChannel(SlackChannelBase, table=True):
     )
 
     id: int = Field(default=None, nullable=False, primary_key=True)
+    # Nullable in the table: orphan rows with no derivable team stay NULL until cleaned up.
+    slack_team_slack_id: str | None = Field(default=None, nullable=True, index=True)
 
 
 class SlackChannelCreate(SlackChannelBase):
@@ -162,6 +164,8 @@ class SlackCommandBase(Base):
 
 class SlackCommand(SlackCommandBase, table=True):
     id: int = Field(default=None, nullable=False, primary_key=True)
+    # Nullable in the table for the same reason as SlackChannel.slack_team_slack_id.
+    slack_team_slack_id: str | None = Field(default=None, nullable=True, index=True)
     # TODO - add slack_channel_id
     slack_channel_id: Optional[int] = Field(
         nullable=True, foreign_key="slackchannel.id", index=True
