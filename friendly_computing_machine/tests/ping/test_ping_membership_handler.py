@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 from sqlalchemy import event
 from sqlalchemy.pool import StaticPool
-from sqlmodel import create_engine
+from sqlmodel import Session, create_engine, select
 
 from friendly_computing_machine.src.friendly_computing_machine.bot import app as app_mod
 
@@ -50,7 +50,10 @@ from friendly_computing_machine.src.friendly_computing_machine.models.slack impo
     SlackCommand,
 )
 from friendly_computing_machine.src.friendly_computing_machine.ping.menu import (  # noqa: E402
+    PING_ADD_MEMBERS_ACTION,
     PING_ADD_MEMBERS_BLOCK,
+    PING_GROUP_MEMBERS_CALLBACK,
+    PING_REMOVE_MEMBERS_ACTION,
     PING_REMOVE_MEMBERS_BLOCK,
 )
 
@@ -100,35 +103,99 @@ def test_join_action_acks_and_rerenders(db):
     assert ALICE in str(view["blocks"])
 
 
-def test_add_user_action_adds_other_workspace_user(db):
+def _submit_body():
+    return {"team": {"id": TEAM}, "user": {"id": ALICE}}
+
+
+def _submit_view(group_id, add_values=None, remove_values=None):
+    values = {}
+    if add_values is not None:
+        values[f"{PING_ADD_MEMBERS_BLOCK}:{group_id}"] = {
+            PING_ADD_MEMBERS_ACTION: {"type": "multi_users_select", "selected_users": add_values}
+        }
+    if remove_values is not None:
+        values[f"{PING_REMOVE_MEMBERS_BLOCK}:{group_id}"] = {
+            PING_REMOVE_MEMBERS_ACTION: {
+                "type": "multi_static_select",
+                "selected_options": [{"value": v} for v in remove_values],
+            }
+        }
+    return {"private_metadata": str(group_id), "state": {"values": values}}
+
+
+def test_members_view_has_submit_and_callback(db):
     group = create_ping_group(TEAM, "raid-night", ALICE)
-    ack = Mock()
+    add_member(group.id, TEAM, BOB, ALICE)
     client = Mock()
-    action = {
-        "block_id": f"{PING_ADD_MEMBERS_BLOCK}:{group.id}",
-        "selected_users": [BOB],
+    body = {
+        "team": {"id": TEAM},
+        "user": {"id": ALICE},
+        "actions": [{"value": str(group.id)}],
+        "trigger_id": "T1",
     }
 
-    ping_handlers.handle_ping_group_add_members(ack, _body(action), client)
+    ping_handlers.handle_ping_group_members_open(Mock(), body, client)
 
-    ack.assert_called_once_with()
+    view = client.views_push.call_args.kwargs["view"]
+    assert view["callback_id"] == PING_GROUP_MEMBERS_CALLBACK
+    assert view["submit"]["text"] == "Save"
+    assert view["private_metadata"] == str(group.id)
+
+
+def test_members_submit_adds_selected_users(db):
+    group = create_ping_group(TEAM, "raid-night", ALICE)
+    ack = Mock()
+
+    ping_handlers.handle_ping_group_members_submit(
+        ack, _submit_body(), _submit_view(group.id, add_values=[BOB]), Mock()
+    )
+
     assert list_live_members(group.id) == [(TEAM, BOB)]
-    view = client.views_update.call_args.kwargs["view"]
-    assert BOB in str(view["blocks"])
+    ack.assert_called_once()
+    kwargs = ack.call_args.kwargs
+    assert kwargs["response_action"] == "update"
+    assert BOB in str(kwargs["view"]["blocks"])
 
 
-def test_remove_user_action_removes_other_user(db):
+def test_members_submit_removes_selected_users_stamped(db):
     group = create_ping_group(TEAM, "raid-night", ALICE)
     add_member(group.id, TEAM, BOB, ALICE)
     ack = Mock()
-    client = Mock()
-    action = {
-        "block_id": f"{PING_REMOVE_MEMBERS_BLOCK}:{group.id}",
-        "selected_options": [{"value": BOB}],
-    }
 
-    ping_handlers.handle_ping_group_remove_members(ack, _body(action), client)
+    ping_handlers.handle_ping_group_members_submit(
+        ack, _submit_body(), _submit_view(group.id, remove_values=[BOB]), Mock()
+    )
 
-    ack.assert_called_once_with()
     assert list_live_members(group.id) == []
-    client.views_update.assert_called_once()
+    ack.assert_called_once()
+    assert ack.call_args.kwargs["response_action"] == "update"
+    with Session(db) as session:
+        rows = session.exec(
+            select(PingGroupMember).where(PingGroupMember.slack_user_id == BOB)
+        ).all()
+    assert len(rows) == 1
+    assert rows[0].removed_at is not None
+    assert rows[0].removed_by_slack_user_id == ALICE
+
+
+@pytest.mark.parametrize(
+    "view",
+    [
+        _submit_view(0),
+        _submit_view(0, add_values=[], remove_values=[]),
+    ],
+    ids=["no-input-values", "empty-selections"],
+)
+def test_members_submit_empty_is_noop(db, view):
+    group = create_ping_group(TEAM, "raid-night", ALICE)
+    add_member(group.id, TEAM, BOB, ALICE)
+    view["private_metadata"] = str(group.id)
+    ack = Mock()
+
+    ping_handlers.handle_ping_group_members_submit(ack, _submit_body(), view, Mock())
+
+    assert list_live_members(group.id) == [(TEAM, BOB)]
+    ack.assert_called_once()
+    kwargs = ack.call_args.kwargs
+    assert kwargs["response_action"] == "update"
+    assert "errors" not in kwargs
