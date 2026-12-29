@@ -7,6 +7,7 @@ go_library(
         "consumer.go",
         "errors.go",
         "publisher.go",
+        "retry.go",
         "tracing.go",
     ],
     importpath = "github.com/whale-net/everything/libs/go/rmq",
