@@ -67,3 +67,32 @@ expiry and revocation. A renewal token must never be written there or to
 Migration 040 also adds a nullable `mcp_credential.origin`, in which `krill/ui`
 records how a credential was created; NULL means unknown. `krill/ui` also lists
 and revokes bound credentials on its credentials page (`krill/ui/README.md`).
+
+## URL-bound sign-in
+
+`krill/ui/auth.go` sets `auth.ProviderConfig.Binding` (`mcpURLBinding`). The
+requested `resource` decides the token:
+
+- **Empty, the base address, or an original mount** (`/mcp/spec` etc.): an
+  unbound credential in `mcp_credential`, as before.
+- **A valid `/mcp` URL** (`krill/mcpurl`): a token in `mcp_bound_credential`
+  bound to the canonical URL, with the code in `mcp_bound_auth_code`. Its
+  canonical form is the one `mcp` checks.
+- **Anything else, or an invalid filter:** `invalid_target`, and nothing is
+  issued.
+
+The binding's stores open lazily, as the credentials page's stores do, so a
+`krill-ui` that starts before migration 040 keeps signing people in to the
+unbound URLs. While the tables are missing, a bound sign-in fails at `Save` or
+`MintBound` with a server error, and the boot logs one WARNING. It never falls
+back to an unbound token. Bound tokens have no expiry or renewal yet; those are
+M15.2.
+
+**Rollback.** Rolling back changes only what is issued:
+
+- An older `api` or `mcp` cannot accept a bound token, since it reads only
+  `mcp_credential`. No revocation is needed before a rollback.
+- A `krill-ui` rolled back to before this change issues no bound tokens. Its
+  provider has no `Binding`, so it refuses a bound code from `mcp_bound_auth_code`.
+- A `krill-ui` rolled back to before the Credentials page change cannot list or
+  revoke bound tokens, so revoke them again after rolling forward.

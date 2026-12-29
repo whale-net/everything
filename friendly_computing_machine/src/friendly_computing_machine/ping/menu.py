@@ -7,6 +7,7 @@ from friendly_computing_machine.src.friendly_computing_machine.models.ping impor
 PING_GROUP_CREATE_ACTION = "ping_group_create"
 PING_GROUP_DELETE_ACTION = "ping_group_delete"
 PING_GROUP_CREATE_CALLBACK = "ping_group_create_modal"
+PING_GROUP_MEMBERS_CALLBACK = "ping_group_members_modal"
 PING_GROUP_NAME_BLOCK = "ping_group_name"
 PING_MEMBERS_ACTION = "ping_group_members"
 PING_JOIN_ACTION = "ping_group_join"
@@ -104,6 +105,7 @@ def build_ping_group_member_view(group: PingGroup, member_user_ids: list[str]) -
         {
             "type": "input",
             "block_id": f"{PING_ADD_MEMBERS_BLOCK}:{group.id}",
+            "optional": True,
             "label": _plain("Add members"),
             "element": {
                 "type": "multi_users_select",
@@ -117,6 +119,7 @@ def build_ping_group_member_view(group: PingGroup, member_user_ids: list[str]) -
             {
                 "type": "input",
                 "block_id": f"{PING_REMOVE_MEMBERS_BLOCK}:{group.id}",
+                "optional": True,
                 "label": _plain("Remove members"),
                 "element": {
                     "type": "multi_static_select",
@@ -131,7 +134,9 @@ def build_ping_group_member_view(group: PingGroup, member_user_ids: list[str]) -
         )
     return {
         "type": "modal",
+        "callback_id": PING_GROUP_MEMBERS_CALLBACK,
         "title": _plain(group.name[:24]),
+        "submit": _plain("Save"),
         "close": _plain("Close"),
         "blocks": blocks,
     }

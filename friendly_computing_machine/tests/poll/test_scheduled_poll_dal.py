@@ -57,8 +57,13 @@ def session():
         yield s
 
 
-def _channel(session, slack_id: str, name: str) -> SlackChannel:
-    channel = SlackChannel(slack_id=slack_id, name=name, channel_type="public_channel")
+def _channel(session, slack_id: str, name: str, team_id: str = "T1") -> SlackChannel:
+    channel = SlackChannel(
+        slack_id=slack_id,
+        slack_team_slack_id=team_id,
+        name=name,
+        channel_type="public_channel",
+    )
     session.add(channel)
     session.commit()
     session.refresh(channel)

@@ -75,6 +75,12 @@ type Config struct {
 	GrantClientSecret  string
 	GrantRedirectURI   string
 	GrantEncryptionKey string
+
+	// MCP OAuth2 authorization-server configuration (optional). When
+	// MCPPublicURL is set, leaflab-ui mounts libs/go/auth's /authorize,
+	// /token, /register, and discovery endpoints backed by Postgres.
+	MCPPublicURL string
+	UIPublicURL  string
 }
 
 // LoadConfig loads configuration from environment variables.
@@ -98,6 +104,8 @@ func LoadConfig() *Config {
 		GrantClientSecret:  firstEnv("GRANT_OIDC_CLIENT_SECRET", grantflow.EnvClientSecret),
 		GrantRedirectURI:   getEnv(grantflow.EnvRedirectURI, ""),
 		GrantEncryptionKey: getEnv(grantflow.EnvEncryptionKey, ""),
+		MCPPublicURL:       strings.TrimRight(getEnv("MCP_PUBLIC_URL", ""), "/"),
+		UIPublicURL:        strings.TrimRight(getEnv("UI_PUBLIC_URL", ""), "/"),
 	}
 }
 
@@ -135,6 +143,9 @@ type App struct {
 	// grantConsent handles the one-time Keycloak consent callback when the
 	// dedicated grant client is configured (GRANT_OIDC_CLIENT_ID / grantflow).
 	grantConsent *grantflow.Consent
+	// mcpProvider serves the OAuth2 authorization-server endpoints
+	// (/authorize, /token, /register, discovery) for leaflab-mcp.
+	mcpProvider *auth.Provider
 	// exportExchanger exchanges a verified named/self-serve credential's
 	// subject for a read-only grant-client JWT used by GET /api/v1/export.
 	exportExchanger exportTokenExchanger
@@ -238,9 +249,46 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 		}
 	}
 
-	auth, err := htmxauth.NewAuthenticatorWithDB(ctx, authConfig, store)
+	authClient, err := htmxauth.NewAuthenticatorWithDB(ctx, authConfig, store)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize authenticator: %w", err)
+	}
+
+	resolveSubject := func(r *http.Request) (string, bool) {
+		user, err := authClient.CurrentUser(r)
+		if err != nil || user == nil || user.Sub == "" {
+			return "", false
+		}
+		return user.Sub, true
+	}
+	if grantConsent != nil {
+		grantConsent.Subject = resolveSubject
+	}
+
+	var mcpProvider *auth.Provider
+	uiIssuer := config.UIPublicURL
+	if uiIssuer == "" {
+		if u, err := url.Parse(config.OIDCRedirectURL); err == nil && u.Scheme != "" && u.Host != "" {
+			uiIssuer = u.Scheme + "://" + u.Host
+		}
+	}
+	if config.MCPPublicURL != "" && uiIssuer != "" {
+		mcpProvider, _, err = auth.NewPostgresProvider(ctx, auth.PostgresProviderConfig{
+			Pool:         pool,
+			Issuer:       uiIssuer,
+			Resource:     config.MCPPublicURL,
+			ResourceName: "LeafLab MCP",
+			SignInURL:    "/auth/login",
+			Resolver:     auth.CallerResolverFunc(resolveSubject),
+			Credentials: auth.StoreConfig{
+				TableName:    apitoken.TableName,
+				NameColumn:   "name",
+				OriginColumn: "origin",
+			},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to initialize mcp oauth provider: %w", err)
+		}
 	}
 
 	// Forwards the logged-in user's own access token on every leaflab-api
@@ -254,7 +302,7 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 
 	return &App{
 		config:          config,
-		auth:            auth,
+		auth:            authClient,
 		api:             api,
 		userAuthOpt:     userAuthOpt,
 		sessionMgr:      store,
@@ -262,6 +310,7 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 		logger:          logger,
 		apiTokens:       apiTokens,
 		grantConsent:    grantConsent,
+		mcpProvider:     mcpProvider,
 		exportExchanger: exportExchanger,
 		exportAudit:     pgExportAuditRecorder{pool: pool},
 	}, nil
@@ -312,10 +361,15 @@ func main() {
 	mux := http.NewServeMux()
 	app.setupRoutes(mux)
 
+	var handler http.Handler = mux
+	if app.grantConsent != nil {
+		handler = app.grantConsent.GateAuthorize(handler)
+	}
+
 	addr := fmt.Sprintf("%s:%s", config.Host, config.Port)
 	server := &http.Server{
 		Addr:         addr,
-		Handler:      otelhttp.NewHandler(mux, "leaflab-ui"),
+		Handler:      otelhttp.NewHandler(handler, "leaflab-ui"),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
@@ -414,6 +468,9 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /notebooks/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeNotebookCredential))
 	if app.grantConsent != nil {
 		mux.HandleFunc("GET "+app.grantConsent.CallbackPath, app.grantConsent.HandleCallback)
+	}
+	if app.mcpProvider != nil {
+		app.mcpProvider.Mount(mux)
 	}
 	mux.HandleFunc("/settings", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSettings)))
 	mux.HandleFunc("POST /settings/time-zone", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetUserTimeZone)))

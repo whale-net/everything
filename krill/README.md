@@ -439,8 +439,17 @@ and percent-encoding do not matter. A token for the base address or for another
 filter gets 401. An agent may call the same tools it can on the original mounts,
 narrowed by the filter.
 
-**Sign-in for `/mcp` is not switched on yet**, so people cannot get an accepted
-token and their calls get 401. Keep using the original mounts.
+**Connecting a client to `/mcp`.** Add the full URL, filters included, to the
+MCP client, for example `http://localhost:8084/mcp?mode=readonly`. The first
+request gets 401 and the client starts sign-in. Sign in with Keycloak; the
+consent page names the URL the token will work for. Approve it. The token then
+works only at that exact URL: another filter, the base address and the original
+mounts all refuse it with 401. To end it, revoke it on the Credentials page
+(`/account/credentials`); the client loses access at once.
+
+Keep using the original mounts (`/mcp/spec`, `/mcp/design`, `/mcp/work`,
+`/mcp/ops`) for clients already configured with them. Their sign-ins are
+unchanged until the mounts are removed.
 
 See `ARCHITECTURE.md` "The filtered `/mcp` endpoint" for the full design.
 

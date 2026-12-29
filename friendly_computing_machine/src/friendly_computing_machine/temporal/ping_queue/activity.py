@@ -39,7 +39,19 @@ def tick_ping_queues(client, now, session=None):
             if snapshot is None or snapshot.queue.slack_message_ts is None:
                 logger.warning("queue %s has no message to update", queue.id)
                 continue
-            client.chat_update(
+            queue_client = (
+                client
+                if client is not None
+                else get_slack_web_client(snapshot.queue.slack_team_id)
+            )
+            if queue_client is None:
+                logger.warning(
+                    "skipping ping queue %s update: no active Slack client for team_id=%s",
+                    queue.id,
+                    snapshot.queue.slack_team_id,
+                )
+                continue
+            queue_client.chat_update(
                 channel=snapshot.queue.slack_channel_id,
                 ts=snapshot.queue.slack_message_ts,
                 text=render_queue_text(snapshot, now),
@@ -51,4 +63,4 @@ def tick_ping_queues(client, now, session=None):
 
 @activity.defn
 async def tick_ping_queues_activity(now: datetime.datetime) -> None:
-    tick_ping_queues(get_slack_web_client(), now)
+    tick_ping_queues(None, now)

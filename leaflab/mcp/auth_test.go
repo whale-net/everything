@@ -14,6 +14,7 @@ import (
 
 	"github.com/whale-net/everything/leaflab/apitoken"
 	"github.com/whale-net/everything/libs/go/auth"
+	"github.com/whale-net/everything/libs/go/grpcauth"
 )
 
 type fakeCredStore struct {
@@ -178,4 +179,67 @@ func TestAuthMiddleware(t *testing.T) {
 			}
 		})
 	}
+}
+
+type fakeTokenExchanger struct {
+	token   string
+	err     error
+	subject string
+}
+
+func (f *fakeTokenExchanger) Exchange(_ context.Context, subject string) (string, *grpcauth.Claims, error) {
+	f.subject = subject
+	if f.err != nil {
+		return "", nil, f.err
+	}
+	return f.token, &grpcauth.Claims{Subject: subject}, nil
+}
+
+func TestAuthMiddlewareWithOptions_GrantExchangeAndChallenge(t *testing.T) {
+	orig := withUserToken
+	var capturedToken string
+	withUserToken = func(ctx context.Context, token string) context.Context {
+		capturedToken = token
+		return orig(ctx, token)
+	}
+	t.Cleanup(func() { withUserToken = orig })
+
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	verifier := &fakeTokenVerifier{caller: CallerIdentity{Identity: "sub-42", CredentialID: "cred-1", Origin: apitoken.OriginSignIn}}
+
+	t.Run("exchanges verified subject for grant JWT", func(t *testing.T) {
+		capturedToken = ""
+		ex := &fakeTokenExchanger{token: "grant-jwt-xyz"}
+		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		req.Header.Set("Authorization", "Bearer opaque-signin-token")
+		rec := httptest.NewRecorder()
+
+		AuthMiddlewareWithOptions(verifier, nil, AuthOptions{
+			ResourceMetadataURL: "https://mcp.example/.well-known/oauth-protected-resource",
+			Exchanger:           ex,
+		}, okHandler).ServeHTTP(rec, req)
+
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "sub-42", ex.subject)
+		assert.Equal(t, "grant-jwt-xyz", capturedToken)
+	})
+
+	t.Run("exchange failure returns 401 with resource_metadata challenge", func(t *testing.T) {
+		capturedToken = ""
+		ex := &fakeTokenExchanger{err: errors.New("grant revoked")}
+		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		req.Header.Set("Authorization", "Bearer opaque-signin-token")
+		rec := httptest.NewRecorder()
+
+		AuthMiddlewareWithOptions(verifier, nil, AuthOptions{
+			ResourceMetadataURL: "https://mcp.example/.well-known/oauth-protected-resource",
+			Exchanger:           ex,
+		}, okHandler).ServeHTTP(rec, req)
+
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+		assert.Equal(t, "", capturedToken)
+		assert.Equal(t, `Bearer resource_metadata="https://mcp.example/.well-known/oauth-protected-resource"`, rec.Header().Get("WWW-Authenticate"))
+	})
 }

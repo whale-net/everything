@@ -5,9 +5,10 @@ URL's query. It sits beside the original mounts (`/mcp/spec`, `/mcp/design`,
 `/mcp/work`, `/mcp/ops`), which keep their own tools, doors and metadata until
 they are removed. The code is `krill/mcp/server/endpoint.go`.
 
-**Sign-in for `/mcp` is not switched on yet.** It accepts only tokens for the
-exact URL, and nothing deployed issues one to a person, so their calls are
-refused with 401. A whagent-net agent token that names the URL works.
+**Sign-in for `/mcp` issues a token bound to the requested URL.** The token is
+accepted only at that exact URL; see
+[`20-krill-ui-mcpauth-front-door.md`](20-krill-ui-mcpauth-front-door.md)
+"URL-bound sign-in". A whagent-net agent token that names the URL also works.
 
 ## Filters
 

@@ -174,7 +174,7 @@ def engine(monkeypatch):
 def slack(monkeypatch):
     fake = FakeSlack()
     monkeypatch.setattr(act, "slack_post_thread_message", fake.post)
-    monkeypatch.setattr(act, "get_slack_web_client", lambda: fake)
+    monkeypatch.setattr(act, "get_slack_web_client", lambda team_id=None: fake)
     return fake
 
 

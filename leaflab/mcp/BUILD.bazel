@@ -18,6 +18,7 @@ go_library(
         "//libs/go/auth",
         "//libs/go/db",
         "//libs/go/grpcauth",
+        "//libs/go/grpcauth/grantflow",
         "//libs/go/grpcclient",
         "//libs/go/logging",
         "//libs/go/mcpobs",

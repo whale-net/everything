@@ -119,7 +119,9 @@ def post(monkeypatch):
 @pytest.fixture
 def suggestion(session):
     persona = ShitposterPersona(name="shitposter")
-    channel = SlackChannel(slack_id=CHAN, name="general", channel_type="channel")
+    channel = SlackChannel(
+        slack_id=CHAN, slack_team_slack_id="T1", name="general", channel_type="channel"
+    )
     session.add_all([persona, channel])
     session.commit()
     row = dal.create_suggestion(

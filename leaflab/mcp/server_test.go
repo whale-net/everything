@@ -147,8 +147,8 @@ func TestNewMCPHandler_ToolsAndObservability(t *testing.T) {
 
 func TestNewMCPHandler_ProtectedResourceMetadata(t *testing.T) {
 	handler, err := NewMCPHandler(Config{
-		PublicURL:  "https://leaflab-mcp.whalenet.dev/",
-		OIDCIssuer: "https://idp.whalenet.dev/realms/main/",
+		PublicURL:     "https://leaflab-mcp.whalenet.dev/",
+		AuthServerURL: "https://leaflab.whalenet.dev/",
 	}, &fakeLeafLabClient{}, &fakeTokenVerifier{})
 	require.NoError(t, err)
 
@@ -170,9 +170,15 @@ func TestNewMCPHandler_ProtectedResourceMetadata(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&meta))
 	assert.Equal(t, "https://leaflab-mcp.whalenet.dev", meta.Resource)
-	assert.Equal(t, []string{"https://idp.whalenet.dev/realms/main"}, meta.AuthorizationServers)
+	assert.Equal(t, []string{"https://leaflab.whalenet.dev"}, meta.AuthorizationServers)
 	assert.Equal(t, []string{"header"}, meta.BearerMethodsSupported)
 	assert.Equal(t, "LeafLab MCP", meta.ResourceName)
+
+	unauthResp, err := http.Post(ts.URL+"/", "application/json", nil)
+	require.NoError(t, err)
+	defer unauthResp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, unauthResp.StatusCode)
+	assert.Equal(t, `Bearer resource_metadata="https://leaflab-mcp.whalenet.dev/.well-known/oauth-protected-resource"`, unauthResp.Header.Get("WWW-Authenticate"))
 }
 
 func TestNewMCPHandler_ProtectedResourceMetadataOmittedWhenUnconfigured(t *testing.T) {

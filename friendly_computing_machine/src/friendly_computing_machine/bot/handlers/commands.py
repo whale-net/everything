@@ -52,6 +52,7 @@ def handle_whale_ai_command(ack: Ack, say: Say, command):
             # be aggressive on concurrency
             command_create = SlackCommandCreate(
                 caller_slack_user_id=user_id,
+                slack_team_slack_id=command.get("team_id", ""),
                 command_base="/wai",
                 command_text=text,
                 slack_channel_slack_id=channel_id,

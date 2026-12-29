@@ -3,15 +3,21 @@ import logging
 
 from opentelemetry import trace
 
-from friendly_computing_machine.src.friendly_computing_machine.bot.app import app, get_bot_config
+from friendly_computing_machine.src.friendly_computing_machine.bot.app import (
+    app,
+    evict_slack_web_client,
+    get_bot_config,
+)
 from friendly_computing_machine.src.friendly_computing_machine.bot.handlers.riff import (
     riff_thread_reply,
 )
 from friendly_computing_machine.src.friendly_computing_machine.bot.handlers.whagent import (
+    _slack_team_id,
     relay_thread_reply,
 )
 from friendly_computing_machine.src.friendly_computing_machine.db.dal import (
     add_reaction,
+    deactivate_slack_installation,
     get_bot_slack_user_slack_ids,
     is_channel_opted_in,
     on_suggestion_reaction_added,
@@ -177,6 +183,65 @@ def handle_reaction_removed(event):
         return removed
 
     _capture_reaction(event, "handle_reaction_removed", apply)
+
+
+def _resolve_event_team_id(event, body=None) -> str:
+    team_id = _slack_team_id(event or {})
+    if team_id:
+        return team_id
+    if isinstance(body, dict):
+        return _slack_team_id(body)
+    return ""
+
+
+def _deactivate_workspace(team_id: str, reason: str) -> bool:
+    deactivated = deactivate_slack_installation(team_id)
+    evict_slack_web_client(team_id)
+    if deactivated:
+        logger.info(
+            "Deactivated Slack installation and evicted client for team_id=%s reason=%s",
+            team_id,
+            reason,
+        )
+    else:
+        logger.warning(
+            "Received %s for team_id=%s with no active installation row; client cache evicted",
+            reason,
+            team_id,
+        )
+    return deactivated
+
+
+@app.event("app_uninstalled")
+def handle_app_uninstalled(event, body=None):
+    with tracer.start_as_current_span("handle_app_uninstalled") as span:
+        team_id = _resolve_event_team_id(event, body)
+        span.set_attribute("slack.team.id", team_id)
+        if not team_id:
+            logger.warning("app_uninstalled event missing team_id")
+            return
+        deactivated = _deactivate_workspace(team_id, "app_uninstalled")
+        span.set_attribute("slack.installation.deactivated", deactivated)
+
+
+@app.event("tokens_revoked")
+def handle_tokens_revoked(event, body=None):
+    with tracer.start_as_current_span("handle_tokens_revoked") as span:
+        team_id = _resolve_event_team_id(event, body)
+        span.set_attribute("slack.team.id", team_id)
+        if not team_id:
+            logger.warning("tokens_revoked event missing team_id")
+            return
+        tokens = (event or {}).get("tokens") or {}
+        if tokens and not tokens.get("bot") and tokens.get("oauth"):
+            logger.info(
+                "tokens_revoked for team_id=%s revoked user oauth tokens only; keeping bot installation active",
+                team_id,
+            )
+            span.set_attribute("slack.installation.deactivated", False)
+            return
+        deactivated = _deactivate_workspace(team_id, "tokens_revoked")
+        span.set_attribute("slack.installation.deactivated", deactivated)
 
 
 @app.error

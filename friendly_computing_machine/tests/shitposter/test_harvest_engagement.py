@@ -93,7 +93,11 @@ def seeded(engine):
         s.add(revision)
         s.flush()
         channel = SlackChannel(
-            id=1, slack_id=CHANNEL_SLACK_ID, name="general", channel_type="channel"
+            id=1,
+            slack_id=CHANNEL_SLACK_ID,
+            slack_team_slack_id="T1",
+            name="general",
+            channel_type="channel",
         )
         s.add(channel)
         s.add(
@@ -241,7 +245,13 @@ def test_negative_split(engine, seeded):
 
 def test_unopted_or_under_24h_posts_skipped(engine, seeded):
     with Session(engine) as s:
-        other = SlackChannel(id=2, slack_id="C2", name="off", channel_type="channel")
+        other = SlackChannel(
+            id=2,
+            slack_id="C2",
+            slack_team_slack_id="T1",
+            name="off",
+            channel_type="channel",
+        )
         s.add(other)
         s.add(
             ShitposterChannelOptIn(

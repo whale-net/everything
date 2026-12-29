@@ -84,7 +84,14 @@ def _rows(db, model):
 
 
 def _add_channel(db, slack_id):
-    db.add(SlackChannel(slack_id=slack_id, name=slack_id, channel_type="public"))
+    db.add(
+        SlackChannel(
+            slack_id=slack_id,
+            slack_team_slack_id=TEAM,
+            name=slack_id,
+            channel_type="public",
+        )
+    )
     db.commit()
 
 

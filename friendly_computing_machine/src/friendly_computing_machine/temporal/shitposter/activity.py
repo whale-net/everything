@@ -535,9 +535,32 @@ async def post_queued_draft_activity(params: DraftPostParams) -> Optional[Shitpo
     return await asyncio.to_thread(_post_queued_draft, params)
 
 
+def _resolve_channel_team_id(channel_slack_id: str) -> Optional[str]:
+    with SessionManager() as session:
+        channel = session.exec(
+            select(SlackChannel).where(SlackChannel.slack_id == channel_slack_id)
+        ).first()
+    return channel.slack_team_slack_id if channel is not None else None
+
+
 @activity.defn
 async def send_ephemeral_notice_activity(params: NoticeParams) -> None:
-    get_slack_web_client().chat_postEphemeral(
+    team_id = _resolve_channel_team_id(params.channel_slack_id)
+    if not team_id:
+        logger.warning(
+            "skipping ephemeral notice in %s: no owning SlackChannel/team_id found",
+            params.channel_slack_id,
+        )
+        return
+    client = get_slack_web_client(team_id)
+    if client is None:
+        logger.warning(
+            "skipping ephemeral notice in %s: no active Slack client for team_id=%s",
+            params.channel_slack_id,
+            team_id,
+        )
+        return
+    client.chat_postEphemeral(
         channel=params.channel_slack_id,
         user=params.slack_user_id,
         text=params.text,

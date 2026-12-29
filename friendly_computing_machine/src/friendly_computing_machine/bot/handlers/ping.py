@@ -27,14 +27,17 @@ from friendly_computing_machine.src.friendly_computing_machine.models.slack impo
 )
 from friendly_computing_machine.src.friendly_computing_machine.ping.menu import (
     PING_ADD_MEMBERS_ACTION,
+    PING_ADD_MEMBERS_BLOCK,
     PING_GROUP_CREATE_ACTION,
     PING_GROUP_CREATE_CALLBACK,
     PING_GROUP_DELETE_ACTION,
+    PING_GROUP_MEMBERS_CALLBACK,
     PING_GROUP_NAME_BLOCK,
     PING_JOIN_ACTION,
     PING_LEAVE_ACTION,
     PING_MEMBERS_ACTION,
     PING_REMOVE_MEMBERS_ACTION,
+    PING_REMOVE_MEMBERS_BLOCK,
     build_ping_group_create_modal,
     build_ping_group_member_view,
     build_ping_group_menu,
@@ -46,10 +49,13 @@ CREATE_REFUSED_MESSAGE = (
 )
 
 
-def _record_command(user_id: str, text: str, channel_id: str | None) -> None:
+def _record_command(
+    user_id: str, text: str, channel_id: str | None, team_id: str = ""
+) -> None:
     insert_slack_command(
         SlackCommandCreate(
             caller_slack_user_id=user_id,
+            slack_team_slack_id=team_id,
             command_base=PING_GROUP_COMMAND,
             command_text=text,
             slack_channel_slack_id=channel_id,
@@ -81,7 +87,9 @@ def _member_view_for(group_id: int, team_id: str) -> dict:
     if group is None:
         return _menu_view(list_live_ping_groups(team_id))
     members = [user_id for _, user_id in list_live_members(group_id)]
-    return build_ping_group_member_view(group, members)
+    view = build_ping_group_member_view(group, members)
+    view["private_metadata"] = str(group_id)
+    return view
 
 
 def _rerender_member_view(body, client: SlackWebClientFCM, group_id: int, team_id: str):
@@ -96,7 +104,9 @@ def _rerender_member_view(body, client: SlackWebClientFCM, group_id: int, team_i
 def handle_ping_group_command(ack: Ack, command, client: SlackWebClientFCM):
     ack()
     user_id = command["user_id"]
-    _record_command(user_id, command.get("text", ""), command["channel_id"])
+    _record_command(
+        user_id, command.get("text", ""), command["channel_id"], command.get("team_id", "")
+    )
     groups = list_live_ping_groups(command["team_id"])
     client.views_open(trigger_id=command["trigger_id"], view=_menu_view(groups))
 
@@ -173,29 +183,35 @@ def handle_ping_group_leave(ack: Ack, body, client: SlackWebClientFCM):
     _rerender_member_view(body, client, group_id, team_id)
 
 
-@app.action(PING_ADD_MEMBERS_ACTION)
-def handle_ping_group_add_members(ack: Ack, body, client: SlackWebClientFCM):
-    ack()
+@app.view(PING_GROUP_MEMBERS_CALLBACK)
+def handle_ping_group_members_submit(ack: Ack, body, view, client: SlackWebClientFCM):
     team_id = body["team"]["id"]
     user_id = body["user"]["id"]
-    action = body["actions"][0]
-    group_id = _group_id_from_action(action)
-    for member_id in action.get("selected_users") or []:
+    group_id = int(view["private_metadata"])
+    values = view["state"]["values"]
+    add_ids = (
+        values.get(f"{PING_ADD_MEMBERS_BLOCK}:{group_id}", {})
+        .get(PING_ADD_MEMBERS_ACTION, {})
+        .get("selected_users")
+    ) or []
+    remove_ids = [
+        o["value"]
+        for o in (
+            values.get(f"{PING_REMOVE_MEMBERS_BLOCK}:{group_id}", {})
+            .get(PING_REMOVE_MEMBERS_ACTION, {})
+            .get("selected_options")
+        )
+        or []
+    ]
+    for member_id in add_ids:
         add_member(group_id, team_id, member_id, user_id)
-    _record_command(user_id, f"add-members {group_id}", None)
-    _rerender_member_view(body, client, group_id, team_id)
-
-
-@app.action(PING_REMOVE_MEMBERS_ACTION)
-def handle_ping_group_remove_members(ack: Ack, body, client: SlackWebClientFCM):
-    ack()
-    team_id = body["team"]["id"]
-    user_id = body["user"]["id"]
-    action = body["actions"][0]
-    group_id = _group_id_from_action(action)
-    member_ids = [o["value"] for o in action.get("selected_options") or []]
-    member_ids += action.get("selected_users") or []
-    for member_id in member_ids:
+    for member_id in remove_ids:
         remove_member(group_id, team_id, member_id, user_id)
-    _record_command(user_id, f"remove-members {group_id}", None)
-    _rerender_member_view(body, client, group_id, team_id)
+    if add_ids:
+        _record_command(user_id, f"add-members {group_id}", None)
+    if remove_ids:
+        _record_command(user_id, f"remove-members {group_id}", None)
+    ack(
+        response_action="update",
+        view=_member_view_for(group_id, team_id),
+    )
