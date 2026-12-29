@@ -1758,6 +1758,12 @@ func (r *Repository) InsertFirmwareRelease(ctx context.Context, in FirmwareRelea
 	return out, nil
 }
 
+// GetFirmwareReleaseByBuild returns the release imported for a build number,
+// withdrawn or not; found is false when the build was never imported.
+func (r *Repository) GetFirmwareReleaseByBuild(ctx context.Context, buildNumber int64) (FirmwareReleaseRow, bool, error) {
+	return FirmwareReleaseRow{}, false, errors.New("GetFirmwareReleaseByBuild: not implemented")
+}
+
 // MaxFirmwareBuildNumber returns the highest build ever recorded, withdrawn
 // releases included, or 0 when there is none.
 func (r *Repository) MaxFirmwareBuildNumber(ctx context.Context) (int64, error) {

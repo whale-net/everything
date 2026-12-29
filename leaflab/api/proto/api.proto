@@ -58,6 +58,17 @@ service LeafLabAPI {
   // last update result, last broker connect, login kind) for an owned board.
   rpc GetBoardFirmwareStatus(GetBoardFirmwareStatusRequest) returns (GetBoardFirmwareStatusResponse);
 
+  // Import one production build from App Registry into LeafLab's release
+  // table. The caller names only the build number; every fact and byte is read
+  // from the registry and the signed image. Callable only by the release CI
+  // identity. Importing an already-imported build succeeds and changes nothing.
+  rpc ImportFirmwareRelease(ImportFirmwareReleaseRequest) returns (ImportFirmwareReleaseResponse);
+
+  // Withdraw an imported release: it is never offered again, pending approvals
+  // are cancelled, and its build number still counts in the newer-than check.
+  // Callable by a LeafLab admin or the release CI identity.
+  rpc WithdrawFirmwareRelease(WithdrawFirmwareReleaseRequest) returns (WithdrawFirmwareReleaseResponse);
+
   // Rename a board the calling user owns (FR3).
   rpc RenameBoard(RenameBoardRequest) returns (RenameBoardResponse);
 
@@ -742,3 +753,40 @@ message GetRegionTreeResponse {
   // single drilled-into region when root_region_id was non-zero.
   repeated RegionTreeNode regions = 1;
 }
+
+// -- M7a: firmware releases ---------------------------------------------------
+
+// FirmwareRelease is LeafLab's copy of one production build. It carries no
+// storage key or URL.
+message FirmwareRelease {
+  int64 release_id = 1;
+  int64 build_number = 2;
+  string hardware_target = 3;
+  string trust_anchor_marker = 4;
+  int32 signing_key_slot = 5;
+  string git_commit = 6;
+  // Size and SHA-256 of the payload after the signed header.
+  int64 payload_size_bytes = 7;
+  string payload_sha256 = 8;
+  google.protobuf.Timestamp published_at = 9;
+  // Unset while the release is published.
+  google.protobuf.Timestamp withdrawn_at = 10;
+}
+
+message ImportFirmwareReleaseRequest {
+  int64 build_number = 1;
+}
+
+message ImportFirmwareReleaseResponse {
+  FirmwareRelease release = 1;
+  // True when the build was already imported and nothing changed.
+  bool already_imported = 2;
+}
+
+message WithdrawFirmwareReleaseRequest {
+  int64 release_id = 1;
+  // Required.
+  string reason = 2;
+}
+
+message WithdrawFirmwareReleaseResponse {}

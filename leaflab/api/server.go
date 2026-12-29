@@ -152,6 +152,7 @@ type LeafLabAPIServer struct {
 	repo       repositoryStore
 	publisher  configPublisher
 	devUploads devUploadPresigner
+	releases   *firmwareReleaseDeps
 	logger     *slog.Logger
 	now        func() time.Time
 }
