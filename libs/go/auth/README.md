@@ -451,6 +451,8 @@ CREATE UNIQUE INDEX mcp_bound_credential_identity_name_live
 - Keep replaced renewal tokens and access rows while their sign-in lives:
   detecting late reuse of a renewal token needs both.
 - `BoundCredentialStore` works with or without these additions.
+- Tests can use `authtest.NewSignInStore(creds)`, whose access tokens `creds`
+  verifies. `SetClock` moves the time for both.
 - A down migration must revoke the access tokens of every sign-in it drops.
 
 `SignInStoreConfig` can override all three table names, and
