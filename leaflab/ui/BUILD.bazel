@@ -15,6 +15,7 @@ go_library(
         "handlers_dashboard_location.go",
         "handlers_dashboard_type.go",
         "handlers_enrolment.go",
+        "handlers_export.go",
         "handlers_firmware.go",
         "handlers_home.go",
         "handlers_notebook_credentials.go",
