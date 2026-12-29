@@ -64,6 +64,19 @@ func (f Filter) Query() string {
 	return strings.Join(parts, "&")
 }
 
+// FilterFor builds the filter for a chosen set of tool sets and read-only
+// mode. No personas means every tool. It refuses an unknown or repeated slug.
+func FilterFor(personas []string, readOnly bool) (Filter, error) {
+	var parts []string
+	if readOnly {
+		parts = append(parts, paramMode+"="+modeReadOnly)
+	}
+	if len(personas) > 0 {
+		parts = append(parts, paramPersonas+"="+strings.Join(personas, ","))
+	}
+	return ParseFilter(strings.Join(parts, "&"))
+}
+
 // ParseFilter parses the raw query of a /mcp URL. An invalid query returns an
 // error naming the invalid part, never a wider filter.
 //

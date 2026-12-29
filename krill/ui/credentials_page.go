@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/whale-net/everything/krill/mcpurl"
 	"github.com/whale-net/everything/krill/ui/pages"
 	"github.com/whale-net/everything/libs/go/auth"
 )
@@ -23,6 +24,9 @@ const credentialsMintPath = credentialsPath
 // credentialsNewPath is the create blade's URL; it also serves a full page so
 // it can be bookmarked and reloaded.
 const credentialsNewPath = credentialsPath + "/new"
+
+// credentialsURLPath answers the create blade's URL preview as the choice changes.
+const credentialsURLPath = credentialsNewPath + "/url"
 
 func credentialRevokePath(id string) string {
 	return credentialsPath + "/" + id + "/revoke"
@@ -50,15 +54,18 @@ type liveEntry struct {
 // liveCredentials is identity's usable credentials from all three kinds, newest
 // first. A sign-in's access tokens are left out: the sign-in is their row.
 func (app *App) liveCredentials(ctx context.Context, identity string, now time.Time) ([]liveEntry, error) {
+	// Bound rows are read before the access-token ids: a renewal that lands
+	// between the two reads then puts its new access token in the id set, so
+	// the row it adds is hidden rather than shown as a second sign-in.
+	bound, err := app.boundCredentials.List(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
 	accessTokens, err := app.signIns.AccessTokenIDs(ctx, identity)
 	if err != nil {
 		return nil, err
 	}
 	signIns, err := app.signIns.List(ctx, identity)
-	if err != nil {
-		return nil, err
-	}
-	bound, err := app.boundCredentials.List(ctx, identity)
 	if err != nil {
 		return nil, err
 	}
@@ -139,9 +146,10 @@ func (app *App) credentialsData(r *http.Request) pages.CredentialsData {
 func (app *App) credentialsDataConfirming(r *http.Request, confirming string) pages.CredentialsData {
 	now := app.clock()
 	d := pages.CredentialsData{
-		MintAction: credentialsMintPath,
-		NewHref:    credentialsNewPath,
-		ListHref:   credentialsPath,
+		MintAction:     credentialsMintPath,
+		NewHref:        credentialsNewPath,
+		URLPreviewHref: credentialsURLPath,
+		ListHref:       credentialsPath,
 	}
 	identity, ok := app.operatorEncodedIdentity(r)
 	if !ok {
@@ -225,18 +233,20 @@ func (app *App) handleNewCredentialBlade(w http.ResponseWriter, r *http.Request)
 	app.renderShell(w, r, "Credentials", credentialsPath, pages.CredentialsPage(d))
 }
 
-// handleMintCredential mints a credential under the caller's own session
-// identity and persona and shows the raw token once. Refusals answer 200 with
-// the blade and typed name kept, since htmx does not swap error statuses.
+// handleMintCredential mints a hand-made credential bound to the /mcp URL the
+// operator's tool choice names, and shows the raw token once. Refusals answer
+// 200 with the blade and typed name kept, since htmx does not swap error statuses.
 func (app *App) handleMintCredential(w http.ResponseWriter, r *http.Request) {
 	// A refusal echoes the raw typed value; the trimmed one is judged and stored.
 	typed := r.FormValue("name")
 	name := strings.TrimSpace(typed)
+	choice := credentialURLChoiceFromForm(r)
 	fail := func(msg string) {
 		d := app.credentialsData(r)
 		d.Error = msg
 		d.BladeOpen = true
 		d.BladeName = typed
+		app.keepURLChoice(&d, choice)
 		app.renderCredentials(w, r, d)
 	}
 
@@ -254,22 +264,99 @@ func (app *App) handleMintCredential(w http.ResponseWriter, r *http.Request) {
 		fail("Your account holds no role that may mint a credential.")
 		return
 	}
+	resource, err := app.credentialURL(choice)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
 
-	token, cred, err := app.credentials.MintNamed(auth.WithPersona(r.Context(), string(persona)), identity, name)
+	ctx := auth.WithPersona(r.Context(), string(persona))
+	expiresAt := app.clock().Add(handMadeCredentialLifetime)
+	token, cred, err := app.boundCredentials.MintHandMade(ctx, identity, resource, name, auth.OriginNamed, expiresAt)
 	switch {
-	case errors.Is(err, auth.ErrCredentialNameRequired):
-		fail("Enter a name for this credential.")
 	case errors.Is(err, auth.ErrCredentialNameTaken):
 		fail("A live credential is already named \"" + name + "\". Revoke it first, or pick another name.")
 	case err != nil:
-		slog.Error("mint named credential failed", "error", err)
+		slog.Error("mint hand-made credential failed", "error", err)
 		fail("Could not create the credential.")
 	default:
 		d := app.credentialsData(r)
 		d.NewToken = token
 		d.NewTokenName = cred.Name
+		d.NewTokenURL = cred.Resource
+		if cred.ExpiresAt != nil {
+			d.NewTokenExpires = formatCredentialExpiry(*cred.ExpiresAt)
+		}
 		app.renderCredentials(w, r, d)
 	}
+}
+
+// credentialURLChoice is the create blade's URL choice. tools is "all", "some",
+// or "" when the operator has not picked; toolSets applies only to "some".
+type credentialURLChoice struct {
+	tools    string
+	toolSets []string
+	readOnly bool
+}
+
+// credentialURLChoiceFromForm reads the choice from a form or a query. The
+// request's own URL string is never read, so the server alone builds the URL.
+func credentialURLChoiceFromForm(r *http.Request) credentialURLChoice {
+	_ = r.ParseForm()
+	return credentialURLChoice{
+		tools:    r.Form.Get("tools"),
+		toolSets: r.Form["tool_set"],
+		readOnly: r.Form.Get("readonly") != "",
+	}
+}
+
+// keepURLChoice carries the choice back into the blade so a refusal keeps it,
+// and shows the URL it names when it names one.
+func (app *App) keepURLChoice(d *pages.CredentialsData, c credentialURLChoice) {
+	d.BladeTools = c.tools
+	d.BladeToolSets = c.toolSets
+	d.BladeReadOnly = c.readOnly
+	if url, err := app.credentialURL(c); err == nil {
+		d.BladeURL = url
+	}
+}
+
+// credentialURL is the canonical /mcp URL the choice names. The error is the
+// operator-facing reason the choice names no URL.
+func (app *App) credentialURL(c credentialURLChoice) (string, error) {
+	var personas []string
+	switch c.tools {
+	case "all":
+	case "some":
+		if len(c.toolSets) == 0 {
+			return "", errors.New("Choose at least one tool set, or All tools.")
+		}
+		personas = c.toolSets
+	default:
+		return "", errors.New("Choose which tools this credential can use.")
+	}
+	f, err := mcpurl.FilterFor(personas, c.readOnly)
+	if err != nil {
+		return "", errors.New("Choose tool sets from spec, design, work and ops.")
+	}
+	return app.mcpURLs.Canonical(f), nil
+}
+
+// handleCredentialURLPreview shows the URL the create blade's choice names, or
+// why it names none. It stores nothing.
+func (app *App) handleCredentialURLPreview(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	url, err := app.credentialURL(credentialURLChoiceFromForm(r))
+	note := ""
+	if err != nil {
+		note = err.Error()
+	}
+	renderFragment(w, r, pages.CredentialURLPreview(url, note))
+}
+
+// formatCredentialExpiry is the expiry date shown once at creation.
+func formatCredentialExpiry(t time.Time) string {
+	return t.UTC().Format("2 Jan 2006 15:04 UTC")
 }
 
 // handleRevokeConfirm serves one row's revoke confirmation: the row region

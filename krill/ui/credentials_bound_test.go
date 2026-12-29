@@ -201,8 +201,44 @@ func TestCredentialsPage_BoundReadFailureIsNeverSilent(t *testing.T) {
 
 func TestCredentialsBlade_SaysWhereTheCredentialWorks(t *testing.T) {
 	_, mux := newCredentialsApp(t, &fakeCredentials{})
-	assert.Contains(t, credentialsGet(t, mux, credentialsNewPath, true).Body.String(),
-		"This credential works only on /mcp/spec, /mcp/design, /mcp/work and /mcp/ops, not at /mcp.")
+	body := credentialsGet(t, mux, credentialsNewPath, true).Body.String()
+	assert.Contains(t, body, "Works only at the URL shown above, for 30 days.")
+	assert.Contains(t, body, "It cannot be renewed")
+	assert.Contains(t, body, "does not work at /mcp or the original /mcp/spec")
+}
+
+// The sign-in rows are read before the access-token ids. A renewal between the
+// two reads then cannot show its new access token as a second sign-in row.
+func TestLiveCredentials_ReadsBoundRowsBeforeAccessTokens(t *testing.T) {
+	app, _ := newCredentialsApp(t, &fakeCredentials{})
+	var reads []string
+	app.boundCredentials = orderedBoundReads{boundCredentials: app.boundCredentials, reads: &reads}
+	app.signIns = orderedSignInReads{signInStore: app.signIns, reads: &reads}
+
+	_, err := app.liveCredentials(t.Context(), credentialsCallerIdentity(t, app), credentialsNow)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"bound", "access"}, reads[:2])
+}
+
+// orderedBoundReads and orderedSignInReads record the order of the two reads.
+type orderedBoundReads struct {
+	boundCredentials
+	reads *[]string
+}
+
+func (o orderedBoundReads) List(ctx context.Context, identity string) ([]auth.BoundCredential, error) {
+	*o.reads = append(*o.reads, "bound")
+	return o.boundCredentials.List(ctx, identity)
+}
+
+type orderedSignInReads struct {
+	signInStore
+	reads *[]string
+}
+
+func (o orderedSignInReads) AccessTokenIDs(ctx context.Context, identity string) (map[uuid.UUID]bool, error) {
+	*o.reads = append(*o.reads, "access")
+	return o.signInStore.AccessTokenIDs(ctx, identity)
 }
 
 // Sign-in classifies each requested resource: a /mcp URL is bound, the base
