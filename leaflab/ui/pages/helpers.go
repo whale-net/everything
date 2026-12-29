@@ -70,11 +70,13 @@ func updateResultVariant(result string) htmxui.BadgeVariant {
 	}
 }
 
-// unapprovedReleases is the approvable releases minus the pending one.
+// unapprovedReleases is the approvable releases minus the pending one and the
+// one offered by the needs-approval notice.
 func unapprovedReleases(status *leaflabapipb.GetBoardFirmwareStatusResponse) []*leaflabapipb.FirmwareRelease {
 	var out []*leaflabapipb.FirmwareRelease
 	for _, r := range status.GetApprovableReleases() {
-		if r.GetReleaseId() != status.GetPendingRelease().GetReleaseId() {
+		if r.GetReleaseId() != status.GetPendingRelease().GetReleaseId() &&
+			r.GetReleaseId() != status.GetApprovalNeededRelease().GetReleaseId() {
 			out = append(out, r)
 		}
 	}

@@ -72,9 +72,15 @@ templ firmwareReport(status *leaflabapipb.GetBoardFirmwareStatusResponse) {
 	</dl>
 }
 
-// firmwareApproval is the pending approval and the other releases the owner
-// can approve instead, newest first.
+// firmwareApproval is the notice for a release the board needs, the pending
+// approval, and the other releases the owner can approve instead, newest first.
 templ firmwareApproval(boardID int64, status *leaflabapipb.GetBoardFirmwareStatusResponse) {
+	if needed := status.GetApprovalNeededRelease(); needed != nil {
+		<div role="alert" class="alert alert-warning flex flex-wrap items-center justify-between gap-2">
+			<span class="font-medium">{ needsApprovalMessage }</span>
+			@approveReleaseForm(boardID, needed, true)
+		</div>
+	}
 	if pending := status.GetPendingRelease(); pending != nil {
 		<p class="text-sm flex flex-wrap items-center gap-2">
 			@htmxui.Badge("Pending", htmxui.BadgeInfo, htmxui.BadgeSizeSM, true, nil)
@@ -91,11 +97,11 @@ templ firmwareApproval(boardID int64, status *leaflabapipb.GetBoardFirmwareStatu
 							<p class="text-base-content/70">{ "Published " + formatReadingTime(release.GetPublishedAt().AsTime()) }</p>
 						}
 					</div>
-					@approveReleaseForm(boardID, release, i == 0 && status.GetPendingRelease() == nil)
+					@approveReleaseForm(boardID, release, i == 0 && status.GetPendingRelease() == nil && status.GetApprovalNeededRelease() == nil)
 				</li>
 			}
 		</ul>
-	} else if status.GetPendingRelease() == nil {
+	} else if status.GetPendingRelease() == nil && status.GetApprovalNeededRelease() == nil {
 		<p class="text-sm text-base-content/70">No newer release to approve.</p>
 	}
 }

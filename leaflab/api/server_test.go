@@ -429,13 +429,25 @@ func (f *fakeRepository) InsertFirmwareApproval(_ context.Context, boardID, rele
 	return row, nil
 }
 
-func (f *fakeRepository) HasFirmwareApproval(_ context.Context, boardID, releaseID int64) (bool, error) {
-	for _, a := range f.approvals {
-		if a.BoardID == boardID && a.ReleaseID == releaseID && (a.State == "" || a.State == "pending" || a.State == "installed") {
-			return true, nil
+func (f *fakeRepository) ListLatestFirmwareReports(_ context.Context, boardIDs []int64) (map[int64]FirmwareStatusRow, error) {
+	out := map[int64]FirmwareStatusRow{}
+	for _, id := range boardIDs {
+		if r, ok := f.firmwareReports[id]; ok {
+			out[id] = r
 		}
 	}
-	return false, nil
+	return out, nil
+}
+
+// An approval with no state is one InsertFirmwareApproval left pending.
+func (f *fakeRepository) ListFirmwareApprovalsInEffect(_ context.Context, boardIDs []int64) ([]FirmwareApprovalRow, error) {
+	var out []FirmwareApprovalRow
+	for _, a := range f.approvals {
+		if slices.Contains(boardIDs, a.BoardID) && (a.State == "" || a.State == "pending" || a.State == "installed") {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
 // GetPendingFirmwareApproval returns the board's last recorded approval.

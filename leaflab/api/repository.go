@@ -1642,11 +1642,13 @@ func (r *Repository) QueueDevOffer(ctx context.Context, boardID, queuedByUserID 
 func (r *Repository) GetLatestFirmwareReport(ctx context.Context, boardID int64) (FirmwareStatusRow, bool, error) {
 	var row FirmwareStatusRow
 	err := r.db.QueryRow(ctx, `SELECT reported_at, running_build, dev_ota, last_update_result,
-			last_update_reason, login_kind, last_connect_at, hardware_target, anti_rollback_mark
+			last_update_reason, login_kind, last_connect_at, hardware_target, anti_rollback_mark,
+			trust_anchor_marker
 		FROM board_firmware_report WHERE board_id = $1
 		ORDER BY reported_at DESC, board_firmware_report_id DESC LIMIT 1`, boardID).Scan(
 		&row.ReportedAt, &row.RunningBuild, &row.DevOTA, &row.LastUpdateResult,
-		&row.LastUpdateReason, &row.LoginKind, &row.LastConnectAt, &row.HardwareTarget, &row.AntiRollbackMark)
+		&row.LastUpdateReason, &row.LoginKind, &row.LastConnectAt, &row.HardwareTarget, &row.AntiRollbackMark,
+		&row.TrustAnchorMarker)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return FirmwareStatusRow{}, false, nil
 	}
@@ -1654,6 +1656,40 @@ func (r *Repository) GetLatestFirmwareReport(ctx context.Context, boardID int64)
 		return FirmwareStatusRow{}, false, fmt.Errorf("get firmware report for board %d: %w", boardID, err)
 	}
 	return row, true, nil
+}
+
+// ListLatestFirmwareReports returns each board's newest firmware report in one
+// query. Boards that never reported are absent.
+func (r *Repository) ListLatestFirmwareReports(ctx context.Context, boardIDs []int64) (map[int64]FirmwareStatusRow, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT ids.board_id, latest.*
+		FROM unnest($1::bigint[]) AS ids(board_id)
+		CROSS JOIN LATERAL (
+			SELECT reported_at, running_build, dev_ota, last_update_result, last_update_reason,
+				login_kind, last_connect_at, hardware_target, anti_rollback_mark, trust_anchor_marker
+			FROM board_firmware_report
+			WHERE board_id = ids.board_id
+			ORDER BY reported_at DESC, board_firmware_report_id DESC LIMIT 1
+		) latest`, boardIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list latest firmware reports: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64]FirmwareStatusRow{}
+	for rows.Next() {
+		var boardID int64
+		var row FirmwareStatusRow
+		if err := rows.Scan(&boardID, &row.ReportedAt, &row.RunningBuild, &row.DevOTA, &row.LastUpdateResult,
+			&row.LastUpdateReason, &row.LoginKind, &row.LastConnectAt, &row.HardwareTarget, &row.AntiRollbackMark,
+			&row.TrustAnchorMarker); err != nil {
+			return nil, fmt.Errorf("scan firmware report: %w", err)
+		}
+		out[boardID] = row
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list latest firmware reports: %w", err)
+	}
+	return out, nil
 }
 
 var (
@@ -1924,10 +1960,29 @@ func (r *Repository) CancelFirmwareApproval(ctx context.Context, boardID int64) 
 	return tag.RowsAffected() > 0, nil
 }
 
-// HasFirmwareApproval reports whether the board has a pending or installed
-// approval of the release.
-func (r *Repository) HasFirmwareApproval(ctx context.Context, boardID, releaseID int64) (bool, error) {
-	return false, errors.New("HasFirmwareApproval: not implemented")
+// ListFirmwareApprovalsInEffect returns the boards' pending and installed
+// approvals in one query.
+func (r *Repository) ListFirmwareApprovalsInEffect(ctx context.Context, boardIDs []int64) ([]FirmwareApprovalRow, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT `+firmwareApprovalColumns+`
+		FROM firmware_release_approval
+		WHERE board_id = ANY($1) AND state IN ('pending', 'installed')`, boardIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list firmware approvals: %w", err)
+	}
+	defer rows.Close()
+	var out []FirmwareApprovalRow
+	for rows.Next() {
+		row, err := scanFirmwareApproval(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan firmware approval: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list firmware approvals: %w", err)
+	}
+	return out, nil
 }
 
 // GetPendingFirmwareApproval returns the board's pending approval; found=false

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -79,7 +81,8 @@ type repositoryStore interface {
 	InsertFirmwareApproval(ctx context.Context, boardID, releaseID, approvedByUserID int64) (FirmwareApprovalRow, error)
 	GetPendingFirmwareApproval(ctx context.Context, boardID int64) (FirmwareApprovalRow, bool, error)
 	ListPublishedFirmwareReleases(ctx context.Context, hardwareTarget string) ([]FirmwareReleaseRow, error)
-	HasFirmwareApproval(ctx context.Context, boardID, releaseID int64) (bool, error)
+	ListLatestFirmwareReports(ctx context.Context, boardIDs []int64) (map[int64]FirmwareStatusRow, error)
+	ListFirmwareApprovalsInEffect(ctx context.Context, boardIDs []int64) ([]FirmwareApprovalRow, error)
 	RenameBoard(ctx context.Context, boardID int64, name string) error
 	ListSensorDetailsForBoard(ctx context.Context, boardID int64) ([]SensorDetailRow, error)
 	SensorExists(ctx context.Context, sensorID int64) (bool, error)
@@ -542,6 +545,8 @@ func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, _ *pb.ListBo
 		boards = append(boards, bw)
 	}
 
+	s.flagBoardsNeedingApproval(ctx, boards)
+
 	// caller_is_admin is presentation-only (see the field's proto doc) --
 	// this RPC itself has no auth requirement (FR4: no owner filtering), so
 	// an unresolved caller (no claims, or no leaflab_user row yet) simply
@@ -883,13 +888,84 @@ func (s *LeafLabAPIServer) fillFirmwareReleases(ctx context.Context, boardID int
 			resp.ApprovableReleases = append(resp.ApprovableReleases, firmwareReleasePB(release))
 		}
 	}
+	needed, err := s.approvalNeededReleases(ctx, map[int64]FirmwareStatusRow{boardID: report})
+	if err != nil {
+		return err
+	}
+	if release, ok := needed[boardID]; ok {
+		resp.ApprovalNeededRelease = firmwareReleasePB(release)
+	}
 	return nil
 }
 
-// approvalNeededRelease returns the release the board needs approved to keep
-// working, judged against its latest report; false when none.
-func (s *LeafLabAPIServer) approvalNeededRelease(ctx context.Context, boardID int64, report FirmwareStatusRow) (FirmwareReleaseRow, bool, error) {
-	return FirmwareReleaseRow{}, false, nil
+// flagBoardsNeedingApproval marks the caller's boards that need a release
+// approved. Firmware data is owner-only, so other boards are never marked. A
+// lookup failure leaves the list unmarked.
+func (s *LeafLabAPIServer) flagBoardsNeedingApproval(ctx context.Context, boards []*pb.BoardWithState) {
+	var owned []int64
+	for _, b := range boards {
+		if b.OwnedByCaller {
+			owned = append(owned, b.BoardId)
+		}
+	}
+	if len(owned) == 0 {
+		return
+	}
+	reports, err := s.repo.ListLatestFirmwareReports(ctx, owned)
+	if err != nil {
+		s.logger.Warn("listing boards without firmware approval notices", "error", err)
+		return
+	}
+	needed, err := s.approvalNeededReleases(ctx, reports)
+	if err != nil {
+		s.logger.Warn("listing boards without firmware approval notices", "error", err)
+		return
+	}
+	for _, b := range boards {
+		_, b.NeedsFirmwareApproval = needed[b.BoardId]
+	}
+}
+
+// approvalNeededReleases returns, for each board that needs one, the release to
+// approve to keep working: the newest approvable release whose trust-anchor
+// marker differs from the board's reported one, unless already pending or
+// installed. Queries per hardware target, never per board.
+func (s *LeafLabAPIServer) approvalNeededReleases(ctx context.Context, reports map[int64]FirmwareStatusRow) (map[int64]FirmwareReleaseRow, error) {
+	published := map[string][]FirmwareReleaseRow{}
+	needed := map[int64]FirmwareReleaseRow{}
+	for boardID, report := range reports {
+		if report.HardwareTarget == nil || report.TrustAnchorMarker == nil {
+			continue
+		}
+		releases, listed := published[*report.HardwareTarget]
+		if !listed {
+			var err error
+			releases, err = s.repo.ListPublishedFirmwareReleases(ctx, *report.HardwareTarget)
+			if err != nil {
+				return nil, err
+			}
+			published[*report.HardwareTarget] = releases
+		}
+		for _, release := range releases {
+			if release.TrustAnchorMarker != *report.TrustAnchorMarker && checkApprovable(release, report, true) == nil {
+				needed[boardID] = release
+				break
+			}
+		}
+	}
+	if len(needed) == 0 {
+		return needed, nil
+	}
+	approvals, err := s.repo.ListFirmwareApprovalsInEffect(ctx, slices.Collect(maps.Keys(needed)))
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range approvals {
+		if needed[a.BoardID].ReleaseID == a.ReleaseID {
+			delete(needed, a.BoardID)
+		}
+	}
+	return needed, nil
 }
 
 // ApproveRelease records the owner's approval of a release for one board,
