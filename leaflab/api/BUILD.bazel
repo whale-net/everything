@@ -217,6 +217,7 @@ go_test(
         "dashboard_perf_integration_test.go",
         "discovery_integration_test.go",
         "export_integration_test.go",
+        "export_perf_integration_test.go",
         "membership_integration_test.go",
         "migration_016_integration_test.go",
         "migration_017_integration_test.go",
