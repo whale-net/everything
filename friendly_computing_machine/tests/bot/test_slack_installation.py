@@ -257,3 +257,91 @@ def test_postgres_oauth_state_store_round_trip(db_engine):
     expired_store = PostgresOAuthStateStore(expiration_seconds=-1)
     expired_state = expired_store.issue()
     assert expired_store.consume(expired_state) is False
+
+
+def test_postgres_installation_store_validation_and_reactivation(db_engine, fernet_key):
+    store = PostgresInstallationStore(encryption_key=fernet_key)
+
+    with pytest.raises(ValueError):
+        store.save(
+            Installation(
+                team_id="", user_id="U1", bot_token="xoxb-1", bot_user_id="UB1"
+            )
+        )
+    with pytest.raises(ValueError):
+        store.save(
+            Installation(
+                team_id="T99", user_id="U1", bot_token="", bot_user_id="UB1"
+            )
+        )
+    with pytest.raises(ValueError):
+        store.save(
+            Installation(
+                team_id="T99", user_id="U1", bot_token="xoxb-1", bot_user_id=""
+            )
+        )
+    with pytest.raises(ValueError):
+        store.save_bot(
+            Bot(
+                team_id="",
+                bot_token="xoxb-1",
+                bot_id="B1",
+                bot_user_id="UB1",
+                installed_at=1700000000.0,
+            )
+        )
+    with pytest.raises(ValueError):
+        store.save_bot(
+            Bot(
+                team_id="T99",
+                bot_token="",
+                bot_id="B1",
+                bot_user_id="UB1",
+                installed_at=1700000000.0,
+            )
+        )
+    with pytest.raises(ValueError):
+        store.save_bot(
+            Bot(
+                team_id="T99",
+                bot_token="xoxb-1",
+                bot_id="B1",
+                bot_user_id="",
+                installed_at=1700000000.0,
+            )
+        )
+
+    assert store.find_installation(enterprise_id=None, team_id=None) is None
+    assert store.find_installation(enterprise_id=None, team_id="") is None
+    assert store.find_bot(enterprise_id=None, team_id=None) is None
+    assert store.find_bot(enterprise_id=None, team_id="") is None
+
+    store.save_bot(
+        Bot(
+            enterprise_id=None,
+            team_id="T99",
+            bot_token="xoxb-99",
+            bot_id="B99",
+            bot_user_id="UB99",
+            bot_scopes=["chat:write"],
+            installed_at=1700000000.0,
+        )
+    )
+    store.delete_bot(enterprise_id=None, team_id="T99")
+    assert store.find_bot(enterprise_id=None, team_id="T99") is None
+
+    # Re-installing a deactivated workspace reactivates it
+    store.save(
+        Installation(
+            enterprise_id=None,
+            team_id="T99",
+            user_id="U99",
+            bot_token="xoxb-99-reinstalled",
+            bot_user_id="UB99",
+            bot_scopes=["chat:write"],
+            installed_at=1700000200.0,
+        )
+    )
+    restored = store.find_installation(enterprise_id=None, team_id="T99")
+    assert restored is not None
+    assert restored.bot_token == "xoxb-99-reinstalled"
