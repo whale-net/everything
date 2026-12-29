@@ -167,14 +167,14 @@ func (w credentialsWorld) signIn(t *testing.T, resource string) string {
 	return issued.AccessToken
 }
 
-// Also the check that no deployed sign-in issues a URL-bound token, even when
-// the client names a /mcp URL. The change that turns binding on updates it.
+// A sign-in naming the base address is unbound. Filtered /mcp sign-ins are
+// bound, see TestCredentials_SignInToFilteredURLIsBound.
 func TestCredentials_EveryWayOfMintingIsRecordedAndUnbound(t *testing.T) {
 	pool, runner := newCredentialsDB(t)
 	require.NoError(t, runner.Up())
 	w := startCredentialsWorld(t, pool)
 
-	token := w.signIn(t, itFilteredURL)
+	token := w.signIn(t, itMCPURL)
 	_, cred, err := w.app.credentials.Verify(t.Context(), token)
 	require.NoError(t, err)
 	assert.Equal(t, auth.OriginSignIn, cred.Origin)
@@ -192,6 +192,26 @@ func TestCredentials_EveryWayOfMintingIsRecordedAndUnbound(t *testing.T) {
 		assert.Contains(t, body, ">"+name+"</td>")
 	}
 	assert.Equal(t, 3, strings.Count(body, `data-krill="credential-unbound"`))
+}
+
+// A sign-in naming a filtered /mcp URL issues a token bound to that URL and
+// stored only in the bound table.
+func TestCredentials_SignInToFilteredURLIsBound(t *testing.T) {
+	pool, runner := newCredentialsDB(t)
+	require.NoError(t, runner.Up())
+	w := startCredentialsWorld(t, pool)
+
+	token := w.signIn(t, itFilteredURL)
+	_, _, err := w.app.credentials.Verify(t.Context(), token)
+	require.ErrorIs(t, err, auth.ErrInvalidCredential, "the plain store refuses a bound token")
+	assert.Equal(t, 1, w.count(t, `SELECT count(*) FROM mcp_bound_credential`))
+	assert.Zero(t, w.count(t, `SELECT count(*) FROM mcp_credential`))
+	bound, err := auth.NewBoundCredentialStore(t.Context(), auth.BoundStoreConfig{Pool: pool})
+	require.NoError(t, err)
+	_, _, err = bound.Verify(t.Context(), token, itMCPURL+"/mcp?mode=readonly&personas=spec")
+	require.NoError(t, err)
+	_, _, err = bound.Verify(t.Context(), token, itMCPURL+"/mcp")
+	assert.ErrorIs(t, err, auth.ErrInvalidCredential, "a bound token is refused at another URL")
 }
 
 func TestCredentials_RevokingABoundRowRefusesItsTokenAtOnce(t *testing.T) {

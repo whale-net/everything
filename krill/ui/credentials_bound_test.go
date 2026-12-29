@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/html"
 
+	"github.com/whale-net/everything/krill/mcpurl"
 	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/auth/authtest"
 )
@@ -204,10 +205,30 @@ func TestCredentialsBlade_SaysWhereTheCredentialWorks(t *testing.T) {
 		"This credential works only on /mcp/spec, /mcp/design, /mcp/work and /mcp/ops, not at /mcp.")
 }
 
-// Sign-in must not issue URL-bound tokens until every server that accepts them
-// checks the URL. The change that turns binding on replaces this test.
-func TestSignInProvider_HasNoResourceBinding(t *testing.T) {
-	for _, recordOrigin := range []bool{true, false} {
-		assert.Nil(t, mcpProviderConfig(nil, config{}, nil, recordOrigin).Binding)
+// Sign-in classifies each requested resource: a /mcp URL is bound, the base
+// address and original mounts are unbound, and anything else is refused.
+func TestMCPURLBinding_ClassifiesByRequestedResource(t *testing.T) {
+	urls, err := mcpurl.New("https://krill-mcp.test")
+	require.NoError(t, err)
+	classify := mcpURLBinding(t.Context(), nil, urls).Classify
+
+	kind, canonical := classify("https://krill-mcp.test/mcp?personas=spec,work")
+	assert.Equal(t, auth.ResourceBound, kind)
+	reordered, reorderedCanonical := classify("https://krill-mcp.test/mcp?personas=work,spec")
+	assert.Equal(t, auth.ResourceBound, reordered)
+	assert.Equal(t, canonical, reorderedCanonical, "the same URL has one canonical spelling")
+
+	for _, resource := range []string{"https://krill-mcp.test", "https://krill-mcp.test/", "https://krill-mcp.test/mcp/spec"} {
+		kind, canonical := classify(resource)
+		assert.Equal(t, auth.ResourceUnbound, kind, resource)
+		assert.Empty(t, canonical, resource)
+	}
+	for _, resource := range []string{
+		"https://other.test/mcp",
+		"https://krill-mcp.test/mcp?mode=bogus",
+		"https://krill-mcp.test/unserved",
+	} {
+		kind, _ := classify(resource)
+		assert.Equal(t, auth.ResourceInvalid, kind, resource)
 	}
 }

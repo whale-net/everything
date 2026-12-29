@@ -54,6 +54,7 @@ go_library(
         "//krill/apiclient",
         "//krill/identity",
         "//krill/mcp/server",
+        "//krill/mcpurl",
         # The feature quick-look blade cites a requirement by the same
         # FRn/NFRn number the rendered PRODUCT.md does, so it shares
         # render.RequirementCitations rather than numbering its own way
@@ -372,6 +373,46 @@ go_test(
         # gets wrong.
         "@org_golang_x_net//html",
         "@org_golang_x_net//html/atom",
+    ],
+)
+
+# URL-bound sign-in end to end over real Postgres: krill-ui's provider and
+# credentials page, krill-mcp's endpoint and original mounts, and the API's
+# auth door, each on its own listener. Needs a Docker daemon, so it is not part
+# of `bazel test //...`:
+#   bazel test //krill/ui:mcp_url_sign_in_integration_test --test_output=all
+go_test(
+    name = "mcp_url_sign_in_integration_test",
+    size = "large",
+    srcs = ["mcp_url_sign_in_integration_test.go"],
+    embed = [":ui_lib"],
+    gotags = ["integration"],
+    tags = [
+        "external",
+        "integration",
+        "manual",
+        "no-cache",
+        "no-sandbox",
+        "requires-network",
+    ],
+    deps = [
+        "//krill/api/authdoor",
+        "//krill/mcp/server",
+        "//krill/mcp/tools",
+        "//krill/mcpurl",
+        "//krill/migrate/schema",
+        "//krill/slice",
+        "//krill/store",
+        "//krill/work",
+        "//libs/go/auth",
+        "//libs/go/dbtest",
+        "//libs/go/htmxauth",
+        "//libs/go/mcpobs",
+        "//libs/go/migrate",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_jackc_pgx_v5//stdlib",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )
 
