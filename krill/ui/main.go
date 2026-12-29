@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/whale-net/everything/krill/mcp/server"
+	"github.com/whale-net/everything/krill/mcpurl"
 	"github.com/whale-net/everything/krill/store"
 	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/db"
@@ -124,8 +125,11 @@ type App struct {
 	// the named variant lets the page mint with an operator-chosen name.
 	credentials auth.NamedCredentialStore
 
-	// boundCredentials lists and revokes credentials that work for one URL.
+	// boundCredentials mints, lists and revokes credentials that work for one URL.
 	boundCredentials boundCredentials
+
+	// mcpURLs builds the /mcp URL a credential is bound to from the operator's choice.
+	mcpURLs *mcpurl.Resolver
 
 	// signIns lists and ends sign-ins; their access tokens are bound credentials.
 	signIns signInStore
@@ -226,6 +230,11 @@ func NewApp(ctx context.Context, cfg config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize auth provider: %w", err)
 	}
+	urls, err := mcpurl.New(cfg.MCPPublicURL)
+	if err != nil {
+		return nil, fmt.Errorf("krill/ui: KRILL_MCP_PUBLIC_URL: %w", err)
+	}
+	app.mcpURLs = urls
 	app.mcpProvider = mcpProvider
 	app.credentials = credentials
 	app.boundCredentials = newBoundCredentials(ctx, pool)
@@ -369,6 +378,7 @@ func (app *App) mountShellPages(mux *http.ServeMux) {
 	// writes.
 	mux.HandleFunc("GET "+credentialsPath, app.readerRoute(app.handleCredentials))
 	mux.HandleFunc("GET "+credentialsNewPath, app.readerRoute(app.handleNewCredentialBlade))
+	mux.HandleFunc("GET "+credentialsURLPath, app.readerRoute(app.handleCredentialURLPreview))
 	mux.HandleFunc("GET "+credentialsPath+"/{id}", app.readerRoute(app.handleCredentialRow))
 	mux.HandleFunc("GET "+credentialsPath+"/{id}/revoke", app.readerRoute(app.handleRevokeConfirm))
 	mux.HandleFunc("POST "+credentialsMintPath, app.readerRoute(app.handleMintCredential))

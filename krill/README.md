@@ -447,6 +447,15 @@ works only at that exact URL: another filter, the base address and the original
 mounts all refuse it with 401. To end it, revoke it on the Credentials page
 (`/account/credentials`); the client loses access at once.
 
+**Creating a credential for a script.** On `/account/credentials`, choose
+"Create credential", a name, and the tools: all tools, or any of `spec`,
+`design`, `work` and `ops`, optionally read-only. The page shows the one `/mcp`
+URL the credential works at and its expiry date, and shows the token once. Set
+the URL and the token in the script's MCP client config. The credential works
+only at that URL, for 30 days, and cannot be renewed; after 30 days its name
+can be used again. A URL must be chosen, so no credential is created at the
+base address or on an original mount.
+
 **How long a sign-in lasts.** An access token works for one hour, and the
 token response states it (`expires_in: 3600`). A client holding the renewal
 token gets a new access token without a browser, and its open MCP session
@@ -459,7 +468,8 @@ sign-in; revoke the sign-in on the Credentials page to end it.
 
 Keep using the original mounts (`/mcp/spec`, `/mcp/design`, `/mcp/work`,
 `/mcp/ops`) for clients already configured with them. Their sign-ins are
-unchanged until the mounts are removed.
+unchanged until the mounts are removed. The original mounts no longer get new
+hand-made credentials; existing ones keep working until M16.
 
 See `ARCHITECTURE.md` "The filtered `/mcp` endpoint" for the full design.
 

@@ -76,6 +76,10 @@ func mcpProviderConfig(pool *pgxpool.Pool, cfg config, resolver auth.CallerResol
 	}
 }
 
+// handMadeCredentialLifetime is how long a credential created by hand works.
+// It is also the expiry the self-serve API applies, so both creation paths agree.
+const handMadeCredentialLifetime = 30 * 24 * time.Hour
+
 // mcpURLBinding makes a sign-in's token bound to the /mcp URL the client names
 // (RFC 8707). The bound stores open lazily, so a filtered URL is refused, not
 // issued unbound, while a table is missing; unbound sign-ins are unaffected.
@@ -94,9 +98,10 @@ func mcpURLBinding(ctx context.Context, pool *pgxpool.Pool, urls *mcpurl.Resolve
 			}
 			return auth.ResourceInvalid, ""
 		},
-		Credentials: &lazyBoundCredentials{pool: pool},
-		AuthCodes:   newBoundAuthCodes(ctx, pool),
-		SignIns:     newSignIns(ctx, pool),
+		Credentials:      &lazyBoundCredentials{pool: pool},
+		AuthCodes:        newBoundAuthCodes(ctx, pool),
+		SignIns:          newSignIns(ctx, pool),
+		HandMadeLifetime: handMadeCredentialLifetime,
 	}
 }
 
@@ -183,6 +188,7 @@ func pgErrorCode(err error) string {
 type boundCredentials interface {
 	Revoke(ctx context.Context, id uuid.UUID, identity string) error
 	List(ctx context.Context, identity string) ([]auth.BoundCredential, error)
+	MintHandMade(ctx context.Context, identity, resource, name, origin string, expiresAt time.Time) (string, auth.BoundCredential, error)
 }
 
 // lazyBoundCredentials opens the bound store on first use and retries until it
