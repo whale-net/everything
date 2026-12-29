@@ -14,6 +14,9 @@ class NvsIdentityStore final : public IIdentityStore {
   bool SaveCredential(const char* credential) override;
   bool LoadEnrolCode(char* out, size_t cap) override;
   bool EraseEnrolCode() override;
+  bool LoadPendingCredential(char* out, size_t cap) override;
+  bool SavePendingCredential(const char* credential) override;
+  bool ErasePendingCredential() override;
 };
 
 // HTTPS POST to https://<host><path>, verified against the compiled-in roots.

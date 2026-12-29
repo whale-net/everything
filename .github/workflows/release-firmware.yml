@@ -3,6 +3,7 @@
 # `firmware-signing` Environment; the registry never signs or holds keys.
 # Re-running only the failed jobs reuses the signed artifact, so a
 # record failure never re-signs or re-prompts Environment approval.
+# After record, each configured LeafLab environment is told to import the build.
 # Live behaviour (protected Environment, real signing, registry calls) is
 # unverified: only YAML validity and CLI invocations are tested (citest).
 name: Release Firmware
@@ -56,6 +57,10 @@ on:
         default: 'published'
     secrets:
       APP_REGISTRY_BUILDER_CLIENT_SECRET:
+        required: false
+      LEAFLAB_FIRMWARE_PUBLISHER_CLIENT_SECRET_DEV:
+        required: false
+      LEAFLAB_FIRMWARE_PUBLISHER_CLIENT_SECRET_PROD:
         required: false
 
 permissions:
@@ -224,3 +229,57 @@ jobs:
           registry-address: ${{ vars.APP_REGISTRY_ADDRESS }}
           auth-token-url: ${{ vars.APP_REGISTRY_AUTH_TOKEN_URL }}
           builder-env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
+
+  # A separate job so that re-running a failed import repeats only the import,
+  # which LeafLab treats as a no-op for a build it already has.
+  import-leaflab:
+    name: Import into LeafLab (${{ matrix.env }})
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && inputs.app == 'leaflab/sensorboard' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [DEV, PROD]
+    env:
+      LEAFLAB_API_ADDRESS: ${{ vars[format('LEAFLAB_API_ADDRESS_{0}', matrix.env)] }}
+      GRPC_AUTH_TOKEN_URL: ${{ vars[format('LEAFLAB_AUTH_TOKEN_URL_{0}', matrix.env)] }}
+    steps:
+      - name: Check LeafLab configuration
+        id: config
+        env:
+          LEAFLAB_ENV: ${{ matrix.env }}
+          CLIENT_SECRET: ${{ secrets[format('LEAFLAB_FIRMWARE_PUBLISHER_CLIENT_SECRET_{0}', matrix.env)] }}
+        run: |
+          missing=()
+          [[ -n "$LEAFLAB_API_ADDRESS" ]] || missing+=("variable LEAFLAB_API_ADDRESS_$LEAFLAB_ENV")
+          [[ -n "$GRPC_AUTH_TOKEN_URL" ]] || missing+=("variable LEAFLAB_AUTH_TOKEN_URL_$LEAFLAB_ENV")
+          [[ -n "$CLIENT_SECRET" ]] || missing+=("secret LEAFLAB_FIRMWARE_PUBLISHER_CLIENT_SECRET_$LEAFLAB_ENV")
+          if (( ${#missing[@]} )); then
+            list=$(printf '%s, ' "${missing[@]}")
+            echo "::warning title=LeafLab $LEAFLAB_ENV import skipped::Build was recorded in App Registry but not imported into LeafLab $LEAFLAB_ENV. Missing: ${list%, }. See leaflab/api/ENV.md."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      # The workflow's own commit, not inputs.git_commit: the client must match
+      # this workflow even when an older ref is being released.
+      - uses: actions/checkout@v7
+        if: steps.config.outputs.configured == 'true'
+      - uses: ./.github/actions/setup-build-env
+        if: steps.config.outputs.configured == 'true'
+        with:
+          cache-suffix: 'firmware-import'
+          bazel-remote-cache-url: ${{ secrets.BAZEL_REMOTE_CACHE_URL || vars.BAZEL_REMOTE_CACHE_URL }}
+          bazel-remote-cache-user: ${{ secrets.BAZEL_REMOTE_CACHE_USER || vars.BAZEL_REMOTE_CACHE_USER }}
+          bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD || vars.BAZEL_REMOTE_CACHE_PASSWORD }}
+      - name: Import firmware release
+        if: steps.config.outputs.configured == 'true'
+        env:
+          GRPC_AUTH_CLIENT_SECRET: ${{ secrets[format('LEAFLAB_FIRMWARE_PUBLISHER_CLIENT_SECRET_{0}', matrix.env)] }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          LEAFLAB_ENV: ${{ matrix.env }}
+        run: |
+          export GRPC_AUTH_CLIENT_ID="leaflab-firmware-publisher-${LEAFLAB_ENV,,}"
+          bazel run //leaflab/firmwareimport -- --build-number "$BUILD_NUMBER"

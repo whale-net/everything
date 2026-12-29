@@ -60,6 +60,25 @@ const (
 // ErrInvalid is libs/go/auth's ErrInvalidCredential.
 var ErrInvalid = errors.New("auth: invalid or revoked credential")
 
+// ErrNameTaken is libs/go/auth's ErrCredentialNameTaken: a live credential of
+// the same identity already holds the name.
+var ErrNameTaken = errors.New("auth: credential name is already in use")
+
+// CheckHandMadeMint refuses a hand-made bound mint that lacks a resource, a
+// persona, a known origin or an expiry.
+func CheckHandMadeMint(resource, persona, origin string, expiresAt time.Time) error {
+	if err := CheckBoundMint(resource, persona); err != nil {
+		return err
+	}
+	if origin != OriginNamed && origin != OriginSelfServe {
+		return errors.New("auth: a hand-made credential needs origin named or self_serve")
+	}
+	if expiresAt.IsZero() {
+		return errors.New("auth: a hand-made credential requires an expiry")
+	}
+	return nil
+}
+
 // CheckBoundMint refuses a bound mint that lacks a resource or a persona.
 func CheckBoundMint(resource, persona string) error {
 	if resource == "" {

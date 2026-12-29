@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/a-h/templ"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -135,7 +136,18 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if renderErr := RenderTempl(w, r, "Board Detail", pages.BoardDetail(layoutData, resp, err, regionErr, regionNudge, allRegions, figures, figuresErr)); renderErr != nil {
+	// The firmware status RPC is owner-only; firmware_error carries a refused
+	// approval from handleApproveRelease's redirect.
+	var firmware templ.Component
+	if err == nil && resp.GetOwnedByCaller() {
+		fwStatus, fwErr := app.api.GetBoardFirmwareStatus(r.Context(), boardID)
+		if fwErr != nil {
+			app.log().Warn("GetBoardFirmwareStatus failed", "board_id", boardID, "err", fwErr)
+		}
+		firmware = pages.BoardFirmwarePanel(boardID, fwStatus, r.URL.Query().Get("firmware_error"))
+	}
+
+	if renderErr := RenderTempl(w, r, "Board Detail", pages.BoardDetail(layoutData, resp, err, regionErr, regionNudge, allRegions, figures, figuresErr, firmware)); renderErr != nil {
 		app.log().Error("failed to render board detail page", "board_id", boardID, "err", renderErr)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 	}

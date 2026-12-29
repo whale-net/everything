@@ -38,6 +38,51 @@ func boardStateVariant(state leaflabapipb.ReportingState) htmxui.BadgeVariant {
 	}
 }
 
+// needsApprovalMessage is the notice shared by the board list and board page.
+const needsApprovalMessage = "Needs approval to keep working"
+
+// updateResultLabel and updateResultVariant map a board's last update result.
+func updateResultLabel(result string) string {
+	switch result {
+	case "applied":
+		return "Applied"
+	case "rejected":
+		return "Rejected"
+	case "download_failed":
+		return "Download failed"
+	case "rolled_back":
+		return "Rolled back"
+	default:
+		return result
+	}
+}
+
+func updateResultVariant(result string) htmxui.BadgeVariant {
+	switch result {
+	case "applied":
+		return htmxui.BadgeSuccess
+	case "rejected", "download_failed":
+		return htmxui.BadgeError
+	case "rolled_back":
+		return htmxui.BadgeWarning
+	default:
+		return htmxui.BadgeNeutral
+	}
+}
+
+// unapprovedReleases is the approvable releases minus the pending one and the
+// one offered by the needs-approval notice.
+func unapprovedReleases(status *leaflabapipb.GetBoardFirmwareStatusResponse) []*leaflabapipb.FirmwareRelease {
+	var out []*leaflabapipb.FirmwareRelease
+	for _, r := range status.GetApprovableReleases() {
+		if r.GetReleaseId() != status.GetPendingRelease().GetReleaseId() &&
+			r.GetReleaseId() != status.GetApprovalNeededRelease().GetReleaseId() {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // FlattenRegions walks a forest of RegionTreeNodes depth-first and returns
 // every region as one flat list in display order -- the source list the
 // regions screen's create parent-picker and re-parent pickers select from

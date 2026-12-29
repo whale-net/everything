@@ -27,6 +27,11 @@ class IIdentityStore {
   virtual bool SaveCredential(const char* credential) = 0;
   virtual bool LoadEnrolCode(char* out, size_t cap) = 0;
   virtual bool EraseEnrolCode() = 0;
+  // Replacement credential awaiting promotion, stored beside the current one.
+  // Load returns false if none. Erase is true once none is stored.
+  virtual bool LoadPendingCredential(char* out, size_t cap) = 0;
+  virtual bool SavePendingCredential(const char* credential) = 0;
+  virtual bool ErasePendingCredential() = 0;
 };
 
 class IHttpClient {
@@ -64,25 +69,44 @@ class DeviceSession {
   // renewal schedule. Ignored until the board is enrolled.
   void RequestImmediateExchange() { force_exchange_ = true; }
 
+  // Asks the next exchange to move to a new credential (operator command).
+  // Ignored until the board is enrolled. If a rotation is already in flight
+  // it is retried with the same replacement.
+  void RequestRotation() {
+    if (phase_ == Phase::kHasCredential) rotation_requested_ = true;
+  }
+
   Phase phase() const { return phase_; }
   const deviceapi::TokenResponse& token() const { return token_; }
   // Optional offer from the last token response; nullptr if none.
   const char* offer_json() const { return token_.has_offer ? token_.offer : nullptr; }
   const char* credential() const { return credential_; }
+  const char* pending_credential() const { return pending_; }
   const char* enrol_code() const { return code_; }
   const network::TokenSchedule& schedule() const { return schedule_; }
 
  private:
   bool Enrol(uint32_t now_ms);
   bool FetchToken(uint32_t now_ms, int64_t now_epoch_s);
+  // Generates and stores a replacement, unless one is already pending.
+  void StartRotation();
+  // Registers the pending credential and tries to log in with it, falling
+  // back to the current one if it is refused.
+  bool Rotate(uint32_t now_ms, int64_t now_epoch_s);
+  // One /v1/token call; adopts the login and returns 200 on success,
+  // otherwise the HTTP status (<= 0 if there is no usable answer).
+  int Exchange(const char* credential, uint32_t now_ms, int64_t now_epoch_s);
+  void DiscardPending();
 
   const char* device_id_;
   IIdentityStore* store_;
   IHttpClient* http_;
   IEntropy* entropy_;
   bool force_exchange_ = false;
+  bool rotation_requested_ = false;
   Phase phase_ = Phase::kNeedsProvisioning;
   char credential_[kCredentialHexLen + 1] = {};
+  char pending_[kCredentialHexLen + 1] = {};  // "" = no rotation in flight
   char code_[33] = {};
   deviceapi::TokenResponse token_;
   network::TokenSchedule schedule_;

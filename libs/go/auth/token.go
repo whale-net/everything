@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -40,32 +41,30 @@ func writeInvalidGrant(w http.ResponseWriter) {
 	writeTokenError(w, http.StatusBadRequest, "invalid_grant")
 }
 
-// tokenResponse is the exact, minimal success body #1642 (FR4) requires:
-// access_token + token_type only. No expires_in, no refresh_token, no
-// scope — this package's credential has no refresh lifecycle (see auth.go's
-// package doc, "What this library deliberately is not"), and fabricating
-// any of those fields here would silently promise a lifecycle this package
-// does not implement.
+// tokenResponse is the success body. An unbound sign-in, and every sign-in
+// when ResourceBinding.SignIns is nil, gets access_token and token_type only.
+// A renewable sign-in also gets expires_in and refresh_token, which
+// omitempty keeps out of every other body.
 type tokenResponse struct {
-	AccessToken string `json:"access_token"`
-	TokenType   string `json:"token_type"`
+	AccessToken  string `json:"access_token"`
+	TokenType    string `json:"token_type"`
+	ExpiresIn    int64  `json:"expires_in,omitempty"`
+	RefreshToken string `json:"refresh_token,omitempty"`
 }
 
-// handleToken serves the OAuth2 authorization-code + PKCE POST /token
-// endpoint: requires grant_type=authorization_code (any other grant_type,
-// including refresh_token and client_credentials, is rejected —
-// unsupported_grant_type; FR4 — this package never introduces a refresh
-// lifecycle), atomically consumes the single-use authorization code,
+// handleToken serves the OAuth2 POST /token endpoint. grant_type
+// authorization_code atomically consumes the single-use authorization code,
 // verifies it against code_verifier (verifyCodeChallenge, pkce.go) plus
-// client_id/redirect_uri/expiry, and on success mints the long-lived
-// bearer credential via ProviderConfig.Credentials.Mint and responds with
-// exactly {"access_token", "token_type": "Bearer"}. With ProviderConfig.Binding
-// set, a code granted for one URL mints through Binding.Credentials instead,
-// and an exchange naming any other resource, or any resource in the URL
-// query, is refused with invalid_target.
+// client_id/redirect_uri/expiry, and mints a bearer credential:
+// ProviderConfig.Credentials.Mint for an unbound code, or, for a bound one,
+// a renewable sign-in (ResourceBinding.SignIns) or a plain bound credential.
+// With ResourceBinding.SignIns set, grant_type refresh_token renews a
+// sign-in (handleRefresh). Any other grant_type, including client_credentials,
+// is unsupported_grant_type.
 //
-// Never logs the raw code, code_verifier, or minted token (NFR1) — nothing
-// in this function or its callees logs at all.
+// An exchange naming any other resource, or any resource in the URL query, is
+// refused with invalid_target. Never logs the raw code, code_verifier, or
+// any token (NFR1); nothing in this function or its callees logs at all.
 func (p *Provider) handleToken(w http.ResponseWriter, r *http.Request) {
 	contentType := r.Header.Get("Content-Type")
 	if !strings.HasPrefix(contentType, "application/x-www-form-urlencoded") {
@@ -86,7 +85,12 @@ func (p *Provider) handleToken(w http.ResponseWriter, r *http.Request) {
 	// request also happens to carry an authorization_code-shaped payload
 	// (#1642 — device-code and client-credentials are explicitly out of
 	// scope and must not be reachable at all).
-	if r.PostForm.Get("grant_type") != "authorization_code" {
+	switch grantType := r.PostForm.Get("grant_type"); {
+	case grantType == "authorization_code":
+	case grantType == "refresh_token" && p.renewable():
+		p.handleRefresh(w, r, refuseTarget)
+		return
+	default:
 		writeTokenError(w, http.StatusBadRequest, "unsupported_grant_type")
 		return
 	}
@@ -138,6 +142,15 @@ func (p *Provider) handleToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := withOrigin(WithPersona(r.Context(), authCode.Persona), OriginSignIn)
+	if authCode.Resource != "" && p.renewable() {
+		tokens, err := p.cfg.Binding.SignIns.Start(ctx, authCode.Identity, authCode.Resource, authCode.ClientID)
+		if err != nil {
+			writeTokenError(w, http.StatusInternalServerError, "server_error")
+			return
+		}
+		writeSignInTokens(w, tokens)
+		return
+	}
 	var rawToken string
 	if authCode.Resource != "" {
 		rawToken, _, err = p.cfg.Binding.Credentials.MintBound(ctx, authCode.Identity, authCode.Resource)
@@ -156,6 +169,70 @@ func (p *Provider) handleToken(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(tokenResponse{
 		AccessToken: rawToken,
 		TokenType:   "Bearer",
+	})
+}
+
+// renewable reports whether sign-ins are renewable: ResourceBinding.SignIns is
+// set. Without it, the token endpoint has no refresh_token grant.
+func (p *Provider) renewable() bool {
+	return p.cfg.Binding != nil && p.cfg.Binding.SignIns != nil
+}
+
+// handleRefresh serves grant_type=refresh_token. The renewal token and client_id
+// are required, and the resource is read from the body only: a URL-query
+// resource, or more than one, is invalid_target. A resource naming another URL
+// is invalid_target and leaves the renewal token as it was. A store failure is
+// a 5xx, never invalid_grant, which a client treats as the end of its sign-in.
+func (p *Provider) handleRefresh(w http.ResponseWriter, r *http.Request, refuseTarget bool) {
+	renewalToken := r.PostForm.Get("refresh_token")
+	clientID := r.PostForm.Get("client_id")
+	if renewalToken == "" || clientID == "" {
+		writeTokenError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	values := r.PostForm["resource"]
+	resource := ""
+	switch {
+	case refuseTarget || len(values) > 1:
+		writeTokenError(w, http.StatusBadRequest, "invalid_target")
+		return
+	case len(values) == 1 && values[0] != "":
+		kind, canonical := p.cfg.Binding.resolve(values)
+		if kind != ResourceBound {
+			writeTokenError(w, http.StatusBadRequest, "invalid_target")
+			return
+		}
+		resource = canonical
+	}
+
+	tokens, err := p.cfg.Binding.SignIns.Renew(r.Context(), renewalToken, clientID, resource)
+	switch {
+	case errors.Is(err, ErrInvalidRenewal):
+		writeInvalidGrant(w)
+		return
+	case errors.Is(err, ErrRenewalTarget):
+		writeTokenError(w, http.StatusBadRequest, "invalid_target")
+		return
+	case err != nil:
+		writeTokenError(w, http.StatusInternalServerError, "server_error")
+		return
+	}
+	writeSignInTokens(w, tokens)
+}
+
+// writeSignInTokens writes a renewable sign-in's access and renewal tokens. Both
+// are raw and returned once, so the response is never cached.
+func writeSignInTokens(w http.ResponseWriter, tokens SignInTokens) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(tokenResponse{
+		AccessToken:  tokens.AccessToken,
+		TokenType:    "Bearer",
+		ExpiresIn:    int64(tokens.AccessTokenLifetime / time.Second),
+		RefreshToken: tokens.RenewalToken,
 	})
 }
 

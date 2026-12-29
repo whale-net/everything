@@ -68,6 +68,10 @@ type SensorRepository interface {
 
 	// InsertFirmwareReport appends a board_firmware_report row.
 	InsertFirmwareReport(ctx context.Context, boardID int64, r FirmwareReportRow) error
+
+	// MarkFirmwareApprovalInstalled closes the board's pending release approval
+	// when the release's build is the one it reports running.
+	MarkFirmwareApprovalInstalled(ctx context.Context, boardID int64, runningBuild uint64) error
 }
 
 // correctivePublisher is the one *rmq.Publisher method the FR9 convergence

@@ -1,6 +1,7 @@
 #pragma once
 
-// Wire shapes for leaflab-device-api (/v1/enrol, /v1/token). Unknown response
+// Wire shapes for leaflab-device-api (/v1/enrol, /v1/token,
+// /v1/credential/replace). Unknown response
 // fields are ignored; `offer` is optional and kept as raw JSON for the OTA client.
 
 #include <cstddef>
@@ -26,6 +27,9 @@ size_t BuildEnrolBody(char* out, size_t cap, const char* device_id,
                       const char* code, const char* credential);
 size_t BuildTokenBody(char* out, size_t cap, const char* device_id,
                       const char* credential);
+
+size_t BuildReplaceBody(char* out, size_t cap, const char* device_id,
+                        const char* credential, const char* new_credential);
 
 // Returns false if the body is malformed or lacks username/password/expires_at.
 bool ParseTokenResponse(const char* json, size_t len, TokenResponse* out);

@@ -157,6 +157,8 @@ device_config             — pushed DeviceConfig blobs as JSONB, with accepted 
 sensor_chip               — known chip models (BH1750, SHT3x, ...)
 sensor_chip_address       — known valid I2C addresses per chip (for manifest validation)
 sensor_chip_type          — many-to-many: which measurement types each chip produces
+firmware_release          — imported production builds; immutable apart from one withdrawal
+firmware_release_approval — owner approval per board; at most one pending
 ```
 
 All three `*_history` tables are SCD-2 using the uniform `valid_from` / `valid_to` column convention. `valid_to IS NULL` is the current open row; a partial index makes that lookup O(1).
@@ -226,6 +228,12 @@ library.
 ### Workstation (CLI) access
 
 `leaflab-api` validates any OIDC bearer token for its audience, so an operator's CLI authenticates with a token from the OIDC device/CLI flow (same issuer and audience as the UI's service token; the subject must already map to a `leaflab_user`, i.e. have signed in once). No UI session is involved. `QueueDevOffer` and `GetBoardFirmwareStatus` are owner-only via `authorizeBoardWrite`. Offers live in `firmware_offer` (durable object key); `leaflab-device-api` presigns a 15 minute URL per `/v1/token` response and never logs it.
+
+**Production releases.** Release CI calls `ImportFirmwareRelease(build)`; `leaflab-api` reads that build's record and signed image from App Registry, verifies the header against the production keys embedded at build time from `firmware/network/signing_keys.cc`, requires a build newer than every earlier release, and copies the image into its own bucket. Publishing, approving and installing imported builds do not depend on App Registry. Settings are in `api/ENV.md`.
+
+**Release approval.** `ApproveRelease` is owner-only (no admin bypass) and refuses a board that has not reported its build, a withdrawn release, a build not newer than the board's anti-rollback mark, or a hardware target mismatch. It supersedes the board's pending approval and open dev offer, then publishes `ota_check` to the board; an offline board gets the offer at its next credential exchange. `leaflab-device-api` adds the offer to `/v1/token` (precedence with dev offers: `deviceapi/README.md`), and `leaflab-processor` marks the approval installed when a firmware report shows the approved build running. The owner's board page shows the running build, dev-update mode, last update result and pending approval, and lists the releases `GetBoardFirmwareStatus` reports as approvable.
+
+**Needs-approval notice.** A board needs approval when an approvable release (published, matching hardware target, newer than the anti-rollback mark) carries a trust-anchor marker different from the one the board last reported, and the newest such release is neither pending nor installed for it. Only the marker is compared, so USB-flashed and dev images count; a report with no marker never does. The owner's board list shows the notice (`ListBoardsWithState`, batched across boards) and the board page adds an approve action for that release.
 
 ## Ownership and authorization (M2, NFR1, FR5, FR6, FR7)
 

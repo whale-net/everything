@@ -57,6 +57,7 @@ go_test(
     timeout = "long",
     srcs = [
         "broker_integration_test.go",
+        "approved_offer_integration_test.go",
         "enrol_integration_test.go",
         "replace_integration_test.go",
         "secrets_integration_test.go",

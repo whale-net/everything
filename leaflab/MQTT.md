@@ -25,6 +25,7 @@ leaflab/<device_id>/sensor/<name>       proto          SensorReading
 leaflab/<device_id>/config              proto          DeviceConfig    (server → device)
 leaflab/<device_id>/config/ack          proto          DeviceConfigAck (device → server)
 leaflab/<device_id>/firmware/report     proto          FirmwareReport  (device → server, non-retained)
+leaflab/<device_id>/command             plain string   see Commands    (server/operator → device)
 ```
 
 `<device_id>` is derived from the ESP32 eFuse base MAC at boot, formatted as
@@ -33,6 +34,15 @@ firmware reflashes and unique per chip.
 
 `<name>` in sensor topics is the sensor's logical name from the board config or
 overridden by a pushed `DeviceConfig`. Names must be unique per device.
+
+## Commands
+
+| Payload | Effect |
+|---------|--------|
+| `reset` | Soft restart, config preserved |
+| `factory_reset` | Clear stored config, restart |
+| `ota_check` | Immediate credential exchange to pick up a firmware offer |
+| `rotate_credential` | Replace the board's device credential (see `sensorboard/README.md`) |
 
 ## Protobuf Schema
 
