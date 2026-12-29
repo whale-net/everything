@@ -41,7 +41,7 @@ overridden by a pushed `DeviceConfig`. Names must be unique per device.
 |---------|--------|
 | `reset` | Soft restart, config preserved |
 | `factory_reset` | Clear stored config, restart |
-| `ota_check` | Immediate credential exchange to pick up a firmware offer |
+| `ota_check` | Check for a firmware offer now (not retained; the board also checks every 3-4 minutes) |
 | `rotate_credential` | Replace the board's device credential (see `sensorboard/README.md`) |
 
 ## Protobuf Schema

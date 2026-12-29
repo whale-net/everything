@@ -118,14 +118,16 @@ struct Rig {
     board.hardware_target = "esp32-elegoo";
     board.anti_rollback_mark = 5;
   }
-  Outcome Run(const ImageSpec& s, uint32_t offer_size = 0) {
+  uint32_t tried_build = 0;
+  Outcome Run(const ImageSpec& s, uint32_t offer_size = 0,
+              bool unprompted = false) {
     dl.image = MakeImage(s, payload);
-    Updater u(&store, &dl, &sleeper, &slot, &verifier);
+    Updater u(&store, &dl, &sleeper, &slot, &verifier, &tried_build);
     OfferInfo o;
     o.build = s.build;
     o.size = offer_size ? offer_size : payload.size();
     o.url = "https://x/fw";
-    return u.Handle(board, o);
+    return u.Handle(board, o, unprompted);
   }
 };
 
@@ -248,7 +250,8 @@ TEST(Updater, TruncatedDownloadIsDownloadFailureNotInstall) {
   Rig r;
   r.dl.image = MakeImage({}, r.payload);
   r.dl.image.resize(r.dl.image.size() - 10);
-  Updater u(&r.store, &r.dl, &r.sleeper, &r.slot, &r.verifier);
+  Updater u(&r.store, &r.dl, &r.sleeper, &r.slot, &r.verifier,
+            &r.tried_build);
   OfferInfo o{10, static_cast<uint32_t>(r.payload.size()), "u"};
   EXPECT_EQ(u.Handle(r.board, o), Outcome::kDownloadFailed);
   EXPECT_FALSE(r.slot.committed);
@@ -299,6 +302,36 @@ TEST(Updater, RolledBackBuildRetriedThreeTimesThenSkipped) {
   next.build = 11;
   r.dl.fail_first = 0;
   EXPECT_EQ(r.Run(next), Outcome::kInstalled);  // different build resets
+}
+
+TEST(Updater, UnpromptedCheckStartsANewBuild) {
+  Rig r;
+  EXPECT_EQ(r.Run({}, 0, /*unprompted=*/true), Outcome::kInstalled);
+}
+
+TEST(Updater, UnpromptedCheckDoesNotRepeatAFailedOrRejectedBuild) {
+  Rig r;
+  r.dl.fail_first = 99;
+  EXPECT_EQ(r.Run({}, 0, true), Outcome::kDownloadFailed);
+  r.store.result = Result::kNone;
+  EXPECT_EQ(r.Run({}, 0, true), Outcome::kSkippedAlreadyTried);
+  EXPECT_EQ(r.dl.calls, 3);
+  EXPECT_EQ(r.store.result, Result::kNone);  // nothing new to report
+  EXPECT_EQ(r.Run({}), Outcome::kDownloadFailed);  // prompted still retries
+  ImageSpec next;
+  next.build = 11;
+  r.dl.fail_first = 0;
+  EXPECT_EQ(r.Run(next, 0, true), Outcome::kInstalled);
+}
+
+TEST(Updater, UnpromptedChecksDoNotSpendRollbackRetries) {
+  Rig r;
+  r.store.tracker.RecordRollback(10);
+  for (int i = 0; i < 10; ++i) {
+    EXPECT_EQ(r.Run({}, 0, true), Outcome::kSkippedAlreadyTried);
+  }
+  EXPECT_EQ(r.store.tracker.retries(), 0);
+  EXPECT_EQ(r.dl.calls, 0);
 }
 
 TEST(PendingDecision, ProdMarkValidRaisesMark) {

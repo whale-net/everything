@@ -54,6 +54,10 @@ class FirmwarePublisher {
   void SetReportSource(uint64_t running_build, const char* hardware_target,
                        IUpdateState* state);
 
+  // Republish the firmware report when the update result changes while
+  // connected; OnConnect() already sends it.
+  void PublishFirmwareReport();
+
   // Record the applied config so its hash is reported ("none" until set).
   void SetAppliedConfig(const firmware_DeviceConfig& cfg);
 
@@ -84,7 +88,6 @@ class FirmwarePublisher {
 
  private:
   void PublishManifest();
-  void PublishFirmwareReport();
   void PublishStatus(const char* status);
   void TrySubscriptions();
   void HandleConfigMessage(const uint8_t* payload, size_t length);

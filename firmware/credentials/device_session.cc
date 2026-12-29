@@ -78,8 +78,7 @@ bool DeviceSession::Enrol(uint32_t now_ms) {
   return true;
 }
 
-int DeviceSession::Exchange(const char* credential, uint32_t now_ms,
-                            int64_t now_epoch_s) {
+int DeviceSession::RequestToken(const char* credential) {
   char body[192];
   if (deviceapi::BuildTokenBody(body, sizeof(body), device_id_, credential) ==
       0) {
@@ -93,7 +92,14 @@ int DeviceSession::Exchange(const char* credential, uint32_t now_ms,
   static deviceapi::TokenResponse parsed;
   if (!deviceapi::ParseTokenResponse(resp, strlen(resp), &parsed)) return 0;
   token_ = parsed;
-  int64_t life = now_epoch_s > 0 ? parsed.expires_at - now_epoch_s : 0;
+  return 200;
+}
+
+int DeviceSession::Exchange(const char* credential, uint32_t now_ms,
+                            int64_t now_epoch_s) {
+  int status = RequestToken(credential);
+  if (status != 200) return status;
+  int64_t life = now_epoch_s > 0 ? token_.expires_at - now_epoch_s : 0;
   schedule_.OnSuccess(now_ms, life);
   PW_LOG_INFO("Token: broker login renewed (%lld s)",
               static_cast<long long>(life));
@@ -184,10 +190,37 @@ bool DeviceSession::Poll(uint32_t now_ms, int64_t now_epoch_s) {
     StartRotation();
   }
   if (now_epoch_s <= 0) return false;  // lifetime unknown until SNTP sets clock
-  if (!force_exchange_ && !schedule_.Due(now_ms)) return false;
-  force_exchange_ = false;
-  return pending_[0] != '\0' ? Rotate(now_ms, now_epoch_s)
-                             : FetchToken(now_ms, now_epoch_s);
+  bool rotating = pending_[0] != '\0';
+  if (force_exchange_ || schedule_.Due(now_ms) ||
+      (check_requested_ && (rotating || !schedule_.has_token()))) {
+    force_exchange_ = false;
+    check_requested_ = false;  // a new login carries any offer
+    bool fresh = rotating ? Rotate(now_ms, now_epoch_s)
+                          : FetchToken(now_ms, now_epoch_s);
+    if (fresh) ScheduleCheck(now_ms);
+    return fresh;
+  }
+  if (rotating || !schedule_.has_token()) return false;
+  // While renewal is failing its own backoff already polls the service.
+  bool periodic = schedule_.consecutive_failures() == 0 &&
+                  static_cast<int32_t>(now_ms - next_check_ms_) >= 0;
+  if (!check_requested_ && !periodic) return false;
+  Check kind = check_requested_ ? Check::kRequested : Check::kPeriodic;
+  check_requested_ = false;
+  ScheduleCheck(now_ms);
+  int status = RequestToken(credential_);
+  if (status == 200) {
+    check_done_ = kind;
+  } else {
+    PW_LOG_WARN("Token: offer check failed (status %d)", status);
+  }
+  return false;
+}
+
+void DeviceSession::ScheduleCheck(uint32_t now_ms) {
+  uint32_t r = 0;
+  entropy_->Fill(reinterpret_cast<uint8_t*>(&r), sizeof(r));
+  next_check_ms_ = now_ms + kCheckMinMs + r % (kCheckJitterMs + 1);
 }
 
 }  // namespace firmware

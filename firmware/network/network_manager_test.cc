@@ -115,6 +115,21 @@ TEST_F(NetworkManagerTest, PollStaysConnectingWhenWiFiDown) {
   EXPECT_EQ(nm.state(), NetworkManager::State::kConnecting);
 }
 
+TEST_F(NetworkManagerTest, ReconnectWithinOnePollStillCountsANewSession) {
+  g_wifi_connected = true;
+  g_mqtt_connected = true;
+  auto cfg = TestConfig();
+  NetworkManager nm(cfg);
+  nm.Connect();
+  nm.Poll();
+  EXPECT_EQ(nm.connect_count(), 1u);
+  nm.Poll();
+  EXPECT_EQ(nm.connect_count(), 1u);
+  nm.UpdateMqttLogin("u", "p", nullptr);  // renewed login
+  EXPECT_EQ(nm.Poll(), NetworkManager::State::kReady);
+  EXPECT_EQ(nm.connect_count(), 2u);
+}
+
 TEST_F(NetworkManagerTest, PublishFailsWhenNotReady) {
   auto cfg = TestConfig();
   NetworkManager nm(cfg);

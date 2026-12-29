@@ -46,6 +46,14 @@ class IHttpClient {
 class DeviceSession {
  public:
   static constexpr size_t kCredentialHexLen = 64;  // 32 random bytes
+  // An offer check runs every kCheckMinMs plus up to kCheckJitterMs, so a
+  // board that misses its nudge still starts within five minutes.
+  static constexpr uint32_t kCheckMinMs = 3 * 60'000;
+  static constexpr uint32_t kCheckJitterMs = 60'000;
+
+  // A token exchange made only to look for an offer; the broker login in use
+  // stays. kRequested was asked for, kPeriodic was not.
+  enum class Check : uint8_t { kNone, kPeriodic, kRequested };
 
   enum class Phase : uint8_t {
     kNeedsProvisioning,  // no credential and no enrolment code
@@ -62,12 +70,20 @@ class DeviceSession {
 
   // Drives enrolment and token renewal. Call from loop() with a monotonic
   // ms clock and the current unix time (0 if unknown). Returns true when a
-  // new broker login was just obtained (caller reconnects with it).
+  // new broker login was just obtained (caller reconnects with it). May
+  // instead run an offer check, reported by TakeCheck().
   bool Poll(uint32_t now_ms, int64_t now_epoch_s);
 
-  // Makes the next Poll() fetch a token now (OTA nudge), regardless of the
-  // renewal schedule. Ignored until the board is enrolled.
-  void RequestImmediateExchange() { force_exchange_ = true; }
+  // Makes the next Poll() check for an offer now (OTA nudge). A board with no
+  // login yet fetches one instead. Ignored until the board is enrolled.
+  void RequestOfferCheck() { check_requested_ = true; }
+
+  // The kind of offer check the last Poll() completed, if any; clears it.
+  Check TakeCheck() {
+    Check c = check_done_;
+    check_done_ = Check::kNone;
+    return c;
+  }
 
   // Asks the next exchange to move to a new credential (operator command).
   // Ignored until the board is enrolled. If a rotation is already in flight
@@ -96,6 +112,9 @@ class DeviceSession {
   // One /v1/token call; adopts the login and returns 200 on success,
   // otherwise the HTTP status (<= 0 if there is no usable answer).
   int Exchange(const char* credential, uint32_t now_ms, int64_t now_epoch_s);
+  // One /v1/token call into token_, leaving the renewal schedule alone.
+  int RequestToken(const char* credential);
+  void ScheduleCheck(uint32_t now_ms);
   void DiscardPending();
 
   const char* device_id_;
@@ -103,6 +122,9 @@ class DeviceSession {
   IHttpClient* http_;
   IEntropy* entropy_;
   bool force_exchange_ = false;
+  bool check_requested_ = false;
+  Check check_done_ = Check::kNone;
+  uint32_t next_check_ms_ = 0;
   bool rotation_requested_ = false;
   Phase phase_ = Phase::kNeedsProvisioning;
   char credential_[kCredentialHexLen + 1] = {};

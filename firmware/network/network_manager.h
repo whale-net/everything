@@ -120,6 +120,10 @@ class NetworkManager {
     return config_.mqtt_user != nullptr ? config_.mqtt_user : "";
   }
 
+  // Number of broker sessions established. A change means subscriptions are
+  // gone, even if the reconnect finished within one Poll().
+  uint32_t connect_count() const { return connect_count_; }
+
   // Milliseconds spent in the current state (for diagnostics).
   uint32_t state_age_ms() const;
 
@@ -137,6 +141,7 @@ class NetworkManager {
   State state_ = State::kIdle;
   uint32_t state_entered_ms_ = 0;  // PlatformNowMs() when state last changed.
   uint32_t backoff_attempt_ = 0;   // Increments on each consecutive failure.
+  uint32_t connect_count_ = 0;
 };
 
 // Returns human-readable state name for logging.

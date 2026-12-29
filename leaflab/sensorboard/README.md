@@ -136,7 +136,23 @@ No S3 or RabbitMQ credentials are needed: leaflab-api presigns the upload, store
 
 Flags: `--build N` (default: unix time), `--timeout` (default 8m), `--target`, `--hardware-target`. It exits 0 only when the board reports the new build running with result `applied`; a rejection, download failure or rollback prints the reason and exits 1.
 
-leaflab-api publishes `ota_check` on `leaflab/<device_id>/command` after storing the offer. That command makes the board do a credential exchange immediately, so a dev-mode board starts installing within a minute instead of waiting for its renewal.
+leaflab-api publishes `ota_check` on `leaflab/<device_id>/command` after storing the offer. That command makes the board check for an offer immediately, so a dev-mode board starts installing within a minute.
+
+## How a board finds an update
+
+| Trigger | Reconnects MQTT | Which builds it starts |
+|---------|-----------------|------------------------|
+| Login renewal (boot, then at 80% of the 24 h token life) | Yes | Any offer, within the rollback retry limit |
+| `ota_check` command | No | Any offer, within the rollback retry limit |
+| Periodic check, every 3-4 minutes (jittered) | No | Only a build not yet tried since boot and never rolled back |
+
+The periodic check covers a command the board missed (the command is not retained), so an online board starts installing within five minutes of approval. A check is one `POST /v1/token` whose new login is kept for the next connect. A failed check waits for the next interval, and checks pause while renewal is backing off.
+
+A download failure or rejection is retried only at a renewal, a restart or another `ota_check`, never by the periodic check.
+
+Commands reach the board only while its firmware registers the message callback on the TLS client. A board on an older image ignores every command and config push over TLS: press reset (it installs a pending offer at boot) or flash it over USB once.
+
+To verify: watch the serial log, run `dev_ota`, and expect `ota_check command received` within seconds. With the command blocked, the install still starts within five minutes.
 
 ## Rotating a board's credential
 

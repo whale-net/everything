@@ -31,7 +31,9 @@ class Esp32Ota {
 
   // Handles the offer object of a token response; restarts on install.
   // dev-update mode is read only from local NVS, never from the offer.
-  void HandleOffer(const char* offer_json);
+  // `unprompted` marks a periodic check (see Updater::Handle). Returns true if
+  // a failed update result was recorded and should be reported.
+  bool HandleOffer(const char* offer_json, bool unprompted);
 
  private:
   const char* target_;
@@ -39,6 +41,7 @@ class Esp32Ota {
   bool pending_ = false;
   bool clock_ = false, token_ = false, broker_ = false;
   uint32_t boot_ms_ = 0;
+  uint32_t tried_build_ = 0;
   bool decided_ = false;
 };
 
