@@ -11,6 +11,7 @@
 | `PG_DATABASE_URL` | `""` | PostgreSQL connection string |
 | `GRPC_AUTH_MODE` | `none` | `none` or `oidc` — see `libs/go/grpcauth`. `none` is the local-development and integration-test default; `leaflab/Tiltfile` sets no OIDC config and relies on it. |
 | `GRPC_OIDC_ISSUER` | `""` | Keycloak/OIDC realm URL; required when `GRPC_AUTH_MODE=oidc` |
+| `GRPC_WRITE_CLIENT_IDS` | `""` | Comma-separated OIDC `azp` (client ID) values permitted to invoke write (or unclassified) RPCs. Required non-empty when `GRPC_AUTH_MODE=oidc`; ignored in `none` mode. Checked regardless of user roles. |
 | `FIRMWARE_S3_BUCKET` | `""` | Bucket for dev firmware images. Required for `RequestDevUpload`; when unset the RPC returns `FailedPrecondition` and a WARN is logged at startup |
 | `FIRMWARE_S3_REGION` | `us-east-1` | S3 region |
 | `FIRMWARE_S3_ENDPOINT` | `""` | Internal S3 endpoint (MinIO/OVH) |
@@ -19,21 +20,21 @@
 | `FIRMWARE_S3_ACCESS_KEY` / `FIRMWARE_S3_SECRET_KEY` | `""` | Static credentials (MinIO); else default AWS chain |
 | `GRPC_OIDC_CLIENT_ID` | `""` **This API's own** client/audience, not the UI's. `grpcauth` validates that an incoming token's `aud` includes this value, so a token minted for a different client (e.g. the leaflab UI) is rejected here unless the UI's client is configured to include this API in its access token's audience. See `libs/go/grpcauth/KEYCLOAK.md`'s audience-mapper step. |
 
-## What's authenticated (NFR2)
+## What's authenticated
 
-Every RPC in `api.proto` requires a valid, correctly-audienced access token
-when `GRPC_AUTH_MODE=oidc`. M1 fenced only its three read RPCs
-(`ListBoardsWithState`, `GetBoardDetail`, `GetSensorReadingHistory`) and M2
-brought the legacy three (`PushDeviceConfig`, `GetDeviceConfig`,
-`ListBoards`) plus the ownership screen inside the fence — the operator's
-`grpcurl`-based config-push path (`leaflab/scripts/push-config.sh`) needs a
-token under OIDC mode (under Tilt's `GRPC_AUTH_MODE=none` it keeps working
-unchanged). M3's region lifecycle RPCs (`CreateRegion`, `RenameRegion`,
-`ReparentRegion`) are fenced the same way. A newly added RPC defaults to
-unauthenticated unless it is deliberately listed. The allowlist lives in
-`leaflab/api/auth.go` (`authenticatedMethods`); it is not derived from
-`libs/go/grpcauth`, which has no per-method policy (see
-`leaflab/api/auth.go`'s doc comment for why that library is not extended).
+Every `LeafLabAPI` RPC is **closed by default**: it rejects unauthenticated
+calls with `codes.Unauthenticated` unless explicitly listed in `publicMethods`
+(`leaflab/api/auth.go`). Currently `publicMethods` contains no `LeafLabAPI`
+RPCs — only gRPC reflection (`grpc.reflection.v1alpha` and
+`grpc.reflection.v1`) remains reachable without credentials.
+
+Every RPC is also classified in `methodAccess` as `accessRead` or
+`accessWrite`. Any RPC absent from `methodAccess` defaults to `accessWrite`.
+When `GRPC_AUTH_MODE=oidc`, write RPCs require the caller's OIDC `azp`
+(`Claims.ClientID`) to appear in `GRPC_WRITE_CLIENT_IDS` regardless of user
+roles; otherwise they are rejected with `codes.PermissionDenied`. Opaque API
+tokens are scoped by `apiTokenMethods` instead of `azp`. `GRPC_AUTH_MODE=none`
+is exempt from the `GRPC_WRITE_CLIENT_IDS` requirement.
 
 ### API tokens
 

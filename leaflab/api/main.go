@@ -60,7 +60,6 @@ func run() error {
 	if grpcAuthMode == string(grpcauth.AuthModeOIDC) && len(writeClientIDs) == 0 {
 		return fmt.Errorf("GRPC_WRITE_CLIENT_IDS must be non-empty when GRPC_AUTH_MODE=oidc")
 	}
-	_ = writeClientIDs
 
 	pool, err := db.NewPool(ctx, databaseURL)
 	if err != nil {
@@ -90,10 +89,9 @@ func run() error {
 	repo := NewRepository(pool)
 	apiServer := NewLeafLabAPIServer(repo, publisher, logging.Get("api")).WithDevUploads(uploads)
 
-	// grpcauth's interceptor pair applies globally, so it is wrapped here to
-	// authenticate only authenticatedMethods (leaflab/api/auth.go) -- as of
-	// M2 that is every RPC (NFR1); PushDeviceConfig is additionally
-	// authorized against board ownership inside its own handler.
+	// grpcauth's interceptor pair is wrapped here to enforce closed-by-default
+	// authentication and read/write client (azp) authorization (leaflab/api/auth.go).
+	// Only publicMethods (gRPC reflection) bypass authentication.
 	unaryAuth, streamAuth, err := grpcauth.NewServerInterceptors(ctx, grpcauth.ServerConfig{
 		Mode:      grpcauth.AuthMode(grpcAuthMode),
 		IssuerURL: grpcOIDCIssuer,
@@ -112,8 +110,8 @@ func run() error {
 
 	grpcServer := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
-		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptor(unaryAuth, apiTokens)),
-		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptor(streamAuth, apiTokens)),
+		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptor(unaryAuth, apiTokens, writeClientIDs...)),
+		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptor(streamAuth, apiTokens, writeClientIDs...)),
 	)
 	pb.RegisterLeafLabAPIServer(grpcServer, apiServer)
 	reflection.Register(grpcServer)
