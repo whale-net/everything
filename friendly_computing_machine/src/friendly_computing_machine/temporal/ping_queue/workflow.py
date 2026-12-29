@@ -1,4 +1,4 @@
-"""Ping queue tick workflow (scaffold)."""
+"""Ping queue tick workflow: one tick per run."""
 
 import datetime
 
@@ -13,4 +13,10 @@ from friendly_computing_machine.src.friendly_computing_machine.temporal.ping_que
 class PingQueueTickWorkflow:
     @workflow.run
     async def run(self, now: datetime.datetime | None = None) -> None:
-        raise NotImplementedError
+        effective = now if now is not None else workflow.now()
+        await workflow.execute_activity(
+            tick_ping_queues_activity,
+            args=[effective],
+            schedule_to_close_timeout=datetime.timedelta(minutes=5),
+            start_to_close_timeout=datetime.timedelta(minutes=4),
+        )
