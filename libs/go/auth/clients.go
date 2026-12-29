@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -349,6 +350,12 @@ func (p *Provider) handleRegister(w http.ResponseWriter, r *http.Request) {
 	// registered client is forced to "none" regardless of what the
 	// request asked for.
 	meta.TokenEndpointAuthMethod = "none"
+
+	// refresh_token is granted only when renewable sign-ins are on, so a
+	// registration never claims a grant /token would refuse.
+	if !p.renewable() {
+		meta.GrantTypes = slices.DeleteFunc(meta.GrantTypes, func(g string) bool { return g == "refresh_token" })
+	}
 
 	client, err := p.cfg.Clients.Register(r.Context(), meta)
 	if err != nil {
