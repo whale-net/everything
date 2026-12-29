@@ -1,4 +1,4 @@
-"""/queue slash command and its join/close button handlers."""
+"""/queue slash command and its join/leave/close/re-ping button handlers."""
 
 import datetime
 import json
@@ -17,9 +17,14 @@ from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_group
     list_live_ping_groups,
 )
 from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue_dal import (
+    JoinOutcome,
+    RepingOutcome,
+    WithdrawOutcome,
+    claim_reping,
     close_queue,
     get_queue_snapshot,
-    join_queue,
+    join_queue_atomic,
+    withdraw_queue,
 )
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_publish import (
     publish_queue,
@@ -27,8 +32,12 @@ from friendly_computing_machine.src.friendly_computing_machine.ping.queue_publis
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_render import (
     PING_QUEUE_CLOSE_ACTION,
     PING_QUEUE_JOIN_ACTION,
+    PING_QUEUE_LEAVE_ACTION,
+    PING_QUEUE_REPING_ACTION,
+    render_full_thread_message,
     render_queue_blocks,
     render_queue_text,
+    render_reping_message,
 )
 
 logger = logging.getLogger(__name__)
@@ -36,6 +45,7 @@ logger = logging.getLogger(__name__)
 QUEUE_COMMAND = "/queue"
 PING_QUEUE_TAG_CALLBACK = "ping_queue_tag_modal"
 PING_QUEUE_TITLE_BLOCK = "ping_queue_title"
+PING_QUEUE_CAPACITY_BLOCK = "ping_queue_capacity"
 PING_QUEUE_GROUPS_BLOCK = "ping_queue_groups"
 _VALUE = "value"
 
@@ -45,9 +55,39 @@ MAX_DURATION_MINUTES = 120
 # Slack rejects a multi_static_select with more than 100 options.
 MAX_TAG_OPTIONS = 100
 USAGE = (
-    "Usage: /queue or /queue <N>m, for example /queue 30m. "
-    "Duration is 1-120 minutes; the default is 10 minutes."
+    "Usage: /queue, /queue <N>m, /queue +<P>, or /queue +<P> <N>m, "
+    "for example /queue 30m or /queue +4 30m. "
+    "Duration is 1-120 minutes; the default is 10 minutes. "
+    "Optional +<P> sets player capacity (positive integer)."
 )
+
+_JOIN_ERROR_MESSAGES = {
+    JoinOutcome.ALREADY_JOINED: "You're already in this queue.",
+    JoinOutcome.FULL: "This queue is already full.",
+    JoinOutcome.CREATOR_EXCLUDED: "As the creator, you don't take one of the +N spots.",
+    JoinOutcome.NOT_OPEN: "This queue is no longer open.",
+    JoinOutcome.NOT_FOUND: "This queue could not be found.",
+}
+
+_WITHDRAW_ERROR_MESSAGES = {
+    WithdrawOutcome.GRACE_EXPIRED: "You can only leave within 15 minutes of joining.",
+    WithdrawOutcome.NOT_SIGNED_UP: "You're not signed up for this queue.",
+    WithdrawOutcome.CLOSED: "This queue is already closed.",
+    WithdrawOutcome.NOT_FOUND: "This queue could not be found.",
+}
+
+_REPING_ERROR_MESSAGES = {
+    RepingOutcome.NOT_CREATOR: "Only the queue creator can re-ping players.",
+    RepingOutcome.NOT_CLOSED: "You can only re-ping after the queue has closed.",
+    RepingOutcome.TOO_SOON: (
+        "Too soon to re-ping. You can re-ping 5 minutes to 2 hours after the queue closes."
+    ),
+    RepingOutcome.TOO_LATE: (
+        "The re-ping window (5 minutes to 2 hours after close) has passed."
+    ),
+    RepingOutcome.ALREADY_REPINGED: "Players have already been re-pinged for this queue.",
+    RepingOutcome.NOT_FOUND: "This queue could not be found.",
+}
 
 _queue_locks = defaultdict(threading.Lock)
 
@@ -56,24 +96,62 @@ def _now():
     return datetime.datetime.now(datetime.UTC)
 
 
+def _respond_ephemeral(respond, text):
+    if respond is None:
+        return
+    respond(text=text, response_type="ephemeral", replace_original=False)
+
+
+def parse_queue_args(text) -> tuple[int, int | None] | None:
+    tokens = (text or "").strip().split()
+    if not tokens:
+        return DEFAULT_DURATION_MINUTES, None
+    duration = None
+    capacity = None
+    for token in tokens:
+        dur_match = re.fullmatch(r"(\d+)m", token)
+        if dur_match is not None:
+            if duration is not None:
+                return None
+            minutes = int(dur_match.group(1))
+            if minutes not in range(MIN_DURATION_MINUTES, MAX_DURATION_MINUTES + 1):
+                return None
+            duration = minutes
+            continue
+        cap_match = re.fullmatch(r"\+(\d+)", token)
+        if cap_match is not None:
+            if capacity is not None:
+                return None
+            parsed_cap = int(cap_match.group(1))
+            if parsed_cap < 1:
+                return None
+            capacity = parsed_cap
+            continue
+        return None
+    return (duration if duration is not None else DEFAULT_DURATION_MINUTES), capacity
+
+
 def parse_queue_duration_minutes(text):
-    stripped = (text or "").strip()
-    if not stripped:
-        return DEFAULT_DURATION_MINUTES
-    match = re.fullmatch(r"(\d+)m", stripped)
-    if match is None:
+    parsed = parse_queue_args(text)
+    if parsed is None:
         return None
-    minutes = int(match.group(1))
-    if minutes not in range(MIN_DURATION_MINUTES, MAX_DURATION_MINUTES + 1):
-        return None
-    return minutes
+    return parsed[0]
 
 
 def _plain(text):
     return {"type": "plain_text", "text": text}
 
 
-def build_queue_tag_modal(groups, channel_id, team_id, duration_minutes):
+def build_queue_tag_modal(
+    groups, channel_id, team_id, duration_minutes, capacity=None
+):
+    capacity_element = {
+        "type": "plain_text_input",
+        "action_id": _VALUE,
+        "placeholder": _plain("No limit"),
+    }
+    if capacity is not None:
+        capacity_element["initial_value"] = str(capacity)
     blocks = [
         {
             "type": "input",
@@ -85,7 +163,14 @@ def build_queue_tag_modal(groups, channel_id, team_id, duration_minutes):
                 "action_id": _VALUE,
                 "max_length": 80,
             },
-        }
+        },
+        {
+            "type": "input",
+            "block_id": PING_QUEUE_CAPACITY_BLOCK,
+            "optional": True,
+            "label": _plain("Player spots (optional, e.g. 4)"),
+            "element": capacity_element,
+        },
     ]
     if groups:
         if len(groups) > MAX_TAG_OPTIONS:
@@ -123,6 +208,7 @@ def build_queue_tag_modal(groups, channel_id, team_id, duration_minutes):
             "channel_id": channel_id,
             "team_id": team_id,
             "duration_minutes": duration_minutes,
+            "capacity": capacity,
         }
     )
     return {
@@ -150,18 +236,31 @@ def _refresh(client, snapshot):
     )
 
 
+def _resolve_team_id(body, queue_id):
+    team_id = body.get("team", {}).get("id")
+    if team_id is not None:
+        return team_id
+    snapshot = get_queue_snapshot(queue_id)
+    return snapshot.queue.slack_team_id if snapshot else ""
+
+
 @app.command(QUEUE_COMMAND)
 def handle_queue_command(ack: Ack, respond: Respond, command, client: SlackWebClientFCM):
     ack()
-    minutes = parse_queue_duration_minutes(command.get("text", ""))
-    if minutes is None:
-        respond(text=USAGE, response_type="ephemeral", replace_original=False)
+    parsed = parse_queue_args(command.get("text", ""))
+    if parsed is None:
+        _respond_ephemeral(respond, USAGE)
         return
+    minutes, capacity = parsed
     groups = list_live_ping_groups(command["team_id"])
     client.views_open(
         trigger_id=command["trigger_id"],
         view=build_queue_tag_modal(
-            groups, command["channel_id"], command["team_id"], minutes
+            groups,
+            command["channel_id"],
+            command["team_id"],
+            minutes,
+            capacity=capacity,
         ),
     )
 
@@ -176,6 +275,29 @@ def handle_queue_tag_submit(ack: Ack, body, view, client: SlackWebClientFCM):
     values = view.get("state", {}).get("values", {})
     title_raw = values.get(PING_QUEUE_TITLE_BLOCK, {}).get(_VALUE, {}).get("value")
     title = title_raw.strip() if title_raw else None
+
+    if PING_QUEUE_CAPACITY_BLOCK in values:
+        cap_raw = values.get(PING_QUEUE_CAPACITY_BLOCK, {}).get(_VALUE, {}).get("value")
+        cap_stripped = (cap_raw or "").strip()
+        if not cap_stripped:
+            capacity = None
+        else:
+            cap_match = re.fullmatch(r"\+?(\d+)", cap_stripped)
+            if cap_match is None or int(cap_match.group(1)) < 1:
+                ack(
+                    response_action="errors",
+                    errors={
+                        PING_QUEUE_CAPACITY_BLOCK: (
+                            "Enter a positive whole number or leave blank."
+                        )
+                    },
+                )
+                return
+            capacity = int(cap_match.group(1))
+    else:
+        meta_cap = metadata.get("capacity")
+        capacity = int(meta_cap) if meta_cap is not None else None
+
     selected = (
         values.get(PING_QUEUE_GROUPS_BLOCK, {}).get(_VALUE, {}).get("selected_options")
         or []
@@ -191,6 +313,7 @@ def handle_queue_tag_submit(ack: Ack, body, view, client: SlackWebClientFCM):
             _now(),
             group_ids=group_ids,
             title=title,
+            capacity=capacity,
         )
     except Exception:
         logger.exception("could not post queue for %s", user_id)
@@ -203,21 +326,78 @@ def handle_queue_tag_submit(ack: Ack, body, view, client: SlackWebClientFCM):
 
 
 @app.action(PING_QUEUE_JOIN_ACTION)
-def handle_queue_join(ack: Ack, body, client: SlackWebClientFCM):
+def handle_queue_join(ack: Ack, body, client: SlackWebClientFCM, respond: Respond = None):
     ack()
     user_id = body["user"]["id"]
-    team_id = body.get("team", {}).get("id")
     queue_id = int(body["actions"][0]["value"])
     with _queue_locks[queue_id]:
-        if team_id is None:
-            snapshot = get_queue_snapshot(queue_id)
-            team_id = snapshot.queue.slack_team_id if snapshot else ""
-        join_queue(queue_id, team_id, user_id, _now())
-        snapshot = get_queue_snapshot(queue_id)
-        if snapshot is not None:
-            _refresh(client, snapshot)
-        else:
-            logger.warning("join for unknown queue %s", queue_id)
+        team_id = _resolve_team_id(body, queue_id)
+        outcome, snapshot, just_filled = join_queue_atomic(
+            queue_id, team_id, user_id, _now()
+        )
+        if outcome == JoinOutcome.JOINED:
+            if snapshot is not None:
+                _refresh(client, snapshot)
+                if just_filled and snapshot.queue.slack_message_ts is not None:
+                    client.chat_postMessage(
+                        channel=snapshot.queue.slack_channel_id,
+                        thread_ts=snapshot.queue.slack_message_ts,
+                        text=render_full_thread_message(snapshot),
+                    )
+            else:
+                logger.warning("join for unknown queue %s", queue_id)
+            return
+        msg = _JOIN_ERROR_MESSAGES.get(outcome)
+        if msg is not None:
+            _respond_ephemeral(respond, msg)
+
+
+@app.action(PING_QUEUE_LEAVE_ACTION)
+def handle_queue_leave(ack: Ack, body, respond: Respond, client: SlackWebClientFCM):
+    ack()
+    user_id = body["user"]["id"]
+    queue_id = int(body["actions"][0]["value"])
+    with _queue_locks[queue_id]:
+        team_id = _resolve_team_id(body, queue_id)
+        outcome, snapshot, reopened = withdraw_queue(
+            queue_id, team_id, user_id, _now()
+        )
+        if outcome == WithdrawOutcome.WITHDRAWN:
+            if snapshot is not None:
+                _refresh(client, snapshot)
+            text = (
+                "You left the queue — your spot is open again."
+                if reopened
+                else "You left the queue."
+            )
+            _respond_ephemeral(respond, text)
+            return
+        msg = _WITHDRAW_ERROR_MESSAGES.get(outcome)
+        if msg is not None:
+            _respond_ephemeral(respond, msg)
+
+
+@app.action(PING_QUEUE_REPING_ACTION)
+def handle_queue_reping(ack: Ack, body, respond: Respond, client: SlackWebClientFCM):
+    ack()
+    user_id = body["user"]["id"]
+    queue_id = int(body["actions"][0]["value"])
+    with _queue_locks[queue_id]:
+        team_id = _resolve_team_id(body, queue_id)
+        outcome, snapshot = claim_reping(queue_id, team_id, user_id, _now())
+        if outcome == RepingOutcome.ALLOWED:
+            if snapshot is not None:
+                if snapshot.queue.slack_message_ts is not None:
+                    client.chat_postMessage(
+                        channel=snapshot.queue.slack_channel_id,
+                        thread_ts=snapshot.queue.slack_message_ts,
+                        text=render_reping_message(snapshot),
+                    )
+                _refresh(client, snapshot)
+            return
+        msg = _REPING_ERROR_MESSAGES.get(outcome)
+        if msg is not None:
+            _respond_ephemeral(respond, msg)
 
 
 @app.action(PING_QUEUE_CLOSE_ACTION)
@@ -231,10 +411,8 @@ def handle_queue_close(ack: Ack, body, respond: Respond, client: SlackWebClientF
             logger.warning("close requested for unknown queue %s", queue_id)
             return
         if snapshot.queue.creator_slack_user_id != user_id:
-            respond(
-                text="Only the person who opened this queue can close it.",
-                response_type="ephemeral",
-                replace_original=False,
+            _respond_ephemeral(
+                respond, "Only the person who opened this queue can close it."
             )
             return
         close_queue(queue_id, "creator", user_id, _now())
