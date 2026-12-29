@@ -58,7 +58,7 @@ issues one yet.
   `mcp_auth_code`. The down migration drops the bound tables without copying
   their rows: rolling back may end a bound token, never unbind it.
 
-Migration `041_mcp_sign_in` adds `mcp_sign_in` and `mcp_renewal_token` for
+Migration `mcp_sign_in` adds `mcp_sign_in` and `mcp_renewal_token` for
 sign-ins that renew their access tokens. No krill binary uses them yet. Access
 tokens stay in `mcp_bound_credential`, where a deployed `mcp` already honours
 expiry and revocation. A renewal token must never be written there or to

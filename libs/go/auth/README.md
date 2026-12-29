@@ -680,8 +680,8 @@ Pure-Go unit tests cover, no database required, run via
 - `bound_test.go` — the `authtest` and in-memory bound stores, against the
   shared rules in `bound_contract_test.go`, and which origin each endpoint
   records.
-- `signin_test.go` — `SignInStoreConfig` validation, and that the `authtest`
-  fake satisfies `SignInStore`.
+- `signin_test.go` — the `authtest` sign-in store against the shared rules in
+  `signin_contract_test.go`, and the exact instants at which tokens lapse.
 - `resource_binding_test.go` — sign-in with `Binding` set, and that the
   `resource` parameter changes nothing without it.
 - `resource_query_test.go` — a POST whose URL query names a resource is refused
@@ -706,6 +706,9 @@ Integration tests against a real Postgres (`//go:build integration`, using
 - `bound_integration_test.go` — the same `bound_contract_test.go` rules against
   the Postgres bound stores, and that the unbound stores refuse bound tokens
   and codes in a shared database.
+- `signin_integration_test.go` — the same `signin_contract_test.go` rules against
+  the Postgres sign-in store, concurrent renewals in each order, and the bound
+  on lock waits.
 - `resource_binding_integration_test.go` — a replica with `Binding` and one
   without, sharing a database.
 
