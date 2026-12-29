@@ -233,6 +233,29 @@ def test_withdraw_from_creator_or_expired_closed_queue_refused(session):
     assert outcome == WithdrawOutcome.CLOSED
     assert reopened is False
 
+    expired_queue = _open(session, minutes=30, capacity=2)
+    join_queue_atomic(expired_queue.id, TEAM, "U_2", NOW, session=session)
+    close_queue(expired_queue.id, "expired", None, NOW, session=session)
+
+    outcome_exp, _, reopened_exp = withdraw_queue(
+        expired_queue.id, TEAM, "U_2", NOW + datetime.timedelta(minutes=1), session=session
+    )
+    assert outcome_exp == WithdrawOutcome.CLOSED
+    assert reopened_exp is False
+
+
+def test_withdraw_at_exact_grace_boundary_succeeds(session):
+    queue = _open(session, minutes=60, capacity=2)
+    join_queue_atomic(queue.id, TEAM, "U_1", NOW, session=session)
+
+    at_grace = NOW + WITHDRAW_GRACE
+    outcome, snap, reopened = withdraw_queue(queue.id, TEAM, "U_1", at_grace, session=session)
+    assert outcome == WithdrawOutcome.WITHDRAWN
+    assert reopened is False
+    assert snap.joined_count == 0
+    row = session.exec(select(PingQueueSignup)).one()
+    assert row.withdrawn_at == at_grace.replace(tzinfo=None)
+
 
 def test_withdraw_without_capacity_ignores_grace_and_refuses_when_closed(session):
     queue = _open(session, minutes=60, capacity=None)
@@ -327,3 +350,15 @@ def test_claim_reping_rules(session):
         queue.id, TEAM, CREATOR, allowed_at + datetime.timedelta(minutes=1), session=session
     )
     assert again == RepingOutcome.ALREADY_REPINGED
+
+
+def test_claim_reping_at_exact_max_delay_allowed(session):
+    queue = _open(session, minutes=30, capacity=2)
+    closed_at = NOW + datetime.timedelta(minutes=5)
+    close_queue(queue.id, "creator", CREATOR, closed_at, session=session)
+
+    at_max = closed_at + REPING_MAX_DELAY
+    outcome, snap = claim_reping(queue.id, TEAM, CREATOR, at_max, session=session)
+    assert outcome == RepingOutcome.ALLOWED
+    assert snap.queue.repinged_at == at_max.replace(tzinfo=None)
+    assert snap.queue.repinged_by_slack_user_id == CREATOR
