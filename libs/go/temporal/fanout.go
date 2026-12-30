@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	enumspb "go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/workflow"
 )
 
@@ -38,8 +39,88 @@ type ChildWorkflowFanOutOutcome struct {
 	Err            error
 }
 
-// FanOutChildWorkflows launches one child workflow per item, bounded by
-// MaxConcurrency, and returns one outcome per item.
+// ChildWorkflowID builds a deterministic child workflow ID from an optional
+// prefix and an item key.
+func ChildWorkflowID(prefix, key string) string {
+	switch {
+	case prefix == "":
+		return key
+	case key == "":
+		return prefix
+	default:
+		return prefix + "-" + key
+	}
+}
+
+// FanOutChildWorkflows launches one child workflow per item and returns one
+// outcome per item in input order. Items are processed in batches no larger
+// than MaxConcurrency, so at most MaxConcurrency child workflows are started
+// before the previous batch settles. Per-item launch failures are recorded in
+// the outcome rather than aborting the fan-out; duplicate workflow IDs under
+// the default REJECT_DUPLICATE policy are reported as AlreadyStarted.
 func FanOutChildWorkflows(ctx workflow.Context, opts ChildWorkflowFanOutOptions, items []ChildWorkflowFanOutItem) ([]ChildWorkflowFanOutOutcome, error) {
-	return nil, errors.New("not implemented")
+	if len(items) == 0 {
+		return []ChildWorkflowFanOutOutcome{}, nil
+	}
+	if opts.Workflow == nil {
+		return nil, errors.New("temporal: FanOutChildWorkflows requires a child Workflow")
+	}
+
+	reusePolicy := opts.WorkflowIDReusePolicy
+	if reusePolicy == enumspb.WORKFLOW_ID_REUSE_POLICY_UNSPECIFIED {
+		reusePolicy = enumspb.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE
+	}
+
+	maxConcurrency := opts.MaxConcurrency
+	if maxConcurrency <= 0 || maxConcurrency > len(items) {
+		maxConcurrency = len(items)
+	}
+
+	outcomes := make([]ChildWorkflowFanOutOutcome, len(items))
+	for start := 0; start < len(items); start += maxConcurrency {
+		end := start + maxConcurrency
+		if end > len(items) {
+			end = len(items)
+		}
+
+		batch := make([]workflow.ChildWorkflowFuture, 0, end-start)
+		for i := start; i < end; i++ {
+			item := items[i]
+			childOpts := opts.ChildWorkflowOptions
+			childOpts.WorkflowID = ChildWorkflowID(opts.WorkflowIDPrefix, item.Key)
+			childOpts.WorkflowIDReusePolicy = reusePolicy
+
+			childCtx := workflow.WithChildOptions(ctx, childOpts)
+			future := workflow.ExecuteChildWorkflow(childCtx, opts.Workflow, item.Args...)
+			batch = append(batch, future)
+			outcomes[i] = ChildWorkflowFanOutOutcome{
+				Key:        item.Key,
+				WorkflowID: childOpts.WorkflowID,
+			}
+		}
+
+		for offset, future := range batch {
+			outcome := &outcomes[start+offset]
+			var childExec workflow.Execution
+			if err := future.GetChildWorkflowExecution().Get(ctx, &childExec); err != nil {
+				var alreadyStarted *serviceerror.WorkflowExecutionAlreadyStarted
+				if errors.As(err, &alreadyStarted) {
+					outcome.AlreadyStarted = true
+					continue
+				}
+				outcome.Err = err
+				continue
+			}
+			outcome.RunID = childExec.RunID
+
+			var result interface{}
+			if err := future.Get(ctx, &result); err != nil {
+				outcome.Err = err
+				continue
+			}
+			outcome.Result = result
+		}
+	}
+
+	return outcomes, nil
 }
