@@ -8,7 +8,8 @@
 // Measurement mode: one-shot high-resolution (1 lx resolution, 180 ms window).
 // Read() is non-blocking: it returns the cached lux value while the hardware
 // is integrating, then retrieves the result and re-arms on the next call after
-// kMeasureTimeMs has elapsed.
+// kMeasureTimeMs has elapsed. A failed read or trigger makes it invalid until
+// a later read succeeds.
 //
 // Time source is injected at construction so the sensor is host-testable.
 // On device, pass `millis` (Arduino). In tests, pass a stub function.
@@ -54,6 +55,7 @@ class BH1750Sensor final : public ISensor {
   float last_lux_ = 0.0f;
   bool valid_ = false;
   bool init_ok_ = false;
+  bool armed_ = false;  // last trigger command succeeded
   uint32_t trigger_ms_ = 0;
 
   static constexpr uint32_t kMeasureTimeMs = 180;

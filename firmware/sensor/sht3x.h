@@ -35,7 +35,8 @@ class SHT3xDevice {
   pw::Status Init();
 
   // Polls for a completed measurement if kMeasureTimeMs has elapsed,
-  // then re-arms. Returns the latest valid temperature in °C.
+  // then re-arms. Returns the latest temperature in °C; check temp_valid(),
+  // which is false after a failed read or trigger.
   float ReadTemperature();
 
   // Returns the latest valid humidity in %RH.
@@ -60,6 +61,7 @@ class SHT3xDevice {
   bool temp_valid_ = false;
   bool humi_valid_ = false;
   bool init_ok_ = false;
+  bool armed_ = false;  // last trigger command succeeded
   uint32_t trigger_ms_ = 0;
 
   // Single-shot high-repeatability: ~15 ms measurement time.

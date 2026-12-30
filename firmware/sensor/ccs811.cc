@@ -63,7 +63,18 @@ void CCS811Device::Poll() {
 
     // Check data-ready bit.
     uint8_t status = 0;
-    if (!bus_.ReadRegister(address_, kRegStatus, &status, 1).ok()) return;
+    if (!bus_.ReadRegister(address_, kRegStatus, &status, 1).ok()) {
+        PW_LOG_WARN("CCS811 0x%02x: status read failed", address_);
+        valid_ = false;
+        return;
+    }
+    // A chip that lost power comes back in boot mode and needs Init() again.
+    if (!(status & kStatusFwMode)) {
+        PW_LOG_WARN("CCS811 0x%02x: not in app mode, restarting", address_);
+        valid_ = false;
+        init_ok_ = false;
+        return;
+    }
     if (!(status & kStatusDataReady)) return;
 
     // Read 4 bytes from ALG_RESULT_DATA: [eCO2_H, eCO2_L, TVOC_H, TVOC_L]
@@ -71,6 +82,7 @@ void CCS811Device::Poll() {
     uint8_t buf[4] = {};
     if (!bus_.ReadRegister(address_, kRegAlgResult, buf, 4).ok()) {
         PW_LOG_WARN("CCS811 0x%02x: result read failed", address_);
+        valid_ = false;
         return;
     }
 

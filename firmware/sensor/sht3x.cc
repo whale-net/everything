@@ -21,6 +21,7 @@ pw::Status SHT3xDevice::Init() {
 pw::Status SHT3xDevice::Trigger() {
     uint8_t cmd[2] = {kCmdMSB, kCmdLSB};
     pw::Status s = bus_.Write(address_, cmd, 2);
+    armed_ = s.ok();
     if (s.ok()) {
         trigger_ms_ = clock_fn_();
     } else {
@@ -33,12 +34,19 @@ void SHT3xDevice::Poll() {
     if (!init_ok_) {
         if (!Init().ok()) return;
     }
+    // No measurement pending: retry the trigger, read on a later poll.
+    if (!armed_) {
+        temp_valid_ = humi_valid_ = false;
+        Trigger();
+        return;
+    }
     uint32_t now = clock_fn_();
     if (now - trigger_ms_ < kMeasureTimeMs) return;
 
     uint8_t buf[6] = {};
     if (!bus_.Read(address_, buf, 6).ok()) {
         PW_LOG_WARN("SHT3x 0x%02x: read failed", address_);
+        temp_valid_ = humi_valid_ = false;
         Trigger();
         return;
     }
