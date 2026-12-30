@@ -145,35 +145,8 @@ jobs:
           --build-id "${{ steps.record-build.outputs.build_id }}" \
           --idempotency-key "${{ github.run_id }}-${{ github.run_attempt }}-buildlog"
 
-  # Full-repo compile check on main, running in parallel with Test so
-  # non-test targets uncovered by tests still get verified without adding
-  # latency to the Test job.
-  build:
-    name: Build
-    runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v7
-      with:
-        fetch-depth: 0
-
-    - name: Setup Build Environment
-      uses: ./.github/actions/setup-build-env
-      with:
-        cache-suffix: 'ci'
-        bazel-remote-cache-url: ${{ secrets.BAZEL_REMOTE_CACHE_URL || vars.BAZEL_REMOTE_CACHE_URL }}
-        bazel-remote-cache-user: ${{ secrets.BAZEL_REMOTE_CACHE_USER || vars.BAZEL_REMOTE_CACHE_USER }}
-        bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD || vars.BAZEL_REMOTE_CACHE_PASSWORD }}
-        bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
-
-    - name: Build all targets
-      run: |
-        bazel build --config=ci //...
-        bazel shutdown
-
-  # Test job - builds only test targets and their deps (--build_tests_only)
+  # Combined build + test job - reuses warm Bazel server to avoid duplicate
+  # analysis and conserve concurrent runner slots.
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -248,7 +221,7 @@ jobs:
             bazel test --config=ci $TARGETS
           fi
         else
-          bazel test --config=ci --build_tests_only //...
+          bazel test --config=ci //...
         fi
         # Shutdown Bazel server to prevent hanging
         bazel shutdown
@@ -354,17 +327,12 @@ jobs:
   # suite is slow and most PRs never touch database code. Every push here is
   # to main (see this workflow's `push.branches` filter above), and always
   # runs the full discovered set.
-  # Container-backed integration tests — sharded by domain on main/Renovate
-  # and run as a single affected-targets job on PRs. The lightweight
-  # `test-database` aggregator job below preserves the required status check
-  # name "Test Database Integration".
-  test-database-shard:
-    name: Test Database Integration (${{ matrix.shard }})
+  # Container-backed integration tests — single runner with shared tmpfs
+  # Postgres/Timescale containers and high local test concurrency (avoids
+  # free-tier runner queuing and paying Bazel analysis N times across shards).
+  test-database:
+    name: Test Database Integration
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ (github.event_name == 'push' || startsWith(github.head_ref, 'renovate/')) && fromJSON('["krill-store-1","krill-store-2","krill-other","audience_score_system","leaflab","manmanv2","core"]') || fromJSON('["pr"]') }}
 
     steps:
     - name: Checkout code
@@ -398,7 +366,6 @@ jobs:
       env:
         EVENT_NAME: ${{ github.event_name }}
         HEAD_REF: ${{ github.head_ref }}
-        SHARD: ${{ matrix.shard }}
         RELEASE_HELPER: ${{ steps.download_tools.outputs.paths && fromJSON(steps.download_tools.outputs.paths)['tools/release_helper_go'] || '' }}
       run: |
         set -euo pipefail
@@ -418,21 +385,7 @@ jobs:
           exit 1
         fi
 
-        # Helper: turn matching BUILD.bazel dirs into a scoped Bazel query
-        # expression (//pkg:all) to avoid loading unrelated workspace packages.
-        query_dbtest_in_dirs() {
-          local pkgs=""
-          local d
-          for d in "$@"; do
-            pkgs="${pkgs:+$pkgs + }//${d}:all"
-          done
-          if [ -z "$pkgs" ]; then
-            return 0
-          fi
-          bazel query --config=ci "tests($pkgs) intersect rdeps($pkgs, //libs/go/dbtest:dbtest)"
-        }
-
-        if [ "$SHARD" = "pr" ]; then
+        if [ "$EVENT_NAME" = "pull_request" ] && [[ "$HEAD_REF" != renovate/* ]]; then
           CANDIDATES="(tests($SCOPE) intersect rdeps($SCOPE, //libs/go/dbtest:dbtest)) union //libs/go/s3:s3_integration_test union //libs/go/rmq:retry_integration_test"
           echo "::group::Filtering to targets affected since main"
           git fetch --no-tags origin main
@@ -453,36 +406,22 @@ jobs:
           echo "Affected targets: ${TARGETS:-<none>}"
           echo "::endgroup::"
         else
-          echo "::group::Discovering dbtest-backed targets for shard '$SHARD'"
-          case "$SHARD" in
-            krill-store-1)
-              TARGETS=$(query_dbtest_in_dirs krill/store | sort | awk 'NR % 2 == 1' | tr '\n' ' ')
-              ;;
-            krill-store-2)
-              TARGETS=$(query_dbtest_in_dirs krill/store | sort | awk 'NR % 2 == 0' | tr '\n' ' ')
-              ;;
-            krill-other)
-              mapfile -t DIRS < <(grep -rl --include=BUILD.bazel '//libs/go/dbtest' krill/ | sed 's|/BUILD.bazel$||' | grep -v '^krill/store$' | sort -u)
-              TARGETS=$(query_dbtest_in_dirs "${DIRS[@]}" | tr '\n' ' ')
-              ;;
-            audience_score_system|leaflab|manmanv2)
-              mapfile -t DIRS < <(grep -rl --include=BUILD.bazel '//libs/go/dbtest' "$SHARD/" | sed 's|/BUILD.bazel$||' | sort -u)
-              TARGETS=$(query_dbtest_in_dirs "${DIRS[@]}" | tr '\n' ' ')
-              ;;
-            core)
-              mapfile -t DIRS < <(grep -rl --include=BUILD.bazel '//libs/go/dbtest' whagent_net/ tools/ libs/ | sed 's|/BUILD.bazel$||' | sort -u)
-              TARGETS="$(query_dbtest_in_dirs "${DIRS[@]}" | tr '\n' ' ') //libs/go/s3:s3_integration_test //libs/go/rmq:retry_integration_test"
-              ;;
-            *)
-              echo "::error::Unknown test-database shard: $SHARD"
-              exit 1
-              ;;
-          esac
-          echo "Shard '$SHARD' targets: ${TARGETS:-<none>}"
+          echo "::group::Discovering dbtest-backed targets"
+          # Scope Bazel query to only BUILD.bazel packages referencing dbtest
+          # instead of loading //... via --universe_scope.
+          mapfile -t DIRS < <(grep -rl --include=BUILD.bazel '//libs/go/dbtest' libs/ tools/ manmanv2/ audience_score_system/ krill/ whagent_net/ leaflab/ | sed 's|/BUILD.bazel$||' | sort -u)
+          PKGS=""
+          for d in "${DIRS[@]}"; do
+            PKGS="${PKGS:+$PKGS + }//${d}:all"
+          done
+          TARGETS=$(bazel query --config=ci \
+            "(tests($PKGS) intersect rdeps($PKGS, //libs/go/dbtest:dbtest)) union //libs/go/s3:s3_integration_test union //libs/go/rmq:retry_integration_test" \
+            | tr '\n' ' ')
+          echo "All container-backed integration targets: ${TARGETS:-<none>}"
           echo "::endgroup::"
 
           if [ -z "${TARGETS// /}" ]; then
-            echo "::error::No container-backed integration test targets found for shard '$SHARD'."
+            echo "::error::No container-backed integration test targets found. The discovery query is broken - it should always match at least //libs/go/dbtest:postgres_constraints_test."
             exit 1
           fi
         fi
@@ -492,8 +431,8 @@ jobs:
           exit 0
         fi
 
-        # Start one shared, tmpfs-backed Postgres server per image needed by
-        # this shard instead of spawning a container per test binary.
+        # Start one shared, tmpfs-backed Postgres server per image needed
+        # instead of spawning a container per test binary.
         PG_IMAGE="postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea"
         TS_IMAGE="timescale/timescaledb:latest-pg16"
         MINIO_IMAGE="cgr.dev/chainguard/minio:latest@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1"
@@ -515,7 +454,7 @@ jobs:
         if echo "$TARGETS" | grep -q '//libs/go/s3:s3_integration_test'; then
           NEED_MINIO=true
         fi
-        if [ "$SHARD" != "leaflab" ]; then
+        if echo "$TARGETS" | tr ' ' '\n' | grep -qvE '^(//leaflab/|//libs/go/s3:|//libs/go/rmq:|$)'; then
           NEED_PG=true
         fi
 
@@ -536,7 +475,7 @@ jobs:
             -p 5432:5432 \
             --tmpfs /var/lib/postgresql/data:rw,size=2g \
             "$PG_IMAGE" \
-            postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=300)
+            postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500)
           STARTED_CONTAINERS+=("$PG_CID")
           SERVERS_JSON="${SERVERS_JSON}${SEP}\"${PG_IMAGE}\":\"postgres://dbtest:dbtest@localhost:5432/dbtest?sslmode=disable\""
           SEP=","
@@ -550,7 +489,7 @@ jobs:
             -p 5433:5432 \
             --tmpfs /var/lib/postgresql/data:rw,size=2g \
             "$TS_IMAGE" \
-            postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=300)
+            postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500)
           STARTED_CONTAINERS+=("$TS_CID")
           SERVERS_JSON="${SERVERS_JSON}${SEP}\"${TS_IMAGE}\":\"postgres://dbtest:dbtest@localhost:5433/dbtest?sslmode=disable\""
           SEP=","
@@ -577,7 +516,14 @@ jobs:
         echo "::group::Database Integration Tests"
         # No --test_tag_filters: combining it with explicit labels makes Bazel
         # report "No test targets were found" (see libs/go/dbtest/README.md).
-        bazel test --config=ci --test_env=DBTEST_SERVERS $TARGETS
+        # DB tests are mostly I/O-bound waiting on Postgres over loopback, so
+        # oversubscribing local test jobs beyond 4 vCPUs improves throughput
+        # without extra runners or duplicate Bazel analysis.
+        bazel test --config=ci \
+          --test_env=DBTEST_SERVERS \
+          --local_resources=cpu=12 \
+          --local_test_jobs=12 \
+          $TARGETS
         echo "::endgroup::"
         bazel shutdown
 
@@ -585,25 +531,9 @@ jobs:
       uses: actions/upload-artifact@v7
       if: always()
       with:
-        name: test-results-database-${{ matrix.shard }}
+        name: test-results-database
         path: bazel-testlogs/
         retention-days: 7
-
-  # Aggregator job so branch protection's required check
-  # "Test Database Integration" covers every matrix shard.
-  test-database:
-    name: Test Database Integration
-    runs-on: ubuntu-latest
-    needs: [test-database-shard]
-    if: always()
-    steps:
-    - name: Check shard results
-      run: |
-        result="${{ needs.test-database-shard.result }}"
-        echo "test-database-shard result: $result"
-        if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
-          exit 1
-        fi
 
   # Plan Docker builds - determine which apps need building
   #
