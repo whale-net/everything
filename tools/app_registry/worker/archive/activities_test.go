@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/whale-net/everything/tools/app_registry/retention"
 	"github.com/whale-net/everything/tools/app_registry/server/repository"
 	"github.com/whale-net/everything/tools/app_registry/server/repository/fake"
 )
@@ -146,6 +147,29 @@ func TestRevalidateArchiveCandidate_AllowsEligibleCandidate(t *testing.T) {
 	got, err := a.RevalidateArchiveCandidate(ctx, candidateForArtifact(v100, repository.StorageBackendGHCR, "ghcr.io/acme/app:v1.0.0"))
 	require.NoError(t, err)
 	require.False(t, got.Skip, "eligible artifact must not be skipped")
+}
+
+// TestRevalidateArchiveCandidate_UsesConfiguredRetentionConfig proves
+// revalidation uses Activities.RetentionConfig rather than hardcoding
+// retention.DefaultConfig() (e.g. a raised ARCHIVE_LOOKBACK_WEEKS for backfill).
+func TestRevalidateArchiveCandidate_UsesConfiguredRetentionConfig(t *testing.T) {
+	ctx := context.Background()
+	r := fake.New()
+	// Older than the default 12-week lookback window, within a 200-week backfill window.
+	old := seedArchiveRevalidationArtifact(r, "app-backfill", "image", "v1.0.0", 20*7*24*time.Hour)
+	seedArchiveRevalidationArtifact(r, "app-backfill", "image", "v1.0.1", time.Hour)
+
+	defaultActivities := &Activities{Registry: r}
+	gotDefault, err := defaultActivities.RevalidateArchiveCandidate(ctx, candidateForArtifact(old, repository.StorageBackendGHCR, "ghcr.io/acme/app:v1.0.0"))
+	require.NoError(t, err)
+	require.True(t, gotDefault.Skip, "default 12-week lookback should protect 20-week-old artifact")
+
+	backfillCfg := retention.DefaultConfig()
+	backfillCfg.LookbackWeeks = 200
+	backfillActivities := &Activities{Registry: r, RetentionConfig: backfillCfg}
+	gotBackfill, err := backfillActivities.RevalidateArchiveCandidate(ctx, candidateForArtifact(old, repository.StorageBackendGHCR, "ghcr.io/acme/app:v1.0.0"))
+	require.NoError(t, err)
+	require.False(t, gotBackfill.Skip, "configured 200-week lookback must allow 20-week-old artifact")
 }
 
 // TestRecordArchiveRunItemOutcome_RecordsFailureReasonAndArchivesSuccess

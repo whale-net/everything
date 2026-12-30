@@ -27,6 +27,18 @@ type Activities struct {
 	// S3/CAS blob before any adapter runs; the S3 adapter still performs the
 	// same check at deletion time as defense in depth.
 	BlobRefs archivedelete.BlobRefCounter
+	// RetentionConfig is the worker's configured retention policy, used by
+	// RevalidateArchiveCandidate so execution matches evaluation. Falls back
+	// to retention.DefaultConfig() when zero-valued.
+	RetentionConfig retention.Config
+}
+
+func (a *Activities) retentionConfig() retention.Config {
+	cfg := a.RetentionConfig
+	if cfg.LookbackWeeks == 0 && cfg.NonLatestMinorGraceDays == 0 && cfg.LatestMinorGraceDays == 0 && len(cfg.ExcludedKinds) == 0 && len(cfg.ExcludedApps) == 0 {
+		return retention.DefaultConfig()
+	}
+	return cfg
 }
 
 var _ ArchiveActivities = (*Activities)(nil)
@@ -418,7 +430,7 @@ func (a *Activities) RevalidateArchiveCandidate(ctx context.Context, candidate r
 	if err != nil {
 		return RevalidationResult{}, err
 	}
-	evaluated, err := retention.Evaluate(retention.DefaultConfig(), *snapshot)
+	evaluated, err := retention.Evaluate(a.retentionConfig(), *snapshot)
 	if err != nil {
 		return RevalidationResult{}, fmt.Errorf("re-evaluate retention policy: %w", err)
 	}
