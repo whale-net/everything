@@ -107,6 +107,8 @@ func run() error {
 	}
 	logger.Info("consuming messages", "exchange", "amq.topic", "routing_key", "leaflab.#")
 
+	go handler.RunPendingResend(appCtx, pendingResendInterval)
+
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 

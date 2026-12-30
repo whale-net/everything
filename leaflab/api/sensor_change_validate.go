@@ -362,26 +362,72 @@ func addChipSubmission(req *pb.AddSensorChipRequest) (configcompose.Submission, 
 	}, nil
 }
 
-// rewireSubmission moves every sensor on the chip that carries req.SensorId.
+// chipSensors returns the sensors composed on the chip that carries sensorID,
+// reported by the board or not, and that sensor's config.
+func chipSensors(in configcompose.ComposeInput, sensorID int64) ([]configcompose.ComposedSensor, *configpb.SensorConfig, error) {
+	sensors, _ := configcompose.Resolve(in)
+	i := slices.IndexFunc(sensors, func(s configcompose.ComposedSensor) bool { return s.SensorID == sensorID })
+	if i < 0 {
+		return nil, nil, refused(RefusalSensorLeftOut, "sensor %d is not part of the board's configuration", sensorID)
+	}
+	target := sensors[i].Config
+	if target.GetChipType() == 0 {
+		return nil, nil, refused(RefusalSensorLeftOut, "board would leave out %s: its chip type is unknown",
+			describeSensor(sensors[i]))
+	}
+	var out []configcompose.ComposedSensor
+	for _, s := range sensors {
+		// An unreported entry with no name cannot be told from the one it replaces.
+		if s.SensorID == 0 && s.Config.GetName() == "" {
+			continue
+		}
+		if samePosition(s.Config, target) && !configcompose.OtherChipAt(s.Config, target) {
+			out = append(out, s)
+		}
+	}
+	return out, target, nil
+}
+
+// replacedAdds returns the waiting adds of sensors, which a move of them
+// replaces: an add is keyed by the hardware it names.
+func replacedAdds(in configcompose.ComposeInput, sensors []configcompose.ComposedSensor) []int64 {
+	var out []int64
+	for _, c := range in.Changes {
+		if c.Field == configcompose.FieldAdd && slices.ContainsFunc(sensors, func(s configcompose.ComposedSensor) bool {
+			return slices.Contains(s.ChangeIDs, c.ChangeID)
+		}) {
+			out = append(out, c.ChangeID)
+		}
+	}
+	return out
+}
+
+func withoutChanges(in configcompose.ComposeInput, ids []int64) configcompose.ComposeInput {
+	in.Changes = slices.DeleteFunc(slices.Clone(in.Changes), func(c configcompose.DesiredChange) bool {
+		return slices.Contains(ids, c.ChangeID)
+	})
+	return in
+}
+
+// rewireSubmission moves every sensor on the chip that carries req.SensorId. It
+// is validated against in without the adds it replaces.
 func rewireSubmission(in configcompose.ComposeInput, req *pb.RewireChipRequest) (configcompose.Submission, error) {
 	var none configcompose.Submission
 	mux, err := validWiring(req.I2CAddress, req.Mux)
 	if err != nil {
 		return none, err
 	}
-	sensors, _ := configcompose.Resolve(in)
-	i := slices.IndexFunc(sensors, func(s configcompose.ComposedSensor) bool { return s.SensorID == req.SensorId })
-	if i < 0 {
-		return none, refused(RefusalSensorLeftOut, "sensor %d is not part of the board's configuration", req.SensorId)
-	}
-	target := sensors[i].Config
-	if target.GetChipType() == 0 {
-		return none, refused(RefusalSensorLeftOut, "board would leave out %s: its chip type is unknown",
-			describeSensor(sensors[i]))
+	sensors, target, err := chipSensors(in, req.SensorId)
+	if err != nil {
+		return none, err
 	}
 	var changes []configcompose.DesiredChange
 	for _, s := range sensors {
-		if s.SensorID == 0 || !samePosition(s.Config, target) || configcompose.OtherChipAt(s.Config, target) {
+		if s.SensorID == 0 {
+			// The board has not reported it, so the whole sensor is re-added.
+			moved := proto.Clone(s.Config).(*configpb.SensorConfig)
+			moved.I2CAddress, moved.MuxPath, moved.ChipType = req.I2CAddress, mux, target.GetChipType()
+			changes = append(changes, configcompose.DesiredChange{Field: configcompose.FieldAdd, Value: moved})
 			continue
 		}
 		id := s.SensorID

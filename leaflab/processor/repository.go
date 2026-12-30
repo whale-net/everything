@@ -553,6 +553,32 @@ func (r *Repository) MarkChangesReflected(ctx context.Context, boardID, version 
 	return desiredstate.MarkAccepted(ctx, r.db, boardID, version)
 }
 
+// ListBoardsAwaitingAnswer returns the online boards with an owner change the
+// board has neither accepted nor rejected. Online means heard from, or read
+// from, within onlineWindow.
+func (r *Repository) ListBoardsAwaitingAnswer(ctx context.Context, onlineWindow time.Duration) ([]PendingBoard, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT b.board_id, b.device_id
+		FROM board b
+		WHERE EXISTS (SELECT 1 FROM sensor_desired_change c
+		              WHERE c.board_id = b.board_id AND c.valid_to IS NULL AND c.accepted_at IS NULL)
+		  AND (b.last_seen_at > NOW() - make_interval(secs => $1)
+		       OR EXISTS (SELECT 1 FROM sensor s
+		                  JOIN sensor_reading sr ON sr.sensor_id = s.sensor_id
+		                  WHERE s.board_id = b.board_id
+		                    AND sr.recorded_at > NOW() - make_interval(secs => $1)))
+		ORDER BY b.board_id
+	`, onlineWindow.Seconds())
+	if err != nil {
+		return nil, fmt.Errorf("list boards awaiting an answer: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[PendingBoard])
+	if err != nil {
+		return nil, fmt.Errorf("scan boards awaiting an answer: %w", err)
+	}
+	return out, nil
+}
+
 // GetCorrectivePushState reads NFR4's two guard columns (migration 016) for
 // a sensor: attempts bounds the sequential/reconnect-storm guard at 3;
 // outstandingVersion is non-nil while a corrective push for this sensor is

@@ -121,6 +121,8 @@ type publishedMessage struct {
 // would, so a test that forgets to seed a fixture fails as "not found"
 // rather than panicking on a nil map.
 type fakeRepository struct {
+	sensorChanges []sensorChangeWrite
+
 	// users maps an OIDC subject to a leaflab_user_id. A subject absent
 	// here has no leaflab_user row (LB1 -- leaflab-api never creates one).
 	users map[string]int64

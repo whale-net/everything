@@ -350,8 +350,12 @@ func (r *Repository) ListSensorDetailsForBoard(ctx context.Context, boardID int6
 			lr.recorded_at,
 			lr.valid,
 			sc.region_id,
-			COALESCE(sc.region_name, '')
+			COALESCE(sc.region_name, ''),
+			COALESCE(sc.sensor_chip_name, ''),
+			s.i2c_address,
+			s.mux_path
 		FROM v_sensor_current sc
+		JOIN sensor s ON s.sensor_id = sc.sensor_id
 		LEFT JOIN LATERAL (
 			SELECT sr.value, sr.recorded_at, sr.valid
 			FROM sensor_reading sr
@@ -370,6 +374,7 @@ func (r *Repository) ListSensorDetailsForBoard(ctx context.Context, boardID int6
 	var sensors []SensorDetailRow
 	for rows.Next() {
 		var s SensorDetailRow
+		var muxPathJSON []byte
 		if err := rows.Scan(
 			&s.SensorID,
 			&s.SensorName,
@@ -380,8 +385,14 @@ func (r *Repository) ListSensorDetailsForBoard(ctx context.Context, boardID int6
 			&s.LatestValid,
 			&s.RegionID,
 			&s.RegionName,
+			&s.ChipName,
+			&s.I2CAddress,
+			&muxPathJSON,
 		); err != nil {
 			return nil, fmt.Errorf("scan sensor detail: %w", err)
+		}
+		if s.MuxPath, err = parseMuxPath(muxPathJSON); err != nil {
+			return nil, fmt.Errorf("sensor %d: %w", s.SensorID, err)
 		}
 		sensors = append(sensors, s)
 	}
@@ -409,6 +420,10 @@ type SensorDetailRow struct {
 
 	RegionID   *int64
 	RegionName string
+
+	ChipName   string  // sensor_chip.name; empty when not recorded
+	I2CAddress *uint32 // nil when not recorded
+	MuxPath    []*configpb.MuxHop
 }
 
 // SensorExists reports whether a sensor with the given ID has ever been registered.
@@ -857,6 +872,18 @@ type muxHopJSON struct {
 	MuxChannel uint32 `json:"muxChannel"`
 }
 
+func parseMuxPath(raw []byte) ([]*configpb.MuxHop, error) {
+	var hops []muxHopJSON
+	if err := json.Unmarshal(raw, &hops); err != nil {
+		return nil, fmt.Errorf("unmarshal mux_path: %w", err)
+	}
+	out := make([]*configpb.MuxHop, len(hops))
+	for i, h := range hops {
+		out[i] = &configpb.MuxHop{MuxAddress: h.MuxAddress, MuxChannel: h.MuxChannel}
+	}
+	return out, nil
+}
+
 // ListSensorInventoryForBoard returns every sensor registered for a board
 // (FR8) with the hardware identity and current desired state
 // ComposeDesiredSensors needs: current name (from the open
@@ -928,13 +955,9 @@ func (r *Repository) ListSensorInventoryForBoard(ctx context.Context, boardID in
 		inv.I2CAddress = uint32(i2cAddress)
 		inv.SensorType = sensorTypeFromName(sensorTypeName)
 
-		var hops []muxHopJSON
-		if err := json.Unmarshal(muxPathJSON, &hops); err != nil {
-			return nil, fmt.Errorf("unmarshal mux_path for sensor %d: %w", inv.SensorID, err)
-		}
-		inv.MuxPath = make([]*configpb.MuxHop, len(hops))
-		for i, h := range hops {
-			inv.MuxPath[i] = &configpb.MuxHop{MuxAddress: h.MuxAddress, MuxChannel: h.MuxChannel}
+		inv.MuxPath, err = parseMuxPath(muxPathJSON)
+		if err != nil {
+			return nil, fmt.Errorf("sensor %d: %w", inv.SensorID, err)
 		}
 
 		inventory = append(inventory, inv)

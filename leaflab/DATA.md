@@ -392,6 +392,10 @@ with no readings, live) is derived from `accepted`, `reported_at` and
 points at the submission a wanted value came from. Go types are in
 `leaflab/sensorchange`.
 
+A change is superseded once none of its wanted values is open.
+`first_sent_version` and `last_sent_version` follow those values, and `mux_path`
+has the shape of `sensor.mux_path`.
+
 `enrolment_code.enrolled_board_id` is the board that used a code (NULL until
 used, and for codes used before the column existed).
 
@@ -485,6 +489,18 @@ services: the database clock in Unix milliseconds, so it clears whatever an
 earlier database or environment left in the board's flash. A `stale_version`
 answer makes the processor re-issue the wanted config, a bounded number of
 times (`MQTT.md` "Config versions").
+
+### Adding, rewiring and resending
+
+`AddSensorChip` and `RewireChip` save the change and its wanted values in one
+transaction and publish the composed config. A publish failure still accepts the
+change. A rewire moves every sensor on the chip; one the board has not reported
+is re-added at the new position, replacing its waiting add.
+
+A config the board missed is sent again on its connect-time firmware report and,
+while a change is unanswered and the board was heard from in the last 10
+minutes, every minute by `leaflab-processor` (`processor/resend.go`). The
+config is composed afresh each time, so replaced wiring is never sent again.
 
 ### Consent to retire
 

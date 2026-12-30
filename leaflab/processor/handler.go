@@ -73,6 +73,9 @@ type SensorRepository interface {
 	StaleRejections(ctx context.Context, boardID, rejected int64, window time.Duration) (count int, newest bool, err error)
 	InsertReissuedConfig(ctx context.Context, boardID, rejected, floor int64, configJSON []byte) (version int64, err error)
 
+	// ListBoardsAwaitingAnswer backs the periodic resend (resend.go).
+	ListBoardsAwaitingAnswer(ctx context.Context, onlineWindow time.Duration) ([]PendingBoard, error)
+
 	ListOpenChanges(ctx context.Context, boardID int64) ([]configcompose.DesiredChange, error)
 	ListHoldStates(ctx context.Context, boardID int64) (map[int64]configcompose.HoldState, error)
 	GetLatestSentConfig(ctx context.Context, boardID int64) (*SentConfig, error)

@@ -308,6 +308,7 @@ func TestSensorChangeServer_AddAndRewireRefuse(t *testing.T) {
 	_, err = srv.RewireChip(ctx, &pb.RewireChipRequest{SensorId: 10, I2CAddress: 0x80})
 	assert.Equal(t, string(RefusalInvalidArgument), refusalReasonOf(err), "err: %v", err)
 
-	_, err = srv.RewireChip(ctx, &pb.RewireChipRequest{SensorId: 10, I2CAddress: 0x44})
-	assert.Equal(t, codes.Unimplemented, status.Code(err), "err: %v", err)
+	resp, err := srv.RewireChip(ctx, &pb.RewireChipRequest{SensorId: 10, I2CAddress: 0x44})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), resp.ChangeId)
 }
