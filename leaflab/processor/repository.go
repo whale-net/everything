@@ -573,7 +573,7 @@ func (r *Repository) GetLatestSentConfig(ctx context.Context, boardID int64) (*S
 	err := r.db.QueryRow(ctx, `
 		SELECT config_json, version, accepted, acked_at IS NOT NULL
 		FROM device_config
-		WHERE board_id = $1 AND (accepted OR acked_at IS NULL OR rejection_reason = $2)
+		WHERE board_id = $1 AND version > 0 AND (accepted OR acked_at IS NULL OR rejection_reason = $2)
 		ORDER BY version DESC
 		LIMIT 1
 	`, boardID, desiredstate.StaleVersion).Scan(&jsonBytes, &version, &out.Accepted, &out.Acked)
@@ -624,11 +624,8 @@ func (r *Repository) GetCorrectivePushState(ctx context.Context, sensorID int64)
 // device_config.version for boardID, inserts the corrective config row,
 // increments sensor.corrective_push_attempts, and sets
 // sensor.corrective_push_outstanding_version to that version -- one
-// transaction. Uses the same atomic, conflict-safe next-version pattern as
-// leaflab/api/repository.go's InsertDeviceConfigNextVersion (loop + ON
-// CONFLICT DO NOTHING against the (board_id, version) unique constraint) so
-// a user-initiated push and a corrective push for the same board can never
-// land on the same version.
+// transaction. The version comes from desiredstate.InsertConfig, as
+// leaflab-api's does, so the two never land on the same one.
 //
 // Scaffold note: this method is the atomic write primitive NFR4's guards
 // need; deciding *when* to call it (drift detection, the guard checks
@@ -641,26 +638,9 @@ func (r *Repository) InsertCorrectiveConfigNextVersion(ctx context.Context, boar
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op once Commit succeeds
 
-	for {
-		err := tx.QueryRow(ctx, `
-			WITH next AS (
-				SELECT COALESCE(MAX(version), 0) + 1 AS v
-				FROM device_config
-				WHERE board_id = $1
-			)
-			INSERT INTO device_config (board_id, version, config_json)
-			SELECT $1, next.v, $2 FROM next
-			ON CONFLICT (board_id, version) DO NOTHING
-			RETURNING version
-		`, boardID, configJSON).Scan(&version)
-		if err == nil {
-			break
-		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			// another writer claimed this version; retry with the new MAX
-			continue
-		}
-		return 0, fmt.Errorf("insert corrective device_config for board %d: %w", boardID, err)
+	version, err = desiredstate.InsertConfig(ctx, tx, boardID, configJSON, 0)
+	if err != nil {
+		return 0, err
 	}
 
 	if err := desiredstate.MarkOpenSent(ctx, tx, boardID, version); err != nil {
