@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/whale-net/everything/libs/go/logging"
-
+	"github.com/whale-net/everything/libs/go/monty"
 	"github.com/whale-net/everything/libs/go/s3"
 	"github.com/whale-net/everything/whagent_net/events"
 	"github.com/whale-net/everything/whagent_net/llm"
@@ -119,6 +119,9 @@ type Activities struct {
 	// the archive schedule at all (RunArchiveBatch never runs without it,
 	// so a nil check there is only a defensive second guard).
 	S3 *s3.Client
+	// Monty is the optional in-worker subprocess pool used by RunPython
+	// (run_python.go). Nil when WHAGENT_MONTY_BIN is unset.
+	Monty *monty.Pool
 }
 
 // ResolveAgentDefinitionResult is ResolveAgentDefinition's activity result.

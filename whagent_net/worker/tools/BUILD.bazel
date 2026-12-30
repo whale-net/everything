@@ -14,6 +14,7 @@ go_library(
         "dispatch.go",
         "keys.go",
         "listdefs.go",
+        "run_python.go",
         "search.go",
     ],
     importpath = "github.com/whale-net/everything/whagent_net/worker/tools",

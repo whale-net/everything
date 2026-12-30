@@ -15,6 +15,7 @@ go_library(
         "idle.go",
         "idle_sweep.go",
         "main.go",
+        "run_python.go",
         "workflow.go",
     ],
     importpath = "github.com/whale-net/everything/whagent_net/worker",
@@ -22,6 +23,7 @@ go_library(
     deps = [
         "//libs/go/db",
         "//libs/go/logging",
+        "//libs/go/monty",
         "//libs/go/rmq",
         "//libs/go/s3",
         "//libs/go/temporal",

@@ -115,6 +115,13 @@ func run() error {
 	// than crash-looping on a missing cold tier.
 	s3Client := initializeS3Client(ctx, logger)
 
+	// Optional in-worker Monty subprocess pool (run_python.go). Leaving
+	// WHAGENT_MONTY_BIN unset disables run_python non-fatally.
+	montyPool := initializeMontyPool(logger)
+	if montyPool != nil {
+		defer montyPool.Close()
+	}
+
 	// Temporal client + worker, via libs/go/temporal (NewWorker bootstrap).
 	temporalCfg := temporallib.ConfigFromEnv()
 	if temporalCfg.TaskQueue == "" {
@@ -135,7 +142,7 @@ func run() error {
 		return err
 	}
 
-	acts := &Activities{Store: store, LLM: llmClient, Prices: prices, Dispatcher: dispatcher, S3: s3Client, DefaultIdleTimeout: defaultIdle}
+	acts := &Activities{Store: store, LLM: llmClient, Prices: prices, Dispatcher: dispatcher, S3: s3Client, Monty: montyPool, DefaultIdleTimeout: defaultIdle}
 	w.RegisterActivityWithOptions(acts.ResolveAgentDefinition, activity.RegisterOptions{Name: ActivityResolveAgentDefinition})
 	w.RegisterActivityWithOptions(acts.BuildContext, activity.RegisterOptions{Name: ActivityBuildContext})
 	w.RegisterActivityWithOptions(acts.CallModel, activity.RegisterOptions{Name: ActivityCallModel})
@@ -170,6 +177,9 @@ func run() error {
 	// registered alongside CommitTurn or the workflow's ExecuteActivity
 	// call fails non-retryable with "unable to find activityType".
 	w.RegisterActivityWithOptions(acts.CommitToolLoopIteration, activity.RegisterOptions{Name: ActivityCommitToolLoopIteration})
+	// RunPython (run_python.go): registered from Scaffold phase onward so the
+	// worker binary exposes the activity type before workflow wiring lands.
+	w.RegisterActivityWithOptions(acts.RunPython, activity.RegisterOptions{Name: ActivityRunPython})
 
 	// Transcript archival (archive.go): only registered/scheduled when a
 	// cold tier is actually configured. See archive.go's package doc
