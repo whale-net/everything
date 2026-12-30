@@ -335,8 +335,10 @@ func (f archiveFake) CreateArchiveRun(ctx context.Context, run repository.Archiv
 			return nil, nil, fmt.Errorf("%w: archive run references unknown archive plan %s", repository.ErrFailedPrecondition, run.ArchivePlanID)
 		}
 	}
+	items = append([]repository.ArchiveRunItem(nil), items...)
 	seenArtifacts := make(map[string]bool, len(items))
-	for _, it := range items {
+	for i := range items {
+		it := &items[i]
 		if it.ArtifactID == "" {
 			return nil, nil, fmt.Errorf("%w: archive run item artifact_id is required", repository.ErrInvalidArgument)
 		}
