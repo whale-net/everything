@@ -24,7 +24,11 @@ type TurnUsage struct {
 	CostUSD          float64
 	CostEstimated    bool
 	GenerationID     *string
-	CreatedAt        time.Time
+	// WebSearchRequests is the web searches reported across the turn's model
+	// calls; WebSearchCountIncomplete is true when a searching call reported none.
+	WebSearchRequests        int64
+	WebSearchCountIncomplete bool
+	CreatedAt                time.Time
 }
 
 // UsageSummary is FR4's read-path aggregate over a session's committed
@@ -38,6 +42,10 @@ type UsageSummary struct {
 	CostUSD float64
 	// CostEstimated is true when any summed row's CostEstimated is true.
 	CostEstimated bool
+	// WebSearchRequests is the summed web search count.
+	WebSearchRequests int64
+	// WebSearchCountIncomplete is true when any summed row's is.
+	WebSearchCountIncomplete bool
 }
 
 // UsageStore is the `turn_usage` table's repository interface. SumCost is
