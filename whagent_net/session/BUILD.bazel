@@ -6,6 +6,7 @@ go_library(
         "agentdef.go",
         "archive.go",
         "artifacts.go",
+        "context_cache.go",
         "context_store.go",
         "dashboard.go",
         "idempotency.go",
@@ -42,6 +43,7 @@ go_test(
     name = "session_test",
     srcs = [
         "artifacts_test.go",
+        "context_cache_test.go",
         "expired_status_test.go",
         "idletimeout_test.go",
         "maxcost_test.go",
