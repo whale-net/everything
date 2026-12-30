@@ -43,6 +43,13 @@ class NVSCredentials final : public ICredentials {
   const char* api_host()      const { return api_host_; }
   bool        mqtt_tls()      const override { return mqtt_tls_; }
 
+  // True when the key was explicitly provisioned, so an explicit value is
+  // distinguishable from the fallback it resolves to.
+  bool has_mqtt_host() const { return has_mqtt_host_; }
+  bool has_mqtt_port() const { return has_mqtt_port_; }
+  bool has_mqtt_tls()  const { return has_mqtt_tls_; }
+  bool has_api_host()  const { return has_api_host_; }
+
  private:
   char     ssid_[64]      = {};
   char     pass_[64]      = {};
@@ -52,6 +59,10 @@ class NVSCredentials final : public ICredentials {
   char     mqtt_pass_[64] = {};
   char     api_host_[96]  = {};
   bool     mqtt_tls_      = false;
+  bool     has_mqtt_host_ = false;
+  bool     has_mqtt_port_ = false;
+  bool     has_mqtt_tls_  = false;
+  bool     has_api_host_  = false;
 };
 
 }  // namespace firmware
