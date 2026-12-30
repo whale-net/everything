@@ -22,6 +22,13 @@ func (r *reportRepo) InsertFirmwareReport(_ context.Context, _ int64, row Firmwa
 	return nil
 }
 
+func (r *reportRepo) GetLatestSentConfig(_ context.Context, _ int64) (*SentConfig, error) {
+	for _, cfg := range r.lastAccepted {
+		return &SentConfig{Config: cfg, Accepted: true, Acked: true}, nil
+	}
+	return nil, nil
+}
+
 func sendReport(t *testing.T, h *MessageHandler, deviceID string, rep *firmwarepb.FirmwareReport) {
 	t.Helper()
 	body, err := proto.Marshal(rep)

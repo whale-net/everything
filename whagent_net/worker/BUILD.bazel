@@ -71,6 +71,7 @@ go_test(
         "workflow_single_turn_test.go",
         "workflow_status_change_test.go",
         "workflow_test.go",
+        "workflow_web_search_test.go",
     ],
     embed = [":worker_lib"],
     deps = [
@@ -113,6 +114,7 @@ go_test(
         "search_mode_e2e_integration_test.go",
         "search_tools_integration_test.go",
         "tool_loop_integration_test.go",
+        "web_search_integration_test.go",
     ],
     embed = [":worker_lib"],
     gotags = ["integration"],

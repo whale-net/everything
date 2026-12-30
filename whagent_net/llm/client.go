@@ -48,6 +48,21 @@ type Message struct {
 	Content    string
 	ToolCallID string
 	ToolCalls  []ToolCall
+	// Sources are the web pages an assistant message drew on, deduplicated
+	// by URL. Recorded only -- never sent back to the model.
+	Sources []Source
+}
+
+// Source is one web page a model response cited.
+type Source struct {
+	URL   string
+	Title string
+}
+
+// WebSearchOptions lets the model search the web during a call.
+type WebSearchOptions struct {
+	// MaxSearches bounds how many searches one model call may run.
+	MaxSearches int
 }
 
 // ToolDefinition is one tool the model may call, in the shape an agent
@@ -85,6 +100,8 @@ type Request struct {
 	// upstream inference vendors (e.g. "Together", "Fireworks") for the
 	// requested model, not a second LLM provider.
 	Provider *ProviderPreferences
+	// WebSearch enables web search for this call; nil means off.
+	WebSearch *WebSearchOptions
 }
 
 // ProviderPreferences is OpenRouter's per-request "provider" object
@@ -169,6 +186,30 @@ type Response struct {
 	Usage     UsageReport
 }
 
+// OpenRouter's web search server tool
+// (https://openrouter.ai/docs/guides/features/server-tools/web-search).
+// The engine is pinned: OpenRouter enforces max_uses on its own engines,
+// while native provider search honours it only for Anthropic.
+const (
+	webSearchToolType    = "openrouter:web_search"
+	webSearchEngine      = "exa"
+	webSearchMaxResults  = 5
+	webSearchContextSize = "low"
+)
+
+// toWire is the server tool's entry in the Chat Completions "tools" array.
+func (o *WebSearchOptions) toWire() map[string]any {
+	return map[string]any{
+		"type": webSearchToolType,
+		"parameters": map[string]any{
+			"engine":              webSearchEngine,
+			"max_uses":            o.MaxSearches,
+			"max_results":         webSearchMaxResults,
+			"search_context_size": webSearchContextSize,
+		},
+	}
+}
+
 // Client wraps the OpenAI-wire client against OpenRouter's base URL. One
 // Client per process is the expected shape -- see the package doc.
 type Client struct {
@@ -212,6 +253,11 @@ func (c *Client) Complete(ctx context.Context, req Request) (Response, error) {
 		if wire := req.Provider.toWire(); len(wire) > 0 {
 			opts = append(opts, option.WithJSONSet("provider", wire))
 		}
+	}
+	if req.WebSearch != nil {
+		// openai-go's tool union has no server-tool variant, so append to the
+		// encoded body; this also creates "tools" when there are none.
+		opts = append(opts, option.WithJSONSet("tools.-1", req.WebSearch.toWire()))
 	}
 
 	resp, err := c.oa.Chat.Completions.New(ctx, params, opts...)
@@ -325,7 +371,46 @@ func fromWireMessage(msg openai.ChatCompletionMessage) (Message, []ToolCall) {
 		Role:      RoleAssistant,
 		Content:   msg.Content,
 		ToolCalls: toolCalls,
+		Sources:   fromWireAnnotations(msg.Annotations),
 	}, toolCalls
+}
+
+// fromWireAnnotations collects the url_citation and web_search_citation
+// annotations as Sources, keeping the first of each URL.
+func fromWireAnnotations(annotations []openai.ChatCompletionMessageAnnotation) []Source {
+	var sources []Source
+	seen := make(map[string]bool, len(annotations))
+	for _, a := range annotations {
+		var src Source
+		switch string(a.Type) {
+		case "url_citation":
+			src = Source{URL: a.URLCitation.URL, Title: a.URLCitation.Title}
+		case "web_search_citation":
+			src = fromWireWebSearchCitation(a.RawJSON())
+		}
+		if src.URL == "" || seen[src.URL] {
+			continue
+		}
+		seen[src.URL] = true
+		sources = append(sources, src)
+	}
+	return sources
+}
+
+// fromWireWebSearchCitation decodes an OpenRouter web_search_citation, which
+// openai-go has no typed field for. A null title decodes as empty; a
+// malformed annotation yields the zero Source.
+func fromWireWebSearchCitation(raw string) Source {
+	var a struct {
+		Citation struct {
+			URL   string `json:"url"`
+			Title string `json:"title"`
+		} `json:"web_search_citation"`
+	}
+	if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		return Source{}
+	}
+	return Source{URL: a.Citation.URL, Title: a.Citation.Title}
 }
 
 // fromWireUsage converts a provider response's id and usage block into a
@@ -360,6 +445,15 @@ func fromWireUsage(generationID string, usage openai.CompletionUsage) UsageRepor
 		if err := json.Unmarshal([]byte(field.Raw()), &costUSD); err == nil {
 			cost := usdToMicros(costUSD)
 			report.ProviderCostUSD = &cost
+		}
+	}
+	// An OpenRouter extra field too; see the Valid() note above.
+	if field, ok := usage.JSON.ExtraFields["server_tool_use_details"]; ok && field.Raw() != "" {
+		var details struct {
+			WebSearchRequests *int64 `json:"web_search_requests"`
+		}
+		if err := json.Unmarshal([]byte(field.Raw()), &details); err == nil {
+			report.WebSearchRequests = details.WebSearchRequests
 		}
 	}
 	return report

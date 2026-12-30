@@ -28,7 +28,14 @@ type InventorySensor struct {
 	SensorType firmwarepb.SensorType // resolved from sensor_type.name
 	MuxPath    []*configpb.MuxHop
 	I2CAddress uint32
-	RegionID   *int64 // nil = sensor has never been placed in a region
+	RegionID   *int64            // nil = sensor has never been placed in a region
+	ChipType   configpb.ChipType // from the recorded chip; the board skips entries without one
+	Retired    bool              // retired sensors are never composed
+}
+
+// ChipTypeFromName maps a sensor_chip.name to its ChipType.
+func ChipTypeFromName(name string) configpb.ChipType {
+	return configpb.ChipType(configpb.ChipType_value["CHIP_TYPE_"+strings.ToUpper(name)])
 }
 
 // ComposeDesiredSensors merges, in this precedence order (lowest first):
