@@ -25,6 +25,10 @@ type AgentFormValues struct {
 	WebSearch   bool
 	// WebSearchMaxSearches blank resets the limit to the default.
 	WebSearchMaxSearches string
+	// CodeExecution ("true"/"false") and ToolResultOffloadMode blank keep
+	// the stored value.
+	CodeExecution         string
+	ToolResultOffloadMode string
 }
 
 // AgentEditPageData carries the edit page / form fragment parameters.
@@ -95,12 +99,37 @@ templ AgentEditForm(data AgentEditPageData) {
 		<label class="form-control"><span class="label-text">Scope</span><input type="text" name="scope" class="input input-bordered w-full" value={ data.Values.Scope }/></label>
 		<label class="label cursor-pointer justify-start gap-2"><input type="checkbox" name="web_search" value="on" class="toggle" checked?={ data.Values.WebSearch }/><span>Web search</span></label>
 		<label class="form-control"><span class="label-text">Max searches per model call (1-5)</span><input type="number" name="web_search_max_searches" min="1" max="5" class="input input-bordered w-full" value={ data.Values.WebSearchMaxSearches }/></label>
+		<label class="form-control">
+			<span class="label-text">Code execution</span>
+			<select name="code_execution" class="select select-bordered w-full">
+				@keepCurrentOption(data.Values.CodeExecution)
+				<option value="true" selected?={ data.Values.CodeExecution == "true" }>on</option>
+				<option value="false" selected?={ data.Values.CodeExecution == "false" }>off</option>
+			</select>
+		</label>
+		<label class="form-control">
+			<span class="label-text">Tool result offload mode</span>
+			<select name="tool_result_offload_mode" class="select select-bordered w-full">
+				@keepCurrentOption(data.Values.ToolResultOffloadMode)
+				for _, m := range []string{"off", "threshold", "always"} {
+					<option value={ m } selected?={ data.Values.ToolResultOffloadMode == m }>{ m }</option>
+				}
+			</select>
+		</label>
 		<label class="form-control"><span class="label-text">System prompt</span><textarea name="system_prompt" rows="12" class="textarea textarea-bordered w-full font-mono">{ data.Values.SystemPrompt }</textarea></label>
 		<div class="flex gap-2">
 			<button type="submit" class="btn btn-primary">Save</button>
 			<a class="btn btn-ghost" href={ templ.URL("/agents/" + data.AgentID) }>Cancel</a>
 		</div>
 	</form>
+}
+
+// keepCurrentOption is offered only when nothing was submitted or prefilled,
+// so a re-rendered form doesn't silently pick a value.
+templ keepCurrentOption(value string) {
+	if value == "" {
+		<option value="" selected>keep current</option>
+	}
 }
 
 // AgentSaved is the success swap target: the new current definition.

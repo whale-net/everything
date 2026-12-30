@@ -49,6 +49,9 @@ func agentDefToProto(d *session.AgentDefinition) (*pb.AgentDefinition, error) {
 
 		WebSearch:            d.WebSearch,
 		WebSearchMaxSearches: int32(d.WebSearchMaxSearches),
+
+		CodeExecution:         d.CodeExecution,
+		ToolResultOffloadMode: string(d.ToolResultOffloadMode),
 	}
 	if d.Scope != nil {
 		out.Scope = *d.Scope
@@ -155,7 +158,15 @@ func (s *SessionServer) UpdateAgent(ctx context.Context, req *pb.UpdateAgentRequ
 	if err != nil {
 		return nil, err
 	}
-	cur, err := s.store.AgentDefinitions().Supersede(ctx, req.GetAgentId(), def)
+	// Omitted settings are resolved by the store under its row lock.
+	var opts []session.SupersedeOption
+	if req.CodeExecution == nil {
+		opts = append(opts, session.PreserveCodeExecution())
+	}
+	if req.ToolResultOffloadMode == nil {
+		opts = append(opts, session.PreserveToolResultOffloadMode())
+	}
+	cur, err := s.store.AgentDefinitions().Supersede(ctx, req.GetAgentId(), def, opts...)
 	switch {
 	case errors.Is(err, session.ErrAgentNotFound):
 		return nil, status.Errorf(codes.NotFound, "agent %q not found", req.GetAgentId())
@@ -190,6 +201,16 @@ func (s *SessionServer) validateAgentDefinition(ctx context.Context, req *pb.Upd
 
 		WebSearch:            req.GetWebSearch(),
 		WebSearchMaxSearches: session.DefaultWebSearchMaxSearches,
+
+		CodeExecution: req.GetCodeExecution(),
+	}
+	if req.ToolResultOffloadMode != nil {
+		switch m := session.ToolResultOffloadMode(req.GetToolResultOffloadMode()); m {
+		case session.ToolResultOffloadModeOff, session.ToolResultOffloadModeThreshold, session.ToolResultOffloadModeAlways:
+			def.ToolResultOffloadMode = m
+		default:
+			return nil, bad("tool_result_offload_mode %q must be \"off\", \"threshold\" or \"always\"", m)
+		}
 	}
 	if req.WebSearchMaxSearches != nil {
 		n := int(req.GetWebSearchMaxSearches())
@@ -323,6 +344,9 @@ func createAsUpdate(req *pb.CreateAgentRequest) *pb.UpdateAgentRequest {
 		IdleTimeout:          req.IdleTimeout,
 		WebSearch:            req.GetWebSearch(),
 		WebSearchMaxSearches: req.WebSearchMaxSearches,
+
+		CodeExecution:         req.CodeExecution,
+		ToolResultOffloadMode: req.ToolResultOffloadMode,
 	}
 }
 

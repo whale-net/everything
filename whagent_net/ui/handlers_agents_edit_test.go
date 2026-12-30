@@ -157,7 +157,11 @@ func TestAgentEdit_SelectListsExactlyModelDefinitions(t *testing.T) {
 	app.handleAgentEdit(w, agentReq(http.MethodGet, "/agents/code-review/edit", "code-review", nil))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	body := w.Body.String()
-	require.Equal(t, 3, strings.Count(body, "<option "))
+	_, after, ok := strings.Cut(body, `name="model_definition_id"`)
+	require.True(t, ok)
+	options, _, ok := strings.Cut(after, "</select>")
+	require.True(t, ok)
+	require.Equal(t, 3, strings.Count(options, "<option "))
 	for _, id := range []string{"md-a", "md-b", "md-c"} {
 		require.Contains(t, body, `value="`+id+`"`)
 	}
@@ -276,4 +280,88 @@ func TestChangedAgentFields_WebSearch(t *testing.T) {
 	off := &whagentpb.AgentDefinition{WebSearchMaxSearches: 1}
 	on := &whagentpb.AgentDefinition{WebSearch: true, WebSearchMaxSearches: 3}
 	require.Equal(t, []string{"web_search", "web_search_max_searches"}, changedAgentFields(off, on))
+}
+
+func TestAgentEdit_CodeExecutionAndOffloadModeRoundTripThroughForm(t *testing.T) {
+	agents := testAgents()
+	agents[0].CodeExecution = true
+	agents[0].ToolResultOffloadMode = "off"
+	app := newAgentAdminApp(t, &fakeAgentServer{agents: agents}, agentAdminTestRole, agentAdminTestRole)
+	w := httptest.NewRecorder()
+	app.handleAgentEdit(w, agentReq(http.MethodGet, "/agents/code-review/edit", "code-review", nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Regexp(t, `<option value="true" selected`, w.Body.String())
+	require.Regexp(t, `<option value="off" selected`, w.Body.String())
+	require.NotContains(t, w.Body.String(), "keep current")
+
+	req, err := updateRequestFromForm("code-review", agentFormValues(agents[0]))
+	require.NoError(t, err)
+	require.True(t, req.GetCodeExecution())
+	require.Equal(t, "off", req.GetToolResultOffloadMode())
+}
+
+func TestAgentUpdate_CodeExecutionAndOffloadModeFormFields(t *testing.T) {
+	srv := &fakeAgentServer{}
+	app := newAgentAdminApp(t, srv, agentAdminTestRole, agentAdminTestRole)
+	post := func(f url.Values) string {
+		w := httptest.NewRecorder()
+		app.handleAgentUpdate(w, agentReq(http.MethodPost, "/agents/code-review", "code-review", f))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+
+	set := validForm()
+	set.Set("code_execution", "false")
+	set.Set("tool_result_offload_mode", "always")
+	post(set)
+	// A form loaded before these fields existed leaves both unset.
+	post(validForm())
+
+	bad := validForm()
+	bad.Set("code_execution", "maybe")
+	require.Contains(t, post(bad), "code execution must be true or false")
+
+	calls := srv.updateCalls()
+	require.Len(t, calls, 2)
+	require.NotNil(t, calls[0].CodeExecution)
+	require.False(t, calls[0].GetCodeExecution())
+	require.Equal(t, "always", calls[0].GetToolResultOffloadMode())
+	require.Nil(t, calls[1].CodeExecution)
+	require.Nil(t, calls[1].ToolResultOffloadMode)
+}
+
+func TestAgentUpdate_FailedSubmitKeepsCodeExecutionAndOffloadMode(t *testing.T) {
+	srv := &fakeAgentServer{updateErr: status.Error(codes.InvalidArgument, "boom")}
+	app := newAgentAdminApp(t, srv, agentAdminTestRole, agentAdminTestRole)
+	post := func(f url.Values) string {
+		w := httptest.NewRecorder()
+		app.handleAgentUpdate(w, agentReq(http.MethodPost, "/agents/code-review", "code-review", f))
+		return w.Body.String()
+	}
+
+	set := validForm()
+	set.Set("code_execution", "false")
+	set.Set("tool_result_offload_mode", "always")
+	body := post(set)
+	require.Regexp(t, `<option value="false" selected`, body)
+	require.Regexp(t, `<option value="always" selected`, body)
+	// Missing fields re-render as "keep current" rather than picking a value.
+	require.Equal(t, 2, strings.Count(post(validForm()), "keep current"))
+}
+
+func TestAgentDetail_ShowsCodeExecutionAndOffloadMode(t *testing.T) {
+	agents := testAgents()
+	agents[0].CodeExecution = true
+	agents[0].ToolResultOffloadMode = "always"
+	app := newAgentAdminApp(t, &fakeAgentServer{agents: agents}, agentAdminTestRole)
+	w := httptest.NewRecorder()
+	app.handleAgentDetail(w, agentReq(http.MethodGet, "/agents/code-review", "code-review", nil))
+	require.Regexp(t, `Code execution</dt><dd><span class="badge badge-success">on<`, w.Body.String())
+	require.Regexp(t, `Tool result offload mode</dt><dd>always<`, w.Body.String())
+}
+
+func TestChangedAgentFields_CodeExecutionAndOffloadMode(t *testing.T) {
+	a := &whagentpb.AgentDefinition{ToolResultOffloadMode: "threshold"}
+	b := &whagentpb.AgentDefinition{CodeExecution: true, ToolResultOffloadMode: "off"}
+	require.Equal(t, []string{"code_execution", "tool_result_offload_mode"}, changedAgentFields(a, b))
 }

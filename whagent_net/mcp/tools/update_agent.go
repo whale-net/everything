@@ -23,7 +23,7 @@ func RegisterUpdateAgent(srv *mcp.Server, client pb.SessionServiceClient, grant 
 	t := &updateAgentTool{client: client, grant: grant}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "update_agent",
-		Description: "Replace an agent's whole definition (admin only). This is not a patch: any field you omit is cleared or reset, so read it with get_agent first and send every field. Existing sessions keep the definition they were assigned.",
+		Description: "Replace an agent's whole definition (admin only). This is not a patch: any field you omit is cleared or reset (except code_execution and tool_result_offload_mode, which are kept), so read it with get_agent first and send every field. Existing sessions keep the definition they were assigned.",
 	}, t.call)
 }
 

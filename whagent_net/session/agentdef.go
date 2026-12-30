@@ -140,6 +140,26 @@ type SessionAgent struct {
 	ValidTo           *time.Time
 }
 
+// SupersedeOption adjusts how Supersede builds the new row.
+type SupersedeOption func(*supersedeOptions)
+
+type supersedeOptions struct {
+	preserveCodeExecution         bool
+	preserveToolResultOffloadMode bool
+}
+
+// PreserveCodeExecution carries the current row's CodeExecution over,
+// ignoring newDef's.
+func PreserveCodeExecution() SupersedeOption {
+	return func(o *supersedeOptions) { o.preserveCodeExecution = true }
+}
+
+// PreserveToolResultOffloadMode carries the current row's
+// ToolResultOffloadMode over, ignoring newDef's.
+func PreserveToolResultOffloadMode() SupersedeOption {
+	return func(o *supersedeOptions) { o.preserveToolResultOffloadMode = true }
+}
+
 // AgentDefinitionStore is the `agent_definition` and `session_agent`
 // tables' repository interface.
 type AgentDefinitionStore interface {
@@ -182,7 +202,8 @@ type AgentDefinitionStore interface {
 	// Returns ErrAgentNotFound when agentID is unknown or retired and
 	// ErrSupersedeConflict when a concurrent supersede won the race. Supersede
 	// and Create return ErrModelDefinitionRetired for a retired model.
-	Supersede(ctx context.Context, agentID string, newDef *AgentDefinition) (*AgentDefinition, error)
+	// Preserve options read the kept values from the locked current row.
+	Supersede(ctx context.Context, agentID string, newDef *AgentDefinition, opts ...SupersedeOption) (*AgentDefinition, error)
 	// Create inserts def as a new agent's first row. Returns ErrAgentExists
 	// when any row, current or closed, holds def.AgentID.
 	Create(ctx context.Context, def *AgentDefinition) error
@@ -540,7 +561,11 @@ func (s agentDefinitionStore) History(ctx context.Context, agentID string) ([]*A
 // current row in one transaction, both stamped with the same timestamp so
 // the history has no gap or overlap. Fills newDef's ID, CreatedAt and
 // ValidFrom and returns it.
-func (s agentDefinitionStore) Supersede(ctx context.Context, agentID string, newDef *AgentDefinition) (*AgentDefinition, error) {
+func (s agentDefinitionStore) Supersede(ctx context.Context, agentID string, newDef *AgentDefinition, opts ...SupersedeOption) (*AgentDefinition, error) {
+	var o supersedeOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	toolSet, err := json.Marshal(newDef.ToolSet)
 	if err != nil {
 		return nil, fmt.Errorf("marshal tool_set: %w", err)
@@ -557,11 +582,13 @@ func (s agentDefinitionStore) Supersede(ctx context.Context, agentID string, new
 	defer tx.Rollback(ctx)
 
 	var curID uuid.UUID
+	var curCodeExecution bool
+	var curOffloadMode ToolResultOffloadMode
 	err = tx.QueryRow(ctx, `
-		SELECT id FROM agent_definition
+		SELECT id, code_execution, tool_result_offload_mode FROM agent_definition
 		WHERE agent_id = $1 AND valid_to IS NULL
 		FOR UPDATE
-	`, agentID).Scan(&curID)
+	`, agentID).Scan(&curID, &curCodeExecution, &curOffloadMode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// A concurrent supersede may have closed the row we waited on.
 		// No current row on re-check means the agent is unknown or retired.
@@ -600,6 +627,12 @@ func (s agentDefinitionStore) Supersede(ctx context.Context, agentID string, new
 	out := *newDef
 	out.AgentID = agentID
 	out.ToolLoadingMode = mode
+	if o.preserveCodeExecution {
+		out.CodeExecution = curCodeExecution
+	}
+	if o.preserveToolResultOffloadMode {
+		out.ToolResultOffloadMode = curOffloadMode
+	}
 	out.ToolResultOffloadMode = toolResultOffloadModeOrDefault(out.ToolResultOffloadMode)
 	out.WebSearchMaxSearches = webSearchMaxSearchesOrDefault(out.WebSearchMaxSearches)
 	out.ValidTo = nil
