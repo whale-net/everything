@@ -36,17 +36,22 @@ Credentials are stored in the ESP32's NVS partition, separate from the firmware 
 
 ### Provision credentials (once per device)
 
+Wi-Fi credentials and an enrolment code are all a board needs:
+
 ```bash
 bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 \
-  --wifi-ssid MySSID --wifi-pass MyPassword --api-host api.example.com \
-  --enrol-code ABC123 --dev-ota on
+  --wifi-ssid MySSID --wifi-pass MyPassword --enrol-code ABC123
 ```
 
 The tool reads the board's NVS partition (0x9000), changes only the settings you name, and writes it back. Anything not named (pushed sensor config in `config`, the current `dev_ota` in `update`) is left as it was. It never writes the identity partition.
 
-- Set: `--wifi-ssid`, `--wifi-pass`, `--api-host`, `--enrol-code` (namespace `creds`), `--dev-ota on|off` (namespace `update`, key `dev_ota`).
+- Minimal set: `--wifi-ssid`, `--wifi-pass`, `--enrol-code` (namespace `creds`).
+- Optional overrides: `--api-host` and the broker keys (`mqtt_host`, `mqtt_port`, `mqtt_tls`).
+- Set: `--dev-ota on|off` (namespace `update`, key `dev_ota`).
 - Clear: `--clear KEY` (repeatable), e.g. `--clear enrol_code --clear dev_ota`.
 - Other `creds` keys: positional `key=value`, e.g. `mqtt_host=192.168.1.42`.
+
+**No overrides needed for prod:** an omitted key falls back to the broker endpoint returned by `POST /v1/token`, then to the flashed build's compile-time defaults — `api_host` `device.leaflab.whalenet.dev`, broker `rmq.whalenet.dev:40006` over TLS. `provision.py` cannot inspect a flashed binary's defaults, so it only reports the keys it was given. The same optional-override model applies to the on-device hotspot portal form.
 
 Test: `bazel test //leaflab/sensorboard:provision_test`.
 

@@ -6,22 +6,32 @@ keys, and writes it back, so unnamed keys (pushed sensor config in "config",
 dev-update mode in "update") are preserved. Never touches the identity
 partition. Values survive firmware reflashes and are never baked into the binary.
 
-Settings (namespace "creds" unless noted):
-    --wifi-ssid S / --wifi-pass P / --api-host H / --enrol-code C
+Minimal flow — Wi-Fi credentials and an enrolment code are all a board needs:
+    --wifi-ssid S / --wifi-pass P / --enrol-code C
+
+--api-host and the broker keys (mqtt_host, mqtt_port, mqtt_tls) are optional
+overrides. An omitted key falls back to the broker endpoint from /v1/token or
+to the flashed build's compile-time default (prod: api_host
+device.leaflab.whalenet.dev, broker rmq.whalenet.dev:40006 over TLS). This
+tool cannot inspect a flashed binary's defaults, so it only reports the keys
+it was given.
+
+Other settings (namespace "creds" unless noted):
+    --api-host H          optional device-api host override
     --dev-ota on|off      (namespace "update", key "dev_ota")
     --clear KEY           remove a key (wifi_ssid, wifi_pass, api_host,
                           enrol_code, dev_ota, or any other creds key)
 
 Usage (via Bazel):
     bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 \\
-        wifi_ssid=MySSID wifi_pass=MyPass mqtt_host=192.168.1.42
+        --wifi-ssid MySSID --wifi-pass MyPass --enrol-code ABC123
 
 Usage (direct):
     python3 provision.py --esptool /path/to/esptool_wrapper \\
-        /dev/ttyUSB0 wifi_ssid=MySSID wifi_pass=MyPass
+        /dev/ttyUSB0 --wifi-ssid MySSID --wifi-pass MyPass --enrol-code ABC123
 
 Any key=value pairs are accepted; the firmware reads specific keys by name
-(wifi_ssid, wifi_pass, mqtt_host, mqtt_port) from NVS namespace "creds".
+(wifi_ssid, wifi_pass, mqtt_host, mqtt_port, mqtt_tls) from NVS namespace "creds".
 """
 
 import argparse
@@ -341,10 +351,10 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Change only the named NVS settings on an ESP32")
     p.add_argument("port", help="Serial port, e.g. /dev/ttyUSB0")
     p.add_argument("fields", nargs="*", metavar="key=value",
-                   help="extra creds key=value pairs (e.g. mqtt_host=10.0.0.2)")
+                   help="optional creds key=value overrides (e.g. mqtt_host=10.0.0.2)")
     p.add_argument("--wifi-ssid")
     p.add_argument("--wifi-pass")
-    p.add_argument("--api-host")
+    p.add_argument("--api-host", help="optional device-api host override")
     p.add_argument("--enrol-code")
     p.add_argument("--dev-ota", choices=["on", "off"])
     p.add_argument("--clear", action="append", default=[], metavar="KEY")
