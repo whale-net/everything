@@ -69,10 +69,14 @@ func newFakeS3Client(t *testing.T) (*s3.Client, map[string][]byte, *sync.Mutex) 
 type intMontyConn struct {
 	events []*pb.ChildEvent
 	idx    int
+	reqs   []*pb.ParentRequest
 	closed bool
 }
 
-func (c *intMontyConn) Send(_ context.Context, _ *pb.ParentRequest) error { return nil }
+func (c *intMontyConn) Send(_ context.Context, req *pb.ParentRequest) error {
+	c.reqs = append(c.reqs, req)
+	return nil
+}
 func (c *intMontyConn) Recv(_ context.Context) (*pb.ChildEvent, error) {
 	if c.idx >= len(c.events) {
 		return nil, monty.ErrCrashed
@@ -213,4 +217,152 @@ func TestRunPython_StagesArtifactUploadsOutputAndIsIdempotent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, missRes, missReplay)
 	assert.Equal(t, int32(1), connCalls.Load(), "missing input must not execute Monty")
+}
+
+// TestRunPython_MountsContextRecordsVersionGated proves input_context_ids
+// are resolved read-only under /in/context/<id> only once the workflow passes
+// ContextRefsVersion=1, and that pre-v1 replay ignores them.
+func TestRunPython_MountsContextRecordsVersionGated(t *testing.T) {
+	ctx := context.Background()
+	_, db := newTestStore(t)
+	s3Client, _, _ := newFakeS3Client(t)
+	store := session.New(db.Pool, nil, session.WithS3(s3Client))
+	sess := newTestSessionRow(t, ctx, store)
+
+	payload := []byte(`{"kind":"artifact_reference"}`)
+	rec, err := store.Context().PutRecord(ctx, session.PutContextRecordInput{
+		SessionID: sess.SessionID,
+		Kind:      "artifact_reference",
+		Payload:   payload,
+	})
+	require.NoError(t, err)
+	rPath := "/in/context/" + rec.ID.String()
+
+	newPool := func(conn **intMontyConn, events []*pb.ChildEvent) *monty.Pool {
+		valArena, valRoots, err := monty.EncodeArena([]any{"ok"})
+		require.NoError(t, err)
+		full := append(append([]*pb.ChildEvent{}, events...), &pb.ChildEvent{
+			Kind: &pb.ChildEvent_Complete{Complete: &pb.Complete{Value: valRoots[0], Values: valArena}},
+		})
+		pool, err := monty.NewPool(monty.Config{
+			NewConn: func(context.Context, *monty.Config) (monty.Conn, error) {
+				c := &intMontyConn{events: full}
+				*conn = c
+				return c, nil
+			},
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = pool.Close() })
+		return pool
+	}
+	resumeByCallID := func(c *intMontyConn, callID uint32) *pb.ResumeCall {
+		for _, req := range c.reqs {
+			if rc := req.GetResumeCall(); rc != nil && rc.GetCallId() == callID {
+				return rc
+			}
+		}
+		return nil
+	}
+
+	// v1: the record mount is readable and the sandbox cannot mutate it.
+	var mountedConn *intMontyConn
+	pool := newPool(&mountedConn, []*pb.ChildEvent{
+		{Kind: &pb.ChildEvent_Ok{Ok: &pb.Ok{}}},
+		{Kind: &pb.ChildEvent_OsCall{OsCall: &pb.OsCall{
+			CallId: 1,
+			Call:   &pb.OsCall_ReadText{ReadText: rPath},
+		}}},
+		{Kind: &pb.ChildEvent_OsCall{OsCall: &pb.OsCall{
+			CallId: 2,
+			Call: &pb.OsCall_WriteText{WriteText: &pb.OsCall_TextWrite{
+				Path: rPath,
+				Data: "mutated",
+			}},
+		}}},
+	})
+	acts := &Activities{Store: store, S3: s3Client, Monty: pool, ContextStore: store.Context()}
+
+	mountedRes, err := acts.RunPython(ctx, RunPythonInput{
+		SessionID:          sess.SessionID,
+		Turn:               1,
+		CallIndex:          0,
+		Code:               "read()",
+		InputContextIDs:    []uuid.UUID{rec.ID},
+		ContextRefsVersion: 1,
+	})
+	require.NoError(t, err)
+	assert.False(t, mountedRes.IsError)
+	require.NotNil(t, mountedConn)
+
+	readResume := resumeByCallID(mountedConn, 1)
+	require.NotNil(t, readResume)
+	got, err := monty.DecodeArena(readResume.GetValues(), []uint32{readResume.GetResult().GetReturnValue()})
+	require.NoError(t, err)
+	assert.Equal(t, []any{string(payload)}, got)
+
+	writeResume := resumeByCallID(mountedConn, 2)
+	require.NotNil(t, writeResume)
+	writeErr := writeResume.GetResult().GetError()
+	require.NotNil(t, writeErr, "writes to /in/context must fail")
+	assert.Contains(t, writeErr.GetMessage(), monty.ErrReadOnly.Error())
+
+	// Pre-v1 replay: ContextRefsVersion 0 leaves input_context_ids ignored.
+	var legacyConn *intMontyConn
+	legacyPool := newPool(&legacyConn, []*pb.ChildEvent{
+		{Kind: &pb.ChildEvent_Ok{Ok: &pb.Ok{}}},
+		{Kind: &pb.ChildEvent_OsCall{OsCall: &pb.OsCall{
+			CallId: 1,
+			Call:   &pb.OsCall_ReadText{ReadText: rPath},
+		}}},
+	})
+	legacyActs := &Activities{Store: store, S3: s3Client, Monty: legacyPool, ContextStore: store.Context()}
+
+	legacyRes, err := legacyActs.RunPython(ctx, RunPythonInput{
+		SessionID:       sess.SessionID,
+		Turn:            1,
+		CallIndex:       1,
+		Code:            "read()",
+		InputContextIDs: []uuid.UUID{rec.ID},
+	})
+	require.NoError(t, err)
+	assert.False(t, legacyRes.IsError)
+	require.NotNil(t, legacyConn)
+	legacyRead := resumeByCallID(legacyConn, 1)
+	require.NotNil(t, legacyRead)
+	assert.NotEmpty(t, legacyRead.GetResult().GetNotFound(), "pre-v1 runs must not mount context records")
+
+	// v1 with an unknown id fails the call without executing Monty.
+	var missingConn *intMontyConn
+	missingPool := newPool(&missingConn, nil)
+	missingActs := &Activities{Store: store, S3: s3Client, Monty: missingPool, ContextStore: store.Context()}
+	missingID := uuid.New()
+	missingRes, err := missingActs.RunPython(ctx, RunPythonInput{
+		SessionID:          sess.SessionID,
+		Turn:               1,
+		CallIndex:          2,
+		Code:               "read()",
+		InputContextIDs:    []uuid.UUID{missingID},
+		ContextRefsVersion: 1,
+	})
+	require.NoError(t, err)
+	assert.True(t, missingRes.IsError)
+	assert.Contains(t, missingRes.Error, missingID.String())
+	assert.Nil(t, missingConn, "unknown context record must not checkout Monty")
+
+	// v1 without a configured context store is a clear error, not a panic.
+	var noStoreConn *intMontyConn
+	noStorePool := newPool(&noStoreConn, nil)
+	noStoreActs := &Activities{Store: store, S3: s3Client, Monty: noStorePool}
+	noStoreRes, err := noStoreActs.RunPython(ctx, RunPythonInput{
+		SessionID:          sess.SessionID,
+		Turn:               1,
+		CallIndex:          3,
+		Code:               "read()",
+		InputContextIDs:    []uuid.UUID{rec.ID},
+		ContextRefsVersion: 1,
+	})
+	require.NoError(t, err)
+	assert.True(t, noStoreRes.IsError)
+	assert.Contains(t, noStoreRes.Error, "context store is not configured")
+	assert.Nil(t, noStoreConn)
 }

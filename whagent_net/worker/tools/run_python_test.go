@@ -35,5 +35,8 @@ func TestRunPythonDefinition_SchemaAndStability(t *testing.T) {
 	require.True(t, ok)
 	assert.Contains(t, props, "code")
 	assert.Contains(t, props, "input_artifact_ids")
+	assert.Contains(t, props, "input_context_ids")
 	assert.Equal(t, []string{"code"}, d1.Parameters["required"])
+	// Inputs are references only: no raw payload argument is ever offered.
+	assert.Len(t, props, 3, "run_python exposes only code plus compact id lists")
 }

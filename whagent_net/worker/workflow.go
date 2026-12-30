@@ -233,6 +233,10 @@ const codeExecutionChangeID = "session-workflow-code-execution"
 // full event-ID lists through processTurn's activity inputs/outputs (NFR1).
 const contextChainChangeID = "session-workflow-context-chain"
 
+// runPythonContextRefsChangeID gates passing the compact context-reference
+// version on RunPythonInput (NFR1).
+const runPythonContextRefsChangeID = "session-workflow-run-python-context-refs"
+
 // runPythonActivityOptions bounds ActivityRunPython execution time and retries.
 // A run can execute up to DefaultMontyMaxSubcalls call_tool subcalls, each a
 // round-trip to a remote MCP server, so the ceiling allows MCP latency beyond
@@ -463,6 +467,9 @@ func dispatchToolCall(ctx workflow.Context, sessionID uuid.UUID, turn int, callI
 			CallIndex:    callIndex,
 			CallID:       call.ID,
 			RawArguments: call.Arguments,
+		}
+		if v := workflow.GetVersion(ctx, runPythonContextRefsChangeID, workflow.DefaultVersion, 1); v >= 1 {
+			runIn.ContextRefsVersion = int(v)
 		}
 		return workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, runPythonActivityOptions), ActivityRunPython, runIn).Get(ctx, nil)
 	}

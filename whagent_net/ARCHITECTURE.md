@@ -552,7 +552,10 @@ workflow history (see [Activity payload discipline](#activity-payload-discipline
   2. Fetches each UUID in `input_artifact_ids` from S3 via
      `ArtifactStore.GetArtifact` and mounts it read-only under `/in/...` in
      a per-run `monty.VirtualFS` (`//libs/go/monty/vfs.go`), deduplicating
-     path collisions with the artifact UUID.
+     path collisions with the artifact UUID. When the version-gated
+     `ContextRefsVersion` is set, it also resolves each UUID in
+     `input_context_ids` through `session.ContextStore` and mounts the
+     record payload read-only at `/in/context/<id>`.
   3. Checks out a pooled Monty subprocess (`WHAGENT_MONTY_BIN`, bounded by
      `WHAGENT_MONTY_MAX_MEMORY_BYTES`, `WHAGENT_MONTY_MAX_FEED_DURATION`,
      and `WHAGENT_MONTY_MAX_SUSPENSIONS`) and executes the snippet. All

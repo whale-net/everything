@@ -32,6 +32,13 @@ var runPythonDefinition = llm.ToolDefinition{
 					"type": "string",
 				},
 			},
+			"input_context_ids": map[string]any{
+				"type":        "array",
+				"description": "Optional list of immutable context record UUIDs to mount read-only under /in/context/<id>.",
+				"items": map[string]any{
+					"type": "string",
+				},
+			},
 		},
 		"required": []string{"code"},
 	},

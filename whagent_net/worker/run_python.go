@@ -54,6 +54,13 @@ type RunPythonInput struct {
 	CallIndex        int
 	Code             string
 	InputArtifactIDs []uuid.UUID
+	// InputContextIDs names immutable context records mounted read-only
+	// under /in/context/<id> when ContextRefsVersion >= 1.
+	InputContextIDs []uuid.UUID
+	// ContextRefsVersion gates resolving input_context_ids against
+	// Activities.ContextStore (NFR1); zero and negative preserve the
+	// pre-change behavior of ignoring context references.
+	ContextRefsVersion int
 	// IdempotencyKey is the deterministic LB4 key derived from
 	// (session_id, turn, call_index) so activity retries are safe.
 	IdempotencyKey string
@@ -205,16 +212,18 @@ func (a *Activities) RunPython(ctx context.Context, in RunPythonInput) (RunPytho
 
 	code := in.Code
 	inputArtifactIDs := in.InputArtifactIDs
+	inputContextIDs := in.InputContextIDs
 	if in.CallID != "" && code == "" && in.RawArguments != "" {
-		decodedCode, decodedIDs, err := decodeRunPythonCallArgs(in.RawArguments)
+		decoded, err := decodeRunPythonCallArgs(in.RawArguments)
 		if err != nil {
 			return commitResult(RunPythonResult{
 				IsError: true,
 				Error:   fmt.Sprintf("run_python: %s", err),
 			})
 		}
-		code = decodedCode
-		inputArtifactIDs = decodedIDs
+		code = decoded.Code
+		inputArtifactIDs = decoded.ArtifactIDs
+		inputContextIDs = decoded.ContextIDs
 	} else if in.CallID != "" && code == "" {
 		return commitResult(RunPythonResult{
 			IsError: true,
@@ -269,6 +278,42 @@ func (a *Activities) RunPython(ctx context.Context, in RunPythonInput) (RunPytho
 		}
 		vpath := inputVirtualPath(ref, seen)
 		inputs[vpath] = data
+	}
+
+	// Mount referenced immutable context record payloads read-only. Pre-v1
+	// workflows never set ContextRefsVersion, so replay ignores the field.
+	if in.ContextRefsVersion >= 1 && len(inputContextIDs) > 0 {
+		if a.ContextStore == nil {
+			return commitResult(RunPythonResult{
+				IsError: true,
+				Error:   "run_python: context store is not configured",
+			})
+		}
+		records, err := a.ContextStore.GetRecordsByIDs(ctx, in.SessionID, inputContextIDs)
+		if err != nil {
+			var notFound *session.ErrContextNotFound
+			if errors.As(err, &notFound) {
+				missing := make([]string, len(notFound.MissingIDs))
+				for i, id := range notFound.MissingIDs {
+					missing[i] = id.String()
+				}
+				res := RunPythonResult{
+					IsError: true,
+					Error:   fmt.Sprintf("input context record(s) %s not found in session", strings.Join(missing, ", ")),
+				}
+				recorded, recErr := recordRunPythonOutcome(ctx, ledger, idempKey, res)
+				if recErr != nil {
+					return RunPythonResult{}, recErr
+				}
+				return commitResult(recorded)
+			}
+			return RunPythonResult{}, fmt.Errorf("run_python: load input context records: %w", err)
+		}
+		for _, rec := range records {
+			vpath := contextRecordVirtualPath(rec.ID)
+			seen[vpath] = struct{}{}
+			inputs[vpath] = rec.Payload
+		}
 	}
 
 	maxSubcalls, err := montyMaxSubcallsFromEnv()
@@ -366,39 +411,82 @@ func (a *Activities) commitRunPythonToolResult(ctx context.Context, in RunPython
 	return nil
 }
 
-func decodeRunPythonCallArgs(raw string) (string, []uuid.UUID, error) {
+// runPythonCallArgs is the decoded compact-reference argument shape for a
+// run_python tool call.
+type runPythonCallArgs struct {
+	Code        string
+	ArtifactIDs []uuid.UUID
+	ContextIDs  []uuid.UUID
+}
+
+func decodeRunPythonCallArgs(raw string) (runPythonCallArgs, error) {
 	args, err := tools.DecodeArguments(raw)
 	if err != nil {
-		return "", nil, fmt.Errorf("malformed arguments: %v", err)
+		return runPythonCallArgs{}, fmt.Errorf("malformed arguments: %v", err)
+	}
+	keys := make([]string, 0, len(args))
+	for key := range args {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "code", "input_artifact_ids", "input_context_ids":
+		default:
+			return runPythonCallArgs{}, fmt.Errorf("unknown argument %q: inline payload arguments are not accepted", key)
+		}
 	}
 	rawCode, ok := args["code"]
 	if !ok {
-		return "", nil, fmt.Errorf("missing required argument %q", "code")
+		return runPythonCallArgs{}, fmt.Errorf("missing required argument %q", "code")
 	}
 	code, ok := rawCode.(string)
 	if !ok || code == "" {
-		return "", nil, fmt.Errorf("argument %q must be a non-empty string", "code")
+		return runPythonCallArgs{}, fmt.Errorf("argument %q must be a non-empty string", "code")
 	}
-	var ids []uuid.UUID
-	if rawIDs, present := args["input_artifact_ids"]; present && rawIDs != nil {
-		list, ok := rawIDs.([]any)
+	artifactIDs, err := decodeRunPythonUUIDList(args, "input_artifact_ids", "artifact")
+	if err != nil {
+		return runPythonCallArgs{}, err
+	}
+	contextIDs, err := decodeRunPythonUUIDList(args, "input_context_ids", "context")
+	if err != nil {
+		return runPythonCallArgs{}, err
+	}
+	return runPythonCallArgs{
+		Code:        code,
+		ArtifactIDs: artifactIDs,
+		ContextIDs:  contextIDs,
+	}, nil
+}
+
+func decodeRunPythonUUIDList(args map[string]any, field, label string) ([]uuid.UUID, error) {
+	rawIDs, present := args[field]
+	if !present || rawIDs == nil {
+		return nil, nil
+	}
+	list, ok := rawIDs.([]any)
+	if !ok {
+		return nil, fmt.Errorf("argument %q must be an array of UUID strings", field)
+	}
+	ids := make([]uuid.UUID, 0, len(list))
+	for _, item := range list {
+		s, ok := item.(string)
 		if !ok {
-			return "", nil, fmt.Errorf("argument %q must be an array of UUID strings", "input_artifact_ids")
+			return nil, fmt.Errorf("argument %q entries must be UUID strings", field)
 		}
-		ids = make([]uuid.UUID, 0, len(list))
-		for _, item := range list {
-			s, ok := item.(string)
-			if !ok {
-				return "", nil, fmt.Errorf("argument %q entries must be UUID strings", "input_artifact_ids")
-			}
-			id, err := uuid.Parse(s)
-			if err != nil {
-				return "", nil, fmt.Errorf("invalid artifact UUID %q: %v", s, err)
-			}
-			ids = append(ids, id)
+		id, err := uuid.Parse(s)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s UUID %q: %v", label, s, err)
 		}
+		ids = append(ids, id)
 	}
-	return code, ids, nil
+	return ids, nil
+}
+
+// contextRecordVirtualPath is the read-only sandbox path an input context
+// record is mounted at.
+func contextRecordVirtualPath(id uuid.UUID) string {
+	return path.Join(monty.DefaultInputMount, "context", id.String())
 }
 
 func formatRunPythonToolResult(res RunPythonResult) string {

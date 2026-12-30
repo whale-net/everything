@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -251,6 +252,107 @@ func TestInputVirtualPath(t *testing.T) {
 	assert.Equal(t, "/in/"+id3.String(), inputVirtualPath(session.ArtifactRef{ID: id3, VirtualPath: ""}, seen))
 	id4 := uuid.New()
 	assert.Equal(t, "/in/etc/passwd", inputVirtualPath(session.ArtifactRef{ID: id4, VirtualPath: "../../etc/passwd"}, seen))
+}
+
+func TestDecodeRunPythonCallArgs_ContextIDs(t *testing.T) {
+	artifactID := uuid.New()
+	contextID := uuid.New()
+
+	args, err := decodeRunPythonCallArgs(fmt.Sprintf(
+		`{"code":"read()","input_artifact_ids":["%s"],"input_context_ids":["%s"]}`,
+		artifactID, contextID))
+	require.NoError(t, err)
+	assert.Equal(t, "read()", args.Code)
+	assert.Equal(t, []uuid.UUID{artifactID}, args.ArtifactIDs)
+	assert.Equal(t, []uuid.UUID{contextID}, args.ContextIDs)
+
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"context ids not array", `{"code":"1","input_context_ids":"nope"}`, "array of UUID strings"},
+		{"context id entry not string", `{"code":"1","input_context_ids":[7]}`, "UUID strings"},
+		{"invalid context uuid", `{"code":"1","input_context_ids":["not-a-uuid"]}`, "invalid context UUID"},
+		{"duplicated raw payload field", `{"code":"1","input_data":"raw bytes"}`, "unknown argument \"input_data\""},
+		{"legacy alias rejected", `{"code":"1","context_ids":["x"]}`, "unknown argument \"context_ids\""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := decodeRunPythonCallArgs(tc.raw)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+func TestContextRecordVirtualPath(t *testing.T) {
+	id := uuid.New()
+	assert.Equal(t, "/in/context/"+id.String(), contextRecordVirtualPath(id))
+}
+
+// TestExecuteInMonty_MountsContextRecordsReadOnly proves a context record
+// payload is readable at /in/context/<id> and that the sandbox cannot write
+// back to that mount.
+func TestExecuteInMonty_MountsContextRecordsReadOnly(t *testing.T) {
+	id := uuid.New()
+	vpath := contextRecordVirtualPath(id)
+	payload := "context record bytes"
+
+	valArena, valRoots := mustArena(t, "done")
+	conn := &fakeMontyConn{events: []*pb.ChildEvent{
+		okEvent(),
+		{Kind: &pb.ChildEvent_OsCall{OsCall: &pb.OsCall{
+			CallId: 1,
+			Call:   &pb.OsCall_ReadText{ReadText: vpath},
+		}}},
+		{Kind: &pb.ChildEvent_OsCall{OsCall: &pb.OsCall{
+			CallId: 2,
+			Call: &pb.OsCall_WriteText{WriteText: &pb.OsCall_TextWrite{
+				Path: vpath,
+				Data: "mutated",
+			}},
+		}}},
+		{Kind: &pb.ChildEvent_Complete{Complete: &pb.Complete{
+			Value:  valRoots[0],
+			Values: valArena,
+		}}},
+	}}
+	pool, err := monty.NewPool(monty.Config{
+		NewConn: func(context.Context, *monty.Config) (monty.Conn, error) { return conn, nil },
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = pool.Close() })
+
+	execRes, err := executeInMonty(context.Background(), pool, "read()", map[string][]byte{
+		vpath: []byte(payload),
+	}, nil)
+	require.NoError(t, err)
+	assert.False(t, execRes.result.IsError)
+
+	var readResume, writeResume *pb.ResumeCall
+	for _, req := range conn.reqs {
+		rc := req.GetResumeCall()
+		if rc == nil {
+			continue
+		}
+		switch rc.GetCallId() {
+		case 1:
+			readResume = rc
+		case 2:
+			writeResume = rc
+		}
+	}
+	require.NotNil(t, readResume)
+	require.NotNil(t, writeResume)
+
+	got, err := monty.DecodeArena(readResume.GetValues(), []uint32{readResume.GetResult().GetReturnValue()})
+	require.NoError(t, err)
+	assert.Equal(t, []any{payload}, got)
+
+	writeErr := writeResume.GetResult().GetError()
+	require.NotNil(t, writeErr, "writes to the input mount must fail")
+	assert.Contains(t, writeErr.GetMessage(), monty.ErrReadOnly.Error())
 }
 
 func TestFormatMontyValueAndTruncateAndContentType(t *testing.T) {

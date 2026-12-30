@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/whale-net/everything/whagent_net/llm"
 	"github.com/whale-net/everything/whagent_net/session"
@@ -107,6 +108,7 @@ func TestSessionWorkflow_CodeExecutionEnabled_RunPythonExecutesActivityRunPython
 	assert.Equal(t, 0, lastRunIn.CallIndex)
 	assert.Equal(t, "call-rp-1", lastRunIn.CallID)
 	assert.Equal(t, `{"code":"print(1)","input_artifact_ids":[]}`, lastRunIn.RawArguments)
+	assert.Equal(t, 1, lastRunIn.ContextRefsVersion)
 
 	require.NotEmpty(t, listIns)
 	for _, in := range listIns {
@@ -116,6 +118,89 @@ func TestSessionWorkflow_CodeExecutionEnabled_RunPythonExecutesActivityRunPython
 	for _, in := range callIns {
 		assert.True(t, in.CodeExecution)
 		assert.Equal(t, session.ToolResultOffloadModeAlways, in.ToolResultOffloadMode)
+	}
+}
+
+// TestSessionWorkflow_RunPythonContextRefsVersionGated proves the replay
+// gate: a current workflow passes ContextRefsVersion=1 on RunPythonInput,
+// while a pre-v1 replay (GetVersion returning DefaultVersion) leaves it at
+// zero so input_context_ids stays ignored.
+func TestSessionWorkflow_RunPythonContextRefsVersionGated(t *testing.T) {
+	cases := []struct {
+		name     string
+		mockOld  bool
+		wantVers int
+	}{
+		{name: "current workflow passes refs", wantVers: 1},
+		{name: "pre-v1 replay stays unversioned", mockOld: true, wantVers: 0},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := testsuite.WorkflowTestSuite{}
+			env := ts.NewTestWorkflowEnvironment()
+			if tc.mockOld {
+				env.OnGetVersion(runPythonContextRefsChangeID, workflow.DefaultVersion, workflow.Version(1)).
+					Return(workflow.DefaultVersion)
+			}
+
+			tracker := &statusTracker{}
+			rec := &callRecorder{}
+			def := session.AgentDefinition{
+				MaxTurns:          100,
+				MaxCostUSD:        100,
+				MaxToolIterations: 100,
+				CodeExecution:     true,
+			}
+			wireCapTestActivities(env, def, tracker, rec)
+			env.OnActivity(ActivitySumCost, mock.Anything, mock.Anything).
+				Return(SumCostResult{CostUSD: 0}, nil)
+			env.OnActivity(ActivityListToolDefinitions, mock.Anything, mock.Anything).
+				Return(ListToolDefinitionsResult{}, nil)
+
+			seqFn, _ := sequencedCallModel([]llm.Response{
+				{
+					Message: llm.Message{Role: llm.RoleAssistant},
+					ToolCalls: []llm.ToolCall{{
+						ID:        "call-rp-ctx",
+						Name:      tools.RunPythonName,
+						Arguments: `{"code":"read()","input_context_ids":[]}`,
+					}},
+				},
+				{Message: llm.Message{Role: llm.RoleAssistant, Content: "done"}},
+			})
+			env.OnActivity(ActivityCallModel, mock.Anything, mock.Anything).Return(seqFn)
+
+			var mu sync.Mutex
+			var runIns []RunPythonInput
+			env.OnActivity(ActivityRunPython, mock.Anything, mock.Anything).
+				Return(RunPythonResult{Stdout: "ok\n"}, nil).
+				Run(func(args mock.Arguments) {
+					mu.Lock()
+					defer mu.Unlock()
+					runIns = append(runIns, args.Get(1).(RunPythonInput))
+				})
+			env.OnActivity(ActivityDispatchTool, mock.Anything, mock.Anything).
+				Return(DispatchToolResult{}, nil)
+			env.OnActivity(ActivityCommitToolLoopIteration, mock.Anything, mock.Anything).
+				Return(CommitToolLoopIterationResult{}, nil)
+
+			env.RegisterDelayedCallback(func() {
+				env.SignalWorkflow(SignalSendTurn, SendTurnSignal{Input: "run python"})
+			}, time.Second)
+			env.RegisterDelayedCallback(func() {
+				env.SignalWorkflow(SignalStop, struct{}{})
+			}, 2*time.Second)
+
+			env.ExecuteWorkflow(SessionWorkflow, SessionWorkflowInput{SessionID: testSessionID()})
+			require.True(t, env.IsWorkflowCompleted())
+			require.NoError(t, env.GetWorkflowError())
+
+			mu.Lock()
+			defer mu.Unlock()
+			require.Len(t, runIns, 1)
+			assert.Equal(t, tc.wantVers, runIns[0].ContextRefsVersion)
+		})
 	}
 }
 
@@ -443,15 +528,17 @@ func TestDecodeRunPythonCallArgs(t *testing.T) {
 	id1 := uuid.New()
 	id2 := uuid.New()
 
-	code, ids, err := decodeRunPythonCallArgs(fmt.Sprintf(`{"code":"print(1)","input_artifact_ids":["%s","%s"]}`, id1, id2))
+	args, err := decodeRunPythonCallArgs(fmt.Sprintf(`{"code":"print(1)","input_artifact_ids":["%s","%s"]}`, id1, id2))
 	require.NoError(t, err)
-	assert.Equal(t, "print(1)", code)
-	assert.Equal(t, []uuid.UUID{id1, id2}, ids)
+	assert.Equal(t, "print(1)", args.Code)
+	assert.Equal(t, []uuid.UUID{id1, id2}, args.ArtifactIDs)
+	assert.Nil(t, args.ContextIDs)
 
-	code, ids, err = decodeRunPythonCallArgs(`{"code":"1+1"}`)
+	args, err = decodeRunPythonCallArgs(`{"code":"1+1"}`)
 	require.NoError(t, err)
-	assert.Equal(t, "1+1", code)
-	assert.Nil(t, ids)
+	assert.Equal(t, "1+1", args.Code)
+	assert.Nil(t, args.ArtifactIDs)
+	assert.Nil(t, args.ContextIDs)
 
 	cases := []struct {
 		name string
@@ -468,7 +555,7 @@ func TestDecodeRunPythonCallArgs(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := decodeRunPythonCallArgs(tc.raw)
+			_, err := decodeRunPythonCallArgs(tc.raw)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
 		})
