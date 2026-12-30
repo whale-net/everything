@@ -64,6 +64,7 @@ go_test(
         "idle_sweep_test.go",
         "idle_resolve_test.go",
         "idle_test.go",
+        "offload_test.go",
         "pinned_caps_test.go",
         "replay_test.go",
         "workflow_caps_test.go",

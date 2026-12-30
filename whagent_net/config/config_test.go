@@ -509,3 +509,33 @@ func TestLoadAgentsYAML_IdleTimeoutDecodes(t *testing.T) {
 	require.Len(t, agents, 1)
 	assert.Equal(t, "24h", agents[0].IdleTimeout)
 }
+
+func TestAgentDefinitionConfig_ToolResultOffloadMode_Decodes(t *testing.T) {
+	var agent AgentDefinitionConfig
+	require.NoError(t, yaml.Unmarshal([]byte(`
+agent_id: offload-agent
+tool_result_offload_mode: always
+`), &agent))
+	assert.Equal(t, "always", agent.ToolResultOffloadMode)
+}
+
+func TestValidate_ToolResultOffloadMode_AcceptsValidValues(t *testing.T) {
+	for _, mode := range []string{"", "off", "threshold", "always"} {
+		agent := validAgent()
+		agent.ToolResultOffloadMode = mode
+		assert.NoError(t, Validate(nil, []AgentDefinitionConfig{agent}), "tool_result_offload_mode %q should be accepted", mode)
+	}
+}
+
+func TestValidate_ToolResultOffloadMode_RejectsUnknownValue(t *testing.T) {
+	for _, mode := range []string{"never", "ALWAYS", "auto"} {
+		agent := validAgent()
+		agent.AgentID = "bad-offload-agent"
+		agent.ToolResultOffloadMode = mode
+
+		err := Validate(nil, []AgentDefinitionConfig{agent})
+		require.Error(t, err, "tool_result_offload_mode %q should be rejected", mode)
+		assert.Contains(t, err.Error(), "bad-offload-agent")
+		assert.Contains(t, err.Error(), mode)
+	}
+}
