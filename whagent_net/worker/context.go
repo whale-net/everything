@@ -642,12 +642,16 @@ func marshalToolCallPayload(call llm.ToolCall) (json.RawMessage, error) {
 // marshalToolResultPayload converts a tools.Result into the JSON payload
 // DispatchTool commits for its tool_result transcript event.
 func marshalToolResultPayload(result tools.Result) (json.RawMessage, error) {
+	artifacts := result.Artifacts
+	if len(artifacts) == 0 && result.Artifact != nil {
+		artifacts = []tools.ToolResultArtifactRef{*result.Artifact}
+	}
 	raw, err := json.Marshal(toolResultEventPayload{
 		ToolCallID: result.ToolCallID,
 		Name:       result.Name,
 		Content:    result.Content,
 		IsError:    result.IsError,
-		Artifact:   result.Artifact,
+		Artifacts:  artifacts,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("marshal tool result payload: %w", err)

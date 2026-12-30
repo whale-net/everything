@@ -308,11 +308,11 @@ func TestM11_E2E_OffloadRunPythonAndReferenceOnlyWorkflowHistory(t *testing.T) {
 					if err := json.Unmarshal(ev.Payload, &payload); err != nil {
 						return CallModelResult{}, err
 					}
-					require.NotNil(t, payload.Artifact, "oversized tool result must carry an artifact ref")
-					id, err := uuid.Parse(payload.Artifact.ArtifactID)
+					require.Len(t, payload.Artifacts, 1, "oversized tool result must carry an artifact ref")
+					id, err := uuid.Parse(payload.Artifacts[0].ArtifactID)
 					require.NoError(t, err)
 					inputArtifactID = id
-					assert.Equal(t, expectedInPath, payload.Artifact.VirtualPath)
+					assert.Equal(t, expectedInPath, payload.Artifacts[0].VirtualPath)
 					assert.NotContains(t, payload.Content, inputSentinel, "transcript preview must not inline raw body")
 				}
 			}

@@ -31,7 +31,7 @@ func TestParseToolResultOffloadBytes(t *testing.T) {
 }
 
 func TestMarshalToolResultPayload_ArtifactRef(t *testing.T) {
-	t.Run("omits artifact when nil", func(t *testing.T) {
+	t.Run("omits artifacts when none", func(t *testing.T) {
 		raw, err := marshalToolResultPayload(tools.Result{
 			ToolCallID: "call-1",
 			Name:       "read_probe",
@@ -43,9 +43,11 @@ func TestMarshalToolResultPayload_ArtifactRef(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &m))
 		_, hasArtifact := m["artifact"]
 		assert.False(t, hasArtifact)
+		_, hasArtifacts := m["artifacts"]
+		assert.False(t, hasArtifacts)
 	})
 
-	t.Run("includes artifact metadata when present", func(t *testing.T) {
+	t.Run("normalizes legacy artifact metadata into plural artifacts", func(t *testing.T) {
 		raw, err := marshalToolResultPayload(tools.Result{
 			ToolCallID: "call-2",
 			Name:       "read_probe",
@@ -59,12 +61,17 @@ func TestMarshalToolResultPayload_ArtifactRef(t *testing.T) {
 		})
 		require.NoError(t, err)
 
+		var m map[string]any
+		require.NoError(t, json.Unmarshal(raw, &m))
+		_, hasArtifact := m["artifact"]
+		assert.False(t, hasArtifact, "new writes must never emit the legacy singular field")
+
 		var payload toolResultEventPayload
 		require.NoError(t, json.Unmarshal(raw, &payload))
-		require.NotNil(t, payload.Artifact)
-		assert.Equal(t, "11111111-1111-1111-1111-111111111111", payload.Artifact.ArtifactID)
-		assert.Equal(t, "/in/tool_results/t1_c0_read_probe.json", payload.Artifact.VirtualPath)
-		assert.Equal(t, int64(25000), payload.Artifact.SizeBytes)
-		assert.Equal(t, "application/json", payload.Artifact.ContentType)
+		require.Len(t, payload.Artifacts, 1)
+		assert.Equal(t, "11111111-1111-1111-1111-111111111111", payload.Artifacts[0].ArtifactID)
+		assert.Equal(t, "/in/tool_results/t1_c0_read_probe.json", payload.Artifacts[0].VirtualPath)
+		assert.Equal(t, int64(25000), payload.Artifacts[0].SizeBytes)
+		assert.Equal(t, "application/json", payload.Artifacts[0].ContentType)
 	})
 }
