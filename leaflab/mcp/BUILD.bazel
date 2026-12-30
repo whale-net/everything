@@ -22,6 +22,7 @@ go_library(
         "//libs/go/grpcclient",
         "//libs/go/logging",
         "//libs/go/mcpobs",
+        "@com_github_google_uuid//:uuid",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_protobuf//types/known/timestamppb",
@@ -39,6 +40,7 @@ go_test(
     size = "small",
     srcs = [
         "auth_test.go",
+        "change_access_test.go",
         "readonly_integration_test.go",
         "server_test.go",
         "stateless_test.go",

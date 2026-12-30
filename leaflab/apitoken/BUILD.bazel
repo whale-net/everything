@@ -4,12 +4,15 @@ go_library(
     name = "apitoken",
     srcs = [
         "apitoken.go",
+        "changeaccess.go",
         "header.go",
     ],
     importpath = "github.com/whale-net/everything/leaflab/apitoken",
     visibility = ["//leaflab:__subpackages__"],
     deps = [
         "//libs/go/auth",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
         "@com_github_jackc_pgx_v5//pgxpool",
     ],
 )

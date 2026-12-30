@@ -28,8 +28,7 @@ const (
 	OriginSignIn    = auth.OriginSignIn
 	OriginNamed     = auth.OriginNamed
 	OriginSelfServe = auth.OriginSelfServe
-	// OriginTokensPage marks a token the user minted on the UI's /tokens page,
-	// the only origin allowed to call leaflab-api's changing methods.
+	// OriginTokensPage marks a token the user minted on the UI's /tokens page.
 	OriginTokensPage = "tokens_page"
 )
 
@@ -76,14 +75,16 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
-// MintTokensPage mints a named token with OriginTokensPage. If the origin
-// cannot be recorded, the token is revoked and never returned.
-func (s *Store) MintTokensPage(ctx context.Context, identity, name string) (string, auth.Credential, error) {
+// MintTokensPage mints a named token with OriginTokensPage, with change access
+// only when the owner asked for it. If that cannot be recorded, the token is
+// revoked and never returned.
+func (s *Store) MintTokensPage(ctx context.Context, identity, name string, changeAccess bool) (string, auth.Credential, error) {
 	raw, cred, err := s.MintNamed(ctx, identity, name)
 	if err != nil {
 		return "", auth.Credential{}, err
 	}
-	_, err = s.pool.Exec(ctx, "UPDATE "+TableName+" SET origin = $1 WHERE id = $2", OriginTokensPage, cred.ID)
+	_, err = s.pool.Exec(ctx, "UPDATE "+TableName+" SET origin = $1, change_access = $2 WHERE id = $3",
+		OriginTokensPage, changeAccess, cred.ID)
 	if err != nil {
 		return "", auth.Credential{}, errors.Join(err, s.Revoke(context.WithoutCancel(ctx), cred.ID, identity))
 	}

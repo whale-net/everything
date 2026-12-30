@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+
+	"github.com/google/uuid"
 
 	"github.com/whale-net/everything/leaflab/apitoken"
 	"github.com/whale-net/everything/libs/go/auth"
@@ -16,6 +19,14 @@ type CallerIdentity struct {
 	Identity     string
 	CredentialID string
 	Origin       string
+	// HasChangeAccess is false for a read-only credential, which must not
+	// change anything.
+	HasChangeAccess bool
+}
+
+// changeAccessReader is satisfied by *apitoken.Store.
+type changeAccessReader interface {
+	HasChangeAccess(ctx context.Context, id uuid.UUID) (bool, error)
 }
 
 // TokenVerifier verifies a raw bearer token and enforces credential origin.
@@ -43,10 +54,18 @@ func (v *StoreTokenVerifier) Verify(ctx context.Context, rawToken string) (Calle
 	if err != nil {
 		return CallerIdentity{}, err
 	}
+	// A store that cannot report change access leaves the caller read-only.
+	var changeAccess bool
+	if reader, ok := v.store.(changeAccessReader); ok {
+		if changeAccess, err = reader.HasChangeAccess(ctx, cred.ID); err != nil {
+			return CallerIdentity{}, fmt.Errorf("read change access: %w", err)
+		}
+	}
 	return CallerIdentity{
-		Identity:     identity,
-		CredentialID: cred.ID.String(),
-		Origin:       cred.Origin,
+		Identity:        identity,
+		CredentialID:    cred.ID.String(),
+		Origin:          cred.Origin,
+		HasChangeAccess: changeAccess,
 	}, nil
 }
 
