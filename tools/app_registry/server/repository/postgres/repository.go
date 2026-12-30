@@ -49,12 +49,13 @@ func (r *Registry) Idempotency() repository.IdempotencyRepository { return &idem
 func (r *Registry) Environments() repository.EnvironmentRepository {
 	return &environmentRepo{ex: r.ex}
 }
-func (r *Registry) Promotions() repository.PromotionRepository { return &promotionRepo{ex: r.ex} }
-func (r *Registry) Writeback() repository.WritebackRepository  { return &writebackRepo{ex: r.ex} }
+func (r *Registry) Promotions() repository.PromotionRepository   { return &promotionRepo{ex: r.ex} }
+func (r *Registry) Writeback() repository.WritebackRepository    { return &writebackRepo{ex: r.ex} }
 func (r *Registry) ReleaseRuns() repository.ReleaseRunRepository { return &releaseRunRepo{ex: r.ex} }
 func (r *Registry) AppBuildLogs() repository.AppBuildLogRepository {
 	return &appBuildLogRepo{ex: r.ex}
 }
+func (r *Registry) Archives() repository.ArchiveRepository { return &archiveRepo{ex: r.ex} }
 
 // WithTx runs fn inside a single Postgres transaction, committing iff fn
 // returns nil and rolling back otherwise. This is the atomicity boundary
