@@ -46,6 +46,57 @@ func TestPushIdentifiedSensors_RenameAndRewireOneSensor(t *testing.T) {
 	assertWired(t, b.lastSent()["canopy"], 0x45)
 }
 
+func TestPushIdentifiedSensors_MovesBehindAMuxWithSettings(t *testing.T) {
+	b := newSubmitBoard(t)
+	id := b.chipSensor("air", "temperature", "SHT3x", 0x44)
+	b.acceptedConfig()
+	off := false
+
+	require.NoError(t, b.pushIdentified(&pb.IdentifiedSensor{SensorId: id, Config: &configpb.SensorConfig{
+		I2CAddress: 0x44, MuxPath: []*configpb.MuxHop{{MuxAddress: 0x70, MuxChannel: 2}},
+		Enabled: &off, PollIntervalMs: 5000}}))
+
+	sent := b.lastSent()
+	require.Len(t, sent, 2)
+	assertWired(t, sent["air"], 0x44, 0x70, 2)
+	require.NotNil(t, sent["air"].Enabled)
+	assert.False(t, sent["air"].GetEnabled())
+	assert.Equal(t, uint32(5000), sent["air"].GetPollIntervalMs())
+}
+
+func TestPushIdentifiedSensors_UnchangedValuesWantNothing(t *testing.T) {
+	b := newSubmitBoard(t)
+	id := b.chipSensor("air", "temperature", "SHT3x", 0x44)
+	b.acceptedConfig()
+	on := true
+
+	require.NoError(t, b.pushIdentified(&pb.IdentifiedSensor{SensorId: id,
+		Config: &configpb.SensorConfig{Name: "air", I2CAddress: 0x44, Enabled: &on}}))
+
+	assert.Zero(t, b.count("sensor_desired_change"))
+	assertWired(t, b.lastSent()["air"], 0x44)
+}
+
+func TestPushIdentifiedSensors_SensorsEntryAppliesOnTop(t *testing.T) {
+	b := newSubmitBoard(t)
+	id := b.chipSensor("air", "temperature", "SHT3x", 0x44)
+	b.acceptedConfig()
+
+	_, err := b.srv.PushDeviceConfig(b.ctx, &pb.PushDeviceConfigRequest{
+		DeviceId: ownerPushDevice,
+		IdentifiedSensors: []*pb.IdentifiedSensor{{SensorId: id,
+			Config: &configpb.SensorConfig{Name: "canopy", I2CAddress: 0x45}}},
+		Sensors: []*configpb.SensorConfig{{Name: "canopy", SensorType: refusalTemp,
+			I2CAddress: 0x45, PollIntervalMs: 7000}},
+	})
+	require.NoError(t, err)
+
+	sent := b.lastSent()
+	require.Len(t, sent, 2, "no second sensor")
+	assertWired(t, sent["canopy"], 0x45)
+	assert.Equal(t, uint32(7000), sent["canopy"].GetPollIntervalMs())
+}
+
 func TestPushIdentifiedSensors_Refusals(t *testing.T) {
 	b := newSubmitBoard(t)
 	id := b.chipSensor("air", "temperature", "SHT3x", 0x44)
@@ -60,11 +111,17 @@ func TestPushIdentifiedSensors_Refusals(t *testing.T) {
 		entries []*pb.IdentifiedSensor
 		reason  RefusalReason
 	}{
-		"unknown sensor": {[]*pb.IdentifiedSensor{named(id+1000, rename)}, RefusalSensorLeftOut},
-		"twice":          {[]*pb.IdentifiedSensor{named(id, rename), named(id, rename)}, RefusalInvalidArgument},
-		"no config":      {[]*pb.IdentifiedSensor{named(id, nil)}, RefusalInvalidArgument},
-		"held name":      {[]*pb.IdentifiedSensor{named(id, &configpb.SensorConfig{Name: "light"})}, RefusalNameHeld},
-		"held hardware":  {[]*pb.IdentifiedSensor{named(id, &configpb.SensorConfig{I2CAddress: 0x23})}, RefusalHardwareHeld},
+		"unknown sensor":    {[]*pb.IdentifiedSensor{named(id+1000, rename)}, RefusalSensorLeftOut},
+		"twice":             {[]*pb.IdentifiedSensor{named(id, rename), named(id, rename)}, RefusalInvalidArgument},
+		"no config":         {[]*pb.IdentifiedSensor{named(id, nil)}, RefusalInvalidArgument},
+		"held name":         {[]*pb.IdentifiedSensor{named(id, &configpb.SensorConfig{Name: "light"})}, RefusalNameHeld},
+		"held hardware":     {[]*pb.IdentifiedSensor{named(id, &configpb.SensorConfig{I2CAddress: 0x23})}, RefusalHardwareHeld},
+		"other measurement": {[]*pb.IdentifiedSensor{named(id, &configpb.SensorConfig{SensorType: submitHumidity})}, RefusalInvalidArgument},
+		"blank name":        {[]*pb.IdentifiedSensor{named(id, &configpb.SensorConfig{Name: " "})}, RefusalNameInvalid},
+		"mux without address": {[]*pb.IdentifiedSensor{named(id, &configpb.SensorConfig{
+			MuxPath: []*configpb.MuxHop{{MuxAddress: 0x70}}})}, RefusalInvalidArgument},
+		"cascaded mux": {[]*pb.IdentifiedSensor{named(id, &configpb.SensorConfig{I2CAddress: 0x44,
+			MuxPath: []*configpb.MuxHop{{MuxAddress: 0x70}, {MuxAddress: 0x71}}})}, RefusalCascadedMux},
 	} {
 		err := b.pushIdentified(c.entries...)
 		assert.Equal(t, string(c.reason), refusalReasonOf(err), "%s: %v", name, err)
