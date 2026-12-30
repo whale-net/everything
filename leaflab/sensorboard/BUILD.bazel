@@ -156,7 +156,11 @@ py_test(
     name = "provision_test",
     srcs = ["provision_test.py"],
     main = "provision_test.py",
-    data = ["provision.py"],
+    data = [
+        "CLAUDE.md",
+        "README.md",
+        "provision.py",
+    ],
 )
 
 py_test(

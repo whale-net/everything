@@ -1,8 +1,11 @@
 """Host test: provisioning changes one setting and leaves the rest of NVS intact."""
 
+import contextlib
 import importlib.util
+import io
 import os
 import struct
+import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -92,6 +95,74 @@ class ProvisionTest(unittest.TestCase):
     def test_never_addresses_identity(self):
         src = open(os.path.join(HERE, "provision.py")).read()
         self.assertNotIn("0x3D0000", src.upper().replace("0X3D0000", "0x3D0000"))
+
+
+class ProvisionOptionalOverridesTest(unittest.TestCase):
+    def _run_main(self, argv):
+        seen = {}
+        orig = (prov._read_nvs, prov.flash_nvs, prov.apply_changes)
+        prov._read_nvs = lambda esptool, port: b"\xff" * prov._PARTITION_SIZE
+        prov.flash_nvs = lambda *a, **k: None
+
+        def record_changes(img, changes):
+            seen.update(changes)
+            return orig[2](img, changes)
+
+        prov.apply_changes = record_changes
+        old_argv = sys.argv
+        try:
+            sys.argv = ["provision.py"] + argv
+            with contextlib.redirect_stdout(io.StringIO()):
+                prov.main()
+        finally:
+            sys.argv = old_argv
+            prov._read_nvs, prov.flash_nvs, prov.apply_changes = orig
+        return seen
+
+    def test_minimal_flow_needs_only_wifi_and_enrol_code(self):
+        changes = self._run_main([
+            "/dev/ttyUSB0", "--wifi-ssid", "MySSID", "--wifi-pass", "MyPass",
+            "--enrol-code", "ABC123", "--esptool", "esptool",
+        ])
+        self.assertEqual(changes, {
+            "wifi_ssid": "MySSID", "wifi_pass": "MyPass", "enrol_code": "ABC123",
+        })
+
+    def test_api_host_and_broker_keys_are_optional_overrides(self):
+        changes = self._run_main([
+            "/dev/ttyUSB0", "--wifi-ssid", "MySSID", "--wifi-pass", "MyPass",
+            "--enrol-code", "ABC123", "--api-host", "dev.example",
+            "mqtt_host=h", "mqtt_port=1883", "mqtt_tls=true",
+            "--esptool", "esptool",
+        ])
+        self.assertEqual(changes["api_host"], "dev.example")
+        self.assertEqual(changes["mqtt_host"], "h")
+        self.assertEqual(changes["mqtt_port"], "1883")
+        self.assertEqual(changes["mqtt_tls"], "true")
+
+    def test_help_marks_api_host_and_broker_overrides_optional(self):
+        out = io.StringIO()
+        old_argv = sys.argv
+        try:
+            sys.argv = ["provision.py", "--help"]
+            with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+                prov.main()
+        finally:
+            sys.argv = old_argv
+        help_text = out.getvalue()
+        self.assertIn("optional device-api host override", help_text)
+        self.assertIn("optional creds key=value overrides", help_text)
+        self.assertIn("minimal flow", help_text)
+
+    def test_docs_show_minimal_flow_and_build_defaults_fallback(self):
+        for name in ("README.md", "CLAUDE.md"):
+            with open(os.path.join(HERE, name), encoding="utf-8") as f:
+                text = f.read()
+            self.assertIn("--wifi-ssid", text, name)
+            self.assertIn("--enrol-code", text, name)
+            self.assertIn("optional", text.lower(), name)
+            self.assertIn("compile-time defaults", text, name)
+            self.assertIn("M7b", text, name)
 
 
 if __name__ == "__main__":
