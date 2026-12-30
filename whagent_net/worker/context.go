@@ -522,6 +522,46 @@ func withSessionContext(msgs []llm.Message, prompt, pinned *string) []llm.Messag
 	return append(head, msgs...)
 }
 
+// artifactReferenceRecordKind is the immutable ContextRecord kind whose
+// payload is one structured artifact reference (artifactReferenceRecordPayload).
+// Artifact references live in the context chain as records rather than as a
+// rebuilt RoleSystem message so the system-message prefix stays stable across
+// turns (FR11).
+const artifactReferenceRecordKind = "artifact.reference"
+
+// artifactReferenceRecordPayload is the JSON payload stored in one
+// artifact.reference context record: the structured (metadata-only) form of a
+// session artifact reference, with no inline file body.
+type artifactReferenceRecordPayload struct {
+	ArtifactID  uuid.UUID `json:"artifact_id"`
+	VirtualPath string    `json:"virtual_path"`
+	SizeBytes   int64     `json:"size_bytes"`
+	ContentType string    `json:"content_type"`
+}
+
+// buildStaticArtifactGuidance renders only the offload-mode guidance from def,
+// which depends solely on the agent definition and never on the session's
+// artifact list, so the system-message prefix it feeds is stable as artifacts
+// accumulate. Returns "" when offload mode is not "always".
+func buildStaticArtifactGuidance(def session.AgentDefinition) string {
+	return ""
+}
+
+// putArtifactReferenceRecord stores ref as one immutable artifact.reference
+// context record and returns its record ID. The record is unlinked (no parent
+// head, no explicit refs); callers link the returned ID into the session's
+// context chain.
+func putArtifactReferenceRecord(ctx context.Context, store session.ContextStore, sessionID uuid.UUID, ref session.ArtifactRef) (uuid.UUID, error) {
+	return uuid.Nil, fmt.Errorf("put artifact reference record: not implemented")
+}
+
+// resolveArtifactReferenceRecords expands the given artifact.reference record
+// IDs into their structured payloads in the order given, representing every
+// referenced artifact with no count ceiling.
+func resolveArtifactReferenceRecords(ctx context.Context, store session.ContextStore, sessionID uuid.UUID, ids []uuid.UUID) ([]artifactReferenceRecordPayload, error) {
+	return nil, fmt.Errorf("resolve artifact reference records: not implemented")
+}
+
 const maxListedSessionArtifacts = 50
 
 // buildArtifactGuidance renders metadata-only guidance about offload mode and
