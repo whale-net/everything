@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "app.go",
         "app_build_log.go",
+        "archive.go",
         "artifact.go",
         "blob.go",
         "firmware_provenance.go",

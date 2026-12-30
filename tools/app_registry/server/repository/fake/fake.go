@@ -245,6 +245,9 @@ func (r *Registry) ReleaseRuns() repository.ReleaseRunRepository { return releas
 // does.
 func (r *Registry) AppBuildLogs() repository.AppBuildLogRepository { return appBuildLogFake{r} }
 
+// Archives returns a distinct type for the same reason Environments does.
+func (r *Registry) Archives() repository.ArchiveRepository { return archiveFake{r} }
+
 // WithTx snapshots state, runs fn against a Registry sharing that snapshot,
 // and commits the snapshot back only if fn succeeds — giving the fake the
 // same all-or-nothing semantics a Postgres transaction provides.
