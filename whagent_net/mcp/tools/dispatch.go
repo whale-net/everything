@@ -98,6 +98,15 @@ func resolveGrantTokenForSession(ctx context.Context, scopeResolver ScopeResolve
 	return acquireGrantToken(ctx, grant, identity, *scope)
 }
 
+// resolveFrameworkGrantToken is the definition tools' dispatch-time
+// sequence. Scaffold: refuses every browser-path call.
+func resolveFrameworkGrantToken(ctx context.Context, grant GrantSource) (context.Context, error) {
+	if _, ok := mcpidentity.FromContext(ctx); !ok {
+		return ctx, nil
+	}
+	return ctx, fmt.Errorf("delegated grant for scope %q is not yet available", grantkey.FrameworkScope)
+}
+
 // acquireGrantToken derives scope's grant key (whagent_net/grantkey.
 // ForScope, FR4 -- the *only* permitted derivation) and acquires a
 // working access token for (identity.Sub, grantKey) via

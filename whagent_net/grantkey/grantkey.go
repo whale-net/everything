@@ -41,6 +41,11 @@ import (
 // a grant key nothing else will ever match.
 var scopePattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
 
+// FrameworkScope is the reserved scope whose grant authorizes whagent-net's
+// own definition calls (model and agent definitions), which have no target
+// agent scope to derive a key from.
+const FrameworkScope = "whagent_net"
+
 // ForScope derives the grpcauth grant key for scope. It is deterministic
 // (the same scope always derives the same key) and total over every
 // well-formed scope value -- it never falls back to an empty or
