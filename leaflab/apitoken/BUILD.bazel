@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "apitoken.go",
         "changeaccess.go",
+        "grantclient.go",
         "header.go",
         "policy.go",
     ],

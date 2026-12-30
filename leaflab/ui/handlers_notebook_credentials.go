@@ -99,6 +99,7 @@ func (app *App) renderNotebookCredentials(w http.ResponseWriter, r *http.Request
 			})
 		}
 	}
+	d.Unavailable = app.grantsUnavailable
 	layout := components.LayoutData{Title: "Notebook credentials", User: user}
 	if err := RenderTempl(w, r, "Notebook credentials", pages.NotebookCredentials(layout, d)); err != nil {
 		app.log().Error("failed to render notebook credentials page", "err", err)

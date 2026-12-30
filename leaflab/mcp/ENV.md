@@ -12,7 +12,8 @@
 | `MCP_AUTH_SERVER_URL` | No (set in deployed envs) | — | Public URL of `leaflab-ui` serving `libs/go/auth`'s OAuth2 authorization server (`/authorize`, `/token`, `/register`, `/.well-known/oauth-authorization-server`). Advertised in `authorization_servers` at `/.well-known/oauth-protected-resource`. |
 | `OIDC_ISSUER` | No (set when `grantflow` enabled) | — | OIDC provider realm URL used by `grantflow.Exchanger` to exchange verified `sign_in` credentials for grant-client JWTs sent to `leaflab-api`. |
 | `GRPC_OIDC_CLIENT_ID` | No (`GRANT_OIDC_CLIENT_ID`) | — | Expected OIDC audience (`aud`) when verifying exchanged grant-client JWTs. |
-| `GRANT_OIDC_CLIENT_ID` | No | — | Dedicated grant client ID for `libs/go/grpcauth/grantflow` token exchange (fallback: `GRANT_CLIENT_ID`). |
+| `GRANT_OIDC_CLIENT_ID` | No (required for agent access under OIDC) | — | Agent login client ID for `libs/go/grpcauth/grantflow` token exchange (fallback: `GRANT_CLIENT_ID`). Must differ from `UI_OIDC_CLIENT_ID`. |
+| `UI_OIDC_CLIENT_ID` | No (required for agent access under OIDC) | — | `leaflab-ui`'s `OIDC_CLIENT_ID`, used only to check the grant client is not the same one. |
 | `GRANT_OIDC_CLIENT_SECRET` | No | — | Client secret for `GRANT_OIDC_CLIENT_ID` (fallback: `GRANT_CLIENT_SECRET`). |
 | `GRANT_REDIRECT_URI` | No | — | Redirect URI configured on the grant client. |
 | `GRANT_ENCRYPTION_KEY` | No | — | Secret used to derive the encryption key for reading stored delegated grants from `grpcauth_delegated_grant`. |
@@ -31,7 +32,7 @@ Unauthenticated or failed requests receive `WWW-Authenticate: Bearer resource_me
 
 ## Delegated Grant Exchange (`grantflow`)
 
-When `OIDC_ISSUER` and any `GRANT_*` variable are set, `leaflab-mcp` exchanges each verified `sign_in` credential's subject for a short-lived grant-client JWT via `libs/go/grpcauth/grantflow.Exchanger` before calling `leaflab-api`. The OAuth2 authorization server and one-time Keycloak consent flow live in `leaflab-ui` (see [`../ui/ENV.md`](../ui/ENV.md)).
+With `GRPC_AUTH_MODE=oidc` or `OIDC_ISSUER` set, agent access needs `OIDC_ISSUER`, `UI_OIDC_CLIENT_ID` and a `GRANT_OIDC_CLIENT_ID` that differs from it; otherwise every authenticated request is answered `503` saying agent access is unavailable. When configured, `leaflab-mcp` exchanges each verified `sign_in` credential's subject for a short-lived grant-client JWT via `libs/go/grpcauth/grantflow.Exchanger` before calling `leaflab-api`. The OAuth2 authorization server and one-time Keycloak consent flow live in `leaflab-ui` (see [`../ui/ENV.md`](../ui/ENV.md)).
 
 ## Observability
 

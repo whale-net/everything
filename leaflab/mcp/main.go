@@ -46,6 +46,7 @@ func loadConfig() Config {
 		GrantRedirectURI:   getEnv(grantflow.EnvRedirectURI, ""),
 		GrantEncryptionKey: getEnv(grantflow.EnvEncryptionKey, ""),
 		GRPCOIDCClientID:   getEnv("GRPC_OIDC_CLIENT_ID", ""),
+		UIClientID:         getEnv("UI_OIDC_CLIENT_ID", ""),
 	}
 }
 
@@ -113,31 +114,9 @@ func run() error {
 	}
 	defer conn.Close()
 
-	var exchanger TokenExchanger
-	if cfg.OIDCIssuer != "" && (cfg.GrantClientID != "" || cfg.GrantClientSecret != "" || cfg.GrantRedirectURI != "" || cfg.GrantEncryptionKey != "") {
-		grantComponents, err := grantflow.Build(ctx, grantflow.Config{
-			Issuer:              cfg.OIDCIssuer,
-			ClientID:            cfg.GrantClientID,
-			ClientSecret:        cfg.GrantClientSecret,
-			RedirectURI:         cfg.GrantRedirectURI,
-			EncryptionKeySecret: cfg.GrantEncryptionKey,
-		}, pool)
-		if err != nil {
-			return fmt.Errorf("init grantflow: %w", err)
-		}
-		audience := cfg.GRPCOIDCClientID
-		if audience == "" {
-			audience = cfg.GrantClientID
-		}
-		verifier, err := grpcauth.NewOIDCVerifier(ctx, cfg.OIDCIssuer, audience)
-		if err != nil {
-			return fmt.Errorf("init grant token verifier: %w", err)
-		}
-		exchanger = grantflow.Exchanger{
-			Source:   grantComponents.Source,
-			Grant:    grantflow.DefaultGrant,
-			Verifier: verifier,
-		}
+	exchanger, err := newExchanger(ctx, cfg, pool)
+	if err != nil {
+		return err
 	}
 
 	handler, err := NewMCPHandlerWithOptions(cfg, leaflabapipb.NewLeafLabAPIClient(conn.GetConnection()), NewStoreTokenVerifier(tokenStore), exchanger)

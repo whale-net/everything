@@ -380,6 +380,9 @@ spec:
           value: "{rabbitmq_url}"
         - name: PG_DATABASE_URL
           value: "{pg_url}"
+        # Agent/export login client; empty because local dev runs without OIDC.
+        - name: GRPC_GRANT_CLIENT_ID
+          value: ""
 ---
 apiVersion: v1
 kind: Service
@@ -439,6 +442,8 @@ spec:
           value: "none"
         - name: SECRET_KEY
           value: "dev-secret-key"
+        - name: GRANT_OIDC_CLIENT_ID
+          value: ""
         - name: PG_DATABASE_URL
           value: "{pg_url}"
         - name: LEAFLAB_API_URL
@@ -491,6 +496,10 @@ spec:
         env:
         - name: LEAFLAB_MCP_ADDR
           value: ":8082"
+        - name: GRANT_OIDC_CLIENT_ID
+          value: ""
+        - name: UI_OIDC_CLIENT_ID
+          value: ""
         - name: GRPC_AUTH_MODE
           value: "none"
         - name: PG_DATABASE_URL

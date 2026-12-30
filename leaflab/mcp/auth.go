@@ -147,6 +147,10 @@ func AuthMiddlewareWithOptions(verifier TokenVerifier, logger *slog.Logger, opts
 		upstreamToken := rawToken
 		if opts.Exchanger != nil {
 			accessToken, _, err := opts.Exchanger.Exchange(r.Context(), caller.Identity)
+			if errors.Is(err, errAgentAccessUnavailable) {
+				http.Error(w, apitoken.AgentAccessUnavailableMsg, http.StatusServiceUnavailable)
+				return
+			}
 			if err != nil {
 				if logger != nil {
 					logger.WarnContext(r.Context(), "mcp grant exchange failed", "credential_id", caller.CredentialID, "err", apitoken.RedactToken(err.Error()))

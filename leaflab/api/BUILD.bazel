@@ -22,6 +22,7 @@ go_library(
         "firmware_envelope.go",
         "firmware_registry.go",
         "firmware_release.go",
+        "grantclient.go",
         "main.go",
         "membership.go",
         "periods.go",

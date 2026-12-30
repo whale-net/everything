@@ -462,7 +462,11 @@ func (app *App) handleExport(w http.ResponseWriter, r *http.Request) {
 		audit.Outcome = "error"
 		audit.ErrorCode = strPtr("grant_exchanger_unavailable")
 		app.recordExportAuditSafe(r.Context(), audit)
-		http.Error(w, "export auth exchange unavailable", http.StatusServiceUnavailable)
+		msg := "export auth exchange unavailable"
+		if app.grantsUnavailable {
+			msg = apitoken.ExportAccessUnavailableMsg
+		}
+		http.Error(w, msg, http.StatusServiceUnavailable)
 		return
 	}
 	accessToken, _, err := app.exportExchanger.Exchange(r.Context(), identity)
