@@ -326,12 +326,18 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 
 	eventIDs := in.EventIDs
 	systemPrompt := in.SystemPrompt
+	var artifactRecordIDs []uuid.UUID
+	guidanceDef := session.AgentDefinition{
+		ToolResultOffloadMode: in.ToolResultOffloadMode,
+		CodeExecution:         in.CodeExecution,
+	}
 	if in.ContextChainVersion >= 1 {
-		var err error
-		eventIDs, err = resolveTurnContextHead(ctx, a.ContextStore, in.SessionID, in.ContextHeadID)
+		payload, refIDs, err := resolveTurnContextHeadRecord(ctx, a.ContextStore, in.SessionID, in.ContextHeadID)
 		if err != nil {
 			return CallModelResult{}, fmt.Errorf("call model: %w", err)
 		}
+		eventIDs = payload.EventIDs
+		artifactRecordIDs = refIDs
 		if in.DefinitionID != uuid.Nil {
 			def, err := a.Store.AgentDefinitions().GetByID(ctx, in.DefinitionID)
 			if err != nil {
@@ -341,6 +347,7 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 				return CallModelResult{}, fmt.Errorf("call model: definition %s not found", in.DefinitionID)
 			}
 			systemPrompt = def.SystemPrompt
+			guidanceDef = *def
 		}
 	}
 
@@ -364,15 +371,24 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 			"session_id", in.SessionID, "turn", in.Turn, "pinned_context_present", true, "pinned_context_bytes", len(*pinned))
 	}
 	messages = withSessionContext(messages, systemPrompt, pinned)
-	artifactRefs, err := a.Store.Artifacts().ListSessionArtifacts(ctx, in.SessionID)
-	if err != nil {
-		return CallModelResult{}, fmt.Errorf("call model: list session artifacts: %w", err)
+	if in.ContextChainVersion >= 1 {
+		messages = withArtifactGuidance(messages, buildStaticArtifactGuidance(guidanceDef))
+		artifactRefs, err := resolveArtifactReferenceRecords(ctx, a.ContextStore, in.SessionID, artifactRecordIDs)
+		if err != nil {
+			return CallModelResult{}, fmt.Errorf("call model: %w", err)
+		}
+		messages = withArtifactReferenceEntries(messages, artifactRefs)
+	} else {
+		artifactRefs, err := a.Store.Artifacts().ListSessionArtifacts(ctx, in.SessionID)
+		if err != nil {
+			return CallModelResult{}, fmt.Errorf("call model: list session artifacts: %w", err)
+		}
+		guidance := buildArtifactGuidance(session.AgentDefinition{
+			ToolResultOffloadMode: in.ToolResultOffloadMode,
+			CodeExecution:         in.CodeExecution,
+		}, artifactRefs)
+		messages = withArtifactGuidance(messages, guidance)
 	}
-	guidance := buildArtifactGuidance(session.AgentDefinition{
-		ToolResultOffloadMode: in.ToolResultOffloadMode,
-		CodeExecution:         in.CodeExecution,
-	}, artifactRefs)
-	messages = withArtifactGuidance(messages, guidance)
 
 	toolDefs, err := readTurnToolDefs(ctx, a.Store, in.SessionID, in.Turn)
 	if err != nil {

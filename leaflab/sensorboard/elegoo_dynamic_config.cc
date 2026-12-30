@@ -15,6 +15,7 @@
 
 #include "firmware/config/config_applier.h"
 #include "firmware/config/config_store.h"
+#include "firmware/credentials/broker_config.h"
 #include "firmware/credentials/device_session.h"
 #include "firmware/credentials/esp32_device_io.h"
 #include "firmware/credentials/nvs_credentials.h"
@@ -58,6 +59,29 @@ static void EnsureCredsLoaded() {
     }
 }
 
+// Broker endpoint for the current NVS contents, optionally with the one the
+// last /v1/token returned. Host may point into creds or token; callers copy.
+firmware::BrokerEndpoint ResolveMqttBroker(
+    const firmware::deviceapi::TokenResponse* token) {
+    EnsureCredsLoaded();
+    firmware::BrokerSources s;
+    s.nvs_has_host = creds.has_mqtt_host();
+    s.nvs_host = creds.mqtt_host();
+    s.nvs_has_port = creds.has_mqtt_port();
+    s.nvs_port = creds.mqtt_port();
+    s.nvs_has_tls = creds.has_mqtt_tls();
+    s.nvs_tls = creds.mqtt_tls();
+    if (token != nullptr) {
+        s.token_has_host = token->has_mqtt_host;
+        s.token_host = token->mqtt_host;
+        s.token_has_port = token->has_mqtt_port;
+        s.token_port = token->mqtt_port;
+        s.token_has_tls = token->has_mqtt_tls;
+        s.token_tls = token->mqtt_tls;
+    }
+    return firmware::ResolveBrokerEndpoint(s);
+}
+
 firmware::NetworkManager& GetNetwork() {
     if (net != nullptr) return *net;
 
@@ -72,17 +96,19 @@ firmware::NetworkManager& GetNetwork() {
     static char lwt_topic[64];
     snprintf(lwt_topic, sizeof(lwt_topic), "leaflab/%s/status", device_id.Get());
 
+    firmware::BrokerEndpoint broker = ResolveMqttBroker(nullptr);
+
     static firmware::NetworkManager::Config cfg;
     cfg.ssid        = creds.wifi_ssid();
     cfg.password    = creds.wifi_password();
-    cfg.mqtt_host   = creds.mqtt_host();
-    cfg.mqtt_port   = creds.mqtt_port();
+    cfg.mqtt_host   = broker.host;
+    cfg.mqtt_port   = broker.port;
     cfg.device_id   = device_id.Get();
     cfg.mqtt_user   = creds.mqtt_user()[0] != '\0' ? creds.mqtt_user() : nullptr;
     cfg.mqtt_pass   = creds.mqtt_pass()[0] != '\0' ? creds.mqtt_pass() : nullptr;
     cfg.lwt_topic   = lwt_topic;
     cfg.lwt_payload = "offline";
-    cfg.mqtt_tls    = creds.mqtt_tls();
+    cfg.mqtt_tls    = broker.tls;
 
     static firmware::NetworkManager local_net(cfg);
     net = &local_net;

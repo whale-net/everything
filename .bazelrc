@@ -14,6 +14,12 @@ try-import %workspace%/.bazelrc.remote
 # skill writes one into each task worktree to cap --jobs and server idle time.
 try-import %workspace%/.bazelrc.local
 
+# Firmware prod defaults; override in .bazelrc.local for dev/local builds.
+build --define=FIRMWARE_DEFAULT_API_HOST=device.leaflab.whalenet.dev
+build --define=FIRMWARE_DEFAULT_MQTT_HOST=rmq.whalenet.dev
+build --define=FIRMWARE_DEFAULT_MQTT_PORT=40006
+build --define=FIRMWARE_DEFAULT_MQTT_TLS=1
+
 # Performance: Merge analysis and execution phases to reduce overhead
 build --experimental_merged_skyframe_analysis_execution
 

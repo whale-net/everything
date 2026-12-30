@@ -83,6 +83,10 @@ class NetworkManager {
   void UpdateMqttLogin(const char* user, const char* pass,
                        const char* client_id);
 
+  // Swap the broker endpoint (e.g. the one returned by /v1/token). Copies host
+  // into stable storage and recomputes whether MQTT is enabled.
+  void UpdateMqttBroker(const char* host, uint16_t port, bool tls);
+
   // Initiate a connection attempt.  No-op if already kConnecting or kReady.
   void Connect();
 
@@ -136,6 +140,7 @@ class NetworkManager {
   uint32_t NextBackoffMs() const;
 
   Config config_;
+  char mqtt_host_storage_[64] = {};
   bool mqtt_enabled_;
   MessageCallback message_callback_ = nullptr;
   State state_ = State::kIdle;

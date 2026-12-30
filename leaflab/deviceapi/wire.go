@@ -35,13 +35,17 @@ type TokenRequest struct {
 }
 
 // TokenResponse carries the broker login. Offer is omitted unless a
-// firmware offer is queued or a release is approved.
+// firmware offer is queued or a release is approved. The MQTT broker endpoint
+// fields are omitted unless the service is configured to advertise one.
 type TokenResponse struct {
 	Username  string         `json:"username"`
 	ClientID  string         `json:"client_id"`
 	Password  string         `json:"password"` // the JWT
 	ExpiresAt int64          `json:"expires_at"`
 	Offer     *OfferResponse `json:"offer,omitempty"`
+	MQTTHost  string         `json:"mqtt_host,omitempty"`
+	MQTTPort  *int           `json:"mqtt_port,omitempty"`
+	MQTTTLS   *bool          `json:"mqtt_tls,omitempty"`
 }
 
 // OfferResponse is a firmware offer. URL is short-lived and secret.

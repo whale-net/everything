@@ -487,8 +487,8 @@ func TestBuildArtifactGuidance(t *testing.T) {
 		assert.NotContains(t, g, "Use run_python")
 	})
 
-	t.Run("lists metadata and caps to latest maxListedSessionArtifacts", func(t *testing.T) {
-		refs := make([]session.ArtifactRef, maxListedSessionArtifacts+5)
+	t.Run("lists every artifact with no truncation ceiling", func(t *testing.T) {
+		refs := make([]session.ArtifactRef, 60)
 		for i := range refs {
 			refs[i] = session.ArtifactRef{
 				ID:          uuid.New(),
@@ -498,11 +498,11 @@ func TestBuildArtifactGuidance(t *testing.T) {
 			}
 		}
 		g := buildArtifactGuidance(session.AgentDefinition{CodeExecution: true}, refs)
-		assert.Contains(t, g, fmt.Sprintf("(showing latest %d of %d artifacts)", maxListedSessionArtifacts, len(refs)))
-		assert.NotContains(t, g, "/in/file_00.txt")
-		assert.Contains(t, g, "/in/file_05.txt")
+		assert.NotContains(t, g, "showing latest")
+		assert.Contains(t, g, "/in/file_00.txt")
+		assert.Contains(t, g, refs[0].ID.String())
 		assert.Contains(t, g, refs[len(refs)-1].ID.String())
-		assert.Contains(t, g, "/in/file_54.txt")
+		assert.Contains(t, g, "/in/file_59.txt")
 		assert.Contains(t, g, "content_type: text/plain")
 	})
 }

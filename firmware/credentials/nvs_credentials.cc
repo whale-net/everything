@@ -42,8 +42,12 @@ pw::Status NVSCredentials::Load() {
     strncpy(api_host_,  api_host.c_str(),  sizeof(api_host_) - 1);
     if (mqtt_port.length() > 0) {
         mqtt_port_ = static_cast<uint16_t>(mqtt_port.toInt());
+        has_mqtt_port_ = true;
     }
     mqtt_tls_ = (mqtt_tls == "1");
+    has_mqtt_host_ = mqtt_host.length() > 0;
+    has_mqtt_tls_  = mqtt_tls.length() > 0;
+    has_api_host_  = api_host.length() > 0;
 
     PW_LOG_INFO("NVS: loaded wifi_ssid='%s'", ssid_);
     if (mqtt_host_[0] != '\0') {

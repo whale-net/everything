@@ -112,6 +112,7 @@ go_test(
         "server_enrolment_test.go",
         "server_firmware_test.go",
         "sensor_change_fakes_test.go",
+        "sensor_change_read_test.go",
         "sensor_change_refusal_helpers_test.go",
         "sensor_change_scaffold_test.go",
         "sensor_change_validate_test.go",

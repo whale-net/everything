@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -11,10 +10,6 @@ import (
 	"github.com/whale-net/everything/leaflab/desiredstate"
 	"github.com/whale-net/everything/leaflab/sensorchange"
 )
-
-// errSensorChangeStoreUnimplemented is returned by the store methods that have
-// no body yet.
-var errSensorChangeStoreUnimplemented = errors.New("sensor change store not implemented")
 
 // sensorChangeWrite is everything one add or rewire stores atomically.
 type sensorChangeWrite struct {
@@ -130,12 +125,69 @@ func (r *Repository) SubmitSensorChange(ctx context.Context, in sensorChangeWrit
 	return changeID, version, nil
 }
 
-func (r *Repository) GetSensorChange(context.Context, int64) (sensorchange.Record, bool, error) {
-	return sensorchange.Record{}, false, errSensorChangeStoreUnimplemented
+func (r *Repository) GetSensorChange(ctx context.Context, changeID int64) (sensorchange.Record, bool, error) {
+	records, err := r.sensorChanges(ctx, `c.sensor_change_id = $1`, changeID)
+	if err != nil || len(records) == 0 {
+		return sensorchange.Record{}, false, err
+	}
+	return records[0], true, nil
 }
 
-func (r *Repository) ListSensorChanges(context.Context, int64) ([]sensorchange.Record, error) {
-	return nil, errSensorChangeStoreUnimplemented
+func (r *Repository) ListSensorChanges(ctx context.Context, boardID int64) ([]sensorchange.Record, error) {
+	return r.sensorChanges(ctx, `c.board_id = $1`, boardID)
+}
+
+// sensorChanges returns the changes matching where, newest first.
+func (r *Repository) sensorChanges(ctx context.Context, where string, arg int64) ([]sensorchange.Record, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT c.sensor_change_id, c.board_id, c.kind, c.chip_type, c.i2c_address, c.mux_path, c.sensors,
+		       c.submitted_at, c.submitted_by_user_id, c.submitted_by_credential_id,
+		       c.first_sent_version, c.last_sent_version, c.answered_at, c.accepted,
+		       COALESCE(c.answer_reason, ''), c.reported_at, c.first_reading_at,
+		       `+desiredstate.SupersededChangeSQL+`,
+		       GREATEST(b.last_seen_at,
+		                (SELECT MAX(sr.recorded_at) FROM sensor s
+		                 JOIN sensor_reading sr ON sr.sensor_id = s.sensor_id
+		                 WHERE s.board_id = c.board_id))
+		FROM sensor_change c
+		JOIN board b ON b.board_id = c.board_id
+		WHERE `+where+`
+		ORDER BY c.sensor_change_id DESC
+	`, arg)
+	if err != nil {
+		return nil, fmt.Errorf("list sensor changes: %w", err)
+	}
+	defer rows.Close()
+
+	var out []sensorchange.Record
+	for rows.Next() {
+		var rec sensorchange.Record
+		var kind, chip string
+		var address int32
+		var muxJSON, sensorsJSON []byte
+		if err := rows.Scan(&rec.ChangeID, &rec.BoardID, &kind, &chip, &address, &muxJSON, &sensorsJSON,
+			&rec.SubmittedAt, &rec.SubmittedByUserID, &rec.CredentialID,
+			&rec.FirstSentVersion, &rec.LastSentVersion, &rec.AnsweredAt, &rec.Accepted,
+			&rec.AnswerReason, &rec.ReportedAt, &rec.FirstReadingAt,
+			&rec.Superseded, &rec.BoardLastHeardAt); err != nil {
+			return nil, fmt.Errorf("scan sensor change: %w", err)
+		}
+		rec.Kind, rec.ChipType, rec.I2CAddress = sensorchange.Kind(kind), configcompose.ChipTypeFromName(chip), uint32(address)
+		if rec.MuxPath, err = parseMuxPath(muxJSON); err != nil {
+			return nil, fmt.Errorf("sensor change %d: %w", rec.ChangeID, err)
+		}
+		if err := json.Unmarshal(sensorsJSON, &rec.Sensors); err != nil {
+			return nil, fmt.Errorf("unmarshal sensors of change %d: %w", rec.ChangeID, err)
+		}
+		for i := range rec.Sensors {
+			rec.Sensors[i].SensorType = desiredstate.SensorTypeFromName(rec.Sensors[i].TypeName)
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list sensor changes: %w", err)
+	}
+	return out, nil
 }
 
 // ListSensorWiringHistory returns the sensor's wiring periods, newest first.

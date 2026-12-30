@@ -385,7 +385,7 @@ func (c *warnCapture) Handle(_ context.Context, r slog.Record) error {
 	return nil
 }
 func (c *warnCapture) WithAttrs([]slog.Attr) slog.Handler { return c }
-func (c *warnCapture) WithGroup(string) slog.Handler         { return c }
+func (c *warnCapture) WithGroup(string) slog.Handler      { return c }
 
 // captureWarnings swaps slog's default handler for one that records every
 // WARN-level record, restoring it on cleanup.
@@ -497,4 +497,55 @@ func TestActivities_BuildContext_NoRoom_LogsExactlyOneWarningWithoutText(t *test
 			assert.NotContains(t, all, "SECRET")
 		})
 	}
+}
+
+// TestActivities_BuildContext_ContextChain_ExposesAllArtifactReferences
+// proves a >50-artifact session exposes every artifact as a structured
+// artifact.reference context record linked from the turn.context head's
+// explicit refs -- no 50-row truncation ceiling.
+func TestActivities_BuildContext_ContextChain_ExposesAllArtifactReferences(t *testing.T) {
+	ctx := context.Background()
+	baseStore, db := newTestStore(t)
+	s3Client, _, _ := newFakeS3Client(t)
+	store := session.New(db.Pool, nil, session.WithS3(s3Client))
+	sess := newTestSessionRow(t, ctx, baseStore)
+
+	const artifactCount = 55
+	putIDs := make(map[uuid.UUID]bool, artifactCount)
+	for i := 0; i < artifactCount; i++ {
+		ref, err := store.Artifacts().PutArtifact(ctx, session.PutArtifactInput{
+			SessionID:   sess.SessionID,
+			VirtualPath: fmt.Sprintf("/out/artifact_%03d.txt", i),
+			ContentType: "text/plain",
+			Data:        []byte(fmt.Sprintf("body-%d", i)),
+		})
+		require.NoError(t, err)
+		putIDs[ref.ID] = true
+	}
+
+	a := &Activities{
+		Store:        store,
+		ContextStore: session.NewCachingContextStore(store.Context(), session.NewContextCache(session.DefaultContextCacheConfig())),
+	}
+	res, err := a.BuildContext(ctx, BuildContextInput{
+		SessionID:           sess.SessionID,
+		Turn:                1,
+		Input:               "hi",
+		ContextChainVersion: 1,
+	})
+	require.NoError(t, err)
+	require.NotEqual(t, uuid.Nil, res.ContextHeadID)
+
+	_, refIDs, err := resolveTurnContextHeadRecord(ctx, a.ContextStore, sess.SessionID, res.ContextHeadID)
+	require.NoError(t, err)
+	require.Len(t, refIDs, artifactCount)
+
+	resolved, err := resolveArtifactReferenceRecords(ctx, a.ContextStore, sess.SessionID, refIDs)
+	require.NoError(t, err)
+	require.Len(t, resolved, artifactCount)
+	seen := make(map[uuid.UUID]bool, artifactCount)
+	for _, p := range resolved {
+		seen[p.ArtifactID] = true
+	}
+	assert.Equal(t, putIDs, seen)
 }

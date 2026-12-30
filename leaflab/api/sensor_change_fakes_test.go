@@ -13,15 +13,15 @@ func (f *fakeRepository) SubmitSensorChange(_ context.Context, in sensorChangeWr
 }
 
 func (f *fakeRepository) GetSensorChange(context.Context, int64) (sensorchange.Record, bool, error) {
-	return sensorchange.Record{}, false, errSensorChangeStoreUnimplemented
+	return sensorchange.Record{}, false, nil
 }
 
 func (f *fakeRepository) ListSensorChanges(context.Context, int64) ([]sensorchange.Record, error) {
-	return nil, errSensorChangeStoreUnimplemented
+	return nil, nil
 }
 
 func (f *fakeRepository) ListSensorWiringHistory(context.Context, int64) ([]sensorchange.WiringPeriod, error) {
-	return nil, errSensorChangeStoreUnimplemented
+	return nil, nil
 }
 
 func (f *fakeRepository) ListChipTypes(context.Context) ([]chipTypeRow, error) {
