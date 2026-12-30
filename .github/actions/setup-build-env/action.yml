@@ -29,6 +29,10 @@ inputs:
     description: 'gRPC URL for Bazel remote asset downloader from secrets/vars (e.g. grpc://host:9092 or grpcs://host:443)'
     required: false
     default: ''
+  save-external-cache:
+    description: 'Whether this job is allowed to save the shared ~/.bazel/external cache on a miss (enable only on full-repo main jobs so narrow jobs cannot poison the cache with a partial external/ dir)'
+    required: false
+    default: 'false'
 
 outputs:
   bazel-cache-hit:
@@ -42,24 +46,27 @@ runs:
       shell: bash
       run: df -h /
 
-    - name: Cache Bazel External Repositories (all sizes)
+    - name: Cache Bazel External Repositories (read + write)
+      if: ${{ inputs.save-external-cache == 'true' }}
       uses: actions/cache@v6
       with:
-        # Cache the entire external/ directory — this complements setup-bazel's
-        # per-repo external-cache (which only caches repos >=10MB) by also
-        # capturing all the small Go module repos that fall below that threshold.
-        # Key includes MODULE.bazel so the cache is invalidated on any dep change.
-        #
-        # v2: bumped from v1 because a run that was cancelled/failed mid-fetch
-        # saved an incomplete external/ dir (missing rules_go's extracted Go
-        # SDK binary) under a v1 key, and every subsequent run restored that
-        # same broken cache -- exact-key hits never get overwritten by a
-        # later successful run, only a cache-key change forces a clean save.
-        # See CI run 33572384271 (bin/go: No such file or directory).
+        # v3: bumped from v2 because narrow jobs (e.g. test-container-arch)
+        # used to win the save race and write a partial ~/.bazel/external
+        # missing large repos. Only full-repo main jobs set
+        # save-external-cache=true; all other jobs use restore-only below.
         path: ~/.bazel/external
-        key: bazel-external-v2-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'WORKSPACE.bazel', 'WORKSPACE.bzlmod', 'WORKSPACE') }}
+        key: bazel-external-v3-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'WORKSPACE.bazel', 'WORKSPACE.bzlmod', 'WORKSPACE') }}
         restore-keys: |
-          bazel-external-v2-${{ runner.os }}-
+          bazel-external-v3-${{ runner.os }}-
+
+    - name: Restore Bazel External Repositories (read-only)
+      if: ${{ inputs.save-external-cache != 'true' }}
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.bazel/external
+        key: bazel-external-v3-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'WORKSPACE.bazel', 'WORKSPACE.bzlmod', 'WORKSPACE') }}
+        restore-keys: |
+          bazel-external-v3-${{ runner.os }}-
 
     - name: Setup Remote Cache Environment
       uses: ./.github/actions/setup-bazel-remote-cache-config
@@ -75,10 +82,9 @@ runs:
       with:
         # Enable bazelisk binary caching (minimal overhead)
         bazelisk-cache: true
-        # Disabled: ~/.bazel/external is restored in full above and remote
-        # asset downloader backs any cache miss, so restoring the ~689MB
-        # repository cache adds 6-15s per job without helping on cache hits.
-        repository-cache: false
+        # Keep repository-cache (~6s restore) as a local fallback whenever a
+        # repo rule has to re-run (e.g. after a MODULE.bazel change).
+        repository-cache: true
         # Disabled: actions/cache above already restores the full
         # ~/.bazel/external directory in ~5s; setup-bazel's per-repo
         # external-cache was redundantly restoring ~35 archives into the same
