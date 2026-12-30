@@ -245,22 +245,13 @@ jobs:
           if [ -z "${TARGETS// /}" ]; then
             echo "No targets affected by this change; skipping."
           else
-            bazel coverage --config=ci $TARGETS
+            bazel test --config=ci $TARGETS
           fi
         else
-          bazel coverage --config=ci --build_tests_only //...
+          bazel test --config=ci --build_tests_only //...
         fi
         # Shutdown Bazel server to prevent hanging
         bazel shutdown
-
-    - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v5
-      if: always()
-      with:
-        token: ${{ secrets.CODECOV_TOKEN }}
-        files: bazel-out/_coverage/_coverage_report.dat
-        fail_ci_if_error: false
-        flags: unittests
 
     - name: Upload test results
       uses: actions/upload-artifact@v7
@@ -586,18 +577,9 @@ jobs:
         echo "::group::Database Integration Tests"
         # No --test_tag_filters: combining it with explicit labels makes Bazel
         # report "No test targets were found" (see libs/go/dbtest/README.md).
-        bazel coverage --config=ci --test_env=DBTEST_SERVERS $TARGETS
+        bazel test --config=ci --test_env=DBTEST_SERVERS $TARGETS
         echo "::endgroup::"
         bazel shutdown
-
-    - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v5
-      if: always()
-      with:
-        token: ${{ secrets.CODECOV_TOKEN }}
-        files: bazel-out/_coverage/_coverage_report.dat
-        fail_ci_if_error: false
-        flags: integration
 
     - name: Upload test results
       uses: actions/upload-artifact@v7
