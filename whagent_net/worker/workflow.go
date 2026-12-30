@@ -229,6 +229,10 @@ var callModelActivityOptions = workflow.ActivityOptions{
 // artifact-guidance flags to CallModel (NFR1).
 const codeExecutionChangeID = "session-workflow-code-execution"
 
+// contextChainChangeID gates threading compact context references instead of
+// full event-ID lists through processTurn's activity inputs/outputs (NFR1).
+const contextChainChangeID = "session-workflow-context-chain"
+
 // runPythonActivityOptions bounds ActivityRunPython execution time and retries.
 var runPythonActivityOptions = workflow.ActivityOptions{
 	StartToCloseTimeout: 2 * time.Minute,
@@ -510,6 +514,10 @@ func dispatchToolCall(ctx workflow.Context, sessionID uuid.UUID, turn int, callI
 // as a raw error (the old, pre-failTurn behavior) rather than writing a
 // failed status.
 func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTurnSignal) (CommitTurnResult, error) {
+	// contextChainVersion gates compact context references; the v1 branch
+	// threads ContextHeadID across step inputs/outputs (Implementation).
+	contextChainVersion := workflow.GetVersion(ctx, contextChainChangeID, workflow.DefaultVersion, 1)
+	_ = contextChainVersion
 	v := workflow.GetVersion(ctx, "session-workflow-cap-enforcement", workflow.DefaultVersion, 1)
 	// turnCapAfterFinal moves the turn cap out of the tool loop and onto the
 	// post-final-response check, and adds the single-turn done outcome (a

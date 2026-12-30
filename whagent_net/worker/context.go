@@ -42,6 +42,9 @@ type BuildContextInput struct {
 // activity boundary a second time.
 type BuildContextResult struct {
 	EventIDs []uuid.UUID
+	// ContextHeadID is the compact context reference returned to workflow
+	// history; activities expand it against ContextStore on demand.
+	ContextHeadID uuid.UUID
 }
 
 // maxContextEvents bounds how many of a session's transcript events a

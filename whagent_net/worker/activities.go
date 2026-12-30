@@ -122,6 +122,10 @@ type Activities struct {
 	// Monty is the optional in-worker subprocess pool used by RunPython
 	// (run_python.go). Nil when WHAGENT_MONTY_BIN is unset.
 	Monty *monty.Pool
+	// ContextStore expands compact context references on demand inside
+	// activities, backed by the shared session.CachingContextStore built in
+	// main.go with session.LoadContextCacheConfigFromEnv bounds.
+	ContextStore session.ContextStore
 }
 
 // ResolveAgentDefinitionResult is ResolveAgentDefinition's activity result.
@@ -262,6 +266,10 @@ type CallModelInput struct {
 	SessionID uuid.UUID
 	Turn      int
 	Model     string
+	// ContextHeadID is the compact context reference for this turn's
+	// context; expanded against ContextStore rather than carrying the full
+	// event-ID list in workflow history.
+	ContextHeadID uuid.UUID
 	// Provider is ResolveAgentDefinitionResult.Provider, forwarded
 	// verbatim into llm.Request.Provider -- see that field's doc comment.
 	Provider *llm.ProviderPreferences
@@ -357,6 +365,10 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 type CommitTurnInput struct {
 	SessionID uuid.UUID
 	Turn      int
+	// ContextHeadID is the compact context reference for the final context
+	// this turn saw; expanded against ContextStore rather than carrying the
+	// full event-ID list in workflow history.
+	ContextHeadID uuid.UUID
 	// Model is the same effective model CallModel used
 	// (ResolveAgentDefinitionResult.Model) -- recorded on the turn_usage
 	// row and used to look up a price-table estimate when the provider
