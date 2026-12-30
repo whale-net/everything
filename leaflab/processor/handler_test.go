@@ -103,6 +103,22 @@ func (s *stubRepo) GetLatestAcceptedConfig(_ context.Context, _ string) (*config
 	return nil, nil
 }
 
+func (s *stubRepo) ListOpenChanges(_ context.Context, _ int64) ([]configcompose.DesiredChange, error) {
+	return nil, nil
+}
+
+func (s *stubRepo) ListHoldStates(_ context.Context, _ int64) (map[int64]configcompose.HoldState, error) {
+	return nil, nil
+}
+
+func (s *stubRepo) GetLatestSentConfig(_ context.Context, _ int64) (*SentConfig, error) {
+	return nil, nil
+}
+
+func (s *stubRepo) MarkChangesReflected(_ context.Context, _, _ int64, _ bool) error {
+	return nil
+}
+
 func (s *stubRepo) GetCorrectivePushState(_ context.Context, _ int64) (int32, *int64, error) {
 	return 0, nil, nil
 }

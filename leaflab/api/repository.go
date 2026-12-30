@@ -14,6 +14,7 @@ import (
 	firmwarepb "github.com/whale-net/everything/firmware/proto"
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	"github.com/whale-net/everything/leaflab/configcompose"
+	"github.com/whale-net/everything/leaflab/desiredstate"
 	"github.com/whale-net/everything/leaflab/enrolment"
 	"google.golang.org/protobuf/encoding/protojson"
 )
@@ -44,7 +45,7 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 // same as a fresh FR4 rename does (RenameSensor). Empty/nil is a no-op
 // (ordinary pushes that don't correspond to any known sensor touch
 // nothing).
-func (r *Repository) InsertDeviceConfigNextVersion(ctx context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64) (int64, error) {
+func (r *Repository) InsertDeviceConfigNextVersion(ctx context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, changes []configcompose.DesiredChange) (int64, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("begin device config tx for board %d: %w", boardID, err)
@@ -74,6 +75,13 @@ func (r *Repository) InsertDeviceConfigNextVersion(ctx context.Context, boardID 
 		return 0, fmt.Errorf("insert device_config for board %d: %w", boardID, err)
 	}
 
+	if err := desiredstate.RecordChanges(ctx, tx, boardID, changes); err != nil {
+		return 0, err
+	}
+	if err := desiredstate.MarkOpenSent(ctx, tx, boardID, version); err != nil {
+		return 0, err
+	}
+
 	if len(resetSensorIDs) > 0 {
 		if _, err := tx.Exec(ctx, `
 			UPDATE sensor
@@ -88,6 +96,16 @@ func (r *Repository) InsertDeviceConfigNextVersion(ctx context.Context, boardID 
 		return 0, fmt.Errorf("commit device config tx for board %d: %w", boardID, err)
 	}
 	return version, nil
+}
+
+// ListOpenChanges returns the board's unrejected owner changes.
+func (r *Repository) ListOpenChanges(ctx context.Context, boardID int64) ([]configcompose.DesiredChange, error) {
+	return desiredstate.OpenChanges(ctx, r.db, boardID)
+}
+
+// ListHoldStates returns which of the board's sensors hold their name and hardware.
+func (r *Repository) ListHoldStates(ctx context.Context, boardID int64) (map[int64]configcompose.HoldState, error) {
+	return desiredstate.HoldStates(ctx, r.db, boardID)
 }
 
 // GetLatestAcceptedConfig returns the highest-version accepted config for a board.
@@ -644,6 +662,30 @@ func (r *Repository) RenameSensor(ctx context.Context, sensorID int64, name stri
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op once Commit succeeds
 
+	var boardID int64
+	if err := tx.QueryRow(ctx, `SELECT board_id FROM sensor WHERE sensor_id = $1`, sensorID).Scan(&boardID); err != nil {
+		return fmt.Errorf("get board of sensor %d: %w", sensorID, err)
+	}
+	// A rename the board has not reported yet keeps its name in use.
+	var pending bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM sensor_desired_change
+			WHERE board_id = $1 AND sensor_id <> $2 AND field = 'name'
+			  AND valid_to IS NULL AND accepted_at IS NULL AND value->>'name' = $3
+		)
+	`, boardID, sensorID, name).Scan(&pending); err != nil {
+		return fmt.Errorf("check waiting renames on board %d: %w", boardID, err)
+	}
+	if pending {
+		return ErrSensorNameConflict
+	}
+	if err := desiredstate.RecordChanges(ctx, tx, boardID, []configcompose.DesiredChange{{
+		SensorID: &sensorID, Field: configcompose.FieldName, Value: &configpb.SensorConfig{Name: name},
+	}}); err != nil {
+		return err
+	}
+
 	if _, err := tx.Exec(ctx, `
 		UPDATE sensor_name_history SET valid_to = NOW()
 		WHERE sensor_id = $1 AND valid_to IS NULL
@@ -840,9 +882,13 @@ func (r *Repository) ListSensorInventoryForBoard(ctx context.Context, boardID in
 			st.name,
 			s.mux_path,
 			s.i2c_address,
-			s.region_id
+			s.region_id,
+			COALESCE(sc.name, ''),
+			EXISTS (SELECT 1 FROM sensor_retirement_history h
+			        WHERE h.sensor_id = s.sensor_id AND h.valid_to IS NULL)
 		FROM sensor s
 		JOIN sensor_type st ON st.sensor_type_id = s.sensor_type_id
+		LEFT JOIN sensor_chip sc ON sc.sensor_chip_id = s.sensor_chip_id
 		LEFT JOIN sensor_name_history snh
 		       ON snh.sensor_id = s.sensor_id
 		      AND snh.valid_to IS NULL
@@ -863,6 +909,7 @@ func (r *Repository) ListSensorInventoryForBoard(ctx context.Context, boardID in
 			sensorTypeName string
 			muxPathJSON    []byte
 			i2cAddress     int32
+			chipName       string
 		)
 		if err := rows.Scan(
 			&inv.SensorID,
@@ -872,10 +919,13 @@ func (r *Repository) ListSensorInventoryForBoard(ctx context.Context, boardID in
 			&muxPathJSON,
 			&i2cAddress,
 			&inv.RegionID,
+			&chipName,
+			&inv.Retired,
 		); err != nil {
 			return nil, fmt.Errorf("scan sensor inventory row: %w", err)
 		}
 		inv.Unit = unit
+		inv.ChipType = configcompose.ChipTypeFromName(chipName)
 		inv.I2CAddress = uint32(i2cAddress)
 		inv.SensorType = sensorTypeFromName(sensorTypeName)
 

@@ -10,8 +10,11 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "configcompose",
     srcs = [
+        "compose.go",
         "configcompose.go",
         "hash.go",
+        "holds.go",
+        "plan.go",
     ],
     importpath = "github.com/whale-net/everything/leaflab/configcompose",
     visibility = ["//visibility:public"],
@@ -24,7 +27,10 @@ go_library(
 
 go_test(
     name = "configcompose_test",
-    srcs = ["configcompose_test.go"],
+    srcs = [
+        "compose_test.go",
+        "configcompose_test.go",
+    ],
     embed = [":configcompose"],
     deps = [
         "//firmware/proto:configpb",
