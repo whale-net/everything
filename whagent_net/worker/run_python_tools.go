@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/whale-net/everything/libs/go/monty"
 	"github.com/whale-net/everything/whagent_net/llm"
@@ -107,6 +109,8 @@ func (b *RunPythonToolBridge) Host() monty.HostFunc {
 // setVFS records the active VirtualFS so oversized subcall results can be
 // mounted read-only under /in/subcalls/.
 func (b *RunPythonToolBridge) setVFS(vfs *monty.VirtualFS) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.vfs = vfs
 }
 
@@ -209,9 +213,11 @@ func (b *RunPythonToolBridge) callTool(ctx context.Context, call *monty.Call) (a
 			Name:      name,
 			Arguments: argsJSON,
 		},
-		Mode:                  b.opts.Mode,
-		Unlocked:              b.opts.Unlocked,
-		ToolResultOffloadMode: b.opts.OffloadMode,
+		Mode:     b.opts.Mode,
+		Unlocked: b.opts.Unlocked,
+		// The bridge offloads oversized subcall results itself so the full
+		// body can be mounted under /in/subcalls/ in the active VirtualFS.
+		ToolResultOffloadMode: session.ToolResultOffloadModeOff,
 	})
 	durationMS := time.Since(started).Milliseconds()
 	if dispatchErr != nil {
@@ -232,13 +238,44 @@ func (b *RunPythonToolBridge) callTool(ctx context.Context, call *monty.Call) (a
 	}
 	keys := []any{"content", "is_error"}
 	values := []any{result.Content, result.IsError}
-	if result.Artifact != nil {
-		rec.ArtifactID = result.Artifact.ArtifactID
-		keys = append(keys, "artifact_id", "virtual_path", "size_bytes", "content_type")
-		values = append(values, result.Artifact.ArtifactID, result.Artifact.VirtualPath, result.Artifact.SizeBytes, result.Artifact.ContentType)
+	if shouldOffloadSubcallResult(b.opts.OffloadMode, len(result.Content), b.opts.OffloadBytes) {
+		artRef, err := b.offloadSubcallResult(ctx, seq, name, result.Content)
+		if err != nil {
+			rec.IsError = true
+			b.recordSubcall(rec)
+			return nil, err
+		}
+		if artRef != nil {
+			preview := boundedSubcallPreview(result.Content, tools.ToolResultPreviewBytes)
+			rec.ArtifactID = artRef.ArtifactID
+			keys = []any{"content", "is_error", "artifact_id", "virtual_path", "preview", "size_bytes", "content_type"}
+			values = []any{preview, result.IsError, artRef.ArtifactID, artRef.VirtualPath, preview, artRef.SizeBytes, artRef.ContentType}
+		}
 	}
 	b.recordSubcall(rec)
 	return monty.NewDict(keys, values), nil
+}
+
+func shouldOffloadSubcallResult(mode session.ToolResultOffloadMode, bodyLen, thresholdBytes int) bool {
+	switch mode {
+	case session.ToolResultOffloadModeOff:
+		return false
+	case session.ToolResultOffloadModeAlways:
+		return true
+	default: // "", session.ToolResultOffloadModeThreshold
+		return thresholdBytes > 0 && bodyLen > thresholdBytes
+	}
+}
+
+func boundedSubcallPreview(content string, maxBytes int) string {
+	if maxBytes <= 0 || len(content) <= maxBytes {
+		return content
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(content[end]) {
+		end--
+	}
+	return content[:end]
 }
 
 // subcallResultVirtualPath returns the read-only mount path an offloaded
@@ -250,7 +287,48 @@ func subcallResultVirtualPath(seq int, ext string) string {
 // offloadSubcallResult persists an oversized call_tool result and mounts it
 // read-only in the active VirtualFS for the sandbox to read.
 func (b *RunPythonToolBridge) offloadSubcallResult(ctx context.Context, seq int, name, content string) (*tools.ToolResultArtifactRef, error) {
-	return nil, fmt.Errorf("run_python: oversized subcall result offload is not implemented")
+	if b.opts.Artifacts == nil || b.opts.Session == nil {
+		return nil, nil
+	}
+	body := []byte(content)
+	contentType := "text/plain; charset=utf-8"
+	ext := ".txt"
+	if json.Valid(body) {
+		contentType = "application/json"
+		ext = ".json"
+	}
+	virtualPath := subcallResultVirtualPath(seq, ext)
+	ref, err := b.opts.Artifacts.PutArtifact(ctx, session.PutArtifactInput{
+		SessionID:   b.opts.Session.SessionID,
+		VirtualPath: virtualPath,
+		ContentType: contentType,
+		Data:        body,
+	})
+	if err != nil {
+		if errors.Is(err, session.ErrArtifactStoreNotConfigured) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("run_python: offload call_tool(%q) result: %w", name, err)
+	}
+	vfs := b.activeVFS()
+	if vfs == nil {
+		return nil, fmt.Errorf("run_python: offload call_tool(%q) result: no active virtual filesystem", name)
+	}
+	if err := vfs.AddInput(virtualPath, body); err != nil {
+		return nil, fmt.Errorf("run_python: mount call_tool(%q) result at %s: %w", name, virtualPath, err)
+	}
+	return &tools.ToolResultArtifactRef{
+		ArtifactID:  ref.ID.String(),
+		VirtualPath: virtualPath,
+		SizeBytes:   int64(len(body)),
+		ContentType: contentType,
+	}, nil
+}
+
+func (b *RunPythonToolBridge) activeVFS() *monty.VirtualFS {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.vfs
 }
 
 func (b *RunPythonToolBridge) reserveSubcall() (int, error) {
