@@ -115,6 +115,22 @@ func (f *fakeSessionServiceClient) GetAgent(context.Context, *pb.GetAgentRequest
 	panic("fakeSessionServiceClient: GetAgent called -- no whagent-net mcp tool forwards to this RPC")
 }
 
+func (f *fakeSessionServiceClient) GetModelDefinition(context.Context, *pb.GetModelDefinitionRequest, ...grpc.CallOption) (*pb.GetModelDefinitionResponse, error) {
+	panic("fakeSessionServiceClient: GetModelDefinition called -- no whagent-net mcp tool forwards to this RPC")
+}
+
+func (f *fakeSessionServiceClient) CreateModelDefinition(context.Context, *pb.CreateModelDefinitionRequest, ...grpc.CallOption) (*pb.CreateModelDefinitionResponse, error) {
+	panic("fakeSessionServiceClient: CreateModelDefinition called -- no whagent-net mcp tool forwards to this RPC")
+}
+
+func (f *fakeSessionServiceClient) UpdateModelDefinition(context.Context, *pb.UpdateModelDefinitionRequest, ...grpc.CallOption) (*pb.UpdateModelDefinitionResponse, error) {
+	panic("fakeSessionServiceClient: UpdateModelDefinition called -- no whagent-net mcp tool forwards to this RPC")
+}
+
+func (f *fakeSessionServiceClient) RetireModelDefinition(context.Context, *pb.RetireModelDefinitionRequest, ...grpc.CallOption) (*pb.RetireModelDefinitionResponse, error) {
+	panic("fakeSessionServiceClient: RetireModelDefinition called -- no whagent-net mcp tool forwards to this RPC")
+}
+
 func (f *fakeSessionServiceClient) ListModelDefinitions(context.Context, *pb.ListModelDefinitionsRequest, ...grpc.CallOption) (*pb.ListModelDefinitionsResponse, error) {
 	panic("fakeSessionServiceClient: ListModelDefinitions called -- no whagent-net mcp tool forwards to this RPC")
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -43,6 +44,8 @@ type ModelDefinition struct {
 	Model     string
 	Provider  ProviderPreferences
 	CreatedAt time.Time
+	// RetiredAt is nil while the definition may be chosen for agent writes.
+	RetiredAt *time.Time
 }
 
 // ModelDefinitionStore is the `model_definition` table's repository
@@ -67,8 +70,38 @@ type ModelDefinitionStore interface {
 	// in place -- see this type's doc comment for why a config author
 	// should prefer a new Name over relying on this replace behavior.
 	Upsert(ctx context.Context, def *ModelDefinition) error
-	// List returns every row ordered by model then id.
+	// Create inserts def, filling ID and CreatedAt. Returns
+	// ErrModelDefinitionExists when any row, retired or not, holds def.Name.
+	Create(ctx context.Context, def *ModelDefinition) error
+	// Update replaces model and provider. Returns ErrModelDefinitionNotFound
+	// when id is unknown or retired and ErrModelDefinitionReferenced when any
+	// agent_definition row, current or closed, references it.
+	Update(ctx context.Context, id uuid.UUID, model string, provider ProviderPreferences) (*ModelDefinition, error)
+	// Retire marks id retired. Returns ErrModelDefinitionNotFound when id is
+	// unknown or already retired and *ModelDefinitionInUseError while any
+	// current agent definition references it.
+	Retire(ctx context.Context, id uuid.UUID) (*ModelDefinition, error)
+	// List returns every row, retired included, ordered by model then id.
 	List(ctx context.Context) ([]*ModelDefinition, error)
+}
+
+var (
+	// ErrModelDefinitionExists: Create found a row holding the name.
+	ErrModelDefinitionExists = errors.New("model definition name already exists")
+	// ErrModelDefinitionNotFound: the id is unknown or retired.
+	ErrModelDefinitionNotFound = errors.New("model definition not found")
+	// ErrModelDefinitionReferenced: an agent definition references the row.
+	ErrModelDefinitionReferenced = errors.New("model definition is referenced by an agent definition")
+	// ErrModelDefinitionRetired: an agent write chose a retired model definition.
+	ErrModelDefinitionRetired = errors.New("model definition is retired")
+)
+
+// ModelDefinitionInUseError: Retire found current agent definitions
+// referencing the model definition.
+type ModelDefinitionInUseError struct{ AgentIDs []string }
+
+func (e *ModelDefinitionInUseError) Error() string {
+	return "model definition is in use by agents: " + strings.Join(e.AgentIDs, ", ")
 }
 
 // modelDefinitionStore is the Postgres-backed ModelDefinitionStore
@@ -160,6 +193,18 @@ func (s modelDefinitionStore) List(ctx context.Context) ([]*ModelDefinition, err
 		out = append(out, def)
 	}
 	return out, rows.Err()
+}
+
+func (s modelDefinitionStore) Create(ctx context.Context, def *ModelDefinition) error {
+	return errors.New("not implemented")
+}
+
+func (s modelDefinitionStore) Update(ctx context.Context, id uuid.UUID, model string, provider ProviderPreferences) (*ModelDefinition, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (s modelDefinitionStore) Retire(ctx context.Context, id uuid.UUID) (*ModelDefinition, error) {
+	return nil, errors.New("not implemented")
 }
 
 // EnsureModelDefinition creates def under its Name if absent and leaves an
