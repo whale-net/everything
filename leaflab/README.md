@@ -204,6 +204,7 @@ api GetEnrolmentCodeStatus '{"code_id": 1}'
 # Read back: your boards (with online), sensors and wiring, addable chips, locations.
 api ListBoardsWithState
 api GetBoardDetail '{"board_id": 1}'
+api ListSensors                                 # state and last heard, every board you own
 api ListChipTypes
 api GetRegionTree
 

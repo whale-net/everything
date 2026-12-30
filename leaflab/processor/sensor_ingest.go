@@ -32,6 +32,8 @@ func positionKey(hw *HardwareAddress) string {
 // same transaction and keeps both for its own history. One entry failing does not
 // stop the others.
 //
+// The board's sensors left out of reported are recorded as missing from it.
+//
 // A retired sensor that is reported stays retired until the board has accepted
 // a config sent since its retirement.
 func (r *Repository) UpsertSensors(ctx context.Context, boardID int64, reported []ReportedSensor) ([]SensorUpsert, error) {
@@ -56,6 +58,8 @@ func (r *Repository) UpsertSensors(ctx context.Context, boardID int64, reported 
 	}
 
 	out := make([]SensorUpsert, len(reported))
+	// Non-nil when empty, so that a report of nothing marks every sensor.
+	present := make([]int64, 0, len(reported))
 	for i, d := range reported {
 		// A nested Begin is a savepoint.
 		sp, err := tx.Begin(ctx)
@@ -68,18 +72,46 @@ func (r *Repository) UpsertSensors(ctx context.Context, boardID int64, reported 
 			if err := sp.Rollback(ctx); err != nil {
 				return nil, fmt.Errorf("roll back sensor %q: %w", d.Name, err)
 			}
+			if ids[i] != 0 {
+				present = append(present, ids[i])
+			}
 			continue
 		}
 		if err := sp.Commit(ctx); err != nil {
 			return nil, fmt.Errorf("release sensor %q: %w", d.Name, err)
 		}
 		out[i].SensorID = id
+		present = append(present, id)
 	}
 
+	if err := recordReportPresence(ctx, tx, boardID, present); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit sensor upsert tx for board %d: %w", boardID, err)
 	}
 	return out, nil
+}
+
+// recordReportPresence ends the absence of each sensor in present and opens one
+// for every other sensor of the board that has none open.
+func recordReportPresence(ctx context.Context, tx pgx.Tx, boardID int64, present []int64) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE sensor_report_absence_history SET valid_to = NOW()
+		WHERE valid_to IS NULL AND sensor_id = ANY($1)
+	`, present); err != nil {
+		return fmt.Errorf("end report absences on board %d: %w", boardID, err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO sensor_report_absence_history (sensor_id)
+		SELECT s.sensor_id FROM sensor s
+		WHERE s.board_id = $1 AND NOT (s.sensor_id = ANY($2))
+		  AND NOT EXISTS (SELECT 1 FROM sensor_report_absence_history h
+		                  WHERE h.sensor_id = s.sensor_id AND h.valid_to IS NULL)
+	`, boardID, present); err != nil {
+		return fmt.Errorf("record report absences on board %d: %w", boardID, err)
+	}
+	return nil
 }
 
 // writeSensor applies d to sensorID, or inserts it when sensorID is 0.

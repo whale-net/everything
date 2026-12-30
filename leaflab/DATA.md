@@ -380,6 +380,13 @@ accepted (`device_config`).
 | `sensor_desired_change` | One SCD2 row per owner change to one field (`name`, `wiring`, `enabled`, `poll_interval`, or `add` for a sensor not yet reported). The open row is the wanted value; a rejection other than `stale_version` closes it. |
 | `sensor_retirement_history` | SCD2; a sensor is retired while it has an open row. |
 | `sensor.holds_name` | `FALSE` once a sensor is displaced from its name or hardware position, or retired. Name uniqueness per board applies only to holders. |
+| `sensor_report_absence_history` | SCD2 (migration 038); a sensor is missing from its board's most recent sensor report while it has an open row. `leaflab-processor` writes it on every manifest. |
+
+A sensor is **retired** while retired, otherwise **inactive** while missing from
+the last report, otherwise **active** (so every unretired sensor is active until
+a report leaves it out). API and MCP sensor listings return all three with the
+state and the time of the latest reading; data queries and exports never filter
+on it.
 
 ---
 

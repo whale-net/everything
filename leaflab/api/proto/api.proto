@@ -329,6 +329,18 @@ message GetBoardDetailResponse {
   bool online = 9;
 }
 
+// SensorState tells whether a sensor is one the board has now. Listings include
+// all three; hiding any is left to the caller.
+enum SensorState {
+  SENSOR_STATE_UNSPECIFIED = 0;
+  // In the board's most recent sensor report, or the board has never had one
+  // recorded. An offline board keeps its last state.
+  SENSOR_STATE_ACTIVE = 1;
+  // Not in the board's most recent sensor report.
+  SENSOR_STATE_INACTIVE = 2;
+  SENSOR_STATE_RETIRED = 3;
+}
+
 // SensorDetail describes one sensor on a board, including its most recent
 // reading if it has ever reported one.
 message SensorDetail {
@@ -354,6 +366,9 @@ message SensorDetail {
   firmware.ChipType chip_type = 9;
   optional uint32 i2c_address = 10;
   repeated firmware.MuxHop mux_path = 11;
+  SensorState state = 12;
+  // When the sensor's most recent reading arrived; unset if never read.
+  google.protobuf.Timestamp last_heard = 13;
 }
 
 // LatestReading is a sensor's most recent reading. `valid` is carried through
@@ -565,6 +580,9 @@ message SensorSummary {
   string current_location_path = 7;
   // Current placement region ID; unset when the sensor is unplaced.
   optional int64 region_id = 8;
+  SensorState state = 9;
+  // When the sensor's most recent reading arrived; unset if never read.
+  google.protobuf.Timestamp last_heard = 10;
 }
 
 message GetUserSettingsRequest {}
