@@ -45,7 +45,8 @@ func Run(ctx context.Context, q session.Querier, modelDefs []config.ModelDefinit
 			MaxTurns:          a.MaxTurns,
 			MaxCostUSD:        a.MaxCostUSD,
 			MaxToolIterations: a.MaxToolIterations,
-			ToolLoadingMode:   session.ToolLoadingMode(a.ToolLoadingMode),
+			ToolLoadingMode:       session.ToolLoadingMode(a.ToolLoadingMode),
+			ToolResultOffloadMode: session.ToolResultOffloadMode(a.ToolResultOffloadMode),
 			ToolSet:           make([]session.ToolServerRef, 0, len(a.ToolSet)),
 			WebSearch:         a.WebSearch,
 		}

@@ -821,6 +821,9 @@ type DispatchToolInput struct {
 	// same as ListToolDefinitionsInput's own doc comment.
 	Mode     session.ToolLoadingMode
 	Unlocked []string
+	// ToolResultOffloadMode is passed through from
+	// ResolveAgentDefinitionResult.Definition.ToolResultOffloadMode.
+	ToolResultOffloadMode session.ToolResultOffloadMode
 }
 
 // DispatchToolResult is DispatchTool's activity result: exactly
@@ -890,14 +893,15 @@ func (a *Activities) DispatchTool(ctx context.Context, in DispatchToolInput) (Di
 	}
 
 	result, err := a.Dispatcher.Dispatch(ctx, tools.DispatchInput{
-		Session:   sess,
-		AgentID:   in.AgentID,
-		ToolSet:   in.ToolSet,
-		Turn:      in.Turn,
-		CallIndex: in.CallIndex,
-		Call:      in.Call,
-		Mode:      in.Mode,
-		Unlocked:  in.Unlocked,
+		Session:               sess,
+		AgentID:               in.AgentID,
+		ToolSet:               in.ToolSet,
+		Turn:                  in.Turn,
+		CallIndex:             in.CallIndex,
+		Call:                  in.Call,
+		Mode:                  in.Mode,
+		Unlocked:              in.Unlocked,
+		ToolResultOffloadMode: in.ToolResultOffloadMode,
 	})
 	if err != nil {
 		return DispatchToolResult{}, fmt.Errorf("dispatch tool: %w", err)
