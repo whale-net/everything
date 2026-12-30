@@ -3,6 +3,8 @@ package pages
 import (
 	"context"
 	"errors"
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -298,6 +300,42 @@ func TestBoards_NoAutoRefreshMarkup(t *testing.T) {
 			}
 			if strings.Contains(body, `hx-trigger="every`) {
 				t.Errorf("[%s] expected no hx-trigger polling interval (NFR1), got %q", name, body)
+			}
+		})
+	}
+}
+
+// Every row carries both the dashboard link and the board page link, each
+// pointing at its own board, whoever is looking.
+func TestBoards_RowLinksToDashboardAndBoardPage(t *testing.T) {
+	other := &leaflabapipb.LeafLabUser{LeaflabUserId: 2, DisplayName: "Someone Else"}
+	for name, board := range map[string]*leaflabapipb.BoardWithState{
+		"owner":               {BoardId: 41, DeviceId: "leaflab-aaaaaaaaaaaa", OwnedByCaller: true},
+		"non-owner":           {BoardId: 42, DeviceId: "leaflab-bbbbbbbbbbbb", Owner: other},
+		"non-owner (unowned)": {BoardId: 43, DeviceId: "leaflab-cccccccccccc"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// A second board proves the links follow the row, not the page.
+			neighbour := &leaflabapipb.BoardWithState{BoardId: 7, DeviceId: "leaflab-dddddddddddd"}
+			body := renderPage(t, Boards(layoutData(), []*leaflabapipb.BoardWithState{board, neighbour}, nil))
+
+			var row string
+			for _, r := range strings.Split(body, "<tr") {
+				if strings.Contains(r, board.DeviceId) {
+					row, _, _ = strings.Cut(r, "</tr>")
+				}
+			}
+			for label, href := range map[string]string{
+				"Dashboard": fmt.Sprintf("/boards/%d/dashboard", board.BoardId),
+				"View":      fmt.Sprintf("/boards/%d", board.BoardId),
+			} {
+				link := regexp.MustCompile(`<a href="` + href + `"[^>]*>` + label + `</a>`)
+				if n := len(link.FindAllString(row, -1)); n != 1 {
+					t.Errorf("%s link to %s: count = %d, want 1 in row %q", label, href, n, row)
+				}
+			}
+			if n := strings.Count(row, "<a "); n != 2 {
+				t.Errorf("row link count = %d, want 2 in %q", n, row)
 			}
 		})
 	}
