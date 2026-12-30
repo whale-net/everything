@@ -91,6 +91,9 @@ func registerActivityStubs(env *testsuite.TestWorkflowEnvironment) {
 	env.RegisterActivityWithOptions(func(ctx context.Context, in SearchToolsInput) (SearchToolsResult, error) {
 		return SearchToolsResult{}, nil
 	}, activity.RegisterOptions{Name: ActivitySearchTools})
+	env.RegisterActivityWithOptions(func(ctx context.Context, in RunPythonInput) (RunPythonResult, error) {
+		return RunPythonResult{}, nil
+	}, activity.RegisterOptions{Name: ActivityRunPython})
 }
 
 func testSessionID() uuid.UUID {

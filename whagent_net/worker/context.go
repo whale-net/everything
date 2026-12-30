@@ -145,7 +145,12 @@ func (a *Activities) BuildContext(ctx context.Context, in BuildContextInput) (Bu
 	if pinned != nil {
 		pinnedBytes = len(*pinned)
 	}
-	fixed := promptBytes + pinnedBytes
+	artifactRefs, err := a.Store.Artifacts().ListSessionArtifacts(ctx, in.SessionID)
+	if err != nil {
+		return BuildContextResult{}, fmt.Errorf("build context: list session artifacts: %w", err)
+	}
+	guidanceBytes := len(buildArtifactGuidance(in.Definition, artifactRefs))
+	fixed := promptBytes + pinnedBytes + guidanceBytes
 	if in.Definition.ToolLoadingMode == session.ToolLoadingModeSearch {
 		// FR10 (issue #2673): a shared budget spanning this turn's tool
 		// definitions and transcript content, and -- unlike the bulk-mode
@@ -423,6 +428,61 @@ func withSessionContext(msgs []llm.Message, prompt, pinned *string) []llm.Messag
 	return append(head, msgs...)
 }
 
+const maxListedSessionArtifacts = 50
+
+// buildArtifactGuidance renders metadata-only guidance about offload mode and
+// available session artifacts without ever inlining file bodies. Returns ""
+// when offload mode is not "always" and the session has no artifacts.
+func buildArtifactGuidance(def session.AgentDefinition, refs []session.ArtifactRef) string {
+	var parts []string
+	if def.ToolResultOffloadMode == session.ToolResultOffloadModeAlways {
+		if def.CodeExecution {
+			parts = append(parts, "Tool result offloading is set to always: domain tool outputs are persisted as S3 session artifacts and returned as artifact references with a bounded preview instead of full inline bodies. Use run_python with input_artifact_ids to inspect or transform artifacts mounted read-only under /in/..., and write output files under /out/... to persist new session artifacts.")
+		} else {
+			parts = append(parts, "Tool result offloading is set to always: domain tool outputs are persisted as S3 session artifacts and returned as artifact references with a bounded preview instead of full inline bodies.")
+		}
+	}
+	if len(refs) > 0 {
+		var b strings.Builder
+		if def.CodeExecution {
+			b.WriteString("Available session artifacts (pass IDs in run_python's input_artifact_ids to read under /in/...):\n")
+		} else {
+			b.WriteString("Available session artifacts:\n")
+		}
+		start := 0
+		if len(refs) > maxListedSessionArtifacts {
+			start = len(refs) - maxListedSessionArtifacts
+			fmt.Fprintf(&b, "(showing latest %d of %d artifacts)\n", maxListedSessionArtifacts, len(refs))
+		}
+		for i, ref := range refs[start:] {
+			if i > 0 {
+				b.WriteByte('\n')
+			}
+			fmt.Fprintf(&b, "- artifact_id: %s | virtual_path: %s | size_bytes: %d | content_type: %s",
+				ref.ID.String(), ref.VirtualPath, ref.SizeBytes, ref.ContentType)
+		}
+		parts = append(parts, b.String())
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// withArtifactGuidance inserts non-empty artifact guidance as a RoleSystem
+// message right after the leading system prompt / pinned context messages.
+func withArtifactGuidance(msgs []llm.Message, guidance string) []llm.Message {
+	if guidance == "" {
+		return msgs
+	}
+	insertAt := 0
+	for insertAt < len(msgs) && msgs[insertAt].Role == llm.RoleSystem {
+		insertAt++
+	}
+	out := make([]llm.Message, 0, len(msgs)+1)
+	out = append(out, msgs[:insertAt]...)
+	out = append(out, llm.Message{Role: llm.RoleSystem, Content: guidance})
+	out = append(out, msgs[insertAt:]...)
+	return out
+}
+
 // hoistAssistantToolCalls moves an assistant message that carries tool
 // calls to immediately BEFORE the run of tool results answering it, when
 // the transcript committed them in the other order.
@@ -547,11 +607,12 @@ type toolCallEventPayload struct {
 // domain server's own IsError flag (dispatch.go's package doc comment,
 // "isError is not a whagent-net failure") -- never reinterpreted here.
 type toolResultEventPayload struct {
-	ToolCallID string                       `json:"tool_call_id"`
-	Name       string                       `json:"name"`
-	Content    string                       `json:"content"`
-	IsError    bool                         `json:"is_error"`
-	Artifact   *tools.ToolResultArtifactRef `json:"artifact,omitempty"`
+	ToolCallID string                        `json:"tool_call_id"`
+	Name       string                        `json:"name"`
+	Content    string                        `json:"content"`
+	IsError    bool                          `json:"is_error"`
+	Artifact   *tools.ToolResultArtifactRef  `json:"artifact,omitempty"`
+	Artifacts  []tools.ToolResultArtifactRef `json:"artifacts,omitempty"`
 }
 
 // marshalToolCallPayload converts an llm.ToolCall into the JSON payload

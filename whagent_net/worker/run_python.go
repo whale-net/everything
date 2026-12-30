@@ -20,6 +20,7 @@ import (
 
 	"github.com/whale-net/everything/libs/go/monty"
 	"github.com/whale-net/everything/libs/go/whagent"
+	"github.com/whale-net/everything/whagent_net/llm"
 	"github.com/whale-net/everything/whagent_net/session"
 	"github.com/whale-net/everything/whagent_net/worker/tools"
 )
@@ -56,6 +57,14 @@ type RunPythonInput struct {
 	// IdempotencyKey is the deterministic LB4 key derived from
 	// (session_id, turn, call_index) so activity retries are safe.
 	IdempotencyKey string
+	// CallID, when non-empty, commits paired tool_call:<CallIndex> and
+	// tool_result:<CallIndex> transcript events (matching SearchTools and
+	// DispatchTool) so the model receives the result and output artifact refs.
+	CallID string
+	// RawArguments is the verbatim JSON arguments string from llm.ToolCall,
+	// used for the tool_call event payload and (when CallID is set and Code
+	// is empty) error-tolerant argument decoding inside the activity.
+	RawArguments string
 }
 
 // RunPythonArtifactRef is the small metadata reference returned for each file
@@ -156,11 +165,54 @@ func (a *Activities) RunPython(ctx context.Context, in RunPythonInput) (RunPytho
 	if in.SessionID == uuid.Nil {
 		return RunPythonResult{}, fmt.Errorf("run_python: session_id is required")
 	}
+	if in.CallID != "" {
+		callPayload, err := marshalToolCallPayload(llm.ToolCall{
+			ID:        in.CallID,
+			Name:      tools.RunPythonName,
+			Arguments: in.RawArguments,
+		})
+		if err != nil {
+			return RunPythonResult{}, fmt.Errorf("run_python: marshal tool call payload: %w", err)
+		}
+		if _, err := a.Store.Transcript().AppendIfAbsent(ctx, in.SessionID, in.Turn, toolCallEventType(in.CallIndex), callPayload); err != nil {
+			return RunPythonResult{}, fmt.Errorf("run_python: commit tool call event: %w", err)
+		}
+	}
+
+	commitResult := func(res RunPythonResult) (RunPythonResult, error) {
+		if in.CallID == "" {
+			return res, nil
+		}
+		if err := a.commitRunPythonToolResult(ctx, in, res); err != nil {
+			return RunPythonResult{}, err
+		}
+		return res, nil
+	}
+
 	if a.Monty == nil {
-		return RunPythonResult{
+		return commitResult(RunPythonResult{
 			IsError: true,
 			Error:   "run_python is disabled: WHAGENT_MONTY_BIN not configured",
-		}, nil
+		})
+	}
+
+	code := in.Code
+	inputArtifactIDs := in.InputArtifactIDs
+	if in.CallID != "" && code == "" && in.RawArguments != "" {
+		decodedCode, decodedIDs, err := decodeRunPythonCallArgs(in.RawArguments)
+		if err != nil {
+			return commitResult(RunPythonResult{
+				IsError: true,
+				Error:   fmt.Sprintf("run_python: %s", err),
+			})
+		}
+		code = decodedCode
+		inputArtifactIDs = decodedIDs
+	} else if in.CallID != "" && code == "" {
+		return commitResult(RunPythonResult{
+			IsError: true,
+			Error:   `run_python: missing required argument "code"`,
+		})
 	}
 
 	idempKey := in.IdempotencyKey
@@ -185,14 +237,14 @@ func (a *Activities) RunPython(ctx context.Context, in RunPythonInput) (RunPytho
 		if err := json.Unmarshal(reservation.Outcome, &cached); err != nil {
 			return RunPythonResult{}, fmt.Errorf("run_python: decode cached outcome: %w", err)
 		}
-		return cached, nil
+		return commitResult(cached)
 	}
 
 	// Stage referenced input artifacts from S3 into the read-only /in mount.
-	inputs := make(map[string][]byte, len(in.InputArtifactIDs))
-	seen := make(map[string]struct{}, len(in.InputArtifactIDs))
+	inputs := make(map[string][]byte, len(inputArtifactIDs))
+	seen := make(map[string]struct{}, len(inputArtifactIDs))
 	artifacts := a.Store.Artifacts()
-	for _, artifactID := range in.InputArtifactIDs {
+	for _, artifactID := range inputArtifactIDs {
 		ref, data, err := artifacts.GetArtifact(ctx, in.SessionID, artifactID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -200,7 +252,11 @@ func (a *Activities) RunPython(ctx context.Context, in RunPythonInput) (RunPytho
 					IsError: true,
 					Error:   fmt.Sprintf("input artifact %s not found in session", artifactID),
 				}
-				return recordRunPythonOutcome(ctx, ledger, idempKey, res)
+				recorded, recErr := recordRunPythonOutcome(ctx, ledger, idempKey, res)
+				if recErr != nil {
+					return RunPythonResult{}, recErr
+				}
+				return commitResult(recorded)
 			}
 			return RunPythonResult{}, fmt.Errorf("run_python: stage artifact %s: %w", artifactID, err)
 		}
@@ -208,7 +264,7 @@ func (a *Activities) RunPython(ctx context.Context, in RunPythonInput) (RunPytho
 		inputs[vpath] = data
 	}
 
-	res, err := executeInMonty(ctx, a.Monty, in.Code, inputs)
+	res, err := executeInMonty(ctx, a.Monty, code, inputs)
 	if err != nil {
 		return RunPythonResult{}, err
 	}
@@ -243,7 +299,109 @@ func (a *Activities) RunPython(ctx context.Context, in RunPythonInput) (RunPytho
 		res.result.Artifacts = refs
 	}
 
-	return recordRunPythonOutcome(ctx, ledger, idempKey, res.result)
+	recorded, err := recordRunPythonOutcome(ctx, ledger, idempKey, res.result)
+	if err != nil {
+		return RunPythonResult{}, err
+	}
+	return commitResult(recorded)
+}
+
+func (a *Activities) commitRunPythonToolResult(ctx context.Context, in RunPythonInput, res RunPythonResult) error {
+	payload := toolResultEventPayload{
+		ToolCallID: in.CallID,
+		Name:       tools.RunPythonName,
+		Content:    formatRunPythonToolResult(res),
+		IsError:    res.IsError,
+	}
+	if len(res.Artifacts) > 0 {
+		payload.Artifacts = make([]tools.ToolResultArtifactRef, len(res.Artifacts))
+		for i, ref := range res.Artifacts {
+			payload.Artifacts[i] = tools.ToolResultArtifactRef{
+				ArtifactID:  ref.ID.String(),
+				VirtualPath: ref.VirtualPath,
+				SizeBytes:   ref.SizeBytes,
+				ContentType: ref.ContentType,
+			}
+		}
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("run_python: marshal tool result payload: %w", err)
+	}
+	if _, err := a.Store.Transcript().AppendIfAbsent(ctx, in.SessionID, in.Turn, toolResultEventType(in.CallIndex), raw); err != nil {
+		return fmt.Errorf("run_python: commit tool result event: %w", err)
+	}
+	return nil
+}
+
+func decodeRunPythonCallArgs(raw string) (string, []uuid.UUID, error) {
+	args, err := tools.DecodeArguments(raw)
+	if err != nil {
+		return "", nil, fmt.Errorf("malformed arguments: %v", err)
+	}
+	rawCode, ok := args["code"]
+	if !ok {
+		return "", nil, fmt.Errorf("missing required argument %q", "code")
+	}
+	code, ok := rawCode.(string)
+	if !ok || code == "" {
+		return "", nil, fmt.Errorf("argument %q must be a non-empty string", "code")
+	}
+	var ids []uuid.UUID
+	if rawIDs, present := args["input_artifact_ids"]; present && rawIDs != nil {
+		list, ok := rawIDs.([]any)
+		if !ok {
+			return "", nil, fmt.Errorf("argument %q must be an array of UUID strings", "input_artifact_ids")
+		}
+		ids = make([]uuid.UUID, 0, len(list))
+		for _, item := range list {
+			s, ok := item.(string)
+			if !ok {
+				return "", nil, fmt.Errorf("argument %q entries must be UUID strings", "input_artifact_ids")
+			}
+			id, err := uuid.Parse(s)
+			if err != nil {
+				return "", nil, fmt.Errorf("invalid artifact UUID %q: %v", s, err)
+			}
+			ids = append(ids, id)
+		}
+	}
+	return code, ids, nil
+}
+
+func formatRunPythonToolResult(res RunPythonResult) string {
+	var sections []string
+	if res.Stdout != "" {
+		sections = append(sections, "stdout:\n"+res.Stdout)
+	}
+	if res.IsError {
+		errText := res.Error
+		if errText == "" {
+			errText = "run_python execution failed"
+		}
+		sections = append(sections, "error:\n"+errText)
+	} else if res.Value != "" {
+		sections = append(sections, "value:\n"+res.Value)
+	}
+	if res.Truncated {
+		sections = append(sections, "[output truncated]")
+	}
+	if len(res.Artifacts) > 0 {
+		var b strings.Builder
+		b.WriteString("[output artifacts]\n")
+		for i, ref := range res.Artifacts {
+			if i > 0 {
+				b.WriteByte('\n')
+			}
+			fmt.Fprintf(&b, "- artifact_id: %s | virtual_path: %s | size_bytes: %d | content_type: %s",
+				ref.ID.String(), ref.VirtualPath, ref.SizeBytes, ref.ContentType)
+		}
+		sections = append(sections, b.String())
+	}
+	if len(sections) == 0 {
+		return "(no output)"
+	}
+	return strings.Join(sections, "\n\n")
 }
 
 type montyExecution struct {

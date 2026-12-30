@@ -105,6 +105,11 @@
 // The idle expiry change (ResolveIdleTimeout at start, see idle.go) is gated
 // behind "session-workflow-idle-expiry": a pre-change run never calls it and
 // starts an idle clock only when the pre-deploy ArmIdleTimer sweep arrives.
+// Code execution (`run_python` tool exposure, dispatch, and metadata-only
+// artifact guidance) is gated behind "session-workflow-code-execution": a
+// pre-change run never sets CodeExecution/ToolResultOffloadMode on activity
+// inputs and dispatches run_python through ActivityDispatchTool like any other
+// unknown tool name.
 // The next behavior-changing edit to this file must add its own change ID
 // the same way.
 //
@@ -215,6 +220,18 @@ var defaultActivityOptions = workflow.ActivityOptions{
 // same attempt, under the same ceiling.
 var callModelActivityOptions = workflow.ActivityOptions{
 	StartToCloseTimeout: 5 * time.Minute,
+	RetryPolicy: &temporal.RetryPolicy{
+		MaximumAttempts: 3,
+	},
+}
+
+// codeExecutionChangeID gates exposing/dispatching run_python and passing
+// artifact-guidance flags to CallModel (NFR1).
+const codeExecutionChangeID = "session-workflow-code-execution"
+
+// runPythonActivityOptions bounds ActivityRunPython execution time and retries.
+var runPythonActivityOptions = workflow.ActivityOptions{
+	StartToCloseTimeout: 2 * time.Minute,
 	RetryPolicy: &temporal.RetryPolicy{
 		MaximumAttempts: 3,
 	},
@@ -432,6 +449,17 @@ func runTurn(ctx workflow.Context, stopCh workflow.ReceiveChannel, sessionID uui
 // search-mode refusal gate (FR9) always agrees with what was offered, never
 // a value re-derived here.
 func dispatchToolCall(ctx workflow.Context, sessionID uuid.UUID, turn int, callIndex int, def session.AgentDefinition, call llm.ToolCall, mode session.ToolLoadingMode, unlocked []string) error {
+	if workflow.GetVersion(ctx, codeExecutionChangeID, workflow.DefaultVersion, 1) >= 1 && def.CodeExecution && call.Name == tools.RunPythonName {
+		runIn := RunPythonInput{
+			SessionID:    sessionID,
+			Turn:         turn,
+			CallIndex:    callIndex,
+			CallID:       call.ID,
+			RawArguments: call.Arguments,
+		}
+		return workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, runPythonActivityOptions), ActivityRunPython, runIn).Get(ctx, nil)
+	}
+
 	searchVersion := workflow.GetVersion(ctx, "session-workflow-tool-search-loading", workflow.DefaultVersion, 1)
 	if searchVersion >= 1 && def.ToolLoadingMode == session.ToolLoadingModeSearch && call.Name == tools.SearchToolsName {
 		searchIn := SearchToolsInput{
@@ -546,6 +574,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 	// #2669's original placement), so nothing here needs to re-check it.
 	searchVersion := workflow.GetVersion(ctx, "session-workflow-tool-search-loading", workflow.DefaultVersion, 1)
 	searchMode := searchVersion >= 1 && resolved.Definition.ToolLoadingMode == session.ToolLoadingModeSearch
+	codeExecVersion := workflow.GetVersion(ctx, codeExecutionChangeID, workflow.DefaultVersion, 1)
 
 	// toolMode/toolUnlocked mirror whichever listIn below actually ran
 	// (this search-mode block, or the bulk-mode block after BuildContext)
@@ -577,6 +606,9 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 			ToolSet:   resolved.Definition.ToolSet,
 			Mode:      session.ToolLoadingModeSearch,
 			Unlocked:  unlockedResult.ToolNames,
+		}
+		if codeExecVersion >= 1 {
+			listIn.CodeExecution = resolved.Definition.CodeExecution
 		}
 		if err := workflow.ExecuteActivity(ctx, ActivityListToolDefinitions, listIn).Get(ctx, nil); err != nil {
 			return failTurn(ctx, sessionID, turn, err)
@@ -619,6 +651,9 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 			AgentID:   resolved.Definition.AgentID,
 			ToolSet:   resolved.Definition.ToolSet,
 		}
+		if codeExecVersion >= 1 {
+			listIn.CodeExecution = resolved.Definition.CodeExecution
+		}
 		if err := workflow.ExecuteActivity(ctx, ActivityListToolDefinitions, listIn).Get(ctx, nil); err != nil {
 			return failTurn(ctx, sessionID, turn, err)
 		}
@@ -635,6 +670,10 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		EventIDs:     built.EventIDs,
 		SystemPrompt: resolved.Definition.SystemPrompt,
 		WebSearch:    webSearchOptions(resolved.Definition),
+	}
+	if codeExecVersion >= 1 {
+		callIn.ToolResultOffloadMode = resolved.Definition.ToolResultOffloadMode
+		callIn.CodeExecution = resolved.Definition.CodeExecution
 	}
 	if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, callModelActivityOptions), ActivityCallModel, callIn).Get(ctx, &modelResult); err != nil {
 		if v == workflow.DefaultVersion {
@@ -796,6 +835,10 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 				EventIDs:     rebuilt.EventIDs,
 				SystemPrompt: resolved.Definition.SystemPrompt,
 				WebSearch:    webSearchOptions(resolved.Definition),
+			}
+			if codeExecVersion >= 1 {
+				loopCallIn.ToolResultOffloadMode = resolved.Definition.ToolResultOffloadMode
+				loopCallIn.CodeExecution = resolved.Definition.CodeExecution
 			}
 			if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, callModelActivityOptions), ActivityCallModel, loopCallIn).Get(ctx, &modelResult); err != nil {
 				return failTurn(ctx, sessionID, turn, err)
