@@ -130,6 +130,7 @@ go_test(
         "context_integration_test.go",
         "idle_resolve_integration_test.go",
         "m11_e2e_integration_test.go",
+        "m12_e2e_integration_test.go",
         "m13_e2e_integration_test.go",
         "resolve_pinned_integration_test.go",
         "run_python_integration_test.go",

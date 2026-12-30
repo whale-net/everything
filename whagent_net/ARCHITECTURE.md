@@ -18,6 +18,7 @@ first pilot consumer.
 - [Three nouns: session, transcript, context](#three-nouns-session-transcript-context)
 - [Component map](#component-map)
 - [Transcript storage tiers](#transcript-storage-tiers)
+- [Immutable context chain & cold archive (M12)](#immutable-context-chain--cold-archive-m12)
 - [Service boundary vs. package boundary](#service-boundary-vs-package-boundary)
 - [Activity payload discipline](#activity-payload-discipline)
 - [Event bus](#event-bus)
@@ -101,8 +102,8 @@ count unless `include_pinned_context` is set on `GetSession`.
 
 | Component | Kind | Role |
 |---|---|---|
-| `whagent_net/session` | Go package + migrations | Store: `sessions`, `transcript_events` (append-only — explicitly **not** SCD2), idempotency ledger, agent definition assignment (SCD2, `valid_from`/`valid_to`). Publishes every committed event to the `whagent/events` exchange. Transparent S3 hydration on cold reads. |
-| `whagent_net/api` | gRPC service, `external-api` | Session service facade: `StartSession`, `SendTurn`, `StopSession`, `GetSession`, `ListSessions`, `ReadTranscript`, `StreamEvents` (FR5/C17, issue #2239) — a server-streaming bridge over the exchange so programmatic clients never need RabbitMQ credentials. Writes signal the Temporal workflow; reads go to `session` directly. Mirrors `manmanv2/control-api`. |
+| `whagent_net/session` | Go package + migrations | Store: `sessions`, `transcript_events` (append-only — explicitly **not** SCD2), `context_record`/`context_archive` (immutable context chain and sibling cold archive), idempotency ledger, agent definition assignment (SCD2, `valid_from`/`valid_to`). Publishes every committed event to the `whagent/events` exchange. Transparent S3 hydration on cold reads; shared bounded in-process `CachingContextStore` over context records. |
+| `whagent_net/api` | gRPC service, `external-api` | Session service facade: `StartSession`, `SendTurn`, `StopSession`, `GetSession`, `ListSessions`, `ReadTranscript`, `StreamEvents` (FR5/C17, issue #2239), and the read-only `GetContext` Context API — a server-streaming bridge over the exchange so programmatic clients never need RabbitMQ credentials. Writes signal the Temporal workflow; reads go to `session` directly. Mirrors `manmanv2/control-api`. |
 | `whagent_net/worker` | Temporal worker, `worker` | `SessionWorkflow` (one per session, long-lived, signal-per-turn) + activities: resolve agent definition → build context → LLM call → dispatch tool calls to domain MCP servers → commit turn → publish. Imports `session` directly. Also hosts `ArchiveWorkflow` (FR7/C18, `worker/archive.go`): a Temporal Schedule (`ArchiveScheduleID`, interval `WHAGENT_ARCHIVE_INTERVAL`) fires a `RunArchiveBatch` activity that moves a terminal session's transcript from Postgres to S3 once past TTL and trims the hot-tier rows, leaving an index row with the S3 pointer — no separate deployable, since Temporal already is this repo's scheduled-job engine (`//libs/go/temporal`'s `UpsertSchedule`, the same mechanism `audience_score_system/worker/sync` uses for `ChannelSyncWorkflow`). Selection is a poll of `sessions`/`transcript_archive` on the schedule's own cadence, not a consumer of `whagent/events` — a session's terminal transition is a row write (`sessions.updated_at`), not something archival needs a bus message to discover. Registered only when `WHAGENT_S3_BUCKET` is set; unset, `worker` runs `SessionWorkflow` with no archive schedule at all. |
 | `whagent_net/mcp` | MCP server, `external-api` | `start_session`, `send_turn`, `get_session`, `read_transcript` over `api`. Phase-1 test surface (Claude Code drives it directly) and, later, how agents spawn agents. Same `web` + `mcp` sibling shape as `audience_score_system`. |
 | `whagent_net/embed` | Go package | The shareable UI component: `templ` session components (transcript, turn composer, session list) + `embed.Mount(mux, apiClient, sseHub, opts)` registering fragment + SSE routes under a host-chosen prefix + a persona-mapping hook. Cross-app primitives only, per `libs/go/htmxui`'s rule. |
@@ -163,6 +164,76 @@ without either owning the other's code.
   row whose object is missing is an `Internal` error (ERROR-level log),
   never a silently truncated transcript.
 
+## Immutable context chain & cold archive (M12)
+
+`session` also owns an immutable, linked context chain: `context_record`
+(migration 029) is append-only, with no update/delete API anywhere in
+`session.ContextStore`. `PutRecord` stores a verbatim payload byte-for-byte
+with its `byte_size` and `sha256` under a time-ordered UUIDv7, and links to
+prior context through at most one mode — a single `parent_head_id` or an
+explicit `explicit_ref_ids` list (enforced by a CHECK constraint). Reads
+expose the two lookup shapes the Context API serves: `GetRecordsByIDs`
+preserves first-seen request order, collapses duplicate IDs, and reports
+every missing ID via `ErrContextNotFound`; `ResolveHeadChain` walks parent
+links iteratively oldest-first within `ChainLimits` (defaults
+`WHAGENT_CONTEXT_CHAIN_MAX_HOPS` = 1024, `WHAGENT_CONTEXT_CHAIN_MAX_BYTES` =
+32 MiB), returning `ErrContextCycle`, `ErrContextMissingLink`, or
+`ErrContextChainLimitExceeded`.
+
+- **Cold context archive.** `context_archive` is a separate index table
+  from `transcript_archive` and its object is the sibling key
+  `sessions/{session_id}/context.jsonl.gz` — the transcript cold object
+  `sessions/{session_id}.jsonl.gz` is never touched (LB1). The object is
+  gzipped JSON Lines in the same record shape with verbatim payload bytes
+  (`EncodeContextArchive`/`DecodeContextArchive`). `RunArchiveBatch`
+  archives context rows after the transcript with the same crash-safe
+  ordering: upload, verify the uploaded object round-trips, commit the
+  `context_archive` row, then `TrimHot` and `MarkHotTrimmed`.
+  `TrimHot` refuses without a committed index row
+  (`ErrNoContextArchiveIndex`). `GetRecordsByIDs`/`ResolveHeadChain`
+  hydrate missing hot rows transparently from the cold object.
+- **Shared in-process cache.** `CachingContextStore` wraps any
+  `ContextStore` with the bounded LRU `ContextCache` (record-count and
+  byte-count bounds; records larger than the byte bound bypass the
+  cache). `api` and `worker` each build one from
+  `LoadContextCacheConfigFromEnv`; writes write through and misses
+  populate it. A fully warm bulk read performs zero DB/S3 calls.
+  `WHAGENT_CONTEXT_CACHE_MAX_RECORDS`, `WHAGENT_CONTEXT_CACHE_MAX_BYTES`,
+  `WHAGENT_CONTEXT_CHAIN_MAX_HOPS`, and `WHAGENT_CONTEXT_CHAIN_MAX_BYTES`
+  are documented in ENV.md.
+- **Read-only gRPC Context API.** `SessionService.GetContext` serves
+  `ContextRecord`s for one session. `GetContextRequest` has a `oneof
+  lookup` with two modes: an ordered `explicit_ids` list (duplicates
+  collapsed, first-seen order preserved) or a single `head_id` whose
+  parent chain is resolved oldest-first. There are no Create/Update/Delete
+  context RPCs. Authorization matches `GetSession`/`ReadTranscript`: any
+  authenticated caller may read any session. Errors map cleanly:
+  `NOT_FOUND` lists every missing ID, `INVALID_ARGUMENT` covers bad UUIDs
+  and neither/both lookup modes, `FAILED_PRECONDITION` covers a cycle or
+  missing chain link, and `RESOURCE_EXHAUSTED` covers a hop/byte limit.
+- **Compact workflow references.** Gated behind the
+  `session-workflow-context-chain` `workflow.GetVersion` change ID,
+  `BuildContext` stores the turn's ordered event-ID list in an immutable
+  `turn.context` record and returns only `ContextHeadID` (and `DefinitionID`)
+  to workflow history; `CallModel`/`CommitTurn` expand it inside the
+  activity through `ContextStore`. Pre-v1 replays keep the old
+  `EventIDs`/`Definition` payload shape. `run_python` expands
+  `input_context_ids` against `ContextStore` only under the
+  `session-workflow-run-python-context-refs` gate, mounting each record
+  read-only at `/in/context/<id>`.
+- **Structured artifact context.** Under the same context-chain gate,
+  `BuildContext` writes one immutable `artifact.reference` record per
+  session artifact and links those IDs from the `turn.context` head's
+  `explicit_ref_ids`. `CallModel` resolves them and inserts one
+  deterministic RoleSystem entry per artifact after the static system
+  prefix, so the prefix stays stable as artifacts accumulate and there is
+  no 50-row truncation ceiling. Tool-result event payloads use the uniform
+  plural `artifacts` list; `DispatchTool`/`run_python` link each artifact
+  back via `session_artifacts.event_id` (`LinkArtifactsToEvent`), and
+  `ListArtifactsByEventID` answers the inverse navigation. Legacy singular
+  `artifact` payloads still decode into the plural list on read, while new
+  writes never emit the singular field.
+
 ## Service boundary vs. package boundary
 
 The **service boundary is the gRPC API** in `api`: that is what `ui`, `mcp`,
@@ -192,10 +263,13 @@ workflow history.**
 
 Two concrete applications:
 
-- **Transcript context.** `BuildContext`'s result is `EventIDs
-  []uuid.UUID` — never the assembled message bodies. `CallModel` re-reads
-  those IDs' rows from `session.TranscriptStore.ReadByIDs` itself. This was
-  the original motivation the [Service boundary vs. package
+- **Transcript context.** `BuildContext`'s result is never the assembled
+  message bodies: pre-context-chain runs returned `EventIDs []uuid.UUID`,
+  and M12's `context-chain` version replaces that list with a single
+  immutable context record `ContextHeadID` plus `DefinitionID`. `CallModel`
+  re-reads the event rows from `session.TranscriptStore.ReadByIDs` itself
+  after expanding the head inside the activity. This was the original
+  motivation the [Service boundary vs. package
   boundary](#service-boundary-vs-package-boundary) section's `#1552`
   reference describes.
 - **Tool catalog.** `ListToolDefinitions` resolves the full tool list (JSON
@@ -406,7 +480,11 @@ so it only ever runs for a `search`-mode agent definition — see
 [Domain-owned MCP servers and the tool contract](#domain-owned-mcp-servers-and-the-tool-contract)
 above. `session-workflow-code-execution` (M11) gates offering and dispatching
 the built-in `run_python` tool and passing `code_execution` /
-`tool_result_offload_mode` context guidance. Every later task that changes
+`tool_result_offload_mode` context guidance.
+`session-workflow-context-chain` (M12) gates compact context references
+(`ContextHeadID`/`DefinitionID`) in activity inputs/results instead of full
+event-ID lists and `session-workflow-run-python-context-refs` gates
+`input_context_ids` expansion in `run_python`. Every later task that changes
 `SessionWorkflow`/`processTurn`'s control flow inherits this convention
 rather than reinventing it.
 

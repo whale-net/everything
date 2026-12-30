@@ -110,8 +110,12 @@ configured by `WHAGENT_S3_BUCKET` / `S3_*` above. Per-agent opt-in lives on
 Read via `session.LoadContextCacheConfigFromEnv`
 (`whagent_net/session/context_cache.go`) by both `api` and `worker`, which
 share the bounded in-process `ContextCache` over immutable `context_record`
-rows. All four must be positive integers when set; invalid values fail
-loading.
+rows. Each process owns its own cache (write-through on record writes,
+fill-on-miss during reads, LRU eviction across both count and byte bounds);
+changing these values requires a restart. All four must be positive integers
+when set; invalid values fail loading. The hop/byte chain limits are also
+the default bounds the read-only gRPC Context API's head-id lookup passes to
+`ResolveHeadChain`.
 
 | Variable | Component | Default | Description |
 |----------|-----------|---------|-------------|
