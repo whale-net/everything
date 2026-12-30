@@ -19,6 +19,20 @@ func idempotencyKey(sessionID string, turn, callIndex int) string {
 	return whagent.DeriveIdempotencyKey(sessionID, turn, callIndex)
 }
 
+// subcallIdempotencyKey derives the 4-coordinate key for one call_tool
+// subcall inside run_python: (sessionID, turn, outer callIndex, subcallSeq).
+func subcallIdempotencyKey(sessionID string, turn, callIndex, subcallSeq int) string {
+	return whagent.DeriveIdempotencyKey(sessionID, turn, callIndex, subcallSeq)
+}
+
+// subcallLedgerCallIndex maps a subcall's (outer callIndex, subcallSeq) into
+// the ledger's existing (session_id, turn, call_index) unique coordinate
+// without a schema migration. Negative values keep subcall reservations out
+// of the non-negative index space used by top-level tool calls.
+func subcallLedgerCallIndex(callIndex, subcallSeq int) int {
+	return -(callIndex*1_000_000 + subcallSeq) - 1
+}
+
 // mintCredential mints the whagent-net-signed persona credential (FR10,
 // NFR4) one tool call to audience carries: issuer.Issue derives sub/sub_iss
 // from sess.OnBehalfOf and act from agentID plus sess.Subject (LB2's shape

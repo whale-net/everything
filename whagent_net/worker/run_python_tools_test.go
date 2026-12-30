@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -283,6 +286,123 @@ func TestRunPythonToolBridge_CallToolRejectsNonDictArgs(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), "must be a dict"), err.Error())
 	assert.Empty(t, b.Subcalls())
+}
+
+type runPythonBridgeLedger struct {
+	mu           sync.Mutex
+	byCoord      map[string]string
+	byKey        map[string]*session.ToolCallReservation
+	reservations []session.ToolCallReservation
+}
+
+func newRunPythonBridgeLedger() *runPythonBridgeLedger {
+	return &runPythonBridgeLedger{
+		byCoord: make(map[string]string),
+		byKey:   make(map[string]*session.ToolCallReservation),
+	}
+}
+
+func (l *runPythonBridgeLedger) Reserve(_ context.Context, key string, meta session.ToolCallReservation) (session.ToolCallReservation, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	coord := fmt.Sprintf("%s:%d:%d", meta.SessionID, meta.Turn, meta.CallIndex)
+	if existingKey, ok := l.byCoord[coord]; ok {
+		return *l.byKey[existingKey], nil
+	}
+	meta.IdempotencyKey = key
+	stored := meta
+	l.byCoord[coord] = key
+	l.byKey[key] = &stored
+	l.reservations = append(l.reservations, meta)
+	return meta, nil
+}
+
+func (l *runPythonBridgeLedger) RecordOutcome(_ context.Context, key string, outcome json.RawMessage) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	res, ok := l.byKey[key]
+	if !ok {
+		return fmt.Errorf("record outcome: no reservation for key %q", key)
+	}
+	res.Outcome = append(json.RawMessage(nil), outcome...)
+	return nil
+}
+
+func (l *runPythonBridgeLedger) Lookup(_ context.Context, key string) (*session.ToolCallReservation, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	res, ok := l.byKey[key]
+	if !ok {
+		return nil, nil
+	}
+	copied := *res
+	return &copied, nil
+}
+
+func (l *runPythonBridgeLedger) snapshotReservations() []session.ToolCallReservation {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]session.ToolCallReservation, len(l.reservations))
+	copy(out, l.reservations)
+	return out
+}
+
+func TestRunPythonToolBridge_SubcallsUseOuterCallIndexAndReplayOnRetry(t *testing.T) {
+	ctx := context.Background()
+	serverURL, echoCalls := newRunPythonBridgeTestServer(t)
+	dispatcher, sess, toolSet := newRunPythonBridgeTestFixture(t, serverURL)
+	ledger := newRunPythonBridgeLedger()
+	dispatcher.Ledger = ledger
+
+	opts := RunPythonToolBridgeOptions{
+		Dispatcher: dispatcher,
+		Session:    sess,
+		ToolSet:    toolSet,
+		Turn:       3,
+		CallIndex:  2,
+	}
+	b := newRunPythonBridge(t, opts)
+
+	for _, value := range []string{"a", "b"} {
+		raw, err := b.HandleCall(ctx, &monty.Call{
+			Name: MontyCallToolFunc,
+			Args: []any{"echo_probe", monty.NewDict([]any{"value"}, []any{value})},
+		})
+		require.NoError(t, err)
+		assert.Contains(t, ptrDictValue(t, raw, "content"), value)
+	}
+	assert.Equal(t, int32(2), atomic.LoadInt32(echoCalls))
+
+	reservations := ledger.snapshotReservations()
+	require.Len(t, reservations, 2)
+	for i, r := range reservations {
+		seq := i + 1
+		wantKey := fmt.Sprintf("%s:3:2:%d", sess.SessionID, seq)
+		assert.Equal(t, wantKey, r.IdempotencyKey)
+		assert.Less(t, r.CallIndex, 0)
+		assert.Equal(t, 3, r.Turn)
+	}
+	assert.NotEqual(t, reservations[0].CallIndex, reservations[1].CallIndex)
+
+	// A retried ActivityRunPython rebuilds the bridge (seq restarts at 1)
+	// over the same ledger; seq 1 must replay the recorded outcome rather
+	// than re-executing echo_probe.
+	retryBridge := newRunPythonBridge(t, opts)
+	raw, err := retryBridge.HandleCall(ctx, &monty.Call{
+		Name: MontyCallToolFunc,
+		Args: []any{"echo_probe", monty.NewDict([]any{"value"}, []any{"a"})},
+	})
+	require.NoError(t, err)
+	assert.Contains(t, ptrDictValue(t, raw, "content"), "a")
+	assert.Equal(t, int32(2), atomic.LoadInt32(echoCalls), "retried subcall must replay, not re-execute")
+	assert.Len(t, ledger.snapshotReservations(), 2)
+
+	for _, r := range ledger.snapshotReservations() {
+		assert.NotEqual(t, fmt.Sprintf("%s:3:2", sess.SessionID), r.IdempotencyKey, "subcall must not reserve the outer run_python key")
+	}
 }
 
 func TestMontyMaxSubcallsFromEnv(t *testing.T) {
