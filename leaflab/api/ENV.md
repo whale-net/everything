@@ -115,11 +115,15 @@ is exempt from the `GRPC_WRITE_CLIENT_IDS` requirement.
 Under `GRPC_AUTH_MODE=oidc` (and `none`, where tokens are still checked), a
 bearer that is not a Keycloak JWT is an opaque API token minted in the LeafLab
 UI (`leaflab/apitoken`, table `leaflab_api_token`, migration 021). It is
-accepted only on `ListBoards`, `GetBoardFirmwareStatus` and the changing calls in
-`apitoken.CredentialWrites` (`PushDeviceConfig`, `RequestDevUpload`,
-`QueueDevOffer`, `RenameBoard`, `RenameSensor`, `PlaceSensor`,
-`SetBoardRegion`, `CreateRegion`, `RenameRegion`, `ReparentRegion`); every
-other RPC, and every streaming RPC, refuses it with `PermissionDenied` before
+accepted only on the reads `ListBoards`, `ListBoardsWithState`,
+`GetBoardDetail`, `GetRegionTree`, `ListChipTypes`, `GetSensorChange`,
+`ListSensorChanges`, `GetSensorWiringHistory`, `GetEnrolmentCodeStatus` and
+`GetBoardFirmwareStatus`, and the changing calls in `apitoken.CredentialWrites`
+(`PushDeviceConfig`, `RequestDevUpload`, `QueueDevOffer`, `AddSensorChip`,
+`RewireChip`, `RenameBoard`, `RenameSensor`, `PlaceSensor`, `SetBoardRegion`,
+`CreateEnrolmentCode`, `CreateRepairCode`, `CreateRegion`, `RenameRegion`,
+`ReparentRegion`). Board, sensor-change and wiring-history reads return only the
+owner's boards (`PermissionDenied` for another's). Every other RPC, and every streaming RPC, refuses it with `PermissionDenied` before
 the token is checked. A token never does more than its owner: board and sensor
 calls need the owner to own the board (no admin bypass), location calls need
 the owner to own the location or be an admin. `apitoken.CredentialDenied`

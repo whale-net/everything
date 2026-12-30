@@ -130,13 +130,7 @@ func run() error {
 		return fmt.Errorf("api tokens: %w", err)
 	}
 
-	grpcServer := grpc.NewServer(
-		grpc.StatsHandler(otelgrpc.NewServerHandler()),
-		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptor(unaryAuth, apiTokens, writeClientIDs...), grantClientUnaryInterceptor(grantClientID)),
-		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptor(streamAuth, apiTokens, writeClientIDs...), grantClientStreamInterceptor(grantClientID)),
-	)
-	pb.RegisterLeafLabAPIServer(grpcServer, apiServer)
-	reflection.Register(grpcServer)
+	grpcServer := newGRPCServer(apiServer, unaryAuth, streamAuth, apiTokens, grantClientID, writeClientIDs)
 
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%s", port))
 	if err != nil {
@@ -167,6 +161,18 @@ func run() error {
 	}()
 
 	return <-done
+}
+
+// newGRPCServer builds the server with its tracing, logging and auth chain.
+func newGRPCServer(api pb.LeafLabAPIServer, unaryAuth grpc.UnaryServerInterceptor, streamAuth grpc.StreamServerInterceptor, tokens apiTokenStore, grantClientID string, writeClientIDs []string) *grpc.Server {
+	server := grpc.NewServer(
+		grpc.StatsHandler(otelgrpc.NewServerHandler()),
+		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptor(unaryAuth, tokens, writeClientIDs...), grantClientUnaryInterceptor(grantClientID)),
+		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptor(streamAuth, tokens, writeClientIDs...), grantClientStreamInterceptor(grantClientID)),
+	)
+	pb.RegisterLeafLabAPIServer(server, api)
+	reflection.Register(server)
+	return server
 }
 
 // s3Firmware is the firmware bucket: dev image PUTs are presigned against it and

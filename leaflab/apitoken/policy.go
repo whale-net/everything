@@ -20,6 +20,9 @@ var CredentialWrites = map[string]bool{
 	apiMethodPrefix + "SetBoardRegion":   true,
 	apiMethodPrefix + "AddSensorChip":    true,
 	apiMethodPrefix + "RewireChip":       true,
+	// Enrolment and re-pair codes.
+	apiMethodPrefix + "CreateEnrolmentCode": true,
+	apiMethodPrefix + "CreateRepairCode":    true,
 	// Location actions.
 	apiMethodPrefix + "CreateRegion":   true,
 	apiMethodPrefix + "RenameRegion":   true,

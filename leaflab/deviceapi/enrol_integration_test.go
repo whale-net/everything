@@ -93,6 +93,10 @@ func TestEnrol_Integration(t *testing.T) {
 		assert.Equal(t, hashCredential("cred-new-secret"), cur)
 		assert.NotContains(t, cur, "cred-new-secret")
 		assert.Equal(t, 1, total)
+		var recorded int64
+		require.NoError(t, pool.QueryRow(ctx, `SELECT enrolled_board_id FROM enrolment_code
+			WHERE issuer_leaflab_user_id = $1 AND consumed_at IS NOT NULL`, alice).Scan(&recorded))
+		assert.Equal(t, bid, recorded, "the code names the board that used it")
 		// code is single use
 		status, _ = post(t, h, "dev-new2", code, "x")
 		assert.Equal(t, 403, status)

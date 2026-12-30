@@ -178,6 +178,54 @@ Key design decisions:
 
 ---
 
+## Onboarding and configuring a board through the API
+
+Every board, sensor and location configuration action in the web UI is also an
+RPC that takes an API token. The examples are for Tilt
+(`localhost:50051`, plaintext). Create the token in the UI on `/tokens` with
+**Allow changes** ticked; a read-only token can only run the reads. The token
+acts as you: board and sensor calls work only on boards you own, admin or not.
+Releasing, reassigning or clearing a board's owner and firmware import,
+withdrawal and approval stay out of the API for tokens.
+
+```bash
+export LEAFLAB_API_TOKEN=...   # never commit it
+api() { grpcurl -plaintext -H "authorization: Bearer $LEAFLAB_API_TOKEN" \
+  -d "${2:-{\}}" localhost:50051 "leaflab.api.v1.LeafLabAPI/$1"; }
+
+# 1. Enrolment code (shown once, 15 minutes). Keep codeId to follow it.
+api CreateEnrolmentCode
+# 2. Write it to the board over USB (the one step outside the API).
+bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 \
+  --wifi-ssid MySSID --wifi-pass MyPass --enrol-code XXXXX-XXXXX
+# 3. UNUSED, EXPIRED, LOCKED_OUT, or USED with the board and whether it reports.
+api GetEnrolmentCodeStatus '{"code_id": 1}'
+
+# Read back: your boards (with online), sensors and wiring, addable chips, locations.
+api ListBoardsWithState
+api GetBoardDetail '{"board_id": 1}'
+api ListChipTypes
+api GetRegionTree
+
+# Configure. Add and rewire return a change id.
+api AddSensorChip '{"board_id": 1, "chip_type": "CHIP_TYPE_SHT3X", "i2c_address": 68,
+  "sensors": [{"sensor_type": "SENSOR_TYPE_TEMPERATURE", "name": "air"}]}'
+api RewireChip '{"sensor_id": 2, "i2c_address": 69, "mux": {"mux_address": 112, "mux_channel": 1}}'
+api GetSensorChange '{"change_id": 1}'    # submitted time, status, rejection reason
+api ListSensorChanges '{"board_id": 1}'
+api RenameBoard '{"board_id": 1, "name": "greenhouse"}'
+api RenameSensor '{"sensor_id": 2, "name": "soil-air"}'
+api CreateRegion '{"name": "shed"}'       # also RenameRegion, ReparentRegion
+api SetBoardRegion '{"board_id": 1, "region_id": 3}'
+api PlaceSensor '{"sensor_id": 2, "region_id": 3}'
+api CreateRepairCode '{"board_id": 1}'    # re-pair a board you own
+```
+
+Enrolment needs `leaflab-device-api` deployed where the board connects; a code
+stays `UNUSED` until the board enrols through it.
+
+---
+
 ## Local Dev: Claiming a Board Under Auth (M2)
 
 Physical hardware is optional for most local work: `tilt up` also starts

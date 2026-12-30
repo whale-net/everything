@@ -104,30 +104,45 @@ func hashes(normalized string) (lookup, stored string) {
 // Issue stores a new code hash and returns the plaintext code (shown once
 // to the issuer) and its expiry. boardID must be set iff kind is KindRepair.
 func Issue(ctx context.Context, db DB, kind string, issuerUserID int64, boardID *int64, now time.Time) (string, time.Time, error) {
+	issued, err := IssueWithID(ctx, db, kind, issuerUserID, boardID, now)
+	return issued.Code, issued.ExpiresAt, err
+}
+
+// Issued is a newly issued code. ID is its non-secret handle.
+type Issued struct {
+	ID        int64
+	Code      string
+	ExpiresAt time.Time
+}
+
+// IssueWithID is Issue that also returns the code's handle.
+func IssueWithID(ctx context.Context, db DB, kind string, issuerUserID int64, boardID *int64, now time.Time) (Issued, error) {
 	if (kind == KindRepair) != (boardID != nil) {
-		return "", time.Time{}, errors.New("repair codes need a board and enrol codes must not have one")
+		return Issued{}, errors.New("repair codes need a board and enrol codes must not have one")
 	}
 	expires := now.Add(TTL)
 	for attempt := 0; attempt < 5; attempt++ {
 		code, err := Generate()
 		if err != nil {
-			return "", time.Time{}, err
+			return Issued{}, err
 		}
 		_, stored := hashes(Normalize(code))
-		_, err = db.Exec(ctx, `
+		var id int64
+		err = db.QueryRow(ctx, `
 			INSERT INTO enrolment_code (code_hash, kind, issuer_leaflab_user_id, board_id, issued_at, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6)`,
-			stored, kind, issuerUserID, boardID, now, expires)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			RETURNING enrolment_code_id`,
+			stored, kind, issuerUserID, boardID, now, expires).Scan(&id)
 		if err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 				continue // hash collision, draw again
 			}
-			return "", time.Time{}, fmt.Errorf("store enrolment code: %w", err)
+			return Issued{}, fmt.Errorf("store enrolment code: %w", err)
 		}
-		return code, expires, nil
+		return Issued{ID: id, Code: code, ExpiresAt: expires}, nil
 	}
-	return "", time.Time{}, errors.New("could not allocate a unique enrolment code")
+	return Issued{}, errors.New("could not allocate a unique enrolment code")
 }
 
 // Validate checks a typed code. On success it returns the live row (not yet
@@ -236,6 +251,16 @@ func Consume(ctx context.Context, db DB, id int64, now time.Time) error {
 	}
 	if tag.RowsAffected() != 1 {
 		return ErrInvalidCode
+	}
+	return nil
+}
+
+// RecordBoard notes which board used a code. Call it in the transaction that
+// consumes the code.
+func RecordBoard(ctx context.Context, db DB, id, boardID int64) error {
+	if _, err := db.Exec(ctx, `UPDATE enrolment_code SET enrolled_board_id = $2 WHERE enrolment_code_id = $1`,
+		id, boardID); err != nil {
+		return fmt.Errorf("record enrolled board: %w", err)
 	}
 	return nil
 }

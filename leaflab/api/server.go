@@ -141,7 +141,8 @@ type repositoryStore interface {
 	GetRegionTree(ctx context.Context, rootRegionID int64) ([]RegionTreeRow, error)
 	// CreateEnrolmentCode stores a new code's hash and returns the plaintext
 	// (shown once) and its expiry. boardID is set only for kind "repair".
-	CreateEnrolmentCode(ctx context.Context, kind string, issuerUserID int64, boardID *int64) (string, time.Time, error)
+	CreateEnrolmentCode(ctx context.Context, kind string, issuerUserID int64, boardID *int64) (enrolment.Issued, error)
+	GetEnrolmentCode(ctx context.Context, codeID, issuerUserID int64) (EnrolmentCodeRow, bool, error)
 	readingQueryStore
 	userSettingsStore
 	membershipStore
@@ -529,9 +530,9 @@ func (s *LeafLabAPIServer) GetDeviceConfig(ctx context.Context, req *pb.GetDevic
 }
 
 func (s *LeafLabAPIServer) ListBoards(ctx context.Context, _ *pb.ListBoardsRequest) (*pb.ListBoardsResponse, error) {
-	rows, err := s.repo.ListBoards(ctx)
+	rows, err := s.listBoardsForCaller(ctx)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list boards: %v", err)
+		return nil, err
 	}
 
 	boards := make([]*pb.BoardInfo, 0, len(rows))
@@ -545,8 +546,60 @@ func (s *LeafLabAPIServer) ListBoards(ctx context.Context, _ *pb.ListBoardsReque
 	return &pb.ListBoardsResponse{Boards: boards}, nil
 }
 
+// listBoardsForCaller is every board, or only the owner's for a credential.
+func (s *LeafLabAPIServer) listBoardsForCaller(ctx context.Context) ([]BoardRow, error) {
+	if !isCredentialCall(ctx) {
+		rows, err := s.repo.ListBoards(ctx)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "list boards: %v", err)
+		}
+		return rows, nil
+	}
+	ownerID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.repo.ListBoardsWithState(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list boards: %v", err)
+	}
+	var owned []BoardRow
+	for _, r := range rows {
+		if r.Owner != nil && r.Owner.LeafLabUserID == ownerID {
+			owned = append(owned, BoardRow{BoardID: r.BoardID, DeviceID: r.DeviceID})
+		}
+	}
+	return owned, nil
+}
+
+// requireOwnBoardForCredential limits a credential's reads to boards its owner
+// owns. Signed-in users may read any board.
+func (s *LeafLabAPIServer) requireOwnBoardForCredential(ctx context.Context, boardID int64) error {
+	if !isCredentialCall(ctx) {
+		return nil
+	}
+	callerUserID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return err
+	}
+	ownerID, owned, err := s.repo.GetCurrentBoardOwner(ctx, boardID)
+	if err != nil {
+		return status.Errorf(codes.Internal, "get board owner: %v", err)
+	}
+	if !owned || ownerID != callerUserID {
+		return status.Error(codes.PermissionDenied,
+			"caller does not own this board; an API token or agent credential reads only boards its owner owns")
+	}
+	return nil
+}
+
+// boardOnline reports whether the board is connected or recently heard from.
+func boardOnline(lastHeard *time.Time, now time.Time) bool {
+	return lastHeard != nil && now.Sub(*lastHeard) <= reportingThreshold
+}
+
 // ListBoardsWithState returns every board (FR4 — no owner filtering of which
-// boards appear) with a reporting state derived purely from sensor_reading
+// boards appear, except that a credential sees only its owner's) with a reporting state derived purely from sensor_reading
 // recency (FR5), plus M2's read-side ownership fields (board_name,
 // owned_by_caller, owner).
 func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, _ *pb.ListBoardsWithStateRequest) (*pb.ListBoardsWithStateResponse, error) {
@@ -562,7 +615,11 @@ func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, _ *pb.ListBo
 
 	now := time.Now()
 	boards := make([]*pb.BoardWithState, 0, len(rows))
+	scoped := isCredentialCall(ctx)
 	for _, r := range rows {
+		if scoped && (r.Owner == nil || r.Owner.LeafLabUserID != callerUserID) {
+			continue
+		}
 		bw := &pb.BoardWithState{
 			BoardId:        r.BoardID,
 			DeviceId:       r.DeviceID,
@@ -570,6 +627,7 @@ func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, _ *pb.ListBo
 			BoardName:      boardNameOrEmpty(r.BoardName),
 			Owner:          ownerToProto(r.Owner),
 			OwnedByCaller:  r.Owner != nil && r.Owner.LeafLabUserID == callerUserID,
+			Online:         boardOnline(r.LastHeardAt, now),
 		}
 		if r.LastReadingAt != nil {
 			bw.LastReadingAt = timestamppb.New(*r.LastReadingAt)
@@ -618,6 +676,10 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 		return nil, status.Errorf(codes.Internal, "get board identity: %v", err)
 	}
 
+	if err := s.requireOwnBoardForCredential(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
+
 	rows, err := s.repo.ListSensorDetailsForBoard(ctx, req.BoardId)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list sensor details: %v", err)
@@ -625,7 +687,11 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 
 	now := time.Now()
 	sensors := make([]*pb.SensorDetail, 0, len(rows))
+	lastHeard := identity.LastSeenAt
 	for _, r := range rows {
+		if r.LatestRecordedAt != nil && (lastHeard == nil || r.LatestRecordedAt.After(*lastHeard)) {
+			lastHeard = r.LatestRecordedAt
+		}
 		sd := &pb.SensorDetail{
 			SensorId:       r.SensorID,
 			SensorName:     r.SensorName,
@@ -658,6 +724,7 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 		OwnedByCaller:      identity.Owner != nil && identity.Owner.LeafLabUserID == callerUserID,
 		RecordedRegionId:   identity.RecordedRegionID,
 		RecordedRegionName: identity.RecordedRegionName,
+		Online:             boardOnline(lastHeard, now),
 	}, nil
 }
 
@@ -749,12 +816,12 @@ func (s *LeafLabAPIServer) CreateEnrolmentCode(ctx context.Context, _ *pb.Create
 	if err != nil {
 		return nil, err
 	}
-	code, expires, err := s.repo.CreateEnrolmentCode(ctx, enrolment.KindEnrol, callerUserID, nil)
+	issued, err := s.repo.CreateEnrolmentCode(ctx, enrolment.KindEnrol, callerUserID, nil)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "create enrolment code failed")
 	}
 	s.logger.Info("enrolment code issued", "leaflab_user_id", callerUserID, "kind", enrolment.KindEnrol)
-	return &pb.CreateEnrolmentCodeResponse{Code: code, ExpiresAt: timestamppb.New(expires)}, nil
+	return &pb.CreateEnrolmentCodeResponse{Code: issued.Code, ExpiresAt: timestamppb.New(issued.ExpiresAt), CodeId: issued.ID}, nil
 }
 
 // CreateRepairCode issues a re-pair code for a board the caller currently
@@ -771,12 +838,12 @@ func (s *LeafLabAPIServer) CreateRepairCode(ctx context.Context, req *pb.CreateR
 		return nil, err
 	}
 	boardID := req.BoardId
-	code, expires, err := s.repo.CreateEnrolmentCode(ctx, enrolment.KindRepair, callerUserID, &boardID)
+	issued, err := s.repo.CreateEnrolmentCode(ctx, enrolment.KindRepair, callerUserID, &boardID)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "create re-pair code failed")
 	}
 	s.logger.Info("re-pair code issued", "leaflab_user_id", callerUserID, "board_id", boardID, "kind", enrolment.KindRepair)
-	return &pb.CreateRepairCodeResponse{Code: code, ExpiresAt: timestamppb.New(expires)}, nil
+	return &pb.CreateRepairCodeResponse{Code: issued.Code, ExpiresAt: timestamppb.New(issued.ExpiresAt), CodeId: issued.ID}, nil
 }
 
 // devOfferObjectKey is the storage key for a board's dev build. Derived only

@@ -11,14 +11,17 @@ import (
 )
 
 // GetSensorWiringHistory returns where a sensor has been wired, newest first.
-// Like reading history, any caller with read access may see it.
+// Signed-in users may read any sensor; a credential only its owner's.
 func (s *LeafLabAPIServer) GetSensorWiringHistory(ctx context.Context, req *pb.GetSensorWiringHistoryRequest) (*pb.GetSensorWiringHistoryResponse, error) {
-	exists, err := s.repo.SensorExists(ctx, req.SensorId)
+	boardID, exists, err := s.repo.GetBoardIDForSensor(ctx, req.SensorId)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "check sensor: %v", err)
 	}
 	if !exists {
 		return nil, status.Errorf(codes.NotFound, "sensor %d not found", req.SensorId)
+	}
+	if err := s.requireOwnBoardForCredential(ctx, boardID); err != nil {
+		return nil, err
 	}
 	periods, err := s.repo.ListSensorWiringHistory(ctx, req.SensorId)
 	if err != nil {

@@ -16,6 +16,7 @@ go_library(
     srcs = [
         "auth.go",
         "discovery.go",
+        "enrolment_status.go",
         "export.go",
         "export_audit.go",
         "export_writer.go",
@@ -118,10 +119,16 @@ go_test(
         "sensor_change_validate_test.go",
         "server_m2_contract_test.go",
         "server_test.go",
+        "enrolment_secrets_test.go",
+        "readback_test.go",
+        "ui_parity_test.go",
         "units_test.go",
         "user_settings_test.go",
     ],
-    data = ["//tools/firmware:sign_image"],
+    data = [
+        "//leaflab/ui:go_srcs",
+        "//tools/firmware:sign_image",
+    ],
     embed = [":api_lib"],
     deps = [
         "//firmware/proto:configpb",
@@ -239,6 +246,7 @@ go_test(
     srcs = [
         "board_region_integration_test.go",
         "change_access_integration_test.go",
+        "credential_config_integration_test.go",
         "credential_scope_integration_test.go",
         "desired_state_integration_test.go",
         "retire_consent_integration_test.go",
@@ -287,6 +295,7 @@ go_test(
         "//leaflab/apitoken",
         "//leaflab/configcompose",
         "//leaflab/desiredstate",
+        "//leaflab/enrolment",
         "//leaflab/migrate/schema",
         "//libs/go/dbtest",
         "//libs/go/grpcauth",
