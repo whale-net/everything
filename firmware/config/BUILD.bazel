@@ -50,7 +50,10 @@ cc_test(
     deps = [
         ":config_applier",
         "//firmware/i2c:fake_i2c_bus",
+        "//firmware/proto:firmware_nanopb",
         "//firmware/sensor:mock_sensor",
+        "//firmware/sensor:switchable_i2c_bus",
+        "@nanopb//:nanopb",
         "@pigweed//pw_span",
         "@pigweed//pw_unit_test",
         "@pigweed//pw_unit_test:logging_main",
