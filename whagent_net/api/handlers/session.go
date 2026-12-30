@@ -153,6 +153,10 @@ type SessionServer struct {
 	// below, exactly when eventsConsumer is non-nil; nil (and unused by
 	// StreamEvents, which checks eventsConsumer instead) otherwise.
 	broadcaster *eventBroadcaster
+	// contextStore is the read-only Context API's shared CachingContextStore
+	// (context.go). Wired by main.go after NewSessionServer so existing
+	// callers/tests keep their constructor signature.
+	contextStore session.ContextStore
 }
 
 var _ pb.SessionServiceServer = (*SessionServer)(nil)
@@ -228,6 +232,9 @@ func (s *SessionServer) SetAgentAdminRole(role string) { s.agentAdminRole = stri
 // SetDefaultIdleTimeout sets the platform idle timeout used when neither a
 // session override nor the definition sets one. Zero keeps session.DefaultIdleTimeout.
 func (s *SessionServer) SetDefaultIdleTimeout(d time.Duration) { s.defaultIdleTimeout = d }
+
+// SetContextStore wires the read-only Context API's backing store.
+func (s *SessionServer) SetContextStore(store session.ContextStore) { s.contextStore = store }
 
 // platformIdleTimeout is the configured platform default, or session.DefaultIdleTimeout.
 func (s *SessionServer) platformIdleTimeout() time.Duration {

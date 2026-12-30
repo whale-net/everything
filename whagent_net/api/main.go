@@ -170,6 +170,11 @@ func run() error {
 
 	sessionServer := handlers.NewSessionServer(ctx, store, grpcOIDCIssuer, temporalClient, temporalCfg.TaskQueue, catalog, eventsConsumer, parseOnBehalfOfAllowedClientIDs(os.Getenv("WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS")))
 	sessionServer.SetAgentAdminRole(os.Getenv("WHAGENT_API_ADMIN_ROLE"))
+	contextCacheCfg, err := session.LoadContextCacheConfigFromEnv()
+	if err != nil {
+		return fmt.Errorf("context cache config: %w", err)
+	}
+	sessionServer.SetContextStore(session.NewCachingContextStore(store.Context(), session.NewContextCache(contextCacheCfg)))
 	defaultIdle, err := parseDefaultIdleTimeout(os.Getenv("WHAGENT_DEFAULT_IDLE_TIMEOUT"))
 	if err != nil {
 		return err

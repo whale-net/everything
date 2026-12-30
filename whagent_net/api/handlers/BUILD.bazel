@@ -7,6 +7,7 @@ go_library(
         "agents.go",
         "auth.go",
         "broadcast.go",
+        "context.go",
         "model_definition.go",
         "send.go",
         "session.go",
