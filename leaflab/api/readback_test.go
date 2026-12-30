@@ -124,3 +124,22 @@ func TestGetEnrolmentCodeStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestGetSensorWiringHistory_CredentialReadsOnlyItsOwnersSensors(t *testing.T) {
+	repo := readbackRepo()
+	repo.users["admin"] = 3
+	repo.admins[3] = true
+	repo.sensorBoards[10], repo.sensorBoards[20], repo.sensorBoards[30] = 100, 200, 300
+	srv := newOwnershipTestServer(repo, &fakePublisher{})
+	read := func(ctx context.Context, sensorID int64) codes.Code {
+		_, err := srv.GetSensorWiringHistory(ctx, &pb.GetSensorWiringHistoryRequest{SensorId: sensorID})
+		return status.Code(err)
+	}
+
+	assert.Equal(t, codes.OK, read(readbackCredentialCtx("owner"), 10))
+	assert.Equal(t, codes.PermissionDenied, read(readbackCredentialCtx("owner"), 20), "another owner's sensor")
+	assert.Equal(t, codes.PermissionDenied, read(readbackCredentialCtx("owner"), 30), "unowned board")
+	assert.Equal(t, codes.PermissionDenied, read(readbackCredentialCtx("admin"), 20), "no admin bypass")
+	assert.Equal(t, codes.NotFound, read(readbackCredentialCtx("owner"), 999))
+	assert.Equal(t, codes.OK, read(claimsCtx("owner"), 20), "signed-in users read any sensor")
+}
