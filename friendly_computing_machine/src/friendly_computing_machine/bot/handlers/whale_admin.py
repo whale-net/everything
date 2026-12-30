@@ -201,6 +201,35 @@ def slack_whale_admin_process_poll(ack, body, respond):
     )
 
 
+def _dispatch_weekly_music_poll(*, channel_id: str, dry_run: bool, user_id: str) -> str:
+    """Dispatch WeeklyMusicPollWorkflow via the real Temporal entrypoint."""
+    from friendly_computing_machine.src.friendly_computing_machine.temporal.music_poll.workflow import (
+        WeeklyMusicPollParams,
+        WeeklyMusicPollWorkflow,
+    )
+    from friendly_computing_machine.src.friendly_computing_machine.temporal.util import (
+        get_temporal_queue_name,
+        start_workflow,
+    )
+
+    mode = "dry-run" if dry_run else "post"
+    wf_id = f"whale-admin-music-{mode}-{channel_id}"
+    start_workflow(
+        WeeklyMusicPollWorkflow.run,
+        WeeklyMusicPollParams(channel=channel_id, dry_run=dry_run),
+        id=wf_id,
+        task_queue=get_temporal_queue_name(),
+    )
+    logger.info(
+        "admin %s dispatched %s workflow_id=%s channel=%s",
+        user_id,
+        mode,
+        wf_id,
+        channel_id,
+    )
+    return wf_id
+
+
 @app.action(ACTION_DRY_RUN_ROUNDUP)
 def slack_whale_admin_dry_run_roundup(ack, body, respond):
     ack()
@@ -209,11 +238,20 @@ def slack_whale_admin_dry_run_roundup(ack, body, respond):
         respond(response_type="ephemeral", text="Unauthorized.")
         return
     channel_id = (body.get("actions") or [{}])[0].get("value", "")
-    logger.info("admin %s requested dry-run round-up for channel=%s", user_id, channel_id)
-    respond(
-        response_type="ephemeral",
-        text=f"Queued dry-run Sunday round-up preview for <#{channel_id}> (triggered by `{user_id}`).",
-    )
+    try:
+        wf_id = _dispatch_weekly_music_poll(
+            channel_id=channel_id, dry_run=True, user_id=user_id
+        )
+        respond(
+            response_type="ephemeral",
+            text=f"Started dry-run round-up for <#{channel_id}> (`{wf_id}`, triggered by `{user_id}`).",
+        )
+    except Exception:
+        logger.exception("failed dispatching dry-run round-up for %s", channel_id)
+        respond(
+            response_type="ephemeral",
+            text=f"Failed starting dry-run round-up for <#{channel_id}>.",
+        )
 
 
 @app.action(ACTION_POST_ROUNDUP)
@@ -224,11 +262,20 @@ def slack_whale_admin_post_roundup(ack, body, respond):
         respond(response_type="ephemeral", text="Unauthorized.")
         return
     channel_id = (body.get("actions") or [{}])[0].get("value", "")
-    logger.info("admin %s requested immediate round-up post for channel=%s", user_id, channel_id)
-    respond(
-        response_type="ephemeral",
-        text=f"Queued immediate Sunday round-up post for <#{channel_id}> (triggered by `{user_id}`).",
-    )
+    try:
+        wf_id = _dispatch_weekly_music_poll(
+            channel_id=channel_id, dry_run=False, user_id=user_id
+        )
+        respond(
+            response_type="ephemeral",
+            text=f"Started immediate round-up post for <#{channel_id}> (`{wf_id}`, triggered by `{user_id}`).",
+        )
+    except Exception:
+        logger.exception("failed dispatching immediate round-up for %s", channel_id)
+        respond(
+            response_type="ephemeral",
+            text=f"Failed starting immediate round-up for <#{channel_id}>.",
+        )
 
 
 @app.action(ACTION_RETRY_FAILED)
@@ -239,8 +286,27 @@ def slack_whale_admin_retry_failed(ack, body, respond):
         respond(response_type="ephemeral", text="Unauthorized.")
         return
     channel_id = (body.get("actions") or [{}])[0].get("value", "")
-    logger.info("admin %s requested retry of failed tracks for channel=%s", user_id, channel_id)
-    respond(
-        response_type="ephemeral",
-        text=f"Queued retry for failed metadata/research tracks in <#{channel_id}> (triggered by `{user_id}`).",
-    )
+    try:
+        from friendly_computing_machine.src.friendly_computing_machine.music_metadata.pipeline import (
+            ensure_track_metadata,
+        )
+
+        failed = list_failed_track_metadata(limit=10)
+        for row in failed:
+            ensure_track_metadata(row.canonical_url, force=True)
+        logger.info(
+            "admin %s retried %d failed metadata rows for channel=%s",
+            user_id,
+            len(failed),
+            channel_id,
+        )
+        respond(
+            response_type="ephemeral",
+            text=f"Retried {len(failed)} failed metadata fetch(es) for <#{channel_id}> (triggered by `{user_id}`).",
+        )
+    except Exception:
+        logger.exception("failed retrying failed metadata rows")
+        respond(
+            response_type="ephemeral",
+            text="Failed retrying failed metadata rows.",
+        )

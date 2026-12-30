@@ -3,7 +3,10 @@ load("//tools/bazel:pytest.bzl", "py_test")
 py_test(
     name = "test_music_metadata",
     size = "small",
-    srcs = ["test_music_metadata.py"],
+    srcs = [
+        "test_music_metadata.py",
+        "test_pipeline.py",
+    ],
     deps = [
         "//friendly_computing_machine/src/friendly_computing_machine/music_metadata",
     ],

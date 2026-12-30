@@ -10,6 +10,7 @@ py_library(
         "//friendly_computing_machine/src/friendly_computing_machine:util",
         "//friendly_computing_machine/src/friendly_computing_machine/db",
         "//friendly_computing_machine/src/friendly_computing_machine/models",
+        "//friendly_computing_machine/src/friendly_computing_machine/music_metadata",
         "//friendly_computing_machine/src/friendly_computing_machine/ping",
         "//friendly_computing_machine/src/friendly_computing_machine/temporal",
         "//friendly_computing_machine/src/friendly_computing_machine/whagent",

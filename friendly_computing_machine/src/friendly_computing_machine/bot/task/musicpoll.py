@@ -152,6 +152,18 @@ class MusicPollProcessPoll(AbstractTask):
                 for url in urls
             ]
             insert_music_poll_responses(responses)
+            # Cache normalized metadata for newly discovered URLs (never fails ingestion).
+            try:
+                from friendly_computing_machine.src.friendly_computing_machine.music_metadata.pipeline import (
+                    ensure_track_metadata,
+                )
+
+                for url in urls:
+                    ensure_track_metadata(url)
+            except Exception:
+                logger.exception(
+                    "failed caching track metadata for message_id=%s", message.id
+                )
 
 
 class MusicPollInit(OneOffTask):
