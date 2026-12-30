@@ -433,6 +433,12 @@ last heard) or with a change waiting. A stored row alone holds nothing.
 An accepted ack stamps the changes the version carried. A rejection closes
 them, except `stale_version`, which rejects a version number, not a change.
 
+`device_config.version` is allocated by `desiredstate.InsertConfig` for both
+services: the database clock in Unix milliseconds, so it clears whatever an
+earlier database or environment left in the board's flash. A `stale_version`
+answer makes the processor re-issue the wanted config, a bounded number of
+times (`MQTT.md` "Config versions").
+
 ---
 
 ## Reading Write Path
