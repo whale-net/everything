@@ -3,9 +3,18 @@
 import datetime
 
 PING_QUEUE_JOIN_ACTION = "ping_queue_join"
+PING_QUEUE_JOIN_OPTION_ACTION = "ping_queue_join_option"
 PING_QUEUE_LEAVE_ACTION = "ping_queue_leave"
 PING_QUEUE_CLOSE_ACTION = "ping_queue_close"
 PING_QUEUE_REPING_ACTION = "ping_queue_reping"
+PING_QUEUE_DECLINE_ACTION = "ping_queue_decline"
+PING_QUEUE_LATE_INTEREST_ACTION = "ping_queue_late_interest"
+
+_ETA_PING_TEMPLATES = (
+    ":hourglass: {mention} your time is up. Well? We're all still waiting.{note_clause}",
+    ":alarm_clock: {mention} said they just needed a minute. That minute has arrived — any day now.{note_clause}",
+    ":eyes: {mention} clock's out. Hope that was worth making everyone wait.{note_clause}",
+)
 
 
 def _plain(text):
@@ -88,17 +97,49 @@ def _spots_text(queue, count):
     return f":busts_in_silhouette: *Players:* `{count} joined`"
 
 
-def _player_roster_text(signups):
+def _signup_eta_suffix(signup, now):
+    eta_at = getattr(signup, "eta_at", None)
+    if eta_at is None:
+        return ""
+    note = getattr(signup, "eta_note", None)
+    note_part = f" — {note}" if note else ""
+    if getattr(signup, "eta_pinged_at", None) is not None:
+        return f" _(pinged{note_part})_"
+    if now is None:
+        return f" _(delayed{note_part})_"
+    seconds = (_as_aware(eta_at) - _as_aware(now)).total_seconds()
+    mins = max(0, int(seconds / 60 + 0.5))
+    if mins == 0:
+        return f" _(ready now{note_part})_"
+    return f" _(needs {mins}m{note_part})_"
+
+
+def _player_roster_text(signups, now=None):
     if not signups:
         return ":busts_in_silhouette: *Players*\n_No one has joined yet — be the first!_"
-    bullets = "\n".join(f"- {_mention_text(s.slack_user_id)}" for s in signups)
+    bullets = "\n".join(
+        f"- {_mention_text(s.slack_user_id)}{_signup_eta_suffix(s, now)}"
+        for s in signups
+    )
     return f":busts_in_silhouette: *Players*\n{bullets}"
+
+
+def _decline_text(declines):
+    bullets = "\n".join(f"- {_mention_text(d.slack_user_id)}" for d in declines)
+    return f":no_entry_sign: *Can't make it:*\n{bullets}"
+
+
+def _late_interest_text(late_interests):
+    bullets = "\n".join(f"- {_mention_text(m.slack_user_id)}" for m in late_interests)
+    return f":wave: *Late interest (non-blocking):*\n{bullets}"
 
 
 def _action_elements(queue, signups, now):
     elements = []
     if queue.closed_at is None:
         elements.append(_button(PING_QUEUE_JOIN_ACTION, "Join queue", queue.id, style="primary"))
+        elements.append(_button(PING_QUEUE_JOIN_OPTION_ACTION, "Join with option", queue.id))
+        elements.append(_button(PING_QUEUE_DECLINE_ACTION, "Can't make it", queue.id))
         elements.append(_button(PING_QUEUE_LEAVE_ACTION, "Leave queue", queue.id))
         elements.append(_button(PING_QUEUE_CLOSE_ACTION, "Close queue", queue.id))
         return elements
@@ -109,6 +150,9 @@ def _action_elements(queue, signups, now):
     repinged_at = getattr(queue, "repinged_at", None)
     if repinged_at is None and signups:
         elements.append(_button(PING_QUEUE_REPING_ACTION, "Re-ping players", queue.id))
+    elements.append(
+        _button(PING_QUEUE_LATE_INTEREST_ACTION, "Late reply, interested", queue.id)
+    )
     return elements
 
 
@@ -128,6 +172,18 @@ def render_queue_text(snapshot, now):
 
     if signups:
         parts.append(" ".join(_mention_text(s.slack_user_id) for s in signups))
+
+    declines = getattr(snapshot, "declines", None) or []
+    if declines:
+        parts.append(
+            f":no_entry_sign: Can't make it: {' '.join(_mention_text(d.slack_user_id) for d in declines)}"
+        )
+
+    late_interests = getattr(snapshot, "late_interests", None) or []
+    if late_interests:
+        parts.append(
+            f":wave: Late interest: {' '.join(_mention_text(m.slack_user_id) for m in late_interests)}"
+        )
 
     reached = [_mention_text(u) for u in _mention_ids(snapshot, True)]
     if reached:
@@ -163,9 +219,27 @@ def render_queue_blocks(snapshot, now):
         {"type": "divider"},
         {
             "type": "section",
-            "text": {"type": "mrkdwn", "text": _player_roster_text(signups)},
+            "text": {"type": "mrkdwn", "text": _player_roster_text(signups, now)},
         },
     ]
+
+    declines = getattr(snapshot, "declines", None) or []
+    if declines:
+        blocks.append(
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": _decline_text(declines)},
+            }
+        )
+
+    late_interests = getattr(snapshot, "late_interests", None) or []
+    if late_interests:
+        blocks.append(
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": _late_interest_text(late_interests)},
+            }
+        )
 
     names = _tagged_names(snapshot)
     reached = [_mention_text(u) for u in _mention_ids(snapshot, True)]
@@ -226,3 +300,11 @@ def render_reping_message(snapshot) -> str:
     if not mentions:
         return ":loudspeaker: *Roll call!* No accepted players to ping."
     return f":loudspeaker: *Roll call!* Still waiting on: {mentions}"
+
+
+def render_eta_ping_message(signup, queue=None) -> str:
+    mention = _mention_text(signup.slack_user_id)
+    note = getattr(signup, "eta_note", None)
+    note_clause = f' ("{note}")' if note else ""
+    template = _ETA_PING_TEMPLATES[(getattr(signup, "id", 0) or 0) % len(_ETA_PING_TEMPLATES)]
+    return template.format(mention=mention, note_clause=note_clause)

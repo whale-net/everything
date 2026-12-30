@@ -11,9 +11,12 @@ from friendly_computing_machine.src.friendly_computing_machine.bot.app import (
 from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue_dal import (
     close_queue,
     get_queue_snapshot,
+    list_due_eta_signups,
     list_open_queues,
+    mark_eta_pinged,
 )
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_render import (
+    render_eta_ping_message,
     render_queue_blocks,
     render_queue_text,
 )
@@ -59,6 +62,37 @@ def tick_ping_queues(client, now, session=None):
             )
         except Exception:
             logger.exception("ping queue %s tick failed; continuing with other queues", queue.id)
+
+    for signup, queue in list_due_eta_signups(now, session=session):
+        try:
+            if queue.slack_message_ts is None:
+                logger.warning("eta ping for queue %s has no message to reply to", queue.id)
+                continue
+            queue_client = (
+                client
+                if client is not None
+                else get_slack_web_client(queue.slack_team_id)
+            )
+            if queue_client is None:
+                logger.warning(
+                    "skipping eta ping signup %s: no active Slack client for team_id=%s",
+                    signup.id,
+                    queue.slack_team_id,
+                )
+                continue
+            if not mark_eta_pinged(signup.id, now, session=session):
+                continue
+            queue_client.chat_postMessage(
+                channel=queue.slack_channel_id,
+                thread_ts=queue.slack_message_ts,
+                text=render_eta_ping_message(signup, queue),
+            )
+        except Exception:
+            logger.exception(
+                "eta ping for signup %s on queue %s failed; continuing",
+                signup.id,
+                queue.id,
+            )
 
 
 @activity.defn

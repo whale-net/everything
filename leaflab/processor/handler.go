@@ -10,6 +10,7 @@ import (
 	firmwarepb "github.com/whale-net/everything/firmware/proto"
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	"github.com/whale-net/everything/leaflab/configcompose"
+	"github.com/whale-net/everything/leaflab/desiredstate"
 	"github.com/whale-net/everything/libs/go/rmq"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -68,6 +69,11 @@ type SensorRepository interface {
 
 	// ListOpenChanges and ListHoldStates are configcompose.Compose's other
 	// two inputs.
+	// StaleRejections and InsertReissuedConfig back the recovery from a
+	// stale_version answer (stale_version.go).
+	StaleRejections(ctx context.Context, boardID, rejected int64, window time.Duration) (count int, newest bool, err error)
+	InsertReissuedConfig(ctx context.Context, boardID, rejected, floor int64, configJSON []byte) (version int64, err error)
+
 	ListOpenChanges(ctx context.Context, boardID int64) ([]configcompose.DesiredChange, error)
 	ListHoldStates(ctx context.Context, boardID int64) (map[int64]configcompose.HoldState, error)
 	GetLatestSentConfig(ctx context.Context, boardID int64) (*SentConfig, error)
@@ -112,6 +118,8 @@ func NewMessageHandler(logger *slog.Logger, repo SensorRepository, cache *Sensor
 	return &MessageHandler{logger: logger, repo: repo, cache: cache, publisher: publisher, sharedUsername: "rabbit"}
 }
 
+// Handle processes one board message. A returned error names the board and is
+// classified for the consumer's retry policy.
 func (h *MessageHandler) Handle(ctx context.Context, msg rmq.Message) error {
 	parts := strings.Split(msg.RoutingKey, ".")
 	if len(parts) < 3 || parts[0] != "leaflab" {
@@ -120,6 +128,16 @@ func (h *MessageHandler) Handle(ctx context.Context, msg rmq.Message) error {
 
 	deviceID := parts[1]
 
+	ctx, cancel := context.WithTimeout(ctx, handleTimeout)
+	defer cancel()
+
+	if err := h.dispatch(ctx, deviceID, parts, msg); err != nil {
+		return classifyErr(fmt.Errorf("board %s: %w", deviceID, err))
+	}
+	return nil
+}
+
+func (h *MessageHandler) dispatch(ctx context.Context, deviceID string, parts []string, msg rmq.Message) error {
 	switch {
 	case len(parts) == 3 && parts[2] == "manifest":
 		return h.handleManifest(ctx, deviceID, msg.Body)
@@ -173,16 +191,15 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 		h.logger.Warn("failed to load prior sensor names for drift detection", "device_id", deviceID, "err", err)
 	}
 
-	var firstErr error
+	// Reported to the consumer, which logs it; see preferRetryable.
+	var failed error
 	for _, sd := range manifest.Sensors {
 		typeName := sensorTypeName(sd.Type)
 
 		sensorTypeID, err := h.repo.UpsertSensorType(ctx, typeName, sd.Unit)
 		if err != nil {
-			h.logger.Error("failed to upsert sensor_type", "name", typeName, "err", err)
-			if firstErr == nil {
-				firstErr = err
-			}
+			h.logger.Debug("failed to upsert sensor_type", "device_id", deviceID, "name", typeName, "err", err)
+			failed = preferRetryable(failed, fmt.Errorf("sensor %q: %w", sd.Name, err))
 			continue
 		}
 
@@ -198,10 +215,8 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 
 		sensorID, err := h.repo.UpsertSensor(ctx, boardID, sensorTypeID, sd.Name, sd.Unit, hw)
 		if err != nil {
-			h.logger.Error("failed to upsert sensor", "name", sd.Name, "err", err)
-			if firstErr == nil {
-				firstErr = err
-			}
+			h.logger.Debug("failed to upsert sensor", "device_id", deviceID, "name", sd.Name, "err", err)
+			failed = preferRetryable(failed, fmt.Errorf("sensor %q: %w", sd.Name, err))
 			continue
 		}
 
@@ -235,7 +250,7 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 		// write). priorNames only has entries for sensors this board
 		// already had on file, so a brand-new sensor's first manifest never
 		// triggers this. Best-effort: a convergence failure is logged, not
-		// propagated as firstErr -- it must not fail manifest ingest.
+		// propagated as failed -- it must not fail manifest ingest.
 		if priorName, ok := priorNames[sensorID]; ok && priorName != sd.Name {
 			if err := h.converge(ctx, deviceID, boardID, sensorID); err != nil {
 				h.logger.Error("corrective config convergence failed",
@@ -257,7 +272,7 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 		)
 	}
 
-	return firstErr
+	return failed
 }
 
 // priorSensorNames returns boardID's hardware-addressed sensors' current
@@ -404,6 +419,9 @@ func (h *MessageHandler) handleConfigAck(ctx context.Context, deviceID string, b
 			"device_id", deviceID,
 			"version", ack.AppliedVersion,
 			"reason", ack.Reason)
+		if ack.Reason == desiredstate.StaleVersion {
+			return h.reissueStaleConfig(ctx, deviceID, boardID, int64(ack.AppliedVersion))
+		}
 	}
 	return nil
 }

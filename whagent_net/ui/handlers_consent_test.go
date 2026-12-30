@@ -43,6 +43,7 @@ import (
 	"github.com/whale-net/everything/libs/go/grpcauth"
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	"github.com/whale-net/everything/whagent_net/delegatedgrant"
+	"github.com/whale-net/everything/whagent_net/grantkey"
 )
 
 // testConsentOIDCIssuer is the fixed app.oidcIssuer every test below uses.
@@ -291,6 +292,17 @@ func TestMCPConsent_RendersScopeName(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "audience_score_system", "the consent page must name the scope (FR2/FR6), sourced from the scope param, not inferred")
+}
+
+func TestMCPConsent_AcceptsFrameworkScope(t *testing.T) {
+	app := newConsentTestApp(t, newFakeGrantIdP(t), grpcauth.NewFakeStore())
+
+	req := httptest.NewRequest(http.MethodGet, "/mcp/consent?scope="+grantkey.FrameworkScope, nil)
+	w := httptest.NewRecorder()
+	consentMux(app).ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), grantkey.FrameworkScope)
 }
 
 func TestMCPConsent_InvalidScope_Rejected(t *testing.T) {

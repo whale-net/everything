@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -482,9 +481,9 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 
 	// Re-marshal with the real version for the wire payload.
 	cfgProto.Version = uint64(version)
-	wire, err := proto.Marshal(cfgProto)
+	wire, err := configcompose.EncodeForBoard(cfgProto)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "proto marshal: %v", err)
+		return nil, status.Errorf(codes.Internal, "encode config: %v", err)
 	}
 
 	// MQTT '/' → AMQP '.'; device_id should not contain '/' but sanitize to be safe.

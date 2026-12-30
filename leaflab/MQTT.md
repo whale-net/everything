@@ -169,13 +169,34 @@ on routing key parts:
 | `leaflab.<device>.config` | decode `DeviceConfig`, persist JSONB to `device_config` |
 | `leaflab.<device>.config.ack` | decode `DeviceConfigAck`, mark accepted, update config version cache (placement is never written from the ack — `PlaceSensor` is the sole placement writer) |
 
+## Config versions
+
+A board rejects any `DeviceConfig.version` at or below the one in its flash,
+with ack reason `stale_version`. The ack carries only the rejected version, so
+LeafLab cannot read what the board holds.
+
+- A version is the database clock in Unix milliseconds, raised to one above the
+  board's highest recorded version if that is larger. This clears any
+  counted-up version, including after a database reset or a move between
+  environments, without a round trip. Versions are increasing, not consecutive.
+- Version 0 is never published (`configcompose.EncodeForBoard` refuses it).
+- On `stale_version` for the board's newest config (ignoring newer ones it
+  rejected for their content), the processor composes the
+  wanted config again and publishes it under a new version at least 1 minute,
+  then 1 hour, 1 day, 30 days and 10 years above the rejected one. Owner changes
+  stay open; the answer rejects a number, not a change.
+- Re-issues stop, with one `ERROR` log, at the sixth `stale_version` in 10
+  minutes since the board's last accepted config. That is at most 5 re-issues,
+  or 6 if the first rejected version had been accepted before (its rejection is
+  not counted). A later reconnect or push starts again from there.
+
 ## Corrective config push (FR9 / NFR4)
 
 `leaflab-processor` is a **second publisher** on `leaflab.<device>.config`,
 alongside `leaflab-api`'s `PushDeviceConfig` — both publish the same
 `DeviceConfig` message shape to the same exchange/routing key, and both
-assign versions through the same atomic next-version pattern so they can
-never collide on one `device_config.version` for a board.
+allocate versions through `desiredstate.InsertConfig` (see "Config versions")
+so they can never collide on one `device_config.version` for a board.
 
 **Trigger.** Handling an incoming `manifest` (`handleManifest`), the
 processor compares each sensor's device-reported name against the name the

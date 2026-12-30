@@ -87,6 +87,7 @@ service SessionService {
   // the full set of scopes an operator could ever need to consent to via
   // the delegated-grant consent flow (`ui`'s GET /mcp/consent?scope=<s>,
   // issue #2428), not scoped to any one agent_id, version, or session.
+  // The reserved framework scope (grantkey.FrameworkScope) is always listed.
   // Backs `ui`'s self-service /grants page (issue #2432) offering a
   // clickable consent link per scope instead of requiring a hand-typed
   // URL. Any authenticated caller may call this -- scope names carry no
@@ -381,6 +382,11 @@ message SessionUsage {
   // True when any summed turn_usage row's cost was estimated (from tokens)
   // rather than provider-reported.
   bool cost_estimated = 5;
+  // Web searches reported across the session's committed turns.
+  int64 web_search_requests = 6;
+  // True when a searching call reported no count, so web_search_requests is
+  // not a confirmed total.
+  bool web_search_count_incomplete = 7;
 }
 
 message GetSessionUsageRequest {
@@ -465,6 +471,10 @@ message AgentDefinition {
   google.protobuf.Timestamp valid_to = 14;
   // Go duration string (e.g. "24h"); unset means the platform default applies.
   optional string idle_timeout = 15;
+  // Whether this agent's model calls may search the web.
+  bool web_search = 16;
+  // Search limit per model call, 1..5.
+  int32 web_search_max_searches = 17;
 }
 
 message ListAgentsRequest {}
@@ -515,6 +525,10 @@ message UpdateAgentRequest {
   string system_prompt = 11;
   // Go duration string (e.g. "24h"); unset clears the definition's idle timeout.
   optional string idle_timeout = 12;
+  // Unset turns web search off.
+  bool web_search = 13;
+  // 1..5; unset resets the limit to 1.
+  optional int32 web_search_max_searches = 14;
 }
 
 message UpdateAgentResponse {

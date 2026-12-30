@@ -33,9 +33,7 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 }
 
 // InsertDeviceConfigNextVersion assigns the next version for the board and
-// inserts the pending config row. ON CONFLICT DO NOTHING retries when two
-// concurrent writers compute the same MAX(version)+1; the unique constraint on
-// (board_id, version) guarantees only one wins per version number.
+// inserts the pending config row (see desiredstate.InsertConfig).
 //
 // resetSensorIDs is NFR4's "Reset" case: the sensor_ids this push's caller
 // actually named (configcompose.TouchedSensorIDs against req.Sensors), each
@@ -52,27 +50,9 @@ func (r *Repository) InsertDeviceConfigNextVersion(ctx context.Context, boardID 
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op once Commit succeeds
 
-	var version int64
-	for {
-		err := tx.QueryRow(ctx, `
-			WITH next AS (
-				SELECT COALESCE(MAX(version), 0) + 1 AS v
-				FROM device_config
-				WHERE board_id = $1
-			)
-			INSERT INTO device_config (board_id, version, config_json)
-			SELECT $1, next.v, $2 FROM next
-			ON CONFLICT (board_id, version) DO NOTHING
-			RETURNING version
-		`, boardID, configJSON).Scan(&version)
-		if err == nil {
-			break
-		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			// another writer claimed this version; retry with the new MAX
-			continue
-		}
-		return 0, fmt.Errorf("insert device_config for board %d: %w", boardID, err)
+	version, err := desiredstate.InsertConfig(ctx, tx, boardID, configJSON, 0)
+	if err != nil {
+		return 0, err
 	}
 
 	if err := desiredstate.RecordChanges(ctx, tx, boardID, changes); err != nil {

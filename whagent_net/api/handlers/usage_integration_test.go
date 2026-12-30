@@ -125,10 +125,12 @@ func TestGetSessionUsage_ReportsSummedUsageAgainstPinnedCaps(t *testing.T) {
 	require.NoError(t, store.Usage().RecordTurn(ctx, session.TurnUsage{
 		SessionID: sess.SessionID, Turn: 1, Model: "test-model",
 		PromptTokens: 100, CompletionTokens: 50, CostUSD: 0.25, CostEstimated: false,
+		WebSearchRequests: 3,
 	}))
 	require.NoError(t, store.Usage().RecordTurn(ctx, session.TurnUsage{
 		SessionID: sess.SessionID, Turn: 2, Model: "test-model",
 		PromptTokens: 200, CompletionTokens: 100, CostUSD: 0.10, CostEstimated: true,
+		WebSearchCountIncomplete: true,
 	}))
 
 	resp, err := client.GetSessionUsage(ctx, &pb.GetSessionUsageRequest{SessionId: sess.SessionID.String()})
@@ -139,6 +141,8 @@ func TestGetSessionUsage_ReportsSummedUsageAgainstPinnedCaps(t *testing.T) {
 	assert.InDelta(t, 0.35, resp.Usage.CostUsd, 0.0000001)
 	assert.InDelta(t, 5.0, resp.Usage.CostCapUsd, 0.0000001)
 	assert.True(t, resp.Usage.CostEstimated, "cost_estimated must be true when any summed row was estimated")
+	assert.Equal(t, int64(3), resp.Usage.WebSearchRequests)
+	assert.True(t, resp.Usage.WebSearchCountIncomplete)
 }
 
 // TestGetUsageReport_RowsReconcileWithTotal proves per-agent rows sum to the total.

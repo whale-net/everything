@@ -53,18 +53,25 @@ type UsageReport struct {
 	CompletionTokens int64
 	ProviderCostUSD  *CostUSD
 	GenerationID     string
+	// WebSearchRequests is how many web searches the provider reports for
+	// the call; nil means it reported none either way.
+	WebSearchRequests *int64
 }
 
 // ResolveCost implements FR7/LB6 exactly:
 //   - use the provider-reported cost when usage supplies one
-//     (estimated=false);
+//     (estimated=false); it already includes any search charges;
 //   - otherwise derive an estimate from prompt/completion token counts
 //     against t's prices (estimated=true);
 //   - a model with no provider cost and no price-table entry is an
 //     ErrPriceNotFound the caller must surface -- ResolveCost never
 //     returns a zero-as-unknown cost (the FR7 fail-open regression
-//     case).
-func (t *PriceTable) ResolveCost(usage UsageReport, model string) (cost CostUSD, estimated bool, err error) {
+//     case);
+//   - searchLimit is the call's web search limit, 0 when search is off.
+//     An estimate for a searching call adds the per-search price for each
+//     reported search, or for searchLimit searches when none is reported;
+//     with no search price it is ErrSearchPriceNotFound.
+func (t *PriceTable) ResolveCost(usage UsageReport, model string, searchLimit int) (cost CostUSD, estimated bool, err error) {
 	if usage.ProviderCostUSD != nil {
 		return *usage.ProviderCostUSD, false, nil
 	}
@@ -78,6 +85,16 @@ func (t *PriceTable) ResolveCost(usage UsageReport, model string) (cost CostUSD,
 
 	estimate := tokenCost(usage.PromptTokens, price.PromptUSDPerMillion)
 	estimate = estimate.Add(tokenCost(usage.CompletionTokens, price.CompletionUSDPerMillion))
+	if searchLimit > 0 {
+		if t.searchPrice == nil {
+			return 0, false, &ErrSearchPriceNotFound{}
+		}
+		searches := int64(searchLimit)
+		if usage.WebSearchRequests != nil {
+			searches = *usage.WebSearchRequests
+		}
+		estimate = estimate.Add(CostUSD(searches) * *t.searchPrice)
+	}
 	return estimate, true, nil
 }
 

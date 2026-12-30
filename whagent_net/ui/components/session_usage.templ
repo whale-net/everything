@@ -20,6 +20,9 @@ type UsageView struct {
 	// panel must say so visibly whenever this is true, not only via a
 	// tooltip (SessionUsage's doc comment).
 	CostEstimated bool
+	// WebSearchRequests is a lower bound when WebSearchCountIncomplete.
+	WebSearchRequests        int64
+	WebSearchCountIncomplete bool
 }
 
 // usageCapLabel names which cap tripped a capped session, for the kind
@@ -37,6 +40,18 @@ func usageCapLabel(session SessionView, kind string) string {
 		return "Capped: " + kind
 	}
 	return ""
+}
+
+// webSearchCountLabel never presents an incomplete count as exact.
+func webSearchCountLabel(usage UsageView) string {
+	switch {
+	case !usage.WebSearchCountIncomplete:
+		return fmt.Sprintf("%d", usage.WebSearchRequests)
+	case usage.WebSearchRequests == 0:
+		return "Unknown"
+	default:
+		return fmt.Sprintf("At least %d", usage.WebSearchRequests)
+	}
 }
 
 // SessionUsage renders FR4's usage panel: turns-used-of-turn-cap and
@@ -68,6 +83,13 @@ templ SessionUsage(session SessionView, usage UsageView) {
 					<span class="text-warning ml-2">{ label }</span>
 				}
 			</div>
+		</div>
+		<div class="stat">
+			<div class="stat-title">Web searches</div>
+			<div class="stat-value text-lg">{ webSearchCountLabel(usage) }</div>
+			if usage.WebSearchCountIncomplete {
+				<div class="stat-desc text-warning">Count is incomplete</div>
+			}
 		</div>
 	</div>
 }

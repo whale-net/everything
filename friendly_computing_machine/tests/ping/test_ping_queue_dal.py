@@ -16,16 +16,20 @@ from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue
     WithdrawOutcome,
     claim_reping,
     close_queue,
+    find_recent_group_pings,
     get_queue_snapshot,
     join_queue,
     join_queue_atomic,
     open_queue,
+    tag_groups,
     withdraw_queue,
 )
 from friendly_computing_machine.src.friendly_computing_machine.models.base import Base
 from friendly_computing_machine.src.friendly_computing_machine.models.ping import (
     PingGroup,
     PingQueue,
+    PingQueueDecline,
+    PingQueueLateInterest,
     PingQueueMention,
     PingQueueSignup,
     PingQueueTag,
@@ -52,6 +56,8 @@ def session():
         tables=[
             PingGroup.__table__,
             PingQueue.__table__,
+            PingQueueDecline.__table__,
+            PingQueueLateInterest.__table__,
             PingQueueSignup.__table__,
             PingQueueTag.__table__,
             PingQueueMention.__table__,
@@ -362,3 +368,34 @@ def test_claim_reping_at_exact_max_delay_allowed(session):
     assert outcome == RepingOutcome.ALLOWED
     assert snap.queue.repinged_at == at_max.replace(tzinfo=None)
     assert snap.queue.repinged_by_slack_user_id == CREATOR
+
+
+def test_find_recent_group_pings_respects_window_team_and_latest_tag(session):
+    g1 = PingGroup(name="deadlock", slack_team_id=TEAM, created_by_slack_user_id=CREATOR)
+    g2 = PingGroup(name="old-group", slack_team_id=TEAM, created_by_slack_user_id=CREATOR)
+    g_other = PingGroup(name="deadlock", slack_team_id="T_OTHER", created_by_slack_user_id=CREATOR)
+    session.add_all([g1, g2, g_other])
+    session.commit()
+    session.refresh(g1)
+    session.refresh(g2)
+    session.refresh(g_other)
+
+    q_old = _open(session, minutes=30)
+    tag_groups(q_old.id, [g1.id, g2.id], "U_OLD", NOW - datetime.timedelta(minutes=61), session=session)
+
+    q_recent = _open(session, minutes=30)
+    tag_groups(q_recent.id, [g1.id], "U_RECENT", NOW - datetime.timedelta(minutes=25), session=session)
+
+    q_other = open_queue("T_OTHER", CHANNEL, CREATOR, datetime.timedelta(minutes=30), NOW, session=session)
+    tag_groups(q_other.id, [g_other.id], "U_OTHER", NOW - datetime.timedelta(minutes=5), session=session)
+
+    recent = find_recent_group_pings(TEAM, [g1.id, g2.id, g_other.id], NOW, session=session)
+    assert len(recent) == 1
+    assert recent[0].ping_group_id == g1.id
+    assert recent[0].group_name == "deadlock"
+    assert recent[0].tagged_by_slack_user_id == "U_RECENT"
+    assert recent[0].queue_id == q_recent.id
+    assert recent[0].slack_channel_id == CHANNEL
+    assert recent[0].closed_at is None
+    assert recent[0].joined_count == 0
+    assert recent[0].unreached_count == 0

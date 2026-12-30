@@ -24,6 +24,8 @@ go_test(
     srcs = [
         "catalog_test.go",
         "client_test.go",
+        "client_web_search_test.go",
+        "cost_web_search_test.go",
         "cost_test.go",
         "pricing_test.go",
     ],

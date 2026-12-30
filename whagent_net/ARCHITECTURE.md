@@ -333,6 +333,21 @@ extended. Sessions already on the new path ignore the signal. Logs: per
 session failures at WARNING, a summary at INFO (`idle sweep finished`).
 To re-run it, restart the `worker` process.
 
+**Web search.** When the agent definition has `web_search` on, every
+`CallModel` of a turn carries `CallModelInput.WebSearch` (max searches per
+model call, `web_search_max_searches`). The provider runs the searches inside
+that one call, so there is no tool dispatch, transcript `tool_call` or new
+workflow command for them, and a definition with no `tool_set` can search.
+`llm` sends OpenRouter's `openrouter:web_search` server tool alongside any
+function tools, pinned to a non-native engine so the limit is enforced for
+every model; engine, result count and context size are platform constants in
+`llm/client.go`. Cited pages are stored on the assistant message's payload as
+`"sources": [{"url","title"}]` (deduplicated by URL, omitted when empty), on
+both `assistant_message` and `assistant_message:<iteration>` events. Sources
+are never replayed to the model or charged to the context budget. The
+provider-reported search count is `llm.UsageReport.WebSearchRequests` (nil
+when not reported).
+
 ## Workflow versioning (NFR1)
 
 `SessionWorkflow` is long-lived and signal-per-turn (unlike every other
@@ -521,6 +536,12 @@ the same `turn_usage` rows `SumCost` does — one COUNT/COALESCE(SUM)/bool_or
 query, not a separately-mutated counter — so a client reading usage never
 sees a figure that could diverge from what cap evaluation itself used to
 decide `capped`.
+
+Each `turn_usage` row also records `web_search_requests`, summed over the
+turn's model calls, and `web_search_count_incomplete`, set when a call made
+with search on reported no count; `GetSessionUsage` returns the sum and the
+OR. A turn that ends capped, failed or stopped without a final response
+writes no row, so its searches and cost appear in neither figure.
 
 `GetUsageReport` (`UsageStore.UsageReport`, `session/usage_report.go`) is the
 cross-session cost read: one SQL statement aggregating `turn_usage` by UTC
@@ -740,6 +761,16 @@ browser/OAuth2 path is indistinguishable downstream from one started
 with a manually-pasted token — same `subject` shape for every rule
 above — just acquired through a scoped grant instead of an
 impersonation exchange.
+
+**Definition calls use a reserved framework scope.** Model definitions, and
+agents that are unscoped or do not exist yet, have no scope to derive a
+grant from. On the browser/OAuth2 path their dispatch
+(`resolveFrameworkGrantToken`) always acquires the operator's grant for
+`grantkey.FrameworkScope` (`whagent_net`), never the target agent's. A
+missing, revoked, needs-reauth or unconfigured grant fails the call and
+writes nothing. `ListAgentDefinitionScopes` always includes this scope, so
+the grants page offers it. The manual-token path forwards the caller's own
+token.
 
 **One-time per-scope consent (FR2/FR3/FR5/FR6, issue #2428).** The
 token a `TokenSource` call above resolves only exists once the operator
@@ -977,7 +1008,9 @@ definition (full replacement, no field mask) and calls
 `FOR UPDATE`, sets its `valid_to` and inserts the new row with the same
 timestamp as `valid_from`. A concurrent supersede hits the partial unique
 index or finds the row closed and maps to `ABORTED`; an unknown agent is
-`NOT_FOUND`. Running sessions keep their pinned definition id.
+`NOT_FOUND`. Running sessions keep their pinned definition id. Omitted
+`web_search` / `web_search_max_searches` reset to off / 1; a set limit
+outside 1..5 is `INVALID_ARGUMENT`.
 
 `SessionService.ListModelDefinitions` returns every `model_definition` row
 ordered by model then id, open to any authenticated caller; it feeds the

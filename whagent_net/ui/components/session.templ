@@ -530,13 +530,14 @@ func eventTypePrefix(eventType string) string {
 
 // isEmptyLoopMessage reports whether ev is a tool-loop iteration's
 // "assistant_message:<iteration>" event with no text -- it only carried
-// tool calls, which their own tool_call rows already show.
+// tool calls, which their own tool_call rows already show. One that
+// carries sources is not empty: its row is where they are listed.
 func isEmptyLoopMessage(ev TranscriptEventView) bool {
 	if !strings.HasPrefix(ev.Type, "assistant_message:") {
 		return false
 	}
 	payload, err := decodeMessagePayload(ev.Payload)
-	return err == nil && strings.TrimSpace(payload.Content) == ""
+	return err == nil && strings.TrimSpace(payload.Content) == "" && len(payload.Sources) == 0
 }
 
 // messageEventPayload mirrors worker/context.go's unexported
@@ -545,8 +546,24 @@ func isEmptyLoopMessage(ev TranscriptEventView) bool {
 // own enum-string tables (worker's type is unexported, and this consumer
 // must not take a dependency on the worker binary's internals).
 type messageEventPayload struct {
-	Role    string `json:"role"`
-	Content string `json:"content,omitempty"`
+	Role    string          `json:"role"`
+	Content string          `json:"content,omitempty"`
+	Sources []messageSource `json:"sources,omitempty"`
+}
+
+// messageSource is one web page a response drew on. Both fields are
+// untrusted web content.
+type messageSource struct {
+	URL   string `json:"url"`
+	Title string `json:"title"`
+}
+
+// label is the link text: the title, or the URL when there is none.
+func (s messageSource) label() string {
+	if strings.TrimSpace(s.Title) == "" {
+		return s.URL
+	}
+	return s.Title
 }
 
 // toolCallEventPayload mirrors worker/context.go's unexported
@@ -653,10 +670,30 @@ templ messageRow(role string, label string, ev TranscriptEventView) {
 		if err != nil {
 			<div class="chat-bubble chat-bubble-error text-sm">failed to decode event payload</div>
 		} else {
-			<div class={ "chat-bubble chat-markdown", templ.KV("chat-bubble-primary", role == "user"), templ.KV("max-w-xl md:max-w-2xl px-5 py-3 text-[15px] leading-relaxed", role != "user") }>
-				@templ.Raw(renderMarkdown(payload.Content))
-			</div>
+			if strings.TrimSpace(payload.Content) != "" || len(payload.Sources) == 0 {
+				<div class={ "chat-bubble chat-markdown", templ.KV("chat-bubble-primary", role == "user"), templ.KV("max-w-xl md:max-w-2xl px-5 py-3 text-[15px] leading-relaxed", role != "user") }>
+					@templ.Raw(renderMarkdown(payload.Content))
+				</div>
+			}
+			if role == "assistant" && len(payload.Sources) > 0 {
+				@sourceList(payload.Sources)
+			}
 		}
+	</div>
+}
+
+// sourceList links the web pages a response drew on. templ.URL neutralises
+// unsafe schemes such as javascript:.
+templ sourceList(sources []messageSource) {
+	<div class="chat-footer max-w-xl md:max-w-2xl text-sm mt-1">
+		<span class="text-base-content/70">Sources</span>
+		<ul class="list-disc pl-5">
+			for _, source := range sources {
+				<li class="break-all">
+					<a class="link" href={ templ.URL(source.URL) } target="_blank" rel="noopener noreferrer">{ source.label() }</a>
+				</li>
+			}
+		</ul>
 	</div>
 }
 

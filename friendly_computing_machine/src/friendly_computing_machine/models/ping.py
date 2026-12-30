@@ -108,6 +108,60 @@ class PingQueueSignup(Base, table=True):
     withdrawn_at: datetime.datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
+    # optional delayed-join ETA and rationale from "Join with option"
+    eta_at: datetime.datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    eta_note: str | None = Field(default=None, nullable=True)
+    eta_pinged_at: datetime.datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+
+class PingQueueDecline(Base, table=True):
+    """Non-blocking 'Can't make it' response recorded while a queue is open."""
+
+    __tablename__ = "ping_queue_decline"
+    __table_args__ = (
+        Index(
+            "uq_ping_queue_decline_queue_user",
+            "queue_id",
+            "slack_team_id",
+            "slack_user_id",
+            unique=True,
+        ),
+    )
+
+    id: int = Field(default=None, nullable=False, primary_key=True)
+    queue_id: int = Field(foreign_key="ping_queue.id", index=True)
+    slack_team_id: str = Field(index=True)
+    slack_user_id: str = Field(index=True)
+    created_at: datetime.datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+
+
+class PingQueueLateInterest(Base, table=True):
+    """Non-blocking late-reply interest recorded after a queue closes."""
+
+    __tablename__ = "ping_queue_late_interest"
+    __table_args__ = (
+        Index(
+            "uq_ping_queue_late_interest_queue_user",
+            "queue_id",
+            "slack_team_id",
+            "slack_user_id",
+            unique=True,
+        ),
+    )
+
+    id: int = Field(default=None, nullable=False, primary_key=True)
+    queue_id: int = Field(foreign_key="ping_queue.id", index=True)
+    slack_team_id: str = Field(index=True)
+    slack_user_id: str = Field(index=True)
+    created_at: datetime.datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+
 
 class PingQueueTag(Base, table=True):
     """A ping group tagged on a queue, referenced by surrogate id."""

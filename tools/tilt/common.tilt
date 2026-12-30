@@ -203,28 +203,26 @@ def get_bazel_platform(platform='auto'):
     }
     return platform_map.get(platform, '//tools:linux_arm64')
 
-def get_watch_paths(domain):
+def get_watch_paths(domain, language=None):
     """
-    Get watch paths for a domain.
-    
-    Simple approach: Watch entire domain directory and shared libraries.
-    Favors false positives (rebuilds) over false negatives (missed changes).
+    Get watch paths for a domain, optionally scoped by language so Python
+    domains do not rebuild on Go library edits (and vice versa).
     
     Args:
         domain: Domain name (e.g., 'manman', 'friendly_computing_machine')
+        language: Optional 'python' or 'go' to watch only that language's libs
         
     Returns:
         List of paths to watch
-        
-    Example:
-        watch_paths = get_watch_paths('manman')
-        # Returns: ['./manman', './libs/python', './libs/go']
     """
-    return [
-        './{}'.format(domain),
-        './libs/python',
-        './libs/go',
-    ]
+    paths = ['./{}'.format(domain)]
+    if language == 'python':
+        paths.append('./libs/python')
+    elif language == 'go':
+        paths.append('./libs/go')
+    else:
+        paths.extend(['./libs/python', './libs/go'])
+    return paths
 
 # ===========================
 # Infrastructure Setup

@@ -45,6 +45,9 @@ func agentDefToProto(d *session.AgentDefinition) (*pb.AgentDefinition, error) {
 		ToolLoadingMode:   string(d.ToolLoadingMode),
 		RequiredRole:      d.RequiredRole,
 		ValidFrom:         timestamppb.New(d.ValidFrom),
+
+		WebSearch:            d.WebSearch,
+		WebSearchMaxSearches: int32(d.WebSearchMaxSearches),
 	}
 	if d.Scope != nil {
 		out.Scope = *d.Scope
@@ -157,6 +160,16 @@ func (s *SessionServer) validateUpdateAgent(ctx context.Context, req *pb.UpdateA
 		MaxToolIterations: int(req.GetMaxToolIterations()),
 		ToolLoadingMode:   session.ToolLoadingMode(req.GetToolLoadingMode()),
 		RequiredRole:      req.RequiredRole,
+
+		WebSearch:            req.GetWebSearch(),
+		WebSearchMaxSearches: session.DefaultWebSearchMaxSearches,
+	}
+	if req.WebSearchMaxSearches != nil {
+		n := int(req.GetWebSearchMaxSearches())
+		if n < 1 || n > session.MaxWebSearchMaxSearches {
+			return nil, bad("web_search_max_searches must be between 1 and %d: got %d", session.MaxWebSearchMaxSearches, n)
+		}
+		def.WebSearchMaxSearches = n
 	}
 	hasModel, hasDef := req.GetModel() != "", req.ModelDefinitionId != nil
 	if hasModel == hasDef {

@@ -35,6 +35,7 @@ go_test(
         "publisher_internal_test.go",
         "publisher_test.go",
         "retry_internal_test.go",
+        "retry_preserve_order_internal_test.go",
         "tracing_internal_test.go",
     ],
     embed = [":rmq"],

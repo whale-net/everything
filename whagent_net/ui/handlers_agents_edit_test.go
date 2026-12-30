@@ -211,3 +211,69 @@ func TestChangedAgentFields(t *testing.T) {
 		MaxToolIterations: 1, ToolLoadingMode: "x", Scope: "g", SystemPrompt: "p"}
 	require.Equal(t, []string{"model", "model_definition"}, changedAgentFields(a, md))
 }
+
+func TestAgentEdit_WebSearchRoundTripsThroughForm(t *testing.T) {
+	agents := testAgents()
+	agents[0].WebSearch = true
+	agents[0].WebSearchMaxSearches = 4
+	app := newAgentAdminApp(t, &fakeAgentServer{agents: agents}, agentAdminTestRole, agentAdminTestRole)
+	w := httptest.NewRecorder()
+	app.handleAgentEdit(w, agentReq(http.MethodGet, "/agents/code-review/edit", "code-review", nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Regexp(t, `name="web_search" value="on" class="toggle" checked`, w.Body.String())
+	require.Regexp(t, `name="web_search_max_searches"[^>]*value="4"`, w.Body.String())
+
+	vals := agentFormValues(agents[0])
+	req, err := updateRequestFromForm("code-review", vals)
+	require.NoError(t, err)
+	require.True(t, req.GetWebSearch())
+	require.Equal(t, int32(4), req.GetWebSearchMaxSearches())
+}
+
+func TestAgentUpdate_WebSearchFormFields(t *testing.T) {
+	srv := &fakeAgentServer{}
+	app := newAgentAdminApp(t, srv, agentAdminTestRole, agentAdminTestRole)
+	post := func(f url.Values) string {
+		w := httptest.NewRecorder()
+		app.handleAgentUpdate(w, agentReq(http.MethodPost, "/agents/code-review", "code-review", f))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+
+	on := validForm()
+	on.Set("web_search", "on")
+	on.Set("web_search_max_searches", "3")
+	body := post(on)
+	require.Contains(t, body, `badge-success">on<`)
+
+	// Unchecked toggle and blank limit: off, limit left to the api default.
+	post(validForm())
+
+	bad := validForm()
+	bad.Set("web_search_max_searches", "two")
+	require.Contains(t, post(bad), "max searches must be a whole number")
+
+	calls := srv.updateCalls()
+	require.Len(t, calls, 2)
+	require.True(t, calls[0].GetWebSearch())
+	require.Equal(t, int32(3), calls[0].GetWebSearchMaxSearches())
+	require.False(t, calls[1].GetWebSearch())
+	require.Nil(t, calls[1].WebSearchMaxSearches)
+}
+
+func TestAgentDetail_ShowsWebSearch(t *testing.T) {
+	agents := testAgents()
+	agents[0].WebSearch = true
+	agents[0].WebSearchMaxSearches = 2
+	app := newAgentAdminApp(t, &fakeAgentServer{agents: agents}, agentAdminTestRole)
+	w := httptest.NewRecorder()
+	app.handleAgentDetail(w, agentReq(http.MethodGet, "/agents/code-review", "code-review", nil))
+	require.Contains(t, w.Body.String(), "Web search")
+	require.Contains(t, w.Body.String(), `badge-success">on<`)
+}
+
+func TestChangedAgentFields_WebSearch(t *testing.T) {
+	off := &whagentpb.AgentDefinition{WebSearchMaxSearches: 1}
+	on := &whagentpb.AgentDefinition{WebSearch: true, WebSearchMaxSearches: 3}
+	require.Equal(t, []string{"web_search", "web_search_max_searches"}, changedAgentFields(off, on))
+}
