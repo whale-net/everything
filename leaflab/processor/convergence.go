@@ -25,11 +25,8 @@ const maxCorrectivePushAttempts = 3
 // converge composes and publishes a corrective DeviceConfig for a single
 // sensor whose device-reported name (handleManifest's drift detection, FR9)
 // differs from the database's current name for that sensor. The composed
-// sensor list uses leaflab/configcompose.ComposeDesiredSensors -- the same
-// function, not a copy, that leaflab/api's PushDeviceConfig (FR8) uses --
-// so the two call sites are guaranteed to produce byte-identical output for
-// the same DB state (composition parity, FR9's explicit testable
-// requirement).
+// sensor list comes from leaflab/configcompose.Compose, the same composer
+// leaflab/api's PushDeviceConfig uses.
 //
 // Both of NFR4's storm guards are enforced here, in order, before any
 // composition/publish work happens:
@@ -71,33 +68,45 @@ func (h *MessageHandler) converge(ctx context.Context, deviceID string, boardID,
 			"device_id", deviceID, "sensor_id", sensorID, "attempts", attempts)
 	}
 
-	inventory, err := h.repo.ListSensorInventoryForBoard(ctx, boardID)
+	input, err := h.composeInput(ctx, deviceID, boardID)
 	if err != nil {
-		return fmt.Errorf("list sensor inventory for board %d: %w", boardID, err)
+		return err
 	}
+	cfgProto := &configpb.DeviceConfig{DeviceId: deviceID, Sensors: configcompose.Compose(input)}
 
-	lastAccepted, err := h.repo.GetLatestAcceptedConfig(ctx, deviceID)
+	// The board publishes its manifest before its ack: a config already on its
+	// way with the same content needs no second version.
+	latest, err := h.repo.GetLatestSentConfig(ctx, boardID)
 	if err != nil {
-		return fmt.Errorf("get latest accepted config for %s: %w", deviceID, err)
+		return err
 	}
-	var lastAcceptedSensors []*configpb.SensorConfig
-	if lastAccepted != nil {
-		lastAcceptedSensors = lastAccepted.Sensors
-	}
-
-	// FR9's corrective push supplies no caller-content overrides at all --
-	// every value composed comes from already-committed DB state (see
-	// #1772/#1756 FR9's "why this is safe" note). Composition parity with
-	// FR8 holds by construction: this is the same
-	// configcompose.ComposeDesiredSensors call leaflab/api's PushDeviceConfig
-	// makes, not a copy.
-	composedSensors := configcompose.ComposeDesiredSensors(inventory, lastAcceptedSensors, nil)
-
-	cfgProto := &configpb.DeviceConfig{
-		DeviceId: deviceID,
-		Sensors:  composedSensors,
+	if latest != nil && !latest.Acked && configcompose.SameSensors(cfgProto.Sensors, latest.Config.Sensors) {
+		h.logger.Info("corrective config already in flight",
+			"device_id", deviceID, "sensor_id", sensorID, "version", latest.Config.Version)
+		return nil
 	}
 	return h.publishCorrectiveConfig(ctx, deviceID, boardID, sensorID, cfgProto)
+}
+
+// composeInput loads what every automatic send composes from.
+func (h *MessageHandler) composeInput(ctx context.Context, deviceID string, boardID int64) (configcompose.ComposeInput, error) {
+	var in configcompose.ComposeInput
+	var err error
+	if in.Inventory, err = h.repo.ListSensorInventoryForBoard(ctx, boardID); err != nil {
+		return in, fmt.Errorf("list sensor inventory for board %d: %w", boardID, err)
+	}
+	lastAccepted, err := h.repo.GetLatestAcceptedConfig(ctx, deviceID)
+	if err != nil {
+		return in, fmt.Errorf("get latest accepted config for %s: %w", deviceID, err)
+	}
+	in.LastAccepted = lastAccepted.GetSensors()
+	if in.Changes, err = h.repo.ListOpenChanges(ctx, boardID); err != nil {
+		return in, err
+	}
+	if in.Holds, err = h.repo.ListHoldStates(ctx, boardID); err != nil {
+		return in, err
+	}
+	return in, nil
 }
 
 // publishCorrectiveConfig marshals and publishes a composed corrective
@@ -123,14 +132,8 @@ func (h *MessageHandler) publishCorrectiveConfig(ctx context.Context, deviceID s
 	}
 
 	cfgProto.Version = uint64(version)
-	wire, err := proto.Marshal(cfgProto)
-	if err != nil {
-		return fmt.Errorf("marshal corrective config wire payload for %s: %w", deviceID, err)
-	}
-
-	routingKey := fmt.Sprintf("leaflab.%s.config", strings.ReplaceAll(deviceID, "/", "."))
-	if err := h.publisher.Publish(ctx, correctiveConfigExchange, routingKey, wire); err != nil {
-		return fmt.Errorf("publish corrective config for %s: %w", deviceID, err)
+	if err := h.publishConfig(ctx, deviceID, cfgProto); err != nil {
+		return err
 	}
 
 	h.logger.Info("corrective config pushed",
@@ -139,5 +142,17 @@ func (h *MessageHandler) publishCorrectiveConfig(ctx context.Context, deviceID s
 		"version", version,
 		"sensors", len(cfgProto.GetSensors()),
 	)
+	return nil
+}
+
+func (h *MessageHandler) publishConfig(ctx context.Context, deviceID string, cfg *configpb.DeviceConfig) error {
+	wire, err := proto.Marshal(cfg)
+	if err != nil {
+		return fmt.Errorf("marshal config wire payload for %s: %w", deviceID, err)
+	}
+	routingKey := fmt.Sprintf("leaflab.%s.config", strings.ReplaceAll(deviceID, "/", "."))
+	if err := h.publisher.Publish(ctx, correctiveConfigExchange, routingKey, wire); err != nil {
+		return fmt.Errorf("publish config for %s: %w", deviceID, err)
+	}
 	return nil
 }
