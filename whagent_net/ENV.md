@@ -70,7 +70,7 @@ whagent-net-specific.
 
 | Variable | Component | Default | Description |
 |----------|-----------|---------|-------------|
-| `WHAGENT_S3_BUCKET` | worker, api | — | Bucket for `sessions/{id}.jsonl.gz`. Unset disables the cold tier for `api` (reads stay hot-only) and disables `worker`'s archive schedule entirely (no fatal startup error either way). |
+| `WHAGENT_S3_BUCKET` | worker, api | — | Bucket for `sessions/{id}.jsonl.gz` (cold transcript tier) and session-scoped artifact objects (`session_artifacts`, tool-result offloading, `run_python` `/in/...` and `/out/...`). Unset disables the cold tier for `api` (reads stay hot-only) and disables `worker`'s archive schedule and tool-result offloading (no fatal startup error either way). |
 | `S3_REGION` | worker, api | `us-east-1` | Region for the S3-compatible endpoint. |
 | `S3_ENDPOINT` | worker, api | — | Custom S3 endpoint (e.g. MinIO, OVH); unset uses AWS's default endpoint resolution. |
 | `S3_ACCESS_KEY` | worker, api | — | Static access key (e.g. for MinIO); unset falls back to the AWS SDK's default credential chain. |
@@ -86,6 +86,23 @@ Read directly via `os.Getenv` in `whagent_net/worker/main.go`
 |----------|-----------|---------|-------------|
 | `WHAGENT_ARCHIVE_INTERVAL` | worker | `5m` | How often the Temporal Schedule (`ArchiveScheduleID`) fires `ArchiveWorkflow`, which scans for newly-eligible sessions (terminal, past `WHAGENT_TRANSCRIPT_TTL`, no `transcript_archive` row yet). |
 | `WHAGENT_ARCHIVE_BATCH_SIZE` | worker | `50` | Maximum number of eligible sessions archived per scheduled run, so one run never tries an unbounded backlog in one pass. |
+
+## Tool result offloading & sandboxed code execution (M11)
+
+Read directly via `os.Getenv` in `whagent_net/worker/main.go`
+(`parseToolResultOffloadBytes`) and `whagent_net/worker/run_python.go`
+(`MontyConfigFromEnv`). Tool-result offloading reuses the `worker` S3 client
+configured by `WHAGENT_S3_BUCKET` / `S3_*` above. Per-agent opt-in lives on
+`agent_definition` (`tool_result_offload_mode`: `threshold` default / `off` /
+`always`; `code_execution`: boolean), not in process-wide env vars.
+
+| Variable | Component | Default | Description |
+|----------|-----------|---------|-------------|
+| `WHAGENT_TOOL_RESULT_OFFLOAD_BYTES` | worker | `20000` | Byte threshold above which `threshold`-mode tool results are offloaded to S3 as `session_artifacts` (`tools.DefaultToolResultOffloadBytes`). `0` disables threshold offloading (`always` mode still offloads when `WHAGENT_S3_BUCKET` is configured). Negative or non-integer values fail worker startup. |
+| `WHAGENT_MONTY_BIN` | worker | — | Path to the Monty subprocess binary backing the built-in `run_python` tool (`//libs/go/monty`). Unset disables `run_python` non-fatally (invocations return an `is_error: true` tool result). |
+| `WHAGENT_MONTY_MAX_MEMORY_BYTES` | worker | `134217728` (128 MiB) | Maximum sandbox heap memory per Monty execution (`DefaultMontyMaxMemoryBytes`). Must be a positive integer when set; invalid values disable `run_python` with a warning. |
+| `WHAGENT_MONTY_MAX_FEED_DURATION` | worker | `10s` | Maximum duration for one Python snippet execution (`DefaultMontyMaxFeedDuration`, Go duration string). Must be positive when set; invalid values disable `run_python` with a warning. |
+| `WHAGENT_MONTY_MAX_SUSPENSIONS` | worker | `500` | Maximum host/VFS `OsCall` suspensions per execution (`DefaultMontyMaxSuspensions`). Must be a positive integer when set; invalid values disable `run_python` with a warning. |
 
 ## LLM provider
 

@@ -212,6 +212,20 @@ Two concrete applications:
   `workflow.GetVersion` gate needed — only the content of already-scheduled
   activities' input/internal logic changed, not the set, order, or count of
   activities `processTurn` issues.
+- **Session artifacts and `run_python` (M11).** Raw artifact bytes never
+  cross the Temporal workflow boundary. `DispatchTool` persists offloaded
+  tool-result bodies directly to S3 (`session_artifacts`) and returns only a
+  bounded preview (`ToolResultPreviewBytes = 512`) plus a small
+  `ToolResultArtifactRef` (`artifact_id`, `virtual_path`, `size_bytes`,
+  `content_type`). Likewise, `RunPythonInput` carries only
+  `InputArtifactIDs []uuid.UUID`, `IdempotencyKey`, `CallID`, and the
+  model's `RawArguments`/`Code` — never staged file contents. Inside the
+  `RunPython` activity, input bytes are fetched from S3, staged in the
+  Monty virtual filesystem, output files written to `/out/...` are uploaded
+  back to S3, and `RunPythonResult` returns only capped stdout/value
+  (`DefaultRunPythonMaxStdoutBytes = 16 KiB`) plus `RunPythonArtifactRef`
+  metadata (`artifact_id`, `virtual_path`, `content_type`, `size_bytes`,
+  `sha256`).
 
 ## Event bus
 
@@ -390,8 +404,11 @@ model [Session workflow](#session-workflow) step 4 describes. Issue #2669
 so it only ever runs for a `search`-mode agent definition — see
 "Search-based tool loading" in
 [Domain-owned MCP servers and the tool contract](#domain-owned-mcp-servers-and-the-tool-contract)
-above. Every later task that changes `SessionWorkflow`/`processTurn`'s
-control flow inherits this convention rather than reinventing it.
+above. `session-workflow-code-execution` (M11) gates offering and dispatching
+the built-in `run_python` tool and passing `code_execution` /
+`tool_result_offload_mode` context guidance. Every later task that changes
+`SessionWorkflow`/`processTurn`'s control flow inherits this convention
+rather than reinventing it.
 
 ## Domain-owned MCP servers and the tool contract
 
@@ -499,6 +516,51 @@ A malformed or absent `query` argument is answered as an ordinary
 `IsError: true` tool result, not a session failure — the same "isError is
 not a whagent-net failure" boundary `whagent_net/worker/tools/dispatch.go`
 documents for a domain server's own results.
+
+**Session artifacts and sandboxed code execution (M11, C40/C41).** Tool
+results and generated files are stored in S3 via `//libs/go/s3` under the
+session prefix and indexed in `session_artifacts`
+(`whagent_net/session/artifacts.go`, migration `025_session_artifacts`),
+leaving only small ID/metadata records in transcript events and Temporal
+workflow history (see [Activity payload discipline](#activity-payload-discipline)).
+
+- **Tool result offloading (`tool_result_offload_mode`).** Each
+  `agent_definition` chooses `threshold` (default: offload when the raw
+  body exceeds `WHAGENT_TOOL_RESULT_OFFLOAD_BYTES`, default 20,000 bytes;
+  `0` disables threshold offloading), `always` (offload every tool result
+  when S3 is configured), or `off` (keep all results inline). When offloaded
+  in `whagent_net/worker/tools/dispatch.go`, the full body is written to S3
+  via `session.ArtifactStore.PutArtifact`, and the committed `tool_result`
+  event holds only a 512-byte preview (`ToolResultPreviewBytes`) plus
+  `ToolResultArtifactRef`. When `WHAGENT_S3_BUCKET` is unset, offloading
+  degrades gracefully to inline results.
+- **Built-in `run_python` tool and Monty `OsCall` flow.** When an agent
+  definition sets `code_execution: true` (migration
+  `027_agent_definition_code_execution`), `SessionWorkflow` exposes the
+  reserved `run_python` tool (`whagent_net/worker/tools/run_python.go`) and
+  routes its calls to `ActivityRunPython` (`whagent_net/worker/run_python.go`)
+  behind the `session-workflow-code-execution` `workflow.GetVersion` gate —
+  the same in-worker dispatch pattern as `search_tools`. The activity:
+  1. Appends `tool_call:<idx>` idempotently and reserves the deterministic
+     LB4 key derived from `(session_id, turn, call_index)` in
+     `session.IdempotencyLedger` so Temporal retries replay the cached
+     outcome without re-executing Python or duplicating output artifacts.
+  2. Fetches each UUID in `input_artifact_ids` from S3 via
+     `ArtifactStore.GetArtifact` and mounts it read-only under `/in/...` in
+     a per-run `monty.VirtualFS` (`//libs/go/monty/vfs.go`), deduplicating
+     path collisions with the artifact UUID.
+  3. Checks out a pooled Monty subprocess (`WHAGENT_MONTY_BIN`, bounded by
+     `WHAGENT_MONTY_MAX_MEMORY_BYTES`, `WHAGENT_MONTY_MAX_FEED_DURATION`,
+     and `WHAGENT_MONTY_MAX_SUSPENSIONS`) and executes the snippet. All
+     filesystem `OsCall` suspensions are served in-memory by
+     `vfs.Host()` — reads resolve against `/in/...` and writes are captured
+     under `/out/...`; no host filesystem is ever exposed.
+  4. On success, uploads every file written under `/out/...` to S3 via
+     `PutArtifact`, records the outcome in the idempotency ledger, and
+     commits `tool_result:<idx>` with capped stdout/value (16 KiB) plus
+     output `ToolResultArtifactRef` entries. Missing input artifacts,
+     malformed arguments, or an unset `WHAGENT_MONTY_BIN` return ordinary
+     `IsError: true` tool results rather than failing the session.
 
 ## Guardrails
 
