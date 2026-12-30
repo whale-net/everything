@@ -1,10 +1,21 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "retention",
     srcs = ["retention.go"],
     importpath = "github.com/whale-net/everything/tools/app_registry/retention",
     visibility = ["//visibility:public"],
+    deps = [
+        "//libs/go/semver",
+        "//tools/app_registry/server/repository",
+    ],
+)
+
+go_test(
+    name = "retention_test",
+    size = "small",
+    srcs = ["retention_test.go"],
+    embed = [":retention"],
     deps = [
         "//tools/app_registry/server/repository",
     ],
