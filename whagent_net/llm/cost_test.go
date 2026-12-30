@@ -10,7 +10,7 @@ func TestResolveCost_ProviderCostReturnedVerbatim(t *testing.T) {
 	provided := CostUSD(4_200_000)
 	usage := UsageReport{PromptTokens: 1000, CompletionTokens: 500, ProviderCostUSD: &provided}
 
-	cost, estimated, err := table.ResolveCost(usage, "openai/gpt-4o")
+	cost, estimated, err := table.ResolveCost(usage, "openai/gpt-4o", 0)
 	if err != nil {
 		t.Fatalf("ResolveCost: %v", err)
 	}
@@ -31,7 +31,7 @@ func TestResolveCost_EstimatesFromPriceTableWhenNoProviderCost(t *testing.T) {
 	}}
 	usage := UsageReport{PromptTokens: 1_000, CompletionTokens: 500}
 
-	cost, estimated, err := table.ResolveCost(usage, "openai/gpt-4o")
+	cost, estimated, err := table.ResolveCost(usage, "openai/gpt-4o", 0)
 	if err != nil {
 		t.Fatalf("ResolveCost: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestResolveCost_NoProviderCostAndNoPriceEntry_IsError(t *testing.T) {
 	table := &PriceTable{prices: map[string]ModelPrice{}}
 	usage := UsageReport{PromptTokens: 1_000, CompletionTokens: 500}
 
-	cost, estimated, err := table.ResolveCost(usage, "openai/unknown-model")
+	cost, estimated, err := table.ResolveCost(usage, "openai/unknown-model", 0)
 	if err == nil {
 		t.Fatalf("ResolveCost: got nil error for a model absent from the price table with no provider cost")
 	}

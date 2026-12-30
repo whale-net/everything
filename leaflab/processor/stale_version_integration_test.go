@@ -124,6 +124,32 @@ func TestStaleVersion_OwnerPushIsAppliedWithoutResubmission(t *testing.T) {
 	}
 }
 
+// A newer config rejected for its content must not stop an older one, still
+// wanted, from being re-issued.
+func TestStaleVersion_ContentRejectedNewerConfigDoesNotBlockReissue(t *testing.T) {
+	ctx := context.Background()
+	saved := uint64(time.Now().Add(12 * time.Hour).UnixMilli())
+	b := newSavedBoard(t, saved)
+	b.connect(nil) // the first send is never answered
+	require.Len(t, b.pub.sent, 1)
+	first := b.pub.sent[0].GetVersion()
+	b.answered = len(b.pub.sent)
+
+	// A later push the board refuses for what it holds.
+	refused, err := desiredstate.InsertConfig(ctx, b.pool, b.boardID, []byte(`{}`), 0)
+	require.NoError(t, err)
+	b.ack(uint64(refused), false, "too_many_sensors")
+
+	b.connect(nil)
+	require.Len(t, b.pub.sent, 2)
+	require.Equal(t, first, b.pub.sent[1].GetVersion(), "the standing config is resent")
+	b.answer()
+
+	require.NotNil(t, b.applied, "the board never applied a config")
+	assert.Greater(t, b.applied.GetVersion(), saved)
+	assert.Equal(t, []string{"canopy", "b"}, sentNames(b.applied))
+}
+
 func TestStaleVersion_RepeatedRejectionIsBounded(t *testing.T) {
 	b := newSavedBoard(t, 1<<62)
 	b.connect(nil)

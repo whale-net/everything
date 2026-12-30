@@ -180,12 +180,15 @@ LeafLab cannot read what the board holds.
   counted-up version, including after a database reset or a move between
   environments, without a round trip. Versions are increasing, not consecutive.
 - Version 0 is never published (`configcompose.EncodeForBoard` refuses it).
-- On `stale_version` for the board's newest config, the processor composes the
+- On `stale_version` for the board's newest config (ignoring newer ones it
+  rejected for their content), the processor composes the
   wanted config again and publishes it under a new version at least 1 minute,
   then 1 hour, 1 day, 30 days and 10 years above the rejected one. Owner changes
   stay open; the answer rejects a number, not a change.
-- At most 5 re-issues per board in 10 minutes since its last accepted config,
-  then one `ERROR` log. A later reconnect or push starts again from there.
+- Re-issues stop, with one `ERROR` log, at the sixth `stale_version` in 10
+  minutes since the board's last accepted config. That is at most 5 re-issues,
+  or 6 if the first rejected version had been accepted before (its rejection is
+  not counted). A later reconnect or push starts again from there.
 
 ## Corrective config push (FR9 / NFR4)
 

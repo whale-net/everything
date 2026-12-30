@@ -335,7 +335,7 @@ func (r *Repository) AckDeviceConfig(ctx context.Context, boardID, version int64
 		return fmt.Errorf("ack device_config board=%d version=%d: %w", boardID, version, err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("ack device_config board=%d version=%d: no matching row", boardID, version)
+		return fmt.Errorf("ack device_config board=%d version=%d: %w", boardID, version, errUnknownConfigVersion)
 	}
 
 	mark := func() error { return desiredstate.MarkRejected(ctx, tx, boardID, version, reason) }
@@ -564,6 +564,10 @@ func (r *Repository) ListHoldStates(ctx context.Context, boardID int64) (map[int
 	return desiredstate.HoldStates(ctx, r.db, boardID)
 }
 
+// standingConfig matches the device_config rows the board has not rejected for
+// their content. $2 is desiredstate.StaleVersion in every query using it.
+const standingConfig = `(accepted OR acked_at IS NULL OR rejection_reason = $2)`
+
 // GetLatestSentConfig returns the newest config the board has not rejected for
 // its content, or nil if there is none.
 func (r *Repository) GetLatestSentConfig(ctx context.Context, boardID int64) (*SentConfig, error) {
@@ -573,7 +577,7 @@ func (r *Repository) GetLatestSentConfig(ctx context.Context, boardID int64) (*S
 	err := r.db.QueryRow(ctx, `
 		SELECT config_json, version, accepted, acked_at IS NOT NULL
 		FROM device_config
-		WHERE board_id = $1 AND version > 0 AND (accepted OR acked_at IS NULL OR rejection_reason = $2)
+		WHERE board_id = $1 AND version > 0 AND `+standingConfig+`
 		ORDER BY version DESC
 		LIMIT 1
 	`, boardID, desiredstate.StaleVersion).Scan(&jsonBytes, &version, &out.Accepted, &out.Acked)

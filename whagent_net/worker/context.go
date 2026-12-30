@@ -276,6 +276,14 @@ type transcriptMessagePayload struct {
 	Content    string               `json:"content,omitempty"`
 	ToolCallID string               `json:"tool_call_id,omitempty"`
 	ToolCalls  []transcriptToolCall `json:"tool_calls,omitempty"`
+	// Sources are for readers of the transcript; not replayed to the model.
+	Sources []transcriptSource `json:"sources,omitempty"`
+}
+
+// transcriptSource mirrors llm.Source inside a transcriptMessagePayload.
+type transcriptSource struct {
+	URL   string `json:"url"`
+	Title string `json:"title"`
 }
 
 // transcriptToolCall mirrors llm.ToolCall inside a transcriptMessagePayload.
@@ -299,6 +307,9 @@ func marshalMessagePayload(m llm.Message) (json.RawMessage, error) {
 		for i, tc := range m.ToolCalls {
 			payload.ToolCalls[i] = transcriptToolCall{ID: tc.ID, Name: tc.Name, Arguments: tc.Arguments}
 		}
+	}
+	for _, s := range m.Sources {
+		payload.Sources = append(payload.Sources, transcriptSource{URL: s.URL, Title: s.Title})
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {

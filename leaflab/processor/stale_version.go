@@ -16,7 +16,7 @@ import (
 
 // staleVersionSteps is how far above the rejected version each successive
 // re-issue jumps, at least. The board does not say what it holds, so the jumps
-// escalate. Their number is the cap on re-issues per staleVersionWindow.
+// escalate. Their number caps the rejections answered per staleVersionWindow.
 var staleVersionSteps = []time.Duration{
 	time.Minute,
 	time.Hour,
@@ -72,20 +72,21 @@ func (h *MessageHandler) reissueStaleConfig(ctx context.Context, deviceID string
 }
 
 // StaleRejections counts the board's stale_version answers within window since
-// its newest accepted config, and reports whether rejected is still the newest
-// version.
+// its newest accepted config, and reports whether no standing config is newer
+// than rejected. One rejected for its content does not supersede it.
 func (r *Repository) StaleRejections(ctx context.Context, boardID, rejected int64, window time.Duration) (int, bool, error) {
 	var count int
 	var newest bool
 	err := r.db.QueryRow(ctx, `
 		SELECT
 			(SELECT COUNT(*) FROM device_config
-			 WHERE board_id = $1 AND NOT accepted AND rejection_reason = $3
-			   AND acked_at > NOW() - make_interval(secs => $4)
+			 WHERE board_id = $1 AND NOT accepted AND rejection_reason = $2
+			   AND acked_at > NOW() - make_interval(secs => $3)
 			   AND version > COALESCE((SELECT MAX(version) FROM device_config
 			                           WHERE board_id = $1 AND accepted), 0)),
-			NOT EXISTS (SELECT 1 FROM device_config WHERE board_id = $1 AND version > $2)
-	`, boardID, rejected, desiredstate.StaleVersion, window.Seconds()).Scan(&count, &newest)
+			NOT EXISTS (SELECT 1 FROM device_config
+			            WHERE board_id = $1 AND version > $4 AND `+standingConfig+`)
+	`, boardID, desiredstate.StaleVersion, window.Seconds(), rejected).Scan(&count, &newest)
 	if err != nil {
 		return 0, false, fmt.Errorf("count stale rejections for board %d: %w", boardID, err)
 	}
@@ -93,7 +94,7 @@ func (r *Repository) StaleRejections(ctx context.Context, boardID, rejected int6
 }
 
 // InsertReissuedConfig records the replacement for a stale version, carrying the
-// open changes. It returns 0 if a newer version was recorded meanwhile.
+// open changes. It returns 0 if a newer standing config was recorded meanwhile.
 func (r *Repository) InsertReissuedConfig(ctx context.Context, boardID, rejected, floor int64, configJSON []byte) (int64, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
@@ -105,8 +106,9 @@ func (r *Repository) InsertReissuedConfig(ctx context.Context, boardID, rejected
 		return 0, err
 	}
 	var superseding int64
-	err = tx.QueryRow(ctx, `SELECT version FROM device_config WHERE board_id = $1 AND version > $2 LIMIT 1`,
-		boardID, rejected).Scan(&superseding)
+	err = tx.QueryRow(ctx,
+		`SELECT version FROM device_config WHERE board_id = $1 AND version > $3 AND `+standingConfig+` LIMIT 1`,
+		boardID, desiredstate.StaleVersion, rejected).Scan(&superseding)
 	if err == nil {
 		return 0, nil
 	}

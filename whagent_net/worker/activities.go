@@ -267,6 +267,8 @@ type CallModelInput struct {
 	// forwarded verbatim. Nil/empty means no system message is prepended to
 	// the request -- the historical, still-default behavior.
 	SystemPrompt *string
+	// WebSearch is the agent definition's search setting; nil means off.
+	WebSearch *llm.WebSearchOptions
 }
 
 // CallModelResult is CallModel's activity result.
@@ -327,7 +329,7 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 		return CallModelResult{}, fmt.Errorf("call model: %w", err)
 	}
 
-	resp, err := a.LLM.Complete(ctx, llm.Request{Model: in.Model, Messages: messages, Tools: toolDefs, Provider: in.Provider})
+	resp, err := a.LLM.Complete(ctx, llm.Request{Model: in.Model, Messages: messages, Tools: toolDefs, Provider: in.Provider, WebSearch: in.WebSearch})
 	if err != nil {
 		return CallModelResult{}, fmt.Errorf("call model: %w", err)
 	}
@@ -352,6 +354,9 @@ type CommitTurnInput struct {
 	// the turn's final response actually saw -- not the turn's original one.
 	EventIDs []uuid.UUID
 	Response llm.Response
+	// WebSearchMaxSearches is the search limit Response was requested with;
+	// 0 when search was off (resolveCost).
+	WebSearchMaxSearches int
 
 	// PriorPromptTokens/PriorCompletionTokens/PriorCostUSD/
 	// PriorCostEstimated aggregate every earlier loop iteration's usage
@@ -429,7 +434,7 @@ func (a *Activities) CommitTurn(ctx context.Context, in CommitTurnInput) (Commit
 		return CommitTurnResult{}, fmt.Errorf("worker: Activities.Store is nil")
 	}
 
-	cost, estimated, err := resolveCost(a.Prices, in.Response.Usage, in.Model)
+	cost, estimated, err := resolveCost(a.Prices, in.Response.Usage, in.Model, in.WebSearchMaxSearches)
 	if err != nil {
 		return CommitTurnResult{}, fmt.Errorf("commit turn: resolve cost: %w", err)
 	}
@@ -486,6 +491,8 @@ type CommitToolLoopIterationInput struct {
 	// requested more tool calls; a response with none is this turn's FINAL
 	// iteration, committed via ActivityCommitTurn instead, never this one).
 	Response llm.Response
+	// WebSearchMaxSearches is as on CommitTurnInput.
+	WebSearchMaxSearches int
 }
 
 // CommitToolLoopIterationResult is CommitToolLoopIteration's activity
@@ -527,7 +534,7 @@ func (a *Activities) CommitToolLoopIteration(ctx context.Context, in CommitToolL
 		return CommitToolLoopIterationResult{}, fmt.Errorf("commit tool loop iteration: commit message event: %w", err)
 	}
 
-	cost, estimated, err := resolveCost(a.Prices, in.Response.Usage, in.Model)
+	cost, estimated, err := resolveCost(a.Prices, in.Response.Usage, in.Model, in.WebSearchMaxSearches)
 	if err != nil {
 		return CommitToolLoopIterationResult{}, fmt.Errorf("commit tool loop iteration: resolve cost: %w", err)
 	}
@@ -549,11 +556,11 @@ func (a *Activities) CommitToolLoopIteration(ctx context.Context, in CommitToolL
 // before ever dereferencing its receiver in that case -- but a nil prices
 // with no provider cost is reported as an explicit error here rather than
 // panicking inside ResolveCost's *PriceTable.Lookup.
-func resolveCost(prices *llm.PriceTable, usage llm.UsageReport, model string) (llm.CostUSD, bool, error) {
+func resolveCost(prices *llm.PriceTable, usage llm.UsageReport, model string, searchLimit int) (llm.CostUSD, bool, error) {
 	if usage.ProviderCostUSD == nil && prices == nil {
 		return 0, false, fmt.Errorf("provider omitted cost and no price table is configured for model %q", model)
 	}
-	return prices.ResolveCost(usage, model)
+	return prices.ResolveCost(usage, model, searchLimit)
 }
 
 // UpdateSessionStatusInput is UpdateSessionStatus's activity input.

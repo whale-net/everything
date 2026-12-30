@@ -34,6 +34,9 @@ func agentToView(a *whagentpb.AgentDefinition) components.AgentView {
 		ToolLoadingMode:   a.GetToolLoadingMode(),
 		RequiredRole:      a.GetRequiredRole(),
 		SystemPrompt:      a.GetSystemPrompt(),
+
+		WebSearch:            a.GetWebSearch(),
+		WebSearchMaxSearches: a.GetWebSearchMaxSearches(),
 	}
 	if v.Model == "" {
 		v.Model = v.ModelDefinitionID
@@ -128,6 +131,9 @@ func agentFormValues(a *whagentpb.AgentDefinition) components.AgentFormValues {
 		RequiredRole:      a.GetRequiredRole(),
 		Scope:             a.GetScope(),
 		SystemPrompt:      a.GetSystemPrompt(),
+
+		WebSearch:            a.GetWebSearch(),
+		WebSearchMaxSearches: strconv.Itoa(int(a.GetWebSearchMaxSearches())),
 	}
 	if a.ModelDefinitionId != nil {
 		v.ModelKind = "model_definition"
@@ -151,6 +157,9 @@ func agentFormFromRequest(r *http.Request) components.AgentFormValues {
 		RequiredRole:      g("required_role"),
 		Scope:             g("scope"),
 		SystemPrompt:      g("system_prompt"),
+
+		WebSearch:            g("web_search") != "",
+		WebSearchMaxSearches: g("web_search_max_searches"),
 	}
 }
 
@@ -178,6 +187,16 @@ func updateRequestFromForm(agentID string, v components.AgentFormValues) (*whage
 		ToolLoadingMode:   v.ToolLoadingMode,
 		Scope:             v.Scope,
 		SystemPrompt:      v.SystemPrompt,
+		WebSearch:         v.WebSearch,
+	}
+	// Blank resets the limit to the default; the range is validated by the api.
+	if limit := strings.TrimSpace(v.WebSearchMaxSearches); limit != "" {
+		n, err := strconv.ParseInt(limit, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("max searches must be a whole number")
+		}
+		n32 := int32(n)
+		req.WebSearchMaxSearches = &n32
 	}
 	if v.ModelKind == "model_definition" {
 		id := v.ModelDefinitionID
@@ -390,5 +409,7 @@ func changedAgentFields(prev, cur *whagentpb.AgentDefinition) []string {
 	add("scope", prev.GetScope() != cur.GetScope())
 	add("system_prompt", prev.GetSystemPrompt() != cur.GetSystemPrompt())
 	add("idle_timeout", prev.GetIdleTimeout() != cur.GetIdleTimeout())
+	add("web_search", prev.GetWebSearch() != cur.GetWebSearch())
+	add("web_search_max_searches", prev.GetWebSearchMaxSearches() != cur.GetWebSearchMaxSearches())
 	return out
 }
