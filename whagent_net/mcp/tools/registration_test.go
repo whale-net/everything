@@ -2,7 +2,7 @@ package tools
 
 // Registration/schema/parity coverage (issue #2120's Testing phase):
 //   - every tool is registered with a non-empty schema;
-//   - the registered set is EXACTLY the session and agent definition tools
+//   - the registered set is EXACTLY the session and definition tools
 //     (pins the "no list_sessions, no wait tool" limitation);
 //   - a parity check enumerating pb.SessionService's RPCs against the
 //     registered tools, so a future RPC added to session.proto without a
@@ -45,6 +45,11 @@ func registerAll(srv *mcp.Server, client pb.SessionServiceClient) {
 	RegisterCreateAgent(srv, client, grant)
 	RegisterUpdateAgent(srv, client, grant)
 	RegisterRetireAgent(srv, client, grant)
+	RegisterListModelDefinitions(srv, client, grant)
+	RegisterGetModelDefinition(srv, client, grant)
+	RegisterCreateModelDefinition(srv, client, grant)
+	RegisterUpdateModelDefinition(srv, client, grant)
+	RegisterRetireModelDefinition(srv, client, grant)
 }
 
 // listRegisteredTools connects a real in-memory mcp.Client to srv and
@@ -72,10 +77,10 @@ func listRegisteredTools(t *testing.T, srv *mcp.Server) map[string]*mcp.Tool {
 	return got
 }
 
-// TestRegisterAll_ExposesExactlyTheSessionAndAgentTools pins the registered
+// TestRegisterAll_ExposesExactlyTheSessionAndDefinitionTools pins the registered
 // tool set, each with a non-empty description and schema -- no list_sessions,
 // no wait-for-completion tool.
-func TestRegisterAll_ExposesExactlyTheSessionAndAgentTools(t *testing.T) {
+func TestRegisterAll_ExposesExactlyTheSessionAndDefinitionTools(t *testing.T) {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0.0.1"}, nil)
 	registerAll(srv, &fakeSessionServiceClient{})
 
@@ -84,6 +89,8 @@ func TestRegisterAll_ExposesExactlyTheSessionAndAgentTools(t *testing.T) {
 	wantNames := []string{
 		"start_session", "send_turn", "stop_session", "get_session", "read_transcript",
 		"list_agents", "get_agent", "create_agent", "update_agent", "retire_agent",
+		"list_model_definitions", "get_model_definition", "create_model_definition",
+		"update_model_definition", "retire_model_definition",
 	}
 	for _, name := range wantNames {
 		tl, ok := got[name]
@@ -99,7 +106,7 @@ func TestRegisterAll_ExposesExactlyTheSessionAndAgentTools(t *testing.T) {
 // TestRegisterAll_ParityWithSessionServiceRPCs enumerates
 // pb.SessionServiceClient's own RPC methods (the generated source of
 // truth for the gRPC surface, ARCHITECTURE.md "Service boundary vs.
-// package boundary") and proves every session and agent RPC has a
+// package boundary") and proves every session and definition RPC has a
 // matching registered tool, and that ListSessions -- outside FR1/FR2/FR3, M1 has no
 // C15 capability yet -- has none. This is the issue's own red/green
 // target: dropping a RegisterXxx call from registerAll (or renaming a
@@ -133,6 +140,12 @@ func TestRegisterAll_ParityWithSessionServiceRPCs(t *testing.T) {
 		"CreateAgent":    "create_agent",
 		"UpdateAgent":    "update_agent",
 		"RetireAgent":    "retire_agent",
+
+		"ListModelDefinitions":  "list_model_definitions",
+		"GetModelDefinition":    "get_model_definition",
+		"CreateModelDefinition": "create_model_definition",
+		"UpdateModelDefinition": "update_model_definition",
+		"RetireModelDefinition": "retire_model_definition",
 	}
 	for rpc, toolName := range wantRPCToTool {
 		require.True(t, rpcNames[rpc], "sanity: RPC %s must exist on pb.SessionServiceClient", rpc)

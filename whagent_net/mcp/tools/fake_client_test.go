@@ -25,16 +25,21 @@ type fakeCall struct {
 }
 
 type fakeSessionServiceClient struct {
-	startSessionFunc   func(ctx context.Context, in *pb.StartSessionRequest) (*pb.StartSessionResponse, error)
-	sendTurnFunc       func(ctx context.Context, in *pb.SendTurnRequest) (*pb.SendTurnResponse, error)
-	stopSessionFunc    func(ctx context.Context, in *pb.StopSessionRequest) (*pb.StopSessionResponse, error)
-	getSessionFunc     func(ctx context.Context, in *pb.GetSessionRequest) (*pb.GetSessionResponse, error)
-	readTranscriptFunc func(ctx context.Context, in *pb.ReadTranscriptRequest) (*pb.ReadTranscriptResponse, error)
-	listAgentsFunc     func(ctx context.Context, in *pb.ListAgentsRequest) (*pb.ListAgentsResponse, error)
-	getAgentFunc       func(ctx context.Context, in *pb.GetAgentRequest) (*pb.GetAgentResponse, error)
-	updateAgentFunc    func(ctx context.Context, in *pb.UpdateAgentRequest) (*pb.UpdateAgentResponse, error)
-	createAgentFunc    func(ctx context.Context, in *pb.CreateAgentRequest) (*pb.CreateAgentResponse, error)
-	retireAgentFunc    func(ctx context.Context, in *pb.RetireAgentRequest) (*pb.RetireAgentResponse, error)
+	startSessionFunc          func(ctx context.Context, in *pb.StartSessionRequest) (*pb.StartSessionResponse, error)
+	sendTurnFunc              func(ctx context.Context, in *pb.SendTurnRequest) (*pb.SendTurnResponse, error)
+	stopSessionFunc           func(ctx context.Context, in *pb.StopSessionRequest) (*pb.StopSessionResponse, error)
+	getSessionFunc            func(ctx context.Context, in *pb.GetSessionRequest) (*pb.GetSessionResponse, error)
+	readTranscriptFunc        func(ctx context.Context, in *pb.ReadTranscriptRequest) (*pb.ReadTranscriptResponse, error)
+	listAgentsFunc            func(ctx context.Context, in *pb.ListAgentsRequest) (*pb.ListAgentsResponse, error)
+	getAgentFunc              func(ctx context.Context, in *pb.GetAgentRequest) (*pb.GetAgentResponse, error)
+	updateAgentFunc           func(ctx context.Context, in *pb.UpdateAgentRequest) (*pb.UpdateAgentResponse, error)
+	createAgentFunc           func(ctx context.Context, in *pb.CreateAgentRequest) (*pb.CreateAgentResponse, error)
+	retireAgentFunc           func(ctx context.Context, in *pb.RetireAgentRequest) (*pb.RetireAgentResponse, error)
+	listModelDefinitionsFunc  func(ctx context.Context, in *pb.ListModelDefinitionsRequest) (*pb.ListModelDefinitionsResponse, error)
+	getModelDefinitionFunc    func(ctx context.Context, in *pb.GetModelDefinitionRequest) (*pb.GetModelDefinitionResponse, error)
+	createModelDefinitionFunc func(ctx context.Context, in *pb.CreateModelDefinitionRequest) (*pb.CreateModelDefinitionResponse, error)
+	updateModelDefinitionFunc func(ctx context.Context, in *pb.UpdateModelDefinitionRequest) (*pb.UpdateModelDefinitionResponse, error)
+	retireModelDefinitionFunc func(ctx context.Context, in *pb.RetireModelDefinitionRequest) (*pb.RetireModelDefinitionResponse, error)
 
 	calls []fakeCall
 }
@@ -128,24 +133,44 @@ func (f *fakeSessionServiceClient) GetAgent(ctx context.Context, in *pb.GetAgent
 	return f.getAgentFunc(ctx, in)
 }
 
-func (f *fakeSessionServiceClient) GetModelDefinition(context.Context, *pb.GetModelDefinitionRequest, ...grpc.CallOption) (*pb.GetModelDefinitionResponse, error) {
-	panic("fakeSessionServiceClient: GetModelDefinition called -- no whagent-net mcp tool forwards to this RPC")
+func (f *fakeSessionServiceClient) GetModelDefinition(ctx context.Context, in *pb.GetModelDefinitionRequest, _ ...grpc.CallOption) (*pb.GetModelDefinitionResponse, error) {
+	f.calls = append(f.calls, fakeCall{"GetModelDefinition", in})
+	if f.getModelDefinitionFunc == nil {
+		panic("fakeSessionServiceClient: GetModelDefinition called but no getModelDefinitionFunc set")
+	}
+	return f.getModelDefinitionFunc(ctx, in)
 }
 
-func (f *fakeSessionServiceClient) CreateModelDefinition(context.Context, *pb.CreateModelDefinitionRequest, ...grpc.CallOption) (*pb.CreateModelDefinitionResponse, error) {
-	panic("fakeSessionServiceClient: CreateModelDefinition called -- no whagent-net mcp tool forwards to this RPC")
+func (f *fakeSessionServiceClient) CreateModelDefinition(ctx context.Context, in *pb.CreateModelDefinitionRequest, _ ...grpc.CallOption) (*pb.CreateModelDefinitionResponse, error) {
+	f.calls = append(f.calls, fakeCall{"CreateModelDefinition", in})
+	if f.createModelDefinitionFunc == nil {
+		panic("fakeSessionServiceClient: CreateModelDefinition called but no createModelDefinitionFunc set")
+	}
+	return f.createModelDefinitionFunc(ctx, in)
 }
 
-func (f *fakeSessionServiceClient) UpdateModelDefinition(context.Context, *pb.UpdateModelDefinitionRequest, ...grpc.CallOption) (*pb.UpdateModelDefinitionResponse, error) {
-	panic("fakeSessionServiceClient: UpdateModelDefinition called -- no whagent-net mcp tool forwards to this RPC")
+func (f *fakeSessionServiceClient) UpdateModelDefinition(ctx context.Context, in *pb.UpdateModelDefinitionRequest, _ ...grpc.CallOption) (*pb.UpdateModelDefinitionResponse, error) {
+	f.calls = append(f.calls, fakeCall{"UpdateModelDefinition", in})
+	if f.updateModelDefinitionFunc == nil {
+		panic("fakeSessionServiceClient: UpdateModelDefinition called but no updateModelDefinitionFunc set")
+	}
+	return f.updateModelDefinitionFunc(ctx, in)
 }
 
-func (f *fakeSessionServiceClient) RetireModelDefinition(context.Context, *pb.RetireModelDefinitionRequest, ...grpc.CallOption) (*pb.RetireModelDefinitionResponse, error) {
-	panic("fakeSessionServiceClient: RetireModelDefinition called -- no whagent-net mcp tool forwards to this RPC")
+func (f *fakeSessionServiceClient) RetireModelDefinition(ctx context.Context, in *pb.RetireModelDefinitionRequest, _ ...grpc.CallOption) (*pb.RetireModelDefinitionResponse, error) {
+	f.calls = append(f.calls, fakeCall{"RetireModelDefinition", in})
+	if f.retireModelDefinitionFunc == nil {
+		panic("fakeSessionServiceClient: RetireModelDefinition called but no retireModelDefinitionFunc set")
+	}
+	return f.retireModelDefinitionFunc(ctx, in)
 }
 
-func (f *fakeSessionServiceClient) ListModelDefinitions(context.Context, *pb.ListModelDefinitionsRequest, ...grpc.CallOption) (*pb.ListModelDefinitionsResponse, error) {
-	panic("fakeSessionServiceClient: ListModelDefinitions called -- no whagent-net mcp tool forwards to this RPC")
+func (f *fakeSessionServiceClient) ListModelDefinitions(ctx context.Context, in *pb.ListModelDefinitionsRequest, _ ...grpc.CallOption) (*pb.ListModelDefinitionsResponse, error) {
+	f.calls = append(f.calls, fakeCall{"ListModelDefinitions", in})
+	if f.listModelDefinitionsFunc == nil {
+		panic("fakeSessionServiceClient: ListModelDefinitions called but no listModelDefinitionsFunc set")
+	}
+	return f.listModelDefinitionsFunc(ctx, in)
 }
 
 func (f *fakeSessionServiceClient) UpdateAgent(ctx context.Context, in *pb.UpdateAgentRequest, _ ...grpc.CallOption) (*pb.UpdateAgentResponse, error) {

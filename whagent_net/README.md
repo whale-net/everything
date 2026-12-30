@@ -131,6 +131,15 @@ writes (and retired or history reads) need the API admin role (see "Keycloak
 role"). `update_agent` replaces the whole definition: read it first and send
 every field. Retirement is permanent and the `agent_id` is never reusable.
 
+`list_model_definitions`, `get_model_definition`, `create_model_definition`,
+`update_model_definition` and `retire_model_definition` do the same for model
+definitions. Only an unreferenced model definition can be updated, one a
+current agent uses cannot be retired, and a name is never reusable. An omitted
+`provider` on update clears the stored preferences.
+
+A whagent session's agent cannot use any of these to write: see
+`ARCHITECTURE.md` "Session agents cannot write definitions".
+
 On browser sign-in these tools use your consent for the `whagent_net` scope
 (`/mcp/consent?scope=whagent_net`, or the grants page). The admin role reaches
 `api` in that grant's `realm_access.roles`, so the grant client must keep

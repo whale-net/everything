@@ -834,9 +834,20 @@ writes nothing. `ListAgentDefinitionScopes` always includes this scope, so
 the grants page offers it. The manual-token path forwards the caller's own
 token.
 
-`mcp`'s agent definition tools (`list_agents`, `get_agent`, `create_agent`,
-`update_agent`, `retire_agent`) all dispatch this way, scoped agents included.
-They hold no validation or role logic: `api` checks the forwarded token.
+`mcp`'s definition tools (`list_agents`, `get_agent`, `create_agent`,
+`update_agent`, `retire_agent`, `list_model_definitions`,
+`get_model_definition`, `create_model_definition`,
+`update_model_definition`, `retire_model_definition`) all dispatch this way,
+scoped agents included. They hold no validation or role logic: `api` checks
+the forwarded token.
+
+**Session agents cannot write definitions.** An agent whose `tool_set` points
+at `mcp` calls it with the persona credential `worker` mints (`api/persona`).
+`mcp` forwards it unexamined, and `api` trusts only the Keycloak issuer, so
+every such call fails `Unauthenticated` before any handler runs, whatever
+roles the on-behalf-of user holds and whatever `tool_set`/`allowed_tools` say.
+This rests on `api` never trusting the persona issuer, and on
+`GRPC_AUTH_MODE=oidc` (`none`, development only, authenticates everything).
 
 **One-time per-scope consent (FR2/FR3/FR5/FR6, issue #2428).** The
 token a `TokenSource` call above resolves only exists once the operator
