@@ -1,0 +1,11 @@
+--- a/python/BUILD.bazel
++++ b/python/BUILD.bazel
+@@ -104,8 +104,6 @@
+ 
+ _message_target_compatible_with = {
+     "@platforms//os:windows": ["@platforms//:incompatible"],
+-    "@system_python//:none": ["@platforms//:incompatible"],
+-    "@system_python//:unsupported": ["@platforms//:incompatible"],
+     "//conditions:default": [],
+ }
+ 
