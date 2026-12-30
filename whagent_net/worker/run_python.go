@@ -2,16 +2,26 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
+	"net/http"
 	"os"
+	"path"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/whale-net/everything/libs/go/monty"
+	"github.com/whale-net/everything/libs/go/whagent"
+	"github.com/whale-net/everything/whagent_net/session"
+	"github.com/whale-net/everything/whagent_net/worker/tools"
 )
 
 // ActivityRunPython is the activity name for sandboxed Python execution
@@ -28,14 +38,12 @@ const (
 	// DefaultMontyMaxSuspensions caps host/VFS OS call suspensions per run when
 	// WHAGENT_MONTY_MAX_SUSPENSIONS is omitted.
 	DefaultMontyMaxSuspensions = 500
-	// DefaultRunPythonMaxStdoutBytes caps stdout returned across the Temporal
-	// workflow boundary.
+	// DefaultRunPythonMaxStdoutBytes caps stdout/value returned across the
+	// Temporal workflow boundary.
 	DefaultRunPythonMaxStdoutBytes = 16 << 10
-)
 
-// ErrRunPythonNotImplemented is returned by the RunPython scaffold stub until
-// the Implementation phase fills in artifact staging, execution, and upload.
-var ErrRunPythonNotImplemented = errors.New("run_python: not implemented")
+	runPythonServerURL = "builtin://monty"
+)
 
 // RunPythonInput carries reference-only inputs across the Temporal workflow
 // boundary so raw artifact bytes never enter workflow history.
@@ -142,5 +150,212 @@ func initializeMontyPool(logger *slog.Logger) *monty.Pool {
 // session artifacts staged from S3 under /in/..., uploading files written under
 // /out/... back to S3 as new session_artifacts.
 func (a *Activities) RunPython(ctx context.Context, in RunPythonInput) (RunPythonResult, error) {
-	return RunPythonResult{}, ErrRunPythonNotImplemented
+	if a.Store == nil {
+		return RunPythonResult{}, fmt.Errorf("worker: Activities.Store is nil")
+	}
+	if in.SessionID == uuid.Nil {
+		return RunPythonResult{}, fmt.Errorf("run_python: session_id is required")
+	}
+	if a.Monty == nil {
+		return RunPythonResult{
+			IsError: true,
+			Error:   "run_python is disabled: WHAGENT_MONTY_BIN not configured",
+		}, nil
+	}
+
+	idempKey := in.IdempotencyKey
+	if idempKey == "" {
+		idempKey = whagent.DeriveIdempotencyKey(in.SessionID.String(), in.Turn, in.CallIndex)
+	}
+
+	ledger := a.Store.Idempotency()
+	reservation, err := ledger.Reserve(ctx, idempKey, session.ToolCallReservation{
+		IdempotencyKey: idempKey,
+		SessionID:      in.SessionID,
+		Turn:           in.Turn,
+		CallIndex:      in.CallIndex,
+		Tool:           tools.RunPythonName,
+		ServerURL:      runPythonServerURL,
+	})
+	if err != nil {
+		return RunPythonResult{}, fmt.Errorf("run_python: reserve idempotency key: %w", err)
+	}
+	if len(reservation.Outcome) > 0 {
+		var cached RunPythonResult
+		if err := json.Unmarshal(reservation.Outcome, &cached); err != nil {
+			return RunPythonResult{}, fmt.Errorf("run_python: decode cached outcome: %w", err)
+		}
+		return cached, nil
+	}
+
+	// Stage referenced input artifacts from S3 into the read-only /in mount.
+	inputs := make(map[string][]byte, len(in.InputArtifactIDs))
+	seen := make(map[string]struct{}, len(in.InputArtifactIDs))
+	artifacts := a.Store.Artifacts()
+	for _, artifactID := range in.InputArtifactIDs {
+		ref, data, err := artifacts.GetArtifact(ctx, in.SessionID, artifactID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				res := RunPythonResult{
+					IsError: true,
+					Error:   fmt.Sprintf("input artifact %s not found in session", artifactID),
+				}
+				return recordRunPythonOutcome(ctx, ledger, idempKey, res)
+			}
+			return RunPythonResult{}, fmt.Errorf("run_python: stage artifact %s: %w", artifactID, err)
+		}
+		vpath := inputVirtualPath(ref, seen)
+		inputs[vpath] = data
+	}
+
+	res, err := executeInMonty(ctx, a.Monty, in.Code, inputs)
+	if err != nil {
+		return RunPythonResult{}, err
+	}
+
+	if !res.result.IsError && len(res.outputs) > 0 {
+		outPaths := make([]string, 0, len(res.outputs))
+		for p := range res.outputs {
+			outPaths = append(outPaths, p)
+		}
+		sort.Strings(outPaths)
+
+		refs := make([]RunPythonArtifactRef, 0, len(outPaths))
+		for _, vpath := range outPaths {
+			data := res.outputs[vpath]
+			ref, err := artifacts.PutArtifact(ctx, session.PutArtifactInput{
+				SessionID:   in.SessionID,
+				VirtualPath: vpath,
+				ContentType: detectArtifactContentType(vpath, data),
+				Data:        data,
+			})
+			if err != nil {
+				return RunPythonResult{}, fmt.Errorf("run_python: upload output artifact %s: %w", vpath, err)
+			}
+			refs = append(refs, RunPythonArtifactRef{
+				ID:          ref.ID,
+				VirtualPath: ref.VirtualPath,
+				ContentType: ref.ContentType,
+				SizeBytes:   ref.SizeBytes,
+				SHA256:      ref.SHA256,
+			})
+		}
+		res.result.Artifacts = refs
+	}
+
+	return recordRunPythonOutcome(ctx, ledger, idempKey, res.result)
+}
+
+type montyExecution struct {
+	result  RunPythonResult
+	outputs map[string][]byte
+}
+
+func executeInMonty(ctx context.Context, pool *monty.Pool, code string, inputs map[string][]byte) (montyExecution, error) {
+	vfs := monty.NewVirtualFS(monty.VirtualFSOptions{Inputs: inputs})
+
+	sess, err := pool.Checkout(ctx)
+	if err != nil {
+		return montyExecution{}, fmt.Errorf("run_python: checkout monty session: %w", err)
+	}
+	defer sess.Close()
+
+	runRes, runErr := sess.Run(ctx, code, monty.RunOptions{Host: vfs.Host()})
+	if ctx.Err() != nil {
+		return montyExecution{}, ctx.Err()
+	}
+
+	var stdoutBuf strings.Builder
+	if runRes != nil {
+		for _, seg := range runRes.Prints {
+			stdoutBuf.WriteString(seg.Text)
+		}
+	}
+	stdout, stdoutTrunc := truncateToBytes(stdoutBuf.String(), DefaultRunPythonMaxStdoutBytes)
+
+	if runErr != nil {
+		errMsg, errTrunc := truncateToBytes(runErr.Error(), DefaultRunPythonMaxStdoutBytes)
+		return montyExecution{
+			result: RunPythonResult{
+				Stdout:    stdout,
+				Truncated: stdoutTrunc || errTrunc,
+				IsError:   true,
+				Error:     errMsg,
+			},
+		}, nil
+	}
+
+	var valStr string
+	var valTrunc bool
+	if runRes != nil && runRes.Value != nil {
+		valStr, valTrunc = truncateToBytes(formatMontyValue(runRes.Value), DefaultRunPythonMaxStdoutBytes)
+	}
+
+	return montyExecution{
+		result: RunPythonResult{
+			Stdout:    stdout,
+			Value:     valStr,
+			Truncated: stdoutTrunc || valTrunc,
+		},
+		outputs: vfs.Outputs(),
+	}, nil
+}
+
+func recordRunPythonOutcome(ctx context.Context, ledger session.IdempotencyLedger, key string, res RunPythonResult) (RunPythonResult, error) {
+	raw, err := json.Marshal(res)
+	if err != nil {
+		return RunPythonResult{}, fmt.Errorf("run_python: marshal outcome: %w", err)
+	}
+	if err := ledger.RecordOutcome(ctx, key, raw); err != nil {
+		return RunPythonResult{}, fmt.Errorf("run_python: record outcome: %w", err)
+	}
+	return res, nil
+}
+
+// inputVirtualPath maps an artifact's stored virtual_path onto the read-only
+// /in mount, deduplicating collisions with the artifact UUID.
+func inputVirtualPath(ref session.ArtifactRef, seen map[string]struct{}) string {
+	rel := strings.TrimPrefix(path.Clean("/"+strings.TrimSpace(ref.VirtualPath)), "/")
+	rel = strings.TrimPrefix(rel, strings.TrimPrefix(monty.DefaultInputMount, "/")+"/")
+	rel = strings.TrimPrefix(rel, strings.TrimPrefix(monty.DefaultOutputMount, "/")+"/")
+	if rel == "" || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		rel = ref.ID.String()
+	}
+
+	candidate := path.Join(monty.DefaultInputMount, rel)
+	if _, exists := seen[candidate]; exists {
+		candidate = path.Join(monty.DefaultInputMount, ref.ID.String(), path.Base(rel))
+	}
+	seen[candidate] = struct{}{}
+	return candidate
+}
+
+func formatMontyValue(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+	return string(b)
+}
+
+func truncateToBytes(s string, maxBytes int) (string, bool) {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s, false
+	}
+	return s[:maxBytes], true
+}
+
+func detectArtifactContentType(vpath string, data []byte) string {
+	if ext := path.Ext(vpath); ext != "" {
+		if ct := mime.TypeByExtension(ext); ct != "" {
+			return ct
+		}
+	}
+	if len(data) > 0 {
+		return http.DetectContentType(data)
+	}
+	return "application/octet-stream"
 }

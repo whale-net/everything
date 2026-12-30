@@ -58,8 +58,16 @@ func run() error {
 	defer pool.Close()
 	logger.Info("database connected")
 
+	// S3 client for transcript archival (archive.go's RunArchiveBatch) and
+	// session artifact staging/upload (RunPython). Construction is non-fatal,
+	// same as initializePublisher above: WHAGENT_S3_BUCKET unset (or a
+	// construction failure) leaves s3Client nil, and this worker simply
+	// skips registering ArchiveWorkflow/the archive schedule below rather
+	// than crash-looping on a missing cold tier.
+	s3Client := initializeS3Client(ctx, logger)
+
 	pub := initializePublisher(ctx, logger)
-	store := session.New(pool, pub)
+	store := session.New(pool, pub, session.WithS3(s3Client))
 
 	// OpenRouter client (issue #2112) -- CallModel (activities.go) calls
 	// this on every turn. Constructed unconditionally: OPENROUTER_API_KEY
@@ -104,16 +112,6 @@ func run() error {
 	}
 	issuer := persona.NewIssuer(keySet.ActiveSigner())
 	dispatcher := &tools.Dispatcher{Issuer: issuer, Ledger: store.Idempotency()}
-
-	// S3 client for transcript archival (archive.go's RunArchiveBatch),
-	// the deprecated whagent_net/archiver binary's replacement now that
-	// it runs as a Temporal-scheduled job inside this worker instead of
-	// its own process. Construction is non-fatal, same as
-	// initializePublisher above: WHAGENT_S3_BUCKET unset (or a
-	// construction failure) leaves s3Client nil, and this worker simply
-	// never registers ArchiveWorkflow/the archive schedule below rather
-	// than crash-looping on a missing cold tier.
-	s3Client := initializeS3Client(ctx, logger)
 
 	// Optional in-worker Monty subprocess pool (run_python.go). Leaving
 	// WHAGENT_MONTY_BIN unset disables run_python non-fatally.
