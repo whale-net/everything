@@ -28,6 +28,7 @@ func agentToolArgs() map[string]any {
 		"max_tool_iterations": 3, "tool_loading_mode": "bulk", "required_role": "role-a",
 		"scope": "scope_a", "system_prompt": "be brief", "idle_timeout": "24h",
 		"web_search": true, "web_search_max_searches": 4,
+		"code_execution": false, "tool_result_offload_mode": "off",
 	}
 }
 
@@ -83,6 +84,7 @@ func fullAgentDefinition() *pb.AgentDefinition {
 		MaxToolIterations: 3, ToolLoadingMode: "bulk", RequiredRole: proto.String("role-a"),
 		SystemPrompt: "be brief", ValidFrom: timestamppb.New(at), ValidTo: timestamppb.New(at.Add(time.Hour)),
 		IdleTimeout: proto.String("24h"), WebSearch: true, WebSearchMaxSearches: 4, Retired: true,
+		CodeExecution: true, ToolResultOffloadMode: "always",
 	}
 }
 
@@ -93,6 +95,7 @@ func fullAgentOutput() AgentDefinitionOutput {
 		MaxToolIterations: 3, ToolLoadingMode: "bulk", RequiredRole: proto.String("role-a"),
 		SystemPrompt: "be brief", ValidFrom: "2026-01-02T03:04:05Z", ValidTo: "2026-01-02T04:04:05Z",
 		IdleTimeout: proto.String("24h"), WebSearch: true, WebSearchMaxSearches: 4, Retired: true,
+		CodeExecution: true, ToolResultOffloadMode: "always",
 	}
 }
 
@@ -119,6 +122,7 @@ func TestCreateAndUpdateAgent_PassEveryFieldThrough(t *testing.T) {
 		ToolLoadingMode: "bulk", RequiredRole: proto.String("role-a"), Scope: "scope_a",
 		SystemPrompt: "be brief", IdleTimeout: proto.String("24h"), WebSearch: true,
 		WebSearchMaxSearches: proto.Int32(4),
+		CodeExecution:        proto.Bool(false), ToolResultOffloadMode: proto.String("off"),
 	}
 	requireEveryFieldSet(t, created)
 	requireEveryFieldSet(t, updated)
@@ -313,4 +317,25 @@ func TestAgentTools_PermissionDeniedSurfaces(t *testing.T) {
 		require.Error(t, err, name)
 		assert.Contains(t, err.Error(), "PermissionDenied: requires the agent admin role", name)
 	}
+}
+
+func TestUpdateAgent_OmittedSettingsStayUnset(t *testing.T) {
+	var got *pb.UpdateAgentRequest
+	client := &fakeSessionServiceClient{
+		updateAgentFunc: func(_ context.Context, in *pb.UpdateAgentRequest) (*pb.UpdateAgentResponse, error) {
+			got = in
+			return &pb.UpdateAgentResponse{Current: &pb.AgentDefinition{AgentId: "agent-a"}}, nil
+		},
+	}
+
+	res := callAgentTool(t, client, "update_agent", map[string]any{"agent_id": "agent-a"})
+
+	require.False(t, res.IsError, "%+v", res.Content)
+	assert.Nil(t, got.CodeExecution)
+	assert.Nil(t, got.ToolResultOffloadMode)
+	// Both are reported even at their zero values.
+	raw, err := json.Marshal(res.StructuredContent)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"code_execution":false`)
+	assert.Contains(t, string(raw), `"tool_result_offload_mode":""`)
 }
