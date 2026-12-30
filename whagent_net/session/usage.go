@@ -80,11 +80,11 @@ var _ UsageStore = usageStore{}
 // IdempotencyLedger).
 func (s usageStore) RecordTurn(ctx context.Context, usage TurnUsage) error {
 	tag, err := s.pool.Exec(ctx, `
-		INSERT INTO turn_usage (session_id, turn, model, prompt_tokens, completion_tokens, cost_usd, cost_estimated, generation_id, agent_definition_id)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, sa.agent_definition_id
+		INSERT INTO turn_usage (session_id, turn, model, prompt_tokens, completion_tokens, cost_usd, cost_estimated, generation_id, agent_definition_id, web_search_requests, web_search_count_incomplete)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, sa.agent_definition_id, $9, $10
 		FROM session_agent sa
 		WHERE sa.session_id = $1 AND sa.valid_to IS NULL
-	`, usage.SessionID, usage.Turn, usage.Model, usage.PromptTokens, usage.CompletionTokens, usage.CostUSD, usage.CostEstimated, usage.GenerationID)
+	`, usage.SessionID, usage.Turn, usage.Model, usage.PromptTokens, usage.CompletionTokens, usage.CostUSD, usage.CostEstimated, usage.GenerationID, usage.WebSearchRequests, usage.WebSearchCountIncomplete)
 	if err != nil {
 		return fmt.Errorf("record turn usage: %w", err)
 	}
@@ -117,9 +117,11 @@ func (s usageStore) SumCost(ctx context.Context, sessionID uuid.UUID) (float64, 
 func (s usageStore) Summary(ctx context.Context, sessionID uuid.UUID) (UsageSummary, error) {
 	var summary UsageSummary
 	err := s.pool.QueryRow(ctx, `
-		SELECT COUNT(*), COALESCE(SUM(cost_usd), 0), COALESCE(bool_or(cost_estimated), false)
+		SELECT COUNT(*), COALESCE(SUM(cost_usd), 0), COALESCE(bool_or(cost_estimated), false),
+			COALESCE(SUM(web_search_requests), 0)::BIGINT, COALESCE(bool_or(web_search_count_incomplete), false)
 		FROM turn_usage WHERE session_id = $1
-	`, sessionID).Scan(&summary.TurnsUsed, &summary.CostUSD, &summary.CostEstimated)
+	`, sessionID).Scan(&summary.TurnsUsed, &summary.CostUSD, &summary.CostEstimated,
+		&summary.WebSearchRequests, &summary.WebSearchCountIncomplete)
 	if err != nil {
 		return UsageSummary{}, fmt.Errorf("summarize turn usage: %w", err)
 	}
