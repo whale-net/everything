@@ -104,22 +104,7 @@ void FirmwarePublisher::PublishManifest() {
     firmware_DeviceManifest manifest = firmware_DeviceManifest_init_zero;
     strncpy(manifest.device_id, device_id_.Get(), sizeof(manifest.device_id) - 1);
 
-    auto sensors = config_applier_.sensors();
-    pb_size_t n = 0;
-    for (size_t i = 0; i < sensors.size(); ++i) {
-        if (n >= static_cast<pb_size_t>(sizeof(manifest.sensors) /
-                                        sizeof(manifest.sensors[0]))) break;
-        ISensor* s = sensors[i];
-        firmware_SensorDescriptor& desc = manifest.sensors[n++];
-        strncpy(desc.name, s->name(), sizeof(desc.name) - 1);
-        desc.type        = s->type();
-        strncpy(desc.unit, UnitString(s->unit()), sizeof(desc.unit) - 1);
-        desc.i2c_address = s->address();
-        desc.mux_address = s->mux_address();
-        desc.mux_channel = s->mux_channel();
-        strncpy(desc.chip_model, s->chip_model(), sizeof(desc.chip_model) - 1);
-    }
-    manifest.sensors_count = n;
+    config_applier_.FillManifest(&manifest);
 
     uint8_t buf[firmware_DeviceManifest_size];
     pb_ostream_t stream = pb_ostream_from_buffer(buf, sizeof(buf));
@@ -135,7 +120,8 @@ void FirmwarePublisher::PublishManifest() {
                                   /*retained=*/true);
     if (st.ok()) {
         PW_LOG_INFO("FirmwarePublisher: manifest published (%zu bytes, %u sensors)",
-                    stream.bytes_written, n);
+                    stream.bytes_written,
+                    static_cast<unsigned>(manifest.sensors_count));
     } else {
         PW_LOG_WARN("FirmwarePublisher: manifest publish failed");
     }

@@ -568,8 +568,12 @@ TEST_F(FactoryDirectTest, EnabledAndPollFromConfig) {
         MakeSensorConfig(0x23, "light", /*enabled=*/false, /*poll_ms=*/60000),
         firmware_ChipType_CHIP_TYPE_BH1750);
     applier.Apply(cfg);
+    EXPECT_EQ(applier.sensors().size(), 0u);
+
+    cfg.sensors[0].enabled = true;
+    applier.Apply(cfg);
     ASSERT_EQ(applier.sensors().size(), 1u);
-    EXPECT_FALSE(applier.IsEnabled(0));
+    EXPECT_TRUE(applier.IsEnabled(0));
     EXPECT_EQ(applier.PollIntervalMs(0), static_cast<uint32_t>(60000));
 }
 

@@ -50,7 +50,8 @@ Source files: `firmware/proto/firmware.proto`, `firmware/proto/config.proto`
 
 ### `DeviceManifest` — published retained on connect and after config apply
 
-Describes all sensors currently active on the board.
+Describes all sensors configured on the board. Firmware lists disabled sensors
+too, though it does not set them up or publish readings for them.
 
 ```proto
 message DeviceManifest {
