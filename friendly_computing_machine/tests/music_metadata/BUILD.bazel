@@ -6,6 +6,7 @@ py_test(
     srcs = [
         "test_music_metadata.py",
         "test_pipeline.py",
+        "test_roundup_e2e.py",
         "test_whale_admin.py",
     ],
     deps = [

@@ -163,11 +163,12 @@ def research_track(
     session_id: str | None = None
     try:
         # Scheduled research always runs as FCM's service subject (no on_behalf_of).
-        session_id = whagent_client.start_session(
+        started = whagent_client.start_session(
             agent_id=MUSIC_RESEARCHER_AGENT_ID,
             first_turn=prompt,
             on_behalf_of=None,
         )
+        session_id = getattr(started, "session_id", started)
         deadline = time.monotonic() + poll_timeout_seconds
         while True:
             session = whagent_client.get_session(session_id)
@@ -178,7 +179,11 @@ def research_track(
                 raise TimeoutError(f"whagent session {session_id} timed out")
             sleep_fn(poll_interval_seconds)
 
-        reply = whagent_client.latest_assistant_message(session_id) or ""
+        raw_reply = whagent_client.latest_assistant_message(session_id)
+        if isinstance(raw_reply, tuple):
+            reply = raw_reply[0] or ""
+        else:
+            reply = raw_reply or ""
         parsed = parse_research_output(reply)
         return research_upserter(
             song_identity=song_identity,

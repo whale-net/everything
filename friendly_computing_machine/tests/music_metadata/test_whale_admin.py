@@ -67,6 +67,11 @@ def test_handle_whale_admin_command_emits_all_five_action_ids():
 
 
 def test_dispatch_weekly_music_poll_uses_main_queue(monkeypatch):
+    from friendly_computing_machine.src.friendly_computing_machine.temporal.music_roundup.workflow import (
+        WeeklyMusicRoundupParams,
+        WeeklyMusicRoundupWorkflow,
+    )
+
     fake_queue_name = Mock(return_value="fcm-test-main")
     fake_start = Mock()
     monkeypatch.setattr(temporal_util, "get_temporal_queue_name", fake_queue_name)
@@ -78,5 +83,9 @@ def test_dispatch_weekly_music_poll_uses_main_queue(monkeypatch):
 
     fake_queue_name.assert_called_once_with("main")
     fake_start.assert_called_once()
+    assert fake_start.call_args.args[0] == WeeklyMusicRoundupWorkflow.run
+    assert fake_start.call_args.args[1] == WeeklyMusicRoundupParams(
+        channel="C_MUSIC", dry_run=True
+    )
     assert fake_start.call_args.kwargs["task_queue"] == "fcm-test-main"
     assert wf_id == "whale-admin-music-dry-run-C_MUSIC"

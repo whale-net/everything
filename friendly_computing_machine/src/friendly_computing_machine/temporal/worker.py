@@ -37,6 +37,12 @@ from friendly_computing_machine.src.friendly_computing_machine.temporal.db.music
 from friendly_computing_machine.src.friendly_computing_machine.temporal.music_poll.workflow import (
     WeeklyMusicPollWorkflow,
 )
+from friendly_computing_machine.src.friendly_computing_machine.temporal.music_roundup.activity import (
+    build_and_post_roundup_activity,
+)
+from friendly_computing_machine.src.friendly_computing_machine.temporal.music_roundup.workflow import (
+    WeeklyMusicRoundupWorkflow,
+)
 from friendly_computing_machine.src.friendly_computing_machine.temporal.ping_queue.activity import (
     tick_ping_queues_activity,
 )
@@ -136,6 +142,7 @@ WORKFLOWS = [
     SlackUserInfoWorkflow,
     SlackThreadAgentWorkflow,
     WeeklyMusicPollWorkflow,
+    WeeklyMusicRoundupWorkflow,
     ShitpostWorkflow,
     ShitposterChannelScheduleWorkflow,
     ShitposterSuggestionReplyDrainWorkflow,
@@ -167,6 +174,7 @@ ACTIVITIES = [
     post_scheduled_poll_activity,
     record_scheduled_poll_run_activity,
     select_music_poll_options_activity,
+    build_and_post_roundup_activity,
     start_whagent_session_activity,
     send_whagent_turn_activity,
     get_whagent_session_activity,

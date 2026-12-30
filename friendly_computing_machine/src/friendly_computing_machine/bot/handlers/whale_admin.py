@@ -224,10 +224,10 @@ def slack_whale_admin_process_poll(ack, body, respond):
 
 
 def _dispatch_weekly_music_poll(*, channel_id: str, dry_run: bool, user_id: str) -> str:
-    """Dispatch WeeklyMusicPollWorkflow via the real Temporal entrypoint."""
-    from friendly_computing_machine.src.friendly_computing_machine.temporal.music_poll.workflow import (
-        WeeklyMusicPollParams,
-        WeeklyMusicPollWorkflow,
+    """Dispatch WeeklyMusicRoundupWorkflow via the real Temporal entrypoint."""
+    from friendly_computing_machine.src.friendly_computing_machine.temporal.music_roundup.workflow import (
+        WeeklyMusicRoundupParams,
+        WeeklyMusicRoundupWorkflow,
     )
     from friendly_computing_machine.src.friendly_computing_machine.temporal.util import (
         get_temporal_queue_name,
@@ -237,8 +237,8 @@ def _dispatch_weekly_music_poll(*, channel_id: str, dry_run: bool, user_id: str)
     mode = "dry-run" if dry_run else "post"
     wf_id = f"whale-admin-music-{mode}-{channel_id}"
     start_workflow(
-        WeeklyMusicPollWorkflow.run,
-        WeeklyMusicPollParams(channel=channel_id, dry_run=dry_run),
+        WeeklyMusicRoundupWorkflow.run,
+        WeeklyMusicRoundupParams(channel=channel_id, dry_run=dry_run),
         id=wf_id,
         task_queue=get_temporal_queue_name("main"),
     )
