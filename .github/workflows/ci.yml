@@ -145,32 +145,35 @@ jobs:
           --build-id "${{ steps.record-build.outputs.build_id }}" \
           --idempotency-key "${{ github.run_id }}-${{ github.run_attempt }}-buildlog"
 
-  # # Build job - commented out in favor of merged build+test job below
-  # # Uncomment and remove build step from test job to restore separate build/test parallelism
-  # build:
-  #   name: Build
-  #   runs-on: ubuntu-latest
-  #
-  #   steps:
-  #   - name: Checkout code
-  #     uses: actions/checkout@v7
-  #     with:
-  #       fetch-depth: 0
-  #
-  #   - name: Setup Build Environment
-  #     uses: ./.github/actions/setup-build-env
-  #     with:
-  #       cache-suffix: 'ci'
-  #       bazel-remote-cache-url: ${{ secrets.BAZEL_REMOTE_CACHE_URL }}
-  #       bazel-remote-cache-user: ${{ secrets.BAZEL_REMOTE_CACHE_USER }}
-  #       bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD }}
-  #
-  #   - name: Build all targets
-  #     run: |
-  #       bazel build --config=ci //...
-  #       bazel shutdown
+  # Full-repo compile check on main, running in parallel with Test so
+  # non-test targets uncovered by tests still get verified without adding
+  # latency to the Test job.
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 
-  # Combined build + test job - reuses warm Bazel server to avoid duplicate analysis
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+
+    - name: Setup Build Environment
+      uses: ./.github/actions/setup-build-env
+      with:
+        cache-suffix: 'ci'
+        bazel-remote-cache-url: ${{ secrets.BAZEL_REMOTE_CACHE_URL || vars.BAZEL_REMOTE_CACHE_URL }}
+        bazel-remote-cache-user: ${{ secrets.BAZEL_REMOTE_CACHE_USER || vars.BAZEL_REMOTE_CACHE_USER }}
+        bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD || vars.BAZEL_REMOTE_CACHE_PASSWORD }}
+        bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
+
+    - name: Build all targets
+      run: |
+        bazel build --config=ci //...
+        bazel shutdown
+
+  # Test job - builds only test targets and their deps (--build_tests_only)
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -245,7 +248,7 @@ jobs:
             bazel coverage --config=ci $TARGETS
           fi
         else
-          bazel coverage --config=ci //...
+          bazel coverage --config=ci --build_tests_only //...
         fi
         # Shutdown Bazel server to prevent hanging
         bazel shutdown
