@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -54,11 +55,15 @@ func run() error {
 	grpcOIDCIssuer := getEnv("GRPC_OIDC_ISSUER", "")
 	grpcOIDCClientID := getEnv("GRPC_OIDC_CLIENT_ID", "")
 	writeClientIDs := parseWriteClientIDs(getEnv("GRPC_WRITE_CLIENT_IDS", ""))
+	grantClientID := strings.TrimSpace(getEnv("GRPC_GRANT_CLIENT_ID", ""))
 	if grpcAuthMode == "none" {
 		logger.Warn("GRPC_AUTH_MODE=none — leaflab-api is running without authentication (development only)")
 	}
 	if grpcAuthMode == string(grpcauth.AuthModeOIDC) && len(writeClientIDs) == 0 {
 		return fmt.Errorf("GRPC_WRITE_CLIENT_IDS must be non-empty when GRPC_AUTH_MODE=oidc")
+	}
+	if err := validateGrantClient(grantClientID, writeClientIDs); err != nil {
+		return err
 	}
 
 	pool, err := db.NewPool(ctx, databaseURL)
@@ -127,8 +132,8 @@ func run() error {
 
 	grpcServer := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
-		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptor(unaryAuth, apiTokens, writeClientIDs...)),
-		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptor(streamAuth, apiTokens, writeClientIDs...)),
+		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptor(unaryAuth, apiTokens, writeClientIDs...), grantClientUnaryInterceptor(grantClientID)),
+		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptor(streamAuth, apiTokens, writeClientIDs...), grantClientStreamInterceptor(grantClientID)),
 	)
 	pb.RegisterLeafLabAPIServer(grpcServer, apiServer)
 	reflection.Register(grpcServer)

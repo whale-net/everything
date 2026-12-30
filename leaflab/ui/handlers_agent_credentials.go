@@ -84,6 +84,7 @@ func (app *App) renderAgentCredentials(w http.ResponseWriter, r *http.Request, d
 			d.Rows = append(d.Rows, agentCredentialRow(c, ""))
 		}
 	}
+	d.Unavailable = app.grantsUnavailable
 	layout := components.LayoutData{Title: "Agent credentials", User: user}
 	if err := RenderTempl(w, r, "Agent credentials", pages.AgentCredentials(layout, d)); err != nil {
 		app.log().Error("failed to render agent credentials page", "err", err)

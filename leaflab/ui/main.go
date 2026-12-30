@@ -97,7 +97,7 @@ func LoadConfig() *Config {
 		// PG_DATABASE_URL matches the variable every other LeafLab
 		// component reads (see ../api/ENV.md) — deliberately not
 		// "DATABASE_URL".
-		DatabaseURL:  getEnv("PG_DATABASE_URL", ""),
+		DatabaseURL:        getEnv("PG_DATABASE_URL", ""),
 		APIURL:             getEnv("LEAFLAB_API_URL", "leaflab-api:50051"),
 		GRPCAuthMode:       strings.ToLower(getEnv("GRPC_AUTH_MODE", "none")),
 		GrantClientID:      firstEnv("GRANT_OIDC_CLIENT_ID", grantflow.EnvClientID),
@@ -152,6 +152,9 @@ type App struct {
 	// exportExchanger exchanges a verified named/self-serve credential's
 	// subject for a read-only grant-client JWT used by GET /api/v1/export.
 	exportExchanger exportTokenExchanger
+	// grantsUnavailable is set under OIDC when there is no separate login
+	// client for agent and export grants.
+	grantsUnavailable bool
 	// exportClientOverride and exportAudit allow unit tests to inject fakes
 	// for GET /api/v1/export without a live gRPC server or Postgres pool.
 	exportClientOverride exportReadingsClient
@@ -213,7 +216,12 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 
 	var grantConsent *grantflow.Consent
 	var exportExchanger exportTokenExchanger
-	if config.GrantClientID != "" || config.GrantClientSecret != "" || config.GrantRedirectURI != "" || config.GrantEncryptionKey != "" {
+	separateGrantClient := apitoken.SeparateGrantClient(config.GrantClientID, config.OIDCClientID)
+	grantsUnavailable := authMode == htmxauth.AuthModeOIDC && !separateGrantClient
+	if grantsUnavailable {
+		logger.Warn("agent and export access disabled: GRANT_OIDC_CLIENT_ID is unset or is the UI's own client")
+	}
+	if separateGrantClient {
 		grantComponents, err := grantflow.Build(ctx, grantflow.Config{
 			Issuer:              config.OIDCIssuer,
 			ClientID:            config.GrantClientID,
@@ -275,7 +283,7 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 			uiIssuer = u.Scheme + "://" + u.Host
 		}
 	}
-	if config.MCPPublicURL != "" && uiIssuer != "" {
+	if config.MCPPublicURL != "" && uiIssuer != "" && !grantsUnavailable {
 		mcpProvider, _, err = auth.NewPostgresProvider(ctx, auth.PostgresProviderConfig{
 			Pool:         pool,
 			Issuer:       uiIssuer,
@@ -304,19 +312,20 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 	}
 
 	return &App{
-		config:          config,
-		auth:            authClient,
-		api:             api,
-		userAuthOpt:     userAuthOpt,
-		sessionMgr:      store,
-		pool:            pool,
-		logger:          logger,
-		apiTokens:       apiTokens,
-		changeAccess:    apiTokens,
-		grantConsent:    grantConsent,
-		mcpProvider:     mcpProvider,
-		exportExchanger: exportExchanger,
-		exportAudit:     pgExportAuditRecorder{pool: pool},
+		config:            config,
+		grantsUnavailable: grantsUnavailable,
+		auth:              authClient,
+		api:               api,
+		userAuthOpt:       userAuthOpt,
+		sessionMgr:        store,
+		pool:              pool,
+		logger:            logger,
+		apiTokens:         apiTokens,
+		changeAccess:      apiTokens,
+		grantConsent:      grantConsent,
+		mcpProvider:       mcpProvider,
+		exportExchanger:   exportExchanger,
+		exportAudit:       pgExportAuditRecorder{pool: pool},
 	}, nil
 }
 
@@ -479,6 +488,11 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	}
 	if app.mcpProvider != nil {
 		app.mcpProvider.Mount(mux)
+	} else if app.grantsUnavailable {
+		// Without these, "/" would answer an agent's sign-in with the home page.
+		for _, path := range []string{"/authorize", "/token", "/register"} {
+			mux.HandleFunc(path, handleAgentAccessUnavailable)
+		}
 	}
 	mux.HandleFunc("/settings", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSettings)))
 	mux.HandleFunc("POST /settings/time-zone", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetUserTimeZone)))
@@ -490,6 +504,10 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /regions/{region_id}/reparent", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleReparentRegion)))
 	mux.HandleFunc("GET /dashboards/types", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorTypePicker)))
 	mux.HandleFunc("GET /dashboards/types/{sensor_type}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorTypeDashboard)))
+}
+
+func handleAgentAccessUnavailable(w http.ResponseWriter, _ *http.Request) {
+	http.Error(w, apitoken.AgentAccessUnavailableMsg, http.StatusServiceUnavailable)
 }
 
 func (app *App) handleHealth(w http.ResponseWriter, r *http.Request) {

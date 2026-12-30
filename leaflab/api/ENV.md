@@ -12,6 +12,7 @@
 | `GRPC_AUTH_MODE` | `none` | `none` or `oidc` — see `libs/go/grpcauth`. `none` is the local-development and integration-test default; `leaflab/Tiltfile` sets no OIDC config and relies on it. |
 | `GRPC_OIDC_ISSUER` | `""` | Keycloak/OIDC realm URL; required when `GRPC_AUTH_MODE=oidc` |
 | `GRPC_WRITE_CLIENT_IDS` | `""` | Comma-separated OIDC `azp` (client ID) values permitted to invoke write (or unclassified) RPCs. Required non-empty when `GRPC_AUTH_MODE=oidc`; ignored in `none` mode. Checked regardless of user roles. |
+| `GRPC_GRANT_CLIENT_ID` | `""` | OIDC `azp` of the login client used for agent and export grants. Every write from it is refused with `PermissionDenied`, whatever the user's roles. Set it to the same value as `GRANT_OIDC_CLIENT_ID` on `leaflab-ui` and `leaflab-mcp`; startup fails if it is also listed in `GRPC_WRITE_CLIENT_IDS`. |
 | `FIRMWARE_S3_BUCKET` | `""` | Bucket for dev firmware images. Required for `RequestDevUpload`; when unset the RPC returns `FailedPrecondition` and a WARN is logged at startup |
 | `FIRMWARE_S3_REGION` | `us-east-1` | S3 region |
 | `FIRMWARE_S3_ENDPOINT` | `""` | Internal S3 endpoint (MinIO/OVH) |

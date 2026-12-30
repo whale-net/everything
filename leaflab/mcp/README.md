@@ -27,7 +27,7 @@ The JSON response advertises:
 - `bearer_methods_supported` — `["header"]`
 - `resource_name` — `"LeafLab MCP"`
 
-Delegated grant consent itself runs in `leaflab-ui` via `libs/go/grpcauth/grantflow` using the dedicated grant client (`GRANT_OIDC_CLIENT_ID`, `GRANT_OIDC_CLIENT_SECRET`, `GRANT_REDIRECT_URI`, `GRANT_ENCRYPTION_KEY`; see [`../ui/ENV.md`](../ui/ENV.md)).
+Delegated grant consent itself runs in `leaflab-ui` via `libs/go/grpcauth/grantflow` using the dedicated grant client (`GRANT_OIDC_CLIENT_ID`, `GRANT_OIDC_CLIENT_SECRET`, `GRANT_REDIRECT_URI`, `GRANT_ENCRYPTION_KEY`; see [`../ui/ENV.md`](../ui/ENV.md)). The grant client must not be the UI's own (`OIDC_CLIENT_ID`); without a separate one, agent access is unavailable under OIDC (see [`ENV.md`](ENV.md)).
 
 ## Read-Only Tools
 
