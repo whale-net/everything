@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,6 +16,7 @@ import (
 
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/leaflab/configcompose"
 	"github.com/whale-net/everything/leaflab/desiredstate"
 )
 
@@ -121,4 +123,48 @@ func TestRetireConsent_PushMovingOntoAQuietPosition(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[int64]bool{quiet: true}, b.retired())
 	assert.Equal(t, map[string]uint32{"live": 0x5c}, b.push())
+}
+
+func TestRetireConsent_PartialConsentSavesNothing(t *testing.T) {
+	b := newOwnerPushBoard(t)
+	first := b.sensor("first", 0x23)
+	second := b.sensor("second", 0x44)
+	quietA := b.sensor("wanted", 0x5c)
+	quietB := b.sensor("other", 0x60)
+	bystander := b.sensor("bystander", 0x61)
+	b.reading(first)
+	b.reading(second)
+	renames := []*configpb.SensorConfig{{I2CAddress: 0x23, Name: "wanted"}, {I2CAddress: 0x44, Name: "other"}}
+
+	_, err := b.srv.PushDeviceConfig(b.ctx, &pb.PushDeviceConfigRequest{DeviceId: ownerPushDevice,
+		Sensors: renames, RetireSensorIds: []int64{quietA}})
+	assert.ElementsMatch(t, []int64{quietA, quietB}, refusedSensors(t, err))
+	assert.Empty(t, b.retired())
+	assert.Zero(t, b.count("device_config"))
+	assert.Zero(t, b.count("sensor_desired_change"))
+
+	// An id the change does not need is ignored, not retired.
+	_, err = b.srv.PushDeviceConfig(b.ctx, &pb.PushDeviceConfigRequest{DeviceId: ownerPushDevice,
+		Sensors: renames, RetireSensorIds: []int64{quietA, quietB, bystander}})
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]bool{quietA: true, quietB: true}, b.retired())
+}
+
+func TestRetireConsent_PushOverCapacity(t *testing.T) {
+	b := newOwnerPushBoard(t)
+	for i := 0; i < configcompose.MaxBoardSensors-1; i++ {
+		b.reading(b.sensor(fmt.Sprintf("live-%d", i), 0x10+i))
+	}
+	quiet := b.sensor("dead", 0x60)
+	added := &configpb.SensorConfig{I2CAddress: 0x70, Name: "added"}
+
+	_, err := b.srv.PushDeviceConfig(b.ctx, &pb.PushDeviceConfigRequest{
+		DeviceId: ownerPushDevice, Sensors: []*configpb.SensorConfig{added}})
+	assert.Equal(t, []int64{quiet}, refusedSensors(t, err))
+	assert.Zero(t, b.count("device_config"))
+
+	_, err = b.srv.PushDeviceConfig(b.ctx, &pb.PushDeviceConfigRequest{DeviceId: ownerPushDevice,
+		Sensors: []*configpb.SensorConfig{added}, RetireSensorIds: []int64{quiet}})
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]bool{quiet: true}, b.retired())
 }
