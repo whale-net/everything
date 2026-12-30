@@ -20,6 +20,7 @@ from friendly_computing_machine.src.friendly_computing_machine.models.slack impo
     SlackThreadSessionStatusEnum,
 )
 from friendly_computing_machine.src.friendly_computing_machine.temporal.whagent.activity import (
+    DeleteSlackMessageParams,
     InsertThreadSessionParams,
     PostSlackThreadMessageParams,
     ReadWhagentTranscriptParams,
@@ -28,6 +29,7 @@ from friendly_computing_machine.src.friendly_computing_machine.temporal.whagent.
     UpdateSlackMessageParams,
     UpdateThreadSessionStatusParams,
     WhagentTranscriptResult,
+    delete_slack_message_activity,
     get_whagent_session_activity,
     insert_thread_session_activity,
     post_slack_thread_message_activity,
@@ -264,16 +266,30 @@ class SlackThreadAgentWorkflow:
         while True:
             self._queue.turn_in_flight = True
             final_text, since_seq = await self._resolve_turn(session_id, since_seq)
-            await workflow.execute_activity(
-                update_slack_message_activity,
-                UpdateSlackMessageParams(
-                    channel_id=params.channel_slack_id,
-                    ts=current_ts,
-                    text=final_text,
-                    markdown=True,
-                ),
-                start_to_close_timeout=ACTIVITY_TIMEOUT,
-            )
+            if final_text.strip() == "<skip-reply>":
+                # Delete the placeholder so silent turns leave zero Slack noise.
+                await workflow.execute_activity(
+                    delete_slack_message_activity,
+                    DeleteSlackMessageParams(
+                        channel_id=params.channel_slack_id,
+                        ts=current_ts,
+                    ),
+                    start_to_close_timeout=ACTIVITY_TIMEOUT,
+                )
+                logger.info(
+                    "suppressed <skip-reply> turn on whagent session=%s", session_id
+                )
+            else:
+                await workflow.execute_activity(
+                    update_slack_message_activity,
+                    UpdateSlackMessageParams(
+                        channel_id=params.channel_slack_id,
+                        ts=current_ts,
+                        text=final_text,
+                        markdown=True,
+                    ),
+                    start_to_close_timeout=ACTIVITY_TIMEOUT,
+                )
             self._queue.turn_in_flight = False
 
             if not self._queue.has_pending() and not self._stop_requested:

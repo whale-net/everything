@@ -406,3 +406,19 @@ Slack users and channels are stored by Slack ID, not as FKs to `slackuser`/`slac
 ## Slack app setup
 
 The Slack app config must include a `/wpoll` slash command and have Interactivity enabled (needed for buttons and the modal) (Socket Mode apps need no request URL). The bot must be a member of the channel to post the poll; otherwise the creator gets an ephemeral "invite me" message.
+
+---
+
+# M11 — Metadata, Research Index, Sunday Curator Round-Up & `/whale-admin music`
+
+M11 expands the music poll with:
+
+- **Normalized track metadata (`fcm.musictrackmetadata`, `music_metadata/fetcher.py`):** cached by canonical `song_identity` across Spotify, YouTube, SoundCloud, Bandcamp, Apple Music, and generic URLs using free, unauthenticated oEmbed endpoints with HTML OpenGraph/`<title>` fallback, timeouts, and backoff/jitter on 429/5xx.
+- **Structured topic/theme/context index (`fcm.musictrackresearch`):** stores normalized tags (`topics`, `themes`, `genres`, `connections`), a short `research_blurb`, and the `whagent_session_id` pointer only — raw multi-turn transcripts stay in `whagent_net` (**LB2**).
+- **`whagent_net` agents (`whagent_net/config/agents.yaml`):**
+  - `music-researcher` (`tools: none`, `web_search: true`, `web_search_max_searches: 3`) — researches a single track without member names or raw chat text and returns index JSON.
+  - `music-curator` (`tools: none`) — writes a short whale-themed newspaper blurb for the Sunday round-up using opaque `{{MEMBER_N}}` / `{{TRACK_URL_N}}` placeholders and responds with `<skip-reply>` on silent follow-up turns.
+- **Round-up helpers (`music_metadata/curator.py`):** selects up to 5 tracks (≥1 new recommendation, ≥1 recent, ≥1 historical; skips cleanly below 3 tracks), strips leading `@` on substituted display names (no pings), and suppresses `<skip-reply>` thread turns by deleting the `_Thinking..._` placeholder (`delete_slack_message_activity`).
+- **Music-channel reaction capture (`bot/handlers/events.py`):** captures reactions in music-poll channels without Shitposter opt-in and never invokes Shitposter suggestion handlers unless the channel is also Shitposter-opted-in (**LB5**).
+- **`/whale-admin music` (`bot/handlers/whale_admin.py`):** Block Kit admin/debug menu gated strictly by `FCM_ADMIN_SLACK_USER_IDS` (empty/unset refuses all callers). Register `/whale-admin` in the Slack app manifest (Interactivity already required for `/wpoll`).
+
