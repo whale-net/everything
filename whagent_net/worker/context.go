@@ -28,6 +28,13 @@ type BuildContextInput struct {
 	// workflow.go), the one piece of this turn's context BuildContext did
 	// not already have sitting in the transcript before this call.
 	Input string
+	// DefinitionID is the compact lookup identifier for Definition under
+	// ContextChainVersion >= 1, resolved fresh inside the activity instead of
+	// carrying the full AgentDefinition through workflow history.
+	DefinitionID uuid.UUID
+	// ContextChainVersion gates compact context references (NFR1); zero and
+	// negative are the pre-change behavior of returning EventIDs.
+	ContextChainVersion int
 }
 
 // BuildContextResult is BuildContext's activity result: only the ordered
@@ -123,6 +130,18 @@ func (a *Activities) BuildContext(ctx context.Context, in BuildContextInput) (Bu
 		return BuildContextResult{}, fmt.Errorf("worker: Activities.Store is nil")
 	}
 
+	def := in.Definition
+	if in.ContextChainVersion >= 1 && in.DefinitionID != uuid.Nil {
+		loaded, err := a.Store.AgentDefinitions().GetByID(ctx, in.DefinitionID)
+		if err != nil {
+			return BuildContextResult{}, fmt.Errorf("build context: resolve definition %s: %w", in.DefinitionID, err)
+		}
+		if loaded == nil {
+			return BuildContextResult{}, fmt.Errorf("build context: definition %s not found", in.DefinitionID)
+		}
+		def = *loaded
+	}
+
 	userPayload, err := marshalMessagePayload(llm.Message{Role: llm.RoleUser, Content: in.Input})
 	if err != nil {
 		return BuildContextResult{}, fmt.Errorf("build context: marshal user message: %w", err)
@@ -142,8 +161,8 @@ func (a *Activities) BuildContext(ctx context.Context, in BuildContextInput) (Bu
 		return BuildContextResult{}, fmt.Errorf("build context: %w", err)
 	}
 	promptBytes, pinnedBytes := 0, 0
-	if in.Definition.SystemPrompt != nil {
-		promptBytes = len(*in.Definition.SystemPrompt)
+	if def.SystemPrompt != nil {
+		promptBytes = len(*def.SystemPrompt)
 	}
 	if pinned != nil {
 		pinnedBytes = len(*pinned)
@@ -152,9 +171,9 @@ func (a *Activities) BuildContext(ctx context.Context, in BuildContextInput) (Bu
 	if err != nil {
 		return BuildContextResult{}, fmt.Errorf("build context: list session artifacts: %w", err)
 	}
-	guidanceBytes := len(buildArtifactGuidance(in.Definition, artifactRefs))
+	guidanceBytes := len(buildArtifactGuidance(def, artifactRefs))
 	fixed := promptBytes + pinnedBytes + guidanceBytes
-	if in.Definition.ToolLoadingMode == session.ToolLoadingModeSearch {
+	if def.ToolLoadingMode == session.ToolLoadingModeSearch {
 		// FR10 (issue #2673): a shared budget spanning this turn's tool
 		// definitions and transcript content, and -- unlike the bulk-mode
 		// branch below -- with no event-count ceiling layered on top.
@@ -203,7 +222,78 @@ func (a *Activities) BuildContext(ctx context.Context, in BuildContextInput) (Bu
 		return BuildContextResult{}, fmt.Errorf("build context: save turn context: %w", err)
 	}
 
+	if in.ContextChainVersion >= 1 {
+		headID, err := putTurnContextRecord(ctx, a.ContextStore, in.SessionID, in.Turn, eventIDs)
+		if err != nil {
+			return BuildContextResult{}, fmt.Errorf("build context: %w", err)
+		}
+		return BuildContextResult{ContextHeadID: headID}, nil
+	}
+
 	return BuildContextResult{EventIDs: eventIDs}, nil
+}
+
+// turnContextRecordKind is the immutable ContextRecord kind whose payload is
+// a turn's ordered event-ID list, referenced from workflow history only by
+// its record ID (ContextHeadID).
+const turnContextRecordKind = "turn.context"
+
+// turnContextRecordPayload is the JSON payload stored in a turn.context
+// context record: the compact reference expansion data for one BuildContext
+// result.
+type turnContextRecordPayload struct {
+	Turn     int         `json:"turn"`
+	EventIDs []uuid.UUID `json:"event_ids"`
+}
+
+// putTurnContextRecord stores eventIDs as an immutable turn.context record
+// and returns its ID -- the compact reference the workflow threads instead of
+// the event-ID list itself.
+func putTurnContextRecord(ctx context.Context, store session.ContextStore, sessionID uuid.UUID, turn int, eventIDs []uuid.UUID) (uuid.UUID, error) {
+	if store == nil {
+		return uuid.Nil, fmt.Errorf("worker: Activities.ContextStore is nil")
+	}
+	payload, err := json.Marshal(turnContextRecordPayload{Turn: turn, EventIDs: eventIDs})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("marshal turn context record: %w", err)
+	}
+	rec, err := store.PutRecord(ctx, session.PutContextRecordInput{
+		SessionID: sessionID,
+		Kind:      turnContextRecordKind,
+		Payload:   payload,
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("put turn context record: %w", err)
+	}
+	return rec.ID, nil
+}
+
+// resolveTurnContextHead expands a compact ContextHeadID back into the
+// ordered event-ID list via the Context API, taking the head record's
+// payload from the resolved chain.
+func resolveTurnContextHead(ctx context.Context, store session.ContextStore, sessionID, headID uuid.UUID) ([]uuid.UUID, error) {
+	if store == nil {
+		return nil, fmt.Errorf("worker: Activities.ContextStore is nil")
+	}
+	if headID == uuid.Nil {
+		return nil, fmt.Errorf("context head id is required")
+	}
+	chain, err := store.ResolveHeadChain(ctx, sessionID, headID, session.DefaultChainLimits())
+	if err != nil {
+		return nil, fmt.Errorf("resolve context head %s: %w", headID, err)
+	}
+	if len(chain) == 0 {
+		return nil, fmt.Errorf("resolve context head %s: empty chain", headID)
+	}
+	head := chain[len(chain)-1]
+	if head.Kind != turnContextRecordKind {
+		return nil, fmt.Errorf("context record %s has kind %q, want %q", head.ID, head.Kind, turnContextRecordKind)
+	}
+	var payload turnContextRecordPayload
+	if err := json.Unmarshal(head.Payload, &payload); err != nil {
+		return nil, fmt.Errorf("decode context record %s: %w", head.ID, err)
+	}
+	return payload.EventIDs, nil
 }
 
 // warnIfNoRoom logs the turn's single budget WARNING when the fixed charge

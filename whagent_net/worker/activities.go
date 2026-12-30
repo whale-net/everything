@@ -270,6 +270,12 @@ type CallModelInput struct {
 	// context; expanded against ContextStore rather than carrying the full
 	// event-ID list in workflow history.
 	ContextHeadID uuid.UUID
+	// ContextChainVersion gates compact context references (NFR1); zero and
+	// negative are the pre-change EventIDs path.
+	ContextChainVersion int
+	// DefinitionID is the compact lookup identifier for the resolved agent
+	// definition under ContextChainVersion >= 1.
+	DefinitionID uuid.UUID
 	// Provider is ResolveAgentDefinitionResult.Provider, forwarded
 	// verbatim into llm.Request.Provider -- see that field's doc comment.
 	Provider *llm.ProviderPreferences
@@ -318,7 +324,27 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 		return CallModelResult{}, fmt.Errorf("worker: Activities.LLM is nil")
 	}
 
-	evs, err := a.Store.Transcript().ReadByIDs(ctx, in.SessionID, in.EventIDs)
+	eventIDs := in.EventIDs
+	systemPrompt := in.SystemPrompt
+	if in.ContextChainVersion >= 1 {
+		var err error
+		eventIDs, err = resolveTurnContextHead(ctx, a.ContextStore, in.SessionID, in.ContextHeadID)
+		if err != nil {
+			return CallModelResult{}, fmt.Errorf("call model: %w", err)
+		}
+		if in.DefinitionID != uuid.Nil {
+			def, err := a.Store.AgentDefinitions().GetByID(ctx, in.DefinitionID)
+			if err != nil {
+				return CallModelResult{}, fmt.Errorf("call model: resolve definition %s: %w", in.DefinitionID, err)
+			}
+			if def == nil {
+				return CallModelResult{}, fmt.Errorf("call model: definition %s not found", in.DefinitionID)
+			}
+			systemPrompt = def.SystemPrompt
+		}
+	}
+
+	evs, err := a.Store.Transcript().ReadByIDs(ctx, in.SessionID, eventIDs)
 	if err != nil {
 		return CallModelResult{}, fmt.Errorf("call model: read context events: %w", err)
 	}
@@ -337,7 +363,7 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 		logging.Get("worker").DebugContext(ctx, "call model with pinned context",
 			"session_id", in.SessionID, "turn", in.Turn, "pinned_context_present", true, "pinned_context_bytes", len(*pinned))
 	}
-	messages = withSessionContext(messages, in.SystemPrompt, pinned)
+	messages = withSessionContext(messages, systemPrompt, pinned)
 	artifactRefs, err := a.Store.Artifacts().ListSessionArtifacts(ctx, in.SessionID)
 	if err != nil {
 		return CallModelResult{}, fmt.Errorf("call model: list session artifacts: %w", err)
@@ -369,6 +395,9 @@ type CommitTurnInput struct {
 	// this turn saw; expanded against ContextStore rather than carrying the
 	// full event-ID list in workflow history.
 	ContextHeadID uuid.UUID
+	// ContextChainVersion gates compact context references (NFR1); zero and
+	// negative are the pre-change EventIDs path.
+	ContextChainVersion int
 	// Model is the same effective model CallModel used
 	// (ResolveAgentDefinitionResult.Model) -- recorded on the turn_usage
 	// row and used to look up a price-table estimate when the provider

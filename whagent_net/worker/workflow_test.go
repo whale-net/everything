@@ -657,3 +657,83 @@ func TestSessionWorkflow_BulkMode_ActivityOrderIsBuildContextThenListToolDefinit
 		"a bulk-mode turn's order must stay BuildContext -> ListToolDefinitions, exactly as before FR10's reordering",
 	)
 }
+
+// TestSessionWorkflow_ContextChainRefs_ThreadsCompactIDsNotEventLists proves
+// FR6/NFR1 under a fresh workflow execution (context-chain version 1): the
+// activity inputs/outputs thread the compact ContextHeadID and DefinitionID
+// instead of the EventIDs list or the full AgentDefinition.
+func TestSessionWorkflow_ContextChainRefs_ThreadsCompactIDsNotEventLists(t *testing.T) {
+	ts := testsuite.WorkflowTestSuite{}
+	env := ts.NewTestWorkflowEnvironment()
+	registerActivityStubs(env)
+
+	defID := uuid.New()
+	headID := uuid.New()
+	prompt := "agent prompt"
+
+	var mu sync.Mutex
+	var buildIn BuildContextInput
+	var callIn CallModelInput
+	var commitIn CommitTurnInput
+
+	env.OnActivity(ActivityUpdateSessionStatus, mock.Anything, mock.Anything).
+		Return(UpdateSessionStatusResult{}, nil)
+	env.OnActivity(ActivitySumCost, mock.Anything, mock.Anything).
+		Return(SumCostResult{CostUSD: 0}, nil)
+	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
+		Return(ResolveAgentDefinitionResult{
+			Model: "test-model",
+			Definition: session.AgentDefinition{
+				ID:           defID,
+				AgentID:      "agent-1",
+				SystemPrompt: &prompt,
+			},
+		}, nil)
+	env.OnActivity(ActivityBuildContext, mock.Anything, mock.Anything).
+		Return(BuildContextResult{ContextHeadID: headID}, nil).
+		Run(func(args mock.Arguments) {
+			mu.Lock()
+			defer mu.Unlock()
+			buildIn = args.Get(1).(BuildContextInput)
+		})
+	env.OnActivity(ActivityListToolDefinitions, mock.Anything, mock.Anything).
+		Return(ListToolDefinitionsResult{}, nil)
+	env.OnActivity(ActivityCallModel, mock.Anything, mock.Anything).
+		Return(CallModelResult{Response: llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Content: "ok"}}}, nil).
+		Run(func(args mock.Arguments) {
+			mu.Lock()
+			defer mu.Unlock()
+			callIn = args.Get(1).(CallModelInput)
+		})
+	env.OnActivity(ActivityCommitTurn, mock.Anything, mock.Anything).
+		Return(CommitTurnResult{Done: false}, nil).
+		Run(func(args mock.Arguments) {
+			mu.Lock()
+			defer mu.Unlock()
+			commitIn = args.Get(1).(CommitTurnInput)
+		})
+
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SignalSendTurn, SendTurnSignal{Input: "hello"})
+	}, time.Second)
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SignalStop, struct{}{})
+	}, 2*time.Second)
+
+	env.ExecuteWorkflow(SessionWorkflow, SessionWorkflowInput{SessionID: testSessionID()})
+
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.GreaterOrEqual(t, buildIn.ContextChainVersion, 1)
+	require.Equal(t, defID, buildIn.DefinitionID, "BuildContext must receive the bounded definition lookup ID")
+	require.Equal(t, session.AgentDefinition{}, buildIn.Definition, "BuildContext must not receive the full AgentDefinition under version 1")
+	require.Equal(t, headID, callIn.ContextHeadID, "CallModel must receive the compact context head ID")
+	require.Nil(t, callIn.EventIDs, "CallModel must not receive EventIDs under version 1")
+	require.Equal(t, defID, callIn.DefinitionID, "CallModel must receive the bounded definition lookup ID")
+	require.Nil(t, callIn.SystemPrompt, "CallModel must not carry the full system prompt under version 1")
+	require.Equal(t, headID, commitIn.ContextHeadID, "CommitTurn must receive the compact context head ID")
+	require.Nil(t, commitIn.EventIDs, "CommitTurn must not receive EventIDs under version 1")
+}
