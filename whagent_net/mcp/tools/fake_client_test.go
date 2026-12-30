@@ -30,6 +30,7 @@ type fakeSessionServiceClient struct {
 	stopSessionFunc           func(ctx context.Context, in *pb.StopSessionRequest) (*pb.StopSessionResponse, error)
 	getSessionFunc            func(ctx context.Context, in *pb.GetSessionRequest) (*pb.GetSessionResponse, error)
 	readTranscriptFunc        func(ctx context.Context, in *pb.ReadTranscriptRequest) (*pb.ReadTranscriptResponse, error)
+	getContextFunc            func(ctx context.Context, in *pb.GetContextRequest) (*pb.GetContextResponse, error)
 	listAgentsFunc            func(ctx context.Context, in *pb.ListAgentsRequest) (*pb.ListAgentsResponse, error)
 	getAgentFunc              func(ctx context.Context, in *pb.GetAgentRequest) (*pb.GetAgentResponse, error)
 	updateAgentFunc           func(ctx context.Context, in *pb.UpdateAgentRequest) (*pb.UpdateAgentResponse, error)
@@ -89,6 +90,14 @@ func (f *fakeSessionServiceClient) ReadTranscript(ctx context.Context, in *pb.Re
 		panic("fakeSessionServiceClient: ReadTranscript called but no readTranscriptFunc set")
 	}
 	return f.readTranscriptFunc(ctx, in)
+}
+
+func (f *fakeSessionServiceClient) GetContext(ctx context.Context, in *pb.GetContextRequest, _ ...grpc.CallOption) (*pb.GetContextResponse, error) {
+	f.calls = append(f.calls, fakeCall{"GetContext", in})
+	if f.getContextFunc == nil {
+		panic("fakeSessionServiceClient: GetContext called but no getContextFunc set")
+	}
+	return f.getContextFunc(ctx, in)
 }
 
 // ListAgentDefinitionScopes has no matching tool -- like ListSessions
