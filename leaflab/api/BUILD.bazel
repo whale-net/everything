@@ -247,6 +247,7 @@ go_test(
         "firmware_release_integration_test.go",
         "firmware_release_rpc_integration_test.go",
         "firmware_status_releases_integration_test.go",
+        "legacy_token_integration_test.go",
         "region_tree_integration_test.go",
         "release_board_integration_test.go",
         "repository_integration_test.go",

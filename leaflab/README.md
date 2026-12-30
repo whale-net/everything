@@ -279,6 +279,27 @@ the same session.
 
 ---
 
+## Upgrading: credentials become read-only
+
+Release note for the owner. Once a release with change access is deployed:
+
+- **Every existing API token and agent credential is read-only.** Tokens that
+  pushed config or firmware offers (including `dev_ota`'s
+  `LEAFLAB_API_TOKEN`) stop writing and are refused with a reason.
+- **To write again with a token:** on the web UI's `/tokens` page, create a
+  token with **Allow changes** ticked and replace the old one. An existing
+  token cannot be upgraded.
+- **To let an agent make changes:** on `/agents`, choose **Allow changes**.
+- **Agent and export grants are deleted** (migration 034). Calls are refused
+  until the user consents again, which needs the separate login client (see
+  [AGENT-LOGIN-CLIENT.md](AGENT-LOGIN-CLIENT.md)). Connecting an agent runs
+  consent. An export-only user can open `https://<ui host>/authorize` while
+  signed in; the OAuth parameter error shown afterwards is expected.
+- A grant consented through the separate client before migration 034 runs is
+  deleted too; that user consents once more.
+
+---
+
 ## Recovering a stuck board
 
 No action is needed: no queue purge, SQL or reflash. Deploying the current processor and API is enough.

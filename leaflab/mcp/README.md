@@ -46,6 +46,8 @@ Period resolution uses the fallback chain: explicit request zone → user's save
 
 An agent credential is read-only unless its owner allows changes on `leaflab-ui`'s `/agents` page; no token or agent can grant it. `leaflab-mcp` reads it on every request (`CallerIdentity.HasChangeAccess`), and `leaflab-api` refuses a write by a credential without it. Withdrawing it applies to the next call. The tools below only read.
 
+A caller with no current consent (including one whose grant predates the separate grant client) gets a 401 saying to consent again in the web UI.
+
 ## Revoking Credentials
 
 Signed-in users can view and revoke their own agent (`sign_in`) credentials in `leaflab-ui` at **`/agents`**. Revoking a credential immediately rejects its next call while leaving other credentials working.

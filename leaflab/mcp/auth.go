@@ -100,12 +100,16 @@ type AuthOptions struct {
 }
 
 func writeUnauthorized(w http.ResponseWriter, resourceMetadataURL string) {
+	writeUnauthorizedMsg(w, resourceMetadataURL, "unauthorized")
+}
+
+func writeUnauthorizedMsg(w http.ResponseWriter, resourceMetadataURL, msg string) {
 	if resourceMetadataURL != "" {
 		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+resourceMetadataURL+`"`)
 	} else {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 	}
-	http.Error(w, "unauthorized", http.StatusUnauthorized)
+	http.Error(w, msg, http.StatusUnauthorized)
 }
 
 // AuthMiddleware requires a valid sign_in bearer token in the Authorization
@@ -154,6 +158,10 @@ func AuthMiddlewareWithOptions(verifier TokenVerifier, logger *slog.Logger, opts
 			if err != nil {
 				if logger != nil {
 					logger.WarnContext(r.Context(), "mcp grant exchange failed", "credential_id", caller.CredentialID, "err", apitoken.RedactToken(err.Error()))
+				}
+				if apitoken.NeedsConsent(err) {
+					writeUnauthorizedMsg(w, opts.ResourceMetadataURL, apitoken.AgentConsentRequiredMsg)
+					return
 				}
 				writeUnauthorized(w, opts.ResourceMetadataURL)
 				return

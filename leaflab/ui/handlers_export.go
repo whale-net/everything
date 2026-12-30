@@ -476,7 +476,11 @@ func (app *App) handleExport(w http.ResponseWriter, r *http.Request) {
 		audit.ErrorCode = strPtr("grant_exchange_failed")
 		app.recordExportAuditSafe(r.Context(), audit)
 		w.Header().Set("WWW-Authenticate", "Bearer")
-		http.Error(w, "unable to exchange credential for export token", http.StatusUnauthorized)
+		msg := "unable to exchange credential for export token"
+		if apitoken.NeedsConsent(err) {
+			msg = apitoken.ExportConsentRequiredMsg
+		}
+		http.Error(w, msg, http.StatusUnauthorized)
 		return
 	}
 
