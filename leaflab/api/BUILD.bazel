@@ -284,8 +284,8 @@ go_test(
     ],
 )
 
-# Split out from api_integration_test; tagged exclusive so p95 latency
-# assertions are not skewed by concurrent TimescaleDB containers.
+# Manual performance test; tagged perf so CI skips it (latency depends on
+# the host hardware and environment). Run locally when changing export paths.
 go_test(
     # keep
     name = "export_perf_integration_test",
@@ -304,6 +304,7 @@ go_test(
         "manual",
         "no-cache",
         "no-sandbox",
+        "perf",
         "requires-network",
     ],
     deps = [
@@ -323,24 +324,21 @@ go_test(
     ],
 )
 
-# Split out from api_integration_test; tagged exclusive so p95 latency
-# assertions are not skewed by concurrent TimescaleDB containers.
+# Correctness integration tests for query repository logic (perf tests live in
+# query_perf_integration_test).
 go_test(
     # keep
     name = "query_integration_test",
     size = "large",
     timeout = "long",
     srcs = [
-        "dashboard_perf_integration_test.go",
-        "query_nested_perf_integration_test.go",
-        "query_perf_integration_test.go",
+        "query_helpers_integration_test.go",
         "query_repository_integration_test.go",
         "testdb_integration_test.go",
     ],
     embed = [":api_lib"],
     gotags = ["integration"],
     tags = [
-        "exclusive",
         "external",
         "integration",
         "manual",
@@ -361,6 +359,46 @@ go_test(
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
         "@org_golang_google_protobuf//types/known/durationpb",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)
+
+# Manual performance tests; tagged perf so CI skips them (latency depends on
+# the host hardware and environment). Run locally when changing query paths.
+go_test(
+    # keep
+    name = "query_perf_integration_test",
+    size = "large",
+    timeout = "long",
+    srcs = [
+        "dashboard_perf_integration_test.go",
+        "query_helpers_integration_test.go",
+        "query_nested_perf_integration_test.go",
+        "query_perf_integration_test.go",
+        "testdb_integration_test.go",
+    ],
+    embed = [":api_lib"],
+    gotags = ["integration"],
+    tags = [
+        "exclusive",
+        "external",
+        "integration",
+        "manual",
+        "no-cache",
+        "no-sandbox",
+        "perf",
+        "requires-network",
+    ],
+    deps = [
+        "//leaflab/api/proto:leaflabapipb",
+        "//leaflab/migrate/schema",
+        "//libs/go/dbtest",
+        "//libs/go/grpcauth",
+        "//libs/go/migrate",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_jackc_pgx_v5//stdlib",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
         "@org_golang_google_protobuf//types/known/timestamppb",
     ],
 )

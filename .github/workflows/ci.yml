@@ -387,7 +387,9 @@ jobs:
         fi
 
         if [ "$EVENT_NAME" = "pull_request" ] && [[ "$HEAD_REF" != renovate/* ]]; then
-          CANDIDATES="(tests($SCOPE) intersect rdeps($SCOPE, //libs/go/dbtest:dbtest)) union //libs/go/s3:s3_integration_test union //libs/go/rmq:retry_integration_test"
+          # Exclude `perf`-tagged targets so hardware/env-dependent latency tests
+        # stay manual rather than running in CI.
+        CANDIDATES="((tests($SCOPE) intersect rdeps($SCOPE, //libs/go/dbtest:dbtest)) except attr(tags, \"\\bperf\\b\", tests($SCOPE))) union //libs/go/s3:s3_integration_test union //libs/go/rmq:retry_integration_test"
           echo "::group::Filtering to targets affected since main"
           git fetch --no-tags origin main
           MAIN_SHA=$(git rev-parse FETCH_HEAD)
