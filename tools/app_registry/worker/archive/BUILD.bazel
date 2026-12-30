@@ -10,6 +10,7 @@ go_library(
     importpath = "github.com/whale-net/everything/tools/app_registry/worker/archive",
     visibility = ["//visibility:public"],
     deps = [
+        "//libs/go/logging",
         "//libs/go/temporal",
         "//tools/app_registry/retention",
         "//tools/app_registry/server/repository",
