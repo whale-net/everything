@@ -103,6 +103,8 @@ func artifactStateToPB(s repository.ArtifactState) pb.ArtifactState {
 		return pb.ArtifactState_ARTIFACT_STATE_PUBLISHED
 	case repository.ArtifactStateFailed:
 		return pb.ArtifactState_ARTIFACT_STATE_FAILED
+	case repository.ArtifactStateArchived:
+		return pb.ArtifactState_ARTIFACT_STATE_ARCHIVED
 	default:
 		return pb.ArtifactState_ARTIFACT_STATE_UNSPECIFIED
 	}
@@ -280,19 +282,23 @@ func artifactLinkToPB(l repository.ArtifactLink) *pb.ArtifactLink {
 
 func artifactToPB(a repository.Artifact) *pb.Artifact {
 	out := &pb.Artifact{
-		ArtifactId:     a.ArtifactID,
-		Kind:           artifactKindToPB(a.Kind),
-		Repository:     a.Repository,
-		Version:        a.Version,
-		Digest:         a.Digest,
-		BuildId:        a.BuildID,
-		PublishedAt:    timeToUnix(a.PublishedAt),
-		Promotability:  promotabilityToPB(a.Promotability),
-		State:          artifactStateToPB(a.State),
-		Provenance:     artifactProvenanceToPB(a.Provenance),
-		VersionSource:  versionSourceToPB(a.VersionSource),
-		StateChangedAt: timeToUnix(a.StateChangedAt),
-		FailReason:     a.FailReason,
+		ArtifactId:        a.ArtifactID,
+		Kind:              artifactKindToPB(a.Kind),
+		Repository:        a.Repository,
+		Version:           a.Version,
+		Digest:            a.Digest,
+		BuildId:           a.BuildID,
+		PublishedAt:       timeToUnix(a.PublishedAt),
+		Promotability:     promotabilityToPB(a.Promotability),
+		State:             artifactStateToPB(a.State),
+		Provenance:        artifactProvenanceToPB(a.Provenance),
+		VersionSource:     versionSourceToPB(a.VersionSource),
+		StateChangedAt:    timeToUnix(a.StateChangedAt),
+		FailReason:        a.FailReason,
+		ArchiveFailReason: a.ArchiveFailReason,
+	}
+	if a.ArchivedAt != nil {
+		out.ArchivedAt = timeToUnix(*a.ArchivedAt)
 	}
 	// RecordArtifact (handlers/artifact.go) resolves owner_full_name to
 	// AppID for every kind except CHART -- IMAGE, BINARY, and FIRMWARE all
