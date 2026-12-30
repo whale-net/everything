@@ -1,0 +1,27 @@
+package htmxui
+
+// RunLockoutProps is RunLockout's parameter set (FR-15).
+type RunLockoutProps struct {
+	// Active is true while a run is in progress, rendering the busy banner
+	// and locked-out trigger state.
+	Active bool
+
+	// StatusSummary is a short human-readable description of the active (or
+	// last) run, e.g. "Workflow running" or "Idle".
+	StatusSummary string
+
+	// StartedAt is an optional start-time label for the active run.
+	StartedAt string
+
+	// RunHref, when non-empty, renders a link to the active run's detail
+	// page.
+	RunHref string
+
+	// RunLinkLabel overrides the link's text; defaults to "View run".
+	RunLinkLabel string
+}
+
+// RunLockout is htmxui's shared run-lockout / busy-state primitive.
+templ RunLockout(p RunLockoutProps, attrs templ.Attributes) {
+	<div { attrs... }></div>
+}
