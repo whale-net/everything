@@ -279,9 +279,11 @@ func run() error {
 	// FR-15). Deletion adapters are opt-in per backend so the worker still
 	// starts with no archive credentials; an unconfigured backend fails its
 	// item with a clear error rather than silently skipping deletion.
+	retentionCfg := archiveRetentionConfigFromEnv()
 	archiveActivities := &archive.Activities{
-		Registry: repo,
-		Adapters: map[repository.StorageBackend]archivedelete.Adapter{},
+		Registry:        repo,
+		Adapters:        map[repository.StorageBackend]archivedelete.Adapter{},
+		RetentionConfig: retentionCfg,
 	}
 	if ghcrToken := os.Getenv("ARCHIVE_GHCR_TOKEN"); ghcrToken != "" {
 		adapter, aerr := archivedelete.NewGHCRAdapter(archivedelete.GHCRConfig{
@@ -330,7 +332,7 @@ func run() error {
 	if err := archive.RegisterEvaluationSchedule(ctx, temporalClient.ScheduleClient(), archive.EvaluationWorkflowInput{
 		TriggerKind:     repository.ArchivePlanTriggerSchedule,
 		TriggeredBy:     "temporal-schedule",
-		RetentionConfig: archiveRetentionConfigFromEnv(),
+		RetentionConfig: retentionCfg,
 	}, scheduleCfg); err != nil {
 		return fmt.Errorf("register archive evaluation schedule: %w", err)
 	}
