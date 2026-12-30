@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/whale-net/everything/whagent_net/events"
 	"github.com/whale-net/everything/whagent_net/llm"
+	"github.com/whale-net/everything/whagent_net/session"
 	"github.com/whale-net/everything/whagent_net/worker/tools"
 )
 
@@ -438,4 +441,205 @@ func TestWithSessionContext_Ordering(t *testing.T) {
 	assert.Equal(t, []llm.Message{sys(prompt), msgs[0]}, withSessionContext(msgs, &prompt, &empty))
 	assert.Equal(t, msgs, withSessionContext(msgs, nil, nil))
 	assert.Equal(t, msgs, withSessionContext(msgs, &empty, &empty))
+}
+
+// inMemoryContextStore is a hermetic session.ContextStore for the
+// artifact.reference context-record tests, keyed by record ID.
+type inMemoryContextStore struct {
+	records map[uuid.UUID]session.ContextRecord
+}
+
+func newInMemoryContextStore() *inMemoryContextStore {
+	return &inMemoryContextStore{records: map[uuid.UUID]session.ContextRecord{}}
+}
+
+func (s *inMemoryContextStore) PutRecord(_ context.Context, in session.PutContextRecordInput) (session.ContextRecord, error) {
+	rec := session.ContextRecord{
+		ID:             uuid.New(),
+		SessionID:      in.SessionID,
+		Kind:           in.Kind,
+		ParentHeadID:   in.ParentHeadID,
+		ExplicitRefIDs: in.ExplicitRefIDs,
+		Payload:        append([]byte(nil), in.Payload...),
+		ByteSize:       int64(len(in.Payload)),
+		CreatedAt:      time.Now().UTC(),
+	}
+	s.records[rec.ID] = rec
+	return rec, nil
+}
+
+func (s *inMemoryContextStore) GetRecordsByIDs(_ context.Context, sessionID uuid.UUID, ids []uuid.UUID) ([]session.ContextRecord, error) {
+	out := make([]session.ContextRecord, 0, len(ids))
+	for _, id := range ids {
+		rec, ok := s.records[id]
+		if !ok || rec.SessionID != sessionID {
+			return nil, fmt.Errorf("context record %s not found", id)
+		}
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+func (s *inMemoryContextStore) ResolveHeadChain(_ context.Context, sessionID, headID uuid.UUID, _ session.ChainLimits) ([]session.ContextRecord, error) {
+	var chain []session.ContextRecord
+	current := headID
+	for {
+		rec, ok := s.records[current]
+		if !ok || rec.SessionID != sessionID {
+			return nil, fmt.Errorf("context record %s not found", current)
+		}
+		chain = append(chain, rec)
+		if rec.ParentHeadID == nil {
+			break
+		}
+		current = *rec.ParentHeadID
+	}
+	for i, j := 0, len(chain)-1; i < j; i, j = i+1, j-1 {
+		chain[i], chain[j] = chain[j], chain[i]
+	}
+	return chain, nil
+}
+
+func (s *inMemoryContextStore) ArchiveSessionRecords(_ context.Context, _ uuid.UUID) error {
+	return nil
+}
+
+func artifactRefsFixture(n int) []session.ArtifactRef {
+	refs := make([]session.ArtifactRef, 0, n)
+	for i := 0; i < n; i++ {
+		refs = append(refs, session.ArtifactRef{
+			ID:          uuid.New(),
+			VirtualPath: fmt.Sprintf("/out/artifact_%03d.txt", i),
+			SizeBytes:   int64(1000 + i),
+			ContentType: "text/plain",
+		})
+	}
+	return refs
+}
+
+// TestBuildArtifactGuidance_NoFiftyRowTruncationCeiling proves the legacy
+// 50-row truncation ceiling is gone: 60+ artifacts are all represented in the
+// rendered guidance, with no "showing latest" banner.
+func TestBuildArtifactGuidance_NoFiftyRowTruncationCeiling(t *testing.T) {
+	refs := artifactRefsFixture(60)
+	guidance := buildArtifactGuidance(session.AgentDefinition{
+		ToolResultOffloadMode: session.ToolResultOffloadModeAlways,
+		CodeExecution:         true,
+	}, refs)
+
+	assert.NotContains(t, guidance, "showing latest")
+	assert.Equal(t, 60, strings.Count(guidance, "- artifact_id:"),
+		"every session artifact must be listed, with no 50-row truncation ceiling")
+	for _, ref := range refs {
+		assert.Contains(t, guidance, ref.ID.String())
+	}
+}
+
+// TestBuildStaticArtifactGuidance_DoesNotDependOnArtifacts proves the static
+// offload guidance is built only from the agent definition, so adding
+// artifacts never mutates the system-message prefix.
+func TestBuildStaticArtifactGuidance_DoesNotDependOnArtifacts(t *testing.T) {
+	def := session.AgentDefinition{
+		ToolResultOffloadMode: session.ToolResultOffloadModeAlways,
+		CodeExecution:         true,
+	}
+	gc := buildStaticArtifactGuidance(def)
+	assert.NotEmpty(t, gc)
+	assert.NotContains(t, gc, "Available session artifacts")
+
+	// Guidance with artifacts carries the same static prefix as guidance
+	// without them; only the appended reference entries differ.
+	withArtifacts := buildArtifactGuidance(def, artifactRefsFixture(60))
+	assert.True(t, strings.HasPrefix(withArtifacts, gc+"\n\n"))
+}
+
+// TestArtifactReferenceRecords_RoundTripNoTruncation proves structured
+// artifact.reference context records store and resolve every artifact in
+// order, with no count ceiling.
+func TestArtifactReferenceRecords_RoundTripNoTruncation(t *testing.T) {
+	ctx := context.Background()
+	store := newInMemoryContextStore()
+	sessionID := uuid.New()
+	refs := artifactRefsFixture(65)
+
+	ids, err := putArtifactReferenceRecords(ctx, store, sessionID, refs)
+	require.NoError(t, err)
+	require.Len(t, ids, 65)
+	for _, id := range ids {
+		rec, ok := store.records[id]
+		require.True(t, ok)
+		assert.Equal(t, artifactReferenceRecordKind, rec.Kind)
+	}
+
+	resolved, err := resolveArtifactReferenceRecords(ctx, store, sessionID, ids)
+	require.NoError(t, err)
+	require.Len(t, resolved, 65)
+	for i, ref := range refs {
+		assert.Equal(t, ref.ID, resolved[i].ArtifactID)
+		assert.Equal(t, ref.VirtualPath, resolved[i].VirtualPath)
+		assert.Equal(t, ref.SizeBytes, resolved[i].SizeBytes)
+		assert.Equal(t, ref.ContentType, resolved[i].ContentType)
+	}
+}
+
+// TestWithArtifactReferenceEntries_InsertsAfterSystemPrefixDeterministically
+// proves the artifact entries land after the leading system messages (leaving
+// the prompt/guidance prefix untouched) and that adding a new artifact leaves
+// that prefix byte-identical.
+func TestWithArtifactReferenceEntries_InsertsAfterSystemPrefixDeterministically(t *testing.T) {
+	prompt := "definition prompt"
+	def := session.AgentDefinition{
+		ToolResultOffloadMode: session.ToolResultOffloadModeAlways,
+		CodeExecution:         true,
+	}
+	base := []llm.Message{
+		{Role: llm.RoleSystem, Content: prompt},
+		{Role: llm.RoleSystem, Content: buildStaticArtifactGuidance(def)},
+		{Role: llm.RoleUser, Content: "hi"},
+	}
+
+	before := withArtifactReferenceEntries(base, []artifactReferenceRecordPayload{
+		artifactReferenceRecordPayloadFromRef(artifactRefsFixture(1)[0]),
+	})
+	refs := artifactRefsFixture(60)
+	entries := make([]artifactReferenceRecordPayload, 0, len(refs))
+	for _, ref := range refs {
+		entries = append(entries, artifactReferenceRecordPayloadFromRef(ref))
+	}
+	after := withArtifactReferenceEntries(base, entries)
+
+	require.Len(t, after, len(base)+60)
+	assert.Equal(t, before[:2], after[:2], "the system-message prefix must stay byte-identical as artifacts accumulate")
+	for i, entry := range after[2:62] {
+		assert.Equal(t, llm.RoleSystem, entry.Role)
+		var payload artifactReferenceRecordPayload
+		require.NoError(t, json.Unmarshal([]byte(entry.Content), &payload))
+		assert.Equal(t, refs[i].ID, payload.ArtifactID)
+	}
+	assert.Equal(t, base[2], after[62], "the transcript must follow the inserted entries")
+}
+
+// TestPutTurnContextRecord_LinksArtifactRefRecordIDs proves a turn.context
+// record links its artifact.reference record IDs through explicit refs and
+// round-trips through resolveTurnContextHeadRecord.
+func TestPutTurnContextRecord_LinksArtifactRefRecordIDs(t *testing.T) {
+	ctx := context.Background()
+	store := newInMemoryContextStore()
+	sessionID := uuid.New()
+
+	refIDs, err := putArtifactReferenceRecords(ctx, store, sessionID, artifactRefsFixture(55))
+	require.NoError(t, err)
+	eventIDs := []uuid.UUID{uuid.New(), uuid.New()}
+
+	headID, err := putTurnContextRecord(ctx, store, sessionID, 1, eventIDs, refIDs)
+	require.NoError(t, err)
+
+	payload, resolvedRefs, err := resolveTurnContextHeadRecord(ctx, store, sessionID, headID)
+	require.NoError(t, err)
+	assert.Equal(t, eventIDs, payload.EventIDs)
+	assert.Equal(t, refIDs, resolvedRefs)
+
+	events, err := resolveTurnContextHead(ctx, store, sessionID, headID)
+	require.NoError(t, err)
+	assert.Equal(t, eventIDs, events)
 }
