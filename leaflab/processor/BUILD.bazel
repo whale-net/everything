@@ -13,6 +13,7 @@ go_library(
         "identity.go",
         "main.go",
         "repository.go",
+        "resend.go",
         "sensor_ingest.go",
         "stale_version.go",
     ],

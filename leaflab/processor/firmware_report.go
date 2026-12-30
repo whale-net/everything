@@ -130,7 +130,7 @@ func (h *MessageHandler) resendConfigIfDiverged(ctx context.Context, deviceID st
 		if err := h.publishConfig(ctx, deviceID, latest.Config); err != nil {
 			return err
 		}
-		h.logger.Info("re-sent config on reconnect",
+		h.logger.Info("re-sent config",
 			"device_id", deviceID, "version", latest.Config.Version, "board_had_config", len(reportedHash) > 0)
 		return nil
 	}

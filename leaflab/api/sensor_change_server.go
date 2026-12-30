@@ -2,17 +2,23 @@ package main
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 
+	firmwarepb "github.com/whale-net/everything/firmware/proto"
+	configpb "github.com/whale-net/everything/firmware/proto/config"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/configcompose"
+	"github.com/whale-net/everything/leaflab/desiredstate"
+	"github.com/whale-net/everything/leaflab/sensorchange"
 )
 
-// AddSensorChip and RewireChip refuse what the board cannot apply but change
-// nothing yet.
-
+// AddSensorChip records one sensor per named measurement and sends the board its
+// whole composed config.
 func (s *LeafLabAPIServer) AddSensorChip(ctx context.Context, req *pb.AddSensorChipRequest) (*pb.AddSensorChipResponse, error) {
 	if err := s.authorizeSensorChange(ctx, req.BoardId); err != nil {
 		return nil, err
@@ -21,16 +27,36 @@ func (s *LeafLabAPIServer) AddSensorChip(ctx context.Context, req *pb.AddSensorC
 	if err != nil {
 		return nil, err
 	}
-	in, err := s.boardComposeInput(ctx, req.BoardId)
+	deviceID, in, err := s.boardComposeInput(ctx, req.BoardId)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := ValidateSensorChange(in, sub); err != nil {
+	consent, err := ValidateSensorChange(in, sub)
+	if err != nil {
 		return nil, err
 	}
-	return nil, status.Error(codes.Unimplemented, "adding a sensor chip is not supported yet")
+	chip, err := s.addableChip(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	record := sensorchange.Submission{
+		BoardID: req.BoardId, Kind: sensorchange.KindAdd, ChipType: req.ChipType, I2CAddress: req.I2CAddress,
+	}
+	if req.Mux != nil {
+		record.MuxPath = []*configpb.MuxHop{req.Mux}
+	}
+	for _, sensor := range req.Sensors {
+		record.Sensors = append(record.Sensors, changeSensor(nil, sensor.GetSensorType(), sensor.GetName()))
+	}
+	changeID, err := s.submitSensorChange(ctx, deviceID, consent, sensorChangeWrite{Submission: record, ChipName: chip})
+	if err != nil {
+		return nil, err
+	}
+	return &pb.AddSensorChipResponse{ChangeId: changeID}, nil
 }
 
+// RewireChip moves every sensor on a chip to its new address and position.
 func (s *LeafLabAPIServer) RewireChip(ctx context.Context, req *pb.RewireChipRequest) (*pb.RewireChipResponse, error) {
 	boardID, ok, err := s.repo.GetBoardIDForSensor(ctx, req.SensorId)
 	if err != nil {
@@ -42,7 +68,7 @@ func (s *LeafLabAPIServer) RewireChip(ctx context.Context, req *pb.RewireChipReq
 	if err := s.authorizeSensorChange(ctx, boardID); err != nil {
 		return nil, err
 	}
-	in, err := s.boardComposeInput(ctx, boardID)
+	deviceID, in, err := s.boardComposeInput(ctx, boardID)
 	if err != nil {
 		return nil, err
 	}
@@ -50,16 +76,154 @@ func (s *LeafLabAPIServer) RewireChip(ctx context.Context, req *pb.RewireChipReq
 	if err != nil {
 		return nil, err
 	}
-	if _, err := ValidateSensorChange(in, sub); err != nil {
+	sensors, target, err := chipSensors(in, req.SensorId)
+	if err != nil {
 		return nil, err
 	}
-	return nil, status.Error(codes.Unimplemented, "rewiring a chip is not supported yet")
+	replaced := replacedAdds(in, sensors)
+	consent, err := ValidateSensorChange(withoutChanges(in, replaced), sub)
+	if err != nil {
+		return nil, err
+	}
+	chip, err := s.chipName(ctx, target.GetChipType())
+	if err != nil {
+		return nil, err
+	}
+
+	record := sensorchange.Submission{
+		BoardID: boardID, Kind: sensorchange.KindRewire, ChipType: target.GetChipType(), I2CAddress: req.I2CAddress,
+	}
+	if req.Mux != nil {
+		record.MuxPath = []*configpb.MuxHop{req.Mux}
+	}
+	for _, sensor := range sensors {
+		var id *int64
+		if sensor.SensorID != 0 {
+			id = &sensor.SensorID
+		}
+		record.Sensors = append(record.Sensors, changeSensor(id, sensor.Config.GetSensorType(), sensor.Config.GetName()))
+	}
+	changeID, err := s.submitSensorChange(ctx, deviceID, consent,
+		sensorChangeWrite{Submission: record, ChipName: chip, SupersedeChangeIDs: replaced})
+	if err != nil {
+		return nil, err
+	}
+	return &pb.RewireChipResponse{ChangeId: changeID}, nil
 }
 
-func (s *LeafLabAPIServer) boardComposeInput(ctx context.Context, boardID int64) (configcompose.ComposeInput, error) {
+// ListChipTypes returns the chips that can be added to a board.
+func (s *LeafLabAPIServer) ListChipTypes(ctx context.Context, _ *pb.ListChipTypesRequest) (*pb.ListChipTypesResponse, error) {
+	chips, err := s.repo.ListChipTypes(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list chip types: %v", err)
+	}
+	resp := &pb.ListChipTypesResponse{}
+	for _, c := range chips {
+		chipType := configcompose.ChipTypeFromName(c.Name)
+		if chipType == 0 {
+			continue // no board can be told to drive it
+		}
+		info := &pb.ChipTypeInfo{ChipType: chipType, Name: c.Name, Description: c.Description}
+		for _, m := range c.Measurements {
+			info.Measurements = append(info.Measurements, &pb.ChipMeasurement{
+				SensorType: desiredstate.SensorTypeFromName(m.TypeName), Name: m.TypeName, Unit: m.Unit,
+			})
+		}
+		for _, a := range c.Addresses {
+			info.Addresses = append(info.Addresses, &pb.ChipAddress{
+				I2CAddress: a.I2CAddress, IsDefault: a.IsDefault, AddrConfig: a.AddrConfig,
+			})
+		}
+		resp.ChipTypes = append(resp.ChipTypes, info)
+	}
+	return resp, nil
+}
+
+// addableChip returns the catalog name of the requested chip, refusing a
+// measurement it does not provide.
+func (s *LeafLabAPIServer) addableChip(ctx context.Context, req *pb.AddSensorChipRequest) (string, error) {
+	resp, err := s.ListChipTypes(ctx, &pb.ListChipTypesRequest{})
+	if err != nil {
+		return "", err
+	}
+	i := slices.IndexFunc(resp.ChipTypes, func(c *pb.ChipTypeInfo) bool { return c.ChipType == req.ChipType })
+	if i < 0 {
+		return "", invalid(RefusalInvalidArgument, "chip type %s cannot be added", req.ChipType)
+	}
+	chip := resp.ChipTypes[i]
+	for _, sensor := range req.Sensors {
+		if !slices.ContainsFunc(chip.Measurements, func(m *pb.ChipMeasurement) bool {
+			return m.SensorType == sensor.GetSensorType()
+		}) {
+			return "", invalid(RefusalInvalidArgument, "sensor %q: %s does not measure %s",
+				sensor.GetName(), chip.Name, sensor.GetSensorType())
+		}
+	}
+	return chip.Name, nil
+}
+
+// chipName is the catalog name of a recorded chip type.
+func (s *LeafLabAPIServer) chipName(ctx context.Context, chipType configpb.ChipType) (string, error) {
+	chips, err := s.repo.ListChipTypes(ctx)
+	if err != nil {
+		return "", status.Errorf(codes.Internal, "list chip types: %v", err)
+	}
+	for _, c := range chips {
+		if configcompose.ChipTypeFromName(c.Name) == chipType {
+			return c.Name, nil
+		}
+	}
+	return strings.TrimPrefix(chipType.String(), "CHIP_TYPE_"), nil
+}
+
+func changeSensor(id *int64, sensorType firmwarepb.SensorType, name string) sensorchange.Sensor {
+	return sensorchange.Sensor{
+		SensorID: id, SensorType: sensorType, Name: name,
+		TypeName: strings.ToLower(strings.TrimPrefix(sensorType.String(), "SENSOR_TYPE_")),
+	}
+}
+
+// submitSensorChange saves a validated change and sends the board its config.
+// A change the broker does not take is still accepted: leaflab-processor sends
+// it again.
+func (s *LeafLabAPIServer) submitSensorChange(ctx context.Context, deviceID string, consent configcompose.Consent, write sensorChangeWrite) (int64, error) {
+	userID, err := s.callerUserID(ctx)
+	if err != nil {
+		return 0, err
+	}
+	write.Submission.SubmittedByUserID = userID
+	if id, ok := credentialIDFromContext(ctx); ok {
+		write.Submission.CredentialID = &id
+	}
+
+	cfg := &configpb.DeviceConfig{DeviceId: deviceID, Sensors: configcompose.Compose(consent.Input)}
+	write.ConfigJSON, err = protojson.Marshal(cfg)
+	if err != nil {
+		return 0, status.Errorf(codes.Internal, "protojson marshal: %v", err)
+	}
+	write.Changes = consent.Changes
+	write.RetireSensorIDs = consent.RetireIDs()
+
+	changeID, version, err := s.repo.SubmitSensorChange(ctx, write)
+	if err != nil {
+		return 0, status.Errorf(codes.Internal, "record sensor change: %v", err)
+	}
+	cfg.Version = uint64(version)
+	if err := s.publishDeviceConfig(ctx, cfg); err != nil {
+		s.logger.Warn("sensor change saved but not sent, will be sent again",
+			"device_id", deviceID, "change_id", changeID, "version", version, "err", err)
+		return changeID, nil
+	}
+	s.logger.Info("sensor change submitted", "device_id", deviceID, "change_id", changeID,
+		"kind", write.Submission.Kind, "version", version, "retired_sensor_ids", write.RetireSensorIDs)
+	return changeID, nil
+}
+
+func (s *LeafLabAPIServer) boardComposeInput(ctx context.Context, boardID int64) (string, configcompose.ComposeInput, error) {
 	deviceID, err := s.repo.GetBoardDeviceID(ctx, boardID)
 	if err != nil {
-		return configcompose.ComposeInput{}, status.Errorf(codes.Internal, "get device for board: %v", err)
+		return "", configcompose.ComposeInput{}, status.Errorf(codes.Internal, "get device for board: %v", err)
 	}
-	return s.composeInput(ctx, boardID, deviceID)
+	in, err := s.composeInput(ctx, boardID, deviceID)
+	return deviceID, in, err
 }

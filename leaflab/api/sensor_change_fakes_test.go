@@ -6,8 +6,10 @@ import (
 	"github.com/whale-net/everything/leaflab/sensorchange"
 )
 
-func (f *fakeRepository) SubmitSensorChange(context.Context, sensorChangeWrite) (int64, int64, error) {
-	return 0, 0, errSensorChangeStoreUnimplemented
+func (f *fakeRepository) SubmitSensorChange(_ context.Context, in sensorChangeWrite) (int64, int64, error) {
+	f.sensorChanges = append(f.sensorChanges, in)
+	n := int64(len(f.sensorChanges))
+	return n, n, nil
 }
 
 func (f *fakeRepository) GetSensorChange(context.Context, int64) (sensorchange.Record, bool, error) {
@@ -23,5 +25,7 @@ func (f *fakeRepository) ListSensorWiringHistory(context.Context, int64) ([]sens
 }
 
 func (f *fakeRepository) ListChipTypes(context.Context) ([]chipTypeRow, error) {
-	return nil, errSensorChangeStoreUnimplemented
+	return []chipTypeRow{{Name: "SHT3x", Measurements: []chipMeasurementRow{
+		{TypeName: "humidity", Unit: "%"}, {TypeName: "temperature", Unit: "C"},
+	}}}, nil
 }

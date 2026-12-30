@@ -127,6 +127,10 @@ func (s *stubRepo) GetCorrectivePushState(_ context.Context, _ int64) (int32, *i
 	return 0, nil, nil
 }
 
+func (s *stubRepo) ListBoardsAwaitingAnswer(_ context.Context, _ time.Duration) ([]PendingBoard, error) {
+	return nil, nil
+}
+
 func (s *stubRepo) InsertCorrectiveConfigNextVersion(_ context.Context, _, _ int64, _ []byte) (int64, error) {
 	return 0, nil
 }

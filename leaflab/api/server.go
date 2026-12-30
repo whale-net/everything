@@ -481,14 +481,7 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 
 	// Re-marshal with the real version for the wire payload.
 	cfgProto.Version = uint64(version)
-	wire, err := configcompose.EncodeForBoard(cfgProto)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "encode config: %v", err)
-	}
-
-	// MQTT '/' → AMQP '.'; device_id should not contain '/' but sanitize to be safe.
-	routingKey := fmt.Sprintf("leaflab.%s.config", strings.ReplaceAll(req.DeviceId, "/", "."))
-	if err := s.publisher.Publish(ctx, mqttExchange, routingKey, wire); err != nil {
+	if err := s.publishDeviceConfig(ctx, cfgProto); err != nil {
 		// Row is in DB but publish failed — device never received the push.
 		// The row stays accepted=FALSE, which is correct: no ack will arrive.
 		return nil, status.Errorf(codes.Internal, "publish config: %v", err)
@@ -502,6 +495,17 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 		"retired_sensor_ids", consent.RetireIDs())
 
 	return &pb.PushDeviceConfigResponse{Version: uint64(version)}, nil
+}
+
+// publishDeviceConfig sends a versioned config to its board.
+func (s *LeafLabAPIServer) publishDeviceConfig(ctx context.Context, cfg *configpb.DeviceConfig) error {
+	wire, err := configcompose.EncodeForBoard(cfg)
+	if err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	// MQTT '/' → AMQP '.'; device_id should not contain '/' but sanitize to be safe.
+	routingKey := fmt.Sprintf("leaflab.%s.config", strings.ReplaceAll(cfg.GetDeviceId(), "/", "."))
+	return s.publisher.Publish(ctx, mqttExchange, routingKey, wire)
 }
 
 func (s *LeafLabAPIServer) GetDeviceConfig(ctx context.Context, req *pb.GetDeviceConfigRequest) (*pb.GetDeviceConfigResponse, error) {
@@ -635,6 +639,9 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 		}
 		sd.RegionId = r.RegionID
 		sd.RegionName = r.RegionName
+		sd.ChipType = configcompose.ChipTypeFromName(r.ChipName)
+		sd.I2CAddress = r.I2CAddress
+		sd.MuxPath = r.MuxPath
 		sensors = append(sensors, sd)
 	}
 

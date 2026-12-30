@@ -32,6 +32,28 @@ const StaleVersion = "stale_version"
 // RecordChanges opens a row per change, closing the one it supersedes for the
 // same sensor and field. Run it in a transaction.
 func RecordChanges(ctx context.Context, q Querier, boardID int64, changes []configcompose.DesiredChange) error {
+	return recordChanges(ctx, q, boardID, nil, changes)
+}
+
+// RecordSubmittedChanges is RecordChanges for the wanted values of one
+// sensor_change.
+func RecordSubmittedChanges(ctx context.Context, q Querier, boardID, sensorChangeID int64, changes []configcompose.DesiredChange) error {
+	return recordChanges(ctx, q, boardID, &sensorChangeID, changes)
+}
+
+// Supersede closes open changes that a later one replaces under another target
+// key, such as the add of a sensor that is moved before the board reports it.
+func Supersede(ctx context.Context, q Querier, boardID int64, changeIDs []int64) error {
+	if _, err := q.Exec(ctx, `
+		UPDATE sensor_desired_change SET valid_to = NOW()
+		WHERE board_id = $1 AND sensor_desired_change_id = ANY($2) AND valid_to IS NULL
+	`, boardID, changeIDs); err != nil {
+		return fmt.Errorf("supersede changes on board %d: %w", boardID, err)
+	}
+	return nil
+}
+
+func recordChanges(ctx context.Context, q Querier, boardID int64, sensorChangeID *int64, changes []configcompose.DesiredChange) error {
 	for _, c := range changes {
 		if c.Field == configcompose.FieldAdd {
 			if err := unretireNamed(ctx, q, boardID, c.Value); err != nil {
@@ -53,9 +75,9 @@ func RecordChanges(ctx context.Context, q Querier, boardID int64, changes []conf
 			return fmt.Errorf("supersede %s change on board %d: %w", c.Field, boardID, err)
 		}
 		if _, err := q.Exec(ctx, `
-			INSERT INTO sensor_desired_change (board_id, sensor_id, target_key, field, value)
-			VALUES ($1, $2, $3, $4, $5::jsonb)
-		`, boardID, c.SensorID, target, c.Field, string(value)); err != nil {
+			INSERT INTO sensor_desired_change (board_id, sensor_id, target_key, field, value, sensor_change_id)
+			VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+		`, boardID, c.SensorID, target, c.Field, string(value), sensorChangeID); err != nil {
 			return fmt.Errorf("record %s change on board %d: %w", c.Field, boardID, err)
 		}
 	}
@@ -210,6 +232,15 @@ func MarkSent(ctx context.Context, q Querier, version int64, changeIDs []int64) 
 		WHERE sensor_desired_change_id = ANY($2)
 	`, version, changeIDs); err != nil {
 		return fmt.Errorf("mark changes sent in version %d: %w", version, err)
+	}
+	if _, err := q.Exec(ctx, `
+		UPDATE sensor_change
+		SET first_sent_version = COALESCE(first_sent_version, $1), last_sent_version = $1
+		WHERE sensor_change_id IN (
+			SELECT sensor_change_id FROM sensor_desired_change
+			WHERE sensor_desired_change_id = ANY($2) AND sensor_change_id IS NOT NULL)
+	`, version, changeIDs); err != nil {
+		return fmt.Errorf("mark sensor changes sent in version %d: %w", version, err)
 	}
 	return nil
 }
