@@ -22,6 +22,7 @@
 // NVS partition at 0x9000 — independent of the application binary at 0x10000.
 
 #include "firmware/credentials/credentials.h"
+#include "firmware/credentials/firmware_defaults.h"
 #include "pw_status/status.h"
 
 namespace firmware {
@@ -39,8 +40,11 @@ class NVSCredentials final : public ICredentials {
   uint16_t    mqtt_port()     const override { return mqtt_port_; }
   const char* mqtt_user()     const override { return mqtt_user_; }
   const char* mqtt_pass()     const override { return mqtt_pass_; }
-  // Device-api host (key "api_host"); "" = self-enrolment disabled.
-  const char* api_host()      const { return api_host_; }
+  // Device-api host (key "api_host"); an absent key falls back to the
+  // compile-time default so self-enrolment stays enabled.
+  const char* api_host()      const {
+    return api_host_[0] != '\0' ? api_host_ : firmware::defaults::kApiHost;
+  }
   bool        mqtt_tls()      const override { return mqtt_tls_; }
 
   // True when the key was explicitly provisioned, so an explicit value is
