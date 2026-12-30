@@ -25,6 +25,44 @@ type AgentDefinitionInput struct {
 	WebSearchMaxSearches *int32  `json:"web_search_max_searches,omitempty" jsonschema:"Search limit per model call, 1 to 5; omit for 1"`
 }
 
+func (in AgentDefinitionInput) createRequest() *pb.CreateAgentRequest {
+	return &pb.CreateAgentRequest{
+		AgentId:              in.AgentID,
+		Model:                in.Model,
+		ModelDefinitionId:    in.ModelDefinitionID,
+		ToolSet:              in.ToolSet,
+		MaxTurns:             in.MaxTurns,
+		MaxCostUsd:           in.MaxCostUSD,
+		MaxToolIterations:    in.MaxToolIterations,
+		ToolLoadingMode:      in.ToolLoadingMode,
+		RequiredRole:         in.RequiredRole,
+		Scope:                in.Scope,
+		SystemPrompt:         in.SystemPrompt,
+		IdleTimeout:          in.IdleTimeout,
+		WebSearch:            in.WebSearch,
+		WebSearchMaxSearches: in.WebSearchMaxSearches,
+	}
+}
+
+func (in AgentDefinitionInput) updateRequest() *pb.UpdateAgentRequest {
+	return &pb.UpdateAgentRequest{
+		AgentId:              in.AgentID,
+		Model:                in.Model,
+		ModelDefinitionId:    in.ModelDefinitionID,
+		ToolSet:              in.ToolSet,
+		MaxTurns:             in.MaxTurns,
+		MaxCostUsd:           in.MaxCostUSD,
+		MaxToolIterations:    in.MaxToolIterations,
+		ToolLoadingMode:      in.ToolLoadingMode,
+		RequiredRole:         in.RequiredRole,
+		Scope:                in.Scope,
+		SystemPrompt:         in.SystemPrompt,
+		IdleTimeout:          in.IdleTimeout,
+		WebSearch:            in.WebSearch,
+		WebSearchMaxSearches: in.WebSearchMaxSearches,
+	}
+}
+
 // AgentDefinitionOutput is one agent definition row. Its settable fields
 // use the same names as AgentDefinitionInput, so a read can be edited and
 // sent back to update_agent.

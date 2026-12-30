@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -28,6 +27,15 @@ func RegisterCreateAgent(srv *mcp.Server, client pb.SessionServiceClient, grant 
 	}, t.call)
 }
 
-func (t *createAgentTool) call(context.Context, *mcp.CallToolRequest, AgentDefinitionInput) (*mcp.CallToolResult, CreateAgentOutput, error) {
-	return nil, CreateAgentOutput{}, errors.New("create_agent: not implemented")
+// call forwards to api, which alone validates the request and checks roles.
+func (t *createAgentTool) call(ctx context.Context, _ *mcp.CallToolRequest, in AgentDefinitionInput) (*mcp.CallToolResult, CreateAgentOutput, error) {
+	ctx, err := resolveFrameworkGrantToken(ctx, t.grant)
+	if err != nil {
+		return nil, CreateAgentOutput{}, err
+	}
+	resp, err := t.client.CreateAgent(ctx, in.createRequest())
+	if err != nil {
+		return nil, CreateAgentOutput{}, toolError("CreateAgent", err)
+	}
+	return nil, CreateAgentOutput{Current: agentDefinitionOutput(resp.GetCurrent())}, nil
 }

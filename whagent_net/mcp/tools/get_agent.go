@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -35,6 +34,19 @@ func RegisterGetAgent(srv *mcp.Server, client pb.SessionServiceClient, grant Gra
 	}, t.call)
 }
 
-func (t *getAgentTool) call(context.Context, *mcp.CallToolRequest, GetAgentInput) (*mcp.CallToolResult, GetAgentOutput, error) {
-	return nil, GetAgentOutput{}, errors.New("get_agent: not implemented")
+// call forwards to api, which alone validates the request and checks roles.
+func (t *getAgentTool) call(ctx context.Context, _ *mcp.CallToolRequest, in GetAgentInput) (*mcp.CallToolResult, GetAgentOutput, error) {
+	ctx, err := resolveFrameworkGrantToken(ctx, t.grant)
+	if err != nil {
+		return nil, GetAgentOutput{}, err
+	}
+	resp, err := t.client.GetAgent(ctx, &pb.GetAgentRequest{AgentId: in.AgentID, IncludeHistory: in.IncludeHistory})
+	if err != nil {
+		return nil, GetAgentOutput{}, toolError("GetAgent", err)
+	}
+	out := GetAgentOutput{Current: agentDefinitionOutput(resp.GetCurrent())}
+	for _, d := range resp.GetHistory() {
+		out.History = append(out.History, agentDefinitionOutput(d))
+	}
+	return nil, out, nil
 }

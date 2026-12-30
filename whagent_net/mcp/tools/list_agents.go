@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -33,6 +32,19 @@ func RegisterListAgents(srv *mcp.Server, client pb.SessionServiceClient, grant G
 	}, t.call)
 }
 
-func (t *listAgentsTool) call(context.Context, *mcp.CallToolRequest, ListAgentsInput) (*mcp.CallToolResult, ListAgentsOutput, error) {
-	return nil, ListAgentsOutput{}, errors.New("list_agents: not implemented")
+// call forwards to api, which alone validates the request and checks roles.
+func (t *listAgentsTool) call(ctx context.Context, _ *mcp.CallToolRequest, in ListAgentsInput) (*mcp.CallToolResult, ListAgentsOutput, error) {
+	ctx, err := resolveFrameworkGrantToken(ctx, t.grant)
+	if err != nil {
+		return nil, ListAgentsOutput{}, err
+	}
+	resp, err := t.client.ListAgents(ctx, &pb.ListAgentsRequest{IncludeRetired: in.IncludeRetired})
+	if err != nil {
+		return nil, ListAgentsOutput{}, toolError("ListAgents", err)
+	}
+	out := ListAgentsOutput{Agents: make([]AgentDefinitionOutput, 0, len(resp.GetAgents()))}
+	for _, d := range resp.GetAgents() {
+		out.Agents = append(out.Agents, agentDefinitionOutput(d))
+	}
+	return nil, out, nil
 }

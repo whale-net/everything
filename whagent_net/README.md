@@ -84,8 +84,8 @@ you want it by default.
 
 `mcp` (issue #2120) is a thin MCP facade over `api`'s `SessionService`:
 `start_session`, `send_turn`, `stop_session`, `get_session`, and
-`read_transcript` -- identical to what's available over gRPC (FR1/FR2/FR3),
-and nothing more (no agent discovery, no wait-for-completion tool -- see
+`read_transcript` -- identical to what's available over gRPC (FR1/FR2/FR3) --
+plus the agent definition tools below (no wait-for-completion tool -- see
 `ARCHITECTURE.md` "Open items"). It runs it as an unauthenticated
 `GET /healthz` plus a streamable-HTTP MCP endpoint at `/` that requires a
 bearer token -- your own Keycloak access token, forwarded byte-for-byte to
@@ -122,6 +122,20 @@ the session has started (two RPC calls under the hood --
 returns as soon as `api` has accepted and queued a turn, never once it has
 completed (FR1) -- follow up with `read_transcript` or `get_session` to see
 the result.
+
+### Agent definition tools
+
+`list_agents`, `get_agent`, `create_agent`, `update_agent` and `retire_agent`
+forward to the matching `api` RPCs; `api` alone validates and authorizes, so
+writes (and retired or history reads) need the API admin role (see "Keycloak
+role"). `update_agent` replaces the whole definition: read it first and send
+every field. Retirement is permanent and the `agent_id` is never reusable.
+
+On browser sign-in these tools use your consent for the `whagent_net` scope
+(`/mcp/consent?scope=whagent_net`, or the grants page). The admin role reaches
+`api` in that grant's `realm_access.roles`, so the grant client must keep
+Keycloak's default `roles` client scope and "Full scope allowed" (or map the
+admin role into its scope).
 
 ### Browser-based sign-in (FR9)
 

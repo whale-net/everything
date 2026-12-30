@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -33,6 +32,15 @@ func RegisterRetireAgent(srv *mcp.Server, client pb.SessionServiceClient, grant 
 	}, t.call)
 }
 
-func (t *retireAgentTool) call(context.Context, *mcp.CallToolRequest, RetireAgentInput) (*mcp.CallToolResult, RetireAgentOutput, error) {
-	return nil, RetireAgentOutput{}, errors.New("retire_agent: not implemented")
+// call forwards to api, which alone validates the request and checks roles.
+func (t *retireAgentTool) call(ctx context.Context, _ *mcp.CallToolRequest, in RetireAgentInput) (*mcp.CallToolResult, RetireAgentOutput, error) {
+	ctx, err := resolveFrameworkGrantToken(ctx, t.grant)
+	if err != nil {
+		return nil, RetireAgentOutput{}, err
+	}
+	resp, err := t.client.RetireAgent(ctx, &pb.RetireAgentRequest{AgentId: in.AgentID})
+	if err != nil {
+		return nil, RetireAgentOutput{}, toolError("RetireAgent", err)
+	}
+	return nil, RetireAgentOutput{Definition: agentDefinitionOutput(resp.GetDefinition())}, nil
 }
