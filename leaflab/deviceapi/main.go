@@ -59,9 +59,15 @@ func run() int {
 		return 1
 	}
 
+	broker, err := loadBrokerEndpointFromEnv()
+	if err != nil {
+		logger.Error("broker endpoint config invalid", "error", err)
+		return 1
+	}
+
 	srv := &http.Server{
 		Addr:              fmt.Sprintf("%s:%s", getEnv("HOST", "0.0.0.0"), getEnv("PORT", "8080")),
-		Handler:           NewServer(NewPostgresStore(pool), signer, cfg).WithURLSigner(urlSigner).Handler(),
+		Handler:           NewServer(NewPostgresStore(pool), signer, cfg).WithURLSigner(urlSigner).WithBrokerEndpoint(broker).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	errc := make(chan error, 1)

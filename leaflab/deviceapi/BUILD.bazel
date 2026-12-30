@@ -4,6 +4,7 @@ load("//tools/bazel:release.bzl", "release_app")
 go_library(
     name = "deviceapi_lib",
     srcs = [
+        "broker.go",
         "main.go",
         "offer_url.go",
         "openbao_auth.go",

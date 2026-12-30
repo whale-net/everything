@@ -18,6 +18,9 @@
 | `MQTT_RESOURCE_SERVER_ID` | `rabbitmq` | JWT `aud` and scope prefix (RabbitMQ `resource_server_id`) |
 | `MQTT_VHOST` | `*` | Vhost segment in JWT scopes |
 | `MQTT_LOGIN_VHOST` | `""` | Vhost boards connect to. When set, the returned username is `<vhost>:<device id>`; when unset, boards land in the broker's default MQTT vhost. Must match the vhost the processor consumes from |
+| `MQTT_BROKER_HOST` | `""` | MQTT broker host advertised as `mqtt_host` in `POST /v1/token`. When empty, all three broker endpoint fields are omitted from the response |
+| `MQTT_BROKER_PORT` | `8883` | MQTT broker port advertised as `mqtt_port`; validated to 1..65535 at startup. Takes effect only when `MQTT_BROKER_HOST` is set |
+| `MQTT_BROKER_TLS` | `true` | MQTT broker TLS flag advertised as `mqtt_tls`; must parse as a boolean at startup. Takes effect only when `MQTT_BROKER_HOST` is set |
 | `FIRMWARE_S3_BUCKET` | `""` | Bucket holding firmware images. When set, offer locations are object keys presigned (15 min GET) for boards; when unset, locations pass through unchanged (local dev) |
 | `FIRMWARE_S3_REGION` | `us-east-1` | S3 region |
 | `FIRMWARE_S3_ENDPOINT` | `""` | Internal S3 endpoint (MinIO/OVH) |
