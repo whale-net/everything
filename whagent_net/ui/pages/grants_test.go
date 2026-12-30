@@ -105,6 +105,13 @@ func TestGrants_RendersAvailableScopesAsClickableLinks(t *testing.T) {
 	assert.Contains(t, body, "Grant audience_score_system")
 }
 
+// The reserved framework scope (underscore included) is consentable from
+// the grants page.
+func TestGrants_OffersFrameworkScope(t *testing.T) {
+	body := renderGrants(t, GrantsData{AvailableScopes: []string{"whagent_net"}})
+	assert.Contains(t, body, `href="/mcp/consent?scope=whagent_net"`)
+}
+
 // TestGrants_NoAvailableScopesOmitsSection guards the common case (nothing
 // left to grant, or delegated-grant unconfigured): no "Available grants"
 // section renders at all.
