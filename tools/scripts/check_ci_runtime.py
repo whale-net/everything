@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 
 DEFAULT_WORKFLOW = "ci.yml"
+DEFAULT_CHECK_WORKFLOW = "ci-runtime-check.yml"
 DEFAULT_BRANCH = "main"
 DEFAULT_LOOKBACK_HOURS = 24
 ISSUE_TITLE_PREFIX = "CI Runtime Regressions — "
@@ -502,6 +503,37 @@ class GitHubClient:
         )
         return resp.get("jobs", [])
 
+    def get_latest_successful_run(
+        self,
+        workflow: str,
+        exclude_run_id: int | None = None,
+    ) -> dict[str, Any] | None:
+        resp = self.request(
+            "GET",
+            f"/repos/{self.repo}/actions/workflows/{workflow}/runs",
+            params={
+                "status": "success",
+                "per_page": 10,
+            },
+        )
+        for run in resp.get("workflow_runs", []):
+            if exclude_run_id is not None and int(run["id"]) == exclude_run_id:
+                continue
+            return run
+        return None
+
+    def has_commits_since(self, branch: str, since: datetime) -> bool:
+        resp = self.request(
+            "GET",
+            f"/repos/{self.repo}/commits",
+            params={
+                "sha": branch,
+                "since": since.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "per_page": 1,
+            },
+        )
+        return bool(resp)
+
     def find_issue_by_title(self, title: str) -> dict[str, Any] | None:
         query = f'repo:{self.repo} is:issue in:title "{title}"'
         resp = self.request("GET", "/search/issues", params={"q": query, "per_page": 20})
@@ -532,6 +564,24 @@ class GitHubClient:
         )
 
 
+def should_skip_no_new_commits(
+    client: GitHubClient,
+    check_workflow: str,
+    branch: str,
+    exclude_run_id: int | None = None,
+) -> tuple[bool, str | None]:
+    last_run = client.get_latest_successful_run(check_workflow, exclude_run_id=exclude_run_id)
+    if last_run is None:
+        return False, None
+    ts = last_run.get("run_started_at") or last_run.get("created_at")
+    if not ts:
+        return False, None
+    since = parse_iso(str(ts))
+    if client.has_commits_since(branch, since):
+        return False, str(ts)
+    return True, str(ts)
+
+
 def write_step_summary(text: str) -> None:
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not summary_path:
@@ -546,8 +596,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "whale-net/everything"))
     parser.add_argument("--workflow", default=DEFAULT_WORKFLOW)
+    parser.add_argument("--check-workflow", default=DEFAULT_CHECK_WORKFLOW)
     parser.add_argument("--branch", default=DEFAULT_BRANCH)
     parser.add_argument("--lookback-hours", type=int, default=DEFAULT_LOOKBACK_HOURS)
+    parser.add_argument(
+        "--skip-if-no-commits",
+        action="store_true",
+        help="Skip the check if no new commits landed on --branch since the last successful --check-workflow run.",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Print report without creating/updating issues.")
     return parser.parse_args(argv)
 
@@ -559,9 +615,24 @@ def main(argv: list[str] | None = None) -> int:
         print("GITHUB_TOKEN or GH_TOKEN must be set.", file=sys.stderr)
         return 2
 
+    client = GitHubClient(args.repo, token)
+
+    if args.skip_if_no_commits:
+        current_run_id = int(os.environ["GITHUB_RUN_ID"]) if os.environ.get("GITHUB_RUN_ID") else None
+        skip, last_ts = should_skip_no_new_commits(
+            client,
+            check_workflow=args.check_workflow,
+            branch=args.branch,
+            exclude_run_id=current_run_id,
+        )
+        if skip:
+            msg = f"No new commits on `{args.branch}` since last successful `{args.check_workflow}` run ({last_ts}); skipping.\n"
+            print(msg, end="")
+            write_step_summary(msg)
+            return 0
+
     now = datetime.now(timezone.utc)
     since = now - timedelta(hours=args.lookback_hours)
-    client = GitHubClient(args.repo, token)
 
     runs = client.list_completed_runs(args.workflow, args.branch, since, now)
     runs_with_jobs = [(run, client.list_run_jobs(int(run["id"]))) for run in runs]

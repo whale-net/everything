@@ -121,6 +121,38 @@ class CheckCiRuntimeTest(unittest.TestCase):
         body = ccr.render_issue_body(report, "CI Runtime Regressions — 2026-W53")
         self.assertIn("2026-12-30 baseline", body)
 
+    def test_should_skip_no_new_commits(self) -> None:
+        class FakeClient:
+            def __init__(self, last_run, has_commits):
+                self._last_run = last_run
+                self._has_commits = has_commits
+                self.seen_since = None
+
+            def get_latest_successful_run(self, workflow, exclude_run_id=None):
+                return self._last_run
+
+            def has_commits_since(self, branch, since):
+                self.seen_since = since
+                return self._has_commits
+
+        # No prior run -> proceed
+        skip, ts = ccr.should_skip_no_new_commits(FakeClient(None, False), "ci-runtime-check.yml", "main")
+        self.assertFalse(skip)
+        self.assertIsNone(ts)
+
+        # Prior run exists, no commits since -> skip
+        last = {"id": 123, "run_started_at": "2026-12-29T09:00:00Z"}
+        client = FakeClient(last, False)
+        skip, ts = ccr.should_skip_no_new_commits(client, "ci-runtime-check.yml", "main", exclude_run_id=124)
+        self.assertTrue(skip)
+        self.assertEqual(ts, "2026-12-29T09:00:00Z")
+        self.assertEqual(client.seen_since, datetime(2026, 12, 29, 9, 0, tzinfo=timezone.utc))
+
+        # Prior run exists, new commits -> proceed
+        skip, ts = ccr.should_skip_no_new_commits(FakeClient(last, True), "ci-runtime-check.yml", "main")
+        self.assertFalse(skip)
+        self.assertEqual(ts, "2026-12-29T09:00:00Z")
+
 
 if __name__ == "__main__":
     unittest.main()

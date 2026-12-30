@@ -18,6 +18,11 @@ on:
         required: false
         default: false
         type: boolean
+      force:
+        description: 'Run even if no new commits landed on main since the last run'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: ci-runtime-check
@@ -43,8 +48,12 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           LOOKBACK_HOURS: ${{ inputs.lookback_hours || '24' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          FORCE: ${{ inputs.force || 'false' }}
         run: |
           args=(--lookback-hours "$LOOKBACK_HOURS")
+          if [ "$FORCE" != "true" ]; then
+            args+=(--skip-if-no-commits)
+          fi
           if [ "$DRY_RUN" = "true" ]; then
             args+=(--dry-run)
           fi
