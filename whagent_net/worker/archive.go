@@ -205,9 +205,20 @@ func (a *Activities) RunArchiveBatch(ctx context.Context, cfg ArchiveConfig) (Ar
 			logging.Get("archive").ErrorContext(ctx, "archive session failed", "session_id", id, "error", err)
 			continue
 		}
+		if err := a.archiveContextRecords(ctx, id); err != nil {
+			logging.Get("archive").ErrorContext(ctx, "archive context records failed", "session_id", id, "error", err)
+		}
 		archived++
 	}
 	return ArchiveResult{ArchivedCount: archived}, nil
+}
+
+// archiveContextRecords archives one session's context_record rows to the
+// cold tier, commits the context_archive index row, and only then trims the
+// hot rows and stamps hot_trimmed_at.
+func (a *Activities) archiveContextRecords(ctx context.Context, sessionID uuid.UUID) error {
+	// TODO: wire encode, upload, index commit, trim.
+	return nil
 }
 
 // archiveObjectKey mirrors the cold-object contract's key format
