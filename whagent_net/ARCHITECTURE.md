@@ -333,6 +333,21 @@ extended. Sessions already on the new path ignore the signal. Logs: per
 session failures at WARNING, a summary at INFO (`idle sweep finished`).
 To re-run it, restart the `worker` process.
 
+**Web search.** When the agent definition has `web_search` on, every
+`CallModel` of a turn carries `CallModelInput.WebSearch` (max searches per
+model call, `web_search_max_searches`). The provider runs the searches inside
+that one call, so there is no tool dispatch, transcript `tool_call` or new
+workflow command for them, and a definition with no `tool_set` can search.
+`llm` sends OpenRouter's `openrouter:web_search` server tool alongside any
+function tools, pinned to a non-native engine so the limit is enforced for
+every model; engine, result count and context size are platform constants in
+`llm/client.go`. Cited pages are stored on the assistant message's payload as
+`"sources": [{"url","title"}]` (deduplicated by URL, omitted when empty), on
+both `assistant_message` and `assistant_message:<iteration>` events. Sources
+are never replayed to the model or charged to the context budget. The
+provider-reported search count is `llm.UsageReport.WebSearchRequests` (nil
+when not reported).
+
 ## Workflow versioning (NFR1)
 
 `SessionWorkflow` is long-lived and signal-per-turn (unlike every other

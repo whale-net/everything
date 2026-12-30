@@ -267,6 +267,8 @@ type CallModelInput struct {
 	// forwarded verbatim. Nil/empty means no system message is prepended to
 	// the request -- the historical, still-default behavior.
 	SystemPrompt *string
+	// WebSearch is the agent definition's search setting; nil means off.
+	WebSearch *llm.WebSearchOptions
 }
 
 // CallModelResult is CallModel's activity result.
@@ -327,7 +329,7 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 		return CallModelResult{}, fmt.Errorf("call model: %w", err)
 	}
 
-	resp, err := a.LLM.Complete(ctx, llm.Request{Model: in.Model, Messages: messages, Tools: toolDefs, Provider: in.Provider})
+	resp, err := a.LLM.Complete(ctx, llm.Request{Model: in.Model, Messages: messages, Tools: toolDefs, Provider: in.Provider, WebSearch: in.WebSearch})
 	if err != nil {
 		return CallModelResult{}, fmt.Errorf("call model: %w", err)
 	}
