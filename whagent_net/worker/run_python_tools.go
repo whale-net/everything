@@ -147,7 +147,16 @@ func (b *RunPythonToolBridge) Subcalls() []RunPythonSubcall {
 // boundedSubcallAudit returns at most MaxRunPythonSubcallAuditRecords
 // records, preserving seq order.
 func boundedSubcallAudit(records []RunPythonSubcall) []RunPythonSubcall {
-	return nil
+	if len(records) == 0 {
+		return nil
+	}
+	limit := len(records)
+	if limit > MaxRunPythonSubcallAuditRecords {
+		limit = MaxRunPythonSubcallAuditRecords
+	}
+	out := make([]RunPythonSubcall, limit)
+	copy(out, records[:limit])
+	return out
 }
 
 func (b *RunPythonToolBridge) listTools(ctx context.Context, call *monty.Call) (any, error) {
