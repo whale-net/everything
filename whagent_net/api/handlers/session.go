@@ -157,6 +157,9 @@ type SessionServer struct {
 	// (context.go). Wired by main.go after NewSessionServer so existing
 	// callers/tests keep their constructor signature.
 	contextStore session.ContextStore
+	// contextChainLimits bounds head-chain traversal; zero uses
+	// session.DefaultChainLimits.
+	contextChainLimits session.ChainLimits
 }
 
 var _ pb.SessionServiceServer = (*SessionServer)(nil)
@@ -235,6 +238,18 @@ func (s *SessionServer) SetDefaultIdleTimeout(d time.Duration) { s.defaultIdleTi
 
 // SetContextStore wires the read-only Context API's backing store.
 func (s *SessionServer) SetContextStore(store session.ContextStore) { s.contextStore = store }
+
+// SetContextChainLimits configures the head-chain traversal bounds GetContext uses.
+func (s *SessionServer) SetContextChainLimits(limits session.ChainLimits) {
+	s.contextChainLimits = limits
+}
+
+func (s *SessionServer) contextChainLimitsOrDefault() session.ChainLimits {
+	if s.contextChainLimits.MaxHops == 0 && s.contextChainLimits.MaxBytes == 0 {
+		return session.DefaultChainLimits()
+	}
+	return s.contextChainLimits
+}
 
 // platformIdleTimeout is the configured platform default, or session.DefaultIdleTimeout.
 func (s *SessionServer) platformIdleTimeout() time.Duration {

@@ -175,6 +175,7 @@ func run() error {
 		return fmt.Errorf("context cache config: %w", err)
 	}
 	sessionServer.SetContextStore(session.NewCachingContextStore(store.Context(), session.NewContextCache(contextCacheCfg)))
+	sessionServer.SetContextChainLimits(contextCacheCfg.ChainLimits())
 	defaultIdle, err := parseDefaultIdleTimeout(os.Getenv("WHAGENT_DEFAULT_IDLE_TIMEOUT"))
 	if err != nil {
 		return err
