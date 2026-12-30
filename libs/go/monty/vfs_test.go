@@ -2,6 +2,8 @@ package monty
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -511,6 +513,127 @@ func TestVirtualFSEdgeCases(t *testing.T) {
 		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{Call: &pb.OsCall_Unlink{Unlink: "/out/missing.txt"}})
 		assert.ErrorIs(t, err, ErrNotFound)
 	})
+}
+
+func TestVirtualFSAddInput(t *testing.T) {
+	ctx := context.Background()
+	vfs := NewVirtualFS(VirtualFSOptions{
+		Inputs: map[string][]byte{"/in/seed.txt": []byte("seed")},
+	})
+
+	require.NoError(t, vfs.AddInput("/in/subcalls/1.json", []byte(`{"x":1}`)))
+	require.NoError(t, vfs.AddInput("subcalls/2.txt", []byte("two")))
+
+	got, err := vfs.Host()(ctx, &Call{Name: "read_text", Args: []any{"/in/subcalls/1.json"}})
+	require.NoError(t, err)
+	assert.Equal(t, `{"x":1}`, got)
+
+	got, err = vfs.Host()(ctx, &Call{Name: "read_text", Args: []any{"/in/subcalls/2.txt"}})
+	require.NoError(t, err)
+	assert.Equal(t, "two", got)
+
+	// Replacing an existing input overwrites its contents.
+	require.NoError(t, vfs.AddInput("/in/seed.txt", []byte("replaced")))
+	got, err = vfs.Host()(ctx, &Call{Name: "read_text", Args: []any{"/in/seed.txt"}})
+	require.NoError(t, err)
+	assert.Equal(t, "replaced", got)
+
+	// AddInput copies its data and reads return copies.
+	src := []byte("original")
+	require.NoError(t, vfs.AddInput("/in/clone.txt", src))
+	src[0] = 'X'
+	raw, err := vfs.Host()(ctx, &Call{Name: "read_bytes", Args: []any{"/in/clone.txt"}})
+	require.NoError(t, err)
+	assert.Equal(t, []byte("original"), raw)
+	raw.([]byte)[0] = 'Y'
+	raw2, err := vfs.Host()(ctx, &Call{Name: "read_bytes", Args: []any{"/in/clone.txt"}})
+	require.NoError(t, err)
+	assert.Equal(t, []byte("original"), raw2)
+
+	// Added inputs are visible to iterdir and remain read-only.
+	entries, err := vfs.Host()(ctx, &Call{Name: "iterdir", Args: []any{"/in/subcalls"}})
+	require.NoError(t, err)
+	assert.Equal(t, []any{"/in/subcalls/1.json", "/in/subcalls/2.txt"}, entries)
+
+	_, err = vfs.Host()(ctx, &Call{Name: "write_text", Args: []any{"/in/subcalls/1.json", "tamper"}})
+	assert.ErrorIs(t, err, ErrReadOnly)
+
+	badPaths := []string{
+		"",
+		"/in",
+		"/out/file.txt",
+		"/in/../etc/passwd",
+		`/in\bad.txt`,
+		"/in/bad\x00name",
+	}
+	for _, p := range badPaths {
+		err := vfs.AddInput(p, []byte("x"))
+		require.Error(t, err, "path %q must be rejected", p)
+		assert.ErrorIs(t, err, ErrPathTraversal)
+	}
+}
+
+func TestVirtualFSAddInputCustomMount(t *testing.T) {
+	vfs := NewVirtualFS(VirtualFSOptions{InputMount: "data/in/"})
+	ctx := context.Background()
+
+	require.NoError(t, vfs.AddInput("sub/file.txt", []byte("custom")))
+	got, err := vfs.Host()(ctx, &Call{Name: "read_text", Args: []any{"/data/in/sub/file.txt"}})
+	require.NoError(t, err)
+	assert.Equal(t, "custom", got)
+
+	err = vfs.AddInput("/in/sub/file.txt", []byte("wrong-mount"))
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrPathTraversal)
+}
+
+func TestVirtualFSAddInputConcurrent(t *testing.T) {
+	ctx := context.Background()
+	vfs := NewVirtualFS(VirtualFSOptions{
+		Inputs: map[string][]byte{"/in/preloaded.txt": []byte("preloaded")},
+	})
+
+	const workers = 32
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers*2)
+
+	for i := 0; i < workers; i++ {
+		i := i
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			path := fmt.Sprintf("/in/subcalls/%d.txt", i)
+			if err := vfs.AddInput(path, []byte(fmt.Sprintf("payload-%d", i))); err != nil {
+				errCh <- err
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				got, err := vfs.Host()(ctx, &Call{Name: "read_text", Args: []any{"/in/preloaded.txt"}})
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if got != "preloaded" {
+					errCh <- fmt.Errorf("read got %v", got)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		require.NoError(t, err)
+	}
+
+	for i := 0; i < workers; i++ {
+		path := fmt.Sprintf("/in/subcalls/%d.txt", i)
+		got, err := vfs.Host()(ctx, &Call{Name: "read_text", Args: []any{path}})
+		require.NoError(t, err)
+		assert.Equal(t, fmt.Sprintf("payload-%d", i), got)
+	}
 }
 
 func dictToMap(t *testing.T, d *Dict) map[string]any {

@@ -135,6 +135,28 @@ func (v *VirtualFS) HandleOSCall(ctx context.Context, oc *pb.OsCall) (any, error
 	return v.handle(ctx, call)
 }
 
+// AddInput adds or replaces a file on the read-only input mount. Keys may be
+// full virtual paths under InputMount or paths relative to InputMount. Safe
+// for concurrent use with other VirtualFS operations.
+func (v *VirtualFS) AddInput(virtualPath string, data []byte) error {
+	key := virtualPath
+	if !strings.HasPrefix(key, "/") {
+		key = path.Join(v.inputMount, key)
+	}
+	norm, err := normalizeVirtualPath(key)
+	if err != nil {
+		return err
+	}
+	if !isWithinMount(norm, v.inputMount) || norm == v.inputMount {
+		return fmt.Errorf("%w: %s is not under input mount %s", ErrPathTraversal, norm, v.inputMount)
+	}
+
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.inputs[norm] = cloneBytes(data)
+	return nil
+}
+
 // Outputs returns a snapshot copy of all files written under the output mount.
 func (v *VirtualFS) Outputs() map[string][]byte {
 	v.mu.RLock()

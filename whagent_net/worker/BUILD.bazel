@@ -73,6 +73,7 @@ go_test(
         "offload_test.go",
         "pinned_caps_test.go",
         "replay_test.go",
+        "run_python_subcall_offload_test.go",
         "run_python_test.go",
         "run_python_tools_test.go",
         "workflow_caps_test.go",
