@@ -25,7 +25,7 @@ func webSearchSettingsPerCall(t *testing.T, def session.AgentDefinition) []*llm.
 	registerActivityStubs(env)
 
 	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-		Return(ResolveAgentDefinitionResult{Model: "test-model", Definition: def}, nil)
+		Return(compactResolveResult("test-model", def), nil)
 	env.OnActivity(ActivityBuildContext, mock.Anything, mock.Anything).
 		Return(BuildContextResult{EventIDs: []uuid.UUID{uuid.New()}}, nil)
 

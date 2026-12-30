@@ -142,7 +142,7 @@ func wireCapTestActivities(env *testsuite.TestWorkflowEnvironment, def session.A
 			rec.recordTerminalReason(in.Terminal)
 		})
 	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-		Return(ResolveAgentDefinitionResult{Definition: def, Model: "test-model"}, nil)
+		Return(compactResolveResult("test-model", def), nil)
 	env.OnActivity(ActivityBuildContext, mock.Anything, mock.Anything).
 		Return(BuildContextResult{EventIDs: []uuid.UUID{uuid.New()}}, nil)
 	env.OnActivity(ActivityCommitTurn, mock.Anything, mock.Anything).
@@ -479,7 +479,7 @@ func TestSessionWorkflow_StopRacingCapTrip_ResolvesToSingleTerminalReason(t *tes
 	def := session.AgentDefinition{MaxTurns: 1, MaxCostUSD: 100}
 
 	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-		Return(ResolveAgentDefinitionResult{Definition: def, Model: "test-model"}, nil)
+		Return(compactResolveResult("test-model", def), nil)
 	env.OnActivity(ActivityBuildContext, mock.Anything, mock.Anything).
 		Return(BuildContextResult{EventIDs: []uuid.UUID{uuid.New()}}, nil)
 	env.OnActivity(ActivityCallModel, mock.Anything, mock.Anything).

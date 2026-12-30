@@ -19,22 +19,48 @@ import (
 type BuildContextInput struct {
 	SessionID uuid.UUID
 	Turn      int
-	// Definition is the agent definition ResolveAgentDefinition (activities.go)
-	// resolved for this turn -- passed through rather than re-resolved, so
-	// BuildContext and CallModel (activities.go) agree on exactly the same
-	// definition a turn used even if it drifts again before the turn ends.
-	Definition session.AgentDefinition
 	// Input is this turn's new user input (SendTurnSignal.Input,
 	// workflow.go), the one piece of this turn's context BuildContext did
 	// not already have sitting in the transcript before this call.
 	Input string
-	// DefinitionID is the compact lookup identifier for Definition under
-	// ContextChainVersion >= 1, resolved fresh inside the activity instead of
-	// carrying the full AgentDefinition through workflow history.
+	// DefinitionID is the compact lookup identifier for the turn's resolved
+	// agent definition; BuildContext loads the full definition inside the
+	// activity instead of receiving it through workflow history.
 	DefinitionID uuid.UUID
 	// ContextChainVersion gates compact context references (NFR1); zero and
 	// negative are the pre-change behavior of returning EventIDs.
 	ContextChainVersion int
+
+	// legacyDefinition holds the bounded definition fields from a
+	// pre-compaction activity input's embedded Definition object; it is
+	// fill-only on unmarshal and never serialized.
+	legacyDefinition *legacyBuildContextDefinition
+}
+
+// legacyBuildContextDefinition is the pre-compaction BuildContextInput
+// Definition subset BuildContext actually reads.
+type legacyBuildContextDefinition struct {
+	SystemPrompt          *string
+	ToolLoadingMode       session.ToolLoadingMode
+	ToolResultOffloadMode session.ToolResultOffloadMode
+	CodeExecution         bool
+}
+
+// UnmarshalJSON accepts the legacy input shape that carried a full
+// Definition object so an activity scheduled before the compaction still
+// resolves the same prompt, mode, and guidance fields.
+func (in *BuildContextInput) UnmarshalJSON(data []byte) error {
+	type alias BuildContextInput
+	type aux struct {
+		*alias
+		Definition *legacyBuildContextDefinition `json:"Definition"`
+	}
+	a := aux{alias: (*alias)(in)}
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	in.legacyDefinition = a.Definition
+	return nil
 }
 
 // BuildContextResult is BuildContext's activity result: only the ordered
@@ -130,8 +156,8 @@ func (a *Activities) BuildContext(ctx context.Context, in BuildContextInput) (Bu
 		return BuildContextResult{}, fmt.Errorf("worker: Activities.Store is nil")
 	}
 
-	def := in.Definition
-	if in.ContextChainVersion >= 1 && in.DefinitionID != uuid.Nil {
+	var def session.AgentDefinition
+	if in.DefinitionID != uuid.Nil {
 		loaded, err := a.Store.AgentDefinitions().GetByID(ctx, in.DefinitionID)
 		if err != nil {
 			return BuildContextResult{}, fmt.Errorf("build context: resolve definition %s: %w", in.DefinitionID, err)
@@ -140,6 +166,13 @@ func (a *Activities) BuildContext(ctx context.Context, in BuildContextInput) (Bu
 			return BuildContextResult{}, fmt.Errorf("build context: definition %s not found", in.DefinitionID)
 		}
 		def = *loaded
+	} else if in.legacyDefinition != nil {
+		def = session.AgentDefinition{
+			SystemPrompt:          in.legacyDefinition.SystemPrompt,
+			ToolLoadingMode:       in.legacyDefinition.ToolLoadingMode,
+			ToolResultOffloadMode: in.legacyDefinition.ToolResultOffloadMode,
+			CodeExecution:         in.legacyDefinition.CodeExecution,
+		}
 	}
 
 	userPayload, err := marshalMessagePayload(llm.Message{Role: llm.RoleUser, Content: in.Input})

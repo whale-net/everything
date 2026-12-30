@@ -69,6 +69,22 @@ func newTestSessionRow(t *testing.T, ctx context.Context, s *session.Store) *ses
 	return sess
 }
 
+// savedDefinition upserts def (filling a unique AgentID and a model when
+// unset) and returns it with its generated ID, so BuildContext can load it
+// by DefinitionID instead of receiving the full definition as an input.
+func savedDefinition(t *testing.T, ctx context.Context, store *session.Store, def session.AgentDefinition) session.AgentDefinition {
+	t.Helper()
+	if def.AgentID == "" {
+		def.AgentID = "def-" + uuid.NewString()
+	}
+	if def.Model == nil {
+		model := "test-model"
+		def.Model = &model
+	}
+	require.NoError(t, store.AgentDefinitions().Upsert(ctx, &def))
+	return def
+}
+
 // TestActivities_BuildContext_PersistsEventIDListNotAssembledContext
 // proves issue #2114's Testing phase: "Context build persists the exact
 // ordered event-ID list into turn_context and never persists the
@@ -329,11 +345,12 @@ func TestActivities_BuildContext_BulkMode_IgnoresToolsAndMatchesLegacyTruncation
 	require.NoError(t, err)
 	require.NoError(t, store.Transcript().SaveTurnToolDefs(ctx, sess.SessionID, turn, encoded))
 
+	bulkDef := savedDefinition(t, ctx, store, session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeBulk})
 	withTools, err := a.BuildContext(ctx, BuildContextInput{
-		SessionID:  sess.SessionID,
-		Turn:       turn,
-		Input:      "hello",
-		Definition: session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeBulk},
+		SessionID:    sess.SessionID,
+		Turn:         turn,
+		Input:        "hello",
+		DefinitionID: bulkDef.ID,
 	})
 	require.NoError(t, err)
 
@@ -360,11 +377,12 @@ func TestActivities_BuildContext_SearchMode_BoundedByBudgetNotMaxContextEvents(t
 	}
 
 	a := &Activities{Store: store}
+	searchDef := savedDefinition(t, ctx, store, session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch})
 	result, err := a.BuildContext(ctx, BuildContextInput{
-		SessionID:  sess.SessionID,
-		Turn:       fillerCount + 1,
-		Input:      "hello",
-		Definition: session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch},
+		SessionID:    sess.SessionID,
+		Turn:         fillerCount + 1,
+		Input:        "hello",
+		DefinitionID: searchDef.ID,
 	})
 	require.NoError(t, err)
 
@@ -448,11 +466,11 @@ func TestActivities_BuildContext_PromptAndPinnedContext_KeepFewerEvents(t *testi
 				appendBigEvent(t, ctx, store, pinned.SessionID, turn, 2000)
 			}
 			a := &Activities{Store: store}
-			def := session.AgentDefinition{ToolLoadingMode: mode}
-			base, err := a.BuildContext(ctx, BuildContextInput{SessionID: plain.SessionID, Turn: 41, Input: "hi", Definition: def})
+			def := savedDefinition(t, ctx, store, session.AgentDefinition{ToolLoadingMode: mode})
+			base, err := a.BuildContext(ctx, BuildContextInput{SessionID: plain.SessionID, Turn: 41, Input: "hi", DefinitionID: def.ID})
 			require.NoError(t, err)
-			def.SystemPrompt = &longPrompt
-			with, err := a.BuildContext(ctx, BuildContextInput{SessionID: pinned.SessionID, Turn: 41, Input: "hi", Definition: def})
+			promptDef := savedDefinition(t, ctx, store, session.AgentDefinition{ToolLoadingMode: mode, SystemPrompt: &longPrompt})
+			with, err := a.BuildContext(ctx, BuildContextInput{SessionID: pinned.SessionID, Turn: 41, Input: "hi", DefinitionID: promptDef.ID})
 			require.NoError(t, err)
 			assert.Less(t, len(with.EventIDs), len(base.EventIDs))
 			assert.Empty(t, warnings(), "room remained, so no warning")
@@ -478,9 +496,10 @@ func TestActivities_BuildContext_NoRoom_LogsExactlyOneWarningWithoutText(t *test
 				appendFillerEvent(t, ctx, store, sess.SessionID, turn)
 			}
 			a := &Activities{Store: store}
+			promptDef := savedDefinition(t, ctx, store, session.AgentDefinition{ToolLoadingMode: mode, SystemPrompt: &prompt})
 			res, err := a.BuildContext(ctx, BuildContextInput{
 				SessionID: sess.SessionID, Turn: 6, Input: "hi",
-				Definition: session.AgentDefinition{ToolLoadingMode: mode, SystemPrompt: &prompt},
+				DefinitionID: promptDef.ID,
 			})
 			require.NoError(t, err)
 			assert.NotEmpty(t, res.EventIDs, "the turn still runs on the floor window")

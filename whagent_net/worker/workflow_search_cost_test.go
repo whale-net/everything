@@ -24,7 +24,7 @@ func searchLimitsPerCommit(t *testing.T, def session.AgentDefinition) []int {
 	registerActivityStubs(env)
 
 	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-		Return(ResolveAgentDefinitionResult{Model: "test-model", Definition: def}, nil)
+		Return(compactResolveResult("test-model", def), nil)
 	env.OnActivity(ActivityBuildContext, mock.Anything, mock.Anything).
 		Return(BuildContextResult{EventIDs: []uuid.UUID{uuid.New()}}, nil)
 
@@ -75,7 +75,7 @@ func TestSessionWorkflow_WebSearchCount_AccumulatesIntoFinalCommit(t *testing.T)
 	registerActivityStubs(env)
 
 	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-		Return(ResolveAgentDefinitionResult{Model: "test-model", Definition: session.AgentDefinition{WebSearch: true}}, nil)
+		Return(compactResolveResult("test-model", session.AgentDefinition{WebSearch: true}), nil)
 	env.OnActivity(ActivityBuildContext, mock.Anything, mock.Anything).
 		Return(BuildContextResult{EventIDs: []uuid.UUID{uuid.New()}}, nil)
 

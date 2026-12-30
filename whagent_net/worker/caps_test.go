@@ -13,7 +13,7 @@ import (
 // trips capCheck.Capped with CapKind turns, on the exact turn that reaches
 // the cap (not one turn later).
 func TestCheckCaps_TurnCapTrips(t *testing.T) {
-	def := session.AgentDefinition{MaxTurns: 2, MaxCostUSD: 100}
+	def := compactResolveResult("", session.AgentDefinition{MaxTurns: 2, MaxCostUSD: 100})
 
 	check, err := checkCaps(2, def, 0)
 	require.NoError(t, err)
@@ -24,7 +24,7 @@ func TestCheckCaps_TurnCapTrips(t *testing.T) {
 // TestCheckCaps_TurnBelowCap_NotCapped proves the turn just short of the
 // cap is not reported capped.
 func TestCheckCaps_TurnBelowCap_NotCapped(t *testing.T) {
-	def := session.AgentDefinition{MaxTurns: 2, MaxCostUSD: 100}
+	def := compactResolveResult("", session.AgentDefinition{MaxTurns: 2, MaxCostUSD: 100})
 
 	check, err := checkCaps(1, def, 0)
 	require.NoError(t, err)
@@ -35,7 +35,7 @@ func TestCheckCaps_TurnBelowCap_NotCapped(t *testing.T) {
 // MaxCostUSD trips capCheck.Capped with CapKind cost, when the turn count
 // itself is nowhere near the turn cap.
 func TestCheckCaps_CostCapTrips(t *testing.T) {
-	def := session.AgentDefinition{MaxTurns: 100, MaxCostUSD: 0.50}
+	def := compactResolveResult("", session.AgentDefinition{MaxTurns: 100, MaxCostUSD: 0.50})
 
 	check, err := checkCaps(3, def, 0.50)
 	require.NoError(t, err)
@@ -46,7 +46,7 @@ func TestCheckCaps_CostCapTrips(t *testing.T) {
 // TestCheckCaps_CostBelowCap_NotCapped proves a running cost just short of
 // the cap is not reported capped.
 func TestCheckCaps_CostBelowCap_NotCapped(t *testing.T) {
-	def := session.AgentDefinition{MaxTurns: 100, MaxCostUSD: 0.50}
+	def := compactResolveResult("", session.AgentDefinition{MaxTurns: 100, MaxCostUSD: 0.50})
 
 	check, err := checkCaps(3, def, 0.4999)
 	require.NoError(t, err)
@@ -58,7 +58,7 @@ func TestCheckCaps_CostBelowCap_NotCapped(t *testing.T) {
 // happens to exceed both caps simultaneously, exactly CapKindTurns is
 // reported, never CapKindCost.
 func TestCheckCaps_BothExceeded_TurnsReportedFirst(t *testing.T) {
-	def := session.AgentDefinition{MaxTurns: 2, MaxCostUSD: 0.50}
+	def := compactResolveResult("", session.AgentDefinition{MaxTurns: 2, MaxCostUSD: 0.50})
 
 	check, err := checkCaps(5, def, 5.00)
 	require.NoError(t, err)
@@ -71,7 +71,7 @@ func TestCheckCaps_BothExceeded_TurnsReportedFirst(t *testing.T) {
 // value -- an unpopulated field must never be silently treated as
 // "uncapped".
 func TestCheckCaps_Defaults_TurnCap(t *testing.T) {
-	def := session.AgentDefinition{} // MaxTurns, MaxCostUSD both zero-valued
+	def := compactResolveResult("", session.AgentDefinition{}) // MaxTurns, MaxCostUSD both zero-valued
 
 	notCapped, err := checkCaps(session.DefaultMaxTurns-1, def, 0)
 	require.NoError(t, err)
@@ -85,7 +85,7 @@ func TestCheckCaps_Defaults_TurnCap(t *testing.T) {
 
 // TestCheckCaps_Defaults_CostCap proves the same for the $1 cost default.
 func TestCheckCaps_Defaults_CostCap(t *testing.T) {
-	def := session.AgentDefinition{} // MaxTurns, MaxCostUSD both zero-valued
+	def := compactResolveResult("", session.AgentDefinition{}) // MaxTurns, MaxCostUSD both zero-valued
 
 	notCapped, err := checkCaps(1, def, session.DefaultMaxCostUSD-0.01)
 	require.NoError(t, err)
@@ -106,7 +106,7 @@ func TestCheckCaps_Defaults_CostCap(t *testing.T) {
 // whagent_net/session). A session whose every turn's cost was
 // estimated-only still caps once the sum reaches the threshold.
 func TestCheckCaps_EstimatedCostStillCounts(t *testing.T) {
-	def := session.AgentDefinition{MaxTurns: 100, MaxCostUSD: 1.0}
+	def := compactResolveResult("", session.AgentDefinition{MaxTurns: 100, MaxCostUSD: 1.0})
 
 	// costSoFar as if summed entirely from CostEstimated=true turn_usage
 	// rows -- checkCaps has no way to know that, and must not care.
@@ -123,7 +123,7 @@ func TestCheckCaps_EstimatedCostStillCounts(t *testing.T) {
 // gets defaultMaxToolIterations, the same zero-means-default convention
 // MaxTurns/MaxCostUSD already follow.
 func TestMaxToolIterations_Default(t *testing.T) {
-	def := session.AgentDefinition{}
+	def := compactResolveResult("", session.AgentDefinition{})
 	assert.Equal(t, defaultMaxToolIterations, maxToolIterations(def))
 }
 
@@ -131,6 +131,6 @@ func TestMaxToolIterations_Default(t *testing.T) {
 // MaxToolIterations is used verbatim -- "should have option to go beyond
 // 10 to whatever we configure".
 func TestMaxToolIterations_Configured(t *testing.T) {
-	def := session.AgentDefinition{MaxToolIterations: 25}
+	def := compactResolveResult("", session.AgentDefinition{MaxToolIterations: 25})
 	assert.Equal(t, 25, maxToolIterations(def))
 }

@@ -522,13 +522,14 @@ func TestM12_E2E_ArtifactBackLinksAndLegacySingular(t *testing.T) {
 			ToolResultOffloadBytes: 64,
 		},
 	}
+	def := savedDefinition(t, ctx, store, session.AgentDefinition{ToolSet: []session.ToolServerRef{{
+		ServerURL:    ts.URL,
+		AllowedTools: []string{"dump_report"},
+	}}})
 	res, err := acts.DispatchTool(ctx, DispatchToolInput{
-		SessionID: sess.SessionID,
-		AgentID:   "m12-artifact-agent",
-		ToolSet: []session.ToolServerRef{{
-			ServerURL:    ts.URL,
-			AllowedTools: []string{"dump_report"},
-		}},
+		SessionID:             sess.SessionID,
+		AgentID:               "m12-artifact-agent",
+		DefinitionID:          def.ID,
 		Turn:                  1,
 		CallIndex:             0,
 		Call:                  llm.ToolCall{ID: "call-dump-1", Name: "dump_report", Arguments: `{}`},
