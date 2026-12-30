@@ -140,8 +140,8 @@ type AgentDefinitionConfig struct {
 	WebSearch bool `yaml:"web_search,omitempty"`
 	// WebSearchMaxSearches is 1..5; unset means 1.
 	WebSearchMaxSearches *int `yaml:"web_search_max_searches,omitempty"`
-	// CodeExecution enables the built-in sandboxed run_python tool; off when unset.
-	CodeExecution bool `yaml:"code_execution,omitempty"`
+	// CodeExecution enables the built-in sandboxed run_python tool; on when unset (set false to opt out).
+	CodeExecution *bool `yaml:"code_execution,omitempty"`
 }
 
 // document is agents.yaml's top-level shape.

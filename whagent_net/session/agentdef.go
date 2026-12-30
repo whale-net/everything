@@ -119,7 +119,7 @@ type AgentDefinition struct {
 	// WebSearchMaxSearches bounds searches, 1..MaxWebSearchMaxSearches.
 	// Zero is stored as DefaultWebSearchMaxSearches.
 	WebSearchMaxSearches int
-	// CodeExecution enables the built-in sandboxed run_python tool for this agent (default off).
+	// CodeExecution enables the built-in sandboxed run_python tool for this agent (default on; set false to opt out).
 	CodeExecution bool
 	CreatedAt     time.Time
 	// ValidFrom/ValidTo are the SCD2 window; ValidTo nil marks the current row.

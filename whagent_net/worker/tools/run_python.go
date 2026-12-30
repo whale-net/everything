@@ -10,7 +10,9 @@ var runPythonDefinition = llm.ToolDefinition{
 	Name: RunPythonName,
 	Description: "Execute a sandboxed Python snippet against staged session artifacts. " +
 		"Referenced input artifacts are mounted read-only under /in/... and files " +
-		"written under /out/... are persisted as new session artifacts.",
+		"written under /out/... are persisted as new session artifacts. " +
+		"Use pathlib.Path (for example Path(\"/in/...\").read_text() and " +
+		"Path(\"/out/...\").write_text(...)) for file I/O; built-in open() is not supported.",
 	Parameters: map[string]any{
 		"type": "object",
 		"properties": map[string]any{

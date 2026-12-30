@@ -214,10 +214,11 @@ func TestAgentCodeExecutionAndOffloadMode_RoundTrip(t *testing.T) {
 	}
 
 	create := lifecycleCreateReq("cx")
-	on, off := true, "off"
-	create.CodeExecution, create.ToolResultOffloadMode = &on, &off
+	off := "off"
+	create.ToolResultOffloadMode = &off
 	created, err := srv.CreateAgent(admin, create)
 	require.NoError(t, err)
+	// Omitting code_execution on create defaults to true.
 	check(created.GetCurrent(), true, "off")
 	check(read().GetCurrent(), true, "off")
 	list, err := srv.ListAgents(admin, &pb.ListAgentsRequest{})

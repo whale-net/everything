@@ -23,7 +23,7 @@ type AgentDefinitionInput struct {
 	IdleTimeout           *string `json:"idle_timeout,omitempty" jsonschema:"Go duration string such as 24h; omit for the platform default"`
 	WebSearch             bool    `json:"web_search,omitempty" jsonschema:"Whether model calls may search the web; omit for off"`
 	WebSearchMaxSearches  *int32  `json:"web_search_max_searches,omitempty" jsonschema:"Search limit per model call, 1 to 5; omit for 1"`
-	CodeExecution         *bool   `json:"code_execution,omitempty" jsonschema:"Whether the agent has the sandboxed run_python tool; on update omit to keep the current value, on create omit for false"`
+	CodeExecution         *bool   `json:"code_execution,omitempty" jsonschema:"Whether the agent has the sandboxed run_python tool; on update omit to keep the current value, on create omit for true (set false to opt out)"`
 	ToolResultOffloadMode *string `json:"tool_result_offload_mode,omitempty" jsonschema:"off, threshold or always; on update omit to keep the current value, on create omit for threshold"`
 }
 

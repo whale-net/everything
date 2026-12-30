@@ -15,6 +15,8 @@ func TestRunPythonDefinition_SchemaAndStability(t *testing.T) {
 	assert.Equal(t, RunPythonName, d1.Name)
 	assert.Equal(t, "run_python", d1.Name)
 	assert.NotEmpty(t, d1.Description)
+	assert.Contains(t, d1.Description, "pathlib.Path")
+	assert.Contains(t, d1.Description, "open()")
 
 	b1, err := json.Marshal(d1)
 	require.NoError(t, err)
