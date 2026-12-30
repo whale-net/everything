@@ -86,6 +86,7 @@ go_test(
         "handlers_change_access_test.go",
         "handlers_chips_test.go",
         "handlers_dashboard_board_test.go",
+        "handlers_dashboard_inactive_test.go",
         "handlers_dashboard_location_test.go",
         "handlers_dashboard_type_test.go",
         "handlers_enrolment_test.go",

@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"net/url"
 
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/ui/components"
+	"github.com/whale-net/everything/libs/go/htmxui"
 )
 
 // DashboardChart is one (sensor_type, unit) chart card on a dashboard.
@@ -28,6 +30,19 @@ type SilentSensor struct {
 	CurrentLocationPath string
 }
 
+// InactiveSensor is an inactive sensor with readings in the selected range.
+type InactiveSensor struct {
+	SensorID int64
+	Name     string
+}
+
+// InactiveToggle is the control that includes or hides inactive sensors.
+type InactiveToggle struct {
+	ShowAll bool
+	Href    string
+	Sensors []InactiveSensor
+}
+
 // DashboardPageModel carries everything needed to render a location, board,
 // or sensor-type dashboard page.
 type DashboardPageModel struct {
@@ -43,6 +58,7 @@ type DashboardPageModel struct {
 	ActivePreset  string
 	Charts        []DashboardChart
 	SilentSensors []SilentSensor
+	Inactive      *InactiveToggle
 	Notices       []string
 	ExtraHeader   templ.Component
 	BaseQuery     url.Values
@@ -74,6 +90,32 @@ func dashboardExtraQuery(q url.Values) string {
 		out[k] = cp
 	}
 	return out.Encode()
+}
+
+func hiddenInactiveText(n int) string {
+	if n == 1 {
+		return "1 inactive sensor hidden"
+	}
+	return fmt.Sprintf("%d inactive sensors hidden", n)
+}
+
+templ inactiveSensorsControl(toggle *InactiveToggle) {
+	<div class="flex flex-wrap items-center justify-between gap-2 dashboard-inactive-control">
+		if toggle.ShowAll {
+			<ul class="flex flex-wrap items-center gap-3 text-sm">
+				for _, s := range toggle.Sensors {
+					<li class="flex items-center gap-1">
+						<span>{ s.Name }</span>
+						@htmxui.Badge(sensorStateLabel(leaflabapipb.SensorState_SENSOR_STATE_INACTIVE), sensorStateVariant(leaflabapipb.SensorState_SENSOR_STATE_INACTIVE), htmxui.BadgeSizeSM, true, nil)
+					</li>
+				}
+			</ul>
+			<a href={ templ.URL(toggle.Href) } class="btn btn-sm btn-outline">Show active only</a>
+		} else {
+			<span class="text-sm text-base-content/70">{ hiddenInactiveText(len(toggle.Sensors)) }</span>
+			<a href={ templ.URL(toggle.Href) } class="btn btn-sm btn-outline">Show inactive sensors</a>
+		}
+	</div>
 }
 
 func presetButtonClass(active, preset string) string {
@@ -154,6 +196,9 @@ templ DashboardPage(model DashboardPageModel) {
 						</div>
 					</div>
 				</div>
+				if model.Inactive != nil {
+					@inactiveSensorsControl(model.Inactive)
+				}
 				for _, notice := range model.Notices {
 					<div role="status" class="alert alert-info py-2">
 						<span>{ notice }</span>
