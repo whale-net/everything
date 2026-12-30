@@ -458,13 +458,94 @@ func renameSubmission(req *pb.RenameSensorRequest) configcompose.Submission {
 	}
 }
 
-func pushSubmission(req *pb.PushDeviceConfigRequest) configcompose.Submission {
+// pushSubmission is a whole-board push. identified_sensors entries are applied
+// to their sensor first, and sensors entries are planned on top of them.
+func pushSubmission(in configcompose.ComposeInput, req *pb.PushDeviceConfigRequest) (configcompose.Submission, error) {
+	identified, err := identifiedChanges(in, req.IdentifiedSensors)
+	if err != nil {
+		return configcompose.Submission{}, err
+	}
 	return configcompose.Submission{
 		Plan: func(in configcompose.ComposeInput) []configcompose.DesiredChange {
-			return configcompose.PlanChanges(in, req.Sensors)
+			changes := planned(slices.Clone(identified))
+			if len(req.Sensors) > 0 {
+				in.Changes = append(slices.Clone(in.Changes), changes...)
+				changes = append(changes, configcompose.PlanChanges(in, req.Sensors)...)
+			}
+			return planned(changes)
 		},
 		Push:      req.Sensors,
 		Consented: req.RetireSensorIds,
 		Sends:     true,
+	}, nil
+}
+
+// identifiedChanges are the wanted values of entries naming a sensor by id:
+// only what differs from what the board is already wanted to have. An unset
+// field keeps its value; an i2c_address moves the sensor to that address and
+// the entry's mux_path (empty = root bus).
+func identifiedChanges(in configcompose.ComposeInput, entries []*pb.IdentifiedSensor) ([]configcompose.DesiredChange, error) {
+	if len(entries) == 0 {
+		return nil, nil
 	}
+	sensors, _ := configcompose.Resolve(in)
+	seen := map[int64]bool{}
+	var changes []configcompose.DesiredChange
+	for _, entry := range entries {
+		id, cfg := entry.GetSensorId(), entry.GetConfig()
+		if id == 0 || cfg == nil {
+			return nil, invalid(RefusalInvalidArgument, "identified_sensors entries need a sensor_id and a config")
+		}
+		if seen[id] {
+			return nil, invalid(RefusalInvalidArgument, "sensor %d is identified twice", id)
+		}
+		seen[id] = true
+		i := slices.IndexFunc(sensors, func(s configcompose.ComposedSensor) bool { return s.SensorID == id })
+		if i < 0 {
+			return nil, refused(RefusalSensorLeftOut, "sensor %d is not part of the board's configuration", id)
+		}
+		current := sensors[i].Config
+		if t := cfg.GetSensorType(); t != 0 && t != current.GetSensorType() {
+			return nil, invalid(RefusalInvalidArgument, "sensor %d measures %s, not %s", id, current.GetSensorType(), t)
+		}
+		add := func(field configcompose.ChangeField, value *configpb.SensorConfig) {
+			changes = append(changes, configcompose.DesiredChange{SensorID: &id, Field: field, Value: value})
+		}
+
+		if name := cfg.GetName(); name != "" && name != current.GetName() {
+			if strings.TrimSpace(name) == "" {
+				return nil, invalid(RefusalNameInvalid, "name must not be empty")
+			}
+			add(configcompose.FieldName, &configpb.SensorConfig{Name: name})
+		}
+
+		if cfg.GetI2CAddress() != 0 || len(cfg.GetMuxPath()) > 0 {
+			var mux *configpb.MuxHop
+			if len(cfg.GetMuxPath()) > 0 {
+				mux = cfg.GetMuxPath()[0]
+			}
+			if _, err := validWiring(cfg.GetI2CAddress(), mux); err != nil {
+				return nil, err
+			}
+			chip := cfg.GetChipType()
+			if chip == 0 {
+				chip = current.GetChipType()
+			}
+			wanted := &configpb.SensorConfig{
+				I2CAddress: cfg.GetI2CAddress(), MuxPath: cfg.GetMuxPath(),
+				ChipType: chip, SensorType: current.GetSensorType(),
+			}
+			if !samePosition(wanted, current) || chip != current.GetChipType() {
+				add(configcompose.FieldWiring, wanted)
+			}
+		}
+
+		if cfg.Enabled != nil && cfg.GetEnabled() != (current.Enabled == nil || current.GetEnabled()) {
+			add(configcompose.FieldEnabled, &configpb.SensorConfig{Enabled: cfg.Enabled})
+		}
+		if ms := cfg.GetPollIntervalMs(); ms != 0 && ms != current.GetPollIntervalMs() {
+			add(configcompose.FieldPollInterval, &configpb.SensorConfig{PollIntervalMs: ms})
+		}
+	}
+	return changes, nil
 }

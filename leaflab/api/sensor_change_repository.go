@@ -138,8 +138,40 @@ func (r *Repository) ListSensorChanges(context.Context, int64) ([]sensorchange.R
 	return nil, errSensorChangeStoreUnimplemented
 }
 
-func (r *Repository) ListSensorWiringHistory(context.Context, int64) ([]sensorchange.WiringPeriod, error) {
-	return nil, errSensorChangeStoreUnimplemented
+// ListSensorWiringHistory returns the sensor's wiring periods, newest first.
+func (r *Repository) ListSensorWiringHistory(ctx context.Context, sensorID int64) ([]sensorchange.WiringPeriod, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT i2c_address, mux_path, valid_from, valid_to
+		FROM sensor_hw_history
+		WHERE sensor_id = $1
+		ORDER BY valid_from DESC, valid_to DESC NULLS FIRST
+	`, sensorID)
+	if err != nil {
+		return nil, fmt.Errorf("list wiring history of sensor %d: %w", sensorID, err)
+	}
+	defer rows.Close()
+
+	var out []sensorchange.WiringPeriod
+	for rows.Next() {
+		var p sensorchange.WiringPeriod
+		var address *int32
+		var muxJSON []byte
+		if err := rows.Scan(&address, &muxJSON, &p.ValidFrom, &p.ValidTo); err != nil {
+			return nil, fmt.Errorf("scan wiring period of sensor %d: %w", sensorID, err)
+		}
+		if address != nil {
+			a := uint32(*address)
+			p.I2CAddress = &a
+		}
+		if p.MuxPath, err = parseMuxPath(muxJSON); err != nil {
+			return nil, fmt.Errorf("wiring period of sensor %d: %w", sensorID, err)
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list wiring history of sensor %d: %w", sensorID, err)
+	}
+	return out, nil
 }
 
 // ListChipTypes returns the catalog chips that have measurements, by name.

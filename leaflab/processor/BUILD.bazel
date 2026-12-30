@@ -90,6 +90,7 @@ go_test(
         "rmq_outage_integration_test.go",
         "stale_version_integration_test.go",
         "stuck_recovery_integration_test.go",
+        "wiring_history_integration_test.go",
         "testdb_integration_test.go",
     ],
     embed = [":processor_lib"],
