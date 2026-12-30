@@ -67,6 +67,9 @@ type RunPythonToolBridgeOptions struct {
 	// result offload configuration for oversized subcall results.
 	OffloadMode  session.ToolResultOffloadMode
 	OffloadBytes int
+	// Artifacts persists oversized subcall results before they are mounted
+	// read-only under /in/subcalls/<subcall_seq>.<ext>.
+	Artifacts session.ArtifactStore
 	// OnSubcall, when set, receives each executed subcall's audit record.
 	OnSubcall func(RunPythonSubcall)
 }
@@ -236,6 +239,18 @@ func (b *RunPythonToolBridge) callTool(ctx context.Context, call *monty.Call) (a
 	}
 	b.recordSubcall(rec)
 	return monty.NewDict(keys, values), nil
+}
+
+// subcallResultVirtualPath returns the read-only mount path an offloaded
+// call_tool result is staged at.
+func subcallResultVirtualPath(seq int, ext string) string {
+	return fmt.Sprintf("%s/subcalls/%d%s", monty.DefaultInputMount, seq, ext)
+}
+
+// offloadSubcallResult persists an oversized call_tool result and mounts it
+// read-only in the active VirtualFS for the sandbox to read.
+func (b *RunPythonToolBridge) offloadSubcallResult(ctx context.Context, seq int, name, content string) (*tools.ToolResultArtifactRef, error) {
+	return nil, fmt.Errorf("run_python: oversized subcall result offload is not implemented")
 }
 
 func (b *RunPythonToolBridge) reserveSubcall() (int, error) {
@@ -470,5 +485,6 @@ func (a *Activities) buildRunPythonToolBridge(ctx context.Context, in RunPythonI
 		MaxSubcalls:  maxSubcalls,
 		OffloadMode:  def.ToolResultOffloadMode,
 		OffloadBytes: a.Dispatcher.ToolResultOffloadBytes,
+		Artifacts:    a.Dispatcher.Artifacts,
 	}), nil
 }
