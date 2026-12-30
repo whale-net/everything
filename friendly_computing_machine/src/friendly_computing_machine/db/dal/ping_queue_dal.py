@@ -298,6 +298,16 @@ def join_queue_atomic(
             if active_count >= queue.capacity:
                 snap = _snapshot_for_caller(owned, queue_id, session)
                 return JoinOutcome.FULL, snap, False
+        # Clear any prior "Can't make it" row so joining and declining stay mutually exclusive.
+        prior_decline = owned.exec(
+            select(PingQueueDecline).where(
+                PingQueueDecline.queue_id == queue_id,
+                PingQueueDecline.slack_team_id == team_id,
+                PingQueueDecline.slack_user_id == user_id,
+            )
+        ).first()
+        if prior_decline is not None:
+            owned.delete(prior_decline)
         owned.add(
             PingQueueSignup(
                 queue_id=queue_id,
@@ -459,6 +469,17 @@ def record_decline(
         if existing is not None:
             snap = _snapshot_for_caller(owned, queue_id, session)
             return DeclineOutcome.ALREADY_RECORDED, snap
+        # Withdraw any active signup so declining and joining stay mutually exclusive.
+        active_signup = owned.exec(
+            select(PingQueueSignup).where(
+                PingQueueSignup.queue_id == queue_id,
+                PingQueueSignup.slack_team_id == team_id,
+                PingQueueSignup.slack_user_id == user_id,
+                PingQueueSignup.withdrawn_at.is_(None),
+            )
+        ).first()
+        if active_signup is not None:
+            active_signup.withdrawn_at = now
         owned.add(
             PingQueueDecline(
                 queue_id=queue_id,

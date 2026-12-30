@@ -50,8 +50,8 @@ print("  Temporal:  {} (Web UI {})".format(temporal_info['grpc_target'], tempora
 # Application Configuration
 # ===========================
 
-# Get watch paths for all FCM apps
-watch_paths = get_watch_paths('friendly_computing_machine')
+# Get watch paths for all FCM apps (Python-only domain)
+watch_paths = get_watch_paths('friendly_computing_machine', language='python')
 
 # Define all FCM apps with their metadata
 # This structure mirrors the release_app() definitions in BUILD.bazel
