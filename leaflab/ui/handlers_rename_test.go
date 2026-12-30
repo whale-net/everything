@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -406,4 +409,17 @@ func TestHandleRenameSensor_RetireConsent_MalformedIDIsRejected(t *testing.T) {
 	if rec.Code != http.StatusBadRequest || fake.lastRenameSensor != nil {
 		t.Errorf("code = %d, request = %v", rec.Code, fake.lastRenameSensor)
 	}
+}
+
+// A typed refusal is shown as the API worded it, except to a non-owner.
+func TestRenameSensorErrorMessage_TypedRefusal(t *testing.T) {
+	typed := func(code codes.Code, message string) error {
+		st, err := status.New(code, message).WithDetails(&errdetails.ErrorInfo{Domain: "leaflab", Reason: "NAME_INVALID"})
+		require.NoError(t, err)
+		return st.Err()
+	}
+	const why = `sensor name "a.b" must not contain '.'`
+	assert.Equal(t, why, renameSensorErrorMessage(typed(codes.InvalidArgument, why)))
+	assert.Equal(t, why, renameSensorErrorMessage(typed(codes.FailedPrecondition, why)))
+	assert.Equal(t, "You do not own this board.", renameSensorErrorMessage(typed(codes.PermissionDenied, why)))
 }
