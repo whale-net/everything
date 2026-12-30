@@ -19,18 +19,13 @@ import (
 type BuildContextInput struct {
 	SessionID uuid.UUID
 	Turn      int
-	// Definition is the agent definition ResolveAgentDefinition (activities.go)
-	// resolved for this turn -- passed through rather than re-resolved, so
-	// BuildContext and CallModel (activities.go) agree on exactly the same
-	// definition a turn used even if it drifts again before the turn ends.
-	Definition session.AgentDefinition
 	// Input is this turn's new user input (SendTurnSignal.Input,
 	// workflow.go), the one piece of this turn's context BuildContext did
 	// not already have sitting in the transcript before this call.
 	Input string
-	// DefinitionID is the compact lookup identifier for Definition under
-	// ContextChainVersion >= 1, resolved fresh inside the activity instead of
-	// carrying the full AgentDefinition through workflow history.
+	// DefinitionID is the compact lookup identifier for the turn's resolved
+	// agent definition; BuildContext loads the full definition inside the
+	// activity instead of receiving it through workflow history.
 	DefinitionID uuid.UUID
 	// ContextChainVersion gates compact context references (NFR1); zero and
 	// negative are the pre-change behavior of returning EventIDs.
@@ -130,8 +125,8 @@ func (a *Activities) BuildContext(ctx context.Context, in BuildContextInput) (Bu
 		return BuildContextResult{}, fmt.Errorf("worker: Activities.Store is nil")
 	}
 
-	def := in.Definition
-	if in.ContextChainVersion >= 1 && in.DefinitionID != uuid.Nil {
+	var def session.AgentDefinition
+	if in.DefinitionID != uuid.Nil {
 		loaded, err := a.Store.AgentDefinitions().GetByID(ctx, in.DefinitionID)
 		if err != nil {
 			return BuildContextResult{}, fmt.Errorf("build context: resolve definition %s: %w", in.DefinitionID, err)
