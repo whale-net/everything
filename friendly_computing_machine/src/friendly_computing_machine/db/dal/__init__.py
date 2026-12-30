@@ -12,6 +12,19 @@ from .genai_dal import (
     insert_genai_text,
     update_genai_text_response,
 )
+from .music_metadata_dal import (
+    get_track_metadata,
+    get_track_metadata_bulk,
+    list_failed_track_metadata,
+    upsert_track_metadata,
+)
+from .music_research_dal import (
+    get_track_research,
+    get_track_research_bulk,
+    list_failed_track_research,
+    search_context_index,
+    upsert_track_research,
+)
 from .music_poll_dal import (
     MusicPollChannel,
     delete_music_poll,
@@ -175,6 +188,16 @@ __all__ = [
     "get_genai_texts_by_slack_channel",
     "get_genai_text_by_id",
     "update_genai_text_response",
+    # Music track metadata & research context index (M11)
+    "get_track_metadata",
+    "get_track_metadata_bulk",
+    "list_failed_track_metadata",
+    "upsert_track_metadata",
+    "get_track_research",
+    "get_track_research_bulk",
+    "list_failed_track_research",
+    "search_context_index",
+    "upsert_track_research",
     # Music Poll functions
     "MusicPollChannel",
     "insert_music_poll",

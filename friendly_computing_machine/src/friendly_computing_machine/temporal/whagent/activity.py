@@ -218,6 +218,12 @@ def markdown_blocks(text: str) -> Optional[list[dict]]:
     return [{"type": "markdown", "text": text}]
 
 
+@dataclass
+class DeleteSlackMessageParams:
+    channel_id: str
+    ts: str
+
+
 @activity.defn
 async def update_slack_message_activity(params: UpdateSlackMessageParams) -> str:
     blocks = markdown_blocks(params.text) if params.markdown else None
@@ -228,3 +234,24 @@ async def update_slack_message_activity(params: UpdateSlackMessageParams) -> str
             len(params.text),
         )
     return slack_update_message(params.channel_id, params.ts, params.text, blocks=blocks)
+
+
+@activity.defn
+async def delete_slack_message_activity(params: DeleteSlackMessageParams) -> bool:
+    """Delete a Slack message (used to remove _Thinking..._ on <skip-reply> turns)."""
+    from friendly_computing_machine.src.friendly_computing_machine.bot.app import (
+        get_slack_web_client,
+    )
+
+    try:
+        client = get_slack_web_client()
+        client.chat_delete(channel=params.channel_id, ts=params.ts)
+        return True
+    except Exception:
+        logger.warning(
+            "failed deleting placeholder message channel=%s ts=%s",
+            params.channel_id,
+            params.ts,
+            exc_info=True,
+        )
+        return False

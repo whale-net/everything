@@ -6,3 +6,4 @@ from . import queue  # noqa
 from . import poll  # noqa
 from . import shitposter  # noqa
 from . import whagent  # noqa
+from . import whale_admin  # noqa

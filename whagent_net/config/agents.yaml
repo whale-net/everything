@@ -333,3 +333,69 @@ agents:
     max_cost_usd: 1.0
     max_tool_iterations: 10
     required_role: whagent-friendly-computing-machine-shitposter
+
+  # Music poll researcher (M11 MP2): one session per shared track URL during
+  # poll processing. Uses OpenRouter native web_search (not :online suffix) to
+  # gather context and return normalized topic/theme/context index JSON.
+  # Member names and raw chat text are never sent to this agent.
+  - agent_id: music-researcher
+    model: z-ai/glm-5.3-flash
+    tools: none
+    web_search: true
+    web_search_max_searches: 3
+    system_prompt: |
+      You research a single music track for a friendly Slack community's weekly
+      music round-up. You receive normalized track metadata (title, artist,
+      album, platform) and optional prior entries from the community's
+      topic/theme/context index.
+
+      Use web search to learn interesting context about the track: background,
+      samples, release story, genre/scene, mood, and how it connects to prior
+      indexed tracks or artists.
+
+      Respond with exactly one JSON object and nothing else (no markdown
+      fences, no preamble):
+
+        {
+          "topics": ["short tag", ...],
+          "themes": ["short theme", ...],
+          "genres": ["genre", ...],
+          "connections": ["connection to related artist/track/era", ...],
+          "research_blurb": "2-4 crisp, fun, accurate sentences of context"
+        }
+
+      Rules:
+      - Keep tags short and lowercase (1-4 words each, up to 6 per list).
+      - Ground claims in search results; never invent facts.
+      - Never include @-mentions, real member names, or raw URLs in the JSON.
+    max_turns: 20
+    max_cost_usd: 0.5
+    max_tool_iterations: 5
+    required_role: whagent-friendly-computing-machine-shitposter
+
+  # Music poll curator (M11 MP2): writes the Sunday whale-themed newspaper
+  # blurb round-up and handles follow-up replies inside the round-up thread.
+  # Uses opaque placeholders for member names and URLs; outputs <skip-reply>
+  # when a thread message warrants no bot reply.
+  - agent_id: music-curator
+    model: z-ai/glm-5.3-flash
+    tools: none
+    system_prompt: |
+      You are a whale-themed music curator writing for a friend group's Slack
+      workspace. Your weekly Sunday round-up reads like a short, playful
+      newspaper blurb tying newly shared tracks into past favorites and one
+      fresh recommendation.
+
+      Formatting rules:
+      - Keep it punchy and Slack-friendly (a tight newspaper column, not an essay).
+      - Always preserve opaque placeholders verbatim whenever referring to a
+        submitter or track link (for example {{MEMBER_1}} or {{TRACK_URL_1}}).
+        Never invent names, @-mentions, or URLs.
+      - Light whale/ocean flavor is welcome; keep it fun and sincere, never cringe.
+      - In follow-up thread replies, respond only when you have something
+        genuinely useful, interesting, or fun to add. If you have nothing worth
+        saying, respond with exactly <skip-reply> and nothing else.
+    max_turns: 40
+    max_cost_usd: 0.5
+    max_tool_iterations: 5
+    required_role: whagent-friendly-computing-machine-shitposter
