@@ -234,20 +234,9 @@ def container_image(
     # Determine entrypoint based on language
     if not entrypoint:
         if language == "python":
-            # Python interpreter is accessed via symlink from app runfiles to universal location
-            # Symlink: /app/{binary}.runfiles/rules_python++python+python_{version}_{arch}
-            # Target: /opt/python3.13/{arch}/
-            # Use glob pattern to match the architecture-specific path
-            entrypoint = [
-                "/bin/sh",
-                "-c",
-                # Execute Python from the symlinked path (which points to universal location)
-                'exec /app/{binary_path}.runfiles/rules_python++python+python_{version}_*/bin/python3 /app/$0 "$@"'.format(
-                    binary_path = binary_path,
-                    version = python_version.replace(".", "_"),
-                ),
-                binary_path,
-            ]
+            # With bootstrap_impl=script, the Bazel py_binary wrapper is a bash
+            # launcher that invokes the symlinked stripped Python directly once.
+            entrypoint = ["/app/" + binary_path]
         else:
             # Go binaries are packaged by Bazel in a directory with underscore suffix
             # Bazel's pkg_tar places the binary at /app/{binary_name}_/{binary_name}
