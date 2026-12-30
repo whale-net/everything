@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/whale-net/everything/libs/go/monty"
+	"github.com/whale-net/everything/whagent_net/llm"
 	"github.com/whale-net/everything/whagent_net/session"
 	"github.com/whale-net/everything/whagent_net/worker/tools"
 )
@@ -80,6 +83,9 @@ type RunPythonToolBridge struct {
 	seq      int
 	subcalls int
 	records  []RunPythonSubcall
+
+	defsLoaded bool
+	defs       []llm.ToolDefinition
 }
 
 // NewRunPythonToolBridge constructs a bridge with normalized subcall cap.
@@ -127,36 +133,272 @@ func (b *RunPythonToolBridge) Subcalls() []RunPythonSubcall {
 }
 
 func (b *RunPythonToolBridge) listTools(ctx context.Context, call *monty.Call) (any, error) {
-	return nil, fmt.Errorf("run_python: %s is not implemented", MontyListToolsFunc)
+	defs, err := b.resolveDefinitions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]any, 0, len(defs))
+	for _, def := range defs {
+		if isReservedSubcallTool(def.Name) {
+			continue
+		}
+		items = append(items, monty.NewDict(
+			[]any{"name", "description"},
+			[]any{def.Name, def.Description},
+		))
+	}
+	return items, nil
 }
 
 func (b *RunPythonToolBridge) describeTool(ctx context.Context, call *monty.Call) (any, error) {
-	return nil, fmt.Errorf("run_python: %s is not implemented", MontyDescribeToolFunc)
+	name, err := toolNameArg(call, "name")
+	if err != nil {
+		return nil, err
+	}
+	if err := rejectReservedSubcallTool(name); err != nil {
+		return nil, err
+	}
+	def, err := b.allowlistedDefinition(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	keys := []any{"name", "description"}
+	values := []any{def.Name, def.Description}
+	if def.Parameters != nil {
+		keys = append(keys, "parameters")
+		values = append(values, toMontyValue(def.Parameters))
+	}
+	return monty.NewDict(keys, values), nil
 }
 
 func (b *RunPythonToolBridge) callTool(ctx context.Context, call *monty.Call) (any, error) {
-	if err := b.reserveSubcall(); err != nil {
+	name, err := toolNameArg(call, "name")
+	if err != nil {
 		return nil, err
 	}
-	return nil, fmt.Errorf("run_python: %s is not implemented", MontyCallToolFunc)
+	if err := rejectReservedSubcallTool(name); err != nil {
+		return nil, err
+	}
+	if _, err := b.allowlistedDefinition(ctx, name); err != nil {
+		return nil, err
+	}
+	argsJSON, err := toolArgsJSON(call)
+	if err != nil {
+		return nil, err
+	}
+
+	seq, err := b.reserveSubcall()
+	if err != nil {
+		return nil, err
+	}
+
+	started := time.Now()
+	result, dispatchErr := b.opts.Dispatcher.Dispatch(ctx, tools.DispatchInput{
+		Session: b.opts.Session,
+		AgentID: b.opts.AgentID,
+		ToolSet: b.opts.ToolSet,
+		Turn:    b.opts.Turn,
+		// Each subcall gets its own deterministic index so repeated
+		// subcalls in one run do not share the outer run_python key.
+		CallIndex: seq,
+		Call: llm.ToolCall{
+			ID:        fmt.Sprintf("run_python:%d:%d:%d", b.opts.Turn, b.opts.CallIndex, seq),
+			Name:      name,
+			Arguments: argsJSON,
+		},
+		Mode:                  b.opts.Mode,
+		Unlocked:              b.opts.Unlocked,
+		ToolResultOffloadMode: b.opts.OffloadMode,
+	})
+	durationMS := time.Since(started).Milliseconds()
+	if dispatchErr != nil {
+		b.recordSubcall(RunPythonSubcall{
+			Seq:        seq,
+			ToolName:   name,
+			IsError:    true,
+			DurationMS: durationMS,
+		})
+		return nil, fmt.Errorf("run_python: %s(%q): %w", MontyCallToolFunc, name, dispatchErr)
+	}
+
+	rec := RunPythonSubcall{
+		Seq:        seq,
+		ToolName:   name,
+		IsError:    result.IsError,
+		DurationMS: durationMS,
+	}
+	keys := []any{"content", "is_error"}
+	values := []any{result.Content, result.IsError}
+	if result.Artifact != nil {
+		rec.ArtifactID = result.Artifact.ArtifactID
+		keys = append(keys, "artifact_id", "virtual_path", "size_bytes", "content_type")
+		values = append(values, result.Artifact.ArtifactID, result.Artifact.VirtualPath, result.Artifact.SizeBytes, result.Artifact.ContentType)
+	}
+	b.recordSubcall(rec)
+	return monty.NewDict(keys, values), nil
 }
 
-func (b *RunPythonToolBridge) reserveSubcall() error {
+func (b *RunPythonToolBridge) reserveSubcall() (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.subcalls >= b.opts.MaxSubcalls {
-		return fmt.Errorf("run_python: subcall limit exceeded (%d)", b.opts.MaxSubcalls)
+		return 0, fmt.Errorf("run_python: subcall limit exceeded (%d)", b.opts.MaxSubcalls)
 	}
 	b.subcalls++
 	b.seq++
+	return b.seq, nil
+}
+
+func (b *RunPythonToolBridge) resolveDefinitions(ctx context.Context) ([]llm.ToolDefinition, error) {
+	b.mu.Lock()
+	if b.defsLoaded {
+		defs := b.defs
+		b.mu.Unlock()
+		return defs, nil
+	}
+	b.mu.Unlock()
+
+	if b.opts.Dispatcher == nil {
+		return nil, fmt.Errorf("run_python: tool bridge has no dispatcher")
+	}
+	defs, err := tools.ListToolDefinitions(ctx, b.opts.Dispatcher.Issuer, b.opts.Session, b.opts.AgentID, b.opts.ToolSet, b.opts.Mode, b.opts.Unlocked)
+	if err != nil {
+		return nil, err
+	}
+
+	b.mu.Lock()
+	b.defs = defs
+	b.defsLoaded = true
+	b.mu.Unlock()
+	return defs, nil
+}
+
+func (b *RunPythonToolBridge) allowlistedDefinition(ctx context.Context, name string) (llm.ToolDefinition, error) {
+	defs, err := b.resolveDefinitions(ctx)
+	if err != nil {
+		return llm.ToolDefinition{}, err
+	}
+	for _, def := range defs {
+		if def.Name == name {
+			return def, nil
+		}
+	}
+	return llm.ToolDefinition{}, fmt.Errorf("run_python: tool %q is not allowed in this session; call %s() to list available tools", name, MontyListToolsFunc)
+}
+
+func isReservedSubcallTool(name string) bool {
+	return name == tools.RunPythonName || name == tools.SearchToolsName
+}
+
+func rejectReservedSubcallTool(name string) error {
+	if isReservedSubcallTool(name) {
+		return fmt.Errorf("run_python: tool %q cannot be called from inside run_python", name)
+	}
 	return nil
 }
 
-func (b *RunPythonToolBridge) nextSeq() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	seq := b.seq + 1
-	return seq
+func toolNameArg(call *monty.Call, key string) (string, error) {
+	if len(call.Args) > 0 {
+		name, ok := call.Args[0].(string)
+		if !ok || name == "" {
+			return "", fmt.Errorf("run_python: %s requires a non-empty tool name string", call.Name)
+		}
+		return name, nil
+	}
+	if raw, ok := call.Kwargs[key]; ok {
+		name, ok := raw.(string)
+		if !ok || name == "" {
+			return "", fmt.Errorf("run_python: %s requires a non-empty tool name string", call.Name)
+		}
+		return name, nil
+	}
+	return "", fmt.Errorf("run_python: %s requires a tool name argument", call.Name)
+}
+
+func toolArgsJSON(call *monty.Call) (string, error) {
+	var raw any = monty.NewDict(nil, nil)
+	if len(call.Args) > 1 {
+		raw = call.Args[1]
+	} else if v, ok := call.Kwargs["args"]; ok && v != nil {
+		raw = v
+	}
+	if raw == nil {
+		return "{}", nil
+	}
+	converted, ok := montyToJSONValue(raw)
+	if !ok {
+		return "", fmt.Errorf("run_python: %s arguments must be a dict or JSON-serializable value", MontyCallToolFunc)
+	}
+	encoded, err := json.Marshal(converted)
+	if err != nil {
+		return "", fmt.Errorf("run_python: %s arguments could not be encoded: %v", MontyCallToolFunc, err)
+	}
+	if len(encoded) == 0 || string(encoded) == "null" {
+		return "{}", nil
+	}
+	if encoded[0] != '{' {
+		return "", fmt.Errorf("run_python: %s arguments must be a dict", MontyCallToolFunc)
+	}
+	return string(encoded), nil
+}
+
+func montyToJSONValue(v any) (any, bool) {
+	switch t := v.(type) {
+	case nil, bool, string, int, int64, float64:
+		return t, true
+	case *monty.Dict:
+		if t == nil {
+			return map[string]any{}, true
+		}
+		out := make(map[string]any, len(t.Keys))
+		for i, k := range t.Keys {
+			s, ok := k.(string)
+			if !ok {
+				return nil, false
+			}
+			val, ok := montyToJSONValue(t.Values[i])
+			if !ok {
+				return nil, false
+			}
+			out[s] = val
+		}
+		return out, true
+	case []any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			val, ok := montyToJSONValue(item)
+			if !ok {
+				return nil, false
+			}
+			out[i] = val
+		}
+		return out, true
+	case monty.Tuple:
+		return montyToJSONValue([]any(t))
+	default:
+		return nil, false
+	}
+}
+
+func toMontyValue(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		keys := make([]any, 0, len(t))
+		values := make([]any, 0, len(t))
+		for k, val := range t {
+			keys = append(keys, k)
+			values = append(values, toMontyValue(val))
+		}
+		return monty.NewDict(keys, values)
+	case []any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = toMontyValue(item)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 func (b *RunPythonToolBridge) recordSubcall(rec RunPythonSubcall) {
