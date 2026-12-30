@@ -15,7 +15,7 @@ it's shaped that way.
 | `release.yml` | Release | manual `workflow_dispatch` | Build, push, and tag apps and Helm charts. Frozen to bug fixes while `release-v2.yml` replaces it |
 | `release-v2.yml` | Release v2 | `workflow_dispatch` from the App Registry only | Release path dispatched by Temporal. The `authorize-trigger` job rejects human dispatches |
 | `promote.yml` | Promote (Deprecated) | manual | Disabled (`if: false`). See [App Registry](#app-registry) |
-| `cleanup-releases.yml` | Cleanup Old Releases | manual | Prunes old tags, releases, and GHCR versions. See [CLEANUP.md](CLEANUP.md) |
+| `cleanup-releases.yml` | Cleanup Old Releases (Retired) | manual | Retired guard — no delete path; points to the App Registry Temporal archive queue. See [CLEANUP.md](CLEANUP.md) |
 | `devcontainer-bazel-cache-image.yml` | Bazel Cache Image (POC) | manual | Abandoned experiment. See [BAZEL_CACHE_IMAGE.md](BAZEL_CACHE_IMAGE.md) |
 | `nightly-coverage.yml` | Nightly Coverage | schedule (2 AM ET), manual | Runs `bazel coverage --config=ci` for unit + DB integration tests and uploads to Codecov; skips when no new commits landed on `main` since the last successful run |
 
@@ -96,8 +96,8 @@ workflow artifact, which later jobs use instead.
 
 Escape hatches for when that acquisition path breaks:
 
-- `release.yml` and `cleanup-releases.yml` have a `use_source_tools`
-  dispatch input that builds the tools from source.
+- `release.yml` has a `use_source_tools` dispatch input that builds the
+  tools from source.
 - `release-v2.yml` has no human input, so it uses the
   `RELEASE_TOOLS_FALLBACK_TO_SOURCE` variable instead. When it's `true`
   and a download fails, the job builds the tools from source inline instead

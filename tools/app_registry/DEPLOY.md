@@ -563,6 +563,98 @@ approve the run when prompted.
 
 ---
 
+## 7. Artifact archive worker credentials (worker-only)
+
+Artifact retention evaluation and approved deletion run only in
+`app-registry-worker` through Temporal workflows (`worker/archive/`,
+`worker/archivedelete/`). The API server and admin UI read plans/runs,
+preserve/unpreserve artifacts, and start the execution workflow, but never
+hold a backend delete credential (NFR-1). Do not place any credential below
+in GitHub Actions secrets, repository variables, or on the `app-registry-api`,
+`app-registry-ui`, or `app-registry-mcp` deployments.
+
+### GHCR (`ARCHIVE_GHCR_TOKEN`)
+
+1. Create or use a dedicated bot account with access to the packages to be
+   archived, and mint a static token with `delete:packages` scope (plus
+   package read access so the adapter can list versions). Do not use a GitHub
+   App installation token — installation tokens cannot delete organization
+   packages outside GitHub Actions (issue #996).
+2. Store the token in OpenBao and deliver it to `app-registry-worker` via
+   chart `secretEnv` as `ARCHIVE_GHCR_TOKEN`:
+
+   ```yaml
+   apps:
+     app-registry-worker:
+       secretEnv:
+         - name: ARCHIVE_GHCR_TOKEN
+           secretName: app-registry-archive-delete
+           key: ghcr-token
+   ```
+
+   Optionally set `ARCHIVE_GHCR_API_BASE_URL` (default
+   `https://api.github.com`) in `env:` for GitHub Enterprise. When
+   `ARCHIVE_GHCR_TOKEN` is unset the GHCR adapter is not registered and GHCR
+   candidates fail their run item with a clear configuration error.
+
+### ChartMuseum (`ARCHIVE_CHARTMUSEUM_*`)
+
+Set worker-only `ARCHIVE_CHARTMUSEUM_URL`, `ARCHIVE_CHARTMUSEUM_USER`, and
+`ARCHIVE_CHARTMUSEUM_PASS` with delete access to the ChartMuseum repository.
+If unset they fall back to the worker's existing `RELEASE_CHART_REPO_URL` /
+`RELEASE_CHART_REPO_USER` / `RELEASE_CHART_REPO_PASS`; all three must be
+present to register the ChartMuseum adapter. Deliver user/password via chart
+`secretEnv`, never literal `env:` values.
+
+### S3/CAS (existing `RELEASE_TOOLS_S3_*` credential)
+
+There are no separate `ARCHIVE_S3_*` variables. S3/CAS deletion uses the
+worker's release-tools S3 configuration (`RELEASE_TOOLS_S3_BUCKET`,
+`RELEASE_TOOLS_S3_ENDPOINT`, `RELEASE_TOOLS_S3_REGION`,
+`RELEASE_TOOLS_S3_ACCESS_KEY`, `RELEASE_TOOLS_S3_SECRET_KEY`) and requires
+`s3:DeleteObject` on that bucket. Keep this credential on the worker only.
+The adapter checks `artifact_version_blob` and
+`firmware_provenance.storage_key` references before deleting and skips shared
+blobs, so it never removes a blob still used by another artifact (FR-8).
+
+### Retention policy and daily schedule
+
+Set these on the worker deployment (not the server/UI):
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `ARCHIVE_LOOKBACK_WEEKS` | `12` | Retention evaluation lookback in weeks. |
+| `ARCHIVE_NON_LATEST_GRACE_DAYS` | `7` | Grace window for superseded patches on non-latest minor lines. |
+| `ARCHIVE_LATEST_GRACE_DAYS` | `14` | Grace window for superseded patches on the latest minor line. |
+| `ARCHIVE_EXCLUDED_KINDS` | *(unset)* | Comma-separated artifact kinds excluded from evaluation. |
+| `ARCHIVE_EXCLUDED_APPS` | *(unset)* | Comma-separated app/chart IDs or full names excluded from evaluation. |
+| `ARCHIVE_EVALUATION_INTERVAL` | `24h` | Go duration for the daily schedule; invalid values fail worker startup. |
+
+On startup the worker idempotently upserts Temporal schedule
+`app-registry-archive-evaluation` (`UpsertSchedule`, overlap policy `SKIP`)
+with the retention config embedded in its input and the shared
+`app-registry-writeback` task queue. Scheduled runs only load a snapshot,
+evaluate policy, and accumulate candidate plans — they never delete backing
+storage (FR-9). Manual/backfill evaluation runs use the same
+`ArchiveEvaluationWorkflow` with a non-schedule trigger and optional
+historical evaluation time. Approved deletions are started from the admin
+Archive Queue (`/archive-queue`, `app-registry-admin` gated) via
+`ExecuteArchivePlan`, which rejects a new request with `AlreadyExists` while
+`app-registry-archive-execution` is active (FR-15) and starts the pure
+Temporal fan-out workflow (`app-registry-archive-resource-*` children) on the
+same task queue. Restart the worker after changing retention or schedule
+settings.
+
+### Legacy `cleanup-releases.yml` CI workflow
+
+`.github/workflows/cleanup-releases.yml` is retired: it has no delete path,
+no repository-write permissions, and only prints a pointer to the Temporal
+archive queue and the admin Archive Queue. Do not re-add CI-driven
+`cleanup-releases` deletion; the `release_helper_go cleanup-releases` command
+remains available for manual/offline operations only.
+
+---
+
 ## Not settled yet
 
 - **`allowed_principals`** — ARCHITECTURE.md describes a per-environment
