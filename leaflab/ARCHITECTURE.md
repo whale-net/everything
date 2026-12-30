@@ -178,6 +178,8 @@ All three `*_history` tables are SCD-2 using the uniform `valid_from` / `valid_t
 
 - **`sensor_reading.valid` is always `true` today** but reserved for future anomaly marking (e.g. I2C failure rows, out-of-range flags). Rows are always inserted so gaps in the time series are explicit rather than invisible.
 
+- **Config versions are time-based.** A board rejects a version at or below the one it saved, which the server cannot read, so versions are Unix milliseconds and a `stale_version` answer is re-issued with a higher one (`MQTT.md` "Config versions").
+
 - **`device_config` is the board-state history.** Each accepted config version represents a "validity window" for the board's running configuration. The view `v_board_state_history` flattens this into a SCD-2-shaped representation (`valid_from` / `valid_to`) using a window function.
 
 ---

@@ -28,6 +28,8 @@ from friendly_computing_machine.src.friendly_computing_machine.models.base impor
 from friendly_computing_machine.src.friendly_computing_machine.models.ping import (
     PingGroup,
     PingQueue,
+    PingQueueDecline,
+    PingQueueLateInterest,
     PingQueueMention,
     PingQueueSignup,
     PingQueueTag,
@@ -57,6 +59,8 @@ def db(monkeypatch):
         tables=[
             PingGroup.__table__,
             PingQueue.__table__,
+            PingQueueDecline.__table__,
+            PingQueueLateInterest.__table__,
             PingQueueSignup.__table__,
             PingQueueTag.__table__,
             PingQueueMention.__table__,
@@ -277,3 +281,54 @@ def test_tick_preserves_repinged_at_and_close_reason(db, reason):
         assert snap.queue.closed_at == closed_at.replace(tzinfo=None)
         assert snap.queue.repinged_at == reping_time.replace(tzinfo=None)
         assert snap.queue.repinged_by_slack_user_id == CREATOR
+
+
+def test_tick_pings_due_eta_signup_once_even_after_queue_closes(db):
+    queue = _open_posted(minutes=10)
+    eta_at = NOW + datetime.timedelta(minutes=20)
+    outcome, _, _ = join_queue_atomic(
+        queue.id,
+        TEAM,
+        "U_LATE",
+        NOW,
+        eta_at=eta_at,
+        eta_note="Finishing dinner",
+    )
+    assert outcome == JoinOutcome.JOINED
+
+    client = Mock()
+    # Before ETA: no ping.
+    tick_ping_queues(client, NOW + datetime.timedelta(minutes=10))
+    client.chat_postMessage.assert_not_called()
+
+    # At ETA (even though queue expired 10m ago): pings exactly once with note.
+    tick_ping_queues(client, eta_at)
+    client.chat_postMessage.assert_called_once()
+    post_kwargs = client.chat_postMessage.call_args.kwargs
+    assert post_kwargs["channel"] == CHANNEL
+    assert post_kwargs["thread_ts"] == "111.222"
+    assert "<@U_LATE>" in post_kwargs["text"]
+    assert "Finishing dinner" in post_kwargs["text"]
+
+    # Subsequent tick does not double-ping.
+    tick_ping_queues(client, eta_at + datetime.timedelta(minutes=5))
+    client.chat_postMessage.assert_called_once()
+
+    with Session(db) as session:
+        signup = session.exec(select(PingQueueSignup)).one()
+        assert signup.eta_pinged_at == eta_at.replace(tzinfo=None)
+
+
+def test_tick_skips_eta_ping_for_withdrawn_signup(db):
+    queue = _open_posted(minutes=10)
+    eta_at = NOW + datetime.timedelta(minutes=20)
+    outcome, _, _ = join_queue_atomic(
+        queue.id, TEAM, "U_LATE", NOW, eta_at=eta_at, eta_note="Brb"
+    )
+    assert outcome == JoinOutcome.JOINED
+    w_outcome, _, _ = withdraw_queue(queue.id, TEAM, "U_LATE", NOW + datetime.timedelta(minutes=2))
+    assert w_outcome == WithdrawOutcome.WITHDRAWN
+
+    client = Mock()
+    tick_ping_queues(client, eta_at + datetime.timedelta(minutes=1))
+    client.chat_postMessage.assert_not_called()

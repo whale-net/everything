@@ -43,16 +43,28 @@ func TestListAgentDefinitionScopes_DistinctSortedExcludingNull(t *testing.T) {
 
 	resp, err := client.ListAgentDefinitionScopes(ctx, &pb.ListAgentDefinitionScopesRequest{})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"audience_score_system", "manmanv2"}, resp.GetScopes())
+	assert.Equal(t, []string{"audience_score_system", "manmanv2", "whagent_net"}, resp.GetScopes())
 }
 
-// TestListAgentDefinitionScopes_NoScopedDefinitions_ReturnsEmpty proves an
-// empty deployment returns an empty (not error) list.
-func TestListAgentDefinitionScopes_NoScopedDefinitions_ReturnsEmpty(t *testing.T) {
+// TestListAgentDefinitionScopes_NoScopedDefinitions_ReturnsFrameworkScope
+// proves an empty deployment still offers the reserved framework scope.
+func TestListAgentDefinitionScopes_NoScopedDefinitions_ReturnsFrameworkScope(t *testing.T) {
 	ctx := context.Background()
 	client, _ := newTestServer(t)
 
 	resp, err := client.ListAgentDefinitionScopes(ctx, &pb.ListAgentDefinitionScopesRequest{})
 	require.NoError(t, err)
-	assert.Empty(t, resp.GetScopes())
+	assert.Equal(t, []string{"whagent_net"}, resp.GetScopes())
+}
+
+// An agent definition already using the reserved scope must not duplicate it.
+func TestListAgentDefinitionScopes_FrameworkScopeListedOnce(t *testing.T) {
+	ctx := context.Background()
+	client, store := newTestServer(t)
+
+	upsertScopedAgentDefinition(t, ctx, store, "agent-framework", strPtr2("whagent_net"))
+
+	resp, err := client.ListAgentDefinitionScopes(ctx, &pb.ListAgentDefinitionScopesRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"whagent_net"}, resp.GetScopes())
 }

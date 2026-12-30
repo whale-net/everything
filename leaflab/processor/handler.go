@@ -10,6 +10,7 @@ import (
 	firmwarepb "github.com/whale-net/everything/firmware/proto"
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	"github.com/whale-net/everything/leaflab/configcompose"
+	"github.com/whale-net/everything/leaflab/desiredstate"
 	"github.com/whale-net/everything/libs/go/rmq"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -68,6 +69,11 @@ type SensorRepository interface {
 
 	// ListOpenChanges and ListHoldStates are configcompose.Compose's other
 	// two inputs.
+	// StaleRejections and InsertReissuedConfig back the recovery from a
+	// stale_version answer (stale_version.go).
+	StaleRejections(ctx context.Context, boardID, rejected int64, window time.Duration) (count int, newest bool, err error)
+	InsertReissuedConfig(ctx context.Context, boardID, rejected, floor int64, configJSON []byte) (version int64, err error)
+
 	ListOpenChanges(ctx context.Context, boardID int64) ([]configcompose.DesiredChange, error)
 	ListHoldStates(ctx context.Context, boardID int64) (map[int64]configcompose.HoldState, error)
 	GetLatestSentConfig(ctx context.Context, boardID int64) (*SentConfig, error)
@@ -413,6 +419,9 @@ func (h *MessageHandler) handleConfigAck(ctx context.Context, deviceID string, b
 			"device_id", deviceID,
 			"version", ack.AppliedVersion,
 			"reason", ack.Reason)
+		if ack.Reason == desiredstate.StaleVersion {
+			return h.reissueStaleConfig(ctx, deviceID, boardID, int64(ack.AppliedVersion))
+		}
 	}
 	return nil
 }

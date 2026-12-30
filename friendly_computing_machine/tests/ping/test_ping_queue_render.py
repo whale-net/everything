@@ -9,12 +9,17 @@ from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue
 from friendly_computing_machine.src.friendly_computing_machine.models.ping import (
     PingGroup,
     PingQueue,
+    PingQueueDecline,
+    PingQueueLateInterest,
     PingQueueMention,
     PingQueueSignup,
 )
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_render import (
     PING_QUEUE_CLOSE_ACTION,
+    PING_QUEUE_DECLINE_ACTION,
     PING_QUEUE_JOIN_ACTION,
+    PING_QUEUE_JOIN_OPTION_ACTION,
+    PING_QUEUE_LATE_INTEREST_ACTION,
     PING_QUEUE_LEAVE_ACTION,
     PING_QUEUE_REPING_ACTION,
     render_full_thread_message,
@@ -245,6 +250,8 @@ def test_open_actions_have_join_primary_leave_and_close():
     buttons = _action_buttons(blocks)
     assert [b["action_id"] for b in buttons] == [
         PING_QUEUE_JOIN_ACTION,
+        PING_QUEUE_JOIN_OPTION_ACTION,
+        PING_QUEUE_DECLINE_ACTION,
         PING_QUEUE_LEAVE_ACTION,
         PING_QUEUE_CLOSE_ACTION,
     ]
@@ -262,7 +269,11 @@ def test_full_before_expiry_shows_leave_and_reping():
         signups=[_signup("U_BOB", 1)],
     )
     blocks = render_queue_blocks(snap, NOW + datetime.timedelta(minutes=3))
-    assert _action_ids(blocks) == [PING_QUEUE_LEAVE_ACTION, PING_QUEUE_REPING_ACTION]
+    assert _action_ids(blocks) == [
+        PING_QUEUE_LEAVE_ACTION,
+        PING_QUEUE_REPING_ACTION,
+        PING_QUEUE_LATE_INTEREST_ACTION,
+    ]
     assert "Full — queue closed" in _texts(blocks)
 
 
@@ -278,7 +289,10 @@ def test_full_after_expiry_omits_leave_but_keeps_reping():
         signups=[_signup("U_BOB", 1)],
     )
     blocks = render_queue_blocks(snap, close_at)
-    assert _action_ids(blocks) == [PING_QUEUE_REPING_ACTION]
+    assert _action_ids(blocks) == [
+        PING_QUEUE_REPING_ACTION,
+        PING_QUEUE_LATE_INTEREST_ACTION,
+    ]
 
 
 def test_closed_before_reping_shows_reping_only_with_signups():
@@ -292,7 +306,10 @@ def test_closed_before_reping_shows_reping_only_with_signups():
     )
     blocks = render_queue_blocks(closed_with_signup, NOW)
     assert "Queue Closed" in _texts(blocks)
-    assert _action_ids(blocks) == [PING_QUEUE_REPING_ACTION]
+    assert _action_ids(blocks) == [
+        PING_QUEUE_REPING_ACTION,
+        PING_QUEUE_LATE_INTEREST_ACTION,
+    ]
 
     closed_empty = PingQueueSnapshot(
         queue=_queue(
@@ -302,7 +319,9 @@ def test_closed_before_reping_shows_reping_only_with_signups():
         ),
         signups=[],
     )
-    assert _action_ids(render_queue_blocks(closed_empty, NOW)) == []
+    assert _action_ids(render_queue_blocks(closed_empty, NOW)) == [
+        PING_QUEUE_LATE_INTEREST_ACTION
+    ]
 
 
 def test_closed_after_reping_omits_button_and_shows_context_note():
@@ -380,3 +399,50 @@ def test_spots_counter_shows_full_suffix_at_capacity():
     )
     blocks_text = _texts(render_queue_blocks(snap, NOW + datetime.timedelta(minutes=3)))
     assert "`2 / 2` (full)" in blocks_text
+
+
+def test_late_interest_rendered_as_non_blocking_section():
+    snap = PingQueueSnapshot(
+        queue=_queue(
+            NOW + datetime.timedelta(minutes=10),
+            closed_at=NOW + datetime.timedelta(minutes=3),
+            close_reason="expired",
+        ),
+        signups=[_signup("U_BOB", 1)],
+        late_interests=[
+            PingQueueLateInterest(
+                id=1,
+                queue_id=7,
+                slack_team_id="T_PING",
+                slack_user_id="U_LATE",
+                created_at=NOW + datetime.timedelta(minutes=5),
+            )
+        ],
+    )
+    blocks_text = _texts(render_queue_blocks(snap, NOW + datetime.timedelta(minutes=6)))
+    fallback_text = render_queue_text(snap, NOW + datetime.timedelta(minutes=6))
+    assert "Late interest" in blocks_text
+    assert "non-blocking" in blocks_text
+    assert "<@U_LATE>" in blocks_text
+    assert "Late interest: <@U_LATE>" in fallback_text
+
+
+def test_declines_rendered_as_non_blocking_section():
+    snap = PingQueueSnapshot(
+        queue=_queue(NOW + datetime.timedelta(minutes=10)),
+        signups=[_signup("U_BOB", 1)],
+        declines=[
+            PingQueueDecline(
+                id=1,
+                queue_id=7,
+                slack_team_id="T_PING",
+                slack_user_id="U_NO",
+                created_at=NOW + datetime.timedelta(minutes=1),
+            )
+        ],
+    )
+    blocks_text = _texts(render_queue_blocks(snap, NOW + datetime.timedelta(minutes=2)))
+    fallback_text = render_queue_text(snap, NOW + datetime.timedelta(minutes=2))
+    assert "Can't make it" in blocks_text
+    assert "<@U_NO>" in blocks_text
+    assert "Can't make it: <@U_NO>" in fallback_text

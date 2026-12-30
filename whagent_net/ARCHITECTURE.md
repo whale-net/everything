@@ -762,6 +762,16 @@ with a manually-pasted token — same `subject` shape for every rule
 above — just acquired through a scoped grant instead of an
 impersonation exchange.
 
+**Definition calls use a reserved framework scope.** Model definitions, and
+agents that are unscoped or do not exist yet, have no scope to derive a
+grant from. On the browser/OAuth2 path their dispatch
+(`resolveFrameworkGrantToken`) always acquires the operator's grant for
+`grantkey.FrameworkScope` (`whagent_net`), never the target agent's. A
+missing, revoked, needs-reauth or unconfigured grant fails the call and
+writes nothing. `ListAgentDefinitionScopes` always includes this scope, so
+the grants page offers it. The manual-token path forwards the caller's own
+token.
+
 **One-time per-scope consent (FR2/FR3/FR5/FR6, issue #2428).** The
 token a `TokenSource` call above resolves only exists once the operator
 has completed a one-time, per-scope browser consent:
