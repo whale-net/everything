@@ -141,6 +141,9 @@ def test_tick_ping_queues_resolves_per_team_and_skips_inactive(monkeypatch, capl
         ping_queue_activity, "list_open_queues", lambda session=None: [q_active, q_inactive]
     )
     monkeypatch.setattr(
+        ping_queue_activity, "list_due_eta_signups", lambda now, session=None: []
+    )
+    monkeypatch.setattr(
         ping_queue_activity,
         "get_queue_snapshot",
         lambda qid, session=None: snapshots[qid],

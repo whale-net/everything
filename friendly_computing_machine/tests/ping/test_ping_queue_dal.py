@@ -28,6 +28,8 @@ from friendly_computing_machine.src.friendly_computing_machine.models.base impor
 from friendly_computing_machine.src.friendly_computing_machine.models.ping import (
     PingGroup,
     PingQueue,
+    PingQueueDecline,
+    PingQueueLateInterest,
     PingQueueMention,
     PingQueueSignup,
     PingQueueTag,
@@ -54,6 +56,8 @@ def session():
         tables=[
             PingGroup.__table__,
             PingQueue.__table__,
+            PingQueueDecline.__table__,
+            PingQueueLateInterest.__table__,
             PingQueueSignup.__table__,
             PingQueueTag.__table__,
             PingQueueMention.__table__,
@@ -390,3 +394,8 @@ def test_find_recent_group_pings_respects_window_team_and_latest_tag(session):
     assert recent[0].ping_group_id == g1.id
     assert recent[0].group_name == "deadlock"
     assert recent[0].tagged_by_slack_user_id == "U_RECENT"
+    assert recent[0].queue_id == q_recent.id
+    assert recent[0].slack_channel_id == CHANNEL
+    assert recent[0].closed_at is None
+    assert recent[0].joined_count == 0
+    assert recent[0].unreached_count == 0
