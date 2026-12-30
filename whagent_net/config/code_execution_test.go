@@ -11,23 +11,25 @@ func codeExecutionAgentYAML(extra string) []byte {
 	return []byte("agents:\n  - agent_id: coder\n    model: test-model\n    tools: none\n" + extra)
 }
 
-func TestParse_CodeExecution_OffWhenUnset(t *testing.T) {
+func TestParse_CodeExecution_NilWhenUnset(t *testing.T) {
 	_, agents, err := Parse(codeExecutionAgentYAML(""))
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
-	assert.False(t, agents[0].CodeExecution)
+	assert.Nil(t, agents[0].CodeExecution)
 }
 
 func TestParse_CodeExecution_DecodesTrueAndFalse(t *testing.T) {
 	_, agents, err := Parse(codeExecutionAgentYAML("    code_execution: true\n"))
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
-	assert.True(t, agents[0].CodeExecution)
+	require.NotNil(t, agents[0].CodeExecution)
+	assert.True(t, *agents[0].CodeExecution)
 
 	_, agents, err = Parse(codeExecutionAgentYAML("    code_execution: false\n"))
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
-	assert.False(t, agents[0].CodeExecution)
+	require.NotNil(t, agents[0].CodeExecution)
+	assert.False(t, *agents[0].CodeExecution)
 }
 
 func TestParse_CodeExecution_NonBoolRejected(t *testing.T) {

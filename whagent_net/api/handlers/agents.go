@@ -204,6 +204,9 @@ func (s *SessionServer) validateAgentDefinition(ctx context.Context, req *pb.Upd
 
 		CodeExecution: req.GetCodeExecution(),
 	}
+	if create && req.CodeExecution == nil {
+		def.CodeExecution = true
+	}
 	if req.ToolResultOffloadMode != nil {
 		switch m := session.ToolResultOffloadMode(req.GetToolResultOffloadMode()); m {
 		case session.ToolResultOffloadModeOff, session.ToolResultOffloadModeThreshold, session.ToolResultOffloadModeAlways:

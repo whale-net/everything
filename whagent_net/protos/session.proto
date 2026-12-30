@@ -642,7 +642,7 @@ message CreateAgentRequest {
   bool web_search = 13;
   // 1..5; unset means 1.
   optional int32 web_search_max_searches = 14;
-  // Unset means false.
+  // Unset means true (opt out explicitly with false).
   optional bool code_execution = 15;
   // "off", "threshold" or "always"; unset means "threshold".
   optional string tool_result_offload_mode = 16;

@@ -535,8 +535,12 @@ workflow history (see [Activity payload discipline](#activity-payload-discipline
   `ToolResultArtifactRef`. When `WHAGENT_S3_BUCKET` is unset, offloading
   degrades gracefully to inline results.
 - **Built-in `run_python` tool and Monty `OsCall` flow.** When an agent
-  definition sets `code_execution: true` (migration
-  `027_agent_definition_code_execution`), `SessionWorkflow` exposes the
+  definition has `code_execution: true` (default on as of migration
+  `028_agent_definition_code_execution_default_true`, which superseded
+  migration `027`'s `false` default; set `false` to opt out),
+  `SessionWorkflow` exposes the reserved `run_python` tool
+  (`whagent_net/worker/tools/run_python.go`, instructing callers to use
+  `pathlib.Path` because built-in `open()` is rejected by `VirtualFS`) and
   reserved `run_python` tool (`whagent_net/worker/tools/run_python.go`) and
   routes its calls to `ActivityRunPython` (`whagent_net/worker/run_python.go`)
   behind the `session-workflow-code-execution` `workflow.GetVersion` gate —
@@ -1100,9 +1104,9 @@ outside 1..5 is `INVALID_ARGUMENT`.
 
 `code_execution` and `tool_result_offload_mode` are the exception to full
 replacement: an update that omits them keeps the current row's values, read
-under the same row lock. A create that omits them gets `false` /
-`threshold`. A set mode other than `off`, `threshold` or `always` is
-`INVALID_ARGUMENT`. Every definition read returns both.
+under the same row lock. A create that omits them gets `true` (opt out
+explicitly with `false`) / `threshold`. A set mode other than `off`,
+`threshold` or `always` is `INVALID_ARGUMENT`. Every definition read returns both.
 
 `SessionService.ListModelDefinitions` returns non-retired `model_definition`
 rows ordered by model then id, open to any authenticated caller; it feeds the

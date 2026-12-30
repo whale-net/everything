@@ -39,17 +39,21 @@ func Run(ctx context.Context, q session.Querier, modelDefs []config.ModelDefinit
 
 	created := 0
 	for _, a := range agents {
+		codeExecution := true
+		if a.CodeExecution != nil {
+			codeExecution = *a.CodeExecution
+		}
 		def := &session.AgentDefinition{
-			AgentID:           a.AgentID,
-			Scope:             a.Scope,
-			MaxTurns:          a.MaxTurns,
-			MaxCostUSD:        a.MaxCostUSD,
-			MaxToolIterations: a.MaxToolIterations,
+			AgentID:               a.AgentID,
+			Scope:                 a.Scope,
+			MaxTurns:              a.MaxTurns,
+			MaxCostUSD:            a.MaxCostUSD,
+			MaxToolIterations:     a.MaxToolIterations,
 			ToolLoadingMode:       session.ToolLoadingMode(a.ToolLoadingMode),
 			ToolResultOffloadMode: session.ToolResultOffloadMode(a.ToolResultOffloadMode),
-			ToolSet:           make([]session.ToolServerRef, 0, len(a.ToolSet)),
-			WebSearch:         a.WebSearch,
-			CodeExecution:     a.CodeExecution,
+			ToolSet:               make([]session.ToolServerRef, 0, len(a.ToolSet)),
+			WebSearch:             a.WebSearch,
+			CodeExecution:         codeExecution,
 		}
 		if a.WebSearchMaxSearches != nil {
 			def.WebSearchMaxSearches = *a.WebSearchMaxSearches
