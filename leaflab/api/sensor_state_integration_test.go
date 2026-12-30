@@ -15,9 +15,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/leaflab/apitoken"
 	"github.com/whale-net/everything/leaflab/desiredstate"
 	"github.com/whale-net/everything/libs/go/grpcauth"
 )
@@ -81,6 +86,33 @@ func TestSensorState_ListingsAndExports(t *testing.T) {
 		got[s.SensorId] = listed{s.State, s.LastHeard}
 	}
 	assert.Equal(t, want, got, "GetBoardDetail")
+
+	// A real read-only token lists the same states, and none of another
+	// owner's sensors.
+	otherID := seedLeafLabUser(t, pool, "state-other")
+	otherBoard := seedBoard(t, pool, "state-other-board")
+	openBoardOwnerHistory(t, pool, otherBoard, otherID)
+	seedSensor(t, pool, otherBoard, typeID, "not-yours")
+
+	store, err := apitoken.NewStore(ctx, pool)
+	require.NoError(t, err)
+	raw, _, err := store.MintTokensPage(ctx, "state-owner", "read-only", false)
+	require.NoError(t, err)
+	listAsToken := func(req *pb.ListSensorsRequest) (any, error) {
+		return selectiveUnaryInterceptor(nil, store)(
+			metadata.NewIncomingContext(ctx, metadata.Pairs("authorization", "Bearer "+raw)), req,
+			&grpc.UnaryServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/ListSensors"},
+			func(ctx context.Context, _ any) (any, error) { return srv.ListSensors(ctx, req) })
+	}
+	resp, err := listAsToken(&pb.ListSensorsRequest{})
+	require.NoError(t, err)
+	got = map[int64]listed{}
+	for _, s := range resp.(*pb.ListSensorsResponse).Sensors {
+		got[s.SensorId] = listed{s.State, s.LastHeard}
+	}
+	assert.Equal(t, want, got, "ListSensors with a read-only token")
+	_, err = listAsToken(&pb.ListSensorsRequest{BoardId: &otherBoard})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 
 	// Exports include the retired and inactive sensors' readings.
 	stream := &integrationExportStream{ctx: authCtx}

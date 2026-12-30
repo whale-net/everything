@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -178,8 +179,8 @@ func (s *LeafLabAPIServer) ListSensorTypes(ctx context.Context, _ *pb.ListSensor
 }
 
 // ListSensors returns the sensors visible to the caller matching the
-// optional region, board, and sensor-type filters, using the same auth path
-// as QueryReadings.
+// optional region, board, and sensor-type filters. A signed-in user sees every
+// board's sensors; a credential only those on boards its owner owns.
 func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsRequest) (*pb.ListSensorsResponse, error) {
 	if _, err := s.callerUserIDForRead(ctx); err != nil {
 		return nil, err
@@ -192,10 +193,26 @@ func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsR
 		filter.SensorType = req.SensorType
 		filter.NameQuery = req.NameQuery
 	}
+	if filter.BoardID != nil {
+		if err := s.requireOwnBoardForCredential(ctx, *filter.BoardID); err != nil {
+			return nil, err
+		}
+	}
 
 	rows, err := s.repo.ListSensors(ctx, filter)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list sensors: %v", err)
+	}
+	if isCredentialCall(ctx) {
+		boards, err := s.listBoardsForCaller(ctx)
+		if err != nil {
+			return nil, err
+		}
+		owned := make(map[int64]bool, len(boards))
+		for _, b := range boards {
+			owned[b.BoardID] = true
+		}
+		rows = slices.DeleteFunc(rows, func(r SensorSummaryRow) bool { return !owned[r.BoardID] })
 	}
 
 	sensors := make([]*pb.SensorSummary, 0, len(rows))
