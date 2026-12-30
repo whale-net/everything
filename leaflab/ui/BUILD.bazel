@@ -80,6 +80,7 @@ go_test(
         "handlers_agent_credentials_test.go",
         "handlers_apitokens_test.go",
         "handlers_auth_test.go",
+        "handlers_board_overview_sensors_test.go",
         "handlers_boards_test.go",
         "handlers_change_access_test.go",
         "handlers_chips_test.go",
