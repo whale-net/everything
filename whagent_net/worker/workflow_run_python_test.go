@@ -443,15 +443,17 @@ func TestDecodeRunPythonCallArgs(t *testing.T) {
 	id1 := uuid.New()
 	id2 := uuid.New()
 
-	code, ids, err := decodeRunPythonCallArgs(fmt.Sprintf(`{"code":"print(1)","input_artifact_ids":["%s","%s"]}`, id1, id2))
+	args, err := decodeRunPythonCallArgs(fmt.Sprintf(`{"code":"print(1)","input_artifact_ids":["%s","%s"]}`, id1, id2))
 	require.NoError(t, err)
-	assert.Equal(t, "print(1)", code)
-	assert.Equal(t, []uuid.UUID{id1, id2}, ids)
+	assert.Equal(t, "print(1)", args.Code)
+	assert.Equal(t, []uuid.UUID{id1, id2}, args.ArtifactIDs)
+	assert.Nil(t, args.ContextIDs)
 
-	code, ids, err = decodeRunPythonCallArgs(`{"code":"1+1"}`)
+	args, err = decodeRunPythonCallArgs(`{"code":"1+1"}`)
 	require.NoError(t, err)
-	assert.Equal(t, "1+1", code)
-	assert.Nil(t, ids)
+	assert.Equal(t, "1+1", args.Code)
+	assert.Nil(t, args.ArtifactIDs)
+	assert.Nil(t, args.ContextIDs)
 
 	cases := []struct {
 		name string
@@ -468,7 +470,7 @@ func TestDecodeRunPythonCallArgs(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := decodeRunPythonCallArgs(tc.raw)
+			_, err := decodeRunPythonCallArgs(tc.raw)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
 		})
