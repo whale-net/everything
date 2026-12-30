@@ -242,6 +242,7 @@ go_test(
         "retire_consent_integration_test.go",
         "sensor_change_refusal_helpers_test.go",
         "sensor_change_refusal_integration_test.go",
+        "sensor_change_submit_integration_test.go",
         "discovery_integration_test.go",
         "export_integration_test.go",
         "membership_integration_test.go",
