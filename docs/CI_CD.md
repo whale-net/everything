@@ -11,6 +11,7 @@ it's shaped that way.
 | File | Name in the Actions UI | Trigger | Purpose |
 |------|------------------------|---------|---------|
 | `ci.yml` | CI | every `pull_request`, `push` to `main` | Tests, App Registry reconcile |
+| `ci-runtime-check.yml` | CI Runtime Check | daily `schedule` (09:00 UTC), manual | Checks `main` CI runtimes against encoded standards in `tools/scripts/check_ci_runtime.py`; opens/updates a weekly issue on violations |
 | `release.yml` | Release | manual `workflow_dispatch` | Build, push, and tag apps and Helm charts. Frozen to bug fixes while `release-v2.yml` replaces it |
 | `release-v2.yml` | Release v2 | `workflow_dispatch` from the App Registry only | Release path dispatched by Temporal. The `authorize-trigger` job rejects human dispatches |
 | `promote.yml` | Promote (Deprecated) | manual | Disabled (`if: false`). See [App Registry](#app-registry) |

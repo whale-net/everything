@@ -1,0 +1,51 @@
+name: CI Runtime Check
+
+# Daily stewardship check against main-branch CI runtime standards.
+# Opens or updates one weekly GitHub issue ("CI Runtime Regressions — YYYY-Www")
+# only when at least one metric exceeds its encoded threshold in tools/scripts/check_ci_runtime.py.
+on:
+  schedule:
+    - cron: '0 9 * * *' # Daily 09:00 UTC
+  workflow_dispatch:
+    inputs:
+      lookback_hours:
+        description: 'Lookback window in hours'
+        required: false
+        default: '24'
+        type: string
+      dry_run:
+        description: 'Print report without creating or updating issues'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: ci-runtime-check
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+jobs:
+  check-ci-runtime:
+    name: Check main CI runtime regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Check main CI runtimes and update weekly issue on violation
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          LOOKBACK_HOURS: ${{ inputs.lookback_hours || '24' }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          args=(--lookback-hours "$LOOKBACK_HOURS")
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          python3 tools/scripts/check_ci_runtime.py "${args[@]}"
