@@ -876,6 +876,10 @@ def test_tag_submit_pushes_confirmation_when_group_pinged_within_hour(db, monkey
         group_id = group.id
 
     client = _client()
+    client.chat_getPermalink.return_value = {
+        "ok": True,
+        "permalink": "https://example.slack.com/archives/C_GENERAL/p111222",
+    }
     publish_queue(
         client,
         TEAM,
@@ -924,6 +928,9 @@ def test_tag_submit_pushes_confirmation_when_group_pinged_within_hour(db, monkey
     assert confirm_view["callback_id"] == queue_handlers.PING_QUEUE_RECENT_CONFIRM_CALLBACK
     text = _block_text(confirm_view["blocks"])
     assert f"<@{CREATOR}> has already pinged *deadlocker* 17 minutes ago." in text
+    assert "still open" in text
+    assert "0 joined" in text
+    assert "<https://example.slack.com/archives/C_GENERAL/p111222|View message>" in text
 
     # Confirming publishes with the original form values and clears the modal stack.
     ack_confirm = Mock()
