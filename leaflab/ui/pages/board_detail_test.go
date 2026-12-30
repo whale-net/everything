@@ -239,10 +239,9 @@ func TestBoardDetail_DeviceIDFullLengthVerbatim(t *testing.T) {
 	}
 }
 
-// TestBoardDetail_NoAutoRefreshMarkup is NFR1's guard: no hx-trigger
-// polling interval, no hx-sse:connect, across every state this page can
-// render.
-func TestBoardDetail_NoAutoRefreshMarkup(t *testing.T) {
+// TestBoardDetail_LiveRegionOnlyWhereStatusShows: the overview and edit views
+// stream updates; build history and a failed load do not. No view polls.
+func TestBoardDetail_LiveRegionOnlyWhereStatusShows(t *testing.T) {
 	sensors := []*leaflabapipb.SensorDetail{
 		{
 			SensorId:       1,
@@ -267,11 +266,12 @@ func TestBoardDetail_NoAutoRefreshMarkup(t *testing.T) {
 	for name, component := range fixtures {
 		t.Run(name, func(t *testing.T) {
 			body := renderPage(t, component)
-			if strings.Contains(body, "hx-sse:connect") {
-				t.Errorf("[%s] expected no hx-sse:connect anywhere on the board detail page (NFR1), got %q", name, body)
+			live := name != "load error" && name != string(TabHistory)
+			if strings.Contains(body, "hx-sse:connect") != live {
+				t.Errorf("[%s] hx-sse:connect present = %t, want %t: %q", name, !live, live, body)
 			}
 			if strings.Contains(body, "hx-trigger") {
-				t.Errorf("[%s] expected no hx-trigger anywhere on the board detail page (NFR1: no polling interval), got %q", name, body)
+				t.Errorf("[%s] expected no hx-trigger anywhere on the board detail page (no polling interval), got %q", name, body)
 			}
 		})
 	}

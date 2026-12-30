@@ -370,3 +370,7 @@ when a sensor change's status may have moved (`change_status`), a board's
 reported sensors differ (`sensor_report`), or a sensor is first read
 (`first_reading`). Events are best-effort hints to re-read through leaflab-api;
 they can repeat, including after a processor restart.
+
+leaflab-ui consumes them (`libs/go/htmxsse`) and pushes a re-rendered,
+form-free status region to open board pages over SSE; an 8 s heartbeat covers
+missed events and a missing broker.

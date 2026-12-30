@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -104,7 +105,7 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 // writing a response itself. A failed secondary call degrades only its section.
 func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID int64, tab pages.BoardTab) (pages.BoardPageData, bool) {
 	ctx := r.Context()
-	page := pages.BoardPageData{Tab: tab}
+	page := pages.BoardPageData{Tab: tab, HeartbeatMs: int(liveHeartbeat.Milliseconds())}
 
 	resp, err := app.api.GetBoardDetail(ctx, boardID)
 	if err != nil {
@@ -147,18 +148,7 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 				app.log().Warn("QueryReadings (board 7-day figures) failed", "board_id", boardID, "err", page.FiguresErr)
 			}
 		})
-		wg.Go(func() {
-			page.TimeZone, page.TimeLocation = app.userTimeZone(ctx)
-		})
-		wg.Go(func() {
-			changes, err := app.api.ListSensorChanges(ctx, boardID)
-			if err != nil {
-				app.log().Warn("ListSensorChanges failed", "board_id", boardID, "err", err)
-				page.ChangesErr = err
-				return
-			}
-			page.Changes = changes.GetChanges()
-		})
+		app.loadSensorChanges(ctx, &wg, &page, boardID)
 		wg.Go(func() {
 			page.Wiring, page.WiringErr = app.loadWiringHistory(ctx, resp.GetSensors())
 		})
@@ -170,6 +160,7 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 			}
 		})
 	case pages.TabEdit:
+		app.loadSensorChanges(ctx, &wg, &page, boardID)
 		// Region pickers render only for the owner.
 		if owned {
 			wg.Go(func() {
@@ -186,6 +177,22 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 	}
 	wg.Wait()
 	return page, true
+}
+
+// loadSensorChanges fetches the change list and the zone its times show in.
+func (app *App) loadSensorChanges(ctx context.Context, wg *sync.WaitGroup, page *pages.BoardPageData, boardID int64) {
+	wg.Go(func() {
+		page.TimeZone, page.TimeLocation = app.userTimeZone(ctx)
+	})
+	wg.Go(func() {
+		changes, err := app.api.ListSensorChanges(ctx, boardID)
+		if err != nil {
+			app.log().Warn("ListSensorChanges failed", "board_id", boardID, "err", err)
+			page.ChangesErr = err
+			return
+		}
+		page.Changes = changes.GetChanges()
+	})
 }
 
 // handleRenameBoard is FR3's write path, routed at

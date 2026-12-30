@@ -31,6 +31,7 @@ import (
 	"github.com/whale-net/everything/libs/go/grpcauth"
 	"github.com/whale-net/everything/libs/go/grpcauth/grantflow"
 	"github.com/whale-net/everything/libs/go/htmxauth"
+	"github.com/whale-net/everything/libs/go/htmxsse"
 	"github.com/whale-net/everything/libs/go/logging"
 )
 
@@ -81,6 +82,10 @@ type Config struct {
 	// /token, /register, and discovery endpoints backed by Postgres.
 	MCPPublicURL string
 	UIPublicURL  string
+
+	// RabbitMQURL is the broker board events arrive on (optional). Unset,
+	// open board pages update on the heartbeat only.
+	RabbitMQURL string
 }
 
 // LoadConfig loads configuration from environment variables.
@@ -106,6 +111,7 @@ func LoadConfig() *Config {
 		GrantEncryptionKey: getEnv(grantflow.EnvEncryptionKey, ""),
 		MCPPublicURL:       strings.TrimRight(getEnv("MCP_PUBLIC_URL", ""), "/"),
 		UIPublicURL:        strings.TrimRight(getEnv("UI_PUBLIC_URL", ""), "/"),
+		RabbitMQURL:        getEnv("RABBITMQ_URL", ""),
 	}
 }
 
@@ -155,6 +161,12 @@ type App struct {
 	// grantsUnavailable is set under OIDC when there is no separate login
 	// client for agent and export grants.
 	grantsUnavailable bool
+	// liveHub fans board events out to open board pages.
+	liveHub *htmxsse.Hub
+	// streamsDone ends open event streams so shutdown does not wait on them.
+	streamsDone <-chan struct{}
+	// liveClose releases the broker connection.
+	liveClose func() error
 	// exportClientOverride and exportAudit allow unit tests to inject fakes
 	// for GET /api/v1/export without a live gRPC server or Postgres pool.
 	exportClientOverride exportReadingsClient
@@ -311,7 +323,11 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 		return nil, fmt.Errorf("failed to initialize leaflab-api gRPC client: %w", err)
 	}
 
+	liveHub, liveClose := newBoardEventsHub(config.RabbitMQURL, logger)
+
 	return &App{
+		liveHub:           liveHub,
+		liveClose:         liveClose,
 		config:            config,
 		grantsUnavailable: grantsUnavailable,
 		auth:              authClient,
@@ -340,6 +356,14 @@ func (app *App) log() *slog.Logger {
 
 // Close cleans up application resources.
 func (app *App) Close() error {
+	if app.liveHub != nil {
+		app.liveHub.Close() //nolint:errcheck
+	}
+	if app.liveClose != nil {
+		if err := app.liveClose(); err != nil {
+			app.log().Warn("closing board events broker connection", "err", err)
+		}
+	}
 	if app.pool != nil {
 		app.pool.Close()
 	}
@@ -387,6 +411,9 @@ func main() {
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
+	streams, endStreams := context.WithCancel(context.Background())
+	app.streamsDone = streams.Done()
+	server.RegisterOnShutdown(endStreams)
 
 	// Graceful shutdown: stop accepting new connections and drain
 	// in-flight requests on SIGTERM/SIGINT instead of dropping them.
@@ -428,6 +455,9 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/boards", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoards)))
 	// handleBoardDetail (#1503: FR6, FR7) -- every sensor on one board.
 	mux.HandleFunc("/boards/{board_id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoardDetail)))
+	// The event stream skips WithAccessToken: a stream cannot take a redirect,
+	// so the token is re-acquired on each delivery.
+	mux.HandleFunc("GET /boards/{board_id}/events", app.auth.RequireAuthFunc(app.handleBoardEvents))
 	mux.HandleFunc("GET /boards/{board_id}/dashboard", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoardDashboard)))
 	// handleRenameBoard (#1767: FR3) -- owner-only inline board rename,
 	// re-renders the "#board-header" fragment via HTMX.

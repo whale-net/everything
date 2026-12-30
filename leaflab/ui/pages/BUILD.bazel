@@ -12,6 +12,7 @@ templ_library(
         "//leaflab/api/proto:leaflabapipb",
         "//leaflab/ui/components",
         "//libs/go/htmxauth",
+        "//libs/go/htmxsse/liveindicator",
         "//libs/go/htmxui",
         "@org_golang_google_protobuf//types/known/timestamppb",
     ],
