@@ -305,6 +305,36 @@ http_archive(
     urls = ["https://get.helm.sh/helm-v{}-linux-arm64.tar.gz".format(HELM_VERSION)],
 )
 
+# ── Monty sandbox runtime (per-arch) ──────────────────────────────────────────
+# Statically linked `monty` CLI binary from pydantic-monty-runtime's musllinux
+# wheels (works on distroless/static with no libc dependency). Opted into by
+# release_app images via `additional_tars = ["//tools/monty:monty_tar"]`.
+#
+# Pinned to 1.4.0 — newest release whose MIN_SUPPORTED_PROTOCOL_VERSION (5)
+# still accepts libs/go/monty's ProtocolVersion (5). 1.5.0 bumped the minimum
+# to 7; upgrade only in lockstep with re-vendoring libs/go/monty/protos.
+MONTY_VERSION = "1.4.0"
+
+http_archive(
+    name = "monty_linux_amd64",
+    build_file_content = """exports_files(["monty"])""",
+    patch_cmds = ["chmod 0755 monty"],
+    sha256 = "af1f5d41c32207a2ecd9a9c4277290911c6e5f37299588097c7ff83240bb665c",
+    strip_prefix = "pydantic_monty_runtime-{}.data/scripts".format(MONTY_VERSION),
+    type = "zip",
+    urls = ["https://files.pythonhosted.org/packages/50/c4/fc238425268af5ca9642d5ae997cb1101c95b87e7876ceabf8275b42a1d3/pydantic_monty_runtime-{}-py3-none-musllinux_1_1_x86_64.whl".format(MONTY_VERSION)],
+)
+
+http_archive(
+    name = "monty_linux_arm64",
+    build_file_content = """exports_files(["monty"])""",
+    patch_cmds = ["chmod 0755 monty"],
+    sha256 = "ae4e68d623b9038f8a41baa95e06e8d32402ad972120b068d14c336bb924eb03",
+    strip_prefix = "pydantic_monty_runtime-{}.data/scripts".format(MONTY_VERSION),
+    type = "zip",
+    urls = ["https://files.pythonhosted.org/packages/80/85/317a61daca57f3211d53f868977dbd1d491e0212082f0e79cd6df50137de/pydantic_monty_runtime-{}-py3-none-musllinux_1_1_aarch64.whl".format(MONTY_VERSION)],
+)
+
 # Pycross setup for cross-platform Python dependency management
 # Create environments for different platforms
 environments = use_extension("@rules_pycross//pycross/extensions:environments.bzl", "environments")

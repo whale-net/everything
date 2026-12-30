@@ -174,4 +174,5 @@ release_app(
     domain = "whagent-net",
     description = "whagent-net Temporal worker (SessionWorkflow)",
     app_type = "worker",
+    additional_tars = ["//tools/monty:monty_tar"],
 )

@@ -1,0 +1,30 @@
+"""Monty Python sandbox runtime binary, packaged for opt-in inclusion in a
+release_app image's `additional_tars`.
+
+Usage in your image:
+    release_app(
+        name = "my_app",
+        binary_name = ":my_binary",
+        language = "go",
+        domain = "whagent-net",
+        additional_tars = ["//tools/monty:monty_tar"],
+    )
+
+The statically linked `monty` executable (from pydantic-monty-runtime's
+musllinux wheels) will be available at /usr/local/bin/monty in the container.
+"""
+
+load("@rules_pkg//:pkg.bzl", "pkg_tar")
+
+# Select the right architecture's fetched binary (MODULE.bazel's
+# monty_linux_amd64/monty_linux_arm64) per target platform.
+pkg_tar(
+    name = "monty_tar",
+    srcs = select({
+        "@platforms//cpu:x86_64": ["@monty_linux_amd64//:monty"],
+        "@platforms//cpu:arm64": ["@monty_linux_arm64//:monty"],
+    }),
+    mode = "0755",
+    package_dir = "/usr/local/bin",
+    visibility = ["//visibility:public"],
+)
