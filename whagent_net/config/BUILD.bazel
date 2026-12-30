@@ -21,6 +21,7 @@ go_library(
 go_test(
     name = "config_test",
     srcs = [
+        "code_execution_test.go",
         "config_test.go",
         "web_search_test.go",
     ],

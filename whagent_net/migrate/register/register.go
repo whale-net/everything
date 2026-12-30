@@ -49,6 +49,7 @@ func Run(ctx context.Context, q session.Querier, modelDefs []config.ModelDefinit
 			ToolResultOffloadMode: session.ToolResultOffloadMode(a.ToolResultOffloadMode),
 			ToolSet:           make([]session.ToolServerRef, 0, len(a.ToolSet)),
 			WebSearch:         a.WebSearch,
+			CodeExecution:     a.CodeExecution,
 		}
 		if a.WebSearchMaxSearches != nil {
 			def.WebSearchMaxSearches = *a.WebSearchMaxSearches
