@@ -232,7 +232,7 @@ type artifactRepo struct{ ex dbtx }
 const artifactSelectBase = `
 	SELECT a.artifact_id, a.kind, a.app_id, a.chart_id, a.repository, a.version, a.digest, a.build_id, a.published_at,
 	       a.state, a.provenance, a.version_source, a.state_changed_at, a.fail_reason,
-	       a.archived_at, a.archive_fail_reason,
+	       (to_jsonb(a)->>'archived_at')::timestamptz, COALESCE(to_jsonb(a)->>'archive_fail_reason', ''),
 	       a.manifest_id, COALESCE(app_release_fallback.deploy_unit, app.deploy_unit), chart.deploy_unit
 	FROM artifact a
 	LEFT JOIN v_current_app app ON a.app_id = app.app_id
