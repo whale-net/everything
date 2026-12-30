@@ -80,6 +80,37 @@ The existing schedule's `State` (paused/note/limited-actions) is left
 untouched by the update -- a caller who paused a schedule by hand won't
 have it silently resumed by an unrelated `UpsertSchedule` call.
 
+## Child-Workflow Fan-Out
+
+`FanOutChildWorkflows(ctx, opts, items)` launches one deterministic child
+workflow per `ChildWorkflowFanOutItem` from inside a parent workflow. Child
+IDs are `<WorkflowIDPrefix>-<Key>` (or just one of them when the other is
+empty), every child uses `WorkflowIDReusePolicy` (defaulting to
+`REJECT_DUPLICATE` for at-most-once execution), and at most `MaxConcurrency`
+children run before the next batch starts. It returns one outcome per item in
+input order, including partial failures: launch/execution errors go in
+`Err`, duplicate starts in `AlreadyStarted`, and successful results in
+`Result`.
+
+```go
+temporal.FanOutChildWorkflows(ctx, temporal.ChildWorkflowFanOutOptions{
+    Workflow:         ProcessItemWorkflow,
+    WorkflowIDPrefix: "item-process",
+    MaxConcurrency:   4,
+}, items)
+```
+
+## Active-Run Checks
+
+`CheckActiveRun(ctx, describer, workflowID, runID)` queries Temporal's
+workflow description directly (Temporal is the source of truth) and returns
+an `ActiveRunStatus` with `Active` plus `ActiveRunInfo` metadata (workflow
+ID, run ID, type, task queue, status, start time) for display. A `NotFound`
+response is reported as inactive, not as an error.
+
+`CheckActiveScheduleRun(ctx, schedules, scheduleID)` does the same for a
+schedule's currently-running workflows via `ScheduleHandle.Describe`.
+
 ## Environment Variables
 
 | Variable | Default | Description |
