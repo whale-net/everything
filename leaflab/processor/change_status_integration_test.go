@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -122,4 +123,105 @@ func TestChangeStatus_Rejected(t *testing.T) {
 	require.NoError(t, b.pool.QueryRow(context.Background(),
 		`SELECT answer_reason FROM sensor_change WHERE sensor_change_id = $1`, id).Scan(&reason))
 	assert.Equal(t, "too_many_sensors", reason)
+}
+
+// reportSHT3x reports "a", "b" and the two sensors of one SHT3x, each where
+// given; a mux of 0 is the root bus.
+func (b *autoSendBoard) reportSHT3x(airAddress, airMux, dampAddress, dampMux uint32) {
+	b.t.Helper()
+	sensor := func(name string, kind firmwarepb.SensorType, chip string, address, mux uint32) *firmwarepb.SensorDescriptor {
+		d := &firmwarepb.SensorDescriptor{Name: name, Type: kind, Unit: "u", I2CAddress: address, ChipModel: chip}
+		if mux > 0 {
+			d.MuxAddress, d.MuxChannel = mux, 2
+		}
+		return d
+	}
+	b.handle("manifest", &firmwarepb.DeviceManifest{DeviceId: autoSendDevice, Sensors: []*firmwarepb.SensorDescriptor{
+		sensor("a", firmwarepb.SensorType_SENSOR_TYPE_ILLUMINANCE, "BH1750", 0x23, 0),
+		sensor("b", firmwarepb.SensorType_SENSOR_TYPE_ILLUMINANCE, "BH1750", 0x5c, 0),
+		sensor("air", firmwarepb.SensorType_SENSOR_TYPE_TEMPERATURE, "SHT3x", airAddress, airMux),
+		sensor("damp", firmwarepb.SensorType_SENSOR_TYPE_HUMIDITY, "SHT3x", dampAddress, dampMux),
+	}})
+}
+
+// submitRewire records a move of the SHT3x to 0x45, behind channel 2 of mux
+// when mux is not 0, the way leaflab-api does.
+func (b *autoSendBoard) submitRewire(mux uint32) (changeID int64) {
+	b.t.Helper()
+	ctx := context.Background()
+	var userID, air, damp int64
+	require.NoError(b.t, b.pool.QueryRow(ctx, `
+		INSERT INTO leaflab_user (oidc_sub) VALUES (gen_random_uuid()::text)
+		RETURNING leaflab_user_id`).Scan(&userID))
+	for name, id := range map[string]*int64{"air": &air, "damp": &damp} {
+		require.NoError(b.t, b.pool.QueryRow(ctx,
+			`SELECT sensor_id FROM sensor WHERE board_id = $1 AND name = $2`, b.boardID, name).Scan(id))
+	}
+	muxPath := "[]"
+	var hops []*configpb.MuxHop
+	if mux > 0 {
+		muxPath = fmt.Sprintf(`[{"muxAddress":%d,"muxChannel":2}]`, mux)
+		hops = []*configpb.MuxHop{{MuxAddress: mux, MuxChannel: 2}}
+	}
+	sensors := fmt.Sprintf(`[{"sensor_id":%d,"sensor_type":"temperature","name":"air"},
+		{"sensor_id":%d,"sensor_type":"humidity","name":"damp"}]`, air, damp)
+
+	tx, err := b.pool.Begin(ctx)
+	require.NoError(b.t, err)
+	require.NoError(b.t, tx.QueryRow(ctx, `
+		INSERT INTO sensor_change (board_id, kind, chip_type, i2c_address, mux_path, sensors, submitted_by_user_id)
+		VALUES ($1, 'rewire', 'SHT3x', 69, $2::jsonb, $3::jsonb, $4)
+		RETURNING sensor_change_id`, b.boardID, muxPath, sensors, userID).Scan(&changeID))
+	require.NoError(b.t, desiredstate.RecordSubmittedChanges(ctx, tx, b.boardID, changeID,
+		[]configcompose.DesiredChange{
+			{SensorID: &air, Field: configcompose.FieldWiring, Value: &configpb.SensorConfig{I2CAddress: 0x45, MuxPath: hops}},
+			{SensorID: &damp, Field: configcompose.FieldWiring, Value: &configpb.SensorConfig{I2CAddress: 0x45, MuxPath: hops}},
+		}))
+	require.NoError(b.t, tx.Commit(ctx))
+	return changeID
+}
+
+func TestChangeStatus_RewireNeedsEverySensorReportedAndRead(t *testing.T) {
+	b := newAutoSendBoard(t)
+	b.reportSHT3x(0x44, 0, 0x44, 0)
+	id := b.submitRewire(0x70)
+
+	for name, report := range map[string][4]uint32{
+		"old wiring":            {0x44, 0, 0x44, 0},
+		"address without mux":   {0x45, 0, 0x45, 0},
+		"only one sensor moved": {0x45, 0x70, 0x44, 0},
+	} {
+		b.reportSHT3x(report[0], report[1], report[2], report[3])
+		assert.Equal(t, sensorchange.StatusWaiting, b.changeStatus(id), name)
+	}
+
+	b.read("air")
+	b.reportSHT3x(0x45, 0x70, 0x45, 0x70)
+	assert.Equal(t, sensorchange.StatusConfiguredNoReadings, b.changeStatus(id), "read only before the report")
+
+	b.read("air")
+	assert.Equal(t, sensorchange.StatusConfiguredNoReadings, b.changeStatus(id), "one of two sensors read")
+
+	b.read("damp")
+	assert.Equal(t, sensorchange.StatusLive, b.changeStatus(id))
+}
+
+func TestChangeStatus_ReplacedChangeIsNotAdvanced(t *testing.T) {
+	b := newAutoSendBoard(t)
+	b.reportSHT3x(0x44, 0, 0x44, 0)
+	first := b.submitRewire(0)
+	second := b.submitRewire(0x70)
+
+	// The board applies the replaced wiring.
+	b.reportSHT3x(0x45, 0, 0x45, 0)
+	b.read("air")
+	b.read("damp")
+	assert.Equal(t, sensorchange.StatusWaiting, b.changeStatus(first))
+	assert.Equal(t, sensorchange.StatusWaiting, b.changeStatus(second))
+
+	b.reportSHT3x(0x45, 0x70, 0x45, 0x70)
+	b.read("air")
+	b.read("damp")
+	assert.Equal(t, sensorchange.StatusLive, b.changeStatus(second))
+	assert.Equal(t, sensorchange.StatusWaiting, b.changeStatus(first))
 }
