@@ -18,6 +18,15 @@ The processor binds to the `amq.topic` exchange with routing key `leaflab.#`.
 RabbitMQ's MQTT plugin routes MQTT topics to this exchange, converting `/` → `.`
 (e.g. `leaflab/abc/sensor/light` → `leaflab.abc.sensor.light`).
 
+### Failed messages
+
+Not configurable. A message that can never succeed (undecodable, database
+constraint violation, ack for an unrecorded config version) is attempted 5
+times, then dead-lettered to `<QUEUE_NAME>-dlq` with one error log naming the
+board. Any other failure is retried until it succeeds, backing off from 1s to
+30s. Retries wait in `rmq-retry.<QUEUE_NAME>.<ms>` queues, so the broker user
+needs configure and write permission on them.
+
 ## Database
 
 | Variable | Default | Required | Description |

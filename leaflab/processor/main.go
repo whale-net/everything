@@ -56,6 +56,7 @@ func run() error {
 		return fmt.Errorf("failed to create consumer: %w", err)
 	}
 	defer consumer.Close() //nolint:errcheck
+	consumer.SetRetryPolicy(processorRetryPolicy)
 
 	// FR9: leaflab-processor publishes its own corrective DeviceConfig
 	// pushes directly to the device's config topic, entirely within this

@@ -40,6 +40,7 @@ func (f *fakeAgentServer) UpdateAgent(_ context.Context, req *whagentpb.UpdateAg
 		ModelDefinitionId: req.ModelDefinitionId, ToolSet: req.GetToolSet(), MaxTurns: req.GetMaxTurns(),
 		MaxCostUsd: req.GetMaxCostUsd(), MaxToolIterations: req.GetMaxToolIterations(),
 		ToolLoadingMode: req.GetToolLoadingMode(), SystemPrompt: req.GetSystemPrompt(),
+		WebSearch: req.GetWebSearch(), WebSearchMaxSearches: req.GetWebSearchMaxSearches(),
 	}}, nil
 }
 
