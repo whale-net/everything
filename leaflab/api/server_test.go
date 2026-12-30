@@ -371,7 +371,7 @@ func (f *fakeRepository) GetBoardIDForDeviceID(_ context.Context, deviceID strin
 	return id, ok, nil
 }
 
-func (f *fakeRepository) InsertDeviceConfigNextVersion(_ context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64) (int64, error) {
+func (f *fakeRepository) InsertDeviceConfigNextVersion(_ context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, _ []configcompose.DesiredChange) (int64, error) {
 	f.nextVersion++
 	f.insertedConfigs = append(f.insertedConfigs, insertedConfig{boardID: boardID, configJSON: configJSON, resetSensorIDs: resetSensorIDs})
 	return f.nextVersion, nil
@@ -383,6 +383,14 @@ func (f *fakeRepository) GetLatestAcceptedConfig(_ context.Context, deviceID str
 
 func (f *fakeRepository) ListSensorInventoryForBoard(_ context.Context, boardID int64) ([]configcompose.InventorySensor, error) {
 	return f.inventory[boardID], nil
+}
+
+func (f *fakeRepository) ListOpenChanges(_ context.Context, _ int64) ([]configcompose.DesiredChange, error) {
+	return nil, nil
+}
+
+func (f *fakeRepository) ListHoldStates(_ context.Context, _ int64) (map[int64]configcompose.HoldState, error) {
+	return nil, nil
 }
 
 func (f *fakeRepository) ListBoards(_ context.Context) ([]BoardRow, error) {
