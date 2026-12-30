@@ -171,7 +171,15 @@ func (a *Activities) BuildContext(ctx context.Context, in BuildContextInput) (Bu
 	if err != nil {
 		return BuildContextResult{}, fmt.Errorf("build context: list session artifacts: %w", err)
 	}
-	guidanceBytes := len(buildArtifactGuidance(def, artifactRefs))
+	var guidanceBytes int
+	if in.ContextChainVersion >= 1 {
+		guidanceBytes = len(buildStaticArtifactGuidance(def))
+		for _, ref := range artifactRefs {
+			guidanceBytes += len(artifactReferenceEntryContent(artifactReferenceRecordPayloadFromRef(ref)))
+		}
+	} else {
+		guidanceBytes = len(buildArtifactGuidance(def, artifactRefs))
+	}
 	fixed := promptBytes + pinnedBytes + guidanceBytes
 	if def.ToolLoadingMode == session.ToolLoadingModeSearch {
 		// FR10 (issue #2673): a shared budget spanning this turn's tool
@@ -223,7 +231,11 @@ func (a *Activities) BuildContext(ctx context.Context, in BuildContextInput) (Bu
 	}
 
 	if in.ContextChainVersion >= 1 {
-		headID, err := putTurnContextRecord(ctx, a.ContextStore, in.SessionID, in.Turn, eventIDs)
+		artifactRecordIDs, err := putArtifactReferenceRecords(ctx, a.ContextStore, in.SessionID, artifactRefs)
+		if err != nil {
+			return BuildContextResult{}, fmt.Errorf("build context: %w", err)
+		}
+		headID, err := putTurnContextRecord(ctx, a.ContextStore, in.SessionID, in.Turn, eventIDs, artifactRecordIDs)
 		if err != nil {
 			return BuildContextResult{}, fmt.Errorf("build context: %w", err)
 		}
@@ -247,9 +259,10 @@ type turnContextRecordPayload struct {
 }
 
 // putTurnContextRecord stores eventIDs as an immutable turn.context record
-// and returns its ID -- the compact reference the workflow threads instead of
-// the event-ID list itself.
-func putTurnContextRecord(ctx context.Context, store session.ContextStore, sessionID uuid.UUID, turn int, eventIDs []uuid.UUID) (uuid.UUID, error) {
+// whose explicit refs link the turn's immutable artifact.reference records
+// into the session's context chain, and returns the head record's ID -- the
+// compact reference the workflow threads instead of the event-ID list itself.
+func putTurnContextRecord(ctx context.Context, store session.ContextStore, sessionID uuid.UUID, turn int, eventIDs, artifactRefIDs []uuid.UUID) (uuid.UUID, error) {
 	if store == nil {
 		return uuid.Nil, fmt.Errorf("worker: Activities.ContextStore is nil")
 	}
@@ -257,10 +270,15 @@ func putTurnContextRecord(ctx context.Context, store session.ContextStore, sessi
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("marshal turn context record: %w", err)
 	}
+	var refs []uuid.UUID
+	if len(artifactRefIDs) > 0 {
+		refs = artifactRefIDs
+	}
 	rec, err := store.PutRecord(ctx, session.PutContextRecordInput{
-		SessionID: sessionID,
-		Kind:      turnContextRecordKind,
-		Payload:   payload,
+		SessionID:      sessionID,
+		Kind:           turnContextRecordKind,
+		ExplicitRefIDs: refs,
+		Payload:        payload,
 	})
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("put turn context record: %w", err)
@@ -268,30 +286,41 @@ func putTurnContextRecord(ctx context.Context, store session.ContextStore, sessi
 	return rec.ID, nil
 }
 
+// resolveTurnContextHeadRecord expands a compact ContextHeadID back into the
+// turn.context payload and the ordered artifact-reference record IDs linked
+// by that head record's explicit refs.
+func resolveTurnContextHeadRecord(ctx context.Context, store session.ContextStore, sessionID, headID uuid.UUID) (turnContextRecordPayload, []uuid.UUID, error) {
+	if store == nil {
+		return turnContextRecordPayload{}, nil, fmt.Errorf("worker: Activities.ContextStore is nil")
+	}
+	if headID == uuid.Nil {
+		return turnContextRecordPayload{}, nil, fmt.Errorf("context head id is required")
+	}
+	chain, err := store.ResolveHeadChain(ctx, sessionID, headID, session.DefaultChainLimits())
+	if err != nil {
+		return turnContextRecordPayload{}, nil, fmt.Errorf("resolve context head %s: %w", headID, err)
+	}
+	if len(chain) == 0 {
+		return turnContextRecordPayload{}, nil, fmt.Errorf("resolve context head %s: empty chain", headID)
+	}
+	head := chain[len(chain)-1]
+	if head.Kind != turnContextRecordKind {
+		return turnContextRecordPayload{}, nil, fmt.Errorf("context record %s has kind %q, want %q", head.ID, head.Kind, turnContextRecordKind)
+	}
+	var payload turnContextRecordPayload
+	if err := json.Unmarshal(head.Payload, &payload); err != nil {
+		return turnContextRecordPayload{}, nil, fmt.Errorf("decode context record %s: %w", head.ID, err)
+	}
+	return payload, head.ExplicitRefIDs, nil
+}
+
 // resolveTurnContextHead expands a compact ContextHeadID back into the
 // ordered event-ID list via the Context API, taking the head record's
 // payload from the resolved chain.
 func resolveTurnContextHead(ctx context.Context, store session.ContextStore, sessionID, headID uuid.UUID) ([]uuid.UUID, error) {
-	if store == nil {
-		return nil, fmt.Errorf("worker: Activities.ContextStore is nil")
-	}
-	if headID == uuid.Nil {
-		return nil, fmt.Errorf("context head id is required")
-	}
-	chain, err := store.ResolveHeadChain(ctx, sessionID, headID, session.DefaultChainLimits())
+	payload, _, err := resolveTurnContextHeadRecord(ctx, store, sessionID, headID)
 	if err != nil {
-		return nil, fmt.Errorf("resolve context head %s: %w", headID, err)
-	}
-	if len(chain) == 0 {
-		return nil, fmt.Errorf("resolve context head %s: empty chain", headID)
-	}
-	head := chain[len(chain)-1]
-	if head.Kind != turnContextRecordKind {
-		return nil, fmt.Errorf("context record %s has kind %q, want %q", head.ID, head.Kind, turnContextRecordKind)
-	}
-	var payload turnContextRecordPayload
-	if err := json.Unmarshal(head.Payload, &payload); err != nil {
-		return nil, fmt.Errorf("decode context record %s: %w", head.ID, err)
+		return nil, err
 	}
 	return payload.EventIDs, nil
 }
@@ -539,12 +568,32 @@ type artifactReferenceRecordPayload struct {
 	ContentType string    `json:"content_type"`
 }
 
+func artifactReferenceRecordPayloadFromRef(ref session.ArtifactRef) artifactReferenceRecordPayload {
+	return artifactReferenceRecordPayload{
+		ArtifactID:  ref.ID,
+		VirtualPath: ref.VirtualPath,
+		SizeBytes:   ref.SizeBytes,
+		ContentType: ref.ContentType,
+	}
+}
+
+func artifactReferenceEntryContent(p artifactReferenceRecordPayload) string {
+	raw, _ := json.Marshal(p)
+	return string(raw)
+}
+
 // buildStaticArtifactGuidance renders only the offload-mode guidance from def,
 // which depends solely on the agent definition and never on the session's
 // artifact list, so the system-message prefix it feeds is stable as artifacts
 // accumulate. Returns "" when offload mode is not "always".
 func buildStaticArtifactGuidance(def session.AgentDefinition) string {
-	return ""
+	if def.ToolResultOffloadMode != session.ToolResultOffloadModeAlways {
+		return ""
+	}
+	if def.CodeExecution {
+		return "Tool result offloading is set to always: domain tool outputs are persisted as S3 session artifacts and returned as artifact references with a bounded preview instead of full inline bodies. Use run_python with input_artifact_ids to inspect or transform artifacts mounted read-only under /in/..., and write output files under /out/... to persist new session artifacts."
+	}
+	return "Tool result offloading is set to always: domain tool outputs are persisted as S3 session artifacts and returned as artifact references with a bounded preview instead of full inline bodies."
 }
 
 // putArtifactReferenceRecord stores ref as one immutable artifact.reference
@@ -552,29 +601,84 @@ func buildStaticArtifactGuidance(def session.AgentDefinition) string {
 // head, no explicit refs); callers link the returned ID into the session's
 // context chain.
 func putArtifactReferenceRecord(ctx context.Context, store session.ContextStore, sessionID uuid.UUID, ref session.ArtifactRef) (uuid.UUID, error) {
-	return uuid.Nil, fmt.Errorf("put artifact reference record: not implemented")
+	if store == nil {
+		return uuid.Nil, fmt.Errorf("worker: Activities.ContextStore is nil")
+	}
+	payload, err := json.Marshal(artifactReferenceRecordPayloadFromRef(ref))
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("marshal artifact reference record: %w", err)
+	}
+	rec, err := store.PutRecord(ctx, session.PutContextRecordInput{
+		SessionID: sessionID,
+		Kind:      artifactReferenceRecordKind,
+		Payload:   payload,
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("put artifact reference record: %w", err)
+	}
+	return rec.ID, nil
+}
+
+// putArtifactReferenceRecords stores one immutable artifact.reference record
+// per ref, in order, and returns the resulting record IDs.
+func putArtifactReferenceRecords(ctx context.Context, store session.ContextStore, sessionID uuid.UUID, refs []session.ArtifactRef) ([]uuid.UUID, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	ids := make([]uuid.UUID, 0, len(refs))
+	for _, ref := range refs {
+		id, err := putArtifactReferenceRecord(ctx, store, sessionID, ref)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 // resolveArtifactReferenceRecords expands the given artifact.reference record
 // IDs into their structured payloads in the order given, representing every
 // referenced artifact with no count ceiling.
 func resolveArtifactReferenceRecords(ctx context.Context, store session.ContextStore, sessionID uuid.UUID, ids []uuid.UUID) ([]artifactReferenceRecordPayload, error) {
-	return nil, fmt.Errorf("resolve artifact reference records: not implemented")
+	if store == nil {
+		return nil, fmt.Errorf("worker: Activities.ContextStore is nil")
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	records, err := store.GetRecordsByIDs(ctx, sessionID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("get artifact reference records: %w", err)
+	}
+	byID := make(map[uuid.UUID]session.ContextRecord, len(records))
+	for _, rec := range records {
+		byID[rec.ID] = rec
+	}
+	out := make([]artifactReferenceRecordPayload, 0, len(ids))
+	for _, id := range ids {
+		rec, ok := byID[id]
+		if !ok {
+			return nil, fmt.Errorf("artifact reference record %s not found", id)
+		}
+		if rec.Kind != artifactReferenceRecordKind {
+			return nil, fmt.Errorf("context record %s has kind %q, want %q", rec.ID, rec.Kind, artifactReferenceRecordKind)
+		}
+		var payload artifactReferenceRecordPayload
+		if err := json.Unmarshal(rec.Payload, &payload); err != nil {
+			return nil, fmt.Errorf("decode artifact reference record %s: %w", rec.ID, err)
+		}
+		out = append(out, payload)
+	}
+	return out, nil
 }
-
-const maxListedSessionArtifacts = 50
 
 // buildArtifactGuidance renders metadata-only guidance about offload mode and
 // available session artifacts without ever inlining file bodies. Returns ""
 // when offload mode is not "always" and the session has no artifacts.
 func buildArtifactGuidance(def session.AgentDefinition, refs []session.ArtifactRef) string {
 	var parts []string
-	if def.ToolResultOffloadMode == session.ToolResultOffloadModeAlways {
-		if def.CodeExecution {
-			parts = append(parts, "Tool result offloading is set to always: domain tool outputs are persisted as S3 session artifacts and returned as artifact references with a bounded preview instead of full inline bodies. Use run_python with input_artifact_ids to inspect or transform artifacts mounted read-only under /in/..., and write output files under /out/... to persist new session artifacts.")
-		} else {
-			parts = append(parts, "Tool result offloading is set to always: domain tool outputs are persisted as S3 session artifacts and returned as artifact references with a bounded preview instead of full inline bodies.")
-		}
+	if g := buildStaticArtifactGuidance(def); g != "" {
+		parts = append(parts, g)
 	}
 	if len(refs) > 0 {
 		var b strings.Builder
@@ -583,12 +687,7 @@ func buildArtifactGuidance(def session.AgentDefinition, refs []session.ArtifactR
 		} else {
 			b.WriteString("Available session artifacts:\n")
 		}
-		start := 0
-		if len(refs) > maxListedSessionArtifacts {
-			start = len(refs) - maxListedSessionArtifacts
-			fmt.Fprintf(&b, "(showing latest %d of %d artifacts)\n", maxListedSessionArtifacts, len(refs))
-		}
-		for i, ref := range refs[start:] {
+		for i, ref := range refs {
 			if i > 0 {
 				b.WriteByte('\n')
 			}
@@ -613,6 +712,27 @@ func withArtifactGuidance(msgs []llm.Message, guidance string) []llm.Message {
 	out := make([]llm.Message, 0, len(msgs)+1)
 	out = append(out, msgs[:insertAt]...)
 	out = append(out, llm.Message{Role: llm.RoleSystem, Content: guidance})
+	out = append(out, msgs[insertAt:]...)
+	return out
+}
+
+// withArtifactReferenceEntries inserts one deterministic RoleSystem context
+// entry per resolved artifact reference record right after the leading system
+// messages, so adding a new artifact appends an entry instead of mutating the
+// static system-message prefix.
+func withArtifactReferenceEntries(msgs []llm.Message, refs []artifactReferenceRecordPayload) []llm.Message {
+	if len(refs) == 0 {
+		return msgs
+	}
+	insertAt := 0
+	for insertAt < len(msgs) && msgs[insertAt].Role == llm.RoleSystem {
+		insertAt++
+	}
+	out := make([]llm.Message, 0, len(msgs)+len(refs))
+	out = append(out, msgs[:insertAt]...)
+	for _, ref := range refs {
+		out = append(out, llm.Message{Role: llm.RoleSystem, Content: artifactReferenceEntryContent(ref)})
+	}
 	out = append(out, msgs[insertAt:]...)
 	return out
 }
