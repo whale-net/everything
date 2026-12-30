@@ -57,6 +57,7 @@ go_test(
     size = "small",
     srcs = [
         "app_detail_test.go",
+        "archive_queue_test.go",
         "button_card_migration_test.go",
         "confirm_migration_test.go",
         "release_failure_logs_live_test.go",
@@ -69,6 +70,7 @@ go_test(
         "//tools/app_registry/protos:appregistrypb",
         "//tools/app_registry/ui/components",
         "//tools/app_registry/ui/matrix",
+        "//tools/app_registry/ui/viewdata",
         "//tools/appmeta/proto:appmetapb",
         "@com_github_a_h_templ//:templ",
     ],

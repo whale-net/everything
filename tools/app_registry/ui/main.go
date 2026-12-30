@@ -25,9 +25,10 @@ import (
 	"github.com/whale-net/everything/libs/go/grpcauth"
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	"github.com/whale-net/everything/libs/go/htmxbase"
-	"github.com/whale-net/everything/libs/go/logging"
 	"github.com/whale-net/everything/libs/go/htmxsse"
+	"github.com/whale-net/everything/libs/go/logging"
 	"github.com/whale-net/everything/libs/go/rmq"
+	temporallib "github.com/whale-net/everything/libs/go/temporal"
 	"github.com/whale-net/everything/tools/app_registry/events"
 )
 
@@ -144,6 +145,13 @@ type App struct {
 	sessionMgr   *htmxauth.DBSessionManager // Retained for FR27 session re-check on failure path
 	sseHub       *htmxsse.Hub               // Hub for SSE connections
 	buildCommits *buildCommitCache          // Process-lifetime build_id -> commit cache (#1699 NFR9)
+
+	// archiveRunCheck reports live Temporal archive execution run status
+	// for the admin archive queue's run lockout (FR-15).
+	archiveRunCheck archiveRunCheckFunc
+
+	// temporalClose closes the Temporal client when one is configured.
+	temporalClose func()
 }
 
 // NewApp creates a new application instance.
@@ -206,14 +214,30 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 	}
 	sseHub := initializeSSEHub(ctx)
 
+	var archiveRunCheck archiveRunCheckFunc
+	var temporalClose func()
+	if os.Getenv("TEMPORAL_HOST") != "" {
+		temporalClient, err := temporallib.NewClient(temporallib.ConfigFromEnv(), temporallib.NewLogger("app-registry-ui"))
+		if err != nil {
+			registry.Close()
+			return nil, fmt.Errorf("failed to connect to temporal: %w", err)
+		}
+		archiveRunCheck = func(ctx context.Context) (temporallib.ActiveRunStatus, error) {
+			return temporallib.CheckActiveRun(ctx, temporalClient, archiveQueueExecutionWorkflowID, "")
+		}
+		temporalClose = temporalClient.Close
+	}
+
 	return &App{
-		config:       config,
-		auth:         auth,
-		registry:     registry,
-		userAuthOpt:  userAuthOpt,
-		sessionMgr:   store, // Retain for FR27 failure discrimination
-		sseHub:       sseHub,
-		buildCommits: newBuildCommitCache(), // One instance for the process lifetime (#1699 NFR9)
+		config:          config,
+		auth:            auth,
+		registry:        registry,
+		userAuthOpt:     userAuthOpt,
+		sessionMgr:      store, // Retain for FR27 failure discrimination
+		sseHub:          sseHub,
+		buildCommits:    newBuildCommitCache(), // One instance for the process lifetime (#1699 NFR9)
+		archiveRunCheck: archiveRunCheck,
+		temporalClose:   temporalClose,
 	}, nil
 }
 
@@ -294,6 +318,9 @@ func initializeSSEHub(ctx context.Context) *htmxsse.Hub {
 
 // Close cleans up application resources.
 func (app *App) Close() error {
+	if app.temporalClose != nil {
+		app.temporalClose()
+	}
 	if app.registry != nil {
 		return app.registry.Close()
 	}
@@ -437,6 +464,12 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	// Screen 40 (#650): drift and adoption audit — read-side only, no
 	// write control (the adopt action, screen 52, is deferred).
 	mux.HandleFunc("/drift-audit", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDriftAudit)))
+
+	// Admin archive queue (FR-12, FR-13, FR-15).
+	mux.HandleFunc("/archive-queue", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleArchiveQueue)))
+	mux.HandleFunc("/archive-queue/preserve", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleArchiveQueuePreserve)))
+	mux.HandleFunc("/archive-queue/unpreserve", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleArchiveQueueUnpreserve)))
+	mux.HandleFunc("/archive-queue/execute", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleArchiveQueueExecute)))
 
 	// Release trigger + status (#890, FR1-5/FR10): GET renders the scope
 	// form, POST resolves it (FR1); status is a durable page keyed by

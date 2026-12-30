@@ -1,0 +1,287 @@
+package pages
+
+import (
+	"fmt"
+
+	"github.com/whale-net/everything/libs/go/htmxauth"
+	"github.com/whale-net/everything/libs/go/htmxui"
+	"github.com/whale-net/everything/tools/app_registry/ui/components"
+	"github.com/whale-net/everything/tools/app_registry/ui/viewdata"
+)
+
+func archiveQueueSelected(data viewdata.ArchiveQueueData, candidateID string) bool {
+	for _, id := range data.SelectedIDs {
+		if id == candidateID {
+			return true
+		}
+	}
+	return false
+}
+
+func archiveQueueRoleTitle(decision components.GateDecision) string {
+	if decision.Allowed {
+		return ""
+	}
+	return "Requires role: " + decision.MissingRole
+}
+
+func archiveQueuePlanLabel(planID, createdAt string) string {
+	if createdAt == "" {
+		return planID
+	}
+	return planID + " (" + createdAt + ")"
+}
+
+// ArchiveQueue is the admin archive queue screen (FR-12, FR-13, FR-15).
+// Search and filtering cover accumulated archivable candidates, with
+// preserved releases hidden unless explicitly toggled on. Bulk preserve and
+// bulk approve-deletion share one selection form; danger-zone unpreserve
+// requires an explicit confirmation modal with a required reason.
+templ ArchiveQueue(user *htmxauth.UserInfo, data viewdata.ArchiveQueueData) {
+	{{ decision := components.Gate(user, components.RoleAdmin) }}
+	{{ lockout := htmxui.RunLockoutProps{Active: data.RunLockoutActive, StatusSummary: data.RunLockoutStatus, StartedAt: data.RunLockoutStartedAt} }}
+	@components.Shell("Archive Queue", user) {
+		<div class="p-6 md:p-8 mb-6 shadow-lg rounded-box bg-base-100 text-base-content">
+			<h1 class="text-2xl md:text-3xl font-bold mb-2">Archive Queue</h1>
+			<p class="text-sm opacity-80">
+				Review accumulated archive candidates, preserve the ones to keep, and
+				approve deletion for the rest. Preserved releases are hidden unless
+				you include them below.
+			</p>
+		</div>
+		@htmxui.RunLockout(lockout, templ.Attributes{"data-archive-run-lockout": "archive-queue"})
+		if !decision.Allowed {
+			<div role="alert" class="alert alert-warning shadow-md mb-4">
+				<span>
+					<strong>Read-only.</strong> Preserving, unpreserving, and approving
+					archive deletion require role { decision.MissingRole }, which this
+					session does not hold.
+				</span>
+			</div>
+		}
+		if data.ErrMsg != "" {
+			<div role="alert" class="alert alert-error shadow-md mb-4"><span>{ data.ErrMsg }</span></div>
+		}
+		<form method="get" action="/archive-queue" class="flex flex-col md:flex-row md:items-end gap-3 mb-4">
+			<div class="form-control flex-1">
+				<label class="label"><span class="label-text">Search</span></label>
+				<input
+					type="search"
+					name="q"
+					value={ data.Filter.Search }
+					placeholder="Owner, version, backend, target reference, reason…"
+					class="input input-bordered input-sm w-full"
+				/>
+			</div>
+			<div class="form-control md:w-64">
+				<label class="label"><span class="label-text">Archive plan</span></label>
+				<select name="plan_id" class="select select-bordered select-sm w-full">
+					<option value="" selected?={ data.Filter.PlanID == "" }>All accumulated plans</option>
+					for _, plan := range data.Plans {
+						<option value={ plan.GetArchivePlanId() } selected?={ data.Filter.PlanID == plan.GetArchivePlanId() }>
+							{ archiveQueuePlanLabel(plan.GetArchivePlanId(), unixToRFC3339(plan.GetCreatedAt())) }
+						</option>
+					}
+				</select>
+			</div>
+			<label class="label cursor-pointer gap-2 w-fit mb-1">
+				<input
+					type="checkbox"
+					name="include_preserved"
+					value="true"
+					class="toggle toggle-sm"
+					checked?={ data.Filter.IncludePreserved }
+				/>
+				<span class="label-text text-sm">Include preserved</span>
+			</label>
+			<div class="flex gap-2">
+				@htmxui.Button(htmxui.ButtonPrimary, htmxui.ButtonSizeSM, false, templ.Attributes{"type": "submit"}) {
+					Filter
+				}
+				if data.Filter.Search != "" || data.Filter.PlanID != "" || data.Filter.IncludePreserved {
+					<a href="/archive-queue" class="btn btn-sm btn-ghost">Clear</a>
+				}
+			</div>
+		</form>
+		if len(data.Rows) == 0 {
+			@htmxui.EmptyState("No archive candidates match this filter", "Adjust the search or toggle preserved releases to inspect protected candidates.", "", "", nil)
+		} else {
+			<form method="post" action="/archive-queue/execute" data-archive-queue-bulk-form>
+				<input type="hidden" name="q" value={ data.Filter.Search }/>
+				<input type="hidden" name="plan_id" value={ data.Filter.PlanID }/>
+				<input type="hidden" name="include_preserved" value={ fmt.Sprint(data.Filter.IncludePreserved) }/>
+				<div class="card bg-base-100 shadow-md">
+					<div class="card-body p-0">
+						<div class="p-4 border-b border-base-300 flex flex-col gap-3">
+							<label class="label cursor-pointer justify-start gap-2 w-fit">
+								<input
+									type="checkbox"
+									name="select_all"
+									value="true"
+									class="checkbox checkbox-sm"
+									disabled?={ !decision.Allowed }
+									title={ archiveQueueRoleTitle(decision) }
+									onchange="this.form.querySelectorAll('input[name=candidate_id]').forEach(cb => { if (!cb.disabled) cb.checked = this.checked; })"
+								/>
+								<span class="label-text text-sm">Select all matching the current filter</span>
+							</label>
+							<div class="form-control">
+								<label class="label"><span class="label-text">Reason (recorded on preserve / unpreserve audit trail)</span></label>
+								<textarea
+									name="reason"
+									rows="2"
+									class="textarea textarea-bordered textarea-sm w-full"
+									placeholder="Why these releases are being preserved or why this release is being unpreserved…"
+									disabled?={ !decision.Allowed }
+								></textarea>
+							</div>
+							<div class="flex flex-wrap gap-2 justify-end">
+								@htmxui.Button(htmxui.ButtonSecondary, htmxui.ButtonSizeSM, !decision.Allowed, templ.Attributes{"type": "submit", "formaction": "/archive-queue/preserve", "title": archiveQueueRoleTitle(decision)}) {
+									Preserve selected
+								}
+								if decision.Allowed {
+									@htmxui.RunLockoutAction(lockout, htmxui.ButtonError, htmxui.ButtonSizeSM, templ.Attributes{"type": "submit"}) {
+										Approve deletion
+									}
+								} else {
+									@htmxui.Button(htmxui.ButtonError, htmxui.ButtonSizeSM, true, templ.Attributes{"type": "submit", "title": "Requires role: " + decision.MissingRole}) {
+										Approve deletion
+									}
+								}
+							</div>
+						</div>
+						<div class="overflow-x-auto">
+							<table class="table">
+								<thead>
+									<tr>
+										<th class="w-8"></th>
+										<th>Owner</th>
+										<th>Kind</th>
+										<th>Version</th>
+										<th>Storage backend</th>
+										<th>Target reference</th>
+										<th>Reason</th>
+										<th>Archive plan</th>
+										<th>Preservation</th>
+										<th class="text-right">Actions</th>
+									</tr>
+								</thead>
+								<tbody>
+									for _, row := range data.Rows {
+										{{ candidate := row.Candidate }}
+										<tr class="hover" data-archive-candidate-id={ candidate.GetArchiveCandidateId() }>
+											<td>
+												<input
+													type="checkbox"
+													name="candidate_id"
+													value={ candidate.GetArchiveCandidateId() }
+													class="checkbox checkbox-sm"
+													checked?={ archiveQueueSelected(data, candidate.GetArchiveCandidateId()) }
+													disabled?={ !decision.Allowed }
+													title={ archiveQueueRoleTitle(decision) }
+												/>
+											</td>
+											<td class="font-mono text-sm">
+												if candidate.GetOwnerFullName() != "" {
+													{ candidate.GetOwnerFullName() }
+												} else {
+													{ candidate.GetOwnerId() }
+												}
+											</td>
+											<td class="text-sm">{ artifactKindLabel(candidate.GetKind()) }</td>
+											<td class="font-mono text-sm">{ candidate.GetVersion() }</td>
+											<td class="font-mono text-xs">{ candidate.GetStorageBackend() }</td>
+											<td class="font-mono text-xs break-all max-w-xs">{ candidate.GetTargetReference() }</td>
+											<td class="text-sm opacity-80">{ candidate.GetReason() }</td>
+											<td class="font-mono text-xs opacity-70">{ candidate.GetArchivePlanId() }</td>
+											<td>
+												if candidate.GetPreserved() {
+													<span class="badge badge-soft badge-warning badge-sm">Preserved</span>
+												} else {
+													<span class="badge badge-soft badge-neutral badge-sm">Archivable</span>
+												}
+											</td>
+											<td class="text-right">
+												if candidate.GetPreserved() {
+													@components.GatedLinkAction(
+														decision,
+														"Unpreserve",
+														"btn-xs btn-error",
+														"/archive-queue/unpreserve?candidate_id="+candidate.GetArchiveCandidateId(),
+														"Danger zone: unpreserve this release",
+													)
+												} else {
+													<span class="opacity-40 text-xs">—</span>
+												}
+											</td>
+										</tr>
+									}
+								</tbody>
+							</table>
+						</div>
+					</div>
+				</div>
+			</form>
+		}
+		if data.UnpreserveConfirmOpen {
+			<dialog class="modal modal-open" open role="dialog" aria-modal="true" aria-labelledby="unpreserve-confirm-title">
+				<div class="modal-box border-2 border-error/40 max-w-2xl">
+					<h3 id="unpreserve-confirm-title" class="text-lg font-semibold text-error mb-2">
+						⚠️ Danger Zone: Unpreserve release
+					</h3>
+					<p class="text-sm opacity-80 mb-3">
+						Unpreserving lifts the release's protection. Future retention
+						evaluation and archive execution may then delete its backing
+						object. The preserve/unpreserve action and reason are recorded in
+						the preservation audit trail.
+					</p>
+					if data.UnpreserveArtifactID != "" {
+						<p class="text-xs font-mono opacity-70 mb-3 break-all">
+							Artifact: { data.UnpreserveArtifactID }
+						</p>
+					}
+					<form method="post" action="/archive-queue/unpreserve">
+						<input type="hidden" name="candidate_id" value={ data.UnpreserveCandidateID }/>
+						<input type="hidden" name="artifact_id" value={ data.UnpreserveArtifactID }/>
+						<input type="hidden" name="q" value={ data.Filter.Search }/>
+						<input type="hidden" name="plan_id" value={ data.Filter.PlanID }/>
+						<input type="hidden" name="include_preserved" value={ fmt.Sprint(data.Filter.IncludePreserved) }/>
+						@htmxui.Confirm(htmxui.ConfirmProps{
+							Intent:         htmxui.ConfirmDestructive,
+							Summary:        "This is the explicit danger-zone unpreserve path. It cannot be undone for a backing object already deleted by an archive run.",
+							SubmitLabel:    "Confirm unpreserve",
+							CancelHref:     "/archive-queue",
+							Disabled:       !decision.Allowed,
+							DisabledReason: archiveQueueRoleTitle(decision),
+						}, nil) {
+							<label class="label cursor-pointer justify-start gap-2 w-fit mb-2">
+								<input
+									type="checkbox"
+									name="confirm"
+									value="true"
+									class="checkbox checkbox-error"
+									required
+									disabled?={ !decision.Allowed }
+								/>
+								<span class="label-text text-sm">
+									I understand this lifts preservation protection for this release.
+								</span>
+							</label>
+							<div class="form-control">
+								<label class="label"><span class="label-text">Reason <span class="text-error">*</span></span></label>
+								<textarea
+									name="reason"
+									rows="2"
+									class="textarea textarea-bordered textarea-sm w-full"
+									placeholder="Why preservation is being lifted (recorded in the audit trail)…"
+									required
+									disabled?={ !decision.Allowed }
+								>{ data.UnpreserveReason }</textarea>
+							</div>
+						}
+					</form>
+				</div>
+			</dialog>
+		}
+	}
+}
