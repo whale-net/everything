@@ -403,6 +403,7 @@ spec:
         whagent_signing_key=whagent_signing_key_yaml,
         whagent_oidc_issuer=whagent_oidc_issuer,
         whagent_on_behalf_of_allowed_client_ids=whagent_on_behalf_of_allowed_client_ids,
+        whagent_api_admin_role=whagent_api_admin_role,
         otel_endpoint=otel_endpoint,
     )))
 
