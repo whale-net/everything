@@ -15,6 +15,9 @@ try-import %workspace%/.bazelrc.local
 # Performance: Merge analysis and execution phases to reduce overhead
 build --experimental_merged_skyframe_analysis_execution
 
+# Use shell stage-1 bootstrap to avoid spawning two Python interpreters on startup.
+build --@rules_python//python/config_settings:bootstrap_impl=script
+
 # CI optimizations  
 # Note: Cache paths are managed by bazel-contrib/setup-bazel action
 # and should not be overridden here to avoid conflicts
