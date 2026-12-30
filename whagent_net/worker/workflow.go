@@ -210,7 +210,9 @@ var defaultActivityOptions = workflow.ActivityOptions{
 // few enough that a hopeless call still fails in minutes rather than
 // consuming a turn's entire wall clock. This is a ceiling, not a target --
 // the context budget in budget.go is what keeps a normal call fast; this
-// only stops a slow one from being killed and re-sent.
+// only stops a slow one from being killed and re-sent. A web-searching call
+// runs its searches (at most session.MaxWebSearchMaxSearches) inside the
+// same attempt, under the same ceiling.
 var callModelActivityOptions = workflow.ActivityOptions{
 	StartToCloseTimeout: 5 * time.Minute,
 	RetryPolicy: &temporal.RetryPolicy{
@@ -631,6 +633,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		Provider:     resolved.Provider,
 		EventIDs:     built.EventIDs,
 		SystemPrompt: resolved.Definition.SystemPrompt,
+		WebSearch:    webSearchOptions(resolved.Definition),
 	}
 	if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, callModelActivityOptions), ActivityCallModel, callIn).Get(ctx, &modelResult); err != nil {
 		if v == workflow.DefaultVersion {
@@ -787,6 +790,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 				Provider:     resolved.Provider,
 				EventIDs:     rebuilt.EventIDs,
 				SystemPrompt: resolved.Definition.SystemPrompt,
+				WebSearch:    webSearchOptions(resolved.Definition),
 			}
 			if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, callModelActivityOptions), ActivityCallModel, loopCallIn).Get(ctx, &modelResult); err != nil {
 				return failTurn(ctx, sessionID, turn, err)
@@ -854,6 +858,14 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 	}
 
 	return commitResult, nil
+}
+
+// webSearchOptions is def's search setting for CallModel; nil when off.
+func webSearchOptions(def session.AgentDefinition) *llm.WebSearchOptions {
+	if !def.WebSearch {
+		return nil
+	}
+	return &llm.WebSearchOptions{MaxSearches: def.WebSearchMaxSearches}
 }
 
 // evaluateCaps reads FR7's cost-cap input fresh (the SumCost activity;
