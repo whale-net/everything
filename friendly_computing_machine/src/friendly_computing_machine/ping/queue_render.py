@@ -7,6 +7,7 @@ PING_QUEUE_JOIN_OPTION_ACTION = "ping_queue_join_option"
 PING_QUEUE_LEAVE_ACTION = "ping_queue_leave"
 PING_QUEUE_CLOSE_ACTION = "ping_queue_close"
 PING_QUEUE_REPING_ACTION = "ping_queue_reping"
+PING_QUEUE_LATE_INTEREST_ACTION = "ping_queue_late_interest"
 
 _ETA_PING_TEMPLATES = (
     ":hourglass: {mention} your time is up. Well? We're all still waiting.{note_clause}",
@@ -122,6 +123,11 @@ def _player_roster_text(signups, now=None):
     return f":busts_in_silhouette: *Players*\n{bullets}"
 
 
+def _late_interest_text(late_interests):
+    bullets = "\n".join(f"- {_mention_text(m.slack_user_id)}" for m in late_interests)
+    return f":wave: *Late interest (non-blocking):*\n{bullets}"
+
+
 def _action_elements(queue, signups, now):
     elements = []
     if queue.closed_at is None:
@@ -137,6 +143,9 @@ def _action_elements(queue, signups, now):
     repinged_at = getattr(queue, "repinged_at", None)
     if repinged_at is None and signups:
         elements.append(_button(PING_QUEUE_REPING_ACTION, "Re-ping players", queue.id))
+    elements.append(
+        _button(PING_QUEUE_LATE_INTEREST_ACTION, "Late reply, interested", queue.id)
+    )
     return elements
 
 
@@ -156,6 +165,12 @@ def render_queue_text(snapshot, now):
 
     if signups:
         parts.append(" ".join(_mention_text(s.slack_user_id) for s in signups))
+
+    late_interests = getattr(snapshot, "late_interests", None) or []
+    if late_interests:
+        parts.append(
+            f":wave: Late interest: {' '.join(_mention_text(m.slack_user_id) for m in late_interests)}"
+        )
 
     reached = [_mention_text(u) for u in _mention_ids(snapshot, True)]
     if reached:
@@ -194,6 +209,15 @@ def render_queue_blocks(snapshot, now):
             "text": {"type": "mrkdwn", "text": _player_roster_text(signups, now)},
         },
     ]
+
+    late_interests = getattr(snapshot, "late_interests", None) or []
+    if late_interests:
+        blocks.append(
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": _late_interest_text(late_interests)},
+            }
+        )
 
     names = _tagged_names(snapshot)
     reached = [_mention_text(u) for u in _mention_ids(snapshot, True)]

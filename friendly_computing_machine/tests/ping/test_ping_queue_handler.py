@@ -46,6 +46,7 @@ from friendly_computing_machine.src.friendly_computing_machine.models.ping impor
     PingGroup,
     PingGroupMember,
     PingQueue,
+    PingQueueLateInterest,
     PingQueueMention,
     PingQueueSignup,
     PingQueueTag,
@@ -62,6 +63,7 @@ from friendly_computing_machine.src.friendly_computing_machine.ping.queue_publis
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_render import (  # noqa: E402
     PING_QUEUE_JOIN_ACTION,
     PING_QUEUE_JOIN_OPTION_ACTION,
+    PING_QUEUE_LATE_INTEREST_ACTION,
     PING_QUEUE_REPING_ACTION,
 )
 
@@ -89,6 +91,7 @@ def db(monkeypatch):
             PingGroup.__table__,
             PingGroupMember.__table__,
             PingQueue.__table__,
+            PingQueueLateInterest.__table__,
             PingQueueSignup.__table__,
             PingQueueTag.__table__,
             PingQueueMention.__table__,
@@ -757,3 +760,104 @@ def test_join_with_option_rejects_invalid_minutes(db, monkeypatch):
         )
         client.chat_update.assert_not_called()
     assert _signup_count(db) == 0
+
+
+def test_join_after_expiry_closes_refreshes_and_notifies_user(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=None, now=t0)
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0 + datetime.timedelta(minutes=15))
+
+    ack, respond, client = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_join(
+        ack, _action_body(OTHER, queue.id), client, respond=respond
+    )
+    ack.assert_called_once()
+    assert _signup_count(db) == 0
+    client.chat_update.assert_called_once()
+    updated_blocks = client.chat_update.call_args.kwargs["blocks"]
+    assert "Queue Closed" in _block_text(updated_blocks)
+    assert PING_QUEUE_LATE_INTEREST_ACTION in _action_ids(updated_blocks)
+    respond.assert_called_once()
+    assert respond.call_args.kwargs["response_type"] == "ephemeral"
+    assert "closed" in respond.call_args.kwargs["text"].lower()
+    assert "late reply, interested" in respond.call_args.kwargs["text"].lower()
+
+
+def test_join_option_after_closed_skips_modal_and_notifies_user(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=None, now=t0)
+    close_queue(queue.id, "creator", CREATOR, t0 + datetime.timedelta(minutes=2))
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0 + datetime.timedelta(minutes=3))
+
+    ack, respond, client = Mock(), Mock(), Mock()
+    body = _action_body(OTHER, queue.id)
+    body["trigger_id"] = "TRIG_CLOSED"
+    queue_handlers.handle_queue_join_option(ack, body, client, respond=respond)
+    ack.assert_called_once()
+    client.views_open.assert_not_called()
+    respond.assert_called_once()
+    assert respond.call_args.kwargs["response_type"] == "ephemeral"
+    assert "closed" in respond.call_args.kwargs["text"].lower()
+
+
+def test_join_fallback_to_post_ephemeral_when_respond_fails(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=None, now=t0)
+    close_queue(queue.id, "creator", CREATOR, t0 + datetime.timedelta(minutes=2))
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0 + datetime.timedelta(minutes=3))
+
+    ack, client = Mock(), Mock()
+    respond = Mock(side_effect=RuntimeError("response_url expired"))
+    queue_handlers.handle_queue_join(
+        ack, _action_body(OTHER, queue.id), client, respond=respond
+    )
+    client.chat_postEphemeral.assert_called_once()
+    kwargs = client.chat_postEphemeral.call_args.kwargs
+    assert kwargs["channel"] == CHANNEL
+    assert kwargs["user"] == OTHER
+    assert "closed" in kwargs["text"].lower()
+
+
+def test_late_interest_records_once_and_does_not_block_or_join(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=2, now=t0)
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0 + datetime.timedelta(minutes=1))
+
+    # Refused while queue is still open.
+    ack_open, respond_open, client_open = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_late_interest(
+        ack_open, _action_body(OTHER, queue.id), client_open, respond=respond_open
+    )
+    respond_open.assert_called_once()
+    assert "still open" in respond_open.call_args.kwargs["text"].lower()
+    client_open.chat_update.assert_not_called()
+
+    close_queue(queue.id, "creator", CREATOR, t0 + datetime.timedelta(minutes=2))
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0 + datetime.timedelta(minutes=5))
+
+    # First click records non-blocking interest and updates the message.
+    ack1, respond1, client1 = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_late_interest(
+        ack1, _action_body(OTHER, queue.id), client1, respond=respond1
+    )
+    ack1.assert_called_once()
+    assert _signup_count(db) == 0
+    client1.chat_update.assert_called_once()
+    updated_text = _block_text(client1.chat_update.call_args.kwargs["blocks"])
+    assert "Late interest" in updated_text
+    assert f"<@{OTHER}>" in updated_text
+    respond1.assert_called_once()
+    assert "non-blocking" in respond1.call_args.kwargs["text"].lower()
+
+    # Duplicate click is idempotent.
+    ack2, respond2, client2 = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_late_interest(
+        ack2, _action_body(OTHER, queue.id), client2, respond=respond2
+    )
+    client2.chat_update.assert_not_called()
+    respond2.assert_called_once()
+    assert "already listed" in respond2.call_args.kwargs["text"].lower()
+    with Session(db) as session:
+        rows = list(session.exec(select(PingQueueLateInterest)).all())
+        assert len(rows) == 1
+        assert rows[0].slack_user_id == OTHER

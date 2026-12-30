@@ -14,6 +14,7 @@ from friendly_computing_machine.src.friendly_computing_machine.db.util import (
 from friendly_computing_machine.src.friendly_computing_machine.models.ping import (
     PingGroup,
     PingQueue,
+    PingQueueLateInterest,
     PingQueueMention,
     PingQueueSignup,
     PingQueueTag,
@@ -54,6 +55,13 @@ class RepingOutcome(StrEnum):
     NOT_FOUND = "not_found"
 
 
+class LateInterestOutcome(StrEnum):
+    RECORDED = "recorded"
+    ALREADY_RECORDED = "already_recorded"
+    NOT_CLOSED = "not_closed"
+    NOT_FOUND = "not_found"
+
+
 @dataclass
 class PingQueueSnapshot:
     queue: PingQueue
@@ -61,6 +69,7 @@ class PingQueueSnapshot:
     tags: list[PingQueueTag] = field(default_factory=list)
     tagged_groups: list[PingGroup] = field(default_factory=list)
     mentions: list[PingQueueMention] = field(default_factory=list)
+    late_interests: list[PingQueueLateInterest] = field(default_factory=list)
 
     @property
     def joined_count(self) -> int:
@@ -122,8 +131,20 @@ def _snapshot(session: Session, queue_id: int) -> PingQueueSnapshot | None:
             .order_by(PingQueueMention.id)
         ).all()
     )
+    late_interests = list(
+        session.exec(
+            select(PingQueueLateInterest)
+            .where(PingQueueLateInterest.queue_id == queue_id)
+            .order_by(PingQueueLateInterest.created_at, PingQueueLateInterest.id)
+        ).all()
+    )
     return PingQueueSnapshot(
-        queue=queue, signups=signups, tags=tags, tagged_groups=tagged_groups, mentions=mentions
+        queue=queue,
+        signups=signups,
+        tags=tags,
+        tagged_groups=tagged_groups,
+        mentions=mentions,
+        late_interests=late_interests,
     )
 
 
@@ -197,6 +218,11 @@ def join_queue_atomic(
             return JoinOutcome.NOT_FOUND, None, False
         past_close = not (_as_aware(queue.close_at) > _as_aware(now))
         if past_close or (queue.closed_at is not None and queue.close_reason != "full"):
+            # Stamp expired queues on attempted join so callers can refresh stale messages.
+            if past_close and queue.closed_at is None:
+                queue.closed_at = now
+                queue.close_reason = "expired"
+                owned.commit()
             snap = _snapshot_for_caller(owned, queue_id, session)
             return JoinOutcome.NOT_OPEN, snap, False
         if queue.capacity is not None and user_id == queue.creator_slack_user_id:
@@ -357,6 +383,56 @@ def claim_reping(
         owned.commit()
         snap = _snapshot_for_caller(owned, queue_id, session)
         return RepingOutcome.ALLOWED, snap
+
+
+def record_late_interest(
+    queue_id: int,
+    team_id: str,
+    user_id: str,
+    now: datetime.datetime,
+    session: Session | None = None,
+) -> tuple[LateInterestOutcome, PingQueueSnapshot | None]:
+    """Record non-blocking interest after a queue has closed; idempotent per user."""
+    with SessionManager(session) as owned:
+        queue = _lock_queue(owned, queue_id)
+        if queue is None or queue.slack_team_id != team_id:
+            owned.rollback()
+            return LateInterestOutcome.NOT_FOUND, None
+        past_close = not (_as_aware(queue.close_at) > _as_aware(now))
+        if queue.closed_at is None:
+            if not past_close:
+                snap = _snapshot_for_caller(owned, queue_id, session)
+                return LateInterestOutcome.NOT_CLOSED, snap
+            queue.closed_at = now
+            queue.close_reason = "expired"
+        existing = owned.exec(
+            select(PingQueueLateInterest).where(
+                PingQueueLateInterest.queue_id == queue_id,
+                PingQueueLateInterest.slack_team_id == team_id,
+                PingQueueLateInterest.slack_user_id == user_id,
+            )
+        ).first()
+        if existing is not None:
+            if past_close:
+                owned.commit()
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return LateInterestOutcome.ALREADY_RECORDED, snap
+        owned.add(
+            PingQueueLateInterest(
+                queue_id=queue_id,
+                slack_team_id=team_id,
+                slack_user_id=user_id,
+                created_at=now,
+            )
+        )
+        try:
+            owned.commit()
+        except IntegrityError:
+            owned.rollback()
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return LateInterestOutcome.ALREADY_RECORDED, snap
+        snap = _snapshot_for_caller(owned, queue_id, session)
+        return LateInterestOutcome.RECORDED, snap
 
 
 def close_queue(

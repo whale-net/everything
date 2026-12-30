@@ -18,12 +18,14 @@ from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_group
 )
 from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue_dal import (
     JoinOutcome,
+    LateInterestOutcome,
     RepingOutcome,
     WithdrawOutcome,
     claim_reping,
     close_queue,
     get_queue_snapshot,
     join_queue_atomic,
+    record_late_interest,
     withdraw_queue,
 )
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_publish import (
@@ -33,6 +35,7 @@ from friendly_computing_machine.src.friendly_computing_machine.ping.queue_render
     PING_QUEUE_CLOSE_ACTION,
     PING_QUEUE_JOIN_ACTION,
     PING_QUEUE_JOIN_OPTION_ACTION,
+    PING_QUEUE_LATE_INTEREST_ACTION,
     PING_QUEUE_LEAVE_ACTION,
     PING_QUEUE_REPING_ACTION,
     render_full_thread_message,
@@ -71,8 +74,21 @@ _JOIN_ERROR_MESSAGES = {
     JoinOutcome.ALREADY_JOINED: "You're already in this queue.",
     JoinOutcome.FULL: "This queue is already full.",
     JoinOutcome.CREATOR_EXCLUDED: "As the creator, you don't take one of the +N spots.",
-    JoinOutcome.NOT_OPEN: "This queue is no longer open.",
+    JoinOutcome.NOT_OPEN: (
+        "This queue is already closed, so you weren't added. "
+        'Use "Late reply, interested" if you still want to register interest.'
+    ),
     JoinOutcome.NOT_FOUND: "This queue could not be found.",
+}
+
+_LATE_INTEREST_ERROR_MESSAGES = {
+    LateInterestOutcome.ALREADY_RECORDED: (
+        "You're already listed as late but interested on this queue."
+    ),
+    LateInterestOutcome.NOT_CLOSED: (
+        "This queue is still open — click Join queue instead."
+    ),
+    LateInterestOutcome.NOT_FOUND: "This queue could not be found.",
 }
 
 _WITHDRAW_ERROR_MESSAGES = {
@@ -102,10 +118,21 @@ def _now():
     return datetime.datetime.now(datetime.UTC)
 
 
-def _respond_ephemeral(respond, text):
-    if respond is None:
-        return
-    respond(text=text, response_type="ephemeral", replace_original=False)
+def _as_aware(when):
+    if when is None or when.tzinfo is not None:
+        return when
+    return when.replace(tzinfo=datetime.UTC)
+
+
+def _respond_ephemeral(respond, text, client=None, channel_id=None, user_id=None):
+    if respond is not None:
+        try:
+            respond(text=text, response_type="ephemeral", replace_original=False)
+            return
+        except Exception:
+            logger.warning("ephemeral respond failed; falling back to chat_postEphemeral", exc_info=True)
+    if client is not None and channel_id and user_id:
+        client.chat_postEphemeral(channel=channel_id, user=user_id, text=text)
 
 
 def parse_queue_args(text) -> tuple[int, int | None] | None:
@@ -362,8 +389,9 @@ def handle_queue_join(ack: Ack, body, client: SlackWebClientFCM, respond: Respon
     queue_id = int(body["actions"][0]["value"])
     with _queue_locks[queue_id]:
         team_id = _resolve_team_id(body, queue_id)
+        now = _now()
         outcome, snapshot, just_filled = join_queue_atomic(
-            queue_id, team_id, user_id, _now()
+            queue_id, team_id, user_id, now
         )
         if outcome == JoinOutcome.JOINED:
             if snapshot is not None:
@@ -377,9 +405,23 @@ def handle_queue_join(ack: Ack, body, client: SlackWebClientFCM, respond: Respon
             else:
                 logger.warning("join for unknown queue %s", queue_id)
             return
+        if (
+            outcome == JoinOutcome.NOT_OPEN
+            and snapshot is not None
+            and snapshot.queue.close_reason == "expired"
+            and _as_aware(snapshot.queue.closed_at) == _as_aware(now)
+        ):
+            _refresh(client, snapshot)
         msg = _JOIN_ERROR_MESSAGES.get(outcome)
         if msg is not None:
-            _respond_ephemeral(respond, msg)
+            channel_id = (
+                snapshot.queue.slack_channel_id
+                if snapshot is not None
+                else body.get("channel", {}).get("id")
+            )
+            _respond_ephemeral(
+                respond, msg, client=client, channel_id=channel_id, user_id=user_id
+            )
 
 
 def build_join_option_modal(queue_id, team_id):
@@ -424,8 +466,41 @@ def handle_queue_join_option(
     ack: Ack, body, client: SlackWebClientFCM, respond: Respond = None
 ):
     ack()
+    user_id = body["user"]["id"]
     queue_id = int(body["actions"][0]["value"])
     team_id = _resolve_team_id(body, queue_id)
+    now = _now()
+    snapshot = get_queue_snapshot(queue_id)
+    if snapshot is None or snapshot.queue.slack_team_id != team_id:
+        _respond_ephemeral(
+            respond,
+            _JOIN_ERROR_MESSAGES[JoinOutcome.NOT_FOUND],
+            client=client,
+            channel_id=body.get("channel", {}).get("id"),
+            user_id=user_id,
+        )
+        return
+    close_at = snapshot.queue.close_at
+    if close_at.tzinfo is None:
+        close_at = close_at.replace(tzinfo=datetime.UTC)
+    past_close = not (close_at > now)
+    if past_close or (
+        snapshot.queue.closed_at is not None and snapshot.queue.close_reason != "full"
+    ):
+        if past_close and snapshot.queue.closed_at is None:
+            with _queue_locks[queue_id]:
+                close_queue(queue_id, "expired", None, now)
+                refreshed = get_queue_snapshot(queue_id)
+                if refreshed is not None:
+                    _refresh(client, refreshed)
+        _respond_ephemeral(
+            respond,
+            _JOIN_ERROR_MESSAGES[JoinOutcome.NOT_OPEN],
+            client=client,
+            channel_id=snapshot.queue.slack_channel_id,
+            user_id=user_id,
+        )
+        return
     client.views_open(
         trigger_id=body["trigger_id"],
         view=build_join_option_modal(queue_id, team_id),
@@ -536,6 +611,39 @@ def handle_queue_reping(ack: Ack, body, respond: Respond, client: SlackWebClient
         msg = _REPING_ERROR_MESSAGES.get(outcome)
         if msg is not None:
             _respond_ephemeral(respond, msg)
+
+
+@app.action(PING_QUEUE_LATE_INTEREST_ACTION)
+def handle_queue_late_interest(
+    ack: Ack, body, client: SlackWebClientFCM, respond: Respond = None
+):
+    ack()
+    user_id = body["user"]["id"]
+    queue_id = int(body["actions"][0]["value"])
+    with _queue_locks[queue_id]:
+        team_id = _resolve_team_id(body, queue_id)
+        outcome, snapshot = record_late_interest(queue_id, team_id, user_id, _now())
+        channel_id = (
+            snapshot.queue.slack_channel_id
+            if snapshot is not None
+            else body.get("channel", {}).get("id")
+        )
+        if outcome == LateInterestOutcome.RECORDED:
+            if snapshot is not None:
+                _refresh(client, snapshot)
+            _respond_ephemeral(
+                respond,
+                "Got it — you're registered as late to reply but interested (non-blocking).",
+                client=client,
+                channel_id=channel_id,
+                user_id=user_id,
+            )
+            return
+        msg = _LATE_INTEREST_ERROR_MESSAGES.get(outcome)
+        if msg is not None:
+            _respond_ephemeral(
+                respond, msg, client=client, channel_id=channel_id, user_id=user_id
+            )
 
 
 @app.action(PING_QUEUE_CLOSE_ACTION)
