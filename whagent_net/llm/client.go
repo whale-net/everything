@@ -186,6 +186,30 @@ type Response struct {
 	Usage     UsageReport
 }
 
+// OpenRouter's web search server tool
+// (https://openrouter.ai/docs/guides/features/server-tools/web-search).
+// The engine is pinned: OpenRouter enforces max_uses on its own engines,
+// while native provider search honours it only for Anthropic.
+const (
+	webSearchToolType    = "openrouter:web_search"
+	webSearchEngine      = "exa"
+	webSearchMaxResults  = 5
+	webSearchContextSize = "low"
+)
+
+// toWire is the server tool's entry in the Chat Completions "tools" array.
+func (o *WebSearchOptions) toWire() map[string]any {
+	return map[string]any{
+		"type": webSearchToolType,
+		"parameters": map[string]any{
+			"engine":              webSearchEngine,
+			"max_uses":            o.MaxSearches,
+			"max_results":         webSearchMaxResults,
+			"search_context_size": webSearchContextSize,
+		},
+	}
+}
+
 // Client wraps the OpenAI-wire client against OpenRouter's base URL. One
 // Client per process is the expected shape -- see the package doc.
 type Client struct {
@@ -229,6 +253,11 @@ func (c *Client) Complete(ctx context.Context, req Request) (Response, error) {
 		if wire := req.Provider.toWire(); len(wire) > 0 {
 			opts = append(opts, option.WithJSONSet("provider", wire))
 		}
+	}
+	if req.WebSearch != nil {
+		// openai-go's tool union has no server-tool variant, so append to the
+		// encoded body; this also creates "tools" when there are none.
+		opts = append(opts, option.WithJSONSet("tools.-1", req.WebSearch.toWire()))
 	}
 
 	resp, err := c.oa.Chat.Completions.New(ctx, params, opts...)
@@ -342,7 +371,24 @@ func fromWireMessage(msg openai.ChatCompletionMessage) (Message, []ToolCall) {
 		Role:      RoleAssistant,
 		Content:   msg.Content,
 		ToolCalls: toolCalls,
+		Sources:   fromWireAnnotations(msg.Annotations),
 	}, toolCalls
+}
+
+// fromWireAnnotations collects the url_citation annotations as Sources,
+// keeping the first of each URL.
+func fromWireAnnotations(annotations []openai.ChatCompletionMessageAnnotation) []Source {
+	var sources []Source
+	seen := make(map[string]bool, len(annotations))
+	for _, a := range annotations {
+		c := a.URLCitation
+		if string(a.Type) != "url_citation" || c.URL == "" || seen[c.URL] {
+			continue
+		}
+		seen[c.URL] = true
+		sources = append(sources, Source{URL: c.URL, Title: c.Title})
+	}
+	return sources
 }
 
 // fromWireUsage converts a provider response's id and usage block into a
@@ -377,6 +423,15 @@ func fromWireUsage(generationID string, usage openai.CompletionUsage) UsageRepor
 		if err := json.Unmarshal([]byte(field.Raw()), &costUSD); err == nil {
 			cost := usdToMicros(costUSD)
 			report.ProviderCostUSD = &cost
+		}
+	}
+	// An OpenRouter extra field too; see the Valid() note above.
+	if field, ok := usage.JSON.ExtraFields["server_tool_use_details"]; ok && field.Raw() != "" {
+		var details struct {
+			WebSearchRequests *int64 `json:"web_search_requests"`
+		}
+		if err := json.Unmarshal([]byte(field.Raw()), &details); err == nil {
+			report.WebSearchRequests = details.WebSearchRequests
 		}
 	}
 	return report
