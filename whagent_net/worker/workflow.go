@@ -446,14 +446,15 @@ func dispatchToolCall(ctx workflow.Context, sessionID uuid.UUID, turn int, callI
 	}
 
 	dispatchIn := DispatchToolInput{
-		SessionID: sessionID,
-		AgentID:   def.AgentID,
-		ToolSet:   def.ToolSet,
-		Turn:      turn,
-		CallIndex: callIndex,
-		Call:      call,
-		Mode:      mode,
-		Unlocked:  unlocked,
+		SessionID:             sessionID,
+		AgentID:               def.AgentID,
+		ToolSet:               def.ToolSet,
+		Turn:                  turn,
+		CallIndex:             callIndex,
+		Call:                  call,
+		Mode:                  mode,
+		Unlocked:              unlocked,
+		ToolResultOffloadMode: def.ToolResultOffloadMode,
 	}
 	return workflow.ExecuteActivity(ctx, ActivityDispatchTool, dispatchIn).Get(ctx, nil)
 }

@@ -1,14 +1,18 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
-# whagent-net's MCP tool group, one file per tool (issue #2120): the five
-# gRPC RPCs FR1/FR2/FR3 require from this surface -- start_session,
-# send_turn, stop_session, get_session, read_transcript -- and no others
-# (no agent-discovery tool, no wait-for-completion tool; see the issue
-# body's Implementation section).
+# whagent-net's MCP tool group, one file per tool: the session tools and the
+# agent definition tools, each a pass-through to one api RPC (start_session
+# may make two). No wait-for-completion tool.
 go_library(
     name = "tools",
     srcs = [
+        "agent_convert.go",
         "convert.go",
+        "create_agent.go",
+        "get_agent.go",
+        "list_agents.go",
+        "retire_agent.go",
+        "update_agent.go",
         "dispatch.go",
         "scope.go",
         "errors.go",
@@ -35,6 +39,7 @@ go_library(
 go_test(
     name = "tools_test",
     srcs = [
+        "agent_tools_test.go",
         "deps_test.go",
         "dispatch_framework_test.go",
         "dispatch_reauth_test.go",
@@ -67,6 +72,8 @@ go_test(
         "@org_golang_google_grpc//metadata",
         "@org_golang_google_grpc//status",
         "@org_golang_google_grpc//test/bufconn",
+        "@org_golang_google_protobuf//proto",
+        "@org_golang_google_protobuf//reflect/protoreflect",
         "@org_golang_google_protobuf//types/known/timestamppb",
         "@org_golang_x_oauth2//:oauth2",
     ],

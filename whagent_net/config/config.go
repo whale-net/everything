@@ -122,6 +122,11 @@ type AgentDefinitionConfig struct {
 	// only behavior before M4); "search" is the FR3/FR4 opt-in to
 	// search-based tool discovery. Validate rejects any other value.
 	ToolLoadingMode string `yaml:"tool_loading_mode"`
+	// ToolResultOffloadMode decodes 1:1 into
+	// whagent_net/session.AgentDefinition.ToolResultOffloadMode (LB5): "" or
+	// "threshold" offloads results above WHAGENT_TOOL_RESULT_OFFLOAD_BYTES,
+	// "off" keeps all results inline, and "always" offloads every result to S3.
+	ToolResultOffloadMode string `yaml:"tool_result_offload_mode,omitempty"`
 	// SystemPrompt decodes 1:1 into
 	// whagent_net/session.AgentDefinition.SystemPrompt (migration 015):
 	// optional system-role instruction text for a session using this
@@ -286,6 +291,12 @@ func Validate(modelDefs []ModelDefinitionConfig, agents []AgentDefinitionConfig)
 		case "", "bulk", "search":
 		default:
 			return fmt.Errorf("agent %q: tool_loading_mode %q must be \"bulk\" or \"search\"", a.AgentID, a.ToolLoadingMode)
+		}
+
+		switch a.ToolResultOffloadMode {
+		case "", "off", "threshold", "always":
+		default:
+			return fmt.Errorf("agent %q: tool_result_offload_mode %q must be \"off\", \"threshold\", or \"always\"", a.AgentID, a.ToolResultOffloadMode)
 		}
 
 		// 0 means unset (the platform default applies); a negative cap is never valid.

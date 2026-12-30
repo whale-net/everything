@@ -79,6 +79,7 @@ go_test(
     srcs = [
         "allowlist_test.go",
         "idempotency_schema_test.go",
+        "dispatch_offload_test.go",
         "dispatch_test.go",
         "listdefs_test.go",
         "run_python_test.go",

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -59,15 +60,17 @@ func run() error {
 	logger.Info("database connected")
 
 	// S3 client for transcript archival (archive.go's RunArchiveBatch) and
-	// session artifact staging/upload (RunPython). Construction is non-fatal,
-	// same as initializePublisher above: WHAGENT_S3_BUCKET unset (or a
-	// construction failure) leaves s3Client nil, and this worker simply
-	// skips registering ArchiveWorkflow/the archive schedule below rather
-	// than crash-looping on a missing cold tier.
+	// session artifact storage (tool-result offloading and RunPython).
+	// Construction is non-fatal: WHAGENT_S3_BUCKET unset (or a construction
+	// failure) leaves s3Client nil, disabling archival and offloading.
 	s3Client := initializeS3Client(ctx, logger)
 
 	pub := initializePublisher(ctx, logger)
-	store := session.New(pool, pub, session.WithS3(s3Client))
+	var storeOpts []session.Option
+	if s3Client != nil {
+		storeOpts = append(storeOpts, session.WithS3(s3Client))
+	}
+	store := session.New(pool, pub, storeOpts...)
 
 	// OpenRouter client (issue #2112) -- CallModel (activities.go) calls
 	// this on every turn. Constructed unconditionally: OPENROUTER_API_KEY
@@ -110,8 +113,24 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("persona: %w", err)
 	}
+	offloadBytes, err := parseToolResultOffloadBytes(os.Getenv("WHAGENT_TOOL_RESULT_OFFLOAD_BYTES"))
+	if err != nil {
+		return err
+	}
+	var artifacts session.ArtifactStore
+	if s3Client != nil {
+		artifacts = store.Artifacts()
+	} else {
+		logger.Info("WHAGENT_S3_BUCKET not set; tool result offloading disabled")
+	}
+
 	issuer := persona.NewIssuer(keySet.ActiveSigner())
-	dispatcher := &tools.Dispatcher{Issuer: issuer, Ledger: store.Idempotency()}
+	dispatcher := &tools.Dispatcher{
+		Issuer:                 issuer,
+		Ledger:                 store.Idempotency(),
+		Artifacts:              artifacts,
+		ToolResultOffloadBytes: offloadBytes,
+	}
 
 	// Optional in-worker Monty subprocess pool (run_python.go). Leaving
 	// WHAGENT_MONTY_BIN unset disables run_python non-fatally.
@@ -329,6 +348,20 @@ func getEnv(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// parseToolResultOffloadBytes reads WHAGENT_TOOL_RESULT_OFFLOAD_BYTES; unset
+// means tools.DefaultToolResultOffloadBytes, 0 disables threshold offloading,
+// and negative/invalid values fail startup.
+func parseToolResultOffloadBytes(raw string) (int, error) {
+	if raw == "" {
+		return tools.DefaultToolResultOffloadBytes, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("parse WHAGENT_TOOL_RESULT_OFFLOAD_BYTES: must be a non-negative integer, got %q", raw)
+	}
+	return n, nil
 }
 
 // parseDefaultIdleTimeout reads WHAGENT_DEFAULT_IDLE_TIMEOUT; unset means

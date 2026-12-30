@@ -321,6 +321,11 @@ func run() error {
 	tools.RegisterStopSession(srv, client, auth.scopeResolver, auth.grant.Source)
 	tools.RegisterGetSession(srv, client, auth.scopeResolver, auth.grant.Source)
 	tools.RegisterReadTranscript(srv, client, auth.scopeResolver, auth.grant.Source)
+	tools.RegisterListAgents(srv, client, auth.grant.Source)
+	tools.RegisterGetAgent(srv, client, auth.grant.Source)
+	tools.RegisterCreateAgent(srv, client, auth.grant.Source)
+	tools.RegisterUpdateAgent(srv, client, auth.grant.Source)
+	tools.RegisterRetireAgent(srv, client, auth.grant.Source)
 
 	resourceMeta := server.ResourceMetadataConfig{
 		Resource:            cfg.MCPPublicURL,
