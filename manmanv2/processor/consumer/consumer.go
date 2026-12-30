@@ -48,6 +48,10 @@ func NewProcessorConsumer(
 		logger.Info("bound queue to exchange", "exchange", exchangeName, "routing_key", routingKey)
 	}
 
+	// Session, host and backup statuses overwrite state, so a retry must not be
+	// overtaken by a later status.
+	consumer.SetRetryPolicy(rmq.RetryPolicy{PreserveOrder: true})
+
 	pc := &ProcessorConsumer{
 		consumer: consumer,
 		registry: registry,

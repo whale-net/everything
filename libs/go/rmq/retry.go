@@ -50,6 +50,11 @@ type RetryPolicy struct {
 	// failure up to MaxDelay. Defaults 1s and 30s.
 	MinDelay time.Duration
 	MaxDelay time.Duration
+	// PreserveOrder holds a transiently failing message at the head of the
+	// queue (wait, then requeue) instead of moving it to a delay queue, so
+	// later messages cannot overtake it. For handlers whose writes depend on
+	// delivery order; one failing message blocks the queue.
+	PreserveOrder bool
 }
 
 // SetRetryPolicy replaces the consumer's retry policy. Call before Start.
@@ -106,6 +111,11 @@ func (c *Consumer) handleFailure(ctx context.Context, delivery amqp.Delivery, er
 		}
 	}
 
+	if !permanent && policy.PreserveOrder {
+		c.holdAndRequeue(ctx, delivery, policy, log)
+		return
+	}
+
 	now := time.Now()
 	expiresAt := expiryDeadline(delivery, now)
 	delay := policy.delay(int(attempts))
@@ -142,6 +152,22 @@ func (c *Consumer) handleFailure(ctx context.Context, delivery amqp.Delivery, er
 		log.WarnContext(ctx, "message handling failed, retrying with delay", "attempts", attempts, "delay", delay)
 	}
 	delivery.Ack(false)
+}
+
+// holdAndRequeue waits out the backoff and returns the delivery to the head of
+// its queue. The broker still applies any message expiry.
+func (c *Consumer) holdAndRequeue(ctx context.Context, delivery amqp.Delivery, policy RetryPolicy, log *slog.Logger) {
+	// A requeue cannot update headers, so attempts are counted here.
+	c.held++
+	delay := policy.delay(c.held)
+	if c.held == 1 || c.held%retryWarnEvery == 0 {
+		log.WarnContext(ctx, "message handling failed, holding the queue for retry", "attempts", c.held, "delay", delay)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(delay):
+	}
+	delivery.Nack(false, true)
 }
 
 // retryPublishing copies a delivery for republishing with updated retry state.

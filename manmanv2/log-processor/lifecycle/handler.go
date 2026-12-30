@@ -47,6 +47,9 @@ func NewHandler(conn *rmq.Connection, consumerManager ConsumerManager) (*Handler
 		return nil, err
 	}
 
+	// A retried "running" event must not overtake the session's "stopped".
+	consumer.SetRetryPolicy(rmq.RetryPolicy{PreserveOrder: true})
+
 	return &Handler{
 		consumer:        consumer,
 		consumerManager: consumerManager,
