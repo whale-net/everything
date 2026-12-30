@@ -190,37 +190,53 @@ jobs:
         bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD || vars.BAZEL_REMOTE_CACHE_PASSWORD }}
         bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
         
+    - name: Download release tools
+      id: download_tools
+      if: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'renovate/') }}
+      continue-on-error: true
+      uses: ./.github/actions/download-release-tools
+      with:
+        binaries: |
+          tools/release_helper_go
+        registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
+        source: published
+        target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
+
     - name: Build and test all targets
       env:
         EVENT_NAME: ${{ github.event_name }}
         HEAD_REF: ${{ github.head_ref }}
+        RELEASE_HELPER: ${{ steps.download_tools.outputs.paths && fromJSON(steps.download_tools.outputs.paths)['tools/release_helper_go'] || '' }}
       run: |
         set -euo pipefail
 
-        # On PRs we only build and run tests actually affected by the diff
-        # against main's own current tip, via release_helper's
-        # `changed-targets` (same mechanism as the test-database job below --
-        # see docs/RELEASE.md "Reusing Change Detection for Non-Release
-        # Target Pools"). We diff straight against main, never this PR's
-        # declared base or a merge-base: a stacked PR's base is another
-        # feature branch, not main, and a stacked branch carries every
-        # earlier level's commits too, so a direct two-dot diff against main
-        # captures this PR's full cumulative effect.
+        # On PRs we only build and run non-manual tests affected since this
+        # branch diverged from main (merge-base of origin/main and HEAD).
+        # Using merge-base against main captures a stacked PR's cumulative
+        # diff against main while ignoring commits merged to main after the
+        # PR checkout was created. Excluding `manual` keeps container-backed
+        # integration tests in the test-database job instead of running twice.
         #
-        # On main we keep the full //... scope so any untested target whose
-        # build breaks still gets caught before release, and so any test a
-        # sequence of narrowly-scoped PRs didn't individually trigger still
-        # runs eventually.
-        # Renovate branches run the full suite: changed-targets can't attribute
-        # go.mod/go.sum/uv.lock-only diffs to their consumers.
+        # On main we keep the full //... scope; Renovate branches also run the
+        # full suite because changed-targets cannot attribute lockfile-only
+        # diffs to their consumers.
         if [ "$EVENT_NAME" = "pull_request" ] && [[ "$HEAD_REF" != renovate/* ]]; then
           git fetch --no-tags origin main
           MAIN_SHA=$(git rev-parse FETCH_HEAD)
-          echo "::group::Filtering to targets affected since main ($MAIN_SHA)"
-          TARGETS=$(bazel run --config=ci //tools:release -- changed-targets \
-            --base-commit="$MAIN_SHA" \
-            --candidates='tests(//...)' \
-            | tr '\n' ' ')
+          BASE_SHA=$(git merge-base "$MAIN_SHA" HEAD)
+          echo "::group::Filtering to targets affected since merge-base ($BASE_SHA, main=$MAIN_SHA)"
+          CANDIDATES='tests(//...) except attr(tags, "\bmanual\b", tests(//...))'
+          if [ -n "${RELEASE_HELPER:-}" ] && [ -x "$RELEASE_HELPER" ]; then
+            TARGETS=$("$RELEASE_HELPER" changed-targets \
+              --base-commit="$BASE_SHA" \
+              --candidates="$CANDIDATES" \
+              | tr '\n' ' ')
+          else
+            TARGETS=$(bazel run --config=ci //tools:release -- changed-targets \
+              --base-commit="$BASE_SHA" \
+              --candidates="$CANDIDATES" \
+              | tr '\n' ' ')
+          fi
           echo "Affected targets: ${TARGETS:-<none>}"
           echo "::endgroup::"
           if [ -z "${TARGETS// /}" ]; then
@@ -364,24 +380,28 @@ jobs:
         bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD || vars.BAZEL_REMOTE_CACHE_PASSWORD }}
         bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
 
-    - name: Pre-pull test container images
-      run: |
-        # Pulled in parallel up front so a slow registry doesn't eat the
-        # per-test container startup timeout.
-        docker pull postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea &
-        docker pull cgr.dev/chainguard/minio:latest@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 &
-        wait
+    - name: Download release tools
+      id: download_tools
+      if: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'renovate/') }}
+      continue-on-error: true
+      uses: ./.github/actions/download-release-tools
+      with:
+        binaries: |
+          tools/release_helper_go
+        registry_url: ${{ vars.APP_REGISTRY_UI_URL }}
+        source: published
+        target_env: ${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}
 
     - name: Run container-backed database tests
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        HEAD_REF: ${{ github.head_ref }}
+        RELEASE_HELPER: ${{ steps.download_tools.outputs.paths && fromJSON(steps.download_tools.outputs.paths)['tools/release_helper_go'] || '' }}
       run: |
         set -euo pipefail
 
-        echo "::group::Discovering dbtest-backed targets"
         # Scoped to the subtrees that can contain them; a bare //... fails to
         # load unrelated external repositories in this workspace.
-        #
-        # Uses --config=ci (defined in .bazelrc with --noimplicit_deps) and
-        # --universe_scope to accelerate target discovery.
         SCOPE='//libs/... + //tools/... + //manmanv2/... + //audience_score_system/... + //krill/... + //whagent_net/... + //leaflab/...'
 
         # A domain missing from SCOPE has its dbtest targets silently never
@@ -397,56 +417,62 @@ jobs:
         fi
 
         CANDIDATES="(tests($SCOPE) intersect rdeps($SCOPE, //libs/go/dbtest:dbtest)) union //libs/go/s3:s3_integration_test union //libs/go/rmq:retry_integration_test"
-        ALL_TARGETS=$(bazel query \
-          --config=ci \
-          --universe_scope=//... \
-          "$CANDIDATES" \
-          | tr '\n' ' ')
-        echo "All container-backed integration targets: ${ALL_TARGETS:-<none>}"
-        echo "::endgroup::"
 
-        # An empty result means the query broke, not that there is no work:
-        # //libs/go/dbtest:postgres_constraints_test always matches. Failing
-        # here is the point — a silently-empty run would report this job green
-        # while testing nothing.
-        if [ -z "${ALL_TARGETS// /}" ]; then
-          echo "::error::No container-backed integration test targets found. The discovery query is broken - it should always match at least //libs/go/dbtest:postgres_constraints_test."
-          exit 1
-        fi
-
-        TARGETS="$ALL_TARGETS"
-
-        # This suite is slow, so PRs only re-run targets actually affected by
-        # the diff; main always runs the full suite (every push here is to
-        # main -- see this workflow's top-level `push.branches` filter).
-        #
-        # Always diffs straight against main's own current tip via the
-        # release tool's changed-targets command (same underlying git-diff
-        # machinery release_helper already uses for release-app change
-        # detection -- see docs/RELEASE.md "Reusing Change Detection for
-        # Non-Release Target Pools"), never the PR's declared base branch and
-        # never a merge-base: a stacked PR's base is another feature branch,
-        # not main, and a stacked branch carries every earlier level's
-        # commits too, so a direct two-dot diff against main is what captures
-        # this PR's full cumulative effect.
-        # Renovate branches keep the full candidate pool (see the unit-test job).
-        if [ "${{ github.event_name }}" = "pull_request" ] && [[ "${{ github.head_ref }}" != renovate/* ]]; then
+        # PRs only re-run affected container-backed targets against the
+        # merge-base with main (preserving stacked-PR cumulative diffs while
+        # ignoring commits merged to main after checkout). Main and Renovate
+        # branches run the full discovered suite.
+        if [ "$EVENT_NAME" = "pull_request" ] && [[ "$HEAD_REF" != renovate/* ]]; then
           echo "::group::Filtering to targets affected since main"
           git fetch --no-tags origin main
           MAIN_SHA=$(git rev-parse FETCH_HEAD)
-          echo "Diffing against main's tip ($MAIN_SHA)"
-          TARGETS=$(bazel run --config=ci //tools:release -- changed-targets \
-            --base-commit="$MAIN_SHA" \
-            --candidates="$CANDIDATES" \
-            | tr '\n' ' ')
+          BASE_SHA=$(git merge-base "$MAIN_SHA" HEAD)
+          echo "Diffing against merge-base ($BASE_SHA, main=$MAIN_SHA)"
+          if [ -n "${RELEASE_HELPER:-}" ] && [ -x "$RELEASE_HELPER" ]; then
+            TARGETS=$("$RELEASE_HELPER" changed-targets \
+              --base-commit="$BASE_SHA" \
+              --candidates="$CANDIDATES" \
+              | tr '\n' ' ')
+          else
+            TARGETS=$(bazel run --config=ci //tools:release -- changed-targets \
+              --base-commit="$BASE_SHA" \
+              --candidates="$CANDIDATES" \
+              | tr '\n' ' ')
+          fi
           echo "Affected targets: ${TARGETS:-<none>}"
           echo "::endgroup::"
+        else
+          echo "::group::Discovering dbtest-backed targets"
+          TARGETS=$(bazel query \
+            --config=ci \
+            --universe_scope=//... \
+            "$CANDIDATES" \
+            | tr '\n' ' ')
+          echo "All container-backed integration targets: ${TARGETS:-<none>}"
+          echo "::endgroup::"
+
+          # An empty result on the full suite means the query broke, not that
+          # there is no work: //libs/go/dbtest:postgres_constraints_test always matches.
+          if [ -z "${TARGETS// /}" ]; then
+            echo "::error::No container-backed integration test targets found. The discovery query is broken - it should always match at least //libs/go/dbtest:postgres_constraints_test."
+            exit 1
+          fi
         fi
 
         if [ -z "${TARGETS// /}" ]; then
           echo "No container-backed integration targets affected by this change; skipping."
           exit 0
         fi
+
+        echo "::group::Pre-pull test container images"
+        # Pulled in parallel only once we know container tests will run.
+        docker pull postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea &
+        docker pull cgr.dev/chainguard/minio:latest@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 &
+        if echo "$TARGETS" | grep -q '//leaflab/'; then
+          docker pull timescale/timescaledb:latest-pg16 &
+        fi
+        wait
+        echo "::endgroup::"
 
         echo "::group::Database Integration Tests"
         # No --test_tag_filters: combining it with explicit labels makes Bazel
