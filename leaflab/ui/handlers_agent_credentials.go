@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 
+	"github.com/a-h/templ"
 	"github.com/google/uuid"
 
 	"github.com/whale-net/everything/leaflab/apitoken"
@@ -38,12 +39,38 @@ func (app *App) handleRevokeAgentCredential(w http.ResponseWriter, r *http.Reque
 	http.Redirect(w, r, "/agents", http.StatusSeeOther)
 }
 
+// handleGrantAgentChangeAccess lets one of the signed-in user's agents make
+// changes. Only this session-authenticated route grants it.
+func (app *App) handleGrantAgentChangeAccess(w http.ResponseWriter, r *http.Request) {
+	app.setChangeAccess(w, r, true, "/agents", agentCredentialTableRow)
+}
+
+// handleWithdrawAgentChangeAccess makes an agent credential read-only again.
+func (app *App) handleWithdrawAgentChangeAccess(w http.ResponseWriter, r *http.Request) {
+	app.setChangeAccess(w, r, false, "/agents", agentCredentialTableRow)
+}
+
+func agentCredentialTableRow(c apitoken.Credential, errMsg string) templ.Component {
+	return pages.AgentCredentialTableRow(agentCredentialRow(c, errMsg))
+}
+
+func agentCredentialRow(c apitoken.Credential, errMsg string) pages.AgentCredentialRow {
+	return pages.AgentCredentialRow{
+		ID:              c.ID.String(),
+		Name:            c.Name,
+		CreatedAt:       formatTokenTime(c.CreatedAt),
+		LastUsed:        formatOptionalTokenTime(c.LastUsedAt),
+		HasChangeAccess: c.HasChangeAccess,
+		Error:           errMsg,
+	}
+}
+
 // renderAgentCredentials lists only the caller's live sign_in-origin credentials.
 // A failed read shows an error rather than an empty list.
 func (app *App) renderAgentCredentials(w http.ResponseWriter, r *http.Request, d pages.AgentCredentialsData) {
 	user := htmxauth.GetUser(r.Context())
 	if identity, ok := apiTokenIdentity(r); ok {
-		creds, err := app.apiTokens.List(r.Context(), identity)
+		creds, err := app.changeAccess.ListWithChangeAccess(r.Context(), identity)
 		if err != nil {
 			app.log().Error("list agent credentials failed", "error", err)
 			if d.Error == "" {
@@ -54,12 +81,7 @@ func (app *App) renderAgentCredentials(w http.ResponseWriter, r *http.Request, d
 			if c.RevokedAt != nil || c.Origin != apitoken.OriginSignIn {
 				continue
 			}
-			d.Rows = append(d.Rows, pages.AgentCredentialRow{
-				ID:        c.ID.String(),
-				Name:      c.Name,
-				CreatedAt: formatTokenTime(c.CreatedAt),
-				LastUsed:  formatOptionalTokenTime(c.LastUsedAt),
-			})
+			d.Rows = append(d.Rows, agentCredentialRow(c, ""))
 		}
 	}
 	layout := components.LayoutData{Title: "Agent credentials", User: user}
