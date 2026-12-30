@@ -375,9 +375,10 @@ type CallModelInput struct {
 	// verbatim into llm.Request.Provider -- see that field's doc comment.
 	Provider *llm.ProviderPreferences
 	EventIDs []uuid.UUID
-	// SystemPrompt is ResolveAgentDefinitionResult.Definition.SystemPrompt,
-	// forwarded verbatim. Nil/empty means no system message is prepended to
-	// the request -- the historical, still-default behavior.
+	// SystemPrompt is the legacy (pre-context-chain) forward of the resolved
+	// definition's SystemPrompt. Under ContextChainVersion >= 1 it is nil and
+	// CallModel loads the prompt by DefinitionID instead. Nil/empty means no
+	// system message is prepended to the request.
 	SystemPrompt *string
 	// WebSearch is the agent definition's search setting; nil means off.
 	WebSearch *llm.WebSearchOptions
@@ -886,7 +887,7 @@ type ListToolDefinitionsInput struct {
 	// instead of receiving it across workflow history.
 	DefinitionID uuid.UUID
 	// Mode is the current agent definition's ToolLoadingMode
-	// (ResolveAgentDefinitionResult.Definition.ToolLoadingMode). The zero
+	// (ResolveAgentDefinitionResult.ToolLoadingMode). The zero
 	// value behaves as session.ToolLoadingModeBulk (FR2) -- workflow.go's
 	// pre-M4 callers (a run replaying from before the
 	// "session-workflow-tool-search-loading" change ID) leave this unset.
@@ -919,7 +920,8 @@ type ListToolDefinitionsResult struct{}
 // ListToolDefinitions is per-turn activity #2.5 (ARCHITECTURE.md "Session
 // workflow" step 3, immediately ahead of CallModel): resolves FR8's
 // "which tools may this turn's model call" by connecting to every server
-// in in.ToolSet and listing its exposed tools, mirroring
+// in the definition's ToolSet (loaded by DefinitionID) and listing its
+// exposed tools, mirroring
 // whagent_net/worker/tools/dispatch.go's resolveTarget -- a fresh
 // credential minted per server (FR10), never reused across servers, and
 // narrowed to a non-empty ToolServerRef.AllowedTools when set (C22,
@@ -1016,7 +1018,7 @@ type DispatchToolInput struct {
 	Mode     session.ToolLoadingMode
 	Unlocked []string
 	// ToolResultOffloadMode is passed through from
-	// ResolveAgentDefinitionResult.Definition.ToolResultOffloadMode.
+	// ResolveAgentDefinitionResult.ToolResultOffloadMode.
 	ToolResultOffloadMode session.ToolResultOffloadMode
 }
 
