@@ -194,13 +194,15 @@ func (b *RunPythonToolBridge) callTool(ctx context.Context, call *monty.Call) (a
 
 	started := time.Now()
 	result, dispatchErr := b.opts.Dispatcher.Dispatch(ctx, tools.DispatchInput{
-		Session: b.opts.Session,
-		AgentID: b.opts.AgentID,
-		ToolSet: b.opts.ToolSet,
-		Turn:    b.opts.Turn,
-		// Each subcall gets its own deterministic index so repeated
-		// subcalls in one run do not share the outer run_python key.
-		CallIndex: seq,
+		Session:   b.opts.Session,
+		AgentID:   b.opts.AgentID,
+		ToolSet:   b.opts.ToolSet,
+		Turn:      b.opts.Turn,
+		CallIndex: b.opts.CallIndex,
+		// Each subcall gets its own deterministic key coordinate derived
+		// from (session, turn, outer callIndex, seq) so repeated subcalls
+		// in one run do not share the outer run_python key.
+		SubcallSeq: seq,
 		Call: llm.ToolCall{
 			ID:        fmt.Sprintf("run_python:%d:%d:%d", b.opts.Turn, b.opts.CallIndex, seq),
 			Name:      name,

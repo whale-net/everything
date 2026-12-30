@@ -254,14 +254,23 @@ func (d *Dispatcher) Dispatch(ctx context.Context, in DispatchInput) (Result, er
 	defer cs.Close()
 
 	key := idempotencyKey(in.Session.SessionID.String(), in.Turn, in.CallIndex)
+	ledgerCallIndex := in.CallIndex
+	if in.SubcallSeq > 0 {
+		// A run_python call_tool subcall owns its own key coordinate and a
+		// negative ledger call_index so it never collides with the outer
+		// run_python call or a top-level tool call in the same turn.
+		key = subcallIdempotencyKey(in.Session.SessionID.String(), in.Turn, in.CallIndex, in.SubcallSeq)
+		ledgerCallIndex = subcallLedgerCallIndex(in.CallIndex, in.SubcallSeq)
+	}
 
 	if d.Ledger != nil {
 		reservation, err := d.Ledger.Reserve(ctx, key, session.ToolCallReservation{
-			SessionID: in.Session.SessionID,
-			Turn:      in.Turn,
-			CallIndex: in.CallIndex,
-			Tool:      in.Call.Name,
-			ServerURL: serverURL,
+			IdempotencyKey: key,
+			SessionID:      in.Session.SessionID,
+			Turn:           in.Turn,
+			CallIndex:      ledgerCallIndex,
+			Tool:           in.Call.Name,
+			ServerURL:      serverURL,
 		})
 		if err != nil {
 			return Result{}, fmt.Errorf("tools: reserve idempotency key for call %q: %w", in.Call.Name, err)
@@ -462,7 +471,11 @@ func (d *Dispatcher) offloadToolResult(ctx context.Context, in DispatchInput, re
 		contentType = "application/json"
 		ext = ".json"
 	}
-	virtualPath := fmt.Sprintf("/in/tool_results/t%d_c%d_%s%s", in.Turn, in.CallIndex, sanitizeVirtualPathSegment(in.Call.Name), ext)
+	coordinate := fmt.Sprintf("c%d", in.CallIndex)
+	if in.SubcallSeq > 0 {
+		coordinate = fmt.Sprintf("c%d_s%d", in.CallIndex, in.SubcallSeq)
+	}
+	virtualPath := fmt.Sprintf("/in/tool_results/t%d_%s_%s%s", in.Turn, coordinate, sanitizeVirtualPathSegment(in.Call.Name), ext)
 
 	ref, err := d.Artifacts.PutArtifact(ctx, session.PutArtifactInput{
 		SessionID:   in.Session.SessionID,
