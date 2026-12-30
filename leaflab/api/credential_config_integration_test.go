@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	configpb "github.com/whale-net/everything/firmware/proto/config"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/apitoken"
 	"github.com/whale-net/everything/leaflab/enrolment"
@@ -80,12 +82,59 @@ func TestCredentialConfig_AddRewireAndReadBack(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, boards.Boards, 1)
 	assert.True(t, boards.Boards[0].Online)
+	// Reported name and mux position, and a location set by token, for the detail read.
+	b.refusalExec(`UPDATE sensor SET mux_path = '[{"muxAddress":112,"muxChannel":3}]' WHERE name = 'light'`)
+	b.refusalExec(`INSERT INTO sensor_name_history (sensor_id, name) VALUES ($1, 'light')`, light)
+	region, err := credentialConfigCall(t, store, write, "CreateRegion", func(ctx context.Context) (*pb.CreateRegionResponse, error) {
+		return b.srv.CreateRegion(ctx, &pb.CreateRegionRequest{Name: "config-bed"})
+	})
+	require.NoError(t, err)
+	_, err = credentialConfigCall(t, store, write, "PlaceSensor", func(ctx context.Context) (*pb.PlaceSensorResponse, error) {
+		return b.srv.PlaceSensor(ctx, &pb.PlaceSensorRequest{SensorId: light, RegionId: region.RegionId})
+	})
+	require.NoError(t, err)
+
 	detail, err := credentialConfigCall(t, store, read, "GetBoardDetail", func(ctx context.Context) (*pb.GetBoardDetailResponse, error) {
 		return b.srv.GetBoardDetail(ctx, &pb.GetBoardDetailRequest{BoardId: b.boardID})
 	})
 	require.NoError(t, err)
 	assert.True(t, detail.Online)
-	assert.NotEmpty(t, detail.Sensors)
+	i := slices.IndexFunc(detail.Sensors, func(s *pb.SensorDetail) bool { return s.SensorId == light })
+	require.GreaterOrEqual(t, i, 0)
+	got := detail.Sensors[i]
+	assert.Equal(t, "light", got.SensorName)
+	assert.Equal(t, configpb.ChipType_CHIP_TYPE_BH1750, got.ChipType)
+	assert.Equal(t, uint32(0x23), got.GetI2CAddress(), "the reported address, not the one still waiting")
+	require.Len(t, got.MuxPath, 1)
+	assert.Equal(t, uint32(0x70), got.MuxPath[0].GetMuxAddress())
+	assert.Equal(t, uint32(3), got.MuxPath[0].GetMuxChannel())
+	assert.Equal(t, "config-bed", got.RegionName)
+
+	chips, err := credentialConfigCall(t, store, read, "ListChipTypes", func(ctx context.Context) (*pb.ListChipTypesResponse, error) {
+		return b.srv.ListChipTypes(ctx, &pb.ListChipTypesRequest{})
+	})
+	require.NoError(t, err)
+	c := slices.IndexFunc(chips.ChipTypes, func(c *pb.ChipTypeInfo) bool { return c.ChipType == refusalSHT3x })
+	require.GreaterOrEqual(t, c, 0)
+	assert.NotEmpty(t, chips.ChipTypes[c].Measurements)
+	var addresses []uint32
+	for _, a := range chips.ChipTypes[c].Addresses {
+		addresses = append(addresses, a.I2CAddress)
+	}
+	assert.Subset(t, addresses, []uint32{0x44, 0x45})
+
+	// The list carries each submitted change with its time, status and reason.
+	b.refusalExec(`UPDATE sensor_change SET answered_at = NOW(), accepted = FALSE, answer_reason = 'too_many_sensors'
+		WHERE sensor_change_id = $1`, added.ChangeId)
+	changes, err := credentialConfigCall(t, store, read, "ListSensorChanges", func(ctx context.Context) (*pb.ListSensorChangesResponse, error) {
+		return b.srv.ListSensorChanges(ctx, &pb.ListSensorChangesRequest{BoardId: b.boardID})
+	})
+	require.NoError(t, err)
+	require.Len(t, changes.Changes, 2)
+	assert.Equal(t, rewired.ChangeId, changes.Changes[0].ChangeId, "newest first")
+	assert.NotNil(t, changes.Changes[1].SubmittedAt)
+	assert.Equal(t, pb.SensorChangeStatus_SENSOR_CHANGE_STATUS_REJECTED, changes.Changes[1].Status)
+	assert.Equal(t, "too_many_sensors", changes.Changes[1].RejectionReason)
 
 	seedLeafLabUser(t, b.pool, "config-stranger")
 	stranger, _, err := store.MintTokensPage(ctx, "config-stranger", "stranger", true)
