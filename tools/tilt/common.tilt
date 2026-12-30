@@ -106,10 +106,16 @@ def build_images_from_apps(apps_dict, watch_paths, platform='linux/arm64'):
         watch_paths = [watch_paths]
     
     print("\n🏗️  Building images:")
+    built_images = {}
     for app_name, config in apps_dict.items():
         enabled_env = config.get('enabled_env', '')
         if not enabled_env or get_env_bool(enabled_env, default='true'):
-            print("  ✓ {}".format(config['image_name']))
+            image_name = config['image_name']
+            if image_name in built_images:
+                print("  ✓ {} (shares image {})".format(app_name, image_name))
+                continue
+            built_images[image_name] = True
+            print("  ✓ {}".format(image_name))
             
             # Custom build command that uses Bazel to build and load image
             # Bazel loads as image_name:latest, then we tag it with Tilt's expected ref
@@ -119,9 +125,9 @@ def build_images_from_apps(apps_dict, watch_paths, platform='linux/arm64'):
             # is detected (e.g. k3d with --registry-create). On Docker Desktop
             # where no registry exists, Tilt skips the push automatically.
             custom_build(
-                config['image_name'],
+                image_name,
                 'bazel run {} --platforms={} && docker tag {}:latest $EXPECTED_REF'.format(
-                    config['bazel_target'], bazel_platform, config['image_name']
+                    config['bazel_target'], bazel_platform, image_name
                 ),
                 deps=watch_paths,
                 skips_local_docker=False,
@@ -203,28 +209,26 @@ def get_bazel_platform(platform='auto'):
     }
     return platform_map.get(platform, '//tools:linux_arm64')
 
-def get_watch_paths(domain):
+def get_watch_paths(domain, language=None):
     """
-    Get watch paths for a domain.
-    
-    Simple approach: Watch entire domain directory and shared libraries.
-    Favors false positives (rebuilds) over false negatives (missed changes).
+    Get watch paths for a domain, optionally scoped by language so Python
+    domains do not rebuild on Go library edits (and vice versa).
     
     Args:
         domain: Domain name (e.g., 'manman', 'friendly_computing_machine')
+        language: Optional 'python' or 'go' to watch only that language's libs
         
     Returns:
         List of paths to watch
-        
-    Example:
-        watch_paths = get_watch_paths('manman')
-        # Returns: ['./manman', './libs/python', './libs/go']
     """
-    return [
-        './{}'.format(domain),
-        './libs/python',
-        './libs/go',
-    ]
+    paths = ['./{}'.format(domain)]
+    if language == 'python':
+        paths.append('./libs/python')
+    elif language == 'go':
+        paths.append('./libs/go')
+    else:
+        paths.extend(['./libs/python', './libs/go'])
+    return paths
 
 # ===========================
 # Infrastructure Setup

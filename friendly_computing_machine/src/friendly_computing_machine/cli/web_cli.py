@@ -14,11 +14,7 @@ from libs.python.cli.params import (
     FcmWebSessionSecret,
 )
 from libs.python.cli.providers.app_env import app_env_params
-from libs.python.cli.providers.postgres import create_postgres_context
 from libs.python.cli.providers.postgres import PostgresUrl
-from friendly_computing_machine.src.friendly_computing_machine.db.util import init_engine
-from friendly_computing_machine.src.friendly_computing_machine.web.app import create_app
-from friendly_computing_machine.src.friendly_computing_machine.web.config import WebConfig
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +45,10 @@ def run(
     import uvicorn
 
     from libs.python.alembic import should_run_migration
+    from libs.python.cli.providers.postgres import create_postgres_context
+    from friendly_computing_machine.src.friendly_computing_machine.db.util import init_engine
+    from friendly_computing_machine.src.friendly_computing_machine.web.app import create_app
+    from friendly_computing_machine.src.friendly_computing_machine.web.config import WebConfig
 
     # the link flow reads/writes the identity tables, so the app needs the
     # process-wide engine the DAL uses.

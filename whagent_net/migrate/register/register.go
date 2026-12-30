@@ -1,5 +1,5 @@
 // Package register creates the agent definitions declared in agents.yaml
-// that have no current row. It never updates an existing agent.
+// that never existed. It never updates or revives an existing agent.
 package register
 
 import (
@@ -16,7 +16,7 @@ import (
 )
 
 // Run ensures each model definition exists, then registers each agent that
-// has no current row, returning how many were created.
+// has no row yet, returning how many were created.
 func Run(ctx context.Context, q session.Querier, modelDefs []config.ModelDefinitionConfig, agents []config.AgentDefinitionConfig, logger *slog.Logger) (int, error) {
 	modelIDs := make(map[string]uuid.UUID, len(modelDefs))
 	for _, md := range modelDefs {
@@ -87,7 +87,7 @@ func Run(ctx context.Context, q session.Querier, modelDefs []config.ModelDefinit
 			created++
 			logger.Info("registered agent definition", "agent_id", a.AgentID, "id", def.ID)
 		} else {
-			logger.Debug("agent definition already has a current row, skipped", "agent_id", a.AgentID)
+			logger.Debug("agent definition already exists or is retired, skipped", "agent_id", a.AgentID)
 		}
 	}
 	return created, nil
