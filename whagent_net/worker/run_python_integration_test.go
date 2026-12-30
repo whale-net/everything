@@ -309,6 +309,7 @@ func TestRunPython_MountsContextRecordsVersionGated(t *testing.T) {
 	// Pre-v1 replay: ContextRefsVersion 0 leaves input_context_ids ignored.
 	var legacyConn *intMontyConn
 	legacyPool := newPool(&legacyConn, []*pb.ChildEvent{
+		{Kind: &pb.ChildEvent_Ok{Ok: &pb.Ok{}}},
 		{Kind: &pb.ChildEvent_OsCall{OsCall: &pb.OsCall{
 			CallId: 1,
 			Call:   &pb.OsCall_ReadText{ReadText: rPath},
