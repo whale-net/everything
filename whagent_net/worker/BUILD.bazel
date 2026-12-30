@@ -16,6 +16,7 @@ go_library(
         "idle_sweep.go",
         "main.go",
         "run_python.go",
+        "run_python_tools.go",
         "workflow.go",
     ],
     importpath = "github.com/whale-net/everything/whagent_net/worker",

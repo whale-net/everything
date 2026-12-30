@@ -124,6 +124,10 @@ func MontyConfigFromEnv() (*monty.Config, error) {
 		maxSusp = v
 	}
 
+	if _, err := montyMaxSubcallsFromEnv(); err != nil {
+		return nil, err
+	}
+
 	return &monty.Config{
 		Binary: bin,
 		Limits: monty.Limits{
@@ -264,7 +268,19 @@ func (a *Activities) RunPython(ctx context.Context, in RunPythonInput) (RunPytho
 		inputs[vpath] = data
 	}
 
-	res, err := executeInMonty(ctx, a.Monty, code, inputs)
+	maxSubcalls, err := montyMaxSubcallsFromEnv()
+	if err != nil {
+		return commitResult(RunPythonResult{
+			IsError: true,
+			Error:   fmt.Sprintf("run_python: %s", err),
+		})
+	}
+	bridge, err := a.buildRunPythonToolBridge(ctx, in, maxSubcalls)
+	if err != nil {
+		return RunPythonResult{}, err
+	}
+
+	res, err := executeInMonty(ctx, a.Monty, code, inputs, bridge)
 	if err != nil {
 		return RunPythonResult{}, err
 	}
@@ -409,8 +425,15 @@ type montyExecution struct {
 	outputs map[string][]byte
 }
 
-func executeInMonty(ctx context.Context, pool *monty.Pool, code string, inputs map[string][]byte) (montyExecution, error) {
-	vfs := monty.NewVirtualFS(monty.VirtualFSOptions{Inputs: inputs})
+func executeInMonty(ctx context.Context, pool *monty.Pool, code string, inputs map[string][]byte, bridge *RunPythonToolBridge) (montyExecution, error) {
+	var fallback monty.HostFunc
+	if bridge != nil {
+		fallback = bridge.Host()
+	}
+	vfs := monty.NewVirtualFS(monty.VirtualFSOptions{Inputs: inputs, Fallback: fallback})
+	if bridge != nil {
+		bridge.setVFS(vfs)
+	}
 
 	sess, err := pool.Checkout(ctx)
 	if err != nil {

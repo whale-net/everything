@@ -190,7 +190,7 @@ func TestExecuteInMonty_SuccessWithVFSAndOutputs(t *testing.T) {
 
 	execRes, err := executeInMonty(context.Background(), pool, "run()", map[string][]byte{
 		"/in/data.txt": []byte("raw input"),
-	})
+	}, nil)
 	require.NoError(t, err)
 	assert.False(t, execRes.result.IsError)
 	assert.False(t, execRes.result.Truncated)
@@ -211,7 +211,7 @@ func TestExecuteInMonty_RuntimeErrorDiscardsOutputs(t *testing.T) {
 		}}},
 	})
 
-	execRes, err := executeInMonty(context.Background(), pool, "bad()", nil)
+	execRes, err := executeInMonty(context.Background(), pool, "bad()", nil, nil)
 	require.NoError(t, err)
 	assert.True(t, execRes.result.IsError)
 	assert.Contains(t, execRes.result.Error, "boom")
@@ -232,7 +232,7 @@ func TestExecuteInMonty_TruncatesStdoutAndValue(t *testing.T) {
 		}}},
 	})
 
-	execRes, err := executeInMonty(context.Background(), pool, "big()", nil)
+	execRes, err := executeInMonty(context.Background(), pool, "big()", nil, nil)
 	require.NoError(t, err)
 	assert.True(t, execRes.result.Truncated)
 	assert.Len(t, execRes.result.Stdout, DefaultRunPythonMaxStdoutBytes)
