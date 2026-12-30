@@ -86,6 +86,11 @@ type MilestoneAuthoringStore interface {
 	// ordered by Position.
 	ListDeferrals(ctx context.Context, milestoneID uuid.UUID) ([]MilestoneDeferral, error)
 
+	// ListDeferralsByMilestones is ListDeferrals over a batch: one query
+	// for every id in milestoneIDs, grouped by milestone id, each group
+	// in Position order. An id with no deferrals is absent from the map.
+	ListDeferralsByMilestones(ctx context.Context, milestoneIDs []uuid.UUID) (map[uuid.UUID][]MilestoneDeferral, error)
+
 	// AddShipsAlongside records one item of non-capability work that ships
 	// with milestoneID (migration 032). Append-only.
 	AddShipsAlongside(ctx context.Context, scopeID, milestoneID uuid.UUID, body string, acting, onBehalfOf Subject) (MilestoneShipsAlongside, error)
@@ -124,6 +129,12 @@ type MilestoneAuthoringStore interface {
 	// ListMilepebblesByMilestone returns every milepebble cut from
 	// milestoneID, in Position order (FR7).
 	ListMilepebblesByMilestone(ctx context.Context, milestoneID uuid.UUID) ([]MilestoneRef, error)
+
+	// ListMilepebblesByMilestones is ListMilepebblesByMilestone over a
+	// batch: one query for every id in milestoneIDs, grouped by parent
+	// milestone id, each group in Position order. An id with no
+	// milepebbles is absent from the map.
+	ListMilepebblesByMilestones(ctx context.Context, milestoneIDs []uuid.UUID) (map[uuid.UUID][]MilestoneRef, error)
 
 	// AddDiscoveredScope is FR4's mid-milestone path: creates a real
 	// Feature or Requirement row (via FeatureStore.Create/
@@ -527,20 +538,87 @@ func (s milestoneAuthoringStore) ListDeferrals(ctx context.Context, milestoneID 
 	return deferrals, s.resolveCapabilityNumbers(ctx, deferrals)
 }
 
+func (s milestoneAuthoringStore) ListDeferralsByMilestones(ctx context.Context, milestoneIDs []uuid.UUID) (map[uuid.UUID][]MilestoneDeferral, error) {
+	grouped := make(map[uuid.UUID][]MilestoneDeferral)
+	if len(milestoneIDs) == 0 {
+		return grouped, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+milestoneDeferralColumns+`
+		FROM milestone_deferral
+		WHERE milestone_id = ANY($1) AND valid_to IS NULL
+		ORDER BY milestone_id, position
+	`, milestoneIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list milestone_deferral by milestones: %w", err)
+	}
+	defer rows.Close()
+
+	var all []MilestoneDeferral
+	for rows.Next() {
+		d, err := scanMilestoneDeferral(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan milestone_deferral: %w", err)
+		}
+		all = append(all, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if err := s.resolveCapabilityNumbers(ctx, all); err != nil {
+		return nil, err
+	}
+	for _, d := range all {
+		grouped[d.MilestoneID] = append(grouped[d.MilestoneID], d)
+	}
+	return grouped, nil
+}
+
 // resolveCapabilityNumbers fills each cited deferral's current Cn; the
-// number is never stored, so a renumbered capability reads fresh.
+// number is never stored, so a renumbered capability reads fresh. One
+// batched lookup for every cited feature, never one query per deferral.
 func (s milestoneAuthoringStore) resolveCapabilityNumbers(ctx context.Context, deferrals []MilestoneDeferral) error {
+	ids := make([]uuid.UUID, 0, len(deferrals))
+	seen := make(map[uuid.UUID]struct{}, len(deferrals))
 	for i := range deferrals {
 		if deferrals[i].CapabilityID == nil {
 			continue
 		}
-		var n *int
-		err := s.pool.QueryRow(ctx, `SELECT display_number FROM feature WHERE id = $1 AND valid_to IS NULL`,
-			*deferrals[i].CapabilityID).Scan(&n)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("resolve capability number: %w", err)
+		id := *deferrals[i].CapabilityID
+		if _, ok := seen[id]; ok {
+			continue
 		}
-		deferrals[i].CapabilityDisplayNumber = n
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+
+	rows, err := s.pool.Query(ctx, `SELECT id, display_number FROM feature WHERE id = ANY($1) AND valid_to IS NULL`, ids)
+	if err != nil {
+		return fmt.Errorf("resolve capability numbers: %w", err)
+	}
+	defer rows.Close()
+
+	numbers := make(map[uuid.UUID]*int, len(ids))
+	for rows.Next() {
+		var id uuid.UUID
+		var n *int
+		if err := rows.Scan(&id, &n); err != nil {
+			return fmt.Errorf("scan capability number: %w", err)
+		}
+		numbers[id] = n
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("resolve capability numbers: %w", err)
+	}
+
+	for i := range deferrals {
+		if deferrals[i].CapabilityID != nil {
+			deferrals[i].CapabilityDisplayNumber = numbers[*deferrals[i].CapabilityID]
+		}
 	}
 	return nil
 }
@@ -731,6 +809,35 @@ func (s milestoneAuthoringStore) AddMilepebbleDelivers(ctx context.Context, scop
 
 func (s milestoneAuthoringStore) ListMilepebblesByMilestone(ctx context.Context, milestoneID uuid.UUID) ([]MilestoneRef, error) {
 	return listMilepebblesByMilestone(ctx, s.pool, milestoneID)
+}
+
+func (s milestoneAuthoringStore) ListMilepebblesByMilestones(ctx context.Context, milestoneIDs []uuid.UUID) (map[uuid.UUID][]MilestoneRef, error) {
+	grouped := make(map[uuid.UUID][]MilestoneRef)
+	if len(milestoneIDs) == 0 {
+		return grouped, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+milestoneRefColumns+`
+		FROM milestone_ref
+		WHERE parent_milestone_id = ANY($1) AND valid_to IS NULL
+		ORDER BY parent_milestone_id, position
+	`, milestoneIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list milepebbles by milestones: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		ref, err := scanMilestoneRef(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan milepebble: %w", err)
+		}
+		if ref.ParentMilestoneID == nil {
+			continue
+		}
+		grouped[*ref.ParentMilestoneID] = append(grouped[*ref.ParentMilestoneID], ref)
+	}
+	return grouped, rows.Err()
 }
 
 // milestoneRefQueryer is the one method listMilepebblesByMilestone needs

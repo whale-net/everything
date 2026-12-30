@@ -46,6 +46,12 @@ type DeliveryShipmentStore interface {
 	// shipped against this container.
 	ShippedEntityIDs(ctx context.Context, milestoneID uuid.UUID) (map[uuid.UUID]bool, error)
 
+	// ShippedEntityIDsByMilestones is ShippedEntityIDs over a batch: one
+	// query for every id in milestoneIDs, returning the shipped entity
+	// set per container id. An id with no shipped entity is absent from
+	// the map (so a lookup yields a nil set, matching "nothing shipped").
+	ShippedEntityIDsByMilestones(ctx context.Context, milestoneIDs []uuid.UUID) (map[uuid.UUID]map[uuid.UUID]bool, error)
+
 	// DeliveryBreakdown partitions milestoneID's relation='delivers'
 	// entity_milestone associations into shipped and unshipped entity id
 	// slices (FR10). This is the "not-yet-shipped scope" definition the
@@ -130,6 +136,35 @@ func (s deliveryShipmentStore) MarkShipped(ctx context.Context, scopeID, milesto
 
 func (s deliveryShipmentStore) ShippedEntityIDs(ctx context.Context, milestoneID uuid.UUID) (map[uuid.UUID]bool, error) {
 	return shippedEntityIDs(ctx, s.pool, milestoneID)
+}
+
+func (s deliveryShipmentStore) ShippedEntityIDsByMilestones(ctx context.Context, milestoneIDs []uuid.UUID) (map[uuid.UUID]map[uuid.UUID]bool, error) {
+	grouped := make(map[uuid.UUID]map[uuid.UUID]bool)
+	if len(milestoneIDs) == 0 {
+		return grouped, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT milestone_id, entity_id FROM delivery_shipment WHERE milestone_id = ANY($1)
+	`, milestoneIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list delivery_shipment entity ids by milestones: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var milestoneID, entityID uuid.UUID
+		if err := rows.Scan(&milestoneID, &entityID); err != nil {
+			return nil, fmt.Errorf("scan delivery_shipment entity id: %w", err)
+		}
+		if grouped[milestoneID] == nil {
+			grouped[milestoneID] = make(map[uuid.UUID]bool)
+		}
+		grouped[milestoneID][entityID] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list delivery_shipment entity ids by milestones: %w", err)
+	}
+	return grouped, nil
 }
 
 // deliveryQueryer is the one method ShippedEntityIDs/DeliveryBreakdown's

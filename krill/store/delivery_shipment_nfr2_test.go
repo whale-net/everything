@@ -25,14 +25,14 @@ var forbiddenDeliveryShipmentMethodSubstrings = []string{"Update", "Delete", "Re
 // TestDeliveryShipmentStore_InterfaceExposesOnlyAppendOnlyMethods_NFR2 is
 // issue #2686's Testing item 3's structural half: reflects over
 // store.DeliveryShipmentStore itself (not a fake or a mock) and asserts
-// its method set is exactly the three accessors (MarkShipped,
-// ShippedEntityIDs, DeliveryBreakdown) -- no more, no fewer -- and that
-// none of them carries an update/delete-shaped name. A future change that
-// adds a fourth method to this interface must update
-// expectedDeliveryShipmentStoreMethods deliberately; it cannot silently
-// slip in an update-or-delete-shaped method unnoticed.
+// its method set is exactly the four read/write accessors (MarkShipped,
+// ShippedEntityIDs, ShippedEntityIDsByMilestones, DeliveryBreakdown) -- no
+// more, no fewer -- and that none of them carries an update/delete-shaped
+// name. A future change that adds a fifth method to this interface must
+// update expectedDeliveryShipmentStoreMethods deliberately; it cannot
+// silently slip in an update-or-delete-shaped method unnoticed.
 func TestDeliveryShipmentStore_InterfaceExposesOnlyAppendOnlyMethods_NFR2(t *testing.T) {
-	expected := []string{"MarkShipped", "ShippedEntityIDs", "DeliveryBreakdown"}
+	expected := []string{"MarkShipped", "ShippedEntityIDs", "ShippedEntityIDsByMilestones", "DeliveryBreakdown"}
 
 	typ := reflect.TypeOf((*store.DeliveryShipmentStore)(nil)).Elem()
 	require.Equal(t, len(expected), typ.NumMethod(), "DeliveryShipmentStore must expose exactly these methods -- nothing more, nothing fewer: %v", expected)

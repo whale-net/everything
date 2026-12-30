@@ -38,6 +38,32 @@ func (s *Store) ReadOnly(onRefused func(context.Context, error)) *Store {
 	return &Store{pool: readOnlyDB{pool: s.pool.(*pgxpool.Pool), onRefused: onRefused}}
 }
 
+// InReadOnlyTx runs fn with a Store bound to one read-only transaction, so a
+// multi-query read takes one pooled connection instead of acquiring one per
+// statement. A Store that is already read-only keeps its own enforcement.
+func (s *Store) InReadOnlyTx(ctx context.Context, fn func(*Store) error) error {
+	var (
+		tx  pgx.Tx
+		err error
+	)
+	if pool, ok := s.pool.(*pgxpool.Pool); ok {
+		tx, err = pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	} else {
+		tx, err = s.pool.Begin(ctx)
+	}
+	if err != nil {
+		return fmt.Errorf("begin read-only tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // a failed rollback discards the connection
+	if err := fn(&Store{pool: tx}); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit read-only tx: %w", err)
+	}
+	return nil
+}
+
 // readOnlyDB runs every statement in a READ ONLY transaction: one of its own,
 // or the caller's. It relies on no connection or session setting, so it holds
 // on a reused or new connection and behind a connection pooler, and leaves
