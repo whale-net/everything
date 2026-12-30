@@ -91,3 +91,7 @@ func (s *Store) Idempotency() IdempotencyLedger { return idempotencyLedgerStore{
 // #2240, FR8/LB1): the `transcript_archive` cold-tier index FR7's archiver
 // writes and Transcript()'s tier-transparent Read consults.
 func (s *Store) Archive() ArchiveStore { return archiveStore{pool: s.pool} }
+
+// Artifacts returns the ArtifactStore implementation (artifacts.go) for
+// session-scoped S3 artifact storage backed by `session_artifacts`.
+func (s *Store) Artifacts() ArtifactStore { return artifactStore{pool: s.pool, s3: s.s3} }
