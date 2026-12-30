@@ -48,11 +48,14 @@ def _check_protected(protect: list[str], segments: list[tuple[str, str]]) -> Non
                 sys.exit(1)
 
 
+def _esptool_cmd(path: str) -> list[str]:
+    return [sys.executable, path] if path.endswith(".py") else [path]
+
+
 def flash_esptool(args: argparse.Namespace, segments: list[tuple[str, str]]) -> None:
     _check_file(args.esptool, "esptool")
     _check_protected(args.protect, segments)
-    base = [
-        sys.executable, args.esptool,
+    base = _esptool_cmd(args.esptool) + [
         "--port", args.port,
         "--chip", args.chip,
         "--baud", str(args.baud),

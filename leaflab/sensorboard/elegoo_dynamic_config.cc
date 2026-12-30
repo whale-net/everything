@@ -46,14 +46,22 @@ pw::span<firmware::ISensor* const> GetSensors() {
 // ── Network ───────────────────────────────────────────────────────────────────
 
 static firmware::NVSCredentials     creds;
+static bool                         creds_loaded = false;
 static firmware::EfuseDeviceId      device_id("leaflab");
 static firmware::NetworkManager*    net       = nullptr;
 static firmware::FirmwarePublisher* publisher = nullptr;
 
+static void EnsureCredsLoaded() {
+    if (!creds_loaded) {
+        creds_loaded = true;
+        (void)creds.Load();
+    }
+}
+
 firmware::NetworkManager& GetNetwork() {
     if (net != nullptr) return *net;
 
-    (void)creds.Load();
+    EnsureCredsLoaded();
 
     // Secrets never reach logs or publishes.
     firmware::GlobalRedactor().Add(creds.wifi_password());
@@ -87,6 +95,7 @@ static firmware::NvsIdentityStore identity_store;
 static firmware::HardwareEntropy  entropy;
 
 firmware::DeviceSession* GetDeviceSession() {
+    EnsureCredsLoaded();
     static firmware::HttpsDeviceApiClient http(creds.api_host());
     static firmware::DeviceSession session(device_id.Get(), &identity_store,
                                            &http, &entropy);
