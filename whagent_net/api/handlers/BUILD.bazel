@@ -25,6 +25,7 @@ go_library(
         "//libs/go/whagent",
         "//whagent_net/api/persona",
         "//whagent_net/events",
+        "//whagent_net/grantkey",
         "//whagent_net/llm",
         "//whagent_net/protos:whagentpb",
         "//whagent_net/session",

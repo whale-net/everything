@@ -87,6 +87,7 @@ service SessionService {
   // the full set of scopes an operator could ever need to consent to via
   // the delegated-grant consent flow (`ui`'s GET /mcp/consent?scope=<s>,
   // issue #2428), not scoped to any one agent_id, version, or session.
+  // The reserved framework scope (grantkey.FrameworkScope) is always listed.
   // Backs `ui`'s self-service /grants page (issue #2432) offering a
   // clickable consent link per scope instead of requiring a hand-typed
   // URL. Any authenticated caller may call this -- scope names carry no

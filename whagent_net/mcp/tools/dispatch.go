@@ -99,12 +99,29 @@ func resolveGrantTokenForSession(ctx context.Context, scopeResolver ScopeResolve
 }
 
 // resolveFrameworkGrantToken is the definition tools' dispatch-time
-// sequence. Scaffold: refuses every browser-path call.
+// sequence. Model definitions and unscoped or not-yet-existing agents have
+// no scope of their own, so the browser path always uses the reserved
+// grantkey.FrameworkScope grant, never a target agent's. The manual-token
+// path (no Identity) keeps forwarding the caller's own token.
 func resolveFrameworkGrantToken(ctx context.Context, grant GrantSource) (context.Context, error) {
-	if _, ok := mcpidentity.FromContext(ctx); !ok {
+	identity, ok := mcpidentity.FromContext(ctx)
+	if !ok {
 		return ctx, nil
 	}
-	return ctx, fmt.Errorf("delegated grant for scope %q is not yet available", grantkey.FrameworkScope)
+
+	// An unconfigured deployment passes a typed nil pointer, which is not
+	// equal to a nil interface and would panic inside Token.
+	source, concrete := grant.(*grpcauth.DelegatedGrantSource)
+	if grant == nil || (concrete && source == nil) {
+		return ctx, fmt.Errorf("delegated grants are not configured on this deployment; cannot acquire a token for scope %q", grantkey.FrameworkScope)
+	}
+
+	outCtx, err := acquireGrantToken(ctx, grant, identity, grantkey.FrameworkScope)
+	if errors.Is(err, grpcauth.ErrGrantNotFound) || errors.Is(err, grpcauth.ErrGrantRevoked) {
+		return ctx, fmt.Errorf("scope %q needs consent: grant it at GET /mcp/consent?scope=%s or from the grants page: %w",
+			grantkey.FrameworkScope, grantkey.FrameworkScope, err)
+	}
+	return outCtx, err
 }
 
 // acquireGrantToken derives scope's grant key (whagent_net/grantkey.
