@@ -15,39 +15,36 @@ from libs.python.cli.params import (
     WhagentClientSecret,
 )
 from libs.python.cli.providers.app_env import app_env_params
-from libs.python.cli.providers.postgres import PostgresUrl, create_postgres_context
+from libs.python.cli.providers.postgres import PostgresUrl
 from libs.python.cli.providers.slack import SlackBotToken
 
-from friendly_computing_machine.src.friendly_computing_machine.bot.app import (
-    init_web_client,
-)
-from friendly_computing_machine.src.friendly_computing_machine.db.util import (
-    should_run_migration,
-)
-from friendly_computing_machine.src.friendly_computing_machine.gemini.client import (
-    init_gemini_client,
-)
-from friendly_computing_machine.src.friendly_computing_machine.health import (
-    run_health_server,
-)
-from friendly_computing_machine.src.friendly_computing_machine.temporal.shitposter_brain.control import (
-    trigger_brain_job_async,
-)
-from friendly_computing_machine.src.friendly_computing_machine.temporal.util import (
-    get_temporal_client_async,
-    get_temporal_queue_name,
-)
-from friendly_computing_machine.src.friendly_computing_machine.temporal.worker import (
-    run_worker,
-)
-from friendly_computing_machine.src.friendly_computing_machine.temporal.util import (
-    init_temporal,
-)
-from friendly_computing_machine.src.friendly_computing_machine.whagent.client import (
-    init_whagent_client,
-)
-
 logger = logging.getLogger(__name__)
+
+
+# Thin lazy-importing shims so `workflow --help` stays fast while preserving
+# module-level monkeypatch hooks used by unit tests.
+async def get_temporal_client_async():
+    from friendly_computing_machine.src.friendly_computing_machine.temporal.util import (
+        get_temporal_client_async as _impl,
+    )
+
+    return await _impl()
+
+
+def get_temporal_queue_name(name: str) -> str:
+    from friendly_computing_machine.src.friendly_computing_machine.temporal.util import (
+        get_temporal_queue_name as _impl,
+    )
+
+    return _impl(name)
+
+
+async def trigger_brain_job_async(*args, **kwargs):
+    from friendly_computing_machine.src.friendly_computing_machine.temporal.shitposter_brain.control import (
+        trigger_brain_job_async as _impl,
+    )
+
+    return await _impl(*args, **kwargs)
 
 app = typer.Typer(
     context_settings={"obj": {}},
@@ -73,6 +70,13 @@ def callback(
     app_env = ctx.obj.get('app_env')
 
     # Initialize Temporal client
+    from friendly_computing_machine.src.friendly_computing_machine.temporal.util import (
+        init_temporal,
+    )
+    from friendly_computing_machine.src.friendly_computing_machine.whagent.client import (
+        init_whagent_client,
+    )
+
     init_temporal(host=temporal_config['host'], app_env=app_env)
 
     # Initialize the whagent-net client (service-account auth) -- the
@@ -100,7 +104,23 @@ def cli_run(
     skip_migration_check: bool = False,
 ):
     # Setup database with FCM initialization
-    from friendly_computing_machine.src.friendly_computing_machine.db.util import init_engine
+    from libs.python.cli.providers.postgres import create_postgres_context
+    from friendly_computing_machine.src.friendly_computing_machine.bot.app import (
+        init_web_client,
+    )
+    from friendly_computing_machine.src.friendly_computing_machine.db.util import (
+        init_engine,
+        should_run_migration,
+    )
+    from friendly_computing_machine.src.friendly_computing_machine.gemini.client import (
+        init_gemini_client,
+    )
+    from friendly_computing_machine.src.friendly_computing_machine.health import (
+        run_health_server,
+    )
+    from friendly_computing_machine.src.friendly_computing_machine.temporal.worker import (
+        run_worker,
+    )
     
     db_ctx = create_postgres_context(
         database_url=database_url,
