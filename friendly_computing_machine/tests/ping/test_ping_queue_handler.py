@@ -958,6 +958,36 @@ def test_decline_button_records_once_and_refuses_when_closed(db, monkeypatch):
     assert "closed" in respond3.call_args.kwargs["text"].lower()
 
 
+def test_join_and_decline_are_mutually_exclusive(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=2, now=t0)
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0 + datetime.timedelta(minutes=1))
+
+    # Decline first, then join -> decline is cleared and user is in Players only.
+    client_d = _client()
+    queue_handlers.handle_queue_decline(
+        Mock(), _action_body(OTHER, queue.id), client_d, respond=Mock()
+    )
+    client_j = _client()
+    queue_handlers.handle_queue_join(
+        Mock(), _action_body(OTHER, queue.id), client_j, respond=Mock()
+    )
+    snap_after_join = queue_handlers.get_queue_snapshot(queue.id)
+    assert snap_after_join.joined_user_ids == [OTHER]
+    assert snap_after_join.declines == []
+    assert "Can't make it" not in _block_text(client_j.chat_update.call_args.kwargs["blocks"])
+
+    # Decline again after joining -> signup is withdrawn and user is in Can't make it only.
+    client_d2 = _client()
+    queue_handlers.handle_queue_decline(
+        Mock(), _action_body(OTHER, queue.id), client_d2, respond=Mock()
+    )
+    snap_after_decline = queue_handlers.get_queue_snapshot(queue.id)
+    assert snap_after_decline.joined_user_ids == []
+    assert [d.slack_user_id for d in snap_after_decline.declines] == [OTHER]
+    assert "Can't make it" in _block_text(client_d2.chat_update.call_args.kwargs["blocks"])
+
+
 def test_tag_submit_pushes_confirmation_when_group_pinged_within_hour(db, monkeypatch):
     t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
     with Session(db) as session:
