@@ -144,6 +144,9 @@ func TestCredentialScope_EveryWriteRPC(t *testing.T) {
 		{"SetBoardRegion", "does not own this board", func(ctx context.Context) (any, error) {
 			return srv.SetBoardRegion(ctx, &pb.SetBoardRegionRequest{BoardId: boardID, RegionId: &regionID})
 		}},
+		{"CreateRepairCode", "does not own this board", func(ctx context.Context) (any, error) {
+			return srv.CreateRepairCode(ctx, &pb.CreateRepairCodeRequest{BoardId: boardID})
+		}},
 	}
 	covered := map[string]bool{}
 	for _, w := range boardWrites {
@@ -190,6 +193,16 @@ func TestCredentialScope_EveryWriteRPC(t *testing.T) {
 		for _, raw := range []string{owner, stranger, admin} {
 			assertAllowed(t, raw, "CreateRegion", func(ctx context.Context) (any, error) {
 				return srv.CreateRegion(ctx, &pb.CreateRegionRequest{Name: "scope-new"})
+			})
+		}
+	})
+
+	// Anyone may request an enrolment code, for a board of their own.
+	covered["CreateEnrolmentCode"] = true
+	t.Run("CreateEnrolmentCode", func(t *testing.T) {
+		for _, raw := range []string{owner, stranger, admin} {
+			assertAllowed(t, raw, "CreateEnrolmentCode", func(ctx context.Context) (any, error) {
+				return srv.CreateEnrolmentCode(ctx, &pb.CreateEnrolmentCodeRequest{})
 			})
 		}
 	})
@@ -243,12 +256,6 @@ func TestCredentialScope_EveryWriteRPC(t *testing.T) {
 		}},
 		{"ReleaseBoard", notAccepted, func(ctx context.Context) (any, error) {
 			return srv.ReleaseBoard(ctx, &pb.ReleaseBoardRequest{BoardId: boardID})
-		}},
-		{"CreateEnrolmentCode", notAccepted, func(ctx context.Context) (any, error) {
-			return srv.CreateEnrolmentCode(ctx, &pb.CreateEnrolmentCodeRequest{})
-		}},
-		{"CreateRepairCode", notAccepted, func(ctx context.Context) (any, error) {
-			return srv.CreateRepairCode(ctx, &pb.CreateRepairCodeRequest{BoardId: boardID})
 		}},
 		{"SetUserTimeZone", notAccepted, func(ctx context.Context) (any, error) {
 			return srv.SetUserTimeZone(ctx, &pb.SetUserTimeZoneRequest{TimeZone: "Europe/Paris"})

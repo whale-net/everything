@@ -193,3 +193,13 @@ release_app(
     language = "go",
     port = 8000,
 )
+
+# Read by //leaflab/api's UI/API configuration parity test.
+filegroup(
+    name = "go_srcs",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    visibility = ["//leaflab/api:__pkg__"],
+)

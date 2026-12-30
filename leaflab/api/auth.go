@@ -151,6 +151,9 @@ var apiTokenMethods = credentialMethods()
 func credentialMethods() map[string]bool {
 	methods := map[string]bool{
 		"/leaflab.api.v1.LeafLabAPI/ListBoards":             true,
+		"/leaflab.api.v1.LeafLabAPI/ListBoardsWithState":    true,
+		"/leaflab.api.v1.LeafLabAPI/GetBoardDetail":         true,
+		"/leaflab.api.v1.LeafLabAPI/GetRegionTree":          true,
 		"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus": true,
 		"/leaflab.api.v1.LeafLabAPI/GetSensorChange":        true,
 		"/leaflab.api.v1.LeafLabAPI/ListSensorChanges":      true,

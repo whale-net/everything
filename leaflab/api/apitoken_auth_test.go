@@ -110,7 +110,7 @@ func TestAPIToken_RefusedMethodDoesNotVerifyToken(t *testing.T) {
 	store := &apiTokenFakeStore{}
 	interceptor := selectiveUnaryInterceptor(jwtFailingAuth(t), store)
 	_, err := interceptor(apiTokenCtx(apiTokenTestRaw), nil,
-		&grpc.UnaryServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/CreateEnrolmentCode"}, func(ctx context.Context, req interface{}) (interface{}, error) {
+		&grpc.UnaryServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/ReleaseBoard"}, func(ctx context.Context, req interface{}) (interface{}, error) {
 			return nil, nil
 		})
 	if status.Code(err) != codes.PermissionDenied {

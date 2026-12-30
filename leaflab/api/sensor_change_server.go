@@ -25,6 +25,10 @@ func (s *LeafLabAPIServer) AddSensorChip(ctx context.Context, req *pb.AddSensorC
 	if err := s.authorizeSensorChange(ctx, req.BoardId); err != nil {
 		return nil, err
 	}
+	// Names are stored as the UI's add form sends them.
+	for _, sensor := range req.Sensors {
+		sensor.Name = strings.TrimSpace(sensor.GetName())
+	}
 	sub, err := addChipSubmission(req)
 	if err != nil {
 		return nil, err
@@ -122,11 +126,17 @@ func (s *LeafLabAPIServer) GetSensorChange(ctx context.Context, req *pb.GetSenso
 	if !found {
 		return nil, status.Errorf(codes.NotFound, "sensor change %d not found", req.ChangeId)
 	}
+	if err := s.requireOwnBoardForCredential(ctx, rec.BoardID); err != nil {
+		return nil, err
+	}
 	return &pb.GetSensorChangeResponse{Change: sensorChangeProto(rec, time.Now())}, nil
 }
 
 // ListSensorChanges returns a board's submitted changes, newest first.
 func (s *LeafLabAPIServer) ListSensorChanges(ctx context.Context, req *pb.ListSensorChangesRequest) (*pb.ListSensorChangesResponse, error) {
+	if err := s.requireOwnBoardForCredential(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
 	records, err := s.repo.ListSensorChanges(ctx, req.BoardId)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list sensor changes: %v", err)
@@ -158,7 +168,7 @@ func sensorChangeProto(rec sensorchange.Record, now time.Time) *pb.SensorChange 
 		ChipType: rec.ChipType, I2CAddress: rec.I2CAddress,
 		SubmittedAt:  timestamppb.New(rec.SubmittedAt),
 		Status:       sensorChangeStatuses[rec.Status()],
-		BoardOffline: rec.BoardLastHeardAt == nil || now.Sub(*rec.BoardLastHeardAt) > reportingThreshold,
+		BoardOffline: !boardOnline(rec.BoardLastHeardAt, now),
 		Superseded:   rec.Superseded,
 	}
 	if len(rec.MuxPath) > 0 {

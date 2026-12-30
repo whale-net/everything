@@ -29,14 +29,14 @@ func credentialPolicyNames(methods []string) []string {
 // the remaining writes credentials do not reach. A new write RPC must be placed.
 func TestCredentialPolicy_EveryWriteRPCIsPlaced(t *testing.T) {
 	callable := []string{
-		"AddSensorChip", "CreateRegion", "PlaceSensor", "PushDeviceConfig", "QueueDevOffer", "RenameBoard",
+		"AddSensorChip", "CreateEnrolmentCode", "CreateRegion", "CreateRepairCode", "PlaceSensor", "PushDeviceConfig", "QueueDevOffer", "RenameBoard",
 		"RenameRegion", "RenameSensor", "ReparentRegion", "RequestDevUpload", "RewireChip", "SetBoardRegion",
 	}
 	denied := []string{
 		"ApproveRelease", "ClearBoardOwner", "ImportFirmwareRelease",
 		"ReassignBoardOwner", "WithdrawFirmwareRelease",
 	}
-	unreachable := []string{"CreateEnrolmentCode", "CreateRepairCode", "ReleaseBoard", "SetUserTimeZone"}
+	unreachable := []string{"ReleaseBoard", "SetUserTimeZone"}
 
 	assertNames := func(label string, got, want []string) {
 		t.Helper()

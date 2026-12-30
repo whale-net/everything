@@ -172,7 +172,8 @@ func (r *Repository) ListBoardsWithState(ctx context.Context) ([]BoardWithReadin
 			v.board_id, v.device_id, v.last_reading_at,
 			b.name,
 			boh.leaflab_user_id, u.display_name, u.preferred_username, u.email,
-			brh.region_id, COALESCE(br.name, '')
+			brh.region_id, COALESCE(br.name, ''),
+			GREATEST(b.last_seen_at, v.last_reading_at)
 		FROM v_board_last_reading v
 		JOIN board b ON b.board_id = v.board_id
 		LEFT JOIN board_owner_history boh ON boh.board_id = v.board_id AND boh.valid_to IS NULL
@@ -197,7 +198,7 @@ func (r *Repository) ListBoardsWithState(ctx context.Context) ([]BoardWithReadin
 		)
 		if err := rows.Scan(&b.BoardID, &b.DeviceID, &b.LastReadingAt, &b.BoardName,
 			&ownerID, &displayName, &preferredUsername, &email,
-			&b.RecordedRegionID, &b.RecordedRegionName); err != nil {
+			&b.RecordedRegionID, &b.RecordedRegionName, &b.LastHeardAt); err != nil {
 			return nil, fmt.Errorf("scan board with state: %w", err)
 		}
 		b.Owner = ownerRowFromScan(ownerID, displayName, preferredUsername, email)
@@ -226,6 +227,8 @@ type BoardWithReadingRow struct {
 
 	RecordedRegionID   *int64
 	RecordedRegionName string
+	// LastHeardAt is the later of the board's last message and last reading.
+	LastHeardAt *time.Time
 }
 
 // OwnerRow is the repository-side projection of a board's current owner,
@@ -278,7 +281,7 @@ func (r *Repository) GetBoardIdentity(ctx context.Context, boardID int64) (Board
 		SELECT
 			b.device_id, b.name,
 			boh.leaflab_user_id, u.display_name, u.preferred_username, u.email,
-			brh.region_id, COALESCE(br.name, '')
+			brh.region_id, COALESCE(br.name, ''), b.last_seen_at
 		FROM board b
 		LEFT JOIN board_owner_history boh ON boh.board_id = b.board_id AND boh.valid_to IS NULL
 		LEFT JOIN leaflab_user u ON u.leaflab_user_id = boh.leaflab_user_id
@@ -286,7 +289,7 @@ func (r *Repository) GetBoardIdentity(ctx context.Context, boardID int64) (Board
 		LEFT JOIN region br ON br.region_id = brh.region_id
 		WHERE b.board_id = $1
 	`, boardID).Scan(&bi.DeviceID, &bi.BoardName, &ownerID, &displayName, &preferredUsername, &email,
-		&recordedRegionID, &bi.RecordedRegionName)
+		&recordedRegionID, &bi.RecordedRegionName, &bi.LastSeenAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return BoardIdentity{}, err
@@ -311,6 +314,8 @@ type BoardIdentity struct {
 
 	RecordedRegionID   *int64
 	RecordedRegionName string
+	// LastSeenAt is when the board last sent a message.
+	LastSeenAt *time.Time
 }
 
 // ListSensorDetailsForBoard returns every sensor recorded for a board (FR6 —
@@ -484,9 +489,47 @@ func (r *Repository) GetLeafLabUserIDBySub(ctx context.Context, oidcSub string) 
 }
 
 // CreateEnrolmentCode stores a hashed one-time code (see package enrolment)
-// and returns the plaintext once, with its expiry.
-func (r *Repository) CreateEnrolmentCode(ctx context.Context, kind string, issuerUserID int64, boardID *int64) (string, time.Time, error) {
-	return enrolment.Issue(ctx, r.db, kind, issuerUserID, boardID, time.Now())
+// and returns the plaintext once, with its handle and expiry.
+func (r *Repository) CreateEnrolmentCode(ctx context.Context, kind string, issuerUserID int64, boardID *int64) (enrolment.Issued, error) {
+	return enrolment.IssueWithID(ctx, r.db, kind, issuerUserID, boardID, time.Now())
+}
+
+// EnrolmentCodeRow is one issued code's state. It never carries the code.
+type EnrolmentCodeRow struct {
+	ExpiresAt      time.Time
+	ConsumedAt     *time.Time
+	InvalidatedAt  *time.Time
+	FailedAttempts int
+	// BoardID and DeviceID are the board that used the code, when recorded.
+	BoardID  *int64
+	DeviceID string
+	// IssuerOwnsBoard is whether the issuer currently owns that board.
+	IssuerOwnsBoard bool
+	LastReadingAt   *time.Time
+}
+
+// GetEnrolmentCode returns found=false for a code the issuer did not issue.
+func (r *Repository) GetEnrolmentCode(ctx context.Context, codeID, issuerUserID int64) (EnrolmentCodeRow, bool, error) {
+	var row EnrolmentCodeRow
+	err := r.db.QueryRow(ctx, `
+		SELECT c.expires_at, c.consumed_at, c.invalidated_at, c.failed_attempts,
+		       c.enrolled_board_id, COALESCE(b.device_id, ''),
+		       boh.leaflab_user_id IS NOT NULL, v.last_reading_at
+		FROM enrolment_code c
+		LEFT JOIN board b ON b.board_id = c.enrolled_board_id
+		LEFT JOIN board_owner_history boh ON boh.board_id = c.enrolled_board_id AND boh.valid_to IS NULL
+		     AND boh.leaflab_user_id = c.issuer_leaflab_user_id
+		LEFT JOIN v_board_last_reading v ON v.board_id = c.enrolled_board_id
+		WHERE c.enrolment_code_id = $1 AND c.issuer_leaflab_user_id = $2`, codeID, issuerUserID).Scan(
+		&row.ExpiresAt, &row.ConsumedAt, &row.InvalidatedAt, &row.FailedAttempts,
+		&row.BoardID, &row.DeviceID, &row.IssuerOwnsBoard, &row.LastReadingAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return EnrolmentCodeRow{}, false, nil
+	}
+	if err != nil {
+		return EnrolmentCodeRow{}, false, fmt.Errorf("get enrolment code %d: %w", codeID, err)
+	}
+	return row, true, nil
 }
 
 // GetCurrentBoardOwner returns the leaflab_user_id of a board's current

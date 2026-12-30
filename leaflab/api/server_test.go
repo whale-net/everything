@@ -22,6 +22,7 @@ import (
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/configcompose"
+	"github.com/whale-net/everything/leaflab/enrolment"
 	"github.com/whale-net/everything/libs/go/grpcauth"
 )
 
@@ -137,6 +138,7 @@ type fakeRepository struct {
 	admins map[int64]bool
 
 	issuedCodes     []issuedCode
+	enrolmentCodes  map[int64]EnrolmentCodeRow
 	queuedOffers    []queuedOffer
 	firmwareReports map[int64]FirmwareStatusRow
 
@@ -741,9 +743,19 @@ func (f *fakeRepository) GetRegionTree(_ context.Context, rootRegionID int64) ([
 }
 
 // CreateEnrolmentCode records the issue and returns a fixed fake code.
-func (f *fakeRepository) CreateEnrolmentCode(_ context.Context, kind string, issuerUserID int64, boardID *int64) (string, time.Time, error) {
+func (f *fakeRepository) CreateEnrolmentCode(_ context.Context, kind string, issuerUserID int64, boardID *int64) (enrolment.Issued, error) {
 	f.issuedCodes = append(f.issuedCodes, issuedCode{kind: kind, issuer: issuerUserID, boardID: boardID})
-	return "ABCDE-FGHJK", time.Now().Add(15 * time.Minute), nil
+	return enrolment.Issued{ID: int64(len(f.issuedCodes)), Code: fakeEnrolmentCode, ExpiresAt: time.Now().Add(15 * time.Minute)}, nil
+}
+
+const fakeEnrolmentCode = "ABCDE-FGHJK"
+
+// GetEnrolmentCode serves enrolmentCodes to the user who issued the code.
+func (f *fakeRepository) GetEnrolmentCode(_ context.Context, codeID, issuerUserID int64) (EnrolmentCodeRow, bool, error) {
+	if i := codeID - 1; i < 0 || i >= int64(len(f.issuedCodes)) || f.issuedCodes[i].issuer != issuerUserID {
+		return EnrolmentCodeRow{}, false, nil
+	}
+	return f.enrolmentCodes[codeID], true, nil
 }
 
 type issuedCode struct {

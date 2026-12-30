@@ -101,10 +101,12 @@ func TestEnrolmentCodes_Integration(t *testing.T) {
 
 	t.Run("repository issues via the real path", func(t *testing.T) {
 		repo := NewRepository(pool)
-		code, exp, err := repo.CreateEnrolmentCode(ctx, enrolment.KindEnrol, user, nil)
+		issued, err := repo.CreateEnrolmentCode(ctx, enrolment.KindEnrol, user, nil)
 		require.NoError(t, err)
-		assert.True(t, exp.After(time.Now()))
-		_, err = enrolment.Validate(ctx, pool, code, time.Now())
+		assert.True(t, issued.ExpiresAt.After(time.Now()))
+		validated, err := enrolment.Validate(ctx, pool, issued.Code, time.Now())
+		require.NoError(t, err)
+		assert.Equal(t, validated.ID, issued.ID)
 		assert.NoError(t, err)
 	})
 }

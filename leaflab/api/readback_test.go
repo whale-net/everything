@@ -1,0 +1,126 @@
+package main
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	pb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/leaflab/apitoken"
+	"github.com/whale-net/everything/libs/go/grpcauth"
+)
+
+// readbackCredentialCtx is a call made with an API token owned by subject.
+func readbackCredentialCtx(subject string) context.Context {
+	return grpcauth.ContextWithClaims(context.Background(), &grpcauth.Claims{Issuer: apitoken.Issuer, Subject: subject})
+}
+
+// readbackRepo has board 100 owned by "owner" and heard from just now, and
+// board 200 owned by someone else and long silent.
+func readbackRepo() *fakeRepository {
+	repo := newFakeRepository()
+	repo.users["owner"], repo.users["other"] = 1, 2
+	repo.owners[100], repo.owners[200] = 1, 2
+	now, old := time.Now(), time.Now().Add(-time.Hour)
+	repo.boardIdentity[100] = BoardIdentity{LastSeenAt: &now, Owner: &OwnerRow{LeafLabUserID: 1}}
+	repo.boardIdentity[200] = BoardIdentity{LastSeenAt: &old, Owner: &OwnerRow{LeafLabUserID: 2}}
+	repo.boardsWithState = []BoardWithReadingRow{
+		{BoardID: 100, DeviceID: "mine", Owner: &OwnerRow{LeafLabUserID: 1}, LastHeardAt: &now},
+		{BoardID: 200, DeviceID: "theirs", Owner: &OwnerRow{LeafLabUserID: 2}, LastHeardAt: &old},
+		{BoardID: 300, DeviceID: "unowned"},
+	}
+	return repo
+}
+
+func TestReadback_CredentialSeesOnlyItsOwnersBoards(t *testing.T) {
+	srv := newOwnershipTestServer(readbackRepo(), &fakePublisher{})
+	ctx := readbackCredentialCtx("owner")
+
+	withState, err := srv.ListBoardsWithState(ctx, &pb.ListBoardsWithStateRequest{})
+	require.NoError(t, err)
+	require.Len(t, withState.Boards, 1)
+	assert.Equal(t, "mine", withState.Boards[0].DeviceId)
+	assert.True(t, withState.Boards[0].Online)
+
+	boards, err := srv.ListBoards(ctx, &pb.ListBoardsRequest{})
+	require.NoError(t, err)
+	require.Len(t, boards.Boards, 1)
+	assert.Equal(t, "mine", boards.Boards[0].DeviceId)
+
+	detail, err := srv.GetBoardDetail(ctx, &pb.GetBoardDetailRequest{BoardId: 100})
+	require.NoError(t, err)
+	assert.True(t, detail.Online)
+	_, err = srv.ListSensorChanges(ctx, &pb.ListSensorChangesRequest{BoardId: 100})
+	require.NoError(t, err)
+
+	_, err = srv.GetBoardDetail(ctx, &pb.GetBoardDetailRequest{BoardId: 200})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	_, err = srv.ListSensorChanges(ctx, &pb.ListSensorChangesRequest{BoardId: 200})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+}
+
+func TestReadback_SignedInUserSeesEveryBoard(t *testing.T) {
+	srv := newOwnershipTestServer(readbackRepo(), &fakePublisher{})
+
+	withState, err := srv.ListBoardsWithState(claimsCtx("owner"), &pb.ListBoardsWithStateRequest{})
+	require.NoError(t, err)
+	require.Len(t, withState.Boards, 3)
+	assert.False(t, withState.Boards[1].Online)
+	assert.False(t, withState.Boards[2].Online)
+
+	detail, err := srv.GetBoardDetail(claimsCtx("owner"), &pb.GetBoardDetailRequest{BoardId: 200})
+	require.NoError(t, err)
+	assert.False(t, detail.Online)
+}
+
+func TestGetEnrolmentCodeStatus(t *testing.T) {
+	past, soon := time.Now().Add(-time.Minute), time.Now().Add(time.Minute)
+	board := int64(100)
+	for name, tc := range map[string]struct {
+		row       EnrolmentCodeRow
+		state     pb.EnrolmentCodeState
+		reporting pb.ReportingState
+	}{
+		"unused":     {row: EnrolmentCodeRow{ExpiresAt: soon}, state: pb.EnrolmentCodeState_ENROLMENT_CODE_STATE_UNUSED},
+		"expired":    {row: EnrolmentCodeRow{ExpiresAt: past}, state: pb.EnrolmentCodeState_ENROLMENT_CODE_STATE_EXPIRED},
+		"locked out": {row: EnrolmentCodeRow{ExpiresAt: past, InvalidatedAt: &past}, state: pb.EnrolmentCodeState_ENROLMENT_CODE_STATE_LOCKED_OUT},
+		"used and reporting": {
+			row:       EnrolmentCodeRow{ExpiresAt: past, ConsumedAt: &past, BoardID: &board, DeviceID: "mine", IssuerOwnsBoard: true, LastReadingAt: &past},
+			state:     pb.EnrolmentCodeState_ENROLMENT_CODE_STATE_USED,
+			reporting: pb.ReportingState_REPORTING_STATE_REPORTING,
+		},
+		"used and silent": {
+			row:       EnrolmentCodeRow{ExpiresAt: past, ConsumedAt: &past, BoardID: &board, DeviceID: "mine", IssuerOwnsBoard: true},
+			state:     pb.EnrolmentCodeState_ENROLMENT_CODE_STATE_USED,
+			reporting: pb.ReportingState_REPORTING_STATE_NEVER_REPORTED,
+		},
+		"used, board since handed over": {
+			row:   EnrolmentCodeRow{ExpiresAt: past, ConsumedAt: &past, BoardID: &board, DeviceID: "mine", LastReadingAt: &past},
+			state: pb.EnrolmentCodeState_ENROLMENT_CODE_STATE_USED,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := readbackRepo()
+			srv := newOwnershipTestServer(repo, &fakePublisher{})
+			created, err := srv.CreateEnrolmentCode(readbackCredentialCtx("owner"), &pb.CreateEnrolmentCodeRequest{})
+			require.NoError(t, err)
+			repo.enrolmentCodes = map[int64]EnrolmentCodeRow{created.CodeId: tc.row}
+			req := &pb.GetEnrolmentCodeStatusRequest{CodeId: created.CodeId}
+
+			got, err := srv.GetEnrolmentCodeStatus(readbackCredentialCtx("owner"), req)
+			require.NoError(t, err)
+			assert.Equal(t, tc.state, got.State)
+			assert.Equal(t, tc.reporting, got.ReportingState)
+			assert.Equal(t, tc.row.DeviceID, got.DeviceId)
+			assert.Equal(t, tc.row.BoardID, got.BoardId)
+
+			_, err = srv.GetEnrolmentCodeStatus(readbackCredentialCtx("other"), req)
+			assert.Equal(t, codes.NotFound, status.Code(err))
+		})
+	}
+}
