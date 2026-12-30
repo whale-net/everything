@@ -48,6 +48,7 @@ go_test(
     srcs = [
         "agents_validate_test.go",
         "auth_test.go",
+        "context_test.go",
         "control_test.go",
         "expired_state_test.go",
         "stream_sequencer_test.go",
