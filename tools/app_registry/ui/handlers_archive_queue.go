@@ -132,17 +132,19 @@ func (app *App) loadArchiveQueueRows(ctx context.Context, filter viewdata.Archiv
 	plans := plansResp.GetPlans()
 	query := strings.ToLower(strings.TrimSpace(filter.Search))
 	var rows []viewdata.ArchiveQueueRow
+	var pendingPlans []*pb.ArchivePlan
 
 	for _, plan := range plans {
 		if plan == nil || !archivePlanPending(plan.GetStatus()) {
 			continue
 		}
+		pendingPlans = append(pendingPlans, plan)
 		if filter.PlanID != "" && plan.GetArchivePlanId() != filter.PlanID {
 			continue
 		}
 		planResp, err := client.GetArchivePlan(ctx, &pb.GetArchivePlanRequest{ArchivePlanId: plan.GetArchivePlanId()})
 		if err != nil {
-			return rows, plans, err
+			return rows, pendingPlans, err
 		}
 		rowPlan := planResp.GetPlan()
 		if rowPlan == nil {
@@ -161,7 +163,7 @@ func (app *App) loadArchiveQueueRows(ctx context.Context, filter viewdata.Archiv
 			rows = append(rows, viewdata.ArchiveQueueRow{Candidate: candidate, Plan: rowPlan})
 		}
 	}
-	return rows, plans, nil
+	return rows, pendingPlans, nil
 }
 
 func archiveLockoutView(status temporallib.ActiveRunStatus) (active bool, summary, startedAt string) {
