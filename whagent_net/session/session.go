@@ -95,3 +95,8 @@ func (s *Store) Archive() ArchiveStore { return archiveStore{pool: s.pool} }
 // Artifacts returns the ArtifactStore implementation (artifacts.go) for
 // session-scoped S3 artifact storage backed by `session_artifacts`.
 func (s *Store) Artifacts() ArtifactStore { return artifactStore{pool: s.pool, s3: s.s3} }
+
+// Context returns the ContextStore implementation (context_store.go) for
+// immutable session-scoped context records backed by `context_record` and
+// the separate `context_archive` cold-tier index.
+func (s *Store) Context() ContextStore { return contextStore{pool: s.pool, s3: s.s3} }
