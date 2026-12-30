@@ -136,8 +136,14 @@ func baseEntries(in ComposeInput) []*entry {
 			}
 			continue
 		}
+		// A name another sensor now holds has moved off this position; sending
+		// it here too would drop one of the two as a clash.
+		moved := len(named) == 0 && holdsName(live[:inventory], la.GetName())
 		for _, e := range matches {
 			cfg := proto.Clone(la).(*configpb.SensorConfig)
+			if moved {
+				cfg.Name = e.cfg.GetName()
+			}
 			if cfg.SensorType == 0 {
 				cfg.SensorType = e.cfg.SensorType
 			}
@@ -148,6 +154,16 @@ func baseEntries(in ComposeInput) []*entry {
 		}
 	}
 	return live
+}
+
+// holdsName reports whether any entry has the non-empty name.
+func holdsName(entries []*entry, name string) bool {
+	for _, e := range entries {
+		if name != "" && e.cfg.GetName() == name {
+			return true
+		}
+	}
+	return false
 }
 
 func matchesAny(entries []*entry, sc *configpb.SensorConfig) bool {
