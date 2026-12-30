@@ -71,6 +71,15 @@ capability, the resource server authorizes the user.
    `(iss, sub)`. If the user has no link, prompt them to link and start
    nothing; never fall back to a session that runs as the client itself.
 
+## Session usage
+
+`GetSessionUsage` returns `web_search_requests`, the searches reported across
+the session's committed turns, beside turns and cost. When
+`web_search_count_incomplete` is true, a searching call reported no count:
+treat the number as a lower bound (unknown when zero), not a total. Turns
+that end capped, failed or stopped without a final response are excluded
+from usage, including their searches and cost.
+
 ## Pinned context
 
 `StartSession.pinned_context` (MCP `start_session` `pinned_context`) lets a

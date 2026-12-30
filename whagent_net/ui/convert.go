@@ -168,11 +168,13 @@ func sessionToView(sess *whagentpb.Session) components.SessionView {
 // not a panic -- rather than crashing the fragment.
 func usageToView(u *whagentpb.SessionUsage) components.UsageView {
 	return components.UsageView{
-		TurnsUsed:     u.GetTurnsUsed(),
-		TurnCap:       u.GetTurnCap(),
-		CostUsedUSD:   u.GetCostUsd(),
-		CostCapUSD:    u.GetCostCapUsd(),
-		CostEstimated: u.GetCostEstimated(),
+		TurnsUsed:                u.GetTurnsUsed(),
+		TurnCap:                  u.GetTurnCap(),
+		CostUsedUSD:              u.GetCostUsd(),
+		CostCapUSD:               u.GetCostCapUsd(),
+		CostEstimated:            u.GetCostEstimated(),
+		WebSearchRequests:        u.GetWebSearchRequests(),
+		WebSearchCountIncomplete: u.GetWebSearchCountIncomplete(),
 	}
 }
 
