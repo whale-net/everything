@@ -125,13 +125,13 @@ const reportableSensor = `(s.holds_name OR EXISTS (SELECT 1 FROM sensor_retireme
 func (r *Repository) GetSensor(ctx context.Context, deviceID, sensorName string) (SensorInfo, bool, error) {
 	var info SensorInfo
 	err := r.db.QueryRow(ctx, `
-		SELECT s.sensor_id
+		SELECT s.sensor_id, s.board_id
 		FROM sensor s
 		JOIN board b ON b.board_id = s.board_id
 		WHERE b.device_id = $1 AND s.name = $2 AND `+reportableSensor+`
 		ORDER BY s.holds_name DESC, s.sensor_id DESC
 		LIMIT 1
-	`, deviceID, sensorName).Scan(&info.SensorID)
+	`, deviceID, sensorName).Scan(&info.SensorID, &info.BoardID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SensorInfo{}, false, nil
@@ -145,7 +145,7 @@ func (r *Repository) GetSensor(ctx context.Context, deviceID, sensorName string)
 // returns them as a map of device_id → sensor_name → SensorInfo.
 func (r *Repository) LoadSensorCache(ctx context.Context) (map[string]map[string]SensorInfo, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT DISTINCT ON (b.device_id, s.name) b.device_id, s.name, s.sensor_id
+		SELECT DISTINCT ON (b.device_id, s.name) b.device_id, s.name, s.sensor_id, s.board_id
 		FROM sensor s
 		JOIN board b ON b.board_id = s.board_id
 		WHERE `+reportableSensor+`
@@ -160,7 +160,7 @@ func (r *Repository) LoadSensorCache(ctx context.Context) (map[string]map[string
 	for rows.Next() {
 		var deviceID, sensorName string
 		var info SensorInfo
-		if err := rows.Scan(&deviceID, &sensorName, &info.SensorID); err != nil {
+		if err := rows.Scan(&deviceID, &sensorName, &info.SensorID, &info.BoardID); err != nil {
 			return nil, fmt.Errorf("scan sensor row: %w", err)
 		}
 		if out[deviceID] == nil {

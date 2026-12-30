@@ -258,13 +258,31 @@ func MarkOpenSent(ctx context.Context, q Querier, boardID, version int64) error 
 	return MarkSent(ctx, q, version, ids)
 }
 
+// SupersededChangeSQL is true of a sensor_change row aliased c that a later
+// change replaced: one naming any of its sensors, or, while unanswered, one
+// that closed every value it wanted. A rejected change is never superseded.
+const SupersededChangeSQL = `(c.accepted IS DISTINCT FROM FALSE AND (
+	EXISTS (SELECT 1 FROM sensor_change l,
+	               jsonb_array_elements(l.sensors) ls, jsonb_array_elements(c.sensors) cs
+	        WHERE l.board_id = c.board_id AND l.sensor_change_id > c.sensor_change_id
+	          AND (ls->>'sensor_id' = cs->>'sensor_id'
+	               OR (ls->>'name' = cs->>'name' AND ls->>'sensor_type' = cs->>'sensor_type')))
+	OR (c.answered_at IS NULL AND NOT EXISTS (
+	        SELECT 1 FROM sensor_desired_change d
+	        WHERE d.sensor_change_id = c.sensor_change_id AND d.valid_to IS NULL))))`
+
 // MarkAccepted records the board's acceptance of the changes version carried.
 // An accepted add is closed: the accepted config carries the sensor from then on.
 func MarkAccepted(ctx context.Context, q Querier, boardID, version int64) error {
 	if _, err := q.Exec(ctx, `
-		UPDATE sensor_desired_change
-		SET accepted_at = NOW(), valid_to = CASE WHEN field = 'add' THEN NOW() END
-		WHERE board_id = $1 AND valid_to IS NULL AND accepted_at IS NULL AND first_sent_version <= $2
+		WITH answered AS (
+			UPDATE sensor_desired_change
+			SET accepted_at = NOW(), valid_to = CASE WHEN field = 'add' THEN NOW() END
+			WHERE board_id = $1 AND valid_to IS NULL AND accepted_at IS NULL AND first_sent_version <= $2
+			RETURNING sensor_change_id
+		)
+		UPDATE sensor_change SET answered_at = NOW(), accepted = TRUE, answer_reason = ''
+		WHERE answered_at IS NULL AND sensor_change_id IN (SELECT sensor_change_id FROM answered)
 	`, boardID, version); err != nil {
 		return fmt.Errorf("mark changes accepted board=%d version=%d: %w", boardID, version, err)
 	}
@@ -278,9 +296,14 @@ func MarkRejected(ctx context.Context, q Querier, boardID, version int64, reason
 		return nil
 	}
 	if _, err := q.Exec(ctx, `
-		UPDATE sensor_desired_change SET valid_to = NOW(), rejected_at = NOW(), rejection_reason = $3
-		WHERE board_id = $1 AND valid_to IS NULL AND accepted_at IS NULL
-		  AND first_sent_version <= $2 AND last_sent_version >= $2
+		WITH answered AS (
+			UPDATE sensor_desired_change SET valid_to = NOW(), rejected_at = NOW(), rejection_reason = $3
+			WHERE board_id = $1 AND valid_to IS NULL AND accepted_at IS NULL
+			  AND first_sent_version <= $2 AND last_sent_version >= $2
+			RETURNING sensor_change_id
+		)
+		UPDATE sensor_change SET answered_at = NOW(), accepted = FALSE, answer_reason = $3
+		WHERE answered_at IS NULL AND sensor_change_id IN (SELECT sensor_change_id FROM answered)
 	`, boardID, version, reason); err != nil {
 		return fmt.Errorf("mark changes rejected board=%d version=%d: %w", boardID, version, err)
 	}

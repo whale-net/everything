@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/whale-net/everything/leaflab/sensorchange"
 	"github.com/whale-net/everything/libs/go/db"
 	"github.com/whale-net/everything/libs/go/logging"
 	"github.com/whale-net/everything/libs/go/rmq"
@@ -97,6 +98,13 @@ func run() error {
 
 	handler := NewMessageHandler(logger, repo, cache, publisher)
 	handler.sharedUsername = cfg.SharedMQTTUsername
+	// Board events only refresh open pages, so ingest runs without them.
+	if events, err := rmq.NewPublisherWithExchange(rmqConn, sensorchange.EventsExchange); err != nil {
+		logger.Warn("board events are not published", "err", err)
+	} else {
+		defer events.Close() //nolint:errcheck
+		handler.events = events
+	}
 	consumer.RegisterHandler("leaflab.#", handler.Handle)
 
 	appCtx, appCancel := context.WithCancel(context.Background())

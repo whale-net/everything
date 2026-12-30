@@ -2,7 +2,11 @@ load("@rules_go//go:def.bzl", "go_library")
 
 go_library(
     name = "sensorchange",
-    srcs = ["sensorchange.go"],
+    srcs = [
+        "events.go",
+        "sensorchange.go",
+        "status.go",
+    ],
     importpath = "github.com/whale-net/everything/leaflab/sensorchange",
     visibility = ["//leaflab:__subpackages__"],
     deps = [

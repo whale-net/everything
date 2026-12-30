@@ -313,3 +313,42 @@ func TestSubmitSensorChange_ChipCatalogAndSensorWiringAreReadable(t *testing.T) 
 	assert.Equal(t, uint32(0x70), s.MuxPath[0].MuxAddress)
 	assert.Equal(t, uint32(3), s.MuxPath[0].MuxChannel)
 }
+
+func TestSensorChangeRead_ListsAndMarksReplacedChanges(t *testing.T) {
+	ctx := context.Background()
+	b := newSubmitBoard(t)
+	b.acceptedConfig()
+	added := b.addSHT3x(0x44, refusalNew("air"))
+
+	got, err := b.srv.GetSensorChange(ctx, &pb.GetSensorChangeRequest{ChangeId: added})
+	require.NoError(t, err)
+	assert.Equal(t, pb.SensorChangeStatus_SENSOR_CHANGE_STATUS_WAITING, got.Change.Status)
+	assert.Equal(t, pb.SensorChangeKind_SENSOR_CHANGE_KIND_ADD, got.Change.Kind)
+	assert.Equal(t, refusalSHT3x, got.Change.ChipType)
+	assert.Equal(t, refusalTemp, got.Change.Sensors[0].SensorType)
+	assert.False(t, got.Change.Superseded)
+
+	light := b.lightID()
+	rewired := b.rewire(light, 0x5c, nil)
+	again := b.rewire(light, 0x23, nil)
+
+	list, err := b.srv.ListSensorChanges(ctx, &pb.ListSensorChangesRequest{BoardId: b.boardID})
+	require.NoError(t, err)
+	require.Len(t, list.Changes, 3)
+	superseded := map[int64]bool{}
+	for _, c := range list.Changes {
+		superseded[c.ChangeId] = c.Superseded
+	}
+	assert.Equal(t, map[int64]bool{added: false, rewired: true, again: false}, superseded)
+	assert.Equal(t, again, list.Changes[0].ChangeId, "newest first")
+
+	_, err = b.srv.GetSensorChange(ctx, &pb.GetSensorChangeRequest{ChangeId: again + 1})
+	assert.Equal(t, codes.NotFound, status.Code(err))
+}
+
+func (b *submitBoard) lightID() (id int64) {
+	b.t.Helper()
+	require.NoError(b.t, b.pool.QueryRow(context.Background(),
+		`SELECT sensor_id FROM sensor WHERE board_id = $1 AND name = 'light'`, b.boardID).Scan(&id))
+	return id
+}

@@ -5,6 +5,7 @@ go_library(
     name = "processor_lib",
     srcs = [
         "cache.go",
+        "change_status.go",
         "classify.go",
         "config.go",
         "convergence.go",
@@ -24,6 +25,7 @@ go_library(
         "//firmware/proto:firmwarepb",
         "//leaflab/configcompose",
         "//leaflab/desiredstate",
+        "//leaflab/sensorchange",
         "//libs/go/db",
         "//libs/go/logging",
         "//libs/go/rmq",
@@ -80,6 +82,7 @@ go_test(
     size = "large",
     timeout = "long",
     srcs = [
+        "change_status_integration_test.go",
         "convergence_integration_test.go",
         "desired_state_integration_test.go",
         "firmware_approval_integration_test.go",
@@ -109,6 +112,7 @@ go_test(
         "//leaflab/configcompose",
         "//leaflab/desiredstate",
         "//leaflab/migrate/schema",
+        "//leaflab/sensorchange",
         "//libs/go/dbtest",
         "//libs/go/migrate",
         "//libs/go/rmq",

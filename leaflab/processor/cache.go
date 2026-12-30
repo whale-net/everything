@@ -12,6 +12,7 @@ import "sync"
 // placement until the board re-reported it.
 type SensorInfo struct {
 	SensorID int64
+	BoardID  int64
 }
 
 // SensorCache is an in-memory lookup of registered sensors, keyed by

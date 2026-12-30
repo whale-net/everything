@@ -361,3 +361,12 @@ LeafLab firmware is built on top of the board-agnostic libraries in [`firmware/`
 - `firmware/device_id` — stable eFuse MAC-based device ID
 
 LeafLab board configs (`*_config.cc`) wire these libraries to concrete hardware addresses and pin assignments. The libraries themselves have no LeafLab-specific knowledge.
+
+## Board events
+
+leaflab-processor publishes `sensorchange.BoardEvent` JSON (`board_id`, `kind`)
+to the `leaflab-events` topic exchange under routing key `board.<board_id>`
+when a sensor change's status may have moved (`change_status`), a board's
+reported sensors differ (`sensor_report`), or a sensor is first read
+(`first_reading`). Events are best-effort hints to re-read through leaflab-api;
+they can repeat, including after a processor restart.
