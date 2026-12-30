@@ -335,7 +335,7 @@ func (r *Repository) AckDeviceConfig(ctx context.Context, boardID, version int64
 		return fmt.Errorf("ack device_config board=%d version=%d: %w", boardID, version, err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("ack device_config board=%d version=%d: no matching row", boardID, version)
+		return fmt.Errorf("ack device_config board=%d version=%d: %w", boardID, version, errUnknownConfigVersion)
 	}
 
 	mark := func() error { return desiredstate.MarkRejected(ctx, tx, boardID, version, reason) }

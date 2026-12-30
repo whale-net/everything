@@ -734,6 +734,8 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 				Iteration: intermediateIndex,
 				Model:     resolved.Model,
 				Response:  modelResult.Response,
+
+				WebSearchMaxSearches: webSearchLimit(resolved.Definition),
 			}
 			if err := workflow.ExecuteActivity(ctx, ActivityCommitToolLoopIteration, commitLoopIn).Get(ctx, &loopResult); err != nil {
 				return failTurn(ctx, sessionID, turn, err)
@@ -818,6 +820,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		PriorCompletionTokens: prior.CompletionTokens,
 		PriorCostUSD:          prior.CostUSD,
 		PriorCostEstimated:    prior.CostEstimated,
+		WebSearchMaxSearches:  webSearchLimit(resolved.Definition),
 	}
 	if err := workflow.ExecuteActivity(ctx, ActivityCommitTurn, commitIn).Get(ctx, &commitResult); err != nil {
 		if v == workflow.DefaultVersion {
@@ -866,6 +869,14 @@ func webSearchOptions(def session.AgentDefinition) *llm.WebSearchOptions {
 		return nil
 	}
 	return &llm.WebSearchOptions{MaxSearches: def.WebSearchMaxSearches}
+}
+
+// webSearchLimit is def's search limit for cost estimation; 0 when off.
+func webSearchLimit(def session.AgentDefinition) int {
+	if opts := webSearchOptions(def); opts != nil {
+		return opts.MaxSearches
+	}
+	return 0
 }
 
 // evaluateCaps reads FR7's cost-cap input fresh (the SumCost activity;

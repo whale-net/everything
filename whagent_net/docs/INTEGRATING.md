@@ -50,7 +50,10 @@ capability, the resource server authorizes the user.
 5. **Add the agent definition** (`config/agents.yaml`, then a new
    `agent_definition` row — see `README.md` "Agent definition config"):
    `tool_set.server_url` must equal the `aud` from step 1 verbatim,
-   trailing slash included.
+   trailing slash included. Later changes go through `UpdateAgent`, which
+   replaces the whole definition: a caller that omits `web_search` or
+   `web_search_max_searches` resets them to off and 1, so read the current
+   definition with `GetAgent` and send back every field.
 6. **Create the agent's realm role** (`whagent-<agent_id>`) and grant it to
    the human group that may launch it from whagent-net directly, and to
    each delegating client that should offer it (below).
