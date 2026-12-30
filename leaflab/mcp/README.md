@@ -40,7 +40,7 @@ These call `leaflab-api` with the grant token and see every board.
 | Tool | Purpose | Key behavior |
 | --- | --- | --- |
 | `find_locations` | Search locations via `GetRegionTree` | Returns `id`, `full_path`, and `owner_display_name` (never email or `oidc_sub`). |
-| `find_sensors` | Search sensors via `ListSensors` | Current placement only, including descendant locations. |
+| `find_sensors` | Search sensors via `ListSensors` | Current placement only, including descendant locations. Returns active, inactive and retired sensors with `state` and `last_heard_at`. |
 | `reading_summary` | Summarize readings via `QueryReadings` | Returns highest, lowest, and average in one call with unit, timestamp & sensor of extremum, resolved start/end/zone, and no-data/excluded/inferred-placement notes. |
 | `reading_series` | Fetch time-series points via `QueryReadings` | Default `max_points=200`, max `1000` (refuses `>1000`). Covers the whole range and reports bucket width and excluded count. |
 
@@ -53,7 +53,7 @@ These call `leaflab-api` with the agent's own credential, so they see only what 
 | Tool | Returns |
 | --- | --- |
 | `list_boards` | Your boards, whether each is online, reporting state and location. |
-| `get_board` | One board's sensors: name, chip type, I2C address, mux position, location. |
+| `get_board` | One board's sensors, including inactive and retired: name, chip type, I2C address, mux position, location, state, last heard. |
 | `list_chip_types` | Chips that can be added, with measurements and known addresses. |
 | `list_sensor_changes` | A board's submitted adds and rewires with time, status and reason. |
 | `get_sensor_change` | One change by `change_id`. |
