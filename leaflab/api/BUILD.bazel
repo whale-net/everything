@@ -220,6 +220,7 @@ go_test(
     srcs = [
         "board_region_integration_test.go",
         "desired_state_integration_test.go",
+        "retire_consent_integration_test.go",
         "discovery_integration_test.go",
         "export_integration_test.go",
         "membership_integration_test.go",

@@ -194,6 +194,10 @@ message PushDeviceConfigRequest {
   // resets the board's other sensors (LB3). An entry matching no known
   // sensor is added as a new sensor.
   repeated firmware.SensorConfig sensors = 2;
+  // Sensors delivering no readings that the caller agrees to retire. A push
+  // needing the name, hardware position or capacity of one not listed here is
+  // refused with FAILED_PRECONDITION and a RetireConsentRequired detail.
+  repeated int64 retire_sensor_ids = 3;
 }
 
 message PushDeviceConfigResponse {
@@ -624,6 +628,21 @@ message RenameBoardResponse {}
 message RenameSensorRequest {
   int64 sensor_id = 1;
   string name = 2;
+  // As PushDeviceConfigRequest.retire_sensor_ids.
+  repeated int64 retire_sensor_ids = 3;
+}
+
+// Error detail of a change refused because it would retire sensors. It lists
+// every sensor the change needs; resubmit with all their ids to apply it.
+message RetireConsentRequired {
+  repeated SensorToRetire sensors = 1;
+}
+
+message SensorToRetire {
+  int64 sensor_id = 1;
+  string name = 2;
+  // What the change needs of the sensor: "name", "hardware" or "capacity".
+  string need = 3;
 }
 
 message RenameSensorResponse {}

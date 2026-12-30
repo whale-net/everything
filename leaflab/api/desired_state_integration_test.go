@@ -101,19 +101,6 @@ func TestOwnerPush_RenameAfterRewireKeepsBoth(t *testing.T) {
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 }
 
-func TestOwnerPush_StaleRowWithoutReadingsDoesNotBlockName(t *testing.T) {
-	b := newOwnerPushBoard(t)
-	live := b.sensor("live", 0x23)
-	b.sensor("wanted", 0x5c)
-	_, err := b.pool.Exec(context.Background(),
-		`INSERT INTO sensor_reading (sensor_id, value, valid, uptime_s, recorded_at) VALUES ($1, 1, TRUE, 1, NOW())`, live)
-	require.NoError(t, err)
-
-	got := b.push(&configpb.SensorConfig{I2CAddress: 0x23, Name: "wanted"})
-
-	assert.Equal(t, map[string]uint32{"wanted": 0x23}, got)
-}
-
 func TestOwnerPush_RetiredSensorIsLeftOut(t *testing.T) {
 	ctx := context.Background()
 	b := newOwnerPushBoard(t)

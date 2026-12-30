@@ -996,7 +996,7 @@ func TestRenameSensor_ClosesOldRowOpensNewWithCurrentName(t *testing.T) {
 	typeID := seedSensorType(t, pool, "temperature")
 	sensorID := seedSensor(t, pool, boardID, typeID, "original-name")
 
-	if err := repo.RenameSensor(context.Background(), sensorID, "renamed"); err != nil {
+	if err := repo.RenameSensor(context.Background(), sensorID, "renamed", nil); err != nil {
 		t.Fatalf("RenameSensor: %v", err)
 	}
 
@@ -1030,10 +1030,10 @@ func TestRenameSensor_TwoRenamesSequence_ThreeRowsNonOverlapping(t *testing.T) {
 	typeID := seedSensorType(t, pool, "temperature")
 	sensorID := seedSensor(t, pool, boardID, typeID, "v1")
 
-	if err := repo.RenameSensor(context.Background(), sensorID, "v2"); err != nil {
+	if err := repo.RenameSensor(context.Background(), sensorID, "v2", nil); err != nil {
 		t.Fatalf("first RenameSensor: %v", err)
 	}
-	if err := repo.RenameSensor(context.Background(), sensorID, "v3"); err != nil {
+	if err := repo.RenameSensor(context.Background(), sensorID, "v3", nil); err != nil {
 		t.Fatalf("second RenameSensor: %v", err)
 	}
 
@@ -1085,7 +1085,7 @@ func TestRenameSensor_ResetsCorrectivePushCountersAtomically(t *testing.T) {
 	outstanding := int64(5)
 	seedCorrectivePushState(t, pool, sensorID, 2, &outstanding)
 
-	if err := repo.RenameSensor(context.Background(), sensorID, "renamed"); err != nil {
+	if err := repo.RenameSensor(context.Background(), sensorID, "renamed", nil); err != nil {
 		t.Fatalf("RenameSensor: %v", err)
 	}
 
@@ -1121,7 +1121,7 @@ func TestRenameSensor_SameBoardSameName_ErrSensorNameConflictNoWrite(t *testing.
 	outstanding := int64(9)
 	seedCorrectivePushState(t, pool, sensorBID, 1, &outstanding)
 
-	err := repo.RenameSensor(context.Background(), sensorBID, "temp-1")
+	err := repo.RenameSensor(context.Background(), sensorBID, "temp-1", nil)
 	if !errors.Is(err, ErrSensorNameConflict) {
 		t.Fatalf("expected ErrSensorNameConflict renaming sensor B to sensor A's name, got: %v", err)
 	}
@@ -1170,7 +1170,7 @@ func TestRenameSensor_DifferentBoardsCanShareName(t *testing.T) {
 	_ = seedSensor(t, pool, board1ID, typeID, "shared-name")
 	sensor2ID := seedSensor(t, pool, board2ID, typeID, "other-name")
 
-	if err := repo.RenameSensor(context.Background(), sensor2ID, "shared-name"); err != nil {
+	if err := repo.RenameSensor(context.Background(), sensor2ID, "shared-name", nil); err != nil {
 		t.Fatalf("expected renaming across boards to the same name to succeed, got: %v", err)
 	}
 
@@ -1192,10 +1192,10 @@ func TestRenameSensor_NameFreedAfterOriginalHolderRenamedAway(t *testing.T) {
 	sensorAID := seedSensor(t, pool, boardID, typeID, "name-x")
 	sensorBID := seedSensor(t, pool, boardID, typeID, "name-y")
 
-	if err := repo.RenameSensor(context.Background(), sensorAID, "name-z"); err != nil {
+	if err := repo.RenameSensor(context.Background(), sensorAID, "name-z", nil); err != nil {
 		t.Fatalf("expected renaming sensor A away from name-x to succeed, got: %v", err)
 	}
-	if err := repo.RenameSensor(context.Background(), sensorBID, "name-x"); err != nil {
+	if err := repo.RenameSensor(context.Background(), sensorBID, "name-x", nil); err != nil {
 		t.Fatalf("expected sensor B to be able to take the now-freed name-x, got: %v", err)
 	}
 

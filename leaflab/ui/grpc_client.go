@@ -156,8 +156,8 @@ func (c *LeafLabClient) CreateRepairCode(ctx context.Context, boardID int64) (*l
 }
 
 // RenameSensor renames a sensor on a board the calling user owns (FR4).
-func (c *LeafLabClient) RenameSensor(ctx context.Context, sensorID int64, name string) (*leaflabapipb.RenameSensorResponse, error) {
-	resp, err := c.api.RenameSensor(ctx, &leaflabapipb.RenameSensorRequest{SensorId: sensorID, Name: name})
+func (c *LeafLabClient) RenameSensor(ctx context.Context, sensorID int64, name string, retireSensorIDs ...int64) (*leaflabapipb.RenameSensorResponse, error) {
+	resp, err := c.api.RenameSensor(ctx, &leaflabapipb.RenameSensorRequest{SensorId: sensorID, Name: name, RetireSensorIds: retireSensorIDs})
 	if err != nil {
 		return nil, fmt.Errorf("failed to rename sensor %d: %w", sensorID, err)
 	}

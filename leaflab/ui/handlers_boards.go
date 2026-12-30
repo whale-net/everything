@@ -342,7 +342,7 @@ func (app *App) handlePlaceSensor(w http.ResponseWriter, r *http.Request) {
 		app.log().Info("sensor placed", "sensor_id", sensorID, "board_id", boardID, "region_id", regionID)
 	}
 
-	app.renderSensorRow(w, r, boardID, sensorID, "", placementErrMsg)
+	app.renderSensorRow(w, r, boardID, sensorID, "", placementErrMsg, nil)
 }
 
 // handleSetBoardRegion is FR10's set/change/clear form's POST target
