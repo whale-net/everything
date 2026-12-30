@@ -8,7 +8,13 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "tools",
     srcs = [
+        "agent_convert.go",
         "convert.go",
+        "create_agent.go",
+        "get_agent.go",
+        "list_agents.go",
+        "retire_agent.go",
+        "update_agent.go",
         "dispatch.go",
         "scope.go",
         "errors.go",
