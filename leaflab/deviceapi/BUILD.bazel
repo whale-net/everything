@@ -38,6 +38,7 @@ go_binary(
 go_test(
     name = "deviceapi_test",
     srcs = [
+        "broker_test.go",
         "openbao_auth_test.go",
         "token_test.go",
     ],
