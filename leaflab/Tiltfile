@@ -448,6 +448,8 @@ spec:
           value: "{pg_url}"
         - name: LEAFLAB_API_URL
           value: "leaflab-api.{namespace}.svc.cluster.local:50051"
+        - name: RABBITMQ_URL
+          value: "{rabbitmq_url}"
 ---
 apiVersion: v1
 kind: Service
@@ -461,11 +463,11 @@ spec:
     - name: http
       port: 8000
       targetPort: 8000
-""".format(namespace=namespace, pg_url=pg_url)))
+""".format(namespace=namespace, pg_url=pg_url, rabbitmq_url=rabbitmq_url)))
 
 k8s_resource(
     'leaflab-ui',
-    resource_deps=['leaflab-api', 'leaflab-migrate'],
+    resource_deps=['leaflab-api', 'leaflab-migrate', 'leaflab-rabbitmq'],
     labels=['leaflab'],
     port_forwards=['8080:8000'],
 )

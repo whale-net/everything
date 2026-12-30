@@ -1,0 +1,73 @@
+package pages
+
+import (
+	"fmt"
+	"time"
+
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/libs/go/htmxsse/liveindicator"
+	"github.com/whale-net/everything/libs/go/htmxui"
+)
+
+// BoardEventsTopic is the live-update topic of one board; it matches the
+// routing key of the board's events.
+func BoardEventsTopic(boardID int64) string {
+	return fmt.Sprintf("board.%d", boardID)
+}
+
+// boardLiveRegion is the only part of the page pushed updates replace. It
+// holds no form, so a swap cannot discard what the viewer has entered.
+templ boardLiveRegion(page BoardPageData) {
+	{{ id := page.Detail.GetBoardId() }}
+	<div hx-sse:connect={ fmt.Sprintf("/boards/%d/events?tab=%s", id, page.Tab) }>
+		@liveindicator.LiveIndicator(liveindicator.Options{
+			HeartbeatIntervalMs: page.HeartbeatMs,
+			ReloadHref:          string(boardTabHref(id, page.Tab)),
+		})
+		<div data-sse-topic={ BoardEventsTopic(id) }>
+			@BoardLive(page)
+		</div>
+	</div>
+}
+
+// BoardLive is the content of the live region for the page's tab.
+templ BoardLive(page BoardPageData) {
+	if page.Tab == TabEdit {
+		@boardEditLive(page)
+	} else {
+		@boardOverviewTab(page)
+	}
+}
+
+// boardEditLive is the read-only status shown above the edit forms.
+templ boardEditLive(page BoardPageData) {
+	{{ loc, tzLabel := page.timeZone() }}
+	@SensorChangeList(page.Changes, page.ChangesErr, loc, tzLabel)
+	if len(page.Detail.GetSensors()) == 0 {
+		@boardNoSensors()
+	} else {
+		@boardSensorStatus(page.Detail.GetSensors(), loc)
+	}
+}
+
+// boardSensorStatus lists what the board reports, so a new or moved sensor
+// shows on the edit view without replacing its forms.
+templ boardSensorStatus(sensors []*leaflabapipb.SensorDetail, loc *time.Location) {
+	<div class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+		<div class="border-b border-base-300 px-4 py-3">
+			<h2 class="card-title text-base">Reported sensors</h2>
+		</div>
+		<ul>
+			for _, s := range sensors {
+				<li class="flex flex-wrap items-center gap-2 border-b border-base-300 px-4 py-2 text-sm last:border-b-0">
+					<span class="font-medium break-words">{ s.GetSensorName() }</span>
+					@htmxui.Badge(boardStateLabel(s.GetReportingState()), boardStateVariant(s.GetReportingState()), htmxui.BadgeSizeSM, true, nil)
+					if s.I2CAddress != nil {
+						<span class="font-mono">{ formatI2CAddress(s.GetI2CAddress()) }</span>
+						<span class="text-base-content/70">{ formatMuxPath(s.GetMuxPath()) }</span>
+					}
+				</li>
+			}
+		</ul>
+	</div>
+}

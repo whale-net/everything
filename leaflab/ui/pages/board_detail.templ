@@ -77,13 +77,16 @@ type BoardPageData struct {
 	RegionErr   string
 	// A refused release.
 	ReleaseErr string
+
+	// Live updates' heartbeat, for the connection indicator.
+	HeartbeatMs int
 }
 
 // BoardDetail is the board page. A board_id that does not exist never reaches
 // it: the handler answers 404.
 //
-// The page never refreshes itself: no hx-trigger, no SSE. It shows what the
-// last load or explicit submission returned.
+// On the overview and edit views a read-only status region updates itself over
+// SSE (boardLiveRegion); forms change only on explicit submission.
 templ BoardDetail(data components.LayoutData, page BoardPageData) {
 	@components.Layout(data) {
 		@BoardPage(page)
@@ -108,9 +111,10 @@ templ BoardPage(page BoardPageData) {
 				case TabHistory:
 					@boardHistoryTab(page)
 				case TabEdit:
+					@boardLiveRegion(page)
 					@boardEditTab(page)
 				default:
-					@boardOverviewTab(page)
+					@boardLiveRegion(page)
 			}
 		}
 	</div>
@@ -257,7 +261,14 @@ templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorD
 			<a href={ templ.URL(sensorHistoryHref(boardID, deviceID, sensor)) } class="btn btn-ghost">History</a>
 		</div>
 		if len(wiring) > 0 {
-			<details id={ fmt.Sprintf("sensor-wiring-%d", sensor.GetSensorId()) } class="lg:col-span-4">
+			// Pushed updates replace this element; Alpine keeps it open if it was.
+			<details
+				id={ fmt.Sprintf("sensor-wiring-%d", sensor.GetSensorId()) }
+				x-data
+				x-init="$el.open = !!window.openWiring?.[$el.id]"
+				x-on:toggle="(window.openWiring ||= {})[$el.id] = $el.open"
+				class="lg:col-span-4"
+			>
 				<summary class="cursor-pointer text-sm">Wiring history</summary>
 				@WiringHistoryList(wiring, loc)
 			</details>
@@ -308,9 +319,7 @@ templ boardEditTab(page BoardPageData) {
 		</div>
 	}
 	@BoardRegionCard(d.GetBoardId(), d.GetOwnedByCaller(), boardDetailRecordedRegionID(d), d.GetRecordedRegionName(), page.AllRegions, page.RegionNudge, page.RegionErr)
-	if len(d.GetSensors()) == 0 {
-		@boardNoSensors()
-	} else {
+	if len(d.GetSensors()) > 0 {
 		@htmxui.Card(nil, sensorsTable(d.GetBoardId(), d.GetDeviceId(), d.GetOwnedByCaller(), d.GetSensors(), page.AllRegions), nil, nil)
 	}
 	if d.GetOwnedByCaller() {
