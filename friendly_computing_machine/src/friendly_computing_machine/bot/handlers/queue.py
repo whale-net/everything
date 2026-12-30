@@ -104,7 +104,45 @@ def _as_aware(when):
     return when
 
 
-def build_recent_ping_confirm_modal(recent_pings, payload, now):
+def _queue_message_link(client, recent):
+    if not recent.slack_message_ts:
+        return None
+    if client is not None:
+        try:
+            resp = client.chat_getPermalink(
+                channel=recent.slack_channel_id,
+                message_ts=recent.slack_message_ts,
+            )
+            permalink = resp.get("permalink") if isinstance(resp, dict) else None
+            if permalink:
+                return permalink
+        except Exception:
+            logger.warning(
+                "could not fetch permalink for queue %s", recent.queue_id, exc_info=True
+            )
+    ts_compact = recent.slack_message_ts.replace(".", "")
+    return f"https://slack.com/archives/{recent.slack_channel_id}/p{ts_compact}"
+
+
+def _recent_queue_status(recent):
+    if recent.closed_at is None:
+        state = "still open"
+    elif recent.close_reason == "full":
+        state = "full"
+    else:
+        state = "closed"
+    if recent.capacity is not None:
+        spots = f"{recent.joined_count}/{recent.capacity} spots filled"
+    else:
+        spots = f"{recent.joined_count} joined"
+    parts = [state, spots]
+    if recent.unreached_count > 0:
+        word = "member" if recent.unreached_count == 1 else "members"
+        parts.append(f"{recent.unreached_count} {word} not in channel")
+    return " · ".join(parts)
+
+
+def build_recent_ping_confirm_modal(recent_pings, payload, now, client=None):
     now_aware = _as_aware(now)
     lines = []
     for recent in recent_pings:
@@ -112,10 +150,17 @@ def build_recent_ping_confirm_modal(recent_pings, payload, now):
             0, int((now_aware - _as_aware(recent.tagged_at)).total_seconds() // 60)
         )
         unit = "minute" if mins == 1 else "minutes"
-        lines.append(
+        line = (
             f"<@{recent.tagged_by_slack_user_id}> has already pinged "
             f"*{recent.group_name}* {mins} {unit} ago."
         )
+        details = _recent_queue_status(recent)
+        permalink = _queue_message_link(client, recent)
+        if permalink:
+            line += f"\nPrevious queue ({details}): <{permalink}|View message>"
+        else:
+            line += f"\nPrevious queue ({details})."
+        lines.append(line)
     return {
         "type": "modal",
         "callback_id": PING_QUEUE_RECENT_CONFIRM_CALLBACK,
@@ -362,7 +407,9 @@ def handle_queue_tag_submit(ack: Ack, body, view, client: SlackWebClientFCM):
             }
             ack(
                 response_action="push",
-                view=build_recent_ping_confirm_modal(recent_pings, payload, now),
+                view=build_recent_ping_confirm_modal(
+                    recent_pings, payload, now, client=client
+                ),
             )
             return
     try:

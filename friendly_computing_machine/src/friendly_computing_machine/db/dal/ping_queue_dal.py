@@ -61,6 +61,14 @@ class RecentGroupPing:
     group_name: str
     tagged_by_slack_user_id: str
     tagged_at: datetime.datetime
+    queue_id: int
+    slack_channel_id: str
+    slack_message_ts: str | None = None
+    closed_at: datetime.datetime | None = None
+    close_reason: str | None = None
+    capacity: int | None = None
+    joined_count: int = 0
+    unreached_count: int = 0
 
 
 @dataclass
@@ -465,7 +473,7 @@ def find_recent_group_pings(
     cutoff = _as_aware(now) - window
     with SessionManager(session) as owned:
         rows = owned.exec(
-            select(PingQueueTag, PingGroup.name)
+            select(PingQueueTag, PingGroup.name, PingQueue)
             .join(PingQueue, PingQueue.id == PingQueueTag.queue_id)
             .join(PingGroup, PingGroup.id == PingQueueTag.ping_group_id)
             .where(
@@ -476,16 +484,41 @@ def find_recent_group_pings(
             .order_by(PingQueueTag.tagged_at.desc(), PingQueueTag.id.desc())
         ).all()
         latest_by_group: dict[int, RecentGroupPing] = {}
-        for tag, group_name in rows:
+        for tag, group_name, queue in rows:
             if tag.ping_group_id in latest_by_group:
                 continue
             if _as_aware(tag.tagged_at) < cutoff:
                 continue
+            joined_count = owned.exec(
+                select(func.count())
+                .select_from(PingQueueSignup)
+                .where(
+                    PingQueueSignup.queue_id == queue.id,
+                    PingQueueSignup.withdrawn_at.is_(None),
+                )
+            ).one()
+            unreached_count = owned.exec(
+                select(func.count())
+                .select_from(PingQueueMention)
+                .where(
+                    PingQueueMention.queue_id == queue.id,
+                    PingQueueMention.ping_group_id == tag.ping_group_id,
+                    PingQueueMention.reached.is_(False),
+                )
+            ).one()
             latest_by_group[tag.ping_group_id] = RecentGroupPing(
                 ping_group_id=tag.ping_group_id,
                 group_name=group_name,
                 tagged_by_slack_user_id=tag.tagged_by_slack_user_id,
                 tagged_at=tag.tagged_at,
+                queue_id=queue.id,
+                slack_channel_id=queue.slack_channel_id,
+                slack_message_ts=queue.slack_message_ts,
+                closed_at=queue.closed_at,
+                close_reason=queue.close_reason,
+                capacity=queue.capacity,
+                joined_count=int(joined_count),
+                unreached_count=int(unreached_count),
             )
         return list(latest_by_group.values())
 
