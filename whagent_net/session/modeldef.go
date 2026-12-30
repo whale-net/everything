@@ -110,12 +110,12 @@ type modelDefinitionStore struct{ pool *pgxpool.Pool }
 
 var _ ModelDefinitionStore = modelDefinitionStore{}
 
-const modelDefinitionColumns = `id, name, model, provider, created_at`
+const modelDefinitionColumns = `id, name, model, provider, created_at, retired_at`
 
 func scanModelDefinition(row pgx.Row) (*ModelDefinition, error) {
 	var def ModelDefinition
 	var provider json.RawMessage
-	if err := row.Scan(&def.ID, &def.Name, &def.Model, &provider, &def.CreatedAt); err != nil {
+	if err := row.Scan(&def.ID, &def.Name, &def.Model, &provider, &def.CreatedAt, &def.RetiredAt); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(provider, &def.Provider); err != nil {
@@ -196,15 +196,109 @@ func (s modelDefinitionStore) List(ctx context.Context) ([]*ModelDefinition, err
 }
 
 func (s modelDefinitionStore) Create(ctx context.Context, def *ModelDefinition) error {
-	return errors.New("not implemented")
+	provider, err := json.Marshal(def.Provider)
+	if err != nil {
+		return fmt.Errorf("marshal provider: %w", err)
+	}
+	err = s.pool.QueryRow(ctx, `
+		INSERT INTO model_definition (name, model, provider)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (name) DO NOTHING
+		RETURNING id, created_at
+	`, def.Name, def.Model, provider).Scan(&def.ID, &def.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrModelDefinitionExists
+	}
+	if err != nil {
+		return fmt.Errorf("create model definition: %w", err)
+	}
+	return nil
 }
 
-func (s modelDefinitionStore) Update(ctx context.Context, id uuid.UUID, model string, provider ProviderPreferences) (*ModelDefinition, error) {
-	return nil, errors.New("not implemented")
+// lockLive locks a non-retired row against concurrent agent writes, which
+// hold it FOR SHARE, so reference checks made after it stay true.
+func lockLive(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	var retiredAt *time.Time
+	err := tx.QueryRow(ctx, `SELECT retired_at FROM model_definition WHERE id = $1 FOR UPDATE`, id).Scan(&retiredAt)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && retiredAt != nil) {
+		return ErrModelDefinitionNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock model definition: %w", err)
+	}
+	return nil
+}
+
+func (s modelDefinitionStore) Update(ctx context.Context, id uuid.UUID, model string, prefs ProviderPreferences) (*ModelDefinition, error) {
+	provider, err := json.Marshal(prefs)
+	if err != nil {
+		return nil, fmt.Errorf("marshal provider: %w", err)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if err := lockLive(ctx, tx, id); err != nil {
+		return nil, err
+	}
+	var referenced bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_definition WHERE model_definition_id = $1)`, id).Scan(&referenced); err != nil {
+		return nil, fmt.Errorf("check model definition references: %w", err)
+	}
+	if referenced {
+		return nil, ErrModelDefinitionReferenced
+	}
+	def, err := scanModelDefinition(tx.QueryRow(ctx, `
+		UPDATE model_definition SET model = $2, provider = $3
+		WHERE id = $1
+		RETURNING `+modelDefinitionColumns, id, model, provider))
+	if err != nil {
+		return nil, fmt.Errorf("update model definition: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
+	return def, nil
 }
 
 func (s modelDefinitionStore) Retire(ctx context.Context, id uuid.UUID) (*ModelDefinition, error) {
-	return nil, errors.New("not implemented")
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if err := lockLive(ctx, tx, id); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT agent_id FROM agent_definition
+		WHERE model_definition_id = $1 AND valid_to IS NULL
+		ORDER BY agent_id
+	`, id)
+	if err != nil {
+		return nil, fmt.Errorf("list referencing agents: %w", err)
+	}
+	agentIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list referencing agents: %w", err)
+	}
+	if len(agentIDs) > 0 {
+		return nil, &ModelDefinitionInUseError{AgentIDs: agentIDs}
+	}
+	def, err := scanModelDefinition(tx.QueryRow(ctx, `
+		UPDATE model_definition SET retired_at = clock_timestamp()
+		WHERE id = $1
+		RETURNING `+modelDefinitionColumns, id))
+	if err != nil {
+		return nil, fmt.Errorf("retire model definition: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
+	return def, nil
 }
 
 // EnsureModelDefinition creates def under its Name if absent and leaves an

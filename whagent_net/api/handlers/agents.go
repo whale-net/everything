@@ -161,6 +161,8 @@ func (s *SessionServer) UpdateAgent(ctx context.Context, req *pb.UpdateAgentRequ
 		return nil, status.Errorf(codes.NotFound, "agent %q not found", req.GetAgentId())
 	case errors.Is(err, session.ErrSupersedeConflict):
 		return nil, status.Errorf(codes.Aborted, "agent %q was modified concurrently; retry", req.GetAgentId())
+	case errors.Is(err, session.ErrModelDefinitionRetired):
+		return nil, status.Errorf(codes.InvalidArgument, "model_definition_id %s is retired", req.GetModelDefinitionId())
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "update agent: %v", err)
 	}
@@ -214,6 +216,9 @@ func (s *SessionServer) validateAgentDefinition(ctx context.Context, req *pb.Upd
 		}
 		if md == nil {
 			return nil, bad("model_definition_id %s does not exist", id)
+		}
+		if md.RetiredAt != nil {
+			return nil, bad("model_definition_id %s is retired", id)
 		}
 		def.ModelDefinitionID = &id
 	}
@@ -288,6 +293,8 @@ func (s *SessionServer) CreateAgent(ctx context.Context, req *pb.CreateAgentRequ
 	switch err := s.store.AgentDefinitions().Create(ctx, def); {
 	case errors.Is(err, session.ErrAgentExists):
 		return nil, status.Errorf(codes.AlreadyExists, "agent id %q is already used by a current or retired agent", req.GetAgentId())
+	case errors.Is(err, session.ErrModelDefinitionRetired):
+		return nil, status.Errorf(codes.InvalidArgument, "model_definition_id %s is retired", req.GetModelDefinitionId())
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "create agent: %v", err)
 	}

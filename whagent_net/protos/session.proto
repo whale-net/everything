@@ -106,9 +106,9 @@ service SessionService {
   // when no admin role is configured).
   rpc GetAgent(GetAgentRequest) returns (GetAgentResponse);
 
-  // ListModelDefinitions returns every model_definition row ordered by
+  // ListModelDefinitions returns non-retired model definitions ordered by
   // model then id. Any authenticated caller may call it; feeds the agent
-  // edit form's model-definition choice.
+  // edit form's model-definition choice. include_retired is admin only.
   rpc ListModelDefinitions(ListModelDefinitionsRequest) returns (ListModelDefinitionsResponse);
 
   // GetModelDefinition returns one model definition. NOT_FOUND for an unknown

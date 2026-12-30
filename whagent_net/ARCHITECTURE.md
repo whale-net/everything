@@ -1021,9 +1021,19 @@ agent is `NOT_FOUND`. Running sessions keep their pinned definition id. Omitted
 `web_search` / `web_search_max_searches` reset to off / 1; a set limit
 outside 1..5 is `INVALID_ARGUMENT`.
 
-`SessionService.ListModelDefinitions` returns every `model_definition` row
-ordered by model then id, open to any authenticated caller; it feeds the
-agent edit form's model-definition choice.
+`SessionService.ListModelDefinitions` returns non-retired `model_definition`
+rows ordered by model then id, open to any authenticated caller; it feeds the
+agent edit form's model-definition choice. An admin can also read retired ones
+(`include_retired`, `GetModelDefinition`).
+
+`CreateModelDefinition`, `UpdateModelDefinition` and `RetireModelDefinition`
+are admin only. Retirement is a `retired_at` soft delete (not SCD2): the row
+stays readable by id, so sessions pinned to it keep running, and its name is
+never reused. Update is allowed only while no `agent_definition` row, current
+or closed, references it; retire only while no current row does. Agent writes
+hold the model row `FOR SHARE` and update/retire take it `FOR UPDATE`, so the
+reference checks cannot race. Registration skips, with a warning, a new yaml
+agent that references a retired model.
 
 ## `mcp`'s start_session: two RPCs, one tool (issue #2120)
 
