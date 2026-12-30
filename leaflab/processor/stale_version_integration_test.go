@@ -11,8 +11,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	configpb "github.com/whale-net/everything/firmware/proto/config"
+	"github.com/whale-net/everything/leaflab/configcompose"
 	"github.com/whale-net/everything/leaflab/desiredstate"
 )
 
@@ -83,6 +85,43 @@ func TestStaleVersion_BoardAheadOfTheClockRecoversWithoutTheOwner(t *testing.T) 
 	versions := b.versions()
 	b.ack(b.pub.sent[0].GetVersion(), false, desiredstate.StaleVersion)
 	assert.Equal(t, versions, b.versions())
+}
+
+// leaflab-api stores config_json before the version exists and publishes itself;
+// all the processor sees is the board's answer, or its next connect.
+func TestStaleVersion_OwnerPushIsAppliedWithoutResubmission(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		answered bool // false: the push was lost and the board reconnects
+	}{{"rejected by the board", true}, {"lost and resent on reconnect", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			saved := uint64(time.Now().Add(12 * time.Hour).UnixMilli())
+			b := newSavedBoard(t, saved)
+			input, err := b.h.composeInput(ctx, autoSendDevice, b.boardID)
+			require.NoError(t, err)
+			stored, err := protojson.Marshal(&configpb.DeviceConfig{DeviceId: autoSendDevice, Sensors: configcompose.Compose(input)})
+			require.NoError(t, err)
+			pushed, err := desiredstate.InsertConfig(ctx, b.pool, b.boardID, stored, 0)
+			require.NoError(t, err)
+			require.NoError(t, desiredstate.MarkOpenSent(ctx, b.pool, b.boardID, pushed))
+
+			if tc.answered {
+				b.ack(uint64(pushed), false, desiredstate.StaleVersion)
+			} else {
+				b.connect(nil)
+			}
+			b.answer()
+
+			require.NotNil(t, b.applied, "the board never applied a config")
+			assert.Greater(t, b.applied.GetVersion(), saved)
+			assert.Equal(t, []string{"canopy", "b"}, sentNames(b.applied))
+			if !tc.answered {
+				// The stored row goes out again under the version it was given.
+				assert.Equal(t, uint64(pushed), b.pub.sent[0].GetVersion())
+			}
+		})
+	}
 }
 
 func TestStaleVersion_RepeatedRejectionIsBounded(t *testing.T) {
