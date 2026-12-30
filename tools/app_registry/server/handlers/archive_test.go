@@ -167,6 +167,10 @@ func TestPreserve_Unpreserve_AuditTrailAndArchiveRejection(t *testing.T) {
 	if err != nil || len(list.Artifacts) != 1 || !list.Artifacts[0].Preserved {
 		t.Fatalf("ListArtifacts preserved = %+v, err=%v", list.GetArtifacts(), err)
 	}
+	preservedList, err := f.art.ListArtifactPreservations(authedCtx(), &pb.ListArtifactPreservationsRequest{ArtifactIds: []string{artifactID}})
+	if err != nil || len(preservedList.Preservations) != 1 || preservedList.Preservations[0].ArtifactId != artifactID {
+		t.Fatalf("preservations while preserved = %+v, err=%v", preservedList.GetPreservations(), err)
+	}
 
 	_, err = f.art.ArchiveArtifact(ctxWithRoles(auth.RoleAdmin), &pb.ArchiveArtifactRequest{ArtifactId: artifactID})
 	requireCode(t, err, codes.FailedPrecondition, "ArchiveArtifact preserved")
@@ -189,7 +193,7 @@ func TestPreserve_Unpreserve_AuditTrailAndArchiveRejection(t *testing.T) {
 	}
 	if len(events.Events) != 2 ||
 		events.Events[0].Action != "preserve" || events.Events[0].Actor != "test-user" || events.Events[0].Reason != "compliance hold" ||
-		events.Events[1].Action != "unpreserve" || events.Events[1].Reason != "hold lifted" {
+		events.Events[1].Action != "unpreserve" || events.Events[1].Actor != "test-user" || events.Events[1].Reason != "hold lifted" {
 		t.Fatalf("preservation events = %+v", events.Events)
 	}
 	preservations, err := f.art.ListArtifactPreservations(authedCtx(), &pb.ListArtifactPreservationsRequest{ArtifactIds: []string{artifactID}})
