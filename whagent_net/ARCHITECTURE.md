@@ -977,7 +977,9 @@ definition (full replacement, no field mask) and calls
 `FOR UPDATE`, sets its `valid_to` and inserts the new row with the same
 timestamp as `valid_from`. A concurrent supersede hits the partial unique
 index or finds the row closed and maps to `ABORTED`; an unknown agent is
-`NOT_FOUND`. Running sessions keep their pinned definition id.
+`NOT_FOUND`. Running sessions keep their pinned definition id. Omitted
+`web_search` / `web_search_max_searches` reset to off / 1; a set limit
+outside 1..5 is `INVALID_ARGUMENT`.
 
 `SessionService.ListModelDefinitions` returns every `model_definition` row
 ordered by model then id, open to any authenticated caller; it feeds the
