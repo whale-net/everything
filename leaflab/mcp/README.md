@@ -1,6 +1,6 @@
 # `leaflab-mcp`
 
-Stateless, read-only streamable-HTTP MCP server for LeafLab. Lets an AI agent answer questions about locations, sensors, and readings as a signed-in user without write access or direct database access.
+Stateless streamable-HTTP MCP server for LeafLab. Lets an AI agent answer questions about locations, sensors, and readings as a signed-in user without direct database access. Its current tools are all read-only.
 
 For configuration variables see [`ENV.md`](ENV.md). For bulk notebook downloads (CSV/Parquet) see [`../EXPORT.md`](../EXPORT.md).
 
@@ -31,7 +31,7 @@ Delegated grant consent itself runs in `leaflab-ui` via `libs/go/grpcauth/grantf
 
 ## Read-Only Tools
 
-`leaflab-mcp` exposes four read-only tools and registers no write operations (unknown tool calls fail):
+`leaflab-mcp` exposes four read-only tools and currently registers no write tools. A call naming an unknown tool fails.
 
 | Tool | Purpose | Key behavior |
 | --- | --- | --- |
@@ -44,7 +44,15 @@ Period resolution uses the fallback chain: explicit request zone → user's save
 
 ## Change Access
 
-An agent credential is read-only unless its owner allows changes on `leaflab-ui`'s `/agents` page; no token or agent can grant it. `leaflab-mcp` reads it on every request (`CallerIdentity.HasChangeAccess`), and `leaflab-api` refuses a write by a credential without it. Withdrawing it applies to the next call. The tools below only read.
+An agent credential is read-only unless its owner allows changes on `leaflab-ui`'s `/agents` page; no token or agent can grant it. `leaflab-mcp` reads it on every request (`CallerIdentity.HasChangeAccess`), and `leaflab-api` refuses a write by a credential without it. Withdrawing it applies to the next call.
+
+### Write tools
+
+Register every tool that changes anything with `AddWriteTool` (`write.go`), never `mcp.AddTool`:
+
+- Without change access the call fails and the handler never runs, even for owners and admins.
+- With it, the handler's `leaflab-api` calls carry the agent's own credential instead of the grant token, so the API checks its change access and its owner's rights. Reads keep the grant token.
+- Only board, sensor and location configuration RPCs (`ConfigurationRPCs`) can be registered; anything else, including firmware, owner and credential actions, panics at startup.
 
 A caller with no current consent (including one whose grant predates the separate grant client) gets a 401 saying to consent again in the web UI.
 
