@@ -192,7 +192,10 @@ func HoldStates(ctx context.Context, q Querier, boardID int64) (map[int64]config
 		WITH last AS (
 			SELECT s.sensor_id, s.name,
 			       (SELECT MAX(r.recorded_at) FROM sensor_reading r
-			        WHERE r.sensor_id = s.sensor_id AND r.valid) AS reading_at
+			        WHERE r.sensor_id = s.sensor_id AND r.valid
+			          -- A sensor brought back holds nothing on its old readings.
+			          AND r.recorded_at > COALESCE((SELECT MAX(rh.valid_to) FROM sensor_retirement_history rh
+			                                        WHERE rh.sensor_id = s.sensor_id), '-infinity')) AS reading_at
 			FROM sensor s
 			WHERE s.board_id = $1
 		)

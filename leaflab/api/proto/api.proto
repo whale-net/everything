@@ -84,6 +84,11 @@ service LeafLabAPI {
   // Rename a sensor on a board the calling user owns (FR4).
   rpc RenameSensor(RenameSensorRequest) returns (RenameSensorResponse);
 
+  // Retire a sensor on a board the calling user owns. Its name, position and
+  // capacity are free at once, its readings are kept, and the board is sent a
+  // config without it. Retiring a retired sensor does nothing.
+  rpc RetireSensor(RetireSensorRequest) returns (RetireSensorResponse);
+
   // Place a sensor in a region (FR7): assigns a placement (whether or not
   // the sensor had one) or moves it. An ordinary Postgres write -- never
   // gated on the board being online or acknowledging a config (LB2). Sole
@@ -712,6 +717,12 @@ message SensorToRetire {
 }
 
 message RenameSensorResponse {}
+
+message RetireSensorRequest {
+  int64 sensor_id = 1;
+}
+
+message RetireSensorResponse {}
 
 message PlaceSensorRequest {
   int64 sensor_id = 1;

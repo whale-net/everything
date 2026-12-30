@@ -72,6 +72,8 @@ type BoardPageData struct {
 	HistoryErr error
 
 	// Edit.
+	// A refused retirement.
+	RetireErr  string
 	AllRegions []*leaflabapipb.RegionTreeNode
 	// Owner only.
 	ChipTypes    []*leaflabapipb.ChipTypeInfo
@@ -376,6 +378,11 @@ templ boardEditTab(page BoardPageData) {
 			<span>{ page.ReleaseErr }</span>
 		</div>
 	}
+	if page.RetireErr != "" {
+		<div role="alert" class="alert alert-error mb-4">
+			<span>{ page.RetireErr }</span>
+		</div>
+	}
 	@BoardRegionCard(d.GetBoardId(), d.GetOwnedByCaller(), boardDetailRecordedRegionID(d), d.GetRecordedRegionName(), page.AllRegions, page.RegionNudge, page.RegionErr)
 	if len(d.GetSensors()) > 0 {
 		@htmxui.Card(nil, sensorsTable(d.GetBoardId(), d.GetDeviceId(), d.GetOwnedByCaller(), d.GetSensors(), page.AllRegions), nil, nil)
@@ -656,7 +663,12 @@ templ sensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaf
 		<td>
 			<div class="flex flex-col gap-1">
 				<span>{ sensor.GetSensorName() }</span>
-				if ownedByCaller {
+				if !sensorActive(sensor) {
+					<div>
+						@htmxui.Badge(sensorStateLabel(sensor.GetState()), sensorStateVariant(sensor.GetState()), htmxui.BadgeSizeSM, true, nil)
+					</div>
+				}
+				if ownedByCaller && !sensorRetired(sensor) {
 					@renameSensorForm(boardID, deviceID, sensor)
 				}
 				if renameErr != "" {
@@ -668,11 +680,29 @@ templ sensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaf
 			</div>
 		</td>
 		<td>{ sensor.GetSensorTypeName() }</td>
-		<td>@sensorRegionCell(boardID, ownedByCaller, sensor, allRegions, placementErr)</td>
+		<td>@sensorRegionCell(boardID, ownedByCaller && !sensorRetired(sensor), sensor, allRegions, placementErr)</td>
 		<td class="text-right">
+			if ownedByCaller && !sensorRetired(sensor) {
+				@retireSensorForm(boardID, sensor)
+			}
 			<a href={ templ.URL(sensorHistoryHref(boardID, deviceID, sensor)) } class="btn btn-ghost btn-sm">History</a>
 		</td>
 	</tr>
+}
+
+// retireSensorForm retires a sensor after a confirmation and swaps the whole
+// page body, which also drops the sensor's chip from the move-chip forms.
+templ retireSensorForm(boardID int64, sensor *leaflabapipb.SensorDetail) {
+	<form
+		hx-post={ fmt.Sprintf("/sensors/%d/retire", sensor.GetSensorId()) }
+		hx-target="#board-page"
+		hx-swap="outerHTML"
+		hx-confirm={ fmt.Sprintf("Retire %s? The board stops reading it. Past readings are kept, and adding it again under its name continues its history.", sensor.GetSensorName()) }
+		class="inline"
+	>
+		<input type="hidden" name="board_id" value={ fmt.Sprintf("%d", boardID) }/>
+		<button type="submit" class="btn btn-sm btn-ghost text-error">Retire</button>
+	</form>
 }
 
 // sensorRegionCell is the Region column's content (#2318, FR12/FR7): the

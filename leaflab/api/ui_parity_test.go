@@ -24,6 +24,7 @@ var uiConfigurationRoutes = map[string]string{
 	"POST /sensors/{sensor_id}/rewire":    "RewireChip",
 	"POST /sensors/{sensor_id}/rename":    "RenameSensor",
 	"POST /sensors/{sensor_id}/place":     "PlaceSensor",
+	"POST /sensors/{sensor_id}/retire":    "RetireSensor",
 	"POST /regions/create":                "CreateRegion",
 	"POST /regions/{region_id}/rename":    "RenameRegion",
 	"POST /regions/{region_id}/reparent":  "ReparentRegion",

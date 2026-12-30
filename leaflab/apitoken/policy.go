@@ -16,6 +16,7 @@ var CredentialWrites = map[string]bool{
 	apiMethodPrefix + "QueueDevOffer":    true,
 	apiMethodPrefix + "RenameBoard":      true,
 	apiMethodPrefix + "RenameSensor":     true,
+	apiMethodPrefix + "RetireSensor":     true,
 	apiMethodPrefix + "PlaceSensor":      true,
 	apiMethodPrefix + "SetBoardRegion":   true,
 	apiMethodPrefix + "AddSensorChip":    true,

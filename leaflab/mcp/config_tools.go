@@ -90,6 +90,11 @@ type RenameSensorInput struct {
 	RetireSensorIDs []int64 `json:"retire_sensor_ids,omitempty"`
 }
 
+// RetireSensorInput is the input schema for retire_sensor.
+type RetireSensorInput struct {
+	SensorID int64 `json:"sensor_id"`
+}
+
 // PlaceSensorInput is the input schema for place_sensor.
 type PlaceSensorInput struct {
 	SensorID int64 `json:"sensor_id"`
@@ -239,6 +244,14 @@ func registerConfigTools(srv *mcp.Server, client LeafLabMCPClient) {
 			_, err := client.RenameSensor(ctx, &leaflabapipb.RenameSensorRequest{
 				SensorId: in.SensorID, Name: in.Name, RetireSensorIds: in.RetireSensorIDs,
 			})
+			return DoneOutput{OK: err == nil}, err
+		})
+
+	addConfigTool(srv, "retire_sensor", "RetireSensor",
+		"Retire a sensor on a board you own: the board stops reading it and past readings are kept. "+
+			"Adding it again under its name continues its history.",
+		func(ctx context.Context, in RetireSensorInput) (DoneOutput, error) {
+			_, err := client.RetireSensor(ctx, &leaflabapipb.RetireSensorRequest{SensorId: in.SensorID})
 			return DoneOutput{OK: err == nil}, err
 		})
 

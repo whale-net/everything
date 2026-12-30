@@ -30,7 +30,7 @@ func credentialPolicyNames(methods []string) []string {
 func TestCredentialPolicy_EveryWriteRPCIsPlaced(t *testing.T) {
 	callable := []string{
 		"AddSensorChip", "CreateEnrolmentCode", "CreateRegion", "CreateRepairCode", "PlaceSensor", "PushDeviceConfig", "QueueDevOffer", "RenameBoard",
-		"RenameRegion", "RenameSensor", "ReparentRegion", "RequestDevUpload", "RewireChip", "SetBoardRegion",
+		"RenameRegion", "RenameSensor", "ReparentRegion", "RequestDevUpload", "RetireSensor", "RewireChip", "SetBoardRegion",
 	}
 	denied := []string{
 		"ApproveRelease", "ClearBoardOwner", "ImportFirmwareRelease",

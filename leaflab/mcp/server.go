@@ -56,6 +56,7 @@ type LeafLabMCPClient interface {
 	RewireChip(ctx context.Context, in *leaflabapipb.RewireChipRequest, opts ...grpc.CallOption) (*leaflabapipb.RewireChipResponse, error)
 	RenameBoard(ctx context.Context, in *leaflabapipb.RenameBoardRequest, opts ...grpc.CallOption) (*leaflabapipb.RenameBoardResponse, error)
 	RenameSensor(ctx context.Context, in *leaflabapipb.RenameSensorRequest, opts ...grpc.CallOption) (*leaflabapipb.RenameSensorResponse, error)
+	RetireSensor(ctx context.Context, in *leaflabapipb.RetireSensorRequest, opts ...grpc.CallOption) (*leaflabapipb.RetireSensorResponse, error)
 	PlaceSensor(ctx context.Context, in *leaflabapipb.PlaceSensorRequest, opts ...grpc.CallOption) (*leaflabapipb.PlaceSensorResponse, error)
 	SetBoardRegion(ctx context.Context, in *leaflabapipb.SetBoardRegionRequest, opts ...grpc.CallOption) (*leaflabapipb.SetBoardRegionResponse, error)
 	CreateRegion(ctx context.Context, in *leaflabapipb.CreateRegionRequest, opts ...grpc.CallOption) (*leaflabapipb.CreateRegionResponse, error)

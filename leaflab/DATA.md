@@ -512,9 +512,18 @@ change. A rewire moves every sensor on the chip; one the board has not reported
 is re-added at the new position, replacing its waiting add.
 
 A config the board missed is sent again on its connect-time firmware report and,
-while a change is unanswered and the board was heard from in the last 10
+while a change or retirement is unanswered and the board was heard from in the last 10
 minutes, every minute by `leaflab-processor` (`processor/resend.go`). The
 config is composed afresh each time, so replaced wiring is never sent again.
+
+### Retiring a sensor
+
+`RetireSensor` (owner only) opens a `sensor_retirement_history` row, releases the
+sensor's name, position and capacity, and records and publishes a config without
+it in the same call, an empty one if it was the last sensor. Readings are kept.
+While no config sent since the retirement has been answered,
+`leaflab-processor` sends it again every minute to an online board. Adding the
+sensor again under its name ends the retirement.
 
 ### Consent to retire
 

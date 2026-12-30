@@ -475,6 +475,7 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /boards/{board_id}/chips", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleAddChip)))
 	mux.HandleFunc("POST /sensors/{sensor_id}/rewire", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRewireChip)))
 	mux.HandleFunc("POST /sensors/{sensor_id}/rename", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRenameSensor)))
+	mux.HandleFunc("POST /sensors/{sensor_id}/retire", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRetireSensor)))
 	// handlePlaceSensor (#2318: FR7) -- the per-sensor place/move picker's
 	// POST target, rendered only for the board's owner.
 	mux.HandleFunc("POST /sensors/{sensor_id}/place", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handlePlaceSensor)))

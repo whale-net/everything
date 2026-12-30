@@ -69,7 +69,7 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 	tab := pages.BoardTab(q.Get("tab"))
 	if tab == "" {
 		switch {
-		case q.Get("region_nudge") != "" || q.Get("region_error") != "" || q.Get("release_error") != "":
+		case q.Get("region_nudge") != "" || q.Get("region_error") != "" || q.Get("release_error") != "" || q.Get("retire_error") != "":
 			tab = pages.TabEdit
 		case q.Get("firmware_error") != "":
 			tab = pages.TabHistory
@@ -88,6 +88,7 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		page.RegionErr = q.Get("region_error")
 		page.ReleaseErr = q.Get("release_error")
+		page.RetireErr = q.Get("retire_error")
 		if page.Detail.GetOwnedByCaller() {
 			page.ActionErr = q.Get("firmware_error")
 		}

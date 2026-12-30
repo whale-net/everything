@@ -272,6 +272,12 @@ func (c *LeafLabClient) ReparentRegion(ctx context.Context, regionID, parentRegi
 	return resp, nil
 }
 
+// RetireSensor retires a sensor on a board the calling user owns.
+func (c *LeafLabClient) RetireSensor(ctx context.Context, sensorID int64) error {
+	_, err := c.api.RetireSensor(ctx, &leaflabapipb.RetireSensorRequest{SensorId: sensorID})
+	return err
+}
+
 // PlaceSensor places a sensor in a region (FR7), whether the sensor had a
 // prior placement (assign) or not (move): PlaceSensor is the only placement
 // write, and the API rejects unassigning outright (region_id is required,

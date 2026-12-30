@@ -138,6 +138,9 @@ func TestCredentialScope_EveryWriteRPC(t *testing.T) {
 		{"RenameSensor", "does not own this board", func(ctx context.Context) (any, error) {
 			return srv.RenameSensor(ctx, &pb.RenameSensorRequest{SensorId: sensorID, Name: "scope-probe-2"})
 		}},
+		{"RetireSensor", "does not own this board", func(ctx context.Context) (any, error) {
+			return srv.RetireSensor(ctx, &pb.RetireSensorRequest{SensorId: sensorID})
+		}},
 		{"PlaceSensor", "does not own this board", func(ctx context.Context) (any, error) {
 			return srv.PlaceSensor(ctx, &pb.PlaceSensorRequest{SensorId: sensorID, RegionId: regionID})
 		}},
