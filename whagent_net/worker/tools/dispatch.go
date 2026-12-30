@@ -152,9 +152,11 @@ type Result struct {
 	// (FR2) -- an ordinary property of the result, not a whagent-net
 	// failure signal.
 	IsError bool
-	// Artifact is populated when the full tool result body was offloaded to
-	// S3 as a session artifact; Content then holds only a bounded preview
-	// plus the artifact metadata.
+	// Artifacts lists session artifacts referenced by this result; new writes
+	// emit only this plural list.
+	Artifacts []ToolResultArtifactRef `json:"artifacts,omitempty"`
+	// Artifact is the legacy singular reference kept for decoding older
+	// records; new writes never populate it.
 	Artifact *ToolResultArtifactRef `json:"artifact,omitempty"`
 }
 

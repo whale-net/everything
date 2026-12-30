@@ -53,6 +53,14 @@ func (f *fakeArtifactStore) ListSessionArtifacts(_ context.Context, _ uuid.UUID)
 	return nil, errors.New("not implemented")
 }
 
+func (f *fakeArtifactStore) LinkArtifactsToEvent(_ context.Context, _, _ uuid.UUID, _ []uuid.UUID) error {
+	return errors.New("not implemented")
+}
+
+func (f *fakeArtifactStore) ListArtifactsByEventID(_ context.Context, _, _ uuid.UUID) ([]session.ArtifactRef, error) {
+	return nil, errors.New("not implemented")
+}
+
 type fakeLedger struct {
 	outcomes map[string]json.RawMessage
 }

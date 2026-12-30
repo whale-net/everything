@@ -57,6 +57,12 @@ type ArtifactStore interface {
 	PutArtifact(ctx context.Context, in PutArtifactInput) (ArtifactRef, error)
 	GetArtifact(ctx context.Context, sessionID, artifactID uuid.UUID) (ArtifactRef, []byte, error)
 	ListSessionArtifacts(ctx context.Context, sessionID uuid.UUID) ([]ArtifactRef, error)
+	// LinkArtifactsToEvent sets event_id on the given artifacts of sessionID
+	// only where it is currently NULL; retries are no-ops.
+	LinkArtifactsToEvent(ctx context.Context, sessionID, eventID uuid.UUID, artifactIDs []uuid.UUID) error
+	// ListArtifactsByEventID returns every artifact of sessionID linked to
+	// eventID, ordered by (created_at, id).
+	ListArtifactsByEventID(ctx context.Context, sessionID, eventID uuid.UUID) ([]ArtifactRef, error)
 }
 
 type artifactStore struct {
@@ -190,4 +196,12 @@ func (s artifactStore) ListSessionArtifacts(ctx context.Context, sessionID uuid.
 		return nil, fmt.Errorf("list session artifacts rows: %w", err)
 	}
 	return refs, nil
+}
+
+func (s artifactStore) LinkArtifactsToEvent(ctx context.Context, sessionID, eventID uuid.UUID, artifactIDs []uuid.UUID) error {
+	return errors.New("not implemented")
+}
+
+func (s artifactStore) ListArtifactsByEventID(ctx context.Context, sessionID, eventID uuid.UUID) ([]ArtifactRef, error) {
+	return nil, errors.New("not implemented")
 }
