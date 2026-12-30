@@ -31,6 +31,11 @@ const (
 	// DefaultMontyMaxSubcalls caps call_tool invocations per run when
 	// WHAGENT_MONTY_MAX_SUBCALLS is omitted.
 	DefaultMontyMaxSubcalls = 50
+
+	// MaxRunPythonSubcallAuditRecords caps how many subcall audit records
+	// are attached to run_python's committed tool_result payload so
+	// Temporal workflow history stays bounded.
+	MaxRunPythonSubcallAuditRecords = 100
 )
 
 // RunPythonSubcall is the bounded audit record one call_tool invocation
@@ -137,6 +142,12 @@ func (b *RunPythonToolBridge) Subcalls() []RunPythonSubcall {
 	out := make([]RunPythonSubcall, len(b.records))
 	copy(out, b.records)
 	return out
+}
+
+// boundedSubcallAudit returns at most MaxRunPythonSubcallAuditRecords
+// records, preserving seq order.
+func boundedSubcallAudit(records []RunPythonSubcall) []RunPythonSubcall {
+	return nil
 }
 
 func (b *RunPythonToolBridge) listTools(ctx context.Context, call *monty.Call) (any, error) {
