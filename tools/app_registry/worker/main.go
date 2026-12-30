@@ -371,7 +371,10 @@ func run() error {
 		}
 	}
 
-	const loops = 4
+	loops := 3
+	if syncSweeper != nil {
+		loops++
+	}
 	done := make(chan error, loops)
 	go func() {
 		if err := w.Run(worker.InterruptCh()); err != nil {
@@ -395,17 +398,15 @@ func run() error {
 		done <- nil
 	}()
 
-	go func() {
-		if syncSweeper == nil {
+	if syncSweeper != nil {
+		go func() {
+			if err := syncSweeper.Run(ctx); err != nil && ctx.Err() == nil {
+				done <- fmt.Errorf("argo sync sweeper: %w", err)
+				return
+			}
 			done <- nil
-			return
-		}
-		if err := syncSweeper.Run(ctx); err != nil && ctx.Err() == nil {
-			done <- fmt.Errorf("argo sync sweeper: %w", err)
-			return
-		}
-		done <- nil
-	}()
+		}()
+	}
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
