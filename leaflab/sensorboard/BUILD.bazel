@@ -63,8 +63,8 @@ release_app(
 # Run once per device, or whenever credentials change.
 # Credentials survive firmware reflashes.
 #
-# Usage:
-#   bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 --wifi-ssid MySSID --wifi-pass MyPass mqtt_host=192.168.1.42
+# Usage (minimal; --api-host and mqtt_* are optional overrides):
+#   bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 --wifi-ssid MySSID --wifi-pass MyPass --enrol-code ABC123
 
 write_file(
     name = "provision_wrapper_gen",

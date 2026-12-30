@@ -352,10 +352,10 @@ def main() -> None:
     p.add_argument("port", help="Serial port, e.g. /dev/ttyUSB0")
     p.add_argument("fields", nargs="*", metavar="key=value",
                    help="optional creds key=value overrides (e.g. mqtt_host=10.0.0.2)")
-    p.add_argument("--wifi-ssid")
-    p.add_argument("--wifi-pass")
+    p.add_argument("--wifi-ssid", help="Wi-Fi network name (minimal flow)")
+    p.add_argument("--wifi-pass", help="Wi-Fi passphrase (minimal flow)")
     p.add_argument("--api-host", help="optional device-api host override")
-    p.add_argument("--enrol-code")
+    p.add_argument("--enrol-code", help="one-time enrolment code (minimal flow)")
     p.add_argument("--dev-ota", choices=["on", "off"])
     p.add_argument("--clear", action="append", default=[], metavar="KEY")
     p.add_argument("--esptool", required=True, help="Path to esptool wrapper binary")
