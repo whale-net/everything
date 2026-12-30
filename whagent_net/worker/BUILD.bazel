@@ -62,6 +62,7 @@ go_test(
     name = "worker_test",
     srcs = [
         "activities_test.go",
+        "archive_test.go",
         "budget_test.go",
         "caps_test.go",
         "classify_test.go",
@@ -123,6 +124,7 @@ go_test(
     size = "large",
     timeout = "long",
     srcs = [
+        "archive_integration_test.go",
         "context_integration_test.go",
         "idle_resolve_integration_test.go",
         "m11_e2e_integration_test.go",

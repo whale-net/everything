@@ -44,6 +44,7 @@ go_test(
     name = "session_test",
     srcs = [
         "artifacts_test.go",
+        "context_archive_test.go",
         "context_cache_test.go",
         "expired_status_test.go",
         "idletimeout_test.go",
