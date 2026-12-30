@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"maps"
 	"strings"
 
 	"github.com/google/uuid"
@@ -134,14 +135,19 @@ func parseWriteClientIDs(raw string) []string {
 }
 
 // apiTokenMethods are the only RPCs that accept an opaque API token (a bearer
-// minted in the LeafLab UI). A token on any other method is refused before
-// it is verified, so the refusal does not reveal whether the token is valid.
-var apiTokenMethods = map[string]bool{
-	"/leaflab.api.v1.LeafLabAPI/ListBoards":             true,
-	"/leaflab.api.v1.LeafLabAPI/RequestDevUpload":       true,
-	"/leaflab.api.v1.LeafLabAPI/QueueDevOffer":          true,
-	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus": true,
-	"/leaflab.api.v1.LeafLabAPI/PushDeviceConfig":       true,
+// minted in the LeafLab UI) or an agent credential. A credential on any other
+// method is refused before it is verified, so the refusal does not reveal
+// whether it is valid.
+var apiTokenMethods = credentialMethods()
+
+// credentialMethods is the credential-callable reads plus apitoken.CredentialWrites.
+func credentialMethods() map[string]bool {
+	methods := map[string]bool{
+		"/leaflab.api.v1.LeafLabAPI/ListBoards":             true,
+		"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus": true,
+	}
+	maps.Copy(methods, apitoken.CredentialWrites)
+	return methods
 }
 
 // authenticatedMethods is the explicit allowlist of RPCs that require a
@@ -300,8 +306,12 @@ const noChangeAccessMsg = "this credential does not have change access; " +
 // method learns nothing about the token. Changing methods additionally need
 // change access, which only tokens-page and agent credentials can hold.
 func apiTokenContext(ctx context.Context, tokens apiTokenStore, raw, fullMethod string) (context.Context, error) {
+	if action, denied := apitoken.CredentialDenied[fullMethod]; denied {
+		return nil, status.Errorf(codes.PermissionDenied,
+			"no API token or agent credential can %s, whatever its owner's roles", action)
+	}
 	if !apiTokenMethods[fullMethod] {
-		return nil, status.Error(codes.PermissionDenied, "this method does not accept API tokens")
+		return nil, status.Error(codes.PermissionDenied, "this method does not accept API tokens or agent credentials")
 	}
 	if tokens == nil {
 		return nil, status.Error(codes.Unauthenticated, "API tokens are not enabled")
