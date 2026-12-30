@@ -1,0 +1,11 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "retention",
+    srcs = ["retention.go"],
+    importpath = "github.com/whale-net/everything/tools/app_registry/retention",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//tools/app_registry/server/repository",
+    ],
+)
