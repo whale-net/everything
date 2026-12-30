@@ -1,27 +1,96 @@
 package htmxui
 
-// RunLockoutProps is RunLockout's parameter set (FR-15).
+import "strings"
+
+// RunLockoutProps is RunLockout's parameter set (FR-15): the active/inactive
+// run state plus the optional display metadata for the busy banner.
 type RunLockoutProps struct {
 	// Active is true while a run is in progress, rendering the busy banner
-	// and locked-out trigger state.
+	// and locking out trigger actions.
 	Active bool
 
-	// StatusSummary is a short human-readable description of the active (or
-	// last) run, e.g. "Workflow running" or "Idle".
+	// StatusSummary is a short human-readable description of the run, e.g.
+	// "Workflow running" or "Archive in progress". Empty falls back to the
+	// default busy copy.
 	StatusSummary string
 
 	// StartedAt is an optional start-time label for the active run.
 	StartedAt string
 
 	// RunHref, when non-empty, renders a link to the active run's detail
-	// page.
+	// page. Ignored when Active is false.
 	RunHref string
 
-	// RunLinkLabel overrides the link's text; defaults to "View run".
+	// RunLinkLabel overrides the run link's text; defaults to "View run"
+	// when empty.
 	RunLinkLabel string
 }
 
-// RunLockout is htmxui's shared run-lockout / busy-state primitive.
+// runLockoutStatus returns the status text to show, falling back to a
+// generic busy message so the banner is never headerless.
+func runLockoutStatus(p RunLockoutProps) string {
+	if p.StatusSummary != "" {
+		return p.StatusSummary
+	}
+	return "A run is in progress"
+}
+
+// runLockoutLinkLabel returns the run link's text, defaulting to "View run".
+func runLockoutLinkLabel(p RunLockoutProps) string {
+	if p.RunLinkLabel != "" {
+		return p.RunLinkLabel
+	}
+	return "View run"
+}
+
+// runLockoutBannerClasses is the daisyUI class set for the busy banner: an
+// alert in the warning colour to signal that the page's actions are locked
+// out. Always includes the base `alert` class.
+func runLockoutBannerClasses() string {
+	return strings.Join([]string{"alert", "alert-warning"}, " ")
+}
+
+// runLockoutActionTitle is the tooltip a locked-out trigger button carries,
+// explaining why it is disabled.
+func runLockoutActionTitle(active bool) string {
+	if active {
+		return "A run is already in progress"
+	}
+	return ""
+}
+
+// RunLockout is htmxui's shared run-lockout / busy-state primitive (FR-15):
+// a warning alert banner rendered while a run is active, naming the run,
+// its optional start time, and linking to its detail page. When nothing is
+// active it renders nothing (§4's "empty means render nothing").
+//
+// attrs is the escape hatch for ids, hx-* attributes, and any other
+// element-level hook the caller needs.
 templ RunLockout(p RunLockoutProps, attrs templ.Attributes) {
-	<div { attrs... }></div>
+	if p.Active {
+		<div class={ runLockoutBannerClasses() } role="status" data-run-lockout="active" { attrs... }>
+			<span class="badge badge-warning">Busy</span>
+			<span class="text-sm">{ runLockoutStatus(p) }</span>
+			if p.StartedAt != "" {
+				<span class="text-sm opacity-70">Started { p.StartedAt }</span>
+			}
+			if p.RunHref != "" {
+				<a href={ templ.URL(p.RunHref) } class="link">{ runLockoutLinkLabel(p) }</a>
+			}
+			<span class="text-sm opacity-70">Actions are locked out until the run completes.</span>
+		</div>
+	}
+}
+
+// RunLockoutAction is a trigger button that participates in the run lockout:
+// while p.Active is true it renders in the disabled state with a tooltip
+// explaining that a run is already in progress. When idle it is an ordinary
+// daisyUI button, so callers can wire the same action in both states.
+//
+// attrs forwards onto the <button> (e.g. type="submit", hx-post), matching
+// Button's escape-hatch convention.
+templ RunLockoutAction(p RunLockoutProps, variant ButtonVariant, size ButtonSize, attrs templ.Attributes) {
+	<button class={ buttonClasses(variant, size, p.Active) } disabled?={ p.Active } title={ runLockoutActionTitle(p.Active) } { attrs... }>
+		{ children... }
+	</button>
 }
