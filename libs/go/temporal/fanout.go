@@ -52,6 +52,22 @@ func ChildWorkflowID(prefix, key string) string {
 	}
 }
 
+func childWorkflowFanOutOptions(opts ChildWorkflowFanOutOptions, key string) workflow.ChildWorkflowOptions {
+	reusePolicy := opts.WorkflowIDReusePolicy
+	if reusePolicy == enumspb.WORKFLOW_ID_REUSE_POLICY_UNSPECIFIED {
+		reusePolicy = enumspb.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE
+	}
+	childOpts := opts.ChildWorkflowOptions
+	childOpts.WorkflowID = ChildWorkflowID(opts.WorkflowIDPrefix, key)
+	childOpts.WorkflowIDReusePolicy = reusePolicy
+	return childOpts
+}
+
+func isAlreadyStartedErr(err error) bool {
+	var alreadyStarted *serviceerror.WorkflowExecutionAlreadyStarted
+	return errors.As(err, &alreadyStarted)
+}
+
 // FanOutChildWorkflows launches one child workflow per item and returns one
 // outcome per item in input order. Items are processed in batches no larger
 // than MaxConcurrency, so at most MaxConcurrency child workflows are started
@@ -64,11 +80,6 @@ func FanOutChildWorkflows(ctx workflow.Context, opts ChildWorkflowFanOutOptions,
 	}
 	if opts.Workflow == nil {
 		return nil, errors.New("temporal: FanOutChildWorkflows requires a child Workflow")
-	}
-
-	reusePolicy := opts.WorkflowIDReusePolicy
-	if reusePolicy == enumspb.WORKFLOW_ID_REUSE_POLICY_UNSPECIFIED {
-		reusePolicy = enumspb.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE
 	}
 
 	maxConcurrency := opts.MaxConcurrency
@@ -86,9 +97,7 @@ func FanOutChildWorkflows(ctx workflow.Context, opts ChildWorkflowFanOutOptions,
 		batch := make([]workflow.ChildWorkflowFuture, 0, end-start)
 		for i := start; i < end; i++ {
 			item := items[i]
-			childOpts := opts.ChildWorkflowOptions
-			childOpts.WorkflowID = ChildWorkflowID(opts.WorkflowIDPrefix, item.Key)
-			childOpts.WorkflowIDReusePolicy = reusePolicy
+			childOpts := childWorkflowFanOutOptions(opts, item.Key)
 
 			childCtx := workflow.WithChildOptions(ctx, childOpts)
 			future := workflow.ExecuteChildWorkflow(childCtx, opts.Workflow, item.Args...)
@@ -103,8 +112,7 @@ func FanOutChildWorkflows(ctx workflow.Context, opts ChildWorkflowFanOutOptions,
 			outcome := &outcomes[start+offset]
 			var childExec workflow.Execution
 			if err := future.GetChildWorkflowExecution().Get(ctx, &childExec); err != nil {
-				var alreadyStarted *serviceerror.WorkflowExecutionAlreadyStarted
-				if errors.As(err, &alreadyStarted) {
+				if isAlreadyStartedErr(err) {
 					outcome.AlreadyStarted = true
 					continue
 				}
