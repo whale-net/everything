@@ -53,7 +53,7 @@ These call `leaflab-api` with the agent's own credential, so they see only what 
 | Tool | Returns |
 | --- | --- |
 | `list_boards` | Your boards, whether each is online, reporting state and location. |
-| `get_board` | One board's sensors, including inactive and retired: name, chip type, I2C address, mux position, location, state, last heard. |
+| `get_board` | One board's sensors, including inactive and retired: name, chip type, I2C address, mux position, location, state, last heard, disabled. |
 | `list_chip_types` | Chips that can be added, with measurements and known addresses. |
 | `list_sensor_changes` | A board's submitted adds and rewires with time, status and reason. |
 | `get_sensor_change` | One change by `change_id`. |

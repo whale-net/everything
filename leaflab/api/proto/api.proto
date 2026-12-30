@@ -369,6 +369,8 @@ message SensorDetail {
   SensorState state = 12;
   // When the sensor's most recent reading arrived; unset if never read.
   google.protobuf.Timestamp last_heard = 13;
+  // The board's last accepted config tells it to leave this sensor alone.
+  bool disabled = 14;
 }
 
 // LatestReading is a sensor's most recent reading. `valid` is carried through

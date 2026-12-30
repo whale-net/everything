@@ -105,7 +105,7 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 // writing a response itself. A failed secondary call degrades only its section.
 func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID int64, tab pages.BoardTab) (pages.BoardPageData, bool) {
 	ctx := r.Context()
-	page := pages.BoardPageData{Tab: tab, HeartbeatMs: int(liveHeartbeat.Milliseconds())}
+	page := pages.BoardPageData{Tab: tab, ShowAll: showAllSensors(r), HeartbeatMs: int(liveHeartbeat.Milliseconds())}
 
 	resp, err := app.api.GetBoardDetail(ctx, boardID)
 	if err != nil {
@@ -177,6 +177,20 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 	}
 	wg.Wait()
 	return page, true
+}
+
+// showAllSensors reports whether the overview was asked for hidden sensors. A
+// form post carries the choice only in the address htmx says it came from.
+func showAllSensors(r *http.Request) bool {
+	q := r.URL.Query()
+	if r.Method == http.MethodPost {
+		current, err := url.Parse(r.Header.Get("HX-Current-URL"))
+		if err != nil {
+			return false
+		}
+		q = current.Query()
+	}
+	return q.Get("sensors") == "all"
 }
 
 // loadSensorChanges fetches the change list and the zone its times show in.

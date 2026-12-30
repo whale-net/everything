@@ -50,6 +50,7 @@ type BoardSensorItem struct {
 	ReportingState string       `json:"reporting_state"`
 	State          string       `json:"state" jsonschema:"active, inactive (not in the board's latest sensor report) or retired"`
 	LastHeardAt    string       `json:"last_heard_at,omitempty" jsonschema:"latest reading; absent if never read"`
+	Disabled       bool         `json:"disabled" jsonschema:"the board's last accepted config disables it"`
 }
 
 // GetBoardOutput is the output schema for get_board.
@@ -229,6 +230,7 @@ func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
 					ReportingState: reportingStateName(s.GetReportingState()),
 					State:          sensorStateName(s.GetState()),
 					LastHeardAt:    formatPBTime(s.GetLastHeard()),
+					Disabled:       s.GetDisabled(),
 				}
 				if s.I2CAddress != nil {
 					item.I2CAddressHex = hexAddress(s.GetI2CAddress())
