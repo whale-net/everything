@@ -229,3 +229,9 @@ func TestIsSessionOwner_MatchesOnPairNeverSubAlone(t *testing.T) {
 		t.Errorf("expected non-owner for a nil user")
 	}
 }
+
+func TestUsageToView_CarriesWebSearchCount(t *testing.T) {
+	v := usageToView(&whagentpb.SessionUsage{WebSearchRequests: 3, WebSearchCountIncomplete: true})
+	require.Equal(t, int64(3), v.WebSearchRequests)
+	require.True(t, v.WebSearchCountIncomplete)
+}
