@@ -104,6 +104,21 @@ configured by `WHAGENT_S3_BUCKET` / `S3_*` above. Per-agent opt-in lives on
 | `WHAGENT_MONTY_MAX_FEED_DURATION` | worker | `10s` | Maximum duration for one Python snippet execution (`DefaultMontyMaxFeedDuration`, Go duration string). Must be positive when set; invalid values disable `run_python` with a warning. |
 | `WHAGENT_MONTY_MAX_SUSPENSIONS` | worker | `500` | Maximum host/VFS `OsCall` suspensions per execution (`DefaultMontyMaxSuspensions`). Must be a positive integer when set; invalid values disable `run_python` with a warning. |
 
+## Context API cache
+
+Read via `session.LoadContextCacheConfigFromEnv`
+(`whagent_net/session/context_cache.go`) by both `api` and `worker`, which
+share the bounded in-process `ContextCache` over immutable `context_record`
+rows. All four must be positive integers when set; invalid values fail
+loading.
+
+| Variable | Component | Default | Description |
+|----------|-----------|---------|-------------|
+| `WHAGENT_CONTEXT_CACHE_MAX_RECORDS` | api, worker | `10000` | Maximum number of context records held in the in-process cache; exceeding it evicts least-recently-used entries. |
+| `WHAGENT_CONTEXT_CACHE_MAX_BYTES` | api, worker | `67108864` (64 MiB) | Maximum total payload bytes held in the cache; exceeding it evicts least-recently-used entries. A single record larger than this bypasses the cache. |
+| `WHAGENT_CONTEXT_CHAIN_MAX_HOPS` | api, worker | `1024` | Default maximum parent links `ResolveHeadChain` follows before returning `ErrContextChainLimitExceeded`. |
+| `WHAGENT_CONTEXT_CHAIN_MAX_BYTES` | api, worker | `33554432` (32 MiB) | Default maximum total record bytes `ResolveHeadChain` returns before returning `ErrContextChainLimitExceeded`. |
+
 ## LLM provider
 
 Read by `worker` (`//whagent_net/llm`, issue #2112) and, for `OPENROUTER_API_KEY`/
