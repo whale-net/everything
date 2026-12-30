@@ -355,3 +355,48 @@ func (c *LeafLabClient) ListSensors(ctx context.Context, req *leaflabapipb.ListS
 	}
 	return resp, nil
 }
+
+// ListChipTypes lists the chips that can be added to a board.
+func (c *LeafLabClient) ListChipTypes(ctx context.Context) (*leaflabapipb.ListChipTypesResponse, error) {
+	resp, err := c.api.ListChipTypes(ctx, &leaflabapipb.ListChipTypesRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list chip types: %w", err)
+	}
+	return resp, nil
+}
+
+// AddSensorChip adds one chip's sensors to a board the caller owns.
+func (c *LeafLabClient) AddSensorChip(ctx context.Context, req *leaflabapipb.AddSensorChipRequest) (*leaflabapipb.AddSensorChipResponse, error) {
+	resp, err := c.api.AddSensorChip(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to add chip to board %d: %w", req.GetBoardId(), err)
+	}
+	return resp, nil
+}
+
+// RewireChip moves a chip, identified by one of its sensors.
+func (c *LeafLabClient) RewireChip(ctx context.Context, req *leaflabapipb.RewireChipRequest) (*leaflabapipb.RewireChipResponse, error) {
+	resp, err := c.api.RewireChip(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to rewire chip of sensor %d: %w", req.GetSensorId(), err)
+	}
+	return resp, nil
+}
+
+// ListSensorChanges lists a board's submitted sensor changes, newest first.
+func (c *LeafLabClient) ListSensorChanges(ctx context.Context, boardID int64) (*leaflabapipb.ListSensorChangesResponse, error) {
+	resp, err := c.api.ListSensorChanges(ctx, &leaflabapipb.ListSensorChangesRequest{BoardId: boardID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list sensor changes for board %d: %w", boardID, err)
+	}
+	return resp, nil
+}
+
+// GetSensorWiringHistory lists a sensor's wiring periods, newest first.
+func (c *LeafLabClient) GetSensorWiringHistory(ctx context.Context, sensorID int64) (*leaflabapipb.GetSensorWiringHistoryResponse, error) {
+	resp, err := c.api.GetSensorWiringHistory(ctx, &leaflabapipb.GetSensorWiringHistoryRequest{SensorId: sensorID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get wiring history for sensor %d: %w", sensorID, err)
+	}
+	return resp, nil
+}

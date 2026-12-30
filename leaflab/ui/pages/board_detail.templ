@@ -3,6 +3,7 @@ package pages
 import (
 	"fmt"
 	"net/url"
+	"time"
 
 	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/ui/components"
@@ -54,13 +55,24 @@ type BoardPageData struct {
 	// Overview.
 	Figures    *leaflabapipb.QueryReadingsResponse
 	FiguresErr error
+	// Submitted sensor changes, newest first, and each sensor's wiring periods.
+	// Times show in TimeLocation; nil means UTC.
+	Changes      []*leaflabapipb.SensorChange
+	ChangesErr   error
+	Wiring       map[int64][]*leaflabapipb.WiringPeriod
+	WiringErr    error
+	TimeZone     string
+	TimeLocation *time.Location
 
 	// Build history (owner only).
 	History    *leaflabapipb.GetBoardFirmwareHistoryResponse
 	HistoryErr error
 
 	// Edit.
-	AllRegions  []*leaflabapipb.RegionTreeNode
+	AllRegions []*leaflabapipb.RegionTreeNode
+	// Owner only.
+	ChipTypes    []*leaflabapipb.ChipTypeInfo
+	ChipTypesErr error
 	RegionNudge *BoardRegionNudge
 	RegionErr   string
 	// A refused release.
@@ -184,6 +196,13 @@ templ boardNoSensors() {
 // boardOverviewTab lists each sensor's latest reading beside its last seven
 // days. Nothing here is editable.
 templ boardOverviewTab(page BoardPageData) {
+	{{ loc, tzLabel := page.timeZone() }}
+	@SensorChangeList(page.Changes, page.ChangesErr, loc, tzLabel)
+	if page.WiringErr != nil {
+		<div role="alert" class="alert alert-error text-sm mb-4">
+			<span>Could not load wiring history. Reload the page to try again.</span>
+		</div>
+	}
 	if len(page.Detail.GetSensors()) == 0 {
 		@boardNoSensors()
 	} else {
@@ -203,14 +222,14 @@ templ boardOverviewTab(page BoardPageData) {
 			</div>
 			<ul>
 				for _, sensor := range page.Detail.GetSensors() {
-					@sensorSummary(page.Detail.GetBoardId(), page.Detail.GetDeviceId(), sensor, page.Figures, page.FiguresErr)
+					@sensorSummary(page.Detail.GetBoardId(), page.Detail.GetDeviceId(), sensor, page.Figures, page.FiguresErr, page.Wiring[sensor.GetSensorId()], loc)
 				}
 			</ul>
 		</div>
 	}
 }
 
-templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorDetail, figures *leaflabapipb.QueryReadingsResponse, figuresErr error) {
+templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorDetail, figures *leaflabapipb.QueryReadingsResponse, figuresErr error, wiring []*leaflabapipb.WiringPeriod, loc *time.Location) {
 	<li class="grid gap-3 border-b border-base-300 p-4 last:border-b-0 lg:grid-cols-[minmax(0,1fr)_11rem_minmax(0,2fr)_auto] lg:items-center">
 		<div class="min-w-0">
 			<h3 class="font-medium break-words">{ sensor.GetSensorName() }</h3>
@@ -237,6 +256,12 @@ templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorD
 		<div class="lg:text-right">
 			<a href={ templ.URL(sensorHistoryHref(boardID, deviceID, sensor)) } class="btn btn-ghost">History</a>
 		</div>
+		if len(wiring) > 0 {
+			<details id={ fmt.Sprintf("sensor-wiring-%d", sensor.GetSensorId()) } class="lg:col-span-4">
+				<summary class="cursor-pointer text-sm">Wiring history</summary>
+				@WiringHistoryList(wiring, loc)
+			</details>
+		}
 	</li>
 }
 
@@ -266,6 +291,13 @@ templ sensorWeek(s *leaflabapipb.ReadingSeries, timeZone string) {
 	}
 }
 
+func (page BoardPageData) timeZone() (*time.Location, string) {
+	if page.TimeLocation == nil {
+		return time.UTC, "UTC"
+	}
+	return page.TimeLocation, page.TimeZone
+}
+
 // boardEditTab holds every board and sensor control. Hiding them from a
 // non-owner is presentation only; the API authorizes each write.
 templ boardEditTab(page BoardPageData) {
@@ -282,6 +314,8 @@ templ boardEditTab(page BoardPageData) {
 		@htmxui.Card(nil, sensorsTable(d.GetBoardId(), d.GetDeviceId(), d.GetOwnedByCaller(), d.GetSensors(), page.AllRegions), nil, nil)
 	}
 	if d.GetOwnedByCaller() {
+		@AddChipCard(AddChipForm{BoardID: d.GetBoardId(), ChipTypes: page.ChipTypes, LoadErr: page.ChipTypesErr})
+		@RewireChipsCard(RewireChipForms(d.GetBoardId(), d.GetSensors(), page.ChipTypes))
 		<div class="mt-4">
 			@CodePanel("repair-code-panel", fmt.Sprintf("/boards/%d/repair-code", d.GetBoardId()), "Re-pair this board (create re-pair code)", "", "", "")
 		</div>

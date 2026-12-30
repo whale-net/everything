@@ -7,6 +7,8 @@ templ_library(
     go_srcs = ["helpers.go"],
     visibility = ["//leaflab/ui:__pkg__"],
     deps = [
+        "//firmware/proto:configpb",
+        "//firmware/proto:firmwarepb",
         "//leaflab/api/proto:leaflabapipb",
         "//leaflab/ui/components",
         "//libs/go/htmxauth",

@@ -11,6 +11,7 @@ go_library(
         "handlers_apitokens.go",
         "handlers_auth.go",
         "handlers_boards.go",
+        "handlers_chips.go",
         "handlers_dashboard_board.go",
         "handlers_dashboard_location.go",
         "handlers_dashboard_type.go",
@@ -30,6 +31,8 @@ go_library(
     importpath = "github.com/whale-net/everything/leaflab/ui",
     visibility = ["//visibility:private"],
     deps = [
+        "//firmware/proto:configpb",
+        "//firmware/proto:firmwarepb",
         "//leaflab/api/proto:leaflabapipb",
         "//leaflab/apitoken",
         "//leaflab/ui/components",
