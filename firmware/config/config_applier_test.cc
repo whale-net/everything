@@ -14,10 +14,14 @@
 #include "firmware/config/config_applier.h"
 
 #include <cstring>
+#include <string>
 
 #include "firmware/i2c/fake_i2c_bus.h"
 #include "firmware/proto/config.pb.h"
+#include "firmware/proto/firmware.pb.h"
 #include "firmware/sensor/mock_sensor.h"
+#include "firmware/sensor/switchable_i2c_bus.h"
+#include "pb_encode.h"
 #include "pw_span/span.h"
 #include "pw_unit_test/framework.h"
 
@@ -661,6 +665,209 @@ TEST_F(FactoryMuxTest, MuxBusesResetBetweenApplies) {
     applier.Apply(cfg1);
     ASSERT_EQ(applier.sensors().size(), 1u);
     EXPECT_STREQ(applier.sensors()[0]->name(), "v1");
+}
+
+// ── Factory mode — disabled entries and initialisation on apply ──────────────
+
+uint32_t g_applyInitNowMs = 0;
+uint32_t ApplyInitMillis() { return g_applyInitNowMs; }
+
+// Longer than every driver's measurement time.
+constexpr uint32_t kMeasurementDoneMs = 1500;
+
+firmware_SensorConfig FactoryEntry(firmware_ChipType chip, uint8_t addr,
+                                   const char* name,
+                                   firmware_SensorType type =
+                                       firmware_SensorType_SENSOR_TYPE_UNKNOWN,
+                                   bool enabled = true) {
+    return WithChipType(MakeSensorConfig(addr, name, enabled, 0, type), chip);
+}
+
+// One entry of every virtual sensor the factory can build, unnamed ones
+// included, spread over the root bus and one- and two-hop mux paths.
+firmware_DeviceConfig EveryChipConfig() {
+    auto cfg = MakeDeviceConfig(1);
+    cfg.sensors_count = 6;
+    cfg.sensors[0] = FactoryEntry(firmware_ChipType_CHIP_TYPE_BH1750, 0x23, "");
+    cfg.sensors[1] = FactoryEntry(firmware_ChipType_CHIP_TYPE_SHT3X, 0x44, "",
+                                  firmware_SensorType_SENSOR_TYPE_TEMPERATURE);
+    cfg.sensors[2] = FactoryEntry(firmware_ChipType_CHIP_TYPE_SHT3X, 0x44, "",
+                                  firmware_SensorType_SENSOR_TYPE_HUMIDITY);
+    cfg.sensors[3] = FactoryEntry(firmware_ChipType_CHIP_TYPE_CCS811, 0x5A, "",
+                                  firmware_SensorType_SENSOR_TYPE_ECO2);
+    cfg.sensors[4] = FactoryEntry(firmware_ChipType_CHIP_TYPE_CCS811, 0x5A,
+                                  "room-tvoc",
+                                  firmware_SensorType_SENSOR_TYPE_TVOC);
+    cfg.sensors[5] = WithChipType(
+        MakeChainedMuxSensorConfig(0x70, 3, 0x71, 1, 0x23, "deep-light"),
+        firmware_ChipType_CHIP_TYPE_BH1750);
+    for (pb_size_t i = 1; i < 5; ++i) {
+        cfg.sensors[i].mux_path_count = 1;
+        cfg.sensors[i].mux_path[0].mux_address = 0x70;
+        cfg.sensors[i].mux_path[0].mux_channel = 2;
+    }
+    return cfg;
+}
+
+void SetEnabled(firmware_DeviceConfig& cfg, bool enabled) {
+    for (pb_size_t i = 0; i < cfg.sensors_count; ++i) {
+        cfg.sensors[i].enabled = enabled;
+    }
+}
+
+// The manifest sensor list as it would go on the wire.
+std::string EncodedManifest(const ConfigApplier& applier) {
+    firmware_DeviceManifest manifest = firmware_DeviceManifest_init_zero;
+    applier.FillManifest(&manifest);
+    uint8_t buf[firmware_DeviceManifest_size];
+    pb_ostream_t stream = pb_ostream_from_buffer(buf, sizeof(buf));
+    if (!pb_encode(&stream, firmware_DeviceManifest_fields, &manifest)) {
+        return "encode failed";
+    }
+    return std::string(reinterpret_cast<const char*>(buf),
+                       stream.bytes_written);
+}
+
+class FactoryApplyInitTest : public ::testing::Test {
+ protected:
+    void SetUp() override {
+        g_applyInitNowMs = 0;
+        bus.fake.SetReadData(0x23, {0x00, 0x78});
+        bus.fake.SetReadData(0x44, {0x66, 0x66, 0, 0x80, 0x00, 0});
+        bus.fake.SetRegisterData(0x5A, 0x20, {0x81});  // hardware id
+        bus.fake.SetRegisterData(0x5A, 0x00, {0x98});  // app mode, data ready
+        bus.fake.SetRegisterData(0x5A, 0x02, {0x01, 0x90, 0x00, 0x07});
+    }
+
+    testing::SwitchableI2CBus bus;
+    ConfigApplier applier{&bus, ApplyInitMillis};
+};
+
+TEST_F(FactoryApplyInitTest, DisabledEntriesGetNoSensorAndNoI2CTraffic) {
+    auto cfg = EveryChipConfig();
+    SetEnabled(cfg, false);
+    applier.Apply(cfg);
+
+    EXPECT_EQ(applier.sensors().size(), 0u);
+    EXPECT_EQ(bus.fake.transaction_count(), 0);
+}
+
+TEST_F(FactoryApplyInitTest, DisabledEntryIsUntouchedNextToEnabledOnes) {
+    auto cfg = MakeDeviceConfig(1);
+    cfg.sensors_count = 2;
+    cfg.sensors[0] = FactoryEntry(firmware_ChipType_CHIP_TYPE_BH1750, 0x23, "a");
+    cfg.sensors[1] = FactoryEntry(
+        firmware_ChipType_CHIP_TYPE_BH1750, 0x5C, "gone",
+        firmware_SensorType_SENSOR_TYPE_UNKNOWN, /*enabled=*/false);
+    applier.Apply(cfg);
+    g_applyInitNowMs = kMeasurementDoneMs;
+    for (ISensor* s : applier.sensors()) s->Read();
+
+    ASSERT_EQ(applier.sensors().size(), 1u);
+    EXPECT_STREQ(applier.sensors()[0]->name(), "a");
+    EXPECT_GT(bus.fake.transaction_count(), 0);
+    for (const auto& t : bus.fake.transactions()) {
+        EXPECT_NE(t.address, 0x5C);
+    }
+}
+
+TEST_F(FactoryApplyInitTest, ReEnablingBringsSensorsBack) {
+    auto cfg = EveryChipConfig();
+    SetEnabled(cfg, false);
+    applier.Apply(cfg);
+
+    SetEnabled(cfg, true);
+    applier.Apply(cfg);
+    ASSERT_EQ(applier.sensors().size(), 6u);
+    EXPECT_GT(bus.fake.transaction_count(), 0);
+    g_applyInitNowMs = kMeasurementDoneMs;
+    for (ISensor* s : applier.sensors()) EXPECT_TRUE(s->Read().valid);
+}
+
+TEST_F(FactoryApplyInitTest, ManifestIsTheSameEnabledOrDisabled) {
+    auto cfg = EveryChipConfig();
+    applier.Apply(cfg);
+    const std::string enabled = EncodedManifest(applier);
+
+    SetEnabled(cfg, false);
+    applier.Apply(cfg);
+    EXPECT_TRUE(EncodedManifest(applier) == enabled);
+
+    // Mixed: disabled and live entries stay in config order.
+    SetEnabled(cfg, true);
+    cfg.sensors[1].enabled = false;
+    cfg.sensors[4].enabled = false;
+    applier.Apply(cfg);
+    EXPECT_TRUE(EncodedManifest(applier) == enabled);
+
+    firmware_DeviceManifest manifest = firmware_DeviceManifest_init_zero;
+    applier.FillManifest(&manifest);
+    EXPECT_EQ(manifest.sensors_count, 6);
+}
+
+TEST_F(FactoryApplyInitTest, FirstPollAfterApplyHasReadings) {
+    applier.Apply(EveryChipConfig());
+    ASSERT_EQ(applier.sensors().size(), 6u);
+
+    g_applyInitNowMs = kMeasurementDoneMs;
+    for (ISensor* s : applier.sensors()) EXPECT_TRUE(s->Read().valid);
+}
+
+TEST_F(FactoryApplyInitTest, InitFailureLeavesOthersWorkingAndIsRetried) {
+    for (uint8_t failing : {0x23, 0x44, 0x5A}) {
+        auto cfg = EveryChipConfig();
+        cfg.sensors_count = 5;
+        bus.fail_address = failing;
+        g_applyInitNowMs = 0;
+        applier.Apply(cfg);
+        ASSERT_EQ(applier.sensors().size(), 5u);
+
+        g_applyInitNowMs = kMeasurementDoneMs;
+        for (ISensor* s : applier.sensors()) {
+            EXPECT_EQ(s->Read().valid, s->address() != failing);
+        }
+
+        // The device answers again: a later poll initialises it.
+        bus.fail_address = -1;
+        for (int poll = 0; poll < 2; ++poll) {
+            g_applyInitNowMs += kMeasurementDoneMs;
+            for (ISensor* s : applier.sensors()) s->Read();
+        }
+        for (ISensor* s : applier.sensors()) EXPECT_TRUE(s->Read().valid);
+    }
+}
+
+// The second sensor of a two-output chip is set up without the first.
+TEST_F(FactoryApplyInitTest, HumidityOnlyIsInitialisedOnApply) {
+    auto cfg = MakeDeviceConfig(1);
+    cfg.sensors_count = 2;
+    cfg.sensors[0] = FactoryEntry(firmware_ChipType_CHIP_TYPE_SHT3X, 0x44, "t",
+                                  firmware_SensorType_SENSOR_TYPE_TEMPERATURE,
+                                  /*enabled=*/false);
+    cfg.sensors[1] = FactoryEntry(firmware_ChipType_CHIP_TYPE_SHT3X, 0x44, "h",
+                                  firmware_SensorType_SENSOR_TYPE_HUMIDITY);
+    applier.Apply(cfg);
+    ASSERT_EQ(applier.sensors().size(), 1u);
+    EXPECT_EQ(bus.fake.write_count(), 1);  // measurement trigger
+
+    g_applyInitNowMs = kMeasurementDoneMs;
+    EXPECT_TRUE(applier.sensors()[0]->Read().valid);
+}
+
+TEST_F(FactoryApplyInitTest, TvocOnlyIsInitialisedOnApply) {
+    auto cfg = MakeDeviceConfig(1);
+    cfg.sensors_count = 2;
+    cfg.sensors[0] = FactoryEntry(firmware_ChipType_CHIP_TYPE_CCS811, 0x5A, "c",
+                                  firmware_SensorType_SENSOR_TYPE_ECO2,
+                                  /*enabled=*/false);
+    cfg.sensors[1] = FactoryEntry(firmware_ChipType_CHIP_TYPE_CCS811, 0x5A, "v",
+                                  firmware_SensorType_SENSOR_TYPE_TVOC);
+    applier.Apply(cfg);
+    ASSERT_EQ(applier.sensors().size(), 1u);
+    EXPECT_EQ(bus.fake.write_count(), 2);  // app start, measurement mode
+
+    g_applyInitNowMs = kMeasurementDoneMs;
+    EXPECT_TRUE(applier.sensors()[0]->Read().valid);
 }
 
 }  // namespace
