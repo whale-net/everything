@@ -67,3 +67,15 @@ cc_test(
         "@pigweed//pw_unit_test:logging_main",
     ],
 )
+
+cc_test(
+    name = "bus_recovery_test",
+    srcs = ["bus_recovery_test.cc"],
+    deps = [
+        ":bus_recovery",
+        "@pigweed//pw_log_basic",
+        "@pigweed//pw_sys_io",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
