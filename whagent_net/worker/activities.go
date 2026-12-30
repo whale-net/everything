@@ -272,6 +272,10 @@ type CallModelInput struct {
 	SystemPrompt *string
 	// WebSearch is the agent definition's search setting; nil means off.
 	WebSearch *llm.WebSearchOptions
+	// ToolResultOffloadMode and CodeExecution drive metadata-only artifact
+	// guidance rendered inside CallModel without crossing workflow history.
+	ToolResultOffloadMode session.ToolResultOffloadMode
+	CodeExecution         bool
 }
 
 // CallModelResult is CallModel's activity result.
@@ -326,6 +330,15 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 			"session_id", in.SessionID, "turn", in.Turn, "pinned_context_present", true, "pinned_context_bytes", len(*pinned))
 	}
 	messages = withSessionContext(messages, in.SystemPrompt, pinned)
+	artifactRefs, err := a.Store.Artifacts().ListSessionArtifacts(ctx, in.SessionID)
+	if err != nil {
+		return CallModelResult{}, fmt.Errorf("call model: list session artifacts: %w", err)
+	}
+	guidance := buildArtifactGuidance(session.AgentDefinition{
+		ToolResultOffloadMode: in.ToolResultOffloadMode,
+		CodeExecution:         in.CodeExecution,
+	}, artifactRefs)
+	messages = withArtifactGuidance(messages, guidance)
 
 	toolDefs, err := readTurnToolDefs(ctx, a.Store, in.SessionID, in.Turn)
 	if err != nil {
@@ -732,6 +745,8 @@ type ListToolDefinitionsInput struct {
 	// session's workflow caller never populates this (workflow.go never
 	// even executes ActivityUnlockedTools for one), so it stays nil there.
 	Unlocked []string
+	// CodeExecution includes the built-in run_python tool definition when true (LB5).
+	CodeExecution bool
 }
 
 // ListToolDefinitionsResult is ListToolDefinitions' activity result. It
@@ -784,6 +799,9 @@ func (a *Activities) ListToolDefinitions(ctx context.Context, in ListToolDefinit
 	if err != nil {
 		return ListToolDefinitionsResult{}, fmt.Errorf("list tool definitions: %w", err)
 	}
+	if in.CodeExecution {
+		defs = withRunPythonDefinition(defs, in.Mode)
+	}
 
 	encoded, err := json.Marshal(defs)
 	if err != nil {
@@ -793,6 +811,20 @@ func (a *Activities) ListToolDefinitions(ctx context.Context, in ListToolDefinit
 		return ListToolDefinitionsResult{}, fmt.Errorf("list tool definitions: %w", err)
 	}
 	return ListToolDefinitionsResult{}, nil
+}
+
+// withRunPythonDefinition inserts run_python right after search_tools in search
+// mode so dynamically unlocked tools do not shift its index (prompt cache stability),
+// and appends it in bulk mode.
+func withRunPythonDefinition(defs []llm.ToolDefinition, mode session.ToolLoadingMode) []llm.ToolDefinition {
+	rp := tools.RunPythonDefinition()
+	if mode == session.ToolLoadingModeSearch && len(defs) > 0 && defs[0].Name == tools.SearchToolsName {
+		out := make([]llm.ToolDefinition, 0, len(defs)+1)
+		out = append(out, defs[0], rp)
+		out = append(out, defs[1:]...)
+		return out
+	}
+	return append(defs, rp)
 }
 
 // DispatchToolInput is DispatchTool's activity input.
