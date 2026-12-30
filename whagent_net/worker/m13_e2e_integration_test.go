@@ -348,3 +348,109 @@ func TestM13_E2E_RunPythonHostToolBridge(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, refs, 1, "retry must not duplicate the mounted subcall artifact")
 }
+
+// A retried run_python execution replays each call_tool subcall from the
+// idempotency ledger under its own 4-coordinate key, without re-calling the
+// MCP server even when the outer run_python result was never committed.
+func TestM13_E2E_SubcallIdempotencyReplay(t *testing.T) {
+	ctx := context.Background()
+	_, db := newTestStore(t)
+	s3Client, _, _ := newFakeS3Client(t)
+	store := session.New(db.Pool, nil, session.WithS3(s3Client))
+
+	var echoCalls atomic.Int32
+	srv := mcp.NewServer(&mcp.Implementation{Name: "m13-e2e-replay", Version: "0.0.1"}, nil)
+	mcp.AddTool(srv, &mcp.Tool{Name: "echo_probe", Description: "echoes its value"},
+		func(_ context.Context, _ *mcp.CallToolRequest, in m13ProbeInput) (*mcp.CallToolResult, m13ProbeOutput, error) {
+			echoCalls.Add(1)
+			return nil, m13ProbeOutput{Echo: in.Value}, nil
+		})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
+	ts := httptest.NewServer(handler)
+	t.Cleanup(ts.Close)
+
+	model := "test-model"
+	def := &session.AgentDefinition{
+		AgentID:           "m13-replay-agent",
+		Model:             &model,
+		ToolSet:           []session.ToolServerRef{{ServerURL: ts.URL, AllowedTools: []string{"echo_probe"}}},
+		MaxTurns:          10,
+		MaxCostUSD:        10,
+		MaxToolIterations: 10,
+		CodeExecution:     true,
+	}
+	require.NoError(t, store.AgentDefinitions().Upsert(ctx, def))
+	createdDef, err := store.AgentDefinitions().GetCurrent(ctx, def.AgentID)
+	require.NoError(t, err)
+	sess := newTestSessionRow(t, ctx, store)
+	require.NoError(t, store.AgentDefinitions().AssignToSession(ctx, sess.SessionID, createdDef.ID))
+
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	signer, err := whagent.New(priv, "https://whagent.example.test", "test-key-1")
+	require.NoError(t, err)
+
+	acts := &Activities{
+		Store: store,
+		S3:    s3Client,
+		Dispatcher: &tools.Dispatcher{
+			Issuer:    persona.NewIssuer(signer),
+			Ledger:    store.Idempotency(),
+			Artifacts: store.Artifacts(),
+		},
+	}
+
+	// Seed the ledger as if a prior attempt dispatched subcall seq 1 and
+	// died before committing the outer run_python tool_result.
+	const cachedContent = "cached-subcall-result-sentinel"
+	subcallKey := whagent.DeriveIdempotencyKey(sess.SessionID.String(), 1, 0, 1)
+	_, err = store.Idempotency().Reserve(ctx, subcallKey, session.ToolCallReservation{
+		IdempotencyKey: subcallKey,
+		SessionID:      sess.SessionID,
+		Turn:           1,
+		CallIndex:      -2,
+		Tool:           "echo_probe",
+		ServerURL:      ts.URL,
+	})
+	require.NoError(t, err)
+	outcome, err := json.Marshal(tools.Result{ToolCallID: "run_python:1:0:1", Name: "echo_probe", Content: cachedContent})
+	require.NoError(t, err)
+	require.NoError(t, store.Idempotency().RecordOutcome(ctx, subcallKey, outcome))
+
+	fakeConn := &m13MontyConn{events: []*pb.ChildEvent{
+		{Kind: &pb.ChildEvent_Ok{Ok: &pb.Ok{}}},
+		m13FunctionCallEvent(t, MontyCallToolFunc, 1, "echo_probe",
+			monty.NewDict([]any{"value"}, []any{"from-sandbox"})),
+		m13CompleteEvent(t, "done"),
+	}}
+	pool, err := monty.NewPool(monty.Config{
+		NewConn: func(context.Context, *monty.Config) (monty.Conn, error) {
+			return fakeConn, nil
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = pool.Close() })
+	acts.Monty = pool
+
+	res, err := acts.RunPython(ctx, RunPythonInput{
+		SessionID:    sess.SessionID,
+		Turn:         1,
+		CallIndex:    0,
+		Code:         "call host tool",
+		CallID:       "call-rp-m13-replay",
+		RawArguments: `{"code":"call host tool"}`,
+	})
+	require.NoError(t, err)
+	assert.False(t, res.IsError)
+	assert.Equal(t, "done", res.Value)
+
+	firstResult := m13DictMap(t, m13ResumeValue(t, fakeConn, 1))
+	assert.Equal(t, cachedContent, firstResult["content"], "replayed subcall must return the recorded outcome")
+	assert.Equal(t, false, firstResult["is_error"])
+	assert.Zero(t, echoCalls.Load(), "replayed subcall must not reach the MCP server")
+
+	require.Len(t, res.Subcalls, 1)
+	assert.Equal(t, 1, res.Subcalls[0].Seq)
+	assert.Equal(t, "echo_probe", res.Subcalls[0].ToolName)
+	assert.False(t, res.Subcalls[0].IsError)
+}
