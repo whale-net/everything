@@ -1,0 +1,33 @@
+package pages
+
+import (
+	"github.com/whale-net/everything/libs/go/htmxauth"
+	"github.com/whale-net/everything/libs/go/htmxui"
+	"github.com/whale-net/everything/tools/app_registry/ui/components"
+	"github.com/whale-net/everything/tools/app_registry/ui/viewdata"
+)
+
+// ArchiveQueue is the admin archive queue screen (FR-12, FR-13, FR-15).
+// Scaffold only: the implementation fills the filter, bulk actions, and
+// danger-zone unpreserve flow.
+templ ArchiveQueue(user *htmxauth.UserInfo, data viewdata.ArchiveQueueData) {
+	@components.Shell("Archive Queue", user) {
+		<div class="p-6 md:p-8 mb-6 shadow-lg rounded-box bg-base-100 text-base-content">
+			<h1 class="text-2xl md:text-3xl font-bold mb-2">Archive Queue</h1>
+			<p class="text-sm opacity-80">Review accumulated archive candidates, preserve the ones to keep, and run deletion.</p>
+		</div>
+		@htmxui.RunLockout(htmxui.RunLockoutProps{
+			Active:        data.RunLockoutActive,
+			StatusSummary: data.RunLockoutStatus,
+			StartedAt:     data.RunLockoutStartedAt,
+		}, nil)
+		if data.ErrMsg != "" {
+			<div role="alert" class="alert alert-error shadow-md mb-4"><span>{ data.ErrMsg }</span></div>
+		}
+		<div class="card bg-base-100 shadow-md">
+			<div class="card-body">
+				<p class="text-sm opacity-70">No archive candidates loaded yet.</p>
+			</div>
+		</div>
+	}
+}
