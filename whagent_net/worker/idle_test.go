@@ -62,7 +62,7 @@ func wireIdleActivities(env *testsuite.TestWorkflowEnvironment, timeout time.Dur
 			rec.recordTerminalReason(in.Terminal)
 		})
 	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-		Return(ResolveAgentDefinitionResult{Definition: session.AgentDefinition{MaxCostUSD: 100}, Model: "test-model"}, nil)
+		Return(compactResolveResult("test-model", session.AgentDefinition{MaxCostUSD: 100}), nil)
 	env.OnActivity(ActivityResolveIdleTimeout, mock.Anything, mock.Anything).
 		Return(ResolveIdleTimeoutResult{EffectiveTimeout: timeout}, nil)
 	env.OnActivity(ActivityBuildContext, mock.Anything, mock.Anything).

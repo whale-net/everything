@@ -127,7 +127,7 @@ func TestActivities_WebSearchCountAccumulatesAcrossToolLoop(t *testing.T) {
 func TestActivities_SearchChargesTripTheCostCap(t *testing.T) {
 	ctx := context.Background()
 	a, sessionID := newSearchTurnActivities(t, ctx)
-	def := session.AgentDefinition{MaxCostUSD: 0.05}
+	def := ResolveAgentDefinitionResult{MaxCostUSD: 0.05}
 	one := int64(1)
 
 	// $0.051 reported: $0.002 of tokens, the rest search charges.

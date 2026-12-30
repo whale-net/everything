@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -432,10 +431,7 @@ func TestSessionWorkflow_SearchMode_ExecutesUnlockedToolsBeforeSearchModeListToo
 		Return(SumCostResult{CostUSD: 0}, nil)
 
 	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-		Return(ResolveAgentDefinitionResult{
-			Model:      "test-model",
-			Definition: session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch},
-		}, nil)
+		Return(compactResolveResult("test-model", session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch}), nil)
 
 	var unlockedToolsCalled bool
 	env.OnActivity(ActivityUnlockedTools, mock.Anything, mock.Anything).
@@ -490,10 +486,7 @@ func TestSessionWorkflow_BulkMode_NeverExecutesUnlockedTools_ListsWithZeroModeAn
 				Return(SumCostResult{CostUSD: 0}, nil)
 
 			env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-				Return(ResolveAgentDefinitionResult{
-					Model:      "test-model",
-					Definition: session.AgentDefinition{ToolLoadingMode: mode},
-				}, nil)
+				Return(compactResolveResult("test-model", session.AgentDefinition{ToolLoadingMode: mode}), nil)
 
 			var unlockedToolsCalled bool
 			env.OnActivity(ActivityUnlockedTools, mock.Anything, mock.Anything).
@@ -573,10 +566,7 @@ func TestSessionWorkflow_SearchMode_ActivityOrderIsUnlockedToolsThenListToolDefi
 	env.OnActivity(ActivityUpdateSessionStatus, mock.Anything, mock.Anything).
 		Return(UpdateSessionStatusResult{}, nil)
 	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-		Return(ResolveAgentDefinitionResult{
-			Model:      "test-model",
-			Definition: session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch},
-		}, nil)
+		Return(compactResolveResult("test-model", session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch}), nil)
 	env.OnActivity(ActivityUnlockedTools, mock.Anything, mock.Anything).
 		Return(UnlockedToolsResult{ToolNames: []string{"a"}}, nil).
 		Run(func(args mock.Arguments) { order.record(ActivityUnlockedTools) })
@@ -624,10 +614,7 @@ func TestSessionWorkflow_BulkMode_ActivityOrderIsBuildContextThenListToolDefinit
 	env.OnActivity(ActivityUpdateSessionStatus, mock.Anything, mock.Anything).
 		Return(UpdateSessionStatusResult{}, nil)
 	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-		Return(ResolveAgentDefinitionResult{
-			Model:      "test-model",
-			Definition: session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeBulk},
-		}, nil)
+		Return(compactResolveResult("test-model", session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeBulk}), nil)
 	env.OnActivity(ActivityUnlockedTools, mock.Anything, mock.Anything).
 		Return(UnlockedToolsResult{}, nil)
 	env.OnActivity(ActivityBuildContext, mock.Anything, mock.Anything).
@@ -672,7 +659,6 @@ func TestSessionWorkflow_ContextChainRefs_ThreadsCompactIDsNotEventLists(t *test
 
 	defID := uuid.New()
 	headID := uuid.New()
-	prompt := "agent prompt"
 
 	var mu sync.Mutex
 	var buildIn BuildContextInput
@@ -684,14 +670,10 @@ func TestSessionWorkflow_ContextChainRefs_ThreadsCompactIDsNotEventLists(t *test
 	env.OnActivity(ActivitySumCost, mock.Anything, mock.Anything).
 		Return(SumCostResult{CostUSD: 0}, nil)
 	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-		Return(ResolveAgentDefinitionResult{
-			Model: "test-model",
-			Definition: session.AgentDefinition{
-				ID:           defID,
-				AgentID:      "agent-1",
-				SystemPrompt: &prompt,
-			},
-		}, nil)
+		Return(compactResolveResult("test-model", session.AgentDefinition{
+			ID:      defID,
+			AgentID: "agent-1",
+		}), nil)
 	env.OnActivity(ActivityBuildContext, mock.Anything, mock.Anything).
 		Return(BuildContextResult{ContextHeadID: headID}, nil).
 		Run(func(args mock.Arguments) {
@@ -732,7 +714,7 @@ func TestSessionWorkflow_ContextChainRefs_ThreadsCompactIDsNotEventLists(t *test
 	defer mu.Unlock()
 	require.GreaterOrEqual(t, buildIn.ContextChainVersion, 1)
 	require.Equal(t, defID, buildIn.DefinitionID, "BuildContext must receive the bounded definition lookup ID")
-	require.Equal(t, session.AgentDefinition{}, buildIn.Definition, "BuildContext must not receive the full AgentDefinition under version 1")
+	assertJSONCarriesNoAgentDefinition(t, "BuildContextInput", buildIn)
 	require.Equal(t, headID, callIn.ContextHeadID, "CallModel must receive the compact context head ID")
 	require.Nil(t, callIn.EventIDs, "CallModel must not receive EventIDs under version 1")
 	require.Equal(t, defID, callIn.DefinitionID, "CallModel must receive the bounded definition lookup ID")
@@ -751,9 +733,6 @@ func TestSessionWorkflow_ContextChainRefs_PerTurnPayloadSizeStaysConstant(t *tes
 	registerActivityStubs(env)
 
 	defID := uuid.New()
-	// Large enough that leaking the full system prompt into a per-turn
-	// activity input would dwarf any compact-reference payload.
-	prompt := strings.Repeat("system prompt text ", 300)
 	const turns = 3
 
 	var mu sync.Mutex
@@ -766,14 +745,10 @@ func TestSessionWorkflow_ContextChainRefs_PerTurnPayloadSizeStaysConstant(t *tes
 	env.OnActivity(ActivitySumCost, mock.Anything, mock.Anything).
 		Return(SumCostResult{CostUSD: 0}, nil)
 	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-		Return(ResolveAgentDefinitionResult{
-			Model: "test-model",
-			Definition: session.AgentDefinition{
-				ID:           defID,
-				AgentID:      "agent-1",
-				SystemPrompt: &prompt,
-			},
-		}, nil)
+		Return(compactResolveResult("test-model", session.AgentDefinition{
+			ID:      defID,
+			AgentID: "agent-1",
+		}), nil)
 	env.OnActivity(ActivityBuildContext, mock.Anything, mock.Anything).
 		Return(func(_ context.Context, in BuildContextInput) (BuildContextResult, error) {
 			mu.Lock()
@@ -838,7 +813,7 @@ func TestSessionWorkflow_ContextChainRefs_PerTurnPayloadSizeStaysConstant(t *tes
 
 		require.GreaterOrEqual(t, buildIn.ContextChainVersion, 1)
 		require.Equal(t, defID, buildIn.DefinitionID)
-		require.Equal(t, session.AgentDefinition{}, buildIn.Definition)
+		assertJSONCarriesNoAgentDefinition(t, "BuildContextInput", buildIn)
 		require.Nil(t, callIn.EventIDs)
 		require.Nil(t, callIn.SystemPrompt)
 		require.Nil(t, commitIn.EventIDs)
