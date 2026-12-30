@@ -251,3 +251,56 @@ func TestHandleRenameSensor_NonHXRequest_RedirectsToBoardDetail(t *testing.T) {
 		t.Errorf("Location = %q, want %q", got, want)
 	}
 }
+
+// A rename needing another sensor's name lists it, and one confirmation
+// resubmits the same name with that sensor's id.
+func TestHandleRenameSensor_RetireConsent_ConfirmationFlow(t *testing.T) {
+	refusal, err := status.New(codes.FailedPrecondition, "retires sensors").WithDetails(&leaflabapipb.RetireConsentRequired{
+		Sensors: []*leaflabapipb.SensorToRetire{{SensorId: 11, Name: "dead-probe", Need: "name"}},
+	})
+	if err != nil {
+		t.Fatalf("WithDetails: %v", err)
+	}
+	fake := &fakeLeafLabAPIClient{
+		renameSensorErr: refusal.Err(),
+		boardDetailResp: &leaflabapipb.GetBoardDetailResponse{
+			BoardId: 7, DeviceId: "leaflab-aaaaaaaaaaaa", OwnedByCaller: true,
+			Sensors: []*leaflabapipb.SensorDetail{{SensorId: 10, SensorName: "old-name"}},
+		},
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	req := newRenameSensorRequest("10", "7", "canopy")
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	app.handleRenameSensor(rec, req)
+
+	body := rec.Body.String()
+	for _, want := range []string{
+		"dead-probe", "Retire and rename",
+		`name="retire_sensor_ids" value="11"`,
+		`name="name" value="canopy"`,
+		`hx-post="/sensors/10/rename"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("confirmation missing %q in %q", want, body)
+		}
+	}
+
+	fake.renameSensorErr = nil
+	form := url.Values{"board_id": {"7"}, "name": {"canopy"}, "retire_sensor_ids": {"11"}}
+	confirm := httptest.NewRequest(http.MethodPost, "/sensors/10/rename", strings.NewReader(form.Encode()))
+	confirm.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	confirm.Header.Set("HX-Request", "true")
+	confirm.SetPathValue("sensor_id", "10")
+	rec = httptest.NewRecorder()
+	app.handleRenameSensor(rec, confirm)
+
+	got := fake.lastRenameSensor
+	if got.GetName() != "canopy" || len(got.GetRetireSensorIds()) != 1 || got.GetRetireSensorIds()[0] != 11 {
+		t.Errorf("confirmed request = %v", got)
+	}
+	if strings.Contains(rec.Body.String(), "Retire and rename") {
+		t.Errorf("confirmation still shown after success: %q", rec.Body.String())
+	}
+}

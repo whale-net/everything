@@ -541,6 +541,16 @@ templ sensorsTable(boardID int64, deviceID string, ownedByCaller bool, sensors [
 // forest, best-effort -- empty renders a "No regions yet" hint instead of
 // the picker, never a page failure).
 templ SensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, renameErr, placementErr string) {
+	@sensorRow(boardID, deviceID, ownedByCaller, sensor, allRegions, renameErr, placementErr, nil)
+}
+
+// SensorRowConfirmRetire is SensorRow for a rename that applies only if the
+// owner agrees to retire other sensors.
+templ SensorRowConfirmRetire(boardID int64, deviceID string, ownedByCaller bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, newName string, retire []*leaflabapipb.SensorToRetire) {
+	@sensorRow(boardID, deviceID, ownedByCaller, sensor, allRegions, "", "", &retireConfirm{newName: newName, sensors: retire})
+}
+
+templ sensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, renameErr, placementErr string, confirm *retireConfirm) {
 	<tr id={ fmt.Sprintf("sensor-row-%d", sensor.GetSensorId()) } class="hover">
 		<td>
 			<div class="flex flex-col gap-1">
@@ -550,6 +560,9 @@ templ SensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaf
 				}
 				if renameErr != "" {
 					<span class="text-xs text-error">{ renameErr }</span>
+				}
+				if confirm != nil && ownedByCaller {
+					@retireConfirmForm(boardID, deviceID, sensor, confirm)
 				}
 			</div>
 		</td>
@@ -652,6 +665,42 @@ templ renameSensorForm(boardID int64, deviceID string, sensor *leaflabapipb.Sens
 			class="input input-bordered input-sm w-32"
 		/>
 		<button type="submit" class="btn btn-sm">Rename</button>
+	</form>
+}
+
+type retireConfirm struct {
+	newName string
+	sensors []*leaflabapipb.SensorToRetire
+}
+
+// retireConfirmForm lists the sensors a rename would retire and resubmits it
+// with consent in one click.
+templ retireConfirmForm(boardID int64, deviceID string, sensor *leaflabapipb.SensorDetail, confirm *retireConfirm) {
+	<form
+		x-data="{ open: true }"
+		x-show="open"
+		hx-post={ fmt.Sprintf("/sensors/%d/rename", sensor.GetSensorId()) }
+		hx-target={ fmt.Sprintf("#sensor-row-%d", sensor.GetSensorId()) }
+		hx-swap="outerHTML"
+		role="alert"
+		class="alert alert-warning flex flex-col items-start gap-2"
+	>
+		<input type="hidden" name="board_id" value={ fmt.Sprintf("%d", boardID) }/>
+		<input type="hidden" name="device_id" value={ deviceID }/>
+		<input type="hidden" name="name" value={ confirm.newName }/>
+		<span>Renaming to "{ confirm.newName }" retires these sensors, which are delivering no readings. Their history is kept.</span>
+		<ul class="list-disc pl-5">
+			for _, s := range confirm.sensors {
+				<li>
+					{ s.GetName() }
+					<input type="hidden" name="retire_sensor_ids" value={ fmt.Sprintf("%d", s.GetSensorId()) }/>
+				</li>
+			}
+		</ul>
+		<div class="flex gap-2">
+			<button type="submit" class="btn btn-sm btn-primary">Retire and rename</button>
+			<button type="button" class="btn btn-sm btn-ghost" x-on:click="open = false">Cancel</button>
+		</div>
 	</form>
 }
 

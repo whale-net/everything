@@ -55,6 +55,7 @@ type fakeLeafLabAPIClient struct {
 
 	renameSensorResp *leaflabapipb.RenameSensorResponse
 	renameSensorErr  error
+	lastRenameSensor *leaflabapipb.RenameSensorRequest
 
 	// -- #2317: region management fixtures --
 	// GetRegionTree fixtures are keyed by the request's root_region_id:
@@ -206,6 +207,7 @@ func (f *fakeLeafLabAPIClient) ClearBoardOwner(ctx context.Context, in *leaflaba
 }
 
 func (f *fakeLeafLabAPIClient) RenameSensor(ctx context.Context, in *leaflabapipb.RenameSensorRequest, opts ...grpc.CallOption) (*leaflabapipb.RenameSensorResponse, error) {
+	f.lastRenameSensor = in
 	if f.renameSensorErr != nil {
 		return nil, f.renameSensorErr
 	}

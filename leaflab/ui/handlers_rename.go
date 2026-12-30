@@ -51,18 +51,53 @@ func (app *App) handleRenameSensor(w http.ResponseWriter, r *http.Request) {
 
 	name := r.FormValue("name")
 
+	var retireIDs []int64
+	for _, v := range r.PostForm["retire_sensor_ids"] {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			http.Error(w, "invalid form", http.StatusBadRequest)
+			return
+		}
+		retireIDs = append(retireIDs, id)
+	}
+
 	var renameErrMsg string
-	if _, err := app.api.RenameSensor(r.Context(), sensorID, name); err != nil {
+	var confirm *pendingRetire
+	if _, err := app.api.RenameSensor(r.Context(), sensorID, name, retireIDs...); err != nil {
 		if app.redirectToLoginOnUnauthenticated(w, r, err) {
 			return
 		}
 		app.log().Info("rename sensor refused or failed", "sensor_id", sensorID, "board_id", boardID, "err", err)
-		renameErrMsg = renameSensorErrorMessage(err)
+		if sensors := sensorsToRetire(err); len(sensors) > 0 {
+			confirm = &pendingRetire{newName: name, sensors: sensors}
+		} else {
+			renameErrMsg = renameSensorErrorMessage(err)
+		}
 	} else {
 		app.log().Info("sensor renamed", "sensor_id", sensorID, "board_id", boardID)
 	}
 
-	app.renderSensorRow(w, r, boardID, sensorID, renameErrMsg, "")
+	app.renderSensorRow(w, r, boardID, sensorID, renameErrMsg, "", confirm)
+}
+
+// pendingRetire is a rename awaiting the owner's consent to retire sensors.
+type pendingRetire struct {
+	newName string
+	sensors []*leaflabapipb.SensorToRetire
+}
+
+// sensorsToRetire returns the sensors a refusal says the change would retire.
+func sensorsToRetire(err error) []*leaflabapipb.SensorToRetire {
+	st, ok := status.FromError(err)
+	if !ok {
+		return nil
+	}
+	for _, d := range st.Details() {
+		if consent, ok := d.(*leaflabapipb.RetireConsentRequired); ok {
+			return consent.GetSensors()
+		}
+	}
+	return nil
 }
 
 // renderSensorRow re-fetches the board's detail (the only RPC that returns
@@ -87,7 +122,7 @@ func (app *App) handleRenameSensor(w http.ResponseWriter, r *http.Request) {
 // For non-HTMX requests (no HX-Request header -- a no-JS fallback), it
 // redirects back to the board detail page instead of returning a bare
 // fragment, the same split handleClaimBoard already uses.
-func (app *App) renderSensorRow(w http.ResponseWriter, r *http.Request, boardID, sensorID int64, renameErr, placementErr string) {
+func (app *App) renderSensorRow(w http.ResponseWriter, r *http.Request, boardID, sensorID int64, renameErr, placementErr string, confirm *pendingRetire) {
 	if r.Header.Get("HX-Request") != "true" {
 		http.Redirect(w, r, fmt.Sprintf("/boards/%d?tab=edit", boardID), http.StatusSeeOther)
 		return
@@ -123,7 +158,11 @@ func (app *App) renderSensorRow(w http.ResponseWriter, r *http.Request, boardID,
 
 	w.Header().Set("Content-Type", "text/html")
 	w.WriteHeader(http.StatusOK)
-	if renderErr := pages.SensorRow(resp.GetBoardId(), resp.GetDeviceId(), resp.GetOwnedByCaller(), sensor, allRegions, renameErr, placementErr).Render(r.Context(), w); renderErr != nil {
+	row := pages.SensorRow(resp.GetBoardId(), resp.GetDeviceId(), resp.GetOwnedByCaller(), sensor, allRegions, renameErr, placementErr)
+	if confirm != nil {
+		row = pages.SensorRowConfirmRetire(resp.GetBoardId(), resp.GetDeviceId(), resp.GetOwnedByCaller(), sensor, allRegions, confirm.newName, confirm.sensors)
+	}
+	if renderErr := row.Render(r.Context(), w); renderErr != nil {
 		app.log().Error("failed to render sensor row", "sensor_id", sensorID, "err", renderErr)
 	}
 }

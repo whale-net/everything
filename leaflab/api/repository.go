@@ -43,7 +43,7 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 // same as a fresh FR4 rename does (RenameSensor). Empty/nil is a no-op
 // (ordinary pushes that don't correspond to any known sensor touch
 // nothing).
-func (r *Repository) InsertDeviceConfigNextVersion(ctx context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, changes []configcompose.DesiredChange) (int64, error) {
+func (r *Repository) InsertDeviceConfigNextVersion(ctx context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, changes []configcompose.DesiredChange, retireSensorIDs []int64) (int64, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("begin device config tx for board %d: %w", boardID, err)
@@ -55,6 +55,10 @@ func (r *Repository) InsertDeviceConfigNextVersion(ctx context.Context, boardID 
 		return 0, err
 	}
 
+	// Retiring first: it closes changes aimed at the retired sensor's position.
+	if err := desiredstate.Retire(ctx, tx, retireSensorIDs); err != nil {
+		return 0, err
+	}
 	if err := desiredstate.RecordChanges(ctx, tx, boardID, changes); err != nil {
 		return 0, err
 	}
@@ -635,7 +639,7 @@ var ErrSensorNameConflict = errors.New("sensor name already used on this board")
 // Never issues a device round trip (LB2) -- this is a pure Postgres write;
 // the caller (server.go's RenameSensor RPC) never blocks the response on a
 // publish.
-func (r *Repository) RenameSensor(ctx context.Context, sensorID int64, name string) error {
+func (r *Repository) RenameSensor(ctx context.Context, sensorID int64, name string, retireSensorIDs []int64) error {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin rename sensor %d tx: %w", sensorID, err)
@@ -645,6 +649,9 @@ func (r *Repository) RenameSensor(ctx context.Context, sensorID int64, name stri
 	var boardID int64
 	if err := tx.QueryRow(ctx, `SELECT board_id FROM sensor WHERE sensor_id = $1`, sensorID).Scan(&boardID); err != nil {
 		return fmt.Errorf("get board of sensor %d: %w", sensorID, err)
+	}
+	if err := desiredstate.Retire(ctx, tx, retireSensorIDs); err != nil {
+		return err
 	}
 	// A rename the board has not reported yet keeps its name in use.
 	var pending bool
@@ -811,6 +818,15 @@ func (r *Repository) GetBoardIDForSensor(ctx context.Context, sensorID int64) (i
 		return 0, false, fmt.Errorf("get board for sensor %d: %w", sensorID, err)
 	}
 	return boardID, true, nil
+}
+
+// GetBoardDeviceID returns the device_id of a board.
+func (r *Repository) GetBoardDeviceID(ctx context.Context, boardID int64) (string, error) {
+	var deviceID string
+	if err := r.db.QueryRow(ctx, `SELECT device_id FROM board WHERE board_id = $1`, boardID).Scan(&deviceID); err != nil {
+		return "", fmt.Errorf("get device of board %d: %w", boardID, err)
+	}
+	return deviceID, nil
 }
 
 // GetBoardIDForDeviceID resolves a device_id to its board_id without

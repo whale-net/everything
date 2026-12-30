@@ -371,7 +371,7 @@ func (f *fakeRepository) GetBoardIDForDeviceID(_ context.Context, deviceID strin
 	return id, ok, nil
 }
 
-func (f *fakeRepository) InsertDeviceConfigNextVersion(_ context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, _ []configcompose.DesiredChange) (int64, error) {
+func (f *fakeRepository) InsertDeviceConfigNextVersion(_ context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, _ []configcompose.DesiredChange, _ []int64) (int64, error) {
 	f.nextVersion++
 	f.insertedConfigs = append(f.insertedConfigs, insertedConfig{boardID: boardID, configJSON: configJSON, resetSensorIDs: resetSensorIDs})
 	return f.nextVersion, nil
@@ -589,7 +589,16 @@ func (f *fakeRepository) GetBoardIDForSensor(_ context.Context, sensorID int64) 
 // contract closely enough for the unit-level FR4 tests: a sensor_id marked
 // in renameConflictSensors refuses with no write, exactly like a real
 // 23505 unique-violation would.
-func (f *fakeRepository) RenameSensor(_ context.Context, sensorID int64, name string) error {
+func (f *fakeRepository) GetBoardDeviceID(_ context.Context, boardID int64) (string, error) {
+	for deviceID, id := range f.devices {
+		if id == boardID {
+			return deviceID, nil
+		}
+	}
+	return "", nil
+}
+
+func (f *fakeRepository) RenameSensor(_ context.Context, sensorID int64, name string, _ []int64) error {
 	if f.renameConflictSensors[sensorID] {
 		return ErrSensorNameConflict
 	}

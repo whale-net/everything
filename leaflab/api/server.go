@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"maps"
 	"regexp"
 	"slices"
@@ -69,7 +70,7 @@ type repositoryStore interface {
 	GetCurrentBoardOwner(ctx context.Context, boardID int64) (int64, bool, error)
 	HasRole(ctx context.Context, leaflabUserID int64, role string) (bool, error)
 	GetBoardIDForDeviceID(ctx context.Context, deviceID string) (int64, bool, error)
-	InsertDeviceConfigNextVersion(ctx context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, changes []configcompose.DesiredChange) (int64, error)
+	InsertDeviceConfigNextVersion(ctx context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, changes []configcompose.DesiredChange, retireSensorIDs []int64) (int64, error)
 	ListOpenChanges(ctx context.Context, boardID int64) ([]configcompose.DesiredChange, error)
 	ListHoldStates(ctx context.Context, boardID int64) (map[int64]configcompose.HoldState, error)
 	GetLatestAcceptedConfig(ctx context.Context, deviceID string) (*configpb.DeviceConfig, error)
@@ -107,7 +108,9 @@ type repositoryStore interface {
 	// RenameSensor is RenameSensor's own write path (FR4) -- SCD2
 	// close-and-open plus the NFR4 counter reset, one transaction; see
 	// repository.go's doc comment.
-	RenameSensor(ctx context.Context, sensorID int64, name string) error
+	RenameSensor(ctx context.Context, sensorID int64, name string, retireSensorIDs []int64) error
+	// GetBoardDeviceID returns the device_id of a board.
+	GetBoardDeviceID(ctx context.Context, boardID int64) (string, error)
 	// PlaceSensor is PlaceSensor's own write path (FR7, NFR4) -- SCD2
 	// close-and-open on sensor_region_history plus the sensor.region_id
 	// mirror, one transaction; the sole placement writer. See
@@ -423,38 +426,39 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 
 	// Compose the board's full desired sensor list: what LeafLab already wants
 	// of the board, plus what this push changes about it.
-	inventory, err := s.repo.ListSensorInventoryForBoard(ctx, boardID)
+	input, err := s.composeInput(ctx, boardID, req.DeviceId)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list sensor inventory: %v", err)
+		return nil, err
 	}
-	lastAccepted, err := s.repo.GetLatestAcceptedConfig(ctx, req.DeviceId)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "get latest accepted config: %v", err)
-	}
-	openChanges, err := s.repo.ListOpenChanges(ctx, boardID)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list open changes: %v", err)
-	}
-	holds, err := s.repo.ListHoldStates(ctx, boardID)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list hold states: %v", err)
-	}
-	input := configcompose.ComposeInput{
-		Inventory:    inventory,
-		LastAccepted: lastAccepted.GetSensors(),
-		Changes:      openChanges,
-		Holds:        holds,
-	}
-	changes := configcompose.PlanChanges(input, req.Sensors)
-	input.Changes = append(input.Changes, changes...)
-	composedSensors := configcompose.Compose(input)
-	for _, id := range configcompose.Uncarried(input) {
+	consent := configcompose.ConflictsNeedingConsent(input, configcompose.Submission{
+		Plan: func(in configcompose.ComposeInput) []configcompose.DesiredChange {
+			return configcompose.PlanChanges(in, req.Sensors)
+		},
+		Push:      req.Sensors,
+		Consented: req.RetireSensorIds,
+		Sends:     true,
+	})
+	changes := consent.Changes
+	composedSensors := configcompose.Compose(consent.Input)
+	// A clash with a sensor that holds its name or hardware cannot be consented away.
+	for _, id := range configcompose.Uncarried(consent.Input) {
 		for _, c := range changes {
 			if c.ChangeID == id {
 				return nil, status.Errorf(codes.FailedPrecondition,
 					"%s change clashes with another sensor's name or hardware", c.Field)
 			}
 		}
+	}
+	if consent.InUse != "" {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"change clashes with the %s of a sensor that is in use", consent.InUse)
+	}
+	if consent.Full {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"board takes at most %d sensors and none can be retired", configcompose.MaxBoardSensors)
+	}
+	if consent.Missing() {
+		return nil, retireConsentError(consent.Retire)
 	}
 
 	// Build the proto with a placeholder version; we need configJSON for the
@@ -470,11 +474,11 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 
 	// NFR4 "Reset": an explicit push re-arms FR9's auto-convergence for
 	// exactly the sensors the caller named, same as a fresh FR4 rename does.
-	resetSensorIDs := configcompose.TouchedSensorIDs(inventory, req.Sensors)
+	resetSensorIDs := configcompose.TouchedSensorIDs(input.Inventory, req.Sensors)
 
 	// Atomically assign version and record the pending push before publishing.
 	// This ensures the DB row always exists before the device can ack.
-	version, err := s.repo.InsertDeviceConfigNextVersion(ctx, boardID, configJSON, resetSensorIDs, changes)
+	version, err := s.repo.InsertDeviceConfigNextVersion(ctx, boardID, configJSON, resetSensorIDs, changes, consent.RetireIDs())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "record config push: %v", err)
 	}
@@ -498,7 +502,8 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 		"device_id", req.DeviceId,
 		"version", version,
 		"sensors", len(composedSensors),
-		"override_sensors", len(req.Sensors))
+		"override_sensors", len(req.Sensors),
+		"retired_sensor_ids", consent.RetireIDs())
 
 	return &pb.PushDeviceConfigResponse{Version: uint64(version)}, nil
 }
@@ -1206,6 +1211,52 @@ func (s *LeafLabAPIServer) RenameBoard(ctx context.Context, req *pb.RenameBoardR
 	return &pb.RenameBoardResponse{}, nil
 }
 
+// composeInput reads what LeafLab currently wants of a board. Errors are gRPC
+// statuses.
+func (s *LeafLabAPIServer) composeInput(ctx context.Context, boardID int64, deviceID string) (configcompose.ComposeInput, error) {
+	var in configcompose.ComposeInput
+	inventory, err := s.repo.ListSensorInventoryForBoard(ctx, boardID)
+	if err != nil {
+		return in, status.Errorf(codes.Internal, "list sensor inventory: %v", err)
+	}
+	lastAccepted, err := s.repo.GetLatestAcceptedConfig(ctx, deviceID)
+	if err != nil {
+		return in, status.Errorf(codes.Internal, "get latest accepted config: %v", err)
+	}
+	openChanges, err := s.repo.ListOpenChanges(ctx, boardID)
+	if err != nil {
+		return in, status.Errorf(codes.Internal, "list open changes: %v", err)
+	}
+	holds, err := s.repo.ListHoldStates(ctx, boardID)
+	if err != nil {
+		return in, status.Errorf(codes.Internal, "list hold states: %v", err)
+	}
+	return configcompose.ComposeInput{
+		Inventory:    inventory,
+		LastAccepted: lastAccepted.GetSensors(),
+		Changes:      openChanges,
+		Holds:        holds,
+	}, nil
+}
+
+// retireConsentError refuses a change, naming the sensors it would retire.
+func retireConsentError(retire []configcompose.Retirement) error {
+	detail := &pb.RetireConsentRequired{}
+	names := make([]string, len(retire))
+	for i, r := range retire {
+		names[i] = fmt.Sprintf("%q (sensor %d)", r.Name, r.SensorID)
+		detail.Sensors = append(detail.Sensors, &pb.SensorToRetire{SensorId: r.SensorID, Name: r.Name, Need: string(r.Need)})
+	}
+	st := status.Newf(codes.FailedPrecondition,
+		"this change retires sensors delivering no readings: %s; resubmit with their ids in retire_sensor_ids to agree",
+		strings.Join(names, ", "))
+	withDetail, err := st.WithDetails(detail)
+	if err != nil {
+		return st.Err()
+	}
+	return withDetail.Err()
+}
+
 // RenameSensor renames a sensor via the sensor_name_history SCD2 table
 // (FR4). Resolves sensor_id -> board_id (GetBoardIDForSensor) then
 // authorizeBoardWrite: only the sensor's board's current owner may rename
@@ -1242,7 +1293,28 @@ func (s *LeafLabAPIServer) RenameSensor(ctx context.Context, req *pb.RenameSenso
 		return nil, err
 	}
 
-	if err := s.repo.RenameSensor(ctx, req.SensorId, req.Name); err != nil {
+	deviceID, err := s.repo.GetBoardDeviceID(ctx, boardID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get device for board: %v", err)
+	}
+	input, err := s.composeInput(ctx, boardID, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	consent := configcompose.ConflictsNeedingConsent(input, configcompose.Submission{
+		Plan: func(configcompose.ComposeInput) []configcompose.DesiredChange {
+			return []configcompose.DesiredChange{{
+				ChangeID: math.MaxInt64, SensorID: &req.SensorId, Field: configcompose.FieldName,
+				Value: &configpb.SensorConfig{Name: req.Name},
+			}}
+		},
+		Consented: req.RetireSensorIds,
+	})
+	if consent.Missing() {
+		return nil, retireConsentError(consent.Retire)
+	}
+
+	if err := s.repo.RenameSensor(ctx, req.SensorId, req.Name, consent.RetireIDs()); err != nil {
 		if errors.Is(err, ErrSensorNameConflict) {
 			return nil, status.Errorf(codes.FailedPrecondition,
 				"sensor name %q is already used by another sensor on this board", req.Name)
@@ -1250,7 +1322,7 @@ func (s *LeafLabAPIServer) RenameSensor(ctx context.Context, req *pb.RenameSenso
 		return nil, status.Errorf(codes.Internal, "rename sensor: %v", err)
 	}
 
-	s.logger.Info("sensor renamed", "sensor_id", req.SensorId, "board_id", boardID)
+	s.logger.Info("sensor renamed", "sensor_id", req.SensorId, "board_id", boardID, "retired_sensor_ids", consent.RetireIDs())
 	return &pb.RenameSensorResponse{}, nil
 }
 

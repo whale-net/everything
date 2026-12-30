@@ -221,6 +221,7 @@ go_test(
         "board_region_integration_test.go",
         "dashboard_perf_integration_test.go",
         "desired_state_integration_test.go",
+        "retire_consent_integration_test.go",
         "discovery_integration_test.go",
         "export_integration_test.go",
         "export_perf_integration_test.go",

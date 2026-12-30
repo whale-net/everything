@@ -439,6 +439,20 @@ earlier database or environment left in the board's flash. A `stale_version`
 answer makes the processor re-issue the wanted config, a bounded number of
 times (`MQTT.md` "Config versions").
 
+### Consent to retire
+
+A change needing the name, hardware position or capacity (16 sensors) of a
+sensor that holds nothing applies only if the request lists that sensor in
+`retire_sensor_ids` (`PushDeviceConfig`, `RenameSensor`). Otherwise nothing is
+saved or sent, and the `FAILED_PRECONDITION` error carries a
+`RetireConsentRequired` detail listing every sensor needed. Consented sensors
+are retired in the same transaction as the change. A sensor that holds its name
+or hardware is never offered. `configcompose.ConflictsNeedingConsent` is the one
+implementation.
+
+A push naming a delivering sensor at a quiet sensor's position means moving it
+there.
+
 ---
 
 ## Reading Write Path
