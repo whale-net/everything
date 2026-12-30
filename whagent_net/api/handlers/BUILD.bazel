@@ -95,6 +95,7 @@ go_test(
         "delegated_manmanv2_ops_integration_test.go",
         "fake_temporal_test.go",
         "model_definition_integration_test.go",
+        "model_definition_write_integration_test.go",
         "service_account_integration_test.go",
         "session_integration_test.go",
         "start_max_cost_override_integration_test.go",
