@@ -333,8 +333,8 @@ jobs:
   #
   # Postgres-backed targets are discovered by querying for tests that depend on
   # //libs/go/dbtest, rather than hardcoding a list, so a new dbtest-backed test
-  # is covered the moment it is written. MinIO-backed tests have no equivalent
-  # shared library to key a dependency query on (each test starts its own
+  # is covered the moment it is written. MinIO- and RabbitMQ-backed tests have no
+  # equivalent shared library to key a dependency query on (each test starts its own
   # container via testcontainers-go directly), so they're unioned in by label
   # below; add a new one there when it's written. Runs in parallel with the
   # test jobs above.
@@ -396,7 +396,7 @@ jobs:
           exit 1
         fi
 
-        CANDIDATES="(tests($SCOPE) intersect rdeps($SCOPE, //libs/go/dbtest:dbtest)) union //libs/go/s3:s3_integration_test"
+        CANDIDATES="(tests($SCOPE) intersect rdeps($SCOPE, //libs/go/dbtest:dbtest)) union //libs/go/s3:s3_integration_test union //libs/go/rmq:retry_integration_test"
         ALL_TARGETS=$(bazel query \
           --config=ci \
           --universe_scope=//... \

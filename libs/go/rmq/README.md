@@ -179,7 +179,7 @@ type Message struct {
 }
 ```
 
-Errors returned by the handler are logged but do not stop consumption.
+Errors returned by the handler are retried or dead-lettered as described in [Retry semantics](#retry-semantics); they do not stop consumption.
 
 #### `func (c *Consumer) Start(ctx context.Context) error`
 
@@ -188,6 +188,34 @@ Starts consuming messages. Returns immediately; consumption runs in a background
 #### `func (c *Consumer) Close() error`
 
 Closes the consumer and its channel.
+
+### Retry semantics
+
+A handler error is classified by `rmq.IsPermanentError`:
+
+| Error | Outcome |
+|-------|---------|
+| Any other (transient) | Retried after a delay until the handler succeeds. Never discarded by the consumer, however long the outage. |
+| `*PermanentError` | Handled `MaxPermanentAttempts` times in total, then Nacked without requeue: dead-lettered, or dropped if the queue has no DLQ. One ERROR log names the routing key and cause. |
+
+The failing delivery does not wait in the consumer. It is republished to a delay queue, `rmq-retry.<queue>.<delay-ms>`, whose TTL dead-letters it back to the consumer's queue, and the original is Acked once the broker confirms the copy. Messages behind it are handled meanwhile.
+
+```go
+consumer.SetRetryPolicy(rmq.RetryPolicy{ // before Start; zero fields take defaults
+    MaxPermanentAttempts: 3,              // default 1
+    MinDelay:             time.Second,    // default 1s, doubles per failure
+    MaxDelay:             30 * time.Second, // default 30s
+})
+```
+
+Consequences for handlers:
+
+- Delivery order is not preserved across a failure, and a message can be delivered more than once. Handlers must tolerate both.
+- A retried message reaches the handler with its original routing key. A dead-lettered copy that was retried carries that key in the `x-rmq-routing-key` header. The consumer also sets `x-rmq-attempts`, `x-rmq-permanent-attempts` and, for messages published with an expiry, `x-rmq-expires-at`.
+- A message published with an expiry is discarded (with a WARNING) rather than retried past that deadline.
+- With a `ReplyTo`, a reply is sent for every attempt.
+- The broker user needs configure and write permission on `rmq-retry.*` queues. If a retry cannot be scheduled, a transient failure is requeued after `MaxDelay` (blocking the consumer for that long) and a permanent one is dead-lettered.
+- Delay queues of a durable consumer are durable and stay declared; those of a non-durable consumer expire 5 minutes after they fall idle.
 
 ### Automatic Reconnection
 
@@ -222,7 +250,7 @@ This is appropriate for low-volume workloads. For high-rate topics with multiple
 
 ### Dead-Letter Queue (DLQ)
 
-Durable queues without TTL or max-length limits automatically create a dead-letter queue (DLQ) with the name `<queueName>-dlq`. Messages that fail processing (or that reach a limit) are routed to the DLQ. Non-durable queues do not create DLQs.
+Durable queues without TTL or max-length limits automatically create a dead-letter queue (DLQ) with the name `<queueName>-dlq`. Messages that fail permanently (see [Retry semantics](#retry-semantics)) are routed to the DLQ. Non-durable queues do not create DLQs.
 
 ## Tracing
 
