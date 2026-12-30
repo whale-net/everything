@@ -267,5 +267,5 @@ func TestAgentCodeExecutionAndOffloadMode_RoundTrip(t *testing.T) {
 
 	plain, err := srv.CreateAgent(admin, lifecycleCreateReq("plain"))
 	require.NoError(t, err)
-	check(plain.GetCurrent(), false, "threshold")
+	check(plain.GetCurrent(), true, "threshold")
 }
