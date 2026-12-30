@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	configpb "github.com/whale-net/everything/firmware/proto/config"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/libs/go/grpcauth"
 )
@@ -70,4 +71,57 @@ func TestGetBoardSensorTimeline_ReadsRecordedHistory(t *testing.T) {
 
 	_, err = srv.GetBoardSensorTimeline(authCtx, &pb.GetBoardSensorTimelineRequest{BoardId: boardID + 1000})
 	assert.Equal(t, codes.NotFound, status.Code(err))
+}
+
+// A sensor retired and added again under its name keeps one row, with the
+// retirement as a gap. A signed-in non-owner reads the same.
+func TestGetBoardSensorTimeline_RetiredThenAddedAgain(t *testing.T) {
+	b := newSubmitBoard(t)
+	b.acceptedConfig()
+	light := b.sensorNamed("light")
+	seedLeafLabUser(t, b.pool, "timeline-stranger")
+	day := func(d int) time.Time { return time.Date(2026, 1, d, 0, 0, 0, 0, time.UTC) }
+	b.refusalExec(`UPDATE sensor SET registered_at = $2 WHERE sensor_id = $1`, light, day(1))
+	b.refusalExec(`UPDATE sensor_name_history SET valid_from = $2 WHERE sensor_id = $1`, light, day(1))
+
+	row := func() (*pb.SensorTimelineRow, []string) {
+		res, err := b.srv.GetBoardSensorTimeline(boardRegionCallerCtx("timeline-stranger"),
+			&pb.GetBoardSensorTimelineRequest{BoardId: b.boardID})
+		require.NoError(t, err)
+		require.Len(t, res.Sensors, 1)
+		assert.Equal(t, light, res.Sensors[0].SensorId)
+		var got []string
+		for _, p := range res.Sensors[0].Periods {
+			end := "now"
+			if p.End != nil {
+				end = p.End.AsTime().Format("02")
+			}
+			got = append(got, p.Start.AsTime().Format("02")+"-"+end)
+		}
+		return res.Sensors[0], got
+	}
+
+	b.retireSensor(light)
+	b.refusalExec(`UPDATE sensor_retirement_history SET valid_from = $2 WHERE sensor_id = $1`, light, day(2))
+	retired, periods := row()
+	assert.Equal(t, pb.SensorState_SENSOR_STATE_RETIRED, retired.State)
+	assert.Equal(t, []string{"01-02"}, periods)
+
+	_, err := b.srv.AddSensorChip(b.ctx, &pb.AddSensorChipRequest{BoardId: b.boardID,
+		ChipType: configpb.ChipType_CHIP_TYPE_BH1750, I2CAddress: 0x23,
+		Sensors: []*pb.ChipSensorName{{Name: "light", SensorType: submitLux}}})
+	require.NoError(t, err)
+	b.refusalExec(`UPDATE sensor_retirement_history SET valid_to = $2 WHERE sensor_id = $1`, light, day(4))
+
+	added, periods := row()
+	assert.Equal(t, pb.SensorState_SENSOR_STATE_ACTIVE, added.State)
+	assert.Equal(t, []string{"01-02", "04-now"}, periods)
+
+	// Missing from a report: inactive, and the last bar ends when last heard.
+	b.refusalExec(`INSERT INTO sensor_report_absence_history (sensor_id, valid_from) VALUES ($1, NOW())`, light)
+	missing, periods := row()
+	assert.Equal(t, pb.SensorState_SENSOR_STATE_INACTIVE, missing.State)
+	require.NotNil(t, missing.LastHeard)
+	require.Len(t, periods, 2)
+	assert.Equal(t, missing.LastHeard.AsTime(), missing.Periods[1].End.AsTime())
 }

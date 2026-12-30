@@ -6,8 +6,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	configpb "github.com/whale-net/everything/firmware/proto/config"
+	"github.com/whale-net/everything/leaflab/apitoken"
 )
 
 var timelineEpoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -120,4 +124,17 @@ func TestDeriveSensorTimeline_NothingRecordedUsesTheCurrentValues(t *testing.T) 
 	got := DeriveSensorTimeline(SensorHistory{RegisteredAt: timelineEpoch},
 		TimelinePeriod{Name: "a", Wiring: timelineMux(3)}, nil)
 	assert.Equal(t, []string{timelineText1("a", "3", "", 0)}, timelineText(got))
+}
+
+// No API token or agent credential reads the timeline, and the refusal does not
+// verify it.
+func TestGetBoardSensorTimeline_CredentialsRefused(t *testing.T) {
+	store := &apiTokenFakeStore{origin: apitoken.OriginTokensPage}
+	handler, reached := reachedHandler()
+	_, err := selectiveUnaryInterceptor(jwtFailingAuth(t), store)(apiTokenCtx(apiTokenTestRaw), nil,
+		&grpc.UnaryServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/GetBoardSensorTimeline"}, handler)
+
+	assert.Equal(t, codes.PermissionDenied, status.Code(err), "%v", err)
+	assert.False(t, *reached)
+	assert.Zero(t, store.Verified())
 }
