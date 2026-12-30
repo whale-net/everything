@@ -32,7 +32,7 @@ func newAPITokensRealMux(t *testing.T, store *apitoken.Store) *http.ServeMux {
 		SessionName:   "leaflab-ui-apitokens-integration",
 	})
 	require.NoError(t, err)
-	app := &App{config: &Config{AuthMode: "none"}, auth: authn, apiTokens: store, tokensPage: store}
+	app := &App{config: &Config{AuthMode: "none"}, auth: authn, apiTokens: store, changeAccess: store}
 	mux := http.NewServeMux()
 	app.setupRoutes(mux)
 	return mux

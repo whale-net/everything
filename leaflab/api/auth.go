@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -12,6 +13,7 @@ import (
 	"github.com/whale-net/everything/leaflab/apitoken"
 	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/grpcauth"
+	"github.com/whale-net/everything/libs/go/logging"
 )
 
 // accessKind classifies an RPC as read or write. The zero value is
@@ -216,7 +218,7 @@ var authenticatedMethods = map[string]bool{
 //
 // A call bearing an opaque API token never reaches auth: tokens are verified
 // by tokens and accepted only on apiTokenMethods (see apiTokenContext).
-func selectiveUnaryInterceptor(auth grpc.UnaryServerInterceptor, tokens auth.CredentialStore, writeClientIDs ...string) grpc.UnaryServerInterceptor {
+func selectiveUnaryInterceptor(auth grpc.UnaryServerInterceptor, tokens apiTokenStore, writeClientIDs ...string) grpc.UnaryServerInterceptor {
 	allowed := writeClientSet(writeClientIDs)
 	return func(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
 		if raw, ok := bearerFromContext(ctx); ok && apitoken.IsAPIToken(raw) {
@@ -238,7 +240,7 @@ func selectiveUnaryInterceptor(auth grpc.UnaryServerInterceptor, tokens auth.Cre
 // writeClientIDs for write/unclassified methods.
 //
 // No streaming RPC is in apiTokenMethods, so an API token on a stream is refused.
-func selectiveStreamInterceptor(auth grpc.StreamServerInterceptor, tokens auth.CredentialStore, writeClientIDs ...string) grpc.StreamServerInterceptor {
+func selectiveStreamInterceptor(auth grpc.StreamServerInterceptor, tokens apiTokenStore, writeClientIDs ...string) grpc.StreamServerInterceptor {
 	allowed := writeClientSet(writeClientIDs)
 	return func(srv interface{}, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 		if raw, ok := bearerFromContext(ss.Context()); ok && apitoken.IsAPIToken(raw) {
@@ -282,11 +284,22 @@ func requireClaimsAndAccessStream(handler grpc.StreamHandler, fullMethod string,
 	}
 }
 
+// apiTokenStore verifies opaque credentials and reads their change access
+// (*apitoken.Store).
+type apiTokenStore interface {
+	auth.CredentialStore
+	HasChangeAccess(ctx context.Context, id uuid.UUID) (bool, error)
+}
+
+// noChangeAccessMsg is the refusal for a write by a read-only credential.
+const noChangeAccessMsg = "this credential does not have change access; " +
+	"its owner can create a token with change access, or grant it to an agent, in the LeafLab web UI"
+
 // apiTokenContext verifies an API token for fullMethod and returns ctx with
 // claims for the token's owner. The method check runs first, so a refused
-// method learns nothing about the token. Changing methods additionally need a
-// token minted on the /tokens page; every other origin is read-only.
-func apiTokenContext(ctx context.Context, tokens auth.CredentialStore, raw, fullMethod string) (context.Context, error) {
+// method learns nothing about the token. Changing methods additionally need
+// change access, which only tokens-page and agent credentials can hold.
+func apiTokenContext(ctx context.Context, tokens apiTokenStore, raw, fullMethod string) (context.Context, error) {
 	if !apiTokenMethods[fullMethod] {
 		return nil, status.Error(codes.PermissionDenied, "this method does not accept API tokens")
 	}
@@ -297,8 +310,15 @@ func apiTokenContext(ctx context.Context, tokens auth.CredentialStore, raw, full
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, "invalid API token")
 	}
-	if isWriteMethod(fullMethod) && cred.Origin != apitoken.OriginTokensPage {
-		return nil, status.Error(codes.PermissionDenied, "this API token is read-only; create a token on the /tokens page")
+	if isWriteMethod(fullMethod) {
+		allowed, err := tokens.HasChangeAccess(ctx, cred.ID)
+		if err != nil {
+			logging.Get("auth").ErrorContext(ctx, "read change access failed", "credential_id", cred.ID.String(), "error", err)
+			return nil, status.Error(codes.Internal, "could not check change access")
+		}
+		if !allowed || !apitoken.CanHoldChangeAccess(cred.Origin) {
+			return nil, status.Error(codes.PermissionDenied, noChangeAccessMsg)
+		}
 	}
 	return grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Issuer: apitoken.Issuer, Subject: identity}), nil
 }

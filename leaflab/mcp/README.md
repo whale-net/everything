@@ -42,6 +42,10 @@ Delegated grant consent itself runs in `leaflab-ui` via `libs/go/grpcauth/grantf
 
 Period resolution uses the fallback chain: explicit request zone → user's saved zone (`GetUserSettings`) → `UTC`.
 
+## Change Access
+
+An agent credential is read-only unless its owner allows changes on `leaflab-ui`'s `/agents` page; no token or agent can grant it. `leaflab-mcp` reads it on every request (`CallerIdentity.HasChangeAccess`), and `leaflab-api` refuses a write by a credential without it. Withdrawing it applies to the next call. The tools below only read.
+
 ## Revoking Credentials
 
 Signed-in users can view and revoke their own agent (`sign_in`) credentials in `leaflab-ui` at **`/agents`**. Revoking a credential immediately rejects its next call while leaving other credentials working.

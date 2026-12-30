@@ -71,6 +71,7 @@ go_test(
         "handlers_apitokens_test.go",
         "handlers_auth_test.go",
         "handlers_boards_test.go",
+        "handlers_change_access_test.go",
         "handlers_dashboard_board_test.go",
         "handlers_dashboard_location_test.go",
         "handlers_dashboard_type_test.go",
@@ -125,6 +126,7 @@ go_test(
     srcs = [
         "handlers_apitokens_integration_test.go",
         "handlers_auth_integration_test.go",
+        "handlers_change_access_integration_test.go",
         "testdb_integration_test.go",
     ],
     embed = [":ui_lib"],
@@ -144,6 +146,7 @@ go_test(
         "//libs/go/dbtest",
         "//libs/go/htmxauth",
         "//libs/go/migrate",
+        "@com_github_google_uuid//:uuid",
         "@com_github_jackc_pgx_v5//pgxpool",
         "@com_github_jackc_pgx_v5//stdlib",
         "@com_github_stretchr_testify//assert",
