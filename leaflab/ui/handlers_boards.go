@@ -147,6 +147,21 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 				app.log().Warn("QueryReadings (board 7-day figures) failed", "board_id", boardID, "err", page.FiguresErr)
 			}
 		})
+		wg.Go(func() {
+			page.TimeZone, page.TimeLocation = app.userTimeZone(ctx)
+		})
+		wg.Go(func() {
+			changes, err := app.api.ListSensorChanges(ctx, boardID)
+			if err != nil {
+				app.log().Warn("ListSensorChanges failed", "board_id", boardID, "err", err)
+				page.ChangesErr = err
+				return
+			}
+			page.Changes = changes.GetChanges()
+		})
+		wg.Go(func() {
+			page.Wiring, page.WiringErr = app.loadWiringHistory(ctx, resp.GetSensors())
+		})
 	case pages.TabHistory:
 		wg.Go(func() {
 			page.History, page.HistoryErr = app.api.GetBoardFirmwareHistory(ctx, boardID)
@@ -163,6 +178,9 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 					app.log().Warn("GetRegionTree (forest for pickers) failed", "board_id", boardID, "err", err)
 				}
 				page.AllRegions = pages.FlattenRegions(forest.GetRegions())
+			})
+			wg.Go(func() {
+				page.ChipTypes, page.ChipTypesErr = app.listChipTypes(ctx)
 			})
 		}
 	}

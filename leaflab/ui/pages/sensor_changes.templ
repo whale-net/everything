@@ -1,0 +1,162 @@
+package pages
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	configpb "github.com/whale-net/everything/firmware/proto/config"
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/libs/go/htmxui"
+)
+
+// SensorChangeStatusLabel is the plain-words form of a change's status.
+func SensorChangeStatusLabel(s leaflabapipb.SensorChangeStatus) string {
+	switch s {
+	case leaflabapipb.SensorChangeStatus_SENSOR_CHANGE_STATUS_WAITING:
+		return "Waiting for the board"
+	case leaflabapipb.SensorChangeStatus_SENSOR_CHANGE_STATUS_REJECTED:
+		return "Rejected"
+	case leaflabapipb.SensorChangeStatus_SENSOR_CHANGE_STATUS_ACCEPTED_NOT_REPORTED:
+		return "Accepted, sensor not reported"
+	case leaflabapipb.SensorChangeStatus_SENSOR_CHANGE_STATUS_CONFIGURED_NO_READINGS:
+		return "Configured, no readings yet"
+	case leaflabapipb.SensorChangeStatus_SENSOR_CHANGE_STATUS_LIVE:
+		return "Live"
+	default:
+		return "Unknown"
+	}
+}
+
+// SensorChangeStatusVariant maps a change's status to its badge colour.
+func SensorChangeStatusVariant(s leaflabapipb.SensorChangeStatus) htmxui.BadgeVariant {
+	switch s {
+	case leaflabapipb.SensorChangeStatus_SENSOR_CHANGE_STATUS_WAITING,
+		leaflabapipb.SensorChangeStatus_SENSOR_CHANGE_STATUS_ACCEPTED_NOT_REPORTED:
+		return htmxui.BadgeWarning
+	case leaflabapipb.SensorChangeStatus_SENSOR_CHANGE_STATUS_REJECTED:
+		return htmxui.BadgeError
+	case leaflabapipb.SensorChangeStatus_SENSOR_CHANGE_STATUS_CONFIGURED_NO_READINGS:
+		return htmxui.BadgeInfo
+	case leaflabapipb.SensorChangeStatus_SENSOR_CHANGE_STATUS_LIVE:
+		return htmxui.BadgeSuccess
+	default:
+		return htmxui.BadgeNeutral
+	}
+}
+
+// SensorChangeStatusBadge is a submitted change's status.
+templ SensorChangeStatusBadge(status leaflabapipb.SensorChangeStatus) {
+	@htmxui.Badge(SensorChangeStatusLabel(status), SensorChangeStatusVariant(status), htmxui.BadgeSizeSM, true, nil)
+}
+
+// formatI2CAddress renders an I2C address in hex.
+func formatI2CAddress(a uint32) string {
+	return fmt.Sprintf("0x%02x", a)
+}
+
+// formatMuxPath renders where a chip sits: the direct bus or behind a mux.
+func formatMuxPath(path []*configpb.MuxHop) string {
+	if len(path) == 0 {
+		return "Direct"
+	}
+	hops := make([]string, len(path))
+	for i, h := range path {
+		hops[i] = fmt.Sprintf("Mux %s channel %d", formatI2CAddress(h.GetMuxAddress()), h.GetMuxChannel())
+	}
+	return strings.Join(hops, ", ")
+}
+
+// chipTypeName is the short name of a chip type, e.g. "SHT3X".
+func chipTypeName(t configpb.ChipType) string {
+	return strings.TrimPrefix(t.String(), "CHIP_TYPE_")
+}
+
+func sensorChangeTitle(c *leaflabapipb.SensorChange) string {
+	verb := "Change"
+	switch c.GetKind() {
+	case leaflabapipb.SensorChangeKind_SENSOR_CHANGE_KIND_ADD:
+		verb = "Add"
+	case leaflabapipb.SensorChangeKind_SENSOR_CHANGE_KIND_REWIRE:
+		verb = "Rewire"
+	}
+	names := make([]string, 0, len(c.GetSensors()))
+	for _, s := range c.GetSensors() {
+		names = append(names, s.GetName())
+	}
+	return fmt.Sprintf("%s %s: %s", verb, chipTypeName(c.GetChipType()), strings.Join(names, ", "))
+}
+
+func sensorChangeMux(c *leaflabapipb.SensorChange) []*configpb.MuxHop {
+	if c.GetMux() == nil {
+		return nil
+	}
+	return []*configpb.MuxHop{c.GetMux()}
+}
+
+// SensorChangeList is a board's submitted sensor changes, newest first. The
+// "#sensor-changes" wrapper is always rendered so it can be swapped in place.
+templ SensorChangeList(changes []*leaflabapipb.SensorChange, loadErr error, loc *time.Location, tzLabel string) {
+	<div id="sensor-changes">
+		if loadErr != nil {
+			<div role="alert" class="alert alert-error text-sm mb-4">
+				<span>Could not load sensor changes. Reload the page to try again.</span>
+			</div>
+		} else if len(changes) > 0 {
+			<div class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+				<div class="border-b border-base-300 px-4 py-3">
+					<h2 class="card-title text-base">Sensor changes</h2>
+					<p class="text-sm text-base-content/70">{ "Times in " + tzLabel }</p>
+				</div>
+				<ul>
+					for _, c := range changes {
+						@sensorChangeItem(c, loc)
+					}
+				</ul>
+			</div>
+		}
+	</div>
+}
+
+templ sensorChangeItem(c *leaflabapipb.SensorChange, loc *time.Location) {
+	<li id={ fmt.Sprintf("sensor-change-%d", c.GetChangeId()) } class="flex flex-col gap-1 border-b border-base-300 p-4 last:border-b-0">
+		<div class="flex flex-wrap items-center gap-2">
+			<span class="font-medium break-words">{ sensorChangeTitle(c) }</span>
+			@SensorChangeStatusBadge(c.GetStatus())
+			if c.GetBoardOffline() {
+				@htmxui.Badge("Board offline", htmxui.BadgeWarning, htmxui.BadgeSizeSM, true, nil)
+			}
+			if c.GetSuperseded() {
+				@htmxui.Badge("Replaced by a later change", htmxui.BadgeNeutral, htmxui.BadgeSizeSM, true, nil)
+			}
+		</div>
+		<p class="text-sm text-base-content/70">
+			Submitted { formatPeriodTime(c.GetSubmittedAt(), loc) } at <span class="font-mono">{ formatI2CAddress(c.GetI2CAddress()) }</span>, { formatMuxPath(sensorChangeMux(c)) }
+		</p>
+		if c.GetRejectionReason() != "" {
+			<p class="text-sm text-error">{ c.GetRejectionReason() }</p>
+		}
+	</li>
+}
+
+// WiringHistoryList is one sensor's wiring periods, newest first.
+templ WiringHistoryList(periods []*leaflabapipb.WiringPeriod, loc *time.Location) {
+	<ul class="flex flex-col gap-1 text-sm">
+		for _, p := range periods {
+			<li class="flex flex-wrap items-center gap-2">
+				if p.I2CAddress == nil {
+					<span>Address not recorded</span>
+				} else {
+					<span class="font-mono">{ formatI2CAddress(p.GetI2CAddress()) }</span>
+				}
+				<span>{ formatMuxPath(p.GetMuxPath()) }</span>
+				if p.GetValidTo() == nil {
+					<span class="text-base-content/70">{ "since " + formatPeriodTime(p.GetValidFrom(), loc) }</span>
+					@htmxui.Badge("Current", htmxui.BadgeNeutral, htmxui.BadgeSizeSM, true, nil)
+				} else {
+					<span class="text-base-content/70">{ "from " + formatPeriodTime(p.GetValidFrom(), loc) + " to " + formatPeriodTime(p.GetValidTo(), loc) }</span>
+				}
+			</li>
+		}
+	</ul>
+}

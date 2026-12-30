@@ -115,6 +115,19 @@ func (f *fakeLeafLabAPIClient) ListBoardsWithState(ctx context.Context, in *leaf
 	return f.resp, nil
 }
 
+// The board page's sensor-change reads answer empty unless a test wraps them.
+func (f *fakeLeafLabAPIClient) ListSensorChanges(context.Context, *leaflabapipb.ListSensorChangesRequest, ...grpc.CallOption) (*leaflabapipb.ListSensorChangesResponse, error) {
+	return &leaflabapipb.ListSensorChangesResponse{}, nil
+}
+
+func (f *fakeLeafLabAPIClient) GetSensorWiringHistory(context.Context, *leaflabapipb.GetSensorWiringHistoryRequest, ...grpc.CallOption) (*leaflabapipb.GetSensorWiringHistoryResponse, error) {
+	return &leaflabapipb.GetSensorWiringHistoryResponse{}, nil
+}
+
+func (f *fakeLeafLabAPIClient) ListChipTypes(context.Context, *leaflabapipb.ListChipTypesRequest, ...grpc.CallOption) (*leaflabapipb.ListChipTypesResponse, error) {
+	return &leaflabapipb.ListChipTypesResponse{}, nil
+}
+
 func (f *fakeLeafLabAPIClient) GetBoardDetail(ctx context.Context, in *leaflabapipb.GetBoardDetailRequest, opts ...grpc.CallOption) (*leaflabapipb.GetBoardDetailResponse, error) {
 	if f.boardDetailErr != nil {
 		return nil, f.boardDetailErr
