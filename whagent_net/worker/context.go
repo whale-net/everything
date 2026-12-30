@@ -547,10 +547,11 @@ type toolCallEventPayload struct {
 // domain server's own IsError flag (dispatch.go's package doc comment,
 // "isError is not a whagent-net failure") -- never reinterpreted here.
 type toolResultEventPayload struct {
-	ToolCallID string `json:"tool_call_id"`
-	Name       string `json:"name"`
-	Content    string `json:"content"`
-	IsError    bool   `json:"is_error"`
+	ToolCallID string                       `json:"tool_call_id"`
+	Name       string                       `json:"name"`
+	Content    string                       `json:"content"`
+	IsError    bool                         `json:"is_error"`
+	Artifact   *tools.ToolResultArtifactRef `json:"artifact,omitempty"`
 }
 
 // marshalToolCallPayload converts an llm.ToolCall into the JSON payload
@@ -575,6 +576,7 @@ func marshalToolResultPayload(result tools.Result) (json.RawMessage, error) {
 		Name:       result.Name,
 		Content:    result.Content,
 		IsError:    result.IsError,
+		Artifact:   result.Artifact,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("marshal tool result payload: %w", err)
