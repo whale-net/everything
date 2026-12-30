@@ -163,6 +163,10 @@ service ArtifactRegistry {
   rpc ListArchivePlans(ListArchivePlansRequest) returns (ListArchivePlansResponse);
   rpc GetArchivePlan(GetArchivePlanRequest) returns (GetArchivePlanResponse);
   rpc GetArchivePlanSummary(GetArchivePlanSummaryRequest) returns (GetArchivePlanSummaryResponse);
+
+  // Archive execution (FR-10, FR-15): start the parent Temporal archive
+  // execution workflow for a human-approved candidate selection. Role: admin.
+  rpc ExecuteArchivePlan(ExecuteArchivePlanRequest) returns (ExecuteArchivePlanResponse);
 }
 
 // ============================================================================

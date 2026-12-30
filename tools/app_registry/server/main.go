@@ -196,7 +196,7 @@ func registerServices(grpcServer *grpc.Server, repo repository.Registry, tempora
 	// temporalClient; #888 landed TriggerRelease/GetRelease's repository
 	// half first).
 	pb.RegisterAppRegistryServer(grpcServer, handlers.NewAppServer(repo))
-	pb.RegisterArtifactRegistryServer(grpcServer, handlers.NewArtifactServer(repo, handlers.WithReleaseToolsS3(releaseToolsS3Bucket, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey), handlers.WithReleaseToolsS3Endpoint(releaseToolsS3Endpoint)))
+	pb.RegisterArtifactRegistryServer(grpcServer, handlers.NewArtifactServer(repo, handlers.WithReleaseToolsS3(releaseToolsS3Bucket, releaseToolsS3PublicEndpoint, releaseToolsS3Region, releaseToolsS3AccessKey, releaseToolsS3SecretKey), handlers.WithReleaseToolsS3Endpoint(releaseToolsS3Endpoint), handlers.WithTemporalClient(temporalClient)))
 	pb.RegisterPromotionRegistryServer(grpcServer, handlers.NewPromotionServer(repo, temporalClient, publisher))
 	pb.RegisterEnvironmentRegistryServer(grpcServer, handlers.NewEnvironmentServer(repo))
 	pb.RegisterReleaseRegistryServer(grpcServer, handlers.NewReleaseServer(repo, temporalClient, publisher, handlers.WithGitHubActions(githubActionsClient)))

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,7 +29,11 @@ import (
 	temporallib "github.com/whale-net/everything/libs/go/temporal"
 	"github.com/whale-net/everything/tools/app_registry/events"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
+	"github.com/whale-net/everything/tools/app_registry/retention"
+	"github.com/whale-net/everything/tools/app_registry/server/repository"
 	"github.com/whale-net/everything/tools/app_registry/server/repository/postgres"
+	"github.com/whale-net/everything/tools/app_registry/worker/archive"
+	"github.com/whale-net/everything/tools/app_registry/worker/archivedelete"
 	"github.com/whale-net/everything/tools/app_registry/worker/outbox"
 	"github.com/whale-net/everything/tools/app_registry/worker/reaper"
 	"github.com/whale-net/everything/tools/app_registry/worker/release"
@@ -270,6 +275,66 @@ func run() error {
 	w.RegisterActivityWithOptions(releaseActivities.VerifyFirmwareRecorded, activityOptions(release.ActivityVerifyFirmware))
 	w.RegisterActivityWithOptions(releaseActivities.RecordTargetState, activityOptions(release.ActivityRecordTargetState))
 
+	// Artifact archive evaluation/execution workflows (FR-9, FR-10, FR-11,
+	// FR-15). Deletion adapters are opt-in per backend so the worker still
+	// starts with no archive credentials; an unconfigured backend fails its
+	// item with a clear error rather than silently skipping deletion.
+	archiveActivities := &archive.Activities{
+		Registry: repo,
+		Adapters: map[repository.StorageBackend]archivedelete.Adapter{},
+	}
+	if ghcrToken := os.Getenv("ARCHIVE_GHCR_TOKEN"); ghcrToken != "" {
+		adapter, aerr := archivedelete.NewGHCRAdapter(archivedelete.GHCRConfig{
+			Token:      ghcrToken,
+			APIBaseURL: os.Getenv("ARCHIVE_GHCR_API_BASE_URL"),
+		})
+		if aerr != nil {
+			return fmt.Errorf("configure archive GHCR adapter: %w", aerr)
+		}
+		archiveActivities.Adapters[repository.StorageBackendGHCR] = adapter
+	}
+	chartMuseumURL := getEnv("ARCHIVE_CHARTMUSEUM_URL", os.Getenv("RELEASE_CHART_REPO_URL"))
+	chartMuseumUser := getEnv("ARCHIVE_CHARTMUSEUM_USER", os.Getenv("RELEASE_CHART_REPO_USER"))
+	chartMuseumPass := getEnv("ARCHIVE_CHARTMUSEUM_PASS", os.Getenv("RELEASE_CHART_REPO_PASS"))
+	if chartMuseumURL != "" && chartMuseumUser != "" && chartMuseumPass != "" {
+		adapter, aerr := archivedelete.NewChartMuseumAdapter(archivedelete.ChartMuseumConfig{
+			BaseURL:  chartMuseumURL,
+			Username: chartMuseumUser,
+			Password: chartMuseumPass,
+		})
+		if aerr != nil {
+			return fmt.Errorf("configure archive ChartMuseum adapter: %w", aerr)
+		}
+		archiveActivities.Adapters[repository.StorageBackendChartMuseum] = adapter
+	}
+
+	w.RegisterWorkflow(archive.ArchiveEvaluationWorkflow)
+	w.RegisterWorkflow(archive.ArchiveExecutionWorkflow)
+	w.RegisterWorkflow(archive.ArchiveResourceWorkflow)
+	w.RegisterActivityWithOptions(archiveActivities.LoadRetentionSnapshot, activityOptions(archive.ActivityLoadRetentionSnapshot))
+	w.RegisterActivityWithOptions(archiveActivities.RecordArchivePlan, activityOptions(archive.ActivityRecordArchivePlan))
+	w.RegisterActivityWithOptions(archiveActivities.CreateArchiveRun, activityOptions(archive.ActivityCreateArchiveRun))
+	w.RegisterActivityWithOptions(archiveActivities.RevalidateArchiveCandidate, activityOptions(archive.ActivityRevalidateArchiveCandidate))
+	w.RegisterActivityWithOptions(archiveActivities.DeleteArchiveCandidate, activityOptions(archive.ActivityDeleteArchiveCandidate))
+	w.RegisterActivityWithOptions(archiveActivities.RecordArchiveRunItemOutcome, activityOptions(archive.ActivityRecordArchiveRunItemOutcome))
+	w.RegisterActivityWithOptions(archiveActivities.CompleteArchiveRun, activityOptions(archive.ActivityCompleteArchiveRun))
+
+	scheduleCfg := archive.DefaultEvaluationScheduleConfig()
+	if interval := os.Getenv("ARCHIVE_EVALUATION_INTERVAL"); interval != "" {
+		parsed, perr := time.ParseDuration(interval)
+		if perr != nil {
+			return fmt.Errorf("parse ARCHIVE_EVALUATION_INTERVAL: %w", perr)
+		}
+		scheduleCfg.Interval = parsed
+	}
+	if err := archive.RegisterEvaluationSchedule(ctx, temporalClient.ScheduleClient(), archive.EvaluationWorkflowInput{
+		TriggerKind:     repository.ArchivePlanTriggerSchedule,
+		TriggeredBy:     "temporal-schedule",
+		RetentionConfig: archiveRetentionConfigFromEnv(),
+	}, scheduleCfg); err != nil {
+		return fmt.Errorf("register archive evaluation schedule: %w", err)
+	}
+
 	// Outbox drain loop, running alongside the Temporal worker in this same
 	// process -- see outbox.Drainer.
 	drainer := &outbox.Drainer{
@@ -404,6 +469,34 @@ func initializePublisher(ctx context.Context, logger *slog.Logger) events.Publis
 	}
 
 	return events.NewPublisher(ctx, conn, logger, 100, rmq.NewPublisherWithExchange)
+}
+
+func archiveRetentionConfigFromEnv() retention.Config {
+	cfg := retention.DefaultConfig()
+	if v := getEnvInt("ARCHIVE_LOOKBACK_WEEKS", 0); v > 0 {
+		cfg.LookbackWeeks = v
+	}
+	if v := getEnvInt("ARCHIVE_NON_LATEST_GRACE_DAYS", 0); v > 0 {
+		cfg.NonLatestMinorGraceDays = v
+	}
+	if v := getEnvInt("ARCHIVE_LATEST_GRACE_DAYS", 0); v > 0 {
+		cfg.LatestMinorGraceDays = v
+	}
+	if raw := strings.TrimSpace(os.Getenv("ARCHIVE_EXCLUDED_KINDS")); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			if kind := strings.TrimSpace(part); kind != "" {
+				cfg.ExcludedKinds = append(cfg.ExcludedKinds, repository.ArtifactKind(kind))
+			}
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("ARCHIVE_EXCLUDED_APPS")); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			if app := strings.TrimSpace(part); app != "" {
+				cfg.ExcludedApps = append(cfg.ExcludedApps, app)
+			}
+		}
+	}
+	return cfg
 }
 
 func getEnv(key, defaultValue string) string {
