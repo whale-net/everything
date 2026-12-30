@@ -91,6 +91,9 @@ type repositoryStore interface {
 	RenameBoard(ctx context.Context, boardID int64, name string) error
 	ListSensorDetailsForBoard(ctx context.Context, boardID int64) ([]SensorDetailRow, error)
 	SensorExists(ctx context.Context, sensorID int64) (bool, error)
+	// ListBoardSensorHistory is the recorded history of each of a board's
+	// sensors, by sensor_id.
+	ListBoardSensorHistory(ctx context.Context, boardID int64) (map[int64]SensorHistory, error)
 	GetSensorReadingHistory(ctx context.Context, sensorID int64, from, to time.Time) (*SensorReadingHistory, error)
 	// The following five methods back the admin ownership screen (#1777:
 	// FR11-FR14) -- ListOwnedBoards, ReassignBoardOwner, ClearBoardOwner,
