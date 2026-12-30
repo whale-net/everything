@@ -6,6 +6,7 @@ go_library(
         "agentdef.go",
         "archive.go",
         "artifacts.go",
+        "context_archive.go",
         "context_cache.go",
         "context_store.go",
         "dashboard.go",
@@ -43,6 +44,7 @@ go_test(
     name = "session_test",
     srcs = [
         "artifacts_test.go",
+        "context_archive_test.go",
         "context_cache_test.go",
         "expired_status_test.go",
         "idletimeout_test.go",
@@ -82,6 +84,7 @@ go_test(
         "agentdef_integration_test.go",
         "agentdef_web_search_integration_test.go",
         "artifacts_integration_test.go",
+        "context_archive_integration_test.go",
         "context_store_integration_test.go",
         "idletimeout_integration_test.go",
         "dashboard_integration_test.go",
