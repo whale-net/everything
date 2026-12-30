@@ -382,6 +382,11 @@ message SessionUsage {
   // True when any summed turn_usage row's cost was estimated (from tokens)
   // rather than provider-reported.
   bool cost_estimated = 5;
+  // Web searches reported across the session's committed turns.
+  int64 web_search_requests = 6;
+  // True when a searching call reported no count, so web_search_requests is
+  // not a confirmed total.
+  bool web_search_count_incomplete = 7;
 }
 
 message GetSessionUsageRequest {

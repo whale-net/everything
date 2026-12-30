@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 WITHDRAW_GRACE = datetime.timedelta(minutes=15)
 REPING_MIN_DELAY = datetime.timedelta(minutes=5)
 REPING_MAX_DELAY = datetime.timedelta(hours=2)
+RECENT_GROUP_PING_WINDOW = datetime.timedelta(minutes=60)
 
 
 class JoinOutcome(StrEnum):
@@ -52,6 +53,14 @@ class RepingOutcome(StrEnum):
     ALREADY_REPINGED = "already_repinged"
     NOT_CREATOR = "not_creator"
     NOT_FOUND = "not_found"
+
+
+@dataclass(frozen=True)
+class RecentGroupPing:
+    ping_group_id: int
+    group_name: str
+    tagged_by_slack_user_id: str
+    tagged_at: datetime.datetime
 
 
 @dataclass
@@ -440,6 +449,45 @@ def list_tags(queue_id: int, session: Session | None = None) -> list[PingQueueTa
         if session is None:
             owned.expunge_all()
         return tags
+
+
+def find_recent_group_pings(
+    team_id: str,
+    group_ids,
+    now: datetime.datetime,
+    window: datetime.timedelta = RECENT_GROUP_PING_WINDOW,
+    session: Session | None = None,
+) -> list[RecentGroupPing]:
+    """Return the most recent tag per group within `window` for `team_id`."""
+    unique_ids = list(dict.fromkeys(int(g) for g in group_ids or ()))
+    if not unique_ids:
+        return []
+    cutoff = _as_aware(now) - window
+    with SessionManager(session) as owned:
+        rows = owned.exec(
+            select(PingQueueTag, PingGroup.name)
+            .join(PingQueue, PingQueue.id == PingQueueTag.queue_id)
+            .join(PingGroup, PingGroup.id == PingQueueTag.ping_group_id)
+            .where(
+                PingQueue.slack_team_id == team_id,
+                PingQueueTag.ping_group_id.in_(unique_ids),
+                PingGroup.deleted_at.is_(None),
+            )
+            .order_by(PingQueueTag.tagged_at.desc(), PingQueueTag.id.desc())
+        ).all()
+        latest_by_group: dict[int, RecentGroupPing] = {}
+        for tag, group_name in rows:
+            if tag.ping_group_id in latest_by_group:
+                continue
+            if _as_aware(tag.tagged_at) < cutoff:
+                continue
+            latest_by_group[tag.ping_group_id] = RecentGroupPing(
+                ping_group_id=tag.ping_group_id,
+                group_name=group_name,
+                tagged_by_slack_user_id=tag.tagged_by_slack_user_id,
+                tagged_at=tag.tagged_at,
+            )
+        return list(latest_by_group.values())
 
 
 def list_mentions(

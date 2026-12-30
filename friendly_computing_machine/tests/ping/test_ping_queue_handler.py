@@ -283,6 +283,7 @@ def test_close_action_creator_closes(db):
 def test_tag_submit_passes_selected_group_ids(monkeypatch):
     publish = Mock()
     monkeypatch.setattr(queue_handlers, "publish_queue", publish)
+    monkeypatch.setattr(queue_handlers, "find_recent_group_pings", lambda *a, **k: [])
     ack, client = Mock(), Mock()
     view = {
         "private_metadata": json.dumps(
@@ -612,3 +613,138 @@ def test_reping_too_late_refused(db, monkeypatch):
     assert respond.call_args.kwargs["response_type"] == "ephemeral"
     assert "window" in respond.call_args.kwargs["text"].lower()
     client.chat_postMessage.assert_not_called()
+
+
+def test_tag_submit_pushes_confirmation_when_group_pinged_within_hour(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    with Session(db) as session:
+        group = PingGroup(
+            name="deadlocker", slack_team_id=TEAM, created_by_slack_user_id=CREATOR
+        )
+        session.add(group)
+        session.commit()
+        session.refresh(group)
+        group_id = group.id
+
+    client = _client()
+    publish_queue(
+        client,
+        TEAM,
+        CHANNEL,
+        CREATOR,
+        datetime.timedelta(minutes=10),
+        t0,
+        group_ids=(group_id,),
+    )
+
+    monkeypatch.setattr(
+        queue_handlers, "_now", lambda: t0 + datetime.timedelta(minutes=17)
+    )
+    published = []
+    monkeypatch.setattr(
+        queue_handlers, "publish_queue", lambda *a, **k: published.append((a, k))
+    )
+
+    ack = Mock()
+    view = {
+        "private_metadata": json.dumps(
+            {
+                "channel_id": CHANNEL,
+                "team_id": TEAM,
+                "duration_minutes": 15,
+                "capacity": None,
+            }
+        ),
+        "state": {
+            "values": {
+                queue_handlers.PING_QUEUE_TITLE_BLOCK: {"value": {"value": "DEADLOCK"}},
+                queue_handlers.PING_QUEUE_CAPACITY_BLOCK: {"value": {"value": "4"}},
+                queue_handlers.PING_QUEUE_GROUPS_BLOCK: {
+                    "value": {"selected_options": [{"value": str(group_id)}]}
+                },
+            }
+        },
+    }
+    queue_handlers.handle_queue_tag_submit(
+        ack, {"user": {"id": OTHER}, "team": {"id": TEAM}}, view, client
+    )
+    assert published == []
+    ack.assert_called_once()
+    assert ack.call_args.kwargs["response_action"] == "push"
+    confirm_view = ack.call_args.kwargs["view"]
+    assert confirm_view["callback_id"] == queue_handlers.PING_QUEUE_RECENT_CONFIRM_CALLBACK
+    text = _block_text(confirm_view["blocks"])
+    assert f"<@{CREATOR}> has already pinged *deadlocker* 17 minutes ago." in text
+
+    # Confirming publishes with the original form values and clears the modal stack.
+    ack_confirm = Mock()
+    queue_handlers.handle_queue_recent_confirm_submit(
+        ack_confirm,
+        {"user": {"id": OTHER}, "team": {"id": TEAM}},
+        confirm_view,
+        client,
+    )
+    ack_confirm.assert_called_once_with(response_action="clear")
+    assert len(published) == 1
+    args, kwargs = published[0]
+    assert args[1:5] == (TEAM, CHANNEL, OTHER, datetime.timedelta(minutes=15))
+    assert kwargs == {
+        "group_ids": (group_id,),
+        "title": "DEADLOCK",
+        "capacity": 4,
+    }
+
+
+def test_tag_submit_skips_confirmation_after_sixty_minutes(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    with Session(db) as session:
+        group = PingGroup(
+            name="deadlocker", slack_team_id=TEAM, created_by_slack_user_id=CREATOR
+        )
+        session.add(group)
+        session.commit()
+        session.refresh(group)
+        group_id = group.id
+
+    client = _client()
+    publish_queue(
+        client,
+        TEAM,
+        CHANNEL,
+        CREATOR,
+        datetime.timedelta(minutes=10),
+        t0,
+        group_ids=(group_id,),
+    )
+
+    monkeypatch.setattr(
+        queue_handlers, "_now", lambda: t0 + datetime.timedelta(minutes=61)
+    )
+    published = []
+    monkeypatch.setattr(
+        queue_handlers, "publish_queue", lambda *a, **k: published.append((a, k))
+    )
+
+    ack = Mock()
+    view = {
+        "private_metadata": json.dumps(
+            {
+                "channel_id": CHANNEL,
+                "team_id": TEAM,
+                "duration_minutes": 10,
+                "capacity": None,
+            }
+        ),
+        "state": {
+            "values": {
+                queue_handlers.PING_QUEUE_GROUPS_BLOCK: {
+                    "value": {"selected_options": [{"value": str(group_id)}]}
+                },
+            }
+        },
+    }
+    queue_handlers.handle_queue_tag_submit(
+        ack, {"user": {"id": OTHER}, "team": {"id": TEAM}}, view, client
+    )
+    ack.assert_called_once_with()
+    assert len(published) == 1

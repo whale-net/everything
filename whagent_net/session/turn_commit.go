@@ -66,13 +66,14 @@ func (s *Store) CommitTurn(ctx context.Context, params CommitTurnParams) (events
 	}
 
 	tag, err := tx.Exec(ctx, `
-		INSERT INTO turn_usage (session_id, turn, model, prompt_tokens, completion_tokens, cost_usd, cost_estimated, generation_id, agent_definition_id)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, sa.agent_definition_id
+		INSERT INTO turn_usage (session_id, turn, model, prompt_tokens, completion_tokens, cost_usd, cost_estimated, generation_id, agent_definition_id, web_search_requests, web_search_count_incomplete)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, sa.agent_definition_id, $9, $10
 		FROM session_agent sa
 		WHERE sa.session_id = $1 AND sa.valid_to IS NULL
 	`,
 		params.SessionID, params.Turn, params.Usage.Model, params.Usage.PromptTokens, params.Usage.CompletionTokens,
 		params.Usage.CostUSD, params.Usage.CostEstimated, params.Usage.GenerationID,
+		params.Usage.WebSearchRequests, params.Usage.WebSearchCountIncomplete,
 	)
 	if err != nil {
 		return events.Event{}, fmt.Errorf("record turn usage: %w", err)

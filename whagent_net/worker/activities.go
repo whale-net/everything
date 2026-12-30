@@ -370,6 +370,9 @@ type CommitTurnInput struct {
 	PriorCompletionTokens int64
 	PriorCostUSD          float64
 	PriorCostEstimated    bool
+	// Search counts of the earlier iterations, folded in like the above.
+	PriorWebSearchRequests        int64
+	PriorWebSearchCountIncomplete bool
 }
 
 // CommitTurnResult is processTurn's (workflow.go) per-turn result --
@@ -450,6 +453,8 @@ func (a *Activities) CommitTurn(ctx context.Context, in CommitTurnInput) (Commit
 		generationID = &genID
 	}
 
+	searches, searchesIncomplete := webSearchCount(in.Response.Usage, in.WebSearchMaxSearches)
+
 	// Fold in every earlier loop iteration's usage (CommitTurnInput's doc
 	// comment): a turn that never looped has all four Prior* fields at
 	// their zero value, so this is exactly this call's own cost/tokens,
@@ -466,6 +471,9 @@ func (a *Activities) CommitTurn(ctx context.Context, in CommitTurnInput) (Commit
 			CostUSD:          cost.Float64() + in.PriorCostUSD,
 			CostEstimated:    estimated || in.PriorCostEstimated,
 			GenerationID:     generationID,
+
+			WebSearchRequests:        searches + in.PriorWebSearchRequests,
+			WebSearchCountIncomplete: searchesIncomplete || in.PriorWebSearchCountIncomplete,
 		},
 	})
 	if err != nil {
@@ -504,6 +512,9 @@ type CommitToolLoopIterationResult struct {
 	CompletionTokens int64
 	CostUSD          float64
 	CostEstimated    bool
+
+	WebSearchRequests        int64
+	WebSearchCountIncomplete bool
 }
 
 // CommitToolLoopIteration is the inner tool-call loop's per-iteration
@@ -539,12 +550,25 @@ func (a *Activities) CommitToolLoopIteration(ctx context.Context, in CommitToolL
 		return CommitToolLoopIterationResult{}, fmt.Errorf("commit tool loop iteration: resolve cost: %w", err)
 	}
 
+	searches, searchesIncomplete := webSearchCount(in.Response.Usage, in.WebSearchMaxSearches)
 	return CommitToolLoopIterationResult{
+		WebSearchRequests:        searches,
+		WebSearchCountIncomplete: searchesIncomplete,
+
 		PromptTokens:     in.Response.Usage.PromptTokens,
 		CompletionTokens: in.Response.Usage.CompletionTokens,
 		CostUSD:          cost.Float64(),
 		CostEstimated:    estimated,
 	}, nil
+}
+
+// webSearchCount is one received response's reported search count; incomplete
+// when the call could search (searchLimit > 0) but reported none either way.
+func webSearchCount(usage llm.UsageReport, searchLimit int) (count int64, incomplete bool) {
+	if usage.WebSearchRequests != nil {
+		return *usage.WebSearchRequests, false
+	}
+	return 0, searchLimit > 0
 }
 
 // resolveCost is CommitTurn's (and, per model call, CommitToolLoopIteration's)

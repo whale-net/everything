@@ -537,6 +537,12 @@ query, not a separately-mutated counter — so a client reading usage never
 sees a figure that could diverge from what cap evaluation itself used to
 decide `capped`.
 
+Each `turn_usage` row also records `web_search_requests`, summed over the
+turn's model calls, and `web_search_count_incomplete`, set when a call made
+with search on reported no count; `GetSessionUsage` returns the sum and the
+OR. A turn that ends capped, failed or stopped without a final response
+writes no row, so its searches and cost appear in neither figure.
+
 `GetUsageReport` (`UsageStore.UsageReport`, `session/usage_report.go`) is the
 cross-session cost read: one SQL statement aggregating `turn_usage` by UTC
 calendar period (day/ISO week/month/all-time), agent and model in any

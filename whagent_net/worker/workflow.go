@@ -744,6 +744,8 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 			prior.CompletionTokens += loopResult.CompletionTokens
 			prior.CostUSD += loopResult.CostUSD
 			prior.CostEstimated = prior.CostEstimated || loopResult.CostEstimated
+			prior.WebSearchRequests += loopResult.WebSearchRequests
+			prior.WebSearchCountIncomplete = prior.WebSearchCountIncomplete || loopResult.WebSearchCountIncomplete
 			intermediateIndex++
 			modelCalls++
 
@@ -821,6 +823,9 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		PriorCostUSD:          prior.CostUSD,
 		PriorCostEstimated:    prior.CostEstimated,
 		WebSearchMaxSearches:  webSearchLimit(resolved.Definition),
+
+		PriorWebSearchRequests:        prior.WebSearchRequests,
+		PriorWebSearchCountIncomplete: prior.WebSearchCountIncomplete,
 	}
 	if err := workflow.ExecuteActivity(ctx, ActivityCommitTurn, commitIn).Get(ctx, &commitResult); err != nil {
 		if v == workflow.DefaultVersion {
