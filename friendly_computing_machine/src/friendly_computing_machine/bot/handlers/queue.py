@@ -32,6 +32,7 @@ from friendly_computing_machine.src.friendly_computing_machine.ping.queue_publis
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_render import (
     PING_QUEUE_CLOSE_ACTION,
     PING_QUEUE_JOIN_ACTION,
+    PING_QUEUE_JOIN_OPTION_ACTION,
     PING_QUEUE_LEAVE_ACTION,
     PING_QUEUE_REPING_ACTION,
     render_full_thread_message,
@@ -45,8 +46,14 @@ logger = logging.getLogger(__name__)
 QUEUE_COMMAND = "/queue"
 PING_QUEUE_TAG_CALLBACK = "ping_queue_tag_modal"
 PING_QUEUE_TITLE_BLOCK = "ping_queue_title"
+PING_QUEUE_DURATION_BLOCK = "ping_queue_duration"
 PING_QUEUE_CAPACITY_BLOCK = "ping_queue_capacity"
 PING_QUEUE_GROUPS_BLOCK = "ping_queue_groups"
+PING_QUEUE_JOIN_OPTION_CALLBACK = "ping_queue_join_option_modal"
+PING_QUEUE_ETA_MINUTES_BLOCK = "ping_queue_eta_minutes"
+PING_QUEUE_ETA_NOTE_BLOCK = "ping_queue_eta_note"
+MIN_ETA_MINUTES = 1
+MAX_ETA_MINUTES = 180
 _VALUE = "value"
 
 DEFAULT_DURATION_MINUTES = 10
@@ -55,9 +62,8 @@ MAX_DURATION_MINUTES = 120
 # Slack rejects a multi_static_select with more than 100 options.
 MAX_TAG_OPTIONS = 100
 USAGE = (
-    "Usage: /queue, /queue <N>m, /queue +<P>, or /queue +<P> <N>m, "
-    "for example /queue 30m or /queue +4 30m. "
-    "Duration is 1-120 minutes; the default is 10 minutes. "
+    "Usage: /queue or /queue +<P>, for example /queue or /queue +4. "
+    "Duration (1-120 minutes, default is 10 minutes) is set in the pop-up menu. "
     "Optional +<P> sets player capacity (positive integer)."
 )
 
@@ -106,18 +112,8 @@ def parse_queue_args(text) -> tuple[int, int | None] | None:
     tokens = (text or "").strip().split()
     if not tokens:
         return DEFAULT_DURATION_MINUTES, None
-    duration = None
     capacity = None
     for token in tokens:
-        dur_match = re.fullmatch(r"(\d+)m", token)
-        if dur_match is not None:
-            if duration is not None:
-                return None
-            minutes = int(dur_match.group(1))
-            if minutes not in range(MIN_DURATION_MINUTES, MAX_DURATION_MINUTES + 1):
-                return None
-            duration = minutes
-            continue
         cap_match = re.fullmatch(r"\+(\d+)", token)
         if cap_match is not None:
             if capacity is not None:
@@ -128,7 +124,7 @@ def parse_queue_args(text) -> tuple[int, int | None] | None:
             capacity = parsed_cap
             continue
         return None
-    return (duration if duration is not None else DEFAULT_DURATION_MINUTES), capacity
+    return DEFAULT_DURATION_MINUTES, capacity
 
 
 def parse_queue_duration_minutes(text):
@@ -143,7 +139,11 @@ def _plain(text):
 
 
 def build_queue_tag_modal(
-    groups, channel_id, team_id, duration_minutes, capacity=None
+    groups,
+    channel_id,
+    team_id,
+    duration_minutes=DEFAULT_DURATION_MINUTES,
+    capacity=None,
 ):
     capacity_element = {
         "type": "plain_text_input",
@@ -162,6 +162,18 @@ def build_queue_tag_modal(
                 "type": "plain_text_input",
                 "action_id": _VALUE,
                 "max_length": 80,
+            },
+        },
+        {
+            "type": "input",
+            "block_id": PING_QUEUE_DURATION_BLOCK,
+            "optional": True,
+            "label": _plain("Duration (minutes, 1-120)"),
+            "element": {
+                "type": "plain_text_input",
+                "action_id": _VALUE,
+                "initial_value": str(duration_minutes),
+                "placeholder": _plain(str(DEFAULT_DURATION_MINUTES)),
             },
         },
         {
@@ -270,11 +282,30 @@ def handle_queue_tag_submit(ack: Ack, body, view, client: SlackWebClientFCM):
     metadata = json.loads(view.get("private_metadata") or "{}")
     channel_id = metadata.get("channel_id")
     team_id = metadata.get("team_id") or body.get("team", {}).get("id")
-    minutes = int(metadata.get("duration_minutes", DEFAULT_DURATION_MINUTES))
     user_id = body["user"]["id"]
     values = view.get("state", {}).get("values", {})
     title_raw = values.get(PING_QUEUE_TITLE_BLOCK, {}).get(_VALUE, {}).get("value")
     title = title_raw.strip() if title_raw else None
+
+    errors = {}
+    if PING_QUEUE_DURATION_BLOCK in values:
+        dur_raw = values.get(PING_QUEUE_DURATION_BLOCK, {}).get(_VALUE, {}).get("value")
+        dur_stripped = (dur_raw or "").strip()
+        if not dur_stripped:
+            minutes = DEFAULT_DURATION_MINUTES
+        else:
+            dur_match = re.fullmatch(r"(\d+)", dur_stripped)
+            if dur_match is None or int(dur_match.group(1)) not in range(
+                MIN_DURATION_MINUTES, MAX_DURATION_MINUTES + 1
+            ):
+                errors[PING_QUEUE_DURATION_BLOCK] = (
+                    f"Enter a whole number from {MIN_DURATION_MINUTES} to "
+                    f"{MAX_DURATION_MINUTES}."
+                )
+            else:
+                minutes = int(dur_match.group(1))
+    else:
+        minutes = int(metadata.get("duration_minutes", DEFAULT_DURATION_MINUTES))
 
     if PING_QUEUE_CAPACITY_BLOCK in values:
         cap_raw = values.get(PING_QUEUE_CAPACITY_BLOCK, {}).get(_VALUE, {}).get("value")
@@ -284,19 +315,18 @@ def handle_queue_tag_submit(ack: Ack, body, view, client: SlackWebClientFCM):
         else:
             cap_match = re.fullmatch(r"\+?(\d+)", cap_stripped)
             if cap_match is None or int(cap_match.group(1)) < 1:
-                ack(
-                    response_action="errors",
-                    errors={
-                        PING_QUEUE_CAPACITY_BLOCK: (
-                            "Enter a positive whole number or leave blank."
-                        )
-                    },
+                errors[PING_QUEUE_CAPACITY_BLOCK] = (
+                    "Enter a positive whole number or leave blank."
                 )
-                return
-            capacity = int(cap_match.group(1))
+            else:
+                capacity = int(cap_match.group(1))
     else:
         meta_cap = metadata.get("capacity")
         capacity = int(meta_cap) if meta_cap is not None else None
+
+    if errors:
+        ack(response_action="errors", errors=errors)
+        return
 
     selected = (
         values.get(PING_QUEUE_GROUPS_BLOCK, {}).get(_VALUE, {}).get("selected_options")
@@ -350,6 +380,114 @@ def handle_queue_join(ack: Ack, body, client: SlackWebClientFCM, respond: Respon
         msg = _JOIN_ERROR_MESSAGES.get(outcome)
         if msg is not None:
             _respond_ephemeral(respond, msg)
+
+
+def build_join_option_modal(queue_id, team_id):
+    return {
+        "type": "modal",
+        "callback_id": PING_QUEUE_JOIN_OPTION_CALLBACK,
+        "private_metadata": json.dumps({"queue_id": queue_id, "team_id": team_id}),
+        "title": _plain("Join with option"),
+        "submit": _plain("Join queue"),
+        "close": _plain("Cancel"),
+        "blocks": [
+            {
+                "type": "input",
+                "block_id": PING_QUEUE_ETA_MINUTES_BLOCK,
+                "label": _plain(
+                    f"Minutes until ready ({MIN_ETA_MINUTES}-{MAX_ETA_MINUTES})"
+                ),
+                "element": {
+                    "type": "plain_text_input",
+                    "action_id": _VALUE,
+                    "placeholder": _plain("20"),
+                },
+            },
+            {
+                "type": "input",
+                "block_id": PING_QUEUE_ETA_NOTE_BLOCK,
+                "optional": True,
+                "label": _plain("Note / rationale (optional)"),
+                "element": {
+                    "type": "plain_text_input",
+                    "action_id": _VALUE,
+                    "max_length": 120,
+                    "placeholder": _plain("e.g. I will join but need 20 minutes"),
+                },
+            },
+        ],
+    }
+
+
+@app.action(PING_QUEUE_JOIN_OPTION_ACTION)
+def handle_queue_join_option(
+    ack: Ack, body, client: SlackWebClientFCM, respond: Respond = None
+):
+    ack()
+    queue_id = int(body["actions"][0]["value"])
+    team_id = _resolve_team_id(body, queue_id)
+    client.views_open(
+        trigger_id=body["trigger_id"],
+        view=build_join_option_modal(queue_id, team_id),
+    )
+
+
+@app.view(PING_QUEUE_JOIN_OPTION_CALLBACK)
+def handle_queue_join_option_submit(ack: Ack, body, view, client: SlackWebClientFCM):
+    metadata = json.loads(view.get("private_metadata") or "{}")
+    queue_id = int(metadata["queue_id"])
+    team_id = metadata.get("team_id") or body.get("team", {}).get("id")
+    user_id = body["user"]["id"]
+    values = view.get("state", {}).get("values", {})
+    minutes_raw = (
+        values.get(PING_QUEUE_ETA_MINUTES_BLOCK, {}).get(_VALUE, {}).get("value")
+    )
+    minutes_stripped = (minutes_raw or "").strip()
+    minutes_match = re.fullmatch(r"(\d+)", minutes_stripped)
+    if minutes_match is None or int(minutes_match.group(1)) not in range(
+        MIN_ETA_MINUTES, MAX_ETA_MINUTES + 1
+    ):
+        ack(
+            response_action="errors",
+            errors={
+                PING_QUEUE_ETA_MINUTES_BLOCK: (
+                    f"Enter a whole number from {MIN_ETA_MINUTES} to {MAX_ETA_MINUTES}."
+                )
+            },
+        )
+        return
+    minutes = int(minutes_match.group(1))
+    note_raw = values.get(PING_QUEUE_ETA_NOTE_BLOCK, {}).get(_VALUE, {}).get("value")
+    eta_note = note_raw.strip() if note_raw and note_raw.strip() else None
+    now = _now()
+    eta_at = now + datetime.timedelta(minutes=minutes)
+    with _queue_locks[queue_id]:
+        outcome, snapshot, just_filled = join_queue_atomic(
+            queue_id,
+            team_id,
+            user_id,
+            now,
+            eta_at=eta_at,
+            eta_note=eta_note,
+        )
+        if outcome != JoinOutcome.JOINED:
+            msg = _JOIN_ERROR_MESSAGES.get(outcome, "Could not join this queue.")
+            ack(
+                response_action="errors",
+                errors={PING_QUEUE_ETA_MINUTES_BLOCK: msg},
+            )
+            return
+        if snapshot is not None:
+            _refresh(client, snapshot)
+            if just_filled and snapshot.queue.slack_message_ts is not None:
+                client.chat_postMessage(
+                    channel=snapshot.queue.slack_channel_id,
+                    thread_ts=snapshot.queue.slack_message_ts,
+                    text=render_full_thread_message(snapshot),
+                )
+        else:
+            logger.warning("delayed join for unknown queue %s", queue_id)
+    ack()
 
 
 @app.action(PING_QUEUE_LEAVE_ACTION)

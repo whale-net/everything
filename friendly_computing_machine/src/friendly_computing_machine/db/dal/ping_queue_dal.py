@@ -187,6 +187,8 @@ def join_queue_atomic(
     user_id: str,
     now: datetime.datetime,
     session: Session | None = None,
+    eta_at: datetime.datetime | None = None,
+    eta_note: str | None = None,
 ) -> tuple[JoinOutcome, PingQueueSnapshot | None, bool]:
     with SessionManager(session) as owned:
         queue = _lock_queue(owned, queue_id)
@@ -233,6 +235,8 @@ def join_queue_atomic(
                 slack_team_id=team_id,
                 slack_user_id=user_id,
                 signed_up_at=now,
+                eta_at=eta_at,
+                eta_note=eta_note,
             )
         )
         just_filled = False
@@ -507,3 +511,47 @@ def list_open_queues(session: Session | None = None) -> list[PingQueue]:
         if session is None:
             owned.expunge_all()
         return queues
+
+
+def list_due_eta_signups(
+    now: datetime.datetime, session: Session | None = None
+) -> list[tuple[PingQueueSignup, PingQueue]]:
+    """Return active signups whose delayed-join ETA has arrived and not been pinged."""
+    with SessionManager(session) as owned:
+        rows = list(
+            owned.exec(
+                select(PingQueueSignup, PingQueue)
+                .join(PingQueue, PingQueue.id == PingQueueSignup.queue_id)
+                .where(
+                    PingQueueSignup.eta_at.is_not(None),
+                    PingQueueSignup.eta_pinged_at.is_(None),
+                    PingQueueSignup.withdrawn_at.is_(None),
+                    PingQueueSignup.eta_at <= now,
+                )
+                .order_by(PingQueueSignup.eta_at, PingQueueSignup.id)
+            ).all()
+        )
+        if session is None:
+            owned.expunge_all()
+        return rows
+
+
+def mark_eta_pinged(
+    signup_id: int, now: datetime.datetime, session: Session | None = None
+) -> bool:
+    """Atomically stamp `eta_pinged_at` once; return False if already pinged or gone."""
+    with SessionManager(session) as owned:
+        signup = owned.exec(
+            select(PingQueueSignup)
+            .where(PingQueueSignup.id == signup_id)
+            .with_for_update()
+        ).first()
+        if (
+            signup is None
+            or signup.withdrawn_at is not None
+            or signup.eta_pinged_at is not None
+        ):
+            return False
+        signup.eta_pinged_at = now
+        owned.commit()
+        return True

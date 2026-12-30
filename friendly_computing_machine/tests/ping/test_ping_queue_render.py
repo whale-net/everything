@@ -15,6 +15,7 @@ from friendly_computing_machine.src.friendly_computing_machine.models.ping impor
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_render import (
     PING_QUEUE_CLOSE_ACTION,
     PING_QUEUE_JOIN_ACTION,
+    PING_QUEUE_JOIN_OPTION_ACTION,
     PING_QUEUE_LEAVE_ACTION,
     PING_QUEUE_REPING_ACTION,
     render_full_thread_message,
@@ -245,6 +246,7 @@ def test_open_actions_have_join_primary_leave_and_close():
     buttons = _action_buttons(blocks)
     assert [b["action_id"] for b in buttons] == [
         PING_QUEUE_JOIN_ACTION,
+        PING_QUEUE_JOIN_OPTION_ACTION,
         PING_QUEUE_LEAVE_ACTION,
         PING_QUEUE_CLOSE_ACTION,
     ]

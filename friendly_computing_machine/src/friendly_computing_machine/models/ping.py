@@ -108,6 +108,14 @@ class PingQueueSignup(Base, table=True):
     withdrawn_at: datetime.datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
+    # optional delayed-join ETA and rationale from "Join with option"
+    eta_at: datetime.datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    eta_note: str | None = Field(default=None, nullable=True)
+    eta_pinged_at: datetime.datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
 
 class PingQueueTag(Base, table=True):
     """A ping group tagged on a queue, referenced by surrogate id."""

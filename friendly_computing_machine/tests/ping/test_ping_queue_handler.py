@@ -61,6 +61,7 @@ from friendly_computing_machine.src.friendly_computing_machine.ping.queue_publis
 )
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_render import (  # noqa: E402
     PING_QUEUE_JOIN_ACTION,
+    PING_QUEUE_JOIN_OPTION_ACTION,
     PING_QUEUE_REPING_ACTION,
 )
 
@@ -170,6 +171,12 @@ def test_queue_command_opens_tag_menu_then_posts_default_ten_minutes(db):
     assert _queue_rows(db) == []
     view = client.views_open.call_args.kwargs["view"]
     assert view["callback_id"] == queue_handlers.PING_QUEUE_TAG_CALLBACK
+    dur_block = next(
+        b
+        for b in view["blocks"]
+        if b.get("block_id") == queue_handlers.PING_QUEUE_DURATION_BLOCK
+    )
+    assert dur_block["element"]["initial_value"] == "10"
     metadata = json.loads(view["private_metadata"])
     assert metadata["duration_minutes"] == 10
     assert metadata["channel_id"] == CHANNEL
@@ -179,6 +186,7 @@ def test_queue_command_opens_tag_menu_then_posts_default_ten_minutes(db):
         "state": {
             "values": {
                 queue_handlers.PING_QUEUE_TITLE_BLOCK: {"value": {"value": "Raid night"}},
+                queue_handlers.PING_QUEUE_DURATION_BLOCK: {"value": {"value": ""}},
                 queue_handlers.PING_QUEUE_GROUPS_BLOCK: {
                     "value": {"selected_options": []}
                 },
@@ -202,8 +210,8 @@ def test_queue_command_opens_tag_menu_then_posts_default_ten_minutes(db):
     assert rows[0].close_at - rows[0].opened_at == datetime.timedelta(minutes=10)
 
 
-def test_queue_duration_bounds_refused(db):
-    for text in ("0m", "121m", "soon"):
+def test_queue_command_refuses_duration_and_invalid_args(db):
+    for text in ("30m", "0m", "121m", "+4 20m", "soon"):
         ack, respond, client = Mock(), Mock(), _client()
         queue_handlers.handle_queue_command(ack, respond, _command(text), client)
         ack.assert_called_once()
@@ -214,14 +222,57 @@ def test_queue_duration_bounds_refused(db):
     assert _queue_rows(db) == []
 
 
-def test_usage_reply_states_format_range_default():
+def test_modal_submit_sets_duration_and_rejects_invalid(monkeypatch):
+    publish = Mock()
+    monkeypatch.setattr(queue_handlers, "publish_queue", publish)
+
+    ack, client = Mock(), Mock()
+    valid_view = {
+        "private_metadata": json.dumps(
+            {"channel_id": CHANNEL, "team_id": TEAM, "duration_minutes": 10}
+        ),
+        "state": {
+            "values": {
+                queue_handlers.PING_QUEUE_DURATION_BLOCK: {"value": {"value": "30"}},
+            }
+        },
+    }
+    queue_handlers.handle_queue_tag_submit(
+        ack, {"user": {"id": CREATOR}, "team": {"id": TEAM}}, valid_view, client
+    )
+    ack.assert_called_once_with()
+    assert publish.call_args.args[4] == datetime.timedelta(minutes=30)
+
+    publish.reset_mock()
+    for bad in ("0", "121", "-5", "30m", "abc"):
+        ack, client = Mock(), Mock()
+        bad_view = {
+            "private_metadata": json.dumps(
+                {"channel_id": CHANNEL, "team_id": TEAM, "duration_minutes": 10}
+            ),
+            "state": {
+                "values": {
+                    queue_handlers.PING_QUEUE_DURATION_BLOCK: {"value": {"value": bad}},
+                }
+            },
+        }
+        queue_handlers.handle_queue_tag_submit(
+            ack, {"user": {"id": CREATOR}, "team": {"id": TEAM}}, bad_view, client
+        )
+        ack.assert_called_once()
+        assert ack.call_args.kwargs["response_action"] == "errors"
+        assert queue_handlers.PING_QUEUE_DURATION_BLOCK in ack.call_args.kwargs["errors"]
+    publish.assert_not_called()
+
+
+def test_usage_reply_states_modal_duration_range_default():
     ack, respond, client = Mock(), Mock(), _client()
     queue_handlers.handle_queue_command(ack, respond, _command("soon"), client)
     respond.assert_called_once()
     assert respond.call_args.kwargs["response_type"] == "ephemeral"
     text = respond.call_args.kwargs["text"]
     assert text == queue_handlers.USAGE
-    assert "/queue 30m" in text
+    assert "pop-up menu" in text
     assert "1-120 minutes" in text
     assert "default is 10 minutes" in text
 
@@ -311,13 +362,13 @@ def test_tag_submit_passes_selected_group_ids(monkeypatch):
     [
         ("", (10, None)),
         ("   ", (10, None)),
-        ("30m", (30, None)),
-        ("1m", (1, None)),
-        ("120m", (120, None)),
         ("+4", (10, 4)),
         ("+1", (10, 1)),
-        ("+4 30m", (30, 4)),
-        ("30m +4", (30, 4)),
+        ("30m", None),
+        ("1m", None),
+        ("120m", None),
+        ("+4 30m", None),
+        ("30m +4", None),
         ("0m", None),
         ("121m", None),
         ("+0", None),
@@ -334,26 +385,32 @@ def test_parse_queue_args(text, expected):
 
 
 def test_parse_queue_duration_minutes_wrapper():
-    assert queue_handlers.parse_queue_duration_minutes("+4 25m") == 25
     assert queue_handlers.parse_queue_duration_minutes("+4") == 10
+    assert queue_handlers.parse_queue_duration_minutes("+4 25m") is None
     assert queue_handlers.parse_queue_duration_minutes("+0") is None
 
 
 def test_usage_documents_capacity_option():
     text = queue_handlers.USAGE
     assert "+<P>" in text
-    assert "/queue +4 30m" in text
+    assert "/queue +4" in text
 
 
-def test_queue_command_prefills_capacity_and_submit_persists_it(db):
+def test_queue_command_prefills_capacity_and_submit_persists_duration_and_capacity(db):
     ack, respond, client = Mock(), Mock(), _client()
-    queue_handlers.handle_queue_command(ack, respond, _command("+4 20m"), client)
+    queue_handlers.handle_queue_command(ack, respond, _command("+4"), client)
 
     ack.assert_called_once()
     view = client.views_open.call_args.kwargs["view"]
     metadata = json.loads(view["private_metadata"])
-    assert metadata["duration_minutes"] == 20
+    assert metadata["duration_minutes"] == 10
     assert metadata["capacity"] == 4
+    dur_block = next(
+        b
+        for b in view["blocks"]
+        if b.get("block_id") == queue_handlers.PING_QUEUE_DURATION_BLOCK
+    )
+    assert dur_block["element"]["initial_value"] == "10"
     cap_block = next(
         b for b in view["blocks"] if b.get("block_id") == queue_handlers.PING_QUEUE_CAPACITY_BLOCK
     )
@@ -364,6 +421,7 @@ def test_queue_command_prefills_capacity_and_submit_persists_it(db):
         "state": {
             "values": {
                 queue_handlers.PING_QUEUE_TITLE_BLOCK: {"value": {"value": "Comp"}},
+                queue_handlers.PING_QUEUE_DURATION_BLOCK: {"value": {"value": "20"}},
                 queue_handlers.PING_QUEUE_CAPACITY_BLOCK: {"value": {"value": "3"}},
                 queue_handlers.PING_QUEUE_GROUPS_BLOCK: {"value": {"selected_options": []}},
             }
@@ -612,3 +670,90 @@ def test_reping_too_late_refused(db, monkeypatch):
     assert respond.call_args.kwargs["response_type"] == "ephemeral"
     assert "window" in respond.call_args.kwargs["text"].lower()
     client.chat_postMessage.assert_not_called()
+
+
+def test_join_with_option_button_opens_modal_and_saves_eta(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=None, now=t0)
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0)
+
+    # Open queue message includes Join with option button.
+    client_open = _client()
+    queue_handlers._refresh(client_open, queue_handlers.get_queue_snapshot(queue.id))
+    assert PING_QUEUE_JOIN_OPTION_ACTION in _action_ids(
+        client_open.chat_update.call_args.kwargs["blocks"]
+    )
+
+    # Pressing Join with option opens modal.
+    ack, client = Mock(), _client()
+    body = {
+        "user": {"id": OTHER},
+        "team": {"id": TEAM},
+        "trigger_id": "TRIG_1",
+        "actions": [{"value": str(queue.id)}],
+    }
+    queue_handlers.handle_queue_join_option(ack, body, client)
+    ack.assert_called_once()
+    view = client.views_open.call_args.kwargs["view"]
+    assert view["callback_id"] == queue_handlers.PING_QUEUE_JOIN_OPTION_CALLBACK
+
+    # Submitting valid ETA records signup and renders ETA + rationale in roster.
+    submit_view = {
+        "private_metadata": view["private_metadata"],
+        "state": {
+            "values": {
+                queue_handlers.PING_QUEUE_ETA_MINUTES_BLOCK: {"value": {"value": "20"}},
+                queue_handlers.PING_QUEUE_ETA_NOTE_BLOCK: {
+                    "value": {"value": "Finishing dinner"}
+                },
+            }
+        },
+    }
+    ack2 = Mock()
+    queue_handlers.handle_queue_join_option_submit(
+        ack2, {"user": {"id": OTHER}, "team": {"id": TEAM}}, submit_view, client
+    )
+    ack2.assert_called_once_with()
+    client.chat_update.assert_called_once()
+    roster_text = _block_text(client.chat_update.call_args.kwargs["blocks"])
+    assert "needs 20m" in roster_text
+    assert "Finishing dinner" in roster_text
+
+    with Session(db) as session:
+        signup = session.exec(select(PingQueueSignup)).one()
+        assert signup.slack_user_id == OTHER
+        assert signup.eta_at.replace(tzinfo=datetime.UTC) == t0 + datetime.timedelta(
+            minutes=20
+        )
+        assert signup.eta_note == "Finishing dinner"
+        assert signup.eta_pinged_at is None
+
+
+def test_join_with_option_rejects_invalid_minutes(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=None, now=t0)
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0)
+
+    for bad in ("", "0", "181", "-5", "20m", "soon"):
+        ack, client = Mock(), Mock()
+        view = {
+            "private_metadata": json.dumps({"queue_id": queue.id, "team_id": TEAM}),
+            "state": {
+                "values": {
+                    queue_handlers.PING_QUEUE_ETA_MINUTES_BLOCK: {
+                        "value": {"value": bad}
+                    },
+                }
+            },
+        }
+        queue_handlers.handle_queue_join_option_submit(
+            ack, {"user": {"id": OTHER}, "team": {"id": TEAM}}, view, client
+        )
+        ack.assert_called_once()
+        assert ack.call_args.kwargs["response_action"] == "errors"
+        assert (
+            queue_handlers.PING_QUEUE_ETA_MINUTES_BLOCK
+            in ack.call_args.kwargs["errors"]
+        )
+        client.chat_update.assert_not_called()
+    assert _signup_count(db) == 0
