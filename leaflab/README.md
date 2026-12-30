@@ -29,10 +29,11 @@ bazel run //leaflab/sensorboard:flash -- /dev/ttyUSB0
 # Monitor serial output
 bazel run //leaflab/sensorboard:serial
 
-# Provision Wi-Fi + MQTT credentials (first time)
+# Provision Wi-Fi + enrolment code (first time)
+# --api-host and mqtt_host/mqtt_port/mqtt_tls are optional overrides; prod builds
+# default to prod endpoints when omitted.
 bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 \
-  wifi_ssid=MySSID wifi_pass=MyPass \
-  mqtt_host=192.168.1.42 mqtt_port=1883
+  --wifi-ssid MySSID --wifi-pass MyPass --enrol-code ABC123
 ```
 
 See [`sensorboard/README.md`](sensorboard/README.md) for full build, flash, and extension instructions.
