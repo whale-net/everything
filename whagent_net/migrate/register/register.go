@@ -5,6 +5,7 @@ package register
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -80,6 +81,10 @@ func Run(ctx context.Context, q session.Querier, modelDefs []config.ModelDefinit
 		}
 
 		ok, err := session.RegisterAgentDefinition(ctx, q, def)
+		if errors.Is(err, session.ErrModelDefinitionRetired) {
+			logger.Warn("skipped agent definition referencing a retired model definition", "agent_id", a.AgentID, "model_definition", a.ModelDefinition)
+			continue
+		}
 		if err != nil {
 			return created, fmt.Errorf("agent %q: %w", a.AgentID, err)
 		}

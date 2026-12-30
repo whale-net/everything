@@ -164,7 +164,8 @@ type AgentDefinitionStore interface {
 	// Supersede atomically closes agentID's current row and opens newDef as
 	// the new current row, in one transaction with one shared timestamp.
 	// Returns ErrAgentNotFound when agentID is unknown or retired and
-	// ErrSupersedeConflict when a concurrent supersede won the race.
+	// ErrSupersedeConflict when a concurrent supersede won the race. Supersede
+	// and Create return ErrModelDefinitionRetired for a retired model.
 	Supersede(ctx context.Context, agentID string, newDef *AgentDefinition) (*AgentDefinition, error)
 	// Create inserts def as a new agent's first row. Returns ErrAgentExists
 	// when any row, current or closed, holds def.AgentID.
@@ -431,18 +432,37 @@ func RegisterAgentDefinition(ctx context.Context, q Querier, def *AgentDefinitio
 	}
 	maxSearches := webSearchMaxSearchesOrDefault(def.WebSearchMaxSearches)
 
+	// The share lock holds off a concurrent model retire until this commits.
 	err = q.QueryRow(ctx, `
+		WITH md AS (
+			SELECT retired_at FROM model_definition WHERE id = $4::uuid FOR SHARE
+		)
 		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches)
 		SELECT $1::text, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
 		WHERE NOT EXISTS (SELECT 1 FROM agent_definition WHERE agent_id = $1::text)
+			AND NOT EXISTS (SELECT 1 FROM md WHERE retired_at IS NOT NULL)
 		ON CONFLICT (agent_id) WHERE valid_to IS NULL DO NOTHING
 		RETURNING id, created_at, valid_from
 	`, def.AgentID, def.Scope, def.Model, def.ModelDefinitionID, toolSet, def.MaxTurns, def.MaxCostUSD, def.MaxToolIterations, def.RequiredRole, string(toolLoadingMode), def.SystemPrompt, def.IdleTimeoutSeconds, def.WebSearch, maxSearches).Scan(&def.ID, &def.CreatedAt, &def.ValidFrom)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return false, fmt.Errorf("register agent definition: %w", err)
+		}
+		if def.ModelDefinitionID == nil {
 			return false, nil
 		}
-		return false, fmt.Errorf("register agent definition: %w", err)
+		// Nothing inserted: tell a taken agent_id from a retired model.
+		var retired bool
+		if err := q.QueryRow(ctx, `
+			SELECT NOT EXISTS (SELECT 1 FROM agent_definition WHERE agent_id = $1)
+				AND EXISTS (SELECT 1 FROM model_definition WHERE id = $2 AND retired_at IS NOT NULL)
+		`, def.AgentID, def.ModelDefinitionID).Scan(&retired); err != nil {
+			return false, fmt.Errorf("check model definition retired: %w", err)
+		}
+		if retired {
+			return false, ErrModelDefinitionRetired
+		}
+		return false, nil
 	}
 	def.ToolLoadingMode = toolLoadingMode
 	def.WebSearchMaxSearches = maxSearches
@@ -529,6 +549,17 @@ func (s agentDefinitionStore) Supersede(ctx context.Context, agentID string, new
 	}
 	if err != nil {
 		return nil, fmt.Errorf("lock current agent definition: %w", err)
+	}
+
+	if newDef.ModelDefinitionID != nil {
+		var retiredAt *time.Time
+		err := tx.QueryRow(ctx, `SELECT retired_at FROM model_definition WHERE id = $1 FOR SHARE`, newDef.ModelDefinitionID).Scan(&retiredAt)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("lock model definition: %w", err)
+		}
+		if retiredAt != nil {
+			return nil, ErrModelDefinitionRetired
+		}
 	}
 
 	var now time.Time
