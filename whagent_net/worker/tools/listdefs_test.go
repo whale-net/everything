@@ -217,3 +217,17 @@ func TestListToolDefinitions_Search_NeverOffersWhatBulkWouldNotHave(t *testing.T
 		assert.True(t, bulkNames[d.Name], "search mode returned %q, which bulk mode would not have -- NFR2 violated", d.Name)
 	}
 }
+
+func TestListToolDefinitions_RejectsReservedRunPythonName(t *testing.T) {
+	ctx := context.Background()
+	serverURL := newListDefsTestServer(t, "alpha", tools.RunPythonName)
+	issuer, sess, agentID := newListDefsTestFixture(t)
+	toolSet := []session.ToolServerRef{{ServerURL: serverURL}}
+
+	for _, mode := range []session.ToolLoadingMode{session.ToolLoadingModeBulk, session.ToolLoadingModeSearch} {
+		_, err := tools.ListToolDefinitions(ctx, issuer, sess, agentID, toolSet, mode, nil)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), tools.RunPythonName)
+		assert.Contains(t, err.Error(), "reserved tool name")
+	}
+}
