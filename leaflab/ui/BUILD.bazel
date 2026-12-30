@@ -66,6 +66,7 @@ go_test(
     size = "small",
     srcs = [
         "dashboards_test.go",
+        "grant_unavailable_test.go",
         "handlers_admin_test.go",
         "handlers_agent_credentials_test.go",
         "handlers_apitokens_test.go",
@@ -124,6 +125,7 @@ go_test(
     size = "large",
     timeout = "long",
     srcs = [
+        "grant_client_integration_test.go",
         "handlers_apitokens_integration_test.go",
         "handlers_auth_integration_test.go",
         "handlers_change_access_integration_test.go",
@@ -144,6 +146,7 @@ go_test(
         "//leaflab/migrate/schema",
         "//libs/go/auth",
         "//libs/go/dbtest",
+        "//libs/go/grpcauth/grantflow",
         "//libs/go/htmxauth",
         "//libs/go/migrate",
         "@com_github_google_uuid//:uuid",
@@ -151,6 +154,7 @@ go_test(
         "@com_github_jackc_pgx_v5//stdlib",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//:grpc",
     ],
 )
 
