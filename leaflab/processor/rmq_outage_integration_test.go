@@ -200,7 +200,7 @@ func TestDatabaseOutageLongerThanAttemptBoundLosesNoMessage(t *testing.T) {
 	}
 	manifest := func(id string) *firmwarepb.DeviceManifest {
 		return &firmwarepb.DeviceManifest{Sensors: []*firmwarepb.SensorDescriptor{
-			{Name: id + "-light", Type: firmwarepb.SensorType_SENSOR_TYPE_LIGHT, Unit: "lux"},
+			{Name: id + "-light", Type: firmwarepb.SensorType_SENSOR_TYPE_ILLUMINANCE, Unit: "lx"},
 		}}
 	}
 
