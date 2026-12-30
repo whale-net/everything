@@ -50,36 +50,41 @@ print("  Temporal:  {} (Web UI {})".format(temporal_info['grpc_target'], tempora
 # Application Configuration
 # ===========================
 
-# Get watch paths for all FCM apps
-watch_paths = get_watch_paths('friendly_computing_machine')
+# Get watch paths for all FCM apps (Python-only domain)
+watch_paths = get_watch_paths('friendly_computing_machine', language='python')
 
 # Define all FCM apps with their metadata
 # This structure mirrors the release_app() definitions in BUILD.bazel
+# All 5 FCM services run the same fcm_cli binary and differ only in Helm args,
+# so share one Bazel build + Docker load in Tilt instead of running 5 identical ones.
+_FCM_BAZEL_TARGET = '//friendly_computing_machine:bot_image_load'
+_FCM_IMAGE_NAME = 'friendly-computing-machine-bot'
+
 APPS = {
     'bot': {
         'enabled_env': 'FCM_ENABLE_BOT',
-        'bazel_target': '//friendly_computing_machine:bot_image_load',
-        'image_name': 'friendly-computing-machine-bot',
+        'bazel_target': _FCM_BAZEL_TARGET,
+        'image_name': _FCM_IMAGE_NAME,
     },
     'taskpool': {
         'enabled_env': 'FCM_ENABLE_TASKPOOL',
-        'bazel_target': '//friendly_computing_machine:taskpool_image_load',
-        'image_name': 'friendly-computing-machine-taskpool',
+        'bazel_target': _FCM_BAZEL_TARGET,
+        'image_name': _FCM_IMAGE_NAME,
     },
     'worker': {
         'enabled_env': 'FCM_ENABLE_WORKER',
-        'bazel_target': '//friendly_computing_machine:worker_image_load',
-        'image_name': 'friendly-computing-machine-worker',
+        'bazel_target': _FCM_BAZEL_TARGET,
+        'image_name': _FCM_IMAGE_NAME,
     },
     'web': {
         'enabled_env': 'FCM_ENABLE_WEB',
-        'bazel_target': '//friendly_computing_machine:web_image_load',
-        'image_name': 'friendly-computing-machine-web',
+        'bazel_target': _FCM_BAZEL_TARGET,
+        'image_name': _FCM_IMAGE_NAME,
     },
     'migration': {
         'enabled_env': 'FCM_ENABLE_MIGRATION',
-        'bazel_target': '//friendly_computing_machine:migration_image_load',
-        'image_name': 'friendly-computing-machine-migration',
+        'bazel_target': _FCM_BAZEL_TARGET,
+        'image_name': _FCM_IMAGE_NAME,
     },
 }
 

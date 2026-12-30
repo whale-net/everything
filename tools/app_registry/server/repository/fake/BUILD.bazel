@@ -4,6 +4,7 @@ go_library(
     name = "fake",
     srcs = [
         "app_build_log.go",
+        "archive.go",
         "blob.go",
         "binary_platform.go",
         "fake.go",
@@ -27,6 +28,7 @@ go_library(
 go_test(
     name = "fake_test",
     srcs = [
+        "archive_test.go",
         "firmware_promotion_test.go",
         "firmware_provenance_test.go",
         "promotion_details_test.go",

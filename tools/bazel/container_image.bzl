@@ -80,6 +80,7 @@ This is the idiomatic Bazel way to build multiplatform images.
 
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_image_index", "oci_load", "oci_push")
 load("@rules_pkg//:pkg.bzl", "pkg_tar")
+load("//tools/bazel:python_layers.bzl", "py_app_layer", "py_deps_layer")
 
 def _get_binary_name(binary):
     """Extract binary name from label."""
@@ -167,174 +168,40 @@ def container_image(
         fail("language parameter is required for container_image")
     
     # For Python apps, create optimized layers
+    binary_name = _get_binary_name(binary)
+    binary_path = _get_binary_path(binary)
+
     if language == "python":
-        # First, create full runfiles tar to extract from (for deps and app code)
-        pkg_tar(
-            name = name + "_full_runfiles",
-            srcs = [binary],
-            package_dir = "/app",
-            include_runfiles = True,
-            strip_prefix = ".",
-            portable_mtime = True,  # Use fixed timestamp for reproducible builds
-            tags = ["manual"],
-        )
-        
-        # Use stripped Python from python-build-standalone for production containers
-        # This gives us ~20MB binary instead of ~108MB debug binary from rules_python  
-        native.genrule(
-            name = name + "_python_layer",
-            srcs = select({
-                "@platforms//cpu:x86_64": ["@python_stripped_x86_64//:python"],
-                "@platforms//cpu:arm64": ["@python_stripped_arm64//:python"],
-            }),
-            outs = [name + "_python_layer.tar"],
-            cmd = """
-                set -e
-                trap 'rm -rf python_layer' EXIT
-                
-                # Get the Python directory from srcs
-                PYTHON_DIR=$(SRCS)
-                
-                # Detect architecture from path (check both target name and actual arch)
-                if [[ "$$PYTHON_DIR" == *"x86_64"* ]] || [[ "$$PYTHON_DIR" == *"amd64"* ]]; then
-                    ARCH="x86_64-unknown-linux-gnu"
-                elif [[ "$$PYTHON_DIR" == *"arm64"* ]] || [[ "$$PYTHON_DIR" == *"aarch64"* ]]; then
-                    ARCH="aarch64-unknown-linux-gnu"
-                else
-                    echo "Error: Unsupported architecture in PYTHON_DIR: $$PYTHON_DIR" >&2
-                    exit 1
-                fi
-                
-                # Create universal Python location: /opt/python3.13/<arch>/
-                mkdir -p python_layer/opt/python3.13/$$ARCH
-                
-                # Copy Python to universal location
-                cp -r "$$PYTHON_DIR"/* python_layer/opt/python3.13/$$ARCH/
-                
-                # Verify Python was copied
-                if [ ! -f python_layer/opt/python3.13/$$ARCH/bin/python3.13 ]; then
-                    echo "Error: Python binary not found"
-                    echo "PYTHON_DIR=$$PYTHON_DIR"
-                    ls -la "$$PYTHON_DIR" || true
-                    exit 1
-                fi
-                
-                # Create final tar with fixed timestamp for reproducibility
-                tar --mtime='@0' -cf $@ -C python_layer .
-                """,
-            tags = ["manual"],
-        )
-        
-        # Extract and layer third-party dependencies
-        native.genrule(
+        # Split runfiles directly from Bazel providers into independent deps and
+        # app tar layers, sharing a single stripped Python interpreter layer
+        # across all Python apps. Editing app code does not invalidate deps_layer.
+        py_deps_layer(
             name = name + "_deps_layer",
-            srcs = [":" + name + "_full_runfiles"],
-            outs = [name + "_deps_layer.tar"],
-            cmd = """
-                set -e
-                trap 'rm -rf layer_tmp deps_layer deps_tmp.tar' EXIT
-                
-                # Extract full runfiles
-                mkdir -p layer_tmp
-                tar -xf $(location :{name}_full_runfiles) -C layer_tmp
-                
-                # Find and archive deps - handle empty case gracefully
-                cd layer_tmp
-                DEPS_PATHS=$$(find app -path "*/rules_pycross++lock_repos+pypi*" || true)
-                if [ -n "$$DEPS_PATHS" ]; then
-                    echo "$$DEPS_PATHS" | tar --mtime='@0' -cf ../deps_tmp.tar -T -
-                else
-                    # No dependencies - create empty tar
-                    tar --mtime='@0' -cf ../deps_tmp.tar -T /dev/null
-                fi
-                cd ..
-                
-                # Extract to temp directory
-                mkdir -p deps_layer
-                if [ -s deps_tmp.tar ]; then
-                    tar -xf deps_tmp.tar -C deps_layer
-                fi
-                
-                # Create final tar with fixed timestamp for reproducibility
-                tar --mtime='@0' -cf $@ -C deps_layer .
-                """.format(name = name),
+            binary = binary,
+            binary_path = binary_path,
             tags = ["manual"],
         )
-        
-        # Extract app code and create symlink to universal Python location
-        native.genrule(
+
+        py_app_layer(
             name = name + "_app_layer",
-            srcs = [":" + name + "_full_runfiles"],
-            outs = [name + "_app_layer.tar"],
-            cmd = """
-                set -e
-                trap 'rm -rf layer_tmp app_layer app_tmp.tar' EXIT
-                
-                # Extract full runfiles
-                mkdir -p layer_tmp
-                tar -xf $(location :{name}_full_runfiles) -C layer_tmp
-                
-                # Find Python interpreter directory to determine architecture
-                cd layer_tmp
-                PYTHON_DIR=$$(find app -path "*/rules_python++python+python_3_*" -type d -print -quit)
-                
-                if [ -z "$$PYTHON_DIR" ]; then
-                    echo "Error: Python directory not found"
-                    exit 1
-                fi
-                
-                # Extract architecture from path
-                ARCH=$$(basename "$$PYTHON_DIR" | sed 's/.*python_3_13_//')
-                
-                if [ -z "$$ARCH" ] || [ "$$ARCH" = "$$(basename "$$PYTHON_DIR")" ]; then
-                    echo "Error: Failed to extract architecture from $$PYTHON_DIR"
-                    exit 1
-                fi
-                
-                # Find and archive app code
-                {{
-                    # App code from _main workspace
-                    find app -path "*/_main" 2>/dev/null || true
-                    # MANIFEST files for TreeArtifact resolution
-                    find app -name "MANIFEST" 2>/dev/null || true
-                    # Binary wrapper scripts (py_binary stub scripts)
-                    find app -type f -not -path "*/runfiles/*" -not -path "*/rules_python*" -not -path "*/rules_pycross*" 2>/dev/null || true
-                    # Binary symlinks
-                    find app -type l -not -path "*/runfiles/*" 2>/dev/null || true
-                }} | tar --mtime='@0' -cf ../app_tmp.tar -T -
-                cd ..
-                
-                # Extract to create final layer
-                mkdir -p app_layer
-                if [ -f app_tmp.tar ] && [ -s app_tmp.tar ]; then
-                    tar -xf app_tmp.tar -C app_layer
-                fi
-                
-                # Create symlink from expected Python location to universal location
-                # Expected: /app/{{binary}}.runfiles/rules_python++python+python_3_13_{{arch}}
-                # Target: /opt/python3.13/{{arch}}
-                EXPECTED_DIR="app_layer/$${{PYTHON_DIR}}"
-                mkdir -p "$$(dirname "$$EXPECTED_DIR")"
-                ln -sf /opt/python3.13/$$ARCH "$$EXPECTED_DIR"
-                
-                # Create final tar with app code, symlink, and fixed timestamp for reproducibility
-                tar --mtime='@0' -cf $@ -C app_layer .
-                """.format(name = name),
+            binary = binary,
+            binary_path = binary_path,
+            python_version = python_version,
             tags = ["manual"],
         )
-        
-        # Build list of base layers (CA certs + Python)
+
+        # Build list of base layers (CA certs + shared Python + deps)
         base_layers = [
             "//tools/cacerts:cacerts",
-            ":" + name + "_python_layer",
+            "//tools/bazel:python_layer",
             ":" + name + "_deps_layer",
         ]
-        
-        # Add additional layers (e.g., steamcmd, tools) before dependencies
+
+        # Add additional layers (e.g., steamcmd, tools)
         if additional_tars:
             base_layers = base_layers + additional_tars
-        
-        # Then add dependencies and app code layers
+
+        # App code layer on top so frequent edits only touch the top layer
         layer_targets = base_layers + [
             ":" + name + "_app_layer",
         ]
@@ -357,8 +224,6 @@ def container_image(
         layer_targets = layer_targets + [":" + name + "_layer"]
 
     
-    binary_name = _get_binary_name(binary)
-    binary_path = _get_binary_path(binary)
     image_env = env or {}
     
     # Add SSL_CERT_FILE environment variable for Python's SSL module
@@ -369,20 +234,9 @@ def container_image(
     # Determine entrypoint based on language
     if not entrypoint:
         if language == "python":
-            # Python interpreter is accessed via symlink from app runfiles to universal location
-            # Symlink: /app/{binary}.runfiles/rules_python++python+python_{version}_{arch}
-            # Target: /opt/python3.13/{arch}/
-            # Use glob pattern to match the architecture-specific path
-            entrypoint = [
-                "/bin/sh",
-                "-c",
-                # Execute Python from the symlinked path (which points to universal location)
-                'exec /app/{binary_path}.runfiles/rules_python++python+python_{version}_*/bin/python3 /app/$0 "$@"'.format(
-                    binary_path = binary_path,
-                    version = python_version.replace(".", "_"),
-                ),
-                binary_path,
-            ]
+            # With bootstrap_impl=script, the Bazel py_binary wrapper is a bash
+            # launcher that invokes the symlinked stripped Python directly once.
+            entrypoint = ["/app/" + binary_path]
         else:
             # Go binaries are packaged by Bazel in a directory with underscore suffix
             # Bazel's pkg_tar places the binary at /app/{binary_name}_/{binary_name}

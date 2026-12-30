@@ -13,10 +13,20 @@ def test_cli_main_imports():
     own entry point (__init__.py's main()) performs at startup.
     """
     from friendly_computing_machine.src.friendly_computing_machine.cli.main import (
+        _LAZY_SUBCOMMANDS,
         app,
     )
 
     assert isinstance(app, typer.Typer)
+
+    # Also resolve every lazy subcommand in the same process so any namespace
+    # collision across subcommands (e.g. whagent protobuf vs OTLP exporter) is
+    # still caught here.
+    click_app = typer.main.get_command(app)
+    with click_app.make_context("fcm", [], resilient_parsing=True) as ctx:
+        for name in _LAZY_SUBCOMMANDS:
+            cmd = click_app.get_command(ctx, name)
+            assert cmd is not None, f"subcommand {name!r} failed to load"
 
 
 def test_brain_trigger_idea_generate_starts_a_run(monkeypatch, capsys):

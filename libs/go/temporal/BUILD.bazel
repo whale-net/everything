@@ -3,8 +3,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "temporal",
     srcs = [
+        "active_run.go",
         "client.go",
         "config.go",
+        "fanout.go",
         "logger.go",
         "schedule.go",
         "worker.go",
@@ -13,12 +15,15 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//libs/go/logging",
+        "@io_temporal_go_api//enums/v1:enums",
         "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
         "@io_temporal_go_sdk//client",
         "@io_temporal_go_sdk//interceptor",
         "@io_temporal_go_sdk//log",
         "@io_temporal_go_sdk//temporal",
         "@io_temporal_go_sdk//worker",
+        "@io_temporal_go_sdk//workflow",
         "@io_temporal_go_sdk_contrib_opentelemetry//:opentelemetry",
     ],
 )
@@ -26,7 +31,9 @@ go_library(
 go_test(
     name = "temporal_test",
     srcs = [
+        "active_run_test.go",
         "config_test.go",
+        "fanout_test.go",
         "logger_test.go",
         "schedule_test.go",
     ],
@@ -34,10 +41,16 @@ go_test(
     deps = [
         "//libs/go/logging",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//mock",
         "@com_github_stretchr_testify//require",
+        "@io_temporal_go_api//common/v1:common",
         "@io_temporal_go_api//enums/v1:enums",
         "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
         "@io_temporal_go_sdk//client",
         "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
     ],
 )

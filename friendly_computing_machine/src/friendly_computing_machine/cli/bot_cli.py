@@ -16,24 +16,7 @@ from libs.python.cli.params import (
     WhagentClientSecret,
 )
 from libs.python.cli.providers.app_env import app_env_params
-from libs.python.cli.providers.postgres import (
-    DatabaseContext,
-    PostgresUrl,
-    create_postgres_context,
-)
-from libs.python.cli.providers.slack import SlackContext, create_slack_context
-from friendly_computing_machine.src.friendly_computing_machine.gemini.client import (
-    init_gemini_client,
-)
-from friendly_computing_machine.src.friendly_computing_machine.whagent.client import (
-    init_whagent_client,
-)
-from friendly_computing_machine.src.friendly_computing_machine.temporal.util import (
-    init_temporal,
-)
-from friendly_computing_machine.src.friendly_computing_machine.db.util import (
-    should_run_migration,
-)
+from libs.python.cli.providers.postgres import PostgresUrl
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +44,17 @@ def callback(
     app_env = ctx.obj.get('app_env')
     
     # Create Slack context with FCM initialization
+    from libs.python.cli.providers.slack import create_slack_context
     from friendly_computing_machine.src.friendly_computing_machine.bot.app import init_web_client
+    from friendly_computing_machine.src.friendly_computing_machine.gemini.client import (
+        init_gemini_client,
+    )
+    from friendly_computing_machine.src.friendly_computing_machine.temporal.util import (
+        init_temporal,
+    )
+    from friendly_computing_machine.src.friendly_computing_machine.whagent.client import (
+        init_whagent_client,
+    )
     
     slack_ctx = create_slack_context(
         bot_token=slack_config['bot_token'],
@@ -100,7 +93,11 @@ def cli_run_taskpool(
     skip_migration_check: bool = False,
 ):
     # Create database context with FCM initialization
-    from friendly_computing_machine.src.friendly_computing_machine.db.util import init_engine
+    from libs.python.cli.providers.postgres import create_postgres_context
+    from friendly_computing_machine.src.friendly_computing_machine.db.util import (
+        init_engine,
+        should_run_migration,
+    )
     
     db_ctx = create_postgres_context(
         database_url=database_url,
@@ -139,6 +136,7 @@ def cli_run_slack_socket_app(
     # Gemini API is already configured in callback
     
     # Create database context with FCM initialization
+    from libs.python.cli.providers.postgres import create_postgres_context
     from friendly_computing_machine.src.friendly_computing_machine.db.util import init_engine
     
     db_ctx = create_postgres_context(
