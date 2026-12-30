@@ -4,6 +4,7 @@
 #include "firmware/sensor/bh1750.h"
 
 #include "firmware/i2c/fake_i2c_bus.h"
+#include "firmware/sensor/switchable_i2c_bus.h"
 #include "pw_unit_test/framework.h"
 
 namespace firmware {
@@ -91,6 +92,77 @@ TEST_F(BH1750Test, ReadAfterInitFailureReturnsInvalid) {
 
     g_fake_millis = 200;
     EXPECT_FALSE(sensor.Read().valid);
+}
+
+class BH1750FailureTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+      g_fake_millis = 0;
+      bus.fake.SetReadData(kAddr, {0x10, 0x00});
+  }
+
+  // Advances past the measurement time, then polls.
+  SensorReading Poll() {
+      g_fake_millis += 200;
+      return sensor.Read();
+  }
+
+  testing::SwitchableI2CBus bus;
+  BH1750Sensor sensor{bus, kAddr, "light", FakeMillis};
+};
+
+TEST_F(BH1750FailureTest, FailedReadIsInvalidUntilNextGoodRead) {
+    ASSERT_TRUE(sensor.Init().ok());
+    const SensorReading first = Poll();
+    ASSERT_TRUE(first.valid);
+
+    bus.fail_reads = true;
+    EXPECT_FALSE(Poll().valid);
+    EXPECT_FALSE(sensor.Read().valid);  // between measurements
+
+    bus.fail_reads = false;
+    bus.fake.SetReadData(kAddr, {0x20, 0x00});
+    const SensorReading next = Poll();
+    EXPECT_TRUE(next.valid);
+    EXPECT_GT(next.value, first.value);
+}
+
+TEST_F(BH1750FailureTest, DeadBusIsInvalidAndRecovers) {
+    ASSERT_TRUE(sensor.Init().ok());
+    ASSERT_TRUE(Poll().valid);
+
+    bus.fail_reads = bus.fail_writes = true;
+    for (int i = 0; i < 3; ++i) EXPECT_FALSE(Poll().valid);
+
+    bus.fail_reads = bus.fail_writes = false;
+    bus.fake.clear();
+    EXPECT_FALSE(Poll().valid);  // re-triggers; nothing was pending to read
+    EXPECT_EQ(bus.fake.read_count(), 0);
+    EXPECT_TRUE(Poll().valid);
+}
+
+TEST_F(BH1750FailureTest, FailedTriggerInvalidatesLaterPolls) {
+    ASSERT_TRUE(sensor.Init().ok());
+    bus.fail_writes = true;
+    EXPECT_TRUE(Poll().valid);  // the pending measurement is still good
+    EXPECT_FALSE(sensor.Read().valid);
+    bus.fake.clear();
+    EXPECT_FALSE(Poll().valid);
+    EXPECT_EQ(bus.fake.read_count(), 0);  // result register holds old data
+
+    bus.fail_writes = false;
+    EXPECT_FALSE(Poll().valid);
+    EXPECT_TRUE(Poll().valid);
+}
+
+TEST_F(BH1750FailureTest, FailedInitIsRetried) {
+    bus.fail_writes = true;
+    EXPECT_FALSE(sensor.Init().ok());
+    EXPECT_FALSE(Poll().valid);
+
+    bus.fail_writes = false;
+    Poll();  // initialises
+    EXPECT_TRUE(Poll().valid);
 }
 
 }  // namespace

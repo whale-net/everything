@@ -67,5 +67,26 @@ TEST(ThermistorSensorTest, ValidAfterGoodRead) {
     EXPECT_TRUE(sensor.Read().valid);
 }
 
+// An open or short circuit after a good read is not masked by the old value.
+TEST(ThermistorSensorTest, RailAfterGoodReadIsInvalidThenRecovers) {
+    testing::FakeAdc adc;
+    ThermistorSensor sensor(kPin, &adc);
+    sensor.Init();
+
+    adc.SetReading(kPin, adc.max_value() / 2);
+    const SensorReading first = sensor.Read();
+    ASSERT_TRUE(first.valid);
+
+    for (int rail : {0, adc.max_value()}) {
+        adc.SetReading(kPin, rail);
+        EXPECT_FALSE(sensor.Read().valid);
+    }
+
+    adc.SetReading(kPin, adc.max_value() / 3);
+    const SensorReading next = sensor.Read();
+    EXPECT_TRUE(next.valid);
+    EXPECT_TRUE(next.value != first.value);
+}
+
 }  // namespace
 }  // namespace firmware
