@@ -42,6 +42,7 @@ go_test(
     ],
     deps = [
         ":schema",
+        "//leaflab/sensorchange",
         "//libs/go/dbtest",
         "//libs/go/migrate",
         "@com_github_jackc_pgx_v5//pgconn",

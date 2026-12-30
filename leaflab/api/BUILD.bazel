@@ -109,6 +109,7 @@ go_test(
         "server_enrolment_test.go",
         "server_firmware_test.go",
         "sensor_change_fakes_test.go",
+        "sensor_change_scaffold_test.go",
         "server_m2_contract_test.go",
         "server_test.go",
         "units_test.go",
