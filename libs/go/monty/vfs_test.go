@@ -384,6 +384,135 @@ func TestVirtualFSWithSessionRun(t *testing.T) {
 	assert.Equal(t, map[string][]byte{"/out/reply.txt": []byte("hello world")}, vfs.Outputs())
 }
 
+func TestVirtualFSEdgeCases(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("custom mounts and ignored unsafe inputs", func(t *testing.T) {
+		vfs := NewVirtualFS(VirtualFSOptions{
+			InputMount:  "data/in/",
+			OutputMount: "/data/out/",
+			Inputs: map[string][]byte{
+				"ok.txt":             []byte("ok"),
+				"../escape.txt":      []byte("bad"),
+				"/other/outside.txt": []byte("bad"),
+			},
+		})
+		got, err := vfs.HandleOSCall(ctx, &pb.OsCall{Call: &pb.OsCall_ReadText{ReadText: "/data/in/ok.txt"}})
+		require.NoError(t, err)
+		assert.Equal(t, "ok", got)
+
+		entries, err := vfs.HandleOSCall(ctx, &pb.OsCall{Call: &pb.OsCall_Iterdir{Iterdir: "/data/in"}})
+		require.NoError(t, err)
+		assert.Equal(t, []any{"/data/in/ok.txt"}, entries)
+
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{
+			Call: &pb.OsCall_WriteText{WriteText: &pb.OsCall_TextWrite{Path: "/data/out/res.txt", Data: "done"}},
+		})
+		require.NoError(t, err)
+
+		// Mutating snapshot returned by Outputs must not affect internal state.
+		snap := vfs.Outputs()
+		snap["/data/out/res.txt"][0] = 'X'
+		snap["/data/out/injected.txt"] = []byte("nope")
+		assert.Equal(t, map[string][]byte{"/data/out/res.txt": []byte("done")}, vfs.Outputs())
+	})
+
+	t.Run("mkdir rmdir unlink rename errors and accounting", func(t *testing.T) {
+		vfs := NewVirtualFS(VirtualFSOptions{
+			Inputs: map[string][]byte{"/in/ro.txt": []byte("ro")},
+		})
+
+		// mkdir without parents fails when parent does not exist.
+		_, err := vfs.HandleOSCall(ctx, &pb.OsCall{
+			Call: &pb.OsCall_Mkdir_{Mkdir: &pb.OsCall_Mkdir{Path: "/out/a/b", Parents: false}},
+		})
+		assert.ErrorIs(t, err, ErrNotFound)
+
+		// mkdir with parents succeeds.
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{
+			Call: &pb.OsCall_Mkdir_{Mkdir: &pb.OsCall_Mkdir{Path: "/out/a/b", Parents: true}},
+		})
+		require.NoError(t, err)
+
+		// mkdir on read-only mount fails.
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{
+			Call: &pb.OsCall_Mkdir_{Mkdir: &pb.OsCall_Mkdir{Path: "/in/dir"}},
+		})
+		assert.ErrorIs(t, err, ErrReadOnly)
+
+		// rmdir errors.
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{Call: &pb.OsCall_Rmdir{Rmdir: "/out"}})
+		assert.ErrorIs(t, err, ErrReadOnly)
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{Call: &pb.OsCall_Rmdir{Rmdir: "/in/dir"}})
+		assert.ErrorIs(t, err, ErrReadOnly)
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{Call: &pb.OsCall_Rmdir{Rmdir: "/out/missing"}})
+		assert.ErrorIs(t, err, ErrNotFound)
+
+		// Write two files and rename one over the other to verify byte accounting.
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{
+			Call: &pb.OsCall_WriteText{WriteText: &pb.OsCall_TextWrite{Path: "/out/a/b/file.txt", Data: "12345"}},
+		})
+		require.NoError(t, err)
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{
+			Call: &pb.OsCall_WriteText{WriteText: &pb.OsCall_TextWrite{Path: "/out/dst.txt", Data: "123"}},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, int64(8), vfs.OutputBytes())
+
+		// mkdir on existing file fails with ErrNotDir.
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{
+			Call: &pb.OsCall_Mkdir_{Mkdir: &pb.OsCall_Mkdir{Path: "/out/dst.txt"}},
+		})
+		assert.ErrorIs(t, err, ErrNotDir)
+
+		// rmdir on existing file fails with ErrNotDir.
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{Call: &pb.OsCall_Rmdir{Rmdir: "/out/dst.txt"}})
+		assert.ErrorIs(t, err, ErrNotDir)
+
+		// stat on output file and dir reflects writable mode bits.
+		fileStat, err := vfs.HandleOSCall(ctx, &pb.OsCall{Call: &pb.OsCall_Stat{Stat: "/out/dst.txt"}})
+		require.NoError(t, err)
+		assert.Equal(t, int64(0o100644), dictToMap(t, fileStat.(*Dict))["st_mode"])
+		dirStat, err := vfs.HandleOSCall(ctx, &pb.OsCall{Call: &pb.OsCall_Stat{Stat: "/out/a"}})
+		require.NoError(t, err)
+		assert.Equal(t, int64(0o040755), dictToMap(t, dirStat.(*Dict))["st_mode"])
+
+		// iterdir on /out returns sorted immediate children without duplicates.
+		entries, err := vfs.HandleOSCall(ctx, &pb.OsCall{Call: &pb.OsCall_Iterdir{Iterdir: "/out"}})
+		require.NoError(t, err)
+		assert.Equal(t, []any{"/out/a", "/out/dst.txt"}, entries)
+
+		// rename over existing file frees overwritten bytes.
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{
+			Call: &pb.OsCall_Rename_{Rename: &pb.OsCall_Rename{Src: "/out/a/b/file.txt", Dst: "/out/dst.txt"}},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, int64(5), vfs.OutputBytes())
+
+		// rename error cases.
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{
+			Call: &pb.OsCall_Rename_{Rename: &pb.OsCall_Rename{Src: "/out/missing.txt", Dst: "/out/x.txt"}},
+		})
+		assert.ErrorIs(t, err, ErrNotFound)
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{
+			Call: &pb.OsCall_Rename_{Rename: &pb.OsCall_Rename{Src: "/out/dst.txt", Dst: "/out/a"}},
+		})
+		assert.ErrorIs(t, err, ErrIsDir)
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{
+			Call: &pb.OsCall_Rename_{Rename: &pb.OsCall_Rename{Src: "/out/dst.txt", Dst: "/in/dst.txt"}},
+		})
+		assert.ErrorIs(t, err, ErrReadOnly)
+
+		// unlink error cases.
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{Call: &pb.OsCall_Unlink{Unlink: "/in/ro.txt"}})
+		assert.ErrorIs(t, err, ErrReadOnly)
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{Call: &pb.OsCall_Unlink{Unlink: "/out/a"}})
+		assert.ErrorIs(t, err, ErrIsDir)
+		_, err = vfs.HandleOSCall(ctx, &pb.OsCall{Call: &pb.OsCall_Unlink{Unlink: "/out/missing.txt"}})
+		assert.ErrorIs(t, err, ErrNotFound)
+	})
+}
+
 func dictToMap(t *testing.T, d *Dict) map[string]any {
 	t.Helper()
 	out := make(map[string]any, len(d.Keys))
