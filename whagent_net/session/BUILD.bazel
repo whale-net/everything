@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "agentdef.go",
         "archive.go",
+        "artifacts.go",
         "dashboard.go",
         "idempotency.go",
         "idletimeout.go",
