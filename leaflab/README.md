@@ -279,6 +279,14 @@ the same session.
 
 ---
 
+## Recovering a stuck board
+
+No action is needed: no queue purge, SQL or reflash. Deploying the current processor and API is enough.
+
+- **A queued manifest that moves a sensor name to new wiring** is ingested, and the messages behind it drain.
+- **A message that can never succeed** (for example, undecodable) is attempted a few times, then moved to `<queue>-dlq` with one error naming the board. The queue keeps its existing arguments, so nothing is redeclared or lost.
+- **A board holding a newer config version than LeafLab's records** answers `stale_version` to the next config sent to it, and LeafLab re-issues above it until the board accepts. Nothing is sent just because of the deploy: the first config goes out with the next owner change or name drift.
+
 ## Relationship to `//firmware`
 
 LeafLab firmware is built on top of the board-agnostic libraries in [`firmware/`](../firmware/README.md):
