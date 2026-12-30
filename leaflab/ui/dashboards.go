@@ -430,8 +430,14 @@ func BuildDashboardCharts(series []*leaflabapipb.ReadingSeries, avgSeries []*lea
 	return charts
 }
 
-// FindSilentSensors returns sensors present in current membership that have no
-// plotted readings in series.
+// summaryActive treats an unreported state as active, so nothing hides by mistake.
+func summaryActive(s *leaflabapipb.SensorSummary) bool {
+	return s.GetState() != leaflabapipb.SensorState_SENSOR_STATE_INACTIVE &&
+		s.GetState() != leaflabapipb.SensorState_SENSOR_STATE_RETIRED
+}
+
+// FindSilentSensors returns active sensors present in current membership that
+// have no plotted readings in series.
 func FindSilentSensors(members []*leaflabapipb.SensorSummary, series []*leaflabapipb.ReadingSeries) []*leaflabapipb.SensorSummary {
 	hasData := make(map[int64]struct{}, len(series))
 	for _, s := range series {
@@ -442,7 +448,7 @@ func FindSilentSensors(members []*leaflabapipb.SensorSummary, series []*leaflaba
 	}
 	var silent []*leaflabapipb.SensorSummary
 	for _, m := range members {
-		if m == nil {
+		if m == nil || !summaryActive(m) {
 			continue
 		}
 		if _, ok := hasData[m.GetSensorId()]; !ok {
