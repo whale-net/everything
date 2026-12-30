@@ -117,9 +117,14 @@ UI (`leaflab/apitoken`, table `leaflab_api_token`, migration 021). It is
 accepted only on `ListBoards`, `RequestDevUpload`, `QueueDevOffer`, `PushDeviceConfig` (owner only) and
 `GetBoardFirmwareStatus`; every other RPC, and every streaming RPC, refuses it
 with `PermissionDenied` before the token is checked. The changing calls
-(`RequestDevUpload`, `QueueDevOffer`, `PushDeviceConfig`) also require a token
-minted on the UI's `/tokens` page (origin `tokens_page`); notebook, agent
-sign-in, self-serve and older tokens are read-only. Tokens are stored as
+(`RequestDevUpload`, `QueueDevOffer`, `PushDeviceConfig`) also require a
+credential with **change access** (column `change_access`, migration 033); one
+without it is refused with `PermissionDenied` naming the missing change access.
+Credentials are read-only unless their owner grants it in the web UI: when
+creating a token on `/tokens`, or per agent on `/agents`. Only those two
+origins (`tokens_page`, `sign_in`) can hold it (CHECK constraint); notebook and
+self-serve credentials never do. Withdrawing it refuses the next write. No RPC
+or MCP tool grants it. Tokens are stored as
 SHA-256 hashes, and the caller acts as the token owner's OIDC sub. No env var
 configures this; the table must exist before the server starts.
 

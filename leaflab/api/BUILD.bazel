@@ -54,6 +54,7 @@ go_library(
         "//libs/go/s3",
         "//tools/app_registry/events",
         "//tools/app_registry/protos:appregistrypb",
+        "@com_github_google_uuid//:uuid",
         "@com_github_jackc_pgx_v5//:pgx",
         "@com_github_rabbitmq_amqp091_go//:amqp091-go",
         "@com_github_jackc_pgx_v5//pgconn",
@@ -82,6 +83,7 @@ go_test(
     srcs = [
         "apitoken_auth_test.go",
         "auth_test.go",
+        "change_access_test.go",
         "discovery_test.go",
         "export_audit_test.go",
         "export_test.go",
@@ -219,6 +221,7 @@ go_test(
     timeout = "long",
     srcs = [
         "board_region_integration_test.go",
+        "change_access_integration_test.go",
         "desired_state_integration_test.go",
         "retire_consent_integration_test.go",
         "discovery_integration_test.go",
@@ -258,6 +261,7 @@ go_test(
     deps = [
         "//firmware/proto:configpb",
         "//leaflab/api/proto:leaflabapipb",
+        "//leaflab/apitoken",
         "//leaflab/configcompose",
         "//leaflab/desiredstate",
         "//leaflab/migrate/schema",

@@ -641,11 +641,10 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /sessions/{id}/usage-events", app.auth.RequireAuthFunc(app.handleSessionUsageEvents))
 
 	// Self-service per-domain grant list and revoke page (FR16/FR17, issue
-	// #2432): app.grant.Store/Index is intentionally NOT threaded through
-	// WithAccessToken -- neither handler calls `api`, so no outbound
-	// forwarded token is needed here.
+	// #2432): GET /grants lists grantable scopes from `api`, so it needs
+	// WithAccessToken; the revoke POST never calls `api`.
 	mux.HandleFunc("GET /cost", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCost)))
-	mux.HandleFunc("GET /grants", app.auth.RequireAuthFunc(app.handleGrants))
+	mux.HandleFunc("GET /grants", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleGrants)))
 	mux.HandleFunc("POST /grants/revoke", app.auth.RequireAuthFunc(app.handleGrantsRevoke))
 
 	// Explicit, Operator-initiated "Link ASS identity" action (FR1/FR2/

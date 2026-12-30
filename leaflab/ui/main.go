@@ -140,8 +140,9 @@ type App struct {
 	// apiTokens mints, lists and revokes the signed-in user's API tokens
 	// (handlers_apitokens.go) over the leaflab_api_token table.
 	apiTokens auth.NamedCredentialStore
-	// tokensPage mints the write-capable tokens of the /tokens page.
-	tokensPage tokensPageMinter
+	// changeAccess reads and sets credentials' change access, and mints the
+	// /tokens page tokens.
+	changeAccess changeAccessStore
 	// grantConsent handles the one-time Keycloak consent callback when the
 	// dedicated grant client is configured (GRANT_OIDC_CLIENT_ID / grantflow).
 	grantConsent *grantflow.Consent
@@ -311,7 +312,7 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 		pool:            pool,
 		logger:          logger,
 		apiTokens:       apiTokens,
-		tokensPage:      apiTokens,
+		changeAccess:    apiTokens,
 		grantConsent:    grantConsent,
 		mcpProvider:     mcpProvider,
 		exportExchanger: exportExchanger,
@@ -465,8 +466,11 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/tokens", app.auth.RequireAuthFunc(app.handleAPITokens))
 	mux.HandleFunc("POST /tokens", app.auth.RequireAuthFunc(app.handleCreateAPIToken))
 	mux.HandleFunc("POST /tokens/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeAPIToken))
+	mux.HandleFunc("POST /tokens/{id}/change-access/withdraw", app.auth.RequireAuthFunc(app.handleWithdrawAPITokenChangeAccess))
 	mux.HandleFunc("GET /agents", app.auth.RequireAuthFunc(app.handleAgentCredentials))
 	mux.HandleFunc("POST /agents/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeAgentCredential))
+	mux.HandleFunc("POST /agents/{id}/change-access/grant", app.auth.RequireAuthFunc(app.handleGrantAgentChangeAccess))
+	mux.HandleFunc("POST /agents/{id}/change-access/withdraw", app.auth.RequireAuthFunc(app.handleWithdrawAgentChangeAccess))
 	mux.HandleFunc("GET /notebooks", app.auth.RequireAuthFunc(app.handleNotebookCredentials))
 	mux.HandleFunc("POST /notebooks", app.auth.RequireAuthFunc(app.handleCreateNotebookCredential))
 	mux.HandleFunc("POST /notebooks/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeNotebookCredential))

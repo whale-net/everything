@@ -35,6 +35,8 @@ type apiTokensFakeRow struct {
 type apiTokensFakeStore struct {
 	mu   sync.Mutex
 	rows []*apiTokensFakeRow
+	// changeAccess holds the ids of credentials that may make changes.
+	changeAccess map[uuid.UUID]bool
 }
 
 var _ auth.NamedCredentialStore = (*apiTokensFakeStore)(nil)
@@ -65,7 +67,52 @@ func (f *apiTokensFakeStore) MintNamed(_ context.Context, identity, name string)
 	return raw, row.cred, nil
 }
 
-func (f *apiTokensFakeStore) MintTokensPage(ctx context.Context, identity, name string) (string, auth.Credential, error) {
+func (f *apiTokensFakeStore) ListWithChangeAccess(ctx context.Context, identity string) ([]apitoken.Credential, error) {
+	creds, err := f.List(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []apitoken.Credential
+	for _, c := range creds {
+		out = append(out, apitoken.Credential{Credential: c, HasChangeAccess: f.changeAccess[c.ID]})
+	}
+	return out, nil
+}
+
+func (f *apiTokensFakeStore) GrantChangeAccess(_ context.Context, id uuid.UUID, identity string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.rows {
+		if r.cred.ID == id && r.identity == identity && r.cred.RevokedAt == nil && r.cred.Origin == apitoken.OriginSignIn {
+			f.setChangeAccess(id, true)
+			return nil
+		}
+	}
+	return apitoken.ErrChangeAccessNotGrantable
+}
+
+func (f *apiTokensFakeStore) WithdrawChangeAccess(_ context.Context, id uuid.UUID, identity string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.rows {
+		if r.cred.ID == id && r.identity == identity {
+			f.setChangeAccess(id, false)
+		}
+	}
+	return nil
+}
+
+// setChangeAccess requires f.mu.
+func (f *apiTokensFakeStore) setChangeAccess(id uuid.UUID, allowed bool) {
+	if f.changeAccess == nil {
+		f.changeAccess = map[uuid.UUID]bool{}
+	}
+	f.changeAccess[id] = allowed
+}
+
+func (f *apiTokensFakeStore) MintTokensPage(ctx context.Context, identity, name string, changeAccess bool) (string, auth.Credential, error) {
 	raw, cred, err := f.MintNamed(ctx, identity, name)
 	if err != nil {
 		return "", auth.Credential{}, err
@@ -73,6 +120,7 @@ func (f *apiTokensFakeStore) MintTokensPage(ctx context.Context, identity, name 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rows[len(f.rows)-1].cred.Origin = apitoken.OriginTokensPage
+	f.setChangeAccess(cred.ID, changeAccess)
 	cred.Origin = apitoken.OriginTokensPage
 	return raw, cred, nil
 }
@@ -127,7 +175,7 @@ func (f *apiTokensFakeStore) seed(t *testing.T, identity, name string) *apiToken
 // newAPITokensTestMux wires the real routes against the fake store, signed in as the dev user.
 func newAPITokensTestMux(t *testing.T, store interface {
 	auth.NamedCredentialStore
-	tokensPageMinter
+	changeAccessStore
 }) *http.ServeMux {
 	t.Helper()
 	authn, err := htmxauth.NewAuthenticator(context.Background(), htmxauth.Config{
@@ -138,7 +186,7 @@ func newAPITokensTestMux(t *testing.T, store interface {
 	if err != nil {
 		t.Fatalf("htmxauth.NewAuthenticator() error = %v", err)
 	}
-	app := &App{config: &Config{AuthMode: "none"}, auth: authn, apiTokens: store, tokensPage: store}
+	app := &App{config: &Config{AuthMode: "none"}, auth: authn, apiTokens: store, changeAccess: store}
 	mux := http.NewServeMux()
 	app.setupRoutes(mux)
 	return mux

@@ -1,6 +1,9 @@
 package pages
 
-import "github.com/whale-net/everything/leaflab/ui/components"
+import (
+	"github.com/whale-net/everything/leaflab/ui/components"
+	"github.com/whale-net/everything/libs/go/htmxui"
+)
 
 // APITokenRow is one live API token the signed-in user owns. The raw token
 // is never part of a row; it appears only in APITokensData.NewToken.
@@ -9,6 +12,9 @@ type APITokenRow struct {
 	Name      string
 	CreatedAt string
 	LastUsed  string
+	// HasChangeAccess is false for a read-only token.
+	HasChangeAccess bool
+	Error           string
 }
 
 // APITokensData is the API tokens screen's state. NewToken is set only in
@@ -30,7 +36,7 @@ templ APITokens(data components.LayoutData, d APITokensData) {
 		<p class="mb-4 text-sm">
 			An API token signs calls to leaflab-api as you. Set it as LEAFLAB_API_TOKEN for dev_ota or CI.
 			It works only for listing boards, config push and the dev firmware upload and offer calls.
-			Only tokens created on this page can make changes; recreate any older token that needs to.
+			A token is read-only unless you allow changes when you create it.
 		</p>
 		if d.NewToken != "" {
 			<div role="alert" class="alert alert-success mb-4">
@@ -43,10 +49,14 @@ templ APITokens(data components.LayoutData, d APITokensData) {
 		if d.Error != "" {
 			<div role="alert" class="alert alert-error mb-4"><span class="text-sm">{ d.Error }</span></div>
 		}
-		<form method="POST" action="/tokens" class="flex flex-wrap gap-2 mb-6 items-end">
+		<form method="POST" action="/tokens" class="flex flex-wrap gap-2 mb-6 items-end" onsubmit="return !this.change_access.checked || confirm('Create a token that can make changes as you? Anyone holding it can change your boards until you withdraw access or revoke it.');">
 			<label class="form-control">
 				<span class="label-text text-sm">Name</span>
 				<input type="text" name="name" required maxlength="64" class="input input-bordered input-sm" placeholder="e.g. workstation" />
+			</label>
+			<label class="label cursor-pointer gap-2">
+				<input type="checkbox" name="change_access" value="1" class="checkbox"/>
+				<span class="label-text text-sm">Allow changes</span>
 			</label>
 			<button type="submit" class="btn btn-sm btn-primary">Create token</button>
 		</form>
@@ -59,24 +69,59 @@ templ APITokens(data components.LayoutData, d APITokensData) {
 			<div class="overflow-x-auto">
 				<table class="table table-sm">
 					<thead>
-						<tr><th>Name</th><th>Created</th><th>Last used</th><th></th></tr>
+						<tr><th>Name</th><th>Access</th><th>Created</th><th>Last used</th><th></th></tr>
 					</thead>
 					<tbody>
 						for _, row := range d.Rows {
-							<tr data-leaflab="api-token-row">
-								<td>{ row.Name }</td>
-								<td>{ row.CreatedAt }</td>
-								<td>{ row.LastUsed }</td>
-								<td>
-									<form method="POST" action={ "/tokens/" + row.ID + "/revoke" } onsubmit="return confirm('Revoke this token? Anything using it stops working immediately.');">
-										<button type="submit" class="btn btn-xs btn-error btn-outline">Revoke</button>
-									</form>
-								</td>
-							</tr>
+							@APITokenTableRow(row)
 						}
 					</tbody>
 				</table>
 			</div>
 		}
+	}
+}
+
+// APITokenTableRow is one token's row, also the fragment swapped in when its
+// change access is withdrawn.
+templ APITokenTableRow(row APITokenRow) {
+	<tr id={ "api-token-" + row.ID } data-leaflab="api-token-row">
+		<td>{ row.Name }</td>
+		<td>
+			@changeAccessBadge(row.HasChangeAccess)
+			if row.Error != "" {
+				<div role="alert" class="text-error text-sm">{ row.Error }</div>
+			}
+		</td>
+		<td>{ row.CreatedAt }</td>
+		<td>{ row.LastUsed }</td>
+		<td>
+			<div class="flex flex-wrap gap-2 justify-end">
+				if row.HasChangeAccess {
+					<form
+						method="POST"
+						action={ templ.SafeURL("/tokens/" + row.ID + "/change-access/withdraw") }
+						hx-post={ "/tokens/" + row.ID + "/change-access/withdraw" }
+						hx-target={ "#api-token-" + row.ID }
+						hx-swap="outerHTML"
+						hx-confirm="Make this token read-only? Its next change is refused. To allow changes again you must create a new token."
+					>
+						<button type="submit" class="btn btn-sm btn-warning btn-outline">Withdraw changes</button>
+					</form>
+				}
+				<form method="POST" action={ "/tokens/" + row.ID + "/revoke" } onsubmit="return confirm('Revoke this token? Anything using it stops working immediately.');">
+					<button type="submit" class="btn btn-sm btn-error btn-outline">Revoke</button>
+				</form>
+			</div>
+		</td>
+	</tr>
+}
+
+// changeAccessBadge shows whether a credential can make changes.
+templ changeAccessBadge(allowed bool) {
+	if allowed {
+		@htmxui.Badge("Can make changes", htmxui.BadgeWarning, htmxui.BadgeSizeSM, false, nil)
+	} else {
+		@htmxui.Badge("Read-only", htmxui.BadgeNeutral, htmxui.BadgeSizeSM, false, nil)
 	}
 }
