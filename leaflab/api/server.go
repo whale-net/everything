@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/leaflab/apitoken"
 	"github.com/whale-net/everything/leaflab/configcompose"
 	"github.com/whale-net/everything/leaflab/enrolment"
 	"github.com/whale-net/everything/libs/go/grpcauth"
@@ -269,6 +270,13 @@ func boardNameOrEmpty(name *string) string {
 	return *name
 }
 
+// isCredentialCall reports whether the caller authenticated with an API token
+// or agent credential rather than a signed-in user token.
+func isCredentialCall(ctx context.Context) bool {
+	claims, ok := grpcauth.ClaimsFromContext(ctx)
+	return ok && claims.Issuer == apitoken.Issuer
+}
+
 // authorizeBoardWrite returns nil iff the caller is boardID's current
 // owner. Returns codes.PermissionDenied both for a different owner AND for
 // an unowned board (FR6). Consults no role information: FR5 has no admin
@@ -377,6 +385,9 @@ func validateRegionName(name string) error {
 // product brief's admin-bypass pattern applies to region and placement
 // writes, which M2's board-write helper deliberately did not model.
 //
+// An API token or agent credential gets no admin bypass: it acts only on
+// boards its owner owns.
+//
 // An unowned board is codes.PermissionDenied even for an admin -- there is
 // no owner to act on behalf of, matching authorizeBoardWrite's unowned-board
 // handling; the admin bypass only widens who may write to an *owned* board.
@@ -395,6 +406,10 @@ func (s *LeafLabAPIServer) authorizeBoardWriteWithAdminBypass(ctx context.Contex
 	}
 	if ownerID == callerUserID {
 		return callerUserID, nil
+	}
+	if isCredentialCall(ctx) {
+		return 0, status.Error(codes.PermissionDenied,
+			"caller does not own this board; an API token or agent credential acts only on boards its owner owns")
 	}
 
 	isAdmin, err := s.repo.HasRole(ctx, callerUserID, adminRole)

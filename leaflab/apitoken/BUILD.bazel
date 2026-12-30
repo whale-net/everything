@@ -6,6 +6,7 @@ go_library(
         "apitoken.go",
         "changeaccess.go",
         "header.go",
+        "policy.go",
     ],
     importpath = "github.com/whale-net/everything/leaflab/apitoken",
     visibility = ["//leaflab:__subpackages__"],

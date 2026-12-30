@@ -114,10 +114,17 @@ is exempt from the `GRPC_WRITE_CLIENT_IDS` requirement.
 Under `GRPC_AUTH_MODE=oidc` (and `none`, where tokens are still checked), a
 bearer that is not a Keycloak JWT is an opaque API token minted in the LeafLab
 UI (`leaflab/apitoken`, table `leaflab_api_token`, migration 021). It is
-accepted only on `ListBoards`, `RequestDevUpload`, `QueueDevOffer`, `PushDeviceConfig` (owner only) and
-`GetBoardFirmwareStatus`; every other RPC, and every streaming RPC, refuses it
-with `PermissionDenied` before the token is checked. The changing calls
-(`RequestDevUpload`, `QueueDevOffer`, `PushDeviceConfig`) also require a
+accepted only on `ListBoards`, `GetBoardFirmwareStatus` and the changing calls in
+`apitoken.CredentialWrites` (`PushDeviceConfig`, `RequestDevUpload`,
+`QueueDevOffer`, `RenameBoard`, `RenameSensor`, `PlaceSensor`,
+`SetBoardRegion`, `CreateRegion`, `RenameRegion`, `ReparentRegion`); every
+other RPC, and every streaming RPC, refuses it with `PermissionDenied` before
+the token is checked. A token never does more than its owner: board and sensor
+calls need the owner to own the board (no admin bypass), location calls need
+the owner to own the location or be an admin. `apitoken.CredentialDenied`
+(reassign or clear a board's owner; import, withdraw or approve firmware) is
+refused for every token, whatever its owner's roles. The changing calls also
+require a
 credential with **change access** (column `change_access`, migration 033); one
 without it is refused with `PermissionDenied` naming the missing change access.
 Credentials are read-only unless their owner grants it in the web UI: when
