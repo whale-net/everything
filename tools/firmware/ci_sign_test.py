@@ -20,6 +20,14 @@ class CiSignTest(unittest.TestCase):
         subprocess.run([sys.executable, SIGN, "keygen", kp], check=True, stdout=subprocess.DEVNULL)
         with open(kp) as f:
             self.key = f.read()
+        self.slot_dir = os.path.join(self.d, "keys")
+        os.mkdir(self.slot_dir)
+        pub = self.public_pem(kp)
+        other = os.path.join(self.d, "other.pem")
+        subprocess.run([sys.executable, SIGN, "keygen", other], check=True, stdout=subprocess.DEVNULL)
+        self.other_pub = self.public_pem(other)
+        self.write_slot(0, pub)
+        self.write_slot(1, pub)
         self.src = os.path.join(self.d, "image.bin")
         with open(self.src, "wb") as f:
             f.write(b"payload" * 100)
@@ -33,8 +41,16 @@ class CiSignTest(unittest.TestCase):
         with open(os.path.join(self.d, name), "w") as f:
             json.dump(body, f)
 
+    def public_pem(self, key_path):
+        return subprocess.check_output(["openssl", "ec", "-in", key_path, "-pubout"],
+                                       stderr=subprocess.DEVNULL, text=True)
+
+    def write_slot(self, slot, pem):
+        with open(os.path.join(self.slot_dir, "prod_slot_%d.pem" % slot), "w") as f:
+            f.write(pem)
+
     def run_wrapper(self, **over):
-        ci_sign.main([self.src, self.dst, self.prov], {**self.env, **over})
+        ci_sign.main([self.src, self.dst, self.prov], {**self.env, **over}, self.slot_dir)
 
     def test_signs_and_writes_provenance(self):
         self.write_sidecar("provenance.json", {"trust_anchor_marker": "abc"})
@@ -63,6 +79,28 @@ class CiSignTest(unittest.TestCase):
                        check=True, stdout=subprocess.DEVNULL)
         self.assertEqual(json.load(open(self.prov))["key_slot_id"], "1")
         self.assertNotIn("trust_anchor_marker", json.load(open(self.prov)))
+
+    def test_refuses_a_key_that_is_not_the_selected_slots(self):
+        self.write_slot(1, self.other_pub)
+        for slot, pem in (("1", None), ("0", ""), ("0", self.other_pub)):
+            if pem is not None:
+                self.write_slot(0, pem)
+            with self.subTest(slot=slot, pem=pem), self.assertRaises(SystemExit) as cm:
+                self.run_wrapper(KEY_SLOT=slot)
+            self.assertIn("does not match", str(cm.exception))
+            self.assertFalse(os.path.exists(self.dst))
+
+    def test_refuses_an_unknown_slot(self):
+        for slot in ("2", "-1", "x"):
+            with self.subTest(slot), self.assertRaises(SystemExit) as cm:
+                self.run_wrapper(KEY_SLOT=slot)
+            self.assertIn("KEY_SLOT must be 0 or 1", str(cm.exception))
+
+    def test_default_slot_dir_is_the_committed_keys(self):
+        # A throwaway key must never pass against the real public keys.
+        with self.assertRaises(SystemExit) as cm:
+            ci_sign.main([self.src, self.dst, self.prov], self.env)
+        self.assertIn("does not match", str(cm.exception))
 
     def test_legacy_sidecar_name_accepted(self):
         os.unlink(os.path.join(self.d, "provenance.json"))

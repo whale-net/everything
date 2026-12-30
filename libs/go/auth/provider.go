@@ -81,6 +81,10 @@ type ProviderConfig struct {
 	// (defaultAuthCodeTTL), per OAuth 2.1 guidance that codes be
 	// short-lived.
 	AuthCodeTTL time.Duration
+
+	// Binding, when set, binds a token to the resource the client asks for.
+	// Nil (the default) ignores the resource parameter.
+	Binding *ResourceBinding
 }
 
 // Provider is the object every OAuth2 endpoint this package serves hangs off:
@@ -117,6 +121,11 @@ func NewProvider(cfg ProviderConfig) (*Provider, error) {
 	}
 	if cfg.Credentials == nil {
 		return nil, errors.New("auth: ProviderConfig.Credentials is required")
+	}
+	if cfg.Binding != nil {
+		if err := cfg.Binding.validate(); err != nil {
+			return nil, err
+		}
 	}
 	if cfg.Clients == nil {
 		cfg.Clients = NewMemoryClientRegistry()
@@ -202,7 +211,8 @@ const ProtectedResourceMetadataPath = protectedResourceMetadataPath
 // paths matching the metadata it advertises (see the path constants
 // above): discovery metadata (RFC 9728/8414), dynamic client registration
 // (RFC 7591), and — landed by #1642 — the authorization-code + PKCE
-// `/authorize` (GET) and `/token` (POST) endpoints.
+// `/authorize` (GET shows the consent page, POST answers it) and `/token`
+// (POST) endpoints.
 func (p *Provider) Mount(mux *http.ServeMux) {
 	// The two metadata endpoints are registered on the bare path, not a
 	// "GET <path>" method-restricted pattern: both handlers answer OPTIONS
@@ -213,6 +223,7 @@ func (p *Provider) Mount(mux *http.ServeMux) {
 	mux.Handle(authServerMetadataPath, p.authServerMetadataHandler())
 	mux.HandleFunc("POST "+registerPath, p.handleRegister)
 	mux.HandleFunc("GET "+authorizePath, p.handleAuthorize)
+	mux.HandleFunc("POST "+authorizePath, p.handleAuthorize)
 	mux.HandleFunc("POST "+tokenPath, p.handleToken)
 }
 

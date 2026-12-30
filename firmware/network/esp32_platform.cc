@@ -93,9 +93,9 @@ bool MQTTConnect(const char* host, uint16_t port, const char* id,
         g_mqtt = &mqtt_plain;
         s_tls_active = false;
     }
-    // CONNECT carrying the ~700 B JWT measures ~1000 B; 1024 B covers it
-    // plus headroom for config pushes.
-    g_mqtt->setBufferSize(1024);
+    // CONNECT carries the JWT (~850 B) plus username, client id and will;
+    // the rest is headroom for config pushes.
+    g_mqtt->setBufferSize(1536);
     g_mqtt->setServer(host, port);
     bool ok;
     if (lwt_topic != nullptr && lwt_topic[0] != '\0') {
@@ -144,7 +144,9 @@ bool MQTTSubscribe(const char* topic) {
 
 void MQTTSetCallback(void (*cb)(const char*, const uint8_t*, size_t)) {
     g_mqtt_cb = cb;
-    g_mqtt->setCallback(mqtt_callback_adapter);
+    // Registration precedes connect, which may select either client.
+    mqtt_plain.setCallback(mqtt_callback_adapter);
+    mqtt_tls_client.setCallback(mqtt_callback_adapter);
 }
 
 uint32_t PlatformNowMs() { return millis(); }

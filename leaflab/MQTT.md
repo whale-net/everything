@@ -25,6 +25,7 @@ leaflab/<device_id>/sensor/<name>       proto          SensorReading
 leaflab/<device_id>/config              proto          DeviceConfig    (server → device)
 leaflab/<device_id>/config/ack          proto          DeviceConfigAck (device → server)
 leaflab/<device_id>/firmware/report     proto          FirmwareReport  (device → server, non-retained)
+leaflab/<device_id>/command             plain string   see Commands    (server/operator → device)
 ```
 
 `<device_id>` is derived from the ESP32 eFuse base MAC at boot, formatted as
@@ -33,6 +34,15 @@ firmware reflashes and unique per chip.
 
 `<name>` in sensor topics is the sensor's logical name from the board config or
 overridden by a pushed `DeviceConfig`. Names must be unique per device.
+
+## Commands
+
+| Payload | Effect |
+|---------|--------|
+| `reset` | Soft restart, config preserved |
+| `factory_reset` | Clear stored config, restart |
+| `ota_check` | Check for a firmware offer now (not retained; the board also checks every 3-4 minutes) |
+| `rotate_credential` | Replace the board's device credential (see `sensorboard/README.md`) |
 
 ## Protobuf Schema
 
@@ -86,9 +96,11 @@ message FirmwareReport {
 }
 ```
 
-The processor stores it in `board_firmware_report`. If `config_hash` is empty or
-differs from the hash of the last accepted `DeviceConfig`, the processor
-re-publishes that config (same version) to `leaflab/<device_id>/config`.
+The processor stores it in `board_firmware_report`. If a change is unsent, or
+`config_hash` differs from the hash of the newest config the board has not
+rejected, the processor composes what LeafLab wants of the board. If that
+matches the newest config it re-publishes it (same version); otherwise it
+publishes a new version to `leaflab/<device_id>/config`.
 
 ### `DeviceConfig` — pushed server → device
 
@@ -157,13 +169,34 @@ on routing key parts:
 | `leaflab.<device>.config` | decode `DeviceConfig`, persist JSONB to `device_config` |
 | `leaflab.<device>.config.ack` | decode `DeviceConfigAck`, mark accepted, update config version cache (placement is never written from the ack — `PlaceSensor` is the sole placement writer) |
 
+## Config versions
+
+A board rejects any `DeviceConfig.version` at or below the one in its flash,
+with ack reason `stale_version`. The ack carries only the rejected version, so
+LeafLab cannot read what the board holds.
+
+- A version is the database clock in Unix milliseconds, raised to one above the
+  board's highest recorded version if that is larger. This clears any
+  counted-up version, including after a database reset or a move between
+  environments, without a round trip. Versions are increasing, not consecutive.
+- Version 0 is never published (`configcompose.EncodeForBoard` refuses it).
+- On `stale_version` for the board's newest config (ignoring newer ones it
+  rejected for their content), the processor composes the
+  wanted config again and publishes it under a new version at least 1 minute,
+  then 1 hour, 1 day, 30 days and 10 years above the rejected one. Owner changes
+  stay open; the answer rejects a number, not a change.
+- Re-issues stop, with one `ERROR` log, at the sixth `stale_version` in 10
+  minutes since the board's last accepted config. That is at most 5 re-issues,
+  or 6 if the first rejected version had been accepted before (its rejection is
+  not counted). A later reconnect or push starts again from there.
+
 ## Corrective config push (FR9 / NFR4)
 
 `leaflab-processor` is a **second publisher** on `leaflab.<device>.config`,
 alongside `leaflab-api`'s `PushDeviceConfig` — both publish the same
 `DeviceConfig` message shape to the same exchange/routing key, and both
-assign versions through the same atomic next-version pattern so they can
-never collide on one `device_config.version` for a board.
+allocate versions through `desiredstate.InsertConfig` (see "Config versions")
+so they can never collide on one `device_config.version` for a board.
 
 **Trigger.** Handling an incoming `manifest` (`handleManifest`), the
 processor compares each sensor's device-reported name against the name the
@@ -173,8 +206,9 @@ processor's own `sensor`/`sensor_name_history` state — no query to
 drifted from an owner-authorized rename (FR4) or a prior config push (FR8)
 that the device hasn't actually persisted to NVS. The processor then
 composes the board's full desired sensor list — via the same
-`leaflab/configcompose.ComposeDesiredSensors` function `PushDeviceConfig`
-uses, guaranteeing composition parity — and publishes it as a corrective
+`leaflab/configcompose.Compose` function `PushDeviceConfig` uses, so the
+owner's open changes are carried — and, unless a config with that content is
+still unanswered, publishes it as a corrective
 `DeviceConfig`, entirely within its own process (no RPC to `leaflab-api`;
 see `ARCHITECTURE.md`'s FR9 carve-out).
 

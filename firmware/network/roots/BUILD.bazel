@@ -1,0 +1,9 @@
+"""The two trusted TLS root slots. A rotation replaces exactly one file."""
+
+exports_files(
+    [
+        "slot_a.pem",
+        "slot_b.pem",
+    ],
+    visibility = ["//visibility:public"],
+)

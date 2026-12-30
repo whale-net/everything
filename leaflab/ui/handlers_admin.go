@@ -1,8 +1,8 @@
 package main
 
 import (
-	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"google.golang.org/grpc/codes"
@@ -41,32 +41,20 @@ func (app *App) handleAdminBoards(w http.ResponseWriter, r *http.Request) {
 
 	boardsResp, err := app.api.ListOwnedBoards(r.Context())
 	if err != nil {
-		if st, ok := status.FromError(err); ok {
-			switch st.Code() {
-			case codes.Unauthenticated:
-				// Same re-authenticate flow as handleBoards' identical
-				// branch -- see its comment for why this is a redirect,
-				// not an error page.
-				loginURL := fmt.Sprintf("/auth/login?next=%s", r.URL.RequestURI())
-				if r.Header.Get("HX-Request") == "true" {
-					w.Header().Set("HX-Redirect", loginURL)
-					w.WriteHeader(http.StatusUnauthorized)
-					return
-				}
-				http.Redirect(w, r, loginURL, http.StatusSeeOther)
-				return
-			case codes.PermissionDenied:
-				layoutData := components.LayoutData{
-					Title:   "Board Ownership",
-					User:    user,
-					IsAdmin: false,
-				}
-				w.WriteHeader(http.StatusForbidden)
-				if renderErr := RenderTempl(w, r, "Board Ownership", pages.AdminForbidden(layoutData)); renderErr != nil {
-					app.log().Error("failed to render admin forbidden page", "err", renderErr)
-				}
-				return
+		if app.redirectToLoginOnUnauthenticated(w, r, err) {
+			return
+		}
+		if st, ok := status.FromError(err); ok && st.Code() == codes.PermissionDenied {
+			layoutData := components.LayoutData{
+				Title:   "Board Ownership",
+				User:    user,
+				IsAdmin: false,
 			}
+			w.WriteHeader(http.StatusForbidden)
+			if renderErr := RenderTempl(w, r, "Board Ownership", pages.AdminForbidden(layoutData)); renderErr != nil {
+				app.log().Error("failed to render admin forbidden page", "err", renderErr)
+			}
+			return
 		}
 		app.log().Warn("ListOwnedBoards failed", "err", err)
 	}
@@ -119,7 +107,7 @@ func (app *App) handleReassignBoardOwner(w http.ResponseWriter, r *http.Request)
 
 	if _, err := app.api.ReassignBoardOwner(r.Context(), boardID, newOwnerID); err != nil {
 		if st, ok := status.FromError(err); ok && st.Code() == codes.Unauthenticated {
-			loginURL := "/auth/login?next=/admin/boards"
+			loginURL := "/auth/login?next=" + url.QueryEscape("/admin/boards")
 			if r.Header.Get("HX-Request") == "true" {
 				w.Header().Set("HX-Redirect", loginURL)
 				w.WriteHeader(http.StatusUnauthorized)
@@ -149,7 +137,7 @@ func (app *App) handleClearBoardOwner(w http.ResponseWriter, r *http.Request) {
 
 	if _, err := app.api.ClearBoardOwner(r.Context(), boardID); err != nil {
 		if st, ok := status.FromError(err); ok && st.Code() == codes.Unauthenticated {
-			loginURL := "/auth/login?next=/admin/boards"
+			loginURL := "/auth/login?next=" + url.QueryEscape("/admin/boards")
 			if r.Header.Get("HX-Request") == "true" {
 				w.Header().Set("HX-Redirect", loginURL)
 				w.WriteHeader(http.StatusUnauthorized)

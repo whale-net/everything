@@ -43,29 +43,38 @@ template inference"), since M1 runs against exactly one repo/scope.
 
 Every `api` route except `/healthz` and `/readyz` requires
 `Authorization: Bearer` (401 without a valid one). Reads need the reader or
-operator persona, writes need operator (403 otherwise). Two doors verify the
-token: an opaque mcpauth credential (looked up in `mcp_credential`, whose
-`persona` column supplies the persona) or a Keycloak JWT. See
+operator persona, writes need operator (403 otherwise). The token must be a
+Keycloak JWT or, in a dev stack, the static `KRILL_DEV_AUTH_TOKEN`. MCP tokens
+work only on `mcp`; `api` refuses them all with 401. See
 `ARCHITECTURE/16-init-and-write-gate.md`.
 
 | Variable | Component | Default | Description |
 |----------|-----------|---------|-------------|
 | `KRILL_ROLE_OPERATOR` | api, mcp, ui | `""` | Keycloak realm role (read from `realm_access.roles` only -- never client roles) that resolves to the `swarm_operator` persona. **Unset means no identity is an operator: every write is refused (403).** |
 | `KRILL_ROLE_READER` | api, mcp, ui | `""` | Realm role that resolves to the `reader` persona (operator implies read). Unset means no identity is a reader. |
-| `KRILL_OIDC_ISSUER` | api, ui | `""` | Keycloak issuer. On `api` (which is where OIDC JWTs are verified) a JWT is verified only if its unverified `iss` equals this **exactly** -- the in-cluster and public URLs are different strings, so it must be the issuer the tokens actually carry. Needs `KRILL_OIDC_CLIENT_ID` too; with either unset the OIDC door is off and JWTs are rejected. `mcp` does not read it. |
+| `KRILL_OIDC_ISSUER` | api, ui | `""` | Keycloak issuer. On `api` (which is where OIDC JWTs are verified) a JWT is verified only if its unverified `iss` equals this **exactly** -- the in-cluster and public URLs are different strings, so it must be the issuer the tokens actually carry. Needs `KRILL_OIDC_CLIENT_ID` too; with either unset the OIDC door is off and `api` rejects every token except the dev one. `mcp` does not read it. |
 | `KRILL_OIDC_CLIENT_ID` | api, ui | `""` | On `api`, the audience expected in verified Keycloak tokens: the Keycloak client that mints them must carry an audience mapper (`aud` = this client id); see `libs/go/grpcauth/KEYCLOAK.md`. |
 
 Keycloak setup: create the two realm roles named by the variables above and
 grant them to the right principals. Machine callers need the **operator**
-role on their service account if they write: the importer, the renderer, and
-the Claude Code plugins' service accounts. Read-only callers need the reader
-role.
+role on their service account if they write, as the importer does. Read-only
+callers need the reader role. (`krill/render` reads Postgres directly and the
+Claude Code plugins call `mcp`, so neither calls `api`.)
 
-`api` also builds an `auth.CredentialStore` over the same `PG_DATABASE_URL`
-pool with `PersonaColumn: "persona"` (migrations 027/028 add `persona` to
-`mcp_credential` and `mcp_auth_code`). If the store cannot be built (table
-missing), `api` logs a warning and rejects opaque tokens rather than failing
-to boot; the Keycloak door is unaffected.
+#### Seeing which door a call used
+
+Each accepted call sets `krill.auth.door` on `krill-api`'s server span: `oidc`
+or `dev_token`. Calls refused with 401 or 403 do not set it. In Grafana,
+Explore, Tempo (TraceQL):
+
+```traceql
+{ resource.service.name = "krill-api" && span.krill.auth.door != nil } | select(span.krill.auth.door)
+```
+
+Older `krill-api` releases, v0.0.19 among them, also accepted MCP credentials.
+On v0.0.19 such a call shows `mcp_credential` here and logs `api call accepted
+with mcp credential`. A release that refuses MCP tokens produces neither, so
+finding none there does not show that nobody sends one.
 
 ### Importer client credentials
 
@@ -111,10 +120,10 @@ layer and the auth credential store read from it).
 | Variable | Default | Description |
 |----------|---------|--------------|
 | `KRILL_MCP_ADDR` | `:8080` | Address `mcp`'s HTTP surface listens on. |
-| `KRILL_MCP_PUBLIC_URL` | — | This instance's own externally reachable URL. Passed as the RFC 9728 protected-resource `resource` value and as the audience every whagent Claim this instance verifies must carry. Leaving it unset skips serving RFC 9728 metadata (`server.ResourceMetadataConfig.enabled`). |
+| `KRILL_MCP_PUBLIC_URL` | — | This instance's own externally reachable URL. Passed as the RFC 9728 protected-resource `resource` value and as the audience a whagent Claim must carry at the original mounts (at `/mcp` the audience must be the requested `/mcp` URL instead). Leaving it unset skips serving RFC 9728 metadata (`server.ResourceMetadataConfig.enabled`). It is also the base of every URL a `/mcp` token is bound to, whagent tokens included: unset or not an absolute http(s) URL, `/mcp` refuses every token (one WARNING at boot) and the original mounts are unaffected. Changing it invalidates every bound token. |
 | `KRILL_MCP_OAUTH_ISSUER` | — | The auth (human) front door's OAuth2 authorization server issuer identifier, advertised in RFC 9728 metadata's `authorization_servers`. |
-| `KRILL_MCP_WHAGENT_JWKS_URL` | — | whagent-net's own JWKS endpoint. Both this and `KRILL_MCP_WHAGENT_ISSUER` must be set to enable the agent front door (`server.WhagentAuthConfig`) -- left unset, `mcp` mounts only the auth door, mirroring `audience_score_system/mcp`'s own pre-FR12(a) fallback. |
-| `KRILL_MCP_WHAGENT_ISSUER` | — | whagent-net's own issuer identifier, verified against every whagent Claim `mcp` accepts. |
+| `KRILL_MCP_WHAGENT_JWKS_URL` | — | whagent-net's own JWKS endpoint. Both this and `KRILL_MCP_WHAGENT_ISSUER` must be set to enable the agent front door (`server.WhagentAuthConfig`) -- left unset, `mcp` mounts only the auth door, mirroring `audience_score_system/mcp`'s own pre-FR12(a) fallback, and `/mcp` refuses every whagent token. |
+| `KRILL_MCP_WHAGENT_ISSUER` | — | whagent-net's own issuer identifier, verified against every whagent Claim `mcp` accepts, at the original mounts and at `/mcp`. |
 | `KRILL_ROLE_OPERATOR` | api, mcp | `""` | Keycloak realm role (from `realm_access.roles`) that resolves to the `swarm_operator` persona. Unset means no identity is an operator. |
 | `KRILL_ROLE_READER` | api, mcp | `""` | Keycloak realm role that resolves to the `reader` persona (operator implies read). Unset means no identity is a reader. |
 | `KRILL_OIDC_ISSUER` | api | `""` | Keycloak issuer for the api's OIDC door; a JWT is verified only if its unverified `iss` equals this exactly. Needs `KRILL_OIDC_CLIENT_ID` too. |
@@ -131,6 +140,10 @@ pool (`libs/go/auth.NewCredentialStore`'s preflight). Migration
 every call (`main.go`'s `rejectingCredentialStore`) rather than failing to
 boot; the agent front door never depends on it either way.
 
+The filtered `/mcp` endpoint needs migration `040_mcp_bound_credential` in the
+same way: until it is applied, `/mcp` refuses every sign-in token, `mcp` logs one
+WARNING, and the original mounts are unaffected.
+
 ## `ui` (Keycloak sign-in plus the operator nav shell)
 
 `ui` gives auth's `/authorize` endpoint (mounted here, not on `mcp`) a
@@ -142,7 +155,9 @@ that sign-in. It reads no variable the nav shell does not already read.
 It shares `PG_DATABASE_URL` with `api`/`mcp` (its own `ui_sessions` table,
 migration `007_ui_sessions`, plus the same `mcp_credential`/
 `mcp_oauth_client`/`mcp_auth_code` tables `mcp` verifies against,
-migration `006_mcpauth_credential`).
+migration `006_mcpauth_credential`). Its credentials page also reads migration
+`040_mcp_bound_credential`; `krill/ui/README.md` "The credentials page" says
+what happens when that is not applied yet.
 
 | Variable | Default | Description |
 |----------|---------|--------------|
@@ -155,7 +170,7 @@ migration `006_mcpauth_credential`).
 | `SECRET_KEY` | `dev-secret-key-change-in-production` | Encrypts the DB-backed session store's access/refresh tokens (`//libs/go/htmxauth`). |
 | `PG_DATABASE_URL` | *(required)* | Backs both the `ui_sessions` table and the auth Postgres-backed credential/client/auth-code stores. |
 | `KRILL_UI_PUBLIC_URL` | *(required)* | This instance's own externally reachable URL -- `auth.ProviderConfig.Issuer`, the base every auth endpoint URL (`/authorize`, `/token`, `/register`, discovery metadata) is built from. Must match what `mcp`'s own `KRILL_MCP_OAUTH_ISSUER` advertises. |
-| `KRILL_MCP_PUBLIC_URL` | *(required)* | `mcp`'s own externally reachable URL -- `auth.ProviderConfig.Resource`. Must be byte-identical to `mcp`'s own `KRILL_MCP_PUBLIC_URL`. |
+| `KRILL_MCP_PUBLIC_URL` | *(required)* | `mcp`'s own externally reachable URL -- `auth.ProviderConfig.Resource`. Must be byte-identical to `mcp`'s own `KRILL_MCP_PUBLIC_URL`. It is also the base every sign-in's requested `/mcp` URL is checked against (`krill/mcpurl`): a sign-in for a URL under another host or path gets `invalid_target`, and a sign-in for `/mcp` gets a token bound to that URL. |
 | `KRILL_API_URL` | *(required)* | `api`'s base URL, the target `ui`'s app write client mints krill sessions against (`POST <KRILL_API_URL>/sessions/init`) and issues every mutating request to. Unset fails `ui`'s boot: a UI with no configured `api` cannot attribute a write to a real operator identity. |
 | `KRILL_ROLE_OPERATOR` / `KRILL_ROLE_READER` | `""` | Realm roles resolved into the persona stored on each minted mcpauth credential; see "`api` auth front door and roles" above. Unset operator role means credentials minted here carry no operator persona. |
 

@@ -43,7 +43,7 @@ discussion: GitHub issue #1552.
 
 | Binary | app_type | Responsibility | `bazel run` |
 |--------|----------|-----------------|-------------|
-| `migrate/` | `job` | Applies `session` store migrations, then registers `agents.yaml` agents that have no current row (see "Agent definition config" below). | `bazel run //whagent_net/migrate:migrate` |
+| `migrate/` | `job` | Applies `session` store migrations, then registers `agents.yaml` agents that never existed (see "Agent definition config" below). | `bazel run //whagent_net/migrate:migrate` |
 | `api/` | `external-api` | Session service gRPC: start/send-turn/stop/get/list/read-transcript; publishes the JWKS every domain-owned MCP server verifies a `worker`-minted persona credential against. | `bazel run //whagent_net/api:api` |
 | `worker/` | `worker` | Temporal `SessionWorkflow` + activities: resolve agent definition, build context, list/attach tools (FR8), call the model, dispatch each requested tool call — looping back to the model with the tool results until it stops requesting tools or `max_tool_iterations` is reached — commit the turn, enforce turn/cost/tool-iteration caps. Also hosts `ArchiveWorkflow` (FR7/C18, issue #2244, `worker/archive.go`): a Temporal Schedule periodically batches a terminal session's transcript out of Postgres past `WHAGENT_TRANSCRIPT_TTL`, gzips and uploads it to S3, commits the `transcript_archive` index row, and only then trims the hot-tier rows — registered only when `WHAGENT_S3_BUCKET` is set; there is no separate archiver binary. | `bazel run //whagent_net/worker:worker` |
 | `mcp/` | `external-api` | MCP surface over `api` — how Claude Code and other agents drive agents. | `bazel run //whagent_net/mcp:mcp` |
@@ -141,7 +141,7 @@ Point your MCP client at `mcp`'s streamable-HTTP endpoint with no
 authorization server. From there the client performs RFC 8414 discovery
 against `ui`, dynamically registers itself (RFC 7591, `POST /register`),
 and opens `ui`'s `/authorize` in a browser: if you're already signed in to
-`ui` it mints a credential immediately, otherwise it sends you to `/login`
+`ui` it asks you to confirm the app and where access will be sent, otherwise it sends you to `/login`
 first (your normal Keycloak sign-in) and resumes `/authorize` once that
 completes. `POST /token` then exchanges the resulting code for the bearer
 credential the client uses on every subsequent `mcp` call -- functionally
@@ -218,9 +218,9 @@ one-time, single-deploy cutover migration (`009_mcpauth_cutover`, issue
 `whagent_net/config/agents.yaml` declares the `agent_definition` (and
 `model_definition`) rows; see that file's own doc comment for the field
 meanings. The `migrate` job registers it on every deploy, right after the
-schema migrations apply: an agent with no current row is created, an agent
-that already has one is left untouched (the yaml never replaces or updates
-a row). To change an existing agent, use `UpdateAgent` or the Agents page,
+schema migrations apply: an agent that never existed is created, one that
+exists or was retired is left untouched (the yaml never replaces, updates or
+revives a row). To change an existing agent, use `UpdateAgent` or the Agents page,
 not the yaml. `agent_definition` is an SCD2 table (`valid_from`/`valid_to`);
 a `version:` key in the yaml is rejected. `agents.yaml` is embedded in the
 binary, so the migrate image needs no extra file or env var. Registration is
@@ -240,6 +240,12 @@ scoping at all — it still runs with whatever `tool_set` is configured.
 
 `tool_loading_mode` defaults to `'bulk'`; set it to `'search'` to opt a
 definition into the search-based tool-discovery mode.
+
+`web_search` (migration 022) is an optional boolean, off by default, that lets
+a definition's answers draw on the web; `web_search_max_searches` bounds the
+searches (1 to 5, default 1). Neither needs a `tool_set`, so they combine with
+`tools: none`. Like every key here, they only take effect when a new
+`agent_id` is registered.
 
 `system_prompt` (migration 015) is an optional `TEXT` column for a
 system-role instruction, `NULL` by default. When set, `worker/activities.go`'s

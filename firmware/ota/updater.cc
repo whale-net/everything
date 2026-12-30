@@ -14,13 +14,22 @@ const char* VerdictReason(Verdict v) {
   return "";
 }
 
-Outcome Updater::Handle(const BoardState& board, const OfferInfo& offer) {
+Outcome Updater::Handle(const BoardState& board, const OfferInfo& offer,
+                        bool unprompted) {
+  // The server keeps offering a build after it has been installed.
+  if (offer.build == board.running_build) return Outcome::kSkippedRunning;
+
   RollbackTracker tracker = store_->LoadTracker();
+  if (unprompted &&
+      (offer.build == *tried_build_ || offer.build == tracker.build())) {
+    return Outcome::kSkippedAlreadyTried;
+  }
   if (!tracker.MayAttempt(offer.build)) {
     store_->SaveTracker(tracker);
     return Outcome::kSkippedRollbackLimit;
   }
   store_->SaveTracker(tracker);
+  *tried_build_ = offer.build;
 
   for (int attempt = 1; attempt <= kDownloadAttempts; ++attempt) {
     uint32_t wait = DownloadBackoffMs(attempt);

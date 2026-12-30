@@ -29,7 +29,7 @@ worker/
   main.go               # bootstrap: DB pool, gRPC client to the API, Temporal
                          # client/worker (libs/go/temporal), activity/workflow
                          # registration, outbox drain loop, artifact reaper
-                         # loop, graceful shutdown
+                         # loop, ArgoCD sync sweep, graceful shutdown
   outbox/
     drain.go             # Drainer: ClaimBatch -> ExecuteWorkflow -> MarkDone/MarkFailed
     drain_test.go
@@ -152,10 +152,29 @@ asked to shut down. A sweep error is logged and retried on the next tick,
 never fatal — the worker's dependencies being briefly unreachable must not
 crash-loop the process.
 
+## ArgoCD sync sweep
+
+A fourth loop, started only when real ArgoCD activities are configured:
+`writeback.SyncSweeper` re-observes ArgoCD for chart promotions whose own
+`PollArgoSyncStatus` ended while their outcome was still pending — a poll
+lost with its worker (a promotion that redeploys this worker), one whose
+retries ran out, or one that ran past the ~15 minute poll budget. See
+`../architecture/12-writeback-outbox-temporal.md` "Surviving a worker
+restart mid-poll".
+
+## Graceful shutdown
+
+On SIGTERM the Temporal worker gets `WorkerStopTimeout` (10s) to let
+in-flight activities report. `PollArgoSyncStatus` watches the worker stop
+channel and returns a retryable error, so Temporal reschedules the poll on
+another worker right away. `run()` waits for every loop, the Temporal
+worker included, before closing the Temporal client and Postgres pool.
+
 ## Configuration
 
-See [`../ENV.md`](../ENV.md) "Worker (`app-registry-worker`, AR-4b)" and
-"Artifact reaper (AR-7b, issue #558)" for every environment variable.
+See [`../ENV.md`](../ENV.md) "Worker (`app-registry-worker`, AR-4b)",
+"Artifact reaper (AR-7b, issue #558)" and "ArgoCD sync sweep" for every
+environment variable.
 
 ## Testing
 

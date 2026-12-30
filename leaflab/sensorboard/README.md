@@ -125,14 +125,74 @@ bazel run //leaflab/sensorboard:dev_ota -- --board leaflab-<mac>
 ```
 
 Prerequisites on the workstation:
-- Dev signing key (`bazel run //tools/firmware:sign_image -- keygen ~/.config/leaflab/dev_signing_key.pem`, or `--key` / `LEAFLAB_DEV_SIGNING_KEY`). Its public half must be the one compiled into `firmware/network/signing_keys.cc`.
-- `LEAFLAB_API_HOST` (default `localhost:50051`), plus `LEAFLAB_API_TOKEN` (OIDC bearer for the API audience) and `GRPC_AUTH_MODE=oidc` when the API enforces auth. The token's user must own the board.
-- `FIRMWARE_S3_BUCKET` and, as the device API uses, `FIRMWARE_S3_REGION`, `FIRMWARE_S3_ENDPOINT`, `FIRMWARE_S3_PUBLIC_ENDPOINT`, `FIRMWARE_S3_ACCESS_KEY`, `FIRMWARE_S3_SECRET_KEY` (write access).
-- `RABBITMQ_URL` (default `amqp://guest:guest@localhost:5672/`) to publish the nudge.
+- Dev signing key (`bazel run //tools/firmware:sign_image -- keygen ~/.config/leaflab/dev_signing_key.pem`, or `--key` / `LEAFLAB_DEV_SIGNING_KEY`). Its public half must be the one in `firmware/network/keys/dev.pem`.
+- An API token: sign in to the LeafLab UI, open **API tokens**, create one, and copy it (shown once). Export it as `LEAFLAB_API_TOKEN` (CI sets the same variable from a secret). The token acts as you; the board must be owned by you.
+- `--env dev` (the default) calls `dev-api.leaflab.whalenet.dev:443` over TLS, with no port-forward, and sends `LEAFLAB_API_TOKEN` as the bearer. `--env local` calls `localhost:50051` without auth (a Tilt stack in `GRPC_AUTH_MODE=none`).
+- Overrides: `--api host:port` or `LEAFLAB_API_HOST` replaces the environment's host; `GRPC_AUTH_MODE` replaces its auth mode. A token is only accepted on `ListBoards`, `RequestDevUpload`, `QueueDevOffer`, `GetBoardFirmwareStatus` and `PushDeviceConfig`.
+
+Verify it end to end: export the token, run `bazel run //leaflab/sensorboard:dev_ota -- --board leaflab-<mac>`, and confirm it prints the board's new build with result `applied`. To check the token alone, unset `LEAFLAB_API_TOKEN` and confirm `dev_ota` stops with "LEAFLAB_API_TOKEN is not set".
+
+No S3 or RabbitMQ credentials are needed: leaflab-api presigns the upload, stores the offer (with the build's git commit, `-dirty` when the tree has uncommitted changes) and publishes the nudge.
 
 Flags: `--build N` (default: unix time), `--timeout` (default 8m), `--target`, `--hardware-target`. It exits 0 only when the board reports the new build running with result `applied`; a rejection, download failure or rollback prints the reason and exits 1.
 
-The `ota_check` command on `leaflab/<device_id>/command` makes the board do a credential exchange immediately, so a dev-mode board starts installing within a minute instead of waiting for its renewal.
+leaflab-api publishes `ota_check` on `leaflab/<device_id>/command` after storing the offer. That command makes the board check for an offer immediately, so a dev-mode board starts installing within a minute.
+
+## How a board finds an update
+
+| Trigger | Reconnects MQTT | Which builds it starts |
+|---------|-----------------|------------------------|
+| Login renewal (boot, then at 80% of the 24 h token life) | Yes | Any offer, within the rollback retry limit |
+| `ota_check` command | No | Any offer, within the rollback retry limit |
+| Periodic check, every 3-4 minutes (jittered) | No | Only a build not yet tried since boot and never rolled back |
+
+The periodic check covers a command the board missed (the command is not retained), so an online board starts installing within five minutes of approval. A check is one `POST /v1/token` whose new login is kept for the next connect. A failed check waits for the next interval, and checks pause while renewal is backing off.
+
+A download failure or rejection is retried only at a renewal, a restart or another `ota_check`, never by the periodic check.
+
+Commands reach the board only while its firmware registers the message callback on the TLS client. A board on an older image ignores every command and config push over TLS: press reset (it installs a pending offer at boot) or flash it over USB once.
+
+To verify: watch the serial log, run `dev_ota`, and expect `ota_check command received` within seconds. With the command blocked, the install still starts within five minutes.
+
+## Rotating a board's credential
+
+An operator publishes `rotate_credential` on `leaflab/<device_id>/command`. The board generates a replacement, stores it beside the current one, registers it with `POST /v1/credential/replace` and logs in with it at `/v1/token`. The first successful login makes the server refuse the old credential. Until then the board keeps the old one, and an interrupted rotation resumes after a restart. The board ignores the command while a freshly installed OTA image is still unconfirmed; send it again afterwards.
+
+To verify, watch the serial log for `Rotate: credential replaced`, then check the board keeps publishing readings. `replacement refused, keeping current credential` means the server did not accept it.
+
+## Rotating a trusted root
+
+A board trusts exactly two TLS roots, one per slot file: `firmware/network/roots/slot_a.pem` and `slot_b.pem`. Each is a `Name: <label>` line followed by one PEM certificate. One release replaces one slot, over the air.
+
+The build fails if both slots hold the same root, or if the two PEMs exceed the firmware's 4096-byte buffer (today's pair leaves about 270 bytes spare, so replacing a root with a larger one can fail). The release workflow's `Check root rotation` job fails, before approval is asked for, unless the released commit keeps a root of both the newest build ever promoted to prod and the previous recorded build.
+
+1. Find which slot the broker and device-api certificates chain to today and **keep that one**: `openssl s_client -connect <host>:<port> -showcerts`. No check can tell this; replacing the root in use takes boards offline.
+2. Overwrite only the other slot file with the new root, and set its `Name:` line.
+3. `bazel test //firmware/network:trust_anchors_test` and `bazel build //leaflab/sensorboard:sensorboard_provenance`. The `trust_anchor_marker` in `bazel-bin/leaflab/sensorboard/sensorboard.provenance.json` must differ from the previous release's.
+4. Release `leaflab/sensorboard` as usual and promote it. Its new marker makes each board show **Needs approval to keep working**.
+5. Owners approve the release on the board page.
+6. Confirm per board: it reports the new build and the new trust-anchor marker, and keeps publishing readings.
+7. Only once every board reports the new marker, move the servers to a chain under the new root. Retire the old root in a later release by replacing its slot.
+
+To try a root locally without committing it: `bazel build //leaflab/sensorboard:sensorboard_bin --config=esp32 --//firmware/network:root_slot_b=//path/to:test_root.pem`. The release workflow only sees the committed slot files, so don't change the defaults in `firmware/network/BUILD.bazel`.
+
+## Rotating the production signing key
+
+A board accepts a release signed by either production key: `firmware/network/keys/prod_slot_0.pem` or `prod_slot_1.pem`. A new key goes into the slot you are **not** signing with, ships in a release signed by the current key, and only then signs releases. The steps below assume slot 0 is current and slot 1 is the spare; swap them the next time. Both slots already hold a key: if you still have the private half of the spare one, boards trust it today, so start at step 6.
+
+1. On the machine that will hold the key (never in the repo): `bazel run //tools/firmware:sign_image -- keygen /secure/path/prod_slot_1.pem`. It prints the public key. Keep an offline backup of the private key.
+2. Replace `firmware/network/keys/prod_slot_1.pem` with that public key. `bazel build //leaflab/sensorboard:sensorboard_provenance`: the `trust_anchor_marker` must differ from the previous release's.
+3. Merge, then deploy a `leaflab-api` built from that commit. It embeds both public keys and refuses to import releases signed by a key it was not built with.
+4. With repo variable `FIRMWARE_KEY_SLOT` still `0` (or unset), release `leaflab/sensorboard` and promote it. Its new marker makes each board show **Needs approval to keep working**.
+5. Owners approve the release on the board page. Confirm each board reports the new build and marker. A board that has not installed it will reject every later release.
+6. Add the private key as secret `FIRMWARE_SIGNING_KEY_SLOT_1` on the `firmware-signing` Environment (`gh secret set FIRMWARE_SIGNING_KEY_SLOT_1 --env firmware-signing < /secure/path/prod_slot_1.pem`), set the repo variable `FIRMWARE_KEY_SLOT` to `1`, and release as usual.
+7. Confirm the board installs that release. The old key stays trusted until a later rotation replaces its slot.
+
+The release workflow fails before approval if the newest build ever promoted to prod, or the previous recorded build, does not trust the selected slot's key; and at signing if the secret does not match the slot's public key.
+
+For a local build with a throwaway key: `--//firmware/network:prod_key_slot_1=//path/to:test_pub.pem`. Release builds use only the committed files.
+
+---
 
 ## Code Structure
 

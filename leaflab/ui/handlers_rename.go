@@ -53,17 +53,7 @@ func (app *App) handleRenameSensor(w http.ResponseWriter, r *http.Request) {
 
 	var renameErrMsg string
 	if _, err := app.api.RenameSensor(r.Context(), sensorID, name); err != nil {
-		if st, ok := status.FromError(err); ok && st.Code() == codes.Unauthenticated {
-			// Same re-authenticate flow as handleBoards/handleClaimBoard's
-			// identical branch -- see handleBoards' comment for why this is
-			// a redirect, not an error page.
-			loginURL := fmt.Sprintf("/auth/login?next=%s", r.URL.RequestURI())
-			if r.Header.Get("HX-Request") == "true" {
-				w.Header().Set("HX-Redirect", loginURL)
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			http.Redirect(w, r, loginURL, http.StatusSeeOther)
+		if app.redirectToLoginOnUnauthenticated(w, r, err) {
 			return
 		}
 		app.log().Info("rename sensor refused or failed", "sensor_id", sensorID, "board_id", boardID, "err", err)
@@ -99,7 +89,7 @@ func (app *App) handleRenameSensor(w http.ResponseWriter, r *http.Request) {
 // fragment, the same split handleClaimBoard already uses.
 func (app *App) renderSensorRow(w http.ResponseWriter, r *http.Request, boardID, sensorID int64, renameErr, placementErr string) {
 	if r.Header.Get("HX-Request") != "true" {
-		http.Redirect(w, r, fmt.Sprintf("/boards/%d", boardID), http.StatusSeeOther)
+		http.Redirect(w, r, fmt.Sprintf("/boards/%d?tab=edit", boardID), http.StatusSeeOther)
 		return
 	}
 

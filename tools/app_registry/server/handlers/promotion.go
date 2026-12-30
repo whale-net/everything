@@ -820,7 +820,7 @@ func (s *PromotionServer) GetPromotionDetails(ctx context.Context, req *pb.GetPr
 //
 // Domain/ApplicationName are resolved from the promotion's OWN stored
 // ChartID (via GetDetails, then Apps().GetChartByID), the exact same
-// (chart.Domain, chart.FullName()+"-"+EnvironmentKey) target the original
+// (chart.Domain, chart.ResolveArgoApplicationName(EnvironmentKey)) target the original
 // WritebackWorkflow's RenderEnvironmentState resolved for this promotion
 // (worker/writeback/gitops.go) -- never a fresh "whatever chart is
 // currently deployed" lookup, which could point at a different chart
@@ -855,7 +855,7 @@ func (s *PromotionServer) RetryArgoSync(ctx context.Context, req *pb.RetryArgoSy
 	argoIn := writeback.ArgoSyncInput{
 		PromotionID:       promotionID,
 		Domain:            chart.Domain,
-		ApplicationName:   chart.FullName() + "-" + details.Promotion.EnvironmentKey,
+		ApplicationName:   chart.ResolveArgoApplicationName(details.Promotion.EnvironmentKey),
 		IsRetry:           true,
 		ExpectedRevision:  details.ToVersion,
 		ExpectedCommitSHA: details.WritebackCommitSHA,

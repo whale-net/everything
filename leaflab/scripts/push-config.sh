@@ -7,6 +7,7 @@
 #
 # Environment:
 #   LEAFLAB_API_HOST  gRPC host:port  (default: localhost:50051)
+#   LEAFLAB_API_TOKEN API token; required when the host port is 443
 #
 # Examples:
 #   ./push-config.sh leaflab-ccdba79f5fac single-light
@@ -96,7 +97,16 @@ REQUEST="$(jq -n \
     --slurpfile s "$SCENARIO_FILE" \
     '{deviceId: $device_id, sensors: $s[0].sensors}')"
 
-RESPONSE="$(grpcurl -plaintext \
+# A deployed API (port 443) needs TLS and a token minted on the UI's /tokens
+# page. -expand-headers keeps the token out of the process arguments.
+ARGS=(-plaintext)
+if [[ "$HOST" == *:443 ]]; then
+    : "${LEAFLAB_API_TOKEN:?set LEAFLAB_API_TOKEN to push to a deployed API}"
+    export LEAFLAB_API_TOKEN
+    ARGS=(-expand-headers -rpc-header 'authorization: Bearer ${LEAFLAB_API_TOKEN}')
+fi
+
+RESPONSE="$(grpcurl "${ARGS[@]}" \
     -d "$REQUEST" \
     "$HOST" \
     leaflab.api.v1.LeafLabAPI/PushDeviceConfig)"

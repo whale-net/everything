@@ -40,6 +40,7 @@ import (
 	"github.com/whale-net/everything/audience_score_system/store"
 	"github.com/whale-net/everything/audience_score_system/web/auth"
 	mcpauth "github.com/whale-net/everything/libs/go/auth"
+	"github.com/whale-net/everything/libs/go/auth/authtest"
 	"github.com/whale-net/everything/libs/go/dbtest"
 	"github.com/whale-net/everything/libs/go/migrate"
 )
@@ -231,7 +232,9 @@ func TestOAuthAuthorize_ValidSession_IssuesCodeAndRedirectsToClient(t *testing.T
 	require.NoError(t, err)
 	req.AddCookie(cookie)
 
-	resp, err := ts.client.Do(req)
+	page, err := ts.client.Do(req)
+	require.NoError(t, err)
+	resp, err := authtest.Decide(ts.client, page, "approve", cookie)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 
@@ -263,7 +266,9 @@ func TestOAuthToken_Exchange_ReturnsCredentialThatVerifiesToSamePerson(t *testin
 	require.NoError(t, err)
 	authReq.AddCookie(cookie)
 
-	authResp, err := ts.client.Do(authReq)
+	authPage, err := ts.client.Do(authReq)
+	require.NoError(t, err)
+	authResp, err := authtest.Decide(ts.client, authPage, "approve", cookie)
 	require.NoError(t, err)
 	defer authResp.Body.Close()
 	require.Equal(t, http.StatusFound, authResp.StatusCode)

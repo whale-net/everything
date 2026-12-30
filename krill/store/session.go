@@ -122,7 +122,7 @@ type SessionStore interface {
 
 // sessionStore is the pgx-backed SessionStore implementation.
 type sessionStore struct {
-	pool *pgxpool.Pool
+	pool database
 }
 
 // NewSessionStore returns a SessionStore backed by pool (see

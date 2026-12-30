@@ -5,17 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"net"
 	"os"
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
+	_ "time/tzdata"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/leaflab/apitoken"
 	"github.com/whale-net/everything/libs/go/db"
 	"github.com/whale-net/everything/libs/go/grpcauth"
 	"github.com/whale-net/everything/libs/go/logging"
 	"github.com/whale-net/everything/libs/go/rmq"
+	"github.com/whale-net/everything/libs/go/s3"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
@@ -48,8 +53,12 @@ func run() error {
 	grpcAuthMode := getEnv("GRPC_AUTH_MODE", "none")
 	grpcOIDCIssuer := getEnv("GRPC_OIDC_ISSUER", "")
 	grpcOIDCClientID := getEnv("GRPC_OIDC_CLIENT_ID", "")
+	writeClientIDs := parseWriteClientIDs(getEnv("GRPC_WRITE_CLIENT_IDS", ""))
 	if grpcAuthMode == "none" {
 		logger.Warn("GRPC_AUTH_MODE=none — leaflab-api is running without authentication (development only)")
+	}
+	if grpcAuthMode == string(grpcauth.AuthModeOIDC) && len(writeClientIDs) == 0 {
+		return fmt.Errorf("GRPC_WRITE_CLIENT_IDS must be non-empty when GRPC_AUTH_MODE=oidc")
 	}
 
 	pool, err := db.NewPool(ctx, databaseURL)
@@ -72,13 +81,34 @@ func run() error {
 	}
 	defer publisher.Close() //nolint:errcheck
 
-	repo := NewRepository(pool)
-	apiServer := NewLeafLabAPIServer(repo, publisher, logging.Get("api"))
+	firmwareBucket, err := newFirmwareBucket(ctx, logger)
+	if err != nil {
+		return err
+	}
+	prodKeys, err := parseProdKeys(firmwareProdKeysBlob)
+	if err != nil {
+		return fmt.Errorf("firmware signing keys: %w", err)
+	}
 
-	// grpcauth's interceptor pair applies globally, so it is wrapped here to
-	// authenticate only authenticatedMethods (leaflab/api/auth.go) -- as of
-	// M2 that is every RPC (NFR1); PushDeviceConfig is additionally
-	// authorized against board ownership inside its own handler.
+	repo := NewRepository(pool)
+	registry := newFirmwareRegistry(logger)
+	releases := &firmwareReleaseDeps{store: repo, prodKeys: prodKeys}
+	if registry != nil {
+		releases.registry = registry
+	}
+	if err := startPromotionSync(ctx, registry, repo, logger); err != nil {
+		return err
+	}
+	apiServer := NewLeafLabAPIServer(repo, publisher, logging.Get("api")).WithFirmwareReleases(releases)
+	// Assigned only when present, so the interfaces stay nil rather than holding nil.
+	if firmwareBucket != nil {
+		apiServer.WithDevUploads(*firmwareBucket)
+		releases.images = *firmwareBucket
+	}
+
+	// grpcauth's interceptor pair is wrapped here to enforce closed-by-default
+	// authentication and read/write client (azp) authorization (leaflab/api/auth.go).
+	// Only publicMethods (gRPC reflection) bypass authentication.
 	unaryAuth, streamAuth, err := grpcauth.NewServerInterceptors(ctx, grpcauth.ServerConfig{
 		Mode:      grpcauth.AuthMode(grpcAuthMode),
 		IssuerURL: grpcOIDCIssuer,
@@ -88,10 +118,17 @@ func run() error {
 		return fmt.Errorf("grpcauth: %w", err)
 	}
 
+	// API tokens (leaflab/apitoken) are accepted alongside JWTs on the
+	// methods in apiTokenMethods only.
+	apiTokens, err := apitoken.NewStore(ctx, pool)
+	if err != nil {
+		return fmt.Errorf("api tokens: %w", err)
+	}
+
 	grpcServer := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
-		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptor(unaryAuth)),
-		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptor(streamAuth)),
+		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptor(unaryAuth, apiTokens, writeClientIDs...)),
+		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptor(streamAuth, apiTokens, writeClientIDs...)),
 	)
 	pb.RegisterLeafLabAPIServer(grpcServer, apiServer)
 	reflection.Register(grpcServer)
@@ -125,6 +162,93 @@ func run() error {
 	}()
 
 	return <-done
+}
+
+// s3Firmware is the firmware bucket: dev image PUTs are presigned against it and
+// imported release images are copied into it.
+type s3Firmware struct {
+	client *s3.Client
+	public bool
+}
+
+func (u s3Firmware) PresignPut(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	if u.public {
+		return u.client.PresignPublicPutURL(ctx, key, ttl)
+	}
+	return u.client.PresignPutURL(ctx, key, ttl)
+}
+
+func (u s3Firmware) PutReleaseImage(ctx context.Context, key string, image []byte) error {
+	_, err := u.client.Upload(ctx, key, image, &s3.UploadOptions{ContentType: "application/octet-stream"})
+	return err
+}
+
+// startPromotionSync follows this environment's promotions in App Registry.
+// Unconfigured, the stored history is left as it is.
+func startPromotionSync(ctx context.Context, registry *appRegistryFirmware, store promotionStore, logger *slog.Logger) error {
+	environment := os.Getenv("APP_REGISTRY_ENVIRONMENT")
+	if registry == nil || environment == "" {
+		logger.Warn("APP_REGISTRY_ADDRESS or APP_REGISTRY_ENVIRONMENT unset: promotions are not read, so only boards with dev updates on are offered new releases")
+		return nil
+	}
+	interval, err := time.ParseDuration(getEnv("APP_REGISTRY_SYNC_INTERVAL", "10m"))
+	if err != nil || interval <= 0 {
+		return fmt.Errorf("APP_REGISTRY_SYNC_INTERVAL must be a positive duration")
+	}
+	syncer := newPromotionSync(registry, store, environment, interval, logging.Get("promotions"))
+	go syncer.Run(ctx)
+	url := os.Getenv("APP_REGISTRY_EVENTS_URL")
+	if url == "" {
+		logger.Warn("APP_REGISTRY_EVENTS_URL unset: promotions are picked up by the periodic re-read only")
+		return nil
+	}
+	go listenForPromotions(ctx, url, getEnv("APP_REGISTRY_EVENTS_QUEUE", "leaflab-api.promotions"), syncer.Trigger, logging.Get("promotions"))
+	return nil
+}
+
+// newFirmwareRegistry returns nil, disabling release import, when the registry
+// is not configured or its auth settings are incomplete.
+func newFirmwareRegistry(logger *slog.Logger) *appRegistryFirmware {
+	address := os.Getenv("APP_REGISTRY_ADDRESS")
+	if address == "" {
+		logger.Warn("APP_REGISTRY_ADDRESS unset: firmware release import is disabled")
+		return nil
+	}
+	auth, err := grpcauth.NewServiceAccountDialOption(grpcauth.ClientConfig{
+		Mode:         grpcauth.AuthMode(getEnv("APP_REGISTRY_AUTH_MODE", "none")),
+		TokenURL:     os.Getenv("APP_REGISTRY_OIDC_TOKEN_URL"),
+		ClientID:     os.Getenv("APP_REGISTRY_CLIENT_ID"),
+		ClientSecret: os.Getenv("APP_REGISTRY_CLIENT_SECRET"),
+	})
+	if err != nil {
+		logger.Error("App Registry auth is misconfigured: firmware release import is disabled", "error", err)
+		return nil
+	}
+	return newAppRegistryFirmware(address, getEnv("FIRMWARE_REGISTRY_OWNER", "leaflab/sensorboard"), auth)
+}
+
+// newFirmwareBucket returns nil when FIRMWARE_S3_BUCKET is unset, which
+// disables RequestDevUpload and release import rather than failing startup.
+func newFirmwareBucket(ctx context.Context, logger *slog.Logger) (*s3Firmware, error) {
+	bucket := os.Getenv("FIRMWARE_S3_BUCKET")
+	if bucket == "" {
+		logger.Warn("FIRMWARE_S3_BUCKET unset: dev firmware uploads and release import are disabled")
+		return nil, nil
+	}
+	publicEndpoint := os.Getenv("FIRMWARE_S3_PUBLIC_ENDPOINT")
+	c, err := s3.NewClient(ctx, s3.Config{
+		Bucket:             bucket,
+		Region:             getEnv("FIRMWARE_S3_REGION", "us-east-1"),
+		Endpoint:           os.Getenv("FIRMWARE_S3_ENDPOINT"),
+		PublicEndpoint:     publicEndpoint,
+		PublicUsePathStyle: os.Getenv("FIRMWARE_S3_PUBLIC_PATH_STYLE") == "true",
+		AccessKey:          os.Getenv("FIRMWARE_S3_ACCESS_KEY"),
+		SecretKey:          os.Getenv("FIRMWARE_S3_SECRET_KEY"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("s3: %w", err)
+	}
+	return &s3Firmware{client: c, public: publicEndpoint != ""}, nil
 }
 
 func getEnv(key, def string) string {

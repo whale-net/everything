@@ -19,7 +19,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // DeliveryShipmentStore covers `delivery_shipment` (migration 013, issue
@@ -59,7 +58,7 @@ type DeliveryShipmentStore interface {
 
 // deliveryShipmentStore is the pgx-backed DeliveryShipmentStore
 // implementation.
-type deliveryShipmentStore struct{ pool *pgxpool.Pool }
+type deliveryShipmentStore struct{ pool database }
 
 var _ DeliveryShipmentStore = deliveryShipmentStore{}
 

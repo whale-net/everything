@@ -86,7 +86,7 @@ type ResourceMetadataConfig = auth.ProtectedResourceMetadataConfig
 // mcpHandlerFor adapts srv to a streamable-HTTP handler that always serves
 // that one *mcp.Server -- the per-mount unit both NewHTTPHandler and
 // NewDualAuthHTTPHandler wrap in their own caller-auth guard before handing
-// to newMux.
+// to newMux, and that the filtered endpoint (endpoint.go) serves per filter.
 func mcpHandlerFor(srv *mcp.Server) http.Handler {
 	return mcpobs.NewStreamableHandler(srv)
 }
@@ -140,6 +140,8 @@ func NewDualAuthHTTPHandler(specSrv, designSrv, workSrv, opsSrv *mcp.Server, cre
 // guarded by opsGuarded -- shared by NewHTTPHandler and
 // NewDualAuthHTTPHandler so the two caller-auth entry points can never
 // drift on the non-auth parts of the mux, or on which mounts exist at all.
+// The filtered /mcp endpoint is not one of them: WithEndpoint (endpoint.go)
+// adds it in front, with its own door.
 func newMux(specGuarded, designGuarded, workGuarded, opsGuarded http.Handler, resourceMeta ResourceMetadataConfig) http.Handler {
 	return auth.NewResourceServerMux(resourceMeta, map[string]http.Handler{
 		specMountPath:   specGuarded,

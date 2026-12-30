@@ -16,6 +16,13 @@ type EnrolResponse struct {
 	BoardID int64 `json:"board_id"`
 }
 
+// ReplaceCredentialRequest is the body of POST /v1/credential/replace.
+type ReplaceCredentialRequest struct {
+	DeviceID      string `json:"device_id"`
+	Credential    string `json:"credential"`     // the current credential
+	NewCredential string `json:"new_credential"` // board-generated; only its hash is stored
+}
+
 // ErrorResponse carries a generic, non-revealing refusal reason.
 type ErrorResponse struct {
 	Error string `json:"error"`
@@ -28,7 +35,7 @@ type TokenRequest struct {
 }
 
 // TokenResponse carries the broker login. Offer is omitted unless a
-// firmware offer is queued.
+// firmware offer is queued or a release is approved.
 type TokenResponse struct {
 	Username  string         `json:"username"`
 	ClientID  string         `json:"client_id"`

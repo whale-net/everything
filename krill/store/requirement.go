@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // RequirementStore covers `requirement` (migration 002) -- an FR or an
@@ -31,7 +30,7 @@ type RequirementStore interface {
 	ListCurrentByFeature(ctx context.Context, featureID uuid.UUID) ([]Requirement, error)
 }
 
-type requirementStore struct{ pool *pgxpool.Pool }
+type requirementStore struct{ pool database }
 
 var _ RequirementStore = requirementStore{}
 

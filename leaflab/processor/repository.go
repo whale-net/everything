@@ -13,6 +13,7 @@ import (
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	firmwarepb "github.com/whale-net/everything/firmware/proto"
 	"github.com/whale-net/everything/leaflab/configcompose"
+	"github.com/whale-net/everything/leaflab/desiredstate"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -129,7 +130,7 @@ func (r *Repository) UpsertSensor(ctx context.Context, boardID, sensorTypeID int
 	err := r.db.QueryRow(ctx, `
 		INSERT INTO sensor (board_id, sensor_type_id, name, unit, i2c_address, mux_path, registered_at)
 		VALUES ($1, $2, $3, $4, $5, $6::jsonb, NOW())
-		ON CONFLICT (board_id, name) DO UPDATE
+		ON CONFLICT (board_id, name) WHERE holds_name DO UPDATE
 			SET sensor_type_id = EXCLUDED.sensor_type_id,
 			    unit            = EXCLUDED.unit,
 			    i2c_address     = COALESCE(EXCLUDED.i2c_address, sensor.i2c_address),
@@ -188,7 +189,7 @@ func (r *Repository) GetSensor(ctx context.Context, deviceID, sensorName string)
 		SELECT s.sensor_id
 		FROM sensor s
 		JOIN board b ON b.board_id = s.board_id
-		WHERE b.device_id = $1 AND s.name = $2
+		WHERE b.device_id = $1 AND s.name = $2 AND s.holds_name
 	`, deviceID, sensorName).Scan(&info.SensorID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -206,6 +207,7 @@ func (r *Repository) LoadSensorCache(ctx context.Context) (map[string]map[string
 		SELECT b.device_id, s.name, s.sensor_id
 		FROM sensor s
 		JOIN board b ON b.board_id = s.board_id
+		WHERE s.holds_name
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("load sensor cache: %w", err)
@@ -322,16 +324,26 @@ func (r *Repository) AckDeviceConfig(ctx context.Context, boardID, version int64
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op once Commit succeeds
 
+	// A re-sent version can be answered twice; an acceptance is never undone.
 	tag, err := tx.Exec(ctx, `
 		UPDATE device_config
-		SET accepted = $3, acked_at = NOW(), rejection_reason = $4
+		SET accepted = accepted OR $3, acked_at = NOW(),
+		    rejection_reason = CASE WHEN accepted OR $3 THEN '' ELSE $4 END
 		WHERE board_id = $1 AND version = $2
 	`, boardID, version, accepted, reason)
 	if err != nil {
 		return fmt.Errorf("ack device_config board=%d version=%d: %w", boardID, version, err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("ack device_config board=%d version=%d: no matching row", boardID, version)
+		return fmt.Errorf("ack device_config board=%d version=%d: %w", boardID, version, errUnknownConfigVersion)
+	}
+
+	mark := func() error { return desiredstate.MarkRejected(ctx, tx, boardID, version, reason) }
+	if accepted {
+		mark = func() error { return desiredstate.MarkAccepted(ctx, tx, boardID, version) }
+	}
+	if err := mark(); err != nil {
+		return err
 	}
 
 	if _, err := tx.Exec(ctx, `
@@ -439,9 +451,13 @@ func (r *Repository) ListSensorInventoryForBoard(ctx context.Context, boardID in
 			st.name,
 			s.mux_path,
 			s.i2c_address,
-			s.region_id
+			s.region_id,
+			COALESCE(sc.name, ''),
+			EXISTS (SELECT 1 FROM sensor_retirement_history h
+			        WHERE h.sensor_id = s.sensor_id AND h.valid_to IS NULL)
 		FROM sensor s
 		JOIN sensor_type st ON st.sensor_type_id = s.sensor_type_id
+		LEFT JOIN sensor_chip sc ON sc.sensor_chip_id = s.sensor_chip_id
 		LEFT JOIN sensor_name_history snh
 		       ON snh.sensor_id = s.sensor_id
 		      AND snh.valid_to IS NULL
@@ -462,6 +478,7 @@ func (r *Repository) ListSensorInventoryForBoard(ctx context.Context, boardID in
 			sensorTypeName string
 			muxPathJSON    []byte
 			i2cAddress     int32
+			chipName       string
 		)
 		if err := rows.Scan(
 			&inv.SensorID,
@@ -471,10 +488,13 @@ func (r *Repository) ListSensorInventoryForBoard(ctx context.Context, boardID in
 			&muxPathJSON,
 			&i2cAddress,
 			&inv.RegionID,
+			&chipName,
+			&inv.Retired,
 		); err != nil {
 			return nil, fmt.Errorf("scan sensor inventory row: %w", err)
 		}
 		inv.Unit = unit
+		inv.ChipType = configcompose.ChipTypeFromName(chipName)
 		inv.I2CAddress = uint32(i2cAddress)
 		inv.SensorType = sensorTypeFromDBName(sensorTypeName)
 
@@ -534,6 +554,60 @@ func (r *Repository) GetLatestAcceptedConfig(ctx context.Context, deviceID strin
 	return &cfg, nil
 }
 
+// ListOpenChanges returns the board's unrejected owner changes.
+func (r *Repository) ListOpenChanges(ctx context.Context, boardID int64) ([]configcompose.DesiredChange, error) {
+	return desiredstate.OpenChanges(ctx, r.db, boardID)
+}
+
+// ListHoldStates returns which of the board's sensors hold their name and hardware.
+func (r *Repository) ListHoldStates(ctx context.Context, boardID int64) (map[int64]configcompose.HoldState, error) {
+	return desiredstate.HoldStates(ctx, r.db, boardID)
+}
+
+// standingConfig matches the device_config rows the board has not rejected for
+// their content. $2 is desiredstate.StaleVersion in every query using it.
+const standingConfig = `(accepted OR acked_at IS NULL OR rejection_reason = $2)`
+
+// GetLatestSentConfig returns the newest config the board has not rejected for
+// its content, or nil if there is none.
+func (r *Repository) GetLatestSentConfig(ctx context.Context, boardID int64) (*SentConfig, error) {
+	var jsonBytes []byte
+	var version int64
+	var out SentConfig
+	err := r.db.QueryRow(ctx, `
+		SELECT config_json, version, accepted, acked_at IS NOT NULL
+		FROM device_config
+		WHERE board_id = $1 AND version > 0 AND `+standingConfig+`
+		ORDER BY version DESC
+		LIMIT 1
+	`, boardID, desiredstate.StaleVersion).Scan(&jsonBytes, &version, &out.Accepted, &out.Acked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get latest sent config for board %d: %w", boardID, err)
+	}
+	out.Config = &configpb.DeviceConfig{}
+	if err := protojson.Unmarshal(jsonBytes, out.Config); err != nil {
+		return nil, fmt.Errorf("unmarshal config for board %d: %w", boardID, err)
+	}
+	// config_json is stored before the version is assigned.
+	out.Config.Version = uint64(version)
+	return &out, nil
+}
+
+// MarkChangesReflected records that an existing config version already carries
+// the board's open changes.
+func (r *Repository) MarkChangesReflected(ctx context.Context, boardID, version int64, accepted bool) error {
+	if err := desiredstate.MarkOpenSent(ctx, r.db, boardID, version); err != nil {
+		return err
+	}
+	if !accepted {
+		return nil
+	}
+	return desiredstate.MarkAccepted(ctx, r.db, boardID, version)
+}
+
 // GetCorrectivePushState reads NFR4's two guard columns (migration 016) for
 // a sensor: attempts bounds the sequential/reconnect-storm guard at 3;
 // outstandingVersion is non-nil while a corrective push for this sensor is
@@ -554,11 +628,8 @@ func (r *Repository) GetCorrectivePushState(ctx context.Context, sensorID int64)
 // device_config.version for boardID, inserts the corrective config row,
 // increments sensor.corrective_push_attempts, and sets
 // sensor.corrective_push_outstanding_version to that version -- one
-// transaction. Uses the same atomic, conflict-safe next-version pattern as
-// leaflab/api/repository.go's InsertDeviceConfigNextVersion (loop + ON
-// CONFLICT DO NOTHING against the (board_id, version) unique constraint) so
-// a user-initiated push and a corrective push for the same board can never
-// land on the same version.
+// transaction. The version comes from desiredstate.InsertConfig, as
+// leaflab-api's does, so the two never land on the same one.
 //
 // Scaffold note: this method is the atomic write primitive NFR4's guards
 // need; deciding *when* to call it (drift detection, the guard checks
@@ -571,26 +642,13 @@ func (r *Repository) InsertCorrectiveConfigNextVersion(ctx context.Context, boar
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op once Commit succeeds
 
-	for {
-		err := tx.QueryRow(ctx, `
-			WITH next AS (
-				SELECT COALESCE(MAX(version), 0) + 1 AS v
-				FROM device_config
-				WHERE board_id = $1
-			)
-			INSERT INTO device_config (board_id, version, config_json)
-			SELECT $1, next.v, $2 FROM next
-			ON CONFLICT (board_id, version) DO NOTHING
-			RETURNING version
-		`, boardID, configJSON).Scan(&version)
-		if err == nil {
-			break
-		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			// another writer claimed this version; retry with the new MAX
-			continue
-		}
-		return 0, fmt.Errorf("insert corrective device_config for board %d: %w", boardID, err)
+	version, err = desiredstate.InsertConfig(ctx, tx, boardID, configJSON, 0)
+	if err != nil {
+		return 0, err
+	}
+
+	if err := desiredstate.MarkOpenSent(ctx, tx, boardID, version); err != nil {
+		return 0, err
 	}
 
 	if _, err := tx.Exec(ctx, `
@@ -606,6 +664,20 @@ func (r *Repository) InsertCorrectiveConfigNextVersion(ctx context.Context, boar
 		return 0, fmt.Errorf("commit corrective config tx for board %d: %w", boardID, err)
 	}
 	return version, nil
+}
+
+// MarkFirmwareApprovalInstalled closes the board's pending approval when its
+// release is the running build; otherwise it changes nothing.
+func (r *Repository) MarkFirmwareApprovalInstalled(ctx context.Context, boardID int64, runningBuild uint64) error {
+	if _, err := r.db.Exec(ctx, `
+		UPDATE firmware_release_approval a SET state = 'installed', state_changed_at = NOW()
+		FROM firmware_release fr
+		WHERE fr.firmware_release_id = a.firmware_release_id
+		  AND a.board_id = $1 AND a.state = 'pending' AND fr.build_number = $2
+	`, boardID, int64(runningBuild)); err != nil {
+		return fmt.Errorf("mark firmware approval installed for board %d: %w", boardID, err)
+	}
+	return nil
 }
 
 // InsertFirmwareReport appends one board_firmware_report row. Empty strings

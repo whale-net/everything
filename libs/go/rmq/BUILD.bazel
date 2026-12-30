@@ -7,6 +7,7 @@ go_library(
         "consumer.go",
         "errors.go",
         "publisher.go",
+        "retry.go",
         "tracing.go",
     ],
     importpath = "github.com/whale-net/everything/libs/go/rmq",
@@ -33,11 +34,40 @@ go_test(
         "publisher_constructor_test.go",
         "publisher_internal_test.go",
         "publisher_test.go",
+        "retry_internal_test.go",
+        "retry_preserve_order_internal_test.go",
         "tracing_internal_test.go",
     ],
     embed = [":rmq"],
     deps = [
+        "@com_github_rabbitmq_amqp091_go//:amqp091-go",
         "@io_opentelemetry_go_otel_sdk//trace",
         "@io_opentelemetry_go_otel_sdk//trace/tracetest",
+    ],
+)
+
+# Delayed retry against a real RabbitMQ via testcontainers-go. Runs in CI via
+# the "Test Database Integration" job's explicit union. Locally (needs Docker):
+#   bazel test //libs/go/rmq:retry_integration_test --test_output=all
+go_test(
+    # keep
+    name = "retry_integration_test",
+    size = "large",
+    timeout = "long",
+    srcs = ["retry_integration_test.go"],
+    embed = [":rmq"],
+    gotags = ["integration"],
+    tags = [
+        "external",
+        "integration",
+        "manual",
+        "no-cache",
+        "no-sandbox",
+        "requires-network",
+    ],
+    deps = [
+        "@com_github_rabbitmq_amqp091_go//:amqp091-go",
+        "@com_github_testcontainers_testcontainers_go//:testcontainers-go",
+        "@com_github_testcontainers_testcontainers_go//wait",
     ],
 )

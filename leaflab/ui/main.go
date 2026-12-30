@@ -13,18 +13,23 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"google.golang.org/grpc"
 
+	"github.com/whale-net/everything/leaflab/apitoken"
+	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/db"
 	"github.com/whale-net/everything/libs/go/grpcauth"
+	"github.com/whale-net/everything/libs/go/grpcauth/grantflow"
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	"github.com/whale-net/everything/libs/go/logging"
 )
@@ -62,6 +67,20 @@ type Config struct {
 	APIURL string
 	// gRPC auth mode for forwarding the user's own token to leaflab-api.
 	GRPCAuthMode string
+
+	// Dedicated OAuth grant client configuration (optional). When any of
+	// these are set, leaflab-ui initializes grantflow.Consent to run the
+	// one-time Keycloak offline-grant consent flow for agent sessions.
+	GrantClientID      string
+	GrantClientSecret  string
+	GrantRedirectURI   string
+	GrantEncryptionKey string
+
+	// MCP OAuth2 authorization-server configuration (optional). When
+	// MCPPublicURL is set, leaflab-ui mounts libs/go/auth's /authorize,
+	// /token, /register, and discovery endpoints backed by Postgres.
+	MCPPublicURL string
+	UIPublicURL  string
 }
 
 // LoadConfig loads configuration from environment variables.
@@ -79,9 +98,24 @@ func LoadConfig() *Config {
 		// component reads (see ../api/ENV.md) — deliberately not
 		// "DATABASE_URL".
 		DatabaseURL:  getEnv("PG_DATABASE_URL", ""),
-		APIURL:       getEnv("LEAFLAB_API_URL", "leaflab-api:50051"),
-		GRPCAuthMode: strings.ToLower(getEnv("GRPC_AUTH_MODE", "none")),
+		APIURL:             getEnv("LEAFLAB_API_URL", "leaflab-api:50051"),
+		GRPCAuthMode:       strings.ToLower(getEnv("GRPC_AUTH_MODE", "none")),
+		GrantClientID:      firstEnv("GRANT_OIDC_CLIENT_ID", grantflow.EnvClientID),
+		GrantClientSecret:  firstEnv("GRANT_OIDC_CLIENT_SECRET", grantflow.EnvClientSecret),
+		GrantRedirectURI:   getEnv(grantflow.EnvRedirectURI, ""),
+		GrantEncryptionKey: getEnv(grantflow.EnvEncryptionKey, ""),
+		MCPPublicURL:       strings.TrimRight(getEnv("MCP_PUBLIC_URL", ""), "/"),
+		UIPublicURL:        strings.TrimRight(getEnv("UI_PUBLIC_URL", ""), "/"),
 	}
+}
+
+func firstEnv(keys ...string) string {
+	for _, k := range keys {
+		if value := os.Getenv(k); value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func getEnv(key, defaultValue string) string {
@@ -103,6 +137,24 @@ type App struct {
 	// (NFR2: this UI never queries board/sensor/sensor_reading/v_* itself).
 	pool   *pgxpool.Pool
 	logger *slog.Logger
+	// apiTokens mints, lists and revokes the signed-in user's API tokens
+	// (handlers_apitokens.go) over the leaflab_api_token table.
+	apiTokens auth.NamedCredentialStore
+	// tokensPage mints the write-capable tokens of the /tokens page.
+	tokensPage tokensPageMinter
+	// grantConsent handles the one-time Keycloak consent callback when the
+	// dedicated grant client is configured (GRANT_OIDC_CLIENT_ID / grantflow).
+	grantConsent *grantflow.Consent
+	// mcpProvider serves the OAuth2 authorization-server endpoints
+	// (/authorize, /token, /register, discovery) for leaflab-mcp.
+	mcpProvider *auth.Provider
+	// exportExchanger exchanges a verified named/self-serve credential's
+	// subject for a read-only grant-client JWT used by GET /api/v1/export.
+	exportExchanger exportTokenExchanger
+	// exportClientOverride and exportAudit allow unit tests to inject fakes
+	// for GET /api/v1/export without a live gRPC server or Postgres pool.
+	exportClientOverride exportReadingsClient
+	exportAudit          exportAuditRecorder
 }
 
 // NewApp creates a new application instance.
@@ -153,9 +205,92 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize session store: %w", err)
 	}
-	auth, err := htmxauth.NewAuthenticatorWithDB(ctx, authConfig, store)
+	apiTokens, err := apitoken.NewStore(ctx, pool)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize API token store: %w", err)
+	}
+
+	var grantConsent *grantflow.Consent
+	var exportExchanger exportTokenExchanger
+	if config.GrantClientID != "" || config.GrantClientSecret != "" || config.GrantRedirectURI != "" || config.GrantEncryptionKey != "" {
+		grantComponents, err := grantflow.Build(ctx, grantflow.Config{
+			Issuer:              config.OIDCIssuer,
+			ClientID:            config.GrantClientID,
+			ClientSecret:        config.GrantClientSecret,
+			RedirectURI:         config.GrantRedirectURI,
+			EncryptionKeySecret: config.GrantEncryptionKey,
+		}, pool)
+		if err != nil {
+			return nil, fmt.Errorf("failed to initialize grantflow: %w", err)
+		}
+		callbackPath := "/agents/consent/callback"
+		if u, err := url.Parse(config.GrantRedirectURI); err == nil && u.Path != "" {
+			callbackPath = u.Path
+		}
+		grantConsent = &grantflow.Consent{
+			Components:     grantComponents,
+			Grant:          grantflow.DefaultGrant,
+			Subject:        apiTokenIdentity,
+			Secret:         config.SessionSecret,
+			CallbackPath:   callbackPath,
+			SignInURL:      "/auth/login",
+			Logger:         logger,
+			ResumePrefixes: []string{"/agents"},
+		}
+		if config.OIDCIssuer != "" {
+			verifierAudience := getEnv("GRPC_OIDC_CLIENT_ID", config.GrantClientID)
+			verifier, err := grpcauth.NewOIDCVerifier(ctx, config.OIDCIssuer, verifierAudience)
+			if err != nil {
+				return nil, fmt.Errorf("failed to initialize export token verifier: %w", err)
+			}
+			exportExchanger = grantflow.Exchanger{
+				Source:   grantComponents.Source,
+				Grant:    grantflow.DefaultGrant,
+				Verifier: verifier,
+			}
+		}
+	}
+
+	authClient, err := htmxauth.NewAuthenticatorWithDB(ctx, authConfig, store)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize authenticator: %w", err)
+	}
+
+	resolveSubject := func(r *http.Request) (string, bool) {
+		user, err := authClient.CurrentUser(r)
+		if err != nil || user == nil || user.Sub == "" {
+			return "", false
+		}
+		return user.Sub, true
+	}
+	if grantConsent != nil {
+		grantConsent.Subject = resolveSubject
+	}
+
+	var mcpProvider *auth.Provider
+	uiIssuer := config.UIPublicURL
+	if uiIssuer == "" {
+		if u, err := url.Parse(config.OIDCRedirectURL); err == nil && u.Scheme != "" && u.Host != "" {
+			uiIssuer = u.Scheme + "://" + u.Host
+		}
+	}
+	if config.MCPPublicURL != "" && uiIssuer != "" {
+		mcpProvider, _, err = auth.NewPostgresProvider(ctx, auth.PostgresProviderConfig{
+			Pool:         pool,
+			Issuer:       uiIssuer,
+			Resource:     config.MCPPublicURL,
+			ResourceName: "LeafLab MCP",
+			SignInURL:    "/auth/login",
+			Resolver:     auth.CallerResolverFunc(resolveSubject),
+			Credentials: auth.StoreConfig{
+				TableName:    apitoken.TableName,
+				NameColumn:   "name",
+				OriginColumn: "origin",
+			},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to initialize mcp oauth provider: %w", err)
+		}
 	}
 
 	// Forwards the logged-in user's own access token on every leaflab-api
@@ -168,13 +303,19 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 	}
 
 	return &App{
-		config:      config,
-		auth:        auth,
-		api:         api,
-		userAuthOpt: userAuthOpt,
-		sessionMgr:  store,
-		pool:        pool,
-		logger:      logger,
+		config:          config,
+		auth:            authClient,
+		api:             api,
+		userAuthOpt:     userAuthOpt,
+		sessionMgr:      store,
+		pool:            pool,
+		logger:          logger,
+		apiTokens:       apiTokens,
+		tokensPage:      apiTokens,
+		grantConsent:    grantConsent,
+		mcpProvider:     mcpProvider,
+		exportExchanger: exportExchanger,
+		exportAudit:     pgExportAuditRecorder{pool: pool},
 	}, nil
 }
 
@@ -223,10 +364,15 @@ func main() {
 	mux := http.NewServeMux()
 	app.setupRoutes(mux)
 
+	var handler http.Handler = mux
+	if app.grantConsent != nil {
+		handler = app.grantConsent.GateAuthorize(handler)
+	}
+
 	addr := fmt.Sprintf("%s:%s", config.Host, config.Port)
 	server := &http.Server{
 		Addr:         addr,
-		Handler:      otelhttp.NewHandler(mux, "leaflab-ui"),
+		Handler:      otelhttp.NewHandler(handler, "leaflab-ui"),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
@@ -258,6 +404,7 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	// Public routes — must sit outside the auth wrapper, or the sign-in
 	// page itself would redirect to sign-in.
 	mux.HandleFunc("/health", app.handleHealth)
+	mux.HandleFunc("GET /api/v1/export", app.handleExport)
 	mux.HandleFunc("/auth/login", app.auth.HandleLogin)
 	// handleAuthCallback wraps htmxauth's HandleCallback with the FR2
 	// leaflab_user upsert-on-sign-in — see handlers_auth.go.
@@ -271,11 +418,14 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/boards", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoards)))
 	// handleBoardDetail (#1503: FR6, FR7) -- every sensor on one board.
 	mux.HandleFunc("/boards/{board_id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoardDetail)))
+	mux.HandleFunc("GET /boards/{board_id}/dashboard", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoardDashboard)))
 	// handleRenameBoard (#1767: FR3) -- owner-only inline board rename,
 	// re-renders the "#board-header" fragment via HTMX.
 	mux.HandleFunc("POST /enrolment-codes", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateEnrolmentCode)))
 	mux.HandleFunc("POST /boards/{board_id}/repair-code", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateRepairCode)))
 	mux.HandleFunc("POST /boards/{board_id}/rename", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRenameBoard)))
+	mux.HandleFunc("POST /boards/{board_id}/release", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleReleaseBoard)))
+	mux.HandleFunc("POST /boards/{board_id}/firmware/approve", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleApproveRelease)))
 	// handleSetBoardRegion (#2318: FR10, FR11) -- the recorded-region
 	// set/change/clear control's POST target, re-renders the
 	// "#board-region-card" fragment via HTMX.
@@ -309,11 +459,33 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	// authz is enforced server-side by the backing RPCs (NFR2); RegionTreeNode
 	// carries no ownership signal, so this UI adds no local ownership check
 	// and renders the forms for every region.
+	// API tokens (handlers_apitokens.go): the signed-in user's own tokens for
+	// dev_ota and CI. The page and revoke need only a signed-in user; the
+	// store scopes every read and write to that user's sub.
+	mux.HandleFunc("/tokens", app.auth.RequireAuthFunc(app.handleAPITokens))
+	mux.HandleFunc("POST /tokens", app.auth.RequireAuthFunc(app.handleCreateAPIToken))
+	mux.HandleFunc("POST /tokens/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeAPIToken))
+	mux.HandleFunc("GET /agents", app.auth.RequireAuthFunc(app.handleAgentCredentials))
+	mux.HandleFunc("POST /agents/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeAgentCredential))
+	mux.HandleFunc("GET /notebooks", app.auth.RequireAuthFunc(app.handleNotebookCredentials))
+	mux.HandleFunc("POST /notebooks", app.auth.RequireAuthFunc(app.handleCreateNotebookCredential))
+	mux.HandleFunc("POST /notebooks/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeNotebookCredential))
+	if app.grantConsent != nil {
+		mux.HandleFunc("GET "+app.grantConsent.CallbackPath, app.grantConsent.HandleCallback)
+	}
+	if app.mcpProvider != nil {
+		app.mcpProvider.Mount(mux)
+	}
+	mux.HandleFunc("/settings", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSettings)))
+	mux.HandleFunc("POST /settings/time-zone", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetUserTimeZone)))
 	mux.HandleFunc("/regions", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRegions)))
 	mux.HandleFunc("/regions/{region_id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRegionDetail)))
+	mux.HandleFunc("GET /regions/{region_id}/dashboard", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleLocationDashboard)))
 	mux.HandleFunc("POST /regions/create", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateRegion)))
 	mux.HandleFunc("POST /regions/{region_id}/rename", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRenameRegion)))
 	mux.HandleFunc("POST /regions/{region_id}/reparent", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleReparentRegion)))
+	mux.HandleFunc("GET /dashboards/types", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorTypePicker)))
+	mux.HandleFunc("GET /dashboards/types/{sensor_type}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorTypeDashboard)))
 }
 
 func (app *App) handleHealth(w http.ResponseWriter, r *http.Request) {

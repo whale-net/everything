@@ -315,6 +315,27 @@ func releaseRunAggregateSummary(rel *pb.GetReleaseResponse) string {
 	return strings.Join(parts, " · ")
 }
 
+// targetAwaitsSigning reports whether t is a firmware target paused on the
+// firmware-signing environment approval.
+func targetAwaitsSigning(t *pb.ReleaseRunTarget) bool {
+	return t.GetKind() == pb.ArtifactKind_ARTIFACT_KIND_FIRMWARE &&
+		t.GetState() == pb.ReleaseRunTargetState_RELEASE_RUN_TARGET_STATE_AWAITING_APPROVAL
+}
+
+// signingApprovalURL links to the Actions run holding the pending signing
+// approval, or "" when no target awaits it or the run id isn't known yet.
+func signingApprovalURL(rel *pb.GetReleaseResponse) string {
+	if rel.GetBuildRefRunId() == "" {
+		return ""
+	}
+	for _, t := range rel.GetTargets() {
+		if targetAwaitsSigning(t) {
+			return GitHubActionsRunURL(rel.GetBuildRefRunId())
+		}
+	}
+	return ""
+}
+
 templ releaseStatusAggregateSummary(rel *pb.GetReleaseResponse) {
 	<p class="text-sm opacity-70 mb-2">{ releaseRunAggregateSummary(rel) }</p>
 }
@@ -326,6 +347,12 @@ templ releaseStatusAggregateSummary(rel *pb.GetReleaseResponse) {
 // same component -- never a second variant for the pushed case.
 templ ReleaseStatusLiveBody(rel *pb.GetReleaseResponse, commits map[string]BuildCommitInfo) {
 	@releaseStatusAggregateSummary(rel)
+	if url := signingApprovalURL(rel); url != "" {
+		<div role="alert" class="alert alert-warning mb-3" data-signing-approval>
+			<span>Firmware signing is waiting for approval in the <span class="font-mono">firmware-signing</span> environment.</span>
+			<a href={ templ.URL(url) } target="_blank" rel="noopener" class="btn btn-sm btn-primary">Approve signing on GitHub</a>
+		</div>
+	}
 	@releaseStatusTargetsBody(rel, commits)
 	if ReleaseHasFailedTarget(rel) {
 		@ReleaseFailureLogsLiveTrigger(rel.GetReleaseRunId())
@@ -350,7 +377,12 @@ templ releaseStatusTargetsBody(rel *pb.GetReleaseResponse, commits map[string]Bu
 				<tr>
 					<td class="font-mono">{ t.GetOwnerFullName() }</td>
 					<td>{ releaseTargetKindLabel(t.GetKind()) }</td>
-					<td>@components.ReleaseRunTargetStateBadge(t.GetState())</td>
+					<td>
+						@components.ReleaseRunTargetStateBadge(t.GetState())
+						if url := signingApprovalURL(rel); url != "" && targetAwaitsSigning(t) {
+							<a href={ templ.URL(url) } target="_blank" rel="noopener" class="link link-primary text-xs ms-2">Approve on GitHub</a>
+						}
+					</td>
 					<td class="font-mono text-xs">{ t.GetBuildId() }</td>
 					<td class="font-mono text-xs">
 						if info, ok := commits[t.GetBuildId()]; ok {

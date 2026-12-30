@@ -26,6 +26,10 @@ type PostgresProviderConfig struct {
 	// Credentials tunes the credential and auth-code stores (identity and
 	// persona columns). Pool is filled in; AuthCodes inherits PersonaColumn.
 	Credentials StoreConfig
+
+	// Binding is passed through as ProviderConfig.Binding. The caller builds
+	// its stores.
+	Binding *ResourceBinding
 }
 
 // NewPostgresProvider builds a Provider backed by Postgres client, auth-code
@@ -59,6 +63,7 @@ func NewPostgresProvider(ctx context.Context, cfg PostgresProviderConfig) (*Prov
 		Clients:      clients,
 		AuthCodes:    authCodes,
 		SignInURL:    signIn,
+		Binding:      cfg.Binding,
 	})
 	if err != nil {
 		return nil, nil, err

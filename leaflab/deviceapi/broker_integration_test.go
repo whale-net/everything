@@ -36,7 +36,7 @@ mqtt.allow_anonymous = false
 
 	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "rabbitmq:4.0",
+			Image:        "rabbitmq:4.4",
 			ExposedPorts: []string{"1883/tcp"},
 			Files: []testcontainers.ContainerFile{
 				{Reader: strings.NewReader(conf), ContainerFilePath: "/etc/rabbitmq/conf.d/10-test.conf", FileMode: 0o644},
@@ -49,6 +49,14 @@ mqtt.allow_anonymous = false
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = c.Terminate(ctx) })
+	if cfg.LoginVhost != "" {
+		code, _, err := c.Exec(ctx, []string{"rabbitmqctl", "await_startup"})
+		require.NoError(t, err)
+		require.Zero(t, code)
+		code, _, err = c.Exec(ctx, []string{"rabbitmqctl", "add_vhost", cfg.LoginVhost})
+		require.NoError(t, err)
+		require.Zero(t, code)
+	}
 	host, err := c.Host(ctx)
 	require.NoError(t, err)
 	port, err := c.MappedPort(ctx, "1883/tcp")
@@ -61,7 +69,7 @@ func connectBoard(t *testing.T, addr string, sg Signer, cfg TokenConfig, id stri
 	tok, _, err := mintToken(context.Background(), sg, cfg, id, time.Now())
 	require.NoError(t, err)
 	c := mqtt.NewClient(mqtt.NewClientOptions().AddBroker(addr).SetClientID(id).
-		SetUsername(id).SetPassword(tok).SetAutoReconnect(false).SetCleanSession(true).
+		SetUsername(cfg.mqttUsername(id)).SetPassword(tok).SetAutoReconnect(false).SetCleanSession(true).
 		SetConnectTimeout(10 * time.Second))
 	tk := c.Connect()
 	if !tk.WaitTimeout(15*time.Second) || tk.Error() != nil {
@@ -88,9 +96,17 @@ func refused(tk mqtt.Token) bool {
 }
 
 func TestBrokerConfinesBoardToOwnTopics(t *testing.T) {
+	t.Run("default vhost", func(t *testing.T) {
+		testBrokerConfinement(t, TokenConfig{Issuer: "test", ResourceServerID: "rabbitmq", Vhost: "*"})
+	})
+	t.Run("named vhost", func(t *testing.T) {
+		testBrokerConfinement(t, TokenConfig{Issuer: "test", ResourceServerID: "rabbitmq", Vhost: "leaf-lab-test", LoginVhost: "leaf-lab-test"})
+	})
+}
+
+func testBrokerConfinement(t *testing.T, cfg TokenConfig) {
 	sg, err := NewLocalSigner()
 	require.NoError(t, err)
-	cfg := TokenConfig{Issuer: "test", ResourceServerID: "rabbitmq", Vhost: "*"}
 	addr := startOAuthBroker(t, sg, cfg)
 	const a, b = "leaflab-aaaaaaaaaaaa", "leaflab-bbbbbbbbbbbb"
 

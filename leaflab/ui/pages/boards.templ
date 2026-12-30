@@ -165,5 +165,8 @@ templ boardStateCell(board *leaflabapipb.BoardWithState) {
 		if board.GetReportingState() == leaflabapipb.ReportingState_REPORTING_STATE_STALE && board.GetLastReadingAt() != nil {
 			<span class="text-xs text-base-content/60">{ lastReadingAge(board.GetLastReadingAt().AsTime()) }</span>
 		}
+		if board.GetNeedsFirmwareApproval() {
+			@htmxui.Badge(needsApprovalMessage, htmxui.BadgeWarning, htmxui.BadgeSizeSM, true, nil)
+		}
 	</div>
 }

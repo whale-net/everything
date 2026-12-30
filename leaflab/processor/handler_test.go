@@ -78,6 +78,10 @@ func (s *stubRepo) InsertFirmwareReport(_ context.Context, _ int64, _ FirmwareRe
 	return nil
 }
 
+func (s *stubRepo) MarkFirmwareApprovalInstalled(_ context.Context, _ int64, _ uint64) error {
+	return nil
+}
+
 func (s *stubRepo) SetSensorChipID(_ context.Context, _ int64, _ string) error { return nil }
 
 func (s *stubRepo) IsKnownChipAddress(_ context.Context, _ string, _ uint32) (bool, error) {
@@ -97,6 +101,22 @@ func (s *stubRepo) ListSensorInventoryForBoard(_ context.Context, _ int64) ([]co
 
 func (s *stubRepo) GetLatestAcceptedConfig(_ context.Context, _ string) (*configpb.DeviceConfig, error) {
 	return nil, nil
+}
+
+func (s *stubRepo) ListOpenChanges(_ context.Context, _ int64) ([]configcompose.DesiredChange, error) {
+	return nil, nil
+}
+
+func (s *stubRepo) ListHoldStates(_ context.Context, _ int64) (map[int64]configcompose.HoldState, error) {
+	return nil, nil
+}
+
+func (s *stubRepo) GetLatestSentConfig(_ context.Context, _ int64) (*SentConfig, error) {
+	return nil, nil
+}
+
+func (s *stubRepo) MarkChangesReflected(_ context.Context, _, _ int64, _ bool) error {
+	return nil
 }
 
 func (s *stubRepo) GetCorrectivePushState(_ context.Context, _ int64) (int32, *int64, error) {

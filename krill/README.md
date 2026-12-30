@@ -16,7 +16,7 @@ milestone hangs off. No spec entities exist yet — that is later M1 work.
 | `migrate` | `//krill/migrate` | job | Applies `krill/migrate/schema/migrations` and seeds the one `scope` row with this repo's forge coordinates (LB1, NFR2). |
 | `api` | `//krill/api` | external-api | HTTP server; `/healthz` (a live DB ping), `POST /sessions/init` (FR3's `init` primitive, issue #2489), the M1 entity write API (FR1/FR2/FR4, issue #2490), the FR5-FR9 scoped-slice query surface (`GET /slices/{feature-sets,features,requirements,products}/{id}`, issue #2491), the pointer-artifact create endpoint (`POST /pointer-artifacts`, FR20, issue #2496), and (M3, issues #2683-#2689) the delivery-axis surface -- milestone/milepebble authoring, status, shipment, re-cut, backlog, and abandon. See "Delivery-axis endpoints" below. |
 | `import` | `//krill/importer/cmd` | CLI (not deployed) | The one-way markdown importer (FR16, FR17, issue #2492): parses a `PRODUCT.md` + `product/*.md` doc set into `krill/store`'s spec entities and prints the entity-id report. Gated on a valid `init` session, same as every other write path. Records a one-time, one-way `import_completion` marker after a successful run and refuses a second import for the same path before parsing (FR12, NFR3, issue #2548). Run with `bazel run //krill/importer/cmd:import -- --path <dir> --session-id <uuid> --source-revision <sha>`. See `ARCHITECTURE.md` "The markdown importer and the delivery-axis association". |
-| `mcp` | `//krill/mcp` | external-api | krill's MCP surface: the FR5-FR9 scoped-slice query over MCP at `/mcp/spec`, the FR1-FR10 design-session/mediated-intake surface plus (M3, issues #2683-#2689) the delivery-axis tool set at `/mcp/design` (issue #2547), the work axis's task-lifecycle tool set at `/mcp/work` (M4, `init_session`/`get_task`/`list_tasks`/`abandon_task` also on `/mcp/design`), and (M5, issues #2867-#2876) the Swarm Operator-only console-query and operator-verb tool set at `/mcp/ops` -- all four behind the auth (human) + whagent-net (agent) two-front-door auth pattern. See "MCP spec surface", "Design-session MCP surface", "Operator MCP surface", and "Delivery-axis endpoints" below. |
+| `mcp` | `//krill/mcp` | external-api | krill's MCP surface: the FR5-FR9 scoped-slice query over MCP at `/mcp/spec`, the FR1-FR10 design-session/mediated-intake surface plus (M3, issues #2683-#2689) the delivery-axis tool set at `/mcp/design` (issue #2547), the work axis's task-lifecycle tool set at `/mcp/work` (M4, `init_session`/`get_task`/`list_tasks`/`abandon_task` also on `/mcp/design`), and (M5, issues #2867-#2876) the Swarm Operator-only console-query and operator-verb tool set at `/mcp/ops` -- all four behind the auth (human) + whagent-net (agent) two-front-door auth pattern. `/mcp` offers every tool, narrowed by the URL's filters, and accepts only a token bound to that exact URL. See "Filtered MCP endpoint", "MCP spec surface", "Design-session MCP surface", "Operator MCP surface", and "Delivery-axis endpoints" below. |
 | `ui` | `//krill/ui` | external-api | Keycloak sign-in plus the operator nav shell behind it: gives auth's `/authorize` endpoint (mounted here) a `SignInURL` to redirect a not-yet-signed-in caller to, so the human front door above can actually mint a credential end to end, and serves a persistent nav (ops console, design-session browser, spec+delivery browser, credential widget) once signed in. See "The sign-in flow and the operator nav shell" below. |
 
 ## Endpoints
@@ -129,7 +129,7 @@ unless noted otherwise.
 | `GET /{products,feature-sets,features,requirements,load-bearing-decisions}/{id}/notes` | Lists every note recorded against that spec-axis entity, oldest first, any lifecycle status; scope resolved from the entity. Returns `{"entity_kind", "entity_id", "notes"}`. Never gated. |
 
 The MCP surface below mirrors every endpoint above one-to-one, mounted on
-its own `/mcp/work` server (`krill/mcp/main.go`'s `workReg`) rather than
+its own `/mcp/work` server (`krill/mcp/tools`' `RegisterWorkAll`) rather than
 the `/mcp/design` mount the delivery-axis tools above use — so the
 `krill-work` Claude Code plugin (see "Claude Code plugins" below) never
 needs the design-session/milestone/delivery write surface just to reach
@@ -276,7 +276,7 @@ as complete for the resolved session's scope refuses before parsing
 anything; see `ARCHITECTURE.md` "The markdown importer and the
 delivery-axis association" for the one-time, one-way guarantee.
 
-`$KRILL_TOKEN` is a Keycloak access token (or mcpauth credential) with the operator role. Or bring up the whole domain (Postgres + migrate + api) via Tilt (the Tiltfile runs api with `KRILL_ENV=dev` and a static `KRILL_DEV_AUTH_TOKEN`, and `ui` forwards it, so UI writes work locally; for curl use `KRILL_TOKEN=krill-dev-token`):
+`$KRILL_TOKEN` is a Keycloak access token with the operator role. Or bring up the whole domain (Postgres + migrate + api) via Tilt (the Tiltfile runs api with `KRILL_ENV=dev` and a static `KRILL_DEV_AUTH_TOKEN`, and `ui` forwards it, so UI writes work locally; for curl use `KRILL_TOKEN=krill-dev-token`):
 
 ```sh
 cd krill && tilt up
@@ -353,6 +353,10 @@ Operator / Requirement Contributor / Agent), never individual identity:
 - agent callers via the `//libs/go/whagent` verifier -- resolves to
   `PersonaAgent` unconditionally.
 
+Both doors also exist at `/mcp`, but there a token must name the exact URL
+requested, so a token for the original mounts does not work there (see
+"Filtered MCP endpoint" below).
+
 See `ARCHITECTURE.md` "The MCP spec surface" for the full design.
 
 ## Design-session MCP surface (FR1-FR10 over MCP, NFR4, issue #2547)
@@ -408,6 +412,66 @@ concept at all.
 
 See `krill/mcp/server/transport.go`'s `opsMountPath` doc comment for the
 full reasoning.
+
+## Filtered MCP endpoint (`/mcp`)
+
+`mcp` also serves every tool at one endpoint, `/mcp`. The URL decides which
+tools a client sees:
+
+| URL | Tools |
+|-----|-------|
+| `/mcp` | every krill tool |
+| `/mcp?personas=spec,work` | the union of the named sets (`spec`, `design`, `work`, `ops`) |
+| `/mcp?mode=readonly` | only tools that change nothing; combines with `personas` |
+
+Every set includes `get_scope` and `list_products`, plus `init_session` when a
+tool in it needs a krill session. An invalid filter gets 400 naming the invalid
+part.
+
+**Tokens.** `/mcp` accepts only a token bound to the exact URL requested,
+filters included. A token from `POST /credentials` and one issued for the
+original mounts are refused with 401.
+
+**Agents.** A whagent-net token is accepted when its one audience is the
+requested `/mcp` URL. whagent-net uses the tool server's configured URL as the
+audience, so configure the full `/mcp` URL there, filters included. Slug order
+and percent-encoding do not matter. A token for the base address or for another
+filter gets 401. An agent may call the same tools it can on the original mounts,
+narrowed by the filter.
+
+**Connecting a client to `/mcp`.** Add the full URL, filters included, to the
+MCP client, for example `http://localhost:8084/mcp?mode=readonly`. The first
+request gets 401 and the client starts sign-in. Sign in with Keycloak; the
+consent page names the URL the token will work for. Approve it. The token then
+works only at that exact URL: another filter, the base address and the original
+mounts all refuse it with 401. To end it, revoke it on the Credentials page
+(`/account/credentials`); the client loses access at once.
+
+**Creating a credential for a script.** On `/account/credentials`, choose
+"Create credential", a name, and the tools: all tools, or any of `spec`,
+`design`, `work` and `ops`, optionally read-only. The page shows the one `/mcp`
+URL the credential works at and its expiry date, and shows the token once. Set
+the URL and the token in the script's MCP client config. The credential works
+only at that URL, for 30 days, and cannot be renewed; after 30 days its name
+can be used again. A URL must be chosen, so no credential is created at the
+base address or on an original mount.
+
+**How long a sign-in lasts.** An access token works for one hour, and the
+token response states it (`expires_in: 3600`). A client holding the renewal
+token gets a new access token without a browser, and its open MCP session
+continues. A sign-in ends when it has gone 30 days without a renewal, when it
+is revoked, or when an old renewal token is reused after its replacement was
+used. Then the client must sign in again. Revoking refuses the access token and
+the renewal token at once. Renewal keeps the sign-in's role and URL and never
+looks the user's role up again, so a role revoked elsewhere does not end a live
+sign-in; revoke the sign-in on the Credentials page to end it.
+
+Keep using the original mounts (`/mcp/spec`, `/mcp/design`, `/mcp/work`,
+`/mcp/ops`) for clients already configured with them. Their sign-ins are
+unchanged until the mounts are removed. The original mounts no longer get new
+hand-made credentials; existing ones keep working until M16.
+
+See `ARCHITECTURE.md` "The filtered `/mcp` endpoint" for the full design.
 
 ## The sign-in flow and the operator nav shell (`ui`)
 

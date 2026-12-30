@@ -64,6 +64,9 @@
 #                      Unset (omitted) means no system prompt at all. When
 #                      set, the worker prepends it as the system message on
 #                      every model call (worker/context.go withSystemPrompt).
+#   - web_search:     optional boolean, default false: lets the agent's
+#                      answers draw on the web. Needs no tool_set.
+#   - web_search_max_searches: optional integer 1..5, default 1.
 #
 # `model_definitions` entries (session.ModelDefinition, upserted into the
 # `model_definition` table by `name` -- NOT versioned/SCD2 like

@@ -5,12 +5,14 @@ go_library(
     name = "processor_lib",
     srcs = [
         "cache.go",
+        "classify.go",
         "config.go",
         "convergence.go",
         "firmware_report.go",
         "handler.go",
         "main.go",
         "repository.go",
+        "stale_version.go",
     ],
     importpath = "github.com/whale-net/everything/leaflab/processor",
     visibility = ["//visibility:private"],
@@ -18,10 +20,12 @@ go_library(
         "//firmware/proto:configpb",
         "//firmware/proto:firmwarepb",
         "//leaflab/configcompose",
+        "//leaflab/desiredstate",
         "//libs/go/db",
         "//libs/go/logging",
         "//libs/go/rmq",
         "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgconn",
         "@com_github_jackc_pgx_v5//pgxpool",
         "@org_golang_google_protobuf//proto",
         "@org_golang_google_protobuf//encoding/protojson",
@@ -37,8 +41,10 @@ go_binary(
 go_test(
     name = "processor_test",
     srcs = [
+        "classify_test.go",
         "firmware_report_test.go",
         "handler_test.go",
+        "stale_version_test.go",
     ],
     embed = [":processor_lib"],
     deps = [
@@ -46,6 +52,9 @@ go_test(
         "//firmware/proto:firmwarepb",
         "//leaflab/configcompose",
         "//libs/go/rmq",
+        "@com_github_jackc_pgx_v5//pgconn",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
         "@org_golang_google_protobuf//encoding/protojson",
         "@org_golang_google_protobuf//proto",
     ],
@@ -68,8 +77,12 @@ go_test(
     timeout = "long",
     srcs = [
         "convergence_integration_test.go",
+        "desired_state_integration_test.go",
+        "firmware_approval_integration_test.go",
         "firmware_report_integration_test.go",
         "placement_integration_test.go",
+        "rmq_outage_integration_test.go",
+        "stale_version_integration_test.go",
         "testdb_integration_test.go",
     ],
     embed = [":processor_lib"],
@@ -85,6 +98,8 @@ go_test(
     deps = [
         "//firmware/proto:configpb",
         "//firmware/proto:firmwarepb",
+        "//leaflab/configcompose",
+        "//leaflab/desiredstate",
         "//leaflab/migrate/schema",
         "//libs/go/dbtest",
         "//libs/go/migrate",
@@ -92,6 +107,50 @@ go_test(
         "@com_github_jackc_pgx_v5//:pgx",
         "@com_github_jackc_pgx_v5//pgxpool",
         "@com_github_jackc_pgx_v5//stdlib",
+        "@com_github_rabbitmq_amqp091_go//:amqp091-go",
+        "@com_github_testcontainers_testcontainers_go//:testcontainers-go",
+        "@com_github_testcontainers_testcontainers_go//wait",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_protobuf//proto",
+    ],
+)
+
+# Failing board messages against a real RabbitMQ and Postgres. Depends on
+# dbtest, so CI's "Test Database Integration" job discovers it.
+#   bazel test //leaflab/processor:board_failure_integration_test --test_output=all
+go_test(
+    # keep
+    name = "board_failure_integration_test",
+    size = "large",
+    timeout = "long",
+    srcs = [
+        "board_failure_retry_integration_test.go",
+        "testdb_integration_test.go",
+    ],
+    embed = [":processor_lib"],
+    gotags = ["integration"],
+    tags = [
+        "external",
+        "integration",
+        "manual",
+        "no-cache",
+        "no-sandbox",
+        "requires-network",
+    ],
+    deps = [
+        "//firmware/proto:firmwarepb",
+        "//leaflab/migrate/schema",
+        "//libs/go/dbtest",
+        "//libs/go/migrate",
+        "//libs/go/rmq",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_jackc_pgx_v5//stdlib",
+        "@com_github_rabbitmq_amqp091_go//:amqp091-go",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@com_github_testcontainers_testcontainers_go//:testcontainers-go",
+        "@com_github_testcontainers_testcontainers_go//wait",
         "@org_golang_google_protobuf//proto",
     ],
 )

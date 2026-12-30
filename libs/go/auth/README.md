@@ -19,7 +19,11 @@ already-established identity back off the request. The credential this
 library then mints is a long-lived, database-backed, individually
 revocable bearer token an MCP client presents on every subsequent call.
 See `auth.go`'s package doc for the full "what this is not" boundary
-(no external-IdP verification, no access/refresh-token lifecycle).
+(no external-IdP verification, no refresh lifecycle for hand-made
+credentials). A second, opt-in store holds credentials that work for one URL
+only: see "URL-bound credentials and codes". Its opt-in renewable sign-ins,
+with one-hour access tokens and a refresh_token grant, are in "Turning
+renewal on".
 
 This package has **zero domain-specific types or imports** (NFR2) —
 `Identity` is a plain `string`. The worked precedent this behavior was
@@ -100,6 +104,21 @@ an empty name (`ErrCredentialNameRequired`) and a name already live on
 another of that identity's credentials (`ErrCredentialNameTaken`) — the two
 refusals a UI has to tell apart. `Mint` itself is unchanged on a
 name-configured store: it writes NULL.
+
+**Optional `origin` column.** A consumer that wants to show how each
+credential was created adds
+
+```sql
+ALTER TABLE mcp_credential ADD COLUMN origin TEXT;
+```
+
+and sets `StoreConfig.OriginColumn: "origin"`. The store then writes
+`sign_in` (`POST /token`), `self_serve` (`POST /credentials`) or `named`
+(`MintNamed`) and reads it back as `Credential.Origin`. It writes NULL when
+`Mint` is called directly, so keep the column nullable with no default. NULL
+means "unknown", which also covers rows from before the column and rows
+written by a server that does not set `OriginColumn`. Unset, all generated SQL
+is unchanged.
 
 **Not SCD2.** The lifecycle here is mint-then-revoke — a one-way
 `revoked_at` soft close, not a dimension whose value changes over time and
@@ -216,7 +235,7 @@ never a raw Go error string.
 
 ## OAuth2 authorization-code + PKCE flow — memory vs. Postgres, and its schema contract
 
-`Provider`'s `GET /authorize` (`authorize.go`) and `POST /token`
+`Provider`'s `/authorize` (`authorize.go`) and `POST /token`
 (`token.go`) implement the authorization-code + PKCE flow (RFC 6749 +
 PKCE `S256` only — no `plain`, no device-code, no client-credentials).
 Between those two requests, a pending authorization code is held in a
@@ -240,6 +259,9 @@ yield a redeemable code.
 `ProviderConfig.AuthCodeTTL` controls how long a minted code stays
 redeemable before `/token` rejects it as expired. Defaults to 60 seconds,
 per OAuth 2.1 guidance that codes be short-lived.
+
+Both endpoints ignore the `resource` parameter unless `ProviderConfig.Binding`
+is set: see "Signing in to one URL".
 
 ### Schema contract
 
@@ -267,6 +289,228 @@ CREATE INDEX mcp_auth_code_expires_at ON mcp_auth_code(expires_at);
 boot-time preflight probe resolves through the same `search_path` the
 runtime uses.
 
+## URL-bound credentials and codes (opt-in)
+
+`BoundCredentialStore` (`bound.go`) and `BoundAuthCodeStore`
+(`bound_authcode.go`) store credentials and sign-in codes that work for exactly
+one URL, the `resource`. A domain that does not construct them needs no
+migration or configuration. `Provider` uses them only when
+`ProviderConfig.Binding` is set.
+
+- `NewBoundCredentialStore(ctx, BoundStoreConfig{Pool: pool})`:
+  `MintBound(ctx, identity, resource)` takes the persona from the context
+  (`WithPersona`) and refuses an empty resource or persona.
+  `Verify(ctx, rawToken, resource)` compares the resource byte for byte, so
+  pass the same canonical form to both.
+- `NewPostgresBoundAuthCodeStore(ctx, BoundAuthCodeStoreConfig{Pool: pool})`,
+  or `NewMemoryBoundAuthCodeStore()` for a single replica.
+- Tests can use `authtest.NewBoundCredentialStore()`.
+
+**Expiry is honoured, never set.** `Verify` refuses a credential whose
+`expires_at` has passed. NULL never expires by default, so a library-mode
+`MintBound` token has no expiry unless the resource server sets
+`RequireExpiry`; `krill/mcp` does, so `/mcp` refuses such a token. `MintBound`
+leaves it NULL; only `SignInStore` and `MintHandMade` set it.
+
+Set `BoundStoreConfig.RequireExpiry` on a resource server that must refuse a
+credential with no recorded expiry, such as one created before lifetimes
+existed. Then `Verify` refuses NULL like an expired credential and does not
+stamp `last_used_at`. `authtest.BoundCredentialStore` has the same
+`RequireExpiry` field. `krill/mcp` sets it for `/mcp`.
+
+**Every refusal looks the same.** Wrong resource, revoked, expired and unknown
+tokens all return `ErrInvalidCredential` and leave `last_used_at` alone.
+
+**Resource servers** verify with `BoundTokenVerifier(store, resource)`
+(`bound_verify.go`), which is `TokenVerifier` for one URL.
+
+**Never put bound rows in the unbound tables.** A server that only knows
+`mcp_credential` checks the hash and `revoked_at`, so it would accept a bound
+token everywhere, and one that only knows `mcp_auth_code` would redeem a bound
+code for an unbound token. During a rollout or after a rollback both kinds of
+server share the database. A down migration must therefore drop bound rows, not
+copy them across.
+
+### Signing in to one URL
+
+`ProviderConfig.Binding` (also on `PostgresProviderConfig`) binds each token to
+the resource the client asks for (RFC 8707). It is nil by default, and then the
+`resource` parameter is ignored. These three fields are required:
+
+```go
+Binding: &auth.ResourceBinding{
+    Classify:    classify,    // func(resource string) (auth.ResourceKind, string)
+    Credentials: boundCreds,  // NewBoundCredentialStore
+    AuthCodes:   boundCodes,  // NewPostgresBoundAuthCodeStore
+}
+```
+
+`Classify` returns `ResourceBound` with the canonical URL, `ResourceUnbound`, or
+`ResourceInvalid`. An absent or empty resource is always unbound.
+
+| Requested resource | `/authorize` | `/token` |
+|---|---|---|
+| Bound | Code saved only in the bound store | Mints through `BoundCredentialStore`. The exchange may name the same URL in any spelling, or no resource |
+| Unbound or absent | As without `Binding` | As without `Binding`, but refused if the exchange names a bound URL |
+| Invalid, or sent more than once | Redirects with `error=invalid_target`, no code | `400 invalid_target`, no token |
+
+- `/token` checks the resource after the code, so a bad code always gets
+  `invalid_grant`. A refused exchange uses the code up.
+- A POST to either endpoint must name the resource in its form body. Any
+  `resource` in the URL query, even one that is empty or matches the body, is
+  refused with `invalid_target`, and so is a query that cannot be fully parsed.
+- `GET /authorize` refuses a query it cannot fully parse with
+  `invalid_request`, because the unreadable part might be the resource.
+- Bound credentials need a persona. If `Resolver` supplies none (see
+  `PersonaCaller`), a bound sign-in gets `access_denied`.
+- Bound tokens carry no `expires_in` or `refresh_token`, unless
+  `ResourceBinding.SignIns` is set (see "Turning renewal on").
+
+**Order of rollout.** Set `Binding` only once every server that accepts the
+bound URLs verifies with `BoundCredentialStore.Verify`.
+
+### Schema contract
+
+The consuming domain owns this migration too:
+
+```sql
+CREATE TABLE mcp_bound_credential (
+    id           UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    identity     TEXT        NOT NULL,
+    token_hash   TEXT        NOT NULL UNIQUE,
+    persona      TEXT        NOT NULL CHECK (persona <> ''),
+    resource     TEXT        NOT NULL CHECK (resource <> ''),
+    origin       TEXT        NOT NULL,
+    name         TEXT,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_used_at TIMESTAMPTZ,
+    expires_at   TIMESTAMPTZ,
+    revoked_at   TIMESTAMPTZ
+);
+CREATE INDEX mcp_bound_credential_token_hash ON mcp_bound_credential(token_hash) WHERE revoked_at IS NULL;
+CREATE INDEX mcp_bound_credential_identity ON mcp_bound_credential(identity);
+
+CREATE TABLE mcp_bound_auth_code (
+    code_hash             TEXT        PRIMARY KEY,
+    client_id             TEXT        NOT NULL,
+    redirect_uri          TEXT        NOT NULL,
+    identity              TEXT        NOT NULL,
+    code_challenge        TEXT        NOT NULL,
+    code_challenge_method TEXT        NOT NULL,
+    expires_at            TIMESTAMPTZ NOT NULL,
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    persona               TEXT,
+    resource              TEXT        NOT NULL CHECK (resource <> '')
+);
+CREATE INDEX mcp_bound_auth_code_expires_at ON mcp_bound_auth_code(expires_at);
+```
+
+`TableName` overrides either name. Both constructors check that the table
+exists with every column they use.
+
+### Renewable sign-ins: schema contract
+
+`SignInStore` (`signin.go`) stores sign-ins whose one-hour access tokens are
+renewed with a renewal token. A domain that does not set
+`ResourceBinding.SignIns` needs none of this. It adds to the tables above:
+
+```sql
+CREATE TABLE mcp_sign_in (
+    id              UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    identity        TEXT        NOT NULL,
+    persona         TEXT        NOT NULL CHECK (persona <> ''),
+    resource        TEXT        NOT NULL CHECK (resource <> ''),
+    client_id       TEXT        NOT NULL CHECK (client_id <> ''),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_renewed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ended_at        TIMESTAMPTZ,
+    end_reason      TEXT        CHECK (end_reason IN ('revoked', 'reused')),
+    CHECK ((ended_at IS NULL) = (end_reason IS NULL))
+);
+CREATE INDEX mcp_sign_in_identity ON mcp_sign_in(identity) WHERE ended_at IS NULL;
+
+ALTER TABLE mcp_bound_credential
+    ADD COLUMN sign_in_id UUID REFERENCES mcp_sign_in(id),
+    ADD CONSTRAINT mcp_bound_credential_sign_in_expires
+        CHECK (sign_in_id IS NULL OR expires_at IS NOT NULL);
+CREATE INDEX mcp_bound_credential_sign_in ON mcp_bound_credential(sign_in_id) WHERE sign_in_id IS NOT NULL;
+
+CREATE TABLE mcp_renewal_token (
+    token_hash    TEXT        PRIMARY KEY,
+    sign_in_id    UUID        NOT NULL REFERENCES mcp_sign_in(id),
+    seq           BIGINT      NOT NULL CHECK (seq > 0),
+    credential_id UUID        NOT NULL UNIQUE REFERENCES mcp_bound_credential(id),
+    used_at       TIMESTAMPTZ,
+    replaced_at   TIMESTAMPTZ,
+    replaced_by   BIGINT      CHECK (replaced_by > seq),
+    UNIQUE (sign_in_id, seq),
+    CHECK ((replaced_at IS NULL) = (replaced_by IS NULL)),
+    CHECK (used_at IS NULL OR replaced_at IS NOT NULL)
+);
+
+-- For named bound credentials.
+CREATE UNIQUE INDEX mcp_bound_credential_identity_name_live
+    ON mcp_bound_credential(identity, name)
+    WHERE revoked_at IS NULL AND name IS NOT NULL;
+```
+
+- One `mcp_renewal_token` row is one issued pair: `credential_id` is the access
+  token issued with it, `seq` is the pair's order within the sign-in, and
+  `replaced_by` is the `seq` of the pair that replaced it.
+- **Never write a renewal token to `mcp_credential` or `mcp_bound_credential`.**
+  A server would accept it as a bearer token.
+- Keep replaced renewal tokens and access rows while their sign-in lives:
+  detecting late reuse of a renewal token needs both.
+- `BoundCredentialStore` works with or without these additions.
+- Tests can use `authtest.NewSignInStore(creds)`, whose access tokens `creds`
+  verifies. `SetClock` moves the time for both.
+- A down migration must revoke the access tokens of every sign-in it drops.
+
+`SignInStoreConfig` can override all three table names, and
+`NewPostgresSignInStore` checks each table for every column it uses.
+
+### Turning renewal on
+
+Renewal is opt-in and off by default. Set `ResourceBinding.SignIns` only after
+every server that accepts the bound URLs verifies with
+`BoundCredentialStore.Verify`, as for `Binding` itself:
+
+```go
+store, err := auth.NewPostgresSignInStore(ctx, auth.SignInStoreConfig{Pool: pool})
+if err != nil { return err }
+Binding: &auth.ResourceBinding{
+    Classify:    classify,
+    Credentials: boundCreds,
+    AuthCodes:   boundCodes,
+    SignIns:     store, // enables renewal
+},
+```
+
+With it set:
+
+- A bound code's exchange at `/token` returns `access_token`, `token_type`
+  `Bearer`, `expires_in` (3600) and `refresh_token`. The access token works for
+  one hour (`Verify` refuses it after that), and the sign-in lapses after 30
+  days without a renewal.
+- `POST /token` with `grant_type=refresh_token`, `refresh_token` and
+  `client_id` renews the sign-in. The resource is read from the form body only:
+  omit it, or name the sign-in's own URL in any spelling. A different URL, a
+  repeated `resource`, or a `resource` in the URL query gets `invalid_target`
+  and issues nothing. Every other refusal, including an unknown, lapsed or
+  revoked token and a wrong `client_id`, is the same `invalid_grant`.
+- A store failure is a 5xx. Clients discard their sign-in on `invalid_grant`,
+  so it is never used for a database error.
+- `grant_types_supported` lists `refresh_token`, and a client registering it is
+  kept to it. Without `SignIns`, `refresh_token` gets `unsupported_grant_type`.
+- `GET /credentials` lists each live sign-in once, with its `resource`,
+  `last_used_at` and `lapses_at`, and leaves out its hourly access tokens.
+  `DELETE /credentials/{id}` with a sign-in's id ends the sign-in and refuses
+  its tokens at once.
+
+Without `SignIns` none of this applies: bound tokens minted by `MintBound` have
+no expiry and no renewal, and the token endpoint is unchanged. This is library
+mode only; `/mcp` refuses a bound token with no expiry (`RequireExpiry`).
+
 ## Caller resolution and the sign-in redirect
 
 `ProviderConfig.Resolver` (a `CallerResolver`, `resolver.go`) is how
@@ -284,6 +528,29 @@ parameter named by `ProviderConfig.SignInReturnParam` (defaults to
 domain's sign-in flow is expected to redirect back to that URL once the
 caller is signed in, and `/authorize` re-runs from the top — this is a
 plain redirect round trip, not a callback URL this package calls itself.
+
+## Consent page
+
+Client registration is open to anyone, and a signed-in browser would answer a
+crafted `/authorize` link by itself. So `GET /authorize` never issues a code:
+it shows a page naming the app, where access will be sent, the service and the
+user's role. Only `POST /authorize` from that page issues a code; **Don't
+allow** returns `error=access_denied` to the client. The page appears on every
+sign-in; no approval is remembered.
+
+- The form token must match an `HttpOnly` cookie (`__Host-` prefixed on https),
+  so another site or a sibling subdomain cannot submit the form. It needs no
+  server-side state, so any replica can answer.
+- The client name is self-asserted and shown as such. The redirect host is the
+  trustworthy part and is always shown.
+- The service shown is `ProviderConfig.Resource`. For a sign-in bound to one URL
+  it is that URL in canonical form, filters included.
+- The page runs no scripts and refuses framing. A host app must not weaken
+  its `Content-Security-Policy` or `X-Frame-Options` headers.
+- Both methods must reach the provider: `Provider.Mount` registers `GET` and
+  `POST /authorize`.
+
+Tests that need a code use `authtest.Decide` to answer the page.
 
 ## Self-serve credential API (no OAuth2 dance, no DB access)
 
@@ -326,6 +593,40 @@ curl -X POST https://ui.example.com/credentials --cookie "<session cookie>"
 The response's `token` is shown exactly once (`GET /credentials` never
 renders it again, only metadata) — the same one-time-display contract
 `CredentialStore.Mint` itself has.
+
+With `ProviderConfig.Binding` set, `GET` also lists the caller's URL-bound
+credentials, each with a `resource` and an `expires_at` field, and `DELETE`
+revokes them. `POST` creates an unbound credential unless
+`ResourceBinding.HandMadeLifetime` is set.
+
+### Hand-made bound credentials (opt-in)
+
+With `ResourceBinding.HandMadeLifetime` > 0, `POST /credentials` creates a
+credential bound to one URL that expires that long after creation. It has no
+renewal token and cannot be renewed. The request body (form-encoded) must name
+exactly one resource:
+
+```
+curl -X POST https://ui.example.com/credentials --cookie "<session cookie>" \
+  --data-urlencode "resource=https://mcp.example.com/mcp?personas=spec"
+# {"token":"...","id":"...","created_at":"...","resource":"...","expires_at":"..."}
+```
+
+A missing, repeated, unbound or query-borne resource gets `400` with
+`error` (`resource_missing`, `resource_repeated`, `resource_not_bound`,
+`resource_in_query`, `invalid_body`) and `error_description`; nothing is
+stored. The token is shown once. Zero `HandMadeLifetime` keeps creation
+unbound, so enabling `Binding` alone does not change `POST`.
+
+The library mint is `BoundCredentialStore.MintHandMade(ctx, identity,
+resource, name, origin, expiresAt)`. A non-empty `name` is unique among live
+credentials of an identity (`ErrCredentialNameTaken`). An expired credential
+of that name is revoked in the same transaction, so the name is reusable.
+Unnamed credentials (`name == ""`) never collide.
+
+To turn it on, set `Binding.HandMadeLifetime` to the desired lifetime
+(krill uses 30 days) and make sure every server that accepts the bound URLs
+verifies tokens with `BoundCredentialStore.Verify`, which refuses expired rows.
 
 ## Split authorization-server / resource-server binaries
 
@@ -459,6 +760,16 @@ Pure-Go unit tests cover, no database required, run via
   cases, and `/register`'s full happy-path and RFC 7591 rejection-body
   behavior (asserting no raw Go error text ever reaches the response).
 
+- `bound_test.go` — the `authtest` and in-memory bound stores, against the
+  shared rules in `bound_contract_test.go`, and which origin each endpoint
+  records.
+- `signin_test.go` — the `authtest` sign-in store against the shared rules in
+  `signin_contract_test.go`, and the exact instants at which tokens lapse.
+- `resource_binding_test.go` — sign-in with `Binding` set, and that the
+  `resource` parameter changes nothing without it.
+- `resource_query_test.go` — a POST whose URL query names a resource is refused
+  with `Binding` set and unaffected without it.
+
 Integration tests against a real Postgres (`//go:build integration`, using
 `//libs/go/dbtest`) cover what pure-Go tests cannot:
 
@@ -475,6 +786,14 @@ Integration tests against a real Postgres (`//go:build integration`, using
   against one registry at once, asserting every `client_id` is distinct,
   every row persists, and none is lost to the primary-key-constrained
   `INSERT`).
+- `bound_integration_test.go` — the same `bound_contract_test.go` rules against
+  the Postgres bound stores, and that the unbound stores refuse bound tokens
+  and codes in a shared database.
+- `signin_integration_test.go` — the same `signin_contract_test.go` rules against
+  the Postgres sign-in store, concurrent renewals in each order, and the bound
+  on lock waits.
+- `resource_binding_integration_test.go` — a replica with `Binding` and one
+  without, sharing a database.
 
 Run explicitly (requires a working Docker daemon):
 

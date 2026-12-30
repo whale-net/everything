@@ -1050,3 +1050,102 @@ func TestConfirm_CancelAttrsWithoutCancelHrefStillRendersNoCancel(t *testing.T) 
 		t.Errorf("CancelAttrs must not conjure a cancel control on its own, got %q", body)
 	}
 }
+
+// --- RunLockout (FR-15) -----------------------------------------------------
+
+func TestRunLockout_IdleRendersNothing(t *testing.T) {
+	body := render(t, RunLockout(RunLockoutProps{
+		Active:        false,
+		StatusSummary: "Last run finished",
+	}, nil))
+	if body != "" {
+		t.Errorf("idle RunLockout must render nothing, got %q", body)
+	}
+}
+
+func TestRunLockout_ActiveRendersBusyBanner(t *testing.T) {
+	body := render(t, RunLockout(RunLockoutProps{
+		Active:        true,
+		StatusSummary: "Workflow running",
+		StartedAt:     "12:34",
+		RunHref:       "/runs/abc",
+	}, nil))
+
+	for _, want := range []string{"alert", "alert-warning", "badge", "badge-warning"} {
+		if !hasClass(body, want) {
+			t.Errorf("expected class %q in active banner, got %q", want, body)
+		}
+	}
+	if !strings.Contains(body, "Workflow running") {
+		t.Errorf("expected status summary in banner, got %q", body)
+	}
+	if !strings.Contains(body, "Started 12:34") {
+		t.Errorf("expected start time in banner, got %q", body)
+	}
+	if !strings.Contains(body, "View run") {
+		t.Errorf("expected default run link label, got %q", body)
+	}
+	if !strings.Contains(body, `href="/runs/abc"`) {
+		t.Errorf("expected run href, got %q", body)
+	}
+	if !strings.Contains(body, "locked out") {
+		t.Errorf("expected lockout copy in banner, got %q", body)
+	}
+}
+
+func TestRunLockout_ActiveDefaultsStatusAndLinkLabel(t *testing.T) {
+	body := render(t, RunLockout(RunLockoutProps{
+		Active:       true,
+		RunHref:      "/runs/abc",
+		RunLinkLabel: "Open run",
+	}, nil))
+
+	if !strings.Contains(body, "A run is in progress") {
+		t.Errorf("expected default status copy, got %q", body)
+	}
+	if !strings.Contains(body, "Open run") {
+		t.Errorf("expected overridden link label, got %q", body)
+	}
+}
+
+func TestRunLockout_ActiveOmitsOptionalMetadataWhenUnset(t *testing.T) {
+	body := render(t, RunLockout(RunLockoutProps{Active: true}, nil))
+
+	if strings.Contains(body, "<a ") || strings.Contains(body, "href=") {
+		t.Errorf("no RunHref must omit the run link, got %q", body)
+	}
+	if strings.Contains(body, "Started ") {
+		t.Errorf("no StartedAt must omit the start time, got %q", body)
+	}
+}
+
+func TestRunLockoutAction_DisabledWhileActive(t *testing.T) {
+	body := render(t, RunLockoutAction(RunLockoutProps{Active: true}, ButtonPrimary, ButtonSizeMD, templ.Attributes{"hx-post": "/start"}))
+
+	if !hasClass(body, "btn-disabled") {
+		t.Errorf("expected btn-disabled class while active, got %q", body)
+	}
+	if !strings.Contains(body, "disabled") {
+		t.Errorf("expected disabled attribute while active, got %q", body)
+	}
+	if !strings.Contains(body, `title="A run is already in progress"`) {
+		t.Errorf("expected lockout tooltip while active, got %q", body)
+	}
+	if !strings.Contains(body, `hx-post="/start"`) {
+		t.Errorf("expected forwarded attrs, got %q", body)
+	}
+}
+
+func TestRunLockoutAction_EnabledWhileIdle(t *testing.T) {
+	body := render(t, RunLockoutAction(RunLockoutProps{Active: false}, ButtonPrimary, ButtonSizeMD, nil))
+
+	if hasClass(body, "btn-disabled") {
+		t.Errorf("idle action must not carry btn-disabled, got %q", body)
+	}
+	if strings.Contains(body, "disabled") {
+		t.Errorf("idle action must not be disabled, got %q", body)
+	}
+	if !hasClass(body, "btn-primary") {
+		t.Errorf("idle action must keep its variant class, got %q", body)
+	}
+}

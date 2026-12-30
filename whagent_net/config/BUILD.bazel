@@ -20,7 +20,10 @@ go_library(
 # agents.yaml this package embeds parses and validates.
 go_test(
     name = "config_test",
-    srcs = ["config_test.go"],
+    srcs = [
+        "config_test.go",
+        "web_search_test.go",
+    ],
     embed = [":config"],
     deps = [
         "@com_github_stretchr_testify//assert",

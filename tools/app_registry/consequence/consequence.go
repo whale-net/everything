@@ -42,12 +42,23 @@ type Report struct {
 // Summarize builds the consequence report from a GetPromotionDetails read.
 // A nil details yields the zero Report.
 func Summarize(d *pb.PromotionDetails) Report {
+	return SummarizeAs(d, "")
+}
+
+// SummarizeAs is Summarize with targetName (the app or chart name) used as
+// the artifact when the promotion carries no repository, as chart
+// promotions usually don't.
+func SummarizeAs(d *pb.PromotionDetails, targetName string) Report {
 	if d == nil {
 		return Report{}
 	}
 	p := d.GetPromotion()
+	artifact := p.GetRepository()
+	if artifact == "" {
+		artifact = targetName
+	}
 	r := Report{
-		Artifact:     p.GetRepository(),
+		Artifact:     artifact,
 		FromVersion:  d.GetFromVersion(),
 		ToVersion:    d.GetToVersion(),
 		Environment:  p.GetEnvironmentKey(),

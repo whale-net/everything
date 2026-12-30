@@ -89,6 +89,51 @@ py_test(
     deps = [":trust_anchor_marker_lib"],
 )
 
+# Trusted-root slot generator and rotation guard.
+py_binary(
+    name = "root_slots",
+    srcs = ["root_slots.py"],
+    main = "root_slots.py",
+    deps = [":trust_anchor_marker_lib"],
+)
+
+py_test(
+    name = "root_slots_test",
+    srcs = ["root_slots_test.py", "root_slots.py"],
+    main = "root_slots_test.py",
+    data = [
+        "//firmware/network:trust_anchors.cc",
+        "//firmware/network/roots:slot_a.pem",
+        "//firmware/network/roots:slot_b.pem",
+    ],
+    deps = [":trust_anchor_marker_lib"],
+)
+
+# Signing key slot generator.
+py_binary(
+    name = "key_slots",
+    srcs = ["key_slots.py", "root_slots.py"],
+    main = "key_slots.py",
+    deps = [":trust_anchor_marker_lib"],
+)
+
+py_test(
+    name = "key_slots_test",
+    srcs = [
+        "key_slots.py",
+        "key_slots_test.py",
+        "root_slots.py",
+    ],
+    main = "key_slots_test.py",
+    data = [
+        "//firmware/network:signing_keys.cc",
+        "//firmware/network/keys:dev.pem",
+        "//firmware/network/keys:prod_slot_0.pem",
+        "//firmware/network/keys:prod_slot_1.pem",
+    ],
+    deps = [":trust_anchor_marker_lib"],
+)
+
 # OTA envelope signer; dev private key stays on the operator workstation.
 py_binary(
     name = "sign_image",
@@ -112,7 +157,11 @@ py_library(
 py_library(
     name = "ci_sign_lib",
     srcs = ["ci_sign.py"],
-    data = ["sign_image.py"],
+    data = [
+        "sign_image.py",
+        "//firmware/network/keys:prod_slot_0.pem",
+        "//firmware/network/keys:prod_slot_1.pem",
+    ],
 )
 
 py_test(

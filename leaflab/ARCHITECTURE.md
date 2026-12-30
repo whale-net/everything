@@ -157,6 +157,9 @@ device_config             — pushed DeviceConfig blobs as JSONB, with accepted 
 sensor_chip               — known chip models (BH1750, SHT3x, ...)
 sensor_chip_address       — known valid I2C addresses per chip (for manifest validation)
 sensor_chip_type          — many-to-many: which measurement types each chip produces
+firmware_release          — imported production builds; immutable apart from one withdrawal
+firmware_release_approval — owner approval per board; at most one pending
+firmware_promotion        — this environment's promotion history, copied from App Registry
 ```
 
 All three `*_history` tables are SCD-2 using the uniform `valid_from` / `valid_to` column convention. `valid_to IS NULL` is the current open row; a partial index makes that lookup O(1).
@@ -174,6 +177,8 @@ All three `*_history` tables are SCD-2 using the uniform `valid_from` / `valid_t
 - **Config version stamped on readings.** `sensor_reading.config_version` records which `DeviceConfig` was active when the reading was written, enabling queries like "show me readings taken under this config version."
 
 - **`sensor_reading.valid` is always `true` today** but reserved for future anomaly marking (e.g. I2C failure rows, out-of-range flags). Rows are always inserted so gaps in the time series are explicit rather than invisible.
+
+- **Config versions are time-based.** A board rejects a version at or below the one it saved, which the server cannot read, so versions are Unix milliseconds and a `stale_version` answer is re-issued with a higher one (`MQTT.md` "Config versions").
 
 - **`device_config` is the board-state history.** Each accepted config version represents a "validity window" for the board's running configuration. The view `v_board_state_history` flattens this into a SCD-2-shaped representation (`valid_from` / `valid_to`) using a window function.
 
@@ -196,6 +201,8 @@ v_sensor_reading_with_config_debug — reading + full config_json (debug)
 The enriched view uses `sensor_reading.region_id` (the insert-time snapshot), not the sensor's current region — reads are historically accurate for region even when sensors move. Its region path (ancestor chain) is resolved by walking `region_parent_history` as of the reading's `recorded_at` (migration 018, FR4): re-parenting a region never changes the roll-up of readings recorded before the re-parent. `v_region_path` keeps resolving the current tree — that stays correct for current-state consumers like the region tree view (FR6).
 
 See [DATA.md](DATA.md#analytical-views) for the full view reference and example queries.
+
+Every chart, figure, and export about sensor readings goes through the single `QueryReadings` RPC in `leaflab-api` (`leaflab/api/query.go`). It returns labelled series over `[from, to)` either raw or bucketed at one shared width chosen to fit `max_points`, with no maximum range cap. `GetSensorReadingHistory` remains the raw single-sensor history contract.
 
 ---
 
@@ -223,7 +230,15 @@ library.
 
 ### Workstation (CLI) access
 
-`leaflab-api` validates any OIDC bearer token for its audience, so an operator's CLI authenticates with a token from the OIDC device/CLI flow (same issuer and audience as the UI's service token; the subject must already map to a `leaflab_user`, i.e. have signed in once). No UI session is involved. `QueueDevOffer` and `GetBoardFirmwareStatus` are owner-only via `authorizeBoardWrite`. Offers live in `firmware_offer` (durable object key); `leaflab-device-api` presigns a 15 minute URL per `/v1/token` response and never logs it.
+`leaflab-api` validates any OIDC bearer token for its audience, so an operator's CLI authenticates with a token from the OIDC device/CLI flow (same issuer and audience as the UI's service token; the subject must already map to a `leaflab_user`, i.e. have signed in once). No UI session is involved. `QueueDevOffer`, `GetBoardFirmwareStatus` and `GetBoardFirmwareHistory` are owner-only via `authorizeBoardWrite`. Offers live in `firmware_offer` (durable object key); `leaflab-device-api` presigns a 15 minute URL per `/v1/token` response and never logs it.
+
+**Production releases.** Release CI calls `ImportFirmwareRelease(build)`; `leaflab-api` reads that build's record and signed image from App Registry, verifies the header against the production keys embedded at build time from `firmware/network/signing_keys.cc`, requires a build newer than every earlier release, and copies the image into its own bucket. Publishing, approving and installing imported builds need no App Registry call at request time. Settings are in `api/ENV.md`.
+
+**Promotion gate.** App Registry promotion decides what a LeafLab environment shows. A board without dev updates sees, may approve and is offered only releases ever promoted to that environment whose build is no newer than the one promoted now; a board whose latest report has dev updates on gets every published release. After a rollback a pending approval for a newer build stays pending, is not offered, and resumes if that build is promoted again. `leaflab-api` keeps the environment's history in `firmware_promotion`, replaced wholesale by re-reading `ListPromotions`; the view `firmware_promoted_release` is the one definition of "promoted" for the API and `leaflab-device-api`. It re-reads on App Registry's `promotion.*` events (exchange `app-registry.htmxsse`, on App Registry's vhost), on each (re)subscribe, on startup and on a slow backup timer. A failed read keeps the last history, so an environment that has never read the registry offers non-dev boards nothing new.
+
+**Release approval.** `ApproveRelease` is owner-only (no admin bypass) and refuses a board that has not reported its build, a withdrawn release, a build not newer than the board's anti-rollback mark, or a hardware target mismatch. A board without dev updates is also refused a release that is not promoted (above). It supersedes the board's pending approval and open dev offer, then publishes `ota_check` to the board; an online board also checks for an offer every 3-4 minutes, and an offline board gets it at its next credential exchange. `leaflab-device-api` adds the offer to `/v1/token` (precedence with dev offers: `deviceapi/README.md`), and `leaflab-processor` marks the approval installed when a firmware report shows the approved build running. On the owner's board page every view shows the running build and any pending approval; the Build history tab adds dev-update mode, the last update result and the releases for the board's hardware target with their state on this board (`GetBoardFirmwareHistory`, withdrawn releases included; without dev updates, only promoted ones plus any the board runs or has approved).
+
+**Needs-approval notice.** A board needs approval when an approvable release (published, matching hardware target, newer than the anti-rollback mark) carries a trust-anchor marker different from the one the board last reported, and the newest such release is neither pending nor installed for it. Only the marker is compared, so USB-flashed and dev images count; a report with no marker never does. The owner's board list shows the notice (`ListBoardsWithState`, batched across boards) and every tab of the board page carries the notice and its approve action.
 
 ## Ownership and authorization (M2, NFR1, FR5, FR6, FR7)
 
@@ -259,6 +274,15 @@ confers no other write access (an admin is still denied by
 a board it doesn't own). Both are SCD2 close-and-open (reassign) or
 close-only (clear) against `board_owner_history`, same as every other
 write to that table — never an in-place `UPDATE` of `leaflab_user_id`.
+
+**Release and hand-over.** `ReleaseBoard` is owner-only: it closes the
+ownership row and the device credential, so the next `/v1/token` exchange is
+refused (the existing broker login lasts up to 24 hours), and the board can be
+enrolled again with an ordinary code. Every ownership change (release,
+reassign, clear, enrolment of an unowned board) cancels the board's pending
+release approval and open dev offers. Firmware history shows approval states
+from the current ownership period only. Sensor readings stay unscoped by
+ownership; `board_owner_history` intervals say whose period each falls in.
 
 M3's region lifecycle RPCs (`CreateRegion`, `RenameRegion`, `ReparentRegion`)
 add a second per-owner write chokepoint, `authorizeRegionWrite`
@@ -297,7 +321,7 @@ this one's.
   rename (FR4) or config push (FR8) the device hasn't actually persisted to
   NVS. On a difference, `leaflab-processor` composes and publishes its own
   corrective config push internally, using the same
-  `leaflab/configcompose.ComposeDesiredSensors` `PushDeviceConfig` uses. It
+  `leaflab/configcompose.Compose` `PushDeviceConfig` uses. It
   supplies no caller-originated content (every value is already-committed DB
   state written by an owner's own FR4-authorized rename) and never touches
   `PushDeviceConfig`. There is no service-identity/machine-auth concept in
@@ -312,31 +336,15 @@ this one's.
 not be able to conjure a board by pushing to an unregistered `device_id`).
 
 **`PushDeviceConfig` composes, rather than passes through, the published
-config (M2, FR8, NFR3).** Once `authorizeBoardWrite` clears the caller,
-`PushDeviceConfig` no longer publishes `req.Sensors` verbatim. It reads the
-board's DB sensor inventory (`Repository.ListSensorInventoryForBoard`) and
-its last accepted config (`GetLatestAcceptedConfig`), then merges them with
-the caller's requested overrides through `ComposeDesiredSensors`
-(`leaflab/configcompose` — a shared package imported by both
-`leaflab/api` and `leaflab/processor`, so the two call sites cannot drift
-into two different composition implementations) — inventory lowest
-precedence, last accepted config next, caller overrides highest, matched by
-hardware identity `(mux_path, i2c_address)` never by name (a rename must not
-fork a sensor into two entries). The result: every sensor the board is known
-to have is in the published `DeviceConfig`, whether or not the caller
-mentioned it, so a single-sensor rename or reconfigure never removes or
-resets the board's other sensors (LB3). `ComposeDesiredSensors` takes no
-DB/transport dependencies so it is independently unit-testable and is the
-same function, not a copy, `leaflab-processor`'s FR9 corrective push calls —
-composition parity by construction. The two added reads are each a
-single indexed query (`idx_sensor_board_id`, the open-interval partial index
-on `sensor_name_history`) — no per-sensor round trip, so a typical board's
-push stays imperceptibly slower (NFR3). `PushDeviceConfig` also resets the
-NFR4 corrective-push counters (`corrective_push_attempts`,
-`corrective_push_outstanding_version`) for exactly the sensors the caller
-named (`configcompose.TouchedSensorIDs`), in the same transaction as the
-version insert — same "explicit push re-arms convergence" contract
-`RenameSensor` already implements for FR4.
+config.** Once `authorizeBoardWrite` clears the caller, it builds the board's
+full sensor list with `configcompose.Compose` — the same composer
+`leaflab-processor`'s automatic sends use — from the sensor inventory, the
+last accepted config, the owner's open changes and what this push changes. A
+single-sensor push therefore never removes the board's other sensors. See
+`DATA.md`'s "Config Push & Sensor Placement". It also resets the NFR4
+corrective-push counters for exactly the sensors the caller named
+(`configcompose.TouchedSensorIDs`), in the same transaction as the version
+insert.
 
 ---
 

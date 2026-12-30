@@ -42,6 +42,7 @@ import (
 	"github.com/whale-net/everything/audience_score_system/store"
 	"github.com/whale-net/everything/audience_score_system/web/auth"
 	mcpauth "github.com/whale-net/everything/libs/go/auth"
+	"github.com/whale-net/everything/libs/go/auth/authtest"
 	"github.com/whale-net/everything/libs/go/dbtest"
 )
 
@@ -241,8 +242,8 @@ func TestOAuthBootstrap_FullMCPClientSequence(t *testing.T) {
 	require.Equal(t, http.StatusCreated, resp4.StatusCode)
 	require.NotEmpty(t, clientReg.ClientID)
 
-	// Step 5: GET /authorize with a real session cookie + S256 challenge ->
-	// code.
+	// Step 5: GET /authorize with a real session cookie + S256 challenge,
+	// then approve the consent page -> code.
 	verifier, pkceChallenge := bootstrapPKCEPair(t)
 	authClient := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	authReq, err := http.NewRequest(http.MethodGet, asMeta.AuthorizationEndpoint+"?"+url.Values{
@@ -255,7 +256,9 @@ func TestOAuthBootstrap_FullMCPClientSequence(t *testing.T) {
 	}.Encode(), nil)
 	require.NoError(t, err)
 	authReq.AddCookie(stack.cookie)
-	resp5, err := authClient.Do(authReq)
+	page5, err := authClient.Do(authReq)
+	require.NoError(t, err)
+	resp5, err := authtest.Decide(authClient, page5, "approve", stack.cookie)
 	require.NoError(t, err)
 	resp5.Body.Close()
 	require.Equal(t, http.StatusFound, resp5.StatusCode)

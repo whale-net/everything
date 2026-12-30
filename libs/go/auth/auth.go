@@ -46,12 +46,21 @@
 //     already-established session — minting its own opaque bearer
 //     credential for a caller CallerResolver already vouches for — not
 //     upstream of it doing IdP verification itself.
-//   - Not an access/refresh-token lifecycle. There is no expiry, rotation,
-//     or refresh flow — a credential is live until it is explicitly
-//     revoked. This is deliberately simpler than typical OAuth2 access
-//     tokens because MCP bearer credentials are meant to be long-lived and
-//     managed by the human who minted them, not silently rotated
-//     underneath a running client.
+//   - Not a refresh lifecycle for CredentialStore credentials. They have no
+//     expiry and no renewal: they are live until explicitly revoked, because
+//     they are long-lived and managed by the human who minted them. Renewable
+//     sign-ins are the opt-in exception: ResourceBinding.SignIns (signin.go)
+//     issues one-hour access tokens and renews them with a renewal token.
+//
+// # URL-bound credentials (opt-in)
+//
+// BoundCredentialStore and BoundAuthCodeStore hold credentials and sign-in
+// codes that work for one URL only. They have their own tables, which
+// CredentialStore and AuthCodeStore never read: a server that does not know
+// about binding must not find a bound token, because it would accept it
+// everywhere. Provider uses them only when ProviderConfig.Binding is set: it
+// then binds a token to the resource the client asks for. Without it, Provider
+// ignores the resource parameter.
 //
 // # NFR2 boundary — zero domain-specific types
 //

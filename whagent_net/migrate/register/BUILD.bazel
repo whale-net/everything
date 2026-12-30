@@ -19,7 +19,11 @@ go_test(
     name = "register_integration_test",
     size = "large",
     timeout = "long",
-    srcs = ["register_integration_test.go"],
+    srcs = [
+        "model_retired_integration_test.go",
+        "register_integration_test.go",
+        "web_search_integration_test.go",
+    ],
     gotags = ["integration"],
     tags = [
         "external",

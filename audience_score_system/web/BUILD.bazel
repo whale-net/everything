@@ -89,6 +89,7 @@ go_test(
         "//audience_score_system/web/auth",
         "//libs/go/dbtest",
         "//libs/go/auth",
+        "//libs/go/auth/authtest",
         "//libs/go/migrate",
         "@com_github_jackc_pgx_v5//stdlib",
         "@com_github_stretchr_testify//assert",

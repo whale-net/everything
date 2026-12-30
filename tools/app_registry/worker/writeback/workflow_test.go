@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -379,3 +380,25 @@ func (f *FakeRecorderPublisher) PublishReleaseRun(_ context.Context, releaseRunI
 	})
 }
 
+
+// TestWritebackWorkflow_PollArgoSyncStatusHeartbeats proves the poll is
+// scheduled with a heartbeat timeout, so a poll lost with its worker is
+// retried elsewhere instead of only after StartToClose.
+func TestWritebackWorkflow_PollArgoSyncStatusHeartbeats(t *testing.T) {
+	ts := testsuite.WorkflowTestSuite{}
+	env := ts.NewTestWorkflowEnvironment()
+	registerActivityStubs(env)
+
+	in := WritebackInput{PromotionID: "promo-hb", EnvironmentKey: "prod", Domain: "acme"}
+	env.OnActivity(ActivityRenderEnvironmentState, mock.Anything, in).Return(RenderedState{ArgoApplicationName: "foo-prod"}, nil)
+	env.OnActivity(ActivityPublish, mock.Anything, mock.Anything).Return(PublishResult{}, nil)
+	env.OnActivity(ActivityRecordWritebackResult, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	env.OnActivity(ActivityTriggerArgoRefresh, mock.Anything, mock.Anything).Return(nil)
+	var heartbeat time.Duration
+	env.OnActivity(ActivityPollArgoSyncStatus, mock.Anything, mock.Anything).Return(ArgoSyncResult{}, nil).
+		Run(func(args mock.Arguments) { heartbeat = activity.GetInfo(args.Get(0).(context.Context)).HeartbeatTimeout })
+
+	env.ExecuteWorkflow(WritebackWorkflow, in)
+	require.NoError(t, env.GetWorkflowError())
+	require.Equal(t, pollArgoSyncHeartbeatTimeout, heartbeat)
+}

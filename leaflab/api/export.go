@@ -1,0 +1,584 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	pb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/libs/go/grpcauth"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// maxConcurrentExports caps simultaneous ExportReadings streams per leaflab-api replica.
+const (
+	maxConcurrentExports = 2
+	exportChunkSize      = 64 * 1024
+	exportAuditTimeout   = 5 * time.Second
+)
+
+// ExportRow is one raw reading row emitted by ExportReadings in either CSV or Parquet.
+// OwnerDisplayName carries only display_name — never email or oidc_sub.
+type ExportRow struct {
+	RecordedAt        time.Time
+	Value             float64
+	Unit              string
+	SensorType        string
+	SensorID          int64
+	SensorName        string
+	BoardID           int64
+	BoardName         string
+	LocationPath      string
+	PlacementInferred bool
+	OwnerDisplayName  string
+	IsInvalid         bool
+}
+
+type exportQueryParams struct {
+	SensorIDs   []int64
+	BoardIDs    []int64
+	SensorTypes []string
+	Regions     []regionInterval
+	From        time.Time
+	To          time.Time
+}
+
+type exportStore interface {
+	RecordExportAudit(ctx context.Context, entry ExportAuditEntry) error
+	StreamExportReadings(ctx context.Context, params exportQueryParams, emit func(ExportRow) error) error
+}
+
+func (s *LeafLabAPIServer) exportSemaphore() chan struct{} {
+	s.exportSemOnce.Do(func() {
+		s.exportSem = make(chan struct{}, maxConcurrentExports)
+	})
+	return s.exportSem
+}
+
+func exportFormatName(f pb.ExportFormat) (string, bool) {
+	switch f {
+	case pb.ExportFormat_EXPORT_FORMAT_CSV:
+		return "csv", true
+	case pb.ExportFormat_EXPORT_FORMAT_PARQUET:
+		return "parquet", true
+	default:
+		return "", false
+	}
+}
+
+func marshalExportSelection(f *pb.ReadingFilter) json.RawMessage {
+	if f == nil {
+		return nil
+	}
+	payload := struct {
+		SensorIDs   []int64  `json:"sensor_ids,omitempty"`
+		RegionIDs   []int64  `json:"region_ids,omitempty"`
+		BoardIDs    []int64  `json:"board_ids,omitempty"`
+		SensorTypes []string `json:"sensor_types,omitempty"`
+	}{
+		SensorIDs:   dedupeSortedIDs(f.SensorIds),
+		RegionIDs:   dedupeSortedIDs(f.RegionIds),
+		BoardIDs:    dedupeSortedIDs(f.BoardIds),
+		SensorTypes: dedupeSortedStrings(f.SensorTypes),
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+func (s *LeafLabAPIServer) recordExportAuditSafe(ctx context.Context, entry ExportAuditEntry) {
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), exportAuditTimeout)
+	defer cancel()
+	if err := s.repo.RecordExportAudit(auditCtx, entry); err != nil && s.logger != nil {
+		s.logger.Error("record export audit failed", "error", err, "outcome", entry.Outcome)
+	}
+}
+
+func statusCodeString(err error) *string {
+	if err == nil {
+		return nil
+	}
+	code := status.Code(err).String()
+	return &code
+}
+
+// exportStreamWriter adapts a gRPC server stream to an io.Writer that emits
+// bounded chunks, attaching resolved window metadata to the very first chunk.
+type exportStreamWriter struct {
+	stream     pb.LeafLabAPI_ExportReadingsServer
+	start      *timestamppb.Timestamp
+	end        *timestamppb.Timestamp
+	zone       string
+	buf        []byte
+	sentHeader bool
+	pendingRow int64
+}
+
+func newExportStreamWriter(stream pb.LeafLabAPI_ExportReadingsServer, from, to time.Time, zone string) *exportStreamWriter {
+	return &exportStreamWriter{
+		stream: stream,
+		start:  timestamppb.New(from),
+		end:    timestamppb.New(to),
+		zone:   zone,
+		buf:    make([]byte, 0, exportChunkSize),
+	}
+}
+
+func (w *exportStreamWriter) markRow() {
+	w.pendingRow++
+}
+
+func (w *exportStreamWriter) Write(p []byte) (int, error) {
+	total := len(p)
+	for len(p) > 0 {
+		space := exportChunkSize - len(w.buf)
+		if space == 0 {
+			if err := w.flush(); err != nil {
+				return total - len(p), err
+			}
+			space = exportChunkSize
+		}
+		n := len(p)
+		if n > space {
+			n = space
+		}
+		w.buf = append(w.buf, p[:n]...)
+		p = p[n:]
+		if len(w.buf) == exportChunkSize {
+			if err := w.flush(); err != nil {
+				return total - len(p), err
+			}
+		}
+	}
+	return total, nil
+}
+
+func (w *exportStreamWriter) flush() error {
+	if len(w.buf) == 0 && w.sentHeader {
+		return nil
+	}
+	chunk := &pb.ExportReadingsChunk{
+		Payload:  append([]byte(nil), w.buf...),
+		RowCount: w.pendingRow,
+	}
+	if !w.sentHeader {
+		chunk.Start = w.start
+		chunk.End = w.end
+		chunk.Zone = w.zone
+		w.sentHeader = true
+	}
+	w.buf = w.buf[:0]
+	w.pendingRow = 0
+	return w.stream.Send(chunk)
+}
+
+// ExportReadings streams every matching reading (including invalid readings
+// flagged with is_invalid) in CSV or Parquet format without truncation.
+// Concurrent exports are capped at maxConcurrentExports per replica.
+func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream pb.LeafLabAPI_ExportReadingsServer) error {
+	ctx := stream.Context()
+	nowFn := s.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	startedAt := nowFn().UTC()
+
+	audit := ExportAuditEntry{
+		RequestedAt: &startedAt,
+		Outcome:     "error",
+	}
+	if claims, ok := grpcauth.ClaimsFromContext(ctx); ok && claims.Subject != "" {
+		sub := claims.Subject
+		audit.OIDCSub = &sub
+		userID, err := s.callerUserIDForRead(ctx)
+		if err == nil && userID > 0 {
+			audit.UserID = &userID
+		}
+	}
+
+	fail := func(outcome string, err error) error {
+		audit.Outcome = outcome
+		audit.ErrorCode = statusCodeString(err)
+		s.recordExportAuditSafe(ctx, audit)
+		return err
+	}
+
+	if req == nil {
+		return fail("invalid", status.Error(codes.InvalidArgument, "request is required"))
+	}
+	audit.SelectionJSON = marshalExportSelection(req.Filter)
+
+	if len(req.ProtoReflect().GetUnknown()) > 0 {
+		return fail("invalid", status.Error(codes.InvalidArgument, "unknown fields are not allowed on ExportReadingsRequest"))
+	}
+	if req.Filter != nil && len(req.Filter.ProtoReflect().GetUnknown()) > 0 {
+		return fail("invalid", status.Error(codes.InvalidArgument, "unknown fields are not allowed on ReadingFilter"))
+	}
+
+	formatName, ok := exportFormatName(req.Format)
+	if !ok {
+		return fail("invalid", status.Error(codes.InvalidArgument, "format must be EXPORT_FORMAT_CSV or EXPORT_FORMAT_PARQUET"))
+	}
+	audit.Format = &formatName
+
+	hasPeriod := req.Period != pb.CalendarPeriod_CALENDAR_PERIOD_UNSPECIFIED
+	hasBounds := req.From != nil || req.To != nil
+	if hasPeriod && hasBounds {
+		return fail("invalid", status.Error(codes.InvalidArgument, "period cannot be combined with from or to"))
+	}
+	if !hasPeriod && (req.From == nil || req.To == nil) {
+		return fail("invalid", status.Error(codes.InvalidArgument, "either period or both from and to are required"))
+	}
+
+	var from, requestedEnd time.Time
+	if !hasPeriod {
+		if err := req.From.CheckValid(); err != nil {
+			return fail("invalid", status.Errorf(codes.InvalidArgument, "invalid from timestamp: %v", err))
+		}
+		if err := req.To.CheckValid(); err != nil {
+			return fail("invalid", status.Errorf(codes.InvalidArgument, "invalid to timestamp: %v", err))
+		}
+		from = req.From.AsTime().UTC()
+		requestedEnd = req.To.AsTime().UTC()
+		if !requestedEnd.After(from) {
+			return fail("invalid", status.Error(codes.InvalidArgument, "to must be after from"))
+		}
+	}
+
+	if req.Filter == nil ||
+		(len(req.Filter.SensorIds) == 0 &&
+			len(req.Filter.RegionIds) == 0 &&
+			len(req.Filter.BoardIds) == 0 &&
+			len(req.Filter.SensorTypes) == 0) {
+		return fail("invalid", status.Error(codes.InvalidArgument, "filter must specify at least one of sensor_ids, region_ids, board_ids, or sensor_types"))
+	}
+	sensorIDs := dedupeSortedIDs(req.Filter.SensorIds)
+	regionIDs := dedupeSortedIDs(req.Filter.RegionIds)
+	boardIDs := dedupeSortedIDs(req.Filter.BoardIds)
+	sensorTypes := dedupeSortedStrings(req.Filter.SensorTypes)
+
+	tzName := req.TimeZone
+	if tzName == "" {
+		if audit.UserID != nil && *audit.UserID > 0 {
+			saved, err := s.repo.GetUserTimeZone(ctx, *audit.UserID)
+			if err != nil {
+				return fail("error", status.Errorf(codes.Internal, "get user time zone: %v", err))
+			}
+			tzName = saved
+		}
+	}
+	if tzName == "" {
+		tzName = "UTC"
+	}
+	loc, err := loadZone(tzName)
+	if err != nil {
+		return fail("invalid", status.Error(codes.InvalidArgument, err.Error()))
+	}
+	audit.TimeZone = &tzName
+
+	if hasPeriod {
+		from, requestedEnd, err = resolvePeriod(req.Period, startedAt, loc)
+		if err != nil {
+			return fail("invalid", status.Error(codes.InvalidArgument, err.Error()))
+		}
+		from = from.UTC()
+		requestedEnd = requestedEnd.UTC()
+	}
+
+	// Fix snapshot upper bound at export start time so readings arriving mid-export are excluded.
+	effectiveEnd := requestedEnd
+	if startedAt.Before(effectiveEnd) {
+		effectiveEnd = startedAt
+	}
+	audit.RangeStart = &from
+	audit.RangeEnd = &effectiveEnd
+	if !effectiveEnd.After(from) {
+		return fail("invalid", status.Error(codes.InvalidArgument, "effective end (clamped to start time) must be after start"))
+	}
+
+	// Verify explicitly supplied filter values exist, matching QueryReadings.
+	if len(sensorIDs) > 0 {
+		explicitSensors, err := s.repo.QuerySensors(ctx, sensorIDs)
+		if err != nil {
+			return fail("error", status.Errorf(codes.Internal, "query sensors: %v", err))
+		}
+		found := make(map[int64]struct{}, len(explicitSensors))
+		for _, sensor := range explicitSensors {
+			found[sensor.SensorID] = struct{}{}
+		}
+		for _, id := range sensorIDs {
+			if _, ok := found[id]; !ok {
+				return fail("invalid", status.Errorf(codes.NotFound, "sensor %d not found", id))
+			}
+		}
+	}
+	if len(regionIDs) > 0 {
+		existing, err := s.repo.ExistingRegionIDs(ctx, regionIDs)
+		if err != nil {
+			return fail("error", status.Errorf(codes.Internal, "query regions: %v", err))
+		}
+		found := make(map[int64]struct{}, len(existing))
+		for _, id := range existing {
+			found[id] = struct{}{}
+		}
+		for _, id := range regionIDs {
+			if _, ok := found[id]; !ok {
+				return fail("invalid", status.Errorf(codes.NotFound, "region %d not found", id))
+			}
+		}
+	}
+	if len(boardIDs) > 0 {
+		existing, err := s.repo.ExistingBoardIDs(ctx, boardIDs)
+		if err != nil {
+			return fail("error", status.Errorf(codes.Internal, "query boards: %v", err))
+		}
+		found := make(map[int64]struct{}, len(existing))
+		for _, id := range existing {
+			found[id] = struct{}{}
+		}
+		for _, id := range boardIDs {
+			if _, ok := found[id]; !ok {
+				return fail("invalid", status.Errorf(codes.NotFound, "board %d not found", id))
+			}
+		}
+	}
+	if len(sensorTypes) > 0 {
+		existing, err := s.repo.ExistingSensorTypes(ctx, sensorTypes)
+		if err != nil {
+			return fail("error", status.Errorf(codes.Internal, "query sensor types: %v", err))
+		}
+		found := make(map[string]struct{}, len(existing))
+		for _, name := range existing {
+			found[name] = struct{}{}
+		}
+		for _, name := range sensorTypes {
+			if _, ok := found[name]; !ok {
+				return fail("invalid", status.Errorf(codes.NotFound, "sensor type %q not found", name))
+			}
+		}
+	}
+
+	// Non-blocking replica-wide concurrency cap (2 simultaneous exports per replica).
+	sem := s.exportSemaphore()
+	select {
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
+	default:
+		return fail("resource_exhausted", status.Errorf(codes.ResourceExhausted, "maximum concurrent exports (%d) reached on this replica; please retry shortly", maxConcurrentExports))
+	}
+
+	var regions []regionInterval
+	if len(regionIDs) > 0 {
+		regions, err = s.repo.QueryRegionIntervals(ctx, regionIDs, from, effectiveEnd)
+		if err != nil {
+			return fail("error", status.Errorf(codes.Internal, "query region intervals: %v", err))
+		}
+	}
+
+	sw := newExportStreamWriter(stream, from, effectiveEnd, tzName)
+	var writer exportRowWriter
+	switch req.Format {
+	case pb.ExportFormat_EXPORT_FORMAT_CSV:
+		writer, err = newCSVExportWriter(sw, sw.markRow)
+	case pb.ExportFormat_EXPORT_FORMAT_PARQUET:
+		writer, err = newParquetExportWriter(sw, defaultParquetRowGroupSize, sw.markRow)
+	}
+	if err != nil {
+		return fail("error", status.Errorf(codes.Internal, "init export writer: %v", err))
+	}
+
+	var rowCount int64
+	audit.RowCount = &rowCount
+
+	params := exportQueryParams{
+		SensorIDs:   sensorIDs,
+		BoardIDs:    boardIDs,
+		SensorTypes: sensorTypes,
+		Regions:     regions,
+		From:        from,
+		To:          effectiveEnd,
+	}
+
+	streamErr := s.repo.StreamExportReadings(ctx, params, func(row ExportRow) error {
+		if err := writer.WriteRow(row); err != nil {
+			return err
+		}
+		rowCount++
+		return nil
+	})
+	if streamErr != nil {
+		if _, ok := status.FromError(streamErr); ok {
+			return fail("error", streamErr)
+		}
+		return fail("error", status.Errorf(codes.Internal, "stream export readings: %v", streamErr))
+	}
+
+	if err := writer.Close(); err != nil {
+		return fail("error", status.Errorf(codes.Internal, "finalize export stream: %v", err))
+	}
+	if err := sw.flush(); err != nil {
+		return fail("error", err)
+	}
+
+	audit.Outcome = "ok"
+	s.recordExportAuditSafe(ctx, audit)
+	if s.logger != nil {
+		s.logger.Info("readings exported",
+			"format", formatName,
+			"from", from,
+			"to", effectiveEnd,
+			"time_zone", tzName,
+			"row_count", rowCount,
+		)
+	}
+	return nil
+}
+
+// StreamExportReadings streams every matching reading row (valid and invalid)
+// in [params.From, params.To) in deterministic chronological order without
+// buffering the full result set in memory.
+func (r *Repository) StreamExportReadings(ctx context.Context, params exportQueryParams, emit func(ExportRow) error) error {
+	args := []any{params.From, params.To}
+	argIdx := 3
+
+	where := `sr.recorded_at >= $1 AND sr.recorded_at < $2`
+	if len(params.SensorIDs) > 0 {
+		where += fmt.Sprintf(" AND sr.sensor_id = ANY($%d::bigint[])", argIdx)
+		args = append(args, params.SensorIDs)
+		argIdx++
+	}
+	if len(params.BoardIDs) > 0 {
+		where += fmt.Sprintf(" AND s.board_id = ANY($%d::bigint[])", argIdx)
+		args = append(args, params.BoardIDs)
+		argIdx++
+	}
+	if len(params.Regions) > 0 {
+		clause, rArgs := regionFilterClause("sr", params.Regions, params.From, params.To, argIdx)
+		where += " AND " + clause
+		args = append(args, rArgs...)
+		argIdx += len(rArgs)
+	}
+	if len(params.SensorTypes) > 0 {
+		where += fmt.Sprintf(" AND COALESCE(mh.sensor_type, st.name) = ANY($%d::text[])", argIdx)
+		args = append(args, params.SensorTypes)
+		argIdx++
+	}
+
+	inferredExpr := "FALSE"
+	if len(params.Regions) > 0 {
+		var infIDs []int64
+		var infFroms, infTos []time.Time
+		for _, iv := range params.Regions {
+			if iv.Inferred {
+				infIDs = append(infIDs, iv.RegionID)
+				infFroms = append(infFroms, iv.ValidFrom)
+				infTos = append(infTos, iv.ValidTo)
+			}
+		}
+		if len(infIDs) > 0 {
+			exactIDs, exactFroms, exactTos := unpackExactRegionIntervals(params.Regions)
+			if len(exactIDs) == 0 {
+				inferredExpr = fmt.Sprintf(`EXISTS (
+					SELECT 1
+					FROM unnest($%d::bigint[], $%d::timestamptz[], $%d::timestamptz[]) AS ri(region_id, valid_from, valid_to)
+					WHERE sr.region_id = ri.region_id
+					  AND sr.recorded_at >= ri.valid_from
+					  AND sr.recorded_at < ri.valid_to
+				)`, argIdx, argIdx+1, argIdx+2)
+				args = append(args, infIDs, infFroms, infTos)
+				argIdx += 3
+			} else {
+				inferredExpr = fmt.Sprintf(`(EXISTS (
+					SELECT 1
+					FROM unnest($%d::bigint[], $%d::timestamptz[], $%d::timestamptz[]) AS ri(region_id, valid_from, valid_to)
+					WHERE sr.region_id = ri.region_id
+					  AND sr.recorded_at >= ri.valid_from
+					  AND sr.recorded_at < ri.valid_to
+				) AND NOT EXISTS (
+					SELECT 1
+					FROM unnest($%d::bigint[], $%d::timestamptz[], $%d::timestamptz[]) AS ex(region_id, valid_from, valid_to)
+					WHERE sr.region_id = ex.region_id
+					  AND sr.recorded_at >= ex.valid_from
+					  AND sr.recorded_at < ex.valid_to
+				))`, argIdx, argIdx+1, argIdx+2, argIdx+3, argIdx+4, argIdx+5)
+				args = append(args, infIDs, infFroms, infTos, exactIDs, exactFroms, exactTos)
+				argIdx += 6
+			}
+		}
+	}
+
+	query := fmt.Sprintf(`
+		SELECT
+			sr.recorded_at,
+			sr.value,
+			COALESCE(mh.unit, s.unit)                 AS unit,
+			COALESCE(mh.sensor_type, st.name)         AS sensor_type,
+			s.sensor_id,
+			COALESCE(snh.name, s.name)                AS sensor_name,
+			b.board_id,
+			COALESCE(NULLIF(b.name, ''), b.device_id) AS board_name,
+			COALESCE(vp.path_name, '')                AS location_path,
+			%s                                        AS placement_inferred,
+			COALESCE(u.display_name, '')              AS owner_display_name,
+			(NOT sr.valid)                            AS is_invalid
+		FROM sensor_reading sr
+		JOIN sensor s ON s.sensor_id = sr.sensor_id
+		JOIN board b ON b.board_id = s.board_id
+		JOIN sensor_type st ON st.sensor_type_id = s.sensor_type_id
+		LEFT JOIN sensor_name_history snh
+		  ON snh.sensor_id = s.sensor_id AND snh.valid_to IS NULL
+		LEFT JOIN LATERAL (
+			SELECT h.unit, mst.name AS sensor_type
+			FROM sensor_measure_history h
+			JOIN sensor_type mst ON mst.sensor_type_id = h.sensor_type_id
+			WHERE h.sensor_id = sr.sensor_id
+			  AND h.valid_from <= sr.recorded_at
+			  AND (h.valid_to IS NULL OR h.valid_to > sr.recorded_at)
+			ORDER BY h.valid_from DESC
+			LIMIT 1
+		) mh ON TRUE
+		LEFT JOIN region r ON r.region_id = sr.region_id
+		LEFT JOIN v_region_path vp ON vp.region_id = sr.region_id
+		LEFT JOIN leaflab_user u ON u.leaflab_user_id = r.owner_leaflab_user_id
+		WHERE %s
+		ORDER BY sr.recorded_at ASC, sr.sensor_id ASC, sr.reading_id ASC
+	`, inferredExpr, where)
+
+	rows, err := r.db.Query(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("query export readings: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var row ExportRow
+		if err := rows.Scan(
+			&row.RecordedAt,
+			&row.Value,
+			&row.Unit,
+			&row.SensorType,
+			&row.SensorID,
+			&row.SensorName,
+			&row.BoardID,
+			&row.BoardName,
+			&row.LocationPath,
+			&row.PlacementInferred,
+			&row.OwnerDisplayName,
+			&row.IsInvalid,
+		); err != nil {
+			return fmt.Errorf("scan export reading: %w", err)
+		}
+		if err := emit(row); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate export readings: %w", err)
+	}
+	return nil
+}

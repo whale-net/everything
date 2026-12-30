@@ -18,6 +18,10 @@
 #include "firmware/ota/updater.h"
 #include "pw_log/log.h"
 
+// Stops the Arduino core confirming a new image at startup, so it stays
+// pending until Tick() sees it reconnect and can otherwise be rolled back.
+extern "C" bool verifyRollbackLater() { return true; }
+
 namespace firmware::ota {
 namespace {
 
@@ -93,7 +97,7 @@ class HttpsDownloader final : public IDownloader {
     if (network::ConcatenatedTrustAnchors(roots, sizeof(roots)) == 0) return false;
     WiFiClientSecure client;
     client.setCACert(roots);
-    client.setTimeout(15);
+    client.setTimeout(15000);  // milliseconds
     if (!client.connect(host, 443)) return false;
     client.printf("GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n", path,
                   host);
@@ -235,21 +239,23 @@ void Esp32Ota::Tick(uint32_t now_ms) {
   }
 }
 
-void Esp32Ota::HandleOffer(const char* offer_json) {
-  if (pending_ || offer_json == nullptr) return;  // settle the new image first
+bool Esp32Ota::HandleOffer(const char* offer_json, bool unprompted) {
+  if (pending_ || offer_json == nullptr) return false;  // settle the new image first
   ParsedOffer parsed;
   if (!ParseOffer(offer_json, &parsed)) {
     PW_LOG_WARN("Ignoring malformed firmware offer");
-    return;
+    return false;
   }
   static EspSlotWriter slot;
   static MbedtlsVerifier verifier;
   static HttpsDownloader dl;
   static DelaySleeper sleeper;
   static NvsOtaStore store;
-  Updater u(&store, &dl, &sleeper, &slot, &verifier);
+  Updater u(&store, &dl, &sleeper, &slot, &verifier, &tried_build_);
   OfferInfo o{parsed.build, parsed.size, parsed.url};
-  switch (u.Handle(LoadBoardState(target_), o)) {
+  BoardState board = LoadBoardState(target_);
+  board.running_build = running_build_;
+  switch (u.Handle(board, o, unprompted)) {
     case Outcome::kInstalled:
       PW_LOG_INFO("Image installed; restarting");
       delay(200);
@@ -257,14 +263,18 @@ void Esp32Ota::HandleOffer(const char* offer_json) {
       break;
     case Outcome::kRejected:
       PW_LOG_WARN("Firmware offer rejected");
-      break;
+      return true;
     case Outcome::kDownloadFailed:
       PW_LOG_WARN("Firmware download failed; will retry at next renewal");
-      break;
+      return true;
     case Outcome::kSkippedRollbackLimit:
       PW_LOG_INFO("Offered build previously rolled back; skipped");
       break;
+    case Outcome::kSkippedRunning:
+    case Outcome::kSkippedAlreadyTried:
+      break;
   }
+  return false;
 }
 
 }  // namespace firmware::ota

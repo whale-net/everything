@@ -170,3 +170,32 @@ per tick. Requiring N consecutive healthy polls was considered and rejected:
 a stale previous-release state is itself stable across polls, so a streak
 only helps by adding enough latency to outlast ArgoCD's pickup delay — it
 slows every promotion and still fails whenever that delay is longer.
+
+## Surviving a worker restart mid-poll
+
+`PollArgoSyncStatus` is one long Temporal activity, so the worker running it
+can die mid-poll. The common case is a promotion of the `app-registry` chart
+itself, which replaces the worker that is polling it. Three things keep that
+poll from being lost:
+
+- **Heartbeat timeout.** Both workflows schedule the poll with a 1 minute
+  `HeartbeatTimeout`; the activity heartbeats every 15s attempt. A poll
+  whose pod is killed is retried on another worker within a minute,
+  instead of only after the 17 minute StartToClose.
+- **Graceful shutdown.** On SIGTERM the poll sees the worker stop channel
+  and returns a retryable error, and the worker waits up to
+  `WorkerStopTimeout` (10s) so that failure is reported. Temporal retries
+  the poll right away. `run()` keeps the Temporal client open until the
+  worker has stopped.
+- **Sync sweep.** `writeback.SyncSweeper` is the backstop for everything
+  else: retries exhausted, a poll that ran past its budget, or promotions
+  stuck before this existed. Each pass (on startup, then every 2 minutes)
+  looks at current, active chart promotions from the last 24 hours that
+  have sync history, are still pending, and have had no sync event for
+  20 minutes. It reads ArgoCD once for each and records a `poll_observed`
+  row when the observation changed, using the same
+  `ClassifyArgoObservation` rule. The 20 minute quiet window is longer than
+  one poll attempt, so the sweep never races a live poll. It does not
+  trigger a refresh. Promotions without sync history (ArgoCD tracking off)
+  are never swept.
+

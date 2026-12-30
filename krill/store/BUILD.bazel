@@ -56,6 +56,7 @@ go_library(
         "pointer.go",
         "position.go",
         "product.go",
+        "readonly.go",
         "recut.go",
         "withdraw.go",
         "reparent.go",
@@ -1968,4 +1969,32 @@ go_test(
     srcs = ["active_edge_guard_test.go"],
     data = glob(["*.go"], exclude = ["*_test.go"]),
     deps = ["@com_github_stretchr_testify//require"],
+)
+
+# Real Postgres coverage of the read-only store (readonly.go): each kind of
+# write is refused, and nothing leaks into the shared pool. Needs Docker; see
+# //libs/go/dbtest's README.
+go_test(
+    name = "readonly_integration_test",
+    size = "large",
+    timeout = "long",
+    srcs = ["readonly_integration_test.go"],
+    embed = [":store"],
+    gotags = ["integration"],
+    tags = [
+        "external",
+        "integration",
+        "manual",
+        "no-cache",
+        "no-sandbox",
+        "requires-network",
+    ],
+    deps = [
+        "//libs/go/dbtest",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgconn",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
 )

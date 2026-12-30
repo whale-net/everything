@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // DesignSessionStore covers `design_session` (migration 008) -- the
@@ -58,7 +57,7 @@ type DesignSessionStore interface {
 }
 
 // designSessionStore is the pgx-backed DesignSessionStore implementation.
-type designSessionStore struct{ pool *pgxpool.Pool }
+type designSessionStore struct{ pool database }
 
 var _ DesignSessionStore = designSessionStore{}
 

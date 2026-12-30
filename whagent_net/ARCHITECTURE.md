@@ -107,7 +107,7 @@ count unless `include_pinned_context` is set on `GetSession`.
 | `whagent_net/mcp` | MCP server, `external-api` | `start_session`, `send_turn`, `get_session`, `read_transcript` over `api`. Phase-1 test surface (Claude Code drives it directly) and, later, how agents spawn agents. Same `web` + `mcp` sibling shape as `audience_score_system`. |
 | `whagent_net/embed` | Go package | The shareable UI component: `templ` session components (transcript, turn composer, session list) + `embed.Mount(mux, apiClient, sseHub, opts)` registering fragment + SSE routes under a host-chosen prefix + a persona-mapping hook. Cross-app primitives only, per `libs/go/htmxui`'s rule. |
 | `whagent_net/ui` | Web UI, `external-api` | Standalone agent UI: `/` is the dashboard (today's UTC sessions and turns per agent, total cost today; backed by `GetDashboardSummary`), `/cost` the usage/cost page (grouping controls, totals, estimated-cost flags; UTC-day buckets), `/sessions` the session list, session view, "run an agent" form, view any session. `htmxui.Shell` + `embed` + an `htmxsse.Hub` on `whagent/events`. First consumer of `embed`; first *clean* `htmxui` adopter. |
-| `whagent_net/migrate` | Job | Applies `session` migrations, then (up/default path only, never `-down`) registers the agents in the embedded `config/agents.yaml` via `migrate/register`: an `agent_definition` is inserted only when its `agent_id` has no current row (single `INSERT ... WHERE NOT EXISTS ... ON CONFLICT DO NOTHING` against `idx_agent_definition_current`, so concurrent runs leave one row), and `model_definition` rows only when the name is absent. Existing rows are never updated from yaml; changes go through `UpdateAgent`. A session pins `agent_definition.id` (via `session_agent.agent_definition_id`) and is resolved by id; superseded rows stay readable by id. |
+| `whagent_net/migrate` | Job | Applies `session` migrations, then (up/default path only, never `-down`) registers the agents in the embedded `config/agents.yaml` via `migrate/register`: an `agent_definition` is inserted only when its `agent_id` has no row at all, so a retired agent stays retired (single `INSERT ... WHERE NOT EXISTS ... ON CONFLICT DO NOTHING` against `idx_agent_definition_current`, so concurrent runs leave one row), and `model_definition` rows only when the name is absent. Existing rows are never updated from yaml; changes go through `UpdateAgent` and `RetireAgent`. A session pins `agent_definition.id` (via `session_agent.agent_definition_id`) and is resolved by id; superseded rows stay readable by id. |
 | `whagent_net/config` | Go package | Documents the `agent_definition` row shape (`agents.yaml` + `Load`/`Validate`) — LB5/NFR6: `agent_definition` stays a real, versioned table, never a config-lookup shortcut. `whagent_net/api/main.go` is the only production caller of `Load`, for `RequiredRoles`/`DevRoles`. Also documents the `model_definitions` shape (below), decoded via the same `Load`. |
 | `agent_definition` SCD2 | Table | `agent_definition` is SCD2 (`valid_from`/`valid_to`, partial unique index `idx_agent_definition_current` on `agent_id` where `valid_to IS NULL`); `session_agent` and `turn_usage` carry `agent_definition_id` (migration 017). |
 | `model_definition` | Table (`whagent_net/session`) | A named, reusable model id + OpenRouter provider-routing preference bundle (`session.ModelDefinition`/`ProviderPreferences`) an `agent_definition` row may reference (`model_definition_id`) instead of naming a model directly — exactly one of `agent_definition.model` / `model_definition_id` is set (migration 006's CHECK constraint). Documented by `agents.yaml`'s `model_definitions` the same way `agent_definition` is (created by the migrate job only when the name is absent), but NOT versioned/SCD2 itself — see `session/modeldef.go`'s `ModelDefinitionStore` doc comment for why. This is what "target specific providers"/quantization/etc. per agent is configured through, not an env var. |
@@ -333,6 +333,21 @@ extended. Sessions already on the new path ignore the signal. Logs: per
 session failures at WARNING, a summary at INFO (`idle sweep finished`).
 To re-run it, restart the `worker` process.
 
+**Web search.** When the agent definition has `web_search` on, every
+`CallModel` of a turn carries `CallModelInput.WebSearch` (max searches per
+model call, `web_search_max_searches`). The provider runs the searches inside
+that one call, so there is no tool dispatch, transcript `tool_call` or new
+workflow command for them, and a definition with no `tool_set` can search.
+`llm` sends OpenRouter's `openrouter:web_search` server tool alongside any
+function tools, pinned to a non-native engine so the limit is enforced for
+every model; engine, result count and context size are platform constants in
+`llm/client.go`. Cited pages are stored on the assistant message's payload as
+`"sources": [{"url","title"}]` (deduplicated by URL, omitted when empty), on
+both `assistant_message` and `assistant_message:<iteration>` events. Sources
+are never replayed to the model or charged to the context budget. The
+provider-reported search count is `llm.UsageReport.WebSearchRequests` (nil
+when not reported).
+
 ## Workflow versioning (NFR1)
 
 `SessionWorkflow` is long-lived and signal-per-turn (unlike every other
@@ -521,6 +536,12 @@ the same `turn_usage` rows `SumCost` does — one COUNT/COALESCE(SUM)/bool_or
 query, not a separately-mutated counter — so a client reading usage never
 sees a figure that could diverge from what cap evaluation itself used to
 decide `capped`.
+
+Each `turn_usage` row also records `web_search_requests`, summed over the
+turn's model calls, and `web_search_count_incomplete`, set when a call made
+with search on reported no count; `GetSessionUsage` returns the sum and the
+OR. A turn that ends capped, failed or stopped without a final response
+writes no row, so its searches and cost appear in neither figure.
 
 `GetUsageReport` (`UsageStore.UsageReport`, `session/usage_report.go`) is the
 cross-session cost read: one SQL statement aggregating `turn_usage` by UTC
@@ -740,6 +761,16 @@ browser/OAuth2 path is indistinguishable downstream from one started
 with a manually-pasted token — same `subject` shape for every rule
 above — just acquired through a scoped grant instead of an
 impersonation exchange.
+
+**Definition calls use a reserved framework scope.** Model definitions, and
+agents that are unscoped or do not exist yet, have no scope to derive a
+grant from. On the browser/OAuth2 path their dispatch
+(`resolveFrameworkGrantToken`) always acquires the operator's grant for
+`grantkey.FrameworkScope` (`whagent_net`), never the target agent's. A
+missing, revoked, needs-reauth or unconfigured grant fails the call and
+writes nothing. `ListAgentDefinitionScopes` always includes this scope, so
+the grants page offers it. The manual-token path forwards the caller's own
+token.
 
 **One-time per-scope consent (FR2/FR3/FR5/FR6, issue #2428).** The
 token a `TokenSource` call above resolves only exists once the operator
@@ -970,18 +1001,39 @@ all rows for the agent by `valid_from` and requires the caller's token roles
 to include `WHAGENT_API_ADMIN_ROLE` (`handlers.isAgentAdmin`); an unset role
 fails closed. The response carries no version number.
 
-`UpdateAgent` (admin only, `PERMISSION_DENIED` otherwise, before any DB
-write) is the only in-service write path. It takes the full desired
+A retired agent has rows but no current one. `RetireAgent` closes the current
+row with no successor, so no new session can start on it, while sessions keep
+resolving their pinned row by id. It is visible only to admins
+(`ListAgents{include_retired}`, `GetAgent`, marked `retired`); everyone else
+gets `NOT_FOUND`. Its `agent_id` is never reused: `CreateAgent` returns
+`ALREADY_EXISTS` for any id that has a row.
+
+`CreateAgent`, `UpdateAgent` and `RetireAgent` are the in-service write paths
+(admin only, `PERMISSION_DENIED` otherwise, before any DB write). Create and
+update share one set of validation rules; the cost ceiling always applies on
+create. `UpdateAgent` takes the full desired
 definition (full replacement, no field mask) and calls
 `AgentDefinitionStore.Supersede`: one transaction that locks the current row
 `FOR UPDATE`, sets its `valid_to` and inserts the new row with the same
 timestamp as `valid_from`. A concurrent supersede hits the partial unique
-index or finds the row closed and maps to `ABORTED`; an unknown agent is
-`NOT_FOUND`. Running sessions keep their pinned definition id.
+index or finds the row closed and maps to `ABORTED`; an unknown or retired
+agent is `NOT_FOUND`. Running sessions keep their pinned definition id. Omitted
+`web_search` / `web_search_max_searches` reset to off / 1; a set limit
+outside 1..5 is `INVALID_ARGUMENT`.
 
-`SessionService.ListModelDefinitions` returns every `model_definition` row
-ordered by model then id, open to any authenticated caller; it feeds the
-agent edit form's model-definition choice.
+`SessionService.ListModelDefinitions` returns non-retired `model_definition`
+rows ordered by model then id, open to any authenticated caller; it feeds the
+agent edit form's model-definition choice. An admin can also read retired ones
+(`include_retired`, `GetModelDefinition`).
+
+`CreateModelDefinition`, `UpdateModelDefinition` and `RetireModelDefinition`
+are admin only. Retirement is a `retired_at` soft delete (not SCD2): the row
+stays readable by id, so sessions pinned to it keep running, and its name is
+never reused. Update is allowed only while no `agent_definition` row, current
+or closed, references it; retire only while no current row does. Agent writes
+hold the model row `FOR SHARE` and update/retire take it `FOR UPDATE`, so the
+reference checks cannot race. Registration skips, with a warning, a new yaml
+agent that references a retired model.
 
 ## `mcp`'s start_session: two RPCs, one tool (issue #2120)
 

@@ -87,6 +87,7 @@ service SessionService {
   // the full set of scopes an operator could ever need to consent to via
   // the delegated-grant consent flow (`ui`'s GET /mcp/consent?scope=<s>,
   // issue #2428), not scoped to any one agent_id, version, or session.
+  // The reserved framework scope (grantkey.FrameworkScope) is always listed.
   // Backs `ui`'s self-service /grants page (issue #2432) offering a
   // clickable consent link per scope instead of requiring a hand-typed
   // URL. Any authenticated caller may call this -- scope names carry no
@@ -105,10 +106,28 @@ service SessionService {
   // when no admin role is configured).
   rpc GetAgent(GetAgentRequest) returns (GetAgentResponse);
 
-  // ListModelDefinitions returns every model_definition row ordered by
+  // ListModelDefinitions returns non-retired model definitions ordered by
   // model then id. Any authenticated caller may call it; feeds the agent
-  // edit form's model-definition choice.
+  // edit form's model-definition choice. include_retired is admin only.
   rpc ListModelDefinitions(ListModelDefinitionsRequest) returns (ListModelDefinitionsResponse);
+
+  // GetModelDefinition returns one model definition. NOT_FOUND for an unknown
+  // id, or a retired one read without the API admin role.
+  rpc GetModelDefinition(GetModelDefinitionRequest) returns (GetModelDefinitionResponse);
+
+  // CreateModelDefinition adds a named model definition. Requires the API admin
+  // role. ALREADY_EXISTS when any model definition, retired or not, holds name.
+  rpc CreateModelDefinition(CreateModelDefinitionRequest) returns (CreateModelDefinitionResponse);
+
+  // UpdateModelDefinition replaces model and provider. Requires the API admin
+  // role. NOT_FOUND when unknown or retired, FAILED_PRECONDITION when any agent
+  // definition, current or historical, references it.
+  rpc UpdateModelDefinition(UpdateModelDefinitionRequest) returns (UpdateModelDefinitionResponse);
+
+  // RetireModelDefinition retires a model definition. Requires the API admin
+  // role. NOT_FOUND when unknown or already retired, FAILED_PRECONDITION naming
+  // the agents whose current definition references it.
+  rpc RetireModelDefinition(RetireModelDefinitionRequest) returns (RetireModelDefinitionResponse);
 
   // UpdateAgent atomically supersedes an agent's current definition with
   // the full desired definition in the request (full replacement, not a
@@ -120,6 +139,19 @@ service SessionService {
   // concurrent update won the race. Running sessions keep their pinned
   // definition; new sessions use the new row.
   rpc UpdateAgent(UpdateAgentRequest) returns (UpdateAgentResponse);
+
+  // CreateAgent writes the first definition of a new agent_id, with the same
+  // rules as UpdateAgent. Requires the configured API admin role
+  // (PERMISSION_DENIED otherwise). ALREADY_EXISTS when any definition, current
+  // or retired, holds agent_id.
+  rpc CreateAgent(CreateAgentRequest) returns (CreateAgentResponse);
+
+  // RetireAgent closes an agent's current definition with no successor:
+  // no new session can use it, history is kept, and existing sessions keep
+  // their pinned definition. Requires the configured API admin role.
+  // NOT_FOUND when agent_id is unknown or already retired, ABORTED when a
+  // concurrent update won the race.
+  rpc RetireAgent(RetireAgentRequest) returns (RetireAgentResponse);
 
   // GetDashboardSummary returns today's (UTC calendar date) sessions and
   // turns per current agent plus total cost today. Any authenticated
@@ -381,6 +413,11 @@ message SessionUsage {
   // True when any summed turn_usage row's cost was estimated (from tokens)
   // rather than provider-reported.
   bool cost_estimated = 5;
+  // Web searches reported across the session's committed turns.
+  int64 web_search_requests = 6;
+  // True when a searching call reported no count, so web_search_requests is
+  // not a confirmed total.
+  bool web_search_count_incomplete = 7;
 }
 
 message GetSessionUsageRequest {
@@ -465,9 +502,18 @@ message AgentDefinition {
   google.protobuf.Timestamp valid_to = 14;
   // Go duration string (e.g. "24h"); unset means the platform default applies.
   optional string idle_timeout = 15;
+  // Whether this agent's model calls may search the web.
+  bool web_search = 16;
+  // Search limit per model call, 1..5.
+  int32 web_search_max_searches = 17;
+  // Set on the latest definition of a retired agent.
+  bool retired = 18;
 }
 
-message ListAgentsRequest {}
+message ListAgentsRequest {
+  // Also return retired agents; requires the agent admin role.
+  bool include_retired = 1;
+}
 
 message ListAgentsResponse {
   repeated AgentDefinition agents = 1;
@@ -480,12 +526,54 @@ message ModelDefinition {
   string model = 3;
   // JSON-encoded provider-routing preferences.
   string provider = 4;
+  bool retired = 5;
 }
 
-message ListModelDefinitionsRequest {}
+message ListModelDefinitionsRequest {
+  // Also return retired model definitions; ignored without the API admin role.
+  bool include_retired = 1;
+}
 
 message ListModelDefinitionsResponse {
   repeated ModelDefinition model_definitions = 1;
+}
+
+message GetModelDefinitionRequest {
+  string id = 1;
+}
+
+message GetModelDefinitionResponse {
+  ModelDefinition model_definition = 1;
+}
+
+message CreateModelDefinitionRequest {
+  string name = 1;
+  string model = 2;
+  // JSON-encoded provider-routing preferences; empty means none.
+  string provider = 3;
+}
+
+message CreateModelDefinitionResponse {
+  ModelDefinition model_definition = 1;
+}
+
+message UpdateModelDefinitionRequest {
+  string id = 1;
+  string model = 2;
+  // Replaces the stored preferences; empty clears them.
+  string provider = 3;
+}
+
+message UpdateModelDefinitionResponse {
+  ModelDefinition model_definition = 1;
+}
+
+message RetireModelDefinitionRequest {
+  string id = 1;
+}
+
+message RetireModelDefinitionResponse {
+  ModelDefinition model_definition = 1;
 }
 
 message GetAgentRequest {
@@ -515,10 +603,50 @@ message UpdateAgentRequest {
   string system_prompt = 11;
   // Go duration string (e.g. "24h"); unset clears the definition's idle timeout.
   optional string idle_timeout = 12;
+  // Unset turns web search off.
+  bool web_search = 13;
+  // 1..5; unset resets the limit to 1.
+  optional int32 web_search_max_searches = 14;
 }
 
 message UpdateAgentResponse {
   AgentDefinition current = 1;
+}
+
+// CreateAgentRequest carries every field of UpdateAgentRequest.
+message CreateAgentRequest {
+  string agent_id = 1;
+  // Exactly one of model / model_definition_id must be set.
+  string model = 2;
+  optional string model_definition_id = 3;
+  // JSON-encoded tool_set array (same encoding as AgentDefinition.tool_set).
+  string tool_set = 4;
+  int32 max_turns = 5;
+  double max_cost_usd = 6;
+  int32 max_tool_iterations = 7;
+  string tool_loading_mode = 8;
+  optional string required_role = 9;
+  string scope = 10;
+  string system_prompt = 11;
+  // Go duration string (e.g. "24h"); unset means the platform default applies.
+  optional string idle_timeout = 12;
+  // Unset turns web search off.
+  bool web_search = 13;
+  // 1..5; unset means 1.
+  optional int32 web_search_max_searches = 14;
+}
+
+message CreateAgentResponse {
+  AgentDefinition current = 1;
+}
+
+message RetireAgentRequest {
+  string agent_id = 1;
+}
+
+message RetireAgentResponse {
+  // The closed definition, with retired set.
+  AgentDefinition definition = 1;
 }
 
 message StreamEventsRequest {

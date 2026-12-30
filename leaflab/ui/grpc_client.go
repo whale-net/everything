@@ -3,14 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"google.golang.org/grpc"
 
 	"github.com/whale-net/everything/libs/go/grpcclient"
 
 	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // LeafLabClient wraps the leaflab-api gRPC client. Every call made through
@@ -71,23 +69,27 @@ func (c *LeafLabClient) GetBoardDetail(ctx context.Context, boardID int64) (*lea
 	return resp, nil
 }
 
-// GetSensorReadingHistory fetches one sensor's raw readings over an
-// absolute [from, to) range (#1504: FR8, FR9, FR10 of the sensor
-// reading-history chart, handlers_sensors.go). The error is returned
-// wrapped with %w so a caller's status.FromError(err) still sees the
-// underlying gRPC status (e.g. codes.NotFound for an unknown sensor_id,
-// codes.InvalidArgument for a range over 30 days, codes.Unauthenticated
-// for a rejected token).
-func (c *LeafLabClient) GetSensorReadingHistory(ctx context.Context, sensorID int64, from, to time.Time) (*leaflabapipb.GetSensorReadingHistoryResponse, error) {
-	resp, err := c.api.GetSensorReadingHistory(ctx, &leaflabapipb.GetSensorReadingHistoryRequest{
-		SensorId: sensorID,
-		From:     timestamppb.New(from),
-		To:       timestamppb.New(to),
-	})
+// QueryReadings fetches labelled reading series over [from, to) via
+// leaflab-api. The error is returned wrapped with %w so a caller's
+// status.FromError(err) still sees the underlying gRPC status (e.g.
+// codes.NotFound, codes.InvalidArgument, codes.Unauthenticated).
+func (c *LeafLabClient) QueryReadings(ctx context.Context, req *leaflabapipb.QueryReadingsRequest) (*leaflabapipb.QueryReadingsResponse, error) {
+	resp, err := c.api.QueryReadings(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get sensor reading history for sensor %d: %w", sensorID, err)
+		return nil, fmt.Errorf("failed to query readings: %w", err)
 	}
 	return resp, nil
+}
+
+// ExportReadings opens a server-streaming ExportReadings RPC on leaflab-api.
+// The error is returned wrapped with %w so callers can inspect the underlying
+// gRPC status via status.FromError(err).
+func (c *LeafLabClient) ExportReadings(ctx context.Context, req *leaflabapipb.ExportReadingsRequest) (leaflabapipb.LeafLabAPI_ExportReadingsClient, error) {
+	stream, err := c.api.ExportReadings(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to start readings export: %w", err)
+	}
+	return stream, nil
 }
 
 // RenameBoard renames a board the calling user owns (FR3).
@@ -95,6 +97,42 @@ func (c *LeafLabClient) RenameBoard(ctx context.Context, boardID int64, name str
 	resp, err := c.api.RenameBoard(ctx, &leaflabapipb.RenameBoardRequest{BoardId: boardID, Name: name})
 	if err != nil {
 		return nil, fmt.Errorf("failed to rename board %d: %w", boardID, err)
+	}
+	return resp, nil
+}
+
+// GetBoardFirmwareHistory lists the releases for an owned board's hardware.
+func (c *LeafLabClient) GetBoardFirmwareHistory(ctx context.Context, boardID int64) (*leaflabapipb.GetBoardFirmwareHistoryResponse, error) {
+	resp, err := c.api.GetBoardFirmwareHistory(ctx, &leaflabapipb.GetBoardFirmwareHistoryRequest{BoardId: boardID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get firmware history for board %d: %w", boardID, err)
+	}
+	return resp, nil
+}
+
+// GetBoardFirmwareStatus reads an owned board's firmware report, pending
+// approval and approvable releases.
+func (c *LeafLabClient) GetBoardFirmwareStatus(ctx context.Context, boardID int64) (*leaflabapipb.GetBoardFirmwareStatusResponse, error) {
+	resp, err := c.api.GetBoardFirmwareStatus(ctx, &leaflabapipb.GetBoardFirmwareStatusRequest{BoardId: boardID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get firmware status for board %d: %w", boardID, err)
+	}
+	return resp, nil
+}
+
+// ReleaseBoard ends the caller's ownership of a board.
+func (c *LeafLabClient) ReleaseBoard(ctx context.Context, boardID int64) error {
+	if _, err := c.api.ReleaseBoard(ctx, &leaflabapipb.ReleaseBoardRequest{BoardId: boardID}); err != nil {
+		return fmt.Errorf("failed to release board %d: %w", boardID, err)
+	}
+	return nil
+}
+
+// ApproveRelease approves a published release for a board the caller owns.
+func (c *LeafLabClient) ApproveRelease(ctx context.Context, boardID, releaseID int64) (*leaflabapipb.ApproveReleaseResponse, error) {
+	resp, err := c.api.ApproveRelease(ctx, &leaflabapipb.ApproveReleaseRequest{BoardId: boardID, ReleaseId: releaseID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to approve release %d for board %d: %w", releaseID, boardID, err)
 	}
 	return resp, nil
 }
@@ -271,6 +309,49 @@ func (c *LeafLabClient) SetBoardRegion(ctx context.Context, boardID int64, regio
 	resp, err := c.api.SetBoardRegion(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to set recorded region for board %d: %w", boardID, err)
+	}
+	return resp, nil
+}
+
+// GetUserSettings fetches the signed-in user's saved settings (time zone).
+// The error is returned wrapped with %w so callers can inspect the gRPC status.
+func (c *LeafLabClient) GetUserSettings(ctx context.Context) (*leaflabapipb.GetUserSettingsResponse, error) {
+	resp, err := c.api.GetUserSettings(ctx, &leaflabapipb.GetUserSettingsRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get user settings: %w", err)
+	}
+	return resp, nil
+}
+
+// SetUserTimeZone sets or clears the signed-in user's saved IANA time zone.
+// Passing an empty string clears the setting (defaulting back to UTC).
+// The error is returned wrapped with %w so callers can inspect the gRPC status.
+func (c *LeafLabClient) SetUserTimeZone(ctx context.Context, timeZone string) (*leaflabapipb.SetUserTimeZoneResponse, error) {
+	resp, err := c.api.SetUserTimeZone(ctx, &leaflabapipb.SetUserTimeZoneRequest{TimeZone: timeZone})
+	if err != nil {
+		return nil, fmt.Errorf("failed to set user time zone: %w", err)
+	}
+	return resp, nil
+}
+
+// ListSensorTypes lists distinct sensor type names visible to the calling user.
+func (c *LeafLabClient) ListSensorTypes(ctx context.Context) (*leaflabapipb.ListSensorTypesResponse, error) {
+	resp, err := c.api.ListSensorTypes(ctx, &leaflabapipb.ListSensorTypesRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list sensor types: %w", err)
+	}
+	return resp, nil
+}
+
+// ListSensors lists current sensors visible to the calling user matching the
+// optional region, board, or sensor type filter.
+func (c *LeafLabClient) ListSensors(ctx context.Context, req *leaflabapipb.ListSensorsRequest) (*leaflabapipb.ListSensorsResponse, error) {
+	if req == nil {
+		req = &leaflabapipb.ListSensorsRequest{}
+	}
+	resp, err := c.api.ListSensors(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list sensors: %w", err)
 	}
 	return resp, nil
 }

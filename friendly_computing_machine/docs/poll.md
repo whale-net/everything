@@ -56,7 +56,6 @@ AND slackmessage.ts <  (SELECT created_at FROM musicpollinstance WHERE id = poll
 ```sql
 -- db/dal/music_poll_dal.py: get_unprocessed_music_poll_instances
 musicpollinstance.next_instance_id IS NOT NULL
-AND NOT EXISTS (musicpollresponse for this instance)
 ```
 
 ## How a scheduled run picks its songs
@@ -270,8 +269,10 @@ wrong conclusion here.
 
 **A genuinely stuck poll is distinguishable because it persists past the successor.** Once the
 successor instance exists, `next_instance_id` is populated and the process job has a real window to
-sweep. At that point, an instance with stored link messages inside its window and no response rows
-for it is the actual fault signal. The open window is not.
+sweep. At that point, an instance whose stored messages are not all accounted for by response rows
+is the actual fault signal — including a window that already has some responses but gained a later
+link. A zero-response closed window with no unaccounted messages is not, by itself, a fault. The
+open window is not a fault either.
 
 Check which case you are in:
 
@@ -284,21 +285,25 @@ SELECT mi.id, mi.created_at, mi.next_instance_id,
  WHERE mi.next_instance_id IS NULL
  ORDER BY mi.created_at DESC;
 
--- Closed but empty? Only THIS is the fault signal: successor exists, messages in the window,
--- and no response rows.
+-- Closed but not fully picked up? Only THIS is the fault signal: successor exists, and the
+-- messages in the window are not all accounted for by response rows. (Messages without music
+-- links produce no response rows, and one message can produce several, so treat a returned
+-- row as a candidate to inspect, not proof on its own.)
 SELECT mi.id,
        mi.created_at                AS window_starts,
        succ.created_at              AS window_ends,
-       count(m.id)                  AS messages_in_window
+       count(DISTINCT m.id)         AS messages_in_window,
+       count(DISTINCT r.id)         AS responses
   FROM fcm.musicpollinstance mi
   JOIN fcm.musicpollinstance succ ON succ.id = mi.next_instance_id
   LEFT JOIN fcm.slackmessage m
          ON m.slack_channel_id = (SELECT slack_channel_id FROM fcm.musicpoll WHERE id = mi.music_poll_id)
         AND m.ts >= mi.created_at
         AND m.ts <  succ.created_at
- WHERE NOT EXISTS (SELECT 1 FROM fcm.musicpollresponse r
-                    WHERE r.music_poll_instance_id = mi.id)
+  LEFT JOIN fcm.musicpollresponse r
+         ON r.music_poll_instance_id = mi.id
  GROUP BY mi.id, mi.created_at, succ.created_at
+HAVING count(DISTINCT m.id) > count(DISTINCT r.id)
  ORDER BY mi.created_at DESC;
 ```
 

@@ -146,7 +146,7 @@ def slack_client(monkeypatch):
         "ts": "123.456",
     }
     monkeypatch.setattr(
-        music_poll_activity, "get_slack_web_client", lambda: client
+        music_poll_activity, "get_slack_web_client", lambda team_id=None: client
     )
     return client
 
@@ -163,6 +163,7 @@ def _seed(engine) -> None:
     with Session(engine) as session:
         channel = SlackChannel(
             slack_id=CHANNEL_SLACK_ID,
+            slack_team_slack_id="T1",
             name="music",
             channel_type="public_channel",
         )

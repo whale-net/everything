@@ -61,12 +61,37 @@ func ReadConsequenceReport(ctx context.Context, reg *RegistryClient, uiBaseURL, 
 	if err != nil {
 		return ConsequenceReport{}, err
 	}
-	return mapConsequenceReport(d, uiBaseURL, id), nil
+	return mapConsequenceReport(d, promotionTargetName(ctx, reg, d.GetPromotion()), uiBaseURL, id), nil
 }
 
-// mapConsequenceReport passes consequence.Summarize's values through unchanged.
-func mapConsequenceReport(d *pb.PromotionDetails, uiBaseURL, id string) ConsequenceReport {
-	r := consequence.Summarize(d)
+// promotionTargetName names the app or chart p promoted, for promotions
+// whose artifact has no repository (charts usually don't). Falls back to
+// the bare id if the lookup fails, so the report still renders.
+func promotionTargetName(ctx context.Context, reg *RegistryClient, p *pb.Promotion) string {
+	if p.GetRepository() != "" || reg.App == nil {
+		return ""
+	}
+	var name string
+	var err error
+	switch {
+	case p.GetChartId() != "":
+		name, err = chartFullName(ctx, reg, p.GetChartId())
+		if err != nil || name == "" {
+			return p.GetChartId()
+		}
+	case p.GetAppId() != "":
+		name, err = appFullName(ctx, reg, p.GetAppId())
+		if err != nil || name == "" {
+			return p.GetAppId()
+		}
+	}
+	return name
+}
+
+// mapConsequenceReport passes consequence.Summarize's values through
+// unchanged; targetName stands in for a blank artifact repository.
+func mapConsequenceReport(d *pb.PromotionDetails, targetName, uiBaseURL, id string) ConsequenceReport {
+	r := consequence.SummarizeAs(d, targetName)
 	promotionID := d.GetPromotion().GetPromotionId()
 	if promotionID == "" {
 		promotionID = id

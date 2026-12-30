@@ -27,4 +27,18 @@ TEST(ParseOffer, RejectsMissingOrBadFields) {
 }
 
 }  // namespace
+TEST(Offer, AcceptsSignedLinkWithEscapedAmpersands) {
+  // Go's JSON encoder writes '&' as \u0026.
+  static char json[900];
+  static char tail[401];
+  static ParsedOffer o;
+  memset(tail, 'a', sizeof(tail) - 1);
+  snprintf(json, sizeof(json),
+           "{\"build\":5,\"sha256\":\"x\",\"size\":9,"
+           "\"url\":\"https://h/k?a=1\\u0026b=%s\"}",
+           tail);
+  ASSERT_TRUE(ParseOffer(json, &o));
+  EXPECT_EQ(strlen(o.url), strlen("https://h/k?a=1&b=") + 400);
+}
+
 }  // namespace firmware::ota

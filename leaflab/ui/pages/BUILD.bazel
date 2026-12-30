@@ -11,6 +11,7 @@ templ_library(
         "//leaflab/ui/components",
         "//libs/go/htmxauth",
         "//libs/go/htmxui",
+        "@org_golang_google_protobuf//types/known/timestamppb",
     ],
 )
 
@@ -28,8 +29,13 @@ go_test(
     srcs = [
         "admin_boards_test.go",
         "board_detail_test.go",
+        "board_release_test.go",
         "boards_test.go",
+        "boards_needs_approval_test.go",
+        "dashboard_test.go",
+        "dashboard_type_picker_test.go",
         "helpers_test.go",
+        "period_figures_test.go",
         "sensor_history_test.go",
     ],
     embed = [":pages"],

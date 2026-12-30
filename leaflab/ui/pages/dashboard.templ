@@ -1,0 +1,248 @@
+package pages
+
+import (
+	"fmt"
+	"net/url"
+
+	"github.com/whale-net/everything/leaflab/ui/components"
+)
+
+// DashboardChart is one (sensor_type, unit) chart card on a dashboard.
+type DashboardChart struct {
+	ID         string
+	Title      string
+	SensorType string
+	Unit       string
+	Data       components.TimeSeriesData
+}
+
+// SilentSensor describes a sensor that belongs to a dashboard's current
+// scope but has no readings in the selected range.
+type SilentSensor struct {
+	SensorID            int64
+	SensorName          string
+	BoardID             int64
+	BoardName           string
+	SensorType          string
+	Unit                string
+	CurrentLocationPath string
+}
+
+// DashboardPageModel carries everything needed to render a location, board,
+// or sensor-type dashboard page.
+type DashboardPageModel struct {
+	Layout        components.LayoutData
+	Title         string
+	Subtitle      string
+	BackHref      string
+	BackLabel     string
+	BasePath      string
+	From          int64
+	To            int64
+	TimeZone      string
+	ActivePreset  string
+	Charts        []DashboardChart
+	SilentSensors []SilentSensor
+	Notices       []string
+	ExtraHeader   templ.Component
+	BaseQuery     url.Values
+	LoadErr       error
+}
+
+func dashboardHasData(charts []DashboardChart) bool {
+	for _, c := range charts {
+		for _, s := range c.Data.Series {
+			if len(s.Points) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func dashboardExtraQuery(q url.Values) string {
+	if len(q) == 0 {
+		return ""
+	}
+	out := url.Values{}
+	for k, vs := range q {
+		if k == "preset" || k == "from" || k == "to" {
+			continue
+		}
+		cp := make([]string, len(vs))
+		copy(cp, vs)
+		out[k] = cp
+	}
+	return out.Encode()
+}
+
+func presetButtonClass(active, preset string) string {
+	if active == preset {
+		return "btn btn-sm btn-primary dashboard-preset-btn"
+	}
+	return "btn btn-sm btn-outline dashboard-preset-btn"
+}
+
+func silentSensorDisplayName(s SilentSensor) string {
+	if s.SensorName != "" {
+		return s.SensorName
+	}
+	if s.SensorID > 0 {
+		return fmt.Sprintf("Sensor %d", s.SensorID)
+	}
+	return "Unnamed sensor"
+}
+
+// DashboardPage renders the shared layout for location, board, and
+// sensor-type dashboards with one synchronized time-range bar, one chart card
+// per (sensor_type, unit), an empty state when no sensors have readings, and
+// a list of silent sensors.
+templ DashboardPage(model DashboardPageModel) {
+	@components.Layout(model.Layout) {
+		<div id="dashboard-root" class="flex flex-col gap-4" data-base-path={ model.BasePath } data-extra-query={ dashboardExtraQuery(model.BaseQuery) } data-timezone={ displayTimeZone(model.TimeZone) }>
+			if model.BackHref != "" {
+				<div>
+					<a href={ templ.URL(model.BackHref) } class="link link-hover text-sm text-base-content/70">&larr; { model.BackLabel }</a>
+				</div>
+			}
+			<div class="flex flex-wrap items-start justify-between gap-3">
+				<div>
+					<h1 class="text-2xl font-bold">{ model.Title }</h1>
+					if model.Subtitle != "" {
+						<p class="text-sm text-base-content/70 mt-1">{ model.Subtitle }</p>
+					}
+				</div>
+				if model.ExtraHeader != nil {
+					<div>
+						@model.ExtraHeader
+					</div>
+				}
+			</div>
+			if model.LoadErr != nil {
+				<div role="alert" class="alert alert-error shadow-md">
+					<span>Failed to load dashboard: { model.LoadErr.Error() }</span>
+				</div>
+			} else {
+				<div class="card bg-base-100 border border-base-300 shadow-sm">
+					<div class="card-body py-3 flex flex-col gap-3">
+						<div class="flex flex-wrap items-end justify-between gap-3">
+							<div class="flex flex-wrap items-center gap-2">
+								<span class="text-sm font-medium text-base-content/70">Range:</span>
+								<button type="button" class={ presetButtonClass(model.ActivePreset, "24h") } data-preset="24h" data-seconds="86400">24h</button>
+								<button type="button" class={ presetButtonClass(model.ActivePreset, "7d") } data-preset="7d" data-seconds="604800">7d</button>
+								<button type="button" class={ presetButtonClass(model.ActivePreset, "30d") } data-preset="30d" data-seconds="2592000">30d</button>
+								<span class="badge badge-outline dashboard-timezone-badge">{ displayTimeZone(model.TimeZone) }</span>
+							</div>
+							<form id="dashboard-range-form" method="get" action={ templ.URL(model.BasePath) } class="flex flex-wrap items-end gap-2">
+								for k, vs := range model.BaseQuery {
+									if k != "preset" && k != "from" && k != "to" {
+										for _, v := range vs {
+											<input type="hidden" name={ k } value={ v }/>
+										}
+									}
+								}
+								<label class="form-control">
+									<span class="label-text text-xs">Start ({ displayTimeZone(model.TimeZone) })</span>
+									<input type="datetime-local" step="1" name="from" class="input input-bordered input-sm dashboard-from-input" value={ formatDateTimeInput(model.From, model.TimeZone) } required/>
+								</label>
+								<label class="form-control">
+									<span class="label-text text-xs">End ({ displayTimeZone(model.TimeZone) })</span>
+									<input type="datetime-local" step="1" name="to" class="input input-bordered input-sm dashboard-to-input" value={ formatDateTimeInput(model.To, model.TimeZone) } required/>
+								</label>
+								<button type="submit" class="btn btn-sm btn-primary">Apply</button>
+							</form>
+						</div>
+					</div>
+				</div>
+				for _, notice := range model.Notices {
+					<div role="status" class="alert alert-info py-2">
+						<span>{ notice }</span>
+					</div>
+				}
+				if dashboardHasData(model.Charts) {
+					<div class="flex flex-col gap-4 dashboard-charts">
+						for _, chart := range model.Charts {
+							<section class="flex flex-col gap-1 dashboard-chart-card" data-sensor-type={ chart.SensorType } data-unit={ chart.Unit }>
+								<div class="flex items-center justify-between px-1">
+									<h2 class="text-lg font-semibold">{ chart.Title }</h2>
+									if chart.Unit != "" {
+										<span class="badge badge-ghost badge-sm">{ chart.Unit }</span>
+									}
+								</div>
+								@components.TimeSeriesChart(chart.ID, chart.Data, model.BasePath)
+							</section>
+						}
+					</div>
+				} else {
+					<div role="status" class="card bg-base-100 border border-base-300 shadow-sm dashboard-empty-state">
+						<div class="card-body py-8 text-center text-base-content/70">
+							<p class="font-medium">No data in this range</p>
+							<p class="text-sm">Try choosing a wider time range.</p>
+						</div>
+					</div>
+				}
+				if len(model.SilentSensors) > 0 {
+					<div class="card bg-base-100 border border-base-300 shadow-sm dashboard-silent-sensors">
+						<div class="card-body py-4">
+							<h2 class="text-base font-semibold">Sensors with no data in this range</h2>
+							<ul class="divide-y divide-base-200 text-sm">
+								for _, s := range model.SilentSensors {
+									<li class="py-2 flex flex-wrap items-center justify-between gap-2">
+										<div class="flex flex-wrap items-center gap-2">
+											<span class="font-medium">{ silentSensorDisplayName(s) }</span>
+											if s.BoardName != "" {
+												<span class="text-base-content/70">{ s.BoardName }</span>
+											}
+											if s.CurrentLocationPath != "" {
+												<span class="text-base-content/60">{ s.CurrentLocationPath }</span>
+											}
+										</div>
+										<div class="flex items-center gap-2">
+											if s.SensorType != "" {
+												<span class="badge badge-ghost badge-sm">{ s.SensorType }</span>
+											}
+											<span class="badge badge-outline badge-sm">No data</span>
+										</div>
+									</li>
+								}
+							</ul>
+						</div>
+					</div>
+				}
+				<script type="text/javascript">
+					(function() {
+						const root = document.getElementById('dashboard-root');
+						if (!root) return;
+						const basePath = root.dataset.basePath || window.location.pathname;
+						const extraQuery = root.dataset.extraQuery || '';
+
+						function navigateWithRange(fromSec, toSec) {
+							const params = new URLSearchParams(extraQuery);
+							params.set('from', String(Math.round(fromSec)));
+							params.set('to', String(Math.round(toSec)));
+							window.location.assign(basePath + '?' + params.toString());
+						}
+
+						root.querySelectorAll('.dashboard-preset-btn').forEach(function(btn) {
+							btn.addEventListener('click', function() {
+								const secs = Number(btn.dataset.seconds || 0);
+								if (!(secs > 0)) return;
+								const to = Math.floor(Date.now() / 1000);
+								navigateWithRange(to - secs, to);
+							});
+						});
+
+						root.addEventListener('rangeselect', function(e) {
+							if (!e.detail) return;
+							const from = Number(e.detail.from);
+							const to = Number(e.detail.to);
+							if (Number.isFinite(from) && Number.isFinite(to) && from < to) {
+								navigateWithRange(from, to);
+							}
+						});
+					})();
+				</script>
+			}
+		</div>
+	}
+}

@@ -28,6 +28,27 @@ cc_library(
     ],
 )
 
+# The ESP32 hooks against fake Arduino headers.
+cc_test(
+    name = "esp32_platform_test",
+    srcs = [
+        "esp32_platform.cc",
+        "esp32_platform.h",
+        "esp32_platform_test.cc",
+        "fakes/PubSubClient.h",
+        "fakes/WiFi.h",
+        "fakes/WiFiClientSecure.h",
+    ],
+    includes = ["fakes"],
+    deps = [
+        ":tls_gate",
+        ":trust_anchors",
+        "@pigweed//pw_log",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
 # IPublisher adapter that forwards to NetworkManager::Publish().
 # Header-only; depends only on network_manager + mqtt_writer (both host-safe).
 cc_library(
@@ -61,7 +82,30 @@ cc_test(
     ],
 )
 
-# Two compiled-in roots (ISRG Root X1 + Root YR); host-safe.
+# Trusted root slots, overridable per build, e.g.
+# --//firmware/network:root_slot_b=//some:test_root.pem
+label_flag(
+    name = "root_slot_a",
+    build_setting_default = "//firmware/network/roots:slot_a.pem",
+)
+
+label_flag(
+    name = "root_slot_b",
+    build_setting_default = "//firmware/network/roots:slot_b.pem",
+)
+
+# Two compiled-in roots, one per slot; host-safe.
+genrule(
+    name = "trust_anchors_gen",
+    srcs = [
+        ":root_slot_a",
+        ":root_slot_b",
+    ],
+    outs = ["trust_anchors.cc"],
+    cmd = "$(location //tools/firmware:root_slots) gen $(location :root_slot_a) $(location :root_slot_b) $@",
+    tools = ["//tools/firmware:root_slots"],
+)
+
 cc_library(
     name = "trust_anchors",
     srcs = ["trust_anchors.cc"],
@@ -103,10 +147,41 @@ cc_test(
     ],
 )
 
+# Production signing key slots, overridable per local build, e.g.
+# --//firmware/network:prod_key_slot_1=//some:test_key.pem
+label_flag(
+    name = "prod_key_slot_0",
+    build_setting_default = "//firmware/network/keys:prod_slot_0.pem",
+)
+
+label_flag(
+    name = "prod_key_slot_1",
+    build_setting_default = "//firmware/network/keys:prod_slot_1.pem",
+)
+
+genrule(
+    name = "signing_keys_gen",
+    srcs = [
+        ":prod_key_slot_0",
+        ":prod_key_slot_1",
+        "//firmware/network/keys:dev.pem",
+    ],
+    outs = ["signing_keys.cc"],
+    cmd = "$(location //tools/firmware:key_slots) gen $(location :prod_key_slot_0) $(location :prod_key_slot_1) $(location //firmware/network/keys:dev.pem) $@",
+    tools = ["//tools/firmware:key_slots"],
+)
+
 cc_library(
     name = "signing_keys",
     srcs = ["signing_keys.cc"],
     hdrs = ["signing_keys.h"],
+)
+
+# Production signing keys for host binaries that verify signed images.
+cc_binary(
+    name = "prod_signing_keys_print",
+    srcs = ["prod_signing_keys_print.cc"],
+    deps = [":signing_keys"],
 )
 
 cc_library(
@@ -131,8 +206,3 @@ cc_binary(
     srcs = ["trust_anchor_marker_print.cc"],
     deps = [":trust_anchor_marker"],
 )
-
-exports_files([
-    "signing_keys.cc",
-    "trust_anchors.cc",
-])

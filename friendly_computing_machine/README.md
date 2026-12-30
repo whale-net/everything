@@ -79,7 +79,7 @@ Manual end-to-end check against a dev Keycloak: open
 [ARCHITECTURE.md](ARCHITECTURE.md) for the full flow.
 
 ## Slash commands
-- `/wai <prompt>` — AI answer grounded in the channel's recent messages.
+- `/wai <prompt>` — AI answer grounded in the channel's recent `/wai` exchanges (genaitext), not in Slack channel messages.
 - `/wpoll` — opens a form to build a Simple Poll-style poll with vote buttons; `/wpoll "Question?" "Option 1" "Option 2" [anonymous] [limit N]` creates one inline. See [docs/poll.md](docs/poll.md).
 
 ## AI agent sessions

@@ -4,8 +4,10 @@
 //   - Power cycle / normal boot: load NVS config → apply → connect.
 //   - MQTT config push: queued in callback, applied from loop() (I2C-safe).
 //   - MQTT "reset" command: soft restart, config preserved.
-//   - MQTT "ota_check" command: immediate token exchange to pick up an offer.
+//   - MQTT "ota_check" command: check for a firmware offer now.
+//   - MQTT "rotate_credential" command: replace the device credential.
 //   - MQTT "factory_reset" command: clear NVS config → restart (blank slate).
+//   - Every 3-4 minutes: the same check, in case the command was missed.
 //   - GPIO 0 (BOOT button, active-low): soft restart.
 //
 // No sensors are compiled in — all sensor instances are factory-created by
@@ -73,7 +75,8 @@ static void DoReset(firmware::FirmwarePublisher::PendingReset reset) {
     esp_restart();
 }
 
-static firmware::ota::Esp32Ota g_ota(FIRMWARE_HARDWARE_TARGET);
+static firmware::ota::Esp32Ota g_ota(FIRMWARE_HARDWARE_TARGET,
+                                    FIRMWARE_BUILD_NUMBER);
 
 void setup() {
     Serial.begin(115200);
@@ -115,12 +118,19 @@ void setup() {
 #endif
 
 void loop() {
-    static auto prev_state = firmware::NetworkManager::State::kIdle;
+    static uint32_t seen_connects = 0;
     static uint32_t last_publish_ms = 0;
 
     if (auto* session = GetDeviceSession()) {
-        // An ota_check nudge fetches a token (and any offer) right away.
-        if (GetPublisher().TakeOtaCheck()) session->RequestImmediateExchange();
+        if (GetPublisher().TakeOtaCheck()) session->RequestOfferCheck();
+        if (GetPublisher().TakeRotateCredential()) {
+            // A rollback could land on firmware that cannot finish a rotation.
+            if (g_ota.pending_verify()) {
+                PW_LOG_WARN("rotate_credential ignored until the new image is confirmed");
+            } else {
+                session->RequestRotation();
+            }
+        }
         bool fresh = session->Poll(millis(), PlatformEpochSec());
         if (fresh) {
             const auto& t = session->token();
@@ -133,7 +143,14 @@ void loop() {
             GetNetwork().Connect();
             g_ota.NoteTokenObtained();
             // A pending new image must settle before it may install another.
-            g_ota.HandleOffer(session->offer_json());
+            g_ota.HandleOffer(session->offer_json(), /*unprompted=*/false);
+        }
+        auto check = session->TakeCheck();
+        if (check != firmware::DeviceSession::Check::kNone &&
+            g_ota.HandleOffer(
+                session->offer_json(),
+                check == firmware::DeviceSession::Check::kPeriodic)) {
+            GetPublisher().PublishFirmwareReport();
         }
     }
     if (PlatformEpochSec() >= firmware::network::kMinValidEpochSec) g_ota.NoteClockSet();
@@ -143,11 +160,13 @@ void loop() {
     if (state == firmware::NetworkManager::State::kReady) g_ota.NoteBrokerConnected();
     g_ota.Tick(millis());
 
+    // A token renewal reconnects within one Poll(), so count sessions rather
+    // than watch for a state change.
     if (state == firmware::NetworkManager::State::kReady &&
-        prev_state != firmware::NetworkManager::State::kReady) {
+        GetNetwork().connect_count() != seen_connects) {
+        seen_connects = GetNetwork().connect_count();
         GetPublisher().OnConnect();
     }
-    prev_state = state;
 
     // Apply queued config and handle reset requests. Safe to do I2C here.
     auto reset = GetPublisher().ProcessPending();

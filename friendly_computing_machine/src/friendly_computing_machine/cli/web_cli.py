@@ -1,6 +1,7 @@
 """CLI subcommand that serves fcm's OIDC identity-link web app with uvicorn."""
 
 import logging
+import os
 
 import typer
 
@@ -13,11 +14,7 @@ from libs.python.cli.params import (
     FcmWebSessionSecret,
 )
 from libs.python.cli.providers.app_env import app_env_params
-from libs.python.cli.providers.postgres import create_postgres_context
 from libs.python.cli.providers.postgres import PostgresUrl
-from friendly_computing_machine.src.friendly_computing_machine.db.util import init_engine
-from friendly_computing_machine.src.friendly_computing_machine.web.app import create_app
-from friendly_computing_machine.src.friendly_computing_machine.web.config import WebConfig
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +45,10 @@ def run(
     import uvicorn
 
     from libs.python.alembic import should_run_migration
+    from libs.python.cli.providers.postgres import create_postgres_context
+    from friendly_computing_machine.src.friendly_computing_machine.db.util import init_engine
+    from friendly_computing_machine.src.friendly_computing_machine.web.app import create_app
+    from friendly_computing_machine.src.friendly_computing_machine.web.config import WebConfig
 
     # the link flow reads/writes the identity tables, so the app needs the
     # process-wide engine the DAL uses.
@@ -70,6 +71,13 @@ def run(
         oidc_client_id=oidc_client_id,
         oidc_client_secret=oidc_client_secret,
         session_secret=web_session_secret,
+        slack_client_id=os.environ.get("SLACK_CLIENT_ID", ""),
+        slack_client_secret=os.environ.get("SLACK_CLIENT_SECRET", ""),
+        slack_oauth_scopes=os.environ.get("SLACK_OAUTH_SCOPES", ""),
+        slack_oauth_redirect_uri=os.environ.get("SLACK_OAUTH_REDIRECT_URI", ""),
+        slack_token_encryption_key=os.environ.get(
+            "FCM_SLACK_TOKEN_ENCRYPTION_KEY", ""
+        ),
     )
     logger.info("starting fcm web identity-link app on port %d", port)
     uvicorn.run(create_app(config), host="0.0.0.0", port=port)

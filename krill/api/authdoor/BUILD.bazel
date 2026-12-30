@@ -8,21 +8,28 @@ go_library(
     deps = [
         "//krill/caller",
         "//krill/mcp/server",
-        "//libs/go/auth",
         "//libs/go/grpcauth",
         "//libs/go/logging",
         "@com_github_modelcontextprotocol_go_sdk//auth",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_trace//:trace",
     ],
 )
 
 go_test(
     name = "authdoor_test",
-    srcs = ["authdoor_test.go"],
+    srcs = [
+        "authdoor_test.go",
+        "door_visibility_test.go",
+    ],
     embed = [":authdoor"],
     deps = [
         "//krill/mcp/server",
-        "//libs/go/auth",
         "//libs/go/grpcauth",
+        "//libs/go/logging",
         "@com_github_stretchr_testify//require",
+        "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",
+        "@io_opentelemetry_go_otel_sdk//trace",
+        "@io_opentelemetry_go_otel_sdk//trace/tracetest",
     ],
 )

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"testing"
 	"time"
@@ -12,20 +14,31 @@ import (
 )
 
 type fakeEnv struct {
-	now      time.Time
-	calls    []string
-	offer    Offer
-	statuses []Status
-	i        int
-	nudgeErr error
+	now       time.Time
+	calls     []string
+	offer     Offer
+	uploaded  []byte
+	statuses  []Status
+	i         int
+	uploadErr error
 }
 
 func (f *fakeEnv) steps() Steps {
 	return Steps{
-		BuildAndSign: func(context.Context, int64) ([]byte, error) { f.calls = append(f.calls, "build"); return []byte("img"), nil },
-		Upload:       func(context.Context, string, []byte) error { f.calls = append(f.calls, "upload"); return nil },
-		QueueOffer:   func(_ context.Context, o Offer) error { f.calls = append(f.calls, "queue"); f.offer = o; return nil },
-		Nudge:        func(context.Context) error { f.calls = append(f.calls, "nudge"); return f.nudgeErr },
+		BuildAndSign: func(context.Context, int64) ([]byte, error) {
+			f.calls = append(f.calls, "build")
+			return append(make([]byte, envelopeHeaderSize), "img"...), nil
+		},
+		RequestUpload: func(_ context.Context, build, size int64) (string, error) {
+			f.calls = append(f.calls, "request-upload")
+			return "https://example.invalid/put?sig=x", nil
+		},
+		PutImage: func(_ context.Context, _ string, img []byte) error {
+			f.calls = append(f.calls, "put")
+			f.uploaded = img
+			return f.uploadErr
+		},
+		QueueOffer: func(_ context.Context, o Offer) error { f.calls = append(f.calls, "queue"); f.offer = o; return nil },
 		Status: func(context.Context) (Status, error) {
 			s := f.statuses[min(f.i, len(f.statuses)-1)]
 			f.i++
@@ -37,7 +50,7 @@ func (f *fakeEnv) steps() Steps {
 }
 
 func opts(buf *bytes.Buffer) Options {
-	return Options{DeviceID: "leaflab-aa", Build: 7, PollInterval: time.Second, Timeout: time.Minute, Out: buf}
+	return Options{DeviceID: "leaflab-aa", Build: 7, GitCommit: "abc123-dirty", PollInterval: time.Second, Timeout: time.Minute, Out: buf}
 }
 
 func TestRunAppliedAfterStaleReports(t *testing.T) {
@@ -48,9 +61,14 @@ func TestRunAppliedAfterStaleReports(t *testing.T) {
 	}}
 	var buf bytes.Buffer
 	require.NoError(t, Run(context.Background(), f.steps(), opts(&buf)))
-	assert.Equal(t, []string{"build", "upload", "queue", "nudge"}, f.calls)
-	assert.Equal(t, "leaflab/firmware/dev/leaflab-aa/7.ota", f.offer.Location)
+	assert.Equal(t, []string{"build", "request-upload", "put", "queue"}, f.calls)
+	assert.Len(t, f.uploaded, envelopeHeaderSize+3, "the whole signed file is uploaded")
 	assert.Len(t, f.offer.SHA256, 64)
+	// Size and digest describe the firmware, without the signed header.
+	assert.EqualValues(t, 3, f.offer.Size)
+	sum := sha256.Sum256([]byte("img"))
+	assert.Equal(t, hex.EncodeToString(sum[:]), f.offer.SHA256)
+	assert.Equal(t, "abc123-dirty", f.offer.GitCommit)
 	assert.Contains(t, buf.String(), "running build: 7")
 	assert.Contains(t, buf.String(), "update result: applied")
 }
@@ -73,14 +91,12 @@ func TestRunTimesOut(t *testing.T) {
 	assert.Contains(t, err.Error(), "timed out")
 }
 
-func TestRunStopsOnNudgeError(t *testing.T) {
-	f := &fakeEnv{now: time.Unix(1, 0), nudgeErr: errors.New("amqp down")}
+func TestRunStopsOnUploadError(t *testing.T) {
+	f := &fakeEnv{now: time.Unix(1, 0), uploadErr: errors.New("connection reset")}
 	var buf bytes.Buffer
-	assert.Error(t, Run(context.Background(), f.steps(), opts(&buf)))
-}
-
-func TestNudgeRoutingKey(t *testing.T) {
-	assert.Equal(t, "leaflab.leaflab-aa.command", NudgeRoutingKey("leaflab-aa"))
+	err := Run(context.Background(), f.steps(), opts(&buf))
+	require.Error(t, err)
+	assert.NotContains(t, f.calls, "queue")
 }
 
 func TestOutcomeRequiresApplied(t *testing.T) {
@@ -95,4 +111,19 @@ func TestOutcomeRequiresApplied(t *testing.T) {
 	done, ok = Outcome(Status{Reported: true, RunningBuild: 6, Result: "applied", ReportedAt: at}, 7, t0)
 	assert.False(t, done)
 	assert.False(t, ok)
+}
+
+func TestResolveEnvironment_DevDefaultsToTLSAPIWithToken(t *testing.T) {
+	env, err := resolveEnvironment("dev")
+	require.NoError(t, err)
+	assert.Equal(t, "dev-api.leaflab.whalenet.dev:443", env.apiHost)
+	assert.Equal(t, "oidc", env.authMode)
+
+	local, err := resolveEnvironment("local")
+	require.NoError(t, err)
+	assert.Equal(t, "localhost:50051", local.apiHost)
+	assert.Equal(t, "none", local.authMode)
+
+	_, err = resolveEnvironment("prod")
+	assert.Error(t, err)
 }

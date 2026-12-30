@@ -146,4 +146,26 @@ func TestActivities_ResolveAgentDefinition_MaxTurnsOverrideIsEffectiveTurnCap(t 
 	assert.Equal(t, 10, stored.MaxTurns, "the stored definition is never mutated by an override")
 }
 
+// A session pinned to a definition whose model was since retired still
+// resolves that model for its next turn.
+func TestActivities_ResolveAgentDefinition_RetiredModel_StillResolves(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newTestStore(t)
+	sess := newTestSessionRow(t, ctx, store)
+
+	md := &session.ModelDefinition{Name: "later-retired", Model: "model-r"}
+	require.NoError(t, store.ModelDefinitions().Create(ctx, md))
+	def := &session.AgentDefinition{AgentID: "retired-model-agent", ModelDefinitionID: &md.ID, MaxTurns: 4, MaxCostUSD: 1}
+	require.NoError(t, store.AgentDefinitions().Create(ctx, def))
+	require.NoError(t, store.AgentDefinitions().AssignToSession(ctx, sess.SessionID, def.ID))
+	_, err := store.AgentDefinitions().Retire(ctx, def.AgentID)
+	require.NoError(t, err)
+	_, err = store.ModelDefinitions().Retire(ctx, md.ID)
+	require.NoError(t, err)
+
+	res, err := (&Activities{Store: store}).ResolveAgentDefinition(ctx, sess.SessionID)
+	require.NoError(t, err)
+	assert.Equal(t, "model-r", res.Model)
+}
+
 func strPtrW(s string) *string { return &s }

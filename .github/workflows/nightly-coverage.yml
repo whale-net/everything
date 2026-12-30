@@ -1,0 +1,160 @@
+name: Nightly Coverage
+
+on:
+  schedule:
+    # 07:00 UTC = 2:00 AM EST (3:00 AM EDT)
+    - cron: '0 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: nightly-coverage
+  cancel-in-progress: false
+
+jobs:
+  check-activity:
+    name: Check for New Commits
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 50
+
+    - name: Decide whether coverage needs to run
+      id: check
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        set -euo pipefail
+
+        if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+          echo "Manual dispatch — running coverage."
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        HEAD_SHA=$(git rev-parse HEAD)
+        LAST_SUCCESS_SHA=$(gh run list \
+          --workflow nightly-coverage.yml \
+          --branch main \
+          --status success \
+          --limit 1 \
+          --json headSha \
+          --jq '.[0].headSha // ""' || true)
+
+        if [ -n "$LAST_SUCCESS_SHA" ]; then
+          if [ "$HEAD_SHA" = "$LAST_SUCCESS_SHA" ]; then
+            echo "No new commits on main since last successful coverage run ($LAST_SUCCESS_SHA); skipping."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "New commits on main since last successful run ($LAST_SUCCESS_SHA -> $HEAD_SHA); running coverage."
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        # First run (no prior successful run): fall back to commits in last 24h.
+        RECENT=$(git log --since="24 hours ago" --oneline -n 1)
+        if [ -n "$RECENT" ]; then
+          echo "Found commit in last 24h ($RECENT); running coverage."
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "No commits in last 24h and no prior run; skipping."
+          echo "should_run=false" >> "$GITHUB_OUTPUT"
+        fi
+
+  coverage-unit:
+    name: Coverage (Unit Tests)
+    runs-on: ubuntu-latest
+    needs: [check-activity]
+    if: needs.check-activity.outputs.should_run == 'true'
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+
+    - name: Setup Build Environment
+      uses: ./.github/actions/setup-build-env
+      with:
+        cache-suffix: 'ci'
+        bazel-remote-cache-url: ${{ secrets.BAZEL_REMOTE_CACHE_URL || vars.BAZEL_REMOTE_CACHE_URL }}
+        bazel-remote-cache-user: ${{ secrets.BAZEL_REMOTE_CACHE_USER || vars.BAZEL_REMOTE_CACHE_USER }}
+        bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD || vars.BAZEL_REMOTE_CACHE_PASSWORD }}
+        bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
+
+    - name: Collect unit test coverage
+      run: |
+        set -euo pipefail
+        bazel coverage --config=ci //...
+        bazel shutdown
+
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v5
+      if: always()
+      with:
+        token: ${{ secrets.CODECOV_TOKEN }}
+        files: bazel-out/_coverage/_coverage_report.dat
+        fail_ci_if_error: false
+        flags: unittests
+
+  coverage-database:
+    name: Coverage (Database Integration)
+    runs-on: ubuntu-latest
+    needs: [check-activity]
+    if: needs.check-activity.outputs.should_run == 'true'
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+
+    - name: Setup Build Environment
+      uses: ./.github/actions/setup-build-env
+      with:
+        cache-suffix: 'ci'
+        setup-docker: 'true'
+        bazel-remote-cache-url: ${{ secrets.BAZEL_REMOTE_CACHE_URL || vars.BAZEL_REMOTE_CACHE_URL }}
+        bazel-remote-cache-user: ${{ secrets.BAZEL_REMOTE_CACHE_USER || vars.BAZEL_REMOTE_CACHE_USER }}
+        bazel-remote-cache-password: ${{ secrets.BAZEL_REMOTE_CACHE_PASSWORD || vars.BAZEL_REMOTE_CACHE_PASSWORD }}
+        bazel-remote-downloader-url: ${{ secrets.BAZEL_REMOTE_DOWNLOADER_URL || vars.BAZEL_REMOTE_DOWNLOADER_URL }}
+
+    - name: Collect database integration test coverage
+      run: |
+        set -euo pipefail
+
+        mapfile -t DIRS < <(grep -rl --include=BUILD.bazel '//libs/go/dbtest' libs/ tools/ manmanv2/ audience_score_system/ krill/ whagent_net/ leaflab/ | sed 's|/BUILD.bazel$||' | sort -u)
+        PKGS=""
+        for d in "${DIRS[@]}"; do
+          PKGS="${PKGS:+$PKGS + }//${d}:all"
+        done
+        TARGETS=$(bazel query --config=ci "(tests($PKGS) intersect rdeps($PKGS, //libs/go/dbtest:dbtest)) union //libs/go/s3:s3_integration_test union //libs/go/rmq:retry_integration_test" | tr '\n' ' ')
+
+        if [ -z "${TARGETS// /}" ]; then
+          echo "::error::No container-backed integration test targets found."
+          exit 1
+        fi
+
+        docker pull postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea &
+        docker pull cgr.dev/chainguard/minio:latest@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 &
+        docker pull timescale/timescaledb:latest-pg16 &
+        wait
+
+        bazel coverage --config=ci $TARGETS
+        bazel shutdown
+
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v5
+      if: always()
+      with:
+        token: ${{ secrets.CODECOV_TOKEN }}
+        files: bazel-out/_coverage/_coverage_report.dat
+        fail_ci_if_error: false
+        flags: integration

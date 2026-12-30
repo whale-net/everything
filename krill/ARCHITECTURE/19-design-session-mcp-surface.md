@@ -15,12 +15,14 @@ until this task, every tool `krill/mcp` registered anywhere was
 `list_product_design_sessions` (read) — are registered on their
 own `*mcp.Server`, mounted at
 `krill/mcp/server`'s `designMountPath` (`/mcp/design`), never at
-`specMountPath`. `mcp/main.go` builds two independent `*mcp.Server`/
-`Registry` pairs (`specSrv`/`specReg` and `designSrv`/`designReg`) precisely
+`specMountPath`. `mcp/main.go` builds an independent `*mcp.Server`/
+`Registry` pair per mount, each filled by its own bundle in `mcp/tools`, precisely
 because registering a tool is a per-`*mcp.Server` operation
 (`mcp.AddTool`) — the only way to guarantee a write tool can never end up
 reachable from `/mcp/spec` is to never register it on the `*mcp.Server`
-that backs that mount. Both front doors (auth/human, whagent-net/agent)
+that backs that mount. (The filtered `/mcp` endpoint is separate and does
+offer these tools: see
+[`38-filtered-mcp-endpoint.md`](38-filtered-mcp-endpoint.md).) Both front doors (auth/human, whagent-net/agent)
 apply identically to both mounts: `server.NewHTTPHandler`/
 `NewDualAuthHTTPHandler` now each take both `*mcp.Server`s and mount them
 under their own `newMux`-built mux, so the two caller-auth entry points can

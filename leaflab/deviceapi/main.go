@@ -50,6 +50,7 @@ func run() int {
 		Issuer:           getEnv("TOKEN_ISSUER", "leaflab-device-api"),
 		ResourceServerID: getEnv("MQTT_RESOURCE_SERVER_ID", "rabbitmq"),
 		Vhost:            getEnv("MQTT_VHOST", "*"),
+		LoginVhost:       getEnv("MQTT_LOGIN_VHOST", ""),
 	}
 
 	urlSigner, err := newURLSigner(ctx)
@@ -89,15 +90,24 @@ func getEnv(key, def string) string {
 }
 
 // newSigner picks OpenBao transit when OPENBAO_ADDR is set, else an
-// in-process dev signer (keys regenerate on restart).
+// in-process dev signer (keys regenerate on restart). OPENBAO_K8S_ROLE selects
+// Kubernetes auth over the static OPENBAO_TOKEN.
 func newSigner() (Signer, error) {
 	if addr := os.Getenv("OPENBAO_ADDR"); addr != "" {
-		return &TransitSigner{
+		signer := &TransitSigner{
 			Addr:  addr,
 			Token: os.Getenv("OPENBAO_TOKEN"),
 			Mount: getEnv("OPENBAO_TRANSIT_MOUNT", "transit"),
 			Key:   getEnv("OPENBAO_TRANSIT_KEY", "leaflab-mqtt-jwt"),
-		}, nil
+		}
+		if role := os.Getenv("OPENBAO_K8S_ROLE"); role != "" {
+			signer.Login = &KubernetesLogin{
+				Role:      role,
+				Mount:     getEnv("OPENBAO_K8S_MOUNT", "kubernetes"),
+				TokenPath: getEnv("OPENBAO_K8S_TOKEN_PATH", serviceAccountTokenPath),
+			}
+		}
+		return signer, nil
 	}
 	logging.Get("main").Warn("OPENBAO_ADDR unset: using in-process dev signer")
 	return NewLocalSigner()

@@ -24,7 +24,7 @@ itself, for the topic you need.
 | [`architecture/09-promotability.md`](architecture/09-promotability.md) | What makes an artifact legal to promote |
 | [`architecture/10-chart-image-lockfile.md`](architecture/10-chart-image-lockfile.md) | Compose-time vs. publish-time digest pinning |
 | [`architecture/11-list-artifact-pins-issue-609.md`](architecture/11-list-artifact-pins-issue-609.md) | `ResolveArtifact`'s reverse walk — which charts pin a given image; deliberately unpaginated |
-| [`architecture/12-writeback-outbox-temporal.md`](architecture/12-writeback-outbox-temporal.md) | How a promotion reaches the gitops repo (stub today) |
+| [`architecture/12-writeback-outbox-temporal.md`](architecture/12-writeback-outbox-temporal.md) | How a promotion reaches the gitops repo, and how its ArgoCD sync observation survives a worker restart (heartbeats, graceful shutdown, sync sweep) |
 | [`architecture/13-authorization.md`](architecture/13-authorization.md) | The role model and where environment scoping actually comes from |
 | [`architecture/14-idempotency.md`](architecture/14-idempotency.md) | Key scoping, including the cross-method replay bug fixed in #575/#576 |
 | [`architecture/15-triage-missing-archived.md`](architecture/15-triage-missing-archived.md) | What each app/chart status means and how it transitions |

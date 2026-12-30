@@ -35,6 +35,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/enrol", s.handleEnrol)
 	mux.HandleFunc("POST /v1/token", s.handleToken)
+	mux.HandleFunc("POST /v1/credential/replace", s.handleReplaceCredential)
 	mux.HandleFunc("GET /.well-known/jwks.json", s.handleJWKS)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	return otelhttp.NewHandler(mux, "leaflab-device-api",
@@ -84,7 +85,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "internal error"})
 		return
 	}
-	resp := TokenResponse{Username: req.DeviceID, ClientID: req.DeviceID, Password: tok, ExpiresAt: exp.Unix()}
+	resp := TokenResponse{Username: s.cfg.mqttUsername(req.DeviceID), ClientID: req.DeviceID, Password: tok, ExpiresAt: exp.Unix()}
 	offer, err := s.offerFor(r.Context(), req.DeviceID)
 	if err != nil {
 		// The error never carries the location or signed URL.
@@ -94,6 +95,29 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	}
 	resp.Offer = offer
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// handleReplaceCredential stores a pending replacement for the board's current
+// credential; the first token exchange using it promotes it.
+func (s *Server) handleReplaceCredential(w http.ResponseWriter, r *http.Request) {
+	var req ReplaceCredentialRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.DeviceID == "" || req.Credential == "" ||
+		req.NewCredential == "" || req.NewCredential == req.Credential {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid request"})
+		return
+	}
+	err := s.store.RegisterReplacement(r.Context(), req.DeviceID, req.Credential, req.NewCredential)
+	switch {
+	case errors.Is(err, ErrRefused):
+		writeJSON(w, http.StatusUnauthorized, ErrorResponse{Error: "credential refused"})
+	case err != nil:
+		// The error text never carries request secrets.
+		logging.Get("replace").Error("register replacement failed", "error", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "internal error"})
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 // offerFor returns the device's queued offer with a short-lived URL, or nil.

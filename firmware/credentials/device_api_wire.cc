@@ -119,6 +119,16 @@ size_t BuildTokenBody(char* out, size_t cap, const char* device_id,
   return (n > 0 && static_cast<size_t>(n) < cap) ? static_cast<size_t>(n) : 0;
 }
 
+size_t BuildReplaceBody(char* out, size_t cap, const char* device_id,
+                        const char* credential, const char* new_credential) {
+  if (!Plain(device_id) || !Plain(credential) || !Plain(new_credential)) return 0;
+  int n = snprintf(out, cap,
+                   "{\"device_id\":\"%s\",\"credential\":\"%s\","
+                   "\"new_credential\":\"%s\"}",
+                   device_id, credential, new_credential);
+  return (n > 0 && static_cast<size_t>(n) < cap) ? static_cast<size_t>(n) : 0;
+}
+
 bool ParseTokenResponse(const char* json, size_t len, TokenResponse* out) {
   *out = TokenResponse();
   if (!GetString(json, len, "username", out->username, sizeof(out->username)) ||
@@ -142,10 +152,12 @@ bool ParseTokenResponse(const char* json, size_t len, TokenResponse* out) {
   out->expires_at = v;
   Span offer;
   if (FindKey(json, len, "offer", &offer) && offer.p[0] == '{') {
-    if (offer.n >= sizeof(out->offer)) return false;
-    memcpy(out->offer, offer.p, offer.n);
-    out->offer[offer.n] = '\0';
-    out->has_offer = true;
+    // An oversized offer is dropped; it must not cost the board its login.
+    if (offer.n < sizeof(out->offer)) {
+      memcpy(out->offer, offer.p, offer.n);
+      out->offer[offer.n] = '\0';
+      out->has_offer = true;
+    }
   }
   return true;
 }

@@ -4,8 +4,8 @@
 // krill/api/handlers/abandon.go's HTTP surface for the same capability
 // (LB7), via the same handlers.AbandonResponse/handlers.ToAbandonResponse
 // shapes this package's other write tools reuse. Registered from
-// RegisterAbandonAll (below) onto the design mount (../main.go's
-// designReg), same as milestone_status.go's and recut.go's tools:
+// RegisterAbandonAll (below) onto the design surface
+// (RegisterDesignSurface), same as milestone_status.go's and recut.go's tools:
 // abandon_milestone attributes the LB4 subject pair from a resolved
 // krill session (krillSessionInput, requireKrillSession -- design.go),
 // never from a caller-supplied field. Registered for both

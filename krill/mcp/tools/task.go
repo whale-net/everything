@@ -8,10 +8,7 @@
 // dependency edges" in this milestone -- the Agent's role starts at
 // claim (a later M4 task), not creation.
 //
-// RegisterCreateTask is wired from ../main.go onto the same
-// design-scoped *mcp.Server the milestone-authoring tools mount on (see
-// ../server/server.go's doc comment) -- never a third work-axis-only
-// mount.
+// RegisterCreateTask belongs to the work surface (RegisterWorkAll).
 package tools
 
 import (

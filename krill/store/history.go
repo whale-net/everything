@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // HistoryStore is FR11: as-of reads and version lists over Requirement and
@@ -46,7 +45,7 @@ type HistoryStore interface {
 	ListLoadBearingDecisionVersions(ctx context.Context, id uuid.UUID) ([]LoadBearingDecision, error)
 }
 
-type historyStore struct{ pool *pgxpool.Pool }
+type historyStore struct{ pool database }
 
 var _ HistoryStore = historyStore{}
 

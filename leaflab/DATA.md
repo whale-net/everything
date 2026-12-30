@@ -50,6 +50,15 @@ erDiagram
         timestamptz valid_to
     }
 
+    sensor_measure_history {
+        bigserial   history_id PK
+        bigint      sensor_id FK
+        bigint      sensor_type_id FK
+        varchar     unit
+        timestamptz valid_from
+        timestamptz valid_to
+    }
+
     region {
         bigserial   region_id PK
         bigint      parent_region_id FK
@@ -65,6 +74,7 @@ erDiagram
         bigint      parent_region_id FK
         timestamptz valid_from
         timestamptz valid_to
+        boolean     inferred
     }
 
     sensor_region_history {
@@ -121,6 +131,7 @@ erDiagram
         text        preferred_username
         text        email
         text        display_name
+        text        time_zone
         timestamptz created_at
         timestamptz last_seen_at
     }
@@ -166,6 +177,7 @@ erDiagram
         bigserial   device_credential_id PK
         bigint      board_id FK
         text        credential_hash
+        text        pending_hash "replacement awaiting first use"
         timestamptz valid_from
         timestamptz valid_to
     }
@@ -204,6 +216,7 @@ erDiagram
     region           |o--o{ region               : "parent of"
     sensor           ||--o{ sensor_name_history   : "name history"
     sensor           ||--o{ sensor_hw_history    : "wiring history"
+    sensor           ||--o{ sensor_measure_history : "unit and type history"
     sensor           ||--o{ sensor_region_history: "location history"
     region           ||--o{ sensor_region_history: "hosts"
     sensor           ||--o{ sensor_reading       : "produces"
@@ -258,6 +271,10 @@ terminate on a row, never on a missing one. `board.region_id` (nullable
 mirror column) plus `board_region_history` records which region a board sits
 in; both are bookkeeping only and never affect reading attribution (FR10) --
 readings snapshot `sensor.region_id`, never the board's.
+
+`leaflab_user.time_zone` (migration 024) stores an optional IANA time zone
+name per user (`NULL` means unset / UTC). There is no deployment-wide time
+zone setting or environment variable.
 
 `leaflab_user_role` (FR10, migration 016) is leaflab-local role storage --
 it is never read from OIDC `realm_access.roles`. It is SCD2-shaped like
@@ -330,6 +347,19 @@ guarding against in practice.
 
 ---
 
+## Desired Sensor State and Retirement
+
+Migration 031. What the owner wants is stored apart from what the board last
+accepted (`device_config`).
+
+| Table / column | Meaning |
+|---|---|
+| `sensor_desired_change` | One SCD2 row per owner change to one field (`name`, `wiring`, `enabled`, `poll_interval`, or `add` for a sensor not yet reported). The open row is the wanted value; a rejection other than `stale_version` closes it. |
+| `sensor_retirement_history` | SCD2; a sensor is retired while it has an open row. |
+| `sensor.holds_name` | `FALSE` once a sensor is displaced from its name. Name uniqueness per board applies only to holders. |
+
+---
+
 ## Sensor Identity Through Time
 
 `sensor` is a stable anchor — its `sensor_id` never changes even when the
@@ -385,22 +415,29 @@ ack carrying any region value leaves placement history untouched. A
 placement change therefore takes effect for subsequent readings with no
 device round trip — see Reading Write Path below.
 
-**API composes the full desired sensor list (FR8).** Before the `publish`
-step above, `leaflab-api`'s `PushDeviceConfig` (`leaflab/api/server.go`) is
-not a pass-through of the caller's request. It reads the board's current
-`sensor` inventory (`ListSensorInventoryForBoard`) and its last accepted
-config (`GetLatestAcceptedConfig`), then merges them with the caller's
-requested overrides via `ComposeDesiredSensors`
-(`leaflab/api/configcompose.go`) — inventory lowest precedence, last
-accepted config next, caller overrides highest, matched by hardware
-identity `(mux_path, i2c_address)` rather than name. The published
-`DeviceConfig` always carries every sensor the board is known to have,
-whether or not the caller named it, so a push that renames or reconfigures
-one sensor never removes or resets the board's other sensors (LB3).
-`ComposeDesiredSensors` is a pure function with no DB/transport
-dependencies precisely so `leaflab-processor`'s FR9 corrective push (a
-later milestone item) can reuse it and produce an identical desired list
-for the same DB state.
+**One composer builds every outbound config.** `leaflab-api`'s
+`PushDeviceConfig` and `leaflab-processor`'s automatic sends both use
+`configcompose.Compose`. It starts from the `sensor` inventory and the last
+accepted config, applies the owner's open changes (`sensor_desired_change`,
+one row per field, so a later rename never discards a waiting rewire) and
+leaves out retired sensors. It never emits two sensors with one name or two
+claiming the same hardware for the same measurement: the one delivering
+readings is kept, then the one with the newest waiting change. A push records
+only the fields that differ from what would be sent without it, and is refused
+(`FailedPrecondition`) if one of them cannot be carried.
+
+`configcompose.Holds` is the one rule for whether a sensor holds its name,
+position and capacity: delivering readings (judged as of when the board was
+last heard) or with a change waiting. A stored row alone holds nothing.
+
+An accepted ack stamps the changes the version carried. A rejection closes
+them, except `stale_version`, which rejects a version number, not a change.
+
+`device_config.version` is allocated by `desiredstate.InsertConfig` for both
+services: the database clock in Unix milliseconds, so it clears whatever an
+earlier database or environment left in the board's flash. A `stale_version`
+answer makes the processor re-issue the wanted config, a bounded number of
+times (`MQTT.md` "Config versions").
 
 ---
 
@@ -489,6 +526,7 @@ SCD2 tables in this schema:
 | `sensor_name_history` | Sensor logical name |
 | `sensor_region_history` | Sensor region assignment |
 | `sensor_hw_history` | Sensor I2C address + mux path |
+| `sensor_measure_history` | Sensor unit + sensor type (`sensor.unit`, `sensor.sensor_type_id`); maintained by trigger on `sensor` |
 | `board_owner_history` | Board ownership (`leaflab_user_id`) |
 | `leaflab_user_role` | leaflab-local role grants (e.g. `'admin'`) -- not OIDC-derived |
 | `region_parent_history` | Region hierarchy position (`parent_region_id`; `NULL` = top-level) |
@@ -523,7 +561,7 @@ Nine plain views (prefixed `v_`) expose the schema to downstream consumers (Graf
 
 ### Temporal accuracy
 
-- **Region** is historically accurate: `sensor_reading.region_id` is snapshotted at insert, so the views join the snapshot — not the sensor's current region — and the region path (ancestor chain) is resolved by walking `region_parent_history` filtered to `valid_from <= recorded_at AND (valid_to IS NULL OR valid_to > recorded_at)` at each step. Re-parenting a region never changes the roll-up of readings recorded before the re-parent. Readings recorded before `region_parent_history` existed (migration 017's backfill) resolve to their snapshot region alone, without ancestors.
+- **Region** is historically accurate: `sensor_reading.region_id` is snapshotted at insert, so the views join the snapshot — not the sensor's current region — and the region path (ancestor chain) is resolved by walking `region_parent_history` filtered to `valid_from <= recorded_at AND (valid_to IS NULL OR valid_to > recorded_at)` at each step. Re-parenting a region never changes the roll-up of readings recorded before the re-parent. For pre-migration-017 nested regions, migration 023 inserts closed rows with `inferred = true` from `GREATEST(child.created_at, parent.created_at)` to the original backfill's `valid_from`, so `v_sensor_reading_enriched` walks those inferred parents automatically; regions without a covering row still resolve to their snapshot region alone.
 - **Config version** is historically accurate: `sensor_reading.config_version` is stamped at insert from the in-memory cache.
 - **Sensor name** is the *current* name from `sensor_name_history WHERE valid_to IS NULL`. For dashboards showing live or recent data this is almost always correct; for strict point-in-time name lookups query `sensor_name_history` directly.
 - **Plant** is resolved at query time: plants active in the reading's snapshot region at `recorded_at`.

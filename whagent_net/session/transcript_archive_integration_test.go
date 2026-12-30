@@ -20,6 +20,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
@@ -87,8 +89,19 @@ func startArchiveMinIO(ctx context.Context, t *testing.T) *s3.Client {
 		o.BaseEndpoint = aws.String(endpoint)
 		o.UsePathStyle = true
 	})
-	_, err = raw.CreateBucket(ctx, &awss3.CreateBucketInput{Bucket: aws.String(archiveTestBucket)})
-	require.NoError(t, err, "create test bucket")
+	// /minio/health/live passes before MinIO can serve requests (503 "Server
+	// not initialized yet"), so bucket creation doubles as the readiness check.
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		_, err = raw.CreateBucket(ctx, &awss3.CreateBucketInput{Bucket: aws.String(archiveTestBucket)})
+		// An earlier attempt may have created it despite returning an error.
+		var owned *s3types.BucketAlreadyOwnedByYou
+		if err == nil || errors.As(err, &owned) {
+			break
+		}
+		require.True(t, time.Now().Before(deadline), "create test bucket: %v", err)
+		time.Sleep(500 * time.Millisecond)
+	}
 
 	client, err := s3.NewClient(ctx, s3.Config{
 		Bucket:    archiveTestBucket,

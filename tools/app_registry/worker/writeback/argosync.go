@@ -15,6 +15,7 @@ package writeback
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -39,7 +40,27 @@ const (
 	pollArgoSyncMaxAttempts  = 60
 	pollArgoSyncInterval     = 15 * time.Second
 	pollArgoSyncStartToClose = 17 * time.Minute
+	// pollArgoSyncHeartbeatTimeout lets Temporal notice a poll whose worker
+	// died (e.g. the promotion redeployed the worker itself) within a minute
+	// and retry it on another worker, instead of waiting out StartToClose.
+	pollArgoSyncHeartbeatTimeout = time.Minute
 )
+
+// errWorkerStopping is PollArgoSyncStatus's retryable error when its worker
+// shuts down mid-poll, so Temporal reschedules the poll on another worker.
+var errWorkerStopping = errors.New("worker shutting down mid-poll")
+
+// pollArgoSyncActivityOptions is the activity options both workflows run
+// PollArgoSyncStatus under.
+func pollArgoSyncActivityOptions() workflow.ActivityOptions {
+	return workflow.ActivityOptions{
+		StartToCloseTimeout: pollArgoSyncStartToClose,
+		HeartbeatTimeout:    pollArgoSyncHeartbeatTimeout,
+		RetryPolicy: &temporal.RetryPolicy{
+			MaximumAttempts: 3,
+		},
+	}
+}
 
 // ArgoSyncInput carries everything TriggerArgoRefresh/PollArgoSyncStatus
 // need to call ArgoCD's Application API and persist the observation,
@@ -238,27 +259,12 @@ func (a *ArgoSyncActivities) PollArgoSyncStatus(ctx context.Context, in ArgoSync
 	for attempt := 1; attempt <= pollArgoSyncMaxAttempts; attempt++ {
 		activity.RecordHeartbeat(ctx, fmt.Sprintf("attempt %d/%d", attempt, pollArgoSyncMaxAttempts))
 
-		st, err := a.Client.GetApplicationStatus(ctx, in.Domain, in.ApplicationName)
+		obs, err := a.observe(ctx, in)
 		if err != nil {
 			return ArgoSyncResult{}, fmt.Errorf("poll argo sync status for promotion %s (attempt %d/%d): %w", in.PromotionID, attempt, pollArgoSyncMaxAttempts, err)
 		}
-		obs := ArgoSyncResult{
-			SyncStatus:        st.SyncStatus,
-			HealthStatus:      st.HealthStatus,
-			OperationPhase:    st.OperationPhase,
-			SyncRevision:      strings.Join(st.SyncRevisions, ","),
-			OperationRevision: strings.Join(st.OperationRevisions, ","),
-		}
 		if attempt == 1 || obs != last {
-			if _, err := a.recordSyncEvent(ctx, repository.PromotionSyncEvent{
-				PromotionID:       in.PromotionID,
-				Source:            pollSource,
-				SyncStatus:        obs.SyncStatus,
-				HealthStatus:      obs.HealthStatus,
-				OperationPhase:    obs.OperationPhase,
-				SyncRevision:      obs.SyncRevision,
-				OperationRevision: obs.OperationRevision,
-			}); err != nil {
+			if _, err := a.recordObservation(ctx, in.PromotionID, pollSource, obs); err != nil {
 				return ArgoSyncResult{}, fmt.Errorf("poll argo sync status for promotion %s (attempt %d/%d): %w", in.PromotionID, attempt, pollArgoSyncMaxAttempts, err)
 			}
 		}
@@ -278,6 +284,10 @@ func (a *ArgoSyncActivities) PollArgoSyncStatus(ctx context.Context, in ArgoSync
 		select {
 		case <-ctx.Done():
 			return ArgoSyncResult{}, ctx.Err()
+		case <-activity.GetWorkerStopChannel(ctx):
+			workerLog.Warn("worker stopping mid-poll; returning a retryable error so another worker resumes it",
+				"promotion_id", in.PromotionID, "attempt", attempt)
+			return ArgoSyncResult{}, errWorkerStopping
 		case <-time.After(interval):
 		}
 	}
@@ -289,6 +299,34 @@ func (a *ArgoSyncActivities) PollArgoSyncStatus(ctx context.Context, in ArgoSync
 		"promotion_id", in.PromotionID, "attempts", pollArgoSyncMaxAttempts, "sync_status", last.SyncStatus, "health_status", last.HealthStatus,
 		"sync_revision", last.SyncRevision, "expected_revision", in.ExpectedRevision)
 	return last, nil
+}
+
+// observe reads in.ApplicationName's current sync/health state from ArgoCD.
+func (a *ArgoSyncActivities) observe(ctx context.Context, in ArgoSyncInput) (ArgoSyncResult, error) {
+	st, err := a.Client.GetApplicationStatus(ctx, in.Domain, in.ApplicationName)
+	if err != nil {
+		return ArgoSyncResult{}, err
+	}
+	return ArgoSyncResult{
+		SyncStatus:        st.SyncStatus,
+		HealthStatus:      st.HealthStatus,
+		OperationPhase:    st.OperationPhase,
+		SyncRevision:      strings.Join(st.SyncRevisions, ","),
+		OperationRevision: strings.Join(st.OperationRevisions, ","),
+	}, nil
+}
+
+// recordObservation persists obs as one promotion_sync_event row.
+func (a *ArgoSyncActivities) recordObservation(ctx context.Context, promotionID, source string, obs ArgoSyncResult) (*repository.PromotionSyncEvent, error) {
+	return a.recordSyncEvent(ctx, repository.PromotionSyncEvent{
+		PromotionID:       promotionID,
+		Source:            source,
+		SyncStatus:        obs.SyncStatus,
+		HealthStatus:      obs.HealthStatus,
+		OperationPhase:    obs.OperationPhase,
+		SyncRevision:      obs.SyncRevision,
+		OperationRevision: obs.OperationRevision,
+	})
 }
 
 // isTerminalArgoSyncState reports whether obs is one PollArgoSyncStatus
@@ -389,13 +427,7 @@ func RetryArgoSyncWorkflow(ctx workflow.Context, in ArgoSyncInput) (ArgoSyncResu
 	// gets its own workflow.ActivityOptions with a much longer
 	// StartToCloseTimeout than the 30s ao above -- same values
 	// WritebackWorkflow uses for the identical activity (workflow.go).
-	pollAO := workflow.ActivityOptions{
-		StartToCloseTimeout: pollArgoSyncStartToClose,
-		RetryPolicy: &temporal.RetryPolicy{
-			MaximumAttempts: 3,
-		},
-	}
-	pollCtx := workflow.WithActivityOptions(ctx, pollAO)
+	pollCtx := workflow.WithActivityOptions(ctx, pollArgoSyncActivityOptions())
 	var result ArgoSyncResult
 	if err := workflow.ExecuteActivity(pollCtx, ActivityPollArgoSyncStatus, in).Get(pollCtx, &result); err != nil {
 		return ArgoSyncResult{}, err

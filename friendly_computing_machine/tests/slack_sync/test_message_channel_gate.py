@@ -76,7 +76,12 @@ def test_message_in_music_poll_channel_is_stored(slack_db, poll_channel):
 def test_gate_follows_the_store_not_a_hardcoded_list(slack_db):
     """A channel id no code mentions becomes gated the moment a poll row names
     it -- that is the whole content of "the gate is DB-driven"."""
-    row = SlackChannel(slack_id="C_INVENTED", name="invented", channel_type="public")
+    row = SlackChannel(
+        slack_id="C_INVENTED",
+        slack_team_slack_id="T1",
+        name="invented",
+        channel_type="public",
+    )
     slack_db.add(row)
     slack_db.commit()
     slack_db.refresh(row)
@@ -117,7 +122,12 @@ def test_poll_channel_set_is_cached_for_one_minute(slack_db):
     cached = get_bot_config()
     assert get_bot_config() is cached
 
-    row = SlackChannel(slack_id="C_LATE", name="late", channel_type="public")
+    row = SlackChannel(
+        slack_id="C_LATE",
+        slack_team_slack_id="T1",
+        name="late",
+        channel_type="public",
+    )
     slack_db.add(row)
     slack_db.commit()
     slack_db.refresh(row)

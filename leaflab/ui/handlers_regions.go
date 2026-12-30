@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/ui/components"
 	"github.com/whale-net/everything/leaflab/ui/pages"
 	"github.com/whale-net/everything/libs/go/htmxauth"
@@ -68,6 +69,8 @@ func (app *App) handleRegions(w http.ResponseWriter, r *http.Request) {
 		pages.FlattenRegions(resp.GetRegions()),
 		r.URL.Query().Get("error"),
 		err,
+		nil,
+		nil,
 	)); renderErr != nil {
 		app.log().Error("failed to render regions page", "err", renderErr)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
@@ -121,6 +124,17 @@ func (app *App) handleRegionDetail(w http.ResponseWriter, r *http.Request) {
 		app.log().Warn("GetRegionTree (forest for pickers) failed", "err", forestErr)
 	}
 
+	var figures *leaflabapipb.QueryReadingsResponse
+	var figuresErr error
+	if err == nil {
+		figures, figuresErr = app.fetchPeriodFigures(r.Context(), &leaflabapipb.ReadingFilter{
+			RegionIds: []int64{regionID},
+		})
+		if figuresErr != nil {
+			app.log().Warn("QueryReadings (region 7-day figures) failed", "region_id", regionID, "err", figuresErr)
+		}
+	}
+
 	layoutData := components.LayoutData{
 		Title: "Region Detail",
 		User:  user,
@@ -132,6 +146,8 @@ func (app *App) handleRegionDetail(w http.ResponseWriter, r *http.Request) {
 		pages.FlattenRegions(forest.GetRegions()),
 		r.URL.Query().Get("error"),
 		err,
+		figures,
+		figuresErr,
 	)); renderErr != nil {
 		app.log().Error("failed to render region detail page", "region_id", regionID, "err", renderErr)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)

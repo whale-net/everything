@@ -30,7 +30,7 @@ func TestGetCallerAccess_CanPromoteMatchesPromote(t *testing.T) {
 	for _, e := range []struct {
 		key  string
 		rank int32
-	}{{"dev", 0}, {"stage", 10}, {"prod", 20}} {
+	}{{"dev", 0}, {"qa", 5}, {"stage", 10}, {"prod", 20}} {
 		req := upsertReq(e.key)
 		req.Rank = e.rank
 		if _, err := envSrv.UpsertEnvironment(authedCtx(), req); err != nil {
@@ -45,10 +45,17 @@ func TestGetCallerAccess_CanPromoteMatchesPromote(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetCallerAccess: %v", err)
 		}
-		if len(resp.Environments) != 3 {
+		if len(resp.Environments) != 4 {
 			t.Fatalf("environments = %v", resp.Environments)
 		}
+		held := map[string]bool{}
+		for _, r := range resp.Roles {
+			held[r] = true
+		}
 		for _, e := range resp.Environments {
+			if e.CanPromote && !held[auth.PromoterRole(e.EnvironmentKey)] {
+				t.Errorf("%s: can_promote true but roles %v omit %s", e.EnvironmentKey, resp.Roles, auth.PromoterRole(e.EnvironmentKey))
+			}
 			if got := promoteAllowed(ctx, promoSrv, e.EnvironmentKey); got != e.CanPromote {
 				t.Errorf("%s: can_promote = %v but Promote allowed = %v", e.EnvironmentKey, e.CanPromote, got)
 			}
@@ -61,7 +68,8 @@ func TestGetCallerAccess_CanPromoteMatchesPromote(t *testing.T) {
 		"promoter-dev":  {auth.RolePromoterDev},
 		"promoter-prod": {auth.RolePromoterProd},
 		"every role":    auth.AllRoles(),
-		"foreign roles": {"admin", "app-registry-promoter-qa"},
+		"promoter-qa":   {auth.PromoterRole("qa")},
+		"foreign roles": {"admin", "app-registry-promoter-nope"},
 	} {
 		t.Run(name, func(t *testing.T) { check(t, ctxWithRoles(roles...)) })
 	}

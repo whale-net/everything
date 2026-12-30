@@ -28,8 +28,8 @@ Read by every app. These are the ones to set first.
 | Variable | Required | Read by | Purpose |
 |---|---|---|---|
 | `POSTGRES_URL` | yes | all apps | SQLAlchemy/psycopg2 database URL, e.g. `postgresql+psycopg2://user:pass@host:5432/fcm`. FCM's tables live in the `fcm` schema; Alembic's version table lives in `public`. |
-| `SLACK_BOT_TOKEN` | yes (not `web`, not `migration`) | `bot`, `taskpool`, `worker` | Slack bot OAuth token (`xoxb-…`) used for every Web API call and for the Socket Mode connection. |
-| `SLACK_APP_TOKEN` | yes for Socket Mode | `bot` | Slack app-level token (`xapp-…`), used only to open the Socket Mode connection. The task pool and worker post over the Web API and do not need it, so the CLI treats it as optional. |
+| `SLACK_BOT_TOKEN` | legacy fallback (NFR1) | `bot`, `taskpool`, `worker` | Single-workspace Slack bot OAuth token (`xoxb-…`). Used as a fallback (with a `WARNING` log) only when no `slackinstallation` row exists for a `team_id`; never overrides an inactive (`active=False`) installation row. |
+| `SLACK_APP_TOKEN` | yes for Socket Mode | `bot` | Slack app-level token (`xapp-…`), used to open the Socket Mode connection. Socket Mode is the shipping multi-workspace transport in M12 (no HTTP Events receiver routes exist in `web`). The task pool and worker post over the Web API and do not need it. |
 | `TEMPORAL_HOST` | yes (not `web`, not `migration`) | `bot`, `taskpool`, `worker` | Temporal frontend address, `host:port`, e.g. `localhost:7233`. |
 | `GOOGLE_API_KEY` | yes (not `web`, not `migration`) | `bot`, `taskpool`, `worker` | Google AI Studio key backing the `/wai` and `@mention` answer generation. |
 | `APP_ENV` | optional | all apps | Deployment environment name; defaults to `dev`. Part of the Temporal namespace/queue naming, so a mismatch between apps puts them on different queues. Set it to the same value everywhere. |
@@ -111,6 +111,20 @@ Scheduled shitposts run as the FCM service subject with no `on_behalf_of`; whage
 | `FCM_SHITPOSTER_WEIGHT_WINDOW_DAYS` | no | Trailing window, in days, over which posts with and without a source's lore are compared to adapt its weight (default `30`). Only days with both kinds of post count. Must be a positive integer; otherwise the default is used with a warning. |
 | `FCM_SHITPOSTER_WEIGHT_MIN_POSTS` | no | Posts each group (with / without the source's lore) needs before that source's weight moves (default `10`); below it the weight is unchanged. Must be a positive integer; otherwise the default is used with a warning. |
 | `FCM_WEB_PORT` | no | Port the app listens on (default `8000`). |
+
+### Slack multi-workspace OAuth install (`web run`)
+
+Optional on `web run` when serving `GET /slack/install` and
+`GET /slack/oauth_redirect`. Tokens are encrypted at rest with Fernet before
+being written to Postgres and are never logged.
+
+| Variable | Required | Read by | Purpose |
+|---|---|---|---|
+| `SLACK_CLIENT_ID` | for Slack OAuth | `web` | Slack app OAuth client ID used on `/slack/install` and `/slack/oauth_redirect`. |
+| `SLACK_CLIENT_SECRET` | for Slack OAuth | `web` | Slack app OAuth client secret used when exchanging `code` via `oauth.v2.access`. Never logged. |
+| `SLACK_OAUTH_SCOPES` | for Slack OAuth | `web` | Comma-separated bot OAuth scopes requested during `/slack/install` (e.g. `chat:write,commands`). |
+| `SLACK_OAUTH_REDIRECT_URI` | no | `web` | Explicit redirect URI registered in the Slack app config. Defaults to `${FCM_WEB_PUBLIC_URL}/slack/oauth_redirect` when unset. |
+| `FCM_SLACK_TOKEN_ENCRYPTION_KEY` | for Slack OAuth / multi-workspace | `web`, `bot`, `taskpool`, `worker` | Base64-encoded Fernet key used to encrypt bot tokens on OAuth install (`web`) and decrypt them when resolving per-workspace clients/authorization (`bot`, `taskpool`, `worker`). Never logged. |
 
 Required Keycloak client config (provisioned through normal release/human steps, not by this repo):
 - Type: **Confidential**, standard flow enabled.

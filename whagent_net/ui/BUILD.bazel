@@ -233,6 +233,7 @@ go_test(
         "//libs/go/grpcauth/grantindex",
         "//libs/go/htmxauth",
         "//libs/go/auth",
+        "//libs/go/auth/authtest",
         "//libs/go/migrate",
         "//whagent_net/delegatedgrant",
         "//whagent_net/mcpidentity",

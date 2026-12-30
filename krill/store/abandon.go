@@ -58,7 +58,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // AbandonStore covers the abandon verb (issue #2688, FR6) -- composing
@@ -99,7 +98,7 @@ type AbandonStore interface {
 }
 
 // abandonStore is the pgx-backed AbandonStore implementation.
-type abandonStore struct{ pool *pgxpool.Pool }
+type abandonStore struct{ pool database }
 
 var _ AbandonStore = abandonStore{}
 

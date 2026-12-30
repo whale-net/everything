@@ -3,7 +3,8 @@ package rmq
 import "errors"
 
 // PermanentError represents an error that should not be retried
-// Messages causing permanent errors should be NACKed without requeue
+// The consumer retries such a message only RetryPolicy.MaxPermanentAttempts
+// times, then dead-letters it.
 type PermanentError struct {
 	Err error
 }

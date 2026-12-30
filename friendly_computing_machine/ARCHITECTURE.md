@@ -18,16 +18,23 @@ prompted with a one-time link (see below) instead of being given a session.
 
 | Component | Entry point | Role |
 |---|---|---|
-| Bot (Socket Mode) | `bot run-slack-socket-app` | Slack event handling; queues work, posts replies. |
+| Bot (Socket Mode) | `bot run-slack-socket-app` | Slack event handling over Socket Mode (`SLACK_APP_TOKEN`) with per-workspace Bolt `authorize` backed by Postgres; queues work, posts replies. |
 | Task pool | `bot run-taskpool` | Background execution for bot tasks. |
 | Workflow worker | `workflow run` | Temporal worker that runs the long-running workflows and calls whagent-net. |
-| Identity-link web | `web run` | FastAPI app that performs the browser OIDC login and writes the Slack→Keycloak mapping. |
+| Identity-link & OAuth web | `web run` | FastAPI app that performs browser OIDC login (Slack→Keycloak mapping) and Slack OAuth install routes (`GET /slack/install`, `GET /slack/oauth_redirect`). |
 | Migration job | `migration run` | Applies Alembic migrations. |
 
 The workflow worker also hosts the Shitposter brain job runner
 (`ShitposterBrainJobWorkflow`): one job per persona at a time, enforced by a
 `running` row per persona, with skipped runs recorded. See
 [docs/shitposter_brain_jobs.md](docs/shitposter_brain_jobs.md).
+
+### `/wai` context path
+
+`/wai` grounds its answer in the channel's recent `/wai` exchanges, not in Slack channel
+messages. The context is `get_genai_texts_by_slack_channel` (`db/dal/genai_dal.py:43`,
+`limit=10`, `created_at DESC`) over `fcm.genaitext` rows — prior `/wai` prompts and answers,
+not `fcm.slackmessage`. The lookup is unpartitioned by user and has no turn boundary.
 
 ### Identity-link web app (`web`)
 
@@ -79,6 +86,18 @@ slash command or out-of-band instruction. A prompt issuance logs at INFO with th
 (never the token). If `FCM_WEB_PUBLIC_URL` is unset the mention is still blocked and an ERROR is logged.
 Multi-participant attribution inside an already-linked thread is out of scope.
 
+## Multi-workspace Slack transport & auth
+
+One FCM deployment can be installed into multiple Slack workspaces using a single distributable Slack app.
+
+- **Transport (Socket Mode default):** `bot run-slack-socket-app` keeps `SocketModeHandler` (`SLACK_APP_TOKEN`) as the shipping multi-workspace transport in M12. `web` does **not** expose HTTP Events API receiver routes (`POST /slack/events`).
+- **HTTP Events receiver interface boundary:** `bot/app.py`'s `get_slack_app()` configures the Bolt `App` with `authorize=authorize_workspace` instead of a static single-workspace `WebClient`. Event and command handlers receive their workspace-scoped `client` from Bolt (or call `get_slack_web_client(team_id)`), keeping all handlers, DAL queries, and background workers transport-agnostic. Adding an HTTP Events receiver later only requires mounting a Bolt HTTP adapter (e.g., `SlackRequestHandler(get_slack_app())`) with signing-secret verification in front of `get_slack_app()` — no changes to handlers or the installation store are required.
+- **Authorization & fallback:** `authorize_workspace` and `get_slack_web_client(team_id)` read `slackinstallation` rows encrypted with `FCM_SLACK_TOKEN_ENCRYPTION_KEY`:
+  - Active row (`active=True`): decrypts `bot_token_enc` in memory.
+  - Inactive row (`active=False`): rejects authorization / returns `None` without env fallback.
+  - Missing row: falls back to `SLACK_BOT_TOKEN` (legacy single-workspace NFR1 compatibility) with a `WARNING` log.
+- **Uninstall & revocation:** `bot/handlers/events.py` subscribes to `app_uninstalled` and `tokens_revoked`. Both deactivate the workspace's `slackinstallation` row (`active=False`) and call `evict_slack_web_client(team_id)` so background jobs stop calling revoked tokens immediately. `tokens_revoked` ignores user-only (`oauth`) revocations when no bot token is listed.
+
 ## Shitposter persona memory
 
 The shitposter's learned memory is FCM data keyed by persona id (`models/shitposter_memory.py`,
@@ -96,6 +115,11 @@ in one transaction, and every write must name a cause.
 - **whagent-net** — `@mention`-triggered AI sessions. The bot queues a turn, the workflow worker calls
   whagent-net's `api` over gRPC with a service-account Keycloak token, and the reply is posted back to
   the Slack thread. See [docs/whagent_integration.md](docs/whagent_integration.md).
+- **Shitposter** — fixed-persona posts in admin-opted-in channels, gated by the workspace kill
+  switch and per-channel opt-in (both uncached SCD2 reads): a per-channel Temporal schedule
+  (4–12h), `/shitpost` summons, and thread riffs, generated via whagent-net with guardrails
+  re-checked before posting. Control plane, capture (live + daily backfill), commands, and the
+  out-of-band kill path are in [docs/shitposter.md](docs/shitposter.md).
 - **ManMan** — none. The manman V1 integration (server-control actions, the server-select
   shortcut, the `/test` debug command, the `subscribe` release app, and the RabbitMQ `subscribe`
   relay) was removed; see [docs/deploy_recovery.md](docs/deploy_recovery.md) for what the removal

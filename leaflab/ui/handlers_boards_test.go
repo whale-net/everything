@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -22,8 +23,7 @@ import (
 // value and override only the method(s) a given handler test exercises).
 // handleBoards only ever calls ListBoardsWithState; handleBoardDetail
 // (#1503) only ever calls GetBoardDetail; handleSensorHistory/
-// handleSensorHistoryData (#1504, handlers_sensors_test.go) only ever call
-// GetSensorReadingHistory.
+// handleSensorHistoryData only ever call QueryReadings.
 type fakeLeafLabAPIClient struct {
 	leaflabapipb.LeafLabAPIClient
 
@@ -33,8 +33,9 @@ type fakeLeafLabAPIClient struct {
 	boardDetailResp *leaflabapipb.GetBoardDetailResponse
 	boardDetailErr  error
 
-	historyResp *leaflabapipb.GetSensorReadingHistoryResponse
-	historyErr  error
+	queryReadingsResp *leaflabapipb.QueryReadingsResponse
+	queryReadingsErr  error
+	queryReadingsReqs []*leaflabapipb.QueryReadingsRequest
 
 	renameBoardResp *leaflabapipb.RenameBoardResponse
 	renameBoardErr  error
@@ -90,6 +91,20 @@ type fakeLeafLabAPIClient struct {
 	setBoardRegionResp *leaflabapipb.SetBoardRegionResponse
 	setBoardRegionErr  error
 	setBoardRegionReqs []*leaflabapipb.SetBoardRegionRequest
+
+	// -- M8b-12: user settings fixtures --
+	userSettingsResp *leaflabapipb.GetUserSettingsResponse
+	userSettingsErr  error
+	setTimeZoneResp  *leaflabapipb.SetUserTimeZoneResponse
+	setTimeZoneErr   error
+	setTimeZoneReqs  []*leaflabapipb.SetUserTimeZoneRequest
+
+	// -- M9-8: sensor-type dashboard fixtures --
+	listSensorTypesResp *leaflabapipb.ListSensorTypesResponse
+	listSensorTypesErr  error
+	listSensorsResp     *leaflabapipb.ListSensorsResponse
+	listSensorsErr      error
+	listSensorsReqs     []*leaflabapipb.ListSensorsRequest
 }
 
 func (f *fakeLeafLabAPIClient) ListBoardsWithState(ctx context.Context, in *leaflabapipb.ListBoardsWithStateRequest, opts ...grpc.CallOption) (*leaflabapipb.ListBoardsWithStateResponse, error) {
@@ -106,11 +121,36 @@ func (f *fakeLeafLabAPIClient) GetBoardDetail(ctx context.Context, in *leaflabap
 	return f.boardDetailResp, nil
 }
 
-func (f *fakeLeafLabAPIClient) GetSensorReadingHistory(ctx context.Context, in *leaflabapipb.GetSensorReadingHistoryRequest, opts ...grpc.CallOption) (*leaflabapipb.GetSensorReadingHistoryResponse, error) {
-	if f.historyErr != nil {
-		return nil, f.historyErr
+func (f *fakeLeafLabAPIClient) ListSensorTypes(ctx context.Context, in *leaflabapipb.ListSensorTypesRequest, opts ...grpc.CallOption) (*leaflabapipb.ListSensorTypesResponse, error) {
+	if f.listSensorTypesErr != nil {
+		return nil, f.listSensorTypesErr
 	}
-	return f.historyResp, nil
+	if f.listSensorTypesResp != nil {
+		return f.listSensorTypesResp, nil
+	}
+	return &leaflabapipb.ListSensorTypesResponse{}, nil
+}
+
+func (f *fakeLeafLabAPIClient) ListSensors(ctx context.Context, in *leaflabapipb.ListSensorsRequest, opts ...grpc.CallOption) (*leaflabapipb.ListSensorsResponse, error) {
+	f.listSensorsReqs = append(f.listSensorsReqs, in)
+	if f.listSensorsErr != nil {
+		return nil, f.listSensorsErr
+	}
+	if f.listSensorsResp != nil {
+		return f.listSensorsResp, nil
+	}
+	return &leaflabapipb.ListSensorsResponse{}, nil
+}
+
+func (f *fakeLeafLabAPIClient) QueryReadings(ctx context.Context, in *leaflabapipb.QueryReadingsRequest, opts ...grpc.CallOption) (*leaflabapipb.QueryReadingsResponse, error) {
+	f.queryReadingsReqs = append(f.queryReadingsReqs, in)
+	if f.queryReadingsErr != nil {
+		return nil, f.queryReadingsErr
+	}
+	if f.queryReadingsResp != nil {
+		return f.queryReadingsResp, nil
+	}
+	return &leaflabapipb.QueryReadingsResponse{}, nil
 }
 
 func (f *fakeLeafLabAPIClient) RenameBoard(ctx context.Context, in *leaflabapipb.RenameBoardRequest, opts ...grpc.CallOption) (*leaflabapipb.RenameBoardResponse, error) {
@@ -242,6 +282,29 @@ func (f *fakeLeafLabAPIClient) SetBoardRegion(ctx context.Context, in *leaflabap
 	return &leaflabapipb.SetBoardRegionResponse{}, nil
 }
 
+// -- M8b-12: user settings fakes -----------------------------------------
+
+func (f *fakeLeafLabAPIClient) GetUserSettings(ctx context.Context, in *leaflabapipb.GetUserSettingsRequest, opts ...grpc.CallOption) (*leaflabapipb.GetUserSettingsResponse, error) {
+	if f.userSettingsErr != nil {
+		return nil, f.userSettingsErr
+	}
+	if f.userSettingsResp != nil {
+		return f.userSettingsResp, nil
+	}
+	return &leaflabapipb.GetUserSettingsResponse{}, nil
+}
+
+func (f *fakeLeafLabAPIClient) SetUserTimeZone(ctx context.Context, in *leaflabapipb.SetUserTimeZoneRequest, opts ...grpc.CallOption) (*leaflabapipb.SetUserTimeZoneResponse, error) {
+	f.setTimeZoneReqs = append(f.setTimeZoneReqs, in)
+	if f.setTimeZoneErr != nil {
+		return nil, f.setTimeZoneErr
+	}
+	if f.setTimeZoneResp != nil {
+		return f.setTimeZoneResp, nil
+	}
+	return &leaflabapipb.SetUserTimeZoneResponse{TimeZone: in.GetTimeZone()}, nil
+}
+
 // TestHandleBoards_RendersBoardsFromAPI covers the happy path: handleBoards
 // calls ListBoardsWithState via app.api (no SQL) and renders what it
 // returns, including the full-length device_id (FR4/FR5's UI half).
@@ -282,7 +345,7 @@ func TestHandleBoards_Unauthenticated_RedirectsToLogin(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want %d (redirect)", rec.Code, http.StatusSeeOther)
 	}
-	if got, want := rec.Header().Get("Location"), "/auth/login?next=/boards"; got != want {
+	if got, want := rec.Header().Get("Location"), "/auth/login?next=%2Fboards"; got != want {
 		t.Errorf("Location = %q, want %q", got, want)
 	}
 }
@@ -304,7 +367,7 @@ func TestHandleBoards_Unauthenticated_HXRequest_SetsHXRedirectHeader(t *testing.
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
 	}
-	if got, want := rec.Header().Get("HX-Redirect"), "/auth/login?next=/boards"; got != want {
+	if got, want := rec.Header().Get("HX-Redirect"), "/auth/login?next=%2Fboards"; got != want {
 		t.Errorf("HX-Redirect = %q, want %q", got, want)
 	}
 }
@@ -336,6 +399,12 @@ func TestHandleBoards_GenericError_RendersErrorState(t *testing.T) {
 func newBoardDetailRequest(boardID string) *http.Request {
 	req := httptest.NewRequest(http.MethodGet, "/boards/"+boardID, nil)
 	req.SetPathValue("board_id", boardID)
+	return req
+}
+
+func newBoardTabRequest(boardID, tab string) *http.Request {
+	req := newBoardDetailRequest(boardID)
+	req.URL.RawQuery = "tab=" + tab
 	return req
 }
 
@@ -435,7 +504,7 @@ func TestHandleBoardDetail_Unauthenticated_RedirectsToLogin(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want %d (redirect)", rec.Code, http.StatusSeeOther)
 	}
-	if got, want := rec.Header().Get("Location"), "/auth/login?next=/boards/7"; got != want {
+	if got, want := rec.Header().Get("Location"), "/auth/login?next=%2Fboards%2F7"; got != want {
 		t.Errorf("Location = %q, want %q", got, want)
 	}
 }
@@ -668,7 +737,7 @@ func TestHandleBoardDetail_RendersSensorRegionsAndRecordedRegion(t *testing.T) {
 	app := &App{api: &LeafLabClient{api: fake}}
 
 	rec := httptest.NewRecorder()
-	app.handleBoardDetail(rec, newBoardDetailRequest("7"))
+	app.handleBoardDetail(rec, newBoardTabRequest("7", "edit"))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /boards/7 status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
@@ -830,7 +899,7 @@ func TestHandlePlaceSensor_NonHXRequest_RedirectsToBoardDetail(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want %d (redirect)", rec.Code, http.StatusSeeOther)
 	}
-	if got, want := rec.Header().Get("Location"), "/boards/7"; got != want {
+	if got, want := rec.Header().Get("Location"), "/boards/7?tab=edit"; got != want {
 		t.Errorf("Location = %q, want %q", got, want)
 	}
 }
@@ -1084,7 +1153,7 @@ func TestHandleSetBoardRegion_NoJS_Success_RedirectsWithNudgeParam(t *testing.T)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want %d (redirect)", rec.Code, http.StatusSeeOther)
 	}
-	if got, want := rec.Header().Get("Location"), "/boards/7?region_nudge=1"; got != want {
+	if got, want := rec.Header().Get("Location"), "/boards/7?tab=edit&region_nudge=1"; got != want {
 		t.Errorf("Location = %q, want %q", got, want)
 	}
 }
@@ -1198,5 +1267,75 @@ func TestHandleSetBoardRegion_NeverMovesSensors(t *testing.T) {
 				t.Errorf("PlaceSensor called %d time(s) during SetBoardRegion handling, want 0 -- changing a board's recorded region must never move sensors", len(fake.placedSensorReqs))
 			}
 		})
+	}
+}
+
+func TestHandleBoardDetail_QueriesSevenDayFigures(t *testing.T) {
+	fake := &fakeLeafLabAPIClient{
+		boardDetailResp: &leaflabapipb.GetBoardDetailResponse{
+			BoardId:  7,
+			DeviceId: "leaflab-ccdba79f5fac",
+			Sensors: []*leaflabapipb.SensorDetail{
+				{SensorId: 1, SensorName: "Soil Moisture", ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_REPORTING},
+			},
+		},
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	rec := httptest.NewRecorder()
+	app.handleBoardDetail(rec, newBoardDetailRequest("7"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if len(fake.queryReadingsReqs) != 1 {
+		t.Fatalf("QueryReadings calls = %d, want 1", len(fake.queryReadingsReqs))
+	}
+	qr := fake.queryReadingsReqs[0]
+	if got := qr.GetFilter().GetBoardIds(); len(got) != 1 || got[0] != 7 {
+		t.Errorf("BoardIds = %v, want [7]", got)
+	}
+	if len(qr.GetFilter().GetRegionIds()) != 0 {
+		t.Errorf("RegionIds = %v, want empty", qr.GetFilter().GetRegionIds())
+	}
+	if qr.GetGrouping() != leaflabapipb.Grouping_GROUPING_PER_SENSOR {
+		t.Errorf("Grouping = %v, want GROUPING_PER_SENSOR", qr.GetGrouping())
+	}
+	if !qr.GetWholePeriod() {
+		t.Errorf("WholePeriod = false, want true")
+	}
+	if got := qr.GetTo().AsTime().Sub(qr.GetFrom().AsTime()); got != 7*24*time.Hour {
+		t.Errorf("range = %v, want 7 days", got)
+	}
+	if !strings.Contains(rec.Body.String(), "Last 7 days") {
+		t.Errorf("expected Last 7 days section on board detail page")
+	}
+}
+
+func TestHandleBoardDetail_FiguresErrorDoesNotBreakPage(t *testing.T) {
+	fake := &fakeLeafLabAPIClient{
+		boardDetailResp: &leaflabapipb.GetBoardDetailResponse{
+			BoardId:  7,
+			DeviceId: "leaflab-ccdba79f5fac",
+			Sensors: []*leaflabapipb.SensorDetail{
+				{SensorId: 1, SensorName: "Soil Moisture", ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_REPORTING},
+			},
+		},
+		queryReadingsErr: status.Error(codes.Internal, "figures unavailable"),
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	rec := httptest.NewRecorder()
+	app.handleBoardDetail(rec, newBoardDetailRequest("7"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Failed to load 7-day figures") {
+		t.Errorf("expected inline figures error, got %s", body)
+	}
+	if !strings.Contains(body, "Soil Moisture") {
+		t.Errorf("expected sensors table to still render when figures fail, got %s", body)
 	}
 }

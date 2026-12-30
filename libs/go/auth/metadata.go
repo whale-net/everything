@@ -134,11 +134,11 @@ type authServerMetadata struct {
 }
 
 // authServerMetadata builds this Provider's RFC 8414 metadata document.
-// Per the Implementation section of #1641: ResponseTypesSupported: ["code"],
-// GrantTypesSupported: ["authorization_code"],
-// CodeChallengeMethodsSupported: ["S256"] (S256 only — "plain" must never
-// be advertised or accepted), TokenEndpointAuthMethodsSupported: ["none"]
-// (public PKCE clients; this package issues no client secret).
+// ResponseTypesSupported: ["code"], CodeChallengeMethodsSupported: ["S256"]
+// (S256 only — "plain" must never be advertised or accepted),
+// TokenEndpointAuthMethodsSupported: ["none"] (public PKCE clients; this
+// package issues no client secret). GrantTypesSupported lists refresh_token
+// only when renewable sign-ins are on.
 func (p *Provider) authServerMetadataDoc() authServerMetadata {
 	return authServerMetadata{
 		Issuer:                            p.cfg.Issuer,
@@ -147,10 +147,19 @@ func (p *Provider) authServerMetadataDoc() authServerMetadata {
 		RegistrationEndpoint:              p.cfg.Issuer + registerPath,
 		ScopesSupported:                   p.cfg.ScopesSupported,
 		ResponseTypesSupported:            []string{"code"},
-		GrantTypesSupported:               []string{"authorization_code"},
+		GrantTypesSupported:               p.grantTypesSupported(),
 		TokenEndpointAuthMethodsSupported: []string{"none"},
 		CodeChallengeMethodsSupported:     []string{"S256"},
 	}
+}
+
+// grantTypesSupported is the token endpoint's grant types: refresh_token is
+// listed only when ResourceBinding.SignIns makes sign-ins renewable.
+func (p *Provider) grantTypesSupported() []string {
+	if p.renewable() {
+		return []string{"authorization_code", "refresh_token"}
+	}
+	return []string{"authorization_code"}
 }
 
 // authServerMetadataHandler serves this Provider's RFC 8414

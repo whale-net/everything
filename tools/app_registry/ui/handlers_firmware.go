@@ -6,11 +6,13 @@ import (
 
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
+	"github.com/whale-net/everything/tools/app_registry/ui/matrix"
 	"github.com/whale-net/everything/tools/app_registry/ui/pages"
 	"github.com/whale-net/everything/tools/app_registry/ui/viewdata"
 )
 
-// handleFirmware lists every recorded build for the chosen app. Read-only:
+// handleFirmware lists every recorded build for the chosen firmware app; the
+// app picker offers only apps with app_type "firmware". Read-only:
 // promotion lives on /deployments, so no promote action is offered here.
 func (app *App) handleFirmware(w http.ResponseWriter, r *http.Request) {
 	user := htmxauth.GetUser(r.Context())
@@ -24,6 +26,9 @@ func (app *App) handleFirmware(w http.ResponseWriter, r *http.Request) {
 	}
 	owners := make([]string, 0, len(appsResp.GetApps()))
 	for _, a := range appsResp.GetApps() {
+		if !matrix.IsFirmwareApp(a) {
+			continue
+		}
 		owners = append(owners, a.GetDomain()+"/"+a.GetName())
 	}
 

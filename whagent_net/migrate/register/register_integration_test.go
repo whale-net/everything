@@ -16,6 +16,7 @@ import (
 	"github.com/whale-net/everything/whagent_net/config"
 	"github.com/whale-net/everything/whagent_net/migrate/register"
 	"github.com/whale-net/everything/whagent_net/migrate/schema"
+	"github.com/whale-net/everything/whagent_net/session"
 )
 
 // Migrate up then register, twice: the second pass changes nothing.
@@ -97,4 +98,30 @@ func TestRun_IdleTimeoutSeededAsSeconds(t *testing.T) {
 	_, err = register.Run(ctx, pg.Pool, nil, bad, slog.Default())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "idle_timeout")
+}
+
+// Re-registration leaves a retired agent retired.
+func TestRun_RetiredAgentStaysRetired(t *testing.T) {
+	ctx := context.Background()
+	pg := dbtest.NewPostgres(ctx, t, dbtest.Options{})
+	sqlDB, err := sql.Open("pgx", pg.ConnString)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, migrate.NewRunner(sqlDB, schema.Migrations, schema.Dir).Up())
+
+	agents := []config.AgentDefinitionConfig{{AgentID: "retired-agent", Model: "test-model", MaxTurns: 1, MaxCostUSD: 1, MaxToolIterations: 1}}
+	created, err := register.Run(ctx, pg.Pool, nil, agents, slog.Default())
+	require.NoError(t, err)
+	require.Equal(t, 1, created)
+	_, err = session.New(pg.Pool, nil).AgentDefinitions().Retire(ctx, "retired-agent")
+	require.NoError(t, err)
+
+	created, err = register.Run(ctx, pg.Pool, nil, agents, slog.Default())
+	require.NoError(t, err)
+	assert.Zero(t, created)
+	var rows, current int
+	require.NoError(t, pg.Pool.QueryRow(ctx,
+		`SELECT count(*), count(*) FILTER (WHERE valid_to IS NULL) FROM agent_definition WHERE agent_id = 'retired-agent'`).Scan(&rows, &current))
+	assert.Equal(t, 1, rows)
+	assert.Zero(t, current)
 }

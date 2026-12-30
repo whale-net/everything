@@ -28,6 +28,10 @@ func boardDetailResp(boardID int64, deviceID, boardName string, ownedByCaller bo
 	}
 }
 
+func view(tab BoardTab, resp *leaflabapipb.GetBoardDetailResponse) BoardPageData {
+	return BoardPageData{Tab: tab, Detail: resp, Firmware: &leaflabapipb.GetBoardFirmwareStatusResponse{}}
+}
+
 // TestBoardDetail_ThreeStates_AllRenderedNoBlockingError covers the
 // Testing section's "A board with one reporting, one stale, and one
 // never-reported sensor -> all three rendered, page renders fully, no
@@ -68,7 +72,7 @@ func TestBoardDetail_ThreeStates_AllRenderedNoBlockingError(t *testing.T) {
 		},
 	}
 	resp := boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "", false, nil, sensors)
-	body := renderPage(t, BoardDetail(layoutData(), resp, nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabOverview, resp)))
 
 	for _, name := range []string{"Soil Moisture", "Air Temp", "Light"} {
 		if !strings.Contains(body, name) {
@@ -78,13 +82,13 @@ func TestBoardDetail_ThreeStates_AllRenderedNoBlockingError(t *testing.T) {
 	if strings.Contains(body, "alert-error") {
 		t.Errorf("expected no page-level error styling with a mix of states, got %q", body)
 	}
-	if got := strings.Count(body, "badge-success"); got != 1 {
+	if got := strings.Count(body, "badge-success badge-sm"); got != 1 {
 		t.Errorf("expected exactly 1 badge-success (reporting), got %d in %q", got, body)
 	}
-	if got := strings.Count(body, "badge-warning"); got != 1 {
+	if got := strings.Count(body, "badge-warning badge-sm"); got != 1 {
 		t.Errorf("expected exactly 1 badge-warning (stale), got %d in %q", got, body)
 	}
-	if got := strings.Count(body, "badge-neutral"); got != 1 {
+	if got := strings.Count(body, "badge-neutral badge-sm"); got != 1 {
 		t.Errorf("expected exactly 1 badge-neutral (never reported), got %d in %q", got, body)
 	}
 }
@@ -113,7 +117,7 @@ func TestBoardDetail_InvalidLatestReading_MarkedInvalidStateUnaffected(t *testin
 		},
 	}
 	resp := boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "", false, nil, sensors)
-	body := renderPage(t, BoardDetail(layoutData(), resp, nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabOverview, resp)))
 
 	if !strings.Contains(body, "999.9") {
 		t.Errorf("expected the invalid reading's value to still be rendered, got %q", body)
@@ -148,7 +152,7 @@ func TestBoardDetail_Stale_RendersLastValueAndTimestamp(t *testing.T) {
 		},
 	}
 	resp := boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "", false, nil, sensors)
-	body := renderPage(t, BoardDetail(layoutData(), resp, nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabOverview, resp)))
 
 	if !strings.Contains(body, "21.5") {
 		t.Errorf("expected the stale sensor's last value in the rendered output, got %q", body)
@@ -171,7 +175,7 @@ func TestBoardDetail_NeverReported_NoValueNoTimestamp(t *testing.T) {
 		},
 	}
 	resp := boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "", false, nil, sensors)
-	body := renderPage(t, BoardDetail(layoutData(), resp, nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabOverview, resp)))
 
 	// The reading cell itself must render the "—" placeholder, not a
 	// value or timestamp. "lux" can legitimately still appear elsewhere on
@@ -192,7 +196,7 @@ func TestBoardDetail_NeverReported_NoValueNoTimestamp(t *testing.T) {
 // zero sensors -> the empty message", distinct from an error state.
 func TestBoardDetail_ZeroSensors_EmptyMessageNoError(t *testing.T) {
 	resp := boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "", false, nil, nil)
-	body := renderPage(t, BoardDetail(layoutData(), resp, nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabOverview, resp)))
 
 	if !strings.Contains(body, "This board has no sensors yet.") {
 		t.Errorf("expected the empty-state message, got %q", body)
@@ -207,7 +211,7 @@ func TestBoardDetail_ZeroSensors_EmptyMessageNoError(t *testing.T) {
 // handler takes for an unknown board_id before this template is ever
 // reached).
 func TestBoardDetail_LoadError_RendersErrorState(t *testing.T) {
-	body := renderPage(t, BoardDetail(layoutData(), nil, errors.New("leaflab-api unavailable"), "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), BoardPageData{LoadErr: errors.New("leaflab-api unavailable")}))
 
 	if !strings.Contains(body, "alert-error") {
 		t.Errorf("expected alert-error styling on a load failure, got %q", body)
@@ -228,7 +232,7 @@ func TestBoardDetail_DeviceIDFullLengthVerbatim(t *testing.T) {
 		{SensorId: 1, SensorName: "Soil Moisture", ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_REPORTING},
 	}
 	resp := boardDetailResp(1, fullID, "", false, nil, sensors)
-	body := renderPage(t, BoardDetail(layoutData(), resp, nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabOverview, resp)))
 
 	if !strings.Contains(body, fullID) {
 		t.Errorf("expected full device_id %q to appear verbatim and uncut, got %q", fullID, body)
@@ -252,9 +256,13 @@ func TestBoardDetail_NoAutoRefreshMarkup(t *testing.T) {
 		},
 	}
 	fixtures := map[string]templ.Component{
-		"with sensors": BoardDetail(layoutData(), boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "", false, nil, sensors), nil, "", nil, nil),
-		"empty":        BoardDetail(layoutData(), boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "", false, nil, nil), nil, "", nil, nil),
-		"load error":   BoardDetail(layoutData(), nil, errors.New("boom"), "", nil, nil),
+		"with sensors": BoardDetail(layoutData(), view(TabOverview, boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "", false, nil, sensors))),
+		"empty":        BoardDetail(layoutData(), view(TabOverview, boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "", false, nil, nil))),
+		"load error":   BoardDetail(layoutData(), BoardPageData{LoadErr: errors.New("boom")}),
+	}
+	owned := boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "", true, nil, sensors)
+	for _, tab := range []BoardTab{TabHistory, TabEdit} {
+		fixtures[string(tab)] = BoardDetail(layoutData(), view(tab, owned))
 	}
 	for name, component := range fixtures {
 		t.Run(name, func(t *testing.T) {
@@ -296,7 +304,7 @@ func TestBoardDetail_NoPollIntervalLocationText(t *testing.T) {
 		},
 	}
 	resp := boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "", false, nil, sensors)
-	body := renderPage(t, BoardDetail(layoutData(), resp, nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabEdit, resp)))
 
 	mainStart := strings.Index(body, "<main")
 	mainEnd := strings.Index(body, "</main>")
@@ -326,7 +334,7 @@ func TestBoardDetail_NoPollIntervalLocationText(t *testing.T) {
 // renders the "Unowned" label and offers no Claim action.
 func TestBoardDetail_Owner_UnownedShowsNoClaimButton(t *testing.T) {
 	resp := boardDetailResp(42, "leaflab-aaaaaaaaaaaa", "", false, nil, nil)
-	body := renderPage(t, BoardDetail(layoutData(), resp, nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabOverview, resp)))
 
 	if !strings.Contains(body, "Unowned") {
 		t.Errorf("expected the 'Unowned' label, got %q", body)
@@ -341,7 +349,7 @@ func TestBoardDetail_Owner_UnownedShowsNoClaimButton(t *testing.T) {
 func TestBoardDetail_Owner_OwnedByCallerShowsYou(t *testing.T) {
 	owner := &leaflabapipb.LeafLabUser{LeaflabUserId: 1, DisplayName: "Board Owner"}
 	resp := boardDetailResp(42, "leaflab-aaaaaaaaaaaa", "", true, owner, nil)
-	body := renderPage(t, BoardDetail(layoutData(), resp, nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabOverview, resp)))
 
 	if !strings.Contains(body, "You") {
 		t.Errorf("expected the 'You' label for the caller's own board, got %q", body)
@@ -360,7 +368,7 @@ func TestBoardDetail_Owner_OwnedByCallerShowsYou(t *testing.T) {
 func TestBoardDetail_Owner_OwnedByOtherShowsDisplayName(t *testing.T) {
 	owner := &leaflabapipb.LeafLabUser{LeaflabUserId: 2, DisplayName: "Someone Else"}
 	resp := boardDetailResp(42, "leaflab-aaaaaaaaaaaa", "", false, owner, nil)
-	body := renderPage(t, BoardDetail(layoutData(), resp, nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabOverview, resp)))
 
 	if !strings.Contains(body, "Someone Else") {
 		t.Errorf("expected the other owner's display name, got %q", body)
@@ -380,7 +388,7 @@ func TestBoardDetail_Owner_OwnedByOtherShowsDisplayName(t *testing.T) {
 // boardNameCell doc comment for the same rule).
 func TestBoardDetail_Name_FallsBackToDeviceIDWhenEmpty(t *testing.T) {
 	resp := boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "", false, nil, nil)
-	body := renderPage(t, BoardDetail(layoutData(), resp, nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabOverview, resp)))
 
 	if !strings.Contains(body, "leaflab-aaaaaaaaaaaa") {
 		t.Errorf("expected device_id to appear as the fallback label, got %q", body)
@@ -393,7 +401,7 @@ func TestBoardDetail_Name_FallsBackToDeviceIDWhenEmpty(t *testing.T) {
 // identifier printed on the hardware.
 func TestBoardDetail_Name_UsesBoardNameAsPrimaryLabel(t *testing.T) {
 	resp := boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "Greenhouse Board", false, nil, nil)
-	body := renderPage(t, BoardDetail(layoutData(), resp, nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabOverview, resp)))
 
 	if !strings.Contains(body, "Greenhouse Board") {
 		t.Errorf("expected the board's name as the primary label, got %q", body)
@@ -409,7 +417,7 @@ func TestBoardDetail_Name_UsesBoardNameAsPrimaryLabel(t *testing.T) {
 // criterion 8's positive half: the rename control renders when
 // ownedByCaller is true.
 func TestBoardDetail_RenameControl_OwnedByCaller_Rendered(t *testing.T) {
-	body := renderPage(t, BoardDetail(layoutData(), boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "greenhouse", true, nil, nil), nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabEdit, boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "greenhouse", true, nil, nil))))
 
 	if !strings.Contains(body, `hx-post="/boards/1/rename"`) {
 		t.Errorf("expected the rename form (hx-post to /boards/1/rename) when ownedByCaller is true, got %q", body)
@@ -421,7 +429,7 @@ func TestBoardDetail_RenameControl_OwnedByCaller_Rendered(t *testing.T) {
 // disabled) when ownedByCaller is false, since NFR1's enforcement point is
 // server-side, not this hide.
 func TestBoardDetail_RenameControl_NotOwnedByCaller_Hidden(t *testing.T) {
-	body := renderPage(t, BoardDetail(layoutData(), boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "greenhouse", false, nil, nil), nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabEdit, boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "greenhouse", false, nil, nil))))
 
 	if strings.Contains(body, `hx-post="/boards/1/rename"`) {
 		t.Errorf("expected no rename form when ownedByCaller is false, got %q", body)
@@ -432,7 +440,7 @@ func TestBoardDetail_RenameControl_NotOwnedByCaller_Hidden(t *testing.T) {
 // named half: a board with a name shows it prefilled in the rename
 // control's value.
 func TestBoardDetail_BoardName_RenderedWhenSet(t *testing.T) {
-	body := renderPage(t, BoardDetail(layoutData(), boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "greenhouse", true, nil, nil), nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabEdit, boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "greenhouse", true, nil, nil))))
 
 	if !strings.Contains(body, `value="greenhouse"`) {
 		t.Errorf("expected the board name prefilled as the rename input's value, got %q", body)
@@ -444,7 +452,7 @@ func TestBoardDetail_BoardName_RenderedWhenSet(t *testing.T) {
 // empty rename field with device_id as the placeholder, per the task
 // issue's UI section.
 func TestBoardDetail_UnnamedBoard_ShowsDeviceIDPlaceholder(t *testing.T) {
-	body := renderPage(t, BoardDetail(layoutData(), boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "", true, nil, nil), nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabEdit, boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "", true, nil, nil))))
 
 	if !strings.Contains(body, `placeholder="leaflab-aaaaaaaaaaaa"`) {
 		t.Errorf("expected device_id as the rename input's placeholder for an unnamed board, got %q", body)
@@ -464,7 +472,7 @@ func TestBoardDetail_SensorRenameControl_OwnedByCaller_Rendered(t *testing.T) {
 		{SensorId: 5, SensorName: "Soil Moisture", ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_REPORTING},
 	}
 	resp := boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "greenhouse", true, nil, sensors)
-	body := renderPage(t, BoardDetail(layoutData(), resp, nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabEdit, resp)))
 
 	if !strings.Contains(body, `hx-post="/sensors/5/rename"`) {
 		t.Errorf("expected the per-sensor rename form (hx-post to /sensors/5/rename) when ownedByCaller is true, got %q", body)
@@ -480,7 +488,7 @@ func TestBoardDetail_SensorRenameControl_NotOwnedByCaller_Hidden(t *testing.T) {
 		{SensorId: 5, SensorName: "Soil Moisture", ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_REPORTING},
 	}
 	resp := boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "greenhouse", false, nil, sensors)
-	body := renderPage(t, BoardDetail(layoutData(), resp, nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabEdit, resp)))
 
 	if strings.Contains(body, `hx-post="/sensors/5/rename"`) {
 		t.Errorf("expected no per-sensor rename form when ownedByCaller is false, got %q", body)
@@ -498,9 +506,24 @@ func TestBoardDetail_SensorRow_ShowsNewNameImmediately(t *testing.T) {
 		{SensorId: 5, SensorName: "Renamed Sensor", ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_REPORTING},
 	}
 	resp := boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "greenhouse", true, nil, sensors)
-	body := renderPage(t, BoardDetail(layoutData(), resp, nil, "", nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), view(TabEdit, resp)))
 
 	if !strings.Contains(body, "Renamed Sensor") {
 		t.Errorf("expected the sensor's current (renamed) name in the rendered output, got %q", body)
+	}
+}
+
+// Nothing is editable on the overview, and editing lives behind one action.
+func TestBoardDetail_OverviewHasNoEditControls(t *testing.T) {
+	sensors := []*leaflabapipb.SensorDetail{{SensorId: 5, SensorName: "Soil", ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_REPORTING}}
+	page := view(TabOverview, boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "greenhouse", true, nil, sensors))
+	body := renderPage(t, BoardDetail(layoutData(), page))
+	if strings.Contains(body, "hx-post=") {
+		t.Errorf("expected no forms on the overview, got %q", body)
+	}
+	for _, want := range []string{`href="/boards/1?tab=edit"`, `href="/boards/1?tab=history"`, "No data in the last 7 days"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in %q", want, body)
+		}
 	}
 }

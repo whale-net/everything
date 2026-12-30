@@ -34,10 +34,10 @@ func revokeRow(id, name string) CredentialRow {
 	return row
 }
 
-// The four columns the FR names, in its order. A table that grows a status
+// The five columns the FRs name, in order. A table that grows a status
 // column would be how a revoked credential lingers looking live, so the
 // header row is pinned rather than left to "whatever renders".
-func TestCredentialsResults_TableCarriesTheFourColumns(t *testing.T) {
+func TestCredentialsResults_TableCarriesTheFiveColumns(t *testing.T) {
 	body := renderBody(t, CredentialsResults(CredentialsData{
 		MintAction: "/account/credentials",
 		NewHref:    "/account/credentials/new",
@@ -46,7 +46,7 @@ func TestCredentialsResults_TableCarriesTheFourColumns(t *testing.T) {
 	}))
 
 	assert.Contains(t, body, `data-krill="credentials-table"`)
-	for _, header := range []string{"Name", "Created", "Last used", "Actions"} {
+	for _, header := range []string{"Name", "URL", "Created", "Last used", "Actions"} {
 		assert.Contains(t, body, header+"</th>", "missing the %q column", header)
 	}
 	assert.NotContains(t, body, "<th>Status</th>", "a revoked row must not linger looking live")
@@ -370,4 +370,16 @@ func TestCredentialRevokeRegion_DismissSwapsTheRowBackInPlace(t *testing.T) {
 	assert.Contains(t, body, ">Dismiss<")
 	assert.NotContains(t, body, "<script",
 		"the in-place dismiss is server-rendered markup, not a scripted state flip")
+}
+
+// The expiry is in the future, so the head script that rewrites ages must not
+// pick it up; the server's "in N days" text stays.
+func TestCredentialsResults_ExpiryIsNotRewrittenAsAnAge(t *testing.T) {
+	row := liveRow("a", "Sign-in", "3 hours ago", "2026-09-13T10:00:00Z", "", "")
+	row.ExpiresRelative, row.ExpiresExact = "in 29 days", "2026-10-13T10:00:00Z"
+	body := renderBody(t, CredentialsResults(CredentialsData{Rows: []CredentialRow{row}}))
+
+	assert.Contains(t, body, ">in 29 days<")
+	assert.Contains(t, body, `datetime="2026-10-13T10:00:00Z"`)
+	assert.NotContains(t, body, `data-krill-updated-at="2026-10-13T10:00:00Z"`)
 }

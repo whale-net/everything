@@ -7,7 +7,7 @@
 // handlers.MilestoneStatusResponse/handlers.MilestoneStatusHistoryResponse/
 // handlers.ToMilestoneStatusEventWire this package's other write/read
 // tools reuse. Registered from RegisterMilestoneStatusAll (below) onto the
-// design mount (../main.go's designReg), same as milestone.go's tools:
+// design surface (RegisterDesignSurface), same as milestone.go's tools:
 // set_milestone_status attributes the LB4 subject pair from a resolved
 // krill session (krillSessionInput, requireKrillSession -- design.go),
 // never from a caller-supplied field.

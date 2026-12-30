@@ -17,7 +17,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // VoidedEntityKind names which of the seven void-able spec-axis entity
@@ -285,7 +284,7 @@ var (
 )
 
 // voidStore is the pgx-backed VoidStore implementation.
-type voidStore struct{ pool *pgxpool.Pool }
+type voidStore struct{ pool database }
 
 var _ VoidStore = voidStore{}
 
@@ -297,7 +296,7 @@ var _ VoidStore = voidStore{}
 // the row changed between the check and the close.
 func voidEntity(
 	ctx context.Context,
-	pool *pgxpool.Pool,
+	pool database,
 	kind VoidedEntityKind,
 	table string,
 	productQuery string,
@@ -316,7 +315,7 @@ func voidEntity(
 // close-WITHOUT-successor outcomes between them.
 func voidEntityWithOutcome(
 	ctx context.Context,
-	pool *pgxpool.Pool,
+	pool database,
 	kind VoidedEntityKind,
 	table string,
 	productQuery string,

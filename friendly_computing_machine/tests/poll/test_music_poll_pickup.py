@@ -79,8 +79,13 @@ def session():
         __GLOBALS["engine"] = None
 
 
-def _channel(session, slack_id="C1", name="cat-jams"):
-    channel = SlackChannel(slack_id=slack_id, name=name, channel_type="public_channel")
+def _channel(session, slack_id="C1", name="cat-jams", team_id="T1"):
+    channel = SlackChannel(
+        slack_id=slack_id,
+        slack_team_slack_id=team_id,
+        name=name,
+        channel_type="public_channel",
+    )
     session.add(channel)
     session.commit()
     session.refresh(channel)

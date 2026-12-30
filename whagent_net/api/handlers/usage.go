@@ -70,6 +70,9 @@ func (s *SessionServer) GetSessionUsage(ctx context.Context, req *pb.GetSessionU
 			CostUsd:       summary.CostUSD,
 			CostCapUsd:    maxCostUSD,
 			CostEstimated: summary.CostEstimated,
+
+			WebSearchRequests:        summary.WebSearchRequests,
+			WebSearchCountIncomplete: summary.WebSearchCountIncomplete,
 		},
 	}, nil
 }

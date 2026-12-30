@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/whale-net/everything/krill/mcpurl"
 	"github.com/whale-net/everything/krill/ui/pages"
 	"github.com/whale-net/everything/libs/go/auth"
 )
@@ -21,6 +25,9 @@ const credentialsMintPath = credentialsPath
 // it can be bookmarked and reloaded.
 const credentialsNewPath = credentialsPath + "/new"
 
+// credentialsURLPath answers the create blade's URL preview as the choice changes.
+const credentialsURLPath = credentialsNewPath + "/url"
+
 func credentialRevokePath(id string) string {
 	return credentialsPath + "/" + id + "/revoke"
 }
@@ -31,9 +38,105 @@ func credentialRowPath(id string) string {
 	return credentialsPath + "/" + id
 }
 
+// liveEntry is one table row before it is rendered: a live sign-in, or a live
+// hand-made credential, bound or unbound. An unbound one has an empty URL.
+type liveEntry struct {
+	id         uuid.UUID
+	label      string
+	url        string
+	createdAt  time.Time
+	lastUsedAt *time.Time
+	// expiresAt is when the row stops working; nil means never.
+	expiresAt *time.Time
+	signIn    bool
+}
+
+// liveCredentials is identity's usable credentials from all three kinds, newest
+// first. A sign-in's access tokens are left out: the sign-in is their row.
+func (app *App) liveCredentials(ctx context.Context, identity string, now time.Time) ([]liveEntry, error) {
+	// Bound rows are read before the access-token ids: a renewal that lands
+	// between the two reads then puts its new access token in the id set, so
+	// the row it adds is hidden rather than shown as a second sign-in.
+	bound, err := app.boundCredentials.List(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
+	accessTokens, err := app.signIns.AccessTokenIDs(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
+	signIns, err := app.signIns.List(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
+	unbound, err := app.credentials.List(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
+
+	var entries []liveEntry
+	for _, s := range signIns {
+		if !s.LapsesAt.After(now) {
+			continue
+		}
+		lapsesAt := s.LapsesAt
+		entries = append(entries, liveEntry{
+			id:         s.ID,
+			label:      "Sign-in",
+			url:        s.Resource,
+			createdAt:  s.CreatedAt,
+			lastUsedAt: s.LastUsedAt,
+			expiresAt:  &lapsesAt,
+			signIn:     true,
+		})
+	}
+	for _, c := range bound {
+		// Matches /mcp's RequireExpiry: a bound credential with no expiry does not work.
+		if c.RevokedAt != nil || accessTokens[c.ID] || c.ExpiresAt == nil || !c.ExpiresAt.After(now) {
+			continue
+		}
+		entries = append(entries, liveEntry{
+			id:         c.ID,
+			label:      credentialLabel(c),
+			url:        c.Resource,
+			createdAt:  c.CreatedAt,
+			lastUsedAt: c.LastUsedAt,
+			expiresAt:  c.ExpiresAt,
+		})
+	}
+	for _, c := range unbound {
+		if c.RevokedAt != nil {
+			continue
+		}
+		entries = append(entries, liveEntry{
+			id:         c.ID,
+			label:      credentialLabel(auth.BoundCredential{Credential: c}),
+			createdAt:  c.CreatedAt,
+			lastUsedAt: c.LastUsedAt,
+		})
+	}
+	slices.SortStableFunc(entries, func(a, b liveEntry) int {
+		return b.createdAt.Compare(a.createdAt)
+	})
+	return entries, nil
+}
+
+// credentialLabel is the name shown for a credential. A nameless one of unknown
+// origin predates origin recording, when nearly all came from signing in.
+func credentialLabel(c auth.BoundCredential) string {
+	switch {
+	case c.Name != "":
+		return c.Name
+	case c.Origin == auth.OriginSignIn, c.Origin == "":
+		return "Sign-in"
+	default:
+		return "Unnamed"
+	}
+}
+
 // credentialsData lists the caller's live credentials, newest first. Revoked
-// ones are dropped because the table has no status column; list errors render
-// inline.
+// and expired ones are dropped because the table has no status column; list
+// errors render inline.
 func (app *App) credentialsData(r *http.Request) pages.CredentialsData {
 	return app.credentialsDataConfirming(r, "")
 }
@@ -44,43 +147,61 @@ func (app *App) credentialsData(r *http.Request) pages.CredentialsData {
 func (app *App) credentialsDataConfirming(r *http.Request, confirming string) pages.CredentialsData {
 	now := app.clock()
 	d := pages.CredentialsData{
-		MintAction: credentialsMintPath,
-		NewHref:    credentialsNewPath,
-		ListHref:   credentialsPath,
+		MintAction:     credentialsMintPath,
+		NewHref:        credentialsNewPath,
+		URLPreviewHref: credentialsURLPath,
+		ListHref:       credentialsPath,
 	}
 	identity, ok := app.operatorEncodedIdentity(r)
 	if !ok {
 		d.Error = "Could not resolve your identity; sign in again."
 		return d
 	}
-	creds, err := app.credentials.List(r.Context(), identity)
+	creds, err := app.liveCredentials(r.Context(), identity, now)
 	if err != nil {
 		slog.Error("list credentials failed", "error", err)
 		d.Error = "Could not load credentials."
 		return d
 	}
 	for _, c := range creds {
-		if c.RevokedAt != nil {
-			continue
-		}
-		id := c.ID.String()
+		id := c.id.String()
 		row := pages.CredentialRow{
 			ID:                id,
-			Name:              c.Name,
-			CreatedRelative:   relativeTime(c.CreatedAt, now),
-			CreatedExact:      c.CreatedAt.UTC().Format(time.RFC3339),
+			Name:              c.label,
+			URL:               c.url,
+			CreatedRelative:   relativeTime(c.createdAt, now),
+			CreatedExact:      c.createdAt.UTC().Format(time.RFC3339),
 			RevokeAction:      credentialRevokePath(id),
 			RevokeConfirmHref: credentialRevokePath(id),
 			RevokeDismissHref: credentialRowPath(id),
 			Confirming:        confirming != "" && confirming == id,
 		}
-		if c.LastUsedAt != nil {
-			row.LastUsedRelative = relativeTime(*c.LastUsedAt, now)
-			row.LastUsedExact = c.LastUsedAt.UTC().Format(time.RFC3339)
+		if c.lastUsedAt != nil {
+			row.LastUsedRelative = relativeTime(*c.lastUsedAt, now)
+			row.LastUsedExact = c.lastUsedAt.UTC().Format(time.RFC3339)
+		}
+		if c.expiresAt != nil {
+			row.ExpiresRelative = relativeUntil(*c.expiresAt, now)
+			row.ExpiresExact = c.expiresAt.UTC().Format(time.RFC3339)
 		}
 		d.Rows = append(d.Rows, row)
 	}
 	return d
+}
+
+// relativeUntil is the time left until t, or "now" once it has passed.
+func relativeUntil(t, now time.Time) string {
+	d := t.Sub(now)
+	switch {
+	case d < time.Minute:
+		return "now"
+	case d < time.Hour:
+		return fmt.Sprintf("in %d min", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("in %d h", int(d.Hours()))
+	default:
+		return fmt.Sprintf("in %d days", int(d.Hours()/24))
+	}
 }
 
 // renderCredentials answers htmx with the results block and a plain request
@@ -113,18 +234,20 @@ func (app *App) handleNewCredentialBlade(w http.ResponseWriter, r *http.Request)
 	app.renderShell(w, r, "Credentials", credentialsPath, pages.CredentialsPage(d))
 }
 
-// handleMintCredential mints a credential under the caller's own session
-// identity and persona and shows the raw token once. Refusals answer 200 with
-// the blade and typed name kept, since htmx does not swap error statuses.
+// handleMintCredential mints a hand-made credential bound to the /mcp URL the
+// operator's tool choice names, and shows the raw token once. Refusals answer
+// 200 with the blade and typed name kept, since htmx does not swap error statuses.
 func (app *App) handleMintCredential(w http.ResponseWriter, r *http.Request) {
 	// A refusal echoes the raw typed value; the trimmed one is judged and stored.
 	typed := r.FormValue("name")
 	name := strings.TrimSpace(typed)
+	choice := credentialURLChoiceFromForm(r)
 	fail := func(msg string) {
 		d := app.credentialsData(r)
 		d.Error = msg
 		d.BladeOpen = true
 		d.BladeName = typed
+		app.keepURLChoice(&d, choice)
 		app.renderCredentials(w, r, d)
 	}
 
@@ -142,22 +265,99 @@ func (app *App) handleMintCredential(w http.ResponseWriter, r *http.Request) {
 		fail("Your account holds no role that may mint a credential.")
 		return
 	}
+	resource, err := app.credentialURL(choice)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
 
-	token, cred, err := app.credentials.MintNamed(auth.WithPersona(r.Context(), string(persona)), identity, name)
+	ctx := auth.WithPersona(r.Context(), string(persona))
+	expiresAt := app.clock().Add(handMadeCredentialLifetime)
+	token, cred, err := app.boundCredentials.MintHandMade(ctx, identity, resource, name, auth.OriginNamed, expiresAt)
 	switch {
-	case errors.Is(err, auth.ErrCredentialNameRequired):
-		fail("Enter a name for this credential.")
 	case errors.Is(err, auth.ErrCredentialNameTaken):
 		fail("A live credential is already named \"" + name + "\". Revoke it first, or pick another name.")
 	case err != nil:
-		slog.Error("mint named credential failed", "error", err)
+		slog.Error("mint hand-made credential failed", "error", err)
 		fail("Could not create the credential.")
 	default:
 		d := app.credentialsData(r)
 		d.NewToken = token
 		d.NewTokenName = cred.Name
+		d.NewTokenURL = cred.Resource
+		if cred.ExpiresAt != nil {
+			d.NewTokenExpires = formatCredentialExpiry(*cred.ExpiresAt)
+		}
 		app.renderCredentials(w, r, d)
 	}
+}
+
+// credentialURLChoice is the create blade's URL choice. tools is "all", "some",
+// or "" when the operator has not picked; toolSets applies only to "some".
+type credentialURLChoice struct {
+	tools    string
+	toolSets []string
+	readOnly bool
+}
+
+// credentialURLChoiceFromForm reads the choice from a form or a query. The
+// request's own URL string is never read, so the server alone builds the URL.
+func credentialURLChoiceFromForm(r *http.Request) credentialURLChoice {
+	_ = r.ParseForm()
+	return credentialURLChoice{
+		tools:    r.Form.Get("tools"),
+		toolSets: r.Form["tool_set"],
+		readOnly: r.Form.Get("readonly") != "",
+	}
+}
+
+// keepURLChoice carries the choice back into the blade so a refusal keeps it,
+// and shows the URL it names when it names one.
+func (app *App) keepURLChoice(d *pages.CredentialsData, c credentialURLChoice) {
+	d.BladeTools = c.tools
+	d.BladeToolSets = c.toolSets
+	d.BladeReadOnly = c.readOnly
+	if url, err := app.credentialURL(c); err == nil {
+		d.BladeURL = url
+	}
+}
+
+// credentialURL is the canonical /mcp URL the choice names. The error is the
+// operator-facing reason the choice names no URL.
+func (app *App) credentialURL(c credentialURLChoice) (string, error) {
+	var personas []string
+	switch c.tools {
+	case "all":
+	case "some":
+		if len(c.toolSets) == 0 {
+			return "", errors.New("Choose at least one tool set, or All tools.")
+		}
+		personas = c.toolSets
+	default:
+		return "", errors.New("Choose which tools this credential can use.")
+	}
+	f, err := mcpurl.FilterFor(personas, c.readOnly)
+	if err != nil {
+		return "", errors.New("Choose tool sets from spec, design, work and ops.")
+	}
+	return app.mcpURLs.Canonical(f), nil
+}
+
+// handleCredentialURLPreview shows the URL the create blade's choice names, or
+// why it names none. It stores nothing.
+func (app *App) handleCredentialURLPreview(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	url, err := app.credentialURL(credentialURLChoiceFromForm(r))
+	note := ""
+	if err != nil {
+		note = err.Error()
+	}
+	renderFragment(w, r, pages.CredentialURLPreview(url, note))
+}
+
+// formatCredentialExpiry is the expiry date shown once at creation.
+func formatCredentialExpiry(t time.Time) string {
+	return t.UTC().Format("2 Jan 2006 15:04 UTC")
 }
 
 // handleRevokeConfirm serves one row's revoke confirmation: the row region
@@ -240,13 +440,40 @@ func (app *App) handleRevokeCredential(w http.ResponseWriter, r *http.Request) {
 	// Read the name before the write removes the row; a foreign or revoked id
 	// yields no name and so no confirmation.
 	name := app.credentialRowName(r, id.String())
-	err = app.credentials.Revoke(r.Context(), id, identity)
-	if err != nil {
+	if err := app.revokeCredential(r.Context(), id, identity); err != nil {
 		slog.Error("revoke credential failed", "error", err)
 		app.renderRevokeOutcome(w, r, "Could not revoke the credential.", "")
 		return
 	}
 	app.renderRevokeOutcome(w, r, "", name)
+}
+
+// revokeCredential revokes id in the store that holds it. A sign-in's access
+// token is not a row, so its id is a no-op; every store ignores an id identity
+// does not own.
+func (app *App) revokeCredential(ctx context.Context, id uuid.UUID, identity string) error {
+	accessTokens, err := app.signIns.AccessTokenIDs(ctx, identity)
+	if err != nil {
+		return err
+	}
+	if accessTokens[id] {
+		return nil
+	}
+	signIns, err := app.signIns.List(ctx, identity)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(signIns, func(s auth.SignIn) bool { return s.ID == id }) {
+		return app.signIns.Revoke(ctx, id, identity)
+	}
+	bound, err := app.boundCredentials.List(ctx, identity)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(bound, func(c auth.BoundCredential) bool { return c.ID == id }) {
+		return app.boundCredentials.Revoke(ctx, id, identity)
+	}
+	return app.credentials.Revoke(ctx, id, identity)
 }
 
 // credentialRowName returns the credential's name if the caller holds it live,

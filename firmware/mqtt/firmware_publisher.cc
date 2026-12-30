@@ -274,6 +274,10 @@ void FirmwarePublisher::HandleCommandMessage(const uint8_t* payload,
             PW_LOG_INFO("FirmwarePublisher: ota_check command received");
             ota_check_pending_ = true;
             break;
+        case Command::kRotateCredential:
+            PW_LOG_INFO("FirmwarePublisher: rotate_credential command received");
+            rotate_credential_pending_ = true;
+            break;
         case Command::kUnknown:
             PW_LOG_WARN("FirmwarePublisher: unknown command");
             break;

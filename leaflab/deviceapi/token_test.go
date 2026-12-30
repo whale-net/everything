@@ -31,6 +31,8 @@ func (f fakeStore) Authenticate(_ context.Context, d, c string) error {
 	}
 	return ErrRefused
 }
+func (fakeStore) RegisterReplacement(context.Context, string, string, string) error { return nil }
+
 func (fakeStore) Enrol(context.Context, EnrolRequest, time.Time) (int64, error) { return 0, nil }
 
 var testCfg = TokenConfig{Issuer: "iss", ResourceServerID: "rabbitmq", Vhost: "*"}
@@ -218,4 +220,9 @@ type failingSigner struct{}
 
 func (failingSigner) SignURL(context.Context, string, time.Duration) (string, error) {
 	return "", assert.AnError
+}
+
+func TestMQTTUsernameCarriesVhost(t *testing.T) {
+	assert.Equal(t, "dev1", TokenConfig{}.mqttUsername("dev1"))
+	assert.Equal(t, "lab:dev1", TokenConfig{LoginVhost: "lab"}.mqttUsername("dev1"))
 }

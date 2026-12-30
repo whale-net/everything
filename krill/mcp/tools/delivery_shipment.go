@@ -7,7 +7,7 @@
 // capability (LB7), via the same handlers.IDResponse/
 // handlers.DeliveryBreakdownResponse shapes this package's other
 // write/read tools reuse. Registered from RegisterDeliveryShipmentAll
-// (below) onto the design mount (../main.go's designReg), same as
+// (below) onto the design surface (RegisterDesignSurface), same as
 // milestone_status.go's tools: mark_delivered_item_shipped attributes the
 // LB4 subject pair from a resolved krill session (krillSessionInput,
 // requireKrillSession -- design.go), never from a caller-supplied field.

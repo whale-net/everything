@@ -6,7 +6,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // PointerArtifactStore covers `pointer_artifact` (migration 005, issue
@@ -46,7 +45,7 @@ type PointerArtifactStore interface {
 	ListByProduct(ctx context.Context, productID uuid.UUID) ([]PointerArtifact, error)
 }
 
-type pointerArtifactStore struct{ pool *pgxpool.Pool }
+type pointerArtifactStore struct{ pool database }
 
 var _ PointerArtifactStore = pointerArtifactStore{}
 

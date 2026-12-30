@@ -181,6 +181,7 @@ def handle_shitpost_command(
         insert_slack_command(
             SlackCommandCreate(
                 caller_slack_user_id=command["user_id"],
+                slack_team_slack_id=command.get("team_id", ""),
                 command_base="/shitpost",
                 command_text=command.get("text", ""),
                 slack_channel_slack_id=command["channel_id"],

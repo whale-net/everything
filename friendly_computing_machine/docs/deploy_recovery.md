@@ -44,6 +44,32 @@ So: **a rollback is not a clean restoration of the pre-M1 state.** Do not descri
 "rolling back to the previous release" as though that returned you to a known-good configuration. It
 returns you to a release that cannot run against this database and cannot compose into this chart.
 
+## M6 Shitposter rollout (recorded after the fact)
+
+M6 shipped and has been running; this section records the rollout order so a redeploy or a
+fresh environment follows the same path. Operational detail lives in
+[shitposter.md](shitposter.md).
+
+1. Deploy as usual — the migration hook runs first (see above) and creates the additive
+   `shitposter*` and `slackreaction` tables. Confirm those tables exist in `fcm` before
+   going further.
+2. Apply the Slack app manifest delta in [shitposter.md](shitposter.md#slack-app-manifest-delta)
+   (`/shitpost` command, `reaction_added`/`reaction_removed` subscriptions, `reactions:read`
+   scope) and **reinstall the app** — new scopes do nothing until then.
+3. Set `FCM_ADMIN_SLACK_USER_IDS` on the `bot` app (see [ENV.md](../ENV.md)); empty means no
+   admin commands work, which is safe but blocks opt-in. For summons/riffs, also set
+   `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS` on the whagent-net `api` to FCM's
+   `WHAGENT_CLIENT_ID` — it ships empty on purpose (scheduled posts send no `on_behalf_of`
+   and never consulted it).
+4. Opt channels in with `/shitpost admin optin`; the visible channel notice confirms capture
+   started. Silence at any point with `/shitpost admin silence`, or out-of-band via the SQL
+   in [shitposter.md](shitposter.md#out-of-band-kill-path-no-slack-no-admin-set-needed).
+
+Rollback here is the exception to the section above: M6's migrations are additive (new
+tables only), so a Helm rollback to a pre-M6 release leaves an unused schema and is safe —
+see "Rollback" in [shitposter.md](shitposter.md#rollback). That says nothing about the M1
+one-way door above, which still applies in full.
+
 ## Recovery procedure
 
 Pick one of these. Both are forward moves; there is no downward move.

@@ -43,26 +43,14 @@ func renderShell(t *testing.T, user *htmxauth.UserInfo) string {
 // silently drop a nav item (or duplicate one) when Shell() switched from
 // rendering its <ul> inline to passing shellNav() as htmxui.ShellData.Nav.
 //
-// Red/green (issue #1005): temporarily deleting the "Reconcile Runs" <li>
-// from shellNav() in layout.templ makes this test fail with "expected nav
+// Red/green (issue #1005): temporarily deleting the "Reconcile Runs" entry
+// from adminNav in layout.templ makes this test fail with "expected nav
 // item ... exactly once, got 0 occurrences"; restoring the <li> makes it
 // pass again. Verified by hand during this change.
 //
-// The exact-<li>-count assertion is scoped to the nav <ul> itself (rather
-// than the whole rendered body) since issue #1010 mounted
-// htmxui.ThemeSwitcher's own dropdown <li> options (and, when a user is
-// present, htmxui.UserMenu's logout <li>) alongside the nav -- both are
-// legitimate top-right chrome, not extra hardcoded nav items, so counting
-// <li> across the full body would false-positive on them.
-//
-// Per issue #770, "Environments" moved off the top-level nav into the
-// "Admin" dropdown alongside "Reconcile Runs" and "Drift & Audit" -- the
-// nav <ul>'s own close tag is found by skipping past the Admin dropdown's
-// *nested* <ul>...</ul> (its own dropdown-content menu), not the first
-// "</ul>" in the body, and the <li> count below (9) is the 4 top-level
-// day-to-day items + 1 "Admin" wrapper <li> + 4 items nested inside the
-// Admin dropdown (Environments, Release History, Reconcile Runs, Drift &
-// Audit).
+// Counts are scoped to the lg+ primary nav <ul> (data-nav-primary), since
+// the small-screen dropdown repeats every link and ThemeSwitcher/UserMenu
+// render their own <li> options.
 func TestShell_RendersEveryNavItemExactlyOnce(t *testing.T) {
 	body := renderShell(t, noRolesShellUser())
 
@@ -70,42 +58,35 @@ func TestShell_RendersEveryNavItemExactlyOnce(t *testing.T) {
 		`<li><a href="/deployments">Deployments</a></li>`,
 		`<li><a href="/apps">Apps</a></li>`,
 		`<li><a href="/builds">Builds</a></li>`,
+		`<li><a href="/firmware">Firmware</a></li>`,
 		`<li><a href="/releases/trigger">Trigger Release</a></li>`,
 		`<li><a href="/environments">Environments</a></li>`,
 		`<li><a href="/releases">Release History</a></li>`,
 		`<li><a href="/reconcile-runs">Reconcile Runs</a></li>`,
 		`<li><a href="/drift-audit">Drift &amp; Audit</a></li>`,
 	}
+	navStart := strings.Index(body, " data-nav-primary>")
+	if navStart == -1 {
+		t.Fatalf("could not locate the primary nav <ul> in %q", body)
+	}
+	navLen := strings.Index(body[navStart:], "</ul></div>")
+	if navLen == -1 {
+		t.Fatalf("primary nav <ul> never closes in %q", body)
+	}
+	navSection := body[navStart : navStart+navLen]
 	for _, want := range wantNavItems {
-		if got := strings.Count(body, want); got != 1 {
-			t.Errorf("expected nav item %q exactly once, got %d occurrences in %q", want, got, body)
+		if got := strings.Count(navSection, want); got != 1 {
+			t.Errorf("expected nav item %q exactly once in the primary nav, got %d in %q", want, got, navSection)
+		}
+		// The small-screen dropdown repeats every link once.
+		if got := strings.Count(body, want); got != 2 {
+			t.Errorf("expected nav item %q in both the primary nav and the small-screen menu, got %d", want, got)
 		}
 	}
-
-	navStart := strings.Index(body, `<ul class="menu menu-horizontal px-1">`)
-	if navStart == -1 {
-		t.Fatalf("could not locate nav <ul> in %q", body)
-	}
-	// The Admin dropdown nests its own <ul>...</ul> inside the nav <ul>, so
-	// the nav <ul>'s real close tag is the *second* "</ul>" from navStart,
-	// not the first (which belongs to the nested dropdown-content menu).
-	firstClose := strings.Index(body[navStart:], "</ul>")
-	if firstClose == -1 {
-		t.Fatalf("nav <ul> never closes in %q", body)
-	}
-	afterFirstClose := navStart + firstClose + len("</ul>")
-	secondClose := strings.Index(body[afterFirstClose:], "</ul>")
-	if secondClose == -1 {
-		t.Fatalf("nav <ul>'s outer close tag not found in %q", body)
-	}
-	navEnd := afterFirstClose + secondClose + len("</ul>")
-	navSection := body[navStart:navEnd]
-	// Exactly nine <li> elements within the nav <ul> (8 nav items + 1
-	// "Admin" dropdown wrapper) -- guards against an extra hardcoded item
-	// sitting alongside the real nav list.
+	// One <li> per nav item plus the Admin submenu wrapper.
 	wantLiCount := len(wantNavItems) + 1
 	if got := strings.Count(navSection, "<li>"); got != wantLiCount {
-		t.Errorf("expected exactly %d <li> nav items in the nav <ul>, got %d in %q", wantLiCount, got, navSection)
+		t.Errorf("expected exactly %d <li> nav items in the primary nav, got %d in %q", wantLiCount, got, navSection)
 	}
 }
 
@@ -220,3 +201,15 @@ func TestShell_RendersThemeSwitcherOptions(t *testing.T) {
 // TestShell_AbsentRoles_MisconfigBannerAndReadContentBothRender, which
 // renders a full page through components.Shell and asserts read content is
 // present underneath the banner -- not duplicated here.
+
+// TestShell_AdminIsNavSubmenu guards the Admin entry using daisyUI's navbar
+// submenu shape rather than a btn-styled dropdown nested in a menu item.
+func TestShell_AdminIsNavSubmenu(t *testing.T) {
+	body := renderShell(t, noRolesShellUser())
+	if !strings.Contains(body, "<summary>Admin</summary>") {
+		t.Errorf("expected Admin as a details/summary submenu, got %q", body)
+	}
+	if strings.Contains(body, `class="btn btn-ghost">Admin`) {
+		t.Errorf("Admin must not render as a btn inside the menu, got %q", body)
+	}
+}

@@ -12,8 +12,6 @@ go_library(
         "//leaflab/api/proto:leaflabapipb",
         "//libs/go/grpcauth",
         "//libs/go/grpcclient",
-        "//libs/go/rmq",
-        "//libs/go/s3",
     ],
 )
 
