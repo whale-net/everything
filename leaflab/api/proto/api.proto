@@ -5,6 +5,7 @@ package leaflab.api.v1;
 option go_package = "github.com/whale-net/everything/leaflab/api/proto;leaflabapipb";
 
 import "firmware/proto/config.proto";
+import "firmware/proto/firmware.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -160,6 +161,29 @@ service LeafLabAPI {
 
   // List sensors currently matching the optional region, board, or type filter.
   rpc ListSensors(ListSensorsRequest) returns (ListSensorsResponse);
+
+  // Add one sensor chip to a board the caller owns, one sensor per
+  // measurement name. The rest of the board's sensors need not be listed.
+  rpc AddSensorChip(AddSensorChipRequest) returns (AddSensorChipResponse);
+
+  // Move a chip, with every sensor on it, to a new I2C address and/or mux
+  // position. The chip is identified by any one of its sensors.
+  rpc RewireChip(RewireChipRequest) returns (RewireChipResponse);
+
+  // Read one submitted sensor change.
+  rpc GetSensorChange(GetSensorChangeRequest) returns (GetSensorChangeResponse);
+
+  // List a board's submitted sensor changes, newest first.
+  rpc ListSensorChanges(ListSensorChangesRequest) returns (ListSensorChangesResponse);
+
+  // The chip types that can be added, with their measurements and known addresses.
+  rpc ListChipTypes(ListChipTypesRequest) returns (ListChipTypesResponse);
+
+  // A sensor's wiring periods (I2C address and mux position), newest first.
+  rpc GetSensorWiringHistory(GetSensorWiringHistoryRequest) returns (GetSensorWiringHistoryResponse);
+
+  // What became of an enrolment or re-pair code the caller issued.
+  rpc GetEnrolmentCodeStatus(GetEnrolmentCodeStatusRequest) returns (GetEnrolmentCodeStatusResponse);
 }
 
 // ReportingState classifies a board or sensor by recency of its most recent
@@ -198,6 +222,15 @@ message PushDeviceConfigRequest {
   // needing the name, hardware position or capacity of one not listed here is
   // refused with FAILED_PRECONDITION and a RetireConsentRequired detail.
   repeated int64 retire_sensor_ids = 3;
+  // Entries applying to a named existing sensor whatever its hardware match,
+  // so one push can rename and rewire it.
+  repeated IdentifiedSensor identified_sensors = 4;
+}
+
+// IdentifiedSensor is a sensor override aimed at one existing sensor.
+message IdentifiedSensor {
+  int64 sensor_id = 1;
+  firmware.SensorConfig config = 2;
 }
 
 message PushDeviceConfigResponse {
@@ -267,6 +300,8 @@ message BoardWithState {
   // The board needs a release approved to keep working. Only ever true when
   // owned_by_caller.
   bool needs_firmware_approval = 10;
+  // The board is currently connected or recently heard from.
+  bool online = 11;
 }
 
 message GetBoardDetailRequest {
@@ -290,6 +325,8 @@ message GetBoardDetailResponse {
   // board_region_history row; no region_id = 0 sentinel).
   optional int64 recorded_region_id = 7;
   string recorded_region_name = 8;
+  // As BoardWithState.online.
+  bool online = 9;
 }
 
 // SensorDetail describes one sensor on a board, including its most recent
@@ -312,6 +349,11 @@ message SensorDetail {
   // sentinel region id.
   optional int64 region_id = 7;
   string region_name = 8;
+  // Wiring. chip_type is unknown and i2c_address unset when not recorded; an
+  // empty mux_path is the root bus.
+  firmware.ChipType chip_type = 9;
+  optional uint32 i2c_address = 10;
+  repeated firmware.MuxHop mux_path = 11;
 }
 
 // LatestReading is a sensor's most recent reading. `valid` is carried through
@@ -555,6 +597,8 @@ message CreateEnrolmentCodeRequest {}
 message CreateEnrolmentCodeResponse {
   string code = 1;
   google.protobuf.Timestamp expires_at = 2;
+  // Non-secret handle for GetEnrolmentCodeStatus.
+  int64 code_id = 3;
 }
 
 message CreateRepairCodeRequest {
@@ -564,6 +608,8 @@ message CreateRepairCodeRequest {
 message CreateRepairCodeResponse {
   string code = 1;
   google.protobuf.Timestamp expires_at = 2;
+  // As CreateEnrolmentCodeResponse.code_id.
+  int64 code_id = 3;
 }
 
 message QueueDevOfferRequest {
@@ -938,4 +984,167 @@ message ExportReadingsChunk {
   bytes payload = 4;
   // Number of data rows represented in this chunk (0 for header/footer/empty).
   int64 row_count = 5;
+}
+
+// -- Sensor changes -----------------------------------------------------------
+
+message ChipSensorName {
+  firmware.SensorType sensor_type = 1;
+  string name = 2;
+}
+
+message AddSensorChipRequest {
+  int64 board_id = 1;
+  firmware.ChipType chip_type = 2;
+  uint32 i2c_address = 3;
+  // Single mux position; unset means directly on the root bus.
+  firmware.MuxHop mux = 4;
+  // One entry per measurement to add.
+  repeated ChipSensorName sensors = 5;
+  // As PushDeviceConfigRequest.retire_sensor_ids.
+  repeated int64 retire_sensor_ids = 6;
+}
+
+message AddSensorChipResponse {
+  int64 change_id = 1;
+}
+
+message RewireChipRequest {
+  // Any sensor on the chip to move.
+  int64 sensor_id = 1;
+  // The chip's address and position after the change.
+  uint32 i2c_address = 2;
+  // As AddSensorChipRequest.mux.
+  firmware.MuxHop mux = 3;
+  // As PushDeviceConfigRequest.retire_sensor_ids.
+  repeated int64 retire_sensor_ids = 4;
+}
+
+message RewireChipResponse {
+  int64 change_id = 1;
+}
+
+enum SensorChangeKind {
+  SENSOR_CHANGE_KIND_UNSPECIFIED = 0;
+  SENSOR_CHANGE_KIND_ADD = 1;
+  SENSOR_CHANGE_KIND_REWIRE = 2;
+}
+
+enum SensorChangeStatus {
+  SENSOR_CHANGE_STATUS_UNSPECIFIED = 0;
+  // The board has not answered.
+  SENSOR_CHANGE_STATUS_WAITING = 1;
+  // The board refused it; see rejection_reason.
+  SENSOR_CHANGE_STATUS_REJECTED = 2;
+  // Accepted, but the board does not report the sensor as requested.
+  SENSOR_CHANGE_STATUS_ACCEPTED_NOT_REPORTED = 3;
+  // Reported as requested, with no reading since the change.
+  SENSOR_CHANGE_STATUS_CONFIGURED_NO_READINGS = 4;
+  SENSOR_CHANGE_STATUS_LIVE = 5;
+}
+
+message ChangeSensor {
+  // Unset until the board has reported the sensor.
+  optional int64 sensor_id = 1;
+  firmware.SensorType sensor_type = 2;
+  string name = 3;
+}
+
+message SensorChange {
+  int64 change_id = 1;
+  int64 board_id = 2;
+  SensorChangeKind kind = 3;
+  firmware.ChipType chip_type = 4;
+  uint32 i2c_address = 5;
+  // Unset means directly on the root bus.
+  firmware.MuxHop mux = 6;
+  repeated ChangeSensor sensors = 7;
+  google.protobuf.Timestamp submitted_at = 8;
+  SensorChangeStatus status = 9;
+  // The board's reason; set only when status is rejected.
+  string rejection_reason = 10;
+  bool board_offline = 11;
+  // A later change replaced this one; it is never sent again.
+  bool superseded = 12;
+}
+
+message GetSensorChangeRequest {
+  int64 change_id = 1;
+}
+
+message GetSensorChangeResponse {
+  SensorChange change = 1;
+}
+
+message ListSensorChangesRequest {
+  int64 board_id = 1;
+}
+
+message ListSensorChangesResponse {
+  repeated SensorChange changes = 1;
+}
+
+message ChipMeasurement {
+  firmware.SensorType sensor_type = 1;
+  string name = 2;
+  string unit = 3;
+}
+
+message ChipAddress {
+  uint32 i2c_address = 1;
+  bool is_default = 2;
+  // Wiring that selects this address, e.g. "ADDR=GND".
+  string addr_config = 3;
+}
+
+message ChipTypeInfo {
+  firmware.ChipType chip_type = 1;
+  string name = 2;
+  string description = 3;
+  repeated ChipMeasurement measurements = 4;
+  repeated ChipAddress addresses = 5;
+}
+
+message ListChipTypesRequest {}
+
+message ListChipTypesResponse {
+  repeated ChipTypeInfo chip_types = 1;
+}
+
+message WiringPeriod {
+  // Unset when the address was not recorded.
+  optional uint32 i2c_address = 1;
+  repeated firmware.MuxHop mux_path = 2;
+  google.protobuf.Timestamp valid_from = 3;
+  // Unset for the current wiring.
+  google.protobuf.Timestamp valid_to = 4;
+}
+
+message GetSensorWiringHistoryRequest {
+  int64 sensor_id = 1;
+}
+
+message GetSensorWiringHistoryResponse {
+  repeated WiringPeriod periods = 1;
+}
+
+enum EnrolmentCodeState {
+  ENROLMENT_CODE_STATE_UNSPECIFIED = 0;
+  ENROLMENT_CODE_STATE_UNUSED = 1;
+  ENROLMENT_CODE_STATE_EXPIRED = 2;
+  ENROLMENT_CODE_STATE_LOCKED_OUT = 3;
+  ENROLMENT_CODE_STATE_USED = 4;
+}
+
+message GetEnrolmentCodeStatusRequest {
+  int64 code_id = 1;
+}
+
+message GetEnrolmentCodeStatusResponse {
+  EnrolmentCodeState state = 1;
+  // The board that used the code; set only when state is used.
+  optional int64 board_id = 2;
+  string device_id = 3;
+  // Whether that board is reporting.
+  ReportingState reporting_state = 4;
 }

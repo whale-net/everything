@@ -1,0 +1,13 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "sensorchange",
+    srcs = ["sensorchange.go"],
+    importpath = "github.com/whale-net/everything/leaflab/sensorchange",
+    visibility = ["//leaflab:__subpackages__"],
+    deps = [
+        "//firmware/proto:configpb",
+        "//firmware/proto:firmwarepb",
+        "@com_github_google_uuid//:uuid",
+    ],
+)

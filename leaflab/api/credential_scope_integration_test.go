@@ -194,6 +194,30 @@ func TestCredentialScope_EveryWriteRPC(t *testing.T) {
 		}
 	})
 
+	// Board actions that only authorize so far: the owner gets past the board
+	// check and nothing changes.
+	pendingBoardWrites := []struct {
+		method string
+		call   func(context.Context) (any, error)
+	}{
+		{"AddSensorChip", func(ctx context.Context) (any, error) {
+			return srv.AddSensorChip(ctx, &pb.AddSensorChipRequest{BoardId: boardID})
+		}},
+		{"RewireChip", func(ctx context.Context) (any, error) {
+			return srv.RewireChip(ctx, &pb.RewireChipRequest{SensorId: sensorID})
+		}},
+	}
+	for _, w := range pendingBoardWrites {
+		covered[w.method] = true
+		t.Run(w.method, func(t *testing.T) {
+			assertRefused(t, stranger, w.method, "does not own this board", w.call)
+			assertRefused(t, admin, w.method, "does not own this board", w.call)
+			before := credentialScopeSnapshot(t, pool)
+			assert.Equal(t, codes.Unimplemented, status.Code(invoke(owner, w.method, w.call)))
+			assert.Equal(t, before, credentialScopeSnapshot(t, pool))
+		})
+	}
+
 	// Refused to every credential: the admin holds the role and the owner the
 	// board, so neither right is what is missing.
 	const notAccepted = "does not accept API tokens or agent credentials"
