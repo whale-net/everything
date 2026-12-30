@@ -81,6 +81,7 @@ go_test(
         "idempotency_schema_test.go",
         "dispatch_test.go",
         "listdefs_test.go",
+        "run_python_test.go",
         "search_test.go",
     ],
     embed = [":tools"],
