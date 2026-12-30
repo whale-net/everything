@@ -12,6 +12,7 @@ go_library(
         "session.go",
         "transport.go",
         "value.go",
+        "vfs.go",
     ],
     importpath = "github.com/whale-net/everything/libs/go/monty",
     visibility = ["//visibility:public"],
@@ -29,6 +30,7 @@ go_test(
         "client_test.go",
         "frame_test.go",
         "session_test.go",
+        "vfs_test.go",
     ],
     embed = [":monty"],
     deps = [

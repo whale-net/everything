@@ -437,10 +437,19 @@ func describeOS(oc *pb.OsCall) (*Call, error) {
 		call.Args = []any{a.GetSeconds()}
 	case *pb.OsCall_AsyncSleep:
 		call.Args = []any{a.GetDelay()}
+	case *pb.OsCall_TextWrite:
+		call.Args = []any{a.GetPath(), a.GetData()}
+	case *pb.OsCall_BytesWrite:
+		call.Args = []any{a.GetPath(), a.GetData()}
+	case *pb.OsCall_Mkdir:
+		call.Args = []any{a.GetPath(), a.GetParents(), a.GetExistOk()}
+	case *pb.OsCall_Rename:
+		call.Args = []any{a.GetSrc(), a.GetDst()}
+	case *pb.OsCall_Open:
+		call.Args = []any{a.GetPath(), a.GetMode()}
 	default:
-		// The remaining operations (write, open, mkdir, rename, ...) carry a
-		// structured payload the host has to know to interpret; surfacing the
-		// name alone is enough for a host to answer "not handled".
+		// Surface unknown structured payloads as text so hosts without a
+		// dedicated handler can still answer "not handled".
 		call.Args = []any{fmt.Sprintf("%v", a)}
 	}
 	return call, nil
