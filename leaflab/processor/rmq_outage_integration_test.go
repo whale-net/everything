@@ -121,10 +121,9 @@ func (outagePublisher) Publish(context.Context, string, string, interface{}) err
 
 func TestDatabaseOutageLongerThanAttemptBoundLosesNoMessage(t *testing.T) {
 	const (
-		device      = "outage-board"
-		queue       = "outage-processor"
-		maxAttempts = 2
-		readings    = 5
+		device   = "outage-board"
+		queue    = "outage-processor"
+		readings = 5
 	)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -150,7 +149,10 @@ func TestDatabaseOutageLongerThanAttemptBoundLosesNoMessage(t *testing.T) {
 	if err := consumer.BindExchange("amq.topic", []string{"leaflab.#"}); err != nil {
 		t.Fatal(err)
 	}
-	consumer.SetRetryPolicy(rmq.RetryPolicy{MaxPermanentAttempts: maxAttempts, MinDelay: 50 * time.Millisecond, MaxDelay: 250 * time.Millisecond})
+	// The processor's real attempt bound, with shorter delays.
+	policy := processorRetryPolicy
+	policy.MinDelay, policy.MaxDelay = 50*time.Millisecond, 250*time.Millisecond
+	consumer.SetRetryPolicy(policy)
 
 	handler := NewMessageHandler(slog.Default(), NewRepository(proxied), NewSensorCache(), outagePublisher{})
 	var mu sync.Mutex
@@ -223,7 +225,7 @@ func TestDatabaseOutageLongerThanAttemptBoundLosesNoMessage(t *testing.T) {
 		defer mu.Unlock()
 		past := 0
 		for _, n := range failures {
-			if n > 3*maxAttempts {
+			if n > 3*policy.MaxPermanentAttempts {
 				past++
 			}
 		}

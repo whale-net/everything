@@ -223,7 +223,7 @@ Consumers of this library (`bazel query 'rdeps(//..., //libs/go/rmq)'`; update t
 
 | Consumer (queue) | Handler errors | Ordering | DLQ |
 |------------------|----------------|----------|-----|
-| `leaflab/processor` | transient unless `*PermanentError` | delayed | yes |
+| `leaflab/processor` | undecodable, constraint violation and ack for an unrecorded config version are permanent (5 attempts); the rest transient | delayed | yes |
 | `manmanv2/processor` | local `PermanentError` is Acked by its wrapper; the rest transient | `PreserveOrder` | yes |
 | `manmanv2/host` commands (`host-<id>-commands`) | `*PermanentError` or transient | delayed | yes |
 | `manmanv2/api` workshop installation status | undecodable is permanent; the rest transient | `PreserveOrder` | no |
