@@ -5,16 +5,21 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/leaflab/apitoken"
+	"github.com/whale-net/everything/leaflab/desiredstate"
 )
 
 func (b *submitBoard) retireSensor(id int64) {
@@ -112,4 +117,83 @@ func TestRetireSensor_OwnerOnly(t *testing.T) {
 
 	assert.Zero(t, b.count("sensor_retirement_history"))
 	assert.Empty(t, b.pub.sent)
+}
+
+// Through the real interceptor: an owner's read-only token changes nothing, and
+// one with change access retires the sensor.
+func TestRetireSensor_ReadOnlyTokenRefused(t *testing.T) {
+	ctx := context.Background()
+	b := newSubmitBoard(t)
+	light := b.sensorNamed("light")
+	store, err := apitoken.NewStore(ctx, b.pool)
+	require.NoError(t, err)
+	interceptor := selectiveUnaryInterceptor(nil, store)
+	readOnly, _, err := store.MintTokensPage(ctx, "owner-push-sub", "read-only", false)
+	require.NoError(t, err)
+	writable, _, err := store.MintTokensPage(ctx, "owner-push-sub", "writable", true)
+	require.NoError(t, err)
+	srv := NewLeafLabAPIServer(b.srv.repo, b.pub, slog.Default())
+	retire := func(raw string) error {
+		_, err := interceptor(
+			metadata.NewIncomingContext(ctx, metadata.Pairs("authorization", "Bearer "+raw)), nil,
+			&grpc.UnaryServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/RetireSensor"},
+			func(ctx context.Context, _ any) (any, error) {
+				return srv.RetireSensor(ctx, &pb.RetireSensorRequest{SensorId: light})
+			})
+		return err
+	}
+
+	err = retire(readOnly)
+	assert.Equal(t, codes.PermissionDenied, status.Code(err), "%v", err)
+	assert.ErrorContains(t, err, "change access")
+	assert.Zero(t, b.count("sensor_retirement_history"))
+	assert.Zero(t, b.count("device_config"))
+	assert.Empty(t, b.pub.sent)
+
+	require.NoError(t, retire(writable))
+	assert.Equal(t, 1, b.count("sensor_retirement_history WHERE valid_to IS NULL"))
+	assert.Len(t, b.pub.sent, 1)
+}
+
+// A retired sensor's name and position go to other sensors at once, without
+// consent to retire anything.
+func TestRetireSensor_FreesNameAndPositionForOtherSensors(t *testing.T) {
+	b := newSubmitBoard(t)
+	air := b.chipSensor("air", "temperature", "SHT3x", 0x44)
+	b.acceptedConfig()
+	light := b.sensorNamed("light")
+	b.retireSensor(light)
+
+	_, err := b.srv.RenameSensor(b.ctx, &pb.RenameSensorRequest{SensorId: air, Name: "light"})
+	require.NoError(t, err)
+	_, err = b.srv.AddSensorChip(b.ctx, &pb.AddSensorChipRequest{BoardId: b.boardID,
+		ChipType: configpb.ChipType_CHIP_TYPE_BH1750, I2CAddress: 0x23,
+		Sensors: []*pb.ChipSensorName{{Name: "lamp", SensorType: submitLux}}})
+	require.NoError(t, err)
+
+	assertWired(t, b.lastSent()["lamp"], 0x23)
+	assertWired(t, b.lastSent()["light"], 0x44)
+	assert.Equal(t, map[int64]bool{light: true}, b.retired())
+}
+
+// Readings taken before a sensor's retirement ended do not count towards it
+// holding its name and position once it is back.
+func TestRetireSensor_EarlierReadingsHoldNothingOnceBack(t *testing.T) {
+	ctx := context.Background()
+	b := newSubmitBoard(t)
+	light := b.sensorNamed("light")
+	lastReading := func() bool {
+		states, err := desiredstate.HoldStates(ctx, b.pool, b.boardID)
+		require.NoError(t, err)
+		return states[light].LastReadingAt != nil
+	}
+	require.True(t, lastReading())
+
+	b.retireSensor(light)
+	require.NoError(t, desiredstate.Unretire(ctx, b.pool, light))
+	assert.False(t, lastReading(), "the old reading still counts")
+	assert.Equal(t, 1, b.count("sensor_reading WHERE sensor_id = "+strconv.FormatInt(light, 10)))
+
+	b.reading(light)
+	assert.True(t, lastReading())
 }

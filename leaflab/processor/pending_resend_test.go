@@ -4,9 +4,13 @@ import (
 	"context"
 	"log/slog"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	configpb "github.com/whale-net/everything/firmware/proto/config"
 )
 
 type pendingListRepo struct {
@@ -47,4 +51,44 @@ func TestRunPendingResend_RepeatsUntilCancelled(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("did not stop on cancel")
 	}
+}
+
+// retiredLastSensorRepo is a connected board whose only sensor was retired and
+// which has not answered the empty config.
+type retiredLastSensorRepo struct{ stubRepo }
+
+func (r *retiredLastSensorRepo) ListBoardsAwaitingAnswer(context.Context, time.Duration) ([]PendingBoard, error) {
+	return []PendingBoard{{BoardID: 1, DeviceID: "retired-board"}}, nil
+}
+
+func (r *retiredLastSensorRepo) GetLatestSentConfig(context.Context, int64) (*SentConfig, error) {
+	return &SentConfig{Config: &configpb.DeviceConfig{DeviceId: "retired-board", Version: 7}}, nil
+}
+
+// On the production interval, an unanswered empty config goes out within a
+// minute and then no more than once a minute.
+func TestRunPendingResend_SendsAnEmptyConfigWithinAMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pub := &autoPublishRecorder{}
+		h := NewMessageHandler(slog.Default(), &retiredLastSensorRepo{}, NewSensorCache(), pub)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.RunPendingResend(ctx, pendingResendInterval)
+		}()
+
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		require.Len(t, pub.sent, 1)
+		assert.Empty(t, pub.sent[0].GetSensors())
+		assert.Equal(t, uint64(7), pub.sent[0].GetVersion())
+
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		assert.Len(t, pub.sent, 61)
+
+		cancel()
+		<-done
+	})
 }
