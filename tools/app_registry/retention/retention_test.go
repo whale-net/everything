@@ -177,35 +177,125 @@ func TestConfigurableWindowsAndExclusions(t *testing.T) {
 		Artifacts: []Artifact{
 			img("cand", "acme-widget", "v1.0.0", 4),
 			img("keep", "acme-widget", "v1.0.1", 4),
-			img("excluded-kind", "acme-widget", "v1.2.0", 20),
+			img("latest", "acme-widget", "v1.1.0", 4),
 			img("excluded-app", "acme-other", "v1.0.0", 20),
 			img("excluded-app-keep", "acme-other", "v1.0.1", 20),
+			chart("excluded-kind-keep", "acme-chart", "v2.0.0", 20),
 		},
 	}
+
 	cfg := DefaultConfig()
 	cfg.NonLatestMinorGraceDays = 3
-	cfg.ExcludedKinds = []repository.ArtifactKind{repository.ArtifactKindImage}
-	// Exclude by owner full name only for a second kind to exercise both paths.
-	cfg.ExcludedKinds = nil
-	cfg.NonLatestMinorGraceDays = 3
-	cfg.ExcludedApps = []string{"acme-widget", "acme-other"}
 	res, err := Evaluate(cfg, snap)
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}
-	if res.Plan.CandidateCount != 0 || res.Plan.ExcludedCount != 5 {
-		t.Fatalf("counts = %+v, want 5 excluded", res.Plan)
+	if !hasCandidate(res, "cand") {
+		t.Fatalf("4d artifact should become a candidate under a 3d grace window")
+	}
+	if res.Plan.CandidateCount != 2 {
+		t.Fatalf("counts = %+v, want 2 candidates", res.Plan)
+	}
+
+	cfg.ExcludedApps = []string{"acme-widget"}
+	res, err = Evaluate(cfg, snap)
+	if err != nil {
+		t.Fatalf("Evaluate: %v", err)
+	}
+	if res.Plan.ExcludedCount != 3 || res.Plan.CandidateCount != 1 || hasCandidate(res, "cand") {
+		t.Fatalf("counts = %+v, want widget artifacts excluded", res.Plan)
 	}
 
 	cfg = DefaultConfig()
-	cfg.NonLatestMinorGraceDays = 3
 	cfg.ExcludedKinds = []repository.ArtifactKind{repository.ArtifactKindImage}
 	res, err = Evaluate(cfg, snap)
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}
-	if res.Plan.CandidateCount != 0 || res.Plan.ExcludedCount != 5 {
-		t.Fatalf("counts = %+v, want all images excluded by kind", res.Plan)
+	if res.Plan.ExcludedCount != 5 || res.Plan.ProtectedCount != 1 || res.Plan.CandidateCount != 0 {
+		t.Fatalf("counts = %+v, want 5 images excluded and chart protected", res.Plan)
+	}
+}
+
+func TestConfigNormalizationAndValidation(t *testing.T) {
+	snap := Snapshot{
+		Now: testNow(),
+		Artifacts: []Artifact{
+			img("old", "acme-widget", "v1.0.0", 20),
+			img("keep", "acme-widget", "v1.0.1", 20),
+		},
+	}
+	res, err := Evaluate(Config{}, snap)
+	if err != nil {
+		t.Fatalf("Evaluate with zero config: %v", err)
+	}
+	if !hasCandidate(res, "old") {
+		t.Fatalf("zero config should normalize to default windows")
+	}
+
+	cfg := DefaultConfig()
+	cfg.LookbackWeeks = -1
+	if _, err := Evaluate(cfg, snap); err == nil {
+		t.Fatalf("expected negative lookback to be rejected")
+	}
+	cfg = DefaultConfig()
+	cfg.NonLatestMinorGraceDays = -1
+	if _, err := Evaluate(cfg, snap); err == nil {
+		t.Fatalf("expected negative non-latest grace to be rejected")
+	}
+	cfg = DefaultConfig()
+	cfg.LatestMinorGraceDays = -1
+	if _, err := Evaluate(cfg, snap); err == nil {
+		t.Fatalf("expected negative latest grace to be rejected")
+	}
+	snap.Now = time.Time{}
+	if _, err := Evaluate(DefaultConfig(), snap); err == nil {
+		t.Fatalf("expected missing Now to be rejected")
+	}
+}
+
+func TestPromotedChartPinProtection(t *testing.T) {
+	snap := Snapshot{
+		Now: testNow(),
+		Artifacts: []Artifact{
+			chart("promoted-old-chart", "acme-chart", "v1.0.0", 20),
+			chart("promoted-old-chart-keep", "acme-chart", "v1.0.1", 20),
+			chart("latest-chart", "acme-chart", "v2.0.0", 20),
+			img("pinned-by-promoted", "acme-img", "v1.0.0", 20),
+			img("pinned-by-promoted-keep", "acme-img", "v1.0.1", 20),
+		},
+		ActivePromotions: []ActivePromotion{{ArtifactID: "promoted-old-chart", EnvironmentKey: "prod"}},
+		ChartPins: []ChartPin{
+			{ChartArtifactID: "promoted-old-chart", PinnedArtifactID: "pinned-by-promoted"},
+		},
+	}
+	res := evaluateDefault(t, snap)
+	if hasCandidate(res, "promoted-old-chart") {
+		t.Fatalf("actively promoted chart must be protected")
+	}
+	if hasCandidate(res, "pinned-by-promoted") {
+		t.Fatalf("artifact pinned by an actively promoted chart must be protected")
+	}
+}
+
+func TestPinnedChartProtectionPropagatesTransitively(t *testing.T) {
+	snap := Snapshot{
+		Now: testNow(),
+		Artifacts: []Artifact{
+			chart("root", "acme-chart", "v3.0.0", 20),
+			chart("child-old", "acme-chart", "v2.0.0", 20),
+			chart("child-old-keep", "acme-chart", "v2.0.1", 20),
+			img("leaf", "acme-img", "v1.0.0", 20),
+			img("leaf-keep", "acme-img", "v1.0.1", 20),
+		},
+		ChartPins: []ChartPin{
+			{ChartArtifactID: "root", PinnedArtifactID: "child-old"},
+			{ChartArtifactID: "child-old", PinnedArtifactID: "leaf"},
+		},
+	}
+	res := evaluateDefault(t, snap)
+	if hasCandidate(res, "child-old") || hasCandidate(res, "leaf") {
+		t.Fatalf("transitively pinned chart and image must be protected, candidates=%v", candIDs(res))
 	}
 }
 
