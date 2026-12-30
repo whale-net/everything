@@ -170,6 +170,17 @@ service SessionService {
   // terminal event has been emitted. Reuses TranscriptEvent rather than a
   // second event shape -- see this task's Scaffold note.
   rpc StreamEvents(StreamEventsRequest) returns (stream TranscriptEvent);
+
+  // GetContext reads immutable context records for a session. The request
+  // selects exactly one lookup mode: an explicit ordered ID list (duplicates
+  // collapsed, first-seen order preserved) or a single head ID whose parent
+  // chain is resolved iteratively. Read-only by construction -- there are no
+  // Create/Update/Delete context RPCs. Authorization matches GetSession and
+  // ReadTranscript: any authenticated caller may read any session. NOT_FOUND
+  // lists every missing ID. INVALID_ARGUMENT for bad UUIDs or neither/multiple
+  // lookup modes, FAILED_PRECONDITION for a cycle or missing chain link,
+  // RESOURCE_EXHAUSTED when the chain hop or byte limit is exceeded.
+  rpc GetContext(GetContextRequest) returns (GetContextResponse);
 }
 
 // SessionState mirrors whagent_net/session.Status (#2109) as an explicit
@@ -686,4 +697,36 @@ message GetDashboardSummaryResponse {
   double total_cost_usd_today = 3;
   // True when any of today's turn costs is an estimate.
   bool cost_includes_estimate = 4;
+}
+
+// ContextRecord is the wire shape of an immutable context record. Payload is
+// verbatim bytes, never summarized or interpreted.
+message ContextRecord {
+  string id = 1;
+  string session_id = 2;
+  string kind = 3;
+  optional string parent_head_id = 4;
+  repeated string explicit_ref_ids = 5;
+  bytes payload = 6;
+  int64 byte_size = 7;
+  string sha256 = 8;
+  google.protobuf.Timestamp created_at = 9;
+}
+
+// ContextIDList is an ordered list of context record UUIDs; duplicates are
+// collapsed and first-seen order is preserved in the response.
+message ContextIDList {
+  repeated string ids = 1;
+}
+
+message GetContextRequest {
+  string session_id = 1;
+  oneof lookup {
+    ContextIDList explicit_ids = 2;
+    string head_id = 3;
+  }
+}
+
+message GetContextResponse {
+  repeated ContextRecord records = 1;
 }
