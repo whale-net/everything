@@ -112,6 +112,7 @@ from friendly_computing_machine.src.friendly_computing_machine.temporal.shitpost
     ShitpostWorkflow,
 )
 from friendly_computing_machine.src.friendly_computing_machine.temporal.whagent.activity import (
+    delete_slack_message_activity,
     get_whagent_session_activity,
     insert_thread_session_activity,
     post_slack_thread_message_activity,
@@ -174,6 +175,7 @@ ACTIVITIES = [
     update_thread_session_status_activity,
     post_slack_thread_message_activity,
     update_slack_message_activity,
+    delete_slack_message_activity,
     shitposter_gate_activity,
     resolve_persona_activity,
     generate_shitpost_activity,

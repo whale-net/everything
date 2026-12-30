@@ -194,11 +194,33 @@ def slack_whale_admin_process_poll(ack, body, respond):
         respond(response_type="ephemeral", text="Unauthorized.")
         return
     channel_id = (body.get("actions") or [{}])[0].get("value", "")
-    logger.info("admin %s requested poll process & research for channel=%s", user_id, channel_id)
-    respond(
-        response_type="ephemeral",
-        text=f"Queued poll processing and pending research for <#{channel_id}> (triggered by `{user_id}`).",
-    )
+    try:
+        from friendly_computing_machine.src.friendly_computing_machine.bot.task.musicpoll import (
+            MusicPollProcessPoll,
+        )
+
+        status = MusicPollProcessPoll()._run()
+        logger.info(
+            "admin %s ran poll process & research for channel=%s status=%s",
+            user_id,
+            channel_id,
+            status,
+        )
+        respond(
+            response_type="ephemeral",
+            text=(
+                f"Finished poll processing and pending research for <#{channel_id}> "
+                f"(status: `{status}`, triggered by `{user_id}`)."
+            ),
+        )
+    except Exception:
+        logger.exception(
+            "failed running poll process & research for channel=%s", channel_id
+        )
+        respond(
+            response_type="ephemeral",
+            text=f"Failed running poll processing and pending research for <#{channel_id}>.",
+        )
 
 
 def _dispatch_weekly_music_poll(*, channel_id: str, dry_run: bool, user_id: str) -> str:
@@ -218,7 +240,7 @@ def _dispatch_weekly_music_poll(*, channel_id: str, dry_run: bool, user_id: str)
         WeeklyMusicPollWorkflow.run,
         WeeklyMusicPollParams(channel=channel_id, dry_run=dry_run),
         id=wf_id,
-        task_queue=get_temporal_queue_name(),
+        task_queue=get_temporal_queue_name("main"),
     )
     logger.info(
         "admin %s dispatched %s workflow_id=%s channel=%s",
