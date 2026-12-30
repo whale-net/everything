@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -33,6 +32,19 @@ func RegisterListModelDefinitions(srv *mcp.Server, client pb.SessionServiceClien
 	}, t.call)
 }
 
-func (t *listModelDefinitionsTool) call(context.Context, *mcp.CallToolRequest, ListModelDefinitionsInput) (*mcp.CallToolResult, ListModelDefinitionsOutput, error) {
-	return nil, ListModelDefinitionsOutput{}, errors.New("list_model_definitions: not implemented")
+// call forwards to api, which alone validates the request and checks roles.
+func (t *listModelDefinitionsTool) call(ctx context.Context, _ *mcp.CallToolRequest, in ListModelDefinitionsInput) (*mcp.CallToolResult, ListModelDefinitionsOutput, error) {
+	ctx, err := resolveFrameworkGrantToken(ctx, t.grant)
+	if err != nil {
+		return nil, ListModelDefinitionsOutput{}, err
+	}
+	resp, err := t.client.ListModelDefinitions(ctx, &pb.ListModelDefinitionsRequest{IncludeRetired: in.IncludeRetired})
+	if err != nil {
+		return nil, ListModelDefinitionsOutput{}, toolError("ListModelDefinitions", err)
+	}
+	out := ListModelDefinitionsOutput{ModelDefinitions: make([]ModelDefinitionOutput, 0, len(resp.GetModelDefinitions()))}
+	for _, d := range resp.GetModelDefinitions() {
+		out.ModelDefinitions = append(out.ModelDefinitions, modelDefinitionOutput(d))
+	}
+	return nil, out, nil
 }

@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -35,6 +34,15 @@ func RegisterUpdateModelDefinition(srv *mcp.Server, client pb.SessionServiceClie
 	}, t.call)
 }
 
-func (t *updateModelDefinitionTool) call(context.Context, *mcp.CallToolRequest, UpdateModelDefinitionInput) (*mcp.CallToolResult, UpdateModelDefinitionOutput, error) {
-	return nil, UpdateModelDefinitionOutput{}, errors.New("update_model_definition: not implemented")
+// call forwards to api, which alone validates the request and checks roles.
+func (t *updateModelDefinitionTool) call(ctx context.Context, _ *mcp.CallToolRequest, in UpdateModelDefinitionInput) (*mcp.CallToolResult, UpdateModelDefinitionOutput, error) {
+	ctx, err := resolveFrameworkGrantToken(ctx, t.grant)
+	if err != nil {
+		return nil, UpdateModelDefinitionOutput{}, err
+	}
+	resp, err := t.client.UpdateModelDefinition(ctx, &pb.UpdateModelDefinitionRequest{Id: in.ID, Model: in.Model, Provider: in.Provider})
+	if err != nil {
+		return nil, UpdateModelDefinitionOutput{}, toolError("UpdateModelDefinition", err)
+	}
+	return nil, UpdateModelDefinitionOutput{ModelDefinition: modelDefinitionOutput(resp.GetModelDefinition())}, nil
 }

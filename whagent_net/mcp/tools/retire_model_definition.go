@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -33,6 +32,15 @@ func RegisterRetireModelDefinition(srv *mcp.Server, client pb.SessionServiceClie
 	}, t.call)
 }
 
-func (t *retireModelDefinitionTool) call(context.Context, *mcp.CallToolRequest, RetireModelDefinitionInput) (*mcp.CallToolResult, RetireModelDefinitionOutput, error) {
-	return nil, RetireModelDefinitionOutput{}, errors.New("retire_model_definition: not implemented")
+// call forwards to api, which alone validates the request and checks roles.
+func (t *retireModelDefinitionTool) call(ctx context.Context, _ *mcp.CallToolRequest, in RetireModelDefinitionInput) (*mcp.CallToolResult, RetireModelDefinitionOutput, error) {
+	ctx, err := resolveFrameworkGrantToken(ctx, t.grant)
+	if err != nil {
+		return nil, RetireModelDefinitionOutput{}, err
+	}
+	resp, err := t.client.RetireModelDefinition(ctx, &pb.RetireModelDefinitionRequest{Id: in.ID})
+	if err != nil {
+		return nil, RetireModelDefinitionOutput{}, toolError("RetireModelDefinition", err)
+	}
+	return nil, RetireModelDefinitionOutput{ModelDefinition: modelDefinitionOutput(resp.GetModelDefinition())}, nil
 }

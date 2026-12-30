@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -33,6 +32,15 @@ func RegisterGetModelDefinition(srv *mcp.Server, client pb.SessionServiceClient,
 	}, t.call)
 }
 
-func (t *getModelDefinitionTool) call(context.Context, *mcp.CallToolRequest, GetModelDefinitionInput) (*mcp.CallToolResult, GetModelDefinitionOutput, error) {
-	return nil, GetModelDefinitionOutput{}, errors.New("get_model_definition: not implemented")
+// call forwards to api, which alone validates the request and checks roles.
+func (t *getModelDefinitionTool) call(ctx context.Context, _ *mcp.CallToolRequest, in GetModelDefinitionInput) (*mcp.CallToolResult, GetModelDefinitionOutput, error) {
+	ctx, err := resolveFrameworkGrantToken(ctx, t.grant)
+	if err != nil {
+		return nil, GetModelDefinitionOutput{}, err
+	}
+	resp, err := t.client.GetModelDefinition(ctx, &pb.GetModelDefinitionRequest{Id: in.ID})
+	if err != nil {
+		return nil, GetModelDefinitionOutput{}, toolError("GetModelDefinition", err)
+	}
+	return nil, GetModelDefinitionOutput{ModelDefinition: modelDefinitionOutput(resp.GetModelDefinition())}, nil
 }
