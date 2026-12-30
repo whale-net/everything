@@ -50,9 +50,9 @@ templ Boards(data components.LayoutData, boards []*leaflabapipb.BoardWithState, 
 // unnamed, per #1765's boardDisplayName) is the primary label; device_id
 // stays visible underneath, monospaced, so it can still be matched against
 // the eFuse-derived identifier printed on the hardware. Each row links to
-// the board's detail page (#1503). The Region column (#2318, FR12) shows
-// each board's current recorded region, verbatim from the API -- display
-// only here; the set/change/clear control lives on the board detail screen
+// the board's dashboard and its detail page (#1503). The Region column
+// (#2318, FR12) shows each board's current recorded region, verbatim from
+// the API -- display only here; the set/change/clear control lives on the board detail screen
 // (board_detail.templ's BoardRegionCard), so the list never grows a second
 // copy of the write path.
 templ boardsTable(boards []*leaflabapipb.BoardWithState) {
@@ -75,7 +75,10 @@ templ boardsTable(boards []*leaflabapipb.BoardWithState) {
 						<td>@boardRecordedRegionCell(board.RecordedRegionId, board.GetRecordedRegionName())</td>
 						<td>@boardStateCell(board)</td>
 						<td class="text-right">
-							<a href={ templ.URL(fmt.Sprintf("/boards/%d", board.GetBoardId())) } class="btn btn-primary btn-sm">View</a>
+							<div class="flex justify-end gap-2">
+								<a href={ templ.URL(fmt.Sprintf("/boards/%d/dashboard", board.GetBoardId())) } class="btn btn-ghost btn-sm">Dashboard</a>
+								<a href={ templ.URL(fmt.Sprintf("/boards/%d", board.GetBoardId())) } class="btn btn-primary btn-sm">View</a>
+							</div>
 						</td>
 					</tr>
 				}
