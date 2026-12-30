@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 
+	"github.com/whale-net/everything/libs/go/s3"
 	"github.com/whale-net/everything/tools/app_registry/server/repository"
 )
 
@@ -55,7 +58,108 @@ func (a *S3CASAdapter) Backend() repository.StorageBackend {
 	return repository.StorageBackendS3
 }
 
-// Delete implements Adapter.
+// Delete implements Adapter. Before deleting, it checks for other references
+// across artifact_version_blob and firmware_provenance.storage_key; a shared
+// blob is retained and reported as skipped (FR-8). A missing object is an
+// idempotent success (FR-11).
 func (a *S3CASAdapter) Delete(ctx context.Context, candidate repository.ArchiveCandidate) (DeleteResult, error) {
-	return DeleteResult{}, fmt.Errorf("%w: s3 delete %s", ErrNotImplemented, candidate.TargetReference)
+	op := "s3:" + candidate.ArtifactID
+	digest, storageKey, err := resolveCASReference(candidate.TargetReference)
+	if err != nil {
+		return DeleteResult{}, permanentError(op, err)
+	}
+
+	count, err := a.refs.CountOtherBlobReferences(ctx, digest, storageKey, candidate.ArtifactID)
+	if err != nil {
+		return DeleteResult{}, transientError(op, fmt.Errorf("count blob references: %w", err))
+	}
+	if count > 0 {
+		slog.InfoContext(ctx, "s3/cas blob retained; still referenced",
+			"artifact_id", candidate.ArtifactID,
+			"storage_key", storageKey,
+			"references", count,
+		)
+		return DeleteResult{
+			Status:     OutcomeSkipped,
+			SkipReason: fmt.Sprintf("blob %s is still referenced by %d other artifact(s)", storageKey, count),
+		}, nil
+	}
+
+	if err := a.objects.Delete(ctx, storageKey); err != nil {
+		if s3.IsNoSuchKey(err) {
+			return DeleteResult{Status: OutcomeDeleted}, nil
+		}
+		return DeleteResult{}, classifyS3DeleteError(op, err)
+	}
+
+	slog.InfoContext(ctx, "s3/cas blob deleted",
+		"artifact_id", candidate.ArtifactID,
+		"storage_key", storageKey,
+	)
+	return DeleteResult{Status: OutcomeDeleted}, nil
+}
+
+// resolveCASReference accepts a CAS digest (sha256:<hex>), a CAS object key
+// (blobs/sha256/<hex>), an s3:// URL, or a bare hex digest and returns both the
+// digest and storage-key forms used by the refcount query.
+func resolveCASReference(ref string) (digest, storageKey string, err error) {
+	raw := strings.TrimSpace(ref)
+	if raw == "" {
+		return "", "", errors.New("s3 target reference is empty")
+	}
+	if strings.HasPrefix(raw, "s3://") {
+		rest := strings.TrimPrefix(raw, "s3://")
+		slash := strings.Index(rest, "/")
+		if slash < 0 || slash == len(rest)-1 {
+			return "", "", fmt.Errorf("s3 target reference %q has no object key", ref)
+		}
+		raw = rest[slash+1:]
+	}
+	if strings.HasPrefix(raw, "sha256:") {
+		d, perr := repository.ParseDigest(raw)
+		if perr != nil {
+			return "", "", perr
+		}
+		key, perr := repository.CASKey(d)
+		if perr != nil {
+			return "", "", perr
+		}
+		return d, key, nil
+	}
+	const blobKeyPrefix = "blobs/sha256/"
+	if strings.HasPrefix(raw, blobKeyPrefix) {
+		d, perr := repository.ParseDigest("sha256:" + strings.TrimPrefix(raw, blobKeyPrefix))
+		if perr != nil {
+			return "", "", perr
+		}
+		return d, raw, nil
+	}
+	if d, perr := repository.ParseDigest("sha256:" + raw); perr == nil {
+		key, kerr := repository.CASKey(d)
+		if kerr != nil {
+			return "", "", kerr
+		}
+		return d, key, nil
+	}
+	// An opaque storage key still needs the firmware_provenance lookup.
+	return "", raw, nil
+}
+
+func classifyS3DeleteError(op string, err error) *DeleteError {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return transientError(op, err)
+	}
+	msg := strings.ToLower(err.Error())
+	for _, hint := range []string{
+		"statuscode: 5", "status code: 5", "http 5",
+		"statuscode: 429", "status code: 429", "http 429",
+		"timeout", "timed out", "temporarily", "throttl",
+		"slowdown", "serviceunavailable", "connection reset",
+		"connection refused", "broken pipe", "unexpected eof", "i/o timeout",
+	} {
+		if strings.Contains(msg, hint) {
+			return transientError(op, err)
+		}
+	}
+	return permanentError(op, err)
 }

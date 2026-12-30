@@ -6,6 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"strings"
 
 	"github.com/whale-net/everything/tools/app_registry/server/repository"
 )
@@ -70,4 +73,49 @@ type Adapter interface {
 	// Delete removes the candidate's backing object. Missing objects are
 	// idempotent successes (FR-11); shared S3/CAS blobs return OutcomeSkipped.
 	Delete(ctx context.Context, candidate repository.ArchiveCandidate) (DeleteResult, error)
+}
+
+const maxErrorBodyBytes = 4096
+
+// permanentError wraps a non-retryable adapter failure.
+func permanentError(op string, err error) *DeleteError {
+	return &DeleteError{Kind: ErrorKindPermanent, Op: op, Err: err}
+}
+
+// transientError wraps a retryable adapter failure.
+func transientError(op string, err error) *DeleteError {
+	return &DeleteError{Kind: ErrorKindTransient, Op: op, Err: err}
+}
+
+// classifyHTTPFailure maps a non-success HTTP response to a transient or
+// permanent DeleteError, preserving a bounded excerpt of the response body.
+func classifyHTTPFailure(op string, status int, body string) *DeleteError {
+	detail := strings.TrimSpace(body)
+	if len(detail) > maxErrorBodyBytes {
+		detail = detail[:maxErrorBodyBytes]
+	}
+	var err error
+	if detail != "" {
+		err = fmt.Errorf("http %d: %s", status, detail)
+	} else {
+		err = fmt.Errorf("http %d", status)
+	}
+	if status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500 {
+		return transientError(op, err)
+	}
+	return permanentError(op, err)
+}
+
+// readResponseBody drains and closes a response body, returning a bounded
+// string suitable for error messages.
+func readResponseBody(resp *http.Response) string {
+	if resp == nil || resp.Body == nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
