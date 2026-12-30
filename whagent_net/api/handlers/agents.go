@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,11 +73,23 @@ func agentDefToProto(d *session.AgentDefinition) (*pb.AgentDefinition, error) {
 	return out, nil
 }
 
-// ListAgents returns every current agent definition ordered by agent_id.
-func (s *SessionServer) ListAgents(ctx context.Context, _ *pb.ListAgentsRequest) (*pb.ListAgentsResponse, error) {
+// ListAgents returns every current agent definition ordered by agent_id;
+// include_retired adds retired agents and requires the admin role.
+func (s *SessionServer) ListAgents(ctx context.Context, req *pb.ListAgentsRequest) (*pb.ListAgentsResponse, error) {
+	if req.GetIncludeRetired() && !s.isAgentAdmin(ctx) {
+		return nil, status.Error(codes.PermissionDenied, "listing retired agents requires the agent admin role")
+	}
 	defs, err := s.store.AgentDefinitions().ListCurrent(ctx)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list agents: %v", err)
+	}
+	if req.GetIncludeRetired() {
+		retired, err := s.store.AgentDefinitions().ListRetired(ctx)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "list retired agents: %v", err)
+		}
+		defs = append(defs, retired...)
+		slices.SortStableFunc(defs, func(a, b *session.AgentDefinition) int { return strings.Compare(a.AgentID, b.AgentID) })
 	}
 	resp := &pb.ListAgentsResponse{}
 	for _, d := range defs {
@@ -84,20 +97,33 @@ func (s *SessionServer) ListAgents(ctx context.Context, _ *pb.ListAgentsRequest)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "encode agent: %v", err)
 		}
+		// Only retired agents' latest rows are closed in this listing.
+		p.Retired = d.ValidTo != nil
 		resp.Agents = append(resp.Agents, p)
 	}
 	return resp, nil
 }
 
-// GetAgent returns one agent's current definition; include_history requires
-// the admin role.
+// GetAgent returns one agent's current definition. include_history, and
+// reading a retired agent, require the admin role.
 func (s *SessionServer) GetAgent(ctx context.Context, req *pb.GetAgentRequest) (*pb.GetAgentResponse, error) {
-	if req.GetIncludeHistory() && !s.isAgentAdmin(ctx) {
+	admin := s.isAgentAdmin(ctx)
+	if req.GetIncludeHistory() && !admin {
 		return nil, status.Error(codes.PermissionDenied, "definition history requires the agent admin role")
 	}
 	cur, err := s.store.AgentDefinitions().GetCurrent(ctx, req.GetAgentId())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "get agent: %v", err)
+	}
+	var hist []*session.AgentDefinition
+	if req.GetIncludeHistory() || (cur == nil && admin) {
+		if hist, err = s.store.AgentDefinitions().History(ctx, req.GetAgentId()); err != nil {
+			return nil, status.Errorf(codes.Internal, "agent history: %v", err)
+		}
+	}
+	retired := cur == nil && len(hist) > 0
+	if retired {
+		cur = hist[len(hist)-1]
 	}
 	if cur == nil {
 		return nil, status.Errorf(codes.NotFound, "agent %q not found", req.GetAgentId())
@@ -106,11 +132,8 @@ func (s *SessionServer) GetAgent(ctx context.Context, req *pb.GetAgentRequest) (
 	if resp.Current, err = agentDefToProto(cur); err != nil {
 		return nil, status.Errorf(codes.Internal, "encode agent: %v", err)
 	}
+	resp.Current.Retired = retired
 	if req.GetIncludeHistory() {
-		hist, err := s.store.AgentDefinitions().History(ctx, req.GetAgentId())
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "agent history: %v", err)
-		}
 		for _, d := range hist {
 			p, err := agentDefToProto(d)
 			if err != nil {
@@ -128,7 +151,7 @@ func (s *SessionServer) UpdateAgent(ctx context.Context, req *pb.UpdateAgentRequ
 	if !s.isAgentAdmin(ctx) {
 		return nil, status.Error(codes.PermissionDenied, "updating an agent requires the agent admin role")
 	}
-	def, err := s.validateUpdateAgent(ctx, req)
+	def, err := s.validateAgentDefinition(ctx, req, false)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +171,9 @@ func (s *SessionServer) UpdateAgent(ctx context.Context, req *pb.UpdateAgentRequ
 	return &pb.UpdateAgentResponse{Current: p}, nil
 }
 
-func (s *SessionServer) validateUpdateAgent(ctx context.Context, req *pb.UpdateAgentRequest) (*session.AgentDefinition, error) {
+// validateAgentDefinition builds the definition req describes, for a create
+// or an update.
+func (s *SessionServer) validateAgentDefinition(ctx context.Context, req *pb.UpdateAgentRequest, create bool) (*session.AgentDefinition, error) {
 	bad := func(format string, a ...any) error { return status.Errorf(codes.InvalidArgument, format, a...) }
 	if req.GetAgentId() == "" {
 		return nil, bad("agent_id is required")
@@ -200,9 +225,12 @@ func (s *SessionServer) validateUpdateAgent(ctx context.Context, req *pb.UpdateA
 	}
 	// The ceiling applies only when the value changes, so an existing
 	// over-ceiling definition can still be edited for its other fields.
-	cur, err := s.store.AgentDefinitions().GetCurrent(ctx, req.GetAgentId())
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "look up agent: %v", err)
+	var cur *session.AgentDefinition
+	if !create {
+		var err error
+		if cur, err = s.store.AgentDefinitions().GetCurrent(ctx, req.GetAgentId()); err != nil {
+			return nil, status.Errorf(codes.Internal, "look up agent: %v", err)
+		}
 	}
 	if cur == nil || cur.MaxCostUSD != def.MaxCostUSD {
 		if err := session.ValidateMaxCostUSD("max_cost_usd", def.MaxCostUSD); err != nil {
@@ -249,13 +277,68 @@ func (s *SessionServer) validateUpdateAgent(ctx context.Context, req *pb.UpdateA
 }
 
 // CreateAgent writes a new agent's first definition (admin only).
-func (s *SessionServer) CreateAgent(context.Context, *pb.CreateAgentRequest) (*pb.CreateAgentResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "CreateAgent is not implemented")
+func (s *SessionServer) CreateAgent(ctx context.Context, req *pb.CreateAgentRequest) (*pb.CreateAgentResponse, error) {
+	if !s.isAgentAdmin(ctx) {
+		return nil, status.Error(codes.PermissionDenied, "creating an agent requires the agent admin role")
+	}
+	def, err := s.validateAgentDefinition(ctx, createAsUpdate(req), true)
+	if err != nil {
+		return nil, err
+	}
+	switch err := s.store.AgentDefinitions().Create(ctx, def); {
+	case errors.Is(err, session.ErrAgentExists):
+		return nil, status.Errorf(codes.AlreadyExists, "agent id %q is already used by a current or retired agent", req.GetAgentId())
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "create agent: %v", err)
+	}
+	p, err := agentDefToProto(def)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "encode agent: %v", err)
+	}
+	return &pb.CreateAgentResponse{Current: p}, nil
+}
+
+// createAsUpdate maps a create request onto the update request so both are
+// validated by the same rules.
+func createAsUpdate(req *pb.CreateAgentRequest) *pb.UpdateAgentRequest {
+	return &pb.UpdateAgentRequest{
+		AgentId:              req.GetAgentId(),
+		Model:                req.GetModel(),
+		ModelDefinitionId:    req.ModelDefinitionId,
+		ToolSet:              req.GetToolSet(),
+		MaxTurns:             req.GetMaxTurns(),
+		MaxCostUsd:           req.GetMaxCostUsd(),
+		MaxToolIterations:    req.GetMaxToolIterations(),
+		ToolLoadingMode:      req.GetToolLoadingMode(),
+		RequiredRole:         req.RequiredRole,
+		Scope:                req.GetScope(),
+		SystemPrompt:         req.GetSystemPrompt(),
+		IdleTimeout:          req.IdleTimeout,
+		WebSearch:            req.GetWebSearch(),
+		WebSearchMaxSearches: req.WebSearchMaxSearches,
+	}
 }
 
 // RetireAgent closes an agent's current definition (admin only).
-func (s *SessionServer) RetireAgent(context.Context, *pb.RetireAgentRequest) (*pb.RetireAgentResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "RetireAgent is not implemented")
+func (s *SessionServer) RetireAgent(ctx context.Context, req *pb.RetireAgentRequest) (*pb.RetireAgentResponse, error) {
+	if !s.isAgentAdmin(ctx) {
+		return nil, status.Error(codes.PermissionDenied, "retiring an agent requires the agent admin role")
+	}
+	def, err := s.store.AgentDefinitions().Retire(ctx, req.GetAgentId())
+	switch {
+	case errors.Is(err, session.ErrAgentNotFound):
+		return nil, status.Errorf(codes.NotFound, "agent %q not found", req.GetAgentId())
+	case errors.Is(err, session.ErrSupersedeConflict):
+		return nil, status.Errorf(codes.Aborted, "agent %q was modified concurrently; retry", req.GetAgentId())
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "retire agent: %v", err)
+	}
+	p, err := agentDefToProto(def)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "encode agent: %v", err)
+	}
+	p.Retired = true
+	return &pb.RetireAgentResponse{Definition: p}, nil
 }
 
 // GetDashboardSummary returns today's (UTC) per-agent traffic and cost.

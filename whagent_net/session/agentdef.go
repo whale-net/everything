@@ -138,7 +138,8 @@ type AgentDefinitionStore interface {
 	// ValidFrom.
 	Upsert(ctx context.Context, def *AgentDefinition) error
 	// Register inserts def as agentID's current row only when agentID has
-	// none; created reports whether it did. It never updates a row, and
+	// no row at all, so a retired agent stays retired; created reports
+	// whether it did. It never updates a row, and
 	// concurrent registrations of one agent_id leave exactly one current
 	// row with no error. Fills in ID, CreatedAt and ValidFrom when created.
 	Register(ctx context.Context, def *AgentDefinition) (created bool, err error)
@@ -162,7 +163,7 @@ type AgentDefinitionStore interface {
 	ListCurrent(ctx context.Context) ([]*AgentDefinition, error)
 	// Supersede atomically closes agentID's current row and opens newDef as
 	// the new current row, in one transaction with one shared timestamp.
-	// Returns ErrAgentNotFound when agentID has no current row and
+	// Returns ErrAgentNotFound when agentID is unknown or retired and
 	// ErrSupersedeConflict when a concurrent supersede won the race.
 	Supersede(ctx context.Context, agentID string, newDef *AgentDefinition) (*AgentDefinition, error)
 	// Create inserts def as a new agent's first row. Returns ErrAgentExists
@@ -361,17 +362,47 @@ func (s agentDefinitionStore) CurrentAssignment(ctx context.Context, sessionID u
 
 // Create implements AgentDefinitionStore.
 func (s agentDefinitionStore) Create(ctx context.Context, def *AgentDefinition) error {
-	return errors.New("create agent definition: not implemented")
+	created, err := RegisterAgentDefinition(ctx, s.pool, def)
+	if err != nil {
+		return err
+	}
+	if !created {
+		return ErrAgentExists
+	}
+	return nil
 }
 
 // Retire implements AgentDefinitionStore.
 func (s agentDefinitionStore) Retire(ctx context.Context, agentID string) (*AgentDefinition, error) {
-	return nil, errors.New("retire agent definition: not implemented")
+	def, err := scanAgentDefinition(s.pool.QueryRow(ctx, `
+		UPDATE agent_definition SET valid_to = clock_timestamp()
+		WHERE agent_id = $1 AND valid_to IS NULL
+		RETURNING `+agentDefinitionColumns, agentID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		// A concurrent supersede may have closed the row we waited on.
+		cur, qerr := s.GetCurrent(ctx, agentID)
+		if qerr != nil {
+			return nil, qerr
+		}
+		if cur != nil {
+			return nil, ErrSupersedeConflict
+		}
+		return nil, ErrAgentNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("retire agent definition: %w", err)
+	}
+	return def, nil
 }
 
 // ListRetired implements AgentDefinitionStore.
 func (s agentDefinitionStore) ListRetired(ctx context.Context) ([]*AgentDefinition, error) {
-	return nil, errors.New("list retired agent definitions: not implemented")
+	return s.queryDefs(ctx, "list retired agent definitions", `
+		SELECT DISTINCT ON (agent_id) `+agentDefinitionColumns+`
+		FROM agent_definition d
+		WHERE NOT EXISTS (SELECT 1 FROM agent_definition c WHERE c.agent_id = d.agent_id AND c.valid_to IS NULL)
+		ORDER BY agent_id, valid_from DESC, created_at DESC
+	`)
 }
 
 // Querier is the QueryRow surface shared by *pgxpool.Pool and *pgx.Conn, so
@@ -386,8 +417,8 @@ func (s agentDefinitionStore) Register(ctx context.Context, def *AgentDefinition
 	return RegisterAgentDefinition(ctx, s.pool, def)
 }
 
-// RegisterAgentDefinition inserts def only if its agent_id has no current
-// row. A single statement guarded by idx_agent_definition_current, so racing
+// RegisterAgentDefinition inserts def only if its agent_id has no row,
+// current or closed. A single statement guarded by idx_agent_definition_current, so racing
 // callers leave one current row and none errors.
 func RegisterAgentDefinition(ctx context.Context, q Querier, def *AgentDefinition) (bool, error) {
 	toolSet, err := json.Marshal(def.ToolSet)
@@ -403,7 +434,7 @@ func RegisterAgentDefinition(ctx context.Context, q Querier, def *AgentDefinitio
 	err = q.QueryRow(ctx, `
 		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches)
 		SELECT $1::text, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
-		WHERE NOT EXISTS (SELECT 1 FROM agent_definition WHERE agent_id = $1::text AND valid_to IS NULL)
+		WHERE NOT EXISTS (SELECT 1 FROM agent_definition WHERE agent_id = $1::text)
 		ON CONFLICT (agent_id) WHERE valid_to IS NULL DO NOTHING
 		RETURNING id, created_at, valid_from
 	`, def.AgentID, def.Scope, def.Model, def.ModelDefinitionID, toolSet, def.MaxTurns, def.MaxCostUSD, def.MaxToolIterations, def.RequiredRole, string(toolLoadingMode), def.SystemPrompt, def.IdleTimeoutSeconds, def.WebSearch, maxSearches).Scan(&def.ID, &def.CreatedAt, &def.ValidFrom)
@@ -486,11 +517,12 @@ func (s agentDefinitionStore) Supersede(ctx context.Context, agentID string, new
 	`, agentID).Scan(&curID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// A concurrent supersede may have closed the row we waited on.
-		var any bool
-		if qerr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_definition WHERE agent_id = $1)`, agentID).Scan(&any); qerr != nil {
+		// No current row on re-check means the agent is unknown or retired.
+		var current bool
+		if qerr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_definition WHERE agent_id = $1 AND valid_to IS NULL)`, agentID).Scan(&current); qerr != nil {
 			return nil, fmt.Errorf("check agent definition exists: %w", qerr)
 		}
-		if any {
+		if current {
 			return nil, ErrSupersedeConflict
 		}
 		return nil, ErrAgentNotFound

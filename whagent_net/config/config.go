@@ -4,7 +4,7 @@
 // its own copy rather than reading a mounted path at runtime -- mirrors
 // firmware/sensor/catalog's chips.yaml precedent) plus the Go shape Load
 // decodes it into. whagent_net/migrate registers Load's result on each
-// deploy, creating only agents with no current row; whagent_net/api/main.go
+// deploy, creating only agents that never existed; whagent_net/api/main.go
 // also uses it for RequiredRoles/DevRoles below.
 //
 // Load and Validate check the config's shape only, no I/O: the
