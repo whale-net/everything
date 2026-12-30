@@ -80,6 +80,7 @@ go_test(
         "agentdef_integration_test.go",
         "agentdef_web_search_integration_test.go",
         "artifacts_integration_test.go",
+        "context_store_integration_test.go",
         "idletimeout_integration_test.go",
         "dashboard_integration_test.go",
         "idempotency_integration_test.go",

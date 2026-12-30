@@ -131,6 +131,11 @@ func scanContextRecord(row pgx.Row) (ContextRecord, error) {
 }
 
 func uuidStrings(ids []uuid.UUID) []string {
+	if len(ids) == 0 {
+		// nil so pgx writes SQL NULL rather than an empty array; the
+		// single-link-mode check constraint requires NULL for the unused mode.
+		return nil
+	}
 	out := make([]string, len(ids))
 	for i, id := range ids {
 		out[i] = id.String()
