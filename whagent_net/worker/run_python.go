@@ -212,6 +212,7 @@ func (a *Activities) RunPython(ctx context.Context, in RunPythonInput) (RunPytho
 
 	code := in.Code
 	inputArtifactIDs := in.InputArtifactIDs
+	inputContextIDs := in.InputContextIDs
 	if in.CallID != "" && code == "" && in.RawArguments != "" {
 		decoded, err := decodeRunPythonCallArgs(in.RawArguments)
 		if err != nil {
@@ -222,6 +223,7 @@ func (a *Activities) RunPython(ctx context.Context, in RunPythonInput) (RunPytho
 		}
 		code = decoded.Code
 		inputArtifactIDs = decoded.ArtifactIDs
+		inputContextIDs = decoded.ContextIDs
 	} else if in.CallID != "" && code == "" {
 		return commitResult(RunPythonResult{
 			IsError: true,
@@ -276,6 +278,42 @@ func (a *Activities) RunPython(ctx context.Context, in RunPythonInput) (RunPytho
 		}
 		vpath := inputVirtualPath(ref, seen)
 		inputs[vpath] = data
+	}
+
+	// Mount referenced immutable context record payloads read-only. Pre-v1
+	// workflows never set ContextRefsVersion, so replay ignores the field.
+	if in.ContextRefsVersion >= 1 && len(inputContextIDs) > 0 {
+		if a.ContextStore == nil {
+			return commitResult(RunPythonResult{
+				IsError: true,
+				Error:   "run_python: context store is not configured",
+			})
+		}
+		records, err := a.ContextStore.GetRecordsByIDs(ctx, in.SessionID, inputContextIDs)
+		if err != nil {
+			var notFound *session.ErrContextNotFound
+			if errors.As(err, &notFound) {
+				missing := make([]string, len(notFound.MissingIDs))
+				for i, id := range notFound.MissingIDs {
+					missing[i] = id.String()
+				}
+				res := RunPythonResult{
+					IsError: true,
+					Error:   fmt.Sprintf("input context record(s) %s not found in session", strings.Join(missing, ", ")),
+				}
+				recorded, recErr := recordRunPythonOutcome(ctx, ledger, idempKey, res)
+				if recErr != nil {
+					return RunPythonResult{}, recErr
+				}
+				return commitResult(recorded)
+			}
+			return RunPythonResult{}, fmt.Errorf("run_python: load input context records: %w", err)
+		}
+		for _, rec := range records {
+			vpath := contextRecordVirtualPath(rec.ID)
+			seen[vpath] = struct{}{}
+			inputs[vpath] = rec.Payload
+		}
 	}
 
 	maxSubcalls, err := montyMaxSubcallsFromEnv()
@@ -385,6 +423,18 @@ func decodeRunPythonCallArgs(raw string) (runPythonCallArgs, error) {
 	args, err := tools.DecodeArguments(raw)
 	if err != nil {
 		return runPythonCallArgs{}, fmt.Errorf("malformed arguments: %v", err)
+	}
+	keys := make([]string, 0, len(args))
+	for key := range args {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "code", "input_artifact_ids", "input_context_ids":
+		default:
+			return runPythonCallArgs{}, fmt.Errorf("unknown argument %q: inline payload arguments are not accepted", key)
+		}
 	}
 	rawCode, ok := args["code"]
 	if !ok {
