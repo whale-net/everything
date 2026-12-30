@@ -68,7 +68,7 @@ func TestOutcomeBarStore_Upsert_IdenticalValuesTwice_ConvergesOnOneRow(t *testin
 	})
 	require.NoError(t, err)
 
-	assert.Equal(t, first.ID, second.ID, "two Upserts with an identical (channel_id, metric_name, threshold_value) triple must yield the same row id (NFR1)")
+	assert.Equal(t, first, second, "identical upserts must return the same row, including its update time (NFR1)")
 
 	var count int
 	require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM outcome_bar WHERE channel_id = $1`, ch.ID).Scan(&count))
