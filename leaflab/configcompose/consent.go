@@ -1,9 +1,11 @@
 package configcompose
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"sort"
+	"strings"
 
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 )
@@ -11,6 +13,15 @@ import (
 // MaxBoardSensors is the most sensors a board can take in one DeviceConfig
 // (firmware/proto/config.options).
 const MaxBoardSensors = 16
+
+// Firmware pool and field sizes (firmware/config/config_applier.h and
+// firmware/proto/config.options).
+const (
+	MaxChipsPerType = 8
+	MaxMuxChannels  = 16
+	// MaxSensorNameBytes leaves room for nanopb's terminator.
+	MaxSensorNameBytes = 31
+)
 
 // ConsentNeed is what a change needs from the sensor it would retire.
 type ConsentNeed string
@@ -51,8 +62,9 @@ type Consent struct {
 	Changes []DesiredChange
 	Input   ComposeInput
 	// Full is true when the board is over capacity and no quiet sensor is left
-	// to retire.
-	Full bool
+	// to retire; Limit names the capacity exceeded.
+	Full  bool
+	Limit string
 	// InUse is the need a change has of a sensor that Holds, which no consent
 	// covers; empty when there is none.
 	InUse   ConsentNeed
@@ -91,7 +103,8 @@ func ConflictsNeedingConsent(in ComposeInput, sub Submission) Consent {
 		}
 		need = append(need, movesOntoQuiet(hyp, sub.Push)...)
 		if len(need) == 0 && sub.Sends {
-			need, out.Full = overCapacity(after, changes, sub.Consented)
+			need, out.Limit = overCapacity(after, changes, sub.Consented)
+			out.Full = out.Limit != ""
 		}
 		added := false
 		for _, r := range need {
@@ -175,7 +188,8 @@ func clashes(after ComposeInput, changes []DesiredChange, stored bool) (out []Re
 			case name != "" && takes(e, FieldName) && !takes(o, FieldName) &&
 				(o.cfg.GetName() == name || (stored && storedName[o.sensorID] == name)):
 				r = Retirement{o.sensorID, name, NeedName}
-			case takes(e, FieldWiring) && !takes(o, FieldWiring) && sameHardware(e.cfg, o.cfg):
+			case takes(e, FieldWiring) && !takes(o, FieldWiring) && (sameHardware(e.cfg, o.cfg) ||
+				OtherChipAt(e.cfg, o.cfg) || DirectAndMuxed(e.cfg, o.cfg)):
 				r = Retirement{o.sensorID, o.cfg.GetName(), NeedHardware}
 			default:
 				continue
@@ -247,41 +261,125 @@ func movesOntoQuiet(in ComposeInput, push []*configpb.SensorConfig) []Retirement
 	return out
 }
 
-// overCapacity picks quiet sensors to retire until the config fits the board:
-// consented ones first, then those silent longest.
-func overCapacity(after ComposeInput, changes []DesiredChange, consented []int64) (out []Retirement, full bool) {
-	kept, _ := composeEntries(after)
-	excess := len(kept) - MaxBoardSensors
-	if excess <= 0 {
-		return nil, false
-	}
-	var candidates []*entry
-	for _, e := range kept {
-		changed := slices.ContainsFunc(changes, func(c DesiredChange) bool {
-			return slices.Contains(e.changeIDs, c.ChangeID)
-		})
-		if quiet(after, e) && !changed {
-			candidates = append(candidates, e)
+// OtherChipAt reports whether two entries put different chip types at one
+// position. An unknown chip type matches any.
+func OtherChipAt(a, b *configpb.SensorConfig) bool {
+	return makeAddrKey(a.GetI2CAddress(), a.GetMuxPath()) == makeAddrKey(b.GetI2CAddress(), b.GetMuxPath()) &&
+		a.GetChipType() != 0 && b.GetChipType() != 0 && a.GetChipType() != b.GetChipType()
+}
+
+// DirectAndMuxed reports whether two entries use one I2C address, one on the
+// root bus and one behind a mux channel.
+func DirectAndMuxed(a, b *configpb.SensorConfig) bool {
+	return a.GetI2CAddress() == b.GetI2CAddress() && (len(a.GetMuxPath()) == 0) != (len(b.GetMuxPath()) == 0)
+}
+
+// capacity is one firmware pool: each distinct slot an entry uses takes one of
+// max places.
+type capacity struct {
+	name  string
+	max   int
+	slots func(*configpb.SensorConfig) []string
+}
+
+func capacities() []capacity {
+	out := []capacity{{
+		name: "sensors", max: MaxBoardSensors,
+		slots: func(sc *configpb.SensorConfig) []string { return []string{string(hwKeyOf(sc))} },
+	}}
+	for _, v := range configpb.ChipType_value {
+		chip := configpb.ChipType(v)
+		if chip == 0 {
+			continue
 		}
+		out = append(out, capacity{
+			name: strings.TrimPrefix(chip.String(), "CHIP_TYPE_") + " chips", max: MaxChipsPerType,
+			slots: func(sc *configpb.SensorConfig) []string {
+				if sc.GetChipType() != chip {
+					return nil
+				}
+				return []string{string(makeAddrKey(sc.GetI2CAddress(), sc.GetMuxPath()))}
+			},
+		})
 	}
+	sort.Slice(out[1:], func(i, j int) bool { return out[1+i].name < out[1+j].name })
+	return append(out, capacity{
+		name: "mux channels", max: MaxMuxChannels,
+		slots: func(sc *configpb.SensorConfig) []string {
+			var keys []string
+			for i := range sc.GetMuxPath() {
+				keys = append(keys, string(makeAddrKey(0, sc.GetMuxPath()[:i+1])))
+			}
+			return keys
+		},
+	})
+}
+
+// overCapacity picks quiet sensors to retire until the config fits the board:
+// consented ones first, then those silent longest. limit names a capacity that
+// retiring cannot bring the config within.
+func overCapacity(after ComposeInput, changes []DesiredChange, consented []int64) (out []Retirement, limit string) {
+	kept, _ := composeEntries(after)
 	lastReading := func(e *entry) int64 {
 		if h := after.Holds[e.sensorID]; h.LastReadingAt != nil {
 			return h.LastReadingAt.UnixNano()
 		}
 		return math.MinInt64
 	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		a, b := candidates[i], candidates[j]
-		if x, y := slices.Contains(consented, a.sensorID), slices.Contains(consented, b.sensorID); x != y {
-			return x
+	retirable := func(e *entry) bool {
+		changed := slices.ContainsFunc(changes, func(c DesiredChange) bool {
+			return slices.Contains(e.changeIDs, c.ChangeID)
+		})
+		return quiet(after, e) && !changed
+	}
+	for _, c := range capacities() {
+		users := map[string][]*entry{}
+		var order []string
+		for _, e := range kept {
+			for _, k := range c.slots(e.cfg) {
+				if users[k] == nil {
+					order = append(order, k)
+				}
+				users[k] = append(users[k], e)
+			}
 		}
-		return lastReading(a) < lastReading(b)
-	})
-	if len(candidates) < excess {
-		return nil, true
+		excess := len(order) - c.max
+		if excess <= 0 {
+			continue
+		}
+		// A slot is freed only by retiring everything in it.
+		var free []string
+		for _, k := range order {
+			if !slices.ContainsFunc(users[k], func(e *entry) bool { return !retirable(e) }) {
+				free = append(free, k)
+			}
+		}
+		consentedSlot := func(k string) bool {
+			return !slices.ContainsFunc(users[k], func(e *entry) bool { return !slices.Contains(consented, e.sensorID) })
+		}
+		newest := func(k string) int64 {
+			t := int64(math.MinInt64)
+			for _, e := range users[k] {
+				t = max(t, lastReading(e))
+			}
+			return t
+		}
+		sort.SliceStable(free, func(i, j int) bool {
+			if x, y := consentedSlot(free[i]), consentedSlot(free[j]); x != y {
+				return x
+			}
+			return newest(free[i]) < newest(free[j])
+		})
+		if len(free) < excess {
+			return nil, fmt.Sprintf("%d %s", c.max, c.name)
+		}
+		for _, k := range free[:excess] {
+			for _, e := range users[k] {
+				out = append(out, Retirement{e.sensorID, e.cfg.GetName(), NeedCapacity})
+			}
+		}
+		// Retiring changes what the remaining capacities count.
+		return out, ""
 	}
-	for _, e := range candidates[:excess] {
-		out = append(out, Retirement{e.sensorID, e.cfg.GetName(), NeedCapacity})
-	}
-	return out, false
+	return nil, ""
 }

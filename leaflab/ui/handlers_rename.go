@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -176,6 +177,12 @@ func renameSensorErrorMessage(err error) string {
 	st, ok := status.FromError(err)
 	if !ok {
 		return "Failed to rename sensor: " + err.Error()
+	}
+	// A typed refusal already says why, naming the sensor or limit at fault.
+	for _, d := range st.Details() {
+		if info, ok := d.(*errdetails.ErrorInfo); ok && info.Domain == "leaflab" && st.Code() != codes.PermissionDenied {
+			return st.Message()
+		}
 	}
 	switch st.Code() {
 	case codes.InvalidArgument:
