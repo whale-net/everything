@@ -24,14 +24,20 @@ type IdempotencyKeyed interface {
 
 // DeriveIdempotencyKey deterministically derives the idempotency_key
 // (LB4) a session's tool call carries from (sessionID, turn, callIndex): a
-// colon-joined "sessionID:turn:callIndex". By construction this is stable
-// across retries of the same call -- a retry of a failed call re-sends
-// the same turn and callIndex within the same session, so it re-derives
-// to the exact same key -- callers must never regenerate this key on
-// retry, and must never derive it any other way. This is a pure function
-// of its three arguments with no hidden state (no randomness, no
+// colon-joined "sessionID:turn:callIndex". A run_python call_tool subcall
+// passes its subcallSeq as an optional fourth coordinate, yielding
+// "sessionID:turn:callIndex:subcallSeq" so each subcall has its own key
+// within the outer run_python call. By construction this is stable across
+// retries of the same call -- a retry of a failed call re-sends the same
+// turn, callIndex, and subcallSeq within the same session, so it
+// re-derives to the exact same key -- callers must never regenerate this
+// key on retry, and must never derive it any other way. This is a pure
+// function of its arguments with no hidden state (no randomness, no
 // wall-clock reads), so it is safe to call repeatedly for the same call.
-func DeriveIdempotencyKey(sessionID string, turn, callIndex int) string {
+func DeriveIdempotencyKey(sessionID string, turn, callIndex int, subcallSeq ...int) string {
+	if len(subcallSeq) > 0 {
+		return fmt.Sprintf("%s:%d:%d:%d", sessionID, turn, callIndex, subcallSeq[0])
+	}
 	return fmt.Sprintf("%s:%d:%d", sessionID, turn, callIndex)
 }
 

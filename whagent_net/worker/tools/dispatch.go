@@ -181,6 +181,10 @@ type DispatchInput struct {
 	// across an activity retry of the same call.
 	Turn      int
 	CallIndex int
+	// SubcallSeq, when > 0, marks this dispatch as a run_python call_tool
+	// subcall so its idempotency key includes the subcall sequence and its
+	// ledger reservation uses a subcall-only call_index coordinate.
+	SubcallSeq int
 	// Call is the model-requested tool call (llm.ToolCall) to dispatch.
 	Call llm.ToolCall
 	// Mode and Unlocked (FR9) are the same two values
