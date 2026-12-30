@@ -19,6 +19,14 @@ struct TokenResponse {
   int64_t expires_at = 0;       // unix seconds
   bool has_offer = false;
   char offer[kMaxOffer] = {};   // raw JSON object, valid when has_offer
+
+  // Optional broker endpoint; absent fields leave the board on its fallback.
+  bool has_mqtt_host = false;
+  char mqtt_host[64] = {};
+  bool has_mqtt_port = false;
+  uint16_t mqtt_port = 0;
+  bool has_mqtt_tls = false;
+  bool mqtt_tls = false;
 };
 
 // Each Build* returns the body length, or 0 if it does not fit / input is

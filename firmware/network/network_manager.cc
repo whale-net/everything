@@ -9,6 +9,8 @@
 
 #include "firmware/network/network_manager.h"
 
+#include <cstdio>
+
 #include "firmware/credentials/redact.h"
 #include "pw_log/log.h"
 
@@ -43,6 +45,16 @@ namespace firmware {
 void NetworkManager::Connect() {
   if (state_ == State::kConnecting || state_ == State::kReady) return;
   TransitionTo(State::kConnecting);
+}
+
+void NetworkManager::UpdateMqttBroker(const char* host, uint16_t port,
+                                      bool tls) {
+  snprintf(mqtt_host_storage_, sizeof(mqtt_host_storage_), "%s",
+           host != nullptr ? host : "");
+  config_.mqtt_host = mqtt_host_storage_;
+  config_.mqtt_port = port;
+  config_.mqtt_tls = tls;
+  mqtt_enabled_ = mqtt_host_storage_[0] != '\0';
 }
 
 void NetworkManager::UpdateMqttLogin(const char* user, const char* pass,
