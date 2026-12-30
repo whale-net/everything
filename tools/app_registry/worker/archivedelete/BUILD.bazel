@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "archivedelete",
@@ -12,6 +12,19 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//libs/go/s3",
+        "//tools/app_registry/server/repository",
+    ],
+)
+
+go_test(
+    name = "archivedelete_test",
+    srcs = [
+        "chartmuseum_test.go",
+        "ghcr_test.go",
+        "s3cas_test.go",
+    ],
+    embed = [":archivedelete"],
+    deps = [
         "//tools/app_registry/server/repository",
     ],
 )
