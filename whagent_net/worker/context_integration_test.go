@@ -505,8 +505,10 @@ func TestActivities_BuildContext_NoRoom_LogsExactlyOneWarningWithoutText(t *test
 // explicit refs -- no 50-row truncation ceiling.
 func TestActivities_BuildContext_ContextChain_ExposesAllArtifactReferences(t *testing.T) {
 	ctx := context.Background()
-	store, _ := newTestStore(t)
-	sess := newTestSessionRow(t, ctx, store)
+	baseStore, db := newTestStore(t)
+	s3Client, _, _ := newFakeS3Client(t)
+	store := session.New(db.Pool, nil, session.WithS3(s3Client))
+	sess := newTestSessionRow(t, ctx, baseStore)
 
 	const artifactCount = 55
 	putIDs := make(map[uuid.UUID]bool, artifactCount)
