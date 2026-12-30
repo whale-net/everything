@@ -93,6 +93,9 @@ func NewWorkshopStatusHandler(installationRepo repository.WorkshopInstallationRe
 		consumer:         consumer,
 	}
 
+	// A retried progress update must not overtake and overwrite a later status.
+	consumer.SetRetryPolicy(rmq.RetryPolicy{PreserveOrder: true})
+
 	consumer.RegisterHandler("status.workshop.installation.#", handler.handleStatusUpdate)
 
 	return handler, nil
@@ -113,7 +116,7 @@ func (h *WorkshopStatusHandler) handleStatusUpdate(ctx context.Context, msg rmq.
 	var update hostrmq.InstallationStatusUpdate
 	if err := json.Unmarshal(msg.Body, &update); err != nil {
 		slog.Warn("failed to unmarshal installation status update", "error", err)
-		return err
+		return &rmq.PermanentError{Err: err}
 	}
 
 	slog.Info("received installation status update",

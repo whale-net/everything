@@ -49,6 +49,8 @@ type Consumer struct {
 	bindings     []binding // exchange + routing keys bound at creation time
 
 	retry RetryPolicy
+	// held counts consecutive PreserveOrder failures; consume goroutine only.
+	held int
 	// scheduleRetry overrides the broker-backed publishRetry; nil outside tests.
 	scheduleRetry retryScheduler
 	retryMu       sync.Mutex    // guards retryChannel
@@ -426,6 +428,7 @@ func (c *Consumer) handleMessage(ctx context.Context, delivery amqp.Delivery) {
 	}
 
 	// Acknowledge message
+	c.held = 0
 	delivery.Ack(false)
 }
 

@@ -5,6 +5,7 @@ package rmq
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -143,5 +144,65 @@ func TestRetryAgainstBroker(t *testing.T) {
 				t.Errorf("calls = %v, want bad:3 flaky:7 good:1", calls)
 			}
 		})
+	}
+}
+
+// PreserveOrder relies on the broker returning a requeued message ahead of
+// those published after it.
+func TestRetryPreserveOrderAgainstBroker(t *testing.T) {
+	conn := startRetryRabbitMQ(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	const queue = "retry-preserve-order"
+	consumer, err := NewConsumer(conn, queue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer consumer.Close()
+	consumer.SetRetryPolicy(RetryPolicy{PreserveOrder: true, MinDelay: 20 * time.Millisecond, MaxDelay: 50 * time.Millisecond})
+
+	bodies := []string{"first", "second", "third"}
+	var mu sync.Mutex
+	var stored []string
+	failures := 0
+	done := make(chan struct{})
+	consumer.RegisterHandler("#", func(_ context.Context, m Message) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if string(m.Body) == "first" && failures < 5 {
+			failures++
+			return errors.New("connection refused")
+		}
+		if stored = append(stored, string(m.Body)); len(stored) == len(bodies) {
+			close(done)
+		}
+		return nil
+	})
+
+	ch, err := conn.Channel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ch.Close()
+	// Published before consuming starts, so all three are waiting in the queue.
+	for _, body := range bodies {
+		if err := ch.PublishWithContext(ctx, "", queue, false, false, amqp.Publishing{Body: []byte(body)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := consumer.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("timed out waiting for all messages")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(stored, bodies) {
+		t.Errorf("stored = %v, want %v", stored, bodies)
 	}
 }

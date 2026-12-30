@@ -8,8 +8,52 @@ exports_files([
     "container_image.bzl",
     "platforms.bzl",
     "pytest.bzl",
+    "python_layers.bzl",
     "release.bzl",
 ])
+
+# Single-pass deterministic tar builder for Python OCI image layers.
+py_binary(
+    name = "build_py_layer",
+    srcs = ["build_py_layer.py"],
+    main = "build_py_layer.py",
+)
+
+# Shared stripped Python 3.13 interpreter layer used by all Python OCI images.
+# Built once per target architecture instead of once per app.
+genrule(
+    name = "python_layer",
+    srcs = select({
+        "@platforms//cpu:x86_64": ["@python_stripped_x86_64//:python"],
+        "@platforms//cpu:arm64": ["@python_stripped_arm64//:python"],
+    }),
+    outs = ["python_layer.tar"],
+    cmd = """
+        set -e
+        trap 'rm -rf python_layer' EXIT
+
+        PYTHON_DIR=$(SRCS)
+        if [[ "$$PYTHON_DIR" == *"x86_64"* ]] || [[ "$$PYTHON_DIR" == *"amd64"* ]]; then
+            ARCH="x86_64-unknown-linux-gnu"
+        elif [[ "$$PYTHON_DIR" == *"arm64"* ]] || [[ "$$PYTHON_DIR" == *"aarch64"* ]]; then
+            ARCH="aarch64-unknown-linux-gnu"
+        else
+            echo "Error: Unsupported architecture in PYTHON_DIR: $$PYTHON_DIR" >&2
+            exit 1
+        fi
+
+        mkdir -p python_layer/opt/python3.13/$$ARCH
+        cp -r "$$PYTHON_DIR"/* python_layer/opt/python3.13/$$ARCH/
+
+        if [ ! -f python_layer/opt/python3.13/$$ARCH/bin/python3.13 ]; then
+            echo "Error: Python binary not found in $$PYTHON_DIR" >&2
+            exit 1
+        fi
+
+        tar --mtime='@0' -cf $@ -C python_layer .
+    """,
+    tags = ["manual"],
+)
 
 # Shared genrule tool for py_grpc_library (see grpc.bzl) -- generates the
 # `_pb2_grpc.py` gRPC service stub that py_proto_library doesn't cover.
