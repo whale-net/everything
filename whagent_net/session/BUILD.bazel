@@ -6,6 +6,7 @@ go_library(
         "agentdef.go",
         "archive.go",
         "artifacts.go",
+        "context_cache.go",
         "context_store.go",
         "dashboard.go",
         "idempotency.go",
