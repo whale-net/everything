@@ -358,7 +358,9 @@ func (r *Repository) ListSensorDetailsForBoard(ctx context.Context, boardID int6
 			COALESCE(sc.region_name, ''),
 			COALESCE(sc.sensor_chip_name, ''),
 			s.i2c_address,
-			s.mux_path
+			s.mux_path,
+			` + sensorRetiredSQL + `,
+			` + sensorMissingFromReportSQL + `
 		FROM v_sensor_current sc
 		JOIN sensor s ON s.sensor_id = sc.sensor_id
 		LEFT JOIN LATERAL (
@@ -393,6 +395,8 @@ func (r *Repository) ListSensorDetailsForBoard(ctx context.Context, boardID int6
 			&s.ChipName,
 			&s.I2CAddress,
 			&muxPathJSON,
+			&s.Retired,
+			&s.MissingFromReport,
 		); err != nil {
 			return nil, fmt.Errorf("scan sensor detail: %w", err)
 		}
@@ -429,6 +433,9 @@ type SensorDetailRow struct {
 	ChipName   string  // sensor_chip.name; empty when not recorded
 	I2CAddress *uint32 // nil when not recorded
 	MuxPath    []*configpb.MuxHop
+
+	Retired           bool
+	MissingFromReport bool
 }
 
 // SensorExists reports whether a sensor with the given ID has ever been registered.

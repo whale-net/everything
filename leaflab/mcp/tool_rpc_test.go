@@ -232,11 +232,13 @@ func toolRPCReadCases() []toolRPCCase {
 					SensorId: 4, SensorName: "h", SensorTypeName: "humidity", Unit: "%RH", ChipType: configpb.ChipType_CHIP_TYPE_SHT3X,
 					I2CAddress: &address, MuxPath: []*configpb.MuxHop{mux}, RegionId: &region, RegionName: "Shed",
 					ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_STALE,
+					State:          leaflabapipb.SensorState_SENSOR_STATE_INACTIVE, LastHeard: toolRPCTime,
 				}},
 			},
 			out: `{"board_id":3,"device_id":"dev-1","name":"porch","online":true,"region_id":9,"region_name":"Shed","sensors":[` +
 				`{"sensor_id":4,"name":"h","sensor_type":"humidity","unit":"%RH","chip_type":"sht3x","i2c_address":68,"i2c_address_hex":"0x44",` +
-				`"mux":[{"mux_address":112,"mux_channel":3}],"region_id":9,"region_name":"Shed","reporting_state":"stale"}]}`,
+				`"mux":[{"mux_address":112,"mux_channel":3}],"region_id":9,"region_name":"Shed","reporting_state":"stale",` +
+				`"state":"inactive","last_heard_at":"2026-05-01T12:00:00Z"}]}`,
 		},
 		{
 			tool: "list_chip_types", rpc: "ListChipTypes", args: `{}`,

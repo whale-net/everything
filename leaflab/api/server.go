@@ -698,6 +698,8 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 			Unit:           r.Unit,
 			SensorTypeName: r.SensorTypeName,
 			ReportingState: reportingState(r.LatestRecordedAt, now),
+			State:          SensorStateOf(r.Retired, r.MissingFromReport),
+			LastHeard:      lastHeardProto(r.LatestRecordedAt),
 		}
 		if r.LatestRecordedAt != nil {
 			sd.LatestReading = &pb.LatestReading{

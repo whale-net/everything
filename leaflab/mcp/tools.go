@@ -59,6 +59,8 @@ type SensorItem struct {
 	Unit                string `json:"unit"`
 	CurrentLocationPath string `json:"current_location_path"`
 	RegionID            *int64 `json:"region_id,omitempty"`
+	State               string `json:"state" jsonschema:"active, inactive (not in the board's latest sensor report) or retired"`
+	LastHeardAt         string `json:"last_heard_at,omitempty" jsonschema:"latest reading; absent if never read"`
 }
 
 // FindSensorsOutput is the output schema for find_sensors.
@@ -182,7 +184,7 @@ func registerTools(srv *mcp.Server, client LeafLabMCPClient) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "find_sensors",
-		Description: "Find sensors by current location (including descendants), board, sensor type, or name query.",
+		Description: "Find sensors by current location (including descendants), board, sensor type, or name query. Includes inactive and retired sensors; see state.",
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in FindSensorsInput) (*mcp.CallToolResult, FindSensorsOutput, error) {
 		out, err := handleFindSensors(ctx, client, in)
@@ -262,6 +264,8 @@ func handleFindSensors(ctx context.Context, client LeafLabMCPClient, in FindSens
 			Unit:                s.GetUnit(),
 			CurrentLocationPath: s.GetCurrentLocationPath(),
 			RegionID:            s.RegionId,
+			State:               sensorStateName(s.GetState()),
+			LastHeardAt:         formatPBTime(s.GetLastHeard()),
 		})
 	}
 	return FindSensorsOutput{Sensors: items}, nil

@@ -48,6 +48,8 @@ type BoardSensorItem struct {
 	RegionID       *int64       `json:"region_id,omitempty"`
 	RegionName     string       `json:"region_name,omitempty"`
 	ReportingState string       `json:"reporting_state"`
+	State          string       `json:"state" jsonschema:"active, inactive (not in the board's latest sensor report) or retired"`
+	LastHeardAt    string       `json:"last_heard_at,omitempty" jsonschema:"latest reading; absent if never read"`
 }
 
 // GetBoardOutput is the output schema for get_board.
@@ -208,7 +210,7 @@ func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
 		})
 
 	addOwnerReadTool(srv, "get_board",
-		"One of your boards with each sensor's name, chip type, I2C address, mux position and location.",
+		"One of your boards with each sensor's name, chip type, I2C address, mux position, location and state, including inactive and retired sensors.",
 		func(ctx context.Context, in BoardIDInput) (GetBoardOutput, error) {
 			resp, err := client.GetBoardDetail(ctx, &leaflabapipb.GetBoardDetailRequest{BoardId: in.BoardID})
 			if err != nil {
@@ -225,6 +227,8 @@ func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
 					ChipType: chipTypeName(s.GetChipType()), I2CAddress: s.I2CAddress, Mux: muxItems(s.GetMuxPath()),
 					RegionID: s.RegionId, RegionName: s.GetRegionName(),
 					ReportingState: reportingStateName(s.GetReportingState()),
+					State:          sensorStateName(s.GetState()),
+					LastHeardAt:    formatPBTime(s.GetLastHeard()),
 				}
 				if s.I2CAddress != nil {
 					item.I2CAddressHex = hexAddress(s.GetI2CAddress())
@@ -325,6 +329,10 @@ func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
 
 func reportingStateName(s leaflabapipb.ReportingState) string {
 	return strings.ToLower(strings.TrimPrefix(s.String(), "REPORTING_STATE_"))
+}
+
+func sensorStateName(s leaflabapipb.SensorState) string {
+	return strings.ToLower(strings.TrimPrefix(s.String(), "SENSOR_STATE_"))
 }
 
 func sensorChangeItem(c *leaflabapipb.SensorChange) SensorChangeItem {
