@@ -57,10 +57,10 @@ type MilepebbleListingEntry struct {
 // the caller's status filter, so long as at least one milepebble did; see
 // ListProductDelivery's own doc comment for that rule.
 type MilestoneListingEntry struct {
-	ID      uuid.UUID             `json:"id"`
-	Name    string                `json:"name"`
-	Outcome *string               `json:"outcome"`
-	FRBudget *int                 `json:"fr_budget"`
+	ID       uuid.UUID             `json:"id"`
+	Name     string                `json:"name"`
+	Outcome  *string               `json:"outcome"`
+	FRBudget *int                  `json:"fr_budget"`
 	Status   store.MilestoneStatus `json:"status"`
 	Delivers Document              `json:"delivers"`
 
@@ -120,8 +120,23 @@ type DeliveryListing struct {
 // Status derivation is batched: every milestone and milepebble id under
 // productID is resolved through one CurrentStatuses call, never one
 // CurrentStatus call per id -- listing N containers must not cost N+1
-// status queries.
+// status queries. Every other read here is batched the same way and runs
+// in one read-only transaction, so a call's query count and connection
+// acquisitions are constant regardless of how many containers exist.
 func (q *Querier) ListProductDelivery(ctx context.Context, scopeID, productID uuid.UUID, statuses []store.MilestoneStatus) (DeliveryListing, error) {
+	var listing DeliveryListing
+	err := q.store.InReadOnlyTx(ctx, func(st *store.Store) error {
+		var err error
+		listing, err = (&Querier{store: st}).listProductDelivery(ctx, scopeID, productID, statuses)
+		return err
+	})
+	if err != nil {
+		return DeliveryListing{}, err
+	}
+	return listing, nil
+}
+
+func (q *Querier) listProductDelivery(ctx context.Context, scopeID, productID uuid.UUID, statuses []store.MilestoneStatus) (DeliveryListing, error) {
 	milestoneRefs, err := q.store.Milestones().ListRefsByProduct(ctx, scopeID, productID)
 	if err != nil {
 		return DeliveryListing{}, fmt.Errorf("list milestone_ref by product: %w", err)
@@ -135,17 +150,19 @@ func (q *Querier) ListProductDelivery(ctx context.Context, scopeID, productID uu
 		return milestoneRefs[i].Position < milestoneRefs[j].Position
 	})
 
-	milepebblesByMilestone := make(map[uuid.UUID][]store.MilestoneRef, len(milestoneRefs))
-	statusIDs := make([]uuid.UUID, 0, len(milestoneRefs)*2)
+	milestoneIDs := make([]uuid.UUID, 0, len(milestoneRefs))
 	for _, m := range milestoneRefs {
-		statusIDs = append(statusIDs, m.ID)
+		milestoneIDs = append(milestoneIDs, m.ID)
+	}
+	milepebblesByMilestone, err := q.store.MilestoneAuthoring().ListMilepebblesByMilestones(ctx, milestoneIDs)
+	if err != nil {
+		return DeliveryListing{}, fmt.Errorf("list milepebbles by milestones: %w", err)
+	}
 
-		milepebbles, err := q.store.MilestoneAuthoring().ListMilepebblesByMilestone(ctx, m.ID)
-		if err != nil {
-			return DeliveryListing{}, fmt.Errorf("list milepebbles by milestone %s: %w", m.ID, err)
-		}
-		milepebblesByMilestone[m.ID] = milepebbles
-		for _, mp := range milepebbles {
+	statusIDs := make([]uuid.UUID, 0, len(milestoneRefs)*2)
+	statusIDs = append(statusIDs, milestoneIDs...)
+	for _, m := range milestoneRefs {
+		for _, mp := range milepebblesByMilestone[m.ID] {
 			statusIDs = append(statusIDs, mp.ID)
 		}
 	}
@@ -160,35 +177,135 @@ func (q *Querier) ListProductDelivery(ctx context.Context, scopeID, productID uu
 
 	matchesFilter := statusMatcher(statuses)
 
-	var entries []MilestoneListingEntry
+	type selectedMilepebbles struct {
+		refs   []store.MilestoneRef
+		status map[uuid.UUID]store.MilestoneStatus
+	}
+	selectedByMilestone := make(map[uuid.UUID]selectedMilepebbles, len(milestoneRefs))
+	includedMilestoneIDs := make([]uuid.UUID, 0, len(milestoneRefs))
+	includedContainerIDs := make([]uuid.UUID, 0, len(statusIDs))
 	for _, m := range milestoneRefs {
-		milestoneStatus := statusByID[m.ID]
-
-		var milepebbleEntries []MilepebbleListingEntry
+		var sel []store.MilestoneRef
+		selStatus := make(map[uuid.UUID]store.MilestoneStatus)
 		for _, mp := range milepebblesByMilestone[m.ID] {
 			mpStatus := statusByID[mp.ID]
 			if !matchesFilter(mpStatus) {
 				continue
 			}
-
-			entry, err := q.buildMilepebbleListingEntry(ctx, mp, mpStatus)
-			if err != nil {
-				return DeliveryListing{}, err
-			}
-			milepebbleEntries = append(milepebbleEntries, entry)
+			sel = append(sel, mp)
+			selStatus[mp.ID] = mpStatus
 		}
-
 		// A milestone is returned if it itself matches the filter, or if
 		// at least one of its milepebbles does -- see this method's doc
 		// comment for why dropping the parent in that second case would
 		// make the response unreadable.
-		if !matchesFilter(milestoneStatus) && len(milepebbleEntries) == 0 {
+		if !matchesFilter(statusByID[m.ID]) && len(sel) == 0 {
 			continue
 		}
+		selectedByMilestone[m.ID] = selectedMilepebbles{refs: sel, status: selStatus}
+		includedMilestoneIDs = append(includedMilestoneIDs, m.ID)
+		includedContainerIDs = append(includedContainerIDs, m.ID)
+		for _, mp := range sel {
+			includedContainerIDs = append(includedContainerIDs, mp.ID)
+		}
+	}
 
-		entry, err := q.buildMilestoneListingEntry(ctx, m, milestoneStatus, milepebbleEntries)
-		if err != nil {
-			return DeliveryListing{}, err
+	if len(includedMilestoneIDs) == 0 {
+		return DeliveryListing{}, nil
+	}
+
+	associationsByContainer, err := q.store.Milestones().ListAssociationsByMilestones(ctx, includedContainerIDs)
+	if err != nil {
+		return DeliveryListing{}, fmt.Errorf("list associations by milestones: %w", err)
+	}
+
+	deferralsByMilestone, err := q.store.MilestoneAuthoring().ListDeferralsByMilestones(ctx, includedMilestoneIDs)
+	if err != nil {
+		return DeliveryListing{}, fmt.Errorf("list deferrals by milestones: %w", err)
+	}
+
+	partialContainerIDs := make([]uuid.UUID, 0)
+	for _, id := range includedContainerIDs {
+		if statusByID[id] == store.MilestoneStatusPartiallyComplete {
+			partialContainerIDs = append(partialContainerIDs, id)
+		}
+	}
+	shippedByContainer, err := q.store.DeliveryShipments().ShippedEntityIDsByMilestones(ctx, partialContainerIDs)
+	if err != nil {
+		return DeliveryListing{}, fmt.Errorf("shipped entity ids by milestones: %w", err)
+	}
+
+	deliversIDsByContainer := make(map[uuid.UUID][]uuid.UUID, len(includedContainerIDs))
+	mustNotForecloseIDsByMilestone := make(map[uuid.UUID][]uuid.UUID, len(includedMilestoneIDs))
+	allEntityIDs := make([]uuid.UUID, 0)
+	seenEntityID := make(map[uuid.UUID]struct{}, len(includedContainerIDs))
+	addEntityIDs := func(ids []uuid.UUID) {
+		for _, id := range ids {
+			if _, ok := seenEntityID[id]; ok {
+				continue
+			}
+			seenEntityID[id] = struct{}{}
+			allEntityIDs = append(allEntityIDs, id)
+		}
+	}
+	for _, id := range includedContainerIDs {
+		deliversIDs, mustNotForecloseIDs := milestoneRelationSets(associationsByContainer[id])
+		deliversIDsByContainer[id] = deliversIDs
+		addEntityIDs(deliversIDs)
+		if _, isMilestone := selectedByMilestone[id]; isMilestone {
+			mustNotForecloseIDsByMilestone[id] = mustNotForecloseIDs
+			addEntityIDs(mustNotForecloseIDs)
+		}
+	}
+
+	entityDoc, err := q.GetEntitySetSlice(ctx, allEntityIDs)
+	if err != nil {
+		return DeliveryListing{}, fmt.Errorf("entity set slice for delivery listing: %w", err)
+	}
+
+	entries := make([]MilestoneListingEntry, 0, len(includedMilestoneIDs))
+	for _, m := range milestoneRefs {
+		sel, included := selectedByMilestone[m.ID]
+		if !included {
+			continue
+		}
+		milestoneStatus := statusByID[m.ID]
+
+		delivers := documentSubset(entityDoc, deliversIDsByContainer[m.ID])
+		mustNotForeclose := documentSubset(entityDoc, mustNotForecloseIDsByMilestone[m.ID])
+
+		entry := MilestoneListingEntry{
+			ID:               m.ID,
+			Name:             m.Name,
+			Outcome:          m.Outcome,
+			FRBudget:         m.FRBudget,
+			Status:           milestoneStatus,
+			Position:         m.Position,
+			Delivers:         delivers,
+			MustNotForeclose: mustNotForeclose,
+			Deferrals:        NewDeferralDTOs(deferralsByMilestone[m.ID]),
+		}
+		if milestoneStatus == store.MilestoneStatusPartiallyComplete {
+			counts := breakdownCounts(deliversIDsByContainer[m.ID], shippedByContainer[m.ID])
+			entry.ShippedCount = &counts.shipped
+			entry.UnshippedCount = &counts.unshipped
+		}
+
+		for _, mp := range sel.refs {
+			mpStatus := sel.status[mp.ID]
+			mpEntry := MilepebbleListingEntry{
+				ID:       mp.ID,
+				Name:     mp.Name,
+				Outcome:  mp.Outcome,
+				Status:   mpStatus,
+				Delivers: documentSubset(entityDoc, deliversIDsByContainer[mp.ID]),
+			}
+			if mpStatus == store.MilestoneStatusPartiallyComplete {
+				counts := breakdownCounts(deliversIDsByContainer[mp.ID], shippedByContainer[mp.ID])
+				mpEntry.ShippedCount = &counts.shipped
+				mpEntry.UnshippedCount = &counts.unshipped
+			}
+			entry.Milepebbles = append(entry.Milepebbles, mpEntry)
 		}
 		entries = append(entries, entry)
 	}
@@ -231,93 +348,58 @@ func milestoneRelationSets(associations []store.EntityMilestone) (delivers, must
 	return delivers, mustNotForeclose
 }
 
-// buildMilestoneListingEntry assembles one MilestoneListingEntry: m's own
-// Delivers/Must-not-foreclose Documents (via GetEntitySetSlice, LB7), its
-// deferrals, and its already-filtered milepebbles. shippedCount/
-// unshippedCount are populated only when status is
-// store.MilestoneStatusPartiallyComplete (FR10 inlined into FR11, per
-// this package's doc comment on MilestoneListingEntry).
-func (q *Querier) buildMilestoneListingEntry(ctx context.Context, m store.MilestoneRef, status store.MilestoneStatus, milepebbles []MilepebbleListingEntry) (MilestoneListingEntry, error) {
-	associations, err := q.store.Milestones().ListAssociationsByMilestone(ctx, m.ID)
-	if err != nil {
-		return MilestoneListingEntry{}, fmt.Errorf("list associations for milestone %s: %w", m.ID, err)
-	}
-	deliversIDs, mustNotForecloseIDs := milestoneRelationSets(associations)
-
-	delivers, err := q.GetEntitySetSlice(ctx, deliversIDs)
-	if err != nil {
-		return MilestoneListingEntry{}, fmt.Errorf("delivers entity set slice for milestone %s: %w", m.ID, err)
-	}
-	mustNotForeclose, err := q.GetEntitySetSlice(ctx, mustNotForecloseIDs)
-	if err != nil {
-		return MilestoneListingEntry{}, fmt.Errorf("must_not_foreclose entity set slice for milestone %s: %w", m.ID, err)
-	}
-
-	deferrals, err := q.store.MilestoneAuthoring().ListDeferrals(ctx, m.ID)
-	if err != nil {
-		return MilestoneListingEntry{}, fmt.Errorf("list deferrals for milestone %s: %w", m.ID, err)
-	}
-
-	entry := MilestoneListingEntry{
-		ID:               m.ID,
-		Name:             m.Name,
-		Outcome:          m.Outcome,
-		FRBudget:         m.FRBudget,
-		Status:           status,
-		Position:         m.Position,
-		Delivers:         delivers,
-		MustNotForeclose: mustNotForeclose,
-		Deferrals:        NewDeferralDTOs(deferrals),
-		Milepebbles:      milepebbles,
-	}
-
-	if status == store.MilestoneStatusPartiallyComplete {
-		shipped, unshipped, err := q.store.DeliveryShipments().DeliveryBreakdown(ctx, m.ID)
-		if err != nil {
-			return MilestoneListingEntry{}, fmt.Errorf("delivery breakdown for milestone %s: %w", m.ID, err)
-		}
-		shippedCount, unshippedCount := len(shipped), len(unshipped)
-		entry.ShippedCount = &shippedCount
-		entry.UnshippedCount = &unshippedCount
-	}
-
-	return entry, nil
+type breakdownCount struct {
+	shipped   int
+	unshipped int
 }
 
-// buildMilepebbleListingEntry mirrors buildMilestoneListingEntry for one
-// milepebble -- a milepebble carries no Must-not-foreclose associations or
-// deferrals of its own (FR3), so it needs neither of those two calls.
-func (q *Querier) buildMilepebbleListingEntry(ctx context.Context, mp store.MilestoneRef, status store.MilestoneStatus) (MilepebbleListingEntry, error) {
-	associations, err := q.store.Milestones().ListAssociationsByMilestone(ctx, mp.ID)
-	if err != nil {
-		return MilepebbleListingEntry{}, fmt.Errorf("list associations for milepebble %s: %w", mp.ID, err)
-	}
-	deliversIDs, _ := milestoneRelationSets(associations)
-
-	delivers, err := q.GetEntitySetSlice(ctx, deliversIDs)
-	if err != nil {
-		return MilepebbleListingEntry{}, fmt.Errorf("delivers entity set slice for milepebble %s: %w", mp.ID, err)
-	}
-
-	entry := MilepebbleListingEntry{
-		ID:       mp.ID,
-		Name:     mp.Name,
-		Outcome:  mp.Outcome,
-		Status:   status,
-		Delivers: delivers,
-	}
-
-	if status == store.MilestoneStatusPartiallyComplete {
-		shipped, unshipped, err := q.store.DeliveryShipments().DeliveryBreakdown(ctx, mp.ID)
-		if err != nil {
-			return MilepebbleListingEntry{}, fmt.Errorf("delivery breakdown for milepebble %s: %w", mp.ID, err)
+// breakdownCounts partitions deliveredIDs by shipped, matching
+// DeliveryShipmentStore.DeliveryBreakdown's split.
+func breakdownCounts(deliveredIDs []uuid.UUID, shipped map[uuid.UUID]bool) breakdownCount {
+	var c breakdownCount
+	for _, id := range deliveredIDs {
+		if shipped[id] {
+			c.shipped++
+		} else {
+			c.unshipped++
 		}
-		shippedCount, unshippedCount := len(shipped), len(unshipped)
-		entry.ShippedCount = &shippedCount
-		entry.UnshippedCount = &unshippedCount
 	}
+	return c
+}
 
-	return entry, nil
+// documentSubset narrows doc to the entities named by ids, preserving
+// doc's own order. An empty ids returns an empty Document, matching
+// GetEntitySetSlice's own empty-input contract.
+func documentSubset(doc Document, ids []uuid.UUID) Document {
+	if len(ids) == 0 {
+		return Document{SchemaVersion: SchemaVersion}
+	}
+	set := make(map[uuid.UUID]struct{}, len(ids))
+	for _, id := range ids {
+		set[id] = struct{}{}
+	}
+	out := Document{SchemaVersion: doc.SchemaVersion}
+	for _, e := range doc.FeatureSets {
+		if _, ok := set[e.ID]; ok {
+			out.FeatureSets = append(out.FeatureSets, e)
+		}
+	}
+	for _, e := range doc.Features {
+		if _, ok := set[e.ID]; ok {
+			out.Features = append(out.Features, e)
+		}
+	}
+	for _, e := range doc.Requirements {
+		if _, ok := set[e.ID]; ok {
+			out.Requirements = append(out.Requirements, e)
+		}
+	}
+	for _, e := range doc.Decisions {
+		if _, ok := set[e.ID]; ok {
+			out.Decisions = append(out.Decisions, e)
+		}
+	}
+	return out
 }
 
 // DeferralDTO is the wire shape of one milestone deferral on every read

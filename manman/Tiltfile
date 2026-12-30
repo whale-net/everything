@@ -55,8 +55,8 @@ print("  OTEL:      {}".format(otel_endpoint))
 # Application Configuration
 # ===========================
 
-# Get watch paths for all manman apps
-watch_paths = get_watch_paths('manman')
+# Get watch paths for all manman apps (Python-only domain)
+watch_paths = get_watch_paths('manman', language='python')
 
 # Define all ManMan apps with their metadata
 # This structure mirrors the release_app() definitions in BUILD.bazel

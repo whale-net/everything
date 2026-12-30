@@ -17,14 +17,14 @@ Example:
     ```
 """
 
+from __future__ import annotations
+
 import inspect
 import logging
 from dataclasses import dataclass
-from typing import Annotated, Callable, Optional
+from typing import TYPE_CHECKING, Annotated, Callable, Optional
 
-import alembic.config
 import typer
-from sqlalchemy import Engine, create_engine
 
 try:
     from importlib.resources import files
@@ -32,7 +32,9 @@ except ImportError:
     # Python < 3.9 fallback
     from importlib_resources import files
 
-from libs.python.alembic import create_alembic_config
+if TYPE_CHECKING:
+    import alembic.config
+    from sqlalchemy import Engine
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +91,10 @@ def create_postgres_context(
         ... )
         >>> ctx.engine.connect()
     """
+    from sqlalchemy import create_engine
+
+    from libs.python.alembic import create_alembic_config
+
     logger.debug("Creating PostgreSQL context for package: %s", migrations_package)
 
     # Create engine with standard production settings

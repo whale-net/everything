@@ -97,6 +97,9 @@ func (s *PromotionServer) Promote(ctx context.Context, req *pb.PromoteRequest) (
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
+	if artifact.State == repository.ArtifactStateArchived {
+		return nil, archivedArtifactError(artifact.ArtifactID)
+	}
 
 	candidate, err := s.buildCandidatePromotion(ctx, *env, *artifact, req.AllowOverride)
 	if err != nil {
@@ -383,6 +386,20 @@ func (s *PromotionServer) Rollback(ctx context.Context, req *pb.RollbackRequest)
 			return nil, status.Errorf(codes.FailedPrecondition, "no prior promotion of %s in %q to roll back to", req.OwnerFullName, env.Key)
 		}
 		return nil, mapRepoErr(err)
+	}
+
+	lookup := repository.ArtifactLookup{ArtifactID: previous.ArtifactID}
+	if lookup.ArtifactID == "" && req.OwnerFullName != "" && kind != "" {
+		lookup = repository.ArtifactLookup{OwnerFullName: req.OwnerFullName, Kind: kind, Version: previous.Version}
+	}
+	if lookup.ArtifactID != "" || lookup.OwnerFullName != "" {
+		art, aerr := s.repo.Artifacts().GetArtifact(ctx, lookup)
+		if aerr != nil && !errors.Is(aerr, repository.ErrNotFound) {
+			return nil, mapRepoErr(aerr)
+		}
+		if aerr == nil && art.State == repository.ArtifactStateArchived {
+			return nil, archivedArtifactError(art.ArtifactID)
+		}
 	}
 
 	candidate := *previous

@@ -19,7 +19,7 @@ archive_override(
     urls = ["https://github.com/jvolkman/rules_pycross/releases/download/v0.8.0/rules_pycross-v0.8.0.tar.gz"],
 )
 
-bazel_dep(name = "rules_go", version = "0.57.0")
+bazel_dep(name = "rules_go", version = "0.58.2")
 bazel_dep(name = "gazelle", version = "0.40.0")
 bazel_dep(name = "rules_oci", version = "2.2.6")
 bazel_dep(name = "aspect_bazel_lib", version = "2.21.1")
@@ -33,16 +33,32 @@ bazel_dep(name = "protobuf", version = "33.4")
 single_version_override(
     module_name = "protobuf",
     patch_strip = 1,
-    # Patch: declare python/google/__init__.py (the pkgutil namespace-package
-    # shim protobuf ships but never lists as a py_library src -- see the
-    # patch for why) as a real source, instead of letting Bazel synthesize an
-    # empty stub in its place. Without this, any py_binary that combines
-    # protobuf's native py_proto_library-generated code with another
-    # "google.*" pip package (google-auth, googleapis-common-protos via the
-    # OTLP exporter, ...) fails with ModuleNotFoundError, because the
-    # synthesized stub shadows the pkgutil merge those pip packages rely on.
-    # Remove if protobuf fixes this upstream.
-    patches = ["//tools/bazel/patches:protobuf-python-namespace-init.patch"],
+    # Patch 1 (protobuf-python-namespace-init.patch): declare
+    # python/google/__init__.py (the pkgutil namespace-package shim protobuf
+    # ships but never lists as a py_library src -- see the patch for why) as a
+    # real source, instead of letting Bazel synthesize an empty stub in its
+    # place. Without this, any py_binary that combines protobuf's native
+    # py_proto_library-generated code with another "google.*" pip package
+    # (google-auth, googleapis-common-protos via the OTLP exporter, ...) fails
+    # with ModuleNotFoundError, because the synthesized stub shadows the pkgutil
+    # merge those pip packages rely on.
+    #
+    # Patches protobuf-no-system-python-*.patch remove references to
+    # @system_python from python/{BUILD.bazel,build_targets.bzl,internal.bzl,
+    # py_extension.bzl}. protobuf declares system_python with
+    # dev_dependency = True in its MODULE.bazel, so @system_python is invisible
+    # to downstream consumers; unconfigured `bazel query` (e.g. CI's rdeps
+    # discovery) evaluates all select() branches and fails, causing --keep_going
+    # to return empty results. Split one-file-per-patch because Bazel's built-in
+    # patcher does not handle multi-file diffs without `diff --git` headers.
+    # Remove these patches if protobuf fixes them upstream.
+    patches = [
+        "//tools/bazel/patches:protobuf-python-namespace-init.patch",
+        "//tools/bazel/patches:protobuf-no-system-python-build.patch",
+        "//tools/bazel/patches:protobuf-no-system-python-targets.patch",
+        "//tools/bazel/patches:protobuf-no-system-python-internal.patch",
+        "//tools/bazel/patches:protobuf-no-system-python-extension.patch",
+    ],
     version = "33.4",
 )
 
@@ -68,7 +84,7 @@ oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")
 # Uses Bazel's hermetic Python toolchain, so no Python installation needed in base image
 oci.pull(
     name = "ubuntu_base",
-    digest = "sha256:728785b59223d755e3e5c5af178fab1be7031f3522c5ccd7a0b32b80d8248123",
+    digest = "sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09",
     image = "ubuntu:24.04",
     platforms = [
         "linux/amd64",

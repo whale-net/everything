@@ -890,6 +890,9 @@ func (r *Repository) ListSensorInventoryForBoard(ctx context.Context, boardID in
 		      AND snh.valid_to IS NULL
 		WHERE s.board_id = $1
 		  AND s.i2c_address IS NOT NULL
+		  -- A sensor displaced from its name is history, not something to send.
+		  AND (s.holds_name OR EXISTS (SELECT 1 FROM sensor_retirement_history h
+		                               WHERE h.sensor_id = s.sensor_id AND h.valid_to IS NULL))
 		ORDER BY s.sensor_id
 	`, boardID)
 	if err != nil {

@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "app.go",
         "app_build_log.go",
+        "archive.go",
         "artifact.go",
         "blob.go",
         "firmware_provenance.go",
@@ -67,6 +68,8 @@ go_test(
         "postgres_integration_adoption_test.go",
         "postgres_integration_app_build_log_test.go",
         "postgres_integration_app_test.go",
+        "postgres_integration_archive_migration_test.go",
+        "postgres_integration_archive_test.go",
         "postgres_integration_artifact_test.go",
         "postgres_integration_binary_platform_test.go",
         "postgres_integration_blob_test.go",

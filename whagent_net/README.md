@@ -43,7 +43,7 @@ discussion: GitHub issue #1552.
 
 | Binary | app_type | Responsibility | `bazel run` |
 |--------|----------|-----------------|-------------|
-| `migrate/` | `job` | Applies `session` store migrations, then registers `agents.yaml` agents that have no current row (see "Agent definition config" below). | `bazel run //whagent_net/migrate:migrate` |
+| `migrate/` | `job` | Applies `session` store migrations, then registers `agents.yaml` agents that never existed (see "Agent definition config" below). | `bazel run //whagent_net/migrate:migrate` |
 | `api/` | `external-api` | Session service gRPC: start/send-turn/stop/get/list/read-transcript; publishes the JWKS every domain-owned MCP server verifies a `worker`-minted persona credential against. | `bazel run //whagent_net/api:api` |
 | `worker/` | `worker` | Temporal `SessionWorkflow` + activities: resolve agent definition, build context, list/attach tools (FR8), call the model, dispatch each requested tool call — looping back to the model with the tool results until it stops requesting tools or `max_tool_iterations` is reached — commit the turn, enforce turn/cost/tool-iteration caps. Also hosts `ArchiveWorkflow` (FR7/C18, issue #2244, `worker/archive.go`): a Temporal Schedule periodically batches a terminal session's transcript out of Postgres past `WHAGENT_TRANSCRIPT_TTL`, gzips and uploads it to S3, commits the `transcript_archive` index row, and only then trims the hot-tier rows — registered only when `WHAGENT_S3_BUCKET` is set; there is no separate archiver binary. | `bazel run //whagent_net/worker:worker` |
 | `mcp/` | `external-api` | MCP surface over `api` — how Claude Code and other agents drive agents. | `bazel run //whagent_net/mcp:mcp` |
@@ -218,9 +218,9 @@ one-time, single-deploy cutover migration (`009_mcpauth_cutover`, issue
 `whagent_net/config/agents.yaml` declares the `agent_definition` (and
 `model_definition`) rows; see that file's own doc comment for the field
 meanings. The `migrate` job registers it on every deploy, right after the
-schema migrations apply: an agent with no current row is created, an agent
-that already has one is left untouched (the yaml never replaces or updates
-a row). To change an existing agent, use `UpdateAgent` or the Agents page,
+schema migrations apply: an agent that never existed is created, one that
+exists or was retired is left untouched (the yaml never replaces, updates or
+revives a row). To change an existing agent, use `UpdateAgent` or the Agents page,
 not the yaml. `agent_definition` is an SCD2 table (`valid_from`/`valid_to`);
 a `version:` key in the yaml is rejected. `agents.yaml` is embedded in the
 binary, so the migrate image needs no extra file or env var. Registration is

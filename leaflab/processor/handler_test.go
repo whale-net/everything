@@ -41,15 +41,19 @@ func (s *stubRepo) UpsertSensorType(_ context.Context, _, _ string) (int64, erro
 	return s.sensorTypeID, nil
 }
 
-func (s *stubRepo) UpsertSensor(_ context.Context, boardID, sensorTypeID int64, name, unit string, hw *HardwareAddress) (int64, error) {
-	s.upsertSensorCalls = append(s.upsertSensorCalls, upsertSensorCall{
-		boardID:      boardID,
-		sensorTypeID: sensorTypeID,
-		name:         name,
-		unit:         unit,
-		hw:           hw,
-	})
-	return s.sensorID, nil
+func (s *stubRepo) UpsertSensors(_ context.Context, boardID int64, sensors []ReportedSensor) ([]SensorUpsert, error) {
+	out := make([]SensorUpsert, len(sensors))
+	for i, r := range sensors {
+		s.upsertSensorCalls = append(s.upsertSensorCalls, upsertSensorCall{
+			boardID:      boardID,
+			sensorTypeID: r.SensorTypeID,
+			name:         r.Name,
+			unit:         r.Unit,
+			hw:           r.HW,
+		})
+		out[i] = SensorUpsert{SensorID: s.sensorID}
+	}
+	return out, nil
 }
 
 func (s *stubRepo) UpsertSensorLabel(_ context.Context, _ int64, _ string) error { return nil }
