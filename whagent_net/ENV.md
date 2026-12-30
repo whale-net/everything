@@ -103,6 +103,7 @@ configured by `WHAGENT_S3_BUCKET` / `S3_*` above. Per-agent opt-in lives on
 | `WHAGENT_MONTY_MAX_MEMORY_BYTES` | worker | `134217728` (128 MiB) | Maximum sandbox heap memory per Monty execution (`DefaultMontyMaxMemoryBytes`). Must be a positive integer when set; invalid values disable `run_python` with a warning. |
 | `WHAGENT_MONTY_MAX_FEED_DURATION` | worker | `10s` | Maximum duration for one Python snippet execution (`DefaultMontyMaxFeedDuration`, Go duration string). Must be positive when set; invalid values disable `run_python` with a warning. |
 | `WHAGENT_MONTY_MAX_SUSPENSIONS` | worker | `500` | Maximum host/VFS `OsCall` suspensions per execution (`DefaultMontyMaxSuspensions`). Must be a positive integer when set; invalid values disable `run_python` with a warning. |
+| `WHAGENT_MONTY_MAX_SUBCALLS` | worker | `50` | Maximum `call_tool` MCP subcalls per `run_python` execution (`DefaultMontyMaxSubcalls`). Must be a positive integer when set; invalid values disable `run_python` with a warning. |
 
 ## Context API cache
 

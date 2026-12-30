@@ -558,13 +558,38 @@ workflow history (see [Activity payload discipline](#activity-payload-discipline
      and `WHAGENT_MONTY_MAX_SUSPENSIONS`) and executes the snippet. All
      filesystem `OsCall` suspensions are served in-memory by
      `vfs.Host()` — reads resolve against `/in/...` and writes are captured
-     under `/out/...`; no host filesystem is ever exposed.
+     under `/out/...`; no host filesystem is ever exposed. Non-filesystem
+     host function calls fall through to the tool bridge below.
   4. On success, uploads every file written under `/out/...` to S3 via
      `PutArtifact`, records the outcome in the idempotency ledger, and
      commits `tool_result:<idx>` with capped stdout/value (16 KiB) plus
      output `ToolResultArtifactRef` entries. Missing input artifacts,
      malformed arguments, or an unset `WHAGENT_MONTY_BIN` return ordinary
      `IsError: true` tool results rather than failing the session.
+- **Host MCP tool calls inside `run_python` (M13).** When the session has
+  an assigned agent definition and a dispatcher is configured,
+  `ActivityRunPython` builds a `RunPythonToolBridge`
+  (`whagent_net/worker/run_python_tools.go`) and passes its `Host()` as
+  `VirtualFSOptions.Fallback`, exposing three host functions to the
+  sandbox: `list_tools()`, `describe_tool(name)`, and
+  `call_tool(name, args)`. `list_tools`/`describe_tool`/`call_tool` only
+  see tools on the agent definition's resolved allowlist
+  (`ListToolDefinitions`), and `run_python`/`search_tools` are rejected as
+  reserved tools so a snippet cannot recurse into itself or the tool-search
+  surface. Each `call_tool` dispatch reserves a per-subcall idempotency_key
+  derived from `(session_id, turn, outer call_index, seq)` (using a
+  negative ledger `call_index` so it cannot collide with the outer
+  `run_python` key) and is capped per run by `WHAGENT_MONTY_MAX_SUBCALLS`
+  (default 50). Oversized subcall results (per the agent definition's
+  `tool_result_offload_mode` and `WHAGENT_TOOL_RESULT_OFFLOAD_BYTES`) are
+  persisted via `PutArtifact` and mounted read-only at
+  `/in/subcalls/<seq>.json` or `/in/subcalls/<seq>.txt` in the run's
+  `VirtualFS`, returning a bounded preview plus artifact/virtual-path
+  metadata to the sandbox. Each `call_tool` invocation appends a bounded
+  `RunPythonSubcall` audit record (`seq`, `tool_name`, `is_error`,
+  `duration_ms`, optional `artifact_id`) to `RunPythonResult.Subcalls` (at
+  most 100 records, `MaxRunPythonSubcallAuditRecords`) and the committed
+  `tool_result` payload.
 
 ## Guardrails
 
