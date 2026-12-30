@@ -46,6 +46,7 @@ from friendly_computing_machine.src.friendly_computing_machine.models.ping impor
     PingGroup,
     PingGroupMember,
     PingQueue,
+    PingQueueDecline,
     PingQueueLateInterest,
     PingQueueMention,
     PingQueueSignup,
@@ -91,6 +92,7 @@ def db(monkeypatch):
             PingGroup.__table__,
             PingGroupMember.__table__,
             PingQueue.__table__,
+            PingQueueDecline.__table__,
             PingQueueLateInterest.__table__,
             PingQueueSignup.__table__,
             PingQueueTag.__table__,
@@ -862,6 +864,98 @@ def test_late_interest_records_once_and_does_not_block_or_join(db, monkeypatch):
         rows = list(session.exec(select(PingQueueLateInterest)).all())
         assert len(rows) == 1
         assert rows[0].slack_user_id == OTHER
+
+
+def test_join_with_option_updates_existing_eta_without_losing_spot(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=1, now=t0)
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0)
+
+    # Initial join fills the queue.
+    ack1, client1 = Mock(), _client()
+    queue_handlers.handle_queue_join(ack1, _action_body(OTHER, queue.id), client1)
+    assert _signup_count(db) == 1
+
+    # Submitting Join with option updates the existing signup's ETA even though queue is full.
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0 + datetime.timedelta(minutes=2))
+    ack2, client2 = Mock(), _client()
+    view = {
+        "private_metadata": json.dumps({"queue_id": queue.id, "team_id": TEAM}),
+        "state": {
+            "values": {
+                queue_handlers.PING_QUEUE_ETA_MINUTES_BLOCK: {"value": {"value": "15"}},
+                queue_handlers.PING_QUEUE_ETA_NOTE_BLOCK: {"value": {"value": "Grabbing water"}},
+            }
+        },
+    }
+    queue_handlers.handle_queue_join_option_submit(
+        ack2, {"user": {"id": OTHER}, "team": {"id": TEAM}}, view, client2
+    )
+    ack2.assert_called_once_with()
+    client2.chat_update.assert_called_once()
+    assert _signup_count(db) == 1
+    with Session(db) as session:
+        signup = session.exec(select(PingQueueSignup)).one()
+        assert signup.eta_at.replace(tzinfo=datetime.UTC) == t0 + datetime.timedelta(minutes=17)
+        assert signup.eta_note == "Grabbing water"
+        assert signup.eta_pinged_at is None
+
+
+def test_join_with_option_submit_after_expiry_refreshes_stale_message(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=None, now=t0)
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0 + datetime.timedelta(minutes=15))
+
+    ack, client = Mock(), _client()
+    view = {
+        "private_metadata": json.dumps({"queue_id": queue.id, "team_id": TEAM}),
+        "state": {
+            "values": {
+                queue_handlers.PING_QUEUE_ETA_MINUTES_BLOCK: {"value": {"value": "10"}},
+            }
+        },
+    }
+    queue_handlers.handle_queue_join_option_submit(
+        ack, {"user": {"id": OTHER}, "team": {"id": TEAM}}, view, client
+    )
+    assert _signup_count(db) == 0
+    ack.assert_called_once()
+    assert ack.call_args.kwargs["response_action"] == "errors"
+    client.chat_update.assert_called_once()
+    assert "Queue Closed" in _block_text(client.chat_update.call_args.kwargs["blocks"])
+
+
+def test_decline_button_records_once_and_refuses_when_closed(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=2, now=t0)
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0 + datetime.timedelta(minutes=1))
+
+    ack1, respond1, client1 = Mock(), Mock(), _client()
+    queue_handlers.handle_queue_decline(
+        ack1, _action_body(OTHER, queue.id), client1, respond=respond1
+    )
+    ack1.assert_called_once()
+    assert _signup_count(db) == 0
+    client1.chat_update.assert_called_once()
+    assert "Can't make it" in _block_text(client1.chat_update.call_args.kwargs["blocks"])
+    respond1.assert_called_once()
+
+    # Duplicate click is idempotent.
+    ack2, respond2, client2 = Mock(), Mock(), _client()
+    queue_handlers.handle_queue_decline(
+        ack2, _action_body(OTHER, queue.id), client2, respond=respond2
+    )
+    client2.chat_update.assert_not_called()
+    assert "already listed" in respond2.call_args.kwargs["text"].lower()
+
+    # Once closed, decline is refused.
+    close_queue(queue.id, "creator", CREATOR, t0 + datetime.timedelta(minutes=2))
+    ack3, respond3, client3 = Mock(), Mock(), _client()
+    queue_handlers.handle_queue_decline(
+        ack3, _action_body(THIRD, queue.id), client3, respond=respond3
+    )
+    client3.chat_update.assert_not_called()
+    assert "closed" in respond3.call_args.kwargs["text"].lower()
 
 
 def test_tag_submit_pushes_confirmation_when_group_pinged_within_hour(db, monkeypatch):

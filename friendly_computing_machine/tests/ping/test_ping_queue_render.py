@@ -9,12 +9,14 @@ from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue
 from friendly_computing_machine.src.friendly_computing_machine.models.ping import (
     PingGroup,
     PingQueue,
+    PingQueueDecline,
     PingQueueLateInterest,
     PingQueueMention,
     PingQueueSignup,
 )
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_render import (
     PING_QUEUE_CLOSE_ACTION,
+    PING_QUEUE_DECLINE_ACTION,
     PING_QUEUE_JOIN_ACTION,
     PING_QUEUE_JOIN_OPTION_ACTION,
     PING_QUEUE_LATE_INTEREST_ACTION,
@@ -249,6 +251,7 @@ def test_open_actions_have_join_primary_leave_and_close():
     assert [b["action_id"] for b in buttons] == [
         PING_QUEUE_JOIN_ACTION,
         PING_QUEUE_JOIN_OPTION_ACTION,
+        PING_QUEUE_DECLINE_ACTION,
         PING_QUEUE_LEAVE_ACTION,
         PING_QUEUE_CLOSE_ACTION,
     ]
@@ -422,3 +425,24 @@ def test_late_interest_rendered_as_non_blocking_section():
     assert "non-blocking" in blocks_text
     assert "<@U_LATE>" in blocks_text
     assert "Late interest: <@U_LATE>" in fallback_text
+
+
+def test_declines_rendered_as_non_blocking_section():
+    snap = PingQueueSnapshot(
+        queue=_queue(NOW + datetime.timedelta(minutes=10)),
+        signups=[_signup("U_BOB", 1)],
+        declines=[
+            PingQueueDecline(
+                id=1,
+                queue_id=7,
+                slack_team_id="T_PING",
+                slack_user_id="U_NO",
+                created_at=NOW + datetime.timedelta(minutes=1),
+            )
+        ],
+    )
+    blocks_text = _texts(render_queue_blocks(snap, NOW + datetime.timedelta(minutes=2)))
+    fallback_text = render_queue_text(snap, NOW + datetime.timedelta(minutes=2))
+    assert "Can't make it" in blocks_text
+    assert "<@U_NO>" in blocks_text
+    assert "Can't make it: <@U_NO>" in fallback_text

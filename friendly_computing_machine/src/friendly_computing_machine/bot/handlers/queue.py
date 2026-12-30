@@ -17,6 +17,7 @@ from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_group
     list_live_ping_groups,
 )
 from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue_dal import (
+    DeclineOutcome,
     JoinOutcome,
     LateInterestOutcome,
     RepingOutcome,
@@ -26,6 +27,7 @@ from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue
     find_recent_group_pings,
     get_queue_snapshot,
     join_queue_atomic,
+    record_decline,
     record_late_interest,
     withdraw_queue,
 )
@@ -34,6 +36,7 @@ from friendly_computing_machine.src.friendly_computing_machine.ping.queue_publis
 )
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_render import (
     PING_QUEUE_CLOSE_ACTION,
+    PING_QUEUE_DECLINE_ACTION,
     PING_QUEUE_JOIN_ACTION,
     PING_QUEUE_JOIN_OPTION_ACTION,
     PING_QUEUE_LATE_INTEREST_ACTION,
@@ -81,6 +84,12 @@ _JOIN_ERROR_MESSAGES = {
         'Use "Late reply, interested" if you still want to register interest.'
     ),
     JoinOutcome.NOT_FOUND: "This queue could not be found.",
+}
+
+_DECLINE_ERROR_MESSAGES = {
+    DeclineOutcome.ALREADY_RECORDED: "You're already listed as unable to make it.",
+    DeclineOutcome.CLOSED: "This queue is already closed.",
+    DeclineOutcome.NOT_FOUND: "This queue could not be found.",
 }
 
 _LATE_INTEREST_ERROR_MESSAGES = {
@@ -681,8 +690,17 @@ def handle_queue_join_option_submit(ack: Ack, body, view, client: SlackWebClient
             now,
             eta_at=eta_at,
             eta_note=eta_note,
+            update_existing_eta=True,
         )
-        if outcome != JoinOutcome.JOINED:
+        if outcome not in (JoinOutcome.JOINED, JoinOutcome.ETA_UPDATED):
+            # Refresh stale Slack message if the queue expired while the modal was open.
+            if (
+                outcome == JoinOutcome.NOT_OPEN
+                and snapshot is not None
+                and snapshot.queue.close_reason == "expired"
+                and _as_aware(snapshot.queue.closed_at) == _as_aware(now)
+            ):
+                _refresh(client, snapshot)
             msg = _JOIN_ERROR_MESSAGES.get(outcome, "Could not join this queue.")
             ack(
                 response_action="errors",
@@ -748,6 +766,47 @@ def handle_queue_reping(ack: Ack, body, respond: Respond, client: SlackWebClient
         msg = _REPING_ERROR_MESSAGES.get(outcome)
         if msg is not None:
             _respond_ephemeral(respond, msg)
+
+
+@app.action(PING_QUEUE_DECLINE_ACTION)
+def handle_queue_decline(
+    ack: Ack, body, client: SlackWebClientFCM, respond: Respond = None
+):
+    ack()
+    user_id = body["user"]["id"]
+    queue_id = int(body["actions"][0]["value"])
+    with _queue_locks[queue_id]:
+        team_id = _resolve_team_id(body, queue_id)
+        now = _now()
+        outcome, snapshot = record_decline(queue_id, team_id, user_id, now)
+        channel_id = (
+            snapshot.queue.slack_channel_id
+            if snapshot is not None
+            else body.get("channel", {}).get("id")
+        )
+        if outcome == DeclineOutcome.RECORDED:
+            if snapshot is not None:
+                _refresh(client, snapshot)
+            _respond_ephemeral(
+                respond,
+                "Got it — you're marked as can't make it.",
+                client=client,
+                channel_id=channel_id,
+                user_id=user_id,
+            )
+            return
+        if (
+            outcome == DeclineOutcome.CLOSED
+            and snapshot is not None
+            and snapshot.queue.close_reason == "expired"
+            and _as_aware(snapshot.queue.closed_at) == _as_aware(now)
+        ):
+            _refresh(client, snapshot)
+        msg = _DECLINE_ERROR_MESSAGES.get(outcome)
+        if msg is not None:
+            _respond_ephemeral(
+                respond, msg, client=client, channel_id=channel_id, user_id=user_id
+            )
 
 
 @app.action(PING_QUEUE_LATE_INTEREST_ACTION)

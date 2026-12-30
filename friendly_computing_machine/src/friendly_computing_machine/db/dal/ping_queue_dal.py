@@ -14,6 +14,7 @@ from friendly_computing_machine.src.friendly_computing_machine.db.util import (
 from friendly_computing_machine.src.friendly_computing_machine.models.ping import (
     PingGroup,
     PingQueue,
+    PingQueueDecline,
     PingQueueLateInterest,
     PingQueueMention,
     PingQueueSignup,
@@ -31,6 +32,7 @@ RECENT_GROUP_PING_WINDOW = datetime.timedelta(minutes=60)
 
 class JoinOutcome(StrEnum):
     JOINED = "joined"
+    ETA_UPDATED = "eta_updated"
     ALREADY_JOINED = "already_joined"
     FULL = "full"
     CREATOR_EXCLUDED = "creator_excluded"
@@ -53,6 +55,13 @@ class RepingOutcome(StrEnum):
     TOO_LATE = "too_late"
     ALREADY_REPINGED = "already_repinged"
     NOT_CREATOR = "not_creator"
+    NOT_FOUND = "not_found"
+
+
+class DeclineOutcome(StrEnum):
+    RECORDED = "recorded"
+    ALREADY_RECORDED = "already_recorded"
+    CLOSED = "closed"
     NOT_FOUND = "not_found"
 
 
@@ -87,6 +96,7 @@ class PingQueueSnapshot:
     tagged_groups: list[PingGroup] = field(default_factory=list)
     mentions: list[PingQueueMention] = field(default_factory=list)
     late_interests: list[PingQueueLateInterest] = field(default_factory=list)
+    declines: list[PingQueueDecline] = field(default_factory=list)
 
     @property
     def joined_count(self) -> int:
@@ -155,6 +165,13 @@ def _snapshot(session: Session, queue_id: int) -> PingQueueSnapshot | None:
             .order_by(PingQueueLateInterest.created_at, PingQueueLateInterest.id)
         ).all()
     )
+    declines = list(
+        session.exec(
+            select(PingQueueDecline)
+            .where(PingQueueDecline.queue_id == queue_id)
+            .order_by(PingQueueDecline.created_at, PingQueueDecline.id)
+        ).all()
+    )
     return PingQueueSnapshot(
         queue=queue,
         signups=signups,
@@ -162,6 +179,7 @@ def _snapshot(session: Session, queue_id: int) -> PingQueueSnapshot | None:
         tagged_groups=tagged_groups,
         mentions=mentions,
         late_interests=late_interests,
+        declines=declines,
     )
 
 
@@ -227,6 +245,7 @@ def join_queue_atomic(
     session: Session | None = None,
     eta_at: datetime.datetime | None = None,
     eta_note: str | None = None,
+    update_existing_eta: bool = False,
 ) -> tuple[JoinOutcome, PingQueueSnapshot | None, bool]:
     with SessionManager(session) as owned:
         queue = _lock_queue(owned, queue_id)
@@ -254,6 +273,13 @@ def join_queue_atomic(
             )
         ).first()
         if existing is not None:
+            if update_existing_eta and eta_at is not None:
+                existing.eta_at = eta_at
+                existing.eta_note = eta_note
+                existing.eta_pinged_at = None
+                owned.commit()
+                snap = _snapshot_for_caller(owned, queue_id, session)
+                return JoinOutcome.ETA_UPDATED, snap, False
             snap = _snapshot_for_caller(owned, queue_id, session)
             return JoinOutcome.ALREADY_JOINED, snap, False
         if queue.closed_at is not None:
@@ -400,6 +426,55 @@ def claim_reping(
         owned.commit()
         snap = _snapshot_for_caller(owned, queue_id, session)
         return RepingOutcome.ALLOWED, snap
+
+
+def record_decline(
+    queue_id: int,
+    team_id: str,
+    user_id: str,
+    now: datetime.datetime,
+    session: Session | None = None,
+) -> tuple[DeclineOutcome, PingQueueSnapshot | None]:
+    """Record a non-blocking 'Can't make it' response while a queue is open."""
+    with SessionManager(session) as owned:
+        queue = _lock_queue(owned, queue_id)
+        if queue is None or queue.slack_team_id != team_id:
+            owned.rollback()
+            return DeclineOutcome.NOT_FOUND, None
+        past_close = not (_as_aware(queue.close_at) > _as_aware(now))
+        if past_close or queue.closed_at is not None:
+            if past_close and queue.closed_at is None:
+                queue.closed_at = now
+                queue.close_reason = "expired"
+                owned.commit()
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return DeclineOutcome.CLOSED, snap
+        existing = owned.exec(
+            select(PingQueueDecline).where(
+                PingQueueDecline.queue_id == queue_id,
+                PingQueueDecline.slack_team_id == team_id,
+                PingQueueDecline.slack_user_id == user_id,
+            )
+        ).first()
+        if existing is not None:
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return DeclineOutcome.ALREADY_RECORDED, snap
+        owned.add(
+            PingQueueDecline(
+                queue_id=queue_id,
+                slack_team_id=team_id,
+                slack_user_id=user_id,
+                created_at=now,
+            )
+        )
+        try:
+            owned.commit()
+        except IntegrityError:
+            owned.rollback()
+            snap = _snapshot_for_caller(owned, queue_id, session)
+            return DeclineOutcome.ALREADY_RECORDED, snap
+        snap = _snapshot_for_caller(owned, queue_id, session)
+        return DeclineOutcome.RECORDED, snap
 
 
 def record_late_interest(

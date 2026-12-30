@@ -28,6 +28,7 @@ from friendly_computing_machine.src.friendly_computing_machine.models.base impor
 from friendly_computing_machine.src.friendly_computing_machine.models.ping import (
     PingGroup,
     PingQueue,
+    PingQueueDecline,
     PingQueueLateInterest,
     PingQueueMention,
     PingQueueSignup,
@@ -58,6 +59,7 @@ def db(monkeypatch):
         tables=[
             PingGroup.__table__,
             PingQueue.__table__,
+            PingQueueDecline.__table__,
             PingQueueLateInterest.__table__,
             PingQueueSignup.__table__,
             PingQueueTag.__table__,
