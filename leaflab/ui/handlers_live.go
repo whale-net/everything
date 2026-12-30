@@ -124,7 +124,7 @@ func (app *App) renderBoardLive(r *http.Request, cancel context.CancelFunc, boar
 	if err != nil {
 		return nil, err
 	}
-	page := pages.BoardPageData{Tab: tab, Detail: detail}
+	page := pages.BoardPageData{Tab: tab, Detail: detail, ShowAll: showAllSensors(r)}
 	var wg sync.WaitGroup
 	app.loadSensorChanges(ctx, &wg, &page, boardID)
 	if tab == pages.TabOverview {

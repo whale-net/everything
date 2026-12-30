@@ -3,6 +3,7 @@ package pages
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"time"
 
 	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
@@ -53,6 +54,8 @@ type BoardPageData struct {
 	ActionErr string
 
 	// Overview.
+	// ShowAll lists inactive and retired sensors too (?sensors=all).
+	ShowAll    bool
 	Figures    *leaflabapipb.QueryReadingsResponse
 	FiguresErr error
 	// Submitted sensor changes, newest first, and each sensor's wiring periods.
@@ -210,9 +213,16 @@ templ boardOverviewTab(page BoardPageData) {
 	if len(page.Detail.GetSensors()) == 0 {
 		@boardNoSensors()
 	} else {
+		{{ listed, hidden := page.overviewSensors() }}
 		<div class="card bg-base-100 border border-base-300 shadow-sm">
 			<div class="border-b border-base-300 px-4 py-3">
-				<h2 class="card-title text-base">Last 7 days</h2>
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<h2 class="card-title text-base">Last 7 days</h2>
+					<div class="flex flex-wrap items-center gap-2">
+						@hiddenSensorsControl(page, hidden)
+						<a href={ templ.URL(fmt.Sprintf("/boards/%d/timeline", page.Detail.GetBoardId())) } class="btn btn-ghost">Sensor timeline</a>
+					</div>
+				</div>
 				if page.FiguresErr != nil {
 					<div role="alert" class="alert alert-error text-sm mt-2">
 						<span>Failed to load 7-day figures from leaflab-api: { page.FiguresErr.Error() }</span>
@@ -224,8 +234,11 @@ templ boardOverviewTab(page BoardPageData) {
 					</p>
 				}
 			</div>
+			if len(listed) == 0 {
+				<p class="p-4 text-center text-base-content/70">No active sensors. All of this board's sensors are inactive or retired.</p>
+			}
 			<ul>
-				for _, sensor := range page.Detail.GetSensors() {
+				for _, sensor := range listed {
 					@sensorSummary(page.Detail.GetBoardId(), page.Detail.GetDeviceId(), sensor, page.Figures, page.FiguresErr, page.Wiring[sensor.GetSensorId()], loc)
 				}
 			</ul>
@@ -241,7 +254,15 @@ templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorD
 			if sensor.RegionId != nil {
 				<p class="text-sm text-base-content/70">{ sensor.GetRegionName() }</p>
 			}
-			@htmxui.Badge(boardStateLabel(sensor.GetReportingState()), boardStateVariant(sensor.GetReportingState()), htmxui.BadgeSizeSM, true, nil)
+			<div class="flex flex-wrap gap-1">
+				@htmxui.Badge(boardStateLabel(sensor.GetReportingState()), boardStateVariant(sensor.GetReportingState()), htmxui.BadgeSizeSM, true, nil)
+				if !sensorActive(sensor) {
+					@htmxui.Badge(sensorStateLabel(sensor.GetState()), sensorStateVariant(sensor.GetState()), htmxui.BadgeSizeSM, true, nil)
+				}
+				if sensor.GetDisabled() {
+					@htmxui.Badge("Disabled", htmxui.BadgeWarning, htmxui.BadgeSizeSM, true, nil)
+				}
+			</div>
 		</div>
 		<div class="text-lg">
 			@sensorReadingCell(sensor)
@@ -274,6 +295,43 @@ templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorD
 			</details>
 		}
 	</li>
+}
+
+// overviewSensors is the sensors the overview lists and how many it hides.
+func (page BoardPageData) overviewSensors() (listed []*leaflabapipb.SensorDetail, hidden int) {
+	for _, s := range page.Detail.GetSensors() {
+		if page.ShowAll || sensorActive(s) {
+			listed = append(listed, s)
+		} else {
+			hidden++
+		}
+	}
+	return listed, hidden
+}
+
+// hiddenSensorsControl says how many sensors are hidden and toggles them. It
+// renders nothing when every sensor is active.
+templ hiddenSensorsControl(page BoardPageData, hidden int) {
+	if hidden > 0 {
+		<span class="text-sm text-base-content/70">{ hiddenSensorsText(hidden) }</span>
+		@sensorsToggle(page.Detail.GetBoardId(), true, "Show all sensors")
+	} else if page.ShowAll && slices.ContainsFunc(page.Detail.GetSensors(), func(s *leaflabapipb.SensorDetail) bool { return !sensorActive(s) }) {
+		@sensorsToggle(page.Detail.GetBoardId(), false, "Show active only")
+	}
+}
+
+// sensorsToggle swaps the page body and records the choice in the address.
+templ sensorsToggle(boardID int64, showAll bool, label string) {
+	{{ href := overviewHref(boardID, showAll) }}
+	<a
+		href={ href }
+		hx-get={ string(href) }
+		hx-target="#board-page"
+		hx-select="#board-page"
+		hx-swap="outerHTML"
+		hx-push-url="true"
+		class="btn btn-outline"
+	>{ label }</a>
 }
 
 // sensorWeek is one series' whole-period figures. A sensor whose type or unit
@@ -786,7 +844,7 @@ templ sensorReadingCell(sensor *leaflabapipb.SensorDetail) {
 					@htmxui.Badge("Invalid", htmxui.BadgeError, htmxui.BadgeSizeSM, true, nil)
 				}
 			</div>
-			<span class="text-xs text-base-content/60">{ formatReadingTime(sensor.GetLatestReading().GetRecordedAt().AsTime()) }</span>
+			<span class="text-sm text-base-content/70">Last reading { formatReadingTime(sensor.GetLatestReading().GetRecordedAt().AsTime()) }</span>
 		</div>
 	}
 }

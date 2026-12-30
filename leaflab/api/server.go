@@ -685,6 +685,11 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 		return nil, status.Errorf(codes.Internal, "list sensor details: %v", err)
 	}
 
+	disabled, err := s.disabledSensorIDs(ctx, req.BoardId, identity.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+
 	now := time.Now()
 	sensors := make([]*pb.SensorDetail, 0, len(rows))
 	lastHeard := identity.LastSeenAt
@@ -700,6 +705,7 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 			ReportingState: reportingState(r.LatestRecordedAt, now),
 			State:          SensorStateOf(r.Retired, r.MissingFromReport),
 			LastHeard:      lastHeardProto(r.LatestRecordedAt),
+			Disabled:       disabled[r.SensorID],
 		}
 		if r.LatestRecordedAt != nil {
 			sd.LatestReading = &pb.LatestReading{
