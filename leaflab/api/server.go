@@ -147,6 +147,7 @@ type repositoryStore interface {
 	userSettingsStore
 	membershipStore
 	exportStore
+	sensorChangeStore
 }
 
 // configPublisher is the one *rmq.Publisher method PushDeviceConfig calls,
@@ -437,6 +438,11 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 
 	if _, err := s.authorizeBoardWrite(ctx, boardID); err != nil {
 		return nil, err
+	}
+
+	// Refused rather than ignored: the push would not do what was asked.
+	if len(req.IdentifiedSensors) > 0 {
+		return nil, status.Error(codes.Unimplemented, "identified_sensors is not supported yet")
 	}
 
 	// Compose the board's full desired sensor list: what LeafLab already wants

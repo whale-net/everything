@@ -29,8 +29,8 @@ func credentialPolicyNames(methods []string) []string {
 // the remaining writes credentials do not reach. A new write RPC must be placed.
 func TestCredentialPolicy_EveryWriteRPCIsPlaced(t *testing.T) {
 	callable := []string{
-		"CreateRegion", "PlaceSensor", "PushDeviceConfig", "QueueDevOffer", "RenameBoard",
-		"RenameRegion", "RenameSensor", "ReparentRegion", "RequestDevUpload", "SetBoardRegion",
+		"AddSensorChip", "CreateRegion", "PlaceSensor", "PushDeviceConfig", "QueueDevOffer", "RenameBoard",
+		"RenameRegion", "RenameSensor", "ReparentRegion", "RequestDevUpload", "RewireChip", "SetBoardRegion",
 	}
 	denied := []string{
 		"ApproveRelease", "ClearBoardOwner", "ImportFirmwareRelease",

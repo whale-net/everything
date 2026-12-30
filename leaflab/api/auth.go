@@ -53,21 +53,28 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/GetUserSettings":         accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ListSensorTypes":         accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ListSensors":             accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetSensorChange":         accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListSensorChanges":       accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListChipTypes":           accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetSensorWiringHistory":  accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetEnrolmentCodeStatus":  accessRead,
 	// Writes
-	"/leaflab.api.v1.LeafLabAPI/PushDeviceConfig":    accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/CreateEnrolmentCode": accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/CreateRepairCode":    accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/QueueDevOffer":       accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/RequestDevUpload":    accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/RenameBoard":         accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/RenameSensor":        accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/PlaceSensor":         accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/ReassignBoardOwner":  accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/ClearBoardOwner":     accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/ReleaseBoard":        accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/CreateRegion":        accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/RenameRegion":        accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/ReparentRegion":      accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/AddSensorChip":           accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RewireChip":              accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/PushDeviceConfig":        accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/CreateEnrolmentCode":     accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/CreateRepairCode":        accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/QueueDevOffer":           accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RequestDevUpload":        accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RenameBoard":             accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RenameSensor":            accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/PlaceSensor":             accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ReassignBoardOwner":      accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ClearBoardOwner":         accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ReleaseBoard":            accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/CreateRegion":            accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RenameRegion":            accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ReparentRegion":          accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/SetBoardRegion":          accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/SetUserTimeZone":         accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/ImportFirmwareRelease":   accessWrite,
@@ -145,6 +152,11 @@ func credentialMethods() map[string]bool {
 	methods := map[string]bool{
 		"/leaflab.api.v1.LeafLabAPI/ListBoards":             true,
 		"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus": true,
+		"/leaflab.api.v1.LeafLabAPI/GetSensorChange":        true,
+		"/leaflab.api.v1.LeafLabAPI/ListSensorChanges":      true,
+		"/leaflab.api.v1.LeafLabAPI/ListChipTypes":          true,
+		"/leaflab.api.v1.LeafLabAPI/GetSensorWiringHistory": true,
+		"/leaflab.api.v1.LeafLabAPI/GetEnrolmentCodeStatus": true,
 	}
 	maps.Copy(methods, apitoken.CredentialWrites)
 	return methods
@@ -209,6 +221,14 @@ var authenticatedMethods = map[string]bool{
 	// M9 dashboard membership reads: require a signed-in user (NFR2).
 	"/leaflab.api.v1.LeafLabAPI/ListSensorTypes": true,
 	"/leaflab.api.v1.LeafLabAPI/ListSensors":     true,
+	// Sensor changes, wiring and enrolment read-back.
+	"/leaflab.api.v1.LeafLabAPI/AddSensorChip":          true,
+	"/leaflab.api.v1.LeafLabAPI/RewireChip":             true,
+	"/leaflab.api.v1.LeafLabAPI/GetSensorChange":        true,
+	"/leaflab.api.v1.LeafLabAPI/ListSensorChanges":      true,
+	"/leaflab.api.v1.LeafLabAPI/ListChipTypes":          true,
+	"/leaflab.api.v1.LeafLabAPI/GetSensorWiringHistory": true,
+	"/leaflab.api.v1.LeafLabAPI/GetEnrolmentCodeStatus": true,
 }
 
 // selectiveUnaryInterceptor enforces closed-by-default authentication and
@@ -330,7 +350,17 @@ func apiTokenContext(ctx context.Context, tokens apiTokenStore, raw, fullMethod 
 			return nil, status.Error(codes.PermissionDenied, noChangeAccessMsg)
 		}
 	}
+	ctx = context.WithValue(ctx, credentialIDKey{}, cred.ID)
 	return grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Issuer: apitoken.Issuer, Subject: identity}), nil
+}
+
+type credentialIDKey struct{}
+
+// credentialIDFromContext returns the API token or agent credential behind the
+// call, for attributing what it submits.
+func credentialIDFromContext(ctx context.Context) (uuid.UUID, bool) {
+	id, ok := ctx.Value(credentialIDKey{}).(uuid.UUID)
+	return id, ok
 }
 
 // bearerFromContext returns the bearer token in the call's authorization

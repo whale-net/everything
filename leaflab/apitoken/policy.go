@@ -18,6 +18,8 @@ var CredentialWrites = map[string]bool{
 	apiMethodPrefix + "RenameSensor":     true,
 	apiMethodPrefix + "PlaceSensor":      true,
 	apiMethodPrefix + "SetBoardRegion":   true,
+	apiMethodPrefix + "AddSensorChip":    true,
+	apiMethodPrefix + "RewireChip":       true,
 	// Location actions.
 	apiMethodPrefix + "CreateRegion":   true,
 	apiMethodPrefix + "RenameRegion":   true,
