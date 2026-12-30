@@ -326,6 +326,11 @@ func run() error {
 	tools.RegisterCreateAgent(srv, client, auth.grant.Source)
 	tools.RegisterUpdateAgent(srv, client, auth.grant.Source)
 	tools.RegisterRetireAgent(srv, client, auth.grant.Source)
+	tools.RegisterListModelDefinitions(srv, client, auth.grant.Source)
+	tools.RegisterGetModelDefinition(srv, client, auth.grant.Source)
+	tools.RegisterCreateModelDefinition(srv, client, auth.grant.Source)
+	tools.RegisterUpdateModelDefinition(srv, client, auth.grant.Source)
+	tools.RegisterRetireModelDefinition(srv, client, auth.grant.Source)
 
 	resourceMeta := server.ResourceMetadataConfig{
 		Resource:            cfg.MCPPublicURL,
