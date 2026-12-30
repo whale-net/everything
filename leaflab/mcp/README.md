@@ -84,6 +84,7 @@ Each write tool makes one `leaflab-api` call, so effects, refusals and reasons a
 | `rename_board` | `RenameBoard` |
 | `set_board_region` | `SetBoardRegion` |
 | `rename_sensor` | `RenameSensor` |
+| `retire_sensor` | `RetireSensor` |
 | `place_sensor` | `PlaceSensor` |
 | `create_location` | `CreateRegion` |
 | `rename_location` | `RenameRegion` |

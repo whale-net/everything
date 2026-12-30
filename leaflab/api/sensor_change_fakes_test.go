@@ -29,3 +29,7 @@ func (f *fakeRepository) ListChipTypes(context.Context) ([]chipTypeRow, error) {
 		{TypeName: "humidity", Unit: "%"}, {TypeName: "temperature", Unit: "C"},
 	}}}, nil
 }
+
+func (f *fakeRepository) RetireSensor(context.Context, int64, int64, []byte) (int64, error) {
+	return 1, nil
+}

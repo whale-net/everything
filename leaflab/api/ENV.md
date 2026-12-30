@@ -120,7 +120,8 @@ accepted only on the reads `ListBoards`, `ListBoardsWithState`,
 `ListSensorChanges`, `GetSensorWiringHistory`, `GetEnrolmentCodeStatus` and
 `GetBoardFirmwareStatus`, and the changing calls in `apitoken.CredentialWrites`
 (`PushDeviceConfig`, `RequestDevUpload`, `QueueDevOffer`, `AddSensorChip`,
-`RewireChip`, `RenameBoard`, `RenameSensor`, `PlaceSensor`, `SetBoardRegion`,
+`RewireChip`, `RenameBoard`, `RenameSensor`, `RetireSensor`, `PlaceSensor`,
+`SetBoardRegion`,
 `CreateEnrolmentCode`, `CreateRepairCode`, `CreateRegion`, `RenameRegion`,
 `ReparentRegion`). Board, sensor, sensor-change and wiring-history reads return only the
 owner's boards (`PermissionDenied` for another's). Every other RPC, and every streaming RPC, refuses it with `PermissionDenied` before

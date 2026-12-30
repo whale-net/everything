@@ -47,6 +47,9 @@ type sensorChangeStore interface {
 	// SubmitSensorChange records the change, its config version, wanted values
 	// and retirements in one transaction.
 	SubmitSensorChange(ctx context.Context, in sensorChangeWrite) (changeID, version int64, err error)
+	// RetireSensor retires a sensor and records the config without it. It
+	// returns version 0 if the sensor was already retired.
+	RetireSensor(ctx context.Context, boardID, sensorID int64, configJSON []byte) (int64, error)
 	// GetSensorChange returns found=false for an unknown id.
 	GetSensorChange(ctx context.Context, changeID int64) (sensorchange.Record, bool, error)
 	// ListSensorChanges returns the board's changes, newest first.

@@ -59,7 +59,7 @@ func RewireChipForms(boardID int64, sensors []*leaflabapipb.SensorDetail, chipTy
 	index := map[string]int{}
 	reporting := map[int]bool{}
 	for _, s := range sensors {
-		if s.GetChipType() == configpb.ChipType_CHIP_TYPE_UNKNOWN || s.I2CAddress == nil {
+		if s.GetChipType() == configpb.ChipType_CHIP_TYPE_UNKNOWN || s.I2CAddress == nil || sensorRetired(s) {
 			continue
 		}
 		current := WiringChoice{Address: s.GetI2CAddress()}

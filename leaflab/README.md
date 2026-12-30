@@ -216,6 +216,7 @@ api GetSensorChange '{"change_id": 1}'    # submitted time, status, rejection re
 api ListSensorChanges '{"board_id": 1}'
 api RenameBoard '{"board_id": 1, "name": "greenhouse"}'
 api RenameSensor '{"sensor_id": 2, "name": "soil-air"}'
+api RetireSensor '{"sensor_id": 2}'     # board stops reading it; history is kept
 api CreateRegion '{"name": "shed"}'       # also RenameRegion, ReparentRegion
 api SetBoardRegion '{"board_id": 1, "region_id": 3}'
 api PlaceSensor '{"sensor_id": 2, "region_id": 3}'

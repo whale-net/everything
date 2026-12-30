@@ -112,3 +112,29 @@ func TestConsent_FullChipPoolRetiresAWholeQuietChip(t *testing.T) {
 	assert.True(t, res.Missing())
 	assert.ElementsMatch(t, []int64{30, 31}, res.RetireIDs())
 }
+
+// A retired sensor takes with it what was waiting for it or its hardware.
+func TestWithSensorRetired(t *testing.T) {
+	id := int64(1)
+	at := func(address uint32, name string) *configpb.SensorConfig {
+		return &configpb.SensorConfig{I2CAddress: address, Name: name}
+	}
+	in := ComposeInput{
+		Inventory:    []InventorySensor{{SensorID: id, Name: "light", I2CAddress: 0x23}},
+		LastAccepted: []*configpb.SensorConfig{at(0x23, "light")},
+		Changes: []DesiredChange{
+			{ChangeID: 1, SensorID: &id, Field: FieldName, Value: &configpb.SensorConfig{Name: "lamp"}},
+			{ChangeID: 2, Field: FieldAdd, Value: at(0x23, "other")},
+			{ChangeID: 3, Field: FieldAdd, Value: at(0x5c, "kept")},
+		},
+	}
+
+	out := Compose(WithSensorRetired(in, id))
+
+	if len(out) != 1 || out[0].GetName() != "kept" {
+		t.Fatalf("composed %v, want only the unrelated add", out)
+	}
+	if in.Inventory[0].Retired || len(in.Changes) != 3 {
+		t.Fatalf("input was modified: %+v", in)
+	}
+}

@@ -89,6 +89,7 @@ go_test(
         "firmware_report_integration_test.go",
         "manifest_identity_integration_test.go",
         "pending_resend_integration_test.go",
+        "retire_resend_integration_test.go",
         "placement_integration_test.go",
         "rmq_outage_integration_test.go",
         "sensor_report_absence_integration_test.go",

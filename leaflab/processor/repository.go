@@ -581,6 +581,17 @@ func (r *Repository) MarkChangesReflected(ctx context.Context, boardID, version 
 	return desiredstate.MarkAccepted(ctx, r.db, boardID, version)
 }
 
+// unansweredRetirementSQL is true of a board b with a retired sensor and no
+// answered config sent since. A stale_version answer counts as none.
+const unansweredRetirementSQL = `EXISTS (
+	SELECT 1 FROM sensor_retirement_history h
+	JOIN sensor s ON s.sensor_id = h.sensor_id
+	WHERE s.board_id = b.board_id AND h.valid_to IS NULL
+	  AND NOT EXISTS (SELECT 1 FROM device_config d
+	                  WHERE d.board_id = b.board_id AND d.pushed_at >= h.valid_from
+	                    AND d.acked_at IS NOT NULL
+	                    AND d.rejection_reason IS DISTINCT FROM '` + desiredstate.StaleVersion + `'))`
+
 // ListBoardsAwaitingAnswer returns the online boards with an owner change the
 // board has neither accepted nor rejected. Online means heard from, or read
 // from, within onlineWindow.
@@ -588,8 +599,9 @@ func (r *Repository) ListBoardsAwaitingAnswer(ctx context.Context, onlineWindow 
 	rows, err := r.db.Query(ctx, `
 		SELECT b.board_id, b.device_id
 		FROM board b
-		WHERE EXISTS (SELECT 1 FROM sensor_desired_change c
-		              WHERE c.board_id = b.board_id AND c.valid_to IS NULL AND c.accepted_at IS NULL)
+		WHERE (EXISTS (SELECT 1 FROM sensor_desired_change c
+		               WHERE c.board_id = b.board_id AND c.valid_to IS NULL AND c.accepted_at IS NULL)
+		       OR `+unansweredRetirementSQL+`)
 		  AND (b.last_seen_at > NOW() - make_interval(secs => $1)
 		       OR EXISTS (SELECT 1 FROM sensor s
 		                  JOIN sensor_reading sr ON sr.sensor_id = s.sensor_id

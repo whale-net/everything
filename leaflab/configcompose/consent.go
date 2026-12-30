@@ -139,6 +139,22 @@ func withRetired(in ComposeInput, retired map[int64]bool) ComposeInput {
 	return out
 }
 
+// WithSensorRetired is in as it stands once sensorID is retired: the sensor is
+// left out, along with what was waiting for it or for its hardware.
+func WithSensorRetired(in ComposeInput, sensorID int64) ComposeInput {
+	out := withRetired(in, map[int64]bool{sensorID: true})
+	for _, inv := range in.Inventory {
+		if inv.SensorID != sensorID {
+			continue
+		}
+		hw := HardwareKey(&configpb.SensorConfig{I2CAddress: inv.I2CAddress, MuxPath: inv.MuxPath, SensorType: inv.SensorType})
+		out.Changes = slices.DeleteFunc(out.Changes, func(c DesiredChange) bool {
+			return c.SensorID == nil && HardwareKey(c.Value) == hw
+		})
+	}
+	return out
+}
+
 // quiet reports whether e is a stored sensor holding nothing.
 func quiet(in ComposeInput, e *entry) bool {
 	if e.sensorID == 0 {

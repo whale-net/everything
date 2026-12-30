@@ -109,6 +109,10 @@ func sensorActive(s *leaflabapipb.SensorDetail) bool {
 		s.GetState() != leaflabapipb.SensorState_SENSOR_STATE_RETIRED
 }
 
+func sensorRetired(s *leaflabapipb.SensorDetail) bool {
+	return s.GetState() == leaflabapipb.SensorState_SENSOR_STATE_RETIRED
+}
+
 func sensorStateLabel(state leaflabapipb.SensorState) string {
 	if state == leaflabapipb.SensorState_SENSOR_STATE_RETIRED {
 		return "Retired"

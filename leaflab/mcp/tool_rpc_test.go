@@ -155,6 +155,10 @@ func toolRPCWriteCases() []toolRPCCase {
 			req: &leaflabapipb.RenameSensorRequest{SensorId: 4, Name: "soil", RetireSensorIds: []int64{7}}, out: `{"ok":true}`,
 		},
 		{
+			tool: "retire_sensor", rpc: "RetireSensor", args: `{"sensor_id":4}`,
+			req: &leaflabapipb.RetireSensorRequest{SensorId: 4}, out: `{"ok":true}`,
+		},
+		{
 			tool: "place_sensor", rpc: "PlaceSensor", args: `{"sensor_id":4,"region_id":9}`,
 			req: &leaflabapipb.PlaceSensorRequest{SensorId: 4, RegionId: 9}, out: `{"ok":true}`,
 		},

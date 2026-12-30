@@ -21,6 +21,7 @@ var ConfigurationRPCs = map[string]bool{
 	apiMethodPrefix + "RenameBoard":      true,
 	apiMethodPrefix + "SetBoardRegion":   true,
 	apiMethodPrefix + "RenameSensor":     true,
+	apiMethodPrefix + "RetireSensor":     true,
 	apiMethodPrefix + "PlaceSensor":      true,
 	apiMethodPrefix + "CreateRegion":     true,
 	apiMethodPrefix + "RenameRegion":     true,
