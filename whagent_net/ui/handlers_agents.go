@@ -37,6 +37,9 @@ func agentToView(a *whagentpb.AgentDefinition) components.AgentView {
 
 		WebSearch:            a.GetWebSearch(),
 		WebSearchMaxSearches: a.GetWebSearchMaxSearches(),
+
+		CodeExecution:         a.GetCodeExecution(),
+		ToolResultOffloadMode: a.GetToolResultOffloadMode(),
 	}
 	if v.Model == "" {
 		v.Model = v.ModelDefinitionID
@@ -134,6 +137,9 @@ func agentFormValues(a *whagentpb.AgentDefinition) components.AgentFormValues {
 
 		WebSearch:            a.GetWebSearch(),
 		WebSearchMaxSearches: strconv.Itoa(int(a.GetWebSearchMaxSearches())),
+
+		CodeExecution:         strconv.FormatBool(a.GetCodeExecution()),
+		ToolResultOffloadMode: a.GetToolResultOffloadMode(),
 	}
 	if a.ModelDefinitionId != nil {
 		v.ModelKind = "model_definition"
@@ -160,6 +166,9 @@ func agentFormFromRequest(r *http.Request) components.AgentFormValues {
 
 		WebSearch:            g("web_search") != "",
 		WebSearchMaxSearches: g("web_search_max_searches"),
+
+		CodeExecution:         g("code_execution"),
+		ToolResultOffloadMode: g("tool_result_offload_mode"),
 	}
 }
 
@@ -197,6 +206,18 @@ func updateRequestFromForm(agentID string, v components.AgentFormValues) (*whage
 		}
 		n32 := int32(n)
 		req.WebSearchMaxSearches = &n32
+	}
+	// A form without these fields leaves them unset, so the api keeps them.
+	if v.CodeExecution != "" {
+		on, err := strconv.ParseBool(v.CodeExecution)
+		if err != nil {
+			return nil, fmt.Errorf("code execution must be true or false")
+		}
+		req.CodeExecution = &on
+	}
+	if v.ToolResultOffloadMode != "" {
+		mode := v.ToolResultOffloadMode
+		req.ToolResultOffloadMode = &mode
 	}
 	if v.ModelKind == "model_definition" {
 		id := v.ModelDefinitionID
@@ -411,5 +432,7 @@ func changedAgentFields(prev, cur *whagentpb.AgentDefinition) []string {
 	add("idle_timeout", prev.GetIdleTimeout() != cur.GetIdleTimeout())
 	add("web_search", prev.GetWebSearch() != cur.GetWebSearch())
 	add("web_search_max_searches", prev.GetWebSearchMaxSearches() != cur.GetWebSearchMaxSearches())
+	add("code_execution", prev.GetCodeExecution() != cur.GetCodeExecution())
+	add("tool_result_offload_mode", prev.GetToolResultOffloadMode() != cur.GetToolResultOffloadMode())
 	return out
 }

@@ -75,7 +75,11 @@ func newSearchToolsTestActivities(t *testing.T, store *session.Store) *Activitie
 	signer, err := whagent.New(priv, "https://whagent.example.test", "test-key-1")
 	require.NoError(t, err)
 
-	return &Activities{Store: store, Dispatcher: &tools.Dispatcher{Issuer: persona.NewIssuer(signer)}}
+	return &Activities{
+		Store:        store,
+		ContextStore: session.NewCachingContextStore(store.Context(), session.NewContextCache(session.DefaultContextCacheConfig())),
+		Dispatcher:   &tools.Dispatcher{Issuer: persona.NewIssuer(signer)},
+	}
 }
 
 // TestActivities_SearchTools_CommitsCallResultUnlockTriple_AtSameCallIndex
@@ -93,14 +97,15 @@ func TestActivities_SearchTools_CommitsCallResultUnlockTriple_AtSameCallIndex(t 
 
 	serverURL, callToolCount := newSearchToolsTestServer(t)
 	toolSet := []session.ToolServerRef{{ServerURL: serverURL}}
+	def := savedDefinition(t, ctx, store, session.AgentDefinition{ToolSet: toolSet})
 
 	result, err := a.SearchTools(ctx, SearchToolsInput{
-		SessionID: sess.SessionID,
-		AgentID:   sess.AgentID,
-		ToolSet:   toolSet,
-		Turn:      1,
-		CallIndex: 0,
-		Call:      llm.ToolCall{ID: "call-1", Name: tools.SearchToolsName, Arguments: `{"query":"widget"}`},
+		SessionID:    sess.SessionID,
+		AgentID:      sess.AgentID,
+		DefinitionID: def.ID,
+		Turn:         1,
+		CallIndex:    0,
+		Call:         llm.ToolCall{ID: "call-1", Name: tools.SearchToolsName, Arguments: `{"query":"widget"}`},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"list_widgets"}, result.Matched)
@@ -152,14 +157,15 @@ func TestActivities_SearchTools_RetryIsIdempotent(t *testing.T) {
 
 	serverURL, _ := newSearchToolsTestServer(t)
 	toolSet := []session.ToolServerRef{{ServerURL: serverURL}}
+	def := savedDefinition(t, ctx, store, session.AgentDefinition{ToolSet: toolSet})
 
 	in := SearchToolsInput{
-		SessionID: sess.SessionID,
-		AgentID:   sess.AgentID,
-		ToolSet:   toolSet,
-		Turn:      1,
-		CallIndex: 0,
-		Call:      llm.ToolCall{ID: "call-1", Name: tools.SearchToolsName, Arguments: `{"query":"widget"}`},
+		SessionID:    sess.SessionID,
+		AgentID:      sess.AgentID,
+		DefinitionID: def.ID,
+		Turn:         1,
+		CallIndex:    0,
+		Call:         llm.ToolCall{ID: "call-1", Name: tools.SearchToolsName, Arguments: `{"query":"widget"}`},
 	}
 
 	first, err := a.SearchTools(ctx, in)
@@ -192,14 +198,15 @@ func TestActivities_SearchTools_ZeroMatch_StillCommitsUnlockWithEmptyNames(t *te
 
 	serverURL, _ := newSearchToolsTestServer(t)
 	toolSet := []session.ToolServerRef{{ServerURL: serverURL}}
+	def := savedDefinition(t, ctx, store, session.AgentDefinition{ToolSet: toolSet})
 
 	result, err := a.SearchTools(ctx, SearchToolsInput{
-		SessionID: sess.SessionID,
-		AgentID:   sess.AgentID,
-		ToolSet:   toolSet,
-		Turn:      1,
-		CallIndex: 0,
-		Call:      llm.ToolCall{ID: "call-1", Name: tools.SearchToolsName, Arguments: `{"query":"nonexistent-capability"}`},
+		SessionID:    sess.SessionID,
+		AgentID:      sess.AgentID,
+		DefinitionID: def.ID,
+		Turn:         1,
+		CallIndex:    0,
+		Call:         llm.ToolCall{ID: "call-1", Name: tools.SearchToolsName, Arguments: `{"query":"nonexistent-capability"}`},
 	})
 	require.NoError(t, err)
 	assert.Empty(t, result.Matched)
@@ -243,24 +250,25 @@ func TestActivities_SearchTools_TwoCallsInOneTurn_DistinctIndices_BothUnlocksLan
 	serverURL, _ := newSearchToolsTestServer(t)
 	toolSet := []session.ToolServerRef{{ServerURL: serverURL}}
 
+	def := savedDefinition(t, ctx, store, session.AgentDefinition{ToolSet: toolSet})
 	first, err := a.SearchTools(ctx, SearchToolsInput{
-		SessionID: sess.SessionID,
-		AgentID:   sess.AgentID,
-		ToolSet:   toolSet,
-		Turn:      1,
-		CallIndex: 0,
-		Call:      llm.ToolCall{ID: "call-1", Name: tools.SearchToolsName, Arguments: `{"query":"widget"}`},
+		SessionID:    sess.SessionID,
+		AgentID:      sess.AgentID,
+		DefinitionID: def.ID,
+		Turn:         1,
+		CallIndex:    0,
+		Call:         llm.ToolCall{ID: "call-1", Name: tools.SearchToolsName, Arguments: `{"query":"widget"}`},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"list_widgets"}, first.Matched)
 
 	second, err := a.SearchTools(ctx, SearchToolsInput{
-		SessionID: sess.SessionID,
-		AgentID:   sess.AgentID,
-		ToolSet:   toolSet,
-		Turn:      1,
-		CallIndex: 1,
-		Call:      llm.ToolCall{ID: "call-2", Name: tools.SearchToolsName, Arguments: `{"query":"gadget"}`},
+		SessionID:    sess.SessionID,
+		AgentID:      sess.AgentID,
+		DefinitionID: def.ID,
+		Turn:         1,
+		CallIndex:    1,
+		Call:         llm.ToolCall{ID: "call-2", Name: tools.SearchToolsName, Arguments: `{"query":"gadget"}`},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"delete_gadget"}, second.Matched)
@@ -297,14 +305,15 @@ func TestActivities_SearchTools_MalformedQuery_CommitsErrorResultNotUnlock(t *te
 
 	serverURL, callToolCount := newSearchToolsTestServer(t)
 	toolSet := []session.ToolServerRef{{ServerURL: serverURL}}
+	def := savedDefinition(t, ctx, store, session.AgentDefinition{ToolSet: toolSet})
 
 	result, err := a.SearchTools(ctx, SearchToolsInput{
-		SessionID: sess.SessionID,
-		AgentID:   sess.AgentID,
-		ToolSet:   toolSet,
-		Turn:      1,
-		CallIndex: 0,
-		Call:      llm.ToolCall{ID: "call-1", Name: tools.SearchToolsName, Arguments: `{}`},
+		SessionID:    sess.SessionID,
+		AgentID:      sess.AgentID,
+		DefinitionID: def.ID,
+		Turn:         1,
+		CallIndex:    0,
+		Call:         llm.ToolCall{ID: "call-1", Name: tools.SearchToolsName, Arguments: `{}`},
 	})
 	require.NoError(t, err, "a malformed query must not fail the activity/session")
 	assert.Empty(t, result.Matched)

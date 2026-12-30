@@ -8,11 +8,13 @@ go_grpc_library(
     importpath = "github.com/whale-net/everything/leaflab/api/proto",
     proto_deps = [
         "//firmware/proto:config_proto",
+        "//firmware/proto:firmware_proto",
         "@protobuf//:duration_proto",
         "@protobuf//:timestamp_proto",
     ],
     go_deps = [
         "//firmware/proto:configpb",
+        "//firmware/proto:firmwarepb",
         "@rules_go//proto/wkt:duration_go_proto",
         "@rules_go//proto/wkt:timestamp_go_proto",
     ],

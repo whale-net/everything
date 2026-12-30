@@ -43,7 +43,7 @@ discussion: GitHub issue #1552.
 
 | Binary | app_type | Responsibility | `bazel run` |
 |--------|----------|-----------------|-------------|
-| `migrate/` | `job` | Applies `session` store migrations, then registers `agents.yaml` agents that have no current row (see "Agent definition config" below). | `bazel run //whagent_net/migrate:migrate` |
+| `migrate/` | `job` | Applies `session` store migrations, then registers `agents.yaml` agents that never existed (see "Agent definition config" below). | `bazel run //whagent_net/migrate:migrate` |
 | `api/` | `external-api` | Session service gRPC: start/send-turn/stop/get/list/read-transcript; publishes the JWKS every domain-owned MCP server verifies a `worker`-minted persona credential against. | `bazel run //whagent_net/api:api` |
 | `worker/` | `worker` | Temporal `SessionWorkflow` + activities: resolve agent definition, build context, list/attach tools (FR8), call the model, dispatch each requested tool call — looping back to the model with the tool results until it stops requesting tools or `max_tool_iterations` is reached — commit the turn, enforce turn/cost/tool-iteration caps. Also hosts `ArchiveWorkflow` (FR7/C18, issue #2244, `worker/archive.go`): a Temporal Schedule periodically batches a terminal session's transcript out of Postgres past `WHAGENT_TRANSCRIPT_TTL`, gzips and uploads it to S3, commits the `transcript_archive` index row, and only then trims the hot-tier rows — registered only when `WHAGENT_S3_BUCKET` is set; there is no separate archiver binary. | `bazel run //whagent_net/worker:worker` |
 | `mcp/` | `external-api` | MCP surface over `api` — how Claude Code and other agents drive agents. | `bazel run //whagent_net/mcp:mcp` |
@@ -84,8 +84,8 @@ you want it by default.
 
 `mcp` (issue #2120) is a thin MCP facade over `api`'s `SessionService`:
 `start_session`, `send_turn`, `stop_session`, `get_session`, and
-`read_transcript` -- identical to what's available over gRPC (FR1/FR2/FR3),
-and nothing more (no agent discovery, no wait-for-completion tool -- see
+`read_transcript` -- identical to what's available over gRPC (FR1/FR2/FR3) --
+plus the agent definition tools below (no wait-for-completion tool -- see
 `ARCHITECTURE.md` "Open items"). It runs it as an unauthenticated
 `GET /healthz` plus a streamable-HTTP MCP endpoint at `/` that requires a
 bearer token -- your own Keycloak access token, forwarded byte-for-byte to
@@ -122,6 +122,29 @@ the session has started (two RPC calls under the hood --
 returns as soon as `api` has accepted and queued a turn, never once it has
 completed (FR1) -- follow up with `read_transcript` or `get_session` to see
 the result.
+
+### Agent definition tools
+
+`list_agents`, `get_agent`, `create_agent`, `update_agent` and `retire_agent`
+forward to the matching `api` RPCs; `api` alone validates and authorizes, so
+writes (and retired or history reads) need the API admin role (see "Keycloak
+role"). `update_agent` replaces the whole definition: read it first and send
+every field. Retirement is permanent and the `agent_id` is never reusable.
+
+`list_model_definitions`, `get_model_definition`, `create_model_definition`,
+`update_model_definition` and `retire_model_definition` do the same for model
+definitions. Only an unreferenced model definition can be updated, one a
+current agent uses cannot be retired, and a name is never reusable. An omitted
+`provider` on update clears the stored preferences.
+
+A whagent session's agent cannot use any of these to write: see
+`ARCHITECTURE.md` "Session agents cannot write definitions".
+
+On browser sign-in these tools use your consent for the `whagent_net` scope
+(`/mcp/consent?scope=whagent_net`, or the grants page). The admin role reaches
+`api` in that grant's `realm_access.roles`, so the grant client must keep
+Keycloak's default `roles` client scope and "Full scope allowed" (or map the
+admin role into its scope).
 
 ### Browser-based sign-in (FR9)
 
@@ -218,9 +241,9 @@ one-time, single-deploy cutover migration (`009_mcpauth_cutover`, issue
 `whagent_net/config/agents.yaml` declares the `agent_definition` (and
 `model_definition`) rows; see that file's own doc comment for the field
 meanings. The `migrate` job registers it on every deploy, right after the
-schema migrations apply: an agent with no current row is created, an agent
-that already has one is left untouched (the yaml never replaces or updates
-a row). To change an existing agent, use `UpdateAgent` or the Agents page,
+schema migrations apply: an agent that never existed is created, one that
+exists or was retired is left untouched (the yaml never replaces, updates or
+revives a row). To change an existing agent, use `UpdateAgent` or the Agents page,
 not the yaml. `agent_definition` is an SCD2 table (`valid_from`/`valid_to`);
 a `version:` key in the yaml is rejected. `agents.yaml` is embedded in the
 binary, so the migrate image needs no extra file or env var. Registration is

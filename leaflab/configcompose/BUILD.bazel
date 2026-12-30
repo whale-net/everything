@@ -11,6 +11,7 @@ go_library(
     name = "configcompose",
     srcs = [
         "compose.go",
+        "consent.go",
         "configcompose.go",
         "encode.go",
         "hash.go",
@@ -31,6 +32,7 @@ go_test(
     srcs = [
         "compose_test.go",
         "configcompose_test.go",
+        "consent_test.go",
         "encode_test.go",
     ],
     embed = [":configcompose"],

@@ -111,3 +111,26 @@ func TestSameSensors_IgnoresRegionAndOrder(t *testing.T) {
 	other.SensorType = firmwarepb.SensorType_SENSOR_TYPE_HUMIDITY
 	assert.False(t, SameSensors([]*configpb.SensorConfig{a}, []*configpb.SensorConfig{other}))
 }
+
+// The board moved a name to another position and put a new sensor where it was.
+func TestCompose_NameMovedOffAcceptedPositionKeepsBothSensors(t *testing.T) {
+	now := time.Now()
+	got := Compose(ComposeInput{
+		Inventory:    []InventorySensor{inv(0x23, "newcomer", nil), inv(0x5c, "light", nil)},
+		LastAccepted: []*configpb.SensorConfig{cfg(0x23, "light")},
+		Holds: map[int64]HoldState{
+			0x23: composeHoldAt(now, now),
+			0x5c: composeHoldAt(now, now),
+		},
+	})
+	assert.Equal(t, []string{"newcomer", "light"}, composedNames(got))
+}
+
+// A board that reports a name nobody gave it is corrected back to the accepted one.
+func TestCompose_UnheldAcceptedNameOverridesBoardReportedName(t *testing.T) {
+	got := Compose(ComposeInput{
+		Inventory:    []InventorySensor{inv(0x23, "firmware-default", nil)},
+		LastAccepted: []*configpb.SensorConfig{cfg(0x23, "light")},
+	})
+	assert.Equal(t, []string{"light"}, composedNames(got))
+}

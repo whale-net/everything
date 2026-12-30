@@ -152,6 +152,21 @@ service ArtifactRegistry {
   // and before the chart is packaged or anything is pushed. Read-only: it
   // never writes, so it needs no idempotency_key.
   rpc CheckChartHermeticity(CheckChartHermeticityRequest) returns (CheckChartHermeticityResponse);
+
+  // Archive lifecycle and preservation (FR-4, FR-5, FR-6, FR-12).
+  rpc ArchiveArtifact(ArchiveArtifactRequest) returns (ArchiveArtifactResponse);
+  rpc PreserveArtifact(PreserveArtifactRequest) returns (PreserveArtifactResponse);
+  rpc PreserveArtifacts(PreserveArtifactsRequest) returns (PreserveArtifactsResponse);
+  rpc UnpreserveArtifact(UnpreserveArtifactRequest) returns (UnpreserveArtifactResponse);
+  rpc ListArtifactPreservations(ListArtifactPreservationsRequest) returns (ListArtifactPreservationsResponse);
+  rpc ListPreservationEvents(ListPreservationEventsRequest) returns (ListPreservationEventsResponse);
+  rpc ListArchivePlans(ListArchivePlansRequest) returns (ListArchivePlansResponse);
+  rpc GetArchivePlan(GetArchivePlanRequest) returns (GetArchivePlanResponse);
+  rpc GetArchivePlanSummary(GetArchivePlanSummaryRequest) returns (GetArchivePlanSummaryResponse);
+
+  // Archive execution (FR-10, FR-15): start the parent Temporal archive
+  // execution workflow for a human-approved candidate selection. Role: admin.
+  rpc ExecuteArchivePlan(ExecuteArchivePlanRequest) returns (ExecuteArchivePlanResponse);
 }
 
 // ============================================================================

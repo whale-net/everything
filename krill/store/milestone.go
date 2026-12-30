@@ -65,6 +65,12 @@ type MilestoneStore interface {
 	// produced exactly two rows.
 	ListAssociationsByMilestone(ctx context.Context, milestoneID uuid.UUID) ([]EntityMilestone, error)
 
+	// ListAssociationsByMilestones is ListAssociationsByMilestone over a
+	// batch: one query for every id in milestoneIDs, grouped by milestone
+	// id, each group in creation order. An id with no associations is
+	// absent from the map.
+	ListAssociationsByMilestones(ctx context.Context, milestoneIDs []uuid.UUID) (map[uuid.UUID][]EntityMilestone, error)
+
 	// ListRefsByProduct returns every MilestoneRef under (scopeID,
 	// productID) whose Kind is MilestoneKindMilestone, ordered by Name --
 	// a pure read, added for the renderer (issue #2495, FR13): krill/render
@@ -270,18 +276,29 @@ func (s milestoneStore) addAssociation(ctx context.Context, scopeID, entityID, m
 }
 
 func (s milestoneStore) ListAssociationsByMilestone(ctx context.Context, milestoneID uuid.UUID) ([]EntityMilestone, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT id, scope_id, entity_id, milestone_id, relation, created_at
-		FROM entity_milestone_active
-		WHERE milestone_id = $1
-		ORDER BY created_at
-	`, milestoneID)
+	grouped, err := s.ListAssociationsByMilestones(ctx, []uuid.UUID{milestoneID})
 	if err != nil {
 		return nil, fmt.Errorf("list entity_milestone by milestone: %w", err)
 	}
+	return grouped[milestoneID], nil
+}
+
+func (s milestoneStore) ListAssociationsByMilestones(ctx context.Context, milestoneIDs []uuid.UUID) (map[uuid.UUID][]EntityMilestone, error) {
+	grouped := make(map[uuid.UUID][]EntityMilestone)
+	if len(milestoneIDs) == 0 {
+		return grouped, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, scope_id, entity_id, milestone_id, relation, created_at
+		FROM entity_milestone_active
+		WHERE milestone_id = ANY($1)
+		ORDER BY created_at
+	`, milestoneIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list entity_milestone by milestones: %w", err)
+	}
 	defer rows.Close()
 
-	var associations []EntityMilestone
 	for rows.Next() {
 		var m EntityMilestone
 		var relation string
@@ -289,9 +306,9 @@ func (s milestoneStore) ListAssociationsByMilestone(ctx context.Context, milesto
 			return nil, fmt.Errorf("scan entity_milestone: %w", err)
 		}
 		m.Relation = MilestoneRelation(relation)
-		associations = append(associations, m)
+		grouped[m.MilestoneID] = append(grouped[m.MilestoneID], m)
 	}
-	return associations, rows.Err()
+	return grouped, rows.Err()
 }
 
 func (s milestoneStore) ListRefsByProduct(ctx context.Context, scopeID, productID uuid.UUID) ([]MilestoneRef, error) {

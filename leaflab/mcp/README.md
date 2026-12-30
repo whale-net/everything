@@ -1,6 +1,6 @@
 # `leaflab-mcp`
 
-Stateless, read-only streamable-HTTP MCP server for LeafLab. Lets an AI agent answer questions about locations, sensors, and readings as a signed-in user without write access or direct database access.
+Stateless streamable-HTTP MCP server for LeafLab. Lets an AI agent read locations, sensors, boards and readings, and configure its owner's boards, as a signed-in user without direct database access.
 
 For configuration variables see [`ENV.md`](ENV.md). For bulk notebook downloads (CSV/Parquet) see [`../EXPORT.md`](../EXPORT.md).
 
@@ -27,20 +27,74 @@ The JSON response advertises:
 - `bearer_methods_supported` — `["header"]`
 - `resource_name` — `"LeafLab MCP"`
 
-Delegated grant consent itself runs in `leaflab-ui` via `libs/go/grpcauth/grantflow` using the dedicated grant client (`GRANT_OIDC_CLIENT_ID`, `GRANT_OIDC_CLIENT_SECRET`, `GRANT_REDIRECT_URI`, `GRANT_ENCRYPTION_KEY`; see [`../ui/ENV.md`](../ui/ENV.md)).
+Delegated grant consent itself runs in `leaflab-ui` via `libs/go/grpcauth/grantflow` using the dedicated grant client (`GRANT_OIDC_CLIENT_ID`, `GRANT_OIDC_CLIENT_SECRET`, `GRANT_REDIRECT_URI`, `GRANT_ENCRYPTION_KEY`; see [`../ui/ENV.md`](../ui/ENV.md)). The grant client must not be the UI's own (`OIDC_CLIENT_ID`); without a separate one, agent access is unavailable under OIDC (see [`ENV.md`](ENV.md)).
 
 ## Read-Only Tools
 
-`leaflab-mcp` exposes four read-only tools and registers no write operations (unknown tool calls fail):
+No change access is needed for these. A call naming an unknown tool fails.
+
+### Readings and locations
+
+These call `leaflab-api` with the grant token and see every board.
 
 | Tool | Purpose | Key behavior |
 | --- | --- | --- |
 | `find_locations` | Search locations via `GetRegionTree` | Returns `id`, `full_path`, and `owner_display_name` (never email or `oidc_sub`). |
-| `find_sensors` | Search sensors via `ListSensors` | Current placement only, including descendant locations. |
+| `find_sensors` | Search sensors via `ListSensors` | Current placement only, including descendant locations. Returns active, inactive and retired sensors with `state` and `last_heard_at`. |
 | `reading_summary` | Summarize readings via `QueryReadings` | Returns highest, lowest, and average in one call with unit, timestamp & sensor of extremum, resolved start/end/zone, and no-data/excluded/inferred-placement notes. |
 | `reading_series` | Fetch time-series points via `QueryReadings` | Default `max_points=200`, max `1000` (refuses `>1000`). Covers the whole range and reports bucket width and excluded count. |
 
 Period resolution uses the fallback chain: explicit request zone → user's saved zone (`GetUserSettings`) → `UTC`.
+
+### Boards, sensor changes and enrolment codes
+
+These call `leaflab-api` with the agent's own credential, so they see only what its owner owns.
+
+| Tool | Returns |
+| --- | --- |
+| `list_boards` | Your boards, whether each is online, reporting state and location. |
+| `get_board` | One board's sensors, including inactive and retired: name, chip type, I2C address, mux position, location, state, last heard, disabled. |
+| `list_chip_types` | Chips that can be added, with measurements and known addresses. |
+| `list_sensor_changes` | A board's submitted adds and rewires with time, status and reason. |
+| `get_sensor_change` | One change by `change_id`. |
+| `get_sensor_wiring_history` | A sensor's past and current wiring. |
+| `get_enrolment_code_status` | Whether a code you issued is unused, expired, locked out or used, and by which board. |
+
+I2C addresses are given as numbers, with a hex form alongside in results.
+
+## Change Access
+
+An agent credential is read-only unless its owner allows changes on `leaflab-ui`'s `/agents` page; no token or agent can grant it. `leaflab-mcp` reads it on every request (`CallerIdentity.HasChangeAccess`), and `leaflab-api` refuses a write by a credential without it. Withdrawing it applies to the next call.
+
+### Write tools
+
+Register every tool that changes anything with `AddWriteTool` (`write.go`), never `mcp.AddTool`:
+
+- Without change access the call fails and the handler never runs, even for owners and admins.
+- With it, the handler's `leaflab-api` calls carry the agent's own credential instead of the grant token, so the API checks its change access and its owner's rights. Reads keep the grant token.
+- Only board, sensor and location configuration RPCs (`ConfigurationRPCs`) can be registered; anything else, including firmware, owner and credential actions, panics at startup.
+
+Each write tool makes one `leaflab-api` call, so effects, refusals and reasons are the API's. A refusal for retiring sensors lists the ids to resubmit in `retire_sensor_ids`. `parity_test.go` fails if these tools and `apitoken.CredentialWrites` (less the firmware `RequestDevUpload` and `QueueDevOffer`) differ.
+
+| Tool | RPC |
+| --- | --- |
+| `add_sensor_chip` | `AddSensorChip` (returns `change_id`) |
+| `rewire_chip` | `RewireChip` (returns `change_id`) |
+| `push_device_config` | `PushDeviceConfig` |
+| `rename_board` | `RenameBoard` |
+| `set_board_region` | `SetBoardRegion` |
+| `rename_sensor` | `RenameSensor` |
+| `retire_sensor` | `RetireSensor` |
+| `place_sensor` | `PlaceSensor` |
+| `create_location` | `CreateRegion` |
+| `rename_location` | `RenameRegion` |
+| `move_location` | `ReparentRegion` |
+| `create_enrolment_code` | `CreateEnrolmentCode` |
+| `create_repair_code` | `CreateRepairCode` |
+
+Enrolment and re-pair codes are returned once, in the tool result only; never log or trace them.
+
+A caller with no current consent (including one whose grant predates the separate grant client) gets a 401 saying to consent again in the web UI.
 
 ## Revoking Credentials
 
@@ -53,7 +107,7 @@ Use `leaflab-mcp` for user-facing questions about readings. Use the `leaflab-dat
 | | `leaflab-mcp` | `leaflab-data` |
 | --- | --- | --- |
 | **Audience** | End users and user-delegated agents | Developers / operators debugging data |
-| **Access path** | HTTPS → `leaflab-api` gRPC (read-only) | Restricted SQL straight to PostgreSQL (`--access-mode=restricted`) |
+| **Access path** | HTTPS → `leaflab-api` gRPC | Restricted SQL straight to PostgreSQL (`--access-mode=restricted`) |
 | **Identity** | Signed-in user via `sign_in` Bearer token | Database connection URI (`LEAFLAB_DEV_DATABASE_URI` / `LEAFLAB_PROD_DATABASE_URI` or local tilt default) |
-| **Safety guarantees** | Read-only tools, no write RPCs allowed for grant client, no email/`oidc_sub` exposed, OTLP tool-call spans | Read-only DB role/access mode; sees raw schema tables |
+| **Safety guarantees** | Writes only with owner-granted change access, no write RPCs allowed for grant client, no email/`oidc_sub` exposed, OTLP tool-call spans | Read-only DB role/access mode; sees raw schema tables |
 | **Configuration** | [`ENV.md`](ENV.md) | [`../ENV.md`](../ENV.md) |

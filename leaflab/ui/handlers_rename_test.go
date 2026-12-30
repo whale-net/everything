@@ -4,9 +4,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -250,4 +255,171 @@ func TestHandleRenameSensor_NonHXRequest_RedirectsToBoardDetail(t *testing.T) {
 	if got, want := rec.Header().Get("Location"), "/boards/7?tab=edit"; got != want {
 		t.Errorf("Location = %q, want %q", got, want)
 	}
+}
+
+// A rename needing another sensor's name lists it, and one confirmation
+// resubmits the same name with that sensor's id.
+func TestHandleRenameSensor_RetireConsent_ConfirmationFlow(t *testing.T) {
+	refusal, err := status.New(codes.FailedPrecondition, "retires sensors").WithDetails(&leaflabapipb.RetireConsentRequired{
+		Sensors: []*leaflabapipb.SensorToRetire{{SensorId: 11, Name: "dead-probe", Need: "name"}},
+	})
+	if err != nil {
+		t.Fatalf("WithDetails: %v", err)
+	}
+	fake := &fakeLeafLabAPIClient{
+		renameSensorErr: refusal.Err(),
+		boardDetailResp: &leaflabapipb.GetBoardDetailResponse{
+			BoardId: 7, DeviceId: "leaflab-aaaaaaaaaaaa", OwnedByCaller: true,
+			Sensors: []*leaflabapipb.SensorDetail{{SensorId: 10, SensorName: "old-name"}},
+		},
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	req := newRenameSensorRequest("10", "7", "canopy")
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	app.handleRenameSensor(rec, req)
+
+	body := rec.Body.String()
+	for _, want := range []string{
+		"dead-probe", "Retire and rename",
+		`name="retire_sensor_ids" value="11"`,
+		`name="name" value="canopy"`,
+		`hx-post="/sensors/10/rename"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("confirmation missing %q in %q", want, body)
+		}
+	}
+
+	fake.renameSensorErr = nil
+	form := url.Values{"board_id": {"7"}, "name": {"canopy"}, "retire_sensor_ids": {"11"}}
+	confirm := httptest.NewRequest(http.MethodPost, "/sensors/10/rename", strings.NewReader(form.Encode()))
+	confirm.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	confirm.Header.Set("HX-Request", "true")
+	confirm.SetPathValue("sensor_id", "10")
+	rec = httptest.NewRecorder()
+	app.handleRenameSensor(rec, confirm)
+
+	got := fake.lastRenameSensor
+	if got.GetName() != "canopy" || len(got.GetRetireSensorIds()) != 1 || got.GetRetireSensorIds()[0] != 11 {
+		t.Errorf("confirmed request = %v", got)
+	}
+	if strings.Contains(rec.Body.String(), "Retire and rename") {
+		t.Errorf("confirmation still shown after success: %q", rec.Body.String())
+	}
+}
+
+func retireConsentFake(t *testing.T, ownedByCaller bool, sensors ...*leaflabapipb.SensorToRetire) *fakeLeafLabAPIClient {
+	t.Helper()
+	refusal, err := status.New(codes.FailedPrecondition, "retires sensors").
+		WithDetails(&leaflabapipb.RetireConsentRequired{Sensors: sensors})
+	if err != nil {
+		t.Fatalf("WithDetails: %v", err)
+	}
+	return &fakeLeafLabAPIClient{
+		renameSensorErr: refusal.Err(),
+		boardDetailResp: &leaflabapipb.GetBoardDetailResponse{
+			BoardId: 7, DeviceId: "leaflab-aaaaaaaaaaaa", OwnedByCaller: ownedByCaller,
+			Sensors: []*leaflabapipb.SensorDetail{{SensorId: 10, SensorName: "old-name"}},
+		},
+	}
+}
+
+func htmxRename(app *App, form url.Values) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/sensors/10/rename", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	req.SetPathValue("sensor_id", "10")
+	rec := httptest.NewRecorder()
+	app.handleRenameSensor(rec, req)
+	return rec
+}
+
+// The one-click path: posting exactly what the confirmation renders applies the
+// rename with every listed sensor consented.
+func TestHandleRenameSensor_RetireConsent_RenderedFormCarriesWholeSubmission(t *testing.T) {
+	fake := retireConsentFake(t, true,
+		&leaflabapipb.SensorToRetire{SensorId: 11, Name: "dead-probe", Need: "name"},
+		&leaflabapipb.SensorToRetire{SensorId: 12, Name: "dead-light", Need: "hardware"})
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	body := htmxRename(app, url.Values{"board_id": {"7"}, "name": {"canopy"}}).Body.String()
+
+	var confirmForm string
+	for _, f := range regexp.MustCompile(`(?s)<form.*?</form>`).FindAllString(body, -1) {
+		if strings.Contains(f, "Retire and rename") {
+			confirmForm = f
+		}
+	}
+	if confirmForm == "" {
+		t.Fatalf("no confirmation form in %q", body)
+	}
+	for _, want := range []string{"dead-probe", "dead-light", `hx-target="#sensor-row-10"`, `hx-swap="outerHTML"`, "Cancel"} {
+		if !strings.Contains(confirmForm, want) {
+			t.Errorf("confirmation missing %q in %q", want, confirmForm)
+		}
+	}
+	form := url.Values{}
+	for _, m := range regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)"`).FindAllStringSubmatch(confirmForm, -1) {
+		form.Add(m[1], m[2])
+	}
+
+	fake.renameSensorErr = nil
+	rec := htmxRename(app, form)
+
+	got := fake.lastRenameSensor
+	if got.GetSensorId() != 10 || got.GetName() != "canopy" || !slices.Equal(got.GetRetireSensorIds(), []int64{11, 12}) {
+		t.Errorf("confirmed request = %v", got)
+	}
+	if strings.Contains(rec.Body.String(), "Retire and rename") {
+		t.Errorf("confirmation still shown after success: %q", rec.Body.String())
+	}
+}
+
+func TestHandleRenameSensor_RetireConsent_NotOfferedToNonOwner(t *testing.T) {
+	fake := retireConsentFake(t, false, &leaflabapipb.SensorToRetire{SensorId: 11, Name: "dead-probe", Need: "name"})
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	body := htmxRename(app, url.Values{"board_id": {"7"}, "name": {"canopy"}}).Body.String()
+
+	if strings.Contains(body, "Retire and rename") || strings.Contains(body, "retire_sensor_ids") {
+		t.Errorf("non-owner offered retirement: %q", body)
+	}
+}
+
+func TestHandleRenameSensor_RetireConsent_RefusalWithoutSensorsHasNoConfirmation(t *testing.T) {
+	fake := retireConsentFake(t, true)
+	fake.renameSensorErr = status.Error(codes.FailedPrecondition, "name already used")
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	body := htmxRename(app, url.Values{"board_id": {"7"}, "name": {"canopy"}}).Body.String()
+
+	if strings.Contains(body, "Retire and rename") || !strings.Contains(body, "text-error") {
+		t.Errorf("want inline error and no confirmation: %q", body)
+	}
+}
+
+func TestHandleRenameSensor_RetireConsent_MalformedIDIsRejected(t *testing.T) {
+	fake := retireConsentFake(t, true)
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	rec := htmxRename(app, url.Values{"board_id": {"7"}, "name": {"canopy"}, "retire_sensor_ids": {"x"}})
+
+	if rec.Code != http.StatusBadRequest || fake.lastRenameSensor != nil {
+		t.Errorf("code = %d, request = %v", rec.Code, fake.lastRenameSensor)
+	}
+}
+
+// A typed refusal is shown as the API worded it, except to a non-owner.
+func TestRenameSensorErrorMessage_TypedRefusal(t *testing.T) {
+	typed := func(code codes.Code, message string) error {
+		st, err := status.New(code, message).WithDetails(&errdetails.ErrorInfo{Domain: "leaflab", Reason: "NAME_INVALID"})
+		require.NoError(t, err)
+		return st.Err()
+	}
+	const why = `sensor name "a.b" must not contain '.'`
+	assert.Equal(t, why, renameSensorErrorMessage(typed(codes.InvalidArgument, why)))
+	assert.Equal(t, why, renameSensorErrorMessage(typed(codes.FailedPrecondition, why)))
+	assert.Equal(t, "You do not own this board.", renameSensorErrorMessage(typed(codes.PermissionDenied, why)))
 }

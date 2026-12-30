@@ -46,8 +46,29 @@ erDiagram
         bigserial   history_id PK
         bigint      sensor_id FK
         jsonb       mux_path
+        smallint    i2c_address "NULL = not recorded"
         timestamptz valid_from
         timestamptz valid_to
+    }
+
+    sensor_change {
+        bigserial   sensor_change_id PK
+        bigint      board_id FK
+        text        kind "add or rewire"
+        text        chip_type
+        smallint    i2c_address
+        jsonb       mux_path
+        jsonb       sensors
+        timestamptz submitted_at
+        bigint      submitted_by_user_id FK
+        uuid        submitted_by_credential_id
+        bigint      first_sent_version
+        bigint      last_sent_version
+        timestamptz answered_at
+        boolean     accepted
+        text        answer_reason
+        timestamptz reported_at
+        timestamptz first_reading_at
     }
 
     sensor_measure_history {
@@ -216,6 +237,8 @@ erDiagram
     region           |o--o{ region               : "parent of"
     sensor           ||--o{ sensor_name_history   : "name history"
     sensor           ||--o{ sensor_hw_history    : "wiring history"
+    board            ||--o{ sensor_change         : "submitted changes"
+    leaflab_user     ||--o{ sensor_change         : "submits"
     sensor           ||--o{ sensor_measure_history : "unit and type history"
     sensor           ||--o{ sensor_region_history: "location history"
     region           ||--o{ sensor_region_history: "hosts"
@@ -349,14 +372,46 @@ guarding against in practice.
 
 ## Desired Sensor State and Retirement
 
-Migration 031. What the owner wants is stored apart from what the board last
+Migrations 031 and 032 (032 drops hardware-address uniqueness). What the owner wants is stored apart from what the board last
 accepted (`device_config`).
 
 | Table / column | Meaning |
 |---|---|
 | `sensor_desired_change` | One SCD2 row per owner change to one field (`name`, `wiring`, `enabled`, `poll_interval`, or `add` for a sensor not yet reported). The open row is the wanted value; a rejection other than `stale_version` closes it. |
 | `sensor_retirement_history` | SCD2; a sensor is retired while it has an open row. |
-| `sensor.holds_name` | `FALSE` once a sensor is displaced from its name. Name uniqueness per board applies only to holders. |
+| `sensor.holds_name` | `FALSE` once a sensor is displaced from its name or hardware position, or retired. Name uniqueness per board applies only to holders. |
+| `sensor_report_absence_history` | SCD2 (migration 038); a sensor is missing from its board's most recent sensor report while it has an open row. `leaflab-processor` writes it on every manifest. |
+
+A sensor is **retired** while retired, otherwise **inactive** while missing from
+the last report, otherwise **active** (so every unretired sensor is active until
+a report leaves it out). API and MCP sensor listings return all three with the
+state and the time of the latest reading; data queries and exports never filter
+on it.
+
+---
+
+## Sensor Change Records
+
+`sensor_change` holds one row per submitted add or rewire. It is an event log,
+not SCD2: the status (waiting, rejected, accepted but not reported, configured
+with no readings, live) is derived from `accepted`, `reported_at` and
+`first_reading_at`, never stored. `sensor_desired_change.sensor_change_id`
+points at the submission a wanted value came from. Go types are in
+`leaflab/sensorchange`.
+
+A change is superseded once a later change names one of its sensors, or, while
+unanswered, none of its wanted values is open; a rejected change never is.
+
+leaflab-api records the submission. leaflab-processor records the rest:
+`desiredstate` stamps the answer (`stale_version` stamps nothing), a manifest
+reporting every sensor as requested stamps `reported_at` and fills in
+`sensor_id`s, and `first_reading_at` is set once each sensor has been read at or
+after `reported_at`.
+`first_sent_version` and `last_sent_version` follow those values, and `mux_path`
+has the shape of `sensor.mux_path`.
+
+`enrolment_code.enrolled_board_id` is the board that used a code (NULL until
+used, and for codes used before the column existed).
 
 ---
 
@@ -367,14 +422,24 @@ sensor is renamed, moved, or temporarily removed from a config.
 
 ```mermaid
 flowchart TD
-    A[board connects\nmanifest published] --> B[UpsertSensor\nby hw address or name]
-    B --> C{same hw address\nalready in DB?}
-    C -- yes --> D[UPDATE name/unit\nreturn existing sensor_id]
-    C -- no  --> E[INSERT new sensor row]
-    D --> F[UpsertSensorLabel\nclose old row in sensor_name_history\nopen new row]
+    A[board connects\nmanifest published] --> B{rename waiting\non the board?}
+    B -- yes --> S[that sensor]
+    B -- no --> C{same name, chip type\nand measurement?}
+    C -- yes --> S
+    C -- no --> D{same hardware position,\nchip type and measurement?}
+    D -- yes --> S
+    D -- no --> E[new sensor]
+    S --> F[take reported name and wiring,\nother holder of the name releases it]
     E --> F
-    F --> G[UpsertSensorHWHistory\nrecord physical address snapshot]
+    F --> G[sensor_name_history and\nsensor_hw_history]
 ```
+
+`processor/identity.go` runs each question over the whole manifest before the
+next. A sensor matched by name may be retired or inactive: it is that sensor
+again, with its history. Retirement ends on a report only once the board has
+accepted a config sent since; adding the sensor (a whole-board push) ends it
+at once. A sensor displaced from a name or position (`holds_name = FALSE`) keeps both
+and its history but is left out of outbound configs.
 
 ---
 
@@ -396,7 +461,7 @@ sequenceDiagram
     MQTT->>Processor: leaflab.<id>.config
     Processor->>DB: UpsertDeviceConfig (JSONB)
     MQTT->>Processor: leaflab.<id>.manifest
-    Processor->>DB: UpsertSensor per descriptor
+    Processor->>DB: UpsertSensors (whole manifest)
     MQTT->>Processor: leaflab.<id>.config.ack
     Processor->>DB: AckDeviceConfig (accepted=true)
     Processor->>Processor: cache.SetConfigVersion(device, version)
@@ -438,6 +503,41 @@ services: the database clock in Unix milliseconds, so it clears whatever an
 earlier database or environment left in the board's flash. A `stale_version`
 answer makes the processor re-issue the wanted config, a bounded number of
 times (`MQTT.md` "Config versions").
+
+### Adding, rewiring and resending
+
+`AddSensorChip` and `RewireChip` save the change and its wanted values in one
+transaction and publish the composed config. A publish failure still accepts the
+change. A rewire moves every sensor on the chip; one the board has not reported
+is re-added at the new position, replacing its waiting add.
+
+A config the board missed is sent again on its connect-time firmware report and,
+while a change or retirement is unanswered and the board was heard from in the last 10
+minutes, every minute by `leaflab-processor` (`processor/resend.go`). The
+config is composed afresh each time, so replaced wiring is never sent again.
+
+### Retiring a sensor
+
+`RetireSensor` (owner only) opens a `sensor_retirement_history` row, releases the
+sensor's name, position and capacity, and records and publishes a config without
+it in the same call, an empty one if it was the last sensor. Readings are kept.
+While no config sent since the retirement has been answered,
+`leaflab-processor` sends it again every minute to an online board. Adding the
+sensor again under its name ends the retirement.
+
+### Consent to retire
+
+A change needing the name, hardware position or capacity (16 sensors) of a
+sensor that holds nothing applies only if the request lists that sensor in
+`retire_sensor_ids` (`PushDeviceConfig`, `RenameSensor`). Otherwise nothing is
+saved or sent, and the `FAILED_PRECONDITION` error carries a
+`RetireConsentRequired` detail listing every sensor needed. Consented sensors
+are retired in the same transaction as the change. A sensor that holds its name
+or hardware is never offered. `configcompose.ConflictsNeedingConsent` is the one
+implementation.
+
+A push naming a delivering sensor at a quiet sensor's position means moving it
+there.
 
 ---
 

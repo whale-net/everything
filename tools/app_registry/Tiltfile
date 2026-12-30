@@ -393,6 +393,8 @@ spec:
           value: "dev-secret-key-change-in-production"
         - name: REGISTRY_API_URL
           value: "app-registry-api:50051"
+        - name: TEMPORAL_HOST
+          value: "{temporal_host}"
         - name: PG_DATABASE_URL
           value: "{pg_database_url}"
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -402,6 +404,7 @@ spec:
 """.format(
         namespace=namespace,
         ui_replicas=ui_replicas,
+        temporal_host=temporal_host,
         pg_database_url=pg_database_url,
         otel_endpoint=otel_endpoint,
         rabbitmq_url=rabbitmq_url,
@@ -412,6 +415,8 @@ spec:
         ui_deps.append('app-registry-migration')
     if get_env_bool('ENABLE_APP_REGISTRY_API', default='true'):
         ui_deps.append('app-registry-api')
+    if temporal_info:
+        ui_deps.append('temporal-dev')
 
     k8s_resource(
         'app-registry-ui',

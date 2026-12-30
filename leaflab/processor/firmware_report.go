@@ -9,6 +9,7 @@ import (
 	firmwarepb "github.com/whale-net/everything/firmware/proto"
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	"github.com/whale-net/everything/leaflab/configcompose"
+	"github.com/whale-net/everything/leaflab/sensorchange"
 	"github.com/whale-net/everything/libs/go/rmq"
 	"google.golang.org/protobuf/proto"
 )
@@ -124,13 +125,16 @@ func (h *MessageHandler) resendConfigIfDiverged(ctx context.Context, deviceID st
 		if err := h.repo.MarkChangesReflected(ctx, boardID, int64(latest.Config.Version), latest.Accepted); err != nil {
 			return err
 		}
+		if latest.Accepted && len(changes) > 0 {
+			h.publishBoardEvent(ctx, boardID, sensorchange.EventChangeStatus)
+		}
 		if held {
 			return nil
 		}
 		if err := h.publishConfig(ctx, deviceID, latest.Config); err != nil {
 			return err
 		}
-		h.logger.Info("re-sent config on reconnect",
+		h.logger.Info("re-sent config",
 			"device_id", deviceID, "version", latest.Config.Version, "board_had_config", len(reportedHash) > 0)
 		return nil
 	}

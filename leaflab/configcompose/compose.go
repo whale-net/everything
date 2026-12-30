@@ -66,6 +66,33 @@ func Uncarried(in ComposeInput) []int64 {
 	return ids
 }
 
+// ComposedSensor is one candidate sensor of a composed config.
+type ComposedSensor struct {
+	SensorID  int64 // 0 = not reported by the board
+	Config    *configpb.SensorConfig
+	ChangeIDs []int64
+	// Holding is true while the sensor keeps its name, hardware and capacity: it
+	// delivers readings or has a change waiting.
+	Holding bool
+}
+
+// Resolve is Compose with each entry's identity: kept are the sensors Compose
+// emits, dropped the ones a clash leaves out.
+func Resolve(in ComposeInput) (kept, dropped []ComposedSensor) {
+	k, d := composeEntries(in)
+	export := func(entries []*entry) []ComposedSensor {
+		var out []ComposedSensor
+		for _, e := range entries {
+			out = append(out, ComposedSensor{
+				SensorID: e.sensorID, Config: e.cfg, ChangeIDs: e.changeIDs,
+				Holding: e.waiting > 0 || (e.sensorID != 0 && !quiet(in, e)),
+			})
+		}
+		return out
+	}
+	return export(k), export(d)
+}
+
 // entry is one candidate sensor of a composed config.
 type entry struct {
 	sensorID  int64 // 0 = not reported by the board
@@ -136,8 +163,14 @@ func baseEntries(in ComposeInput) []*entry {
 			}
 			continue
 		}
+		// A name another sensor now holds has moved off this position; sending
+		// it here too would drop one of the two as a clash.
+		moved := len(named) == 0 && holdsName(live[:inventory], la.GetName())
 		for _, e := range matches {
 			cfg := proto.Clone(la).(*configpb.SensorConfig)
+			if moved {
+				cfg.Name = e.cfg.GetName()
+			}
 			if cfg.SensorType == 0 {
 				cfg.SensorType = e.cfg.SensorType
 			}
@@ -148,6 +181,16 @@ func baseEntries(in ComposeInput) []*entry {
 		}
 	}
 	return live
+}
+
+// holdsName reports whether any entry has the non-empty name.
+func holdsName(entries []*entry, name string) bool {
+	for _, e := range entries {
+		if name != "" && e.cfg.GetName() == name {
+			return true
+		}
+	}
+	return false
 }
 
 func matchesAny(entries []*entry, sc *configpb.SensorConfig) bool {

@@ -99,8 +99,10 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -109,6 +111,24 @@ import (
 	"github.com/whale-net/everything/whagent_net/llm"
 	"github.com/whale-net/everything/whagent_net/session"
 )
+
+const (
+	// DefaultToolResultOffloadBytes is the default byte threshold above which
+	// threshold-mode tool results are offloaded to S3 when configured.
+	DefaultToolResultOffloadBytes = 20_000
+	// ToolResultPreviewBytes caps the inline preview stored alongside an
+	// offloaded tool result's artifact reference.
+	ToolResultPreviewBytes = 512
+)
+
+// ToolResultArtifactRef is the small metadata reference embedded in a
+// tool_result transcript event when the full body was persisted to S3.
+type ToolResultArtifactRef struct {
+	ArtifactID  string `json:"artifact_id"`
+	VirtualPath string `json:"virtual_path"`
+	SizeBytes   int64  `json:"size_bytes"`
+	ContentType string `json:"content_type"`
+}
 
 // Result is one tool call's dispatch outcome -- the content FR2's
 // tool-result transcript event is built from. IsError mirrors the domain
@@ -132,6 +152,12 @@ type Result struct {
 	// (FR2) -- an ordinary property of the result, not a whagent-net
 	// failure signal.
 	IsError bool
+	// Artifacts lists session artifacts referenced by this result; new writes
+	// emit only this plural list.
+	Artifacts []ToolResultArtifactRef `json:"artifacts,omitempty"`
+	// Artifact is the legacy singular reference kept for decoding older
+	// records; new writes never populate it.
+	Artifact *ToolResultArtifactRef `json:"artifact,omitempty"`
 }
 
 // DispatchInput is Dispatch's argument: everything needed to route,
@@ -155,6 +181,10 @@ type DispatchInput struct {
 	// across an activity retry of the same call.
 	Turn      int
 	CallIndex int
+	// SubcallSeq, when > 0, marks this dispatch as a run_python call_tool
+	// subcall so its idempotency key includes the subcall sequence and its
+	// ledger reservation uses a subcall-only call_index coordinate.
+	SubcallSeq int
 	// Call is the model-requested tool call (llm.ToolCall) to dispatch.
 	Call llm.ToolCall
 	// Mode and Unlocked (FR9) are the same two values
@@ -168,6 +198,10 @@ type DispatchInput struct {
 	// minted or server connected for it.
 	Mode     session.ToolLoadingMode
 	Unlocked []string
+	// ToolResultOffloadMode controls whether this call's result is kept
+	// inline ("off"), offloaded above Dispatcher.ToolResultOffloadBytes
+	// ("threshold", also the zero value), or always offloaded ("always").
+	ToolResultOffloadMode session.ToolResultOffloadMode
 }
 
 // Dispatcher dispatches one turn's tool calls to the agent definition's
@@ -180,6 +214,13 @@ type Dispatcher struct {
 	// Ledger reserves/records this call's idempotency outcome
 	// (session.IdempotencyLedger, LB4/FR11) before/after dispatch.
 	Ledger session.IdempotencyLedger
+	// Artifacts persists offloaded tool result bodies as session-scoped S3
+	// objects. Nil disables offloading gracefully (e.g. WHAGENT_S3_BUCKET unset).
+	Artifacts session.ArtifactStore
+	// ToolResultOffloadBytes is the byte threshold above which
+	// threshold-mode tool results are offloaded. <= 0 disables threshold
+	// offloading (always mode still offloads when Artifacts is configured).
+	ToolResultOffloadBytes int
 }
 
 // Dispatch routes in.Call to whichever entry of in.ToolSet exposes it
@@ -213,14 +254,23 @@ func (d *Dispatcher) Dispatch(ctx context.Context, in DispatchInput) (Result, er
 	defer cs.Close()
 
 	key := idempotencyKey(in.Session.SessionID.String(), in.Turn, in.CallIndex)
+	ledgerCallIndex := in.CallIndex
+	if in.SubcallSeq > 0 {
+		// A run_python call_tool subcall owns its own key coordinate and a
+		// negative ledger call_index so it never collides with the outer
+		// run_python call or a top-level tool call in the same turn.
+		key = subcallIdempotencyKey(in.Session.SessionID.String(), in.Turn, in.CallIndex, in.SubcallSeq)
+		ledgerCallIndex = subcallLedgerCallIndex(in.CallIndex, in.SubcallSeq)
+	}
 
 	if d.Ledger != nil {
 		reservation, err := d.Ledger.Reserve(ctx, key, session.ToolCallReservation{
-			SessionID: in.Session.SessionID,
-			Turn:      in.Turn,
-			CallIndex: in.CallIndex,
-			Tool:      in.Call.Name,
-			ServerURL: serverURL,
+			IdempotencyKey: key,
+			SessionID:      in.Session.SessionID,
+			Turn:           in.Turn,
+			CallIndex:      ledgerCallIndex,
+			Tool:           in.Call.Name,
+			ServerURL:      serverURL,
 		})
 		if err != nil {
 			return Result{}, fmt.Errorf("tools: reserve idempotency key for call %q: %w", in.Call.Name, err)
@@ -233,6 +283,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, in DispatchInput) (Result, er
 			if err := json.Unmarshal(reservation.Outcome, &cached); err != nil {
 				return Result{}, fmt.Errorf("tools: decode cached outcome for call %q: %w", in.Call.Name, err)
 			}
+			normalizeLegacyResultArtifact(&cached)
 			return cached, nil
 		}
 	}
@@ -279,6 +330,14 @@ func (d *Dispatcher) Dispatch(ctx context.Context, in DispatchInput) (Result, er
 		Name:       in.Call.Name,
 		Content:    resultContent(callRes),
 		IsError:    callRes.IsError,
+	}
+
+	if d.Artifacts != nil && shouldOffloadToolResult(in.ToolResultOffloadMode, len(result.Content), d.ToolResultOffloadBytes) {
+		offloaded, err := d.offloadToolResult(ctx, in, result)
+		if err != nil {
+			return Result{}, fmt.Errorf("tools: offload tool result for call %q: %w", in.Call.Name, err)
+		}
+		result = offloaded
 	}
 
 	if d.Ledger != nil {
@@ -391,4 +450,98 @@ func resultContent(res *mcp.CallToolResult) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+func shouldOffloadToolResult(mode session.ToolResultOffloadMode, bodyLen, thresholdBytes int) bool {
+	switch mode {
+	case session.ToolResultOffloadModeOff:
+		return false
+	case session.ToolResultOffloadModeAlways:
+		return true
+	default: // "", session.ToolResultOffloadModeThreshold
+		return thresholdBytes > 0 && bodyLen > thresholdBytes
+	}
+}
+
+func (d *Dispatcher) offloadToolResult(ctx context.Context, in DispatchInput, result Result) (Result, error) {
+	body := []byte(result.Content)
+	contentType := "text/plain; charset=utf-8"
+	ext := ".txt"
+	if json.Valid(body) {
+		contentType = "application/json"
+		ext = ".json"
+	}
+	coordinate := fmt.Sprintf("c%d", in.CallIndex)
+	if in.SubcallSeq > 0 {
+		coordinate = fmt.Sprintf("c%d_s%d", in.CallIndex, in.SubcallSeq)
+	}
+	virtualPath := fmt.Sprintf("/in/tool_results/t%d_%s_%s%s", in.Turn, coordinate, sanitizeVirtualPathSegment(in.Call.Name), ext)
+
+	ref, err := d.Artifacts.PutArtifact(ctx, session.PutArtifactInput{
+		SessionID:   in.Session.SessionID,
+		VirtualPath: virtualPath,
+		ContentType: contentType,
+		Data:        body,
+	})
+	if err != nil {
+		if errors.Is(err, session.ErrArtifactStoreNotConfigured) {
+			return result, nil
+		}
+		return Result{}, err
+	}
+
+	artRef := ToolResultArtifactRef{
+		ArtifactID:  ref.ID.String(),
+		VirtualPath: ref.VirtualPath,
+		SizeBytes:   ref.SizeBytes,
+		ContentType: ref.ContentType,
+	}
+	preview := boundedPreview(result.Content, ToolResultPreviewBytes)
+	result.Artifacts = []ToolResultArtifactRef{artRef}
+	result.Content = formatOffloadedToolResultContent(preview, &artRef)
+	return result, nil
+}
+
+// normalizeLegacyResultArtifact folds a legacy singular `artifact` field into
+// the plural `artifacts` slice so callers see one uniform list.
+func normalizeLegacyResultArtifact(r *Result) {
+	if r.Artifact != nil && len(r.Artifacts) == 0 {
+		r.Artifacts = []ToolResultArtifactRef{*r.Artifact}
+	}
+	r.Artifact = nil
+}
+
+func boundedPreview(content string, maxBytes int) string {
+	if maxBytes <= 0 || len(content) <= maxBytes {
+		return content
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(content[end]) {
+		end--
+	}
+	return content[:end]
+}
+
+func formatOffloadedToolResultContent(preview string, ref *ToolResultArtifactRef) string {
+	return fmt.Sprintf(
+		"[tool result offloaded to artifact]\nartifact_id: %s\nvirtual_path: %s\nsize_bytes: %d\ncontent_type: %s\npreview:\n%s",
+		ref.ArtifactID, ref.VirtualPath, ref.SizeBytes, ref.ContentType, preview,
+	)
+}
+
+func sanitizeVirtualPathSegment(name string) string {
+	var b strings.Builder
+	b.Grow(len(name))
+	for _, r := range name {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "tool"
+	}
+	return b.String()
 }

@@ -55,6 +55,7 @@ type fakeLeafLabAPIClient struct {
 
 	renameSensorResp *leaflabapipb.RenameSensorResponse
 	renameSensorErr  error
+	lastRenameSensor *leaflabapipb.RenameSensorRequest
 
 	// -- #2317: region management fixtures --
 	// GetRegionTree fixtures are keyed by the request's root_region_id:
@@ -112,6 +113,19 @@ func (f *fakeLeafLabAPIClient) ListBoardsWithState(ctx context.Context, in *leaf
 		return nil, f.err
 	}
 	return f.resp, nil
+}
+
+// The board page's sensor-change reads answer empty unless a test wraps them.
+func (f *fakeLeafLabAPIClient) ListSensorChanges(context.Context, *leaflabapipb.ListSensorChangesRequest, ...grpc.CallOption) (*leaflabapipb.ListSensorChangesResponse, error) {
+	return &leaflabapipb.ListSensorChangesResponse{}, nil
+}
+
+func (f *fakeLeafLabAPIClient) GetSensorWiringHistory(context.Context, *leaflabapipb.GetSensorWiringHistoryRequest, ...grpc.CallOption) (*leaflabapipb.GetSensorWiringHistoryResponse, error) {
+	return &leaflabapipb.GetSensorWiringHistoryResponse{}, nil
+}
+
+func (f *fakeLeafLabAPIClient) ListChipTypes(context.Context, *leaflabapipb.ListChipTypesRequest, ...grpc.CallOption) (*leaflabapipb.ListChipTypesResponse, error) {
+	return &leaflabapipb.ListChipTypesResponse{}, nil
 }
 
 func (f *fakeLeafLabAPIClient) GetBoardDetail(ctx context.Context, in *leaflabapipb.GetBoardDetailRequest, opts ...grpc.CallOption) (*leaflabapipb.GetBoardDetailResponse, error) {
@@ -206,6 +220,7 @@ func (f *fakeLeafLabAPIClient) ClearBoardOwner(ctx context.Context, in *leaflaba
 }
 
 func (f *fakeLeafLabAPIClient) RenameSensor(ctx context.Context, in *leaflabapipb.RenameSensorRequest, opts ...grpc.CallOption) (*leaflabapipb.RenameSensorResponse, error) {
+	f.lastRenameSensor = in
 	if f.renameSensorErr != nil {
 		return nil, f.renameSensorErr
 	}

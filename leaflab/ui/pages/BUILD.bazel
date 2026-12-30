@@ -7,9 +7,12 @@ templ_library(
     go_srcs = ["helpers.go"],
     visibility = ["//leaflab/ui:__pkg__"],
     deps = [
+        "//firmware/proto:configpb",
+        "//firmware/proto:firmwarepb",
         "//leaflab/api/proto:leaflabapipb",
         "//leaflab/ui/components",
         "//libs/go/htmxauth",
+        "//libs/go/htmxsse/liveindicator",
         "//libs/go/htmxui",
         "@org_golang_google_protobuf//types/known/timestamppb",
     ],
@@ -29,6 +32,7 @@ go_test(
     srcs = [
         "admin_boards_test.go",
         "board_detail_test.go",
+        "board_overview_sensors_test.go",
         "board_release_test.go",
         "boards_test.go",
         "boards_needs_approval_test.go",
@@ -37,6 +41,7 @@ go_test(
         "helpers_test.go",
         "period_figures_test.go",
         "sensor_history_test.go",
+        "sensor_changes_test.go",
     ],
     embed = [":pages"],
     deps = [
@@ -44,6 +49,8 @@ go_test(
         "//leaflab/ui/components",
         "//libs/go/htmxui",
         "@com_github_a_h_templ//:templ",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
         "@org_golang_google_protobuf//types/known/timestamppb",
     ],
 )

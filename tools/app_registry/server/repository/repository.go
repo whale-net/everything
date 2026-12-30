@@ -62,6 +62,18 @@ var (
 	// holding run.IdempotencyKey. Wraps ErrAlreadyExists; TriggerRelease
 	// answers it by returning that original run, not an error.
 	ErrIdempotencyKeyExists = fmt.Errorf("%w: idempotency key already used", ErrAlreadyExists)
+
+	// ErrArtifactArchived: an operation targeted an artifact in the archived
+	// lifecycle state (FR-6). Wraps ErrFailedPrecondition.
+	ErrArtifactArchived = fmt.Errorf("%w: artifact is archived", ErrFailedPrecondition)
+
+	// ErrArtifactArchivedConflict: RecordArtifact received a different digest
+	// for a version already archived (FR-5). Wraps ErrAlreadyExists.
+	ErrArtifactArchivedConflict = fmt.Errorf("%w: archived artifact has a different digest", ErrAlreadyExists)
+
+	// ErrArtifactPreserved: an archive operation targeted a preserved artifact
+	// (FR-12). Wraps ErrFailedPrecondition.
+	ErrArtifactPreserved = fmt.Errorf("%w: artifact is preserved", ErrFailedPrecondition)
 )
 
 // AppRepository covers App and Chart identity — the two tables ReconcileApps
@@ -359,6 +371,20 @@ type ArtifactRepository interface {
 	// starting state is ErrFailedPrecondition. Must be called inside
 	// Registry.WithTx.
 	FailPublish(ctx context.Context, kind ArtifactKind, ownerID, version, reason string) (*Artifact, error)
+
+	// MarkArtifactArchived is the published -> archived transition after the
+	// artifact's backing object has been deleted or confirmed absent (FR-5).
+	// Digest and build identity are preserved. A preserved artifact is
+	// rejected with ErrArtifactPreserved (FR-12); any starting state other
+	// than published is ErrFailedPrecondition. Must be called inside
+	// Registry.WithTx.
+	MarkArtifactArchived(ctx context.Context, artifactID string, archivedAt time.Time) (*Artifact, error)
+
+	// RecordArtifactArchiveFailure stores the last archive failure reason on
+	// the artifact without changing its lifecycle state (FR-11). Returns
+	// ErrNotFound if artifactID does not exist. Must be called inside
+	// Registry.WithTx.
+	RecordArtifactArchiveFailure(ctx context.Context, artifactID, reason string) error
 
 	// ExpireStale moves every row in state "allocated" or "publishing"
 	// whose state_changed_at is older than olderThan to "failed" with
@@ -758,6 +784,67 @@ type AppBuildLogRepository interface {
 	GetCurrentBuildLog(ctx context.Context, ownerID string) (*AppBuildLog, error)
 }
 
+// ArchiveRepository covers artifact preservation, archive candidate plans,
+// and archive execution run/item outcomes (migrations 037; FR-4, FR-5,
+// FR-11, FR-12). Write methods that span multiple rows must be called inside
+// Registry.WithTx.
+type ArchiveRepository interface {
+	// PreserveArtifacts marks each artifactID preserved and appends a
+	// 'preserve' audit event for each (FR-12). Returns ErrInvalidArgument
+	// when artifactIDs is empty, and ErrNotFound when any id is unknown.
+	PreserveArtifacts(ctx context.Context, artifactIDs []string, actor, reason string) ([]ArtifactPreservation, error)
+
+	// UnpreserveArtifact lifts preservation for artifactID and appends an
+	// 'unpreserve' audit event (FR-12). Returns ErrNotFound if artifactID is
+	// unknown; unpreserving an unpreserved artifact is a no-op success.
+	UnpreserveArtifact(ctx context.Context, artifactID, actor, reason string) error
+
+	// IsArtifactPreserved reports whether artifactID currently has a
+	// preservation marker. Returns ErrNotFound if artifactID does not exist.
+	IsArtifactPreserved(ctx context.Context, artifactID string) (bool, error)
+
+	// ListArtifactPreservations returns current preservation markers for the
+	// given artifactIDs (all rows when empty), newest preserved first.
+	ListArtifactPreservations(ctx context.Context, artifactIDs []string) ([]ArtifactPreservation, error)
+
+	// ListPreservationEvents returns artifactID's preserve/unpreserve audit
+	// trail ordered oldest first.
+	ListPreservationEvents(ctx context.Context, artifactID string) ([]ArtifactPreservationEvent, error)
+
+	// CreateArchivePlan persists an accumulation plan and its candidate rows
+	// atomically (FR-4). ArchivePlanID and ArchiveCandidateID values on the
+	// inputs are ignored/generated.
+	CreateArchivePlan(ctx context.Context, plan ArchivePlan, candidates []ArchiveCandidate) (*ArchivePlan, []ArchiveCandidate, error)
+
+	// GetArchivePlan returns a plan and its candidate rows, or ErrNotFound.
+	GetArchivePlan(ctx context.Context, planID string) (*ArchivePlan, []ArchiveCandidate, error)
+
+	// ListArchivePlans returns plans most-recent-first with keyset
+	// pagination, matching ListArtifacts's pageSize/pageToken contract.
+	ListArchivePlans(ctx context.Context, pageSize int32, pageToken string) ([]ArchivePlan, string, error)
+
+	// CreateArchiveRun persists an execution run and its per-item outcome
+	// rows atomically (FR-11). Run and item IDs on the inputs are
+	// ignored/generated; items start pending when status is empty.
+	CreateArchiveRun(ctx context.Context, run ArchiveRun, items []ArchiveRunItem) (*ArchiveRun, []ArchiveRunItem, error)
+
+	// RecordArchiveRunItemOutcome updates one run item's status, failure
+	// reason (when failed), and completion time (FR-11). Returns ErrNotFound
+	// if itemID does not exist.
+	RecordArchiveRunItemOutcome(ctx context.Context, itemID string, status ArchiveRunItemStatus, failureReason string, completedAt time.Time) (*ArchiveRunItem, error)
+
+	// CompleteArchiveRun stamps archive_run.status and completed_at and
+	// refreshes its succeeded/failed/skipped counts from its items.
+	CompleteArchiveRun(ctx context.Context, runID string, status ArchiveRunStatus, completedAt time.Time) (*ArchiveRun, error)
+
+	// GetArchiveRun returns a run and its item outcomes, or ErrNotFound.
+	GetArchiveRun(ctx context.Context, runID string) (*ArchiveRun, []ArchiveRunItem, error)
+
+	// ListArchiveRuns returns runs for planID (all runs when empty), newest
+	// started first.
+	ListArchiveRuns(ctx context.Context, planID string) ([]ArchiveRun, error)
+}
+
 // Registry aggregates the per-entity repositories and provides a
 // unit-of-work boundary. Handlers call WithTx to make a business operation
 // (reconcile, idempotency check-and-store, etc.) atomic: fn receives a
@@ -772,6 +859,7 @@ type Registry interface {
 	Writeback() WritebackRepository
 	ReleaseRuns() ReleaseRunRepository
 	AppBuildLogs() AppBuildLogRepository
+	Archives() ArchiveRepository
 
 	WithTx(ctx context.Context, fn func(ctx context.Context, r Registry) error) error
 }

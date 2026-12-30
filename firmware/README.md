@@ -21,6 +21,7 @@ firmware/
   i2c/
     i2c_bus.h           II2CBus — board-agnostic I2C interface
     arduino_i2c_bus.h   Wire-backed implementation (device-only)
+    bus_recovery.h      Wedged-bus recovery sequence and policy (host)
     fake_i2c_bus.h      Transaction-recording test double (host)
     BUILD.bazel
   mqtt/
@@ -121,6 +122,8 @@ Concrete implementations:
 |-------|--------|-------|
 | `ArduinoI2CBus` | ESP32 device only | Wraps `Wire.h`; `target_compatible_with` enforced in BUILD |
 | `FakeI2CBus` | Host tests | Records all transactions; supports preset responses and error injection |
+
+**Wedged bus** (`i2c/bus_recovery.h`): when a failed transaction leaves SDA or SCL low, or several fail with no success in between, `ArduinoI2CBus` stops the driver, clocks SCL until SDA is free, issues a STOP and restarts. Attempts are at least 5 s apart until something succeeds. A line clamped by an unpowered or faulty device stays low until that device is powered or removed.
 
 Multiple sensors share one `II2CBus` instance — I2C is a shared bus by design.
 

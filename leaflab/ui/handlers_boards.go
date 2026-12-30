@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -68,7 +69,7 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 	tab := pages.BoardTab(q.Get("tab"))
 	if tab == "" {
 		switch {
-		case q.Get("region_nudge") != "" || q.Get("region_error") != "" || q.Get("release_error") != "":
+		case q.Get("region_nudge") != "" || q.Get("region_error") != "" || q.Get("release_error") != "" || q.Get("retire_error") != "":
 			tab = pages.TabEdit
 		case q.Get("firmware_error") != "":
 			tab = pages.TabHistory
@@ -87,6 +88,7 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		page.RegionErr = q.Get("region_error")
 		page.ReleaseErr = q.Get("release_error")
+		page.RetireErr = q.Get("retire_error")
 		if page.Detail.GetOwnedByCaller() {
 			page.ActionErr = q.Get("firmware_error")
 		}
@@ -104,7 +106,7 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 // writing a response itself. A failed secondary call degrades only its section.
 func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID int64, tab pages.BoardTab) (pages.BoardPageData, bool) {
 	ctx := r.Context()
-	page := pages.BoardPageData{Tab: tab}
+	page := pages.BoardPageData{Tab: tab, ShowAll: showAllSensors(r), HeartbeatMs: int(liveHeartbeat.Milliseconds())}
 
 	resp, err := app.api.GetBoardDetail(ctx, boardID)
 	if err != nil {
@@ -147,6 +149,10 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 				app.log().Warn("QueryReadings (board 7-day figures) failed", "board_id", boardID, "err", page.FiguresErr)
 			}
 		})
+		app.loadSensorChanges(ctx, &wg, &page, boardID)
+		wg.Go(func() {
+			page.Wiring, page.WiringErr = app.loadWiringHistory(ctx, resp.GetSensors())
+		})
 	case pages.TabHistory:
 		wg.Go(func() {
 			page.History, page.HistoryErr = app.api.GetBoardFirmwareHistory(ctx, boardID)
@@ -155,6 +161,7 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 			}
 		})
 	case pages.TabEdit:
+		app.loadSensorChanges(ctx, &wg, &page, boardID)
 		// Region pickers render only for the owner.
 		if owned {
 			wg.Go(func() {
@@ -164,10 +171,43 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 				}
 				page.AllRegions = pages.FlattenRegions(forest.GetRegions())
 			})
+			wg.Go(func() {
+				page.ChipTypes, page.ChipTypesErr = app.listChipTypes(ctx)
+			})
 		}
 	}
 	wg.Wait()
 	return page, true
+}
+
+// showAllSensors reports whether the overview was asked for hidden sensors. A
+// form post carries the choice only in the address htmx says it came from.
+func showAllSensors(r *http.Request) bool {
+	q := r.URL.Query()
+	if r.Method == http.MethodPost {
+		current, err := url.Parse(r.Header.Get("HX-Current-URL"))
+		if err != nil {
+			return false
+		}
+		q = current.Query()
+	}
+	return q.Get("sensors") == "all"
+}
+
+// loadSensorChanges fetches the change list and the zone its times show in.
+func (app *App) loadSensorChanges(ctx context.Context, wg *sync.WaitGroup, page *pages.BoardPageData, boardID int64) {
+	wg.Go(func() {
+		page.TimeZone, page.TimeLocation = app.userTimeZone(ctx)
+	})
+	wg.Go(func() {
+		changes, err := app.api.ListSensorChanges(ctx, boardID)
+		if err != nil {
+			app.log().Warn("ListSensorChanges failed", "board_id", boardID, "err", err)
+			page.ChangesErr = err
+			return
+		}
+		page.Changes = changes.GetChanges()
+	})
 }
 
 // handleRenameBoard is FR3's write path, routed at
@@ -342,7 +382,7 @@ func (app *App) handlePlaceSensor(w http.ResponseWriter, r *http.Request) {
 		app.log().Info("sensor placed", "sensor_id", sensorID, "board_id", boardID, "region_id", regionID)
 	}
 
-	app.renderSensorRow(w, r, boardID, sensorID, "", placementErrMsg)
+	app.renderSensorRow(w, r, boardID, sensorID, "", placementErrMsg, nil)
 }
 
 // handleSetBoardRegion is FR10's set/change/clear form's POST target

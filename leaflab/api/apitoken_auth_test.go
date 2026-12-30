@@ -27,6 +27,12 @@ type apiTokenFakeStore struct {
 	mu     sync.Mutex
 	calls  int
 	origin string
+	// readOnly withholds change access.
+	readOnly bool
+}
+
+func (f *apiTokenFakeStore) HasChangeAccess(context.Context, uuid.UUID) (bool, error) {
+	return !f.readOnly, nil
 }
 
 func (f *apiTokenFakeStore) Verify(_ context.Context, raw string) (string, auth.Credential, error) {
@@ -104,7 +110,7 @@ func TestAPIToken_RefusedMethodDoesNotVerifyToken(t *testing.T) {
 	store := &apiTokenFakeStore{}
 	interceptor := selectiveUnaryInterceptor(jwtFailingAuth(t), store)
 	_, err := interceptor(apiTokenCtx(apiTokenTestRaw), nil,
-		&grpc.UnaryServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/CreateEnrolmentCode"}, func(ctx context.Context, req interface{}) (interface{}, error) {
+		&grpc.UnaryServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/ReleaseBoard"}, func(ctx context.Context, req interface{}) (interface{}, error) {
 			return nil, nil
 		})
 	if status.Code(err) != codes.PermissionDenied {
@@ -178,20 +184,23 @@ func TestAPIToken_StreamRefusesEveryToken(t *testing.T) {
 	}
 }
 
-// Only a /tokens page token may call a changing method; every other origin,
-// including a missing one, is read-only.
-func TestAPIToken_ChangingMethodsNeedTokensPageOrigin(t *testing.T) {
+// A changing method needs change access, and only a tokens-page or agent
+// credential can hold it.
+func TestAPIToken_ChangingMethodsNeedChangeAccess(t *testing.T) {
 	for _, origin := range []string{"", apitoken.OriginSignIn, apitoken.OriginNamed, apitoken.OriginSelfServe, apitoken.OriginTokensPage} {
-		interceptor := selectiveUnaryInterceptor(jwtFailingAuth(t), &apiTokenFakeStore{origin: origin})
-		for method := range apiTokenMethods {
-			handler, reached := reachedHandler()
-			_, err := interceptor(apiTokenCtx(apiTokenTestRaw), nil, &grpc.UnaryServerInfo{FullMethod: method}, handler)
-			if allowed := !isWriteMethod(method) || origin == apitoken.OriginTokensPage; allowed {
-				if err != nil || !*reached {
-					t.Errorf("origin %q on %s: want allowed, got %v", origin, method, err)
+		for _, readOnly := range []bool{true, false} {
+			interceptor := selectiveUnaryInterceptor(jwtFailingAuth(t), &apiTokenFakeStore{origin: origin, readOnly: readOnly})
+			for method := range apiTokenMethods {
+				handler, reached := reachedHandler()
+				_, err := interceptor(apiTokenCtx(apiTokenTestRaw), nil, &grpc.UnaryServerInfo{FullMethod: method}, handler)
+				canHold := origin == apitoken.OriginSignIn || origin == apitoken.OriginTokensPage
+				if !isWriteMethod(method) || (canHold && !readOnly) {
+					if err != nil || !*reached {
+						t.Errorf("origin %q readOnly %v on %s: want allowed, got %v", origin, readOnly, method, err)
+					}
+				} else if status.Code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "change access") || *reached {
+					t.Errorf("origin %q readOnly %v on %s: want PermissionDenied, got %v", origin, readOnly, method, err)
 				}
-			} else if status.Code(err) != codes.PermissionDenied || *reached {
-				t.Errorf("origin %q on %s: want PermissionDenied, got %v", origin, method, err)
 			}
 		}
 	}

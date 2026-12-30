@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/testsuite"
 
 	"github.com/whale-net/everything/whagent_net/llm"
@@ -91,6 +93,9 @@ func registerActivityStubs(env *testsuite.TestWorkflowEnvironment) {
 	env.RegisterActivityWithOptions(func(ctx context.Context, in SearchToolsInput) (SearchToolsResult, error) {
 		return SearchToolsResult{}, nil
 	}, activity.RegisterOptions{Name: ActivitySearchTools})
+	env.RegisterActivityWithOptions(func(ctx context.Context, in RunPythonInput) (RunPythonResult, error) {
+		return RunPythonResult{}, nil
+	}, activity.RegisterOptions{Name: ActivityRunPython})
 }
 
 func testSessionID() uuid.UUID {
@@ -426,10 +431,7 @@ func TestSessionWorkflow_SearchMode_ExecutesUnlockedToolsBeforeSearchModeListToo
 		Return(SumCostResult{CostUSD: 0}, nil)
 
 	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-		Return(ResolveAgentDefinitionResult{
-			Model:      "test-model",
-			Definition: session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch},
-		}, nil)
+		Return(compactResolveResult("test-model", session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch}), nil)
 
 	var unlockedToolsCalled bool
 	env.OnActivity(ActivityUnlockedTools, mock.Anything, mock.Anything).
@@ -484,10 +486,7 @@ func TestSessionWorkflow_BulkMode_NeverExecutesUnlockedTools_ListsWithZeroModeAn
 				Return(SumCostResult{CostUSD: 0}, nil)
 
 			env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-				Return(ResolveAgentDefinitionResult{
-					Model:      "test-model",
-					Definition: session.AgentDefinition{ToolLoadingMode: mode},
-				}, nil)
+				Return(compactResolveResult("test-model", session.AgentDefinition{ToolLoadingMode: mode}), nil)
 
 			var unlockedToolsCalled bool
 			env.OnActivity(ActivityUnlockedTools, mock.Anything, mock.Anything).
@@ -567,10 +566,7 @@ func TestSessionWorkflow_SearchMode_ActivityOrderIsUnlockedToolsThenListToolDefi
 	env.OnActivity(ActivityUpdateSessionStatus, mock.Anything, mock.Anything).
 		Return(UpdateSessionStatusResult{}, nil)
 	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-		Return(ResolveAgentDefinitionResult{
-			Model:      "test-model",
-			Definition: session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch},
-		}, nil)
+		Return(compactResolveResult("test-model", session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch}), nil)
 	env.OnActivity(ActivityUnlockedTools, mock.Anything, mock.Anything).
 		Return(UnlockedToolsResult{ToolNames: []string{"a"}}, nil).
 		Run(func(args mock.Arguments) { order.record(ActivityUnlockedTools) })
@@ -618,10 +614,7 @@ func TestSessionWorkflow_BulkMode_ActivityOrderIsBuildContextThenListToolDefinit
 	env.OnActivity(ActivityUpdateSessionStatus, mock.Anything, mock.Anything).
 		Return(UpdateSessionStatusResult{}, nil)
 	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-		Return(ResolveAgentDefinitionResult{
-			Model:      "test-model",
-			Definition: session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeBulk},
-		}, nil)
+		Return(compactResolveResult("test-model", session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeBulk}), nil)
 	env.OnActivity(ActivityUnlockedTools, mock.Anything, mock.Anything).
 		Return(UnlockedToolsResult{}, nil)
 	env.OnActivity(ActivityBuildContext, mock.Anything, mock.Anything).
@@ -653,4 +646,190 @@ func TestSessionWorkflow_BulkMode_ActivityOrderIsBuildContextThenListToolDefinit
 		order.snapshot(),
 		"a bulk-mode turn's order must stay BuildContext -> ListToolDefinitions, exactly as before FR10's reordering",
 	)
+}
+
+// TestSessionWorkflow_ContextChainRefs_ThreadsCompactIDsNotEventLists proves
+// FR6/NFR1 under a fresh workflow execution (context-chain version 1): the
+// activity inputs/outputs thread the compact ContextHeadID and DefinitionID
+// instead of the EventIDs list or the full AgentDefinition.
+func TestSessionWorkflow_ContextChainRefs_ThreadsCompactIDsNotEventLists(t *testing.T) {
+	ts := testsuite.WorkflowTestSuite{}
+	env := ts.NewTestWorkflowEnvironment()
+	registerActivityStubs(env)
+
+	defID := uuid.New()
+	headID := uuid.New()
+
+	var mu sync.Mutex
+	var buildIn BuildContextInput
+	var callIn CallModelInput
+	var commitIn CommitTurnInput
+
+	env.OnActivity(ActivityUpdateSessionStatus, mock.Anything, mock.Anything).
+		Return(UpdateSessionStatusResult{}, nil)
+	env.OnActivity(ActivitySumCost, mock.Anything, mock.Anything).
+		Return(SumCostResult{CostUSD: 0}, nil)
+	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
+		Return(compactResolveResult("test-model", session.AgentDefinition{
+			ID:      defID,
+			AgentID: "agent-1",
+		}), nil)
+	env.OnActivity(ActivityBuildContext, mock.Anything, mock.Anything).
+		Return(BuildContextResult{ContextHeadID: headID}, nil).
+		Run(func(args mock.Arguments) {
+			mu.Lock()
+			defer mu.Unlock()
+			buildIn = args.Get(1).(BuildContextInput)
+		})
+	env.OnActivity(ActivityListToolDefinitions, mock.Anything, mock.Anything).
+		Return(ListToolDefinitionsResult{}, nil)
+	env.OnActivity(ActivityCallModel, mock.Anything, mock.Anything).
+		Return(CallModelResult{Response: llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Content: "ok"}}}, nil).
+		Run(func(args mock.Arguments) {
+			mu.Lock()
+			defer mu.Unlock()
+			callIn = args.Get(1).(CallModelInput)
+		})
+	env.OnActivity(ActivityCommitTurn, mock.Anything, mock.Anything).
+		Return(CommitTurnResult{Done: false}, nil).
+		Run(func(args mock.Arguments) {
+			mu.Lock()
+			defer mu.Unlock()
+			commitIn = args.Get(1).(CommitTurnInput)
+		})
+
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SignalSendTurn, SendTurnSignal{Input: "hello"})
+	}, time.Second)
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SignalStop, struct{}{})
+	}, 2*time.Second)
+
+	env.ExecuteWorkflow(SessionWorkflow, SessionWorkflowInput{SessionID: testSessionID()})
+
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.GreaterOrEqual(t, buildIn.ContextChainVersion, 1)
+	require.Equal(t, defID, buildIn.DefinitionID, "BuildContext must receive the bounded definition lookup ID")
+	assertJSONCarriesNoAgentDefinition(t, "BuildContextInput", buildIn)
+	require.Equal(t, headID, callIn.ContextHeadID, "CallModel must receive the compact context head ID")
+	require.Nil(t, callIn.EventIDs, "CallModel must not receive EventIDs under version 1")
+	require.Equal(t, defID, callIn.DefinitionID, "CallModel must receive the bounded definition lookup ID")
+	require.Nil(t, callIn.SystemPrompt, "CallModel must not carry the full system prompt under version 1")
+	require.Equal(t, headID, commitIn.ContextHeadID, "CommitTurn must receive the compact context head ID")
+	require.Nil(t, commitIn.EventIDs, "CommitTurn must not receive EventIDs under version 1")
+}
+
+// TestSessionWorkflow_ContextChainRefs_PerTurnPayloadSizeStaysConstant proves
+// NFR1 under context-chain version 1: across several turns the serialized
+// activity inputs the workflow records in history stay compact and constant
+// instead of growing with the prior transcript or the agent definition.
+func TestSessionWorkflow_ContextChainRefs_PerTurnPayloadSizeStaysConstant(t *testing.T) {
+	ts := testsuite.WorkflowTestSuite{}
+	env := ts.NewTestWorkflowEnvironment()
+	registerActivityStubs(env)
+
+	defID := uuid.New()
+	const turns = 3
+
+	var mu sync.Mutex
+	buildInputs := make(map[int]BuildContextInput)
+	callInputs := make(map[int]CallModelInput)
+	commitInputs := make(map[int]CommitTurnInput)
+
+	env.OnActivity(ActivityUpdateSessionStatus, mock.Anything, mock.Anything).
+		Return(UpdateSessionStatusResult{}, nil)
+	env.OnActivity(ActivitySumCost, mock.Anything, mock.Anything).
+		Return(SumCostResult{CostUSD: 0}, nil)
+	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
+		Return(compactResolveResult("test-model", session.AgentDefinition{
+			ID:      defID,
+			AgentID: "agent-1",
+		}), nil)
+	env.OnActivity(ActivityBuildContext, mock.Anything, mock.Anything).
+		Return(func(_ context.Context, in BuildContextInput) (BuildContextResult, error) {
+			mu.Lock()
+			buildInputs[in.Turn] = in
+			mu.Unlock()
+			return BuildContextResult{ContextHeadID: uuid.New()}, nil
+		})
+	env.OnActivity(ActivityListToolDefinitions, mock.Anything, mock.Anything).
+		Return(ListToolDefinitionsResult{}, nil)
+	env.OnActivity(ActivityCallModel, mock.Anything, mock.Anything).
+		Return(func(_ context.Context, in CallModelInput) (CallModelResult, error) {
+			mu.Lock()
+			callInputs[in.Turn] = in
+			mu.Unlock()
+			return CallModelResult{Response: llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Content: "ok"}}}, nil
+		})
+	env.OnActivity(ActivityCommitTurn, mock.Anything, mock.Anything).
+		Return(func(_ context.Context, in CommitTurnInput) (CommitTurnResult, error) {
+			mu.Lock()
+			commitInputs[in.Turn] = in
+			mu.Unlock()
+			return CommitTurnResult{Done: false}, nil
+		})
+
+	for i := 0; i < turns; i++ {
+		turn := i + 1
+		env.RegisterDelayedCallback(func() {
+			env.SignalWorkflow(SignalSendTurn, SendTurnSignal{Input: fmt.Sprintf("turn %d", turn)})
+		}, time.Duration(turn)*time.Second)
+	}
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SignalStop, struct{}{})
+	}, time.Duration(turns+1)*time.Second)
+
+	env.ExecuteWorkflow(SessionWorkflow, SessionWorkflowInput{SessionID: testSessionID()})
+
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+
+	dc := converter.GetDefaultDataConverter()
+	payloadSize := func(v any) int {
+		payloads, err := dc.ToPayloads(v)
+		require.NoError(t, err)
+		total := 0
+		for _, p := range payloads.Payloads {
+			total += len(p.GetData())
+		}
+		return total
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, buildInputs, turns)
+	require.Len(t, callInputs, turns)
+	require.Len(t, commitInputs, turns)
+
+	var firstCallSize, firstCommitSize, firstBuildSize int
+	for turn := 1; turn <= turns; turn++ {
+		buildIn := buildInputs[turn]
+		callIn := callInputs[turn]
+		commitIn := commitInputs[turn]
+
+		require.GreaterOrEqual(t, buildIn.ContextChainVersion, 1)
+		require.Equal(t, defID, buildIn.DefinitionID)
+		assertJSONCarriesNoAgentDefinition(t, "BuildContextInput", buildIn)
+		require.Nil(t, callIn.EventIDs)
+		require.Nil(t, callIn.SystemPrompt)
+		require.Nil(t, commitIn.EventIDs)
+
+		buildSize := payloadSize(buildIn)
+		callSize := payloadSize(callIn)
+		commitSize := payloadSize(commitIn)
+		if turn == 1 {
+			firstBuildSize, firstCallSize, firstCommitSize = buildSize, callSize, commitSize
+		}
+		// The turn int (and its string form) can add a byte at a digit
+		// boundary; anything beyond that means a per-turn payload grew.
+		require.LessOrEqual(t, buildSize, firstBuildSize+4, "turn %d BuildContextInput must not grow with the transcript", turn)
+		require.LessOrEqual(t, callSize, firstCallSize+4, "turn %d CallModelInput must not grow with the transcript", turn)
+		require.LessOrEqual(t, commitSize, firstCommitSize+4, "turn %d CommitTurnInput must not grow with the transcript", turn)
+		require.Less(t, callSize, 1024, "turn %d CallModelInput must carry compact references, not the full system prompt", turn)
+		require.Less(t, commitSize, 1024, "turn %d CommitTurnInput must carry compact references", turn)
+	}
 }

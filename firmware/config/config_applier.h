@@ -4,8 +4,10 @@
 //
 // Factory (dynamic) mode: constructed with a root bus + millis function.
 // Apply() destroys previously-created sensor/mux instances, then allocates
-// new ones from chip_type and mux_path in each SensorConfig entry.  Mux bus
-// instances are created on demand — no compile-time mux topology needed.
+// and initialises new ones from chip_type and mux_path in each enabled
+// SensorConfig entry.  Mux bus instances are created on demand — no
+// compile-time mux topology needed.  A disabled entry gets no instance and no
+// I2C traffic, but is still listed by FillManifest().
 // sensors() returns the live list built by the last Apply().
 //
 // Legacy (wrapper) mode: constructed with an existing compile-time sensor span.
@@ -57,6 +59,10 @@ class ConfigApplier {
 
   bool     IsEnabled(size_t index) const;
   uint32_t PollIntervalMs(size_t index) const;
+
+  // Sets manifest->sensors and sensors_count to every configured sensor,
+  // disabled ones included.
+  void FillManifest(firmware_DeviceManifest* manifest) const;
 
  private:
   static constexpr size_t kMaxSensors  = 16;
@@ -117,6 +123,14 @@ class ConfigApplier {
   ISensor* active_sensors_[kMaxSensors];
   size_t   active_count_ = 0;
 
+  // One per configured sensor, in config order.
+  struct ManifestEntry {
+    const ISensor*            live;      // nullptr when disabled
+    firmware_SensorDescriptor disabled;  // used when live is nullptr
+  };
+  ManifestEntry manifest_entries_[kMaxSensors];
+  size_t        manifest_count_ = 0;
+
   Pool<MuxBusEntry,      kMaxMuxBuses> mux_bus_pool_;
   Pool<BH1750Sensor,     kMaxChips>    bh1750_pool_;
   Pool<SHT3xDevice,      kMaxChips>    sht3x_dev_pool_;
@@ -148,6 +162,7 @@ class ConfigApplier {
     return true;
   }
   void     AddSensor(ISensor* s, const firmware_SensorConfig& sc);
+  void     AddDisabled(const firmware_SensorConfig& sc);
   void     ApplyFactory(const firmware_DeviceConfig& cfg);
   void     ApplyLegacy(const firmware_DeviceConfig& cfg);
 };

@@ -68,11 +68,11 @@ const defaultMaxToolIterations = 10
 
 // maxToolIterations returns def's effective tool-iteration cap, falling
 // back to defaultMaxToolIterations when MaxToolIterations is unset (zero).
-func maxToolIterations(def session.AgentDefinition) int {
-	if def.MaxToolIterations == 0 {
+func maxToolIterations(res ResolveAgentDefinitionResult) int {
+	if res.MaxToolIterations == 0 {
 		return defaultMaxToolIterations
 	}
-	return def.MaxToolIterations
+	return res.MaxToolIterations
 }
 
 // capCheck is checkCaps' result. At most one of the two caps is ever the
@@ -99,24 +99,24 @@ type capCheck struct {
 // checkCaps returns on the first cap it finds, so a call where both caps
 // happen to be simultaneously exceeded still reports exactly CapKindTurns,
 // never both.
-func checkCaps(turn int, def session.AgentDefinition, costSoFar float64) (capCheck, error) {
-	if turn >= effectiveMaxTurns(def) {
+func checkCaps(turn int, res ResolveAgentDefinitionResult, costSoFar float64) (capCheck, error) {
+	if turn >= effectiveMaxTurns(res) {
 		return capCheck{Capped: true, CapKind: session.CapKindTurns}, nil
 	}
-	return checkCostCap(def, costSoFar), nil
+	return checkCostCap(res, costSoFar), nil
 }
 
 // effectiveMaxTurns is def's turn cap, session.DefaultMaxTurns when MaxTurns
 // is zero. No override is passed: the worker's cost and turn caps read the
 // already-resolved definition (ResolveAgentDefinition).
-func effectiveMaxTurns(def session.AgentDefinition) int {
-	return session.EffectiveMaxTurns(nil, def)
+func effectiveMaxTurns(res ResolveAgentDefinitionResult) int {
+	return session.EffectiveMaxTurns(nil, session.AgentDefinition{MaxTurns: res.MaxTurns})
 }
 
 // checkCostCap is FR7's cost half of checkCaps on its own: the turn cap is
 // evaluated only after a turn's final response, never inside the tool loop.
-func checkCostCap(def session.AgentDefinition, costSoFar float64) capCheck {
-	if costSoFar >= session.EffectiveMaxCostUSD(nil, def) {
+func checkCostCap(res ResolveAgentDefinitionResult, costSoFar float64) capCheck {
+	if costSoFar >= session.EffectiveMaxCostUSD(nil, session.AgentDefinition{MaxCostUSD: res.MaxCostUSD}) {
 		return capCheck{Capped: true, CapKind: session.CapKindCost}
 	}
 	return capCheck{}

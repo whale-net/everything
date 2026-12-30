@@ -18,10 +18,15 @@ bool g_wifi_connected = false;
 bool g_mqtt_connected = false;
 bool g_mqtt_publish_ok = true;
 bool g_last_mqtt_tls = false;
+char g_last_mqtt_host[64] = {};
+uint16_t g_last_mqtt_port = 0;
+int g_mqtt_connect_calls = 0;
 }  // namespace
 
 // Declared extern in network_manager.cc
 #include <chrono>
+#include <cstdio>
+#include <cstring>
 uint32_t PlatformNowMs() {
   return static_cast<uint32_t>(
       std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -29,9 +34,13 @@ uint32_t PlatformNowMs() {
           .count());
 }
 bool WiFiIsConnected() { return g_wifi_connected; }
-bool MQTTConnect(const char*, uint16_t, const char*, const char*, const char*,
-                 const char*, const char*, bool tls) {
+bool MQTTConnect(const char* host, uint16_t port, const char*, const char*,
+                 const char*, const char*, const char*, bool tls) {
   g_last_mqtt_tls = tls;
+  g_last_mqtt_port = port;
+  snprintf(g_last_mqtt_host, sizeof(g_last_mqtt_host), "%s",
+           host != nullptr ? host : "");
+  ++g_mqtt_connect_calls;
   return g_mqtt_connected;
 }
 bool MQTTIsConnected() { return g_mqtt_connected; }
@@ -68,6 +77,9 @@ class NetworkManagerTest : public ::testing::Test {
     g_mqtt_connected = false;
     g_mqtt_publish_ok = true;
     g_last_mqtt_tls = false;
+    g_last_mqtt_host[0] = '\0';
+    g_last_mqtt_port = 0;
+    g_mqtt_connect_calls = 0;
   }
 };
 
@@ -270,6 +282,58 @@ TEST_F(NetworkManagerTest, MqttTlsFalseByDefault) {
   nm.Poll();  // → kReady, calls MQTTConnect with tls=false
 
   EXPECT_FALSE(g_last_mqtt_tls);
+}
+
+// ── UpdateMqttBroker ─────────────────────────────────────────────────────────
+
+TEST_F(NetworkManagerTest, UpdateMqttBrokerEnablesMqttOnWifiOnlyManager) {
+  g_wifi_connected = true;
+  g_mqtt_connected = true;
+
+  auto cfg = TestConfig();
+  cfg.mqtt_host = "";  // starts WiFi-only
+  NetworkManager nm(cfg);
+  nm.UpdateMqttBroker("broker.tok", 8883, true);
+  nm.Connect();
+  nm.Poll();  // PollConnecting should now call MQTTConnect
+
+  EXPECT_EQ(g_mqtt_connect_calls, 1);
+  EXPECT_STREQ(g_last_mqtt_host, "broker.tok");
+  EXPECT_EQ(g_last_mqtt_port, 8883);
+  EXPECT_TRUE(g_last_mqtt_tls);
+  EXPECT_EQ(nm.state(), NetworkManager::State::kReady);
+}
+
+TEST_F(NetworkManagerTest, UpdateMqttBrokerWithEmptyHostDisablesMqtt) {
+  g_wifi_connected = true;
+  g_mqtt_connected = false;
+
+  auto cfg = TestConfig();
+  NetworkManager nm(cfg);
+  nm.UpdateMqttBroker("", 0, false);
+  nm.Connect();
+  nm.Poll();  // WiFi-only → kReady without MQTTConnect
+
+  EXPECT_EQ(g_mqtt_connect_calls, 0);
+  EXPECT_EQ(nm.state(), NetworkManager::State::kReady);
+  EXPECT_EQ(nm.Publish("t", "v"), pw::Status::Unavailable());
+}
+
+TEST_F(NetworkManagerTest, UpdateMqttBrokerCopiesHostIntoStableStorage) {
+  g_wifi_connected = true;
+  g_mqtt_connected = true;
+
+  auto cfg = TestConfig();
+  cfg.mqtt_host = "";
+  NetworkManager nm(cfg);
+  char host[32];
+  snprintf(host, sizeof(host), "broker.tok");
+  nm.UpdateMqttBroker(host, 8883, true);
+  snprintf(host, sizeof(host), "reused-buffer");  // clobber the caller's copy
+  nm.Connect();
+  nm.Poll();
+
+  EXPECT_STREQ(g_last_mqtt_host, "broker.tok");
 }
 
 }  // namespace

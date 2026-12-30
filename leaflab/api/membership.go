@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
 	"google.golang.org/grpc/codes"
@@ -29,6 +31,9 @@ type SensorSummaryRow struct {
 	Unit                string
 	CurrentLocationPath string
 	RegionID            *int64
+	Retired             bool
+	MissingFromReport   bool
+	LastHeardAt         *time.Time // nil when never read
 }
 
 // membershipStore is the subset of *Repository methods used by dashboard
@@ -64,7 +69,7 @@ func (r *Repository) ListSensorTypes(ctx context.Context) ([]string, error) {
 	return out, rows.Err()
 }
 
-// ListSensors returns current sensors matching filter. RegionID is inclusive
+// ListSensors returns every sensor matching filter, whatever its state. RegionID is inclusive
 // of descendants over the current tree (v_region_path from the open
 // sensor_region_history row). Reads are currently unscoped by ownership
 // (C22 deferred), matching QueryReadings and GetRegionTree.
@@ -100,7 +105,10 @@ func (r *Repository) ListSensors(ctx context.Context, filter SensorFilter) ([]Se
 			st.name                    AS sensor_type,
 			s.unit,
 			COALESCE(rp.path_name, '') AS current_location_path,
-			srh.region_id
+			srh.region_id,
+			` + sensorRetiredSQL + `,
+			` + sensorMissingFromReportSQL + `,
+			lr.recorded_at
 		FROM sensor s
 		JOIN board b ON b.board_id = s.board_id
 		JOIN sensor_type st ON st.sensor_type_id = s.sensor_type_id
@@ -110,6 +118,13 @@ func (r *Repository) ListSensors(ctx context.Context, filter SensorFilter) ([]Se
 			ON srh.sensor_id = s.sensor_id AND srh.valid_to IS NULL
 		LEFT JOIN v_region_path rp
 			ON rp.region_id = srh.region_id
+		LEFT JOIN LATERAL (
+			SELECT sr.recorded_at
+			FROM sensor_reading sr
+			WHERE sr.sensor_id = s.sensor_id
+			ORDER BY sr.recorded_at DESC
+			LIMIT 1
+		) lr ON TRUE
 	`
 	if len(where) > 0 {
 		query += "WHERE " + strings.Join(where, " AND ") + "\n"
@@ -134,6 +149,9 @@ func (r *Repository) ListSensors(ctx context.Context, filter SensorFilter) ([]Se
 			&row.Unit,
 			&row.CurrentLocationPath,
 			&row.RegionID,
+			&row.Retired,
+			&row.MissingFromReport,
+			&row.LastHeardAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan sensor summary: %w", err)
 		}
@@ -160,9 +178,9 @@ func (s *LeafLabAPIServer) ListSensorTypes(ctx context.Context, _ *pb.ListSensor
 	return &pb.ListSensorTypesResponse{SensorTypes: types}, nil
 }
 
-// ListSensors returns current sensors visible to the caller matching the
-// optional region, board, and sensor-type filters, using the same auth path
-// as QueryReadings.
+// ListSensors returns the sensors visible to the caller matching the
+// optional region, board, and sensor-type filters. A signed-in user sees every
+// board's sensors; a credential only those on boards its owner owns.
 func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsRequest) (*pb.ListSensorsResponse, error) {
 	if _, err := s.callerUserIDForRead(ctx); err != nil {
 		return nil, err
@@ -175,10 +193,26 @@ func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsR
 		filter.SensorType = req.SensorType
 		filter.NameQuery = req.NameQuery
 	}
+	if filter.BoardID != nil {
+		if err := s.requireOwnBoardForCredential(ctx, *filter.BoardID); err != nil {
+			return nil, err
+		}
+	}
 
 	rows, err := s.repo.ListSensors(ctx, filter)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list sensors: %v", err)
+	}
+	if isCredentialCall(ctx) {
+		boards, err := s.listBoardsForCaller(ctx)
+		if err != nil {
+			return nil, err
+		}
+		owned := make(map[int64]bool, len(boards))
+		for _, b := range boards {
+			owned[b.BoardID] = true
+		}
+		rows = slices.DeleteFunc(rows, func(r SensorSummaryRow) bool { return !owned[r.BoardID] })
 	}
 
 	sensors := make([]*pb.SensorSummary, 0, len(rows))
@@ -192,6 +226,8 @@ func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsR
 			Unit:                row.Unit,
 			CurrentLocationPath: row.CurrentLocationPath,
 			RegionId:            row.RegionID,
+			State:               SensorStateOf(row.Retired, row.MissingFromReport),
+			LastHeard:           lastHeardProto(row.LastHeardAt),
 		})
 	}
 	return &pb.ListSensorsResponse{Sensors: sensors}, nil

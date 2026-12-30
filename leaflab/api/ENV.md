@@ -12,6 +12,7 @@
 | `GRPC_AUTH_MODE` | `none` | `none` or `oidc` — see `libs/go/grpcauth`. `none` is the local-development and integration-test default; `leaflab/Tiltfile` sets no OIDC config and relies on it. |
 | `GRPC_OIDC_ISSUER` | `""` | Keycloak/OIDC realm URL; required when `GRPC_AUTH_MODE=oidc` |
 | `GRPC_WRITE_CLIENT_IDS` | `""` | Comma-separated OIDC `azp` (client ID) values permitted to invoke write (or unclassified) RPCs. Required non-empty when `GRPC_AUTH_MODE=oidc`; ignored in `none` mode. Checked regardless of user roles. |
+| `GRPC_GRANT_CLIENT_ID` | `""` | OIDC `azp` of the login client used for agent and export grants. Every write from it is refused with `PermissionDenied`, whatever the user's roles. Set it to the same value as `GRANT_OIDC_CLIENT_ID` on `leaflab-ui` and `leaflab-mcp`; startup fails if it is also listed in `GRPC_WRITE_CLIENT_IDS`. |
 | `FIRMWARE_S3_BUCKET` | `""` | Bucket for dev firmware images. Required for `RequestDevUpload`; when unset the RPC returns `FailedPrecondition` and a WARN is logged at startup |
 | `FIRMWARE_S3_REGION` | `us-east-1` | S3 region |
 | `FIRMWARE_S3_ENDPOINT` | `""` | Internal S3 endpoint (MinIO/OVH) |
@@ -114,12 +115,29 @@ is exempt from the `GRPC_WRITE_CLIENT_IDS` requirement.
 Under `GRPC_AUTH_MODE=oidc` (and `none`, where tokens are still checked), a
 bearer that is not a Keycloak JWT is an opaque API token minted in the LeafLab
 UI (`leaflab/apitoken`, table `leaflab_api_token`, migration 021). It is
-accepted only on `ListBoards`, `RequestDevUpload`, `QueueDevOffer`, `PushDeviceConfig` (owner only) and
-`GetBoardFirmwareStatus`; every other RPC, and every streaming RPC, refuses it
-with `PermissionDenied` before the token is checked. The changing calls
-(`RequestDevUpload`, `QueueDevOffer`, `PushDeviceConfig`) also require a token
-minted on the UI's `/tokens` page (origin `tokens_page`); notebook, agent
-sign-in, self-serve and older tokens are read-only. Tokens are stored as
+accepted only on the reads `ListBoards`, `ListBoardsWithState`,
+`GetBoardDetail`, `ListSensors`, `GetRegionTree`, `ListChipTypes`, `GetSensorChange`,
+`ListSensorChanges`, `GetSensorWiringHistory`, `GetEnrolmentCodeStatus` and
+`GetBoardFirmwareStatus`, and the changing calls in `apitoken.CredentialWrites`
+(`PushDeviceConfig`, `RequestDevUpload`, `QueueDevOffer`, `AddSensorChip`,
+`RewireChip`, `RenameBoard`, `RenameSensor`, `RetireSensor`, `PlaceSensor`,
+`SetBoardRegion`,
+`CreateEnrolmentCode`, `CreateRepairCode`, `CreateRegion`, `RenameRegion`,
+`ReparentRegion`). Board, sensor, sensor-change and wiring-history reads return only the
+owner's boards (`PermissionDenied` for another's). Every other RPC, and every streaming RPC, refuses it with `PermissionDenied` before
+the token is checked. A token never does more than its owner: board and sensor
+calls need the owner to own the board (no admin bypass), location calls need
+the owner to own the location or be an admin. `apitoken.CredentialDenied`
+(reassign or clear a board's owner; import, withdraw or approve firmware) is
+refused for every token, whatever its owner's roles. The changing calls also
+require a
+credential with **change access** (column `change_access`, migration 033); one
+without it is refused with `PermissionDenied` naming the missing change access.
+Credentials are read-only unless their owner grants it in the web UI: when
+creating a token on `/tokens`, or per agent on `/agents`. Only those two
+origins (`tokens_page`, `sign_in`) can hold it (CHECK constraint); notebook and
+self-serve credentials never do. Withdrawing it refuses the next write. No RPC
+or MCP tool grants it. Tokens are stored as
 SHA-256 hashes, and the caller acts as the token owner's OIDC sub. No env var
 configures this; the table must exist before the server starts.
 

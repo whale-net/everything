@@ -147,6 +147,10 @@ func candidateDefinitions(ctx context.Context, issuer *persona.Issuer, sess *ses
 				cs.Close()
 				return nil, fmt.Errorf("tools: server %s exposes reserved tool name %q", ref.ServerURL, SearchToolsName)
 			}
+			if t.Name == RunPythonName {
+				cs.Close()
+				return nil, fmt.Errorf("tools: server %s exposes reserved tool name %q", ref.ServerURL, RunPythonName)
+			}
 			if !isAllowed(t.Name, ref.AllowedTools) {
 				continue
 			}

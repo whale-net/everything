@@ -106,10 +106,16 @@ def build_images_from_apps(apps_dict, watch_paths, platform='linux/arm64'):
         watch_paths = [watch_paths]
     
     print("\n🏗️  Building images:")
+    built_images = {}
     for app_name, config in apps_dict.items():
         enabled_env = config.get('enabled_env', '')
         if not enabled_env or get_env_bool(enabled_env, default='true'):
-            print("  ✓ {}".format(config['image_name']))
+            image_name = config['image_name']
+            if image_name in built_images:
+                print("  ✓ {} (shares image {})".format(app_name, image_name))
+                continue
+            built_images[image_name] = True
+            print("  ✓ {}".format(image_name))
             
             # Custom build command that uses Bazel to build and load image
             # Bazel loads as image_name:latest, then we tag it with Tilt's expected ref
@@ -119,9 +125,9 @@ def build_images_from_apps(apps_dict, watch_paths, platform='linux/arm64'):
             # is detected (e.g. k3d with --registry-create). On Docker Desktop
             # where no registry exists, Tilt skips the push automatically.
             custom_build(
-                config['image_name'],
+                image_name,
                 'bazel run {} --platforms={} && docker tag {}:latest $EXPECTED_REF'.format(
-                    config['bazel_target'], bazel_platform, config['image_name']
+                    config['bazel_target'], bazel_platform, image_name
                 ),
                 deps=watch_paths,
                 skips_local_docker=False,

@@ -331,6 +331,9 @@ func (s *ArtifactServer) DownloadFirmware(ctx context.Context, req *pb.DownloadF
 	if art.Kind != repository.ArtifactKindFirmware {
 		return nil, status.Errorf(codes.InvalidArgument, "artifact %q is not a firmware artifact", req.ArtifactId)
 	}
+	if art.State == repository.ArtifactStateArchived {
+		return nil, archivedArtifactError(art.ArtifactID)
+	}
 	rec, err := s.repo.Artifacts().GetFirmwareProvenanceByArtifactID(ctx, art.ArtifactID)
 	if errors.Is(err, repository.ErrNotFound) {
 		return nil, status.Errorf(codes.NotFound, "firmware record for artifact %q not found", req.ArtifactId)
@@ -384,6 +387,15 @@ func (s *ArtifactServer) ResolvePromotedFirmware(ctx context.Context, req *pb.Re
 			return nil, notPromoted
 		}
 		return nil, mapRepoErr(err)
+	}
+	if promo.ArtifactID != "" {
+		art, aerr := s.repo.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{ArtifactID: promo.ArtifactID})
+		if aerr == nil && art.State == repository.ArtifactStateArchived {
+			return nil, archivedArtifactError(art.ArtifactID)
+		}
+		if aerr != nil && !errors.Is(aerr, repository.ErrNotFound) {
+			return nil, mapRepoErr(aerr)
+		}
 	}
 	rec, err := s.repo.Artifacts().GetFirmwareProvenanceByArtifactID(ctx, promo.ArtifactID)
 	if err != nil {

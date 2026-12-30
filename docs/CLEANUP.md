@@ -12,11 +12,14 @@ GHCR package versions. Dry run is the default. The code is in
 
 ## Running it
 
-From GitHub: Actions → **Cleanup Old Releases** → Run workflow. The
-inputs are `keep_minor_versions` (default 2), `min_age_days` (14),
-`dry_run` (true), `delete_packages` (true), and `use_source_tools` (false,
-which uses prebuilt release tools). Run once with `dry_run` on, read the
-log, then run again with it off.
+> **Retired from CI.** `.github/workflows/cleanup-releases.yml` is disabled
+> and cannot delete tags or packages. Artifact retention is evaluated by the
+> App Registry's Temporal archive workflow (`app-registry-archive-evaluation`)
+> and approved deletions run from the admin Archive Queue (`/archive-queue`)
+> via `app-registry-archive-execution` — see
+> [`tools/app_registry/architecture/24-artifact-archive-lifecycle.md`](../tools/app_registry/architecture/24-artifact-archive-lifecycle.md).
+> The `release_helper_go cleanup-releases` command below remains for manual
+> offline/emergency use only; do not wire it back into CI.
 
 Locally (it needs `GITHUB_TOKEN` and reads tags from your clone, so run
 `git fetch --tags` first):

@@ -11,17 +11,19 @@ it's shaped that way.
 | File | Name in the Actions UI | Trigger | Purpose |
 |------|------------------------|---------|---------|
 | `ci.yml` | CI | every `pull_request`, `push` to `main` | Tests, App Registry reconcile |
+| `ci-runtime-check.yml` | CI Runtime Check | daily `schedule` (09:00 UTC), manual | Checks `main` CI runtimes against encoded standards in `tools/scripts/check_ci_runtime.py`; opens/updates a weekly issue on violations |
 | `release.yml` | Release | manual `workflow_dispatch` | Build, push, and tag apps and Helm charts. Frozen to bug fixes while `release-v2.yml` replaces it |
 | `release-v2.yml` | Release v2 | `workflow_dispatch` from the App Registry only | Release path dispatched by Temporal. The `authorize-trigger` job rejects human dispatches |
 | `promote.yml` | Promote (Deprecated) | manual | Disabled (`if: false`). See [App Registry](#app-registry) |
-| `cleanup-releases.yml` | Cleanup Old Releases | manual | Prunes old tags, releases, and GHCR versions. See [CLEANUP.md](CLEANUP.md) |
+| `cleanup-releases.yml` | Cleanup Old Releases (Retired) | manual | Retired guard — no delete path; points to the App Registry Temporal archive queue. See [CLEANUP.md](CLEANUP.md) |
 | `devcontainer-bazel-cache-image.yml` | Bazel Cache Image (POC) | manual | Abandoned experiment. See [BAZEL_CACHE_IMAGE.md](BAZEL_CACHE_IMAGE.md) |
+| `nightly-coverage.yml` | Nightly Coverage | schedule (2 AM ET), manual | Runs `bazel coverage --config=ci` for unit + DB integration tests and uploads to Codecov; skips when no new commits landed on `main` since the last successful run |
 
 ## `ci.yml` jobs
 
 | Job | Runs on | What it does |
 |-----|---------|--------------|
-| `test` (Test) | PRs and `main` | On PRs: runs `bazel coverage --config=ci` on only the tests affected by the diff against `main`'s tip, found with `release_helper changed-targets`. On `main`: runs `bazel coverage --config=ci //...`. Then uploads coverage to Codecov |
+| `test` (Test) | PRs and `main` | On PRs: runs `bazel test --config=ci` on only the tests affected by the diff against `main`'s merge-base, found with `release_helper changed-targets`. On `main`: runs `bazel test --config=ci //...` |
 | `test-database` (Test Database Integration) | PRs and `main` | `manual`-tagged tests that need Docker: everything depending on `//libs/go/dbtest`, plus `//libs/go/s3:s3_integration_test`. Narrowed to affected targets on PRs |
 | `test-container-arch` (Test Container Architecture) | `main` only | `bazel test //tools/scripts:test_cross_compilation`, which checks each platform variant of the image index has the right wheels (see [DOCKER.md](DOCKER.md#gotchas)) |
 | `reconcile-app-registry` | `main` only | Downloads release tools. When `APP_REGISTRY_CICD_OPT_IN` is `true`, it also reconciles every app and chart into the App Registry and records a build log row for each. Not `continue-on-error`: a registry outage turns `main` red |
@@ -94,8 +96,8 @@ workflow artifact, which later jobs use instead.
 
 Escape hatches for when that acquisition path breaks:
 
-- `release.yml` and `cleanup-releases.yml` have a `use_source_tools`
-  dispatch input that builds the tools from source.
+- `release.yml` has a `use_source_tools` dispatch input that builds the
+  tools from source.
 - `release-v2.yml` has no human input, so it uses the
   `RELEASE_TOOLS_FALLBACK_TO_SOURCE` variable instead. When it's `true`
   and a download fails, the job builds the tools from source inline instead

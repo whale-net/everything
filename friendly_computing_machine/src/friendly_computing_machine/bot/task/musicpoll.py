@@ -152,6 +152,44 @@ class MusicPollProcessPoll(AbstractTask):
                 for url in urls
             ]
             insert_music_poll_responses(responses)
+            # Cache normalized metadata and trigger best-effort research (never fails ingestion).
+            try:
+                from friendly_computing_machine.src.friendly_computing_machine.music_metadata.pipeline import (
+                    ensure_track_metadata,
+                    research_track,
+                )
+
+                for url in urls:
+                    meta = ensure_track_metadata(url)
+                    if meta is not None and getattr(meta, "fetch_status", None) == "ok":
+                        try:
+                            from friendly_computing_machine.src.friendly_computing_machine.whagent.client import (
+                                get_whagent_client,
+                            )
+
+                            whagent_client = get_whagent_client()
+                        except Exception:
+                            logger.debug(
+                                "whagent client unavailable; skipping research for %s",
+                                meta.song_identity,
+                            )
+                            whagent_client = None
+                        if whagent_client is not None:
+                            try:
+                                research_track(
+                                    meta.song_identity,
+                                    whagent_client=whagent_client,
+                                )
+                            except Exception:
+                                logger.warning(
+                                    "track research failed for %s",
+                                    meta.song_identity,
+                                    exc_info=True,
+                                )
+            except Exception:
+                logger.exception(
+                    "failed caching track metadata for message_id=%s", message.id
+                )
 
 
 class MusicPollInit(OneOffTask):

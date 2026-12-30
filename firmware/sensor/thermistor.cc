@@ -21,11 +21,7 @@ pw::Status ThermistorSensor::Init() {
 SensorReading ThermistorSensor::Read() {
     int raw = adc_->Read(pin_);
     float temp = thermistor::adc_to_celsius(raw, cfg_);
-    if (!std::isnan(temp)) {
-        last_value_ = temp;
-        valid_ = true;
-    }
-    return valid_ ? SensorReading::Ok(last_value_) : SensorReading::Invalid();
+    return std::isnan(temp) ? SensorReading::Invalid() : SensorReading::Ok(temp);
 }
 
 }  // namespace firmware

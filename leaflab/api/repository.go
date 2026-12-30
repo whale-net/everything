@@ -43,7 +43,7 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 // same as a fresh FR4 rename does (RenameSensor). Empty/nil is a no-op
 // (ordinary pushes that don't correspond to any known sensor touch
 // nothing).
-func (r *Repository) InsertDeviceConfigNextVersion(ctx context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, changes []configcompose.DesiredChange) (int64, error) {
+func (r *Repository) InsertDeviceConfigNextVersion(ctx context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, changes []configcompose.DesiredChange, retireSensorIDs []int64) (int64, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("begin device config tx for board %d: %w", boardID, err)
@@ -55,6 +55,10 @@ func (r *Repository) InsertDeviceConfigNextVersion(ctx context.Context, boardID 
 		return 0, err
 	}
 
+	// Retiring first: it closes changes aimed at the retired sensor's position.
+	if err := desiredstate.Retire(ctx, tx, retireSensorIDs); err != nil {
+		return 0, err
+	}
 	if err := desiredstate.RecordChanges(ctx, tx, boardID, changes); err != nil {
 		return 0, err
 	}
@@ -168,7 +172,8 @@ func (r *Repository) ListBoardsWithState(ctx context.Context) ([]BoardWithReadin
 			v.board_id, v.device_id, v.last_reading_at,
 			b.name,
 			boh.leaflab_user_id, u.display_name, u.preferred_username, u.email,
-			brh.region_id, COALESCE(br.name, '')
+			brh.region_id, COALESCE(br.name, ''),
+			GREATEST(b.last_seen_at, v.last_reading_at)
 		FROM v_board_last_reading v
 		JOIN board b ON b.board_id = v.board_id
 		LEFT JOIN board_owner_history boh ON boh.board_id = v.board_id AND boh.valid_to IS NULL
@@ -193,7 +198,7 @@ func (r *Repository) ListBoardsWithState(ctx context.Context) ([]BoardWithReadin
 		)
 		if err := rows.Scan(&b.BoardID, &b.DeviceID, &b.LastReadingAt, &b.BoardName,
 			&ownerID, &displayName, &preferredUsername, &email,
-			&b.RecordedRegionID, &b.RecordedRegionName); err != nil {
+			&b.RecordedRegionID, &b.RecordedRegionName, &b.LastHeardAt); err != nil {
 			return nil, fmt.Errorf("scan board with state: %w", err)
 		}
 		b.Owner = ownerRowFromScan(ownerID, displayName, preferredUsername, email)
@@ -222,6 +227,8 @@ type BoardWithReadingRow struct {
 
 	RecordedRegionID   *int64
 	RecordedRegionName string
+	// LastHeardAt is the later of the board's last message and last reading.
+	LastHeardAt *time.Time
 }
 
 // OwnerRow is the repository-side projection of a board's current owner,
@@ -274,7 +281,7 @@ func (r *Repository) GetBoardIdentity(ctx context.Context, boardID int64) (Board
 		SELECT
 			b.device_id, b.name,
 			boh.leaflab_user_id, u.display_name, u.preferred_username, u.email,
-			brh.region_id, COALESCE(br.name, '')
+			brh.region_id, COALESCE(br.name, ''), b.last_seen_at
 		FROM board b
 		LEFT JOIN board_owner_history boh ON boh.board_id = b.board_id AND boh.valid_to IS NULL
 		LEFT JOIN leaflab_user u ON u.leaflab_user_id = boh.leaflab_user_id
@@ -282,7 +289,7 @@ func (r *Repository) GetBoardIdentity(ctx context.Context, boardID int64) (Board
 		LEFT JOIN region br ON br.region_id = brh.region_id
 		WHERE b.board_id = $1
 	`, boardID).Scan(&bi.DeviceID, &bi.BoardName, &ownerID, &displayName, &preferredUsername, &email,
-		&recordedRegionID, &bi.RecordedRegionName)
+		&recordedRegionID, &bi.RecordedRegionName, &bi.LastSeenAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return BoardIdentity{}, err
@@ -307,6 +314,8 @@ type BoardIdentity struct {
 
 	RecordedRegionID   *int64
 	RecordedRegionName string
+	// LastSeenAt is when the board last sent a message.
+	LastSeenAt *time.Time
 }
 
 // ListSensorDetailsForBoard returns every sensor recorded for a board (FR6 —
@@ -346,8 +355,14 @@ func (r *Repository) ListSensorDetailsForBoard(ctx context.Context, boardID int6
 			lr.recorded_at,
 			lr.valid,
 			sc.region_id,
-			COALESCE(sc.region_name, '')
+			COALESCE(sc.region_name, ''),
+			COALESCE(sc.sensor_chip_name, ''),
+			s.i2c_address,
+			s.mux_path,
+			` + sensorRetiredSQL + `,
+			` + sensorMissingFromReportSQL + `
 		FROM v_sensor_current sc
+		JOIN sensor s ON s.sensor_id = sc.sensor_id
 		LEFT JOIN LATERAL (
 			SELECT sr.value, sr.recorded_at, sr.valid
 			FROM sensor_reading sr
@@ -366,6 +381,7 @@ func (r *Repository) ListSensorDetailsForBoard(ctx context.Context, boardID int6
 	var sensors []SensorDetailRow
 	for rows.Next() {
 		var s SensorDetailRow
+		var muxPathJSON []byte
 		if err := rows.Scan(
 			&s.SensorID,
 			&s.SensorName,
@@ -376,8 +392,16 @@ func (r *Repository) ListSensorDetailsForBoard(ctx context.Context, boardID int6
 			&s.LatestValid,
 			&s.RegionID,
 			&s.RegionName,
+			&s.ChipName,
+			&s.I2CAddress,
+			&muxPathJSON,
+			&s.Retired,
+			&s.MissingFromReport,
 		); err != nil {
 			return nil, fmt.Errorf("scan sensor detail: %w", err)
+		}
+		if s.MuxPath, err = parseMuxPath(muxPathJSON); err != nil {
+			return nil, fmt.Errorf("sensor %d: %w", s.SensorID, err)
 		}
 		sensors = append(sensors, s)
 	}
@@ -405,6 +429,13 @@ type SensorDetailRow struct {
 
 	RegionID   *int64
 	RegionName string
+
+	ChipName   string  // sensor_chip.name; empty when not recorded
+	I2CAddress *uint32 // nil when not recorded
+	MuxPath    []*configpb.MuxHop
+
+	Retired           bool
+	MissingFromReport bool
 }
 
 // SensorExists reports whether a sensor with the given ID has ever been registered.
@@ -465,9 +496,47 @@ func (r *Repository) GetLeafLabUserIDBySub(ctx context.Context, oidcSub string) 
 }
 
 // CreateEnrolmentCode stores a hashed one-time code (see package enrolment)
-// and returns the plaintext once, with its expiry.
-func (r *Repository) CreateEnrolmentCode(ctx context.Context, kind string, issuerUserID int64, boardID *int64) (string, time.Time, error) {
-	return enrolment.Issue(ctx, r.db, kind, issuerUserID, boardID, time.Now())
+// and returns the plaintext once, with its handle and expiry.
+func (r *Repository) CreateEnrolmentCode(ctx context.Context, kind string, issuerUserID int64, boardID *int64) (enrolment.Issued, error) {
+	return enrolment.IssueWithID(ctx, r.db, kind, issuerUserID, boardID, time.Now())
+}
+
+// EnrolmentCodeRow is one issued code's state. It never carries the code.
+type EnrolmentCodeRow struct {
+	ExpiresAt      time.Time
+	ConsumedAt     *time.Time
+	InvalidatedAt  *time.Time
+	FailedAttempts int
+	// BoardID and DeviceID are the board that used the code, when recorded.
+	BoardID  *int64
+	DeviceID string
+	// IssuerOwnsBoard is whether the issuer currently owns that board.
+	IssuerOwnsBoard bool
+	LastReadingAt   *time.Time
+}
+
+// GetEnrolmentCode returns found=false for a code the issuer did not issue.
+func (r *Repository) GetEnrolmentCode(ctx context.Context, codeID, issuerUserID int64) (EnrolmentCodeRow, bool, error) {
+	var row EnrolmentCodeRow
+	err := r.db.QueryRow(ctx, `
+		SELECT c.expires_at, c.consumed_at, c.invalidated_at, c.failed_attempts,
+		       c.enrolled_board_id, COALESCE(b.device_id, ''),
+		       boh.leaflab_user_id IS NOT NULL, v.last_reading_at
+		FROM enrolment_code c
+		LEFT JOIN board b ON b.board_id = c.enrolled_board_id
+		LEFT JOIN board_owner_history boh ON boh.board_id = c.enrolled_board_id AND boh.valid_to IS NULL
+		     AND boh.leaflab_user_id = c.issuer_leaflab_user_id
+		LEFT JOIN v_board_last_reading v ON v.board_id = c.enrolled_board_id
+		WHERE c.enrolment_code_id = $1 AND c.issuer_leaflab_user_id = $2`, codeID, issuerUserID).Scan(
+		&row.ExpiresAt, &row.ConsumedAt, &row.InvalidatedAt, &row.FailedAttempts,
+		&row.BoardID, &row.DeviceID, &row.IssuerOwnsBoard, &row.LastReadingAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return EnrolmentCodeRow{}, false, nil
+	}
+	if err != nil {
+		return EnrolmentCodeRow{}, false, fmt.Errorf("get enrolment code %d: %w", codeID, err)
+	}
+	return row, true, nil
 }
 
 // GetCurrentBoardOwner returns the leaflab_user_id of a board's current
@@ -635,7 +704,7 @@ var ErrSensorNameConflict = errors.New("sensor name already used on this board")
 // Never issues a device round trip (LB2) -- this is a pure Postgres write;
 // the caller (server.go's RenameSensor RPC) never blocks the response on a
 // publish.
-func (r *Repository) RenameSensor(ctx context.Context, sensorID int64, name string) error {
+func (r *Repository) RenameSensor(ctx context.Context, sensorID int64, name string, retireSensorIDs []int64) error {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin rename sensor %d tx: %w", sensorID, err)
@@ -645,6 +714,9 @@ func (r *Repository) RenameSensor(ctx context.Context, sensorID int64, name stri
 	var boardID int64
 	if err := tx.QueryRow(ctx, `SELECT board_id FROM sensor WHERE sensor_id = $1`, sensorID).Scan(&boardID); err != nil {
 		return fmt.Errorf("get board of sensor %d: %w", sensorID, err)
+	}
+	if err := desiredstate.Retire(ctx, tx, retireSensorIDs); err != nil {
+		return err
 	}
 	// A rename the board has not reported yet keeps its name in use.
 	var pending bool
@@ -813,6 +885,15 @@ func (r *Repository) GetBoardIDForSensor(ctx context.Context, sensorID int64) (i
 	return boardID, true, nil
 }
 
+// GetBoardDeviceID returns the device_id of a board.
+func (r *Repository) GetBoardDeviceID(ctx context.Context, boardID int64) (string, error) {
+	var deviceID string
+	if err := r.db.QueryRow(ctx, `SELECT device_id FROM board WHERE board_id = $1`, boardID).Scan(&deviceID); err != nil {
+		return "", fmt.Errorf("get device of board %d: %w", boardID, err)
+	}
+	return deviceID, nil
+}
+
 // GetBoardIDForDeviceID resolves a device_id to its board_id without
 // creating a row -- unlike the old GetOrCreateBoard, an unknown device_id
 // must surface as codes.NotFound to the caller (FR7), not silently register
@@ -839,6 +920,18 @@ func (r *Repository) GetBoardIDForDeviceID(ctx context.Context, deviceID string)
 type muxHopJSON struct {
 	MuxAddress uint32 `json:"muxAddress"`
 	MuxChannel uint32 `json:"muxChannel"`
+}
+
+func parseMuxPath(raw []byte) ([]*configpb.MuxHop, error) {
+	var hops []muxHopJSON
+	if err := json.Unmarshal(raw, &hops); err != nil {
+		return nil, fmt.Errorf("unmarshal mux_path: %w", err)
+	}
+	out := make([]*configpb.MuxHop, len(hops))
+	for i, h := range hops {
+		out[i] = &configpb.MuxHop{MuxAddress: h.MuxAddress, MuxChannel: h.MuxChannel}
+	}
+	return out, nil
 }
 
 // ListSensorInventoryForBoard returns every sensor registered for a board
@@ -874,6 +967,9 @@ func (r *Repository) ListSensorInventoryForBoard(ctx context.Context, boardID in
 		      AND snh.valid_to IS NULL
 		WHERE s.board_id = $1
 		  AND s.i2c_address IS NOT NULL
+		  -- A sensor displaced from its name is history, not something to send.
+		  AND (s.holds_name OR EXISTS (SELECT 1 FROM sensor_retirement_history h
+		                               WHERE h.sensor_id = s.sensor_id AND h.valid_to IS NULL))
 		ORDER BY s.sensor_id
 	`, boardID)
 	if err != nil {
@@ -909,13 +1005,9 @@ func (r *Repository) ListSensorInventoryForBoard(ctx context.Context, boardID in
 		inv.I2CAddress = uint32(i2cAddress)
 		inv.SensorType = sensorTypeFromName(sensorTypeName)
 
-		var hops []muxHopJSON
-		if err := json.Unmarshal(muxPathJSON, &hops); err != nil {
-			return nil, fmt.Errorf("unmarshal mux_path for sensor %d: %w", inv.SensorID, err)
-		}
-		inv.MuxPath = make([]*configpb.MuxHop, len(hops))
-		for i, h := range hops {
-			inv.MuxPath[i] = &configpb.MuxHop{MuxAddress: h.MuxAddress, MuxChannel: h.MuxChannel}
+		inv.MuxPath, err = parseMuxPath(muxPathJSON)
+		if err != nil {
+			return nil, fmt.Errorf("sensor %d: %w", inv.SensorID, err)
 		}
 
 		inventory = append(inventory, inv)

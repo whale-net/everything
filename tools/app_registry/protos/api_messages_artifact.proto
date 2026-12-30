@@ -746,3 +746,141 @@ message SetArtifactVersionBlobsRequest {
 }
 
 message SetArtifactVersionBlobsResponse {}
+
+// ============================================================================
+// Preservation (FR-12) and archive lifecycle (FR-4/5/6)
+// ============================================================================
+
+message ArtifactPreservation {
+  string artifact_id = 1;
+  int64 preserved_at = 2;
+  string preserved_by = 3;
+  string reason = 4;
+}
+
+message ArtifactPreservationEvent {
+  string preservation_event_id = 1;
+  string artifact_id = 2;
+  // "preserve" or "unpreserve".
+  string action = 3;
+  string actor = 4;
+  string reason = 5;
+  int64 occurred_at = 6;
+}
+
+message PreserveArtifactRequest {
+  string artifact_id = 1;
+  string reason = 2;
+}
+
+message PreserveArtifactResponse {
+  ArtifactPreservation preservation = 1;
+}
+
+message PreserveArtifactsRequest {
+  repeated string artifact_ids = 1;
+  string reason = 2;
+}
+
+message PreserveArtifactsResponse {
+  repeated ArtifactPreservation preservations = 1;
+}
+
+message UnpreserveArtifactRequest {
+  string artifact_id = 1;
+  string reason = 2;
+}
+
+message UnpreserveArtifactResponse {}
+
+message ListArtifactPreservationsRequest {
+  repeated string artifact_ids = 1;
+}
+
+message ListArtifactPreservationsResponse {
+  repeated ArtifactPreservation preservations = 1;
+}
+
+message ListPreservationEventsRequest {
+  string artifact_id = 1;
+}
+
+message ListPreservationEventsResponse {
+  repeated ArtifactPreservationEvent events = 1;
+}
+
+message ArchiveArtifactRequest {
+  string artifact_id = 1;
+  string reason = 2;
+}
+
+message ArchiveArtifactResponse {
+  Artifact artifact = 1;
+}
+
+message ArchivePlan {
+  string archive_plan_id = 1;
+  int64 created_at = 2;
+  string trigger_kind = 3;
+  string triggered_by = 4;
+  string status = 5;
+  int32 protected_count = 6;
+  int32 excluded_count = 7;
+  int32 preserved_count = 8;
+  int32 candidate_count = 9;
+}
+
+message ArchiveCandidate {
+  string archive_candidate_id = 1;
+  string archive_plan_id = 2;
+  string artifact_id = 3;
+  string owner_id = 4;
+  string owner_full_name = 5;
+  ArtifactKind kind = 6;
+  string version = 7;
+  string storage_backend = 8;
+  string target_reference = 9;
+  string reason = 10;
+  bool preserved = 11;
+}
+
+message ArchivePlanSummary {
+  int32 total_plans = 1;
+  int32 accumulated_plans = 2;
+  int32 completed_plans = 3;
+  int32 pending_candidates = 4;
+}
+
+message ListArchivePlansRequest {
+  PageRequest page = 1;
+}
+
+message ListArchivePlansResponse {
+  repeated ArchivePlan plans = 1;
+  PageResponse page = 2;
+}
+
+message GetArchivePlanRequest {
+  string archive_plan_id = 1;
+}
+
+message GetArchivePlanResponse {
+  ArchivePlan plan = 1;
+  repeated ArchiveCandidate candidates = 2;
+}
+
+message GetArchivePlanSummaryRequest {}
+
+message GetArchivePlanSummaryResponse {
+  ArchivePlanSummary summary = 1;
+}
+
+message ExecuteArchivePlanRequest {
+  string archive_plan_id = 1;
+  // Human-approved selection; empty means every candidate on the plan.
+  repeated string archive_candidate_ids = 2;
+}
+
+message ExecuteArchivePlanResponse {
+  string temporal_workflow_id = 1;
+}

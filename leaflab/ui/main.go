@@ -31,6 +31,7 @@ import (
 	"github.com/whale-net/everything/libs/go/grpcauth"
 	"github.com/whale-net/everything/libs/go/grpcauth/grantflow"
 	"github.com/whale-net/everything/libs/go/htmxauth"
+	"github.com/whale-net/everything/libs/go/htmxsse"
 	"github.com/whale-net/everything/libs/go/logging"
 )
 
@@ -81,6 +82,10 @@ type Config struct {
 	// /token, /register, and discovery endpoints backed by Postgres.
 	MCPPublicURL string
 	UIPublicURL  string
+
+	// RabbitMQURL is the broker board events arrive on (optional). Unset,
+	// open board pages update on the heartbeat only.
+	RabbitMQURL string
 }
 
 // LoadConfig loads configuration from environment variables.
@@ -97,7 +102,7 @@ func LoadConfig() *Config {
 		// PG_DATABASE_URL matches the variable every other LeafLab
 		// component reads (see ../api/ENV.md) — deliberately not
 		// "DATABASE_URL".
-		DatabaseURL:  getEnv("PG_DATABASE_URL", ""),
+		DatabaseURL:        getEnv("PG_DATABASE_URL", ""),
 		APIURL:             getEnv("LEAFLAB_API_URL", "leaflab-api:50051"),
 		GRPCAuthMode:       strings.ToLower(getEnv("GRPC_AUTH_MODE", "none")),
 		GrantClientID:      firstEnv("GRANT_OIDC_CLIENT_ID", grantflow.EnvClientID),
@@ -106,6 +111,7 @@ func LoadConfig() *Config {
 		GrantEncryptionKey: getEnv(grantflow.EnvEncryptionKey, ""),
 		MCPPublicURL:       strings.TrimRight(getEnv("MCP_PUBLIC_URL", ""), "/"),
 		UIPublicURL:        strings.TrimRight(getEnv("UI_PUBLIC_URL", ""), "/"),
+		RabbitMQURL:        getEnv("RABBITMQ_URL", ""),
 	}
 }
 
@@ -140,8 +146,9 @@ type App struct {
 	// apiTokens mints, lists and revokes the signed-in user's API tokens
 	// (handlers_apitokens.go) over the leaflab_api_token table.
 	apiTokens auth.NamedCredentialStore
-	// tokensPage mints the write-capable tokens of the /tokens page.
-	tokensPage tokensPageMinter
+	// changeAccess reads and sets credentials' change access, and mints the
+	// /tokens page tokens.
+	changeAccess changeAccessStore
 	// grantConsent handles the one-time Keycloak consent callback when the
 	// dedicated grant client is configured (GRANT_OIDC_CLIENT_ID / grantflow).
 	grantConsent *grantflow.Consent
@@ -151,6 +158,15 @@ type App struct {
 	// exportExchanger exchanges a verified named/self-serve credential's
 	// subject for a read-only grant-client JWT used by GET /api/v1/export.
 	exportExchanger exportTokenExchanger
+	// grantsUnavailable is set under OIDC when there is no separate login
+	// client for agent and export grants.
+	grantsUnavailable bool
+	// liveHub fans board events out to open board pages.
+	liveHub *htmxsse.Hub
+	// streamsDone ends open event streams so shutdown does not wait on them.
+	streamsDone <-chan struct{}
+	// liveClose releases the broker connection.
+	liveClose func() error
 	// exportClientOverride and exportAudit allow unit tests to inject fakes
 	// for GET /api/v1/export without a live gRPC server or Postgres pool.
 	exportClientOverride exportReadingsClient
@@ -212,7 +228,12 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 
 	var grantConsent *grantflow.Consent
 	var exportExchanger exportTokenExchanger
-	if config.GrantClientID != "" || config.GrantClientSecret != "" || config.GrantRedirectURI != "" || config.GrantEncryptionKey != "" {
+	separateGrantClient := apitoken.SeparateGrantClient(config.GrantClientID, config.OIDCClientID)
+	grantsUnavailable := authMode == htmxauth.AuthModeOIDC && !separateGrantClient
+	if grantsUnavailable {
+		logger.Warn("agent and export access disabled: GRANT_OIDC_CLIENT_ID is unset or is the UI's own client")
+	}
+	if separateGrantClient {
 		grantComponents, err := grantflow.Build(ctx, grantflow.Config{
 			Issuer:              config.OIDCIssuer,
 			ClientID:            config.GrantClientID,
@@ -274,7 +295,7 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 			uiIssuer = u.Scheme + "://" + u.Host
 		}
 	}
-	if config.MCPPublicURL != "" && uiIssuer != "" {
+	if config.MCPPublicURL != "" && uiIssuer != "" && !grantsUnavailable {
 		mcpProvider, _, err = auth.NewPostgresProvider(ctx, auth.PostgresProviderConfig{
 			Pool:         pool,
 			Issuer:       uiIssuer,
@@ -302,20 +323,25 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 		return nil, fmt.Errorf("failed to initialize leaflab-api gRPC client: %w", err)
 	}
 
+	liveHub, liveClose := newBoardEventsHub(config.RabbitMQURL, logger)
+
 	return &App{
-		config:          config,
-		auth:            authClient,
-		api:             api,
-		userAuthOpt:     userAuthOpt,
-		sessionMgr:      store,
-		pool:            pool,
-		logger:          logger,
-		apiTokens:       apiTokens,
-		tokensPage:      apiTokens,
-		grantConsent:    grantConsent,
-		mcpProvider:     mcpProvider,
-		exportExchanger: exportExchanger,
-		exportAudit:     pgExportAuditRecorder{pool: pool},
+		liveHub:           liveHub,
+		liveClose:         liveClose,
+		config:            config,
+		grantsUnavailable: grantsUnavailable,
+		auth:              authClient,
+		api:               api,
+		userAuthOpt:       userAuthOpt,
+		sessionMgr:        store,
+		pool:              pool,
+		logger:            logger,
+		apiTokens:         apiTokens,
+		changeAccess:      apiTokens,
+		grantConsent:      grantConsent,
+		mcpProvider:       mcpProvider,
+		exportExchanger:   exportExchanger,
+		exportAudit:       pgExportAuditRecorder{pool: pool},
 	}, nil
 }
 
@@ -330,6 +356,14 @@ func (app *App) log() *slog.Logger {
 
 // Close cleans up application resources.
 func (app *App) Close() error {
+	if app.liveHub != nil {
+		app.liveHub.Close() //nolint:errcheck
+	}
+	if app.liveClose != nil {
+		if err := app.liveClose(); err != nil {
+			app.log().Warn("closing board events broker connection", "err", err)
+		}
+	}
 	if app.pool != nil {
 		app.pool.Close()
 	}
@@ -377,6 +411,9 @@ func main() {
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
+	streams, endStreams := context.WithCancel(context.Background())
+	app.streamsDone = streams.Done()
+	server.RegisterOnShutdown(endStreams)
 
 	// Graceful shutdown: stop accepting new connections and drain
 	// in-flight requests on SIGTERM/SIGINT instead of dropping them.
@@ -418,6 +455,9 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/boards", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoards)))
 	// handleBoardDetail (#1503: FR6, FR7) -- every sensor on one board.
 	mux.HandleFunc("/boards/{board_id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoardDetail)))
+	// The event stream skips WithAccessToken: a stream cannot take a redirect,
+	// so the token is re-acquired on each delivery.
+	mux.HandleFunc("GET /boards/{board_id}/events", app.auth.RequireAuthFunc(app.handleBoardEvents))
 	mux.HandleFunc("GET /boards/{board_id}/dashboard", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoardDashboard)))
 	// handleRenameBoard (#1767: FR3) -- owner-only inline board rename,
 	// re-renders the "#board-header" fragment via HTMX.
@@ -432,7 +472,10 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /boards/{board_id}/region", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetBoardRegion)))
 	// handleRenameSensor (#1770: FR4) -- the per-sensor inline rename
 	// form's POST target, rendered only for the board's owner.
+	mux.HandleFunc("POST /boards/{board_id}/chips", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleAddChip)))
+	mux.HandleFunc("POST /sensors/{sensor_id}/rewire", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRewireChip)))
 	mux.HandleFunc("POST /sensors/{sensor_id}/rename", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRenameSensor)))
+	mux.HandleFunc("POST /sensors/{sensor_id}/retire", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRetireSensor)))
 	// handlePlaceSensor (#2318: FR7) -- the per-sensor place/move picker's
 	// POST target, rendered only for the board's owner.
 	mux.HandleFunc("POST /sensors/{sensor_id}/place", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handlePlaceSensor)))
@@ -465,8 +508,11 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/tokens", app.auth.RequireAuthFunc(app.handleAPITokens))
 	mux.HandleFunc("POST /tokens", app.auth.RequireAuthFunc(app.handleCreateAPIToken))
 	mux.HandleFunc("POST /tokens/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeAPIToken))
+	mux.HandleFunc("POST /tokens/{id}/change-access/withdraw", app.auth.RequireAuthFunc(app.handleWithdrawAPITokenChangeAccess))
 	mux.HandleFunc("GET /agents", app.auth.RequireAuthFunc(app.handleAgentCredentials))
 	mux.HandleFunc("POST /agents/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeAgentCredential))
+	mux.HandleFunc("POST /agents/{id}/change-access/grant", app.auth.RequireAuthFunc(app.handleGrantAgentChangeAccess))
+	mux.HandleFunc("POST /agents/{id}/change-access/withdraw", app.auth.RequireAuthFunc(app.handleWithdrawAgentChangeAccess))
 	mux.HandleFunc("GET /notebooks", app.auth.RequireAuthFunc(app.handleNotebookCredentials))
 	mux.HandleFunc("POST /notebooks", app.auth.RequireAuthFunc(app.handleCreateNotebookCredential))
 	mux.HandleFunc("POST /notebooks/{id}/revoke", app.auth.RequireAuthFunc(app.handleRevokeNotebookCredential))
@@ -475,6 +521,11 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	}
 	if app.mcpProvider != nil {
 		app.mcpProvider.Mount(mux)
+	} else if app.grantsUnavailable {
+		// Without these, "/" would answer an agent's sign-in with the home page.
+		for _, path := range []string{"/authorize", "/token", "/register"} {
+			mux.HandleFunc(path, handleAgentAccessUnavailable)
+		}
 	}
 	mux.HandleFunc("/settings", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSettings)))
 	mux.HandleFunc("POST /settings/time-zone", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetUserTimeZone)))
@@ -486,6 +537,10 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /regions/{region_id}/reparent", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleReparentRegion)))
 	mux.HandleFunc("GET /dashboards/types", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorTypePicker)))
 	mux.HandleFunc("GET /dashboards/types/{sensor_type}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorTypeDashboard)))
+}
+
+func handleAgentAccessUnavailable(w http.ResponseWriter, _ *http.Request) {
+	http.Error(w, apitoken.AgentAccessUnavailableMsg, http.StatusServiceUnavailable)
 }
 
 func (app *App) handleHealth(w http.ResponseWriter, r *http.Request) {

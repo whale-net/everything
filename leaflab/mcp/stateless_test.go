@@ -122,7 +122,7 @@ func TestNewMCPHandler_StatelessMultiReplicaAndRecreate(t *testing.T) {
 	// Consecutive requests alternating between independent replicas A and B.
 	listed, err := session.ListTools(ctx, &mcp.ListToolsParams{})
 	require.NoError(t, err)
-	assert.Len(t, listed.Tools, 4)
+	assert.Len(t, listed.Tools, len(knownReadTools)+len(ConfigurationRPCs))
 
 	for _, call := range []mcp.CallToolParams{
 		{Name: "find_locations", Arguments: map[string]any{}},
@@ -147,7 +147,7 @@ func TestNewMCPHandler_StatelessMultiReplicaAndRecreate(t *testing.T) {
 	hitsABefore := hitsA.Load()
 	listed, err = session.ListTools(ctx, &mcp.ListToolsParams{})
 	require.NoError(t, err)
-	assert.Len(t, listed.Tools, 4)
+	assert.Len(t, listed.Tools, len(knownReadTools)+len(ConfigurationRPCs))
 
 	for _, call := range []mcp.CallToolParams{
 		{Name: "find_locations", Arguments: map[string]any{}},

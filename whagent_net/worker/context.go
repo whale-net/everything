@@ -19,15 +19,48 @@ import (
 type BuildContextInput struct {
 	SessionID uuid.UUID
 	Turn      int
-	// Definition is the agent definition ResolveAgentDefinition (activities.go)
-	// resolved for this turn -- passed through rather than re-resolved, so
-	// BuildContext and CallModel (activities.go) agree on exactly the same
-	// definition a turn used even if it drifts again before the turn ends.
-	Definition session.AgentDefinition
 	// Input is this turn's new user input (SendTurnSignal.Input,
 	// workflow.go), the one piece of this turn's context BuildContext did
 	// not already have sitting in the transcript before this call.
 	Input string
+	// DefinitionID is the compact lookup identifier for the turn's resolved
+	// agent definition; BuildContext loads the full definition inside the
+	// activity instead of receiving it through workflow history.
+	DefinitionID uuid.UUID
+	// ContextChainVersion gates compact context references (NFR1); zero and
+	// negative are the pre-change behavior of returning EventIDs.
+	ContextChainVersion int
+
+	// legacyDefinition holds the bounded definition fields from a
+	// pre-compaction activity input's embedded Definition object; it is
+	// fill-only on unmarshal and never serialized.
+	legacyDefinition *legacyBuildContextDefinition
+}
+
+// legacyBuildContextDefinition is the pre-compaction BuildContextInput
+// Definition subset BuildContext actually reads.
+type legacyBuildContextDefinition struct {
+	SystemPrompt          *string
+	ToolLoadingMode       session.ToolLoadingMode
+	ToolResultOffloadMode session.ToolResultOffloadMode
+	CodeExecution         bool
+}
+
+// UnmarshalJSON accepts the legacy input shape that carried a full
+// Definition object so an activity scheduled before the compaction still
+// resolves the same prompt, mode, and guidance fields.
+func (in *BuildContextInput) UnmarshalJSON(data []byte) error {
+	type alias BuildContextInput
+	type aux struct {
+		*alias
+		Definition *legacyBuildContextDefinition `json:"Definition"`
+	}
+	a := aux{alias: (*alias)(in)}
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	in.legacyDefinition = a.Definition
+	return nil
 }
 
 // BuildContextResult is BuildContext's activity result: only the ordered
@@ -42,6 +75,9 @@ type BuildContextInput struct {
 // activity boundary a second time.
 type BuildContextResult struct {
 	EventIDs []uuid.UUID
+	// ContextHeadID is the compact context reference returned to workflow
+	// history; activities expand it against ContextStore on demand.
+	ContextHeadID uuid.UUID
 }
 
 // maxContextEvents bounds how many of a session's transcript events a
@@ -120,6 +156,25 @@ func (a *Activities) BuildContext(ctx context.Context, in BuildContextInput) (Bu
 		return BuildContextResult{}, fmt.Errorf("worker: Activities.Store is nil")
 	}
 
+	var def session.AgentDefinition
+	if in.DefinitionID != uuid.Nil {
+		loaded, err := a.Store.AgentDefinitions().GetByID(ctx, in.DefinitionID)
+		if err != nil {
+			return BuildContextResult{}, fmt.Errorf("build context: resolve definition %s: %w", in.DefinitionID, err)
+		}
+		if loaded == nil {
+			return BuildContextResult{}, fmt.Errorf("build context: definition %s not found", in.DefinitionID)
+		}
+		def = *loaded
+	} else if in.legacyDefinition != nil {
+		def = session.AgentDefinition{
+			SystemPrompt:          in.legacyDefinition.SystemPrompt,
+			ToolLoadingMode:       in.legacyDefinition.ToolLoadingMode,
+			ToolResultOffloadMode: in.legacyDefinition.ToolResultOffloadMode,
+			CodeExecution:         in.legacyDefinition.CodeExecution,
+		}
+	}
+
 	userPayload, err := marshalMessagePayload(llm.Message{Role: llm.RoleUser, Content: in.Input})
 	if err != nil {
 		return BuildContextResult{}, fmt.Errorf("build context: marshal user message: %w", err)
@@ -139,14 +194,27 @@ func (a *Activities) BuildContext(ctx context.Context, in BuildContextInput) (Bu
 		return BuildContextResult{}, fmt.Errorf("build context: %w", err)
 	}
 	promptBytes, pinnedBytes := 0, 0
-	if in.Definition.SystemPrompt != nil {
-		promptBytes = len(*in.Definition.SystemPrompt)
+	if def.SystemPrompt != nil {
+		promptBytes = len(*def.SystemPrompt)
 	}
 	if pinned != nil {
 		pinnedBytes = len(*pinned)
 	}
-	fixed := promptBytes + pinnedBytes
-	if in.Definition.ToolLoadingMode == session.ToolLoadingModeSearch {
+	artifactRefs, err := a.Store.Artifacts().ListSessionArtifacts(ctx, in.SessionID)
+	if err != nil {
+		return BuildContextResult{}, fmt.Errorf("build context: list session artifacts: %w", err)
+	}
+	var guidanceBytes int
+	if in.ContextChainVersion >= 1 {
+		guidanceBytes = len(buildStaticArtifactGuidance(def))
+		for _, ref := range artifactRefs {
+			guidanceBytes += len(artifactReferenceEntryContent(artifactReferenceRecordPayloadFromRef(ref)))
+		}
+	} else {
+		guidanceBytes = len(buildArtifactGuidance(def, artifactRefs))
+	}
+	fixed := promptBytes + pinnedBytes + guidanceBytes
+	if def.ToolLoadingMode == session.ToolLoadingModeSearch {
 		// FR10 (issue #2673): a shared budget spanning this turn's tool
 		// definitions and transcript content, and -- unlike the bulk-mode
 		// branch below -- with no event-count ceiling layered on top.
@@ -195,7 +263,99 @@ func (a *Activities) BuildContext(ctx context.Context, in BuildContextInput) (Bu
 		return BuildContextResult{}, fmt.Errorf("build context: save turn context: %w", err)
 	}
 
+	if in.ContextChainVersion >= 1 {
+		artifactRecordIDs, err := putArtifactReferenceRecords(ctx, a.ContextStore, in.SessionID, artifactRefs)
+		if err != nil {
+			return BuildContextResult{}, fmt.Errorf("build context: %w", err)
+		}
+		headID, err := putTurnContextRecord(ctx, a.ContextStore, in.SessionID, in.Turn, eventIDs, artifactRecordIDs)
+		if err != nil {
+			return BuildContextResult{}, fmt.Errorf("build context: %w", err)
+		}
+		return BuildContextResult{ContextHeadID: headID}, nil
+	}
+
 	return BuildContextResult{EventIDs: eventIDs}, nil
+}
+
+// turnContextRecordKind is the immutable ContextRecord kind whose payload is
+// a turn's ordered event-ID list, referenced from workflow history only by
+// its record ID (ContextHeadID).
+const turnContextRecordKind = "turn.context"
+
+// turnContextRecordPayload is the JSON payload stored in a turn.context
+// context record: the compact reference expansion data for one BuildContext
+// result.
+type turnContextRecordPayload struct {
+	Turn     int         `json:"turn"`
+	EventIDs []uuid.UUID `json:"event_ids"`
+}
+
+// putTurnContextRecord stores eventIDs as an immutable turn.context record
+// whose explicit refs link the turn's immutable artifact.reference records
+// into the session's context chain, and returns the head record's ID -- the
+// compact reference the workflow threads instead of the event-ID list itself.
+func putTurnContextRecord(ctx context.Context, store session.ContextStore, sessionID uuid.UUID, turn int, eventIDs, artifactRefIDs []uuid.UUID) (uuid.UUID, error) {
+	if store == nil {
+		return uuid.Nil, fmt.Errorf("worker: Activities.ContextStore is nil")
+	}
+	payload, err := json.Marshal(turnContextRecordPayload{Turn: turn, EventIDs: eventIDs})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("marshal turn context record: %w", err)
+	}
+	var refs []uuid.UUID
+	if len(artifactRefIDs) > 0 {
+		refs = artifactRefIDs
+	}
+	rec, err := store.PutRecord(ctx, session.PutContextRecordInput{
+		SessionID:      sessionID,
+		Kind:           turnContextRecordKind,
+		ExplicitRefIDs: refs,
+		Payload:        payload,
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("put turn context record: %w", err)
+	}
+	return rec.ID, nil
+}
+
+// resolveTurnContextHeadRecord expands a compact ContextHeadID back into the
+// turn.context payload and the ordered artifact-reference record IDs linked
+// by that head record's explicit refs.
+func resolveTurnContextHeadRecord(ctx context.Context, store session.ContextStore, sessionID, headID uuid.UUID) (turnContextRecordPayload, []uuid.UUID, error) {
+	if store == nil {
+		return turnContextRecordPayload{}, nil, fmt.Errorf("worker: Activities.ContextStore is nil")
+	}
+	if headID == uuid.Nil {
+		return turnContextRecordPayload{}, nil, fmt.Errorf("context head id is required")
+	}
+	chain, err := store.ResolveHeadChain(ctx, sessionID, headID, session.DefaultChainLimits())
+	if err != nil {
+		return turnContextRecordPayload{}, nil, fmt.Errorf("resolve context head %s: %w", headID, err)
+	}
+	if len(chain) == 0 {
+		return turnContextRecordPayload{}, nil, fmt.Errorf("resolve context head %s: empty chain", headID)
+	}
+	head := chain[len(chain)-1]
+	if head.Kind != turnContextRecordKind {
+		return turnContextRecordPayload{}, nil, fmt.Errorf("context record %s has kind %q, want %q", head.ID, head.Kind, turnContextRecordKind)
+	}
+	var payload turnContextRecordPayload
+	if err := json.Unmarshal(head.Payload, &payload); err != nil {
+		return turnContextRecordPayload{}, nil, fmt.Errorf("decode context record %s: %w", head.ID, err)
+	}
+	return payload, head.ExplicitRefIDs, nil
+}
+
+// resolveTurnContextHead expands a compact ContextHeadID back into the
+// ordered event-ID list via the Context API, taking the head record's
+// payload from the resolved chain.
+func resolveTurnContextHead(ctx context.Context, store session.ContextStore, sessionID, headID uuid.UUID) ([]uuid.UUID, error) {
+	payload, _, err := resolveTurnContextHeadRecord(ctx, store, sessionID, headID)
+	if err != nil {
+		return nil, err
+	}
+	return payload.EventIDs, nil
 }
 
 // warnIfNoRoom logs the turn's single budget WARNING when the fixed charge
@@ -373,6 +533,7 @@ func eventsToMessages(evs []events.Event) ([]llm.Message, error) {
 			if err := json.Unmarshal(ev.Payload, &payload); err != nil {
 				return nil, fmt.Errorf("unmarshal tool result payload for event %s: %w", ev.EventID, err)
 			}
+			normalizeToolResultPayload(&payload)
 			messages = append(messages, llm.Message{
 				Role: llm.RoleTool,
 				// A domain MCP server's result is whatever it chose to
@@ -421,6 +582,192 @@ func withSessionContext(msgs []llm.Message, prompt, pinned *string) []llm.Messag
 		return msgs
 	}
 	return append(head, msgs...)
+}
+
+// artifactReferenceRecordKind is the immutable ContextRecord kind whose
+// payload is one structured artifact reference (artifactReferenceRecordPayload).
+// Artifact references live in the context chain as records rather than as a
+// rebuilt RoleSystem message so the system-message prefix stays stable across
+// turns (FR11).
+const artifactReferenceRecordKind = "artifact.reference"
+
+// artifactReferenceRecordPayload is the JSON payload stored in one
+// artifact.reference context record: the structured (metadata-only) form of a
+// session artifact reference, with no inline file body.
+type artifactReferenceRecordPayload struct {
+	ArtifactID  uuid.UUID `json:"artifact_id"`
+	VirtualPath string    `json:"virtual_path"`
+	SizeBytes   int64     `json:"size_bytes"`
+	ContentType string    `json:"content_type"`
+}
+
+func artifactReferenceRecordPayloadFromRef(ref session.ArtifactRef) artifactReferenceRecordPayload {
+	return artifactReferenceRecordPayload{
+		ArtifactID:  ref.ID,
+		VirtualPath: ref.VirtualPath,
+		SizeBytes:   ref.SizeBytes,
+		ContentType: ref.ContentType,
+	}
+}
+
+func artifactReferenceEntryContent(p artifactReferenceRecordPayload) string {
+	raw, _ := json.Marshal(p)
+	return string(raw)
+}
+
+// buildStaticArtifactGuidance renders only the offload-mode guidance from def,
+// which depends solely on the agent definition and never on the session's
+// artifact list, so the system-message prefix it feeds is stable as artifacts
+// accumulate. Returns "" when offload mode is not "always".
+func buildStaticArtifactGuidance(def session.AgentDefinition) string {
+	if def.ToolResultOffloadMode != session.ToolResultOffloadModeAlways {
+		return ""
+	}
+	if def.CodeExecution {
+		return "Tool result offloading is set to always: domain tool outputs are persisted as S3 session artifacts and returned as artifact references with a bounded preview instead of full inline bodies. Use run_python with input_artifact_ids to inspect or transform artifacts mounted read-only under /in/..., and write output files under /out/... to persist new session artifacts."
+	}
+	return "Tool result offloading is set to always: domain tool outputs are persisted as S3 session artifacts and returned as artifact references with a bounded preview instead of full inline bodies."
+}
+
+// putArtifactReferenceRecord stores ref as one immutable artifact.reference
+// context record and returns its record ID. The record is unlinked (no parent
+// head, no explicit refs); callers link the returned ID into the session's
+// context chain.
+func putArtifactReferenceRecord(ctx context.Context, store session.ContextStore, sessionID uuid.UUID, ref session.ArtifactRef) (uuid.UUID, error) {
+	if store == nil {
+		return uuid.Nil, fmt.Errorf("worker: Activities.ContextStore is nil")
+	}
+	payload, err := json.Marshal(artifactReferenceRecordPayloadFromRef(ref))
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("marshal artifact reference record: %w", err)
+	}
+	rec, err := store.PutRecord(ctx, session.PutContextRecordInput{
+		SessionID: sessionID,
+		Kind:      artifactReferenceRecordKind,
+		Payload:   payload,
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("put artifact reference record: %w", err)
+	}
+	return rec.ID, nil
+}
+
+// putArtifactReferenceRecords stores one immutable artifact.reference record
+// per ref, in order, and returns the resulting record IDs.
+func putArtifactReferenceRecords(ctx context.Context, store session.ContextStore, sessionID uuid.UUID, refs []session.ArtifactRef) ([]uuid.UUID, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	ids := make([]uuid.UUID, 0, len(refs))
+	for _, ref := range refs {
+		id, err := putArtifactReferenceRecord(ctx, store, sessionID, ref)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+// resolveArtifactReferenceRecords expands the given artifact.reference record
+// IDs into their structured payloads in the order given, representing every
+// referenced artifact with no count ceiling.
+func resolveArtifactReferenceRecords(ctx context.Context, store session.ContextStore, sessionID uuid.UUID, ids []uuid.UUID) ([]artifactReferenceRecordPayload, error) {
+	if store == nil {
+		return nil, fmt.Errorf("worker: Activities.ContextStore is nil")
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	records, err := store.GetRecordsByIDs(ctx, sessionID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("get artifact reference records: %w", err)
+	}
+	byID := make(map[uuid.UUID]session.ContextRecord, len(records))
+	for _, rec := range records {
+		byID[rec.ID] = rec
+	}
+	out := make([]artifactReferenceRecordPayload, 0, len(ids))
+	for _, id := range ids {
+		rec, ok := byID[id]
+		if !ok {
+			return nil, fmt.Errorf("artifact reference record %s not found", id)
+		}
+		if rec.Kind != artifactReferenceRecordKind {
+			return nil, fmt.Errorf("context record %s has kind %q, want %q", rec.ID, rec.Kind, artifactReferenceRecordKind)
+		}
+		var payload artifactReferenceRecordPayload
+		if err := json.Unmarshal(rec.Payload, &payload); err != nil {
+			return nil, fmt.Errorf("decode artifact reference record %s: %w", rec.ID, err)
+		}
+		out = append(out, payload)
+	}
+	return out, nil
+}
+
+// buildArtifactGuidance renders metadata-only guidance about offload mode and
+// available session artifacts without ever inlining file bodies. Returns ""
+// when offload mode is not "always" and the session has no artifacts.
+func buildArtifactGuidance(def session.AgentDefinition, refs []session.ArtifactRef) string {
+	var parts []string
+	if g := buildStaticArtifactGuidance(def); g != "" {
+		parts = append(parts, g)
+	}
+	if len(refs) > 0 {
+		var b strings.Builder
+		if def.CodeExecution {
+			b.WriteString("Available session artifacts (pass IDs in run_python's input_artifact_ids to read under /in/...):\n")
+		} else {
+			b.WriteString("Available session artifacts:\n")
+		}
+		for i, ref := range refs {
+			if i > 0 {
+				b.WriteByte('\n')
+			}
+			fmt.Fprintf(&b, "- artifact_id: %s | virtual_path: %s | size_bytes: %d | content_type: %s",
+				ref.ID.String(), ref.VirtualPath, ref.SizeBytes, ref.ContentType)
+		}
+		parts = append(parts, b.String())
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// withArtifactGuidance inserts non-empty artifact guidance as a RoleSystem
+// message right after the leading system prompt / pinned context messages.
+func withArtifactGuidance(msgs []llm.Message, guidance string) []llm.Message {
+	if guidance == "" {
+		return msgs
+	}
+	insertAt := 0
+	for insertAt < len(msgs) && msgs[insertAt].Role == llm.RoleSystem {
+		insertAt++
+	}
+	out := make([]llm.Message, 0, len(msgs)+1)
+	out = append(out, msgs[:insertAt]...)
+	out = append(out, llm.Message{Role: llm.RoleSystem, Content: guidance})
+	out = append(out, msgs[insertAt:]...)
+	return out
+}
+
+// withArtifactReferenceEntries inserts one deterministic RoleSystem context
+// entry per resolved artifact reference record right after the leading system
+// messages, so adding a new artifact appends an entry instead of mutating the
+// static system-message prefix.
+func withArtifactReferenceEntries(msgs []llm.Message, refs []artifactReferenceRecordPayload) []llm.Message {
+	if len(refs) == 0 {
+		return msgs
+	}
+	insertAt := 0
+	for insertAt < len(msgs) && msgs[insertAt].Role == llm.RoleSystem {
+		insertAt++
+	}
+	out := make([]llm.Message, 0, len(msgs)+len(refs))
+	out = append(out, msgs[:insertAt]...)
+	for _, ref := range refs {
+		out = append(out, llm.Message{Role: llm.RoleSystem, Content: artifactReferenceEntryContent(ref)})
+	}
+	out = append(out, msgs[insertAt:]...)
+	return out
 }
 
 // hoistAssistantToolCalls moves an assistant message that carries tool
@@ -547,10 +894,22 @@ type toolCallEventPayload struct {
 // domain server's own IsError flag (dispatch.go's package doc comment,
 // "isError is not a whagent-net failure") -- never reinterpreted here.
 type toolResultEventPayload struct {
-	ToolCallID string `json:"tool_call_id"`
-	Name       string `json:"name"`
-	Content    string `json:"content"`
-	IsError    bool   `json:"is_error"`
+	ToolCallID string                        `json:"tool_call_id"`
+	Name       string                        `json:"name"`
+	Content    string                        `json:"content"`
+	IsError    bool                          `json:"is_error"`
+	Artifact   *tools.ToolResultArtifactRef  `json:"artifact,omitempty"`
+	Artifacts  []tools.ToolResultArtifactRef `json:"artifacts,omitempty"`
+	Subcalls   []RunPythonSubcall            `json:"subcalls,omitempty"`
+}
+
+// normalizeToolResultPayload folds a legacy singular `artifact` field into the
+// plural `artifacts` slice so downstream readers see one uniform list.
+func normalizeToolResultPayload(p *toolResultEventPayload) {
+	if p.Artifact != nil && len(p.Artifacts) == 0 {
+		p.Artifacts = []tools.ToolResultArtifactRef{*p.Artifact}
+	}
+	p.Artifact = nil
 }
 
 // marshalToolCallPayload converts an llm.ToolCall into the JSON payload
@@ -570,11 +929,16 @@ func marshalToolCallPayload(call llm.ToolCall) (json.RawMessage, error) {
 // marshalToolResultPayload converts a tools.Result into the JSON payload
 // DispatchTool commits for its tool_result transcript event.
 func marshalToolResultPayload(result tools.Result) (json.RawMessage, error) {
+	artifacts := result.Artifacts
+	if len(artifacts) == 0 && result.Artifact != nil {
+		artifacts = []tools.ToolResultArtifactRef{*result.Artifact}
+	}
 	raw, err := json.Marshal(toolResultEventPayload{
 		ToolCallID: result.ToolCallID,
 		Name:       result.Name,
 		Content:    result.Content,
 		IsError:    result.IsError,
+		Artifacts:  artifacts,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("marshal tool result payload: %w", err)

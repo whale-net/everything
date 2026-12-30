@@ -20,6 +20,7 @@
 #include "firmware/proto/config.pb.h"
 #include "firmware/config/config_applier.h"
 #include "firmware/config/config_store.h"
+#include "firmware/credentials/broker_config.h"
 #include "firmware/i2c/i2c_bus.h"
 #include "firmware/credentials/device_session.h"
 #include "firmware/mqtt/firmware_publisher.h"
@@ -42,6 +43,8 @@ firmware::FirmwarePublisher& GetPublisher();
 firmware::ConfigStore& GetConfigStore();
 firmware::ConfigApplier& GetConfigApplier();
 firmware::DeviceSession* GetDeviceSession();
+firmware::BrokerEndpoint ResolveMqttBroker(
+    const firmware::deviceapi::TokenResponse* token);
 
 
 static void CheckSensorNames(pw::span<firmware::ISensor* const> sensors) {
@@ -139,6 +142,8 @@ void loop() {
             bool renewal = GetNetwork().state() ==
                            firmware::NetworkManager::State::kReady;
             if (renewal) MQTTDisconnect();
+            firmware::BrokerEndpoint broker = ResolveMqttBroker(&t);
+            GetNetwork().UpdateMqttBroker(broker.host, broker.port, broker.tls);
             GetNetwork().UpdateMqttLogin(t.username, t.password, t.client_id);
             GetNetwork().Connect();
             g_ota.NoteTokenObtained();

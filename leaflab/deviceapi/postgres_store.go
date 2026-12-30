@@ -117,6 +117,9 @@ func (p *PostgresStore) enrolTx(ctx context.Context, req EnrolRequest, code *enr
 		}
 		return 0, err
 	}
+	if err := enrolment.RecordBoard(ctx, tx, code.ID, boardID); err != nil {
+		return 0, err
+	}
 	if !hasOwner {
 		if _, err := tx.Exec(ctx, `INSERT INTO board_owner_history (board_id, leaflab_user_id, valid_from) VALUES ($1, $2, $3)`,
 			boardID, code.IssuerUserID, now); err != nil {

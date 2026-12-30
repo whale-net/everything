@@ -100,6 +100,37 @@ bool GetString(const char* s, size_t len, const char* key, char* dst,
   return true;
 }
 
+// Reads a JSON boolean literal. Anything else leaves *out untouched.
+bool GetBool(const char* s, size_t len, const char* key, bool* out) {
+  Span v;
+  if (!FindKey(s, len, key, &v)) return false;
+  if (v.n == 4 && memcmp(v.p, "true", 4) == 0) {
+    *out = true;
+    return true;
+  }
+  if (v.n == 5 && memcmp(v.p, "false", 5) == 0) {
+    *out = false;
+    return true;
+  }
+  return false;
+}
+
+// Reads a non-negative JSON integer no greater than max.
+bool GetUint(const char* s, size_t len, const char* key, uint64_t max,
+             uint64_t* out) {
+  Span v;
+  if (!FindKey(s, len, key, &v)) return false;
+  if (v.n == 0 || v.n > 20) return false;
+  uint64_t n = 0;
+  for (size_t i = 0; i < v.n; ++i) {
+    if (v.p[i] < '0' || v.p[i] > '9') return false;
+    n = n * 10 + static_cast<uint64_t>(v.p[i] - '0');
+    if (n > max) return false;
+  }
+  *out = n;
+  return true;
+}
+
 }  // namespace
 
 size_t BuildEnrolBody(char* out, size_t cap, const char* device_id,
@@ -158,6 +189,22 @@ bool ParseTokenResponse(const char* json, size_t len, TokenResponse* out) {
       out->offer[offer.n] = '\0';
       out->has_offer = true;
     }
+  }
+  // Broker endpoint fields are optional; a missing or malformed one leaves
+  // the board on its NVS/compile-time fallback.
+  if (GetString(json, len, "mqtt_host", out->mqtt_host,
+                sizeof(out->mqtt_host))) {
+    out->has_mqtt_host = true;
+  }
+  uint64_t port = 0;
+  if (GetUint(json, len, "mqtt_port", 65535, &port) && port != 0) {
+    out->mqtt_port = static_cast<uint16_t>(port);
+    out->has_mqtt_port = true;
+  }
+  bool tls = false;
+  if (GetBool(json, len, "mqtt_tls", &tls)) {
+    out->mqtt_tls = tls;
+    out->has_mqtt_tls = true;
   }
   return true;
 }

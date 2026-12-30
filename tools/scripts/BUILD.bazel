@@ -74,6 +74,20 @@ py_test(
     deps = [":sync_plugins_lib"],
 )
 
+# Daily CI runtime regression checker (stdlib Python, run by .github/workflows/ci-runtime-check.yml)
+py_library(
+    name = "check_ci_runtime_lib",
+    srcs = ["check_ci_runtime.py"],
+    visibility = ["//visibility:private"],
+)
+
+py_test(
+    name = "test_check_ci_runtime",
+    size = "small",
+    srcs = ["test_check_ci_runtime.py"],
+    deps = [":check_ci_runtime_lib"],
+)
+
 sh_test(
     name = "test_download_release_tools",
     size = "medium",

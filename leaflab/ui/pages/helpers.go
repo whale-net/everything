@@ -95,6 +95,45 @@ func boardTabHref(boardID int64, tab BoardTab) templ.SafeURL {
 	return templ.URL(fmt.Sprintf("/boards/%d?tab=%s", boardID, tab))
 }
 
+// overviewHref is the overview tab's address, with or without hidden sensors.
+func overviewHref(boardID int64, showAll bool) templ.SafeURL {
+	if showAll {
+		return templ.URL(fmt.Sprintf("/boards/%d?sensors=all", boardID))
+	}
+	return boardTabHref(boardID, TabOverview)
+}
+
+// sensorActive treats an unreported state as active, so nothing hides by mistake.
+func sensorActive(s *leaflabapipb.SensorDetail) bool {
+	return s.GetState() != leaflabapipb.SensorState_SENSOR_STATE_INACTIVE &&
+		s.GetState() != leaflabapipb.SensorState_SENSOR_STATE_RETIRED
+}
+
+func sensorRetired(s *leaflabapipb.SensorDetail) bool {
+	return s.GetState() == leaflabapipb.SensorState_SENSOR_STATE_RETIRED
+}
+
+func sensorStateLabel(state leaflabapipb.SensorState) string {
+	if state == leaflabapipb.SensorState_SENSOR_STATE_RETIRED {
+		return "Retired"
+	}
+	return "Inactive"
+}
+
+func sensorStateVariant(state leaflabapipb.SensorState) htmxui.BadgeVariant {
+	if state == leaflabapipb.SensorState_SENSOR_STATE_RETIRED {
+		return htmxui.BadgeNeutral
+	}
+	return htmxui.BadgeWarning
+}
+
+func hiddenSensorsText(n int) string {
+	if n == 1 {
+		return "1 sensor hidden"
+	}
+	return fmt.Sprintf("%d sensors hidden", n)
+}
+
 // sensorSeries returns a sensor's series that have figures.
 func sensorSeries(resp *leaflabapipb.QueryReadingsResponse, sensorID int64) []*leaflabapipb.ReadingSeries {
 	var out []*leaflabapipb.ReadingSeries

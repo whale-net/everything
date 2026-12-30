@@ -120,8 +120,23 @@ def _event_time(event_ts: str | None) -> datetime.datetime | None:
         return None
 
 
+def _is_music_poll_channel(channel: str) -> bool:
+    try:
+        config = get_bot_config()
+        return channel in {
+            info.slack_channel.slack_id for info in config.music_poll_infos
+        }
+    except Exception:
+        logger.debug("failed checking music poll membership for %s", channel)
+        return False
+
+
 def _capture_reaction(event, name: str, apply) -> None:
-    """Shared gate for reaction events: message items in opted-in channels only."""
+    """Shared gate for reaction events: music-poll or Shitposter-opted-in channels.
+
+    Music-poll channels capture reactions without Shitposter opt-in and never
+    trigger Shitposter suggestion handlers (LB5).
+    """
     with tracer.start_as_current_span(name) as span:
         try:
             item = event.get("item") or {}
@@ -132,13 +147,20 @@ def _capture_reaction(event, name: str, apply) -> None:
                 logger.debug("ignoring reaction on non-message item: %s", item)
                 span.set_attribute("reaction.processed", False)
                 return
-            if not is_channel_opted_in(channel):
-                logger.debug("ignoring reaction in non-opted-in channel %s", channel)
+            opted_in = is_channel_opted_in(channel)
+            is_music = _is_music_poll_channel(channel)
+            if not opted_in and not is_music:
+                logger.debug(
+                    "ignoring reaction in non-opted-in non-music-poll channel %s",
+                    channel,
+                )
                 span.set_attribute("reaction.processed", False)
                 return
-            changed = apply(channel, item["ts"], event)
+            changed = apply(channel, item["ts"], event, opted_in)
             span.set_attribute("reaction.processed", True)
             span.set_attribute("reaction.changed", bool(changed))
+            span.set_attribute("reaction.music_poll_channel", is_music)
+            span.set_attribute("reaction.shitposter_opted_in", opted_in)
         except Exception as e:
             span.record_exception(e)
             span.set_status(trace.Status(trace.StatusCode.ERROR, str(e)))
@@ -147,7 +169,7 @@ def _capture_reaction(event, name: str, apply) -> None:
 
 @app.event("reaction_added")
 def handle_reaction_added(event):
-    def apply(channel, ts, event):
+    def apply(channel, ts, event, opted_in: bool):
         user = event.get("user")
         try:
             is_bot = user in get_bot_slack_user_slack_ids()
@@ -161,9 +183,10 @@ def handle_reaction_added(event):
             added_at=_event_time(event.get("event_ts")),
             is_bot=is_bot,
         )
-        on_suggestion_reaction_added(
-            channel, ts, user, is_bot, suggestion_backer_threshold()
-        )
+        if opted_in:
+            on_suggestion_reaction_added(
+                channel, ts, user, is_bot, suggestion_backer_threshold()
+            )
         return row
 
     _capture_reaction(event, "handle_reaction_added", apply)
@@ -171,7 +194,7 @@ def handle_reaction_added(event):
 
 @app.event("reaction_removed")
 def handle_reaction_removed(event):
-    def apply(channel, ts, event):
+    def apply(channel, ts, event, opted_in: bool):
         removed = remove_reaction(
             channel,
             ts,
@@ -179,7 +202,8 @@ def handle_reaction_removed(event):
             event.get("reaction"),
             removed_at=_event_time(event.get("event_ts")),
         )
-        on_suggestion_reaction_removed(channel, ts, event.get("user"))
+        if opted_in:
+            on_suggestion_reaction_removed(channel, ts, event.get("user"))
         return removed
 
     _capture_reaction(event, "handle_reaction_removed", apply)

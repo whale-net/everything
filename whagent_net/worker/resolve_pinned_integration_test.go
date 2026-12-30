@@ -34,7 +34,7 @@ func TestActivities_ResolveAgentDefinition_SupersededMidSession_ResolvesPinnedID
 
 	res, err := a.ResolveAgentDefinition(ctx, sess.SessionID)
 	require.NoError(t, err)
-	assert.Equal(t, pinned.ID, res.Definition.ID)
+	assert.Equal(t, pinned.ID, res.DefinitionID)
 	assert.Equal(t, "model-v1", res.Model)
 
 	// The agent is edited: the pinned row is closed and a new current row opens.
@@ -46,16 +46,19 @@ func TestActivities_ResolveAgentDefinition_SupersededMidSession_ResolvesPinnedID
 	// The next turn still runs the pinned (now superseded) definition.
 	res, err = a.ResolveAgentDefinition(ctx, sess.SessionID)
 	require.NoError(t, err)
-	assert.Equal(t, pinned.ID, res.Definition.ID, "a superseded pinned definition must still be what the session runs")
+	assert.Equal(t, pinned.ID, res.DefinitionID, "a superseded pinned definition must still be what the session runs")
 	assert.Equal(t, "model-v1", res.Model)
-	assert.Equal(t, 10, res.Definition.MaxTurns)
-	require.NotNil(t, res.Definition.ValidTo)
+	assert.Equal(t, 10, res.MaxTurns)
+	storedPinned, err := store.AgentDefinitions().GetByID(ctx, res.DefinitionID)
+	require.NoError(t, err)
+	require.NotNil(t, storedPinned)
+	require.NotNil(t, storedPinned.ValidTo)
 
 	// Re-assigning picks up the edit.
 	require.NoError(t, store.AgentDefinitions().AssignToSession(ctx, sess.SessionID, edited.ID))
 	res, err = a.ResolveAgentDefinition(ctx, sess.SessionID)
 	require.NoError(t, err)
-	assert.Equal(t, edited.ID, res.Definition.ID)
+	assert.Equal(t, edited.ID, res.DefinitionID)
 	assert.Equal(t, "model-v2", res.Model)
 }
 
@@ -90,13 +93,13 @@ func TestActivities_ResolveAgentDefinition_CostOverrideIsEffectiveCap(t *testing
 
 	res, err := a.ResolveAgentDefinition(ctx, overridden.SessionID)
 	require.NoError(t, err)
-	assert.Equal(t, 7.5, res.Definition.MaxCostUSD, "pinned override must be the effective cap")
+	assert.Equal(t, 7.5, res.MaxCostUSD, "pinned override must be the effective cap")
 
 	plain := newTestSessionRow(t, ctx, store)
 	require.NoError(t, store.AgentDefinitions().AssignToSession(ctx, plain.SessionID, def.ID))
 	res, err = a.ResolveAgentDefinition(ctx, plain.SessionID)
 	require.NoError(t, err)
-	assert.Equal(t, 3.0, res.Definition.MaxCostUSD, "no override falls back to the definition's cap")
+	assert.Equal(t, 3.0, res.MaxCostUSD, "no override falls back to the definition's cap")
 
 	stored, err := store.AgentDefinitions().GetByID(ctx, def.ID)
 	require.NoError(t, err)
@@ -124,13 +127,13 @@ func TestActivities_ResolveAgentDefinition_MaxTurnsOverrideIsEffectiveTurnCap(t 
 
 	res, err := a.ResolveAgentDefinition(ctx, overridden.SessionID)
 	require.NoError(t, err)
-	assert.Equal(t, 1, res.Definition.MaxTurns, "pinned override=1 must be the effective turn cap")
+	assert.Equal(t, 1, res.MaxTurns, "pinned override=1 must be the effective turn cap")
 
 	plain := newTestSessionRow(t, ctx, store)
 	require.NoError(t, store.AgentDefinitions().AssignToSession(ctx, plain.SessionID, def.ID))
 	res, err = a.ResolveAgentDefinition(ctx, plain.SessionID)
 	require.NoError(t, err)
-	assert.Equal(t, 10, res.Definition.MaxTurns, "no override falls back to the definition's max_turns")
+	assert.Equal(t, 10, res.MaxTurns, "no override falls back to the definition's max_turns")
 
 	unlimited := &session.AgentDefinition{AgentID: "turns-default", Model: strPtrW("model-d"), MaxTurns: 0}
 	require.NoError(t, store.AgentDefinitions().Upsert(ctx, unlimited))
@@ -138,12 +141,34 @@ func TestActivities_ResolveAgentDefinition_MaxTurnsOverrideIsEffectiveTurnCap(t 
 	require.NoError(t, store.AgentDefinitions().AssignToSession(ctx, defaulted.SessionID, unlimited.ID))
 	res, err = a.ResolveAgentDefinition(ctx, defaulted.SessionID)
 	require.NoError(t, err)
-	assert.Equal(t, session.DefaultMaxTurns, res.Definition.MaxTurns, "unset definition max_turns resolves to the platform default")
+	assert.Equal(t, session.DefaultMaxTurns, res.MaxTurns, "unset definition max_turns resolves to the platform default")
 
 	stored, err := store.AgentDefinitions().GetByID(ctx, def.ID)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	assert.Equal(t, 10, stored.MaxTurns, "the stored definition is never mutated by an override")
+}
+
+// A session pinned to a definition whose model was since retired still
+// resolves that model for its next turn.
+func TestActivities_ResolveAgentDefinition_RetiredModel_StillResolves(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newTestStore(t)
+	sess := newTestSessionRow(t, ctx, store)
+
+	md := &session.ModelDefinition{Name: "later-retired", Model: "model-r"}
+	require.NoError(t, store.ModelDefinitions().Create(ctx, md))
+	def := &session.AgentDefinition{AgentID: "retired-model-agent", ModelDefinitionID: &md.ID, MaxTurns: 4, MaxCostUSD: 1}
+	require.NoError(t, store.AgentDefinitions().Create(ctx, def))
+	require.NoError(t, store.AgentDefinitions().AssignToSession(ctx, sess.SessionID, def.ID))
+	_, err := store.AgentDefinitions().Retire(ctx, def.AgentID)
+	require.NoError(t, err)
+	_, err = store.ModelDefinitions().Retire(ctx, md.ID)
+	require.NoError(t, err)
+
+	res, err := (&Activities{Store: store}).ResolveAgentDefinition(ctx, sess.SessionID)
+	require.NoError(t, err)
+	assert.Equal(t, "model-r", res.Model)
 }
 
 func strPtrW(s string) *string { return &s }

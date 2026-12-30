@@ -1,0 +1,335 @@
+package pages
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	firmwarepb "github.com/whale-net/everything/firmware/proto"
+	configpb "github.com/whale-net/everything/firmware/proto/config"
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/libs/go/htmxui"
+)
+
+// WiringChoice is what a wiring picker shows. MuxAddress 0 is the direct bus.
+type WiringChoice struct {
+	Address    uint32
+	MuxAddress uint32
+	MuxChannel uint32
+}
+
+// ChipFormState is the outcome of the last submit of an add or rewire form.
+type ChipFormState struct {
+	// Err is the refusal's reason.
+	Err string
+	// Retire lists the sensors the change would retire, awaiting consent.
+	Retire []*leaflabapipb.SensorToRetire
+	// Sent is true once a change was accepted.
+	Sent bool
+}
+
+// AddChipForm is the add-chip card. ChipType and Names are what was entered.
+type AddChipForm struct {
+	BoardID   int64
+	ChipTypes []*leaflabapipb.ChipTypeInfo
+	LoadErr   error
+	ChipType  configpb.ChipType
+	Wiring    WiringChoice
+	Names     map[firmwarepb.SensorType]string
+	State     ChipFormState
+}
+
+// RewireChipForm is one chip on the board with the sensors that move with it.
+type RewireChipForm struct {
+	BoardID int64
+	// SensorID identifies the chip to the API.
+	SensorID    int64
+	ChipType    configpb.ChipType
+	SensorNames []string
+	Addresses   []*leaflabapipb.ChipAddress
+	Current     WiringChoice
+	Selected    WiringChoice
+	State       ChipFormState
+}
+
+// RewireChipForms groups a board's sensors into chips by type, address and mux
+// position. Sensors whose wiring is unknown cannot be moved and are left out.
+func RewireChipForms(boardID int64, sensors []*leaflabapipb.SensorDetail, chipTypes []*leaflabapipb.ChipTypeInfo) []RewireChipForm {
+	var out []RewireChipForm
+	index := map[string]int{}
+	reporting := map[int]bool{}
+	for _, s := range sensors {
+		if s.GetChipType() == configpb.ChipType_CHIP_TYPE_UNKNOWN || s.I2CAddress == nil || sensorRetired(s) {
+			continue
+		}
+		current := WiringChoice{Address: s.GetI2CAddress()}
+		if path := s.GetMuxPath(); len(path) > 0 {
+			current.MuxAddress, current.MuxChannel = path[0].GetMuxAddress(), path[0].GetMuxChannel()
+		}
+		key := fmt.Sprintf("%d/%d/%s", s.GetChipType(), current.Address, formatMuxPath(s.GetMuxPath()))
+		i, ok := index[key]
+		if !ok {
+			i = len(out)
+			index[key] = i
+			out = append(out, RewireChipForm{
+				BoardID: boardID, SensorID: s.GetSensorId(), ChipType: s.GetChipType(),
+				Addresses: chipAddresses(chipTypes, s.GetChipType()), Current: current, Selected: current,
+			})
+		}
+		out[i].SensorNames = append(out[i].SensorNames, s.GetSensorName())
+		// A delivering sensor is certainly part of the board's configuration.
+		if !reporting[i] && s.GetReportingState() == leaflabapipb.ReportingState_REPORTING_STATE_REPORTING {
+			out[i].SensorID, reporting[i] = s.GetSensorId(), true
+		}
+	}
+	return out
+}
+
+func chipAddresses(chipTypes []*leaflabapipb.ChipTypeInfo, t configpb.ChipType) []*leaflabapipb.ChipAddress {
+	for _, c := range chipTypes {
+		if c.GetChipType() == t {
+			return c.GetAddresses()
+		}
+	}
+	return nil
+}
+
+// selectedChip is the entered chip type, or the first addable one.
+func (f AddChipForm) selectedChip() configpb.ChipType {
+	for _, c := range f.ChipTypes {
+		if c.GetChipType() == f.ChipType {
+			return f.ChipType
+		}
+	}
+	if len(f.ChipTypes) > 0 {
+		return f.ChipTypes[0].GetChipType()
+	}
+	return configpb.ChipType_CHIP_TYPE_UNKNOWN
+}
+
+// selectedAddress is the entered address for the chip, or its default.
+func selectedAddress(addresses []*leaflabapipb.ChipAddress, entered uint32) uint32 {
+	var def uint32
+	for _, a := range addresses {
+		if a.GetI2CAddress() == entered {
+			return entered
+		}
+		if a.GetIsDefault() || def == 0 {
+			def = a.GetI2CAddress()
+		}
+	}
+	return def
+}
+
+func addressLabel(a *leaflabapipb.ChipAddress) string {
+	label := formatI2CAddress(a.GetI2CAddress())
+	var notes []string
+	if a.GetAddrConfig() != "" {
+		notes = append(notes, a.GetAddrConfig())
+	}
+	if a.GetIsDefault() {
+		notes = append(notes, "default")
+	}
+	if len(notes) > 0 {
+		label += " (" + strings.Join(notes, ", ") + ")"
+	}
+	return label
+}
+
+// muxAddresses are the addresses a TCA9548A mux can be strapped to, plus
+// current when a board already uses another.
+func muxAddresses(current uint32) []uint32 {
+	out := []uint32{0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77}
+	if current != 0 && !slices.Contains(out, current) {
+		out = append(out, current)
+	}
+	return out
+}
+
+templ addressSelect(name string, addresses []*leaflabapipb.ChipAddress, selected uint32) {
+	<label class="flex flex-col gap-1 text-sm">
+		<span>I2C address</span>
+		<select name={ name } class="select select-bordered font-mono">
+			for _, a := range addresses {
+				<option value={ fmt.Sprint(a.GetI2CAddress()) } selected?={ a.GetI2CAddress() == selected }>{ addressLabel(a) }</option>
+			}
+		</select>
+	</label>
+}
+
+templ muxPicker(w WiringChoice) {
+	<div class="flex flex-wrap gap-3">
+		<label class="flex flex-col gap-1 text-sm">
+			<span>Connection</span>
+			<select name="mux_address" class="select select-bordered">
+				<option value="" selected?={ w.MuxAddress == 0 }>Direct to the board</option>
+				for _, a := range muxAddresses(w.MuxAddress) {
+					<option value={ fmt.Sprint(a) } selected?={ w.MuxAddress == a }>{ "Behind mux " + formatI2CAddress(a) }</option>
+				}
+			</select>
+		</label>
+		<label class="flex flex-col gap-1 text-sm">
+			<span>Mux channel (ignored when direct)</span>
+			<select name="mux_channel" class="select select-bordered">
+				for ch := range uint32(8) {
+					<option value={ fmt.Sprint(ch) } selected?={ w.MuxChannel == ch }>{ fmt.Sprint(ch) }</option>
+				}
+			</select>
+		</label>
+	</div>
+}
+
+// retireConsent is the one confirmation a change needing quiet sensors takes.
+// The ids count only when its own button submits the form.
+templ retireConsent(retire []*leaflabapipb.SensorToRetire, label string) {
+	<div x-data="{ open: true }" x-show="open" role="alert" class="alert alert-warning flex flex-col items-start gap-2">
+		<span>This change retires these sensors, which are delivering no readings. Their history is kept.</span>
+		<ul class="list-disc pl-5">
+			for _, s := range retire {
+				<li>
+					{ s.GetName() }
+					<input type="hidden" name="retire_sensor_ids" value={ fmt.Sprint(s.GetSensorId()) }/>
+				</li>
+			}
+		</ul>
+		<div class="flex gap-2">
+			<button type="submit" name="confirm_retire" value="1" class="btn btn-primary">{ label }</button>
+			<button type="button" class="btn btn-ghost" x-on:click="open = false">Cancel</button>
+		</div>
+	</div>
+}
+
+templ chipFormOutcome(boardID int64, state ChipFormState) {
+	if state.Err != "" {
+		<div role="alert" class="alert alert-error text-sm">
+			<span>{ state.Err }</span>
+		</div>
+	}
+	if state.Sent {
+		<div role="status" class="alert alert-success text-sm">
+			<span>Change sent to the board. <a href={ boardTabHref(boardID, TabOverview) } class="link">Track it on Overview</a></span>
+		</div>
+	}
+}
+
+// AddChipCard is the owner's add-chip form and its "#add-chip" swap target.
+templ AddChipCard(f AddChipForm) {
+	{{ chip := f.selectedChip() }}
+	<div id="add-chip" class="card bg-base-100 border border-base-300 shadow-sm mt-4">
+		<div class="card-body">
+			<h2 class="card-title text-base">Add a sensor chip</h2>
+			if f.LoadErr != nil {
+				<div role="alert" class="alert alert-error text-sm">
+					<span>Could not load the chip types. Reload the page to try again.</span>
+				</div>
+			} else if len(f.ChipTypes) == 0 {
+				<p class="text-sm text-base-content/70">No chip types can be added yet.</p>
+			} else {
+				<form
+					hx-post={ fmt.Sprintf("/boards/%d/chips", f.BoardID) }
+					hx-target="#add-chip"
+					hx-swap="outerHTML"
+					x-data={ fmt.Sprintf("{ chip: '%d' }", chip) }
+					class="flex max-w-2xl flex-col gap-3"
+				>
+					@chipFormOutcome(f.BoardID, f.State)
+					<label class="flex flex-col gap-1 text-sm">
+						<span>Chip type</span>
+						<select name="chip_type" x-model="chip" class="select select-bordered">
+							for _, c := range f.ChipTypes {
+								<option value={ fmt.Sprintf("%d", c.GetChipType()) } selected?={ c.GetChipType() == chip }>{ c.GetName() }</option>
+							}
+						</select>
+					</label>
+					for _, c := range f.ChipTypes {
+						<div
+							x-show={ fmt.Sprintf("chip === '%d'", c.GetChipType()) }
+							if c.GetChipType() != chip {
+								style="display: none"
+							}
+							class="flex flex-col gap-3"
+						>
+							@addressSelect(fmt.Sprintf("i2c_address_%d", c.GetChipType()), c.GetAddresses(), selectedAddress(c.GetAddresses(), f.Wiring.Address))
+							for _, m := range c.GetMeasurements() {
+								<label class="flex flex-col gap-1 text-sm">
+									<span>{ "Name for " + m.GetName() }</span>
+									<input
+										type="text"
+										name={ fmt.Sprintf("name_%d_%d", c.GetChipType(), m.GetSensorType()) }
+										if c.GetChipType() == chip {
+											value={ f.Names[m.GetSensorType()] }
+										}
+										class="input input-bordered"
+									/>
+								</label>
+							}
+						</div>
+					}
+					<p class="text-sm text-base-content/70">Leave a name empty if the chip already has a sensor for it.</p>
+					@muxPicker(f.Wiring)
+					<div>
+						<button type="submit" class="btn btn-primary">Add chip</button>
+					</div>
+					// After the main button, so Enter never submits the consent.
+					if len(f.State.Retire) > 0 {
+						@retireConsent(f.State.Retire, "Retire and add chip")
+					}
+				</form>
+			}
+		</div>
+	</div>
+}
+
+// RewireChipsCard lists the board's chips, each with its own move form.
+templ RewireChipsCard(chips []RewireChipForm) {
+	if len(chips) > 0 {
+		<div class="card bg-base-100 border border-base-300 shadow-sm mt-4">
+			<div class="card-body">
+				<h2 class="card-title text-base">Rewire a chip</h2>
+				for _, c := range chips {
+					@RewireChip(c)
+				}
+			</div>
+		</div>
+	}
+}
+
+// RewireChip is one chip's move form and its swap target.
+templ RewireChip(f RewireChipForm) {
+	{{ id := fmt.Sprintf("rewire-chip-%d", f.SensorID) }}
+	<details id={ id } class="border-b border-base-300 pb-2 last:border-b-0" open?={ f.State.Err != "" || f.State.Sent || len(f.State.Retire) > 0 }>
+		<summary class="cursor-pointer py-2">
+			<span class="font-medium">{ chipTypeName(f.ChipType) + ": " + strings.Join(f.SensorNames, ", ") }</span>
+			@htmxui.Badge(formatI2CAddress(f.Current.Address), htmxui.BadgeNeutral, htmxui.BadgeSizeSM, true, nil)
+			<span class="text-sm text-base-content/70">{ formatWiringPosition(f.Current) }</span>
+		</summary>
+		<form
+			hx-post={ fmt.Sprintf("/sensors/%d/rewire", f.SensorID) }
+			hx-target={ "#" + id }
+			hx-swap="outerHTML"
+			class="flex max-w-2xl flex-col gap-3"
+		>
+			@chipFormOutcome(f.BoardID, f.State)
+			<input type="hidden" name="board_id" value={ fmt.Sprint(f.BoardID) }/>
+			if len(f.Addresses) == 0 {
+				<input type="hidden" name="i2c_address" value={ fmt.Sprint(f.Current.Address) }/>
+			} else {
+				@addressSelect("i2c_address", f.Addresses, f.Selected.Address)
+			}
+			@muxPicker(f.Selected)
+			<div>
+				<button type="submit" class="btn">Move chip</button>
+			</div>
+			if len(f.State.Retire) > 0 {
+				@retireConsent(f.State.Retire, "Retire and move chip")
+			}
+		</form>
+	</details>
+}
+
+func formatWiringPosition(w WiringChoice) string {
+	if w.MuxAddress == 0 {
+		return formatMuxPath(nil)
+	}
+	return formatMuxPath([]*configpb.MuxHop{{MuxAddress: w.MuxAddress, MuxChannel: w.MuxChannel}})
+}

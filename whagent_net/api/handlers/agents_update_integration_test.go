@@ -198,3 +198,74 @@ func TestUpdateAgent_WebSearch_SetThenReset(t *testing.T) {
 	assert.True(t, last.GetWebSearch())
 	assert.Equal(t, int32(5), last.GetWebSearchMaxSearches())
 }
+
+func TestAgentCodeExecutionAndOffloadMode_RoundTrip(t *testing.T) {
+	srv, _, _ := newAgentsServer(t, testAdminRole)
+	admin := lifecycleAdmin()
+	read := func() *pb.GetAgentResponse {
+		got, err := srv.GetAgent(admin, &pb.GetAgentRequest{AgentId: "cx", IncludeHistory: true})
+		require.NoError(t, err)
+		return got
+	}
+	check := func(d *pb.AgentDefinition, exec bool, mode string) {
+		t.Helper()
+		assert.Equal(t, exec, d.GetCodeExecution())
+		assert.Equal(t, mode, d.GetToolResultOffloadMode())
+	}
+
+	create := lifecycleCreateReq("cx")
+	off := "off"
+	create.ToolResultOffloadMode = &off
+	created, err := srv.CreateAgent(admin, create)
+	require.NoError(t, err)
+	// Omitting code_execution on create defaults to true.
+	check(created.GetCurrent(), true, "off")
+	check(read().GetCurrent(), true, "off")
+	list, err := srv.ListAgents(admin, &pb.ListAgentsRequest{})
+	require.NoError(t, err)
+	require.Len(t, list.GetAgents(), 1)
+	check(list.GetAgents()[0], true, "off")
+
+	// Omitting both keeps the stored values.
+	updated, err := srv.UpdateAgent(admin, validUpdate("cx"))
+	require.NoError(t, err)
+	check(updated.GetCurrent(), true, "off")
+	check(read().GetCurrent(), true, "off")
+
+	// Each is kept independently of the other being set.
+	req := validUpdate("cx")
+	no := false
+	req.CodeExecution = &no
+	updated, err = srv.UpdateAgent(admin, req)
+	require.NoError(t, err)
+	check(updated.GetCurrent(), false, "off")
+	req = validUpdate("cx")
+	threshold := "threshold"
+	req.ToolResultOffloadMode = &threshold
+	updated, err = srv.UpdateAgent(admin, req)
+	require.NoError(t, err)
+	check(updated.GetCurrent(), false, "threshold")
+
+	hist := read().GetHistory()
+	require.Len(t, hist, 4)
+	check(hist[0], true, "off")
+	check(hist[1], true, "off")
+	check(hist[2], false, "off")
+	check(hist[3], false, "threshold")
+
+	for _, bad := range []string{"", "sometimes"} {
+		req := validUpdate("cx")
+		req.ToolResultOffloadMode = &bad
+		_, err := srv.UpdateAgent(admin, req)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err), "%q: %v", bad, err)
+		c := lifecycleCreateReq("never")
+		c.ToolResultOffloadMode = &bad
+		_, err = srv.CreateAgent(admin, c)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err), "%q: %v", bad, err)
+	}
+	assert.Len(t, read().GetHistory(), 4)
+
+	plain, err := srv.CreateAgent(admin, lifecycleCreateReq("plain"))
+	require.NoError(t, err)
+	check(plain.GetCurrent(), true, "threshold")
+}

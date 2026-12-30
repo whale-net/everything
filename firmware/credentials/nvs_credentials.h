@@ -22,6 +22,7 @@
 // NVS partition at 0x9000 — independent of the application binary at 0x10000.
 
 #include "firmware/credentials/credentials.h"
+#include "firmware/credentials/firmware_defaults.h"
 #include "pw_status/status.h"
 
 namespace firmware {
@@ -39,9 +40,19 @@ class NVSCredentials final : public ICredentials {
   uint16_t    mqtt_port()     const override { return mqtt_port_; }
   const char* mqtt_user()     const override { return mqtt_user_; }
   const char* mqtt_pass()     const override { return mqtt_pass_; }
-  // Device-api host (key "api_host"); "" = self-enrolment disabled.
-  const char* api_host()      const { return api_host_; }
+  // Device-api host (key "api_host"); an absent key falls back to the
+  // compile-time default so self-enrolment stays enabled.
+  const char* api_host()      const {
+    return api_host_[0] != '\0' ? api_host_ : firmware::defaults::kApiHost;
+  }
   bool        mqtt_tls()      const override { return mqtt_tls_; }
+
+  // True when the key was explicitly provisioned, so an explicit value is
+  // distinguishable from the fallback it resolves to.
+  bool has_mqtt_host() const { return has_mqtt_host_; }
+  bool has_mqtt_port() const { return has_mqtt_port_; }
+  bool has_mqtt_tls()  const { return has_mqtt_tls_; }
+  bool has_api_host()  const { return has_api_host_; }
 
  private:
   char     ssid_[64]      = {};
@@ -52,6 +63,10 @@ class NVSCredentials final : public ICredentials {
   char     mqtt_pass_[64] = {};
   char     api_host_[96]  = {};
   bool     mqtt_tls_      = false;
+  bool     has_mqtt_host_ = false;
+  bool     has_mqtt_port_ = false;
+  bool     has_mqtt_tls_  = false;
+  bool     has_api_host_  = false;
 };
 
 }  // namespace firmware

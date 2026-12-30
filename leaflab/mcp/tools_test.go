@@ -16,6 +16,8 @@ import (
 )
 
 type fakeLeafLabClient struct {
+	LeafLabMCPClient
+
 	regionResp   *leaflabapipb.GetRegionTreeResponse
 	regionErr    error
 	lastRegion   *leaflabapipb.GetRegionTreeRequest
@@ -154,7 +156,11 @@ func TestHandleFindSensors(t *testing.T) {
 					Unit:                "C",
 					CurrentLocationPath: "Home/Greenhouse",
 					RegionId:            &regionID,
+					State:               leaflabapipb.SensorState_SENSOR_STATE_ACTIVE,
+					LastHeard:           timestamppb.New(time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)),
 				},
+				{SensorId: 11, State: leaflabapipb.SensorState_SENSOR_STATE_INACTIVE},
+				{SensorId: 12, State: leaflabapipb.SensorState_SENSOR_STATE_RETIRED},
 			},
 		},
 	}
@@ -166,7 +172,13 @@ func TestHandleFindSensors(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, client.lastSensors.RegionId)
 	assert.Equal(t, int64(2), *client.lastSensors.RegionId)
-	require.Len(t, out.Sensors, 1)
+	require.Len(t, out.Sensors, 3)
+	for i, state := range []string{"active", "inactive", "retired"} {
+		assert.Equal(t, int64(10+i), out.Sensors[i].SensorID)
+		assert.Equal(t, state, out.Sensors[i].State)
+	}
+	assert.Equal(t, "2026-05-01T12:00:00Z", out.Sensors[0].LastHeardAt)
+	assert.Empty(t, out.Sensors[1].LastHeardAt)
 	assert.Equal(t, "Home/Greenhouse", out.Sensors[0].CurrentLocationPath)
 	assert.Equal(t, "C", out.Sensors[0].Unit)
 }

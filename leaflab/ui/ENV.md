@@ -14,9 +14,10 @@
 | `OIDC_REDIRECT_URI` | `http://localhost:8000/auth/callback` | Must exactly match a Valid Redirect URI registered on this UI's OIDC client: `<host>/auth/callback`. |
 | `PG_DATABASE_URL` | `""` | PostgreSQL connection string, e.g. `postgres://user:pass@host:5432/leaflab?sslmode=disable`. **Always required** (NFR3) — leaflab-ui hard-fails at startup without it, naming DB-backed sessions as the reason; it never falls back to cookie-only sessions the way `manmanv2/ui` does. Backs both `libs/go/htmxauth`'s session store (`ui_sessions` table, migration 014) and the `leaflab_user` upsert (FR2, migration 013). |
 | `LEAFLAB_API_URL` | `leaflab-api:50051` | `leaflab-api`'s gRPC address. |
+| `RABBITMQ_URL` | `""` | Optional AMQP URL (same broker and vhost as `leaflab-processor`) for board events, which push sensor-change updates to open board pages. See "Board events" below. |
 | `GRPC_AUTH_MODE` | `none` | `none` or `oidc` — see `libs/go/grpcauth`. Controls whether the signed-in user's access token is attached to outgoing `leaflab-api` calls. |
 | `GRPC_OIDC_CLIENT_ID` | `GRANT_OIDC_CLIENT_ID` | Optional expected OIDC audience (`aud`) when verifying the read-only grant-client JWT exchanged for `GET /api/v1/export`. |
-| `GRANT_OIDC_CLIENT_ID` | `""` | Optional dedicated Keycloak client ID for the agent offline-grant consent flow (`libs/go/grpcauth/grantflow`). Falls back to `GRANT_CLIENT_ID`. |
+| `GRANT_OIDC_CLIENT_ID` | `""` | Keycloak login client for agent and export grants (`libs/go/grpcauth/grantflow`). Must differ from `OIDC_CLIENT_ID` and stay out of `GRPC_WRITE_CLIENT_IDS`. Falls back to `GRANT_CLIENT_ID`. See "Dedicated grant client" below. |
 | `GRANT_OIDC_CLIENT_SECRET` | `""` | Client secret for `GRANT_OIDC_CLIENT_ID`. Falls back to `GRANT_CLIENT_SECRET`. |
 | `GRANT_REDIRECT_URI` | `""` | Allow-listed redirect URI for the grant consent callback (e.g. `https://<host>/agents/consent/callback`). |
 | `GRANT_ENCRYPTION_KEY` | `""` | Secret used to derive the encryption key for stored delegated grants. Required when any `GRANT_*` variable is set. |
@@ -25,13 +26,32 @@
 
 ## Dedicated grant client (`grantflow`)
 
-When any of the `GRANT_*` variables above are set, `leaflab-ui` initializes
-`libs/go/grpcauth/grantflow.Consent` using `OIDC_ISSUER` and registers the
-callback path extracted from `GRANT_REDIRECT_URI` (defaulting to
-`/agents/consent/callback`). When none are set, the UI runs normally without
-initializing `grantflow` (only the `/agents` credential list/revoke page is
-active). Enabling `grantflow` requires the `grpcauth_delegated_grant` table
-to exist in Postgres.
+When `GRANT_OIDC_CLIENT_ID` is set and differs from `OIDC_CLIENT_ID`,
+`leaflab-ui` initializes `libs/go/grpcauth/grantflow.Consent` using
+`OIDC_ISSUER` and registers the callback path extracted from
+`GRANT_REDIRECT_URI` (defaulting to `/agents/consent/callback`). Enabling
+`grantflow` requires the `grpcauth_delegated_grant` table to exist in Postgres.
+
+Otherwise the grant client counts as unconfigured and the UI's client is never
+used in its place. Under `AUTH_MODE=oidc` this disables agent and export
+access: `/authorize`, `/token` and `/register` answer `503`, `GET
+/api/v1/export` answers `503`, and `/agents` and `/notebooks` say so.
+
+## Board events
+
+The board page's overview and edit views hold an SSE stream
+(`GET /boards/{board_id}/events`). The UI consumes the `leaflab-events` topic
+exchange through its own auto-delete, server-named queue and re-renders the
+page's status region on each event and every 8 s. With `RABBITMQ_URL` unset, or
+the broker unreachable or refusing access, pages still work and update on the
+8 s heartbeat alone; connection failures are logged and retried.
+
+The broker user needs, on that vhost: **configure** on `leaflab-events` and
+`amq\.gen.*`, **write** on `amq\.gen.*`, **read** on `leaflab-events` and
+`amq\.gen.*`. `amqps://` URLs honour the `RABBITMQ_SSL_VERIFY`,
+`RABBITMQ_CA_CERT_PATH` and `RABBITMQ_TLS_SERVER_NAME` variables (see
+`../processor/ENV.md`). A proxy in front of the UI must not buffer
+`text/event-stream` responses.
 
 ## Two OIDC clients
 

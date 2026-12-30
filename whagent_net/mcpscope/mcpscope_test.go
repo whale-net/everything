@@ -76,7 +76,7 @@ func (f *fakeAgentDefinitionStore) CurrentAssignment(ctx context.Context, sessio
 	return f.currentAssignmentFunc(ctx, sessionID)
 }
 
-func (f *fakeAgentDefinitionStore) Supersede(ctx context.Context, agentID string, newDef *session.AgentDefinition) (*session.AgentDefinition, error) {
+func (f *fakeAgentDefinitionStore) Supersede(ctx context.Context, agentID string, newDef *session.AgentDefinition, _ ...session.SupersedeOption) (*session.AgentDefinition, error) {
 	panic("fakeAgentDefinitionStore: Supersede not supported")
 }
 
@@ -278,4 +278,16 @@ func (f *fakeAgentDefinitionStore) ListCurrent(context.Context) ([]*session.Agen
 
 func (f *fakeAgentDefinitionStore) History(context.Context, string) ([]*session.AgentDefinition, error) {
 	panic("fakeAgentDefinitionStore: History not used by mcpscope")
+}
+
+func (f *fakeAgentDefinitionStore) Create(context.Context, *session.AgentDefinition) error {
+	panic("fakeAgentDefinitionStore: Create not used by mcpscope")
+}
+
+func (f *fakeAgentDefinitionStore) Retire(context.Context, string) (*session.AgentDefinition, error) {
+	panic("fakeAgentDefinitionStore: Retire not used by mcpscope")
+}
+
+func (f *fakeAgentDefinitionStore) ListRetired(context.Context) ([]*session.AgentDefinition, error) {
+	panic("fakeAgentDefinitionStore: ListRetired not used by mcpscope")
 }

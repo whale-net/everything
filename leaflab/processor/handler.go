@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	firmwarepb "github.com/whale-net/everything/firmware/proto"
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	"github.com/whale-net/everything/leaflab/configcompose"
 	"github.com/whale-net/everything/leaflab/desiredstate"
+	"github.com/whale-net/everything/leaflab/sensorchange"
 	"github.com/whale-net/everything/libs/go/rmq"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -20,11 +22,10 @@ import (
 type SensorRepository interface {
 	UpsertBoard(ctx context.Context, deviceID string) (int64, error)
 	UpsertSensorType(ctx context.Context, name, unit string) (int64, error)
-	// UpsertSensor upserts a sensor row and returns its sensor_id. It never
-	// writes or returns placement: readings resolve region_id from the
-	// sensor row itself at insert time (see InsertReading), so the manifest
-	// path has no region data to carry.
-	UpsertSensor(ctx context.Context, boardID, sensorTypeID int64, name, unit string, hw *HardwareAddress) (int64, error)
+	// UpsertSensors writes one board report's sensors, returning one result per
+	// entry. It never writes or returns placement: readings resolve region_id
+	// from the sensor row itself at insert time (see InsertReading).
+	UpsertSensors(ctx context.Context, boardID int64, sensors []ReportedSensor) ([]SensorUpsert, error)
 	UpsertSensorLabel(ctx context.Context, sensorID int64, name string) error
 	UpsertSensorHWHistory(ctx context.Context, sensorID int64, hw *HardwareAddress) error
 	GetSensor(ctx context.Context, deviceID, sensorName string) (SensorInfo, bool, error)
@@ -74,10 +75,18 @@ type SensorRepository interface {
 	StaleRejections(ctx context.Context, boardID, rejected int64, window time.Duration) (count int, newest bool, err error)
 	InsertReissuedConfig(ctx context.Context, boardID, rejected, floor int64, configJSON []byte) (version int64, err error)
 
+	// ListBoardsAwaitingAnswer backs the periodic resend (resend.go).
+	ListBoardsAwaitingAnswer(ctx context.Context, onlineWindow time.Duration) ([]PendingBoard, error)
+
 	ListOpenChanges(ctx context.Context, boardID int64) ([]configcompose.DesiredChange, error)
 	ListHoldStates(ctx context.Context, boardID int64) (map[int64]configcompose.HoldState, error)
 	GetLatestSentConfig(ctx context.Context, boardID int64) (*SentConfig, error)
 	MarkChangesReflected(ctx context.Context, boardID, version int64, accepted bool) error
+
+	// MarkChangesReported and MarkFirstReading advance submitted sensor changes
+	// (change_status.go).
+	MarkChangesReported(ctx context.Context, boardID int64, reported []ReportedWiring, at time.Time) (bool, error)
+	MarkFirstReading(ctx context.Context, sensorID int64, at time.Time) (bool, error)
 
 	// InsertFirmwareReport appends a board_firmware_report row.
 	InsertFirmwareReport(ctx context.Context, boardID int64, r FirmwareReportRow) error
@@ -112,10 +121,17 @@ type MessageHandler struct {
 	// sharedUsername is the broker user legacy boards share; any other
 	// reported username is a board's own login.
 	sharedUsername string
+	// events receives BoardEvents; nil publishes none.
+	events correctivePublisher
+
+	seenMu  sync.Mutex
+	reports map[int64]string // board_id -> last report
+	read    map[int64]bool   // sensor_id -> read since it was last reported anew
 }
 
 func NewMessageHandler(logger *slog.Logger, repo SensorRepository, cache *SensorCache, publisher correctivePublisher) *MessageHandler {
-	return &MessageHandler{logger: logger, repo: repo, cache: cache, publisher: publisher, sharedUsername: "rabbit"}
+	return &MessageHandler{logger: logger, repo: repo, cache: cache, publisher: publisher, sharedUsername: "rabbit",
+		reports: map[int64]string{}, read: map[int64]bool{}}
 }
 
 // Handle processes one board message. A returned error names the board and is
@@ -193,12 +209,12 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 
 	// Reported to the consumer, which logs it; see preferRetryable.
 	var failed error
+	var descriptors []*firmwarepb.SensorDescriptor
+	var reported []ReportedSensor
 	for _, sd := range manifest.Sensors {
-		typeName := sensorTypeName(sd.Type)
-
-		sensorTypeID, err := h.repo.UpsertSensorType(ctx, typeName, sd.Unit)
+		sensorTypeID, err := h.repo.UpsertSensorType(ctx, sensorTypeName(sd.Type), sd.Unit)
 		if err != nil {
-			h.logger.Debug("failed to upsert sensor_type", "device_id", deviceID, "name", typeName, "err", err)
+			h.logger.Debug("failed to upsert sensor_type", "device_id", deviceID, "name", sensorTypeName(sd.Type), "err", err)
 			failed = preferRetryable(failed, fmt.Errorf("sensor %q: %w", sd.Name, err))
 			continue
 		}
@@ -212,11 +228,24 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 				hw.MuxPath = []MuxHop{{MuxAddress: sd.MuxAddress, MuxChannel: sd.MuxChannel}}
 			}
 		}
+		descriptors = append(descriptors, sd)
+		reported = append(reported, ReportedSensor{
+			SensorTypeID: sensorTypeID, Name: sd.Name, Unit: sd.Unit, ChipModel: sd.ChipModel, HW: hw,
+		})
+	}
 
-		sensorID, err := h.repo.UpsertSensor(ctx, boardID, sensorTypeID, sd.Name, sd.Unit, hw)
-		if err != nil {
-			h.logger.Debug("failed to upsert sensor", "device_id", deviceID, "name", sd.Name, "err", err)
-			failed = preferRetryable(failed, fmt.Errorf("sensor %q: %w", sd.Name, err))
+	results, err := h.repo.UpsertSensors(ctx, boardID, reported)
+	if err != nil {
+		return preferRetryable(failed, err)
+	}
+
+	var wirings []ReportedWiring
+	for i, res := range results {
+		sd, hw, sensorID := descriptors[i], reported[i].HW, res.SensorID
+		typeName := sensorTypeName(sd.Type)
+		if res.Err != nil {
+			h.logger.Debug("failed to upsert sensor", "device_id", deviceID, "name", sd.Name, "err", res.Err)
+			failed = preferRetryable(failed, fmt.Errorf("sensor %q: %w", sd.Name, res.Err))
 			continue
 		}
 
@@ -258,7 +287,10 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 			}
 		}
 
-		h.cache.Set(deviceID, sd.Name, SensorInfo{SensorID: sensorID})
+		wirings = append(wirings, ReportedWiring{
+			SensorID: sensorID, Name: sd.Name, TypeName: typeName, ChipModel: sd.ChipModel, HW: hw,
+		})
+		h.cache.Set(deviceID, sd.Name, SensorInfo{SensorID: sensorID, BoardID: boardID})
 		h.logger.Info("sensor registered",
 			"device_id", deviceID,
 			"sensor", sd.Name,
@@ -272,6 +304,17 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 		)
 	}
 
+	advanced, err := h.repo.MarkChangesReported(ctx, boardID, wirings, time.Now())
+	if err != nil {
+		failed = preferRetryable(failed, err)
+	}
+	if h.noteReport(boardID, wirings) {
+		h.publishBoardEvent(ctx, boardID, sensorchange.EventSensorReport)
+	}
+	if advanced {
+		h.publishBoardEvent(ctx, boardID, sensorchange.EventChangeStatus)
+	}
+
 	return failed
 }
 
@@ -283,7 +326,8 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 // from: COALESCE(sensor_name_history.name, sensor.name). Sensors with no
 // i2c_address are out of scope (ListSensorInventoryForBoard's own scope) --
 // those are matched by name on upsert, so a device-side rename there
-// creates a new row rather than drifting an existing one.
+// creates a new row rather than drifting an existing one. A sensor displaced
+// from its name is likewise absent.
 func (h *MessageHandler) priorSensorNames(ctx context.Context, boardID int64) (map[int64]string, error) {
 	inventory, err := h.repo.ListSensorInventoryForBoard(ctx, boardID)
 	if err != nil {
@@ -334,17 +378,20 @@ func (h *MessageHandler) handleSensorReading(ctx context.Context, deviceID, sens
 		configVersion = &v
 	}
 
+	recordedAt := time.Now()
 	if err := h.repo.InsertReading(
 		ctx,
 		info.SensorID,
 		float64(reading.Value),
 		true,
 		reading.UptimeMs/1000,
-		time.Now(),
+		recordedAt,
 		configVersion,
 	); err != nil {
 		return err
 	}
+
+	h.afterReading(ctx, info, recordedAt)
 
 	var cvLog any = "none"
 	if configVersion != nil {
@@ -410,6 +457,9 @@ func (h *MessageHandler) handleConfigAck(ctx context.Context, deviceID string, b
 	}
 	if err := h.repo.AckDeviceConfig(ctx, boardID, int64(ack.AppliedVersion), ack.Accepted, ack.Reason); err != nil {
 		return err
+	}
+	if ack.Accepted || ack.Reason != desiredstate.StaleVersion {
+		h.publishBoardEvent(ctx, boardID, sensorchange.EventChangeStatus)
 	}
 	if ack.Accepted {
 		h.cache.SetConfigVersion(deviceID, int64(ack.AppliedVersion))

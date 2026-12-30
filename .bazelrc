@@ -2,6 +2,8 @@
 build --symlink_prefix=bazel-
 build --incompatible_strict_action_env
 build --python_version=PY3
+# Precompile Python bytecode (.pyc) for faster startup
+build --@rules_python//python/config_settings:precompile=enabled
 build:fast --jobs=auto
 
 # Remote cache configuration (optional)
@@ -12,8 +14,17 @@ try-import %workspace%/.bazelrc.remote
 # skill writes one into each task worktree to cap --jobs and server idle time.
 try-import %workspace%/.bazelrc.local
 
+# Firmware prod defaults; override in .bazelrc.local for dev/local builds.
+build --define=FIRMWARE_DEFAULT_API_HOST=device.leaflab.whalenet.dev
+build --define=FIRMWARE_DEFAULT_MQTT_HOST=rmq.whalenet.dev
+build --define=FIRMWARE_DEFAULT_MQTT_PORT=40006
+build --define=FIRMWARE_DEFAULT_MQTT_TLS=1
+
 # Performance: Merge analysis and execution phases to reduce overhead
 build --experimental_merged_skyframe_analysis_execution
+
+# Use shell stage-1 bootstrap to avoid spawning two Python interpreters on startup.
+build --@rules_python//python/config_settings:bootstrap_impl=script
 
 # CI optimizations  
 # Note: Cache paths are managed by bazel-contrib/setup-bazel action
@@ -21,7 +32,11 @@ build --experimental_merged_skyframe_analysis_execution
 # Retry transient download failures (e.g. 502 Bad Gateway from GitHub/BCR mirrors)
 build:ci --experimental_repository_downloader_retries=3
 build:ci --noshow_progress
-build:ci --jobs=auto
+# Pipeline remote cache lookups/downloads well above the 4-vCPU runner count
+# while keeping local CPU/RAM execution bounded to the host.
+build:ci --jobs=32
+build:ci --local_resources=cpu=HOST_CPUS
+build:ci --local_resources=memory=HOST_RAM*.85
 build:ci --verbose_failures
 build:ci --show_timestamps
 build:ci --announce_rc

@@ -99,6 +99,59 @@ func TestTiltfile_APIWorkerUIShareRabbitMQURL(t *testing.T) {
 	}
 }
 
+// TestTiltfile_FormatBlocksSupplyEveryPlaceholder guards against a manifest
+// template using a {name} placeholder that its .format() call omits, which
+// makes the Tiltfile fail to load with KeyError.
+func TestTiltfile_FormatBlocksSupplyEveryPlaceholder(t *testing.T) {
+	tf := mustReadFile(t, "Tiltfile")
+
+	blockRe := regexp.MustCompile(`(?s)k8s_yaml\(blob\(""".*?"""\.format\(.*?\)\)\)`)
+	blocks := blockRe.FindAllString(tf, -1)
+	if len(blocks) < 5 {
+		t.Fatalf("expected at least 5 k8s_yaml(blob(...).format(...)) blocks in the Tiltfile, found %d -- "+
+			"check the data dependency in BUILD.bazel", len(blocks))
+	}
+
+	placeholderRe := regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+	kwargRe := regexp.MustCompile(`(?m)(?:^|,)\s*([A-Za-z_][A-Za-z0-9_]*)\s*=`)
+
+	sawAdminRole := false
+	for i, b := range blocks {
+		open := strings.Index(b, `""".format(`)
+		if open < 0 {
+			t.Fatalf("block %d does not end with a .format() call:\n%s", i+1, b)
+		}
+		body := b[:open]
+		args := b[open+len(`""".format(`) : len(b)-len(`)))`)]
+
+		kwargs := map[string]bool{}
+		for _, m := range kwargRe.FindAllStringSubmatch(args, -1) {
+			kwargs[m[1]] = true
+		}
+
+		for _, m := range placeholderRe.FindAllStringSubmatchIndex(body, -1) {
+			// Skip doubled braces, which are literal braces in .format strings.
+			if m[0] > 0 && body[m[0]-1] == '{' {
+				continue
+			}
+			if m[1] < len(body) && body[m[1]] == '}' {
+				continue
+			}
+			name := body[m[2]:m[3]]
+			if !kwargs[name] {
+				t.Errorf("block %d uses {%s} in its YAML but .format(...) does not pass %s=... (Tiltfile load fails with KeyError)",
+					i+1, name, name)
+			}
+			if name == "whagent_api_admin_role" {
+				sawAdminRole = true
+			}
+		}
+	}
+	if !sawAdminRole {
+		t.Errorf("no format block uses {whagent_api_admin_role}; expected the api Deployment to wire WHAGENT_API_ADMIN_ROLE")
+	}
+}
+
 // TestTiltfile_MCPOAuthEnvGatedBehindFlag (issue #2342/FR9) used to prove
 // whagent-net-mcp's PG_DATABASE_URL and the three WHAGENT_MCP_KEYCLOAK_*
 // vars were only wired behind an ENABLE_WHAGENT_NET_MCP_OAUTH flag, since

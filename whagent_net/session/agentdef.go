@@ -40,6 +40,19 @@ const (
 	ToolLoadingModeSearch ToolLoadingMode = "search"
 )
 
+// ToolResultOffloadMode is an agent_definition row's tool_result_offload_mode
+// column (LB5): whether domain MCP tool results are kept inline ("off"),
+// offloaded to S3 when exceeding WHAGENT_TOOL_RESULT_OFFLOAD_BYTES
+// ("threshold", the default), or always offloaded to S3 ("always"). The zero
+// value ("") normalizes to ToolResultOffloadModeThreshold.
+type ToolResultOffloadMode string
+
+const (
+	ToolResultOffloadModeOff       ToolResultOffloadMode = "off"
+	ToolResultOffloadModeThreshold ToolResultOffloadMode = "threshold"
+	ToolResultOffloadModeAlways    ToolResultOffloadMode = "always"
+)
+
 // Bounds of AgentDefinition.WebSearchMaxSearches.
 const (
 	DefaultWebSearchMaxSearches = 1
@@ -89,8 +102,9 @@ type AgentDefinition struct {
 	// defaultMaxToolIterations, the same convention MaxTurns/MaxCostUSD
 	// already follow.
 	MaxToolIterations int
-	RequiredRole      *string
-	ToolLoadingMode   ToolLoadingMode
+	RequiredRole          *string
+	ToolLoadingMode       ToolLoadingMode
+	ToolResultOffloadMode ToolResultOffloadMode
 	// SystemPrompt is an optional system-role instruction text for a
 	// session using this definition (migration 015). Nil means no system
 	// prompt is set -- the historical, still-default behavior. Forwarded
@@ -105,7 +119,9 @@ type AgentDefinition struct {
 	// WebSearchMaxSearches bounds searches, 1..MaxWebSearchMaxSearches.
 	// Zero is stored as DefaultWebSearchMaxSearches.
 	WebSearchMaxSearches int
-	CreatedAt            time.Time
+	// CodeExecution enables the built-in sandboxed run_python tool for this agent (default on; set false to opt out).
+	CodeExecution bool
+	CreatedAt     time.Time
 	// ValidFrom/ValidTo are the SCD2 window; ValidTo nil marks the current row.
 	ValidFrom time.Time
 	ValidTo   *time.Time
@@ -124,6 +140,26 @@ type SessionAgent struct {
 	ValidTo           *time.Time
 }
 
+// SupersedeOption adjusts how Supersede builds the new row.
+type SupersedeOption func(*supersedeOptions)
+
+type supersedeOptions struct {
+	preserveCodeExecution         bool
+	preserveToolResultOffloadMode bool
+}
+
+// PreserveCodeExecution carries the current row's CodeExecution over,
+// ignoring newDef's.
+func PreserveCodeExecution() SupersedeOption {
+	return func(o *supersedeOptions) { o.preserveCodeExecution = true }
+}
+
+// PreserveToolResultOffloadMode carries the current row's
+// ToolResultOffloadMode over, ignoring newDef's.
+func PreserveToolResultOffloadMode() SupersedeOption {
+	return func(o *supersedeOptions) { o.preserveToolResultOffloadMode = true }
+}
+
 // AgentDefinitionStore is the `agent_definition` and `session_agent`
 // tables' repository interface.
 type AgentDefinitionStore interface {
@@ -138,7 +174,8 @@ type AgentDefinitionStore interface {
 	// ValidFrom.
 	Upsert(ctx context.Context, def *AgentDefinition) error
 	// Register inserts def as agentID's current row only when agentID has
-	// none; created reports whether it did. It never updates a row, and
+	// no row at all, so a retired agent stays retired; created reports
+	// whether it did. It never updates a row, and
 	// concurrent registrations of one agent_id leave exactly one current
 	// row with no error. Fills in ID, CreatedAt and ValidFrom when created.
 	Register(ctx context.Context, def *AgentDefinition) (created bool, err error)
@@ -162,15 +199,29 @@ type AgentDefinitionStore interface {
 	ListCurrent(ctx context.Context) ([]*AgentDefinition, error)
 	// Supersede atomically closes agentID's current row and opens newDef as
 	// the new current row, in one transaction with one shared timestamp.
-	// Returns ErrAgentNotFound when agentID has no current row and
+	// Returns ErrAgentNotFound when agentID is unknown or retired and
+	// ErrSupersedeConflict when a concurrent supersede won the race. Supersede
+	// and Create return ErrModelDefinitionRetired for a retired model.
+	// Preserve options read the kept values from the locked current row.
+	Supersede(ctx context.Context, agentID string, newDef *AgentDefinition, opts ...SupersedeOption) (*AgentDefinition, error)
+	// Create inserts def as a new agent's first row. Returns ErrAgentExists
+	// when any row, current or closed, holds def.AgentID.
+	Create(ctx context.Context, def *AgentDefinition) error
+	// Retire closes agentID's current row with no successor and returns it.
+	// Returns ErrAgentNotFound when there is no current row and
 	// ErrSupersedeConflict when a concurrent supersede won the race.
-	Supersede(ctx context.Context, agentID string, newDef *AgentDefinition) (*AgentDefinition, error)
+	Retire(ctx context.Context, agentID string) (*AgentDefinition, error)
+	// ListRetired returns the latest row of every agent_id with no current
+	// row, ordered by agent_id.
+	ListRetired(ctx context.Context) ([]*AgentDefinition, error)
 	// History returns every row for agentID ordered by valid_from ascending.
 	History(ctx context.Context, agentID string) ([]*AgentDefinition, error)
 }
 
 var (
-	// ErrAgentNotFound: Supersede found no current row for the agent_id.
+	// ErrAgentExists: Create found a row for the agent_id.
+	ErrAgentExists = errors.New("agent definition already exists")
+	// ErrAgentNotFound: the agent_id has no current row (unknown or retired).
 	ErrAgentNotFound = errors.New("agent definition not found")
 	// ErrSupersedeConflict: a concurrent Supersede changed the current row.
 	ErrSupersedeConflict = errors.New("agent definition superseded concurrently")
@@ -182,14 +233,14 @@ type agentDefinitionStore struct{ pool *pgxpool.Pool }
 
 var _ AgentDefinitionStore = agentDefinitionStore{}
 
-const agentDefinitionColumns = `id, agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, created_at, valid_from, valid_to`
+const agentDefinitionColumns = `id, agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, tool_result_offload_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, code_execution, created_at, valid_from, valid_to`
 
 func scanAgentDefinition(row pgx.Row) (*AgentDefinition, error) {
 	var def AgentDefinition
 	var toolSet json.RawMessage
 	if err := row.Scan(
 		&def.ID, &def.AgentID, &def.Scope, &def.Model, &def.ModelDefinitionID, &toolSet,
-		&def.MaxTurns, &def.MaxCostUSD, &def.MaxToolIterations, &def.RequiredRole, &def.ToolLoadingMode, &def.SystemPrompt, &def.IdleTimeoutSeconds, &def.WebSearch, &def.WebSearchMaxSearches, &def.CreatedAt, &def.ValidFrom, &def.ValidTo,
+		&def.MaxTurns, &def.MaxCostUSD, &def.MaxToolIterations, &def.RequiredRole, &def.ToolLoadingMode, &def.ToolResultOffloadMode, &def.SystemPrompt, &def.IdleTimeoutSeconds, &def.WebSearch, &def.WebSearchMaxSearches, &def.CodeExecution, &def.CreatedAt, &def.ValidFrom, &def.ValidTo,
 	); err != nil {
 		return nil, err
 	}
@@ -256,6 +307,13 @@ func (s agentDefinitionStore) GetByID(ctx context.Context, id uuid.UUID) (*Agent
 	return def, nil
 }
 
+func toolResultOffloadModeOrDefault(m ToolResultOffloadMode) ToolResultOffloadMode {
+	if m == "" {
+		return ToolResultOffloadModeThreshold
+	}
+	return m
+}
+
 // webSearchMaxSearchesOrDefault maps an unset (zero) bound to the default.
 // The explicit-column INSERTs bypass the schema default.
 func webSearchMaxSearchesOrDefault(n int) int {
@@ -282,17 +340,19 @@ func (s agentDefinitionStore) Upsert(ctx context.Context, def *AgentDefinition) 
 	if toolLoadingMode == "" {
 		toolLoadingMode = ToolLoadingModeBulk
 	}
+	offloadMode := toolResultOffloadModeOrDefault(def.ToolResultOffloadMode)
 	maxSearches := webSearchMaxSearchesOrDefault(def.WebSearchMaxSearches)
 
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, tool_result_offload_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, code_execution)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 		RETURNING id, created_at, valid_from
-	`, def.AgentID, def.Scope, def.Model, def.ModelDefinitionID, toolSet, def.MaxTurns, def.MaxCostUSD, def.MaxToolIterations, def.RequiredRole, toolLoadingMode, def.SystemPrompt, def.IdleTimeoutSeconds, def.WebSearch, maxSearches).Scan(&def.ID, &def.CreatedAt, &def.ValidFrom)
+	`, def.AgentID, def.Scope, def.Model, def.ModelDefinitionID, toolSet, def.MaxTurns, def.MaxCostUSD, def.MaxToolIterations, def.RequiredRole, toolLoadingMode, offloadMode, def.SystemPrompt, def.IdleTimeoutSeconds, def.WebSearch, maxSearches, def.CodeExecution).Scan(&def.ID, &def.CreatedAt, &def.ValidFrom)
 	if err != nil {
 		return fmt.Errorf("insert agent definition: %w", err)
 	}
 	def.ToolLoadingMode = toolLoadingMode
+	def.ToolResultOffloadMode = offloadMode
 	def.WebSearchMaxSearches = maxSearches
 	return nil
 }
@@ -347,6 +407,51 @@ func (s agentDefinitionStore) CurrentAssignment(ctx context.Context, sessionID u
 	return &sa, nil
 }
 
+// Create implements AgentDefinitionStore.
+func (s agentDefinitionStore) Create(ctx context.Context, def *AgentDefinition) error {
+	created, err := RegisterAgentDefinition(ctx, s.pool, def)
+	if err != nil {
+		return err
+	}
+	if !created {
+		return ErrAgentExists
+	}
+	return nil
+}
+
+// Retire implements AgentDefinitionStore.
+func (s agentDefinitionStore) Retire(ctx context.Context, agentID string) (*AgentDefinition, error) {
+	def, err := scanAgentDefinition(s.pool.QueryRow(ctx, `
+		UPDATE agent_definition SET valid_to = clock_timestamp()
+		WHERE agent_id = $1 AND valid_to IS NULL
+		RETURNING `+agentDefinitionColumns, agentID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		// A concurrent supersede may have closed the row we waited on.
+		cur, qerr := s.GetCurrent(ctx, agentID)
+		if qerr != nil {
+			return nil, qerr
+		}
+		if cur != nil {
+			return nil, ErrSupersedeConflict
+		}
+		return nil, ErrAgentNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("retire agent definition: %w", err)
+	}
+	return def, nil
+}
+
+// ListRetired implements AgentDefinitionStore.
+func (s agentDefinitionStore) ListRetired(ctx context.Context) ([]*AgentDefinition, error) {
+	return s.queryDefs(ctx, "list retired agent definitions", `
+		SELECT DISTINCT ON (agent_id) `+agentDefinitionColumns+`
+		FROM agent_definition d
+		WHERE NOT EXISTS (SELECT 1 FROM agent_definition c WHERE c.agent_id = d.agent_id AND c.valid_to IS NULL)
+		ORDER BY agent_id, valid_from DESC, created_at DESC
+	`)
+}
+
 // Querier is the QueryRow surface shared by *pgxpool.Pool and *pgx.Conn, so
 // registration can run from either the store or the migrate job's
 // database/sql connection.
@@ -359,8 +464,8 @@ func (s agentDefinitionStore) Register(ctx context.Context, def *AgentDefinition
 	return RegisterAgentDefinition(ctx, s.pool, def)
 }
 
-// RegisterAgentDefinition inserts def only if its agent_id has no current
-// row. A single statement guarded by idx_agent_definition_current, so racing
+// RegisterAgentDefinition inserts def only if its agent_id has no row,
+// current or closed. A single statement guarded by idx_agent_definition_current, so racing
 // callers leave one current row and none errors.
 func RegisterAgentDefinition(ctx context.Context, q Querier, def *AgentDefinition) (bool, error) {
 	toolSet, err := json.Marshal(def.ToolSet)
@@ -371,22 +476,43 @@ func RegisterAgentDefinition(ctx context.Context, q Querier, def *AgentDefinitio
 	if toolLoadingMode == "" {
 		toolLoadingMode = ToolLoadingModeBulk
 	}
+	offloadMode := toolResultOffloadModeOrDefault(def.ToolResultOffloadMode)
 	maxSearches := webSearchMaxSearchesOrDefault(def.WebSearchMaxSearches)
 
+	// The share lock holds off a concurrent model retire until this commits.
 	err = q.QueryRow(ctx, `
-		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches)
-		SELECT $1::text, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
-		WHERE NOT EXISTS (SELECT 1 FROM agent_definition WHERE agent_id = $1::text AND valid_to IS NULL)
+		WITH md AS (
+			SELECT retired_at FROM model_definition WHERE id = $4::uuid FOR SHARE
+		)
+		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, tool_result_offload_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, code_execution)
+		SELECT $1::text, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16
+		WHERE NOT EXISTS (SELECT 1 FROM agent_definition WHERE agent_id = $1::text)
+			AND NOT EXISTS (SELECT 1 FROM md WHERE retired_at IS NOT NULL)
 		ON CONFLICT (agent_id) WHERE valid_to IS NULL DO NOTHING
 		RETURNING id, created_at, valid_from
-	`, def.AgentID, def.Scope, def.Model, def.ModelDefinitionID, toolSet, def.MaxTurns, def.MaxCostUSD, def.MaxToolIterations, def.RequiredRole, string(toolLoadingMode), def.SystemPrompt, def.IdleTimeoutSeconds, def.WebSearch, maxSearches).Scan(&def.ID, &def.CreatedAt, &def.ValidFrom)
+	`, def.AgentID, def.Scope, def.Model, def.ModelDefinitionID, toolSet, def.MaxTurns, def.MaxCostUSD, def.MaxToolIterations, def.RequiredRole, string(toolLoadingMode), string(offloadMode), def.SystemPrompt, def.IdleTimeoutSeconds, def.WebSearch, maxSearches, def.CodeExecution).Scan(&def.ID, &def.CreatedAt, &def.ValidFrom)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return false, fmt.Errorf("register agent definition: %w", err)
+		}
+		if def.ModelDefinitionID == nil {
 			return false, nil
 		}
-		return false, fmt.Errorf("register agent definition: %w", err)
+		// Nothing inserted: tell a taken agent_id from a retired model.
+		var retired bool
+		if err := q.QueryRow(ctx, `
+			SELECT NOT EXISTS (SELECT 1 FROM agent_definition WHERE agent_id = $1)
+				AND EXISTS (SELECT 1 FROM model_definition WHERE id = $2 AND retired_at IS NOT NULL)
+		`, def.AgentID, def.ModelDefinitionID).Scan(&retired); err != nil {
+			return false, fmt.Errorf("check model definition retired: %w", err)
+		}
+		if retired {
+			return false, ErrModelDefinitionRetired
+		}
+		return false, nil
 	}
 	def.ToolLoadingMode = toolLoadingMode
+	def.ToolResultOffloadMode = offloadMode
 	def.WebSearchMaxSearches = maxSearches
 	return true, nil
 }
@@ -435,7 +561,11 @@ func (s agentDefinitionStore) History(ctx context.Context, agentID string) ([]*A
 // current row in one transaction, both stamped with the same timestamp so
 // the history has no gap or overlap. Fills newDef's ID, CreatedAt and
 // ValidFrom and returns it.
-func (s agentDefinitionStore) Supersede(ctx context.Context, agentID string, newDef *AgentDefinition) (*AgentDefinition, error) {
+func (s agentDefinitionStore) Supersede(ctx context.Context, agentID string, newDef *AgentDefinition, opts ...SupersedeOption) (*AgentDefinition, error) {
+	var o supersedeOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	toolSet, err := json.Marshal(newDef.ToolSet)
 	if err != nil {
 		return nil, fmt.Errorf("marshal tool_set: %w", err)
@@ -452,24 +582,38 @@ func (s agentDefinitionStore) Supersede(ctx context.Context, agentID string, new
 	defer tx.Rollback(ctx)
 
 	var curID uuid.UUID
+	var curCodeExecution bool
+	var curOffloadMode ToolResultOffloadMode
 	err = tx.QueryRow(ctx, `
-		SELECT id FROM agent_definition
+		SELECT id, code_execution, tool_result_offload_mode FROM agent_definition
 		WHERE agent_id = $1 AND valid_to IS NULL
 		FOR UPDATE
-	`, agentID).Scan(&curID)
+	`, agentID).Scan(&curID, &curCodeExecution, &curOffloadMode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// A concurrent supersede may have closed the row we waited on.
-		var any bool
-		if qerr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_definition WHERE agent_id = $1)`, agentID).Scan(&any); qerr != nil {
+		// No current row on re-check means the agent is unknown or retired.
+		var current bool
+		if qerr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_definition WHERE agent_id = $1 AND valid_to IS NULL)`, agentID).Scan(&current); qerr != nil {
 			return nil, fmt.Errorf("check agent definition exists: %w", qerr)
 		}
-		if any {
+		if current {
 			return nil, ErrSupersedeConflict
 		}
 		return nil, ErrAgentNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("lock current agent definition: %w", err)
+	}
+
+	if newDef.ModelDefinitionID != nil {
+		var retiredAt *time.Time
+		err := tx.QueryRow(ctx, `SELECT retired_at FROM model_definition WHERE id = $1 FOR SHARE`, newDef.ModelDefinitionID).Scan(&retiredAt)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("lock model definition: %w", err)
+		}
+		if retiredAt != nil {
+			return nil, ErrModelDefinitionRetired
+		}
 	}
 
 	var now time.Time
@@ -483,13 +627,20 @@ func (s agentDefinitionStore) Supersede(ctx context.Context, agentID string, new
 	out := *newDef
 	out.AgentID = agentID
 	out.ToolLoadingMode = mode
+	if o.preserveCodeExecution {
+		out.CodeExecution = curCodeExecution
+	}
+	if o.preserveToolResultOffloadMode {
+		out.ToolResultOffloadMode = curOffloadMode
+	}
+	out.ToolResultOffloadMode = toolResultOffloadModeOrDefault(out.ToolResultOffloadMode)
 	out.WebSearchMaxSearches = webSearchMaxSearchesOrDefault(out.WebSearchMaxSearches)
 	out.ValidTo = nil
 	err = tx.QueryRow(ctx, `
-		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, valid_from)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, tool_result_offload_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, code_execution, valid_from)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 		RETURNING id, created_at, valid_from
-	`, agentID, out.Scope, out.Model, out.ModelDefinitionID, toolSet, out.MaxTurns, out.MaxCostUSD, out.MaxToolIterations, out.RequiredRole, mode, out.SystemPrompt, out.IdleTimeoutSeconds, out.WebSearch, out.WebSearchMaxSearches, now).Scan(&out.ID, &out.CreatedAt, &out.ValidFrom)
+	`, agentID, out.Scope, out.Model, out.ModelDefinitionID, toolSet, out.MaxTurns, out.MaxCostUSD, out.MaxToolIterations, out.RequiredRole, mode, out.ToolResultOffloadMode, out.SystemPrompt, out.IdleTimeoutSeconds, out.WebSearch, out.WebSearchMaxSearches, out.CodeExecution, now).Scan(&out.ID, &out.CreatedAt, &out.ValidFrom)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {

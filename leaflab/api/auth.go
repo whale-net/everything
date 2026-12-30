@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"maps"
 	"strings"
 
+	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -12,6 +14,7 @@ import (
 	"github.com/whale-net/everything/leaflab/apitoken"
 	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/grpcauth"
+	"github.com/whale-net/everything/libs/go/logging"
 )
 
 // accessKind classifies an RPC as read or write. The zero value is
@@ -50,21 +53,29 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/GetUserSettings":         accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ListSensorTypes":         accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ListSensors":             accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetSensorChange":         accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListSensorChanges":       accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListChipTypes":           accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetSensorWiringHistory":  accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetEnrolmentCodeStatus":  accessRead,
 	// Writes
-	"/leaflab.api.v1.LeafLabAPI/PushDeviceConfig":    accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/CreateEnrolmentCode": accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/CreateRepairCode":    accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/QueueDevOffer":       accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/RequestDevUpload":    accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/RenameBoard":         accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/RenameSensor":        accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/PlaceSensor":         accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/ReassignBoardOwner":  accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/ClearBoardOwner":     accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/ReleaseBoard":        accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/CreateRegion":        accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/RenameRegion":        accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/ReparentRegion":      accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/AddSensorChip":           accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RewireChip":              accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/PushDeviceConfig":        accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/CreateEnrolmentCode":     accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/CreateRepairCode":        accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/QueueDevOffer":           accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RequestDevUpload":        accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RenameBoard":             accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RenameSensor":            accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RetireSensor":            accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/PlaceSensor":             accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ReassignBoardOwner":      accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ClearBoardOwner":         accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ReleaseBoard":            accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/CreateRegion":            accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RenameRegion":            accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ReparentRegion":          accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/SetBoardRegion":          accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/SetUserTimeZone":         accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/ImportFirmwareRelease":   accessWrite,
@@ -132,14 +143,28 @@ func parseWriteClientIDs(raw string) []string {
 }
 
 // apiTokenMethods are the only RPCs that accept an opaque API token (a bearer
-// minted in the LeafLab UI). A token on any other method is refused before
-// it is verified, so the refusal does not reveal whether the token is valid.
-var apiTokenMethods = map[string]bool{
-	"/leaflab.api.v1.LeafLabAPI/ListBoards":             true,
-	"/leaflab.api.v1.LeafLabAPI/RequestDevUpload":       true,
-	"/leaflab.api.v1.LeafLabAPI/QueueDevOffer":          true,
-	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus": true,
-	"/leaflab.api.v1.LeafLabAPI/PushDeviceConfig":       true,
+// minted in the LeafLab UI) or an agent credential. A credential on any other
+// method is refused before it is verified, so the refusal does not reveal
+// whether it is valid.
+var apiTokenMethods = credentialMethods()
+
+// credentialMethods is the credential-callable reads plus apitoken.CredentialWrites.
+func credentialMethods() map[string]bool {
+	methods := map[string]bool{
+		"/leaflab.api.v1.LeafLabAPI/ListBoards":             true,
+		"/leaflab.api.v1.LeafLabAPI/ListBoardsWithState":    true,
+		"/leaflab.api.v1.LeafLabAPI/GetBoardDetail":         true,
+		"/leaflab.api.v1.LeafLabAPI/ListSensors":            true,
+		"/leaflab.api.v1.LeafLabAPI/GetRegionTree":          true,
+		"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus": true,
+		"/leaflab.api.v1.LeafLabAPI/GetSensorChange":        true,
+		"/leaflab.api.v1.LeafLabAPI/ListSensorChanges":      true,
+		"/leaflab.api.v1.LeafLabAPI/ListChipTypes":          true,
+		"/leaflab.api.v1.LeafLabAPI/GetSensorWiringHistory": true,
+		"/leaflab.api.v1.LeafLabAPI/GetEnrolmentCodeStatus": true,
+	}
+	maps.Copy(methods, apitoken.CredentialWrites)
+	return methods
 }
 
 // authenticatedMethods is the explicit allowlist of RPCs that require a
@@ -173,6 +198,7 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/ApproveRelease":          true,
 	"/leaflab.api.v1.LeafLabAPI/CreateRepairCode":        true,
 	"/leaflab.api.v1.LeafLabAPI/RenameSensor":            true,
+	"/leaflab.api.v1.LeafLabAPI/RetireSensor":            true,
 	"/leaflab.api.v1.LeafLabAPI/ListOwnedBoards":         true,
 	"/leaflab.api.v1.LeafLabAPI/ReassignBoardOwner":      true,
 	"/leaflab.api.v1.LeafLabAPI/ClearBoardOwner":         true,
@@ -201,6 +227,14 @@ var authenticatedMethods = map[string]bool{
 	// M9 dashboard membership reads: require a signed-in user (NFR2).
 	"/leaflab.api.v1.LeafLabAPI/ListSensorTypes": true,
 	"/leaflab.api.v1.LeafLabAPI/ListSensors":     true,
+	// Sensor changes, wiring and enrolment read-back.
+	"/leaflab.api.v1.LeafLabAPI/AddSensorChip":          true,
+	"/leaflab.api.v1.LeafLabAPI/RewireChip":             true,
+	"/leaflab.api.v1.LeafLabAPI/GetSensorChange":        true,
+	"/leaflab.api.v1.LeafLabAPI/ListSensorChanges":      true,
+	"/leaflab.api.v1.LeafLabAPI/ListChipTypes":          true,
+	"/leaflab.api.v1.LeafLabAPI/GetSensorWiringHistory": true,
+	"/leaflab.api.v1.LeafLabAPI/GetEnrolmentCodeStatus": true,
 }
 
 // selectiveUnaryInterceptor enforces closed-by-default authentication and
@@ -216,7 +250,7 @@ var authenticatedMethods = map[string]bool{
 //
 // A call bearing an opaque API token never reaches auth: tokens are verified
 // by tokens and accepted only on apiTokenMethods (see apiTokenContext).
-func selectiveUnaryInterceptor(auth grpc.UnaryServerInterceptor, tokens auth.CredentialStore, writeClientIDs ...string) grpc.UnaryServerInterceptor {
+func selectiveUnaryInterceptor(auth grpc.UnaryServerInterceptor, tokens apiTokenStore, writeClientIDs ...string) grpc.UnaryServerInterceptor {
 	allowed := writeClientSet(writeClientIDs)
 	return func(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
 		if raw, ok := bearerFromContext(ctx); ok && apitoken.IsAPIToken(raw) {
@@ -238,7 +272,7 @@ func selectiveUnaryInterceptor(auth grpc.UnaryServerInterceptor, tokens auth.Cre
 // writeClientIDs for write/unclassified methods.
 //
 // No streaming RPC is in apiTokenMethods, so an API token on a stream is refused.
-func selectiveStreamInterceptor(auth grpc.StreamServerInterceptor, tokens auth.CredentialStore, writeClientIDs ...string) grpc.StreamServerInterceptor {
+func selectiveStreamInterceptor(auth grpc.StreamServerInterceptor, tokens apiTokenStore, writeClientIDs ...string) grpc.StreamServerInterceptor {
 	allowed := writeClientSet(writeClientIDs)
 	return func(srv interface{}, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 		if raw, ok := bearerFromContext(ss.Context()); ok && apitoken.IsAPIToken(raw) {
@@ -282,13 +316,28 @@ func requireClaimsAndAccessStream(handler grpc.StreamHandler, fullMethod string,
 	}
 }
 
+// apiTokenStore verifies opaque credentials and reads their change access
+// (*apitoken.Store).
+type apiTokenStore interface {
+	auth.CredentialStore
+	HasChangeAccess(ctx context.Context, id uuid.UUID) (bool, error)
+}
+
+// noChangeAccessMsg is the refusal for a write by a read-only credential.
+const noChangeAccessMsg = "this credential does not have change access; " +
+	"its owner can create a token with change access, or grant it to an agent, in the LeafLab web UI"
+
 // apiTokenContext verifies an API token for fullMethod and returns ctx with
 // claims for the token's owner. The method check runs first, so a refused
-// method learns nothing about the token. Changing methods additionally need a
-// token minted on the /tokens page; every other origin is read-only.
-func apiTokenContext(ctx context.Context, tokens auth.CredentialStore, raw, fullMethod string) (context.Context, error) {
+// method learns nothing about the token. Changing methods additionally need
+// change access, which only tokens-page and agent credentials can hold.
+func apiTokenContext(ctx context.Context, tokens apiTokenStore, raw, fullMethod string) (context.Context, error) {
+	if action, denied := apitoken.CredentialDenied[fullMethod]; denied {
+		return nil, status.Errorf(codes.PermissionDenied,
+			"no API token or agent credential can %s, whatever its owner's roles", action)
+	}
 	if !apiTokenMethods[fullMethod] {
-		return nil, status.Error(codes.PermissionDenied, "this method does not accept API tokens")
+		return nil, status.Error(codes.PermissionDenied, "this method does not accept API tokens or agent credentials")
 	}
 	if tokens == nil {
 		return nil, status.Error(codes.Unauthenticated, "API tokens are not enabled")
@@ -297,10 +346,27 @@ func apiTokenContext(ctx context.Context, tokens auth.CredentialStore, raw, full
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, "invalid API token")
 	}
-	if isWriteMethod(fullMethod) && cred.Origin != apitoken.OriginTokensPage {
-		return nil, status.Error(codes.PermissionDenied, "this API token is read-only; create a token on the /tokens page")
+	if isWriteMethod(fullMethod) {
+		allowed, err := tokens.HasChangeAccess(ctx, cred.ID)
+		if err != nil {
+			logging.Get("auth").ErrorContext(ctx, "read change access failed", "credential_id", cred.ID.String(), "error", err)
+			return nil, status.Error(codes.Internal, "could not check change access")
+		}
+		if !allowed || !apitoken.CanHoldChangeAccess(cred.Origin) {
+			return nil, status.Error(codes.PermissionDenied, noChangeAccessMsg)
+		}
 	}
+	ctx = context.WithValue(ctx, credentialIDKey{}, cred.ID)
 	return grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Issuer: apitoken.Issuer, Subject: identity}), nil
+}
+
+type credentialIDKey struct{}
+
+// credentialIDFromContext returns the API token or agent credential behind the
+// call, for attributing what it submits.
+func credentialIDFromContext(ctx context.Context) (uuid.UUID, bool) {
+	id, ok := ctx.Value(credentialIDKey{}).(uuid.UUID)
+	return id, ok
 }
 
 // bearerFromContext returns the bearer token in the call's authorization

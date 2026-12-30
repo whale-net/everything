@@ -1,10 +1,11 @@
 // Package register creates the agent definitions declared in agents.yaml
-// that have no current row. It never updates an existing agent.
+// that never existed. It never updates or revives an existing agent.
 package register
 
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -16,7 +17,7 @@ import (
 )
 
 // Run ensures each model definition exists, then registers each agent that
-// has no current row, returning how many were created.
+// has no row yet, returning how many were created.
 func Run(ctx context.Context, q session.Querier, modelDefs []config.ModelDefinitionConfig, agents []config.AgentDefinitionConfig, logger *slog.Logger) (int, error) {
 	modelIDs := make(map[string]uuid.UUID, len(modelDefs))
 	for _, md := range modelDefs {
@@ -38,15 +39,21 @@ func Run(ctx context.Context, q session.Querier, modelDefs []config.ModelDefinit
 
 	created := 0
 	for _, a := range agents {
+		codeExecution := true
+		if a.CodeExecution != nil {
+			codeExecution = *a.CodeExecution
+		}
 		def := &session.AgentDefinition{
-			AgentID:           a.AgentID,
-			Scope:             a.Scope,
-			MaxTurns:          a.MaxTurns,
-			MaxCostUSD:        a.MaxCostUSD,
-			MaxToolIterations: a.MaxToolIterations,
-			ToolLoadingMode:   session.ToolLoadingMode(a.ToolLoadingMode),
-			ToolSet:           make([]session.ToolServerRef, 0, len(a.ToolSet)),
-			WebSearch:         a.WebSearch,
+			AgentID:               a.AgentID,
+			Scope:                 a.Scope,
+			MaxTurns:              a.MaxTurns,
+			MaxCostUSD:            a.MaxCostUSD,
+			MaxToolIterations:     a.MaxToolIterations,
+			ToolLoadingMode:       session.ToolLoadingMode(a.ToolLoadingMode),
+			ToolResultOffloadMode: session.ToolResultOffloadMode(a.ToolResultOffloadMode),
+			ToolSet:               make([]session.ToolServerRef, 0, len(a.ToolSet)),
+			WebSearch:             a.WebSearch,
+			CodeExecution:         codeExecution,
 		}
 		if a.WebSearchMaxSearches != nil {
 			def.WebSearchMaxSearches = *a.WebSearchMaxSearches
@@ -80,6 +87,10 @@ func Run(ctx context.Context, q session.Querier, modelDefs []config.ModelDefinit
 		}
 
 		ok, err := session.RegisterAgentDefinition(ctx, q, def)
+		if errors.Is(err, session.ErrModelDefinitionRetired) {
+			logger.Warn("skipped agent definition referencing a retired model definition", "agent_id", a.AgentID, "model_definition", a.ModelDefinition)
+			continue
+		}
 		if err != nil {
 			return created, fmt.Errorf("agent %q: %w", a.AgentID, err)
 		}
@@ -87,7 +98,7 @@ func Run(ctx context.Context, q session.Querier, modelDefs []config.ModelDefinit
 			created++
 			logger.Info("registered agent definition", "agent_id", a.AgentID, "id", def.ID)
 		} else {
-			logger.Debug("agent definition already has a current row, skipped", "agent_id", a.AgentID)
+			logger.Debug("agent definition already exists or is retired, skipped", "agent_id", a.AgentID)
 		}
 	}
 	return created, nil

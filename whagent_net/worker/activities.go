@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/whale-net/everything/libs/go/logging"
-
+	"github.com/whale-net/everything/libs/go/monty"
 	"github.com/whale-net/everything/libs/go/s3"
 	"github.com/whale-net/everything/whagent_net/events"
 	"github.com/whale-net/everything/whagent_net/llm"
@@ -119,29 +119,118 @@ type Activities struct {
 	// the archive schedule at all (RunArchiveBatch never runs without it,
 	// so a nil check there is only a defensive second guard).
 	S3 *s3.Client
+	// Monty is the optional in-worker subprocess pool used by RunPython
+	// (run_python.go). Nil when WHAGENT_MONTY_BIN is unset.
+	Monty *monty.Pool
+	// ContextStore expands compact context references on demand inside
+	// activities, backed by the shared session.CachingContextStore built in
+	// main.go with session.LoadContextCacheConfigFromEnv bounds.
+	ContextStore session.ContextStore
 }
 
-// ResolveAgentDefinitionResult is ResolveAgentDefinition's activity result.
+// ResolveAgentDefinitionResult is ResolveAgentDefinition's activity result:
+// compact lookup IDs plus the bounded effective scalars turn control flow
+// needs. The full session.AgentDefinition (SystemPrompt, ToolSet, etc.) is
+// expanded inside activities by DefinitionID, never carried in workflow
+// history.
 type ResolveAgentDefinitionResult struct {
-	Definition session.AgentDefinition
+	DefinitionID uuid.UUID
+	AgentID      string
 	// Model is the effective model for this turn (FR5): the session's
-	// ModelOverride when set, else Definition.Model or (when
-	// Definition.ModelDefinitionID is set instead) the referenced
-	// model_definition row's Model. Resolved here (rather than left for a
-	// later step to compute) because it needs the same fresh, never-cached
-	// session/definition reads this activity already does -- a separate
-	// activity would just re-read both rows again.
+	// ModelOverride when set, else the definition's Model or (when its
+	// ModelDefinitionID is set instead) the referenced model_definition
+	// row's Model.
 	Model string
 	// Provider is the OpenRouter provider-routing preferences that go with
-	// Model, resolved from Definition.ModelDefinitionID's model_definition
-	// row (converted from session.ProviderPreferences to
+	// Model, resolved from the definition's ModelDefinitionID's
+	// model_definition row (converted from session.ProviderPreferences to
 	// llm.ProviderPreferences -- see that type's doc comment for why the
-	// two packages each carry their own copy of this shape). Nil when
-	// Definition names a model directly, or when the session's
+	// two packages each carry their own copy of this shape). Nil when the
+	// definition names a model directly, or when the session's
 	// ModelOverride replaced the model_definition-resolved model --  a
 	// caller-supplied override model has no routing preferences of its
 	// own to inherit.
 	Provider *llm.ProviderPreferences
+	// Effective bounded settings read by turn control flow (caps, tool
+	// loading/search modes, web search, run_python). SystemPrompt/ToolSet
+	// are deliberately absent: activities load them by DefinitionID.
+	MaxTurns              int
+	MaxCostUSD            float64
+	MaxToolIterations     int
+	ToolLoadingMode       session.ToolLoadingMode
+	ToolResultOffloadMode session.ToolResultOffloadMode
+	WebSearch             bool
+	WebSearchMaxSearches  int
+	CodeExecution         bool
+
+	// legacySystemPrompt carries a pre-compaction result's SystemPrompt for
+	// DefaultVersion replay input parity only; it is never marshaled.
+	legacySystemPrompt *string
+}
+
+// UnmarshalJSON reads both the compact result shape and the legacy shape
+// that embedded a full session.AgentDefinition under "Definition", so
+// DefaultVersion histories replay with the same control-flow values.
+func (r *ResolveAgentDefinitionResult) UnmarshalJSON(data []byte) error {
+	type alias ResolveAgentDefinitionResult
+	type aux struct {
+		*alias
+		Definition *legacyAgentDefinition `json:"Definition"`
+	}
+	a := aux{alias: (*alias)(r)}
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	if a.Definition != nil {
+		l := a.Definition
+		if r.DefinitionID == uuid.Nil {
+			r.DefinitionID = l.ID
+		}
+		if r.AgentID == "" {
+			r.AgentID = l.AgentID
+		}
+		if r.MaxTurns == 0 {
+			r.MaxTurns = l.MaxTurns
+		}
+		if r.MaxCostUSD == 0 {
+			r.MaxCostUSD = l.MaxCostUSD
+		}
+		if r.MaxToolIterations == 0 {
+			r.MaxToolIterations = l.MaxToolIterations
+		}
+		if r.ToolLoadingMode == "" {
+			r.ToolLoadingMode = l.ToolLoadingMode
+		}
+		if r.ToolResultOffloadMode == "" {
+			r.ToolResultOffloadMode = l.ToolResultOffloadMode
+		}
+		if !r.WebSearch {
+			r.WebSearch = l.WebSearch
+		}
+		if r.WebSearchMaxSearches == 0 {
+			r.WebSearchMaxSearches = l.WebSearchMaxSearches
+		}
+		if !r.CodeExecution {
+			r.CodeExecution = l.CodeExecution
+		}
+		r.legacySystemPrompt = l.SystemPrompt
+	}
+	return nil
+}
+
+// legacyAgentDefinition is the pre-compaction "Definition" payload subset.
+type legacyAgentDefinition struct {
+	ID                    uuid.UUID
+	AgentID               string
+	MaxTurns              int
+	MaxCostUSD            float64
+	MaxToolIterations     int
+	ToolLoadingMode       session.ToolLoadingMode
+	ToolResultOffloadMode session.ToolResultOffloadMode
+	WebSearch             bool
+	WebSearchMaxSearches  int
+	CodeExecution         bool
+	SystemPrompt          *string
 }
 
 // ResolveAgentDefinition is per-turn activity #1 (ARCHITECTURE.md "Session
@@ -192,7 +281,20 @@ func (a *Activities) ResolveAgentDefinition(ctx context.Context, sessionID uuid.
 	}
 
 	effective := applyPinnedCaps(*def, sess.MaxTurnsOverride, sess.MaxCostUSDOverride)
-	return ResolveAgentDefinitionResult{Definition: effective, Model: model, Provider: provider}, nil
+	return ResolveAgentDefinitionResult{
+		DefinitionID:          effective.ID,
+		AgentID:               effective.AgentID,
+		Model:                 model,
+		Provider:              provider,
+		MaxTurns:              effective.MaxTurns,
+		MaxCostUSD:            effective.MaxCostUSD,
+		MaxToolIterations:     effective.MaxToolIterations,
+		ToolLoadingMode:       effective.ToolLoadingMode,
+		ToolResultOffloadMode: effective.ToolResultOffloadMode,
+		WebSearch:             effective.WebSearch,
+		WebSearchMaxSearches:  effective.WebSearchMaxSearches,
+		CodeExecution:         effective.CodeExecution,
+	}, nil
 }
 
 // applyPinnedCaps returns a copy of def whose MaxTurns and MaxCostUSD are the
@@ -259,16 +361,31 @@ type CallModelInput struct {
 	SessionID uuid.UUID
 	Turn      int
 	Model     string
+	// ContextHeadID is the compact context reference for this turn's
+	// context; expanded against ContextStore rather than carrying the full
+	// event-ID list in workflow history.
+	ContextHeadID uuid.UUID
+	// ContextChainVersion gates compact context references (NFR1); zero and
+	// negative are the pre-change EventIDs path.
+	ContextChainVersion int
+	// DefinitionID is the compact lookup identifier for the resolved agent
+	// definition under ContextChainVersion >= 1.
+	DefinitionID uuid.UUID
 	// Provider is ResolveAgentDefinitionResult.Provider, forwarded
 	// verbatim into llm.Request.Provider -- see that field's doc comment.
 	Provider *llm.ProviderPreferences
 	EventIDs []uuid.UUID
-	// SystemPrompt is ResolveAgentDefinitionResult.Definition.SystemPrompt,
-	// forwarded verbatim. Nil/empty means no system message is prepended to
-	// the request -- the historical, still-default behavior.
+	// SystemPrompt is the legacy (pre-context-chain) forward of the resolved
+	// definition's SystemPrompt. Under ContextChainVersion >= 1 it is nil and
+	// CallModel loads the prompt by DefinitionID instead. Nil/empty means no
+	// system message is prepended to the request.
 	SystemPrompt *string
 	// WebSearch is the agent definition's search setting; nil means off.
 	WebSearch *llm.WebSearchOptions
+	// ToolResultOffloadMode and CodeExecution drive metadata-only artifact
+	// guidance rendered inside CallModel without crossing workflow history.
+	ToolResultOffloadMode session.ToolResultOffloadMode
+	CodeExecution         bool
 }
 
 // CallModelResult is CallModel's activity result.
@@ -303,7 +420,34 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 		return CallModelResult{}, fmt.Errorf("worker: Activities.LLM is nil")
 	}
 
-	evs, err := a.Store.Transcript().ReadByIDs(ctx, in.SessionID, in.EventIDs)
+	eventIDs := in.EventIDs
+	systemPrompt := in.SystemPrompt
+	var artifactRecordIDs []uuid.UUID
+	guidanceDef := session.AgentDefinition{
+		ToolResultOffloadMode: in.ToolResultOffloadMode,
+		CodeExecution:         in.CodeExecution,
+	}
+	if in.ContextChainVersion >= 1 {
+		payload, refIDs, err := resolveTurnContextHeadRecord(ctx, a.ContextStore, in.SessionID, in.ContextHeadID)
+		if err != nil {
+			return CallModelResult{}, fmt.Errorf("call model: %w", err)
+		}
+		eventIDs = payload.EventIDs
+		artifactRecordIDs = refIDs
+		if in.DefinitionID != uuid.Nil {
+			def, err := a.Store.AgentDefinitions().GetByID(ctx, in.DefinitionID)
+			if err != nil {
+				return CallModelResult{}, fmt.Errorf("call model: resolve definition %s: %w", in.DefinitionID, err)
+			}
+			if def == nil {
+				return CallModelResult{}, fmt.Errorf("call model: definition %s not found", in.DefinitionID)
+			}
+			systemPrompt = def.SystemPrompt
+			guidanceDef = *def
+		}
+	}
+
+	evs, err := a.Store.Transcript().ReadByIDs(ctx, in.SessionID, eventIDs)
 	if err != nil {
 		return CallModelResult{}, fmt.Errorf("call model: read context events: %w", err)
 	}
@@ -322,7 +466,25 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 		logging.Get("worker").DebugContext(ctx, "call model with pinned context",
 			"session_id", in.SessionID, "turn", in.Turn, "pinned_context_present", true, "pinned_context_bytes", len(*pinned))
 	}
-	messages = withSessionContext(messages, in.SystemPrompt, pinned)
+	messages = withSessionContext(messages, systemPrompt, pinned)
+	if in.ContextChainVersion >= 1 {
+		messages = withArtifactGuidance(messages, buildStaticArtifactGuidance(guidanceDef))
+		artifactRefs, err := resolveArtifactReferenceRecords(ctx, a.ContextStore, in.SessionID, artifactRecordIDs)
+		if err != nil {
+			return CallModelResult{}, fmt.Errorf("call model: %w", err)
+		}
+		messages = withArtifactReferenceEntries(messages, artifactRefs)
+	} else {
+		artifactRefs, err := a.Store.Artifacts().ListSessionArtifacts(ctx, in.SessionID)
+		if err != nil {
+			return CallModelResult{}, fmt.Errorf("call model: list session artifacts: %w", err)
+		}
+		guidance := buildArtifactGuidance(session.AgentDefinition{
+			ToolResultOffloadMode: in.ToolResultOffloadMode,
+			CodeExecution:         in.CodeExecution,
+		}, artifactRefs)
+		messages = withArtifactGuidance(messages, guidance)
+	}
 
 	toolDefs, err := readTurnToolDefs(ctx, a.Store, in.SessionID, in.Turn)
 	if err != nil {
@@ -341,6 +503,13 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 type CommitTurnInput struct {
 	SessionID uuid.UUID
 	Turn      int
+	// ContextHeadID is the compact context reference for the final context
+	// this turn saw; expanded against ContextStore rather than carrying the
+	// full event-ID list in workflow history.
+	ContextHeadID uuid.UUID
+	// ContextChainVersion gates compact context references (NFR1); zero and
+	// negative are the pre-change EventIDs path.
+	ContextChainVersion int
 	// Model is the same effective model CallModel used
 	// (ResolveAgentDefinitionResult.Model) -- recorded on the turn_usage
 	// row and used to look up a price-table estimate when the provider
@@ -713,12 +882,12 @@ type ListToolDefinitionsInput struct {
 	// comment: a session's assignment can drift, SCD2, so this is always
 	// supplied explicitly rather than re-derived from the session row).
 	AgentID string
-	// ToolSet is the current agent definition's tool_set
-	// (session.ToolServerRef) -- ResolveAgentDefinitionResult.Definition.
-	// ToolSet, unchanged.
-	ToolSet []session.ToolServerRef
+	// DefinitionID is the compact lookup identifier for the resolved agent
+	// definition; ListToolDefinitions loads its ToolSet inside the activity
+	// instead of receiving it across workflow history.
+	DefinitionID uuid.UUID
 	// Mode is the current agent definition's ToolLoadingMode
-	// (ResolveAgentDefinitionResult.Definition.ToolLoadingMode). The zero
+	// (ResolveAgentDefinitionResult.ToolLoadingMode). The zero
 	// value behaves as session.ToolLoadingModeBulk (FR2) -- workflow.go's
 	// pre-M4 callers (a run replaying from before the
 	// "session-workflow-tool-search-loading" change ID) leave this unset.
@@ -729,6 +898,8 @@ type ListToolDefinitionsInput struct {
 	// session's workflow caller never populates this (workflow.go never
 	// even executes ActivityUnlockedTools for one), so it stays nil there.
 	Unlocked []string
+	// CodeExecution includes the built-in run_python tool definition when true (LB5).
+	CodeExecution bool
 }
 
 // ListToolDefinitionsResult is ListToolDefinitions' activity result. It
@@ -749,7 +920,8 @@ type ListToolDefinitionsResult struct{}
 // ListToolDefinitions is per-turn activity #2.5 (ARCHITECTURE.md "Session
 // workflow" step 3, immediately ahead of CallModel): resolves FR8's
 // "which tools may this turn's model call" by connecting to every server
-// in in.ToolSet and listing its exposed tools, mirroring
+// in the definition's ToolSet (loaded by DefinitionID) and listing its
+// exposed tools, mirroring
 // whagent_net/worker/tools/dispatch.go's resolveTarget -- a fresh
 // credential minted per server (FR10), never reused across servers, and
 // narrowed to a non-empty ToolServerRef.AllowedTools when set (C22,
@@ -777,9 +949,20 @@ func (a *Activities) ListToolDefinitions(ctx context.Context, in ListToolDefinit
 		return ListToolDefinitionsResult{}, fmt.Errorf("list tool definitions: session %s not found", in.SessionID)
 	}
 
-	defs, err := tools.ListToolDefinitions(ctx, a.Dispatcher.Issuer, sess, in.AgentID, in.ToolSet, in.Mode, in.Unlocked)
+	def, err := a.Store.AgentDefinitions().GetByID(ctx, in.DefinitionID)
+	if err != nil {
+		return ListToolDefinitionsResult{}, fmt.Errorf("list tool definitions: resolve definition %s: %w", in.DefinitionID, err)
+	}
+	if def == nil {
+		return ListToolDefinitionsResult{}, fmt.Errorf("list tool definitions: definition %s not found", in.DefinitionID)
+	}
+
+	defs, err := tools.ListToolDefinitions(ctx, a.Dispatcher.Issuer, sess, in.AgentID, def.ToolSet, in.Mode, in.Unlocked)
 	if err != nil {
 		return ListToolDefinitionsResult{}, fmt.Errorf("list tool definitions: %w", err)
+	}
+	if in.CodeExecution {
+		defs = withRunPythonDefinition(defs, in.Mode)
 	}
 
 	encoded, err := json.Marshal(defs)
@@ -792,15 +975,28 @@ func (a *Activities) ListToolDefinitions(ctx context.Context, in ListToolDefinit
 	return ListToolDefinitionsResult{}, nil
 }
 
+// withRunPythonDefinition inserts run_python right after search_tools in search
+// mode so dynamically unlocked tools do not shift its index (prompt cache stability),
+// and appends it in bulk mode.
+func withRunPythonDefinition(defs []llm.ToolDefinition, mode session.ToolLoadingMode) []llm.ToolDefinition {
+	rp := tools.RunPythonDefinition()
+	if mode == session.ToolLoadingModeSearch && len(defs) > 0 && defs[0].Name == tools.SearchToolsName {
+		out := make([]llm.ToolDefinition, 0, len(defs)+1)
+		out = append(out, defs[0], rp)
+		out = append(out, defs[1:]...)
+		return out
+	}
+	return append(defs, rp)
+}
+
 // DispatchToolInput is DispatchTool's activity input.
 type DispatchToolInput struct {
 	SessionID uuid.UUID
-	// AgentID and ToolSet are the current turn's resolved agent
-	// definition fields tools.DispatchInput needs (dispatch.go) -- passed
-	// through from ResolveAgentDefinitionResult the same way
-	// ListToolDefinitionsInput's do above.
-	AgentID string
-	ToolSet []session.ToolServerRef
+	// AgentID and DefinitionID are the current turn's compact resolved
+	// definition lookup fields; ToolSet is expanded from DefinitionID inside
+	// the activity (tools.DispatchInput needs it).
+	AgentID      string
+	DefinitionID uuid.UUID
 	// Turn and CallIndex are tools.DispatchInput's idempotency-key
 	// derivation inputs (FR11) -- CallIndex is a running count across the
 	// whole turn (context.go's toolCallEventType doc comment: turn-scoped,
@@ -821,6 +1017,9 @@ type DispatchToolInput struct {
 	// same as ListToolDefinitionsInput's own doc comment.
 	Mode     session.ToolLoadingMode
 	Unlocked []string
+	// ToolResultOffloadMode is passed through from
+	// ResolveAgentDefinitionResult.ToolResultOffloadMode.
+	ToolResultOffloadMode session.ToolResultOffloadMode
 }
 
 // DispatchToolResult is DispatchTool's activity result: exactly
@@ -889,15 +1088,24 @@ func (a *Activities) DispatchTool(ctx context.Context, in DispatchToolInput) (Di
 		return DispatchToolResult{}, fmt.Errorf("dispatch tool: session %s not found", in.SessionID)
 	}
 
+	def, err := a.Store.AgentDefinitions().GetByID(ctx, in.DefinitionID)
+	if err != nil {
+		return DispatchToolResult{}, fmt.Errorf("dispatch tool: resolve definition %s: %w", in.DefinitionID, err)
+	}
+	if def == nil {
+		return DispatchToolResult{}, fmt.Errorf("dispatch tool: definition %s not found", in.DefinitionID)
+	}
+
 	result, err := a.Dispatcher.Dispatch(ctx, tools.DispatchInput{
-		Session:   sess,
-		AgentID:   in.AgentID,
-		ToolSet:   in.ToolSet,
-		Turn:      in.Turn,
-		CallIndex: in.CallIndex,
-		Call:      in.Call,
-		Mode:      in.Mode,
-		Unlocked:  in.Unlocked,
+		Session:               sess,
+		AgentID:               in.AgentID,
+		ToolSet:               def.ToolSet,
+		Turn:                  in.Turn,
+		CallIndex:             in.CallIndex,
+		Call:                  in.Call,
+		Mode:                  in.Mode,
+		Unlocked:              in.Unlocked,
+		ToolResultOffloadMode: in.ToolResultOffloadMode,
 	})
 	if err != nil {
 		return DispatchToolResult{}, fmt.Errorf("dispatch tool: %w", err)
@@ -907,8 +1115,22 @@ func (a *Activities) DispatchTool(ctx context.Context, in DispatchToolInput) (Di
 	if err != nil {
 		return DispatchToolResult{}, fmt.Errorf("dispatch tool: marshal tool result payload: %w", err)
 	}
-	if _, err := a.Store.Transcript().AppendIfAbsent(ctx, in.SessionID, in.Turn, toolResultEventType(in.CallIndex), resultPayload); err != nil {
+	resultEvent, err := a.Store.Transcript().AppendIfAbsent(ctx, in.SessionID, in.Turn, toolResultEventType(in.CallIndex), resultPayload)
+	if err != nil {
 		return DispatchToolResult{}, fmt.Errorf("dispatch tool: commit tool result event: %w", err)
+	}
+	if len(result.Artifacts) > 0 {
+		artifactIDs := make([]uuid.UUID, len(result.Artifacts))
+		for i, ref := range result.Artifacts {
+			id, err := uuid.Parse(ref.ArtifactID)
+			if err != nil {
+				return DispatchToolResult{}, fmt.Errorf("dispatch tool: parse artifact id %q: %w", ref.ArtifactID, err)
+			}
+			artifactIDs[i] = id
+		}
+		if err := a.Store.Artifacts().LinkArtifactsToEvent(ctx, in.SessionID, resultEvent.EventID, artifactIDs); err != nil {
+			return DispatchToolResult{}, fmt.Errorf("dispatch tool: link artifacts to event: %w", err)
+		}
 	}
 
 	return DispatchToolResult{Result: result}, nil
@@ -917,13 +1139,13 @@ func (a *Activities) DispatchTool(ctx context.Context, in DispatchToolInput) (Di
 // SearchToolsInput is SearchTools' activity input.
 type SearchToolsInput struct {
 	SessionID uuid.UUID
-	// AgentID and ToolSet mirror DispatchToolInput's own fields above --
+	// AgentID and DefinitionID mirror DispatchToolInput's own fields above --
 	// SearchTools resolves the same candidate pool ListToolDefinitions'
 	// search branch matches unlocked names against (tools.Candidates,
-	// listdefs.go), narrowed by ToolSet/AllowedTools the identical way
-	// (FR4, NFR2).
-	AgentID string
-	ToolSet []session.ToolServerRef
+	// listdefs.go), narrowed by the definition's ToolSet/AllowedTools the
+	// identical way (FR4, NFR2).
+	AgentID      string
+	DefinitionID uuid.UUID
 	// Turn and CallIndex are DispatchToolInput's own idempotency-key-
 	// shaped fields, reused here for the identical reason: CallIndex is a
 	// running count across the whole external turn (context.go's
@@ -1013,7 +1235,15 @@ func (a *Activities) SearchTools(ctx context.Context, in SearchToolsInput) (Sear
 		return SearchToolsResult{}, fmt.Errorf("search tools: session %s not found", in.SessionID)
 	}
 
-	candidates, err := tools.Candidates(ctx, a.Dispatcher.Issuer, sess, in.AgentID, in.ToolSet)
+	def, err := a.Store.AgentDefinitions().GetByID(ctx, in.DefinitionID)
+	if err != nil {
+		return SearchToolsResult{}, fmt.Errorf("search tools: resolve definition %s: %w", in.DefinitionID, err)
+	}
+	if def == nil {
+		return SearchToolsResult{}, fmt.Errorf("search tools: definition %s not found", in.DefinitionID)
+	}
+
+	candidates, err := tools.Candidates(ctx, a.Dispatcher.Issuer, sess, in.AgentID, def.ToolSet)
 	if err != nil {
 		return SearchToolsResult{}, fmt.Errorf("search tools: %w", err)
 	}

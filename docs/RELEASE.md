@@ -159,6 +159,10 @@ and not set in any workflow yet.
 
 ## Cleaning up old releases
 
-`cleanup-releases.yml` (manual dispatch) deletes old git tags and, optionally,
-their GHCR packages. It wraps `release_helper_go cleanup-releases`; start with
-its dry-run input.
+`cleanup-releases.yml` is retired and has no delete path; dispatching it only
+points to the App Registry Temporal archive queue (`/archive-queue` in the
+admin UI, workflows `app-registry-archive-evaluation` /
+`app-registry-archive-execution`). See
+[`tools/app_registry/architecture/24-artifact-archive-lifecycle.md`](../tools/app_registry/architecture/24-artifact-archive-lifecycle.md).
+`release_helper_go cleanup-releases` remains available manually (see
+[CLEANUP.md](CLEANUP.md)).

@@ -69,6 +69,22 @@ func newTestSessionRow(t *testing.T, ctx context.Context, s *session.Store) *ses
 	return sess
 }
 
+// savedDefinition upserts def (filling a unique AgentID and a model when
+// unset) and returns it with its generated ID, so BuildContext can load it
+// by DefinitionID instead of receiving the full definition as an input.
+func savedDefinition(t *testing.T, ctx context.Context, store *session.Store, def session.AgentDefinition) session.AgentDefinition {
+	t.Helper()
+	if def.AgentID == "" {
+		def.AgentID = "def-" + uuid.NewString()
+	}
+	if def.Model == nil {
+		model := "test-model"
+		def.Model = &model
+	}
+	require.NoError(t, store.AgentDefinitions().Upsert(ctx, &def))
+	return def
+}
+
 // TestActivities_BuildContext_PersistsEventIDListNotAssembledContext
 // proves issue #2114's Testing phase: "Context build persists the exact
 // ordered event-ID list into turn_context and never persists the
@@ -329,11 +345,12 @@ func TestActivities_BuildContext_BulkMode_IgnoresToolsAndMatchesLegacyTruncation
 	require.NoError(t, err)
 	require.NoError(t, store.Transcript().SaveTurnToolDefs(ctx, sess.SessionID, turn, encoded))
 
+	bulkDef := savedDefinition(t, ctx, store, session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeBulk})
 	withTools, err := a.BuildContext(ctx, BuildContextInput{
-		SessionID:  sess.SessionID,
-		Turn:       turn,
-		Input:      "hello",
-		Definition: session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeBulk},
+		SessionID:    sess.SessionID,
+		Turn:         turn,
+		Input:        "hello",
+		DefinitionID: bulkDef.ID,
 	})
 	require.NoError(t, err)
 
@@ -360,11 +377,12 @@ func TestActivities_BuildContext_SearchMode_BoundedByBudgetNotMaxContextEvents(t
 	}
 
 	a := &Activities{Store: store}
+	searchDef := savedDefinition(t, ctx, store, session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch})
 	result, err := a.BuildContext(ctx, BuildContextInput{
-		SessionID:  sess.SessionID,
-		Turn:       fillerCount + 1,
-		Input:      "hello",
-		Definition: session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch},
+		SessionID:    sess.SessionID,
+		Turn:         fillerCount + 1,
+		Input:        "hello",
+		DefinitionID: searchDef.ID,
 	})
 	require.NoError(t, err)
 
@@ -385,7 +403,7 @@ func (c *warnCapture) Handle(_ context.Context, r slog.Record) error {
 	return nil
 }
 func (c *warnCapture) WithAttrs([]slog.Attr) slog.Handler { return c }
-func (c *warnCapture) WithGroup(string) slog.Handler         { return c }
+func (c *warnCapture) WithGroup(string) slog.Handler      { return c }
 
 // captureWarnings swaps slog's default handler for one that records every
 // WARN-level record, restoring it on cleanup.
@@ -448,11 +466,11 @@ func TestActivities_BuildContext_PromptAndPinnedContext_KeepFewerEvents(t *testi
 				appendBigEvent(t, ctx, store, pinned.SessionID, turn, 2000)
 			}
 			a := &Activities{Store: store}
-			def := session.AgentDefinition{ToolLoadingMode: mode}
-			base, err := a.BuildContext(ctx, BuildContextInput{SessionID: plain.SessionID, Turn: 41, Input: "hi", Definition: def})
+			def := savedDefinition(t, ctx, store, session.AgentDefinition{ToolLoadingMode: mode})
+			base, err := a.BuildContext(ctx, BuildContextInput{SessionID: plain.SessionID, Turn: 41, Input: "hi", DefinitionID: def.ID})
 			require.NoError(t, err)
-			def.SystemPrompt = &longPrompt
-			with, err := a.BuildContext(ctx, BuildContextInput{SessionID: pinned.SessionID, Turn: 41, Input: "hi", Definition: def})
+			promptDef := savedDefinition(t, ctx, store, session.AgentDefinition{ToolLoadingMode: mode, SystemPrompt: &longPrompt})
+			with, err := a.BuildContext(ctx, BuildContextInput{SessionID: pinned.SessionID, Turn: 41, Input: "hi", DefinitionID: promptDef.ID})
 			require.NoError(t, err)
 			assert.Less(t, len(with.EventIDs), len(base.EventIDs))
 			assert.Empty(t, warnings(), "room remained, so no warning")
@@ -478,9 +496,10 @@ func TestActivities_BuildContext_NoRoom_LogsExactlyOneWarningWithoutText(t *test
 				appendFillerEvent(t, ctx, store, sess.SessionID, turn)
 			}
 			a := &Activities{Store: store}
+			promptDef := savedDefinition(t, ctx, store, session.AgentDefinition{ToolLoadingMode: mode, SystemPrompt: &prompt})
 			res, err := a.BuildContext(ctx, BuildContextInput{
 				SessionID: sess.SessionID, Turn: 6, Input: "hi",
-				Definition: session.AgentDefinition{ToolLoadingMode: mode, SystemPrompt: &prompt},
+				DefinitionID: promptDef.ID,
 			})
 			require.NoError(t, err)
 			assert.NotEmpty(t, res.EventIDs, "the turn still runs on the floor window")
@@ -497,4 +516,55 @@ func TestActivities_BuildContext_NoRoom_LogsExactlyOneWarningWithoutText(t *test
 			assert.NotContains(t, all, "SECRET")
 		})
 	}
+}
+
+// TestActivities_BuildContext_ContextChain_ExposesAllArtifactReferences
+// proves a >50-artifact session exposes every artifact as a structured
+// artifact.reference context record linked from the turn.context head's
+// explicit refs -- no 50-row truncation ceiling.
+func TestActivities_BuildContext_ContextChain_ExposesAllArtifactReferences(t *testing.T) {
+	ctx := context.Background()
+	baseStore, db := newTestStore(t)
+	s3Client, _, _ := newFakeS3Client(t)
+	store := session.New(db.Pool, nil, session.WithS3(s3Client))
+	sess := newTestSessionRow(t, ctx, baseStore)
+
+	const artifactCount = 55
+	putIDs := make(map[uuid.UUID]bool, artifactCount)
+	for i := 0; i < artifactCount; i++ {
+		ref, err := store.Artifacts().PutArtifact(ctx, session.PutArtifactInput{
+			SessionID:   sess.SessionID,
+			VirtualPath: fmt.Sprintf("/out/artifact_%03d.txt", i),
+			ContentType: "text/plain",
+			Data:        []byte(fmt.Sprintf("body-%d", i)),
+		})
+		require.NoError(t, err)
+		putIDs[ref.ID] = true
+	}
+
+	a := &Activities{
+		Store:        store,
+		ContextStore: session.NewCachingContextStore(store.Context(), session.NewContextCache(session.DefaultContextCacheConfig())),
+	}
+	res, err := a.BuildContext(ctx, BuildContextInput{
+		SessionID:           sess.SessionID,
+		Turn:                1,
+		Input:               "hi",
+		ContextChainVersion: 1,
+	})
+	require.NoError(t, err)
+	require.NotEqual(t, uuid.Nil, res.ContextHeadID)
+
+	_, refIDs, err := resolveTurnContextHeadRecord(ctx, a.ContextStore, sess.SessionID, res.ContextHeadID)
+	require.NoError(t, err)
+	require.Len(t, refIDs, artifactCount)
+
+	resolved, err := resolveArtifactReferenceRecords(ctx, a.ContextStore, sess.SessionID, refIDs)
+	require.NoError(t, err)
+	require.Len(t, resolved, artifactCount)
+	seen := make(map[uuid.UUID]bool, artifactCount)
+	for _, p := range resolved {
+		seen[p.ArtifactID] = true
+	}
+	assert.Equal(t, putIDs, seen)
 }

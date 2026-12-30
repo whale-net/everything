@@ -91,3 +91,17 @@ func (s *Store) Idempotency() IdempotencyLedger { return idempotencyLedgerStore{
 // #2240, FR8/LB1): the `transcript_archive` cold-tier index FR7's archiver
 // writes and Transcript()'s tier-transparent Read consults.
 func (s *Store) Archive() ArchiveStore { return archiveStore{pool: s.pool} }
+
+// Artifacts returns the ArtifactStore implementation (artifacts.go) for
+// session-scoped S3 artifact storage backed by `session_artifacts`.
+func (s *Store) Artifacts() ArtifactStore { return artifactStore{pool: s.pool, s3: s.s3} }
+
+// Context returns the ContextStore implementation (context_store.go) for
+// immutable session-scoped context records backed by `context_record` and
+// the separate `context_archive` cold-tier index.
+func (s *Store) Context() ContextStore { return contextStore{pool: s.pool, s3: s.s3} }
+
+// ContextArchive returns the ContextArchiveStore implementation
+// (context_archive.go) for the `context_archive` cold-tier index and the
+// hot-tier context_record trim operations the archive writer needs.
+func (s *Store) ContextArchive() ContextArchiveStore { return contextArchiveStore{pool: s.pool} }

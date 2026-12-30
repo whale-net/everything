@@ -4,12 +4,18 @@ go_library(
     name = "apitoken",
     srcs = [
         "apitoken.go",
+        "changeaccess.go",
+        "grantclient.go",
         "header.go",
+        "policy.go",
     ],
     importpath = "github.com/whale-net/everything/leaflab/apitoken",
     visibility = ["//leaflab:__subpackages__"],
     deps = [
         "//libs/go/auth",
+        "//libs/go/grpcauth",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
         "@com_github_jackc_pgx_v5//pgxpool",
     ],
 )
@@ -18,6 +24,7 @@ go_test(
     name = "apitoken_test",
     srcs = [
         "apitoken_test.go",
+        "grantclient_test.go",
         "header_test.go",
     ],
     embed = [":apitoken"],

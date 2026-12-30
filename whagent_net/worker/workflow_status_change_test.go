@@ -79,7 +79,7 @@ func TestSessionWorkflow_StatusChangeEvents_RunningAwaitingInputDone(t *testing.
 			rec.recordCall("UpdateSessionStatus:" + string(in.Status))
 		})
 	env.OnActivity(ActivityResolveAgentDefinition, mock.Anything, mock.Anything).
-		Return(ResolveAgentDefinitionResult{Definition: def, Model: "test-model"}, nil)
+		Return(compactResolveResult("test-model", def), nil)
 	env.OnActivity(ActivityBuildContext, mock.Anything, mock.Anything).
 		Return(BuildContextResult{EventIDs: []uuid.UUID{uuid.New()}}, nil)
 	env.OnActivity(ActivityCommitTerminalEvent, mock.Anything, mock.Anything).

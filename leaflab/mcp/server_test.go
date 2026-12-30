@@ -92,21 +92,17 @@ func TestNewMCPHandler_ToolsAndObservability(t *testing.T) {
 	require.NoError(t, err)
 	defer session.Close()
 
-	// Exactly the 4 read-only tools are registered.
+	// Every read tool declares itself read-only, and nothing else does.
 	listed, err := session.ListTools(ctx, &mcp.ListToolsParams{})
 	require.NoError(t, err)
-	names := make([]string, 0, len(listed.Tools))
+	var readOnlyNames []string
 	for _, tool := range listed.Tools {
-		names = append(names, tool.Name)
 		require.NotNil(t, tool.Annotations, "tool %s must declare annotations", tool.Name)
-		assert.True(t, tool.Annotations.ReadOnlyHint, "tool %s must be read-only", tool.Name)
+		if tool.Annotations.ReadOnlyHint {
+			readOnlyNames = append(readOnlyNames, tool.Name)
+		}
 	}
-	assert.ElementsMatch(t, []string{
-		"find_locations",
-		"find_sensors",
-		"reading_summary",
-		"reading_series",
-	}, names)
+	assert.ElementsMatch(t, knownReadTools, readOnlyNames)
 
 	// Call valid read tool.
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{

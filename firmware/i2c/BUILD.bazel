@@ -16,6 +16,14 @@ cc_library(
     deps = ["@pigweed//pw_status"],
 )
 
+# Wedged-bus recovery sequence and policy; host-compilable.
+cc_library(
+    name = "bus_recovery",
+    srcs = ["bus_recovery.cc"],
+    hdrs = ["bus_recovery.h"],
+    deps = ["@pigweed//pw_log"],
+)
+
 # ArduinoI2CBus — Wire-backed implementation; device-only.
 cc_library(
     name = "arduino_i2c_bus",
@@ -23,6 +31,7 @@ cc_library(
     hdrs = ["arduino_i2c_bus.h"],
     target_compatible_with = ESP32_COMPAT,
     deps = [
+        ":bus_recovery",
         ":i2c_bus",
         "@arduino_esp32//:Wire",
         "@pigweed//pw_status",
@@ -54,6 +63,18 @@ cc_test(
     deps = [
         ":fake_i2c_bus",
         "@pigweed//pw_status",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
+cc_test(
+    name = "bus_recovery_test",
+    srcs = ["bus_recovery_test.cc"],
+    deps = [
+        ":bus_recovery",
+        "@pigweed//pw_log_basic",
+        "@pigweed//pw_sys_io",
         "@pigweed//pw_unit_test",
         "@pigweed//pw_unit_test:logging_main",
     ],

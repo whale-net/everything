@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/leaflab/apitoken"
 	"github.com/whale-net/everything/leaflab/configcompose"
 	"github.com/whale-net/everything/leaflab/enrolment"
 	"github.com/whale-net/everything/libs/go/grpcauth"
@@ -69,7 +70,7 @@ type repositoryStore interface {
 	GetCurrentBoardOwner(ctx context.Context, boardID int64) (int64, bool, error)
 	HasRole(ctx context.Context, leaflabUserID int64, role string) (bool, error)
 	GetBoardIDForDeviceID(ctx context.Context, deviceID string) (int64, bool, error)
-	InsertDeviceConfigNextVersion(ctx context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, changes []configcompose.DesiredChange) (int64, error)
+	InsertDeviceConfigNextVersion(ctx context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, changes []configcompose.DesiredChange, retireSensorIDs []int64) (int64, error)
 	ListOpenChanges(ctx context.Context, boardID int64) ([]configcompose.DesiredChange, error)
 	ListHoldStates(ctx context.Context, boardID int64) (map[int64]configcompose.HoldState, error)
 	GetLatestAcceptedConfig(ctx context.Context, deviceID string) (*configpb.DeviceConfig, error)
@@ -107,7 +108,9 @@ type repositoryStore interface {
 	// RenameSensor is RenameSensor's own write path (FR4) -- SCD2
 	// close-and-open plus the NFR4 counter reset, one transaction; see
 	// repository.go's doc comment.
-	RenameSensor(ctx context.Context, sensorID int64, name string) error
+	RenameSensor(ctx context.Context, sensorID int64, name string, retireSensorIDs []int64) error
+	// GetBoardDeviceID returns the device_id of a board.
+	GetBoardDeviceID(ctx context.Context, boardID int64) (string, error)
 	// PlaceSensor is PlaceSensor's own write path (FR7, NFR4) -- SCD2
 	// close-and-open on sensor_region_history plus the sensor.region_id
 	// mirror, one transaction; the sole placement writer. See
@@ -138,11 +141,13 @@ type repositoryStore interface {
 	GetRegionTree(ctx context.Context, rootRegionID int64) ([]RegionTreeRow, error)
 	// CreateEnrolmentCode stores a new code's hash and returns the plaintext
 	// (shown once) and its expiry. boardID is set only for kind "repair".
-	CreateEnrolmentCode(ctx context.Context, kind string, issuerUserID int64, boardID *int64) (string, time.Time, error)
+	CreateEnrolmentCode(ctx context.Context, kind string, issuerUserID int64, boardID *int64) (enrolment.Issued, error)
+	GetEnrolmentCode(ctx context.Context, codeID, issuerUserID int64) (EnrolmentCodeRow, bool, error)
 	readingQueryStore
 	userSettingsStore
 	membershipStore
 	exportStore
+	sensorChangeStore
 }
 
 // configPublisher is the one *rmq.Publisher method PushDeviceConfig calls,
@@ -266,6 +271,13 @@ func boardNameOrEmpty(name *string) string {
 	return *name
 }
 
+// isCredentialCall reports whether the caller authenticated with an API token
+// or agent credential rather than a signed-in user token.
+func isCredentialCall(ctx context.Context) bool {
+	claims, ok := grpcauth.ClaimsFromContext(ctx)
+	return ok && claims.Issuer == apitoken.Issuer
+}
+
 // authorizeBoardWrite returns nil iff the caller is boardID's current
 // owner. Returns codes.PermissionDenied both for a different owner AND for
 // an unowned board (FR6). Consults no role information: FR5 has no admin
@@ -374,6 +386,9 @@ func validateRegionName(name string) error {
 // product brief's admin-bypass pattern applies to region and placement
 // writes, which M2's board-write helper deliberately did not model.
 //
+// An API token or agent credential gets no admin bypass: it acts only on
+// boards its owner owns.
+//
 // An unowned board is codes.PermissionDenied even for an admin -- there is
 // no owner to act on behalf of, matching authorizeBoardWrite's unowned-board
 // handling; the admin bypass only widens who may write to an *owned* board.
@@ -392,6 +407,10 @@ func (s *LeafLabAPIServer) authorizeBoardWriteWithAdminBypass(ctx context.Contex
 	}
 	if ownerID == callerUserID {
 		return callerUserID, nil
+	}
+	if isCredentialCall(ctx) {
+		return 0, status.Error(codes.PermissionDenied,
+			"caller does not own this board; an API token or agent credential acts only on boards its owner owns")
 	}
 
 	isAdmin, err := s.repo.HasRole(ctx, callerUserID, adminRole)
@@ -417,45 +436,26 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 		return nil, status.Errorf(codes.NotFound, "device %q not registered", req.DeviceId)
 	}
 
-	if _, err := s.authorizeBoardWrite(ctx, boardID); err != nil {
+	if err := s.authorizeSensorChange(ctx, boardID); err != nil {
 		return nil, err
 	}
 
 	// Compose the board's full desired sensor list: what LeafLab already wants
 	// of the board, plus what this push changes about it.
-	inventory, err := s.repo.ListSensorInventoryForBoard(ctx, boardID)
+	input, err := s.composeInput(ctx, boardID, req.DeviceId)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list sensor inventory: %v", err)
+		return nil, err
 	}
-	lastAccepted, err := s.repo.GetLatestAcceptedConfig(ctx, req.DeviceId)
+	sub, err := pushSubmission(input, req)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "get latest accepted config: %v", err)
+		return nil, err
 	}
-	openChanges, err := s.repo.ListOpenChanges(ctx, boardID)
+	consent, err := ValidateSensorChange(input, sub)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list open changes: %v", err)
+		return nil, err
 	}
-	holds, err := s.repo.ListHoldStates(ctx, boardID)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list hold states: %v", err)
-	}
-	input := configcompose.ComposeInput{
-		Inventory:    inventory,
-		LastAccepted: lastAccepted.GetSensors(),
-		Changes:      openChanges,
-		Holds:        holds,
-	}
-	changes := configcompose.PlanChanges(input, req.Sensors)
-	input.Changes = append(input.Changes, changes...)
-	composedSensors := configcompose.Compose(input)
-	for _, id := range configcompose.Uncarried(input) {
-		for _, c := range changes {
-			if c.ChangeID == id {
-				return nil, status.Errorf(codes.FailedPrecondition,
-					"%s change clashes with another sensor's name or hardware", c.Field)
-			}
-		}
-	}
+	changes := consent.Changes
+	composedSensors := configcompose.Compose(consent.Input)
 
 	// Build the proto with a placeholder version; we need configJSON for the
 	// atomic insert that returns the real version, so marshal without version first.
@@ -470,25 +470,21 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 
 	// NFR4 "Reset": an explicit push re-arms FR9's auto-convergence for
 	// exactly the sensors the caller named, same as a fresh FR4 rename does.
-	resetSensorIDs := configcompose.TouchedSensorIDs(inventory, req.Sensors)
+	resetSensorIDs := configcompose.TouchedSensorIDs(input.Inventory, req.Sensors)
+	for _, identified := range req.IdentifiedSensors {
+		resetSensorIDs = append(resetSensorIDs, identified.GetSensorId())
+	}
 
 	// Atomically assign version and record the pending push before publishing.
 	// This ensures the DB row always exists before the device can ack.
-	version, err := s.repo.InsertDeviceConfigNextVersion(ctx, boardID, configJSON, resetSensorIDs, changes)
+	version, err := s.repo.InsertDeviceConfigNextVersion(ctx, boardID, configJSON, resetSensorIDs, changes, consent.RetireIDs())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "record config push: %v", err)
 	}
 
 	// Re-marshal with the real version for the wire payload.
 	cfgProto.Version = uint64(version)
-	wire, err := configcompose.EncodeForBoard(cfgProto)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "encode config: %v", err)
-	}
-
-	// MQTT '/' → AMQP '.'; device_id should not contain '/' but sanitize to be safe.
-	routingKey := fmt.Sprintf("leaflab.%s.config", strings.ReplaceAll(req.DeviceId, "/", "."))
-	if err := s.publisher.Publish(ctx, mqttExchange, routingKey, wire); err != nil {
+	if err := s.publishDeviceConfig(ctx, cfgProto); err != nil {
 		// Row is in DB but publish failed — device never received the push.
 		// The row stays accepted=FALSE, which is correct: no ack will arrive.
 		return nil, status.Errorf(codes.Internal, "publish config: %v", err)
@@ -498,9 +494,22 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 		"device_id", req.DeviceId,
 		"version", version,
 		"sensors", len(composedSensors),
-		"override_sensors", len(req.Sensors))
+		"override_sensors", len(req.Sensors),
+		"identified_sensors", len(req.IdentifiedSensors),
+		"retired_sensor_ids", consent.RetireIDs())
 
 	return &pb.PushDeviceConfigResponse{Version: uint64(version)}, nil
+}
+
+// publishDeviceConfig sends a versioned config to its board.
+func (s *LeafLabAPIServer) publishDeviceConfig(ctx context.Context, cfg *configpb.DeviceConfig) error {
+	wire, err := configcompose.EncodeForBoard(cfg)
+	if err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	// MQTT '/' → AMQP '.'; device_id should not contain '/' but sanitize to be safe.
+	routingKey := fmt.Sprintf("leaflab.%s.config", strings.ReplaceAll(cfg.GetDeviceId(), "/", "."))
+	return s.publisher.Publish(ctx, mqttExchange, routingKey, wire)
 }
 
 func (s *LeafLabAPIServer) GetDeviceConfig(ctx context.Context, req *pb.GetDeviceConfigRequest) (*pb.GetDeviceConfigResponse, error) {
@@ -521,9 +530,9 @@ func (s *LeafLabAPIServer) GetDeviceConfig(ctx context.Context, req *pb.GetDevic
 }
 
 func (s *LeafLabAPIServer) ListBoards(ctx context.Context, _ *pb.ListBoardsRequest) (*pb.ListBoardsResponse, error) {
-	rows, err := s.repo.ListBoards(ctx)
+	rows, err := s.listBoardsForCaller(ctx)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list boards: %v", err)
+		return nil, err
 	}
 
 	boards := make([]*pb.BoardInfo, 0, len(rows))
@@ -537,8 +546,60 @@ func (s *LeafLabAPIServer) ListBoards(ctx context.Context, _ *pb.ListBoardsReque
 	return &pb.ListBoardsResponse{Boards: boards}, nil
 }
 
+// listBoardsForCaller is every board, or only the owner's for a credential.
+func (s *LeafLabAPIServer) listBoardsForCaller(ctx context.Context) ([]BoardRow, error) {
+	if !isCredentialCall(ctx) {
+		rows, err := s.repo.ListBoards(ctx)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "list boards: %v", err)
+		}
+		return rows, nil
+	}
+	ownerID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.repo.ListBoardsWithState(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list boards: %v", err)
+	}
+	var owned []BoardRow
+	for _, r := range rows {
+		if r.Owner != nil && r.Owner.LeafLabUserID == ownerID {
+			owned = append(owned, BoardRow{BoardID: r.BoardID, DeviceID: r.DeviceID})
+		}
+	}
+	return owned, nil
+}
+
+// requireOwnBoardForCredential limits a credential's reads to boards its owner
+// owns. Signed-in users may read any board.
+func (s *LeafLabAPIServer) requireOwnBoardForCredential(ctx context.Context, boardID int64) error {
+	if !isCredentialCall(ctx) {
+		return nil
+	}
+	callerUserID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return err
+	}
+	ownerID, owned, err := s.repo.GetCurrentBoardOwner(ctx, boardID)
+	if err != nil {
+		return status.Errorf(codes.Internal, "get board owner: %v", err)
+	}
+	if !owned || ownerID != callerUserID {
+		return status.Error(codes.PermissionDenied,
+			"caller does not own this board; an API token or agent credential reads only boards its owner owns")
+	}
+	return nil
+}
+
+// boardOnline reports whether the board is connected or recently heard from.
+func boardOnline(lastHeard *time.Time, now time.Time) bool {
+	return lastHeard != nil && now.Sub(*lastHeard) <= reportingThreshold
+}
+
 // ListBoardsWithState returns every board (FR4 — no owner filtering of which
-// boards appear) with a reporting state derived purely from sensor_reading
+// boards appear, except that a credential sees only its owner's) with a reporting state derived purely from sensor_reading
 // recency (FR5), plus M2's read-side ownership fields (board_name,
 // owned_by_caller, owner).
 func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, _ *pb.ListBoardsWithStateRequest) (*pb.ListBoardsWithStateResponse, error) {
@@ -554,7 +615,11 @@ func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, _ *pb.ListBo
 
 	now := time.Now()
 	boards := make([]*pb.BoardWithState, 0, len(rows))
+	scoped := isCredentialCall(ctx)
 	for _, r := range rows {
+		if scoped && (r.Owner == nil || r.Owner.LeafLabUserID != callerUserID) {
+			continue
+		}
 		bw := &pb.BoardWithState{
 			BoardId:        r.BoardID,
 			DeviceId:       r.DeviceID,
@@ -562,6 +627,7 @@ func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, _ *pb.ListBo
 			BoardName:      boardNameOrEmpty(r.BoardName),
 			Owner:          ownerToProto(r.Owner),
 			OwnedByCaller:  r.Owner != nil && r.Owner.LeafLabUserID == callerUserID,
+			Online:         boardOnline(r.LastHeardAt, now),
 		}
 		if r.LastReadingAt != nil {
 			bw.LastReadingAt = timestamppb.New(*r.LastReadingAt)
@@ -610,20 +676,36 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 		return nil, status.Errorf(codes.Internal, "get board identity: %v", err)
 	}
 
+	if err := s.requireOwnBoardForCredential(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
+
 	rows, err := s.repo.ListSensorDetailsForBoard(ctx, req.BoardId)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list sensor details: %v", err)
 	}
 
+	disabled, err := s.disabledSensorIDs(ctx, req.BoardId, identity.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+
 	now := time.Now()
 	sensors := make([]*pb.SensorDetail, 0, len(rows))
+	lastHeard := identity.LastSeenAt
 	for _, r := range rows {
+		if r.LatestRecordedAt != nil && (lastHeard == nil || r.LatestRecordedAt.After(*lastHeard)) {
+			lastHeard = r.LatestRecordedAt
+		}
 		sd := &pb.SensorDetail{
 			SensorId:       r.SensorID,
 			SensorName:     r.SensorName,
 			Unit:           r.Unit,
 			SensorTypeName: r.SensorTypeName,
 			ReportingState: reportingState(r.LatestRecordedAt, now),
+			State:          SensorStateOf(r.Retired, r.MissingFromReport),
+			LastHeard:      lastHeardProto(r.LatestRecordedAt),
+			Disabled:       disabled[r.SensorID],
 		}
 		if r.LatestRecordedAt != nil {
 			sd.LatestReading = &pb.LatestReading{
@@ -634,6 +716,9 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 		}
 		sd.RegionId = r.RegionID
 		sd.RegionName = r.RegionName
+		sd.ChipType = configcompose.ChipTypeFromName(r.ChipName)
+		sd.I2CAddress = r.I2CAddress
+		sd.MuxPath = r.MuxPath
 		sensors = append(sensors, sd)
 	}
 
@@ -647,6 +732,7 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 		OwnedByCaller:      identity.Owner != nil && identity.Owner.LeafLabUserID == callerUserID,
 		RecordedRegionId:   identity.RecordedRegionID,
 		RecordedRegionName: identity.RecordedRegionName,
+		Online:             boardOnline(lastHeard, now),
 	}, nil
 }
 
@@ -738,12 +824,12 @@ func (s *LeafLabAPIServer) CreateEnrolmentCode(ctx context.Context, _ *pb.Create
 	if err != nil {
 		return nil, err
 	}
-	code, expires, err := s.repo.CreateEnrolmentCode(ctx, enrolment.KindEnrol, callerUserID, nil)
+	issued, err := s.repo.CreateEnrolmentCode(ctx, enrolment.KindEnrol, callerUserID, nil)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "create enrolment code failed")
 	}
 	s.logger.Info("enrolment code issued", "leaflab_user_id", callerUserID, "kind", enrolment.KindEnrol)
-	return &pb.CreateEnrolmentCodeResponse{Code: code, ExpiresAt: timestamppb.New(expires)}, nil
+	return &pb.CreateEnrolmentCodeResponse{Code: issued.Code, ExpiresAt: timestamppb.New(issued.ExpiresAt), CodeId: issued.ID}, nil
 }
 
 // CreateRepairCode issues a re-pair code for a board the caller currently
@@ -760,12 +846,12 @@ func (s *LeafLabAPIServer) CreateRepairCode(ctx context.Context, req *pb.CreateR
 		return nil, err
 	}
 	boardID := req.BoardId
-	code, expires, err := s.repo.CreateEnrolmentCode(ctx, enrolment.KindRepair, callerUserID, &boardID)
+	issued, err := s.repo.CreateEnrolmentCode(ctx, enrolment.KindRepair, callerUserID, &boardID)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "create re-pair code failed")
 	}
 	s.logger.Info("re-pair code issued", "leaflab_user_id", callerUserID, "board_id", boardID, "kind", enrolment.KindRepair)
-	return &pb.CreateRepairCodeResponse{Code: code, ExpiresAt: timestamppb.New(expires)}, nil
+	return &pb.CreateRepairCodeResponse{Code: issued.Code, ExpiresAt: timestamppb.New(issued.ExpiresAt), CodeId: issued.ID}, nil
 }
 
 // devOfferObjectKey is the storage key for a board's dev build. Derived only
@@ -1206,6 +1292,52 @@ func (s *LeafLabAPIServer) RenameBoard(ctx context.Context, req *pb.RenameBoardR
 	return &pb.RenameBoardResponse{}, nil
 }
 
+// composeInput reads what LeafLab currently wants of a board. Errors are gRPC
+// statuses.
+func (s *LeafLabAPIServer) composeInput(ctx context.Context, boardID int64, deviceID string) (configcompose.ComposeInput, error) {
+	var in configcompose.ComposeInput
+	inventory, err := s.repo.ListSensorInventoryForBoard(ctx, boardID)
+	if err != nil {
+		return in, status.Errorf(codes.Internal, "list sensor inventory: %v", err)
+	}
+	lastAccepted, err := s.repo.GetLatestAcceptedConfig(ctx, deviceID)
+	if err != nil {
+		return in, status.Errorf(codes.Internal, "get latest accepted config: %v", err)
+	}
+	openChanges, err := s.repo.ListOpenChanges(ctx, boardID)
+	if err != nil {
+		return in, status.Errorf(codes.Internal, "list open changes: %v", err)
+	}
+	holds, err := s.repo.ListHoldStates(ctx, boardID)
+	if err != nil {
+		return in, status.Errorf(codes.Internal, "list hold states: %v", err)
+	}
+	return configcompose.ComposeInput{
+		Inventory:    inventory,
+		LastAccepted: lastAccepted.GetSensors(),
+		Changes:      openChanges,
+		Holds:        holds,
+	}, nil
+}
+
+// retireConsentError refuses a change, naming the sensors it would retire.
+func retireConsentError(retire []configcompose.Retirement) error {
+	detail := &pb.RetireConsentRequired{}
+	names := make([]string, len(retire))
+	for i, r := range retire {
+		names[i] = fmt.Sprintf("%q (sensor %d)", r.Name, r.SensorID)
+		detail.Sensors = append(detail.Sensors, &pb.SensorToRetire{SensorId: r.SensorID, Name: r.Name, Need: string(r.Need)})
+	}
+	st := status.Newf(codes.FailedPrecondition,
+		"this change retires sensors delivering no readings: %s; resubmit with their ids in retire_sensor_ids to agree",
+		strings.Join(names, ", "))
+	withDetail, err := st.WithDetails(detail)
+	if err != nil {
+		return st.Err()
+	}
+	return withDetail.Err()
+}
+
 // RenameSensor renames a sensor via the sensor_name_history SCD2 table
 // (FR4). Resolves sensor_id -> board_id (GetBoardIDForSensor) then
 // authorizeBoardWrite: only the sensor's board's current owner may rename
@@ -1238,11 +1370,24 @@ func (s *LeafLabAPIServer) RenameSensor(ctx context.Context, req *pb.RenameSenso
 		return nil, status.Errorf(codes.NotFound, "sensor %d not found", req.SensorId)
 	}
 
-	if _, err := s.authorizeBoardWrite(ctx, boardID); err != nil {
+	if err := s.authorizeSensorChange(ctx, boardID); err != nil {
 		return nil, err
 	}
 
-	if err := s.repo.RenameSensor(ctx, req.SensorId, req.Name); err != nil {
+	deviceID, err := s.repo.GetBoardDeviceID(ctx, boardID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get device for board: %v", err)
+	}
+	input, err := s.composeInput(ctx, boardID, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	consent, err := ValidateSensorChange(input, renameSubmission(req))
+	if err != nil {
+		return nil, err
+	}
+
+	if err := s.repo.RenameSensor(ctx, req.SensorId, req.Name, consent.RetireIDs()); err != nil {
 		if errors.Is(err, ErrSensorNameConflict) {
 			return nil, status.Errorf(codes.FailedPrecondition,
 				"sensor name %q is already used by another sensor on this board", req.Name)
@@ -1250,7 +1395,7 @@ func (s *LeafLabAPIServer) RenameSensor(ctx context.Context, req *pb.RenameSenso
 		return nil, status.Errorf(codes.Internal, "rename sensor: %v", err)
 	}
 
-	s.logger.Info("sensor renamed", "sensor_id", req.SensorId, "board_id", boardID)
+	s.logger.Info("sensor renamed", "sensor_id", req.SensorId, "board_id", boardID, "retired_sensor_ids", consent.RetireIDs())
 	return &pb.RenameSensorResponse{}, nil
 }
 

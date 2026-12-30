@@ -95,29 +95,44 @@ type state struct {
 	// -- unlike every other SCD2-shaped map here, there is no
 	// same-content-skip branch in the write path this mirrors.
 	AppBuildLogs map[string]repository.AppBuildLog
+	// Archive lifecycle state (migration 037): preservation markers,
+	// append-only preservation events, candidate plans, and archive run/item
+	// outcomes.
+	ArtifactPreservations      map[string]repository.ArtifactPreservation
+	ArtifactPreservationEvents map[string]repository.ArtifactPreservationEvent
+	ArchivePlans               map[string]repository.ArchivePlan
+	ArchiveCandidates          map[string]repository.ArchiveCandidate
+	ArchiveRuns                map[string]repository.ArchiveRun
+	ArchiveRunItems            map[string]repository.ArchiveRunItem
 }
 
 func newState() *state {
 	return &state{
-		BinaryPlatforms:     map[string][]repository.BinaryPlatform{},
-		Blobs:               map[string]repository.Blob{},
-		Firmware:            map[string]repository.FirmwareProvenance{},
-		VersionBlobRefs:     map[string]map[string]string{},
-		StoragePrefixes:     map[string]string{},
-		Apps:                map[string]repository.App{},
-		Charts:              map[string]repository.Chart{},
-		Builds:              map[string]repository.Build{},
-		Artifacts:           map[string]repository.Artifact{},
-		Idempotency:         map[string]map[string]idemEntry{},
-		Environments:        map[string]repository.Environment{},
-		Promotions:          map[string]repository.Promotion{},
-		PromotionEvents:     map[string]repository.PromotionEvent{},
-		PromotionSyncEvents: map[string]repository.PromotionSyncEvent{},
-		WritebackOutbox:     map[string]repository.WritebackOutbox{},
-		ReconcileRuns:       map[string]repository.ReconcileRun{},
-		ReleaseRuns:         map[string]repository.ReleaseRun{},
-		ReleaseRunTargets:   map[string]repository.ReleaseRunTarget{},
-		AppBuildLogs:        map[string]repository.AppBuildLog{},
+		BinaryPlatforms:            map[string][]repository.BinaryPlatform{},
+		Blobs:                      map[string]repository.Blob{},
+		Firmware:                   map[string]repository.FirmwareProvenance{},
+		VersionBlobRefs:            map[string]map[string]string{},
+		StoragePrefixes:            map[string]string{},
+		Apps:                       map[string]repository.App{},
+		Charts:                     map[string]repository.Chart{},
+		Builds:                     map[string]repository.Build{},
+		Artifacts:                  map[string]repository.Artifact{},
+		Idempotency:                map[string]map[string]idemEntry{},
+		Environments:               map[string]repository.Environment{},
+		Promotions:                 map[string]repository.Promotion{},
+		PromotionEvents:            map[string]repository.PromotionEvent{},
+		PromotionSyncEvents:        map[string]repository.PromotionSyncEvent{},
+		WritebackOutbox:            map[string]repository.WritebackOutbox{},
+		ReconcileRuns:              map[string]repository.ReconcileRun{},
+		ReleaseRuns:                map[string]repository.ReleaseRun{},
+		ReleaseRunTargets:          map[string]repository.ReleaseRunTarget{},
+		AppBuildLogs:               map[string]repository.AppBuildLog{},
+		ArtifactPreservations:      map[string]repository.ArtifactPreservation{},
+		ArtifactPreservationEvents: map[string]repository.ArtifactPreservationEvent{},
+		ArchivePlans:               map[string]repository.ArchivePlan{},
+		ArchiveCandidates:          map[string]repository.ArchiveCandidate{},
+		ArchiveRuns:                map[string]repository.ArchiveRun{},
+		ArchiveRunItems:            map[string]repository.ArchiveRunItem{},
 	}
 }
 
@@ -244,6 +259,9 @@ func (r *Registry) ReleaseRuns() repository.ReleaseRunRepository { return releas
 // AppBuildLogs returns a distinct type for the same reason Environments
 // does.
 func (r *Registry) AppBuildLogs() repository.AppBuildLogRepository { return appBuildLogFake{r} }
+
+// Archives returns a distinct type for the same reason Environments does.
+func (r *Registry) Archives() repository.ArchiveRepository { return archiveFake{r} }
 
 // WithTx snapshots state, runs fn against a Registry sharing that snapshot,
 // and commits the snapshot back only if fn succeeds — giving the fake the
@@ -591,7 +609,7 @@ func (r *Registry) RecordArtifact(ctx context.Context, a repository.Artifact, co
 		// 007's artifact_state_shape CHECK) -- guard explicitly rather than
 		// relying on a.Digest never being "" too, which happens to be true
 		// today but shouldn't be load-bearing.
-		if existing.Digest != "" && existing.Digest == a.Digest && existing.Version == a.Version && existing.Kind == a.Kind && ownerID(existing) == ownerID(a) {
+		if existing.State == repository.ArtifactStatePublished && existing.Digest != "" && existing.Digest == a.Digest && existing.Version == a.Version && existing.Kind == a.Kind && ownerID(existing) == ownerID(a) {
 			// Promotability is derived LIVE (issue #833) -- re-derived here
 			// from the owner's CURRENT deploy_unit rather than replayed
 			// verbatim from the stored row, so a replay reflects any
@@ -620,6 +638,13 @@ func (r *Registry) RecordArtifact(ctx context.Context, a repository.Artifact, co
 		// (owner, kind, version). A real conflict, not a retry.
 		return nil, false, fmt.Errorf("%w: artifact %s %s already published with digest %s",
 			repository.ErrAlreadyExists, r.ownerFullName(existing), a.Version, existing.Digest)
+	case repository.ArtifactStateArchived:
+		if existing.Digest == a.Digest {
+			return nil, false, fmt.Errorf("%w: artifact %s %s is archived",
+				repository.ErrArtifactArchived, r.ownerFullName(existing), a.Version)
+		}
+		return nil, false, fmt.Errorf("%w: artifact %s %s is archived with digest %s",
+			repository.ErrArtifactArchivedConflict, r.ownerFullName(existing), a.Version, existing.Digest)
 	default: // allocated, failed
 		return nil, false, fmt.Errorf("%w: artifact %s %s is %q -- BeginPublish must transition it to \"publishing\" before RecordArtifact can complete it",
 			repository.ErrFailedPrecondition, r.ownerFullName(existing), a.Version, existing.State)
@@ -753,7 +778,7 @@ func (r *Registry) AdoptArtifact(ctx context.Context, a repository.Artifact, con
 	// Promotability is re-derived live (issue #833), same as RecordArtifact's
 	// matching replay branch above.
 	for _, existing := range r.state.Artifacts {
-		if existing.Digest != "" && existing.Digest == a.Digest && existing.Version == a.Version && existing.Kind == a.Kind && ownerID(existing) == ownerID(a) {
+		if existing.State == repository.ArtifactStatePublished && existing.Digest != "" && existing.Digest == a.Digest && existing.Version == a.Version && existing.Kind == a.Kind && ownerID(existing) == ownerID(a) {
 			out := r.livePromotability(existing)
 			return &out, true, nil
 		}
@@ -772,6 +797,9 @@ func (r *Registry) AdoptArtifact(ctx context.Context, a repository.Artifact, con
 	case repository.ArtifactStatePublished:
 		return nil, false, fmt.Errorf("%w: artifact %s %s already published with digest %s",
 			repository.ErrAlreadyExists, r.ownerFullName(existing), a.Version, existing.Digest)
+	case repository.ArtifactStateArchived:
+		return nil, false, fmt.Errorf("%w: artifact %s %s is archived",
+			repository.ErrArtifactArchived, r.ownerFullName(existing), a.Version)
 	default: // allocated
 		return nil, false, fmt.Errorf("%w: artifact %s %s is %q -- AdoptArtifact only applies when there is no row, or the row is \"failed\" or \"publishing\"; a live allocation must be let run its course (or explicitly failed via FailPublish) before it can be adopted",
 			repository.ErrFailedPrecondition, r.ownerFullName(existing), a.Version, existing.State)
@@ -990,6 +1018,10 @@ func (r *Registry) BeginPublish(ctx context.Context, kind repository.ArtifactKin
 	// before that target's own push, the stale-row reaper could reap a row
 	// whose leg simply hadn't started yet, using the WHOLE run's duration
 	// as its budget instead of one leg's.
+	if existing.State == repository.ArtifactStateArchived {
+		return nil, fmt.Errorf("%w: artifact %s %s is archived -- BeginPublish cannot start from here",
+			repository.ErrArtifactArchived, r.ownerFullName(existing), version)
+	}
 	if existing.State != repository.ArtifactStateAllocated &&
 		existing.State != repository.ArtifactStateFailed &&
 		existing.State != repository.ArtifactStatePublishing {
@@ -1012,6 +1044,10 @@ func (r *Registry) FailPublish(ctx context.Context, kind repository.ArtifactKind
 	existing, found := r.findByOwnerKindVersion(kind, owner, version)
 	if !found {
 		return nil, fmt.Errorf("%w: no artifact found for %s %s %s", repository.ErrFailedPrecondition, string(kind), owner, version)
+	}
+	if existing.State == repository.ArtifactStateArchived {
+		return nil, fmt.Errorf("%w: artifact %s %s is archived -- FailPublish cannot start from here",
+			repository.ErrArtifactArchived, r.ownerFullName(existing), version)
 	}
 	if existing.State != repository.ArtifactStatePublishing {
 		return nil, fmt.Errorf("%w: artifact %s %s is %q, not \"publishing\" -- FailPublish cannot start from here",

@@ -22,6 +22,7 @@ import (
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/configcompose"
+	"github.com/whale-net/everything/leaflab/enrolment"
 	"github.com/whale-net/everything/libs/go/grpcauth"
 )
 
@@ -121,6 +122,8 @@ type publishedMessage struct {
 // would, so a test that forgets to seed a fixture fails as "not found"
 // rather than panicking on a nil map.
 type fakeRepository struct {
+	sensorChanges []sensorChangeWrite
+
 	// users maps an OIDC subject to a leaflab_user_id. A subject absent
 	// here has no leaflab_user row (LB1 -- leaflab-api never creates one).
 	users map[string]int64
@@ -135,6 +138,7 @@ type fakeRepository struct {
 	admins map[int64]bool
 
 	issuedCodes     []issuedCode
+	enrolmentCodes  map[int64]EnrolmentCodeRow
 	queuedOffers    []queuedOffer
 	firmwareReports map[int64]FirmwareStatusRow
 
@@ -371,7 +375,7 @@ func (f *fakeRepository) GetBoardIDForDeviceID(_ context.Context, deviceID strin
 	return id, ok, nil
 }
 
-func (f *fakeRepository) InsertDeviceConfigNextVersion(_ context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, _ []configcompose.DesiredChange) (int64, error) {
+func (f *fakeRepository) InsertDeviceConfigNextVersion(_ context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, _ []configcompose.DesiredChange, _ []int64) (int64, error) {
 	f.nextVersion++
 	f.insertedConfigs = append(f.insertedConfigs, insertedConfig{boardID: boardID, configJSON: configJSON, resetSensorIDs: resetSensorIDs})
 	return f.nextVersion, nil
@@ -589,7 +593,16 @@ func (f *fakeRepository) GetBoardIDForSensor(_ context.Context, sensorID int64) 
 // contract closely enough for the unit-level FR4 tests: a sensor_id marked
 // in renameConflictSensors refuses with no write, exactly like a real
 // 23505 unique-violation would.
-func (f *fakeRepository) RenameSensor(_ context.Context, sensorID int64, name string) error {
+func (f *fakeRepository) GetBoardDeviceID(_ context.Context, boardID int64) (string, error) {
+	for deviceID, id := range f.devices {
+		if id == boardID {
+			return deviceID, nil
+		}
+	}
+	return "", nil
+}
+
+func (f *fakeRepository) RenameSensor(_ context.Context, sensorID int64, name string, _ []int64) error {
 	if f.renameConflictSensors[sensorID] {
 		return ErrSensorNameConflict
 	}
@@ -730,9 +743,19 @@ func (f *fakeRepository) GetRegionTree(_ context.Context, rootRegionID int64) ([
 }
 
 // CreateEnrolmentCode records the issue and returns a fixed fake code.
-func (f *fakeRepository) CreateEnrolmentCode(_ context.Context, kind string, issuerUserID int64, boardID *int64) (string, time.Time, error) {
+func (f *fakeRepository) CreateEnrolmentCode(_ context.Context, kind string, issuerUserID int64, boardID *int64) (enrolment.Issued, error) {
 	f.issuedCodes = append(f.issuedCodes, issuedCode{kind: kind, issuer: issuerUserID, boardID: boardID})
-	return "ABCDE-FGHJK", time.Now().Add(15 * time.Minute), nil
+	return enrolment.Issued{ID: int64(len(f.issuedCodes)), Code: fakeEnrolmentCode, ExpiresAt: time.Now().Add(15 * time.Minute)}, nil
+}
+
+const fakeEnrolmentCode = "ABCDE-FGHJK"
+
+// GetEnrolmentCode serves enrolmentCodes to the user who issued the code.
+func (f *fakeRepository) GetEnrolmentCode(_ context.Context, codeID, issuerUserID int64) (EnrolmentCodeRow, bool, error) {
+	if i := codeID - 1; i < 0 || i >= int64(len(f.issuedCodes)) || f.issuedCodes[i].issuer != issuerUserID {
+		return EnrolmentCodeRow{}, false, nil
+	}
+	return f.enrolmentCodes[codeID], true, nil
 }
 
 type issuedCode struct {

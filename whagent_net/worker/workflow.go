@@ -105,6 +105,11 @@
 // The idle expiry change (ResolveIdleTimeout at start, see idle.go) is gated
 // behind "session-workflow-idle-expiry": a pre-change run never calls it and
 // starts an idle clock only when the pre-deploy ArmIdleTimer sweep arrives.
+// Code execution (`run_python` tool exposure, dispatch, and metadata-only
+// artifact guidance) is gated behind "session-workflow-code-execution": a
+// pre-change run never sets CodeExecution/ToolResultOffloadMode on activity
+// inputs and dispatches run_python through ActivityDispatchTool like any other
+// unknown tool name.
 // The next behavior-changing edit to this file must add its own change ID
 // the same way.
 //
@@ -214,6 +219,29 @@ var defaultActivityOptions = workflow.ActivityOptions{
 // runs its searches (at most session.MaxWebSearchMaxSearches) inside the
 // same attempt, under the same ceiling.
 var callModelActivityOptions = workflow.ActivityOptions{
+	StartToCloseTimeout: 5 * time.Minute,
+	RetryPolicy: &temporal.RetryPolicy{
+		MaximumAttempts: 3,
+	},
+}
+
+// codeExecutionChangeID gates exposing/dispatching run_python and passing
+// artifact-guidance flags to CallModel (NFR1).
+const codeExecutionChangeID = "session-workflow-code-execution"
+
+// contextChainChangeID gates threading compact context references instead of
+// full event-ID lists through processTurn's activity inputs/outputs (NFR1).
+const contextChainChangeID = "session-workflow-context-chain"
+
+// runPythonContextRefsChangeID gates passing the compact context-reference
+// version on RunPythonInput (NFR1).
+const runPythonContextRefsChangeID = "session-workflow-run-python-context-refs"
+
+// runPythonActivityOptions bounds ActivityRunPython execution time and retries.
+// A run can execute up to DefaultMontyMaxSubcalls call_tool subcalls, each a
+// round-trip to a remote MCP server, so the ceiling allows MCP latency beyond
+// the 2-minute default.
+var runPythonActivityOptions = workflow.ActivityOptions{
 	StartToCloseTimeout: 5 * time.Minute,
 	RetryPolicy: &temporal.RetryPolicy{
 		MaximumAttempts: 3,
@@ -431,29 +459,44 @@ func runTurn(ctx workflow.Context, stopCh workflow.ReceiveChannel, sessionID uui
 // through verbatim into DispatchToolInput.Mode/.Unlocked so dispatch's
 // search-mode refusal gate (FR9) always agrees with what was offered, never
 // a value re-derived here.
-func dispatchToolCall(ctx workflow.Context, sessionID uuid.UUID, turn int, callIndex int, def session.AgentDefinition, call llm.ToolCall, mode session.ToolLoadingMode, unlocked []string) error {
+func dispatchToolCall(ctx workflow.Context, sessionID uuid.UUID, turn int, callIndex int, resolved ResolveAgentDefinitionResult, call llm.ToolCall, mode session.ToolLoadingMode, unlocked []string) error {
+	if workflow.GetVersion(ctx, codeExecutionChangeID, workflow.DefaultVersion, 1) >= 1 && resolved.CodeExecution && call.Name == tools.RunPythonName {
+		runIn := RunPythonInput{
+			SessionID:    sessionID,
+			Turn:         turn,
+			CallIndex:    callIndex,
+			CallID:       call.ID,
+			RawArguments: call.Arguments,
+		}
+		if v := workflow.GetVersion(ctx, runPythonContextRefsChangeID, workflow.DefaultVersion, 1); v >= 1 {
+			runIn.ContextRefsVersion = int(v)
+		}
+		return workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, runPythonActivityOptions), ActivityRunPython, runIn).Get(ctx, nil)
+	}
+
 	searchVersion := workflow.GetVersion(ctx, "session-workflow-tool-search-loading", workflow.DefaultVersion, 1)
-	if searchVersion >= 1 && def.ToolLoadingMode == session.ToolLoadingModeSearch && call.Name == tools.SearchToolsName {
+	if searchVersion >= 1 && resolved.ToolLoadingMode == session.ToolLoadingModeSearch && call.Name == tools.SearchToolsName {
 		searchIn := SearchToolsInput{
-			SessionID: sessionID,
-			AgentID:   def.AgentID,
-			ToolSet:   def.ToolSet,
-			Turn:      turn,
-			CallIndex: callIndex,
-			Call:      call,
+			SessionID:    sessionID,
+			AgentID:      resolved.AgentID,
+			DefinitionID: resolved.DefinitionID,
+			Turn:         turn,
+			CallIndex:    callIndex,
+			Call:         call,
 		}
 		return workflow.ExecuteActivity(ctx, ActivitySearchTools, searchIn).Get(ctx, nil)
 	}
 
 	dispatchIn := DispatchToolInput{
-		SessionID: sessionID,
-		AgentID:   def.AgentID,
-		ToolSet:   def.ToolSet,
-		Turn:      turn,
-		CallIndex: callIndex,
-		Call:      call,
-		Mode:      mode,
-		Unlocked:  unlocked,
+		SessionID:             sessionID,
+		AgentID:               resolved.AgentID,
+		DefinitionID:          resolved.DefinitionID,
+		Turn:                  turn,
+		CallIndex:             callIndex,
+		Call:                  call,
+		Mode:                  mode,
+		Unlocked:              unlocked,
+		ToolResultOffloadMode: resolved.ToolResultOffloadMode,
 	}
 	return workflow.ExecuteActivity(ctx, ActivityDispatchTool, dispatchIn).Get(ctx, nil)
 }
@@ -481,6 +524,11 @@ func dispatchToolCall(ctx workflow.Context, sessionID uuid.UUID, turn int, callI
 // as a raw error (the old, pre-failTurn behavior) rather than writing a
 // failed status.
 func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTurnSignal) (CommitTurnResult, error) {
+	// contextChainVersion gates compact context references: under v1,
+	// BuildContext persists the event-ID list as an immutable context record
+	// and the workflow threads only its ContextHeadID (plus the definition ID)
+	// across activity inputs/outputs (FR6/NFR1).
+	contextChainVersion := workflow.GetVersion(ctx, contextChainChangeID, workflow.DefaultVersion, 1)
 	v := workflow.GetVersion(ctx, "session-workflow-cap-enforcement", workflow.DefaultVersion, 1)
 	// turnCapAfterFinal moves the turn cap out of the tool loop and onto the
 	// post-final-response check, and adds the single-turn done outcome (a
@@ -509,7 +557,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		// depth against a resumed/replayed run whose prior "after" check
 		// committed the cap event but was interrupted before the session
 		// status write landed.
-		check, err := evaluateCaps(ctx, sessionID, turn-1, resolved.Definition)
+		check, err := evaluateCaps(ctx, sessionID, turn-1, resolved)
 		if err != nil {
 			return failTurn(ctx, sessionID, turn, err)
 		}
@@ -544,7 +592,8 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 	// (search-loading's own gate is nested under toolVersion>=1 in
 	// #2669's original placement), so nothing here needs to re-check it.
 	searchVersion := workflow.GetVersion(ctx, "session-workflow-tool-search-loading", workflow.DefaultVersion, 1)
-	searchMode := searchVersion >= 1 && resolved.Definition.ToolLoadingMode == session.ToolLoadingModeSearch
+	searchMode := searchVersion >= 1 && resolved.ToolLoadingMode == session.ToolLoadingModeSearch
+	codeExecVersion := workflow.GetVersion(ctx, codeExecutionChangeID, workflow.DefaultVersion, 1)
 
 	// toolMode/toolUnlocked mirror whichever listIn below actually ran
 	// (this search-mode block, or the bulk-mode block after BuildContext)
@@ -570,12 +619,15 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 			return failTurn(ctx, sessionID, turn, err)
 		}
 		listIn := ListToolDefinitionsInput{
-			SessionID: sessionID,
-			Turn:      turn,
-			AgentID:   resolved.Definition.AgentID,
-			ToolSet:   resolved.Definition.ToolSet,
-			Mode:      session.ToolLoadingModeSearch,
-			Unlocked:  unlockedResult.ToolNames,
+			SessionID:    sessionID,
+			Turn:         turn,
+			AgentID:      resolved.AgentID,
+			DefinitionID: resolved.DefinitionID,
+			Mode:         session.ToolLoadingModeSearch,
+			Unlocked:     unlockedResult.ToolNames,
+		}
+		if codeExecVersion >= 1 {
+			listIn.CodeExecution = resolved.CodeExecution
 		}
 		if err := workflow.ExecuteActivity(ctx, ActivityListToolDefinitions, listIn).Get(ctx, nil); err != nil {
 			return failTurn(ctx, sessionID, turn, err)
@@ -586,10 +638,11 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 
 	var built BuildContextResult
 	buildIn := BuildContextInput{
-		SessionID:  sessionID,
-		Turn:       turn,
-		Definition: resolved.Definition,
-		Input:      in.Input,
+		SessionID:           sessionID,
+		Turn:                turn,
+		Input:               in.Input,
+		DefinitionID:        resolved.DefinitionID,
+		ContextChainVersion: int(contextChainVersion),
 	}
 	if err := workflow.ExecuteActivity(ctx, ActivityBuildContext, buildIn).Get(ctx, &built); err != nil {
 		if v == workflow.DefaultVersion {
@@ -613,10 +666,13 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 
 	if toolVersion >= 1 && !searchMode {
 		listIn := ListToolDefinitionsInput{
-			SessionID: sessionID,
-			Turn:      turn,
-			AgentID:   resolved.Definition.AgentID,
-			ToolSet:   resolved.Definition.ToolSet,
+			SessionID:    sessionID,
+			Turn:         turn,
+			AgentID:      resolved.AgentID,
+			DefinitionID: resolved.DefinitionID,
+		}
+		if codeExecVersion >= 1 {
+			listIn.CodeExecution = resolved.CodeExecution
 		}
 		if err := workflow.ExecuteActivity(ctx, ActivityListToolDefinitions, listIn).Get(ctx, nil); err != nil {
 			return failTurn(ctx, sessionID, turn, err)
@@ -627,13 +683,23 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 
 	var modelResult CallModelResult
 	callIn := CallModelInput{
-		SessionID:    sessionID,
-		Turn:         turn,
-		Model:        resolved.Model,
-		Provider:     resolved.Provider,
-		EventIDs:     built.EventIDs,
-		SystemPrompt: resolved.Definition.SystemPrompt,
-		WebSearch:    webSearchOptions(resolved.Definition),
+		SessionID:           sessionID,
+		Turn:                turn,
+		Model:               resolved.Model,
+		Provider:            resolved.Provider,
+		WebSearch:           webSearchOptions(resolved),
+		ContextChainVersion: int(contextChainVersion),
+	}
+	if contextChainVersion >= 1 {
+		callIn.ContextHeadID = built.ContextHeadID
+		callIn.DefinitionID = resolved.DefinitionID
+	} else {
+		callIn.EventIDs = built.EventIDs
+		callIn.SystemPrompt = resolved.legacySystemPrompt
+	}
+	if codeExecVersion >= 1 {
+		callIn.ToolResultOffloadMode = resolved.ToolResultOffloadMode
+		callIn.CodeExecution = resolved.CodeExecution
 	}
 	if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, callModelActivityOptions), ActivityCallModel, callIn).Get(ctx, &modelResult); err != nil {
 		if v == workflow.DefaultVersion {
@@ -669,10 +735,16 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 	// consistent with it not being offered until the next external turn.
 
 	var (
-		callIndex   int
-		finalEvents = built.EventIDs
-		prior       CommitToolLoopIterationResult
+		callIndex          int
+		finalEvents        []uuid.UUID
+		finalContextHeadID uuid.UUID
+		prior              CommitToolLoopIterationResult
 	)
+	if contextChainVersion >= 1 {
+		finalContextHeadID = built.ContextHeadID
+	} else {
+		finalEvents = built.EventIDs
+	}
 
 	if toolVersion >= 1 && loopVersion >= 1 {
 		// The bounded inner loop: dispatch this response's tool calls,
@@ -685,7 +757,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		// (session.CapKindToolIterations) rather than looping without
 		// bound. modelCalls starts at 1 -- the CallModel call above already
 		// made the turn's first.
-		maxIter := maxToolIterations(resolved.Definition)
+		maxIter := maxToolIterations(resolved)
 		modelCalls := 1
 		intermediateIndex := 0
 
@@ -721,7 +793,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 			// runs across the whole turn, not reset per response --
 			// context.go's toolCallEventType doc comment.
 			for _, call := range modelResult.Response.ToolCalls {
-				if err := dispatchToolCall(ctx, sessionID, turn, callIndex, resolved.Definition, call, toolMode, toolUnlocked); err != nil {
+				if err := dispatchToolCall(ctx, sessionID, turn, callIndex, resolved, call, toolMode, toolUnlocked); err != nil {
 					return failTurn(ctx, sessionID, turn, err)
 				}
 				callIndex++
@@ -735,7 +807,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 				Model:     resolved.Model,
 				Response:  modelResult.Response,
 
-				WebSearchMaxSearches: webSearchLimit(resolved.Definition),
+				WebSearchMaxSearches: webSearchLimit(resolved),
 			}
 			if err := workflow.ExecuteActivity(ctx, ActivityCommitToolLoopIteration, commitLoopIn).Get(ctx, &loopResult); err != nil {
 				return failTurn(ctx, sessionID, turn, err)
@@ -766,10 +838,10 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 			// iterations, so only the cost half can newly trip here.
 			if turnCapAfterFinal >= 1 {
 				// Cost only: the turn cap waits for this turn's final response.
-				if check := checkCostCap(resolved.Definition, baseCostUSD+prior.CostUSD); check.Capped {
+				if check := checkCostCap(resolved, baseCostUSD+prior.CostUSD); check.Capped {
 					return cappedTurn(ctx, sessionID, turn, check.CapKind)
 				}
-			} else if check, err := checkCaps(turn, resolved.Definition, baseCostUSD+prior.CostUSD); err != nil {
+			} else if check, err := checkCaps(turn, resolved, baseCostUSD+prior.CostUSD); err != nil {
 				return failTurn(ctx, sessionID, turn, err)
 			} else if check.Capped {
 				return cappedTurn(ctx, sessionID, turn, check.CapKind)
@@ -777,24 +849,39 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 
 			var rebuilt BuildContextResult
 			rebuildIn := BuildContextInput{
-				SessionID:  sessionID,
-				Turn:       turn,
-				Definition: resolved.Definition,
-				Input:      in.Input,
+				SessionID:           sessionID,
+				Turn:                turn,
+				Input:               in.Input,
+				DefinitionID:        resolved.DefinitionID,
+				ContextChainVersion: int(contextChainVersion),
 			}
 			if err := workflow.ExecuteActivity(ctx, ActivityBuildContext, rebuildIn).Get(ctx, &rebuilt); err != nil {
 				return failTurn(ctx, sessionID, turn, err)
 			}
-			finalEvents = rebuilt.EventIDs
+			if contextChainVersion >= 1 {
+				finalContextHeadID = rebuilt.ContextHeadID
+			} else {
+				finalEvents = rebuilt.EventIDs
+			}
 
 			loopCallIn := CallModelInput{
-				SessionID:    sessionID,
-				Turn:         turn,
-				Model:        resolved.Model,
-				Provider:     resolved.Provider,
-				EventIDs:     rebuilt.EventIDs,
-				SystemPrompt: resolved.Definition.SystemPrompt,
-				WebSearch:    webSearchOptions(resolved.Definition),
+				SessionID:           sessionID,
+				Turn:                turn,
+				Model:               resolved.Model,
+				Provider:            resolved.Provider,
+				WebSearch:           webSearchOptions(resolved),
+				ContextChainVersion: int(contextChainVersion),
+			}
+			if contextChainVersion >= 1 {
+				loopCallIn.ContextHeadID = rebuilt.ContextHeadID
+				loopCallIn.DefinitionID = resolved.DefinitionID
+			} else {
+				loopCallIn.EventIDs = rebuilt.EventIDs
+				loopCallIn.SystemPrompt = resolved.legacySystemPrompt
+			}
+			if codeExecVersion >= 1 {
+				loopCallIn.ToolResultOffloadMode = resolved.ToolResultOffloadMode
+				loopCallIn.CodeExecution = resolved.CodeExecution
 			}
 			if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, callModelActivityOptions), ActivityCallModel, loopCallIn).Get(ctx, &modelResult); err != nil {
 				return failTurn(ctx, sessionID, turn, err)
@@ -805,7 +892,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		// "session-workflow-tool-loop" deploys: dispatch this one response's
 		// tool calls once, never looping back to the model.
 		for i, call := range modelResult.Response.ToolCalls {
-			if err := dispatchToolCall(ctx, sessionID, turn, i, resolved.Definition, call, toolMode, toolUnlocked); err != nil {
+			if err := dispatchToolCall(ctx, sessionID, turn, i, resolved, call, toolMode, toolUnlocked); err != nil {
 				return failTurn(ctx, sessionID, turn, err)
 			}
 		}
@@ -816,16 +903,21 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		SessionID:             sessionID,
 		Turn:                  turn,
 		Model:                 resolved.Model,
-		EventIDs:              finalEvents,
 		Response:              modelResult.Response,
 		PriorPromptTokens:     prior.PromptTokens,
 		PriorCompletionTokens: prior.CompletionTokens,
 		PriorCostUSD:          prior.CostUSD,
 		PriorCostEstimated:    prior.CostEstimated,
-		WebSearchMaxSearches:  webSearchLimit(resolved.Definition),
+		WebSearchMaxSearches:  webSearchLimit(resolved),
+		ContextChainVersion:   int(contextChainVersion),
 
 		PriorWebSearchRequests:        prior.WebSearchRequests,
 		PriorWebSearchCountIncomplete: prior.WebSearchCountIncomplete,
+	}
+	if contextChainVersion >= 1 {
+		commitIn.ContextHeadID = finalContextHeadID
+	} else {
+		commitIn.EventIDs = finalEvents
 	}
 	if err := workflow.ExecuteActivity(ctx, ActivityCommitTurn, commitIn).Get(ctx, &commitResult); err != nil {
 		if v == workflow.DefaultVersion {
@@ -842,7 +934,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		// rather than waiting for a further signal that will never come
 		// (Testing phase's "does not process a further signalled turn").
 		if turnCapAfterFinal >= 1 {
-			final, err := evaluateFinalCaps(ctx, sessionID, turn, resolved.Definition)
+			final, err := evaluateFinalCaps(ctx, sessionID, turn, resolved)
 			if err != nil {
 				return failTurn(ctx, sessionID, turn, err)
 			}
@@ -856,7 +948,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 			}
 			return commitResult, nil
 		}
-		check, err := evaluateCaps(ctx, sessionID, turn, resolved.Definition)
+		check, err := evaluateCaps(ctx, sessionID, turn, resolved)
 		if err != nil {
 			return failTurn(ctx, sessionID, turn, err)
 		}
@@ -868,17 +960,17 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 	return commitResult, nil
 }
 
-// webSearchOptions is def's search setting for CallModel; nil when off.
-func webSearchOptions(def session.AgentDefinition) *llm.WebSearchOptions {
-	if !def.WebSearch {
+// webSearchOptions is res's search setting for CallModel; nil when off.
+func webSearchOptions(res ResolveAgentDefinitionResult) *llm.WebSearchOptions {
+	if !res.WebSearch {
 		return nil
 	}
-	return &llm.WebSearchOptions{MaxSearches: def.WebSearchMaxSearches}
+	return &llm.WebSearchOptions{MaxSearches: res.WebSearchMaxSearches}
 }
 
-// webSearchLimit is def's search limit for cost estimation; 0 when off.
-func webSearchLimit(def session.AgentDefinition) int {
-	if opts := webSearchOptions(def); opts != nil {
+// webSearchLimit is res's search limit for cost estimation; 0 when off.
+func webSearchLimit(res ResolveAgentDefinitionResult) int {
+	if opts := webSearchOptions(res); opts != nil {
 		return opts.MaxSearches
 	}
 	return 0
@@ -901,12 +993,12 @@ func webSearchLimit(def session.AgentDefinition) int {
 // "after" call's whole point is to observe this turn's own
 // just-committed cost, which the "before" call's read necessarily
 // predates.
-func evaluateCaps(ctx workflow.Context, sessionID uuid.UUID, turnForCapCheck int, def session.AgentDefinition) (capCheck, error) {
+func evaluateCaps(ctx workflow.Context, sessionID uuid.UUID, turnForCapCheck int, res ResolveAgentDefinitionResult) (capCheck, error) {
 	var sum SumCostResult
 	if err := workflow.ExecuteActivity(ctx, ActivitySumCost, SumCostInput{SessionID: sessionID}).Get(ctx, &sum); err != nil {
 		return capCheck{}, err
 	}
-	return checkCaps(turnForCapCheck, def, sum.CostUSD)
+	return checkCaps(turnForCapCheck, res, sum.CostUSD)
 }
 
 // finalCapResult is evaluateFinalCaps' outcome for a turn whose final
@@ -920,16 +1012,16 @@ type finalCapResult struct {
 // evaluateFinalCaps is the post-final-response cap check (FR6/FR7, C6): cost
 // is checked first so a cost cap reached on the same turn wins, then the turn
 // cap. An effective max_turns of 1 ends the session as done rather than capped.
-func evaluateFinalCaps(ctx workflow.Context, sessionID uuid.UUID, turn int, def session.AgentDefinition) (finalCapResult, error) {
+func evaluateFinalCaps(ctx workflow.Context, sessionID uuid.UUID, turn int, res ResolveAgentDefinitionResult) (finalCapResult, error) {
 	var sum SumCostResult
 	if err := workflow.ExecuteActivity(ctx, ActivitySumCost, SumCostInput{SessionID: sessionID}).Get(ctx, &sum); err != nil {
 		return finalCapResult{}, err
 	}
-	if check := checkCostCap(def, sum.CostUSD); check.Capped {
+	if check := checkCostCap(res, sum.CostUSD); check.Capped {
 		return finalCapResult{capped: true, capKind: check.CapKind}, nil
 	}
-	if turn >= effectiveMaxTurns(def) {
-		if effectiveMaxTurns(def) == 1 {
+	if turn >= effectiveMaxTurns(res) {
+		if effectiveMaxTurns(res) == 1 {
 			return finalCapResult{singleTurnDone: true}, nil
 		}
 		return finalCapResult{capped: true, capKind: session.CapKindTurns}, nil

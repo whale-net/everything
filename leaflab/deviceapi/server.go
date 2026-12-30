@@ -17,6 +17,7 @@ type Server struct {
 	signer Signer
 	cfg    TokenConfig
 	urls   URLSigner
+	broker BrokerEndpoint
 	now    func() time.Time
 }
 
@@ -27,6 +28,12 @@ func NewServer(store Store, signer Signer, cfg TokenConfig) *Server {
 // WithURLSigner sets how offer locations become short-lived download URLs.
 func (s *Server) WithURLSigner(u URLSigner) *Server {
 	s.urls = u
+	return s
+}
+
+// WithBrokerEndpoint sets the MQTT endpoint advertised from /v1/token.
+func (s *Server) WithBrokerEndpoint(b BrokerEndpoint) *Server {
+	s.broker = b
 	return s
 }
 
@@ -86,6 +93,12 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := TokenResponse{Username: s.cfg.mqttUsername(req.DeviceID), ClientID: req.DeviceID, Password: tok, ExpiresAt: exp.Unix()}
+	if s.broker.Host != "" {
+		port, tls := s.broker.Port, s.broker.TLS
+		resp.MQTTHost = s.broker.Host
+		resp.MQTTPort = &port
+		resp.MQTTTLS = &tls
+	}
 	offer, err := s.offerFor(r.Context(), req.DeviceID)
 	if err != nil {
 		// The error never carries the location or signed URL.

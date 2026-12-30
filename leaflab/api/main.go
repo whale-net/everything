@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -54,11 +55,15 @@ func run() error {
 	grpcOIDCIssuer := getEnv("GRPC_OIDC_ISSUER", "")
 	grpcOIDCClientID := getEnv("GRPC_OIDC_CLIENT_ID", "")
 	writeClientIDs := parseWriteClientIDs(getEnv("GRPC_WRITE_CLIENT_IDS", ""))
+	grantClientID := strings.TrimSpace(getEnv("GRPC_GRANT_CLIENT_ID", ""))
 	if grpcAuthMode == "none" {
 		logger.Warn("GRPC_AUTH_MODE=none — leaflab-api is running without authentication (development only)")
 	}
 	if grpcAuthMode == string(grpcauth.AuthModeOIDC) && len(writeClientIDs) == 0 {
 		return fmt.Errorf("GRPC_WRITE_CLIENT_IDS must be non-empty when GRPC_AUTH_MODE=oidc")
+	}
+	if err := validateGrantClient(grantClientID, writeClientIDs); err != nil {
+		return err
 	}
 
 	pool, err := db.NewPool(ctx, databaseURL)
@@ -125,13 +130,7 @@ func run() error {
 		return fmt.Errorf("api tokens: %w", err)
 	}
 
-	grpcServer := grpc.NewServer(
-		grpc.StatsHandler(otelgrpc.NewServerHandler()),
-		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptor(unaryAuth, apiTokens, writeClientIDs...)),
-		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptor(streamAuth, apiTokens, writeClientIDs...)),
-	)
-	pb.RegisterLeafLabAPIServer(grpcServer, apiServer)
-	reflection.Register(grpcServer)
+	grpcServer := newGRPCServer(apiServer, unaryAuth, streamAuth, apiTokens, grantClientID, writeClientIDs)
 
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%s", port))
 	if err != nil {
@@ -162,6 +161,18 @@ func run() error {
 	}()
 
 	return <-done
+}
+
+// newGRPCServer builds the server with its tracing, logging and auth chain.
+func newGRPCServer(api pb.LeafLabAPIServer, unaryAuth grpc.UnaryServerInterceptor, streamAuth grpc.StreamServerInterceptor, tokens apiTokenStore, grantClientID string, writeClientIDs []string) *grpc.Server {
+	server := grpc.NewServer(
+		grpc.StatsHandler(otelgrpc.NewServerHandler()),
+		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptor(unaryAuth, tokens, writeClientIDs...), grantClientUnaryInterceptor(grantClientID)),
+		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptor(streamAuth, tokens, writeClientIDs...), grantClientStreamInterceptor(grantClientID)),
+	)
+	pb.RegisterLeafLabAPIServer(server, api)
+	reflection.Register(server)
+	return server
 }
 
 // s3Firmware is the firmware bucket: dev image PUTs are presigned against it and

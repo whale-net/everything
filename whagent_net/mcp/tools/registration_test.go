@@ -2,8 +2,8 @@ package tools
 
 // Registration/schema/parity coverage (issue #2120's Testing phase):
 //   - every tool is registered with a non-empty schema;
-//   - the registered set is EXACTLY the five FR1/FR2/FR3 tools -- no more
-//     (pins the "no agent discovery, no list_sessions tool" limitation);
+//   - the registered set is EXACTLY the session and definition tools
+//     (pins the "no list_sessions, no wait tool" limitation);
 //   - a parity check enumerating pb.SessionService's RPCs against the
 //     registered tools, so a future RPC added to session.proto without a
 //     matching tool (or vice versa) fails loudly here instead of silently
@@ -40,6 +40,16 @@ func registerAll(srv *mcp.Server, client pb.SessionServiceClient) {
 	RegisterStopSession(srv, client, scopeResolver, grant)
 	RegisterGetSession(srv, client, scopeResolver, grant)
 	RegisterReadTranscript(srv, client, scopeResolver, grant)
+	RegisterListAgents(srv, client, grant)
+	RegisterGetAgent(srv, client, grant)
+	RegisterCreateAgent(srv, client, grant)
+	RegisterUpdateAgent(srv, client, grant)
+	RegisterRetireAgent(srv, client, grant)
+	RegisterListModelDefinitions(srv, client, grant)
+	RegisterGetModelDefinition(srv, client, grant)
+	RegisterCreateModelDefinition(srv, client, grant)
+	RegisterUpdateModelDefinition(srv, client, grant)
+	RegisterRetireModelDefinition(srv, client, grant)
 }
 
 // listRegisteredTools connects a real in-memory mcp.Client to srv and
@@ -67,18 +77,21 @@ func listRegisteredTools(t *testing.T, srv *mcp.Server) map[string]*mcp.Tool {
 	return got
 }
 
-// TestRegisterAll_ExposesExactlyTheFiveFR1FR2FR3Tools is this task's
-// pinning test: exactly {start_session, send_turn, stop_session,
-// get_session, read_transcript} are registered, each with a non-empty
-// description and schema -- no list_agents, no list_sessions, no
-// wait-for-completion tool.
-func TestRegisterAll_ExposesExactlyTheFiveFR1FR2FR3Tools(t *testing.T) {
+// TestRegisterAll_ExposesExactlyTheSessionAndDefinitionTools pins the registered
+// tool set, each with a non-empty description and schema -- no list_sessions,
+// no wait-for-completion tool.
+func TestRegisterAll_ExposesExactlyTheSessionAndDefinitionTools(t *testing.T) {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0.0.1"}, nil)
 	registerAll(srv, &fakeSessionServiceClient{})
 
 	got := listRegisteredTools(t, srv)
 
-	wantNames := []string{"start_session", "send_turn", "stop_session", "get_session", "read_transcript"}
+	wantNames := []string{
+		"start_session", "send_turn", "stop_session", "get_session", "read_transcript",
+		"list_agents", "get_agent", "create_agent", "update_agent", "retire_agent",
+		"list_model_definitions", "get_model_definition", "create_model_definition",
+		"update_model_definition", "retire_model_definition",
+	}
 	for _, name := range wantNames {
 		tl, ok := got[name]
 		if assert.True(t, ok, "tool %q must be registered", name) {
@@ -87,14 +100,14 @@ func TestRegisterAll_ExposesExactlyTheFiveFR1FR2FR3Tools(t *testing.T) {
 		}
 	}
 
-	assert.Len(t, got, len(wantNames), "exactly five tools must be registered -- no agent discovery, no list_sessions, no wait-for-completion tool (issue #2120's Implementation section)")
+	assert.Len(t, got, len(wantNames), "no list_sessions, no wait-for-completion tool, no unlisted tool")
 }
 
 // TestRegisterAll_ParityWithSessionServiceRPCs enumerates
 // pb.SessionServiceClient's own RPC methods (the generated source of
 // truth for the gRPC surface, ARCHITECTURE.md "Service boundary vs.
-// package boundary") and proves every FR1/FR2/FR3 RPC has a matching
-// registered tool, and that ListSessions -- outside FR1/FR2/FR3, M1 has no
+// package boundary") and proves every session and definition RPC has a
+// matching registered tool, and that ListSessions -- outside FR1/FR2/FR3, M1 has no
 // C15 capability yet -- has none. This is the issue's own red/green
 // target: dropping a RegisterXxx call from registerAll (or renaming a
 // tool) turns this red.
@@ -113,7 +126,7 @@ func TestRegisterAll_ParityWithSessionServiceRPCs(t *testing.T) {
 		rpcNames[clientType.Method(i).Name] = true
 	}
 
-	// FR1/FR2/FR3's RPC -> tool mapping. Keep this table's RPC names
+	// RPC -> tool mapping. Keep this table's RPC names
 	// checked against the live interface above so a renamed RPC fails
 	// loudly here rather than silently going stale.
 	wantRPCToTool := map[string]string{
@@ -122,12 +135,22 @@ func TestRegisterAll_ParityWithSessionServiceRPCs(t *testing.T) {
 		"StopSession":    "stop_session",
 		"GetSession":     "get_session",
 		"ReadTranscript": "read_transcript",
+		"ListAgents":     "list_agents",
+		"GetAgent":       "get_agent",
+		"CreateAgent":    "create_agent",
+		"UpdateAgent":    "update_agent",
+		"RetireAgent":    "retire_agent",
+
+		"ListModelDefinitions":  "list_model_definitions",
+		"GetModelDefinition":    "get_model_definition",
+		"CreateModelDefinition": "create_model_definition",
+		"UpdateModelDefinition": "update_model_definition",
+		"RetireModelDefinition": "retire_model_definition",
 	}
 	for rpc, toolName := range wantRPCToTool {
 		require.True(t, rpcNames[rpc], "sanity: RPC %s must exist on pb.SessionServiceClient", rpc)
-		assert.Contains(t, got, toolName, "RPC %s (FR1/FR2/FR3) has no matching registered tool %q", rpc, toolName)
+		assert.Contains(t, got, toolName, "RPC %s has no matching registered tool %q", rpc, toolName)
 	}
 
-	assert.NotContains(t, got, "list_sessions", "ListSessions is not an FR1/FR2/FR3 operation and must not be exposed as a tool (M1 has no C15 capability yet)")
-	assert.NotContains(t, got, "list_agents", "agent discovery is a deliberate M1 limitation (issue #2120's Implementation section) and must not be exposed as a tool")
+	assert.NotContains(t, got, "list_sessions", "ListSessions is not a tool operation and must not be exposed as a tool (M1 has no C15 capability yet)")
 }

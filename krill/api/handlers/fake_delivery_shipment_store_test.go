@@ -42,6 +42,10 @@ func (f *fakeDeliveryShipmentStore) ShippedEntityIDs(ctx context.Context, milest
 	return nil, nil
 }
 
+func (f *fakeDeliveryShipmentStore) ShippedEntityIDsByMilestones(ctx context.Context, milestoneIDs []uuid.UUID) (map[uuid.UUID]map[uuid.UUID]bool, error) {
+	return nil, nil
+}
+
 func (f *fakeDeliveryShipmentStore) DeliveryBreakdown(ctx context.Context, milestoneID uuid.UUID) ([]uuid.UUID, []uuid.UUID, error) {
 	return nil, nil, nil
 }

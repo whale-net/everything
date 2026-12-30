@@ -70,7 +70,7 @@ whagent-net-specific.
 
 | Variable | Component | Default | Description |
 |----------|-----------|---------|-------------|
-| `WHAGENT_S3_BUCKET` | worker, api | — | Bucket for `sessions/{id}.jsonl.gz`. Unset disables the cold tier for `api` (reads stay hot-only) and disables `worker`'s archive schedule entirely (no fatal startup error either way). |
+| `WHAGENT_S3_BUCKET` | worker, api | — | Bucket for `sessions/{id}.jsonl.gz` (cold transcript tier) and session-scoped artifact objects (`session_artifacts`, tool-result offloading, `run_python` `/in/...` and `/out/...`). Unset disables the cold tier for `api` (reads stay hot-only) and disables `worker`'s archive schedule and tool-result offloading (no fatal startup error either way). |
 | `S3_REGION` | worker, api | `us-east-1` | Region for the S3-compatible endpoint. |
 | `S3_ENDPOINT` | worker, api | — | Custom S3 endpoint (e.g. MinIO, OVH); unset uses AWS's default endpoint resolution. |
 | `S3_ACCESS_KEY` | worker, api | — | Static access key (e.g. for MinIO); unset falls back to the AWS SDK's default credential chain. |
@@ -86,6 +86,43 @@ Read directly via `os.Getenv` in `whagent_net/worker/main.go`
 |----------|-----------|---------|-------------|
 | `WHAGENT_ARCHIVE_INTERVAL` | worker | `5m` | How often the Temporal Schedule (`ArchiveScheduleID`) fires `ArchiveWorkflow`, which scans for newly-eligible sessions (terminal, past `WHAGENT_TRANSCRIPT_TTL`, no `transcript_archive` row yet). |
 | `WHAGENT_ARCHIVE_BATCH_SIZE` | worker | `50` | Maximum number of eligible sessions archived per scheduled run, so one run never tries an unbounded backlog in one pass. |
+
+## Tool result offloading & sandboxed code execution (M11)
+
+Read directly via `os.Getenv` in `whagent_net/worker/main.go`
+(`parseToolResultOffloadBytes`) and `whagent_net/worker/run_python.go`
+(`MontyConfigFromEnv`). Tool-result offloading reuses the `worker` S3 client
+configured by `WHAGENT_S3_BUCKET` / `S3_*` above. Per-agent opt-in lives on
+`agent_definition` (`tool_result_offload_mode`: `threshold` default / `off` /
+`always`; `code_execution`: boolean), not in process-wide env vars.
+
+| Variable | Component | Default | Description |
+|----------|-----------|---------|-------------|
+| `WHAGENT_TOOL_RESULT_OFFLOAD_BYTES` | worker | `20000` | Byte threshold above which `threshold`-mode tool results are offloaded to S3 as `session_artifacts` (`tools.DefaultToolResultOffloadBytes`). `0` disables threshold offloading (`always` mode still offloads when `WHAGENT_S3_BUCKET` is configured). Negative or non-integer values fail worker startup. |
+| `WHAGENT_MONTY_BIN` | worker | — | Path to the Monty subprocess binary backing the built-in `run_python` tool (`//libs/go/monty`). Unset disables `run_python` non-fatally (invocations return an `is_error: true` tool result). |
+| `WHAGENT_MONTY_MAX_MEMORY_BYTES` | worker | `134217728` (128 MiB) | Maximum sandbox heap memory per Monty execution (`DefaultMontyMaxMemoryBytes`). Must be a positive integer when set; invalid values disable `run_python` with a warning. |
+| `WHAGENT_MONTY_MAX_FEED_DURATION` | worker | `10s` | Maximum duration for one Python snippet execution (`DefaultMontyMaxFeedDuration`, Go duration string). Must be positive when set; invalid values disable `run_python` with a warning. |
+| `WHAGENT_MONTY_MAX_SUSPENSIONS` | worker | `500` | Maximum host/VFS `OsCall` suspensions per execution (`DefaultMontyMaxSuspensions`). Must be a positive integer when set; invalid values disable `run_python` with a warning. |
+| `WHAGENT_MONTY_MAX_SUBCALLS` | worker | `50` | Maximum `call_tool` MCP subcalls per `run_python` execution (`DefaultMontyMaxSubcalls`). Must be a positive integer when set; invalid values disable `run_python` with a warning. |
+
+## Context API cache
+
+Read via `session.LoadContextCacheConfigFromEnv`
+(`whagent_net/session/context_cache.go`) by both `api` and `worker`, which
+share the bounded in-process `ContextCache` over immutable `context_record`
+rows. Each process owns its own cache (write-through on record writes,
+fill-on-miss during reads, LRU eviction across both count and byte bounds);
+changing these values requires a restart. All four must be positive integers
+when set; invalid values fail loading. The hop/byte chain limits are also
+the default bounds the read-only gRPC Context API's head-id lookup passes to
+`ResolveHeadChain`.
+
+| Variable | Component | Default | Description |
+|----------|-----------|---------|-------------|
+| `WHAGENT_CONTEXT_CACHE_MAX_RECORDS` | api, worker | `10000` | Maximum number of context records held in the in-process cache; exceeding it evicts least-recently-used entries. |
+| `WHAGENT_CONTEXT_CACHE_MAX_BYTES` | api, worker | `67108864` (64 MiB) | Maximum total payload bytes held in the cache; exceeding it evicts least-recently-used entries. A single record larger than this bypasses the cache. |
+| `WHAGENT_CONTEXT_CHAIN_MAX_HOPS` | api, worker | `1024` | Default maximum parent links `ResolveHeadChain` follows before returning `ErrContextChainLimitExceeded`. |
+| `WHAGENT_CONTEXT_CHAIN_MAX_BYTES` | api, worker | `33554432` (32 MiB) | Default maximum total record bytes `ResolveHeadChain` returns before returning `ErrContextChainLimitExceeded`. |
 
 ## LLM provider
 
@@ -248,7 +285,7 @@ database/Temporal/RabbitMQ/S3 client libraries this binary also uses).
 | `PORT` | api | `50051` | gRPC listen port for `SessionService`. |
 | `GRPC_AUTH_MODE` | api | `none` | `none` or `oidc` (`//libs/go/grpcauth.AuthMode`). `none` injects dev claims for every call and logs a startup warning -- development only; every RPC still requires *some* claims (`handlers.RequireClaimsUnaryInterceptor`), so `none` is "skip token verification," never "skip authentication." In `none` mode the injected dev claims' roles are every configured agent's `required_role` (`config.RequiredRoles`, sourced from `whagent_net/config/agents.yaml`), not a fixed list -- so FR9's `required_role` check passes for any configured agent under the checked-in local Tilt config (issue #2154). |
 | `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS` | api | (unset) | Comma-separated Keycloak `client_id`s allowed to set `StartSessionRequest.on_behalf_of` and create a delegated session (FR9/FR11/FR12). Whitespace around each entry is trimmed and empty entries are ignored. The gate is on the *caller's own* `client_id` (the token's `azp`/`client_id`), so a human caller can never delegate just by being authenticated. Unset or empty fails closed: any request carrying `on_behalf_of` is `PermissionDenied` (NFR1). Requests that leave `on_behalf_of` unset are unaffected -- they record `on_behalf_of_*` identical to `subject_*`. Production sets this to fcm's whagent-net service-account `client_id` (fcm's `WHAGENT_CLIENT_ID`) as its only entry (FR12); the local Tilt config leaves it empty since it runs `GRPC_AUTH_MODE=none` with no Keycloak realm. |
-| `WHAGENT_API_ADMIN_ROLE` | api | (unset) | Realm role a caller's token must carry to read agent definition history (`GetAgent` with `include_history`) and, once it lands, to call `UpdateAgent`. Checked against `grpcauth.Claims.Roles`, the same source as `required_role`. Unset or empty fails closed: nobody may read history or update, whatever roles they hold. Distinct from the ui's `WHAGENT_GRANT_ADMIN_ROLE`, which gates the ui's grants page. |
+| `WHAGENT_API_ADMIN_ROLE` | api | (unset) | Realm role a caller's token must carry to create, update or retire an agent (`CreateAgent`, `UpdateAgent`, `RetireAgent`) or a model definition (`CreateModelDefinition`, `UpdateModelDefinition`, `RetireModelDefinition`), to see retired model definitions, to read agent definition history (`GetAgent` with `include_history`) and to see retired agents (`ListAgents` with `include_retired`, `GetAgent` of a retired agent). Checked against `grpcauth.Claims.Roles`, the same source as `required_role`. Unset or empty fails closed: nobody may write definitions or read history or retired agents, whatever roles they hold. Distinct from the ui's `WHAGENT_GRANT_ADMIN_ROLE`, which gates the ui's grants page. |
 | `WHAGENT_AGENT_ADMIN_ROLE` | ui | (unset) | Realm role that shows the agent edit button and history link and allows `GET /agents/{id}/edit`, `GET /agents/{id}/history` and `POST /agents/{id}` (403 otherwise). Read fresh from the current access token. **Must equal the api's `WHAGENT_API_ADMIN_ROLE`**; the api stays the authority. Unset hides the controls and 403s those routes for everyone. |
 
 ## `mcp` server (issue #2120)

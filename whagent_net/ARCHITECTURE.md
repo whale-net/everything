@@ -18,6 +18,7 @@ first pilot consumer.
 - [Three nouns: session, transcript, context](#three-nouns-session-transcript-context)
 - [Component map](#component-map)
 - [Transcript storage tiers](#transcript-storage-tiers)
+- [Immutable context chain & cold archive (M12)](#immutable-context-chain--cold-archive-m12)
 - [Service boundary vs. package boundary](#service-boundary-vs-package-boundary)
 - [Activity payload discipline](#activity-payload-discipline)
 - [Event bus](#event-bus)
@@ -101,13 +102,13 @@ count unless `include_pinned_context` is set on `GetSession`.
 
 | Component | Kind | Role |
 |---|---|---|
-| `whagent_net/session` | Go package + migrations | Store: `sessions`, `transcript_events` (append-only — explicitly **not** SCD2), idempotency ledger, agent definition assignment (SCD2, `valid_from`/`valid_to`). Publishes every committed event to the `whagent/events` exchange. Transparent S3 hydration on cold reads. |
-| `whagent_net/api` | gRPC service, `external-api` | Session service facade: `StartSession`, `SendTurn`, `StopSession`, `GetSession`, `ListSessions`, `ReadTranscript`, `StreamEvents` (FR5/C17, issue #2239) — a server-streaming bridge over the exchange so programmatic clients never need RabbitMQ credentials. Writes signal the Temporal workflow; reads go to `session` directly. Mirrors `manmanv2/control-api`. |
+| `whagent_net/session` | Go package + migrations | Store: `sessions`, `transcript_events` (append-only — explicitly **not** SCD2), `context_record`/`context_archive` (immutable context chain and sibling cold archive), idempotency ledger, agent definition assignment (SCD2, `valid_from`/`valid_to`). Publishes every committed event to the `whagent/events` exchange. Transparent S3 hydration on cold reads; shared bounded in-process `CachingContextStore` over context records. |
+| `whagent_net/api` | gRPC service, `external-api` | Session service facade: `StartSession`, `SendTurn`, `StopSession`, `GetSession`, `ListSessions`, `ReadTranscript`, `StreamEvents` (FR5/C17, issue #2239), and the read-only `GetContext` Context API — a server-streaming bridge over the exchange so programmatic clients never need RabbitMQ credentials. Writes signal the Temporal workflow; reads go to `session` directly. Mirrors `manmanv2/control-api`. |
 | `whagent_net/worker` | Temporal worker, `worker` | `SessionWorkflow` (one per session, long-lived, signal-per-turn) + activities: resolve agent definition → build context → LLM call → dispatch tool calls to domain MCP servers → commit turn → publish. Imports `session` directly. Also hosts `ArchiveWorkflow` (FR7/C18, `worker/archive.go`): a Temporal Schedule (`ArchiveScheduleID`, interval `WHAGENT_ARCHIVE_INTERVAL`) fires a `RunArchiveBatch` activity that moves a terminal session's transcript from Postgres to S3 once past TTL and trims the hot-tier rows, leaving an index row with the S3 pointer — no separate deployable, since Temporal already is this repo's scheduled-job engine (`//libs/go/temporal`'s `UpsertSchedule`, the same mechanism `audience_score_system/worker/sync` uses for `ChannelSyncWorkflow`). Selection is a poll of `sessions`/`transcript_archive` on the schedule's own cadence, not a consumer of `whagent/events` — a session's terminal transition is a row write (`sessions.updated_at`), not something archival needs a bus message to discover. Registered only when `WHAGENT_S3_BUCKET` is set; unset, `worker` runs `SessionWorkflow` with no archive schedule at all. |
 | `whagent_net/mcp` | MCP server, `external-api` | `start_session`, `send_turn`, `get_session`, `read_transcript` over `api`. Phase-1 test surface (Claude Code drives it directly) and, later, how agents spawn agents. Same `web` + `mcp` sibling shape as `audience_score_system`. |
 | `whagent_net/embed` | Go package | The shareable UI component: `templ` session components (transcript, turn composer, session list) + `embed.Mount(mux, apiClient, sseHub, opts)` registering fragment + SSE routes under a host-chosen prefix + a persona-mapping hook. Cross-app primitives only, per `libs/go/htmxui`'s rule. |
 | `whagent_net/ui` | Web UI, `external-api` | Standalone agent UI: `/` is the dashboard (today's UTC sessions and turns per agent, total cost today; backed by `GetDashboardSummary`), `/cost` the usage/cost page (grouping controls, totals, estimated-cost flags; UTC-day buckets), `/sessions` the session list, session view, "run an agent" form, view any session. `htmxui.Shell` + `embed` + an `htmxsse.Hub` on `whagent/events`. First consumer of `embed`; first *clean* `htmxui` adopter. |
-| `whagent_net/migrate` | Job | Applies `session` migrations, then (up/default path only, never `-down`) registers the agents in the embedded `config/agents.yaml` via `migrate/register`: an `agent_definition` is inserted only when its `agent_id` has no current row (single `INSERT ... WHERE NOT EXISTS ... ON CONFLICT DO NOTHING` against `idx_agent_definition_current`, so concurrent runs leave one row), and `model_definition` rows only when the name is absent. Existing rows are never updated from yaml; changes go through `UpdateAgent`. A session pins `agent_definition.id` (via `session_agent.agent_definition_id`) and is resolved by id; superseded rows stay readable by id. |
+| `whagent_net/migrate` | Job | Applies `session` migrations, then (up/default path only, never `-down`) registers the agents in the embedded `config/agents.yaml` via `migrate/register`: an `agent_definition` is inserted only when its `agent_id` has no row at all, so a retired agent stays retired (single `INSERT ... WHERE NOT EXISTS ... ON CONFLICT DO NOTHING` against `idx_agent_definition_current`, so concurrent runs leave one row), and `model_definition` rows only when the name is absent. Existing rows are never updated from yaml; changes go through `UpdateAgent` and `RetireAgent`. A session pins `agent_definition.id` (via `session_agent.agent_definition_id`) and is resolved by id; superseded rows stay readable by id. |
 | `whagent_net/config` | Go package | Documents the `agent_definition` row shape (`agents.yaml` + `Load`/`Validate`) — LB5/NFR6: `agent_definition` stays a real, versioned table, never a config-lookup shortcut. `whagent_net/api/main.go` is the only production caller of `Load`, for `RequiredRoles`/`DevRoles`. Also documents the `model_definitions` shape (below), decoded via the same `Load`. |
 | `agent_definition` SCD2 | Table | `agent_definition` is SCD2 (`valid_from`/`valid_to`, partial unique index `idx_agent_definition_current` on `agent_id` where `valid_to IS NULL`); `session_agent` and `turn_usage` carry `agent_definition_id` (migration 017). |
 | `model_definition` | Table (`whagent_net/session`) | A named, reusable model id + OpenRouter provider-routing preference bundle (`session.ModelDefinition`/`ProviderPreferences`) an `agent_definition` row may reference (`model_definition_id`) instead of naming a model directly — exactly one of `agent_definition.model` / `model_definition_id` is set (migration 006's CHECK constraint). Documented by `agents.yaml`'s `model_definitions` the same way `agent_definition` is (created by the migrate job only when the name is absent), but NOT versioned/SCD2 itself — see `session/modeldef.go`'s `ModelDefinitionStore` doc comment for why. This is what "target specific providers"/quantization/etc. per agent is configured through, not an env var. |
@@ -163,6 +164,76 @@ without either owning the other's code.
   row whose object is missing is an `Internal` error (ERROR-level log),
   never a silently truncated transcript.
 
+## Immutable context chain & cold archive (M12)
+
+`session` also owns an immutable, linked context chain: `context_record`
+(migration 029) is append-only, with no update/delete API anywhere in
+`session.ContextStore`. `PutRecord` stores a verbatim payload byte-for-byte
+with its `byte_size` and `sha256` under a time-ordered UUIDv7, and links to
+prior context through at most one mode — a single `parent_head_id` or an
+explicit `explicit_ref_ids` list (enforced by a CHECK constraint). Reads
+expose the two lookup shapes the Context API serves: `GetRecordsByIDs`
+preserves first-seen request order, collapses duplicate IDs, and reports
+every missing ID via `ErrContextNotFound`; `ResolveHeadChain` walks parent
+links iteratively oldest-first within `ChainLimits` (defaults
+`WHAGENT_CONTEXT_CHAIN_MAX_HOPS` = 1024, `WHAGENT_CONTEXT_CHAIN_MAX_BYTES` =
+32 MiB), returning `ErrContextCycle`, `ErrContextMissingLink`, or
+`ErrContextChainLimitExceeded`.
+
+- **Cold context archive.** `context_archive` is a separate index table
+  from `transcript_archive` and its object is the sibling key
+  `sessions/{session_id}/context.jsonl.gz` — the transcript cold object
+  `sessions/{session_id}.jsonl.gz` is never touched (LB1). The object is
+  gzipped JSON Lines in the same record shape with verbatim payload bytes
+  (`EncodeContextArchive`/`DecodeContextArchive`). `RunArchiveBatch`
+  archives context rows after the transcript with the same crash-safe
+  ordering: upload, verify the uploaded object round-trips, commit the
+  `context_archive` row, then `TrimHot` and `MarkHotTrimmed`.
+  `TrimHot` refuses without a committed index row
+  (`ErrNoContextArchiveIndex`). `GetRecordsByIDs`/`ResolveHeadChain`
+  hydrate missing hot rows transparently from the cold object.
+- **Shared in-process cache.** `CachingContextStore` wraps any
+  `ContextStore` with the bounded LRU `ContextCache` (record-count and
+  byte-count bounds; records larger than the byte bound bypass the
+  cache). `api` and `worker` each build one from
+  `LoadContextCacheConfigFromEnv`; writes write through and misses
+  populate it. A fully warm bulk read performs zero DB/S3 calls.
+  `WHAGENT_CONTEXT_CACHE_MAX_RECORDS`, `WHAGENT_CONTEXT_CACHE_MAX_BYTES`,
+  `WHAGENT_CONTEXT_CHAIN_MAX_HOPS`, and `WHAGENT_CONTEXT_CHAIN_MAX_BYTES`
+  are documented in ENV.md.
+- **Read-only gRPC Context API.** `SessionService.GetContext` serves
+  `ContextRecord`s for one session. `GetContextRequest` has a `oneof
+  lookup` with two modes: an ordered `explicit_ids` list (duplicates
+  collapsed, first-seen order preserved) or a single `head_id` whose
+  parent chain is resolved oldest-first. There are no Create/Update/Delete
+  context RPCs. Authorization matches `GetSession`/`ReadTranscript`: any
+  authenticated caller may read any session. Errors map cleanly:
+  `NOT_FOUND` lists every missing ID, `INVALID_ARGUMENT` covers bad UUIDs
+  and neither/both lookup modes, `FAILED_PRECONDITION` covers a cycle or
+  missing chain link, and `RESOURCE_EXHAUSTED` covers a hop/byte limit.
+- **Compact workflow references.** Gated behind the
+  `session-workflow-context-chain` `workflow.GetVersion` change ID,
+  `BuildContext` stores the turn's ordered event-ID list in an immutable
+  `turn.context` record and returns only `ContextHeadID` (and `DefinitionID`)
+  to workflow history; `CallModel`/`CommitTurn` expand it inside the
+  activity through `ContextStore`. Pre-v1 replays keep the old
+  `EventIDs`/`Definition` payload shape. `run_python` expands
+  `input_context_ids` against `ContextStore` only under the
+  `session-workflow-run-python-context-refs` gate, mounting each record
+  read-only at `/in/context/<id>`.
+- **Structured artifact context.** Under the same context-chain gate,
+  `BuildContext` writes one immutable `artifact.reference` record per
+  session artifact and links those IDs from the `turn.context` head's
+  `explicit_ref_ids`. `CallModel` resolves them and inserts one
+  deterministic RoleSystem entry per artifact after the static system
+  prefix, so the prefix stays stable as artifacts accumulate and there is
+  no 50-row truncation ceiling. Tool-result event payloads use the uniform
+  plural `artifacts` list; `DispatchTool`/`run_python` link each artifact
+  back via `session_artifacts.event_id` (`LinkArtifactsToEvent`), and
+  `ListArtifactsByEventID` answers the inverse navigation. Legacy singular
+  `artifact` payloads still decode into the plural list on read, while new
+  writes never emit the singular field.
+
 ## Service boundary vs. package boundary
 
 The **service boundary is the gRPC API** in `api`: that is what `ui`, `mcp`,
@@ -192,10 +263,13 @@ workflow history.**
 
 Two concrete applications:
 
-- **Transcript context.** `BuildContext`'s result is `EventIDs
-  []uuid.UUID` — never the assembled message bodies. `CallModel` re-reads
-  those IDs' rows from `session.TranscriptStore.ReadByIDs` itself. This was
-  the original motivation the [Service boundary vs. package
+- **Transcript context.** `BuildContext`'s result is never the assembled
+  message bodies: pre-context-chain runs returned `EventIDs []uuid.UUID`,
+  and M12's `context-chain` version replaces that list with a single
+  immutable context record `ContextHeadID` plus `DefinitionID`. `CallModel`
+  re-reads the event rows from `session.TranscriptStore.ReadByIDs` itself
+  after expanding the head inside the activity. This was the original
+  motivation the [Service boundary vs. package
   boundary](#service-boundary-vs-package-boundary) section's `#1552`
   reference describes.
 - **Tool catalog.** `ListToolDefinitions` resolves the full tool list (JSON
@@ -212,6 +286,20 @@ Two concrete applications:
   `workflow.GetVersion` gate needed — only the content of already-scheduled
   activities' input/internal logic changed, not the set, order, or count of
   activities `processTurn` issues.
+- **Session artifacts and `run_python` (M11).** Raw artifact bytes never
+  cross the Temporal workflow boundary. `DispatchTool` persists offloaded
+  tool-result bodies directly to S3 (`session_artifacts`) and returns only a
+  bounded preview (`ToolResultPreviewBytes = 512`) plus a small
+  `ToolResultArtifactRef` (`artifact_id`, `virtual_path`, `size_bytes`,
+  `content_type`). Likewise, `RunPythonInput` carries only
+  `InputArtifactIDs []uuid.UUID`, `IdempotencyKey`, `CallID`, and the
+  model's `RawArguments`/`Code` — never staged file contents. Inside the
+  `RunPython` activity, input bytes are fetched from S3, staged in the
+  Monty virtual filesystem, output files written to `/out/...` are uploaded
+  back to S3, and `RunPythonResult` returns only capped stdout/value
+  (`DefaultRunPythonMaxStdoutBytes = 16 KiB`) plus `RunPythonArtifactRef`
+  metadata (`artifact_id`, `virtual_path`, `content_type`, `size_bytes`,
+  `sha256`).
 
 ## Event bus
 
@@ -390,8 +478,15 @@ model [Session workflow](#session-workflow) step 4 describes. Issue #2669
 so it only ever runs for a `search`-mode agent definition — see
 "Search-based tool loading" in
 [Domain-owned MCP servers and the tool contract](#domain-owned-mcp-servers-and-the-tool-contract)
-above. Every later task that changes `SessionWorkflow`/`processTurn`'s
-control flow inherits this convention rather than reinventing it.
+above. `session-workflow-code-execution` (M11) gates offering and dispatching
+the built-in `run_python` tool and passing `code_execution` /
+`tool_result_offload_mode` context guidance.
+`session-workflow-context-chain` (M12) gates compact context references
+(`ContextHeadID`/`DefinitionID`) in activity inputs/results instead of full
+event-ID lists and `session-workflow-run-python-context-refs` gates
+`input_context_ids` expansion in `run_python`. Every later task that changes
+`SessionWorkflow`/`processTurn`'s control flow inherits this convention
+rather than reinventing it.
 
 ## Domain-owned MCP servers and the tool contract
 
@@ -499,6 +594,83 @@ A malformed or absent `query` argument is answered as an ordinary
 `IsError: true` tool result, not a session failure — the same "isError is
 not a whagent-net failure" boundary `whagent_net/worker/tools/dispatch.go`
 documents for a domain server's own results.
+
+**Session artifacts and sandboxed code execution (M11, C40/C41).** Tool
+results and generated files are stored in S3 via `//libs/go/s3` under the
+session prefix and indexed in `session_artifacts`
+(`whagent_net/session/artifacts.go`, migration `025_session_artifacts`),
+leaving only small ID/metadata records in transcript events and Temporal
+workflow history (see [Activity payload discipline](#activity-payload-discipline)).
+
+- **Tool result offloading (`tool_result_offload_mode`).** Each
+  `agent_definition` chooses `threshold` (default: offload when the raw
+  body exceeds `WHAGENT_TOOL_RESULT_OFFLOAD_BYTES`, default 20,000 bytes;
+  `0` disables threshold offloading), `always` (offload every tool result
+  when S3 is configured), or `off` (keep all results inline). When offloaded
+  in `whagent_net/worker/tools/dispatch.go`, the full body is written to S3
+  via `session.ArtifactStore.PutArtifact`, and the committed `tool_result`
+  event holds only a 512-byte preview (`ToolResultPreviewBytes`) plus
+  `ToolResultArtifactRef`. When `WHAGENT_S3_BUCKET` is unset, offloading
+  degrades gracefully to inline results.
+- **Built-in `run_python` tool and Monty `OsCall` flow.** When an agent
+  definition has `code_execution: true` (default on as of migration
+  `028_agent_definition_code_execution_default_true`, which superseded
+  migration `027`'s `false` default; set `false` to opt out),
+  `SessionWorkflow` exposes the reserved `run_python` tool
+  (`whagent_net/worker/tools/run_python.go`, instructing callers to use
+  `pathlib.Path` because built-in `open()` is rejected by `VirtualFS`) and
+  reserved `run_python` tool (`whagent_net/worker/tools/run_python.go`) and
+  routes its calls to `ActivityRunPython` (`whagent_net/worker/run_python.go`)
+  behind the `session-workflow-code-execution` `workflow.GetVersion` gate —
+  the same in-worker dispatch pattern as `search_tools`. The activity:
+  1. Appends `tool_call:<idx>` idempotently and reserves the deterministic
+     LB4 key derived from `(session_id, turn, call_index)` in
+     `session.IdempotencyLedger` so Temporal retries replay the cached
+     outcome without re-executing Python or duplicating output artifacts.
+  2. Fetches each UUID in `input_artifact_ids` from S3 via
+     `ArtifactStore.GetArtifact` and mounts it read-only under `/in/...` in
+     a per-run `monty.VirtualFS` (`//libs/go/monty/vfs.go`), deduplicating
+     path collisions with the artifact UUID. When the version-gated
+     `ContextRefsVersion` is set, it also resolves each UUID in
+     `input_context_ids` through `session.ContextStore` and mounts the
+     record payload read-only at `/in/context/<id>`.
+  3. Checks out a pooled Monty subprocess (`WHAGENT_MONTY_BIN`, bounded by
+     `WHAGENT_MONTY_MAX_MEMORY_BYTES`, `WHAGENT_MONTY_MAX_FEED_DURATION`,
+     and `WHAGENT_MONTY_MAX_SUSPENSIONS`) and executes the snippet. All
+     filesystem `OsCall` suspensions are served in-memory by
+     `vfs.Host()` — reads resolve against `/in/...` and writes are captured
+     under `/out/...`; no host filesystem is ever exposed. Non-filesystem
+     host function calls fall through to the tool bridge below.
+  4. On success, uploads every file written under `/out/...` to S3 via
+     `PutArtifact`, records the outcome in the idempotency ledger, and
+     commits `tool_result:<idx>` with capped stdout/value (16 KiB) plus
+     output `ToolResultArtifactRef` entries. Missing input artifacts,
+     malformed arguments, or an unset `WHAGENT_MONTY_BIN` return ordinary
+     `IsError: true` tool results rather than failing the session.
+- **Host MCP tool calls inside `run_python` (M13).** When the session has
+  an assigned agent definition and a dispatcher is configured,
+  `ActivityRunPython` builds a `RunPythonToolBridge`
+  (`whagent_net/worker/run_python_tools.go`) and passes its `Host()` as
+  `VirtualFSOptions.Fallback`, exposing three host functions to the
+  sandbox: `list_tools()`, `describe_tool(name)`, and
+  `call_tool(name, args)`. `list_tools`/`describe_tool`/`call_tool` only
+  see tools on the agent definition's resolved allowlist
+  (`ListToolDefinitions`), and `run_python`/`search_tools` are rejected as
+  reserved tools so a snippet cannot recurse into itself or the tool-search
+  surface. Each `call_tool` dispatch reserves a per-subcall idempotency_key
+  derived from `(session_id, turn, outer call_index, seq)` (using a
+  negative ledger `call_index` so it cannot collide with the outer
+  `run_python` key) and is capped per run by `WHAGENT_MONTY_MAX_SUBCALLS`
+  (default 50). Oversized subcall results (per the agent definition's
+  `tool_result_offload_mode` and `WHAGENT_TOOL_RESULT_OFFLOAD_BYTES`) are
+  persisted via `PutArtifact` and mounted read-only at
+  `/in/subcalls/<seq>.json` or `/in/subcalls/<seq>.txt` in the run's
+  `VirtualFS`, returning a bounded preview plus artifact/virtual-path
+  metadata to the sandbox. Each `call_tool` invocation appends a bounded
+  `RunPythonSubcall` audit record (`seq`, `tool_name`, `is_error`,
+  `duration_ms`, optional `artifact_id`) to `RunPythonResult.Subcalls` (at
+  most 100 records, `MaxRunPythonSubcallAuditRecords`) and the committed
+  `tool_result` payload.
 
 ## Guardrails
 
@@ -772,6 +944,21 @@ writes nothing. `ListAgentDefinitionScopes` always includes this scope, so
 the grants page offers it. The manual-token path forwards the caller's own
 token.
 
+`mcp`'s definition tools (`list_agents`, `get_agent`, `create_agent`,
+`update_agent`, `retire_agent`, `list_model_definitions`,
+`get_model_definition`, `create_model_definition`,
+`update_model_definition`, `retire_model_definition`) all dispatch this way,
+scoped agents included. They hold no validation or role logic: `api` checks
+the forwarded token.
+
+**Session agents cannot write definitions.** An agent whose `tool_set` points
+at `mcp` calls it with the persona credential `worker` mints (`api/persona`).
+`mcp` forwards it unexamined, and `api` trusts only the Keycloak issuer, so
+every such call fails `Unauthenticated` before any handler runs, whatever
+roles the on-behalf-of user holds and whatever `tool_set`/`allowed_tools` say.
+This rests on `api` never trusting the persona issuer, and on
+`GRPC_AUTH_MODE=oidc` (`none`, development only, authenticates everything).
+
 **One-time per-scope consent (FR2/FR3/FR5/FR6, issue #2428).** The
 token a `TokenSource` call above resolves only exists once the operator
 has completed a one-time, per-scope browser consent:
@@ -1001,20 +1188,45 @@ all rows for the agent by `valid_from` and requires the caller's token roles
 to include `WHAGENT_API_ADMIN_ROLE` (`handlers.isAgentAdmin`); an unset role
 fails closed. The response carries no version number.
 
-`UpdateAgent` (admin only, `PERMISSION_DENIED` otherwise, before any DB
-write) is the only in-service write path. It takes the full desired
+A retired agent has rows but no current one. `RetireAgent` closes the current
+row with no successor, so no new session can start on it, while sessions keep
+resolving their pinned row by id. It is visible only to admins
+(`ListAgents{include_retired}`, `GetAgent`, marked `retired`); everyone else
+gets `NOT_FOUND`. Its `agent_id` is never reused: `CreateAgent` returns
+`ALREADY_EXISTS` for any id that has a row.
+
+`CreateAgent`, `UpdateAgent` and `RetireAgent` are the in-service write paths
+(admin only, `PERMISSION_DENIED` otherwise, before any DB write). Create and
+update share one set of validation rules; the cost ceiling always applies on
+create. `UpdateAgent` takes the full desired
 definition (full replacement, no field mask) and calls
 `AgentDefinitionStore.Supersede`: one transaction that locks the current row
 `FOR UPDATE`, sets its `valid_to` and inserts the new row with the same
 timestamp as `valid_from`. A concurrent supersede hits the partial unique
-index or finds the row closed and maps to `ABORTED`; an unknown agent is
-`NOT_FOUND`. Running sessions keep their pinned definition id. Omitted
+index or finds the row closed and maps to `ABORTED`; an unknown or retired
+agent is `NOT_FOUND`. Running sessions keep their pinned definition id. Omitted
 `web_search` / `web_search_max_searches` reset to off / 1; a set limit
 outside 1..5 is `INVALID_ARGUMENT`.
 
-`SessionService.ListModelDefinitions` returns every `model_definition` row
-ordered by model then id, open to any authenticated caller; it feeds the
-agent edit form's model-definition choice.
+`code_execution` and `tool_result_offload_mode` are the exception to full
+replacement: an update that omits them keeps the current row's values, read
+under the same row lock. A create that omits them gets `true` (opt out
+explicitly with `false`) / `threshold`. A set mode other than `off`,
+`threshold` or `always` is `INVALID_ARGUMENT`. Every definition read returns both.
+
+`SessionService.ListModelDefinitions` returns non-retired `model_definition`
+rows ordered by model then id, open to any authenticated caller; it feeds the
+agent edit form's model-definition choice. An admin can also read retired ones
+(`include_retired`, `GetModelDefinition`).
+
+`CreateModelDefinition`, `UpdateModelDefinition` and `RetireModelDefinition`
+are admin only. Retirement is a `retired_at` soft delete (not SCD2): the row
+stays readable by id, so sessions pinned to it keep running, and its name is
+never reused. Update is allowed only while no `agent_definition` row, current
+or closed, references it; retire only while no current row does. Agent writes
+hold the model row `FOR SHARE` and update/retire take it `FOR UPDATE`, so the
+reference checks cannot race. Registration skips, with a warning, a new yaml
+agent that references a retired model.
 
 ## `mcp`'s start_session: two RPCs, one tool (issue #2120)
 

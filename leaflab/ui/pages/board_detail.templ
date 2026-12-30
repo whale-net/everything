@@ -3,6 +3,8 @@ package pages
 import (
 	"fmt"
 	"net/url"
+	"slices"
+	"time"
 
 	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/ui/components"
@@ -52,26 +54,44 @@ type BoardPageData struct {
 	ActionErr string
 
 	// Overview.
+	// ShowAll lists inactive and retired sensors too (?sensors=all).
+	ShowAll    bool
 	Figures    *leaflabapipb.QueryReadingsResponse
 	FiguresErr error
+	// Submitted sensor changes, newest first, and each sensor's wiring periods.
+	// Times show in TimeLocation; nil means UTC.
+	Changes      []*leaflabapipb.SensorChange
+	ChangesErr   error
+	Wiring       map[int64][]*leaflabapipb.WiringPeriod
+	WiringErr    error
+	TimeZone     string
+	TimeLocation *time.Location
 
 	// Build history (owner only).
 	History    *leaflabapipb.GetBoardFirmwareHistoryResponse
 	HistoryErr error
 
 	// Edit.
-	AllRegions  []*leaflabapipb.RegionTreeNode
+	// A refused retirement.
+	RetireErr  string
+	AllRegions []*leaflabapipb.RegionTreeNode
+	// Owner only.
+	ChipTypes    []*leaflabapipb.ChipTypeInfo
+	ChipTypesErr error
 	RegionNudge *BoardRegionNudge
 	RegionErr   string
 	// A refused release.
 	ReleaseErr string
+
+	// Live updates' heartbeat, for the connection indicator.
+	HeartbeatMs int
 }
 
 // BoardDetail is the board page. A board_id that does not exist never reaches
 // it: the handler answers 404.
 //
-// The page never refreshes itself: no hx-trigger, no SSE. It shows what the
-// last load or explicit submission returned.
+// On the overview and edit views a read-only status region updates itself over
+// SSE (boardLiveRegion); forms change only on explicit submission.
 templ BoardDetail(data components.LayoutData, page BoardPageData) {
 	@components.Layout(data) {
 		@BoardPage(page)
@@ -96,9 +116,10 @@ templ BoardPage(page BoardPageData) {
 				case TabHistory:
 					@boardHistoryTab(page)
 				case TabEdit:
+					@boardLiveRegion(page)
 					@boardEditTab(page)
 				default:
-					@boardOverviewTab(page)
+					@boardLiveRegion(page)
 			}
 		}
 	</div>
@@ -184,12 +205,26 @@ templ boardNoSensors() {
 // boardOverviewTab lists each sensor's latest reading beside its last seven
 // days. Nothing here is editable.
 templ boardOverviewTab(page BoardPageData) {
+	{{ loc, tzLabel := page.timeZone() }}
+	@SensorChangeList(page.Changes, page.ChangesErr, loc, tzLabel)
+	if page.WiringErr != nil {
+		<div role="alert" class="alert alert-error text-sm mb-4">
+			<span>Could not load wiring history. Reload the page to try again.</span>
+		</div>
+	}
 	if len(page.Detail.GetSensors()) == 0 {
 		@boardNoSensors()
 	} else {
+		{{ listed, hidden := page.overviewSensors() }}
 		<div class="card bg-base-100 border border-base-300 shadow-sm">
 			<div class="border-b border-base-300 px-4 py-3">
-				<h2 class="card-title text-base">Last 7 days</h2>
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<h2 class="card-title text-base">Last 7 days</h2>
+					<div class="flex flex-wrap items-center gap-2">
+						@hiddenSensorsControl(page, hidden)
+						<a href={ templ.URL(fmt.Sprintf("/boards/%d/timeline", page.Detail.GetBoardId())) } class="btn btn-ghost">Sensor timeline</a>
+					</div>
+				</div>
 				if page.FiguresErr != nil {
 					<div role="alert" class="alert alert-error text-sm mt-2">
 						<span>Failed to load 7-day figures from leaflab-api: { page.FiguresErr.Error() }</span>
@@ -201,16 +236,19 @@ templ boardOverviewTab(page BoardPageData) {
 					</p>
 				}
 			</div>
+			if len(listed) == 0 {
+				<p class="p-4 text-center text-base-content/70">No active sensors. All of this board's sensors are inactive or retired.</p>
+			}
 			<ul>
-				for _, sensor := range page.Detail.GetSensors() {
-					@sensorSummary(page.Detail.GetBoardId(), page.Detail.GetDeviceId(), sensor, page.Figures, page.FiguresErr)
+				for _, sensor := range listed {
+					@sensorSummary(page.Detail.GetBoardId(), page.Detail.GetDeviceId(), sensor, page.Figures, page.FiguresErr, page.Wiring[sensor.GetSensorId()], loc)
 				}
 			</ul>
 		</div>
 	}
 }
 
-templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorDetail, figures *leaflabapipb.QueryReadingsResponse, figuresErr error) {
+templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorDetail, figures *leaflabapipb.QueryReadingsResponse, figuresErr error, wiring []*leaflabapipb.WiringPeriod, loc *time.Location) {
 	<li class="grid gap-3 border-b border-base-300 p-4 last:border-b-0 lg:grid-cols-[minmax(0,1fr)_11rem_minmax(0,2fr)_auto] lg:items-center">
 		<div class="min-w-0">
 			<h3 class="font-medium break-words">{ sensor.GetSensorName() }</h3>
@@ -218,7 +256,15 @@ templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorD
 			if sensor.RegionId != nil {
 				<p class="text-sm text-base-content/70">{ sensor.GetRegionName() }</p>
 			}
-			@htmxui.Badge(boardStateLabel(sensor.GetReportingState()), boardStateVariant(sensor.GetReportingState()), htmxui.BadgeSizeSM, true, nil)
+			<div class="flex flex-wrap gap-1">
+				@htmxui.Badge(boardStateLabel(sensor.GetReportingState()), boardStateVariant(sensor.GetReportingState()), htmxui.BadgeSizeSM, true, nil)
+				if !sensorActive(sensor) {
+					@htmxui.Badge(sensorStateLabel(sensor.GetState()), sensorStateVariant(sensor.GetState()), htmxui.BadgeSizeSM, true, nil)
+				}
+				if sensor.GetDisabled() {
+					@htmxui.Badge("Disabled", htmxui.BadgeWarning, htmxui.BadgeSizeSM, true, nil)
+				}
+			</div>
 		</div>
 		<div class="text-lg">
 			@sensorReadingCell(sensor)
@@ -237,7 +283,57 @@ templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorD
 		<div class="lg:text-right">
 			<a href={ templ.URL(sensorHistoryHref(boardID, deviceID, sensor)) } class="btn btn-ghost">History</a>
 		</div>
+		if len(wiring) > 0 {
+			// Pushed updates replace this element; Alpine keeps it open if it was.
+			<details
+				id={ fmt.Sprintf("sensor-wiring-%d", sensor.GetSensorId()) }
+				x-data
+				x-init="$el.open = !!window.openWiring?.[$el.id]"
+				x-on:toggle="(window.openWiring ||= {})[$el.id] = $el.open"
+				class="lg:col-span-4"
+			>
+				<summary class="cursor-pointer text-sm">Wiring history</summary>
+				@WiringHistoryList(wiring, loc)
+			</details>
+		}
 	</li>
+}
+
+// overviewSensors is the sensors the overview lists and how many it hides.
+func (page BoardPageData) overviewSensors() (listed []*leaflabapipb.SensorDetail, hidden int) {
+	for _, s := range page.Detail.GetSensors() {
+		if page.ShowAll || sensorActive(s) {
+			listed = append(listed, s)
+		} else {
+			hidden++
+		}
+	}
+	return listed, hidden
+}
+
+// hiddenSensorsControl says how many sensors are hidden and toggles them. It
+// renders nothing when every sensor is active.
+templ hiddenSensorsControl(page BoardPageData, hidden int) {
+	if hidden > 0 {
+		<span class="text-sm text-base-content/70">{ hiddenSensorsText(hidden) }</span>
+		@sensorsToggle(page.Detail.GetBoardId(), true, "Show all sensors")
+	} else if page.ShowAll && slices.ContainsFunc(page.Detail.GetSensors(), func(s *leaflabapipb.SensorDetail) bool { return !sensorActive(s) }) {
+		@sensorsToggle(page.Detail.GetBoardId(), false, "Show active only")
+	}
+}
+
+// sensorsToggle swaps the page body and records the choice in the address.
+templ sensorsToggle(boardID int64, showAll bool, label string) {
+	{{ href := overviewHref(boardID, showAll) }}
+	<a
+		href={ href }
+		hx-get={ string(href) }
+		hx-target="#board-page"
+		hx-select="#board-page"
+		hx-swap="outerHTML"
+		hx-push-url="true"
+		class="btn btn-outline"
+	>{ label }</a>
 }
 
 // sensorWeek is one series' whole-period figures. A sensor whose type or unit
@@ -266,6 +362,13 @@ templ sensorWeek(s *leaflabapipb.ReadingSeries, timeZone string) {
 	}
 }
 
+func (page BoardPageData) timeZone() (*time.Location, string) {
+	if page.TimeLocation == nil {
+		return time.UTC, "UTC"
+	}
+	return page.TimeLocation, page.TimeZone
+}
+
 // boardEditTab holds every board and sensor control. Hiding them from a
 // non-owner is presentation only; the API authorizes each write.
 templ boardEditTab(page BoardPageData) {
@@ -275,13 +378,18 @@ templ boardEditTab(page BoardPageData) {
 			<span>{ page.ReleaseErr }</span>
 		</div>
 	}
+	if page.RetireErr != "" {
+		<div role="alert" class="alert alert-error mb-4">
+			<span>{ page.RetireErr }</span>
+		</div>
+	}
 	@BoardRegionCard(d.GetBoardId(), d.GetOwnedByCaller(), boardDetailRecordedRegionID(d), d.GetRecordedRegionName(), page.AllRegions, page.RegionNudge, page.RegionErr)
-	if len(d.GetSensors()) == 0 {
-		@boardNoSensors()
-	} else {
+	if len(d.GetSensors()) > 0 {
 		@htmxui.Card(nil, sensorsTable(d.GetBoardId(), d.GetDeviceId(), d.GetOwnedByCaller(), d.GetSensors(), page.AllRegions), nil, nil)
 	}
 	if d.GetOwnedByCaller() {
+		@AddChipCard(AddChipForm{BoardID: d.GetBoardId(), ChipTypes: page.ChipTypes, LoadErr: page.ChipTypesErr})
+		@RewireChipsCard(RewireChipForms(d.GetBoardId(), d.GetSensors(), page.ChipTypes))
 		<div class="mt-4">
 			@CodePanel("repair-code-panel", fmt.Sprintf("/boards/%d/repair-code", d.GetBoardId()), "Re-pair this board (create re-pair code)", "", "", "")
 		</div>
@@ -541,24 +649,60 @@ templ sensorsTable(boardID int64, deviceID string, ownedByCaller bool, sensors [
 // forest, best-effort -- empty renders a "No regions yet" hint instead of
 // the picker, never a page failure).
 templ SensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, renameErr, placementErr string) {
+	@sensorRow(boardID, deviceID, ownedByCaller, sensor, allRegions, renameErr, placementErr, nil)
+}
+
+// SensorRowConfirmRetire is SensorRow for a rename that applies only if the
+// owner agrees to retire other sensors.
+templ SensorRowConfirmRetire(boardID int64, deviceID string, ownedByCaller bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, newName string, retire []*leaflabapipb.SensorToRetire) {
+	@sensorRow(boardID, deviceID, ownedByCaller, sensor, allRegions, "", "", &retireConfirm{newName: newName, sensors: retire})
+}
+
+templ sensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, renameErr, placementErr string, confirm *retireConfirm) {
 	<tr id={ fmt.Sprintf("sensor-row-%d", sensor.GetSensorId()) } class="hover">
 		<td>
 			<div class="flex flex-col gap-1">
 				<span>{ sensor.GetSensorName() }</span>
-				if ownedByCaller {
+				if !sensorActive(sensor) {
+					<div>
+						@htmxui.Badge(sensorStateLabel(sensor.GetState()), sensorStateVariant(sensor.GetState()), htmxui.BadgeSizeSM, true, nil)
+					</div>
+				}
+				if ownedByCaller && !sensorRetired(sensor) {
 					@renameSensorForm(boardID, deviceID, sensor)
 				}
 				if renameErr != "" {
 					<span class="text-xs text-error">{ renameErr }</span>
 				}
+				if confirm != nil && ownedByCaller {
+					@retireConfirmForm(boardID, deviceID, sensor, confirm)
+				}
 			</div>
 		</td>
 		<td>{ sensor.GetSensorTypeName() }</td>
-		<td>@sensorRegionCell(boardID, ownedByCaller, sensor, allRegions, placementErr)</td>
+		<td>@sensorRegionCell(boardID, ownedByCaller && !sensorRetired(sensor), sensor, allRegions, placementErr)</td>
 		<td class="text-right">
+			if ownedByCaller && !sensorRetired(sensor) {
+				@retireSensorForm(boardID, sensor)
+			}
 			<a href={ templ.URL(sensorHistoryHref(boardID, deviceID, sensor)) } class="btn btn-ghost btn-sm">History</a>
 		</td>
 	</tr>
+}
+
+// retireSensorForm retires a sensor after a confirmation and swaps the whole
+// page body, which also drops the sensor's chip from the move-chip forms.
+templ retireSensorForm(boardID int64, sensor *leaflabapipb.SensorDetail) {
+	<form
+		hx-post={ fmt.Sprintf("/sensors/%d/retire", sensor.GetSensorId()) }
+		hx-target="#board-page"
+		hx-swap="outerHTML"
+		hx-confirm={ fmt.Sprintf("Retire %s? The board stops reading it. Past readings are kept, and adding it again under its name continues its history.", sensor.GetSensorName()) }
+		class="inline"
+	>
+		<input type="hidden" name="board_id" value={ fmt.Sprintf("%d", boardID) }/>
+		<button type="submit" class="btn btn-sm btn-ghost text-error">Retire</button>
+	</form>
 }
 
 // sensorRegionCell is the Region column's content (#2318, FR12/FR7): the
@@ -655,6 +799,42 @@ templ renameSensorForm(boardID int64, deviceID string, sensor *leaflabapipb.Sens
 	</form>
 }
 
+type retireConfirm struct {
+	newName string
+	sensors []*leaflabapipb.SensorToRetire
+}
+
+// retireConfirmForm lists the sensors a rename would retire and resubmits it
+// with consent in one click.
+templ retireConfirmForm(boardID int64, deviceID string, sensor *leaflabapipb.SensorDetail, confirm *retireConfirm) {
+	<form
+		x-data="{ open: true }"
+		x-show="open"
+		hx-post={ fmt.Sprintf("/sensors/%d/rename", sensor.GetSensorId()) }
+		hx-target={ fmt.Sprintf("#sensor-row-%d", sensor.GetSensorId()) }
+		hx-swap="outerHTML"
+		role="alert"
+		class="alert alert-warning flex flex-col items-start gap-2"
+	>
+		<input type="hidden" name="board_id" value={ fmt.Sprintf("%d", boardID) }/>
+		<input type="hidden" name="device_id" value={ deviceID }/>
+		<input type="hidden" name="name" value={ confirm.newName }/>
+		<span>Renaming to "{ confirm.newName }" retires these sensors, which are delivering no readings. Their history is kept.</span>
+		<ul class="list-disc pl-5">
+			for _, s := range confirm.sensors {
+				<li>
+					{ s.GetName() }
+					<input type="hidden" name="retire_sensor_ids" value={ fmt.Sprintf("%d", s.GetSensorId()) }/>
+				</li>
+			}
+		</ul>
+		<div class="flex gap-2">
+			<button type="submit" class="btn btn-sm btn-primary">Retire and rename</button>
+			<button type="button" class="btn btn-sm btn-ghost" x-on:click="open = false">Cancel</button>
+		</div>
+	</form>
+}
+
 // sensorHistoryHref builds the reading-history link's target URL,
 // including the board/name/unit context query parameters sensorsTable's
 // doc comment describes.
@@ -694,7 +874,7 @@ templ sensorReadingCell(sensor *leaflabapipb.SensorDetail) {
 					@htmxui.Badge("Invalid", htmxui.BadgeError, htmxui.BadgeSizeSM, true, nil)
 				}
 			</div>
-			<span class="text-xs text-base-content/60">{ formatReadingTime(sensor.GetLatestReading().GetRecordedAt().AsTime()) }</span>
+			<span class="text-sm text-base-content/70">Last reading { formatReadingTime(sensor.GetLatestReading().GetRecordedAt().AsTime()) }</span>
 		</div>
 	}
 }

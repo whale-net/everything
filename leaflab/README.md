@@ -13,7 +13,7 @@ LeafLab devices read sensors (light, temperature, soil moisture, etc.), publish 
 | `sensorboard/` | ESP32 firmware that reads sensors via I2C and publishes via MQTT |
 | `processor/` | Go service that consumes MQTT messages from RabbitMQ and writes to the database |
 | `migrate/` | Database migration runner (TimescaleDB) |
-| `mcp/` | Stateless read-only MCP server (`leaflab-mcp`) for agent queries over HTTPS — see [`mcp/README.md`](mcp/README.md) |
+| `mcp/` | Stateless MCP server (`leaflab-mcp`) for agent queries and board configuration over HTTPS — see [`mcp/README.md`](mcp/README.md) |
 
 ---
 
@@ -29,10 +29,11 @@ bazel run //leaflab/sensorboard:flash -- /dev/ttyUSB0
 # Monitor serial output
 bazel run //leaflab/sensorboard:serial
 
-# Provision Wi-Fi + MQTT credentials (first time)
+# Provision Wi-Fi + enrolment code (first time)
+# --api-host and mqtt_host/mqtt_port/mqtt_tls are optional overrides; prod builds
+# default to prod endpoints when omitted.
 bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 \
-  wifi_ssid=MySSID wifi_pass=MyPass \
-  mqtt_host=192.168.1.42 mqtt_port=1883
+  --wifi-ssid MySSID --wifi-pass MyPass --enrol-code ABC123
 ```
 
 See [`sensorboard/README.md`](sensorboard/README.md) for full build, flash, and extension instructions.
@@ -177,6 +178,56 @@ Key design decisions:
 
 ---
 
+## Onboarding and configuring a board through the API
+
+Every board, sensor and location configuration action in the web UI is also an
+RPC that takes an API token. The examples are for Tilt
+(`localhost:50051`, plaintext). Create the token in the UI on `/tokens` with
+**Allow changes** ticked; a read-only token can only run the reads. The token
+acts as you: board and sensor calls work only on boards you own, admin or not.
+Releasing, reassigning or clearing a board's owner and firmware import,
+withdrawal and approval stay out of the API for tokens.
+
+```bash
+export LEAFLAB_API_TOKEN=...   # never commit it
+api() { grpcurl -plaintext -H "authorization: Bearer $LEAFLAB_API_TOKEN" \
+  -d "${2:-{\}}" localhost:50051 "leaflab.api.v1.LeafLabAPI/$1"; }
+
+# 1. Enrolment code (shown once, 15 minutes). Keep codeId to follow it.
+api CreateEnrolmentCode
+# 2. Write it to the board over USB (the one step outside the API).
+bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 \
+  --wifi-ssid MySSID --wifi-pass MyPass --enrol-code XXXXX-XXXXX
+# 3. UNUSED, EXPIRED, LOCKED_OUT, or USED with the board and whether it reports.
+api GetEnrolmentCodeStatus '{"code_id": 1}'
+
+# Read back: your boards (with online), sensors and wiring, addable chips, locations.
+api ListBoardsWithState
+api GetBoardDetail '{"board_id": 1}'
+api ListSensors                                 # state and last heard, every board you own
+api ListChipTypes
+api GetRegionTree
+
+# Configure. Add and rewire return a change id.
+api AddSensorChip '{"board_id": 1, "chip_type": "CHIP_TYPE_SHT3X", "i2c_address": 68,
+  "sensors": [{"sensor_type": "SENSOR_TYPE_TEMPERATURE", "name": "air"}]}'
+api RewireChip '{"sensor_id": 2, "i2c_address": 69, "mux": {"mux_address": 112, "mux_channel": 1}}'
+api GetSensorChange '{"change_id": 1}'    # submitted time, status, rejection reason
+api ListSensorChanges '{"board_id": 1}'
+api RenameBoard '{"board_id": 1, "name": "greenhouse"}'
+api RenameSensor '{"sensor_id": 2, "name": "soil-air"}'
+api RetireSensor '{"sensor_id": 2}'     # board stops reading it; history is kept
+api CreateRegion '{"name": "shed"}'       # also RenameRegion, ReparentRegion
+api SetBoardRegion '{"board_id": 1, "region_id": 3}'
+api PlaceSensor '{"sensor_id": 2, "region_id": 3}'
+api CreateRepairCode '{"board_id": 1}'    # re-pair a board you own
+```
+
+Enrolment needs `leaflab-device-api` deployed where the board connects; a code
+stays `UNUSED` until the board enrols through it.
+
+---
+
 ## Local Dev: Claiming a Board Under Auth (M2)
 
 Physical hardware is optional for most local work: `tilt up` also starts
@@ -278,6 +329,35 @@ has ever existed, so do this only if you are about to open a new grant in
 the same session.
 
 ---
+
+## Upgrading: credentials become read-only
+
+Release note for the owner. Once a release with change access is deployed:
+
+- **Every existing API token and agent credential is read-only.** Tokens that
+  pushed config or firmware offers (including `dev_ota`'s
+  `LEAFLAB_API_TOKEN`) stop writing and are refused with a reason.
+- **To write again with a token:** on the web UI's `/tokens` page, create a
+  token with **Allow changes** ticked and replace the old one. An existing
+  token cannot be upgraded.
+- **To let an agent make changes:** on `/agents`, choose **Allow changes**.
+- **Agent and export grants are deleted** (migration 034). Calls are refused
+  until the user consents again, which needs the separate login client (see
+  [AGENT-LOGIN-CLIENT.md](AGENT-LOGIN-CLIENT.md)). Connecting an agent runs
+  consent. An export-only user can open `https://<ui host>/authorize` while
+  signed in; the OAuth parameter error shown afterwards is expected.
+- A grant consented through the separate client before migration 034 runs is
+  deleted too; that user consents once more.
+
+---
+
+## Recovering a stuck board
+
+No action is needed: no queue purge, SQL or reflash. Deploying the current processor and API is enough.
+
+- **A queued manifest that moves a sensor name to new wiring** is ingested, and the messages behind it drain.
+- **A message that can never succeed** (for example, undecodable) is attempted a few times, then moved to `<queue>-dlq` with one error naming the board. The queue keeps its existing arguments, so nothing is redeclared or lost.
+- **A board holding a newer config version than LeafLab's records** answers `stale_version` to the next config sent to it, and LeafLab re-issues above it until the board accepts. The deploy itself sends nothing. The first config goes out when the board next sends its firmware report (on reconnect) and the config it reports holding differs from LeafLab's newest one, or with the next owner change or name drift. A board that stays connected and sends no report waits for one of these.
 
 ## Relationship to `//firmware`
 

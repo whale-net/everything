@@ -41,15 +41,19 @@ func (s *stubRepo) UpsertSensorType(_ context.Context, _, _ string) (int64, erro
 	return s.sensorTypeID, nil
 }
 
-func (s *stubRepo) UpsertSensor(_ context.Context, boardID, sensorTypeID int64, name, unit string, hw *HardwareAddress) (int64, error) {
-	s.upsertSensorCalls = append(s.upsertSensorCalls, upsertSensorCall{
-		boardID:      boardID,
-		sensorTypeID: sensorTypeID,
-		name:         name,
-		unit:         unit,
-		hw:           hw,
-	})
-	return s.sensorID, nil
+func (s *stubRepo) UpsertSensors(_ context.Context, boardID int64, sensors []ReportedSensor) ([]SensorUpsert, error) {
+	out := make([]SensorUpsert, len(sensors))
+	for i, r := range sensors {
+		s.upsertSensorCalls = append(s.upsertSensorCalls, upsertSensorCall{
+			boardID:      boardID,
+			sensorTypeID: r.SensorTypeID,
+			name:         r.Name,
+			unit:         r.Unit,
+			hw:           r.HW,
+		})
+		out[i] = SensorUpsert{SensorID: s.sensorID}
+	}
+	return out, nil
 }
 
 func (s *stubRepo) UpsertSensorLabel(_ context.Context, _ int64, _ string) error { return nil }
@@ -64,6 +68,14 @@ func (s *stubRepo) GetSensor(_ context.Context, _, _ string) (SensorInfo, bool, 
 
 func (s *stubRepo) InsertReading(_ context.Context, _ int64, _ float64, _ bool, _ uint32, _ time.Time, _ *int64) error {
 	return nil
+}
+
+func (s *stubRepo) MarkChangesReported(_ context.Context, _ int64, _ []ReportedWiring, _ time.Time) (bool, error) {
+	return false, nil
+}
+
+func (s *stubRepo) MarkFirstReading(_ context.Context, _ int64, _ time.Time) (bool, error) {
+	return false, nil
 }
 
 func (s *stubRepo) UpsertDeviceConfig(_ context.Context, _ int64, _ int64, _ []byte) error {
@@ -121,6 +133,10 @@ func (s *stubRepo) MarkChangesReflected(_ context.Context, _, _ int64, _ bool) e
 
 func (s *stubRepo) GetCorrectivePushState(_ context.Context, _ int64) (int32, *int64, error) {
 	return 0, nil, nil
+}
+
+func (s *stubRepo) ListBoardsAwaitingAnswer(_ context.Context, _ time.Duration) ([]PendingBoard, error) {
+	return nil, nil
 }
 
 func (s *stubRepo) InsertCorrectiveConfigNextVersion(_ context.Context, _, _ int64, _ []byte) (int64, error) {

@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+
+	"github.com/google/uuid"
 
 	"github.com/whale-net/everything/leaflab/apitoken"
 	"github.com/whale-net/everything/libs/go/auth"
@@ -16,6 +19,14 @@ type CallerIdentity struct {
 	Identity     string
 	CredentialID string
 	Origin       string
+	// HasChangeAccess is false for a read-only credential, which must not
+	// change anything.
+	HasChangeAccess bool
+}
+
+// changeAccessReader is satisfied by *apitoken.Store.
+type changeAccessReader interface {
+	HasChangeAccess(ctx context.Context, id uuid.UUID) (bool, error)
 }
 
 // TokenVerifier verifies a raw bearer token and enforces credential origin.
@@ -43,10 +54,18 @@ func (v *StoreTokenVerifier) Verify(ctx context.Context, rawToken string) (Calle
 	if err != nil {
 		return CallerIdentity{}, err
 	}
+	// A store that cannot report change access leaves the caller read-only.
+	var changeAccess bool
+	if reader, ok := v.store.(changeAccessReader); ok {
+		if changeAccess, err = reader.HasChangeAccess(ctx, cred.ID); err != nil {
+			return CallerIdentity{}, fmt.Errorf("read change access: %w", err)
+		}
+	}
 	return CallerIdentity{
-		Identity:     identity,
-		CredentialID: cred.ID.String(),
-		Origin:       cred.Origin,
+		Identity:        identity,
+		CredentialID:    cred.ID.String(),
+		Origin:          cred.Origin,
+		HasChangeAccess: changeAccess,
 	}, nil
 }
 
@@ -81,12 +100,16 @@ type AuthOptions struct {
 }
 
 func writeUnauthorized(w http.ResponseWriter, resourceMetadataURL string) {
+	writeUnauthorizedMsg(w, resourceMetadataURL, "unauthorized")
+}
+
+func writeUnauthorizedMsg(w http.ResponseWriter, resourceMetadataURL, msg string) {
 	if resourceMetadataURL != "" {
 		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+resourceMetadataURL+`"`)
 	} else {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 	}
-	http.Error(w, "unauthorized", http.StatusUnauthorized)
+	http.Error(w, msg, http.StatusUnauthorized)
 }
 
 // AuthMiddleware requires a valid sign_in bearer token in the Authorization
@@ -128,9 +151,17 @@ func AuthMiddlewareWithOptions(verifier TokenVerifier, logger *slog.Logger, opts
 		upstreamToken := rawToken
 		if opts.Exchanger != nil {
 			accessToken, _, err := opts.Exchanger.Exchange(r.Context(), caller.Identity)
+			if errors.Is(err, errAgentAccessUnavailable) {
+				http.Error(w, apitoken.AgentAccessUnavailableMsg, http.StatusServiceUnavailable)
+				return
+			}
 			if err != nil {
 				if logger != nil {
 					logger.WarnContext(r.Context(), "mcp grant exchange failed", "credential_id", caller.CredentialID, "err", apitoken.RedactToken(err.Error()))
+				}
+				if apitoken.NeedsConsent(err) {
+					writeUnauthorizedMsg(w, opts.ResourceMetadataURL, apitoken.AgentConsentRequiredMsg)
+					return
 				}
 				writeUnauthorized(w, opts.ResourceMetadataURL)
 				return
@@ -138,6 +169,7 @@ func AuthMiddlewareWithOptions(verifier TokenVerifier, logger *slog.Logger, opts
 			upstreamToken = accessToken
 		}
 		ctx := WithCaller(r.Context(), caller)
+		ctx = withRawCredential(ctx, rawToken)
 		ctx = withUserToken(ctx, upstreamToken)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

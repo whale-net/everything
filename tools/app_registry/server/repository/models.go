@@ -317,6 +317,9 @@ const (
 	ArtifactStatePublishing ArtifactState = "publishing"
 	ArtifactStatePublished  ArtifactState = "published"
 	ArtifactStateFailed     ArtifactState = "failed"
+	// ArtifactStateArchived is a published artifact whose backing blob has
+	// been deleted; digest and build identity are preserved (migration 037).
+	ArtifactStateArchived ArtifactState = "archived"
 )
 
 // ArtifactProvenance mirrors artifact.provenance (migration 007):
@@ -370,6 +373,11 @@ type Artifact struct {
 	// optional"). Free text for operator diagnosis; empty outside
 	// State == ArtifactStateFailed.
 	FailReason string
+	// ArchivedAt is set when State == ArtifactStateArchived.
+	ArchivedAt *time.Time
+	// ArchiveFailReason is the last archive attempt's failure while the row
+	// remained unarchived (migration 037).
+	ArchiveFailReason string
 
 	// ManifestID is the app_manifest/chart_manifest CONTENT row (migration
 	// 010, AR-8; originally a per-commit snapshot row, migration 008, AR-7c)

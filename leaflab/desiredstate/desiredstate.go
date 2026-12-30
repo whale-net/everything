@@ -32,7 +32,34 @@ const StaleVersion = "stale_version"
 // RecordChanges opens a row per change, closing the one it supersedes for the
 // same sensor and field. Run it in a transaction.
 func RecordChanges(ctx context.Context, q Querier, boardID int64, changes []configcompose.DesiredChange) error {
+	return recordChanges(ctx, q, boardID, nil, changes)
+}
+
+// RecordSubmittedChanges is RecordChanges for the wanted values of one
+// sensor_change.
+func RecordSubmittedChanges(ctx context.Context, q Querier, boardID, sensorChangeID int64, changes []configcompose.DesiredChange) error {
+	return recordChanges(ctx, q, boardID, &sensorChangeID, changes)
+}
+
+// Supersede closes open changes that a later one replaces under another target
+// key, such as the add of a sensor that is moved before the board reports it.
+func Supersede(ctx context.Context, q Querier, boardID int64, changeIDs []int64) error {
+	if _, err := q.Exec(ctx, `
+		UPDATE sensor_desired_change SET valid_to = NOW()
+		WHERE board_id = $1 AND sensor_desired_change_id = ANY($2) AND valid_to IS NULL
+	`, boardID, changeIDs); err != nil {
+		return fmt.Errorf("supersede changes on board %d: %w", boardID, err)
+	}
+	return nil
+}
+
+func recordChanges(ctx context.Context, q Querier, boardID int64, sensorChangeID *int64, changes []configcompose.DesiredChange) error {
 	for _, c := range changes {
+		if c.Field == configcompose.FieldAdd {
+			if err := unretireNamed(ctx, q, boardID, c.Value); err != nil {
+				return err
+			}
+		}
 		target := configcompose.HardwareKey(c.Value)
 		if c.SensorID != nil {
 			target = fmt.Sprintf("sensor:%d", *c.SensorID)
@@ -48,13 +75,63 @@ func RecordChanges(ctx context.Context, q Querier, boardID int64, changes []conf
 			return fmt.Errorf("supersede %s change on board %d: %w", c.Field, boardID, err)
 		}
 		if _, err := q.Exec(ctx, `
-			INSERT INTO sensor_desired_change (board_id, sensor_id, target_key, field, value)
-			VALUES ($1, $2, $3, $4, $5::jsonb)
-		`, boardID, c.SensorID, target, c.Field, string(value)); err != nil {
+			INSERT INTO sensor_desired_change (board_id, sensor_id, target_key, field, value, sensor_change_id)
+			VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+		`, boardID, c.SensorID, target, c.Field, string(value), sensorChangeID); err != nil {
 			return fmt.Errorf("record %s change on board %d: %w", c.Field, boardID, err)
 		}
 	}
 	return nil
+}
+
+// unretireNamed ends the retirement of the sensor an added one is: same name,
+// measurement and chip type. A name another sensor of that measurement holds
+// brings nothing back.
+func unretireNamed(ctx context.Context, q Querier, boardID int64, added *configpb.SensorConfig) error {
+	rows, err := q.Query(ctx, `
+		SELECT s.sensor_id, st.name, COALESCE(sc.name, ''), s.holds_name,
+		       EXISTS (SELECT 1 FROM sensor_retirement_history h
+		               WHERE h.sensor_id = s.sensor_id AND h.valid_to IS NULL)
+		FROM sensor s
+		JOIN sensor_type st ON st.sensor_type_id = s.sensor_type_id
+		LEFT JOIN sensor_chip sc ON sc.sensor_chip_id = s.sensor_chip_id
+		WHERE s.board_id = $1 AND s.name = $2
+		ORDER BY s.sensor_id
+	`, boardID, added.GetName())
+	if err != nil {
+		return fmt.Errorf("find sensors named %q on board %d: %w", added.GetName(), boardID, err)
+	}
+	defer rows.Close()
+
+	var returning int64
+	held := false
+	for rows.Next() {
+		var id int64
+		var typeName, chipName string
+		var holds, retired bool
+		if err := rows.Scan(&id, &typeName, &chipName, &holds, &retired); err != nil {
+			return fmt.Errorf("scan sensor named %q on board %d: %w", added.GetName(), boardID, err)
+		}
+		if t := added.GetSensorType(); t != 0 && t != SensorTypeFromName(typeName) {
+			continue
+		}
+		chip := configcompose.ChipTypeFromName(chipName)
+		if added.GetChipType() != 0 && chip != 0 && added.GetChipType() != chip {
+			continue
+		}
+		if retired {
+			returning = id
+		}
+		held = held || holds
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("find sensors named %q on board %d: %w", added.GetName(), boardID, err)
+	}
+	rows.Close()
+	if returning == 0 || held {
+		return nil
+	}
+	return Unretire(ctx, q, returning)
 }
 
 // OpenChanges returns the board's unrejected owner changes.
@@ -115,7 +192,10 @@ func HoldStates(ctx context.Context, q Querier, boardID int64) (map[int64]config
 		WITH last AS (
 			SELECT s.sensor_id, s.name,
 			       (SELECT MAX(r.recorded_at) FROM sensor_reading r
-			        WHERE r.sensor_id = s.sensor_id AND r.valid) AS reading_at
+			        WHERE r.sensor_id = s.sensor_id AND r.valid
+			          -- A sensor brought back holds nothing on its old readings.
+			          AND r.recorded_at > COALESCE((SELECT MAX(rh.valid_to) FROM sensor_retirement_history rh
+			                                        WHERE rh.sensor_id = s.sensor_id), '-infinity')) AS reading_at
 			FROM sensor s
 			WHERE s.board_id = $1
 		)
@@ -156,6 +236,15 @@ func MarkSent(ctx context.Context, q Querier, version int64, changeIDs []int64) 
 	`, version, changeIDs); err != nil {
 		return fmt.Errorf("mark changes sent in version %d: %w", version, err)
 	}
+	if _, err := q.Exec(ctx, `
+		UPDATE sensor_change
+		SET first_sent_version = COALESCE(first_sent_version, $1), last_sent_version = $1
+		WHERE sensor_change_id IN (
+			SELECT sensor_change_id FROM sensor_desired_change
+			WHERE sensor_desired_change_id = ANY($2) AND sensor_change_id IS NOT NULL)
+	`, version, changeIDs); err != nil {
+		return fmt.Errorf("mark sensor changes sent in version %d: %w", version, err)
+	}
 	return nil
 }
 
@@ -172,13 +261,31 @@ func MarkOpenSent(ctx context.Context, q Querier, boardID, version int64) error 
 	return MarkSent(ctx, q, version, ids)
 }
 
+// SupersededChangeSQL is true of a sensor_change row aliased c that a later
+// change replaced: one naming any of its sensors, or, while unanswered, one
+// that closed every value it wanted. A rejected change is never superseded.
+const SupersededChangeSQL = `(c.accepted IS DISTINCT FROM FALSE AND (
+	EXISTS (SELECT 1 FROM sensor_change l,
+	               jsonb_array_elements(l.sensors) ls, jsonb_array_elements(c.sensors) cs
+	        WHERE l.board_id = c.board_id AND l.sensor_change_id > c.sensor_change_id
+	          AND (ls->>'sensor_id' = cs->>'sensor_id'
+	               OR (ls->>'name' = cs->>'name' AND ls->>'sensor_type' = cs->>'sensor_type')))
+	OR (c.answered_at IS NULL AND NOT EXISTS (
+	        SELECT 1 FROM sensor_desired_change d
+	        WHERE d.sensor_change_id = c.sensor_change_id AND d.valid_to IS NULL))))`
+
 // MarkAccepted records the board's acceptance of the changes version carried.
 // An accepted add is closed: the accepted config carries the sensor from then on.
 func MarkAccepted(ctx context.Context, q Querier, boardID, version int64) error {
 	if _, err := q.Exec(ctx, `
-		UPDATE sensor_desired_change
-		SET accepted_at = NOW(), valid_to = CASE WHEN field = 'add' THEN NOW() END
-		WHERE board_id = $1 AND valid_to IS NULL AND accepted_at IS NULL AND first_sent_version <= $2
+		WITH answered AS (
+			UPDATE sensor_desired_change
+			SET accepted_at = NOW(), valid_to = CASE WHEN field = 'add' THEN NOW() END
+			WHERE board_id = $1 AND valid_to IS NULL AND accepted_at IS NULL AND first_sent_version <= $2
+			RETURNING sensor_change_id
+		)
+		UPDATE sensor_change SET answered_at = NOW(), accepted = TRUE, answer_reason = ''
+		WHERE answered_at IS NULL AND sensor_change_id IN (SELECT sensor_change_id FROM answered)
 	`, boardID, version); err != nil {
 		return fmt.Errorf("mark changes accepted board=%d version=%d: %w", boardID, version, err)
 	}
@@ -192,9 +299,14 @@ func MarkRejected(ctx context.Context, q Querier, boardID, version int64, reason
 		return nil
 	}
 	if _, err := q.Exec(ctx, `
-		UPDATE sensor_desired_change SET valid_to = NOW(), rejected_at = NOW(), rejection_reason = $3
-		WHERE board_id = $1 AND valid_to IS NULL AND accepted_at IS NULL
-		  AND first_sent_version <= $2 AND last_sent_version >= $2
+		WITH answered AS (
+			UPDATE sensor_desired_change SET valid_to = NOW(), rejected_at = NOW(), rejection_reason = $3
+			WHERE board_id = $1 AND valid_to IS NULL AND accepted_at IS NULL
+			  AND first_sent_version <= $2 AND last_sent_version >= $2
+			RETURNING sensor_change_id
+		)
+		UPDATE sensor_change SET answered_at = NOW(), accepted = FALSE, answer_reason = $3
+		WHERE answered_at IS NULL AND sensor_change_id IN (SELECT sensor_change_id FROM answered)
 	`, boardID, version, reason); err != nil {
 		return fmt.Errorf("mark changes rejected board=%d version=%d: %w", boardID, version, err)
 	}

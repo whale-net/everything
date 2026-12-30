@@ -13,6 +13,7 @@ Plant and environment monitoring firmware and data pipeline.
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Link-seam board config pattern, dynamic sensor factory, pipeline overview
 - [DATA.md](DATA.md) — ER diagram, sensor identity model, SCD2 convention, config push flow, reading write path, mux_path format, analytical views reference
 - [EXPORT.md](EXPORT.md) — Exporting CSV/Parquet readings from notebooks via `/api/v1/export`, creating/revoking notebook credentials, query parameters, and finding IDs
+- [AGENT-LOGIN-CLIENT.md](AGENT-LOGIN-CLIENT.md) — Owner-applied argok8s patch and steps for the `leaflab-agent-{dev,prod}` Keycloak login client that agent and export grants need; read to turn that access on or verify it cannot write
 - [ENV.md](ENV.md) — Domain-level environment variables; currently just the `leaflab-data` Postgres MCP plugin's tilt/dev/prod connection vars
 
 ## Projects
@@ -24,7 +25,7 @@ Plant and environment monitoring firmware and data pipeline.
 - [deviceapi/README.md](deviceapi/README.md) — `leaflab-device-api`: device-facing HTTPS JSON service (board enrolment, ownership rule)
 - [deviceapi/ENV.md](deviceapi/ENV.md) — `leaflab-device-api` environment variables
 - [deviceapi/DEPLOY.md](deviceapi/DEPLOY.md) — `leaflab-device-api` production wiring: public host, RSA Let's Encrypt cert, OpenBao transit key and policy, JWKS URL
-- [mcp/README.md](mcp/README.md) — `leaflab-mcp`: connecting an agent over HTTPS, sign-in discovery flow, 4 read-only tools, credential revocation, and when to use `leaflab-mcp` vs `leaflab-data`
+- [mcp/README.md](mcp/README.md) — `leaflab-mcp`: connecting an agent over HTTPS, sign-in discovery flow, read-back and configuration tools, credential revocation, and when to use `leaflab-mcp` vs `leaflab-data`
 - [mcp/ENV.md](mcp/ENV.md) — `leaflab-mcp` environment variables (addr, Postgres store, `leaflab-api` URL, OIDC discovery, OTEL exporter)
 - [emulator/README.md](emulator/README.md) — `leaflab-emulator`: dev-only board simulator; read when doing local dev without physical hardware, or exercising the MQTT write (config push) path
 - [emulator/ENV.md](emulator/ENV.md) — `leaflab-emulator` environment variables (MQTT broker, scenario dir, `EMULATOR_BOARDS`, publish interval, random seed)

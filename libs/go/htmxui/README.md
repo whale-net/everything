@@ -127,6 +127,15 @@ Each is a `.templ` component in `libs/go/htmxui`, daisyUI-classes-only
   cross-domain survey in `ARCHITECTURE.md` §13 found. A children slot
   covers the minority of call sites that need an action link or retry
   button alongside the message.
+- **`RunLockout(p RunLockoutProps, attrs templ.Attributes)`** and
+  **`RunLockoutAction(p RunLockoutProps, variant ButtonVariant, size ButtonSize, attrs templ.Attributes)`**
+  (`run_lockout.templ`) — the shared run-lockout / busy-state primitive
+  (FR-15). While `RunLockoutProps.Active` is true, `RunLockout` renders an
+  `alert alert-warning` banner with a `badge-warning` "Busy" badge, the
+  status summary, an optional start time, and an optional run link, and
+  `RunLockoutAction` renders its trigger button disabled (`btn-disabled` +
+  native `disabled`) with an explanatory tooltip. When idle, `RunLockout`
+  renders nothing and `RunLockoutAction` is an ordinary enabled button.
 - **`EmptyState(title, description, actionText, actionHref string, attrs templ.Attributes)`**
   (`empty_state.templ`) — the shared "nothing here yet" card. The
   description's opacity is fixed at `text-base-content/60`, consolidating

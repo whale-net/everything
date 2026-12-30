@@ -36,17 +36,22 @@ Credentials are stored in the ESP32's NVS partition, separate from the firmware 
 
 ### Provision credentials (once per device)
 
+Wi-Fi credentials and an enrolment code are all a board needs:
+
 ```bash
 bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 \
-  --wifi-ssid MySSID --wifi-pass MyPassword --api-host api.example.com \
-  --enrol-code ABC123 --dev-ota on
+  --wifi-ssid MySSID --wifi-pass MyPassword --enrol-code ABC123
 ```
 
 The tool reads the board's NVS partition (0x9000), changes only the settings you name, and writes it back. Anything not named (pushed sensor config in `config`, the current `dev_ota` in `update`) is left as it was. It never writes the identity partition.
 
-- Set: `--wifi-ssid`, `--wifi-pass`, `--api-host`, `--enrol-code` (namespace `creds`), `--dev-ota on|off` (namespace `update`, key `dev_ota`).
+- Minimal set: `--wifi-ssid`, `--wifi-pass`, `--enrol-code` (namespace `creds`).
+- Optional overrides: `--api-host` (flag) and the broker keys `mqtt_host`, `mqtt_port`, `mqtt_tls` (positional `key=value`).
+- Set: `--dev-ota on|off` (namespace `update`, key `dev_ota`).
 - Clear: `--clear KEY` (repeatable), e.g. `--clear enrol_code --clear dev_ota`.
 - Other `creds` keys: positional `key=value`, e.g. `mqtt_host=192.168.1.42`.
+
+**No overrides needed for prod:** an omitted key falls back to the broker endpoint returned by `POST /v1/token`, then to the flashed build's compile-time defaults — `api_host` `device.leaflab.whalenet.dev`, broker `rmq.whalenet.dev:40006` over TLS. `provision.py` cannot inspect a flashed binary's defaults, so it only reports the keys it was given. The on-device hotspot portal form (M7b, when built) will reuse the same optional-override model.
 
 Test: `bazel test //leaflab/sensorboard:provision_test`.
 
@@ -126,7 +131,7 @@ bazel run //leaflab/sensorboard:dev_ota -- --board leaflab-<mac>
 
 Prerequisites on the workstation:
 - Dev signing key (`bazel run //tools/firmware:sign_image -- keygen ~/.config/leaflab/dev_signing_key.pem`, or `--key` / `LEAFLAB_DEV_SIGNING_KEY`). Its public half must be the one in `firmware/network/keys/dev.pem`.
-- An API token: sign in to the LeafLab UI, open **API tokens**, create one, and copy it (shown once). Export it as `LEAFLAB_API_TOKEN` (CI sets the same variable from a secret). The token acts as you; the board must be owned by you.
+- An API token: sign in to the LeafLab UI, open **API tokens**, create one with **Allow changes** ticked (a read-only token cannot upload or offer firmware), and copy it (shown once). Export it as `LEAFLAB_API_TOKEN` (CI sets the same variable from a secret). The token acts as you; the board must be owned by you.
 - `--env dev` (the default) calls `dev-api.leaflab.whalenet.dev:443` over TLS, with no port-forward, and sends `LEAFLAB_API_TOKEN` as the bearer. `--env local` calls `localhost:50051` without auth (a Tilt stack in `GRPC_AUTH_MODE=none`).
 - Overrides: `--api host:port` or `LEAFLAB_API_HOST` replaces the environment's host; `GRPC_AUTH_MODE` replaces its auth mode. A token is only accepted on `ListBoards`, `RequestDevUpload`, `QueueDevOffer`, `GetBoardFirmwareStatus` and `PushDeviceConfig`.
 

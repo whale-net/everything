@@ -576,10 +576,7 @@ func TestSessionWorkflow_ReplayRecordedHistory_WithSearchModeBudgeting_NoNonDete
 
 	completedID = b.decision()
 	b.marker("session-workflow-cap-enforcement", 1, completedID)
-	b.activity(ActivityResolveAgentDefinition, ResolveAgentDefinitionResult{
-		Model:      "replay-model",
-		Definition: session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch},
-	})
+	b.activity(ActivityResolveAgentDefinition, compactResolveResult("replay-model", session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch}))
 
 	// evaluateCaps' "before" half.
 	b.decision()
@@ -685,10 +682,7 @@ func TestSessionWorkflow_ReplayRecordedHistory_WithSearchToolsCall_NoNonDetermin
 
 	completedID = b.decision()
 	b.marker("session-workflow-cap-enforcement", 1, completedID)
-	b.activity(ActivityResolveAgentDefinition, ResolveAgentDefinitionResult{
-		Model:      "replay-model",
-		Definition: session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch},
-	})
+	b.activity(ActivityResolveAgentDefinition, compactResolveResult("replay-model", session.AgentDefinition{ToolLoadingMode: session.ToolLoadingModeSearch}))
 
 	// evaluateCaps' "before" half.
 	b.decision()
@@ -799,6 +793,78 @@ func TestSessionWorkflow_ReplayRecordedHistory_WithSearchToolsCall_NoNonDetermin
 	// non-determinism error").
 }
 
+// TestSessionWorkflow_ReplayRecordedHistory_WithContextChainRefs_NoNonDeterminismError
+// is the forward NFR1 guard for "session-workflow-context-chain": a history
+// recorded WITH that gate at version 1 -- BuildContext returns a compact
+// ContextHeadID instead of an EventIDs list and the workflow threads it into
+// CallModel/CommitTurn -- replays cleanly against the current code.
+func TestSessionWorkflow_ReplayRecordedHistory_WithContextChainRefs_NoNonDeterminismError(t *testing.T) {
+	dc := converter.GetDefaultDataConverter()
+	sessionID := testSessionID()
+
+	startInput, err := dc.ToPayloads(SessionWorkflowInput{SessionID: sessionID})
+	require.NoError(t, err)
+	signalPayload, err := dc.ToPayloads(SendTurnSignal{Input: "hello"})
+	require.NoError(t, err)
+
+	b := newHistoryFixtureBuilder()
+	b.started("SessionWorkflow", TaskQueue, startInput)
+
+	completedID := b.decision()
+	b.marker("session-workflow-status-transitions", 1, completedID)
+	b.marker("session-workflow-status-change-event", 1, completedID)
+	b.activity(ActivityCommitTerminalEvent, CommitTerminalEventResult{})
+	b.decision()
+	b.activity(ActivityUpdateSessionStatus, UpdateSessionStatusResult{})
+
+	b.signal(SignalSendTurn, signalPayload)
+	b.decision()
+	b.activity(ActivityCommitTerminalEvent, CommitTerminalEventResult{})
+	b.decision()
+	b.activity(ActivityUpdateSessionStatus, UpdateSessionStatusResult{})
+
+	completedID = b.decision()
+	b.marker("session-workflow-context-chain", 1, completedID)
+	b.marker("session-workflow-cap-enforcement", 1, completedID)
+	b.marker("session-workflow-turn-cap-after-final", 1, completedID)
+	b.activity(ActivityResolveAgentDefinition, compactResolveResult("replay-model", session.AgentDefinition{MaxTurns: 10, MaxCostUSD: 100}))
+
+	b.decision()
+	b.activity(ActivitySumCost, SumCostResult{CostUSD: 0})
+
+	b.decision()
+	b.activity(ActivityBuildContext, BuildContextResult{ContextHeadID: uuid.New()})
+
+	completedID = b.decision()
+	b.marker("session-workflow-tool-dispatch", 1, completedID)
+	b.activity(ActivityListToolDefinitions, ListToolDefinitionsResult{})
+
+	b.decision()
+	b.activity(ActivityCallModel, CallModelResult{Response: llm.Response{
+		Message: llm.Message{Role: llm.RoleAssistant, Content: "hi there"},
+	}})
+
+	completedID = b.decision()
+	b.marker("session-workflow-tool-loop", 1, completedID)
+	b.activity(ActivityCommitTurn, CommitTurnResult{Done: false})
+
+	b.decision()
+	b.activity(ActivitySumCost, SumCostResult{CostUSD: 0.02})
+
+	b.decision()
+	b.activity(ActivityCommitTerminalEvent, CommitTerminalEventResult{})
+	b.decision()
+	b.activity(ActivityUpdateSessionStatus, UpdateSessionStatusResult{})
+
+	b.openDecision()
+
+	replayer := worker.NewWorkflowReplayer()
+	replayer.RegisterWorkflow(SessionWorkflow)
+
+	err = replayer.ReplayWorkflowHistory(nil, b.build())
+	require.NoError(t, err, "the current SessionWorkflow code must replay a history recorded with context-chain version 1 without a non-determinism error (NFR1)")
+}
+
 // TestSessionWorkflow_ReplayRecordedHistory_LegacyDefinitionVersionInResult_NoNonDeterminismError
 // replays a history recorded before AgentDefinition.Version was removed:
 // the ResolveAgentDefinition result JSON still carries "Version" (and no
@@ -829,8 +895,9 @@ func TestSessionWorkflow_ReplayRecordedHistory_LegacyDefinitionVersionInResult_N
 	require.NoError(t, err)
 	var decoded ResolveAgentDefinitionResult
 	require.NoError(t, dc.FromPayloads(legacyPayloads, &decoded))
-	require.Equal(t, "legacy-agent", decoded.Definition.AgentID)
+	require.Equal(t, "legacy-agent", decoded.AgentID)
 	require.Equal(t, "replay-model", decoded.Model)
+	require.Equal(t, 10, decoded.MaxTurns, "the legacy Definition payload's effective scalars must decode into the compact result")
 
 	b := newHistoryFixtureBuilder()
 	b.started("SessionWorkflow", TaskQueue, startInput)
@@ -896,7 +963,7 @@ func TestSessionWorkflow_ReplayRecordedHistory_SingleTurnDone_NoNonDeterminismEr
 	completedID = b.decision()
 	b.marker("session-workflow-cap-enforcement", 1, completedID)
 	b.marker("session-workflow-turn-cap-after-final", 1, completedID)
-	b.activity(ActivityResolveAgentDefinition, ResolveAgentDefinitionResult{Definition: session.AgentDefinition{MaxTurns: 1, MaxCostUSD: 100}, Model: "replay-model"})
+	b.activity(ActivityResolveAgentDefinition, compactResolveResult("replay-model", session.AgentDefinition{MaxTurns: 1, MaxCostUSD: 100}))
 
 	b.decision()
 	b.activity(ActivitySumCost, SumCostResult{CostUSD: 0})
@@ -1086,7 +1153,7 @@ func TestSessionWorkflow_ReplayRecordedHistory_TurnRearmsIdleClock_ThenExpires_N
 	c = b.decision()
 	b.marker("session-workflow-cap-enforcement", 1, c)
 	b.marker("session-workflow-turn-cap-after-final", 1, c)
-	b.activity(ActivityResolveAgentDefinition, ResolveAgentDefinitionResult{Definition: session.AgentDefinition{MaxCostUSD: 100}, Model: "replay-model"})
+	b.activity(ActivityResolveAgentDefinition, compactResolveResult("replay-model", session.AgentDefinition{MaxCostUSD: 100}))
 	b.decision()
 	b.activity(ActivitySumCost, SumCostResult{CostUSD: 0})
 	b.decision()
