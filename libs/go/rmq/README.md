@@ -208,7 +208,9 @@ consumer.SetRetryPolicy(rmq.RetryPolicy{ // before Start; zero fields take defau
 })
 ```
 
-Consequences for handlers:
+Set `PreserveOrder` when the handler's writes depend on delivery order. A transient failure then waits in the consumer with the same backoff and is requeued at the head of the queue: nothing overtakes it, no delay queue is used, and every message behind it waits. Order still holds only within one consumer of the queue.
+
+Consequences for handlers without `PreserveOrder`:
 
 - Delivery order is not preserved across a failure, and a message can be delivered more than once. Handlers must tolerate both.
 - A retried message reaches the handler with its original routing key. A dead-lettered copy that was retried carries that key in the `x-rmq-routing-key` header. The consumer also sets `x-rmq-attempts`, `x-rmq-permanent-attempts` and, for messages published with an expiry, `x-rmq-expires-at`.
@@ -216,6 +218,27 @@ Consequences for handlers:
 - With a `ReplyTo`, a reply is sent for every attempt.
 - The broker user needs configure and write permission on `rmq-retry.*` queues. If a retry cannot be scheduled, a transient failure is requeued after `MaxDelay` (blocking the consumer for that long) and a permanent one is dead-lettered.
 - Delay queues of a durable consumer are durable and stay declared; those of a non-durable consumer expire 5 minutes after they fall idle.
+
+Consumers of this library (`bazel query 'rdeps(//..., //libs/go/rmq)'`; update this table when adding one):
+
+| Consumer (queue) | Handler errors | Ordering | DLQ |
+|------------------|----------------|----------|-----|
+| `leaflab/processor` | undecodable, constraint violation and ack for an unrecorded config version are permanent (5 attempts); the rest transient | delayed | yes |
+| `manmanv2/processor` | local `PermanentError` is Acked by its wrapper; the rest transient | `PreserveOrder` | yes |
+| `manmanv2/host` commands (`host-<id>-commands`) | `*PermanentError` or transient | delayed | yes |
+| `manmanv2/api` workshop installation status | undecodable is permanent; the rest transient | `PreserveOrder` | no |
+| `manmanv2/api` session restart | only a failed claim is returned (transient) | delayed | no |
+| `manmanv2/api` workshop cache status | only repository errors are returned (transient) | delayed | no |
+| `manmanv2/api` command replies (`api-replies-<uuid>`) | undecodable is transient | delayed | no |
+| `manmanv2/log-processor` lifecycle | session consumer create/delete errors (transient) | `PreserveOrder` | yes |
+| `manmanv2/log-processor` session logs (`logs.session.<id>`) | never fails | n/a | no (TTL, max length) |
+| `libs/go/htmxsse` (and so `manmanv2/ui`) | never fails | n/a | no |
+| `tools/app_registry/ui` via `htmxsse` | never fails | n/a | no |
+| `whagent_net/ui` via `htmxsse` | never fails | n/a | no |
+| `whagent_net/api` events (`#`, `StreamEvents` broadcaster) | never fails (undecodable is logged and dropped) | n/a | no |
+| `manmanv2/examples/external-subscriber` | never fails | n/a | yes |
+
+`leaflab/api`, the `manmanv2/host` status publishers, `whagent_net/worker` (via `whagent_net/events`), `tools/app_registry/server` and `tools/app_registry/worker` (via `tools/app_registry/events`), and the `verify_multi_replica_sse` script only publish.
 
 ### Automatic Reconnection
 
