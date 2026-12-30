@@ -40,6 +40,7 @@ go_test(
     size = "small",
     srcs = [
         "auth_test.go",
+        "change_access_test.go",
         "readonly_integration_test.go",
         "server_test.go",
         "stateless_test.go",

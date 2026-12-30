@@ -83,6 +83,7 @@ go_test(
     srcs = [
         "apitoken_auth_test.go",
         "auth_test.go",
+        "change_access_test.go",
         "discovery_test.go",
         "export_audit_test.go",
         "export_test.go",
@@ -220,6 +221,7 @@ go_test(
     timeout = "long",
     srcs = [
         "board_region_integration_test.go",
+        "change_access_integration_test.go",
         "desired_state_integration_test.go",
         "retire_consent_integration_test.go",
         "discovery_integration_test.go",
@@ -259,6 +261,7 @@ go_test(
     deps = [
         "//firmware/proto:configpb",
         "//leaflab/api/proto:leaflabapipb",
+        "//leaflab/apitoken",
         "//leaflab/configcompose",
         "//leaflab/desiredstate",
         "//leaflab/migrate/schema",
