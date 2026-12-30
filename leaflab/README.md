@@ -285,7 +285,7 @@ No action is needed: no queue purge, SQL or reflash. Deploying the current proce
 
 - **A queued manifest that moves a sensor name to new wiring** is ingested, and the messages behind it drain.
 - **A message that can never succeed** (for example, undecodable) is attempted a few times, then moved to `<queue>-dlq` with one error naming the board. The queue keeps its existing arguments, so nothing is redeclared or lost.
-- **A board holding a newer config version than LeafLab's records** answers `stale_version` to the next config sent to it, and LeafLab re-issues above it until the board accepts. Nothing is sent just because of the deploy: the first config goes out with the next owner change or name drift.
+- **A board holding a newer config version than LeafLab's records** answers `stale_version` to the next config sent to it, and LeafLab re-issues above it until the board accepts. The deploy itself sends nothing. The first config goes out when the board next sends its firmware report (on reconnect) and the config it reports holding differs from LeafLab's newest one, or with the next owner change or name drift. A board that stays connected and sends no report waits for one of these.
 
 ## Relationship to `//firmware`
 
