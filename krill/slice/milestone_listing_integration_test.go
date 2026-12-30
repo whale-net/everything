@@ -402,18 +402,39 @@ func TestListProductDelivery_NPlusOneGuard(t *testing.T) {
 
 	const numMilestones = 20
 	const milepebblesPerMilestone = 3 // 20 * 3 = 60, matching the issue's own example.
+	capabilityID := w.FeatureA1.ID
 
 	for i := 0; i < numMilestones; i++ {
 		m, err := entities.MilestoneAuthoring().CreateMilestone(ctx, scopeID, w.Product.ID, fmt.Sprintf("M%d", i), "", nil, self, self)
 		require.NoError(t, err)
-		_, err = entities.MilestoneStatus().RecordTransition(ctx, scopeID, m.ID, store.MilestoneStatusPlanned, nil, self, self)
+		status := store.MilestoneStatusPlanned
+		if i == 0 {
+			status = store.MilestoneStatusPartiallyComplete
+		}
+		_, err = entities.MilestoneStatus().RecordTransition(ctx, scopeID, m.ID, status, nil, self, self)
 		require.NoError(t, err)
+
+		// Each milestone delivers a distinct feature and cites a
+		// capability from a deferral, so every batched read in the
+		// listing has N rows to resolve.
+		feature, err := entities.Features().Create(ctx, scopeID, w.FeatureSetA.ID, fmt.Sprintf("F%d", i), nil)
+		require.NoError(t, err)
+		require.NoError(t, entities.MilestoneAuthoring().AddDelivers(ctx, scopeID, m.ID, feature.ID, self, self))
+		require.NoError(t, entities.MilestoneAuthoring().AddMustNotForeclose(ctx, scopeID, m.ID, w.DecisionA.ID, self, self))
+		_, err = entities.MilestoneAuthoring().AddDeferral(ctx, scopeID, m.ID, "deferred", "later", &capabilityID, self, self)
+		require.NoError(t, err)
+		if i == 0 {
+			require.NoError(t, entities.DeliveryShipments().MarkShipped(ctx, scopeID, m.ID, feature.ID, nil, self, self))
+		}
 
 		for j := 0; j < milepebblesPerMilestone; j++ {
 			mp, err := entities.MilestoneAuthoring().CreateMilepebble(ctx, scopeID, m.ID, fmt.Sprintf("M%d-mp%d", i, j), "", nil, self, self)
 			require.NoError(t, err)
 			_, err = entities.MilestoneStatus().RecordTransition(ctx, scopeID, mp.ID, store.MilestoneStatusPlanned, nil, self, self)
 			require.NoError(t, err)
+			if j == 0 {
+				require.NoError(t, entities.MilestoneAuthoring().AddMilepebbleDelivers(ctx, scopeID, mp.ID, feature.ID, self, self))
+			}
 		}
 	}
 
@@ -425,18 +446,14 @@ func TestListProductDelivery_NPlusOneGuard(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, listing.Milestones, numMilestones)
 
-	statusQueries := log.countContaining("milestone_status_event")
-	assert.Equal(t, 1, statusQueries, "CurrentStatuses must resolve every milestone's and milepebble's status in one query, never one per container (%d containers here)", numMilestones+numMilestones*milepebblesPerMilestone)
-
-	// A cost linear in (milestones + milepebbles) is expected -- each
-	// container costs a small, fixed number of queries (its own
-	// associations/deferrals/entity-set-slice calls), never a number that
-	// grows with how many *other* containers exist. generousLinearBound is
-	// well above the actual linear cost (observed ~1.5 queries/container)
-	// but far below what a per-container full-rescan bug would produce.
-	totalContainers := numMilestones + numMilestones*milepebblesPerMilestone
-	generousLinearBound := 10 * totalContainers
-	assert.Less(t, len(log.statements), generousLinearBound,
-		"total query count (%d) must stay within a generous linear-in-containers bound (%d, for %d containers)",
-		len(log.statements), generousLinearBound, totalContainers)
+	// Every read is batched: one status query, one associations query,
+	// one deferral query, one capability-number lookup, one shipment
+	// query, and one entity-set pass (four kind queries) for the whole
+	// product, regardless of how many containers exist.
+	assert.Equal(t, 1, log.countContaining("milestone_status_event"), "statuses must resolve in one query, never one per container")
+	assert.Equal(t, 1, log.countContaining("FROM entity_milestone_active"), "associations must resolve in one query, never one per container")
+	assert.Equal(t, 1, log.countContaining("FROM milestone_deferral"), "deferrals must resolve in one query, never one per container")
+	assert.Equal(t, 1, log.countContaining("FROM delivery_shipment"), "shipments must resolve in one query, never one per container")
+	assert.LessOrEqual(t, len(log.statements), 15,
+		"total query count (%d) must be a constant independent of container count", len(log.statements))
 }
