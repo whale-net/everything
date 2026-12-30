@@ -17,6 +17,13 @@ func TestRunPythonDefinition_SchemaAndStability(t *testing.T) {
 	assert.NotEmpty(t, d1.Description)
 	assert.Contains(t, d1.Description, "pathlib.Path")
 	assert.Contains(t, d1.Description, "open()")
+	for _, doc := range []string{
+		"list_tools()",
+		"describe_tool(name)",
+		"call_tool(name, args)",
+	} {
+		assert.Contains(t, d1.Description, doc, "run_python description must document %s", doc)
+	}
 
 	b1, err := json.Marshal(d1)
 	require.NoError(t, err)
