@@ -46,9 +46,11 @@ func (s *storedSensor) at(position string) bool {
 // never takes a sensor another entry names:
 //  1. a rename still waiting on the board, whether it reports the new name or
 //     still the old one;
-//  2. the name: a retired or inactive sensor returning under its own name, or
+//  2. the name at the position the sensor already has, so a sensor reporting
+//     unchanged is never taken for one being renamed to its name;
+//  3. the name: a retired or inactive sensor returning under its own name, or
 //     one that moved to other wiring;
-//  3. the hardware position, for a name the board itself changed.
+//  4. the hardware position, for a name the board itself changed.
 func resolveSensors(reported []ReportedSensor, stored []storedSensor) []int64 {
 	ids := make([]int64, len(reported))
 	claimed := map[int64]bool{}
@@ -97,6 +99,13 @@ func resolveSensors(reported []ReportedSensor, stored []storedSensor) []int64 {
 			return nil
 		}
 		return []int64{s.RenameID}
+	})
+	pass(func(d ReportedSensor, s *storedSensor) []int64 {
+		pos := positionKey(d.HW)
+		if pos == "" || s.Name != d.Name || s.Position != pos {
+			return nil
+		}
+		return []int64{flag(s.HoldsName), s.ID}
 	})
 	pass(func(d ReportedSensor, s *storedSensor) []int64 {
 		named := s.Name == d.Name
