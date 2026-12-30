@@ -147,11 +147,14 @@ func TestValidateSensorChange_Refusals(t *testing.T) {
 }
 
 func TestValidateSensorChange_CascadedMux(t *testing.T) {
-	_, err := ValidateSensorChange(refusalBoardOf(1), pushSubmission(&pb.PushDeviceConfigRequest{
+	in := refusalBoardOf(1)
+	sub, err := pushSubmission(in, &pb.PushDeviceConfigRequest{
 		Sensors: []*configpb.SensorConfig{{Name: "deep", I2CAddress: 0x20, MuxPath: []*configpb.MuxHop{
 			{MuxAddress: 0x70}, {MuxAddress: 0x71},
 		}}},
-	}))
+	})
+	require.NoError(t, err)
+	_, err = ValidateSensorChange(in, sub)
 	assert.Equal(t, string(RefusalCascadedMux), refusalReasonOf(err), "err: %v", err)
 	assert.Contains(t, status.Convert(err).Message(), `"deep"`)
 }

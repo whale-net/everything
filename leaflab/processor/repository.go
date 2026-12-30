@@ -197,41 +197,69 @@ func (r *Repository) LoadConfigVersionCache(ctx context.Context) (map[string]int
 	return out, rows.Err()
 }
 
-// UpsertSensorHWHistory records the current mux_path for a sensor.
-// Closes the previous open row when the path has changed.
+// UpsertSensorHWHistory records the sensor's wiring (I2C address and mux path),
+// closing the open period and opening the next in one transaction when either
+// changed. A report without an address says nothing about the wiring.
 func (r *Repository) UpsertSensorHWHistory(ctx context.Context, sensorID int64, hw *HardwareAddress) error {
+	if hw == nil || hw.I2CAddress == 0 {
+		return nil
+	}
 	muxJSON, err := json.Marshal(hw.muxHops())
 	if err != nil {
 		return fmt.Errorf("marshal mux_path for hw history: %w", err)
 	}
+	address := int32(hw.I2CAddress)
 
-	// If an open row with this exact path already exists, nothing to do.
-	var unchanged bool
-	err = r.db.QueryRow(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM sensor_hw_history
-			WHERE sensor_id = $1 AND valid_to IS NULL AND mux_path = $2::jsonb
-		)
-	`, sensorID, muxJSON).Scan(&unchanged)
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("check hw history for sensor %d: %w", sensorID, err)
+		return fmt.Errorf("begin hw history tx for sensor %d: %w", sensorID, err)
 	}
-	if unchanged {
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op once Commit succeeds
+
+	// Serializes concurrent reports of one sensor.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM sensor WHERE sensor_id = $1 FOR NO KEY UPDATE`, sensorID); err != nil {
+		return fmt.Errorf("lock sensor %d for hw history: %w", sensorID, err)
+	}
+
+	var openAddress *int32
+	var sameMux bool
+	err = tx.QueryRow(ctx, `
+		SELECT i2c_address, mux_path = $2::jsonb
+		FROM sensor_hw_history
+		WHERE sensor_id = $1 AND valid_to IS NULL
+	`, sensorID, muxJSON).Scan(&openAddress, &sameMux)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return fmt.Errorf("check hw history for sensor %d: %w", sensorID, err)
+	case sameMux && openAddress != nil && *openAddress == address:
 		return nil
 	}
 
-	// Close the previous open row (if any).
-	if _, err := r.db.Exec(ctx, `
-		UPDATE sensor_hw_history SET valid_to = NOW()
-		WHERE sensor_id = $1 AND valid_to IS NULL
-	`, sensorID); err != nil {
-		return fmt.Errorf("close hw history for sensor %d: %w", sensorID, err)
+	if sameMux && openAddress == nil {
+		// The open period lacks an address: fill it in, the wiring did not change.
+		if _, err := tx.Exec(ctx, `
+			UPDATE sensor_hw_history SET i2c_address = $2
+			WHERE sensor_id = $1 AND valid_to IS NULL
+		`, sensorID, address); err != nil {
+			return fmt.Errorf("fill hw history address for sensor %d: %w", sensorID, err)
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `
+			UPDATE sensor_hw_history SET valid_to = NOW()
+			WHERE sensor_id = $1 AND valid_to IS NULL
+		`, sensorID); err != nil {
+			return fmt.Errorf("close hw history for sensor %d: %w", sensorID, err)
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO sensor_hw_history (sensor_id, i2c_address, mux_path) VALUES ($1, $2, $3::jsonb)
+		`, sensorID, address, muxJSON); err != nil {
+			return fmt.Errorf("insert hw history for sensor %d: %w", sensorID, err)
+		}
 	}
 
-	if _, err := r.db.Exec(ctx, `
-		INSERT INTO sensor_hw_history (sensor_id, mux_path) VALUES ($1, $2::jsonb)
-	`, sensorID, muxJSON); err != nil {
-		return fmt.Errorf("insert hw history for sensor %d: %w", sensorID, err)
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit hw history tx for sensor %d: %w", sensorID, err)
 	}
 	return nil
 }

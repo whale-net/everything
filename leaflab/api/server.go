@@ -439,18 +439,17 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 		return nil, err
 	}
 
-	// Refused rather than ignored: the push would not do what was asked.
-	if len(req.IdentifiedSensors) > 0 {
-		return nil, status.Error(codes.Unimplemented, "identified_sensors is not supported yet")
-	}
-
 	// Compose the board's full desired sensor list: what LeafLab already wants
 	// of the board, plus what this push changes about it.
 	input, err := s.composeInput(ctx, boardID, req.DeviceId)
 	if err != nil {
 		return nil, err
 	}
-	consent, err := ValidateSensorChange(input, pushSubmission(req))
+	sub, err := pushSubmission(input, req)
+	if err != nil {
+		return nil, err
+	}
+	consent, err := ValidateSensorChange(input, sub)
 	if err != nil {
 		return nil, err
 	}
@@ -471,6 +470,9 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 	// NFR4 "Reset": an explicit push re-arms FR9's auto-convergence for
 	// exactly the sensors the caller named, same as a fresh FR4 rename does.
 	resetSensorIDs := configcompose.TouchedSensorIDs(input.Inventory, req.Sensors)
+	for _, identified := range req.IdentifiedSensors {
+		resetSensorIDs = append(resetSensorIDs, identified.GetSensorId())
+	}
 
 	// Atomically assign version and record the pending push before publishing.
 	// This ensures the DB row always exists before the device can ack.
@@ -492,6 +494,7 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 		"version", version,
 		"sensors", len(composedSensors),
 		"override_sensors", len(req.Sensors),
+		"identified_sensors", len(req.IdentifiedSensors),
 		"retired_sensor_ids", consent.RetireIDs())
 
 	return &pb.PushDeviceConfigResponse{Version: uint64(version)}, nil
