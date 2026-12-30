@@ -10,6 +10,7 @@ go_library(
         "periods.go",
         "server.go",
         "tools.go",
+        "write.go",
     ],
     importpath = "github.com/whale-net/everything/leaflab/mcp",
     visibility = ["//visibility:private"],

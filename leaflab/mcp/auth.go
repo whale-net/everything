@@ -169,6 +169,7 @@ func AuthMiddlewareWithOptions(verifier TokenVerifier, logger *slog.Logger, opts
 			upstreamToken = accessToken
 		}
 		ctx := WithCaller(r.Context(), caller)
+		ctx = withRawCredential(ctx, rawToken)
 		ctx = withUserToken(ctx, upstreamToken)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
