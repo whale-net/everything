@@ -508,6 +508,10 @@ message AgentDefinition {
   int32 web_search_max_searches = 17;
   // Set on the latest definition of a retired agent.
   bool retired = 18;
+  // Whether this agent has the sandboxed run_python tool.
+  bool code_execution = 19;
+  // "off", "threshold" or "always".
+  string tool_result_offload_mode = 20;
 }
 
 message ListAgentsRequest {
@@ -607,6 +611,10 @@ message UpdateAgentRequest {
   bool web_search = 13;
   // 1..5; unset resets the limit to 1.
   optional int32 web_search_max_searches = 14;
+  // Unset keeps the stored value.
+  optional bool code_execution = 15;
+  // "off", "threshold" or "always"; unset keeps the stored value.
+  optional string tool_result_offload_mode = 16;
 }
 
 message UpdateAgentResponse {
@@ -634,6 +642,10 @@ message CreateAgentRequest {
   bool web_search = 13;
   // 1..5; unset means 1.
   optional int32 web_search_max_searches = 14;
+  // Unset means false.
+  optional bool code_execution = 15;
+  // "off", "threshold" or "always"; unset means "threshold".
+  optional string tool_result_offload_mode = 16;
 }
 
 message CreateAgentResponse {

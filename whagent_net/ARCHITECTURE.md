@@ -1098,6 +1098,12 @@ agent is `NOT_FOUND`. Running sessions keep their pinned definition id. Omitted
 `web_search` / `web_search_max_searches` reset to off / 1; a set limit
 outside 1..5 is `INVALID_ARGUMENT`.
 
+`code_execution` and `tool_result_offload_mode` are the exception to full
+replacement: an update that omits them keeps the current row's values, read
+under the same row lock. A create that omits them gets `false` /
+`threshold`. A set mode other than `off`, `threshold` or `always` is
+`INVALID_ARGUMENT`. Every definition read returns both.
+
 `SessionService.ListModelDefinitions` returns non-retired `model_definition`
 rows ordered by model then id, open to any authenticated caller; it feeds the
 agent edit form's model-definition choice. An admin can also read retired ones
