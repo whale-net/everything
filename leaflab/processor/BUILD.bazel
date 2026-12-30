@@ -82,6 +82,7 @@ go_test(
         "desired_state_integration_test.go",
         "firmware_approval_integration_test.go",
         "firmware_report_integration_test.go",
+        "manifest_identity_integration_test.go",
         "placement_integration_test.go",
         "rmq_outage_integration_test.go",
         "stale_version_integration_test.go",
