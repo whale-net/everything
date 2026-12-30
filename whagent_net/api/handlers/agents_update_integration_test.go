@@ -167,3 +167,34 @@ func TestUpdateAgent_IdleTimeout_SetThenCleared(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, got.GetCurrent().IdleTimeout)
 }
+
+// Web search set on UpdateAgent shows in GetAgent and its history, and an
+// update omitting both fields resets them to off and 1.
+func TestUpdateAgent_WebSearch_SetThenReset(t *testing.T) {
+	srv, store, _ := newAgentsServer(t, testAdminRole)
+	ctx := context.Background()
+	seedServiceTestAgent(t, ctx, store, "ag", nil)
+	admin := ctxAs(humanClaims("u", testAdminRole))
+
+	for _, limit := range []int32{1, 5} {
+		set := validUpdate("ag")
+		set.WebSearch = true
+		set.WebSearchMaxSearches = &limit
+		resp, err := srv.UpdateAgent(admin, set)
+		require.NoError(t, err)
+		assert.True(t, resp.GetCurrent().GetWebSearch())
+		assert.Equal(t, limit, resp.GetCurrent().GetWebSearchMaxSearches())
+	}
+
+	_, err := srv.UpdateAgent(admin, validUpdate("ag"))
+	require.NoError(t, err)
+	got, err := srv.GetAgent(admin, &pb.GetAgentRequest{AgentId: "ag", IncludeHistory: true})
+	require.NoError(t, err)
+	assert.False(t, got.GetCurrent().GetWebSearch())
+	assert.Equal(t, int32(1), got.GetCurrent().GetWebSearchMaxSearches())
+
+	require.Len(t, got.GetHistory(), 4)
+	last := got.History[2]
+	assert.True(t, last.GetWebSearch())
+	assert.Equal(t, int32(5), last.GetWebSearchMaxSearches())
+}

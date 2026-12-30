@@ -23,3 +23,16 @@ func TestValidateUpdateAgent_MaxTurnsNonPositiveNamesValue(t *testing.T) {
 		assert.Contains(t, status.Convert(err).Message(), "max_turns must be >= 1: got ")
 	}
 }
+
+// The search limit is rejected before touching the store when set outside 1..5,
+// whether or not search is on.
+func TestValidateUpdateAgent_WebSearchLimitOutOfRange(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		for _, n := range []int32{-1, 0, 6} {
+			req := &pb.UpdateAgentRequest{AgentId: "ag", WebSearch: on, WebSearchMaxSearches: &n}
+			_, err := (&SessionServer{}).validateUpdateAgent(t.Context(), req)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err), "on=%v n=%d", on, n)
+			assert.Contains(t, status.Convert(err).Message(), "web_search_max_searches")
+		}
+	}
+}
