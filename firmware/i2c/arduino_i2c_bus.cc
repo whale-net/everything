@@ -3,7 +3,9 @@
 
 #include "firmware/i2c/arduino_i2c_bus.h"
 
+#include <Arduino.h>
 #include <Wire.h>
+#include <driver/gpio.h>
 #include <cstdint>
 
 #include "pw_status/status.h"
@@ -30,6 +32,23 @@ pw::Status WireStatusToStatus(uint8_t wire_result) {
     }
 }
 
+// Completes a plain or repeated-start read into buf.
+pw::Status Receive(uint8_t address, uint8_t* buf, size_t len) {
+    size_t received = Wire.requestFrom(address, static_cast<size_t>(len),
+                                       /*sendStop=*/true);
+    if (received != len) {
+        return pw::Status::Unavailable();
+    }
+    for (size_t i = 0; i < len; i++) {
+        int b = Wire.read();
+        if (b < 0) {
+            return pw::Status::DataLoss();
+        }
+        buf[i] = static_cast<uint8_t>(b);
+    }
+    return pw::OkStatus();
+}
+
 }  // namespace
 
 pw::Status ArduinoI2CBus::Init(uint8_t sda_pin, uint8_t scl_pin) {
@@ -39,9 +58,51 @@ pw::Status ArduinoI2CBus::Init(uint8_t sda_pin, uint8_t scl_pin) {
     return pw::OkStatus();
 }
 
-void ArduinoI2CBus::Recover() {
+ArduinoI2CBus::ArduinoI2CBus()
+    : recovery_(*this, []() -> uint32_t { return millis(); }) {}
+
+void ArduinoI2CBus::StopDriver() {
     Wire.end();
+    for (uint8_t pin : {sda_pin_, scl_pin_}) {
+        // Level first, so enabling the output cannot pulse the line low.
+        gpio_set_level(static_cast<gpio_num_t>(pin), 1);
+        pinMode(pin, OUTPUT_OPEN_DRAIN | PULLUP);
+    }
+}
+
+void ArduinoI2CBus::StartDriver() {
     Wire.begin(static_cast<int>(sda_pin_), static_cast<int>(scl_pin_));
+}
+
+// gpio_get_level() reads the pin whether Wire or StopDriver() configured it.
+bool ArduinoI2CBus::SdaHigh() {
+    return gpio_get_level(static_cast<gpio_num_t>(sda_pin_)) != 0;
+}
+
+bool ArduinoI2CBus::SclHigh() {
+    return gpio_get_level(static_cast<gpio_num_t>(scl_pin_)) != 0;
+}
+
+void ArduinoI2CBus::SetSda(bool release) {
+    gpio_set_level(static_cast<gpio_num_t>(sda_pin_), release ? 1 : 0);
+}
+
+void ArduinoI2CBus::SetScl(bool release) {
+    gpio_set_level(static_cast<gpio_num_t>(scl_pin_), release ? 1 : 0);
+}
+
+// Half a period at 100 kHz.
+void ArduinoI2CBus::DelayHalfBit() { delayMicroseconds(5); }
+
+template <typename Attempt>
+pw::Status ArduinoI2CBus::Transact(Attempt attempt) {
+    pw::Status s = attempt();
+    if (!s.ok()) {
+        recovery_.OnFailure();
+        s = attempt();
+    }
+    if (s.ok()) recovery_.OnSuccess();
+    return s;
 }
 
 pw::Status ArduinoI2CBus::Write(uint8_t address,
@@ -52,57 +113,28 @@ pw::Status ArduinoI2CBus::Write(uint8_t address,
         Wire.write(data, len);
         return WireStatusToStatus(Wire.endTransmission(/*sendStop=*/true));
     };
-    pw::Status s = attempt();
-    if (!s.ok()) {
-        Recover();
-        s = attempt();
-    }
-    return s;
+    return Transact(attempt);
 }
 
 pw::Status ArduinoI2CBus::Read(uint8_t address, uint8_t* buf, size_t len) {
-    auto attempt = [&]() -> pw::Status {
-        size_t received = Wire.requestFrom(address, static_cast<size_t>(len),
-                                           /*sendStop=*/true);
-        if (received != len) {
-            return pw::Status::Unavailable();
-        }
-        for (size_t i = 0; i < len; i++) {
-            int b = Wire.read();
-            if (b < 0) {
-                return pw::Status::DataLoss();
-            }
-            buf[i] = static_cast<uint8_t>(b);
-        }
-        return pw::OkStatus();
-    };
-    pw::Status s = attempt();
-    if (!s.ok()) {
-        Recover();
-        s = attempt();
-    }
-    return s;
+    return Transact([&]() { return Receive(address, buf, len); });
 }
 
 pw::Status ArduinoI2CBus::ReadRegister(uint8_t address,
                                        uint8_t reg,
                                        uint8_t* buf,
                                        size_t len) {
-    // Write the register address with sendStop=false to issue a repeated start.
-    // The bus is held between the address write and the data read, as required
-    // by most I2C sensors.
-    Wire.beginTransmission(address);
-    Wire.write(reg);
-    pw::Status s =
-        WireStatusToStatus(Wire.endTransmission(/*sendStop=*/false));
-    if (!s.ok()) {
-        Recover();
+    // A retry repeats the register write, not just the read.
+    return Transact([&]() -> pw::Status {
+        // sendStop=false holds the bus for a repeated start, which most I2C
+        // sensors require between the register address and the data.
         Wire.beginTransmission(address);
         Wire.write(reg);
-        s = WireStatusToStatus(Wire.endTransmission(/*sendStop=*/false));
+        pw::Status s =
+            WireStatusToStatus(Wire.endTransmission(/*sendStop=*/false));
         if (!s.ok()) return s;
-    }
-    return Read(address, buf, len);
+        return Receive(address, buf, len);
+    });
 }
 
 pw::Status ArduinoI2CBus::WriteRegister(uint8_t address,
@@ -115,12 +147,7 @@ pw::Status ArduinoI2CBus::WriteRegister(uint8_t address,
         Wire.write(data, len);
         return WireStatusToStatus(Wire.endTransmission(/*sendStop=*/true));
     };
-    pw::Status s = attempt();
-    if (!s.ok()) {
-        Recover();
-        s = attempt();
-    }
-    return s;
+    return Transact(attempt);
 }
 
 }  // namespace firmware

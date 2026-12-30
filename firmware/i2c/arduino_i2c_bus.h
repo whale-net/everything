@@ -8,13 +8,16 @@
 
 #include <cstdint>
 
+#include "firmware/i2c/bus_recovery.h"
 #include "firmware/i2c/i2c_bus.h"
 #include "pw_status/status.h"
 
 namespace firmware {
 
-class ArduinoI2CBus final : public II2CBus {
+class ArduinoI2CBus final : public II2CBus, private II2CLines {
  public:
+  ArduinoI2CBus();
+
   pw::Status Init(uint8_t sda_pin, uint8_t scl_pin) override;
 
   pw::Status Write(uint8_t address,
@@ -36,10 +39,20 @@ class ArduinoI2CBus final : public II2CBus {
  private:
   uint8_t sda_pin_ = 0;
   uint8_t scl_pin_ = 0;
+  BusRecovery recovery_;
 
-  // Reinitialise Wire after a bus error leaves the driver in a bad state.
-  // Called automatically on failure; callers retry once after recovery.
-  void Recover();
+  // Runs `attempt`, and once more after giving recovery a chance on failure.
+  template <typename Attempt>
+  pw::Status Transact(Attempt attempt);
+
+  // II2CLines
+  void StopDriver() override;
+  void StartDriver() override;
+  bool SdaHigh() override;
+  bool SclHigh() override;
+  void SetSda(bool release) override;
+  void SetScl(bool release) override;
+  void DelayHalfBit() override;
 };
 
 }  // namespace firmware
