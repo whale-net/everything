@@ -123,6 +123,14 @@ func (f *fakeSessionServiceClient) UpdateAgent(context.Context, *pb.UpdateAgentR
 	panic("fakeSessionServiceClient: UpdateAgent called -- no whagent-net mcp tool forwards to this RPC")
 }
 
+func (f *fakeSessionServiceClient) CreateAgent(context.Context, *pb.CreateAgentRequest, ...grpc.CallOption) (*pb.CreateAgentResponse, error) {
+	panic("fakeSessionServiceClient: CreateAgent called -- no whagent-net mcp tool forwards to this RPC")
+}
+
+func (f *fakeSessionServiceClient) RetireAgent(context.Context, *pb.RetireAgentRequest, ...grpc.CallOption) (*pb.RetireAgentResponse, error) {
+	panic("fakeSessionServiceClient: RetireAgent called -- no whagent-net mcp tool forwards to this RPC")
+}
+
 func (f *fakeSessionServiceClient) GetDashboardSummary(context.Context, *pb.GetDashboardSummaryRequest, ...grpc.CallOption) (*pb.GetDashboardSummaryResponse, error) {
 	panic("fakeSessionServiceClient: GetDashboardSummary called -- no whagent-net mcp tool forwards to this RPC")
 }

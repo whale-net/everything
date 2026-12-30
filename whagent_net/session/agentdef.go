@@ -165,12 +165,24 @@ type AgentDefinitionStore interface {
 	// Returns ErrAgentNotFound when agentID has no current row and
 	// ErrSupersedeConflict when a concurrent supersede won the race.
 	Supersede(ctx context.Context, agentID string, newDef *AgentDefinition) (*AgentDefinition, error)
+	// Create inserts def as a new agent's first row. Returns ErrAgentExists
+	// when any row, current or closed, holds def.AgentID.
+	Create(ctx context.Context, def *AgentDefinition) error
+	// Retire closes agentID's current row with no successor and returns it.
+	// Returns ErrAgentNotFound when there is no current row and
+	// ErrSupersedeConflict when a concurrent supersede won the race.
+	Retire(ctx context.Context, agentID string) (*AgentDefinition, error)
+	// ListRetired returns the latest row of every agent_id with no current
+	// row, ordered by agent_id.
+	ListRetired(ctx context.Context) ([]*AgentDefinition, error)
 	// History returns every row for agentID ordered by valid_from ascending.
 	History(ctx context.Context, agentID string) ([]*AgentDefinition, error)
 }
 
 var (
-	// ErrAgentNotFound: Supersede found no current row for the agent_id.
+	// ErrAgentExists: Create found a row for the agent_id.
+	ErrAgentExists = errors.New("agent definition already exists")
+	// ErrAgentNotFound: the agent_id has no current row (unknown or retired).
 	ErrAgentNotFound = errors.New("agent definition not found")
 	// ErrSupersedeConflict: a concurrent Supersede changed the current row.
 	ErrSupersedeConflict = errors.New("agent definition superseded concurrently")
@@ -345,6 +357,21 @@ func (s agentDefinitionStore) CurrentAssignment(ctx context.Context, sessionID u
 		return nil, fmt.Errorf("get current session_agent assignment: %w", err)
 	}
 	return &sa, nil
+}
+
+// Create implements AgentDefinitionStore.
+func (s agentDefinitionStore) Create(ctx context.Context, def *AgentDefinition) error {
+	return errors.New("create agent definition: not implemented")
+}
+
+// Retire implements AgentDefinitionStore.
+func (s agentDefinitionStore) Retire(ctx context.Context, agentID string) (*AgentDefinition, error) {
+	return nil, errors.New("retire agent definition: not implemented")
+}
+
+// ListRetired implements AgentDefinitionStore.
+func (s agentDefinitionStore) ListRetired(ctx context.Context) ([]*AgentDefinition, error) {
+	return nil, errors.New("list retired agent definitions: not implemented")
 }
 
 // Querier is the QueryRow surface shared by *pgxpool.Pool and *pgx.Conn, so

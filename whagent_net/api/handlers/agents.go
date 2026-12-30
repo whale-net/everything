@@ -248,6 +248,16 @@ func (s *SessionServer) validateUpdateAgent(ctx context.Context, req *pb.UpdateA
 	return def, nil
 }
 
+// CreateAgent writes a new agent's first definition (admin only).
+func (s *SessionServer) CreateAgent(context.Context, *pb.CreateAgentRequest) (*pb.CreateAgentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "CreateAgent is not implemented")
+}
+
+// RetireAgent closes an agent's current definition (admin only).
+func (s *SessionServer) RetireAgent(context.Context, *pb.RetireAgentRequest) (*pb.RetireAgentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "RetireAgent is not implemented")
+}
+
 // GetDashboardSummary returns today's (UTC) per-agent traffic and cost.
 // Any authenticated caller may call it.
 func (s *SessionServer) GetDashboardSummary(ctx context.Context, _ *pb.GetDashboardSummaryRequest) (*pb.GetDashboardSummaryResponse, error) {

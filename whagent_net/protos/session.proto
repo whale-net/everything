@@ -121,6 +121,19 @@ service SessionService {
   // definition; new sessions use the new row.
   rpc UpdateAgent(UpdateAgentRequest) returns (UpdateAgentResponse);
 
+  // CreateAgent writes the first definition of a new agent_id, with the same
+  // rules as UpdateAgent. Requires the configured API admin role
+  // (PERMISSION_DENIED otherwise). ALREADY_EXISTS when any definition, current
+  // or retired, holds agent_id.
+  rpc CreateAgent(CreateAgentRequest) returns (CreateAgentResponse);
+
+  // RetireAgent closes an agent's current definition with no successor:
+  // no new session can use it, history is kept, and existing sessions keep
+  // their pinned definition. Requires the configured API admin role.
+  // NOT_FOUND when agent_id is unknown or already retired, ABORTED when a
+  // concurrent update won the race.
+  rpc RetireAgent(RetireAgentRequest) returns (RetireAgentResponse);
+
   // GetDashboardSummary returns today's (UTC calendar date) sessions and
   // turns per current agent plus total cost today. Any authenticated
   // caller may call it.
@@ -474,9 +487,14 @@ message AgentDefinition {
   bool web_search = 16;
   // Search limit per model call, 1..5.
   int32 web_search_max_searches = 17;
+  // Set on the latest definition of a retired agent.
+  bool retired = 18;
 }
 
-message ListAgentsRequest {}
+message ListAgentsRequest {
+  // Also return retired agents; requires the agent admin role.
+  bool include_retired = 1;
+}
 
 message ListAgentsResponse {
   repeated AgentDefinition agents = 1;
@@ -532,6 +550,42 @@ message UpdateAgentRequest {
 
 message UpdateAgentResponse {
   AgentDefinition current = 1;
+}
+
+// CreateAgentRequest carries every field of UpdateAgentRequest.
+message CreateAgentRequest {
+  string agent_id = 1;
+  // Exactly one of model / model_definition_id must be set.
+  string model = 2;
+  optional string model_definition_id = 3;
+  // JSON-encoded tool_set array (same encoding as AgentDefinition.tool_set).
+  string tool_set = 4;
+  int32 max_turns = 5;
+  double max_cost_usd = 6;
+  int32 max_tool_iterations = 7;
+  string tool_loading_mode = 8;
+  optional string required_role = 9;
+  string scope = 10;
+  string system_prompt = 11;
+  // Go duration string (e.g. "24h"); unset means the platform default applies.
+  optional string idle_timeout = 12;
+  // Unset turns web search off.
+  bool web_search = 13;
+  // 1..5; unset means 1.
+  optional int32 web_search_max_searches = 14;
+}
+
+message CreateAgentResponse {
+  AgentDefinition current = 1;
+}
+
+message RetireAgentRequest {
+  string agent_id = 1;
+}
+
+message RetireAgentResponse {
+  // The closed definition, with retired set.
+  AgentDefinition definition = 1;
 }
 
 message StreamEventsRequest {
