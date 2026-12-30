@@ -33,6 +33,11 @@ const StaleVersion = "stale_version"
 // same sensor and field. Run it in a transaction.
 func RecordChanges(ctx context.Context, q Querier, boardID int64, changes []configcompose.DesiredChange) error {
 	for _, c := range changes {
+		if c.Field == configcompose.FieldAdd {
+			if err := unretireNamed(ctx, q, boardID, c.Value); err != nil {
+				return err
+			}
+		}
 		target := configcompose.HardwareKey(c.Value)
 		if c.SensorID != nil {
 			target = fmt.Sprintf("sensor:%d", *c.SensorID)
@@ -55,6 +60,56 @@ func RecordChanges(ctx context.Context, q Querier, boardID int64, changes []conf
 		}
 	}
 	return nil
+}
+
+// unretireNamed ends the retirement of the sensor an added one is: same name,
+// measurement and chip type. A name another sensor of that measurement holds
+// brings nothing back.
+func unretireNamed(ctx context.Context, q Querier, boardID int64, added *configpb.SensorConfig) error {
+	rows, err := q.Query(ctx, `
+		SELECT s.sensor_id, st.name, COALESCE(sc.name, ''), s.holds_name,
+		       EXISTS (SELECT 1 FROM sensor_retirement_history h
+		               WHERE h.sensor_id = s.sensor_id AND h.valid_to IS NULL)
+		FROM sensor s
+		JOIN sensor_type st ON st.sensor_type_id = s.sensor_type_id
+		LEFT JOIN sensor_chip sc ON sc.sensor_chip_id = s.sensor_chip_id
+		WHERE s.board_id = $1 AND s.name = $2
+		ORDER BY s.sensor_id
+	`, boardID, added.GetName())
+	if err != nil {
+		return fmt.Errorf("find sensors named %q on board %d: %w", added.GetName(), boardID, err)
+	}
+	defer rows.Close()
+
+	var returning int64
+	held := false
+	for rows.Next() {
+		var id int64
+		var typeName, chipName string
+		var holds, retired bool
+		if err := rows.Scan(&id, &typeName, &chipName, &holds, &retired); err != nil {
+			return fmt.Errorf("scan sensor named %q on board %d: %w", added.GetName(), boardID, err)
+		}
+		if t := added.GetSensorType(); t != 0 && t != SensorTypeFromName(typeName) {
+			continue
+		}
+		chip := configcompose.ChipTypeFromName(chipName)
+		if added.GetChipType() != 0 && chip != 0 && added.GetChipType() != chip {
+			continue
+		}
+		if retired {
+			returning = id
+		}
+		held = held || holds
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("find sensors named %q on board %d: %w", added.GetName(), boardID, err)
+	}
+	rows.Close()
+	if returning == 0 || held {
+		return nil
+	}
+	return Unretire(ctx, q, returning)
 }
 
 // OpenChanges returns the board's unrejected owner changes.
