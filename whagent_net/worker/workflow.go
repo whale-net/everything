@@ -229,6 +229,10 @@ var callModelActivityOptions = workflow.ActivityOptions{
 // artifact-guidance flags to CallModel (NFR1).
 const codeExecutionChangeID = "session-workflow-code-execution"
 
+// contextChainChangeID gates threading compact context references instead of
+// full event-ID lists through processTurn's activity inputs/outputs (NFR1).
+const contextChainChangeID = "session-workflow-context-chain"
+
 // runPythonActivityOptions bounds ActivityRunPython execution time and retries.
 // A run can execute up to DefaultMontyMaxSubcalls call_tool subcalls, each a
 // round-trip to a remote MCP server, so the ceiling allows MCP latency beyond
@@ -513,6 +517,11 @@ func dispatchToolCall(ctx workflow.Context, sessionID uuid.UUID, turn int, callI
 // as a raw error (the old, pre-failTurn behavior) rather than writing a
 // failed status.
 func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTurnSignal) (CommitTurnResult, error) {
+	// contextChainVersion gates compact context references: under v1,
+	// BuildContext persists the event-ID list as an immutable context record
+	// and the workflow threads only its ContextHeadID (plus the definition ID)
+	// across activity inputs/outputs (FR6/NFR1).
+	contextChainVersion := workflow.GetVersion(ctx, contextChainChangeID, workflow.DefaultVersion, 1)
 	v := workflow.GetVersion(ctx, "session-workflow-cap-enforcement", workflow.DefaultVersion, 1)
 	// turnCapAfterFinal moves the turn cap out of the tool loop and onto the
 	// post-final-response check, and adds the single-turn done outcome (a
@@ -622,10 +631,15 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 
 	var built BuildContextResult
 	buildIn := BuildContextInput{
-		SessionID:  sessionID,
-		Turn:       turn,
-		Definition: resolved.Definition,
-		Input:      in.Input,
+		SessionID:           sessionID,
+		Turn:                turn,
+		Input:               in.Input,
+		ContextChainVersion: int(contextChainVersion),
+	}
+	if contextChainVersion >= 1 {
+		buildIn.DefinitionID = resolved.Definition.ID
+	} else {
+		buildIn.Definition = resolved.Definition
 	}
 	if err := workflow.ExecuteActivity(ctx, ActivityBuildContext, buildIn).Get(ctx, &built); err != nil {
 		if v == workflow.DefaultVersion {
@@ -666,13 +680,19 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 
 	var modelResult CallModelResult
 	callIn := CallModelInput{
-		SessionID:    sessionID,
-		Turn:         turn,
-		Model:        resolved.Model,
-		Provider:     resolved.Provider,
-		EventIDs:     built.EventIDs,
-		SystemPrompt: resolved.Definition.SystemPrompt,
-		WebSearch:    webSearchOptions(resolved.Definition),
+		SessionID:           sessionID,
+		Turn:                turn,
+		Model:               resolved.Model,
+		Provider:            resolved.Provider,
+		WebSearch:           webSearchOptions(resolved.Definition),
+		ContextChainVersion: int(contextChainVersion),
+	}
+	if contextChainVersion >= 1 {
+		callIn.ContextHeadID = built.ContextHeadID
+		callIn.DefinitionID = resolved.Definition.ID
+	} else {
+		callIn.EventIDs = built.EventIDs
+		callIn.SystemPrompt = resolved.Definition.SystemPrompt
 	}
 	if codeExecVersion >= 1 {
 		callIn.ToolResultOffloadMode = resolved.Definition.ToolResultOffloadMode
@@ -712,10 +732,16 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 	// consistent with it not being offered until the next external turn.
 
 	var (
-		callIndex   int
-		finalEvents = built.EventIDs
-		prior       CommitToolLoopIterationResult
+		callIndex          int
+		finalEvents        []uuid.UUID
+		finalContextHeadID uuid.UUID
+		prior              CommitToolLoopIterationResult
 	)
+	if contextChainVersion >= 1 {
+		finalContextHeadID = built.ContextHeadID
+	} else {
+		finalEvents = built.EventIDs
+	}
 
 	if toolVersion >= 1 && loopVersion >= 1 {
 		// The bounded inner loop: dispatch this response's tool calls,
@@ -820,24 +846,39 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 
 			var rebuilt BuildContextResult
 			rebuildIn := BuildContextInput{
-				SessionID:  sessionID,
-				Turn:       turn,
-				Definition: resolved.Definition,
-				Input:      in.Input,
+				SessionID:           sessionID,
+				Turn:                turn,
+				Input:               in.Input,
+				ContextChainVersion: int(contextChainVersion),
+			}
+			if contextChainVersion >= 1 {
+				rebuildIn.DefinitionID = resolved.Definition.ID
+			} else {
+				rebuildIn.Definition = resolved.Definition
 			}
 			if err := workflow.ExecuteActivity(ctx, ActivityBuildContext, rebuildIn).Get(ctx, &rebuilt); err != nil {
 				return failTurn(ctx, sessionID, turn, err)
 			}
-			finalEvents = rebuilt.EventIDs
+			if contextChainVersion >= 1 {
+				finalContextHeadID = rebuilt.ContextHeadID
+			} else {
+				finalEvents = rebuilt.EventIDs
+			}
 
 			loopCallIn := CallModelInput{
-				SessionID:    sessionID,
-				Turn:         turn,
-				Model:        resolved.Model,
-				Provider:     resolved.Provider,
-				EventIDs:     rebuilt.EventIDs,
-				SystemPrompt: resolved.Definition.SystemPrompt,
-				WebSearch:    webSearchOptions(resolved.Definition),
+				SessionID:           sessionID,
+				Turn:                turn,
+				Model:               resolved.Model,
+				Provider:            resolved.Provider,
+				WebSearch:           webSearchOptions(resolved.Definition),
+				ContextChainVersion: int(contextChainVersion),
+			}
+			if contextChainVersion >= 1 {
+				loopCallIn.ContextHeadID = rebuilt.ContextHeadID
+				loopCallIn.DefinitionID = resolved.Definition.ID
+			} else {
+				loopCallIn.EventIDs = rebuilt.EventIDs
+				loopCallIn.SystemPrompt = resolved.Definition.SystemPrompt
 			}
 			if codeExecVersion >= 1 {
 				loopCallIn.ToolResultOffloadMode = resolved.Definition.ToolResultOffloadMode
@@ -863,16 +904,21 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		SessionID:             sessionID,
 		Turn:                  turn,
 		Model:                 resolved.Model,
-		EventIDs:              finalEvents,
 		Response:              modelResult.Response,
 		PriorPromptTokens:     prior.PromptTokens,
 		PriorCompletionTokens: prior.CompletionTokens,
 		PriorCostUSD:          prior.CostUSD,
 		PriorCostEstimated:    prior.CostEstimated,
 		WebSearchMaxSearches:  webSearchLimit(resolved.Definition),
+		ContextChainVersion:   int(contextChainVersion),
 
 		PriorWebSearchRequests:        prior.WebSearchRequests,
 		PriorWebSearchCountIncomplete: prior.WebSearchCountIncomplete,
+	}
+	if contextChainVersion >= 1 {
+		commitIn.ContextHeadID = finalContextHeadID
+	} else {
+		commitIn.EventIDs = finalEvents
 	}
 	if err := workflow.ExecuteActivity(ctx, ActivityCommitTurn, commitIn).Get(ctx, &commitResult); err != nil {
 		if v == workflow.DefaultVersion {

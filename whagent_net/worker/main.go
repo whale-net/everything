@@ -71,6 +71,11 @@ func run() error {
 		storeOpts = append(storeOpts, session.WithS3(s3Client))
 	}
 	store := session.New(pool, pub, storeOpts...)
+	contextCacheCfg, err := session.LoadContextCacheConfigFromEnv()
+	if err != nil {
+		return fmt.Errorf("context cache config: %w", err)
+	}
+	contextStore := session.NewCachingContextStore(store.Context(), session.NewContextCache(contextCacheCfg))
 
 	// OpenRouter client (issue #2112) -- CallModel (activities.go) calls
 	// this on every turn. Constructed unconditionally: OPENROUTER_API_KEY
@@ -159,7 +164,7 @@ func run() error {
 		return err
 	}
 
-	acts := &Activities{Store: store, LLM: llmClient, Prices: prices, Dispatcher: dispatcher, S3: s3Client, Monty: montyPool, DefaultIdleTimeout: defaultIdle}
+	acts := &Activities{Store: store, LLM: llmClient, Prices: prices, Dispatcher: dispatcher, S3: s3Client, Monty: montyPool, ContextStore: contextStore, DefaultIdleTimeout: defaultIdle}
 	w.RegisterActivityWithOptions(acts.ResolveAgentDefinition, activity.RegisterOptions{Name: ActivityResolveAgentDefinition})
 	w.RegisterActivityWithOptions(acts.BuildContext, activity.RegisterOptions{Name: ActivityBuildContext})
 	w.RegisterActivityWithOptions(acts.CallModel, activity.RegisterOptions{Name: ActivityCallModel})

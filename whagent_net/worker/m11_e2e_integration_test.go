@@ -197,9 +197,10 @@ func TestM11_E2E_OffloadRunPythonAndReferenceOnlyWorkflowHistory(t *testing.T) {
 	require.NoError(t, err)
 
 	acts := &Activities{
-		Store: store,
-		S3:    s3Client,
-		Monty: pool,
+		Store:        store,
+		ContextStore: session.NewCachingContextStore(store.Context(), session.NewContextCache(session.DefaultContextCacheConfig())),
+		S3:           s3Client,
+		Monty:        pool,
 		Dispatcher: &tools.Dispatcher{
 			Issuer:                 persona.NewIssuer(signer),
 			Ledger:                 store.Idempotency(),
@@ -298,7 +299,15 @@ func TestM11_E2E_OffloadRunPythonAndReferenceOnlyWorkflowHistory(t *testing.T) {
 				},
 			}
 		case 2:
-			evs, err := store.Transcript().ReadByIDs(ctx, sess.SessionID, in.EventIDs)
+			eventIDs := in.EventIDs
+			if in.ContextChainVersion >= 1 {
+				var err error
+				eventIDs, err = resolveTurnContextHead(ctx, acts.ContextStore, in.SessionID, in.ContextHeadID)
+				if err != nil {
+					return CallModelResult{}, err
+				}
+			}
+			evs, err := store.Transcript().ReadByIDs(ctx, sess.SessionID, eventIDs)
 			if err != nil {
 				return CallModelResult{}, err
 			}
@@ -333,7 +342,15 @@ func TestM11_E2E_OffloadRunPythonAndReferenceOnlyWorkflowHistory(t *testing.T) {
 				},
 			}
 		case 3:
-			evs, err := store.Transcript().ReadByIDs(ctx, sess.SessionID, in.EventIDs)
+			eventIDs := in.EventIDs
+			if in.ContextChainVersion >= 1 {
+				var err error
+				eventIDs, err = resolveTurnContextHead(ctx, acts.ContextStore, in.SessionID, in.ContextHeadID)
+				if err != nil {
+					return CallModelResult{}, err
+				}
+			}
+			evs, err := store.Transcript().ReadByIDs(ctx, sess.SessionID, eventIDs)
 			if err != nil {
 				return CallModelResult{}, err
 			}

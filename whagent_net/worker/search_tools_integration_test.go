@@ -75,7 +75,11 @@ func newSearchToolsTestActivities(t *testing.T, store *session.Store) *Activitie
 	signer, err := whagent.New(priv, "https://whagent.example.test", "test-key-1")
 	require.NoError(t, err)
 
-	return &Activities{Store: store, Dispatcher: &tools.Dispatcher{Issuer: persona.NewIssuer(signer)}}
+	return &Activities{
+		Store:        store,
+		ContextStore: session.NewCachingContextStore(store.Context(), session.NewContextCache(session.DefaultContextCacheConfig())),
+		Dispatcher:   &tools.Dispatcher{Issuer: persona.NewIssuer(signer)},
+	}
 }
 
 // TestActivities_SearchTools_CommitsCallResultUnlockTriple_AtSameCallIndex
