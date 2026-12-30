@@ -33,16 +33,32 @@ bazel_dep(name = "protobuf", version = "33.4")
 single_version_override(
     module_name = "protobuf",
     patch_strip = 1,
-    # Patch: declare python/google/__init__.py (the pkgutil namespace-package
-    # shim protobuf ships but never lists as a py_library src -- see the
-    # patch for why) as a real source, instead of letting Bazel synthesize an
-    # empty stub in its place. Without this, any py_binary that combines
-    # protobuf's native py_proto_library-generated code with another
-    # "google.*" pip package (google-auth, googleapis-common-protos via the
-    # OTLP exporter, ...) fails with ModuleNotFoundError, because the
-    # synthesized stub shadows the pkgutil merge those pip packages rely on.
-    # Remove if protobuf fixes this upstream.
-    patches = ["//tools/bazel/patches:protobuf-python-namespace-init.patch"],
+    # Patch 1 (protobuf-python-namespace-init.patch): declare
+    # python/google/__init__.py (the pkgutil namespace-package shim protobuf
+    # ships but never lists as a py_library src -- see the patch for why) as a
+    # real source, instead of letting Bazel synthesize an empty stub in its
+    # place. Without this, any py_binary that combines protobuf's native
+    # py_proto_library-generated code with another "google.*" pip package
+    # (google-auth, googleapis-common-protos via the OTLP exporter, ...) fails
+    # with ModuleNotFoundError, because the synthesized stub shadows the pkgutil
+    # merge those pip packages rely on.
+    #
+    # Patches protobuf-no-system-python-*.patch remove references to
+    # @system_python from python/{BUILD.bazel,build_targets.bzl,internal.bzl,
+    # py_extension.bzl}. protobuf declares system_python with
+    # dev_dependency = True in its MODULE.bazel, so @system_python is invisible
+    # to downstream consumers; unconfigured `bazel query` (e.g. CI's rdeps
+    # discovery) evaluates all select() branches and fails, causing --keep_going
+    # to return empty results. Split one-file-per-patch because Bazel's built-in
+    # patcher does not handle multi-file diffs without `diff --git` headers.
+    # Remove these patches if protobuf fixes them upstream.
+    patches = [
+        "//tools/bazel/patches:protobuf-python-namespace-init.patch",
+        "//tools/bazel/patches:protobuf-no-system-python-build.patch",
+        "//tools/bazel/patches:protobuf-no-system-python-targets.patch",
+        "//tools/bazel/patches:protobuf-no-system-python-internal.patch",
+        "//tools/bazel/patches:protobuf-no-system-python-extension.patch",
+    ],
     version = "33.4",
 )
 
