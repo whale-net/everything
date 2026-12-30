@@ -363,6 +363,60 @@ mid-poll".
 | `ARGO_SYNC_SWEEP_QUIET_FOR` | `20m` | A promotion is skipped until its newest `promotion_sync_event` is at least this old. Keep it longer than one `PollArgoSyncStatus` attempt (17m StartToClose) so the sweep never races a live poll. |
 | `ARGO_SYNC_SWEEP_MAX_AGE` | `24h` | Only promotions whose `valid_from` is newer than this are swept. Older pending promotions stay pending. |
 
+### Artifact archive lifecycle (`worker/archive`, `worker/archivedelete`, `retention`)
+
+Artifact retention evaluation and approved deletion run only in
+`app-registry-worker` through Temporal workflows (FR-9, FR-10, FR-11, FR-15).
+The API server and UI read archive plans/runs and start workflows, but never
+hold a backend delete credential (NFR-1). Every credential below belongs on
+the worker only; never set it on `app-registry-api`, `app-registry-ui`,
+`app-registry-mcp`, or GitHub Actions. An unconfigured deletion backend
+fails its run item with a clear error instead of silently skipping deletion.
+
+Retention policy (read by the worker at startup and embedded in the daily
+schedule's workflow input):
+
+| Variable | Default | Description |
+|----------|---------|--------------|
+| `ARCHIVE_LOOKBACK_WEEKS` | `12` | Only artifacts published within the last N weeks are evaluated as archive candidates; older artifacts are retained. |
+| `ARCHIVE_NON_LATEST_GRACE_DAYS` | `7` | Grace window in days for superseded patches on a non-latest minor line. |
+| `ARCHIVE_LATEST_GRACE_DAYS` | `14` | Grace window in days for superseded patches on the latest minor line. |
+| `ARCHIVE_EXCLUDED_KINDS` | *(unset)* | Comma-separated artifact kinds excluded from evaluation (`image`, `chart`, `binary`, `firmware`). |
+| `ARCHIVE_EXCLUDED_APPS` | *(unset)* | Comma-separated app/chart IDs or full names excluded from evaluation. |
+
+Invalid or non-positive integer values fall back to the defaults above via
+`retention.DefaultConfig()`. Exclusions take precedence in plan accounting;
+the evaluator still protects latest patches, active SCD2 promotions,
+transitive `VIA_CHART` pins, and `preserved` artifacts (FR-2, FR-3, FR-8,
+FR-12).
+
+Schedule:
+
+| Variable | Default | Description |
+|----------|---------|--------------|
+| `ARCHIVE_EVALUATION_INTERVAL` | `24h` | Go duration for the daily accumulate-only evaluation schedule `app-registry-archive-evaluation`, registered idempotently on worker startup via `libs/go/temporal` `UpsertSchedule` with overlap policy `SKIP`. An unparseable value fails worker startup; a negative value is rejected by schedule normalization. Uses the shared `app-registry-writeback` task queue and `archive.TaskQueue` — there is no separate archive queue variable. |
+
+Deletion adapters (worker-only credentials):
+
+| Variable | Default | Description |
+|----------|---------|--------------|
+| `ARCHIVE_GHCR_TOKEN` | *(unset)* | GitHub token with `delete:packages` scope (plus read access to list package versions) used by the GHCR adapter to delete container package versions. Must be a static bot-account credential, not a GitHub App installation token (same limitation as `RELEASE_GHCR_TOKEN`, issue #996). Unset: the GHCR adapter is not registered. |
+| `ARCHIVE_GHCR_API_BASE_URL` | `https://api.github.com` | Optional GitHub API base URL override for the GHCR adapter (e.g. GitHub Enterprise). |
+| `ARCHIVE_CHARTMUSEUM_URL` | falls back to `RELEASE_CHART_REPO_URL`; no built-in default | ChartMuseum base URL for chart version deletion. The ChartMuseum adapter is registered only when URL, user, and password are all present. |
+| `ARCHIVE_CHARTMUSEUM_USER` | falls back to `RELEASE_CHART_REPO_USER` | ChartMuseum username with delete access (worker-only). |
+| `ARCHIVE_CHARTMUSEUM_PASS` | falls back to `RELEASE_CHART_REPO_PASS` | ChartMuseum password with delete access (worker-only). |
+
+S3/CAS deletion has no separate `ARCHIVE_S3_*` variables: the S3/CAS adapter
+uses the worker's release-tools S3 settings (`RELEASE_TOOLS_S3_BUCKET`,
+`RELEASE_TOOLS_S3_ENDPOINT`, `RELEASE_TOOLS_S3_REGION`,
+`RELEASE_TOOLS_S3_ACCESS_KEY`, `RELEASE_TOOLS_S3_SECRET_KEY`, documented above)
+with delete permission on the bucket. Before deleting, the adapter checks
+references across `artifact_version_blob` and
+`firmware_provenance.storage_key` and skips a blob still referenced by another
+artifact (FR-8). These archive delete credentials are worker-only; the API's
+`RELEASE_TOOLS_S3_*` credential serves presigned uploads, commit verification,
+and the orphan blob sweeper, not archive deletion flows.
+
 ## UI (`app-registry-ui`)
 
 HTMX admin UI (FR-47/48/49). Records promotions; never deploys anything
