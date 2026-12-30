@@ -88,6 +88,7 @@ go_test(
     size = "small",
     srcs = [
         "build_commit_cache_test.go",
+        "handlers_archive_queue_test.go",
         "handlers_binaries_test.go",
         "handlers_firmware_test.go",
         "handlers_builds_test.go",
@@ -113,6 +114,7 @@ go_test(
         "//libs/go/htmxsse",
         "//libs/go/htmxui",
         "//libs/go/rmq",
+        "//libs/go/temporal",
         "//tools/app_registry/events",
         "//tools/app_registry/protos:appregistrypb",
         "//tools/appmeta/proto:appmetapb",
