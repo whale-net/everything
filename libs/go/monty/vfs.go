@@ -394,7 +394,7 @@ func (v *VirtualFS) writeData(call *Call, data []byte, appendMode bool) (any, er
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
-	if norm == v.outputMount || v.outputDirs[norm] {
+	if v.dirExistsLocked(norm, mount) {
 		return nil, fmt.Errorf("%w: %s", ErrIsDir, norm)
 	}
 
@@ -556,7 +556,7 @@ func (v *VirtualFS) rename(call *Call) (any, error) {
 	if !ok {
 		return nil, ErrNotFound
 	}
-	if dst == v.outputMount || v.outputDirs[dst] {
+	if v.dirExistsLocked(dst, dstMount) {
 		return nil, fmt.Errorf("%w: %s", ErrIsDir, dst)
 	}
 	if old, exists := v.outputs[dst]; exists {
