@@ -20,6 +20,8 @@ type ArchiveQueueRow struct {
 type ArchiveQueueData struct {
 	Filter ArchiveQueueFilter
 	Rows   []ArchiveQueueRow
+	// Plans lists accumulated plans available to the plan filter dropdown.
+	Plans []*pb.ArchivePlan
 
 	// CanManage is true when the caller holds app-registry-admin (LB4).
 	CanManage bool

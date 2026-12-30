@@ -64,6 +64,7 @@ func TestShell_RendersEveryNavItemExactlyOnce(t *testing.T) {
 		`<li><a href="/releases">Release History</a></li>`,
 		`<li><a href="/reconcile-runs">Reconcile Runs</a></li>`,
 		`<li><a href="/drift-audit">Drift &amp; Audit</a></li>`,
+		`<li><a href="/archive-queue">Archive Queue</a></li>`,
 	}
 	navStart := strings.Index(body, " data-nav-primary>")
 	if navStart == -1 {
