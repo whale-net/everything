@@ -66,6 +66,7 @@ go_test(
     size = "small",
     srcs = [
         "dashboards_test.go",
+        "export_consent_required_test.go",
         "grant_unavailable_test.go",
         "handlers_admin_test.go",
         "handlers_agent_credentials_test.go",
@@ -95,6 +96,7 @@ go_test(
         "//leaflab/apitoken",
         "//libs/go/auth",
         "//libs/go/grpcauth",
+        "//libs/go/grpcauth/grantflow",
         "//libs/go/htmxauth",
         "@com_github_google_uuid//:uuid",
         "@org_golang_google_grpc//:grpc",

@@ -43,6 +43,7 @@ go_test(
     srcs = [
         "auth_test.go",
         "change_access_test.go",
+        "consent_required_test.go",
         "grant_test.go",
         "readonly_integration_test.go",
         "server_test.go",
@@ -54,6 +55,8 @@ go_test(
         "//leaflab/api/proto:leaflabapipb",
         "//leaflab/apitoken",
         "//libs/go/auth",
+        "//libs/go/grpcauth",
+        "//libs/go/grpcauth/grantflow",
         "@com_github_google_uuid//:uuid",
         "@com_github_jackc_pgx_v5//pgxpool",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
