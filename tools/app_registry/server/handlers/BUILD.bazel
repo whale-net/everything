@@ -4,6 +4,7 @@ go_library(
     name = "handlers",
     srcs = [
         "app.go",
+        "archive.go",
         "artifact.go",
         "firmware.go",
         "blob.go",
