@@ -23,6 +23,7 @@ from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue
     WithdrawOutcome,
     claim_reping,
     close_queue,
+    find_recent_group_pings,
     get_queue_snapshot,
     join_queue_atomic,
     record_late_interest,
@@ -48,6 +49,7 @@ logger = logging.getLogger(__name__)
 
 QUEUE_COMMAND = "/queue"
 PING_QUEUE_TAG_CALLBACK = "ping_queue_tag_modal"
+PING_QUEUE_RECENT_CONFIRM_CALLBACK = "ping_queue_recent_confirm_modal"
 PING_QUEUE_TITLE_BLOCK = "ping_queue_title"
 PING_QUEUE_DURATION_BLOCK = "ping_queue_duration"
 PING_QUEUE_CAPACITY_BLOCK = "ping_queue_capacity"
@@ -122,6 +124,43 @@ def _as_aware(when):
     if when is None or when.tzinfo is not None:
         return when
     return when.replace(tzinfo=datetime.UTC)
+
+
+def build_recent_ping_confirm_modal(recent_pings, payload, now):
+    now_aware = _as_aware(now)
+    lines = []
+    for recent in recent_pings:
+        mins = max(
+            0, int((now_aware - _as_aware(recent.tagged_at)).total_seconds() // 60)
+        )
+        unit = "minute" if mins == 1 else "minutes"
+        lines.append(
+            f"<@{recent.tagged_by_slack_user_id}> has already pinged "
+            f"*{recent.group_name}* {mins} {unit} ago."
+        )
+    return {
+        "type": "modal",
+        "callback_id": PING_QUEUE_RECENT_CONFIRM_CALLBACK,
+        "private_metadata": json.dumps(payload),
+        "title": _plain("Confirm recent ping"),
+        "submit": _plain("Ping anyway"),
+        "close": _plain("Cancel"),
+        "blocks": [
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": "\n".join(lines)},
+            },
+            {
+                "type": "context",
+                "elements": [
+                    {
+                        "type": "mrkdwn",
+                        "text": "Continue if you want to ping the group again anyway.",
+                    }
+                ],
+            },
+        ],
+    }
 
 
 def _respond_ephemeral(respond, text, client=None, channel_id=None, user_id=None):
@@ -360,6 +399,56 @@ def handle_queue_tag_submit(ack: Ack, body, view, client: SlackWebClientFCM):
         or []
     )
     group_ids = tuple(int(o["value"]) for o in selected)
+    now = _now()
+    if group_ids:
+        recent_pings = find_recent_group_pings(team_id, group_ids, now)
+        if recent_pings:
+            payload = {
+                "channel_id": channel_id,
+                "team_id": team_id,
+                "duration_minutes": minutes,
+                "capacity": capacity,
+                "title": title,
+                "group_ids": list(group_ids),
+            }
+            ack(
+                response_action="push",
+                view=build_recent_ping_confirm_modal(recent_pings, payload, now),
+            )
+            return
+    try:
+        publish_queue(
+            client,
+            team_id,
+            channel_id,
+            user_id,
+            datetime.timedelta(minutes=minutes),
+            now,
+            group_ids=group_ids,
+            title=title,
+            capacity=capacity,
+        )
+    except Exception:
+        logger.exception("could not post queue for %s", user_id)
+        ack(
+            response_action="errors",
+            errors={PING_QUEUE_TITLE_BLOCK: "Could not post the queue here."},
+        )
+        return
+    ack()
+
+
+@app.view(PING_QUEUE_RECENT_CONFIRM_CALLBACK)
+def handle_queue_recent_confirm_submit(ack: Ack, body, view, client: SlackWebClientFCM):
+    metadata = json.loads(view.get("private_metadata") or "{}")
+    channel_id = metadata.get("channel_id")
+    team_id = metadata.get("team_id") or body.get("team", {}).get("id")
+    minutes = int(metadata.get("duration_minutes", DEFAULT_DURATION_MINUTES))
+    meta_cap = metadata.get("capacity")
+    capacity = int(meta_cap) if meta_cap is not None else None
+    title = metadata.get("title")
+    group_ids = tuple(int(g) for g in metadata.get("group_ids") or ())
+    user_id = body["user"]["id"]
     try:
         publish_queue(
             client,
@@ -373,13 +462,14 @@ def handle_queue_tag_submit(ack: Ack, body, view, client: SlackWebClientFCM):
             capacity=capacity,
         )
     except Exception:
-        logger.exception("could not post queue for %s", user_id)
-        ack(
-            response_action="errors",
-            errors={PING_QUEUE_TITLE_BLOCK: "Could not post the queue here."},
-        )
-        return
-    ack()
+        logger.exception("could not post confirmed queue for %s", user_id)
+        if channel_id:
+            client.chat_postEphemeral(
+                channel=channel_id,
+                user=user_id,
+                text="Could not post the queue here.",
+            )
+    ack(response_action="clear")
 
 
 @app.action(PING_QUEUE_JOIN_ACTION)
