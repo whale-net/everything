@@ -42,15 +42,36 @@ go_binary(
 # loudly when the client secret is unset (rather than silently
 # constructing a source that fails at first token call), distinguished
 # from the entirely-unset and no-pool degrade cases. No database, no
-# network -- runs as part of `bazel test //...`.
+# network -- runs as part of `bazel test //...`. session_agent_write_test.go
+# drives a definition write as a whagent session's agent through worker
+# dispatch, the real MCP handler and api's real OIDC chain.
 go_test(
     name = "mcp_test",
     size = "small",
-    srcs = ["delegatedgrant_test.go"],
+    srcs = [
+        "delegatedgrant_test.go",
+        "session_agent_write_test.go",
+    ],
     embed = [":mcp_lib"],
     deps = [
+        "//libs/go/grpcauth",
+        "//libs/go/grpcclient",
+        "//whagent_net/api/handlers",
+        "//whagent_net/api/persona",
         "//whagent_net/delegatedgrant",
+        "//whagent_net/llm",
+        "//whagent_net/mcp/server",
+        "//whagent_net/mcp/tools",
+        "//whagent_net/protos:whagentpb",
+        "//whagent_net/session",
+        "//whagent_net/worker/tools",
+        "@com_github_go_jose_go_jose_v4//:go-jose",
+        "@com_github_go_jose_go_jose_v4//jwt",
+        "@com_github_google_uuid//:uuid",
         "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//:grpc",
     ],
 )
 

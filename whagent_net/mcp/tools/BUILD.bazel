@@ -1,7 +1,7 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 # whagent-net's MCP tool group, one file per tool: the session tools and the
-# agent definition tools, each a pass-through to one api RPC (start_session
+# agent and model definition tools, each a pass-through to one api RPC (start_session
 # may make two). No wait-for-completion tool.
 go_library(
     name = "tools",
@@ -50,6 +50,7 @@ go_test(
         "dispatch_framework_test.go",
         "dispatch_reauth_test.go",
         "expired_state_test.go",
+        "model_tools_test.go",
         "dispatch_test.go",
         "errors_test.go",
         "fake_client_test.go",
