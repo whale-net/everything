@@ -70,6 +70,14 @@ func (s *stubRepo) InsertReading(_ context.Context, _ int64, _ float64, _ bool, 
 	return nil
 }
 
+func (s *stubRepo) MarkChangesReported(_ context.Context, _ int64, _ []ReportedWiring, _ time.Time) (bool, error) {
+	return false, nil
+}
+
+func (s *stubRepo) MarkFirstReading(_ context.Context, _ int64, _ time.Time) (bool, error) {
+	return false, nil
+}
+
 func (s *stubRepo) UpsertDeviceConfig(_ context.Context, _ int64, _ int64, _ []byte) error {
 	return nil
 }

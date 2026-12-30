@@ -4,10 +4,12 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	firmwarepb "github.com/whale-net/everything/firmware/proto"
 	configpb "github.com/whale-net/everything/firmware/proto/config"
@@ -109,6 +111,68 @@ func (s *LeafLabAPIServer) RewireChip(ctx context.Context, req *pb.RewireChipReq
 		return nil, err
 	}
 	return &pb.RewireChipResponse{ChangeId: changeID}, nil
+}
+
+// GetSensorChange returns one submitted change and where it stands.
+func (s *LeafLabAPIServer) GetSensorChange(ctx context.Context, req *pb.GetSensorChangeRequest) (*pb.GetSensorChangeResponse, error) {
+	rec, found, err := s.repo.GetSensorChange(ctx, req.ChangeId)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get sensor change: %v", err)
+	}
+	if !found {
+		return nil, status.Errorf(codes.NotFound, "sensor change %d not found", req.ChangeId)
+	}
+	return &pb.GetSensorChangeResponse{Change: sensorChangeProto(rec, time.Now())}, nil
+}
+
+// ListSensorChanges returns a board's submitted changes, newest first.
+func (s *LeafLabAPIServer) ListSensorChanges(ctx context.Context, req *pb.ListSensorChangesRequest) (*pb.ListSensorChangesResponse, error) {
+	records, err := s.repo.ListSensorChanges(ctx, req.BoardId)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list sensor changes: %v", err)
+	}
+	resp := &pb.ListSensorChangesResponse{}
+	now := time.Now()
+	for _, rec := range records {
+		resp.Changes = append(resp.Changes, sensorChangeProto(rec, now))
+	}
+	return resp, nil
+}
+
+var sensorChangeStatuses = map[sensorchange.Status]pb.SensorChangeStatus{
+	sensorchange.StatusWaiting:              pb.SensorChangeStatus_SENSOR_CHANGE_STATUS_WAITING,
+	sensorchange.StatusRejected:             pb.SensorChangeStatus_SENSOR_CHANGE_STATUS_REJECTED,
+	sensorchange.StatusAcceptedNotReported:  pb.SensorChangeStatus_SENSOR_CHANGE_STATUS_ACCEPTED_NOT_REPORTED,
+	sensorchange.StatusConfiguredNoReadings: pb.SensorChangeStatus_SENSOR_CHANGE_STATUS_CONFIGURED_NO_READINGS,
+	sensorchange.StatusLive:                 pb.SensorChangeStatus_SENSOR_CHANGE_STATUS_LIVE,
+}
+
+var sensorChangeKinds = map[sensorchange.Kind]pb.SensorChangeKind{
+	sensorchange.KindAdd:    pb.SensorChangeKind_SENSOR_CHANGE_KIND_ADD,
+	sensorchange.KindRewire: pb.SensorChangeKind_SENSOR_CHANGE_KIND_REWIRE,
+}
+
+func sensorChangeProto(rec sensorchange.Record, now time.Time) *pb.SensorChange {
+	out := &pb.SensorChange{
+		ChangeId: rec.ChangeID, BoardId: rec.BoardID, Kind: sensorChangeKinds[rec.Kind],
+		ChipType: rec.ChipType, I2CAddress: rec.I2CAddress,
+		SubmittedAt:  timestamppb.New(rec.SubmittedAt),
+		Status:       sensorChangeStatuses[rec.Status()],
+		BoardOffline: rec.BoardLastHeardAt == nil || now.Sub(*rec.BoardLastHeardAt) > reportingThreshold,
+		Superseded:   rec.Superseded,
+	}
+	if len(rec.MuxPath) > 0 {
+		out.Mux = rec.MuxPath[0]
+	}
+	if rec.Status() == sensorchange.StatusRejected {
+		out.RejectionReason = rec.AnswerReason
+	}
+	for _, sensor := range rec.Sensors {
+		out.Sensors = append(out.Sensors, &pb.ChangeSensor{
+			SensorId: sensor.SensorID, SensorType: sensor.SensorType, Name: sensor.Name,
+		})
+	}
+	return out
 }
 
 // ListChipTypes returns the chips that can be added to a board.

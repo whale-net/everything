@@ -72,8 +72,10 @@ type Record struct {
 	AnswerReason   string
 	ReportedAt     *time.Time
 	FirstReadingAt *time.Time
-	// Superseded is true when a later change replaced every value of this one.
+	// Superseded is true when a later change replaced this one.
 	Superseded bool
+	// BoardLastHeardAt is when the board was last heard from or read; nil if never.
+	BoardLastHeardAt *time.Time
 }
 
 // WiringPeriod is one sensor_hw_history row.

@@ -392,7 +392,14 @@ with no readings, live) is derived from `accepted`, `reported_at` and
 points at the submission a wanted value came from. Go types are in
 `leaflab/sensorchange`.
 
-A change is superseded once none of its wanted values is open.
+A change is superseded once a later change names one of its sensors, or, while
+unanswered, none of its wanted values is open; a rejected change never is.
+
+leaflab-api records the submission. leaflab-processor records the rest:
+`desiredstate` stamps the answer (`stale_version` stamps nothing), a manifest
+reporting every sensor as requested stamps `reported_at` and fills in
+`sensor_id`s, and `first_reading_at` is set once each sensor has been read at or
+after `reported_at`.
 `first_sent_version` and `last_sent_version` follow those values, and `mux_path`
 has the shape of `sensor.mux_path`.
 
