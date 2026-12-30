@@ -2,6 +2,8 @@
 build --symlink_prefix=bazel-
 build --incompatible_strict_action_env
 build --python_version=PY3
+# Precompile Python bytecode (.pyc) for faster startup
+build --@rules_python//python/config_settings:precompile=enabled
 build:fast --jobs=auto
 
 # Remote cache configuration (optional)
