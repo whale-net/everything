@@ -152,9 +152,11 @@ type Result struct {
 	// (FR2) -- an ordinary property of the result, not a whagent-net
 	// failure signal.
 	IsError bool
-	// Artifact is populated when the full tool result body was offloaded to
-	// S3 as a session artifact; Content then holds only a bounded preview
-	// plus the artifact metadata.
+	// Artifacts lists session artifacts referenced by this result; new writes
+	// emit only this plural list.
+	Artifacts []ToolResultArtifactRef `json:"artifacts,omitempty"`
+	// Artifact is the legacy singular reference kept for decoding older
+	// records; new writes never populate it.
 	Artifact *ToolResultArtifactRef `json:"artifact,omitempty"`
 }
 
@@ -268,6 +270,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, in DispatchInput) (Result, er
 			if err := json.Unmarshal(reservation.Outcome, &cached); err != nil {
 				return Result{}, fmt.Errorf("tools: decode cached outcome for call %q: %w", in.Call.Name, err)
 			}
+			normalizeLegacyResultArtifact(&cached)
 			return cached, nil
 		}
 	}
@@ -470,16 +473,25 @@ func (d *Dispatcher) offloadToolResult(ctx context.Context, in DispatchInput, re
 		return Result{}, err
 	}
 
-	artRef := &ToolResultArtifactRef{
+	artRef := ToolResultArtifactRef{
 		ArtifactID:  ref.ID.String(),
 		VirtualPath: ref.VirtualPath,
 		SizeBytes:   ref.SizeBytes,
 		ContentType: ref.ContentType,
 	}
 	preview := boundedPreview(result.Content, ToolResultPreviewBytes)
-	result.Artifact = artRef
-	result.Content = formatOffloadedToolResultContent(preview, artRef)
+	result.Artifacts = []ToolResultArtifactRef{artRef}
+	result.Content = formatOffloadedToolResultContent(preview, &artRef)
 	return result, nil
+}
+
+// normalizeLegacyResultArtifact folds a legacy singular `artifact` field into
+// the plural `artifacts` slice so callers see one uniform list.
+func normalizeLegacyResultArtifact(r *Result) {
+	if r.Artifact != nil && len(r.Artifacts) == 0 {
+		r.Artifacts = []ToolResultArtifactRef{*r.Artifact}
+	}
+	r.Artifact = nil
 }
 
 func boundedPreview(content string, maxBytes int) string {

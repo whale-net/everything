@@ -329,8 +329,10 @@ func (a *Activities) commitRunPythonToolResult(ctx context.Context, in RunPython
 		Content:    formatRunPythonToolResult(res),
 		IsError:    res.IsError,
 	}
+	var artifactIDs []uuid.UUID
 	if len(res.Artifacts) > 0 {
 		payload.Artifacts = make([]tools.ToolResultArtifactRef, len(res.Artifacts))
+		artifactIDs = make([]uuid.UUID, len(res.Artifacts))
 		for i, ref := range res.Artifacts {
 			payload.Artifacts[i] = tools.ToolResultArtifactRef{
 				ArtifactID:  ref.ID.String(),
@@ -338,14 +340,21 @@ func (a *Activities) commitRunPythonToolResult(ctx context.Context, in RunPython
 				SizeBytes:   ref.SizeBytes,
 				ContentType: ref.ContentType,
 			}
+			artifactIDs[i] = ref.ID
 		}
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("run_python: marshal tool result payload: %w", err)
 	}
-	if _, err := a.Store.Transcript().AppendIfAbsent(ctx, in.SessionID, in.Turn, toolResultEventType(in.CallIndex), raw); err != nil {
+	ev, err := a.Store.Transcript().AppendIfAbsent(ctx, in.SessionID, in.Turn, toolResultEventType(in.CallIndex), raw)
+	if err != nil {
 		return fmt.Errorf("run_python: commit tool result event: %w", err)
+	}
+	if len(artifactIDs) > 0 {
+		if err := a.Store.Artifacts().LinkArtifactsToEvent(ctx, in.SessionID, ev.EventID, artifactIDs); err != nil {
+			return fmt.Errorf("run_python: link artifacts to event: %w", err)
+		}
 	}
 	return nil
 }

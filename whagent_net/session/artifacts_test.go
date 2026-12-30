@@ -55,3 +55,17 @@ func TestArtifactStore_PutArtifact_ValidatesInput(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "virtual_path")
 }
+
+func TestArtifactStore_LinkArtifactsToEvent_ValidatesInput(t *testing.T) {
+	store := New(nil, nil)
+	ctx := context.Background()
+
+	// An empty artifact list is a no-op and must not touch the pool.
+	require.NoError(t, store.Artifacts().LinkArtifactsToEvent(ctx, uuid.New(), uuid.New(), nil))
+
+	err := store.Artifacts().LinkArtifactsToEvent(ctx, uuid.Nil, uuid.New(), []uuid.UUID{uuid.New()})
+	require.ErrorContains(t, err, "session_id")
+
+	err = store.Artifacts().LinkArtifactsToEvent(ctx, uuid.New(), uuid.Nil, []uuid.UUID{uuid.New()})
+	require.ErrorContains(t, err, "event_id")
+}

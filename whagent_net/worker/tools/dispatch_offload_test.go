@@ -53,6 +53,14 @@ func (f *fakeArtifactStore) ListSessionArtifacts(_ context.Context, _ uuid.UUID)
 	return nil, errors.New("not implemented")
 }
 
+func (f *fakeArtifactStore) LinkArtifactsToEvent(_ context.Context, _, _ uuid.UUID, _ []uuid.UUID) error {
+	return errors.New("not implemented")
+}
+
+func (f *fakeArtifactStore) ListArtifactsByEventID(_ context.Context, _, _ uuid.UUID) ([]session.ArtifactRef, error) {
+	return nil, errors.New("not implemented")
+}
+
 type fakeLedger struct {
 	outcomes map[string]json.RawMessage
 }
@@ -115,6 +123,7 @@ func TestDispatch_Offload_Threshold_SmallUnchanged(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, art.calls)
 	assert.Nil(t, res.Artifact)
+	assert.Empty(t, res.Artifacts)
 	assert.Equal(t, body, res.Content)
 }
 
@@ -144,15 +153,16 @@ func TestDispatch_Offload_Threshold_OversizedJSON(t *testing.T) {
 	assert.Equal(t, "application/json", stored.ContentType)
 	assert.Equal(t, []byte(body), stored.Data)
 
-	require.NotNil(t, res.Artifact)
-	assert.Equal(t, stored.VirtualPath, res.Artifact.VirtualPath)
-	assert.Equal(t, int64(len(body)), res.Artifact.SizeBytes)
-	assert.Equal(t, "application/json", res.Artifact.ContentType)
-	assert.NotEmpty(t, res.Artifact.ArtifactID)
+	assert.Nil(t, res.Artifact)
+	require.Len(t, res.Artifacts, 1)
+	assert.Equal(t, stored.VirtualPath, res.Artifacts[0].VirtualPath)
+	assert.Equal(t, int64(len(body)), res.Artifacts[0].SizeBytes)
+	assert.Equal(t, "application/json", res.Artifacts[0].ContentType)
+	assert.NotEmpty(t, res.Artifacts[0].ArtifactID)
 
 	assert.Contains(t, res.Content, "[tool result offloaded to artifact]")
-	assert.Contains(t, res.Content, "artifact_id: "+res.Artifact.ArtifactID)
-	assert.Contains(t, res.Content, "virtual_path: "+res.Artifact.VirtualPath)
+	assert.Contains(t, res.Content, "artifact_id: "+res.Artifacts[0].ArtifactID)
+	assert.Contains(t, res.Content, "virtual_path: "+res.Artifacts[0].VirtualPath)
 	assert.Contains(t, res.Content, "content_type: application/json")
 	assert.NotContains(t, res.Content, body)
 	assert.Less(t, len(res.Content), len(body))
@@ -162,8 +172,9 @@ func TestDispatch_Offload_Threshold_OversizedJSON(t *testing.T) {
 	for _, raw := range ledger.outcomes {
 		var saved tools.Result
 		require.NoError(t, json.Unmarshal(raw, &saved))
-		require.NotNil(t, saved.Artifact)
-		assert.Equal(t, res.Artifact.ArtifactID, saved.Artifact.ArtifactID)
+		assert.Nil(t, saved.Artifact)
+		require.Len(t, saved.Artifacts, 1)
+		assert.Equal(t, res.Artifacts[0].ArtifactID, saved.Artifacts[0].ArtifactID)
 		assert.NotContains(t, saved.Content, body)
 	}
 }
@@ -210,9 +221,10 @@ func TestDispatch_Offload_AlwaysMode_OffloadsSmallResultWithZeroThreshold(t *tes
 	res, err := dispatcher.Dispatch(ctx, in)
 	require.NoError(t, err)
 	require.Len(t, art.calls, 1)
-	require.NotNil(t, res.Artifact)
-	assert.Equal(t, int64(len(body)), res.Artifact.SizeBytes)
-	assert.Contains(t, res.Content, "artifact_id: "+res.Artifact.ArtifactID)
+	assert.Nil(t, res.Artifact)
+	require.Len(t, res.Artifacts, 1)
+	assert.Equal(t, int64(len(body)), res.Artifacts[0].SizeBytes)
+	assert.Contains(t, res.Content, "artifact_id: "+res.Artifacts[0].ArtifactID)
 }
 
 func TestDispatch_Offload_OffMode_KeepsOversizedInline(t *testing.T) {
@@ -234,6 +246,7 @@ func TestDispatch_Offload_OffMode_KeepsOversizedInline(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, art.calls)
 	assert.Nil(t, res.Artifact)
+	assert.Empty(t, res.Artifacts)
 	assert.Equal(t, body, res.Content)
 }
 

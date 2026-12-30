@@ -946,8 +946,22 @@ func (a *Activities) DispatchTool(ctx context.Context, in DispatchToolInput) (Di
 	if err != nil {
 		return DispatchToolResult{}, fmt.Errorf("dispatch tool: marshal tool result payload: %w", err)
 	}
-	if _, err := a.Store.Transcript().AppendIfAbsent(ctx, in.SessionID, in.Turn, toolResultEventType(in.CallIndex), resultPayload); err != nil {
+	resultEvent, err := a.Store.Transcript().AppendIfAbsent(ctx, in.SessionID, in.Turn, toolResultEventType(in.CallIndex), resultPayload)
+	if err != nil {
 		return DispatchToolResult{}, fmt.Errorf("dispatch tool: commit tool result event: %w", err)
+	}
+	if len(result.Artifacts) > 0 {
+		artifactIDs := make([]uuid.UUID, len(result.Artifacts))
+		for i, ref := range result.Artifacts {
+			id, err := uuid.Parse(ref.ArtifactID)
+			if err != nil {
+				return DispatchToolResult{}, fmt.Errorf("dispatch tool: parse artifact id %q: %w", ref.ArtifactID, err)
+			}
+			artifactIDs[i] = id
+		}
+		if err := a.Store.Artifacts().LinkArtifactsToEvent(ctx, in.SessionID, resultEvent.EventID, artifactIDs); err != nil {
+			return DispatchToolResult{}, fmt.Errorf("dispatch tool: link artifacts to event: %w", err)
+		}
 	}
 
 	return DispatchToolResult{Result: result}, nil

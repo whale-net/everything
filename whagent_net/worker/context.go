@@ -378,6 +378,7 @@ func eventsToMessages(evs []events.Event) ([]llm.Message, error) {
 			if err := json.Unmarshal(ev.Payload, &payload); err != nil {
 				return nil, fmt.Errorf("unmarshal tool result payload for event %s: %w", ev.EventID, err)
 			}
+			normalizeToolResultPayload(&payload)
 			messages = append(messages, llm.Message{
 				Role: llm.RoleTool,
 				// A domain MCP server's result is whatever it chose to
@@ -615,6 +616,15 @@ type toolResultEventPayload struct {
 	Artifacts  []tools.ToolResultArtifactRef `json:"artifacts,omitempty"`
 }
 
+// normalizeToolResultPayload folds a legacy singular `artifact` field into the
+// plural `artifacts` slice so downstream readers see one uniform list.
+func normalizeToolResultPayload(p *toolResultEventPayload) {
+	if p.Artifact != nil && len(p.Artifacts) == 0 {
+		p.Artifacts = []tools.ToolResultArtifactRef{*p.Artifact}
+	}
+	p.Artifact = nil
+}
+
 // marshalToolCallPayload converts an llm.ToolCall into the JSON payload
 // DispatchTool commits for its tool_call transcript event.
 func marshalToolCallPayload(call llm.ToolCall) (json.RawMessage, error) {
@@ -632,12 +642,16 @@ func marshalToolCallPayload(call llm.ToolCall) (json.RawMessage, error) {
 // marshalToolResultPayload converts a tools.Result into the JSON payload
 // DispatchTool commits for its tool_result transcript event.
 func marshalToolResultPayload(result tools.Result) (json.RawMessage, error) {
+	artifacts := result.Artifacts
+	if len(artifacts) == 0 && result.Artifact != nil {
+		artifacts = []tools.ToolResultArtifactRef{*result.Artifact}
+	}
 	raw, err := json.Marshal(toolResultEventPayload{
 		ToolCallID: result.ToolCallID,
 		Name:       result.Name,
 		Content:    result.Content,
 		IsError:    result.IsError,
-		Artifact:   result.Artifact,
+		Artifacts:  artifacts,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("marshal tool result payload: %w", err)

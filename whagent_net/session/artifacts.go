@@ -57,6 +57,12 @@ type ArtifactStore interface {
 	PutArtifact(ctx context.Context, in PutArtifactInput) (ArtifactRef, error)
 	GetArtifact(ctx context.Context, sessionID, artifactID uuid.UUID) (ArtifactRef, []byte, error)
 	ListSessionArtifacts(ctx context.Context, sessionID uuid.UUID) ([]ArtifactRef, error)
+	// LinkArtifactsToEvent sets event_id on the given artifacts of sessionID
+	// only where it is currently NULL; retries are no-ops.
+	LinkArtifactsToEvent(ctx context.Context, sessionID, eventID uuid.UUID, artifactIDs []uuid.UUID) error
+	// ListArtifactsByEventID returns every artifact of sessionID linked to
+	// eventID, ordered by (created_at, id).
+	ListArtifactsByEventID(ctx context.Context, sessionID, eventID uuid.UUID) ([]ArtifactRef, error)
 }
 
 type artifactStore struct {
@@ -188,6 +194,58 @@ func (s artifactStore) ListSessionArtifacts(ctx context.Context, sessionID uuid.
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list session artifacts rows: %w", err)
+	}
+	return refs, nil
+}
+
+// LinkArtifactsToEvent records eventID as the originating transcript event for
+// each of artifactIDs within sessionID. Rows that already carry an event_id are
+// left untouched, so retries are no-ops.
+func (s artifactStore) LinkArtifactsToEvent(ctx context.Context, sessionID, eventID uuid.UUID, artifactIDs []uuid.UUID) error {
+	if len(artifactIDs) == 0 {
+		return nil
+	}
+	if sessionID == uuid.Nil {
+		return errors.New("link artifacts to event: session_id is required")
+	}
+	if eventID == uuid.Nil {
+		return errors.New("link artifacts to event: event_id is required")
+	}
+
+	if _, err := s.pool.Exec(ctx, `
+		UPDATE session_artifacts
+		SET event_id = $3
+		WHERE session_id = $1 AND event_id IS NULL AND id = ANY($2)
+	`, sessionID, artifactIDs, eventID); err != nil {
+		return fmt.Errorf("link artifacts to event: %w", err)
+	}
+	return nil
+}
+
+// ListArtifactsByEventID returns the metadata rows for sessionID linked to
+// eventID ordered by (created_at, id), without touching S3.
+func (s artifactStore) ListArtifactsByEventID(ctx context.Context, sessionID, eventID uuid.UUID) ([]ArtifactRef, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+artifactColumns+`
+		FROM session_artifacts
+		WHERE session_id = $1 AND event_id = $2
+		ORDER BY created_at ASC, id ASC
+	`, sessionID, eventID)
+	if err != nil {
+		return nil, fmt.Errorf("list artifacts by event: %w", err)
+	}
+	defer rows.Close()
+
+	var refs []ArtifactRef
+	for rows.Next() {
+		ref, err := scanArtifactRef(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan artifact by event: %w", err)
+		}
+		refs = append(refs, ref)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list artifacts by event rows: %w", err)
 	}
 	return refs, nil
 }
