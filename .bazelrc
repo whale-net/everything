@@ -26,7 +26,11 @@ build --@rules_python//python/config_settings:bootstrap_impl=script
 # Retry transient download failures (e.g. 502 Bad Gateway from GitHub/BCR mirrors)
 build:ci --experimental_repository_downloader_retries=3
 build:ci --noshow_progress
-build:ci --jobs=auto
+# Pipeline remote cache lookups/downloads well above the 4-vCPU runner count
+# while keeping local CPU/RAM execution bounded to the host.
+build:ci --jobs=32
+build:ci --local_resources=cpu=HOST_CPUS
+build:ci --local_resources=memory=HOST_RAM*.85
 build:ci --verbose_failures
 build:ci --show_timestamps
 build:ci --announce_rc
