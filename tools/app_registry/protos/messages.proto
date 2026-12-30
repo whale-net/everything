@@ -92,6 +92,9 @@ enum ArtifactState {
   ARTIFACT_STATE_PUBLISHING = 2;
   ARTIFACT_STATE_PUBLISHED = 3;
   ARTIFACT_STATE_FAILED = 4;
+  // Published artifact whose backing blob has been deleted; digest and
+  // build identity are preserved (FR-5).
+  ARTIFACT_STATE_ARCHIVED = 5;
 }
 
 // ArtifactProvenance distinguishes an artifact the registry watched get
@@ -230,6 +233,12 @@ message Artifact {
   // Set when state == ARTIFACT_STATE_FAILED: the reason FailPublish (or the
   // reaper, "stale") recorded. Empty otherwise.
   string fail_reason = 16;
+  // Set when state == ARTIFACT_STATE_ARCHIVED (FR-5).
+  int64 archived_at = 17;
+  // Last archive attempt failure while the artifact remained unarchived.
+  string archive_fail_reason = 18;
+  // True when a preservation marker exists (FR-12).
+  bool preserved = 19;
 }
 
 // ArtifactLink records that a chart artifact pins a specific image digest.

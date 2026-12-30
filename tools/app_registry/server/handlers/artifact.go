@@ -267,6 +267,28 @@ func (s *ArtifactServer) RecordArtifact(ctx context.Context, req *pb.RecordArtif
 				a.ChartID = owner
 			}
 
+			// FR-5: an archived version cannot be reused. Re-recording the
+			// same digest stays idempotent; a different digest is a conflict.
+			if req.Version != "" {
+				existing, gerr := r.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{
+					OwnerFullName: req.OwnerFullName, Kind: kind, Version: req.Version,
+				})
+				if gerr == nil && existing.State == repository.ArtifactStateArchived {
+					if existing.Digest == req.Digest {
+						artifactPB, perr := artifactToPBWithPreserved(ctx, r, *existing)
+						if perr != nil {
+							return nil, perr
+						}
+						return &pb.RecordArtifactResponse{Artifact: artifactPB, AlreadyRecorded: true}, nil
+					}
+					return nil, fmt.Errorf("%w: archived version conflict for artifact %s %s (archived digest %s)",
+						repository.ErrArtifactArchivedConflict, req.OwnerFullName, req.Version, existing.Digest)
+				}
+				if gerr != nil && !errors.Is(gerr, repository.ErrNotFound) {
+					return nil, gerr
+				}
+			}
+
 			artifact, alreadyRecorded, err := r.Artifacts().RecordArtifact(ctx, a, containedImagesFromPB(req.Contains))
 			if err != nil {
 				return nil, err
@@ -335,8 +357,12 @@ func (s *ArtifactServer) ListArtifacts(ctx context.Context, req *pb.ListArtifact
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
+	artifactPBs, err := artifactsToPBWithPreserved(ctx, s.repo, artifacts)
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
 	return &pb.ListArtifactsResponse{
-		Artifacts: artifactsToPB(artifacts),
+		Artifacts: artifactPBs,
 		// total_size is a PAGE-LOCAL count (len(artifacts) <= page_size), not
 		// the true total row count across all pages -- same tradeoff as
 		// ListReconcileRuns/ListBuilds (see ARCHITECTURE.md's pagination
@@ -354,7 +380,11 @@ func (s *ArtifactServer) GetArtifact(ctx context.Context, req *pb.GetArtifactReq
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	resp := &pb.GetArtifactResponse{Artifact: artifactToPB(*artifact)}
+	artifactPB, err := artifactToPBWithPreserved(ctx, s.repo, *artifact)
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	resp := &pb.GetArtifactResponse{Artifact: artifactPB}
 	if build, err := s.repo.Builds().GetBuild(ctx, artifact.BuildID); err == nil {
 		resp.Build = buildToPB(*build)
 	}
@@ -1110,6 +1140,15 @@ func (s *ArtifactServer) findBinaryPlatformArtifact(ctx context.Context, app *re
 		return nil, "", status.Errorf(codes.NotFound, "binary %q version %q does not publish platform %s/%s; published platforms: [%s]",
 			binary, version, osName, arch, strings.Join(published, ", "))
 	}
+	archived, gerr := s.repo.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{
+		OwnerFullName: app.FullName(), Kind: repository.ArtifactKindBinary, Version: version,
+	})
+	if gerr == nil && archived.State == repository.ArtifactStateArchived {
+		return nil, "", archivedArtifactError(archived.ArtifactID)
+	}
+	if gerr != nil && !errors.Is(gerr, repository.ErrNotFound) {
+		return nil, "", mapRepoErr(gerr)
+	}
 	return nil, "", status.Errorf(codes.NotFound, "binary %q version %q not found", binary, version)
 }
 
@@ -1224,6 +1263,15 @@ func (s *ArtifactServer) ResolvePromotedBinary(ctx context.Context, req *pb.Reso
 			return nil, notPromoted
 		}
 		return nil, mapRepoErr(err)
+	}
+	archived, gerr := s.repo.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{
+		OwnerFullName: app.FullName(), Kind: repository.ArtifactKindBinary, Version: promo.Version,
+	})
+	if gerr == nil && archived.State == repository.ArtifactStateArchived {
+		return nil, archivedArtifactError(archived.ArtifactID)
+	}
+	if gerr != nil && !errors.Is(gerr, repository.ErrNotFound) {
+		return nil, mapRepoErr(gerr)
 	}
 	resp := &pb.ResolvePromotedBinaryResponse{Version: promo.Version}
 	if req.Os != "" {

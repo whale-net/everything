@@ -4,6 +4,7 @@ go_library(
     name = "handlers",
     srcs = [
         "app.go",
+        "archive.go",
         "artifact.go",
         "firmware.go",
         "blob.go",
@@ -50,6 +51,7 @@ go_test(
     srcs = [
         "app_reconcile_runs_test.go",
         "app_test.go",
+        "archive_test.go",
         "artifact_adopt_test.go",
         "artifact_binary_platform_test.go",
         "artifact_test.go",
