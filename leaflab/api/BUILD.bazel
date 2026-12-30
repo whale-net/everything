@@ -84,6 +84,7 @@ go_test(
         "apitoken_auth_test.go",
         "auth_test.go",
         "change_access_test.go",
+        "credential_policy_test.go",
         "discovery_test.go",
         "export_audit_test.go",
         "export_test.go",
@@ -222,6 +223,7 @@ go_test(
     srcs = [
         "board_region_integration_test.go",
         "change_access_integration_test.go",
+        "credential_scope_integration_test.go",
         "desired_state_integration_test.go",
         "retire_consent_integration_test.go",
         "discovery_integration_test.go",
