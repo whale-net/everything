@@ -19,6 +19,7 @@ go_library(
         "//firmware/proto:configpb",
         "//firmware/proto:firmwarepb",
         "//leaflab/configcompose",
+        "//leaflab/desiredstate",
         "//libs/go/db",
         "//libs/go/logging",
         "//libs/go/rmq",
@@ -70,6 +71,7 @@ go_test(
     timeout = "long",
     srcs = [
         "convergence_integration_test.go",
+        "desired_state_integration_test.go",
         "firmware_approval_integration_test.go",
         "firmware_report_integration_test.go",
         "placement_integration_test.go",
@@ -88,6 +90,8 @@ go_test(
     deps = [
         "//firmware/proto:configpb",
         "//firmware/proto:firmwarepb",
+        "//leaflab/configcompose",
+        "//leaflab/desiredstate",
         "//leaflab/migrate/schema",
         "//libs/go/dbtest",
         "//libs/go/migrate",
@@ -95,6 +99,8 @@ go_test(
         "@com_github_jackc_pgx_v5//:pgx",
         "@com_github_jackc_pgx_v5//pgxpool",
         "@com_github_jackc_pgx_v5//stdlib",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
         "@org_golang_google_protobuf//proto",
     ],
 )

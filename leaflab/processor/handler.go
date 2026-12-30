@@ -66,12 +66,27 @@ type SensorRepository interface {
 	// collide on one device_config.version.
 	InsertCorrectiveConfigNextVersion(ctx context.Context, boardID, sensorID int64, configJSON []byte) (version int64, err error)
 
+	// ListOpenChanges and ListHoldStates are configcompose.Compose's other
+	// two inputs.
+	ListOpenChanges(ctx context.Context, boardID int64) ([]configcompose.DesiredChange, error)
+	ListHoldStates(ctx context.Context, boardID int64) (map[int64]configcompose.HoldState, error)
+	GetLatestSentConfig(ctx context.Context, boardID int64) (*SentConfig, error)
+	MarkChangesReflected(ctx context.Context, boardID, version int64, accepted bool) error
+
 	// InsertFirmwareReport appends a board_firmware_report row.
 	InsertFirmwareReport(ctx context.Context, boardID int64, r FirmwareReportRow) error
 
 	// MarkFirmwareApprovalInstalled closes the board's pending release approval
 	// when the release's build is the one it reports running.
 	MarkFirmwareApprovalInstalled(ctx context.Context, boardID int64, runningBuild uint64) error
+}
+
+// SentConfig is a recorded config, with its version filled in, and the board's
+// answer to it so far.
+type SentConfig struct {
+	Config   *configpb.DeviceConfig
+	Accepted bool
+	Acked    bool
 }
 
 // correctivePublisher is the one *rmq.Publisher method the FR9 convergence
