@@ -84,8 +84,11 @@ type RunPythonResult struct {
 	Value     string                 `json:"value,omitempty"`
 	Truncated bool                   `json:"truncated,omitempty"`
 	Artifacts []RunPythonArtifactRef `json:"artifacts,omitempty"`
-	IsError   bool                   `json:"is_error,omitempty"`
-	Error     string                 `json:"error,omitempty"`
+	// Subcalls is the bounded audit summary of call_tool subcalls the run
+	// executed, carried into the committed tool_result payload.
+	Subcalls []RunPythonSubcall `json:"subcalls,omitempty"`
+	IsError  bool               `json:"is_error,omitempty"`
+	Error    string             `json:"error,omitempty"`
 }
 
 // MontyConfigFromEnv builds a local subprocess monty.Config from worker env
@@ -284,6 +287,9 @@ func (a *Activities) RunPython(ctx context.Context, in RunPythonInput) (RunPytho
 	if err != nil {
 		return RunPythonResult{}, err
 	}
+	if bridge != nil {
+		res.result.Subcalls = boundedSubcallAudit(bridge.Subcalls())
+	}
 
 	if !res.result.IsError && len(res.outputs) > 0 {
 		outPaths := make([]string, 0, len(res.outputs))
@@ -328,6 +334,7 @@ func (a *Activities) commitRunPythonToolResult(ctx context.Context, in RunPython
 		Name:       tools.RunPythonName,
 		Content:    formatRunPythonToolResult(res),
 		IsError:    res.IsError,
+		Subcalls:   res.Subcalls,
 	}
 	var artifactIDs []uuid.UUID
 	if len(res.Artifacts) > 0 {

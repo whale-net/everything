@@ -12,7 +12,12 @@ var runPythonDefinition = llm.ToolDefinition{
 		"Referenced input artifacts are mounted read-only under /in/... and files " +
 		"written under /out/... are persisted as new session artifacts. " +
 		"Use pathlib.Path (for example Path(\"/in/...\").read_text() and " +
-		"Path(\"/out/...\").write_text(...)) for file I/O; built-in open() is not supported.",
+		"Path(\"/out/...\").write_text(...)) for file I/O; built-in open() is not supported. " +
+		"Inside the sandbox list_tools() returns the agent's allowlisted MCP tools, " +
+		"describe_tool(name) returns one tool's description and parameter schema, and " +
+		"call_tool(name, args) invokes it with a dict of arguments and returns a dict " +
+		"with content and is_error (plus artifact_id, virtual_path, preview, and " +
+		"size_bytes when an oversized result is offloaded under /in/subcalls/...).",
 	Parameters: map[string]any{
 		"type": "object",
 		"properties": map[string]any{

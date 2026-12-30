@@ -614,6 +614,7 @@ type toolResultEventPayload struct {
 	IsError    bool                          `json:"is_error"`
 	Artifact   *tools.ToolResultArtifactRef  `json:"artifact,omitempty"`
 	Artifacts  []tools.ToolResultArtifactRef `json:"artifacts,omitempty"`
+	Subcalls   []RunPythonSubcall            `json:"subcalls,omitempty"`
 }
 
 // normalizeToolResultPayload folds a legacy singular `artifact` field into the

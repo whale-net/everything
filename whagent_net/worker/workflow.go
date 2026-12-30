@@ -230,8 +230,11 @@ var callModelActivityOptions = workflow.ActivityOptions{
 const codeExecutionChangeID = "session-workflow-code-execution"
 
 // runPythonActivityOptions bounds ActivityRunPython execution time and retries.
+// A run can execute up to DefaultMontyMaxSubcalls call_tool subcalls, each a
+// round-trip to a remote MCP server, so the ceiling allows MCP latency beyond
+// the 2-minute default.
 var runPythonActivityOptions = workflow.ActivityOptions{
-	StartToCloseTimeout: 2 * time.Minute,
+	StartToCloseTimeout: 5 * time.Minute,
 	RetryPolicy: &temporal.RetryPolicy{
 		MaximumAttempts: 3,
 	},
