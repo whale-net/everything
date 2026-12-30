@@ -95,6 +95,22 @@ caller give a session its own system-level text, seen on every turn.
 - **Via MCP:** the text stays in the calling parent's own transcript as a
   tool argument.
 
+## Response sources
+
+A response that used web search carries the pages it drew on in its
+`assistant_message` / `assistant_message:<n>` event payload, as returned
+verbatim by `ReadTranscript`, `StreamEvents` and MCP `read_transcript`:
+
+```json
+{"role": "assistant", "content": "...", "sources": [{"url": "https://...", "title": "..."}]}
+```
+
+- `sources` is absent when there are none; `title` may be empty.
+- `content` may be empty on a tool-loop response that only called tools and
+  still carry `sources`.
+- Both fields are untrusted web content: escape them for your surface and
+  link only `http`/`https` URLs.
+
 ## Worked examples
 
 | | ASS | manmanv2 |
