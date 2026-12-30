@@ -349,14 +349,14 @@ guarding against in practice.
 
 ## Desired Sensor State and Retirement
 
-Migration 031. What the owner wants is stored apart from what the board last
+Migrations 031 and 032 (032 drops hardware-address uniqueness). What the owner wants is stored apart from what the board last
 accepted (`device_config`).
 
 | Table / column | Meaning |
 |---|---|
 | `sensor_desired_change` | One SCD2 row per owner change to one field (`name`, `wiring`, `enabled`, `poll_interval`, or `add` for a sensor not yet reported). The open row is the wanted value; a rejection other than `stale_version` closes it. |
 | `sensor_retirement_history` | SCD2; a sensor is retired while it has an open row. |
-| `sensor.holds_name` | `FALSE` once a sensor is displaced from its name. Name uniqueness per board applies only to holders. |
+| `sensor.holds_name` | `FALSE` once a sensor is displaced from its name or hardware position, or retired. Name uniqueness per board applies only to holders. |
 
 ---
 
@@ -367,14 +367,24 @@ sensor is renamed, moved, or temporarily removed from a config.
 
 ```mermaid
 flowchart TD
-    A[board connects\nmanifest published] --> B[UpsertSensor\nby hw address or name]
-    B --> C{same hw address\nalready in DB?}
-    C -- yes --> D[UPDATE name/unit\nreturn existing sensor_id]
-    C -- no  --> E[INSERT new sensor row]
-    D --> F[UpsertSensorLabel\nclose old row in sensor_name_history\nopen new row]
+    A[board connects\nmanifest published] --> B{rename waiting\non the board?}
+    B -- yes --> S[that sensor]
+    B -- no --> C{same name, chip type\nand measurement?}
+    C -- yes --> S
+    C -- no --> D{same hardware position,\nchip type and measurement?}
+    D -- yes --> S
+    D -- no --> E[new sensor]
+    S --> F[take reported name and wiring,\nother holder of the name releases it]
     E --> F
-    F --> G[UpsertSensorHWHistory\nrecord physical address snapshot]
+    F --> G[sensor_name_history and\nsensor_hw_history]
 ```
+
+`processor/identity.go` runs each question over the whole manifest before the
+next. A sensor matched by name may be retired or inactive: it is that sensor
+again, with its history. Retirement ends on a report only once the board has
+accepted a config sent since; adding the sensor (a whole-board push) ends it
+at once. A sensor displaced from a name or position (`holds_name = FALSE`) keeps both
+and its history but is left out of outbound configs.
 
 ---
 
@@ -396,7 +406,7 @@ sequenceDiagram
     MQTT->>Processor: leaflab.<id>.config
     Processor->>DB: UpsertDeviceConfig (JSONB)
     MQTT->>Processor: leaflab.<id>.manifest
-    Processor->>DB: UpsertSensor per descriptor
+    Processor->>DB: UpsertSensors (whole manifest)
     MQTT->>Processor: leaflab.<id>.config.ack
     Processor->>DB: AckDeviceConfig (accepted=true)
     Processor->>Processor: cache.SetConfigVersion(device, version)
