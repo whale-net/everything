@@ -191,17 +191,15 @@ type SessionStore interface {
 	List(ctx context.Context, filter SessionFilter, page SessionPage) ([]*Session, PageInfo, error)
 	// ListArchiveEligible is FR7's archiver selection query (issue #2244):
 	// up to limit session IDs, ordered by updated_at ascending (oldest
-	// first), that are either (a) terminal (Status.IsTerminal()) with
-	// updated_at -- the compare-and-swap terminal write UpdateStatus
-	// performs, used here as the terminal timestamp -- older than
-	// olderThan and no `transcript_archive` row yet, or (b) already have a
-	// `transcript_archive` row whose hot_trimmed_at is still NULL, i.e. a
-	// prior archiver attempt uploaded and committed the index row but
-	// crashed before trimming. (b) is included regardless of olderThan so
-	// a crashed-mid-archive session is picked back up on the very next
-	// scan rather than waiting out the TTL again; RunArchiveBatch
-	// (whagent_net/worker/archive.go) tells the two cases apart via
-	// ArchiveStore.Get and does not re-upload in case (b).
+	// first), that are terminal (Status.IsTerminal()) and either (a) older
+	// than olderThan with no transcript_archive row yet, (b) have a
+	// transcript_archive row whose hot_trimmed_at is still NULL, (c) have
+	// hot context_record rows but no context_archive row yet (context
+	// archive never ran or crashed before its index commit), or (d) have a
+	// context_archive row whose hot_trimmed_at is still NULL. Cases (b)-(d)
+	// ignore olderThan so a crashed-mid-archive session is picked back up
+	// on the very next scan; RunArchiveBatch (worker/archive.go) tells
+	// them apart via the archive index rows and skips redundant uploads.
 	ListArchiveEligible(ctx context.Context, olderThan time.Time, limit int) ([]uuid.UUID, error)
 }
 
@@ -376,10 +374,14 @@ func (s sessionStore) ListArchiveEligible(ctx context.Context, olderThan time.Ti
 		SELECT s.session_id
 		FROM sessions s
 		LEFT JOIN transcript_archive ta ON ta.session_id = s.session_id
+		LEFT JOIN context_archive ca ON ca.session_id = s.session_id
 		WHERE s.status IN (`+terminalStatusList+`)
 		  AND (
 		        (ta.session_id IS NULL AND s.updated_at < $1)
 		     OR (ta.session_id IS NOT NULL AND ta.hot_trimmed_at IS NULL)
+		     OR (ca.session_id IS NOT NULL AND ca.hot_trimmed_at IS NULL)
+		     OR (ca.session_id IS NULL AND s.updated_at < $1
+		         AND EXISTS (SELECT 1 FROM context_record cr WHERE cr.session_id = s.session_id))
 		      )
 		ORDER BY s.updated_at ASC
 		LIMIT $2

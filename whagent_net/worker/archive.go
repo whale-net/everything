@@ -149,10 +149,11 @@ func ArchiveWorkflow(ctx workflow.Context, cfg ArchiveConfig) (ArchiveResult, er
 // RunArchiveBatch is FR7/C18's hot-to-cold transcript archival pass,
 // ported unchanged from the deprecated whagent_net/archiver binary's
 // Archiver.RunOnce: scans for up to cfg.BatchSize sessions eligible for
-// archival -- SessionStore.ListArchiveEligible's two cases: terminal and
-// past cfg.TranscriptTTL with no transcript_archive row yet, or already
-// archived but crashed before trimming -- and archives each one,
-// returning how many sessions were successfully archived. A per-session
+// archival -- SessionStore.ListArchiveEligible's cases: terminal and past
+// cfg.TranscriptTTL with no transcript_archive row yet, or already
+// archived (transcript or context) but crashed before trimming -- and
+// archives each one, returning how many transcripts were successfully
+// archived. A per-session
 // failure is logged at ERROR with the session id (AGENTS.md § Logging
 // Levels: this run cannot continue *that session's* archival, something
 // failed and needs attention) and does not abort the batch -- one bad
@@ -188,6 +189,14 @@ func ArchiveWorkflow(ctx workflow.Context, cfg ArchiveConfig) (ArchiveResult, er
 // existing index row (session/transcript.go's ErrNoArchiveIndex) -- the
 // step 5-before-6 ordering is enforced in code, not just by this doc
 // comment.
+//
+// The session's context_record rows are archived with the same write order
+// and crash safety (archiveContextRecords): page hot rows, encode via
+// session.EncodeContextArchive, upload to
+// sessions/{session_id}/context.jsonl.gz (session.ContextArchiveObjectKey),
+// verify round-trip, commit the context_archive index row, then trim hot
+// context_record rows and stamp hot_trimmed_at. The transcript object
+// sessions/{session_id}.jsonl.gz is never touched (LB1).
 func (a *Activities) RunArchiveBatch(ctx context.Context, cfg ArchiveConfig) (ArchiveResult, error) {
 	if a.S3 == nil {
 		return ArchiveResult{}, fmt.Errorf("archive batch requested but no S3 client is configured (WHAGENT_S3_BUCKET unset)")
@@ -215,9 +224,119 @@ func (a *Activities) RunArchiveBatch(ctx context.Context, cfg ArchiveConfig) (Ar
 
 // archiveContextRecords archives one session's context_record rows to the
 // cold tier, commits the context_archive index row, and only then trims the
-// hot rows and stamps hot_trimmed_at.
+// hot rows and stamps hot_trimmed_at. Idempotent across crashes: an existing
+// index row skips straight to trimming, and a crash before the index commit
+// leaves hot rows intact and safely retryable.
 func (a *Activities) archiveContextRecords(ctx context.Context, sessionID uuid.UUID) error {
-	// TODO: wire encode, upload, index commit, trim.
+	if a.S3 == nil {
+		return fmt.Errorf("archive context records requested but no S3 client is configured (WHAGENT_S3_BUCKET unset)")
+	}
+
+	archive := a.Store.ContextArchive()
+	idx, err := archive.Get(ctx, sessionID)
+	if err != nil {
+		return fmt.Errorf("get context archive index: %w", err)
+	}
+
+	if idx == nil {
+		newIdx, retriedUpload, err := a.uploadContextArchive(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		if newIdx == nil {
+			// No hot context records: nothing to archive or trim.
+			return nil
+		}
+		if retriedUpload {
+			logging.Get("archive").WarnContext(ctx, "context archive upload retried and succeeded", "session_id", sessionID)
+		}
+		idx = newIdx
+	}
+
+	if idx.HotTrimmedAt != nil {
+		return nil
+	}
+
+	if _, err := archive.TrimHot(ctx, sessionID); err != nil {
+		return fmt.Errorf("trim hot context records: %w", err)
+	}
+	if err := archive.MarkHotTrimmed(ctx, sessionID); err != nil {
+		return fmt.Errorf("mark context archive hot trimmed: %w", err)
+	}
+	return nil
+}
+
+// uploadContextArchive runs the context archive write-order steps for a
+// session with no existing context_archive row: list hot rows, encode,
+// upload, verify, commit index. A nil index with a nil error means the
+// session has no hot context_record rows.
+func (a *Activities) uploadContextArchive(ctx context.Context, sessionID uuid.UUID) (*session.ContextArchiveIndex, bool, error) {
+	records, err := a.Store.ContextArchive().ListHotRecords(ctx, sessionID)
+	if err != nil {
+		return nil, false, fmt.Errorf("list hot context records: %w", err)
+	}
+	if len(records) == 0 {
+		return nil, false, nil
+	}
+
+	body, err := session.EncodeContextArchive(records)
+	if err != nil {
+		return nil, false, fmt.Errorf("encode context archive object: %w", err)
+	}
+
+	key := session.ContextArchiveObjectKey(sessionID)
+	retriedUpload, err := a.S3.Exists(ctx, key)
+	if err != nil {
+		return nil, false, fmt.Errorf("check existing context archive object: %w", err)
+	}
+	if _, err := a.S3.Upload(ctx, key, body, &s3.UploadOptions{
+		ContentType:     "application/gzip",
+		ContentEncoding: "gzip",
+	}); err != nil {
+		return nil, false, fmt.Errorf("upload context archive object: %w", err)
+	}
+
+	if err := a.verifyUploadedContextArchive(ctx, key, len(records)); err != nil {
+		return nil, false, fmt.Errorf("verify uploaded context archive object: %w", err)
+	}
+
+	idx := session.ContextArchiveIndex{
+		SessionID:   sessionID,
+		S3Bucket:    a.S3.GetBucket(),
+		S3Key:       key,
+		RecordCount: int64(len(records)),
+		MinID:       records[0].ID,
+		MaxID:       records[len(records)-1].ID,
+	}
+	if err := a.Store.ContextArchive().Put(ctx, idx); err != nil {
+		return nil, false, fmt.Errorf("commit context archive index: %w", err)
+	}
+	return &idx, retriedUpload, nil
+}
+
+// verifyUploadedContextArchive re-reads the uploaded context archive object and
+// decodes it through session.DecodeContextArchive -- the same path cold
+// hydration uses -- so a committed index never points at a truncated object.
+func (a *Activities) verifyUploadedContextArchive(ctx context.Context, key string, wantCount int) error {
+	exists, err := a.S3.Exists(ctx, key)
+	if err != nil {
+		return fmt.Errorf("check uploaded object exists: %w", err)
+	}
+	if !exists {
+		return fmt.Errorf("uploaded object %q not found immediately after upload", key)
+	}
+
+	data, err := a.S3.Download(ctx, key)
+	if err != nil {
+		return fmt.Errorf("re-read uploaded object: %w", err)
+	}
+	records, err := session.DecodeContextArchive(data)
+	if err != nil {
+		return fmt.Errorf("decode uploaded object: %w", err)
+	}
+	if len(records) != wantCount {
+		return fmt.Errorf("uploaded object %q has %d context records, want %d", key, len(records), wantCount)
+	}
 	return nil
 }
 

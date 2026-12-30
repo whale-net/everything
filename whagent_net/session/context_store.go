@@ -1,12 +1,9 @@
 package session
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -229,7 +226,24 @@ func (s contextStore) GetRecordsByIDs(ctx context.Context, sessionID uuid.UUID, 
 		}
 	}
 	if len(missing) > 0 {
-		return nil, &ErrContextNotFound{MissingIDs: missing}
+		hydrated, err := s.hydrateContextArchive(ctx, sessionID, missing)
+		if err != nil {
+			return nil, fmt.Errorf("get context records: %w", err)
+		}
+		for _, rec := range hydrated {
+			if _, ok := byID[rec.ID]; !ok {
+				byID[rec.ID] = rec
+			}
+		}
+		missing = missing[:0]
+		for _, id := range unique {
+			if _, ok := byID[id]; !ok {
+				missing = append(missing, id)
+			}
+		}
+		if len(missing) > 0 {
+			return nil, &ErrContextNotFound{MissingIDs: missing}
+		}
 	}
 
 	out := make([]ContextRecord, 0, len(unique))
@@ -253,6 +267,8 @@ func (s contextStore) ResolveHeadChain(ctx context.Context, sessionID, headID uu
 	var totalBytes int64
 	hops := 0
 	current := headID
+	var coldByID map[uuid.UUID]ContextRecord
+	coldLoaded := false
 
 	for {
 		if visited[current] {
@@ -266,10 +282,25 @@ func (s contextStore) ResolveHeadChain(ctx context.Context, sessionID, headID uu
 			WHERE session_id = $1 AND id = $2
 		`, sessionID, current))
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return nil, fmt.Errorf("resolve head chain: load %s: %w", current, err)
+			}
+			if !coldLoaded {
+				coldRecords, herr := s.hydrateContextArchive(ctx, sessionID, nil)
+				if herr != nil {
+					return nil, fmt.Errorf("resolve head chain: load %s: %w", current, herr)
+				}
+				coldByID = make(map[uuid.UUID]ContextRecord, len(coldRecords))
+				for _, cr := range coldRecords {
+					coldByID[cr.ID] = cr
+				}
+				coldLoaded = true
+			}
+			coldRec, ok := coldByID[current]
+			if !ok {
 				return nil, fmt.Errorf("%w: %s", ErrContextMissingLink, current)
 			}
-			return nil, fmt.Errorf("resolve head chain: load %s: %w", current, err)
+			rec = coldRec
 		}
 
 		chain = append(chain, rec)
@@ -295,13 +326,6 @@ func (s contextStore) ResolveHeadChain(ctx context.Context, sessionID, headID uu
 	return chain, nil
 }
 
-// contextArchiveObjectKey is the cold-tier object key for a session's context
-// records, kept separate from the transcript archive's
-// sessions/{session_id}.jsonl.gz (LB1).
-func contextArchiveObjectKey(sessionID uuid.UUID) string {
-	return fmt.Sprintf("sessions/%s/context.jsonl.gz", sessionID)
-}
-
 // ArchiveSessionRecords writes a session's context records to the cold tier as
 // gzipped JSON Lines (same record shape, verbatim payload bytes) and records
 // the index row in `context_archive`. Record rows stay hot; no trimming is
@@ -314,92 +338,35 @@ func (s contextStore) ArchiveSessionRecords(ctx context.Context, sessionID uuid.
 		return errors.New("archive context records: session_id is required")
 	}
 
-	rows, err := s.pool.Query(ctx, `
-		SELECT `+contextRecordColumns+`
-		FROM context_record
-		WHERE session_id = $1
-		ORDER BY created_at ASC, id ASC
-	`, sessionID)
+	store := contextArchiveStore{pool: s.pool}
+	records, err := store.ListHotRecords(ctx, sessionID)
 	if err != nil {
-		return fmt.Errorf("archive context records: list: %w", err)
-	}
-	defer rows.Close()
-
-	var records []ContextRecord
-	for rows.Next() {
-		rec, err := scanContextRecord(rows)
-		if err != nil {
-			return fmt.Errorf("archive context records: scan: %w", err)
-		}
-		records = append(records, rec)
-	}
-	if err := rows.Err(); err != nil {
 		return fmt.Errorf("archive context records: %w", err)
 	}
 	if len(records) == 0 {
 		return nil
 	}
 
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	enc := json.NewEncoder(gz)
-	for _, rec := range records {
-		if err := enc.Encode(newContextArchiveLine(rec)); err != nil {
-			return fmt.Errorf("archive context records: encode: %w", err)
-		}
-	}
-	if err := gz.Close(); err != nil {
-		return fmt.Errorf("archive context records: gzip close: %w", err)
+	body, err := EncodeContextArchive(records)
+	if err != nil {
+		return fmt.Errorf("archive context records: %w", err)
 	}
 
-	key := contextArchiveObjectKey(sessionID)
-	bucket := s.s3.GetBucket()
-	if _, err := s.s3.Upload(ctx, key, buf.Bytes(), &s3.UploadOptions{ContentType: "application/gzip"}); err != nil {
+	key := ContextArchiveObjectKey(sessionID)
+	if _, err := s.s3.Upload(ctx, key, body, &s3.UploadOptions{ContentType: "application/gzip"}); err != nil {
 		return fmt.Errorf("archive context records: upload %s: %w", key, err)
 	}
 
-	_, err = s.pool.Exec(ctx, `
-		INSERT INTO context_archive (
-			session_id, s3_bucket, s3_key, record_count, min_id, max_id, archived_at, hot_trimmed_at
-		) VALUES ($1, $2, $3, $4, $5, $6, NOW(), NULL)
-		ON CONFLICT (session_id) DO UPDATE SET
-			s3_bucket = EXCLUDED.s3_bucket,
-			s3_key = EXCLUDED.s3_key,
-			record_count = EXCLUDED.record_count,
-			min_id = EXCLUDED.min_id,
-			max_id = EXCLUDED.max_id,
-			archived_at = EXCLUDED.archived_at
-	`, sessionID, bucket, key, int64(len(records)), records[0].ID, records[len(records)-1].ID)
-	if err != nil {
-		return fmt.Errorf("archive context records: insert index: %w", err)
+	idx := ContextArchiveIndex{
+		SessionID:   sessionID,
+		S3Bucket:    s.s3.GetBucket(),
+		S3Key:       key,
+		RecordCount: int64(len(records)),
+		MinID:       records[0].ID,
+		MaxID:       records[len(records)-1].ID,
+	}
+	if err := store.Put(ctx, idx); err != nil {
+		return fmt.Errorf("archive context records: %w", err)
 	}
 	return nil
-}
-
-// contextArchiveLine is the JSON shape stored per line in the cold object;
-// payload bytes are base64-encoded by encoding/json and round-trip verbatim.
-type contextArchiveLine struct {
-	ID             uuid.UUID   `json:"id"`
-	SessionID      uuid.UUID   `json:"session_id"`
-	Kind           string      `json:"kind"`
-	ParentHeadID   *uuid.UUID  `json:"parent_head_id,omitempty"`
-	ExplicitRefIDs []uuid.UUID `json:"explicit_ref_ids,omitempty"`
-	Payload        []byte      `json:"payload"`
-	ByteSize       int64       `json:"byte_size"`
-	SHA256         string      `json:"sha256"`
-	CreatedAt      time.Time   `json:"created_at"`
-}
-
-func newContextArchiveLine(rec ContextRecord) contextArchiveLine {
-	return contextArchiveLine{
-		ID:             rec.ID,
-		SessionID:      rec.SessionID,
-		Kind:           rec.Kind,
-		ParentHeadID:   rec.ParentHeadID,
-		ExplicitRefIDs: rec.ExplicitRefIDs,
-		Payload:        rec.Payload,
-		ByteSize:       rec.ByteSize,
-		SHA256:         rec.SHA256,
-		CreatedAt:      rec.CreatedAt,
-	}
 }

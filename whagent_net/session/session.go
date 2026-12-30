@@ -100,3 +100,8 @@ func (s *Store) Artifacts() ArtifactStore { return artifactStore{pool: s.pool, s
 // immutable session-scoped context records backed by `context_record` and
 // the separate `context_archive` cold-tier index.
 func (s *Store) Context() ContextStore { return contextStore{pool: s.pool, s3: s.s3} }
+
+// ContextArchive returns the ContextArchiveStore implementation
+// (context_archive.go) for the `context_archive` cold-tier index and the
+// hot-tier context_record trim operations the archive writer needs.
+func (s *Store) ContextArchive() ContextArchiveStore { return contextArchiveStore{pool: s.pool} }
