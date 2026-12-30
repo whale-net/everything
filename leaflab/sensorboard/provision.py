@@ -273,12 +273,16 @@ def apply_changes(existing: bytes, changes: dict) -> bytes:
     return build_nvs(namespaces, records)
 
 
+def _esptool_cmd(esptool: str) -> list[str]:
+    return [sys.executable, esptool] if esptool.endswith(".py") else [esptool]
+
+
 def _read_nvs(esptool: str, port: str) -> bytes:
     with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as f:
         path = f.name
     try:
-        subprocess.check_call([
-            sys.executable, esptool, "--port", port, "--chip", "esp32",
+        subprocess.check_call(_esptool_cmd(esptool) + [
+            "--port", port, "--chip", "esp32",
             "--baud", "921600", "--before", "default-reset", "--after", "no-reset",
             "read-flash", "0x9000", hex(_PARTITION_SIZE), path])
         with open(path, "rb") as f:
@@ -315,8 +319,7 @@ def changes_from_args(args, parser) -> dict:
 # ── Flash helper ─────────────────────────────────────────────────────────────
 
 def flash_nvs(esptool: str, port: str, nvs_bin: str) -> None:
-    cmd = [
-        sys.executable, esptool,
+    cmd = _esptool_cmd(esptool) + [
         "--port", port,
         "--chip", "esp32",
         "--baud", "921600",
