@@ -194,8 +194,8 @@ func TestCredentialScope_EveryWriteRPC(t *testing.T) {
 		}
 	})
 
-	// Board actions that only authorize so far: the owner gets past the board
-	// check and nothing changes.
+	// Board actions that change nothing yet: the owner gets past the board check
+	// to the refusal of these empty requests.
 	pendingBoardWrites := []struct {
 		method string
 		call   func(context.Context) (any, error)
@@ -213,7 +213,7 @@ func TestCredentialScope_EveryWriteRPC(t *testing.T) {
 			assertRefused(t, stranger, w.method, "does not own this board", w.call)
 			assertRefused(t, admin, w.method, "does not own this board", w.call)
 			before := credentialScopeSnapshot(t, pool)
-			assert.Equal(t, codes.Unimplemented, status.Code(invoke(owner, w.method, w.call)))
+			assert.Equal(t, codes.InvalidArgument, status.Code(invoke(owner, w.method, w.call)))
 			assert.Equal(t, before, credentialScopeSnapshot(t, pool))
 		})
 	}

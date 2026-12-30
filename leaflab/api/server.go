@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"math"
 	"regexp"
 	"slices"
 	"sort"
@@ -436,7 +435,7 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 		return nil, status.Errorf(codes.NotFound, "device %q not registered", req.DeviceId)
 	}
 
-	if _, err := s.authorizeBoardWrite(ctx, boardID); err != nil {
+	if err := s.authorizeSensorChange(ctx, boardID); err != nil {
 		return nil, err
 	}
 
@@ -451,36 +450,12 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 	if err != nil {
 		return nil, err
 	}
-	consent := configcompose.ConflictsNeedingConsent(input, configcompose.Submission{
-		Plan: func(in configcompose.ComposeInput) []configcompose.DesiredChange {
-			return configcompose.PlanChanges(in, req.Sensors)
-		},
-		Push:      req.Sensors,
-		Consented: req.RetireSensorIds,
-		Sends:     true,
-	})
+	consent, err := ValidateSensorChange(input, pushSubmission(req))
+	if err != nil {
+		return nil, err
+	}
 	changes := consent.Changes
 	composedSensors := configcompose.Compose(consent.Input)
-	// A clash with a sensor that holds its name or hardware cannot be consented away.
-	for _, id := range configcompose.Uncarried(consent.Input) {
-		for _, c := range changes {
-			if c.ChangeID == id {
-				return nil, status.Errorf(codes.FailedPrecondition,
-					"%s change clashes with another sensor's name or hardware", c.Field)
-			}
-		}
-	}
-	if consent.InUse != "" {
-		return nil, status.Errorf(codes.FailedPrecondition,
-			"change clashes with the %s of a sensor that is in use", consent.InUse)
-	}
-	if consent.Full {
-		return nil, status.Errorf(codes.FailedPrecondition,
-			"board takes at most %d sensors and none can be retired", configcompose.MaxBoardSensors)
-	}
-	if consent.Missing() {
-		return nil, retireConsentError(consent.Retire)
-	}
 
 	// Build the proto with a placeholder version; we need configJSON for the
 	// atomic insert that returns the real version, so marshal without version first.
@@ -1310,7 +1285,7 @@ func (s *LeafLabAPIServer) RenameSensor(ctx context.Context, req *pb.RenameSenso
 		return nil, status.Errorf(codes.NotFound, "sensor %d not found", req.SensorId)
 	}
 
-	if _, err := s.authorizeBoardWrite(ctx, boardID); err != nil {
+	if err := s.authorizeSensorChange(ctx, boardID); err != nil {
 		return nil, err
 	}
 
@@ -1322,17 +1297,9 @@ func (s *LeafLabAPIServer) RenameSensor(ctx context.Context, req *pb.RenameSenso
 	if err != nil {
 		return nil, err
 	}
-	consent := configcompose.ConflictsNeedingConsent(input, configcompose.Submission{
-		Plan: func(configcompose.ComposeInput) []configcompose.DesiredChange {
-			return []configcompose.DesiredChange{{
-				ChangeID: math.MaxInt64, SensorID: &req.SensorId, Field: configcompose.FieldName,
-				Value: &configpb.SensorConfig{Name: req.Name},
-			}}
-		},
-		Consented: req.RetireSensorIds,
-	})
-	if consent.Missing() {
-		return nil, retireConsentError(consent.Retire)
+	consent, err := ValidateSensorChange(input, renameSubmission(req))
+	if err != nil {
+		return nil, err
 	}
 
 	if err := s.repo.RenameSensor(ctx, req.SensorId, req.Name, consent.RetireIDs()); err != nil {

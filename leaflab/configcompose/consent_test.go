@@ -89,3 +89,26 @@ func TestConsent_AddAtAQuietPosition(t *testing.T) {
 	assert.Len(t, Compose(res.Input), 1)
 	assert.Equal(t, "replacement", Compose(res.Input)[0].GetName())
 }
+
+// A full chip pool is freed only by retiring every sensor of one quiet chip.
+func TestConsent_FullChipPoolRetiresAWholeQuietChip(t *testing.T) {
+	in := ComposeInput{Holds: map[int64]HoldState{}}
+	now := time.Now()
+	for i := 1; i <= MaxChipsPerType; i++ {
+		for j, typ := range []firmwarepb.SensorType{
+			firmwarepb.SensorType_SENSOR_TYPE_TEMPERATURE, firmwarepb.SensorType_SENSOR_TYPE_HUMIDITY,
+		} {
+			id := int64(10*i + j)
+			in.Inventory = append(in.Inventory, InventorySensor{
+				SensorID: id, Name: fmt.Sprintf("s%d", id), I2CAddress: uint32(i),
+				SensorType: typ, ChipType: configpb.ChipType_CHIP_TYPE_SHT3X,
+			})
+			if i != 3 {
+				in.Holds[id] = HoldState{LastReadingAt: &now, BoardLastHeardAt: now}
+			}
+		}
+	}
+	res := push(in, nil, &configpb.SensorConfig{I2CAddress: 100, Name: "new", ChipType: configpb.ChipType_CHIP_TYPE_SHT3X})
+	assert.True(t, res.Missing())
+	assert.ElementsMatch(t, []int64{30, 31}, res.RetireIDs())
+}
