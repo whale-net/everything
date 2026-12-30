@@ -232,6 +232,7 @@ type artifactRepo struct{ ex dbtx }
 const artifactSelectBase = `
 	SELECT a.artifact_id, a.kind, a.app_id, a.chart_id, a.repository, a.version, a.digest, a.build_id, a.published_at,
 	       a.state, a.provenance, a.version_source, a.state_changed_at, a.fail_reason,
+	       a.archived_at, a.archive_fail_reason,
 	       a.manifest_id, COALESCE(app_release_fallback.deploy_unit, app.deploy_unit), chart.deploy_unit
 	FROM artifact a
 	LEFT JOIN v_current_app app ON a.app_id = app.app_id
@@ -252,10 +253,11 @@ func scanArtifact(row pgx.Row) (repository.Artifact, error) {
 	var a repository.Artifact
 	var kind, state, provenance, versionSource string
 	var appID, chartID, digest, buildID, manifestID, appDeployUnit, chartDeployUnit *string
-	var publishedAt *time.Time
+	var publishedAt, archivedAt *time.Time
 	if err := row.Scan(
 		&a.ArtifactID, &kind, &appID, &chartID, &a.Repository, &a.Version, &digest, &buildID, &publishedAt,
 		&state, &provenance, &versionSource, &a.StateChangedAt, &a.FailReason,
+		&archivedAt, &a.ArchiveFailReason,
 		&manifestID, &appDeployUnit, &chartDeployUnit,
 	); err != nil {
 		return repository.Artifact{}, err
@@ -278,6 +280,9 @@ func scanArtifact(row pgx.Row) (repository.Artifact, error) {
 	}
 	if publishedAt != nil {
 		a.PublishedAt = *publishedAt
+	}
+	if archivedAt != nil {
+		a.ArchivedAt = archivedAt
 	}
 	if manifestID != nil {
 		a.ManifestID = *manifestID
@@ -322,7 +327,7 @@ func (r *artifactRepo) RecordArtifact(ctx context.Context, a repository.Artifact
 	// to step 2, which resolves it against the request's own (owner,
 	// kind, version) row instead.
 	row := r.ex.QueryRow(ctx, artifactSelectBase+`
-		WHERE a.digest = $1 AND a.owner_id = $2 AND a.kind = $3 AND a.version = $4`,
+		WHERE a.digest = $1 AND a.owner_id = $2 AND a.kind = $3 AND a.version = $4 AND a.state = 'published'`,
 		a.Digest, ownerIDOf(a), string(a.Kind), a.Version)
 	if existing, err := scanArtifact(row); err == nil {
 		if existing.Kind == repository.ArtifactKindChart {
@@ -360,6 +365,13 @@ func (r *artifactRepo) RecordArtifact(ctx context.Context, a repository.Artifact
 		// (owner, kind, version). A real conflict, not a retry.
 		return nil, false, fmt.Errorf("%w: artifact %s %s already published with digest %s",
 			repository.ErrAlreadyExists, r.ownerFullName(ctx, existing), a.Version, existing.Digest)
+	case repository.ArtifactStateArchived:
+		if existing.Digest == a.Digest {
+			return nil, false, fmt.Errorf("%w: artifact %s %s is archived",
+				repository.ErrArtifactArchived, r.ownerFullName(ctx, existing), a.Version)
+		}
+		return nil, false, fmt.Errorf("%w: artifact %s %s is archived with digest %s",
+			repository.ErrArtifactArchivedConflict, r.ownerFullName(ctx, existing), a.Version, existing.Digest)
 	default: // allocated, failed
 		return nil, false, fmt.Errorf("%w: artifact %s %s is %q -- BeginPublish must transition it to \"publishing\" before RecordArtifact can complete it",
 			repository.ErrFailedPrecondition, r.ownerFullName(ctx, existing), a.Version, existing.State)
@@ -671,7 +683,7 @@ func (r *artifactRepo) AdoptArtifact(ctx context.Context, a repository.Artifact,
 	// 1. Idempotent replay: an existing PUBLISHED row with this EXACT digest
 	// AND the SAME (owner, kind, version) identity as the request.
 	row := r.ex.QueryRow(ctx, artifactSelectBase+`
-		WHERE a.digest = $1 AND a.owner_id = $2 AND a.kind = $3 AND a.version = $4`,
+		WHERE a.digest = $1 AND a.owner_id = $2 AND a.kind = $3 AND a.version = $4 AND a.state = 'published'`,
 		a.Digest, ownerIDOf(a), string(a.Kind), a.Version)
 	if existing, err := scanArtifact(row); err == nil {
 		if existing.Kind == repository.ArtifactKindChart {
@@ -712,6 +724,9 @@ func (r *artifactRepo) AdoptArtifact(ctx context.Context, a repository.Artifact,
 		// must not silently overwrite a different recorded digest.
 		return nil, false, fmt.Errorf("%w: artifact %s %s already published with digest %s",
 			repository.ErrAlreadyExists, r.ownerFullName(ctx, existing), a.Version, existing.Digest)
+	case repository.ArtifactStateArchived:
+		return nil, false, fmt.Errorf("%w: artifact %s %s is archived",
+			repository.ErrArtifactArchived, r.ownerFullName(ctx, existing), a.Version)
 	default: // allocated
 		return nil, false, fmt.Errorf("%w: artifact %s %s is %q -- AdoptArtifact only applies when there is no row, or the row is \"failed\" or \"publishing\"; a live allocation must be let run its course (or explicitly failed via FailPublish) before it can be adopted",
 			repository.ErrFailedPrecondition, r.ownerFullName(ctx, existing), a.Version, existing.State)
@@ -876,6 +891,10 @@ func (r *artifactRepo) BeginPublish(ctx context.Context, kind repository.Artifac
 	// this branch correctly unchanged: state_changed_at/build_id refresh
 	// and fail_reason clears (already empty) whether the row was
 	// allocated, failed, or already publishing.
+	if existing.State == repository.ArtifactStateArchived {
+		return nil, fmt.Errorf("%w: artifact %s %s is archived -- BeginPublish cannot start from here",
+			repository.ErrArtifactArchived, r.ownerFullName(ctx, existing), version)
+	}
 	if existing.State != repository.ArtifactStateAllocated &&
 		existing.State != repository.ArtifactStateFailed &&
 		existing.State != repository.ArtifactStatePublishing {
@@ -902,6 +921,10 @@ func (r *artifactRepo) FailPublish(ctx context.Context, kind repository.Artifact
 	}
 	if everr != nil {
 		return nil, everr
+	}
+	if existing.State == repository.ArtifactStateArchived {
+		return nil, fmt.Errorf("%w: artifact %s %s is archived -- FailPublish cannot start from here",
+			repository.ErrArtifactArchived, r.ownerFullName(ctx, existing), version)
 	}
 	if existing.State != repository.ArtifactStatePublishing {
 		return nil, fmt.Errorf("%w: artifact %s %s is %q, not \"publishing\" -- FailPublish cannot start from here",
