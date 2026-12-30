@@ -233,9 +233,12 @@ Consumers of this library (`bazel query 'rdeps(//..., //libs/go/rmq)'`; update t
 | `manmanv2/log-processor` lifecycle | session consumer create/delete errors (transient) | `PreserveOrder` | yes |
 | `manmanv2/log-processor` session logs (`logs.session.<id>`) | never fails | n/a | no (TTL, max length) |
 | `libs/go/htmxsse` (and so `manmanv2/ui`) | never fails | n/a | no |
+| `tools/app_registry/ui` via `htmxsse` | never fails | n/a | no |
+| `whagent_net/ui` via `htmxsse` | never fails | n/a | no |
+| `whagent_net/api` events (`#`, `StreamEvents` broadcaster) | never fails (undecodable is logged and dropped) | n/a | no |
 | `manmanv2/examples/external-subscriber` | never fails | n/a | yes |
 
-`leaflab/api` and the `manmanv2/host` status publishers only publish.
+`leaflab/api`, the `manmanv2/host` status publishers, `whagent_net/worker` (via `whagent_net/events`), `tools/app_registry/server` and `tools/app_registry/worker` (via `tools/app_registry/events`), and the `verify_multi_replica_sse` script only publish.
 
 ### Automatic Reconnection
 
