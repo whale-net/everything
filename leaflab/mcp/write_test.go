@@ -180,26 +180,6 @@ func TestToolRegistry_OnlyConfigurationWrites(t *testing.T) {
 	}
 }
 
-func TestConfigurationRPCs(t *testing.T) {
-	var got []string
-	for rpc, allowed := range ConfigurationRPCs {
-		assert.True(t, allowed, rpc)
-		assert.True(t, apitoken.CredentialWrites[rpc], "%s is not callable by a credential", rpc)
-		assert.NotContains(t, apitoken.CredentialDenied, rpc)
-		got = append(got, rpc)
-	}
-
-	var want []string
-	for _, name := range []string{
-		"PushDeviceConfig", "RenameBoard", "SetBoardRegion", "RenameSensor", "PlaceSensor",
-		"CreateRegion", "RenameRegion", "ReparentRegion",
-		"AddSensorChip", "RewireChip", "CreateEnrolmentCode", "CreateRepairCode",
-	} {
-		want = append(want, apiMethodPrefix+name)
-	}
-	assert.ElementsMatch(t, want, got)
-}
-
 func TestAddWriteTool_PanicsOutsideConfiguration(t *testing.T) {
 	cases := map[string][]string{
 		"no RPC":                      nil,

@@ -74,7 +74,7 @@ Register every tool that changes anything with `AddWriteTool` (`write.go`), neve
 - With it, the handler's `leaflab-api` calls carry the agent's own credential instead of the grant token, so the API checks its change access and its owner's rights. Reads keep the grant token.
 - Only board, sensor and location configuration RPCs (`ConfigurationRPCs`) can be registered; anything else, including firmware, owner and credential actions, panics at startup.
 
-Each write tool makes one `leaflab-api` call, so effects, refusals and reasons are the API's. A refusal for retiring sensors lists the ids to resubmit in `retire_sensor_ids`.
+Each write tool makes one `leaflab-api` call, so effects, refusals and reasons are the API's. A refusal for retiring sensors lists the ids to resubmit in `retire_sensor_ids`. `parity_test.go` fails if these tools and `apitoken.CredentialWrites` (less the firmware `RequestDevUpload` and `QueueDevOffer`) differ.
 
 | Tool | RPC |
 | --- | --- |
