@@ -537,6 +537,12 @@ query, not a separately-mutated counter — so a client reading usage never
 sees a figure that could diverge from what cap evaluation itself used to
 decide `capped`.
 
+Each `turn_usage` row also records `web_search_requests`, summed over the
+turn's model calls, and `web_search_count_incomplete`, set when a call made
+with search on reported no count; `GetSessionUsage` returns the sum and the
+OR. A turn that ends capped, failed or stopped without a final response
+writes no row, so its searches and cost appear in neither figure.
+
 `GetUsageReport` (`UsageStore.UsageReport`, `session/usage_report.go`) is the
 cross-session cost read: one SQL statement aggregating `turn_usage` by UTC
 calendar period (day/ISO week/month/all-time), agent and model in any
@@ -992,7 +998,9 @@ definition (full replacement, no field mask) and calls
 `FOR UPDATE`, sets its `valid_to` and inserts the new row with the same
 timestamp as `valid_from`. A concurrent supersede hits the partial unique
 index or finds the row closed and maps to `ABORTED`; an unknown agent is
-`NOT_FOUND`. Running sessions keep their pinned definition id.
+`NOT_FOUND`. Running sessions keep their pinned definition id. Omitted
+`web_search` / `web_search_max_searches` reset to off / 1; a set limit
+outside 1..5 is `INVALID_ARGUMENT`.
 
 `SessionService.ListModelDefinitions` returns every `model_definition` row
 ordered by model then id, open to any authenticated caller; it feeds the

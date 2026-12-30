@@ -64,6 +64,31 @@ func TestUsageStore_Summary_NoRows_ReturnsZero(t *testing.T) {
 	assert.Equal(t, 0, summary.TurnsUsed)
 	assert.Equal(t, 0.0, summary.CostUSD)
 	assert.False(t, summary.CostEstimated)
+	assert.Zero(t, summary.WebSearchRequests)
+	assert.False(t, summary.WebSearchCountIncomplete)
+}
+
+// Search counts sum across turns, and one incomplete turn marks the session.
+func TestUsageStore_Summary_WebSearchCount_SumsAndAnyIncomplete(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newStore(t)
+	sess := createTestSession(t, ctx, s)
+	assignNewAgent(t, ctx, s, sess, "usage-agent")
+
+	turns := []session.TurnUsage{
+		{Turn: 1, WebSearchRequests: 2},
+		{Turn: 2, WebSearchRequests: 1, WebSearchCountIncomplete: true},
+		{Turn: 3, WebSearchRequests: 4},
+	}
+	for _, u := range turns {
+		u.SessionID, u.Model = sess.SessionID, "test-model"
+		require.NoError(t, s.Usage().RecordTurn(ctx, u))
+	}
+
+	summary, err := s.Usage().Summary(ctx, sess.SessionID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(7), summary.WebSearchRequests)
+	assert.True(t, summary.WebSearchCountIncomplete)
 }
 
 // TestUsageStore_Summary_MixedRows_TrueCountExactCostAnyEstimated proves

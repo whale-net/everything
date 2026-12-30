@@ -50,7 +50,10 @@ capability, the resource server authorizes the user.
 5. **Add the agent definition** (`config/agents.yaml`, then a new
    `agent_definition` row — see `README.md` "Agent definition config"):
    `tool_set.server_url` must equal the `aud` from step 1 verbatim,
-   trailing slash included.
+   trailing slash included. Later changes go through `UpdateAgent`, which
+   replaces the whole definition: a caller that omits `web_search` or
+   `web_search_max_searches` resets them to off and 1, so read the current
+   definition with `GetAgent` and send back every field.
 6. **Create the agent's realm role** (`whagent-<agent_id>`) and grant it to
    the human group that may launch it from whagent-net directly, and to
    each delegating client that should offer it (below).
@@ -67,6 +70,15 @@ capability, the resource server authorizes the user.
 4. **Always send `on_behalf_of`** with the end user's linked Keycloak
    `(iss, sub)`. If the user has no link, prompt them to link and start
    nothing; never fall back to a session that runs as the client itself.
+
+## Session usage
+
+`GetSessionUsage` returns `web_search_requests`, the searches reported across
+the session's committed turns, beside turns and cost. When
+`web_search_count_incomplete` is true, a searching call reported no count:
+treat the number as a lower bound (unknown when zero), not a total. Turns
+that end capped, failed or stopped without a final response are excluded
+from usage, including their searches and cost.
 
 ## Pinned context
 
@@ -94,6 +106,22 @@ caller give a session its own system-level text, seen on every turn.
   duplicate session carrying the same context.
 - **Via MCP:** the text stays in the calling parent's own transcript as a
   tool argument.
+
+## Response sources
+
+A response that used web search carries the pages it drew on in its
+`assistant_message` / `assistant_message:<n>` event payload, as returned
+verbatim by `ReadTranscript`, `StreamEvents` and MCP `read_transcript`:
+
+```json
+{"role": "assistant", "content": "...", "sources": [{"url": "https://...", "title": "..."}]}
+```
+
+- `sources` is absent when there are none; `title` may be empty.
+- `content` may be empty on a tool-loop response that only called tools and
+  still carry `sources`.
+- Both fields are untrusted web content: escape them for your surface and
+  link only `http`/`https` URLs.
 
 ## Worked examples
 

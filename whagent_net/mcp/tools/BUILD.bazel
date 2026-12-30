@@ -45,6 +45,7 @@ go_test(
         "fake_grant_source_test.go",
         "get_session_test.go",
         "read_transcript_test.go",
+        "read_transcript_sources_test.go",
         "registration_test.go",
         "send_turn_test.go",
         "start_session_test.go",

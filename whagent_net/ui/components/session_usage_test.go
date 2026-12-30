@@ -2,6 +2,7 @@ package components
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -132,6 +133,32 @@ func TestSessionUsage_CappedSessionNamesTrippedCap(t *testing.T) {
 			}
 			if gotCostLabel != tc.wantCost {
 				t.Errorf("cost-tripped label: got %v, want %v, body %q", gotCostLabel, tc.wantCost, body)
+			}
+		})
+	}
+}
+
+// The search count always renders, and an incomplete one is never bare.
+func TestSessionUsage_WebSearchCount(t *testing.T) {
+	const value = `<div class="stat-value text-lg">%s</div>`
+	for _, tc := range []struct {
+		name       string
+		requests   int64
+		incomplete bool
+		want       string
+	}{
+		{name: "zero", want: "0"},
+		{name: "complete", requests: 7, want: "7"},
+		{name: "incomplete", requests: 7, incomplete: true, want: "At least 7"},
+		{name: "incomplete with none reported", incomplete: true, want: "Unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := renderSessionUsage(t, SessionView{}, UsageView{WebSearchRequests: tc.requests, WebSearchCountIncomplete: tc.incomplete})
+			if !strings.Contains(body, "Web searches") || !strings.Contains(body, fmt.Sprintf(value, tc.want)) {
+				t.Errorf("want search count %q, got %q", tc.want, body)
+			}
+			if got := strings.Contains(body, "Count is incomplete"); got != tc.incomplete {
+				t.Errorf("incomplete note shown = %v, want %v", got, tc.incomplete)
 			}
 		})
 	}

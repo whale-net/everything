@@ -8,7 +8,6 @@ import (
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	"github.com/whale-net/everything/leaflab/configcompose"
 	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 )
 
 // correctiveConfigExchange is the AMQP exchange the corrective push is
@@ -146,9 +145,9 @@ func (h *MessageHandler) publishCorrectiveConfig(ctx context.Context, deviceID s
 }
 
 func (h *MessageHandler) publishConfig(ctx context.Context, deviceID string, cfg *configpb.DeviceConfig) error {
-	wire, err := proto.Marshal(cfg)
+	wire, err := configcompose.EncodeForBoard(cfg)
 	if err != nil {
-		return fmt.Errorf("marshal config wire payload for %s: %w", deviceID, err)
+		return fmt.Errorf("encode config for %s: %w", deviceID, err)
 	}
 	routingKey := fmt.Sprintf("leaflab.%s.config", strings.ReplaceAll(deviceID, "/", "."))
 	if err := h.publisher.Publish(ctx, correctiveConfigExchange, routingKey, wire); err != nil {

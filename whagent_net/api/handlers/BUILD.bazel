@@ -49,6 +49,7 @@ go_test(
         "control_test.go",
         "expired_state_test.go",
         "stream_sequencer_test.go",
+        "transcript_sources_test.go",
         "usage_test.go",
     ],
     embed = [":handlers"],

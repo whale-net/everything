@@ -8,6 +8,7 @@ import (
 	"context"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
@@ -124,4 +125,19 @@ func TestOwnerPush_RetiredSensorIsLeftOut(t *testing.T) {
 	require.NoError(t, tx.Commit(ctx))
 
 	assert.Equal(t, map[string]uint32{"a": 0x23}, b.push())
+}
+
+// A board may hold a counted-up version from records LeafLab no longer has.
+func TestOwnerPush_FirstVersionIsAboveAnyCountedOne(t *testing.T) {
+	b := newOwnerPushBoard(t)
+	b.sensor("canopy", 0x40)
+	before := uint64(time.Now().Add(-time.Minute).UnixMilli())
+
+	first, err := b.srv.PushDeviceConfig(b.ctx, &pb.PushDeviceConfigRequest{DeviceId: ownerPushDevice})
+	require.NoError(t, err)
+	second, err := b.srv.PushDeviceConfig(b.ctx, &pb.PushDeviceConfigRequest{DeviceId: ownerPushDevice})
+	require.NoError(t, err)
+
+	assert.Greater(t, first.Version, before)
+	assert.Greater(t, second.Version, first.Version)
 }

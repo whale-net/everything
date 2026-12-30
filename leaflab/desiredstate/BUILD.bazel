@@ -2,7 +2,10 @@ load("@rules_go//go:def.bzl", "go_library")
 
 go_library(
     name = "desiredstate",
-    srcs = ["desiredstate.go"],
+    srcs = [
+        "desiredstate.go",
+        "version.go",
+    ],
     importpath = "github.com/whale-net/everything/leaflab/desiredstate",
     visibility = ["//leaflab:__subpackages__"],
     deps = [
