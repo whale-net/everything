@@ -284,8 +284,8 @@ go_test(
     ],
 )
 
-# Split out from api_integration_test so large export load tests run in
-# parallel with the rest of the leaflab/api integration suite.
+# Split out from api_integration_test; tagged exclusive so p95 latency
+# assertions are not skewed by concurrent TimescaleDB containers.
 go_test(
     # keep
     name = "export_perf_integration_test",
@@ -298,6 +298,7 @@ go_test(
     embed = [":api_lib"],
     gotags = ["integration"],
     tags = [
+        "exclusive",
         "external",
         "integration",
         "manual",
@@ -322,8 +323,8 @@ go_test(
     ],
 )
 
-# Split out from api_integration_test so query and dashboard perf tests run in
-# parallel with the rest of the leaflab/api integration suite.
+# Split out from api_integration_test; tagged exclusive so p95 latency
+# assertions are not skewed by concurrent TimescaleDB containers.
 go_test(
     # keep
     name = "query_integration_test",
@@ -339,6 +340,7 @@ go_test(
     embed = [":api_lib"],
     gotags = ["integration"],
     tags = [
+        "exclusive",
         "external",
         "integration",
         "manual",
