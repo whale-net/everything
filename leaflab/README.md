@@ -13,7 +13,7 @@ LeafLab devices read sensors (light, temperature, soil moisture, etc.), publish 
 | `sensorboard/` | ESP32 firmware that reads sensors via I2C and publishes via MQTT |
 | `processor/` | Go service that consumes MQTT messages from RabbitMQ and writes to the database |
 | `migrate/` | Database migration runner (TimescaleDB) |
-| `mcp/` | Stateless read-only MCP server (`leaflab-mcp`) for agent queries over HTTPS — see [`mcp/README.md`](mcp/README.md) |
+| `mcp/` | Stateless MCP server (`leaflab-mcp`) for agent queries and board configuration over HTTPS — see [`mcp/README.md`](mcp/README.md) |
 
 ---
 

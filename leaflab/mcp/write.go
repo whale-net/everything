@@ -25,6 +25,11 @@ var ConfigurationRPCs = map[string]bool{
 	apiMethodPrefix + "CreateRegion":     true,
 	apiMethodPrefix + "RenameRegion":     true,
 	apiMethodPrefix + "ReparentRegion":   true,
+
+	apiMethodPrefix + "AddSensorChip":       true,
+	apiMethodPrefix + "RewireChip":          true,
+	apiMethodPrefix + "CreateEnrolmentCode": true,
+	apiMethodPrefix + "CreateRepairCode":    true,
 }
 
 // writeRPCsMetaKey is the tool metadata key listing a write tool's RPCs.

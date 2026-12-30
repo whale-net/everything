@@ -130,7 +130,7 @@ func TestReadOnlyTracing_SpansAndCredentialRedaction(t *testing.T) {
 		assert.True(t, errRes.IsError, "expected backend error to surface as tool error")
 	}
 
-	_, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "push_device_config", Arguments: map[string]any{}})
+	_, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "reassign_board_owner", Arguments: map[string]any{}})
 	require.Error(t, err)
 
 	spans := exporter.GetSpans()
@@ -191,9 +191,9 @@ func TestReadOnlyTracing_SpansAndCredentialRedaction(t *testing.T) {
 			foundFindSensors = true
 			assert.Equal(t, "find_sensors", attrs["mcp.tool"])
 			assert.Equal(t, callerSub, attrs["mcp.caller"])
-		case "mcp.tool/push_device_config":
+		case "mcp.tool/reassign_board_owner":
 			foundRefusedToolSpan = true
-			assert.Equal(t, "push_device_config", attrs["mcp.tool"])
+			assert.Equal(t, "reassign_board_owner", attrs["mcp.tool"])
 			assert.Equal(t, callerSub, attrs["mcp.caller"])
 			assert.Equal(t, codes.Error, sp.Status.Code)
 		}
@@ -203,5 +203,5 @@ func TestReadOnlyTracing_SpansAndCredentialRedaction(t *testing.T) {
 	assert.True(t, foundHTTP403, "expected HTTP 403 span for wrong-origin auth rejection")
 	assert.True(t, foundFindLocations, "expected span mcp.tool/find_locations")
 	assert.True(t, foundFindSensors, "expected span mcp.tool/find_sensors")
-	assert.True(t, foundRefusedToolSpan, "expected span mcp.tool/push_device_config")
+	assert.True(t, foundRefusedToolSpan, "expected span mcp.tool/reassign_board_owner")
 }

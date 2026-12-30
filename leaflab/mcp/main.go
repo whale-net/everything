@@ -1,4 +1,4 @@
-// Command leaflab-mcp is the stateless read-only MCP server for LeafLab.
+// Command leaflab-mcp is the stateless MCP server for LeafLab.
 package main
 
 import (
