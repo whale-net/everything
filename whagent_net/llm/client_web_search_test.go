@@ -110,3 +110,19 @@ func TestComplete_WebSearchRequests_NilWhenNotReportedZeroWhenZero(t *testing.T)
 		t.Errorf("WebSearchRequests = %v, want 0", got)
 	}
 }
+
+func TestComplete_WebSearch_ParsesWebSearchCitations(t *testing.T) {
+	resp := completeWith(t, `{"role":"assistant","content":"x","annotations":[
+		{"type":"web_search_citation","web_search_citation":{"url":"https://a.example","title":"A","cited_text":"c"}},
+		{"type":"url_citation","url_citation":{"url":"https://a.example","title":"A again","start_index":0,"end_index":1}},
+		{"type":"url_citation","url_citation":{"url":"https://b.example","title":"B","start_index":0,"end_index":1}},
+		{"type":"web_search_citation","web_search_citation":{"url":"https://b.example","title":"B again"}},
+		{"type":"web_search_citation","web_search_citation":{"url":"https://c.example","title":null}},
+		{"type":"web_search_citation","web_search_citation":{"url":"","title":"no url"}}]}`,
+		`{"prompt_tokens":1}`)
+
+	want := []Source{{URL: "https://a.example", Title: "A"}, {URL: "https://b.example", Title: "B"}, {URL: "https://c.example"}}
+	if !reflect.DeepEqual(resp.Message.Sources, want) {
+		t.Errorf("Sources = %#v, want %#v", resp.Message.Sources, want)
+	}
+}

@@ -375,20 +375,42 @@ func fromWireMessage(msg openai.ChatCompletionMessage) (Message, []ToolCall) {
 	}, toolCalls
 }
 
-// fromWireAnnotations collects the url_citation annotations as Sources,
-// keeping the first of each URL.
+// fromWireAnnotations collects the url_citation and web_search_citation
+// annotations as Sources, keeping the first of each URL.
 func fromWireAnnotations(annotations []openai.ChatCompletionMessageAnnotation) []Source {
 	var sources []Source
 	seen := make(map[string]bool, len(annotations))
 	for _, a := range annotations {
-		c := a.URLCitation
-		if string(a.Type) != "url_citation" || c.URL == "" || seen[c.URL] {
+		var src Source
+		switch string(a.Type) {
+		case "url_citation":
+			src = Source{URL: a.URLCitation.URL, Title: a.URLCitation.Title}
+		case "web_search_citation":
+			src = fromWireWebSearchCitation(a.RawJSON())
+		}
+		if src.URL == "" || seen[src.URL] {
 			continue
 		}
-		seen[c.URL] = true
-		sources = append(sources, Source{URL: c.URL, Title: c.Title})
+		seen[src.URL] = true
+		sources = append(sources, src)
 	}
 	return sources
+}
+
+// fromWireWebSearchCitation decodes an OpenRouter web_search_citation, which
+// openai-go has no typed field for. A null title decodes as empty; a
+// malformed annotation yields the zero Source.
+func fromWireWebSearchCitation(raw string) Source {
+	var a struct {
+		Citation struct {
+			URL   string `json:"url"`
+			Title string `json:"title"`
+		} `json:"web_search_citation"`
+	}
+	if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		return Source{}
+	}
+	return Source{URL: a.Citation.URL, Title: a.Citation.Title}
 }
 
 // fromWireUsage converts a provider response's id and usage block into a
