@@ -5,6 +5,7 @@ go_library(
     name = "processor_lib",
     srcs = [
         "cache.go",
+        "classify.go",
         "config.go",
         "convergence.go",
         "firmware_report.go",
@@ -22,6 +23,7 @@ go_library(
         "//libs/go/logging",
         "//libs/go/rmq",
         "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgconn",
         "@com_github_jackc_pgx_v5//pgxpool",
         "@org_golang_google_protobuf//proto",
         "@org_golang_google_protobuf//encoding/protojson",
