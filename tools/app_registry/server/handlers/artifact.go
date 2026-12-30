@@ -19,6 +19,7 @@ import (
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 	"github.com/whale-net/everything/tools/app_registry/server/auth"
 	"github.com/whale-net/everything/tools/app_registry/server/repository"
+	"go.temporal.io/sdk/client"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -79,6 +80,10 @@ type ArtifactServer struct {
 
 	// blobStore backs the blob upload RPCs; nil falls back to the release-tools S3 client.
 	blobStore BlobStore
+
+	// temporal queries live archive run state for FR-15 server-side run
+	// lockout and starts the parent archive execution workflow.
+	temporal client.Client
 }
 
 // ArtifactServerOption configures an optional ArtifactServer dependency --

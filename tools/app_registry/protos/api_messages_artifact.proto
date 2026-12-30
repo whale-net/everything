@@ -874,3 +874,13 @@ message GetArchivePlanSummaryRequest {}
 message GetArchivePlanSummaryResponse {
   ArchivePlanSummary summary = 1;
 }
+
+message ExecuteArchivePlanRequest {
+  string archive_plan_id = 1;
+  // Human-approved selection; empty means every candidate on the plan.
+  repeated string archive_candidate_ids = 2;
+}
+
+message ExecuteArchivePlanResponse {
+  string temporal_workflow_id = 1;
+}

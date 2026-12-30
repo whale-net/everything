@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "app.go",
         "archive.go",
+        "archive_execution.go",
         "artifact.go",
         "firmware.go",
         "blob.go",
@@ -33,6 +34,7 @@ go_library(
         "//tools/app_registry/server/auth",
         "//tools/app_registry/server/githubactions",
         "//tools/app_registry/server/repository",
+        "//tools/app_registry/worker/archive",
         "//tools/app_registry/worker/release",
         "//tools/app_registry/worker/writeback",
         "//tools/appmeta/proto:appmetapb",
