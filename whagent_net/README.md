@@ -241,6 +241,12 @@ scoping at all — it still runs with whatever `tool_set` is configured.
 `tool_loading_mode` defaults to `'bulk'`; set it to `'search'` to opt a
 definition into the search-based tool-discovery mode.
 
+`web_search` (migration 022) is an optional boolean, off by default, that lets
+a definition's answers draw on the web; `web_search_max_searches` bounds the
+searches (1 to 5, default 1). Neither needs a `tool_set`, so they combine with
+`tools: none`. Like every key here, they only take effect when a new
+`agent_id` is registered.
+
 `system_prompt` (migration 015) is an optional `TEXT` column for a
 system-role instruction, `NULL` by default. When set, `worker/activities.go`'s
 `CallModel` prepends it to the request as a `RoleSystem` message on every

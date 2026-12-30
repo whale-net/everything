@@ -48,8 +48,8 @@ Migration `040_mcp_bound_credential` adds `mcp_bound_credential` and
 `mcp_bound_auth_code` for tokens and sign-in codes that work for one URL only,
 through `//libs/go/auth`'s `BoundCredentialStore` and `BoundAuthCodeStore`. `mcp`
 verifies bound tokens at `/mcp` (see
-[`38-filtered-mcp-endpoint.md`](38-filtered-mcp-endpoint.md)). No krill binary
-issues one yet.
+[`38-filtered-mcp-endpoint.md`](38-filtered-mcp-endpoint.md)). `krill/ui` issues
+them from the Credentials page and from sign-in to a `/mcp` URL.
 
 - **Why not a column on `mcp_credential`:** a server without the binding check
   looks only at the token hash and `revoked_at`. During a rollout or after a
@@ -62,8 +62,8 @@ issues one yet.
   their rows: rolling back may end a bound token, never unbind it.
 
 Migration `mcp_sign_in` adds `mcp_sign_in` and `mcp_renewal_token` for
-sign-ins that renew their access tokens. No krill binary uses them yet. Access
-tokens stay in `mcp_bound_credential`, where a deployed `mcp` already honours
+sign-ins that renew their access tokens. `krill/ui` writes and renews them
+through `auth.SignInStore`. Access tokens stay in `mcp_bound_credential`, where a deployed `mcp` already honours
 expiry and revocation. A renewal token must never be written there or to
 `mcp_credential`, where it would work as a bearer token.
 
@@ -76,17 +76,17 @@ and revokes bound credentials on its credentials page (`krill/ui/README.md`).
 `krill/ui/auth.go` sets `auth.ProviderConfig.Binding` (`mcpURLBinding`). The
 requested `resource` decides the token:
 
-- **Empty, the base address, or an original mount** (`/mcp/spec` etc.): an
-  unbound credential in `mcp_credential`, as before.
+- **Empty, the base address, or an original mount** (`/mcp/spec` etc.):
+  `invalid_target`, and nothing is issued. `RequireBound` closes the unbound
+  path, and the original mounts no longer exist.
 - **A valid `/mcp` URL** (`krill/mcpurl`): a token in `mcp_bound_credential`
   bound to the canonical URL, with the code in `mcp_bound_auth_code`. Its
   canonical form is the one `mcp` checks.
 - **Anything else, or an invalid filter:** `invalid_target`, and nothing is
   issued.
 
-The binding's stores open lazily, as the credentials page's stores do, so a
-`krill-ui` that starts before migration 040 keeps signing people in to the
-unbound URLs. While the tables are missing, a bound sign-in fails at `Save` or
+The binding's stores open lazily, as the credentials page's stores do. While
+the tables are missing, a bound sign-in fails at `Save` or
 `MintBound` with a server error, and the boot logs one WARNING. It never falls
 back to an unbound token. A bound sign-in issues an expiring access token and a
 renewal token; see "Sign-in renewal" below.
@@ -144,3 +144,14 @@ it is never accepted as a bearer token.
 and revocation. A `krill-ui` rolled back to before this change cannot renew,
 issues tokens without an expiry, and its Revoke ends one access token but not
 the sign-in. Revoke again after rolling forward.
+
+**Release order for `/mcp` refusing bound tokens with no expiry.** `mcp` sets
+`RequireExpiry`, so a URL-bound token with no `expires_at` gets 401. Roll out
+the UI first: every `krill-ui` replica must issue expiries before `mcp` refuses
+their absence.
+
+- **Rolling back the UI** to before this change: roll `mcp` back to before
+  this change first, or new sign-ins get 401. An older `mcp` accepts tokens
+  without an expiry again, but still refuses expired and revoked ones.
+- **Tokens issued before the expiry requirement** (no `expires_at`) stop
+  working at `/mcp`. Their holders sign in once more.

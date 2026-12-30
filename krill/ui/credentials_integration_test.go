@@ -269,8 +269,10 @@ func TestCredentials_RevokingABoundRowRefusesItsTokenAtOnce(t *testing.T) {
 	ctx := auth.WithPersona(t.Context(), "swarm_operator")
 	mine, cred, err := bound.MintBound(ctx, w.identity(t), itFilteredURL)
 	require.NoError(t, err)
+	itBoundRowLivesAnHour(t, pool, cred.ID.String())
 	theirs, foreign, err := bound.MintBound(ctx, "someone else", itMCPURL+"/mcp")
 	require.NoError(t, err)
+	itBoundRowLivesAnHour(t, pool, foreign.ID.String())
 
 	body := w.page(t)
 	assert.Contains(t, body, strings.ReplaceAll(itFilteredURL, "&", "&amp;"))
@@ -318,9 +320,16 @@ func TestCredentials_StartingBeforeTheMigration(t *testing.T) {
 	require.NoError(t, err)
 	_, cred, err := bound.MintBound(ctx, w.identity(t), itMCPURL+"/mcp")
 	require.NoError(t, err)
+	itBoundRowLivesAnHour(t, pool, cred.ID.String())
 
 	w.signIn(t, itFilteredURL)
 	assert.Contains(t, w.page(t), cred.ID.String(), "shown without a restart")
 	w.postForm(credentialRevokePath(cred.ID.String()), nil)
 	assert.NotContains(t, w.page(t), cred.ID.String())
+}
+
+// itBoundRowLivesAnHour gives a bound row an expiry; /mcp refuses bound rows with none.
+func itBoundRowLivesAnHour(t *testing.T, pool *pgxpool.Pool, id string) {
+	t.Helper()
+	itExec(t, pool, `UPDATE mcp_bound_credential SET expires_at = NOW() + interval '1 hour' WHERE id = $1`, id)
 }

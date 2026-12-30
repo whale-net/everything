@@ -91,7 +91,8 @@ func (app *App) liveCredentials(ctx context.Context, identity string, now time.T
 		})
 	}
 	for _, c := range bound {
-		if c.RevokedAt != nil || accessTokens[c.ID] || (c.ExpiresAt != nil && !c.ExpiresAt.After(now)) {
+		// Matches /mcp's RequireExpiry: a bound credential with no expiry does not work.
+		if c.RevokedAt != nil || accessTokens[c.ID] || c.ExpiresAt == nil || !c.ExpiresAt.After(now) {
 			continue
 		}
 		entries = append(entries, liveEntry{

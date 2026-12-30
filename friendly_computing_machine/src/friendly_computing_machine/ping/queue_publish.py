@@ -36,7 +36,17 @@ def _channel_member_ids(client, channel_id):
     return member_ids
 
 
-def publish_queue(client, team_id, channel_id, creator_user_id, duration, now, group_ids=(), title=None):
+def publish_queue(
+    client,
+    team_id,
+    channel_id,
+    creator_user_id,
+    duration,
+    now,
+    group_ids=(),
+    title=None,
+    capacity=None,
+):
     requested = tuple(dict.fromkeys(int(g) for g in group_ids or ()))
     if requested:
         live_ids = {g.id for g in list_live_ping_groups(team_id)}
@@ -50,6 +60,7 @@ def publish_queue(client, team_id, channel_id, creator_user_id, duration, now, g
         duration,
         now,
         title=title,
+        capacity=capacity,
     )
     tagged_ids = tag_groups(queue.id, requested, creator_user_id, now) if requested else []
     if tagged_ids:

@@ -68,6 +68,10 @@ type BoundStoreConfig struct {
 	// TableName is the unqualified name of the bound-credential table (see
 	// README.md's schema contract). Defaults to "mcp_bound_credential".
 	TableName string
+
+	// RequireExpiry makes Verify refuse a credential with no recorded expiry,
+	// as it refuses an expired one. Off by default.
+	RequireExpiry bool
 }
 
 // NewBoundCredentialStore constructs a Postgres-backed BoundCredentialStore.
@@ -84,6 +88,16 @@ func NewBoundCredentialStore(ctx context.Context, cfg BoundStoreConfig) (BoundCr
 	}
 
 	s := &pgxBoundCredentialStore{pool: cfg.Pool, table: cfg.TableName}
+	expiryFilter := "(expires_at IS NULL OR expires_at > NOW())"
+	if cfg.RequireExpiry {
+		expiryFilter = "expires_at > NOW()"
+	}
+	s.verifyQuery = fmt.Sprintf(`
+		UPDATE %s SET last_used_at = NOW()
+		WHERE token_hash = $1 AND resource = $2 AND revoked_at IS NULL
+		  AND %s
+		RETURNING %s
+	`, s.table, expiryFilter, boundColumns)
 
 	// Naming every column also refuses a TableName pointed at a table of
 	// unbound credentials.
@@ -100,8 +114,9 @@ func NewBoundCredentialStore(ctx context.Context, cfg BoundStoreConfig) (BoundCr
 const boundColumns = "id, identity, token_hash, persona, resource, origin, name, created_at, last_used_at, expires_at, revoked_at"
 
 type pgxBoundCredentialStore struct {
-	pool  *pgxpool.Pool
-	table string
+	pool        *pgxpool.Pool
+	table       string
+	verifyQuery string
 }
 
 var _ BoundCredentialStore = (*pgxBoundCredentialStore)(nil)
@@ -204,13 +219,7 @@ func isBoundNameTaken(err error) bool {
 }
 
 func (s *pgxBoundCredentialStore) Verify(ctx context.Context, rawToken, resource string) (string, BoundCredential, error) {
-	query := fmt.Sprintf(`
-		UPDATE %s SET last_used_at = NOW()
-		WHERE token_hash = $1 AND resource = $2 AND revoked_at IS NULL
-		  AND (expires_at IS NULL OR expires_at > NOW())
-		RETURNING %s
-	`, s.table, boundColumns)
-	cred, err := scanBound(s.pool.QueryRow(ctx, query, hashToken(rawToken), resource))
+	cred, err := scanBound(s.pool.QueryRow(ctx, s.verifyQuery, hashToken(rawToken), resource))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", BoundCredential{}, ErrInvalidCredential
 	}

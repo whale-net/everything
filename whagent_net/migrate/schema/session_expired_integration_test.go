@@ -66,9 +66,9 @@ func TestMigrationExpired_AddsStatusAndIdleTimeoutColumns(t *testing.T) {
 	assert.Equal(t, head, version)
 }
 
-// TestMigrationExpired_SessionsStatusCheckFollowsHead proves sessions.status
-// accepts 'expired' at head and rejects it once the head migration reverses.
-func TestMigrationExpired_SessionsStatusCheckFollowsHead(t *testing.T) {
+// TestMigrationExpired_SessionsStatusCheckReverses proves sessions.status
+// accepts 'expired' after migration 021 and rejects it once 021 reverses.
+func TestMigrationExpired_SessionsStatusCheckReverses(t *testing.T) {
 	ctx := context.Background()
 	db := dbtest.NewPostgres(ctx, t, dbtest.Options{})
 
@@ -77,9 +77,8 @@ func TestMigrationExpired_SessionsStatusCheckFollowsHead(t *testing.T) {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
 	runner := migrate.NewRunner(sqlDB, schema.Migrations, schema.Dir)
-	head, err := runner.LatestVersion()
-	require.NoError(t, err)
-	require.NoError(t, runner.Migrate(head))
+	const expiredVersion = 21
+	require.NoError(t, runner.Migrate(expiredVersion))
 
 	insertExpired := `
 		INSERT INTO sessions (session_id, subject_iss, subject_sub, subject_kind,
@@ -89,15 +88,15 @@ func TestMigrationExpired_SessionsStatusCheckFollowsHead(t *testing.T) {
 		        'agent', 'model', 'expired')
 	`
 	_, err = sqlDB.ExecContext(ctx, insertExpired)
-	require.NoError(t, err, "sessions.status 'expired' must be accepted at head")
+	require.NoError(t, err, "sessions.status 'expired' must be accepted after 021")
 
 	// The down migration refuses to run while an expired row exists, so the
 	// probe row is removed before reversing.
 	_, err = sqlDB.ExecContext(ctx, `DELETE FROM sessions WHERE status = 'expired'`)
 	require.NoError(t, err)
-	require.NoError(t, runner.Migrate(head-1), "head must reverse to the previous version")
+	require.NoError(t, runner.Migrate(expiredVersion-1), "021 must reverse")
 
 	_, err = sqlDB.ExecContext(ctx, insertExpired)
-	require.Error(t, err, "sessions.status 'expired' must be rejected after the head migration is reversed")
+	require.Error(t, err, "sessions.status 'expired' must be rejected after 021 is reversed")
 	assert.Contains(t, err.Error(), "23514")
 }

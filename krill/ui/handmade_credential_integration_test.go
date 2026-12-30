@@ -229,7 +229,7 @@ func TestHandMadeCredentialExpiresAfterThirtyDays(t *testing.T) {
 	_, page = w.get(t, w.ui+credentialsPath, map[string]string{"HX-Request": "true"})
 	assert.Contains(t, page, "nightly")
 	assert.NotContains(t, page, id, "still only the new row")
-	// Not yet enforced by the server: a bound row with NULL expires_at still verifies (task 83e76959).
+	// The store's default still verifies a bound row with NULL expires_at; /mcp sets RequireExpiry and refuses it.
 }
 
 // A credential minted before this change, unbound, is refused everywhere: the

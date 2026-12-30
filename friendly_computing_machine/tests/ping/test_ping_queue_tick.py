@@ -12,10 +12,17 @@ from sqlmodel import Session, create_engine, select
 
 from friendly_computing_machine.src.friendly_computing_machine.db import util as db_util
 from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue_dal import (
+    JoinOutcome,
+    RepingOutcome,
+    WithdrawOutcome,
+    claim_reping,
+    close_queue,
     get_queue_snapshot,
+    join_queue_atomic,
     list_open_queues,
     open_queue,
     set_queue_message,
+    withdraw_queue,
 )
 from friendly_computing_machine.src.friendly_computing_machine.models.base import Base
 from friendly_computing_machine.src.friendly_computing_machine.models.ping import (
@@ -59,9 +66,14 @@ def db(monkeypatch):
     yield engine
 
 
-def _open_posted(minutes=10):
+def _open_posted(minutes=10, capacity=None):
     queue = open_queue(
-        TEAM, CHANNEL, CREATOR, datetime.timedelta(minutes=minutes), NOW
+        TEAM,
+        CHANNEL,
+        CREATOR,
+        datetime.timedelta(minutes=minutes),
+        NOW,
+        capacity=capacity,
     )
     set_queue_message(queue.id, "111.222")
     return queue
@@ -170,3 +182,98 @@ def test_tick_is_idempotent(db):
         snap = get_queue_snapshot(queue.id, session=session)
         assert snap.queue.closed_at == closed_at
         assert snap.queue.close_reason == "expired"
+
+
+def test_tick_skips_full_queue_before_and_after_close_at(db):
+    queue = _open_posted(minutes=10, capacity=1)
+    fill_time = NOW + datetime.timedelta(minutes=1)
+    outcome, _, just_filled = join_queue_atomic(queue.id, TEAM, "U_P1", fill_time)
+    assert outcome == JoinOutcome.JOINED
+    assert just_filled is True
+
+    client = Mock()
+    tick_ping_queues(client, NOW + datetime.timedelta(minutes=3))
+    tick_ping_queues(client, NOW + datetime.timedelta(minutes=15))
+
+    client.chat_update.assert_not_called()
+    with Session(db) as session:
+        snap = get_queue_snapshot(queue.id, session=session)
+        assert snap.queue.closed_at == fill_time.replace(tzinfo=None)
+        assert snap.queue.close_reason == "full"
+
+
+def test_tick_full_reopen_expires_at_original_close_at(db):
+    queue = _open_posted(minutes=10, capacity=1)
+    fill_time = NOW + datetime.timedelta(minutes=1)
+    outcome, _, just_filled = join_queue_atomic(queue.id, TEAM, "U_P1", fill_time)
+    assert outcome == JoinOutcome.JOINED
+    assert just_filled is True
+
+    withdraw_time = NOW + datetime.timedelta(minutes=3)
+    w_outcome, _, reopened = withdraw_queue(queue.id, TEAM, "U_P1", withdraw_time)
+    assert w_outcome == WithdrawOutcome.WITHDRAWN
+    assert reopened is True
+
+    client = Mock()
+    tick_ping_queues(client, NOW + datetime.timedelta(minutes=4))
+    assert _tick_minutes_left(client.chat_update.call_args.kwargs) == 6
+    with Session(db) as session:
+        snap = get_queue_snapshot(queue.id, session=session)
+        assert snap.queue.closed_at is None
+        assert snap.queue.close_reason is None
+
+    close_time = NOW + datetime.timedelta(minutes=10)
+    tick_ping_queues(client, close_time)
+    with Session(db) as session:
+        snap = get_queue_snapshot(queue.id, session=session)
+        assert snap.queue.closed_at == close_time.replace(tzinfo=None)
+        assert snap.queue.close_reason == "expired"
+    assert "Closed" in _block_text(client.chat_update.call_args.kwargs)
+
+
+def test_tick_does_not_overwrite_full_queue_close_reason_on_race(db):
+    queue = _open_posted(minutes=5, capacity=1)
+    fill_time = NOW + datetime.timedelta(minutes=1)
+    outcome, _, just_filled = join_queue_atomic(queue.id, TEAM, "U_P1", fill_time)
+    assert outcome == JoinOutcome.JOINED
+    assert just_filled is True
+
+    closed = close_queue(queue.id, "expired", None, NOW + datetime.timedelta(minutes=10))
+    assert closed.close_reason == "full"
+    assert closed.closed_at == fill_time.replace(tzinfo=None)
+
+
+@pytest.mark.parametrize("reason", ["full", "creator", "expired"])
+def test_tick_preserves_repinged_at_and_close_reason(db, reason):
+    capacity = 1 if reason == "full" else None
+    queue = _open_posted(minutes=10, capacity=capacity)
+    client = Mock()
+    if reason == "full":
+        outcome, _, just_filled = join_queue_atomic(
+            queue.id, TEAM, "U_P1", NOW + datetime.timedelta(minutes=1)
+        )
+        assert outcome == JoinOutcome.JOINED
+        assert just_filled is True
+        closed_at = NOW + datetime.timedelta(minutes=1)
+    elif reason == "creator":
+        close_queue(queue.id, "creator", CREATOR, NOW + datetime.timedelta(minutes=2))
+        closed_at = NOW + datetime.timedelta(minutes=2)
+    else:
+        closed_at = NOW + datetime.timedelta(minutes=10)
+        tick_ping_queues(client, closed_at)
+
+    reping_time = closed_at + datetime.timedelta(minutes=5)
+    r_outcome, _ = claim_reping(queue.id, TEAM, CREATOR, reping_time)
+    assert r_outcome == RepingOutcome.ALLOWED
+
+    client.chat_update.reset_mock()
+    tick_ping_queues(client, reping_time + datetime.timedelta(minutes=5))
+    tick_ping_queues(client, reping_time + datetime.timedelta(minutes=30))
+    client.chat_update.assert_not_called()
+
+    with Session(db) as session:
+        snap = get_queue_snapshot(queue.id, session=session)
+        assert snap.queue.close_reason == reason
+        assert snap.queue.closed_at == closed_at.replace(tzinfo=None)
+        assert snap.queue.repinged_at == reping_time.replace(tzinfo=None)
+        assert snap.queue.repinged_by_slack_user_id == CREATOR

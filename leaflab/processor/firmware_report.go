@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	firmwarepb "github.com/whale-net/everything/firmware/proto"
+	configpb "github.com/whale-net/everything/firmware/proto/config"
 	"github.com/whale-net/everything/leaflab/configcompose"
 	"github.com/whale-net/everything/libs/go/rmq"
 	"google.golang.org/protobuf/proto"
@@ -49,9 +49,8 @@ func (h *MessageHandler) loginKind(username string) string {
 	return "own"
 }
 
-// handleFirmwareReport records the board's connect-time report and, when the
-// board's applied config is missing or differs from the last accepted one,
-// re-publishes the last accepted config (same version, no new DB row).
+// handleFirmwareReport records the board's connect-time report and re-sends
+// the wanted config if the board does not hold it.
 func (h *MessageHandler) handleFirmwareReport(ctx context.Context, deviceID string, body []byte) error {
 	var rep firmwarepb.FirmwareReport
 	if err := proto.Unmarshal(body, &rep); err != nil {
@@ -88,26 +87,53 @@ func (h *MessageHandler) handleFirmwareReport(ctx context.Context, deviceID stri
 		}
 	}
 
-	return h.resendConfigIfDiverged(ctx, deviceID, rep.ConfigHash)
+	return h.resendConfigIfDiverged(ctx, deviceID, boardID, rep.ConfigHash)
 }
 
-func (h *MessageHandler) resendConfigIfDiverged(ctx context.Context, deviceID string, reportedHash []byte) error {
-	last, err := h.repo.GetLatestAcceptedConfig(ctx, deviceID)
+// resendConfigIfDiverged sends what LeafLab wants of the board when a change is
+// still unsent or the board's applied config differs from the newest one. A new
+// version is created only when the wanted sensors differ from that config's.
+func (h *MessageHandler) resendConfigIfDiverged(ctx context.Context, deviceID string, boardID int64, reportedHash []byte) error {
+	latest, err := h.repo.GetLatestSentConfig(ctx, boardID)
 	if err != nil {
-		return fmt.Errorf("get latest accepted config for %s: %w", deviceID, err)
+		return err
 	}
-	if last == nil || bytes.Equal(configcompose.ConfigHash(last), reportedHash) {
+	changes, err := h.repo.ListOpenChanges(ctx, boardID)
+	if err != nil {
+		return err
+	}
+	unsent := false
+	for _, c := range changes {
+		unsent = unsent || !c.Sent
+	}
+	held := latest != nil && bytes.Equal(configcompose.ConfigHash(latest.Config), reportedHash)
+	if (latest == nil && len(changes) == 0) || (held && !unsent) {
 		return nil
 	}
-	wire, err := proto.Marshal(last)
+
+	input, err := h.composeInput(ctx, deviceID, boardID)
 	if err != nil {
-		return fmt.Errorf("marshal last accepted config for %s: %w", deviceID, err)
+		return err
 	}
-	routingKey := fmt.Sprintf("leaflab.%s.config", strings.ReplaceAll(deviceID, "/", "."))
-	if err := h.publisher.Publish(ctx, correctiveConfigExchange, routingKey, wire); err != nil {
-		return fmt.Errorf("re-send config for %s: %w", deviceID, err)
+	sensors := configcompose.Compose(input)
+	if latest == nil {
+		if len(sensors) == 0 {
+			return nil
+		}
+	} else if configcompose.SameSensors(sensors, latest.Config.Sensors) {
+		if err := h.repo.MarkChangesReflected(ctx, boardID, int64(latest.Config.Version), latest.Accepted); err != nil {
+			return err
+		}
+		if held {
+			return nil
+		}
+		if err := h.publishConfig(ctx, deviceID, latest.Config); err != nil {
+			return err
+		}
+		h.logger.Info("re-sent config on reconnect",
+			"device_id", deviceID, "version", latest.Config.Version, "board_had_config", len(reportedHash) > 0)
+		return nil
 	}
-	h.logger.Info("re-sent last accepted config on reconnect",
-		"device_id", deviceID, "version", last.Version, "board_had_config", len(reportedHash) > 0)
-	return nil
+	// No sensor is being corrected, so no convergence counter applies.
+	return h.publishCorrectiveConfig(ctx, deviceID, boardID, 0, &configpb.DeviceConfig{DeviceId: deviceID, Sensors: sensors})
 }

@@ -68,6 +68,12 @@ type ModelDefinitionConfig struct {
 	Provider ProviderPreferencesConfig `yaml:"provider"`
 }
 
+// maxCostUSDCeiling mirrors session.MaxCostUSDCeiling; config does not import session.
+const maxCostUSDCeiling = 10.0
+
+// maxWebSearchMaxSearches mirrors session.MaxWebSearchMaxSearches.
+const maxWebSearchMaxSearches = 5
+
 // AgentDefinitionConfig is agents.yaml's per-agent entry shape -- decodes
 // into whagent_net/session.AgentDefinition minus the id and timestamps the
 // database assigns.
@@ -83,9 +89,6 @@ type ModelDefinitionConfig struct {
 // with whatever ToolSet is configured below, just without a cross-domain
 // grant key derived or checked.
 //
-// maxCostUSDCeiling mirrors session.MaxCostUSDCeiling; config does not import session.
-const maxCostUSDCeiling = 10.0
-
 // Exactly one of Model and ModelDefinition is set (Validate enforces
 // this): Model names an OpenRouter model id directly, with OpenRouter's
 // default full-pool routing; ModelDefinition instead names a
@@ -127,6 +130,11 @@ type AgentDefinitionConfig struct {
 	// model call as a RoleSystem message when set (worker/activities.go
 	// CallModel).
 	SystemPrompt string `yaml:"system_prompt,omitempty"`
+	// WebSearch lets the agent's answers draw on the web; off when unset.
+	// It needs no tool_set.
+	WebSearch bool `yaml:"web_search,omitempty"`
+	// WebSearchMaxSearches is 1..5; unset means 1.
+	WebSearchMaxSearches *int `yaml:"web_search_max_searches,omitempty"`
 }
 
 // document is agents.yaml's top-level shape.
@@ -285,6 +293,9 @@ func Validate(modelDefs []ModelDefinitionConfig, agents []AgentDefinitionConfig)
 		// Same unset-or-positive rule; the platform ceiling caps the definition value.
 		if a.MaxCostUSD < 0 || a.MaxCostUSD > maxCostUSDCeiling {
 			return fmt.Errorf("agent %q: max_cost_usd must be > 0 (or unset) and <= %g: got %g (ceiling %g)", a.AgentID, maxCostUSDCeiling, a.MaxCostUSD, maxCostUSDCeiling)
+		}
+		if n := a.WebSearchMaxSearches; n != nil && (*n < 1 || *n > maxWebSearchMaxSearches) {
+			return fmt.Errorf("agent %q: web_search_max_searches must be between 1 and %d (or unset): got %d", a.AgentID, maxWebSearchMaxSearches, *n)
 		}
 		if a.IdleTimeout != "" {
 			if err := ValidateIdleTimeout(fmt.Sprintf("agent %q: idle_timeout", a.AgentID), a.IdleTimeout); err != nil {

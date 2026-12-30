@@ -50,14 +50,26 @@ from friendly_computing_machine.src.friendly_computing_machine.models.ping impor
     PingQueueSignup,
     PingQueueTag,
 )
+from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue_dal import (  # noqa: E402
+    REPING_MAX_DELAY,
+    REPING_MIN_DELAY,
+    WITHDRAW_GRACE,
+    close_queue,
+)
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_publish import (  # noqa: E402
     publish_queue,
+)
+from friendly_computing_machine.src.friendly_computing_machine.ping.queue_render import (  # noqa: E402
+    PING_QUEUE_JOIN_ACTION,
+    PING_QUEUE_REPING_ACTION,
 )
 
 TEAM = "T_PING"
 CHANNEL = "C_GENERAL"
 CREATOR = "U_CREATOR"
 OTHER = "U_BOB"
+THIRD = "U_CAROL"
+FOURTH = "U_DAVE"
 
 
 @pytest.fixture
@@ -117,7 +129,25 @@ def _block_text(blocks) -> str:
     )
 
 
-def _posted_queue(db):
+def _action_ids(blocks) -> list[str]:
+    ids = []
+    for block in blocks:
+        if isinstance(block, dict) and block.get("type") == "actions":
+            for el in block.get("elements", []):
+                if isinstance(el, dict) and "action_id" in el:
+                    ids.append(el["action_id"])
+    return ids
+
+
+def _action_body(user_id, queue_id):
+    return {
+        "user": {"id": user_id},
+        "team": {"id": TEAM},
+        "actions": [{"value": str(queue_id)}],
+    }
+
+
+def _posted_queue(db, capacity=None, now=None):
     client = _client()
     queue = publish_queue(
         client,
@@ -125,7 +155,8 @@ def _posted_queue(db):
         CHANNEL,
         CREATOR,
         datetime.timedelta(minutes=10),
-        datetime.datetime.now(datetime.UTC),
+        now or datetime.datetime.now(datetime.UTC),
+        capacity=capacity,
     )
     return queue
 
@@ -273,3 +304,311 @@ def test_tag_submit_passes_selected_group_ids(monkeypatch):
     publish.assert_called_once()
     assert publish.call_args.args[1:4] == (TEAM, CHANNEL, CREATOR)
     assert publish.call_args.kwargs["group_ids"] == (3, 5)
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("", (10, None)),
+        ("   ", (10, None)),
+        ("30m", (30, None)),
+        ("1m", (1, None)),
+        ("120m", (120, None)),
+        ("+4", (10, 4)),
+        ("+1", (10, 1)),
+        ("+4 30m", (30, 4)),
+        ("30m +4", (30, 4)),
+        ("0m", None),
+        ("121m", None),
+        ("+0", None),
+        ("+-2", None),
+        ("-2", None),
+        ("+4 +5", None),
+        ("10m 20m", None),
+        ("soon", None),
+        ("+4 soon", None),
+    ],
+)
+def test_parse_queue_args(text, expected):
+    assert queue_handlers.parse_queue_args(text) == expected
+
+
+def test_parse_queue_duration_minutes_wrapper():
+    assert queue_handlers.parse_queue_duration_minutes("+4 25m") == 25
+    assert queue_handlers.parse_queue_duration_minutes("+4") == 10
+    assert queue_handlers.parse_queue_duration_minutes("+0") is None
+
+
+def test_usage_documents_capacity_option():
+    text = queue_handlers.USAGE
+    assert "+<P>" in text
+    assert "/queue +4 30m" in text
+
+
+def test_queue_command_prefills_capacity_and_submit_persists_it(db):
+    ack, respond, client = Mock(), Mock(), _client()
+    queue_handlers.handle_queue_command(ack, respond, _command("+4 20m"), client)
+
+    ack.assert_called_once()
+    view = client.views_open.call_args.kwargs["view"]
+    metadata = json.loads(view["private_metadata"])
+    assert metadata["duration_minutes"] == 20
+    assert metadata["capacity"] == 4
+    cap_block = next(
+        b for b in view["blocks"] if b.get("block_id") == queue_handlers.PING_QUEUE_CAPACITY_BLOCK
+    )
+    assert cap_block["element"]["initial_value"] == "4"
+
+    submit_view = {
+        "private_metadata": view["private_metadata"],
+        "state": {
+            "values": {
+                queue_handlers.PING_QUEUE_TITLE_BLOCK: {"value": {"value": "Comp"}},
+                queue_handlers.PING_QUEUE_CAPACITY_BLOCK: {"value": {"value": "3"}},
+                queue_handlers.PING_QUEUE_GROUPS_BLOCK: {"value": {"selected_options": []}},
+            }
+        },
+    }
+    ack2 = Mock()
+    queue_handlers.handle_queue_tag_submit(
+        ack2, {"user": {"id": CREATOR}, "team": {"id": TEAM}}, submit_view, client
+    )
+
+    ack2.assert_called_once_with()
+    rows = _queue_rows(db)
+    assert len(rows) == 1
+    assert rows[0].capacity == 3
+    assert rows[0].close_at - rows[0].opened_at == datetime.timedelta(minutes=20)
+
+
+def test_modal_submit_rejects_invalid_capacity(monkeypatch):
+    publish = Mock()
+    monkeypatch.setattr(queue_handlers, "publish_queue", publish)
+    for bad in ("0", "-3", "abc"):
+        ack, client = Mock(), Mock()
+        view = {
+            "private_metadata": json.dumps(
+                {"channel_id": CHANNEL, "team_id": TEAM, "duration_minutes": 10}
+            ),
+            "state": {
+                "values": {
+                    queue_handlers.PING_QUEUE_CAPACITY_BLOCK: {"value": {"value": bad}},
+                }
+            },
+        }
+        queue_handlers.handle_queue_tag_submit(
+            ack, {"user": {"id": CREATOR}, "team": {"id": TEAM}}, view, client
+        )
+        ack.assert_called_once()
+        assert ack.call_args.kwargs["response_action"] == "errors"
+        assert queue_handlers.PING_QUEUE_CAPACITY_BLOCK in ack.call_args.kwargs["errors"]
+    publish.assert_not_called()
+
+
+def test_join_capacity_full_thread_alert_and_refusals(db, monkeypatch):
+    now = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=2, now=now)
+    monkeypatch.setattr(queue_handlers, "_now", lambda: now)
+
+    # Creator cannot take one of the +N spots.
+    ack_c, respond_c, client_c = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_join(
+        ack_c, _action_body(CREATOR, queue.id), client_c, respond=respond_c
+    )
+    ack_c.assert_called_once()
+    respond_c.assert_called_once()
+    assert respond_c.call_args.kwargs["response_type"] == "ephemeral"
+    assert "creator" in respond_c.call_args.kwargs["text"].lower()
+    client_c.chat_update.assert_not_called()
+    client_c.chat_postMessage.assert_not_called()
+
+    # First player joins -> updates message, no full thread alert yet.
+    ack1, respond1, client1 = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_join(
+        ack1, _action_body(OTHER, queue.id), client1, respond=respond1
+    )
+    client1.chat_update.assert_called_once()
+    client1.chat_postMessage.assert_not_called()
+    respond1.assert_not_called()
+
+    # Second player fills the queue -> updates message and posts thread reply mentioning creator.
+    ack2, respond2, client2 = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_join(
+        ack2, _action_body(THIRD, queue.id), client2, respond=respond2
+    )
+    client2.chat_update.assert_called_once()
+    client2.chat_postMessage.assert_called_once()
+    reply_kwargs = client2.chat_postMessage.call_args.kwargs
+    assert reply_kwargs["channel"] == CHANNEL
+    assert reply_kwargs["thread_ts"] == "111.222"
+    assert f"<@{CREATOR}>" in reply_kwargs["text"]
+    respond2.assert_not_called()
+
+    # Subsequent join gets FULL / NOT_OPEN ephemeral refusal.
+    ack3, respond3, client3 = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_join(
+        ack3, _action_body(FOURTH, queue.id), client3, respond=respond3
+    )
+    respond3.assert_called_once()
+    assert respond3.call_args.kwargs["response_type"] == "ephemeral"
+    assert any(
+        word in respond3.call_args.kwargs["text"].lower()
+        for word in ("full", "no longer open")
+    )
+    client3.chat_update.assert_not_called()
+    client3.chat_postMessage.assert_not_called()
+
+
+def test_leave_within_grace_withdraws_and_reopens_full_queue(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=1, now=t0)
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0)
+
+    # Single spot filled -> queue auto-closes as full.
+    client_join = Mock()
+    queue_handlers.handle_queue_join(
+        Mock(), _action_body(OTHER, queue.id), client_join, respond=Mock()
+    )
+    assert _queue_rows(db)[0].closed_at is not None
+
+    # Leave 2 minutes later (within grace and before expiry) -> reopens queue.
+    monkeypatch.setattr(
+        queue_handlers, "_now", lambda: t0 + datetime.timedelta(minutes=2)
+    )
+    ack, respond, client = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_leave(ack, _action_body(OTHER, queue.id), respond, client)
+
+    ack.assert_called_once()
+    respond.assert_called_once()
+    assert respond.call_args.kwargs["response_type"] == "ephemeral"
+    assert "open again" in respond.call_args.kwargs["text"].lower()
+    client.chat_update.assert_called_once()
+    blocks = client.chat_update.call_args.kwargs["blocks"]
+    assert PING_QUEUE_JOIN_ACTION in _action_ids(blocks)
+    assert _queue_rows(db)[0].closed_at is None
+
+
+def test_leave_after_grace_and_non_member_refused(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=2, now=t0)
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0)
+
+    queue_handlers.handle_queue_join(
+        Mock(), _action_body(OTHER, queue.id), Mock(), respond=Mock()
+    )
+
+    # User who never joined gets ephemeral refusal.
+    ack_nm, respond_nm, client_nm = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_leave(
+        ack_nm, _action_body(THIRD, queue.id), respond_nm, client_nm
+    )
+    respond_nm.assert_called_once()
+    assert respond_nm.call_args.kwargs["response_type"] == "ephemeral"
+    assert "not signed up" in respond_nm.call_args.kwargs["text"].lower()
+    client_nm.chat_update.assert_not_called()
+
+    # After 15m grace window, leaving is refused ephemerally.
+    monkeypatch.setattr(
+        queue_handlers,
+        "_now",
+        lambda: t0 + WITHDRAW_GRACE + datetime.timedelta(seconds=1),
+    )
+    ack, respond, client = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_leave(ack, _action_body(OTHER, queue.id), respond, client)
+    respond.assert_called_once()
+    assert respond.call_args.kwargs["response_type"] == "ephemeral"
+    assert "15 minutes" in respond.call_args.kwargs["text"]
+    client.chat_update.assert_not_called()
+
+
+def test_reping_window_creator_only_and_single_use(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=None, now=t0)
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0)
+
+    queue_handlers.handle_queue_join(
+        Mock(), _action_body(OTHER, queue.id), Mock(), respond=Mock()
+    )
+    queue_handlers.handle_queue_join(
+        Mock(), _action_body(THIRD, queue.id), Mock(), respond=Mock()
+    )
+    closed_at = t0 + datetime.timedelta(minutes=1)
+    close_queue(queue.id, "creator", CREATOR, closed_at)
+
+    # Too soon (< 5m after close).
+    monkeypatch.setattr(
+        queue_handlers,
+        "_now",
+        lambda: closed_at + REPING_MIN_DELAY - datetime.timedelta(seconds=1),
+    )
+    ack_ts, respond_ts, client_ts = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_reping(
+        ack_ts, _action_body(CREATOR, queue.id), respond_ts, client_ts
+    )
+    respond_ts.assert_called_once()
+    assert respond_ts.call_args.kwargs["response_type"] == "ephemeral"
+    assert "too soon" in respond_ts.call_args.kwargs["text"].lower()
+    client_ts.chat_postMessage.assert_not_called()
+
+    # Non-creator inside window refused.
+    monkeypatch.setattr(
+        queue_handlers,
+        "_now",
+        lambda: closed_at + REPING_MIN_DELAY + datetime.timedelta(minutes=1),
+    )
+    ack_nc, respond_nc, client_nc = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_reping(
+        ack_nc, _action_body(OTHER, queue.id), respond_nc, client_nc
+    )
+    respond_nc.assert_called_once()
+    assert respond_nc.call_args.kwargs["response_type"] == "ephemeral"
+    assert "creator" in respond_nc.call_args.kwargs["text"].lower()
+    client_nc.chat_postMessage.assert_not_called()
+
+    # Creator inside 5m-2h window posts thread reply mentioning all accepted signups and removes button.
+    ack_ok, respond_ok, client_ok = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_reping(
+        ack_ok, _action_body(CREATOR, queue.id), respond_ok, client_ok
+    )
+    respond_ok.assert_not_called()
+    client_ok.chat_postMessage.assert_called_once()
+    reply_kwargs = client_ok.chat_postMessage.call_args.kwargs
+    assert reply_kwargs["channel"] == CHANNEL
+    assert reply_kwargs["thread_ts"] == "111.222"
+    assert f"<@{OTHER}>" in reply_kwargs["text"]
+    assert f"<@{THIRD}>" in reply_kwargs["text"]
+    client_ok.chat_update.assert_called_once()
+    assert PING_QUEUE_REPING_ACTION not in _action_ids(
+        client_ok.chat_update.call_args.kwargs["blocks"]
+    )
+
+    # Second re-ping refused ephemerally.
+    ack_dup, respond_dup, client_dup = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_reping(
+        ack_dup, _action_body(CREATOR, queue.id), respond_dup, client_dup
+    )
+    respond_dup.assert_called_once()
+    assert respond_dup.call_args.kwargs["response_type"] == "ephemeral"
+    assert "already" in respond_dup.call_args.kwargs["text"].lower()
+    client_dup.chat_postMessage.assert_not_called()
+
+
+def test_reping_too_late_refused(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=None, now=t0)
+    close_queue(queue.id, "creator", CREATOR, t0)
+    monkeypatch.setattr(
+        queue_handlers,
+        "_now",
+        lambda: t0 + REPING_MAX_DELAY + datetime.timedelta(seconds=1),
+    )
+
+    ack, respond, client = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_reping(
+        ack, _action_body(CREATOR, queue.id), respond, client
+    )
+    ack.assert_called_once()
+    respond.assert_called_once()
+    assert respond.call_args.kwargs["response_type"] == "ephemeral"
+    assert "window" in respond.call_args.kwargs["text"].lower()
+    client.chat_postMessage.assert_not_called()

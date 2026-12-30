@@ -371,3 +371,15 @@ func TestCredentialRevokeRegion_DismissSwapsTheRowBackInPlace(t *testing.T) {
 	assert.NotContains(t, body, "<script",
 		"the in-place dismiss is server-rendered markup, not a scripted state flip")
 }
+
+// The expiry is in the future, so the head script that rewrites ages must not
+// pick it up; the server's "in N days" text stays.
+func TestCredentialsResults_ExpiryIsNotRewrittenAsAnAge(t *testing.T) {
+	row := liveRow("a", "Sign-in", "3 hours ago", "2026-09-13T10:00:00Z", "", "")
+	row.ExpiresRelative, row.ExpiresExact = "in 29 days", "2026-10-13T10:00:00Z"
+	body := renderBody(t, CredentialsResults(CredentialsData{Rows: []CredentialRow{row}}))
+
+	assert.Contains(t, body, ">in 29 days<")
+	assert.Contains(t, body, `datetime="2026-10-13T10:00:00Z"`)
+	assert.NotContains(t, body, `data-krill-updated-at="2026-10-13T10:00:00Z"`)
+}

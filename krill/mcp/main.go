@@ -157,7 +157,7 @@ func run() error {
 // door. Without the bound-token table the endpoint refuses every sign-in
 // token, and without a usable public URL it refuses every token.
 func newEndpointConfig(ctx context.Context, cfg config, pool *pgxpool.Pool, catalog *tools.Catalog, logger *slog.Logger) server.EndpointConfig {
-	credentials, err := auth.NewBoundCredentialStore(ctx, auth.BoundStoreConfig{Pool: pool})
+	credentials, err := auth.NewBoundCredentialStore(ctx, auth.BoundStoreConfig{Pool: pool, RequireExpiry: true})
 	if err != nil {
 		logger.Warn("bound credential store unavailable; /mcp will reject every sign-in token until its migration is applied", "error", err)
 	}

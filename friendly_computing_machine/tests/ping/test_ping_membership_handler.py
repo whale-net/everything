@@ -85,7 +85,11 @@ def _body(action):
         "team": {"id": TEAM},
         "user": {"id": ALICE},
         "actions": [action],
-        "view": {"id": "V_MEMBER", "hash": "h1"},
+        "view": {
+            "id": "V_MEMBER",
+            "hash": "h1",
+            "callback_id": PING_GROUP_MEMBERS_CALLBACK,
+        },
         "trigger_id": "T1",
     }
 

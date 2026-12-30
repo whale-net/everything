@@ -47,6 +47,12 @@ type Consumer struct {
 	messageTTL   int
 	maxMessages  int
 	bindings     []binding // exchange + routing keys bound at creation time
+
+	retry RetryPolicy
+	// scheduleRetry overrides the broker-backed publishRetry; nil outside tests.
+	scheduleRetry retryScheduler
+	retryMu       sync.Mutex    // guards retryChannel
+	retryChannel  *amqp.Channel // confirm-mode channel used by publishRetry
 }
 
 type binding struct {
@@ -373,6 +379,11 @@ func (c *Consumer) startConsuming() (<-chan amqp.Delivery, error) {
 
 // handleMessage processes a single message
 func (c *Consumer) handleMessage(ctx context.Context, delivery amqp.Delivery) {
+	// A retried message comes back addressed to the queue.
+	if key, ok := delivery.Headers[HeaderRoutingKey].(string); ok {
+		delivery.RoutingKey = key
+	}
+
 	// Find matching handler
 	var handler MessageHandler
 	for pattern, h := range c.handlers {
@@ -410,26 +421,7 @@ func (c *Consumer) handleMessage(ctx context.Context, delivery amqp.Delivery) {
 	endSpan(span, err)
 
 	if err != nil {
-		log.Printf("Error handling message: %v", err)
-
-		// Check retry count from x-death header
-		retryCount := getRetryCount(delivery)
-		maxRetries := 3
-
-		// Check if it's a permanent error or max retries exceeded.
-		// Note: whether the message reaches a DLQ depends on whether the queue
-		// was declared with dead-letter routing. Queues with TTL/max-length limits
-		// do not have DLQ routing and will discard the message on Nack.
-		if IsPermanentError(err) {
-			log.Printf("Permanent error - discarding message (DLQ if configured): %v", err)
-			delivery.Nack(false, false)
-		} else if retryCount >= maxRetries {
-			log.Printf("Max retries (%d) exceeded - discarding message (DLQ if configured)", maxRetries)
-			delivery.Nack(false, false)
-		} else {
-			log.Printf("Transient error (retry %d/%d) - requeuing", retryCount+1, maxRetries)
-			delivery.Nack(false, true) // Reject and requeue for retry
-		}
+		c.handleFailure(ctx, delivery, err)
 		return
 	}
 
@@ -437,25 +429,12 @@ func (c *Consumer) handleMessage(ctx context.Context, delivery amqp.Delivery) {
 	delivery.Ack(false)
 }
 
-// getRetryCount extracts the retry count from the x-death header
-func getRetryCount(delivery amqp.Delivery) int {
-	if delivery.Headers == nil {
-		return 0
-	}
-
-	xDeath, ok := delivery.Headers["x-death"].([]interface{})
-	if !ok || len(xDeath) == 0 {
-		return 0
-	}
-
-	// First entry in x-death contains the count
-	if deathMap, ok := xDeath[0].(amqp.Table); ok {
-		if count, ok := deathMap["count"].(int64); ok {
-			return int(count)
-		}
-	}
-
-	return 0
+// queueName returns the current queue name, which changes when a non-durable
+// queue is redeclared after a reconnect.
+func (c *Consumer) queueName() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.queue
 }
 
 // sendReply sends a reply message back to the caller
@@ -605,6 +584,13 @@ func (c *Consumer) DeleteQueue() error {
 
 // Close closes the consumer channel
 func (c *Consumer) Close() error {
+	c.retryMu.Lock()
+	if c.retryChannel != nil {
+		c.retryChannel.Close()
+		c.retryChannel = nil
+	}
+	c.retryMu.Unlock()
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
 

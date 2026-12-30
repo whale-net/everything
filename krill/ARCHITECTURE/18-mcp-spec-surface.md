@@ -28,10 +28,28 @@ person table anywhere in `krill/mcp`.
   carries no human profile. `krill/caller` records both the acting and the
   on-behalf-of subject from the same claim (LB4).
 
+**Getting a static token for a non-OAuth2 MCP client.** `krill/ui` mounts
+`libs/go/auth`'s self-serve credential API
+(`Provider.MountSelfServe`, `krill/ui/main.go`'s `setupRoutes`) alongside
+the OAuth2 endpoints: `POST /credentials` mints a bearer credential for the
+signed-in user's session, `GET /credentials` lists their own (never showing
+the raw token again), `DELETE /credentials/{id}` revokes one. This is for a
+harness that cannot or should not run the authorization-code + PKCE flow
+itself (a headless script, a non-MCP-aware HTTP client). krill turns on
+`ResourceBinding.HandMadeLifetime` (30 days) and `RequireBound`, so a
+credential made here is bound to the one `/mcp` URL named in the form body
+(`resource=`), expires 30 days after creation and cannot be renewed. The token
+is refused at every other URL, the base address included. Unbound credentials
+are not minted, and migration `042_revoke_unbound_mcp_credentials` revoked
+every one that was live, so no original mount (`/mcp/spec` and the rest)
+accepts a token any more. See `libs/go/auth/README.md`'s "Self-serve
+credential API" and "Hand-made bound credentials" sections for the full
+contract, and `krill/README.md`'s "Creating a credential for a script".
+
 `RegisterRead` (`registry.go`) admits every persona. `RegisterWrite` takes a
 per-tool allow-list -- see "The design-session MCP surface".
 
-**Credentials not tied to a URL.** `krill/ui` still mounts `libs/go/auth`'s
-self-serve API (`POST /credentials`), which mints unbound credentials. `/mcp`
-refuses them. Migration `042_revoke_unbound_mcp_credentials` revoked every one
-that was live when it ran.
+**Credentials not tied to a URL.** No credential is unbound any more: the
+self-serve API and the sign-in both bind to one `/mcp` URL, and `/mcp` refuses
+an unbound token. Migration `042_revoke_unbound_mcp_credentials` revoked every
+unbound credential that was live when it ran.

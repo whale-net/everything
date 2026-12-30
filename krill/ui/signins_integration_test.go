@@ -165,6 +165,7 @@ func TestSignInsIntegration_TwoSignInsAtOneURLAreSeparateAndDeadOnesAreAbsent(t 
 	// Hand-made credentials: one live, one expired, one revoked.
 	_, live, err := bound.MintBound(ctx, identity, itMCPURL+"/mcp")
 	require.NoError(t, err)
+	itBoundRowLivesAnHour(t, pool, live.ID.String())
 	_, expired, err := bound.MintBound(ctx, identity, itMCPURL+"/mcp")
 	require.NoError(t, err)
 	itExec(t, pool, `UPDATE mcp_bound_credential SET expires_at = NOW() - interval '1 minute' WHERE id = $1`, expired.ID.String())
@@ -214,6 +215,7 @@ func TestSignInsIntegration_PageListsCredentialsWithSignInTablesMissing(t *testi
 	require.NoError(t, err)
 	_, hand, err := bound.MintBound(ctx, identity, itMCPURL+"/mcp")
 	require.NoError(t, err)
+	itBoundRowLivesAnHour(t, pool, hand.ID.String())
 	_, _, err = w.app.credentials.MintNamed(ctx, identity, "ci runner")
 	require.NoError(t, err)
 	require.Equal(t, 0, w.count(t, `SELECT count(*) FROM information_schema.tables WHERE table_name = 'mcp_sign_in'`))

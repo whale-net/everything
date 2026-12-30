@@ -33,6 +33,7 @@ from friendly_computing_machine.src.friendly_computing_machine.ping.menu import 
     PING_GROUP_DELETE_ACTION,
     PING_GROUP_MEMBERS_CALLBACK,
     PING_GROUP_NAME_BLOCK,
+    PING_GROUP_SELECT_ACTION,
     PING_JOIN_ACTION,
     PING_LEAVE_ACTION,
     PING_MEMBERS_ACTION,
@@ -64,13 +65,35 @@ def _record_command(
     )
 
 
-def _menu_view(groups: list[PingGroup]) -> dict:
-    return {
+def _menu_view(
+    groups: list[PingGroup],
+    selected_group: PingGroup | None = None,
+    member_user_ids: list[str] | None = None,
+) -> dict:
+    view = {
         "type": "modal",
         "title": {"type": "plain_text", "text": "Ping groups"},
         "close": {"type": "plain_text", "text": "Close"},
-        "blocks": build_ping_group_menu(groups),
+        "blocks": build_ping_group_menu(groups, selected_group, member_user_ids),
     }
+    if selected_group is not None:
+        view["private_metadata"] = str(selected_group.id)
+    return view
+
+
+def _rerender_menu_for_group(body, client: SlackWebClientFCM, group_id: int, team_id: str):
+    groups = list_live_ping_groups(team_id)
+    selected = next((g for g in groups if g.id == group_id), None)
+    members = (
+        [user_id for _, user_id in list_live_members(selected.id)]
+        if selected is not None
+        else None
+    )
+    client.views_update(
+        view_id=body["view"]["id"],
+        hash=body["view"]["hash"],
+        view=_menu_view(groups, selected, members),
+    )
 
 
 def _group_id_from_action(action: dict) -> int:
@@ -136,6 +159,17 @@ def handle_ping_group_create_submit(ack: Ack, body, view, client: SlackWebClient
     )
 
 
+@app.action(PING_GROUP_SELECT_ACTION)
+def handle_ping_group_select(ack: Ack, body, client: SlackWebClientFCM):
+    ack()
+    team_id = body["team"]["id"]
+    selected_option = body["actions"][0].get("selected_option") or {}
+    raw_value = selected_option.get("value")
+    if not raw_value:
+        return
+    _rerender_menu_for_group(body, client, int(raw_value), team_id)
+
+
 @app.action(PING_GROUP_DELETE_ACTION)
 def handle_ping_group_delete(ack: Ack, body, client: SlackWebClientFCM):
     ack()
@@ -161,6 +195,13 @@ def handle_ping_group_members_open(ack: Ack, body, client: SlackWebClientFCM):
     )
 
 
+def _rerender_after_membership_change(body, client: SlackWebClientFCM, group_id: int, team_id: str):
+    if body.get("view", {}).get("callback_id") == PING_GROUP_MEMBERS_CALLBACK:
+        _rerender_member_view(body, client, group_id, team_id)
+    else:
+        _rerender_menu_for_group(body, client, group_id, team_id)
+
+
 @app.action(PING_JOIN_ACTION)
 def handle_ping_group_join(ack: Ack, body, client: SlackWebClientFCM):
     ack()
@@ -169,7 +210,7 @@ def handle_ping_group_join(ack: Ack, body, client: SlackWebClientFCM):
     group_id = _group_id_from_action(body["actions"][0])
     add_member(group_id, team_id, user_id, user_id)
     _record_command(user_id, f"join {group_id}", None)
-    _rerender_member_view(body, client, group_id, team_id)
+    _rerender_after_membership_change(body, client, group_id, team_id)
 
 
 @app.action(PING_LEAVE_ACTION)
@@ -180,7 +221,7 @@ def handle_ping_group_leave(ack: Ack, body, client: SlackWebClientFCM):
     group_id = _group_id_from_action(body["actions"][0])
     remove_member(group_id, team_id, user_id, user_id)
     _record_command(user_id, f"leave {group_id}", None)
-    _rerender_member_view(body, client, group_id, team_id)
+    _rerender_after_membership_change(body, client, group_id, team_id)
 
 
 @app.view(PING_GROUP_MEMBERS_CALLBACK)

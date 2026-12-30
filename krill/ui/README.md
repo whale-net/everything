@@ -580,7 +580,9 @@ credentials from two stores in one table, newest first:
   request's own URL string is never read. A missing or invalid choice re-renders
   the blade at 200 and stores nothing.
 
-Revoked and expired rows are left out. The Name column shows the chosen name,
+Revoked, expired and lapsed rows are left out, and so is a sign-in ended by
+reuse of an old renewal token. A sign-in lapses after 30 days without a
+renewal. The Name column shows the chosen name,
 "Sign-in" for a nameless credential made by signing in, or "Unnamed" for one
 made through the JSON self-serve API. A nameless row with no recorded origin
 shows as "Sign-in". Revoke finds the row among the caller's own to pick the
