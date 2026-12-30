@@ -18,7 +18,11 @@ import (
 
 // knownReadTools are the tools that change nothing. Anything else must be
 // registered through AddWriteTool.
-var knownReadTools = []string{"find_locations", "find_sensors", "reading_summary", "reading_series"}
+var knownReadTools = []string{
+	"find_locations", "find_sensors", "reading_summary", "reading_series",
+	"list_boards", "get_board", "list_chip_types", "list_sensor_changes", "get_sensor_change",
+	"get_sensor_wiring_history", "get_enrolment_code_status",
+}
 
 const (
 	writeGateToolName = "write_gate_rename"
@@ -176,25 +180,6 @@ func TestToolRegistry_OnlyConfigurationWrites(t *testing.T) {
 	}
 }
 
-func TestConfigurationRPCs(t *testing.T) {
-	var got []string
-	for rpc, allowed := range ConfigurationRPCs {
-		assert.True(t, allowed, rpc)
-		assert.True(t, apitoken.CredentialWrites[rpc], "%s is not callable by a credential", rpc)
-		assert.NotContains(t, apitoken.CredentialDenied, rpc)
-		got = append(got, rpc)
-	}
-
-	var want []string
-	for _, name := range []string{
-		"PushDeviceConfig", "RenameBoard", "SetBoardRegion", "RenameSensor", "PlaceSensor",
-		"CreateRegion", "RenameRegion", "ReparentRegion",
-	} {
-		want = append(want, apiMethodPrefix+name)
-	}
-	assert.ElementsMatch(t, want, got)
-}
-
 func TestAddWriteTool_PanicsOutsideConfiguration(t *testing.T) {
 	cases := map[string][]string{
 		"no RPC":                      nil,
@@ -204,7 +189,7 @@ func TestAddWriteTool_PanicsOutsideConfiguration(t *testing.T) {
 		"firmware withdraw":           {apiMethodPrefix + "WithdrawFirmwareRelease"},
 		"firmware approve":            {apiMethodPrefix + "ApproveRelease"},
 		"firmware dev offer":          {apiMethodPrefix + "QueueDevOffer"},
-		"credential creation":         {apiMethodPrefix + "CreateEnrolmentCode"},
+		"firmware dev upload":         {apiMethodPrefix + "RequestDevUpload"},
 		"allowed mixed with outsider": {writeGateRPC, apiMethodPrefix + "ApproveRelease"},
 	}
 	handler := func(context.Context, *mcp.CallToolRequest, writeGateInput) (*mcp.CallToolResult, writeGateOutput, error) {

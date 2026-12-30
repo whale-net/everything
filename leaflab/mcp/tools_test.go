@@ -16,6 +16,8 @@ import (
 )
 
 type fakeLeafLabClient struct {
+	LeafLabMCPClient
+
 	regionResp   *leaflabapipb.GetRegionTreeResponse
 	regionErr    error
 	lastRegion   *leaflabapipb.GetRegionTreeRequest

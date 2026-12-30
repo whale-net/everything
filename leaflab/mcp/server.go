@@ -36,12 +36,33 @@ type Config struct {
 	UIClientID string
 }
 
-// LeafLabMCPClient is the read-only subset of leaflab-api RPCs used by leaflab-mcp.
+// LeafLabMCPClient is the subset of leaflab-api RPCs used by leaflab-mcp.
 type LeafLabMCPClient interface {
 	GetRegionTree(ctx context.Context, in *leaflabapipb.GetRegionTreeRequest, opts ...grpc.CallOption) (*leaflabapipb.GetRegionTreeResponse, error)
 	ListSensors(ctx context.Context, in *leaflabapipb.ListSensorsRequest, opts ...grpc.CallOption) (*leaflabapipb.ListSensorsResponse, error)
 	QueryReadings(ctx context.Context, in *leaflabapipb.QueryReadingsRequest, opts ...grpc.CallOption) (*leaflabapipb.QueryReadingsResponse, error)
 	GetUserSettings(ctx context.Context, in *leaflabapipb.GetUserSettingsRequest, opts ...grpc.CallOption) (*leaflabapipb.GetUserSettingsResponse, error)
+
+	ListBoardsWithState(ctx context.Context, in *leaflabapipb.ListBoardsWithStateRequest, opts ...grpc.CallOption) (*leaflabapipb.ListBoardsWithStateResponse, error)
+	GetBoardDetail(ctx context.Context, in *leaflabapipb.GetBoardDetailRequest, opts ...grpc.CallOption) (*leaflabapipb.GetBoardDetailResponse, error)
+	ListChipTypes(ctx context.Context, in *leaflabapipb.ListChipTypesRequest, opts ...grpc.CallOption) (*leaflabapipb.ListChipTypesResponse, error)
+	ListSensorChanges(ctx context.Context, in *leaflabapipb.ListSensorChangesRequest, opts ...grpc.CallOption) (*leaflabapipb.ListSensorChangesResponse, error)
+	GetSensorChange(ctx context.Context, in *leaflabapipb.GetSensorChangeRequest, opts ...grpc.CallOption) (*leaflabapipb.GetSensorChangeResponse, error)
+	GetSensorWiringHistory(ctx context.Context, in *leaflabapipb.GetSensorWiringHistoryRequest, opts ...grpc.CallOption) (*leaflabapipb.GetSensorWiringHistoryResponse, error)
+	GetEnrolmentCodeStatus(ctx context.Context, in *leaflabapipb.GetEnrolmentCodeStatusRequest, opts ...grpc.CallOption) (*leaflabapipb.GetEnrolmentCodeStatusResponse, error)
+
+	PushDeviceConfig(ctx context.Context, in *leaflabapipb.PushDeviceConfigRequest, opts ...grpc.CallOption) (*leaflabapipb.PushDeviceConfigResponse, error)
+	AddSensorChip(ctx context.Context, in *leaflabapipb.AddSensorChipRequest, opts ...grpc.CallOption) (*leaflabapipb.AddSensorChipResponse, error)
+	RewireChip(ctx context.Context, in *leaflabapipb.RewireChipRequest, opts ...grpc.CallOption) (*leaflabapipb.RewireChipResponse, error)
+	RenameBoard(ctx context.Context, in *leaflabapipb.RenameBoardRequest, opts ...grpc.CallOption) (*leaflabapipb.RenameBoardResponse, error)
+	RenameSensor(ctx context.Context, in *leaflabapipb.RenameSensorRequest, opts ...grpc.CallOption) (*leaflabapipb.RenameSensorResponse, error)
+	PlaceSensor(ctx context.Context, in *leaflabapipb.PlaceSensorRequest, opts ...grpc.CallOption) (*leaflabapipb.PlaceSensorResponse, error)
+	SetBoardRegion(ctx context.Context, in *leaflabapipb.SetBoardRegionRequest, opts ...grpc.CallOption) (*leaflabapipb.SetBoardRegionResponse, error)
+	CreateRegion(ctx context.Context, in *leaflabapipb.CreateRegionRequest, opts ...grpc.CallOption) (*leaflabapipb.CreateRegionResponse, error)
+	RenameRegion(ctx context.Context, in *leaflabapipb.RenameRegionRequest, opts ...grpc.CallOption) (*leaflabapipb.RenameRegionResponse, error)
+	ReparentRegion(ctx context.Context, in *leaflabapipb.ReparentRegionRequest, opts ...grpc.CallOption) (*leaflabapipb.ReparentRegionResponse, error)
+	CreateEnrolmentCode(ctx context.Context, in *leaflabapipb.CreateEnrolmentCodeRequest, opts ...grpc.CallOption) (*leaflabapipb.CreateEnrolmentCodeResponse, error)
+	CreateRepairCode(ctx context.Context, in *leaflabapipb.CreateRepairCodeRequest, opts ...grpc.CallOption) (*leaflabapipb.CreateRepairCodeResponse, error)
 }
 
 // Implementation identifies leaflab-mcp to MCP clients.
@@ -70,6 +91,8 @@ func NewMCPHandlerWithOptions(cfg Config, client LeafLabMCPClient, verifier Toke
 
 	srv := mcp.NewServer(Implementation, nil)
 	registerTools(srv, client)
+	registerReadBackTools(srv, client)
+	registerConfigTools(srv, client)
 
 	// Trace every tools/call (including unknown/refused tool calls) with
 	// tool name, caller identity, and outcome.
