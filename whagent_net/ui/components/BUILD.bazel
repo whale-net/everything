@@ -41,6 +41,7 @@ go_test(
         "agents_test.go",
         "layout_test.go",
         "session_test.go",
+        "session_sources_test.go",
         "session_usage_test.go",
     ],
     embed = [":components"],
