@@ -27,9 +27,8 @@ class ThermistorSensor final : public ISensor {
   // Call once from setup().
   pw::Status Init() override;
 
-  // Returns temperature in °C. Non-blocking; returns last valid reading on
-  // transient ADC rail events. Returns SensorReading::Invalid() before the
-  // first successful read or on persistent open/short circuit.
+  // Returns temperature in °C. Non-blocking. Returns SensorReading::Invalid()
+  // when the ADC sits on a rail (open/short circuit).
   SensorReading Read() override;
 
   const char* name()    const override { return name_; }
@@ -42,8 +41,6 @@ class ThermistorSensor final : public ISensor {
   IAdc* adc_;
   thermistor::Config cfg_;
   const char* name_;
-  float last_value_ = 0.0f;
-  bool valid_ = false;
 };
 
 }  // namespace firmware

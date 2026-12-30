@@ -41,14 +41,24 @@ SensorReading BH1750Sensor::Read() {
     }
     uint32_t now = clock_fn_();
     if (now - trigger_ms_ >= kMeasureTimeMs) {
+        // With no measurement armed the result register holds old data.
+        if (!armed_) {
+            valid_ = false;
+            Trigger();
+            return SensorReading::Invalid();
+        }
         uint8_t buf[2] = {};
-        if (bus_.Read(address_, buf, 2).ok()) {
+        valid_ = bus_.Read(address_, buf, 2).ok();
+        if (valid_) {
             last_lux_ = ((uint16_t(buf[0]) << 8) | buf[1]) / 1.2f;
-            valid_ = true;
         } else {
             PW_LOG_WARN("BH1750 '%s': read failed", name_buf_);
         }
-        Trigger();
+        SensorReading reading = valid_ ? SensorReading::Ok(last_lux_)
+                                       : SensorReading::Invalid();
+        // A failed re-arm leaves this result good but nothing to cache.
+        if (!Trigger().ok()) valid_ = false;
+        return reading;
     }
     return valid_ ? SensorReading::Ok(last_lux_) : SensorReading::Invalid();
 }
@@ -57,6 +67,7 @@ pw::Status BH1750Sensor::Trigger() {
     trigger_ms_ = clock_fn_();
     uint8_t cmd = kCmdOneShot;
     pw::Status s = bus_.Write(address_, &cmd, 1);
+    armed_ = s.ok();
     if (!s.ok()) {
         PW_LOG_ERROR("BH1750 '%s': trigger failed", name_buf_);
     }

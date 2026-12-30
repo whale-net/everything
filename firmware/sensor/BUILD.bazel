@@ -107,7 +107,41 @@ cc_test(
     srcs = ["bh1750_test.cc"],
     deps = [
         ":bh1750",
+        ":switchable_i2c_bus",
         "//firmware/i2c:fake_i2c_bus",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
+cc_library(
+    name = "switchable_i2c_bus",
+    testonly = True,
+    hdrs = ["switchable_i2c_bus.h"],
+    deps = [
+        "//firmware/i2c:fake_i2c_bus",
+        "//firmware/i2c:i2c_bus",
+        "@pigweed//pw_status",
+    ],
+)
+
+cc_test(
+    name = "sht3x_test",
+    srcs = ["sht3x_test.cc"],
+    deps = [
+        ":sht3x",
+        ":switchable_i2c_bus",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
+cc_test(
+    name = "ccs811_test",
+    srcs = ["ccs811_test.cc"],
+    deps = [
+        ":ccs811",
+        ":switchable_i2c_bus",
         "@pigweed//pw_unit_test",
         "@pigweed//pw_unit_test:logging_main",
     ],

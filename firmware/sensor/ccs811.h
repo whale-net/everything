@@ -37,7 +37,8 @@ class CCS811Device {
   // Boots the device, loads and starts the measurement app.
   pw::Status Init();
 
-  // Reads a new measurement if the data-ready flag is set.
+  // Reads a new measurement if the data-ready flag is set. A failed read makes
+  // the values invalid until a new measurement is read.
   // Returns latest eCO2 in ppm.
   float ReadECO2();
 
@@ -74,6 +75,7 @@ class CCS811Device {
   static constexpr uint8_t kRegHwId       = 0x20;
 
   // Status register bits
+  static constexpr uint8_t kStatusFwMode    = 0x80;  // 1 = application mode
   static constexpr uint8_t kStatusAppValid  = 0x10;
   static constexpr uint8_t kStatusDataReady = 0x08;
 
