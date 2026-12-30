@@ -314,6 +314,11 @@ func TestM11_E2E_OffloadRunPythonAndReferenceOnlyWorkflowHistory(t *testing.T) {
 					inputArtifactID = id
 					assert.Equal(t, expectedInPath, payload.Artifacts[0].VirtualPath)
 					assert.NotContains(t, payload.Content, inputSentinel, "transcript preview must not inline raw body")
+
+					linked, err := store.Artifacts().ListArtifactsByEventID(ctx, sess.SessionID, ev.EventID)
+					require.NoError(t, err)
+					require.Len(t, linked, 1, "offloaded tool result artifact must be linked back to its event")
+					assert.Equal(t, id, linked[0].ID)
 				}
 			}
 			require.NotEqual(t, uuid.Nil, inputArtifactID, "CallModel must observe the offloaded artifact ref")
@@ -344,6 +349,11 @@ func TestM11_E2E_OffloadRunPythonAndReferenceOnlyWorkflowHistory(t *testing.T) {
 					outputArtifactID = id
 					assert.Equal(t, expectedOutPath, payload.Artifacts[0].VirtualPath)
 					assert.NotContains(t, payload.Content, outputSentinel, "run_python tool_result must not inline raw output bytes")
+
+					linked, err := store.Artifacts().ListArtifactsByEventID(ctx, sess.SessionID, ev.EventID)
+					require.NoError(t, err)
+					require.Len(t, linked, 1, "run_python output artifact must be linked back to its event")
+					assert.Equal(t, id, linked[0].ID)
 				}
 			}
 			require.NotEqual(t, uuid.Nil, outputArtifactID, "CallModel must observe the new output artifact ref")
