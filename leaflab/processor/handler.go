@@ -20,11 +20,10 @@ import (
 type SensorRepository interface {
 	UpsertBoard(ctx context.Context, deviceID string) (int64, error)
 	UpsertSensorType(ctx context.Context, name, unit string) (int64, error)
-	// UpsertSensor upserts a sensor row and returns its sensor_id. It never
-	// writes or returns placement: readings resolve region_id from the
-	// sensor row itself at insert time (see InsertReading), so the manifest
-	// path has no region data to carry.
-	UpsertSensor(ctx context.Context, boardID, sensorTypeID int64, name, unit string, hw *HardwareAddress) (int64, error)
+	// UpsertSensors writes one board report's sensors, returning one result per
+	// entry. It never writes or returns placement: readings resolve region_id
+	// from the sensor row itself at insert time (see InsertReading).
+	UpsertSensors(ctx context.Context, boardID int64, sensors []ReportedSensor) ([]SensorUpsert, error)
 	UpsertSensorLabel(ctx context.Context, sensorID int64, name string) error
 	UpsertSensorHWHistory(ctx context.Context, sensorID int64, hw *HardwareAddress) error
 	GetSensor(ctx context.Context, deviceID, sensorName string) (SensorInfo, bool, error)
@@ -193,12 +192,12 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 
 	// Reported to the consumer, which logs it; see preferRetryable.
 	var failed error
+	var descriptors []*firmwarepb.SensorDescriptor
+	var reported []ReportedSensor
 	for _, sd := range manifest.Sensors {
-		typeName := sensorTypeName(sd.Type)
-
-		sensorTypeID, err := h.repo.UpsertSensorType(ctx, typeName, sd.Unit)
+		sensorTypeID, err := h.repo.UpsertSensorType(ctx, sensorTypeName(sd.Type), sd.Unit)
 		if err != nil {
-			h.logger.Debug("failed to upsert sensor_type", "device_id", deviceID, "name", typeName, "err", err)
+			h.logger.Debug("failed to upsert sensor_type", "device_id", deviceID, "name", sensorTypeName(sd.Type), "err", err)
 			failed = preferRetryable(failed, fmt.Errorf("sensor %q: %w", sd.Name, err))
 			continue
 		}
@@ -212,11 +211,23 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 				hw.MuxPath = []MuxHop{{MuxAddress: sd.MuxAddress, MuxChannel: sd.MuxChannel}}
 			}
 		}
+		descriptors = append(descriptors, sd)
+		reported = append(reported, ReportedSensor{
+			SensorTypeID: sensorTypeID, Name: sd.Name, Unit: sd.Unit, ChipModel: sd.ChipModel, HW: hw,
+		})
+	}
 
-		sensorID, err := h.repo.UpsertSensor(ctx, boardID, sensorTypeID, sd.Name, sd.Unit, hw)
-		if err != nil {
-			h.logger.Debug("failed to upsert sensor", "device_id", deviceID, "name", sd.Name, "err", err)
-			failed = preferRetryable(failed, fmt.Errorf("sensor %q: %w", sd.Name, err))
+	results, err := h.repo.UpsertSensors(ctx, boardID, reported)
+	if err != nil {
+		return preferRetryable(failed, err)
+	}
+
+	for i, res := range results {
+		sd, hw, sensorID := descriptors[i], reported[i].HW, res.SensorID
+		typeName := sensorTypeName(sd.Type)
+		if res.Err != nil {
+			h.logger.Debug("failed to upsert sensor", "device_id", deviceID, "name", sd.Name, "err", res.Err)
+			failed = preferRetryable(failed, fmt.Errorf("sensor %q: %w", sd.Name, res.Err))
 			continue
 		}
 
@@ -283,7 +294,8 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 // from: COALESCE(sensor_name_history.name, sensor.name). Sensors with no
 // i2c_address are out of scope (ListSensorInventoryForBoard's own scope) --
 // those are matched by name on upsert, so a device-side rename there
-// creates a new row rather than drifting an existing one.
+// creates a new row rather than drifting an existing one. A sensor displaced
+// from its name is likewise absent.
 func (h *MessageHandler) priorSensorNames(ctx context.Context, boardID int64) (map[int64]string, error) {
 	inventory, err := h.repo.ListSensorInventoryForBoard(ctx, boardID)
 	if err != nil {
