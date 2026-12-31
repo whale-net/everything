@@ -55,6 +55,8 @@ type twoOwnerFixture struct {
 	server *LeafLabAPIServer
 	tokens *apitoken.Store
 	client pb.LeafLabAPIClient
+	// effects counts publishes and presigns made by the handlers.
+	effects *credentialScopeEffects
 
 	ownerAID, ownerBID, adminID int64
 
@@ -115,7 +117,7 @@ func newTwoOwnerFixture(t *testing.T) *twoOwnerFixture {
 	effects := &credentialScopeEffects{}
 	server := NewLeafLabAPIServer(repo, effects, slog.Default()).WithDevUploads(effects)
 
-	f := &twoOwnerFixture{ctx: ctx, pool: pool, repo: repo, server: server, tokens: store}
+	f := &twoOwnerFixture{ctx: ctx, pool: pool, repo: repo, server: server, tokens: store, effects: effects}
 
 	f.ownerAID = seedLeafLabUser(t, pool, "two-owner-a")
 	f.ownerBID = seedLeafLabUser(t, pool, "two-owner-b")
