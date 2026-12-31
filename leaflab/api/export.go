@@ -301,7 +301,7 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 		return fail("invalid", status.Error(codes.InvalidArgument, "effective end (clamped to start time) must be after start"))
 	}
 
-	// Verify explicitly supplied filter values exist, matching QueryReadings.
+	// Verify explicitly supplied filter values exist; these checks are not ownership-scoped yet.
 	if len(sensorIDs) > 0 {
 		explicitSensors, err := s.repo.QuerySensors(ctx, sensorIDs)
 		if err != nil {
@@ -374,7 +374,19 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 
 	var regions []regionInterval
 	if len(regionIDs) > 0 {
-		regions, err = s.repo.QueryRegionIntervals(ctx, regionIDs, from, effectiveEnd)
+		exportReaderID, err := s.callerUserIDForRead(ctx)
+		if err != nil {
+			return fail("error", err)
+		}
+		ownedRegions, err := s.repo.ListVisibleRegions(ctx, exportReaderID)
+		if err != nil {
+			return fail("error", status.Errorf(codes.Internal, "list visible regions: %v", err))
+		}
+		ownedRegionIDs := make([]int64, 0, len(ownedRegions))
+		for id := range ownedRegions {
+			ownedRegionIDs = append(ownedRegionIDs, id)
+		}
+		regions, err = s.repo.QueryRegionIntervals(ctx, regionIDs, ownedRegionIDs, from, effectiveEnd)
 		if err != nil {
 			return fail("error", status.Errorf(codes.Internal, "query region intervals: %v", err))
 		}
