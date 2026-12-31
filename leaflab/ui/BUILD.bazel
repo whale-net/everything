@@ -90,6 +90,7 @@ go_test(
         "handlers_dashboard_inactive_test.go",
         "handlers_dashboard_location_test.go",
         "handlers_dashboard_type_test.go",
+        "handlers_dev_build_test.go",
         "handlers_enrolment_test.go",
         "handlers_export_integration_test.go",
         "handlers_export_test.go",
