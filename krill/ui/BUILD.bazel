@@ -123,9 +123,11 @@ go_test(
     srcs = [
         "design_write_test.go",
         "harness_test.go",
-        "workspace_submission_harness_test.go",
         "shared_spec_readers_test.go",
+        "workspace_submission_harness_test.go",
+        "workspace_submission_test.go",
     ],
+    data = ["testdata/workspace_answer_browser.cjs"],
     embed = [":ui_lib"],
     deps = [
         "//krill/mcp/server",

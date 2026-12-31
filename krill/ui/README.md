@@ -1614,6 +1614,23 @@ for review after that check, never as hidden resolution inputs.
   (the CDN stylesheet does not define them). Before shipping a visual
   change, also look at the page in a browser.
 
+To reproduce the answer interaction checks, use the opt-in loopback fixture.
+It needs Node, Playwright (`NODE_PATH` points to its `node_modules`), Chrome
+(`/usr/bin/google-chrome` or `KRILL_CHROME`) and access to the pinned UI assets.
+It uses a fake identity provider, API and store; no live Krill credentials or data.
+
+```sh
+bazel test //krill/ui:design_write_test --test_strategy=standalone \
+  --test_env=KRILL_ANSWER_BROWSER=1 --test_env=NODE_PATH --test_env=PATH \
+  --test_env=KRILL_CHROME --test_filter=TestWorkspaceAnswerBrowser \
+  --test_timeout=180 --test_output=errors
+```
+
+The fixture tabs to the composer and question tick, sends by keyboard, then
+checks the inline result or the native page. For uncertain outcomes it follows
+**Check this session** and verifies that the history appears after a GET, with
+one recorded answer write total.
+
 ## Known exceptions
 
 - **`hx-boost` is never used.** The theme bootstrap in `buildHead` must

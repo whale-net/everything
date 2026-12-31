@@ -196,8 +196,8 @@ func (f *writeSurfaceEvents) ListLatestSignoffBySessionIDs(_ context.Context, id
 }
 
 // applyAnswer puts the read side in the state one accepted answer round
-// leaves behind: the event joins the log, and the questions the round
-// resolved leave the open set.
+// leaves behind: the event joins the log, opened questions join the open
+// set, and resolved questions leave it.
 //
 // Called from the fake api's responder, on the api's goroutine, while the
 // handler is mid-write on the mux's -- hence the mutex on every read.
@@ -205,6 +205,17 @@ func (f *writeSurfaceEvents) applyAnswer(id uuid.UUID, ev store.RevisionEvent) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.bySession[id] = append(f.bySession[id], ev)
+	for _, opened := range ev.OpenQuestionsDelta.Opened {
+		kept := make([]store.OpenQuestion, 0, len(f.openQuestions[id])+1)
+		for _, q := range f.openQuestions[id] {
+			if q.QuestionID != opened.QuestionID {
+				kept = append(kept, q)
+			}
+		}
+		f.openQuestions[id] = append(kept, store.OpenQuestion{
+			QuestionID: opened.QuestionID, Text: opened.Text, Blocking: opened.Blocking, OpenedAtSeqNo: ev.SeqNo,
+		})
+	}
 	if len(ev.OpenQuestionsDelta.Resolved) == 0 {
 		return
 	}
