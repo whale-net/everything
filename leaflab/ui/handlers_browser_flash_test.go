@@ -1,0 +1,398 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/whale-net/everything/leaflab/browserflash"
+	"github.com/whale-net/everything/libs/go/htmxauth"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
+)
+
+type browserFlashFake struct {
+	*fakeLeafLabAPIClient
+
+	releaseResp *leaflabapipb.GetBrowserFlashReleaseResponse
+	releaseErr  error
+	releaseReqs []*leaflabapipb.GetBrowserFlashReleaseRequest
+
+	partResp *leaflabapipb.GetBrowserFlashPartResponse
+	partErr  error
+	partReqs []*leaflabapipb.GetBrowserFlashPartRequest
+
+	boardResp *leaflabapipb.CheckBrowserFlashBoardResponse
+	boardErr  error
+	boardReqs []*leaflabapipb.CheckBrowserFlashBoardRequest
+
+	checkInResp *leaflabapipb.GetBrowserFlashCheckInResponse
+	checkInErr  error
+	checkInReqs []*leaflabapipb.GetBrowserFlashCheckInRequest
+}
+
+func (f *browserFlashFake) GetBrowserFlashRelease(_ context.Context, in *leaflabapipb.GetBrowserFlashReleaseRequest, _ ...grpc.CallOption) (*leaflabapipb.GetBrowserFlashReleaseResponse, error) {
+	f.releaseReqs = append(f.releaseReqs, in)
+	if f.releaseErr != nil {
+		return nil, f.releaseErr
+	}
+	return f.releaseResp, nil
+}
+
+func (f *browserFlashFake) GetBrowserFlashPart(_ context.Context, in *leaflabapipb.GetBrowserFlashPartRequest, _ ...grpc.CallOption) (*leaflabapipb.GetBrowserFlashPartResponse, error) {
+	f.partReqs = append(f.partReqs, in)
+	if f.partErr != nil {
+		return nil, f.partErr
+	}
+	return f.partResp, nil
+}
+
+func (f *browserFlashFake) CheckBrowserFlashBoard(_ context.Context, in *leaflabapipb.CheckBrowserFlashBoardRequest, _ ...grpc.CallOption) (*leaflabapipb.CheckBrowserFlashBoardResponse, error) {
+	f.boardReqs = append(f.boardReqs, in)
+	if f.boardErr != nil {
+		return nil, f.boardErr
+	}
+	return f.boardResp, nil
+}
+
+func (f *browserFlashFake) GetBrowserFlashCheckIn(_ context.Context, in *leaflabapipb.GetBrowserFlashCheckInRequest, _ ...grpc.CallOption) (*leaflabapipb.GetBrowserFlashCheckInResponse, error) {
+	f.checkInReqs = append(f.checkInReqs, in)
+	if f.checkInErr != nil {
+		return nil, f.checkInErr
+	}
+	return f.checkInResp, nil
+}
+
+func browserFlashTestApp(fake *browserFlashFake) *App {
+	return &App{api: &LeafLabClient{api: fake}}
+}
+
+func getBrowserFlashPage(t *testing.T, app *App) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	app.handleBrowserFlashPage(rec, httptest.NewRequest(http.MethodGet, "/flash", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; body: %s", rec.Code, rec.Body.String())
+	}
+	return rec
+}
+
+func TestBrowserFlashPage_CSPAndSelfHostedScriptsOnly(t *testing.T) {
+	rec := getBrowserFlashPage(t, browserFlashTestApp(&browserFlashFake{}))
+
+	csp := rec.Header().Get("Content-Security-Policy")
+	for _, want := range []string{"script-src 'self' 'wasm-unsafe-eval'", "connect-src 'self'"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("CSP %q missing %q", csp, want)
+		}
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want nosniff", rec.Header().Get("X-Content-Type-Options"))
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Errorf("Content-Type = %q, want text/html", ct)
+	}
+
+	body := rec.Body.String()
+	scriptSrc := regexp.MustCompile(`<script[^>]*\bsrc="([^"]+)"`)
+	matches := scriptSrc.FindAllStringSubmatch(body, -1)
+	if len(matches) == 0 {
+		t.Fatal("page loads no scripts")
+	}
+	for _, m := range matches {
+		src := m[1]
+		if !strings.HasPrefix(src, "/flash/assets/") {
+			t.Errorf("script src %q is not served by LeafLab from /flash/assets/", src)
+		}
+		if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") || strings.HasPrefix(src, "//") {
+			t.Errorf("script src %q is external", src)
+		}
+	}
+	// Every link/script URL must be same-origin.
+	hrefSrc := regexp.MustCompile(`(?:href|src)="([^"]+)"`)
+	for _, m := range hrefSrc.FindAllStringSubmatch(body, -1) {
+		v := m[1]
+		if strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://") || strings.HasPrefix(v, "//") {
+			t.Errorf("page references external asset %q", v)
+		}
+	}
+	if strings.Contains(body, "cdn.") {
+		t.Errorf("page still references a CDN")
+	}
+}
+
+func TestBrowserFlashPage_ShowsSupportGuidanceAndPortRemedies(t *testing.T) {
+	body := getBrowserFlashPage(t, browserFlashTestApp(&browserFlashFake{})).Body.String()
+	if !strings.Contains(body, browserflash.SupportedBrowserGuidance) {
+		t.Errorf("page does not show browser support guidance before any input")
+	}
+	for _, remedy := range browserflash.PortRemedies() {
+		if !strings.Contains(body, remedy.Title) {
+			t.Errorf("page missing port remedy %q", remedy.Title)
+		}
+	}
+	if !strings.Contains(body, "browser-flash-unsupported") {
+		t.Errorf("page has no unsupported-browser panel")
+	}
+}
+
+func TestBrowserFlashAssets_ServedLocallyWithCSP(t *testing.T) {
+	app := browserFlashTestApp(&browserFlashFake{})
+	for name := range browserFlashAssets {
+		req := httptest.NewRequest(http.MethodGet, "/flash/assets/"+name, nil)
+		req.SetPathValue("name", name)
+		rec := httptest.NewRecorder()
+		app.handleBrowserFlashAsset(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, want 200", name, rec.Code)
+			continue
+		}
+		if rec.Body.Len() == 0 {
+			t.Errorf("%s: empty asset", name)
+		}
+		if rec.Header().Get("Content-Security-Policy") == "" {
+			t.Errorf("%s: missing CSP header", name)
+		}
+		if got, want := rec.Header().Get("Content-Type"), browserFlashAssets[name].contentType; got != want {
+			t.Errorf("%s: Content-Type = %q, want %q", name, got, want)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/flash/assets/missing.js", nil)
+	req.SetPathValue("name", "missing.js")
+	rec := httptest.NewRecorder()
+	app.handleBrowserFlashAsset(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("unknown asset: status = %d, want 404", rec.Code)
+	}
+}
+
+func browserFlashMuxWithOIDC(t *testing.T) *http.ServeMux {
+	t.Helper()
+	var issuer *httptest.Server
+	issuer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                 issuer.URL,
+			"authorization_endpoint": issuer.URL + "/authorize",
+			"token_endpoint":         issuer.URL + "/token",
+			"jwks_uri":               issuer.URL + "/jwks",
+		})
+	}))
+	t.Cleanup(issuer.Close)
+	authn, err := htmxauth.NewAuthenticator(context.Background(), htmxauth.Config{
+		Mode:             htmxauth.AuthModeOIDC,
+		SessionSecret:    "test-secret",
+		SessionName:      "leaflab-ui-browserflash-test",
+		OIDCIssuer:       issuer.URL,
+		OIDCClientID:     "ui",
+		OIDCClientSecret: "secret",
+		OIDCRedirectURL:  "http://ui.test/auth/callback",
+	})
+	if err != nil {
+		t.Fatalf("NewAuthenticator: %v", err)
+	}
+	app := &App{
+		config: &Config{AuthMode: "oidc"},
+		auth:   authn,
+		api:    &LeafLabClient{api: &browserFlashFake{}},
+	}
+	mux := http.NewServeMux()
+	app.setupRoutes(mux)
+	return mux
+}
+
+func TestBrowserFlashRoutes_UnauthenticatedRefused(t *testing.T) {
+	mux := browserFlashMuxWithOIDC(t)
+	for _, path := range []string{
+		"/flash",
+		"/flash/assets/browser_flash.js",
+		"/flash/release?chip_type=esp32&flash_size=4MB",
+		"/flash/part?release_id=1&part_name=app",
+		"/flash/board?device_id=leaflab-001122334455",
+		"/flash/checkin?device_id=leaflab-001122334455",
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusSeeOther {
+			t.Errorf("%s: status = %d, want 303 to sign-in", path, rec.Code)
+			continue
+		}
+		loc := rec.Header().Get("Location")
+		if !strings.HasPrefix(loc, "/auth/login") {
+			t.Errorf("%s: Location = %q, want /auth/login", path, loc)
+		}
+	}
+}
+
+func TestBrowserFlashRelease_ProxiesPreviewAndRefusals(t *testing.T) {
+	fake := &browserFlashFake{releaseResp: &leaflabapipb.GetBrowserFlashReleaseResponse{
+		BuildNumber: 42,
+		ReleaseId:   9,
+		Parts: []*leaflabapipb.BrowserFlashPart{
+			{Name: "app", Offset: 0x10000, Size: 123, Sha256: "abc"},
+		},
+	}}
+	app := browserFlashTestApp(fake)
+	req := httptest.NewRequest(http.MethodGet, "/flash/release?chip_type=esp32&flash_size=4MB", nil)
+	rec := httptest.NewRecorder()
+	app.handleBrowserFlashRelease(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Content-Security-Policy") == "" {
+		t.Error("release response missing CSP header")
+	}
+	if len(fake.releaseReqs) != 1 || fake.releaseReqs[0].GetChipType() != "esp32" || fake.releaseReqs[0].GetFlashSize() != "4MB" {
+		t.Errorf("GetBrowserFlashRelease requests = %+v, want chip esp32 flash 4MB", fake.releaseReqs)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body["build_number"].(float64) != 42 || body["release_id"].(float64) != 9 {
+		t.Errorf("body = %v, want build 42 release 9", body)
+	}
+	if body["refusal_reason"] != "" {
+		t.Errorf("refusal_reason = %v, want empty", body["refusal_reason"])
+	}
+	parts := body["parts"].([]any)
+	if len(parts) != 1 {
+		t.Fatalf("parts = %v, want one", parts)
+	}
+	part := parts[0].(map[string]any)
+	if part["name"] != "app" || part["sha256"] != "abc" || part["offset"].(float64) != 0x10000 || part["size"].(float64) != 123 {
+		t.Errorf("part = %v", part)
+	}
+
+	for _, tc := range []struct {
+		refusal leaflabapipb.BrowserFlashReleaseRefusal
+		want    string
+	}{
+		{leaflabapipb.BrowserFlashReleaseRefusal_BROWSER_FLASH_RELEASE_REFUSAL_NO_COMPLETE_RELEASE, string(browserflash.RefusalNoCompleteRelease)},
+		{leaflabapipb.BrowserFlashReleaseRefusal_BROWSER_FLASH_RELEASE_REFUSAL_INCOMPATIBLE_CHIP, string(browserflash.RefusalIncompatibleChip)},
+	} {
+		fake.releaseResp = &leaflabapipb.GetBrowserFlashReleaseResponse{RefusalReason: tc.refusal}
+		rec := httptest.NewRecorder()
+		app.handleBrowserFlashRelease(rec, httptest.NewRequest(http.MethodGet, "/flash/release", nil))
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode refusal: %v", err)
+		}
+		if body["refusal_reason"] != tc.want {
+			t.Errorf("refusal %v mapped to %v, want %q", tc.refusal, body["refusal_reason"], tc.want)
+		}
+	}
+
+	fake.releaseResp = nil
+	fake.releaseErr = status.Error(codes.Unauthenticated, "token revoked")
+	rec = httptest.NewRecorder()
+	app.handleBrowserFlashRelease(rec, httptest.NewRequest(http.MethodGet, "/flash/release", nil))
+	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/auth/login") {
+		t.Errorf("unauthenticated release: status %d, Location %q; want redirect to sign-in", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestBrowserFlashPart_ValidatesAndProxiesBytes(t *testing.T) {
+	fake := &browserFlashFake{partResp: &leaflabapipb.GetBrowserFlashPartResponse{Data: []byte{1, 2, 3}}}
+	app := browserFlashTestApp(fake)
+
+	for _, tc := range []string{
+		"/flash/part?part_name=app",
+		"/flash/part?release_id=0&part_name=app",
+		"/flash/part?release_id=abc&part_name=app",
+		"/flash/part?release_id=9",
+	} {
+		rec := httptest.NewRecorder()
+		app.handleBrowserFlashPart(rec, httptest.NewRequest(http.MethodGet, tc, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", tc, rec.Code)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	app.handleBrowserFlashPart(rec, httptest.NewRequest(http.MethodGet, "/flash/part?release_id=9&part_name=app", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Body.String() != string([]byte{1, 2, 3}) {
+		t.Errorf("body = %v, want [1 2 3]", rec.Body.Bytes())
+	}
+	if rec.Header().Get("Content-Type") != "application/octet-stream" {
+		t.Errorf("Content-Type = %q, want application/octet-stream", rec.Header().Get("Content-Type"))
+	}
+	if len(fake.partReqs) != 1 || fake.partReqs[0].GetReleaseId() != 9 || fake.partReqs[0].GetPartName() != "app" {
+		t.Errorf("GetBrowserFlashPart requests = %+v, want release 9 part app", fake.partReqs)
+	}
+}
+
+func TestBrowserFlashBoardAndCheckIn_ProxyJSON(t *testing.T) {
+	reportedAt := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	fake := &browserFlashFake{
+		boardResp: &leaflabapipb.CheckBrowserFlashBoardResponse{
+			Known:      true,
+			Ownership:  leaflabapipb.BrowserFlashBoardOwnership_BROWSER_FLASH_BOARD_OWNERSHIP_CALLER,
+			DisplayName: "Bench board",
+		},
+		checkInResp: &leaflabapipb.GetBrowserFlashCheckInResponse{
+			Reported:    true,
+			BuildNumber: 42,
+			ReportedAt:  timestamppb.New(reportedAt),
+		},
+	}
+	app := browserFlashTestApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleBrowserFlashBoard(rec, httptest.NewRequest(http.MethodGet, "/flash/board?device_id=leaflab-001122334455", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("board status = %d; body: %s", rec.Code, rec.Body.String())
+	}
+	var board map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &board); err != nil {
+		t.Fatalf("decode board: %v", err)
+	}
+	if board["known"] != true || board["display_name"] != "Bench board" || board["ownership"] != "BROWSER_FLASH_BOARD_OWNERSHIP_CALLER" {
+		t.Errorf("board body = %v", board)
+	}
+	if len(fake.boardReqs) != 1 || fake.boardReqs[0].GetDeviceId() != "leaflab-001122334455" {
+		t.Errorf("CheckBrowserFlashBoard requests = %+v", fake.boardReqs)
+	}
+
+	rec = httptest.NewRecorder()
+	app.handleBrowserFlashBoard(rec, httptest.NewRequest(http.MethodGet, "/flash/board", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("missing device_id: status = %d, want 400", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	app.handleBrowserFlashCheckIn(rec, httptest.NewRequest(http.MethodGet, "/flash/checkin?device_id=leaflab-001122334455&since=10", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("checkin status = %d; body: %s", rec.Code, rec.Body.String())
+	}
+	var checkIn map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &checkIn); err != nil {
+		t.Fatalf("decode checkin: %v", err)
+	}
+	if checkIn["reported"] != true || checkIn["build_number"].(float64) != 42 || checkIn["reported_at"] != "2026-03-01T12:00:00Z" {
+		t.Errorf("checkin body = %v", checkIn)
+	}
+	if len(fake.checkInReqs) != 1 || fake.checkInReqs[0].GetSince().GetSeconds() != 10 {
+		t.Errorf("GetBrowserFlashCheckIn requests = %+v, want since 10", fake.checkInReqs)
+	}
+
+	rec = httptest.NewRecorder()
+	app.handleBrowserFlashCheckIn(rec, httptest.NewRequest(http.MethodGet, "/flash/checkin?device_id=x&since=nope", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("invalid since: status = %d, want 400", rec.Code)
+	}
+}

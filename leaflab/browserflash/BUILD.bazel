@@ -18,7 +18,10 @@ go_library(
 go_test(
     name = "browserflash_test",
     size = "small",
-    srcs = ["browserflash_test.go"],
+    srcs = [
+        "browserflash_test.go",
+        "flow_test.go",
+    ],
     embedsrcs = glob(["testdata/*.bin"]),
     embed = [":browserflash"],
 )

@@ -130,6 +130,7 @@ go_test(
         "handlers_auth_test.go",
         "handlers_board_overview_sensors_test.go",
         "handlers_boards_test.go",
+        "handlers_browser_flash_test.go",
         "handlers_change_access_test.go",
         "handlers_chips_test.go",
         "handlers_dashboard_board_test.go",
@@ -157,6 +158,7 @@ go_test(
     deps = [
         "//leaflab/api/proto:leaflabapipb",
         "//leaflab/apitoken",
+        "//leaflab/browserflash",
         "//leaflab/sensorchange",
         "//libs/go/auth",
         "//libs/go/grpcauth",
