@@ -739,3 +739,109 @@ func TestContainerStatusRefreshShowsCountsWarningsAndAvailableActions(t *testing
 	assert.Equal(t, "resume", nextAction)
 	assert.Contains(t, out, "Resume work")
 }
+
+func TestContainerStatusFormOffersLoadingStateAndNoTypedIdentifiers(t *testing.T) {
+	env := newDeliveryWriteEnv(t)
+	body := statusReportBody(t, env, env.PebbleID, "", true)
+	assert.Contains(t, body, `class="badge`, "the container status renders as a badge")
+	assert.Contains(t, body, `hx-indicator="#container-report-submit"`)
+	assert.Contains(t, body, `hx-disable="#container-report-submit"`)
+	assert.Contains(t, body, `hx-sync="this:drop"`)
+	assert.Contains(t, body, `hx-target="#`+pages.MilestoneDetailAnchor+`"`)
+	assert.Contains(t, body, `name="acknowledge" value="1" required`)
+	for _, typed := range []string{
+		`name="product_id"`, `name="container_id"`, `name="milestone_id"`, `name="milepebble_id"`,
+	} {
+		assert.NotContains(t, body, typed, "operators pick containers, they never type identifiers")
+	}
+	// The consequence notice precedes the submit control inside the form.
+	consequence := strings.Index(body, `data-krill="container-report-consequence"`)
+	submit := strings.Index(body, `data-krill="container-report-submit"`)
+	require.Greater(t, consequence, 0)
+	require.Greater(t, submit, consequence)
+}
+
+func TestContainerStatusMilepebbleUncertainOutcomeThenCheckRecovers(t *testing.T) {
+	env := newDeliveryWriteEnv(t)
+	body := statusReportBody(t, env, env.PebbleID, "", true)
+	token, action := statusFormValues(t, body)
+	require.Equal(t, "start", action)
+	env.API.onRequest(func(req recordedRequest) (int, string) {
+		if id, ok := pathContainerAction(req.Path, "status"); ok {
+			var decoded struct {
+				Status string  `json:"status"`
+				Note   *string `json:"note"`
+			}
+			_ = json.Unmarshal(req.Body, &decoded)
+			env.applyStatusTransition(id, store.MilestoneStatus(decoded.Status), decoded.Note)
+			return http.StatusBadGateway, `{}`
+		}
+		return env.respondAPI(req)
+	})
+	rec := postWorkspaceForm(env.Mux, env.statusPath(env.PebbleID),
+		statusForm(token, action, "overview", "pebble note", true), true, env.Cookie)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "did not confirm whether the status change was recorded")
+	assert.Equal(t, 1, statusWriteCount(env))
+
+	check := deliveryWriteGet(env.Mux, env.pagePath(env.PebbleID)+"?check=status", true, env.Cookie)
+	require.Equal(t, http.StatusOK, check.Code)
+	checked := check.Body.String()
+	assert.Contains(t, checked, "P1 Workspace shell")
+	assert.Contains(t, checked, "Container checked")
+	_, checkedAction := statusFormValues(t, checked)
+	assert.Equal(t, "partial", checkedAction)
+	assert.Equal(t, store.MilestoneStatusInProgress, env.statusOf(env.PebbleID))
+	assert.Equal(t, 1, statusWriteCount(env), "the check never replays the write")
+}
+
+func TestContainerStatusCommittedRefreshFailuresKeepRecoveryGate(t *testing.T) {
+	cases := []struct {
+		name   string
+		breakR func(env *deliveryWriteEnv)
+		clearR func(env *deliveryWriteEnv)
+	}{
+		{"history read", func(e *deliveryWriteEnv) { e.setHistoryErr(errDeliveryReadFailed) }, func(e *deliveryWriteEnv) { e.setHistoryErr(nil) }},
+		{"task read", func(e *deliveryWriteEnv) { e.setTasksErr(errDeliveryReadFailed) }, func(e *deliveryWriteEnv) { e.setTasksErr(nil) }},
+		{"breakdown read", func(e *deliveryWriteEnv) { e.setBreakdownErr(e.MilestoneID, errDeliveryReadFailed) }, func(e *deliveryWriteEnv) { e.setBreakdownErr(e.MilestoneID, nil) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newDeliveryWriteEnv(t)
+			body := statusReportBody(t, env, env.MilestoneID, "", true)
+			token, action := statusFormValues(t, body)
+			env.API.onRequest(func(req recordedRequest) (int, string) {
+				if id, ok := pathContainerAction(req.Path, "status"); ok {
+					var decoded struct {
+						Status string  `json:"status"`
+						Note   *string `json:"note"`
+					}
+					_ = json.Unmarshal(req.Body, &decoded)
+					env.applyStatusTransition(id, store.MilestoneStatus(decoded.Status), decoded.Note)
+					tc.breakR(env)
+					return http.StatusCreated, fmt.Sprintf(`{"id":%q}`, uuid.NewString())
+				}
+				return env.respondAPI(req)
+			})
+			rec := postWorkspaceForm(env.Mux, env.statusPath(env.MilestoneID),
+				statusForm(token, action, "overview", "committed note", true), true, env.Cookie)
+			require.Equal(t, http.StatusOK, rec.Code)
+			out := rec.Body.String()
+			assert.Contains(t, out, "was recorded, but this container could not be fully refreshed")
+			assert.Contains(t, out, `data-krill="container-report-check"`)
+			assert.NotContains(t, out, "Started work on")
+			assert.NotContains(t, out, `data-krill="container-report-form"`)
+			assert.Equal(t, 1, statusWriteCount(env))
+
+			tc.clearR(env)
+			check := deliveryWriteGet(env.Mux, env.pagePath(env.MilestoneID)+"?check=status", true, env.Cookie)
+			require.Equal(t, http.StatusOK, check.Code)
+			checked := check.Body.String()
+			assert.Contains(t, checked, "Container checked")
+			assert.Contains(t, checked, `data-krill="container-report-form"`)
+			_, checkedAction := statusFormValues(t, checked)
+			assert.Equal(t, "partial", checkedAction)
+			assert.Equal(t, 1, statusWriteCount(env), "the check never writes")
+		})
+	}
+}
