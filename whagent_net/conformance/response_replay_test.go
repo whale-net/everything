@@ -12,7 +12,7 @@ import (
 	"github.com/whale-net/everything/whagent_net/responsecontract"
 )
 
-const replayCanary = "rejected-candidate-canary-value"
+const replayCanary = "rejected-candidate-canary-value-9f3c2a"
 
 func replayOutcomeEvent(t *testing.T, eventType string, payload json.RawMessage) events.ResponseOutcome {
 	t.Helper()
@@ -129,6 +129,68 @@ func TestResponseReplay_ProgressEventsSafeIdempotentAndAttemptBoundaries(t *test
 			assertNoCanary(t, "progress payload", payload)
 		})
 	}
+}
+
+func TestResponseReplay_CanaryAbsentFromHistoryStreamAndLogSurfaces(t *testing.T) {
+	fixture := loadResponseFixture(t)
+	require.NotEmpty(t, fixture.Canary)
+	schemas := fixtureSchemas()
+
+	// Drive every invalid fixture candidate that contains the real canary
+	// through validation and every replay/stream payload surface.
+	canaryCases := 0
+	for _, tc := range fixture.CandidateCases {
+		if tc.Valid || !strings.Contains(tc.Input, fixture.Canary) {
+			continue
+		}
+		canaryCases++
+		schema, ok := schemas[tc.Schema]
+		require.True(t, ok, "unknown schema %q", tc.Schema)
+		_, violation := responsecontract.ValidateCandidate(schema, tc.Input)
+		require.NotNil(t, violation, "case %s should be rejected", tc.Name)
+		assert.NotContains(t, violation.Error(), fixture.Canary)
+
+		failure := events.ExhaustedResponseOutcome(3, 3, violation.Path, violation.Reason)
+		failurePayload, err := failure.MarshalPayload()
+		require.NoError(t, err)
+		assertNoCanary(t, "failure event payload", failurePayload)
+
+		// History: stored event bytes and ResponseEventPayload parse.
+		_, parsedOutcome, ok := events.ResponseEventPayload(events.EventTypeResponseOutcome, failurePayload)
+		require.True(t, ok)
+		require.NotNil(t, parsedOutcome)
+		rawOutcome, err := json.Marshal(parsedOutcome)
+		require.NoError(t, err)
+		assertNoCanary(t, "history outcome JSON", rawOutcome)
+
+		// Stream: the same event must serialize identically when read live
+		// and when reconnected.
+		for round := 0; round < 2; round++ {
+			_, again, ok := events.ResponseEventPayload(events.EventTypeResponseOutcome, append([]byte(nil), failurePayload...))
+			require.True(t, ok)
+			assert.Equal(t, *parsedOutcome, *again)
+			streamJSON, err := json.Marshal(again)
+			require.NoError(t, err)
+			assertNoCanary(t, "stream outcome JSON", streamJSON)
+		}
+
+		// Logs/diagnostic error strings are built only from violation path /
+		// reason and outcome fields, never from the rejected input.
+		for _, diagnostic := range []string{
+			violation.Path, violation.Reason, failure.Failure.Path, failure.Failure.Reason,
+		} {
+			assert.NotContains(t, diagnostic, fixture.Canary)
+		}
+	}
+	require.Greater(t, canaryCases, 0, "fixture had no rejected candidate containing canary %q", fixture.Canary)
+
+	// Accepted payload never contains any rejected candidate content either.
+	valid := `{"ok":true}`
+	message, err := json.Marshal(map[string]any{"role": "assistant", "content": valid})
+	require.NoError(t, err)
+	payload, err := events.AttachResponseOutcome(message, events.AcceptedResponseOutcome(valid))
+	require.NoError(t, err)
+	assertNoCanary(t, "accepted history payload", payload)
 }
 
 func TestResponseReplay_FailureDiagnosticsDoNotEchoRejectedValues(t *testing.T) {

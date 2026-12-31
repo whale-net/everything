@@ -1,5 +1,7 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
+exports_files(["response_conformance_test.go"])
+
 go_library(
     name = "handlers",
     srcs = [
@@ -55,23 +57,34 @@ go_test(
         "context_test.go",
         "control_test.go",
         "expired_state_test.go",
+        "response_conformance_test.go",
         "response_events_test.go",
         "stream_sequencer_test.go",
         "transcript_sources_test.go",
         "usage_test.go",
     ],
+    data = [
+        "//whagent_net/conformance:testdata/response_cases.json",
+    ],
     embed = [":handlers"],
     deps = [
         "//libs/go/grpcauth",
         "//whagent_net/events",
+        "//whagent_net/mcp/tools",
         "//whagent_net/protos:whagentpb",
         "//whagent_net/session",
         "@com_github_google_uuid//:uuid",
+        "@com_github_modelcontextprotocol_go_sdk//mcp",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+        "@io_temporal_go_sdk//client",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//credentials/insecure",
         "@org_golang_google_grpc//status",
+        "@org_golang_google_grpc//test/bufconn",
+        "@org_golang_google_protobuf//proto",
+        "@rules_go//go/runfiles",
     ],
 )
 
@@ -97,6 +110,7 @@ go_test(
         "agent_definition_scopes_integration_test.go",
         "agent_response_integration_test.go",
         "agents_integration_test.go",
+        "response_contract_conformance_integration_test.go",
         "agents_lifecycle_integration_test.go",
         "agents_update_integration_test.go",
         "control_on_behalf_of_integration_test.go",

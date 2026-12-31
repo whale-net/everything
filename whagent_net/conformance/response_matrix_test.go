@@ -51,10 +51,12 @@ type overrideCase struct {
 type responseFixture struct {
 	SchemaVersion  string          `json:"schema_version"`
 	Feature        string          `json:"feature"`
+	Canary         string          `json:"canary"`
 	Surfaces       []string        `json:"surfaces"`
 	Rules          []responseRule  `json:"rules"`
 	CandidateCases []candidateCase `json:"candidate_cases"`
 	OverrideCases  []overrideCase  `json:"override_cases"`
+	RuleCoverage   []ruleCoverage  `json:"rule_coverage"`
 }
 
 func loadResponseFixture(t *testing.T) responseFixture {
@@ -179,6 +181,13 @@ func fixtureSchemas() map[string]*whagentpb.ResponseSchema {
 				{Name: "known", Type: whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_STRING},
 			},
 		}},
+		"object_reject": {Root: &whagentpb.ResponseField{
+			Type:             whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_OBJECT,
+			ExtraFieldPolicy: whagentpb.ResponseExtraFieldPolicy_RESPONSE_EXTRA_FIELD_POLICY_REJECT,
+			Fields: []*whagentpb.ResponseField{
+				{Name: "known", Type: whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_STRING},
+			},
+		}},
 	}
 }
 
@@ -261,6 +270,7 @@ func TestResponseContractMatrix_CandidateCasesDeterministic(t *testing.T) {
 		}
 	}
 
+	canaryHit := false
 	for _, tc := range fixture.CandidateCases {
 		t.Run(tc.Name, func(t *testing.T) {
 			schema, ok := schemas[tc.Schema]
@@ -294,17 +304,26 @@ func TestResponseContractMatrix_CandidateCasesDeterministic(t *testing.T) {
 			if tc.Reason != "" && !strings.Contains(firstReason, tc.Reason) {
 				t.Fatalf("reason = %q, want substring %q", firstReason, tc.Reason)
 			}
-			// Diagnostics must never echo candidate content.
-			canary := "rejected-candidate-canary"
+			// Diagnostics must never echo rejected candidate content, and the
+			// canary used as input must be the fixture's real canary value.
 			if !tc.Valid {
 				_, v := responsecontract.ValidateCandidate(schema, tc.Input)
 				if v != nil {
-					if strings.Contains(v.Error(), canary) {
-						t.Fatalf("violation leaked canary: %v", v)
+					if fixture.Canary == "" {
+						t.Fatal("fixture canary is empty")
+					}
+					if strings.Contains(v.Error(), fixture.Canary) || strings.Contains(v.Path, fixture.Canary) || strings.Contains(v.Reason, fixture.Canary) {
+						t.Fatalf("violation leaked canary %q: %+v", fixture.Canary, v)
+					}
+					if strings.Contains(tc.Input, fixture.Canary) {
+						canaryHit = true
 					}
 				}
 			}
 		})
+	}
+	if !canaryHit {
+		t.Fatalf("no invalid fixture candidate actually contained the canary %q", fixture.Canary)
 	}
 }
 
@@ -379,6 +398,48 @@ func TestResponseContractMatrix_ConfigurationBoundaries(t *testing.T) {
 				t.Fatalf("error %q does not name path %q", err.Error(), tc.path)
 			}
 		})
+	}
+}
+
+func TestResponseContractMatrix_PinnedSchemaAndLimitRoundTrip(t *testing.T) {
+	schemas := fixtureSchemas()
+	v1 := &whagentpb.ResponseSettings{Schema: schemas["nested"], AttemptLimit: i32p(4)}
+	v2 := &whagentpb.ResponseSettings{Schema: schemas["boolean"], AttemptLimit: i32p(9)}
+
+	for name, settings := range map[string]*whagentpb.ResponseSettings{"v1": v1, "v2": v2} {
+		t.Run(name+"_protojson_round_trip", func(t *testing.T) {
+			raw, err := protojson.Marshal(settings)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			decoded := &whagentpb.ResponseSettings{}
+			if err := protojson.Unmarshal(raw, decoded); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if !proto.Equal(settings, decoded) {
+				t.Fatalf("settings drifted after round trip")
+			}
+			if err := responsecontract.ValidateSettings(decoded); err != nil {
+				t.Fatalf("round-tripped settings invalid: %v", err)
+			}
+		})
+	}
+
+	// An existing session pinned to v1 resolves v1 even after v2 replaces
+	// the agent's current settings; a new session pinned to v2 resolves v2.
+	oldSession, err := responsecontract.Resolve(v1, nil)
+	if err != nil {
+		t.Fatalf("resolve old pinned revision: %v", err)
+	}
+	newSession, err := responsecontract.Resolve(v2, nil)
+	if err != nil {
+		t.Fatalf("resolve new pinned revision: %v", err)
+	}
+	if oldSession.AttemptLimit != 4 || oldSession.Schema.GetRoot().GetType() != whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_OBJECT {
+		t.Fatalf("old pinned revision drifted: %+v", oldSession)
+	}
+	if newSession.AttemptLimit != 9 || newSession.Schema.GetRoot().GetType() != whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_BOOLEAN {
+		t.Fatalf("new pinned revision drifted: %+v", newSession)
 	}
 }
 

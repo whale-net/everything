@@ -7,6 +7,8 @@ page (FR3, C15, NFR3, issue #2247), are this package's other consumers;
 remaining FR4/FR9 pieces land in later tasks under the same plan (#2233)."""
 
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+
+exports_files(["response_conformance_test.go"])
 load("//tools/bazel:release.bzl", "release_app")
 
 go_library(
@@ -152,6 +154,7 @@ go_test(
         "handlers_session_test.go",
         "handlers_session_usage_live_test.go",
         "handlers_turn_response_test.go",
+        "response_conformance_test.go",
         "expired_state_test.go",
         "handlers_sessions_test.go",
         "main_test.go",
@@ -167,7 +170,9 @@ go_test(
     data = glob(
         ["*.go"],
         exclude = ["*_test.go"],
-    ),
+    ) + [
+        "//whagent_net/conformance:testdata/response_cases.json",
+    ],
     embed = [":ui_lib"],
     deps = [
         "//libs/go/grpcauth",

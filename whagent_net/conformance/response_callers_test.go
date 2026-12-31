@@ -17,21 +17,23 @@ import (
 	"github.com/whale-net/everything/whagent_net/responsecontract"
 )
 
-// callerParityClient embeds the generated client interface so only the RPCs
-// exercised by the caller paths need implementations; reaching an unexpected
-// RPC fails loudly instead of returning a zero response.
-type callerParityClient struct {
+// recordingCallerClient is a real gRPC client boundary for the MCP tools:
+// it records the exact request the real tool produced and returns only the
+// async acceptance envelope the real service returns (never a canned
+// ResponseOutcome). Service/caller outcome parity is proven against the real
+// SessionServer in whagent_net/api/handlers/response_conformance_test.go.
+type recordingCallerClient struct {
 	pb.SessionServiceClient
-	startReq       *pb.StartSessionRequest
-	sendReq        *pb.SendTurnRequest
-	readResp       *pb.ReadTranscriptResponse
-	sendOutcome    *pb.ResponseOutcome
-	startCalls     int
-	sendCalls      int
-	readTranscript int
+	startReq    *pb.StartSessionRequest
+	sendReq     *pb.SendTurnRequest
+	startCalls  int
+	sendCalls   int
+	readCalls   int
+	readResp    *pb.ReadTranscriptResponse
+	unexpected  []string
 }
 
-func (f *callerParityClient) StartSession(_ context.Context, in *pb.StartSessionRequest, _ ...grpc.CallOption) (*pb.StartSessionResponse, error) {
+func (f *recordingCallerClient) StartSession(_ context.Context, in *pb.StartSessionRequest, _ ...grpc.CallOption) (*pb.StartSessionResponse, error) {
 	f.startCalls++
 	f.startReq = in
 	return &pb.StartSessionResponse{
@@ -39,26 +41,36 @@ func (f *callerParityClient) StartSession(_ context.Context, in *pb.StartSession
 	}, nil
 }
 
-func (f *callerParityClient) SendTurn(_ context.Context, in *pb.SendTurnRequest, _ ...grpc.CallOption) (*pb.SendTurnResponse, error) {
+func (f *recordingCallerClient) SendTurn(_ context.Context, in *pb.SendTurnRequest, _ ...grpc.CallOption) (*pb.SendTurnResponse, error) {
 	f.sendCalls++
 	f.sendReq = in
-	out := f.sendOutcome
-	if out == nil {
-		out = &pb.ResponseOutcome{Outcome: &pb.ResponseOutcome_AcceptedJson{AcceptedJson: `{"answer":"ok"}`}}
-	}
 	return &pb.SendTurnResponse{
-		Session:         &pb.Session{SessionId: in.GetSessionId(), State: pb.SessionState_SESSION_STATE_AWAITING_INPUT},
-		Turn:            3,
-		ResponseOutcome: out,
+		Session: &pb.Session{SessionId: in.GetSessionId(), State: pb.SessionState_SESSION_STATE_AWAITING_INPUT},
+		Turn:    1,
 	}, nil
 }
 
-func (f *callerParityClient) ReadTranscript(_ context.Context, in *pb.ReadTranscriptRequest, _ ...grpc.CallOption) (*pb.ReadTranscriptResponse, error) {
-	f.readTranscript++
+func (f *recordingCallerClient) ReadTranscript(_ context.Context, in *pb.ReadTranscriptRequest, _ ...grpc.CallOption) (*pb.ReadTranscriptResponse, error) {
+	f.readCalls++
 	if f.readResp != nil {
 		return f.readResp, nil
 	}
 	return &pb.ReadTranscriptResponse{NextFromSeq: in.GetFromSeq()}, nil
+}
+
+type rejectingCallerClient struct {
+	pb.SessionServiceClient
+	calls []string
+}
+
+func (f *rejectingCallerClient) StartSession(context.Context, *pb.StartSessionRequest, ...grpc.CallOption) (*pb.StartSessionResponse, error) {
+	f.calls = append(f.calls, "StartSession")
+	return nil, assert.AnError
+}
+
+func (f *rejectingCallerClient) SendTurn(context.Context, *pb.SendTurnRequest, ...grpc.CallOption) (*pb.SendTurnResponse, error) {
+	f.calls = append(f.calls, "SendTurn")
+	return nil, assert.AnError
 }
 
 func callTool(t *testing.T, client pb.SessionServiceClient, name string, args map[string]any) *mcp.CallToolResult {
@@ -96,108 +108,6 @@ func structuredMap(t *testing.T, res *mcp.CallToolResult) map[string]any {
 	return out
 }
 
-func TestResponseCallers_OverrideParityAcrossServiceConsumerParent(t *testing.T) {
-	validOverrides := []struct {
-		name string
-		raw  string
-	}{
-		{"replace", `{"mode":"replace","schema":{"root":{"type":"boolean"}},"attempt_limit":5}`},
-		{"inherit_limit", `{"mode":"inherit","attempt_limit":7}`},
-		{"disable", `{"mode":"disable"}`},
-		{"omitted", ""},
-	}
-	outcomes := []struct {
-		name    string
-		outcome *pb.ResponseOutcome
-	}{
-		{"accepted", &pb.ResponseOutcome{Outcome: &pb.ResponseOutcome_AcceptedJson{AcceptedJson: `{"answer":"ok"}`}}},
-		{"exhausted", &pb.ResponseOutcome{Outcome: &pb.ResponseOutcome_Failure{Failure: &pb.ResponseFailure{
-			Code: "response_validation_exhausted", AttemptsUsed: 3, AttemptLimit: 5, Path: "root", Reason: "malformed JSON",
-		}}}},
-	}
-	for _, ov := range validOverrides {
-		for _, outcome := range outcomes {
-			t.Run(ov.name+"/"+outcome.name, func(t *testing.T) {
-				consumer := &callerParityClient{sendOutcome: outcome.outcome}
-				consumerArgs := map[string]any{"session_id": "sess-1", "input": "answer"}
-				if ov.raw != "" {
-					consumerArgs["response_override"] = parseJSONArg(t, ov.raw)
-				}
-				consumerOut := structuredMap(t, callTool(t, consumer, "send_turn", consumerArgs))
-
-				parent := &callerParityClient{sendOutcome: outcome.outcome}
-				parentArgs := map[string]any{"agent_id": "agent-1", "first_turn": "answer"}
-				if ov.raw != "" {
-					parentArgs["response_override"] = parseJSONArg(t, ov.raw)
-				}
-				parentOut := structuredMap(t, callTool(t, parent, "start_session", parentArgs))
-
-				require.Equal(t, 1, consumer.sendCalls)
-				require.Equal(t, 1, parent.sendCalls)
-				require.Equal(t, 1, parent.startCalls)
-				assert.Equal(t, "answer", consumer.sendReq.GetInput())
-				assert.Equal(t, consumer.sendReq.GetInput(), parent.sendReq.GetInput())
-				assert.True(t, proto.Equal(consumer.sendReq.GetResponseOverride(), parent.sendReq.GetResponseOverride()),
-					"consumer=%v parent=%v", consumer.sendReq.GetResponseOverride(), parent.sendReq.GetResponseOverride())
-				assert.Equal(t, consumerOut["turn"], parentOut["turn"])
-				assert.Equal(t, consumerOut["response_outcome"], parentOut["response_outcome"])
-
-				// Service path uses the same shared resolver on the same override.
-				resolved, err := responsecontract.Resolve(nil, consumer.sendReq.GetResponseOverride())
-				require.NoError(t, err)
-				if ov.name == "replace" {
-					assert.NotNil(t, resolved.Schema)
-				} else {
-					assert.Nil(t, resolved.Schema)
-				}
-				if ov.name == "replace" {
-					assert.Equal(t, int32(5), resolved.AttemptLimit)
-				}
-				if ov.name == "inherit_limit" {
-					assert.Equal(t, int32(7), resolved.AttemptLimit)
-				}
-			})
-		}
-	}
-}
-
-func TestResponseCallers_InvalidOverridesRejectedBeforeAnyRPC(t *testing.T) {
-	cases := []struct {
-		name string
-		raw  string
-		path string
-	}{
-		{"unknown_key", `{"bogus":1}`, "bogus"},
-		{"limit_zero", `{"attempt_limit":0}`, "responseOverride.attemptLimit"},
-		{"limit_eleven", `{"attempt_limit":11}`, "responseOverride.attemptLimit"},
-		{"replace_missing_schema", `{"mode":"replace"}`, "responseOverride.schema"},
-		{"disable_with_schema", `{"mode":"disable","schema":{"root":{"type":"boolean"}}}`, "responseOverride.schema"},
-		{"duplicate_schema_field", `{"mode":"replace","schema":{"root":{"type":"object","fields":[{"name":"a","type":"string"},{"name":"a","type":"boolean"}]}}}`, "root.a"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			consumer := &callerParityClient{}
-			res := callTool(t, consumer, "send_turn", map[string]any{
-				"session_id": "sess-1", "input": "hi", "response_override": parseJSONArg(t, tc.raw),
-			})
-			require.True(t, res.IsError)
-			text := toolResultText(res)
-			assert.Contains(t, text, tc.path)
-			assert.Zero(t, consumer.sendCalls)
-			assert.Zero(t, consumer.startCalls)
-
-			parent := &callerParityClient{}
-			res = callTool(t, parent, "start_session", map[string]any{
-				"agent_id": "agent-1", "first_turn": "hi", "response_override": parseJSONArg(t, tc.raw),
-			})
-			require.True(t, res.IsError)
-			assert.Contains(t, toolResultText(res), tc.path)
-			assert.Zero(t, parent.sendCalls)
-			assert.Zero(t, parent.startCalls)
-		})
-	}
-}
-
 func toolResultText(res *mcp.CallToolResult) string {
 	var b strings.Builder
 	for _, c := range res.Content {
@@ -208,58 +118,140 @@ func toolResultText(res *mcp.CallToolResult) string {
 	return b.String()
 }
 
-func TestResponseCallers_ReadTranscriptTypedOutcomeParity(t *testing.T) {
-	for _, check := range []struct {
-		name   string
-		event  *pb.TranscriptEvent
-		verify func(t *testing.T, ev map[string]any)
-	}{
-		{
-			name: "accepted",
-			event: &pb.TranscriptEvent{
-				Seq: 1, Turn: 1, Type: "assistant_message",
-				Payload: []byte(`{"role":"assistant","content":"{\"answer\":\"ok\"}"}`),
-				ResponseOutcome: &pb.ResponseOutcome{Outcome: &pb.ResponseOutcome_AcceptedJson{
-					AcceptedJson: `{"answer":"ok"}`,
-				}},
-			},
-			verify: func(t *testing.T, ev map[string]any) {
-				outcome, ok := ev["response_outcome"].(map[string]any)
-				require.True(t, ok)
-				assert.Equal(t, `{"answer":"ok"}`, outcome["accepted_json"])
-				assert.NotContains(t, ev["payload"], "candidate-secret")
-			},
-		},
-		{
-			name: "exhausted",
-			event: &pb.TranscriptEvent{
-				Seq: 2, Turn: 1, Type: "response_outcome",
-				Payload: []byte(`{"failure":{"code":"response_validation_exhausted","attempts_used":3,"attempt_limit":3,"path":"root","reason":"malformed JSON"}}`),
-				ResponseOutcome: &pb.ResponseOutcome{Outcome: &pb.ResponseOutcome_Failure{Failure: &pb.ResponseFailure{
-					Code: "response_validation_exhausted", AttemptsUsed: 3, AttemptLimit: 3, Path: "root", Reason: "malformed JSON",
-				}}},
-			},
-			verify: func(t *testing.T, ev map[string]any) {
-				outcome, ok := ev["response_outcome"].(map[string]any)
-				require.True(t, ok)
-				failure, ok := outcome["failure"].(map[string]any)
-				require.True(t, ok)
-				assert.Equal(t, "response_validation_exhausted", failure["code"])
-				assert.Equal(t, "root", failure["path"])
-				assert.Nil(t, outcome["accepted_json"])
-			},
-		},
-	} {
-		t.Run(check.name, func(t *testing.T) {
-			client := &callerParityClient{readResp: &pb.ReadTranscriptResponse{
-				Events: []*pb.TranscriptEvent{check.event}, NextFromSeq: check.event.GetSeq() + 1,
-			}}
-			out := structuredMap(t, callTool(t, client, "read_transcript", map[string]any{"session_id": "sess-1"}))
-			events, ok := out["events"].([]any)
-			require.True(t, ok)
-			require.Len(t, events, 1)
-			check.verify(t, events[0].(map[string]any))
-			assert.Equal(t, 1, client.readTranscript)
+// TestResponseCallers_RealMCPToolsExposeContract drives the real MCP tool
+// argument parser/validator with every valid fixture override through both
+// consumer (send_turn) and parent (start_session + first_turn) callers, and
+// asserts the exact override proto each forwards matches the shared resolver.
+func TestResponseCallers_RealMCPToolsExposeContract(t *testing.T) {
+	fixture := loadResponseFixture(t)
+	schemas := fixtureSchemas()
+	for _, tc := range fixture.OverrideCases {
+		if !tc.Valid {
+			continue
+		}
+		t.Run(tc.Name, func(t *testing.T) {
+			var pinned *pb.ResponseSettings
+			if tc.PinnedSchema != "" {
+				pinned = &pb.ResponseSettings{Schema: schemas[tc.PinnedSchema]}
+				if tc.PinnedLimit > 0 {
+					pinned.AttemptLimit = i32p(tc.PinnedLimit)
+				}
+			}
+			args := map[string]any{}
+			rawOverride := buildOverrideJSON(t, tc)
+			if rawOverride != "" {
+				args["response_override"] = parseJSONArg(t, rawOverride)
+			}
+
+			consumer := &recordingCallerClient{}
+			consumerArgs := map[string]any{"session_id": "sess-1", "input": "answer"}
+			for k, v := range args {
+				consumerArgs[k] = v
+			}
+			_ = structuredMap(t, callTool(t, consumer, "send_turn", consumerArgs))
+			require.Equal(t, 1, consumer.sendCalls)
+			assert.Equal(t, "answer", consumer.sendReq.GetInput())
+
+			parent := &recordingCallerClient{}
+			parentArgs := map[string]any{"agent_id": "agent-1", "first_turn": "answer"}
+			for k, v := range args {
+				parentArgs[k] = v
+			}
+			_ = structuredMap(t, callTool(t, parent, "start_session", parentArgs))
+			require.Equal(t, 1, parent.startCalls)
+			require.Equal(t, 1, parent.sendCalls)
+			assert.True(t, proto.Equal(consumer.sendReq.GetResponseOverride(), parent.sendReq.GetResponseOverride()),
+				"consumer=%v parent=%v", consumer.sendReq.GetResponseOverride(), parent.sendReq.GetResponseOverride())
+
+			resolved, err := responsecontract.Resolve(pinned, consumer.sendReq.GetResponseOverride())
+			require.NoError(t, err)
+			if (resolved.Schema != nil) != tc.Enforced {
+				t.Fatalf("enforced = %v, want %v", resolved.Schema != nil, tc.Enforced)
+			}
+			if resolved.AttemptLimit != tc.Limit {
+				t.Fatalf("limit = %d, want %d", resolved.AttemptLimit, tc.Limit)
+			}
 		})
 	}
+}
+
+func buildOverrideJSON(t *testing.T, tc overrideCase) string {
+	t.Helper()
+	if tc.Name == "inherit_omitted" || tc.Name == "no_pinned_no_override" {
+		return ""
+	}
+	payload := map[string]any{}
+	if tc.Mode != "" && tc.Mode != "unspecified" {
+		payload["mode"] = tc.Mode
+	}
+	if tc.ReplacementSchema != "" {
+		payload["schema"] = map[string]any{"root": map[string]any{"type": schemaTypeName(tc.ReplacementSchema)}}
+	}
+	if tc.OverrideLimitSet || tc.OverrideLimit != 0 {
+		payload["attempt_limit"] = tc.OverrideLimit
+	}
+	raw, err := json.Marshal(payload)
+	require.NoError(t, err)
+	return string(raw)
+}
+
+func schemaTypeName(name string) string {
+	switch name {
+	case "boolean":
+		return "boolean"
+	case "string_enum", "string_length":
+		return "string"
+	case "nested", "object_optional", "object_allow", "object_reject":
+		return "object"
+	default:
+		return "string"
+	}
+}
+
+// TestResponseCallers_InvalidOverridesRejectedBeforeAnyRPC proves the real
+// MCP surface rejects invalid overrides and invalid agent settings before
+// any outbound RPC is attempted.
+func TestResponseCallers_InvalidOverridesRejectedBeforeAnyRPC(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		path string
+	}{
+		{"unknown_key", `{"bogus":1}`, "bogus"},
+		{"duplicate_alias", `{"mode":"inherit","attemptLimit":4,"attempt_limit":4}`, "attemptLimit"},
+		{"limit_zero", `{"attempt_limit":0}`, "responseOverride.attemptLimit"},
+		{"limit_eleven", `{"attempt_limit":11}`, "responseOverride.attemptLimit"},
+		{"replace_missing_schema", `{"mode":"replace"}`, "responseOverride.schema"},
+		{"disable_with_schema", `{"mode":"disable","schema":{"root":{"type":"boolean"}}}`, "responseOverride.schema"},
+		{"inherit_with_schema", `{"mode":"inherit","schema":{"root":{"type":"boolean"}}}`, "responseOverride.schema"},
+		{"duplicate_schema_field", `{"mode":"replace","schema":{"root":{"type":"object","fields":[{"name":"a","type":"string"},{"name":"a","type":"boolean"}]}}}`, "root.a"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			consumer := &rejectingCallerClient{}
+			res := callTool(t, consumer, "send_turn", map[string]any{
+				"session_id": "sess-1", "input": "hi", "response_override": parseJSONArg(t, tc.raw),
+			})
+			require.True(t, res.IsError)
+			assert.Contains(t, toolResultText(res), tc.path)
+			assert.Empty(t, consumer.calls)
+
+			parent := &rejectingCallerClient{}
+			res = callTool(t, parent, "start_session", map[string]any{
+				"agent_id": "agent-1", "first_turn": "hi", "response_override": parseJSONArg(t, tc.raw),
+			})
+			require.True(t, res.IsError)
+			assert.Contains(t, toolResultText(res), tc.path)
+			assert.Empty(t, parent.calls)
+		})
+	}
+
+	// response_override on start_session requires first_turn and never starts.
+	client := &rejectingCallerClient{}
+	res := callTool(t, client, "start_session", map[string]any{
+		"agent_id": "agent-1", "response_override": parseJSONArg(t, `{"mode":"disable"}`),
+	})
+	require.True(t, res.IsError)
+	assert.Contains(t, toolResultText(res), "first_turn")
+	assert.Empty(t, client.calls)
 }
