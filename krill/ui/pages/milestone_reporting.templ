@@ -1,0 +1,153 @@
+package pages
+
+import "github.com/whale-net/everything/libs/go/htmxui"
+
+// ContainerReport is the detail rail's status-reporting view model: at most
+// one eligible transition for the container's current status, bound to a
+// one-shot form token, plus recovery feedback when a submission is uncertain.
+type ContainerReport struct {
+	ContainerName string
+	CurrentStatus string
+
+	// Action is "start", "partial" or "resume"; empty when no reporting edge
+	// is available from the container's current status.
+	Action      string
+	ActionLabel string
+
+	SourceStatus string
+	TargetStatus string
+
+	PostPath string
+	Tab      string
+
+	// CheckHref is the read-only check URL; CheckPath is shown only while a
+	// check is needed, so a fresh check hides the button again.
+	CheckHref string
+	CheckPath string
+
+	// Token is the one-shot workspace intent bound to actor, action, product
+	// and exact container.
+	Token     string
+	CanSubmit bool
+	Note      string
+
+	Error    string
+	Feedback string
+}
+
+// RequiresAcknowledgement is true only for starting planned work, the one edge
+// this surface cannot undo.
+func (r ContainerReport) RequiresAcknowledgement() bool {
+	return r.Action == "start"
+}
+
+// Instruction is the pre-submit consequence sentence naming the container and
+// the unchanged counts.
+func (r ContainerReport) Instruction() string {
+	switch r.Action {
+	case "start":
+		return "Start work on " + r.ContainerName + ": status moves from " + r.SourceStatus +
+			" to " + r.TargetStatus + ". Tasks, assignments and claims do not change. " +
+			"Starting work cannot be undone here."
+	case "partial":
+		return "Report " + r.ContainerName + " partially complete: status moves from " + r.SourceStatus +
+			" to " + r.TargetStatus + ". Tasks, assignments and claims do not change. " +
+			"This means work has stopped and removes the container from Overview's in-flight list."
+	case "resume":
+		return "Resume work on " + r.ContainerName + ": status moves from " + r.SourceStatus +
+			" to " + r.TargetStatus + ". Tasks, assignments and claims do not change."
+	default:
+		return ""
+	}
+}
+
+// HasContent says whether the rail has anything to show; an operator on a
+// container with no available edge and no feedback gets no card.
+func (r ContainerReport) HasContent() bool {
+	return r.Action != "" || r.Token != "" || r.Error != "" || r.Feedback != "" ||
+		r.CheckPath != "" || r.Note != ""
+}
+
+// ContainerReportForm renders the report action, its inline feedback and the
+// read-only check link in the detail rail.
+templ ContainerReportForm(report ContainerReport) {
+	if report.HasContent() {
+		<div class="card bg-base-100 border border-base-300" data-krill="container-report"
+			data-krill-action={ report.Action }>
+			<div class="card-body gap-3">
+				<h2 class="card-title text-base">Report status</h2>
+				<p class="text-sm" data-krill="container-report-container">
+					Container: <span class="font-medium">{ report.ContainerName }</span>
+				</p>
+				if report.Error != "" {
+					@htmxui.Alert(htmxui.AlertError, report.Error, templ.Attributes{
+						"data-krill": "container-report-error",
+					})
+				}
+				if report.Feedback != "" {
+					<p role="status" class="alert alert-info" data-krill="container-report-feedback">{ report.Feedback }</p>
+				}
+				if report.CanSubmit {
+					<form
+						id="container-report-form"
+						data-krill="container-report-form"
+						method="post"
+						action={ templ.URL(report.PostPath) }
+						hx-post={ report.PostPath }
+						hx-target={ "#" + MilestoneDetailAnchor }
+						hx-swap="outerHTML"
+						hx-indicator="#container-report-submit"
+						hx-disable="#container-report-submit"
+						hx-sync="this:drop"
+					>
+						<input type="hidden" name="workspace_intent" value={ report.Token }/>
+						<input type="hidden" name="action" value={ report.Action }/>
+						<input type="hidden" name="tab" value={ report.Tab }/>
+						<p class="text-sm" data-krill="container-report-consequence">{ report.Instruction() }</p>
+						if report.RequiresAcknowledgement() {
+							<label class="label cursor-pointer justify-start gap-2" data-krill="container-report-ack-label">
+								<input class="checkbox" type="checkbox" name="acknowledge" value="1" required
+									data-krill="container-report-ack"/>
+								<span class="label-text">I understand starting work cannot be undone here.</span>
+							</label>
+						}
+						<label class="block text-sm" for="container-report-note">
+							<span class="label-text">Note for status history (optional)</span>
+							<textarea id="container-report-note" name="note" rows="2"
+								class="textarea w-full" data-krill="container-report-note"
+								placeholder="Add context for the status history">{ report.Note }</textarea>
+						</label>
+						<div class="mt-3 flex items-center justify-end gap-2">
+							<button id="container-report-submit" type="submit" class="btn btn-primary"
+								data-krill="container-report-submit">
+								<span class="htmx-indicator loading loading-spinner loading-sm" aria-hidden="true"></span>
+								{ report.ActionLabel }
+							</button>
+						</div>
+					</form>
+				} else if report.Note != "" {
+					<div class="card bg-base-100 border border-base-300" data-krill="container-report-unsent-note">
+						<div class="card-body">
+							<h3 class="card-title text-base">Unsent note</h3>
+							<p class="whitespace-pre-wrap break-words">{ report.Note }</p>
+						</div>
+					</div>
+				}
+				if report.CheckPath != "" {
+					<a id="check-container-report" class="btn"
+						href={ templ.URL(report.CheckPath) }
+						data-krill="container-report-check"
+						hx-get={ report.CheckPath }
+						hx-target={ "#" + MilestoneDetailAnchor }
+						hx-swap="outerHTML"
+						hx-indicator="#check-container-report"
+						hx-sync="this:drop"
+					>
+						<span class="htmx-indicator loading loading-spinner loading-sm" aria-hidden="true"></span>
+						Check this container
+					</a>
+				}
+			</div>
+		</div>
+	}
+}

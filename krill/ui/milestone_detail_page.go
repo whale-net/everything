@@ -54,11 +54,43 @@ func (app *App) handleProductMilestoneDetail(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	operator := app.canSubmitWorkspace(r)
+	var statusIntent workspaceIntent
+	var statusBefore workspaceAttempt
+	if operator {
+		if actor, ok := app.operatorSubject(r); ok {
+			statusIntent = containerStatusIntent(product.ID, mid, actor)
+			statusBefore = app.workspaceAttemptOf(statusIntent)
+		} else {
+			operator = false
+		}
+	}
+
+	showDelivery := r.URL.Query().Get("tab") == milestoneTabDelivery
+
 	// Read unfiltered so a container whose status a table filter hides still opens by id.
 	listing, err := app.spec.Delivery(r.Context(), product.ID, nil)
 	if err != nil {
 		logger.Error("milestone detail: delivery listing read failed",
 			"product", product.ID.String(), "container", mid.String(), "error", err)
+		if operator && (detailCheckOf(r) == milestoneCheckStatus || statusBefore.result.needsCheck()) {
+			page := app.deliveryProblemPage(r, product.ID, mid, showDelivery,
+				"This container's current status and history could not be checked.")
+			feedback := "This container could not be fully read. Check this container before reporting a status."
+			if statusBefore.result.needsCheck() {
+				feedback = containerRecoveryFeedback(statusBefore.result)
+			}
+			checkPath := deliveryCheckPath(product.ID, mid, showDelivery, milestoneCheckStatus, nil)
+			page.Report = &pages.ContainerReport{
+				ContainerName: "This container",
+				Tab:           deliveryTabField(showDelivery),
+				CheckHref:     checkPath,
+				CheckPath:     checkPath,
+				Feedback:      feedback,
+			}
+			app.renderContainerDetail(w, r, page, http.StatusOK)
+			return
+		}
 		app.renderMilestoneDetailProblem(w, r, product, http.StatusInternalServerError,
 			"The product's milestones could not be read. See the logs.")
 		return
@@ -71,14 +103,24 @@ func (app *App) handleProductMilestoneDetail(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	app.renderContainerDetail(w, r, app.buildContainerDetail(r, product, listing, container), http.StatusOK)
+	page := app.buildContainerDetailView(r, product, listing, container, showDelivery)
+	if operator {
+		app.prepareContainerReport(r, &page, statusIntent, statusBefore, detailCheckOf(r) == milestoneCheckStatus)
+	}
+	app.renderContainerDetail(w, r, page, http.StatusOK)
 }
 
 // buildContainerDetail assembles the selected view for a resolved container.
 func (app *App) buildContainerDetail(r *http.Request, product store.Product, listing slice.DeliveryListing, c taskContainer) pages.MilestoneDetailPage {
+	return app.buildContainerDetailView(r, product, listing, c, r.URL.Query().Get("tab") == milestoneTabDelivery)
+}
+
+// buildContainerDetailView assembles the selected view when the caller already
+// knows the selected tab (a form POST carries it in the form body).
+func (app *App) buildContainerDetailView(r *http.Request, product store.Product, listing slice.DeliveryListing, c taskContainer, showDelivery bool) pages.MilestoneDetailPage {
 	page := buildMilestoneDetailPage(product, c)
 	ctx := r.Context()
-	page.ShowDelivery = r.URL.Query().Get("tab") == "delivery"
+	page.ShowDelivery = showDelivery
 	if page.ShowDelivery {
 		page.Path = page.DeliveryPath
 		if c.ParentID != uuid.Nil {
@@ -99,6 +141,7 @@ func (app *App) buildContainerDetail(r *http.Request, product store.Product, lis
 		page.Rail.StatusHistoryPath += milestoneDeliveryQuery
 	}
 	delivery.TasksAllDoneWarning = page.Rail.TasksAllDoneWarning
+	page.Report = app.containerReportBase(r, product, c, showDelivery)
 	return page
 }
 

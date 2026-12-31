@@ -428,6 +428,9 @@ func (app *App) mountShellPages(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+productPathPrefix+milestonesSuffix+"/{mid}", app.readerRoute(app.handleProductMilestoneDetail))
 	// Status history, spelled from the rail's own suffix so link and route match.
 	mux.HandleFunc("GET "+productPathPrefix+milestonesSuffix+"/{mid}"+milestoneStatusHistorySuffix, app.readerRoute(app.handleProductMilestoneStatusHistory))
+	// Status reporting resolves identity through operatorRoute; the three
+	// reporting edges are checked against a fresh delivery read before writing.
+	mux.HandleFunc("POST "+productPathPrefix+milestonesSuffix+"/{mid}/status", app.operatorRoute(app.handleContainerStatus))
 
 	// The Product switcher records the pick as last-viewed and 302s to the same
 	// area under the new product.
