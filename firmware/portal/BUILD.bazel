@@ -1,5 +1,7 @@
 """Provisioning hotspot and captive portal."""
 
+load("@rules_cc//cc:defs.bzl", "cc_test")
+
 package(default_visibility = ["//visibility:public"])
 
 ESP32_COMPAT = [
@@ -20,6 +22,16 @@ cc_library(
     hdrs = ["portal_timeout.h"],
 )
 
+cc_test(
+    name = "portal_timeout_test",
+    srcs = ["portal_timeout_test.cc"],
+    deps = [
+        ":portal_timeout",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
 # Host-safe.
 cc_library(
     name = "portal_provisioning",
@@ -30,6 +42,18 @@ cc_library(
         ":portal_timeout",
         "//firmware/mode:mode_controller",
         "@pigweed//pw_log",
+    ],
+)
+
+cc_test(
+    name = "portal_provisioning_test",
+    srcs = ["portal_provisioning_test.cc"],
+    deps = [
+        ":hotspot",
+        ":portal_provisioning",
+        "//firmware/mode:mode_controller",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
     ],
 )
 
