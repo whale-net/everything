@@ -45,6 +45,19 @@ func boardStateVariant(state leaflabapipb.ReportingState) htmxui.BadgeVariant {
 // needsApprovalMessage is the notice shared by the board list and board page.
 const needsApprovalMessage = "Needs approval to keep working"
 
+// ownershipLossWarning is shown wherever a board leaves its current owner
+// (release, clear, reassign). The owner is not told; the export hint is the
+// only way they keep their readings and name.
+const ownershipLossWarning = "The current owner will lose sight of this board's past readings and board name, so they must export them first. Sensor names pass to the next owner."
+
+// ownershipSameUserNote covers reassigning a board to the user who already owns it.
+const ownershipSameUserNote = "Reassigning to the same user also hides earlier history."
+
+// adminClearConfirm and adminReassignConfirm are the admin's hx-confirm prompts.
+const adminClearConfirm = "Clear ownership of this board? It will become unowned. " + ownershipLossWarning + " The owner has not been notified, so ask them to export first."
+
+const adminReassignConfirm = "Reassign this board? " + ownershipLossWarning + " The owner has not been notified, so ask them to export first. " + ownershipSameUserNote
+
 // updateResultLabel and updateResultVariant map a board's last update result.
 func updateResultLabel(result string) string {
 	switch result {

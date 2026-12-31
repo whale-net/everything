@@ -106,6 +106,7 @@ templ ownershipControls(boardID int64, users []*leaflabapipb.LeafLabUser) {
 			hx-post={ fmt.Sprintf("/admin/boards/%d/reassign", boardID) }
 			hx-target="#owned-boards-table"
 			hx-swap="outerHTML"
+			hx-confirm={ adminReassignConfirm }
 			class="flex items-center gap-1"
 		>
 			<select name="new_owner_leaflab_user_id" class="select select-bordered select-sm">
@@ -119,7 +120,7 @@ templ ownershipControls(boardID int64, users []*leaflabapipb.LeafLabUser) {
 			hx-post={ fmt.Sprintf("/admin/boards/%d/clear", boardID) }
 			hx-target="#owned-boards-table"
 			hx-swap="outerHTML"
-			hx-confirm="Clear ownership of this board? It will become unowned."
+			hx-confirm={ adminClearConfirm }
 		>
 			<button type="submit" class="btn btn-sm btn-error btn-outline">Clear</button>
 		</form>
