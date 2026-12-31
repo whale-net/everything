@@ -128,11 +128,14 @@ type MessageHandler struct {
 	reports      map[int64]string      // board_id -> last report
 	read         map[int64]bool        // sensor_id -> read since it was last reported anew
 	connectSends map[int64]connectSend // board_id -> send awaiting the connect's other message
+
+	unknownMu sync.Mutex
+	unknown   map[string]unknownSensor // device_id/name -> readings no sensor matches
 }
 
 func NewMessageHandler(logger *slog.Logger, repo SensorRepository, cache *SensorCache, publisher correctivePublisher) *MessageHandler {
 	return &MessageHandler{logger: logger, repo: repo, cache: cache, publisher: publisher, sharedUsername: "rabbit",
-		reports: map[int64]string{}, read: map[int64]bool{}, connectSends: map[int64]connectSend{}}
+		reports: map[int64]string{}, read: map[int64]bool{}, connectSends: map[int64]connectSend{}, unknown: map[string]unknownSensor{}}
 }
 
 // Handle processes one board message. A returned error names the board and is
@@ -158,8 +161,9 @@ func (h *MessageHandler) dispatch(ctx context.Context, deviceID string, parts []
 	switch {
 	case len(parts) == 3 && parts[2] == "manifest":
 		return h.handleManifest(ctx, deviceID, msg.Body)
-	case len(parts) == 4 && parts[2] == "sensor":
-		return h.handleSensorReading(ctx, deviceID, parts[3], msg.Body)
+	case len(parts) >= 4 && parts[2] == "sensor":
+		// A name containing '.' or '/' spans several words of the routing key.
+		return h.handleSensorReading(ctx, deviceID, strings.Join(parts[3:], "."), msg)
 	case len(parts) == 4 && parts[2] == "firmware" && parts[3] == "report":
 		return h.handleFirmwareReport(ctx, deviceID, msg.Body)
 	case len(parts) == 3 && parts[2] == "config":
@@ -295,6 +299,7 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 			SensorID: sensorID, Name: sd.Name, TypeName: typeName, ChipModel: sd.ChipModel, HW: hw,
 		})
 		h.cache.Set(deviceID, sd.Name, SensorInfo{SensorID: sensorID, BoardID: boardID})
+		h.forgetUnknown(deviceID, sd.Name)
 		h.logger.Info("sensor registered",
 			"device_id", deviceID,
 			"sensor", sd.Name,
@@ -354,7 +359,12 @@ func (h *MessageHandler) priorSensorNames(ctx context.Context, boardID int64) (m
 // between; readings written before the move keep the region they were
 // stamped with (snapshot at insert). The cache's job here is sensor_id
 // resolution only.
-func (h *MessageHandler) handleSensorReading(ctx context.Context, deviceID, sensorName string, body []byte) error {
+func (h *MessageHandler) handleSensorReading(ctx context.Context, deviceID, sensorName string, msg rmq.Message) error {
+	var reading firmwarepb.SensorReading
+	if err := proto.Unmarshal(msg.Body, &reading); err != nil {
+		return &rmq.PermanentError{Err: fmt.Errorf("unmarshal SensorReading: %w", err)}
+	}
+
 	info, ok := h.cache.Get(deviceID, sensorName)
 	if !ok {
 		var err error
@@ -363,7 +373,11 @@ func (h *MessageHandler) handleSensorReading(ctx context.Context, deviceID, sens
 			return fmt.Errorf("cache miss DB lookup for %s/%s: %w", deviceID, sensorName, err)
 		}
 		if !ok {
-			h.logger.Warn("reading dropped — sensor not in DB yet, manifest not received",
+			// The manifest naming it may be waiting on a retry behind us.
+			if h.awaitsManifest(deviceID, sensorName, time.Now()) {
+				return fmt.Errorf("reading for sensor %q: %w", sensorName, errSensorNotReported)
+			}
+			h.logger.Warn("reading dropped — sensor not in DB, manifest not received",
 				"device_id", deviceID,
 				"sensor", sensorName,
 			)
@@ -372,17 +386,16 @@ func (h *MessageHandler) handleSensorReading(ctx context.Context, deviceID, sens
 		h.cache.Set(deviceID, sensorName, info)
 	}
 
-	var reading firmwarepb.SensorReading
-	if err := proto.Unmarshal(body, &reading); err != nil {
-		return &rmq.PermanentError{Err: fmt.Errorf("unmarshal SensorReading: %w", err)}
-	}
-
 	var configVersion *int64
 	if v, ok := h.cache.GetConfigVersion(deviceID); ok {
 		configVersion = &v
 	}
 
-	recordedAt := time.Now()
+	// Arrival time, so readings held back by an outage do not bunch at its end.
+	recordedAt := msg.ReceivedAt
+	if recordedAt.IsZero() {
+		recordedAt = time.Now()
+	}
 	if err := h.repo.InsertReading(
 		ctx,
 		info.SensorID,

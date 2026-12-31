@@ -25,6 +25,9 @@ type Message struct {
 	Body          []byte
 	ReplyTo       string
 	CorrelationID string
+	// ReceivedAt is when the consumer first received the message, kept across
+	// delayed retries. A requeued delivery (PreserveOrder) starts over.
+	ReceivedAt time.Time
 }
 
 // MessageHandler is a function that handles incoming messages
@@ -387,6 +390,7 @@ func (c *Consumer) handleMessage(ctx context.Context, delivery amqp.Delivery) {
 	if key, ok := delivery.Headers[HeaderRoutingKey].(string); ok {
 		delivery.RoutingKey = key
 	}
+	receivedAt := stampReceived(&delivery, time.Now())
 
 	// Find matching handler
 	var handler MessageHandler
@@ -413,6 +417,7 @@ func (c *Consumer) handleMessage(ctx context.Context, delivery amqp.Delivery) {
 		Body:          delivery.Body,
 		ReplyTo:       delivery.ReplyTo,
 		CorrelationID: delivery.CorrelationId,
+		ReceivedAt:    receivedAt,
 	}
 
 	// Call handler

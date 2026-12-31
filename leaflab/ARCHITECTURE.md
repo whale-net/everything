@@ -134,7 +134,7 @@ FirmwarePublisher.HandleConfigMessage():
 | Routing key | Action |
 |-------------|--------|
 | `leaflab.<dev>.manifest` | Upsert board, upsert sensors (waiting rename, then name, then hardware address; see DATA.md), populate sensor cache |
-| `leaflab.<dev>.sensor.<name>` | Cache lookup → insert `sensor_reading` row with config_version stamp |
+| `leaflab.<dev>.sensor.<name>` | Cache lookup → insert `sensor_reading` row with config_version stamp; `<name>` may span several words (`.` or `/` in the name), and an unknown name is retried for 2 minutes |
 | `leaflab.<dev>.config` | Decode `DeviceConfig`, persist as JSONB to `device_config` table |
 | `leaflab.<dev>.config.ack` | Mark accepted, update config version cache — never a placement write (NFR4: `PlaceSensor` is the sole writer of `sensor.region_id` / `sensor_region_history`) |
 

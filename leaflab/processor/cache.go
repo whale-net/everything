@@ -1,6 +1,15 @@
 package main
 
-import "sync"
+import (
+	"strings"
+	"sync"
+)
+
+// wireName is a sensor name as it reads back from a routing key: the MQTT
+// plugin turns '/' into '.', so the two cannot be told apart.
+func wireName(name string) string {
+	return strings.ReplaceAll(name, "/", ".")
+}
 
 // SensorInfo holds the DB IDs needed to write a sensor_reading row.
 //
@@ -40,7 +49,7 @@ func (c *SensorCache) Load(entries map[string]map[string]SensorInfo) {
 			c.devices[deviceID] = make(map[string]SensorInfo)
 		}
 		for name, info := range sensors {
-			c.devices[deviceID][name] = info
+			c.devices[deviceID][wireName(name)] = info
 		}
 	}
 }
@@ -61,7 +70,7 @@ func (c *SensorCache) Set(deviceID, sensorName string, info SensorInfo) {
 	if c.devices[deviceID] == nil {
 		c.devices[deviceID] = make(map[string]SensorInfo)
 	}
-	c.devices[deviceID][sensorName] = info
+	c.devices[deviceID][wireName(sensorName)] = info
 }
 
 // Get returns the SensorInfo for a sensor, and whether it was found.
@@ -72,7 +81,7 @@ func (c *SensorCache) Get(deviceID, sensorName string) (SensorInfo, bool) {
 	if !ok {
 		return SensorInfo{}, false
 	}
-	info, ok := sensors[sensorName]
+	info, ok := sensors[wireName(sensorName)]
 	return info, ok
 }
 

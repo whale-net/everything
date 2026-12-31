@@ -118,28 +118,50 @@ func (r *Repository) UpsertSensorLabel(ctx context.Context, sensorID int64, name
 const reportableSensor = `(s.holds_name OR EXISTS (SELECT 1 FROM sensor_retirement_history h
 		WHERE h.sensor_id = s.sensor_id AND h.valid_to IS NULL))`
 
+// readingSensors resolves each (device, published name) to the sensor whose
+// readings arrive under it, keyed as wireName keys it. A board that has not
+// applied a rename still publishes the earlier name, so that beats a sensor
+// only waiting to take the name. A sensor holding its name beats a retired one.
+const readingSensors = `
+	WITH named AS (
+		SELECT s.sensor_id, s.board_id, s.name, s.holds_name,
+		       EXISTS (SELECT 1 FROM sensor_desired_change c
+		               WHERE c.sensor_id = s.sensor_id AND c.field = 'name'
+		                 AND c.valid_to IS NULL AND c.accepted_at IS NULL) AS rename_waiting
+		FROM sensor s
+		WHERE ` + reportableSensor + `
+	), candidate AS (
+		SELECT sensor_id, board_id, name, holds_name,
+		       CASE WHEN rename_waiting THEN 0 ELSE 2 END AS rank,
+		       NULL::timestamptz AS left_at
+		FROM named
+		UNION ALL
+		SELECT s.sensor_id, s.board_id, n.name, s.holds_name, 1, n.valid_to
+		FROM named s
+		JOIN sensor_name_history n ON n.sensor_id = s.sensor_id AND n.valid_to IS NOT NULL
+		WHERE s.holds_name AND s.rename_waiting
+	)
+	SELECT DISTINCT ON (b.device_id, replace(c.name, '/', '.'))
+	       b.device_id, replace(c.name, '/', '.'), c.sensor_id, c.board_id
+	FROM candidate c
+	JOIN board b ON b.board_id = c.board_id
+	WHERE ($1 = '' OR b.device_id = $1) AND ($2 = '' OR replace(c.name, '/', '.') = $2)
+	ORDER BY b.device_id, replace(c.name, '/', '.'),
+	         c.holds_name DESC, c.rank DESC, c.left_at DESC, c.sensor_id DESC
+`
+
 // GetSensor returns the SensorInfo for a specific device+sensor name, or
-// (zero, false) if not found. Used for cache-miss recovery. A board still to
-// apply a rename reads under an earlier name of the sensor. Region is not
+// (zero, false) if not found. Used for cache-miss recovery. Region is not
 // part of the result: readings resolve it from the sensor row at insert
 // time (see InsertReading).
 func (r *Repository) GetSensor(ctx context.Context, deviceID, sensorName string) (SensorInfo, bool, error) {
+	if deviceID == "" || sensorName == "" {
+		return SensorInfo{}, false, nil
+	}
 	var info SensorInfo
-	err := r.db.QueryRow(ctx, `
-		SELECT s.sensor_id, s.board_id
-		FROM sensor s
-		JOIN board b ON b.board_id = s.board_id
-		WHERE b.device_id = $1
-		  AND ((s.name = $2 AND `+reportableSensor+`)
-		       OR (s.holds_name
-		           AND EXISTS (SELECT 1 FROM sensor_desired_change c
-		                       WHERE c.sensor_id = s.sensor_id AND c.field = 'name'
-		                         AND c.valid_to IS NULL AND c.accepted_at IS NULL)
-		           AND EXISTS (SELECT 1 FROM sensor_name_history n
-		                       WHERE n.sensor_id = s.sensor_id AND n.name = $2 AND n.valid_to IS NOT NULL)))
-		ORDER BY s.name = $2 DESC, s.holds_name DESC, s.sensor_id DESC
-		LIMIT 1
-	`, deviceID, sensorName).Scan(&info.SensorID, &info.BoardID)
+	var device, name string
+	err := r.db.QueryRow(ctx, readingSensors, deviceID, wireName(sensorName)).
+		Scan(&device, &name, &info.SensorID, &info.BoardID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SensorInfo{}, false, nil
@@ -152,13 +174,7 @@ func (r *Repository) GetSensor(ctx context.Context, deviceID, sensorName string)
 // LoadSensorCache queries all boards and their sensors from the DB and
 // returns them as a map of device_id → sensor_name → SensorInfo.
 func (r *Repository) LoadSensorCache(ctx context.Context) (map[string]map[string]SensorInfo, error) {
-	rows, err := r.db.Query(ctx, `
-		SELECT DISTINCT ON (b.device_id, s.name) b.device_id, s.name, s.sensor_id, s.board_id
-		FROM sensor s
-		JOIN board b ON b.board_id = s.board_id
-		WHERE `+reportableSensor+`
-		ORDER BY b.device_id, s.name, s.holds_name DESC, s.sensor_id DESC
-	`)
+	rows, err := r.db.Query(ctx, readingSensors, "", "")
 	if err != nil {
 		return nil, fmt.Errorf("load sensor cache: %w", err)
 	}

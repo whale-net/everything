@@ -23,6 +23,9 @@ const (
 	// HeaderExpiresAt is the Unix-millisecond deadline of a message published
 	// with an expiry; the broker's own expiration does not survive a retry.
 	HeaderExpiresAt = "x-rmq-expires-at"
+	// HeaderReceivedAt is the Unix-millisecond time the consumer first
+	// received a message.
+	HeaderReceivedAt = "x-rmq-received-at"
 )
 
 const (
@@ -227,6 +230,21 @@ func retryPublishing(d amqp.Delivery, attempts, permanentAttempts, expiresAt int
 		Type:            d.Type,
 		Body:            d.Body,
 	}
+}
+
+// stampReceived returns when d was first received, recording now on a first
+// delivery so that a republished retry carries it.
+func stampReceived(d *amqp.Delivery, now time.Time) time.Time {
+	if ms := headerInt(d.Headers, HeaderReceivedAt); ms > 0 {
+		return time.UnixMilli(ms)
+	}
+	headers := amqp.Table{}
+	for k, v := range d.Headers {
+		headers[k] = v
+	}
+	headers[HeaderReceivedAt] = now.UnixMilli()
+	d.Headers = headers
+	return now
 }
 
 // expiryDeadline returns the message's deadline in Unix milliseconds, or 0.

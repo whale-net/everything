@@ -176,6 +176,7 @@ type Message struct {
     Body          []byte
     ReplyTo       string
     CorrelationID string
+    ReceivedAt    time.Time // first receipt, kept across delayed retries
 }
 ```
 
@@ -213,7 +214,7 @@ Set `PreserveOrder` when the handler's writes depend on delivery order. A transi
 Consequences for handlers without `PreserveOrder`:
 
 - Delivery order is not preserved across a failure, and a message can be delivered more than once. Handlers must tolerate both.
-- A retried message reaches the handler with its original routing key. A dead-lettered copy that was retried carries that key in the `x-rmq-routing-key` header. The consumer also sets `x-rmq-attempts`, `x-rmq-permanent-attempts` and, for messages published with an expiry, `x-rmq-expires-at`.
+- A retried message reaches the handler with its original routing key. A dead-lettered copy that was retried carries that key in the `x-rmq-routing-key` header. The consumer also sets `x-rmq-attempts`, `x-rmq-permanent-attempts`, `x-rmq-received-at` (behind `Message.ReceivedAt`; a `PreserveOrder` requeue starts it over) and, for messages published with an expiry, `x-rmq-expires-at`.
 - A message published with an expiry is discarded (with a WARNING) rather than retried past that deadline.
 - With a `ReplyTo`, a reply is sent for every attempt.
 - The broker user needs configure and write permission on `rmq-retry.*` queues. If a retry cannot be scheduled, a permanent failure is dead-lettered, and a transient one is republished to the back of the consumer's own queue after `MinDelay` (messages behind it wait at most that long per failing message). Only if that republish also fails is it requeued after `MaxDelay`, blocking the consumer.
