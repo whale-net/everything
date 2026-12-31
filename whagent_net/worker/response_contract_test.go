@@ -952,6 +952,82 @@ func TestSessionWorkflow_ResponseContract_OverrideAffectsOneTurnOnly(t *testing.
 	assert.Equal(t, int32(5), callIns[1].ResponseContract.AttemptLimit)
 }
 
+func TestSessionWorkflow_ResponseContract_ExhaustedOverrideThenInheritedSuccess(t *testing.T) {
+	ts := testsuite.WorkflowTestSuite{}
+	env := ts.NewTestWorkflowEnvironment()
+
+	pinnedSchema := rcStringSchema("text")
+	replacementSchema := rcStringSchema("other")
+	cap := &rcCapture{}
+	rcWireWorkflow(env, rcResolvedSettings(rcSettings(pinnedSchema, 4)), cap, func(n int) bool { return n >= 2 })
+
+	exhausted := events.ExhaustedResponseOutcome(1, 1, "root", "malformed json")
+	accepted := events.AcceptedResponseOutcome(`{"text":"inherited"}`)
+
+	var mu sync.Mutex
+	calls := 0
+	env.OnActivity(ActivityCallModel, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, in CallModelInput) (CallModelResult, error) {
+			cap.addCallModel(in)
+			mu.Lock()
+			calls++
+			n := calls
+			mu.Unlock()
+			if n == 1 {
+				return CallModelResult{
+					Response:        llm.Response{Usage: llm.UsageReport{PromptTokens: 2, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(10)}},
+					ResponseOutcome: &exhausted,
+				}, nil
+			}
+			return CallModelResult{
+				Response: llm.Response{
+					Message: llm.Message{Role: llm.RoleAssistant, Content: `{"text":"inherited"}`},
+					Usage:   llm.UsageReport{PromptTokens: 3, CompletionTokens: 2, ProviderCostUSD: rcProviderCost(20)},
+				},
+				ResponseOutcome: &accepted,
+			}, nil
+		})
+
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SignalSendTurn, SendTurnSignal{
+			Input: "first",
+			ResponseOverride: &whagentpb.TurnResponseOverride{
+				Mode:         whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_REPLACE,
+				Schema:       replacementSchema,
+				AttemptLimit: rcI32(1),
+			},
+		})
+	}, time.Second)
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SignalSendTurn, SendTurnSignal{Input: "second"})
+	}, 2*time.Second)
+	env.ExecuteWorkflow(SessionWorkflow, SessionWorkflowInput{SessionID: testSessionID()})
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+
+	callIns := cap.snapshotCallModel()
+	require.Len(t, callIns, 2)
+	require.NotNil(t, callIns[0].ResponseContract)
+	assert.Equal(t, "other", rcFirstFieldName(callIns[0].ResponseContract.Schema))
+	assert.Equal(t, int32(1), callIns[0].ResponseContract.AttemptLimit)
+	require.NotNil(t, callIns[1].ResponseContract)
+	assert.Equal(t, "text", rcFirstFieldName(callIns[1].ResponseContract.Schema), "next turn inherits the pinned schema")
+	assert.Equal(t, int32(4), callIns[1].ResponseContract.AttemptLimit, "next turn inherits the pinned limit")
+
+	commits := cap.snapshotCommits()
+	require.Len(t, commits, 2)
+	require.NotNil(t, commits[0].ResponseOutcome)
+	require.NotNil(t, commits[0].ResponseOutcome.Failure)
+	assert.Equal(t, events.ResponseValidationExhaustedCode, commits[0].ResponseOutcome.Failure.Code)
+	assert.Equal(t, int32(1), commits[0].ResponseOutcome.Failure.AttemptsUsed)
+	assert.Equal(t, int32(1), commits[0].ResponseOutcome.Failure.AttemptLimit)
+	assert.Empty(t, commits[0].Response.Message.Content)
+	require.NotNil(t, commits[1].ResponseOutcome)
+	require.NotNil(t, commits[1].ResponseOutcome.AcceptedJSON)
+	assert.Equal(t, `{"text":"inherited"}`, *commits[1].ResponseOutcome.AcceptedJSON)
+	assert.Equal(t, `{"text":"inherited"}`, commits[1].Response.Message.Content)
+}
+
 func TestSessionWorkflow_ResponseContract_DisablePreservesOrdinaryBehavior(t *testing.T) {
 	ts := testsuite.WorkflowTestSuite{}
 	env := ts.NewTestWorkflowEnvironment()

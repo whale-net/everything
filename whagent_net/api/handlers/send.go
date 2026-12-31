@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	pb "github.com/whale-net/everything/whagent_net/protos"
-	"github.com/whale-net/everything/whagent_net/responsecontract"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -53,9 +52,17 @@ func (s *SessionServer) SendTurn(ctx context.Context, req *pb.SendTurnRequest) (
 
 	override := req.GetResponseOverride()
 	if override != nil {
-		if _, err := responsecontract.Resolve(nil, override); err != nil {
+		def, err := s.currentDefinition(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateTurnResponseOverride(def.ResponseSettings, override); err != nil {
 			return nil, status.Errorf(codes.InvalidArgument, "invalid response_override: %v", err)
 		}
+	}
+	turn, err := s.sendTurnCorrelation(ctx, id)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "resolve turn correlation: %v", err)
 	}
 
 	// Fire-and-forget: SignalWorkflow queues the turn onto the running
@@ -66,7 +73,7 @@ func (s *SessionServer) SendTurn(ctx context.Context, req *pb.SendTurnRequest) (
 		return nil, status.Errorf(codes.Internal, "signal session workflow: %v", err)
 	}
 
-	return &pb.SendTurnResponse{Session: sessionToProto(sess)}, nil
+	return acceptedTurnResponse(sess, turn), nil
 }
 
 // sendTurnSignal mirrors worker.SendTurnSignal (whagent_net/worker/
