@@ -513,7 +513,10 @@ type EnrolmentCodeRow struct {
 	DeviceID string
 	// IssuerOwnsBoard is whether the issuer currently owns that board.
 	IssuerOwnsBoard bool
-	LastReadingAt   *time.Time
+	// HistoryFrom is the start of the issuer's current ownership of that
+	// board; nil when the ownership keeps the full history.
+	HistoryFrom   *time.Time
+	LastReadingAt *time.Time
 }
 
 // GetEnrolmentCode returns found=false for a code the issuer did not issue.
@@ -522,7 +525,9 @@ func (r *Repository) GetEnrolmentCode(ctx context.Context, codeID, issuerUserID 
 	err := r.db.QueryRow(ctx, `
 		SELECT c.expires_at, c.consumed_at, c.invalidated_at, c.failed_attempts,
 		       c.enrolled_board_id, COALESCE(b.device_id, ''),
-		       boh.leaflab_user_id IS NOT NULL, v.last_reading_at
+		       boh.leaflab_user_id IS NOT NULL,
+		       CASE WHEN boh.full_history THEN NULL ELSE boh.valid_from END,
+		       v.last_reading_at
 		FROM enrolment_code c
 		LEFT JOIN board b ON b.board_id = c.enrolled_board_id
 		LEFT JOIN board_owner_history boh ON boh.board_id = c.enrolled_board_id AND boh.valid_to IS NULL
@@ -530,7 +535,7 @@ func (r *Repository) GetEnrolmentCode(ctx context.Context, codeID, issuerUserID 
 		LEFT JOIN v_board_last_reading v ON v.board_id = c.enrolled_board_id
 		WHERE c.enrolment_code_id = $1 AND c.issuer_leaflab_user_id = $2`, codeID, issuerUserID).Scan(
 		&row.ExpiresAt, &row.ConsumedAt, &row.InvalidatedAt, &row.FailedAttempts,
-		&row.BoardID, &row.DeviceID, &row.IssuerOwnsBoard, &row.LastReadingAt)
+		&row.BoardID, &row.DeviceID, &row.IssuerOwnsBoard, &row.HistoryFrom, &row.LastReadingAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return EnrolmentCodeRow{}, false, nil
 	}

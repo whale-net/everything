@@ -30,11 +30,17 @@ func (s *LeafLabAPIServer) GetEnrolmentCodeStatus(ctx context.Context, req *pb.G
 	if resp.State != pb.EnrolmentCodeState_ENROLMENT_CODE_STATE_USED || row.BoardID == nil {
 		return resp, nil
 	}
-	resp.BoardId, resp.DeviceId = row.BoardID, row.DeviceID
-	// A board since handed to someone else is no longer the caller's to watch.
-	if row.IssuerOwnsBoard {
-		resp.ReportingState = reportingState(row.LastReadingAt, now)
+	// A board the issuer no longer owns is hidden, including its id and state.
+	if !row.IssuerOwnsBoard {
+		return resp, nil
 	}
+	resp.BoardId, resp.DeviceId = row.BoardID, row.DeviceID
+	owned := VisibleBoard{BoardID: *row.BoardID, DeviceID: row.DeviceID}
+	if row.HistoryFrom != nil {
+		owned.HistoryFrom = *row.HistoryFrom
+	}
+	// A reading from before the current ownership counts as no reading.
+	resp.ReportingState = reportingState(historyWindowTime(owned, row.LastReadingAt), now)
 	return resp, nil
 }
 
