@@ -255,6 +255,20 @@ func (f *writeSurfaceEvents) addOpen(id uuid.UUID, q store.OpenQuestion) {
 	f.openQuestions[id] = append(f.openQuestions[id], q)
 }
 
+// addOpening appends an opening round and its open question together so a
+// re-rendered page can bind a reviewed opening to immutable history.
+func (f *writeSurfaceEvents) addOpening(id uuid.UUID, seq int, q store.OpenQuestion) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.bySession[id] = append(f.bySession[id], store.RevisionEvent{
+		ID: uuid.New(), SessionID: id, SeqNo: seq, EventType: store.EventTypeDraft,
+		OpenQuestionsDelta: store.OpenQuestionsDelta{Opened: []store.OpenQuestionOpened{
+			{QuestionID: q.QuestionID, Text: q.Text, Blocking: q.Blocking},
+		}},
+	})
+	f.openQuestions[id] = append(f.openQuestions[id], q)
+}
+
 // ---------------------------------------------------------------------------
 // the environment one test drives
 // ---------------------------------------------------------------------------
@@ -306,7 +320,13 @@ func newDesignWriteEnv(t *testing.T) *designWriteEnv {
 		byProduct: map[uuid.UUID][]store.DesignSession{productID: {ds}},
 	}
 	events := &writeSurfaceEvents{
-		bySession: map[uuid.UUID][]store.RevisionEvent{},
+		bySession: map[uuid.UUID][]store.RevisionEvent{sessionID: {{
+			ID: uuid.New(), SessionID: sessionID, SeqNo: 1, EventType: store.EventTypeDraft,
+			OpenQuestionsDelta: store.OpenQuestionsDelta{Opened: []store.OpenQuestionOpened{
+				{QuestionID: testClosedQuestion, Text: testClosedQuestionText, Blocking: true},
+				{QuestionID: testKeptQuestion, Text: testKeptQuestionText, Blocking: false},
+			}},
+		}}},
 		openQuestions: map[uuid.UUID][]store.OpenQuestion{sessionID: {
 			{QuestionID: testClosedQuestion, Text: testClosedQuestionText, Blocking: true, OpenedAtSeqNo: 1},
 			{QuestionID: testKeptQuestion, Text: testKeptQuestionText, Blocking: false, OpenedAtSeqNo: 1},
@@ -1572,11 +1592,8 @@ const (
 // n stale ticks carries. It is spelled out here rather than reaching into the
 // production constant, so a reworded alert is a deliberate change to this
 // expectation and not something a test silently follows.
-func staleTickRejectionMessageFor(n int) string {
-	if n == 1 {
-		return "A question you selected has already closed. No answer was sent."
-	}
-	return fmt.Sprintf("%d questions you selected have already closed. No answer was sent.", n)
+func closedQuestionRejectionFor(text string) string {
+	return fmt.Sprintf("“%s” was closed since you reviewed it", text)
 }
 
 // TestDesignWrite_StaleAnswer_RefusedByTheUIWithAFreshlyReadRail is the
@@ -1613,7 +1630,7 @@ func TestDesignWrite_StaleAnswer_RefusedByTheUIWithAFreshlyReadRail(t *testing.T
 			body := rec.Body.String()
 			require.Equal(t, http.StatusOK, rec.Code, body)
 			assertFollowUpErrorShown(t, body)
-			assert.Contains(t, body, staleTickRejectionMessageFor(1))
+			assert.Contains(t, body, closedQuestionRejectionFor(testClosedQuestionText))
 
 			// The refusal is the UI's, not the fake's: nothing was posted,
 			// so krill had no chance to accept it and drop the resolve.
@@ -1692,7 +1709,8 @@ func TestDesignWrite_SeveralStaleTicks_RefuseTheWholeRound(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			env := newDesignWriteEnv(t)
 			acceptAnswerRounds(t, env)
-			env.Events.addOpen(env.SessionID, store.OpenQuestion{QuestionID: testSecondStaleQuestion, Text: "what is the timeout?", OpenedAtSeqNo: 1})
+			env.Events.addOpening(env.SessionID, 2, store.OpenQuestion{QuestionID: testSecondStaleQuestion, Text: "what is the timeout?", OpenedAtSeqNo: 2})
+			require.Equal(t, http.StatusOK, env.getDetail(t, designSessionPath(env.ProductID, env.SessionID)).Code)
 			env.Events.resolveOne(env.SessionID, testClosedQuestion)
 			env.Events.resolveOne(env.SessionID, testSecondStaleQuestion)
 			const followUp = "Two of these were answered while I was writing."
@@ -1705,9 +1723,8 @@ func TestDesignWrite_SeveralStaleTicks_RefuseTheWholeRound(t *testing.T) {
 
 			require.Equal(t, http.StatusOK, rec.Code, body)
 			assertFollowUpErrorShown(t, body)
-			assert.Contains(t, body, staleTickRejectionMessageFor(2))
-			assert.NotContains(t, body, staleTickRejectionMessageFor(1),
-				"two stale ticks must not read as one")
+			assert.Contains(t, body, closedQuestionRejectionFor(testClosedQuestionText))
+			assert.Contains(t, body, closedQuestionRejectionFor("what is the timeout?"))
 			assert.Empty(t, answerWriteRequests(env.API),
 				"a partially applied round is worse than none: no round is posted when any tick is stale")
 			assertNoSuccessConfirmation(t, rec, hx)
@@ -1747,7 +1764,7 @@ func TestDesignWrite_MixedFreshAndStaleTicks_RefuseTheWholeRound(t *testing.T) {
 
 			require.Equal(t, http.StatusOK, rec.Code, body)
 			assertFollowUpErrorShown(t, body)
-			assert.Contains(t, body, staleTickRejectionMessageFor(1))
+			assert.Contains(t, body, closedQuestionRejectionFor(testClosedQuestionText))
 			assert.Empty(t, answerWriteRequests(env.API),
 				"the fresh tick must not buy the round a pass: a stale tick refuses it whole")
 			assertNoSuccessConfirmation(t, rec, hx)
@@ -2143,13 +2160,6 @@ func TestDesignWrite_StoreValidationRejection_RendersNoStoreText(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			env := newDesignWriteEnv(t)
-			// A question the rail offers but no round ever opened, so the
-			// UI's staleness check passes and krill's own validation is
-			// what refuses.
-			env.Events.addOpen(env.SessionID, store.OpenQuestion{
-				QuestionID: testClosedQuestion, Text: testClosedQuestionText,
-				Blocking: true, OpenedAtSeqNo: 9,
-			})
 			env.API.onRequest(func(req recordedRequest) (int, string) {
 				if req.Path == "/sessions/init" {
 					return 0, ""
@@ -2226,10 +2236,6 @@ func TestDesignWrite_UnknownStoreValidation_DegradesToAGenericRefusal(t *testing
 func TestDesignWrite_Refusal_LogsNoError(t *testing.T) {
 	t.Run("store validation rejection", func(t *testing.T) {
 		env := newDesignWriteEnv(t)
-		env.Events.addOpen(env.SessionID, store.OpenQuestion{
-			QuestionID: testClosedQuestion, Text: testClosedQuestionText,
-			Blocking: true, OpenedAtSeqNo: 9,
-		})
 		env.API.onRequest(func(req recordedRequest) (int, string) {
 			if req.Path == "/sessions/init" {
 				return 0, ""

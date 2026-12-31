@@ -88,12 +88,20 @@ func firstLine(s string) string {
 // is fatal (ErrNotFound means 404); log and question read failures degrade to
 // inline alerts. now is passed so all relative ages share one instant.
 func (app *App) buildDesignSessionDetail(ctx context.Context, productID, id uuid.UUID, now time.Time) (pages.DesignSessionDetailPage, error) {
+	page, _, _, err := app.buildDesignSessionDetailState(ctx, productID, id, now)
+	return page, err
+}
+
+// buildDesignSessionDetailState is buildDesignSessionDetail retaining the raw
+// fresh reads, so an answer can compare selections against the same source
+// snapshot it renders.
+func (app *App) buildDesignSessionDetailState(ctx context.Context, productID, id uuid.UUID, now time.Time) (pages.DesignSessionDetailPage, []store.RevisionEvent, []store.OpenQuestion, error) {
 	summary, err := app.designSessions.GetSummaryByID(ctx, id)
 	if err != nil {
-		return pages.DesignSessionDetailPage{}, err
+		return pages.DesignSessionDetailPage{}, nil, nil, err
 	}
 	if summary.ID != id || summary.ProductID != productID {
-		return pages.DesignSessionDetailPage{}, store.ErrNotFound
+		return pages.DesignSessionDetailPage{}, nil, nil, store.ErrNotFound
 	}
 	events, logErr := app.revisionEvents.ListBySession(ctx, id)
 	questions, questionsErr := app.revisionEvents.ListOpenQuestions(ctx, id)
@@ -155,7 +163,7 @@ func (app *App) buildDesignSessionDetail(ctx context.Context, productID, id uuid
 	} else {
 		page.QuestionsError = "This session's open questions could not be loaded."
 	}
-	return page, nil
+	return page, events, questions, nil
 }
 
 // openingOperatorLabel returns the opener's sub, with iss@sub as the title. An
@@ -468,16 +476,21 @@ func (app *App) productNameFor(ctx context.Context, productID uuid.UUID) string 
 
 // readWorkspaceDesignDetail checks scope before exposing anything from the session.
 func (app *App) readWorkspaceDesignDetail(r *http.Request, productID, id uuid.UUID) (pages.DesignSessionDetailPage, error) {
+	page, _, _, err := app.readWorkspaceDesignDetailState(r, productID, id)
+	return page, err
+}
+
+func (app *App) readWorkspaceDesignDetailState(r *http.Request, productID, id uuid.UUID) (pages.DesignSessionDetailPage, []store.RevisionEvent, []store.OpenQuestion, error) {
 	products, err := app.scopeProducts(r.Context())
 	if err != nil {
-		return pages.DesignSessionDetailPage{}, err
+		return pages.DesignSessionDetailPage{}, nil, nil, err
 	}
 	for _, product := range products {
 		if product.ID == productID {
-			return app.buildDesignSessionDetail(withCurrentProduct(r, product).Context(), productID, id, time.Now())
+			return app.buildDesignSessionDetailState(withCurrentProduct(r, product).Context(), productID, id, time.Now())
 		}
 	}
-	return pages.DesignSessionDetailPage{}, store.ErrNotFound
+	return pages.DesignSessionDetailPage{}, nil, nil, store.ErrNotFound
 }
 
 func answerIntent(r *http.Request, actor store.Subject) workspaceIntent {
@@ -505,6 +518,9 @@ func (app *App) prepareAnswerForm(detail *pages.DesignSessionDetailPage, intent 
 	token, result := app.workspaceForm(intent, before, checked, fresh, fresh && answerStageOpen(*detail))
 	detail.CanAnswer = token != ""
 	detail.SubmissionIntent = token
+	if token != "" {
+		recordDesignAnswerReview(token, *detail)
+	}
 	if result == workspaceReady && checked && before.draft != nil && detail.CanAnswer {
 		applyAnswerDraft(detail, before.draft.Get("follow_up"), (*before.draft)["resolve"])
 	}

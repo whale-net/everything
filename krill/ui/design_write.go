@@ -279,12 +279,16 @@ func (app *App) handleDesignSessionAnswerForm(w http.ResponseWriter, r *http.Req
 	intent := answerIntent(r, actor)
 	followUp := r.PostForm.Get("follow_up")
 	resolved := nonEmptyValues(r.PostForm["resolve"])
+	submittedToken := r.PostForm.Get("workspace_intent")
 	var detail pages.DesignSessionDetailPage
 	var message string
+	keptSelections := resolved
 	draft := url.Values{"follow_up": {followUp}, "resolve": resolved}
-	result := app.submitWorkspaceOnce(intent, r.PostForm.Get("workspace_intent"), draft, func() workspaceResult {
+	result := app.submitWorkspaceOnce(intent, submittedToken, draft, func() workspaceResult {
 		var err error
-		detail, err = app.readWorkspaceDesignDetail(r, productID, id)
+		var freshEvents []store.RevisionEvent
+		var freshQuestions []store.OpenQuestion
+		detail, freshEvents, freshQuestions, err = app.readWorkspaceDesignDetailState(r, productID, id)
 		if err != nil {
 			if !errors.Is(err, store.ErrNotFound) {
 				logger.Error("could not verify answer target", "error", err)
@@ -306,13 +310,19 @@ func (app *App) handleDesignSessionAnswerForm(w http.ResponseWriter, r *http.Req
 			message = "Write a follow-up, or tick an open question your answer closes."
 			return workspaceRefused
 		}
-		if stale := countStaleAnswerTicks(detail.OpenQuestions, resolved); stale > 0 {
-			message = staleAnswerMessage(stale)
-			return workspaceRefused
-		}
 
 		if !app.canSubmitWorkspace(r) {
 			message = "Only a signed-in Swarm Operator can submit this form. No answer was sent."
+			return workspaceRefused
+		}
+
+		snapshot, _ := reviewedQuestionsForToken(submittedToken, id)
+		reviewed, missing := splitReviewedSelections(resolved, snapshot, id)
+		changes := compareReviewedQuestions(reviewed, freshQuestions, freshEvents)
+		if len(missing) > 0 || len(changes) > 0 {
+			message = answerReviewRejectionMessage(changes, missing, freshQuestions)
+			keptSelections = unaffectedReviewedSelections(resolved, snapshot, id, changes, missing)
+			draft["resolve"] = keptSelections
 			return workspaceRefused
 		}
 
@@ -370,7 +380,7 @@ func (app *App) handleDesignSessionAnswerForm(w http.ResponseWriter, r *http.Req
 		if app.canSubmitWorkspace(r) {
 			attempt := app.workspaceAttemptOf(intent)
 			if answerStageOpen(detail) {
-				applyAnswerDraft(&detail, followUp, resolved)
+				applyAnswerDraft(&detail, followUp, keptSelections)
 			}
 			if result == workspaceRefusedUnrefreshed && attempt.draft != nil {
 				detail.FollowUp = attempt.draft.Get("follow_up")
@@ -396,29 +406,6 @@ func applyAnswerDraft(detail *pages.DesignSessionDetailPage, text string, resolv
 	for _, qid := range resolved {
 		detail.CheckedResolve[qid] = true
 	}
-}
-
-// A resolve for an already-closed question would be accepted as a no-op by
-// the store. Refuse the whole round rather than dropping some selections.
-func countStaleAnswerTicks(questions []pages.OpenQuestionRow, selected []string) int {
-	open := make(map[string]bool, len(questions))
-	for _, q := range questions {
-		open[q.QuestionID] = true
-	}
-	stale := make(map[string]bool)
-	for _, qid := range selected {
-		if !open[qid] {
-			stale[qid] = true
-		}
-	}
-	return len(stale)
-}
-
-func staleAnswerMessage(count int) string {
-	if count == 1 {
-		return "A question you selected has already closed. No answer was sent. Review the remaining selections before sending again."
-	}
-	return fmt.Sprintf("%d questions you selected have already closed. No answer was sent. Review the remaining selections before sending again.", count)
 }
 
 // answerSuccessToast is shared by the flash and the toast so both modes say
