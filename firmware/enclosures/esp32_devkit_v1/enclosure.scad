@@ -6,22 +6,18 @@ pcb_clearance = 0.4; // Per edge.
 pin_space_below = 4.8;
 headroom = 17.2; // From PCB top to lid underside.
 
-usb_width = 17; // Clear the cable overmold, not just the metal plug.
-usb_height = 9;
+usb_width = 13; // Clears the plug overmold, not the whole case bay.
+usb_height = 6.5;
 usb_x = 0;
 usb_above_pcb = 1.65; // Port center above PCB top.
-wire_width = 25;
-wire_height = 8.4;
+wire_width = 12; // Wire exit only.
+wire_height = 6;
 wire_y = -2.5;
 wire_above_pcb = 6.7; // Slot center above PCB top.
 
 wall = 1.8;
 floor = 1.8;
 roof = 1.8;
-clip_clearance = 0.55; // Air gap between the snap arms and the side walls.
-clip_bite = 0.7;
-clip_width = 8;
-clip_thickness = 1.4;
 
 $fn = 32;
 eps = 0.02;
@@ -31,16 +27,32 @@ outer_x = inner_x + wall;
 outer_y = inner_y + wall;
 seat_z = floor + pin_space_below;
 pcb_top = seat_z + pcb_thickness;
-seam = pcb_top + 5.2;
+seam = pcb_top + 8.8;
 lid_inside = pcb_top + headroom;
 top_z = lid_inside + roof;
-beam_x = outer_x + clip_clearance;
-catch_z = seam - 4.1;
-clip_tip_z = catch_z - 2.6;
-snap_ramp = clip_bite + clip_clearance;
-keepers_x = [-10.5, 10.5];
 
-function clip_y(side) = side > 0 ? inner_y - 7 : -inner_y + 7;
+// Internal perimeter tongue and concealed snap latches.
+tongue_t = 1.0;
+tongue_gap = 0.25; // Clearance to the lid inner wall.
+tongue_h = 6.3; // Above the seam.
+ledge_h = 1.2; // Connects the tongue to the base wall below the seam.
+tongue_ox = inner_x - tongue_gap;
+tongue_ix = tongue_ox - tongue_t;
+tongue_oy = inner_y - tongue_gap;
+tongue_iy = tongue_oy - tongue_t;
+
+barb_p = 0.7;
+barb_width = 5.0;
+latch_width = 6.0;
+slot_w = 0.6;
+latch_ys = [-14, 14];
+barb_low = seam + 4.4;
+barb_high = barb_low + barb_p;
+pocket_z0 = barb_low - 0.25;
+pocket_z1 = barb_high + 0.45;
+pocket_h = pocket_z1 - pocket_z0;
+pocket_depth = 1.0;
+release_r = 1.0;
 
 module rounded_box(hx, hy, r, z, h) {
     translate([0, 0, z]) linear_extrude(height = h)
@@ -49,12 +61,53 @@ module rounded_box(hx, hy, r, z, h) {
 }
 
 module openings() {
-    translate([usb_x - usb_width/2, -outer_y-eps,
-               pcb_top + usb_above_pcb - usb_height/2])
-        cube([usb_width, wall+2*eps, usb_height]);
-    translate([inner_x-eps, wire_y - wire_width/2,
+    // Stadium profile matches the rounded USB-C plug shell.
+    r = usb_height/2;
+    translate([usb_x, -outer_y + wall + eps, pcb_top + usb_above_pcb])
+        rotate([90, 0, 0])
+            linear_extrude(height = wall + 2*eps)
+                hull() for (x = [-usb_width/2+r, usb_width/2-r])
+                    translate([x, 0]) circle(r = r);
+    translate([tongue_ix-eps, wire_y - wire_width/2,
                pcb_top + wire_above_pcb - wire_height/2])
-        cube([wall+2*eps, wire_width, wire_height]);
+        cube([outer_x-tongue_ix+2*eps, wire_width, wire_height]);
+}
+
+module rim_tongue() {
+    // Inward ledge joins the tongue to the base wall below the seam.
+    difference() {
+        rounded_box(inner_x, inner_y, 0.6, seam-ledge_h, ledge_h+eps);
+        rounded_box(tongue_ix, tongue_iy, 0.6, seam-ledge_h-eps, ledge_h+2*eps);
+    }
+    difference() {
+        rounded_box(tongue_ox, tongue_oy, 0.6, seam, tongue_h+eps);
+        rounded_box(tongue_ix, tongue_iy, 0.6, seam-eps, tongue_h+2*eps);
+    }
+}
+
+module barb_plus() {
+    // Chamfered top cams the lid wall outward during descent.
+    translate([0, barb_width/2, 0]) rotate([90, 0, 0])
+        linear_extrude(height = barb_width)
+            polygon([
+                [tongue_ox, barb_low],
+                [tongue_ox + barb_p, barb_low],
+                [tongue_ox, barb_high],
+            ]);
+}
+
+module latch_slots_plus() {
+    for (dy = [-(latch_width/2 + slot_w/2), latch_width/2 + slot_w/2])
+        translate([tongue_ix-0.1, dy - slot_w/2, seam-0.01])
+            cube([tongue_t+0.2, slot_w, tongue_h+0.2]);
+}
+
+module lid_pocket_plus() {
+    // Blind recess in the lid inner wall; the barb's flat underside catches here.
+    translate([inner_x-0.1, -latch_width/2-0.15, pocket_z0])
+        cube([pocket_depth+0.1, latch_width+0.3, pocket_h]);
+    translate([inner_x+pocket_depth-0.5, 0, (pocket_z0+pocket_z1)/2])
+        rotate([0, 90, 0]) cylinder(h = wall+1.0, r = release_r);
 }
 
 module base() {
@@ -65,54 +118,21 @@ module base() {
                 rounded_box(inner_x, inner_y, 0.6, floor, seam-floor+eps);
             }
             // End shelves leave both solder-tail rows and the PCB center clear.
-            for (side = [-1, 1], x = keepers_x)
+            for (side = [-1, 1], x = [-10.5, 10.5])
                 translate([x-1.1, side*inner_y-1.5, floor-eps])
                     cube([2.2, 3, pin_space_below+eps]);
+            rim_tongue();
+            for (y = latch_ys) {
+                translate([0, y, 0]) barb_plus();
+                translate([0, y, 0]) scale([-1, 1, 1]) barb_plus();
+            }
         }
         openings();
-        for (side = [-1, 1]) scale([side, 1, 1])
-            latch_pocket(clip_y(side));
+        for (y = latch_ys) {
+            translate([0, y, 0]) latch_slots_plus();
+            translate([0, y, 0]) scale([-1, 1, 1]) latch_slots_plus();
+        }
     }
-}
-
-module latch_pocket(y) {
-    // Slope the pocket ceiling so the back wall can support the lip.
-    depth = clip_bite + 0.3;
-    bottom = catch_z-snap_ramp-0.35;
-    ceiling = catch_z+0.35;
-    translate([outer_x, y+clip_width/2+0.45, 0]) rotate([90, 0, 0])
-        linear_extrude(height = clip_width+0.9)
-            polygon([[-depth, bottom], [eps, bottom],
-                     [eps, ceiling+depth+eps], [-depth, ceiling]]);
-}
-
-module latch(y) {
-    // The ramp cams out over the tray; the flat ledge catches in its pocket.
-    translate([0, y+clip_width/2, 0]) rotate([90, 0, 0])
-        linear_extrude(height = clip_width)
-            polygon([
-                [beam_x, clip_tip_z],
-                [beam_x+clip_thickness, clip_tip_z],
-                [beam_x+clip_thickness, top_z+eps],
-                [outer_x-0.7, top_z+eps],
-                [outer_x-0.7, lid_inside],
-                [beam_x, lid_inside-clip_clearance-0.7],
-                [beam_x, catch_z+0.8],
-                [beam_x-0.8, catch_z],
-                [outer_x-clip_bite, catch_z],
-                [beam_x, catch_z-snap_ramp],
-            ]);
-}
-
-module pcb_keeper(x) {
-    // Ramp inward below the seam, stopping just over the bare PCB edge.
-    translate([x-1.1, -inner_y, 0]) rotate([90, 0, 90])
-        linear_extrude(height = 2.2)
-            polygon([
-                [-0.2, seam+3.5], [1.85, seam+1.45],
-                [1.85, pcb_top+0.35], [0.3, pcb_top+0.35],
-                [0.3, seam-0.2], [-0.2, seam+0.3],
-            ]);
 }
 
 module lid() {
@@ -123,17 +143,11 @@ module lid() {
                 rounded_box(inner_x, inner_y, 0.6, seam-eps, lid_inside-seam+eps);
                 openings();
             }
-            for (side = [-1, 1]) scale([side, 1, 1])
-                latch(clip_y(side));
-            for (x = keepers_x) {
-                pcb_keeper(x);
-                mirror([0, 1, 0]) pcb_keeper(x);
-            }
         }
-        // Trim the roof and clip roots to one common print-bed plane.
-        reach = outer_x+clip_clearance+clip_thickness+1;
-        translate([-reach, -outer_y-1, top_z])
-            cube([2*reach, 2*outer_y+2, 1]);
+        for (y = latch_ys) {
+            translate([0, y, 0]) lid_pocket_plus();
+            translate([0, y, 0]) scale([-1, 1, 1]) lid_pocket_plus();
+        }
     }
 }
 

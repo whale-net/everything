@@ -23,5 +23,5 @@ scad_sim_test(
     size = "small",
     srcs = ["fit_test.scad"],
     deps = [":enclosure"],
-    params = {"check": ['"shells"', '"pcb"', '"ports"']},
+    params = {"check": ['"shells"', '"latch"', '"pcb"', '"ports"']},
 )

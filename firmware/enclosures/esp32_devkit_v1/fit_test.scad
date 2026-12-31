@@ -17,10 +17,14 @@ module pcb_gauge() {
 }
 
 module plug_gauges() {
-    translate([usb_x-8, -outer_y-1, pcb_top+usb_above_pcb-4])
-        cube([16, wall+2, 8]);
-    translate([inner_x-1, wire_y-11.5, pcb_top+wire_above_pcb-3.5])
-        cube([wall+2, 23, 7]);
+    r = 5.5/2;
+    translate([usb_x, -outer_y-1, pcb_top+usb_above_pcb])
+        rotate([-90, 0, 0])
+            linear_extrude(height = wall+2)
+                hull() for (x = [-6+r, 6-r])
+                    translate([x, 0]) circle(r = r);
+    translate([inner_x-1, wire_y-5.5, pcb_top+wire_above_pcb-2.5])
+        cube([wall+2, 11, 5]);
 }
 
 if (check == "shells") {
@@ -30,6 +34,13 @@ if (check == "shells") {
         // The two rim faces are allowed to touch at the seam.
         translate([-outer_x-5, -outer_y-1, 0])
             cube([2*outer_x+10, 2*outer_y+2, seam-eps]);
+    }
+} else if (check == "latch") {
+    intersection() {
+        base();
+        lid();
+        translate([-outer_x-5, -outer_y-1, seam+eps])
+            cube([2*outer_x+10, 2*outer_y+2, top_z-seam]);
     }
 } else if (check == "pcb") {
     intersection() { assembled(); pcb_gauge(); }
