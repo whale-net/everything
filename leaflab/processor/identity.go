@@ -37,6 +37,12 @@ func (s *storedSensor) compatible(d ReportedSensor) bool {
 		(s.ChipModel == "" || d.ChipModel == "" || s.ChipModel == d.ChipModel)
 }
 
+// awaitsRenameFrom reports whether name is one s had before a rename still
+// waiting on the board, so a report of it must not undo the rename.
+func (s *storedSensor) awaitsRenameFrom(name string) bool {
+	return s.RenameWaiting && s.HoldsName && !s.Retired && name != s.RenameTo && s.FormerNames[name]
+}
+
 func (s *storedSensor) at(position string) bool {
 	return position != "" && (s.Position == position || s.WantedPosition == position)
 }
@@ -98,7 +104,8 @@ func resolveSensors(reported []ReportedSensor, stored []storedSensor) []int64 {
 		if !renamed && !notYet {
 			return nil
 		}
-		return []int64{s.RenameID}
+		// Position first: another waiting rename may take this one's old name.
+		return []int64{flag(s.at(pos)), s.RenameID}
 	})
 	pass(func(d ReportedSensor, s *storedSensor) []int64 {
 		pos := positionKey(d.HW)

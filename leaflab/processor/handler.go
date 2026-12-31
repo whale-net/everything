@@ -251,7 +251,7 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 			continue
 		}
 
-		if err := h.repo.UpsertSensorLabel(ctx, sensorID, sd.Name); err != nil {
+		if err := h.repo.UpsertSensorLabel(ctx, sensorID, res.Name); err != nil {
 			h.logger.Warn("failed to upsert sensor label", "name", sd.Name, "err", err)
 		}
 
