@@ -1,6 +1,43 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 load("//tools/bazel:release.bzl", "release_app")
 
+# Browser flash page assets are vendored by pinned sha256 in MODULE.bazel and
+# served from LeafLab itself, never a public CDN.
+genrule(
+    name = "browser_flash_wasm_exec_js",
+    srcs = ["@leaflab_browserflash_wasm_exec_js//file"],
+    outs = ["assets/wasm_exec.js"],
+    cmd = "cp $< $@",
+)
+
+genrule(
+    name = "browser_flash_esptool_js",
+    srcs = ["@leaflab_browserflash_esptool_js//file"],
+    outs = ["assets/esptool-js.bundle.js"],
+    cmd = "cp $< $@",
+)
+
+genrule(
+    name = "browser_flash_daisyui_css",
+    srcs = ["@leaflab_browserflash_daisyui_css//file"],
+    outs = ["assets/daisyui.css"],
+    cmd = "cp $< $@",
+)
+
+genrule(
+    name = "browser_flash_adapter_js",
+    srcs = ["//leaflab/browserflash/wasm:browser_flash.js"],
+    outs = ["assets/browser_flash.js"],
+    cmd = "cp $< $@",
+)
+
+genrule(
+    name = "browser_flash_wasm",
+    srcs = ["//leaflab/browserflash/wasm:browserflash_wasm"],
+    outs = ["assets/browserflash.wasm"],
+    cmd = "cp $< $@",
+)
+
 go_library(
     name = "ui_lib",
     srcs = [
@@ -11,6 +48,7 @@ go_library(
         "handlers_apitokens.go",
         "handlers_auth.go",
         "handlers_boards.go",
+        "handlers_browser_flash.go",
         "handlers_chips.go",
         "handlers_dashboard_board.go",
         "handlers_dashboard_location.go",
@@ -30,6 +68,13 @@ go_library(
         "main.go",
         "period_figures.go",
         "templ_render.go",
+    ],
+    embedsrcs = [
+        "assets/browser_flash.js",
+        "assets/browserflash.wasm",
+        "assets/daisyui.css",
+        "assets/esptool-js.bundle.js",
+        "assets/wasm_exec.js",
     ],
     importpath = "github.com/whale-net/everything/leaflab/ui",
     visibility = ["//visibility:private"],

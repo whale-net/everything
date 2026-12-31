@@ -1,0 +1,40 @@
+package pages
+
+// BrowserFlashPageData is what the browser flash page renders server-side.
+// Every script it loads is served by LeafLab from /flash/assets — this page
+// deliberately does not use the shared CDN-loading layout.
+type BrowserFlashPageData struct {
+	Title    string
+	Username string
+}
+
+// BrowserFlashPage is the standalone flash page document.
+templ BrowserFlashPage(data BrowserFlashPageData) {
+	<!DOCTYPE html>
+	<html lang="en" data-theme="light">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>{ data.Title }</title>
+			<link rel="stylesheet" href="/flash/assets/daisyui.css"/>
+		</head>
+		<body class="min-h-screen bg-base-200">
+			<main class="container mx-auto max-w-3xl p-6">
+				<header class="mb-6 flex items-center justify-between">
+					<h1 class="text-2xl font-bold">Flash a board over USB</h1>
+					if data.Username != "" {
+						<span class="text-sm text-base-content/70">{ data.Username }</span>
+					}
+				</header>
+				<section id="browser-flash-app" class="card bg-base-100 border border-base-300 shadow-sm">
+					<div class="card-body">
+						<p class="text-base-content/70" data-flash-status="checking">Checking browser support…</p>
+					</div>
+				</section>
+			</main>
+			<script src="/flash/assets/wasm_exec.js"></script>
+			<script src="/flash/assets/esptool-js.bundle.js"></script>
+			<script src="/flash/assets/browser_flash.js"></script>
+		</body>
+	</html>
+}

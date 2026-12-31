@@ -538,6 +538,14 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /regions/{region_id}/reparent", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleReparentRegion)))
 	mux.HandleFunc("GET /dashboards/types", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorTypePicker)))
 	mux.HandleFunc("GET /dashboards/types/{sensor_type}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorTypeDashboard)))
+	// Browser flash page (handlers_browser_flash.go): the page and its own
+	// assets, plus the JSON/bytes endpoints that proxy the browser flash RPCs.
+	mux.HandleFunc("GET /flash", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashPage)))
+	mux.HandleFunc("GET /flash/assets/{name}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashAsset)))
+	mux.HandleFunc("GET /flash/release", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashRelease)))
+	mux.HandleFunc("GET /flash/part", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashPart)))
+	mux.HandleFunc("GET /flash/board", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashBoard)))
+	mux.HandleFunc("GET /flash/checkin", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashCheckIn)))
 }
 
 func handleAgentAccessUnavailable(w http.ResponseWriter, _ *http.Request) {

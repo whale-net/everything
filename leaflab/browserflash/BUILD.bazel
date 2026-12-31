@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "device.go",
         "doc.go",
+        "flasher.go",
         "identity.go",
         "nvs.go",
         "plan.go",
