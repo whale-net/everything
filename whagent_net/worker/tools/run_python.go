@@ -15,8 +15,8 @@ var runPythonDefinition = llm.ToolDefinition{
 		"Path(\"/out/...\").write_text(...)) for file I/O; built-in open() is not supported. " +
 		"Monty is a Python subset: bytearray, struct and zlib are unavailable, and " +
 		"bytes(...) converts strings only; prefer text formats and str.encode(). " +
-		"Inside the sandbox list_tools() returns the agent's allowlisted MCP tools, " +
-		"describe_tool(name) returns one tool's description and parameter schema, and " +
+		"Inside the sandbox list_tools() returns [{\"name\", \"description\"}], " +
+		"describe_tool(name) returns {\"name\", \"description\", \"parameters\"}, and " +
 		"call_tool(name, args) invokes it with a dict of arguments and returns a dict " +
 		"with content and is_error (plus artifact_id, virtual_path, preview, and " +
 		"size_bytes when an oversized result is offloaded under /in/subcalls/...).",
