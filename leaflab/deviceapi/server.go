@@ -37,14 +37,25 @@ func (s *Server) WithBrokerEndpoint(b BrokerEndpoint) *Server {
 	return s
 }
 
-// Handler returns the routed handler with one otelhttp span per request.
-func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
+// routeRegistrar is the subset of *http.ServeMux used to register routes, so
+// tests can record the registered patterns.
+type routeRegistrar interface {
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
+
+// registerRoutes declares every device-facing route; the access inventory test reads this list.
+func (s *Server) registerRoutes(mux routeRegistrar) {
 	mux.HandleFunc("POST /v1/enrol", s.handleEnrol)
 	mux.HandleFunc("POST /v1/token", s.handleToken)
 	mux.HandleFunc("POST /v1/credential/replace", s.handleReplaceCredential)
 	mux.HandleFunc("GET /.well-known/jwks.json", s.handleJWKS)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+}
+
+// Handler returns the routed handler with one otelhttp span per request.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	s.registerRoutes(mux)
 	return otelhttp.NewHandler(mux, "leaflab-device-api",
 		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method + " " + r.URL.Path }))
 }

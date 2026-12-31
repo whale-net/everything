@@ -39,6 +39,7 @@ go_binary(
 go_test(
     name = "deviceapi_test",
     srcs = [
+        "access_inventory_test.go",
         "broker_test.go",
         "openbao_auth_test.go",
         "token_test.go",
@@ -66,6 +67,7 @@ go_test(
         "replace_integration_test.go",
         "secrets_integration_test.go",
         "testdb_integration_test.go",
+        "two_owner_integration_test.go",
     ],
     embed = [":deviceapi_lib"],
     gotags = ["integration"],
@@ -81,6 +83,7 @@ go_test(
         "//leaflab/enrolment",
         "//leaflab/migrate/schema",
         "//leaflab/secretscheck",
+        "@com_github_go_jose_go_jose_v4//:go-jose",
         "//libs/go/db",
         "//libs/go/dbtest",
         "//libs/go/migrate",
