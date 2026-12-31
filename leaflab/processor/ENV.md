@@ -27,6 +27,10 @@ board. Any other failure is retried until it succeeds, backing off from 1s to
 30s. Retries wait in `rmq-retry.<QUEUE_NAME>.<ms>` queues, so the broker user
 needs configure and write permission on them.
 
+A reading for a sensor no manifest has recorded is retried for 2 minutes, in
+case its manifest is itself waiting on a retry, then dropped with a warning.
+Readings are stored with the time the processor first received them.
+
 ## Database
 
 | Variable | Default | Required | Description |

@@ -17,6 +17,7 @@ go_library(
         "resend.go",
         "sensor_ingest.go",
         "stale_version.go",
+        "unknown_sensor.go",
     ],
     importpath = "github.com/whale-net/everything/leaflab/processor",
     visibility = ["//visibility:private"],
@@ -51,6 +52,7 @@ go_test(
         "handler_test.go",
         "pending_resend_test.go",
         "stale_version_test.go",
+        "unknown_sensor_test.go",
     ],
     embed = [":processor_lib"],
     deps = [
@@ -92,6 +94,7 @@ go_test(
         "pending_resend_integration_test.go",
         "retire_resend_integration_test.go",
         "placement_integration_test.go",
+        "reading_loss_integration_test.go",
         "reconnect_pair_integration_test.go",
         "rename_waiting_integration_test.go",
         "rmq_outage_integration_test.go",

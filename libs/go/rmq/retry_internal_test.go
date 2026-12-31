@@ -314,6 +314,28 @@ func TestRetry_UnschedulableRetryDoesNotBlockTheQueue(t *testing.T) {
 	}
 }
 
+func TestRetry_ReceivedAtIsTheFirstDeliveryAcrossRetries(t *testing.T) {
+	var seen []time.Time
+	b := newRetryBroker(t, RetryPolicy{}, func(_ context.Context, m Message) error {
+		seen = append(seen, m.ReceivedAt)
+		if len(seen) < 3 {
+			time.Sleep(5 * time.Millisecond)
+			return errors.New("down")
+		}
+		return nil
+	})
+	b.publish("sensor.a", "x")
+	b.run()
+	if len(seen) != 3 || seen[0].IsZero() {
+		t.Fatalf("seen = %v, want 3 non-zero times", seen)
+	}
+	for _, at := range seen[1:] {
+		if at.UnixMilli() != seen[0].UnixMilli() {
+			t.Errorf("ReceivedAt = %v on retry, want %v", at, seen[0])
+		}
+	}
+}
+
 func TestRetryPublishing_KeepsMessageAndStripsDeathHistory(t *testing.T) {
 	msg := retryPublishing(amqp.Delivery{
 		RoutingKey:    "sensor.a",
