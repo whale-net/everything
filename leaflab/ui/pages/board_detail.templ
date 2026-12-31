@@ -271,7 +271,7 @@ templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorD
 			</div>
 		</div>
 		<div class="text-lg">
-			@sensorReadingCell(sensor)
+			@sensorReadingCell(sensor, loc)
 		</div>
 		<div>
 			if figuresErr == nil {
@@ -872,7 +872,7 @@ func sensorHistoryHref(boardID int64, deviceID string, sensor *leaflabapipb.Sens
 // to the previous valid reading -- with an added "Invalid" badge; this is
 // orthogonal to reporting_state, so a one-minute-old invalid reading still
 // shows the sensor as "Reporting".
-templ sensorReadingCell(sensor *leaflabapipb.SensorDetail) {
+templ sensorReadingCell(sensor *leaflabapipb.SensorDetail, loc *time.Location) {
 	if sensor.GetLatestReading() == nil {
 		<span class="text-base-content/40">—</span>
 	} else {
@@ -883,13 +883,13 @@ templ sensorReadingCell(sensor *leaflabapipb.SensorDetail) {
 						class="text-error"
 					}
 				>
-					{ fmt.Sprintf("%g", sensor.GetLatestReading().GetValue()) } { sensor.GetUnit() }
+					{ formatSummaryValue(sensor.GetLatestReading().GetValue(), sensor.GetUnit()) }
 				</span>
 				if !sensor.GetLatestReading().GetValid() {
 					@htmxui.Badge("Invalid", htmxui.BadgeError, htmxui.BadgeSizeSM, true, nil)
 				}
 			</div>
-			<span class="text-sm text-base-content/70">Last reading { formatReadingTime(sensor.GetLatestReading().GetRecordedAt().AsTime()) }</span>
+			<span class="text-sm text-base-content/70">Last reading { formatPeriodTime(sensor.GetLatestReading().GetRecordedAt(), loc) }</span>
 		</div>
 	}
 }
