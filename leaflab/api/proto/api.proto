@@ -685,7 +685,9 @@ message GetBoardFirmwareStatusRequest {
 }
 
 message GetBoardFirmwareStatusResponse {
-  // False when the board has never reported; the remaining fields are zero.
+  // False when the board has no report in the caller's current ownership
+  // (never reported, or only a report from before it); the remaining fields
+  // are zero.
   bool reported = 1;
   int64 running_build = 2;
   bool dev_ota = 3;
@@ -813,9 +815,9 @@ message CreateRegionRequest {
   // creation -- the new region does not exist yet, so nothing can point at
   // it. The creating user becomes the region's owner (FR1, NFR2); the
   // parent's own ownership is deliberately not checked (reads and
-  // tree-structure navigation are unscoped by ownership, per the M2 FR5
-  // read precedent -- creating a child under another user's region creates
-  // a region you own, it does not edit theirs).
+  // the parent must be a region the caller can see, else NotFound -- a child
+  // created under one of your own regions is a region you own, and it does
+  // not edit anyone else's).
   int64 parent_region_id = 2;
 }
 

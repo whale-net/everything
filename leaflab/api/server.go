@@ -1314,10 +1314,9 @@ var sha256Hex = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 // authorizeBoardWrite's owned=false covers both "board exists but is
 // unowned" and "board_id does not exist" identically (PermissionDenied), so
 // checking existence afterward would never be reached for a genuinely
-// unknown board_id. Existence is not ownership-gated information here any
-// more than it already is on GetBoardDetail (FR5: reads are unscoped by
-// ownership), so checking it ahead of authorizeBoardWrite discloses
-// nothing new.
+// unknown board_id. So a write caller learns that another user's board
+// exists (PermissionDenied) while an unknown id is NotFound; reads answer
+// both as NotFound.
 //
 // Validation is non-empty only (empty or whitespace-only -> InvalidArgument):
 // no length limit, no character-set restriction, and no uniqueness check
@@ -1677,11 +1676,10 @@ func (s *LeafLabAPIServer) ListUsers(ctx context.Context, _ *pb.ListUsersRequest
 //
 // No cycle is possible at creation (nothing can point at a region that does
 // not exist yet), so there is deliberately no cycle check on this path. The
-// parent-existence check (codes.NotFound) is deliberately NOT an ownership
-// check: reads and tree-structure navigation are unscoped by ownership (M2
-// FR5 read precedent), so any signed-in user may nest a new region under any
-// existing one -- that creates a region they own, it does not edit anyone
-// else's. No device round trip is involved or awaited (LB2/NFR1): this is a
+// parent must be a region the caller can see (visibleRegion), so another
+// user's region is codes.NotFound, the same as an unknown id. Nesting under
+// one of your own regions creates a region you own and edits no one else's.
+// No device round trip is involved or awaited (LB2/NFR1): this is a
 // pure Postgres write, visible to the next read immediately.
 func (s *LeafLabAPIServer) CreateRegion(ctx context.Context, req *pb.CreateRegionRequest) (*pb.CreateRegionResponse, error) {
 	callerUserID, err := s.callerUserID(ctx)
