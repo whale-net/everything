@@ -7,6 +7,7 @@ go_library(
         "client.go",
         "cost.go",
         "pricing.go",
+        "response_contract.go",
     ],
     importpath = "github.com/whale-net/everything/whagent_net/llm",
     visibility = ["//visibility:public"],

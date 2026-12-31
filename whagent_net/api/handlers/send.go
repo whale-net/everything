@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	pb "github.com/whale-net/everything/whagent_net/protos"
+	"github.com/whale-net/everything/whagent_net/responsecontract"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -50,11 +51,18 @@ func (s *SessionServer) SendTurn(ctx context.Context, req *pb.SendTurnRequest) (
 		return nil, status.Errorf(codes.FailedPrecondition, "session %s is already %s", id, sess.Status)
 	}
 
+	override := req.GetResponseOverride()
+	if override != nil {
+		if _, err := responsecontract.Resolve(nil, override); err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "invalid response_override: %v", err)
+		}
+	}
+
 	// Fire-and-forget: SignalWorkflow queues the turn onto the running
 	// workflow and returns as soon as Temporal has accepted it, well before
 	// the workflow actually processes it -- exactly the asynchronous
 	// contract this RPC promises.
-	if err := s.temporalClient.SignalWorkflow(ctx, id.String(), "", signalSendTurn, sendTurnSignal{Input: req.GetInput()}); err != nil {
+	if err := s.temporalClient.SignalWorkflow(ctx, id.String(), "", signalSendTurn, sendTurnSignal{Input: req.GetInput(), ResponseOverride: override}); err != nil {
 		return nil, status.Errorf(codes.Internal, "signal session workflow: %v", err)
 	}
 
@@ -67,5 +75,6 @@ func (s *SessionServer) SendTurn(ctx context.Context, req *pb.SendTurnRequest) (
 // converter serializes by field name, so the two types must keep identical
 // exported field names, not identical Go types.
 type sendTurnSignal struct {
-	Input string
+	Input            string
+	ResponseOverride *pb.TurnResponseOverride
 }

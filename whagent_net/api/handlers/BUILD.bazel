@@ -30,6 +30,7 @@ go_library(
         "//whagent_net/grantkey",
         "//whagent_net/llm",
         "//whagent_net/protos:whagentpb",
+        "//whagent_net/responsecontract",
         "//whagent_net/session",
         "@com_github_google_uuid//:uuid",
         "@io_temporal_go_sdk//client",
