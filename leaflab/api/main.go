@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -136,6 +137,9 @@ func run() error {
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%s", port))
 	if err != nil {
 		return fmt.Errorf("listen :%s: %w", port, err)
+	}
+	if addr, ok := listener.Addr().(*net.TCPAddr); ok {
+		port = strconv.Itoa(addr.Port)
 	}
 	logger.Info("leaflab-api listening", "port", port)
 

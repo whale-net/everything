@@ -8,11 +8,11 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -205,6 +205,32 @@ func fwrelOIDC(t *testing.T) (string, func(map[string]any) string) {
 	}
 }
 
+// fwrelListenPort reads the port the subprocess bound, failing fast if it exits first.
+func fwrelListenPort(t *testing.T, log *fwrelLog, exited <-chan error, timeout time.Duration) string {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		for _, line := range strings.Split(log.String(), "\n") {
+			var entry struct {
+				Message string `json:"message"`
+				Port    string `json:"port"`
+			}
+			if json.Unmarshal([]byte(line), &entry) == nil && entry.Message == "leaflab-api listening" && entry.Port != "" {
+				return entry.Port
+			}
+		}
+		select {
+		case err := <-exited:
+			t.Fatalf("server exited before listening: %v\n%s", err, log)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server did not start listening within %s\n%s", timeout, log)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // The real run() starts with no App Registry or firmware storage settings.
 func TestFirmwareRPC_StartupWithoutRegistry_Integration(t *testing.T) {
 	if os.Getenv("FWREL_RUN_SERVER") == "1" {
@@ -226,17 +252,11 @@ func TestFirmwareRPC_StartupWithoutRegistry_Integration(t *testing.T) {
 	amqp, err := broker.PortEndpoint(ctx, "5672/tcp", "")
 	require.NoError(t, err)
 
-	free, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	_, port, err := net.SplitHostPort(free.Addr().String())
-	require.NoError(t, err)
-	require.NoError(t, free.Close())
-
 	issuer, sign := fwrelOIDC(t)
 	log := &fwrelLog{}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestFirmwareRPC_StartupWithoutRegistry_Integration$")
 	cmd.Env = []string{
-		"FWREL_RUN_SERVER=1", "PORT=" + port,
+		"FWREL_RUN_SERVER=1", "PORT=0",
 		"PG_DATABASE_URL=" + pool.Config().ConnString(),
 		"RABBITMQ_URL=amqp://guest:guest@" + amqp + "/",
 		"GRPC_AUTH_MODE=oidc", "GRPC_OIDC_ISSUER=" + issuer, "GRPC_OIDC_CLIENT_ID=leaflab-api",
@@ -249,6 +269,7 @@ func TestFirmwareRPC_StartupWithoutRegistry_Integration(t *testing.T) {
 	go func() { exited <- cmd.Wait() }()
 	defer func() { _ = cmd.Process.Kill() }()
 
+	port := fwrelListenPort(t, log, exited, 2*time.Minute)
 	conn, err := grpc.NewClient("127.0.0.1:"+port, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
 	defer conn.Close() //nolint:errcheck
@@ -256,7 +277,7 @@ func TestFirmwareRPC_StartupWithoutRegistry_Integration(t *testing.T) {
 	call, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+sign(map[string]any{
 		"sub": "ci", "azp": "release-ci", "preferred_username": "service-account-release-ci",
 		"realm_access": map[string]any{"roles": []string{firmwarePublisherRole}},
-	})), 30*time.Second)
+	})), 60*time.Second)
 	defer cancel()
 
 	_, err = client.ImportFirmwareRelease(call, &pb.ImportFirmwareReleaseRequest{BuildNumber: 1}, grpc.WaitForReady(true))
