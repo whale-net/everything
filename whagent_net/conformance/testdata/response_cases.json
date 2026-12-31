@@ -1,0 +1,1253 @@
+{
+  "schema_version": "1",
+  "feature": "09d1de6d-e8b0-4f20-8129-e9fa392e7a6e",
+  "surfaces": [
+    "service",
+    "consumer",
+    "parent",
+    "editor",
+    "replay"
+  ],
+  "rules": [
+    {
+      "id": "60d2fa14-30c9-42e6-820b-8f45fa5c410e",
+      "name": "Define typed JSON contracts",
+      "kind": "FR",
+      "surfaces": [
+        "service",
+        "consumer",
+        "parent",
+        "editor",
+        "replay"
+      ],
+      "exclusions": []
+    },
+    {
+      "id": "007ba242-0289-46a5-a997-0a8668e1e4b7",
+      "name": "Reject invalid configuration before use",
+      "kind": "FR",
+      "surfaces": [
+        "service",
+        "consumer",
+        "parent",
+        "editor"
+      ],
+      "exclusions": []
+    },
+    {
+      "id": "897c52b5-4abb-4175-8f1b-8f4233e8edc7",
+      "name": "Pin agent defaults",
+      "kind": "FR",
+      "surfaces": [
+        "service",
+        "consumer",
+        "parent",
+        "editor",
+        "replay"
+      ],
+      "exclusions": []
+    },
+    {
+      "id": "298984b9-ba4d-44af-bcf7-eb4b0bcaa1d9",
+      "name": "Select a contract for one turn",
+      "kind": "FR",
+      "surfaces": [
+        "service",
+        "consumer",
+        "parent",
+        "editor",
+        "replay"
+      ],
+      "exclusions": []
+    },
+    {
+      "id": "8b262e30-9e25-4d20-87d8-8d0a97a7fe5d",
+      "name": "Validate the entire candidate locally",
+      "kind": "FR",
+      "surfaces": [
+        "service",
+        "consumer",
+        "parent",
+        "replay"
+      ],
+      "exclusions": [
+        "editor checks validate samples against the same local rules"
+      ]
+    },
+    {
+      "id": "481467c9-10de-49ce-99fe-f06757a4010c",
+      "name": "Bound corrective generation",
+      "kind": "FR",
+      "surfaces": [
+        "service",
+        "consumer",
+        "parent",
+        "editor",
+        "replay"
+      ],
+      "exclusions": []
+    },
+    {
+      "id": "1a82f611-f3d5-4a0b-8f12-e51af7d39e72",
+      "name": "Preserve turn safety during correction",
+      "kind": "FR",
+      "surfaces": [
+        "service",
+        "consumer",
+        "parent",
+        "editor",
+        "replay"
+      ],
+      "exclusions": [
+        "worker activity loop is covered by worker unit tests"
+      ]
+    },
+    {
+      "id": "84da8e42-b3a3-4b18-bdd5-582906b0431a",
+      "name": "Edit and test contracts without losing work",
+      "kind": "FR",
+      "surfaces": [
+        "editor"
+      ],
+      "exclusions": [
+        "service/consumer/parent callers do not edit definitions"
+      ]
+    },
+    {
+      "id": "6676cc61-0701-4012-8caa-e0697285dc4b",
+      "name": "Preview one-turn settings",
+      "kind": "FR",
+      "surfaces": [
+        "editor"
+      ],
+      "exclusions": [
+        "callers send explicit overrides without composer preview"
+      ]
+    },
+    {
+      "id": "4c5eea18-ce58-41b4-b229-8192e718562d",
+      "name": "Expose only accepted JSON",
+      "kind": "FR",
+      "surfaces": [
+        "service",
+        "consumer",
+        "parent",
+        "replay"
+      ],
+      "exclusions": []
+    },
+    {
+      "id": "79d98495-d6a2-459e-b8be-cd9ab8aa949e",
+      "name": "Report structured failure safely",
+      "kind": "FR",
+      "surfaces": [
+        "service",
+        "consumer",
+        "parent",
+        "replay"
+      ],
+      "exclusions": []
+    },
+    {
+      "id": "dfd2c0a0-3bc2-4d2d-84a3-346ef5e744ea",
+      "name": "Prove contract conformance end to end",
+      "kind": "NFR",
+      "surfaces": [
+        "service",
+        "consumer",
+        "parent",
+        "editor",
+        "replay"
+      ],
+      "exclusions": []
+    }
+  ],
+  "candidate_cases": [
+    {
+      "name": "nested_round_trip",
+      "schema": "nested",
+      "input": "{\"label\":\"日本\",\"count\":9007199254740993,\"ratio\":1e3,\"active\":true,\"tags\":[\"a\",\"b\"],\"nested\":{\"id\":\"x\",\"rows\":[{\"ok\":false}]}}",
+      "valid": true
+    },
+    {
+      "name": "nested_label_null_allowed",
+      "schema": "nested",
+      "input": "{\"label\":null,\"count\":-9007199254740993,\"active\":true,\"nested\":{\"id\":\"x\"}}",
+      "valid": true
+    },
+    {
+      "name": "nested_missing_required",
+      "schema": "nested",
+      "input": "{\"label\":\"é\",\"active\":true,\"nested\":{\"id\":\"x\"}}",
+      "valid": false,
+      "path": "root.count",
+      "reason": "missing required field"
+    },
+    {
+      "name": "nested_extra_rejected",
+      "schema": "nested",
+      "input": "{\"label\":\"é\",\"count\":1,\"active\":true,\"nested\":{\"id\":\"x\",\"extra\":1}}",
+      "valid": false,
+      "path": "root.nested",
+      "reason": "undeclared field"
+    },
+    {
+      "name": "nested_count_below",
+      "schema": "nested",
+      "input": "{\"label\":\"é\",\"count\":-9007199254740994,\"active\":true,\"nested\":{\"id\":\"x\"}}",
+      "valid": false,
+      "path": "root.count",
+      "reason": "below minimum"
+    },
+    {
+      "name": "nested_count_above",
+      "schema": "nested",
+      "input": "{\"label\":\"é\",\"count\":9007199254740994,\"active\":true,\"nested\":{\"id\":\"x\"}}",
+      "valid": false,
+      "path": "root.count",
+      "reason": "above maximum"
+    },
+    {
+      "name": "nested_ratio_below",
+      "schema": "nested",
+      "input": "{\"label\":\"é\",\"count\":1,\"ratio\":-1.000000000000000000000000002,\"active\":true,\"nested\":{\"id\":\"x\"}}",
+      "valid": false,
+      "path": "root.ratio",
+      "reason": "below minimum"
+    },
+    {
+      "name": "nested_array_item_bad",
+      "schema": "nested",
+      "input": "{\"label\":\"é\",\"count\":1,\"active\":true,\"tags\":[\"a\",2],\"nested\":{\"id\":\"x\"}}",
+      "valid": false,
+      "path": "root.tags[1]",
+      "reason": "expected string"
+    },
+    {
+      "name": "string_length_below",
+      "schema": "string_length",
+      "input": "\"a\"",
+      "valid": false,
+      "path": "root",
+      "reason": "too short"
+    },
+    {
+      "name": "string_length_min",
+      "schema": "string_length",
+      "input": "\"ab\"",
+      "valid": true
+    },
+    {
+      "name": "string_length_max",
+      "schema": "string_length",
+      "input": "\"abc\"",
+      "valid": true
+    },
+    {
+      "name": "string_length_above",
+      "schema": "string_length",
+      "input": "\"abcd\"",
+      "valid": false,
+      "path": "root",
+      "reason": "too long"
+    },
+    {
+      "name": "string_enum_ok",
+      "schema": "string_enum",
+      "input": "\"ok\"",
+      "valid": true
+    },
+    {
+      "name": "string_enum_bad",
+      "schema": "string_enum",
+      "input": "\"nope\"",
+      "valid": false,
+      "path": "root",
+      "reason": "enum"
+    },
+    {
+      "name": "string_type_forced",
+      "schema": "string_enum",
+      "input": "1",
+      "valid": false,
+      "path": "root",
+      "reason": "expected string"
+    },
+    {
+      "name": "integer_below",
+      "schema": "integer_range",
+      "input": "-3",
+      "valid": false,
+      "path": "root",
+      "reason": "below minimum"
+    },
+    {
+      "name": "integer_min",
+      "schema": "integer_range",
+      "input": "-2",
+      "valid": true
+    },
+    {
+      "name": "integer_max",
+      "schema": "integer_range",
+      "input": "2",
+      "valid": true
+    },
+    {
+      "name": "integer_above",
+      "schema": "integer_range",
+      "input": "3",
+      "valid": false,
+      "path": "root",
+      "reason": "above maximum"
+    },
+    {
+      "name": "integer_fraction",
+      "schema": "integer_range",
+      "input": "1.5",
+      "valid": false,
+      "path": "root",
+      "reason": "expected integer"
+    },
+    {
+      "name": "integer_string",
+      "schema": "integer_range",
+      "input": "\"1\"",
+      "valid": false,
+      "path": "root",
+      "reason": "expected integer"
+    },
+    {
+      "name": "number_below",
+      "schema": "number_range",
+      "input": "1.499",
+      "valid": false,
+      "path": "root",
+      "reason": "below minimum"
+    },
+    {
+      "name": "number_min",
+      "schema": "number_range",
+      "input": "1.5",
+      "valid": true
+    },
+    {
+      "name": "number_max",
+      "schema": "number_range",
+      "input": "2.5",
+      "valid": true
+    },
+    {
+      "name": "number_above",
+      "schema": "number_range",
+      "input": "2.501",
+      "valid": false,
+      "path": "root",
+      "reason": "above maximum"
+    },
+    {
+      "name": "number_exponent_valid",
+      "schema": "number_range",
+      "input": "2.5e0",
+      "valid": true
+    },
+    {
+      "name": "array_below",
+      "schema": "array_count",
+      "input": "[]",
+      "valid": false,
+      "path": "root",
+      "reason": "too few items"
+    },
+    {
+      "name": "array_min",
+      "schema": "array_count",
+      "input": "[\"a\"]",
+      "valid": true
+    },
+    {
+      "name": "array_max",
+      "schema": "array_count",
+      "input": "[\"a\",\"b\"]",
+      "valid": true
+    },
+    {
+      "name": "array_above",
+      "schema": "array_count",
+      "input": "[\"a\",\"b\",\"c\"]",
+      "valid": false,
+      "path": "root",
+      "reason": "too many items"
+    },
+    {
+      "name": "nullable_null",
+      "schema": "nullable_string",
+      "input": "null",
+      "valid": true
+    },
+    {
+      "name": "nullable_value",
+      "schema": "nullable_string",
+      "input": "\"x\"",
+      "valid": true
+    },
+    {
+      "name": "nonnullable_null",
+      "schema": "string_enum",
+      "input": "null",
+      "valid": false,
+      "path": "root",
+      "reason": "null not allowed"
+    },
+    {
+      "name": "optional_absent",
+      "schema": "object_optional",
+      "input": "{}",
+      "valid": true
+    },
+    {
+      "name": "optional_null_rejected",
+      "schema": "object_optional",
+      "input": "{\"opt\":null}",
+      "valid": false,
+      "path": "root.opt",
+      "reason": "null not allowed"
+    },
+    {
+      "name": "object_allow_extra",
+      "schema": "object_allow",
+      "input": "{\"known\":\"ok\",\"extra\":{\"nested\":[1,true,null]}}",
+      "valid": true
+    },
+    {
+      "name": "object_allow_duplicate_extra",
+      "schema": "object_allow",
+      "input": "{\"known\":\"ok\",\"extra\":1,\"extra\":2}",
+      "valid": false,
+      "path": "root",
+      "reason": "duplicate field"
+    },
+    {
+      "name": "object_duplicate_declared",
+      "schema": "object_allow",
+      "input": "{\"known\":\"a\",\"known\":\"b\"}",
+      "valid": false,
+      "path": "root.known",
+      "reason": "duplicate field"
+    },
+    {
+      "name": "malformed_json",
+      "schema": "string_enum",
+      "input": "\"ok",
+      "valid": false,
+      "path": "root",
+      "reason": "malformed JSON"
+    },
+    {
+      "name": "surrounding_prose",
+      "schema": "string_enum",
+      "input": "answer is \"ok\"",
+      "valid": false,
+      "path": "root",
+      "reason": "malformed JSON"
+    },
+    {
+      "name": "markdown_fence",
+      "schema": "string_enum",
+      "input": "```json\n\"ok\"\n```",
+      "valid": false,
+      "path": "root",
+      "reason": "malformed JSON"
+    },
+    {
+      "name": "trailing_value",
+      "schema": "string_enum",
+      "input": "\"ok\" \"retry\"",
+      "valid": false,
+      "path": "root",
+      "reason": "trailing content"
+    },
+    {
+      "name": "non_json_number",
+      "schema": "number_range",
+      "input": "NaN",
+      "valid": false,
+      "path": "root",
+      "reason": "malformed JSON"
+    },
+    {
+      "name": "boolean_valid",
+      "schema": "boolean",
+      "input": "false",
+      "valid": true
+    },
+    {
+      "name": "boolean_string_rejected",
+      "schema": "boolean",
+      "input": "\"false\"",
+      "valid": false,
+      "path": "root",
+      "reason": "expected boolean"
+    },
+    {
+      "name": "canary_enum_rejected",
+      "schema": "string_enum",
+      "input": "\"rejected-candidate-canary-value-9f3c2a\"",
+      "valid": false,
+      "path": "root",
+      "reason": "enum"
+    },
+    {
+      "name": "canary_malformed_rejected",
+      "schema": "string_enum",
+      "input": "\"rejected-candidate-canary-value-9f3c2a",
+      "valid": false,
+      "path": "root",
+      "reason": "malformed JSON"
+    },
+    {
+      "name": "canary_type_rejected",
+      "schema": "number_range",
+      "input": "\"rejected-candidate-canary-value-9f3c2a\"",
+      "valid": false,
+      "path": "root",
+      "reason": "expected number"
+    },
+    {
+      "name": "canary_duplicate_rejected",
+      "schema": "object_allow",
+      "input": "{\"known\":\"ok\",\"rejected-candidate-canary-value-9f3c2a\":1,\"rejected-candidate-canary-value-9f3c2a\":2}",
+      "valid": false,
+      "path": "root",
+      "reason": "duplicate field"
+    },
+    {
+      "name": "object_reject_undeclared",
+      "schema": "object_reject",
+      "input": "{\"known\":\"ok\",\"rejected-candidate-canary-value-9f3c2a\":1}",
+      "valid": false,
+      "path": "root",
+      "reason": "undeclared field"
+    }
+  ],
+  "override_cases": [
+    {
+      "name": "inherit_omitted",
+      "pinned_schema": "string_enum",
+      "pinned_limit": 4,
+      "mode": "unspecified",
+      "override_limit": 0,
+      "valid": true,
+      "enforced": true,
+      "limit": 4
+    },
+    {
+      "name": "inherit_explicit",
+      "pinned_schema": "string_enum",
+      "pinned_limit": 4,
+      "mode": "inherit",
+      "override_limit": 0,
+      "valid": true,
+      "enforced": true,
+      "limit": 4
+    },
+    {
+      "name": "inherit_limit_override",
+      "pinned_schema": "string_enum",
+      "pinned_limit": 4,
+      "mode": "inherit",
+      "override_limit": 10,
+      "valid": true,
+      "enforced": true,
+      "limit": 10
+    },
+    {
+      "name": "default_limit",
+      "pinned_schema": "string_enum",
+      "pinned_limit": 0,
+      "mode": "inherit",
+      "override_limit": 0,
+      "valid": true,
+      "enforced": true,
+      "limit": 3
+    },
+    {
+      "name": "replace_schema",
+      "pinned_schema": "string_enum",
+      "pinned_limit": 4,
+      "mode": "replace",
+      "replacement_schema": "boolean",
+      "override_limit": 1,
+      "valid": true,
+      "enforced": true,
+      "limit": 1
+    },
+    {
+      "name": "disable_enforcement",
+      "pinned_schema": "string_enum",
+      "pinned_limit": 4,
+      "mode": "disable",
+      "override_limit": 0,
+      "valid": true,
+      "enforced": false,
+      "limit": 4
+    },
+    {
+      "name": "disabled_limit_override",
+      "pinned_schema": "string_enum",
+      "pinned_limit": 4,
+      "mode": "disable",
+      "override_limit": 2,
+      "valid": true,
+      "enforced": false,
+      "limit": 2
+    },
+    {
+      "name": "no_pinned_no_override",
+      "pinned_schema": "",
+      "pinned_limit": 0,
+      "mode": "unspecified",
+      "override_limit": 0,
+      "valid": true,
+      "enforced": false,
+      "limit": 3
+    },
+    {
+      "name": "limit_zero_rejected",
+      "pinned_schema": "string_enum",
+      "pinned_limit": 4,
+      "mode": "inherit",
+      "override_limit": 0,
+      "override_limit_set": true,
+      "valid": false,
+      "path": "responseOverride.attemptLimit"
+    },
+    {
+      "name": "limit_eleven_rejected",
+      "pinned_schema": "string_enum",
+      "pinned_limit": 4,
+      "mode": "inherit",
+      "override_limit": 11,
+      "valid": false,
+      "path": "responseOverride.attemptLimit"
+    },
+    {
+      "name": "replace_missing_schema",
+      "pinned_schema": "string_enum",
+      "pinned_limit": 4,
+      "mode": "replace",
+      "override_limit": 0,
+      "valid": false,
+      "path": "responseOverride.schema"
+    },
+    {
+      "name": "disable_with_schema",
+      "pinned_schema": "string_enum",
+      "pinned_limit": 4,
+      "mode": "disable",
+      "replacement_schema": "boolean",
+      "override_limit": 0,
+      "valid": false,
+      "path": "responseOverride.schema"
+    },
+    {
+      "name": "inherit_with_schema",
+      "pinned_schema": "string_enum",
+      "pinned_limit": 4,
+      "mode": "inherit",
+      "replacement_schema": "boolean",
+      "override_limit": 0,
+      "valid": false,
+      "path": "responseOverride.schema"
+    }
+  ],
+  "canary": "rejected-candidate-canary-value-9f3c2a",
+  "rule_coverage": [
+    {
+      "rule_id": "60d2fa14-30c9-42e6-820b-8f45fa5c410e",
+      "surfaces": {
+        "service": [
+          "TestResponseEngineConformance_DefineAndValidateContract",
+          "TestResponseServiceConformance_PinAgentDefaults"
+        ],
+        "consumer": [
+          "TestResponseCallers_RealMCPToolsExposeContract",
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "parent": [
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "editor": [
+          "TestResponseUIConformance_EditorFlowWithoutLostWork",
+          "TestResponseEditor_RenderedFailedFormatAndCheckRetainUnsavedEdits"
+        ],
+        "replay": [
+          "TestResponseReplay_AcceptedOutcomeIdenticalAcrossReconnect"
+        ]
+      }
+    },
+    {
+      "rule_id": "007ba242-0289-46a5-a997-0a8668e1e4b7",
+      "surfaces": {
+        "service": [
+          "TestResponseEngineConformance_RejectInvalidConfigBeforeModel",
+          "TestResponseServiceConformance_InvalidOverrideBeforeMutation"
+        ],
+        "consumer": [
+          "TestResponseServiceConformance_CallerParity",
+          "TestResponseCallers_InvalidOverridesRejectedBeforeAnyRPC"
+        ],
+        "parent": [
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "editor": [
+          "TestResponseEditor_RenderedFailedFormatAndCheckRetainUnsavedEdits",
+          "TestResponseContractMatrix_ConfigurationBoundaries"
+        ]
+      }
+    },
+    {
+      "rule_id": "897c52b5-4abb-4175-8f1b-8f4233e8edc7",
+      "surfaces": {
+        "service": [
+          "TestResponseServiceConformance_PinAgentDefaults",
+          "TestResponseContractMatrix_PinnedSchemaAndLimitRoundTrip"
+        ],
+        "consumer": [
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "parent": [
+          "TestResponseServiceConformance_PinAgentDefaults"
+        ],
+        "editor": [
+          "TestResponseUIConformance_EditorFlowWithoutLostWork"
+        ],
+        "replay": [
+          "TestResponseReplay_AcceptedOutcomeIdenticalAcrossReconnect"
+        ]
+      }
+    },
+    {
+      "rule_id": "298984b9-ba4d-44af-bcf7-eb4b0bcaa1d9",
+      "surfaces": {
+        "service": [
+          "TestResponseEngineConformance_SelectOneTurnPrecedence",
+          "TestResponseServiceConformance_SelectOneTurnOverride"
+        ],
+        "consumer": [
+          "TestResponseServiceConformance_CallerParity",
+          "TestResponseCallers_RealMCPToolsExposeContract"
+        ],
+        "parent": [
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "editor": [
+          "TestResponseUIConformance_ComposerPreviewAndSendReset",
+          "TestResponseEditor_ComposerPreviewRendersPinnedRevisionAndEffectiveMode"
+        ],
+        "replay": [
+          "TestResponseReplay_AcceptedOutcomeIdenticalAcrossReconnect"
+        ]
+      }
+    },
+    {
+      "rule_id": "8b262e30-9e25-4d20-87d8-8d0a97a7fe5d",
+      "surfaces": {
+        "service": [
+          "TestResponseEngineConformance_DefineAndValidateContract",
+          "TestResponseEngineConformance_ExposeOnlyAcceptedJSON"
+        ],
+        "consumer": [
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "parent": [
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "replay": [
+          "TestResponseReplay_FailureDiagnosticsDoNotEchoRejectedValues"
+        ]
+      }
+    },
+    {
+      "rule_id": "481467c9-10de-49ce-99fe-f06757a4010c",
+      "surfaces": {
+        "service": [
+          "TestResponseEngineConformance_BoundedAttemptLoop"
+        ],
+        "consumer": [
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "parent": [
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "editor": [
+          "TestResponseUIConformance_ComposerPreviewAndSendReset"
+        ],
+        "replay": [
+          "TestResponseReplay_ProgressEventsSafeIdempotentAndAttemptBoundaries"
+        ]
+      }
+    },
+    {
+      "rule_id": "1a82f611-f3d5-4a0b-8f12-e51af7d39e72",
+      "surfaces": {
+        "service": [
+          "TestResponseEngineConformance_PreserveTurnSafety",
+          "TestResponseEngineConformance_ToolSideEffectSafety"
+        ],
+        "consumer": [
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "parent": [
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "editor": [
+          "TestResponseUIConformance_ComposerPreviewAndSendReset"
+        ],
+        "replay": [
+          "TestResponseReplay_ProgressEventsSafeIdempotentAndAttemptBoundaries"
+        ]
+      }
+    },
+    {
+      "rule_id": "84da8e42-b3a3-4b18-bdd5-582906b0431a",
+      "surfaces": {
+        "editor": [
+          "TestResponseUIConformance_EditorFlowWithoutLostWork",
+          "TestResponseEditor_RenderedFailedFormatAndCheckRetainUnsavedEdits"
+        ]
+      }
+    },
+    {
+      "rule_id": "6676cc61-0701-4012-8caa-e0697285dc4b",
+      "surfaces": {
+        "editor": [
+          "TestResponseUIConformance_ComposerPreviewAndSendReset",
+          "TestResponseEditor_ComposerPreviewRendersPinnedRevisionAndEffectiveMode"
+        ]
+      }
+    },
+    {
+      "rule_id": "4c5eea18-ce58-41b4-b229-8192e718562d",
+      "surfaces": {
+        "service": [
+          "TestResponseEngineConformance_ExposeOnlyAcceptedJSON",
+          "TestResponseServiceConformance_ExposeOnlyAcceptedJSON"
+        ],
+        "consumer": [
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "parent": [
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "replay": [
+          "TestResponseReplay_AcceptedOutcomeIdenticalAcrossReconnect"
+        ]
+      }
+    },
+    {
+      "rule_id": "79d98495-d6a2-459e-b8be-cd9ab8aa949e",
+      "surfaces": {
+        "service": [
+          "TestResponseEngineConformance_StructuredFailureSafe",
+          "TestResponseServiceConformance_StructuredFailureReconnect"
+        ],
+        "consumer": [
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "parent": [
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "replay": [
+          "TestResponseReplay_ExhaustedOutcomeIdenticalAcrossReconnect"
+        ]
+      }
+    },
+    {
+      "rule_id": "dfd2c0a0-3bc2-4d2d-84a3-346ef5e744ea",
+      "surfaces": {
+        "service": [
+          "TestResponseEngineConformance_AttemptLoopMatrix",
+          "TestResponseServiceConformance_CallerParity",
+          "TestResponseEngineConformance_CanaryNeverInOutcomeOrLogs"
+        ],
+        "consumer": [
+          "TestResponseServiceConformance_CallerParity",
+          "TestResponseCallers_RealMCPToolsExposeContract"
+        ],
+        "parent": [
+          "TestResponseServiceConformance_CallerParity"
+        ],
+        "editor": [
+          "TestResponseUIConformance_EditorFlowWithoutLostWork",
+          "TestResponseUIConformance_ComposerPreviewAndSendReset"
+        ],
+        "replay": [
+          "TestResponseReplay_CanaryAbsentFromHistoryStreamAndLogSurfaces"
+        ]
+      }
+    }
+  ],
+  "engine_cases": [
+    {
+      "name": "first_attempt_valid",
+      "schema": "string_enum",
+      "limit": 3,
+      "responses": [
+        {
+          "content": "\"ok\""
+        }
+      ],
+      "valid": true,
+      "accepted_json": "\"ok\"",
+      "calls": 0,
+      "progress": []
+    },
+    {
+      "name": "second_attempt_valid",
+      "schema": "string_enum",
+      "limit": 3,
+      "responses": [
+        {
+          "content": "candidate-secret-not-json"
+        },
+        {
+          "content": "\"ok\""
+        }
+      ],
+      "valid": true,
+      "accepted_json": "\"ok\"",
+      "calls": 1,
+      "progress": [
+        {
+          "attempt": 2,
+          "attempt_limit": 3
+        }
+      ]
+    },
+    {
+      "name": "last_attempt_valid_limit_three",
+      "schema": "string_enum",
+      "limit": 3,
+      "responses": [
+        {
+          "content": "bad-1"
+        },
+        {
+          "content": "bad-2"
+        },
+        {
+          "content": "\"ok\""
+        }
+      ],
+      "valid": true,
+      "accepted_json": "\"ok\"",
+      "calls": 2,
+      "progress": [
+        {
+          "attempt": 2,
+          "attempt_limit": 3
+        },
+        {
+          "attempt": 3,
+          "attempt_limit": 3
+        }
+      ]
+    },
+    {
+      "name": "last_attempt_valid_limit_ten",
+      "schema": "string_enum",
+      "limit": 10,
+      "responses": [
+        {
+          "content": "bad-1"
+        },
+        {
+          "content": "bad-2"
+        },
+        {
+          "content": "bad-3"
+        },
+        {
+          "content": "bad-4"
+        },
+        {
+          "content": "bad-5"
+        },
+        {
+          "content": "bad-6"
+        },
+        {
+          "content": "bad-7"
+        },
+        {
+          "content": "bad-8"
+        },
+        {
+          "content": "bad-9"
+        },
+        {
+          "content": "\"ok\""
+        }
+      ],
+      "valid": true,
+      "accepted_json": "\"ok\"",
+      "calls": 9,
+      "progress": [
+        {
+          "attempt": 2,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 3,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 4,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 5,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 6,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 7,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 8,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 9,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 10,
+          "attempt_limit": 10
+        }
+      ]
+    },
+    {
+      "name": "exhaust_limit_one",
+      "schema": "string_enum",
+      "limit": 1,
+      "responses": [
+        {
+          "content": "rejected-candidate-canary-value-9f3c2a"
+        }
+      ],
+      "valid": false,
+      "failure": {
+        "code": "response_validation_exhausted",
+        "attempts_used": 1,
+        "attempt_limit": 1,
+        "path": "root",
+        "reason": "malformed JSON"
+      },
+      "calls": 0,
+      "progress": []
+    },
+    {
+      "name": "exhaust_limit_three",
+      "schema": "string_enum",
+      "limit": 3,
+      "responses": [
+        {
+          "content": "bad-1"
+        },
+        {
+          "content": "bad-2"
+        },
+        {
+          "content": "bad-3"
+        }
+      ],
+      "valid": false,
+      "failure": {
+        "code": "response_validation_exhausted",
+        "attempts_used": 3,
+        "attempt_limit": 3,
+        "path": "root",
+        "reason": "malformed JSON"
+      },
+      "calls": 2,
+      "progress": [
+        {
+          "attempt": 2,
+          "attempt_limit": 3
+        },
+        {
+          "attempt": 3,
+          "attempt_limit": 3
+        }
+      ]
+    },
+    {
+      "name": "exhaust_limit_ten",
+      "schema": "string_enum",
+      "limit": 10,
+      "responses": [
+        {
+          "content": "bad-1"
+        },
+        {
+          "content": "bad-2"
+        },
+        {
+          "content": "bad-3"
+        },
+        {
+          "content": "bad-4"
+        },
+        {
+          "content": "bad-5"
+        },
+        {
+          "content": "bad-6"
+        },
+        {
+          "content": "bad-7"
+        },
+        {
+          "content": "bad-8"
+        },
+        {
+          "content": "bad-9"
+        },
+        {
+          "content": "bad-10"
+        }
+      ],
+      "valid": false,
+      "failure": {
+        "code": "response_validation_exhausted",
+        "attempts_used": 10,
+        "attempt_limit": 10,
+        "path": "root",
+        "reason": "malformed JSON"
+      },
+      "calls": 9,
+      "progress": [
+        {
+          "attempt": 2,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 3,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 4,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 5,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 6,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 7,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 8,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 9,
+          "attempt_limit": 10
+        },
+        {
+          "attempt": 10,
+          "attempt_limit": 10
+        }
+      ]
+    },
+    {
+      "name": "tool_call_during_correction_rejected",
+      "schema": "string_enum",
+      "limit": 2,
+      "responses": [
+        {
+          "content": "bad"
+        },
+        {
+          "content": "\"ok\"",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "search",
+              "arguments": "{}"
+            }
+          ]
+        }
+      ],
+      "valid": false,
+      "failure": {
+        "code": "response_validation_exhausted",
+        "attempts_used": 2,
+        "attempt_limit": 2,
+        "path": "root",
+        "reason": "tool calls are not allowed during correction"
+      },
+      "calls": 1,
+      "progress": [
+        {
+          "attempt": 2,
+          "attempt_limit": 2
+        }
+      ]
+    },
+    {
+      "name": "provider_fault_mid_correction",
+      "schema": "string_enum",
+      "limit": 5,
+      "responses": [
+        {
+          "content": "bad"
+        },
+        {
+          "fault": "dial tcp: lookup api: no such host rejected-candidate-canary-value-9f3c2a"
+        }
+      ],
+      "fault": true,
+      "calls": 1,
+      "progress": [
+        {
+          "attempt": 2,
+          "attempt_limit": 5
+        }
+      ]
+    },
+    {
+      "name": "compiled_schema_object_path",
+      "schema": "nested",
+      "limit": 3,
+      "responses": [
+        {
+          "content": "{\"label\":\"é\",\"count\":1,\"active\":true,\"nested\":{\"id\":\"x\",\"extra\":1}}"
+        },
+        {
+          "content": "{\"label\":\"é\",\"count\":1,\"active\":true,\"nested\":{\"id\":\"x\"}}"
+        }
+      ],
+      "valid": true,
+      "accepted_json": "{\"label\":\"é\",\"count\":1,\"active\":true,\"nested\":{\"id\":\"x\"}}",
+      "calls": 1,
+      "progress": [
+        {
+          "attempt": 2,
+          "attempt_limit": 3
+        }
+      ]
+    }
+  ]
+}

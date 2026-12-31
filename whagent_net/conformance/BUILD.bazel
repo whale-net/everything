@@ -1,5 +1,10 @@
 load("@rules_go//go:def.bzl", "go_test")
 
+exports_files(
+    ["testdata/response_cases.json"],
+    visibility = ["//visibility:public"],
+)
+
 # Tiltfile wiring conformance test for whagent-net (issue #2341).
 go_test(
     name = "conformance_test",
@@ -7,5 +12,63 @@ go_test(
     data = [
         "//whagent_net:build_file",
         "//whagent_net:tiltfile",
+    ],
+)
+
+# Deterministic response-contract conformance suite: shared matrix,
+# rule-by-surface coverage linking, MCP caller validation, component/replay
+# checks and canary redaction. Runs alongside the real engine, service and
+# UI conformance targets aggregated by response_contract_test below.
+go_test(
+    name = "response_matrix_test",
+    size = "small",
+    srcs = [
+        "response_callers_test.go",
+        "response_coverage_test.go",
+        "response_editor_test.go",
+        "response_matrix_test.go",
+        "response_replay_test.go",
+    ],
+    data = [
+        "response_callers_test.go",
+        "response_editor_test.go",
+        "response_matrix_test.go",
+        "response_replay_test.go",
+        "//whagent_net/api/handlers:response_conformance_test.go",
+        "//whagent_net/ui:response_conformance_test.go",
+        "//whagent_net/worker:response_engine_conformance_test.go",
+        ":testdata/response_cases.json",
+    ],
+    embedsrcs = ["testdata/response_cases.json"],
+    deps = [
+        "//whagent_net/events",
+        "//whagent_net/mcp/tools",
+        "//whagent_net/protos:whagentpb",
+        "//whagent_net/responsecontract",
+        "//whagent_net/ui/components",
+        "@com_github_modelcontextprotocol_go_sdk//mcp",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_protobuf//encoding/protojson",
+        "@org_golang_google_protobuf//proto",
+        "@rules_go//go/runfiles",
+    ],
+)
+
+# Umbrella conformance gate: the shared matrix plus the real engine (scripted
+# provider/tool counters + deterministic clock), real service/consumer/parent
+# handlers, real rendered UI handlers, and the shared contract package.
+# Integration persistence suites are separate manual targets documented in
+# README.md.
+test_suite(
+    name = "response_contract_test",
+    tests = [
+        ":response_matrix_test",
+        "//whagent_net/api/handlers:handlers_test",
+        "//whagent_net/mcp/tools:tools_test",
+        "//whagent_net/responsecontract:responsecontract_test",
+        "//whagent_net/ui:ui_test",
+        "//whagent_net/worker:worker_test",
     ],
 )
