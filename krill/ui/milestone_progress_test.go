@@ -233,11 +233,16 @@ func TestMilestoneDeliveryRendersDistinctEmptyStates(t *testing.T) {
 
 func progressRouteMux(t *testing.T, breakdown map[uuid.UUID]deliveryPair, containers []store.ContainerTaskProgress) *http.ServeMux {
 	t.Helper()
-	reader := &fakeSpecReader{listing: detailCardListing, breakdown: breakdown}
+	return progressRouteMuxWithFailures(t, breakdown, nil, containers, nil)
+}
+
+func progressRouteMuxWithFailures(t *testing.T, breakdown map[uuid.UUID]deliveryPair, breakdownErr map[uuid.UUID]error, containers []store.ContainerTaskProgress, tasksErr error) *http.ServeMux {
+	t.Helper()
+	reader := &fakeSpecReader{listing: detailCardListing, breakdown: breakdown, breakdownEr: breakdownErr}
 	app := newTestApp(t)
 	app.spec = scopedProductsReader{specReadClient: reader, products: []store.Product{milestoneDetailProduct}}
 	app.scopes = productScopeScopes{scope: store.Scope{ID: chromeScopeID}}
-	app.tasks = &railTasks{containers: containers}
+	app.tasks = &railTasks{containers: containers, err: tasksErr}
 	app.designSessions = navStubDesignSessions{}
 	mux := http.NewServeMux()
 	app.mountShellRoutes(mux)
@@ -358,6 +363,122 @@ func TestMilestoneDetailOverviewKeepsThePartialStatusWarning(t *testing.T) {
 
 // TestMilestoneDetailSharedItemDiffersByContainer: both containers name the
 // same entity but each page shows its own association's shipment state.
+func TestMilestoneDetailCutParentDirectTasksExcludeChildOnlyWork(t *testing.T) {
+	childRow := store.ContainerTaskProgress{
+		Milestone: store.ProductTaskMilestoneRef{ID: detailPebbleHost, Name: "M10 Console reads"},
+		Milepebble: &store.ProductTaskMilepebbleRef{
+			ID: detailPartialPeb, Name: "P2 Delivery card", Status: store.MilestoneStatusPartiallyComplete,
+		},
+		PerLane: store.TaskLaneCounts{Done: 3, Implementation: 2},
+	}
+	mux := progressRouteMux(t,
+		map[uuid.UUID]deliveryPair{
+			detailPebbleHost: {},
+			detailPartialPeb: {shipped: detailShippedDoc(), unshipped: detailUnshippedDoc()},
+		},
+		[]store.ContainerTaskProgress{
+			// The store's milestone row covers its whole cut, including child tasks.
+			milestoneProgressRow(detailPebbleHost, 3, 5),
+			childRow,
+		})
+
+	rec := fetch(t, mux, milestoneDetailHref(milestoneDetailProductID, detailPebbleHost))
+	require.Equal(t, http.StatusOK, rec.Code)
+	page := productPageRegion(rec.Body.String())
+
+	tasks := regionBetween(t, page, `data-krill="milestone-progress-tasks"`, "</dd>")
+	assert.Contains(t, tasks, "No tasks yet",
+		"a cut parent with only child work has no direct tasks")
+	assert.NotContains(t, tasks, "3 of 5 done",
+		"the parent's direct figure must not include its milepebble's tasks")
+
+	railTasks := regionBetween(t, page, `data-krill="milestone-properties-tasks"`, "</dd>")
+	assert.Contains(t, railTasks, "No tasks yet")
+	assert.NotContains(t, railTasks, "3 of 5 done")
+
+	child := regionBetween(t, page, `data-krill="milestone-milepebble-row"`, "</tr>")
+	assert.Contains(t, child, "3/5 tasks done",
+		"the child still shows its own progress beside the parent")
+}
+
+func TestMilestoneDetailOverviewSurvivesUnavailableProgressOrBreakdown(t *testing.T) {
+	t.Run("progress unavailable", func(t *testing.T) {
+		mux := progressRouteMuxWithFailures(t,
+			map[uuid.UUID]deliveryPair{
+				detailPartialID: {shipped: detailShippedDoc(), unshipped: detailUnshippedDoc()},
+			},
+			nil,
+			[]store.ContainerTaskProgress{milestoneProgressRow(detailPartialID, 2, 4)},
+			assert.AnError)
+
+		page := productPageRegion(fetch(t, mux, milestoneDetailHref(milestoneDetailProductID, detailPartialID)).Body.String())
+		tasks := regionBetween(t, page, `data-krill="milestone-progress-tasks"`, "</dd>")
+		assert.Contains(t, tasks, milestonesProgressError)
+		assert.NotContains(t, tasks, "done", "a failed progress read is not a count")
+
+		railTasks := regionBetween(t, page, `data-krill="milestone-properties-tasks"`, "</dd>")
+		assert.Contains(t, railTasks, milestonesProgressError)
+
+		unshipped := regionBetween(t, page, `data-krill="milestone-progress-unshipped"`, "</dd>")
+		assert.Contains(t, unshipped, "2 of 4 items unshipped",
+			"the failed progress read leaves the delivery figures intact")
+		assert.NotContains(t, page, `data-krill="milestone-progress-tasks-warning"`,
+			"an unreadable task row cannot claim all tasks are done")
+		assert.Contains(t, page, `data-krill="milestone-delivery-count">2 of 4 unshipped<`)
+	})
+
+	t.Run("breakdown unavailable", func(t *testing.T) {
+		mux := progressRouteMuxWithFailures(t,
+			nil,
+			map[uuid.UUID]error{detailPartialID: assert.AnError},
+			[]store.ContainerTaskProgress{milestoneProgressRow(detailPartialID, 2, 4)},
+			nil)
+
+		page := productPageRegion(fetch(t, mux, milestoneDetailHref(milestoneDetailProductID, detailPartialID)).Body.String())
+		tasks := regionBetween(t, page, `data-krill="milestone-progress-tasks"`, "</dd>")
+		assert.Contains(t, tasks, "2 of 4 done",
+			"the failed breakdown read leaves the task figures intact")
+
+		unshipped := regionBetween(t, page, `data-krill="milestone-progress-unshipped"`, "</dd>")
+		assert.Contains(t, unshipped, "delivered scope could not be read. See the logs.")
+		assert.NotContains(t, unshipped, "No assigned scope",
+			"a failed read is not an empty scope")
+		assert.NotContains(t, page, `data-krill="milestone-progress-status-warning"`,
+			"an unreadable breakdown cannot raise the status disagreement")
+		assert.Contains(t, page, `data-krill="milestone-delivery-count">unreadable<`)
+	})
+}
+
+func TestContainerProgressOfCancelledLaneSemantics(t *testing.T) {
+	c := progressContainer(store.MilestoneStatusInProgress)
+	undone := store.ContainerTaskProgress{
+		Milestone: store.ProductTaskMilestoneRef{ID: c.ID},
+		PerLane:   store.TaskLaneCounts{Implementation: 2},
+		Cancelled: 1,
+	}
+	p := containerProgressOf(c, milestoneRailReads{
+		Progress: undone,
+		Delivery: progressBreakdown(0, 1),
+	})
+	assert.Equal(t, 0, p.Tasks.Done)
+	assert.Equal(t, 2, p.Tasks.Total)
+	assert.Empty(t, p.TasksAllDoneWarning)
+
+	doneWasCancelled := store.ContainerTaskProgress{
+		Milestone: store.ProductTaskMilestoneRef{ID: c.ID},
+		PerLane:   store.TaskLaneCounts{Done: 2},
+		Cancelled: 1,
+	}
+	p = containerProgressOf(c, milestoneRailReads{
+		Progress: doneWasCancelled,
+		Delivery: progressBreakdown(0, 1),
+	})
+	assert.Equal(t, 2, p.Tasks.Done)
+	assert.Equal(t, 2, p.Tasks.Total,
+		"a task cancelled after completion stays in Done and in the total")
+	assert.Contains(t, p.TasksAllDoneWarning, "1 associated item remains unshipped")
+}
+
 func TestMilestoneDetailSharedItemDiffersByContainer(t *testing.T) {
 	sharedDoc := func() slice.Document { return detailShippedDoc() }
 	mux := progressRouteMux(t,
