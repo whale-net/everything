@@ -28,7 +28,6 @@ func devBuildStatus(t *testing.T, repo *fakeRepository, srv *LeafLabAPIServer, b
 func TestGetBoardFirmwareStatus_DevBuild(t *testing.T) {
 	for name, build := range map[string]int64{
 		"unmatched":                     77,
-		"withdrawn release":             9,
 		"release for other hardware":    10,
 		"report without a build number": 0,
 	} {
@@ -39,6 +38,13 @@ func TestGetBoardFirmwareStatus_DevBuild(t *testing.T) {
 			assert.Empty(t, resp.GetDevBuildCommit())
 		})
 	}
+}
+
+func TestGetBoardFirmwareStatus_WithdrawnReleaseIsNotDevBuild(t *testing.T) {
+	repo, srv := statusReleasesFixture()
+	resp := devBuildStatus(t, repo, srv, 9, true)
+	assert.False(t, resp.GetDevBuild())
+	assert.Empty(t, resp.GetDevBuildCommit())
 }
 
 func TestGetBoardFirmwareStatus_DevBuildWithoutHardwareTarget(t *testing.T) {
