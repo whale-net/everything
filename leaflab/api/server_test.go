@@ -141,6 +141,9 @@ type fakeRepository struct {
 	queuedOffers    []queuedOffer
 	firmwareReports map[int64]FirmwareStatusRow
 	devOfferCommits map[[2]int64]string // by board id and build
+	// devOfferQueuedAt holds when each devOfferCommits entry was queued, by
+	// board id and build; an absent key reads as the zero time.
+	devOfferQueuedAt map[[2]int64]time.Time
 
 	firmwareReleases map[int64]FirmwareReleaseRow
 	approvals        []FirmwareApprovalRow
@@ -438,7 +441,19 @@ func (f *fakeRepository) GetLatestFirmwareReport(_ context.Context, boardID int6
 }
 
 func (f *fakeRepository) GetDevOfferCommit(_ context.Context, boardID, build int64) (string, error) {
-	return f.devOfferCommits[[2]int64{boardID, build}], nil
+	key := [2]int64{boardID, build}
+	if !firmwareWindowSees(f, boardID, f.devOfferQueuedAt[key]) {
+		return "", nil
+	}
+	return f.devOfferCommits[key], nil
+}
+
+// firmwareWindowSees mirrors the repository's owner-window predicate: a board
+// with no historyFrom entry (or a zero one) is full-history and sees every
+// row, and otherwise a row dated before the window is hidden.
+func firmwareWindowSees(f *fakeRepository, boardID int64, at time.Time) bool {
+	from, ok := f.historyFrom[boardID]
+	return !ok || from.IsZero() || !at.Before(from)
 }
 
 func (f *fakeRepository) GetFirmwareRelease(_ context.Context, releaseID int64) (FirmwareReleaseRow, bool, error) {
@@ -469,17 +484,19 @@ func (f *fakeRepository) ListLatestFirmwareReports(_ context.Context, boardIDs [
 func (f *fakeRepository) ListFirmwareApprovalsInEffect(_ context.Context, boardIDs []int64) ([]FirmwareApprovalRow, error) {
 	var out []FirmwareApprovalRow
 	for _, a := range f.approvals {
-		if slices.Contains(boardIDs, a.BoardID) && (a.State == "" || a.State == "pending" || a.State == "installed") {
+		if slices.Contains(boardIDs, a.BoardID) && (a.State == "" || a.State == "pending" || a.State == "installed") &&
+			firmwareWindowSees(f, a.BoardID, a.ApprovedAt) {
 			out = append(out, a)
 		}
 	}
 	return out, nil
 }
 
-// GetPendingFirmwareApproval returns the board's last recorded approval.
+// GetPendingFirmwareApproval returns the board's last recorded approval within
+// its history window.
 func (f *fakeRepository) GetPendingFirmwareApproval(_ context.Context, boardID int64) (FirmwareApprovalRow, bool, error) {
 	for i := len(f.approvals) - 1; i >= 0; i-- {
-		if f.approvals[i].BoardID == boardID {
+		if f.approvals[i].BoardID == boardID && firmwareWindowSees(f, boardID, f.approvals[i].ApprovedAt) {
 			return f.approvals[i], true, nil
 		}
 	}
@@ -509,7 +526,7 @@ func (f *fakeRepository) ListBoardFirmwareHistory(_ context.Context, boardID int
 		}
 		row := BoardReleaseRow{FirmwareReleaseRow: r, Promoted: !f.unpromoted[r.ReleaseID]}
 		for _, a := range f.approvals {
-			if a.BoardID == boardID && a.ReleaseID == r.ReleaseID {
+			if a.BoardID == boardID && a.ReleaseID == r.ReleaseID && firmwareWindowSees(f, boardID, a.ApprovedAt) {
 				state := a.State
 				if state == "" {
 					state = "pending"

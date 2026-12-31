@@ -83,6 +83,8 @@ func TestListFirmwareApprovalsInEffect_Integration(t *testing.T) {
 	board := map[string]int64{}
 	for _, state := range []string{"pending", "installed", "cancelled", "superseded", "unasked"} {
 		board[state] = migration016SeedBoard(t, pool, "effect-"+state)
+		_, err := pool.Exec(ctx, `INSERT INTO board_owner_history (board_id, leaflab_user_id) VALUES ($1, $2)`, board[state], owner)
+		require.NoError(t, err)
 		if state == "unasked" {
 			seed(board[state], "pending")
 		} else {

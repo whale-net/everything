@@ -84,9 +84,9 @@ func TestGetBoardFirmwareStatus_NoMarkOrNoTarget(t *testing.T) {
 
 func TestGetBoardFirmwareStatus_ReleasesHiddenFromNonOwners(t *testing.T) {
 	_, srv := statusReleasesFixture()
-	for _, subject := range []string{"other", "admin"} {
+	for _, subject := range []string{"other", "admin", "nobody"} {
 		resp, err := srv.GetBoardFirmwareStatus(claimsCtx(subject), &pb.GetBoardFirmwareStatusRequest{BoardId: approveBoardID})
-		assert.Equal(t, codes.PermissionDenied, status.Code(err), subject)
+		assert.Equal(t, codes.NotFound, status.Code(err), subject)
 		assert.Nil(t, resp, subject)
 	}
 }
@@ -118,9 +118,9 @@ func TestGetBoardFirmwareHistory(t *testing.T) {
 	assert.True(t, byBuild[4].GetRunning())
 	assert.False(t, byBuild[3].GetApprovable())
 
-	for _, subject := range []string{"other", "admin"} {
+	for _, subject := range []string{"other", "admin", "nobody"} {
 		_, err := srv.GetBoardFirmwareHistory(claimsCtx(subject), &pb.GetBoardFirmwareHistoryRequest{BoardId: approveBoardID})
-		assert.Equal(t, codes.PermissionDenied, status.Code(err), subject)
+		assert.Equal(t, codes.NotFound, status.Code(err), subject)
 	}
 }
 
@@ -130,4 +130,128 @@ func TestGetBoardFirmwareHistory_NeverReported(t *testing.T) {
 	resp, err := srv.GetBoardFirmwareHistory(claimsCtx("owner"), &pb.GetBoardFirmwareHistoryRequest{BoardId: approveBoardID})
 	require.NoError(t, err)
 	assert.Empty(t, resp.GetReleases())
+}
+
+// firmwareWindowStart is when board 100's current ownership began in the
+// window tests; a report, approval or offer dated before it is the previous
+// owner's.
+var firmwareWindowStart = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+
+// setFirmwareWindow dates board 100's latest report at reportedAt and, when
+// windowed, starts its current ownership at firmwareWindowStart.
+func setFirmwareWindow(repo *fakeRepository, reportedAt time.Time, windowed bool) {
+	report := repo.firmwareReports[approveBoardID]
+	report.ReportedAt = reportedAt
+	repo.firmwareReports[approveBoardID] = report
+	if windowed {
+		repo.historyFrom[approveBoardID] = firmwareWindowStart
+	}
+}
+
+// A report from before the current ownership is the previous owner's, so the
+// board reads as never reported.
+func TestGetBoardFirmwareStatus_ReportBeforeOwnershipNotReported(t *testing.T) {
+	repo, srv := statusReleasesFixture()
+	setFirmwareWindow(repo, firmwareWindowStart.Add(-time.Hour), true)
+	resp := statusReleases(t, srv)
+	assert.False(t, resp.GetReported())
+	assert.False(t, resp.GetDevBuild())
+	assert.Empty(t, resp.GetApprovableReleases())
+	assert.Nil(t, resp.GetPendingRelease())
+}
+
+func TestGetBoardFirmwareStatus_ReportFromOwnershipReported(t *testing.T) {
+	repo, srv := statusReleasesFixture()
+	setFirmwareWindow(repo, firmwareWindowStart.Add(time.Hour), true)
+	resp := statusReleases(t, srv)
+	assert.True(t, resp.GetReported())
+	assert.NotEmpty(t, resp.GetApprovableReleases())
+}
+
+func TestGetBoardFirmwareStatus_FullHistoryKeepsOldReport(t *testing.T) {
+	repo, srv := statusReleasesFixture()
+	setFirmwareWindow(repo, firmwareWindowStart.Add(-time.Hour), false)
+	resp := statusReleases(t, srv)
+	assert.True(t, resp.GetReported())
+	assert.NotEmpty(t, resp.GetApprovableReleases())
+}
+
+func TestGetBoardFirmwareStatus_EarlierOwnersDevCommitHidden(t *testing.T) {
+	repo, srv := statusReleasesFixture()
+	setFirmwareWindow(repo, firmwareWindowStart.Add(time.Hour), true)
+	repo.devOfferCommits = map[[2]int64]string{
+		{approveBoardID, 77}: "previous-owner-commit",
+		{approveBoardID, 78}: "current-owner-commit",
+	}
+	repo.devOfferQueuedAt = map[[2]int64]time.Time{
+		{approveBoardID, 77}: firmwareWindowStart.Add(-time.Hour),
+		{approveBoardID, 78}: firmwareWindowStart.Add(2 * time.Hour),
+	}
+	resp := devBuildStatus(t, repo, srv, 77, true)
+	assert.True(t, resp.GetDevBuild())
+	assert.Empty(t, resp.GetDevBuildCommit(), "an offer queued before the ownership")
+	assert.Equal(t, "current-owner-commit", devBuildStatus(t, repo, srv, 78, true).GetDevBuildCommit())
+}
+
+func TestGetBoardFirmwareStatus_FullHistoryKeepsEarlierDevCommit(t *testing.T) {
+	repo, srv := statusReleasesFixture()
+	setFirmwareWindow(repo, firmwareWindowStart.Add(-time.Hour), false)
+	repo.devOfferCommits = map[[2]int64]string{{approveBoardID, 77}: "old-commit"}
+	repo.devOfferQueuedAt = map[[2]int64]time.Time{{approveBoardID, 77}: firmwareWindowStart.Add(-2 * time.Hour)}
+	assert.Equal(t, "old-commit", devBuildStatus(t, repo, srv, 77, true).GetDevBuildCommit())
+}
+
+// An earlier owner's pending approval is not this owner's pending release.
+func TestGetBoardFirmwareStatus_EarlierOwnersPendingApprovalHidden(t *testing.T) {
+	repo, srv := statusReleasesFixture()
+	setFirmwareWindow(repo, firmwareWindowStart.Add(time.Hour), true)
+	repo.approvals = []FirmwareApprovalRow{{
+		BoardID: approveBoardID, ReleaseID: approveReleaseID, State: "pending",
+		ApprovedAt: firmwareWindowStart.Add(-time.Hour),
+	}}
+	assert.Nil(t, statusReleases(t, srv).GetPendingRelease())
+}
+
+func TestGetBoardFirmwareHistory_ReportBeforeOwnershipIsEmpty(t *testing.T) {
+	repo, srv := statusReleasesFixture()
+	setFirmwareWindow(repo, firmwareWindowStart.Add(-time.Hour), true)
+	resp, err := srv.GetBoardFirmwareHistory(claimsCtx("owner"), &pb.GetBoardFirmwareHistoryRequest{BoardId: approveBoardID})
+	require.NoError(t, err)
+	assert.Empty(t, resp.GetReleases())
+}
+
+// The previous owner's approval of build 5 is not shown; this owner's approval
+// of build 4 is, with its state.
+func TestGetBoardFirmwareHistory_EarlierOwnersApprovalHidden(t *testing.T) {
+	repo, srv := statusReleasesFixture()
+	setFirmwareWindow(repo, firmwareWindowStart.Add(time.Hour), true)
+	repo.approvals = []FirmwareApprovalRow{
+		{BoardID: approveBoardID, ReleaseID: approveReleaseID, State: "installed", ApprovedAt: firmwareWindowStart.Add(-time.Hour)},
+		{BoardID: approveBoardID, ReleaseID: 2, State: "installed", ApprovedAt: firmwareWindowStart.Add(2 * time.Hour)},
+	}
+	resp, err := srv.GetBoardFirmwareHistory(claimsCtx("owner"), &pb.GetBoardFirmwareHistoryRequest{BoardId: approveBoardID})
+	require.NoError(t, err)
+	byBuild := map[int64]*pb.BoardFirmwareHistoryEntry{}
+	for _, e := range resp.GetReleases() {
+		byBuild[e.GetRelease().GetBuildNumber()] = e
+	}
+	assert.Equal(t, pb.FirmwareApprovalState(0), byBuild[5].GetApprovalState(), "previous owner's approval")
+	assert.Nil(t, byBuild[5].GetApprovalChangedAt())
+	assert.True(t, byBuild[5].GetApprovable(), "still approvable by this owner")
+	assert.Equal(t, pb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_INSTALLED, byBuild[4].GetApprovalState())
+}
+
+func TestGetBoardFirmwareHistory_FullHistoryKeepsEarlierApproval(t *testing.T) {
+	repo, srv := statusReleasesFixture()
+	setFirmwareWindow(repo, firmwareWindowStart.Add(-time.Hour), false)
+	repo.approvals = []FirmwareApprovalRow{
+		{BoardID: approveBoardID, ReleaseID: approveReleaseID, State: "installed", ApprovedAt: firmwareWindowStart.Add(-time.Hour)},
+	}
+	resp, err := srv.GetBoardFirmwareHistory(claimsCtx("owner"), &pb.GetBoardFirmwareHistoryRequest{BoardId: approveBoardID})
+	require.NoError(t, err)
+	byBuild := map[int64]*pb.BoardFirmwareHistoryEntry{}
+	for _, e := range resp.GetReleases() {
+		byBuild[e.GetRelease().GetBuildNumber()] = e
+	}
+	assert.Equal(t, pb.FirmwareApprovalState_FIRMWARE_APPROVAL_STATE_INSTALLED, byBuild[5].GetApprovalState())
 }

@@ -21,6 +21,10 @@ func TestGetDevOfferCommit_Integration(t *testing.T) {
 	owner := migration016SeedUser(t, pool, "devcommit-owner")
 	board := migration016SeedBoard(t, pool, "devcommit-board")
 	other := migration016SeedBoard(t, pool, "devcommit-other")
+	for _, id := range []int64{board, other} {
+		_, err := pool.Exec(ctx, `INSERT INTO board_owner_history (board_id, leaflab_user_id) VALUES ($1, $2)`, id, owner)
+		require.NoError(t, err)
+	}
 	offer := func(boardID, build int64, commit string) {
 		t.Helper()
 		_, err := repo.QueueDevOffer(ctx, boardID, owner, DevOfferInput{

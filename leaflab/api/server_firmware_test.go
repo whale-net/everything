@@ -73,7 +73,7 @@ func TestGetBoardFirmwareStatus(t *testing.T) {
 	repo, srv := firmwareFixture()
 
 	_, err := srv.GetBoardFirmwareStatus(claimsCtx("other"), &pb.GetBoardFirmwareStatusRequest{BoardId: 100})
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.Equal(t, codes.NotFound, status.Code(err))
 
 	resp, err := srv.GetBoardFirmwareStatus(claimsCtx("owner"), &pb.GetBoardFirmwareStatusRequest{BoardId: 100})
 	require.NoError(t, err)
