@@ -1035,16 +1035,16 @@ func (s *LeafLabAPIServer) GetBoardFirmwareHistory(ctx context.Context, req *pb.
 	return resp, nil
 }
 
-// fillDevBuild marks a running build that is no published release for the
+// fillDevBuild marks a running build that was never a published release for the
 // board's hardware, with its source commit when a dev offer recorded one.
 func (s *LeafLabAPIServer) fillDevBuild(ctx context.Context, boardID int64, report FirmwareStatusRow, resp *pb.GetBoardFirmwareStatusResponse) error {
 	if report.RunningBuild != nil && report.HardwareTarget != nil {
-		// Published means not withdrawn; promotion does not matter here.
-		releases, err := s.repo.ListPublishedFirmwareReleases(ctx, *report.HardwareTarget, false)
+		// A withdrawn release was still published; promotion does not matter either.
+		releases, err := s.repo.ListBoardFirmwareHistory(ctx, boardID, *report.HardwareTarget)
 		if err != nil {
 			return err
 		}
-		if slices.ContainsFunc(releases, func(r FirmwareReleaseRow) bool { return r.BuildNumber == *report.RunningBuild }) {
+		if slices.ContainsFunc(releases, func(r BoardReleaseRow) bool { return r.BuildNumber == *report.RunningBuild }) {
 			return nil
 		}
 	}

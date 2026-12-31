@@ -28,7 +28,6 @@ func devBuildStatus(t *testing.T, repo *fakeRepository, srv *LeafLabAPIServer, b
 func TestGetBoardFirmwareStatus_DevBuild(t *testing.T) {
 	for name, build := range map[string]int64{
 		"unmatched":                     77,
-		"withdrawn release":             9,
 		"release for other hardware":    10,
 		"report without a build number": 0,
 	} {
@@ -37,6 +36,22 @@ func TestGetBoardFirmwareStatus_DevBuild(t *testing.T) {
 			resp := devBuildStatus(t, repo, srv, build, true)
 			assert.True(t, resp.GetDevBuild())
 			assert.Empty(t, resp.GetDevBuildCommit())
+		})
+	}
+}
+
+func TestGetBoardFirmwareStatus_WithdrawnReleaseIsNotDevBuild(t *testing.T) {
+	for name, devOTA := range map[string]bool{"dev updates on": true, "dev updates off": false} {
+		t.Run(name, func(t *testing.T) {
+			repo, srv := statusReleasesFixture()
+			repo.devOfferCommits = map[[2]int64]string{{approveBoardID, 9}: "deadbeef"}
+			resp := devBuildStatus(t, repo, srv, 9, devOTA)
+			assert.False(t, resp.GetDevBuild())
+			assert.Empty(t, resp.GetDevBuildCommit())
+			// Counting as published does not make it approvable again.
+			assert.NotContains(t, statusReleaseBuilds(resp.GetApprovableReleases()), int64(9))
+			_, err := approve(srv, "owner", approveBoardID, 9)
+			assert.Error(t, err)
 		})
 	}
 }
