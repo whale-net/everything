@@ -91,6 +91,9 @@ func (app *App) buildDesignSessionDetail(ctx context.Context, productID, id uuid
 	if err != nil {
 		return pages.DesignSessionDetailPage{}, err
 	}
+	if summary.ID != id || summary.ProductID != productID {
+		return pages.DesignSessionDetailPage{}, store.ErrNotFound
+	}
 	events, logErr := app.revisionEvents.ListBySession(ctx, id)
 	questions, questionsErr := app.revisionEvents.ListOpenQuestions(ctx, id)
 	if logErr != nil {
@@ -124,6 +127,11 @@ func (app *App) buildDesignSessionDetail(ctx context.Context, productID, id uuid
 	}
 	if questionsErr == nil {
 		page.OpenQuestions = openQuestionRows(questions)
+		for _, q := range questions {
+			if q.Blocking {
+				page.OpenBlockingQuestions++
+			}
+		}
 	} else {
 		page.QuestionsError = "This session's open questions could not be loaded."
 	}
@@ -434,35 +442,130 @@ func (app *App) productNameFor(ctx context.Context, productID uuid.UUID) string 
 	return ""
 }
 
-// handleDesignSessionDetail renders one session's log and open questions. An
-// unknown session or one under another product is an in-shell 404.
+// readWorkspaceDesignDetail checks scope before exposing anything from the session.
+func (app *App) readWorkspaceDesignDetail(r *http.Request, productID, id uuid.UUID) (pages.DesignSessionDetailPage, error) {
+	products, err := app.scopeProducts(r.Context())
+	if err != nil {
+		return pages.DesignSessionDetailPage{}, err
+	}
+	for _, product := range products {
+		if product.ID == productID {
+			return app.buildDesignSessionDetail(withCurrentProduct(r, product).Context(), productID, id, time.Now())
+		}
+	}
+	return pages.DesignSessionDetailPage{}, store.ErrNotFound
+}
+
+func answerIntent(r *http.Request, actor store.Subject) workspaceIntent {
+	productID, _ := uuid.Parse(r.PathValue("productID"))
+	id, _ := uuid.Parse(r.PathValue("id"))
+	return workspaceIntent{actor: actor, action: "answer-design-session", product: productID, target: id.String()}
+}
+
+func answerStageOpen(detail pages.DesignSessionDetailPage) bool {
+	switch store.Stage(detail.Stage) {
+	case store.StageOpened, store.StageChangesRequested, store.StageArchitectReview,
+		store.StageInDraft, store.StageAnswered, store.StageRuled:
+		return true
+	default:
+		return false
+	}
+}
+
+func answerReadComplete(detail pages.DesignSessionDetailPage) bool {
+	return detail.ID != "" && detail.LogError == "" && detail.QuestionsError == ""
+}
+
+func (app *App) prepareAnswerForm(detail *pages.DesignSessionDetailPage, intent workspaceIntent, before workspaceAttempt, checked bool, href string) {
+	fresh := answerReadComplete(*detail)
+	token, result := app.workspaceForm(intent, before, checked, fresh, fresh && answerStageOpen(*detail))
+	detail.CanAnswer = token != ""
+	detail.SubmissionIntent = token
+	if result == workspaceReady && checked && before.draft != nil && detail.CanAnswer {
+		applyAnswerDraft(detail, before.draft.Get("follow_up"), (*before.draft)["resolve"])
+	}
+	detail.CheckPath = href + "?check=answer"
+	switch result {
+	case workspacePending, workspaceRefusedUnrefreshed, workspaceUnknown, workspaceCommittedUnrefreshed, workspaceStale:
+		detail.SubmissionFeedback = answerRecoveryFeedback(result)
+	default:
+		if checked && fresh {
+			detail.SubmissionFeedback = "Session checked. Review the revision history before deciding whether to send another answer."
+			detail.CheckPath = ""
+		} else if !fresh {
+			detail.SubmissionFeedback = "This session could not be fully read. Check this session before sending an answer."
+		} else {
+			detail.CheckPath = ""
+		}
+	}
+}
+
+func answerRecoveryFeedback(result workspaceResult) string {
+	switch result {
+	case workspacePending:
+		return "An answer is still being sent. Check this session before trying again."
+	case workspaceRefusedUnrefreshed:
+		return "No answer was recorded. Check this session to recover your unsent draft."
+	case workspaceUnknown:
+		return "Krill did not confirm whether the answer was recorded. Check this session’s history before trying again."
+	case workspaceCommittedUnrefreshed:
+		return "The answer was recorded, but this session could not be fully refreshed. Check this session to see its current state."
+	default:
+		return "This form is out of date. Check this session before trying again."
+	}
+}
+
+// handleDesignSessionDetail also serves the explicit read-only recovery link.
 func (app *App) handleDesignSessionDetail(w http.ResponseWriter, r *http.Request) {
-	productID, err := uuid.Parse(r.PathValue("productID"))
-	if err != nil {
-		http.Error(w, "invalid product id: must be a UUID", http.StatusBadRequest)
+	w.Header().Set("Cache-Control", "no-store")
+	productID, productErr := uuid.Parse(r.PathValue("productID"))
+	id, idErr := uuid.Parse(r.PathValue("id"))
+	if productErr != nil || idErr != nil {
+		app.renderShellStatus(w, r, "Invalid design session link", r.URL.Path, pages.SpecStatus(pages.StatusPage{
+			Title: "Invalid design session link", Detail: "Open the session from the design sessions list.",
+		}), http.StatusBadRequest)
 		return
 	}
-	id, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		http.Error(w, "invalid design session id: must be a UUID", http.StatusBadRequest)
-		return
+	operator := app.canSubmitWorkspace(r)
+	var intent workspaceIntent
+	var before workspaceAttempt
+	if operator {
+		actor, _ := app.operatorSubject(r)
+		intent = answerIntent(r, actor)
+		before = app.workspaceAttemptOf(intent)
 	}
-	detail, err := app.buildDesignSessionDetail(r.Context(), productID, id, time.Now())
-	if errors.Is(err, store.ErrNotFound) || (err == nil && detail.ProductID != productID.String()) {
-		if err == nil {
-			logger.Info("design session not under the product the URL names",
-				"product_id", productID, "design_session_id", id)
+	href := designSessionPath(productID, id)
+	checked := r.URL.RawQuery == "check=answer"
+	detail, err := app.readWorkspaceDesignDetail(r, productID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		if checked && operator {
+			detail.Error = "This session is no longer available at this link. No answer was sent by this check."
+			detail.CheckPath = href + "?check=answer"
+			app.renderAnswerDetail(w, r, detail, "")
+			return
 		}
 		app.renderShellStatus(w, r, "Not found", r.URL.Path, pages.SpecStatus(pages.StatusPage{
 			Title:  "Design session not found",
-			Detail: "No design session of this id exists under this product. It may have been opened under another product, or the link may be out of date.",
+			Detail: "No design session in your scope matches this link.",
 		}), http.StatusNotFound)
 		return
 	}
 	if err != nil {
 		logger.Error("failed to load design session", "design_session_id", id, "error", err)
-		http.Error(w, "failed to load design session", http.StatusInternalServerError)
-		return
+		if (!checked && !before.result.needsCheck()) || !operator {
+			app.renderShellStatus(w, r, "Could not load design session", r.URL.Path, pages.SpecStatus(pages.StatusPage{
+				Title: "Could not load design session", Detail: "Try opening the session again.",
+			}), http.StatusInternalServerError)
+			return
+		}
+		detail.Error = "The current stage and history could not be checked."
+	}
+	if operator {
+		app.prepareAnswerForm(&detail, intent, before, checked, href)
+		if err != nil || checked {
+			app.renderAnswerDetail(w, r, detail, "")
+			return
+		}
 	}
 	if isHXRequest(r) {
 		renderFragment(w, r, pages.DesignSessionDetail(detail))

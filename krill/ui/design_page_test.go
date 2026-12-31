@@ -215,12 +215,25 @@ func newDesignReadApp(ds store.DesignSessionStore, re store.RevisionEventStore) 
 	// scopes and tasks are what the chrome reads for its Needs-attention
 	// badge on every page it renders; without them a nil-panic in the
 	// sidebar would be this test's failure rather than a page defect.
+	var products []store.Product
+	if fixture, ok := ds.(fakeDesignSessions); ok {
+		seen := map[uuid.UUID]bool{}
+		for _, session := range fixture.byID {
+			if !seen[session.ProductID] {
+				products = append(products, store.Product{ID: session.ProductID})
+				seen[session.ProductID] = true
+			}
+		}
+	}
 	return &App{
-		designSessions: ds,
-		revisionEvents: re,
-		spec:           emptyScopeSpecReader{},
-		scopes:         chromeScopes{},
-		tasks:          chromeTaskCounter{},
+		designSessions:  ds,
+		revisionEvents:  re,
+		devAuth:         true,
+		devAPIToken:     "design-test",
+		workspaceOrigin: "http://krill-ui.test:80",
+		spec:            scopedProductsReader{specReadClient: emptyScopeSpecReader{}, products: products},
+		scopes:          chromeScopes{},
+		tasks:           chromeTaskCounter{},
 	}
 }
 
@@ -433,7 +446,9 @@ func TestDesignSessionDetail_ErrorPaths(t *testing.T) {
 
 	t.Run("store error is 500 with a message", func(t *testing.T) {
 		boom := fmt.Errorf("db is down")
-		app := newDesignReadApp(fakeDesignSessions{err: boom}, fakeRevisionEvents{err: boom})
+		ds := okDS
+		ds.err = boom
+		app := newDesignReadApp(ds, fakeRevisionEvents{err: boom})
 		rec := get(designReadMux(app), designSessionPath(productID, sessionID))
 		assert.Equal(t, http.StatusInternalServerError, rec.Code)
 		assert.NotEmpty(t, strings.TrimSpace(rec.Body.String()))
@@ -519,11 +534,11 @@ var (
 // literal markup instead would break the moment a heading gained a class
 // -- htmxui ARCHITECTURE §14: assert the claim, not the byte layout.
 const (
-	regionSessions     = `id="design-sessions"`
+	regionSessions = `id="design-sessions"`
 	// regionSessionsEnd bounds that region: the table lives in a
 	// <section>, and slicing to the next shell landmark keeps an
 	// assertion about this page off the chrome around it.
-	regionSessionsEnd = "</section>"
+	regionSessionsEnd  = "</section>"
 	regionRevisionLog  = `id="revision-events"`
 	regionOpenQuestion = `id="open-questions"`
 	regionSessionNav   = `id="session-nav"`
@@ -595,7 +610,7 @@ func allSubmatch(re *regexp.Regexp, s string) []string {
 // the timeline itself marks rather than one this test guesses at.
 func parseRenderedEvents(t *testing.T, body string) []renderedEvent {
 	t.Helper()
-	region := pageSection(t, body, regionRevisionLog, regionOpenQuestion)
+	region := detailRegion(t, body, regionRevisionLog, "</section>")
 	blocks := topLevelLIs(region)
 	events := make([]renderedEvent, 0, len(blocks))
 	for _, b := range blocks {
@@ -877,7 +892,7 @@ type renderedOpenQuestion struct {
 }
 
 var (
-	reOpenQuestionEntry = regexp.MustCompile(`<label[^>]*data-krill="open-question-row" data-krill-question-id="([^"]+)"(.*?)</label>`)
+	reOpenQuestionEntry = regexp.MustCompile(`<li[^>]*data-krill="open-question-row" data-krill-question-id="([^"]+)"(.*?)</li>`)
 	reResolveInput      = regexp.MustCompile(`<input[^>]*data-krill="open-question-resolve"[^>]*>`)
 	reResolveValue      = regexp.MustCompile(`value="([^"]*)"`)
 	reResolveForm       = regexp.MustCompile(`form="([^"]*)"`)
@@ -887,7 +902,7 @@ var (
 
 func parseRenderedOpenQuestions(t *testing.T, body string) []renderedOpenQuestion {
 	t.Helper()
-	region := pageSection(t, body, regionOpenQuestion, regionSessionNav)
+	region := detailRegion(t, body, regionOpenQuestion, "</section>")
 	var out []renderedOpenQuestion
 	for _, m := range reOpenQuestionEntry.FindAllStringSubmatch(region, -1) {
 		inner := m[2]
@@ -963,9 +978,10 @@ func TestDesignRead_ErrorPaths_SeparateStores(t *testing.T) {
 func TestDesignSessionDetail_NotUnderTheProductIsInShell404(t *testing.T) {
 	productID, otherID, sessionID := uuid.New(), uuid.New(), uuid.New()
 	app := newDesignReadApp(
-		fakeDesignSessions{byID: map[uuid.UUID]store.DesignSession{sessionID: {ID: sessionID, ProductID: otherID}}},
+		fakeDesignSessions{byID: map[uuid.UUID]store.DesignSession{sessionID: {ID: sessionID, ProductID: otherID, OpeningSubmission: "Private session from the other product"}}},
 		fakeRevisionEvents{},
 	)
+	app.spec = scopedProductsReader{products: []store.Product{{ID: productID}}}
 
 	t.Run("foreign product is 404 in the shell", func(t *testing.T) {
 		rec := get(designReadMux(app), designSessionPath(productID, sessionID))
@@ -974,12 +990,14 @@ func TestDesignSessionDetail_NotUnderTheProductIsInShell404(t *testing.T) {
 		assert.Contains(t, body, "<!DOCTYPE html>", "a 404 must render inside the shell, not as a bare error")
 		assert.Contains(t, body, "<main")
 		assert.Contains(t, body, "Design session not found")
-		assert.NotContains(t, body, sessionID.String(),
+		assert.NotContains(t, body, "Private session from the other product",
 			"a 404 must not leak another product's session into the page")
+		assert.NotContains(t, body, `name="workspace_intent"`)
 	})
 
 	t.Run("an unknown session is 404 in the shell too", func(t *testing.T) {
 		empty := newDesignReadApp(fakeDesignSessions{}, fakeRevisionEvents{})
+		empty.spec = app.spec
 		rec := get(designReadMux(empty), designSessionPath(productID, uuid.New()))
 		require.Equal(t, http.StatusNotFound, rec.Code)
 		assert.Contains(t, rec.Body.String(), "<main",

@@ -228,14 +228,10 @@ func TestDesignSessionDetail_Shell_BreadcrumbNamesProductListAndSession(t *testi
 }
 
 // TestDesignSessionDetail_Shell_TwoColumnRegions pins the layout's
-// structure by region id: the log and the opening statement in the main
-// column, the questions and the properties in the rail, and the grid that
-// puts a column beside a column at lg.
+// structure by region id: opening in the main column, questions and
+// properties in the rail, and history after the active work.
 //
-// The rail assertion is positional, not a class check: "Open questions
-// sits BESIDE the timeline" is the claim, and a class-literal assertion
-// against the grid template would break on any restyle of an unrelated
-// class on that div.
+// The rail assertion is positional so a cosmetic restyle does not break it.
 func TestDesignSessionDetail_Shell_TwoColumnRegions(t *testing.T) {
 	productID, sessionID := uuid.New(), uuid.New()
 	f := renderDetailShell(t, productID, sessionID, operatorAlex, store.StageAnswered)
@@ -246,9 +242,7 @@ func TestDesignSessionDetail_Shell_TwoColumnRegions(t *testing.T) {
 		assert.Contains(t, shell, region, "the shell must carry region %s", region)
 	}
 
-	// The main column holds the opening statement then the log; the rail
-	// holds the questions then the properties. Ordering within each column
-	// is asserted by byte position, which is what "above" means here.
+	// On stacked layouts the question rail precedes the history.
 	openAt := strings.Index(shell, regionDetailOpening)
 	logAt := strings.Index(shell, regionRevisionLog)
 	qAt := strings.Index(shell, regionOpenQuestion)
@@ -258,7 +252,7 @@ func TestDesignSessionDetail_Shell_TwoColumnRegions(t *testing.T) {
 	require.NotEqual(t, -1, qAt)
 	require.NotEqual(t, -1, propsAt)
 	assert.Less(t, openAt, logAt, "the opening statement reads above the timeline")
-	assert.Less(t, logAt, qAt, "the timeline is in the column BEFORE the rail, not after it")
+	assert.Less(t, qAt, logAt, "a long timeline must not hide the questions below it")
 	assert.Less(t, qAt, propsAt, "the properties card follows the questions in the rail")
 
 	// The rail's markup is inside an <aside> -- the structural claim that
@@ -468,6 +462,8 @@ func TestDesignSessionDetail_Shell_LogAndQuestionsStillRender(t *testing.T) {
 			{QuestionID: "blocker", Text: "needs a decision", Blocking: true, OpenedAtSeqNo: 1},
 		}},
 	})
+	app.devAuth = false
+	app.workspaceOrigin = ""
 	rec := get(designReadMux(app), designSessionPath(productID, sessionID))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
@@ -480,10 +476,8 @@ func TestDesignSessionDetail_Shell_LogAndQuestionsStillRender(t *testing.T) {
 	assert.Contains(t, questions, "needs a decision", "the questions region still holds the open questions")
 	assert.Contains(t, questions, components.QuestionBlockingLabel("blocking"))
 
-	// The rail's resolve boxes read the SAME question set, so it must still
-	// be offered for this session.
-	assert.Contains(t, rec.Body.String(), `value="blocker"`,
-		"the resolve checkbox set survives the relayout")
+	assert.Contains(t, questions, `data-krill-question-id="blocker"`)
+	assert.NotContains(t, questions, `name="resolve"`, "readers have no resolve controls")
 }
 
 // TestDesignSessionDetail_Shell_SidebarFollowsTheURLsProduct guards the

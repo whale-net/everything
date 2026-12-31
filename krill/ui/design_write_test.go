@@ -83,9 +83,7 @@ type writeSurfaceSessions struct {
 	// the blade is unavailable and the blade has to come back anyway.
 	summarizeErr error
 
-	// summaryErr fails the SESSION read the follow-up round is re-derived
-	// from, so a test can reach the branch where the re-read itself fails
-	// and the operator's ticked ids have to survive as hidden inputs.
+	// summaryErr makes the session's stage and membership unreadable.
 	summaryErr error
 }
 
@@ -265,6 +263,7 @@ type designWriteEnv struct {
 	Events   *writeSurfaceEvents
 	// Cookie is the signed-in operator's session.
 	Cookie    *http.Cookie
+	Intent    string
 	Iss       string
 	Sub       string
 	SessionID uuid.UUID
@@ -274,10 +273,8 @@ type designWriteEnv struct {
 func newDesignWriteEnv(t *testing.T) *designWriteEnv {
 	t.Helper()
 
-	sub := uuid.NewString()
-	idp := newFakeIDP(t, sub)
-	authenticator, cookie := newSignedInOperator(t, idp)
 	api := newFakeAPI(t)
+	app, cookie, issuer, sub := newWorkspaceOperator(t, api.server.URL)
 
 	sessionID, productID := uuid.New(), uuid.New()
 	ds := store.DesignSession{
@@ -286,7 +283,6 @@ func newDesignWriteEnv(t *testing.T) *designWriteEnv {
 		OpeningSubmission: "operators need a rollback story",
 		CreatedAt:         time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC),
 	}
-	app := newSignedInApp(t, authenticator, idp.server.URL, api.server.URL)
 	// The scope listing carries the product under test as well as the
 	// deployment's own, so a re-rendered blade can be asked which product
 	// it is opening a session under.
@@ -313,14 +309,21 @@ func newDesignWriteEnv(t *testing.T) *designWriteEnv {
 	mux.HandleFunc("POST /design/products/{productID}/design-sessions/{id}/answers", app.operatorRoute(app.handleDesignSessionAnswerForm))
 	// The GET alongside them: a signed-off session's missing form is a claim
 	// about a rendered PAGE, so it has to be read off the served one.
-	mux.HandleFunc("GET /design/products/{productID}/design-sessions/{id}", app.operatorRoute(app.handleDesignSessionDetail))
+	mux.HandleFunc("GET /design/products/{productID}/design-sessions/{id}", app.readerRoute(app.handleDesignSessionDetail))
 
-	return &designWriteEnv{
+	env := &designWriteEnv{
 		Mux: mux, App: app, API: api, Cookie: cookie,
 		Sessions: sessions, Events: events,
-		Iss: idp.server.URL, Sub: sub,
+		Iss: issuer, Sub: sub,
 		SessionID: sessionID, ProductID: productID,
 	}
+	page := env.getDetail(t, designSessionPath(productID, sessionID))
+	require.Equal(t, http.StatusOK, page.Code)
+	input := regexp.MustCompile(`<input[^>]*name="workspace_intent"[^>]*>`).FindString(page.Body.String())
+	match := regexp.MustCompile(`value="([^"]+)"`).FindStringSubmatch(input)
+	require.Len(t, match, 2, "the served answer form carries a workspace intent")
+	env.Intent = match[1]
+	return env
 }
 
 // submitForm posts a real browser form -- urlencoded, as an HTML <form>
@@ -364,7 +367,7 @@ func (e *designWriteEnv) submitOpen(form url.Values) *httptest.ResponseRecorder 
 }
 
 func (e *designWriteEnv) submitAnswer(form url.Values) *httptest.ResponseRecorder {
-	return submitForm(e.Mux, e.answerPath(), form, e.Cookie)
+	return e.postAnswer(form, false)
 }
 
 func (e *designWriteEnv) submitOpenHX(form url.Values) *httptest.ResponseRecorder {
@@ -372,7 +375,12 @@ func (e *designWriteEnv) submitOpenHX(form url.Values) *httptest.ResponseRecorde
 }
 
 func (e *designWriteEnv) submitAnswerHX(form url.Values) *httptest.ResponseRecorder {
-	return submitFormHX(e.Mux, e.answerPath(), form, e.Cookie)
+	return e.postAnswer(form, true)
+}
+
+func (e *designWriteEnv) postAnswer(form url.Values, hx bool) *httptest.ResponseRecorder {
+	form.Set("workspace_intent", e.Intent)
+	return postWorkspaceForm(e.Mux, e.answerPath(), form, hx, e.Cookie)
 }
 
 // ---------------------------------------------------------------------------
@@ -738,7 +746,8 @@ func TestDesignWrite_RejectedAnswer_RerendersFormInShell(t *testing.T) {
 	assertInShell(t, body)
 
 	assertFollowUpErrorShown(t, body)
-	assert.Contains(t, body, "409: question q-flag-store was never opened")
+	assert.Contains(t, body, "Krill did not accept the answer.")
+	assert.NotContains(t, body, "question q-flag-store was never opened")
 	assert.NotContains(t, body, `{"error":`, "the raw JSON rejection must not leak into the page")
 	assert.NotContains(t, body, `"error":`)
 
@@ -947,14 +956,14 @@ func TestDesignWrite_IdentityComesOnlyFromTheSignedInSession(t *testing.T) {
 
 	t.Run("answer", func(t *testing.T) {
 		env := newDesignWriteEnv(t)
-		rec := submitForm(env.Mux, env.answerPath()+query, spoof, env.Cookie)
-		require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
-
-		assertFreshOperatorAttribution(t, env.API, env.Iss, env.Sub)
-		write := env.API.writeRequest(t)
-		assertJSONKeysExactly(t, "answer body", write.Body,
-			"event_type", "entity_deltas", "open_questions_delta", "verified_against", "signoff_status")
-		assertNoForbiddenKeys(t, "answer body", write.Body)
+		spoof.Set("workspace_intent", env.Intent)
+		rec := postWorkspaceForm(env.Mux, env.answerPath()+query, spoof, false, env.Cookie)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), "The form could not be read.")
+		assert.Empty(t, env.API.recorded(), "unrecognized fields or query parameters must cause zero writes")
+		rec = postWorkspaceForm(env.Mux, env.answerPath(), spoof, false, env.Cookie)
+		assert.Contains(t, rec.Body.String(), "The form contains unexpected fields.")
+		assert.Empty(t, env.API.recorded())
 	})
 }
 
@@ -1047,7 +1056,8 @@ func TestDesignWrite_RejectedAnswer_HXReRendersTheRoundRegion(t *testing.T) {
 	assert.Empty(t, rec.Header().Get("HX-Redirect"), "a refusal must not navigate away")
 	assert.NotContains(t, body, "<main", "the htmx half answers the fragment alone, with no shell chrome")
 	assertFollowUpErrorShown(t, body)
-	assert.Contains(t, body, "409: question q-flag-store was never opened")
+	assert.Contains(t, body, "Krill did not accept the answer.")
+	assert.NotContains(t, body, "question q-flag-store was never opened")
 	assert.NotContains(t, body, `"error":`)
 
 	// The whole round comes back, so the box keeps its tick. This is the
@@ -1140,7 +1150,7 @@ func TestDesignWrite_Answer_HXSuccessSwapsTheRoundInPlace(t *testing.T) {
 	assert.Contains(t, body, answerSuccessToast)
 
 	// The three things a round changed, asserted through region ids.
-	log := pageSectionOf(t, body, writeRegionRevisionLog, writeRegionOpenQuestion)
+	log := sliceThrough(t, body, writeRegionRevisionLog, "</section>")
 	assert.Contains(t, log, `data-krill-seq-no="4"`, "the timeline gained the appended round")
 	assert.Contains(t, log, `data-krill-event-type="answer"`)
 
@@ -1416,7 +1426,7 @@ func TestDesignWrite_EmptyRound_RefusedAt200(t *testing.T) {
 			env := newDesignWriteEnv(t)
 			// Whitespace-only text slips past the browser's `required`
 			// check, which is why the rule is server-side.
-			rec := postForm(env.Mux, env.answerPath(), url.Values{"follow_up": {"   "}}, hx, env.Cookie)
+			rec := env.postAnswer(url.Values{"follow_up": {"   "}}, hx)
 			body := rec.Body.String()
 
 			require.Equal(t, http.StatusOK, rec.Code, "a refusal is 200, never a bare 400: %s", body)
@@ -1459,10 +1469,10 @@ func TestDesignWrite_RefusedAnswer_KeepsTextAndTicks(t *testing.T) {
 			})
 			const followUp = "half a thought I had not finished"
 
-			rec := postForm(env.Mux, env.answerPath(), url.Values{
+			rec := env.postAnswer(url.Values{
 				"follow_up": {followUp},
 				"resolve":   {testClosedQuestion},
-			}, hx, env.Cookie)
+			}, hx)
 			body := rec.Body.String()
 
 			require.Equal(t, http.StatusOK, rec.Code, "a refusal is 200, never the rejection's status: %s", body)
@@ -1553,11 +1563,9 @@ const (
 // expectation and not something a test silently follows.
 func staleTickRejectionMessageFor(n int) string {
 	if n == 1 {
-		return "409: A question you ticked has already been closed since this page loaded, " +
-			"so nothing was sent. It is no longer listed above -- send again to record the rest."
+		return "A question you selected has already closed. No answer was sent."
 	}
-	return fmt.Sprintf("409: %d questions you ticked have already been closed since this page loaded, "+
-		"so nothing was sent. They are no longer listed above -- reload the page to see the questions still open.", n)
+	return fmt.Sprintf("%d questions you selected have already closed. No answer was sent.", n)
 }
 
 // TestDesignWrite_StaleAnswer_RefusedByTheUIWithAFreshlyReadRail is the
@@ -1587,10 +1595,10 @@ func TestDesignWrite_StaleAnswer_RefusedByTheUIWithAFreshlyReadRail(t *testing.T
 			env.Events.resolveOne(env.SessionID, testClosedQuestion)
 			const followUp = "It should read the postgres flag table."
 
-			rec := postForm(env.Mux, env.answerPath(), url.Values{
+			rec := env.postAnswer(url.Values{
 				"follow_up": {followUp},
 				"resolve":   {testClosedQuestion},
-			}, hx, env.Cookie)
+			}, hx)
 			body := rec.Body.String()
 			require.Equal(t, http.StatusOK, rec.Code, body)
 			assertFollowUpErrorShown(t, body)
@@ -1637,10 +1645,10 @@ func TestDesignWrite_StoreWouldHaveAcceptedTheStaleRound(t *testing.T) {
 	acceptAnswerRounds(t, env)
 	env.Events.resolveOne(env.SessionID, testClosedQuestion)
 
-	postForm(env.Mux, env.answerPath(), url.Values{
+	env.postAnswer(url.Values{
 		"follow_up": {"a stale tick and some text"},
 		"resolve":   {testClosedQuestion},
-	}, false, env.Cookie)
+	}, false)
 
 	// The UI held the round back...
 	assert.Empty(t, answerWriteRequests(env.API), "the UI must not post a round carrying a stale tick")
@@ -1678,10 +1686,10 @@ func TestDesignWrite_SeveralStaleTicks_RefuseTheWholeRound(t *testing.T) {
 			env.Events.resolveOne(env.SessionID, testSecondStaleQuestion)
 			const followUp = "Two of these were answered while I was writing."
 
-			rec := postForm(env.Mux, env.answerPath(), url.Values{
+			rec := env.postAnswer(url.Values{
 				"follow_up": {followUp},
 				"resolve":   {testClosedQuestion, testSecondStaleQuestion},
-			}, hx, env.Cookie)
+			}, hx)
 			body := rec.Body.String()
 
 			require.Equal(t, http.StatusOK, rec.Code, body)
@@ -1720,10 +1728,10 @@ func TestDesignWrite_MixedFreshAndStaleTicks_RefuseTheWholeRound(t *testing.T) {
 			env.Events.resolveOne(env.SessionID, testClosedQuestion)
 			const followUp = "The other one is fine, this one was answered already."
 
-			rec := postForm(env.Mux, env.answerPath(), url.Values{
+			rec := env.postAnswer(url.Values{
 				"follow_up": {followUp},
 				"resolve":   {testClosedQuestion, testKeptQuestion},
-			}, hx, env.Cookie)
+			}, hx)
 			body := rec.Body.String()
 
 			require.Equal(t, http.StatusOK, rec.Code, body)
@@ -1767,10 +1775,10 @@ func TestDesignWrite_FreshTickPostsNormally(t *testing.T) {
 			env.Events.resolveOne(env.SessionID, testClosedQuestion)
 			const followUp = "It should read the postgres flag table."
 
-			rec := postForm(env.Mux, env.answerPath(), url.Values{
+			rec := env.postAnswer(url.Values{
 				"follow_up": {followUp},
 				"resolve":   {testKeptQuestion},
-			}, hx, env.Cookie)
+			}, hx)
 			body := rec.Body.String()
 
 			if hx {
@@ -1804,15 +1812,7 @@ func TestDesignWrite_FreshTickPostsNormally(t *testing.T) {
 	}
 }
 
-// TestDesignWrite_UnreadableOpenSetRefusesRatherThanPostsBlind covers the
-// case the staleness check cannot decide: krill's open-question read fails,
-// so a tick might be stale and might not.
-//
-// It refuses rather than posting. The alternative -- post and let the store
-// accept -- is precisely the silent drop this check exists to prevent, and
-// the operator would be told the round saved. The refusal costs them a retry;
-// posting blind costs them a resolve they believed they had made. The cause
-// is logged, never rendered, and the typed text and ticks still come back.
+// An unavailable question read must lock the form without dropping the draft.
 func TestDesignWrite_UnreadableOpenSetRefusesRatherThanPostsBlind(t *testing.T) {
 	for _, hx := range []bool{false, true} {
 		name := "no-JS"
@@ -1825,25 +1825,22 @@ func TestDesignWrite_UnreadableOpenSetRefusesRatherThanPostsBlind(t *testing.T) 
 			env.Events.openQuestionsErr = fmt.Errorf("pq: could not connect to the krill database")
 			const followUp = "It should read the postgres flag table."
 
-			rec := postForm(env.Mux, env.answerPath(), url.Values{
+			rec := env.postAnswer(url.Values{
 				"follow_up": {followUp},
 				"resolve":   {testKeptQuestion},
-			}, hx, env.Cookie)
+			}, hx)
 			body := rec.Body.String()
 
 			require.Equal(t, http.StatusOK, rec.Code, body)
 			assertFollowUpErrorShown(t, body)
-			assert.Contains(t, body, "Could not reach krill: the request did not complete.")
-			assert.NotContains(t, body, "could not connect to the krill database",
-				"the cause is logged, never rendered")
-			assert.Empty(t, answerWriteRequests(env.API),
-				"a round whose ticks could not be checked must not be posted blind")
+			assert.Contains(t, body, "The stage, history and questions could not all be checked. No answer was sent.")
+			assert.NotContains(t, body, "could not connect to the krill database")
+			assert.Empty(t, answerWriteRequests(env.API))
 			assertNoSuccessConfirmation(t, rec, hx)
-			assert.Contains(t, body, ">"+followUp+"</textarea>", "the typed text survives")
-			assert.Contains(t, body, `data-krill="degraded-resolve"`,
-				"with no readable rail, the ticked ids ride as hidden inputs rather than being lost")
-			assert.Contains(t, body, `name="resolve" value="`+testKeptQuestion+`"`,
-				"the operator's tick survives, so a retry does not silently drop it")
+			assert.Contains(t, body, followUp, "the unsent text is visible")
+			assert.Contains(t, body, "Check this session")
+			assert.NotContains(t, body, `name="resolve"`)
+			assert.NotContains(t, body, `name="workspace_intent"`)
 		})
 	}
 }
@@ -1887,14 +1884,14 @@ func TestDesignWrite_Answer_TransportFailureKeepsTheWork(t *testing.T) {
 			env := newDesignWriteEnv(t)
 			env.API.server.Close() // the whole api is gone
 
-			rec := postForm(env.Mux, env.answerPath(), url.Values{
+			rec := env.postAnswer(url.Values{
 				"follow_up": {followUp},
 				"resolve":   {testClosedQuestion},
-			}, hx, env.Cookie)
+			}, hx)
 			body := rec.Body.String()
 			require.Equal(t, http.StatusOK, rec.Code,
 				"an unreachable krill still answers 200 with the round, never a status page: %s", body)
-			assert.Contains(t, body, "Could not reach krill: the request did not complete.")
+			assert.Contains(t, body, "Could not start the submission. No answer was sent.")
 			assert.NotContains(t, body, "connection refused",
 				"a transport failure's cause is logged, never rendered")
 			assert.Contains(t, body, ">"+followUp+"</textarea>", "the operator's text survives")
@@ -1914,13 +1911,8 @@ func TestDesignWrite_Answer_TransportFailureKeepsTheWork(t *testing.T) {
 	}
 }
 
-// TestDesignWrite_Answer_FailedReReadStillCarriesTheTicks is the last
-// fallback: krill refused the write AND the re-read behind the refusal
-// failed. There is no rail to render a box in, so the ticked ids ride as
-// HIDDEN inputs -- the operator is not being asked to re-approve anything,
-// we are preserving what they already chose, and a resubmit must not
-// silently drop it.
-func TestDesignWrite_Answer_FailedReReadStillCarriesTheTicks(t *testing.T) {
+// An unavailable stage must stop the write before the API and keep the draft.
+func TestDesignWrite_Answer_UnreadableStageBlocksSubmission(t *testing.T) {
 	for _, hx := range []bool{false, true} {
 		name := "no-JS"
 		if hx {
@@ -1934,34 +1926,25 @@ func TestDesignWrite_Answer_FailedReReadStillCarriesTheTicks(t *testing.T) {
 				}
 				return 0, ""
 			})
-			// And now the read behind the refusal breaks too.
+			// The previously rendered intent cannot bypass a failed stage read.
 			env.App.designSessions = writeSurfaceSessions{
 				summaryErr: fmt.Errorf("pq: could not connect to the krill database"),
 			}
 			const followUp = "It should read the postgres flag table."
 
-			rec := postForm(env.Mux, env.answerPath(), url.Values{
+			rec := env.postAnswer(url.Values{
 				"follow_up": {followUp},
 				"resolve":   {testClosedQuestion},
-			}, hx, env.Cookie)
+			}, hx)
 			body := rec.Body.String()
 			require.Equal(t, http.StatusOK, rec.Code, body)
 
-			assert.Contains(t, body, `data-krill="degraded-resolve"`,
-				"with no readable rail, the ticked ids ride as hidden inputs")
-			assert.Contains(t, body, `name="resolve" value="`+testClosedQuestion+`"`,
-				"FR 1942d934: the ticked id survives even the failed re-read")
-			assert.Contains(t, body, ">"+followUp+"</textarea>")
+			assert.NotContains(t, body, `name="resolve"`)
+			assert.NotContains(t, body, `name="workspace_intent"`)
+			assert.Contains(t, body, followUp, "the unsent draft stays visible without a submit control")
+			assert.Contains(t, body, "Check this session")
 			assertFollowUpErrorShown(t, body)
-
-			// The unread regions SAY SO rather than rendering as empty:
-			// "this timeline is unavailable" and "this session has no
-			// rounds yet" are different facts (NFR ca90dc03).
-			assert.Contains(t, body, `data-krill="revision-events-error"`)
-			assert.Contains(t, body, `data-krill="open-questions-error"`)
-			assert.NotContains(t, body, `data-krill="open-questions-empty"`,
-				"an unread question list is not a session with nothing waiting on it")
-
+			assert.Empty(t, env.API.recorded(), "no write starts when stage cannot be read")
 			assert.NotContains(t, body, "could not connect to the krill database",
 				"store text must not reach the browser")
 			assert.NotContains(t, body, "password", "nor any other driver text")
@@ -2137,19 +2120,8 @@ func refusalAlertText(t *testing.T, body string) string {
 	return m[1]
 }
 
-// TestDesignWrite_StoreValidationRejection_RendersNoStoreText is FR
-// 1942d934's "no store text" clause, against the leak that started it: a
-// store.ErrInvalidRevisionEvent reached the operator verbatim, naming an
-// internal package, the storage layer's `open_questions_delta` vocabulary,
-// and "revision event".
-//
-// The round gets past the UI's own staleness check because the READ and the
-// WRITE disagree: the question is in the rail the operator ticked from, but
-// no revision event ever opened it -- a lagging read replica, or any drift
-// between the two clients. That is precisely the case where krill's own
-// validation is still the oracle, so the store's sentence is what this UI
-// receives, and translating it is the only thing standing between the
-// storage layer and the operator.
+// The API's own validation can refuse a question that the read offered.
+// Keep the input but never render the internal reason.
 func TestDesignWrite_StoreValidationRejection_RendersNoStoreText(t *testing.T) {
 	const cause = `open_questions_delta.resolved names "q-flag-store", which was never opened in this session`
 
@@ -2174,23 +2146,18 @@ func TestDesignWrite_StoreValidationRejection_RendersNoStoreText(t *testing.T) {
 				return http.StatusBadRequest, storeValidationJSON(cause)
 			})
 
-			rec := postForm(env.Mux, env.answerPath(), url.Values{
+			rec := env.postAnswer(url.Values{
 				"follow_up": {"Use the flag table."},
 				"resolve":   {testClosedQuestion},
-			}, hx, env.Cookie)
+			}, hx)
 			body := rec.Body.String()
 			require.Equal(t, http.StatusOK, rec.Code,
 				"a refusal still answers 200 so htmx swaps at all: %s", body)
-			alert := refusalAlertText(t, body)
-
-			// The status is kept: it is part of what the operator is told.
-			assert.Contains(t, alert, "400:", "api's status is kept on the refusal")
-			// The reason is actionable and names the question as the
-			// operator's own form sent it.
-			assert.Contains(t, alert, testClosedQuestion,
-				"the operator is told WHICH question krill turned away, in the id their own tick sent")
-			assert.Contains(t, alert, "reload the page",
-				"and what to do about it")
+			assertFollowUpErrorShown(t, body)
+			alert := sliceThrough(t, body, `data-krill="design-session-follow-up-error"`, "</div>")
+			assert.Contains(t, alert, "Krill did not accept the answer.")
+			assert.Contains(t, alert, "Review the current questions")
+			assert.True(t, resolveBoxChecked(t, body, testClosedQuestion), "retain the selection for review")
 
 			assert.NotContains(t, alert, "krill/store", "an internal package path is not operator text")
 			assert.NotContains(t, alert, "open_questions_delta", "storage-layer vocabulary is not operator text")
@@ -2203,11 +2170,7 @@ func TestDesignWrite_StoreValidationRejection_RendersNoStoreText(t *testing.T) {
 	}
 }
 
-// TestDesignWrite_UnknownStoreValidation_DegradesToAGenericRefusal is the
-// default half of the translation. A cause nobody mapped is still a cause
-// this UI must not narrate: falling through to the raw string would put the
-// leak back the moment store adds a validation rule, which is exactly the
-// drift a generic refusal is here to absorb.
+// Unknown validation errors use the same operator-facing refusal.
 func TestDesignWrite_UnknownStoreValidation_DegradesToAGenericRefusal(t *testing.T) {
 	const futureCause = `entity_deltas change "retired" is not created|updated`
 
@@ -2225,15 +2188,15 @@ func TestDesignWrite_UnknownStoreValidation_DegradesToAGenericRefusal(t *testing
 				return http.StatusBadRequest, storeValidationJSON(futureCause)
 			})
 
-			rec := postForm(env.Mux, env.answerPath(), url.Values{
+			rec := env.postAnswer(url.Values{
 				"follow_up": {"Use the flag table."},
 				"resolve":   {testClosedQuestion},
-			}, hx, env.Cookie)
+			}, hx)
 			body := rec.Body.String()
 			require.Equal(t, http.StatusOK, rec.Code, "a refusal still answers 200: %s", body)
-			alert := refusalAlertText(t, body)
-
-			assert.Contains(t, alert, "400:")
+			assertFollowUpErrorShown(t, body)
+			alert := sliceThrough(t, body, `data-krill="design-session-follow-up-error"`, "</div>")
+			assert.Contains(t, alert, "Krill did not accept the answer.")
 			assert.NotContains(t, alert, store.ErrInvalidRevisionEvent.Error(),
 				"an unmapped store cause must not fall through to the raw string")
 			assert.NotContains(t, alert, "entity_deltas")
@@ -2324,7 +2287,7 @@ func TestDesignWrite_TransportFailure_LogsExactlyOneError(t *testing.T) {
 	lines := errorLogLines(logs)
 	require.Len(t, lines, 1,
 		"a write that never reached krill is a genuine failure, logged exactly once:\n%s", logs.String())
-	assert.Contains(t, lines[0], "design write failed before reaching krill",
+	assert.Contains(t, lines[0], "workspace submission did not complete",
 		"and it says what actually happened, rather than blaming a refusal")
 }
 

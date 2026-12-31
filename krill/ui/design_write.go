@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -52,15 +53,9 @@ type answerRevisionEventRequest struct {
 	SignoffStatus      *string              `json:"signoff_status"`
 }
 
-// createdResponse and createdRevisionEvent mirror api's IDResponse and
-// RevisionEventCreatedResponse.
+// createdResponse mirrors api's IDResponse.
 type createdResponse struct {
 	ID string `json:"id"`
-}
-
-type createdRevisionEvent struct {
-	ID    string `json:"id"`
-	SeqNo int    `json:"seq_no"`
 }
 
 // ── write plumbing ───────────────────────────────────────────────────────────
@@ -190,76 +185,13 @@ func transportFailureMessage(err error) string {
 	return "the request did not complete. Check the logs, then try again."
 }
 
-// renderAnswerFormFailure re-renders the whole round region (timeline, rail,
-// form) so the operator's ticks and text survive; the rail is re-read so
-// resolved questions are not offered again.
-func (app *App) renderAnswerFormFailure(w http.ResponseWriter, r *http.Request, productID, id uuid.UUID, err error, followUp string, resolved []string) {
-	checked := make(map[string]bool, len(resolved))
-	for _, qid := range resolved {
-		checked[qid] = true
-	}
-
-	// Check errors.As first: transportFailureMessage logs at ERROR, which would
-	// be wrong for an ordinary rejection.
-	var rejection *writeRejection
-	var message string
-	if errors.As(err, &rejection) {
-		message = operatorRejectionText(rejection)
-	} else {
-		message = "Could not reach krill: " + transportFailureMessage(err)
-	}
-
-	// Re-read the rail for every refusal; the read may succeed even when the
-	// write never reached krill.
-	detail, detailErr := app.buildDesignSessionDetail(r.Context(), productID, id, time.Now())
-	if detailErr != nil {
-		// The re-read failed too: both regions say so, and ticked ids ride as hidden
-		// inputs since there is no rail to hold them.
-		logger.Error("failed to re-render the answer round after a refusal", "design_session_id", id, "error", detailErr)
-		detail = pages.DesignSessionDetailPage{
-			ID:             id.String(),
-			Error:          message + " (this session's timeline and open questions could not be reloaded)",
-			FollowUp:       followUp,
-			CheckedResolve: checked,
-			AnswersPath:    designAnswersPath(productID, id),
-			LogError:       "This session's timeline could not be loaded.",
-			QuestionsError: "This session's open questions could not be loaded.",
-		}
-	} else {
-		detail.Error = message
-		detail.FollowUp = followUp
-		detail.CheckedResolve = checked
-	}
-
-	// Always 200 so htmx swaps and typed text survives, except a missing
-	// operator on the no-JS path: its 401 prompts re-sign-in.
-	if errors.Is(err, errNoOperator) && !isHXRequest(r) {
-		writeWriteError(w, err)
-		return
-	}
+// renderAnswerDetail keeps feedback in the same region for htmx and plain forms.
+func (app *App) renderAnswerDetail(w http.ResponseWriter, r *http.Request, detail pages.DesignSessionDetailPage, toast string) {
 	if isHXRequest(r) {
-		renderFragment(w, r, pages.DesignSessionRound(detail))
+		renderFragment(w, r, withToast(toast, pages.DesignSessionRound(detail)))
 		return
 	}
 	app.renderShell(w, r, "Design session", r.URL.Path, pages.DesignSessionDetail(detail))
-}
-
-// renderAnswerSuccess re-renders the round region from a fresh read plus an
-// out-of-band toast. If the read fails the write still landed, so the toast
-// still confirms.
-func (app *App) renderAnswerSuccess(w http.ResponseWriter, r *http.Request, productID, id uuid.UUID) {
-	detail, err := app.buildDesignSessionDetail(r.Context(), productID, id, time.Now())
-	if err != nil {
-		logger.Error("follow-up saved, but the session could not be re-read", "design_session_id", id, "error", err)
-		detail = pages.DesignSessionDetailPage{
-			ID:             id.String(),
-			Error:          "Your follow-up was saved, but this session could not be reloaded.",
-			AnswersPath:    designAnswersPath(productID, id),
-			LogError:       "This session's timeline could not be loaded.",
-			QuestionsError: "This session's open questions could not be loaded.",
-		}
-	}
-	renderFragment(w, r, withToast(answerSuccessToast, pages.DesignSessionRound(detail)))
 }
 
 // hxRedirect is the htmx counterpart of a 303: 200 with HX-Redirect, for a
@@ -326,135 +258,167 @@ func (app *App) handleOpenDesignSessionForm(w http.ResponseWriter, r *http.Reque
 	http.Redirect(w, r, designSessionPath(productID, id), http.StatusSeeOther)
 }
 
-// handleDesignSessionAnswerForm appends one `answer` round. No-JS gets a 303
-// back to the session; htmx gets the round region in place. Rejections
-// preserve text and ticks.
+// handleDesignSessionAnswerForm sends an answer only after checking the form,
+// scope, current stage and open questions for that exact rendered intent.
 func (app *App) handleDesignSessionAnswerForm(w http.ResponseWriter, r *http.Request) {
-	productID, err := parseUUIDPathValue(w, r, "productID", "product")
-	if err != nil {
+	w.Header().Set("Cache-Control", "no-store")
+	productID, productErr := uuid.Parse(r.PathValue("productID"))
+	id, idErr := uuid.Parse(r.PathValue("id"))
+	if productErr != nil || idErr != nil {
+		app.renderAnswerDetail(w, r, pages.DesignSessionDetailPage{Error: "This link does not name a design session."}, "")
 		return
 	}
-	id, err := parseUUIDPathValue(w, r, "id", "design session")
-	if err != nil {
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		// Return the round region, not a bare form: it is the hx-target, and a
-		// fragment without its id would delete the element.
-		logger.Error("could not parse the follow-up form body", "design_session_id", id, "error", err)
-		app.renderAnswerFormFailure(w, r, productID, id, &writeRejection{
-			status:  http.StatusBadRequest,
-			message: "The form could not be read, so nothing was submitted. Try again.",
-		}, "", nil)
+	href := designSessionPath(productID, id)
+	fields := map[string]bool{"workspace_intent": false, "follow_up": false, "resolve": true}
+	if message := app.checkWorkspacePost(w, r, fields); message != "" {
+		app.renderAnswerDetail(w, r, pages.DesignSessionDetailPage{Error: message, SessionPath: href}, "")
 		return
 	}
 
-	followUp := strings.TrimSpace(r.PostFormValue("follow_up"))
+	actor, _ := OperatorSubjectFromContext(r.Context())
+	intent := answerIntent(r, actor)
+	followUp := r.PostForm.Get("follow_up")
 	resolved := nonEmptyValues(r.PostForm["resolve"])
-	if followUp == "" && len(resolved) == 0 {
-		// No text and nothing resolved: reject rather than append an empty round.
-		app.renderAnswerFormFailure(w, r, productID, id, &writeRejection{
-			status:  http.StatusBadRequest,
-			message: "Write a follow-up, or tick an open question your answer closes.",
-		}, followUp, resolved)
-		return
-	}
-
-	// Refuse stale ticks here: the store accepts re-resolving an already-resolved
-	// question as a no-op, which would silently drop the resolve. The whole round
-	// is refused rather than partially applied.
-	if len(resolved) > 0 {
-		stale, staleErr := app.staleResolveTicks(r.Context(), id, resolved)
-		if staleErr != nil {
-			// Staleness cannot be ruled out, so refuse rather than post blind.
-			app.renderAnswerFormFailure(w, r, productID, id, staleErr, followUp, resolved)
-			return
+	var detail pages.DesignSessionDetailPage
+	var message string
+	draft := url.Values{"follow_up": {followUp}, "resolve": resolved}
+	result := app.submitWorkspaceOnce(intent, r.PostForm.Get("workspace_intent"), draft, func() workspaceResult {
+		var err error
+		detail, err = app.readWorkspaceDesignDetail(r, productID, id)
+		if err != nil {
+			if !errors.Is(err, store.ErrNotFound) {
+				logger.Error("could not verify answer target", "error", err)
+			}
+			message = "The session could not be verified. No answer was sent."
+			if errors.Is(err, store.ErrNotFound) {
+				return workspaceRefused
+			}
+			return workspaceRefusedUnrefreshed
 		}
-		if len(stale) > 0 {
-			app.renderAnswerFormFailure(w, r, productID, id, staleTickRejection(len(stale)), followUp, resolved)
-			return
+		switch {
+		case !answerStageOpen(detail):
+			message = "This session is not accepting answers. No answer was sent."
+			return workspaceRefused
+		case !answerReadComplete(detail):
+			message = "The stage, history and questions could not all be checked. No answer was sent."
+			return workspaceRefusedUnrefreshed
+		case strings.TrimSpace(followUp) == "" && len(resolved) == 0:
+			message = "Write a follow-up, or tick an open question your answer closes."
+			return workspaceRefused
 		}
-	}
+		if stale := countStaleAnswerTicks(detail.OpenQuestions, resolved); stale > 0 {
+			message = staleAnswerMessage(stale)
+			return workspaceRefused
+		}
 
-	// revision_event has no free-text column and answers may not touch spec
-	// entities, so follow-up text is recorded as a non-blocking opened question.
-	body := answerRevisionEventRequest{
-		EventType:    string(store.EventTypeAnswer),
-		EntityDeltas: []answerEntityDelta{}, // the UI never proposes/amends an entity
-		OpenQuestionsDelta: answerQuestionsDelta{
-			Opened:   []answerOpenedQuestion{},
-			Resolved: resolved,
-		},
-		// `answer` rounds must leave verified_against and signoff_status nil.
-		VerifiedAgainst: nil,
-		SignoffStatus:   nil,
-	}
-	if followUp != "" {
-		body.OpenQuestionsDelta.Opened = append(body.OpenQuestionsDelta.Opened, answerOpenedQuestion{
-			QuestionID: newAnswerQuestionID(),
-			Blocking:   false,
-			Text:       followUp,
-		})
-	}
+		if !app.canSubmitWorkspace(r) {
+			message = "Only a signed-in Swarm Operator can submit this form. No answer was sent."
+			return workspaceRefused
+		}
 
-	var appended createdRevisionEvent
-	err = app.withKrillSession(r.Context(), func(ctx context.Context, sessionID store.SessionID) error {
-		return app.writeAndDecode(ctx, sessionID, http.MethodPost,
-			"design-sessions/"+id.String()+"/revision-events", body, &appended)
+		body := answerRevisionEventRequest{
+			EventType:    string(store.EventTypeAnswer),
+			EntityDeltas: []answerEntityDelta{},
+			OpenQuestionsDelta: answerQuestionsDelta{
+				Opened: []answerOpenedQuestion{}, Resolved: resolved,
+			},
+		}
+		if text := strings.TrimSpace(followUp); text != "" {
+			body.OpenQuestionsDelta.Opened = append(body.OpenQuestionsDelta.Opened, answerOpenedQuestion{
+				QuestionID: newAnswerQuestionID(), Text: text,
+			})
+		}
+		outcome := app.writeWorkspace(r.Context(), "design-sessions/"+id.String()+"/revision-events", body)
+		if outcome == workspaceUnknown {
+			return outcome
+		}
+		detail, err = app.readWorkspaceDesignDetail(r, productID, id)
+		if err != nil {
+			logger.Error("could not refresh answer target after submission", "error", err)
+		}
+		switch outcome {
+		case workspaceRefused, workspaceNotSent:
+			message = "Krill did not accept the answer. Review the current questions before trying again."
+			if outcome == workspaceNotSent {
+				message = "Could not start the submission. No answer was sent."
+			}
+			if !answerReadComplete(detail) {
+				return workspaceRefusedUnrefreshed
+			}
+		case workspaceCommitted:
+			if !answerReadComplete(detail) {
+				return workspaceCommittedUnrefreshed
+			}
+		}
+		return outcome
 	})
-	if err != nil {
-		app.renderAnswerFormFailure(w, r, productID, id, err, followUp, resolved)
-		return
-	}
 
-	// No-JS navigated, so it gets a 303 and a flash; htmx stays on the page and
-	// gets the round region in place plus a toast.
-	if isHXRequest(r) {
-		app.renderAnswerSuccess(w, r, productID, id)
-		return
+	var toast string
+	detail.SessionPath = href
+	switch result {
+	case workspaceCommitted:
+		if !isHXRequest(r) {
+			flashSuccess(w, answerSuccessToast)
+			http.Redirect(w, r, href, http.StatusSeeOther)
+			return
+		}
+		toast = answerSuccessToast
+		if app.canSubmitWorkspace(r) {
+			app.prepareAnswerForm(&detail, intent, app.workspaceAttemptOf(intent), false, href)
+		}
+	case workspaceRefused, workspaceNotSent, workspaceRefusedUnrefreshed:
+		if app.canSubmitWorkspace(r) {
+			attempt := app.workspaceAttemptOf(intent)
+			if answerStageOpen(detail) {
+				applyAnswerDraft(&detail, followUp, resolved)
+			}
+			if result == workspaceRefusedUnrefreshed && attempt.draft != nil {
+				detail.FollowUp = attempt.draft.Get("follow_up")
+			}
+			app.prepareAnswerForm(&detail, intent, attempt, false, href)
+		}
+		detail.Error = message
+	default:
+		detail.CheckPath = href + "?check=answer"
+		if result == workspaceUnknown {
+			detail = pages.DesignSessionDetailPage{
+				OpeningRequest: detail.OpeningRequest, SessionPath: href, CheckPath: detail.CheckPath,
+			}
+		}
+		detail.SubmissionFeedback = answerRecoveryFeedback(result)
 	}
-	flashSuccess(w, answerSuccessToast)
-	http.Redirect(w, r, designSessionPath(productID, id), http.StatusSeeOther)
+	app.renderAnswerDetail(w, r, detail, toast)
 }
 
-// staleResolveTicks returns ticked ids not currently open, using the same
-// accessor the rail renders from. The store's validation accepts ids closed
-// by any earlier round, so it cannot be the oracle.
-func (app *App) staleResolveTicks(ctx context.Context, id uuid.UUID, ticked []string) ([]string, error) {
-	open, err := app.revisionEvents.ListOpenQuestions(ctx, id)
-	if err != nil {
-		return nil, err
+func applyAnswerDraft(detail *pages.DesignSessionDetailPage, text string, resolved []string) {
+	detail.FollowUp = text
+	detail.CheckedResolve = make(map[string]bool, len(resolved))
+	for _, qid := range resolved {
+		detail.CheckedResolve[qid] = true
 	}
-	isOpen := make(map[string]bool, len(open))
-	for _, q := range open {
-		isOpen[q.QuestionID] = true
-	}
-	seen := make(map[string]bool, len(ticked))
-	stale := make([]string, 0, len(ticked))
-	for _, qid := range ticked {
-		if isOpen[qid] || seen[qid] {
-			continue
-		}
-		seen[qid] = true
-		stale = append(stale, qid)
-	}
-	return stale, nil
 }
 
-// staleTickRejection refuses a round whose ticks name questions closed since
-// the page loaded. The conflict status is ours; the round never reached krill.
-func staleTickRejection(stale int) *writeRejection {
-	if stale == 1 {
-		return &writeRejection{
-			status:  http.StatusConflict,
-			message: "A question you ticked has already been closed since this page loaded, so nothing was sent. It is no longer listed above -- send again to record the rest.",
+// A resolve for an already-closed question would be accepted as a no-op by
+// the store. Refuse the whole round rather than dropping some selections.
+func countStaleAnswerTicks(questions []pages.OpenQuestionRow, selected []string) int {
+	open := make(map[string]bool, len(questions))
+	for _, q := range questions {
+		open[q.QuestionID] = true
+	}
+	stale := make(map[string]bool)
+	for _, qid := range selected {
+		if !open[qid] {
+			stale[qid] = true
 		}
 	}
-	return &writeRejection{
-		status: http.StatusConflict,
-		message: fmt.Sprintf("%d questions you ticked have already been closed since this page loaded, so nothing was sent. "+
-			"They are no longer listed above -- reload the page to see the questions still open.", stale),
+	return len(stale)
+}
+
+func staleAnswerMessage(count int) string {
+	if count == 1 {
+		return "A question you selected has already closed. No answer was sent. Review the remaining selections before sending again."
 	}
+	return fmt.Sprintf("%d questions you selected have already closed. No answer was sent. Review the remaining selections before sending again.", count)
 }
 
 // answerSuccessToast is shared by the flash and the toast so both modes say
