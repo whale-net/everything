@@ -332,6 +332,7 @@ func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, base
 		correctionMessages = append(correctionMessages, llm.Message{Role: llm.RoleUser, Content: correctionPrompt(violation, nextAttempt, limit)})
 
 		nextResp, err := ops.complete(ctx, llm.Request{
+			SessionID:    in.SessionID.String(),
 			Model:        in.Model,
 			Messages:     correctionMessages,
 			Provider:     in.Provider,

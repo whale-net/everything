@@ -87,9 +87,12 @@ type ToolCall struct {
 
 // Request is the assembled context for one turn's LLM call.
 type Request struct {
-	Model    string
-	Messages []Message
-	Tools    []ToolDefinition
+	// SessionID groups a session's calls in OpenRouter and keeps them on one
+	// upstream provider for cache reuse; empty sends none.
+	SessionID string
+	Model     string
+	Messages  []Message
+	Tools     []ToolDefinition
 	// Provider restricts which of OpenRouter's upstream inference
 	// providers may serve this call, per OpenRouter's provider-routing
 	// API (https://openrouter.ai/docs/features/provider-routing). Nil
@@ -189,6 +192,9 @@ type Response struct {
 	Usage     UsageReport
 }
 
+// OpenRouter's session-grouping header; values are capped at 256 characters.
+const sessionIDHeader = "x-session-id"
+
 // OpenRouter's web search server tool
 // (https://openrouter.ai/docs/guides/features/server-tools/web-search).
 // The engine is pinned: OpenRouter enforces max_uses on its own engines,
@@ -255,6 +261,9 @@ func (c *Client) Complete(ctx context.Context, req Request) (Response, error) {
 	// worker asks for provider usage/cost reporting opportunistically
 	// never suffices, so this is not gated on anything caller-supplied.
 	opts := []option.RequestOption{option.WithJSONSet("usage.include", true)}
+	if req.SessionID != "" {
+		opts = append(opts, option.WithHeader(sessionIDHeader, req.SessionID))
+	}
 	if req.ResponseMode.Buffered() {
 		// Buffered enforcement never streams candidate deltas.
 		opts = append(opts, option.WithJSONSet("stream", false))
