@@ -22,5 +22,7 @@ go_test(
     embed = [":responsecontract"],
     deps = [
         "//whagent_net/protos:whagentpb",
+        "@org_golang_google_protobuf//encoding/protojson",
+        "@org_golang_google_protobuf//proto",
     ],
 )

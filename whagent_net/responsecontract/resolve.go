@@ -12,6 +12,11 @@ type Resolved struct {
 // Resolve computes the single effective contract for one turn from pinned
 // agent settings and an optional per-turn override.
 func Resolve(pinned *whagentpb.ResponseSettings, override *whagentpb.TurnResponseOverride) (*Resolved, error) {
+	if pinned != nil {
+		if err := ValidateSettings(pinned); err != nil {
+			return nil, err
+		}
+	}
 	resolved := &Resolved{AttemptLimit: DefaultAttemptLimit}
 	if pinned != nil {
 		resolved.Schema = pinned.Schema
@@ -25,15 +30,31 @@ func Resolve(pinned *whagentpb.ResponseSettings, override *whagentpb.TurnRespons
 	switch override.Mode {
 	case whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_UNSPECIFIED,
 		whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_INHERIT:
+		if override.Schema != nil {
+			return nil, violation("responseOverride.schema", "only allowed with replace mode")
+		}
 	case whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_REPLACE:
+		if override.Schema == nil {
+			return nil, violation("responseOverride.schema", "replacement schema is required")
+		}
+		if _, err := ParseSchema(override.Schema); err != nil {
+			return nil, err
+		}
 		resolved.Schema = override.Schema
 	case whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_DISABLE:
+		if override.Schema != nil {
+			return nil, violation("responseOverride.schema", "not allowed with disable mode")
+		}
 		resolved.Schema = nil
 	default:
-		return nil, &Violation{Path: "responseOverride.mode", Reason: "unsupported mode"}
+		return nil, violation("responseOverride.mode", "unsupported mode")
 	}
 	if override.AttemptLimit != nil {
-		resolved.AttemptLimit = *override.AttemptLimit
+		limit := *override.AttemptLimit
+		if limit < MinAttemptLimit || limit > MaxAttemptLimit {
+			return nil, violation("responseOverride.attemptLimit", "attempt limit must be between 1 and 10")
+		}
+		resolved.AttemptLimit = limit
 	}
 	return resolved, nil
 }
