@@ -24,6 +24,11 @@ Define once per conversation via `define_subagent`:
 - `krill-mergepush`: `system_prompt` from `references/agents/mergepush.md`, `enable_mcp_tools: true`, `enable_write_tools: true`.
 - `krill-planner`: `system_prompt` from `references/agents/planner.md`, `enable_mcp_tools: true`, `enable_write_tools: false`.
 
+In Pi, dispatch these through the `Agent` tool without a `model:` argument
+(`subagent-model-policy` pins the model from the session model), and put
+`CONVENTIONS.md` § "Context discipline" in every dispatch prompt: projected
+krill fields, narrow shell reads, logs to a file, ≤10-line report.
+
 ## Steps
 
 1. Confirm every task under the Milestone is `Done`: take the manifest you were
