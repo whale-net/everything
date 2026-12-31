@@ -299,8 +299,9 @@ func filterDeviceConfigForCaller(cfg *configpb.DeviceConfig, evidence []sensorCo
 //  2. a hidden sensor that ever held the name;
 //  3. a visible sensor that ever held the name, renamed without the rename accepted.
 //
-// An entry none of these attributes is hidden, since it cannot be shown not to
-// be a retired sensor's.
+// A sensor's entry is named from its name history, so an entry no sensor has
+// ever held is an accepted add the board has not reported yet. It is hidden
+// only when a hidden sensor sits at its wiring, which cannot be ruled out.
 func configEntryHidden(sc *configpb.SensorConfig, evidence []sensorConfigEvidence, hidden map[int64]bool) bool {
 	if len(hidden) == 0 {
 		return false
@@ -321,7 +322,12 @@ func configEntryHidden(sc *configpb.SensorConfig, evidence []sensorConfigEvidenc
 			return false
 		}
 	}
-	return true
+	for _, ev := range evidence {
+		if hidden[ev.SensorID] && ev.HasWiring && sameConfigHardware(ev.Wiring, sc) {
+			return true
+		}
+	}
+	return false
 }
 
 // holdsConfigName reports whether the sensor has ever held name.

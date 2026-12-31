@@ -316,6 +316,20 @@ func TestConfigEntryHidden(t *testing.T) {
 			wantHidden: true,
 		},
 		{
+			name:       "accepted add no sensor has reported yet, at a free position beside a hidden sensor, is returned",
+			entry:      deviceCfgFilterEntry("fresh", 0x23),
+			evidence:   []sensorConfigEvidence{deviceCfgFilterSensor(retired, 0x5c, []string{"bh-a"})},
+			hidden:     hidden,
+			wantHidden: false,
+		},
+		{
+			name:       "accepted add no sensor has reported yet, at a hidden sensor's position, is hidden",
+			entry:      deviceCfgFilterEntry("fresh", 0x5c),
+			evidence:   []sensorConfigEvidence{deviceCfgFilterSensor(retired, 0x5c, []string{"bh-a"})},
+			hidden:     hidden,
+			wantHidden: true,
+		},
+		{
 			name:       "full-history owner hides nothing",
 			entry:      deviceCfgFilterEntry("bh-a", 0x5c),
 			evidence:   []sensorConfigEvidence{deviceCfgFilterSensor(retired, 0x5c, []string{"bh-a"})},
