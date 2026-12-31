@@ -19,6 +19,13 @@ void NewCredential(IEntropy* entropy, char* out) {
   out[DeviceSession::kCredentialHexLen] = '\0';
   memset(raw, 0, sizeof(raw));
 }
+
+// refused is what a 4xx refusal of this request means.
+AttemptResult Classify(int status, AttemptResult refused) {
+  if (status <= 0) return AttemptResult::kServerUnreachable;
+  if (status == 400 || status == 401 || status == 403) return refused;
+  return AttemptResult::kServerError;
+}
 }  // namespace
 
 DeviceSession::Phase DeviceSession::Init() {
@@ -67,6 +74,8 @@ bool DeviceSession::Enrol(uint32_t now_ms) {
   if (status != 200 && status != 201) {
     PW_LOG_WARN("Enrol: refused or unreachable (status %d), will retry",
                 status);
+    Record(Attempt::kEnrolment,
+           Classify(status, AttemptResult::kCodeRefused));
     enrol_retry_.OnFailure(now_ms);
     return false;
   }
@@ -74,6 +83,7 @@ bool DeviceSession::Enrol(uint32_t now_ms) {
   memset(code_, 0, sizeof(code_));
   DiscardPending();  // the server drops its pending replacement on enrolment
   phase_ = Phase::kHasCredential;
+  Record(Attempt::kEnrolment, AttemptResult::kOk);
   PW_LOG_INFO("Enrol: board enrolled");
   return true;
 }
@@ -110,6 +120,8 @@ bool DeviceSession::FetchToken(uint32_t now_ms, int64_t now_epoch_s) {
   int status = Exchange(credential_, now_ms, now_epoch_s);
   if (status == 200) return true;
   PW_LOG_WARN("Token: exchange failed (status %d), will retry", status);
+  Record(Attempt::kConnection,
+         Classify(status, AttemptResult::kCredentialRefused));
   schedule_.OnFailure(now_ms);
   return false;
 }
@@ -169,6 +181,8 @@ bool DeviceSession::Rotate(uint32_t now_ms, int64_t now_epoch_s) {
     }
   }
   PW_LOG_WARN("Rotate: exchange failed (status %d), will retry", status);
+  Record(Attempt::kConnection,
+         Classify(status, AttemptResult::kCredentialRefused));
   schedule_.OnFailure(now_ms);
   return false;
 }

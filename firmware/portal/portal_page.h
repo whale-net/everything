@@ -28,7 +28,9 @@ struct PortalState {
 PortalState ReadPortalState(ISettingsStore& store, IAttemptLog& attempts,
                             const char* device_id, uint32_t build);
 
-std::string RenderPortalPage(const PortalState& state);
+// notice, if given, is shown above the board state.
+std::string RenderPortalPage(const PortalState& state,
+                             const char* notice = nullptr);
 
 // Submitted form arguments.
 class IFormFields {
@@ -59,6 +61,8 @@ class PortalContent {
   bool restart_needed() const { return restart_needed_; }
 
  private:
+  std::string Render(const char* notice);
+
   ISettingsStore& store_;
   IAttemptLog& attempts_;
   const char* device_id_;

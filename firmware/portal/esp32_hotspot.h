@@ -3,6 +3,7 @@
 #include <memory>
 
 #include "firmware/portal/hotspot.h"
+#include "firmware/portal/portal_page.h"
 
 class DNSServer;
 class WebServer;
@@ -14,7 +15,8 @@ namespace firmware {
 // never to the station network.
 class Esp32Hotspot final : public IHotspot {
  public:
-    Esp32Hotspot();
+    // content must outlive this object.
+    explicit Esp32Hotspot(PortalContent& content);
     ~Esp32Hotspot() override;
 
     bool Start(const char* ssid, const char* password) override;
@@ -22,6 +24,7 @@ class Esp32Hotspot final : public IHotspot {
     void Stop() override;
 
  private:
+    PortalContent& content_;
     std::unique_ptr<DNSServer> dns_;
     std::unique_ptr<WebServer> http_;
     bool served_ = false;

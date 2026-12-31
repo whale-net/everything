@@ -15,6 +15,7 @@
 
 #include "firmware/config/config_applier.h"
 #include "firmware/config/config_store.h"
+#include "firmware/credentials/attempt_monitor.h"
 #include "firmware/credentials/broker_config.h"
 #include "firmware/credentials/device_session.h"
 #include "firmware/credentials/esp32_device_io.h"
@@ -27,6 +28,7 @@
 #include "firmware/mqtt/nvs_update_state.h"
 #include "firmware/network/esp32_platform.h"
 #include "firmware/network/network_manager.h"
+#include "firmware/portal/esp32_portal_store.h"
 #include "firmware/sensor/sensor.h"
 #include "pw_span/span.h"
 
@@ -45,6 +47,9 @@ pw::span<firmware::ISensor* const> GetSensors() {
 }
 
 // ── Network ───────────────────────────────────────────────────────────────────
+
+// Provided by //firmware/network:esp32_platform
+bool WiFiIsConnected();
 
 static firmware::NVSCredentials     creds;
 static bool                         creds_loaded = false;
@@ -126,12 +131,17 @@ firmware::NetworkManager& GetNetwork() {
 
 static firmware::NvsIdentityStore identity_store;
 static firmware::HardwareEntropy  entropy;
+static firmware::Esp32PortalStore portal_store;
+static firmware::NetworkAwareAttemptLog attempt_log(portal_store, &WiFiIsConnected);
+
+firmware::ISettingsStore& GetSettingsStore() { return portal_store; }
+firmware::IAttemptLog&    GetAttemptLog()    { return attempt_log; }
 
 firmware::DeviceSession* GetDeviceSession() {
     EnsureCredsLoaded();
     static firmware::HttpsDeviceApiClient http(creds.api_host());
     static firmware::DeviceSession session(device_id.Get(), &identity_store,
-                                           &http, &entropy);
+                                           &http, &entropy, &attempt_log);
     static bool inited = false;
     if (!inited) {
         inited = true;

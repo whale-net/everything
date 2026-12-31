@@ -9,14 +9,28 @@
 namespace firmware {
 namespace {
 
-constexpr char kPlaceholderPage[] =
-    "<!doctype html><meta name=viewport content='width=device-width'>"
-    "<title>Sensor board setup</title><h1>Sensor board setup</h1>"
-    "<p>Settings are not available on this page yet.</p>";
+class ServerForm final : public IFormFields {
+ public:
+    explicit ServerForm(WebServer& server) : server_(server) {}
+    bool Get(const char* name, std::string* out) const override {
+        if (!server_.hasArg(name)) return false;
+        String v = server_.arg(name);
+        out->assign(v.c_str(), v.length());
+        return true;
+    }
+
+ private:
+    WebServer& server_;
+};
+
+void SendPage(WebServer& server, const std::string& page) {
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "text/html", page.c_str());
+}
 
 }  // namespace
 
-Esp32Hotspot::Esp32Hotspot() = default;
+Esp32Hotspot::Esp32Hotspot(PortalContent& content) : content_(content) {}
 Esp32Hotspot::~Esp32Hotspot() = default;
 
 bool Esp32Hotspot::Start(const char* ssid, const char* password) {
@@ -49,8 +63,9 @@ bool Esp32Hotspot::Start(const char* ssid, const char* password) {
         served_ = true;
         return next();
     });
-    http_->on("/", [this] {
-        http_->send(200, "text/html", kPlaceholderPage);
+    http_->on("/", [this] { SendPage(*http_, content_.Page()); });
+    http_->on("/save", HTTP_POST, [this] {
+        SendPage(*http_, content_.Submit(ServerForm(*http_)));
     });
     // Connectivity probes land here; the redirect makes phones open the page.
     http_->onNotFound([this] {

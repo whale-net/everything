@@ -25,6 +25,7 @@
 #include "firmware/button/button_gesture.h"
 #include "firmware/config/config_applier.h"
 #include "firmware/config/config_store.h"
+#include "firmware/credentials/attempt_monitor.h"
 #include "firmware/credentials/broker_config.h"
 #include "firmware/credentials/redact.h"
 #include "firmware/i2c/i2c_bus.h"
@@ -38,11 +39,15 @@
 #include "firmware/network/tls_gate.h"
 #include "firmware/ota/esp32_ota.h"
 #include "firmware/portal/esp32_hotspot.h"
+#include "firmware/portal/portal_page.h"
 #include "firmware/portal/portal_provisioning.h"
 #include "firmware/portal/sticker_password.h"
 #include "firmware/sensor/sensor.h"
 #include "pw_log/log.h"
 #include "pw_span/span.h"
+
+// Provided by //firmware/network:esp32_platform
+bool WiFiIsConnected();
 
 // Provided by elegoo_dynamic_config.cc
 firmware::II2CBus& GetBus();
@@ -54,6 +59,8 @@ firmware::ConfigApplier& GetConfigApplier();
 firmware::DeviceSession* GetDeviceSession();
 bool HasStoredWifi();
 const char* GetDeviceIdString();
+firmware::ISettingsStore& GetSettingsStore();
+firmware::IAttemptLog& GetAttemptLog();
 firmware::BrokerEndpoint ResolveMqttBroker(
     const firmware::deviceapi::TokenResponse* token);
 
@@ -98,7 +105,10 @@ namespace {
 // password is a secret: never log or publish it.
 char g_hotspot_ssid[33] = {};
 char g_hotspot_password[firmware::kMaxHotspotPasswordLen + 1] = {};
-firmware::Esp32Hotspot g_hotspot;
+// The SSID doubles as the device ID shown on the page.
+firmware::PortalContent g_portal(GetSettingsStore(), GetAttemptLog(),
+                                 g_hotspot_ssid, FIRMWARE_BUILD_NUMBER);
+firmware::Esp32Hotspot g_hotspot(g_portal);
 firmware::PortalProvisioning g_provisioning(g_hotspot, g_hotspot_ssid,
                                             g_hotspot_password);
 firmware::ModeController g_mode(g_provisioning);
@@ -200,6 +210,10 @@ void loop() {
         DoReset(firmware::FirmwarePublisher::PendingReset::kSoft);
     }
     g_led = g_mode.led_pattern(g_dev_ota);
+    if (g_portal.restart_needed()) {
+        delay(1000);  // let the "saved" page reach the phone
+        DoReset(firmware::FirmwarePublisher::PendingReset::kSoft);
+    }
 
     if (auto* session = GetDeviceSession()) {
         if (GetPublisher().TakeOtaCheck()) session->RequestOfferCheck();
@@ -241,6 +255,9 @@ void loop() {
     MQTTLoop();
     if (state == firmware::NetworkManager::State::kReady) g_ota.NoteBrokerConnected();
     g_ota.Tick(millis());
+    static firmware::ConnectionMonitor monitor(GetAttemptLog());
+    monitor.Update(millis(), WiFiIsConnected(), GetNetwork().connect_count(),
+                   state == firmware::NetworkManager::State::kBackoff);
 
     // A token renewal reconnects within one Poll(), so count sessions rather
     // than watch for a state change.

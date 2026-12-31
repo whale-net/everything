@@ -72,6 +72,7 @@ cc_library(
     target_compatible_with = ESP32_COMPAT,
     deps = [
         ":hotspot",
+        ":portal_page",
         "@arduino_esp32//:DNSServer",
         "@arduino_esp32//:WebServer",
         "@arduino_esp32//:WiFi",
