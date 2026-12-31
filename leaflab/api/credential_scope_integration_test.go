@@ -109,6 +109,16 @@ func TestCredentialScope_EveryWriteRPC(t *testing.T) {
 		assert.Equal(t, before, credentialScopeSnapshot(t, pool), "%s: database changed on refusal", method)
 		assert.Equal(t, sent, *effects, "%s: published or presigned on refusal", method)
 	}
+	// assertInvisible: a region the caller does not own answers NotFound, the
+	// same as an unknown id, and changes nothing (FR 5b4bd98a, 3920b43f).
+	assertInvisible := func(t *testing.T, raw, method string, call func(context.Context) (any, error)) {
+		t.Helper()
+		before, sent := credentialScopeSnapshot(t, pool), *effects
+		err := invoke(raw, method, call)
+		assert.Equal(t, codes.NotFound, status.Code(err), "%s: %v", method, err)
+		assert.Equal(t, before, credentialScopeSnapshot(t, pool), "%s: database changed on refusal", method)
+		assert.Equal(t, sent, *effects, "%s: published or presigned on refusal", method)
+	}
 	assertAllowed := func(t *testing.T, raw, method string, call func(context.Context) (any, error)) {
 		t.Helper()
 		before, sent := credentialScopeSnapshot(t, pool), *effects
@@ -184,9 +194,10 @@ func TestCredentialScope_EveryWriteRPC(t *testing.T) {
 	for _, w := range locationWrites {
 		covered[w.method] = true
 		t.Run(w.method, func(t *testing.T) {
-			assertRefused(t, stranger, w.method, "does not own region", w.asOwner)
+			assertInvisible(t, stranger, w.method, w.asOwner)
 			assertAllowed(t, owner, w.method, w.asOwner)
-			assertAllowed(t, admin, w.method, w.asAdmin)
+			// No admin bypass on locations (FR 3920b43f).
+			assertInvisible(t, admin, w.method, w.asAdmin)
 		})
 	}
 
@@ -257,7 +268,7 @@ func TestCredentialScope_EveryWriteRPC(t *testing.T) {
 		{"ApproveRelease", "approve firmware", func(ctx context.Context) (any, error) {
 			return srv.ApproveRelease(ctx, &pb.ApproveReleaseRequest{BoardId: boardID, ReleaseId: 1})
 		}},
-		{"ReleaseBoard", notAccepted, func(ctx context.Context) (any, error) {
+		{"ReleaseBoard", "release a board", func(ctx context.Context) (any, error) {
 			return srv.ReleaseBoard(ctx, &pb.ReleaseBoardRequest{BoardId: boardID})
 		}},
 		{"SetUserTimeZone", notAccepted, func(ctx context.Context) (any, error) {

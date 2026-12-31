@@ -59,6 +59,19 @@ func newBoardRegionTestServer(t *testing.T) (*LeafLabAPIServer, *pgxpool.Pool) {
 	return NewLeafLabAPIServer(repo, boardRegionNopPublisher{}, slog.Default()), pool
 }
 
+// boardRegionSeedOwnedRegion seeds a region owned by ownerID. SetBoardRegion
+// accepts only regions the caller owns (FR 5b4bd98a).
+func boardRegionSeedOwnedRegion(t *testing.T, pool *pgxpool.Pool, ownerID int64, name string) int64 {
+	t.Helper()
+	var id int64
+	if err := pool.QueryRow(context.Background(),
+		`INSERT INTO region (name, owner_leaflab_user_id) VALUES ($1, $2) RETURNING region_id`,
+		name, ownerID).Scan(&id); err != nil {
+		t.Fatalf("seed owned region %s: %v", name, err)
+	}
+	return id
+}
+
 // boardRegionSeedOwnedBoard seeds a leaflab_user, a board owned by them, and
 // returns both ids -- SetBoardRegion's precondition is an owned board (an
 // unowned one is PermissionDenied even for an admin, NFR2).
@@ -299,9 +312,9 @@ func boardRegionSnapshotSensorState(t *testing.T, pool *pgxpool.Pool, boardID in
 // UI nudge needs, read-only.
 func TestSetBoardRegion_Set_OpensOneRowSyncsMirrorCarriesNudge(t *testing.T) {
 	srv, pool := newBoardRegionTestServer(t)
-	_, boardID := boardRegionSeedOwnedBoard(t, pool, "owner-br-set", "board-br-set")
+	ownerID, boardID := boardRegionSeedOwnedBoard(t, pool, "owner-br-set", "board-br-set")
 
-	regionA := migration016SeedRegion(t, pool, "shelf-a", 0)
+	regionA := boardRegionSeedOwnedRegion(t, pool, ownerID, "shelf-a")
 
 	placed := boardRegionSeedPlacedSensor(t, pool, boardID, regionA, "soil-probe")
 	unplaced := seedSensor(t, pool, boardID, seedSensorType(t, pool, "temperature"), "air-probe")
@@ -350,10 +363,10 @@ func TestSetBoardRegion_Set_OpensOneRowSyncsMirrorCarriesNudge(t *testing.T) {
 // mirror column follows the new region.
 func TestSetBoardRegion_Change_ClosesOldRowOpensNew_NoOverlap(t *testing.T) {
 	srv, pool := newBoardRegionTestServer(t)
-	_, boardID := boardRegionSeedOwnedBoard(t, pool, "owner-br-change", "board-br-change")
+	ownerID, boardID := boardRegionSeedOwnedBoard(t, pool, "owner-br-change", "board-br-change")
 
-	regionA := migration016SeedRegion(t, pool, "greenhouse", 0)
-	regionB := migration016SeedRegion(t, pool, "annex", 0)
+	regionA := boardRegionSeedOwnedRegion(t, pool, ownerID, "greenhouse")
+	regionB := boardRegionSeedOwnedRegion(t, pool, ownerID, "annex")
 
 	_, err := srv.SetBoardRegion(boardRegionCallerCtx("owner-br-change"),
 		&pb.SetBoardRegionRequest{BoardId: boardID, RegionId: &regionA})
@@ -392,9 +405,9 @@ func TestSetBoardRegion_Change_ClosesOldRowOpensNew_NoOverlap(t *testing.T) {
 // the mirror, and still returns the FR11 nudge snapshot read-only.
 func TestSetBoardRegion_Clear_ClosesRowWithoutReopening(t *testing.T) {
 	srv, pool := newBoardRegionTestServer(t)
-	_, boardID := boardRegionSeedOwnedBoard(t, pool, "owner-br-clear", "board-br-clear")
+	ownerID, boardID := boardRegionSeedOwnedBoard(t, pool, "owner-br-clear", "board-br-clear")
 
-	regionA := migration016SeedRegion(t, pool, "nursery", 0)
+	regionA := boardRegionSeedOwnedRegion(t, pool, ownerID, "nursery")
 	boardRegionSeedPlacedSensor(t, pool, boardID, regionA, "soil-clear")
 
 	_, err := srv.SetBoardRegion(boardRegionCallerCtx("owner-br-clear"),
@@ -426,11 +439,11 @@ func TestSetBoardRegion_Clear_ClosesRowWithoutReopening(t *testing.T) {
 // and after a set, a change, and a clear.
 func TestSetBoardRegion_NeverTouchesSensorPlacementOrReadingAttribution(t *testing.T) {
 	srv, pool := newBoardRegionTestServer(t)
-	_, boardID := boardRegionSeedOwnedBoard(t, pool, "owner-br-fr10", "board-br-fr10")
+	ownerID, boardID := boardRegionSeedOwnedBoard(t, pool, "owner-br-fr10", "board-br-fr10")
 
-	placedIn := migration016SeedRegion(t, pool, "seed-bench", 0)
-	otherA := migration016SeedRegion(t, pool, "propagation", 0)
-	otherB := migration016SeedRegion(t, pool, "drying-room", 0)
+	placedIn := boardRegionSeedOwnedRegion(t, pool, ownerID, "seed-bench")
+	otherA := boardRegionSeedOwnedRegion(t, pool, ownerID, "propagation")
+	otherB := boardRegionSeedOwnedRegion(t, pool, ownerID, "drying-room")
 
 	// A sensor with placement *history*: closed past placement in placedIn's
 	// sibling region, open placement, and the mirror column in sync.
@@ -493,28 +506,21 @@ func TestSetBoardRegion_NonOwnerRejected_NoWriteAtAll(t *testing.T) {
 		"rejected attempt must leave placement and attribution state untouched")
 }
 
-// -- NFR2's admin bypass: an admin acts on the owner's behalf. -----------------
+// -- No admin bypass on board regions (FR 3920b43f). ------------------------
 
-// TestSetBoardRegion_AdminBypass_WritesOnOwnersBehalf proves the NFR2
-// admin-bypass pattern the issue's authz rides on: an admin (open 'admin'
-// grant, not the owner) may record the region of someone else's board, and
-// the write is a normal board-region write.
-func TestSetBoardRegion_AdminBypass_WritesOnOwnersBehalf(t *testing.T) {
+// TestSetBoardRegion_AdminNonOwner_PermissionDenied_NoWrite: an admin who does
+// not own the board may not record its region, and nothing is written.
+func TestSetBoardRegion_AdminNonOwner_PermissionDenied_NoWrite(t *testing.T) {
 	srv, pool := newBoardRegionTestServer(t)
-	_, boardID := boardRegionSeedOwnedBoard(t, pool, "owner-br-admin", "board-br-admin")
+	ownerID, boardID := boardRegionSeedOwnedBoard(t, pool, "owner-br-admin", "board-br-admin")
 	adminID := seedLeafLabUser(t, pool, "admin-br")
 	boardRegionGrantAdmin(t, pool, adminID)
+	regionA := boardRegionSeedOwnedRegion(t, pool, ownerID, "atrium")
 
-	regionA := migration016SeedRegion(t, pool, "atrium", 0)
-
-	resp, err := srv.SetBoardRegion(boardRegionCallerCtx("admin-br"),
+	_, err := srv.SetBoardRegion(boardRegionCallerCtx("admin-br"),
 		&pb.SetBoardRegionRequest{BoardId: boardID, RegionId: &regionA})
-	require.NoError(t, err, "an admin may write on the owner's behalf (NFR2 admin bypass)")
-	require.NotNil(t, resp.RegionId)
-	require.Equal(t, regionA, *resp.RegionId)
-
-	open := boardRegionOpenRows(t, pool, boardID)
-	require.Len(t, open, 1)
-	require.Equal(t, regionA, open[0].regionID)
-	require.Equal(t, regionA, *boardRegionMirrorRegionID(t, pool, boardID))
+	require.Error(t, err)
+	require.Equal(t, codes.PermissionDenied, status.Code(err))
+	require.Empty(t, boardRegionOpenRows(t, pool, boardID), "a refused write leaves no open row")
+	require.Nil(t, boardRegionMirrorRegionID(t, pool, boardID))
 }
