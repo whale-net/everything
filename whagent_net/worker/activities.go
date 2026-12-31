@@ -491,7 +491,7 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 		return CallModelResult{}, fmt.Errorf("call model: %w", err)
 	}
 
-	resp, err := a.LLM.Complete(ctx, llm.Request{Model: in.Model, Messages: messages, Tools: toolDefs, Provider: in.Provider, WebSearch: in.WebSearch})
+	resp, err := a.LLM.Complete(ctx, llm.Request{SessionID: in.SessionID.String(), Model: in.Model, Messages: messages, Tools: toolDefs, Provider: in.Provider, WebSearch: in.WebSearch})
 	if err != nil {
 		return CallModelResult{}, fmt.Errorf("call model: %w", err)
 	}

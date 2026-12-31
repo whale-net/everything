@@ -388,3 +388,22 @@ func TestFromWireUsage_NoCostField(t *testing.T) {
 		t.Errorf("Usage.ProviderCostUSD = %v, want nil when the provider omits cost", *resp.Usage.ProviderCostUSD)
 	}
 }
+
+func TestComplete_SessionIDHeader(t *testing.T) {
+	for name, sessionID := range map[string]string{"set": "session-123", "empty": ""} {
+		t.Run(name, func(t *testing.T) {
+			stub := &stubTransport{body: completeFixture}
+			req := Request{
+				SessionID: sessionID,
+				Model:     "openai/gpt-4o",
+				Messages:  []Message{{Role: RoleUser, Content: "hi"}},
+			}
+			if _, err := newStubClient(stub).Complete(context.Background(), req); err != nil {
+				t.Fatalf("Complete: %v", err)
+			}
+			if got := stub.lastRequest.Header.Get("x-session-id"); got != sessionID {
+				t.Fatalf("x-session-id = %q, want %q", got, sessionID)
+			}
+		})
+	}
+}
