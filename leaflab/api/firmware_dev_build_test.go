@@ -41,10 +41,19 @@ func TestGetBoardFirmwareStatus_DevBuild(t *testing.T) {
 }
 
 func TestGetBoardFirmwareStatus_WithdrawnReleaseIsNotDevBuild(t *testing.T) {
-	repo, srv := statusReleasesFixture()
-	resp := devBuildStatus(t, repo, srv, 9, true)
-	assert.False(t, resp.GetDevBuild())
-	assert.Empty(t, resp.GetDevBuildCommit())
+	for name, devOTA := range map[string]bool{"dev updates on": true, "dev updates off": false} {
+		t.Run(name, func(t *testing.T) {
+			repo, srv := statusReleasesFixture()
+			repo.devOfferCommits = map[[2]int64]string{{approveBoardID, 9}: "deadbeef"}
+			resp := devBuildStatus(t, repo, srv, 9, devOTA)
+			assert.False(t, resp.GetDevBuild())
+			assert.Empty(t, resp.GetDevBuildCommit())
+			// Counting as published does not make it approvable again.
+			assert.NotContains(t, statusReleaseBuilds(resp.GetApprovableReleases()), int64(9))
+			_, err := approve(srv, "owner", approveBoardID, 9)
+			assert.Error(t, err)
+		})
+	}
 }
 
 func TestGetBoardFirmwareStatus_DevBuildWithoutHardwareTarget(t *testing.T) {

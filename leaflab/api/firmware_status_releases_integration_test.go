@@ -47,6 +47,15 @@ func TestGetBoardFirmwareStatusReleases_Integration(t *testing.T) {
 	assert.Len(t, resp.GetApprovableReleases(), 2)
 	assert.Nil(t, resp.GetPendingRelease())
 
+	// A withdrawn release was still published; another target's build never was.
+	running := func(build int64) bool {
+		_, err := pool.Exec(ctx, `UPDATE board_firmware_report SET running_build = $2 WHERE board_id = $1`, board, build)
+		require.NoError(t, err)
+		return read().GetDevBuild()
+	}
+	assert.False(t, running(7), "withdrawn release")
+	assert.True(t, running(6), "release for other hardware")
+
 	_, err = srv.ApproveRelease(owned, &pb.ApproveReleaseRequest{BoardId: board, ReleaseId: first.ReleaseID})
 	require.NoError(t, err)
 	assert.Equal(t, first.ReleaseID, read().GetPendingRelease().GetReleaseId())
