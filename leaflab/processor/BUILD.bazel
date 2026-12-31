@@ -92,6 +92,7 @@ go_test(
         "retire_resend_integration_test.go",
         "placement_integration_test.go",
         "reconnect_pair_integration_test.go",
+        "rename_waiting_integration_test.go",
         "rmq_outage_integration_test.go",
         "sensor_report_absence_integration_test.go",
         "stale_version_integration_test.go",
