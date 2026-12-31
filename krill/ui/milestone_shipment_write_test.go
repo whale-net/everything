@@ -166,6 +166,8 @@ func TestContainerShipmentFormOffersOnlyEligibleUnshippedOperatorRows(t *testing
 			assert.Contains(t, form, `hx-sync="this:drop"`)
 			assert.NotContains(t, form, "hx-confirm")
 			assert.Contains(t, form, `name="confirm" value="1" required`)
+			assert.Contains(t, form, `class="checkbox"`)
+			assert.NotContains(t, form, `checkbox-sm`, "required confirmations use the default checkbox size")
 			assert.Contains(t, form, "C7 -- Delivery card")
 			assert.Contains(t, form, "M6 UI facelift")
 			assert.Contains(t, form, "cannot be undone")
@@ -335,6 +337,16 @@ func TestContainerShipmentRejectsInvalidWithoutWriting(t *testing.T) {
 		{"missing token", func(t *testing.T, env *deliveryWriteEnv, form url.Values, path string) *httptest.ResponseRecorder {
 			form.Del("workspace_intent")
 			return shipmentPost(env, env.MilestoneID, itemID, form, true)
+		}},
+		{"forged token", func(t *testing.T, env *deliveryWriteEnv, form url.Values, path string) *httptest.ResponseRecorder {
+			form.Set("workspace_intent", uuid.NewString())
+			return shipmentPost(env, env.MilestoneID, itemID, form, true)
+		}},
+		{"token minted for another item", func(t *testing.T, env *deliveryWriteEnv, form url.Values, path string) *httptest.ResponseRecorder {
+			body := shipmentDetailBody(t, env, env.MilestoneID, "?tab=delivery", true)
+			otherToken, _ := shipmentFormValues(t, body, otherItem)
+			require.NotEmpty(t, otherToken)
+			return shipmentPost(env, env.MilestoneID, itemID, shipmentForm(otherToken, true), true)
 		}},
 		{"ineligible status after render", func(t *testing.T, env *deliveryWriteEnv, form url.Values, path string) *httptest.ResponseRecorder {
 			env.setStatus(env.MilestoneID, store.MilestoneStatusShipped)
@@ -705,4 +717,97 @@ func TestContainerShipmentCheckUnverifiableWhenContainerUnreadableOrMissing(t *t
 		assert.NotContains(t, body, `data-krill="item-shipment-form"`)
 		assert.Empty(t, shipmentWrites(env))
 	})
+}
+
+func TestContainerShipmentSharedItemInverseStatesStayIsolated(t *testing.T) {
+	sharedItem := uuid.New()
+	env := newShipmentWriteEnv(t)
+	env.setStatus(env.ParentID, store.MilestoneStatusInProgress)
+	env.setStatus(env.PebbleID, store.MilestoneStatusPartiallyComplete)
+	sharedDoc := shipmentDoc(shipmentTestFeature(sharedItem, 7, "Shared delivery card"))
+	env.setBreakdown(env.ParentID, slice.Document{}, sharedDoc)
+	env.setBreakdown(env.PebbleID, slice.Document{}, sharedDoc)
+
+	parentBody := shipmentDetailBody(t, env, env.ParentID, "?tab=delivery", true)
+	parentToken, _ := shipmentFormValues(t, parentBody, sharedItem)
+	require.NotEmpty(t, parentToken)
+	childBody := shipmentDetailBody(t, env, env.PebbleID, "?tab=delivery", true)
+	childToken, _ := shipmentFormValues(t, childBody, sharedItem)
+	require.NotEmpty(t, childToken)
+	assert.NotEqual(t, parentToken, childToken, "each container's association has its own confirmation")
+
+	// Another writer ships the shared item on the parent only.
+	env.setBreakdown(env.ParentID, sharedDoc, slice.Document{})
+
+	parentRec := shipmentPost(env, env.ParentID, sharedItem, shipmentForm(parentToken, true), true)
+	require.Equal(t, http.StatusOK, parentRec.Code)
+	assert.Contains(t, parentRec.Body.String(), "already has a shipment record on this container")
+	assert.Zero(t, len(shipmentWrites(env)), "an already-shipped parent association sends no write")
+
+	parentAfter := shipmentDetailBody(t, env, env.ParentID, "?tab=delivery", true)
+	assert.NotContains(t, parentAfter, `id="shipment-form-`+sharedItem.String()+`"`)
+	childAfter := shipmentDetailBody(t, env, env.PebbleID, "?tab=delivery", true)
+	assert.Contains(t, shipmentFormHTML(t, childAfter, sharedItem), "P1 Workspace shell")
+
+	parentCheck := deliveryWriteGet(env.Mux, containerShipmentCheckHref(env.ProductID, env.ParentID, sharedItem), true, env.Cookie)
+	require.Equal(t, http.StatusOK, parentCheck.Code)
+	assert.Contains(t, parentCheck.Body.String(), `data-krill-check-state="shipped"`)
+	assert.Contains(t, parentCheck.Body.String(), "is recorded as shipped on M7 Console reads.")
+	childCheck := deliveryWriteGet(env.Mux, containerShipmentCheckHref(env.ProductID, env.PebbleID, sharedItem), true, env.Cookie)
+	require.Equal(t, http.StatusOK, childCheck.Code)
+	assert.Contains(t, childCheck.Body.String(), `data-krill-check-state="unshipped"`)
+	assert.Contains(t, childCheck.Body.String(), "has no shipment record on P1 Workspace shell.")
+
+	childRec := shipmentPost(env, env.PebbleID, sharedItem, shipmentForm(childToken, true), true)
+	require.Equal(t, http.StatusOK, childRec.Code)
+	assert.Contains(t, childRec.Body.String(), "Marked C7 -- Shared delivery card shipped on P1 Workspace shell.")
+
+	writes := shipmentWrites(env)
+	require.Len(t, writes, 1)
+	assert.Equal(t, "/milestones/"+env.PebbleID.String()+"/shipped", writes[0].Path)
+	assert.Equal(t, store.MilestoneStatusInProgress, env.statusOf(env.ParentID))
+	assert.Equal(t, store.MilestoneStatusPartiallyComplete, env.statusOf(env.PebbleID))
+
+	parentPair := env.breakdownOf(env.ParentID)
+	require.Len(t, parentPair.shipped.Features, 1, "the parent's shipped association is unchanged")
+	assert.Equal(t, sharedItem, parentPair.shipped.Features[0].ID)
+	assert.Empty(t, parentPair.unshipped.Features)
+	childPair := env.breakdownOf(env.PebbleID)
+	require.Len(t, childPair.shipped.Features, 1)
+	assert.Equal(t, sharedItem, childPair.shipped.Features[0].ID)
+	assert.Empty(t, childPair.unshipped.Features)
+
+	childCheckAfter := deliveryWriteGet(env.Mux, containerShipmentCheckHref(env.ProductID, env.PebbleID, sharedItem), true, env.Cookie)
+	require.Equal(t, http.StatusOK, childCheckAfter.Code)
+	assert.Contains(t, childCheckAfter.Body.String(), `data-krill-check-state="shipped"`)
+}
+
+func TestContainerShipmentUnreadableScopeBeforeWriteSendsNothing(t *testing.T) {
+	itemID := uuid.New()
+	env := shipmentSetup(t, uuid.Nil, store.MilestoneStatusInProgress, itemID)
+	body := shipmentDetailBody(t, env, env.MilestoneID, "?tab=delivery", true)
+	token, _ := shipmentFormValues(t, body, itemID)
+	require.NotEmpty(t, token)
+
+	env.setBreakdownErr(env.MilestoneID, errDeliveryReadFailed)
+	rec := shipmentPost(env, env.MilestoneID, itemID, shipmentForm(token, true), true)
+	require.Equal(t, http.StatusOK, rec.Code)
+	out := rec.Body.String()
+	assert.Contains(t, out, "delivery scope could not be read, so no shipment was sent")
+	assert.Contains(t, out, `data-krill="item-shipment-feedback"`)
+	assert.Contains(t, out, `data-krill="item-shipment-check"`)
+	assert.NotContains(t, out, "Marked C7 -- Delivery card shipped")
+	assert.Empty(t, shipmentWrites(env), "an unreadable scope sends no write")
+	assert.Equal(t, store.MilestoneStatusInProgress, env.statusOf(env.MilestoneID))
+
+	env.setBreakdownErr(env.MilestoneID, nil)
+	checkHref := containerShipmentCheckHref(env.ProductID, env.MilestoneID, itemID)
+	check := deliveryWriteGet(env.Mux, checkHref, true, env.Cookie)
+	require.Equal(t, http.StatusOK, check.Code)
+	checked := check.Body.String()
+	assert.Contains(t, checked, `data-krill-check-state="unshipped"`)
+	freshToken, _ := shipmentFormValues(t, checked, itemID)
+	require.NotEmpty(t, freshToken)
+	assert.NotEqual(t, token, freshToken)
+	assert.Empty(t, shipmentWrites(env))
 }

@@ -128,7 +128,7 @@ templ ItemShipmentForm(s ItemShipment) {
 				<input type="hidden" name="workspace_intent" value={ s.Token }/>
 				<p class="text-sm" data-krill="item-shipment-consequence">{ s.Consequence() }</p>
 				<label class="label cursor-pointer justify-start gap-2" data-krill="item-shipment-confirm-label">
-					<input class="checkbox checkbox-sm" type="checkbox" name="confirm" value="1" required
+					<input class="checkbox" type="checkbox" name="confirm" value="1" required
 						data-krill="item-shipment-confirm"/>
 					<span class="label-text text-sm">{ s.ConfirmLabel() }</span>
 				</label>
