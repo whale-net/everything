@@ -246,14 +246,23 @@ func (app *App) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	input := r.FormValue("input")
 
-	if _, ok := app.controlSessionOwner(w, r, sessionID); !ok {
+	sessionView, ok := app.controlSessionOwner(w, r, sessionID)
+	if !ok {
+		return
+	}
+
+	mode, schema, limit := formTurnResponseArgs(r)
+	controls, override := buildTurnResponseControls(sessionID.String(), sessionView, mode, schema, limit)
+	if msg := firstResponseFormError(controls); msg != "" {
+		renderComposerWithResponse(ctx, w, sessionID, msg, input, controls)
 		return
 	}
 
 	var errMsg string
 	if _, err := app.session.Client().SendTurn(ctx, &whagentpb.SendTurnRequest{
-		SessionId: sessionID.String(),
-		Input:     input,
+		SessionId:        sessionID.String(),
+		Input:            input,
+		ResponseOverride: override,
 	}); err != nil {
 		if isUnexpectedAPIError(err) {
 			logger.Error("send turn failed", "session_id", sessionID, "error", err)
@@ -261,7 +270,24 @@ func (app *App) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		errMsg = mapAPIError(err)
 	}
 
-	renderComposerFragment(ctx, w, sessionID, errMsg)
+	if errMsg != "" {
+		// Failed send retains the prompt and unsaved one-turn settings.
+		renderComposerWithResponse(ctx, w, sessionID, errMsg, input, controls)
+		return
+	}
+
+	// Successful send resets the next turn to inheritance.
+	renderComposerWithResponse(ctx, w, sessionID, "", "", initialTurnResponseControls(sessionID.String(), sessionView))
+}
+
+// firstResponseFormError returns the first inline form error, if any.
+func firstResponseFormError(c components.TurnResponseControlsData) string {
+	for _, msg := range []string{c.SchemaError, c.LimitError, c.PreviewError} {
+		if msg != "" {
+			return msg
+		}
+	}
+	return ""
 }
 
 // handleStopSession is FR1's stop control submit (POST
@@ -303,15 +329,13 @@ func (app *App) handleStopSession(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// renderComposerFragment writes components.Composer(sessionID, errMsg) as
-// a bare HTML fragment (text/html, 200) -- handleSendTurn's whole
-// response body, matched to htmx's hx-target="this"/hx-swap="outerHTML"
-// on the form that posted here (Composer's doc comment).
-func renderComposerFragment(ctx context.Context, w http.ResponseWriter, sessionID uuid.UUID, errMsg string) {
+// renderComposerWithResponse writes the composer fragment (text/html, 200)
+// with the prompt and one-turn response settings retained verbatim.
+func renderComposerWithResponse(ctx context.Context, w http.ResponseWriter, sessionID uuid.UUID, errMsg string, prompt string, controls components.TurnResponseControlsData) {
 	logger := logging.Get("main")
 	w.Header().Set("Content-Type", "text/html")
 	w.WriteHeader(http.StatusOK)
-	if err := components.Composer(sessionID.String(), errMsg).Render(ctx, w); err != nil {
+	if err := components.ComposerWithResponse(sessionID.String(), errMsg, prompt, controls).Render(ctx, w); err != nil {
 		logger.Error("failed to render composer fragment", "session_id", sessionID, "error", err)
 	}
 }

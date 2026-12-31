@@ -143,13 +143,14 @@ func (app *App) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := components.SessionDetailData{
-		Layout:      layoutData,
-		Session:     sessionView,
-		Events:      transcriptEvents,
-		Usage:       usageView,
-		IsOwner:     app.isSessionOwner(user, sessionView.OnBehalfOf),
-		Topics:      sessionEventTopics(sessionID, transcriptEvents),
-		UsageTopics: sessionUsageTopics(sessionID),
+		Layout:       layoutData,
+		Session:      sessionView,
+		Events:       transcriptEvents,
+		Usage:        usageView,
+		IsOwner:      app.isSessionOwner(user, sessionView.OnBehalfOf),
+		Topics:       sessionEventTopics(sessionID, transcriptEvents),
+		UsageTopics:  sessionUsageTopics(sessionID),
+		TurnResponse: initialTurnResponseControls(sessionID.String(), sessionView),
 	}
 
 	if err := RenderTempl(w, r, layoutData.Title, components.SessionDetail(data)); err != nil {

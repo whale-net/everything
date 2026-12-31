@@ -632,6 +632,7 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /sessions/new", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleNewSession)))
 	mux.HandleFunc("POST /sessions", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleStartSession)))
 	mux.HandleFunc("POST /sessions/{id}/turns", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSendTurn)))
+	mux.HandleFunc("POST /sessions/{id}/turns/preview", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleTurnResponsePreview)))
 	mux.HandleFunc("POST /sessions/{id}/stop", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleStopSession)))
 
 	// Session detail (FR2, NFR2, NFR3, NFR4, issue #2242/#2248): full page
