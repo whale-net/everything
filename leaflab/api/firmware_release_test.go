@@ -530,13 +530,16 @@ func TestFirmwareImport_TokenIdentity(t *testing.T) {
 	}
 }
 
-// fwrelAppRegistry is a fake app-registry-api handing out one download URL.
+// fwrelAppRegistry is a fake app-registry-api handing out download URLs.
 type fwrelAppRegistry struct {
 	arpb.UnimplementedArtifactRegistryServer
-	fw          registryFirmware
-	url         string
-	getErr      error
-	downloadErr error
+	fw            registryFirmware
+	url           string
+	partURLs      map[string]string
+	getErr        error
+	downloadErr   error
+	partErr       error
+	requestedPart []string
 }
 
 func (r *fwrelAppRegistry) GetFirmwareArtifact(_ context.Context, req *arpb.GetFirmwareArtifactRequest) (*arpb.GetFirmwareArtifactResponse, error) {
@@ -547,14 +550,33 @@ func (r *fwrelAppRegistry) GetFirmwareArtifact(_ context.Context, req *arpb.GetF
 		return nil, status.Error(codes.NotFound, "no such build")
 	}
 	marker := r.fw.TrustAnchorMarker
+	parts := make([]*arpb.FirmwareFlashPart, 0, len(r.fw.Parts))
+	for _, p := range r.fw.Parts {
+		parts = append(parts, &arpb.FirmwareFlashPart{
+			Name: p.Name, Offset: p.Offset, Size: p.Size, Sha256: p.SHA256,
+		})
+	}
 	return &arpb.GetFirmwareArtifactResponse{Firmware: &arpb.FirmwareArtifact{
 		Artifact:    &arpb.Artifact{ArtifactId: r.fw.ArtifactID},
 		BuildNumber: r.fw.BuildNumber, Channel: r.fw.Channel, GitCommit: r.fw.GitCommit,
 		HardwareTarget: r.fw.HardwareTarget, TrustAnchorMarker: &marker, ImageSha256: r.fw.ImageSHA256,
+		Chip: r.fw.Chip, FlashSize: r.fw.FlashSize, FlashParts: parts,
 	}}, nil
 }
 
 func (r *fwrelAppRegistry) DownloadFirmware(_ context.Context, req *arpb.DownloadFirmwareRequest) (*arpb.DownloadFirmwareResponse, error) {
+	if req.PartName != nil {
+		if r.partErr != nil {
+			return nil, r.partErr
+		}
+		name := req.GetPartName()
+		r.requestedPart = append(r.requestedPart, name)
+		url, ok := r.partURLs[name]
+		if !ok {
+			return nil, status.Errorf(codes.NotFound, "no part %q", name)
+		}
+		return &arpb.DownloadFirmwareResponse{Url: url}, nil
+	}
 	if r.downloadErr != nil {
 		return nil, r.downloadErr
 	}
@@ -646,6 +668,132 @@ func TestFirmwareImport_NoURLOrSecretInLogsOrErrors(t *testing.T) {
 		assert.NotContains(t, text, "fwrel-secret-signature")
 		assert.NotContains(t, text, "://")
 	}
+}
+
+// The registry adapter fetches every flash-set part through DownloadFirmware's
+// part_name and the import verifies and stores each downloaded part.
+func TestFirmwareRegistry_AdapterFetchesFlashSet(t *testing.T) {
+	h := newFwrelHarness(t)
+	fw := fwrelWithFlashSet(t, h.key, 7)
+
+	objects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/image" {
+			_, _ = w.Write(fw.Image)
+			return
+		}
+		for _, p := range fw.Parts {
+			if r.URL.Path == "/parts/"+p.Name {
+				_, _ = w.Write(p.Data)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}))
+	defer objects.Close()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	fake := &fwrelAppRegistry{fw: fw, url: objects.URL + "/image", partURLs: map[string]string{}}
+	for _, p := range fw.Parts {
+		fake.partURLs[p.Name] = objects.URL + "/parts/" + p.Name
+	}
+	server := grpc.NewServer()
+	arpb.RegisterArtifactRegistryServer(server, fake)
+	go func() { _ = server.Serve(listener) }()
+	defer server.Stop()
+
+	adapter := newAppRegistryFirmware(listener.Addr().String(), "leaflab/sensorboard", grpc.EmptyDialOption{})
+	h.deps.registry = adapter
+
+	_, err = h.importBuild(fwrelCI(), 7)
+	require.NoError(t, err)
+	require.Len(t, h.store.rows, 1)
+	got := h.store.rows[0]
+	assert.Equal(t, "esp32", got.Chip)
+	assert.Equal(t, "4MB", got.FlashSize)
+	require.Len(t, got.FlashParts, 4)
+	assert.Equal(t, []string{"bootloader", "partitions", "otadata", "app"}, fake.requestedPart)
+	for i, part := range got.FlashParts {
+		source := fw.Parts[i]
+		assert.Equal(t, source.Name, part.Name)
+		assert.Equal(t, source.Offset, part.Offset)
+		assert.Equal(t, source.Size, part.Size)
+		assert.Equal(t, source.SHA256, part.SHA256)
+		stored := h.images.objects[part.ObjectKey]
+		assert.Equal(t, source.Data, stored)
+		assert.Equal(t, part.SHA256, fwrelSHA(stored), "stored %s bytes match the recorded digest", part.Name)
+	}
+	assert.Equal(t, got.PayloadSHA256, got.FlashParts[3].SHA256)
+	assert.Equal(t, bytes.Clone(fw.Image[envelopeHeaderSize:]), h.images.objects[got.FlashParts[3].ObjectKey])
+}
+
+// A part whose downloaded bytes differ from its recorded digest refuses the
+// import and stores nothing, through the real registry adapter.
+func TestFirmwareRegistry_AdapterRefusesMismatchedPart(t *testing.T) {
+	h := newFwrelHarness(t)
+	fw := fwrelWithFlashSet(t, h.key, 7)
+	altered := fw.Parts[0]
+	altered.Data = bytes.Clone(altered.Data)
+	altered.Data[0] ^= 1
+
+	objects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/image" {
+			_, _ = w.Write(fw.Image)
+			return
+		}
+		for _, p := range fw.Parts {
+			if r.URL.Path == "/parts/"+p.Name {
+				data := p.Data
+				if p.Name == altered.Name {
+					data = altered.Data
+				}
+				_, _ = w.Write(data)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}))
+	defer objects.Close()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	fake := &fwrelAppRegistry{fw: fw, url: objects.URL + "/image", partURLs: map[string]string{}}
+	for _, p := range fw.Parts {
+		fake.partURLs[p.Name] = objects.URL + "/parts/" + p.Name
+	}
+	server := grpc.NewServer()
+	arpb.RegisterArtifactRegistryServer(server, fake)
+	go func() { _ = server.Serve(listener) }()
+	defer server.Stop()
+
+	h.deps.registry = newAppRegistryFirmware(listener.Addr().String(), "leaflab/sensorboard", grpc.EmptyDialOption{})
+	_, err = h.importBuild(fwrelCI(), 7)
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
+	assert.ErrorContains(t, err, "does not match its recorded SHA-256")
+	h.assertNothingRecorded(t)
+}
+
+// A failed part download keeps the registry's error code and stores nothing.
+func TestFirmwareRegistry_AdapterPartDownloadError(t *testing.T) {
+	h := newFwrelHarness(t)
+	fw := fwrelWithFlashSet(t, h.key, 7)
+	objects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(fw.Image)
+	}))
+	defer objects.Close()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	fake := &fwrelAppRegistry{fw: fw, url: objects.URL + "/image",
+		partErr: status.Error(codes.PermissionDenied, "denied")}
+	server := grpc.NewServer()
+	arpb.RegisterArtifactRegistryServer(server, fake)
+	go func() { _ = server.Serve(listener) }()
+	defer server.Stop()
+
+	h.deps.registry = newAppRegistryFirmware(listener.Addr().String(), "leaflab/sensorboard", grpc.EmptyDialOption{})
+	_, err = h.importBuild(fwrelCI(), 7)
+	assert.Equal(t, codes.PermissionDenied, status.Code(err), "%v", err)
+	h.assertNothingRecorded(t)
 }
 
 func TestFirmwareRegistryConfig_UnsetOrIncomplete(t *testing.T) {
