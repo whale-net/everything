@@ -1808,12 +1808,23 @@ type DevOfferInput struct {
 	GitCommit string // empty when the uploader did not report one
 }
 
+// ownedWithinWindow keeps a row of table only when its tsColumn falls in the
+// current ownership's history window (see visibility.go). A full-history owner
+// sees every row. Callers must run it over a query whose FROM is table.
+func ownedWithinWindow(table, tsColumn string) string {
+	return fmt.Sprintf(`EXISTS (SELECT 1 FROM board_owner_history boh
+		WHERE boh.board_id = %[1]s.board_id AND boh.valid_to IS NULL
+		  AND (boh.full_history OR %[1]s.%[2]s >= boh.valid_from))`, table, tsColumn)
+}
+
 // GetDevOfferCommit returns the source commit of the board's newest dev offer
-// of a build; empty when there is no offer or it recorded none.
+// of a build queued in the current ownership; empty when there is none or it
+// recorded none.
 func (r *Repository) GetDevOfferCommit(ctx context.Context, boardID, build int64) (string, error) {
 	var commit string
 	err := r.db.QueryRow(ctx, `SELECT COALESCE(git_commit, '') FROM firmware_offer
 		WHERE board_id = $1 AND channel = 'dev' AND build_number = $2
+		  AND `+ownedWithinWindow("firmware_offer", "queued_at")+`
 		ORDER BY queued_at DESC, firmware_offer_id DESC LIMIT 1`, boardID, build).Scan(&commit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
@@ -2193,10 +2204,8 @@ func (r *Repository) ListBoardFirmwareHistory(ctx context.Context, boardID int64
 		WITH latest AS (
 			SELECT DISTINCT ON (firmware_release_id) firmware_release_id, state, state_changed_at
 			FROM firmware_release_approval
-			WHERE board_id = $1
-			  -- An earlier owner's approvals are not the current owner's history.
-			  AND approved_at >= COALESCE((SELECT valid_from FROM board_owner_history
-			      WHERE board_id = $1 AND valid_to IS NULL), '-infinity')
+			-- An earlier owner's approvals are not the current owner's history.
+			WHERE board_id = $1 AND `+ownedWithinWindow("firmware_release_approval", "approved_at")+`
 			ORDER BY firmware_release_id, firmware_release_approval_id DESC
 		)
 		SELECT `+firmwareReleaseColumns+`,
@@ -2340,12 +2349,13 @@ func (r *Repository) CancelFirmwareApproval(ctx context.Context, boardID int64) 
 }
 
 // ListFirmwareApprovalsInEffect returns the boards' pending and installed
-// approvals in one query.
+// approvals approved in their current ownership, in one query.
 func (r *Repository) ListFirmwareApprovalsInEffect(ctx context.Context, boardIDs []int64) ([]FirmwareApprovalRow, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT `+firmwareApprovalColumns+`
 		FROM firmware_release_approval
-		WHERE board_id = ANY($1) AND state IN ('pending', 'installed')`, boardIDs)
+		WHERE board_id = ANY($1) AND state IN ('pending', 'installed')
+		  AND `+ownedWithinWindow("firmware_release_approval", "approved_at"), boardIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list firmware approvals: %w", err)
 	}
@@ -2364,13 +2374,14 @@ func (r *Repository) ListFirmwareApprovalsInEffect(ctx context.Context, boardIDs
 	return out, nil
 }
 
-// GetPendingFirmwareApproval returns the board's pending approval; found=false
-// when there is none.
+// GetPendingFirmwareApproval returns the board's pending approval made in its
+// current ownership; found=false when there is none.
 func (r *Repository) GetPendingFirmwareApproval(ctx context.Context, boardID int64) (FirmwareApprovalRow, bool, error) {
 	out, err := scanFirmwareApproval(r.db.QueryRow(ctx, `
 		SELECT `+firmwareApprovalColumns+`
 		FROM firmware_release_approval
-		WHERE board_id = $1 AND state = 'pending'`, boardID))
+		WHERE board_id = $1 AND state = 'pending'
+		  AND `+ownedWithinWindow("firmware_release_approval", "approved_at"), boardID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return FirmwareApprovalRow{}, false, nil
 	}

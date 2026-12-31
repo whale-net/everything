@@ -927,15 +927,24 @@ func (s *LeafLabAPIServer) QueueDevOffer(ctx context.Context, req *pb.QueueDevOf
 	return &pb.QueueDevOfferResponse{QueuedAt: timestamppb.New(queuedAt)}, nil
 }
 
-// GetBoardFirmwareStatus returns an owned board's latest firmware report.
+// currentFirmwareReport returns the board's newest firmware report when the
+// caller's ownership saw it. An older report counts as never reported.
+func (s *LeafLabAPIServer) currentFirmwareReport(ctx context.Context, v VisibleBoard) (FirmwareStatusRow, bool, error) {
+	row, found, err := s.repo.GetLatestFirmwareReport(ctx, v.BoardID)
+	if err != nil || !found || !v.Sees(row.ReportedAt) {
+		return FirmwareStatusRow{}, false, err
+	}
+	return row, true, nil
+}
+
+// GetBoardFirmwareStatus returns an owned board's latest firmware report, as
+// seen from the current ownership. Any other caller gets NotFound.
 func (s *LeafLabAPIServer) GetBoardFirmwareStatus(ctx context.Context, req *pb.GetBoardFirmwareStatusRequest) (*pb.GetBoardFirmwareStatusResponse, error) {
-	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
+	v, err := s.visibleBoard(ctx, req.BoardId)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := s.authorizeBoardWrite(ctx, req.BoardId); err != nil {
-		return nil, err
-	}
-	row, found, err := s.repo.GetLatestFirmwareReport(ctx, req.BoardId)
+	row, found, err := s.currentFirmwareReport(ctx, v)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "get firmware status failed")
 	}
@@ -980,15 +989,14 @@ var firmwareApprovalStates = map[string]pb.FirmwareApprovalState{
 
 // GetBoardFirmwareHistory lists the releases for an owned board's reported
 // hardware target. Without dev updates, only releases promoted here are listed,
-// plus any the board runs or has an approval for.
+// plus any the board runs or has an approval for from its current ownership.
+// Any other caller gets NotFound.
 func (s *LeafLabAPIServer) GetBoardFirmwareHistory(ctx context.Context, req *pb.GetBoardFirmwareHistoryRequest) (*pb.GetBoardFirmwareHistoryResponse, error) {
-	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
+	v, err := s.visibleBoard(ctx, req.BoardId)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := s.authorizeBoardWrite(ctx, req.BoardId); err != nil {
-		return nil, err
-	}
-	report, reported, err := s.repo.GetLatestFirmwareReport(ctx, req.BoardId)
+	report, reported, err := s.currentFirmwareReport(ctx, v)
 	if err != nil {
 		s.logger.Error("get firmware report failed", "board_id", req.BoardId, "error", err)
 		return nil, status.Error(codes.Internal, "get firmware history failed")
@@ -1097,8 +1105,9 @@ func (s *LeafLabAPIServer) fillFirmwareReleases(ctx context.Context, boardID int
 }
 
 // flagBoardsNeedingApproval marks the caller's boards that need a release
-// approved. Firmware data is owner-only, so other boards are never marked. A
-// lookup failure leaves the list unmarked.
+// approved. Firmware data is owner-only, so other boards are never marked, and
+// a report from before the current ownership does not count. A lookup failure
+// leaves the list unmarked.
 func (s *LeafLabAPIServer) flagBoardsNeedingApproval(ctx context.Context, boards []*pb.BoardWithState) {
 	var owned []int64
 	for _, b := range boards {
@@ -1109,10 +1118,25 @@ func (s *LeafLabAPIServer) flagBoardsNeedingApproval(ctx context.Context, boards
 	if len(owned) == 0 {
 		return
 	}
+	callerUserID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		s.logger.Warn("listing boards without firmware approval notices", "error", err)
+		return
+	}
+	visible, err := s.repo.ListVisibleBoards(ctx, callerUserID)
+	if err != nil {
+		s.logger.Warn("listing boards without firmware approval notices", "error", err)
+		return
+	}
 	reports, err := s.repo.ListLatestFirmwareReports(ctx, owned)
 	if err != nil {
 		s.logger.Warn("listing boards without firmware approval notices", "error", err)
 		return
+	}
+	for boardID, report := range reports {
+		if v, ok := visible[boardID]; !ok || !v.Sees(report.ReportedAt) {
+			delete(reports, boardID)
+		}
 	}
 	needed, err := s.approvalNeededReleases(ctx, reports)
 	if err != nil {
@@ -1174,12 +1198,18 @@ func (s *LeafLabAPIServer) approvalNeededReleases(ctx context.Context, reports m
 
 // ApproveRelease records the owner's approval of a release for one board,
 // superseding any pending one, then nudges the board to check now. There is
-// no admin bypass. A failed nudge is logged and does not fail the call.
+// no admin bypass. A report from before the current ownership does not count,
+// so the owner must wait for a report of their own. A failed nudge is logged
+// and does not fail the call.
 func (s *LeafLabAPIServer) ApproveRelease(ctx context.Context, req *pb.ApproveReleaseRequest) (*pb.ApproveReleaseResponse, error) {
 	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
 		return nil, err
 	}
 	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.visibleBoard(ctx, req.BoardId)
 	if err != nil {
 		return nil, err
 	}
@@ -1191,7 +1221,7 @@ func (s *LeafLabAPIServer) ApproveRelease(ctx context.Context, req *pb.ApproveRe
 	if !found {
 		return nil, status.Errorf(codes.NotFound, "release %d not found", req.ReleaseId)
 	}
-	report, reported, err := s.repo.GetLatestFirmwareReport(ctx, req.BoardId)
+	report, reported, err := s.currentFirmwareReport(ctx, v)
 	if err != nil {
 		s.logger.Error("get firmware report failed", "board_id", req.BoardId, "error", err)
 		return nil, status.Error(codes.Internal, "approve release failed")
