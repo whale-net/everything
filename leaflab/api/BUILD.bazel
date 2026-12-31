@@ -95,6 +95,7 @@ go_test(
     srcs = [
         "apitoken_auth_test.go",
         "auth_test.go",
+        "browser_flash_test.go",
         "change_access_test.go",
         "credential_policy_test.go",
         "discovery_test.go",
@@ -253,6 +254,7 @@ go_test(
     timeout = "long",
     srcs = [
         "board_region_integration_test.go",
+        "browser_flash_integration_test.go",
         "change_access_integration_test.go",
         "credential_config_integration_test.go",
         "credential_scope_integration_test.go",
