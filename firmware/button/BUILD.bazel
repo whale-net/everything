@@ -1,0 +1,22 @@
+"""Debounced push-button gesture classification."""
+
+load("@rules_cc//cc:defs.bzl", "cc_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# Host-safe: the caller samples the GPIO and supplies the clock.
+cc_library(
+    name = "button_gesture",
+    srcs = ["button_gesture.cc"],
+    hdrs = ["button_gesture.h"],
+)
+
+cc_test(
+    name = "button_gesture_test",
+    srcs = ["button_gesture_test.cc"],
+    deps = [
+        ":button_gesture",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)

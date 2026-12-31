@@ -1,0 +1,29 @@
+"""Board mode state machine: normal or provisioning."""
+
+load("@rules_cc//cc:defs.bzl", "cc_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# Host-safe.
+cc_library(
+    name = "mode_controller",
+    srcs = ["mode_controller.cc"],
+    hdrs = [
+        "mode_controller.h",
+        "provisioning.h",
+    ],
+    deps = [
+        "//firmware/button:button_gesture",
+        "//firmware/led:led_pattern",
+    ],
+)
+
+cc_test(
+    name = "mode_controller_test",
+    srcs = ["mode_controller_test.cc"],
+    deps = [
+        ":mode_controller",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)

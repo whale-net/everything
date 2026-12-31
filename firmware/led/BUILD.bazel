@@ -1,0 +1,22 @@
+"""Status LED blink patterns."""
+
+load("@rules_cc//cc:defs.bzl", "cc_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# Host-safe: the caller supplies the clock and drives the GPIO.
+cc_library(
+    name = "led_pattern",
+    srcs = ["led_pattern.cc"],
+    hdrs = ["led_pattern.h"],
+)
+
+cc_test(
+    name = "led_pattern_test",
+    srcs = ["led_pattern_test.cc"],
+    deps = [
+        ":led_pattern",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)

@@ -70,6 +70,7 @@ board_pins(
         "Rx2": 16,   # UART2 RX (Serial2)
         "Tx2": 17,   # UART2 TX (Serial2)
         "Adc0": 34,  # ADC1_CH6 — input-only; safe to use with Wi-Fi active
+        "Button": 0, # BOOT button; a boot strap, so only read it at runtime
     },
 )
 

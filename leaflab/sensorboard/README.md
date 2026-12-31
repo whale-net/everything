@@ -68,6 +68,29 @@ Then swap `NVSCredentials` for `DefineCredentials` in `elegoo_config.cc` and add
 
 ---
 
+## Button and status LED
+
+The BOOT button (GPIO 0) acts only while the firmware is running. Holding it through a reset or power-on enters the ROM download mode instead.
+
+| Action | Result |
+|--------|--------|
+| Release within 5 s | Restart |
+| Hold 5 s or more | Provisioning mode (the LED changes at the 5 s mark) |
+
+A board with no Wi-Fi network stored enters provisioning mode at boot. The hotspot portal is not built yet: provisioning mode only changes the LED, and a short press restarts the board. Set Wi-Fi over USB (above).
+
+The onboard blue LED (GPIO 2) shows the mode:
+
+| Pattern | Mode |
+|---------|------|
+| One short flash every 3 s | Normal |
+| Even, fast blink (2.5 per second) | Provisioning |
+| Double flash every 1.5 s | Dev-update mode on |
+
+Provisioning takes precedence over dev-update mode.
+
+---
+
 ## CCS811 WAKE Pin
 
 The CCS811 has a WAKE pin (active-low) that must be held low during I2C communication. In `elegoo_multiplex_config.cc` it is wired to GND (always asserted). This is safe for continuous wall-powered operation — WAKE is purely a power-saving feature for battery devices and has no effect on sensor health or longevity.

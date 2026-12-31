@@ -59,6 +59,11 @@ static void EnsureCredsLoaded() {
     }
 }
 
+bool HasStoredWifi() {
+    EnsureCredsLoaded();
+    return creds.wifi_ssid()[0] != '\0';
+}
+
 // Broker endpoint for the current NVS contents, optionally with the one the
 // last /v1/token returned. Host may point into creds or token; callers copy.
 firmware::BrokerEndpoint ResolveMqttBroker(

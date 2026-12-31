@@ -60,6 +60,7 @@ OPTIONAL_PINS = [
     "Rx2",    # UART2 RX
     "Tx2",    # UART2 TX
     "Adc0",   # primary analog input (e.g. thermistor voltage divider)
+    "Button", # user push button, active-low
 ]
 
 # ── board_pins() ──────────────────────────────────────────────────────────────

@@ -31,6 +31,7 @@ enum class PinRole : uint8_t {
     kRx2,       // UART2 RX
     kTx2,       // UART2 TX
     kAdc0,      // primary analog input (e.g. thermistor voltage divider)
+    kButton,    // user push button, active-low (BOOT on most ESP32 boards)
 
     // ── Sentinel — always last ────────────────────────────────────────────────
     kCount,
@@ -49,6 +50,7 @@ inline const char* PinRoleName(PinRole role) {
         case PinRole::kRx2:   return "Rx2";
         case PinRole::kTx2:   return "Tx2";
         case PinRole::kAdc0:  return "Adc0";
+        case PinRole::kButton: return "Button";
         default:              return "unknown";
     }
 }
