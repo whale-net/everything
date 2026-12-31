@@ -14,6 +14,7 @@ go_library(
     srcs = [
         "convert.go",
         "delegatedgrant.go",
+        "handlers_agent_response.go",
         "handlers_agents.go",
         "grpc_client.go",
         "handlers_consent.go",
@@ -51,6 +52,7 @@ go_library(
         "//whagent_net/grantkey",
         "//whagent_net/mcpidentity",
         "//whagent_net/protos:whagentpb",
+        "//whagent_net/responsecontract",
         "//whagent_net/ui/components",
         "//whagent_net/ui/linkassert",
         "//whagent_net/ui/pages",
@@ -62,6 +64,7 @@ go_library(
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
+        "@org_golang_google_protobuf//proto",
         "@org_golang_google_protobuf//types/known/timestamppb",
     ],
 )
@@ -131,6 +134,7 @@ go_test(
     srcs = [
         "delegatedgrant_test.go",
         "grpc_client_test.go",
+        "handlers_agent_response_test.go",
         "handlers_agents_edit_test.go",
         "handlers_agents_test.go",
         "handlers_consent_gate_test.go",
@@ -176,6 +180,7 @@ go_test(
         "//whagent_net/grantkey",
         "//whagent_net/mcpidentity",
         "//whagent_net/protos:whagentpb",
+        "//whagent_net/responsecontract",
         "//whagent_net/ui/components",
         "//whagent_net/ui/linkassert",
         "//whagent_net/ui/pages",
@@ -192,6 +197,7 @@ go_test(
         "@org_golang_google_grpc//metadata",
         "@org_golang_google_grpc//status",
         "@org_golang_google_grpc//test/bufconn",
+        "@org_golang_google_protobuf//proto",
         "@org_golang_google_protobuf//types/known/timestamppb",
         "@rules_go//go/runfiles",
     ],

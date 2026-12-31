@@ -26,6 +26,9 @@ type AgentView struct {
 	CodeExecution        bool
 	// ToolResultOffloadMode is "off", "threshold" or "always".
 	ToolResultOffloadMode string
+	// ResponseAttemptLimit and ResponseSchema are the pinned contract defaults.
+	ResponseAttemptLimit string
+	ResponseSchema        string
 }
 
 // AgentListPageData carries the Agents list page's parameters.
@@ -145,8 +148,13 @@ templ AgentFields(a AgentView) {
 			<dt class="font-semibold">Max searches per model call</dt><dd>{ itoa(a.WebSearchMaxSearches) }</dd>
 			<dt class="font-semibold">Code execution</dt><dd>@onOffBadge(a.CodeExecution)</dd>
 			<dt class="font-semibold">Tool result offload mode</dt><dd>{ a.ToolResultOffloadMode }</dd>
+			<dt class="font-semibold">Response attempt limit</dt><dd>{ a.ResponseAttemptLimit }</dd>
 			<dt class="font-semibold">Valid from</dt><dd>{ a.ValidFrom }</dd>
 		</dl>
+		if a.ResponseSchema != "" {
+			<h2 class="text-lg font-semibold mt-6 mb-2">Response schema</h2>
+			<pre class="font-mono text-sm whitespace-pre-wrap bg-base-200 rounded p-4" id="agent-response-schema">{ a.ResponseSchema }</pre>
+		}
 		<h2 class="text-lg font-semibold mt-6 mb-2">System prompt</h2>
 		<pre class="font-mono text-sm whitespace-pre-wrap bg-base-200 rounded p-4" id="agent-system-prompt">{ a.SystemPrompt }</pre>
 	</div>

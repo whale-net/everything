@@ -29,15 +29,25 @@ type AgentFormValues struct {
 	// the stored value.
 	CodeExecution         string
 	ToolResultOffloadMode string
+	// ResponseSchema, ResponseAttemptLimit and ResponseSample carry the
+	// response contract editor's unsaved text; blank schema and limit clear.
+	ResponseSchema       string
+	ResponseAttemptLimit string
+	ResponseSample       string
 }
 
 // AgentEditPageData carries the edit page / form fragment parameters.
 type AgentEditPageData struct {
-	Layout          LayoutData
-	AgentID         string
-	Values          AgentFormValues
-	ModelDefinitions []ModelDefOption
-	Error           string
+	Layout               LayoutData
+	AgentID              string
+	Values               AgentFormValues
+	ModelDefinitions     []ModelDefOption
+	Error                string
+	ResponseSchemaError  string
+	ResponseSchemaNotice string
+	ResponseLimitError   string
+	ResponseSampleError  string
+	ResponseSampleNotice string
 }
 
 // AgentHistoryRow is one definition in the history table.
@@ -117,6 +127,17 @@ templ AgentEditForm(data AgentEditPageData) {
 			</select>
 		</label>
 		<label class="form-control"><span class="label-text">System prompt</span><textarea name="system_prompt" rows="12" class="textarea textarea-bordered w-full font-mono">{ data.Values.SystemPrompt }</textarea></label>
+		@ResponseEditor(ResponseEditorData{
+			AgentID:      data.AgentID,
+			SchemaJSON:   data.Values.ResponseSchema,
+			AttemptLimit: data.Values.ResponseAttemptLimit,
+			SampleJSON:   data.Values.ResponseSample,
+			SchemaError:  data.ResponseSchemaError,
+			SchemaNotice: data.ResponseSchemaNotice,
+			LimitError:   data.ResponseLimitError,
+			SampleError:  data.ResponseSampleError,
+			SampleNotice: data.ResponseSampleNotice,
+		})
 		<div class="flex gap-2">
 			<button type="submit" class="btn btn-primary">Save</button>
 			<a class="btn btn-ghost" href={ templ.URL("/agents/" + data.AgentID) }>Cancel</a>

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	"github.com/whale-net/everything/libs/go/logging"
@@ -43,6 +45,14 @@ func agentToView(a *whagentpb.AgentDefinition) components.AgentView {
 	}
 	if v.Model == "" {
 		v.Model = v.ModelDefinitionID
+	}
+	if settings := a.GetResponseSettings(); settings != nil {
+		if settings.Schema != nil {
+			v.ResponseSchema = responseSchemaJSON(settings.Schema)
+		}
+		if settings.AttemptLimit != nil {
+			v.ResponseAttemptLimit = strconv.Itoa(int(*settings.AttemptLimit))
+		}
 	}
 	if a.GetValidFrom() != nil {
 		v.ValidFrom = a.GetValidFrom().AsTime().UTC().Format("2006-01-02 15:04:05 UTC")
@@ -145,6 +155,14 @@ func agentFormValues(a *whagentpb.AgentDefinition) components.AgentFormValues {
 		v.ModelKind = "model_definition"
 		v.ModelDefinitionID = a.GetModelDefinitionId()
 	}
+	if settings := a.GetResponseSettings(); settings != nil {
+		if settings.Schema != nil {
+			v.ResponseSchema = responseSchemaJSON(settings.Schema)
+		}
+		if settings.AttemptLimit != nil {
+			v.ResponseAttemptLimit = strconv.Itoa(int(*settings.AttemptLimit))
+		}
+	}
 	return v
 }
 
@@ -169,6 +187,10 @@ func agentFormFromRequest(r *http.Request) components.AgentFormValues {
 
 		CodeExecution:         g("code_execution"),
 		ToolResultOffloadMode: g("tool_result_offload_mode"),
+
+		ResponseSchema:       g("response_schema"),
+		ResponseAttemptLimit: g("response_attempt_limit"),
+		ResponseSample:       g("response_sample"),
 	}
 }
 
@@ -233,6 +255,11 @@ func updateRequestFromForm(agentID string, v components.AgentFormValues) (*whage
 	if idle := strings.TrimSpace(v.IdleTimeout); idle != "" {
 		req.IdleTimeout = &idle
 	}
+	settings, err := responseSettingsFromForm(v)
+	if err != nil {
+		return nil, err
+	}
+	req.ResponseSettings = settings
 	return req, nil
 }
 
@@ -312,21 +339,29 @@ func (app *App) handleAgentUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vals := agentFormFromRequest(r)
-
-	fail := func(msg string) {
-		data := components.AgentEditPageData{
-			Layout:  components.LayoutData{Title: "Edit " + agentID, Active: "Agents", User: htmxauth.GetUser(ctx)},
-			AgentID: agentID,
-			Values:  vals,
-			Error:   msg,
-		}
+	data := components.AgentEditPageData{
+		Layout:  components.LayoutData{Title: "Edit " + agentID, Active: "Agents", User: htmxauth.GetUser(ctx)},
+		AgentID: agentID,
+		Values:  vals,
+	}
+	fail := func() {
 		data.ModelDefinitions, _ = app.modelDefinitionOptions(r)
-		renderAgentFragment(w, r, data.Layout.Title, components.AgentEditPage(data))
+		app.renderAgentEditResponse(w, r, data)
 	}
 
 	req, err := updateRequestFromForm(agentID, vals)
 	if err != nil {
-		fail(err.Error())
+		var rfe *responseFormError
+		if errors.As(err, &rfe) {
+			if rfe.field == "limit" {
+				data.ResponseLimitError = rfe.message
+			} else {
+				data.ResponseSchemaError = rfe.message
+			}
+		} else {
+			data.Error = err.Error()
+		}
+		fail()
 		return
 	}
 	resp, err := app.session.Client().UpdateAgent(ctx, req)
@@ -336,7 +371,8 @@ func (app *App) handleAgentUpdate(w http.ResponseWriter, r *http.Request) {
 		if status.Code(err) == codes.Aborted {
 			msg = "Another change to this agent landed first. Reload the page to see the latest definition, then re-apply your edit."
 		}
-		fail(msg)
+		data.Error = msg
+		fail()
 		return
 	}
 	renderAgentFragment(w, r, agentID, components.AgentSaved(agentToView(resp.GetCurrent())))
@@ -434,5 +470,6 @@ func changedAgentFields(prev, cur *whagentpb.AgentDefinition) []string {
 	add("web_search_max_searches", prev.GetWebSearchMaxSearches() != cur.GetWebSearchMaxSearches())
 	add("code_execution", prev.GetCodeExecution() != cur.GetCodeExecution())
 	add("tool_result_offload_mode", prev.GetToolResultOffloadMode() != cur.GetToolResultOffloadMode())
+	add("response_settings", !proto.Equal(prev.GetResponseSettings(), cur.GetResponseSettings()))
 	return out
 }
