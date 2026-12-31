@@ -14,6 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))  # runfiles _main
 FLASH_SET_PY = os.path.join(ROOT, "tools/firmware/esp32/flash_set.py")
 IDENTITY_OFFSET = 0x3D0000
 REQUIRED = ("bootloader", "partitions", "otadata", "app")
+EXPECTED_OFFSETS = [0x1000, 0x8000, 0xE000, 0x10000]
 
 
 def _wrapper_offsets():
@@ -44,7 +45,8 @@ def _source_files(tmp):
 class FlashSetLayoutTest(unittest.TestCase):
     def test_flash_set_offsets_match_flash_target(self):
         offsets, text = _wrapper_offsets()
-        self.assertEqual(len(offsets), 4, f"want 4 segments in flash_wrapper.sh, got {offsets}")
+        self.assertEqual(offsets, EXPECTED_OFFSETS,
+                         f"flash_wrapper.sh segments must match the flash layout, got {offsets}")
         self.assertNotIn(IDENTITY_OFFSET, offsets)
         self.assertIn(f"--protect {IDENTITY_OFFSET:#x}:0x20000".lower(), text.lower())
 
@@ -64,6 +66,7 @@ class FlashSetLayoutTest(unittest.TestCase):
             for name, offset in zip(REQUIRED, offsets):
                 self.assertEqual(by_name[name]["offset"], offset, name)
                 self.assertNotEqual(offset, IDENTITY_OFFSET, name)
+                self.assertEqual(set(by_name[name]), {"name", "offset", "size", "sha256"}, name)
             for name in REQUIRED:
                 with open(srcs[name], "rb") as f:
                     data = f.read()
@@ -89,6 +92,24 @@ class FlashSetLayoutTest(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("incomplete", r.stderr)
 
+            r = _run_flash_set(os.path.join(tmp, "duplicate"), list(parts) + [parts[0]])
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("duplicate", r.stderr)
+
+            r = _run_flash_set(os.path.join(tmp, "unknown"), list(parts) + [
+                ("extra", 0x2000, srcs["otadata"])])
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("unknown", r.stderr)
+
+    def test_flash_set_rejects_missing_source(self):
+        offsets, _ = _wrapper_offsets()
+        with tempfile.TemporaryDirectory() as tmp:
+            srcs = _source_files(tmp)
+            parts = list(zip(REQUIRED, offsets, [srcs[n] for n in REQUIRED]))
+            parts[0] = (parts[0][0], parts[0][1], os.path.join(tmp, "does_not_exist.bin"))
+            r = _run_flash_set(os.path.join(tmp, "missing"), parts)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("does not exist", r.stderr)
 
 if __name__ == "__main__":
     unittest.main()
