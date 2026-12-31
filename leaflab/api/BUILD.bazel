@@ -94,6 +94,7 @@ go_binary(
 go_test(
     name = "api_test",
     srcs = [
+        "access_inventory_test.go",
         "apitoken_auth_test.go",
         "auth_test.go",
         "board_reads_owner_test.go",
@@ -260,6 +261,7 @@ go_test(
     size = "large",
     timeout = "long",
     srcs = [
+        "access_inventory_test.go",
         "board_region_integration_test.go",
         "board_reads_owner_integration_test.go",
         "owner_seed_integration_test.go",
@@ -303,6 +305,12 @@ go_test(
         "release_board_integration_test.go",
         "repository_integration_test.go",
         "testdb_integration_test.go",
+        "two_owner_board_writes_integration_test.go",
+        "two_owner_current_reads_integration_test.go",
+        "two_owner_fixture_integration_test.go",
+        "two_owner_history_reads_integration_test.go",
+        "two_owner_ownership_writes_integration_test.go",
+        "two_owner_sensor_lifecycle_integration_test.go",
         "user_settings_integration_test.go",
         "visibility_integration_test.go",
     ],
@@ -343,6 +351,7 @@ go_test(
         "@org_golang_google_grpc//credentials/insecure",
         "@org_golang_google_grpc//metadata",
         "@org_golang_google_grpc//status",
+        "@org_golang_google_grpc//test/bufconn",
         "@org_golang_google_protobuf//encoding/protojson",
         "@org_golang_google_protobuf//types/known/durationpb",
         "@org_golang_google_protobuf//types/known/timestamppb",
