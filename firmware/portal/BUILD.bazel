@@ -87,6 +87,39 @@ cc_library(
     hdrs = ["portal_settings.h"],
 )
 
+cc_library(
+    name = "portal_fake_store",
+    testonly = True,
+    hdrs = ["portal_fake_store.h"],
+    deps = [
+        ":portal_settings",
+        "//firmware/credentials:attempt_result",
+    ],
+)
+
+cc_test(
+    name = "portal_settings_test",
+    srcs = ["portal_settings_test.cc"],
+    deps = [
+        ":portal_fake_store",
+        ":portal_settings",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
+cc_test(
+    name = "portal_page_test",
+    srcs = ["portal_page_test.cc"],
+    deps = [
+        ":portal_fake_store",
+        ":portal_page",
+        ":portal_settings",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
 # Host-safe.
 cc_library(
     name = "portal_page",
