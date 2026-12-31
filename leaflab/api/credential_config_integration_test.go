@@ -182,3 +182,51 @@ func TestCredentialConfig_EnrolmentCodeStatus(t *testing.T) {
 	assert.Equal(t, "dev-enrolled", got.DeviceId)
 	assert.Equal(t, pb.ReportingState_REPORTING_STATE_NEVER_REPORTED, got.ReportingState)
 }
+
+// An owner's write token pushes the board's config, and the owner's read
+// token lists the board it pushed to.
+func TestCredentialConfig_OwnerTokenPushAndListBoards(t *testing.T) {
+	b := newOwnerPushBoard(t)
+	ctx := context.Background()
+	store, err := apitoken.NewStore(ctx, b.pool)
+	require.NoError(t, err)
+	write, _, err := store.MintTokensPage(ctx, "owner-push-sub", "write", true)
+	require.NoError(t, err)
+	read, _, err := store.MintTokensPage(ctx, "owner-push-sub", "read", false)
+	require.NoError(t, err)
+
+	pushed, err := credentialConfigCall(t, store, write, "PushDeviceConfig", func(ctx context.Context) (*pb.PushDeviceConfigResponse, error) {
+		return b.srv.PushDeviceConfig(ctx, &pb.PushDeviceConfigRequest{DeviceId: ownerPushDevice,
+			Sensors: []*configpb.SensorConfig{{I2CAddress: 0x23, Name: "canopy"}}})
+	})
+	require.NoError(t, err)
+	assert.NotZero(t, pushed.Version)
+
+	boards, err := credentialConfigCall(t, store, read, "ListBoards", func(ctx context.Context) (*pb.ListBoardsResponse, error) {
+		return b.srv.ListBoards(ctx, &pb.ListBoardsRequest{})
+	})
+	require.NoError(t, err)
+	require.Len(t, boards.Boards, 1)
+	assert.Equal(t, ownerPushDevice, boards.Boards[0].DeviceId)
+	assert.Equal(t, b.boardID, boards.Boards[0].BoardId)
+}
+
+// Under Tilt (GRPC_AUTH_MODE=none) every caller is the "dev-user" subject. The
+// emulator's boards arrive owned by dev-user, so that subject must list and
+// push to a board it owns.
+func TestCredentialConfig_DevUserOwnsEmulatorBoardAndPushes(t *testing.T) {
+	repo, pool := newTestRepository(t)
+	boardID := seedBoard(t, pool, "dev-emulator-board")
+	openBoardOwnerHistory(t, pool, boardID, seedLeafLabUser(t, pool, "dev-user"))
+	srv := NewLeafLabAPIServer(repo, boardRegionNopPublisher{}, slog.Default())
+	ctx := boardRegionCallerCtx("dev-user")
+
+	boards, err := srv.ListBoards(ctx, &pb.ListBoardsRequest{})
+	require.NoError(t, err)
+	require.Len(t, boards.Boards, 1)
+	assert.Equal(t, "dev-emulator-board", boards.Boards[0].DeviceId)
+
+	_, err = srv.PushDeviceConfig(ctx, &pb.PushDeviceConfigRequest{DeviceId: "dev-emulator-board",
+		Sensors: []*configpb.SensorConfig{{I2CAddress: 0x23, Name: "canopy"}}})
+	require.NoError(t, err)
+}
