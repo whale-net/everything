@@ -308,7 +308,10 @@ renderShell(w, r, "Claimed tasks", opsClaimedPath, pages.ClaimedPage(data))
 ```
 
 The page composes the *same* fragment, so the two modes cannot drift
-apart.
+apart. Milestone and milepebble detail use the bare URL for Overview
+and `?tab=delivery` for Delivery. Both links work without scripting;
+htmx swaps the detail region and pushes the selected URL. The Delivery
+view's parent and status-history return links keep that view selected.
 
 `HX-Redirect` is the one legitimate redirect on an htmx path, and only
 for a **navigation to a different page** (cancel-confirm, open-session
