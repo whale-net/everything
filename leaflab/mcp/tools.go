@@ -170,12 +170,23 @@ type ReadingSeriesOutput struct {
 	Series               []SeriesItem `json:"series"`
 }
 
+// ownershipScopeNote is appended to tool descriptions whose results cover only
+// what the caller owns, so agents know the history window applies.
+const ownershipScopeNote = "Covers only what you currently own; history may start at the start of your ownership."
+
+// ownershipScopedToolNames are the tools whose descriptions must carry ownershipScopeNote.
+var ownershipScopedToolNames = []string{
+	"find_locations", "find_sensors", "reading_summary", "reading_series",
+	"list_boards", "get_board", "list_sensor_changes", "get_sensor_change",
+	"get_sensor_wiring_history", "get_enrolment_code_status",
+}
+
 func registerTools(srv *mcp.Server, client LeafLabMCPClient) {
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "find_locations",
-		Description: "Find locations (regions) with their id, full_path, owner display name, and current sensor counts.",
+		Description: "Find locations (regions) with their id, full_path, owner display name, and current sensor counts. " + ownershipScopeNote,
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in FindLocationsInput) (*mcp.CallToolResult, FindLocationsOutput, error) {
 		out, err := handleFindLocations(ctx, client, in)
@@ -184,7 +195,7 @@ func registerTools(srv *mcp.Server, client LeafLabMCPClient) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "find_sensors",
-		Description: "Find sensors by current location (including descendants), board, sensor type, or name query. Includes inactive and retired sensors; see state.",
+		Description: "Find sensors by current location (including descendants), board, sensor type, or name query. Includes inactive and retired sensors; see state. " + ownershipScopeNote,
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in FindSensorsInput) (*mcp.CallToolResult, FindSensorsOutput, error) {
 		out, err := handleFindSensors(ctx, client, in)
@@ -193,7 +204,7 @@ func registerTools(srv *mcp.Server, client LeafLabMCPClient) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "reading_summary",
-		Description: "Summarize readings over a period or RFC3339 range with highest, lowest, average, unit, extremum timestamp/sensor, and coverage statements.",
+		Description: "Summarize readings over a period or RFC3339 range with highest, lowest, average, unit, extremum timestamp/sensor, and coverage statements. " + ownershipScopeNote,
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ReadingSummaryInput) (*mcp.CallToolResult, ReadingSummaryOutput, error) {
 		out, err := handleReadingSummary(ctx, client, in)
@@ -202,7 +213,7 @@ func registerTools(srv *mcp.Server, client LeafLabMCPClient) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "reading_series",
-		Description: "Fetch a downsampled or raw reading series covering the full requested range (default max_points=200, max=1000).",
+		Description: "Fetch a downsampled or raw reading series covering the full requested range (default max_points=200, max=1000). " + ownershipScopeNote,
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ReadingSeriesInput) (*mcp.CallToolResult, ReadingSeriesOutput, error) {
 		out, err := handleReadingSeries(ctx, client, in)
