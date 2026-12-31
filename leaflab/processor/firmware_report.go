@@ -88,20 +88,25 @@ func (h *MessageHandler) handleFirmwareReport(ctx context.Context, deviceID stri
 		}
 	}
 
-	return h.resendConfigIfDiverged(ctx, deviceID, boardID, rep.ConfigHash)
+	paired := h.takePairedSend(boardID, connectReport)
+	version, err := h.resendConfigIfDiverged(ctx, deviceID, boardID, rep.ConfigHash, paired)
+	h.noteConnectSend(boardID, connectReport, version)
+	return err
 }
 
 // resendConfigIfDiverged sends what LeafLab wants of the board when a change is
 // still unsent or the board's applied config differs from the newest one. A new
-// version is created only when the wanted sensors differ from that config's.
-func (h *MessageHandler) resendConfigIfDiverged(ctx context.Context, deviceID string, boardID int64, reportedHash []byte) error {
+// version is created only when the wanted sensors differ from that config's, and
+// version paired, just sent for the same connect, is not sent twice. It returns
+// the version sent, or 0.
+func (h *MessageHandler) resendConfigIfDiverged(ctx context.Context, deviceID string, boardID int64, reportedHash []byte, paired uint64) (uint64, error) {
 	latest, err := h.repo.GetLatestSentConfig(ctx, boardID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	changes, err := h.repo.ListOpenChanges(ctx, boardID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	unsent := false
 	for _, c := range changes {
@@ -109,35 +114,39 @@ func (h *MessageHandler) resendConfigIfDiverged(ctx context.Context, deviceID st
 	}
 	held := latest != nil && bytes.Equal(configcompose.ConfigHash(latest.Config), reportedHash)
 	if (latest == nil && len(changes) == 0) || (held && !unsent) {
-		return nil
+		return 0, nil
 	}
 
 	input, err := h.composeInput(ctx, deviceID, boardID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	sensors := configcompose.Compose(input)
 	if latest == nil {
 		if len(sensors) == 0 {
-			return nil
+			return 0, nil
 		}
 	} else if configcompose.SameSensors(sensors, latest.Config.Sensors) {
 		if err := h.repo.MarkChangesReflected(ctx, boardID, int64(latest.Config.Version), latest.Accepted); err != nil {
-			return err
+			return 0, err
 		}
 		if latest.Accepted && len(changes) > 0 {
 			h.publishBoardEvent(ctx, boardID, sensorchange.EventChangeStatus)
 		}
-		if held {
-			return nil
+		if held || latest.Config.Version == paired {
+			return 0, nil
 		}
 		if err := h.publishConfig(ctx, deviceID, latest.Config); err != nil {
-			return err
+			return 0, err
 		}
 		h.logger.Info("re-sent config",
 			"device_id", deviceID, "version", latest.Config.Version, "board_had_config", len(reportedHash) > 0)
-		return nil
+		return latest.Config.Version, nil
 	}
 	// No sensor is being corrected, so no convergence counter applies.
-	return h.publishCorrectiveConfig(ctx, deviceID, boardID, 0, &configpb.DeviceConfig{DeviceId: deviceID, Sensors: sensors})
+	cfg := &configpb.DeviceConfig{DeviceId: deviceID, Sensors: sensors}
+	if err := h.publishCorrectiveConfig(ctx, deviceID, boardID, 0, cfg); err != nil {
+		return 0, err
+	}
+	return cfg.Version, nil
 }

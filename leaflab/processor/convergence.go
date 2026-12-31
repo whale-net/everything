@@ -27,6 +27,9 @@ const maxCorrectivePushAttempts = 3
 // sensor list comes from leaflab/configcompose.Compose, the same composer
 // leaflab/api's PushDeviceConfig uses.
 //
+// paired is the version just sent for the same connect's firmware report, or 0.
+// It returns the version sent, or 0.
+//
 // Both of NFR4's storm guards are enforced here, in order, before any
 // composition/publish work happens:
 //
@@ -42,10 +45,10 @@ const maxCorrectivePushAttempts = 3
 //     unconverged prior attempt log WARNING instead (the system retried to
 //     keep going). Both counters live in Postgres (GetCorrectivePushState),
 //     never in-memory -- see #1772 §6 / NFR4 "Counter persistence".
-func (h *MessageHandler) converge(ctx context.Context, deviceID string, boardID, sensorID int64) error {
+func (h *MessageHandler) converge(ctx context.Context, deviceID string, boardID, sensorID int64, paired uint64) (uint64, error) {
 	attempts, outstandingVersion, err := h.repo.GetCorrectivePushState(ctx, sensorID)
 	if err != nil {
-		return fmt.Errorf("get corrective push state for sensor %d: %w", sensorID, err)
+		return 0, fmt.Errorf("get corrective push state for sensor %d: %w", sensorID, err)
 	}
 
 	if outstandingVersion != nil {
@@ -54,22 +57,18 @@ func (h *MessageHandler) converge(ctx context.Context, deviceID string, boardID,
 		// (and, if still drifted, the sequential guard below) on its own.
 		h.logger.Info("corrective push already outstanding for sensor, not issuing another",
 			"device_id", deviceID, "sensor_id", sensorID, "outstanding_version", *outstandingVersion)
-		return nil
+		return 0, nil
 	}
 
 	if attempts >= maxCorrectivePushAttempts {
 		h.logger.Error("giving up on corrective push convergence: device is not persisting the correction",
 			"device_id", deviceID, "sensor_id", sensorID, "attempts", attempts)
-		return nil
-	}
-	if attempts > 0 {
-		h.logger.Warn("prior corrective push did not converge, retrying",
-			"device_id", deviceID, "sensor_id", sensorID, "attempts", attempts)
+		return 0, nil
 	}
 
 	input, err := h.composeInput(ctx, deviceID, boardID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	cfgProto := &configpb.DeviceConfig{DeviceId: deviceID, Sensors: configcompose.Compose(input)}
 
@@ -77,14 +76,22 @@ func (h *MessageHandler) converge(ctx context.Context, deviceID string, boardID,
 	// way with the same content needs no second version.
 	latest, err := h.repo.GetLatestSentConfig(ctx, boardID)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if latest != nil && !latest.Acked && configcompose.SameSensors(cfgProto.Sensors, latest.Config.Sensors) {
+	if latest != nil && (!latest.Acked || latest.Config.Version == paired) &&
+		configcompose.SameSensors(cfgProto.Sensors, latest.Config.Sensors) {
 		h.logger.Info("corrective config already in flight",
 			"device_id", deviceID, "sensor_id", sensorID, "version", latest.Config.Version)
-		return nil
+		return 0, nil
 	}
-	return h.publishCorrectiveConfig(ctx, deviceID, boardID, sensorID, cfgProto)
+	if attempts > 0 {
+		h.logger.Warn("prior corrective push did not converge, retrying",
+			"device_id", deviceID, "sensor_id", sensorID, "attempts", attempts)
+	}
+	if err := h.publishCorrectiveConfig(ctx, deviceID, boardID, sensorID, cfgProto); err != nil {
+		return 0, err
+	}
+	return cfgProto.Version, nil
 }
 
 // composeInput loads what every automatic send composes from.
