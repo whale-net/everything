@@ -221,7 +221,7 @@ func TestQueryReadings_HistoricalUnitAndTypeChanges(t *testing.T) {
 	insertQueryReading(t, ctx, pool, respellID, from.Add(5*time.Minute), 18.0, true)
 	insertQueryReading(t, ctx, pool, respellID, mid.Add(5*time.Minute), 22.0, true)
 
-	resp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	resp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter: &pb.ReadingFilter{SensorIds: []int64{unitSensorID, typeSensorID, respellID}},
 		From:   timestamppb.New(from),
 		To:     timestamppb.New(to),
@@ -268,7 +268,7 @@ func TestQueryReadings_HistoricalUnitAndTypeChanges(t *testing.T) {
 	assert.Equal(t, 22.0, resp.Series[4].Points[1].Average)
 
 	// Bucketed mode across the respelling boundary still produces one merged bucket.
-	bresp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	bresp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter:      &pb.ReadingFilter{SensorIds: []int64{respellID}},
 		From:        timestamppb.New(from),
 		To:          timestamppb.New(to),
@@ -321,7 +321,7 @@ func TestQueryReadings_SensorMovedMidRange(t *testing.T) {
 	insertQueryReadingInRegion(t, ctx, pool, sID, &rB, mid.Add(10*time.Minute), 25.0, true)
 	insertQueryReadingInRegion(t, ctx, pool, sID, &rB, mid.Add(15*time.Minute), 999.0, false)
 
-	respA, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	respA, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter: &pb.ReadingFilter{RegionIds: []int64{rA}},
 		From:   timestamppb.New(from),
 		To:     timestamppb.New(to),
@@ -334,7 +334,7 @@ func TestQueryReadings_SensorMovedMidRange(t *testing.T) {
 	require.Len(t, respA.Series[0].Points, 1)
 	assert.Equal(t, 10.0, respA.Series[0].Points[0].Average)
 
-	respB, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	respB, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter: &pb.ReadingFilter{RegionIds: []int64{rB}},
 		From:   timestamppb.New(from),
 		To:     timestamppb.New(to),
@@ -348,7 +348,7 @@ func TestQueryReadings_SensorMovedMidRange(t *testing.T) {
 	assert.Equal(t, 25.0, respB.Series[0].Points[1].Average)
 
 	// Bucketed query on region A must exclude region B readings.
-	bRespA, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	bRespA, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter:      &pb.ReadingFilter{RegionIds: []int64{rA}},
 		From:        timestamppb.New(from),
 		To:          timestamppb.New(to),
@@ -388,7 +388,7 @@ func TestQueryReadings_ReparentedLocationAndBoardRegionIgnored(t *testing.T) {
 	insertQueryReadingInRegion(t, ctx, pool, sID, &child, mid.Add(10*time.Minute), 30.0, true)
 
 	// Old parent sees only the reading before re-parenting.
-	oldResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	oldResp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter: &pb.ReadingFilter{RegionIds: []int64{parentOld}},
 		From:   timestamppb.New(from),
 		To:     timestamppb.New(to),
@@ -400,7 +400,7 @@ func TestQueryReadings_ReparentedLocationAndBoardRegionIgnored(t *testing.T) {
 	assert.Equal(t, 15.0, oldResp.Series[0].Points[0].Average)
 
 	// New parent sees only the reading after re-parenting.
-	newResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	newResp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter: &pb.ReadingFilter{RegionIds: []int64{parentNew}},
 		From:   timestamppb.New(from),
 		To:     timestamppb.New(to),
@@ -412,7 +412,7 @@ func TestQueryReadings_ReparentedLocationAndBoardRegionIgnored(t *testing.T) {
 	assert.Equal(t, 30.0, newResp.Series[0].Points[0].Average)
 
 	// Board's recorded region selects nothing.
-	boardRegionResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	boardRegionResp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter: &pb.ReadingFilter{RegionIds: []int64{boardOnlyRegion}},
 		From:   timestamppb.New(from),
 		To:     timestamppb.New(to),
@@ -460,7 +460,7 @@ func TestQueryReadings_AndAcrossFilterKindsAndHistoricalType(t *testing.T) {
 	insertQueryReadingInRegion(t, ctx, pool, b1s3, &r2, from.Add(5*time.Minute), 19.0, true)
 
 	// Filter: region r1 AND board b1 AND type temperature -> only b1s1's [from, mid) reading.
-	resp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	resp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter: &pb.ReadingFilter{
 			RegionIds:   []int64{r1},
 			BoardIds:    []int64{b1},
@@ -478,7 +478,7 @@ func TestQueryReadings_AndAcrossFilterKindsAndHistoricalType(t *testing.T) {
 	assert.Equal(t, 21.0, resp.Series[0].Points[0].Average)
 
 	// OR within region_ids=[r1, r2] AND board_ids=[b1] AND sensor_types=[temperature] -> b1s1 + b1s3.
-	orResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	orResp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter: &pb.ReadingFilter{
 			RegionIds:   []int64{r1, r2},
 			BoardIds:    []int64{b1},
@@ -520,7 +520,7 @@ func TestQueryReadings_NestedThreeDeepAndPlacementInferred(t *testing.T) {
 	// Reading only in the exact half (after mid): placement_inferred must be FALSE.
 	insertQueryReadingInRegion(t, ctx, pool, sID, &child, mid.Add(10*time.Minute), 24.0, true)
 
-	exactResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	exactResp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter: &pb.ReadingFilter{RegionIds: []int64{gp}},
 		From:   timestamppb.New(from),
 		To:     timestamppb.New(to),
@@ -534,7 +534,7 @@ func TestQueryReadings_NestedThreeDeepAndPlacementInferred(t *testing.T) {
 	// Add a reading in the inferred half (before mid): gp now relies on the inferred row.
 	insertQueryReadingInRegion(t, ctx, pool, sID, &child, from.Add(10*time.Minute), 18.0, true)
 
-	inferredResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	inferredResp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter: &pb.ReadingFilter{RegionIds: []int64{gp}},
 		From:   timestamppb.New(from),
 		To:     timestamppb.New(to),
@@ -545,7 +545,7 @@ func TestQueryReadings_NestedThreeDeepAndPlacementInferred(t *testing.T) {
 	require.Len(t, inferredResp.Series[0].Points, 2)
 
 	// Querying parent directly does NOT traverse the inferred parent->gp link -> FALSE.
-	parentResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	parentResp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter: &pb.ReadingFilter{RegionIds: []int64{parent}},
 		From:   timestamppb.New(from),
 		To:     timestamppb.New(to),
@@ -556,7 +556,7 @@ func TestQueryReadings_NestedThreeDeepAndPlacementInferred(t *testing.T) {
 	require.Len(t, parentResp.Series[0].Points, 2)
 
 	// Querying both gp and child provides an exact anchor for child -> FALSE.
-	bothResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	bothResp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter: &pb.ReadingFilter{RegionIds: []int64{gp, child}},
 		From:   timestamppb.New(from),
 		To:     timestamppb.New(to),
@@ -592,7 +592,7 @@ func TestQueryReadings_GroupingAverageAndExtremes(t *testing.T) {
 	b2Time := from.Add(2*time.Hour + 10*time.Minute)
 	insertQueryReading(t, ctx, pool, s1, b2Time, 30.0, true)
 
-	resp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	resp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter:      &pb.ReadingFilter{SensorIds: []int64{s1, s2}},
 		From:        timestamppb.New(from),
 		To:          timestamppb.New(to),
@@ -654,7 +654,7 @@ func TestQueryReadings_GroupingAverage_IncompatibleAndUnknownUnitsKeptApart(t *t
 	insertQueryReading(t, ctx, pool, sU1, from.Add(5*time.Minute), 1.0, true)
 	insertQueryReading(t, ctx, pool, sU2, from.Add(5*time.Minute), 2.0, true)
 
-	resp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	resp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter:   &pb.ReadingFilter{SensorIds: []int64{sC, sF, sU1, sU2}},
 		From:     timestamppb.New(from),
 		To:       timestamppb.New(to),
@@ -693,7 +693,7 @@ func TestQueryReadings_WholePeriod_SkewedFixtureAndEmpty(t *testing.T) {
 
 	// Whole-period average of readings = (100 + 9*10) / 10 = 19.0
 	// (Mean of 1h buckets would be (100 + 10) / 2 = 55.0.)
-	resp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	resp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter:      &pb.ReadingFilter{SensorIds: []int64{sID}},
 		From:        timestamppb.New(from),
 		To:          timestamppb.New(to),
@@ -718,7 +718,7 @@ func TestQueryReadings_WholePeriod_SkewedFixtureAndEmpty(t *testing.T) {
 	assert.Equal(t, uint32(10), pt.Count)
 
 	// Empty sensor with whole_period returns no points, never a zero.
-	emptyResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	emptyResp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter:      &pb.ReadingFilter{SensorIds: []int64{emptyID}},
 		From:        timestamppb.New(from),
 		To:          timestamppb.New(to),
@@ -729,7 +729,7 @@ func TestQueryReadings_WholePeriod_SkewedFixtureAndEmpty(t *testing.T) {
 	assert.Empty(t, emptyResp.Series[0].Points)
 
 	// Empty sensor with GROUPING_AVERAGE returns no series, never a zero.
-	emptyAvgResp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	emptyAvgResp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter:      &pb.ReadingFilter{SensorIds: []int64{emptyID}},
 		From:        timestamppb.New(from),
 		To:          timestamppb.New(to),
@@ -771,7 +771,7 @@ func TestQueryReadings_SeriesIdentityAndReadingLocations(t *testing.T) {
 	insertQueryReadingInRegion(t, ctx, pool, sUnplaced, nil, from.Add(15*time.Minute), 19.0, true)
 
 	// Query filtered to rA only: moved sensor must retain rA's path (not current rB).
-	respA, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	respA, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter: &pb.ReadingFilter{RegionIds: []int64{rA}},
 		From:   timestamppb.New(from),
 		To:     timestamppb.New(to),
@@ -783,7 +783,7 @@ func TestQueryReadings_SeriesIdentityAndReadingLocations(t *testing.T) {
 	assert.Equal(t, []string{"loc-root / loc-A"}, respA.Series[0].LocationPaths)
 
 	// Unfiltered query over full range: moved sensor lists both distinct paths sorted; unplaced is empty.
-	respAll, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	respAll, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter: &pb.ReadingFilter{SensorIds: []int64{sMoved, sUnplaced}},
 		From:   timestamppb.New(from),
 		To:     timestamppb.New(to),
@@ -816,7 +816,7 @@ func TestQueryReadings_SeriesPaging_IntegrationOverMaxSeries(t *testing.T) {
 	}
 
 	// Unpaged request > maxSeries must still fail.
-	_, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+	_, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 		Filter: &pb.ReadingFilter{BoardIds: []int64{bID}},
 		From:   timestamppb.New(from),
 		To:     timestamppb.New(to),
@@ -828,7 +828,7 @@ func TestQueryReadings_SeriesPaging_IntegrationOverMaxSeries(t *testing.T) {
 	seen := make(map[int64]bool, total)
 	token := ""
 	for {
-		resp, err := srv.QueryReadings(ctx, &pb.QueryReadingsRequest{
+		resp, err := srv.QueryReadings(ownedFixturesCtx(t, pool), &pb.QueryReadingsRequest{
 			Filter:    &pb.ReadingFilter{BoardIds: []int64{bID}},
 			From:      timestamppb.New(from),
 			To:        timestamppb.New(to),

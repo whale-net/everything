@@ -117,6 +117,7 @@ go_test(
         "membership_test.go",
         "periods_test.go",
         "query_buckets_test.go",
+        "query_owner_test.go",
         "query_test.go",
         "secrets_test.go",
         "server_enrolment_test.go",
@@ -394,6 +395,7 @@ go_test(
     timeout = "long",
     srcs = [
         "query_helpers_integration_test.go",
+        "query_owner_integration_test.go",
         "query_repository_integration_test.go",
         "testdb_integration_test.go",
     ],
