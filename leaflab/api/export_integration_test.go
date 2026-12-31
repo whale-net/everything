@@ -76,6 +76,12 @@ func TestExportReadings_Integration(t *testing.T) {
 		RETURNING board_id
 	`).Scan(&boardID))
 
+	_, err = pool.Exec(ctx, `
+		INSERT INTO board_owner_history (board_id, leaflab_user_id, full_history)
+		VALUES ($1, $2, TRUE)
+	`, boardID, userID)
+	require.NoError(t, err, "own export board")
+
 	var typeID int64
 	require.NoError(t, pool.QueryRow(ctx, `
 		INSERT INTO sensor_type (name, default_unit)

@@ -449,6 +449,11 @@ func TestExportReadings_LoadConcurrencyAndMemory(t *testing.T) {
 		VALUES ('exp-perf-board-1', 'Perf Bench')
 		RETURNING board_id
 	`).Scan(&boardID))
+	_, err = pool.Exec(ctx, `
+		INSERT INTO board_owner_history (board_id, leaflab_user_id, full_history)
+		VALUES ($1, $2, TRUE)
+	`, boardID, userID)
+	require.NoError(t, err, "own perf board")
 
 	var typeID int64
 	require.NoError(t, pool.QueryRow(ctx, `

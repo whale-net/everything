@@ -905,6 +905,30 @@ type e2eLeafLabGRPCServer struct {
 	calls       int
 	lastAuthHdr string
 	failMid     bool
+	// sensorOwner, when set, models the API's ownership rule: a token minted by
+	// scopedExportExchanger reads only its owner's sensors, and any other named
+	// sensor is NotFound.
+	sensorOwner map[int64]string
+}
+
+// scopedExportExchanger hands each subject a token that names it, so the backend
+// can apply that subject's ownership.
+type scopedExportExchanger struct{}
+
+const scopedExportTokenPrefix = "scoped-token:"
+
+func (scopedExportExchanger) Exchange(_ context.Context, subject string) (string, *grpcauth.Claims, error) {
+	return scopedExportTokenPrefix + subject, &grpcauth.Claims{Subject: subject}, nil
+}
+
+// scopedExportSubject returns the subject named by an Authorization header
+// minted by scopedExportExchanger, or "" when there is none.
+func scopedExportSubject(header string) string {
+	i := strings.Index(header, scopedExportTokenPrefix)
+	if i < 0 {
+		return ""
+	}
+	return strings.TrimSpace(header[i+len(scopedExportTokenPrefix):])
 }
 
 func (s *e2eLeafLabGRPCServer) ExportReadings(req *leaflabapipb.ExportReadingsRequest, stream leaflabapipb.LeafLabAPI_ExportReadingsServer) error {
@@ -916,6 +940,23 @@ func (s *e2eLeafLabGRPCServer) ExportReadings(req *leaflabapipb.ExportReadingsRe
 		if vals := md.Get("authorization"); len(vals) > 0 {
 			s.lastAuthHdr = vals[0]
 		}
+	}
+	if s.sensorOwner != nil {
+		subject := scopedExportSubject(s.lastAuthHdr)
+		requested := req.GetFilter().GetSensorIds()
+		for _, id := range requested {
+			if subject == "" || s.sensorOwner[id] != subject {
+				s.mu.Unlock()
+				return status.Errorf(codes.NotFound, "sensor %d not found", id)
+			}
+		}
+		owned := rows[:0:0]
+		for _, row := range rows {
+			if s.sensorOwner[row.sensorID] == subject {
+				owned = append(owned, row)
+			}
+		}
+		rows = owned
 	}
 	s.mu.Unlock()
 
@@ -1010,6 +1051,13 @@ type exportE2EEnv struct {
 
 func newExportE2EEnv(t *testing.T) *exportE2EEnv {
 	t.Helper()
+	return newExportE2EEnvWith(t, &fakeExportExchanger{token: "eyJhbGciOiJSUzI1NiJ9.e2e-grant-payload.sig"})
+}
+
+// newExportE2EEnvWith builds the HTTPS export stack with the given grant exchanger.
+// env.exchanger is set only when it is the default fake.
+func newExportE2EEnvWith(t *testing.T, exchanger exportTokenExchanger) *exportE2EEnv {
+	t.Helper()
 
 	base := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
 	rows := []e2eExportRow{
@@ -1079,7 +1127,6 @@ func newExportE2EEnv(t *testing.T) *exportE2EEnv {
 	}
 
 	store := newMemNamedCredStore()
-	exchanger := &fakeExportExchanger{token: "eyJhbGciOiJSUzI1NiJ9.e2e-grant-payload.sig"}
 	app := &App{
 		config:          &Config{AuthMode: "none"},
 		auth:            authn,
@@ -1094,13 +1141,14 @@ func newExportE2EEnv(t *testing.T) *exportE2EEnv {
 	tlsSrv := httptest.NewTLSServer(mux)
 	t.Cleanup(tlsSrv.Close)
 
+	fake, _ := exchanger.(*fakeExportExchanger)
 	return &exportE2EEnv{
 		tlsSrv:    tlsSrv,
 		client:    tlsSrv.Client(),
 		store:     store,
 		audit:     audit,
 		backend:   backend,
-		exchanger: exchanger,
+		exchanger: fake,
 		rows:      rows,
 	}
 }
@@ -1337,5 +1385,105 @@ func TestExportHTTPS_EndToEnd(t *testing.T) {
 	}
 	if readErr == nil {
 		t.Fatalf("expected aborted HTTPS body read error on mid-stream failure, got clean EOF")
+	}
+}
+
+// TestExportHTTPS_NotebookSeesOnlyOwnRows checks the notebook-credential route
+// through /api/v1/export: each notebook sees only its owner's rows, another
+// owner's sensor id is a 404, and an agent sign-in credential is still refused.
+func TestExportHTTPS_NotebookSeesOnlyOwnRows(t *testing.T) {
+	env := newExportE2EEnvWith(t, scopedExportExchanger{})
+	env.backend.sensorOwner = map[int64]string{1: "alice-sub", 2: "bob-sub"}
+	bobRow := env.rows[0]
+	bobRow.sensorID = 2
+	bobRow.sensorName = "Bob Temp"
+	bobRow.boardID = 20
+	bobRow.boardName = "bob-board"
+	bobRow.locationPath = ""
+	bobRow.ownerDisplayName = ""
+	env.backend.rows = append(env.backend.rows, bobRow)
+
+	ctx := context.Background()
+	aliceToken, _, err := env.store.MintNamed(ctx, "alice-sub", "alice-nb")
+	if err != nil {
+		t.Fatalf("MintNamed alice: %v", err)
+	}
+	bobToken, _, err := env.store.MintNamed(ctx, "bob-sub", "bob-nb")
+	if err != nil {
+		t.Fatalf("MintNamed bob: %v", err)
+	}
+
+	exportFor := func(sensorIDs ...string) string {
+		q := url.Values{
+			"format":    {"csv"},
+			"sensor_id": sensorIDs,
+			"from":      {"2026-12-29T09:00:00Z"},
+			"to":        {"2026-12-29T11:00:00Z"},
+		}
+		return env.tlsSrv.URL + "/api/v1/export?" + q.Encode()
+	}
+	readCSV := func(t *testing.T, resp *http.Response) [][]string {
+		t.Helper()
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%q", resp.StatusCode, string(body))
+		}
+		records, err := csv.NewReader(bytes.NewReader(body)).ReadAll()
+		if err != nil {
+			t.Fatalf("parse CSV: %v", err)
+		}
+		return records
+	}
+	assertNotFound := func(t *testing.T, resp *http.Response) {
+		t.Helper()
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404; body=%q", resp.StatusCode, string(body))
+		}
+		if strings.Contains(string(body), "recorded_at") {
+			t.Fatalf("404 response carried data: %q", string(body))
+		}
+	}
+
+	// Alice's own sensor: header plus her two rows, none of Bob's.
+	records := readCSV(t, env.doExport(t, exportFor("1"), aliceToken))
+	if len(records) != 3 {
+		t.Fatalf("alice rows = %d, want header + 2", len(records)-1)
+	}
+	for _, rec := range records[1:] {
+		if rec[4] != "1" {
+			t.Fatalf("alice received sensor %s, want only sensor 1", rec[4])
+		}
+	}
+
+	// Alice naming Bob's sensor, alone or with her own, is a 404.
+	assertNotFound(t, env.doExport(t, exportFor("2"), aliceToken))
+	assertNotFound(t, env.doExport(t, exportFor("1", "2"), aliceToken))
+
+	// Bob sees only his sensor and is refused Alice's.
+	bobRecords := readCSV(t, env.doExport(t, exportFor("2"), bobToken))
+	if len(bobRecords) != 2 {
+		t.Fatalf("bob rows = %d, want header + 1", len(bobRecords)-1)
+	}
+	assertNotFound(t, env.doExport(t, exportFor("1"), bobToken))
+
+	// An agent sign-in credential is refused before the backend runs.
+	agentToken, _, err := env.store.Mint(ctx, "alice-sub")
+	if err != nil {
+		t.Fatalf("Mint agent: %v", err)
+	}
+	calls := env.backend.callCount()
+	agentResp := env.doExport(t, exportFor("1"), agentToken)
+	_ = agentResp.Body.Close()
+	if agentResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("agent status = %d, want 403", agentResp.StatusCode)
+	}
+	if env.backend.callCount() != calls {
+		t.Fatalf("backend called for an agent credential")
 	}
 }
