@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/leaflab/browserflash"
 	"github.com/whale-net/everything/leaflab/ui/pages"
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -41,7 +43,18 @@ func (app *App) handleBrowserFlashPage(w http.ResponseWriter, r *http.Request) {
 	setBrowserFlashHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 
-	data := pages.BrowserFlashPageData{Title: "Flash a board · LeafLab"}
+	remedies := browserflash.PortRemedies()
+	data := pages.BrowserFlashPageData{
+		Title:          "Flash a board · LeafLab",
+		SupportMessage: browserflash.BrowserSupport(false).Message,
+		Remedies:       make([]pages.BrowserFlashRemedy, 0, len(remedies)),
+	}
+	for _, remedy := range remedies {
+		data.Remedies = append(data.Remedies, pages.BrowserFlashRemedy{
+			Title: remedy.Title,
+			Text:  remedy.Text,
+		})
+	}
 	if user := htmxauth.GetUser(r.Context()); user != nil {
 		data.Username = user.PreferredUsername
 		if data.Username == "" {
@@ -60,11 +73,11 @@ type browserFlashAsset struct {
 }
 
 var browserFlashAssets = map[string]browserFlashAsset{
-	"wasm_exec.js":          {contentType: "text/javascript; charset=utf-8", data: browserFlashWasmExecJS},
-	"esptool-js.bundle.js":  {contentType: "text/javascript; charset=utf-8", data: browserFlashEsptoolJS},
-	"browser_flash.js":      {contentType: "text/javascript; charset=utf-8", data: browserFlashAdapterJS},
-	"daisyui.css":           {contentType: "text/css; charset=utf-8", data: browserFlashDaisyUICSS},
-	"browserflash.wasm":     {contentType: "application/wasm", data: browserFlashWasm},
+	"wasm_exec.js":         {contentType: "text/javascript; charset=utf-8", data: browserFlashWasmExecJS},
+	"esptool-js.bundle.js": {contentType: "text/javascript; charset=utf-8", data: browserFlashEsptoolJS},
+	"browser_flash.js":     {contentType: "text/javascript; charset=utf-8", data: browserFlashAdapterJS},
+	"daisyui.css":          {contentType: "text/css; charset=utf-8", data: browserFlashDaisyUICSS},
+	"browserflash.wasm":    {contentType: "application/wasm", data: browserFlashWasm},
 }
 
 // handleBrowserFlashAsset serves the page's own scripts and styles
@@ -111,7 +124,7 @@ func (app *App) handleBrowserFlashRelease(w http.ResponseWriter, r *http.Request
 		"build_number":   resp.GetBuildNumber(),
 		"release_id":     resp.GetReleaseId(),
 		"parts":          parts,
-		"refusal_reason": resp.GetRefusalReason().String(),
+		"refusal_reason": browserFlashRefusalReason(resp.GetRefusalReason()),
 	})
 }
 
@@ -154,10 +167,10 @@ func (app *App) handleBrowserFlashBoard(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeBrowserFlashJSON(w, map[string]any{
-		"known":                                    resp.GetKnown(),
-		"ownership":                                resp.GetOwnership().String(),
-		"display_name":                             resp.GetDisplayName(),
-		"has_current_owner_and_valid_credential":   resp.GetHasCurrentOwnerAndValidCredential(),
+		"known":                                  resp.GetKnown(),
+		"ownership":                              resp.GetOwnership().String(),
+		"display_name":                           resp.GetDisplayName(),
+		"has_current_owner_and_valid_credential": resp.GetHasCurrentOwnerAndValidCredential(),
 	})
 }
 
@@ -193,6 +206,17 @@ func (app *App) handleBrowserFlashCheckIn(w http.ResponseWriter, r *http.Request
 		body["reported_at"] = resp.GetReportedAt().AsTime().UTC().Format("2006-01-02T15:04:05Z")
 	}
 	writeBrowserFlashJSON(w, body)
+}
+
+func browserFlashRefusalReason(reason leaflabapipb.BrowserFlashReleaseRefusal) string {
+	switch reason {
+	case leaflabapipb.BrowserFlashReleaseRefusal_BROWSER_FLASH_RELEASE_REFUSAL_NO_COMPLETE_RELEASE:
+		return string(browserflash.RefusalNoCompleteRelease)
+	case leaflabapipb.BrowserFlashReleaseRefusal_BROWSER_FLASH_RELEASE_REFUSAL_INCOMPATIBLE_CHIP:
+		return string(browserflash.RefusalIncompatibleChip)
+	default:
+		return ""
+	}
 }
 
 func (app *App) writeBrowserFlashAPIError(w http.ResponseWriter, r *http.Request, err error) {

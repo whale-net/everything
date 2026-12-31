@@ -58,8 +58,10 @@ type WritePlan struct {
 	EraseAll bool
 }
 
+var requiredFlashPartNames = []string{"bootloader", "partitions", "otadata", "app"}
+
 func flashParts(flashSet FlashSet) (map[string]FlashPart, error) {
-	required := []string{"bootloader", "partitions", "otadata", "app"}
+	required := requiredFlashPartNames
 	parts := map[string]FlashPart{}
 	for _, p := range flashSet.Parts {
 		if p.Name == "identity" {

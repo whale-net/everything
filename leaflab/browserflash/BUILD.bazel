@@ -6,6 +6,7 @@ go_library(
         "device.go",
         "doc.go",
         "flasher.go",
+        "flow.go",
         "identity.go",
         "nvs.go",
         "plan.go",

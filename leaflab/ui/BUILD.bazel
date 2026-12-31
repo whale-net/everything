@@ -83,6 +83,7 @@ go_library(
         "//firmware/proto:firmwarepb",
         "//leaflab/api/proto:leaflabapipb",
         "//leaflab/apitoken",
+        "//leaflab/browserflash",
         "//leaflab/sensorchange",
         "//leaflab/ui/components",
         "//leaflab/ui/pages",
