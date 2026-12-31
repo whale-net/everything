@@ -1,0 +1,110 @@
+package pages
+
+// BrowserFlashRemedy is one thing to check when a board's serial port cannot
+// be selected or opened.
+type BrowserFlashRemedy struct {
+	Title string
+	Text  string
+}
+
+// BrowserFlashPageData is what the browser flash page renders server-side.
+// Every script it loads is served by LeafLab from /flash/assets — this page
+// deliberately does not use the shared CDN-loading layout.
+type BrowserFlashPageData struct {
+	Title          string
+	Username       string
+	SupportMessage string
+	Remedies       []BrowserFlashRemedy
+}
+
+// BrowserFlashPage is the standalone flash page document.
+templ BrowserFlashPage(data BrowserFlashPageData) {
+	<!DOCTYPE html>
+	<html lang="en" data-theme="light">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>{ data.Title }</title>
+			<link rel="stylesheet" href="/flash/assets/daisyui.css"/>
+		</head>
+		<body class="bg-base-200">
+			<main class="hero">
+				<div class="hero-content">
+					<section class="card bg-base-100 border border-base-300">
+						<div class="card-body">
+							<header class="navbar">
+								<div class="navbar-start">
+									<h1 class="card-title">Flash a board over USB</h1>
+								</div>
+								if data.Username != "" {
+									<div class="navbar-end">
+										<span class="badge badge-ghost">{ data.Username }</span>
+									</div>
+								}
+							</header>
+							<div id="browser-flash-checking">
+								<div class="alert alert-info">
+									<span>Checking browser support…</span>
+								</div>
+							</div>
+							<div id="browser-flash-unsupported" hidden>
+								<div class="alert alert-warning">
+									<div>
+										<h2>This browser cannot flash a board</h2>
+										<p>{ data.SupportMessage }</p>
+									</div>
+								</div>
+							</div>
+							<div id="browser-flash-connect-panel" hidden>
+								<p>Plug a board in over USB, then connect to read its chip type and flash size and check the newest release that can be installed. Nothing is written to the board here.</p>
+								<div class="card-actions">
+									<button id="browser-flash-connect" type="button" class="btn btn-primary">
+										<span id="browser-flash-connect-label">Connect board</span>
+									</button>
+								</div>
+							</div>
+							<div id="browser-flash-port-error" hidden>
+								<div class="alert alert-warning">
+									<div>
+										<h2>No board could be selected or opened</h2>
+										<p id="browser-flash-port-error-detail"></p>
+										<p>Check these:</p>
+										<ul>
+											for _, remedy := range data.Remedies {
+												<li><strong>{ remedy.Title }</strong>: { remedy.Text }</li>
+											}
+										</ul>
+									</div>
+								</div>
+							</div>
+							<div id="browser-flash-release" hidden>
+								<div id="browser-flash-release-alert" class="alert alert-info">
+									<div>
+										<p>
+											<span id="browser-flash-build"></span>
+											<span id="browser-flash-badge" class="badge badge-info"></span>
+										</p>
+										<p id="browser-flash-message"></p>
+										<p id="browser-flash-device"></p>
+									</div>
+								</div>
+							</div>
+							<div id="browser-flash-error" hidden>
+								<div class="alert alert-error">
+									<p id="browser-flash-error-message"></p>
+								</div>
+							</div>
+							<noscript>
+								<div class="alert alert-warning">
+									<span>This page needs JavaScript to check browser support and connect to the board.</span>
+								</div>
+							</noscript>
+						</div>
+					</section>
+				</div>
+			</main>
+			<script src="/flash/assets/wasm_exec.js"></script>
+			<script type="module" src="/flash/assets/browser_flash.js"></script>
+		</body>
+	</html>
+}

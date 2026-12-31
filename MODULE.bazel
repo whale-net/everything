@@ -178,6 +178,39 @@ http_file(
     ],
 )
 
+# Browser flash page assets — served from LeafLab itself, never a public CDN
+# (secrets between browser and board stay on LeafLab's origin).
+# renovate: datasource=npm depName=esptool-js
+ESPTOOL_JS_VERSION = "0.5.4"
+
+http_file(
+    name = "leaflab_browserflash_esptool_js",
+    downloaded_file_path = "esptool-js.bundle.js",
+    sha256 = "2a896d5e520ea9b6ea9900223c2460df797c3b2287f441daa4e50168a50b17e6",
+    urls = ["https://cdn.jsdelivr.net/npm/esptool-js@{v}/bundle.js".format(v = ESPTOOL_JS_VERSION)],
+)
+
+# Must track GO_SDK_VERSION below so wasm_exec.js matches the compiled wasm.
+# renovate: datasource=golang-version depName=go
+LEAFLAB_BROWSERFLASH_GO_VERSION = "1.27.5"
+
+http_file(
+    name = "leaflab_browserflash_wasm_exec_js",
+    downloaded_file_path = "wasm_exec.js",
+    sha256 = "0c949f4996f9a89698e4b5c586de32249c3b69b7baadb64d220073cc04acba14",
+    urls = ["https://raw.githubusercontent.com/golang/go/go{v}/lib/wasm/wasm_exec.js".format(v = LEAFLAB_BROWSERFLASH_GO_VERSION)],
+)
+
+# renovate: datasource=npm depName=daisyui
+DAISYUI_VERSION = "5.8.3"
+
+http_file(
+    name = "leaflab_browserflash_daisyui_css",
+    downloaded_file_path = "daisyui.css",
+    sha256 = "cbec01eb0974b1bfde4b4a2ecae475781a2e041682303c9ca0e540dec2994c8c",
+    urls = ["https://cdn.jsdelivr.net/npm/daisyui@{v}/daisyui.css".format(v = DAISYUI_VERSION)],
+)
+
 # Python setup with rules_python for interpreter registration
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
 python.toolchain(

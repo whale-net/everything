@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/whale-net/everything/libs/go/grpcclient"
 
@@ -412,6 +413,52 @@ func (c *LeafLabClient) GetBoardSensorTimeline(ctx context.Context, boardID int6
 	resp, err := c.api.GetBoardSensorTimeline(ctx, &leaflabapipb.GetBoardSensorTimelineRequest{BoardId: boardID})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get sensor timeline for board %d: %w", boardID, err)
+	}
+	return resp, nil
+}
+
+// GetBrowserFlashRelease returns the newest complete release for the board's
+// chip type and flash size, or a refusal reason.
+func (c *LeafLabClient) GetBrowserFlashRelease(ctx context.Context, chipType, flashSize string) (*leaflabapipb.GetBrowserFlashReleaseResponse, error) {
+	resp, err := c.api.GetBrowserFlashRelease(ctx, &leaflabapipb.GetBrowserFlashReleaseRequest{
+		ChipType:  chipType,
+		FlashSize: flashSize,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get browser flash release: %w", err)
+	}
+	return resp, nil
+}
+
+// GetBrowserFlashPart fetches one part of a release's USB flash set.
+func (c *LeafLabClient) GetBrowserFlashPart(ctx context.Context, releaseID int64, partName string) (*leaflabapipb.GetBrowserFlashPartResponse, error) {
+	resp, err := c.api.GetBrowserFlashPart(ctx, &leaflabapipb.GetBrowserFlashPartRequest{
+		ReleaseId: releaseID,
+		PartName:  partName,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get browser flash part %s of release %d: %w", partName, releaseID, err)
+	}
+	return resp, nil
+}
+
+// CheckBrowserFlashBoard reports whether LeafLab knows a board and who owns it.
+func (c *LeafLabClient) CheckBrowserFlashBoard(ctx context.Context, deviceID string) (*leaflabapipb.CheckBrowserFlashBoardResponse, error) {
+	resp, err := c.api.CheckBrowserFlashBoard(ctx, &leaflabapipb.CheckBrowserFlashBoardRequest{DeviceId: deviceID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to check browser flash board %s: %w", deviceID, err)
+	}
+	return resp, nil
+}
+
+// GetBrowserFlashCheckIn reports whether a board has checked in since a time.
+func (c *LeafLabClient) GetBrowserFlashCheckIn(ctx context.Context, deviceID string, since *timestamppb.Timestamp) (*leaflabapipb.GetBrowserFlashCheckInResponse, error) {
+	resp, err := c.api.GetBrowserFlashCheckIn(ctx, &leaflabapipb.GetBrowserFlashCheckInRequest{
+		DeviceId: deviceID,
+		Since:    since,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get browser flash check-in for %s: %w", deviceID, err)
 	}
 	return resp, nil
 }

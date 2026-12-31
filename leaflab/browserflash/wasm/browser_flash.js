@@ -1,0 +1,316 @@
+// Thin browser adapter for the LeafLab flash page: owns the serial port via
+// esptool-js, boots the browserflash wasm module and renders the states the
+// Go flow returns. Flow decisions live in Go (leaflab/browserflash).
+import { ESPLoader, Transport } from "./esptool-js.bundle.js";
+
+const adapterState = {
+  port: null,
+  transport: null,
+  loader: null,
+  lastWrites: [],
+};
+
+function connectedLoader() {
+  if (!adapterState.loader) {
+    throw new Error("No board is connected.");
+  }
+  return adapterState.loader;
+}
+
+function flashSizeLabel(kilobytes) {
+  if (!Number.isFinite(kilobytes) || kilobytes <= 0) {
+    throw new Error("Could not read the board's flash size.");
+  }
+  if (kilobytes % 1024 === 0) {
+    return `${kilobytes / 1024}MB`;
+  }
+  return `${kilobytes}KB`;
+}
+
+// SerialFlasher implements the Go browserflash.SerialFlasher interface.
+const SerialFlasher = {
+  async connect() {
+    if (!("serial" in navigator) || typeof navigator.serial.requestPort !== "function") {
+      throw new Error("This browser cannot reach a USB serial port.");
+    }
+    const port = await navigator.serial.requestPort();
+    const transport = new Transport(port, false);
+    const loader = new ESPLoader({ transport, baudrate: 115200, romBaudrate: 115200 });
+    try {
+      await loader.main();
+    } catch (err) {
+      try {
+        await transport.disconnect();
+      } catch (_) {
+        // The port never opened or already closed.
+      }
+      throw err;
+    }
+    adapterState.port = port;
+    adapterState.transport = transport;
+    adapterState.loader = loader;
+    adapterState.lastWrites = [];
+  },
+  async chip() {
+    const loader = connectedLoader();
+    const name = loader.chip && loader.chip.CHIP_NAME ? loader.chip.CHIP_NAME : "";
+    return String(name).toLowerCase();
+  },
+  async flashSize() {
+    const loader = connectedLoader();
+    return flashSizeLabel(await loader.getFlashSize());
+  },
+  async mac() {
+    const loader = connectedLoader();
+    return await loader.chip.readMac(loader);
+  },
+  async read(address, length) {
+    const loader = connectedLoader();
+    return await loader.readFlash(address, length);
+  },
+  async write(address, data) {
+    const loader = connectedLoader();
+    const bytes = new Uint8Array(data);
+    await loader.writeFlash({
+      fileArray: [{ data: bytes, address }],
+      flashSize: "keep",
+      flashMode: "keep",
+      flashFreq: "keep",
+      eraseAll: false,
+      compress: true,
+      reportProgress: () => {},
+    });
+    const existing = adapterState.lastWrites.findIndex((seg) => seg.address === address);
+    const entry = { address, data: bytes };
+    if (existing >= 0) {
+      adapterState.lastWrites[existing] = entry;
+    } else {
+      adapterState.lastWrites.push(entry);
+    }
+  },
+  async eraseAll() {
+    const loader = connectedLoader();
+    await loader.eraseFlash();
+    adapterState.lastWrites = [];
+  },
+  async verify() {
+    const loader = connectedLoader();
+    if (adapterState.lastWrites.length === 0) {
+      throw new Error("Nothing has been written to verify.");
+    }
+    for (const segment of adapterState.lastWrites) {
+      const actual = await loader.readFlash(segment.address, segment.data.length);
+      if (actual.length !== segment.data.length) {
+        throw new Error("Read back a different length than was written.");
+      }
+      for (let i = 0; i < actual.length; i++) {
+        if (actual[i] !== segment.data[i]) {
+          throw new Error(`Read back does not match what was written at 0x${segment.address.toString(16)}.`);
+        }
+      }
+    }
+  },
+};
+
+window.leafLabSerialAdapter = SerialFlasher;
+
+let bootPromise = null;
+
+function boot() {
+  if (bootPromise) {
+    return bootPromise;
+  }
+  bootPromise = (async () => {
+    if (typeof WebAssembly === "undefined" || typeof Go === "undefined") {
+      throw new Error("This browser cannot run the flash tool.");
+    }
+    const response = await fetch("/flash/assets/browserflash.wasm");
+    if (!response.ok) {
+      throw new Error("Could not load the flash tool.");
+    }
+    const bytes = await response.arrayBuffer();
+    const go = new Go();
+    const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
+    go.run(instance);
+    await Promise.resolve();
+    if (!window.leafLabBrowserFlash) {
+      throw new Error("The flash tool did not start.");
+    }
+  })();
+  return bootPromise;
+}
+
+function byId(id) {
+  return document.getElementById(id);
+}
+
+function show(id) {
+  const el = byId(id);
+  if (el) {
+    el.hidden = false;
+  }
+}
+
+function hide(id) {
+  const el = byId(id);
+  if (el) {
+    el.hidden = true;
+  }
+}
+
+function setText(id, text) {
+  const el = byId(id);
+  if (el) {
+    el.textContent = text;
+  }
+}
+
+function setAlertStyle(id, variant) {
+  const el = byId(id);
+  if (el) {
+    el.className = `alert alert-${variant}`;
+  }
+}
+
+function setBadge(id, text, variant) {
+  const el = byId(id);
+  if (el) {
+    el.className = `badge badge-${variant}`;
+    el.textContent = text;
+  }
+}
+
+function setDeviceText(state) {
+  const parts = [];
+  if (state.device_id) {
+    parts.push(`Board ${state.device_id}`);
+  }
+  if (state.chip) {
+    parts.push(`chip ${state.chip}`);
+  }
+  if (state.flash_size) {
+    parts.push(`${state.flash_size} flash`);
+  }
+  setText("browser-flash-device", parts.join(" · "));
+}
+
+function renderError(message) {
+  hide("browser-flash-port-error");
+  hide("browser-flash-release");
+  setText("browser-flash-error-message", message);
+  show("browser-flash-error");
+}
+
+function renderPortFailure(detail) {
+  hide("browser-flash-error");
+  hide("browser-flash-release");
+  setText("browser-flash-port-error-detail", detail || "No board could be selected or opened.");
+  show("browser-flash-port-error");
+}
+
+function renderState(state) {
+  if (state.state === "error") {
+    renderError(state.message || "Something went wrong.");
+    return;
+  }
+  hide("browser-flash-error");
+  hide("browser-flash-port-error");
+  show("browser-flash-release");
+  setDeviceText(state);
+  if (state.state === "refused") {
+    setAlertStyle("browser-flash-release-alert", "warning");
+    setBadge("browser-flash-badge", "Nothing can be installed", "warning");
+    setText("browser-flash-build", "");
+    setText("browser-flash-message", state.message);
+    return;
+  }
+  if (state.state === "preview") {
+    setAlertStyle("browser-flash-release-alert", "info");
+    setBadge("browser-flash-badge", "Release found", "info");
+    setText("browser-flash-build", `Build ${state.build_number}`);
+    setText("browser-flash-message", `${state.message} Downloading and verifying the parts…`);
+    return;
+  }
+  if (state.state === "verified") {
+    setAlertStyle("browser-flash-release-alert", "success");
+    setBadge("browser-flash-badge", "Downloaded and verified", "success");
+    setText("browser-flash-build", `Build ${state.build_number}`);
+    setText("browser-flash-message", state.message);
+    return;
+  }
+  renderError("The flash tool returned an unexpected state.");
+}
+
+async function callFlash(name) {
+  const raw = await window.leafLabBrowserFlash[name]();
+  return JSON.parse(raw);
+}
+
+async function handleConnect() {
+  hide("browser-flash-port-error");
+  hide("browser-flash-error");
+  hide("browser-flash-release");
+  const button = byId("browser-flash-connect");
+  const label = byId("browser-flash-connect-label");
+  if (button) {
+    button.disabled = true;
+  }
+  if (label) {
+    label.textContent = "Connecting…";
+  }
+  try {
+    // Call connect() before awaiting anything so requestPort() stays inside
+    // the click's user gesture.
+    const connectPromise = SerialFlasher.connect();
+    const wasmPromise = boot();
+    try {
+      await connectPromise;
+    } catch (err) {
+      renderPortFailure(err && err.message ? err.message : "");
+      return;
+    }
+    try {
+      await wasmPromise;
+    } catch (err) {
+      renderError(err && err.message ? err.message : "Could not load the flash tool.");
+      return;
+    }
+    const preview = await callFlash("preview");
+    renderState(preview);
+    if (preview.state === "preview") {
+      const verified = await callFlash("download");
+      renderState(verified);
+    }
+  } catch (err) {
+    renderPortFailure(err && err.message ? err.message : "");
+  } finally {
+    if (button) {
+      button.disabled = false;
+    }
+    if (label) {
+      label.textContent = "Connect board";
+    }
+  }
+}
+
+function init() {
+  hide("browser-flash-checking");
+  if (typeof navigator === "undefined" || !("serial" in navigator) || typeof navigator.serial.requestPort !== "function") {
+    show("browser-flash-unsupported");
+    return;
+  }
+  show("browser-flash-connect-panel");
+  const button = byId("browser-flash-connect");
+  if (button) {
+    button.addEventListener("click", handleConnect);
+  }
+  if (typeof WebAssembly !== "undefined" && typeof Go !== "undefined") {
+    boot().catch(() => {});
+  }
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", init);
+} else {
+  init();
+}
