@@ -291,6 +291,11 @@ func (s *SessionServer) GetSession(ctx context.Context, req *pb.GetSessionReques
 	if err != nil {
 		return nil, err
 	}
+	// The pinned definition revision's response settings travel on the
+	// session read path; a nil definition or absent settings stays unset.
+	if settings := agentResponseSettingsToProto(def.ResponseSettings); settings != nil {
+		resp.Session.ResponseSettings = settings
+	}
 	resp.EffectiveMaxTurns = int32(session.EffectiveMaxTurns(sess.MaxTurnsOverride, def))
 	resp.EffectiveMaxCostUsd = session.EffectiveMaxCostUSD(sess.MaxCostUSDOverride, def)
 	resp.EffectiveIdleTimeout = session.FormatIdleTimeout(session.IdleTimeoutSeconds(

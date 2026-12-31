@@ -52,6 +52,7 @@ func agentDefToProto(d *session.AgentDefinition) (*pb.AgentDefinition, error) {
 
 		CodeExecution:         d.CodeExecution,
 		ToolResultOffloadMode: string(d.ToolResultOffloadMode),
+		ResponseSettings:      agentResponseSettingsToProto(d.ResponseSettings),
 	}
 	if d.Scope != nil {
 		out.Scope = *d.Scope
@@ -302,6 +303,14 @@ func (s *SessionServer) validateAgentDefinition(ctx context.Context, req *pb.Upd
 		secs := session.IdleTimeoutSeconds(d)
 		def.IdleTimeoutSeconds = &secs
 	}
+	if err := validateAgentResponseSettings(req.GetResponseSettings()); err != nil {
+		return nil, err
+	}
+	// An empty settings bundle carries neither schema nor limit; keep it
+	// absent so clearing both fields stores SQL NULL like a legacy row.
+	if settings := req.GetResponseSettings(); settings != nil && (settings.Schema != nil || settings.AttemptLimit != nil) {
+		def.ResponseSettings = settings
+	}
 	return def, nil
 }
 
@@ -350,6 +359,7 @@ func createAsUpdate(req *pb.CreateAgentRequest) *pb.UpdateAgentRequest {
 
 		CodeExecution:         req.CodeExecution,
 		ToolResultOffloadMode: req.ToolResultOffloadMode,
+		ResponseSettings:      req.ResponseSettings,
 	}
 }
 
