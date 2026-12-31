@@ -212,6 +212,18 @@ func (s *nvsState) setRecord(ns int, key string, entries []byte) {
 	s.records = append(s.records, nvsRecord{ns: ns, key: key, entries: entries})
 }
 
+// hasLeafLabData reports whether any namespace the firmware stores in is
+// declared.
+func (s *nvsState) hasLeafLabData() bool {
+	for _, name := range s.namespaces {
+		switch name {
+		case "creds", "identity", "update", "config":
+			return true
+		}
+	}
+	return false
+}
+
 func (s *nvsState) lookup(nsName, key string) (nvsRecord, bool) {
 	for idx, name := range s.namespaces {
 		if name != nsName {

@@ -5,6 +5,13 @@ package pages
 type BrowserFlashRemedy struct {
 	Title string
 	Text  string
+	Links []BrowserFlashLink
+}
+
+// BrowserFlashLink is a download offered with a remedy.
+type BrowserFlashLink struct {
+	Label string
+	URL   string
 }
 
 // BrowserFlashPageData is what the browser flash page renders server-side.
@@ -79,7 +86,12 @@ templ BrowserFlashPage(data BrowserFlashPageData) {
 										<p>Check these:</p>
 										<ul>
 											for _, remedy := range data.Remedies {
-												<li><strong>{ remedy.Title }</strong>: { remedy.Text }</li>
+												<li>
+												<strong>{ remedy.Title }</strong>: { remedy.Text }
+												for _, link := range remedy.Links {
+													<a class="link" href={ templ.SafeURL(link.URL) } target="_blank" rel="noopener noreferrer">{ link.Label }</a>
+												}
+											</li>
 											}
 										</ul>
 									</div>

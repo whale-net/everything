@@ -33,6 +33,13 @@ func BrowserSupport(hasSerial bool) Support {
 type Remedy struct {
 	Title string
 	Text  string
+	Links []RemedyLink
+}
+
+// RemedyLink is a download offered with a remedy.
+type RemedyLink struct {
+	Label string
+	URL   string
 }
 
 // PortRemedies explains how to fix a board that cannot be selected or
@@ -42,7 +49,15 @@ func PortRemedies() []Remedy {
 	return []Remedy{
 		{
 			Title: "USB serial driver",
-			Text:  "If the board does not appear as a port, install the USB serial driver for its chip: CP210x (Silicon Labs) or CH340/CH343 (WCH).",
+			Text: "If the board does not appear as a port, install the USB serial driver for its chip: CP210x (Silicon Labs) or CH340/CH343 (WCH). " +
+				"On Windows, a missing driver shows in Device Manager as a device with a warning mark (error code 28), and its name usually says which chip it is; " +
+				"if not, installing both drivers is safe. Windows Update's optional updates may also offer the driver. " +
+				"After installing, unplug the board, plug it back in and try again.",
+			Links: []RemedyLink{
+				{Label: "CP210x driver (Silicon Labs)", URL: "https://www.silabs.com/developer-tools/usb-to-uart-bridge-vcp-drivers"},
+				{Label: "CH340 driver (WCH)", URL: "https://www.wch-ic.com/downloads/CH341SER_EXE.html"},
+				{Label: "CH343 driver (WCH)", URL: "https://www.wch-ic.com/downloads/CH343SER_EXE.html"},
+			},
 		},
 		{
 			Title: "Port permission",

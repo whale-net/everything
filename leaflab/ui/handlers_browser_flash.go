@@ -58,9 +58,14 @@ func (app *App) handleBrowserFlashPage(w http.ResponseWriter, r *http.Request) {
 		Remedies:              make([]pages.BrowserFlashRemedy, 0, len(remedies)),
 	}
 	for _, remedy := range remedies {
+		links := make([]pages.BrowserFlashLink, 0, len(remedy.Links))
+		for _, link := range remedy.Links {
+			links = append(links, pages.BrowserFlashLink{Label: link.Label, URL: link.URL})
+		}
 		data.Remedies = append(data.Remedies, pages.BrowserFlashRemedy{
 			Title: remedy.Title,
 			Text:  remedy.Text,
+			Links: links,
 		})
 	}
 	if user := htmxauth.GetUser(r.Context()); user != nil {

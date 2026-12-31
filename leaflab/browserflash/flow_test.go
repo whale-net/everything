@@ -85,6 +85,17 @@ func TestPortRemediesCoverDriverPermissionAndUse(t *testing.T) {
 			t.Errorf("missing remedy %q; got titles %v", title, seen)
 		}
 	}
+	var urls []string
+	for _, r := range remedies {
+		for _, l := range r.Links {
+			urls = append(urls, l.URL)
+		}
+	}
+	for _, host := range []string{"silabs.com", "wch-ic.com"} {
+		if !strings.Contains(strings.Join(urls, " "), host) {
+			t.Errorf("no driver download link for %s; got %v", host, urls)
+		}
+	}
 }
 
 func TestPreviewReleaseShowsBuildOrRefusal(t *testing.T) {
