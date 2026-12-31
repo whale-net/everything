@@ -16,8 +16,10 @@ import (
 
 	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -26,6 +28,7 @@ import (
 	"github.com/whale-net/everything/libs/go/migrate"
 	"github.com/whale-net/everything/whagent_net/api/handlers"
 	"github.com/whale-net/everything/whagent_net/events"
+	"github.com/whale-net/everything/whagent_net/mcp/tools"
 	"github.com/whale-net/everything/whagent_net/migrate/schema"
 	pb "github.com/whale-net/everything/whagent_net/protos"
 	"github.com/whale-net/everything/whagent_net/session"
@@ -362,4 +365,228 @@ func TestTurnResponseTypedOutcomes_LiveAndRecoveredMatchAndUnstructuredUnchanged
 	require.NotNil(t, live.events[2].GetResponseOutcome())
 	assert.Nil(t, live.events[2].GetResponseProgress())
 	assert.Equal(t, `{"ok":true}`, live.events[2].GetResponseOutcome().GetAcceptedJson())
+}
+
+// turnResponseParityClient is a minimal pb.SessionServiceClient for the MCP
+// caller parity test: only the two RPCs the MCP tools invoke are implemented,
+// embedding the interface so every other method fails loudly if reached.
+type turnResponseParityClient struct {
+	pb.SessionServiceClient
+	startSession func(context.Context, *pb.StartSessionRequest) (*pb.StartSessionResponse, error)
+	sendTurn     func(context.Context, *pb.SendTurnRequest) (*pb.SendTurnResponse, error)
+}
+
+func (c *turnResponseParityClient) StartSession(ctx context.Context, in *pb.StartSessionRequest, _ ...grpc.CallOption) (*pb.StartSessionResponse, error) {
+	return c.startSession(ctx, in)
+}
+
+func (c *turnResponseParityClient) SendTurn(ctx context.Context, in *pb.SendTurnRequest, _ ...grpc.CallOption) (*pb.SendTurnResponse, error) {
+	return c.sendTurn(ctx, in)
+}
+
+func callTurnResponseMCPTool(t *testing.T, client pb.SessionServiceClient, name string, args map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	ctx := context.Background()
+	srv := mcp.NewServer(&mcp.Implementation{Name: "turn-response-parity", Version: "0.0.1"}, nil)
+	tools.RegisterStartSession(srv, client, nil, nil)
+	tools.RegisterSendTurn(srv, client, nil, nil)
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	_, err := srv.Connect(ctx, serverTransport, nil)
+	require.NoError(t, err)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "turn-response-parity-client", Version: "0.0.1"}, nil).Connect(ctx, clientTransport, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = cs.Close() })
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+	require.NoError(t, err)
+	return res
+}
+
+func turnResponseToolMap(t *testing.T, res *mcp.CallToolResult) map[string]any {
+	t.Helper()
+	require.False(t, res.IsError, "%+v", res.Content)
+	raw, err := json.Marshal(res.StructuredContent)
+	require.NoError(t, err)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(raw, &out))
+	return out
+}
+
+type trParityOutcomeView struct {
+	AcceptedJSON *string              `json:"accepted_json,omitempty"`
+	Failure      *trParityFailureView `json:"failure,omitempty"`
+}
+
+type trParityFailureView struct {
+	Code         string `json:"code"`
+	AttemptsUsed int32  `json:"attempts_used"`
+	AttemptLimit int32  `json:"attempt_limit"`
+	Path         string `json:"path"`
+	Reason       string `json:"reason"`
+}
+
+func trParityOutcomeViewFromProto(o *pb.ResponseOutcome) trParityOutcomeView {
+	switch outcome := o.GetOutcome().(type) {
+	case *pb.ResponseOutcome_AcceptedJson:
+		accepted := outcome.AcceptedJson
+		return trParityOutcomeView{AcceptedJSON: &accepted}
+	case *pb.ResponseOutcome_Failure:
+		f := outcome.Failure
+		return trParityOutcomeView{Failure: &trParityFailureView{
+			Code: f.GetCode(), AttemptsUsed: f.GetAttemptsUsed(), AttemptLimit: f.GetAttemptLimit(),
+			Path: f.GetPath(), Reason: f.GetReason(),
+		}}
+	default:
+		return trParityOutcomeView{}
+	}
+}
+
+func TestTurnResponseCallerParity_ServiceConsumerAndParent(t *testing.T) {
+	srv, store, temporal := newTurnResponseTestServer(t)
+	ctx := context.Background()
+	caller := ctxAs(humanClaims("alice"))
+	seedTurnResponseAgent(t, store, "agent-parity", arSettings(arStringSchema(), arI32(4)))
+
+	overrideArgs := map[string]any{
+		"mode": "replace",
+		"schema": map[string]any{"root": map[string]any{
+			"type": "object",
+			"fields": []any{
+				map[string]any{"name": "answer", "type": "string", "required": true},
+			},
+		}},
+		"attempt_limit": 5,
+	}
+	overrideProto := &pb.TurnResponseOverride{
+		Mode: pb.TurnResponseMode_TURN_RESPONSE_MODE_REPLACE,
+		Schema: &pb.ResponseSchema{Root: &pb.ResponseField{
+			Type: pb.ResponseFieldType_RESPONSE_FIELD_TYPE_OBJECT,
+			Fields: []*pb.ResponseField{
+				{Name: "answer", Type: pb.ResponseFieldType_RESPONSE_FIELD_TYPE_STRING, Required: true},
+			},
+		}},
+		AttemptLimit: arI32(5),
+	}
+
+	cases := []struct {
+		name         string
+		outcome      *pb.ResponseOutcome
+		appendEvents func(t *testing.T, id uuid.UUID)
+		want         trParityOutcomeView
+	}{
+		{
+			name:    "accepted",
+			outcome: &pb.ResponseOutcome{Outcome: &pb.ResponseOutcome_AcceptedJson{AcceptedJson: `{"answer":"ok"}`}},
+			appendEvents: func(t *testing.T, id uuid.UUID) {
+				appendAcceptedOutcomeEvent(t, store, id, 1, `{"answer":"ok"}`)
+			},
+			want: trParityOutcomeView{AcceptedJSON: strPtr2(`{"answer":"ok"}`)},
+		},
+		{
+			name: "exhausted",
+			outcome: &pb.ResponseOutcome{Outcome: &pb.ResponseOutcome_Failure{Failure: &pb.ResponseFailure{
+				Code: events.ResponseValidationExhaustedCode, AttemptsUsed: 1, AttemptLimit: 5,
+				Path: "root", Reason: "malformed json",
+			}}},
+			appendEvents: func(t *testing.T, id uuid.UUID) {
+				payload, err := events.ExhaustedResponseOutcome(1, 5, "root", "malformed json").MarshalPayload()
+				require.NoError(t, err)
+				_, err = store.Transcript().Append(ctx, id, 1, events.EventTypeResponseOutcome, payload)
+				require.NoError(t, err)
+			},
+			want: trParityOutcomeView{Failure: &trParityFailureView{
+				Code: events.ResponseValidationExhaustedCode, AttemptsUsed: 1, AttemptLimit: 5,
+				Path: "root", Reason: "malformed json",
+			}},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Service caller: real SendTurn handler plus ReadTranscript for the typed outcome.
+			beforeSignals := len(temporal.signalsSnapshot())
+			start, err := srv.StartSession(caller, &pb.StartSessionRequest{AgentId: "agent-parity"})
+			require.NoError(t, err)
+			serviceSessionID := start.GetSession().GetSessionId()
+			serviceResp, err := srv.SendTurn(caller, &pb.SendTurnRequest{
+				SessionId: serviceSessionID, Input: "answer", ResponseOverride: overrideProto,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, int32(1), serviceResp.GetTurn())
+			signals := temporal.signalsSnapshot()
+			require.Len(t, signals, beforeSignals+1)
+			serviceOverride := turnSignalOverride(t, signals[len(signals)-1])
+			require.True(t, proto.Equal(overrideProto, serviceOverride), "service got %v", serviceOverride)
+
+			tc.appendEvents(t, mustUUID(t, serviceSessionID))
+			readResp, err := srv.ReadTranscript(caller, &pb.ReadTranscriptRequest{SessionId: serviceSessionID})
+			require.NoError(t, err)
+			var serviceOutcome *pb.ResponseOutcome
+			for _, ev := range readResp.GetEvents() {
+				if ev.GetResponseOutcome() != nil {
+					serviceOutcome = ev.GetResponseOutcome()
+				}
+			}
+			require.NotNil(t, serviceOutcome)
+			serviceView := trParityOutcomeViewFromProto(serviceOutcome)
+			assert.Equal(t, tc.want, serviceView)
+
+			// Consumer caller: MCP send_turn with the same input and scripted response.
+			var consumerReq *pb.SendTurnRequest
+			consumerClient := &turnResponseParityClient{
+				sendTurn: func(_ context.Context, in *pb.SendTurnRequest) (*pb.SendTurnResponse, error) {
+					consumerReq = in
+					return &pb.SendTurnResponse{
+						Session:         &pb.Session{SessionId: in.GetSessionId(), State: pb.SessionState_SESSION_STATE_AWAITING_INPUT},
+						Turn:            serviceResp.GetTurn(),
+						ResponseOutcome: tc.outcome,
+					}, nil
+				},
+			}
+			consumerRes := callTurnResponseMCPTool(t, consumerClient, "send_turn", map[string]any{
+				"session_id": "parity-session", "input": "answer", "response_override": overrideArgs,
+			})
+			consumerOut := turnResponseToolMap(t, consumerRes)
+			require.NotNil(t, consumerReq)
+			assert.True(t, proto.Equal(serviceOverride, consumerReq.GetResponseOverride()), "consumer got %v", consumerReq.GetResponseOverride())
+			assert.Equal(t, "answer", consumerReq.GetInput())
+			assert.Equal(t, float64(1), consumerOut["turn"])
+			rawConsumer, err := json.Marshal(consumerOut["response_outcome"])
+			require.NoError(t, err)
+			var consumerView trParityOutcomeView
+			require.NoError(t, json.Unmarshal(rawConsumer, &consumerView))
+			assert.Equal(t, tc.want, consumerView)
+
+			// Parent caller: MCP start_session with first_turn + the same override.
+			var parentReq *pb.SendTurnRequest
+			parentClient := &turnResponseParityClient{
+				startSession: func(_ context.Context, in *pb.StartSessionRequest) (*pb.StartSessionResponse, error) {
+					assert.Equal(t, "agent-parity", in.GetAgentId())
+					return &pb.StartSessionResponse{Session: &pb.Session{SessionId: "parity-child", State: pb.SessionState_SESSION_STATE_RUNNING}}, nil
+				},
+				sendTurn: func(_ context.Context, in *pb.SendTurnRequest) (*pb.SendTurnResponse, error) {
+					parentReq = in
+					return &pb.SendTurnResponse{
+						Session:         &pb.Session{SessionId: in.GetSessionId(), State: pb.SessionState_SESSION_STATE_AWAITING_INPUT},
+						Turn:            serviceResp.GetTurn(),
+						ResponseOutcome: tc.outcome,
+					}, nil
+				},
+			}
+			parentRes := callTurnResponseMCPTool(t, parentClient, "start_session", map[string]any{
+				"agent_id": "agent-parity", "first_turn": "answer", "response_override": overrideArgs,
+			})
+			parentOut := turnResponseToolMap(t, parentRes)
+			require.NotNil(t, parentReq)
+			assert.True(t, proto.Equal(serviceOverride, parentReq.GetResponseOverride()), "parent got %v", parentReq.GetResponseOverride())
+			assert.True(t, proto.Equal(consumerReq.GetResponseOverride(), parentReq.GetResponseOverride()))
+			assert.Equal(t, consumerReq.GetInput(), parentReq.GetInput())
+			assert.Equal(t, float64(1), parentOut["turn"])
+			rawParent, err := json.Marshal(parentOut["response_outcome"])
+			require.NoError(t, err)
+			var parentView trParityOutcomeView
+			require.NoError(t, json.Unmarshal(rawParent, &parentView))
+			assert.Equal(t, tc.want, parentView)
+			assert.Equal(t, consumerView, parentView)
+		})
+	}
 }

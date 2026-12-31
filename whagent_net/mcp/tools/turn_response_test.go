@@ -407,3 +407,191 @@ func TestReadTranscript_SurfacesTypedResponseProgressAndOutcome(t *testing.T) {
 	assert.Equal(t, float64(2), progress["attempt"])
 	assert.Equal(t, float64(3), progress["attempt_limit"])
 }
+
+func TestTurnResponse_ChildOverrideExhaustedThenInheritedSuccess(t *testing.T) {
+	exhausted := &pb.ResponseOutcome{Outcome: &pb.ResponseOutcome_Failure{Failure: &pb.ResponseFailure{
+		Code: "response_validation_exhausted", AttemptsUsed: 1, AttemptLimit: 1, Path: "root", Reason: "malformed json",
+	}}}
+	accepted := &pb.ResponseOutcome{Outcome: &pb.ResponseOutcome_AcceptedJson{AcceptedJson: `{"answer":"ok"}`}}
+
+	var sendReqs []*pb.SendTurnRequest
+	sendCall := 0
+	client := &fakeSessionServiceClient{
+		startSessionFunc: func(context.Context, *pb.StartSessionRequest) (*pb.StartSessionResponse, error) {
+			return &pb.StartSessionResponse{Session: &pb.Session{SessionId: "sess-child", State: pb.SessionState_SESSION_STATE_RUNNING}}, nil
+		},
+		sendTurnFunc: func(_ context.Context, in *pb.SendTurnRequest) (*pb.SendTurnResponse, error) {
+			sendReqs = append(sendReqs, in)
+			sendCall++
+			if sendCall == 1 {
+				return &pb.SendTurnResponse{
+					Session:         &pb.Session{SessionId: in.GetSessionId(), State: pb.SessionState_SESSION_STATE_AWAITING_INPUT},
+					Turn:            1,
+					ResponseOutcome: exhausted,
+				}, nil
+			}
+			return &pb.SendTurnResponse{
+				Session:         &pb.Session{SessionId: in.GetSessionId(), State: pb.SessionState_SESSION_STATE_AWAITING_INPUT},
+				Turn:            2,
+				ResponseOutcome: accepted,
+			}, nil
+		},
+	}
+
+	startRes := callAgentTool(t, client, "start_session", map[string]any{
+		"agent_id":   "agent-child",
+		"first_turn": "answer",
+		"response_override": map[string]any{
+			"mode":          "replace",
+			"schema":        map[string]any{"root": map[string]any{"type": "string"}},
+			"attempt_limit": 1,
+		},
+	})
+	startOut := structuredAgentResult[StartSessionOutput](t, startRes)
+	require.NotNil(t, startOut.ResponseOutcome)
+	require.NotNil(t, startOut.ResponseOutcome.Failure)
+	assert.Equal(t, "response_validation_exhausted", startOut.ResponseOutcome.Failure.Code)
+	assert.Equal(t, int32(1), startOut.ResponseOutcome.Failure.AttemptsUsed)
+	assert.Equal(t, int32(1), startOut.ResponseOutcome.Failure.AttemptLimit)
+	assert.Equal(t, "root", startOut.ResponseOutcome.Failure.Path)
+	assert.Equal(t, "malformed json", startOut.ResponseOutcome.Failure.Reason)
+	assert.Nil(t, startOut.ResponseOutcome.AcceptedJSON)
+
+	nextRes := callAgentTool(t, client, "send_turn", map[string]any{
+		"session_id": startOut.SessionID,
+		"input":      "second",
+	})
+	nextOut := structuredAgentResult[SendTurnOutput](t, nextRes)
+	require.Len(t, sendReqs, 2)
+	require.NotNil(t, sendReqs[0].GetResponseOverride())
+	assert.Equal(t, pb.TurnResponseMode_TURN_RESPONSE_MODE_REPLACE, sendReqs[0].GetResponseOverride().GetMode())
+	assert.Equal(t, int32(1), sendReqs[0].GetResponseOverride().GetAttemptLimit())
+	assert.Equal(t, "sess-child", sendReqs[1].GetSessionId())
+	assert.Equal(t, "second", sendReqs[1].GetInput())
+	assert.Nil(t, sendReqs[1].GetResponseOverride(), "next turn must inherit the pinned contract by omission")
+	assert.Equal(t, int32(2), nextOut.Turn)
+	require.NotNil(t, nextOut.ResponseOutcome)
+	require.NotNil(t, nextOut.ResponseOutcome.AcceptedJSON)
+	assert.Equal(t, `{"answer":"ok"}`, *nextOut.ResponseOutcome.AcceptedJSON)
+	assert.Nil(t, nextOut.ResponseOutcome.Failure)
+}
+
+func TestTurnResponse_ConsumerAndParentCallerParity(t *testing.T) {
+	rawOverride := `{"mode":"replace","schema":{"root":{"type":"object","fields":[{"name":"answer","type":"string","required":true}]}},"attempt_limit":5}`
+	var parsed turnResponseOverride
+	require.NoError(t, json.Unmarshal([]byte(rawOverride), &parsed))
+	expected, err := parsed.validatedProto()
+	require.NoError(t, err)
+	argsOverride := rawJSONArg(t, rawOverride)
+
+	scriptedOutcome := &pb.ResponseOutcome{Outcome: &pb.ResponseOutcome_Failure{Failure: &pb.ResponseFailure{
+		Code: "response_validation_exhausted", AttemptsUsed: 1, AttemptLimit: 5, Path: "root", Reason: "malformed json",
+	}}}
+
+	var consumerReq *pb.SendTurnRequest
+	consumerClient := &fakeSessionServiceClient{
+		sendTurnFunc: func(_ context.Context, in *pb.SendTurnRequest) (*pb.SendTurnResponse, error) {
+			consumerReq = in
+			return &pb.SendTurnResponse{
+				Session:         &pb.Session{SessionId: in.GetSessionId(), State: pb.SessionState_SESSION_STATE_AWAITING_INPUT},
+				Turn:            3,
+				ResponseOutcome: scriptedOutcome,
+			}, nil
+		},
+	}
+	consumerRes := callAgentTool(t, consumerClient, "send_turn", map[string]any{
+		"session_id":        "sess-1",
+		"input":             "answer",
+		"response_override": argsOverride,
+	})
+	consumerOut := structuredAgentResult[SendTurnOutput](t, consumerRes)
+
+	var parentReq *pb.SendTurnRequest
+	parentClient := &fakeSessionServiceClient{
+		startSessionFunc: func(context.Context, *pb.StartSessionRequest) (*pb.StartSessionResponse, error) {
+			return &pb.StartSessionResponse{Session: &pb.Session{SessionId: "sess-child", State: pb.SessionState_SESSION_STATE_RUNNING}}, nil
+		},
+		sendTurnFunc: func(_ context.Context, in *pb.SendTurnRequest) (*pb.SendTurnResponse, error) {
+			parentReq = in
+			return &pb.SendTurnResponse{
+				Session:         &pb.Session{SessionId: in.GetSessionId(), State: pb.SessionState_SESSION_STATE_AWAITING_INPUT},
+				Turn:            3,
+				ResponseOutcome: scriptedOutcome,
+			}, nil
+		},
+	}
+	parentRes := callAgentTool(t, parentClient, "start_session", map[string]any{
+		"agent_id":          "agent-1",
+		"first_turn":        "answer",
+		"response_override": argsOverride,
+	})
+	parentOut := structuredAgentResult[StartSessionOutput](t, parentRes)
+
+	require.NotNil(t, consumerReq)
+	require.NotNil(t, parentReq)
+	assert.True(t, proto.Equal(expected, consumerReq.GetResponseOverride()), "consumer got %v", consumerReq.GetResponseOverride())
+	assert.True(t, proto.Equal(expected, parentReq.GetResponseOverride()), "parent got %v", parentReq.GetResponseOverride())
+	assert.True(t, proto.Equal(consumerReq.GetResponseOverride(), parentReq.GetResponseOverride()), "identical inputs must forward identical overrides")
+	assert.Equal(t, consumerReq.GetInput(), parentReq.GetInput())
+	assert.Equal(t, int32(3), consumerOut.Turn)
+	assert.Equal(t, consumerOut.Turn, parentOut.Turn)
+	assert.Equal(t, consumerOut.ResponseOutcome, parentOut.ResponseOutcome)
+	require.NotNil(t, consumerOut.ResponseOutcome)
+	require.NotNil(t, consumerOut.ResponseOutcome.Failure)
+	assert.Equal(t, &turnResponseFailureOutput{
+		Code: "response_validation_exhausted", AttemptsUsed: 1, AttemptLimit: 5, Path: "root", Reason: "malformed json",
+	}, consumerOut.ResponseOutcome.Failure)
+}
+
+func TestStartSession_ResponseOverrideDoesNotPersistIntoLaterTurn(t *testing.T) {
+	var sendReqs []*pb.SendTurnRequest
+	client := &fakeSessionServiceClient{
+		startSessionFunc: func(context.Context, *pb.StartSessionRequest) (*pb.StartSessionResponse, error) {
+			return &pb.StartSessionResponse{Session: &pb.Session{SessionId: "sess-child", State: pb.SessionState_SESSION_STATE_RUNNING}}, nil
+		},
+		sendTurnFunc: func(_ context.Context, in *pb.SendTurnRequest) (*pb.SendTurnResponse, error) {
+			sendReqs = append(sendReqs, in)
+			return &pb.SendTurnResponse{
+				Session: &pb.Session{SessionId: in.GetSessionId(), State: pb.SessionState_SESSION_STATE_AWAITING_INPUT},
+				Turn:    int32(len(sendReqs)),
+			}, nil
+		},
+	}
+
+	startRes := callAgentTool(t, client, "start_session", map[string]any{
+		"agent_id":   "agent-1",
+		"first_turn": "first",
+		"response_override": map[string]any{
+			"mode":          "replace",
+			"schema":        map[string]any{"root": map[string]any{"type": "string"}},
+			"attempt_limit": 9,
+		},
+	})
+	startOut := structuredAgentResult[StartSessionOutput](t, startRes)
+	require.Len(t, sendReqs, 1)
+	require.NotNil(t, sendReqs[0].GetResponseOverride())
+	assert.Equal(t, pb.TurnResponseMode_TURN_RESPONSE_MODE_REPLACE, sendReqs[0].GetResponseOverride().GetMode())
+	assert.Equal(t, int32(9), sendReqs[0].GetResponseOverride().GetAttemptLimit())
+
+	laterRes := callAgentTool(t, client, "send_turn", map[string]any{
+		"session_id": startOut.SessionID,
+		"input":      "second",
+	})
+	laterOut := structuredAgentResult[SendTurnOutput](t, laterRes)
+	require.Len(t, sendReqs, 2)
+	assert.Nil(t, sendReqs[1].GetResponseOverride(), "a later turn must not inherit the start_session override")
+	assert.Equal(t, int32(2), laterOut.Turn)
+	assert.Nil(t, laterOut.ResponseOutcome)
+
+	inheritRes := callAgentTool(t, client, "send_turn", map[string]any{
+		"session_id":        startOut.SessionID,
+		"input":             "third",
+		"response_override": map[string]any{"mode": "inherit"},
+	})
+	_ = structuredAgentResult[SendTurnOutput](t, inheritRes)
+	require.Len(t, sendReqs, 3)
+	require.NotNil(t, sendReqs[2].GetResponseOverride())
+	assert.Equal(t, pb.TurnResponseMode_TURN_RESPONSE_MODE_INHERIT, sendReqs[2].GetResponseOverride().GetMode())
+	assert.Nil(t, sendReqs[2].GetResponseOverride().GetSchema())
+	assert.Nil(t, sendReqs[2].GetResponseOverride().AttemptLimit)
+}
