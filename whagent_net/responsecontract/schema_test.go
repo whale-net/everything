@@ -555,3 +555,289 @@ func TestSchemaViolationsDoNotEchoValues(t *testing.T) {
 		t.Fatalf("violation leaked enum value: %v", err)
 	}
 }
+
+func TestSchemaExtraFieldPolicyCombinations(t *testing.T) {
+	policies := []struct {
+		name   string
+		policy whagentpb.ResponseExtraFieldPolicy
+	}{
+		{"unspecified", whagentpb.ResponseExtraFieldPolicy_RESPONSE_EXTRA_FIELD_POLICY_UNSPECIFIED},
+		{"reject", whagentpb.ResponseExtraFieldPolicy_RESPONSE_EXTRA_FIELD_POLICY_REJECT},
+		{"allow", whagentpb.ResponseExtraFieldPolicy_RESPONSE_EXTRA_FIELD_POLICY_ALLOW},
+	}
+	for _, tc := range policies {
+		t.Run("object_"+tc.name, func(t *testing.T) {
+			schema := &whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+				Type:             schemaTypeObject,
+				Nullable:         true,
+				ExtraFieldPolicy: tc.policy,
+				Fields:           []*whagentpb.ResponseField{schemaLeaf(schemaTypeString, "a")},
+			}}
+			if _, err := ParseSchema(schema); err != nil {
+				t.Fatalf("object with policy %s rejected: %v", tc.name, err)
+			}
+		})
+	}
+
+	nonObjects := []struct {
+		name string
+		typ  whagentpb.ResponseFieldType
+	}{
+		{"array", schemaTypeArray},
+		{"string", schemaTypeString},
+		{"integer", schemaTypeInteger},
+		{"number", schemaTypeNumber},
+		{"boolean", schemaTypeBoolean},
+	}
+	explicit := []whagentpb.ResponseExtraFieldPolicy{
+		whagentpb.ResponseExtraFieldPolicy_RESPONSE_EXTRA_FIELD_POLICY_REJECT,
+		whagentpb.ResponseExtraFieldPolicy_RESPONSE_EXTRA_FIELD_POLICY_ALLOW,
+	}
+	for _, nt := range nonObjects {
+		for _, policy := range explicit {
+			t.Run(nt.name+"_"+policy.String(), func(t *testing.T) {
+				root := schemaLeaf(nt.typ, "")
+				if nt.typ == schemaTypeArray {
+					root.Items = schemaLeaf(schemaTypeString, "")
+				}
+				root.ExtraFieldPolicy = policy
+				_, err := ParseSchema(&whagentpb.ResponseSchema{Root: root})
+				v, ok := err.(*Violation)
+				if !ok {
+					t.Fatalf("expected *Violation, got %v", err)
+				}
+				if v.Path != "root.extraFieldPolicy" || !strings.Contains(v.Reason, "not applicable") {
+					t.Fatalf("unexpected violation path=%q reason=%q", v.Path, v.Reason)
+				}
+			})
+		}
+		t.Run(nt.name+"_unspecified", func(t *testing.T) {
+			root := schemaLeaf(nt.typ, "")
+			if nt.typ == schemaTypeArray {
+				root.Items = schemaLeaf(schemaTypeString, "")
+			}
+			if _, err := ParseSchema(&whagentpb.ResponseSchema{Root: root}); err != nil {
+				t.Fatalf("unspecified policy rejected on %s: %v", nt.name, err)
+			}
+		})
+	}
+}
+
+func TestSchemaConstraintEqualityAndZeroBounds(t *testing.T) {
+	zeroLength := &whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+		Type: schemaTypeString, MinLength: schemaI32(0), MaxLength: schemaI32(0),
+	}}
+	if _, err := ParseSchema(zeroLength); err != nil {
+		t.Fatalf("equal zero string lengths rejected: %v", err)
+	}
+	if zeroLength.Root.MinLength == nil || *zeroLength.Root.MinLength != 0 ||
+		zeroLength.Root.MaxLength == nil || *zeroLength.Root.MaxLength != 0 {
+		t.Fatalf("explicit zero lengths were not preserved")
+	}
+
+	zeroItems := &whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+		Type: schemaTypeArray, Items: schemaLeaf(schemaTypeBoolean, ""),
+		MinItems: schemaI32(0), MaxItems: schemaI32(0),
+	}}
+	if _, err := ParseSchema(zeroItems); err != nil {
+		t.Fatalf("equal zero item counts rejected: %v", err)
+	}
+	if zeroItems.Root.MinItems == nil || *zeroItems.Root.MinItems != 0 ||
+		zeroItems.Root.MaxItems == nil || *zeroItems.Root.MaxItems != 0 {
+		t.Fatalf("explicit zero item counts were not preserved")
+	}
+
+	equalInt := &whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+		Type: schemaTypeInteger, MinValue: schemaStr("9007199254740993"), MaxValue: schemaStr("9007199254740993"),
+	}}
+	if _, err := ParseSchema(equalInt); err != nil {
+		t.Fatalf("equal exact integer bounds rejected: %v", err)
+	}
+	equalNumber := &whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+		Type: schemaTypeNumber, MinValue: schemaStr("-1.50"), MaxValue: schemaStr("-1.50"),
+	}}
+	if _, err := ParseSchema(equalNumber); err != nil {
+		t.Fatalf("equal number bounds rejected: %v", err)
+	}
+	fractionalInt := &whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+		Type: schemaTypeInteger, MinValue: schemaStr("1.5"), MaxValue: schemaStr("1.5"),
+	}}
+	if _, err := ParseSchema(fractionalInt); err == nil {
+		t.Fatalf("fractional integer bound accepted")
+	}
+
+	// An enum only needs one allowed value to satisfy the length bounds.
+	partialEnum := &whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+		Type: schemaTypeString, EnumValues: []string{"a", "日本", "12345"},
+		MinLength: schemaI32(2), MaxLength: schemaI32(3),
+	}}
+	if _, err := ParseSchema(partialEnum); err != nil {
+		t.Fatalf("enum with a length-satisfying value rejected: %v", err)
+	}
+	exactEmoji := &whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+		Type: schemaTypeString, EnumValues: []string{"😀", "日本"},
+		MinLength: schemaI32(1), MaxLength: schemaI32(2),
+	}}
+	if _, err := ParseSchema(exactEmoji); err != nil {
+		t.Fatalf("multi-rune enum bounds rejected: %v", err)
+	}
+}
+
+func TestSchemaNestedDuplicateFieldsRejectedAndPreserved(t *testing.T) {
+	schema := &whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+		Type: schemaTypeObject,
+		Fields: []*whagentpb.ResponseField{
+			{Name: "outer", Type: schemaTypeObject, Fields: []*whagentpb.ResponseField{
+				schemaLeaf(schemaTypeString, "dup"),
+				schemaLeaf(schemaTypeInteger, "dup"),
+			}},
+		},
+	}}
+	binary, err := proto.Marshal(schema)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded whagentpb.ResponseSchema
+	if err := proto.Unmarshal(binary, &decoded); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(decoded.Root.Fields[0].Fields) != 2 {
+		t.Fatalf("duplicate object fields were not preserved across protobuf encoding")
+	}
+	_, err = ParseSchema(&decoded)
+	v, ok := err.(*Violation)
+	if !ok {
+		t.Fatalf("expected *Violation, got %v", err)
+	}
+	if v.Path != "root.outer.dup" || !strings.Contains(v.Reason, "duplicate field name") {
+		t.Fatalf("unexpected violation path=%q reason=%q", v.Path, v.Reason)
+	}
+
+	sameNameAcrossSiblings := &whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+		Type: schemaTypeObject,
+		Fields: []*whagentpb.ResponseField{
+			{Name: "left", Type: schemaTypeObject, Fields: []*whagentpb.ResponseField{schemaLeaf(schemaTypeString, "id")}},
+			{Name: "right", Type: schemaTypeObject, Fields: []*whagentpb.ResponseField{schemaLeaf(schemaTypeString, "id")}},
+		},
+	}}
+	if _, err := ParseSchema(sameNameAcrossSiblings); err != nil {
+		t.Fatalf("same field name in distinct sibling objects rejected: %v", err)
+	}
+}
+
+func TestSchemaMalformedUnknownAndDuplicateJSONInput(t *testing.T) {
+	validJSON := []byte(`{"root":{"type":"RESPONSE_FIELD_TYPE_OBJECT","extraFieldPolicy":"RESPONSE_EXTRA_FIELD_POLICY_REJECT","fields":[{"name":"a","type":"RESPONSE_FIELD_TYPE_STRING","nullable":true}]}}`)
+	var decoded whagentpb.ResponseSchema
+	if err := protojson.Unmarshal(validJSON, &decoded); err != nil {
+		t.Fatalf("valid schema JSON rejected: %v", err)
+	}
+	if _, err := ParseSchema(&decoded); err != nil {
+		t.Fatalf("valid decoded schema rejected: %v", err)
+	}
+
+	badInputs := []struct {
+		name string
+		raw  string
+	}{
+		{"malformed_json", `{"root":`},
+		{"unknown_field", `{"root":{"type":"RESPONSE_FIELD_TYPE_STRING","unknownField":1}}`},
+		{"unknown_enum_name", `{"root":{"type":"BOGUS_TYPE"}}`},
+	}
+	for _, tc := range badInputs {
+		t.Run(tc.name, func(t *testing.T) {
+			var out whagentpb.ResponseSchema
+			if err := protojson.Unmarshal([]byte(tc.raw), &out); err == nil {
+				t.Fatalf("expected JSON rejection")
+			}
+		})
+	}
+
+	dupJSON := []byte(`{"root":{"type":"RESPONSE_FIELD_TYPE_OBJECT","fields":[` +
+		`{"name":"a","type":"RESPONSE_FIELD_TYPE_STRING"},` +
+		`{"name":"a","type":"RESPONSE_FIELD_TYPE_STRING"}]}}`)
+	var dupDecoded whagentpb.ResponseSchema
+	if err := protojson.Unmarshal(dupJSON, &dupDecoded); err != nil {
+		t.Fatalf("duplicate-field JSON could not be decoded for rejection: %v", err)
+	}
+	_, err := ParseSchema(&dupDecoded)
+	v, ok := err.(*Violation)
+	if !ok || v.Path != "root.a" || !strings.Contains(v.Reason, "duplicate field name") {
+		t.Fatalf("duplicate-field JSON not rejected as duplicate: %v", err)
+	}
+}
+
+func TestSchemaAllRootTypesNullableRoundTrip(t *testing.T) {
+	cases := []struct {
+		name string
+		root *whagentpb.ResponseField
+	}{
+		{"object", &whagentpb.ResponseField{Type: schemaTypeObject, Nullable: true, ExtraFieldPolicy: whagentpb.ResponseExtraFieldPolicy_RESPONSE_EXTRA_FIELD_POLICY_REJECT, Fields: []*whagentpb.ResponseField{schemaLeaf(schemaTypeString, "a")}}},
+		{"array", &whagentpb.ResponseField{Type: schemaTypeArray, Nullable: true, MinItems: schemaI32(1), MaxItems: schemaI32(2), Items: schemaLeaf(schemaTypeBoolean, "")}},
+		{"string", &whagentpb.ResponseField{Type: schemaTypeString, Nullable: true, MinLength: schemaI32(1), MaxLength: schemaI32(4), EnumValues: []string{"ab"}}},
+		{"integer", &whagentpb.ResponseField{Type: schemaTypeInteger, Nullable: true, MinValue: schemaStr("-5"), MaxValue: schemaStr("5")}},
+		{"number", &whagentpb.ResponseField{Type: schemaTypeNumber, Nullable: true, MinValue: schemaStr("-0.5"), MaxValue: schemaStr("0.5")}},
+		{"boolean", &whagentpb.ResponseField{Type: schemaTypeBoolean, Nullable: true, Required: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			schema := &whagentpb.ResponseSchema{Root: tc.root}
+			raw, err := protojson.Marshal(schema)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			var decoded whagentpb.ResponseSchema
+			if err := protojson.Unmarshal(raw, &decoded); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if !proto.Equal(schema, &decoded) {
+				t.Fatalf("round trip drifted: %s", raw)
+			}
+			if !decoded.Root.Nullable {
+				t.Fatalf("nullable flag lost in round trip: %s", raw)
+			}
+			if _, err := ParseSchema(&decoded); err != nil {
+				t.Fatalf("round-tripped schema rejected: %v", err)
+			}
+		})
+	}
+}
+
+func TestResponseContractSurfaceProtoJSONRoundTrip(t *testing.T) {
+	settings := &whagentpb.ResponseSettings{
+		Schema: &whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+			Type: schemaTypeObject, ExtraFieldPolicy: whagentpb.ResponseExtraFieldPolicy_RESPONSE_EXTRA_FIELD_POLICY_ALLOW,
+			Fields: []*whagentpb.ResponseField{schemaLeaf(schemaTypeBoolean, "ok")},
+		}},
+		AttemptLimit: schemaI32(2),
+	}
+	schema := settings.Schema
+	cases := []struct {
+		name string
+		msg  proto.Message
+	}{
+		{"progress", &whagentpb.ResponseProgress{Attempt: 2, AttemptLimit: 3}},
+		{"failure", &whagentpb.ResponseFailure{Code: "response_validation_exhausted", AttemptsUsed: 3, AttemptLimit: 3, Path: "root", Reason: "malformed json"}},
+		{"outcome_accepted", &whagentpb.ResponseOutcome{Outcome: &whagentpb.ResponseOutcome_AcceptedJson{AcceptedJson: `{"ok":true}`}}},
+		{"outcome_failure", &whagentpb.ResponseOutcome{Outcome: &whagentpb.ResponseOutcome_Failure{Failure: &whagentpb.ResponseFailure{Code: "response_validation_exhausted", AttemptsUsed: 1, AttemptLimit: 1, Path: "root.ok", Reason: "expected boolean"}}}},
+		{"session_settings", &whagentpb.Session{SessionId: "s1", ResponseSettings: settings}},
+		{"agent_definition_settings", &whagentpb.AgentDefinition{AgentId: "a1", ResponseSettings: settings}},
+		{"send_turn_override", &whagentpb.SendTurnRequest{SessionId: "s1", Input: "hi", ResponseOverride: &whagentpb.TurnResponseOverride{Mode: whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_REPLACE, Schema: schema, AttemptLimit: schemaI32(1)}}},
+		{"send_turn_outcome", &whagentpb.SendTurnResponse{Session: &whagentpb.Session{SessionId: "s1"}, Turn: 4, ResponseOutcome: &whagentpb.ResponseOutcome{Outcome: &whagentpb.ResponseOutcome_AcceptedJson{AcceptedJson: `{"ok":true}`}}}},
+		{"transcript_progress_and_outcome", &whagentpb.TranscriptEvent{Seq: 7, Type: "response_progress", ResponseProgress: &whagentpb.ResponseProgress{Attempt: 1, AttemptLimit: 3}, ResponseOutcome: &whagentpb.ResponseOutcome{Outcome: &whagentpb.ResponseOutcome_Failure{Failure: &whagentpb.ResponseFailure{Code: "response_validation_exhausted", AttemptsUsed: 3, AttemptLimit: 3, Path: "root", Reason: "malformed json"}}}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := protojson.Marshal(tc.msg)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			decoded := tc.msg.ProtoReflect().New().Interface()
+			if err := protojson.Unmarshal(raw, decoded); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if !proto.Equal(tc.msg, decoded) {
+				t.Fatalf("round trip drifted: %s", raw)
+			}
+		})
+	}
+}

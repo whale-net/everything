@@ -1,6 +1,7 @@
 package responsecontract
 
 import (
+	"fmt"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -247,6 +248,20 @@ func TestResolveRejectsInvalidOverridesAndPinned(t *testing.T) {
 			&whagentpb.TurnResponseOverride{Mode: whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_DISABLE},
 			"root.items",
 		},
+		{
+			"pinned_invalid_schema_even_when_replaced",
+			&whagentpb.ResponseSettings{
+				Schema: &whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{Type: schemaTypeArray}},
+			},
+			&whagentpb.TurnResponseOverride{Mode: whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_REPLACE, Schema: resolveStringSchema()},
+			"root.items",
+		},
+		{
+			"pinned_invalid_limit_even_when_overridden",
+			&whagentpb.ResponseSettings{AttemptLimit: resolveI32(0)},
+			&whagentpb.TurnResponseOverride{Mode: whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_INHERIT, AttemptLimit: resolveI32(2)},
+			"attemptLimit",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -294,5 +309,94 @@ func TestResolveNoEffectiveSchemaPreservesOrdinaryBehavior(t *testing.T) {
 				t.Fatalf("disable should keep pinned attempt limit, got %d", resolved.AttemptLimit)
 			}
 		})
+	}
+}
+
+func TestResolveOverrideAttemptLimitBoundaries(t *testing.T) {
+	pinned := &whagentpb.ResponseSettings{
+		Schema:       resolveBoolSchema(false),
+		AttemptLimit: resolveI32(6),
+	}
+	for _, limit := range []int32{0, 1, 2, 9, 10, 11} {
+		t.Run(fmt.Sprintf("limit_%d", limit), func(t *testing.T) {
+			resolved, err := Resolve(pinned, &whagentpb.TurnResponseOverride{
+				Mode:         whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_INHERIT,
+				AttemptLimit: resolveI32(limit),
+			})
+			valid := limit >= 1 && limit <= 10
+			if !valid {
+				v, ok := err.(*Violation)
+				if !ok || v.Path != "responseOverride.attemptLimit" {
+					t.Fatalf("limit %d: expected override attemptLimit violation, got %v", limit, err)
+				}
+				if resolved != nil {
+					t.Fatalf("limit %d: expected nil result on rejection", limit)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("limit %d rejected: %v", limit, err)
+			}
+			if resolved.AttemptLimit != limit {
+				t.Fatalf("limit %d resolved to %d", limit, resolved.AttemptLimit)
+			}
+			if resolved.Schema != pinned.Schema {
+				t.Fatalf("inherit mode lost pinned schema")
+			}
+		})
+	}
+}
+
+func TestResolveModeSchemaPresenceMatrix(t *testing.T) {
+	pinned := &whagentpb.ResponseSettings{
+		Schema:       resolveBoolSchema(true),
+		AttemptLimit: resolveI32(6),
+	}
+	modes := []struct {
+		name          string
+		mode          whagentpb.TurnResponseMode
+		requireSchema bool
+	}{
+		{"unspecified", whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_UNSPECIFIED, false},
+		{"inherit", whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_INHERIT, false},
+		{"replace", whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_REPLACE, true},
+		{"disable", whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_DISABLE, false},
+	}
+	for _, m := range modes {
+		for _, hasSchema := range []bool{false, true} {
+			name := m.name
+			if hasSchema {
+				name += "_with_schema"
+			} else {
+				name += "_without_schema"
+			}
+			t.Run(name, func(t *testing.T) {
+				override := &whagentpb.TurnResponseOverride{Mode: m.mode}
+				if hasSchema {
+					override.Schema = resolveStringSchema()
+				}
+				resolved, err := Resolve(pinned, override)
+				if hasSchema != m.requireSchema {
+					v, ok := err.(*Violation)
+					if !ok || v.Path != "responseOverride.schema" {
+						t.Fatalf("expected schema rejection, got %v", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("unexpected rejection: %v", err)
+				}
+				if m.mode == whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_REPLACE && resolved.Schema != override.Schema {
+					t.Fatalf("replace did not use replacement schema")
+				}
+				if m.mode == whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_DISABLE && resolved.Schema != nil {
+					t.Fatalf("disable left a schema")
+				}
+				if (m.mode == whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_UNSPECIFIED ||
+					m.mode == whagentpb.TurnResponseMode_TURN_RESPONSE_MODE_INHERIT) && resolved.Schema != pinned.Schema {
+					t.Fatalf("inherit did not preserve pinned schema")
+				}
+			})
+		}
 	}
 }
