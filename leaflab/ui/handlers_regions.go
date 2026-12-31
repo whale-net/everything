@@ -196,10 +196,10 @@ func (app *App) handleCreateRegion(w http.ResponseWriter, r *http.Request) {
 // handleRenameRegion is the rename form's POST target (#2317: FR2), routed
 // at "POST /regions/{region_id}/rename". It calls RenameRegion on
 // leaflab-api with the signed-in user's own access token (NFR2; the
-// owner-or-admin check is authorizeRegionWrite server-side) and redirects
+// owner-only check is authorizeRegionWrite server-side) and redirects
 // back to the form's page, where the fresh tree shows the new name -- or,
-// on a rejection (InvalidArgument empty/over-long name, PermissionDenied
-// non-owner, NotFound unknown region), the ?error= parameter carries the
+// on a rejection (InvalidArgument empty/over-long name, NotFound unknown or
+// non-owned region), the ?error= parameter carries the
 // API's message and the pre-filled form re-shows the unchanged current
 // name. Forward-looking only (FR2): no history is involved on either side.
 func (app *App) handleRenameRegion(w http.ResponseWriter, r *http.Request) {

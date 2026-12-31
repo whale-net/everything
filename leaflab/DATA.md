@@ -275,7 +275,7 @@ it sets `region.owner_leaflab_user_id` to the creating user at creation
 (FR1 — a new region is never ownerless). `region.owner_leaflab_user_id` is
 a plain current-value column with no history table: no M3 capability
 transfers a region, and re-parenting never touches it. Pre-M3 regions keep
-a NULL owner (only an admin may write them).
+a NULL owner (no caller may write them).
 
 `board.name` is a plain current-value column, not a history table, by
 design (FR3, migration 016) -- board name is not an attribution dimension

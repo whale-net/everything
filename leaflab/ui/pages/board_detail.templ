@@ -456,9 +456,8 @@ templ releaseBoardZone(boardID int64) {
 //
 // Hiding the controls for a non-owner (ownedByCaller == false) is
 // presentation only, matching BoardHeader's rename form: the enforcement
-// point is the SetBoardRegion RPC's own owner-or-admin check (NFR2), not
-// this check -- and the admin-bypass path the RPC deliberately supports
-// stays available out-of-band (no dedicated admin surface in M3).
+// point is the SetBoardRegion RPC's own owner-only check, not
+// this check -- the RPC refuses any caller who does not own the board.
 templ BoardRegionCard(boardID int64, ownedByCaller bool, recordedRegionID *int64, recordedRegionName string, allRegions []*leaflabapipb.RegionTreeNode, nudge *BoardRegionNudge, actionErr string) {
 	<div id="board-region-card">
 		if actionErr != "" {

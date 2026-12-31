@@ -137,10 +137,9 @@ type repositoryStore interface {
 	ReparentRegion(ctx context.Context, regionID int64, newParentRegionID *int64) error
 	ReparentCreatesCycle(ctx context.Context, regionID, newParentRegionID int64) (bool, error)
 	// The following four methods back SetBoardRegion (#2315: FR10 board
-	// recorded region, bookkeeping only). RegionExists and
-	// GetCurrentBoardRegion are the unknown-region and no-op checks;
-	// SetBoardRegion is the write path; ListSensorRegionsForBoard is the
-	// read-only FR11 nudge snapshot in the response.
+	// recorded region, bookkeeping only). GetCurrentBoardRegion is the no-op
+	// check; SetBoardRegion is the write path; ListSensorRegionsForBoard is
+	// the read-only FR11 nudge snapshot in the response.
 	RegionExists(ctx context.Context, regionID int64) (bool, error)
 	GetCurrentBoardRegion(ctx context.Context, boardID int64) (*int64, string, error)
 	SetBoardRegion(ctx context.Context, boardID int64, regionID *int64) error
@@ -350,20 +349,13 @@ func (s *LeafLabAPIServer) requireAdmin(ctx context.Context) (callerUserID int64
 	return callerUserID, nil
 }
 
-// authorizeRegionWrite returns nil iff the caller may write to the given
-// region (M3 NFR2): its current owner, or an admin acting on the owner's
-// behalf out-of-band (the product brief's admin-bypass pattern -- unlike
-// authorizeBoardWrite, whose no-admin-exception rule is M2 FR5's, not this
-// milestone's; region/placement edits are exactly the writes NFR2 lets an
-// admin perform for an owner who asks for help). A region whose
-// owner_leaflab_user_id is NULL (pre-M3 legacy rows; CreateRegion always
-// sets the owner, FR1) has no owner to match, so only the admin bypass
-// passes -- a signed-in non-admin is codes.PermissionDenied. A region_id
-// that does not exist never reaches this helper: handlers resolve existence
-// first via GetRegionIdentity (codes.NotFound), so "unknown" is
-// distinguishable from "not yours", same ordering as RenameBoard.
-// Re-parenting never changes ownership, so this helper's verdict is
-// identical for every write on a given region.
+// authorizeRegionWrite returns nil iff the caller owns the region. A region
+// the caller does not own gets the same NotFound as an unknown region_id, so
+// a non-owner learns nothing about it, and admins get no bypass (FR
+// 5b4bd98a, 3920b43f). A region with a NULL owner matches no caller and is
+// NotFound too. Handlers resolve existence first via GetRegionIdentity.
+// Re-parenting never changes ownership, so the verdict is the same for every
+// write on a given region.
 func (s *LeafLabAPIServer) authorizeRegionWrite(ctx context.Context, region RegionIdentity) error {
 	callerUserID, err := s.callerUserID(ctx)
 	if err != nil {
@@ -373,15 +365,7 @@ func (s *LeafLabAPIServer) authorizeRegionWrite(ctx context.Context, region Regi
 	if region.OwnerLeaflabUserID != nil && *region.OwnerLeaflabUserID == callerUserID {
 		return nil
 	}
-
-	isAdmin, err := s.repo.HasRole(ctx, callerUserID, adminRole)
-	if err != nil {
-		return status.Errorf(codes.Internal, "check admin role: %v", err)
-	}
-	if isAdmin {
-		return nil
-	}
-	return status.Errorf(codes.PermissionDenied, "caller does not own region %d", region.RegionID)
+	return status.Errorf(codes.NotFound, "region %d not found", region.RegionID)
 }
 
 // validateRegionName enforces the one rule region.name's column
@@ -399,50 +383,6 @@ func validateRegionName(name string) error {
 		return fmt.Errorf("name must be at most %d characters", maxRegionNameLen)
 	}
 	return nil
-}
-
-// authorizeBoardWriteWithAdminBypass returns nil iff the caller is boardID's
-// current owner OR holds an open 'admin' grant (NFR2: "a user edits regions,
-// sensors, and boards they own; an admin can act on any owner's behalf
-// out-of-band"). This is the M3 variant of authorizeBoardWrite: the
-// product brief's admin-bypass pattern applies to region and placement
-// writes, which M2's board-write helper deliberately did not model.
-//
-// An API token or agent credential gets no admin bypass: it acts only on
-// boards its owner owns.
-//
-// An unowned board is codes.PermissionDenied even for an admin -- there is
-// no owner to act on behalf of, matching authorizeBoardWrite's unowned-board
-// handling; the admin bypass only widens who may write to an *owned* board.
-func (s *LeafLabAPIServer) authorizeBoardWriteWithAdminBypass(ctx context.Context, boardID int64) (callerUserID int64, err error) {
-	callerUserID, err = s.callerUserID(ctx)
-	if err != nil {
-		return 0, err
-	}
-
-	ownerID, owned, err := s.repo.GetCurrentBoardOwner(ctx, boardID)
-	if err != nil {
-		return 0, status.Errorf(codes.Internal, "get board owner: %v", err)
-	}
-	if !owned {
-		return 0, status.Errorf(codes.PermissionDenied, "board %d is unowned -- claim it before writing to it", boardID)
-	}
-	if ownerID == callerUserID {
-		return callerUserID, nil
-	}
-	if isCredentialCall(ctx) {
-		return 0, status.Error(codes.PermissionDenied,
-			"caller does not own this board; an API token or agent credential acts only on boards its owner owns")
-	}
-
-	isAdmin, err := s.repo.HasRole(ctx, callerUserID, adminRole)
-	if err != nil {
-		return 0, status.Errorf(codes.Internal, "check admin role: %v", err)
-	}
-	if isAdmin {
-		return callerUserID, nil
-	}
-	return 0, status.Error(codes.PermissionDenied, "caller does not own this board")
 }
 
 func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDeviceConfigRequest) (*pb.PushDeviceConfigResponse, error) {
@@ -1457,6 +1397,7 @@ func (s *LeafLabAPIServer) RenameSensor(ctx context.Context, req *pb.RenameSenso
 // exception here, same as every other write this milestone gates through
 // authorizeBoardWrite).
 //
+// The region must be one the caller owns (FR 5b4bd98a); otherwise NotFound.
 // Writes directly to Postgres and never waits on, or is gated by, a device
 // round trip (LB2): the placement is visible on the very next GetBoardDetail
 // and stamps every subsequent reading, regardless of whether the board is
@@ -1478,6 +1419,9 @@ func (s *LeafLabAPIServer) PlaceSensor(ctx context.Context, req *pb.PlaceSensorR
 	}
 
 	if _, err := s.authorizeBoardWrite(ctx, boardID); err != nil {
+		return nil, err
+	}
+	if _, err := s.visibleRegion(ctx, req.RegionId); err != nil {
 		return nil, err
 	}
 
@@ -1688,11 +1632,8 @@ func (s *LeafLabAPIServer) CreateRegion(ctx context.Context, req *pb.CreateRegio
 
 	var parentRegionID *int64
 	if req.ParentRegionId != 0 {
-		if _, err := s.repo.GetRegionIdentity(ctx, req.ParentRegionId); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, status.Errorf(codes.NotFound, "parent region %d not found", req.ParentRegionId)
-			}
-			return nil, status.Errorf(codes.Internal, "get parent region: %v", err)
+		if _, err := s.visibleRegion(ctx, req.ParentRegionId); err != nil {
+			return nil, err
 		}
 		parentRegionID = &req.ParentRegionId
 	}
@@ -1713,11 +1654,10 @@ func (s *LeafLabAPIServer) CreateRegion(ctx context.Context, req *pb.CreateRegio
 // RenameRegion renames a region (FR2): forward-looking only, since names are
 // current-value with no history table (repository.RenameRegion's doc
 // comment) -- past readings' attribution and display are unaffected.
-// Existence is checked first (codes.NotFound), then authorizeRegionWrite
-// (owner, or admin acting on the owner's behalf -- NFR2), then validation;
-// same ordering as RenameBoard, so an unknown region_id is distinguishable
-// from an unowned one and a denied caller's request reaches no write. Pure
-// Postgres write, no device round trip (LB2/NFR1).
+// Existence is checked first, then authorizeRegionWrite (owner only; a
+// region the caller does not own is NotFound, same as an unknown id), then
+// validation, so a denied caller's request reaches no write. Pure Postgres
+// write, no device round trip (LB2/NFR1).
 func (s *LeafLabAPIServer) RenameRegion(ctx context.Context, req *pb.RenameRegionRequest) (*pb.RenameRegionResponse, error) {
 	region, err := s.repo.GetRegionIdentity(ctx, req.RegionId)
 	if err != nil {
@@ -1749,8 +1689,9 @@ func (s *LeafLabAPIServer) RenameRegion(ctx context.Context, req *pb.RenameRegio
 // transaction (repository.ReparentRegion's doc comment); the region's whole
 // subtree moves with it by construction, and no descendant row is touched.
 //
-// Ordering: existence (NotFound) -> authorization (owner or admin, NFR2) ->
-// parent existence (NotFound) -> cycle rejection (FR5, FailedPrecondition)
+// Ordering: existence (NotFound) -> authorization (owner only; a region the
+// caller does not own is NotFound) -> new parent visible to the caller
+// (NotFound) -> cycle rejection (FR5, FailedPrecondition)
 // -> write. Re-parenting a region under its own current parent (or
 // re-parenting a top-level region to top-level) is refused like
 // ReassignBoardOwner's reassign-to-current-owner: it would churn the history
@@ -1772,11 +1713,8 @@ func (s *LeafLabAPIServer) ReparentRegion(ctx context.Context, req *pb.ReparentR
 
 	var newParentRegionID *int64
 	if req.ParentRegionId != 0 {
-		if _, err := s.repo.GetRegionIdentity(ctx, req.ParentRegionId); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, status.Errorf(codes.NotFound, "parent region %d not found", req.ParentRegionId)
-			}
-			return nil, status.Errorf(codes.Internal, "get parent region: %v", err)
+		if _, err := s.visibleRegion(ctx, req.ParentRegionId); err != nil {
+			return nil, err
 		}
 		newParentRegionID = &req.ParentRegionId
 	}
@@ -1821,24 +1759,12 @@ func (s *LeafLabAPIServer) ReparentRegion(ctx context.Context, req *pb.ReparentR
 // placement (sensor.region_id / sensor_region_history) or reading
 // attribution (FR10; readings snapshot sensor.region_id, never the board's).
 //
-// Authz is NFR2's per-owner write enforcement with the admin-bypass
-// pattern: the board's current owner, or an admin acting on the owner's
-// behalf out-of-band. authorizeBoardWriteWithAdminBypass, not
-// authorizeBoardWrite -- M3's region/placement writes carry the admin
-// bypass that M2's board-write helper deliberately did not model. An
-// unowned board is PermissionDenied even for an admin (no owner to act on
-// behalf of).
+// Owner only, via authorizeBoardWrite: an admin gets no bypass (FR
+// 3920b43f). A recorded region must be one the caller owns (FR 5b4bd98a).
+// Clearing has no region to check.
 //
 // Existence is checked first (GetBoardIdentity, NotFound on pgx.ErrNoRows),
-// same precedence as RenameBoard: authorizeBoardWriteWithAdminBypass's
-// unowned case cannot distinguish "unowned" from "unknown board", so the
-// existence check must precede it.
-//
-// The region-existence check (RegionExists, NotFound) runs only when
-// recording a region -- a clear has no region_id to check. Postgres' FK on
-// board_region_history.region_id (migration 017, ON DELETE RESTRICT) is the
-// backstop if a region is deleted between this check and the write; that
-// surfaces as codes.Internal, the ordinary wrapped-error path.
+// so an unknown board is distinguishable from an unowned one.
 //
 // No-op writes are refused rather than churned (FailedPrecondition):
 // recording the region the board is already recorded in, or clearing when
@@ -1849,9 +1775,10 @@ func (s *LeafLabAPIServer) ReparentRegion(ctx context.Context, req *pb.ReparentR
 // recorded region actually changed.
 //
 // The response carries the board's sensors with their current placements,
-// read after the write (ListSensorRegionsForBoard) -- read-only input for
-// FR11's non-blocking nudge, which lives in the UI (#2318): the system
-// never moves a sensor automatically (FR10).
+// read after the write (ListSensorRegionsForBoard). Regions the caller does
+// not own are blanked (region_id and region_name), and hidden sensors are
+// omitted. The FR11 nudge lives in the UI (#2318): the system never moves a
+// sensor automatically (FR10).
 func (s *LeafLabAPIServer) SetBoardRegion(ctx context.Context, req *pb.SetBoardRegionRequest) (*pb.SetBoardRegionResponse, error) {
 	if _, err := s.repo.GetBoardIdentity(ctx, req.BoardId); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1860,17 +1787,14 @@ func (s *LeafLabAPIServer) SetBoardRegion(ctx context.Context, req *pb.SetBoardR
 		return nil, status.Errorf(codes.Internal, "get board identity: %v", err)
 	}
 
-	if _, err := s.authorizeBoardWriteWithAdminBypass(ctx, req.BoardId); err != nil {
+	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
+	if err != nil {
 		return nil, err
 	}
 
 	if req.RegionId != nil {
-		exists, err := s.repo.RegionExists(ctx, *req.RegionId)
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "check region: %v", err)
-		}
-		if !exists {
-			return nil, status.Errorf(codes.NotFound, "region %d not found", *req.RegionId)
+		if _, err := s.visibleRegion(ctx, *req.RegionId); err != nil {
+			return nil, err
 		}
 	}
 
@@ -1902,14 +1826,37 @@ func (s *LeafLabAPIServer) SetBoardRegion(ctx context.Context, req *pb.SetBoardR
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list sensor regions: %v", err)
 	}
+	ownedRegions, err := s.repo.ListVisibleRegions(ctx, callerUserID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list visible regions: %v", err)
+	}
+	hidden, err := s.repo.HiddenSensorIDs(ctx, callerUserID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list hidden sensors: %v", err)
+	}
+
+	if regionID != nil {
+		if _, ok := ownedRegions[*regionID]; !ok {
+			regionID, regionName = nil, ""
+		}
+	}
 
 	sensors := make([]*pb.BoardSensorRegion, 0, len(sensorRows))
 	for _, r := range sensorRows {
+		if hidden[r.SensorID] {
+			continue
+		}
+		sensorRegionID, sensorRegionName := r.RegionID, r.RegionName
+		if sensorRegionID != nil {
+			if _, ok := ownedRegions[*sensorRegionID]; !ok {
+				sensorRegionID, sensorRegionName = nil, ""
+			}
+		}
 		sensors = append(sensors, &pb.BoardSensorRegion{
 			SensorId:   r.SensorID,
 			SensorName: r.SensorName,
-			RegionId:   r.RegionID,
-			RegionName: r.RegionName,
+			RegionId:   sensorRegionID,
+			RegionName: sensorRegionName,
 		})
 	}
 

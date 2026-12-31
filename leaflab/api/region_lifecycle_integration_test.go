@@ -7,7 +7,7 @@
 // creation, the SCD2 close-and-open plus mirror-column sync inside one
 // transaction, the recursive-CTE cycle walk, that a rename is a pure
 // current-value write (no history churn, no reading reattribution), and the
-// owner-plus-admin-bypass write fence enforced against real SQL.
+// owner-only write fence enforced against real SQL.
 //
 // Same harness as repository_integration_test.go: schema setup runs the real
 // migrations via newLeafLabTestPool (testdb_integration_test.go), so these
@@ -442,7 +442,9 @@ func sameNullableInt64(a, b *int64) bool {
 func TestRegionLifecycle_ServerCreate_WritesOwnerAndInitialHistoryRow(t *testing.T) {
 	repo, pool := newRegionLifecycleTestRepo(t)
 	ownerID := regionLCSeedUser(t, pool, "region-owner")
-	parentID := migration016SeedRegion(t, pool, "api-parent", 0)
+	// The parent must be one the caller owns (FR 5b4bd98a).
+	parentID, err := repo.CreateRegion(context.Background(), "api-parent", nil, ownerID)
+	require.NoError(t, err)
 	srv := NewLeafLabAPIServer(repo, nil, slog.Default())
 
 	t.Run("nested under an existing parent", func(t *testing.T) {
@@ -475,13 +477,12 @@ func TestRegionLifecycle_ServerCreate_WritesOwnerAndInitialHistoryRow(t *testing
 	})
 }
 
-// TestRegionLifecycle_Server_NonOwnerWriteRejected_OwnerAndAdminAllowed is
-// NFR2's fence against the real authorization path (callerUserID ->
-// GetLeafLabUserIDBySub -> authorizeRegionWrite -> HasRole, all real SQL):
-// a non-owner's rename and re-parent are PermissionDenied and reach no write,
-// the owner's succeed, and the admin bypass works through the real
-// leaflab_user_role grant.
-func TestRegionLifecycle_Server_NonOwnerWriteRejected_OwnerAndAdminAllowed(t *testing.T) {
+// TestRegionLifecycle_Server_NonOwnerWriteRejected_OwnerAllowed_AdminNoBypass
+// is the owner-only fence against the real authorization path
+// (callerUserID -> GetLeafLabUserIDBySub -> authorizeRegionWrite, real SQL):
+// a non-owner's rename and re-parent are NotFound and reach no write, the
+// owner's succeed, and an admin gets no bypass (FR 3920b43f).
+func TestRegionLifecycle_Server_NonOwnerWriteRejected_OwnerAllowed_AdminNoBypass(t *testing.T) {
 	ctx := context.Background()
 	repo, pool := newRegionLifecycleTestRepo(t)
 	ownerID := regionLCSeedUser(t, pool, "region-owner")
@@ -493,23 +494,25 @@ func TestRegionLifecycle_Server_NonOwnerWriteRejected_OwnerAndAdminAllowed(t *te
 	ownedRegion, err := repo.CreateRegion(ctx, "owner-garden", nil, ownerID)
 	require.NoError(t, err)
 	otherRoot := migration016SeedRegion(t, pool, "other-root", 0)
+	ownedParent, err := repo.CreateRegion(ctx, "owner-root", nil, ownerID)
+	require.NoError(t, err)
 
 	srv := NewLeafLabAPIServer(repo, nil, slog.Default())
 
-	// Non-owner rename: PermissionDenied, no write reaches the region.
+	// Non-owner rename: NotFound, no write reaches the region.
 	_, err = srv.RenameRegion(regionLCClaimsCtx("region-other"),
 		&pb.RenameRegionRequest{RegionId: ownedRegion, Name: "hijacked"})
 	require.Error(t, err)
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.Equal(t, codes.NotFound, status.Code(err))
 	name, _, _ := regionLCRegionRow(t, pool, ownedRegion)
 	assert.Equal(t, "owner-garden", name, "a denied rename must not change the name")
 
-	// Non-owner re-parent: PermissionDenied, and neither the mirror column
-	// nor the history moves.
+	// Non-owner re-parent: NotFound, and neither the mirror column nor the
+	// history moves.
 	_, err = srv.ReparentRegion(regionLCClaimsCtx("region-other"),
 		&pb.ReparentRegionRequest{RegionId: ownedRegion, ParentRegionId: otherRoot})
 	require.Error(t, err)
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.Equal(t, codes.NotFound, status.Code(err))
 	_, parent, _ := regionLCRegionRow(t, pool, ownedRegion)
 	assert.Nil(t, parent, "a denied re-parent must not move the mirror column")
 	assert.Len(t, regionLCParentHistoryRows(t, pool, ownedRegion), 1,
@@ -522,24 +525,32 @@ func TestRegionLifecycle_Server_NonOwnerWriteRejected_OwnerAndAdminAllowed(t *te
 	name, _, _ = regionLCRegionRow(t, pool, ownedRegion)
 	assert.Equal(t, "renamed-by-owner", name)
 
-	// Owner re-parent succeeds: SCD2 close-and-open + mirror, end to end.
+	// Owner re-parent under another owner's region is NotFound (the parent
+	// is not visible), so it re-parents under the owner's own region.
 	_, err = srv.ReparentRegion(regionLCClaimsCtx("region-owner"),
 		&pb.ReparentRegionRequest{RegionId: ownedRegion, ParentRegionId: otherRoot})
+	require.Error(t, err)
+	assert.Equal(t, codes.NotFound, status.Code(err))
+
+	// Owner re-parent succeeds: SCD2 close-and-open + mirror, end to end.
+	_, err = srv.ReparentRegion(regionLCClaimsCtx("region-owner"),
+		&pb.ReparentRegionRequest{RegionId: ownedRegion, ParentRegionId: ownedParent})
 	require.NoError(t, err)
 	_, parent, _ = regionLCRegionRow(t, pool, ownedRegion)
 	require.NotNil(t, parent)
-	assert.Equal(t, otherRoot, *parent)
+	assert.Equal(t, ownedParent, *parent)
 	rows := regionLCParentHistoryRows(t, pool, ownedRegion)
 	require.Len(t, rows, 2)
 	assert.Nil(t, rows[1].ValidTo)
 	require.NotNil(t, rows[1].ParentRegionID)
-	assert.Equal(t, otherRoot, *rows[1].ParentRegionID)
+	assert.Equal(t, ownedParent, *rows[1].ParentRegionID)
 
-	// Admin bypass through the real leaflab_user_role grant (NFR2): an admin
-	// who does not own the region may rename it.
+	// No admin bypass (FR 3920b43f): an admin who does not own the region
+	// gets NotFound and the name is unchanged.
 	_, err = srv.RenameRegion(regionLCClaimsCtx("region-admin", "admin"),
 		&pb.RenameRegionRequest{RegionId: ownedRegion, Name: "renamed-by-admin"})
-	require.NoError(t, err)
+	require.Error(t, err)
+	assert.Equal(t, codes.NotFound, status.Code(err))
 	name, _, _ = regionLCRegionRow(t, pool, ownedRegion)
-	assert.Equal(t, "renamed-by-admin", name)
+	assert.Equal(t, "renamed-by-owner", name)
 }

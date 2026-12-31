@@ -388,8 +388,8 @@ func (app *App) handlePlaceSensor(w http.ResponseWriter, r *http.Request) {
 // handleSetBoardRegion is FR10's set/change/clear form's POST target
 // (#2318), routed at "POST /boards/{board_id}/region". It calls
 // SetBoardRegion on leaflab-api with the signed-in user's own access token
-// (NFR2; the owner-or-admin check is the RPC's
-// authorizeBoardWriteWithAdminBypass) and re-renders exactly the
+// (NFR2; the owner-only check is the RPC's authorizeBoardWrite) and
+// re-renders exactly the
 // "#board-region-card" fragment (pages.BoardRegionCard) via HTMX -- the
 // picker's hx-target="#board-region-card" hx-swap="outerHTML" -- never the
 // whole page.

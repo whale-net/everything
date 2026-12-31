@@ -1380,8 +1380,8 @@ const maxRegionNameLen = 255
 // RegionIdentity is a region's current-value state, the region-lifecycle
 // analog of BoardIdentity. OwnerLeaflabUserID is nil when the region
 // predates M3's create path (migration 013 added the column nullable;
-// pre-existing regions were never assigned an owner -- only an admin may
-// write such a region, per NFR2's owner-plus-admin-bypass rule).
+// pre-existing regions were never assigned an owner, so no caller may write
+// one).
 // ParentRegionID is nil for a top-level region (the mirror column's NULL is
 // meaningful state, mirrored by the open region_parent_history row).
 type RegionIdentity struct {
