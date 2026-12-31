@@ -1,17 +1,19 @@
-// Smart-pot outer shell — a parametric faceted pot that wraps a dark nursery
-// pot liner. Bottom drain hole and standoffs keep the liner out of runoff;
-// one flat side carries the TCA9548A mux bay and a small air/light sensor pod;
-// the opposite flat side has a chopstick-sized hole for an elevated light
-// sensor. All dimensions are millimetres.
+// Smart-pot outer shell — a fluted outer extrusion around a round inner
+// cavity, sized for a dark nursery-pot liner. Bottom drain and standoffs keep
+// the liner out of runoff; one side carries the TCA9548A mux bay plus dedicated
+// raised pods for the SHT31-D and BH1750; the opposite side has a
+// chopstick-sized hole for an elevated light sensor. Dimensions in mm.
 
 /* [Pot] */
 liner_base_d = 90;        // Liner pot bottom diameter
 liner_top_d = 120;        // Liner pot top diameter
 liner_h = 100;            // Liner pot height
-liner_clearance = 1.5;    // Gap per flat between liner and shell
-wall = 2.4;
+liner_clearance = 1.5;    // Radial gap between liner and round cavity
+wall = 2.4;               // Minimum wall at the flute troughs
 floor_t = 2.0;
-sides = 8;                // Extruded polygon sides; one flat faces +/-X
+flutes = 12;              // Wavy lobes of the outer extrusion
+flute_amp = 3.0;          // Lobe depth, crest to trough
+profile_n = 288;          // Profile resolution
 
 /* [Drainage] */
 drain_d = 34;             // Bottom drain hole
@@ -32,44 +34,62 @@ board_h = 31.5;           // TCA9548A PCB length (long edge)
 board_hole_inset = 4.5;   // M3 holes, diagonal corners
 screw_d = 2.8;            // M3 self-tapping pilot
 
-/* [Sensor pod — SHT31-D + BH1750, side mounted below the mux bay] */
-pod_z = 22;
-pod_inner_w = 32;         // Holds both breakouts side by side
-pod_inner_h = 20;
-pod_inner_depth = 11;
+/* [Dedicated sensor pods — raised above the shell] */
+pod_gap = 4.0;            // Air/water gap between shell crest and pod back
 pod_wall = 2.0;
+sht_z = 22;
+sht_inner_w = 14;         // SHT31-D is 12 x 10
+sht_inner_h = 12;
+sht_inner_d = 7;
+light_z = 90;
+light_inner_w = 17;       // BH1750 is 13.9 x 10.5
+light_inner_h = 13;
+light_inner_d = 6;
 
-/* [Chopstick hole — opposite side] */
+/* [Chopstick socket — vertical, opposite side] */
 chop_d = 8.2;             // Fits a standard 7-8 mm chopstick
-chop_z = 80;
-chop_boss_d = 14;
+chop_socket_outer_d = 14;
+chop_socket_top = 4;      // Protrudes above the rim
+chop_socket_len = 42;     // Depth of the blind bore
 
 /* [Quality] */
 $fn = 96;
 
 eps = 0.05;
-apothem_cos = cos(180/sides);
+ear = 6; // Standoff block embed into the shell
 
-// Liner radius sits on the inner flat; the shell wraps it with constant wall.
-function in_apothem(z) = liner_base_d/2 + liner_clearance
+function r_in(z) = liner_base_d/2 + liner_clearance
     + ((liner_top_d - liner_base_d)/2) * z / liner_h;
-function out_apothem(z) = in_apothem(z) + wall;
+function r_mid(z) = r_in(z) + wall + flute_amp;
+function r_crest(z) = r_mid(z) + flute_amp;
 
-module frustum_apothem(a0, a1, h, z0 = 0) {
-    r0 = a0 / apothem_cos;
-    r1 = a1 / apothem_cos;
-    translate([0, 0, z0]) linear_extrude(height = h, scale = r1/r0, $fn = sides)
-        rotate([0, 0, 180/sides]) circle(r = r0, $fn = sides);
+function wavy_ring(z, base, amp) = [
+    for (i = [0 : profile_n - 1])
+        let (a = i * 360 / profile_n,
+             r = base + amp * cos(flutes * a))
+        [r * cos(a), r * sin(a), z]
+];
+
+module outer_solid() {
+    // Straight-walled loft between the bottom and top wavy rings.
+    n = profile_n;
+    pts = concat(wavy_ring(0, r_mid(0), flute_amp),
+                 wavy_ring(liner_h, r_mid(liner_h), flute_amp));
+    faces = concat(
+        [for (i = [0 : n - 1]) let (j = (i + 1) % n) [i, n + i, n + j, j]],
+        [[for (i = [0 : n - 1]) i]],
+        [[for (i = [n - 1 : -1 : 0]) n + i]]
+    );
+    polyhedron(points = pts, faces = faces);
 }
 
-module shell() {
-    difference() {
-        frustum_apothem(out_apothem(0), out_apothem(liner_h), liner_h);
-        translate([0, 0, floor_t])
-            frustum_apothem(in_apothem(floor_t), in_apothem(liner_h + 1),
-                            liner_h + 1 - floor_t);
-        translate([0, 0, -eps]) cylinder(d = drain_d, h = floor_t + 2*eps);
-    }
+module inner_cavity() {
+    // Round conical cavity, slightly extended past the rim so the cut is clean.
+    r0 = r_in(floor_t);
+    r1 = r_in(liner_h + 1);
+    translate([0, 0, floor_t])
+        linear_extrude(height = liner_h + 1 - floor_t, scale = r1/r0)
+            circle(r = r0);
 }
 
 module standoffs() {
@@ -80,99 +100,119 @@ module standoffs() {
 }
 
 module bay_solid() {
-    x0 = out_apothem(bay_z) - 1.5;
-    x1 = out_apothem(bay_z) + 0.6 + bay_inner_depth;
+    // Starts deep inside the wall; the round cavity trims the inside later.
+    x0 = r_in(bay_z) - 2;
+    x_back = r_crest(bay_z + bay_inner_h/2 + bay_wall) + 2;
+    x1 = x_back + bay_inner_depth;
     ow = bay_inner_w + 2*bay_wall;
     oh = bay_inner_h + 2*bay_wall;
     translate([x0, -ow/2, bay_z - oh/2]) cube([x1 - x0, ow, oh]);
     // Screw bosses around the four M3 holes.
     for (sy = [-1, 1], sz = [-1, 1])
-        translate([out_apothem(bay_z) + 0.6,
-                   sy * (board_w/2 - board_hole_inset),
+        translate([x_back, sy * (board_w/2 - board_hole_inset),
                    bay_z + sz * (board_h/2 - board_hole_inset)])
-            rotate([0, 90, 0])
-                cylinder(d = 6.5, h = board_standoff);
+            rotate([0, 90, 0]) cylinder(d = 6.5, h = board_standoff);
 }
 
 module bay_cavity() {
-    translate([out_apothem(bay_z) + 0.6, -bay_inner_w/2, bay_z - bay_inner_h/2])
+    x_back = r_crest(bay_z + bay_inner_h/2 + bay_wall) + 2;
+    translate([x_back, -bay_inner_w/2, bay_z - bay_inner_h/2])
         cube([bay_inner_depth + eps, bay_inner_w, bay_inner_h]);
 }
 
 module bay_holes() {
-    // Leftover drills: M3 pilot holes, sensor wire exits, lid screw pilot.
+    x_back = r_crest(bay_z + bay_inner_h/2 + bay_wall) + 2;
     for (sy = [-1, 1], sz = [-1, 1])
-        translate([out_apothem(bay_z) + 0.6 + board_standoff - 6,
+        translate([x_back + board_standoff - 6,
                    sy * (board_w/2 - board_hole_inset),
                    bay_z + sz * (board_h/2 - board_hole_inset)])
             rotate([0, 90, 0]) cylinder(d = screw_d, h = 6 + eps);
     // Wire exits in the bay floor: two sensor leads and the soil probe.
     for (y = [-9, 0, 9])
-        translate([out_apothem(bay_z) + 8, y, bay_z - bay_inner_h/2 - bay_wall - eps])
+        translate([x_back + 8, y, bay_z - bay_inner_h/2 - bay_wall - eps])
             cylinder(d = (y == 0 ? 6 : 4.2), h = bay_wall + 2*eps);
-    // Vent / light slots in the bay floor.
+    // Bay floor vent slots.
     for (y = [-10 : 5 : 10])
-        translate([out_apothem(bay_z) + 15, y - 1.5, bay_z - bay_inner_h/2 - bay_wall - eps])
+        translate([x_back + 15, y - 1.5,
+                   bay_z - bay_inner_h/2 - bay_wall - eps])
             cube([2, 3, bay_wall + 2*eps]);
 }
 
-module pod_solid() {
-    x0 = out_apothem(pod_z) - 1.2;
-    x1 = out_apothem(pod_z) + 0.3 + pod_inner_depth;
-    ow = pod_inner_w + 2*pod_wall;
-    oh = pod_inner_h + 2*pod_wall;
-    translate([x0, -ow/2, pod_z - oh/2]) cube([x1 - x0, ow, oh]);
+module sensor_pod(iw, ih, id, z, cable_d) {
+    // Dedicated open-front nook held pod_gap above the fluted shell on a
+    // central standoff block, with a roof overhang and floor drain slots.
+    x_surf = r_crest(z + ih/2 + pod_wall);
+    x_back = x_surf + pod_gap;
+    x_front = x_back + id;
+    ow = iw + 2*pod_wall;
+    oh = ih + 2*pod_wall;
+    // Outer body and roof overhang.
+    translate([x_back - pod_wall, -ow/2, z - oh/2])
+        cube([id + pod_wall, ow, oh]);
+    translate([x_front, -ow/2, z + ih/2])
+        cube([3, ow, pod_wall]);
+    // Standoff block tying the pod back to the shell.
+    translate([x_surf - ear, -5, z - 4])
+        cube([pod_gap + ear, 10, 8]);
 }
 
-module pod_cavity() {
-    translate([out_apothem(pod_z) + 0.3, -pod_inner_w/2, pod_z - pod_inner_h/2])
-        cube([pod_inner_depth + eps, pod_inner_w, pod_inner_h]);
+module sensor_pod_cavity(iw, ih, id, z) {
+    x_back = r_crest(z + ih/2 + pod_wall) + pod_gap;
+    translate([x_back, -iw/2, z - ih/2])
+        cube([id + eps, iw, ih]);
 }
 
-module pod_ledges() {
-    // Bottom ledges the breakouts rest on, set against the back wall.
-    for (y = [-8, 8])
-        translate([out_apothem(pod_z) + 0.3, y - 6.5,
-                   pod_z - pod_inner_h/2])
-            cube([6, 13, 1.6]);
+module sensor_pod_holes(iw, ih, id, z, cable_d) {
+    x_back = r_crest(z + ih/2 + pod_wall) + pod_gap;
+    z_floor = z - ih/2 - pod_wall - eps;
+    // Cable exit in the floor.
+    translate([x_back + id*0.35, 0, z_floor])
+        cylinder(d = cable_d, h = pod_wall + 2*eps);
+    // Floor drain slots either side of the cable exit.
+    for (y = [-iw/4 - 0.8, iw/4 - 0.8])
+        translate([x_back + 1.5, y, z_floor])
+            cube([id - 3, 1.6, pod_wall + 2*eps]);
 }
 
-module pod_holes() {
-    // Wire exits through the pod floor.
-    for (y = [-8, 8])
-        translate([out_apothem(pod_z) + 6, y, pod_z - pod_inner_h/2 - pod_wall - eps])
-            cylinder(d = 5, h = pod_wall + 2*eps);
+module chopstick_socket() {
+    // Vertical tube fused to the rim on the -X crest so a chopstick stands
+    // straight up above the plant.
+    cx = -r_crest(liner_h);
+    z0 = liner_h - chop_socket_len - 6;
+    z1 = liner_h + chop_socket_top;
+    translate([cx, 0, z0])
+        cylinder(d = chop_socket_outer_d, h = z1 - z0);
 }
 
-module chopstick_boss() {
-    cx = out_apothem(chop_z);
-    translate([-(cx + 4), 0, chop_z]) rotate([0, 90, 0])
-        cylinder(d = chop_boss_d, h = 4.5);
-}
-
-module chopstick_hole() {
-    cx = out_apothem(chop_z);
-    translate([-(cx + 5), 0, chop_z]) rotate([0, 90, 0])
-        cylinder(d = chop_d, h = cx + 5 - in_apothem(chop_z) + 1);
+module chopstick_bore() {
+    cx = -r_crest(liner_h);
+    z_top = liner_h + chop_socket_top + eps;
+    translate([cx, 0, z_top - chop_socket_len])
+        cylinder(d = chop_d, h = chop_socket_len + eps);
 }
 
 module smart_pot() {
-    color("burlywood")
+    color("burlywood") {
         difference() {
             union() {
-                shell();
-                standoffs();
+                outer_solid();
                 bay_solid();
-                pod_solid();
-                pod_ledges();
-                chopstick_boss();
+                sensor_pod(sht_inner_w, sht_inner_h, sht_inner_d, sht_z, 4.5);
+                sensor_pod(light_inner_w, light_inner_h, light_inner_d, light_z, 4.5);
+                chopstick_socket();
             }
+            inner_cavity();
+            translate([0, 0, -eps]) cylinder(d = drain_d, h = floor_t + 2*eps);
             bay_cavity();
             bay_holes();
-            pod_cavity();
-            pod_holes();
-            chopstick_hole();
+            sensor_pod_cavity(sht_inner_w, sht_inner_h, sht_inner_d, sht_z);
+            sensor_pod_holes(sht_inner_w, sht_inner_h, sht_inner_d, sht_z, 4.5);
+            sensor_pod_cavity(light_inner_w, light_inner_h, light_inner_d, light_z);
+            sensor_pod_holes(light_inner_w, light_inner_h, light_inner_d, light_z, 4.5);
+            chopstick_bore();
         }
+        standoffs();
+    }
 }
 
 // Standalone render.
