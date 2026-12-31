@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -182,23 +183,33 @@ func TestSanitizeProviderErrorPreservesClassificationWithoutLeaking(t *testing.T
 		t.Fatalf("sanitizeProviderError(nil) = %v, want nil", err)
 	}
 	cases := []struct {
-		name string
-		in   string
-		want string
+		name     string
+		in       string
+		want     string
+		wantCat  session.ErrorCategory
+		leakText string
 	}{
-		{"timeout", "context deadline exceeded", "provider timeout during correction"},
-		{"rate limit", "rate limit exceeded", "provider rate limit during correction"},
-		{"server", ": 503 service unavailable", "transient transport failure during correction"},
-		{"auth", ": 401 unauthorized", "auth/permission failure during correction"},
-		{"model", "model not served", "model not served during correction"},
-		{"unknown", "candidate-value-should-never-leak", "provider error during correction"},
+		{"timeout", "context deadline exceeded candidate-leak", "provider timeout during correction", session.ErrorCategoryRetryable, "candidate-leak"},
+		{"rate limit", "rate limit exceeded candidate-leak", "provider rate limit during correction", session.ErrorCategoryRetryable, "candidate-leak"},
+		{"server 5xx", ": 503 service unavailable candidate-leak", "transient transport failure during correction", session.ErrorCategoryRetryable, "candidate-leak"},
+		{"connection reset", "read tcp: connection reset by peer candidate-leak", "transient transport failure during correction", session.ErrorCategoryRetryable, "candidate-leak"},
+		{"dns", "dial tcp: lookup api: no such host candidate-leak", "transient transport failure during correction", session.ErrorCategoryRetryable, "candidate-leak"},
+		{"connection refused", "dial tcp: connection refused candidate-leak", "transient transport failure during correction", session.ErrorCategoryRetryable, "candidate-leak"},
+		{"eof", "unexpected eof candidate-leak", "transient transport failure during correction", session.ErrorCategoryRetryable, "candidate-leak"},
+		{"auth", ": 401 unauthorized candidate-leak", "auth/permission failure during correction", session.ErrorCategoryNonRetryable, "candidate-leak"},
+		{"model", "model not served candidate-leak", "model not served during correction", session.ErrorCategoryNonRetryable, "candidate-leak"},
+		{"unknown", "candidate-value-should-never-leak", "provider error during correction", session.ErrorCategoryNonRetryable, "candidate-value-should-never-leak"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			err := sanitizeProviderError(errors.New(tc.in))
 			require.Error(t, err)
 			assert.Equal(t, tc.want, err.Error())
-			assert.NotContains(t, err.Error(), "candidate-value-should-never-leak")
+			assert.NotContains(t, err.Error(), tc.leakText)
+			wrapped := fmt.Errorf("call model: correction attempt 2: %w", err)
+			category, detail := classifyError(wrapped)
+			assert.Equal(t, tc.wantCat, category)
+			assert.NotContains(t, detail, tc.leakText)
 		})
 	}
 }
@@ -239,6 +250,407 @@ func TestResponseUsageAccumulatorFoldsAttemptsAndCompleteness(t *testing.T) {
 	require.NotNil(t, folded.WebSearchRequests)
 	assert.Equal(t, int64(2), *folded.WebSearchRequests, "web search count remains valid when the later call could not search")
 	assert.Equal(t, "gen-2", folded.GenerationID)
+}
+
+func TestEnforceResponseContractMultiAttemptFirstSuccessThenLastSuccess(t *testing.T) {
+	contract := &ResponseContract{Schema: rcStringSchema("text"), AttemptLimit: 3}
+	providerOnly := &llm.ProviderPreferences{Only: []string{"together"}}
+
+	t.Run("second attempt valid", func(t *testing.T) {
+		var calls []llm.Request
+		var progress []events.ResponseProgress
+		responses := []llm.Response{
+			{Message: llm.Message{Role: llm.RoleAssistant, Content: "candidate-secret"},
+				Usage: llm.UsageReport{PromptTokens: 5, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(100), GenerationID: "gen-1"}},
+			{Message: llm.Message{Role: llm.RoleAssistant, Content: `{"text":"fixed"}`},
+				Usage: llm.UsageReport{PromptTokens: 7, CompletionTokens: 2, ProviderCostUSD: rcProviderCost(200), GenerationID: "gen-2"}},
+		}
+		ops := responseContractOps{
+			complete: func(_ context.Context, req llm.Request) (llm.Response, error) {
+				calls = append(calls, req)
+				return responses[len(calls)], nil
+			},
+			recordProgress: func(_ context.Context, _ uuid.UUID, _ int, p events.ResponseProgress) error {
+				progress = append(progress, p)
+				return nil
+			},
+			sumCost: func(context.Context, uuid.UUID) (float64, error) { return 0, nil },
+		}
+		base := []llm.Message{
+			{Role: llm.RoleSystem, Content: "base prompt"},
+			{Role: llm.RoleUser, Content: "question"},
+		}
+		in := CallModelInput{
+			SessionID:        uuid.New(),
+			Turn:             1,
+			Model:            "test-model",
+			Provider:         providerOnly,
+			ResponseContract: contract,
+		}
+		result, err := enforceResponseContractWithOps(context.Background(), in, base, responses[0], ops)
+		require.NoError(t, err)
+		require.NotNil(t, result.ResponseOutcome)
+		require.NotNil(t, result.ResponseOutcome.AcceptedJSON)
+		assert.Equal(t, `{"text":"fixed"}`, *result.ResponseOutcome.AcceptedJSON)
+		assert.Equal(t, int64(12), result.Response.Usage.PromptTokens)
+		assert.Equal(t, int64(3), result.Response.Usage.CompletionTokens)
+		require.NotNil(t, result.Response.Usage.ProviderCostUSD)
+		assert.Equal(t, llm.CostUSD(300), *result.Response.Usage.ProviderCostUSD)
+		assert.Equal(t, "gen-2", result.Response.Usage.GenerationID)
+		assert.Equal(t, []events.ResponseProgress{{Attempt: 2, AttemptLimit: 3}}, progress)
+
+		require.Len(t, calls, 1)
+		req := calls[0]
+		assert.Equal(t, llm.ResponseModeBuffered, req.ResponseMode)
+		assert.Empty(t, req.Tools, "corrections must be tool-free")
+		assert.Equal(t, providerOnly, req.Provider)
+		require.Len(t, req.Messages, 4)
+		assert.Equal(t, "candidate-secret", req.Messages[2].Content, "rejected candidate stays activity-local and is sent only back to the provider")
+		assert.Contains(t, req.Messages[3].Content, "attempt 2 of 3")
+		assert.Contains(t, req.Messages[3].Content, "root")
+		raw, err := json.Marshal(result.ResponseOutcome)
+		require.NoError(t, err)
+		assert.NotContains(t, string(raw), "candidate-secret")
+	})
+
+	t.Run("third attempt valid at limit 3", func(t *testing.T) {
+		var calls []llm.Request
+		var progress []events.ResponseProgress
+		responses := []llm.Response{
+			{Message: llm.Message{Role: llm.RoleAssistant, Content: "bad-1"},
+				Usage: llm.UsageReport{PromptTokens: 2, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(10)}},
+			{Message: llm.Message{Role: llm.RoleAssistant, Content: "bad-2"},
+				Usage: llm.UsageReport{PromptTokens: 3, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(20)}},
+			{Message: llm.Message{Role: llm.RoleAssistant, Content: `{"text":"ok"}`},
+				Usage: llm.UsageReport{PromptTokens: 4, CompletionTokens: 2, ProviderCostUSD: rcProviderCost(30)}},
+		}
+		ops := responseContractOps{
+			complete: func(_ context.Context, req llm.Request) (llm.Response, error) {
+				calls = append(calls, req)
+				return responses[len(calls)], nil
+			},
+			recordProgress: func(_ context.Context, _ uuid.UUID, _ int, p events.ResponseProgress) error {
+				progress = append(progress, p)
+				return nil
+			},
+			sumCost: func(context.Context, uuid.UUID) (float64, error) { return 0, nil },
+		}
+		in := CallModelInput{SessionID: uuid.New(), Turn: 1, Model: "test-model", ResponseContract: contract}
+		result, err := enforceResponseContractWithOps(context.Background(), in, nil, responses[0], ops)
+		require.NoError(t, err)
+		require.NotNil(t, result.ResponseOutcome)
+		require.NotNil(t, result.ResponseOutcome.AcceptedJSON)
+		assert.Equal(t, int64(9), result.Response.Usage.PromptTokens)
+		assert.Equal(t, int64(4), result.Response.Usage.CompletionTokens)
+		assert.Equal(t, []events.ResponseProgress{
+			{Attempt: 2, AttemptLimit: 3},
+			{Attempt: 3, AttemptLimit: 3},
+		}, progress)
+		assert.Len(t, calls, 2)
+		require.Len(t, calls[0].Messages, 2)
+		assert.Contains(t, calls[0].Messages[1].Content, "attempt 2 of 3")
+		require.Len(t, calls[1].Messages, 2)
+		assert.Contains(t, calls[1].Messages[1].Content, "attempt 3 of 3")
+	})
+}
+
+func TestEnforceResponseContractExhaustionBoundaries(t *testing.T) {
+	for _, limit := range []int32{1, 3, 10} {
+		t.Run(fmt.Sprintf("limit %d", limit), func(t *testing.T) {
+			contract := &ResponseContract{Schema: rcStringSchema("text"), AttemptLimit: limit}
+			responses := make([]llm.Response, limit)
+			for i := range responses {
+				responses[i] = llm.Response{
+					Message: llm.Message{Role: llm.RoleAssistant, Content: fmt.Sprintf("bad-%d", i)},
+					Usage:   llm.UsageReport{PromptTokens: 2, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(10)},
+				}
+			}
+			var calls []llm.Request
+			var progress []events.ResponseProgress
+			ops := responseContractOps{
+				complete: func(_ context.Context, req llm.Request) (llm.Response, error) {
+					calls = append(calls, req)
+					return responses[len(calls)%len(responses)], nil
+				},
+				recordProgress: func(_ context.Context, _ uuid.UUID, _ int, p events.ResponseProgress) error {
+					progress = append(progress, p)
+					return nil
+				},
+				sumCost: func(context.Context, uuid.UUID) (float64, error) { return 0, nil },
+			}
+			in := CallModelInput{SessionID: uuid.New(), Turn: 1, Model: "test-model", ResponseContract: contract}
+			result, err := enforceResponseContractWithOps(context.Background(), in, nil, responses[0], ops)
+			require.NoError(t, err)
+			require.NotNil(t, result.ResponseOutcome)
+			require.NotNil(t, result.ResponseOutcome.Failure)
+			failure := result.ResponseOutcome.Failure
+			assert.Equal(t, events.ResponseValidationExhaustedCode, failure.Code)
+			assert.Equal(t, limit, failure.AttemptsUsed)
+			assert.Equal(t, limit, failure.AttemptLimit)
+			assert.Equal(t, "root", failure.Path)
+			assert.Empty(t, result.Response.Message.Content)
+			assert.Equal(t, int64(2*limit), result.Response.Usage.PromptTokens)
+			assert.Equal(t, int64(limit), result.Response.Usage.CompletionTokens)
+			assert.Len(t, calls, int(limit)-1, "exhaustion stops with no further generation")
+			assert.Len(t, progress, int(limit)-1)
+			for i, p := range progress {
+				assert.Equal(t, int32(i+2), p.Attempt)
+				assert.Equal(t, limit, p.AttemptLimit)
+			}
+		})
+	}
+}
+
+func TestEnforceResponseContractCorrectionRejectsToolCalls(t *testing.T) {
+	contract := &ResponseContract{Schema: rcStringSchema("text"), AttemptLimit: 2}
+	var calls []llm.Request
+	ops := responseContractOps{
+		complete: func(_ context.Context, req llm.Request) (llm.Response, error) {
+			calls = append(calls, req)
+			return llm.Response{
+				Message:   llm.Message{Role: llm.RoleAssistant, Content: `{"text":"ok"}`},
+				ToolCalls: []llm.ToolCall{{ID: "call-1", Name: "search", Arguments: "{}"}},
+				Usage:     llm.UsageReport{PromptTokens: 2, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(10)},
+			}, nil
+		},
+		recordProgress: func(context.Context, uuid.UUID, int, events.ResponseProgress) error { return nil },
+		sumCost:        func(context.Context, uuid.UUID) (float64, error) { return 0, nil },
+	}
+	first := llm.Response{
+		Message: llm.Message{Role: llm.RoleAssistant, Content: "bad"},
+		Usage:   llm.UsageReport{PromptTokens: 2, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(10)},
+	}
+	in := CallModelInput{SessionID: uuid.New(), Turn: 1, Model: "test-model", ResponseContract: contract}
+	result, err := enforceResponseContractWithOps(context.Background(), in, nil, first, ops)
+	require.NoError(t, err)
+	require.Len(t, calls, 1)
+	assert.Empty(t, calls[0].Tools)
+	require.NotNil(t, result.ResponseOutcome)
+	require.NotNil(t, result.ResponseOutcome.Failure)
+	assert.Equal(t, "root", result.ResponseOutcome.Failure.Path)
+	assert.Contains(t, result.ResponseOutcome.Failure.Reason, "tool calls are not allowed during correction")
+}
+
+func TestEnforceResponseContractProviderErrorMidRetryStopsAndClassifies(t *testing.T) {
+	contract := &ResponseContract{Schema: rcStringSchema("text"), AttemptLimit: 5}
+	first := llm.Response{
+		Message: llm.Message{Role: llm.RoleAssistant, Content: "bad"},
+		Usage:   llm.UsageReport{PromptTokens: 2, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(10)},
+	}
+
+	cases := []struct {
+		name     string
+		provider error
+		wantCat  session.ErrorCategory
+		wantText string
+	}{
+		{"5xx", errors.New("POST /chat: 503 Service Unavailable candidate-secret"), session.ErrorCategoryRetryable, "transient transport failure during correction"},
+		{"connection reset", errors.New("read tcp: connection reset by peer candidate-secret"), session.ErrorCategoryRetryable, "transient transport failure during correction"},
+		{"dns", errors.New("dial tcp: lookup api: no such host candidate-secret"), session.ErrorCategoryRetryable, "transient transport failure during correction"},
+		{"timeout", errors.New("context deadline exceeded candidate-secret"), session.ErrorCategoryRetryable, "provider timeout during correction"},
+		{"rate limit", errors.New("rate limit exceeded candidate-secret"), session.ErrorCategoryRetryable, "provider rate limit during correction"},
+		{"auth", errors.New(": 401 unauthorized candidate-secret"), session.ErrorCategoryNonRetryable, "auth/permission failure during correction"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			ops := responseContractOps{
+				complete: func(context.Context, llm.Request) (llm.Response, error) {
+					calls++
+					return llm.Response{}, tc.provider
+				},
+				recordProgress: func(context.Context, uuid.UUID, int, events.ResponseProgress) error { return nil },
+				sumCost:        func(context.Context, uuid.UUID) (float64, error) { return 0, nil },
+			}
+			in := CallModelInput{SessionID: uuid.New(), Turn: 1, Model: "test-model", ResponseContract: contract}
+			_, err := enforceResponseContractWithOps(context.Background(), in, nil, first, ops)
+			require.Error(t, err)
+			assert.Equal(t, 1, calls, "a provider fault terminates correction instead of retrying as a schema attempt")
+			assert.Contains(t, err.Error(), "correction attempt 2")
+			assert.Contains(t, err.Error(), tc.wantText)
+			assert.NotContains(t, err.Error(), "candidate-secret")
+			category, detail := classifyError(err)
+			assert.Equal(t, tc.wantCat, category)
+			assert.NotContains(t, detail, "candidate-secret")
+		})
+	}
+}
+
+func TestEnforceResponseContractCostCapChargesPriorToolLoopCostAndPreservesAttemptUsage(t *testing.T) {
+	contract := &ResponseContract{Schema: rcStringSchema("text"), AttemptLimit: 3}
+	first := llm.Response{
+		Message: llm.Message{Role: llm.RoleAssistant, Content: "bad-1"},
+		Usage:   llm.UsageReport{PromptTokens: 3, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(300000)},
+	}
+
+	t.Run("prior tool-loop cost trips cap before next attempt", func(t *testing.T) {
+		calls := 0
+		ops := responseContractOps{
+			complete: func(context.Context, llm.Request) (llm.Response, error) {
+				calls++
+				return llm.Response{}, errors.New("must not generate another attempt after cap")
+			},
+			recordProgress: func(context.Context, uuid.UUID, int, events.ResponseProgress) error { return nil },
+			sumCost:        func(context.Context, uuid.UUID) (float64, error) { return 0.10, nil },
+		}
+		in := CallModelInput{
+			SessionID:            uuid.New(),
+			Turn:                 1,
+			Model:                "test-model",
+			ResponseContract:     contract,
+			ResponseMaxCostUSD:   1.0,
+			ResponsePriorCostUSD: 0.65,
+		}
+		result, err := enforceResponseContractWithOps(context.Background(), in, nil, first, ops)
+		require.NoError(t, err)
+		assert.True(t, result.Capped)
+		assert.Equal(t, session.CapKindCost, result.CapKind)
+		assert.Equal(t, 0, calls)
+		require.NotNil(t, result.Response.Usage.ProviderCostUSD)
+		assert.Equal(t, llm.CostUSD(300000), *result.Response.Usage.ProviderCostUSD)
+	})
+
+	t.Run("without prior cost the same attempt stays under cap", func(t *testing.T) {
+		calls := 0
+		ops := responseContractOps{
+			complete: func(_ context.Context, _ llm.Request) (llm.Response, error) {
+				calls++
+				return llm.Response{
+					Message: llm.Message{Role: llm.RoleAssistant, Content: `{"text":"ok"}`},
+					Usage:   llm.UsageReport{PromptTokens: 2, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(100000)},
+				}, nil
+			},
+			recordProgress: func(context.Context, uuid.UUID, int, events.ResponseProgress) error { return nil },
+			sumCost:        func(context.Context, uuid.UUID) (float64, error) { return 0.10, nil },
+		}
+		in := CallModelInput{
+			SessionID:          uuid.New(),
+			Turn:               1,
+			Model:              "test-model",
+			ResponseContract:   contract,
+			ResponseMaxCostUSD: 1.0,
+		}
+		result, err := enforceResponseContractWithOps(context.Background(), in, nil, first, ops)
+		require.NoError(t, err)
+		assert.False(t, result.Capped)
+		assert.Equal(t, 1, calls)
+		require.NotNil(t, result.ResponseOutcome)
+		require.NotNil(t, result.ResponseOutcome.AcceptedJSON)
+	})
+
+	t.Run("cap mid-retry retains all accumulated attempt usage", func(t *testing.T) {
+		responses := []llm.Response{
+			{Message: llm.Message{Role: llm.RoleAssistant, Content: "bad-2"},
+				Usage: llm.UsageReport{PromptTokens: 4, CompletionTokens: 2, ProviderCostUSD: rcProviderCost(300000)}},
+		}
+		calls := 0
+		progress := 0
+		ops := responseContractOps{
+			complete: func(_ context.Context, _ llm.Request) (llm.Response, error) {
+				calls++
+				return responses[0], nil
+			},
+			recordProgress: func(context.Context, uuid.UUID, int, events.ResponseProgress) error {
+				progress++
+				return nil
+			},
+			sumCost: func(context.Context, uuid.UUID) (float64, error) { return 0.05, nil },
+		}
+		// 0.05 committed + 0.45 prior + 0.30 first + 0.30 second = 1.10 >= 1.0
+		firstAttempt := llm.Response{
+			Message: llm.Message{Role: llm.RoleAssistant, Content: "bad-1"},
+			Usage:   llm.UsageReport{PromptTokens: 3, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(300000)},
+		}
+		in := CallModelInput{
+			SessionID:            uuid.New(),
+			Turn:                 1,
+			Model:                "test-model",
+			ResponseContract:     contract,
+			ResponseMaxCostUSD:   1.0,
+			ResponsePriorCostUSD: 0.45,
+		}
+		result, err := enforceResponseContractWithOps(context.Background(), in, nil, firstAttempt, ops)
+		require.NoError(t, err)
+		assert.True(t, result.Capped)
+		assert.Equal(t, 1, calls)
+		assert.Equal(t, 1, progress, "only the progress for attempt 2 is recorded before cap stops attempt 3")
+		assert.Equal(t, int64(7), result.Response.Usage.PromptTokens)
+		assert.Equal(t, int64(3), result.Response.Usage.CompletionTokens)
+		require.NotNil(t, result.Response.Usage.ProviderCostUSD)
+		assert.Equal(t, llm.CostUSD(600000), *result.Response.Usage.ProviderCostUSD)
+		assert.Empty(t, result.Response.Message.Content)
+		assert.Nil(t, result.ResponseOutcome)
+	})
+}
+
+func TestEnforceResponseContractFaultsMidRetry(t *testing.T) {
+	contract := &ResponseContract{Schema: rcStringSchema("text"), AttemptLimit: 3}
+	first := llm.Response{
+		Message: llm.Message{Role: llm.RoleAssistant, Content: "bad"},
+		Usage:   llm.UsageReport{PromptTokens: 2, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(10)},
+	}
+
+	t.Run("cancellation mid-retry preserves context cancellation", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		calls := 0
+		ops := responseContractOps{
+			complete: func(context.Context, llm.Request) (llm.Response, error) {
+				calls++
+				cancel()
+				return llm.Response{}, context.Canceled
+			},
+			recordProgress: func(context.Context, uuid.UUID, int, events.ResponseProgress) error { return nil },
+			sumCost:        func(context.Context, uuid.UUID) (float64, error) { return 0, nil },
+		}
+		in := CallModelInput{SessionID: uuid.New(), Turn: 1, Model: "test-model", ResponseContract: contract}
+		_, err := enforceResponseContractWithOps(ctx, in, nil, first, ops)
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, context.Canceled))
+		assert.Equal(t, 1, calls)
+	})
+
+	t.Run("progress commit failure stops correction", func(t *testing.T) {
+		calls := 0
+		ops := responseContractOps{
+			complete: func(context.Context, llm.Request) (llm.Response, error) {
+				calls++
+				return llm.Response{}, nil
+			},
+			recordProgress: func(context.Context, uuid.UUID, int, events.ResponseProgress) error {
+				return errors.New("progress write failed")
+			},
+			sumCost: func(context.Context, uuid.UUID) (float64, error) { return 0, nil },
+		}
+		in := CallModelInput{SessionID: uuid.New(), Turn: 1, Model: "test-model", ResponseContract: contract}
+		_, err := enforceResponseContractWithOps(context.Background(), in, nil, first, ops)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "record response progress")
+		assert.Equal(t, 0, calls)
+	})
+
+	t.Run("sum cost failure stops before next attempt", func(t *testing.T) {
+		calls := 0
+		ops := responseContractOps{
+			complete: func(context.Context, llm.Request) (llm.Response, error) {
+				calls++
+				return llm.Response{}, nil
+			},
+			recordProgress: func(context.Context, uuid.UUID, int, events.ResponseProgress) error { return nil },
+			sumCost:        func(context.Context, uuid.UUID) (float64, error) { return 0, errors.New("sum failed") },
+		}
+		in := CallModelInput{
+			SessionID:          uuid.New(),
+			Turn:               1,
+			Model:              "test-model",
+			ResponseContract:   contract,
+			ResponseMaxCostUSD: 1.0,
+		}
+		_, err := enforceResponseContractWithOps(context.Background(), in, nil, first, ops)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "sum cost")
+		assert.Equal(t, 0, calls)
+	})
 }
 
 func TestEnforceResponseContractFirstValidCandidateAccepted(t *testing.T) {
@@ -322,6 +734,7 @@ type rcCapture struct {
 	commitIns      []CommitTurnInput
 	dispatchCalls  int
 	loopCommitCall int
+	loopResult     CommitToolLoopIterationResult
 	terminalEvents []terminalEventRecord
 	terminal       []*session.TerminalReason
 	statuses       []session.Status
@@ -396,7 +809,7 @@ func rcWireWorkflow(env *testsuite.TestWorkflowEnvironment, resolved ResolveAgen
 		Run(func(args mock.Arguments) {
 			in := args.Get(1).(CommitTerminalEventInput)
 			cap.mu.Lock()
-			cap.terminalEvents = append(cap.terminalEvents, terminalEventRecord{Turn: in.Turn, EventType: in.EventType, Payload: in.Payload})
+			cap.terminalEvents = append(cap.terminalEvents, terminalEventRecord{Turn: in.Turn, EventType: in.EventType, Payload: in.Payload, Usage: in.Usage})
 			cap.mu.Unlock()
 		})
 	env.OnActivity(ActivityDispatchTool, mock.Anything, mock.Anything).
@@ -407,11 +820,11 @@ func rcWireWorkflow(env *testsuite.TestWorkflowEnvironment, resolved ResolveAgen
 			cap.mu.Unlock()
 		})
 	env.OnActivity(ActivityCommitToolLoopIteration, mock.Anything, mock.Anything).
-		Return(CommitToolLoopIterationResult{}, nil).
-		Run(func(args mock.Arguments) {
+		Return(func(_ context.Context, _ CommitToolLoopIterationInput) (CommitToolLoopIterationResult, error) {
 			cap.mu.Lock()
+			defer cap.mu.Unlock()
 			cap.loopCommitCall++
-			cap.mu.Unlock()
+			return cap.loopResult, nil
 		})
 	var commitCalls int
 	env.OnActivity(ActivityCommitTurn, mock.Anything, mock.Anything).
@@ -702,6 +1115,95 @@ func TestSessionWorkflow_ResponseContract_CapMidRetryEndsCappedWithoutAnswer(t *
 	var payload cappedEventPayload
 	require.NoError(t, json.Unmarshal(terminalEvents[0].Payload, &payload))
 	assert.Equal(t, session.CapKindCost, payload.CapKind)
+	require.NotNil(t, terminalEvents[0].Usage, "capped mid-retry must preserve accumulated attempt usage")
+	assert.Equal(t, int64(4), terminalEvents[0].Usage.Usage.PromptTokens)
+	assert.Equal(t, int64(1), terminalEvents[0].Usage.Usage.CompletionTokens)
+	require.NotNil(t, terminalEvents[0].Usage.Usage.ProviderCostUSD)
+	assert.Equal(t, llm.CostUSD(10), *terminalEvents[0].Usage.Usage.ProviderCostUSD)
+	assert.Equal(t, "test-model", terminalEvents[0].Usage.Model)
+}
+
+func TestSessionWorkflow_ResponseContract_CapMidRetryPreservesLoopAndAttemptUsage(t *testing.T) {
+	ts := testsuite.WorkflowTestSuite{}
+	env := ts.NewTestWorkflowEnvironment()
+
+	cap := &rcCapture{}
+	rcWireWorkflow(env, rcResolvedSettings(rcSettings(rcStringSchema("text"), 3)), cap, func(int) bool { return true })
+	cap.loopResult = CommitToolLoopIterationResult{PromptTokens: 6, CompletionTokens: 2, CostUSD: 0.20}
+
+	var mu sync.Mutex
+	calls := 0
+	env.OnActivity(ActivityCallModel, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, in CallModelInput) (CallModelResult, error) {
+			cap.addCallModel(in)
+			mu.Lock()
+			calls++
+			n := calls
+			mu.Unlock()
+			if n == 1 {
+				return CallModelResult{Response: llm.Response{
+					Message:   llm.Message{Role: llm.RoleAssistant},
+					ToolCalls: []llm.ToolCall{{ID: "call-1", Name: "search", Arguments: "{}"}},
+					Usage:     llm.UsageReport{ProviderCostUSD: rcProviderCost(10)},
+				}}, nil
+			}
+			return CallModelResult{
+				Response: llm.Response{Usage: llm.UsageReport{PromptTokens: 4, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(100)}},
+				Capped:   true,
+				CapKind:  session.CapKindCost,
+			}, nil
+		})
+
+	rcRunOneTurn(t, env, SendTurnSignal{Input: "answer"})
+
+	callIns := cap.snapshotCallModel()
+	require.Len(t, callIns, 2)
+	assert.Equal(t, 0.0, callIns[0].ResponsePriorCostUSD)
+	assert.Equal(t, 0.20, callIns[1].ResponsePriorCostUSD, "correction cap must charge earlier tool-loop cost from the same turn")
+	assert.Equal(t, 1, cap.dispatchCalls)
+	assert.Empty(t, cap.snapshotCommits(), "no assistant answer committed on a capped retry")
+
+	terminalEvents := nonStatusChangeTerminalEvents(cap.snapshotTerminalEvents())
+	require.Len(t, terminalEvents, 1)
+	assert.Equal(t, events.EventTypeCapped, terminalEvents[0].EventType)
+	require.NotNil(t, terminalEvents[0].Usage)
+	usage := terminalEvents[0].Usage
+	assert.Equal(t, "test-model", usage.Model)
+	assert.Equal(t, int64(4), usage.Usage.PromptTokens)
+	assert.Equal(t, int64(1), usage.Usage.CompletionTokens)
+	assert.Equal(t, int64(6), usage.PriorPromptTokens)
+	assert.Equal(t, int64(2), usage.PriorCompletionTokens)
+	assert.Equal(t, 0.20, usage.PriorCostUSD)
+	require.NotNil(t, usage.Usage.ProviderCostUSD)
+	assert.Equal(t, llm.CostUSD(100), *usage.Usage.ProviderCostUSD)
+}
+
+func TestSessionWorkflow_ResponseContract_ProviderErrorMidRetryClassifiedRetryable(t *testing.T) {
+	ts := testsuite.WorkflowTestSuite{}
+	env := ts.NewTestWorkflowEnvironment()
+
+	cap := &rcCapture{}
+	rcWireWorkflow(env, rcResolvedSettings(rcSettings(rcStringSchema("text"), 3)), cap, func(int) bool { return true })
+	transient := fmt.Errorf("call model: correction attempt 2: %w",
+		sanitizeProviderError(errors.New("dial tcp: lookup api: no such host candidate-secret")))
+	env.OnActivity(ActivityCallModel, mock.Anything, mock.Anything).
+		Return(CallModelResult{}, transient).Run(func(args mock.Arguments) {
+		cap.addCallModel(args.Get(1).(CallModelInput))
+	})
+
+	rcRunOneTurn(t, env, SendTurnSignal{Input: "answer"})
+
+	statuses := cap.snapshotStatuses()
+	require.NotEmpty(t, statuses)
+	assert.Equal(t, session.StatusFailed, statuses[len(statuses)-1])
+	terminalEvents := nonStatusChangeTerminalEvents(cap.snapshotTerminalEvents())
+	require.Len(t, terminalEvents, 1)
+	assert.Equal(t, events.EventTypeFailure, terminalEvents[0].EventType)
+	var payload failureEventPayload
+	require.NoError(t, json.Unmarshal(terminalEvents[0].Payload, &payload))
+	assert.Equal(t, session.ErrorCategoryRetryable, payload.ErrorCategory)
+	assert.Contains(t, payload.ErrorDetail, "transient transport failure")
+	assert.NotContains(t, payload.ErrorDetail, "candidate-secret")
 }
 
 func TestSessionWorkflow_ResponseContract_InvalidOverrideFailsBeforeCallModel(t *testing.T) {

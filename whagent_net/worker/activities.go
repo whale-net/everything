@@ -397,6 +397,10 @@ type CallModelInput struct {
 	// ResponseMaxCostUSD is the turn's effective cost cap used while a
 	// correction loop charges attempts against the original budget.
 	ResponseMaxCostUSD float64
+	// ResponsePriorCostUSD is the cost already incurred by earlier tool-loop
+	// iterations of the SAME turn (not yet committed to turn_usage), so the
+	// correction cost-cap check charges them against the original budget.
+	ResponsePriorCostUSD float64
 }
 
 // CallModelResult is CallModel's activity result.
@@ -874,6 +878,25 @@ type CommitTerminalEventInput struct {
 	Turn      int
 	EventType string
 	Payload   json.RawMessage
+	// Usage, when non-nil, records the turn's usage atomically with this
+	// terminal event (used when a response-contract correction loop trips
+	// the cost cap after accumulating attempts).
+	Usage *TerminalTurnUsage
+}
+
+// TerminalTurnUsage is the usage metadata CommitTerminalEvent folds into a
+// turn_usage row alongside a capped terminal event.
+type TerminalTurnUsage struct {
+	Model                string
+	Usage                llm.UsageReport
+	WebSearchMaxSearches int
+
+	PriorPromptTokens             int64
+	PriorCompletionTokens         int64
+	PriorCostUSD                  float64
+	PriorCostEstimated            bool
+	PriorWebSearchRequests        int64
+	PriorWebSearchCountIncomplete bool
 }
 
 // CommitTerminalEventResult is CommitTerminalEvent's activity result --
@@ -895,10 +918,44 @@ type CommitTerminalEventResult struct{}
 // event already uses, so a re-invoked activity (Temporal's at-least-once
 // execution) commits the terminal event exactly once (keyed on
 // (SessionID, Turn, EventType), same as CommitTurn's own event) rather
-// than duplicating it.
+// than duplicating it. When Usage is set, the event and turn_usage row are
+// committed together atomically through Store.CommitTurn under the same
+// idempotency key.
 func (a *Activities) CommitTerminalEvent(ctx context.Context, in CommitTerminalEventInput) (CommitTerminalEventResult, error) {
 	if a.Store == nil {
 		return CommitTerminalEventResult{}, fmt.Errorf("worker: Activities.Store is nil")
+	}
+	if in.Usage != nil {
+		cost, estimated, err := resolveCost(a.Prices, in.Usage.Usage, in.Usage.Model, in.Usage.WebSearchMaxSearches)
+		if err != nil {
+			return CommitTerminalEventResult{}, fmt.Errorf("commit terminal event: resolve turn cost: %w", err)
+		}
+		var generationID *string
+		if in.Usage.Usage.GenerationID != "" {
+			genID := in.Usage.Usage.GenerationID
+			generationID = &genID
+		}
+		searches, searchesIncomplete := webSearchCount(in.Usage.Usage, in.Usage.WebSearchMaxSearches)
+		_, err = a.Store.CommitTurn(ctx, session.CommitTurnParams{
+			SessionID: in.SessionID,
+			Turn:      in.Turn,
+			EventType: in.EventType,
+			Payload:   in.Payload,
+			Usage: session.TurnUsage{
+				Model:                    in.Usage.Model,
+				PromptTokens:             in.Usage.Usage.PromptTokens + in.Usage.PriorPromptTokens,
+				CompletionTokens:         in.Usage.Usage.CompletionTokens + in.Usage.PriorCompletionTokens,
+				CostUSD:                  cost.Float64() + in.Usage.PriorCostUSD,
+				CostEstimated:            estimated || in.Usage.PriorCostEstimated,
+				GenerationID:             generationID,
+				WebSearchRequests:        searches + in.Usage.PriorWebSearchRequests,
+				WebSearchCountIncomplete: searchesIncomplete || in.Usage.PriorWebSearchCountIncomplete,
+			},
+		})
+		if err != nil {
+			return CommitTerminalEventResult{}, fmt.Errorf("commit terminal event: %w", err)
+		}
+		return CommitTerminalEventResult{}, nil
 	}
 	if _, err := a.Store.Transcript().AppendIfAbsent(ctx, in.SessionID, in.Turn, in.EventType, in.Payload); err != nil {
 		return CommitTerminalEventResult{}, fmt.Errorf("commit terminal event: %w", err)

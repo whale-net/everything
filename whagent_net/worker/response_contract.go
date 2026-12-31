@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/whale-net/everything/whagent_net/events"
@@ -195,11 +196,37 @@ func (a *responseUsageAccumulator) usage() llm.UsageReport {
 	}
 }
 
+// responseContractOps isolates the correction loop's side effects so tests
+// can script attempts, provider faults and cost-cap reads deterministically.
+type responseContractOps struct {
+	complete       func(context.Context, llm.Request) (llm.Response, error)
+	recordProgress func(context.Context, uuid.UUID, int, events.ResponseProgress) error
+	sumCost        func(context.Context, uuid.UUID) (float64, error)
+	prices         *llm.PriceTable
+}
+
 // enforceResponseContract validates the first answer candidate and runs the
 // bounded, tool-free correction loop entirely inside the activity. Rejected
 // candidates and offending values stay in this activity's local variables
 // and never cross the Temporal history boundary.
 func (a *Activities) enforceResponseContract(ctx context.Context, in CallModelInput, baseMessages []llm.Message, firstResp llm.Response) (CallModelResult, error) {
+	ops := responseContractOps{
+		prices: a.Prices,
+		complete: func(ctx context.Context, req llm.Request) (llm.Response, error) {
+			return a.LLM.Complete(ctx, req)
+		},
+		recordProgress: func(ctx context.Context, sessionID uuid.UUID, turn int, progress events.ResponseProgress) error {
+			_, err := a.Store.RecordResponseProgress(ctx, sessionID, turn, progress)
+			return err
+		},
+		sumCost: func(ctx context.Context, sessionID uuid.UUID) (float64, error) {
+			return a.Store.Usage().SumCost(ctx, sessionID)
+		},
+	}
+	return enforceResponseContractWithOps(ctx, in, baseMessages, firstResp, ops)
+}
+
+func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, baseMessages []llm.Message, firstResp llm.Response, ops responseContractOps) (CallModelResult, error) {
 	contract := in.ResponseContract
 	if contract == nil || contract.Schema == nil {
 		return CallModelResult{}, fmt.Errorf("call model: response contract missing")
@@ -219,6 +246,9 @@ func (a *Activities) enforceResponseContract(ctx context.Context, in CallModelIn
 	if in.WebSearch != nil {
 		searchLimit = in.WebSearch.MaxSearches
 	}
+	if firstResp.Message.Role == "" {
+		resp.Message.Role = llm.RoleAssistant
+	}
 
 	var (
 		baseCost    float64
@@ -230,7 +260,7 @@ func (a *Activities) enforceResponseContract(ctx context.Context, in CallModelIn
 			return CallModelResult{}, err
 		}
 
-		attemptCost, _, err := resolveCost(a.Prices, resp.Usage, in.Model, searchLimit)
+		attemptCost, _, err := resolveCost(ops.prices, resp.Usage, in.Model, searchLimit)
 		if err != nil {
 			return CallModelResult{}, fmt.Errorf("call model: response contract cost: %w", err)
 		}
@@ -262,15 +292,16 @@ func (a *Activities) enforceResponseContract(ctx context.Context, in CallModelIn
 			}, nil
 		}
 
-		// Charge every attempt against the original turn's cumulative cost
-		// cap before generating another attempt.
+		// Charge every attempt plus any earlier tool-loop iteration cost from
+		// this same turn against the original turn's cumulative cost cap
+		// before generating another attempt.
 		if in.ResponseMaxCostUSD > 0 {
 			if !costCapRead {
-				sum, err := a.Store.Usage().SumCost(ctx, in.SessionID)
+				sum, err := ops.sumCost(ctx, in.SessionID)
 				if err != nil {
 					return CallModelResult{}, fmt.Errorf("call model: sum cost: %w", err)
 				}
-				baseCost = sum
+				baseCost = sum + in.ResponsePriorCostUSD
 				costCapRead = true
 			}
 			if check := checkCostCap(ResolveAgentDefinitionResult{MaxCostUSD: in.ResponseMaxCostUSD}, baseCost+accumulator.costUSD.Float64()); check.Capped {
@@ -283,7 +314,7 @@ func (a *Activities) enforceResponseContract(ctx context.Context, in CallModelIn
 		}
 
 		nextAttempt := attempt + 1
-		if _, err := a.Store.RecordResponseProgress(ctx, in.SessionID, in.Turn, events.ResponseProgress{
+		if err := ops.recordProgress(ctx, in.SessionID, in.Turn, events.ResponseProgress{
 			Attempt:      nextAttempt,
 			AttemptLimit: limit,
 		}); err != nil {
@@ -300,13 +331,16 @@ func (a *Activities) enforceResponseContract(ctx context.Context, in CallModelIn
 		correctionMessages = append(correctionMessages, llm.Message{Role: llm.RoleAssistant, Content: candidate})
 		correctionMessages = append(correctionMessages, llm.Message{Role: llm.RoleUser, Content: correctionPrompt(violation, nextAttempt, limit)})
 
-		nextResp, err := a.LLM.Complete(ctx, llm.Request{
+		nextResp, err := ops.complete(ctx, llm.Request{
 			Model:        in.Model,
 			Messages:     correctionMessages,
 			Provider:     in.Provider,
 			ResponseMode: llm.ResponseModeBuffered,
 		})
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return CallModelResult{}, ctxErr
+			}
 			return CallModelResult{}, fmt.Errorf("call model: correction attempt %d: %w", nextAttempt, sanitizeProviderError(err))
 		}
 

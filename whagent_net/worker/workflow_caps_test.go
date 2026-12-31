@@ -32,6 +32,7 @@ type terminalEventRecord struct {
 	Turn      int
 	EventType string
 	Payload   json.RawMessage
+	Usage     *TerminalTurnUsage
 }
 
 // callRecorder is a small thread-safe helper that appends a label (an
@@ -55,7 +56,7 @@ func (c *callRecorder) recordCall(label string) {
 func (c *callRecorder) recordTerminalEvent(in CommitTerminalEventInput) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.term = append(c.term, terminalEventRecord{Turn: in.Turn, EventType: in.EventType, Payload: in.Payload})
+	c.term = append(c.term, terminalEventRecord{Turn: in.Turn, EventType: in.EventType, Payload: in.Payload, Usage: in.Usage})
 }
 
 // recordTerminalReason captures an UpdateSessionStatus call's
