@@ -47,16 +47,21 @@ type exportFakeRepo struct {
 	lastParams exportQueryParams
 }
 
+// newExportFakeRepo gives user 1 (sub "user-sub-1") board 10, sensor 1 and region 100;
+// board 10 and region 100 have no other owner, so user 1 sees everything the fixture holds.
 func newExportFakeRepo() *exportFakeRepo {
+	base := newFakeRepository()
+	base.users = map[string]int64{"user-sub-1": 1, "user-sub-2": 2, "user-sub-3": 3}
 	return &exportFakeRepo{
 		queryFakeRepo: &queryFakeRepo{
-			fakeRepository: &fakeRepository{},
+			fakeRepository: base,
 			sensors: map[int64]querySensor{
 				1: {SensorID: 1, BoardID: 10, BoardName: "bench-board", Name: "Temp A", SensorType: "temperature", Unit: "C"},
 			},
 			knownRegions: map[int64]struct{}{100: {}},
 			knownBoards:  map[int64]struct{}{10: {}},
 			knownTypes:   map[string]struct{}{"temperature": {}},
+			regionRows:   map[int64]ownedRegionRow{100: {RegionID: 100, Name: "Greenhouse"}},
 		},
 	}
 }
@@ -89,6 +94,9 @@ func (e *exportFakeRepo) StreamExportReadings(ctx context.Context, params export
 	}
 	for _, r := range rows {
 		if r.RecordedAt.Before(params.From) || !r.RecordedAt.Before(params.To) {
+			continue
+		}
+		if !exportFakeRowVisible(params, r) {
 			continue
 		}
 		if err := emit(r); err != nil {
@@ -994,7 +1002,7 @@ func TestExportReadings_ConcurrencyCapTwoPerReplica(t *testing.T) {
 	<-started
 
 	// 3rd concurrent export must return ResourceExhausted without affecting the first two.
-	thirdStream := newFakeExportStream(exportAuthCtx("user-sub-2"))
+	thirdStream := newFakeExportStream(exportAuthCtx("user-sub-1"))
 	thirdErr := srv.ExportReadings(req, thirdStream)
 	require.Error(t, thirdErr)
 	assert.Equal(t, codes.ResourceExhausted, status.Code(thirdErr))
@@ -1006,7 +1014,7 @@ func TestExportReadings_ConcurrencyCapTwoPerReplica(t *testing.T) {
 	assert.NoError(t, <-errCh)
 
 	// After both finish, a new export succeeds.
-	afterStream := newFakeExportStream(exportAuthCtx("user-sub-3"))
+	afterStream := newFakeExportStream(exportAuthCtx("user-sub-1"))
 	require.NoError(t, srv.ExportReadings(req, afterStream))
 	assert.Equal(t, int64(1), afterStream.totalRowCount())
 

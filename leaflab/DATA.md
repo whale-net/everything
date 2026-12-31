@@ -403,7 +403,8 @@ A sensor is **retired** while retired, otherwise **inactive** while missing from
 the last report, otherwise **active** (so every unretired sensor is active until
 a report leaves it out). API and MCP sensor listings return all three with the
 state and the time of the latest reading; data queries and exports never filter
-on it.
+on it. The one exception is ownership: a sensor retired before a caller's ownership
+of its board began is hidden from that caller in queries and exports.
 
 ---
 

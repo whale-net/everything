@@ -44,6 +44,14 @@ type exportQueryParams struct {
 	Regions     []regionInterval
 	From        time.Time
 	To          time.Time
+	// VisibleBoards are the caller's owned boards; each contributes only readings
+	// from its history window start.
+	VisibleBoards []VisibleBoard
+	// HiddenSensorIDs are the caller's sensors retired before their ownership began.
+	HiddenSensorIDs []int64
+	// OwnedRegions supply location paths and owner names. Regions absent from
+	// this set are reported as empty location columns.
+	OwnedRegions []VisibleRegion
 }
 
 type exportStore interface {
@@ -178,8 +186,9 @@ func (w *exportStreamWriter) flush() error {
 }
 
 // ExportReadings streams every matching reading (including invalid readings
-// flagged with is_invalid) in CSV or Parquet format without truncation.
-// Concurrent exports are capped at maxConcurrentExports per replica.
+// flagged with is_invalid) the caller owns, in CSV or Parquet format without
+// truncation. Named ids the caller cannot see are NotFound. Concurrent exports
+// are capped at maxConcurrentExports per replica.
 func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream pb.LeafLabAPI_ExportReadingsServer) error {
 	ctx := stream.Context()
 	nowFn := s.now
@@ -301,7 +310,28 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 		return fail("invalid", status.Error(codes.InvalidArgument, "effective end (clamped to start time) must be after start"))
 	}
 
-	// Verify explicitly supplied filter values exist; these checks are not ownership-scoped yet.
+	// Named ids the caller cannot see share the NotFound answer of ids that do not exist.
+	readerID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return fail("error", err)
+	}
+	visibleBoards, err := s.repo.ListVisibleBoards(ctx, readerID)
+	if err != nil {
+		return fail("error", status.Errorf(codes.Internal, "list visible boards: %v", err))
+	}
+	ownedRegions, err := s.repo.ListVisibleRegions(ctx, readerID)
+	if err != nil {
+		return fail("error", status.Errorf(codes.Internal, "list visible regions: %v", err))
+	}
+	hidden, err := s.repo.HiddenSensorIDs(ctx, readerID)
+	if err != nil {
+		return fail("error", status.Errorf(codes.Internal, "list hidden sensors: %v", err))
+	}
+	canSeeSensor := func(sensorID, boardID int64) bool {
+		_, ok := visibleBoards[boardID]
+		return ok && !hidden[sensorID]
+	}
+
 	if len(sensorIDs) > 0 {
 		explicitSensors, err := s.repo.QuerySensors(ctx, sensorIDs)
 		if err != nil {
@@ -309,7 +339,9 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 		}
 		found := make(map[int64]struct{}, len(explicitSensors))
 		for _, sensor := range explicitSensors {
-			found[sensor.SensorID] = struct{}{}
+			if canSeeSensor(sensor.SensorID, sensor.BoardID) {
+				found[sensor.SensorID] = struct{}{}
+			}
 		}
 		for _, id := range sensorIDs {
 			if _, ok := found[id]; !ok {
@@ -317,43 +349,23 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 			}
 		}
 	}
-	if len(regionIDs) > 0 {
-		existing, err := s.repo.ExistingRegionIDs(ctx, regionIDs)
-		if err != nil {
-			return fail("error", status.Errorf(codes.Internal, "query regions: %v", err))
-		}
-		found := make(map[int64]struct{}, len(existing))
-		for _, id := range existing {
-			found[id] = struct{}{}
-		}
-		for _, id := range regionIDs {
-			if _, ok := found[id]; !ok {
-				return fail("invalid", status.Errorf(codes.NotFound, "region %d not found", id))
-			}
+	for _, id := range regionIDs {
+		if _, ok := ownedRegions[id]; !ok {
+			return fail("invalid", status.Errorf(codes.NotFound, "region %d not found", id))
 		}
 	}
-	if len(boardIDs) > 0 {
-		existing, err := s.repo.ExistingBoardIDs(ctx, boardIDs)
-		if err != nil {
-			return fail("error", status.Errorf(codes.Internal, "query boards: %v", err))
-		}
-		found := make(map[int64]struct{}, len(existing))
-		for _, id := range existing {
-			found[id] = struct{}{}
-		}
-		for _, id := range boardIDs {
-			if _, ok := found[id]; !ok {
-				return fail("invalid", status.Errorf(codes.NotFound, "board %d not found", id))
-			}
+	for _, id := range boardIDs {
+		if _, ok := visibleBoards[id]; !ok {
+			return fail("invalid", status.Errorf(codes.NotFound, "board %d not found", id))
 		}
 	}
 	if len(sensorTypes) > 0 {
-		existing, err := s.repo.ExistingSensorTypes(ctx, sensorTypes)
+		visibleTypes, err := s.repo.VisibleSensorTypeNames(ctx, readerID, sensorTypes)
 		if err != nil {
 			return fail("error", status.Errorf(codes.Internal, "query sensor types: %v", err))
 		}
-		found := make(map[string]struct{}, len(existing))
-		for _, name := range existing {
+		found := make(map[string]struct{}, len(visibleTypes))
+		for _, name := range visibleTypes {
 			found[name] = struct{}{}
 		}
 		for _, name := range sensorTypes {
@@ -374,14 +386,6 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 
 	var regions []regionInterval
 	if len(regionIDs) > 0 {
-		exportReaderID, err := s.callerUserIDForRead(ctx)
-		if err != nil {
-			return fail("error", err)
-		}
-		ownedRegions, err := s.repo.ListVisibleRegions(ctx, exportReaderID)
-		if err != nil {
-			return fail("error", status.Errorf(codes.Internal, "list visible regions: %v", err))
-		}
 		ownedRegionIDs := make([]int64, 0, len(ownedRegions))
 		for id := range ownedRegions {
 			ownedRegionIDs = append(ownedRegionIDs, id)
@@ -408,12 +412,24 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 	audit.RowCount = &rowCount
 
 	params := exportQueryParams{
-		SensorIDs:   sensorIDs,
-		BoardIDs:    boardIDs,
-		SensorTypes: sensorTypes,
-		Regions:     regions,
-		From:        from,
-		To:          effectiveEnd,
+		SensorIDs:       sensorIDs,
+		BoardIDs:        boardIDs,
+		SensorTypes:     sensorTypes,
+		Regions:         regions,
+		From:            from,
+		To:              effectiveEnd,
+		VisibleBoards:   make([]VisibleBoard, 0, len(visibleBoards)),
+		HiddenSensorIDs: make([]int64, 0, len(hidden)),
+		OwnedRegions:    make([]VisibleRegion, 0, len(ownedRegions)),
+	}
+	for _, b := range visibleBoards {
+		params.VisibleBoards = append(params.VisibleBoards, b)
+	}
+	for id := range hidden {
+		params.HiddenSensorIDs = append(params.HiddenSensorIDs, id)
+	}
+	for _, r := range ownedRegions {
+		params.OwnedRegions = append(params.OwnedRegions, r)
 	}
 
 	streamErr := s.repo.StreamExportReadings(ctx, params, func(row ExportRow) error {
@@ -452,13 +468,35 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 }
 
 // StreamExportReadings streams every matching reading row (valid and invalid)
-// in [params.From, params.To) in deterministic chronological order without
-// buffering the full result set in memory.
+// in [params.From, params.To) from the caller's visible boards, each from its
+// history window start, in deterministic chronological order without buffering
+// the full result set in memory. Location columns are empty for other owners' regions.
 func (r *Repository) StreamExportReadings(ctx context.Context, params exportQueryParams, emit func(ExportRow) error) error {
-	args := []any{params.From, params.To}
-	argIdx := 3
+	// Visibility arrays are always non-nil: a nil array binds as NULL and would
+	// make the hidden-sensor filter drop every row.
+	visBoardIDs := make([]int64, 0, len(params.VisibleBoards))
+	visBoardFroms := make([]time.Time, 0, len(params.VisibleBoards))
+	for _, b := range params.VisibleBoards {
+		visBoardIDs = append(visBoardIDs, b.BoardID)
+		visBoardFroms = append(visBoardFroms, b.HistoryFrom)
+	}
+	hiddenIDs := make([]int64, 0, len(params.HiddenSensorIDs))
+	hiddenIDs = append(hiddenIDs, params.HiddenSensorIDs...)
+	regionIDs := make([]int64, 0, len(params.OwnedRegions))
+	regionPaths := make([]string, 0, len(params.OwnedRegions))
+	regionOwners := make([]string, 0, len(params.OwnedRegions))
+	for _, reg := range params.OwnedRegions {
+		regionIDs = append(regionIDs, reg.RegionID)
+		regionPaths = append(regionPaths, reg.Path)
+		regionOwners = append(regionOwners, reg.OwnerDisplayName)
+	}
 
-	where := `sr.recorded_at >= $1 AND sr.recorded_at < $2`
+	// $3/$4 are the visible boards and their history starts, $5 the hidden
+	// sensors, $6-$8 the owned regions' ids, paths and owner names.
+	args := []any{params.From, params.To, visBoardIDs, visBoardFroms, hiddenIDs, regionIDs, regionPaths, regionOwners}
+	argIdx := 9
+
+	where := `sr.recorded_at >= $1 AND sr.recorded_at < $2 AND sr.sensor_id <> ALL($5::bigint[])`
 	if len(params.SensorIDs) > 0 {
 		where += fmt.Sprintf(" AND sr.sensor_id = ANY($%d::bigint[])", argIdx)
 		args = append(args, params.SensorIDs)
@@ -534,12 +572,14 @@ func (r *Repository) StreamExportReadings(ctx context.Context, params exportQuer
 			COALESCE(snh.name, s.name)                AS sensor_name,
 			b.board_id,
 			COALESCE(NULLIF(b.name, ''), b.device_id) AS board_name,
-			COALESCE(vp.path_name, '')                AS location_path,
+			COALESCE(orr.path_name, '')               AS location_path,
 			%s                                        AS placement_inferred,
-			COALESCE(u.display_name, '')              AS owner_display_name,
+			COALESCE(orr.owner_name, '')              AS owner_display_name,
 			(NOT sr.valid)                            AS is_invalid
 		FROM sensor_reading sr
 		JOIN sensor s ON s.sensor_id = sr.sensor_id
+		JOIN unnest($3::bigint[], $4::timestamptz[]) AS vb(board_id, history_from)
+		  ON vb.board_id = s.board_id AND sr.recorded_at >= vb.history_from
 		JOIN board b ON b.board_id = s.board_id
 		JOIN sensor_type st ON st.sensor_type_id = s.sensor_type_id
 		LEFT JOIN sensor_name_history snh
@@ -554,9 +594,8 @@ func (r *Repository) StreamExportReadings(ctx context.Context, params exportQuer
 			ORDER BY h.valid_from DESC
 			LIMIT 1
 		) mh ON TRUE
-		LEFT JOIN region r ON r.region_id = sr.region_id
-		LEFT JOIN v_region_path vp ON vp.region_id = sr.region_id
-		LEFT JOIN leaflab_user u ON u.leaflab_user_id = r.owner_leaflab_user_id
+		LEFT JOIN unnest($6::bigint[], $7::text[], $8::text[]) AS orr(region_id, path_name, owner_name)
+		  ON orr.region_id = sr.region_id
 		WHERE %s
 		ORDER BY sr.recorded_at ASC, sr.sensor_id ASC, sr.reading_id ASC
 	`, inferredExpr, where)

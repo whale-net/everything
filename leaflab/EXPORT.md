@@ -66,6 +66,15 @@ An export accepts the same filters, time ranges, named periods, and time zones a
 
 A request with no time range, an unrecognised filter, or an unsupported format is refused and returns no file.
 
+### Whose readings you get
+
+An export contains only what your account owns, the same as the web UI:
+
+- **Boards and locations you own only.** A `sensor_id`, `board_id`, `region_id`, or `sensor_type` that belongs to another user, or that you cannot see, is refused with the same `404` as an id that does not exist. Admin role does not change this.
+- **From the start of your ownership.** A board you took over gives you readings from the day you became its owner. Readings from earlier owners are not included, and retired sensors that were retired before you took over are hidden.
+- **Blank location columns for others' locations.** A reading placed in a location another user owns keeps its row and every column, but `location_path` and `owner_display_name` are empty.
+- A board with no owner, or a caller with no LeafLab account, exports a header-only file.
+
 ### Invalid readings
 
 Unlike charts and summary queries, exports include readings marked invalid. Each row includes an invalid-reading boolean column so you can filter them out (`df[~df["is_invalid"]]` in pandas or `df.filter(~pl.col("is_invalid"))` in polars) to reproduce LeafLab's reported figures.
