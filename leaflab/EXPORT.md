@@ -31,6 +31,8 @@ curl --fail-with-body -sS \
   -o readings.csv
 ```
 
+The export covers only what the credential's owner currently owns. Its history may start at the start of that ownership.
+
 > **Header-only auth:** Always pass the credential via `Authorization: Bearer <token>`. Tokens in URL query parameters are rejected so credentials do not leak into access logs or browser history.
 
 ## 3. Load Directly in a Notebook
@@ -70,8 +72,8 @@ A request with no time range, an unrecognised filter, or an unsupported format i
 
 An export contains only what your account owns, the same as the web UI:
 
-- **Boards and locations you own only.** A `sensor_id`, `board_id`, `region_id`, or `sensor_type` that belongs to another user, or that you cannot see, is refused with the same `404` as an id that does not exist. Admin role does not change this.
-- **From the start of your ownership.** A board you took over gives you readings from the day you became its owner. Readings from earlier owners are not included, and retired sensors that were retired before you took over are hidden.
+- **Boards and locations you own only.** Naming a `sensor_id`, `board_id`, `region_id`, or `sensor_type` that belongs to another user, or that you cannot see, gets the same not-found answer as an id that does not exist (`404`). Admin role does not change this.
+- **From the start of your ownership.** A board you took over gives you readings from the moment you became its owner. Readings from earlier owners are not included (their rows are left out, not blanked), and retired sensors that were retired before you took over are hidden.
 - **Blank location columns for others' locations.** A reading placed in a location another user owns keeps its row and every column, but `location_path` and `owner_display_name` are empty.
 - A board with no owner, or a caller with no LeafLab account, exports a header-only file.
 

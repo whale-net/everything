@@ -192,7 +192,7 @@ func addOwnerReadTool[In, Out any](srv *mcp.Server, name, description string, ca
 }
 
 func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
-	addOwnerReadTool(srv, "list_boards", "List your boards, whether each is online, and its location.",
+	addOwnerReadTool(srv, "list_boards", "List your boards, whether each is online, and its location. "+ownershipScopeNote,
 		func(ctx context.Context, _ ListBoardsInput) (ListBoardsOutput, error) {
 			resp, err := client.ListBoardsWithState(ctx, &leaflabapipb.ListBoardsWithStateRequest{})
 			if err != nil {
@@ -211,7 +211,7 @@ func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
 		})
 
 	addOwnerReadTool(srv, "get_board",
-		"One of your boards with each sensor's name, chip type, I2C address, mux position, location and state, including inactive and retired sensors.",
+		"One of your boards with each sensor's name, chip type, I2C address, mux position, location and state, including inactive and retired sensors. "+ownershipScopeNote,
 		func(ctx context.Context, in BoardIDInput) (GetBoardOutput, error) {
 			resp, err := client.GetBoardDetail(ctx, &leaflabapipb.GetBoardDetailRequest{BoardId: in.BoardID})
 			if err != nil {
@@ -269,7 +269,7 @@ func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
 		})
 
 	addOwnerReadTool(srv, "list_sensor_changes",
-		"List the sensor adds and rewires submitted for one of your boards, newest first, with status and reason.",
+		"List the sensor adds and rewires submitted for one of your boards, newest first, with status and reason. "+ownershipScopeNote,
 		func(ctx context.Context, in BoardIDInput) (ListSensorChangesOutput, error) {
 			resp, err := client.ListSensorChanges(ctx, &leaflabapipb.ListSensorChangesRequest{BoardId: in.BoardID})
 			if err != nil {
@@ -282,7 +282,7 @@ func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
 			return out, nil
 		})
 
-	addOwnerReadTool(srv, "get_sensor_change", "Read one submitted sensor change by its change_id.",
+	addOwnerReadTool(srv, "get_sensor_change", "Read one submitted sensor change by its change_id. "+ownershipScopeNote,
 		func(ctx context.Context, in GetSensorChangeInput) (SensorChangeItem, error) {
 			resp, err := client.GetSensorChange(ctx, &leaflabapipb.GetSensorChangeRequest{ChangeId: in.ChangeID})
 			if err != nil {
@@ -291,7 +291,7 @@ func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
 			return sensorChangeItem(resp.GetChange()), nil
 		})
 
-	addOwnerReadTool(srv, "get_sensor_wiring_history", "Where one of your sensors has been wired, newest first.",
+	addOwnerReadTool(srv, "get_sensor_wiring_history", "Where one of your sensors has been wired, newest first. "+ownershipScopeNote,
 		func(ctx context.Context, in SensorIDInput) (WiringHistoryOutput, error) {
 			resp, err := client.GetSensorWiringHistory(ctx, &leaflabapipb.GetSensorWiringHistoryRequest{SensorId: in.SensorID})
 			if err != nil {
@@ -312,7 +312,7 @@ func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
 		})
 
 	addOwnerReadTool(srv, "get_enrolment_code_status",
-		"Whether a code you issued is unused, expired, locked out or used, and by which board.",
+		"Whether a code you issued is unused, expired, locked out or used, and by which board. "+ownershipScopeNote,
 		func(ctx context.Context, in GetEnrolmentCodeStatusInput) (EnrolmentCodeStatusOutput, error) {
 			resp, err := client.GetEnrolmentCodeStatus(ctx, &leaflabapipb.GetEnrolmentCodeStatusRequest{CodeId: in.CodeID})
 			if err != nil {

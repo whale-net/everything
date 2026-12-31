@@ -104,6 +104,16 @@ func TestNewMCPHandler_ToolsAndObservability(t *testing.T) {
 	}
 	assert.ElementsMatch(t, knownReadTools, readOnlyNames)
 
+	// Tools that return board data or readings say what their results cover.
+	described := map[string]string{}
+	for _, tool := range listed.Tools {
+		described[tool.Name] = tool.Description
+	}
+	for _, name := range ownershipScopedToolNames {
+		require.Contains(t, described, name)
+		assert.Contains(t, described[name], ownershipScopeNote, "tool %s", name)
+	}
+
 	// Call valid read tool.
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "find_locations",

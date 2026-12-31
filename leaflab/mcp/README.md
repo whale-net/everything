@@ -33,6 +33,8 @@ Delegated grant consent itself runs in `leaflab-ui` via `libs/go/grpcauth/grantf
 
 No change access is needed for these. A call naming an unknown tool fails.
 
+Every tool that returns board data or readings covers only what the caller's owner currently owns. History may start at the start of that ownership: readings and sensor history from before the owner took a board over are not returned.
+
 ### Readings and locations
 
 These call `leaflab-api` with the grant token and see only the boards the grant's user owns.
