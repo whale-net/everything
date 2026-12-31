@@ -87,11 +87,12 @@ func TestQueryNestedLocationPerf(t *testing.T) {
 		MaxPoints: 2000,
 	}
 
+	ownedCtx := ownedFixturesCtx(t, pool)
 	durations := make([]time.Duration, runs)
 	var lastResp *pb.QueryReadingsResponse
 	for i := 0; i < runs; i++ {
 		start := time.Now()
-		resp, err := srv.QueryReadings(ctx, req)
+		resp, err := srv.QueryReadings(ownedCtx, req)
 		durations[i] = time.Since(start)
 		require.NoError(t, err, "QueryReadings run %d", i+1)
 		lastResp = resp
@@ -119,7 +120,12 @@ func TestQueryNestedLocationPerf(t *testing.T) {
 
 	// Log per-phase timings to pinpoint bottlenecks when optimizing.
 	t0 := time.Now()
-	regions, err := repo.QueryRegionIntervals(ctx, []int64{topRegion}, from, to)
+	regionRows, err := pool.Query(ctx, `SELECT region_id FROM region`)
+	require.NoError(t, err)
+	ownedRegionIDs, err := scanInt64Slice(regionRows, "region id")
+	regionRows.Close()
+	require.NoError(t, err)
+	regions, err := repo.QueryRegionIntervals(ctx, []int64{topRegion}, ownedRegionIDs, from, to)
 	require.NoError(t, err)
 	dRegions := time.Since(t0)
 

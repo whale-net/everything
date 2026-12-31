@@ -268,7 +268,9 @@ func (r *Repository) ExistingSensorTypes(ctx context.Context, names []string) ([
 
 // QueryRegionIntervals walks region_parent_history downward from regionIDs over [from, to),
 // intersecting history intervals to produce (region_id, valid_from, valid_to, inferred) rows.
-func (r *Repository) QueryRegionIntervals(ctx context.Context, regionIDs []int64, from, to time.Time) ([]regionInterval, error) {
+// The walk only descends into ownedRegionIDs, so another owner's region and everything
+// beneath it is never reached.
+func (r *Repository) QueryRegionIntervals(ctx context.Context, regionIDs, ownedRegionIDs []int64, from, to time.Time) ([]regionInterval, error) {
 	if len(regionIDs) == 0 {
 		return nil, nil
 	}
@@ -299,6 +301,7 @@ func (r *Repository) QueryRegionIntervals(ctx context.Context, regionIDs []int64
 			  ON rph.parent_region_id = ri.region_id
 			 AND rph.valid_from < ri.valid_to
 			 AND (rph.valid_to IS NULL OR rph.valid_to > ri.valid_from)
+			 AND rph.region_id = ANY($4::bigint[])
 			WHERE NOT (rph.region_id = ANY(ri.path))
 			  AND GREATEST(ri.valid_from, rph.valid_from) < CASE
 			      WHEN rph.valid_to IS NULL OR rph.valid_to >= ri.valid_to THEN ri.valid_to
@@ -308,7 +311,7 @@ func (r *Repository) QueryRegionIntervals(ctx context.Context, regionIDs []int64
 		SELECT region_id, valid_from, valid_to, inferred
 		FROM region_intervals
 		ORDER BY region_id, valid_from, inferred
-	`, regionIDs, from, to)
+	`, regionIDs, from, to, ownedRegionIDs)
 	if err != nil {
 		return nil, fmt.Errorf("query region intervals: %w", err)
 	}
@@ -504,15 +507,15 @@ func (r *Repository) HasInferredMatch(ctx context.Context, slices []sensorTimeSl
 	return matched, nil
 }
 
-// QuerySeriesLocationPaths returns distinct, sorted reading-time location paths
-// (via v_region_path on sensor_reading.region_id) for each series index across
-// its valid readings in slices (and regions, if non-empty).
+// QuerySeriesLocationPaths returns, per series index, the distinct reading-time region
+// ids (sensor_reading.region_id) across its valid readings in slices (and regions, if
+// non-empty). Callers map these ids to paths through the caller's own regions.
 func (r *Repository) QuerySeriesLocationPaths(
 	ctx context.Context,
 	slices []seriesLocationSlice,
 	regions []regionInterval,
 	from, to time.Time,
-) (map[int][]string, error) {
+) (map[int][]int64, error) {
 	if len(slices) == 0 {
 		return nil, nil
 	}
@@ -536,16 +539,15 @@ func (r *Repository) QuerySeriesLocationPaths(
 	}
 
 	query := fmt.Sprintf(`
-		SELECT DISTINCT ss.series_idx, vp.path_name
+		SELECT DISTINCT ss.series_idx, sr.region_id
 		FROM sensor_reading sr
 		JOIN unnest($1::int[], $2::bigint[], $3::timestamptz[], $4::timestamptz[])
 		  AS ss(series_idx, sensor_id, valid_from, valid_to)
 		  ON sr.sensor_id = ss.sensor_id
 		 AND sr.recorded_at >= ss.valid_from
 		 AND sr.recorded_at < ss.valid_to
-		JOIN v_region_path vp ON vp.region_id = sr.region_id
-		WHERE sr.valid = TRUE%s
-		ORDER BY ss.series_idx, vp.path_name
+		WHERE sr.valid = TRUE AND sr.region_id IS NOT NULL%s
+		ORDER BY ss.series_idx, sr.region_id
 	`, extraWhere)
 
 	rows, err := r.db.Query(ctx, query, args...)
@@ -554,17 +556,69 @@ func (r *Repository) QuerySeriesLocationPaths(
 	}
 	defer rows.Close()
 
-	out := make(map[int][]string)
+	out := make(map[int][]int64)
 	for rows.Next() {
 		var idx int
-		var path string
-		if err := rows.Scan(&idx, &path); err != nil {
-			return nil, fmt.Errorf("scan series location path: %w", err)
+		var regionID int64
+		if err := rows.Scan(&idx, &regionID); err != nil {
+			return nil, fmt.Errorf("scan series location region: %w", err)
 		}
-		out[idx] = append(out[idx], path)
+		out[idx] = append(out[idx], regionID)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate series location paths: %w", err)
+		return nil, fmt.Errorf("iterate series location regions: %w", err)
+	}
+	return out, nil
+}
+
+// VisibleSensorTypeNames returns the names in names that userID can see: a sensor type
+// the caller's visible, non-hidden sensors have now or within their history window.
+// Types only other owners' sensors have are absent, as if no sensor had them.
+func (r *Repository) VisibleSensorTypeNames(ctx context.Context, userID int64, names []string) ([]string, error) {
+	if userID == 0 || len(names) == 0 {
+		return nil, nil
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT DISTINCT st.name
+		FROM sensor s
+		JOIN board_owner_history boh
+		  ON boh.board_id = s.board_id AND boh.valid_to IS NULL AND boh.leaflab_user_id = $1
+		JOIN sensor_type st ON st.name = ANY($2::text[])
+		WHERE NOT (
+			NOT boh.full_history AND EXISTS (
+				SELECT 1
+				FROM sensor_retirement_history srh
+				WHERE srh.sensor_id = s.sensor_id
+				  AND srh.valid_to IS NULL
+				  AND srh.valid_from < boh.valid_from
+			)
+		)
+		  AND (
+			st.sensor_type_id = s.sensor_type_id
+			OR EXISTS (
+				SELECT 1
+				FROM sensor_measure_history smh
+				WHERE smh.sensor_id = s.sensor_id
+				  AND smh.sensor_type_id = st.sensor_type_id
+				  AND (boh.full_history OR smh.valid_to IS NULL OR smh.valid_to > boh.valid_from)
+			)
+		  )
+		ORDER BY st.name
+	`, userID, names)
+	if err != nil {
+		return nil, fmt.Errorf("visible sensor type names: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("scan visible sensor type: %w", err)
+		}
+		out = append(out, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate visible sensor types: %w", err)
 	}
 	return out, nil
 }

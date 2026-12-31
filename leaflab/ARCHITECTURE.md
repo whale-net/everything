@@ -285,8 +285,8 @@ enrolled again with an ordinary code. Every ownership change (release,
 reassign, clear, enrolment of an unowned board) cancels the board's pending
 release approval and open dev offers, and closes its open sensor changes so
 the previous owner's pending state never reaches the next one. Firmware
-history shows approval states from the current ownership period only. Sensor
-readings stay unscoped by ownership; `board_owner_history` intervals say
+history shows approval states from the current ownership period only. Readings
+are owner-scoped in `QueryReadings` (below); `board_owner_history` intervals say
 whose period each falls in.
 
 M3's region lifecycle RPCs (`CreateRegion`, `RenameRegion`, `ReparentRegion`)
@@ -316,6 +316,14 @@ retired before that window. The sensor-level reads (`GetSensorReadingHistory`,
 board or change the caller cannot see is `NotFound`, `GetDeviceConfig` answers
 `Found: false`, and history before the owner's window is clamped away
 (`visibility.go`'s `VisibleBoard`).
+
+`QueryReadings` (`query.go`) applies the same rules to every series, count and
+figure: boards, sensors, regions and sensor types the caller cannot see are
+`NotFound` when named, the same as ids that do not exist; with no `board_ids`
+the board filter is every board the caller owns, and a caller who owns none
+gets an empty answer. Each sensor's readings start no earlier than its board's
+ownership window (`VisibleBoard.Clamp`). Region walks descend only into regions
+the caller owns, and location paths name only the caller's own regions.
 
 **Two carve-outs that are not covered by this fence, by design:**
 

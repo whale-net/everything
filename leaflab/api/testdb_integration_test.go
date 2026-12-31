@@ -16,6 +16,7 @@ import (
 
 	"github.com/whale-net/everything/leaflab/migrate/schema"
 	"github.com/whale-net/everything/libs/go/dbtest"
+	"github.com/whale-net/everything/libs/go/grpcauth"
 	"github.com/whale-net/everything/libs/go/migrate"
 )
 
@@ -48,4 +49,37 @@ func newLeafLabTestPool(t *testing.T) *pgxpool.Pool {
 	}
 
 	return db.Pool
+}
+
+// ownedFixturesSub is the sign-in that owns every fixture board and region.
+const ownedFixturesSub = "integration-fixture-owner"
+
+// ownedFixturesCtx signs in as the fixture owner and makes that owner the
+// full-history owner of every board and region that has no owner yet, so reads
+// see the fixtures seeded so far. Idempotent; call it before each read.
+func ownedFixturesCtx(t *testing.T, pool *pgxpool.Pool) context.Context {
+	t.Helper()
+	ctx := context.Background()
+	var userID int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO leaflab_user (oidc_sub) VALUES ($1)
+		 ON CONFLICT (oidc_sub) DO UPDATE SET oidc_sub = EXCLUDED.oidc_sub
+		 RETURNING leaflab_user_id`, ownedFixturesSub).Scan(&userID); err != nil {
+		t.Fatalf("seed fixture owner: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO board_owner_history (board_id, leaflab_user_id, full_history)
+		SELECT b.board_id, $1, TRUE
+		FROM board b
+		WHERE NOT EXISTS (
+			SELECT 1 FROM board_owner_history h
+			WHERE h.board_id = b.board_id AND h.valid_to IS NULL
+		)`, userID); err != nil {
+		t.Fatalf("own fixture boards: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE region SET owner_leaflab_user_id = $1 WHERE owner_leaflab_user_id IS NULL`, userID); err != nil {
+		t.Fatalf("own fixture regions: %v", err)
+	}
+	return grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Subject: ownedFixturesSub})
 }

@@ -47,12 +47,13 @@ func TestQueryReadings_YearPerf(t *testing.T) {
 		MaxPoints: 2000,
 	}
 
+	ownedCtx := ownedFixturesCtx(t, pool)
 	const runs = 20
 	durations := make([]time.Duration, runs)
 	var lastResp *pb.QueryReadingsResponse
 	for i := 0; i < runs; i++ {
 		start := time.Now()
-		resp, err := srv.QueryReadings(ctx, req)
+		resp, err := srv.QueryReadings(ownedCtx, req)
 		durations[i] = time.Since(start)
 		require.NoError(t, err, "QueryReadings run %d", i+1)
 		lastResp = resp
