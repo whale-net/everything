@@ -45,7 +45,16 @@ func buildDiscussionHistory(events []store.RevisionEvent, questions []store.Open
 		}
 		for j := range rows[i].OpenedQuestions {
 			qid := rows[i].OpenedQuestions[j].QuestionID
-			rows[i].OpenedQuestions[j].State = openingState(events, i, qid, openSet, questionsOK)
+			state := openingState(events, i, qid, openSet, questionsOK)
+			rows[i].OpenedQuestions[j].State = state
+			if state == "open" && questionsOK {
+				if _, open := openSet[qid]; open {
+					if rows[i].QuestionReturnTargets == nil {
+						rows[i].QuestionReturnTargets = make(map[string]bool)
+					}
+					rows[i].QuestionReturnTargets[qid] = true
+				}
+			}
 			latestSeq[qid] = rows[i].SeqNo
 			latestAnchor[qid] = rows[i].Anchor
 		}

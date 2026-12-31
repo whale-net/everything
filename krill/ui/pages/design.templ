@@ -102,6 +102,8 @@ type RevisionEventRow struct {
 	EntityDeltas      []EntityDeltaRow
 	OpenedQuestions   []OpenQuestionDeltaRow
 	ResolvedQuestions []string
+	// QuestionReturnTargets names opened questions that still have a rail entry to return to.
+	QuestionReturnTargets map[string]bool
 }
 
 // OpenQuestionRow is one currently-open question, tagged blocking or
@@ -174,13 +176,23 @@ templ designSessionStageBadge(stage string) {
 }
 
 // designSessionBlockingCell renders an error "N blocking" badge when answers are owed, and a
-// plain 0 otherwise, so nothing-to-do never looks urgent.
-templ designSessionBlockingCell(s DesignSessionRow) {
+// plain 0 otherwise, so nothing-to-do never looks urgent. When questionsHref is set, the badge
+// links to the session's questions.
+templ designSessionBlockingCell(s DesignSessionRow, questionsHref string) {
 	if s.OpenBlockingQuestions > 0 {
 		{{ style := components.DesignSessionBlockingCountStyle() }}
-		@htmxui.Badge(itoa(s.OpenBlockingQuestions)+" blocking", style.Variant, style.Size, style.Soft, templ.Attributes{
-			"data-krill": "design-session-blocking",
-		})
+		if questionsHref != "" {
+			<a href={ templ.URL(questionsHref) } class="link" data-krill="design-session-blocking-link"
+				aria-label={ "View " + itoa(s.OpenBlockingQuestions) + " blocking questions" }>
+				@htmxui.Badge(itoa(s.OpenBlockingQuestions)+" blocking", style.Variant, style.Size, style.Soft, templ.Attributes{
+					"data-krill": "design-session-blocking",
+				})
+			</a>
+		} else {
+			@htmxui.Badge(itoa(s.OpenBlockingQuestions)+" blocking", style.Variant, style.Size, style.Soft, templ.Attributes{
+				"data-krill": "design-session-blocking",
+			})
+		}
 	} else {
 		<span class="text-sm text-base-content/70" data-krill="design-session-blocking-none">0</span>
 	}
@@ -223,7 +235,7 @@ templ DesignSessionList(page DesignSessionListPage) {
 									<a href={ templ.URL(s.DetailPath) } class="link font-medium" data-krill="design-session-opening-request">{ s.OpeningRequest }</a>
 								</td>
 								<td>@designSessionStageBadge(s.Stage)</td>
-								<td class="text-right">@designSessionBlockingCell(s)</td>
+								<td class="text-right">@designSessionBlockingCell(s, s.DetailPath+"#"+designSessionQuestionsAnchor)</td>
 								<td>@designSessionOpenedAt(s)</td>
 							</tr>
 						}
@@ -350,9 +362,7 @@ templ DesignSessionRound(page DesignSessionDetailPage) {
 				<h1 class="text-2xl font-semibold" data-krill="design-session-title">{ page.OpeningRequest }</h1>
 				@designSessionStageBadge(page.Stage)
 				if page.QuestionsError == "" && page.OpenBlockingQuestions > 0 {
-					<a href={ templ.URL("#" + designSessionQuestionsAnchor) } class="link">
-						@designSessionBlockingCell(DesignSessionRow{OpenBlockingQuestions: page.OpenBlockingQuestions})
-					</a>
+					@designSessionBlockingCell(DesignSessionRow{OpenBlockingQuestions: page.OpenBlockingQuestions}, "#"+designSessionQuestionsAnchor)
 				}
 			</div>
 		} else if page.OpeningRequest != "" {
@@ -525,34 +535,17 @@ templ designSessionQuestionList(page DesignSessionDetailPage) {
 }
 
 // openQuestionEntry is one open question with a resolve box. checked comes from the page so a
-// refused round keeps ticks. The box joins the follow-up form via the `form` attribute.
+// refused round keeps ticks. The box joins the follow-up form via the `form` attribute, and the
+// question text is its label; the source link stays outside the label so following it never
+// toggles the box.
 templ openQuestionEntry(q OpenQuestionRow, canAnswer, checked bool) {
-	<li id={ "open-question-" + q.QuestionID } tabindex="-1" data-krill="open-question-row" data-krill-question-id={ q.QuestionID }>
-		if canAnswer {
-			<label class="flex gap-2">
-				<input
-					type="checkbox"
-					name="resolve"
-					value={ q.QuestionID }
-					form={ FollowUpFormAnchor }
-					checked?={ checked }
-					class="checkbox mt-0.5"
-					data-krill="open-question-resolve"
-				/>
-				@openQuestionText(q)
-			</label>
-		} else {
-			@openQuestionText(q)
-		}
-	</li>
-}
-
-templ openQuestionText(q OpenQuestionRow) {
-	<span class="space-y-1">
-		<span class="flex flex-wrap items-center gap-2">
+	{{ anchor := openQuestionAnchor(q.QuestionID) }}
+	<li id={ anchor } tabindex="-1" data-krill="open-question-row" data-krill-question-id={ q.QuestionID }>
+		<div class="flex flex-wrap items-center gap-2">
 			@questionBlockingBadge(q.Blocking)
 			if q.OpeningAnchor != "" {
-				<a href={ "#" + q.OpeningAnchor } class="link text-xs" data-krill="open-question-opening-link">
+				<a href={ "#" + q.OpeningAnchor } class="link text-xs" data-krill="open-question-opening-link"
+					data-krill-question-id={ q.QuestionID } aria-label={ questionOpeningLinkLabel(q) }>
 					if q.OpenedAtSeqNo > 0 {
 						Latest opening: round #{ itoa(q.OpenedAtSeqNo) }
 					} else {
@@ -560,9 +553,26 @@ templ openQuestionText(q OpenQuestionRow) {
 					}
 				</a>
 			}
-		</span>
-		<span class="block text-sm">{ q.Text }</span>
-	</span>
+		</div>
+		<div class="mt-1">
+			if canAnswer {
+				<label class="flex gap-2">
+					<input
+						type="checkbox"
+						name="resolve"
+						value={ q.QuestionID }
+						form={ FollowUpFormAnchor }
+						checked?={ checked }
+						class="checkbox mt-0.5"
+						data-krill="open-question-resolve"
+					/>
+					<span class="block text-sm">{ q.Text }</span>
+				</label>
+			} else {
+				<span class="block text-sm">{ q.Text }</span>
+			}
+		</div>
+	</li>
 }
 
 // questionBlockingBadge is a question's severity, via the same mapper as the sessions table's
@@ -632,6 +642,43 @@ func roundAnchor(ev RevisionEventRow) string {
 	return "design-round-" + itoa(ev.SeqNo)
 }
 
+// openQuestionAnchor is the question row's stable, fragment-safe DOM id.
+func openQuestionAnchor(questionID string) string {
+	return "open-question-" + questionAnchorToken(questionID)
+}
+
+// questionAnchorToken encodes bytes outside [A-Za-z0-9-] as _xx, keeping the id stable,
+// injective across question ids, and safe in HTML attributes and URL fragments.
+func questionAnchorToken(s string) string {
+	const hex = "0123456789abcdef"
+	var b []byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' {
+			b = append(b, c)
+			continue
+		}
+		b = append(b, '_', hex[c>>4], hex[c&0x0f])
+	}
+	return string(b)
+}
+
+// questionOpeningLinkLabel disambiguates source links across questions opened in one round.
+func questionOpeningLinkLabel(q OpenQuestionRow) string {
+	if q.OpenedAtSeqNo > 0 {
+		return "Latest opening: round #" + itoa(q.OpenedAtSeqNo) + " for question " + q.QuestionID
+	}
+	return "Latest opening round for question " + q.QuestionID
+}
+
+// questionReturnLinkLabel disambiguates return links across questions opened in one round.
+func questionReturnLinkLabel(q OpenQuestionDeltaRow) string {
+	if q.Text != "" {
+		return "Back to question " + q.QuestionID + ": " + q.Text
+	}
+	return "Back to question " + q.QuestionID
+}
+
 // newestRoundAnchor is the last round in log order, the newest activity.
 func newestRoundAnchor(events []RevisionEventRow) string {
 	if len(events) == 0 {
@@ -676,7 +723,7 @@ templ revisionEvent(ev RevisionEventRow, connector bool) {
 			</div>
 			<p class="mt-1 text-sm" data-krill="revision-event-summary">{ ev.Summary }</p>
 			if len(ev.OpenedQuestions) > 0 {
-				@revisionEventOpenedQuestions(ev.OpenedQuestions)
+				@revisionEventOpenedQuestions(ev)
 			}
 			@revisionEventDetail(ev)
 		</div>
@@ -685,18 +732,20 @@ templ revisionEvent(ev RevisionEventRow, connector bool) {
 
 // revisionEventOpenedQuestions shows each follow-up opened in the round with its blocking
 // metadata and current lifecycle state, independent of the technical detail disclosure.
-templ revisionEventOpenedQuestions(opened []OpenQuestionDeltaRow) {
+templ revisionEventOpenedQuestions(ev RevisionEventRow) {
 	<div class="mt-2 space-y-2" data-krill="revision-event-opened-list">
 		<p class="text-xs text-base-content/70">Opened questions</p>
 		<ul class="space-y-2">
-			for _, q := range opened {
+			for _, q := range ev.OpenedQuestions {
 				<li class="rounded-box border border-base-300 p-2" data-krill="revision-event-opened" data-krill-question-id={ q.QuestionID }>
 					<div class="flex flex-wrap items-center gap-2">
 						@questionBlockingBadge(q.Blocking)
 						@openedQuestionStateBadge(q.State)
 						<code class="text-xs text-base-content/70">{ q.QuestionID }</code>
-						if q.State == "open" {
-							<a href={ "#open-question-" + q.QuestionID } class="link text-xs" data-krill="revision-event-opened-back">Back to question</a>
+						if q.State == "open" && ev.QuestionReturnTargets[q.QuestionID] {
+							<a href={ "#" + openQuestionAnchor(q.QuestionID) } class="link text-xs"
+								data-krill="revision-event-opened-back" data-krill-question-id={ q.QuestionID }
+								aria-label={ questionReturnLinkLabel(q) }>Back to question</a>
 						}
 					</div>
 					<p class="mt-1 text-sm" data-krill="revision-event-opened-text">{ q.Text }</p>

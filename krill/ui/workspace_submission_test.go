@@ -43,7 +43,14 @@ func checkWorkspaceAnswerInBrowser(t *testing.T, theme string, width int, js boo
 	t.Helper()
 	env := newDesignWriteEnv(t)
 	for i := 1; i <= 20; i++ {
-		env.Events.applyAnswer(env.SessionID, store.RevisionEvent{SessionID: env.SessionID, SeqNo: i, EventType: store.EventTypeAnswer})
+		ev := store.RevisionEvent{SessionID: env.SessionID, SeqNo: i, EventType: store.EventTypeAnswer}
+		if i == 1 {
+			ev.OpenQuestionsDelta.Opened = []store.OpenQuestionOpened{
+				{QuestionID: testClosedQuestion, Text: testClosedQuestionText, Blocking: true},
+				{QuestionID: testKeptQuestion, Text: testKeptQuestionText, Blocking: false},
+			}
+		}
+		env.Events.applyAnswer(env.SessionID, ev)
 	}
 	if mode == "reader" {
 		env.App.sessionRoles = func(*http.Request) ([]string, error) { return []string{"krill-reader"}, nil }
