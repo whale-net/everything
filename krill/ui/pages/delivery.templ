@@ -30,7 +30,11 @@ type DeliveryBreakdown struct {
 	Shipped         []DeliveryEntity
 	Unshipped       []DeliveryEntity
 	StatusDisagrees bool
-	Error           string
+	// TasksAllDoneWarning flags all direct tasks done while associated items remain.
+	TasksAllDoneWarning string
+	// ReloadPath is the same view's URL, used as the failed read's recovery action.
+	ReloadPath string
+	Error      string
 }
 
 // DeliveryMilepebble is one milepebble row: its own status and, when

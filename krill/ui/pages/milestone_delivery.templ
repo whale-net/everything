@@ -86,9 +86,14 @@ templ deliveryEntityTable(t deliveryTable) {
 	</div>
 }
 
-// MilestoneDelivery is the Delivery card: the status-disagreement warning
-// (above the tables, so it is read first), then both tables. A nil breakdown
-// renders nothing.
+const (
+	deliveryNoScopeMessage    = "No items are assigned to this container yet."
+	deliveryAllShippedMessage = "All assigned items are shipped."
+)
+
+// MilestoneDelivery is the Delivery card: warnings first, then directly
+// associated unshipped items, then shipped records behind an accessible
+// disclosure. A nil breakdown renders nothing.
 templ MilestoneDelivery(b *DeliveryBreakdown) {
 	if b != nil {
 		<div class="card bg-base-100 border border-base-300" data-krill="milestone-delivery-card">
@@ -97,25 +102,57 @@ templ MilestoneDelivery(b *DeliveryBreakdown) {
 				if b.Error != "" {
 					<div data-krill="milestone-delivery-error">
 						@htmxui.Alert(htmxui.AlertError, b.Error, nil)
+						if b.ReloadPath != "" {
+							<a href={ templ.URL(b.ReloadPath) } class="btn btn-ghost btn-sm mt-2" data-krill="milestone-delivery-retry">Reload delivery</a>
+						}
 					</div>
 				} else {
+					if b.TasksAllDoneWarning != "" {
+						<div data-krill="milestone-delivery-tasks-warning">
+							@htmxui.Alert(htmxui.AlertWarning, b.TasksAllDoneWarning, nil)
+						</div>
+					}
 					if b.StatusDisagrees {
 						<div data-krill="milestone-delivery-disagreement">
 							@htmxui.Alert(htmxui.AlertWarning, deliveryStatusDisagreement, nil)
 						</div>
 					}
-					@deliveryEntityTable(deliveryTable{
-						Heading:    "Shipped",
-						State:      deliveryShippedState,
-						EmptyLabel: "Nothing shipped yet.",
-						Rows:       b.Shipped,
-					})
-					@deliveryEntityTable(deliveryTable{
-						Heading:    "Unshipped",
-						State:      deliveryUnshippedState,
-						EmptyLabel: "Nothing unshipped.",
-						Rows:       b.Unshipped,
-					})
+					if len(b.Shipped) == 0 && len(b.Unshipped) == 0 {
+						<div data-krill="milestone-delivery-no-scope">
+							@htmxui.EmptyState(deliveryNoScopeMessage,
+								"Features and requirements assigned to this container will appear here.",
+								"Check again", b.ReloadPath, templ.Attributes{})
+						</div>
+					} else {
+						if len(b.Unshipped) > 0 {
+							@deliveryEntityTable(deliveryTable{
+								Heading:    "Unshipped",
+								State:      deliveryUnshippedState,
+								EmptyLabel: "Nothing unshipped.",
+								Rows:       b.Unshipped,
+							})
+						} else {
+							<div class="flex items-center gap-2" data-krill="milestone-delivery-all-shipped">
+								@shipmentBadge(deliveryShippedState)
+								<span class="text-sm text-base-content/70">{ deliveryAllShippedMessage }</span>
+							</div>
+						}
+						if len(b.Shipped) > 0 {
+							<details class="rounded-lg border border-base-300" data-krill="milestone-delivery-shipped-disclosure">
+								<summary class="cursor-pointer px-3 py-2 text-sm font-semibold">
+									Shipped ({ itoa(len(b.Shipped)) })
+								</summary>
+								<div class="p-3">
+									@deliveryEntityTable(deliveryTable{
+										Heading:    "Shipped records",
+										State:      deliveryShippedState,
+										EmptyLabel: "Nothing shipped yet.",
+										Rows:       b.Shipped,
+									})
+								</div>
+							</details>
+						}
+					}
 				}
 			</div>
 		</div>

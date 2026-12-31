@@ -1,5 +1,7 @@
 package pages
 
+import "github.com/whale-net/everything/libs/go/htmxui"
+
 // The Milestone detail page: one milestone or milepebble, its status, and links to
 // the work it holds. Both kinds answer at the same URL.
 
@@ -42,6 +44,9 @@ type MilestoneDetailPage struct {
 	// TasksPath and BoardPath are the product-wide views preselected to this container.
 	TasksPath string
 	BoardPath string
+
+	// WorkScopeNote says when those views include child work the direct counts exclude.
+	WorkScopeNote string
 
 	// Outcome is the container's markdown outcome; empty renders no card.
 	Outcome string
@@ -90,10 +95,13 @@ templ milestoneDetailHeader(page MilestoneDetailPage) {
 			<a href={ templ.URL(page.TasksPath) } class="btn btn-primary btn-sm" data-krill="milestone-open-tasks">Open tasks</a>
 			<a href={ templ.URL(page.BoardPath) } class="btn btn-ghost btn-sm" data-krill="milestone-board-link">Board</a>
 		</div>
+		if page.WorkScopeNote != "" {
+			<p class="w-full text-sm text-base-content/70" data-krill="milestone-work-scope-note">{ page.WorkScopeNote }</p>
+		}
 	</div>
 }
 
-templ milestoneDetailTab(path, key, label string, active bool) {
+templ milestoneDetailTab(path, key, label, count string, active bool) {
 	<a id={ "milestone-view-" + key } href={ templ.URL(path) }
 		class={ "tab group", templ.KV("tab-active", active) }
 		if active {
@@ -106,6 +114,9 @@ templ milestoneDetailTab(path, key, label string, active bool) {
 		hx-indicator="this"
 		data-krill-milestone-tab={ key }>
 		{ label }
+		if count != "" {
+			<span class="badge badge-ghost badge-sm ml-1" data-krill="milestone-delivery-count">{ count }</span>
+		}
 		<span class="loading loading-spinner loading-xs ml-2 hidden group-[.htmx-request]:inline-block" aria-hidden="true"></span>
 	</a>
 }
@@ -120,14 +131,15 @@ templ MilestoneDetail(page MilestoneDetailPage) {
 		} else {
 			@milestoneDetailHeader(page)
 			<nav class="tabs tabs-border" aria-label="Milestone views" data-krill="milestone-detail-tabs">
-				@milestoneDetailTab(page.OverviewPath, "overview", "Overview", !page.ShowDelivery)
-				@milestoneDetailTab(page.DeliveryPath, "delivery", "Delivery", page.ShowDelivery)
+				@milestoneDetailTab(page.OverviewPath, "overview", "Overview", "", !page.ShowDelivery)
+				@milestoneDetailTab(page.DeliveryPath, "delivery", "Delivery", page.deliveryCountLabel(), page.ShowDelivery)
 			</nav>
 			<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]" data-krill="milestone-detail-frame">
 				<div class="min-w-0 space-y-4" data-krill="milestone-detail-main">
 					if page.ShowDelivery {
 						@MilestoneDelivery(page.Delivery)
 					} else {
+						@milestoneDetailProgress(page)
 						@milestoneDetailCards(page)
 					}
 				</div>
@@ -150,6 +162,15 @@ type MilestoneRail struct {
 
 	// Tasks uses the read's own Done()/Total() so it matches the Milestones table bar.
 	Tasks ProgressCell
+
+	// Unshipped is directly associated items without a shipment record, out of
+	// UnshippedTotal. UnshippedError replaces both when that read failed.
+	Unshipped      int
+	UnshippedTotal int
+	UnshippedError string
+
+	// TasksAllDoneWarning flags tasks complete while associated items remain.
+	TasksAllDoneWarning string
 
 	// StatusHistoryPath and StatusChanges come from one read, so the count matches
 	// the history page's rows.
@@ -174,6 +195,85 @@ func (r MilestoneRail) TasksLabel() string {
 
 // TasksErrored reports whether the Tasks figures could not be read.
 func (r MilestoneRail) TasksErrored() bool { return r.Tasks.ProgressError != "" }
+
+// unshippedLabel is the direct unshipped sentence, or the failure sentence;
+// no assigned scope and all shipped are distinct from each other and from zero.
+func (r MilestoneRail) unshippedLabel() string {
+	if r.UnshippedError != "" {
+		return r.UnshippedError
+	}
+	if r.UnshippedTotal == 0 {
+		return "No assigned scope"
+	}
+	if r.Unshipped == 0 {
+		return "All assigned items shipped"
+	}
+	return itoa(r.Unshipped) + " of " + itoa(r.UnshippedTotal) + " items unshipped"
+}
+
+// unshippedErrored reports whether the unshipped read failed.
+func (r MilestoneRail) unshippedErrored() bool { return r.UnshippedError != "" }
+
+// deliveryCountLabel is the Delivery tab's direct count badge.
+func (p MilestoneDetailPage) deliveryCountLabel() string {
+	if p.Rail.unshippedErrored() {
+		return "unreadable"
+	}
+	if p.Rail.UnshippedTotal == 0 {
+		return "none"
+	}
+	if p.Rail.Unshipped == 0 {
+		return "all shipped"
+	}
+	return itoa(p.Rail.Unshipped) + " of " + itoa(p.Rail.UnshippedTotal) + " unshipped"
+}
+
+// milestoneDetailProgress is the Overview's direct-progress summary: status,
+// its own tasks and directly associated items shown independently.
+templ milestoneDetailProgress(page MilestoneDetailPage) {
+	<div class="card bg-base-100 border border-base-300" data-krill="milestone-overview-progress">
+		<div class="card-body gap-3">
+			<h2 class="card-title text-base">Direct progress</h2>
+			<dl class="grid gap-3 text-sm sm:grid-cols-3">
+				<div>
+					<dt class="text-base-content/70">Reported status</dt>
+					<dd data-krill="milestone-progress-status">@statusBadge(page.Status)</dd>
+				</div>
+				<div>
+					<dt class="text-base-content/70">Direct tasks</dt>
+					<dd data-krill="milestone-progress-tasks">
+						if page.Rail.TasksErrored() {
+							<span class="text-base-content/70">{ page.Rail.Tasks.ProgressError }</span>
+						} else {
+							{ page.Rail.TasksLabel() }
+						}
+					</dd>
+				</div>
+				<div>
+					<dt class="text-base-content/70">Unshipped items</dt>
+					<dd data-krill="milestone-progress-unshipped">
+						if page.Rail.unshippedErrored() {
+							<span class="text-base-content/70">{ page.Rail.UnshippedError }</span>
+						} else {
+							{ page.Rail.unshippedLabel() }
+						}
+					</dd>
+				</div>
+			</dl>
+			if page.Rail.TasksAllDoneWarning != "" {
+				<div data-krill="milestone-progress-tasks-warning">
+					@htmxui.Alert(htmxui.AlertWarning, page.Rail.TasksAllDoneWarning, nil)
+				</div>
+			}
+			if page.Delivery != nil && page.Delivery.Error == "" && page.Delivery.StatusDisagrees {
+				<div data-krill="milestone-progress-status-warning">
+					@htmxui.Alert(htmxui.AlertWarning, deliveryStatusDisagreement, nil)
+				</div>
+			}
+			<p class="text-sm text-base-content/70">Counts cover this container only.</p>
+		</div>
+	</div>
+}
 
 // HistoryLabel is the Status history link's text, or the failure sentence when the
 // read failed.
@@ -216,6 +316,16 @@ templ milestoneDetailRail(rail MilestoneRail) {
 						<span class="text-base-content/70">{ rail.Tasks.ProgressError }</span>
 					} else {
 						{ rail.TasksLabel() }
+					}
+				</dd>
+			</div>
+			<div>
+				<dt class="text-base-content/70">Unshipped</dt>
+				<dd data-krill="milestone-properties-unshipped">
+					if rail.unshippedErrored() {
+						<span class="text-base-content/70">{ rail.UnshippedError }</span>
+					} else {
+						{ rail.unshippedLabel() }
 					}
 				</dd>
 			</div>

@@ -261,12 +261,13 @@ func TestDeliveryCardLabelsTheUnshippedBucket(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(region, shared),
 		"the sentence appears once, over the unshipped bucket, and is the shared one")
 
-	// And it is over the UNSHIPPED table, not floating above the shipped one.
+	// And it is over the UNSHIPPED table, which opens the card before the
+	// shipped records disclosure.
 	label := indexOfMarker(t, region, `data-krill="milestone-delivery-unshipped-label"`)
 	table := indexOfMarker(t, region, `data-krill="milestone-delivery-unshipped-table"`)
-	shippedTable := indexOfMarker(t, region, `data-krill="milestone-delivery-shipped-table"`)
-	assert.Less(t, shippedTable, label, "the sentence belongs to the unshipped bucket")
-	assert.Less(t, label, table)
+	shippedDisclosure := indexOfMarker(t, region, `data-krill="milestone-delivery-shipped-disclosure"`)
+	assert.Less(t, label, table, "the sentence belongs to the unshipped bucket")
+	assert.Less(t, table, shippedDisclosure, "outstanding work comes before shipped records")
 }
 
 // TestDeliveryCardDoesNotLabelTheShippedBucket: a shipped item HAS a
@@ -284,10 +285,12 @@ func TestDeliveryCardDoesNotLabelTheShippedBucket(t *testing.T) {
 func TestDeliveryCardEmptyBucketsSaySo(t *testing.T) {
 	html := cardHTML(t, &pages.DeliveryBreakdown{})
 
-	assert.Contains(t, html, "Nothing shipped yet.")
-	assert.Contains(t, html, "Nothing unshipped.")
+	assert.Contains(t, html, "No items are assigned to this container yet.")
+	assert.Contains(t, html, `data-krill="milestone-delivery-no-scope"`)
 	assert.Nil(t, deliveryTableNode(t, html, "shipped"),
-		"an empty bucket renders no table, only its sentence")
+		"no assigned scope renders no shipped table")
+	assert.Nil(t, deliveryTableNode(t, html, "unshipped"),
+		"no assigned scope renders no unshipped table")
 }
 
 // TestDeliveryCardWithNoBreakdownRendersNoCard: a page with nothing to show
