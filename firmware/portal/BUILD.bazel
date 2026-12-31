@@ -78,3 +78,33 @@ cc_library(
         "@pigweed//pw_log",
     ],
 )
+
+# Host-safe.
+cc_library(
+    name = "portal_settings",
+    srcs = ["portal_settings.cc"],
+    hdrs = ["portal_settings.h"],
+)
+
+# Host-safe.
+cc_library(
+    name = "portal_page",
+    srcs = ["portal_page.cc"],
+    hdrs = ["portal_page.h"],
+    deps = [
+        ":portal_settings",
+        "//firmware/credentials:attempt_result",
+    ],
+)
+
+cc_library(
+    name = "esp32_portal_store",
+    srcs = ["esp32_portal_store.cc"],
+    hdrs = ["esp32_portal_store.h"],
+    target_compatible_with = ESP32_COMPAT,
+    deps = [
+        ":portal_settings",
+        "//firmware/credentials:attempt_result",
+        "@arduino_esp32//:Preferences",
+    ],
+)
