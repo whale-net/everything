@@ -41,7 +41,7 @@ in_hole_y = -13;
 post = 5;
 corner_clr = 0.4;
 block_xs = [for (i = [0 : 3]) (i - 1.5) * tb_len];
-pin_row_y = 1.27;                  // board's +Y through-hole row
+pin_row_y = 1.27;                  // board hole grid: 6 rows, 2.54 mm pitch
 block_y0 = pin_row_y - tb_depth/2; // block pin rows sit on that hole row
 block_z = seat_z + board_t;        // block base = perfboard top
 wire_z = block_z + 4.5;            // wire entry height

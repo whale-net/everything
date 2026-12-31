@@ -1,9 +1,9 @@
 // Parametric perfboard generator for the LeafLab strip boards (2 x 8 cm class).
 //
-// The boards have a grid of unconnected plated through holes: a few rows of
-// through holes across the width plus two rows of larger surface pads along
-// one long edge (no drill). Set the dimensions below to match the batch in
-// hand and render this file directly for an STL.
+// The boards have a grid of unconnected plated through holes: six rows across
+// the width, with a row of larger surface pads (no drill) along each long
+// edge. Set the dimensions below to match the batch in hand and render this
+// file directly for an STL.
 //
 // Placement: board lies on the XY plane, component/pad face up (+Z), origin
 // at the board centre.
@@ -16,12 +16,12 @@ corner_r = 1.0;
 
 /* [Hole grid] */
 pitch = 2.54;
-hole_rows = 4;         // through-hole rows, -Y side
+hole_rows = 6;         // through-hole rows across the width
 hole_cols = 28;        // through-hole columns
 hole_d = 1.0;
 
 /* [Surface pads] */
-pad_rows = 2;          // larger pads, +Y side, no drill
+pad_rows = 2;          // one larger-pad row along each long edge, no drill
 pad_d = 2.2;
 pad_t = 0.1;           // copper thickness drawn on the pad face
 
@@ -38,9 +38,11 @@ module board_2d() {
 }
 
 rows_total = hole_rows + pad_rows;
-// All rows centred across the width; holes on the -Y side, pads on the +Y side.
-hole_ys = [for (i = [0 : hole_rows - 1]) (i - (rows_total - 1)/2) * pitch];
-pad_ys = [for (i = [hole_rows : rows_total - 1]) (i - (rows_total - 1)/2) * pitch];
+// All rows centred across the width; the pad rows are the outer edges.
+pad_ys = [for (i = [0 : pad_rows - 1])
+              ((i == 0 ? 0 : rows_total - 1) - (rows_total - 1)/2) * pitch];
+hole_ys = [for (i = [pad_rows/2 : rows_total - 1 - pad_rows/2])
+               (i - (rows_total - 1)/2) * pitch];
 col_xs = [for (i = [0 : hole_cols - 1]) (i - (hole_cols - 1)/2) * pitch];
 
 module perfboard() {
@@ -53,7 +55,7 @@ module perfboard() {
                     translate([x, y, -eps])
                         cylinder(d = hole_d, h = board_t + 2*eps);
             }
-        // Large surface pads along the +Y rows, not drilled.
+        // Large surface pads along both long edges, not drilled.
         color("gold")
             for (y = pad_ys, x = col_xs)
                 translate([x, y, board_t])

@@ -6,7 +6,7 @@ through the -X wall and solders to the board's free half, and four 5.08 mm
 four sensor enclosures. Each block lines up with a wall port, so a new sensor
 is just another cable clamped into the next block — no rewiring.
 
-![Perfboard generator output: four drilled rows and two rows of surface pads](perfboard.png)
+![Perfboard generator output: six drilled rows with a row of surface pads along each long edge](perfboard.png)
 
 ![Carrier body with the perfboard, four screw blocks and one sensor cable out](breakout-carrier.png)
 
@@ -18,7 +18,7 @@ is just another cable clamped into the next block — no rewiring.
 
 | File | Part | Notes |
 | --- | --- | --- |
-| `perfboard.scad` | Parametric strip-perfboard generator | 4 drilled rows + 2 rows of larger surface pads (not drilled), 28 columns at 2.54 mm; set the board size and hole counts at the top to match a different batch |
+| `perfboard.scad` | Parametric strip-perfboard generator | 6 drilled rows + a row of larger surface pads (not drilled) along each long edge, 28 columns at 2.54 mm; set the board size and hole counts at the top to match a different batch |
 | `carrier_body.scad` | Carrier enclosure body | 92 × 34 × 22 inside, four board posts + corner guides, four 18 × 8 cable ports, Ø6 ESP32 lead entry |
 | `carrier_lid.scad` | Friction-fit lid | Plain lid, plug up for printing |
 | `port_blank.scad` | Cable-port blanking lid | Friction-fit; print one per unused port |
