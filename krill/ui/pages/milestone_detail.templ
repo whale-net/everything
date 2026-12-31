@@ -61,6 +61,10 @@ type MilestoneDetailPage struct {
 
 	// Rail is built from the page's own reads so it cannot contradict the header.
 	Rail MilestoneRail
+
+	// Report is the rail's status-reporting action for operators; nil for readers
+	// or containers with no reporting edge and no recovery feedback.
+	Report *ContainerReport
 }
 
 // milestoneDetailCrumbs renders the breadcrumb with the same daisyUI shape as the
@@ -128,6 +132,9 @@ templ MilestoneDetail(page MilestoneDetailPage) {
 		data-krill-container-id={ page.ID } data-krill-container-kind={ page.Kind } class="space-y-4">
 		if page.Problem != nil {
 			@SpecStatus(*page.Problem)
+			if page.Report != nil {
+				@ContainerReportForm(*page.Report)
+			}
 		} else {
 			@milestoneDetailHeader(page)
 			<nav class="tabs tabs-border" aria-label="Milestone views" data-krill="milestone-detail-tabs">
@@ -145,6 +152,9 @@ templ MilestoneDetail(page MilestoneDetailPage) {
 				</div>
 				<aside data-krill="milestone-detail-rail">
 					@milestoneDetailRail(page.Rail)
+					if page.Report != nil {
+						@ContainerReportForm(*page.Report)
+					}
 				</aside>
 			</div>
 		}

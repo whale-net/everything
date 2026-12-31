@@ -30,6 +30,7 @@ go_library(
         "milestone_detail_rail.go",
         "milestone_progress.go",
         "milestone_status_history_page.go",
+        "milestone_status_write.go",
         "credentials_page.go",
         "design_page.go",
         "design_history.go",
@@ -97,6 +98,8 @@ go_test(
     name = "ui_test",
     srcs = [
         "harness_test.go",
+        "milestone_status_write_test.go",
+        "milestone_write_harness_test.go",
         "workspace_submission_harness_test.go",
         "read_gate_test.go",
         "shared_spec_readers_test.go",
@@ -106,7 +109,9 @@ go_test(
     deps = [
         "//krill/apiclient",
         "//krill/mcp/server",
+        "//krill/slice",
         "//krill/store",
+        "//krill/ui/pages",
         "//libs/go/htmxauth",
         "@com_github_google_uuid//:uuid",
         "@com_github_stretchr_testify//assert",
