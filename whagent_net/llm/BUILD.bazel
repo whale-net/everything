@@ -29,6 +29,7 @@ go_test(
         "cost_web_search_test.go",
         "cost_test.go",
         "pricing_test.go",
+        "response_contract_test.go",
     ],
     embed = [":llm"],
     deps = ["@com_github_openai_openai_go_v2//option"],
