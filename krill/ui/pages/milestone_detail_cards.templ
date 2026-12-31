@@ -9,9 +9,10 @@ type MilestoneDetailMilepebble struct {
 	ID string
 
 	// TasksPath and BoardPath are scoped to this milepebble, not the whole milestone.
-	Name      string
-	TasksPath string
-	BoardPath string
+	Name       string
+	DetailPath string
+	TasksPath  string
+	BoardPath  string
 
 	// Status is the milepebble's own status, not its parent's.
 	Status string
@@ -54,7 +55,7 @@ templ milestoneDetailMilepebbles(page MilestoneDetailPage) {
 							for _, mp := range page.Milepebbles {
 								<tr class="hover" data-krill="milestone-milepebble-row" data-krill-milepebble-id={ mp.ID }>
 									<td>
-										<span data-krill="milestone-milepebble-name">{ mp.Name }</span>
+										<a href={ templ.URL(mp.DetailPath) } class="link link-primary" data-krill="milestone-milepebble-name">{ mp.Name }</a>
 										@containerWorkLinks("milestone-milepebble", mp.TasksPath, mp.BoardPath)
 									</td>
 									<td>@statusBadge(mp.Status)</td>

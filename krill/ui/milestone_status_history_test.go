@@ -101,9 +101,9 @@ var historyProduct = store.Product{ID: historyProductID, Name: "krill"}
 var historyListing = slice.DeliveryListing{
 	Milestones: []slice.MilestoneListingEntry{
 		{
-			ID:       historyParentID,
-			Name:     "M13 Roadmap",
-			Status:   store.MilestoneStatusInProgress,
+			ID:     historyParentID,
+			Name:   "M13 Roadmap",
+			Status: store.MilestoneStatusInProgress,
 			Milepebbles: []slice.MilepebbleListingEntry{
 				{ID: historyPebbleID, Name: "P1 Status history", Status: store.MilestoneStatusPlanned},
 			},
@@ -717,8 +717,11 @@ func TestStatusHistoryAnswersForAMilepebbleToo(t *testing.T) {
 	assert.Contains(t, region, "P1 Status history", "the page names the milepebble")
 	assert.Contains(t, region, `data-krill-container-kind="milepebble"`)
 	assert.Len(t, transitionRows(t, region), 2)
-	assert.NotContains(t, region, "M13 Roadmap",
-		"the parent milestone's name must not stand in for the milepebble's")
+	crumbs := regionBetween(t, region, `data-krill="milestone-breadcrumb"`, "</nav>")
+	assert.Contains(t, crumbs, `href="/products/`+historyProductID.String()+`/milestones/`+
+		historyParentID.String()+`">M13 Roadmap</a>`, "the parent appears as a link, not as the selected container")
+	assert.Contains(t, region, `href="/products/`+historyProductID.String()+`/milestones/`+
+		historyPebbleID.String()+`">P1 Status history</a>`, "the current container links to its own detail")
 }
 
 // TestStatusHistoryHeaderNamesTheContainerAndLinksBackToItsDetail: the page

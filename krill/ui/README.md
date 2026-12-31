@@ -308,7 +308,29 @@ renderShell(w, r, "Claimed tasks", opsClaimedPath, pages.ClaimedPage(data))
 ```
 
 The page composes the *same* fragment, so the two modes cannot drift
-apart.
+apart. Milestone and milepebble detail use the bare URL for Overview
+and `?tab=delivery` for Delivery. Both links work without scripting;
+htmx swaps the detail region and pushes the selected URL. The Delivery
+view's parent and status-history return links keep that view selected.
+
+To rerun the milestone navigation browser check, use Node.js, an installed
+Playwright module, Chromium, and access to the UI's pinned CDN assets. From
+repo root, set `PLAYWRIGHT_MODULE` to the absolute path to your installed
+Playwright module and `CHROME_BIN` to your Chromium executable, then run:
+
+```sh
+bazel test //krill/ui:ui_lib_test \
+  --test_filter='^TestMilestoneDetailNavigationBrowser$' \
+  --test_strategy=standalone --test_timeout=230 --test_output=all \
+  --test_env=KRILL_NAVIGATION_BROWSER="$PWD/krill/ui/testdata/milestone_navigation.cjs" \
+  --test_env=PLAYWRIGHT_MODULE --test_env=CHROME_BIN --test_env=PATH
+```
+
+The fixture runs the real UI routes on loopback with two named cuts and an
+in-memory operator task. It checks keyboard navigation at 390px and 1440px,
+including the delayed Delivery indicator, reload, shared URLs, Back, scoped
+Tasks/Board, status history and the intervention prompt. It rejects writes
+and needs no database, credentials, or deployed Krill service.
 
 `HX-Redirect` is the one legitimate redirect on an htmx path, and only
 for a **navigation to a different page** (cancel-confirm, open-session
