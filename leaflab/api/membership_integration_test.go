@@ -102,7 +102,7 @@ func TestMembership_AuthAndFilters(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, codes.Unauthenticated, status.Code(err))
 
-	// Seed users (reads are currently unscoped by ownership, matching QueryReadings).
+	// Seed users. Alice claims the fixtures below; Bob owns nothing.
 	_, err = pool.Exec(ctx, `
 		INSERT INTO leaflab_user (oidc_sub, preferred_username)
 		VALUES ('sub-alice', 'alice'), ('sub-bob', 'bob')
@@ -141,6 +141,8 @@ func TestMembership_AuthAndFilters(t *testing.T) {
 	// s4: boardB, temperature, unplaced.
 	s4 := membershipSeedSensor(t, pool, boardB, tempType, nil, "Loose Temp", "degC")
 
+	claimAllSeededForSub(t, pool, "sub-alice")
+
 	aliceCtx := grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Subject: "sub-alice"})
 	bobCtx := grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Subject: "sub-bob"})
 
@@ -149,10 +151,13 @@ func TestMembership_AuthAndFilters(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"humidity", "temperature"}, typesResp.SensorTypes)
 
-	// Bob sees the same unscoped read result as Alice today.
+	// Bob owns no boards or regions, so he sees no types and no sensors.
 	bobTypes, err := srv.ListSensorTypes(bobCtx, &pb.ListSensorTypesRequest{})
 	require.NoError(t, err)
-	assert.Equal(t, typesResp.SensorTypes, bobTypes.SensorTypes)
+	assert.Empty(t, bobTypes.SensorTypes)
+	bobSensors, err := srv.ListSensors(bobCtx, &pb.ListSensorsRequest{})
+	require.NoError(t, err)
+	assert.Empty(t, bobSensors.Sensors)
 
 	// Unfiltered ListSensors returns all 4 sensors with expected metadata & canonical units.
 	allResp, err := srv.ListSensors(aliceCtx, &pb.ListSensorsRequest{})

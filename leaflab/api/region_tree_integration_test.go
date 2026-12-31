@@ -30,6 +30,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/libs/go/grpcauth"
 )
 
 // -- fixtures -----------------------------------------------------------------
@@ -168,8 +169,8 @@ var regionTreeFixtureN int
 // alphabetical sibling ordering against rows the DB returns in ID order
 // (deliberately not alphabetical), and empty regions reporting 0/0.
 func TestGetRegionTree_Integration_FullForest_MultiLevelCountsAndOrdering(t *testing.T) {
-	ctx := context.Background()
 	srv, pool := newRegionTreeTestServer(t)
+	ctx := grpcauth.ContextWithClaims(context.Background(), &grpcauth.Claims{Subject: regionTreeOwnerSub})
 
 	// Insert in non-alphabetical order so response order can only come from
 	// the handler's sort, never from row order.
@@ -190,6 +191,8 @@ func TestGetRegionTree_Integration_FullForest_MultiLevelCountsAndOrdering(t *tes
 	regionTreeSeedPlacedSensor(t, pool, dzChild)
 	regionTreeSeedPlacedSensor(t, pool, dzChild)
 	regionTreeSeedPlacedSensor(t, pool, dzChild)
+
+	claimAllSeededForSub(t, pool, regionTreeOwnerSub)
 
 	resp, err := srv.GetRegionTree(ctx, &pb.GetRegionTreeRequest{RootRegionId: 0})
 	require.NoError(t, err)
@@ -250,8 +253,8 @@ func TestGetRegionTree_Integration_FullForest_MultiLevelCountsAndOrdering(t *tes
 // node's only-count must stay local, and the inclusive fold must accumulate
 // the entire remaining chain at every level.
 func TestGetRegionTree_Integration_DeepChain_SixLevels(t *testing.T) {
-	ctx := context.Background()
 	srv, pool := newRegionTreeTestServer(t)
+	ctx := grpcauth.ContextWithClaims(context.Background(), &grpcauth.Claims{Subject: regionTreeOwnerSub})
 
 	// Six levels: chain-l0 -> l1 -> l2 -> l3 -> l4 -> l5.
 	ids := make([]int64, 6)
@@ -266,6 +269,8 @@ func TestGetRegionTree_Integration_DeepChain_SixLevels(t *testing.T) {
 	regionTreeSeedPlacedSensor(t, pool, ids[5]) // bottom: 3
 	regionTreeSeedPlacedSensor(t, pool, ids[5])
 	regionTreeSeedPlacedSensor(t, pool, ids[5])
+
+	claimAllSeededForSub(t, pool, regionTreeOwnerSub)
 
 	resp, err := srv.GetRegionTree(ctx, &pb.GetRegionTreeRequest{RootRegionId: 0})
 	require.NoError(t, err)
@@ -293,6 +298,7 @@ func TestGetRegionTree_Integration_DeepChain_SixLevels(t *testing.T) {
 
 	// Drill into the middle of the deep chain: the subtree from chain-l2 down
 	// must be returned with counts folded only over the remaining depth.
+	claimAllSeededForSub(t, pool, regionTreeOwnerSub)
 	resp, err = srv.GetRegionTree(ctx, &pb.GetRegionTreeRequest{RootRegionId: ids[2]})
 	require.NoError(t, err)
 	require.Len(t, resp.Regions, 1, "drill-down returns the anchor as the single top node")
@@ -310,8 +316,8 @@ func TestGetRegionTree_Integration_DeepChain_SixLevels(t *testing.T) {
 // node, no sibling trees, inclusive counts folded over the drilled subtree
 // alone -- and an unknown root_region_id is codes.NotFound against real SQL.
 func TestGetRegionTree_Integration_DrillDown_SubtreeScoping(t *testing.T) {
-	ctx := context.Background()
 	srv, pool := newRegionTreeTestServer(t)
+	ctx := grpcauth.ContextWithClaims(context.Background(), &grpcauth.Claims{Subject: regionTreeOwnerSub})
 
 	// Two disjoint trees.
 	forestA := migration016SeedRegion(t, pool, "forest-a", 0)
@@ -338,6 +344,7 @@ func TestGetRegionTree_Integration_DrillDown_SubtreeScoping(t *testing.T) {
 	regionTreeSeedPlacedSensor(t, pool, bLeaf) // 1
 
 	// Drill into a-mid: mid-tree subtree only.
+	claimAllSeededForSub(t, pool, regionTreeOwnerSub)
 	resp, err := srv.GetRegionTree(ctx, &pb.GetRegionTreeRequest{RootRegionId: aMid})
 	require.NoError(t, err)
 	require.Len(t, resp.Regions, 1, "the anchor is the response's single top element")
@@ -354,6 +361,7 @@ func TestGetRegionTree_Integration_DrillDown_SubtreeScoping(t *testing.T) {
 	assert.Empty(t, mid.Children[0].Children)
 
 	// Drill into the top of tree B: subtree only, tree A entirely absent.
+	claimAllSeededForSub(t, pool, regionTreeOwnerSub)
 	resp, err = srv.GetRegionTree(ctx, &pb.GetRegionTreeRequest{RootRegionId: forestB})
 	require.NoError(t, err)
 	require.Len(t, resp.Regions, 1)
@@ -364,6 +372,7 @@ func TestGetRegionTree_Integration_DrillDown_SubtreeScoping(t *testing.T) {
 	assert.Equal(t, []string{"b-leaf"}, regionTreeNames(top.Children))
 
 	// Drill into a leaf: single node, nothing nested.
+	claimAllSeededForSub(t, pool, regionTreeOwnerSub)
 	resp, err = srv.GetRegionTree(ctx, &pb.GetRegionTreeRequest{RootRegionId: bLeaf})
 	require.NoError(t, err)
 	require.Len(t, resp.Regions, 1)
@@ -374,6 +383,7 @@ func TestGetRegionTree_Integration_DrillDown_SubtreeScoping(t *testing.T) {
 	assert.Empty(t, leaf.Children)
 
 	// Unknown root region: NotFound (real GetRegionIdentity + real SQL).
+	claimAllSeededForSub(t, pool, regionTreeOwnerSub)
 	_, err = srv.GetRegionTree(ctx, &pb.GetRegionTreeRequest{RootRegionId: 999999})
 	require.Error(t, err)
 	assert.Equal(t, codes.NotFound, status.Code(err),
@@ -388,8 +398,8 @@ func TestGetRegionTree_Integration_DrillDown_SubtreeScoping(t *testing.T) {
 // nowhere, and the closed historical rows the fixtures deliberately leave
 // behind are ignored.
 func TestGetRegionTree_Integration_CountsReflectCurrentPlacement(t *testing.T) {
-	ctx := context.Background()
 	srv, pool := newRegionTreeTestServer(t)
+	ctx := grpcauth.ContextWithClaims(context.Background(), &grpcauth.Claims{Subject: regionTreeOwnerSub})
 
 	curRoot := migration016SeedRegion(t, pool, "cur-root", 0)
 	curA := migration016SeedRegion(t, pool, "cur-a", curRoot)
@@ -423,6 +433,8 @@ func TestGetRegionTree_Integration_CountsReflectCurrentPlacement(t *testing.T) {
 	require.NoError(t, err, "seed a sensor with no placement history")
 	_ = neverPlaced
 
+	claimAllSeededForSub(t, pool, regionTreeOwnerSub)
+
 	resp, err := srv.GetRegionTree(ctx, &pb.GetRegionTreeRequest{RootRegionId: 0})
 	require.NoError(t, err)
 
@@ -440,4 +452,32 @@ func TestGetRegionTree_Integration_CountsReflectCurrentPlacement(t *testing.T) {
 	assert.Equal(t, int64(2), b.SensorCount,
 		"cur-b holds the moved sensor and the never-moved one -- current placement only")
 	assert.Equal(t, int64(2), b.InclusiveSensorCount)
+}
+// regionTreeOwnerSub is the signed-in subject that owns every region and
+// board a region-tree test seeds.
+const regionTreeOwnerSub = "region-tree-owner"
+
+// claimAllSeededForSub makes the user with oidcSub the owner of every region
+// and board that has no owner yet, and of nothing else. Tests call it after
+// seeding and before a read, so the read sees the fixtures as owned.
+func claimAllSeededForSub(t *testing.T, pool *pgxpool.Pool, oidcSub string) {
+	t.Helper()
+	ctx := context.Background()
+	_, err := pool.Exec(ctx, `
+		INSERT INTO leaflab_user (oidc_sub)
+		SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM leaflab_user WHERE oidc_sub = $1)`, oidcSub)
+	require.NoError(t, err, "seed leaflab_user %s", oidcSub)
+	var ownerID int64
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT leaflab_user_id FROM leaflab_user WHERE oidc_sub = $1`, oidcSub).Scan(&ownerID))
+	_, err = pool.Exec(ctx,
+		`UPDATE region SET owner_leaflab_user_id = $1 WHERE owner_leaflab_user_id IS NULL`, ownerID)
+	require.NoError(t, err, "claim unowned regions for %s", oidcSub)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO board_owner_history (board_id, leaflab_user_id)
+		SELECT b.board_id, $1 FROM board b
+		WHERE NOT EXISTS (
+			SELECT 1 FROM board_owner_history h
+			WHERE h.board_id = b.board_id AND h.valid_to IS NULL)`, ownerID)
+	require.NoError(t, err, "claim unowned boards for %s", oidcSub)
 }

@@ -115,7 +115,7 @@ func TestSensorState_ListingsAndExports(t *testing.T) {
 	}
 	assert.Equal(t, want, got, "ListSensors with a read-only token")
 	_, err = listAsToken(&pb.ListSensorsRequest{BoardId: &otherBoard})
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.Equal(t, codes.NotFound, status.Code(err))
 
 	// Exports include the retired and inactive sensors' readings.
 	stream := &integrationExportStream{ctx: authCtx}

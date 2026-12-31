@@ -112,8 +112,8 @@ func sensorStateTokenCall(t *testing.T, srv *LeafLabAPIServer, req *pb.ListSenso
 	return resp.(*pb.ListSensorsResponse), nil
 }
 
-// A token lists only its owner's boards' sensors, matching GetBoardDetail,
-// while the signed-in owner still lists every board's.
+// A token and a signed-in user both list only the sensors on boards they own,
+// matching GetBoardDetail; another board's id is NotFound.
 func TestListSensors_TokenSeesOnlyOwnedBoards(t *testing.T) {
 	repo := newMembershipFakeRepo()
 	repo.users[apiTokenTestSub] = 1
@@ -134,12 +134,13 @@ func TestListSensors_TokenSeesOnlyOwnedBoards(t *testing.T) {
 
 	for _, other := range []int64{200, 300} {
 		_, err = sensorStateTokenCall(t, srv, &pb.ListSensorsRequest{BoardId: &other})
-		assert.Equal(t, codes.PermissionDenied, status.Code(err), "board %d", other)
+		assert.Equal(t, codes.NotFound, status.Code(err), "board %d", other)
 	}
 
 	signedIn, err := srv.ListSensors(claimsCtx(apiTokenTestSub), &pb.ListSensorsRequest{})
 	require.NoError(t, err)
-	assert.Len(t, signedIn.Sensors, 3)
+	require.Len(t, signedIn.Sensors, 1)
+	assert.Equal(t, int64(1), signedIn.Sensors[0].SensorId)
 }
 
 // A board that has never been heard from, one long offline, and a sensor with
