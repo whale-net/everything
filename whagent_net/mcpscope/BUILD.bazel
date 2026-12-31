@@ -27,6 +27,7 @@ go_test(
     srcs = ["mcpscope_test.go"],
     embed = [":mcpscope"],
     deps = [
+        "//whagent_net/protos:whagentpb",
         "//whagent_net/session",
         "@com_github_google_uuid//:uuid",
         "@com_github_stretchr_testify//assert",
