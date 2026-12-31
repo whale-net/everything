@@ -280,9 +280,11 @@ ownership row and the device credential, so the next `/v1/token` exchange is
 refused (the existing broker login lasts up to 24 hours), and the board can be
 enrolled again with an ordinary code. Every ownership change (release,
 reassign, clear, enrolment of an unowned board) cancels the board's pending
-release approval and open dev offers. Firmware history shows approval states
-from the current ownership period only. Sensor readings stay unscoped by
-ownership; `board_owner_history` intervals say whose period each falls in.
+release approval and open dev offers, and closes its open sensor changes so
+the previous owner's pending state never reaches the next one. Firmware
+history shows approval states from the current ownership period only. Sensor
+readings stay unscoped by ownership; `board_owner_history` intervals say
+whose period each falls in.
 
 M3's region lifecycle RPCs (`CreateRegion`, `RenameRegion`, `ReparentRegion`)
 add a second per-owner write chokepoint, `authorizeRegionWrite`

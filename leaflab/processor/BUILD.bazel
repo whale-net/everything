@@ -87,6 +87,7 @@ go_test(
         "desired_state_integration_test.go",
         "firmware_approval_integration_test.go",
         "firmware_report_integration_test.go",
+        "flash_config_return_integration_test.go",
         "manifest_identity_integration_test.go",
         "pending_resend_integration_test.go",
         "retire_resend_integration_test.go",

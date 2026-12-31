@@ -53,6 +53,18 @@ func Supersede(ctx context.Context, q Querier, boardID int64, changeIDs []int64)
 	return nil
 }
 
+// ClearPendingChanges closes every open owner change on the board. Pending
+// state of the outgoing owner never carries over to the next one.
+func ClearPendingChanges(ctx context.Context, q Querier, boardID int64) error {
+	if _, err := q.Exec(ctx, `
+		UPDATE sensor_desired_change SET valid_to = NOW()
+		WHERE board_id = $1 AND valid_to IS NULL
+	`, boardID); err != nil {
+		return fmt.Errorf("clear pending changes of board %d: %w", boardID, err)
+	}
+	return nil
+}
+
 func recordChanges(ctx context.Context, q Querier, boardID int64, sensorChangeID *int64, changes []configcompose.DesiredChange) error {
 	for _, c := range changes {
 		if c.Field == configcompose.FieldAdd {

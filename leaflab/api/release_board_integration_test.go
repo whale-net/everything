@@ -127,10 +127,14 @@ func TestHandover_CancelsPendingApproval_Integration(t *testing.T) {
 			board := releaseBoardSeed(t, pool, "handover-"+name, alice)
 			approval, err := repo.InsertFirmwareApproval(ctx, board, rel.ReleaseID, alice)
 			require.NoError(t, err)
+			releaseBoardExec(t, pool, `INSERT INTO sensor_desired_change (board_id, target_key, field, value)
+				VALUES ($1, 'sensor:1', 'name', '{"name":"stale"}'::jsonb)`, board)
 
 			handOver(board)
 
 			assert.Equal(t, "cancelled", releaseTestState(t, pool, approval.ApprovalID))
+			assert.Equal(t, 0, releaseBoardCount(t, pool,
+				`SELECT count(*) FROM sensor_desired_change WHERE board_id = $1 AND valid_to IS NULL`, board))
 			_, pending, err := repo.GetPendingFirmwareApproval(ctx, board)
 			require.NoError(t, err)
 			assert.False(t, pending)
