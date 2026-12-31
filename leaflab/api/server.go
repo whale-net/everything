@@ -109,6 +109,11 @@ type repositoryStore interface {
 	// (FR4) and PlaceSensor (FR7) can authorize the write via
 	// authorizeBoardWrite before touching sensor_name_history or placement.
 	GetBoardIDForSensor(ctx context.Context, sensorID int64) (int64, bool, error)
+	// ListVisibleBoards, ListVisibleRegions and HiddenSensorIDs back the
+	// shared visibility helpers in visibility.go (M12a: owner-only reads).
+	ListVisibleBoards(ctx context.Context, userID int64) (map[int64]VisibleBoard, error)
+	ListVisibleRegions(ctx context.Context, userID int64) (map[int64]VisibleRegion, error)
+	HiddenSensorIDs(ctx context.Context, userID int64) (map[int64]bool, error)
 	// RenameSensor is RenameSensor's own write path (FR4) -- SCD2
 	// close-and-open plus the NFR4 counter reset, one transaction; see
 	// repository.go's doc comment.

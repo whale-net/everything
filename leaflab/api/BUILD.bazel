@@ -43,6 +43,7 @@ go_library(
         "server.go",
         "units.go",
         "user_settings.go",
+        "visibility.go",
     ],
     embedsrcs = ["firmware_prod_keys.bin"],
     importpath = "github.com/whale-net/everything/leaflab/api",
@@ -133,6 +134,7 @@ go_test(
         "ui_parity_test.go",
         "units_test.go",
         "user_settings_test.go",
+        "visibility_test.go",
     ],
     data = [
         "//leaflab/ui:go_srcs",
@@ -292,6 +294,7 @@ go_test(
         "repository_integration_test.go",
         "testdb_integration_test.go",
         "user_settings_integration_test.go",
+        "visibility_integration_test.go",
     ],
     embed = [":api_lib"],
     gotags = ["integration"],

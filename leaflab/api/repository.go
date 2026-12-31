@@ -1240,6 +1240,11 @@ func (r *Repository) ReassignBoardOwner(ctx context.Context, boardID, newOwnerUs
 		return fmt.Errorf("open new ownership for board %d: %w", boardID, err)
 	}
 
+	// The previous owner's label does not carry over to the new owner.
+	if _, err := tx.Exec(ctx, `UPDATE board SET name = NULL WHERE board_id = $1`, boardID); err != nil {
+		return fmt.Errorf("clear board name for board %d: %w", boardID, err)
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit reassign board owner transaction: %w", err)
 	}
