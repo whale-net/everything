@@ -100,8 +100,10 @@ func milestoneRailEntry(listing slice.DeliveryListing, id uuid.UUID) slice.Miles
 }
 
 // readMilestoneRailProgress reads this container's own progress under the
-// single-container scope. The milestone scope also returns milepebble rows, and
-// a milepebble row carries its parent's id, so the matching row is selected.
+// single-container scope. The milestone scope also returns milepebble rows and
+// the milestone row covers the whole cut; direct counts subtract those child
+// rollups, while a milepebble row carries its parent's id and is matched by its
+// own id.
 func (app *App) readMilestoneRailProgress(ctx context.Context, productID uuid.UUID, c taskContainer) milestoneRailReads {
 	scopeID, err := app.soleScopeID(ctx)
 	if err != nil {
@@ -119,13 +121,58 @@ func (app *App) readMilestoneRailProgress(ctx context.Context, productID uuid.UU
 	if err != nil {
 		return milestoneRailReads{ProgressErr: err}
 	}
+	if kind == store.ProductTaskScopeMilepebble {
+		for _, row := range progress.Containers {
+			if progressAccountsFor(row, c.ID) {
+				return milestoneRailReads{Progress: row}
+			}
+		}
+		// The read skipped this container: distinct from zero tasks, so flagged.
+		return milestoneRailReads{ProgressErrored: true}
+	}
+	if direct, ok := directMilestoneProgress(progress, c.ID); ok {
+		return milestoneRailReads{Progress: direct}
+	}
+	return milestoneRailReads{ProgressErrored: true}
+}
+
+// directMilestoneProgress removes the child rollups from a milestone row, since
+// the store's milestone row covers the whole cut and direct figures exclude
+// its milepebbles' tasks.
+func directMilestoneProgress(progress store.ProductTaskProgress, milestoneID uuid.UUID) (store.ContainerTaskProgress, bool) {
+	var direct store.ContainerTaskProgress
+	var children []store.ContainerTaskProgress
+	found := false
 	for _, row := range progress.Containers {
-		if progressAccountsFor(row, c.ID) {
-			return milestoneRailReads{Progress: row}
+		if row.Milepebble == nil {
+			if row.Milestone.ID == milestoneID {
+				direct = row
+				found = true
+			}
+			continue
+		}
+		if row.Milestone.ID == milestoneID {
+			children = append(children, row)
 		}
 	}
-	// The read skipped this container: distinct from zero tasks, so flagged.
-	return milestoneRailReads{ProgressErrored: true}
+	if !found {
+		return store.ContainerTaskProgress{}, false
+	}
+	for _, child := range children {
+		direct.PerLane.Scaffold -= child.PerLane.Scaffold
+		direct.PerLane.Implementation -= child.PerLane.Implementation
+		direct.PerLane.Testing -= child.PerLane.Testing
+		direct.PerLane.Validation -= child.PerLane.Validation
+		direct.PerLane.Done -= child.PerLane.Done
+		direct.Cancelled -= child.Cancelled
+	}
+	direct.PerLane.Scaffold = max(direct.PerLane.Scaffold, 0)
+	direct.PerLane.Implementation = max(direct.PerLane.Implementation, 0)
+	direct.PerLane.Testing = max(direct.PerLane.Testing, 0)
+	direct.PerLane.Validation = max(direct.PerLane.Validation, 0)
+	direct.PerLane.Done = max(direct.PerLane.Done, 0)
+	direct.Cancelled = max(direct.Cancelled, 0)
+	return direct, true
 }
 
 // readMilestoneRailHistory reads the full transition list, not a count, so the
