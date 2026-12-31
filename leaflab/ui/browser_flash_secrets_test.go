@@ -197,7 +197,7 @@ func (h *browserFlashSecretsHarness) assertPage() {
 	if _, wasm := h.request(context.Background(), http.MethodGet, "/flash/assets/browserflash.wasm"); len(wasm) == 0 {
 		h.t.Error("browserflash.wasm is empty")
 	}
-	for _, match := range regexp.MustCompile(`(?:href|src)="([^"]+)"`).FindAllStringSubmatch(string(body), -1) {
+	for _, match := range regexp.MustCompile(`(?:href|src)="([^"]+)"`).FindAllStringSubmatch(anchorTag.ReplaceAllString(string(body), ""), -1) {
 		ref := match[1]
 		if strings.HasPrefix(ref, "http://") || strings.HasPrefix(ref, "https://") || strings.HasPrefix(ref, "//") {
 			h.t.Errorf("page references external asset %q", ref)

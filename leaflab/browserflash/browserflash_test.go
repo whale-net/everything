@@ -737,6 +737,44 @@ func TestPlanModes(t *testing.T) {
 		}
 	})
 
+	t.Run("leftover data that is not LeafLab's is replaced with fresh settings", func(t *testing.T) {
+		foreign, err := strEntries(1, "ssid", "factory")
+		if err != nil {
+			t.Fatalf("strEntries: %v", err)
+		}
+		otherFirmware, err := buildNVS(map[int]string{1: "nvs.net80211"}, []nvsRecord{{ns: 1, key: "ssid", entries: foreign}})
+		if err != nil {
+			t.Fatalf("buildNVS: %v", err)
+		}
+		boards := map[string][]byte{
+			"not NVS":        bytes.Repeat([]byte{0xA5}, NVSPartitionSize),
+			"other firmware": otherFirmware,
+		}
+		settings := Changes{"wifi_ssid": strPtr("NewNet")}
+		want, err := applyChanges(settings)
+		if err != nil {
+			t.Fatalf("applyChanges: %v", err)
+		}
+		for name, board := range boards {
+			// Routine covers a retry after only the identity was written.
+			for _, mode := range []Mode{ModeNewBoard, ModeRoutine} {
+				plan, err := Plan(mode, testFlashSet(), PlanOptions{NVS: board, Settings: settings, Identity: identity})
+				if err != nil {
+					t.Fatalf("%s %s: %v", name, mode, err)
+				}
+				var got []byte
+				for _, seg := range plan.Segments {
+					if seg.Name == "nvs" {
+						got = seg.Data
+					}
+				}
+				if !bytes.Equal(got, want) {
+					t.Fatalf("%s %s: nvs segment is not a fresh settings image", name, mode)
+				}
+			}
+		}
+	})
+
 	t.Run("new board requires identity image", func(t *testing.T) {
 		if _, err := Plan(ModeNewBoard, testFlashSet(), PlanOptions{}); err == nil {
 			t.Fatalf("expected error without identity image")

@@ -46,6 +46,8 @@ type browserFlashFake struct {
 	enrolmentCodeReqs  []*leaflabapipb.CreateEnrolmentCodeRequest
 }
 
+var anchorTag = regexp.MustCompile(`<a\s[^>]*>`)
+
 func (f *browserFlashFake) GetBrowserFlashRelease(_ context.Context, in *leaflabapipb.GetBrowserFlashReleaseRequest, _ ...grpc.CallOption) (*leaflabapipb.GetBrowserFlashReleaseResponse, error) {
 	f.releaseReqs = append(f.releaseReqs, in)
 	if f.releaseErr != nil {
@@ -135,9 +137,10 @@ func TestBrowserFlashPage_CSPAndSelfHostedScriptsOnly(t *testing.T) {
 			t.Errorf("script src %q is external", src)
 		}
 	}
-	// Every link/script URL must be same-origin.
+	// Every loaded asset URL must be same-origin; plain <a> links load nothing.
+	assets := anchorTag.ReplaceAllString(body, "")
 	hrefSrc := regexp.MustCompile(`(?:href|src)="([^"]+)"`)
-	for _, m := range hrefSrc.FindAllStringSubmatch(body, -1) {
+	for _, m := range hrefSrc.FindAllStringSubmatch(assets, -1) {
 		v := m[1]
 		if strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://") || strings.HasPrefix(v, "//") {
 			t.Errorf("page references external asset %q", v)

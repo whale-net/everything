@@ -7,7 +7,7 @@ type Mode string
 
 const (
 	// ModeNewBoard writes a new identity before the flash set and keeps the
-	// board's stored settings.
+	// board's stored LeafLab settings.
 	ModeNewBoard Mode = "new-board"
 	// ModeRoutine replaces firmware and settings, preserving identity.
 	ModeRoutine Mode = "routine"
@@ -95,6 +95,19 @@ func nvsSegments(base []byte, settings Changes) ([]Segment, error) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("%w: NVS image required for settings", ErrInvalidNVS)
+	}
+	st, err := parseNVS(base)
+	if err != nil {
+		return nil, err
+	}
+	// Factory or other firmware's leftovers may leave no free page to patch,
+	// and hold nothing to keep, so replace the whole partition.
+	if len(settings) > 0 && len(base) == NVSPartitionSize && !st.hasLeafLabData() {
+		fresh, err := applyChanges(settings)
+		if err != nil {
+			return nil, err
+		}
+		return []Segment{{Name: "nvs", Offset: NVSPartitionOffset, Data: fresh}}, nil
 	}
 	updated, err := ApplySettings(base, settings)
 	if err != nil {
