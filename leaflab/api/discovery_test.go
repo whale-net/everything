@@ -56,12 +56,17 @@ func TestFilterRegionTreeByName_NoMatchAndBlankQuery(t *testing.T) {
 	assert.Empty(t, blank)
 }
 
-func TestGetRegionTree_PopulatesOwnerDisplayNameAndFullPath(t *testing.T) {
-	repo := newFakeRepository()
-	parentID := int64(1)
-	repo.regionTreeRows[0] = []RegionTreeRow{
-		{RegionID: 1, ParentRegionID: nil, Name: "Greenhouse", SensorCount: 1, OwnerDisplayName: "Alice", FullPath: "Greenhouse"},
-		{RegionID: 2, ParentRegionID: &parentID, Name: "Bench", SensorCount: 3, OwnerDisplayName: "Bob", FullPath: "Greenhouse / Bench"},
+func TestGetRegionTree_FullPathAndInclusiveCounts(t *testing.T) {
+	repo := newMembershipFakeRepo()
+	repo.users["viewer-sub"] = 1
+	repo.owners[3] = 1
+	seedFakeRegion(repo.fakeRepository, 1, "Greenhouse", 0, 1)
+	seedFakeRegion(repo.fakeRepository, 2, "Bench", 1, 1)
+	repo.sensors = []SensorSummaryRow{
+		{SensorID: 10, BoardID: 3, RegionID: int64Ptr(1)},
+		{SensorID: 11, BoardID: 3, RegionID: int64Ptr(2)},
+		{SensorID: 12, BoardID: 3, RegionID: int64Ptr(2)},
+		{SensorID: 13, BoardID: 3, RegionID: int64Ptr(2)},
 	}
 	srv := NewLeafLabAPIServer(repo, &fakePublisher{}, slog.Default())
 
@@ -70,22 +75,27 @@ func TestGetRegionTree_PopulatesOwnerDisplayNameAndFullPath(t *testing.T) {
 	require.Len(t, resp.Regions, 1)
 
 	root := resp.Regions[0]
-	assert.Equal(t, "Alice", root.OwnerDisplayName)
 	assert.Equal(t, "Greenhouse", root.FullPath)
+	assert.Equal(t, int64(1), root.SensorCount)
 	assert.Equal(t, int64(4), root.InclusiveSensorCount)
 	require.Len(t, root.Children, 1)
-	assert.Equal(t, "Bob", root.Children[0].OwnerDisplayName)
 	assert.Equal(t, "Greenhouse / Bench", root.Children[0].FullPath)
+	assert.Equal(t, int64(3), root.Children[0].InclusiveSensorCount)
 }
 
 func TestGetRegionTree_NameQuery_MultiMatchAndNoMatch(t *testing.T) {
-	repo := newFakeRepository()
-	gh := int64(1)
-	repo.regionTreeRows[0] = []RegionTreeRow{
-		{RegionID: 1, ParentRegionID: nil, Name: "Greenhouse", SensorCount: 0, OwnerDisplayName: "Alice", FullPath: "Greenhouse"},
-		{RegionID: 2, ParentRegionID: &gh, Name: "Bench North", SensorCount: 2, OwnerDisplayName: "Alice", FullPath: "Greenhouse / Bench North"},
-		{RegionID: 3, ParentRegionID: &gh, Name: "bench south", SensorCount: 1, OwnerDisplayName: "Bob", FullPath: "Greenhouse / bench south"},
-		{RegionID: 4, ParentRegionID: nil, Name: "Shed", SensorCount: 1, OwnerDisplayName: "Carol", FullPath: "Shed"},
+	repo := newMembershipFakeRepo()
+	repo.users["viewer-sub"] = 1
+	repo.owners[3] = 1
+	seedFakeRegion(repo.fakeRepository, 1, "Greenhouse", 0, 1)
+	seedFakeRegion(repo.fakeRepository, 2, "Bench North", 1, 1)
+	seedFakeRegion(repo.fakeRepository, 3, "bench south", 1, 1)
+	seedFakeRegion(repo.fakeRepository, 4, "Shed", 0, 1)
+	repo.sensors = []SensorSummaryRow{
+		{SensorID: 10, BoardID: 3, RegionID: int64Ptr(2)},
+		{SensorID: 11, BoardID: 3, RegionID: int64Ptr(2)},
+		{SensorID: 12, BoardID: 3, RegionID: int64Ptr(3)},
+		{SensorID: 13, BoardID: 3, RegionID: int64Ptr(4)},
 	}
 	srv := NewLeafLabAPIServer(repo, &fakePublisher{}, slog.Default())
 
@@ -97,10 +107,8 @@ func TestGetRegionTree_NameQuery_MultiMatchAndNoMatch(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, resp.Regions, 2)
 	assert.Equal(t, "Greenhouse / Bench North", resp.Regions[0].FullPath)
-	assert.Equal(t, "Alice", resp.Regions[0].OwnerDisplayName)
 	assert.Equal(t, int64(2), resp.Regions[0].InclusiveSensorCount)
 	assert.Equal(t, "Greenhouse / bench south", resp.Regions[1].FullPath)
-	assert.Equal(t, "Bob", resp.Regions[1].OwnerDisplayName)
 	assert.Equal(t, int64(1), resp.Regions[1].InclusiveSensorCount)
 
 	// No match returns empty non-nil list.
@@ -116,6 +124,8 @@ func TestGetRegionTree_NameQuery_MultiMatchAndNoMatch(t *testing.T) {
 func TestListSensors_ForwardsNameQueryAndMapsRegionID(t *testing.T) {
 	repo := newMembershipFakeRepo()
 	repo.users["sub-alice"] = 1
+	repo.owners[3] = 1
+	seedFakeRegion(repo.fakeRepository, 42, "Greenhouse", 0, 1)
 	placedRegion := int64(42)
 	repo.sensors = []SensorSummaryRow{
 		{
@@ -125,7 +135,7 @@ func TestListSensors_ForwardsNameQueryAndMapsRegionID(t *testing.T) {
 			BoardName:           "Board A",
 			SensorType:          "temperature",
 			Unit:                "degC",
-			CurrentLocationPath: "Greenhouse / North",
+			CurrentLocationPath: "stale path from the repository",
 			RegionID:            &placedRegion,
 		},
 		{
@@ -151,5 +161,6 @@ func TestListSensors_ForwardsNameQueryAndMapsRegionID(t *testing.T) {
 	require.Len(t, resp.Sensors, 2)
 	require.NotNil(t, resp.Sensors[0].RegionId)
 	assert.Equal(t, int64(42), *resp.Sensors[0].RegionId)
+	assert.Equal(t, "Greenhouse", resp.Sensors[0].CurrentLocationPath)
 	assert.Nil(t, resp.Sensors[1].RegionId)
 }

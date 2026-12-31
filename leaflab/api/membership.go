@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -12,10 +13,10 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// SensorFilter specifies optional filters for ListSensors.
-// Nil pointer fields are ignored.
+// SensorFilter specifies optional filters for Repository.ListSensors.
+// Nil pointer fields are ignored. The region filter is applied in Go by
+// visibleSensorRows, against the caller's own regions.
 type SensorFilter struct {
-	RegionID   *int64
 	BoardID    *int64
 	SensorType *string
 	NameQuery  *string
@@ -37,50 +38,18 @@ type SensorSummaryRow struct {
 }
 
 // membershipStore is the subset of *Repository methods used by dashboard
-// membership RPCs (ListSensorTypes, ListSensors).
+// membership RPCs (ListSensors, and through it ListSensorTypes).
 type membershipStore interface {
-	ListSensorTypes(ctx context.Context) ([]string, error)
 	ListSensors(ctx context.Context, filter SensorFilter) ([]SensorSummaryRow, error)
 }
 
-// ListSensorTypes returns alphabetically ordered distinct sensor type names
-// present on sensors. Reads are currently unscoped by ownership (C22 deferred),
-// matching QueryReadings and GetRegionTree.
-func (r *Repository) ListSensorTypes(ctx context.Context) ([]string, error) {
-	rows, err := r.db.Query(ctx, `
-		SELECT DISTINCT st.name
-		FROM sensor s
-		JOIN sensor_type st ON st.sensor_type_id = s.sensor_type_id
-		ORDER BY st.name
-	`)
-	if err != nil {
-		return nil, fmt.Errorf("list sensor types: %w", err)
-	}
-	defer rows.Close()
-
-	out := make([]string, 0)
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, fmt.Errorf("scan sensor type: %w", err)
-		}
-		out = append(out, name)
-	}
-	return out, rows.Err()
-}
-
-// ListSensors returns every sensor matching filter, whatever its state. RegionID is inclusive
-// of descendants over the current tree (v_region_path from the open
-// sensor_region_history row). Reads are currently unscoped by ownership
-// (C22 deferred), matching QueryReadings and GetRegionTree.
+// ListSensors returns every sensor on any board matching filter, whatever its
+// state, with its placement path over the current tree. It is unscoped by
+// ownership: the RPCs reach it only through visibleSensorRows.
 func (r *Repository) ListSensors(ctx context.Context, filter SensorFilter) ([]SensorSummaryRow, error) {
 	var where []string
 	var args []any
 
-	if filter.RegionID != nil {
-		args = append(args, *filter.RegionID)
-		where = append(where, fmt.Sprintf("$%d = ANY(rp.path_ids)", len(args)))
-	}
 	if filter.BoardID != nil {
 		args = append(args, *filter.BoardID)
 		where = append(where, fmt.Sprintf("s.board_id = $%d", len(args)))
@@ -161,41 +130,58 @@ func (r *Repository) ListSensors(ctx context.Context, filter SensorFilter) ([]Se
 	return out, rows.Err()
 }
 
-// ListSensorTypes returns alphabetically ordered distinct sensor types visible
-// to the caller, using the same auth path as QueryReadings.
-func (s *LeafLabAPIServer) ListSensorTypes(ctx context.Context, _ *pb.ListSensorTypesRequest) (*pb.ListSensorTypesResponse, error) {
-	if _, err := s.callerUserIDForRead(ctx); err != nil {
-		return nil, err
-	}
-
-	types, err := s.repo.ListSensorTypes(ctx)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list sensor types: %v", err)
-	}
-	if types == nil {
-		types = make([]string, 0)
-	}
-	return &pb.ListSensorTypesResponse{SensorTypes: types}, nil
+// sensorReadScope is the part of the sensor tables one caller may read.
+type sensorReadScope struct {
+	boards  map[int64]VisibleBoard
+	regions map[int64]VisibleRegion
+	hidden  map[int64]bool
 }
 
-// ListSensors returns the sensors visible to the caller matching the
-// optional region, board, and sensor-type filters. A signed-in user sees every
-// board's sensors; a credential only those on boards its owner owns.
-func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsRequest) (*pb.ListSensorsResponse, error) {
-	if _, err := s.callerUserIDForRead(ctx); err != nil {
-		return nil, err
+// sensorScopeFor loads the caller's read scope. A caller with no leaflab_user
+// row gets an empty scope.
+func (s *LeafLabAPIServer) sensorScopeFor(ctx context.Context) (sensorReadScope, error) {
+	readerID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return sensorReadScope{}, err
 	}
+	boards, err := s.repo.ListVisibleBoards(ctx, readerID)
+	if err != nil {
+		return sensorReadScope{}, status.Errorf(codes.Internal, "list visible boards: %v", err)
+	}
+	regions, err := s.repo.ListVisibleRegions(ctx, readerID)
+	if err != nil {
+		return sensorReadScope{}, status.Errorf(codes.Internal, "list visible regions: %v", err)
+	}
+	hidden, err := s.repo.HiddenSensorIDs(ctx, readerID)
+	if err != nil {
+		return sensorReadScope{}, status.Errorf(codes.Internal, "list hidden sensors: %v", err)
+	}
+	return sensorReadScope{boards: boards, regions: regions, hidden: hidden}, nil
+}
 
+// visibleSensorRows returns the sensors in scope that match req's filters.
+// A board or region filter outside scope gets the same NotFound as an unknown
+// id. A sensor on a board outside scope, or hidden, is dropped. A sensor
+// placed in a region the caller does not own is listed as unplaced, and a
+// LastHeard before the board's history window is nil. A nil req applies no
+// filters.
+func (s *LeafLabAPIServer) visibleSensorRows(ctx context.Context, scope sensorReadScope, req *pb.ListSensorsRequest) ([]SensorSummaryRow, error) {
 	var filter SensorFilter
+	var regionID *int64
 	if req != nil {
-		filter.RegionID = req.RegionId
 		filter.BoardID = req.BoardId
 		filter.SensorType = req.SensorType
 		filter.NameQuery = req.NameQuery
+		regionID = req.RegionId
 	}
 	if filter.BoardID != nil {
-		if err := s.requireOwnBoardForCredential(ctx, *filter.BoardID); err != nil {
-			return nil, err
+		if _, ok := scope.boards[*filter.BoardID]; !ok {
+			return nil, status.Errorf(codes.NotFound, "board %d not found", *filter.BoardID)
+		}
+	}
+	if regionID != nil {
+		if _, ok := scope.regions[*regionID]; !ok {
+			return nil, status.Errorf(codes.NotFound, "region %d not found", *regionID)
 		}
 	}
 
@@ -203,16 +189,69 @@ func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsR
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list sensors: %v", err)
 	}
-	if isCredentialCall(ctx) {
-		boards, err := s.listBoardsForCaller(ctx)
-		if err != nil {
-			return nil, err
+	out := make([]SensorSummaryRow, 0, len(rows))
+	for _, row := range rows {
+		board, onBoard := scope.boards[row.BoardID]
+		if !onBoard || scope.hidden[row.SensorID] {
+			continue
 		}
-		owned := make(map[int64]bool, len(boards))
-		for _, b := range boards {
-			owned[b.BoardID] = true
+		var region VisibleRegion
+		owned := false
+		if row.RegionID != nil {
+			region, owned = scope.regions[*row.RegionID]
 		}
-		rows = slices.DeleteFunc(rows, func(r SensorSummaryRow) bool { return !owned[r.BoardID] })
+		// The region filter includes descendants, but only through regions the
+		// caller owns: a path that crosses another owner's region does not count.
+		if regionID != nil && !(owned && slices.Contains(region.PathIDs, *regionID)) {
+			continue
+		}
+		row.LastHeardAt = historyWindowTime(board, row.LastHeardAt)
+		if owned {
+			row.CurrentLocationPath = region.Path
+		} else {
+			row.RegionID = nil
+			row.CurrentLocationPath = ""
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
+// ListSensorTypes returns the alphabetically ordered distinct sensor types of
+// the caller's visible sensors.
+func (s *LeafLabAPIServer) ListSensorTypes(ctx context.Context, _ *pb.ListSensorTypesRequest) (*pb.ListSensorTypesResponse, error) {
+	scope, err := s.sensorScopeFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.visibleSensorRows(ctx, scope, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	seen := make(map[string]bool, len(rows))
+	types := make([]string, 0)
+	for _, row := range rows {
+		if !seen[row.SensorType] {
+			seen[row.SensorType] = true
+			types = append(types, row.SensorType)
+		}
+	}
+	sort.Strings(types)
+	return &pb.ListSensorTypesResponse{SensorTypes: types}, nil
+}
+
+// ListSensors returns the caller's visible sensors matching the optional
+// region, board, sensor-type and name filters. Every caller sees only sensors
+// on boards it owns, admins included.
+func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsRequest) (*pb.ListSensorsResponse, error) {
+	scope, err := s.sensorScopeFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.visibleSensorRows(ctx, scope, req)
+	if err != nil {
+		return nil, err
 	}
 
 	sensors := make([]*pb.SensorSummary, 0, len(rows))

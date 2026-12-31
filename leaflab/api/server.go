@@ -247,9 +247,9 @@ func (s *LeafLabAPIServer) callerUserID(ctx context.Context) (int64, error) {
 // callerUserIDForRead resolves the caller's leaflab_user_id for computing
 // owned_by_caller on a read RPC (ListBoardsWithState, GetBoardDetail).
 // Unlike callerUserID (used to authorize a write), a caller with no
-// leaflab_user row is not an error here: FR5 keeps reads unscoped by
-// ownership, so a caller in that state just sees owned_by_caller false for
-// every board -- returning (0, nil) is enough, since leaflab_user_id is
+// leaflab_user row is not an error here: such a caller owns nothing, so the
+// visibility helpers return empty sets and every read comes back empty. Returning
+// (0, nil) is enough, since leaflab_user_id is
 // BIGSERIAL starting at 1 and can never legitimately equal 0.
 func (s *LeafLabAPIServer) callerUserIDForRead(ctx context.Context) (int64, error) {
 	claims, ok := grpcauth.ClaimsFromContext(ctx)
@@ -1932,46 +1932,53 @@ func (s *LeafLabAPIServer) SetBoardRegion(ctx context.Context, req *pb.SetBoardR
 // CURRENT tree (v_region_path semantics; FR4 deliberately left that view
 // untouched because this is a current-state, not historical, consumer).
 //
-// This is a read: like every M2/M3 read path it is unscoped by ownership
-// (any signed-in user may view the tree), and no device round trip is
-// involved (LB2/NFR1). Siblings are ordered alphabetically by name; the
-// inclusive counts are computed server-side from the direct counts the
-// repository returns. No live updates (per FR6 and the M3 out-of-scope
-// list): the caller re-issues the RPC to refresh.
+// The tree holds only regions the caller owns, with paths and parents
+// resolved through owned regions (visibleRegion's rules). Each node's sensor
+// count is the caller's visible sensors placed in that region. A drill-down
+// root the caller does not own is NotFound. Siblings are ordered
+// alphabetically by name, and no live updates: the caller re-issues the RPC.
 func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionTreeRequest) (*pb.GetRegionTreeResponse, error) {
-	if req.RootRegionId != 0 {
-		if _, err := s.repo.GetRegionIdentity(ctx, req.RootRegionId); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, status.Errorf(codes.NotFound, "region %d not found", req.RootRegionId)
-			}
-			return nil, status.Errorf(codes.Internal, "get region identity: %v", err)
-		}
-	}
-
-	rows, err := s.repo.GetRegionTree(ctx, req.RootRegionId)
+	scope, err := s.sensorScopeFor(ctx)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "get region tree: %v", err)
+		return nil, err
 	}
-
-	// Assemble the forest: index rows by id, hang children off their
-	// parents, and sort siblings alphabetically (FR6). A drill-down
-	// anchor row's parent is outside the returned set, so it becomes the
-	// single top-level node.
-	nodes := make(map[int64]*pb.RegionTreeNode, len(rows))
-	var roots []*pb.RegionTreeNode
-	for _, r := range rows {
-		nodes[r.RegionID] = &pb.RegionTreeNode{
-			RegionId:             r.RegionID,
-			Name:                 r.Name,
-			SensorCount:          r.SensorCount,
-			InclusiveSensorCount: r.SensorCount, // seed; descendant counts folded in below
-			OwnerDisplayName:     r.OwnerDisplayName,
-			FullPath:             r.FullPath,
+	if req.RootRegionId != 0 {
+		if _, ok := scope.regions[req.RootRegionId]; !ok {
+			return nil, status.Errorf(codes.NotFound, "region %d not found", req.RootRegionId)
 		}
 	}
-	for _, r := range rows {
-		node := nodes[r.RegionID]
-		parent, ok := nodes[safeDeref(r.ParentRegionID)]
+
+	sensorRows, err := s.visibleSensorRows(ctx, scope, nil)
+	if err != nil {
+		return nil, err
+	}
+	directCounts := make(map[int64]int64)
+	for _, row := range sensorRows {
+		if row.RegionID != nil {
+			directCounts[*row.RegionID]++
+		}
+	}
+
+	// Members are the owned regions in the requested subtree (the whole
+	// owned forest for root 0). A member whose parent is not a member
+	// becomes a top-level node, so a drill-down root is the single top node.
+	nodes := make(map[int64]*pb.RegionTreeNode, len(scope.regions))
+	var roots []*pb.RegionTreeNode
+	for id, r := range scope.regions {
+		if req.RootRegionId != 0 && !slices.Contains(r.PathIDs, req.RootRegionId) {
+			continue
+		}
+		nodes[id] = &pb.RegionTreeNode{
+			RegionId:             id,
+			Name:                 r.Name,
+			SensorCount:          directCounts[id],
+			InclusiveSensorCount: directCounts[id], // seed; descendant counts folded in below
+			OwnerDisplayName:     r.OwnerDisplayName,
+			FullPath:             r.Path,
+		}
+	}
+	for id, node := range nodes {
+		parent, ok := nodes[safeDeref(scope.regions[id].ParentID)]
 		if !ok {
 			roots = append(roots, node)
 			continue
@@ -1997,12 +2004,12 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 	if strings.TrimSpace(req.NameQuery) != "" {
 		matches := filterRegionTreeByName(nodes, req.NameQuery)
 		s.logger.Info("region tree filtered by name",
-			"root_region_id", req.RootRegionId, "regions", len(rows), "matches", len(matches))
+			"root_region_id", req.RootRegionId, "regions", len(nodes), "matches", len(matches))
 		return &pb.GetRegionTreeResponse{Regions: matches}, nil
 	}
 
 	s.logger.Info("region tree fetched",
-		"root_region_id", req.RootRegionId, "regions", len(rows), "roots", len(roots))
+		"root_region_id", req.RootRegionId, "regions", len(nodes), "roots", len(roots))
 	return &pb.GetRegionTreeResponse{Regions: roots}, nil
 }
 

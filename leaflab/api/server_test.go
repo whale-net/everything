@@ -2301,32 +2301,30 @@ func TestReparentRegion_AdminNonOwner_NotFound_NoWrite(t *testing.T) {
 
 // -- #2316: GetRegionTree (FR6) unit tests ------------------------------------
 //
-// These test the handler's tree assembly against the fake repository: the
-// fake returns the unordered rows with direct counts a real
-// Repository.GetRegionTree would, and the handler must hang children off
-// parents, sort siblings alphabetically (FR6), and fold descendant direct
-// counts into each node's inclusive count. The fake also exercises the
-// drill-down shape (a single anchor row whose parent is outside the set).
-//
-// The SQL itself (recursive CTE bounding, open sensor_region_history
-// aggregation) is integration-tested coverage, not unit-testable here.
+// The tree is built from the caller's owned regions and counts the caller's
+// visible sensors, so these use membershipFakeRepo, whose sensor fixture the
+// server scopes itself.
 
 // TestGetRegionTree_Assembly_OrderingAndCounts: a two-level tree with
-// alphabetically shuffled rows verifies sibling ordering, parent-child
+// alphabetically shuffled regions verifies sibling ordering, parent-child
 // attachment, only-count vs inclusive-count, and that a leaf's inclusive
 // count equals its direct count.
 func TestGetRegionTree_Assembly_OrderingAndCounts(t *testing.T) {
-	repo := newFakeRepository()
+	repo := newMembershipFakeRepo()
 	repo.users["viewer-sub"] = 1
-	seedFakeRegion(repo, 1, "zoo", 0, 1)
-	seedFakeRegion(repo, 2, "apple", 1, 1)
-	seedFakeRegion(repo, 3, "mango", 1, 1)
-	repo.regionTreeRows[0] = []RegionTreeRow{
-		{RegionID: 3, ParentRegionID: int64Ptr(1), Name: "mango", SensorCount: 4},
-		{RegionID: 1, ParentRegionID: nil, Name: "zoo", SensorCount: 2},
-		{RegionID: 2, ParentRegionID: int64Ptr(1), Name: "apple", SensorCount: 0},
+	repo.owners[3] = 1
+	seedFakeRegion(repo.fakeRepository, 1, "zoo", 0, 1)
+	seedFakeRegion(repo.fakeRepository, 2, "apple", 1, 1)
+	seedFakeRegion(repo.fakeRepository, 3, "mango", 1, 1)
+	repo.sensors = []SensorSummaryRow{
+		{SensorID: 1, BoardID: 3, RegionID: int64Ptr(1)},
+		{SensorID: 2, BoardID: 3, RegionID: int64Ptr(1)},
+		{SensorID: 3, BoardID: 3, RegionID: int64Ptr(3)},
+		{SensorID: 4, BoardID: 3, RegionID: int64Ptr(3)},
+		{SensorID: 5, BoardID: 3, RegionID: int64Ptr(3)},
+		{SensorID: 6, BoardID: 3, RegionID: int64Ptr(3)},
 	}
-	srv := newOwnershipTestServer(repo, &fakePublisher{})
+	srv := NewLeafLabAPIServer(repo, &fakePublisher{}, slog.Default())
 
 	resp, err := srv.GetRegionTree(claimsCtx("viewer-sub"), &pb.GetRegionTreeRequest{RootRegionId: 0})
 	require.NoError(t, err)
@@ -2352,24 +2350,28 @@ func TestGetRegionTree_Assembly_OrderingAndCounts(t *testing.T) {
 
 // TestGetRegionTree_DrillDown_SubtreeOnlyAndNotFound: a non-zero
 // root_region_id returns that region as the single top node with counts
-// folded over only its own subtree, and an unknown root is codes.NotFound.
+// folded over only its own subtree. A root the caller does not own, or
+// an unknown one, is codes.NotFound.
 func TestGetRegionTree_DrillDown_SubtreeOnlyAndNotFound(t *testing.T) {
-	repo := newFakeRepository()
+	repo := newMembershipFakeRepo()
 	repo.users["viewer-sub"] = 1
-	seedFakeRegion(repo, 1, "root", 0, 1)
-	seedFakeRegion(repo, 2, "child", 1, 1)
-	seedFakeRegion(repo, 5, "other-tree", 0, 1)
-	repo.regionTreeRows[0] = []RegionTreeRow{
-		{RegionID: 1, ParentRegionID: nil, Name: "root", SensorCount: 1},
-		{RegionID: 2, ParentRegionID: int64Ptr(1), Name: "child", SensorCount: 3},
-		{RegionID: 5, ParentRegionID: nil, Name: "other-tree", SensorCount: 9},
+	repo.owners[3] = 1
+	seedFakeRegion(repo.fakeRepository, 1, "root", 0, 1)
+	seedFakeRegion(repo.fakeRepository, 2, "child", 1, 1)
+	seedFakeRegion(repo.fakeRepository, 5, "other-tree", 0, 1)
+	seedFakeRegion(repo.fakeRepository, 7, "theirs", 0, 2)
+	repo.sensors = []SensorSummaryRow{
+		{SensorID: 1, BoardID: 3, RegionID: int64Ptr(1)},
+		{SensorID: 2, BoardID: 3, RegionID: int64Ptr(2)},
+		{SensorID: 3, BoardID: 3, RegionID: int64Ptr(2)},
+		{SensorID: 4, BoardID: 3, RegionID: int64Ptr(2)},
+		{SensorID: 5, BoardID: 3, RegionID: int64Ptr(5)},
+		{SensorID: 6, BoardID: 3, RegionID: int64Ptr(5)},
+		{SensorID: 7, BoardID: 3, RegionID: int64Ptr(5)},
+		{SensorID: 8, BoardID: 3, RegionID: int64Ptr(5)},
+		{SensorID: 9, BoardID: 3, RegionID: int64Ptr(5)},
 	}
-	// Drill-down rows: only the subtree (the parent is outside the set).
-	repo.regionTreeRows[1] = []RegionTreeRow{
-		{RegionID: 1, ParentRegionID: nil, Name: "root", SensorCount: 1},
-		{RegionID: 2, ParentRegionID: int64Ptr(1), Name: "child", SensorCount: 3},
-	}
-	srv := newOwnershipTestServer(repo, &fakePublisher{})
+	srv := NewLeafLabAPIServer(repo, &fakePublisher{}, slog.Default())
 
 	resp, err := srv.GetRegionTree(claimsCtx("viewer-sub"), &pb.GetRegionTreeRequest{RootRegionId: 1})
 	require.NoError(t, err)
@@ -2377,13 +2379,52 @@ func TestGetRegionTree_DrillDown_SubtreeOnlyAndNotFound(t *testing.T) {
 	assert.Equal(t, "root", resp.Regions[0].Name)
 	assert.Equal(t, int64(4), resp.Regions[0].InclusiveSensorCount,
 		"drill-down counts fold only the drilled-into subtree")
+	require.Len(t, resp.Regions[0].Children, 1)
 	assert.Empty(t, resp.Regions[0].Children[0].Children,
 		"the drill-down response contains only the drilled-into subtree")
 
-	// Unknown root region: NotFound.
-	_, err = srv.GetRegionTree(claimsCtx("viewer-sub"), &pb.GetRegionTreeRequest{RootRegionId: 999})
-	require.Error(t, err)
-	assert.Equal(t, codes.NotFound, status.Code(err))
+	for _, root := range []int64{999, 7} {
+		_, err = srv.GetRegionTree(claimsCtx("viewer-sub"), &pb.GetRegionTreeRequest{RootRegionId: root})
+		require.Error(t, err, "root %d", root)
+		assert.Equal(t, codes.NotFound, status.Code(err), "root %d", root)
+	}
+}
+
+// Mine > Theirs > Mine2 and a sensor on another owner's board: Mine2 is a
+// top-level node with no trace of Theirs, and only the caller's sensors count.
+func TestGetRegionTree_OtherOwnersRegionsAndSensorsAreNotShown(t *testing.T) {
+	repo := newMembershipFakeRepo()
+	repo.users["viewer-sub"] = 1
+	repo.owners[3] = 1
+	repo.owners[4] = 2
+	seedFakeRegion(repo.fakeRepository, 10, "Mine", 0, 1)
+	seedFakeRegion(repo.fakeRepository, 11, "Theirs", 10, 2)
+	seedFakeRegion(repo.fakeRepository, 12, "Mine2", 11, 1)
+	repo.sensors = []SensorSummaryRow{
+		{SensorID: 20, BoardID: 3, RegionID: int64Ptr(12)},
+		{SensorID: 21, BoardID: 3, RegionID: int64Ptr(11)},
+		{SensorID: 22, BoardID: 4, RegionID: int64Ptr(12)},
+	}
+	srv := NewLeafLabAPIServer(repo, &fakePublisher{}, slog.Default())
+
+	resp, err := srv.GetRegionTree(claimsCtx("viewer-sub"), &pb.GetRegionTreeRequest{RootRegionId: 0})
+	require.NoError(t, err)
+	require.Len(t, resp.Regions, 2)
+	mine, mine2 := resp.Regions[0], resp.Regions[1]
+	assert.Equal(t, "Mine", mine.Name)
+	assert.Equal(t, "Mine", mine.FullPath)
+	assert.Equal(t, int64(0), mine.InclusiveSensorCount)
+	assert.Empty(t, mine.Children)
+	assert.Equal(t, "Mine2", mine2.Name)
+	assert.Equal(t, "Mine2", mine2.FullPath)
+	assert.Equal(t, int64(1), mine2.SensorCount, "the other owner's sensor on Mine2 is not counted")
+	assert.Empty(t, mine2.Children)
+
+	drill, err := srv.GetRegionTree(claimsCtx("viewer-sub"), &pb.GetRegionTreeRequest{RootRegionId: 10})
+	require.NoError(t, err)
+	require.Len(t, drill.Regions, 1)
+	assert.Equal(t, "Mine", drill.Regions[0].Name)
+	assert.Empty(t, drill.Regions[0].Children)
 }
 
 func int64Ptr(v int64) *int64 {

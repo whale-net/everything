@@ -88,6 +88,9 @@ func TestLocationDashboardPerf(t *testing.T) {
 	_, err := pool.Exec(ctx, `ANALYZE sensor_reading`)
 	require.NoError(t, err, "analyze sensor_reading")
 
+	// The reads are scoped to the caller's boards and regions, so the caller claims the fixtures.
+	claimAllSeededForSub(t, pool, "dash-perf-user")
+
 	runDashboardReads := func() (total, pagedDur, avgDur, listDur time.Duration, pages, seriesCount, sensorTotal int) {
 		startAll := time.Now()
 

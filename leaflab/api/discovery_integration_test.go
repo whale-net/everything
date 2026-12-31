@@ -60,17 +60,22 @@ func TestDiscovery_OwnerDisplayNameAndFullPath(t *testing.T) {
 	require.Len(t, fullResp.Regions, 1)
 	assert.Equal(t, "Alice Gardener", fullResp.Regions[0].OwnerDisplayName)
 	assert.Equal(t, "Greenhouse", fullResp.Regions[0].FullPath)
-	require.Len(t, fullResp.Regions[0].Children, 2)
+	// Bench North belongs to Bob, so Alice does not see it.
+	require.Len(t, fullResp.Regions[0].Children, 1)
+	child := fullResp.Regions[0].Children[0]
+	assert.Equal(t, child2ID, child.RegionId)
+	assert.Equal(t, "Alice Gardener", child.OwnerDisplayName)
+	assert.Equal(t, "Greenhouse / bench south", child.FullPath)
 
-	byID := map[int64]*pb.RegionTreeNode{}
-	for _, c := range fullResp.Regions[0].Children {
-		byID[c.RegionId] = c
-	}
+	// Bob sees his own Bench North as top level, with no trace of Alice's Greenhouse.
+	bobCtx := grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Subject: "sub-bob-disc"})
+	bobResp, err := srv.GetRegionTree(bobCtx, &pb.GetRegionTreeRequest{RootRegionId: 0})
+	require.NoError(t, err)
+	require.Len(t, bobResp.Regions, 1)
+	assert.Equal(t, childID, bobResp.Regions[0].RegionId)
+	assert.Equal(t, "Bench North", bobResp.Regions[0].FullPath)
 	// User with NULL display_name returns empty string, never email.
-	assert.Equal(t, "", byID[childID].OwnerDisplayName)
-	assert.Equal(t, "Greenhouse / Bench North", byID[childID].FullPath)
-	assert.Equal(t, "Alice Gardener", byID[child2ID].OwnerDisplayName)
-	assert.Equal(t, "Greenhouse / bench south", byID[child2ID].FullPath)
+	assert.Equal(t, "", bobResp.Regions[0].OwnerDisplayName)
 
 	// Drill-down still reports full_path from the tree root.
 	drillResp, err := srv.GetRegionTree(userCtx, &pb.GetRegionTreeRequest{RootRegionId: child2ID})
@@ -81,9 +86,8 @@ func TestDiscovery_OwnerDisplayNameAndFullPath(t *testing.T) {
 	// Case-insensitive name_query returns all matching locations flat.
 	qResp, err := srv.GetRegionTree(userCtx, &pb.GetRegionTreeRequest{NameQuery: "BENCH"})
 	require.NoError(t, err)
-	require.Len(t, qResp.Regions, 2)
-	assert.Equal(t, "Greenhouse / Bench North", qResp.Regions[0].FullPath)
-	assert.Equal(t, "Greenhouse / bench south", qResp.Regions[1].FullPath)
+	require.Len(t, qResp.Regions, 1)
+	assert.Equal(t, "Greenhouse / bench south", qResp.Regions[0].FullPath)
 
 	// Unmatched query returns empty list.
 	emptyResp, err := srv.GetRegionTree(userCtx, &pb.GetRegionTreeRequest{NameQuery: "attic"})
@@ -119,6 +123,8 @@ func TestDiscovery_ListSensors_MovedSensorExcludedAndNameQuery(t *testing.T) {
 		INSERT INTO sensor_region_history (sensor_id, region_id) VALUES ($1, $2)
 	`, sensorID, roomB)
 	require.NoError(t, err)
+
+	claimAllSeededForSub(t, pool, "sub-mover")
 
 	userCtx := grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Subject: "sub-mover"})
 
