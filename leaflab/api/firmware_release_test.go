@@ -66,6 +66,15 @@ func (s *fwrelStore) InsertFirmwareRelease(_ context.Context, in FirmwareRelease
 	return row, nil
 }
 
+func (s *fwrelStore) GetFirmwareFlashSet(_ context.Context, releaseID int64) ([]FirmwareFlashPartRow, error) {
+	for _, r := range s.rows {
+		if r.ReleaseID == releaseID {
+			return r.FlashParts, nil
+		}
+	}
+	return nil, nil
+}
+
 func (s *fwrelStore) WithdrawFirmwareRelease(_ context.Context, _ int64, by, reason string) error {
 	s.withdrawnBy, s.withdrawReason = by, reason
 	return s.withdrawErr
