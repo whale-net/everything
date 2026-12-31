@@ -1,0 +1,32 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//tools/openscad:openscad.bzl", "scad_library", "scad_object")
+
+scad_library(
+    name = "mount",
+    srcs = ["mount.scad"],
+)
+
+scad_object(
+    name = "smart_pot",
+    srcs = ["smart_pot.scad"],
+    out = "smart_pot.stl",
+    deps = [":mount"],
+)
+
+scad_object(
+    name = "sensor_clip",
+    srcs = ["sensor_clip.scad"],
+    out = "sensor_clip.stl",
+    deps = [":mount"],
+)
+
+scad_object(
+    name = "feet",
+    srcs = ["feet.scad"],
+    out = "feet.stl",
+)
+
+build_test(
+    name = "smart_pot_build_test",
+    targets = [":smart_pot", ":sensor_clip", ":feet"],
+)

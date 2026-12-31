@@ -1,0 +1,41 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//tools/openscad:openscad.bzl", "scad_library", "scad_object")
+
+scad_library(
+    name = "box_lib",
+    srcs = ["box_lib.scad"],
+)
+
+scad_object(
+    name = "mux_box",
+    srcs = ["mux_box.scad"],
+    deps = [":box_lib"],
+)
+
+scad_object(
+    name = "mux_lid",
+    srcs = ["mux_lid.scad"],
+    deps = [":box_lib"],
+)
+
+scad_object(
+    name = "sensor_box",
+    srcs = ["sensor_box.scad"],
+    deps = [":box_lib"],
+)
+
+scad_object(
+    name = "sensor_lid",
+    srcs = ["sensor_lid.scad"],
+    deps = [":box_lib"],
+)
+
+build_test(
+    name = "breakout_box_build_test",
+    targets = [
+        ":mux_box",
+        ":mux_lid",
+        ":sensor_box",
+        ":sensor_lid",
+    ],
+)
