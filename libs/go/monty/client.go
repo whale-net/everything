@@ -41,7 +41,9 @@ import (
 // not negotiate: a worker that serves a different range answers Configure
 // with a FatalError naming it. Peers interoperate as long as their versions
 // match, so this tracks Monty's monty-proto, not the monty package version.
-const ProtocolVersion = 5
+// Version 6 added the host `import` and `import_stubs` OS calls (schema
+// vendored from Monty tag 1.4.0).
+const ProtocolVersion = 6
 
 // resetTimeout bounds the Reset handshake a session performs on its way back
 // to the pool. A worker that does not answer is discarded rather than waited

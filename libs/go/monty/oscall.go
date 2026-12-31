@@ -2,10 +2,29 @@ package monty
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 
 	pb "github.com/whale-net/everything/libs/go/monty/protos"
 )
+
+// errUnknownOSCall marks an OS suspension whose oneof arm this client predates
+// (a newer worker added it). The turn answers not_handled rather than ending as
+// a protocol violation, so the child raises the call's own default and the
+// session stays usable.
+var errUnknownOSCall = errors.New("monty: unknown OS call")
+
+// ScanArgs is the decoded argument of a `scan` OS call: one bounded subtree
+// listing that backs os.scandir, os.walk, Path.walk and Path.glob. Pattern is a
+// pruning hint only -- the sandbox re-applies it to whatever tree is returned.
+type ScanArgs struct {
+	Path            string
+	MaxDepth        *uint32
+	FollowSymlinks  bool
+	Pattern         []string
+	CaseSensitive   *bool
+	RecurseSymlinks bool
+}
 
 // osCallName renders an OS suspension as an operation name plus the payload
 // the call carries, so describeOS can build a Call without a thirty-arm
@@ -81,7 +100,33 @@ func osCallName(oc *pb.OsCall) (string, any, error) {
 	case *pb.OsCall_AsyncSystemSleep:
 		return "async_system_sleep", c.AsyncSystemSleep, nil
 
+	// ---- host modules ----
+	case *pb.OsCall_Import_:
+		return "import", c.Import.GetModule(), nil
+	case *pb.OsCall_ImportStubs_:
+		modules := make([]any, 0, len(c.ImportStubs.GetModules()))
+		for _, m := range c.ImportStubs.GetModules() {
+			modules = append(modules, m)
+		}
+		return "import_stubs", modules, nil
+
+	case *pb.OsCall_Scan_:
+		s := c.Scan
+		return "scan", ScanArgs{
+			Path:            s.GetPath(),
+			MaxDepth:        s.MaxDepth,
+			FollowSymlinks:  s.GetFollowSymlinks(),
+			Pattern:         s.GetPattern(),
+			CaseSensitive:   s.CaseSensitive,
+			RecurseSymlinks: s.GetRecurseSymlinks(),
+		}, nil
+
 	default:
+		// A newer worker added an arm this proto snapshot does not name yet;
+		// let the child supply the default instead of tearing down the worker.
+		if len(oc.ProtoReflect().GetUnknown()) > 0 {
+			return "", nil, errUnknownOSCall
+		}
 		return "", nil, fmt.Errorf("%w: OS call carried no known operation", ErrProtocol)
 	}
 }

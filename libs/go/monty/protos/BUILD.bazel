@@ -1,7 +1,8 @@
 """Monty sandbox wire protocol -- the parent/worker message schema.
 
-Vendored verbatim from https://github.com/pydantic/monty (MIT, Copyright (c)
-Pydantic Services Inc.), crates/monty-proto/proto/monty/v1/monty.proto. Monty
+Vendored verbatim from https://github.com/pydantic/monty tag 1.4.0 (MIT,
+Copyright (c) Pydantic Services Inc.),
+crates/monty-proto/proto/monty/v1/monty.proto. Monty
 publishes the schema specifically so a parent can be implemented in any
 language; vendoring it keeps the wire contract reviewable in-tree and pins the
 protocol version this client speaks.

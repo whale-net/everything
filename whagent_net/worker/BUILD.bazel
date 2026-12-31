@@ -193,6 +193,33 @@ go_test(
     ],
 )
 
+# Code-mode tests: a real Monty worker executing Python that discovers and
+# orchestrates an in-process MCP catalogue through list_tools()/describe_tool()/
+# call_tool(). Hermetic (fetched monty binary as data, in-memory ledger and
+# artifact store, httptest MCP server), so it belongs to the default test set.
+go_test(
+    name = "code_mode_test",
+    size = "small",
+    srcs = ["run_python_code_mode_test.go"],
+    data = select({
+        "@platforms//cpu:x86_64": ["@monty_linux_amd64//:monty"],
+        "@platforms//cpu:arm64": ["@monty_linux_arm64//:monty"],
+    }),
+    embed = [":worker_lib"],
+    deps = [
+        "//libs/go/monty",
+        "//libs/go/whagent",
+        "//whagent_net/api/persona",
+        "//whagent_net/session",
+        "//whagent_net/worker/tools",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_modelcontextprotocol_go_sdk//mcp",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@rules_go//go/runfiles",
+    ],
+)
+
 # Release metadata. domain "whagent-net" + name "worker" matches the binary
 # table in whagent_net/README.md. app_type "worker": a long-running
 # background process hosting SessionWorkflow, not an API (no port) and not

@@ -64,13 +64,13 @@ func TestPrintAndErrors(t *testing.T) {
 	require.NoError(t, err)
 	defer session.Close()
 
-	res, err := session.Run(ctx, "print('out'); print('err', file=__import__('sys').stderr); 7",
+	res, err := session.Run(ctx, "import sys\nprint('out'); print('err', file=sys.stderr); 7",
 		RunOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), res.Value)
 	assert.Equal(t, []Output{
-		{Stream: StreamStdout, Text: "out"},
-		{Stream: StreamStderr, Text: "err"},
+		{Stream: StreamStdout, Text: "out\n"},
+		{Stream: StreamStderr, Text: "err\n"},
 	}, res.Prints, "output keeps the order the sandbox produced it, across both streams")
 
 	// A Python exception ends the turn, not the session.
@@ -156,4 +156,67 @@ func TestLimitsAreEnforced(t *testing.T) {
 	if err == nil {
 		next.Close()
 	}
+}
+
+// An unsupported stdlib module must surface as the sandbox's own
+// ModuleNotFoundError: a dialect gap is not a protocol failure.
+func TestUnsupportedModuleIsPythonError(t *testing.T) {
+	pool, err := NewPool(Config{Binary: montyBinary(t)})
+	require.NoError(t, err)
+	defer pool.Close()
+
+	ctx := context.Background()
+	session, err := pool.Checkout(ctx)
+	require.NoError(t, err)
+	defer session.Close()
+
+	for _, code := range []string{"import struct", "import zlib"} {
+		_, err = session.Run(ctx, code, RunOptions{})
+		require.Error(t, err)
+		assert.True(t, IsPythonError(err), "got %v", err)
+		assert.NotErrorIs(t, err, ErrProtocol)
+		assert.Contains(t, err.Error(), "ModuleNotFoundError")
+	}
+
+	// The exception ended the turn, not the session.
+	res, err := session.Run(ctx, "'still alive'", RunOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "still alive", res.Value)
+}
+
+// The scan OS call backs os.walk, os.scandir and Path.glob over the mounts.
+func TestVirtualFSScan(t *testing.T) {
+	pool, err := NewPool(Config{Binary: montyBinary(t)})
+	require.NoError(t, err)
+	defer pool.Close()
+
+	ctx := context.Background()
+	session, err := pool.Checkout(ctx)
+	require.NoError(t, err)
+	defer session.Close()
+
+	vfs := NewVirtualFS(VirtualFSOptions{Inputs: map[string][]byte{
+		"data.txt":       []byte("a"),
+		"sub/nested.txt": []byte("b"),
+	}})
+
+	res, err := session.Run(ctx, `
+from pathlib import Path
+sorted(p.as_posix() for p in Path("/in").glob("*.txt"))
+`, RunOptions{Host: vfs.Host()})
+	require.NoError(t, err)
+	assert.Equal(t, []any{"/in/data.txt"}, res.Value)
+
+	res, err = session.Run(ctx, `
+import os
+walked = []
+for root, dirs, files in os.walk("/in"):
+    walked.append((root, sorted(dirs), sorted(files)))
+sorted(walked)
+`, RunOptions{Host: vfs.Host()})
+	require.NoError(t, err)
+	assert.Equal(t, []any{
+		Tuple{"/in", []any{"sub"}, []any{"data.txt"}},
+		Tuple{"/in/sub", []any{}, []any{"nested.txt"}},
+	}, res.Value)
 }

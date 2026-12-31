@@ -283,6 +283,9 @@ func (s *Session) answer(ctx context.Context, ev *pb.ChildEvent, opts RunOptions
 	case ev.GetOsCall() != nil:
 		call, err := describeOS(ev.GetOsCall())
 		if err != nil {
+			if errors.Is(err, errUnknownOSCall) {
+				return notHandledOSCall(ev.GetOsCall().CallId), nil
+			}
 			return nil, err
 		}
 		return s.resumeCall(ctx, ev.GetOsCall().CallId, call, opts)
@@ -447,12 +450,27 @@ func describeOS(oc *pb.OsCall) (*Call, error) {
 		call.Args = []any{a.GetSrc(), a.GetDst()}
 	case *pb.OsCall_Open:
 		call.Args = []any{a.GetPath(), a.GetMode()}
+	case ScanArgs:
+		call.Args = []any{a}
+	case []any:
+		// import_stubs arrives as one positional list of module names.
+		call.Args = []any{a}
 	default:
 		// Surface unknown structured payloads as text so hosts without a
 		// dedicated handler can still answer "not handled".
 		call.Args = []any{fmt.Sprintf("%v", a)}
 	}
 	return call, nil
+}
+
+// notHandledOSCall answers an OS suspension this client has no handler for.
+// not_handled makes the child raise the call's own default (ModuleNotFoundError
+// for an import, RuntimeError for other non-FS ops) without killing the worker.
+func notHandledOSCall(callID uint32) *pb.ParentRequest {
+	return &pb.ParentRequest{Kind: &pb.ParentRequest_ResumeCall{ResumeCall: &pb.ResumeCall{
+		CallId: callID,
+		Result: &pb.ExtFunctionResult{Kind: &pb.ExtFunctionResult_NotHandled{NotHandled: &pb.Unit{}}},
+	}}}
 }
 
 func pythonError(exc *pb.RaisedException) error {

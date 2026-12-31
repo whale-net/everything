@@ -195,6 +195,8 @@ func (v *VirtualFS) handle(ctx context.Context, call *Call) (any, error) {
 		return v.stat(call)
 	case "iterdir":
 		return v.iterdir(call)
+	case "scan":
+		return v.scan(call)
 	case "resolve", "absolute":
 		return v.resolvePath(call)
 
@@ -217,7 +219,9 @@ func (v *VirtualFS) handle(ctx context.Context, call *Call) (any, error) {
 		return v.rename(call)
 
 	// Disallowed / unsupported OS calls always answer ErrNotFound.
+	// For `import` that raises ModuleNotFoundError in the sandbox.
 	case "open",
+		"import", "import_stubs",
 		"getenv", "get_environ",
 		"date_today", "datetime_now",
 		"urandom", "time",
@@ -327,6 +331,81 @@ func (v *VirtualFS) stat(call *Call) (any, error) {
 		), nil
 	}
 	return nil, ErrNotFound
+}
+
+// scan answers the bounded subtree listing behind os.scandir, os.walk,
+// Path.walk and Path.glob. Entries are (path, is_dir, is_file, is_symlink)
+// tuples relative to the scan root, with the root itself as "". The virtual
+// FS has no symlinks, and Pattern is only a pruning hint the sandbox re-applies
+// itself, so the tree within MaxDepth is returned in full.
+func (v *VirtualFS) scan(call *Call) (any, error) {
+	if len(call.Args) < 1 {
+		return nil, fmt.Errorf("%w: scan requires path", ErrProtocol)
+	}
+	args, ok := call.Args[0].(ScanArgs)
+	if !ok {
+		return nil, fmt.Errorf("%w: scan argument must be ScanArgs", ErrProtocol)
+	}
+	norm, mount, err := v.resolveStringPath(args.Path)
+	if err != nil {
+		return nil, err
+	}
+
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+
+	rootIsFile := v.fileExistsLocked(norm, mount)
+	if !rootIsFile && !v.dirExistsLocked(norm, mount) {
+		return nil, ErrNotFound
+	}
+	entries := []any{Tuple{"", !rootIsFile, rootIsFile, false}}
+	if rootIsFile {
+		return entries, nil
+	}
+
+	prefix := norm + "/"
+	dirs := make(map[string]struct{})
+	files := make(map[string]struct{})
+	addAncestors := func(p string) {
+		for d := path.Dir(p); len(d) > len(norm); d = path.Dir(d) {
+			dirs[d] = struct{}{}
+		}
+	}
+	for p := range v.filesForLocked(mount) {
+		if rest, ok := strings.CutPrefix(p, prefix); ok && rest != "" {
+			files[p] = struct{}{}
+			addAncestors(p)
+		}
+	}
+	if mount == mountOutput {
+		for p := range v.outputDirs {
+			if rest, ok := strings.CutPrefix(p, prefix); ok && rest != "" {
+				dirs[p] = struct{}{}
+				addAncestors(p)
+			}
+		}
+	}
+
+	paths := make([]string, 0, len(dirs)+len(files))
+	for p := range dirs {
+		paths = append(paths, p)
+	}
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+
+	for _, p := range paths {
+		rel := strings.TrimPrefix(p, prefix)
+		depth := uint32(strings.Count(rel, "/") + 1)
+		if args.MaxDepth != nil && depth > *args.MaxDepth {
+			continue
+		}
+		_, isDir := dirs[p]
+		_, isFile := files[p]
+		entries = append(entries, Tuple{rel, isDir, isFile, false})
+	}
+	return entries, nil
 }
 
 func (v *VirtualFS) iterdir(call *Call) (any, error) {

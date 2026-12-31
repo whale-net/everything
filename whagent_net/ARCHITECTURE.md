@@ -675,7 +675,10 @@ workflow history (see [Activity payload discipline](#activity-payload-discipline
      and `WHAGENT_MONTY_MAX_SUSPENSIONS`) and executes the snippet. All
      filesystem `OsCall` suspensions are served in-memory by
      `vfs.Host()` — reads resolve against `/in/...` and writes are captured
-     under `/out/...`; no host filesystem is ever exposed. Non-filesystem
+     under `/out/...`; no host filesystem is ever exposed. `os.scandir`/
+     `os.walk` and `Path.glob` are answered by the VFS `scan` handler, and
+     unregistered stdlib imports (`struct`, `zlib`, `bytearray` absent) raise
+     the sandbox's own errors rather than a protocol failure. Non-filesystem
      host function calls fall through to the tool bridge below.
   4. On success, uploads every file written under `/out/...` to S3 via
      `PutArtifact`, records the outcome in the idempotency ledger, and
