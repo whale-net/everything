@@ -90,6 +90,9 @@ func TestLocationDashboardPerf(t *testing.T) {
 
 	// The reads are scoped to the caller's boards and regions, so the caller claims the fixtures.
 	claimAllSeededForSub(t, pool, "dash-perf-user")
+	// The fixture readings predate the claim, so the owner needs full history.
+	_, err = pool.Exec(ctx, `UPDATE board_owner_history SET full_history = TRUE WHERE valid_to IS NULL`)
+	require.NoError(t, err, "grant full history")
 
 	runDashboardReads := func() (total, pagedDur, avgDur, listDur time.Duration, pages, seriesCount, sensorTotal int) {
 		startAll := time.Now()
