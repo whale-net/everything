@@ -1,23 +1,55 @@
 package(default_visibility = ["//visibility:public"])
 
 exports_files([
+    "node.BUILD",
     "openscad.bzl",
-    "openscad_repo.bzl",
     "sim.bzl",
 ])
 
 alias(
-    name = "openscad_bin",
-    actual = select({
-        "@platforms//cpu:x86_64": "@openscad_linux_x86_64//:openscad_bin",
-        "//conditions:default": ":unsupported",
-    }),
+    name = "openscad_js",
+    actual = "@openscad_wasm//:openscad.js",
+)
+
+config_setting(
+    name = "linux_x86_64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+config_setting(
+    name = "linux_arm64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:arm64",
+    ],
+)
+
+config_setting(
+    name = "macos_arm64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:arm64",
+    ],
+)
+
+config_setting(
+    name = "macos_x86_64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:x86_64",
+    ],
 )
 
 alias(
-    name = "openscad_runtime",
+    name = "node_bin",
     actual = select({
-        "@platforms//cpu:x86_64": "@openscad_linux_x86_64//:openscad_runtime",
+        ":linux_arm64": "@node_linux_arm64//:node_bin",
+        ":linux_x86_64": "@node_linux_x64//:node_bin",
+        ":macos_arm64": "@node_darwin_arm64//:node_bin",
+        ":macos_x86_64": "@node_darwin_x64//:node_bin",
         "//conditions:default": ":unsupported",
     }),
 )

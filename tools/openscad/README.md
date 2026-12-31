@@ -2,11 +2,12 @@
 
 Hermetic Bazel rules for rendering `.scad` models to STL.
 
-The pinned OpenSCAD binary comes from the OpenSCAD 2026.11-RC1 Linux x86_64
-AppImage, extracted by the `openscad_linux_x86_64` repository rule in
-`MODULE.bazel`. Rendering actions invoke it via `ctx.actions.run` with explicit
-inputs; nothing is read from `$PATH`. The AppImage is x86_64-only, so targets
-are marked incompatible on other platforms.
+OpenSCAD 2026.11-RC1 ships a self-contained WebAssembly node build; the rules
+run it with a pinned Node runtime (`MODULE.bazel`), all through
+`ctx.actions.run` with explicit inputs. Nothing is read from `$PATH`, and the
+native AppImage is not used because it still links host GL libraries. Node
+archives cover Linux/macOS x86_64 and arm64; other platforms are marked
+incompatible.
 
 ## Usage
 
@@ -76,5 +77,4 @@ non-colliding faces — coplanar touching faces can produce a non-empty
 `intersection()` and fail the check.
 
 Each parameter combination is rendered with its own OpenSCAD invocation, so
-test failures identify the exact sampled pose. Supported on Linux x86_64
-only, matching the pinned AppImage.
+test failures identify the exact sampled pose.

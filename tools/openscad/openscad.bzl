@@ -1,7 +1,7 @@
 """Hermetic OpenSCAD rules.
 
-Rendering runs the pinned OpenSCAD binary from @openscad_linux_x86_64 with
-explicit inputs and an explicit executable; nothing is read from $PATH.
+Rendering runs OpenSCAD's WebAssembly node build with the pinned Node runtime
+from @node_*; explicit inputs only, nothing is read from $PATH.
 """
 
 _ScadLibraryInfo = provider(
@@ -48,24 +48,18 @@ def _scad_object_impl(ctx):
     )
 
     args = ctx.actions.args()
+    args.add(ctx.file._openscad_js)
     args.add("--export-format=stl")
     args.add("-o", stl)
     args.add(srcs[0])
 
     ctx.actions.run(
-        executable = ctx.file._openscad_bin,
+        executable = ctx.file._node_bin,
         arguments = [args],
-        inputs = depset(
-            srcs,
-            transitive = [
-                dep_files,
-                ctx.attr._openscad_runtime[DefaultInfo].files,
-            ],
-        ),
+        inputs = depset(srcs + [ctx.file._openscad_js], transitive = [dep_files]),
         outputs = [stl],
         mnemonic = "OpenSCAD",
         progress_message = "Rendering %{output}",
-        env = {"QT_QPA_PLATFORM": "offscreen"},
     )
 
     return [DefaultInfo(files = depset([stl]))]
@@ -83,13 +77,14 @@ scad_object = rule(
             allow_empty = False,
             doc = "Exactly one main .scad file.",
         ),
-        "_openscad_bin": attr.label(
-            default = Label("//tools/openscad:openscad_bin"),
+        "_node_bin": attr.label(
+            default = Label("//tools/openscad:node_bin"),
             allow_single_file = True,
             cfg = "exec",
         ),
-        "_openscad_runtime": attr.label(
-            default = Label("//tools/openscad:openscad_runtime"),
+        "_openscad_js": attr.label(
+            default = Label("//tools/openscad:openscad_js"),
+            allow_single_file = True,
             cfg = "exec",
         ),
     },

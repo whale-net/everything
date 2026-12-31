@@ -305,18 +305,52 @@ http_archive(
     urls = ["https://get.helm.sh/helm-v{}-linux-arm64.tar.gz".format(HELM_VERSION)],
 )
 
-# ── OpenSCAD (parametric 3D models) ──────────────────────────────────────────
-# Upstream ships Linux x86_64 only as an AppImage; the repository rule pins and
-# extracts it, so rendering actions never read a host-installed openscad.
+# ── OpenSCAD (WebAssembly) + Node runtime ────────────────────────────────────
+# OpenSCAD's native AppImage links host GL libraries; the WebAssembly node build
+# is self-contained and runs on the pinned Node runtime below.
 # renovate: datasource=github-releases depName=openscad/openscad extractVersion=^openscad-(?<version>.+)$ versioning=loose
 OPENSCAD_VERSION = "2026.11-RC1"
 
-openscad_repository = use_repo_rule("//tools/openscad:openscad_repo.bzl", "openscad_repository")
+http_archive(
+    name = "openscad_wasm",
+    build_file_content = """exports_files(["openscad.js"])""",
+    sha256 = "267d11542de731ff664123a7fec4d27d0159d54bd50ad74ba8e47b64ff2d7487",
+    urls = ["https://github.com/openscad/openscad/releases/download/openscad-{v}/OpenSCAD-{v}-WebAssembly-node.zip".format(v = OPENSCAD_VERSION)],
+)
 
-openscad_repository(
-    name = "openscad_linux_x86_64",
-    sha256 = "da0af79fc39b76f6e754c91b9a361d2b91658ea5af4d938e23e060368ec929e3",
-    url = "https://github.com/openscad/openscad/releases/download/openscad-{v}/OpenSCAD-{v}-x86_64.AppImage".format(v = OPENSCAD_VERSION),
+# renovate: datasource=node-version depName=node
+NODE_VERSION = "24.9.0"
+
+http_archive(
+    name = "node_linux_x64",
+    build_file = "//tools/openscad:node.BUILD",
+    sha256 = "f52ec50e959d72d5c680d9731420b2661cd2a8070e94c7369b6ddfcd8b7278be",
+    strip_prefix = "node-v{v}-linux-x64".format(v = NODE_VERSION),
+    urls = ["https://nodejs.org/dist/v{v}/node-v{v}-linux-x64.tar.xz".format(v = NODE_VERSION)],
+)
+
+http_archive(
+    name = "node_linux_arm64",
+    build_file = "//tools/openscad:node.BUILD",
+    sha256 = "5a5b1dc4906e891a655d2f0689db664879724f2d9e63309486fd588172a052bc",
+    strip_prefix = "node-v{v}-linux-arm64".format(v = NODE_VERSION),
+    urls = ["https://nodejs.org/dist/v{v}/node-v{v}-linux-arm64.tar.xz".format(v = NODE_VERSION)],
+)
+
+http_archive(
+    name = "node_darwin_arm64",
+    build_file = "//tools/openscad:node.BUILD",
+    sha256 = "961024296c2a8e60daed0784f8b61e0fab5c51d197502a92eff052c72b53209b",
+    strip_prefix = "node-v{v}-darwin-arm64".format(v = NODE_VERSION),
+    urls = ["https://nodejs.org/dist/v{v}/node-v{v}-darwin-arm64.tar.gz".format(v = NODE_VERSION)],
+)
+
+http_archive(
+    name = "node_darwin_x64",
+    build_file = "//tools/openscad:node.BUILD",
+    sha256 = "6c9ac12d3160538d96d456dc59a8fec1479e3f8b20bfc0d61bc809eb9ec11417",
+    strip_prefix = "node-v{v}-darwin-x64".format(v = NODE_VERSION),
+    urls = ["https://nodejs.org/dist/v{v}/node-v{v}-darwin-x64.tar.gz".format(v = NODE_VERSION)],
 )
 
 # ── Monty sandbox runtime (per-arch) ──────────────────────────────────────────

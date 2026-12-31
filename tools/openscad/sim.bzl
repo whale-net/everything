@@ -39,8 +39,8 @@ def _scad_sim_test_impl(ctx):
     dep_files = depset(
         transitive = [dep[DefaultInfo].files for dep in ctx.attr.deps],
     )
-    runtime_files = ctx.attr._openscad_runtime[DefaultInfo].files
-    openscad_bin = ctx.file._openscad_bin
+    node_bin = ctx.file._node_bin
+    openscad_js = ctx.file._openscad_js
 
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
 
@@ -70,7 +70,8 @@ def _scad_sim_test_impl(ctx):
         "  exit 1",
         "}",
         "",
-        "OPENSCAD=\"$(rloc {})\"".format(_sh_quote(_rloc(openscad_bin))),
+        "NODE=\"$(rloc {})\"".format(_sh_quote(_rloc(node_bin))),
+        "OPENSCAD_JS=\"$(rloc {})\"".format(_sh_quote(_rloc(openscad_js))),
         "SCENARIO=\"$(rloc {})\"".format(_sh_quote(_rloc(scenario))),
         "WORK=\"${TEST_TMPDIR:-$(mktemp -d)}\"",
         "mkdir -p \"$WORK/scad_sim\"",
@@ -88,7 +89,7 @@ def _scad_sim_test_impl(ctx):
         "    args+=(-D \"$kv\")",
         "  done",
         "  local status=0",
-        "  \"$OPENSCAD\" --export-format=stl \"${args[@]}\" -o \"$out\" \"$SCENARIO\" >\"$log\" 2>&1 || status=$?",
+        "  \"$NODE\" \"$OPENSCAD_JS\" --export-format=stl \"${args[@]}\" -o \"$out\" \"$SCENARIO\" >\"$log\" 2>&1 || status=$?",
         "  if [ -e \"$out\" ] && grep -q \"facet normal\" \"$out\"; then",
         "    local facets",
         "    facets=\"$(grep -c \"facet normal\" \"$out\" || true)\"",
@@ -118,7 +119,7 @@ def _scad_sim_test_impl(ctx):
     ctx.actions.write(script, "\n".join(lines) + "\n", is_executable = True)
 
     runfiles = ctx.runfiles(
-        files = [scenario, openscad_bin] + dep_files.to_list() + runtime_files.to_list(),
+        files = [scenario, node_bin, openscad_js] + dep_files.to_list(),
     )
     return [DefaultInfo(executable = script, runfiles = runfiles)]
 
@@ -136,13 +137,14 @@ scad_sim_test = rule(
             allow_empty = False,
             doc = "Exactly one scenario .scad file. It must render empty geometry when the constraint holds.",
         ),
-        "_openscad_bin": attr.label(
-            default = Label("//tools/openscad:openscad_bin"),
+        "_node_bin": attr.label(
+            default = Label("//tools/openscad:node_bin"),
             allow_single_file = True,
             cfg = "exec",
         ),
-        "_openscad_runtime": attr.label(
-            default = Label("//tools/openscad:openscad_runtime"),
+        "_openscad_js": attr.label(
+            default = Label("//tools/openscad:openscad_js"),
+            allow_single_file = True,
             cfg = "exec",
         ),
     },
