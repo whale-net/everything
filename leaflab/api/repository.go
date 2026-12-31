@@ -2210,7 +2210,7 @@ func (r *Repository) ListBoardFirmwareHistory(ctx context.Context, boardID int64
 		if err := rows.Scan(&row.ReleaseID, &row.BuildNumber, &row.HardwareTarget,
 			&row.TrustAnchorMarker, &row.SigningKeySlot, &row.ImageSHA256, &row.PayloadSizeBytes, &row.PayloadSHA256,
 			&row.GitCommit, &row.ObjectKey, &row.RegistryArtifactID, &row.PublishedAt,
-			&row.WithdrawnAt, &row.WithdrawnBy, &row.WithdrawReason,
+			&row.WithdrawnAt, &row.WithdrawnBy, &row.WithdrawReason, &row.Chip, &row.FlashSize,
 			&row.Promoted, &row.ApprovalState, &row.ApprovalChanged); err != nil {
 			return nil, fmt.Errorf("scan firmware history: %w", err)
 		}
