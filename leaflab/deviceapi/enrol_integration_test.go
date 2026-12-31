@@ -265,3 +265,51 @@ func TestCurrentOffer_Integration(t *testing.T) {
 	assert.EqualValues(t, 2, o.Build)
 	assert.Equal(t, "new", o.Location)
 }
+
+// A new ownership clears the board's name; a re-pair by the current owner
+// opens no ownership, so the name and the ownership start stay.
+func TestEnrol_OwnershipBoundaryBoardName_Integration(t *testing.T) {
+	ctx := context.Background()
+	pool := newLeafLabTestPool(t)
+	h := NewServer(NewPostgresStore(pool), nil, TokenConfig{}).Handler()
+	alice := seedUser(t, pool, "name-alice")
+	bob := seedUser(t, pool, "name-bob")
+	issue := func(user int64) string {
+		c, _, err := enrolment.Issue(ctx, pool, enrolment.KindEnrol, user, nil, time.Now())
+		require.NoError(t, err)
+		return c
+	}
+	boardName := func(bid int64) *string {
+		var n *string
+		require.NoError(t, pool.QueryRow(ctx, `SELECT name FROM board WHERE board_id=$1`, bid).Scan(&n))
+		return n
+	}
+
+	t.Run("new ownership clears the board name", func(t *testing.T) {
+		bid := seedBoard(t, pool, "dev-name-new", 0)
+		_, err := pool.Exec(ctx, `UPDATE board SET name='old label' WHERE board_id=$1`, bid)
+		require.NoError(t, err)
+		s, body := post(t, h, "dev-name-new", issue(bob), "cred-name-new")
+		require.Equal(t, 200, s, body)
+		assert.Nil(t, boardName(bid), "the previous label must not reach the new owner")
+	})
+
+	t.Run("re-pair by the current owner keeps name and ownership start", func(t *testing.T) {
+		bid := seedBoard(t, pool, "dev-name-keep", alice)
+		_, err := pool.Exec(ctx, `UPDATE board SET name='kept label' WHERE board_id=$1`, bid)
+		require.NoError(t, err)
+		var startBefore time.Time
+		require.NoError(t, pool.QueryRow(ctx,
+			`SELECT valid_from FROM board_owner_history WHERE board_id=$1 AND valid_to IS NULL`, bid).Scan(&startBefore))
+
+		s, body := post(t, h, "dev-name-keep", issue(alice), "cred-name-keep")
+		require.Equal(t, 200, s, body)
+
+		require.NotNil(t, boardName(bid))
+		assert.Equal(t, "kept label", *boardName(bid))
+		var startAfter time.Time
+		require.NoError(t, pool.QueryRow(ctx,
+			`SELECT valid_from FROM board_owner_history WHERE board_id=$1 AND valid_to IS NULL`, bid).Scan(&startAfter))
+		assert.True(t, startBefore.Equal(startAfter), "re-pair opens no new ownership")
+	})
+}

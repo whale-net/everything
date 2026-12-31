@@ -286,6 +286,12 @@ type fakeRepository struct {
 	// regionTreeRows maps a root_region_id (0 = whole forest) to the rows
 	// GetRegionTree returns for it.
 	regionTreeRows map[int64][]RegionTreeRow
+
+	// historyFrom maps a board_id to the start of its current owner's history
+	// window. A board absent here has full history (zero HistoryFrom).
+	historyFrom map[int64]time.Time
+	// hiddenSensors is the set of sensor_ids HiddenSensorIDs reports.
+	hiddenSensors map[int64]bool
 }
 
 // reassignedOwner is one recorded fakeRepository.ReassignBoardOwner call.
@@ -351,6 +357,8 @@ func newFakeRepository() *fakeRepository {
 		boardRegionNames:      map[int64]string{},
 		sensorRegions:         map[int64][]SensorRegionRow{},
 		regionTreeRows:        map[int64][]RegionTreeRow{},
+		historyFrom:           map[int64]time.Time{},
+		hiddenSensors:         map[int64]bool{},
 	}
 }
 
@@ -749,6 +757,58 @@ func (f *fakeRepository) ListSensorRegionsForBoard(_ context.Context, boardID in
 // fake mirrors the real method's shape without re-implementing the CTE.
 func (f *fakeRepository) GetRegionTree(_ context.Context, rootRegionID int64) ([]RegionTreeRow, error) {
 	return f.regionTreeRows[rootRegionID], nil
+}
+
+// -- M12a: visibility helpers (visibility.go) repositoryStore methods ---------
+
+// ListVisibleBoards derives the owned boards from f.owners, with HistoryFrom
+// taken from f.historyFrom (zero when absent).
+func (f *fakeRepository) ListVisibleBoards(_ context.Context, userID int64) (map[int64]VisibleBoard, error) {
+	out := map[int64]VisibleBoard{}
+	if userID == 0 {
+		return out, nil
+	}
+	for boardID, owner := range f.owners {
+		if owner != userID {
+			continue
+		}
+		v := VisibleBoard{BoardID: boardID, HistoryFrom: f.historyFrom[boardID]}
+		for deviceID, id := range f.devices {
+			if id == boardID {
+				v.DeviceID = deviceID
+			}
+		}
+		out[boardID] = v
+	}
+	return out, nil
+}
+
+// ListVisibleRegions derives the owned regions from f.regions and resolves
+// their paths with the same builder the real repository uses.
+func (f *fakeRepository) ListVisibleRegions(_ context.Context, userID int64) (map[int64]VisibleRegion, error) {
+	if userID == 0 {
+		return map[int64]VisibleRegion{}, nil
+	}
+	var owned []ownedRegionRow
+	for regionID, r := range f.regions {
+		if r.OwnerLeaflabUserID == nil || *r.OwnerLeaflabUserID != userID {
+			continue
+		}
+		owned = append(owned, ownedRegionRow{RegionID: regionID, Name: r.Name, ParentID: r.ParentRegionID})
+	}
+	return buildVisibleRegions(owned), nil
+}
+
+// HiddenSensorIDs returns the f.hiddenSensors fixture for any non-zero caller.
+func (f *fakeRepository) HiddenSensorIDs(_ context.Context, userID int64) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	if userID == 0 {
+		return out, nil
+	}
+	for id := range f.hiddenSensors {
+		out[id] = true
+	}
+	return out, nil
 }
 
 // CreateEnrolmentCode records the issue and returns a fixed fake code.

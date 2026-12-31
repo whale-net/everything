@@ -1,0 +1,268 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// VisibleBoard is a board the caller currently owns and the history window
+// they may read. A zero HistoryFrom means the full history is visible.
+type VisibleBoard struct {
+	BoardID     int64
+	DeviceID    string
+	HistoryFrom time.Time
+}
+
+// Sees reports whether t falls inside the caller's history window.
+func (b VisibleBoard) Sees(t time.Time) bool {
+	return b.HistoryFrom.IsZero() || !t.Before(b.HistoryFrom)
+}
+
+// Clamp returns the later of t and the start of the history window.
+func (b VisibleBoard) Clamp(t time.Time) time.Time {
+	if b.HistoryFrom.IsZero() || !t.Before(b.HistoryFrom) {
+		return t
+	}
+	return b.HistoryFrom
+}
+
+// ClampPeriod clamps a [from, to) period to the history window. ok is false
+// when the period ended at or before the window's start.
+func (b VisibleBoard) ClampPeriod(from time.Time, to *time.Time) (time.Time, bool) {
+	if !b.HistoryFrom.IsZero() && to != nil && !to.After(b.HistoryFrom) {
+		return time.Time{}, false
+	}
+	return b.Clamp(from), true
+}
+
+// VisibleRegion is a region the caller owns. ParentID is nil when the parent
+// belongs to another owner, so an owned region under a foreign one reads as
+// top level and never exposes the foreign location.
+type VisibleRegion struct {
+	RegionID         int64
+	Name             string
+	ParentID         *int64
+	PathIDs          []int64
+	Path             string
+	OwnerDisplayName string
+}
+
+// ownedRegionRow is one owned region as read from the region table, before
+// its path is resolved against the caller's other owned regions.
+type ownedRegionRow struct {
+	RegionID         int64
+	Name             string
+	ParentID         *int64
+	OwnerDisplayName string
+}
+
+// buildVisibleRegions resolves each owned region's path, walking up only
+// through regions in rows. A parent absent from rows stops the walk.
+func buildVisibleRegions(rows []ownedRegionRow) map[int64]VisibleRegion {
+	byID := make(map[int64]ownedRegionRow, len(rows))
+	for _, r := range rows {
+		byID[r.RegionID] = r
+	}
+	out := make(map[int64]VisibleRegion, len(rows))
+	for _, r := range rows {
+		var ids []int64
+		var names []string
+		cur := r
+		for range len(rows) {
+			ids = append([]int64{cur.RegionID}, ids...)
+			names = append([]string{cur.Name}, names...)
+			if cur.ParentID == nil {
+				break
+			}
+			parent, ok := byID[*cur.ParentID]
+			if !ok {
+				break
+			}
+			cur = parent
+		}
+		var parentID *int64
+		if r.ParentID != nil {
+			if _, ok := byID[*r.ParentID]; ok {
+				pid := *r.ParentID
+				parentID = &pid
+			}
+		}
+		out[r.RegionID] = VisibleRegion{
+			RegionID:         r.RegionID,
+			Name:             r.Name,
+			ParentID:         parentID,
+			PathIDs:          ids,
+			Path:             strings.Join(names, " / "),
+			OwnerDisplayName: r.OwnerDisplayName,
+		}
+	}
+	return out
+}
+
+// ListVisibleBoards returns the boards userID currently owns, keyed by board_id.
+// userID 0 (no leaflab_user row) returns an empty map.
+func (r *Repository) ListVisibleBoards(ctx context.Context, userID int64) (map[int64]VisibleBoard, error) {
+	out := map[int64]VisibleBoard{}
+	if userID == 0 {
+		return out, nil
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT b.board_id, b.device_id, boh.valid_from, boh.full_history
+		FROM board b
+		JOIN board_owner_history boh ON boh.board_id = b.board_id AND boh.valid_to IS NULL
+		WHERE boh.leaflab_user_id = $1
+	`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list visible boards for user %d: %w", userID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			v    VisibleBoard
+			from time.Time
+			full bool
+		)
+		if err := rows.Scan(&v.BoardID, &v.DeviceID, &from, &full); err != nil {
+			return nil, fmt.Errorf("scan visible board row: %w", err)
+		}
+		if !full {
+			v.HistoryFrom = from
+		}
+		out[v.BoardID] = v
+	}
+	return out, rows.Err()
+}
+
+// ListVisibleRegions returns the regions userID owns, keyed by region_id, with
+// paths resolved through owned ancestors only. userID 0 returns an empty map.
+func (r *Repository) ListVisibleRegions(ctx context.Context, userID int64) (map[int64]VisibleRegion, error) {
+	if userID == 0 {
+		return map[int64]VisibleRegion{}, nil
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT rg.region_id, rg.name, rg.parent_region_id, COALESCE(u.display_name, '')
+		FROM region rg
+		JOIN leaflab_user u ON u.leaflab_user_id = rg.owner_leaflab_user_id
+		WHERE rg.owner_leaflab_user_id = $1
+	`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list visible regions for user %d: %w", userID, err)
+	}
+	defer rows.Close()
+	var owned []ownedRegionRow
+	for rows.Next() {
+		var row ownedRegionRow
+		if err := rows.Scan(&row.RegionID, &row.Name, &row.ParentID, &row.OwnerDisplayName); err != nil {
+			return nil, fmt.Errorf("scan visible region row: %w", err)
+		}
+		owned = append(owned, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return buildVisibleRegions(owned), nil
+}
+
+// HiddenSensorIDs returns the sensors on userID's boards that were retired
+// before that ownership began and are still retired. Full-history owners see
+// none hidden. userID 0 returns an empty map.
+func (r *Repository) HiddenSensorIDs(ctx context.Context, userID int64) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	if userID == 0 {
+		return out, nil
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT s.sensor_id
+		FROM sensor s
+		JOIN board_owner_history boh ON boh.board_id = s.board_id AND boh.valid_to IS NULL
+		JOIN sensor_retirement_history srh ON srh.sensor_id = s.sensor_id AND srh.valid_to IS NULL
+		WHERE boh.leaflab_user_id = $1
+		  AND NOT boh.full_history
+		  AND srh.valid_from < boh.valid_from
+	`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list hidden sensors for user %d: %w", userID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sensorID int64
+		if err := rows.Scan(&sensorID); err != nil {
+			return nil, fmt.Errorf("scan hidden sensor row: %w", err)
+		}
+		out[sensorID] = true
+	}
+	return out, rows.Err()
+}
+
+// visibleBoard returns the board if the caller can see it. Anything else is
+// NotFound, the same answer as an id that does not exist.
+func (s *LeafLabAPIServer) visibleBoard(ctx context.Context, boardID int64) (VisibleBoard, error) {
+	readerID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return VisibleBoard{}, err
+	}
+	boards, err := s.repo.ListVisibleBoards(ctx, readerID)
+	if err != nil {
+		return VisibleBoard{}, status.Errorf(codes.Internal, "list visible boards: %v", err)
+	}
+	v, ok := boards[boardID]
+	if !ok {
+		return VisibleBoard{}, status.Errorf(codes.NotFound, "board %d not found", boardID)
+	}
+	return v, nil
+}
+
+// visibleSensor returns the board holding the sensor when the caller can see
+// the sensor. Unknown, invisible and hidden sensors share one NotFound answer.
+func (s *LeafLabAPIServer) visibleSensor(ctx context.Context, sensorID int64) (VisibleBoard, error) {
+	notFound := status.Errorf(codes.NotFound, "sensor %d not found", sensorID)
+	readerID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return VisibleBoard{}, err
+	}
+	boardID, found, err := s.repo.GetBoardIDForSensor(ctx, sensorID)
+	if err != nil {
+		return VisibleBoard{}, status.Errorf(codes.Internal, "get board for sensor: %v", err)
+	}
+	if !found {
+		return VisibleBoard{}, notFound
+	}
+	boards, err := s.repo.ListVisibleBoards(ctx, readerID)
+	if err != nil {
+		return VisibleBoard{}, status.Errorf(codes.Internal, "list visible boards: %v", err)
+	}
+	v, ok := boards[boardID]
+	if !ok {
+		return VisibleBoard{}, notFound
+	}
+	hidden, err := s.repo.HiddenSensorIDs(ctx, readerID)
+	if err != nil {
+		return VisibleBoard{}, status.Errorf(codes.Internal, "list hidden sensors: %v", err)
+	}
+	if hidden[sensorID] {
+		return VisibleBoard{}, notFound
+	}
+	return v, nil
+}
+
+// visibleRegion returns the region if the caller owns it, else NotFound.
+func (s *LeafLabAPIServer) visibleRegion(ctx context.Context, regionID int64) (VisibleRegion, error) {
+	readerID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return VisibleRegion{}, err
+	}
+	regions, err := s.repo.ListVisibleRegions(ctx, readerID)
+	if err != nil {
+		return VisibleRegion{}, status.Errorf(codes.Internal, "list visible regions: %v", err)
+	}
+	v, ok := regions[regionID]
+	if !ok {
+		return VisibleRegion{}, status.Errorf(codes.NotFound, "region %d not found", regionID)
+	}
+	return v, nil
+}

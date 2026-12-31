@@ -126,6 +126,10 @@ func (p *PostgresStore) enrolTx(ctx context.Context, req EnrolRequest, code *enr
 			boardID, code.IssuerUserID, now); err != nil {
 			return 0, fmt.Errorf("open owner: %w", err)
 		}
+		// A new owner starts from the board's current setup, not the previous label.
+		if _, err := tx.Exec(ctx, `UPDATE board SET name = NULL WHERE board_id = $1`, boardID); err != nil {
+			return 0, fmt.Errorf("clear board name: %w", err)
+		}
 		// Firmware and pending changes under an earlier ownership never carry over.
 		if _, err := tx.Exec(ctx, `WITH cancelled AS (
 				UPDATE firmware_release_approval SET state = 'cancelled', state_changed_at = NOW()
