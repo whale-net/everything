@@ -29,9 +29,7 @@ pod_gap = wall;         // divider between the two pods
 pod_plug_h = 1.5;       // shallow lid plug so the posts clear it
 
 /* [Wiring] */
-wire_tunnel_w = 6;
-wire_tunnel_h = 6;
-wire_tunnel_r = 2;
+wire_tunnel_w = 6;      // open slot width between the bay and each pod
 bus_d = 6;
 bus_y = -8.5;           // lines up with the mux main-bus pin row
 
@@ -105,20 +103,14 @@ module rrect_bounds(x0, x1, y0, y1, r) {
 }
 
 module wire_tunnel(y, length = wall + 2) {
-    // Rounded-top wire passage through the divider wall, running along X.
+    // Open-topped slot through the divider; leads drop in from above instead
+    // of being threaded through a hole.
+    slot_h = mux_h - floor_t + 1;
     translate([divider_x0 - 1, y, floor_t])
         rotate([0, 90, 0])
             linear_extrude(height = length)
-                translate([-wire_tunnel_h, 0])
-                    union() {
-                        translate([0, -wire_tunnel_w/2])
-                            square([wire_tunnel_h - wire_tunnel_r, wire_tunnel_w]);
-                        hull()
-                            for (s = [-1, 1])
-                                translate([wire_tunnel_h - wire_tunnel_r,
-                                           s * (wire_tunnel_w/2 - wire_tunnel_r)])
-                                    circle(r = wire_tunnel_r);
-                    }
+                translate([-slot_h, -wire_tunnel_w/2])
+                    square([slot_h, wire_tunnel_w]);
 }
 
 module hub_body(bus = "hole") {
