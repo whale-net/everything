@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -188,13 +189,20 @@ func TestBrowserFlashAdapter_SendsProvisioningOnlyToWasmWrite(t *testing.T) {
 		t.Errorf("provisioningPayload used %d times, want only the wasm write call", uses)
 	}
 	for _, line := range strings.Split(js, "\n") {
-		if strings.Contains(line, "fetch(") && !strings.Contains(line, "/flash/assets/browserflash.wasm") {
+		if strings.Contains(line, "fetch(") &&
+			!strings.Contains(line, "/flash/assets/browserflash.wasm") &&
+			!strings.Contains(line, "/flash/checkin") {
 			t.Errorf("adapter issues a network request: %s", strings.TrimSpace(line))
 		}
 	}
 	for _, forbidden := range []string{"XMLHttpRequest", "sendBeacon", "FormData", "URLSearchParams"} {
 		if strings.Contains(js, forbidden) {
 			t.Errorf("adapter uses %s", forbidden)
+		}
+	}
+	for _, want := range []string{"/flash/checkin", "flashed_build=", "since="} {
+		if !strings.Contains(js, want) {
+			t.Errorf("adapter never polls check-in: missing %q", want)
 		}
 	}
 }
@@ -503,6 +511,105 @@ func TestBrowserFlashPart_ValidatesAndProxiesBytes(t *testing.T) {
 	}
 	if len(fake.partReqs) != 1 || fake.partReqs[0].GetReleaseId() != 9 || fake.partReqs[0].GetPartName() != "app" {
 		t.Errorf("GetBrowserFlashPart requests = %+v, want release 9 part app", fake.partReqs)
+	}
+}
+
+func TestBrowserFlashCheckIn_ReturnWatchStates(t *testing.T) {
+	ingest := func(t *testing.T, fake *browserFlashFake, flashedBuild, elapsedSeconds int64) map[string]any {
+		t.Helper()
+		app := browserFlashTestApp(fake)
+		since := time.Now().Add(-time.Duration(elapsedSeconds) * time.Second).Unix()
+		rec := httptest.NewRecorder()
+		url := fmt.Sprintf("/flash/checkin?device_id=leaflab-001122334455&since=%d&flashed_build=%d", since, flashedBuild)
+		app.handleBrowserFlashCheckIn(rec, httptest.NewRequest(http.MethodGet, url, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d; body: %s", rec.Code, rec.Body.String())
+		}
+		if len(fake.checkInReqs) != 1 {
+			t.Fatalf("GetBrowserFlashCheckIn calls = %d, want 1", len(fake.checkInReqs))
+		}
+		if fake.checkInReqs[0].GetDeviceId() != "leaflab-001122334455" || fake.checkInReqs[0].GetSince().GetSeconds() != since {
+			t.Errorf("GetBrowserFlashCheckIn request = %+v, want device id and since %d", fake.checkInReqs[0], since)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		return body
+	}
+
+	t.Run("connected running the flashed build", func(t *testing.T) {
+		fake := &browserFlashFake{checkInResp: &leaflabapipb.GetBrowserFlashCheckInResponse{Reported: true, BuildNumber: 42}}
+		body := ingest(t, fake, 42, 10)
+		if body["state"] != "connected" {
+			t.Errorf("state = %v, want connected", body["state"])
+		}
+		message, _ := body["message"].(string)
+		if !strings.Contains(message, "connected running build 42") {
+			t.Errorf("message = %q, want connected running build 42", message)
+		}
+		if steps, ok := body["next_steps"].([]any); !ok || len(steps) != 0 {
+			t.Errorf("next_steps = %v, want empty", body["next_steps"])
+		}
+	})
+
+	t.Run("different build is not reported as connected", func(t *testing.T) {
+		fake := &browserFlashFake{checkInResp: &leaflabapipb.GetBrowserFlashCheckInResponse{Reported: true, BuildNumber: 41}}
+		body := ingest(t, fake, 42, 10)
+		if body["state"] != "different_build" {
+			t.Errorf("state = %v, want different_build", body["state"])
+		}
+		message, _ := body["message"].(string)
+		if strings.Contains(message, "connected running build 42") || !strings.Contains(message, "41") || !strings.Contains(message, "42") {
+			t.Errorf("message = %q, want reported build 41 and flashed build 42, not success", message)
+		}
+	})
+
+	t.Run("no check-in after five minutes times out with next steps", func(t *testing.T) {
+		fake := &browserFlashFake{checkInResp: &leaflabapipb.GetBrowserFlashCheckInResponse{Reported: false}}
+		body := ingest(t, fake, 42, 6*60)
+		if body["state"] != "timeout" {
+			t.Errorf("state = %v, want timeout", body["state"])
+		}
+		message, _ := body["message"].(string)
+		if !strings.Contains(message, "5 minutes") {
+			t.Errorf("message = %q, want the 5 minute timeout", message)
+		}
+		steps, ok := body["next_steps"].([]any)
+		if !ok || len(steps) == 0 {
+			t.Fatalf("next_steps = %v, want next steps", body["next_steps"])
+		}
+		var joined []string
+		for _, step := range steps {
+			s, _ := step.(string)
+			joined = append(joined, s)
+		}
+		text := strings.Join(joined, " ")
+		if !strings.Contains(text, "routine re-flash") || !strings.Contains(strings.ToLower(text), "not re-enrol") {
+			t.Errorf("next steps = %v, want a routine re-flash that is not re-enrol", joined)
+		}
+		if !strings.Contains(text, "hotspot portal") {
+			t.Errorf("next steps = %v, want the board's hotspot portal", joined)
+		}
+	})
+
+	t.Run("validates flashed_build and since", func(t *testing.T) {
+		app := browserFlashTestApp(&browserFlashFake{})
+		for _, tc := range []string{
+			"/flash/checkin?device_id=x&since=10&flashed_build=nope",
+			"/flash/checkin?device_id=x&since=10&flashed_build=0",
+			"/flash/checkin?device_id=x&flashed_build=42",
+		} {
+			rec := httptest.NewRecorder()
+			app.handleBrowserFlashCheckIn(rec, httptest.NewRequest(http.MethodGet, tc, nil))
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("%s: status = %d, want 400", tc, rec.Code)
+			}
+		}
+	})
+
+	if body := getBrowserFlashPage(t, browserFlashTestApp(&browserFlashFake{})).Body.String(); !strings.Contains(body, `id="browser-flash-return"`) {
+		t.Error("flash page has no return-watch panel")
 	}
 }
 
