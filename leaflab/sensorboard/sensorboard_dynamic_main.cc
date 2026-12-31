@@ -26,6 +26,7 @@
 #include "firmware/config/config_applier.h"
 #include "firmware/config/config_store.h"
 #include "firmware/credentials/broker_config.h"
+#include "firmware/credentials/redact.h"
 #include "firmware/i2c/i2c_bus.h"
 #include "firmware/led/led_pattern.h"
 #include "firmware/mode/mode_controller.h"
@@ -36,6 +37,9 @@
 #include "firmware/network/network_manager.h"
 #include "firmware/network/tls_gate.h"
 #include "firmware/ota/esp32_ota.h"
+#include "firmware/portal/esp32_hotspot.h"
+#include "firmware/portal/portal_provisioning.h"
+#include "firmware/portal/sticker_password.h"
 #include "firmware/sensor/sensor.h"
 #include "pw_log/log.h"
 #include "pw_span/span.h"
@@ -49,6 +53,7 @@ firmware::ConfigStore& GetConfigStore();
 firmware::ConfigApplier& GetConfigApplier();
 firmware::DeviceSession* GetDeviceSession();
 bool HasStoredWifi();
+const char* GetDeviceIdString();
 firmware::BrokerEndpoint ResolveMqttBroker(
     const firmware::deviceapi::TokenResponse* token);
 
@@ -89,18 +94,13 @@ static firmware::ota::Esp32Ota g_ota(FIRMWARE_HARDWARE_TARGET,
 
 namespace {
 
-// Placeholder until the hotspot portal exists: stays in provisioning until the
-// board is restarted. Sensor reporting carries on meanwhile.
-class StubProvisioning final : public firmware::IProvisioning {
- public:
-    void Start(uint32_t /*now_ms*/) override {
-        PW_LOG_INFO("Provisioning mode: portal not available, press to restart");
-    }
-    bool Poll(uint32_t /*now_ms*/) override { return true; }
-    void Stop() override { PW_LOG_INFO("Leaving provisioning mode"); }
-};
-
-StubProvisioning g_provisioning;
+// SSID and password are filled in by setup() before g_mode can start them. The
+// password is a secret: never log or publish it.
+char g_hotspot_ssid[33] = {};
+char g_hotspot_password[firmware::kMaxHotspotPasswordLen + 1] = {};
+firmware::Esp32Hotspot g_hotspot;
+firmware::PortalProvisioning g_provisioning(g_hotspot, g_hotspot_ssid,
+                                            g_hotspot_password);
 firmware::ModeController g_mode(g_provisioning);
 bool g_dev_ota = false;
 
@@ -172,6 +172,15 @@ void setup() {
 
     // Enrol first: the broker login comes from the device-api token.
     if (GetDeviceSession() == nullptr) GetNetwork().Connect();
+
+    snprintf(g_hotspot_ssid, sizeof(g_hotspot_ssid), "%s", GetDeviceIdString());
+    if (firmware::LoadStickerPassword(g_hotspot_password,
+                                      sizeof(g_hotspot_password))) {
+        firmware::GlobalRedactor().Add(g_hotspot_password);
+    }
+    // Sets the radio to station mode on first use, which would take down a
+    // hotspot that was already up.
+    GetNetwork();
 
     g_mode.Boot(millis(), HasStoredWifi());
     g_led = g_mode.led_pattern(g_dev_ota);

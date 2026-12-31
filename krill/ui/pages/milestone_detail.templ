@@ -18,15 +18,21 @@ type MilestoneCrumb struct {
 type MilestoneDetailPage struct {
 	Product ProductHeader
 
-	// Path is this page's own URL.
-	Path string
+	// Path is the selected view's URL.
+	Path         string
+	OverviewPath string
+	DeliveryPath string
+	ShowDelivery bool
+
+	// Problem replaces the detail when the container cannot be resolved.
+	Problem *StatusPage
 
 	ID string
 
 	// Kind is "milestone" or "milepebble", exposed as a data attribute only.
 	Kind string
 
-	// Crumbs walks product -> Milestones -> the container's name.
+	// Crumbs walks through the parent milestone when the container is a cut.
 	Crumbs []MilestoneCrumb
 
 	// Status renders through the shared statusBadge so a status has one colour everywhere.
@@ -85,9 +91,23 @@ templ milestoneDetailHeader(page MilestoneDetailPage) {
 			<a href={ templ.URL(page.BoardPath) } class="btn btn-ghost btn-sm" data-krill="milestone-board-link">Board</a>
 		</div>
 	</div>
-	<p class="mt-1 text-sm text-base-content/70" data-krill="milestone-detail-subtitle">
-		{ page.Product.Name } — one container of this product's delivery.
-	</p>
+}
+
+templ milestoneDetailTab(path, key, label string, active bool) {
+	<a id={ "milestone-view-" + key } href={ templ.URL(path) }
+		class={ "tab group", templ.KV("tab-active", active) }
+		if active {
+			aria-current="true"
+		}
+		hx-get={ templ.URL(path) }
+		hx-target={ "#" + MilestoneDetailAnchor }
+		hx-swap="outerHTML"
+		hx-push-url="true"
+		hx-indicator="this"
+		data-krill-milestone-tab={ key }>
+		{ label }
+		<span class="loading loading-spinner loading-xs ml-2 hidden group-[.htmx-request]:inline-block" aria-hidden="true"></span>
+	</a>
 }
 
 // MilestoneDetail renders the header and the grid the cards and rail compose into;
@@ -95,16 +115,27 @@ templ milestoneDetailHeader(page MilestoneDetailPage) {
 templ MilestoneDetail(page MilestoneDetailPage) {
 	<section id={ MilestoneDetailAnchor } data-krill="milestone-detail"
 		data-krill-container-id={ page.ID } data-krill-container-kind={ page.Kind } class="space-y-4">
-		@milestoneDetailHeader(page)
-		<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]" data-krill="milestone-detail-frame">
-			<div class="min-w-0 space-y-4" data-krill="milestone-detail-main">
-				@milestoneDetailCards(page)
-				@MilestoneDelivery(page.Delivery)
+		if page.Problem != nil {
+			@SpecStatus(*page.Problem)
+		} else {
+			@milestoneDetailHeader(page)
+			<nav class="tabs tabs-border" aria-label="Milestone views" data-krill="milestone-detail-tabs">
+				@milestoneDetailTab(page.OverviewPath, "overview", "Overview", !page.ShowDelivery)
+				@milestoneDetailTab(page.DeliveryPath, "delivery", "Delivery", page.ShowDelivery)
+			</nav>
+			<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]" data-krill="milestone-detail-frame">
+				<div class="min-w-0 space-y-4" data-krill="milestone-detail-main">
+					if page.ShowDelivery {
+						@MilestoneDelivery(page.Delivery)
+					} else {
+						@milestoneDetailCards(page)
+					}
+				</div>
+				<aside data-krill="milestone-detail-rail">
+					@milestoneDetailRail(page.Rail)
+				</aside>
 			</div>
-			<aside data-krill="milestone-detail-rail">
-				@milestoneDetailRail(page.Rail)
-			</aside>
-		</div>
+		}
 	</section>
 }
 

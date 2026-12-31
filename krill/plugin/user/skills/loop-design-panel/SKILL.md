@@ -42,6 +42,24 @@ you it wasn't one — `status` and `get_design_session` both surface this.
   model); forwarded to the initial `design` dispatch and each stakeholder
   meeting.
 
+## Context discipline
+
+Keep this session and every subagent cheap — context is re-read on every
+turn:
+
+- Do not read `references/CONVENTIONS.md` or persona files into this
+  session. The subagent gets the persona file path and the ids, and reads
+  only its own persona file (for mechanics, grep CONVENTIONS.md for the
+  heading then `sed -n a,bp` that section).
+- krill MCP through codemode returns only projected fields — never the raw
+  `structuredContent` from list/get payloads.
+- Dispatch in the background and end the turn; the completion notification
+  is the wait — no polling turns. Resume an interrupted subagent instead of
+  dispatching a fresh one. This session orchestrates only and never runs a
+  phase's shell/git/PR commands inline.
+- Every subagent prompt ends with: "Reply with ≤10 lines: ids, verdicts, PR
+  links. No raw command output or entity bodies."
+
 ## Steps
 
 1. **Resolve the starting point.**

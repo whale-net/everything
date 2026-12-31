@@ -8,6 +8,9 @@ Board-agnostic C++ libraries for embedded sensor applications. All libraries com
 
 ## By Task
 
+**Printing a case for a 30-pin ESP32 DevKit V1:**
+→ [Snap-fit enclosure](enclosures/esp32_devkit_v1/README.md) — CAD, fit dimensions, and printing instructions
+
 **Adding a sensor implementation:**
 → [README.md § Adding a New Sensor](README.md#adding-a-new-sensor) — pattern, BUILD targets, FakeI2CBus tests
 

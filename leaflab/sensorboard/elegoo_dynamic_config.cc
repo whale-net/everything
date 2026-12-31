@@ -59,6 +59,8 @@ static void EnsureCredsLoaded() {
     }
 }
 
+const char* GetDeviceIdString() { return device_id.Get(); }
+
 bool HasStoredWifi() {
     EnsureCredsLoaded();
     return creds.wifi_ssid()[0] != '\0';

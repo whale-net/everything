@@ -47,6 +47,11 @@ func (app *App) handleProductMilestoneStatusHistory(w http.ResponseWriter, r *ht
 	}
 
 	page := app.buildMilestoneStatusHistoryPage(r.Context(), product, container)
+	if r.URL.Query().Get("tab") == "delivery" {
+		page.Path += milestoneDeliveryQuery
+		page.DetailPath += milestoneDeliveryQuery
+		page.Crumbs[len(page.Crumbs)-2].Href = page.DetailPath
+	}
 	app.renderShell(w, r, "Status history", r.URL.Path, pages.MilestoneStatusHistory(page))
 }
 
@@ -107,11 +112,7 @@ func statusTransitionOnBehalfOf(e store.MilestoneStatusEvent) string {
 // history", with the container's name linked back to its detail.
 func milestoneStatusHistoryCrumbsOf(product pages.ProductHeader, pid uuid.UUID, c taskContainer) []pages.MilestoneCrumb {
 	crumbs := milestoneDetailCrumbsOf(product, pid, c)
-	for i := range crumbs {
-		if crumbs[i].Label == c.Name && crumbs[i].Href == "" {
-			crumbs[i].Href = milestoneDetailHref(pid, c.ID)
-		}
-	}
+	crumbs[len(crumbs)-1].Href = milestoneDetailHref(pid, c.ID)
 	return append(crumbs, pages.MilestoneCrumb{Label: "Status history"})
 }
 

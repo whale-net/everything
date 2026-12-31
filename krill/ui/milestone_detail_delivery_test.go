@@ -122,7 +122,7 @@ func detailCardMux(t *testing.T, breakdownErr map[uuid.UUID]error) *http.ServeMu
 // product-scope assertion.
 func deliveryCardOf(t *testing.T, mux *http.ServeMux, id uuid.UUID) (body, region string) {
 	t.Helper()
-	rec := fetch(t, mux, milestoneDetailHref(milestoneDetailProductID, id))
+	rec := fetch(t, mux, milestoneDetailHref(milestoneDetailProductID, id)+"?tab=delivery")
 	require.Equal(t, http.StatusOK, rec.Code)
 	body = rec.Body.String()
 	return body, productPageRegion(body)
@@ -452,7 +452,7 @@ func TestDeliveryCardRendersShipmentAsABadge(t *testing.T) {
 func TestDeliveryCardUnreadableBreakdownIsAnInlineErrorNotA500(t *testing.T) {
 	mux := detailCardMux(t, map[uuid.UUID]error{detailPartialID: assert.AnError})
 
-	rec := fetch(t, mux, milestoneDetailHref(milestoneDetailProductID, detailPartialID))
+	rec := fetch(t, mux, milestoneDetailHref(milestoneDetailProductID, detailPartialID)+"?tab=delivery")
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	region := productPageRegion(rec.Body.String())

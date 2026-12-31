@@ -158,6 +158,7 @@ sensor_chip               — known chip models (BH1750, SHT3x, ...)
 sensor_chip_address       — known valid I2C addresses per chip (for manifest validation)
 sensor_chip_type          — many-to-many: which measurement types each chip produces
 firmware_release          — imported production builds; immutable apart from one withdrawal
+firmware_release_flash_part — USB flash-set parts of a release; immutable, child of firmware_release
 firmware_release_approval — owner approval per board; at most one pending
 firmware_promotion        — this environment's promotion history, copied from App Registry
 ```

@@ -77,7 +77,9 @@ The BOOT button (GPIO 0) acts only while the firmware is running. Holding it thr
 | Release within 5 s | Restart |
 | Hold 5 s or more | Provisioning mode (the LED changes at the 5 s mark) |
 
-A board with no Wi-Fi network stored enters provisioning mode at boot. The hotspot portal is not built yet: provisioning mode only changes the LED, and a short press restarts the board. Set Wi-Fi over USB (above).
+A board with no Wi-Fi network stored enters provisioning mode at boot.
+
+In provisioning mode the board opens a WPA2 hotspot named after its device ID (`leaflab-<mac>`), accepting only the sticker password written to the identity partition. Joining it should open the setup page (otherwise browse to `http://192.168.4.1/`). The page is a placeholder with no settings yet, so set Wi-Fi over USB (above). The board resumes normal operation after 10 minutes with no station joined and no request, or 30 minutes after entering; a short press restarts it sooner. A board with no sticker password opens no hotspot and returns to normal at once.
 
 The onboard blue LED (GPIO 2) shows the mode:
 

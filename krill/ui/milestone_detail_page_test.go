@@ -33,8 +33,8 @@ var milestoneDetailProductID = uuid.MustParse("11111111-1111-1111-1111-111111111
 // one, a milepebble.
 var (
 	milestoneDetailContainerID = uuid.MustParse("22222222-2222-2222-2222-222222222222")
-	milestoneDetailPebbleID     = uuid.MustParse("33333333-3333-3333-3333-333333333333")
-	milestoneDetailParentID     = uuid.MustParse("44444444-4444-4444-4444-444444444444")
+	milestoneDetailPebbleID    = uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	milestoneDetailParentID    = uuid.MustParse("44444444-4444-4444-4444-444444444444")
 )
 
 // milestoneDetailProduct is the product the URLs above are scoped to.
@@ -218,20 +218,15 @@ func TestMilestoneDetailCrumbsWalkProductMilestonesName(t *testing.T) {
 	assert.Empty(t, page.Crumbs[2].Href, "the page the operator is already on is not a link")
 }
 
-// TestMilestoneDetailCrumbsForAMilepebbleStopAtItsOwnName: the FR names
-// three levels, and a milepebble's parent is not one of them. A fourth
-// crumb naming the parent would put a milestone between the operator and
-// the milepebble they clicked -- which is what the parent-level detail
-// task's own milepebbles card is for.
-func TestMilestoneDetailCrumbsForAMilepebbleStopAtItsOwnName(t *testing.T) {
+func TestMilestoneDetailCrumbsForAMilepebbleLinkToItsParent(t *testing.T) {
 	page := buildMilestoneDetailPage(milestoneDetailProduct, containerOf(t, milestoneDetailPebbleID))
 
-	require.Len(t, page.Crumbs, 3)
-	assert.Equal(t, "P1 Workspace shell", page.Crumbs[2].Label)
-	for _, crumb := range page.Crumbs[:2] {
-		assert.NotContains(t, crumb.Label, "M7 Console reads",
-			"a milepebble's parent is not a level of this trail")
-	}
+	require.Len(t, page.Crumbs, 4)
+	assert.Equal(t, pages.MilestoneCrumb{
+		Label: "M7 Console reads",
+		Href:  "/products/" + milestoneDetailProductID.String() + "/milestones/" + milestoneDetailParentID.String(),
+	}, page.Crumbs[2])
+	assert.Equal(t, pages.MilestoneCrumb{Label: "P1 Workspace shell"}, page.Crumbs[3])
 }
 
 // ---------------------------------------------------------------------------

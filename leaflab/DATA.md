@@ -335,6 +335,23 @@ persists to NVS a fresh attempt budget on every deploy.
 outstanding, and otherwise holds the `device_config.version` of a push
 issued but not yet acked.
 
+### Firmware Releases and USB Flash Sets
+
+`firmware_release` holds LeafLab's imported production builds. A release imported
+from App Registry with a USB flash set records its `chip` and `flash_size` on the
+release row and one `firmware_release_flash_part` row per part (`name` one of
+`bootloader`, `partitions`, `otadata`, `app`; `part_offset`; `size`; `sha256`;
+`object_key` into LeafLab's own chunk of the firmware bucket).
+
+- Rows are immutable: `firmware_release` only allows one withdrawal, and
+  `firmware_release_flash_part` has no update or delete path. A release is
+  recorded together with its complete set in one transaction, so a partial set
+  never lands.
+- The `app` part's digest must equal the release's signed `payload_sha256`.
+- A release imported before migration 039, or recorded without a flash set,
+  keeps `chip` and `flash_size` empty and has no part rows. It is usable over
+  the air only and is never backfilled.
+
 ### Sensor rename uniqueness (FR4, #1770)
 
 `RenameSensor` (`leaflab/api/repository.go`) extends the existing

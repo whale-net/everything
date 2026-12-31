@@ -1,0 +1,80 @@
+"""Provisioning hotspot and captive portal."""
+
+load("@rules_cc//cc:defs.bzl", "cc_test")
+
+package(default_visibility = ["//visibility:public"])
+
+ESP32_COMPAT = [
+    "@platforms//os:none",
+    "//tools/firmware:cpu_xtensa",
+]
+
+# Host-safe.
+cc_library(
+    name = "hotspot",
+    hdrs = ["hotspot.h"],
+)
+
+# Host-safe.
+cc_library(
+    name = "portal_timeout",
+    srcs = ["portal_timeout.cc"],
+    hdrs = ["portal_timeout.h"],
+)
+
+cc_test(
+    name = "portal_timeout_test",
+    srcs = ["portal_timeout_test.cc"],
+    deps = [
+        ":portal_timeout",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
+# Host-safe.
+cc_library(
+    name = "portal_provisioning",
+    srcs = ["portal_provisioning.cc"],
+    hdrs = ["portal_provisioning.h"],
+    deps = [
+        ":hotspot",
+        ":portal_timeout",
+        "//firmware/mode:mode_controller",
+        "@pigweed//pw_log",
+    ],
+)
+
+cc_test(
+    name = "portal_provisioning_test",
+    srcs = ["portal_provisioning_test.cc"],
+    deps = [
+        ":hotspot",
+        ":portal_provisioning",
+        "//firmware/mode:mode_controller",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
+cc_library(
+    name = "sticker_password",
+    srcs = ["sticker_password.cc"],
+    hdrs = ["sticker_password.h"],
+    target_compatible_with = ESP32_COMPAT,
+    deps = ["@arduino_esp32//:Preferences"],
+)
+
+cc_library(
+    name = "esp32_hotspot",
+    srcs = ["esp32_hotspot.cc"],
+    hdrs = ["esp32_hotspot.h"],
+    target_compatible_with = ESP32_COMPAT,
+    deps = [
+        ":hotspot",
+        "@arduino_esp32//:DNSServer",
+        "@arduino_esp32//:WebServer",
+        "@arduino_esp32//:WiFi",
+        "@pigweed//pw_log",
+    ],
+)

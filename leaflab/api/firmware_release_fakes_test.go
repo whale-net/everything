@@ -81,6 +81,31 @@ func fwrelImage(t *testing.T, key *ecdsa.PrivateKey, build int64) registryFirmwa
 	return fwrelRecord(build, fwrelSign(t, key, fwrelHeader{build: uint32(build), target: "esp32"}, payload))
 }
 
+// fwrelFlashSetParts builds the four flash-set parts for payload.
+func fwrelFlashSetParts(payload []byte) []registryFirmwarePart {
+	parts := []registryFirmwarePart{
+		{Name: "bootloader", Offset: 0x1000, Data: bytes.Repeat([]byte("b"), 64)},
+		{Name: "partitions", Offset: 0x8000, Data: bytes.Repeat([]byte("p"), 48)},
+		{Name: "otadata", Offset: 0xe000, Data: bytes.Repeat([]byte("o"), 32)},
+		{Name: "app", Offset: 0x10000, Data: bytes.Clone(payload)},
+	}
+	for i := range parts {
+		parts[i].Size = int64(len(parts[i].Data))
+		parts[i].SHA256 = fwrelSHA(parts[i].Data)
+	}
+	return parts
+}
+
+// fwrelWithFlashSet is a valid signed build with its complete USB flash set.
+func fwrelWithFlashSet(t *testing.T, key *ecdsa.PrivateKey, build int64) registryFirmware {
+	t.Helper()
+	fw := fwrelImage(t, key, build)
+	fw.Chip = "esp32"
+	fw.FlashSize = "4MB"
+	fw.Parts = fwrelFlashSetParts(fw.Image[envelopeHeaderSize:])
+	return fw
+}
+
 type fwrelRegistry struct {
 	mu     sync.Mutex
 	builds map[int64]registryFirmware

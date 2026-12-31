@@ -1,0 +1,13 @@
+load("//tools/openscad:openscad.bzl", "scad_library")
+
+scad_library(
+    name = "bracket",
+    srcs = ["bracket.scad"],
+    visibility = ["//demo/openscad:__subpackages__"],
+)
+
+scad_library(
+    name = "hinge",
+    srcs = ["hinge.scad"],
+    visibility = ["//demo/openscad:__subpackages__"],
+)

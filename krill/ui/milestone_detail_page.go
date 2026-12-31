@@ -14,15 +14,38 @@ import (
 	"github.com/whale-net/everything/krill/ui/pages"
 )
 
-// handleProductMilestoneDetail serves one container's detail page. The container
-// is resolved from this product's own delivery listing, which both tells milestone
-// from milepebble and proves the id belongs to this product.
+const milestoneDeliveryQuery = "?tab=delivery"
+
+// handleProductMilestoneDetail resolves the container only within the requested
+// product's delivery listing.
 func (app *App) handleProductMilestoneDetail(w http.ResponseWriter, r *http.Request) {
-	r, product, ok := app.resolveProductFromPath(w, r)
-	if !ok {
+	pid, err := uuid.Parse(r.PathValue("pid"))
+	if err != nil {
+		app.renderMilestoneDetailProblem(w, r, store.Product{}, http.StatusNotFound, "That link does not name a product.")
 		return
 	}
-	setLastViewedProductCookie(w, product.ID)
+	products, err := app.scopeProducts(r.Context())
+	if err != nil {
+		logger.Error("milestone detail: product scope read failed", "error", err)
+		app.renderMilestoneDetailProblem(w, r, store.Product{}, http.StatusInternalServerError,
+			"The product list could not be read. See the logs.")
+		return
+	}
+	var product store.Product
+	for _, p := range products {
+		if p.ID == pid {
+			product = p
+			break
+		}
+	}
+	if product.ID == uuid.Nil {
+		app.renderMilestoneDetailProblem(w, r, product, http.StatusNotFound, "No product in your scope matches that id.")
+		return
+	}
+	r = withCurrentProduct(r, product)
+	if r.Header.Get("HX-Request") == "" {
+		setLastViewedProductCookie(w, product.ID)
+	}
 
 	mid, err := uuid.Parse(r.PathValue("mid"))
 	if err != nil {
@@ -48,14 +71,36 @@ func (app *App) handleProductMilestoneDetail(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	page := buildMilestoneDetailPage(product, container)
-	page.Outcome = milestoneDetailOutcomeOf(listing, container.ID)
-	page.Milepebbles = app.milestoneDetailMilepebbles(r.Context(), product.ID, container)
-	page.Rail = app.buildMilestoneDetailRailFor(r, product, listing, container)
+	app.renderContainerDetail(w, r, app.buildContainerDetail(r, product, listing, container), http.StatusOK)
+}
 
-	app.renderShell(w, r, container.Name, r.URL.Path,
-		pages.MilestoneDetail(deliveryCardOn(page,
-			app.milestoneDeliveryBreakdown(r.Context(), container))))
+// buildContainerDetail assembles the selected view for a resolved container.
+func (app *App) buildContainerDetail(r *http.Request, product store.Product, listing slice.DeliveryListing, c taskContainer) pages.MilestoneDetailPage {
+	page := buildMilestoneDetailPage(product, c)
+	page.Rail = app.buildMilestoneDetailRailFor(r, product, listing, c)
+	page.ShowDelivery = r.URL.Query().Get("tab") == "delivery"
+	if page.ShowDelivery {
+		page.Path = page.DeliveryPath
+		page.Delivery = app.milestoneDeliveryBreakdown(r.Context(), c)
+		page.Rail.StatusHistoryPath += milestoneDeliveryQuery
+		if c.ParentID != uuid.Nil {
+			page.Crumbs[len(page.Crumbs)-2].Href += milestoneDeliveryQuery
+		}
+	} else {
+		page.Outcome = milestoneDetailOutcomeOf(listing, c.ID)
+		page.Milepebbles = app.milestoneDetailMilepebbles(r.Context(), product.ID, c)
+	}
+	return page
+}
+
+func (app *App) renderContainerDetail(w http.ResponseWriter, r *http.Request, page pages.MilestoneDetailPage, status int) {
+	w.Header().Add("Vary", "HX-Request")
+	body := pages.MilestoneDetail(page)
+	if r.Header.Get("HX-Request") != "" {
+		renderFragment(w, r, body)
+		return
+	}
+	app.renderShellStatus(w, r, page.Title, r.URL.Path, body, status)
 }
 
 // buildMilestoneDetailRailFor reads the rail's figures independently; a failed
@@ -72,13 +117,6 @@ func (app *App) buildMilestoneDetailRailFor(r *http.Request, product store.Produ
 	reads.HistoryErr = history.HistoryErr
 
 	return buildMilestoneDetailRail(product.ID, milestoneRailEntry(listing, c.ID), c, reads)
-}
-
-// deliveryCardOn attaches a container's delivered scope, keeping the header
-// builder free of the breakdown read.
-func deliveryCardOn(page pages.MilestoneDetailPage, b *pages.DeliveryBreakdown) pages.MilestoneDetailPage {
-	page.Delivery = b
-	return page
 }
 
 // milestoneDeliveryBreakdown reads the Delivery card through the same query the
@@ -100,16 +138,19 @@ func (app *App) milestoneDeliveryBreakdown(ctx context.Context, c taskContainer)
 // buildMilestoneDetailPage builds the header from the resolved container alone,
 // as a pure function; cards and rail come from separate reads the caller adds.
 func buildMilestoneDetailPage(product store.Product, c taskContainer) pages.MilestoneDetailPage {
+	path := milestoneDetailHref(product.ID, c.ID)
 	return pages.MilestoneDetailPage{
-		Product:   productHeaderOf(product),
-		Path:      milestoneDetailHref(product.ID, c.ID),
-		ID:        c.ID.String(),
-		Kind:      c.Kind,
-		Crumbs:    milestoneDetailCrumbsOf(productHeaderOf(product), product.ID, c),
-		Title:     c.Name,
-		Status:    string(c.Status),
-		TasksPath: productTaskContainerHref(product.ID, tasksSuffix, c),
-		BoardPath: productTaskContainerHref(product.ID, boardSuffix, c),
+		Product:      productHeaderOf(product),
+		Path:         path,
+		OverviewPath: path,
+		DeliveryPath: path + milestoneDeliveryQuery,
+		ID:           c.ID.String(),
+		Kind:         c.Kind,
+		Crumbs:       milestoneDetailCrumbsOf(productHeaderOf(product), product.ID, c),
+		Title:        c.Name,
+		Status:       string(c.Status),
+		TasksPath:    productTaskContainerHref(product.ID, tasksSuffix, c),
+		BoardPath:    productTaskContainerHref(product.ID, boardSuffix, c),
 	}
 }
 
@@ -144,8 +185,9 @@ func (app *App) milestoneDetailMilepebbles(ctx context.Context, productID uuid.U
 	}
 	for _, mp := range c.Milepebbles {
 		row := pages.MilestoneDetailMilepebble{
-			ID:   mp.ID.String(),
-			Name: mp.Name,
+			ID:         mp.ID.String(),
+			Name:       mp.Name,
+			DetailPath: milestoneDetailHref(productID, mp.ID),
 			// Work views scoped to the milepebble itself, not its parent.
 			TasksPath: productTaskContainerHref(productID, tasksSuffix, taskContainer{
 				ID:     mp.ID,
@@ -192,24 +234,27 @@ func (app *App) containerMilepebbleProgress(ctx context.Context, productID, mile
 	return byContainer, nil
 }
 
-// milestoneDetailCrumbsOf is product -> Milestones -> container name (unlinked, as
-// the current page). A milepebble's parent is deliberately not a level.
+// milestoneDetailCrumbsOf links to the parent milestone when viewing a cut.
 func milestoneDetailCrumbsOf(product pages.ProductHeader, pid uuid.UUID, c taskContainer) []pages.MilestoneCrumb {
-	crumbs := make([]pages.MilestoneCrumb, 0, 3)
+	crumbs := make([]pages.MilestoneCrumb, 0, 4)
 	if product.Name != "" {
 		crumbs = append(crumbs, pages.MilestoneCrumb{Label: product.Name, Href: product.Href})
 	}
 	crumbs = append(crumbs, pages.MilestoneCrumb{Label: "Milestones", Href: milestonesPath(pid)})
+	if c.ParentID != uuid.Nil {
+		crumbs = append(crumbs, pages.MilestoneCrumb{Label: c.ParentName, Href: milestoneDetailHref(pid, c.ParentID)})
+	}
 	return append(crumbs, pages.MilestoneCrumb{Label: c.Name})
 }
 
-// renderMilestoneDetailProblem renders an in-shell 404 for an id outside this
-// product or an unreadable listing, linking back to Milestones.
 func (app *App) renderMilestoneDetailProblem(w http.ResponseWriter, r *http.Request, product store.Product, status int, detail string) {
-	app.renderShellStatus(w, r, "Not found", r.URL.Path, pages.SpecStatus(pages.StatusPage{
-		Title:    "Not found",
-		Detail:   detail,
-		BackHref: milestonesPath(product.ID),
-		BackText: "Back to milestones",
-	}), status)
+	problem := pages.StatusPage{Title: "Not found", Detail: detail}
+	if status == http.StatusInternalServerError {
+		problem.Title = "Could not load milestones"
+	}
+	if product.ID != uuid.Nil {
+		problem.BackHref = milestonesPath(product.ID)
+		problem.BackText = "Back to milestones"
+	}
+	app.renderContainerDetail(w, r, pages.MilestoneDetailPage{Title: problem.Title, Problem: &problem}, status)
 }

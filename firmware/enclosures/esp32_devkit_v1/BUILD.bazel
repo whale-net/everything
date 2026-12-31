@@ -1,0 +1,27 @@
+load("//tools/openscad:openscad.bzl", "scad_library", "scad_object")
+load("//tools/openscad:sim.bzl", "scad_sim_test")
+
+scad_library(
+    name = "enclosure",
+    srcs = ["enclosure.scad"],
+)
+
+scad_object(
+    name = "base",
+    srcs = ["base.scad"],
+    deps = [":enclosure"],
+)
+
+scad_object(
+    name = "lid",
+    srcs = ["lid.scad"],
+    deps = [":enclosure"],
+)
+
+scad_sim_test(
+    name = "fit_test",
+    size = "small",
+    srcs = ["fit_test.scad"],
+    deps = [":enclosure"],
+    params = {"check": ['"shells"', '"pcb"', '"ports"']},
+)
