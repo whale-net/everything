@@ -47,6 +47,7 @@ go_library(
 go_test(
     name = "tools_test",
     srcs = [
+        "agent_response_test.go",
         "agent_tools_test.go",
         "deps_test.go",
         "dispatch_framework_test.go",
