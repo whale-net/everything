@@ -1,0 +1,42 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//tools/openscad:openscad.bzl", "scad_library", "scad_object")
+
+scad_library(
+    name = "hub_lib",
+    srcs = ["hub_lib.scad"],
+    deps = ["//leaflab/enclosures/breakout_box:box_lib"],
+)
+
+scad_object(
+    name = "hub_body",
+    srcs = ["hub_body.scad"],
+    deps = [":hub_lib"],
+)
+
+scad_object(
+    name = "hub_lid_mux",
+    srcs = ["hub_lid_mux.scad"],
+    deps = [":hub_lib"],
+)
+
+scad_object(
+    name = "hub_lid_humid",
+    srcs = ["hub_lid_humid.scad"],
+    deps = [":hub_lib"],
+)
+
+scad_object(
+    name = "hub_lid_light",
+    srcs = ["hub_lid_light.scad"],
+    deps = [":hub_lib"],
+)
+
+build_test(
+    name = "sensor_hub_build_test",
+    targets = [
+        ":hub_body",
+        ":hub_lid_mux",
+        ":hub_lid_humid",
+        ":hub_lid_light",
+    ],
+)

@@ -1,0 +1,13 @@
+load("//tools/openscad:openscad.bzl", "scad_library")
+
+scad_library(
+    name = "boards",
+    srcs = [
+        "bh1750.scad",
+        "ccs811.scad",
+        "sht31d.scad",
+        "soil_moisture.scad",
+        "tca9548a.scad",
+    ],
+    visibility = ["//leaflab/enclosures:__subpackages__"],
+)
