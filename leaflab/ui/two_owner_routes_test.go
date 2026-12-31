@@ -5,6 +5,8 @@ package main
 // the caller's own boards, sensors and locations, and an item the caller does
 // not own is codes.NotFound. The UI handlers are called directly with the
 // caller carried on the request context, standing in for the forwarded token.
+// twoOwnerRouteCases maps every webAccessRules pattern to its case, and
+// TestTwoOwnerEveryOwnRuleHasCase fails when an "own" rule has none.
 
 import (
 	"context"
@@ -12,6 +14,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -19,19 +23,26 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	firmwarepb "github.com/whale-net/everything/firmware/proto"
+	configpb "github.com/whale-net/everything/firmware/proto/config"
 	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
 )
 
 const (
 	twoOwnerAlpha = "owner-alpha"
 	twoOwnerBravo = "owner-bravo"
+	// twoOwnerAdmin is signed in as an admin and owns no boards.
+	twoOwnerAdmin = "owner-admin"
+
+	// twoOwnerRepairCodeValue is the code alpha's repair-code request returns.
+	twoOwnerRepairCodeValue = "REPAIR-ALPHA-7781"
 )
 
 // twoOwnerAlphaSecrets are names and ids that must never reach bravo's responses.
-var twoOwnerAlphaSecrets = []string{"Alpha Shed", "Alpha Soil", "Alpha Greenhouse", "leaflab-alpha0001"}
+var twoOwnerAlphaSecrets = []string{"Alpha Shed", "Alpha Soil", "Alpha Greenhouse", "leaflab-alpha0001", "Alpha Owner", "alpha@two-owner.test"}
 
 // twoOwnerBravoSecrets are names and ids that must never reach alpha's responses.
-var twoOwnerBravoSecrets = []string{"Bravo Porch", "Bravo Air", "Bravo Garden", "leaflab-bravo0002"}
+var twoOwnerBravoSecrets = []string{"Bravo Porch", "Bravo Air", "Bravo Garden", "leaflab-bravo0002", "Bravo Owner", "bravo@two-owner.test"}
 
 type twoOwnerCallerKey struct{}
 
@@ -56,6 +67,7 @@ type twoOwnerUIAPI struct {
 	sensors      map[int64]twoOwnerSensor
 	regions      map[int64]twoOwnerRegion
 	nextRegionID int64
+	nextSensorID int64
 
 	// calls records each write the UI forwarded as "<caller> <method>".
 	calls []string
@@ -80,6 +92,7 @@ func newTwoOwnerUIAPI() *twoOwnerUIAPI {
 			201: {name: "Bravo Garden", owner: twoOwnerBravo},
 		},
 		nextRegionID: 900,
+		nextSensorID: 100,
 	}
 }
 
@@ -112,6 +125,38 @@ func (f *twoOwnerUIAPI) ownsRegion(caller string, id int64) bool {
 func (f *twoOwnerUIAPI) regionNode(id int64) *leaflabapipb.RegionTreeNode {
 	r := f.regions[id]
 	return &leaflabapipb.RegionTreeNode{RegionId: id, Name: r.name, OwnerDisplayName: r.owner, FullPath: r.name}
+}
+
+// sensorIDNamed returns the id of a sensor on the board with that name, or 0.
+func (f *twoOwnerUIAPI) sensorIDNamed(boardID int64, name string) int64 {
+	for id, s := range f.sensors {
+		if s.boardID == boardID && s.name == name {
+			return id
+		}
+	}
+	return 0
+}
+
+// twoOwnerUser is the account record the admin screens show for an owner.
+func twoOwnerUser(owner string) *leaflabapipb.LeafLabUser {
+	switch owner {
+	case twoOwnerAlpha:
+		return &leaflabapipb.LeafLabUser{LeaflabUserId: 1, DisplayName: "Alpha Owner", PreferredUsername: "alpha", Email: "alpha@two-owner.test"}
+	case twoOwnerBravo:
+		return &leaflabapipb.LeafLabUser{LeaflabUserId: 2, DisplayName: "Bravo Owner", PreferredUsername: "bravo", Email: "bravo@two-owner.test"}
+	}
+	return nil
+}
+
+// twoOwnerOwnerByUserID maps a leaflab user id back to its owner key, or "".
+func twoOwnerOwnerByUserID(id int64) string {
+	switch id {
+	case 1:
+		return twoOwnerAlpha
+	case 2:
+		return twoOwnerBravo
+	}
+	return ""
 }
 
 func (f *twoOwnerUIAPI) ListBoardsWithState(ctx context.Context, _ *leaflabapipb.ListBoardsWithStateRequest, _ ...grpc.CallOption) (*leaflabapipb.ListBoardsWithStateResponse, error) {
@@ -217,6 +262,107 @@ func (f *twoOwnerUIAPI) GetRegionTree(ctx context.Context, in *leaflabapipb.GetR
 		}
 	}
 	return resp, nil
+}
+
+func (f *twoOwnerUIAPI) ListChipTypes(context.Context, *leaflabapipb.ListChipTypesRequest, ...grpc.CallOption) (*leaflabapipb.ListChipTypesResponse, error) {
+	return &leaflabapipb.ListChipTypesResponse{ChipTypes: []*leaflabapipb.ChipTypeInfo{{
+		ChipType:     configpb.ChipType_CHIP_TYPE_SHT3X,
+		Name:         "SHT3x",
+		Measurements: []*leaflabapipb.ChipMeasurement{{SensorType: firmwarepb.SensorType_SENSOR_TYPE_TEMPERATURE, Name: "Temperature", Unit: "C"}},
+	}}}, nil
+}
+
+func (f *twoOwnerUIAPI) ListOwnedBoards(ctx context.Context, _ *leaflabapipb.ListOwnedBoardsRequest, _ ...grpc.CallOption) (*leaflabapipb.ListOwnedBoardsResponse, error) {
+	if f.callerOf(ctx) != twoOwnerAdmin {
+		return nil, status.Error(codes.PermissionDenied, "admin only")
+	}
+	resp := &leaflabapipb.ListOwnedBoardsResponse{}
+	for id, b := range f.boards {
+		if b.owner != "" {
+			resp.Boards = append(resp.Boards, &leaflabapipb.OwnedBoard{BoardId: id, DeviceId: b.device, BoardName: b.name, Owner: twoOwnerUser(b.owner)})
+		}
+	}
+	return resp, nil
+}
+
+func (f *twoOwnerUIAPI) ListUsers(ctx context.Context, _ *leaflabapipb.ListUsersRequest, _ ...grpc.CallOption) (*leaflabapipb.ListUsersResponse, error) {
+	if f.callerOf(ctx) != twoOwnerAdmin {
+		return nil, status.Error(codes.PermissionDenied, "admin only")
+	}
+	return &leaflabapipb.ListUsersResponse{Users: []*leaflabapipb.LeafLabUser{twoOwnerUser(twoOwnerAlpha), twoOwnerUser(twoOwnerBravo)}}, nil
+}
+
+func (f *twoOwnerUIAPI) ReassignBoardOwner(ctx context.Context, in *leaflabapipb.ReassignBoardOwnerRequest, _ ...grpc.CallOption) (*leaflabapipb.ReassignBoardOwnerResponse, error) {
+	caller := f.record(ctx, "ReassignBoardOwner")
+	if caller != twoOwnerAdmin {
+		return nil, status.Error(codes.PermissionDenied, "admin only")
+	}
+	b, ok := f.boards[in.GetBoardId()]
+	owner := twoOwnerOwnerByUserID(in.GetNewOwnerLeaflabUserId())
+	if !ok || owner == "" {
+		return nil, status.Errorf(codes.NotFound, "board %d not found", in.GetBoardId())
+	}
+	// Reassigning clears the board name.
+	f.boards[in.GetBoardId()] = twoOwnerBoard{device: b.device, owner: owner}
+	return &leaflabapipb.ReassignBoardOwnerResponse{}, nil
+}
+
+func (f *twoOwnerUIAPI) ClearBoardOwner(ctx context.Context, in *leaflabapipb.ClearBoardOwnerRequest, _ ...grpc.CallOption) (*leaflabapipb.ClearBoardOwnerResponse, error) {
+	caller := f.record(ctx, "ClearBoardOwner")
+	if caller != twoOwnerAdmin {
+		return nil, status.Error(codes.PermissionDenied, "admin only")
+	}
+	b, ok := f.boards[in.GetBoardId()]
+	if !ok {
+		return nil, status.Errorf(codes.NotFound, "board %d not found", in.GetBoardId())
+	}
+	f.boards[in.GetBoardId()] = twoOwnerBoard{device: b.device}
+	return &leaflabapipb.ClearBoardOwnerResponse{}, nil
+}
+
+func (f *twoOwnerUIAPI) CreateRepairCode(ctx context.Context, in *leaflabapipb.CreateRepairCodeRequest, _ ...grpc.CallOption) (*leaflabapipb.CreateRepairCodeResponse, error) {
+	caller := f.record(ctx, "CreateRepairCode")
+	if !f.ownsBoard(caller, in.GetBoardId()) {
+		return nil, status.Errorf(codes.NotFound, "board %d not found", in.GetBoardId())
+	}
+	return &leaflabapipb.CreateRepairCodeResponse{Code: twoOwnerRepairCodeValue}, nil
+}
+
+func (f *twoOwnerUIAPI) ApproveRelease(ctx context.Context, in *leaflabapipb.ApproveReleaseRequest, _ ...grpc.CallOption) (*leaflabapipb.ApproveReleaseResponse, error) {
+	caller := f.record(ctx, "ApproveRelease")
+	if !f.ownsBoard(caller, in.GetBoardId()) {
+		return nil, status.Errorf(codes.NotFound, "board %d not found", in.GetBoardId())
+	}
+	return &leaflabapipb.ApproveReleaseResponse{}, nil
+}
+
+func (f *twoOwnerUIAPI) AddSensorChip(ctx context.Context, in *leaflabapipb.AddSensorChipRequest, _ ...grpc.CallOption) (*leaflabapipb.AddSensorChipResponse, error) {
+	caller := f.record(ctx, "AddSensorChip")
+	if !f.ownsBoard(caller, in.GetBoardId()) {
+		return nil, status.Errorf(codes.NotFound, "board %d not found", in.GetBoardId())
+	}
+	for _, s := range in.GetSensors() {
+		f.nextSensorID++
+		f.sensors[f.nextSensorID] = twoOwnerSensor{boardID: in.GetBoardId(), name: s.GetName(), regionID: 0}
+	}
+	return &leaflabapipb.AddSensorChipResponse{ChangeId: 1}, nil
+}
+
+func (f *twoOwnerUIAPI) RewireChip(ctx context.Context, in *leaflabapipb.RewireChipRequest, _ ...grpc.CallOption) (*leaflabapipb.RewireChipResponse, error) {
+	caller := f.record(ctx, "RewireChip")
+	if !f.ownsSensor(caller, in.GetSensorId()) {
+		return nil, status.Errorf(codes.NotFound, "sensor %d not found", in.GetSensorId())
+	}
+	return &leaflabapipb.RewireChipResponse{ChangeId: 1}, nil
+}
+
+func (f *twoOwnerUIAPI) RetireSensor(ctx context.Context, in *leaflabapipb.RetireSensorRequest, _ ...grpc.CallOption) (*leaflabapipb.RetireSensorResponse, error) {
+	caller := f.record(ctx, "RetireSensor")
+	if !f.ownsSensor(caller, in.GetSensorId()) {
+		return nil, status.Errorf(codes.NotFound, "sensor %d not found", in.GetSensorId())
+	}
+	delete(f.sensors, in.GetSensorId())
+	return &leaflabapipb.RetireSensorResponse{}, nil
 }
 
 func (f *twoOwnerUIAPI) RenameBoard(ctx context.Context, in *leaflabapipb.RenameBoardRequest, _ ...grpc.CallOption) (*leaflabapipb.RenameBoardResponse, error) {
@@ -371,15 +517,16 @@ func twoOwnerNoLeak(t *testing.T, rec *httptest.ResponseRecorder, secrets ...str
 }
 
 // twoOwnerRefused asserts a write on another owner's item did not succeed: a 404,
-// or a redirect back carrying an error, with no secret in the response.
+// a 403, or a redirect back carrying an error, with no secret in the response.
 func twoOwnerRefused(t *testing.T, rec *httptest.ResponseRecorder, secrets ...string) {
 	t.Helper()
 	loc := rec.Header().Get("Location")
 	switch {
 	case rec.Code == http.StatusNotFound:
+	case rec.Code == http.StatusForbidden:
 	case rec.Code >= 300 && rec.Code < 400 && strings.Contains(loc, "error="):
 	default:
-		t.Fatalf("status = %d, want 404 or a redirect with error=; location %q body %q", rec.Code, loc, rec.Body.String())
+		t.Fatalf("status = %d, want 404, 403 or a redirect with error=; location %q body %q", rec.Code, loc, rec.Body.String())
 	}
 	twoOwnerNoLeak(t, rec, secrets...)
 }
@@ -405,9 +552,13 @@ func twoOwnerForwarded(t *testing.T, api *twoOwnerUIAPI, want string) {
 	t.Errorf("write %q was not forwarded to the API; calls: %v", want, api.calls)
 }
 
-// -- GET pages: owner-scoped reads ------------------------------------------
+// -- Case functions, one per access rule ------------------------------------
+//
+// Each case is registered in twoOwnerRouteCases under the pattern it checks.
 
-func TestTwoOwnerBoardsList_ShowsOnlyCallerBoards(t *testing.T) {
+// GET pages: owner-scoped reads.
+
+func twoOwnerBoardsList(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 
 	rec := twoOwnerCall(t, api, (*App).handleBoards, twoOwnerBravo, http.MethodGet, "/boards", nil, nil)
@@ -421,7 +572,7 @@ func TestTwoOwnerBoardsList_ShowsOnlyCallerBoards(t *testing.T) {
 	twoOwnerNoLeak(t, rec, "leaflab-free0003", "Spare Unit")
 }
 
-func TestTwoOwnerBoardDetail_OtherOwnerMatchesUnknownID(t *testing.T) {
+func twoOwnerBoardDetail(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 	other := twoOwnerCall(t, api, (*App).handleBoardDetail, twoOwnerBravo, http.MethodGet, "/boards/1", nil, map[string]string{"board_id": "1"})
 	unknown := twoOwnerCall(t, api, (*App).handleBoardDetail, twoOwnerBravo, http.MethodGet, "/boards/999", nil, map[string]string{"board_id": "999"})
@@ -433,10 +584,7 @@ func TestTwoOwnerBoardDetail_OtherOwnerMatchesUnknownID(t *testing.T) {
 		t.Errorf("other owner's 404 differs from unknown-id 404:\n other=%q\n unknown=%q", other.Body.String(), unknown.Body.String())
 	}
 	twoOwnerNoLeak(t, other, twoOwnerAlphaSecrets...)
-}
 
-func TestTwoOwnerBoardDetail_OwnerSeesOwnBoard(t *testing.T) {
-	api := newTwoOwnerUIAPI()
 	rec := twoOwnerCall(t, api, (*App).handleBoardDetail, twoOwnerAlpha, http.MethodGet, "/boards/1", nil, map[string]string{"board_id": "1"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("owner status = %d, want 200", rec.Code)
@@ -446,7 +594,7 @@ func TestTwoOwnerBoardDetail_OwnerSeesOwnBoard(t *testing.T) {
 	}
 }
 
-func TestTwoOwnerBoardDashboard_OtherOwnerIs404(t *testing.T) {
+func twoOwnerBoardDashboard(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 	rec := twoOwnerCall(t, api, (*App).handleBoardDashboard, twoOwnerBravo, http.MethodGet, "/boards/1/dashboard", nil, map[string]string{"board_id": "1"})
 	if rec.Code != http.StatusNotFound {
@@ -455,7 +603,7 @@ func TestTwoOwnerBoardDashboard_OtherOwnerIs404(t *testing.T) {
 	twoOwnerNoLeak(t, rec, twoOwnerAlphaSecrets...)
 }
 
-func TestTwoOwnerBoardTimeline_OtherOwnerIs404(t *testing.T) {
+func twoOwnerBoardTimeline(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 	rec := twoOwnerCall(t, api, (*App).handleSensorTimeline, twoOwnerBravo, http.MethodGet, "/boards/1/timeline", nil, map[string]string{"board_id": "1"})
 	if rec.Code != http.StatusNotFound {
@@ -464,7 +612,7 @@ func TestTwoOwnerBoardTimeline_OtherOwnerIs404(t *testing.T) {
 	twoOwnerNoLeak(t, rec, twoOwnerAlphaSecrets...)
 }
 
-func TestTwoOwnerBoardEvents_OtherOwnerIs404(t *testing.T) {
+func twoOwnerBoardEvents(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 	rec := twoOwnerCall(t, api, (*App).handleBoardEvents, twoOwnerBravo, http.MethodGet, "/boards/1/events", nil, map[string]string{"board_id": "1"})
 	if rec.Code != http.StatusNotFound {
@@ -476,7 +624,7 @@ func TestTwoOwnerBoardEvents_OtherOwnerIs404(t *testing.T) {
 	twoOwnerNoLeak(t, rec, twoOwnerAlphaSecrets...)
 }
 
-func TestTwoOwnerSensorHistory_OtherOwnerIs404(t *testing.T) {
+func twoOwnerSensorHistory(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 	for name, h := range map[string]func(*App, http.ResponseWriter, *http.Request){
 		"history":      (*App).handleSensorHistory,
@@ -490,7 +638,7 @@ func TestTwoOwnerSensorHistory_OtherOwnerIs404(t *testing.T) {
 	}
 }
 
-func TestTwoOwnerRegions_ListAndDetailShowOnlyOwn(t *testing.T) {
+func twoOwnerRegionsPages(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 
 	list := twoOwnerCall(t, api, (*App).handleRegions, twoOwnerBravo, http.MethodGet, "/regions", nil, nil)
@@ -509,7 +657,7 @@ func TestTwoOwnerRegions_ListAndDetailShowOnlyOwn(t *testing.T) {
 	twoOwnerNoLeak(t, detail, twoOwnerAlphaSecrets...)
 }
 
-func TestTwoOwnerRegionDashboard_OtherOwnerIs404(t *testing.T) {
+func twoOwnerRegionDashboard(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 	rec := twoOwnerCall(t, api, (*App).handleLocationDashboard, twoOwnerBravo, http.MethodGet, "/regions/101/dashboard", nil, map[string]string{"region_id": "101"})
 	if rec.Code != http.StatusNotFound {
@@ -518,7 +666,7 @@ func TestTwoOwnerRegionDashboard_OtherOwnerIs404(t *testing.T) {
 	twoOwnerNoLeak(t, rec, twoOwnerAlphaSecrets...)
 }
 
-func TestTwoOwnerSensorTypes_ShowOnlyCallerSensors(t *testing.T) {
+func twoOwnerSensorTypes(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 
 	dash := twoOwnerCall(t, api, (*App).handleSensorTypeDashboard, twoOwnerBravo, http.MethodGet, "/dashboards/types/soil", nil, map[string]string{"sensor_type": "soil"})
@@ -534,9 +682,9 @@ func TestTwoOwnerSensorTypes_ShowOnlyCallerSensors(t *testing.T) {
 	twoOwnerNoLeak(t, picker, twoOwnerAlphaSecrets...)
 }
 
-// -- Browser flash board check: minimal disclosure ------------------------
+// Browser flash board check: minimal disclosure.
 
-func TestTwoOwnerFlashBoard_OtherOwnersBoardHasNoName(t *testing.T) {
+func twoOwnerFlashBoard(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 	rec := twoOwnerCall(t, api, (*App).handleBrowserFlashBoard, twoOwnerBravo, http.MethodGet, "/flash/board?device_id=leaflab-alpha0001", nil, nil)
 	if rec.Code >= 500 {
@@ -545,7 +693,7 @@ func TestTwoOwnerFlashBoard_OtherOwnersBoardHasNoName(t *testing.T) {
 	twoOwnerNoLeak(t, rec, twoOwnerAlphaSecrets...)
 }
 
-func TestTwoOwnerFlashCheckIn_OtherOwnersBoardHasNoBuild(t *testing.T) {
+func twoOwnerFlashCheckIn(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 	rec := twoOwnerCall(t, api, (*App).handleBrowserFlashCheckIn, twoOwnerBravo, http.MethodGet, "/flash/checkin?device_id=leaflab-alpha0001", nil, nil)
 	if rec.Code >= 500 {
@@ -555,16 +703,32 @@ func TestTwoOwnerFlashCheckIn_OtherOwnersBoardHasNoBuild(t *testing.T) {
 	twoOwnerNoLeak(t, rec, twoOwnerAlphaSecrets...)
 }
 
-// -- POST writes: another owner's id is forwarded, then refused -----------
+// POST writes: another owner's id is forwarded, then refused.
 
-func TestTwoOwnerRenameBoard_OtherOwnerRefused(t *testing.T) {
+func twoOwnerRepairCode(t *testing.T) {
+	api := newTwoOwnerUIAPI()
+
+	rec := twoOwnerCall(t, api, (*App).handleCreateRepairCode, twoOwnerBravo, http.MethodPost, "/boards/1/repair-code", nil, map[string]string{"board_id": "1"})
+	if strings.Contains(rec.Body.String(), twoOwnerRepairCodeValue) {
+		t.Errorf("bravo was issued a repair code for alpha's board: %q", rec.Body.String())
+	}
+	twoOwnerNoLeak(t, rec, twoOwnerAlphaSecrets...)
+	twoOwnerForwarded(t, api, "owner-bravo CreateRepairCode")
+
+	own := twoOwnerCall(t, api, (*App).handleCreateRepairCode, twoOwnerAlpha, http.MethodPost, "/boards/1/repair-code", nil, map[string]string{"board_id": "1"})
+	if !strings.Contains(own.Body.String(), twoOwnerRepairCodeValue) {
+		t.Errorf("owner's repair code is not shown: %q", own.Body.String())
+	}
+}
+
+func twoOwnerRenameBoard(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 	rec := twoOwnerCall(t, api, (*App).handleRenameBoard, twoOwnerBravo, http.MethodPost, "/boards/1/rename", url.Values{"name": {"Hijacked"}}, map[string]string{"board_id": "1"})
 	twoOwnerRefused(t, rec, twoOwnerAlphaSecrets...)
 	twoOwnerForwarded(t, api, "owner-bravo RenameBoard")
 }
 
-func TestTwoOwnerReleaseBoard_OtherOwnerRefusedOwnAccepted(t *testing.T) {
+func twoOwnerReleaseBoard(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 	rec := twoOwnerCall(t, api, (*App).handleReleaseBoard, twoOwnerBravo, http.MethodPost, "/boards/1/release", url.Values{"confirm": {"1"}}, map[string]string{"board_id": "1"})
 	twoOwnerRefused(t, rec, twoOwnerAlphaSecrets...)
@@ -574,14 +738,87 @@ func TestTwoOwnerReleaseBoard_OtherOwnerRefusedOwnAccepted(t *testing.T) {
 	twoOwnerAccepted(t, own)
 }
 
-func TestTwoOwnerRenameSensor_OtherOwnerRefused(t *testing.T) {
+func twoOwnerApproveRelease(t *testing.T) {
+	api := newTwoOwnerUIAPI()
+	rec := twoOwnerCall(t, api, (*App).handleApproveRelease, twoOwnerBravo, http.MethodPost, "/boards/1/firmware/approve", url.Values{"release_id": {"7"}}, map[string]string{"board_id": "1"})
+	twoOwnerRefused(t, rec, twoOwnerAlphaSecrets...)
+	twoOwnerForwarded(t, api, "owner-bravo ApproveRelease")
+
+	own := twoOwnerCall(t, api, (*App).handleApproveRelease, twoOwnerAlpha, http.MethodPost, "/boards/1/firmware/approve", url.Values{"release_id": {"7"}}, map[string]string{"board_id": "1"})
+	twoOwnerAccepted(t, own)
+}
+
+func twoOwnerSetBoardRegion(t *testing.T) {
+	api := newTwoOwnerUIAPI()
+
+	rec := twoOwnerCall(t, api, (*App).handleSetBoardRegion, twoOwnerBravo, http.MethodPost, "/boards/1/region", url.Values{"region_id": {"201"}}, map[string]string{"board_id": "1"})
+	twoOwnerRefused(t, rec, twoOwnerAlphaSecrets...)
+	twoOwnerForwarded(t, api, "owner-bravo SetBoardRegion")
+
+	rec = twoOwnerCall(t, api, (*App).handleSetBoardRegion, twoOwnerBravo, http.MethodPost, "/boards/2/region", url.Values{"region_id": {"101"}}, map[string]string{"board_id": "2"})
+	twoOwnerRefused(t, rec, twoOwnerAlphaSecrets...)
+}
+
+func twoOwnerAddChip(t *testing.T) {
+	api := newTwoOwnerUIAPI()
+	chipForm := func(name string) url.Values {
+		return url.Values{"chip_type": {"2"}, "i2c_address_2": {"69"}, "name_2_2": {name}}
+	}
+
+	// Bravo adds a chip to alpha's board: refused, and no sensor is created.
+	rec := twoOwnerCallHX(t, api, (*App).handleAddChip, twoOwnerBravo, http.MethodPost, "/boards/1/chips", chipForm("Hijacked Temp"), map[string]string{"board_id": "1"})
+	if rec.Code >= 500 {
+		t.Fatalf("status = %d, want the refusal rendered", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "Change sent to the board") {
+		t.Errorf("refused add-chip rendered a success message")
+	}
+	twoOwnerNoLeak(t, rec, twoOwnerAlphaSecrets...)
+	twoOwnerForwarded(t, api, "owner-bravo AddSensorChip")
+	if id := api.sensorIDNamed(1, "Hijacked Temp"); id != 0 {
+		t.Errorf("refused chip created sensor %d on alpha's board", id)
+	}
+
+	own := twoOwnerCallHX(t, api, (*App).handleAddChip, twoOwnerAlpha, http.MethodPost, "/boards/1/chips", chipForm("Alpha Temp"), map[string]string{"board_id": "1"})
+	twoOwnerAccepted(t, own)
+	if id := api.sensorIDNamed(1, "Alpha Temp"); id == 0 {
+		t.Errorf("owner's chip did not create its sensor")
+	}
+}
+
+func twoOwnerRewireChip(t *testing.T) {
+	api := newTwoOwnerUIAPI()
+
+	// Bravo moves alpha's sensor: the board reload finds no board, so 404.
+	rec := twoOwnerCallHX(t, api, (*App).handleRewireChip, twoOwnerBravo, http.MethodPost, "/sensors/11/rewire", url.Values{"board_id": {"1"}, "i2c_address": {"70"}}, map[string]string{"sensor_id": "11"})
+	twoOwnerRefused(t, rec, twoOwnerAlphaSecrets...)
+	twoOwnerForwarded(t, api, "owner-bravo RewireChip")
+
+	own := twoOwnerCall(t, api, (*App).handleRewireChip, twoOwnerAlpha, http.MethodPost, "/sensors/11/rewire", url.Values{"board_id": {"1"}, "i2c_address": {"70"}}, map[string]string{"sensor_id": "11"})
+	twoOwnerAccepted(t, own)
+}
+
+func twoOwnerRenameSensor(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 	rec := twoOwnerCallHX(t, api, (*App).handleRenameSensor, twoOwnerBravo, http.MethodPost, "/sensors/11/rename", url.Values{"name": {"Hijacked"}, "board_id": {"1"}}, map[string]string{"sensor_id": "11"})
 	twoOwnerRefused(t, rec, twoOwnerAlphaSecrets...)
 	twoOwnerForwarded(t, api, "owner-bravo RenameSensor")
 }
 
-func TestTwoOwnerPlaceSensor_OwnLocationOnly(t *testing.T) {
+func twoOwnerRetireSensor(t *testing.T) {
+	api := newTwoOwnerUIAPI()
+	rec := twoOwnerCall(t, api, (*App).handleRetireSensor, twoOwnerBravo, http.MethodPost, "/sensors/11/retire", url.Values{"board_id": {"1"}}, map[string]string{"sensor_id": "11"})
+	twoOwnerRefused(t, rec, twoOwnerAlphaSecrets...)
+	twoOwnerForwarded(t, api, "owner-bravo RetireSensor")
+	if _, ok := api.sensors[11]; !ok {
+		t.Fatalf("refused retire removed alpha's sensor")
+	}
+
+	own := twoOwnerCall(t, api, (*App).handleRetireSensor, twoOwnerAlpha, http.MethodPost, "/sensors/11/retire", url.Values{"board_id": {"1"}}, map[string]string{"sensor_id": "11"})
+	twoOwnerAccepted(t, own)
+}
+
+func twoOwnerPlaceSensor(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 
 	// Another owner's sensor, into bravo's own location.
@@ -602,18 +839,7 @@ func TestTwoOwnerPlaceSensor_OwnLocationOnly(t *testing.T) {
 	twoOwnerAccepted(t, rec)
 }
 
-func TestTwoOwnerSetBoardRegion_OwnLocationOnly(t *testing.T) {
-	api := newTwoOwnerUIAPI()
-
-	rec := twoOwnerCall(t, api, (*App).handleSetBoardRegion, twoOwnerBravo, http.MethodPost, "/boards/1/region", url.Values{"region_id": {"201"}}, map[string]string{"board_id": "1"})
-	twoOwnerRefused(t, rec, twoOwnerAlphaSecrets...)
-	twoOwnerForwarded(t, api, "owner-bravo SetBoardRegion")
-
-	rec = twoOwnerCall(t, api, (*App).handleSetBoardRegion, twoOwnerBravo, http.MethodPost, "/boards/2/region", url.Values{"region_id": {"101"}}, map[string]string{"board_id": "2"})
-	twoOwnerRefused(t, rec, twoOwnerAlphaSecrets...)
-}
-
-func TestTwoOwnerCreateRegion_UnderOwnOnly(t *testing.T) {
+func twoOwnerCreateRegion(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 
 	rec := twoOwnerCall(t, api, (*App).handleCreateRegion, twoOwnerBravo, http.MethodPost, "/regions/create", url.Values{"name": {"Sneaky"}, "parent_region_id": {"101"}}, nil)
@@ -624,14 +850,14 @@ func TestTwoOwnerCreateRegion_UnderOwnOnly(t *testing.T) {
 	twoOwnerAccepted(t, rec)
 }
 
-func TestTwoOwnerRenameRegion_OtherOwnerRefused(t *testing.T) {
+func twoOwnerRenameRegion(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 	rec := twoOwnerCall(t, api, (*App).handleRenameRegion, twoOwnerBravo, http.MethodPost, "/regions/101/rename", url.Values{"name": {"Hijacked"}}, map[string]string{"region_id": "101"})
 	twoOwnerRefused(t, rec, twoOwnerAlphaSecrets...)
 	twoOwnerForwarded(t, api, "owner-bravo RenameRegion")
 }
 
-func TestTwoOwnerReparentRegion_OwnParentOnly(t *testing.T) {
+func twoOwnerReparentRegion(t *testing.T) {
 	api := newTwoOwnerUIAPI()
 
 	rec := twoOwnerCall(t, api, (*App).handleReparentRegion, twoOwnerBravo, http.MethodPost, "/regions/101/reparent", url.Values{"parent_region_id": {"0"}}, map[string]string{"region_id": "101"})
@@ -640,4 +866,168 @@ func TestTwoOwnerReparentRegion_OwnParentOnly(t *testing.T) {
 
 	rec = twoOwnerCall(t, api, (*App).handleReparentRegion, twoOwnerBravo, http.MethodPost, "/regions/201/reparent", url.Values{"parent_region_id": {"101"}}, map[string]string{"region_id": "201"})
 	twoOwnerRefused(t, rec, twoOwnerAlphaSecrets...)
+}
+
+// Admin ownership screens: admin only; other signed-in users get 403 and no owner data.
+
+func twoOwnerAdminBoards(t *testing.T) {
+	api := newTwoOwnerUIAPI()
+
+	rec := twoOwnerCall(t, api, (*App).handleAdminBoards, twoOwnerBravo, http.MethodGet, "/admin/boards", nil, nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin status = %d, want 403", rec.Code)
+	}
+	twoOwnerNoLeak(t, rec, twoOwnerAlphaSecrets...)
+
+	admin := twoOwnerCall(t, api, (*App).handleAdminBoards, twoOwnerAdmin, http.MethodGet, "/admin/boards", nil, nil)
+	if admin.Code != http.StatusOK {
+		t.Fatalf("admin status = %d, want 200", admin.Code)
+	}
+	if !strings.Contains(admin.Body.String(), "Alpha Shed") {
+		t.Errorf("admin does not see the owned board")
+	}
+}
+
+func twoOwnerAdminReassign(t *testing.T) {
+	api := newTwoOwnerUIAPI()
+
+	rec := twoOwnerCall(t, api, (*App).handleReassignBoardOwner, twoOwnerBravo, http.MethodPost, "/admin/boards/1/reassign", url.Values{"new_owner_leaflab_user_id": {"2"}}, map[string]string{"board_id": "1"})
+	twoOwnerRefused(t, rec, twoOwnerAlphaSecrets...)
+	twoOwnerForwarded(t, api, "owner-bravo ReassignBoardOwner")
+	if owner := api.boards[1].owner; owner != twoOwnerAlpha {
+		t.Errorf("non-admin reassign changed the owner to %q", owner)
+	}
+
+	own := twoOwnerCall(t, api, (*App).handleReassignBoardOwner, twoOwnerAdmin, http.MethodPost, "/admin/boards/1/reassign", url.Values{"new_owner_leaflab_user_id": {"2"}}, map[string]string{"board_id": "1"})
+	twoOwnerAccepted(t, own)
+	if owner := api.boards[1].owner; owner != twoOwnerBravo {
+		t.Errorf("admin reassign owner = %q, want bravo", owner)
+	}
+}
+
+func twoOwnerAdminClear(t *testing.T) {
+	api := newTwoOwnerUIAPI()
+
+	rec := twoOwnerCall(t, api, (*App).handleClearBoardOwner, twoOwnerBravo, http.MethodPost, "/admin/boards/1/clear", nil, map[string]string{"board_id": "1"})
+	twoOwnerRefused(t, rec, twoOwnerAlphaSecrets...)
+	twoOwnerForwarded(t, api, "owner-bravo ClearBoardOwner")
+	if owner := api.boards[1].owner; owner != twoOwnerAlpha {
+		t.Errorf("non-admin clear changed the owner to %q", owner)
+	}
+
+	own := twoOwnerCall(t, api, (*App).handleClearBoardOwner, twoOwnerAdmin, http.MethodPost, "/admin/boards/1/clear", nil, map[string]string{"board_id": "1"})
+	twoOwnerAccepted(t, own)
+	if owner := api.boards[1].owner; owner != "" {
+		t.Errorf("admin clear left owner %q", owner)
+	}
+}
+
+// twoOwnerRouteCases maps every "own" and admin access rule to its case. A case
+// may serve several patterns; TestTwoOwnerEveryOwnRuleHasCase keeps this in step
+// with webAccessRules.
+var twoOwnerRouteCases = map[string]func(t *testing.T){
+	"/boards":                                  twoOwnerBoardsList,
+	"/boards/{board_id}":                       twoOwnerBoardDetail,
+	"GET /boards/{board_id}/events":            twoOwnerBoardEvents,
+	"GET /boards/{board_id}/dashboard":         twoOwnerBoardDashboard,
+	"GET /boards/{board_id}/timeline":          twoOwnerBoardTimeline,
+	"POST /boards/{board_id}/repair-code":      twoOwnerRepairCode,
+	"POST /boards/{board_id}/rename":           twoOwnerRenameBoard,
+	"POST /boards/{board_id}/release":          twoOwnerReleaseBoard,
+	"POST /boards/{board_id}/firmware/approve": twoOwnerApproveRelease,
+	"POST /boards/{board_id}/region":           twoOwnerSetBoardRegion,
+	"POST /boards/{board_id}/chips":            twoOwnerAddChip,
+	"POST /sensors/{sensor_id}/rewire":         twoOwnerRewireChip,
+	"POST /sensors/{sensor_id}/rename":         twoOwnerRenameSensor,
+	"POST /sensors/{sensor_id}/retire":         twoOwnerRetireSensor,
+	"POST /sensors/{sensor_id}/place":          twoOwnerPlaceSensor,
+	"/sensors/{sensor_id}/history":             twoOwnerSensorHistory,
+	"/sensors/{sensor_id}/history/data":        twoOwnerSensorHistory,
+	"/regions":                                 twoOwnerRegionsPages,
+	"/regions/{region_id}":                     twoOwnerRegionsPages,
+	"GET /regions/{region_id}/dashboard":       twoOwnerRegionDashboard,
+	"POST /regions/create":                     twoOwnerCreateRegion,
+	"POST /regions/{region_id}/rename":         twoOwnerRenameRegion,
+	"POST /regions/{region_id}/reparent":       twoOwnerReparentRegion,
+	"GET /dashboards/types":                    twoOwnerSensorTypes,
+	"GET /dashboards/types/{sensor_type}":      twoOwnerSensorTypes,
+	"GET /flash/board":                         twoOwnerFlashBoard,
+	"GET /flash/checkin":                       twoOwnerFlashCheckIn,
+	"/admin/boards":                            twoOwnerAdminBoards,
+	"POST /admin/boards/{board_id}/reassign":   twoOwnerAdminReassign,
+	"POST /admin/boards/{board_id}/clear":      twoOwnerAdminClear,
+}
+
+// TestTwoOwnerEveryOwnRuleHasCase fails when an "own" access rule has no
+// two-owner case, or a case names a pattern that has no access rule.
+func TestTwoOwnerEveryOwnRuleHasCase(t *testing.T) {
+	for pattern, rule := range webAccessRules {
+		if rule.Group != "own" {
+			continue
+		}
+		if _, ok := twoOwnerRouteCases[pattern]; !ok {
+			t.Errorf("own access rule %q has no two-owner case", pattern)
+		}
+	}
+	for pattern := range twoOwnerRouteCases {
+		if _, ok := webAccessRules[pattern]; !ok {
+			t.Errorf("two-owner case %q matches no access rule", pattern)
+		}
+	}
+}
+
+// TestTwoOwnerRouteCases runs every registered case as its own subtest.
+func TestTwoOwnerRouteCases(t *testing.T) {
+	patterns := make([]string, 0, len(twoOwnerRouteCases))
+	for p := range twoOwnerRouteCases {
+		patterns = append(patterns, p)
+	}
+	sort.Strings(patterns)
+	for _, p := range patterns {
+		t.Run(p, twoOwnerRouteCases[p])
+	}
+}
+
+// TestTwoOwnerHandedOverBoardSensorLifecycle hands alpha's board to bravo, then
+// checks that alpha is refused and that bravo can add, rename, rewire, retire
+// and re-add a sensor on it.
+func TestTwoOwnerHandedOverBoardSensorLifecycle(t *testing.T) {
+	api := newTwoOwnerUIAPI()
+	b := api.boards[1]
+	b.owner = twoOwnerBravo
+	api.boards[1] = b
+
+	gone := twoOwnerCall(t, api, (*App).handleBoardDetail, twoOwnerAlpha, http.MethodGet, "/boards/1", nil, map[string]string{"board_id": "1"})
+	if gone.Code != http.StatusNotFound {
+		t.Fatalf("former owner board status = %d, want 404", gone.Code)
+	}
+
+	refused := twoOwnerCallHX(t, api, (*App).handleRenameSensor, twoOwnerAlpha, http.MethodPost, "/sensors/11/rename", url.Values{"name": {"Hijacked"}, "board_id": {"1"}}, map[string]string{"sensor_id": "11"})
+	twoOwnerRefused(t, refused, twoOwnerBravoSecrets...)
+
+	added := twoOwnerCallHX(t, api, (*App).handleAddChip, twoOwnerBravo, http.MethodPost, "/boards/1/chips", url.Values{"chip_type": {"2"}, "i2c_address_2": {"69"}, "name_2_2": {"Handover Temp"}}, map[string]string{"board_id": "1"})
+	twoOwnerAccepted(t, added)
+	newID := api.sensorIDNamed(1, "Handover Temp")
+	if newID == 0 {
+		t.Fatalf("new owner's chip did not create a sensor")
+	}
+
+	renamed := twoOwnerCallHX(t, api, (*App).handleRenameSensor, twoOwnerBravo, http.MethodPost, "/sensors/"+strconv.FormatInt(newID, 10)+"/rename", url.Values{"name": {"Handover Shade"}, "board_id": {"1"}}, map[string]string{"sensor_id": strconv.FormatInt(newID, 10)})
+	twoOwnerAccepted(t, renamed)
+
+	rewired := twoOwnerCall(t, api, (*App).handleRewireChip, twoOwnerBravo, http.MethodPost, "/sensors/11/rewire", url.Values{"board_id": {"1"}, "i2c_address": {"70"}}, map[string]string{"sensor_id": "11"})
+	twoOwnerAccepted(t, rewired)
+
+	retired := twoOwnerCall(t, api, (*App).handleRetireSensor, twoOwnerBravo, http.MethodPost, "/sensors/11/retire", url.Values{"board_id": {"1"}}, map[string]string{"sensor_id": "11"})
+	twoOwnerAccepted(t, retired)
+	if _, ok := api.sensors[11]; ok {
+		t.Fatalf("retired sensor 11 is still on the board")
+	}
+
+	readded := twoOwnerCallHX(t, api, (*App).handleAddChip, twoOwnerBravo, http.MethodPost, "/boards/1/chips", url.Values{"chip_type": {"2"}, "i2c_address_2": {"69"}, "name_2_2": {"Readded Temp"}}, map[string]string{"board_id": "1"})
+	twoOwnerAccepted(t, readded)
+	if api.sensorIDNamed(1, "Readded Temp") == 0 {
+		t.Errorf("re-added sensor is not on the handed-over board")
+	}
+	twoOwnerForwarded(t, api, "owner-alpha RenameSensor")
 }
