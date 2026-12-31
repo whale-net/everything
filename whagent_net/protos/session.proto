@@ -266,6 +266,8 @@ message Session {
   bool pinned_context_present = 13;
   // UTF-8 byte length of the pinned context; 0 when absent.
   int32 pinned_context_bytes = 14;
+  // Response settings pinned from the session's agent definition revision.
+  optional ResponseSettings response_settings = 15;
 }
 
 message GetSessionRequest {
@@ -356,10 +358,16 @@ message StartSessionResponse {
 message SendTurnRequest {
   string session_id = 1;
   string input = 2;
+  // One-turn response contract override; omission inherits the pinned settings.
+  TurnResponseOverride response_override = 3;
 }
 
 message SendTurnResponse {
   Session session = 1;
+  // Turn correlation for the accepted request.
+  int32 turn = 2;
+  // Terminal response contract outcome when enforcement was active.
+  optional ResponseOutcome response_outcome = 3;
 }
 
 message StopSessionRequest {
@@ -385,6 +393,10 @@ message TranscriptEvent {
   string type = 4;
   bytes payload = 5;
   google.protobuf.Timestamp committed_at = 6;
+  // Correction progress while attempts remain; carries no candidate content.
+  optional ResponseProgress response_progress = 7;
+  // Terminal accepted JSON or structured failure for the correlated turn.
+  optional ResponseOutcome response_outcome = 8;
 }
 
 message ReadTranscriptRequest {
@@ -523,6 +535,8 @@ message AgentDefinition {
   bool code_execution = 19;
   // "off", "threshold" or "always".
   string tool_result_offload_mode = 20;
+  // Optional response contract defaults.
+  optional ResponseSettings response_settings = 21;
 }
 
 message ListAgentsRequest {
@@ -626,6 +640,8 @@ message UpdateAgentRequest {
   optional bool code_execution = 15;
   // "off", "threshold" or "always"; unset keeps the stored value.
   optional string tool_result_offload_mode = 16;
+  // Unset clears both response settings.
+  optional ResponseSettings response_settings = 17;
 }
 
 message UpdateAgentResponse {
@@ -657,6 +673,8 @@ message CreateAgentRequest {
   optional bool code_execution = 15;
   // "off", "threshold" or "always"; unset means "threshold".
   optional string tool_result_offload_mode = 16;
+  // Unset means no response contract defaults.
+  optional ResponseSettings response_settings = 17;
 }
 
 message CreateAgentResponse {
@@ -729,4 +747,103 @@ message GetContextRequest {
 
 message GetContextResponse {
   repeated ContextRecord records = 1;
+}
+
+// Response contract applied to assistant answers on enforced turns.
+enum ResponseFieldType {
+  RESPONSE_FIELD_TYPE_UNSPECIFIED = 0;
+  RESPONSE_FIELD_TYPE_OBJECT = 1;
+  RESPONSE_FIELD_TYPE_ARRAY = 2;
+  RESPONSE_FIELD_TYPE_STRING = 3;
+  RESPONSE_FIELD_TYPE_INTEGER = 4;
+  RESPONSE_FIELD_TYPE_NUMBER = 5;
+  RESPONSE_FIELD_TYPE_BOOLEAN = 6;
+}
+
+// Undeclared object-key policy.
+enum ResponseExtraFieldPolicy {
+  RESPONSE_EXTRA_FIELD_POLICY_UNSPECIFIED = 0;
+  RESPONSE_EXTRA_FIELD_POLICY_REJECT = 1;
+  RESPONSE_EXTRA_FIELD_POLICY_ALLOW = 2;
+}
+
+// ResponseField is one schema node. Object members keep declaration order and
+// duplicate names are preserved so ParseSchema can reject them.
+message ResponseField {
+  // Member name for object fields; empty for the root node.
+  string name = 1;
+  ResponseFieldType type = 2;
+  bool required = 3;
+  bool nullable = 4;
+  // Object member schemas. Duplicates are preserved for rejection.
+  repeated ResponseField fields = 5;
+  // Array item schema.
+  ResponseField items = 6;
+  // Undeclared object-key policy (only meaningful for object nodes).
+  ResponseExtraFieldPolicy extra_field_policy = 7;
+  // String constraints: allowed enum values and Unicode character counts.
+  repeated string enum_values = 8;
+  optional int32 min_length = 9;
+  optional int32 max_length = 10;
+  // Exact inclusive numeric bounds, carried as JSON number text so precision
+  // is not lost.
+  optional string min_value = 11;
+  optional string max_value = 12;
+  // Inclusive array item-count bounds.
+  optional int32 min_items = 13;
+  optional int32 max_items = 14;
+}
+
+// ResponseSchema is a single rooted response contract.
+message ResponseSchema {
+  ResponseField root = 1;
+}
+
+// ResponseSettings is an operator-saved optional contract and attempt limit.
+message ResponseSettings {
+  optional ResponseSchema schema = 1;
+  // Explicit attempt limit, 1..10; omitted means the default applies.
+  optional int32 attempt_limit = 2;
+}
+
+// TurnResponseMode selects the source of a turn's effective contract.
+enum TurnResponseMode {
+  TURN_RESPONSE_MODE_UNSPECIFIED = 0;
+  TURN_RESPONSE_MODE_INHERIT = 1;
+  TURN_RESPONSE_MODE_REPLACE = 2;
+  TURN_RESPONSE_MODE_DISABLE = 3;
+}
+
+// TurnResponseOverride adjusts the effective contract for one turn only.
+message TurnResponseOverride {
+  TurnResponseMode mode = 1;
+  // Replacement schema, required when mode is REPLACE.
+  optional ResponseSchema schema = 2;
+  // Explicit per-turn attempt limit override, 1..10.
+  optional int32 attempt_limit = 3;
+}
+
+// ResponseProgress reports correction attempt count without candidate content.
+message ResponseProgress {
+  int32 attempt = 1;
+  int32 attempt_limit = 2;
+}
+
+// ResponseFailure is the sanitized exhaustion diagnostic.
+message ResponseFailure {
+  string code = 1;
+  int32 attempts_used = 2;
+  int32 attempt_limit = 3;
+  // Offending path; "root" for malformed JSON.
+  string path = 4;
+  string reason = 5;
+}
+
+// ResponseOutcome is either the first validated JSON value or a structured
+// failure; candidates are never published.
+message ResponseOutcome {
+  oneof outcome {
+    string accepted_json = 1;
+    ResponseFailure failure = 2;
+  }
 }

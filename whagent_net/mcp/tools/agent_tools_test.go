@@ -124,8 +124,9 @@ func TestCreateAndUpdateAgent_PassEveryFieldThrough(t *testing.T) {
 		WebSearchMaxSearches: proto.Int32(4),
 		CodeExecution:        proto.Bool(false), ToolResultOffloadMode: proto.String("off"),
 	}
-	requireEveryFieldSet(t, created)
-	requireEveryFieldSet(t, updated)
+	// response_settings mapping lands with the MCP response-settings work.
+	requireEveryFieldSet(t, created, "response_settings")
+	requireEveryFieldSet(t, updated, "response_settings")
 	assert.True(t, proto.Equal(want, created), "create request: %v", created)
 	assert.Equal(t, created.String(), updated.String())
 	assert.Equal(t, fullAgentOutput(), create.Current)
