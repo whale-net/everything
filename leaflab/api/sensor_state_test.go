@@ -165,6 +165,8 @@ func TestGetBoardDetail_SensorStateEdges(t *testing.T) {
 		},
 	} {
 		repo := newFakeRepository()
+		repo.users[apiTokenTestSub] = 1
+		repo.owners[100] = 1
 		repo.boardIdentity[100] = BoardIdentity{LastSeenAt: tc.lastSeen}
 		repo.sensorDetails[100] = []SensorDetailRow{tc.row}
 		srv := NewLeafLabAPIServer(repo, &fakePublisher{}, slog.Default())

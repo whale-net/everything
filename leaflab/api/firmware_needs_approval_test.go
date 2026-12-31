@@ -144,6 +144,7 @@ func TestNeedsFirmwareApproval_JudgedPerBoard(t *testing.T) {
 	repo, srv := needsApprovalFixture()
 	needsApprovalAddRelease(repo, 20, 20, "esp32c3", needsApprovalNewMarker)
 	add := func(id int64, target, marker string) {
+		repo.owners[id] = 1
 		repo.boardsWithState = append(repo.boardsWithState,
 			BoardWithReadingRow{BoardID: id, Owner: &OwnerRow{LeafLabUserID: 1}})
 		repo.firmwareReports[id] = FirmwareStatusRow{HardwareTarget: &target, TrustAnchorMarker: &marker}
@@ -167,9 +168,7 @@ func TestNeedsFirmwareApproval_OwnerOnly(t *testing.T) {
 		"admin":        claimsCtx("admin"),
 		"unknown user": claimsCtx("nobody"),
 	} {
-		boards := needsApprovalList(t, srv, ctx)
-		require.Len(t, boards, 1, name)
-		assert.False(t, boards[0].GetNeedsFirmwareApproval(), name)
+		assert.Empty(t, needsApprovalList(t, srv, ctx), name)
 	}
 	for _, subject := range []string{"other", "admin"} {
 		_, err := srv.GetBoardFirmwareStatus(claimsCtx(subject), &pb.GetBoardFirmwareStatusRequest{BoardId: approveBoardID})

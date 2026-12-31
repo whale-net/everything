@@ -17,7 +17,6 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
@@ -1216,61 +1215,46 @@ func TestAuthorizeBoardWrite_AdminRole_NoBypass_PermissionDenied(t *testing.T) {
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 }
 
-// TestReads_NonOwner_SameContentAsOwner is Testing criterion 8 (FR5): reads
-// stay unscoped by ownership -- an authenticated non-owner sees exactly the
-// same ListBoardsWithState, GetBoardDetail, and GetSensorReadingHistory
-// content the board's owner does.
-func TestReads_NonOwner_SameContentAsOwner(t *testing.T) {
+// TestReads_NonOwner_SeesNothingOfAnotherOwnersBoard: an authenticated
+// non-owner gets no board from ListBoardsWithState, and GetBoardDetail answers
+// with the same NotFound as an unknown board_id (FR 2a027002, 7ff3f456).
+func TestReads_NonOwner_SeesNothingOfAnotherOwnersBoard(t *testing.T) {
 	repo := newFakeRepository()
 	repo.users["owner-sub"] = 1
 	repo.users["other-sub"] = 2
 	repo.owners[100] = 1
+	repo.devices["device-a"] = 100
 	repo.boardsWithState = []BoardWithReadingRow{{BoardID: 100, DeviceID: "device-a"}}
 	repo.boardIdentity[100] = BoardIdentity{DeviceID: "device-a"}
 	repo.sensorDetails[100] = []SensorDetailRow{{SensorID: 1, SensorName: "topsoil"}}
-	repo.sensorExists[1] = true
-	repo.sensorHistory[1] = &SensorReadingHistory{Points: []ReadingPoint{{Value: 1.0}}}
 
 	srv := newOwnershipTestServer(repo, &fakePublisher{})
-	ownerCtx := claimsCtx("owner-sub")
-	nonOwnerCtx := claimsCtx("other-sub")
 
-	ownerList, err := srv.ListBoardsWithState(ownerCtx, &pb.ListBoardsWithStateRequest{})
+	ownerList, err := srv.ListBoardsWithState(claimsCtx("owner-sub"), &pb.ListBoardsWithStateRequest{})
 	require.NoError(t, err)
-	nonOwnerList, err := srv.ListBoardsWithState(nonOwnerCtx, &pb.ListBoardsWithStateRequest{})
+	require.Len(t, ownerList.Boards, 1)
+	nonOwnerList, err := srv.ListBoardsWithState(claimsCtx("other-sub"), &pb.ListBoardsWithStateRequest{})
 	require.NoError(t, err)
-	assert.Equal(t, ownerList, nonOwnerList)
+	assert.Empty(t, nonOwnerList.Boards)
 
-	ownerDetail, err := srv.GetBoardDetail(ownerCtx, &pb.GetBoardDetailRequest{BoardId: 100})
+	_, err = srv.GetBoardDetail(claimsCtx("owner-sub"), &pb.GetBoardDetailRequest{BoardId: 100})
 	require.NoError(t, err)
-	nonOwnerDetail, err := srv.GetBoardDetail(nonOwnerCtx, &pb.GetBoardDetailRequest{BoardId: 100})
-	require.NoError(t, err)
-	assert.Equal(t, ownerDetail, nonOwnerDetail)
-
-	now := time.Now()
-	historyReq := &pb.GetSensorReadingHistoryRequest{
-		SensorId: 1,
-		From:     timestamppb.New(now.Add(-time.Hour)),
-		To:       timestamppb.New(now),
-	}
-	ownerHistory, err := srv.GetSensorReadingHistory(ownerCtx, historyReq)
-	require.NoError(t, err)
-	nonOwnerHistory, err := srv.GetSensorReadingHistory(nonOwnerCtx, historyReq)
-	require.NoError(t, err)
-	assert.Equal(t, ownerHistory, nonOwnerHistory)
+	_, foreignErr := srv.GetBoardDetail(claimsCtx("other-sub"), &pb.GetBoardDetailRequest{BoardId: 100})
+	_, unknownErr := srv.GetBoardDetail(claimsCtx("other-sub"), &pb.GetBoardDetailRequest{BoardId: 999})
+	assert.Equal(t, codes.NotFound, status.Code(foreignErr))
+	assert.Equal(t, status.Code(unknownErr), status.Code(foreignErr))
 }
 
 // TestListBoardsWithState_And_GetBoardDetail_OwnedByCallerOnlyForOwner is
-// Testing criterion 6: owned_by_caller is true only for the calling user
-// (not for any other authenticated caller, including a different owner
-// entirely) and owner is unset (nil) for an unowned board, on both
-// ListBoardsWithState and GetBoardDetail.
+// Testing criterion 6: owned_by_caller is true for the owning user, and an
+// unowned board is absent from every caller's list and NotFound on detail.
 func TestListBoardsWithState_And_GetBoardDetail_OwnedByCallerOnlyForOwner(t *testing.T) {
 	repo := newFakeRepository()
 	repo.users["owner-sub"] = 1
 	repo.users["other-sub"] = 2
 	ownerRow := &OwnerRow{LeafLabUserID: 1, DisplayName: "Board Owner"}
 
+	repo.owners[100] = 1
 	repo.boardsWithState = []BoardWithReadingRow{
 		{BoardID: 100, DeviceID: "device-owned", Owner: ownerRow},
 		{BoardID: 200, DeviceID: "device-unowned"},
@@ -1286,26 +1270,17 @@ func TestListBoardsWithState_And_GetBoardDetail_OwnedByCallerOnlyForOwner(t *tes
 	require.NoError(t, err)
 
 	ownedByOwner := boardWithStateByID(ownerList.Boards, 100)
-	ownedByOther := boardWithStateByID(otherList.Boards, 100)
 	assert.True(t, ownedByOwner.GetOwnedByCaller(), "the board's actual owner must see owned_by_caller=true")
-	assert.False(t, ownedByOther.GetOwnedByCaller(), "a different authenticated caller must see owned_by_caller=false")
 	assert.NotNil(t, ownedByOwner.GetOwner(), "an owned board must carry its owner")
-
-	unownedByOwner := boardWithStateByID(ownerList.Boards, 200)
-	assert.False(t, unownedByOwner.GetOwnedByCaller(), "an unowned board must never report owned_by_caller=true")
-	assert.Nil(t, unownedByOwner.GetOwner(), "an unowned board must leave owner unset, never a sentinel user id")
+	assert.Nil(t, boardWithStateByID(ownerList.Boards, 200), "an unowned board is listed to nobody")
+	assert.Empty(t, otherList.Boards, "a non-owner sees no board")
 
 	ownerDetail, err := srv.GetBoardDetail(claimsCtx("owner-sub"), &pb.GetBoardDetailRequest{BoardId: 100})
 	require.NoError(t, err)
-	otherDetail, err := srv.GetBoardDetail(claimsCtx("other-sub"), &pb.GetBoardDetailRequest{BoardId: 100})
-	require.NoError(t, err)
 	assert.True(t, ownerDetail.GetOwnedByCaller())
-	assert.False(t, otherDetail.GetOwnedByCaller())
 
-	unownedDetail, err := srv.GetBoardDetail(claimsCtx("owner-sub"), &pb.GetBoardDetailRequest{BoardId: 200})
-	require.NoError(t, err)
-	assert.False(t, unownedDetail.GetOwnedByCaller())
-	assert.Nil(t, unownedDetail.GetOwner())
+	_, err = srv.GetBoardDetail(claimsCtx("owner-sub"), &pb.GetBoardDetailRequest{BoardId: 200})
+	assert.Equal(t, codes.NotFound, status.Code(err))
 }
 
 // boardWithStateByID finds the board with boardID in boards, failing loudly

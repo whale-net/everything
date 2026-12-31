@@ -155,7 +155,9 @@ func TestNeedsFirmwareApproval_Integration(t *testing.T) {
 
 	first := publish(5, "esp32", "marker-new")
 	assert.EqualValues(t, 5, offered())
-	assert.False(t, listed("notice-other"), "not the owner")
+	otherResp, err := srv.ListBoardsWithState(fwrelCtx(grpcauth.Claims{Subject: "notice-other"}), &pb.ListBoardsWithStateRequest{})
+	require.NoError(t, err)
+	assert.Empty(t, otherResp.GetBoards(), "a non-owner is not listed the board")
 
 	second := publish(6, "esp32", "marker-new")
 	assert.EqualValues(t, 6, offered())

@@ -35,7 +35,7 @@ No change access is needed for these. A call naming an unknown tool fails.
 
 ### Readings and locations
 
-These call `leaflab-api` with the grant token and see every board.
+These call `leaflab-api` with the grant token and see only the boards the grant's user owns.
 
 | Tool | Purpose | Key behavior |
 | --- | --- | --- |

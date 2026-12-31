@@ -36,6 +36,8 @@ func disabledSensorEntry(name string, address, channel uint32, enabled *bool) *c
 func boardDetailDisabled(t *testing.T, inventory []configcompose.InventorySensor, accepted []*configpb.SensorConfig) []int64 {
 	t.Helper()
 	repo := newFakeRepository()
+	repo.users[apiTokenTestSub] = 1
+	repo.owners[100] = 1
 	repo.boardIdentity[100] = BoardIdentity{DeviceID: "dev-100"}
 	repo.inventory[100] = inventory
 	for _, inv := range inventory {

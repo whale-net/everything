@@ -304,12 +304,15 @@ Re-parenting never changes ownership, and the cycle check (parent = self
 or a descendant → `codes.FailedPrecondition`) runs after authorization, via
 a single recursive-CTE ancestor walk (`Repository.ReparentCreatesCycle`).
 
-Reads are deliberately **not** scoped by ownership (FR5): every signed-in
-user still reads every board, sensor, and reading through
-`ListBoardsWithState`/`GetBoardDetail`/`GetSensorReadingHistory`/
-`ListBoards`/`GetDeviceConfig` — those RPCs gained authentication in M2 but
-no ownership filter. Read-side scoping is a later milestone's concern, not
-this one's.
+Board reads are owner-only, for every caller, admins included: `ListBoards`,
+`ListBoardsWithState` and `GetBoardDetail` return only boards the caller's
+user currently owns (`leaflab/api/visibility.go`). A board the caller does not
+own gets the same `NotFound` as an unknown id, and an account with no
+`leaflab_user` row sees no boards. `GetBoardDetail` also withholds readings,
+regions and sensors from before the owner's history window, and drops sensors
+retired before that window. `GetSensorReadingHistory`, `GetDeviceConfig` and
+the other sensor-level reads are not yet owner-scoped; that follows in a later
+M12a task.
 
 **Two carve-outs that are not covered by this fence, by design:**
 

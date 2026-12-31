@@ -39,6 +39,9 @@ func TestSensorState_ListingsAndExports(t *testing.T) {
 	// Long offline: state is what the last report said.
 	_, err := pool.Exec(ctx, `UPDATE board SET last_seen_at = NOW() - INTERVAL '30 days' WHERE board_id = $1`, boardID)
 	require.NoError(t, err)
+	// Ownership predates the readings below, so they fall inside the owner's window.
+	_, err = pool.Exec(ctx, `UPDATE board_owner_history SET valid_from = NOW() - INTERVAL '3 days' WHERE board_id = $1 AND valid_to IS NULL`, boardID)
+	require.NoError(t, err)
 
 	typeID := seedSensorType(t, pool, "temperature")
 	silent := seedSensor(t, pool, boardID, typeID, "never-read")
