@@ -107,6 +107,65 @@ caller give a session its own system-level text, seen on every turn.
 - **Via MCP:** the text stays in the calling parent's own transcript as a
   tool argument.
 
+## Response contracts
+
+An agent definition revision may pin an optional response schema and attempt
+limit (`response_settings`). Any turn may instead select a one-turn contract by
+sending `response_override` on `SendTurn` (gRPC), `send_turn`, or
+`start_session` (which applies it only to `first_turn`):
+
+- omit `response_override` (or use `mode: "inherit"`) to inherit the pinned
+  contract;
+- `mode: "replace"` with a `schema` replaces the whole schema for that turn;
+- `mode: "disable"` turns enforcement off for that turn;
+- `attempt_limit` (1–10) overrides the pinned limit independently, and defaults
+  to 3 when neither is set.
+
+Overrides are validated before the turn is signalled (and before
+`start_session` creates a session) and are never persisted into later turns.
+Invalid overrides return the offending path and reason. With no effective
+schema, ordinary text and streaming behavior is unchanged.
+
+On an enforced turn, read the typed fields rather than scraping `content`:
+
+1. Call `send_turn` with the override. It returns `turn` so later events can
+   be correlated; the call is still asynchronous.
+2. Follow the stream or call `read_transcript`. Live tool calls/results remain
+   ordinary `tool_call`/`tool_result` events. During correction, progress
+   appears as typed `response_progress` (`attempt`, `attempt_limit`) with no
+   candidate text; unvalidated candidates never reach the transcript.
+3. The terminal outcome is one of:
+   - **accepted**: one `assistant_message` whose `content` is the first valid
+     JSON value, with `response_outcome.accepted_json` carrying the identical
+     validated JSON;
+   - **exhausted**: one `response_outcome` event with
+     `failure: {code: "response_validation_exhausted", attempts_used,
+     attempt_limit, path, reason}`, and no assistant answer.
+
+```json
+// read_transcript result (supported fields shown)
+{
+  "events": [
+    {"seq": 11, "turn": 4, "type": "tool_result", "payload": "{\"ok\":true}"},
+    {"seq": 12, "turn": 4, "type": "response_progress:2",
+     "response_progress": {"attempt": 2, "attempt_limit": 3}},
+    {"seq": 13, "turn": 4, "type": "assistant_message",
+     "response_outcome": {"accepted_json": "{\"status\":\"done\"}"}}
+  ],
+  "next_from_seq": 14
+}
+```
+
+An exhausted turn looks instead like
+`{"type":"response_outcome","response_outcome":{"failure":{"code":"response_validation_exhausted","attempts_used":3,"attempt_limit":3,"path":"status","reason":"value is not one of the allowed enum values"}}}`.
+Terminal outcomes are identical live and when recovered later from the same
+session/turn; reconnecting never reruns the turn. Diagnostics, logs and traces
+never include rejected candidate values. On exhaustion the server publishes no
+assistant answer and does not replay completed tool actions: inspect the
+transcript's tool results to see what side effects already happened before
+sending another turn. `StreamEvents` and gRPC `ReadTranscript` expose the same
+typed `response_progress`/`response_outcome` fields as MCP `read_transcript`.
+
 ## Response sources
 
 A response that used web search carries the pages it drew on in its

@@ -24,12 +24,14 @@ type ReadTranscriptInput struct {
 // (JSON body, per-type shape) so no consumer needs a second call to
 // interpret an event.
 type TranscriptEventOutput struct {
-	EventID     string `json:"event_id" jsonschema:"The event's id"`
-	Seq         int64  `json:"seq" jsonschema:"The event's commit-order sequence number"`
-	Turn        int32  `json:"turn" jsonschema:"The turn this event belongs to"`
-	Type        string `json:"type" jsonschema:"The event's type (user turn, model message, tool call, tool result, or session failure)"`
-	Payload     string `json:"payload" jsonschema:"The event's JSON payload, verbatim"`
-	CommittedAt string `json:"committed_at" jsonschema:"RFC3339 timestamp this event was committed"`
+	EventID          string                      `json:"event_id" jsonschema:"The event's id"`
+	Seq              int64                       `json:"seq" jsonschema:"The event's commit-order sequence number"`
+	Turn             int32                       `json:"turn" jsonschema:"The turn this event belongs to"`
+	Type             string                      `json:"type" jsonschema:"The event's type (user turn, model message, tool call, tool result, or session failure)"`
+	Payload          string                      `json:"payload" jsonschema:"The event's JSON payload, verbatim"`
+	CommittedAt      string                      `json:"committed_at" jsonschema:"RFC3339 timestamp this event was committed"`
+	ResponseProgress *turnResponseProgressOutput `json:"response_progress,omitempty" jsonschema:"Correction attempt progress during an enforced turn; carries no candidate content"`
+	ResponseOutcome  *turnResponseOutcomeOutput  `json:"response_outcome,omitempty" jsonschema:"Terminal validated JSON or structured failure for the correlated turn; absent on unstructured turns"`
 }
 
 // ReadTranscriptOutput is read_transcript's structured result: events in
@@ -96,12 +98,14 @@ func (t *readTranscriptTool) call(ctx context.Context, req *mcp.CallToolRequest,
 			committedAt = ts.AsTime().Format(time.RFC3339)
 		}
 		events = append(events, TranscriptEventOutput{
-			EventID:     ev.GetEventId(),
-			Seq:         ev.GetSeq(),
-			Turn:        ev.GetTurn(),
-			Type:        ev.GetType(),
-			Payload:     string(ev.GetPayload()),
-			CommittedAt: committedAt,
+			EventID:          ev.GetEventId(),
+			Seq:              ev.GetSeq(),
+			Turn:             ev.GetTurn(),
+			Type:             ev.GetType(),
+			Payload:          string(ev.GetPayload()),
+			CommittedAt:      committedAt,
+			ResponseProgress: turnResponseProgressOutputFromProto(ev.GetResponseProgress()),
+			ResponseOutcome:  turnResponseOutcomeOutputFromProto(ev.GetResponseOutcome()),
 		})
 	}
 

@@ -11,8 +11,9 @@ import (
 
 // SendTurnInput is send_turn's argument schema (issue #2120, FR1).
 type SendTurnInput struct {
-	SessionID string `json:"session_id" jsonschema:"The session to send this turn to, as a UUID string"`
-	Input     string `json:"input" jsonschema:"The turn's text"`
+	SessionID        string                `json:"session_id" jsonschema:"The session to send this turn to, as a UUID string"`
+	Input            string                `json:"input" jsonschema:"The turn's text"`
+	ResponseOverride *turnResponseOverride `json:"response_override,omitempty" jsonschema:"Optional one-turn response contract override (inherit by omission, replace, or disable, plus an optional 1-10 attempt limit); never persists into later turns"`
 }
 
 // SendTurnOutput is send_turn's structured result. FR1: send_turn returns
@@ -20,10 +21,12 @@ type SendTurnInput struct {
 // turn completes, so State here reflects acceptance, not completion; a
 // caller reads completion via read_transcript/get_session.
 type SendTurnOutput struct {
-	SessionID            string `json:"session_id" jsonschema:"The session id this turn was sent to"`
-	State                string `json:"state" jsonschema:"The session's state immediately after the turn was accepted -- not necessarily the state once the turn finishes"`
-	PinnedContextPresent bool   `json:"pinned_context_present" jsonschema:"True when the session was started with a pinned context; the text itself is never returned"`
-	PinnedContextBytes   int32  `json:"pinned_context_bytes" jsonschema:"UTF-8 byte length of the session's pinned context; 0 when none"`
+	SessionID            string                     `json:"session_id" jsonschema:"The session id this turn was sent to"`
+	State                string                     `json:"state" jsonschema:"The session's state immediately after the turn was accepted -- not necessarily the state once the turn finishes"`
+	PinnedContextPresent bool                       `json:"pinned_context_present" jsonschema:"True when the session was started with a pinned context; the text itself is never returned"`
+	PinnedContextBytes   int32                      `json:"pinned_context_bytes" jsonschema:"UTF-8 byte length of the session's pinned context; 0 when none"`
+	Turn                 int32                      `json:"turn,omitempty" jsonschema:"Turn correlation for the accepted request; read typed results for this turn from read_transcript or the session stream"`
+	ResponseOutcome      *turnResponseOutcomeOutput `json:"response_outcome,omitempty" jsonschema:"Terminal response contract outcome when the server already has one; async acceptance normally returns none"`
 }
 
 // sendTurnTool holds the SessionService client this tool is a
@@ -63,14 +66,19 @@ func RegisterSendTurn(srv *mcp.Server, client pb.SessionServiceClient, scopeReso
 // JSON-only rendering) so that "not completed yet" reads as text, not
 // just as an omission an operator could miss.
 func (t *sendTurnTool) call(ctx context.Context, req *mcp.CallToolRequest, in SendTurnInput) (*mcp.CallToolResult, SendTurnOutput, error) {
-	ctx, err := resolveGrantTokenForSession(ctx, t.scopeResolver, t.grant, in.SessionID)
+	override, err := in.ResponseOverride.validatedProto()
+	if err != nil {
+		return nil, SendTurnOutput{}, err
+	}
+	ctx, err = resolveGrantTokenForSession(ctx, t.scopeResolver, t.grant, in.SessionID)
 	if err != nil {
 		return nil, SendTurnOutput{}, err
 	}
 
 	resp, err := t.client.SendTurn(ctx, &pb.SendTurnRequest{
-		SessionId: in.SessionID,
-		Input:     in.Input,
+		SessionId:        in.SessionID,
+		Input:            in.Input,
+		ResponseOverride: override,
 	})
 	if err != nil {
 		return nil, SendTurnOutput{}, toolError("SendTurn", err)
@@ -81,6 +89,8 @@ func (t *sendTurnTool) call(ctx context.Context, req *mcp.CallToolRequest, in Se
 		State:                sessionStateString(resp.GetSession().GetState()),
 		PinnedContextPresent: resp.GetSession().GetPinnedContextPresent(),
 		PinnedContextBytes:   resp.GetSession().GetPinnedContextBytes(),
+		Turn:                 resp.GetTurn(),
+		ResponseOutcome:      turnResponseOutcomeOutputFromProto(resp.GetResponseOutcome()),
 	}
 	result := &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{
