@@ -1,10 +1,17 @@
 // Millimeters. Component side up, USB at -Y, wire exit at +X.
+/* [Board] */
 pcb_width = 28.5;
 pcb_length = 51.5;
 pcb_thickness = 1.6;
-pcb_clearance = 0.4; // Per edge.
-pin_space_below = 4.8;
+header_tail_length = 4.8; // Solder tails below the PCB.
 headroom = 17.2; // From PCB top to lid underside.
+
+/* [Tolerance] Tune these for your printer instead of scaling the STL. */
+pcb_clearance = 0.6; // Cavity slack per board edge.
+pin_clearance = 0.4; // Extra space under the header tails.
+tongue_gap = 0.25; // Lid inner wall to base tongue.
+pocket_clearance = 0.25; // Pocket slack around the barb.
+latch_clearance = 0.3; // Free play beside the cantilever tabs.
 
 usb_width = 13; // Clears the plug overmold, not the whole case bay.
 usb_height = 6.5;
@@ -25,6 +32,7 @@ inner_x = pcb_width/2 + pcb_clearance;
 inner_y = pcb_length/2 + pcb_clearance;
 outer_x = inner_x + wall;
 outer_y = inner_y + wall;
+pin_space_below = header_tail_length + pin_clearance;
 seat_z = floor + pin_space_below;
 pcb_top = seat_z + pcb_thickness;
 seam = pcb_top + 8.8;
@@ -33,7 +41,6 @@ top_z = lid_inside + roof;
 
 // Internal perimeter tongue and concealed snap latches.
 tongue_t = 1.0;
-tongue_gap = 0.25; // Clearance to the lid inner wall.
 tongue_h = 6.3; // Above the seam.
 ledge_h = 1.2; // Connects the tongue to the base wall below the seam.
 tongue_ox = inner_x - tongue_gap;
@@ -41,18 +48,24 @@ tongue_ix = tongue_ox - tongue_t;
 tongue_oy = inner_y - tongue_gap;
 tongue_iy = tongue_oy - tongue_t;
 
-barb_p = 0.7;
-barb_width = 5.0;
-latch_width = 6.0;
+barb_p = 0.9;
+barb_width = 6.5;
+latch_width = 7.5;
 slot_w = 0.6;
 latch_ys = [-14, 14];
 barb_low = seam + 4.4;
 barb_high = barb_low + barb_p;
-pocket_z0 = barb_low - 0.25;
-pocket_z1 = barb_high + 0.45;
+pocket_z0 = barb_low - pocket_clearance;
+pocket_z1 = barb_high + pocket_clearance + 0.2;
 pocket_h = pocket_z1 - pocket_z0;
 pocket_depth = 1.0;
 release_r = 1.0;
+
+// Pry reliefs at the USB end; the lid sits flush on the base rim at the seam.
+pry_width = 4;
+pry_height = 1.8;
+pry_depth = 1.0;
+pry_xs = [-11.5, 11.5];
 
 module rounded_box(hx, hy, r, z, h) {
     translate([0, 0, z]) linear_extrude(height = h)
@@ -104,8 +117,8 @@ module latch_slots_plus() {
 
 module lid_pocket_plus() {
     // Blind recess in the lid inner wall; the barb's flat underside catches here.
-    translate([inner_x-0.1, -latch_width/2-0.15, pocket_z0])
-        cube([pocket_depth+0.1, latch_width+0.3, pocket_h]);
+    translate([inner_x-0.1, -latch_width/2 - latch_clearance/2, pocket_z0])
+        cube([pocket_depth+0.1, latch_width + latch_clearance, pocket_h]);
     translate([inner_x+pocket_depth-0.5, 0, (pocket_z0+pocket_z1)/2])
         rotate([0, 90, 0]) cylinder(h = wall+1.0, r = release_r);
 }
@@ -128,6 +141,9 @@ module base() {
             }
         }
         openings();
+        for (x = pry_xs)
+            translate([x - pry_width/2, -outer_y - eps, seam - pry_height])
+                cube([pry_width, pry_depth + eps, pry_height + eps]);
         for (y = latch_ys) {
             translate([0, y, 0]) latch_slots_plus();
             translate([0, y, 0]) scale([-1, 1, 1]) latch_slots_plus();
