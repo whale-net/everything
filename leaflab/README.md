@@ -349,6 +349,20 @@ Release note for the owner. Once a release with change access is deployed:
 
 ---
 
+## Upgrading: you only see what you own
+
+Release note for every user. Once this release is deployed:
+
+- **Every user, admins included, now sees only boards they own**, those boards' sensors and readings, and their own locations. Other people's boards, sensors and locations are not-found.
+- **Earlier history of boards that were released, reclaimed or reassigned, or are not yet claimed, is hidden, not deleted.** Nothing is removed from the database; the owner's view simply stops showing it.
+- **Sole exception:** an ownership already open when this release is deployed, on a board with no earlier owner, keeps the full history. Note that any earlier ownership record, even the same user's, voids the full-history exception.
+- **Claim unowned physical boards before upgrading** to keep their history visible. On the currently deployed release, an unowned board is claimed by enrolling it: issue an enrolment code (web UI `/flash` "new board", or `CreateEnrolmentCode` in the API), then write it to the board over USB (`//leaflab/sensorboard:provision --enrol-code ...`, or the browser flash flow). The code's issuer becomes the board's owner when the board enrols.
+- **Saved notebooks or agent prompts** that name other people's boards, sensors or locations now get not-found. Update them to use your own board or location ids.
+- **Locations with no owner** are given to the longest-standing admin. With no admin, they stay hidden until an operator sets an owner in the database.
+- **A re-pair or reflash by the current owner changes nothing:** history and board name stay.
+
+---
+
 ## Recovering a stuck board
 
 No action is needed: no queue purge, SQL or reflash. Deploying the current processor and API is enough.
