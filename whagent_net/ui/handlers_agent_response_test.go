@@ -93,6 +93,51 @@ func newResponseTestApp(t *testing.T, srv *responseFakeServer) *App {
 	}
 }
 
+// TestAgentResponseEditor_LocalDevAuthOffAllowsEditorWhenRoleConfigured
+// mirrors Tilt's AUTH_MODE=none plus WHAGENT_AGENT_ADMIN_ROLE: the dev-token
+// bypass in adminRoleGranted still requires a non-empty configured role.
+func TestAgentResponseEditor_LocalDevAuthOffAllowsEditorWhenRoleConfigured(t *testing.T) {
+	t.Run("role configured", func(t *testing.T) {
+		srv := &responseFakeServer{
+			agents:    testAgents(),
+			modelDefs: []*whagentpb.ModelDefinition{{Id: "md-1", Name: "Opus"}},
+		}
+		app := &App{
+			auth:           devModeAuthenticator(t),
+			session:        newBufconnUISessionClient(t, srv),
+			agentAdminRole: "whagent-agents-admin",
+		}
+
+		w := httptest.NewRecorder()
+		app.handleAgentEdit(w, agentReq(http.MethodGet, "/agents/code-review/edit", "code-review", nil))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		form := responseFormWith(nil)
+		form.Set("response_schema", `{"type":"object","fields":[{"name":"answer","type":"string","required":true}]}`)
+		form.Set("response_sample", `{"answer":"ok"}`)
+
+		w = httptest.NewRecorder()
+		app.handleAgentResponseFormat(w, responseEditReq(http.MethodPost, "/agents/code-review/response/format", "code-review", form))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), `id="response-schema-notice"`)
+
+		w = httptest.NewRecorder()
+		app.handleAgentResponseCheck(w, responseEditReq(http.MethodPost, "/agents/code-review/response/check", "code-review", form))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), `id="response-sample-notice"`)
+	})
+
+	t.Run("role unset", func(t *testing.T) {
+		app := &App{
+			auth:    devModeAuthenticator(t),
+			session: newBufconnUISessionClient(t, &responseFakeServer{agents: testAgents()}),
+		}
+		w := httptest.NewRecorder()
+		app.handleAgentEdit(w, agentReq(http.MethodGet, "/agents/code-review/edit", "code-review", nil))
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
+}
+
 func responseEditReq(method string, path string, agentID string, form url.Values) *http.Request {
 	req := agentReq(method, path, agentID, form)
 	if strings.Contains(path, "/response/") {

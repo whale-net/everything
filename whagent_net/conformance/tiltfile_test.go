@@ -99,6 +99,50 @@ func TestTiltfile_APIWorkerUIShareRabbitMQURL(t *testing.T) {
 	}
 }
 
+// TestTiltfile_UIAgentAdminRoleWired proves the ui Deployment sets
+// WHAGENT_AGENT_ADMIN_ROLE from the top-level whagent_agent_admin_role
+// binding, whose local-dev default is the role argok8s dev/prod uses. Without
+// this the AUTH_MODE=none editor/format/check routes return 403 in Tilt
+// (validation finding af1e25f0-9583-4da1-b18e-e6c7f905bd65).
+func TestTiltfile_UIAgentAdminRoleWired(t *testing.T) {
+	tf := mustReadFile(t, "Tiltfile")
+
+	assigns := regexp.MustCompile(`(?m)^whagent_agent_admin_role\s*=`).FindAllString(tf, -1)
+	if len(assigns) != 1 {
+		t.Fatalf("expected exactly 1 top-level `whagent_agent_admin_role = ...` assignment in the Tiltfile, found %d", len(assigns))
+	}
+	assignRe := regexp.MustCompile(`(?m)^whagent_agent_admin_role\s*=\s*os\.environ\.get\(\s*['"]WHAGENT_AGENT_ADMIN_ROLE['"]\s*,\s*['"]([^'"]*)['"]\s*\)`)
+	m := assignRe.FindStringSubmatch(tf)
+	if m == nil {
+		t.Fatalf("whagent_agent_admin_role must be os.environ.get('WHAGENT_AGENT_ADMIN_ROLE', <default>)")
+	}
+	if m[1] != "whagent-agents-admin" {
+		t.Errorf("whagent_agent_admin_role default = %q, want %q (the argok8s dev/prod value)", m[1], "whagent-agents-admin")
+	}
+
+	blockRe := regexp.MustCompile(`(?s)k8s_yaml\(blob\(""".*?"""\.format\(.*?\)\)\)`)
+	blocks := blockRe.FindAllString(tf, -1)
+	checked := 0
+	for _, b := range blocks {
+		if !strings.Contains(b, "name: whagent-net-ui\n") {
+			continue
+		}
+		checked++
+		if !strings.Contains(b, "- name: WHAGENT_AGENT_ADMIN_ROLE\n") {
+			t.Errorf("whagent-net-ui Deployment does not set WHAGENT_AGENT_ADMIN_ROLE")
+		}
+		if !strings.Contains(b, `value: "{whagent_agent_admin_role}"`) {
+			t.Errorf("whagent-net-ui WHAGENT_AGENT_ADMIN_ROLE is not sourced from {whagent_agent_admin_role}")
+		}
+		if !strings.Contains(b, "whagent_agent_admin_role=whagent_agent_admin_role") {
+			t.Errorf("whagent-net-ui .format() does not pass whagent_agent_admin_role=whagent_agent_admin_role")
+		}
+	}
+	if checked != 1 {
+		t.Fatalf("expected exactly 1 whagent-net-ui Deployment block, found %d", checked)
+	}
+}
+
 // TestTiltfile_FormatBlocksSupplyEveryPlaceholder guards against a manifest
 // template using a {name} placeholder that its .format() call omits, which
 // makes the Tiltfile fail to load with KeyError.
