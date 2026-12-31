@@ -626,6 +626,8 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /agents/{agent_id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleAgentDetail)))
 	mux.HandleFunc("GET /agents/{agent_id}/edit", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleAgentEdit)))
 	mux.HandleFunc("GET /agents/{agent_id}/history", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleAgentHistory)))
+	mux.HandleFunc("POST /agents/{agent_id}/response/format", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleAgentResponseFormat)))
+	mux.HandleFunc("POST /agents/{agent_id}/response/check", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleAgentResponseCheck)))
 	mux.HandleFunc("POST /agents/{agent_id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleAgentUpdate)))
 	mux.HandleFunc("GET /sessions/new", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleNewSession)))
 	mux.HandleFunc("POST /sessions", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleStartSession)))

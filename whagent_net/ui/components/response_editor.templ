@@ -1,0 +1,70 @@
+package components
+
+// ResponseEditorData carries the response contract editor's unsaved text and
+// inline feedback. Empty schema and limit clear both settings.
+type ResponseEditorData struct {
+	AgentID      string
+	SchemaJSON   string
+	AttemptLimit string
+	SampleJSON   string
+	SchemaError  string
+	SchemaNotice string
+	LimitError   string
+	SampleError  string
+	SampleNotice string
+}
+
+// ResponseEditor renders the schema, attempt limit and sample-check controls
+// inside AgentEditForm. Format and check post the whole form without saving.
+templ ResponseEditor(data ResponseEditorData) {
+	<section id="response-editor" class="card bg-base-100 border border-base-300 p-4 flex flex-col gap-3">
+		<h2 class="text-lg font-semibold">Response contract</h2>
+		<label class="form-control">
+			<span class="label-text">Response schema (JSON; blank clears)</span>
+			<textarea id="response-schema" name="response_schema" rows="10" class="textarea textarea-bordered w-full font-mono">{ data.SchemaJSON }</textarea>
+		</label>
+		if data.SchemaError != "" {
+			<div id="response-schema-error" class="alert alert-error" role="alert">{ data.SchemaError }</div>
+		}
+		if data.SchemaNotice != "" {
+			<div id="response-schema-notice" class="alert alert-success" role="status">{ data.SchemaNotice }</div>
+		}
+		<div class="flex gap-2">
+			<button
+				type="button"
+				class="btn btn-secondary btn-sm"
+				hx-post={ "/agents/" + data.AgentID + "/response/format" }
+				hx-target="#agent-edit-form"
+				hx-swap="outerHTML"
+				hx-include="#agent-edit-form"
+			>Format schema JSON</button>
+		</div>
+		<label class="form-control">
+			<span class="label-text">Attempt limit (1-10; blank = default)</span>
+			<input id="response-attempt-limit" type="number" name="response_attempt_limit" min="1" max="10" class="input input-bordered w-full" value={ data.AttemptLimit }/>
+		</label>
+		if data.LimitError != "" {
+			<div id="response-limit-error" class="alert alert-error" role="alert">{ data.LimitError }</div>
+		}
+		<label class="form-control">
+			<span class="label-text">Sample JSON to check (not saved)</span>
+			<textarea id="response-sample" name="response_sample" rows="6" class="textarea textarea-bordered w-full font-mono">{ data.SampleJSON }</textarea>
+		</label>
+		if data.SampleError != "" {
+			<div id="response-sample-error" class="alert alert-error" role="alert">{ data.SampleError }</div>
+		}
+		if data.SampleNotice != "" {
+			<div id="response-sample-notice" class="alert alert-success" role="status">{ data.SampleNotice }</div>
+		}
+		<div class="flex gap-2">
+			<button
+				type="button"
+				class="btn btn-secondary btn-sm"
+				hx-post={ "/agents/" + data.AgentID + "/response/check" }
+				hx-target="#agent-edit-form"
+				hx-swap="outerHTML"
+				hx-include="#agent-edit-form"
+			>Check sample against schema</button>
+		</div>
+	</section>
+}
