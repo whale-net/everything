@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -120,13 +121,30 @@ func (app *App) buildDesignSessionDetail(ctx context.Context, productID, id uuid
 		ProductSessionsPath:    designProductSessionsPath(summary.ProductID),
 		AnswersPath:            designAnswersPath(summary.ProductID, summary.ID),
 	}
+	var history discussionHistory
 	if logErr == nil {
-		page.Events = revisionEventRows(events, now)
+		history = buildDiscussionHistory(events, questions, questionsErr == nil, now)
+		page.Events = history.Rounds
 	} else {
 		page.LogError = "This session's timeline could not be loaded."
 	}
 	if questionsErr == nil {
 		page.OpenQuestions = openQuestionRows(questions)
+		for i := range page.OpenQuestions {
+			q := &page.OpenQuestions[i]
+			if anchor, ok := history.LatestOpeningAnchor[q.QuestionID]; ok {
+				q.OpeningAnchor = anchor
+				continue
+			}
+			if logErr == nil && q.OpenedAtSeqNo > 0 {
+				for _, ev := range events {
+					if ev.SeqNo == q.OpenedAtSeqNo {
+						q.OpeningAnchor = designRoundAnchor(ev.SeqNo)
+						break
+					}
+				}
+			}
+		}
 		for _, q := range questions {
 			if q.Blocking {
 				page.OpenBlockingQuestions++
@@ -170,11 +188,12 @@ func revisionEventRows(events []store.RevisionEvent, now time.Time) []pages.Revi
 		onBehalfOf := subjectLabel(ev.OnBehalfOf)
 		rows = append(rows, pages.RevisionEventRow{
 			ID:                ev.ID.String(),
+			Anchor:            designRoundAnchor(ev.SeqNo),
 			SeqNo:             ev.SeqNo,
 			EventType:         string(ev.EventType),
 			Acting:            acting,
 			OnBehalfOf:        onBehalfOf,
-			OnBehalfOfDiffers: ev.OnBehalfOf.Sub != "" && onBehalfOf != acting,
+			OnBehalfOfDiffers: ev.OnBehalfOf.Sub != "" && ev.OnBehalfOf != ev.Acting,
 			VerifiedAgainst:   derefString(ev.VerifiedAgainst),
 			SignoffStatus:     derefSignoff(ev.SignoffStatus),
 			CreatedAt:         formatTime(ev.CreatedAt),
@@ -289,6 +308,9 @@ func openQuestionRows(questions []store.OpenQuestion) []pages.OpenQuestionRow {
 			OpenedAtSeqNo: q.OpenedAtSeqNo,
 		})
 	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		return rows[i].Blocking == "blocking" && rows[j].Blocking != "blocking"
+	})
 	return rows
 }
 

@@ -74,12 +74,16 @@ type OpenQuestionDeltaRow struct {
 	QuestionID string
 	Text       string
 	Blocking   string // "blocking" or "non-blocking"
+	// State is the opening's lifecycle state: "open", "resolved", "reopened" or "unknown".
+	State string
 }
 
 // RevisionEventRow is one round of a session's log. AtRelative/AtExact arrive pre-rendered.
 // Summary is derived in package main (revisionEventSummary) because revision_event has no prose column.
 type RevisionEventRow struct {
 	ID string
+	// Anchor is the round's stable session-local fragment id.
+	Anchor string
 	// SeqNo is the round's position in the log, exposed in a hook for order assertions.
 	SeqNo     int
 	EventType string
@@ -107,6 +111,8 @@ type OpenQuestionRow struct {
 	Text          string
 	Blocking      string // "blocking" or "non-blocking"
 	OpenedAtSeqNo int
+	// OpeningAnchor is the round fragment id of the latest opening, when logged.
+	OpeningAnchor string
 }
 
 // DesignSessionDetailPage is one session: row, ordered log, and open questions. Error, FollowUp
@@ -457,7 +463,12 @@ func designSessionCrumbs(page DesignSessionDetailPage) []DesignSessionCrumb {
 templ designSessionEventsRegion(page DesignSessionDetailPage) {
 	<section id={ designSessionEventsAnchor } class="card bg-base-100 border border-base-300">
 		<div class="card-body gap-3">
-		<h2 class="card-title">Revision events</h2>
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<h2 class="card-title">Revision events</h2>
+			if page.LogError == "" && len(page.Events) > 0 {
+				<a href={ "#" + newestRoundAnchor(page.Events) } class="btn btn-ghost btn-sm" data-krill="newest-activity-jump">Jump to newest activity</a>
+			}
+		</div>
 		if page.LogError != "" {
 			@htmxui.Alert(htmxui.AlertError, page.LogError, templ.Attributes{
 				"data-krill": "revision-events-error",
@@ -516,7 +527,7 @@ templ designSessionQuestionList(page DesignSessionDetailPage) {
 // openQuestionEntry is one open question with a resolve box. checked comes from the page so a
 // refused round keeps ticks. The box joins the follow-up form via the `form` attribute.
 templ openQuestionEntry(q OpenQuestionRow, canAnswer, checked bool) {
-	<li data-krill="open-question-row" data-krill-question-id={ q.QuestionID }>
+	<li id={ "open-question-" + q.QuestionID } tabindex="-1" data-krill="open-question-row" data-krill-question-id={ q.QuestionID }>
 		if canAnswer {
 			<label class="flex gap-2">
 				<input
@@ -538,7 +549,18 @@ templ openQuestionEntry(q OpenQuestionRow, canAnswer, checked bool) {
 
 templ openQuestionText(q OpenQuestionRow) {
 	<span class="space-y-1">
-		@questionBlockingBadge(q.Blocking)
+		<span class="flex flex-wrap items-center gap-2">
+			@questionBlockingBadge(q.Blocking)
+			if q.OpeningAnchor != "" {
+				<a href={ "#" + q.OpeningAnchor } class="link text-xs" data-krill="open-question-opening-link">
+					if q.OpenedAtSeqNo > 0 {
+						Latest opening: round #{ itoa(q.OpenedAtSeqNo) }
+					} else {
+						Latest opening round
+					}
+				</a>
+			}
+		</span>
 		<span class="block text-sm">{ q.Text }</span>
 	</span>
 }
@@ -601,6 +623,23 @@ templ designSessionPropertiesCard(page DesignSessionDetailPage) {
 	</section>
 }
 
+// roundAnchor is a round's fragment id, falling back to its sequence when a direct template
+// test constructs a row without the builder assigned anchor.
+func roundAnchor(ev RevisionEventRow) string {
+	if ev.Anchor != "" {
+		return ev.Anchor
+	}
+	return "design-round-" + itoa(ev.SeqNo)
+}
+
+// newestRoundAnchor is the last round in log order, the newest activity.
+func newestRoundAnchor(events []RevisionEventRow) string {
+	if len(events) == 0 {
+		return ""
+	}
+	return roundAnchor(events[len(events)-1])
+}
+
 // idChipText is an id chip's text: a UUID's first eight characters (or the whole value if
 // shorter); the full value stays in data-task-id, the title and the clipboard.
 func idChipText(id string) string {
@@ -614,7 +653,8 @@ func idChipText(id string) string {
 // round has no connector above it. The detail disclosure keeps event id and verified_against
 // rendered, as they are compared against get_design_session's wire.
 templ revisionEvent(ev RevisionEventRow, connector bool) {
-	<li class="grid-cols-[0_auto_minmax(0,1fr)]" data-krill="revision-event" data-krill-seq-no={ itoa(ev.SeqNo) } data-krill-event-type={ ev.EventType }>
+	{{ anchor := roundAnchor(ev) }}
+	<li id={ anchor } tabindex="-1" class="grid-cols-[0_auto_minmax(0,1fr)]" data-krill="revision-event" data-krill-seq-no={ itoa(ev.SeqNo) } data-krill-event-type={ ev.EventType } data-krill-anchor={ anchor }>
 		if connector {
 			<hr/>
 		}
@@ -624,16 +664,67 @@ templ revisionEvent(ev RevisionEventRow, connector bool) {
 		<div class="timeline-end timeline-box w-full" data-krill="revision-event-box">
 			<div class="flex flex-wrap items-center gap-2">
 				@designSessionEventTypeBadge(ev.EventType)
+				<a href={ "#" + anchor } class="link font-mono text-xs" data-krill="revision-event-link" aria-label={ "Link to round " + itoa(ev.SeqNo) }>#{ itoa(ev.SeqNo) }</a>
 				<span class="font-medium text-sm" data-krill="revision-event-acting">{ ev.Acting }</span>
 				if ev.OnBehalfOfDiffers {
 					<span class="text-sm text-base-content/70" data-krill="revision-event-on-behalf-of">on behalf of { ev.OnBehalfOf }</span>
 				}
 				@revisionEventAt(ev)
+				if ev.CreatedAt != "" {
+					<span class="text-xs text-base-content/70" data-krill="revision-event-exact">{ ev.CreatedAt }</span>
+				}
 			</div>
 			<p class="mt-1 text-sm" data-krill="revision-event-summary">{ ev.Summary }</p>
+			if len(ev.OpenedQuestions) > 0 {
+				@revisionEventOpenedQuestions(ev.OpenedQuestions)
+			}
 			@revisionEventDetail(ev)
 		</div>
 	</li>
+}
+
+// revisionEventOpenedQuestions shows each follow-up opened in the round with its blocking
+// metadata and current lifecycle state, independent of the technical detail disclosure.
+templ revisionEventOpenedQuestions(opened []OpenQuestionDeltaRow) {
+	<div class="mt-2 space-y-2" data-krill="revision-event-opened-list">
+		<p class="text-xs text-base-content/70">Opened questions</p>
+		<ul class="space-y-2">
+			for _, q := range opened {
+				<li class="rounded-box border border-base-300 p-2" data-krill="revision-event-opened" data-krill-question-id={ q.QuestionID }>
+					<div class="flex flex-wrap items-center gap-2">
+						@questionBlockingBadge(q.Blocking)
+						@openedQuestionStateBadge(q.State)
+						<code class="text-xs text-base-content/70">{ q.QuestionID }</code>
+						if q.State == "open" {
+							<a href={ "#open-question-" + q.QuestionID } class="link text-xs" data-krill="revision-event-opened-back">Back to question</a>
+						}
+					</div>
+					<p class="mt-1 text-sm" data-krill="revision-event-opened-text">{ q.Text }</p>
+				</li>
+			}
+		</ul>
+	</div>
+}
+
+// openedQuestionStateBadge renders an opening's current open or resolved state.
+templ openedQuestionStateBadge(state string) {
+	if state == "open" {
+		@htmxui.Badge("Open", htmxui.BadgeSuccess, htmxui.BadgeSizeSM, false, templ.Attributes{
+			"data-krill": "revision-event-opened-state",
+		})
+	} else if state == "resolved" {
+		@htmxui.Badge("Resolved", htmxui.BadgeNeutral, htmxui.BadgeSizeSM, false, templ.Attributes{
+			"data-krill": "revision-event-opened-state",
+		})
+	} else if state == "reopened" {
+		@htmxui.Badge("Reopened later", htmxui.BadgeInfo, htmxui.BadgeSizeSM, true, templ.Attributes{
+			"data-krill": "revision-event-opened-state",
+		})
+	} else {
+		@htmxui.Badge("State unavailable", htmxui.BadgeWarning, htmxui.BadgeSizeSM, true, templ.Attributes{
+			"data-krill": "revision-event-opened-state",
+		})
+	}
 }
 
 // revisionEventNode is the spine node: an unlabelled badge in the round's colour via the same

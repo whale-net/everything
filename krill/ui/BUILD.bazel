@@ -31,6 +31,7 @@ go_library(
         "milestone_status_history_page.go",
         "credentials_page.go",
         "design_page.go",
+        "design_history.go",
         "design_write.go",
         "workspace_submission.go",
         "identity.go",
@@ -361,6 +362,7 @@ go_test(
     srcs = [
         "shared_spec_readers_test.go",
         "design_page_test.go",
+        "design_history_test.go",
         "design_sessions_list_test.go",
         "design_session_detail_shell_test.go",
         "design_session_timeline_test.go",

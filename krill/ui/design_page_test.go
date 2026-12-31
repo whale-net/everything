@@ -865,14 +865,28 @@ func TestDesignSessionDetail_OpenQuestionsMatchListOpenQuestionsWire(t *testing.
 
 	got := parseRenderedOpenQuestions(t, rec.Body.String())
 	require.Len(t, got, len(wire.OpenQuestions), "one entry per open question, no more, no fewer")
-	for i, w := range wire.OpenQuestions {
-		r := got[i]
+	byID := make(map[string]renderedOpenQuestion, len(got))
+	for _, r := range got {
+		byID[r.QuestionID] = r
+	}
+	for _, w := range wire.OpenQuestions {
+		r, ok := byID[w.QuestionID]
+		require.True(t, ok, "%s: every open question renders", w.QuestionID)
 		where := w.QuestionID
 		assert.Equal(t, w.QuestionID, r.QuestionID, "%s: question_id", where)
 		assert.Equal(t, w.Text, r.Text, "%s: text", where)
 		assert.Equal(t, wantBlockingTag(w.Blocking), r.Tag, "%s: blocking tag", where)
 		assert.Equal(t, w.QuestionID, r.ResolveValue,
 			"%s: the box's value is the question id the answer posts", where)
+	}
+	// From the blocking count a reader reaches blockers before the rest.
+	seenOther := false
+	for _, r := range got {
+		if r.Tag != "blocking" {
+			seenOther = true
+			continue
+		}
+		assert.False(t, seenOther, "blocking question %s must precede non-blocking questions", r.QuestionID)
 	}
 }
 
