@@ -313,7 +313,7 @@ func TestCheckBrowserFlashBoard_OwnershipAndNoOtherOwnerLeak(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, resp.GetKnown())
 	assert.Equal(t, pb.BrowserFlashBoardOwnership_BROWSER_FLASH_BOARD_OWNERSHIP_UNOWNED, resp.GetOwnership())
-	assert.Equal(t, "Fern", resp.GetDisplayName())
+	assert.Empty(t, resp.GetDisplayName(), "an unowned board's name must not leak")
 	assert.False(t, resp.GetHasCurrentOwnerAndValidCredential())
 
 	store.board = BrowserFlashBoardRow{
@@ -345,55 +345,103 @@ func TestCheckBrowserFlashBoard_OwnershipAndNoOtherOwnerLeak(t *testing.T) {
 	assert.Equal(t, codes.Internal, status.Code(err))
 }
 
-func TestGetBrowserFlashCheckIn_OnlyCallerOrUnownedBoard(t *testing.T) {
-	store, srv := newBrowserFlashTestServer(t)
-	ctx := claimsCtx("owner-sub")
-	callerID, otherID := int64(1), int64(2)
-	reportedAt := time.Unix(1_700_000_000, 0).UTC()
-	store.checkIn = BrowserFlashCheckInRow{BuildNumber: 42, ReportedAt: reportedAt}
-	store.checkInFound = true
+func TestGetBrowserFlashCheckIn_OnlyCurrentOwnerFromOwnershipStart(t *testing.T) {
+	const callerID, otherID, boardID = int64(1), int64(2), int64(10)
+	ownedSince := time.Unix(1_700_000_000, 0).UTC()
+	reportedAt := ownedSince.Add(time.Hour)
 
-	store.boardFound = false
-	resp, err := srv.GetBrowserFlashCheckIn(ctx, &pb.GetBrowserFlashCheckInRequest{DeviceId: "leaflab-001122334455"})
-	require.NoError(t, err)
-	assert.False(t, resp.GetReported())
-	assert.Zero(t, store.checkInCalls)
+	// newCase returns a server whose device resolves to the given board owner
+	// and history window; the check-in fake always has a report.
+	newCase := func(t *testing.T, owner *int64, historyFrom time.Time) (*browserFlashTestStore, *LeafLabAPIServer) {
+		t.Helper()
+		store, srv := newBrowserFlashTestServer(t)
+		store.board = BrowserFlashBoardRow{BoardID: boardID, OwnerUserID: owner, HasCurrentOwnerAndValidCredential: true}
+		store.boardFound = true
+		if owner != nil {
+			store.owners[boardID] = *owner
+		}
+		if !historyFrom.IsZero() {
+			store.historyFrom[boardID] = historyFrom
+		}
+		store.checkIn = BrowserFlashCheckInRow{BuildNumber: 42, ReportedAt: reportedAt}
+		store.checkInFound = true
+		return store, srv
+	}
+	checkIn := func(t *testing.T, srv *LeafLabAPIServer, since time.Time) *pb.GetBrowserFlashCheckInResponse {
+		t.Helper()
+		req := &pb.GetBrowserFlashCheckInRequest{DeviceId: "leaflab-001122334455"}
+		if !since.IsZero() {
+			req.Since = timestamppb.New(since)
+		}
+		resp, err := srv.GetBrowserFlashCheckIn(claimsCtx("owner-sub"), req)
+		require.NoError(t, err)
+		return resp
+	}
+	callerOwner, otherOwner := callerID, otherID
 
-	store.board = BrowserFlashBoardRow{BoardID: 9, OwnerUserID: &otherID}
-	store.boardFound = true
-	resp, err = srv.GetBrowserFlashCheckIn(ctx, &pb.GetBrowserFlashCheckInRequest{DeviceId: "leaflab-001122334455"})
-	require.NoError(t, err)
-	assert.False(t, resp.GetReported())
-	assert.Zero(t, store.checkInCalls, "another owner's board reports must not be read")
-
-	store.board = BrowserFlashBoardRow{BoardID: 10, OwnerUserID: &callerID}
-	since := time.Unix(1_699_999_000, 0).UTC()
-	resp, err = srv.GetBrowserFlashCheckIn(ctx, &pb.GetBrowserFlashCheckInRequest{
-		DeviceId: "leaflab-001122334455", Since: timestamppb.New(since),
+	t.Run("unknown device", func(t *testing.T) {
+		store, srv := newBrowserFlashTestServer(t)
+		store.boardFound = false
+		store.checkInFound = true
+		assert.False(t, checkIn(t, srv, time.Unix(0, 0)).GetReported())
+		assert.Zero(t, store.checkInCalls)
 	})
-	require.NoError(t, err)
-	assert.True(t, resp.GetReported())
-	assert.Equal(t, int64(42), resp.GetBuildNumber())
-	assert.True(t, reportedAt.Equal(resp.GetReportedAt().AsTime()))
-	assert.Equal(t, 1, store.checkInCalls)
-	assert.True(t, since.Equal(store.checkInSince))
 
-	store.board = BrowserFlashBoardRow{BoardID: 11}
-	resp, err = srv.GetBrowserFlashCheckIn(ctx, &pb.GetBrowserFlashCheckInRequest{DeviceId: "leaflab-001122334455"})
-	require.NoError(t, err)
-	assert.True(t, resp.GetReported())
+	t.Run("unowned board reports nothing and is not read", func(t *testing.T) {
+		store, srv := newCase(t, nil, time.Time{})
+		assert.False(t, checkIn(t, srv, time.Unix(0, 0)).GetReported())
+		assert.Zero(t, store.checkInCalls, "an unowned board's reports must not be read")
+	})
 
-	store.checkInFound = false
-	resp, err = srv.GetBrowserFlashCheckIn(ctx, &pb.GetBrowserFlashCheckInRequest{DeviceId: "leaflab-001122334455"})
-	require.NoError(t, err)
-	assert.False(t, resp.GetReported())
+	t.Run("another owner's board, including one handed over from the caller", func(t *testing.T) {
+		store, srv := newCase(t, &otherOwner, ownedSince)
+		assert.False(t, checkIn(t, srv, time.Unix(0, 0)).GetReported())
+		assert.Zero(t, store.checkInCalls, "another owner's board reports must not be read")
+	})
 
-	store.board = BrowserFlashBoardRow{BoardID: 10, OwnerUserID: &callerID}
-	store.checkInErr = errors.New("boom")
-	_, err = srv.GetBrowserFlashCheckIn(ctx, &pb.GetBrowserFlashCheckInRequest{DeviceId: "leaflab-001122334455"})
-	assert.Equal(t, codes.Internal, status.Code(err))
-	store.checkInErr = nil
+	t.Run("full-history owner reads from the requested time", func(t *testing.T) {
+		store, srv := newCase(t, &callerOwner, time.Time{})
+		since := time.Unix(1_699_999_000, 0).UTC()
+		resp := checkIn(t, srv, since)
+		assert.True(t, resp.GetReported())
+		assert.Equal(t, int64(42), resp.GetBuildNumber())
+		assert.True(t, reportedAt.Equal(resp.GetReportedAt().AsTime()))
+		assert.Equal(t, 1, store.checkInCalls)
+		assert.True(t, since.Equal(store.checkInSince))
+	})
 
-	_, err = srv.GetBrowserFlashCheckIn(ctx, &pb.GetBrowserFlashCheckInRequest{DeviceId: ""})
-	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	t.Run("owner's query is clamped to the start of the ownership", func(t *testing.T) {
+		store, srv := newCase(t, &callerOwner, ownedSince)
+		resp := checkIn(t, srv, ownedSince.Add(-time.Hour))
+		assert.True(t, resp.GetReported())
+		assert.Equal(t, 1, store.checkInCalls)
+		assert.True(t, ownedSince.Equal(store.checkInSince), "since must not reach before the ownership")
+	})
+
+	t.Run("a later since is passed through unchanged", func(t *testing.T) {
+		store, srv := newCase(t, &callerOwner, ownedSince)
+		since := ownedSince.Add(time.Minute)
+		checkIn(t, srv, since)
+		assert.True(t, since.Equal(store.checkInSince))
+	})
+
+	t.Run("no report after since", func(t *testing.T) {
+		store, srv := newCase(t, &callerOwner, time.Time{})
+		store.checkInFound = false
+		assert.False(t, checkIn(t, srv, time.Unix(0, 0)).GetReported())
+	})
+
+	t.Run("repository error is internal", func(t *testing.T) {
+		store, srv := newCase(t, &callerOwner, time.Time{})
+		store.checkInErr = errors.New("boom")
+		_, err := srv.GetBrowserFlashCheckIn(claimsCtx("owner-sub"),
+			&pb.GetBrowserFlashCheckInRequest{DeviceId: "leaflab-001122334455"})
+		assert.Equal(t, codes.Internal, status.Code(err))
+	})
+
+	t.Run("blank device id is invalid", func(t *testing.T) {
+		_, srv := newCase(t, &callerOwner, time.Time{})
+		_, err := srv.GetBrowserFlashCheckIn(claimsCtx("owner-sub"), &pb.GetBrowserFlashCheckInRequest{DeviceId: ""})
+		assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	})
 }

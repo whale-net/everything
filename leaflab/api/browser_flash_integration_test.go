@@ -452,7 +452,7 @@ func TestBrowserFlashRPCs_Integration(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, check.GetKnown())
 	assert.Equal(t, pb.BrowserFlashBoardOwnership_BROWSER_FLASH_BOARD_OWNERSHIP_UNOWNED, check.GetOwnership())
-	assert.Equal(t, "Unowned Fern", check.GetDisplayName())
+	assert.Empty(t, check.GetDisplayName(), "an unowned board name must not leak")
 	assert.False(t, check.GetHasCurrentOwnerAndValidCredential())
 
 	// Own board -> CALLER with its credential state.
@@ -496,7 +496,7 @@ func TestBrowserFlashRPCs_Integration(t *testing.T) {
 		&pb.CheckBrowserFlashBoardRequest{DeviceId: "leaflab-000000000024"})
 	require.NoError(t, err)
 	assert.Equal(t, pb.BrowserFlashBoardOwnership_BROWSER_FLASH_BOARD_OWNERSHIP_UNOWNED, check.GetOwnership())
-	assert.Equal(t, "Released Fern", check.GetDisplayName())
+	assert.Empty(t, check.GetDisplayName(), "a released board name must not leak")
 
 	// Own board's check-in after the flash reports the build and time.
 	_, err = f.pool.Exec(ctx, `INSERT INTO board_firmware_report (board_id, running_build, login_kind, reported_at)
@@ -509,6 +509,46 @@ func TestBrowserFlashRPCs_Integration(t *testing.T) {
 	assert.True(t, checkIn.GetReported())
 	assert.Equal(t, int64(1), checkIn.GetBuildNumber())
 	require.NotNil(t, checkIn.GetReportedAt())
+
+	// An unowned board's check-in is read by nobody.
+	unownedCheck := browserFlashSeedBoard(t, f.pool, "leaflab-000000000030", nil)
+	_, err = f.pool.Exec(ctx, `INSERT INTO board_firmware_report (board_id, running_build, login_kind, reported_at)
+		VALUES ($1, 2, 'own', NOW())`, unownedCheck)
+	require.NoError(t, err)
+	checkIn, err = f.srv.GetBrowserFlashCheckIn(ownerCtx, &pb.GetBrowserFlashCheckInRequest{
+		DeviceId: "leaflab-000000000030", Since: timestamppb.New(time.Unix(0, 0)),
+	})
+	require.NoError(t, err)
+	assert.False(t, checkIn.GetReported())
+
+	// A board handed to another owner shows the former owner no check-in.
+	handedOver := browserFlashSeedBoard(t, f.pool, "leaflab-000000000031", browserFlashStringPtr("Handed Fern"))
+	_, err = f.pool.Exec(ctx, `INSERT INTO board_owner_history (board_id, leaflab_user_id, valid_from, valid_to)
+		VALUES ($1, $2, NOW() - interval '3 hours', NOW() - interval '1 hour')`, handedOver, ownerID)
+	require.NoError(t, err)
+	browserFlashOpenOwner(t, f.pool, handedOver, otherID)
+	_, err = f.pool.Exec(ctx, `INSERT INTO board_firmware_report (board_id, running_build, login_kind, reported_at)
+		VALUES ($1, 3, 'own', NOW())`, handedOver)
+	require.NoError(t, err)
+	checkIn, err = f.srv.GetBrowserFlashCheckIn(ownerCtx, &pb.GetBrowserFlashCheckInRequest{
+		DeviceId: "leaflab-000000000031", Since: timestamppb.New(time.Unix(0, 0)),
+	})
+	require.NoError(t, err)
+	assert.False(t, checkIn.GetReported())
+
+	// A report from before the current ownership is not the owner's to see.
+	ownedFrom := browserFlashSeedBoard(t, f.pool, "leaflab-000000000032", browserFlashStringPtr("Recent Fern"))
+	_, err = f.pool.Exec(ctx, `INSERT INTO board_owner_history (board_id, leaflab_user_id, valid_from, full_history)
+		VALUES ($1, $2, NOW() - interval '1 hour', false)`, ownedFrom, ownerID)
+	require.NoError(t, err)
+	_, err = f.pool.Exec(ctx, `INSERT INTO board_firmware_report (board_id, running_build, login_kind, reported_at)
+		VALUES ($1, 4, 'own', NOW() - interval '2 hours')`, ownedFrom)
+	require.NoError(t, err)
+	checkIn, err = f.srv.GetBrowserFlashCheckIn(ownerCtx, &pb.GetBrowserFlashCheckInRequest{
+		DeviceId: "leaflab-000000000032", Since: timestamppb.New(time.Unix(0, 0)),
+	})
+	require.NoError(t, err)
+	assert.False(t, checkIn.GetReported(), "a report before the ownership began must not be returned")
 
 	// Signed-out calls are refused even with a real store.
 	_, err = f.srv.GetBrowserFlashRelease(context.Background(),
