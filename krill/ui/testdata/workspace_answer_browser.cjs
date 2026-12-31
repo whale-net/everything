@@ -102,7 +102,7 @@ async function main() {
       assert.equal((await read).method(), 'GET');
       if (js) await page.locator('#check-design-session.htmx-request .htmx-indicator').waitFor({ state: 'visible' });
       await page.getByText(/Session checked/).waitFor();
-      await page.getByText(draft, { exact: true }).waitFor({ state: 'attached' });
+      await page.locator('#open-questions').getByText(draft, { exact: true }).waitFor({ state: 'attached' });
       assert.equal(await page.locator(tick).count(), 0);
     }
     assert.equal(await page.locator('#design-session-round').count(), 1);
