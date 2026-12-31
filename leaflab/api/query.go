@@ -479,6 +479,46 @@ func ownedLocationPaths(regionIDsByIdx map[int][]int64, owned map[int64]VisibleR
 	return out
 }
 
+// matchingSensorIDsByStart selects sensors by their readings with one repository
+// call per distinct ownership start, so a board's readings before its start never
+// select a sensor. A full-history caller makes a single call over [from, to).
+func (s *LeafLabAPIServer) matchingSensorIDsByStart(ctx context.Context, sensorIDs, boardIDs []int64, sensorTypes []string, regions []regionInterval, visibleBoards map[int64]VisibleBoard, from, to time.Time) ([]int64, error) {
+	boardsByStart := make(map[int64][]int64)
+	starts := make(map[int64]time.Time)
+	for _, id := range boardIDs {
+		start := visibleBoards[id].Clamp(from)
+		key := start.UnixNano()
+		boardsByStart[key] = append(boardsByStart[key], id)
+		starts[key] = start
+	}
+	keys := make([]int64, 0, len(starts))
+	for key := range starts {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+
+	seen := make(map[int64]struct{})
+	var out []int64
+	for _, key := range keys {
+		start := starts[key]
+		if !start.Before(to) {
+			continue
+		}
+		ids, err := s.repo.QueryMatchingSensorIDs(ctx, sensorIDs, boardsByStart[key], sensorTypes, regions, start, to)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			if _, ok := seen[id]; !ok {
+				seen[id] = struct{}{}
+				out = append(out, id)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out, nil
+}
+
 // QueryReadings returns labelled reading series for one or more sensors over
 // [from, to), either raw or bucketed at a single shared width. Only the caller's
 // own boards, sensors and regions are read, and each sensor's readings start no
@@ -704,7 +744,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 
 	var selectedIDs []int64
 	if len(regionIDs) > 0 || len(sensorIDs) == 0 {
-		selectedIDs, err = s.repo.QueryMatchingSensorIDs(ctx, sensorIDs, boardFilter, sensorTypes, regions, from, to)
+		selectedIDs, err = s.matchingSensorIDsByStart(ctx, sensorIDs, boardFilter, sensorTypes, regions, visibleBoards, from, to)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "query matching sensors: %v", err)
 		}
