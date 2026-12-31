@@ -248,6 +248,79 @@ async function callFlash(name, ...args) {
 
 let activeDeviceID = "";
 let guardState = null;
+let checkInTimer = null;
+let checkInGeneration = 0;
+
+function stopCheckInPolling() {
+  checkInGeneration++;
+  if (checkInTimer !== null) {
+    clearTimeout(checkInTimer);
+    checkInTimer = null;
+  }
+}
+
+function renderReturnState(state) {
+  if (!state) {
+    return;
+  }
+  setText("browser-flash-return-message", state.message || "");
+  const steps = byId("browser-flash-return-steps");
+  if (steps) {
+    steps.textContent = "";
+    for (const step of state.next_steps || []) {
+      const li = document.createElement("li");
+      li.textContent = step;
+      steps.appendChild(li);
+    }
+  }
+  let variant = "info";
+  if (state.state === "connected") {
+    variant = "success";
+  } else if (state.state === "timeout") {
+    variant = "warning";
+  }
+  setAlertStyle("browser-flash-return-alert", variant);
+  show("browser-flash-return");
+}
+
+async function pollCheckIn(deviceID, flashedBuild, sinceSeconds, generation) {
+  if (generation !== checkInGeneration) {
+    return;
+  }
+  let state = null;
+  try {
+    const query =
+      `device_id=${encodeURIComponent(deviceID)}&since=${sinceSeconds}&flashed_build=${flashedBuild}`;
+    const response = await fetch(`/flash/checkin?${query}`, {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    if (response.ok) {
+      state = await response.json();
+    }
+  } catch (err) {
+    state = null;
+  }
+  if (generation !== checkInGeneration) {
+    return;
+  }
+  if (state) {
+    renderReturnState(state);
+    if (state.state === "connected" || state.state === "timeout") {
+      checkInTimer = null;
+      return;
+    }
+  }
+  checkInTimer = setTimeout(() => {
+    pollCheckIn(deviceID, flashedBuild, sinceSeconds, generation);
+  }, 5000);
+}
+
+function startCheckInPolling(deviceID, flashedBuild, sinceSeconds) {
+  stopCheckInPolling();
+  const generation = checkInGeneration;
+  pollCheckIn(deviceID, flashedBuild, sinceSeconds, generation);
+}
 
 function hideStickerPassword() {
   hide("browser-flash-sticker-password");
@@ -433,7 +506,9 @@ function renderWriteResult(state) {
 }
 
 async function handleWrite() {
+  stopCheckInPolling();
   hide("browser-flash-write-failure");
+  hide("browser-flash-return");
   hide("browser-flash-error");
   const mode = currentMode();
   let confirmed = true;
@@ -451,6 +526,9 @@ async function handleWrite() {
   try {
     const result = await callFlash("write", { mode, confirmed, ...provisioningPayload() });
     renderWriteResult(result);
+    if (result && result.state === "written" && result.device_id && result.build_number) {
+      startCheckInPolling(result.device_id, result.build_number, Math.floor(Date.now() / 1000));
+    }
   } catch (err) {
     renderError(err && err.message ? err.message : "The flash failed.");
   } finally {
@@ -459,7 +537,9 @@ async function handleWrite() {
 }
 
 async function handleRetry() {
+  stopCheckInPolling();
   hide("browser-flash-write-failure");
+  hide("browser-flash-return");
   hide("browser-flash-error");
   try {
     const guard = await callFlash("guard");
@@ -470,6 +550,8 @@ async function handleRetry() {
 }
 
 async function handleConnect() {
+  stopCheckInPolling();
+  hide("browser-flash-return");
   hide("browser-flash-port-error");
   hide("browser-flash-error");
   hide("browser-flash-release");

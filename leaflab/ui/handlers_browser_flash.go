@@ -183,7 +183,9 @@ func (app *App) handleBrowserFlashBoard(w http.ResponseWriter, r *http.Request) 
 }
 
 // handleBrowserFlashCheckIn proxies GetBrowserFlashCheckIn for a device id
-// (GET /flash/checkin?device_id=&since=).
+// (GET /flash/checkin?device_id=&since=&flashed_build=). After a verified
+// write, since is the write completion time; with flashed_build present the
+// response also says whether the board came back on that build or timed out.
 func (app *App) handleBrowserFlashCheckIn(w http.ResponseWriter, r *http.Request) {
 	setBrowserFlashHeaders(w)
 	q := r.URL.Query()
@@ -201,6 +203,19 @@ func (app *App) handleBrowserFlashCheckIn(w http.ResponseWriter, r *http.Request
 		}
 		since = &timestamppb.Timestamp{Seconds: seconds}
 	}
+	var flashedBuild *int64
+	if raw := strings.TrimSpace(q.Get("flashed_build")); raw != "" {
+		build, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || build <= 0 {
+			http.Error(w, "invalid flashed_build", http.StatusBadRequest)
+			return
+		}
+		if since == nil {
+			http.Error(w, "missing since", http.StatusBadRequest)
+			return
+		}
+		flashedBuild = &build
+	}
 	resp, err := app.api.GetBrowserFlashCheckIn(r.Context(), deviceID, since)
 	if err != nil {
 		app.writeBrowserFlashAPIError(w, r, err)
@@ -212,6 +227,16 @@ func (app *App) handleBrowserFlashCheckIn(w http.ResponseWriter, r *http.Request
 	}
 	if resp.GetReportedAt() != nil {
 		body["reported_at"] = resp.GetReportedAt().AsTime().UTC().Format("2006-01-02T15:04:05Z")
+	}
+	if flashedBuild != nil {
+		eval := browserflash.EvaluateBrowserFlashCheckIn(*flashedBuild, resp.GetBuildNumber(), resp.GetReported(), since.AsTime(), time.Now())
+		body["state"] = string(eval.State)
+		body["message"] = eval.Message
+		steps := eval.NextSteps
+		if steps == nil {
+			steps = []string{}
+		}
+		body["next_steps"] = steps
 	}
 	writeBrowserFlashJSON(w, body)
 }
