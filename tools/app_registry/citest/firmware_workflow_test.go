@@ -297,6 +297,107 @@ func TestReleaseToolsRetentionCoversSignedArtifact(t *testing.T) {
 	}
 }
 
+// releaseFirmwareJobRunScript returns the concatenated run scripts of a job's steps.
+func releaseFirmwareJobRunScript(t *testing.T, job string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(githubDir(t), "workflows", "release-firmware.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Run string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &w); err != nil {
+		t.Fatalf("parse release-firmware.yml: %v", err)
+	}
+	j, ok := w.Jobs[job]
+	if !ok {
+		t.Fatalf("no %s job", job)
+	}
+	var b strings.Builder
+	for _, s := range j.Steps {
+		b.WriteString(s.Run)
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+func TestReleaseFirmwarePublishPassesFlashSetForSensorboard(t *testing.T) {
+	script := releaseFirmwareJobRunScript(t, "publish")
+	if !strings.Contains(script, "leaflab/sensorboard") {
+		t.Error("publish job does not scope flash-set recording to leaflab/sensorboard")
+	}
+	if !strings.Contains(script, `--flash-set "$FLASH_SET_DIR"`) {
+		t.Error("publish job does not pass the flash-set directory to firmware record")
+	}
+	if !strings.Contains(script, `FLASH_SET_DIR="$PWD/signed/flash_set"`) {
+		t.Error("publish job does not use the signed artifact's flash_set directory")
+	}
+}
+
+func TestReleaseFirmwarePublishRefusesMissingOrIncompleteFlashSet(t *testing.T) {
+	script := releaseFirmwareJobRunScript(t, "publish")
+	for _, want := range []string{
+		`flash_set.json`,
+		`bootloader partitions otadata app`,
+		`refusing to record $APP without its USB flash set`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("publish job does not reject a missing or incomplete flash set (%q)", want)
+		}
+	}
+	checkIdx := strings.Index(script, "flash_set.json")
+	uploadIdx := strings.Index(script, "blob upload")
+	recordIdx := strings.Index(script, "firmware record")
+	if checkIdx < 0 || uploadIdx < 0 || recordIdx < 0 {
+		t.Fatalf("expected flash-set check, blob upload and firmware record in publish script (found %d/%d/%d)", checkIdx, uploadIdx, recordIdx)
+	}
+	if checkIdx > uploadIdx {
+		t.Error("publish job must validate the flash set before uploading anything to CAS")
+	}
+	if checkIdx > recordIdx {
+		t.Error("publish job must validate the flash set before recording firmware")
+	}
+}
+
+func TestReleaseFirmwarePublishRequiresCLIFlashSetSupport(t *testing.T) {
+	script := releaseFirmwareJobRunScript(t, "publish")
+	if !strings.Contains(script, `firmware record --help`) {
+		t.Error("publish job does not probe the app-registry CLI for --flash-set support")
+	}
+	if !strings.Contains(script, `grep -F -- '--flash-set'`) {
+		t.Error("publish job does not check the CLI for --flash-set")
+	}
+	if !strings.Contains(script, "RELEASE_TOOLS_FORCE_SOURCE") {
+		t.Error("CLI-without---flash-set failure message does not explain how to get a current CLI")
+	}
+}
+
+func TestReleaseFirmwareSignCarriesCompleteFlashSet(t *testing.T) {
+	script := releaseFirmwareJobRunScript(t, "sign")
+	if !strings.Contains(script, "cp unsigned/image.bin signed/flash_set/app.bin") {
+		t.Error("sign job does not carry the unsigned app image into signed/flash_set/app.bin")
+	}
+}
+
+func TestReleaseFirmwareFlashSetRecordFailureNeverReSigns(t *testing.T) {
+	sign := releaseFirmwareJobRunScript(t, "sign")
+	publish := releaseFirmwareJobRunScript(t, "publish")
+	if strings.Contains(sign, "firmware record") {
+		t.Error("sign job must not record firmware")
+	}
+	if strings.Contains(publish, "SIGN_COMMAND") || strings.Contains(publish, "ci_sign.py") {
+		t.Error("publish job must not sign; a record failure is retried from the signed artifact")
+	}
+	if !strings.Contains(publish, "firmware record") {
+		t.Error("publish job does not record firmware")
+	}
+}
+
 func TestReleaseFirmwarePublishPassesTrustAnchorMarkerToRecord(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(githubDir(t), "workflows", "release-firmware.yml"))
 	if err != nil {

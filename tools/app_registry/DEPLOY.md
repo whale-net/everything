@@ -793,6 +793,20 @@ and `SIGNING_KEY` to `tools/firmware/ci_sign.py`, which refuses non-prod, signs,
 and takes `trust_anchor_marker` from the sidecar next to the image. Prod images
 only install on boards already carrying the prod public keys (USB or dev-OTA).
 
+**USB flash set on release.** For `leaflab/sensorboard` the sign job carries
+`unsigned/flash_set` into `signed/flash_set` and copies the unsigned app image
+to `signed/flash_set/app.bin` (the manifest's `app` digest is of the unsigned
+payload, not the signed envelope). The publish job validates the complete set
+(manifest plus `bootloader.bin`, `partitions.bin`, `otadata.bin`, `app.bin`)
+before uploading anything, then passes `--flash-set` to `firmware record`. A
+missing or incomplete set fails publish without recording the build. The
+publish job also probes the `release-tools` app-registry CLI for
+`firmware record --flash-set` and fails with a message naming
+`RELEASE_TOOLS_FORCE_SOURCE` when the published binary predates the flag;
+release and promote a current `tools-app-registry` (or build tools from source)
+and re-run the failed publish job. App Registry must be deployed with the
+flash-set API before the first release that carries a set.
+
 **Signed artifact retention and re-runs.** The sign job uploads
 `signed-firmware-<domain>-<app>-<build_number>` (per app, so two firmware apps sharing a build number do not collide) with `retention-days: 14`. The publish job only
 downloads it, so after a publish failure, "Re-run failed jobs" on that run in
