@@ -142,7 +142,7 @@ func TestCredentialConfig_AddRewireAndReadBack(t *testing.T) {
 	_, err = credentialConfigCall(t, store, stranger, "GetSensorChange", func(ctx context.Context) (*pb.GetSensorChangeResponse, error) {
 		return b.srv.GetSensorChange(ctx, &pb.GetSensorChangeRequest{ChangeId: added.ChangeId})
 	})
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.Equal(t, codes.NotFound, status.Code(err))
 }
 
 func TestCredentialConfig_EnrolmentCodeStatus(t *testing.T) {

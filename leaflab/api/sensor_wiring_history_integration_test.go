@@ -131,6 +131,7 @@ func TestPushIdentifiedSensors_Refusals(t *testing.T) {
 
 func TestGetSensorWiringHistory(t *testing.T) {
 	b := newSubmitBoard(t)
+	b.refusalExec(`UPDATE board_owner_history SET full_history = TRUE WHERE board_id = $1 AND valid_to IS NULL`, b.boardID)
 	id := b.chipSensor("air", "temperature", "SHT3x", 0x44)
 	b.refusalExec(`INSERT INTO sensor_hw_history (sensor_id, mux_path, valid_from, valid_to)
 		VALUES ($1, '[]', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z')`, id)

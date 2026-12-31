@@ -29,6 +29,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/libs/go/grpcauth"
 )
 
 // newHistoryTestRepo starts a real, throwaway Postgres with the real
@@ -238,6 +239,7 @@ func TestGetSensorReadingHistory_Server_RangeExactly30Days_Allowed(t *testing.T)
 	ctx := context.Background()
 	srv, pool := newHistoryTestServer(t)
 	sensorID := insertSensor(t, ctx, pool)
+	ctx = historyOwnerCtx(t, ctx, pool, sensorID)
 
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := from.Add(30 * 24 * time.Hour)
@@ -254,6 +256,7 @@ func TestGetSensorReadingHistory_Server_RangeExactly30Days_Allowed(t *testing.T)
 func TestGetSensorReadingHistory_Server_UnknownSensor_NotFound(t *testing.T) {
 	ctx := context.Background()
 	srv, _ := newHistoryTestServer(t)
+	ctx = grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Subject: "history-nobody"})
 
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := from.Add(time.Hour)
@@ -273,6 +276,7 @@ func TestGetSensorReadingHistory_Server_EmptyRange_OKNotError(t *testing.T) {
 	ctx := context.Background()
 	srv, pool := newHistoryTestServer(t)
 	sensorID := insertSensor(t, ctx, pool)
+	ctx = historyOwnerCtx(t, ctx, pool, sensorID)
 	// No readings inserted -- the range is valid but empty.
 
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -295,6 +299,7 @@ func TestGetSensorReadingHistory_Server_OnlyInvalidReadings_OKZeroPointsNonZeroI
 	ctx := context.Background()
 	srv, pool := newHistoryTestServer(t)
 	sensorID := insertSensor(t, ctx, pool)
+	ctx = historyOwnerCtx(t, ctx, pool, sensorID)
 
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	insertReadings(t, ctx, pool, sensorID, 5, start, false)
@@ -318,6 +323,7 @@ func TestGetSensorReadingHistory_UnchangedContract(t *testing.T) {
 	ctx := context.Background()
 	srv, pool := newHistoryTestServer(t)
 	sensorID := insertSensor(t, ctx, pool)
+	ctx = historyOwnerCtx(t, ctx, pool, sensorID)
 
 	const totalValid = historyPointCap + 10
 	const totalInvalid = 7
@@ -363,4 +369,18 @@ func TestGetSensorReadingHistory_UnchangedContract(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 	assert.Contains(t, err.Error(), "30")
+}
+
+// historyOwnerCtx makes the sensor's board owned by a new user with the full
+// history flag set, and returns a signed-in context for that user.
+func historyOwnerCtx(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sensorID int64) context.Context {
+	t.Helper()
+	var boardID, userID int64
+	require.NoError(t, pool.QueryRow(ctx, `SELECT board_id FROM sensor WHERE sensor_id = $1`, sensorID).Scan(&boardID))
+	require.NoError(t, pool.QueryRow(ctx,
+		`INSERT INTO leaflab_user (oidc_sub) VALUES ('history-owner') RETURNING leaflab_user_id`).Scan(&userID))
+	_, err := pool.Exec(ctx,
+		`INSERT INTO board_owner_history (board_id, leaflab_user_id, full_history) VALUES ($1, $2, TRUE)`, boardID, userID)
+	require.NoError(t, err)
+	return grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Subject: "history-owner"})
 }
