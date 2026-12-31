@@ -143,10 +143,11 @@ type BoardRow struct {
 	DeviceID string
 }
 
-// ListBoardsWithState returns every board (FR4 — no owner filtering of which
-// boards appear) along with the most recent recorded_at across all of its
-// sensors' readings, plus M2's read-side ownership fields (#1765: BoardName,
-// Owner). LastReadingAt is nil when the board has no readings at all —
+// ListBoardsWithState returns every board, unfiltered by owner, along with the
+// most recent recorded_at across all of its sensors' readings, plus M2's
+// read-side ownership fields (#1765: BoardName, Owner). The caller
+// (server.go's ListBoardsWithState) limits this to the caller's own boards.
+// LastReadingAt is nil when the board has no readings at all —
 // including boards with zero sensors.
 //
 // Reads the reporting-state half from v_board_last_reading rather than

@@ -26,6 +26,7 @@ func readbackRepo() *fakeRepository {
 	repo := newFakeRepository()
 	repo.users["owner"], repo.users["other"] = 1, 2
 	repo.owners[100], repo.owners[200] = 1, 2
+	repo.devices["mine"], repo.devices["theirs"] = 100, 200
 	now, old := time.Now(), time.Now().Add(-time.Hour)
 	repo.boardIdentity[100] = BoardIdentity{LastSeenAt: &now, Owner: &OwnerRow{LeafLabUserID: 1}}
 	repo.boardIdentity[200] = BoardIdentity{LastSeenAt: &old, Owner: &OwnerRow{LeafLabUserID: 2}}
@@ -59,23 +60,21 @@ func TestReadback_CredentialSeesOnlyItsOwnersBoards(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = srv.GetBoardDetail(ctx, &pb.GetBoardDetailRequest{BoardId: 200})
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.Equal(t, codes.NotFound, status.Code(err))
 	_, err = srv.ListSensorChanges(ctx, &pb.ListSensorChangesRequest{BoardId: 200})
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 }
 
-func TestReadback_SignedInUserSeesEveryBoard(t *testing.T) {
+func TestReadback_SignedInUserSeesOnlyOwnBoards(t *testing.T) {
 	srv := newOwnershipTestServer(readbackRepo(), &fakePublisher{})
 
 	withState, err := srv.ListBoardsWithState(claimsCtx("owner"), &pb.ListBoardsWithStateRequest{})
 	require.NoError(t, err)
-	require.Len(t, withState.Boards, 3)
-	assert.False(t, withState.Boards[1].Online)
-	assert.False(t, withState.Boards[2].Online)
+	require.Len(t, withState.Boards, 1)
+	assert.Equal(t, "mine", withState.Boards[0].DeviceId)
 
-	detail, err := srv.GetBoardDetail(claimsCtx("owner"), &pb.GetBoardDetailRequest{BoardId: 200})
-	require.NoError(t, err)
-	assert.False(t, detail.Online)
+	_, err = srv.GetBoardDetail(claimsCtx("owner"), &pb.GetBoardDetailRequest{BoardId: 200})
+	assert.Equal(t, codes.NotFound, status.Code(err))
 }
 
 func TestGetEnrolmentCodeStatus(t *testing.T) {

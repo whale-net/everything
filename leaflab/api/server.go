@@ -508,30 +508,32 @@ func (s *LeafLabAPIServer) ListBoards(ctx context.Context, _ *pb.ListBoardsReque
 	return &pb.ListBoardsResponse{Boards: boards}, nil
 }
 
-// listBoardsForCaller is every board, or only the owner's for a credential.
+// listBoardsForCaller returns the boards the caller currently owns, by
+// ascending board_id. Every caller gets the same answer, admins included.
 func (s *LeafLabAPIServer) listBoardsForCaller(ctx context.Context) ([]BoardRow, error) {
-	if !isCredentialCall(ctx) {
-		rows, err := s.repo.ListBoards(ctx)
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "list boards: %v", err)
-		}
-		return rows, nil
-	}
-	ownerID, err := s.callerUserIDForRead(ctx)
+	callerUserID, err := s.callerUserIDForRead(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.repo.ListBoardsWithState(ctx)
+	visible, err := s.repo.ListVisibleBoards(ctx, callerUserID)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list boards: %v", err)
+		return nil, status.Errorf(codes.Internal, "list visible boards: %v", err)
 	}
-	var owned []BoardRow
-	for _, r := range rows {
-		if r.Owner != nil && r.Owner.LeafLabUserID == ownerID {
-			owned = append(owned, BoardRow{BoardID: r.BoardID, DeviceID: r.DeviceID})
-		}
+	rows := make([]BoardRow, 0, len(visible))
+	for _, v := range visible {
+		rows = append(rows, BoardRow{BoardID: v.BoardID, DeviceID: v.DeviceID})
 	}
-	return owned, nil
+	sort.Slice(rows, func(i, j int) bool { return rows[i].BoardID < rows[j].BoardID })
+	return rows, nil
+}
+
+// historyWindowTime returns t, or nil when t falls before the caller's history
+// window on the board. A nil t stays nil.
+func historyWindowTime(v VisibleBoard, t *time.Time) *time.Time {
+	if t == nil || !v.Sees(*t) {
+		return nil
+	}
+	return t
 }
 
 // requireOwnBoardForCredential limits a credential's reads to boards its owner
@@ -560,42 +562,57 @@ func boardOnline(lastHeard *time.Time, now time.Time) bool {
 	return lastHeard != nil && now.Sub(*lastHeard) <= reportingThreshold
 }
 
-// ListBoardsWithState returns every board (FR4 — no owner filtering of which
-// boards appear, except that a credential sees only its owner's) with a reporting state derived purely from sensor_reading
-// recency (FR5), plus M2's read-side ownership fields (board_name,
-// owned_by_caller, owner).
+// ListBoardsWithState returns the caller's own boards with a reporting state
+// derived from sensor_reading recency (FR5), plus board_name, owned_by_caller
+// and owner. Boards the caller does not own are omitted for every caller,
+// admins included. A reading or last-heard time before the caller's history
+// window does not count, and a recorded region the caller does not own is blank.
 func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, _ *pb.ListBoardsWithStateRequest) (*pb.ListBoardsWithStateResponse, error) {
 	callerUserID, err := s.callerUserIDForRead(ctx)
 	if err != nil {
 		return nil, err
 	}
 
+	visible, err := s.repo.ListVisibleBoards(ctx, callerUserID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list visible boards: %v", err)
+	}
+	regions, err := s.repo.ListVisibleRegions(ctx, callerUserID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list visible regions: %v", err)
+	}
 	rows, err := s.repo.ListBoardsWithState(ctx)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list boards with state: %v", err)
 	}
 
 	now := time.Now()
-	boards := make([]*pb.BoardWithState, 0, len(rows))
-	scoped := isCredentialCall(ctx)
+	boards := make([]*pb.BoardWithState, 0, len(visible))
 	for _, r := range rows {
-		if scoped && (r.Owner == nil || r.Owner.LeafLabUserID != callerUserID) {
+		v, ok := visible[r.BoardID]
+		if !ok {
 			continue
 		}
+		lastReadingAt := historyWindowTime(v, r.LastReadingAt)
+		lastHeardAt := historyWindowTime(v, r.LastHeardAt)
 		bw := &pb.BoardWithState{
 			BoardId:        r.BoardID,
 			DeviceId:       r.DeviceID,
-			ReportingState: reportingState(r.LastReadingAt, now),
+			ReportingState: reportingState(lastReadingAt, now),
 			BoardName:      boardNameOrEmpty(r.BoardName),
 			Owner:          ownerToProto(r.Owner),
 			OwnedByCaller:  r.Owner != nil && r.Owner.LeafLabUserID == callerUserID,
-			Online:         boardOnline(r.LastHeardAt, now),
+			Online:         boardOnline(lastHeardAt, now),
 		}
-		if r.LastReadingAt != nil {
-			bw.LastReadingAt = timestamppb.New(*r.LastReadingAt)
+		if lastReadingAt != nil {
+			bw.LastReadingAt = timestamppb.New(*lastReadingAt)
 		}
-		bw.RecordedRegionId = r.RecordedRegionID
-		bw.RecordedRegionName = r.RecordedRegionName
+		if r.RecordedRegionID != nil {
+			if _, owned := regions[*r.RecordedRegionID]; owned {
+				bw.RecordedRegionId = r.RecordedRegionID
+				bw.RecordedRegionName = r.RecordedRegionName
+			}
+		}
 		boards = append(boards, bw)
 	}
 
@@ -617,15 +634,22 @@ func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, _ *pb.ListBo
 	return &pb.ListBoardsWithStateResponse{Boards: boards, CallerIsAdmin: callerIsAdmin}, nil
 }
 
-// GetBoardDetail returns a board's identity plus every sensor recorded for
-// it, each with its own reporting state and (when present) most recent
-// reading (FR6, FR7). Unknown board_id returns codes.NotFound.
+// GetBoardDetail returns a board's identity plus every visible sensor recorded
+// for it, each with its own reporting state and (when present) most recent
+// reading (FR6, FR7). A board the caller does not own gets the same NotFound
+// as an unknown board_id. Sensors retired before the caller's ownership are
+// omitted, and readings or regions outside the caller's view are withheld.
 //
 // Non-blocking by design: a stale or never-reported sensor is a normal row
 // in the response, not an error, and a board with zero sensors returns an
 // OK response with an empty sensor list.
 func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardDetailRequest) (*pb.GetBoardDetailResponse, error) {
 	callerUserID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	visible, err := s.visibleBoard(ctx, req.BoardId)
 	if err != nil {
 		return nil, err
 	}
@@ -638,13 +662,18 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 		return nil, status.Errorf(codes.Internal, "get board identity: %v", err)
 	}
 
-	if err := s.requireOwnBoardForCredential(ctx, req.BoardId); err != nil {
-		return nil, err
-	}
-
 	rows, err := s.repo.ListSensorDetailsForBoard(ctx, req.BoardId)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list sensor details: %v", err)
+	}
+
+	hidden, err := s.repo.HiddenSensorIDs(ctx, callerUserID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list hidden sensors: %v", err)
+	}
+	regions, err := s.repo.ListVisibleRegions(ctx, callerUserID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list visible regions: %v", err)
 	}
 
 	disabled, err := s.disabledSensorIDs(ctx, req.BoardId, identity.DeviceID)
@@ -654,34 +683,51 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 
 	now := time.Now()
 	sensors := make([]*pb.SensorDetail, 0, len(rows))
-	lastHeard := identity.LastSeenAt
+	lastHeard := historyWindowTime(visible, identity.LastSeenAt)
 	for _, r := range rows {
-		if r.LatestRecordedAt != nil && (lastHeard == nil || r.LatestRecordedAt.After(*lastHeard)) {
-			lastHeard = r.LatestRecordedAt
+		if hidden[r.SensorID] {
+			continue
+		}
+		latestAt := historyWindowTime(visible, r.LatestRecordedAt)
+		if latestAt != nil && (lastHeard == nil || latestAt.After(*lastHeard)) {
+			lastHeard = latestAt
 		}
 		sd := &pb.SensorDetail{
 			SensorId:       r.SensorID,
 			SensorName:     r.SensorName,
 			Unit:           r.Unit,
 			SensorTypeName: r.SensorTypeName,
-			ReportingState: reportingState(r.LatestRecordedAt, now),
+			ReportingState: reportingState(latestAt, now),
 			State:          SensorStateOf(r.Retired, r.MissingFromReport),
-			LastHeard:      lastHeardProto(r.LatestRecordedAt),
+			LastHeard:      lastHeardProto(latestAt),
 			Disabled:       disabled[r.SensorID],
 		}
-		if r.LatestRecordedAt != nil {
+		if latestAt != nil {
 			sd.LatestReading = &pb.LatestReading{
 				Value:      *r.LatestValue,
-				RecordedAt: timestamppb.New(*r.LatestRecordedAt),
+				RecordedAt: timestamppb.New(*latestAt),
 				Valid:      *r.LatestValid,
 			}
 		}
-		sd.RegionId = r.RegionID
-		sd.RegionName = r.RegionName
+		if r.RegionID != nil {
+			if _, owned := regions[*r.RegionID]; owned {
+				sd.RegionId = r.RegionID
+				sd.RegionName = r.RegionName
+			}
+		}
 		sd.ChipType = configcompose.ChipTypeFromName(r.ChipName)
 		sd.I2CAddress = r.I2CAddress
 		sd.MuxPath = r.MuxPath
 		sensors = append(sensors, sd)
+	}
+
+	var recordedRegionID *int64
+	recordedRegionName := ""
+	if identity.RecordedRegionID != nil {
+		if _, owned := regions[*identity.RecordedRegionID]; owned {
+			recordedRegionID = identity.RecordedRegionID
+			recordedRegionName = identity.RecordedRegionName
+		}
 	}
 
 	s.logger.Info("board detail listed", "board_id", req.BoardId, "sensor_count", len(sensors))
@@ -692,8 +738,8 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 		BoardName:          boardNameOrEmpty(identity.BoardName),
 		Owner:              ownerToProto(identity.Owner),
 		OwnedByCaller:      identity.Owner != nil && identity.Owner.LeafLabUserID == callerUserID,
-		RecordedRegionId:   identity.RecordedRegionID,
-		RecordedRegionName: identity.RecordedRegionName,
+		RecordedRegionId:   recordedRegionID,
+		RecordedRegionName: recordedRegionName,
 		Online:             boardOnline(lastHeard, now),
 	}, nil
 }

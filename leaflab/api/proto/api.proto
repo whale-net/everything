@@ -19,16 +19,18 @@ service LeafLabAPI {
   // Get the latest config that was accepted by a board.
   rpc GetDeviceConfig(GetDeviceConfigRequest) returns (GetDeviceConfigResponse);
 
-  // List all known boards (boards that have sent at least one manifest).
+  // List the boards the caller owns. Boards the caller does not own are never
+  // returned, admins included.
   rpc ListBoards(ListBoardsRequest) returns (ListBoardsResponse);
 
-  // List all known boards along with each board's reporting state and most
-  // recent reading timestamp. M1 read-side dashboard entry point; unlike
-  // ListBoards this has no filtering or paging (FR4, FR5).
+  // List the caller's own boards along with each board's reporting state and
+  // most recent reading timestamp. M1 read-side dashboard entry point; unlike
+  // ListBoards this has no paging (FR4, FR5).
   rpc ListBoardsWithState(ListBoardsWithStateRequest) returns (ListBoardsWithStateResponse);
 
   // Get a single board's identity plus per-sensor detail: name, unit, type,
   // reporting state, and (when present) the most recent reading (FR6, FR7).
+  // A board the caller does not own is NOT_FOUND, as for an unknown board.
   rpc GetBoardDetail(GetBoardDetailRequest) returns (GetBoardDetailResponse);
 
   // Get raw, unaggregated sensor readings within an absolute time range,
