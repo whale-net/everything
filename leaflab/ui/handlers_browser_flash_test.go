@@ -210,6 +210,17 @@ func TestBrowserFlashAdapter_SendsProvisioningOnlyToWasmWrite(t *testing.T) {
 	}
 }
 
+// The adapter has no JS test runner, so pin the two serial calls esptool-js
+// gets wrong silently: the image type and the restart after writing.
+func TestBrowserFlashAdapter_WritesBinaryStringsAndRestartsBoard(t *testing.T) {
+	js := string(browserFlashAdapterJS)
+	for _, want := range []string{"data: loader.ui8ToBstr(bytes)", "await SerialFlasher.release()", "setRTS(true)"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("adapter missing %q", want)
+		}
+	}
+}
+
 func TestBrowserFlashPage_ShowsSupportGuidanceAndPortRemedies(t *testing.T) {
 	body := getBrowserFlashPage(t, browserFlashTestApp(&browserFlashFake{})).Body.String()
 	if !strings.Contains(body, browserflash.SupportedBrowserGuidance) {

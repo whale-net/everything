@@ -56,6 +56,8 @@ The page's Go flow (`leaflab/browserflash`, compiled to wasm) talks to the board
 
 **Leftover settings.** A settings partition holding no LeafLab data (factory or other firmware) is replaced with fresh settings; LeafLab settings are kept.
 
+**After the write.** A verified write restarts the board and releases the port; a failed one shows the underlying serial error.
+
 **Release requirement.** Browser flashing needs a release published with a complete USB flash set (bootloader, partitions, otadata and app, each with its digest) and promoted in that environment. A release recorded without the complete set stays over-the-air only. With no such release, or with an incompatible chip type or flash size, nothing is written and the page explains why.
 
 **Secrets stay local.** The Wi-Fi password, sticker password and device credential stay between the browser and the board: the page sends them to no LeafLab request and LeafLab neither stores nor logs them. An enrolment code is stored only as a hash and never logged. `browser_flash_secrets_test.go` runs the whole flow (new-board, routine and re-enrol) against the real handlers with a fake serial flasher and in-process API, capturing every page request and server log.

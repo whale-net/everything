@@ -101,6 +101,8 @@ type WriteResult struct {
 	BoardMayNotRun           bool
 	FailedSegment            string
 	Message                  string
+	// Detail is the underlying serial error of a failed write.
+	Detail string
 }
 
 func readBoardPartition(ctx context.Context, flasher SerialFlasher, offset, size uint32, name string) ([]byte, error) {
@@ -462,6 +464,7 @@ func RunGuardedFlash(ctx context.Context, flasher SerialFlasher, guard WriteGuar
 		result.BoardMayNotRun = true
 		result.FailedSegment = failedSegmentName(err)
 		result.Message = FailureMessage
+		result.Detail = err.Error()
 		if identityWritten && newStickerPassword != "" {
 			result.StickerPassword = newStickerPassword
 			result.StickerPasswordAvailable = true
