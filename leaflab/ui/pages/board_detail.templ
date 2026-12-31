@@ -264,10 +264,7 @@ templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorD
 				<p class="text-sm text-base-content/70">{ sensor.GetRegionName() }</p>
 			}
 			<div class="flex flex-wrap gap-1">
-				@htmxui.Badge(boardStateLabel(sensor.GetReportingState()), boardStateVariant(sensor.GetReportingState()), htmxui.BadgeSizeSM, true, nil)
-				if !sensorActive(sensor) {
-					@htmxui.Badge(sensorStateLabel(sensor.GetState()), sensorStateVariant(sensor.GetState()), htmxui.BadgeSizeSM, true, nil)
-				}
+				@sensorStatusBadges(sensor)
 				if sensor.GetDisabled() {
 					@htmxui.Badge("Disabled", htmxui.BadgeWarning, htmxui.BadgeSizeSM, true, nil)
 				}
@@ -304,6 +301,17 @@ templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorD
 			</details>
 		}
 	</li>
+}
+
+// sensorStatusBadges shows a sensor's reporting state and marks an inactive or
+// retired one. Such a sensor is never "Reporting", however recent its reading.
+templ sensorStatusBadges(s *leaflabapipb.SensorDetail) {
+	if sensorActive(s) || s.GetReportingState() != leaflabapipb.ReportingState_REPORTING_STATE_REPORTING {
+		@htmxui.Badge(boardStateLabel(s.GetReportingState()), boardStateVariant(s.GetReportingState()), htmxui.BadgeSizeSM, true, nil)
+	}
+	if !sensorActive(s) {
+		@htmxui.Badge(sensorStateLabel(s.GetState()), sensorStateVariant(s.GetState()), htmxui.BadgeSizeSM, true, nil)
+	}
 }
 
 // overviewSensors is the sensors the overview lists and how many it hides.
