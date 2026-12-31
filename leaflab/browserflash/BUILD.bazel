@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "browserflash",
+    srcs = [
+        "device.go",
+        "doc.go",
+        "identity.go",
+        "nvs.go",
+        "plan.go",
+    ],
+    importpath = "github.com/whale-net/everything/leaflab/browserflash",
+    visibility = ["//leaflab:__subpackages__"],
+)
+
+go_test(
+    name = "browserflash_test",
+    size = "small",
+    srcs = ["browserflash_test.go"],
+    embedsrcs = glob(["testdata/*.bin"]),
+    embed = [":browserflash"],
+)
