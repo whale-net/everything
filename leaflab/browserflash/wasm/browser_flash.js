@@ -241,15 +241,202 @@ function renderState(state) {
   renderError("The flash tool returned an unexpected state.");
 }
 
-async function callFlash(name) {
-  const raw = await window.leafLabBrowserFlash[name]();
+async function callFlash(name, ...args) {
+  const raw = await window.leafLabBrowserFlash[name](...args);
   return JSON.parse(raw);
+}
+
+let activeDeviceID = "";
+let guardState = null;
+
+function hideStickerPassword() {
+  hide("browser-flash-sticker-password");
+  setText("browser-flash-sticker-password-value", "");
+}
+
+function showStickerPassword(state) {
+  if (state && state.sticker_password_available && state.sticker_password) {
+    setText("browser-flash-sticker-password-value", state.sticker_password);
+    show("browser-flash-sticker-password");
+  }
+}
+
+function currentMode() {
+  const checked = document.querySelector('input[name="browser-flash-mode"]:checked');
+  return checked ? checked.value : "";
+}
+
+function updateWriteButton() {
+  const mode = currentMode();
+  let confirmed = true;
+  if (mode === "routine") {
+    const box = byId("browser-flash-routine-confirm");
+    confirmed = !!(box && box.checked);
+  } else if (mode === "reenrol") {
+    const box = byId("browser-flash-reenrol-confirm");
+    confirmed = !!(box && box.checked);
+  }
+  const button = byId("browser-flash-write");
+  if (button) {
+    button.disabled = !confirmed;
+  }
+}
+
+function updateModeUI() {
+  const mode = currentMode();
+  const routinePanel = byId("browser-flash-routine-confirmation");
+  const reenrolPanel = byId("browser-flash-reenrol-confirmation");
+  if (routinePanel) {
+    routinePanel.hidden = mode !== "routine";
+  }
+  if (reenrolPanel) {
+    reenrolPanel.hidden = mode !== "reenrol";
+  }
+  updateWriteButton();
+}
+
+function setMode(mode) {
+  for (const input of document.querySelectorAll('input[name="browser-flash-mode"]')) {
+    input.checked = input.value === mode;
+  }
+  updateModeUI();
+}
+
+function renderGuardState(state) {
+  showStickerPassword(state);
+  if (!state) {
+    renderError("The flash tool returned no guard result.");
+    return;
+  }
+  if (state.state === "guard_refused") {
+    guardState = state;
+    hide("browser-flash-mode-panel");
+    hide("browser-flash-error");
+    setText("browser-flash-guard-refusal-message", state.message || "");
+    show("browser-flash-guard-refused");
+    return;
+  }
+  if (state.state === "error") {
+    renderError(state.message || "Something went wrong.");
+    return;
+  }
+  if (state.state !== "guard_allowed") {
+    renderError("The flash tool returned an unexpected state.");
+    return;
+  }
+  guardState = state;
+  hide("browser-flash-guard-refused");
+  hide("browser-flash-write-failure");
+  hide("browser-flash-error");
+  show("browser-flash-mode-panel");
+
+  const boardName = state.display_name || state.device_id || "";
+  setText("browser-flash-routine-board-name", boardName);
+  setText("browser-flash-reenrol-board-name", boardName);
+  const routine = state.routine_confirmation || {};
+  const reenrol = state.reenrol_confirmation || {};
+  setText("browser-flash-routine-statement", routine.statement || "");
+  setText("browser-flash-reenrol-statement", reenrol.statement || "");
+
+  const routineInput = byId("browser-flash-mode-routine");
+  const newBoardInput = byId("browser-flash-mode-new-board");
+  if (routineInput && routineInput.closest("label")) {
+    routineInput.closest("label").hidden = !state.existing;
+  }
+  if (newBoardInput && newBoardInput.closest("label")) {
+    newBoardInput.closest("label").hidden = state.existing;
+  }
+
+  const routineBox = byId("browser-flash-routine-confirm");
+  if (routineBox) {
+    routineBox.checked = false;
+  }
+  const reenrolBox = byId("browser-flash-reenrol-confirm");
+  if (reenrolBox) {
+    reenrolBox.checked = false;
+  }
+
+  const defaultMode = state.default_mode || (state.existing ? "routine" : "new-board");
+  setMode(defaultMode);
+}
+
+function renderWriteResult(state) {
+  showStickerPassword(state);
+  if (!state) {
+    renderError("The flash tool returned no write result.");
+    return;
+  }
+  if (state.state === "guard_refused") {
+    renderGuardState(state);
+    return;
+  }
+  if (state.state === "written") {
+    hide("browser-flash-write-failure");
+    hide("browser-flash-error");
+    setAlertStyle("browser-flash-release-alert", "success");
+    setBadge("browser-flash-badge", "Written and verified", "success");
+    setText("browser-flash-message", state.message || "The board was written and verified.");
+    show("browser-flash-release");
+    return;
+  }
+  if (state.state === "failed") {
+    hide("browser-flash-mode-panel");
+    hide("browser-flash-error");
+    setText("browser-flash-write-failure-message", state.message || "The flash did not finish, so the board may not run.");
+    show("browser-flash-write-failure");
+    return;
+  }
+  if (state.state === "error") {
+    renderError(state.message || "Something went wrong.");
+    return;
+  }
+  renderError("The flash tool returned an unexpected state.");
+}
+
+async function handleWrite() {
+  hide("browser-flash-write-failure");
+  hide("browser-flash-error");
+  const mode = currentMode();
+  let confirmed = true;
+  if (mode === "routine") {
+    const box = byId("browser-flash-routine-confirm");
+    confirmed = !!(box && box.checked);
+  } else if (mode === "reenrol") {
+    const box = byId("browser-flash-reenrol-confirm");
+    confirmed = !!(box && box.checked);
+  }
+  const button = byId("browser-flash-write");
+  if (button) {
+    button.disabled = true;
+  }
+  try {
+    const result = await callFlash("write", { mode, confirmed });
+    renderWriteResult(result);
+  } catch (err) {
+    renderError(err && err.message ? err.message : "The flash failed.");
+  } finally {
+    updateWriteButton();
+  }
+}
+
+async function handleRetry() {
+  hide("browser-flash-write-failure");
+  hide("browser-flash-error");
+  try {
+    const guard = await callFlash("guard");
+    renderGuardState(guard);
+  } catch (err) {
+    renderError(err && err.message ? err.message : "Could not check the board again.");
+  }
 }
 
 async function handleConnect() {
   hide("browser-flash-port-error");
   hide("browser-flash-error");
   hide("browser-flash-release");
+  hide("browser-flash-mode-panel");
+  hide("browser-flash-guard-refused");
+  hide("browser-flash-write-failure");
   const button = byId("browser-flash-connect");
   const label = byId("browser-flash-connect-label");
   if (button) {
@@ -276,10 +463,16 @@ async function handleConnect() {
       return;
     }
     const preview = await callFlash("preview");
+    if (preview.device_id && preview.device_id !== activeDeviceID) {
+      hideStickerPassword();
+      activeDeviceID = preview.device_id;
+    }
     renderState(preview);
     if (preview.state === "preview") {
       const verified = await callFlash("download");
       renderState(verified);
+      const guard = await callFlash("guard");
+      renderGuardState(guard);
     }
   } catch (err) {
     renderPortFailure(err && err.message ? err.message : "");
@@ -303,6 +496,23 @@ function init() {
   const button = byId("browser-flash-connect");
   if (button) {
     button.addEventListener("click", handleConnect);
+  }
+  for (const input of document.querySelectorAll('input[name="browser-flash-mode"]')) {
+    input.addEventListener("change", updateModeUI);
+  }
+  for (const id of ["browser-flash-routine-confirm", "browser-flash-reenrol-confirm"]) {
+    const box = byId(id);
+    if (box) {
+      box.addEventListener("change", updateWriteButton);
+    }
+  }
+  const writeButton = byId("browser-flash-write");
+  if (writeButton) {
+    writeButton.addEventListener("click", handleWrite);
+  }
+  const retryButton = byId("browser-flash-retry");
+  if (retryButton) {
+    retryButton.addEventListener("click", handleRetry);
   }
   if (typeof WebAssembly !== "undefined" && typeof Go !== "undefined") {
     boot().catch(() => {});

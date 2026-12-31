@@ -1,0 +1,477 @@
+package browserflash
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+)
+
+// BoardOwnership mirrors the ownership CheckBrowserFlashBoard reports for a
+// board's device id.
+type BoardOwnership string
+
+const (
+	OwnershipUnspecified BoardOwnership = "unspecified"
+	OwnershipNone        BoardOwnership = "none"
+	OwnershipUnowned     BoardOwnership = "unowned"
+	OwnershipCaller      BoardOwnership = "caller"
+	OwnershipOther       BoardOwnership = "other"
+)
+
+// BoardCheck is what LeafLab reports about a connected board's device id.
+type BoardCheck struct {
+	Known                             bool
+	Ownership                         BoardOwnership
+	DisplayName                       string
+	HasCurrentOwnerAndValidCredential bool
+}
+
+// BoardChecker resolves a device id with LeafLab's CheckBrowserFlashBoard.
+type BoardChecker interface {
+	CheckBoard(ctx context.Context, deviceID string) (BoardCheck, error)
+}
+
+// GuardRefusal explains why the flash flow will not write to the board.
+type GuardRefusal string
+
+const (
+	GuardAllowed             GuardRefusal = ""
+	GuardRefusedOwnedByOther GuardRefusal = "owned_by_other"
+	GuardRefusedCannotTell   GuardRefusal = "cannot_tell"
+)
+
+const (
+	// OwnedByOtherMessage is shown when another LeafLab user owns the board.
+	OwnedByOtherMessage = "This board belongs to another LeafLab user, so nothing was written to it. Ownership transfers with a re-pair code from the current owner, entered through the board's hotspot portal."
+	// CannotTellMessage is shown when the board's identity or LeafLab's
+	// board record cannot be read, so nothing may be written.
+	CannotTellMessage = "LeafLab could not tell whether this board is existing, so nothing was written to it."
+	// StickerPasswordPrompt tells the user to record the password while it is
+	// shown, since LeafLab cannot show it again.
+	StickerPasswordPrompt = "Record this sticker password now; LeafLab cannot show it again."
+	// FailureMessage is shown after a failed or interrupted write.
+	FailureMessage = "The flash did not finish, so the board may not run. Repeat the whole flash flow to try again."
+)
+
+const (
+	// RoutineStatement is the danger-zone statement for a routine re-flash.
+	RoutineStatement = "This routine re-flash replaces the firmware and any provisioning settings you enter or clear, and leaves the board's identity and every other setting unchanged."
+	// ReenrolStatement is the distinct danger-zone statement for re-enrolling
+	// from scratch.
+	ReenrolStatement = "Re-enrolling from scratch erases the whole board before writing firmware and a new identity. The device credential, anti-rollback mark, sticker password and all stored settings are destroyed."
+	// SuccessMessage is shown only after every written segment is verified.
+	SuccessMessage = "The board was written and every written part was read back and verified."
+)
+
+// WriteGuard is the result of inspecting a connected board before any write.
+type WriteGuard struct {
+	Allowed bool
+	Refusal GuardRefusal
+	Message string
+
+	Existing    bool
+	Board       Board
+	Ownership   BoardOwnership
+	DisplayName string
+
+	// DefaultMode is ModeRoutine for an existing board and ModeNewBoard for
+	// a board with no identity. Re-enrol is never the default.
+	DefaultMode Mode
+}
+
+// Confirmation is the danger-zone copy for one flash mode.
+type Confirmation struct {
+	Mode        Mode
+	Required    bool
+	Destructive bool
+	BoardName   string
+	Statement   string
+	Kept        []string
+	Replaced    []string
+	Destroyed   []string
+}
+
+// WriteResult reports the outcome of one guarded write.
+type WriteResult struct {
+	Verified                 bool
+	StickerPassword          string
+	StickerPasswordAvailable bool
+	BoardMayNotRun           bool
+	FailedSegment            string
+	Message                  string
+}
+
+func readBoardPartition(ctx context.Context, flasher SerialFlasher, offset, size uint32, name string) ([]byte, error) {
+	if flasher == nil {
+		return nil, fmt.Errorf("browserflash: no serial flasher to read the %s partition", name)
+	}
+	data, err := flasher.Read(ctx, offset, size)
+	if err != nil {
+		return nil, fmt.Errorf("browserflash: read %s partition: %w", name, err)
+	}
+	if len(data) != int(size) {
+		return nil, fmt.Errorf("browserflash: read %d bytes from the %s partition, want %d", len(data), name, size)
+	}
+	return data, nil
+}
+
+// ReadBoardPartitions reads the connected board's default NVS (0x9000/0x5000)
+// and identity partition (0x3D0000/0x20000).
+func ReadBoardPartitions(ctx context.Context, flasher SerialFlasher) (nvs, identity []byte, err error) {
+	if nvs, err = readBoardPartition(ctx, flasher, NVSPartitionOffset, NVSPartitionSize, "nvs"); err != nil {
+		return nil, nil, err
+	}
+	if identity, err = readBoardPartition(ctx, flasher, IdentityPartitionOffset, IdentityPartitionSize, "identity"); err != nil {
+		return nil, nil, err
+	}
+	return nvs, identity, nil
+}
+
+// ParseConnectedBoard reads and parses the connected board's NVS and identity
+// partitions.
+func ParseConnectedBoard(ctx context.Context, flasher SerialFlasher) (Board, error) {
+	nvs, identity, err := ReadBoardPartitions(ctx, flasher)
+	if err != nil {
+		return Board{}, err
+	}
+	board, err := ParseBoard(nvs, identity)
+	if err != nil {
+		return Board{}, fmt.Errorf("browserflash: parse connected board: %w", err)
+	}
+	return board, nil
+}
+
+// ReadStickerPassword re-reads the sticker password from the board's identity
+// partition, as needed when retrying a flash.
+func ReadStickerPassword(ctx context.Context, flasher SerialFlasher) (string, bool, error) {
+	identity, err := readBoardPartition(ctx, flasher, IdentityPartitionOffset, IdentityPartitionSize, "identity")
+	if err != nil {
+		return "", false, err
+	}
+	board, err := ParseBoard(nil, identity)
+	if err != nil {
+		return "", false, fmt.Errorf("browserflash: parse identity partition: %w", err)
+	}
+	return board.StickerPassword, board.HasStickerPassword, nil
+}
+
+// CheckWriteGuard reads the board and asks LeafLab about it. Any read or check
+// failure, and a board owned by another user, refuses every flash mode.
+func CheckWriteGuard(ctx context.Context, flasher SerialFlasher, checker BoardChecker, deviceID string) (WriteGuard, error) {
+	refuseCannotTell := WriteGuard{
+		Allowed: false,
+		Refusal: GuardRefusedCannotTell,
+		Message: CannotTellMessage,
+	}
+
+	board, err := ParseConnectedBoard(ctx, flasher)
+	if err != nil {
+		return refuseCannotTell, nil
+	}
+	if checker == nil {
+		return refuseCannotTell, nil
+	}
+	check, err := checker.CheckBoard(ctx, deviceID)
+	if err != nil {
+		return refuseCannotTell, nil
+	}
+
+	displayName := check.DisplayName
+	if displayName == "" {
+		displayName = deviceID
+	}
+	guard := WriteGuard{
+		Board:       board,
+		Ownership:   check.Ownership,
+		DisplayName: displayName,
+		Existing:    board.HasIdentity || check.Known,
+	}
+	if guard.Existing {
+		guard.DefaultMode = ModeRoutine
+	} else {
+		guard.DefaultMode = ModeNewBoard
+	}
+
+	if check.Ownership == OwnershipOther {
+		guard.Allowed = false
+		guard.Refusal = GuardRefusedOwnedByOther
+		guard.Message = OwnedByOtherMessage
+		return guard, nil
+	}
+
+	guard.Allowed = true
+	guard.Refusal = GuardAllowed
+	guard.Message = ""
+	return guard, nil
+}
+
+// RoutineConfirmation builds the danger-zone confirmation for a routine
+// re-flash, naming the board and what is kept and replaced.
+func RoutineConfirmation(guard WriteGuard) Confirmation {
+	return Confirmation{
+		Mode:        ModeRoutine,
+		Required:    true,
+		Destructive: false,
+		BoardName:   guard.boardName(),
+		Statement:   RoutineStatement,
+		Kept:        RoutineKeptItems(),
+		Replaced:    RoutineReplacedItems(),
+	}
+}
+
+// ReenrolConfirmation builds the distinct destructive confirmation for
+// re-enrolling from scratch.
+func ReenrolConfirmation(guard WriteGuard) Confirmation {
+	return Confirmation{
+		Mode:        ModeReenrol,
+		Required:    true,
+		Destructive: true,
+		BoardName:   guard.boardName(),
+		Statement:   ReenrolStatement,
+		Destroyed:   ReenrolDestroyedItems(),
+	}
+}
+
+func (g WriteGuard) boardName() string {
+	if g.DisplayName != "" {
+		return g.DisplayName
+	}
+	return "this board"
+}
+
+// RoutineKeptItems lists what a routine re-flash leaves unchanged.
+func RoutineKeptItems() []string {
+	return []string{
+		"Device credential",
+		"Anti-rollback mark",
+		"Sticker password",
+		"Pushed sensor config",
+		"Dev-update mode",
+		"Every provisioning setting not entered or cleared",
+	}
+}
+
+// RoutineReplacedItems lists what a routine re-flash replaces.
+func RoutineReplacedItems() []string {
+	return []string{
+		"Firmware: bootloader, partition table, app and OTA data",
+		"Provisioning settings entered or cleared in this flow",
+	}
+}
+
+// ReenrolDestroyedItems lists what re-enrolling from scratch destroys.
+func ReenrolDestroyedItems() []string {
+	return []string{
+		"Device credential",
+		"Anti-rollback mark",
+		"Sticker password",
+		"All stored settings: pushed sensor config, provisioning settings and dev-update mode",
+	}
+}
+
+type segmentWriteError struct {
+	Name   string
+	Offset uint32
+	Err    error
+}
+
+func (e *segmentWriteError) Error() string {
+	return fmt.Sprintf("browserflash: write segment %s at 0x%x: %v", e.Name, e.Offset, e.Err)
+}
+
+func (e *segmentWriteError) Unwrap() error { return e.Err }
+
+type segmentVerifyError struct {
+	Name   string
+	Offset uint32
+	Detail string
+}
+
+func (e *segmentVerifyError) Error() string {
+	return fmt.Sprintf("browserflash: verify segment %s at 0x%x: %s", e.Name, e.Offset, e.Detail)
+}
+
+func failedSegmentName(err error) string {
+	var sw *segmentWriteError
+	if errors.As(err, &sw) {
+		return sw.Name
+	}
+	var sv *segmentVerifyError
+	if errors.As(err, &sv) {
+		return sv.Name
+	}
+	return ""
+}
+
+func writePlanSegments(ctx context.Context, flasher SerialFlasher, plan WritePlan, written func(Segment)) error {
+	if flasher == nil {
+		return fmt.Errorf("browserflash: no serial flasher to write to")
+	}
+	if plan.EraseAll {
+		if err := flasher.EraseAll(ctx); err != nil {
+			return fmt.Errorf("browserflash: erase all: %w", err)
+		}
+	}
+	for _, seg := range plan.Segments {
+		if len(seg.Data) == 0 {
+			continue
+		}
+		if err := flasher.Write(ctx, seg.Offset, seg.Data); err != nil {
+			return &segmentWriteError{Name: seg.Name, Offset: seg.Offset, Err: err}
+		}
+		if written != nil {
+			written(seg)
+		}
+	}
+	for _, seg := range plan.Segments {
+		if len(seg.Data) == 0 {
+			continue
+		}
+		got, err := flasher.Read(ctx, seg.Offset, uint32(len(seg.Data)))
+		if err != nil {
+			return &segmentVerifyError{Name: seg.Name, Offset: seg.Offset, Detail: err.Error()}
+		}
+		if len(got) != len(seg.Data) || !bytes.Equal(got, seg.Data) {
+			return &segmentVerifyError{
+				Name:   seg.Name,
+				Offset: seg.Offset,
+				Detail: fmt.Sprintf("read back %d bytes that do not match the written data", len(got)),
+			}
+		}
+	}
+	if err := flasher.Verify(ctx); err != nil {
+		return fmt.Errorf("browserflash: verify written flash: %w", err)
+	}
+	return nil
+}
+
+// WritePlanToBoard erases all when the plan asks, writes every segment, and
+// verifies everything written before reporting success.
+func WritePlanToBoard(ctx context.Context, flasher SerialFlasher, plan WritePlan) error {
+	return writePlanSegments(ctx, flasher, plan, nil)
+}
+
+func stickerPasswordFromIdentity(identity []byte) (string, bool, error) {
+	board, err := ParseBoard(nil, identity)
+	if err != nil {
+		return "", false, err
+	}
+	return board.StickerPassword, board.HasStickerPassword, nil
+}
+
+// RunGuardedFlash executes one guarded flash after the guard allowed the
+// chosen mode and the user completed the matching confirmation.
+func RunGuardedFlash(ctx context.Context, flasher SerialFlasher, guard WriteGuard, flashSet FlashSet, opts PlanOptions, mode Mode, confirmed bool) (WriteResult, error) {
+	if !guard.Allowed {
+		msg := guard.Message
+		if msg == "" {
+			msg = CannotTellMessage
+		}
+		return WriteResult{Verified: false, Message: msg}, fmt.Errorf("browserflash: write guard refused the flash")
+	}
+
+	if mode == "" {
+		mode = guard.DefaultMode
+	}
+	if mode == "" {
+		if guard.Existing {
+			mode = ModeRoutine
+		} else {
+			mode = ModeNewBoard
+		}
+	}
+
+	switch mode {
+	case ModeRoutine:
+		if guard.Existing && !confirmed {
+			return WriteResult{Verified: false, Message: RoutineStatement},
+				fmt.Errorf("browserflash: routine re-flash needs the danger-zone confirmation")
+		}
+	case ModeReenrol:
+		if !confirmed {
+			return WriteResult{Verified: false, Message: ReenrolStatement},
+				fmt.Errorf("browserflash: re-enrolling needs the danger-zone confirmation")
+		}
+	case ModeNewBoard:
+		if guard.Existing {
+			return WriteResult{Verified: false, Message: RoutineStatement},
+				fmt.Errorf("browserflash: an existing board cannot use the new-board mode")
+		}
+	default:
+		return WriteResult{}, fmt.Errorf("browserflash: unknown mode %q", mode)
+	}
+
+	var newStickerPassword string
+	if mode == ModeNewBoard || mode == ModeReenrol {
+		if len(opts.Identity) == 0 && mode == ModeNewBoard {
+			// A retry after the identity was already written keeps that
+			// identity and its sticker password.
+			if existing, err := readBoardPartition(ctx, flasher, IdentityPartitionOffset, IdentityPartitionSize, "identity"); err == nil {
+				if pw, ok, err := stickerPasswordFromIdentity(existing); err == nil && ok {
+					opts.Identity = existing
+					newStickerPassword = pw
+				}
+			}
+		}
+		if len(opts.Identity) == 0 {
+			img, err := NewIdentityImage()
+			if err != nil {
+				return WriteResult{}, err
+			}
+			opts.Identity = img.Image
+			newStickerPassword = img.StickerPassword
+		} else if newStickerPassword == "" {
+			pw, ok, err := stickerPasswordFromIdentity(opts.Identity)
+			if err != nil {
+				return WriteResult{}, err
+			}
+			if ok {
+				newStickerPassword = pw
+			}
+		}
+	}
+
+	plan, err := Plan(mode, flashSet, opts)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	if mode == ModeRoutine {
+		if plan.EraseAll {
+			return WriteResult{}, fmt.Errorf("browserflash: routine re-flash must not erase the whole board")
+		}
+		for _, seg := range plan.Segments {
+			if seg.Offset < IdentityPartitionOffset+IdentityPartitionSize && seg.Offset+uint32(len(seg.Data)) > IdentityPartitionOffset {
+				return WriteResult{}, fmt.Errorf("browserflash: routine re-flash must not write the identity partition")
+			}
+		}
+	}
+
+	identityWritten := false
+	err = writePlanSegments(ctx, flasher, plan, func(seg Segment) {
+		if seg.Offset < IdentityPartitionOffset+IdentityPartitionSize && seg.Offset+uint32(len(seg.Data)) > IdentityPartitionOffset {
+			identityWritten = true
+		}
+	})
+
+	result := WriteResult{}
+	if err != nil {
+		result.Verified = false
+		result.BoardMayNotRun = true
+		result.FailedSegment = failedSegmentName(err)
+		result.Message = FailureMessage
+		if identityWritten && newStickerPassword != "" {
+			result.StickerPassword = newStickerPassword
+			result.StickerPasswordAvailable = true
+		}
+		return result, nil
+	}
+
+	result.Verified = true
+	result.Message = SuccessMessage
+	if identityWritten && newStickerPassword != "" {
+		result.StickerPassword = newStickerPassword
+		result.StickerPasswordAvailable = true
+	}
+	return result, nil
+}
