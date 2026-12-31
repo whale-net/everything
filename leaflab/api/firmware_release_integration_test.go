@@ -362,3 +362,81 @@ func TestListBoardFirmwareHistory_LatestApprovalPerRelease(t *testing.T) {
 	require.NotNil(t, rows[1].ApprovalState)
 	assert.Equal(t, "installed", *rows[1].ApprovalState)
 }
+
+func releaseTestFlashParts() []FirmwareFlashPartRow {
+	return []FirmwareFlashPartRow{
+		{Name: "bootloader", Offset: 0x1000, Size: 64, SHA256: releaseTestSha, ObjectKey: "leaflab/firmware/releases/5-parts/bootloader.bin"},
+		{Name: "partitions", Offset: 0x8000, Size: 48, SHA256: releaseTestSha, ObjectKey: "leaflab/firmware/releases/5-parts/partitions.bin"},
+		{Name: "otadata", Offset: 0xe000, Size: 32, SHA256: releaseTestSha, ObjectKey: "leaflab/firmware/releases/5-parts/otadata.bin"},
+		{Name: "app", Offset: 0x10000, Size: 4096, SHA256: releaseTestSha, ObjectKey: "leaflab/firmware/releases/5-parts/app.bin"},
+	}
+}
+
+// A release and its parts are recorded together and read back ordered by offset;
+// an OTA-only release has none, and recorded rows are immutable.
+func TestFirmwareRelease_FlashSetInsertAndRead_Integration(t *testing.T) {
+	ctx := context.Background()
+	pool := newLeafLabTestPool(t)
+	repo := NewRepository(pool)
+
+	in := releaseTestInput(5, "esp32")
+	in.Chip = "esp32"
+	in.FlashSize = "4MB"
+	parts := releaseTestFlashParts()
+	parts[0], parts[1] = parts[1], parts[0]
+	in.FlashParts = parts
+	row, err := repo.InsertFirmwareRelease(ctx, in)
+	require.NoError(t, err)
+	assert.Equal(t, in, row.FirmwareReleaseInput)
+
+	got, found, err := repo.GetFirmwareReleaseByBuild(ctx, 5)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "esp32", got.Chip)
+	assert.Equal(t, "4MB", got.FlashSize)
+	loaded, err := repo.GetFirmwareFlashSet(ctx, row.ReleaseID)
+	require.NoError(t, err)
+	require.Len(t, loaded, 4)
+	for i, name := range []string{"bootloader", "partitions", "otadata", "app"} {
+		assert.Equal(t, name, loaded[i].Name)
+	}
+	assert.Equal(t, int64(0x1000), loaded[0].Offset)
+	assert.Equal(t, int64(0x10000), loaded[3].Offset)
+
+	ota := releaseTestInsert(t, repo, 6, "esp32")
+	assert.Empty(t, ota.Chip)
+	assert.Empty(t, ota.FlashParts)
+	none, err := repo.GetFirmwareFlashSet(ctx, ota.ReleaseID)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+
+	_, err = pool.Exec(ctx, `UPDATE firmware_release_flash_part SET size = 99
+		WHERE firmware_release_id = $1 AND name = 'app'`, row.ReleaseID)
+	assert.ErrorContains(t, err, "immutable")
+	_, err = pool.Exec(ctx, `DELETE FROM firmware_release_flash_part
+		WHERE firmware_release_id = $1 AND name = 'app'`, row.ReleaseID)
+	assert.ErrorContains(t, err, "immutable")
+
+	// A half-specified flash set is refused before anything lands.
+	half := releaseTestInput(7, "esp32")
+	half.Chip = "esp32"
+	_, err = repo.InsertFirmwareRelease(ctx, half)
+	assert.ErrorContains(t, err, "firmware_release_flash_set_identity")
+
+	// A bad part rolls back the release row and every earlier part too.
+	bad := releaseTestInput(8, "esp32")
+	bad.Chip, bad.FlashSize = "esp32", "4MB"
+	bad.FlashParts = []FirmwareFlashPartRow{
+		{Name: "bootloader", Offset: 0, Size: 1, SHA256: releaseTestSha, ObjectKey: "leaflab/a.bin"},
+		{Name: "app", Offset: -1, Size: 1, SHA256: releaseTestSha, ObjectKey: "leaflab/b.bin"},
+	}
+	_, err = repo.InsertFirmwareRelease(ctx, bad)
+	assert.ErrorContains(t, err, "firmware_release_flash_part")
+	_, found, err = repo.GetFirmwareReleaseByBuild(ctx, 8)
+	require.NoError(t, err)
+	assert.False(t, found)
+	var orphanParts int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM firmware_release_flash_part p
+		WHERE NOT EXISTS (SELECT 1 FROM firmware_release r WHERE r.firmware_release_id = p.firmware_release_id)`).Scan(&orphanParts))
+	assert.Zero(t, orphanParts)
+}

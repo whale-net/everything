@@ -359,8 +359,8 @@ func (r *Repository) ListSensorDetailsForBoard(ctx context.Context, boardID int6
 			COALESCE(sc.sensor_chip_name, ''),
 			s.i2c_address,
 			s.mux_path,
-			` + sensorRetiredSQL + `,
-			` + sensorMissingFromReportSQL + `
+			`+sensorRetiredSQL+`,
+			`+sensorMissingFromReportSQL+`
 		FROM v_sensor_current sc
 		JOIN sensor s ON s.sensor_id = sc.sensor_id
 		LEFT JOIN LATERAL (
@@ -1923,7 +1923,17 @@ var (
 	ErrFirmwareReleaseWithdrawn = errors.New("firmware release is withdrawn")
 )
 
-// FirmwareReleaseInput is a verified production release to record.
+// FirmwareFlashPartRow is one part of a release's USB flash set.
+type FirmwareFlashPartRow struct {
+	Name      string
+	Offset    int64
+	Size      int64
+	SHA256    string
+	ObjectKey string // LeafLab's own storage key, never a URL
+}
+
+// FirmwareReleaseInput is a verified production release to record. Chip,
+// FlashSize and FlashParts are empty for an OTA-only release.
 type FirmwareReleaseInput struct {
 	BuildNumber        int64
 	HardwareTarget     string
@@ -1935,6 +1945,9 @@ type FirmwareReleaseInput struct {
 	GitCommit          string
 	ObjectKey          string // LeafLab's own storage key, never a URL
 	RegistryArtifactID string
+	Chip               string
+	FlashSize          string
+	FlashParts         []FirmwareFlashPartRow
 }
 
 // FirmwareReleaseRow is a recorded release. WithdrawnAt is nil while published.
@@ -1961,7 +1974,7 @@ type FirmwareApprovalRow struct {
 const firmwareReleaseColumns = `firmware_release_id, build_number, hardware_target,
 	trust_anchor_marker, signing_key_slot, image_sha256, payload_size_bytes, payload_sha256,
 	git_commit, object_key, registry_artifact_id, published_at,
-	withdrawn_at, withdrawn_by, withdraw_reason`
+	withdrawn_at, withdrawn_by, withdraw_reason, chip, flash_size`
 
 const firmwareApprovalColumns = `firmware_release_approval_id, board_id, firmware_release_id,
 	approved_by_leaflab_user_id, approved_at, state, state_changed_at`
@@ -1971,7 +1984,7 @@ func scanFirmwareRelease(row pgx.Row) (FirmwareReleaseRow, error) {
 	err := row.Scan(&out.ReleaseID, &out.BuildNumber, &out.HardwareTarget,
 		&out.TrustAnchorMarker, &out.SigningKeySlot, &out.ImageSHA256, &out.PayloadSizeBytes, &out.PayloadSHA256,
 		&out.GitCommit, &out.ObjectKey, &out.RegistryArtifactID, &out.PublishedAt,
-		&out.WithdrawnAt, &out.WithdrawnBy, &out.WithdrawReason)
+		&out.WithdrawnAt, &out.WithdrawnBy, &out.WithdrawReason, &out.Chip, &out.FlashSize)
 	return out, err
 }
 
@@ -2004,17 +2017,52 @@ func (r *Repository) InsertFirmwareRelease(ctx context.Context, in FirmwareRelea
 	out, err := scanFirmwareRelease(tx.QueryRow(ctx, `
 		INSERT INTO firmware_release (build_number, hardware_target, trust_anchor_marker,
 			signing_key_slot, image_sha256, payload_size_bytes, payload_sha256, git_commit,
-			object_key, registry_artifact_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			object_key, registry_artifact_id, chip, flash_size)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		RETURNING `+firmwareReleaseColumns,
 		in.BuildNumber, in.HardwareTarget, in.TrustAnchorMarker,
 		in.SigningKeySlot, in.ImageSHA256, in.PayloadSizeBytes, in.PayloadSHA256, in.GitCommit,
-		in.ObjectKey, in.RegistryArtifactID))
+		in.ObjectKey, in.RegistryArtifactID, in.Chip, in.FlashSize))
 	if err != nil {
 		return FirmwareReleaseRow{}, fmt.Errorf("insert firmware release build %d: %w", in.BuildNumber, err)
 	}
+	for _, part := range in.FlashParts {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO firmware_release_flash_part (firmware_release_id, name, part_offset, size, sha256, object_key)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
+			out.ReleaseID, part.Name, part.Offset, part.Size, part.SHA256, part.ObjectKey); err != nil {
+			return FirmwareReleaseRow{}, fmt.Errorf("insert firmware flash part %q for build %d: %w", part.Name, in.BuildNumber, err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return FirmwareReleaseRow{}, fmt.Errorf("commit firmware release build %d: %w", in.BuildNumber, err)
+	}
+	out.FlashParts = in.FlashParts
+	return out, nil
+}
+
+// GetFirmwareFlashSet returns a release's USB flash-set parts ordered by
+// offset, or no parts when the release is OTA-only.
+func (r *Repository) GetFirmwareFlashSet(ctx context.Context, releaseID int64) ([]FirmwareFlashPartRow, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT name, part_offset, size, sha256, object_key
+		FROM firmware_release_flash_part
+		WHERE firmware_release_id = $1
+		ORDER BY part_offset, name`, releaseID)
+	if err != nil {
+		return nil, fmt.Errorf("list firmware flash set %d: %w", releaseID, err)
+	}
+	defer rows.Close()
+	var out []FirmwareFlashPartRow
+	for rows.Next() {
+		var part FirmwareFlashPartRow
+		if err := rows.Scan(&part.Name, &part.Offset, &part.Size, &part.SHA256, &part.ObjectKey); err != nil {
+			return nil, fmt.Errorf("scan firmware flash part %d: %w", releaseID, err)
+		}
+		out = append(out, part)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list firmware flash set %d: %w", releaseID, err)
 	}
 	return out, nil
 }
@@ -2162,7 +2210,7 @@ func (r *Repository) ListBoardFirmwareHistory(ctx context.Context, boardID int64
 		if err := rows.Scan(&row.ReleaseID, &row.BuildNumber, &row.HardwareTarget,
 			&row.TrustAnchorMarker, &row.SigningKeySlot, &row.ImageSHA256, &row.PayloadSizeBytes, &row.PayloadSHA256,
 			&row.GitCommit, &row.ObjectKey, &row.RegistryArtifactID, &row.PublishedAt,
-			&row.WithdrawnAt, &row.WithdrawnBy, &row.WithdrawReason,
+			&row.WithdrawnAt, &row.WithdrawnBy, &row.WithdrawReason, &row.Chip, &row.FlashSize,
 			&row.Promoted, &row.ApprovalState, &row.ApprovalChanged); err != nil {
 			return nil, fmt.Errorf("scan firmware history: %w", err)
 		}

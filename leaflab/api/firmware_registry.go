@@ -59,7 +59,7 @@ func (a *appRegistryFirmware) FetchFirmware(ctx context.Context, buildNumber int
 	if err != nil {
 		return registryFirmware{}, status.Errorf(codes.Unavailable, "download firmware build %d: %v", buildNumber, err)
 	}
-	return registryFirmware{
+	out := registryFirmware{
 		ArtifactID:        fw.GetArtifact().GetArtifactId(),
 		BuildNumber:       fw.GetBuildNumber(),
 		Channel:           fw.GetChannel(),
@@ -68,7 +68,26 @@ func (a *appRegistryFirmware) FetchFirmware(ctx context.Context, buildNumber int
 		TrustAnchorMarker: fw.GetTrustAnchorMarker(),
 		ImageSHA256:       fw.GetImageSha256(),
 		Image:             image,
-	}, nil
+		Chip:              fw.GetChip(),
+		FlashSize:         fw.GetFlashSize(),
+	}
+	for _, p := range fw.GetFlashParts() {
+		partName := p.GetName()
+		dl, err := client.DownloadFirmware(ctx, &arpb.DownloadFirmwareRequest{
+			ArtifactId: fw.GetArtifact().GetArtifactId(), PartName: &partName,
+		})
+		if err != nil {
+			return registryFirmware{}, registryError("request firmware part download", err)
+		}
+		data, err := a.download(ctx, dl.GetUrl())
+		if err != nil {
+			return registryFirmware{}, status.Errorf(codes.Unavailable, "download firmware build %d part %s: %v", buildNumber, partName, err)
+		}
+		out.Parts = append(out.Parts, registryFirmwarePart{
+			Name: p.GetName(), Offset: p.GetOffset(), Size: p.GetSize(), SHA256: p.GetSha256(), Data: data,
+		})
+	}
+	return out, nil
 }
 
 // ListFirmwarePromotions returns the environment's promotions, newest first,
