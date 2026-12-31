@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	pb "github.com/whale-net/everything/libs/go/monty/protos"
+	"google.golang.org/protobuf/proto"
 )
 
 // fakeConn replays a scripted list of child events and records what was sent.
@@ -527,6 +528,84 @@ func TestRunOsCallWithNoOperationIsProtocolViolation(t *testing.T) {
 	_, err := s.Run(context.Background(), "x", RunOptions{})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrProtocol)
+}
+
+// A newer worker's OS arm arrives as an unknown field rather than a named
+// option. It is answered not_handled so the child raises the default instead
+// of the turn being lost as a protocol violation.
+func TestRunUnknownOsCallAnswersNotHandled(t *testing.T) {
+	oc := &pb.OsCall{}
+	// Field 34, length-delimited: an arm this proto snapshot does not define.
+	require.NoError(t, proto.Unmarshal([]byte{0x92, 0x02, 0x02, 'a', 'b'}, oc))
+	complete, roots := mustArena(t, nil)
+	conn := newFakeConn(evtOsCall(oc), evtComplete(roots[0], complete))
+	s := newTestSession(conn, Limits{})
+
+	_, err := s.Run(context.Background(), "x", RunOptions{})
+	require.NoError(t, err)
+	resume := conn.requests()[1].GetResumeCall()
+	require.NotNil(t, resume)
+	assert.NotNil(t, resume.GetResult().GetNotHandled())
+}
+
+func TestRunOsCallImportAndStubs(t *testing.T) {
+	complete, roots := mustArena(t, nil)
+	conn := newFakeConn(
+		evtOsCall(&pb.OsCall{Call: &pb.OsCall_Import_{Import: &pb.OsCall_Import{Module: "struct"}}}),
+		evtOsCall(&pb.OsCall{Call: &pb.OsCall_ImportStubs_{ImportStubs: &pb.OsCall_ImportStubs{Modules: []string{"a", "b"}}}}),
+		evtComplete(roots[0], complete),
+	)
+	s := newTestSession(conn, Limits{})
+
+	var seen []*Call
+	_, err := s.Run(context.Background(), "x", RunOptions{
+		Host: func(_ context.Context, call *Call) (any, error) {
+			seen = append(seen, call)
+			return nil, ErrNotFound
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, seen, 2)
+	assert.Equal(t, "import", seen[0].Name)
+	assert.Equal(t, []any{"struct"}, seen[0].Args)
+	assert.Equal(t, "import_stubs", seen[1].Name)
+	assert.Equal(t, []any{[]any{"a", "b"}}, seen[1].Args)
+}
+
+func TestRunOsCallScan(t *testing.T) {
+	complete, roots := mustArena(t, nil)
+	depth := uint32(2)
+	caseSensitive := true
+	conn := newFakeConn(
+		evtOsCall(&pb.OsCall{Call: &pb.OsCall_Scan_{Scan: &pb.OsCall_Scan{
+			Path:           "/in",
+			MaxDepth:       &depth,
+			Pattern:        []string{"*.txt"},
+			CaseSensitive:  &caseSensitive,
+			FollowSymlinks: true,
+		}}}),
+		evtComplete(roots[0], complete),
+	)
+	s := newTestSession(conn, Limits{})
+
+	var seen *Call
+	_, err := s.Run(context.Background(), "x", RunOptions{
+		Host: func(_ context.Context, call *Call) (any, error) {
+			seen = call
+			return []any{}, nil
+		},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, seen)
+	assert.Equal(t, "scan", seen.Name)
+	require.Len(t, seen.Args, 1)
+	assert.Equal(t, ScanArgs{
+		Path:           "/in",
+		MaxDepth:       &depth,
+		Pattern:        []string{"*.txt"},
+		CaseSensitive:  &caseSensitive,
+		FollowSymlinks: true,
+	}, seen.Args[0])
 }
 
 func TestRunNameLookupUndefinedWithoutHost(t *testing.T) {

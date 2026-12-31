@@ -116,6 +116,12 @@ func decodeNode(n *pb.MontyNode, idx int, built []any) (any, error) {
 		return nil, unsupported("not_implemented")
 	case *pb.MontyNode_Uuid:
 		return nil, unsupported("uuid")
+	case *pb.MontyNode_Complex:
+		return nil, unsupported("complex")
+	case *pb.MontyNode_Module:
+		return nil, unsupported("module")
+	case *pb.MontyNode_Decimal:
+		return nil, unsupported("decimal")
 	case *pb.MontyNode_NamedTuple:
 		return nil, unsupported("named_tuple")
 	case *pb.MontyNode_Date:

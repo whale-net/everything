@@ -150,13 +150,18 @@ true only for `ErrShutdown`.
 ## Protocol
 
 The wire schema is `protos/monty.proto`, vendored verbatim from the Monty
-repository (MIT) at `crates/monty-proto/proto/monty/v1/monty.proto`. Monty
-publishes it specifically so a parent can be written in any language.
+repository (MIT) at `crates/monty-proto/proto/monty/v1/monty.proto`, tag
+`1.4.0`, which speaks `PROTOCOL_VERSION` 6. Monty publishes it specifically so
+a parent can be written in any language.
 
 `monty.ProtocolVersion` tracks Monty's `PROTOCOL_VERSION`. Monty does **not**
 negotiate: a worker serving a different range answers `Configure` with a
 `FatalError` naming it. Re-vendor the `.proto` when upgrading the worker, and
 keep its header comment — it carries the protocol rules this client depends on.
+An OS suspension whose arm the vendored schema does not name is answered
+`not_handled`, so the child raises its own default (for example
+`ModuleNotFoundError` for an unregistered host module) instead of failing the
+turn as a protocol violation.
 
 ## Bazel
 

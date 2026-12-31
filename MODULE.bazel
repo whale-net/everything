@@ -310,9 +310,9 @@ http_archive(
 # wheels (works on distroless/static with no libc dependency). Opted into by
 # release_app images via `additional_tars = ["//tools/monty:monty_tar"]`.
 #
-# Pinned to 1.4.0 — newest release whose MIN_SUPPORTED_PROTOCOL_VERSION (5)
-# still accepts libs/go/monty's ProtocolVersion (5). 1.5.0 bumped the minimum
-# to 7; upgrade only in lockstep with re-vendoring libs/go/monty/protos.
+# Pinned to 1.4.0 — the release whose schema libs/go/monty vendors (protocol
+# version 6; MIN_SUPPORTED_PROTOCOL_VERSION 5). 1.5.0 bumped the minimum to 7;
+# upgrade only in lockstep with re-vendoring libs/go/monty/protos.
 MONTY_VERSION = "1.4.0"
 
 http_archive(

@@ -13,6 +13,8 @@ var runPythonDefinition = llm.ToolDefinition{
 		"written under /out/... are persisted as new session artifacts. " +
 		"Use pathlib.Path (for example Path(\"/in/...\").read_text() and " +
 		"Path(\"/out/...\").write_text(...)) for file I/O; built-in open() is not supported. " +
+		"Monty is a Python subset: bytearray, struct and zlib are unavailable, and " +
+		"bytes(...) converts strings only; prefer text formats and str.encode(). " +
 		"Inside the sandbox list_tools() returns the agent's allowlisted MCP tools, " +
 		"describe_tool(name) returns one tool's description and parameter schema, and " +
 		"call_tool(name, args) invokes it with a dict of arguments and returns a dict " +

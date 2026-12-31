@@ -352,6 +352,8 @@ func TestVirtualFSDisallowedOSCallsReturnNotFound(t *testing.T) {
 		{Call: &pb.OsCall_SystemSleep{SystemSleep: &pb.OsCall_Sleep{Seconds: 1}}},
 		{Call: &pb.OsCall_AsyncSystemSleep{AsyncSystemSleep: &pb.OsCall_AsyncSleep{Delay: 1}}},
 		{Call: &pb.OsCall_Open_{Open: &pb.OsCall_Open{Path: "/in/a.txt", Mode: "r"}}},
+		{Call: &pb.OsCall_Import_{Import: &pb.OsCall_Import{Module: "struct"}}},
+		{Call: &pb.OsCall_ImportStubs_{ImportStubs: &pb.OsCall_ImportStubs{Modules: []string{"struct"}}}},
 		{Call: &pb.OsCall_Exists{Exists: "/etc/passwd"}},
 	}
 	for _, oc := range disallowed {
@@ -365,6 +367,61 @@ func TestVirtualFSDisallowedOSCallsReturnNotFound(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "from-fallback:custom_tool", res)
 	assert.True(t, fallbackCalled)
+}
+
+func TestVirtualFSScan(t *testing.T) {
+	vfs := NewVirtualFS(VirtualFSOptions{
+		Inputs: map[string][]byte{
+			"data.txt":       []byte("a"),
+			"sub/nested.txt": []byte("b"),
+		},
+	})
+	ctx := context.Background()
+
+	scan := func(args ScanArgs) (any, error) {
+		return vfs.Host()(ctx, &Call{Name: "scan", Args: []any{args}})
+	}
+
+	got, err := scan(ScanArgs{Path: "/in"})
+	require.NoError(t, err)
+	assert.Equal(t, []any{
+		Tuple{"", true, false, false},
+		Tuple{"data.txt", false, true, false},
+		Tuple{"sub", true, false, false},
+		Tuple{"sub/nested.txt", false, true, false},
+	}, got)
+
+	depthOne := uint32(1)
+	got, err = scan(ScanArgs{Path: "/in", MaxDepth: &depthOne})
+	require.NoError(t, err)
+	assert.Equal(t, []any{
+		Tuple{"", true, false, false},
+		Tuple{"data.txt", false, true, false},
+		Tuple{"sub", true, false, false},
+	}, got, "max_depth 1 returns the root and its children")
+
+	zero := uint32(0)
+	got, err = scan(ScanArgs{Path: "/in/sub", MaxDepth: &zero})
+	require.NoError(t, err)
+	assert.Equal(t, []any{Tuple{"", true, false, false}}, got)
+
+	// A file root is reported as the root entry alone.
+	got, err = scan(ScanArgs{Path: "/in/data.txt"})
+	require.NoError(t, err)
+	assert.Equal(t, []any{Tuple{"", false, true, false}}, got)
+
+	_, err = scan(ScanArgs{Path: "/in/missing"})
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	// Outputs written during the run appear in a later scan.
+	_, err = vfs.Host()(ctx, &Call{Name: "write_text", Args: []any{"/out/result.txt", "ok"}})
+	require.NoError(t, err)
+	got, err = scan(ScanArgs{Path: "/out"})
+	require.NoError(t, err)
+	assert.Equal(t, []any{
+		Tuple{"", true, false, false},
+		Tuple{"result.txt", false, true, false},
+	}, got)
 }
 
 func TestVirtualFSWithSessionRun(t *testing.T) {
