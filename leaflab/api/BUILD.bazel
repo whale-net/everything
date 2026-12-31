@@ -102,6 +102,7 @@ go_test(
         "credential_policy_test.go",
         "discovery_test.go",
         "export_audit_test.go",
+        "export_owner_test.go",
         "export_test.go",
         "firmware_approval_test.go",
         "firmware_dev_build_test.go",
