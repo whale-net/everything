@@ -51,6 +51,24 @@ stop.
   well-scoped plan converges in 1-2, so hitting the cap points at
   recurring findings rather than a slow plan.
 
+## Context discipline
+
+Keep this session and every subagent cheap — context is re-read on every
+turn:
+
+- Do not read `references/CONVENTIONS.md` or persona files into this
+  session. The subagent gets the persona file path and the ids, and reads
+  only its own persona file (for mechanics, grep CONVENTIONS.md for the
+  heading then `sed -n a,bp` that section).
+- krill MCP through codemode returns only projected fields — never the raw
+  `structuredContent` from list/get payloads.
+- Dispatch in the background and end the turn; the completion notification
+  is the wait — no polling turns. Resume an interrupted subagent instead of
+  dispatching a fresh one. This session orchestrates only and never runs a
+  phase's shell/git/PR commands inline.
+- Every subagent prompt ends with: "Reply with ≤10 lines: ids, verdicts, PR
+  links. No raw command output or entity bodies."
+
 ## Steps
 
 1. **Confirm root state.** Check the design session (or FeatureSet slice)

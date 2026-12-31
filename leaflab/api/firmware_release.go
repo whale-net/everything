@@ -24,8 +24,18 @@ import (
 // WithdrawFirmwareRelease.
 const firmwarePublisherRole = "leaflab-firmware-publisher"
 
+// registryFirmwarePart is one downloaded part of a release's USB flash set.
+type registryFirmwarePart struct {
+	Name   string
+	Offset int64
+	Size   int64
+	SHA256 string
+	Data   []byte
+}
+
 // registryFirmware is one build as recorded in App Registry, with the bytes of
-// its signed image (envelope header followed by payload).
+// its signed image (envelope header followed by payload) and, when recorded,
+// its USB flash-set parts.
 type registryFirmware struct {
 	ArtifactID        string
 	BuildNumber       int64
@@ -35,6 +45,9 @@ type registryFirmware struct {
 	TrustAnchorMarker string
 	ImageSHA256       string // whole signed file
 	Image             []byte
+	Chip              string
+	FlashSize         string
+	Parts             []registryFirmwarePart
 }
 
 // firmwareRegistry reads a production build from App Registry. Errors must not
@@ -53,6 +66,7 @@ type firmwareReleaseStore interface {
 	GetFirmwareReleaseByBuild(ctx context.Context, buildNumber int64) (FirmwareReleaseRow, bool, error)
 	MaxFirmwareBuildNumber(ctx context.Context) (int64, error)
 	InsertFirmwareRelease(ctx context.Context, in FirmwareReleaseInput) (FirmwareReleaseRow, error)
+	GetFirmwareFlashSet(ctx context.Context, releaseID int64) ([]FirmwareFlashPartRow, error)
 	WithdrawFirmwareRelease(ctx context.Context, releaseID int64, withdrawnBy, reason string) error
 }
 
@@ -78,6 +92,12 @@ func (s *LeafLabAPIServer) WithFirmwareReleases(d *firmwareReleaseDeps) *LeafLab
 // releaseObjectKey is where LeafLab keeps its copy of a release.
 func releaseObjectKey(buildNumber int64, imageSHA256 string) string {
 	return fmt.Sprintf("leaflab/firmware/releases/%d-%s.ota", buildNumber, imageSHA256)
+}
+
+// releasePartObjectKey is where LeafLab keeps one part of a release's USB
+// flash set.
+func releasePartObjectKey(buildNumber int64, partName, partSHA256 string) string {
+	return fmt.Sprintf("leaflab/firmware/releases/%d-parts/%s-%s.bin", buildNumber, partName, partSHA256)
 }
 
 // releasePublisher returns the caller's identity when it is the release CI
@@ -140,6 +160,13 @@ func (s *LeafLabAPIServer) ImportFirmwareRelease(ctx context.Context, req *pb.Im
 		s.logger.Error("store firmware image failed", "build_number", build, "error", err)
 		return nil, status.Error(codes.Unavailable, "storing the firmware image failed")
 	}
+	for _, part := range fw.Parts {
+		key := releasePartObjectKey(build, part.Name, part.SHA256)
+		if err := deps.images.PutReleaseImage(ctx, key, part.Data); err != nil {
+			s.logger.Error("store firmware flash part failed", "build_number", build, "part", part.Name, "error", err)
+			return nil, status.Error(codes.Unavailable, "storing the firmware flash set failed")
+		}
+	}
 	row, err := deps.store.InsertFirmwareRelease(ctx, input)
 	if errors.Is(err, ErrFirmwareReleaseNotNewer) {
 		return s.refuseNotNewer(ctx, build)
@@ -200,6 +227,10 @@ func verifyRegistryFirmware(fw registryFirmware, build int64, keys []*ecdsa.Publ
 	if err != nil {
 		return FirmwareReleaseInput{}, err
 	}
+	parts, err := verifyRegistryFlashSet(fw, build, hex.EncodeToString(image.PayloadSHA256[:]))
+	if err != nil {
+		return FirmwareReleaseInput{}, err
+	}
 	return FirmwareReleaseInput{
 		BuildNumber:        build,
 		HardwareTarget:     image.HardwareTarget,
@@ -211,7 +242,68 @@ func verifyRegistryFirmware(fw registryFirmware, build int64, keys []*ecdsa.Publ
 		GitCommit:          fw.GitCommit,
 		ObjectKey:          releaseObjectKey(build, imageSHA),
 		RegistryArtifactID: fw.ArtifactID,
+		Chip:               fw.Chip,
+		FlashSize:          fw.FlashSize,
+		FlashParts:         parts,
 	}, nil
+}
+
+// flashSetPartNames is the complete set of parts a USB flash set carries.
+var flashSetPartNames = []string{"bootloader", "partitions", "otadata", "app"}
+
+// verifyRegistryFlashSet checks a release's downloaded USB flash set against
+// its recorded digests. A record with no flash-set fields stays OTA-only.
+func verifyRegistryFlashSet(fw registryFirmware, build int64, payloadSHA256 string) ([]FirmwareFlashPartRow, error) {
+	if fw.Chip == "" && fw.FlashSize == "" && len(fw.Parts) == 0 {
+		return nil, nil
+	}
+	if fw.Chip == "" {
+		return nil, errors.New("flash set has no chip")
+	}
+	if fw.FlashSize == "" {
+		return nil, errors.New("flash set has no flash size")
+	}
+	byName := make(map[string]registryFirmwarePart, len(fw.Parts))
+	for _, part := range fw.Parts {
+		if !slices.Contains(flashSetPartNames, part.Name) {
+			return nil, fmt.Errorf("flash set has unknown part %q", part.Name)
+		}
+		if _, dup := byName[part.Name]; dup {
+			return nil, fmt.Errorf("flash set has duplicate part %q", part.Name)
+		}
+		if part.Offset < 0 {
+			return nil, fmt.Errorf("flash part %q has a negative offset", part.Name)
+		}
+		if part.Size <= 0 {
+			return nil, fmt.Errorf("flash part %q has no data", part.Name)
+		}
+		if int64(len(part.Data)) != part.Size {
+			return nil, fmt.Errorf("flash part %q is %d bytes, recorded size is %d", part.Name, len(part.Data), part.Size)
+		}
+		sum := sha256.Sum256(part.Data)
+		if got := hex.EncodeToString(sum[:]); got != part.SHA256 {
+			return nil, fmt.Errorf("flash part %q does not match its recorded SHA-256", part.Name)
+		}
+		if part.Name == "app" && part.SHA256 != payloadSHA256 {
+			return nil, errors.New("flash app part does not match the signed payload SHA-256")
+		}
+		byName[part.Name] = part
+	}
+	parts := make([]FirmwareFlashPartRow, 0, len(flashSetPartNames))
+	for _, name := range flashSetPartNames {
+		part, ok := byName[name]
+		if !ok {
+			return nil, fmt.Errorf("flash set is missing part %q", name)
+		}
+		parts = append(parts, FirmwareFlashPartRow{
+			Name:      name,
+			Offset:    part.Offset,
+			Size:      part.Size,
+			SHA256:    part.SHA256,
+			ObjectKey: releasePartObjectKey(build, name, part.SHA256),
+		})
+	}
+	return parts, nil
 }
 
 // WithdrawFirmwareRelease is allowed to the release CI identity and LeafLab
