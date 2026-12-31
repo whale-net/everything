@@ -61,6 +61,10 @@ func (app *App) handleProductMilestoneDetail(w http.ResponseWriter, r *http.Requ
 		if actor, ok := app.operatorSubject(r); ok {
 			statusIntent = containerStatusIntent(product.ID, mid, actor)
 			statusBefore = app.workspaceAttemptOf(statusIntent)
+			if checkItem, ok := shipmentCheckItem(r); ok {
+				intent := containerShipmentIntent(product.ID, mid, checkItem, actor)
+				r = withShipmentCheckAttempt(r, checkItem, app.workspaceAttemptOf(intent))
+			}
 		} else {
 			operator = false
 		}
@@ -73,6 +77,16 @@ func (app *App) handleProductMilestoneDetail(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		logger.Error("milestone detail: delivery listing read failed",
 			"product", product.ID.String(), "container", mid.String(), "error", err)
+		if operator && detailCheckOf(r) == milestoneCheckShipment {
+			if itemID, ok := shipmentCheckItem(r); ok {
+				page := app.shipmentProblemPage(r, product.ID, mid,
+					"This container could not be read, so whether this item is shipped could not be verified.")
+				page.ShipmentCheck = shipmentProblemCheckNotice(product.ID, mid, itemID, "",
+					"This container could not be read, so this item's shipment state could not be verified.")
+				app.renderContainerDetail(w, r, page, http.StatusOK)
+				return
+			}
+		}
 		if operator && (detailCheckOf(r) == milestoneCheckStatus || statusBefore.result.needsCheck()) {
 			page := app.deliveryProblemPage(r, product.ID, mid, showDelivery,
 				"This container's current status and history could not be checked.")
@@ -98,6 +112,16 @@ func (app *App) handleProductMilestoneDetail(w http.ResponseWriter, r *http.Requ
 
 	container, found := resolveTaskContainer(listing, mid)
 	if !found {
+		if operator && detailCheckOf(r) == milestoneCheckShipment {
+			if itemID, ok := shipmentCheckItem(r); ok {
+				page := app.shipmentProblemPage(r, product.ID, mid,
+					"No milestone or milepebble with that id belongs to this product.")
+				page.ShipmentCheck = shipmentProblemCheckNotice(product.ID, mid, itemID, "",
+					"This container is no longer in this product, so this item's shipment state could not be verified.")
+				app.renderContainerDetail(w, r, page, http.StatusOK)
+				return
+			}
+		}
 		app.renderMilestoneDetailProblem(w, r, product, http.StatusNotFound,
 			"No milestone or milepebble with that id belongs to this product.")
 		return
@@ -142,6 +166,7 @@ func (app *App) buildContainerDetailView(r *http.Request, product store.Product,
 	}
 	delivery.TasksAllDoneWarning = page.Rail.TasksAllDoneWarning
 	page.Report = app.containerReportBase(r, product, c, showDelivery)
+	app.prepareShipmentActions(r, &page, product, c, showDelivery)
 	return page
 }
 

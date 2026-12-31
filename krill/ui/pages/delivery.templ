@@ -21,6 +21,10 @@ type DeliveryEntity struct {
 	// Kind is "Feature" or "Requirement"; Label's prefix is the display number,
 	// not the kind.
 	Kind string
+
+	// Shipment is the operator's inline shipment action for an eligible
+	// unshipped row; nil for readers, shipped rows and ineligible containers.
+	Shipment *ItemShipment
 }
 
 // DeliveryBreakdown is a partially-complete container's shipped/unshipped scope.
