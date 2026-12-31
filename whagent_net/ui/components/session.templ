@@ -44,6 +44,12 @@ type SessionView struct {
 	ErrorDetail   string
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+
+	// Pinned response settings from the session's agent revision.
+	PinnedSchema   bool
+	PinnedSchemaJSON string
+	PinnedLimit    int32
+	PinnedHasLimit bool
 }
 
 // TranscriptEventView is a plain rendering-ready projection of one
@@ -58,6 +64,9 @@ type TranscriptEventView struct {
 	Type        string
 	Payload     []byte
 	CommittedAt time.Time
+
+	ResponseProgress *ResponseProgressView
+	ResponseOutcome  *ResponseOutcomeView
 }
 
 // SessionDetailData carries SessionDetail's page-level parameterisation
@@ -91,6 +100,9 @@ type SessionDetailData struct {
 	// (../handlers_session_usage_live.go's sessionUsageTopics) -- see that
 	// function's doc comment for why it is not simply Topics reused.
 	UsageTopics []string
+
+	// TurnResponse is the composer's one-turn response contract state.
+	TurnResponse TurnResponseControlsData
 }
 
 // stateBadgeVariant maps a SessionView.State string onto htmxui's generic
@@ -212,7 +224,7 @@ templ SessionDetail(data SessionDetailData) {
 			     never reaches this branch, so no composer/stop markup
 			     exists in their response at all. -->
 			<div id="composer-slot" class="sticky bottom-4 z-10 pt-2">
-				@OwnerControls(data.Session.SessionID, data.Session.State)
+				@OwnerControlsWithResponse(data.Session.SessionID, data.Session.State, "", data.TurnResponse)
 			</div>
 		}
 	}
@@ -335,13 +347,25 @@ const (
 // real inline error from handleSendTurn rather than a control that
 // silently vanished mid-typing.
 templ OwnerControls(sessionID string, state string) {
+	@OwnerControlsWithResponse(sessionID, state, "", TurnResponseControlsData{
+		SessionID:      sessionID,
+		AgentID:        "",
+		Mode:           "inherit",
+		PreviewMode:    "inherit",
+		PinnedDefault:  3,
+	})
+}
+
+// OwnerControlsWithResponse is OwnerControls with the composer's retained
+// prompt and one-turn response settings for a failed send.
+templ OwnerControlsWithResponse(sessionID string, state string, prompt string, response TurnResponseControlsData) {
 	<div class="flex flex-col gap-1">
 		if !isTerminalSessionState(state) {
 			<div class="flex justify-end">
 				@StopControl(sessionID, "")
 			</div>
 		}
-		@Composer(sessionID, "")
+		@ComposerWithResponse(sessionID, "", prompt, response)
 	</div>
 }
 
@@ -379,6 +403,18 @@ templ sendIcon() {
 // so a failed-submission round trip needs the same behaviour rewired
 // into the fresh textarea it just rendered, not only the original one.
 templ Composer(sessionID string, errMsg string) {
+	@ComposerWithResponse(sessionID, errMsg, "", TurnResponseControlsData{
+		SessionID:      sessionID,
+		Mode:           "inherit",
+		PreviewMode:    "inherit",
+		PinnedDefault:  3,
+		PreviewLimit:   3,
+	})
+}
+
+// ComposerWithResponse renders the composer with retained prompt and
+// one-turn response settings after a failed preview or send.
+templ ComposerWithResponse(sessionID string, errMsg string, prompt string, response TurnResponseControlsData) {
 	<form
 		id={ composerFormID }
 		hx-post={ fmt.Sprintf("/sessions/%s/turns", sessionID) }
@@ -388,6 +424,7 @@ templ Composer(sessionID string, errMsg string) {
 		if errMsg != "" {
 			<div role="alert" class="alert alert-error mb-2">{ errMsg }</div>
 		}
+		@TurnResponseControls(response)
 		<div class="flex items-end gap-2 rounded-3xl border border-base-300 bg-base-100 shadow-sm p-2 pl-4">
 			<textarea
 				name="input"
@@ -396,7 +433,7 @@ templ Composer(sessionID string, errMsg string) {
 				class="textarea textarea-ghost w-full resize-none focus:outline-none min-h-10 max-h-52 py-2 px-0 leading-6"
 				placeholder="Send a message..."
 				required
-			></textarea>
+			>{ prompt }</textarea>
 			<button type="submit" class="btn btn-circle btn-primary btn-sm shrink-0" aria-label="Send message">
 				@sendIcon()
 			</button>
@@ -517,6 +554,10 @@ func eventTypePrefix(eventType string) string {
 		return "capped"
 	case eventType == "failure":
 		return "failure"
+	case strings.HasPrefix(eventType, "response_progress"):
+		return "response_progress"
+	case eventType == "response_outcome":
+		return "response_outcome"
 	case strings.HasPrefix(eventType, "tool_call:"):
 		return "tool_call"
 	case strings.HasPrefix(eventType, "tool_result:"):
@@ -620,6 +661,10 @@ templ EventRow(ev TranscriptEventView) {
 				@cappedRow(ev)
 			case "failure":
 				@failureRow(ev)
+			case "response_progress":
+				@ResponseStatus(responseProgressStatus(ev))
+			case "response_outcome":
+				@ResponseStatus(responseOutcomeStatus(ev))
 			default:
 				<p class="text-base-content/60 text-sm">Unrecognized event type: { ev.Type }</p>
 		}
@@ -789,4 +834,60 @@ func decodeFailurePayload(raw []byte) (failureEventPayload, error) {
 	var p failureEventPayload
 	err := json.Unmarshal(raw, &p)
 	return p, err
+}
+
+
+// responseProgressStatus renders typed progress metadata, falling back to
+// decoding the JSON payload when a test or older surface only carries it.
+func responseProgressStatus(ev TranscriptEventView) ResponseStatusData {
+	attempt, limit := int32(0), int32(0)
+	if ev.ResponseProgress != nil {
+		attempt, limit = ev.ResponseProgress.Attempt, ev.ResponseProgress.AttemptLimit
+	} else {
+		var p struct {
+			Attempt      int32 `json:"attempt"`
+			AttemptLimit int32 `json:"attempt_limit"`
+		}
+		if err := json.Unmarshal(ev.Payload, &p); err == nil {
+			attempt, limit = p.Attempt, p.AttemptLimit
+		}
+	}
+	if attempt == 0 {
+		if idx := strings.LastIndex(ev.Type, ":"); idx >= 0 {
+			attempt = int32(atoiSafe(ev.Type[idx+1:]))
+		}
+	}
+	return ResponseStatusData{Kind: "progress", Attempt: attempt, AttemptLimit: limit}
+}
+
+// responseOutcomeStatus converts a structured response_outcome failure into
+// a safe status row without ever touching candidate content.
+func responseOutcomeStatus(ev TranscriptEventView) ResponseStatusData {
+	data := ResponseStatusData{Kind: "failure"}
+	if ev.ResponseOutcome != nil && ev.ResponseOutcome.Failure != nil {
+		f := ev.ResponseOutcome.Failure
+		data.Code, data.AttemptsUsed, data.AttemptLimit = f.Code, f.AttemptsUsed, f.AttemptLimit
+		data.Path, data.Reason = f.Path, f.Reason
+		return data
+	}
+	var o struct {
+		Failure *ResponseFailureView `json:"failure"`
+	}
+	if err := json.Unmarshal(ev.Payload, &o); err == nil && o.Failure != nil {
+		f := o.Failure
+		data.Code, data.AttemptsUsed, data.AttemptLimit = f.Code, f.AttemptsUsed, f.AttemptLimit
+		data.Path, data.Reason = f.Path, f.Reason
+	}
+	return data
+}
+
+func atoiSafe(s string) int {
+	n := 0
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return 0
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n
 }

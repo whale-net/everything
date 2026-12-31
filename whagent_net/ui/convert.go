@@ -159,6 +159,16 @@ func sessionToView(sess *whagentpb.Session) components.SessionView {
 	if sess.ErrorDetail != nil {
 		view.ErrorDetail = *sess.ErrorDetail
 	}
+	if settings := sess.GetResponseSettings(); settings != nil {
+		if settings.Schema != nil && settings.Schema.Root != nil {
+			view.PinnedSchema = true
+			view.PinnedSchemaJSON = responseSchemaJSON(settings.Schema)
+		}
+		if settings.AttemptLimit != nil {
+			view.PinnedLimit = *settings.AttemptLimit
+			view.PinnedHasLimit = true
+		}
+	}
 	return view
 }
 
@@ -182,7 +192,7 @@ func usageToView(u *whagentpb.SessionUsage) components.UsageView {
 // components.TranscriptEventView (FR2's exact field set: event_id, seq,
 // turn, type, payload, committed_at).
 func transcriptEventToView(ev *whagentpb.TranscriptEvent) components.TranscriptEventView {
-	return components.TranscriptEventView{
+	view := components.TranscriptEventView{
 		EventID:     ev.GetEventId(),
 		Seq:         ev.GetSeq(),
 		Turn:        ev.GetTurn(),
@@ -190,4 +200,35 @@ func transcriptEventToView(ev *whagentpb.TranscriptEvent) components.TranscriptE
 		Payload:     ev.GetPayload(),
 		CommittedAt: ev.GetCommittedAt().AsTime(),
 	}
+	if p := ev.GetResponseProgress(); p != nil {
+		view.ResponseProgress = &components.ResponseProgressView{
+			Attempt:      p.GetAttempt(),
+			AttemptLimit: p.GetAttemptLimit(),
+		}
+	}
+	if o := ev.GetResponseOutcome(); o != nil {
+		view.ResponseOutcome = responseOutcomeToView(o)
+	}
+	return view
+}
+
+func responseOutcomeToView(o *whagentpb.ResponseOutcome) *components.ResponseOutcomeView {
+	if o == nil {
+		return nil
+	}
+	if jsonVal, ok := o.Outcome.(*whagentpb.ResponseOutcome_AcceptedJson); ok {
+		return &components.ResponseOutcomeView{AcceptedJSON: jsonVal.AcceptedJson}
+	}
+	if fail := o.GetFailure(); fail != nil {
+		return &components.ResponseOutcomeView{
+			Failure: &components.ResponseFailureView{
+				Code:         fail.GetCode(),
+				AttemptsUsed: fail.GetAttemptsUsed(),
+				AttemptLimit: fail.GetAttemptLimit(),
+				Path:         fail.GetPath(),
+				Reason:       fail.GetReason(),
+			},
+		}
+	}
+	return nil
 }

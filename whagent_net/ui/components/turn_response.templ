@@ -1,0 +1,193 @@
+package components
+
+// TurnResponseControlsData is the composer's one-turn response contract
+// state. It is rendered from the session's pinned GetSession settings and
+// retained verbatim when a preview or send fails.
+type TurnResponseControlsData struct {
+	SessionID string
+
+	// Pinned agent revision information from the session row.
+	AgentID         string
+	PinnedSchema    bool
+	PinnedLimit     int32
+	PinnedHasLimit  bool
+	PinnedDefault   int32
+
+	// Current unsaved form values.
+	Mode            string
+	SchemaJSON      string
+	AttemptLimit    string
+	PreviewMode     string
+	PreviewEnforced bool
+	PreviewLimit    int32
+
+	SchemaError  string
+	LimitError   string
+	PreviewError string
+}
+
+// ResponseProgressView is one correction-attempt status event. It never
+// contains candidate content.
+type ResponseProgressView struct {
+	Attempt      int32
+	AttemptLimit int32
+}
+
+// ResponseFailureView is the sanitized exhaustion diagnostic.
+type ResponseFailureView struct {
+	Code         string
+	AttemptsUsed int32
+	AttemptLimit int32
+	Path         string
+	Reason       string
+}
+
+// ResponseOutcomeView is either the accepted JSON or a structured failure.
+type ResponseOutcomeView struct {
+	AcceptedJSON string
+	Failure      *ResponseFailureView
+}
+
+// ResponseStatusData is ResponseStatus's rendering input for either a
+// correction-attempt progress row or a safe terminal failure row.
+type ResponseStatusData struct {
+	Kind         string // "progress" or "failure"
+	Attempt      int32
+	AttemptLimit int32
+	AttemptsUsed int32
+	Code         string
+	Path         string
+	Reason       string
+}
+
+func tryLimitText(n int32, has bool, def int32) string {
+	if has {
+		return "attempt limit " + intToString(n)
+	}
+	return "attempt limit " + intToString(def) + " (default)"
+}
+
+func intToString(n int32) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var buf [12]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}
+
+// TurnResponseControls renders the pinned revision summary, the one-turn
+// override inputs and the live effective preview inside the composer form.
+templ TurnResponseControls(data TurnResponseControlsData) {
+	<section id="turn-response-controls" class="rounded-btn border border-base-300 bg-base-100/80 p-3 mb-2 text-sm">
+		<div id="turn-response-pinned" class="text-base-content/70 mb-2">
+			<span>Pinned agent revision: <span class="font-mono">{ data.AgentID }</span></span>
+			<span class="ml-2">
+				(
+				if data.PinnedSchema {
+					<span>response schema pinned</span>
+				} else {
+					<span>no schema pinned</span>
+				}
+				, { tryLimitText(data.PinnedLimit, data.PinnedHasLimit, data.PinnedDefault) }
+				)
+			</span>
+		</div>
+		<div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+			<label class="form-control">
+				<span class="label-text">One-turn response mode</span>
+				<select
+					id="turn-response-mode"
+					name="response_mode"
+					class="select select-bordered select-sm w-full"
+					hx-post={ "/sessions/" + data.SessionID + "/turns/preview" }
+					hx-trigger="change"
+					hx-target="#turn-response-controls"
+					hx-swap="outerHTML"
+				>
+					<option value="inherit" selected?={ data.Mode == "inherit" || data.Mode == "" }>Inherit pinned</option>
+					<option value="replace" selected?={ data.Mode == "replace" }>Replace schema</option>
+					<option value="disable" selected?={ data.Mode == "disable" }>Disable enforcement</option>
+				</select>
+			</label>
+			<label class="form-control">
+				<span class="label-text">One-turn attempt limit (1-10; blank = inherited)</span>
+				<input
+					id="turn-response-attempt-limit"
+					type="number"
+					name="response_attempt_limit"
+					min="1"
+					max="10"
+					class="input input-bordered input-sm w-full"
+					value={ data.AttemptLimit }
+					hx-post={ "/sessions/" + data.SessionID + "/turns/preview" }
+					hx-trigger="change"
+					hx-target="#turn-response-controls"
+					hx-swap="outerHTML"
+				/>
+			</label>
+		</div>
+		<label class="form-control mt-2">
+			<span class="label-text">Replacement schema JSON (used only in replace mode)</span>
+			<textarea
+				id="turn-response-schema"
+				name="response_schema"
+				rows="4"
+				class="textarea textarea-bordered textarea-sm w-full font-mono"
+				hx-post={ "/sessions/" + data.SessionID + "/turns/preview" }
+				hx-trigger="change"
+				hx-target="#turn-response-controls"
+				hx-swap="outerHTML"
+			>{ data.SchemaJSON }</textarea>
+		</label>
+		if data.SchemaError != "" {
+			<div id="turn-response-schema-error" class="alert alert-error mt-1 text-sm py-1" role="alert">{ data.SchemaError }</div>
+		}
+		if data.LimitError != "" {
+			<div id="turn-response-limit-error" class="alert alert-error mt-1 text-sm py-1" role="alert">{ data.LimitError }</div>
+		}
+		if data.PreviewError != "" {
+			<div id="turn-response-preview-error" class="alert alert-error mt-1 text-sm py-1" role="alert">{ data.PreviewError }</div>
+		}
+		<div id="turn-response-preview" class="mt-2 text-xs text-base-content/70" role="status">
+			if data.PreviewEnforced {
+				<span>Effective: enforced ({ data.PreviewMode })</span>
+			} else {
+				<span>Effective: disabled ({ data.PreviewMode })</span>
+			}
+			<span class="ml-2">attempt limit { intToString(data.PreviewLimit) }</span>
+		</div>
+	</section>
+}
+
+// ResponseStatus renders correction progress separately from tool rows and
+// renders a sanitized structured failure with no candidate content.
+templ ResponseStatus(data ResponseStatusData) {
+	if data.Kind == "progress" {
+		<div role="status" class="text-xs text-info" data-response-status="progress">
+			<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+			Validating response: attempt { intToString(data.Attempt) } of { intToString(data.AttemptLimit) }
+		</div>
+	} else {
+		<div role="alert" class="alert alert-error text-sm py-2" data-response-status="failure">
+			<div>
+				<div>Response contract failed: <span class="font-mono">{ data.Code }</span></div>
+				<div>Attempts used: { intToString(data.AttemptsUsed) } of { intToString(data.AttemptLimit) }</div>
+				<div>Last failure at <span class="font-mono">{ data.Path }</span>: { data.Reason }</div>
+			</div>
+		</div>
+	}
+}
