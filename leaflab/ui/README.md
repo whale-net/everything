@@ -50,7 +50,7 @@ The page's Go flow (`leaflab/browserflash`, compiled to wasm) talks to the board
 | `GET /flash/part` | One part of that release's flash set, checked against its recorded digest before anything is written. |
 | `GET /flash/board` | Whether LeafLab knows the board, who owns it, and whether it holds a current owner and valid device credential. |
 | `POST /flash/enrolment-code` | A fresh one-time enrolment code for the flashing user when the board cannot keep its credential; `Cache-Control: no-store`. |
-| `GET /flash/checkin` | Whether the board has connected running the flashed build since the write. |
+| `GET /flash/checkin` | Whether the caller's board has connected running the flashed build since the write (unowned and other owners' boards always read as not reported). |
 
 **Port problems.** When no port can be selected or opened, the page lists driver (with Silicon Labs and WCH download links), permission and port-in-use remedies.
 

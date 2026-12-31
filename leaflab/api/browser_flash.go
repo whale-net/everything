@@ -164,7 +164,6 @@ func (s *LeafLabAPIServer) CheckBrowserFlashBoard(ctx context.Context, req *pb.C
 	switch {
 	case row.OwnerUserID == nil:
 		resp.Ownership = pb.BrowserFlashBoardOwnership_BROWSER_FLASH_BOARD_OWNERSHIP_UNOWNED
-		resp.DisplayName = row.DisplayName
 	case *row.OwnerUserID == callerID:
 		resp.Ownership = pb.BrowserFlashBoardOwnership_BROWSER_FLASH_BOARD_OWNERSHIP_CALLER
 		resp.DisplayName = row.DisplayName
@@ -175,9 +174,11 @@ func (s *LeafLabAPIServer) CheckBrowserFlashBoard(ctx context.Context, req *pb.C
 	return resp, nil
 }
 
+// GetBrowserFlashCheckIn reports the board's newest check-in only while the
+// caller currently owns it. Reports from before the caller's ownership began
+// are never read.
 func (s *LeafLabAPIServer) GetBrowserFlashCheckIn(ctx context.Context, req *pb.GetBrowserFlashCheckInRequest) (*pb.GetBrowserFlashCheckInResponse, error) {
-	callerID, err := s.callerUserIDForRead(ctx)
-	if err != nil {
+	if _, err := s.callerUserIDForRead(ctx); err != nil {
 		return nil, err
 	}
 	if s.browserFlash == nil {
@@ -195,10 +196,14 @@ func (s *LeafLabAPIServer) GetBrowserFlashCheckIn(ctx context.Context, req *pb.G
 	if !found {
 		return &pb.GetBrowserFlashCheckInResponse{}, nil
 	}
-	if board.OwnerUserID != nil && *board.OwnerUserID != callerID {
+	v, err := s.visibleBoard(ctx, board.BoardID)
+	if status.Code(err) == codes.NotFound {
 		return &pb.GetBrowserFlashCheckInResponse{}, nil
 	}
-	row, reported, err := s.browserFlash.BrowserFlashCheckIn(ctx, deviceID, req.GetSince().AsTime())
+	if err != nil {
+		return nil, err
+	}
+	row, reported, err := s.browserFlash.BrowserFlashCheckIn(ctx, deviceID, v.Clamp(req.GetSince().AsTime()))
 	if err != nil {
 		s.logger.Error("browser flash check-in lookup failed", "device_id", deviceID, "error", err)
 		return nil, status.Error(codes.Internal, "browser flash check-in lookup failed")

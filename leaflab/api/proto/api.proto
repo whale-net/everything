@@ -1238,7 +1238,8 @@ message GetEnrolmentCodeStatusRequest {
 
 message GetEnrolmentCodeStatusResponse {
   EnrolmentCodeState state = 1;
-  // The board that used the code; set only when state is used.
+  // The board that used the code; set only when state is used and the caller
+  // still owns that board. Reporting state is set only in the same case.
   optional int64 board_id = 2;
   string device_id = 3;
   // Whether that board is reporting.
@@ -1309,7 +1310,7 @@ message CheckBrowserFlashBoardResponse {
   // True when LeafLab has a board row for device_id.
   bool known = 1;
   BrowserFlashBoardOwnership ownership = 2;
-  // The board's display name; set only for CALLER or UNOWNED.
+  // The board's display name; set only for CALLER.
   string display_name = 3;
   // True when the board has an open owner and device credential; always
   // false for OTHER or NONE so another owner's state is not disclosed.

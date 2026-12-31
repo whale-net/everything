@@ -79,11 +79,14 @@ func TestReadback_SignedInUserSeesOnlyOwnBoards(t *testing.T) {
 
 func TestGetEnrolmentCodeStatus(t *testing.T) {
 	past, soon := time.Now().Add(-time.Minute), time.Now().Add(time.Minute)
+	ownedSince := time.Now().Add(-time.Hour)
 	board := int64(100)
 	for name, tc := range map[string]struct {
 		row       EnrolmentCodeRow
 		state     pb.EnrolmentCodeState
 		reporting pb.ReportingState
+		// shown is whether the board id and device id may be returned.
+		shown bool
 	}{
 		"unused":     {row: EnrolmentCodeRow{ExpiresAt: soon}, state: pb.EnrolmentCodeState_ENROLMENT_CODE_STATE_UNUSED},
 		"expired":    {row: EnrolmentCodeRow{ExpiresAt: past}, state: pb.EnrolmentCodeState_ENROLMENT_CODE_STATE_EXPIRED},
@@ -92,11 +95,27 @@ func TestGetEnrolmentCodeStatus(t *testing.T) {
 			row:       EnrolmentCodeRow{ExpiresAt: past, ConsumedAt: &past, BoardID: &board, DeviceID: "mine", IssuerOwnsBoard: true, LastReadingAt: &past},
 			state:     pb.EnrolmentCodeState_ENROLMENT_CODE_STATE_USED,
 			reporting: pb.ReportingState_REPORTING_STATE_REPORTING,
+			shown:     true,
 		},
 		"used and silent": {
 			row:       EnrolmentCodeRow{ExpiresAt: past, ConsumedAt: &past, BoardID: &board, DeviceID: "mine", IssuerOwnsBoard: true},
 			state:     pb.EnrolmentCodeState_ENROLMENT_CODE_STATE_USED,
 			reporting: pb.ReportingState_REPORTING_STATE_NEVER_REPORTED,
+			shown:     true,
+		},
+		"used, reading from before the current ownership": {
+			row: EnrolmentCodeRow{ExpiresAt: past, ConsumedAt: &past, BoardID: &board, DeviceID: "mine", IssuerOwnsBoard: true,
+				HistoryFrom: &ownedSince, LastReadingAt: timePtr(ownedSince.Add(-time.Minute))},
+			state:     pb.EnrolmentCodeState_ENROLMENT_CODE_STATE_USED,
+			reporting: pb.ReportingState_REPORTING_STATE_NEVER_REPORTED,
+			shown:     true,
+		},
+		"used, reading inside the current ownership": {
+			row: EnrolmentCodeRow{ExpiresAt: past, ConsumedAt: &past, BoardID: &board, DeviceID: "mine", IssuerOwnsBoard: true,
+				HistoryFrom: &ownedSince, LastReadingAt: &past},
+			state:     pb.EnrolmentCodeState_ENROLMENT_CODE_STATE_USED,
+			reporting: pb.ReportingState_REPORTING_STATE_REPORTING,
+			shown:     true,
 		},
 		"used, board since handed over": {
 			row:   EnrolmentCodeRow{ExpiresAt: past, ConsumedAt: &past, BoardID: &board, DeviceID: "mine", LastReadingAt: &past},
@@ -115,8 +134,13 @@ func TestGetEnrolmentCodeStatus(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.state, got.State)
 			assert.Equal(t, tc.reporting, got.ReportingState)
-			assert.Equal(t, tc.row.DeviceID, got.DeviceId)
-			assert.Equal(t, tc.row.BoardID, got.BoardId)
+			if tc.shown {
+				assert.Equal(t, tc.row.DeviceID, got.DeviceId)
+				assert.Equal(t, tc.row.BoardID, got.BoardId)
+			} else {
+				assert.Empty(t, got.DeviceId, "a board the issuer no longer owns must not be named")
+				assert.Nil(t, got.BoardId)
+			}
 
 			_, err = srv.GetEnrolmentCodeStatus(readbackCredentialCtx("other"), req)
 			assert.Equal(t, codes.NotFound, status.Code(err))
