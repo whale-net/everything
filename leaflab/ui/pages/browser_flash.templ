@@ -113,6 +113,10 @@ templ BrowserFlashPage(data BrowserFlashPageData) {
 										<span class="label-text">Routine re-flash (default): replace the firmware and keep the board's identity and settings</span>
 									</label>
 									<label class="label cursor-pointer">
+										<input type="radio" name="browser-flash-mode" id="browser-flash-mode-new-board" value="new-board" class="radio"/>
+										<span class="label-text">New board (default): give this board a new identity and install the firmware</span>
+									</label>
+									<label class="label cursor-pointer">
 										<input type="radio" name="browser-flash-mode" id="browser-flash-mode-reenrol" value="reenrol" class="radio"/>
 										<span class="label-text">Re-enrol from scratch: erase the whole board and write a new identity</span>
 									</label>

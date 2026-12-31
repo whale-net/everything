@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"sync"
 	"syscall/js"
 
@@ -83,6 +84,48 @@ func (f jsSerialFlasher) Verify(context.Context) error {
 
 // httpPartFetcher downloads release parts from LeafLab's own origin using
 // the browser's fetch. It never sends board secrets anywhere.
+type browserFlashBoardResponse struct {
+	Known                             bool   `json:"known"`
+	Ownership                         string `json:"ownership"`
+	DisplayName                       string `json:"display_name"`
+	HasCurrentOwnerAndValidCredential bool   `json:"has_current_owner_and_valid_credential"`
+}
+
+type httpBoardChecker struct{}
+
+func (httpBoardChecker) CheckBoard(_ context.Context, deviceID string) (browserflash.BoardCheck, error) {
+	endpoint := "/flash/board?device_id=" + url.QueryEscape(deviceID)
+	var resp browserFlashBoardResponse
+	if err := fetchJSON(endpoint, &resp); err != nil {
+		return browserflash.BoardCheck{}, err
+	}
+	return browserflash.BoardCheck{
+		Known:                             resp.Known,
+		Ownership:                         parseBoardOwnership(resp.Ownership),
+		DisplayName:                       resp.DisplayName,
+		HasCurrentOwnerAndValidCredential: resp.HasCurrentOwnerAndValidCredential,
+	}, nil
+}
+
+func parseBoardOwnership(raw string) browserflash.BoardOwnership {
+	value := strings.ToUpper(strings.TrimSpace(raw))
+	value = strings.TrimPrefix(value, "BROWSER_FLASH_BOARD_OWNERSHIP_")
+	switch value {
+	case "NONE":
+		return browserflash.OwnershipNone
+	case "UNOWNED":
+		return browserflash.OwnershipUnowned
+	case "CALLER":
+		return browserflash.OwnershipCaller
+	case "OTHER":
+		return browserflash.OwnershipOther
+	case "UNSPECIFIED":
+		return browserflash.OwnershipUnspecified
+	default:
+		return browserflash.OwnershipUnspecified
+	}
+}
+
 type httpPartFetcher struct{}
 
 func (httpPartFetcher) FetchPart(_ context.Context, releaseID int64, partName string) ([]byte, error) {
@@ -186,6 +229,10 @@ type sessionState struct {
 	// password is never sent to the server.
 	guard           browserflash.WriteGuard
 	guardReady      bool
+	boardNVS        []byte
+	flashSet        browserflash.FlashSet
+	flashSetReady   bool
+	identityImage   []byte
 	stickerPassword string
 }
 
@@ -194,7 +241,7 @@ var (
 	session   sessionState
 )
 
-func previewFlow() map[string]any {
+func previewFlow(_ []js.Value) map[string]any {
 	flasher := jsSerialFlasher{adapter: js.Global().Get("leafLabSerialAdapter")}
 	ctx := context.Background()
 
@@ -231,7 +278,8 @@ func previewFlow() map[string]any {
 	result := browserflash.PreviewRelease(preview)
 
 	sessionMu.Lock()
-	session = sessionState{
+	previous := session
+	next := sessionState{
 		chip:         chip,
 		flashSize:    flashSize,
 		mac:          mac,
@@ -239,6 +287,11 @@ func previewFlow() map[string]any {
 		preview:      preview,
 		previewReady: result.Ready,
 	}
+	if previous.deviceID == deviceID {
+		next.stickerPassword = previous.stickerPassword
+		next.identityImage = previous.identityImage
+	}
+	session = next
 	sessionMu.Unlock()
 
 	state := "preview"
@@ -262,7 +315,7 @@ func previewFlow() map[string]any {
 	return out
 }
 
-func downloadFlow() map[string]any {
+func downloadFlow(_ []js.Value) map[string]any {
 	sessionMu.Lock()
 	current := session
 	sessionMu.Unlock()
@@ -273,6 +326,12 @@ func downloadFlow() map[string]any {
 	if err != nil {
 		return errorState("Could not download and verify the release parts: " + err.Error())
 	}
+	sessionMu.Lock()
+	if session.deviceID == current.deviceID {
+		session.flashSet = flashSet
+		session.flashSetReady = true
+	}
+	sessionMu.Unlock()
 	return map[string]any{
 		"state":        "verified",
 		"build_number": current.preview.BuildNumber,
@@ -287,12 +346,256 @@ func downloadFlow() map[string]any {
 	}
 }
 
-func guardFlow() map[string]any {
-	return errorState("The guarded write flow is not implemented yet.")
+func confirmationMap(c browserflash.Confirmation) map[string]any {
+	out := map[string]any{
+		"mode":        string(c.Mode),
+		"required":    c.Required,
+		"destructive": c.Destructive,
+		"board_name":  c.BoardName,
+		"statement":   c.Statement,
+	}
+	if c.Kept != nil {
+		out["kept"] = c.Kept
+	}
+	if c.Replaced != nil {
+		out["replaced"] = c.Replaced
+	}
+	if c.Destroyed != nil {
+		out["destroyed"] = c.Destroyed
+	}
+	return out
 }
 
-func writeFlow() map[string]any {
-	return errorState("The guarded write flow is not implemented yet.")
+func guardResponse(current sessionState, guard browserflash.WriteGuard, sticker string) map[string]any {
+	out := map[string]any{
+		"allowed":              guard.Allowed,
+		"refusal":              string(guard.Refusal),
+		"message":              guard.Message,
+		"existing":             guard.Existing,
+		"display_name":         guard.DisplayName,
+		"default_mode":         string(guard.DefaultMode),
+		"ownership":            string(guard.Ownership),
+		"has_identity":         guard.Board.HasIdentity,
+		"has_credential":       guard.Board.HasCredential,
+		"has_sticker_password": guard.Board.HasStickerPassword,
+		"device_id":            current.deviceID,
+		"chip":                 current.chip,
+		"flash_size":           current.flashSize,
+		"mac":                  current.mac,
+		"build_number":         current.preview.BuildNumber,
+		"release_id":           current.preview.ReleaseID,
+	}
+	if sticker != "" {
+		out["sticker_password"] = sticker
+		out["sticker_password_available"] = true
+	}
+	if !guard.Allowed {
+		out["state"] = "guard_refused"
+		return out
+	}
+	out["state"] = "guard_allowed"
+	out["routine_confirmation"] = confirmationMap(browserflash.RoutineConfirmation(guard))
+	out["reenrol_confirmation"] = confirmationMap(browserflash.ReenrolConfirmation(guard))
+	return out
+}
+
+func refreshStickerPassword(ctx context.Context, flasher browserflash.SerialFlasher, session *sessionState) {
+	if session.stickerPassword == "" {
+		return
+	}
+	if pw, ok, err := browserflash.ReadStickerPassword(ctx, flasher); err == nil && ok {
+		session.stickerPassword = pw
+	}
+}
+
+func guardFlow(_ []js.Value) map[string]any {
+	sessionMu.Lock()
+	current := session
+	sessionMu.Unlock()
+	if !current.previewReady {
+		return errorState("No compatible release has been checked for this board yet.")
+	}
+
+	flasher := jsSerialFlasher{adapter: js.Global().Get("leafLabSerialAdapter")}
+	ctx := context.Background()
+
+	nvs, _, readErr := browserflash.ReadBoardPartitions(ctx, flasher)
+	guard, guardErr := browserflash.CheckWriteGuard(ctx, flasher, httpBoardChecker{}, current.deviceID)
+	if readErr != nil || guardErr != nil {
+		guard = browserflash.WriteGuard{
+			Allowed: false,
+			Refusal: browserflash.GuardRefusedCannotTell,
+			Message: browserflash.CannotTellMessage,
+		}
+	}
+
+	sessionMu.Lock()
+	session.guard = guard
+	session.guardReady = true
+	if readErr == nil {
+		session.boardNVS = nvs
+	}
+	refreshStickerPassword(ctx, flasher, &session)
+	sticker := session.stickerPassword
+	current = session
+	sessionMu.Unlock()
+
+	return guardResponse(current, guard, sticker)
+}
+
+func parseWriteRequest(args []js.Value) (mode string, confirmed bool) {
+	if len(args) == 0 {
+		return "", false
+	}
+	arg := args[0]
+	if arg.Type() == js.TypeString {
+		var req struct {
+			Mode      string `json:"mode"`
+			Confirmed bool   `json:"confirmed"`
+		}
+		if err := json.Unmarshal([]byte(arg.String()), &req); err == nil {
+			return req.Mode, req.Confirmed
+		}
+		return "", false
+	}
+	if arg.Type() == js.TypeObject {
+		if v := arg.Get("mode"); v.Type() == js.TypeString {
+			mode = v.String()
+		}
+		if v := arg.Get("confirmed"); v.Type() == js.TypeBoolean {
+			confirmed = v.Bool()
+		}
+	}
+	return mode, confirmed
+}
+
+func writeFlow(args []js.Value) map[string]any {
+	requestedMode, confirmed := parseWriteRequest(args)
+
+	sessionMu.Lock()
+	current := session
+	sessionMu.Unlock()
+	if !current.previewReady {
+		return errorState("No compatible release has been checked for this board yet.")
+	}
+
+	flasher := jsSerialFlasher{adapter: js.Global().Get("leafLabSerialAdapter")}
+	ctx := context.Background()
+
+	nvs, _, readErr := browserflash.ReadBoardPartitions(ctx, flasher)
+	guard, guardErr := browserflash.CheckWriteGuard(ctx, flasher, httpBoardChecker{}, current.deviceID)
+	if readErr != nil || guardErr != nil {
+		guard = browserflash.WriteGuard{
+			Allowed: false,
+			Refusal: browserflash.GuardRefusedCannotTell,
+			Message: browserflash.CannotTellMessage,
+		}
+	}
+
+	sessionMu.Lock()
+	session.guard = guard
+	session.guardReady = true
+	if readErr == nil {
+		session.boardNVS = nvs
+	}
+	refreshStickerPassword(ctx, flasher, &session)
+	sticker := session.stickerPassword
+	current = session
+	sessionMu.Unlock()
+
+	if !guard.Allowed || readErr != nil {
+		return guardResponse(current, guard, sticker)
+	}
+
+	flashSet := current.flashSet
+	if !current.flashSetReady || len(flashSet.Parts) == 0 {
+		var err error
+		flashSet, err = browserflash.DownloadFlashSet(ctx, current.chip, current.flashSize, current.preview, httpPartFetcher{})
+		if err != nil {
+			return errorState("Could not download and verify the release parts: " + err.Error())
+		}
+		sessionMu.Lock()
+		session.flashSet = flashSet
+		session.flashSetReady = true
+		sessionMu.Unlock()
+	}
+
+	opts := browserflash.PlanOptions{NVS: current.boardNVS}
+	if len(opts.NVS) == 0 {
+		opts.NVS = nvs
+	}
+	mode := browserflash.Mode(strings.TrimSpace(requestedMode))
+	if mode == "" {
+		mode = guard.DefaultMode
+	}
+	if mode == browserflash.ModeNewBoard || mode == browserflash.ModeReenrol {
+		identityImage := current.identityImage
+		if len(identityImage) == 0 {
+			img, err := browserflash.NewIdentityImage()
+			if err != nil {
+				return errorState("Could not generate a new board identity: " + err.Error())
+			}
+			identityImage = img.Image
+			sessionMu.Lock()
+			if session.deviceID == current.deviceID {
+				session.identityImage = identityImage
+			}
+			sessionMu.Unlock()
+		}
+		opts.Identity = identityImage
+	}
+	result, err := browserflash.RunGuardedFlash(ctx, flasher, guard, flashSet, opts, mode, confirmed)
+	if err != nil {
+		message := err.Error()
+		if result.Message != "" {
+			message = result.Message
+		}
+		out := map[string]any{
+			"state":             "error",
+			"message":           message,
+			"verified":          false,
+			"board_may_not_run": result.BoardMayNotRun,
+		}
+		if sticker != "" {
+			out["sticker_password"] = sticker
+			out["sticker_password_available"] = true
+		}
+		return out
+	}
+	if result.StickerPasswordAvailable && result.StickerPassword != "" {
+		sticker = result.StickerPassword
+		sessionMu.Lock()
+		session.stickerPassword = result.StickerPassword
+		sessionMu.Unlock()
+	}
+	if !result.Verified {
+		out := map[string]any{
+			"state":             "failed",
+			"message":           result.Message,
+			"verified":          false,
+			"board_may_not_run": result.BoardMayNotRun,
+			"failed_segment":    result.FailedSegment,
+			"device_id":         current.deviceID,
+		}
+		if sticker != "" {
+			out["sticker_password"] = sticker
+			out["sticker_password_available"] = true
+		}
+		return out
+	}
+	out := map[string]any{
+		"state":             "written",
+		"message":           result.Message,
+		"verified":          true,
+		"board_may_not_run": false,
+		"build_number":      current.preview.BuildNumber,
+		"device_id":         current.deviceID,
+	}
+	if sticker != "" {
+		out["sticker_password"] = sticker
+		out["sticker_password_available"] = true
+	}
+	return out
 }
 
 func errorState(message string) map[string]any {
@@ -302,13 +605,14 @@ func errorState(message string) map[string]any {
 	}
 }
 
-func promiseExport(run func() map[string]any) js.Func {
-	return js.FuncOf(func(_ js.Value, _ []js.Value) any {
+func promiseExport(run func([]js.Value) map[string]any) js.Func {
+	return js.FuncOf(func(_ js.Value, args []js.Value) any {
+		callArgs := append([]js.Value(nil), args...)
 		var executor js.Func
-		executor = js.FuncOf(func(_ js.Value, args []js.Value) any {
-			resolve := args[0]
+		executor = js.FuncOf(func(_ js.Value, pargs []js.Value) any {
+			resolve := pargs[0]
 			go func() {
-				result := runSafely(run)
+				result := runSafely(func() map[string]any { return run(callArgs) })
 				payload, err := json.Marshal(result)
 				if err != nil {
 					payload = []byte(`{"state":"error","message":"Could not encode the flash result."}`)
