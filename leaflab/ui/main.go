@@ -546,6 +546,7 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /flash/part", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashPart)))
 	mux.HandleFunc("GET /flash/board", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashBoard)))
 	mux.HandleFunc("GET /flash/checkin", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashCheckIn)))
+	mux.HandleFunc("POST /flash/enrolment-code", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashEnrolmentCode)))
 }
 
 func handleAgentAccessUnavailable(w http.ResponseWriter, _ *http.Request) {

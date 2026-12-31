@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"syscall/js"
+	"time"
 
 	"github.com/whale-net/everything/leaflab/browserflash"
 )
@@ -124,6 +125,45 @@ func parseBoardOwnership(raw string) browserflash.BoardOwnership {
 	default:
 		return browserflash.OwnershipUnspecified
 	}
+}
+
+type browserFlashEnrolmentCodeResponse struct {
+	Code      string `json:"code"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+type httpEnrolmentCodeIssuer struct{}
+
+// IssueEnrolmentCode requests a fresh one-time code over POST to LeafLab's
+// own origin; the code is never logged or put in a URL.
+func (httpEnrolmentCodeIssuer) IssueEnrolmentCode(context.Context) (browserflash.EnrolmentCode, error) {
+	init := js.Global().Get("Object").New()
+	init.Set("method", "POST")
+	resp, err := await(js.Global().Call("fetch", "/flash/enrolment-code", init))
+	if err != nil {
+		return browserflash.EnrolmentCode{}, err
+	}
+	if !resp.Get("ok").Bool() {
+		return browserflash.EnrolmentCode{}, fmt.Errorf("POST /flash/enrolment-code failed with HTTP %d", resp.Get("status").Int())
+	}
+	buf, err := await(resp.Call("arrayBuffer"))
+	if err != nil {
+		return browserflash.EnrolmentCode{}, err
+	}
+	var body browserFlashEnrolmentCodeResponse
+	if err := json.Unmarshal(valueBytes(js.Global().Get("Uint8Array").New(buf)), &body); err != nil {
+		return browserflash.EnrolmentCode{}, fmt.Errorf("decode enrolment code response: %w", err)
+	}
+	if strings.TrimSpace(body.Code) == "" {
+		return browserflash.EnrolmentCode{}, fmt.Errorf("browserflash: enrolment code response had no code")
+	}
+	issued := browserflash.EnrolmentCode{Code: body.Code}
+	if body.ExpiresAt != "" {
+		if expires, err := time.Parse(time.RFC3339, body.ExpiresAt); err == nil {
+			issued.ExpiresAt = expires
+		}
+	}
+	return issued, nil
 }
 
 type httpPartFetcher struct{}
@@ -368,22 +408,24 @@ func confirmationMap(c browserflash.Confirmation) map[string]any {
 
 func guardResponse(current sessionState, guard browserflash.WriteGuard, sticker string) map[string]any {
 	out := map[string]any{
-		"allowed":              guard.Allowed,
-		"refusal":              string(guard.Refusal),
-		"message":              guard.Message,
-		"existing":             guard.Existing,
-		"display_name":         guard.DisplayName,
-		"default_mode":         string(guard.DefaultMode),
-		"ownership":            string(guard.Ownership),
-		"has_identity":         guard.Board.HasIdentity,
-		"has_credential":       guard.Board.HasCredential,
-		"has_sticker_password": guard.Board.HasStickerPassword,
-		"device_id":            current.deviceID,
-		"chip":                 current.chip,
-		"flash_size":           current.flashSize,
-		"mac":                  current.mac,
-		"build_number":         current.preview.BuildNumber,
-		"release_id":           current.preview.ReleaseID,
+		"allowed":                                guard.Allowed,
+		"refusal":                                string(guard.Refusal),
+		"message":                                guard.Message,
+		"existing":                               guard.Existing,
+		"display_name":                           guard.DisplayName,
+		"default_mode":                           string(guard.DefaultMode),
+		"ownership":                              string(guard.Ownership),
+		"has_identity":                           guard.Board.HasIdentity,
+		"has_credential":                         guard.Board.HasCredential,
+		"has_sticker_password":                   guard.Board.HasStickerPassword,
+		"has_stored_wifi":                        guard.Board.HasStoredWifi,
+		"has_current_owner_and_valid_credential": guard.HasCurrentOwnerAndValidCredential,
+		"device_id":                              current.deviceID,
+		"chip":                                   current.chip,
+		"flash_size":                             current.flashSize,
+		"mac":                                    current.mac,
+		"build_number":                           current.preview.BuildNumber,
+		"release_id":                             current.preview.ReleaseID,
 	}
 	if sticker != "" {
 		out["sticker_password"] = sticker
@@ -443,34 +485,35 @@ func guardFlow(_ []js.Value) map[string]any {
 	return guardResponse(current, guard, sticker)
 }
 
-func parseWriteRequest(args []js.Value) (mode string, confirmed bool) {
+type flashWriteRequest struct {
+	Mode         string                             `json:"mode"`
+	Confirmed    bool                               `json:"confirmed"`
+	WiFiSSID     string                             `json:"wifi_ssid"`
+	WiFiPassword string                             `json:"wifi_password"`
+	Overrides    browserflash.ProvisioningOverrides `json:"overrides"`
+}
+
+func parseWriteRequest(args []js.Value) flashWriteRequest {
+	var req flashWriteRequest
 	if len(args) == 0 {
-		return "", false
+		return req
 	}
 	arg := args[0]
 	if arg.Type() == js.TypeString {
-		var req struct {
-			Mode      string `json:"mode"`
-			Confirmed bool   `json:"confirmed"`
-		}
-		if err := json.Unmarshal([]byte(arg.String()), &req); err == nil {
-			return req.Mode, req.Confirmed
-		}
-		return "", false
+		_ = json.Unmarshal([]byte(arg.String()), &req)
+		return req
 	}
-	if arg.Type() == js.TypeObject {
-		if v := arg.Get("mode"); v.Type() == js.TypeString {
-			mode = v.String()
-		}
-		if v := arg.Get("confirmed"); v.Type() == js.TypeBoolean {
-			confirmed = v.Bool()
+	if arg.Type() == js.TypeObject && !arg.IsNull() {
+		if raw := js.Global().Get("JSON").Call("stringify", arg); raw.Type() == js.TypeString {
+			_ = json.Unmarshal([]byte(raw.String()), &req)
 		}
 	}
-	return mode, confirmed
+	return req
 }
 
 func writeFlow(args []js.Value) map[string]any {
-	requestedMode, confirmed := parseWriteRequest(args)
+	request := parseWriteRequest(args)
+	requestedMode, confirmed := request.Mode, request.Confirmed
 
 	sessionMu.Lock()
 	current := session
@@ -520,13 +563,28 @@ func writeFlow(args []js.Value) map[string]any {
 		sessionMu.Unlock()
 	}
 
-	opts := browserflash.PlanOptions{NVS: current.boardNVS}
-	if len(opts.NVS) == 0 {
-		opts.NVS = nvs
-	}
 	mode := browserflash.Mode(strings.TrimSpace(requestedMode))
 	if mode == "" {
 		mode = guard.DefaultMode
+	}
+	settings, err := browserflash.ProvisioningChanges(guard.Board, mode, browserflash.ProvisioningInput{
+		WiFiSSID:     request.WiFiSSID,
+		WiFiPassword: request.WiFiPassword,
+		Overrides:    request.Overrides,
+	})
+	if err != nil {
+		return errorState("Check the Wi-Fi and override settings: " + err.Error())
+	}
+	if browserflash.NeedsEnrolmentCode(guard, mode) {
+		issued, err := (httpEnrolmentCodeIssuer{}).IssueEnrolmentCode(ctx)
+		if err != nil {
+			return errorState("Could not request an enrolment code: " + err.Error())
+		}
+		settings = browserflash.WithEnrolmentCode(settings, issued.Code)
+	}
+	opts := browserflash.PlanOptions{NVS: current.boardNVS, Settings: settings}
+	if len(opts.NVS) == 0 {
+		opts.NVS = nvs
 	}
 	if mode == browserflash.ModeNewBoard || mode == browserflash.ModeReenrol {
 		identityImage := current.identityImage

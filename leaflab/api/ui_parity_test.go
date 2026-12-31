@@ -17,6 +17,7 @@ import (
 // configuration actions, each with the RPC that does the same through the API.
 var uiConfigurationRoutes = map[string]string{
 	"POST /enrolment-codes":               "CreateEnrolmentCode",
+	"POST /flash/enrolment-code":          "CreateEnrolmentCode",
 	"POST /boards/{board_id}/repair-code": "CreateRepairCode",
 	"POST /boards/{board_id}/rename":      "RenameBoard",
 	"POST /boards/{board_id}/region":      "SetBoardRegion",
@@ -128,5 +129,9 @@ func TestUIParity_EveryChangingRPCTheUICalls(t *testing.T) {
 		writes++
 		assertCredentialCallable(t, m[1], "UI call")
 	}
-	assert.GreaterOrEqual(t, writes, len(uiConfigurationRoutes), "UI client calls were not all found")
+	configurationRPCs := map[string]bool{}
+	for _, rpc := range uiConfigurationRoutes {
+		configurationRPCs[rpc] = true
+	}
+	assert.GreaterOrEqual(t, writes, len(configurationRPCs), "UI client calls were not all found")
 }
