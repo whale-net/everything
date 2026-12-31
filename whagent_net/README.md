@@ -384,6 +384,12 @@ role, whose name you choose (e.g. `whagent-api-admin`): create it under
 no one can read history. It is unrelated to the ui's
 `WHAGENT_GRANT_ADMIN_ROLE`.
 
+The ui's `WHAGENT_AGENT_ADMIN_ROLE` gates the agent edit/history pages and
+the unsaved response-contract format/check endpoints; it must match the
+api's `WHAGENT_API_ADMIN_ROLE`. The local Tiltfile defaults it to
+`whagent-agents-admin` (the argok8s dev/prod value), so with `AUTH_MODE=none`
+the editor works at `http://localhost:8081` without extra setup.
+
 Realm configuration itself (creating the role, the group, and granting
 it) is **manual** in this repo today — there is no in-repo Keycloak
 realm-config-as-code for whagent-net, so this section is the deliverable
