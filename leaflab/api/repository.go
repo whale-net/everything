@@ -1206,6 +1206,10 @@ func (r *Repository) beginHandover(ctx context.Context, boardID int64) (pgx.Tx, 
 			return nil, fmt.Errorf("handover of board %d: %w", boardID, err)
 		}
 	}
+	if err := desiredstate.ClearPendingChanges(ctx, tx, boardID); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, fmt.Errorf("handover of board %d: %w", boardID, err)
+	}
 	return tx, nil
 }
 

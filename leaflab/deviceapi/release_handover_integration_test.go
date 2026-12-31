@@ -55,6 +55,8 @@ func TestReleasedBoard_ExchangeRefusedThenNextHolderEnrols_Integration(t *testin
 		VALUES (1, 'esp32', 'm', 0, repeat('a', 64), 1, repeat('b', 64), 'c', 'k', 'r')`)
 	exec(`INSERT INTO firmware_release_approval (board_id, firmware_release_id, approved_by_leaflab_user_id)
 		SELECT $1, firmware_release_id, $2 FROM firmware_release`, board, alice)
+	exec(`INSERT INTO sensor_desired_change (board_id, target_key, field, value)
+		VALUES ($1, 'sensor:1', 'name', '{"name":"stale"}'::jsonb)`, board)
 
 	s, body = post(t, h, "dev-handoff", issue(bob), "bob-cred")
 	require.Equal(t, 200, s, body)
@@ -65,6 +67,10 @@ func TestReleasedBoard_ExchangeRefusedThenNextHolderEnrols_Integration(t *testin
 	var state string
 	require.NoError(t, pool.QueryRow(ctx, `SELECT state FROM firmware_release_approval WHERE board_id = $1`, board).Scan(&state))
 	assert.Equal(t, "cancelled", state)
+	var openChanges int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM sensor_desired_change
+		WHERE board_id = $1 AND valid_to IS NULL`, board).Scan(&openChanges))
+	assert.Zero(t, openChanges, "pending changes of the previous owner do not carry over")
 
 	u, n := owner(t, pool, board)
 	assert.Equal(t, bob, u)

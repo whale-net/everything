@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/whale-net/everything/leaflab/desiredstate"
 	"github.com/whale-net/everything/leaflab/enrolment"
 	"github.com/whale-net/everything/libs/go/logging"
 )
@@ -125,13 +126,16 @@ func (p *PostgresStore) enrolTx(ctx context.Context, req EnrolRequest, code *enr
 			boardID, code.IssuerUserID, now); err != nil {
 			return 0, fmt.Errorf("open owner: %w", err)
 		}
-		// Firmware queued under an earlier ownership never carries over.
+		// Firmware and pending changes under an earlier ownership never carry over.
 		if _, err := tx.Exec(ctx, `WITH cancelled AS (
 				UPDATE firmware_release_approval SET state = 'cancelled', state_changed_at = NOW()
 				WHERE board_id = $1 AND state = 'pending')
 			UPDATE firmware_offer SET superseded_at = NOW() WHERE board_id = $1 AND superseded_at IS NULL`,
 			boardID); err != nil {
 			return 0, fmt.Errorf("cancel queued firmware: %w", err)
+		}
+		if err := desiredstate.ClearPendingChanges(ctx, tx, boardID); err != nil {
+			return 0, err
 		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE device_credential SET valid_to = $2 WHERE board_id = $1 AND valid_to IS NULL`, boardID, now); err != nil {
