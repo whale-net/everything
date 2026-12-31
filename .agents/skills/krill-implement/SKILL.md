@@ -54,6 +54,11 @@ Define once per conversation via `define_subagent`:
 - `krill-validator`: `system_prompt` from `references/agents/validator.md`, `enable_mcp_tools: true`, `enable_write_tools: false` (Wait: `validator` runs `bazel build`/`bazel test` via `run_command`, so set `enable_write_tools: true` while its prompt enforces read-only!).
 - `krill-mergepush`: `system_prompt` from `references/agents/mergepush.md`, `enable_mcp_tools: true`, `enable_write_tools: true`.
 
+In Pi, dispatch these through the `Agent` tool without a `model:` argument
+(`subagent-model-policy` pins the model from the session model), and put
+`CONVENTIONS.md` § "Context discipline" in every dispatch prompt: projected
+krill fields, narrow shell reads, logs to a file, ≤10-line report.
+
 ## Steps
 
 0. **Prerequisites:** `init_session {}` once and keep `session_id` as

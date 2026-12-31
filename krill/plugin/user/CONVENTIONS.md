@@ -568,6 +568,20 @@ table above in one block at the end (after the role/mode instruction) —
 keeps the message diffable and auditable, and mirrors the id-not-body rule
 instead of interleaving ids through prose.
 
+**Waiting and reuse.** Dispatch subagents in the background and end the turn
+— the completion notification is the wait. Do not burn turns polling a
+running agent (result/status loops or a bare "still running" reply); block
+on a result only when it gates the very next step. A phase or persona that
+was interrupted resumes the same agent (`resume: <agent-id>` in Pi,
+`SendMessage` elsewhere) rather than a fresh dispatch that re-reads
+everything it had already read.
+
+**The orchestrator does not do phase work inline.** A loop skill's session
+only dispatches and relays: if the main thread is running a phase's
+shell/git/PR commands or editing files, that phase was not delegated. A
+subagent reports a short verdict plus ids, PR links, and counts — never raw
+command output or entity bodies.
+
 ## Model tiers
 
 Per-persona defaults:
@@ -589,6 +603,38 @@ model for the run: `stakeholder`/`help` → `sonnet`, `reviewer`/`system-validat
 `worker`/`validator`/`mergepush` stay `haiku`. Off by default: current-
 generation models make the lower tier sufficient; opt in for a run that
 needs deeper reasoning.
+
+In Pi a private `subagent-model-policy` extension pins every subagent model
+from the main session's model family instead — claude →
+`claude-sdk/claude-haiku-5-5`, gemini → `antigravity/gemini-helium`,
+otherwise `openrouter/deepseek/deepseek-v4.1-flash-1214`. Don't pass a
+per-persona `model` there (the extension fills it); an explicit `model`
+argument is the user's override and always wins.
+
+## Context discipline
+
+Context is re-read on every turn — in the orchestrator and in every persona
+it spawns — so an oversized tool result costs its size times the turns that
+follow it. Keep reads narrow and payloads projected:
+
+- **Never `cat` a whole skill, persona, or reference file in the
+  orchestrator.** The skill body is already injected where the harness
+  supports skills; pass each subagent the persona file path
+  (`references/agents/<name>.md`) and let it read only its own file. For
+  `references/CONVENTIONS.md` (34KB) grep the heading, then read that
+  slice: `grep -n '^## ' …` → `sed -n <a>,<b>p …`.
+- **krill MCP via codemode returns only projected fields** the persona
+  needs — never the raw `structuredContent` (`list_tasks`/`get_task`/
+  `get_design_session` payloads run 40–70KB). Project to ids, titles,
+  lanes, status, branch, PR.
+- **Narrow shell reads:** `rg -n --max-count`, `sed -n a,bp`, `head`,
+  `git log -n 15 --oneline`, `gh pr list --json number,url,headRefName`.
+  Build/test output goes to a file; the subagent greps the failing lines
+  and reports pass/fail plus failing ids.
+- **Reports are short:** a persona/phase subagent's final message is ≤10
+  lines of ids, verdicts, PR links, and counts.
+- Where the harness caps an oversized tool result and saves the full text
+  to disk, grep that saved file instead of re-running the wide command.
 
 ## API call volume
 

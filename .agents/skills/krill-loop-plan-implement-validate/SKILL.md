@@ -36,6 +36,29 @@ Define two reusable subagent types once per conversation via `define_subagent`:
 - `krill-phase-runner`: `enable_subagent_tools: true, enable_mcp_tools: true, enable_write_tools: true`, instructed to call `lookup_skill` for the requested phase skill (`krill-plan`, `krill-implement`, or `krill-validate`) and execute it end-to-end, returning only the requested summary.
 - `krill-final-verifier`: `enable_subagent_tools: false, enable_mcp_tools: false, enable_write_tools: true` (for read-only `gh`/`git` checks via `run_command`), instructed to verify PRs and `origin/main` independently.
 
+## Pi harness notes
+
+- The skill body is already injected — do not re-read `SKILL.md` or
+  `references/CONVENTIONS.md` into this session. Hand each subagent the
+  persona file path (`references/agents/<name>.md`) plus the ids; it reads
+  only its own persona file (and greps CONVENTIONS.md for one section when
+  it needs a mechanic).
+- Dispatch with Pi's `Agent` tool (`subagent_type: general-purpose`,
+  background). Do not pass `model:` — the `subagent-model-policy` extension
+  pins the subagent model from this session's model (claude → haiku, gemini →
+  helium, otherwise deepseek-1214); pass `model:` only when the user asks for
+  a specific model.
+- After dispatching, end the turn: the completion notification is the wait.
+  No polling turns (`get_subagent_result` loops, `bg_status`, bare status
+  text); block with `get_subagent_result {wait: true}` only when the result
+  gates the next step. Resume an interrupted subagent (`resume: <agent-id>`)
+  instead of dispatching a fresh one.
+- This session orchestrates only — `Agent`, `get_subagent_result`, and small
+  `codemode` krill reads. Never run `bash`/`git`/`gh`/`edit` for a phase here.
+- End every subagent prompt with: "Reply with ≤10 lines: ids, verdicts, PR
+  links. No raw command output or entity bodies." (`CONVENTIONS.md` § Context
+  discipline applies to orchestrator and subagents alike.)
+
 ## Steps
 
 1. **Confirm root state.** Check the design session (or FeatureSet slice)
