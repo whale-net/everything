@@ -14,6 +14,8 @@ This generates:
   {name}_lib  — cc_library with your sources + Arduino core + board_pins
   {name}_elf  — cc_binary (ELF, inspect with readelf / objdump)
   {name}_bin  — genrule → flashable .bin (via esptool elf2image)
+  {name}_flash_set — directory target → bootloader.bin, partitions.bin, otadata.bin
+                      and flash_set.json describing the complete USB flash set
   {name}_merged_bin — genrule → merged flashable .bin at 0x0 (via esptool merge_bin)
   {name}_provenance — genrule → {name}.provenance.json (hardware_target, build number,
                       trust-anchor marker, key slots) for CI; no signing
@@ -38,6 +40,51 @@ def firmware_change_detect_srcs(elf):
         "//tools/firmware:cpu_xtensa": [elf],
         "//conditions:default": [],
     })
+
+def _flash_set_impl(ctx):
+    out_dir = ctx.actions.declare_directory(ctx.attr.name)
+    if len(ctx.attr.part_names) != len(ctx.attr.parts) or len(ctx.attr.part_offsets) != len(ctx.attr.parts):
+        fail("flash_set: part_names, part_offsets and parts must have equal length")
+
+    args = ctx.actions.args()
+    args.add("--out-dir", out_dir.path)
+    args.add("--chip", ctx.attr.chip)
+    args.add("--flash-size", ctx.attr.flash_size)
+    inputs = []
+    for i, dep in enumerate(ctx.attr.parts):
+        files = dep[DefaultInfo].files.to_list()
+        if len(files) != 1:
+            fail("flash_set: part %s must produce exactly one file" % ctx.attr.part_names[i])
+        inputs.append(files[0])
+        args.add("--part", "%s=%s=%s" % (ctx.attr.part_names[i], ctx.attr.part_offsets[i], files[0].path))
+
+    app = ctx.file.app
+    inputs.append(app)
+    args.add("--part", "app=%s=%s" % (ctx.attr.app_offset, app.path))
+
+    ctx.actions.run(
+        executable = ctx.executable.tool,
+        arguments = [args],
+        inputs = inputs,
+        outputs = [out_dir],
+        mnemonic = "GenerateFlashSet",
+        progress_message = "Generating USB flash set %s" % ctx.attr.name,
+    )
+    return [DefaultInfo(files = depset([out_dir]))]
+
+_flash_set = rule(
+    implementation = _flash_set_impl,
+    attrs = {
+        "app": attr.label(allow_single_file = True, mandatory = True),
+        "app_offset": attr.string(mandatory = True),
+        "chip": attr.string(mandatory = True),
+        "flash_size": attr.string(mandatory = True),
+        "part_names": attr.string_list(mandatory = True),
+        "part_offsets": attr.string_list(mandatory = True),
+        "parts": attr.label_list(allow_files = True, mandatory = True),
+        "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
+    },
+)
 
 def esp32_firmware(name, srcs, deps = [], copts = [], hardware_target = None, build_number = 0, flash_config = None, flash_name = "flash", reenrol_name = None, identity_generator = None, identity_data = [], **kwargs):
     """Creates {name}_lib, {name}_elf, {name}_bin, {name}_merged_bin, and :flash targets.
@@ -185,6 +232,23 @@ def esp32_firmware(name, srcs, deps = [], copts = [], hardware_target = None, bu
         cmd = " ".join(bin_cmd),
         target_compatible_with = ESP32_COMPAT,
         tools = bin_tools,
+    )
+
+    for seg in flash_config.pre_segments:
+        if getattr(flash_config, "identity_offset", None) == seg.addr:
+            fail("esp32_firmware(%s): flash set must never include the identity partition" % name)
+    _flash_set(
+        name = name + "_flash_set",
+        app = ":" + name + "_bin",
+        app_offset = flash_config.app_offset,
+        chip = flash_config.chip,
+        flash_size = flash_config.flash_size,
+        part_names = [seg.name for seg in flash_config.pre_segments],
+        part_offsets = [seg.addr for seg in flash_config.pre_segments],
+        parts = [seg.label for seg in flash_config.pre_segments],
+        tool = "//tools/firmware/esp32:flash_set",
+        target_compatible_with = ESP32_COMPAT,
+        visibility = ["//visibility:public"],
     )
 
     merged_cmd_parts = [

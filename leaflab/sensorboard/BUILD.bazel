@@ -164,6 +164,12 @@ py_test(
 )
 
 py_test(
+    name = "flash_set_layout_test",
+    srcs = ["flash_set_layout_test.py"],
+    main = "flash_set_layout_test.py",
+)
+
+py_test(
     name = "flash_layout_test",
     srcs = ["flash_layout_test.py"],
     main = "flash_layout_test.py",

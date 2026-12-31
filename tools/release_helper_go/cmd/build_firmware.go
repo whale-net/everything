@@ -17,7 +17,27 @@ import (
 const (
 	firmwareImageName      = "image.bin"
 	firmwareProvenanceName = "provenance.json"
+	firmwareFlashSetDir    = "flash_set"
+	firmwareFlashSetJSON   = "flash_set.json"
 )
+
+// FirmwareFlashSetPart is one part entry in flash_set.json.
+type FirmwareFlashSetPart struct {
+	Name   string `json:"name"`
+	Offset int64  `json:"offset"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+// FirmwareFlashSet is the manifest emitted by the <name>_flash_set target.
+type FirmwareFlashSet struct {
+	Chip      string                 `json:"chip"`
+	FlashSize string                 `json:"flash_size"`
+	Parts     []FirmwareFlashSetPart `json:"parts"`
+}
+
+// firmwareFlashSetPartNames lists the parts a complete USB flash set carries.
+var firmwareFlashSetPartNames = []string{"bootloader", "partitions", "otadata", "app"}
 
 // BuildFirmwareParams configures ExecuteBuildFirmware.
 type BuildFirmwareParams struct {
@@ -91,6 +111,13 @@ func ExecuteBuildFirmware(p BuildFirmwareParams) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(p.OutputDir, firmwareProvenanceName), prov, 0644)
+}
+
+// copyFlashSet copies the generated flash set into OutputDir/flash_set after
+// checking every part exists and the app digest matches the build-numbered image.
+func copyFlashSet(flashSetDir, outputDir string, image []byte) error {
+	// TODO(implementation): validate flash_set.json parts and copy into outputDir/flash_set.
+	return fmt.Errorf("flash set copy not implemented")
 }
 
 // withBuildNumber sets build_number in the sidecar JSON (the BUILD-time value
