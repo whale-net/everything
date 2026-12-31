@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
 )
@@ -115,4 +116,21 @@ func TestShowAllSensors_PostReadsTheCurrentAddress(t *testing.T) {
 		req.Header.Set("HX-Current-URL", current)
 		assert.Equal(t, want, showAllSensors(req), current)
 	}
+}
+
+// The saved zone reaches the reading time on both the page and pushed updates.
+func TestBoardOverview_LastReadingUsesTheSavedZone(t *testing.T) {
+	const want = "Last reading 2026-12-30 20:12"
+	fake := newHiddenSensorFake(leaflabapipb.SensorChangeStatus_SENSOR_CHANGE_STATUS_WAITING)
+	fake.userSettingsResp = &leaflabapipb.GetUserSettingsResponse{TimeZone: "America/New_York"}
+	fake.boardDetailResp.Sensors[0].LatestReading = &leaflabapipb.LatestReading{
+		Value: 20, Valid: true,
+		RecordedAt: timestamppb.New(time.Date(2026, 12, 31, 1, 12, 7, 0, time.UTC)),
+	}
+	hub, closeBroker := newBoardEventsHub("", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	t.Cleanup(func() { closeBroker() }) //nolint:errcheck
+	srv := newLiveServer(t, fake, hub)
+
+	assert.Contains(t, hiddenSensorPage(t, fake, ""), want)
+	assert.Contains(t, nextFrame(t, openStream(t, srv.URL+"/boards/7/events?tab=overview"), 2*time.Second), want)
 }

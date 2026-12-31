@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
@@ -107,4 +108,47 @@ func TestBoardOverview_SaysWhenTheLastReadingArrived(t *testing.T) {
 	sensor.LatestReading = &leaflabapipb.LatestReading{Value: 20, Valid: true, RecordedAt: timestamppb.New(at)}
 
 	assert.Contains(t, overviewBody(t, false, sensor), "Last reading 2026-05-01 12:00")
+}
+
+// The reading time follows the viewer's zone, including across a date change.
+func TestBoardOverview_LastReadingIsInTheViewersZone(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	sensor := overviewSensor(1, "air-temp", leaflabapipb.SensorState_SENSOR_STATE_ACTIVE)
+	sensor.LatestReading = &leaflabapipb.LatestReading{
+		Value: 20, Valid: true,
+		RecordedAt: timestamppb.New(time.Date(2026, 12, 31, 1, 12, 7, 0, time.UTC)),
+	}
+	page := view(TabOverview, boardDetailResp(7, "leaflab-aaaaaaaaaaaa", "", false, nil, []*leaflabapipb.SensorDetail{sensor}))
+	page.TimeZone, page.TimeLocation = "America/New_York", loc
+
+	body := renderPage(t, BoardDetail(layoutData(), page))
+
+	assert.Contains(t, body, "Last reading 2026-12-30 20:12")
+	assert.NotContains(t, body, "2026-12-31")
+}
+
+func TestBoardOverview_LatestValueIsRounded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		value     float64
+		unit      string
+		valid     bool
+		want, raw string
+	}{
+		"long float":         {1903.8753662109375, "lx", true, "1903.88 lx", "1903.875"},
+		"negative":           {-4.126999855041504, "degC", true, "-4.13 degC", "-4.126"},
+		"no unit":            {0.3333333432674408, "", true, "0.33", "0.333"},
+		"invalid is rounded": {999.9000244140625, "degC", false, "999.9 degC", "999.9000"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sensor := overviewSensor(1, "light", leaflabapipb.SensorState_SENSOR_STATE_ACTIVE)
+			sensor.Unit = tc.unit
+			sensor.LatestReading = &leaflabapipb.LatestReading{Value: tc.value, Valid: tc.valid, RecordedAt: timestamppb.Now()}
+
+			body := overviewBody(t, false, sensor)
+
+			assert.Contains(t, body, tc.want)
+			assert.NotContains(t, body, tc.raw)
+		})
+	}
 }
