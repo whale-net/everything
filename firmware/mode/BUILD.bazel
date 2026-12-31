@@ -1,0 +1,17 @@
+"""Board mode state machine: normal or provisioning."""
+
+package(default_visibility = ["//visibility:public"])
+
+# Host-safe.
+cc_library(
+    name = "mode_controller",
+    srcs = ["mode_controller.cc"],
+    hdrs = [
+        "mode_controller.h",
+        "provisioning.h",
+    ],
+    deps = [
+        "//firmware/button:button_gesture",
+        "//firmware/led:led_pattern",
+    ],
+)

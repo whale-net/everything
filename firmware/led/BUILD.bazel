@@ -1,0 +1,10 @@
+"""Status LED blink patterns."""
+
+package(default_visibility = ["//visibility:public"])
+
+# Host-safe: the caller supplies the clock and drives the GPIO.
+cc_library(
+    name = "led_pattern",
+    srcs = ["led_pattern.cc"],
+    hdrs = ["led_pattern.h"],
+)

@@ -1,0 +1,10 @@
+"""Debounced push-button gesture classification."""
+
+package(default_visibility = ["//visibility:public"])
+
+# Host-safe: the caller samples the GPIO and supplies the clock.
+cc_library(
+    name = "button_gesture",
+    srcs = ["button_gesture.cc"],
+    hdrs = ["button_gesture.h"],
+)
