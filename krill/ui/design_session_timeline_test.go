@@ -266,9 +266,8 @@ func TestRevisionEventSummary_IsComposedFromTheRoundsOwnContent(t *testing.T) {
 
 // TestSessionDetailTimeline_LogReadFailureDegradesOneRegion is FR e5ad1a5b:
 // a log that cannot be read costs the operator the timeline and nothing
-// else. The rail, the opening statement and the follow-up form all still
-// render, because they are answers to different questions and none of them
-// depends on the log read having succeeded.
+// else for readers. The questions still render, but a fresh history is
+// required before offering write controls.
 func TestSessionDetailTimeline_LogReadFailureDegradesOneRegion(t *testing.T) {
 	sessionID, productID := uuid.New(), uuid.New()
 	questions := []store.OpenQuestion{

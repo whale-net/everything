@@ -705,10 +705,12 @@ that already records its outcome where the operator is looking — the
 credential mint's one-time token block, the revoked row flipping to
 "revoked" — names no message and correctly shows no toast.
 
-**A redirect is the only thing that carries a flash**, so the design-session
-forms (`design_write.go`) name a message on the same cookie: both their
-success outcomes navigate (303 for no-JS, `HX-Redirect` for htmx) and
-neither has a body to state the outcome in.
+**A redirect is the only thing that carries a flash.** Opening a design
+session navigates in both modes (303 or `HX-Redirect`). Sending an answer
+with scripting swaps the session round and toasts only after a confirmed
+write and refresh; without scripting it flashes on the 303. A refused
+answer, unknown outcome or failed refresh stays in context with inline
+feedback rather than claiming success or replaying the POST.
 
 **The flash is only read by a full page load.** `withFlashSuccess` returns
 the body untouched for an htmx request: a fragment renders no document, so
@@ -1583,12 +1585,33 @@ So, when adding a write surface:
 - No view-model may carry a `store.Subject` (or any other field a
   browser could have filled in). If a page can display a subject, it
   displays one the server read.
-- A write route is mounted through `app.operatorRoute` — never a path
-  that can render before `requireOperator` has run.
+- Mount a write route through `app.operatorRoute` to resolve identity and
+  the bearer token. This is not a persona check. For the C63 workspace
+  forms, `checkWorkspacePost` also requires the current Swarm Operator,
+  verifies Origin or Referer against `KRILL_UI_PUBLIC_URL` (including
+  scheme and port), rejects conflicting browser origin signals, and
+  allows only the action's form fields. Check scope, exact target and
+  eligibility before calling `withKrillSession`.
 - `htmxui` never sees a `Subject` or an `htmxauth.UserInfo` at all:
   `ShellData.UserLabel` is a plain string, resolved in the seam. htmxui §1
   requires components to stay free of a specific auth dependency, which is
   also what lets an `AUTH_MODE=none` deployment render the chrome.
+
+### Answer submission and recovery
+
+Readers and approved sessions show questions without answer controls.
+The app binds an opaque form intent to the signed-in operator, product,
+action and exact session. One in-process reservation covers recheck,
+write and refresh, including script-free submissions. A consumed or
+expired form cannot send again. This is local repeat suppression, not a
+guarantee against concurrent external writers or across UI replicas.
+
+If the write's outcome is unknown, or a confirmed write cannot be fully
+refreshed, **Check this session** reads the same target's stage, history
+and questions without issuing another write. A failed read does not
+enable retry. After a successful check, review the history and current
+eligibility before sending again. A degraded refusal retains the draft
+for review after that check, never as hidden resolution inputs.
 
 ## Testing conventions
 
@@ -1612,6 +1635,23 @@ So, when adding a write surface:
   on a `popover` element (renders open), and `divide-<color>` utilities
   (the CDN stylesheet does not define them). Before shipping a visual
   change, also look at the page in a browser.
+
+To reproduce the answer interaction checks, use the opt-in loopback fixture.
+It needs Node, Playwright (`NODE_PATH` points to its `node_modules`), Chrome
+(`/usr/bin/google-chrome` or `KRILL_CHROME`) and access to the pinned UI assets.
+It uses a fake identity provider, API and store; no live Krill credentials or data.
+
+```sh
+bazel test //krill/ui:design_write_test --test_strategy=standalone \
+  --test_env=KRILL_ANSWER_BROWSER=1 --test_env=NODE_PATH --test_env=PATH \
+  --test_env=KRILL_CHROME --test_filter=TestWorkspaceAnswerBrowser \
+  --test_timeout=180 --test_output=errors
+```
+
+The fixture tabs to the composer and question tick, sends by keyboard, then
+checks the inline result or the native page. For uncertain outcomes it follows
+**Check this session** and verifies that the history appears after a GET, with
+one recorded answer write total.
 
 ## Known exceptions
 

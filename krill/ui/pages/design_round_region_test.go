@@ -80,6 +80,7 @@ func TestDesignSessionRoundContainsTheTimelineTheRailAndTheForm(t *testing.T) {
 		AnswersPath:    "/design/products/p/design-sessions/s/answers",
 		Events:         []RevisionEventRow{{ID: "e-1", SeqNo: 1, EventType: "draft"}},
 		OpenQuestions:  []OpenQuestionRow{{QuestionID: "q-1", Blocking: "blocking", Text: "Which flag table?"}},
+		CanAnswer:      true,
 		FollowUp:       "a half-typed thought",
 		CheckedResolve: map[string]bool{"q-1": true},
 	}))
@@ -108,6 +109,7 @@ func TestDesignSessionRoundOmitsTheFormWhenSignedOff(t *testing.T) {
 		ID:          "22222222-3333-4444-5555-666666666666",
 		AnswersPath: "/design/products/p/design-sessions/s/answers",
 		Stage:       "approved",
+		CanAnswer:   true,
 		SignedOff:   true,
 		OpenQuestions: []OpenQuestionRow{
 			{QuestionID: "q-1", Blocking: "blocking", Text: "Which flag table?"},
@@ -124,8 +126,9 @@ func TestDesignSessionRoundOmitsTheFormWhenSignedOff(t *testing.T) {
 	// Still a valid swap target, and the read view is untouched.
 	assert.Contains(t, out, `id="`+DesignSessionRoundAnchor+`"`)
 	assert.Contains(t, out, designSessionQuestionsAnchor)
-	assert.Contains(t, out, `data-krill="open-question-resolve"`,
-		"the rail still reads its questions; only the form is gone")
+	assert.Contains(t, out, "Which flag table?", "the question remains readable")
+	assert.NotContains(t, out, `data-krill="open-question-resolve"`,
+		"an approved session offers neither a form nor resolve controls")
 }
 
 // resolveCheckedIn reports whether the resolve box for questionID rendered
