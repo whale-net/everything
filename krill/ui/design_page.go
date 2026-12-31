@@ -132,16 +132,18 @@ func (app *App) buildDesignSessionDetail(ctx context.Context, productID, id uuid
 		page.OpenQuestions = openQuestionRows(questions)
 		for i := range page.OpenQuestions {
 			q := &page.OpenQuestions[i]
-			if anchor, ok := history.LatestOpeningAnchor[q.QuestionID]; ok {
-				q.OpeningAnchor = anchor
-				continue
-			}
 			if logErr == nil && q.OpenedAtSeqNo > 0 {
-				for _, ev := range events {
-					if ev.SeqNo == q.OpenedAtSeqNo {
-						q.OpeningAnchor = designRoundAnchor(ev.SeqNo)
+				for _, round := range history.Rounds {
+					if round.SeqNo == q.OpenedAtSeqNo {
+						q.OpeningAnchor = round.Anchor
 						break
 					}
+				}
+				continue
+			}
+			if logErr == nil {
+				if anchor, ok := history.LatestOpeningAnchor[q.QuestionID]; ok {
+					q.OpeningAnchor = anchor
 				}
 			}
 		}
