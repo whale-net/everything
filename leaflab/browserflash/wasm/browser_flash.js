@@ -72,7 +72,8 @@ const SerialFlasher = {
     const loader = connectedLoader();
     const bytes = new Uint8Array(data);
     await loader.writeFlash({
-      fileArray: [{ data: bytes, address }],
+      // writeFlash takes each image as a binary string, not a Uint8Array.
+      fileArray: [{ data: loader.ui8ToBstr(bytes), address }],
       flashSize: "keep",
       flashMode: "keep",
       flashFreq: "keep",
@@ -92,6 +93,23 @@ const SerialFlasher = {
     const loader = connectedLoader();
     await loader.eraseFlash();
     adapterState.lastWrites = [];
+  },
+  // Restarts the board into the firmware just written and releases the port.
+  async release() {
+    const transport = adapterState.transport;
+    adapterState.port = null;
+    adapterState.transport = null;
+    adapterState.loader = null;
+    adapterState.lastWrites = [];
+    if (!transport) {
+      return;
+    }
+    // Pulse RTS (the chip's EN line); esptool-js's hard reset never asserts it.
+    await transport.setDTR(false);
+    await transport.setRTS(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await transport.setRTS(false);
+    await transport.disconnect();
   },
   async verify() {
     const loader = connectedLoader();
@@ -494,7 +512,8 @@ function renderWriteResult(state) {
   if (state.state === "failed") {
     hide("browser-flash-mode-panel");
     hide("browser-flash-error");
-    setText("browser-flash-write-failure-message", state.message || "The flash did not finish, so the board may not run.");
+    const message = state.message || "The flash did not finish, so the board may not run.";
+    setText("browser-flash-write-failure-message", state.detail ? `${message} Details: ${state.detail}` : message);
     show("browser-flash-write-failure");
     return;
   }
@@ -526,6 +545,14 @@ async function handleWrite() {
   try {
     const result = await callFlash("write", { mode, confirmed, ...provisioningPayload() });
     renderWriteResult(result);
+    if (result && result.state === "written") {
+      hide("browser-flash-mode-panel");
+      try {
+        await SerialFlasher.release();
+      } catch (err) {
+        setText("browser-flash-message", `${result.message} Unplug the board and plug it back in to restart it.`);
+      }
+    }
     if (result && result.state === "written" && result.device_id && result.build_number) {
       startCheckInPolling(result.device_id, result.build_number, Math.floor(Date.now() / 1000));
     }

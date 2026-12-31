@@ -633,6 +633,7 @@ func writeFlow(args []js.Value) map[string]any {
 			"verified":          false,
 			"board_may_not_run": result.BoardMayNotRun,
 			"failed_segment":    result.FailedSegment,
+			"detail":            result.Detail,
 			"device_id":         current.deviceID,
 		}
 		if sticker != "" {
