@@ -222,6 +222,12 @@ whagent_on_behalf_of_allowed_client_ids = os.environ.get('WHAGENT_ON_BEHALF_OF_A
 # Empty fails closed: nobody can read history.
 whagent_api_admin_role = os.environ.get('WHAGENT_API_ADMIN_ROLE', '')
 
+# Realm role the ui checks for the agent editor and the unsaved format/check
+# endpoints (ENV.md "`ui` server"). Must match the api's
+# WHAGENT_API_ADMIN_ROLE; the same value argok8s dev/prod uses, so local Tilt
+# with AUTH_MODE=none exercises the editor instead of 403ing.
+whagent_agent_admin_role = os.environ.get('WHAGENT_AGENT_ADMIN_ROLE', 'whagent-agents-admin')
+
 # ===========================
 # ASS link-acceptance URL (issue #2646, FR1 "Link ASS identity")
 # ===========================
@@ -666,6 +672,8 @@ spec:
           value: "http://localhost:8082"
         - name: WHAGENT_UI_ASS_LINK_URL
           value: "{whagent_ui_ass_link_url}"
+        - name: WHAGENT_AGENT_ADMIN_ROLE
+          value: "{whagent_agent_admin_role}"
         - name: WHAGENT_UI_SIGNING_KEY_ID
           value: "{whagent_ui_signing_key_id}"
         - name: WHAGENT_UI_SIGNING_KEY
@@ -678,6 +686,7 @@ spec:
         rabbitmq_url=rabbitmq_url,
         whagent_oidc_issuer=whagent_oidc_issuer,
         whagent_ui_ass_link_url=whagent_ui_ass_link_url,
+        whagent_agent_admin_role=whagent_agent_admin_role,
         whagent_ui_signing_key_id=whagent_ui_signing_key_id,
         whagent_ui_signing_key_yaml=whagent_ui_signing_key_yaml,
         otel_endpoint=otel_endpoint,
