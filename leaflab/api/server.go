@@ -74,6 +74,7 @@ type repositoryStore interface {
 	ListHoldStates(ctx context.Context, boardID int64) (map[int64]configcompose.HoldState, error)
 	GetLatestAcceptedConfig(ctx context.Context, deviceID string) (*configpb.DeviceConfig, error)
 	ListSensorInventoryForBoard(ctx context.Context, boardID int64) ([]configcompose.InventorySensor, error)
+	ListSensorConfigEvidenceForBoard(ctx context.Context, boardID int64) ([]sensorConfigEvidence, error)
 	ListBoards(ctx context.Context) ([]BoardRow, error)
 	ListBoardsWithState(ctx context.Context) ([]BoardWithReadingRow, error)
 	GetBoardIdentity(ctx context.Context, boardID int64) (BoardIdentity, error)
@@ -498,9 +499,9 @@ func (s *LeafLabAPIServer) GetDeviceConfig(ctx context.Context, req *pb.GetDevic
 	if err != nil {
 		return nil, err
 	}
-	inventory, err := s.repo.ListSensorInventoryForBoard(ctx, boardID)
+	evidence, err := s.repo.ListSensorConfigEvidenceForBoard(ctx, boardID)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list sensor inventory: %v", err)
+		return nil, status.Errorf(codes.Internal, "list sensor config evidence: %v", err)
 	}
 	owned, err := s.repo.ListVisibleRegions(ctx, readerID)
 	if err != nil {
@@ -510,7 +511,7 @@ func (s *LeafLabAPIServer) GetDeviceConfig(ctx context.Context, req *pb.GetDevic
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list hidden sensors: %v", err)
 	}
-	cfg = filterDeviceConfigForCaller(cfg, inventory, hidden, owned)
+	cfg = filterDeviceConfigForCaller(cfg, evidence, hidden, owned)
 
 	s.logger.Info("device config requested", "device_id", req.DeviceId, "version", cfg.Version)
 	return &pb.GetDeviceConfigResponse{Config: cfg, Found: true}, nil

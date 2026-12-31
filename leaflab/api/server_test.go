@@ -400,6 +400,22 @@ func (f *fakeRepository) ListSensorInventoryForBoard(_ context.Context, boardID 
 	return f.inventory[boardID], nil
 }
 
+// ListSensorConfigEvidenceForBoard derives evidence from f.inventory: each
+// sensor's current name and wiring, with no name history.
+func (f *fakeRepository) ListSensorConfigEvidenceForBoard(_ context.Context, boardID int64) ([]sensorConfigEvidence, error) {
+	var out []sensorConfigEvidence
+	for _, inv := range f.inventory[boardID] {
+		out = append(out, sensorConfigEvidence{
+			SensorID:  inv.SensorID,
+			HasWiring:   true,
+			Wiring:      inv,
+			CurrentName: inv.Name,
+			Names:       []string{inv.Name},
+		})
+	}
+	return out, nil
+}
+
 func (f *fakeRepository) ListOpenChanges(_ context.Context, _ int64) ([]configcompose.DesiredChange, error) {
 	return nil, nil
 }

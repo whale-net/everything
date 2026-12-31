@@ -6,13 +6,17 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	firmwarepb "github.com/whale-net/everything/firmware/proto"
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/desiredstate"
+	"github.com/whale-net/everything/leaflab/sensoringest"
 )
 
 // twoOwnerDevCfgBoard seeds a board owned by ownerA and the BH1750 catalog it needs.
@@ -139,4 +143,325 @@ func TestTwoOwner_DeviceConfigOmitsEarlierRetiredSensor(t *testing.T) {
 	after := twoOwnerDevCfgRead(t, f, f.ownerB, device)
 	require.Equal(t, []string{"keep"}, twoOwnerDevCfgNames(after),
 		"ownerB's own accepted push still omits the retired sensor")
+}
+
+// twoOwnerDevCfgManifest returns the board's sensors as its next report lists them, with
+// their current names and wiring, and their sensor_ids in the same order.
+func twoOwnerDevCfgManifest(t *testing.T, f *twoOwnerFixture, boardID int64) ([]sensoringest.ReportedSensor, []int64) {
+	t.Helper()
+	rows, err := f.pool.Query(f.ctx, `
+		SELECT s.sensor_id, s.sensor_type_id, COALESCE(snh.name, s.name), s.unit, s.i2c_address, s.mux_path
+		FROM sensor s
+		LEFT JOIN sensor_name_history snh ON snh.sensor_id = s.sensor_id AND snh.valid_to IS NULL
+		WHERE s.board_id = $1
+		ORDER BY s.sensor_id`, boardID)
+	require.NoError(t, err)
+	defer rows.Close()
+	var reported []sensoringest.ReportedSensor
+	var ids []int64
+	for rows.Next() {
+		var (
+			id, typeID int64
+			name, unit string
+			address    *int32
+			muxJSON    []byte
+		)
+		require.NoError(t, rows.Scan(&id, &typeID, &name, &unit, &address, &muxJSON))
+		r := sensoringest.ReportedSensor{SensorTypeID: typeID, Name: name, Unit: unit, ChipModel: "BH1750"}
+		if address != nil {
+			r.HW = &sensoringest.HardwareAddress{I2CAddress: uint32(*address)}
+			require.NoError(t, json.Unmarshal(muxJSON, &r.HW.MuxPath))
+		}
+		reported = append(reported, r)
+		ids = append(ids, id)
+	}
+	require.NoError(t, rows.Err())
+	return reported, ids
+}
+
+// twoOwnerDevCfgSend submits a board report the way the processor's manifest handler does:
+// the sensor upsert, then each sensor's name, wiring and chip history. It returns one result
+// per reported sensor, in order.
+func twoOwnerDevCfgSend(t *testing.T, f *twoOwnerFixture, boardID int64, reported []sensoringest.ReportedSensor) []sensoringest.SensorUpsert {
+	t.Helper()
+	results, err := sensoringest.UpsertSensors(f.ctx, f.pool, boardID, reported)
+	require.NoError(t, err)
+	require.Len(t, results, len(reported))
+	for i, r := range results {
+		require.NoError(t, r.Err)
+		require.NoError(t, sensoringest.UpsertSensorLabel(f.ctx, f.pool, r.SensorID, r.Name))
+		require.NoError(t, sensoringest.UpsertSensorHWHistory(f.ctx, f.pool, r.SensorID, reported[i].HW))
+		require.NoError(t, sensoringest.SetSensorChipID(f.ctx, f.pool, r.SensorID, reported[i].ChipModel))
+	}
+	return results
+}
+
+// twoOwnerDevCfgReport makes the board report sensorID at address behind mux channel
+// muxChannel (0 for none), with the rest of its sensors as they are.
+func twoOwnerDevCfgReport(t *testing.T, f *twoOwnerFixture, sensorID int64, address uint32, muxChannel uint32) {
+	t.Helper()
+	var boardID int64
+	require.NoError(t, f.pool.QueryRow(f.ctx,
+		`SELECT board_id FROM sensor WHERE sensor_id = $1`, sensorID).Scan(&boardID))
+	reported, ids := twoOwnerDevCfgManifest(t, f, boardID)
+	hw := &sensoringest.HardwareAddress{I2CAddress: address}
+	if muxChannel != 0 {
+		hw.MuxPath = []sensoringest.MuxHop{{MuxAddress: 112, MuxChannel: muxChannel}}
+	}
+	for i, id := range ids {
+		if id == sensorID {
+			reported[i].HW = hw
+		}
+	}
+	results := twoOwnerDevCfgSend(t, f, boardID, reported)
+	for i, id := range ids {
+		if id == sensorID {
+			require.Equal(t, sensorID, results[i].SensorID, "the report lands on the moved sensor")
+		}
+	}
+}
+
+// twoOwnerDevCfgFit has the board report a new sensor name at address, as a sensor the board
+// has not reported before, and returns its sensor_id.
+func twoOwnerDevCfgFit(t *testing.T, f *twoOwnerFixture, boardID int64, name string, address uint32) int64 {
+	t.Helper()
+	reported, _ := twoOwnerDevCfgManifest(t, f, boardID)
+	fit := sensoringest.ReportedSensor{
+		SensorTypeID: reported[0].SensorTypeID, Name: name, Unit: reported[0].Unit, ChipModel: "BH1750",
+		HW: &sensoringest.HardwareAddress{I2CAddress: address},
+	}
+	results := twoOwnerDevCfgSend(t, f, boardID, append(reported, fit))
+	return results[len(results)-1].SensorID
+}
+
+// TestTwoOwner_DeviceConfigOmitsMovedRetiredSensor: a sensor ownerA retired while its move was
+// not yet accepted is omitted from ownerB's config whatever the order of move, retire and report,
+// and even when another sensor now sits at its old position.
+func TestTwoOwner_DeviceConfigOmitsMovedRetiredSensor(t *testing.T) {
+	type order func(t *testing.T, f *twoOwnerFixture, gone int64)
+	rewireReported := func(t *testing.T, f *twoOwnerFixture, gone int64) {
+		_, err := f.client.RewireChip(f.as(f.ownerA), &pb.RewireChipRequest{SensorId: gone, I2CAddress: 36})
+		require.NoError(t, err)
+		twoOwnerDevCfgReport(t, f, gone, 36, 0)
+		twoOwnerDevCfgRetire(t, f, gone)
+	}
+	movedNoRewire := func(t *testing.T, f *twoOwnerFixture, gone int64) {
+		twoOwnerDevCfgReport(t, f, gone, 92, 1)
+		twoOwnerDevCfgRetire(t, f, gone)
+	}
+	retireFirst := func(t *testing.T, f *twoOwnerFixture, gone int64) {
+		twoOwnerDevCfgRetire(t, f, gone)
+		twoOwnerDevCfgReport(t, f, gone, 92, 1)
+	}
+	tests := []struct {
+		name  string
+		order order
+	}{
+		{"rewire applied and reported, not acked, then retired", rewireReported},
+		{"chip moved behind a mux with no rewire, then retired", movedNoRewire},
+		{"retired, then the board reports the new position", retireFirst},
+	}
+	for i, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTwoOwnerFixture(t)
+			device := fmt.Sprintf("two-owner-devcfg-moved-%d", i)
+			boardID := twoOwnerDevCfgBoard(t, f, device)
+			twoOwnerBoardWriteChipSensor(t, f, boardID, "keep", 35)
+			gone := twoOwnerBoardWriteChipSensor(t, f, boardID, "gone", 92)
+			twoOwnerDevCfgPush(t, f, f.ownerA, device)
+			twoOwnerDevCfgAccept(t, f, boardID)
+
+			tc.order(t, f, gone)
+			_, err := f.client.ReassignBoardOwner(f.as(f.admin), &pb.ReassignBoardOwnerRequest{
+				BoardId: boardID, NewOwnerLeaflabUserId: f.ownerBID})
+			require.NoError(t, err)
+
+			shown := twoOwnerDevCfgRead(t, f, f.ownerB, device)
+			require.Equal(t, []string{"keep"}, twoOwnerDevCfgNames(shown),
+				"the moved, earlier-retired sensor is omitted from ownerB's view")
+		})
+	}
+
+	t.Run("another visible sensor at its old position under another name", func(t *testing.T) {
+		f := newTwoOwnerFixture(t)
+		const device = "two-owner-devcfg-moved-reused"
+		boardID := twoOwnerDevCfgBoard(t, f, device)
+		gone := twoOwnerBoardWriteChipSensor(t, f, boardID, "gone", 92)
+		twoOwnerDevCfgPush(t, f, f.ownerA, device)
+		twoOwnerDevCfgAccept(t, f, boardID)
+		movedNoRewire(t, f, gone)
+
+		_, err := f.client.ReassignBoardOwner(f.as(f.admin), &pb.ReassignBoardOwnerRequest{
+			BoardId: boardID, NewOwnerLeaflabUserId: f.ownerBID})
+		require.NoError(t, err)
+		twoOwnerDevCfgFit(t, f, boardID, "fresh", 92)
+
+		shown := twoOwnerDevCfgRead(t, f, f.ownerB, device)
+		require.Empty(t, twoOwnerDevCfgNames(shown),
+			"the retired sensor's entry is omitted although a new sensor sits at its old position")
+	})
+}
+
+// twoOwnerDevCfgRetire retires sensorID as ownerA.
+func twoOwnerDevCfgRetire(t *testing.T, f *twoOwnerFixture, sensorID int64) {
+	t.Helper()
+	_, err := f.client.RetireSensor(f.as(f.ownerA), &pb.RetireSensorRequest{SensorId: sensorID})
+	require.NoError(t, err)
+}
+
+// TestTwoOwner_DeviceConfigOmitsRetiredNameAfterMove: a sensor ownerA renamed from lux to fresh
+// is moved onto the position of a lux sensor ownerA retired. ownerB is not shown the retired
+// sensor's entry, and the renamed sensor's own entry stays.
+func TestTwoOwner_DeviceConfigOmitsRetiredNameAfterMove(t *testing.T) {
+	f := newTwoOwnerFixture(t)
+	const device = "two-owner-devcfg-lux-moved"
+	boardID := twoOwnerDevCfgBoard(t, f, device)
+	twoOwnerBoardWriteChipSensor(t, f, boardID, "keep", 35)
+	former := twoOwnerBoardWriteChipSensor(t, f, boardID, "lux", 36)
+	twoOwnerDevCfgPush(t, f, f.ownerA, device)
+	twoOwnerDevCfgAccept(t, f, boardID)
+
+	_, err := f.client.RenameSensor(f.as(f.ownerA), &pb.RenameSensorRequest{SensorId: former, Name: "fresh"})
+	require.NoError(t, err)
+	twoOwnerDevCfgPush(t, f, f.ownerA, device)
+	twoOwnerDevCfgAccept(t, f, boardID)
+
+	gone := twoOwnerDevCfgFit(t, f, boardID, "lux", 92)
+	twoOwnerDevCfgPush(t, f, f.ownerA, device)
+	twoOwnerDevCfgAccept(t, f, boardID)
+	twoOwnerDevCfgRetire(t, f, gone)
+
+	// The board now reports the renamed sensor at the retired one's position, without the retired one.
+	reported, ids := twoOwnerDevCfgManifest(t, f, boardID)
+	var moved []sensoringest.ReportedSensor
+	for i, id := range ids {
+		switch id {
+		case gone:
+			continue
+		case former:
+			reported[i].HW = &sensoringest.HardwareAddress{I2CAddress: 92}
+		}
+		moved = append(moved, reported[i])
+	}
+	twoOwnerDevCfgSend(t, f, boardID, moved)
+
+	_, err = f.client.ReassignBoardOwner(f.as(f.admin), &pb.ReassignBoardOwnerRequest{
+		BoardId: boardID, NewOwnerLeaflabUserId: f.ownerBID})
+	require.NoError(t, err)
+
+	shown := twoOwnerDevCfgRead(t, f, f.ownerB, device)
+	require.ElementsMatch(t, []string{"keep", "fresh"}, twoOwnerDevCfgNames(shown),
+		"the retired lux entry is omitted; the renamed sensor's own entry is kept")
+}
+
+// TestTwoOwner_DeviceConfigKeepsRenamedSensorAtReusedPosition: ownerB's sensor at a position
+// ownerA's retired sensor held, renamed without the rename accepted, keeps its accepted entry.
+func TestTwoOwner_DeviceConfigKeepsRenamedSensorAtReusedPosition(t *testing.T) {
+	f := newTwoOwnerFixture(t)
+	const device = "two-owner-devcfg-renamed"
+	boardID := twoOwnerDevCfgBoard(t, f, device)
+	twoOwnerBoardWriteChipSensor(t, f, boardID, "keep", 35)
+	gone := twoOwnerBoardWriteChipSensor(t, f, boardID, "gone", 92)
+	twoOwnerDevCfgPush(t, f, f.ownerA, device)
+	twoOwnerDevCfgAccept(t, f, boardID)
+	twoOwnerDevCfgRetire(t, f, gone)
+
+	_, err := f.client.ReassignBoardOwner(f.as(f.admin), &pb.ReassignBoardOwnerRequest{
+		BoardId: boardID, NewOwnerLeaflabUserId: f.ownerBID})
+	require.NoError(t, err)
+
+	fresh := twoOwnerDevCfgFit(t, f, boardID, "fresh", 92)
+	// The board accepts ownerB's entry for fresh at the reused position.
+	const acceptedJSON = `{"deviceId": %q, "sensors": [
+		{"name": "keep", "chipType": "CHIP_TYPE_BH1750", "i2cAddress": 35, "sensorType": "SENSOR_TYPE_ILLUMINANCE"},
+		{"name": "fresh", "chipType": "CHIP_TYPE_BH1750", "i2cAddress": 92, "sensorType": "SENSOR_TYPE_ILLUMINANCE"}]}`
+	twoOwnerHistoryExec(t, f, `INSERT INTO device_config (board_id, version, config_json, accepted)
+		VALUES ($1, (SELECT COALESCE(MAX(version), 0) + 1 FROM device_config WHERE board_id = $1), $2::jsonb, TRUE)`,
+		boardID, fmt.Sprintf(acceptedJSON, device))
+
+	_, err = f.client.RenameSensor(f.as(f.ownerB), &pb.RenameSensorRequest{SensorId: fresh, Name: "fresh-renamed"})
+	require.NoError(t, err)
+
+	shown := twoOwnerDevCfgRead(t, f, f.ownerB, device)
+	require.ElementsMatch(t, []string{"keep", "fresh"}, twoOwnerDevCfgNames(shown),
+		"ownerB's renamed, not yet accepted sensor at a reused position is returned under its accepted name")
+}
+
+// TestTwoOwner_DeviceConfigShowsUnreportedAddBesideRetiredSensor: an accepted AddSensorChip ownerB
+// made at a free position, which the board has not reported, is returned while ownerA's retired
+// sensor is hidden.
+func TestTwoOwner_DeviceConfigShowsUnreportedAddBesideRetiredSensor(t *testing.T) {
+	f := newTwoOwnerFixture(t)
+	const device = "two-owner-devcfg-unreported-add"
+	boardID := twoOwnerDevCfgBoard(t, f, device)
+	twoOwnerBoardWriteChipSensor(t, f, boardID, "keep", 35)
+	gone := twoOwnerBoardWriteChipSensor(t, f, boardID, "gone", 92)
+	twoOwnerDevCfgPush(t, f, f.ownerA, device)
+	twoOwnerDevCfgAccept(t, f, boardID)
+	twoOwnerDevCfgRetire(t, f, gone)
+
+	_, err := f.client.ReassignBoardOwner(f.as(f.admin), &pb.ReassignBoardOwnerRequest{
+		BoardId: boardID, NewOwnerLeaflabUserId: f.ownerBID})
+	require.NoError(t, err)
+
+	_, err = f.client.AddSensorChip(f.as(f.ownerB), &pb.AddSensorChipRequest{
+		BoardId:    boardID,
+		ChipType:   configpb.ChipType_CHIP_TYPE_BH1750,
+		I2CAddress: 36,
+		Sensors: []*pb.ChipSensorName{{
+			Name:       "fresh",
+			SensorType: firmwarepb.SensorType_SENSOR_TYPE_ILLUMINANCE,
+		}},
+	})
+	require.NoError(t, err)
+	twoOwnerDevCfgPush(t, f, f.ownerB, device)
+	twoOwnerDevCfgAccept(t, f, boardID)
+
+	shown := twoOwnerDevCfgRead(t, f, f.ownerB, device)
+	require.ElementsMatch(t, []string{"keep", "fresh"}, twoOwnerDevCfgNames(shown),
+		"ownerB's accepted add, not yet reported by the board, is returned; the retired sensor stays hidden")
+}
+
+// TestTwoOwner_DeviceConfigOmitsRetiredSensorRenamePendingThenMoved: ownerA's rename of a sensor
+// is not yet reported when the sensor is moved and retired. Whether the board reports the new or
+// the old name, ownerB is not shown the retired sensor's accepted entry.
+func TestTwoOwner_DeviceConfigOmitsRetiredSensorRenamePendingThenMoved(t *testing.T) {
+	for _, reportOldName := range []bool{false, true} {
+		t.Run(fmt.Sprintf("board reports old name %v", reportOldName), func(t *testing.T) {
+			f := newTwoOwnerFixture(t)
+			device := fmt.Sprintf("two-owner-devcfg-pending-rename-%v", reportOldName)
+			boardID := twoOwnerDevCfgBoard(t, f, device)
+			twoOwnerBoardWriteChipSensor(t, f, boardID, "keep", 35)
+			gone := twoOwnerBoardWriteChipSensor(t, f, boardID, "old", 92)
+			twoOwnerDevCfgPush(t, f, f.ownerA, device)
+			twoOwnerDevCfgAccept(t, f, boardID)
+
+			_, err := f.client.RenameSensor(f.as(f.ownerA), &pb.RenameSensorRequest{SensorId: gone, Name: "new"})
+			require.NoError(t, err)
+
+			reported, ids := twoOwnerDevCfgManifest(t, f, boardID)
+			for i, id := range ids {
+				if id != gone {
+					continue
+				}
+				reported[i].HW = &sensoringest.HardwareAddress{
+					I2CAddress: 92,
+					MuxPath:    []sensoringest.MuxHop{{MuxAddress: 112, MuxChannel: 1}},
+				}
+				if reportOldName {
+					reported[i].Name = "old"
+				}
+			}
+			twoOwnerDevCfgSend(t, f, boardID, reported)
+			twoOwnerDevCfgRetire(t, f, gone)
+
+			_, err = f.client.ReassignBoardOwner(f.as(f.admin), &pb.ReassignBoardOwnerRequest{
+				BoardId: boardID, NewOwnerLeaflabUserId: f.ownerBID})
+			require.NoError(t, err)
+
+			shown := twoOwnerDevCfgRead(t, f, f.ownerB, device)
+			require.Equal(t, []string{"keep"}, twoOwnerDevCfgNames(shown),
+				"the retired sensor's accepted entry under its old name is omitted")
+		})
+	}
 }

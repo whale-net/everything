@@ -36,7 +36,7 @@ func (w ReportedWiring) matches(s sensorchange.Sensor, chip string, address uint
 	}
 	return s.TypeName == w.TypeName &&
 		(w.ChipModel == "" || strings.EqualFold(w.ChipModel, chip)) &&
-		w.HW != nil && w.HW.I2CAddress == address && slices.Equal(w.HW.muxHops(), mux)
+		w.HW != nil && w.HW.I2CAddress == address && slices.Equal(w.HW.MuxHops(), mux)
 }
 
 // MarkChangesReported stamps reported_at on each live-able change whose every

@@ -1,6 +1,27 @@
-package main
+package sensoringest
 
 // Which stored sensor each sensor of a board report is.
+
+// MuxHop is one step in a cascaded I2C mux chain, ordered outer→inner.
+type MuxHop struct {
+	MuxAddress uint32 `json:"muxAddress"`
+	MuxChannel uint32 `json:"muxChannel"`
+}
+
+// HardwareAddress identifies a sensor by its physical wiring.
+// MuxPath is empty when the sensor is directly on the root I2C bus.
+type HardwareAddress struct {
+	I2CAddress uint32
+	MuxPath    []MuxHop // ordered outer→inner; nil/empty = no mux
+}
+
+// MuxHops returns the mux path as a non-nil slice (safe for json.Marshal).
+func (h *HardwareAddress) MuxHops() []MuxHop {
+	if h == nil || len(h.MuxPath) == 0 {
+		return []MuxHop{}
+	}
+	return h.MuxPath
+}
 
 // ReportedSensor is one sensor of a board's manifest.
 type ReportedSensor struct {
@@ -97,7 +118,7 @@ func resolveSensors(reported []ReportedSensor, stored []storedSensor) []int64 {
 		if !s.RenameWaiting || s.Retired {
 			return nil
 		}
-		pos := positionKey(d.HW)
+		pos := PositionKey(d.HW)
 		// Another sensor of that name at this position is what the board means.
 		renamed := s.RenameTo == d.Name && (s.at(pos) || !namedAt(d, pos))
 		notYet := s.FormerNames[d.Name] && s.at(pos)
@@ -108,7 +129,7 @@ func resolveSensors(reported []ReportedSensor, stored []storedSensor) []int64 {
 		return []int64{flag(s.at(pos)), s.RenameID}
 	})
 	pass(func(d ReportedSensor, s *storedSensor) []int64 {
-		pos := positionKey(d.HW)
+		pos := PositionKey(d.HW)
 		if pos == "" || s.Name != d.Name || s.Position != pos {
 			return nil
 		}
@@ -120,10 +141,10 @@ func resolveSensors(reported []ReportedSensor, stored []storedSensor) []int64 {
 		if !named && !renamed {
 			return nil
 		}
-		return []int64{flag(named && s.HoldsName), flag(renamed), flag(s.at(positionKey(d.HW))), s.ID}
+		return []int64{flag(named && s.HoldsName), flag(renamed), flag(s.at(PositionKey(d.HW))), s.ID}
 	})
 	pass(func(d ReportedSensor, s *storedSensor) []int64 {
-		if !s.HoldsName || s.Retired || d.HW == nil || s.Position != positionKey(d.HW) {
+		if !s.HoldsName || s.Retired || d.HW == nil || s.Position != PositionKey(d.HW) {
 			return nil
 		}
 		return []int64{s.ID}

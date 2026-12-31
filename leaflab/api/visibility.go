@@ -274,11 +274,11 @@ func (s *LeafLabAPIServer) visibleRegion(ctx context.Context, regionID int64) (V
 // entries of earlier-retired sensors and the location ids of regions the
 // caller does not own. The stored config and what the board receives are
 // unchanged; this copy is for the response only.
-func filterDeviceConfigForCaller(cfg *configpb.DeviceConfig, inventory []configcompose.InventorySensor, hidden map[int64]bool, owned map[int64]VisibleRegion) *configpb.DeviceConfig {
+func filterDeviceConfigForCaller(cfg *configpb.DeviceConfig, evidence []sensorConfigEvidence, hidden map[int64]bool, owned map[int64]VisibleRegion) *configpb.DeviceConfig {
 	out := proto.Clone(cfg).(*configpb.DeviceConfig)
 	out.Sensors = nil
 	for _, sc := range cfg.GetSensors() {
-		if configEntryHidden(sc, inventory, hidden) {
+		if configEntryHidden(sc, evidence, hidden) {
 			continue
 		}
 		entry := sc
@@ -293,33 +293,47 @@ func filterDeviceConfigForCaller(cfg *configpb.DeviceConfig, inventory []configc
 	return out
 }
 
-// configEntryHidden reports whether a config entry belongs to a hidden sensor.
-// An entry matches the inventory by hardware, then by name; with no name match,
-// any hidden hardware match hides it so a stale entry never shows a hidden name.
-func configEntryHidden(sc *configpb.SensorConfig, inventory []configcompose.InventorySensor, hidden map[int64]bool) bool {
+// configEntryHidden reports whether a config entry belongs to a hidden sensor,
+// attributing it by name in this order:
+//  1. a visible sensor whose current name is the entry's, at the entry's wiring;
+//  2. a hidden sensor that ever held the name;
+//  3. a visible sensor that ever held the name, renamed without the rename accepted.
+//
+// A sensor's entry is named from its name history, so an entry no sensor has
+// ever held is an accepted add the board has not reported yet. It is hidden
+// only when a hidden sensor sits at its wiring, which cannot be ruled out.
+func configEntryHidden(sc *configpb.SensorConfig, evidence []sensorConfigEvidence, hidden map[int64]bool) bool {
 	if len(hidden) == 0 {
 		return false
 	}
-	var sameHW, named []configcompose.InventorySensor
-	for _, inv := range inventory {
-		if !sameConfigHardware(inv, sc) {
-			continue
-		}
-		sameHW = append(sameHW, inv)
-		if inv.Name == sc.GetName() {
-			named = append(named, inv)
+	name := sc.GetName()
+	for _, ev := range evidence {
+		if !hidden[ev.SensorID] && ev.CurrentName == name && ev.HasWiring && sameConfigHardware(ev.Wiring, sc) {
+			return false
 		}
 	}
-	if len(named) > 0 {
-		for _, inv := range named {
-			if !hidden[inv.SensorID] {
-				return false
-			}
+	for _, ev := range evidence {
+		if hidden[ev.SensorID] && holdsConfigName(ev, name) {
+			return true
 		}
-		return true
 	}
-	for _, inv := range sameHW {
-		if hidden[inv.SensorID] {
+	for _, ev := range evidence {
+		if !hidden[ev.SensorID] && holdsConfigName(ev, name) {
+			return false
+		}
+	}
+	for _, ev := range evidence {
+		if hidden[ev.SensorID] && ev.HasWiring && sameConfigHardware(ev.Wiring, sc) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsConfigName reports whether the sensor has ever held name.
+func holdsConfigName(ev sensorConfigEvidence, name string) bool {
+	for _, n := range ev.Names {
+		if n == name {
 			return true
 		}
 	}

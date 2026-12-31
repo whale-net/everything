@@ -1021,6 +1021,71 @@ func (r *Repository) ListSensorInventoryForBoard(ctx context.Context, boardID in
 	return inventory, rows.Err()
 }
 
+// sensorConfigEvidence is one sensor of a board as far as matching accepted
+// config entries goes: its current wiring, and every name it has held. Unlike
+// the inventory it includes displaced sensors and retired ones whose wiring
+// the board has since changed.
+type sensorConfigEvidence struct {
+	SensorID    int64
+	HasWiring   bool // false when the sensor has no I2C address recorded
+	Wiring      configcompose.InventorySensor
+	CurrentName string
+	Names       []string // current and past names
+}
+
+// ListSensorConfigEvidenceForBoard returns evidence for every sensor on boardID.
+func (r *Repository) ListSensorConfigEvidenceForBoard(ctx context.Context, boardID int64) ([]sensorConfigEvidence, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT
+			s.sensor_id,
+			s.i2c_address,
+			s.mux_path,
+			st.name,
+			COALESCE(snh.name, s.name),
+			ARRAY(SELECT n.name FROM sensor_name_history n WHERE n.sensor_id = s.sensor_id)
+		FROM sensor s
+		JOIN sensor_type st ON st.sensor_type_id = s.sensor_type_id
+		LEFT JOIN sensor_name_history snh
+		       ON snh.sensor_id = s.sensor_id
+		      AND snh.valid_to IS NULL
+		WHERE s.board_id = $1
+		ORDER BY s.sensor_id
+	`, boardID)
+	if err != nil {
+		return nil, fmt.Errorf("list sensor config evidence for board %d: %w", boardID, err)
+	}
+	defer rows.Close()
+
+	var out []sensorConfigEvidence
+	for rows.Next() {
+		var (
+			ev             sensorConfigEvidence
+			i2cAddress     *int32
+			muxPathJSON    []byte
+			sensorTypeName string
+			currentName    string
+			historyNames   []string
+		)
+		if err := rows.Scan(&ev.SensorID, &i2cAddress, &muxPathJSON, &sensorTypeName, &currentName, &historyNames); err != nil {
+			return nil, fmt.Errorf("scan sensor config evidence row: %w", err)
+		}
+		ev.Wiring.SensorID = ev.SensorID
+		ev.Wiring.SensorType = sensorTypeFromName(sensorTypeName)
+		if i2cAddress != nil {
+			ev.HasWiring = true
+			ev.Wiring.I2CAddress = uint32(*i2cAddress)
+			ev.Wiring.MuxPath, err = parseMuxPath(muxPathJSON)
+			if err != nil {
+				return nil, fmt.Errorf("sensor %d: %w", ev.SensorID, err)
+			}
+		}
+		ev.CurrentName = currentName
+		ev.Names = append(historyNames, currentName)
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
 // sensorTypeFromName is the inverse of leaflab/processor's
 // sensorTypeNameFromConfig: converts a sensor_type.name DB value back to
 // its proto SensorType enum value. Unknown names (should not occur --
