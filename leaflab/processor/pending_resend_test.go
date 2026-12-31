@@ -92,3 +92,19 @@ func TestRunPendingResend_SendsAnEmptyConfigWithinAMinute(t *testing.T) {
 		<-done
 	})
 }
+
+func TestTakePairedSendOnlyMatchesTheOtherConnectMessage(t *testing.T) {
+	h := NewMessageHandler(nil, nil, nil, nil)
+
+	h.noteConnectSend(1, connectManifest, 7)
+	assert.Zero(t, h.takePairedSend(2, connectReport), "another board")
+	assert.Equal(t, uint64(7), h.takePairedSend(1, connectReport))
+	assert.Zero(t, h.takePairedSend(1, connectReport), "a send pairs once")
+
+	h.noteConnectSend(1, connectReport, 8)
+	assert.Zero(t, h.takePairedSend(1, connectReport), "a repeated message is a new connect")
+
+	h.noteConnectSend(1, connectManifest, 9)
+	h.connectSends[1] = connectSend{from: connectManifest, version: 9, at: time.Now().Add(-connectPairWindow - time.Second)}
+	assert.Zero(t, h.takePairedSend(1, connectReport), "too old to be the same connect")
+}
