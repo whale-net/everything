@@ -194,6 +194,80 @@ func TestStore_RecordResponseProgress_RejectedAfterTerminalOutcome(t *testing.T)
 	require.Len(t, all, 1)
 }
 
+func TestStore_CommitTurn_ResponseOutcomeDropsRejectedCandidatePayload(t *testing.T) {
+	ctx := context.Background()
+	s, db := newStore(t)
+	sess := createTestSession(t, ctx, s)
+	assignNewAgent(t, ctx, s, sess, "response-contract-agent")
+
+	canary := "rejected-candidate-canary"
+	accepted := events.AcceptedResponseOutcome(`{"ok":true}`)
+	committed, err := s.CommitTurn(ctx, session.CommitTurnParams{
+		SessionID:       sess.SessionID,
+		Turn:            1,
+		EventType:       events.EventTypeAssistantMessage,
+		Payload:         json.RawMessage(`{"role":"assistant","content":"` + canary + `"}`),
+		Usage:           testResponseUsage(),
+		ResponseOutcome: &accepted,
+	})
+	require.NoError(t, err)
+	assert.NotContains(t, string(committed.Payload), canary)
+
+	var payload struct {
+		Content string `json:"content"`
+	}
+	require.NoError(t, json.Unmarshal(committed.Payload, &payload))
+	assert.Equal(t, `{"ok":true}`, payload.Content)
+
+	var stored int
+	require.NoError(t, db.Pool.QueryRow(ctx, `
+		SELECT count(*) FROM transcript_event
+		WHERE session_id = $1 AND turn = 1 AND payload::text LIKE '%' || $2 || '%'
+	`, sess.SessionID, canary).Scan(&stored))
+	assert.Zero(t, stored, "rejected candidate must never be persisted")
+}
+
+func TestStore_ResponseOutcome_ReplayDoesNotRegenerateEvents(t *testing.T) {
+	ctx := context.Background()
+	s, db := newStore(t)
+	sess := createTestSession(t, ctx, s)
+	assignNewAgent(t, ctx, s, sess, "response-contract-agent")
+
+	committed, err := s.CommitResponseOutcome(ctx, session.CommitResponseOutcomeParams{
+		SessionID: sess.SessionID,
+		Turn:      1,
+		Outcome:   events.ExhaustedResponseOutcome(3, 3, "root", "malformed json"),
+		Usage:     testResponseUsage(),
+	})
+	require.NoError(t, err)
+
+	// Retrying the same terminal outcome and reading the transcript twice
+	// must return the identical event and never append a new row.
+	retry, err := s.CommitResponseOutcome(ctx, session.CommitResponseOutcomeParams{
+		SessionID: sess.SessionID,
+		Turn:      1,
+		Outcome:   events.ExhaustedResponseOutcome(3, 3, "root", "malformed json"),
+		Usage:     testResponseUsage(),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, committed.EventID, retry.EventID)
+
+	first, err := s.Transcript().Read(ctx, sess.SessionID, 1, 100)
+	require.NoError(t, err)
+	second, err := s.Transcript().Read(ctx, sess.SessionID, 1, 100)
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	require.Len(t, second, 1)
+	assert.Equal(t, first[0].EventID, second[0].EventID)
+	assert.Equal(t, first[0].Seq, second[0].Seq)
+
+	var rows int
+	require.NoError(t, db.Pool.QueryRow(ctx, `
+		SELECT count(*) FROM transcript_event WHERE session_id = $1 AND turn = 1
+	`, sess.SessionID).Scan(&rows))
+	assert.Equal(t, 1, rows)
+}
+
 func TestStore_ResponseOutcome_ArchivedReadMatchesLiveOutcome(t *testing.T) {
 	ctx := context.Background()
 	s, db := newStore(t)

@@ -84,6 +84,101 @@ func TestTranscriptEventToProto_MalformedResponsePayloadIsWithheld(t *testing.T)
 	assert.NotNil(t, got)
 }
 
+func TestTranscriptEventToProto_AttemptLimitBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		attempt int32
+		limit   int32
+		valid   bool
+	}{
+		{name: "lower bound", attempt: 1, limit: 1, valid: true},
+		{name: "upper bound", attempt: 10, limit: 10, valid: true},
+		{name: "limit zero", attempt: 1, limit: 0, valid: false},
+		{name: "limit eleven", attempt: 1, limit: 11, valid: false},
+		{name: "attempt exceeds limit", attempt: 4, limit: 3, valid: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload, err := (events.ResponseProgress{Attempt: tc.attempt, AttemptLimit: tc.limit}).MarshalPayload()
+			if !tc.valid {
+				require.Error(t, err)
+				got := transcriptEventToProto(events.Event{
+					EventID: uuid.New(),
+					Type:    events.ResponseProgressEventType(tc.attempt),
+					Payload: json.RawMessage(`{"attempt":99,"attempt_limit":99}`),
+				})
+				assert.Nil(t, got.GetResponseProgress())
+				assert.Nil(t, got.GetResponseOutcome())
+				return
+			}
+			require.NoError(t, err)
+			got := transcriptEventToProto(events.Event{
+				EventID: uuid.New(),
+				Type:    events.ResponseProgressEventType(tc.attempt),
+				Payload: payload,
+			})
+			require.NotNil(t, got.GetResponseProgress())
+			assert.Equal(t, tc.attempt, got.GetResponseProgress().GetAttempt())
+			assert.Equal(t, tc.limit, got.GetResponseProgress().GetAttemptLimit())
+		})
+	}
+}
+
+func TestTranscriptEventToProto_RejectedValueCanaryNeverSurfaced(t *testing.T) {
+	canary := "rejected-candidate-canary-value"
+	for _, tc := range []struct {
+		name    string
+		typ     string
+		payload string
+	}{
+		{
+			name:    "malformed outcome carrying canary",
+			typ:     events.EventTypeResponseOutcome,
+			payload: `{"failure":{"code":"x","attempts_used":1,"attempt_limit":1,"path":"root","reason":"` + canary + `"},"accepted_json":"` + canary + `"}`,
+		},
+		{
+			name:    "malformed progress carrying canary",
+			typ:     events.ResponseProgressEventType(1),
+			payload: `{"attempt":1,"attempt_limit":3,"candidate":"` + canary + `"}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := transcriptEventToProto(events.Event{
+				EventID: uuid.New(),
+				Type:    tc.typ,
+				Payload: json.RawMessage(tc.payload),
+			})
+			assert.Nil(t, got.GetResponseOutcome(), "malformed failure must be withheld")
+			assert.NotContains(t, got.GetResponseOutcome().String(), canary)
+		})
+	}
+}
+
+func TestTranscriptEventToProto_LiveAndReplayAreIdentical(t *testing.T) {
+	for _, outcome := range []events.ResponseOutcome{
+		events.AcceptedResponseOutcome(`{"ok":true}`),
+		events.ExhaustedResponseOutcome(2, 3, "root", "malformed json"),
+	} {
+		payload, err := outcome.MarshalPayload()
+		require.NoError(t, err)
+		ev := events.Event{EventID: uuid.New(), Seq: 7, Turn: 1, Type: events.EventTypeResponseOutcome, Payload: payload}
+		if outcome.IsAccepted() {
+			ev.Type = events.EventTypeAssistantMessage
+			ev.Payload, err = json.Marshal(map[string]any{
+				"role":             "assistant",
+				"content":          *outcome.AcceptedJSON,
+				"response_outcome": outcome,
+			})
+			require.NoError(t, err)
+		}
+		live := transcriptEventToProto(ev)
+		replay := transcriptEventToProto(ev)
+		assert.Equal(t, live.GetResponseOutcome(), replay.GetResponseOutcome())
+		assert.Equal(t, live.GetResponseProgress(), replay.GetResponseProgress())
+		assert.Equal(t, live.GetType(), replay.GetType())
+		assert.Equal(t, live.GetSeq(), replay.GetSeq())
+	}
+}
+
 func TestTranscriptEventToProto_DuplicateResponseEventIdentityDeduped(t *testing.T) {
 	payload, err := events.ExhaustedResponseOutcome(1, 1, "root", "malformed json").MarshalPayload()
 	require.NoError(t, err)
