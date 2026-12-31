@@ -193,6 +193,19 @@ service LeafLabAPI {
 
   // What became of an enrolment or re-pair code the caller issued.
   rpc GetEnrolmentCodeStatus(GetEnrolmentCodeStatusRequest) returns (GetEnrolmentCodeStatusResponse);
+
+  // Browser flash: the newest promoted, unwithdrawn release with a complete
+  // flash set matching the connected board's chip and flash size.
+  rpc GetBrowserFlashRelease(GetBrowserFlashReleaseRequest) returns (GetBrowserFlashReleaseResponse);
+
+  // Browser flash: one part's bytes from an eligible release's flash set.
+  rpc GetBrowserFlashPart(GetBrowserFlashPartRequest) returns (GetBrowserFlashPartResponse);
+
+  // Browser flash: whether a board is known to LeafLab and who owns it.
+  rpc CheckBrowserFlashBoard(CheckBrowserFlashBoardRequest) returns (CheckBrowserFlashBoardResponse);
+
+  // Browser flash: whether a board has reported running a build since a time.
+  rpc GetBrowserFlashCheckIn(GetBrowserFlashCheckInRequest) returns (GetBrowserFlashCheckInResponse);
 }
 
 // ReportingState classifies a board or sensor by recency of its most recent
@@ -1228,4 +1241,87 @@ message GetEnrolmentCodeStatusResponse {
   string device_id = 3;
   // Whether that board is reporting.
   ReportingState reporting_state = 4;
+}
+
+// -- Browser flash -------------------------------------------------------------
+
+// BrowserFlashPart is one part of a release's USB flash set.
+message BrowserFlashPart {
+  // One of bootloader, partitions, otadata or app.
+  string name = 1;
+  int64 offset = 2;
+  int64 size = 3;
+  string sha256 = 4;
+}
+
+// Why no release can be flashed to the connected board.
+enum BrowserFlashReleaseRefusal {
+  BROWSER_FLASH_RELEASE_REFUSAL_UNSPECIFIED = 0;
+  // No promoted, unwithdrawn release holds a complete flash set.
+  BROWSER_FLASH_RELEASE_REFUSAL_NO_COMPLETE_RELEASE = 1;
+  // No complete release matches the board's chip type and flash size.
+  BROWSER_FLASH_RELEASE_REFUSAL_INCOMPATIBLE_CHIP = 2;
+}
+
+message GetBrowserFlashReleaseRequest {
+  string chip_type = 1;
+  string flash_size = 2;
+}
+
+message GetBrowserFlashReleaseResponse {
+  // Set when refusal_reason is unspecified.
+  int64 build_number = 1;
+  int64 release_id = 2;
+  repeated BrowserFlashPart parts = 3;
+  BrowserFlashReleaseRefusal refusal_reason = 4;
+}
+
+message GetBrowserFlashPartRequest {
+  int64 release_id = 1;
+  string part_name = 2;
+}
+
+message GetBrowserFlashPartResponse {
+  bytes data = 1;
+}
+
+// A board's relationship to the calling user.
+enum BrowserFlashBoardOwnership {
+  BROWSER_FLASH_BOARD_OWNERSHIP_UNSPECIFIED = 0;
+  // Not known to LeafLab.
+  BROWSER_FLASH_BOARD_OWNERSHIP_NONE = 1;
+  // Known to LeafLab with no current owner.
+  BROWSER_FLASH_BOARD_OWNERSHIP_UNOWNED = 2;
+  // Currently owned by the calling user.
+  BROWSER_FLASH_BOARD_OWNERSHIP_CALLER = 3;
+  // Currently owned by another user; no details are returned.
+  BROWSER_FLASH_BOARD_OWNERSHIP_OTHER = 4;
+}
+
+message CheckBrowserFlashBoardRequest {
+  // "<prefix>-<12 hex MAC>", e.g. "leaflab-a4cf12ab34cd".
+  string device_id = 1;
+}
+
+message CheckBrowserFlashBoardResponse {
+  // True when LeafLab has a board row for device_id.
+  bool known = 1;
+  BrowserFlashBoardOwnership ownership = 2;
+  // The board's display name; set only for CALLER or UNOWNED.
+  string display_name = 3;
+  // True when the board has an open owner and device credential; always
+  // false for OTHER or NONE so another owner's state is not disclosed.
+  bool has_current_owner_and_valid_credential = 4;
+}
+
+message GetBrowserFlashCheckInRequest {
+  string device_id = 1;
+  google.protobuf.Timestamp since = 2;
+}
+
+message GetBrowserFlashCheckInResponse {
+  bool reported = 1;
+  // The build the board reported running; set only when reported.
+  int64 build_number = 2;
+  google.protobuf.Timestamp reported_at = 3;
 }

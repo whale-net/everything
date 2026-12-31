@@ -2373,3 +2373,130 @@ func (r *Repository) GetPendingFirmwareApproval(ctx context.Context, boardID int
 	}
 	return out, true, nil
 }
+
+// -- Browser flash ------------------------------------------------------------
+
+// Browser flash refusals, distinguished so the UI can say whether no release
+// has a complete flash set or just none matches this chip.
+var (
+	ErrBrowserFlashNoCompleteRelease = errors.New("no promoted unwithdrawn release has a complete flash set")
+	ErrBrowserFlashIncompatibleChip  = errors.New("no complete release matches the chip type and flash size")
+)
+
+// browserFlashCompleteSetCount is every part a complete USB flash set carries.
+const browserFlashCompleteSetCount = 4
+
+// browserFlashEligibleReleasePredicate matches promoted, unwithdrawn releases
+// whose flash set holds every part and names a chip and flash size.
+var browserFlashEligibleReleasePredicate = fmt.Sprintf(`
+	r.withdrawn_at IS NULL
+	AND r.chip <> ''
+	AND r.flash_size <> ''
+	AND (SELECT count(*) FROM firmware_release_flash_part fp
+		WHERE fp.firmware_release_id = r.firmware_release_id) = %d`, browserFlashCompleteSetCount)
+
+// NewestBrowserFlashRelease returns the newest promoted, unwithdrawn release
+// with a complete flash set matching chipType and flashSize. When none matches
+// it returns ErrBrowserFlashIncompatibleChip if any complete release exists,
+// otherwise ErrBrowserFlashNoCompleteRelease.
+func (r *Repository) NewestBrowserFlashRelease(ctx context.Context, chipType, flashSize string) (FirmwareReleaseRow, []FirmwareFlashPartRow, bool, error) {
+	row, err := scanFirmwareRelease(r.db.QueryRow(ctx, `
+		SELECT `+firmwareReleaseColumns+`
+		FROM firmware_release r
+		WHERE r.firmware_release_id IN (SELECT firmware_release_id FROM firmware_promoted_release)
+		  AND `+browserFlashEligibleReleasePredicate+`
+		  AND r.chip = $1 AND r.flash_size = $2
+		ORDER BY r.build_number DESC
+		LIMIT 1`, chipType, flashSize))
+	if errors.Is(err, pgx.ErrNoRows) {
+		var anyComplete bool
+		if err := r.db.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM firmware_release r
+				JOIN firmware_promoted_release p ON p.firmware_release_id = r.firmware_release_id
+				WHERE `+browserFlashEligibleReleasePredicate+`
+			)`).Scan(&anyComplete); err != nil {
+			return FirmwareReleaseRow{}, nil, false, fmt.Errorf("check complete browser flash release: %w", err)
+		}
+		if anyComplete {
+			return FirmwareReleaseRow{}, nil, false, ErrBrowserFlashIncompatibleChip
+		}
+		return FirmwareReleaseRow{}, nil, false, ErrBrowserFlashNoCompleteRelease
+	}
+	if err != nil {
+		return FirmwareReleaseRow{}, nil, false, fmt.Errorf("get newest browser flash release: %w", err)
+	}
+	parts, err := r.GetFirmwareFlashSet(ctx, row.ReleaseID)
+	if err != nil {
+		return FirmwareReleaseRow{}, nil, false, err
+	}
+	return row, parts, true, nil
+}
+
+// BrowserFlashReleasePart returns one part of an eligible release's flash set;
+// found=false when the release is ineligible or the part does not exist.
+func (r *Repository) BrowserFlashReleasePart(ctx context.Context, releaseID int64, partName string) (FirmwareFlashPartRow, bool, error) {
+	var part FirmwareFlashPartRow
+	err := r.db.QueryRow(ctx, `
+		SELECT fp.name, fp.part_offset, fp.size, fp.sha256, fp.object_key
+		FROM firmware_release_flash_part fp
+		JOIN firmware_release r ON r.firmware_release_id = fp.firmware_release_id
+		JOIN firmware_promoted_release p ON p.firmware_release_id = r.firmware_release_id
+		WHERE fp.firmware_release_id = $1 AND fp.name = $2
+		  AND `+browserFlashEligibleReleasePredicate+` `, releaseID, partName).Scan(
+		&part.Name, &part.Offset, &part.Size, &part.SHA256, &part.ObjectKey)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return FirmwareFlashPartRow{}, false, nil
+	}
+	if err != nil {
+		return FirmwareFlashPartRow{}, false, fmt.Errorf("get browser flash part %q of release %d: %w", partName, releaseID, err)
+	}
+	return part, true, nil
+}
+
+// BrowserFlashBoard returns the board for deviceID with its open owner and
+// whether it holds an open device credential.
+func (r *Repository) BrowserFlashBoard(ctx context.Context, deviceID string) (BrowserFlashBoardRow, bool, error) {
+	var (
+		row     BrowserFlashBoardRow
+		ownerID *int64
+	)
+	err := r.db.QueryRow(ctx, `
+		SELECT b.board_id, COALESCE(NULLIF(b.name, ''), b.device_id),
+			boh.leaflab_user_id,
+			EXISTS (SELECT 1 FROM device_credential dc
+				WHERE dc.board_id = b.board_id AND dc.valid_to IS NULL)
+		FROM board b
+		LEFT JOIN board_owner_history boh ON boh.board_id = b.board_id AND boh.valid_to IS NULL
+		WHERE b.device_id = $1`, deviceID).Scan(&row.BoardID, &row.DisplayName, &ownerID, &row.HasCurrentOwnerAndValidCredential)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return BrowserFlashBoardRow{}, false, nil
+	}
+	if err != nil {
+		return BrowserFlashBoardRow{}, false, fmt.Errorf("get browser flash board %s: %w", deviceID, err)
+	}
+	row.OwnerUserID = ownerID
+	return row, true, nil
+}
+
+// BrowserFlashCheckIn returns a board's newest firmware report after since
+// that names a running build, found=false when it has not reported.
+func (r *Repository) BrowserFlashCheckIn(ctx context.Context, deviceID string, since time.Time) (BrowserFlashCheckInRow, bool, error) {
+	var row BrowserFlashCheckInRow
+	err := r.db.QueryRow(ctx, `
+		SELECT report.running_build, report.reported_at
+		FROM board_firmware_report report
+		JOIN board b ON b.board_id = report.board_id
+		WHERE b.device_id = $1
+		  AND report.reported_at > $2
+		  AND report.running_build IS NOT NULL
+		ORDER BY report.reported_at DESC
+		LIMIT 1`, deviceID, since).Scan(&row.BuildNumber, &row.ReportedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return BrowserFlashCheckInRow{}, false, nil
+	}
+	if err != nil {
+		return BrowserFlashCheckInRow{}, false, fmt.Errorf("get browser flash check-in for %s: %w", deviceID, err)
+	}
+	return row, true, nil
+}
