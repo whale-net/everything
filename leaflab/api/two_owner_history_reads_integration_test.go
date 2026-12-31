@@ -554,9 +554,27 @@ func twoOwnerHistoryFirmwareStatus(t *testing.T, f *twoOwnerFixture) {
 	require.NoError(t, err)
 	require.True(t, resp.GetReported())
 	require.Equal(t, int64(6), resp.GetRunningBuild())
+	require.True(t, resp.GetDevBuild(), "build 6 has no published release, so it is a dev build")
+	require.Empty(t, resp.GetDevBuildCommit(), "ownerB sees no dev offer commit from before its ownership")
+
+	// A dev offer's source commit shows only when the offer was queued in the current ownership.
+	twoOwnerHistoryExec(t, f, `INSERT INTO firmware_offer
+		(board_id, channel, build_number, image_sha256, size_bytes, download_location, queued_by_leaflab_user_id, queued_at, superseded_at, git_commit)
+		VALUES ($1, 'dev', 6, 'old-owner-sha', 1, 'dev/old-owner', $2, $3, $4, 'old-owner-commit')`,
+		f.boardHanded, f.ownerAID, startH.Add(-24*time.Hour), startH.Add(-23*time.Hour))
+	twoOwnerHistoryExec(t, f, `INSERT INTO firmware_offer
+		(board_id, channel, build_number, image_sha256, size_bytes, download_location, queued_by_leaflab_user_id, queued_at, git_commit)
+		VALUES ($1, 'dev', 6, 'handed-sha', 1, 'dev/handed', $2, $3, 'handed-owner-commit')`,
+		f.boardHanded, f.ownerBID, now)
+	resp, err = f.client.GetBoardFirmwareStatus(f.as(f.ownerB), &pb.GetBoardFirmwareStatusRequest{BoardId: f.boardHanded})
+	require.NoError(t, err)
+	require.Equal(t, "handed-owner-commit", resp.GetDevBuildCommit(), "ownerB reads the commit from its own dev offer")
 
 	twoOwnerHistoryExec(t, f, `INSERT INTO board_firmware_report (board_id, reported_at, running_build, hardware_target, login_kind)
 		VALUES ($1, $2, 5, 'esp32', 'own')`, f.boardA, now)
+	twoOwnerHistoryExec(t, f, `INSERT INTO firmware_offer
+		(board_id, channel, build_number, image_sha256, size_bytes, download_location, queued_by_leaflab_user_id, queued_at, git_commit)
+		VALUES ($1, 'dev', 5, 'a-sha', 1, 'dev/a', $2, $3, 'a-owner-commit')`, f.boardA, f.ownerAID, now)
 	for _, c := range []twoOwnerCurrentNamed{
 		{"ownerA", f.ownerA}, {"grantA", f.grantA}, {"tokenRead", f.tokenReadA}, {"agent", f.agentA},
 	} {
@@ -564,6 +582,7 @@ func twoOwnerHistoryFirmwareStatus(t *testing.T, f *twoOwnerFixture) {
 		require.NoErrorf(t, err, "%s", c.name)
 		require.Truef(t, resp.GetReported(), "%s: owner sees the report", c.name)
 		require.Equalf(t, int64(5), resp.GetRunningBuild(), "%s", c.name)
+		require.Equalf(t, "a-owner-commit", resp.GetDevBuildCommit(), "%s: owner sees the commit of its own dev offer", c.name)
 	}
 
 	unknownErr := func() error {
