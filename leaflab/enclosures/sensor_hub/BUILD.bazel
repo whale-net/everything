@@ -14,6 +14,12 @@ scad_object(
 )
 
 scad_object(
+    name = "hub_body_terminal",
+    srcs = ["hub_body_terminal.scad"],
+    deps = [":hub_lib"],
+)
+
+scad_object(
     name = "hub_lid_mux",
     srcs = ["hub_lid_mux.scad"],
     deps = [":hub_lib"],
@@ -29,6 +35,7 @@ build_test(
     name = "sensor_hub_build_test",
     targets = [
         ":hub_body",
+        ":hub_body_terminal",
         ":hub_lid_mux",
         ":hub_lid_humid",
     ],

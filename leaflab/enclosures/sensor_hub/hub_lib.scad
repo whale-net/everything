@@ -35,6 +35,17 @@ wire_tunnel_r = 2;
 bus_d = 6;
 bus_y = -8.5;           // lines up with the mux main-bus pin row
 
+/* [Bus terminal block] */
+tb_pitch = 5.08;        // KF301-style 4-way screw block
+tb_poles = 4;
+tb_len = 20.6;
+tb_depth = 10.0;
+tb_height = 10.2;
+tb_clr = 0.3;
+tb_chase_h = 4.0;       // wire chase under the block, clears its pins
+tb_wire_z = 4.5;        // wire entry height above the block seat
+tb_wire_d = 3.4;
+
 /* [Lid openings] */
 vent_len = 12;
 vent_w = 2.2;
@@ -67,6 +78,13 @@ wing_y0 = hum_y0 - wall;           // -19.6
 wing_y1 = light_y1 + wall;         // 19.6
 wing_oy = wing_y1 - wing_y0;       // 39.2
 wing_h = floor_t + pod_ih;         // 15.8
+
+tb_seat = floor_t + tb_chase_h;             // 5.8
+tb_inner_x0 = mux_x0 - tb_depth - tb_clr;   // -30.7
+tb_x0 = tb_inner_x0 - wall;                 // -33.1
+tb_half_y = tb_len/2 + tb_clr;              // 10.6
+tb_chase_half_y = tb_half_y - 1.6;          // 9.0
+tb_tower_half_y = tb_half_y + wall;         // 13.0
 
 // Both sensor boards are turned -90 deg so the header row faces the internal
 // tunnel and the sensing element sits toward the +X end of its pod.
@@ -103,7 +121,9 @@ module wire_tunnel(y, length = wall + 2) {
                     }
 }
 
-module hub_body() {
+module hub_body(bus = "hole") {
+    // bus = "hole" feeds the main bus through a Ø6 wall hole;
+    // bus = "terminal" adds the terminal-block tower on the -X wall instead.
     difference() {
         union() {
             // Mux bay block.
@@ -112,8 +132,15 @@ module hub_body() {
             linear_extrude(height = wing_h)
                 rrect_bounds(wing_x0, wing_x1, wing_y0, wing_y1, corner_r);
             // Mounting ears at both ends, flush with the floor.
-            translate([mux_x0, 0, 0]) scale([-1, 1, 1]) mount_tab();
             translate([wing_x1, 0, 0]) mount_tab();
+            if (bus == "terminal") {
+                // Terminal-block tower on the -X wall, same height as the bay.
+                translate([tb_x0, -tb_tower_half_y, 0])
+                    cube([mux_x0 + 0.5 - tb_x0, 2*tb_tower_half_y, mux_h]);
+                translate([tb_x0, 0, 0]) scale([-1, 1, 1]) mount_tab();
+            } else {
+                translate([mux_x0, 0, 0]) scale([-1, 1, 1]) mount_tab();
+            }
             // Mux board bosses.
             for (sx = [-1, 1], sy = [-1, 1])
                 translate([sx * (mux_board_w/2 - mux_hole_inset),
@@ -128,9 +155,24 @@ module hub_body() {
             translate([0, 0, floor_t])
                 linear_extrude(height = pod_ih + eps)
                     rrect_bounds(pod_x0, pod_x1, y0, y0 + pod_iy, 1);
-        // Main-bus exit through the -X wall, level with the bus pin row.
-        translate([mux_x0 - eps, bus_y, floor_t + 7])
-            rotate([0, 90, 0]) cylinder(d = bus_d, h = wall + 2*eps);
+        if (bus == "terminal") {
+            // Block pocket, open at the top for fitting and screwdriver access.
+            translate([tb_inner_x0, -tb_half_y, tb_seat - eps])
+                cube([mux_x0 - tb_inner_x0, 2*tb_half_y, mux_h - tb_seat + 2*eps]);
+            // Wire chase under the seat, through the wall into the mux bay.
+            translate([tb_inner_x0 + 1.2, -tb_chase_half_y, floor_t])
+                cube([-17.6 - (tb_inner_x0 + 1.2), 2*tb_chase_half_y, tb_chase_h + eps]);
+            // Four wire entries through the tower's outer wall.
+            for (i = [0 : tb_poles - 1])
+                translate([tb_x0 - eps, (i - (tb_poles - 1)/2) * tb_pitch,
+                           tb_seat + tb_wire_z])
+                    rotate([0, 90, 0])
+                        cylinder(d = tb_wire_d, h = wall + 2*eps);
+        } else {
+            // Main-bus exit through the -X wall, level with the bus pin row.
+            translate([mux_x0 - eps, bus_y, floor_t + 7])
+                rotate([0, 90, 0]) cylinder(d = bus_d, h = wall + 2*eps);
+        }
         // Internal wire tunnels into each pod.
         wire_tunnel(hum_cy);
         wire_tunnel(light_cy);
