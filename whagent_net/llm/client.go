@@ -102,6 +102,9 @@ type Request struct {
 	Provider *ProviderPreferences
 	// WebSearch enables web search for this call; nil means off.
 	WebSearch *WebSearchOptions
+	// ResponseMode requests a complete buffered response when enforcement
+	// must withhold candidate content until local validation succeeds.
+	ResponseMode ResponseMode
 }
 
 // ProviderPreferences is OpenRouter's per-request "provider" object
@@ -239,6 +242,9 @@ func NewClient(apiKey, baseURL string, opts ...option.RequestOption) *Client {
 // (including, when the provider supplies them, its own reported cost and
 // generation id).
 func (c *Client) Complete(ctx context.Context, req Request) (Response, error) {
+	if err := validateResponseMode(req.ResponseMode); err != nil {
+		return Response{}, err
+	}
 	params := openai.ChatCompletionNewParams{
 		Model:    shared.ChatModel(req.Model),
 		Messages: toWireMessages(req.Messages),
@@ -249,6 +255,10 @@ func (c *Client) Complete(ctx context.Context, req Request) (Response, error) {
 	// worker asks for provider usage/cost reporting opportunistically
 	// never suffices, so this is not gated on anything caller-supplied.
 	opts := []option.RequestOption{option.WithJSONSet("usage.include", true)}
+	if req.ResponseMode.Buffered() {
+		// Buffered enforcement never streams candidate deltas.
+		opts = append(opts, option.WithJSONSet("stream", false))
+	}
 	if req.Provider != nil {
 		if wire := req.Provider.toWire(); len(wire) > 0 {
 			opts = append(opts, option.WithJSONSet("provider", wire))

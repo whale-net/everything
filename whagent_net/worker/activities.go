@@ -15,6 +15,7 @@ import (
 	"github.com/whale-net/everything/libs/go/s3"
 	"github.com/whale-net/everything/whagent_net/events"
 	"github.com/whale-net/everything/whagent_net/llm"
+	whagentpb "github.com/whale-net/everything/whagent_net/protos"
 	"github.com/whale-net/everything/whagent_net/session"
 	"github.com/whale-net/everything/whagent_net/worker/tools"
 )
@@ -162,6 +163,9 @@ type ResolveAgentDefinitionResult struct {
 	WebSearch             bool
 	WebSearchMaxSearches  int
 	CodeExecution         bool
+	// ResponseSettings is the pinned revision's optional response contract
+	// defaults (nil when absent).
+	ResponseSettings *whagentpb.ResponseSettings
 
 	// legacySystemPrompt carries a pre-compaction result's SystemPrompt for
 	// DefaultVersion replay input parity only; it is never marshaled.
@@ -294,6 +298,7 @@ func (a *Activities) ResolveAgentDefinition(ctx context.Context, sessionID uuid.
 		WebSearch:             effective.WebSearch,
 		WebSearchMaxSearches:  effective.WebSearchMaxSearches,
 		CodeExecution:         effective.CodeExecution,
+		ResponseSettings:      effective.ResponseSettings,
 	}, nil
 }
 
@@ -386,11 +391,29 @@ type CallModelInput struct {
 	// guidance rendered inside CallModel without crossing workflow history.
 	ToolResultOffloadMode session.ToolResultOffloadMode
 	CodeExecution         bool
+	// ResponseContract, when non-nil, enforces a response contract for this
+	// turn's answer candidates locally in the activity.
+	ResponseContract *ResponseContract
+	// ResponseMaxCostUSD is the turn's effective cost cap used while a
+	// correction loop charges attempts against the original budget.
+	ResponseMaxCostUSD float64
+	// ResponsePriorCostUSD is the cost already incurred by earlier tool-loop
+	// iterations of the SAME turn (not yet committed to turn_usage), so the
+	// correction cost-cap check charges them against the original budget.
+	ResponsePriorCostUSD float64
 }
 
 // CallModelResult is CallModel's activity result.
 type CallModelResult struct {
 	Response llm.Response
+	// ResponseOutcome is the sanitized terminal outcome of an enforced
+	// turn's answer candidates. Rejected candidate content never appears in
+	// it.
+	ResponseOutcome *events.ResponseOutcome
+	// Capped reports that the response contract's correction loop hit the
+	// effective cost cap before generating another attempt.
+	Capped  bool
+	CapKind session.CapKind
 }
 
 // CallModel is per-turn activity #3 (ARCHITECTURE.md "Session workflow"):
@@ -491,9 +514,19 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 		return CallModelResult{}, fmt.Errorf("call model: %w", err)
 	}
 
-	resp, err := a.LLM.Complete(ctx, llm.Request{Model: in.Model, Messages: messages, Tools: toolDefs, Provider: in.Provider, WebSearch: in.WebSearch})
+	responseMode := llm.ResponseModeDefault
+	if in.ResponseContract != nil {
+		messages = withResponseContractInstruction(messages, in.ResponseContract)
+		responseMode = llm.ResponseModeBuffered
+	}
+
+	resp, err := a.LLM.Complete(ctx, llm.Request{Model: in.Model, Messages: messages, Tools: toolDefs, Provider: in.Provider, WebSearch: in.WebSearch, ResponseMode: responseMode})
 	if err != nil {
 		return CallModelResult{}, fmt.Errorf("call model: %w", err)
+	}
+
+	if in.ResponseContract != nil && len(resp.ToolCalls) == 0 {
+		return a.enforceResponseContract(ctx, in, messages, resp)
 	}
 
 	return CallModelResult{Response: resp}, nil
@@ -542,6 +575,9 @@ type CommitTurnInput struct {
 	// Search counts of the earlier iterations, folded in like the above.
 	PriorWebSearchRequests        int64
 	PriorWebSearchCountIncomplete bool
+	// ResponseOutcome, when non-nil, commits this turn through the response
+	// contract event instead of the ordinary assistant message payload.
+	ResponseOutcome *events.ResponseOutcome
 }
 
 // CommitTurnResult is processTurn's (workflow.go) per-turn result --
@@ -611,9 +647,12 @@ func (a *Activities) CommitTurn(ctx context.Context, in CommitTurnInput) (Commit
 		return CommitTurnResult{}, fmt.Errorf("commit turn: resolve cost: %w", err)
 	}
 
-	payload, err := marshalMessagePayload(in.Response.Message)
-	if err != nil {
-		return CommitTurnResult{}, fmt.Errorf("commit turn: marshal model response: %w", err)
+	var payload json.RawMessage
+	if in.ResponseOutcome == nil {
+		payload, err = marshalMessagePayload(in.Response.Message)
+		if err != nil {
+			return CommitTurnResult{}, fmt.Errorf("commit turn: marshal model response: %w", err)
+		}
 	}
 
 	var generationID *string
@@ -629,10 +668,11 @@ func (a *Activities) CommitTurn(ctx context.Context, in CommitTurnInput) (Commit
 	// their zero value, so this is exactly this call's own cost/tokens,
 	// unchanged from before "add the inner tool loop".
 	_, err = a.Store.CommitTurn(ctx, session.CommitTurnParams{
-		SessionID: in.SessionID,
-		Turn:      in.Turn,
-		EventType: events.EventTypeAssistantMessage,
-		Payload:   payload,
+		SessionID:       in.SessionID,
+		Turn:            in.Turn,
+		EventType:       events.EventTypeAssistantMessage,
+		Payload:         payload,
+		ResponseOutcome: in.ResponseOutcome,
 		Usage: session.TurnUsage{
 			Model:            in.Model,
 			PromptTokens:     in.Response.Usage.PromptTokens + in.PriorPromptTokens,
@@ -838,6 +878,25 @@ type CommitTerminalEventInput struct {
 	Turn      int
 	EventType string
 	Payload   json.RawMessage
+	// Usage, when non-nil, records the turn's usage atomically with this
+	// terminal event (used when a response-contract correction loop trips
+	// the cost cap after accumulating attempts).
+	Usage *TerminalTurnUsage
+}
+
+// TerminalTurnUsage is the usage metadata CommitTerminalEvent folds into a
+// turn_usage row alongside a capped terminal event.
+type TerminalTurnUsage struct {
+	Model                string
+	Usage                llm.UsageReport
+	WebSearchMaxSearches int
+
+	PriorPromptTokens             int64
+	PriorCompletionTokens         int64
+	PriorCostUSD                  float64
+	PriorCostEstimated            bool
+	PriorWebSearchRequests        int64
+	PriorWebSearchCountIncomplete bool
 }
 
 // CommitTerminalEventResult is CommitTerminalEvent's activity result --
@@ -859,10 +918,44 @@ type CommitTerminalEventResult struct{}
 // event already uses, so a re-invoked activity (Temporal's at-least-once
 // execution) commits the terminal event exactly once (keyed on
 // (SessionID, Turn, EventType), same as CommitTurn's own event) rather
-// than duplicating it.
+// than duplicating it. When Usage is set, the event and turn_usage row are
+// committed together atomically through Store.CommitTurn under the same
+// idempotency key.
 func (a *Activities) CommitTerminalEvent(ctx context.Context, in CommitTerminalEventInput) (CommitTerminalEventResult, error) {
 	if a.Store == nil {
 		return CommitTerminalEventResult{}, fmt.Errorf("worker: Activities.Store is nil")
+	}
+	if in.Usage != nil {
+		cost, estimated, err := resolveCost(a.Prices, in.Usage.Usage, in.Usage.Model, in.Usage.WebSearchMaxSearches)
+		if err != nil {
+			return CommitTerminalEventResult{}, fmt.Errorf("commit terminal event: resolve turn cost: %w", err)
+		}
+		var generationID *string
+		if in.Usage.Usage.GenerationID != "" {
+			genID := in.Usage.Usage.GenerationID
+			generationID = &genID
+		}
+		searches, searchesIncomplete := webSearchCount(in.Usage.Usage, in.Usage.WebSearchMaxSearches)
+		_, err = a.Store.CommitTurn(ctx, session.CommitTurnParams{
+			SessionID: in.SessionID,
+			Turn:      in.Turn,
+			EventType: in.EventType,
+			Payload:   in.Payload,
+			Usage: session.TurnUsage{
+				Model:                    in.Usage.Model,
+				PromptTokens:             in.Usage.Usage.PromptTokens + in.Usage.PriorPromptTokens,
+				CompletionTokens:         in.Usage.Usage.CompletionTokens + in.Usage.PriorCompletionTokens,
+				CostUSD:                  cost.Float64() + in.Usage.PriorCostUSD,
+				CostEstimated:            estimated || in.Usage.PriorCostEstimated,
+				GenerationID:             generationID,
+				WebSearchRequests:        searches + in.Usage.PriorWebSearchRequests,
+				WebSearchCountIncomplete: searchesIncomplete || in.Usage.PriorWebSearchCountIncomplete,
+			},
+		})
+		if err != nil {
+			return CommitTerminalEventResult{}, fmt.Errorf("commit terminal event: %w", err)
+		}
+		return CommitTerminalEventResult{}, nil
 	}
 	if _, err := a.Store.Transcript().AppendIfAbsent(ctx, in.SessionID, in.Turn, in.EventType, in.Payload); err != nil {
 		return CommitTerminalEventResult{}, fmt.Errorf("commit terminal event: %w", err)
