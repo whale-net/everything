@@ -437,7 +437,14 @@ func main() {
 	}
 }
 
-func (app *App) setupRoutes(mux *http.ServeMux) {
+// routeRegistrar is the part of *http.ServeMux that setupRoutes uses, so a
+// test can record every registered pattern.
+type routeRegistrar interface {
+	Handle(pattern string, handler http.Handler)
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
+
+func (app *App) setupRoutes(mux routeRegistrar) {
 	// Public routes — must sit outside the auth wrapper, or the sign-in
 	// page itself would redirect to sign-in.
 	mux.HandleFunc("/health", app.handleHealth)

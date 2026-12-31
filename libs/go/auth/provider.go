@@ -207,13 +207,20 @@ const (
 // this fixed well-known location.
 const ProtectedResourceMetadataPath = protectedResourceMetadataPath
 
+// RouteRegistrar is the part of *http.ServeMux that Mount uses, so a caller can
+// wrap the mux to record the patterns it registers.
+type RouteRegistrar interface {
+	Handle(pattern string, handler http.Handler)
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
+
 // Mount registers every OAuth2 endpoint this provider serves on mux, at
 // paths matching the metadata it advertises (see the path constants
 // above): discovery metadata (RFC 9728/8414), dynamic client registration
 // (RFC 7591), and — landed by #1642 — the authorization-code + PKCE
 // `/authorize` (GET shows the consent page, POST answers it) and `/token`
 // (POST) endpoints.
-func (p *Provider) Mount(mux *http.ServeMux) {
+func (p *Provider) Mount(mux RouteRegistrar) {
 	// The two metadata endpoints are registered on the bare path, not a
 	// "GET <path>" method-restricted pattern: both handlers answer OPTIONS
 	// themselves (CORS preflight, 204 no body) as well as GET, and Go's
