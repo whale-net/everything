@@ -40,3 +40,16 @@ func TestBoardDetail_ReleaseZoneNamesOwnershipLossAndExport(t *testing.T) {
 		}
 	}
 }
+
+// A board that has not reported its build says the status appears after it next connects.
+func TestBoardHistory_NotReportedSaysStatusAppearsAfterConnect(t *testing.T) {
+	page := view(TabHistory, boardDetailResp(7, "leaflab-aaaaaaaaaaaa", "", true, nil, nil))
+	body := renderPage(t, BoardDetail(layoutData(), page))
+
+	if !strings.Contains(body, "has not yet reported its build") {
+		t.Fatalf("not-reported notice missing")
+	}
+	if !strings.Contains(body, "firmware status appears after the board next connects") {
+		t.Errorf("status-appears sentence missing")
+	}
+}
