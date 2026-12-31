@@ -1,15 +1,20 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/whale-net/everything/krill/store"
 	"github.com/whale-net/everything/krill/ui/pages"
 )
 
@@ -98,10 +103,87 @@ func TestMilestoneDetailNavigatesToBothCutsAndBack(t *testing.T) {
 				assert.Contains(t, markup, `href="`+link+`"`)
 				history := fetch(t, mux, link)
 				require.Equal(t, http.StatusOK, history.Code)
-				assert.Contains(t, history.Body.String(), `href="`+path+query+`"`)
+				returnHref := `href="` + path + query + `"`
+				header := regionBetween(t, history.Body.String(), `data-krill="status-history-header"`, `data-krill="status-history-subtitle"`)
+				assert.Contains(t, header, returnHref+` class="btn btn-ghost btn-sm" data-krill="status-history-back"`,
+					"the explicit Back control must not fall back to Overview")
+				crumbs := regionBetween(t, history.Body.String(), `aria-label="Breadcrumb"`, "</nav>")
+				assert.Contains(t, crumbs, returnHref+">"+child.name+"</a>",
+					"the named container breadcrumb must return to the same view")
 			}
 		})
 	}
+}
+
+// The browser uses the real shell routes and only disposable in-memory reads.
+func TestMilestoneDetailNavigationBrowser(t *testing.T) {
+	script := os.Getenv("KRILL_NAVIGATION_BROWSER")
+	if script == "" {
+		t.Skip("set KRILL_NAVIGATION_BROWSER to the absolute path of testdata/milestone_navigation.cjs")
+	}
+	const taskTitle = "Review the scoped fixture task"
+	row := boardMilepebbleRow(cardMilestoneID, "M13 Milestones table", cardPebbleTwoID, "P2b Task detail", taskTitle, store.LaneTesting)
+	row.State = store.TaskStateEscalated
+	reason := store.EscalationReasonManual
+	row.EscalationReason = &reason
+	escalation := store.EscalationEvent{ID: uuid.New(), TaskID: row.TaskID, Reason: reason, CreatedAt: time.Now()}
+	task := escalatedDetailTask(taskTitle, escalation.ID, row.CurrentLane)
+	task.ID, task.MilestoneID = row.TaskID, cardPebbleTwoID
+	app := newTestApp(t)
+	app.spec = &fakeSpecReader{
+		products: []store.Product{{ID: cardProductID, Name: "krill"}},
+		listing:  cardListing,
+	}
+	app.scopes = productScopeScopes{scope: store.Scope{ID: chromeScopeID}}
+	app.tasks = &milestoneNavigationBrowserTasks{
+		boardFixtureTasks: &boardFixtureTasks{
+			recordingProductTasks: &recordingProductTasks{tasks: map[uuid.UUID]store.Task{task.ID: task}},
+			containers:            cardProgress,
+		},
+		row: row, escalation: escalation,
+	}
+	mux := http.NewServeMux()
+	app.mountShellRoutes(mux)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("browser attempted a write: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", script, server.URL+milestoneDetailHref(cardProductID, cardMilestoneID), taskTitle)
+	output, err := cmd.CombinedOutput()
+	t.Logf("%s", output)
+	require.NoError(t, err)
+}
+
+type milestoneNavigationBrowserTasks struct {
+	*boardFixtureTasks
+	row        store.ProductTaskRow
+	escalation store.EscalationEvent
+}
+
+func (s *milestoneNavigationBrowserTasks) ListProductTasks(_ context.Context, p store.ListProductTasksParams) (store.Page[store.ProductTaskRow], error) {
+	inScope := p.ProductID == cardProductID && ((p.Scope.Kind == store.ProductTaskScopeMilepebble && p.Scope.ContainerID == cardPebbleTwoID) ||
+		(p.Scope.Kind == store.ProductTaskScopeMilestone && p.Scope.ContainerID == cardMilestoneID))
+	if !inScope || (p.Lane != nil && *p.Lane != s.row.CurrentLane) {
+		return store.Page[store.ProductTaskRow]{}, nil
+	}
+	return store.Page[store.ProductTaskRow]{Items: []store.ProductTaskRow{s.row}}, nil
+}
+
+func (s *milestoneNavigationBrowserTasks) CountProductTasks(ctx context.Context, p store.ListProductTasksParams) (int, error) {
+	page, err := s.ListProductTasks(ctx, p)
+	return len(page.Items), err
+}
+
+func (s *milestoneNavigationBrowserTasks) GetEscalationEventByID(context.Context, uuid.UUID) (store.EscalationEvent, error) {
+	return s.escalation, nil
 }
 
 func TestMilestoneDetailSwapErrorsStayInTheirRegion(t *testing.T) {
