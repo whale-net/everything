@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "responsecontract",
     srcs = [
+        "candidate.go",
         "resolve.go",
         "schema.go",
     ],
@@ -16,6 +17,7 @@ go_library(
 go_test(
     name = "responsecontract_test",
     srcs = [
+        "candidate_test.go",
         "resolve_test.go",
         "schema_test.go",
     ],
