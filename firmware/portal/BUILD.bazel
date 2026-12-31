@@ -29,6 +29,7 @@ cc_library(
         ":hotspot",
         ":portal_timeout",
         "//firmware/mode:mode_controller",
+        "@pigweed//pw_log",
     ],
 )
 
@@ -50,5 +51,6 @@ cc_library(
         "@arduino_esp32//:DNSServer",
         "@arduino_esp32//:WebServer",
         "@arduino_esp32//:WiFi",
+        "@pigweed//pw_log",
     ],
 )
