@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	configpb "github.com/whale-net/everything/firmware/proto/config"
+	"github.com/whale-net/everything/leaflab/configcompose"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -146,3 +148,166 @@ func TestVisibleBoard_NoLeafLabUserSeesNothing(t *testing.T) {
 }
 
 func ptrInt64ForVisibility(v int64) *int64 { return &v }
+
+// deviceCfgFilterEntry is an accepted config entry at the given bus address,
+// behind the given mux channels (one hop per channel on mux 0x70).
+func deviceCfgFilterEntry(name string, addr uint32, muxChannels ...uint32) *configpb.SensorConfig {
+	sc := &configpb.SensorConfig{Name: name, I2CAddress: addr}
+	for _, ch := range muxChannels {
+		sc.MuxPath = append(sc.MuxPath, &configpb.MuxHop{MuxAddress: 0x70, MuxChannel: ch})
+	}
+	return sc
+}
+
+// deviceCfgFilterSensor is a board sensor with its current wiring and every name it has held.
+func deviceCfgFilterSensor(id int64, addr uint32, names []string, muxChannels ...uint32) sensorConfigEvidence {
+	inv := configcompose.InventorySensor{SensorID: id, I2CAddress: addr, Name: names[len(names)-1]}
+	for _, ch := range muxChannels {
+		inv.MuxPath = append(inv.MuxPath, &configpb.MuxHop{MuxAddress: 0x70, MuxChannel: ch})
+	}
+	return sensorConfigEvidence{SensorID: id, HasWiring: true, Wiring: inv, Names: names}
+}
+
+// TestConfigEntryHidden covers which accepted entries a non-full-history owner
+// is shown. Sensor 1 is the owner's earlier-retired sensor in every case that
+// has one; the others are visible.
+func TestConfigEntryHidden(t *testing.T) {
+	const retired, visible, other = int64(1), int64(2), int64(3)
+	hidden := map[int64]bool{retired: true}
+
+	tests := []struct {
+		name       string
+		entry      *configpb.SensorConfig
+		evidence   []sensorConfigEvidence
+		hidden     map[int64]bool
+		wantHidden bool
+	}{
+		{
+			name:       "retired sensor moved behind a mux, entry still at old position",
+			entry:      deviceCfgFilterEntry("bh-a", 0x5c),
+			evidence:   []sensorConfigEvidence{deviceCfgFilterSensor(retired, 0x5c, []string{"bh-a"}, 1)},
+			hidden:     hidden,
+			wantHidden: true,
+		},
+		{
+			name:  "visible sensor now at the retired sensor's old position under another name",
+			entry: deviceCfgFilterEntry("bh-a", 0x5c),
+			evidence: []sensorConfigEvidence{
+				deviceCfgFilterSensor(retired, 0x5c, []string{"bh-a"}, 1),
+				deviceCfgFilterSensor(visible, 0x5c, []string{"bh-b"}),
+			},
+			hidden:     hidden,
+			wantHidden: true,
+		},
+		{
+			name:  "retired sensor renamed before retirement stays hidden under its old accepted name",
+			entry: deviceCfgFilterEntry("bh-old", 0x5c),
+			evidence: []sensorConfigEvidence{
+				deviceCfgFilterSensor(retired, 0x5c, []string{"bh-old", "bh-new"}),
+			},
+			hidden:     hidden,
+			wantHidden: true,
+		},
+		{
+			name:  "renamed visible sensor at a reused position keeps its accepted name",
+			entry: deviceCfgFilterEntry("bh-old", 0x5c),
+			evidence: []sensorConfigEvidence{
+				deviceCfgFilterSensor(retired, 0x5c, []string{"bh-old"}),
+				deviceCfgFilterSensor(visible, 0x5c, []string{"bh-old", "bh-new"}),
+			},
+			hidden:     hidden,
+			wantHidden: false,
+		},
+		{
+			name:  "visible sensor at the same position with the same name is returned",
+			entry: deviceCfgFilterEntry("bh-a", 0x5c),
+			evidence: []sensorConfigEvidence{
+				deviceCfgFilterSensor(retired, 0x5c, []string{"bh-a"}, 1),
+				deviceCfgFilterSensor(visible, 0x5c, []string{"bh-a"}),
+			},
+			hidden:     hidden,
+			wantHidden: false,
+		},
+		{
+			name:  "visible sensor reusing a hidden sensor's name at its own position is returned",
+			entry: deviceCfgFilterEntry("bh-a", 0x23),
+			evidence: []sensorConfigEvidence{
+				deviceCfgFilterSensor(retired, 0x5c, []string{"bh-a"}),
+				deviceCfgFilterSensor(visible, 0x23, []string{"bh-a"}),
+			},
+			hidden:     hidden,
+			wantHidden: false,
+		},
+		{
+			name:  "hidden sensor added again under its old name and position is returned",
+			entry: deviceCfgFilterEntry("bh-a", 0x5c),
+			evidence: []sensorConfigEvidence{
+				deviceCfgFilterSensor(retired, 0x5c, []string{"bh-a"}),
+				deviceCfgFilterSensor(visible, 0x5c, []string{"bh-a"}),
+			},
+			hidden:     hidden,
+			wantHidden: false,
+		},
+		{
+			name:  "visible sensor's stale entry after it moved is returned",
+			entry: deviceCfgFilterEntry("bh-b", 0x5c),
+			evidence: []sensorConfigEvidence{
+				deviceCfgFilterSensor(retired, 0x5c, []string{"bh-a"}),
+				deviceCfgFilterSensor(visible, 0x23, []string{"bh-b"}),
+			},
+			hidden:     hidden,
+			wantHidden: false,
+		},
+		{
+			name:  "unrelated visible entry is returned",
+			entry: deviceCfgFilterEntry("lux", 0x23),
+			evidence: []sensorConfigEvidence{
+				deviceCfgFilterSensor(retired, 0x5c, []string{"bh-a"}),
+				deviceCfgFilterSensor(other, 0x23, []string{"lux"}),
+			},
+			hidden:     hidden,
+			wantHidden: false,
+		},
+		{
+			name:       "no name evidence and a hidden sensor at the entry's hardware hides it",
+			entry:      deviceCfgFilterEntry("unknown", 0x5c),
+			evidence:   []sensorConfigEvidence{deviceCfgFilterSensor(retired, 0x5c, []string{"bh-a"})},
+			hidden:     hidden,
+			wantHidden: true,
+		},
+		{
+			name:       "full-history owner hides nothing",
+			entry:      deviceCfgFilterEntry("bh-a", 0x5c),
+			evidence:   []sensorConfigEvidence{deviceCfgFilterSensor(retired, 0x5c, []string{"bh-a"})},
+			hidden:     map[int64]bool{},
+			wantHidden: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.wantHidden, configEntryHidden(tc.entry, tc.evidence, tc.hidden))
+		})
+	}
+}
+
+// TestFilterDeviceConfigForCaller_RetiredEntryOmittedRestKept: the moved retired
+// sensor's entry is left out of the response; the other entries and the version stay.
+func TestFilterDeviceConfigForCaller_RetiredEntryOmittedRestKept(t *testing.T) {
+	cfg := &configpb.DeviceConfig{
+		Version: 7,
+		Sensors: []*configpb.SensorConfig{
+			deviceCfgFilterEntry("bh-a", 0x5c),
+			deviceCfgFilterEntry("bh-b", 0x23),
+		},
+	}
+	evidence := []sensorConfigEvidence{
+		deviceCfgFilterSensor(1, 0x5c, []string{"bh-a"}, 1),
+		deviceCfgFilterSensor(2, 0x23, []string{"bh-b"}),
+	}
+	got := filterDeviceConfigForCaller(cfg, evidence, map[int64]bool{1: true}, nil)
+
+	require.EqualValues(t, 7, got.GetVersion())
+	require.Len(t, got.GetSensors(), 1)
+	assert.Equal(t, "bh-b", got.GetSensors()[0].GetName())
+	require.Len(t, cfg.GetSensors(), 2, "the stored config is not modified")
+}
