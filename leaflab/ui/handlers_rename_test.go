@@ -448,3 +448,69 @@ func TestHandleRenameSensor_TypedRefusal_ShowsOnlyTheReason(t *testing.T) {
 		})
 	}
 }
+
+// retiredRowsBoard is a board as re-read after sensors 11 and 12 were retired;
+// sensor 13 was retired earlier and sensor 14 is untouched.
+func retiredRowsBoard() *leaflabapipb.GetBoardDetailResponse {
+	retired := leaflabapipb.SensorState_SENSOR_STATE_RETIRED
+	return &leaflabapipb.GetBoardDetailResponse{
+		BoardId: 7, DeviceId: "leaflab-aaaaaaaaaaaa", OwnedByCaller: true,
+		Sensors: []*leaflabapipb.SensorDetail{
+			{SensorId: 10, SensorName: "canopy"},
+			{SensorId: 11, SensorName: "canopy", State: retired},
+			{SensorId: 12, SensorName: "dead-light", State: retired},
+			{SensorId: 13, SensorName: "long-gone", State: retired},
+			{SensorId: 14, SensorName: "bystander"},
+		},
+	}
+}
+
+var sensorRowPattern = regexp.MustCompile(`(?s)<tr[^>]*\sid="sensor-row-(\d+)"[^>]*>.*?</tr>`)
+
+func sensorRowsByID(body string) map[string]string {
+	rows := map[string]string{}
+	for _, m := range sensorRowPattern.FindAllStringSubmatch(body, -1) {
+		rows[m[1]] = m[0]
+	}
+	return rows
+}
+
+// A consented rename also swaps each retired sensor's row, and no other row.
+func TestHandleRenameSensor_RetireConsent_RetiredRowsSwappedInPlace(t *testing.T) {
+	app := &App{api: &LeafLabClient{api: &fakeLeafLabAPIClient{boardDetailResp: retiredRowsBoard()}}}
+
+	body := htmxRename(app, url.Values{"board_id": {"7"}, "name": {"canopy"}, "retire_sensor_ids": {"11", "12"}}).Body.String()
+
+	rows := sensorRowsByID(body)
+	require.Len(t, rows, 3, "rows in %q", body)
+
+	require.Contains(t, rows, "10")
+	assert.Contains(t, rows["10"], "<span>canopy</span>")
+	assert.NotContains(t, rows["10"], "Retired")
+	assert.Contains(t, rows["10"], `hx-post="/sensors/10/retire"`)
+	assert.NotContains(t, rows["10"], "hx-swap-oob")
+
+	for _, id := range []string{"11", "12"} {
+		require.Contains(t, rows, id)
+		assert.Contains(t, rows[id], `hx-swap-oob="true"`)
+		assert.Regexp(t, `class="badge[^"]*"[^>]*>\s*Retired\s*<`, rows[id])
+		assert.NotContains(t, rows[id], "/retire\"")
+		assert.NotContains(t, rows[id], ">Retire</button>")
+		assert.NotContains(t, rows[id], "/rename\"")
+	}
+}
+
+// A rename that is refused even with consent leaves the other rows alone.
+func TestHandleRenameSensor_RetireConsent_FailedConfirmSwapsNoOtherRow(t *testing.T) {
+	fake := &fakeLeafLabAPIClient{
+		renameSensorErr: status.Error(codes.Internal, "boom"),
+		boardDetailResp: retiredRowsBoard(),
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	body := htmxRename(app, url.Values{"board_id": {"7"}, "name": {"canopy"}, "retire_sensor_ids": {"11", "12"}}).Body.String()
+
+	rows := sensorRowsByID(body)
+	assert.Len(t, rows, 1, "rows in %q", body)
+	assert.Contains(t, rows, "10")
+}
