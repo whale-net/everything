@@ -1,6 +1,7 @@
 package main
 
 import (
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -422,4 +423,28 @@ func TestRenameSensorErrorMessage_TypedRefusal(t *testing.T) {
 	assert.Equal(t, why, renameSensorErrorMessage(typed(codes.InvalidArgument, why)))
 	assert.Equal(t, why, renameSensorErrorMessage(typed(codes.FailedPrecondition, why)))
 	assert.Equal(t, "You do not own this board.", renameSensorErrorMessage(typed(codes.PermissionDenied, why)))
+}
+
+// The API client wraps RPC errors; the row must still show only the API's reason.
+func TestHandleRenameSensor_TypedRefusal_ShowsOnlyTheReason(t *testing.T) {
+	const why = `sensor name "bad.name" must not contain '.', '/', '+' or '#'`
+	rowError := regexp.MustCompile(`<span class="text-xs text-error">([^<]*)</span>`)
+
+	for _, code := range []codes.Code{codes.InvalidArgument, codes.FailedPrecondition} {
+		t.Run(code.String(), func(t *testing.T) {
+			st, err := status.New(code, why).WithDetails(&errdetails.ErrorInfo{Domain: "leaflab", Reason: "NAME_INVALID"})
+			require.NoError(t, err)
+			fake := retireConsentFake(t, true)
+			fake.renameSensorErr = st.Err()
+			app := &App{api: &LeafLabClient{api: fake}}
+
+			body := htmxRename(app, url.Values{"board_id": {"7"}, "name": {"bad.name"}}).Body.String()
+
+			match := rowError.FindStringSubmatch(body)
+			require.NotNil(t, match, "no inline error in %q", body)
+			assert.Equal(t, why, html.UnescapeString(match[1]))
+			assert.NotContains(t, body, "rpc error")
+			assert.NotContains(t, body, "failed to rename")
+		})
+	}
 }
