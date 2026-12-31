@@ -172,21 +172,29 @@ const devUploadTTL = 15 * time.Minute
 
 type LeafLabAPIServer struct {
 	pb.UnimplementedLeafLabAPIServer
-	repo          repositoryStore
-	publisher     configPublisher
-	devUploads    devUploadPresigner
-	releases      *firmwareReleaseDeps
-	browserFlash  browserFlashStore
-	logger        *slog.Logger
-	now           func() time.Time
-	exportSemOnce sync.Once
-	exportSem     chan struct{}
+	repo               repositoryStore
+	publisher          configPublisher
+	devUploads         devUploadPresigner
+	releases           *firmwareReleaseDeps
+	browserFlash       browserFlashStore
+	browserFlashImages browserFlashImageReader
+	logger             *slog.Logger
+	now                func() time.Time
+	exportSemOnce      sync.Once
+	exportSem          chan struct{}
 }
 
 // WithDevUploads enables RequestDevUpload. Without it the RPC returns
 // FailedPrecondition.
 func (s *LeafLabAPIServer) WithDevUploads(p devUploadPresigner) *LeafLabAPIServer {
 	s.devUploads = p
+	return s
+}
+
+// WithBrowserFlashImages enables GetBrowserFlashPart. Without it the RPC
+// returns FailedPrecondition.
+func (s *LeafLabAPIServer) WithBrowserFlashImages(r browserFlashImageReader) *LeafLabAPIServer {
+	s.browserFlashImages = r
 	return s
 }
 
