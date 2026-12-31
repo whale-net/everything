@@ -93,6 +93,8 @@ Check the fit of your actual nursery pot and TCA9548A before committing a long
 print — the defaults assume the common 90/120 mm tapered pot and the 2×12 HW-617
 board.
 
+See [HOWTO.md](HOWTO.md) for the print, assembly, wiring, and troubleshooting walkthrough.
+
 ## Rendering
 
 ```sh

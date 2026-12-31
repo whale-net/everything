@@ -18,6 +18,9 @@ Plant and environment monitoring firmware and data pipeline.
 
 ## Projects
 
+- [enclosures/smart_pot/README.md](enclosures/smart_pot/README.md) — Parametric fluted outer pot shell: drainage standoffs, side-mounted TCA9548A bay, shared rim mounts, clip-on sensor housing
+- [enclosures/smart_pot/HOWTO.md](enclosures/smart_pot/HOWTO.md) — Smart pot print, assembly, wiring, and troubleshooting manual
+- [enclosures/breakout_box/README.md](enclosures/breakout_box/README.md) — Parametric mux and sensor breakout enclosures with tape/Command-strip mounting tabs
 - [sensorboard/README.md](sensorboard/README.md) — Build, flash, extend the sensorboard firmware; how to add sensors and board configs
 - [sensorboard/CLAUDE.md](sensorboard/CLAUDE.md) — Agent instructions: flash/validate workflow, I2C hardware notes, config push, DB validation
 - [ui/README.md](ui/README.md) — `leaflab-ui`: HTMX/templ web app, OIDC sign-in, DB-backed sessions, `leaflab_user` resolution, gRPC-only data access
