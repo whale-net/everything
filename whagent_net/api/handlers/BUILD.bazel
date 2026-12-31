@@ -4,6 +4,7 @@ go_library(
     name = "handlers",
     srcs = [
         "agent_definition.go",
+        "agent_response.go",
         "agents.go",
         "auth.go",
         "broadcast.go",

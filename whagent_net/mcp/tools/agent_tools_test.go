@@ -29,6 +29,16 @@ func agentToolArgs() map[string]any {
 		"scope": "scope_a", "system_prompt": "be brief", "idle_timeout": "24h",
 		"web_search": true, "web_search_max_searches": 4,
 		"code_execution": false, "tool_result_offload_mode": "off",
+		"response_settings": map[string]any{
+			"attempt_limit": 4,
+			"schema": map[string]any{"root": map[string]any{
+				"type": "object", "extra_field_policy": "reject",
+				"fields": []any{
+					map[string]any{"name": "answer", "type": "string", "required": true, "enum_values": []any{"ok", "yes"}, "min_length": 0, "max_length": 8},
+					map[string]any{"name": "tags", "type": "array", "min_items": 0, "max_items": 2, "items": map[string]any{"type": "string"}},
+				},
+			}},
+		},
 	}
 }
 
@@ -85,6 +95,25 @@ func fullAgentDefinition() *pb.AgentDefinition {
 		SystemPrompt: "be brief", ValidFrom: timestamppb.New(at), ValidTo: timestamppb.New(at.Add(time.Hour)),
 		IdleTimeout: proto.String("24h"), WebSearch: true, WebSearchMaxSearches: 4, Retired: true,
 		CodeExecution: true, ToolResultOffloadMode: "always",
+		ResponseSettings: &pb.ResponseSettings{
+			AttemptLimit: proto.Int32(4),
+			Schema: &pb.ResponseSchema{Root: &pb.ResponseField{
+				Type:             pb.ResponseFieldType_RESPONSE_FIELD_TYPE_OBJECT,
+				ExtraFieldPolicy: pb.ResponseExtraFieldPolicy_RESPONSE_EXTRA_FIELD_POLICY_REJECT,
+				Fields: []*pb.ResponseField{
+					{
+						Name: "answer", Type: pb.ResponseFieldType_RESPONSE_FIELD_TYPE_STRING,
+						Required: true, EnumValues: []string{"ok", "yes"},
+						MinLength: proto.Int32(0), MaxLength: proto.Int32(8),
+					},
+					{
+						Name: "tags", Type: pb.ResponseFieldType_RESPONSE_FIELD_TYPE_ARRAY,
+						MinItems: proto.Int32(0), MaxItems: proto.Int32(2),
+						Items: &pb.ResponseField{Type: pb.ResponseFieldType_RESPONSE_FIELD_TYPE_STRING},
+					},
+				},
+			}},
+		},
 	}
 }
 
@@ -96,6 +125,23 @@ func fullAgentOutput() AgentDefinitionOutput {
 		SystemPrompt: "be brief", ValidFrom: "2026-01-02T03:04:05Z", ValidTo: "2026-01-02T04:04:05Z",
 		IdleTimeout: proto.String("24h"), WebSearch: true, WebSearchMaxSearches: 4, Retired: true,
 		CodeExecution: true, ToolResultOffloadMode: "always",
+		ResponseSettings: &agentResponseSettings{
+			AttemptLimit: proto.Int32(4),
+			Schema: &agentResponseSchema{Root: map[string]any{
+				"type": "object", "required": false, "nullable": false, "extra_field_policy": "reject",
+				"fields": []any{
+					map[string]any{
+						"name": "answer", "type": "string", "required": true, "nullable": false,
+						"enum_values": []any{"ok", "yes"}, "min_length": float64(0), "max_length": float64(8),
+					},
+					map[string]any{
+						"name": "tags", "type": "array", "required": false, "nullable": false,
+						"min_items": float64(0), "max_items": float64(2),
+						"items": map[string]any{"type": "string", "required": false, "nullable": false},
+					},
+				},
+			}},
+		},
 	}
 }
 
@@ -123,10 +169,10 @@ func TestCreateAndUpdateAgent_PassEveryFieldThrough(t *testing.T) {
 		SystemPrompt: "be brief", IdleTimeout: proto.String("24h"), WebSearch: true,
 		WebSearchMaxSearches: proto.Int32(4),
 		CodeExecution:        proto.Bool(false), ToolResultOffloadMode: proto.String("off"),
+		ResponseSettings: fullAgentDefinition().ResponseSettings,
 	}
-	// response_settings mapping lands with the MCP response-settings work.
-	requireEveryFieldSet(t, created, "response_settings")
-	requireEveryFieldSet(t, updated, "response_settings")
+	requireEveryFieldSet(t, created)
+	requireEveryFieldSet(t, updated)
 	assert.True(t, proto.Equal(want, created), "create request: %v", created)
 	assert.Equal(t, created.String(), updated.String())
 	assert.Equal(t, fullAgentOutput(), create.Current)

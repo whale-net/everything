@@ -7,6 +7,7 @@ go_library(
     name = "tools",
     srcs = [
         "agent_convert.go",
+        "agent_response.go",
         "convert.go",
         "create_agent.go",
         "get_agent.go",
@@ -37,6 +38,7 @@ go_library(
         "//whagent_net/grantkey",
         "//whagent_net/mcpidentity",
         "//whagent_net/protos:whagentpb",
+        "//whagent_net/responsecontract",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
         "@org_golang_google_grpc//status",
     ],
