@@ -228,6 +228,10 @@ func (app *App) handleRewireChip(w http.ResponseWriter, r *http.Request) {
 	}
 	detail, err := app.api.GetBoardDetail(r.Context(), boardID)
 	if err != nil {
+		if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound {
+			http.NotFound(w, r)
+			return
+		}
 		app.log().Warn("GetBoardDetail failed while rendering chip", "board_id", boardID, "err", err)
 		http.Error(w, "Failed to reload board", http.StatusInternalServerError)
 		return

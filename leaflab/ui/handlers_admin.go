@@ -163,6 +163,10 @@ func (app *App) handleClearBoardOwner(w http.ResponseWriter, r *http.Request) {
 func (app *App) renderOwnedBoardsFragment(w http.ResponseWriter, r *http.Request) {
 	boardsResp, err := app.api.ListOwnedBoards(r.Context())
 	if err != nil {
+		if st, ok := status.FromError(err); ok && st.Code() == codes.PermissionDenied {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
 		app.log().Warn("ListOwnedBoards failed after mutation attempt", "err", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
