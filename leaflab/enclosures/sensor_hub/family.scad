@@ -87,6 +87,4 @@ if (show_lids) {
         breakout_lid(mux_ix, mux_iy, vents = false);
     color("gainsboro") translate([pod_cx, hum_cy - 6, wing_h + 36]) rotate([6, 0, 0])
         hum_lid();
-    color("gainsboro") translate([pod_cx, light_cy + 6, wing_h + 36]) rotate([-6, 0, 0])
-        light_lid();
 }

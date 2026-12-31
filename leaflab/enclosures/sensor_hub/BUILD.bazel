@@ -25,18 +25,11 @@ scad_object(
     deps = [":hub_lib"],
 )
 
-scad_object(
-    name = "hub_lid_light",
-    srcs = ["hub_lid_light.scad"],
-    deps = [":hub_lib"],
-)
-
 build_test(
     name = "sensor_hub_build_test",
     targets = [
         ":hub_body",
         ":hub_lid_mux",
         ":hub_lid_humid",
-        ":hub_lid_light",
     ],
 )
