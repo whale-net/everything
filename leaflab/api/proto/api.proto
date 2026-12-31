@@ -691,6 +691,12 @@ message GetBoardFirmwareStatusResponse {
   // The pending release is not offered now: it is not promoted to this
   // environment. It resumes if promoted again.
   bool pending_release_on_hold = 12;
+  // The running build matches no published (non-withdrawn) release for the
+  // reported hardware target, promoted or not. A report with no build number
+  // or target matches none.
+  bool dev_build = 13;
+  // Source commit of a dev build, from the board's dev offers; empty when unknown.
+  string dev_build_commit = 14;
 }
 
 message RenameBoardRequest {

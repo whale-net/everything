@@ -137,11 +137,18 @@ templ boardPageHeader(page BoardPageData) {
 				if page.Firmware.GetRunningBuild() > 0 {
 					@htmxui.Badge(fmt.Sprintf("Build %d", page.Firmware.GetRunningBuild()), htmxui.BadgeNeutral, htmxui.BadgeSizeMD, true, nil)
 				}
+				if d.GetOwnedByCaller() && page.Firmware.GetDevBuild() {
+					@devBuildBadge(htmxui.BadgeSizeMD)
+				}
 				@boardOwnerCell(d.GetBoardId(), d.GetOwnedByCaller(), d.GetOwner())
 				if d.RecordedRegionId != nil {
 					<span class="text-base-content/70">{ "In " + d.GetRecordedRegionName() }</span>
 				}
 			</div>
+			// Build history says this beside the running build.
+			if d.GetOwnedByCaller() && page.Firmware.GetDevBuild() && page.Tab != TabHistory {
+				@devBuildNote(page.Firmware.GetDevBuildCommit())
+			}
 		</div>
 		<div class="flex gap-2">
 			<a href={ templ.URL(fmt.Sprintf("/boards/%d/dashboard", d.GetBoardId())) } class="btn btn-ghost">Dashboard</a>
