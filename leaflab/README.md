@@ -190,7 +190,7 @@ withdrawal and approval stay out of the API for tokens.
 
 ```bash
 export LEAFLAB_API_TOKEN=...   # never commit it
-api() { grpcurl -plaintext -H "authorization: Bearer $LEAFLAB_API_TOKEN" \
+api() { grpcurl -plaintext -rpc-header "authorization: Bearer $LEAFLAB_API_TOKEN" \
   -d "${2:-{\}}" localhost:50051 "leaflab.api.v1.LeafLabAPI/$1"; }
 
 # 1. Enrolment code (shown once, 15 minutes). Keep codeId to follow it.

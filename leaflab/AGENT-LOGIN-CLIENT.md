@@ -100,7 +100,7 @@ These need a `leaflab-dev` release that includes the separate-client rule.
    TOKEN=$(curl -s "$KC/token" -d grant_type=authorization_code -d client_id=leaflab-agent-dev \
      -d client_secret="$SECRET" -d code="$CODE" -d redirect_uri="$REDIRECT" \
      -d code_verifier="$VERIFIER" | jq -r .access_token)
-   grpcurl -H "authorization: Bearer $TOKEN" -d '{}' dev-api.leaflab.whalenet.dev:443 leaflab.api.v1.LeafLabAPI/PushDeviceConfig
+   grpcurl -rpc-header "authorization: Bearer $TOKEN" -d '{}' dev-api.leaflab.whalenet.dev:443 leaflab.api.v1.LeafLabAPI/PushDeviceConfig
    ```
 
    Expected: `PermissionDenied`. `Unauthenticated` means the token or its
