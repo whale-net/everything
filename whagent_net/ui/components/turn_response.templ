@@ -90,9 +90,11 @@ func intToString(n int32) string {
 }
 
 // TurnResponseControls renders the pinned revision summary, the one-turn
-// override inputs and the live effective preview inside the composer form.
+// override inputs and the live effective preview inside the composer's
+// settings popover. The swap target is the section itself, so a preview
+// response replaces only the controls and never closes the popover.
 templ TurnResponseControls(data TurnResponseControlsData) {
-	<section id="turn-response-controls" class="rounded-btn border border-base-300 bg-base-100/80 p-3 mb-2 text-sm">
+	<section id="turn-response-controls" class="text-sm">
 		<div id="turn-response-pinned" class="text-base-content/70 mb-2">
 			<span>Pinned agent revision: <span class="font-mono">{ data.AgentID }</span></span>
 			<span class="ml-2">

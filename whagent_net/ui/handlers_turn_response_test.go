@@ -256,6 +256,40 @@ func TestTurnResponseDetail_PinnedRevisionWinsOverLatestAgent(t *testing.T) {
 	require.Zero(t, srv.agentCalls())
 }
 
+// The one-turn response settings must be collapsed behind the gear popover
+// above the input pill, and a preview swap must replace only the controls
+// inside it so the popover never closes on change.
+func TestTurnResponseDetail_SettingsLiveInClosedGearPopover(t *testing.T) {
+	sessionID := uuid.New()
+	srv := &turnResponseFakeServer{
+		session: turnResponseSession(sessionID, &whagentpb.ResponseSettings{
+			Schema:       turnResponseStringSchema(),
+			AttemptLimit: turnResponseInt32(5),
+		}, ownerSubject()),
+	}
+	app := turnResponseApp(t, srv)
+
+	w := renderSessionDetail(t, app, sessionID)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	raw := w.Body.String()
+	require.Regexp(t, `<details id="turn-response-menu" class="[^"]*dropdown[^"]*">`, raw)
+	require.NotRegexp(t, `<details id="turn-response-menu"[^>]*\bopen\b`, raw)
+	require.Contains(t, raw, `aria-label="Session settings"`)
+
+	menu := strings.Index(raw, `id="turn-response-menu"`)
+	controls := strings.Index(raw, `id="turn-response-controls"`)
+	pill := strings.Index(raw, `placeholder="Send a message..."`)
+	require.True(t, menu >= 0 && controls > menu && pill > controls,
+		"controls must sit inside the popover above the input pill (menu=%d controls=%d pill=%d)", menu, controls, pill)
+
+	w = postForm(t, app, app.handleTurnResponsePreview, "/sessions/"+sessionID.String()+"/turns/preview", sessionID.String(), url.Values{
+		"response_mode": {"inherit"},
+	})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `id="turn-response-controls"`)
+	require.NotContains(t, w.Body.String(), `id="turn-response-menu"`, "preview swap must leave the popover wrapper in place")
+}
+
 func TestTurnResponseDetail_NoPinnedSchemaShowsDisabledDefaultPreview(t *testing.T) {
 	sessionID := uuid.New()
 	srv := &turnResponseFakeServer{
