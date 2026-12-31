@@ -141,6 +141,117 @@ func TestFirmwareImport_Records(t *testing.T) {
 	assert.Len(t, h.store.rows, 1)
 }
 
+func TestFirmwareImport_RecordsFlashSet(t *testing.T) {
+	h := newFwrelHarness(t)
+	fw := fwrelWithFlashSet(t, h.key, 7)
+	h.reg.builds[7] = fw
+
+	resp, err := h.importBuild(fwrelCI(), 7)
+	require.NoError(t, err)
+	assert.False(t, resp.GetAlreadyImported())
+	require.Len(t, h.store.rows, 1)
+	got := h.store.rows[0]
+	assert.Equal(t, "esp32", got.Chip)
+	assert.Equal(t, "4MB", got.FlashSize)
+	require.Len(t, got.FlashParts, 4)
+	for i, part := range got.FlashParts {
+		source := fw.Parts[i]
+		assert.Equal(t, source.Name, part.Name)
+		assert.Equal(t, source.Offset, part.Offset)
+		assert.Equal(t, source.Size, part.Size)
+		assert.Equal(t, source.SHA256, part.SHA256)
+		assert.Equal(t, releasePartObjectKey(7, source.Name, source.SHA256), part.ObjectKey)
+		assert.NotContains(t, part.ObjectKey, "://")
+		assert.Equal(t, source.Data, h.images.objects[part.ObjectKey])
+		assert.Equal(t, part.SHA256, fwrelSHA(h.images.objects[part.ObjectKey]))
+	}
+	app := got.FlashParts[3]
+	assert.Equal(t, got.PayloadSHA256, app.SHA256)
+	assert.Equal(t, bytes.Clone(fw.Image[envelopeHeaderSize:]), h.images.objects[app.ObjectKey])
+	assert.Len(t, h.images.objects, 5, "the signed image plus four parts")
+}
+
+func TestFirmwareImport_FlashSetRefusals(t *testing.T) {
+	const build = 5
+	cases := []struct {
+		name string
+		mut  func(*testing.T, registryFirmware) registryFirmware
+		want string
+	}{
+		{"no chip", func(_ *testing.T, fw registryFirmware) registryFirmware { fw.Chip = ""; return fw }, "no chip"},
+		{"no flash size", func(_ *testing.T, fw registryFirmware) registryFirmware { fw.FlashSize = ""; return fw }, "no flash size"},
+		{"parts without chip", func(_ *testing.T, fw registryFirmware) registryFirmware { fw.Chip, fw.FlashSize = "", ""; return fw }, "no chip"},
+		{"chip without parts", func(_ *testing.T, fw registryFirmware) registryFirmware { fw.Parts = nil; return fw }, "missing part"},
+		{"missing part", func(_ *testing.T, fw registryFirmware) registryFirmware { fw.Parts = fw.Parts[:3]; return fw }, "missing part \"app\""},
+		{"unknown part", func(_ *testing.T, fw registryFirmware) registryFirmware { fw.Parts[0].Name = "ota"; return fw }, "unknown part"},
+		{"duplicate part", func(_ *testing.T, fw registryFirmware) registryFirmware {
+			fw.Parts = append(fw.Parts, fw.Parts[0])
+			return fw
+		}, "duplicate part"},
+		{"negative offset", func(_ *testing.T, fw registryFirmware) registryFirmware { fw.Parts[0].Offset = -1; return fw }, "negative offset"},
+		{"empty part", func(_ *testing.T, fw registryFirmware) registryFirmware { fw.Parts[0].Size = 0; return fw }, "no data"},
+		{"size mismatch", func(_ *testing.T, fw registryFirmware) registryFirmware {
+			fw.Parts[0].Data = fw.Parts[0].Data[:len(fw.Parts[0].Data)-1]
+			return fw
+		}, "recorded size"},
+		{"digest mismatch", func(_ *testing.T, fw registryFirmware) registryFirmware {
+			fw.Parts[0].Data[0] ^= 1
+			return fw
+		}, "recorded SHA-256"},
+		{"app digest not signed payload", func(_ *testing.T, fw registryFirmware) registryFirmware {
+			app := &fw.Parts[3]
+			app.Data = bytes.Repeat([]byte("x"), len(app.Data))
+			app.SHA256 = fwrelSHA(app.Data)
+			return fw
+		}, "signed payload SHA-256"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newFwrelHarness(t)
+			h.reg.builds[build] = tc.mut(t, fwrelWithFlashSet(t, h.key, build))
+			_, err := h.importBuild(fwrelCI(), build)
+			assert.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
+			assert.ErrorContains(t, err, tc.want)
+			h.assertNothingRecorded(t)
+		})
+	}
+}
+
+// A record stored before the flash set existed imports as already imported and
+// is never backfilled from the registry.
+func TestFirmwareImport_AlreadyImportedNotBackfilled(t *testing.T) {
+	h := newFwrelHarness(t)
+	h.store.rows = []FirmwareReleaseRow{{ReleaseID: 1,
+		FirmwareReleaseInput: FirmwareReleaseInput{BuildNumber: 7, HardwareTarget: "esp32"}, PublishedAt: time.Now()}}
+	h.reg.builds[7] = fwrelWithFlashSet(t, h.key, 7)
+
+	resp, err := h.importBuild(fwrelCI(), 7)
+	require.NoError(t, err)
+	assert.True(t, resp.GetAlreadyImported())
+	assert.Zero(t, h.reg.calls)
+	assert.Empty(t, h.images.objects)
+	require.Len(t, h.store.rows, 1)
+	assert.Empty(t, h.store.rows[0].Chip)
+	assert.Empty(t, h.store.rows[0].FlashSize)
+	assert.Empty(t, h.store.rows[0].FlashParts)
+}
+
+func TestFirmwareImport_RecordsOTAOnlyWithoutFlashSet(t *testing.T) {
+	h := newFwrelHarness(t)
+	fw := fwrelImage(t, h.key, 7)
+	h.reg.builds[7] = fw
+	resp, err := h.importBuild(fwrelCI(), 7)
+	require.NoError(t, err)
+	assert.False(t, resp.GetAlreadyImported())
+	require.Len(t, h.store.rows, 1)
+	got := h.store.rows[0]
+	assert.Empty(t, got.Chip)
+	assert.Empty(t, got.FlashSize)
+	assert.Empty(t, got.FlashParts)
+	assert.Len(t, h.images.objects, 1)
+	assert.Equal(t, fw.Image, h.images.objects[got.ObjectKey])
+}
+
 func TestFirmwareImport_CallerRefused(t *testing.T) {
 	cases := map[string]context.Context{
 		"no claims":                    context.Background(),

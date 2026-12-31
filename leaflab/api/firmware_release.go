@@ -248,13 +248,62 @@ func verifyRegistryFirmware(fw registryFirmware, build int64, keys []*ecdsa.Publ
 	}, nil
 }
 
+// flashSetPartNames is the complete set of parts a USB flash set carries.
+var flashSetPartNames = []string{"bootloader", "partitions", "otadata", "app"}
+
 // verifyRegistryFlashSet checks a release's downloaded USB flash set against
 // its recorded digests. A record with no flash-set fields stays OTA-only.
 func verifyRegistryFlashSet(fw registryFirmware, build int64, payloadSHA256 string) ([]FirmwareFlashPartRow, error) {
 	if fw.Chip == "" && fw.FlashSize == "" && len(fw.Parts) == 0 {
 		return nil, nil
 	}
-	return nil, errors.New("flash set verification is not implemented")
+	if fw.Chip == "" {
+		return nil, errors.New("flash set has no chip")
+	}
+	if fw.FlashSize == "" {
+		return nil, errors.New("flash set has no flash size")
+	}
+	byName := make(map[string]registryFirmwarePart, len(fw.Parts))
+	for _, part := range fw.Parts {
+		if !slices.Contains(flashSetPartNames, part.Name) {
+			return nil, fmt.Errorf("flash set has unknown part %q", part.Name)
+		}
+		if _, dup := byName[part.Name]; dup {
+			return nil, fmt.Errorf("flash set has duplicate part %q", part.Name)
+		}
+		if part.Offset < 0 {
+			return nil, fmt.Errorf("flash part %q has a negative offset", part.Name)
+		}
+		if part.Size <= 0 {
+			return nil, fmt.Errorf("flash part %q has no data", part.Name)
+		}
+		if int64(len(part.Data)) != part.Size {
+			return nil, fmt.Errorf("flash part %q is %d bytes, recorded size is %d", part.Name, len(part.Data), part.Size)
+		}
+		sum := sha256.Sum256(part.Data)
+		if got := hex.EncodeToString(sum[:]); got != part.SHA256 {
+			return nil, fmt.Errorf("flash part %q does not match its recorded SHA-256", part.Name)
+		}
+		if part.Name == "app" && part.SHA256 != payloadSHA256 {
+			return nil, errors.New("flash app part does not match the signed payload SHA-256")
+		}
+		byName[part.Name] = part
+	}
+	parts := make([]FirmwareFlashPartRow, 0, len(flashSetPartNames))
+	for _, name := range flashSetPartNames {
+		part, ok := byName[name]
+		if !ok {
+			return nil, fmt.Errorf("flash set is missing part %q", name)
+		}
+		parts = append(parts, FirmwareFlashPartRow{
+			Name:      name,
+			Offset:    part.Offset,
+			Size:      part.Size,
+			SHA256:    part.SHA256,
+			ObjectKey: releasePartObjectKey(build, name, part.SHA256),
+		})
+	}
+	return parts, nil
 }
 
 // WithdrawFirmwareRelease is allowed to the release CI identity and LeafLab

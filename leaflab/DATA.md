@@ -347,11 +347,12 @@ release row and one `firmware_release_flash_part` row per part (`name` one of
   `firmware_release_flash_part` has no update or delete path. A release is
   recorded together with its complete set in one transaction, so a partial set
   never lands.
+- The `app` part's digest must equal the release's signed `payload_sha256`.
 - A release imported before migration 039, or recorded without a flash set,
   keeps `chip` and `flash_size` empty and has no part rows. It is usable over
-the air only and is never backfilled.
+  the air only and is never backfilled.
 
-## Sensor rename uniqueness (FR4, #1770)
+### Sensor rename uniqueness (FR4, #1770)
 
 `RenameSensor` (`leaflab/api/repository.go`) extends the existing
 `sensor_name_history` SCD2 table -- no new table -- and, in the same
