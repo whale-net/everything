@@ -10,6 +10,10 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/sensorchange"
 	"github.com/whale-net/everything/leaflab/ui/pages"
 	"github.com/whale-net/everything/libs/go/htmxsse"
@@ -104,14 +108,47 @@ func (app *App) handleBoardEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	r = r.WithContext(ctx)
 
+	// A board the caller does not own is not-found, and no stream opens.
+	if _, err := app.loadBoardForStream(r, cancel, boardID); err != nil {
+		if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound {
+			http.NotFound(w, r)
+			return
+		}
+		app.log().Warn("board stream: GetBoardDetail failed", "board_id", boardID, "err", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+
 	fragment := func(r *http.Request, _ string) ([]byte, error) {
 		return app.renderBoardLive(r, cancel, boardID, tab)
 	}
 	htmxsse.Handler(app.liveHub, []string{sensorchange.BoardEventTopic(boardID)}, fragment)(w, r)
 }
 
+// loadBoardForStream reads the board as the caller, so NotFound means the
+// caller does not own it.
+func (app *App) loadBoardForStream(r *http.Request, cancel context.CancelFunc, boardID int64) (*leaflabapipb.GetBoardDetailResponse, error) {
+	ctx, err := app.auth.ReacquireGRPCContext(r, cancel)
+	if err != nil {
+		return nil, err
+	}
+	ctx, done := context.WithTimeout(ctx, liveRenderTimeout)
+	defer done()
+	return app.api.GetBoardDetail(ctx, boardID)
+}
+
+// endStreamOnNotFound ends the stream when a load reports the board is no
+// longer the caller's, and returns err unchanged.
+func endStreamOnNotFound(err error, cancel context.CancelFunc) error {
+	if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound {
+		cancel()
+	}
+	return err
+}
+
 // renderBoardLive renders one delivery. Any failed load is an error, which
-// leaves what the page already shows in place.
+// leaves what the page already shows in place. A NotFound from any load means
+// the caller lost the board, so the stream ends and no fragment is sent.
 func (app *App) renderBoardLive(r *http.Request, cancel context.CancelFunc, boardID int64, tab pages.BoardTab) ([]byte, error) {
 	ctx, err := app.auth.ReacquireGRPCContext(r, cancel)
 	if err != nil {
@@ -122,7 +159,7 @@ func (app *App) renderBoardLive(r *http.Request, cancel context.CancelFunc, boar
 
 	detail, err := app.api.GetBoardDetail(ctx, boardID)
 	if err != nil {
-		return nil, err
+		return nil, endStreamOnNotFound(err, cancel)
 	}
 	page := pages.BoardPageData{Tab: tab, Detail: detail, ShowAll: showAllSensors(r)}
 	var wg sync.WaitGroup
@@ -138,7 +175,7 @@ func (app *App) renderBoardLive(r *http.Request, cancel context.CancelFunc, boar
 	wg.Wait()
 	for _, loadErr := range []error{page.ChangesErr, page.FiguresErr, page.WiringErr} {
 		if loadErr != nil {
-			return nil, loadErr
+			return nil, endStreamOnNotFound(loadErr, cancel)
 		}
 	}
 
