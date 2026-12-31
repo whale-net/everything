@@ -121,6 +121,59 @@ templ BrowserFlashPage(data BrowserFlashPageData) {
 										<span class="label-text">Re-enrol from scratch: erase the whole board and write a new identity</span>
 									</label>
 								</fieldset>
+								<div id="browser-flash-provisioning" class="border border-base-300 rounded-box p-4">
+									<h3 class="font-bold">Wi-Fi and provisioning</h3>
+									<p>Wi-Fi is required when the board has no stored network, and after re-enrolling from scratch. Leave an override blank to keep the stored value, or tick clear to remove it.</p>
+									<label class="form-control">
+										<span class="label-text">Wi-Fi network name (SSID)</span>
+										<input id="browser-flash-wifi-ssid" type="text" class="input input-bordered" autocomplete="off" spellcheck="false"/>
+									</label>
+									<label class="form-control">
+										<span class="label-text">Wi-Fi password</span>
+										<input id="browser-flash-wifi-password" type="password" class="input input-bordered" autocomplete="new-password"/>
+									</label>
+									<p class="font-semibold">Optional overrides</p>
+									<div class="form-control">
+										<label class="label-text" for="browser-flash-api-host">api_host</label>
+										<input id="browser-flash-api-host" type="text" class="input input-bordered input-sm" autocomplete="off" spellcheck="false"/>
+										<label class="label cursor-pointer gap-2">
+											<input id="browser-flash-clear-api-host" type="checkbox" class="checkbox checkbox-sm"/>
+											<span class="label-text">Clear stored api_host</span>
+										</label>
+									</div>
+									<div class="form-control">
+										<label class="label-text" for="browser-flash-mqtt-host">mqtt_host</label>
+										<input id="browser-flash-mqtt-host" type="text" class="input input-bordered input-sm" autocomplete="off" spellcheck="false"/>
+										<label class="label cursor-pointer gap-2">
+											<input id="browser-flash-clear-mqtt-host" type="checkbox" class="checkbox checkbox-sm"/>
+											<span class="label-text">Clear stored mqtt_host</span>
+										</label>
+									</div>
+									<div class="form-control">
+										<label class="label-text" for="browser-flash-mqtt-port">mqtt_port</label>
+										<input id="browser-flash-mqtt-port" type="text" class="input input-bordered input-sm" autocomplete="off" spellcheck="false"/>
+										<label class="label cursor-pointer gap-2">
+											<input id="browser-flash-clear-mqtt-port" type="checkbox" class="checkbox checkbox-sm"/>
+											<span class="label-text">Clear stored mqtt_port</span>
+										</label>
+									</div>
+									<div class="form-control">
+										<label class="label-text" for="browser-flash-mqtt-tls">mqtt_tls</label>
+										<input id="browser-flash-mqtt-tls" type="text" class="input input-bordered input-sm" autocomplete="off" spellcheck="false"/>
+										<label class="label cursor-pointer gap-2">
+											<input id="browser-flash-clear-mqtt-tls" type="checkbox" class="checkbox checkbox-sm"/>
+											<span class="label-text">Clear stored mqtt_tls</span>
+										</label>
+									</div>
+									<div class="form-control">
+										<label class="label-text" for="browser-flash-dev-ota">dev_ota</label>
+										<input id="browser-flash-dev-ota" type="text" class="input input-bordered input-sm" autocomplete="off" spellcheck="false"/>
+										<label class="label cursor-pointer gap-2">
+											<input id="browser-flash-clear-dev-ota" type="checkbox" class="checkbox checkbox-sm"/>
+											<span class="label-text">Clear stored dev_ota</span>
+										</label>
+									</div>
+								</div>
 								<div id="browser-flash-routine-confirmation" class="border border-warning rounded-box p-4">
 									<h3 class="font-bold">Danger zone: routine re-flash</h3>
 									<p>Board: <strong id="browser-flash-routine-board-name"></strong></p>

@@ -70,10 +70,11 @@ type WriteGuard struct {
 	Refusal GuardRefusal
 	Message string
 
-	Existing    bool
-	Board       Board
-	Ownership   BoardOwnership
-	DisplayName string
+	Existing                          bool
+	Board                             Board
+	Ownership                         BoardOwnership
+	DisplayName                       string
+	HasCurrentOwnerAndValidCredential bool
 
 	// DefaultMode is ModeRoutine for an existing board and ModeNewBoard for
 	// a board with no identity. Re-enrol is never the default.
@@ -182,10 +183,11 @@ func CheckWriteGuard(ctx context.Context, flasher SerialFlasher, checker BoardCh
 		displayName = deviceID
 	}
 	guard := WriteGuard{
-		Board:       board,
-		Ownership:   check.Ownership,
-		DisplayName: displayName,
-		Existing:    board.HasIdentity || check.Known,
+		Board:                             board,
+		Ownership:                         check.Ownership,
+		DisplayName:                       displayName,
+		Existing:                          board.HasIdentity || check.Known,
+		HasCurrentOwnerAndValidCredential: check.HasCurrentOwnerAndValidCredential,
 	}
 	if guard.Existing {
 		guard.DefaultMode = ModeRoutine

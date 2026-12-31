@@ -1,0 +1,96 @@
+package browserflash
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Provisioning keys written into the board's default NVS partition. Every key
+// lives in the creds namespace except dev_ota, which lives in update.
+const (
+	KeyWiFiSSID     = "wifi_ssid"
+	KeyWiFiPassword = "wifi_pass"
+	KeyAPIHost      = "api_host"
+	KeyMQTTHost     = "mqtt_host"
+	KeyMQTTPort     = "mqtt_port"
+	KeyMQTTTLS      = "mqtt_tls"
+	KeyDevOTA       = "dev_ota"
+	KeyEnrolCode    = "enrol_code"
+)
+
+// OptionalSetting is one optional provisioning override from the flash form.
+// An empty Value leaves the stored setting alone; Clear removes it.
+type OptionalSetting struct {
+	Value string `json:"value"`
+	Clear bool   `json:"clear"`
+}
+
+// ProvisioningOverrides are the provisioning portal's optional overrides.
+type ProvisioningOverrides struct {
+	APIHost  OptionalSetting `json:"api_host"`
+	MQTTHost OptionalSetting `json:"mqtt_host"`
+	MQTTPort OptionalSetting `json:"mqtt_port"`
+	MQTTTLS  OptionalSetting `json:"mqtt_tls"`
+	DevOTA   OptionalSetting `json:"dev_ota"`
+}
+
+// ProvisioningInput is the Wi-Fi and override input from the flash form. It
+// travels only into the wasm/serial path and is never sent to LeafLab.
+type ProvisioningInput struct {
+	WiFiSSID     string                `json:"wifi_ssid"`
+	WiFiPassword string                `json:"wifi_password"`
+	Overrides    ProvisioningOverrides `json:"overrides"`
+}
+
+// EnrolmentCode is a freshly issued one-time code for the flashing user.
+type EnrolmentCode struct {
+	Code      string
+	ExpiresAt time.Time
+}
+
+// EnrolmentCodeIssuer requests a fresh one-time code from LeafLab immediately
+// before a write.
+type EnrolmentCodeIssuer interface {
+	IssueEnrolmentCode(ctx context.Context) (EnrolmentCode, error)
+}
+
+// WiFiRequired reports whether the form must ask for Wi-Fi: the board has no
+// stored network, or the flash re-enrols it from scratch.
+func WiFiRequired(board Board, mode Mode) bool {
+	return !board.HasStoredWifi || mode == ModeReenrol
+}
+
+// KeepsCredential reports whether this flash leaves the board's device
+// credential in place while LeafLab holds a current owner and valid
+// credential for it, so no enrolment code is needed.
+func KeepsCredential(guard WriteGuard, mode Mode) bool {
+	return mode == ModeRoutine && guard.Board.HasCredential && guard.HasCurrentOwnerAndValidCredential
+}
+
+// NeedsEnrolmentCode reports whether the flow must fetch a fresh enrolment
+// code just before writing.
+func NeedsEnrolmentCode(guard WriteGuard, mode Mode) bool {
+	return !KeepsCredential(guard, mode)
+}
+
+// WithEnrolmentCode adds the one-time code to the NVS changes.
+func WithEnrolmentCode(changes Changes, code string) Changes {
+	if changes == nil {
+		changes = Changes{}
+	}
+	trimmed := strings.TrimSpace(code)
+	if trimmed == "" {
+		return changes
+	}
+	changes[KeyEnrolCode] = &trimmed
+	return changes
+}
+
+// ProvisioningChanges builds the NVS changes for the form input. Blank
+// optional fields keep the stored value and Clear removes it; Wi-Fi is
+// required when the board has no stored network or after re-enrolling.
+func ProvisioningChanges(board Board, mode Mode, input ProvisioningInput) (Changes, error) {
+	return nil, fmt.Errorf("browserflash: provisioning changes are not implemented yet")
+}

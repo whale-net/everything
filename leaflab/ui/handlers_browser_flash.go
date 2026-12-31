@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/browserflash"
@@ -211,6 +212,29 @@ func (app *App) handleBrowserFlashCheckIn(w http.ResponseWriter, r *http.Request
 	}
 	if resp.GetReportedAt() != nil {
 		body["reported_at"] = resp.GetReportedAt().AsTime().UTC().Format("2006-01-02T15:04:05Z")
+	}
+	writeBrowserFlashJSON(w, body)
+}
+
+type browserFlashEnrolmentCodeResponse struct {
+	Code      string `json:"code"`
+	ExpiresAt string `json:"expires_at,omitempty"`
+}
+
+// handleBrowserFlashEnrolmentCode issues a fresh one-time enrolment code for
+// the flashing user (POST /flash/enrolment-code). The code is returned once,
+// is never logged, and the response must not be cached.
+func (app *App) handleBrowserFlashEnrolmentCode(w http.ResponseWriter, r *http.Request) {
+	setBrowserFlashHeaders(w)
+	w.Header().Set("Cache-Control", "no-store")
+	resp, err := app.api.CreateEnrolmentCode(r.Context())
+	if err != nil {
+		app.writeBrowserFlashAPIError(w, r, err)
+		return
+	}
+	body := browserFlashEnrolmentCodeResponse{Code: resp.GetCode()}
+	if resp.GetExpiresAt() != nil {
+		body.ExpiresAt = resp.GetExpiresAt().AsTime().UTC().Format(time.RFC3339)
 	}
 	writeBrowserFlashJSON(w, body)
 }

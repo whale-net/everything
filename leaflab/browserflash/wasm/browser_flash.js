@@ -261,6 +261,32 @@ function showStickerPassword(state) {
   }
 }
 
+function fieldValue(id) {
+  const el = byId(id);
+  return el && typeof el.value === "string" ? el.value : "";
+}
+
+function optionalSetting(valueId, clearId) {
+  const clear = byId(clearId);
+  return { value: fieldValue(valueId), clear: !!(clear && clear.checked) };
+}
+
+// provisioningPayload keeps Wi-Fi and overrides in page memory and passes
+// them only to the wasm/serial path, never to a request, form post or URL.
+function provisioningPayload() {
+  return {
+    wifi_ssid: fieldValue("browser-flash-wifi-ssid"),
+    wifi_password: fieldValue("browser-flash-wifi-password"),
+    overrides: {
+      api_host: optionalSetting("browser-flash-api-host", "browser-flash-clear-api-host"),
+      mqtt_host: optionalSetting("browser-flash-mqtt-host", "browser-flash-clear-mqtt-host"),
+      mqtt_port: optionalSetting("browser-flash-mqtt-port", "browser-flash-clear-mqtt-port"),
+      mqtt_tls: optionalSetting("browser-flash-mqtt-tls", "browser-flash-clear-mqtt-tls"),
+      dev_ota: optionalSetting("browser-flash-dev-ota", "browser-flash-clear-dev-ota"),
+    },
+  };
+}
+
 function currentMode() {
   const checked = document.querySelector('input[name="browser-flash-mode"]:checked');
   return checked ? checked.value : "";
@@ -410,7 +436,7 @@ async function handleWrite() {
     button.disabled = true;
   }
   try {
-    const result = await callFlash("write", { mode, confirmed });
+    const result = await callFlash("write", { mode, confirmed, ...provisioningPayload() });
     renderWriteResult(result);
   } catch (err) {
     renderError(err && err.message ? err.message : "The flash failed.");
