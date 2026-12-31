@@ -1,0 +1,358 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	configpb "github.com/whale-net/everything/firmware/proto/config"
+	pb "github.com/whale-net/everything/leaflab/api/proto"
+)
+
+// TimelineSpan is the time from From until To; a nil To is still running.
+type TimelineSpan struct {
+	From time.Time
+	To   *time.Time
+}
+
+func (s TimelineSpan) covers(t time.Time) bool {
+	return !t.Before(s.From) && (s.To == nil || t.Before(*s.To))
+}
+
+// TimelineValue is what one of a sensor's properties was over a span.
+type TimelineValue[T any] struct {
+	TimelineSpan
+	Value T
+}
+
+// TimelineWiring is where a sensor was wired.
+type TimelineWiring struct {
+	I2CAddress *uint32 // nil when not recorded
+	MuxPath    []*configpb.MuxHop
+}
+
+func (w TimelineWiring) equal(o TimelineWiring) bool {
+	sameAddress := (w.I2CAddress == nil) == (o.I2CAddress == nil) &&
+		(w.I2CAddress == nil || *w.I2CAddress == *o.I2CAddress)
+	return sameAddress && slices.EqualFunc(w.MuxPath, o.MuxPath, func(a, b *configpb.MuxHop) bool {
+		return proto.Equal(a, b)
+	})
+}
+
+// SensorHistory is what was recorded about one sensor. Each list is oldest first.
+type SensorHistory struct {
+	RegisteredAt time.Time
+	Names        []TimelineValue[string]
+	Wiring       []TimelineValue[TimelineWiring]
+	Regions      []TimelineValue[string]
+	// Gaps are the times it was retired or missing from the board's reports.
+	Gaps []TimelineSpan
+}
+
+// TimelinePeriod is a stretch of unchanged name, wiring and region.
+type TimelinePeriod struct {
+	TimelineSpan
+	Name   string
+	Wiring TimelineWiring
+	Region string
+}
+
+// Changes closer together than this were one change written in several steps.
+const timelineWriteSkew = time.Second
+
+// DeriveSensorTimeline splits a sensor's life, from registration until end
+// (nil while still running), wherever its name, wiring or region changed,
+// leaving the gaps out. current supplies the name and wiring of a sensor with
+// none recorded.
+func DeriveSensorTimeline(h SensorHistory, current TimelinePeriod, end *time.Time) []TimelinePeriod {
+	start := h.RegisteredAt
+	if end != nil && !end.After(start) {
+		return nil
+	}
+	inRange := func(t time.Time) bool { return t.After(start) && (end == nil || t.Before(*end)) }
+
+	bounds := []time.Time{start}
+	add := func(s TimelineSpan) {
+		if inRange(s.From) {
+			bounds = append(bounds, s.From)
+		}
+		if s.To != nil && inRange(*s.To) {
+			bounds = append(bounds, *s.To)
+		}
+	}
+	for _, v := range h.Names {
+		add(v.TimelineSpan)
+	}
+	for _, v := range h.Wiring {
+		add(v.TimelineSpan)
+	}
+	for _, v := range h.Regions {
+		add(v.TimelineSpan)
+	}
+	for _, g := range h.Gaps {
+		add(g)
+	}
+	slices.SortFunc(bounds, time.Time.Compare)
+
+	// Each boundary runs from the first to the last of a cluster of writes.
+	type boundary struct{ first, last time.Time }
+	clusters := []boundary{{bounds[0], bounds[0]}}
+	for _, t := range bounds[1:] {
+		if c := &clusters[len(clusters)-1]; t.Sub(c.last) < timelineWriteSkew {
+			c.last = t
+		} else {
+			clusters = append(clusters, boundary{t, t})
+		}
+	}
+
+	var out []TimelinePeriod
+	for i, c := range clusters {
+		to := end
+		if i+1 < len(clusters) {
+			next := clusters[i+1].first
+			to = &next
+		}
+		at := c.last
+		if slices.ContainsFunc(h.Gaps, func(g TimelineSpan) bool { return g.covers(at) }) {
+			continue
+		}
+		p := TimelinePeriod{
+			TimelineSpan: TimelineSpan{From: c.first, To: to},
+			Name:         latestValue(h.Names, at, current.Name),
+			Wiring:       latestValue(h.Wiring, at, current.Wiring),
+		}
+		for _, r := range h.Regions {
+			if r.covers(at) {
+				p.Region = r.Value
+			}
+		}
+		if n := len(out); n > 0 && out[n-1].To != nil && out[n-1].To.Equal(p.From) &&
+			out[n-1].Name == p.Name && out[n-1].Region == p.Region && out[n-1].Wiring.equal(p.Wiring) {
+			out[n-1].To = p.To
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// latestValue is the last value recorded by at. A name and wiring always exist,
+// so the first one also covers the time before it was recorded.
+func latestValue[T any](values []TimelineValue[T], at time.Time, none T) T {
+	if len(values) == 0 {
+		return none
+	}
+	out := values[0].Value
+	for _, v := range values {
+		if !v.From.After(at) {
+			out = v.Value
+		}
+	}
+	return out
+}
+
+// GetBoardSensorTimeline returns each of a board's sensors with its periods.
+// Signed-in users may read any board.
+func (s *LeafLabAPIServer) GetBoardSensorTimeline(ctx context.Context, req *pb.GetBoardSensorTimelineRequest) (*pb.GetBoardSensorTimelineResponse, error) {
+	identity, err := s.repo.GetBoardIdentity(ctx, req.BoardId)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, status.Errorf(codes.NotFound, "board %d not found", req.BoardId)
+		}
+		return nil, status.Errorf(codes.Internal, "get board identity: %v", err)
+	}
+	if err := s.requireOwnBoardForCredential(ctx, req.BoardId); err != nil {
+		return nil, err
+	}
+	sensors, err := s.repo.ListSensorDetailsForBoard(ctx, req.BoardId)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list sensor details: %v", err)
+	}
+	history, err := s.repo.ListBoardSensorHistory(ctx, req.BoardId)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list sensor history: %v", err)
+	}
+
+	resp := &pb.GetBoardSensorTimelineResponse{
+		DeviceId:  identity.DeviceID,
+		BoardName: boardNameOrEmpty(identity.BoardName),
+	}
+	for _, sensor := range sensors {
+		row := &pb.SensorTimelineRow{
+			SensorId:       sensor.SensorID,
+			SensorName:     sensor.SensorName,
+			SensorTypeName: sensor.SensorTypeName,
+			Unit:           sensor.Unit,
+			RegionName:     sensor.RegionName,
+			State:          SensorStateOf(sensor.Retired, sensor.MissingFromReport),
+			LastHeard:      lastHeardProto(sensor.LatestRecordedAt),
+		}
+		// An active sensor is still running; any other ends when last heard.
+		var end *time.Time
+		if row.State != pb.SensorState_SENSOR_STATE_ACTIVE {
+			if sensor.LatestRecordedAt == nil {
+				resp.Sensors = append(resp.Sensors, row)
+				continue
+			}
+			end = sensor.LatestRecordedAt
+		}
+		current := TimelinePeriod{
+			Name:   sensor.SensorName,
+			Wiring: TimelineWiring{I2CAddress: sensor.I2CAddress, MuxPath: sensor.MuxPath},
+		}
+		for _, p := range DeriveSensorTimeline(history[sensor.SensorID], current, end) {
+			out := &pb.SensorTimelinePeriod{
+				SensorName: p.Name,
+				I2CAddress: p.Wiring.I2CAddress,
+				MuxPath:    p.Wiring.MuxPath,
+				RegionName: p.Region,
+				Start:      timestamppb.New(p.From),
+			}
+			if p.To != nil {
+				out.End = timestamppb.New(*p.To)
+			}
+			row.Periods = append(row.Periods, out)
+		}
+		resp.Sensors = append(resp.Sensors, row)
+	}
+	return resp, nil
+}
+
+// ListBoardSensorHistory reads the name, wiring, region, retirement and
+// report-absence history of every sensor on a board.
+func (r *Repository) ListBoardSensorHistory(ctx context.Context, boardID int64) (map[int64]SensorHistory, error) {
+	out := map[int64]SensorHistory{}
+	// each runs a query over the board's sensors and hands every row to scan.
+	each := func(what, query string, scan func(pgx.Rows) error) error {
+		rows, err := r.db.Query(ctx, query, boardID)
+		if err != nil {
+			return fmt.Errorf("list %s on board %d: %w", what, boardID, err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			if err := scan(rows); err != nil {
+				return fmt.Errorf("scan %s on board %d: %w", what, boardID, err)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("list %s on board %d: %w", what, boardID, err)
+		}
+		return nil
+	}
+
+	var id int64
+	var span TimelineSpan
+	var text string
+
+	if err := each("sensor registrations", `
+		SELECT sensor_id, registered_at FROM sensor WHERE board_id = $1
+	`, func(rows pgx.Rows) error {
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			return err
+		}
+		out[id] = SensorHistory{RegisteredAt: at}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	// record appends to a sensor's history; one registered since the query
+	// above is not listed.
+	record := func(add func(*SensorHistory)) {
+		if h, ok := out[id]; ok {
+			add(&h)
+			out[id] = h
+		}
+	}
+
+	if err := each("sensor names", `
+		SELECT h.sensor_id, h.valid_from, h.valid_to, h.name
+		FROM sensor_name_history h
+		JOIN sensor s ON s.sensor_id = h.sensor_id
+		WHERE s.board_id = $1
+		ORDER BY h.valid_from
+	`, func(rows pgx.Rows) error {
+		if err := rows.Scan(&id, &span.From, &span.To, &text); err != nil {
+			return err
+		}
+		record(func(h *SensorHistory) { h.Names = append(h.Names, TimelineValue[string]{span, text}) })
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	if err := each("sensor wiring", `
+		SELECT h.sensor_id, h.valid_from, h.valid_to, h.i2c_address, h.mux_path
+		FROM sensor_hw_history h
+		JOIN sensor s ON s.sensor_id = h.sensor_id
+		WHERE s.board_id = $1
+		ORDER BY h.valid_from
+	`, func(rows pgx.Rows) error {
+		var address *int32
+		var muxJSON json.RawMessage
+		if err := rows.Scan(&id, &span.From, &span.To, &address, &muxJSON); err != nil {
+			return err
+		}
+		var wiring TimelineWiring
+		if address != nil {
+			a := uint32(*address)
+			wiring.I2CAddress = &a
+		}
+		var err error
+		if wiring.MuxPath, err = parseMuxPath(muxJSON); err != nil {
+			return fmt.Errorf("sensor %d: %w", id, err)
+		}
+		record(func(h *SensorHistory) { h.Wiring = append(h.Wiring, TimelineValue[TimelineWiring]{span, wiring}) })
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	if err := each("sensor regions", `
+		SELECT h.sensor_id, h.valid_from, h.valid_to, rg.name
+		FROM sensor_region_history h
+		JOIN sensor s ON s.sensor_id = h.sensor_id
+		JOIN region rg ON rg.region_id = h.region_id
+		WHERE s.board_id = $1
+		ORDER BY h.valid_from
+	`, func(rows pgx.Rows) error {
+		if err := rows.Scan(&id, &span.From, &span.To, &text); err != nil {
+			return err
+		}
+		record(func(h *SensorHistory) { h.Regions = append(h.Regions, TimelineValue[string]{span, text}) })
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	if err := each("sensor gaps", `
+		SELECT h.sensor_id, h.valid_from, h.valid_to
+		FROM (
+			SELECT sensor_id, valid_from, valid_to FROM sensor_retirement_history
+			UNION ALL
+			SELECT sensor_id, valid_from, valid_to FROM sensor_report_absence_history
+		) h
+		JOIN sensor s ON s.sensor_id = h.sensor_id
+		WHERE s.board_id = $1
+		ORDER BY h.valid_from
+	`, func(rows pgx.Rows) error {
+		if err := rows.Scan(&id, &span.From, &span.To); err != nil {
+			return err
+		}
+		record(func(h *SensorHistory) { h.Gaps = append(h.Gaps, span) })
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

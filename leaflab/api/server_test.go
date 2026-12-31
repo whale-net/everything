@@ -516,6 +516,10 @@ type queuedOffer struct {
 	in          DevOfferInput
 }
 
+func (f *fakeRepository) ListBoardSensorHistory(context.Context, int64) (map[int64]SensorHistory, error) {
+	return nil, nil
+}
+
 func (f *fakeRepository) ListSensorDetailsForBoard(_ context.Context, boardID int64) ([]SensorDetailRow, error) {
 	return f.sensorDetails[boardID], nil
 }

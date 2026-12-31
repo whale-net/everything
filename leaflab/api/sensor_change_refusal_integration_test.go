@@ -35,15 +35,20 @@ func TestSensorChangeRefusal_OfflineBoardJudgedAsOfLastHeard(t *testing.T) {
 	live := b.sensor("live", 0x23)
 	wanted := b.sensor("wanted", 0x5c)
 	b.refusalExec(`UPDATE board SET last_seen_at = NOW() - INTERVAL '7 days' WHERE board_id = $1`, b.boardID)
-	b.refusalExec(`INSERT INTO sensor_reading (sensor_id, value, valid, uptime_s, recorded_at)
-		VALUES ($1, 1, TRUE, 1, NOW() - INTERVAL '7 days 1 minute')`, wanted)
+	readingAged := func(age string) {
+		b.refusalExec(`INSERT INTO sensor_reading (sensor_id, value, valid, uptime_s, recorded_at)
+			VALUES ($1, 1, TRUE, 1, NOW() - $2::text::interval)`, wanted, age)
+	}
+	readingAged("7 days 1 minute")
 	rename := &pb.RenameSensorRequest{SensorId: live, Name: "wanted", RetireSensorIds: []int64{wanted}}
 
 	_, err := b.srv.RenameSensor(b.ctx, rename)
 	assert.Equal(t, string(RefusalNameHeld), refusalReasonOf(err), "err: %v", err)
 	b.assertNothingSaved()
 
-	b.refusalExec(`UPDATE sensor_reading SET recorded_at = NOW() - INTERVAL '7 days 1 hour' WHERE sensor_id = $1`, wanted)
+	// Replaced, not updated: an UPDATE cannot move a row into another hypertable chunk.
+	b.refusalExec(`DELETE FROM sensor_reading WHERE sensor_id = $1`, wanted)
+	readingAged("7 days 1 hour")
 	_, err = b.srv.RenameSensor(b.ctx, rename)
 	require.NoError(t, err)
 	assert.Equal(t, map[int64]bool{wanted: true}, b.retired())

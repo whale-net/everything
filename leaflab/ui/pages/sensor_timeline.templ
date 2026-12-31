@@ -1,0 +1,204 @@
+package pages
+
+import (
+	"fmt"
+	"time"
+
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/leaflab/ui/components"
+	"github.com/whale-net/everything/libs/go/htmxui"
+)
+
+// SensorTimelinePage is a board's sensor history as one row per sensor.
+type SensorTimelinePage struct {
+	BoardID  int64
+	Timeline *leaflabapipb.GetBoardSensorTimelineResponse
+	LoadErr  error
+	// ShowAll lists inactive and retired sensors too (?sensors=all).
+	ShowAll  bool
+	Location *time.Location
+	TimeZone string
+	Now      time.Time
+}
+
+// rows are the listed sensors and how many are hidden.
+func (p SensorTimelinePage) rows() (listed []*leaflabapipb.SensorTimelineRow, hidden int) {
+	for _, row := range p.Timeline.GetSensors() {
+		if p.ShowAll || row.GetState() == leaflabapipb.SensorState_SENSOR_STATE_ACTIVE {
+			listed = append(listed, row)
+		} else {
+			hidden++
+		}
+	}
+	return listed, hidden
+}
+
+// axisStart is the earliest listed period, the left edge every row shares.
+func (p SensorTimelinePage) axisStart(rows []*leaflabapipb.SensorTimelineRow) time.Time {
+	start := p.Now
+	for _, row := range rows {
+		for _, period := range row.GetPeriods() {
+			if at := period.GetStart().AsTime(); at.Before(start) {
+				start = at
+			}
+		}
+	}
+	return start
+}
+
+func (p SensorTimelinePage) formatTime(at time.Time) string {
+	return at.In(p.Location).Format("2006-01-02 15:04")
+}
+
+// endText is when a period ended; a running one has no end.
+func (p SensorTimelinePage) endText(period *leaflabapipb.SensorTimelinePeriod) string {
+	if period.GetEnd() == nil {
+		return "now"
+	}
+	return p.formatTime(period.GetEnd().AsTime())
+}
+
+// barStyle places a period on the axis running from start to now.
+func (p SensorTimelinePage) barStyle(period *leaflabapipb.SensorTimelinePeriod, start time.Time) string {
+	span := p.Now.Sub(start)
+	if span <= 0 {
+		return "left:0%;width:100%"
+	}
+	end := p.Now
+	if period.GetEnd() != nil {
+		end = period.GetEnd().AsTime()
+	}
+	from := period.GetStart().AsTime()
+	return fmt.Sprintf("left:%.2f%%;width:%.2f%%",
+		100*float64(from.Sub(start))/float64(span), 100*float64(end.Sub(from))/float64(span))
+}
+
+func timelineWiringText(period *leaflabapipb.SensorTimelinePeriod) string {
+	if period.I2CAddress == nil {
+		return formatMuxPath(period.GetMuxPath()) + ", address not recorded"
+	}
+	return formatMuxPath(period.GetMuxPath()) + ", " + formatI2CAddress(period.GetI2CAddress())
+}
+
+func timelineLocationText(region string) string {
+	if region == "" {
+		return "No location"
+	}
+	return region
+}
+
+func (p SensorTimelinePage) barTitle(period *leaflabapipb.SensorTimelinePeriod) string {
+	return fmt.Sprintf("%s, %s, %s: %s to %s", period.GetSensorName(), timelineWiringText(period),
+		timelineLocationText(period.GetRegionName()), p.formatTime(period.GetStart().AsTime()), p.endText(period))
+}
+
+templ SensorTimeline(data components.LayoutData, page SensorTimelinePage) {
+	@components.Layout(data) {
+		<div class="mb-4">
+			<a href={ templ.URL(fmt.Sprintf("/boards/%d", page.BoardID)) } class="link link-hover text-sm text-base-content/70">&larr; Back to board</a>
+		</div>
+		if page.LoadErr != nil {
+			<h1 class="text-2xl font-bold mb-4">Sensor timeline</h1>
+			<div role="alert" class="alert alert-error">
+				<span>Could not load the sensor timeline. Reload the page to try again.</span>
+			</div>
+		} else {
+			@sensorTimelineBody(page)
+		}
+	}
+}
+
+templ sensorTimelineBody(page SensorTimelinePage) {
+	{{ listed, hidden := page.rows() }}
+	{{ start := page.axisStart(listed) }}
+	<div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+		<div>
+			<h1 class="text-2xl font-bold">Sensor timeline</h1>
+			<p class="text-sm text-base-content/70">
+				{ boardDisplayName(page.Timeline.GetBoardName(), page.Timeline.GetDeviceId()) }. Times are in { displayTimeZone(page.TimeZone) }.
+			</p>
+		</div>
+		<div class="flex flex-wrap items-center gap-2">
+			if hidden > 0 {
+				<span class="text-sm text-base-content/70">{ hiddenSensorsText(hidden) }</span>
+				<a href={ templ.URL(fmt.Sprintf("/boards/%d/timeline?sensors=all", page.BoardID)) } class="btn btn-outline">Include inactive and retired</a>
+			} else if page.ShowAll {
+				<a href={ templ.URL(fmt.Sprintf("/boards/%d/timeline", page.BoardID)) } class="btn btn-outline">Active sensors only</a>
+			}
+		</div>
+	</div>
+	if len(page.Timeline.GetSensors()) == 0 {
+		@boardNoSensors()
+	} else if len(listed) == 0 {
+		<p class="text-base-content/70">No active sensors. All of this board's sensors are inactive or retired.</p>
+	} else {
+		<div class="flex flex-col gap-3">
+			for _, row := range listed {
+				@sensorTimelineRow(page, row, start)
+			}
+		</div>
+	}
+}
+
+templ sensorTimelineRow(page SensorTimelinePage, row *leaflabapipb.SensorTimelineRow, start time.Time) {
+	<section id={ fmt.Sprintf("sensor-timeline-%d", row.GetSensorId()) } class="card bg-base-100 border border-base-300">
+		<div class="card-body gap-2 p-4">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<div class="flex flex-wrap items-center gap-2">
+					<h2 class="font-medium break-words">{ row.GetSensorName() }</h2>
+					<span class="text-sm text-base-content/70">{ timelineLocationText(row.GetRegionName()) }</span>
+					if row.GetState() != leaflabapipb.SensorState_SENSOR_STATE_ACTIVE {
+						@htmxui.Badge(sensorStateLabel(row.GetState()), sensorStateVariant(row.GetState()), htmxui.BadgeSizeSM, true, nil)
+					}
+				</div>
+				<a
+					href={ templ.URL(sensorHistoryHref(page.BoardID, page.Timeline.GetDeviceId(), &leaflabapipb.SensorDetail{
+						SensorId: row.GetSensorId(), SensorName: row.GetSensorName(), Unit: row.GetUnit(),
+					})) }
+					class="btn btn-ghost btn-sm"
+				>Reading history</a>
+			</div>
+			if len(row.GetPeriods()) == 0 {
+				<p class="text-sm text-base-content/70">No readings were ever received, so there is no history to show.</p>
+			} else {
+				<div class="relative h-4 w-full rounded bg-base-200" aria-hidden="true">
+					for _, period := range row.GetPeriods() {
+						<div
+							class="timeline-bar absolute inset-y-0 min-w-1 rounded bg-primary border-r-2 border-base-100"
+							style={ page.barStyle(period, start) }
+							title={ page.barTitle(period) }
+						></div>
+					}
+				</div>
+				<div class="flex justify-between text-xs text-base-content/70" aria-hidden="true">
+					<span>{ page.formatTime(start) }</span>
+					<span>{ page.formatTime(page.Now) }</span>
+				</div>
+				<div class="overflow-x-auto">
+					<table class="table table-sm">
+						<thead>
+							<tr>
+								<th>Name</th>
+								<th>Wiring</th>
+								<th>Location</th>
+								<th>Start</th>
+								<th>End</th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, period := range row.GetPeriods() {
+								<tr>
+									<td>{ period.GetSensorName() }</td>
+									<td>{ timelineWiringText(period) }</td>
+									<td>{ timelineLocationText(period.GetRegionName()) }</td>
+									<td>{ page.formatTime(period.GetStart().AsTime()) }</td>
+									<td>{ page.endText(period) }</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+		</div>
+	</section>
+}

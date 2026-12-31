@@ -459,6 +459,7 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	// so the token is re-acquired on each delivery.
 	mux.HandleFunc("GET /boards/{board_id}/events", app.auth.RequireAuthFunc(app.handleBoardEvents))
 	mux.HandleFunc("GET /boards/{board_id}/dashboard", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoardDashboard)))
+	mux.HandleFunc("GET /boards/{board_id}/timeline", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorTimeline)))
 	// handleRenameBoard (#1767: FR3) -- owner-only inline board rename,
 	// re-renders the "#board-header" fragment via HTMX.
 	mux.HandleFunc("POST /enrolment-codes", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateEnrolmentCode)))

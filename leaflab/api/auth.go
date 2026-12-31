@@ -57,6 +57,7 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/ListSensorChanges":       accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ListChipTypes":           accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetSensorWiringHistory":  accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetBoardSensorTimeline":  accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetEnrolmentCodeStatus":  accessRead,
 	// Writes
 	"/leaflab.api.v1.LeafLabAPI/AddSensorChip":           accessWrite,
@@ -234,6 +235,7 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/ListSensorChanges":      true,
 	"/leaflab.api.v1.LeafLabAPI/ListChipTypes":          true,
 	"/leaflab.api.v1.LeafLabAPI/GetSensorWiringHistory": true,
+	"/leaflab.api.v1.LeafLabAPI/GetBoardSensorTimeline": true,
 	"/leaflab.api.v1.LeafLabAPI/GetEnrolmentCodeStatus": true,
 }
 
