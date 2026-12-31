@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -65,6 +66,7 @@ func (app *App) handleRenameSensor(w http.ResponseWriter, r *http.Request) {
 
 	var renameErrMsg string
 	var confirm *pendingRetire
+	var retired []int64
 	if _, err := app.api.RenameSensor(r.Context(), sensorID, name, retireIDs...); err != nil {
 		if app.redirectToLoginOnUnauthenticated(w, r, err) {
 			return
@@ -76,10 +78,11 @@ func (app *App) handleRenameSensor(w http.ResponseWriter, r *http.Request) {
 			renameErrMsg = renameSensorErrorMessage(err)
 		}
 	} else {
+		retired = retireIDs
 		app.log().Info("sensor renamed", "sensor_id", sensorID, "board_id", boardID)
 	}
 
-	app.renderSensorRow(w, r, boardID, sensorID, renameErrMsg, "", confirm)
+	app.renderSensorRow(w, r, boardID, sensorID, renameErrMsg, "", confirm, retired...)
 }
 
 // pendingRetire is a rename awaiting the owner's consent to retire sensors.
@@ -121,10 +124,13 @@ func sensorsToRetire(err error) []*leaflabapipb.SensorToRetire {
 // failing the re-render (handleRegionDetail's forest-for-pickers
 // precedent).
 //
+// retiredIDs are other sensors this request retired; their rows are updated
+// too.
+//
 // For non-HTMX requests (no HX-Request header -- a no-JS fallback), it
 // redirects back to the board detail page instead of returning a bare
 // fragment, the same split handleClaimBoard already uses.
-func (app *App) renderSensorRow(w http.ResponseWriter, r *http.Request, boardID, sensorID int64, renameErr, placementErr string, confirm *pendingRetire) {
+func (app *App) renderSensorRow(w http.ResponseWriter, r *http.Request, boardID, sensorID int64, renameErr, placementErr string, confirm *pendingRetire, retiredIDs ...int64) {
 	if r.Header.Get("HX-Request") != "true" {
 		http.Redirect(w, r, fmt.Sprintf("/boards/%d?tab=edit", boardID), http.StatusSeeOther)
 		return
@@ -147,10 +153,12 @@ func (app *App) renderSensorRow(w http.ResponseWriter, r *http.Request, boardID,
 	}
 
 	var sensor *leaflabapipb.SensorDetail
+	var retired []*leaflabapipb.SensorDetail
 	for _, s := range resp.GetSensors() {
 		if s.GetSensorId() == sensorID {
 			sensor = s
-			break
+		} else if slices.Contains(retiredIDs, s.GetSensorId()) {
+			retired = append(retired, s)
 		}
 	}
 	if sensor == nil {
@@ -160,7 +168,7 @@ func (app *App) renderSensorRow(w http.ResponseWriter, r *http.Request, boardID,
 
 	w.Header().Set("Content-Type", "text/html")
 	w.WriteHeader(http.StatusOK)
-	row := pages.SensorRow(resp.GetBoardId(), resp.GetDeviceId(), resp.GetOwnedByCaller(), sensor, allRegions, renameErr, placementErr)
+	row := pages.SensorRow(resp.GetBoardId(), resp.GetDeviceId(), resp.GetOwnedByCaller(), sensor, allRegions, renameErr, placementErr, retired...)
 	if confirm != nil {
 		row = pages.SensorRowConfirmRetire(resp.GetBoardId(), resp.GetDeviceId(), resp.GetOwnedByCaller(), sensor, allRegions, confirm.newName, confirm.sensors)
 	}

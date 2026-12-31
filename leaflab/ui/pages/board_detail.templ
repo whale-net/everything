@@ -663,18 +663,30 @@ templ sensorsTable(boardID int64, deviceID string, ownedByCaller bool, sensors [
 // allRegions is the pickers' option source (FlattenRegions of the full
 // forest, best-effort -- empty renders a "No regions yet" hint instead of
 // the picker, never a page failure).
-templ SensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, renameErr, placementErr string) {
-	@sensorRow(boardID, deviceID, ownedByCaller, sensor, allRegions, renameErr, placementErr, nil)
+//
+// retired are sensors the same request retired: their rows are appended as
+// out-of-band swaps, leaving the rest of the table's inputs alone.
+templ SensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, renameErr, placementErr string, retired ...*leaflabapipb.SensorDetail) {
+	@sensorRow(boardID, deviceID, ownedByCaller, sensor, allRegions, renameErr, placementErr, nil, false)
+	for _, r := range retired {
+		@sensorRow(boardID, deviceID, ownedByCaller, r, allRegions, "", "", nil, true)
+	}
 }
 
 // SensorRowConfirmRetire is SensorRow for a rename that applies only if the
 // owner agrees to retire other sensors.
 templ SensorRowConfirmRetire(boardID int64, deviceID string, ownedByCaller bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, newName string, retire []*leaflabapipb.SensorToRetire) {
-	@sensorRow(boardID, deviceID, ownedByCaller, sensor, allRegions, "", "", &retireConfirm{newName: newName, sensors: retire})
+	@sensorRow(boardID, deviceID, ownedByCaller, sensor, allRegions, "", "", &retireConfirm{newName: newName, sensors: retire}, false)
 }
 
-templ sensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, renameErr, placementErr string, confirm *retireConfirm) {
-	<tr id={ fmt.Sprintf("sensor-row-%d", sensor.GetSensorId()) } class="hover">
+templ sensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, renameErr, placementErr string, confirm *retireConfirm, oob bool) {
+	<tr
+		id={ fmt.Sprintf("sensor-row-%d", sensor.GetSensorId()) }
+		class="hover"
+		if oob {
+			hx-swap-oob="true"
+		}
+	>
 		<td>
 			<div class="flex flex-col gap-1">
 				<span>{ sensor.GetSensorName() }</span>
