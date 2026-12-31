@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -174,10 +175,12 @@ func (app *App) renderSensorRow(w http.ResponseWriter, r *http.Request, boardID,
 // gRPC status the RPC can return, falling back to the raw status text for
 // anything else rather than hiding it.
 func renameSensorErrorMessage(err error) string {
-	st, ok := status.FromError(err)
-	if !ok {
+	// errors.As keeps the API's own message; status.FromError would rewrite it.
+	var gs interface{ GRPCStatus() *status.Status }
+	if !errors.As(err, &gs) {
 		return "Failed to rename sensor: " + err.Error()
 	}
+	st := gs.GRPCStatus()
 	// A typed refusal already says why, naming the sensor or limit at fault.
 	for _, d := range st.Details() {
 		if info, ok := d.(*errdetails.ErrorInfo); ok && info.Domain == "leaflab" && st.Code() != codes.PermissionDenied {
