@@ -5,3 +5,9 @@ scad_library(
     srcs = ["bracket.scad"],
     visibility = ["//demo/openscad:__subpackages__"],
 )
+
+scad_library(
+    name = "hinge",
+    srcs = ["hinge.scad"],
+    visibility = ["//demo/openscad:__subpackages__"],
+)

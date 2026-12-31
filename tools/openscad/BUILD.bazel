@@ -3,6 +3,7 @@ package(default_visibility = ["//visibility:public"])
 exports_files([
     "openscad.bzl",
     "openscad_repo.bzl",
+    "sim.bzl",
 ])
 
 alias(

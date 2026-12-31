@@ -1,0 +1,39 @@
+load("//tools/openscad:sim.bzl", "scad_sim_test")
+
+scad_sim_test(
+    name = "hinge_sweep_test",
+    srcs = ["hinge_sweep.scad"],
+    params = {
+        "angle": [
+            "0",
+            "15",
+            "30",
+            "45",
+            "60",
+            "75",
+            "90",
+        ],
+    },
+    deps = ["//demo/openscad/scad:hinge"],
+)
+
+scad_sim_test(
+    name = "gear_sweep_test",
+    srcs = ["gear_sweep.scad"],
+    params = {
+        "angle": [
+            "0",
+            "30",
+            "60",
+            "90",
+            "120",
+            "150",
+            "180",
+            "210",
+            "240",
+            "270",
+            "300",
+            "330",
+        ],
+    },
+)
