@@ -101,6 +101,7 @@ go_test(
         "sensor_report_absence_integration_test.go",
         "stale_version_integration_test.go",
         "stuck_recovery_integration_test.go",
+        "two_owner_integration_test.go",
         "wiring_history_integration_test.go",
         "testdb_integration_test.go",
     ],
