@@ -10,10 +10,17 @@ liner_top_d = 120;        // Liner pot top diameter
 liner_h = 100;            // Liner pot height
 liner_clearance = 1.5;    // Radial gap between liner and round cavity
 wall = 2.4;               // Minimum wall at the flute troughs
-floor_t = 2.0;
+floor_thick = 2.4;        // Solid floor above the arched underside
+bottom_arch = 4.0;        // Center lift of the dished underside; prints support-free
 flutes = 12;              // Wavy lobes of the outer extrusion
 flute_amp = 3.0;          // Lobe depth, crest to trough
 profile_n = 288;          // Profile resolution
+
+/* [Optional feet sockets] */
+foot_sockets = true;      // 4 glue-in sockets for the printable feet
+foot_socket_d = 8.0;
+foot_socket_depth = 2.6;
+foot_ring_d = 60;
 
 /* [Drainage] */
 drain_d = 34;             // Bottom drain hole
@@ -57,6 +64,7 @@ $fn = 96;
 
 eps = 0.05;
 ear = 6; // Standoff block embed into the shell
+floor_t = bottom_arch + floor_thick; // Interior floor height
 
 function r_in(z) = liner_base_d/2 + liner_clearance
     + ((liner_top_d - liner_base_d)/2) * z / liner_h;
@@ -90,6 +98,34 @@ module inner_cavity() {
     translate([0, 0, floor_t])
         linear_extrude(height = liner_h + 1 - floor_t, scale = r1/r0)
             circle(r = r0);
+}
+
+module bottom_arch_cut() {
+    // Air under the dished underside: lowest at the outer rim, raised in the
+    // center so the base never sits flat in runoff.
+    cut_r = r_in(0) + wall;
+    z_ext = 12;
+    rotate_extrude($fn = 96)
+        polygon([
+            [0, -z_ext],
+            [cut_r * (bottom_arch + z_ext) / bottom_arch, -z_ext],
+            [cut_r, 0],
+            [0, bottom_arch],
+        ]);
+}
+
+module foot_socket_cuts() {
+    if (foot_sockets) {
+        cut_r = r_in(0) + wall;
+        for (i = [0 : 3]) {
+            a = 45 + 90*i;
+            x = foot_ring_d/2 * cos(a);
+            y = foot_ring_d/2 * sin(a);
+            z_surf = bottom_arch * (1 - foot_ring_d/2 / cut_r);
+            translate([x, y, z_surf - 1])
+                cylinder(d = foot_socket_d, h = foot_socket_depth + 1 + eps);
+        }
+    }
 }
 
 module standoffs() {
@@ -202,6 +238,8 @@ module smart_pot() {
                 chopstick_socket();
             }
             inner_cavity();
+            bottom_arch_cut();
+            foot_socket_cuts();
             translate([0, 0, -eps]) cylinder(d = drain_d, h = floor_t + 2*eps);
             bay_cavity();
             bay_holes();

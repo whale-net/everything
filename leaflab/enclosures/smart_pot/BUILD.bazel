@@ -7,7 +7,14 @@ scad_object(
     out = "smart_pot.stl",
 )
 
+scad_object(
+    name = "feet",
+    srcs = ["feet.scad"],
+    out = "feet.stl",
+)
+
 build_test(
     name = "smart_pot_build_test",
-    targets = [":smart_pot"],
+    targets = [":smart_pot", ":feet"],
 )
+
