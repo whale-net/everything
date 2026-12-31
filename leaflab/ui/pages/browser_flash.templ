@@ -15,6 +15,14 @@ type BrowserFlashPageData struct {
 	Username       string
 	SupportMessage string
 	Remedies       []BrowserFlashRemedy
+
+	OwnedByOtherMessage   string
+	CannotTellMessage     string
+	StickerPasswordPrompt string
+	FailureMessage        string
+	RoutineKept           []string
+	RoutineReplaced       []string
+	ReenrolDestroyed      []string
 }
 
 // BrowserFlashPage is the standalone flash page document.
@@ -86,6 +94,85 @@ templ BrowserFlashPage(data BrowserFlashPageData) {
 										</p>
 										<p id="browser-flash-message"></p>
 										<p id="browser-flash-device"></p>
+									</div>
+								</div>
+							</div>
+							<div id="browser-flash-guard-refused" hidden>
+								<div class="alert alert-warning">
+									<div>
+										<h2>Nothing was written to this board</h2>
+										<p id="browser-flash-guard-refusal-message"></p>
+									</div>
+								</div>
+							</div>
+							<div id="browser-flash-mode-panel" hidden>
+								<fieldset class="form-control">
+									<legend class="label-text font-bold">Choose what this flash does</legend>
+									<label class="label cursor-pointer">
+										<input type="radio" name="browser-flash-mode" id="browser-flash-mode-routine" value="routine" class="radio" checked="checked"/>
+										<span class="label-text">Routine re-flash (default): replace the firmware and keep the board's identity and settings</span>
+									</label>
+									<label class="label cursor-pointer">
+										<input type="radio" name="browser-flash-mode" id="browser-flash-mode-reenrol" value="reenrol" class="radio"/>
+										<span class="label-text">Re-enrol from scratch: erase the whole board and write a new identity</span>
+									</label>
+								</fieldset>
+								<div id="browser-flash-routine-confirmation" class="border border-warning rounded-box p-4">
+									<h3 class="font-bold">Danger zone: routine re-flash</h3>
+									<p>Board: <strong id="browser-flash-routine-board-name"></strong></p>
+									<p id="browser-flash-routine-statement"></p>
+									<p class="font-semibold">Kept</p>
+									<ul>
+										for _, item := range data.RoutineKept {
+											<li>{ item }</li>
+										}
+									</ul>
+									<p class="font-semibold">Replaced</p>
+									<ul>
+										for _, item := range data.RoutineReplaced {
+											<li>{ item }</li>
+										}
+									</ul>
+									<label class="label cursor-pointer">
+										<input type="checkbox" id="browser-flash-routine-confirm" class="checkbox checkbox-warning"/>
+										<span class="label-text">I understand what will be kept and replaced on this board</span>
+									</label>
+								</div>
+								<div id="browser-flash-reenrol-confirmation" class="border border-error rounded-box p-4" hidden>
+									<h3 class="font-bold">Danger zone: re-enrol from scratch</h3>
+									<p>Board: <strong id="browser-flash-reenrol-board-name"></strong></p>
+									<p id="browser-flash-reenrol-statement"></p>
+									<ul>
+										for _, item := range data.ReenrolDestroyed {
+											<li>{ item }</li>
+										}
+									</ul>
+									<label class="label cursor-pointer">
+										<input type="checkbox" id="browser-flash-reenrol-confirm" class="checkbox checkbox-error"/>
+										<span class="label-text">I understand everything on this board will be destroyed</span>
+									</label>
+								</div>
+								<div class="card-actions">
+									<button id="browser-flash-write" type="button" class="btn btn-warning" disabled="disabled">Flash board</button>
+								</div>
+							</div>
+							<div id="browser-flash-sticker-password" hidden>
+								<div class="alert alert-warning">
+									<div>
+										<h2>Record your sticker password</h2>
+										<p id="browser-flash-sticker-password-value" class="font-mono text-xl"></p>
+										<p>{ data.StickerPasswordPrompt }</p>
+									</div>
+								</div>
+							</div>
+							<div id="browser-flash-write-failure" hidden>
+								<div class="alert alert-error">
+									<div>
+										<h2>The flash did not finish</h2>
+										<p id="browser-flash-write-failure-message"></p>
+										<div class="card-actions">
+											<button id="browser-flash-retry" type="button" class="btn btn-primary">Repeat the whole flash</button>
+										</div>
 									</div>
 								</div>
 							</div>

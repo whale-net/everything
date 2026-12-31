@@ -181,6 +181,12 @@ type sessionState struct {
 	deviceID     string
 	preview      browserflash.ReleasePreview
 	previewReady bool
+
+	// Guarded write state kept in page memory across a retry; the sticker
+	// password is never sent to the server.
+	guard           browserflash.WriteGuard
+	guardReady      bool
+	stickerPassword string
 }
 
 var (
@@ -281,6 +287,14 @@ func downloadFlow() map[string]any {
 	}
 }
 
+func guardFlow() map[string]any {
+	return errorState("The guarded write flow is not implemented yet.")
+}
+
+func writeFlow() map[string]any {
+	return errorState("The guarded write flow is not implemented yet.")
+}
+
 func errorState(message string) map[string]any {
 	return map[string]any{
 		"state":   "error",
@@ -321,6 +335,8 @@ func main() {
 	api := js.Global().Get("Object").New()
 	api.Set("preview", promiseExport(previewFlow))
 	api.Set("download", promiseExport(downloadFlow))
+	api.Set("guard", promiseExport(guardFlow))
+	api.Set("write", promiseExport(writeFlow))
 	js.Global().Set("leafLabBrowserFlash", api)
 	select {}
 }

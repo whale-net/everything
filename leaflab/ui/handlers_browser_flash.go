@@ -45,9 +45,16 @@ func (app *App) handleBrowserFlashPage(w http.ResponseWriter, r *http.Request) {
 
 	remedies := browserflash.PortRemedies()
 	data := pages.BrowserFlashPageData{
-		Title:          "Flash a board · LeafLab",
-		SupportMessage: browserflash.BrowserSupport(false).Message,
-		Remedies:       make([]pages.BrowserFlashRemedy, 0, len(remedies)),
+		Title:                 "Flash a board · LeafLab",
+		SupportMessage:        browserflash.BrowserSupport(false).Message,
+		OwnedByOtherMessage:   browserflash.OwnedByOtherMessage,
+		CannotTellMessage:     browserflash.CannotTellMessage,
+		StickerPasswordPrompt: browserflash.StickerPasswordPrompt,
+		FailureMessage:        browserflash.FailureMessage,
+		RoutineKept:           browserflash.RoutineKeptItems(),
+		RoutineReplaced:       browserflash.RoutineReplacedItems(),
+		ReenrolDestroyed:      browserflash.ReenrolDestroyedItems(),
+		Remedies:              make([]pages.BrowserFlashRemedy, 0, len(remedies)),
 	}
 	for _, remedy := range remedies {
 		data.Remedies = append(data.Remedies, pages.BrowserFlashRemedy{
