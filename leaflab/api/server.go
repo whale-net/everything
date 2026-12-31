@@ -494,6 +494,24 @@ func (s *LeafLabAPIServer) GetDeviceConfig(ctx context.Context, req *pb.GetDevic
 		s.logger.Info("device config requested — none accepted yet", "device_id", req.DeviceId)
 		return &pb.GetDeviceConfigResponse{Found: false}, nil
 	}
+	readerID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	inventory, err := s.repo.ListSensorInventoryForBoard(ctx, boardID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list sensor inventory: %v", err)
+	}
+	owned, err := s.repo.ListVisibleRegions(ctx, readerID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list visible regions: %v", err)
+	}
+	hidden, err := s.repo.HiddenSensorIDs(ctx, readerID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list hidden sensors: %v", err)
+	}
+	cfg = filterDeviceConfigForCaller(cfg, inventory, hidden, owned)
+
 	s.logger.Info("device config requested", "device_id", req.DeviceId, "version", cfg.Version)
 	return &pb.GetDeviceConfigResponse{Config: cfg, Found: true}, nil
 }
