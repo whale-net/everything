@@ -381,6 +381,14 @@ templ sendIcon() {
 	</svg>
 }
 
+// gearIcon is the settings-menu trigger glyph (Lucide "settings", ISC).
+templ gearIcon() {
+	<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4">
+		<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
+		<circle cx="12" cy="12" r="3"></circle>
+	</svg>
+}
+
 // Composer is FR1's turn-composer form (issue #2246): POSTs to
 // /sessions/{id}/turns and swaps itself (hx-target="this",
 // hx-swap="outerHTML") with whatever handleSendTurn renders back -- an
@@ -424,7 +432,20 @@ templ ComposerWithResponse(sessionID string, errMsg string, prompt string, respo
 		if errMsg != "" {
 			<div role="alert" class="alert alert-error mb-2">{ errMsg }</div>
 		}
-		@TurnResponseControls(response)
+		<!-- One-turn response settings sit behind a gear popover above the
+		     input pill so the composer stays a single clean chat box; the
+		     panel must stay inside the form so its selects/inputs still
+		     submit with the turn. -->
+		<div class="flex justify-end mb-1">
+			<details id="turn-response-menu" class="dropdown dropdown-top dropdown-end">
+				<summary class="btn btn-ghost btn-sm btn-circle marker:hidden" aria-label="Session settings" title="Session settings">
+					@gearIcon()
+				</summary>
+				<div class="dropdown-content z-30 mb-2 w-[36rem] max-w-[90vw] rounded-box border border-base-300 bg-base-100 p-3 shadow-lg">
+					@TurnResponseControls(response)
+				</div>
+			</details>
+		</div>
 		<div class="flex items-end gap-2 rounded-3xl border border-base-300 bg-base-100 shadow-sm p-2 pl-4">
 			<textarea
 				name="input"

@@ -127,6 +127,7 @@ type DesignSessionDetailPage struct {
 	ProductSessionsPath    string
 	Events                 []RevisionEventRow
 	OpenQuestions          []OpenQuestionRow
+	OpenBlockingQuestions  int
 	// LogError and QuestionsError degrade one region to an inline alert instead of failing the
 	// page. They hold operator-facing text, never store errors, and a failed read is never shown
 	// as an empty list.
@@ -136,6 +137,11 @@ type DesignSessionDetailPage struct {
 	FollowUp               string
 	CheckedResolve         map[string]bool
 	AnswersPath            string
+	CanAnswer              bool
+	SubmissionIntent       string
+	SubmissionFeedback     string
+	SessionPath            string
+	CheckPath              string
 	// SignedOff hides the follow-up form; it is the same derived stage (store.StageApproved)
 	// the badge shows.
 	SignedOff bool
@@ -318,52 +324,100 @@ type DesignSessionCrumb struct {
 // and properties in the rail. No input anywhere lets an operator claim another identity.
 templ DesignSessionDetail(page DesignSessionDetailPage) {
 	<section id={ designSessionDetailAnchor } class="space-y-4">
-		@designSessionDetailCrumbs(page)
-		<div class="flex flex-wrap items-center gap-3">
-			<h1 class="text-2xl font-semibold" data-krill="design-session-title">{ page.OpeningRequest }</h1>
-			@designSessionStageBadge(page.Stage)
-		</div>
+		if page.ID != "" {
+			@designSessionDetailCrumbs(page)
+		}
 		@DesignSessionRound(page)
-		<p id="session-nav" class="text-sm">
-			<a href={ templ.URL(page.ProductSessionsPath) } class="link">Back to this product's sessions</a>
-		</p>
+		if page.ProductSessionsPath != "" {
+			<p id="session-nav" class="text-sm">
+				<a href={ templ.URL(page.ProductSessionsPath) } class="link">Back to this product's sessions</a>
+			</p>
+		}
 	</section>
 }
 
-// DesignSessionRound is everything one follow-up round changes: log, open questions, and form.
-// The header stays outside it. A signed-off session renders no form, but the region id stays.
+// DesignSessionRound swaps the stage, history, questions and answer controls together.
 templ DesignSessionRound(page DesignSessionDetailPage) {
 	<section id={ DesignSessionRoundAnchor } class="space-y-4">
-		<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-			<div class="min-w-0 space-y-4">
-				<section id="session-opening" class="card bg-base-100 border border-base-300">
-					<div class="card-body gap-2">
-						<h2 class="card-title">Opening request</h2>
-						<div class="krill-md">
-							@templ.Raw(renderMarkdown(page.OpeningSubmission))
-						</div>
-					</div>
-				</section>
-				@designSessionEventsRegion(page)
-				if !page.SignedOff {
-					<div class="card bg-base-100 border border-base-300">
-						<div class="card-body gap-3">
-							<h2 class="card-title">Follow up</h2>
-							<p class="text-sm text-base-content/70">Answer in plain language. krill records this as an <code>answer</code> round on this session; it does not create or change any spec entity here. Tick any open question your answer closes.</p>
-							@FollowUpForm(page)
-						</div>
-					</div>
-				} else {
-					<p class="alert alert-success" data-krill="design-session-signed-off">
-						This session is signed off. Its latest signoff is approved, so it takes no further rounds -- open a new session if the design needs to move again.
-					</p>
+		if page.ID != "" {
+			<div class="flex flex-wrap items-center gap-3">
+				<h1 class="text-2xl font-semibold" data-krill="design-session-title">{ page.OpeningRequest }</h1>
+				@designSessionStageBadge(page.Stage)
+				if page.QuestionsError == "" && page.OpenBlockingQuestions > 0 {
+					<a href={ templ.URL("#" + designSessionQuestionsAnchor) } class="link">
+						@designSessionBlockingCell(DesignSessionRow{OpenBlockingQuestions: page.OpenBlockingQuestions})
+					</a>
 				}
 			</div>
-			<aside class="space-y-4">
-				@designSessionQuestionsRegion(page)
-				@designSessionPropertiesCard(page)
-			</aside>
-		</div>
+		} else if page.OpeningRequest != "" {
+			<h1 class="text-2xl font-semibold">{ page.OpeningRequest }</h1>
+		} else {
+			<h1 class="text-2xl font-semibold">Design session</h1>
+		}
+		if page.Error != "" {
+			@htmxui.Alert(htmxui.AlertError, page.Error, templ.Attributes{
+				"data-krill": "design-session-follow-up-error",
+			})
+		}
+		if page.SubmissionFeedback != "" {
+			<p role="status" class="alert alert-info" data-krill="design-session-submission-feedback">{ page.SubmissionFeedback }</p>
+		}
+		if page.CheckPath != "" {
+			<a id="check-design-session" class="btn"
+				href={ templ.URL(page.CheckPath) }
+				hx-get={ page.CheckPath }
+				hx-target={ "#" + DesignSessionRoundAnchor }
+				hx-swap="outerHTML"
+				hx-indicator="#check-design-session"
+				hx-sync="this:drop"
+			>
+				<span class="htmx-indicator loading loading-spinner loading-sm" aria-hidden="true"></span>
+				Check this session
+			</a>
+		} else if page.ID == "" && page.SessionPath != "" {
+			<a class="btn" href={ templ.URL(page.SessionPath) }>Return to session</a>
+		}
+		if !page.CanAnswer && page.FollowUp != "" {
+			<div class="card bg-base-100 border border-base-300">
+				<div class="card-body">
+					<h2 class="card-title">Unsent follow-up</h2>
+					<p class="whitespace-pre-wrap break-words">{ page.FollowUp }</p>
+				</div>
+			</div>
+		}
+		if page.ID != "" {
+			<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+				<div class="min-w-0 space-y-4">
+					<section id="session-opening" class="card bg-base-100 border border-base-300">
+						<div class="card-body gap-2">
+							<h2 class="card-title">Opening request</h2>
+							<div class="krill-md">
+								@templ.Raw(renderMarkdown(page.OpeningSubmission))
+							</div>
+						</div>
+					</section>
+					if page.CanAnswer && !page.SignedOff {
+						<div class="card bg-base-100 border border-base-300">
+							<div class="card-body gap-3">
+								<h2 class="card-title">Follow up</h2>
+								<p class="text-sm text-base-content/70">Tick only the questions your answer closes. Follow-up text opens a non-blocking question; it does not edit the spec.</p>
+								@FollowUpForm(page)
+							</div>
+						</div>
+					} else if page.SignedOff {
+						<p class="alert alert-success" data-krill="design-session-signed-off">
+							This session is approved and no longer accepts answers.
+						</p>
+
+					}
+				</div>
+				<aside class="space-y-4">
+					@designSessionQuestionsRegion(page)
+					@designSessionPropertiesCard(page)
+				</aside>
+			</div>
+			@designSessionEventsRegion(page)
+		}
 	</section>
 }
 
@@ -450,7 +504,7 @@ templ designSessionQuestionList(page DesignSessionDetailPage) {
 	if len(page.OpenQuestions) > 0 {
 		<ul class="space-y-3">
 			for _, q := range page.OpenQuestions {
-				@openQuestionEntry(q, page.IsChecked(q.QuestionID))
+				@openQuestionEntry(q, page.CanAnswer && !page.SignedOff, page.IsChecked(q.QuestionID))
 			}
 		</ul>
 	} else {
@@ -461,22 +515,32 @@ templ designSessionQuestionList(page DesignSessionDetailPage) {
 
 // openQuestionEntry is one open question with a resolve box. checked comes from the page so a
 // refused round keeps ticks. The box joins the follow-up form via the `form` attribute.
-templ openQuestionEntry(q OpenQuestionRow, checked bool) {
-	<label class="flex gap-2" data-krill="open-question-row" data-krill-question-id={ q.QuestionID }>
-		<input
-			type="checkbox"
-			name="resolve"
-			value={ q.QuestionID }
-			form={ FollowUpFormAnchor }
-			checked?={ checked }
-			class="checkbox checkbox-sm mt-0.5"
-			data-krill="open-question-resolve"
-		/>
-		<span class="space-y-1">
-			@questionBlockingBadge(q.Blocking)
-			<span class="block text-sm">{ q.Text }</span>
-		</span>
-	</label>
+templ openQuestionEntry(q OpenQuestionRow, canAnswer, checked bool) {
+	<li data-krill="open-question-row" data-krill-question-id={ q.QuestionID }>
+		if canAnswer {
+			<label class="flex gap-2">
+				<input
+					type="checkbox"
+					name="resolve"
+					value={ q.QuestionID }
+					form={ FollowUpFormAnchor }
+					checked?={ checked }
+					class="checkbox mt-0.5"
+					data-krill="open-question-resolve"
+				/>
+				@openQuestionText(q)
+			</label>
+		} else {
+			@openQuestionText(q)
+		}
+	</li>
+}
+
+templ openQuestionText(q OpenQuestionRow) {
+	<span class="space-y-1">
+		@questionBlockingBadge(q.Blocking)
+		<span class="block text-sm">{ q.Text }</span>
+	</span>
 }
 
 // questionBlockingBadge is a question's severity, via the same mapper as the sessions table's
@@ -651,9 +715,7 @@ templ revisionEventDetail(ev RevisionEventRow) {
 	</details>
 }
 
-// FollowUpForm is the "submit follow-up" form: method+action for no-JS (303), hx-post for htmx.
-// It swaps DesignSessionRoundAnchor, not itself. Resolve boxes live in the rail via `form`. The
-// textarea is optional: an empty round is refused server-side (renderAnswerFormFailure).
+// FollowUpForm uses the same POST with or without scripting.
 templ FollowUpForm(page DesignSessionDetailPage) {
 	<form
 		id={ FollowUpFormAnchor }
@@ -663,24 +725,19 @@ templ FollowUpForm(page DesignSessionDetailPage) {
 		hx-post={ page.AnswersPath }
 		hx-target={ "#" + DesignSessionRoundAnchor }
 		hx-swap="outerHTML"
+		hx-indicator="#send-follow-up"
+		hx-disable="#send-follow-up"
+		hx-sync="this:drop"
 	>
-		if page.Error != "" {
-			@htmxui.Alert(htmxui.AlertError, "Not saved: "+page.Error, templ.Attributes{
-				"data-krill": "design-session-follow-up-error",
-			})
-		}
-		if len(page.OpenQuestions) == 0 && len(page.CheckedResolve) > 0 {
-			// Questions could not be re-read, so carry the ticked ids as hidden inputs to preserve them.
-			<fieldset class="fieldset" data-krill="degraded-resolve">
-				<legend class="fieldset-legend">Still selected (this session's open questions could not be reloaded)</legend>
-				for qid := range page.CheckedResolve {
-					<input type="hidden" name="resolve" value={ qid }/>
-				}
-			</fieldset>
-		}
-		<label class="sr-only" for="follow-up">Your follow-up</label>
-		<textarea id="follow-up" name="follow_up" rows="4" placeholder="It should use the postgres flag table." class="textarea w-full">{ page.FollowUp }</textarea>
-		<div class="mt-3 flex justify-end"><button type="submit" class="btn btn-primary">Submit follow-up</button></div>
+		<input type="hidden" name="workspace_intent" value={ page.SubmissionIntent }/>
+		<label class="fieldset-legend" for="follow-up">Your follow-up (optional)</label>
+		<textarea id="follow-up" name="follow_up" rows="4" class="textarea w-full">{ page.FollowUp }</textarea>
+		<div class="mt-3 flex justify-end">
+			<button id="send-follow-up" type="submit" class="btn btn-primary">
+				<span class="htmx-indicator loading loading-spinner loading-sm" aria-hidden="true"></span>
+				Send answer
+			</button>
+		</div>
 	</form>
 }
 

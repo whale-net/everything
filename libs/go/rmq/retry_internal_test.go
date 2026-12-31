@@ -29,8 +29,9 @@ type retryBroker struct {
 	drops    []amqp.Delivery // Nacked without requeue (DLQ or discard)
 	requeues int
 
-	scheduleErr error
-	current     amqp.Delivery
+	scheduleErr  error
+	republishErr error
+	current      amqp.Delivery
 }
 
 type delayedDelivery struct {
@@ -56,6 +57,13 @@ func newRetryBroker(t *testing.T, policy RetryPolicy, handler MessageHandler) *r
 			RoutingKey:   queue, // the broker addresses a returned message to the queue
 			Body:         msg.Body,
 		}})
+		return nil
+	}
+	b.consumer.republish = func(_ context.Context, queue string, msg amqp.Publishing) error {
+		if b.republishErr != nil {
+			return b.republishErr
+		}
+		b.ready = append(b.ready, amqp.Delivery{Acknowledger: b, Headers: msg.Headers, RoutingKey: queue, Body: msg.Body})
 		return nil
 	}
 	return b
@@ -259,6 +267,7 @@ func TestRetry_UnschedulableRetryKeepsTransientAndDeadLettersPermanent(t *testin
 		return nil
 	})
 	b.scheduleErr = errors.New("access refused")
+	b.republishErr = errors.New("channel closed")
 	b.publish("sensor.a", "x")
 	b.run()
 	if b.requeues != 2 || len(b.drops) != 0 || b.acks != 1 {
@@ -277,6 +286,31 @@ func TestRetry_UnschedulableRetryKeepsTransientAndDeadLettersPermanent(t *testin
 	}
 	if n := strings.Count(logs.String(), "level=ERROR"); n != 1 {
 		t.Errorf("ERROR logs = %d, want 1", n)
+	}
+}
+
+func TestRetry_UnschedulableRetryDoesNotBlockTheQueue(t *testing.T) {
+	var handled []string
+	failures := 0
+	b := newRetryBroker(t, RetryPolicy{MinDelay: time.Millisecond, MaxDelay: time.Hour}, func(_ context.Context, m Message) error {
+		handled = append(handled, m.RoutingKey+" "+string(m.Body))
+		if string(m.Body) == "flaky" && failures < 2 {
+			failures++
+			return errors.New("down")
+		}
+		return nil
+	})
+	b.scheduleErr = errors.New("access refused")
+	b.publish("sensor.a", "flaky")
+	b.publish("sensor.b", "good")
+	b.run()
+
+	want := []string{"sensor.a flaky", "sensor.b good", "sensor.a flaky", "sensor.a flaky"}
+	if !slices.Equal(handled, want) {
+		t.Errorf("handled = %v, want %v", handled, want)
+	}
+	if b.requeues != 0 || len(b.drops) != 0 {
+		t.Errorf("requeues = %d, drops = %d, want 0, 0", b.requeues, len(b.drops))
 	}
 }
 

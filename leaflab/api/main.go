@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -108,6 +109,7 @@ func run() error {
 	// Assigned only when present, so the interfaces stay nil rather than holding nil.
 	if firmwareBucket != nil {
 		apiServer.WithDevUploads(*firmwareBucket)
+		apiServer.WithBrowserFlashImages(*firmwareBucket)
 		releases.images = *firmwareBucket
 	}
 
@@ -135,6 +137,9 @@ func run() error {
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%s", port))
 	if err != nil {
 		return fmt.Errorf("listen :%s: %w", port, err)
+	}
+	if addr, ok := listener.Addr().(*net.TCPAddr); ok {
+		port = strconv.Itoa(addr.Port)
 	}
 	logger.Info("leaflab-api listening", "port", port)
 
@@ -192,6 +197,10 @@ func (u s3Firmware) PresignPut(ctx context.Context, key string, ttl time.Duratio
 func (u s3Firmware) PutReleaseImage(ctx context.Context, key string, image []byte) error {
 	_, err := u.client.Upload(ctx, key, image, &s3.UploadOptions{ContentType: "application/octet-stream"})
 	return err
+}
+
+func (u s3Firmware) ReadReleaseObject(ctx context.Context, key string) ([]byte, error) {
+	return u.client.Download(ctx, key)
 }
 
 // startPromotionSync follows this environment's promotions in App Registry.

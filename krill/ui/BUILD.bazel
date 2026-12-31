@@ -33,6 +33,7 @@ go_library(
         "credentials_page.go",
         "design_page.go",
         "design_write.go",
+        "workspace_submission.go",
         "identity.go",
         "interventions.go",
         "intervention_legality.go",
@@ -95,6 +96,7 @@ go_test(
     name = "ui_test",
     srcs = [
         "harness_test.go",
+        "workspace_submission_harness_test.go",
         "read_gate_test.go",
         "shared_spec_readers_test.go",
         "writes_test.go",
@@ -102,6 +104,7 @@ go_test(
     embed = [":ui_lib"],
     deps = [
         "//krill/apiclient",
+        "//krill/mcp/server",
         "//krill/store",
         "//libs/go/htmxauth",
         "@com_github_google_uuid//:uuid",
@@ -122,9 +125,13 @@ go_test(
         "design_write_test.go",
         "harness_test.go",
         "shared_spec_readers_test.go",
+        "workspace_submission_harness_test.go",
+        "workspace_submission_test.go",
     ],
+    data = ["testdata/workspace_answer_browser.cjs"],
     embed = [":ui_lib"],
     deps = [
+        "//krill/mcp/server",
         "//krill/store",
         "//krill/ui/components",
         "//krill/ui/pages",

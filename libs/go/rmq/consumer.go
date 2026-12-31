@@ -53,8 +53,10 @@ type Consumer struct {
 	held int
 	// scheduleRetry overrides the broker-backed publishRetry; nil outside tests.
 	scheduleRetry retryScheduler
-	retryMu       sync.Mutex    // guards retryChannel
-	retryChannel  *amqp.Channel // confirm-mode channel used by publishRetry
+	// republish overrides publishToQueue; nil outside tests.
+	republish    func(ctx context.Context, queue string, msg amqp.Publishing) error
+	retryMu      sync.Mutex    // guards retryChannel
+	retryChannel *amqp.Channel // confirm-mode channel used by publishRetry
 }
 
 type binding struct {
@@ -542,7 +544,7 @@ func matchesRoutingKey(key, pattern string) bool {
 	if pattern == key {
 		return true
 	}
-	
+
 	// Simple prefix matching for now
 	// Full wildcard support can be added later
 	if len(pattern) > 0 && pattern[len(pattern)-1] == '#' {
@@ -551,7 +553,7 @@ func matchesRoutingKey(key, pattern string) bool {
 			return true
 		}
 	}
-	
+
 	return false
 }
 

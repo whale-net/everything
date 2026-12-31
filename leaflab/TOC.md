@@ -20,6 +20,7 @@ Plant and environment monitoring firmware and data pipeline.
 
 - [sensorboard/README.md](sensorboard/README.md) — Build, flash, extend the sensorboard firmware; how to add sensors and board configs
 - [sensorboard/CLAUDE.md](sensorboard/CLAUDE.md) — Agent instructions: flash/validate workflow, I2C hardware notes, config push, DB validation
+- [enclosures/sensors/README.md](enclosures/sensors/README.md) — OpenSCAD models of the sensor breakouts (SHT31-D, CCS811, TCA9548A, capacitive soil moisture, BH1750), pinned and bare variants, with placement notes (venting, light window, soil keep-dry line) for enclosure work
 - [ui/README.md](ui/README.md) — `leaflab-ui`: HTMX/templ web app, OIDC sign-in, DB-backed sessions, `leaflab_user` resolution, gRPC-only data access
 - [ui/ENV.md](ui/ENV.md) — `leaflab-ui` environment variables (auth, session, OIDC client, `leaflab-api` address)
 - [deviceapi/README.md](deviceapi/README.md) — `leaflab-device-api`: device-facing HTTPS JSON service (board enrolment, ownership rule)

@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -138,6 +139,9 @@ type App struct {
 	// operator (writeclient.go).
 	writes *writeClient
 
+	workspaceOrigin      string
+	workspaceSubmissions workspaceSubmissions
+
 	// scopes resolves the deployment's sole scope for minted sessions.
 	scopes store.ScopeStore
 
@@ -177,6 +181,10 @@ func NewApp(ctx context.Context, cfg config) (*App, error) {
 	if cfg.UIPublicURL == "" {
 		return nil, fmt.Errorf("KRILL_UI_PUBLIC_URL is required")
 	}
+	publicURL, err := url.Parse(cfg.UIPublicURL)
+	if err != nil || workspaceURLOrigin(publicURL) == "" {
+		return nil, fmt.Errorf("KRILL_UI_PUBLIC_URL must be an absolute HTTP(S) URL")
+	}
 	if cfg.MCPPublicURL == "" {
 		return nil, fmt.Errorf("KRILL_MCP_PUBLIC_URL is required")
 	}
@@ -213,16 +221,17 @@ func NewApp(ctx context.Context, cfg config) (*App, error) {
 
 	entities := store.New(pool)
 	app := &App{
-		auth:           auth,
-		oidcIssuer:     cfg.OIDCIssuer,
-		devAPIToken:    devTokenFor(cfg),
-		devAuth:        authMode == htmxauth.AuthModeNone,
-		roles:          server.RoleConfig{OperatorRole: cfg.RoleOperator, ReaderRole: cfg.RoleReader},
-		scopes:         entities.Scopes(),
-		tasks:          entities.Tasks(),
-		designSessions: entities.DesignSessions(),
-		revisionEvents: entities.RevisionEvents(),
-		spec:           newSpecReader(entities),
+		workspaceOrigin: workspaceURLOrigin(publicURL),
+		auth:            auth,
+		oidcIssuer:      cfg.OIDCIssuer,
+		devAPIToken:     devTokenFor(cfg),
+		devAuth:         authMode == htmxauth.AuthModeNone,
+		roles:           server.RoleConfig{OperatorRole: cfg.RoleOperator, ReaderRole: cfg.RoleReader},
+		scopes:          entities.Scopes(),
+		tasks:           entities.Tasks(),
+		designSessions:  entities.DesignSessions(),
+		revisionEvents:  entities.RevisionEvents(),
+		spec:            newSpecReader(entities),
 	}
 
 	// Each store preflights its own table and fails naming it if unmigrated.
@@ -396,7 +405,7 @@ func (app *App) mountShellPages(mux *http.ServeMux) {
 	// page). The literal "new" outranks the {id} wildcard in the Go 1.22 mux.
 	mux.HandleFunc("GET /design/products/{productID}/design-sessions/new", app.readerRoute(app.handleDesignSessionNew))
 
-	// Design-session writes, both operatorRoute. The answer form posts under
+	// Design-session writes resolve identity through operatorRoute. The answer form posts under
 	// the detail URL so the 303 back is one hop.
 	mux.HandleFunc("POST /design/products/{productID}/design-sessions", app.operatorRoute(app.handleOpenDesignSessionForm))
 	mux.HandleFunc("POST /design/products/{productID}/design-sessions/{id}/answers", app.operatorRoute(app.handleDesignSessionAnswerForm))

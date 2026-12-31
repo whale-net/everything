@@ -28,6 +28,7 @@ go_test(
     srcs = [
         "errors_test.go",
         "handler_test.go",
+        "host_status_test.go",
         "session_status_test.go",
     ],
     embed = [":handlers"],
