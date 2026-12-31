@@ -73,8 +73,23 @@ async function main() {
     assert(label.trim(), 'the selectable question needs a human-readable label');
     await page.keyboard.press('Space');
     assert(await page.locator(tick).isChecked());
+    const sourceLink = page.locator('[data-krill="open-question-opening-link"][data-krill-question-id="q-flag-store"]');
     await page.keyboard.press('Shift+Tab');
-    assert(await send.evaluate(el => el.matches(':focus-visible')), 'Shift+Tab should return to Send answer');
+    assert(await sourceLink.evaluate(el => el === document.activeElement), 'Shift+Tab should reach the question source link');
+    assert(await sourceLink.evaluate(el => el.matches(':focus-visible')), 'the source link needs a visible focus indicator');
+    await page.keyboard.press('Enter');
+    await page.waitForURL(`${url}#design-round-1`);
+    assert(await page.locator('#design-round-1').evaluate(el => el === document.activeElement), 'following the source link must focus its round');
+    const backLink = page.locator('[data-krill="revision-event-opened-back"][data-krill-question-id="q-flag-store"]');
+    await keyboardFocus(page, '[data-krill="revision-event-opened-back"][data-krill-question-id="q-flag-store"]');
+    await page.keyboard.press('Enter');
+    await page.waitForURL(`${url}#open-question-q-flag-store`);
+    assert(await page.locator('#open-question-q-flag-store').evaluate(el => el === document.activeElement), 'returning must focus the originating question row');
+    assert.equal(await page.locator('#follow-up').inputValue(), draft, 'following links must keep the answer draft');
+    assert(await page.locator(tick).isChecked(), 'following links must keep the question ticked');
+    await page.keyboard.press('Shift+Tab');
+    assert(await send.evaluate(el => el === document.activeElement), 'Shift+Tab from the question row should return to Send answer');
+    assert(await send.evaluate(el => el.matches(':focus-visible')), 'the Send answer focus must be visible');
     if (js) await page.evaluate(() => { window.fixtureDocumentMarker = true; });
     const request = page.waitForRequest(req => req.method() === 'POST' && req.url() === `${url}/answers`);
     await page.keyboard.press('Enter');
@@ -106,11 +121,12 @@ async function main() {
       assert.equal(await page.locator(tick).count(), 0);
     }
     assert.equal(await page.locator('#design-session-round').count(), 1);
+    const withoutFragment = (href) => href.split('#')[0];
     if (js) {
       assert.equal(await page.evaluate(() => window.fixtureDocumentMarker), true, 'answer or check reloaded the document');
-      assert.equal(page.url(), url);
+      assert.equal(withoutFragment(page.url()), url);
     } else {
-      assert.equal(page.url(), mode === 'success' ? url : mode === 'refused' ? `${url}/answers` : `${url}?check=answer`);
+      assert.equal(withoutFragment(page.url()), mode === 'success' ? url : mode === 'refused' ? `${url}/answers` : `${url}?check=answer`);
     }
   } finally {
     await browser.close();

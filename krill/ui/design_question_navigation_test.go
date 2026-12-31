@@ -314,6 +314,48 @@ func TestDesignQuestionNavigation_PostSwapTargetsStayStable(t *testing.T) {
 		"no blocking badge remains after the only blocker is resolved")
 }
 
+func TestDesignQuestionNavigation_UnknownOpeningSeqFallsBackToLatestLoggedOpening(t *testing.T) {
+	productID, sessionID := uuid.New(), uuid.New()
+	log := []store.RevisionEvent{
+		func() store.RevisionEvent {
+			ev := event(1, store.EventTypeDraft)
+			ev.OpenQuestionsDelta.Opened = []store.OpenQuestionOpened{
+				{QuestionID: "q-legacy", Text: "which table?", Blocking: true},
+			}
+			return ev
+		}(),
+	}
+	questions := []store.OpenQuestion{
+		{QuestionID: "q-legacy", Text: "which table?", Blocking: true, OpenedAtSeqNo: 0},
+	}
+	body := renderTimeline(t, sessionID, productID, log, questions, nil, nil)
+	rail := detailRegion(t, body, regionOpenQuestion, "</section>")
+	link := qnavOpeningLink.FindStringSubmatch(rail)
+	require.Len(t, link, 2)
+	assert.Equal(t, "#"+designRoundAnchor(1), link[1])
+}
+
+func TestDesignQuestionNavigation_NavigationLinksNeedNoTypedIDsOrCustomCSS(t *testing.T) {
+	productID, sessionID := uuid.New(), uuid.New()
+	ev := event(1, store.EventTypeDraft)
+	ev.OpenQuestionsDelta.Opened = []store.OpenQuestionOpened{
+		{QuestionID: "q-1", Text: "which table?", Blocking: true},
+	}
+	questions := []store.OpenQuestion{
+		{QuestionID: "q-1", Text: "which table?", Blocking: true, OpenedAtSeqNo: 1},
+	}
+	body := renderTimeline(t, sessionID, productID, []store.RevisionEvent{ev}, questions, nil, nil)
+	rail := detailRegion(t, body, regionOpenQuestion, "</section>")
+	timeline := detailRegion(t, body, regionRevisionLog, "</section>")
+
+	assert.NotContains(t, rail+timeline, "<style", "question navigation must not add custom CSS")
+	assert.NotContains(t, rail+timeline, `style=`, "question navigation must use daisyUI classes")
+	assert.NotContains(t, rail+timeline, `type="text"`, "no typed question or round identifiers")
+	for _, forbidden := range []string{`name="question_id"`, `name="round_id"`, `name="question"`} {
+		assert.NotContains(t, rail+timeline, forbidden)
+	}
+}
+
 // Local sentinel errors so this file's degraded cases do not share a
 // fixture with another test file.
 var (
