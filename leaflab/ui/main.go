@@ -440,6 +440,7 @@ func main() {
 // routeRegistrar is the part of *http.ServeMux that setupRoutes uses, so a
 // test can record every registered pattern.
 type routeRegistrar interface {
+	Handle(pattern string, handler http.Handler)
 	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
 }
 
@@ -527,11 +528,7 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 		mux.HandleFunc("GET "+app.grantConsent.CallbackPath, app.grantConsent.HandleCallback)
 	}
 	if app.mcpProvider != nil {
-		sm, ok := mux.(*http.ServeMux)
-		if !ok {
-			panic("setupRoutes: the MCP provider mounts only on *http.ServeMux")
-		}
-		app.mcpProvider.Mount(sm)
+		app.mcpProvider.Mount(mux)
 	} else if app.grantsUnavailable {
 		// Without these, "/" would answer an agent's sign-in with the home page.
 		for _, path := range []string{"/authorize", "/token", "/register"} {

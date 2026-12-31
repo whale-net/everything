@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/grpcauth/grantflow"
 	"github.com/whale-net/everything/libs/go/htmxauth"
 )
@@ -87,25 +90,53 @@ var webAccessRules = map[string]webAccessRule{
 	"/.well-known/oauth-authorization-server":  {"unchanged", "public discovery document => unchanged"},
 }
 
-// providerMountedRoutes are registered by the MCP auth provider's Mount, which
-// needs a Postgres-backed provider, so this test checks their rules but does
-// not record them.
-var providerMountedRoutes = map[string]bool{
-	"GET /authorize":                          true,
-	"POST /authorize":                         true,
-	"POST /token":                             true,
-	"POST /register":                          true,
-	"/.well-known/oauth-protected-resource":   true,
-	"/.well-known/oauth-authorization-server": true,
-}
-
 // routePatternRecorder is a routeRegistrar that records each pattern.
 type routePatternRecorder struct {
 	patterns []string
 }
 
+func (r *routePatternRecorder) Handle(pattern string, _ http.Handler) {
+	r.patterns = append(r.patterns, pattern)
+}
+
 func (r *routePatternRecorder) HandleFunc(pattern string, _ func(http.ResponseWriter, *http.Request)) {
 	r.patterns = append(r.patterns, pattern)
+}
+
+// inventoryCredentialStub satisfies auth.CredentialStore without a database;
+// NewProvider only needs a non-nil store, and Mount never calls it.
+type inventoryCredentialStub struct{}
+
+func (inventoryCredentialStub) Mint(context.Context, string) (string, auth.Credential, error) {
+	return "", auth.Credential{}, errors.New("access inventory stub: Mint not used")
+}
+
+func (inventoryCredentialStub) Verify(context.Context, string) (string, auth.Credential, error) {
+	return "", auth.Credential{}, errors.New("access inventory stub: Verify not used")
+}
+
+func (inventoryCredentialStub) Revoke(context.Context, uuid.UUID, string) error { return nil }
+
+func (inventoryCredentialStub) List(context.Context, string) ([]auth.Credential, error) {
+	return nil, nil
+}
+
+// inventoryMCPProvider builds the real MCP auth provider, which registers the
+// OAuth2 endpoints and metadata routes in Mount, without a live Postgres.
+func inventoryMCPProvider(t *testing.T) *auth.Provider {
+	t.Helper()
+	p, err := auth.NewProvider(auth.ProviderConfig{
+		Issuer:       "https://leaflab.example.test",
+		Resource:     "https://leaflab.example.test/mcp",
+		ResourceName: "LeafLab MCP",
+		SignInURL:    "/auth/login",
+		Resolver: auth.CallerResolverFunc(func(*http.Request) (string, bool) {
+			return "", false
+		}),
+		Credentials: inventoryCredentialStub{},
+	})
+	require.NoError(t, err)
+	return p
 }
 
 // accessInventoryApp builds an App with an authenticator, enough for setupRoutes.
@@ -123,9 +154,12 @@ func TestAccessInventory_EveryRouteDeclared(t *testing.T) {
 	configs := map[string]func(*App){
 		"grant consent configured": func(a *App) {
 			a.grantConsent = &grantflow.Consent{CallbackPath: "/agents/consent/callback"}
+			a.mcpProvider = inventoryMCPProvider(t)
 		},
-		"grant consent not configured": func(*App) {},
-		"grants unavailable":           func(a *App) { a.grantsUnavailable = true },
+		"grant consent not configured": func(a *App) {
+			a.mcpProvider = inventoryMCPProvider(t)
+		},
+		"grants unavailable": func(a *App) { a.grantsUnavailable = true },
 	}
 	for name, configure := range configs {
 		app := accessInventoryApp(t)
@@ -144,7 +178,7 @@ func TestAccessInventory_EveryRouteDeclared(t *testing.T) {
 		}
 	}
 	for p := range webAccessRules {
-		if !registered[p] && !providerMountedRoutes[p] {
+		if !registered[p] {
 			t.Errorf("access rule %q matches no registered route", p)
 		}
 	}
