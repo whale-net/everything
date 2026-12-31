@@ -32,6 +32,16 @@ func TestEvaluateBrowserFlashCheckIn(t *testing.T) {
 		}
 	})
 
+	t.Run("no check-in just before the deadline still waits", func(t *testing.T) {
+		eval := EvaluateBrowserFlashCheckIn(42, 0, false, since, since.Add(CheckInDeadline-time.Second))
+		if eval.State != CheckInWaiting {
+			t.Fatalf("state = %q, want %q", eval.State, CheckInWaiting)
+		}
+		if len(eval.NextSteps) != 0 {
+			t.Errorf("next steps = %v, want none before timeout", eval.NextSteps)
+		}
+	})
+
 	t.Run("no check-in times out with next steps", func(t *testing.T) {
 		eval := EvaluateBrowserFlashCheckIn(42, 0, false, since, since.Add(CheckInDeadline))
 		if eval.State != CheckInTimeout {
@@ -46,6 +56,13 @@ func TestEvaluateBrowserFlashCheckIn(t *testing.T) {
 		}
 		if !strings.Contains(steps, "hotspot portal") {
 			t.Errorf("next steps = %v, want the board's hotspot portal", eval.NextSteps)
+		}
+	})
+
+	t.Run("matching build still reports connected past the deadline", func(t *testing.T) {
+		eval := EvaluateBrowserFlashCheckIn(42, 42, true, since, since.Add(CheckInDeadline+time.Minute))
+		if eval.State != CheckInConnected {
+			t.Fatalf("state = %q, want %q", eval.State, CheckInConnected)
 		}
 	})
 

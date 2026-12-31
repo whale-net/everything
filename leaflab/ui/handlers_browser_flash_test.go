@@ -593,6 +593,42 @@ func TestBrowserFlashCheckIn_ReturnWatchStates(t *testing.T) {
 		}
 	})
 
+	t.Run("reported different build after five minutes times out with next steps", func(t *testing.T) {
+		fake := &browserFlashFake{checkInResp: &leaflabapipb.GetBrowserFlashCheckInResponse{Reported: true, BuildNumber: 41}}
+		body := ingest(t, fake, 42, 6*60)
+		if body["state"] != "timeout" {
+			t.Errorf("state = %v, want timeout", body["state"])
+		}
+		message, _ := body["message"].(string)
+		if !strings.Contains(message, "5 minutes") || !strings.Contains(message, "41") {
+			t.Errorf("message = %q, want timeout naming reported build 41", message)
+		}
+		steps, ok := body["next_steps"].([]any)
+		if !ok || len(steps) == 0 {
+			t.Errorf("next_steps = %v, want next steps", body["next_steps"])
+		}
+	})
+
+	t.Run("plain check-in without flashed_build keeps existing payload", func(t *testing.T) {
+		fake := &browserFlashFake{checkInResp: &leaflabapipb.GetBrowserFlashCheckInResponse{Reported: true, BuildNumber: 42}}
+		app := browserFlashTestApp(fake)
+		rec := httptest.NewRecorder()
+		app.handleBrowserFlashCheckIn(rec, httptest.NewRequest(http.MethodGet, "/flash/checkin?device_id=leaflab-001122334455&since=10", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d; body: %s", rec.Code, rec.Body.String())
+		}
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		if _, ok := body["state"]; ok {
+			t.Errorf("state = %v, want no state without flashed_build", body["state"])
+		}
+		if _, ok := body["next_steps"]; ok {
+			t.Errorf("next_steps = %v, want none without flashed_build", body["next_steps"])
+		}
+	})
+
 	t.Run("validates flashed_build and since", func(t *testing.T) {
 		app := browserFlashTestApp(&browserFlashFake{})
 		for _, tc := range []string{
