@@ -157,7 +157,7 @@ func TestBoardDetail_Stale_RendersLastValueAndTimestamp(t *testing.T) {
 	if !strings.Contains(body, "21.5") {
 		t.Errorf("expected the stale sensor's last value in the rendered output, got %q", body)
 	}
-	if !strings.Contains(body, formatReadingTime(recordedAt)) {
+	if !strings.Contains(body, "Last reading "+recordedAt.UTC().Format("2006-01-02 15:04")) {
 		t.Errorf("expected the stale sensor's reading timestamp in the rendered output, got %q", body)
 	}
 }

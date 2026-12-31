@@ -222,12 +222,7 @@ func FlattenRegions(nodes []*leaflabapipb.RegionTreeNode) []*leaflabapipb.Region
 	return out
 }
 
-// formatReadingTime renders a sensor's latest reading timestamp (FR6) as an
-// absolute UTC RFC3339 string -- unlike lastReadingAge's relative "N ago"
-// caption for the boards list, the board detail screen shows the exact
-// timestamp of the reading itself. Mirrors
-// tools/app_registry/ui/pages/dashboard.templ's
-// `time.Unix(...).UTC().Format(time.RFC3339)` convention.
+// formatReadingTime renders a timestamp as absolute UTC RFC3339.
 func formatReadingTime(ts time.Time) string {
 	return ts.UTC().Format(time.RFC3339)
 }

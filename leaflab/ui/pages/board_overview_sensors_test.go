@@ -106,5 +106,5 @@ func TestBoardOverview_SaysWhenTheLastReadingArrived(t *testing.T) {
 	sensor := overviewSensor(1, "air-temp", leaflabapipb.SensorState_SENSOR_STATE_ACTIVE)
 	sensor.LatestReading = &leaflabapipb.LatestReading{Value: 20, Valid: true, RecordedAt: timestamppb.New(at)}
 
-	assert.Contains(t, overviewBody(t, false, sensor), "Last reading "+formatReadingTime(at))
+	assert.Contains(t, overviewBody(t, false, sensor), "Last reading 2026-05-01 12:00")
 }

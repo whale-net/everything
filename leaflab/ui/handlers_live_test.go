@@ -228,11 +228,11 @@ func TestBoardEvents_SensorReportThenFirstReading(t *testing.T) {
 	require.NoError(t, deliver(context.Background(), event))
 	reported := nextFrame(t, frames, 2*time.Second)
 	assert.Contains(t, reported, addedSensor)
-	assert.NotContains(t, reported, "21.625")
+	assert.NotContains(t, reported, "21.63")
 
 	fake.stage.Store(stageRead)
 	require.NoError(t, deliver(context.Background(), event))
-	assert.Contains(t, nextFrame(t, frames, 2*time.Second), "21.625 degC")
+	assert.Contains(t, nextFrame(t, frames, 2*time.Second), "21.63 degC")
 }
 
 // A viewer who was disconnected when the change landed gets it on reconnect,
