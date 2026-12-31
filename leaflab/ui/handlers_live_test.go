@@ -18,6 +18,8 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"golang.org/x/net/html"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -93,6 +95,7 @@ func openStreamFrom(t *testing.T, parent context.Context, url, lastEventID strin
 	require.Equal(t, "text/event-stream", resp.Header.Get("Content-Type"))
 	frames := make(chan string, 16)
 	go func() {
+		defer close(frames)
 		defer resp.Body.Close()
 		r := bufio.NewReader(resp.Body)
 		var frame strings.Builder
@@ -120,6 +123,78 @@ func nextFrame(t *testing.T, frames <-chan string, within time.Duration) string 
 	case <-time.After(within):
 		t.Fatalf("no frame within %v", within)
 		return ""
+	}
+}
+
+// drainUntilStreamEnds returns the frames sent before the stream closed, and
+// fails if it is still open after within.
+func drainUntilStreamEnds(t *testing.T, frames <-chan string, within time.Duration) []string {
+	t.Helper()
+	timeout := time.After(within)
+	var got []string
+	for {
+		select {
+		case f, ok := <-frames:
+			if !ok {
+				return got
+			}
+			got = append(got, f)
+		case <-timeout:
+			t.Fatalf("stream still open after %v", within)
+			return got
+		}
+	}
+}
+
+// revocableBoardFake is a board the caller owns until revoked; after that every
+// read answers NotFound, as the API does for a board the caller does not own.
+type revocableBoardFake struct {
+	*chipPageFake
+	revoked atomic.Bool
+}
+
+func (f *revocableBoardFake) GetBoardDetail(ctx context.Context, in *leaflabapipb.GetBoardDetailRequest, opts ...grpc.CallOption) (*leaflabapipb.GetBoardDetailResponse, error) {
+	if f.revoked.Load() {
+		return nil, status.Error(codes.NotFound, "board not found")
+	}
+	return f.chipPageFake.GetBoardDetail(ctx, in, opts...)
+}
+
+// A board the caller does not own answers NotFound and no stream opens.
+func TestBoardEvents_NonOwnerGetsNotFoundAndNoStream(t *testing.T) {
+	fake := &revocableBoardFake{chipPageFake: newChipPageFake(true)}
+	fake.revoked.Store(true)
+	var attached atomic.Int32
+	hub := htmxsse.NewHub(func(context.Context) (htmxsse.Transport, error) {
+		attached.Add(1)
+		return idleTransport{}, nil
+	}, htmxsse.DefaultConfig())
+	srv := newLiveServer(t, fake, hub)
+
+	resp, err := http.Get(srv.URL + "/boards/7/events")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	assert.NotEqual(t, "text/event-stream", resp.Header.Get("Content-Type"))
+	assert.Zero(t, attached.Load())
+}
+
+// Once the caller loses the board, an open stream sends nothing more and closes.
+func TestBoardEvents_OwnershipRemovedEndsOpenStream(t *testing.T) {
+	fake := &revocableBoardFake{chipPageFake: newChipPageFake(true)}
+	transport := boardEventsFake{handler: make(chan rmq.MessageHandler, 1)}
+	hub := htmxsse.NewHub(func(context.Context) (htmxsse.Transport, error) { return transport, nil }, htmxsse.DefaultConfig())
+	srv := newLiveServer(t, fake, hub)
+
+	frames := openStream(t, srv.URL+"/boards/7/events")
+	assert.Contains(t, nextFrame(t, frames, 2*time.Second), "canopy-temp")
+	deliver := <-transport.handler
+
+	fake.revoked.Store(true)
+	_ = deliver(context.Background(), rmq.Message{RoutingKey: sensorchange.BoardEventTopic(7)})
+
+	for _, f := range drainUntilStreamEnds(t, frames, 2*time.Second) {
+		assert.NotContains(t, f, "canopy-temp")
 	}
 }
 
