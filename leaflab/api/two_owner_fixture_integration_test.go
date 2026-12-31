@@ -18,8 +18,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/reflection/grpc_reflection_v1"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
@@ -55,6 +58,7 @@ type twoOwnerFixture struct {
 	server *LeafLabAPIServer
 	tokens *apitoken.Store
 	client pb.LeafLabAPIClient
+	conn   *grpc.ClientConn
 	// effects counts publishes and presigns made by the handlers.
 	effects *credentialScopeEffects
 
@@ -68,17 +72,29 @@ type twoOwnerFixture struct {
 	// agentA is ownerA's agent credential.
 	agentA twoOwnerCaller
 
-	boardA, boardB, boardHanded       int64
-	sensorA, sensorB, sensorHanded    int64
-	regionA, regionB                  int64
+	boardA, boardB, boardHanded    int64
+	sensorA, sensorB, sensorHanded int64
+	regionA, regionB               int64
 }
 
 // twoOwnerCases maps an API method name to a case that exercises it. Each
 // name must be a key of apiAccessRules.
 var twoOwnerCases = map[string]func(*testing.T, *twoOwnerFixture){}
 
-// TestTwoOwner_API runs every registered case on its own fresh fixture.
+// TestTwoOwner_API runs every registered case on its own fresh fixture, and fails
+// when a declared API method has no case.
 func TestTwoOwner_API(t *testing.T) {
+	var uncovered []string
+	for name := range apiAccessRules {
+		if _, ok := twoOwnerCases[name]; !ok {
+			uncovered = append(uncovered, name)
+		}
+	}
+	sort.Strings(uncovered)
+	for _, name := range uncovered {
+		t.Errorf("API method %s has no two-owner case in twoOwnerCases", name)
+	}
+
 	names := make([]string, 0, len(twoOwnerCases))
 	for name := range twoOwnerCases {
 		names = append(names, name)
@@ -177,16 +193,76 @@ func newTwoOwnerFixture(t *testing.T) *twoOwnerFixture {
 		}
 		return handler(ctx, req)
 	}
-	grpcSrv := newGRPCServer(server, auth, nil, store, twoOwnerGrantClient, []string{twoOwnerUIClient})
+	grpcSrv := newGRPCServer(server, auth, twoOwnerStreamAuth, store, twoOwnerGrantClient, []string{twoOwnerUIClient})
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = grpcSrv.Serve(lis) }()
 	t.Cleanup(grpcSrv.Stop)
 
-	conn, err := grpc.NewClient("passthrough:///two-owner",
+	f.conn, err = grpc.NewClient("passthrough:///two-owner",
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
-	f.client = pb.NewLeafLabAPIClient(conn)
+	t.Cleanup(func() { _ = f.conn.Close() })
+	f.client = pb.NewLeafLabAPIClient(f.conn)
 	return f
+}
+
+// TestTwoOwner_ReflectionSchemaOnly: gRPC reflection answers with no sign-in and describes the schema only.
+func TestTwoOwner_ReflectionSchemaOnly(t *testing.T) {
+	f := newTwoOwnerFixture(t)
+	stream, err := grpc_reflection_v1.NewServerReflectionClient(f.conn).ServerReflectionInfo(f.ctx)
+	require.NoError(t, err)
+	defer func() { _ = stream.CloseSend() }()
+	send := func(req *grpc_reflection_v1.ServerReflectionRequest) *grpc_reflection_v1.ServerReflectionResponse {
+		t.Helper()
+		require.NoError(t, stream.Send(req))
+		resp, err := stream.Recv()
+		require.NoError(t, err)
+		return resp
+	}
+
+	list := send(&grpc_reflection_v1.ServerReflectionRequest{
+		MessageRequest: &grpc_reflection_v1.ServerReflectionRequest_ListServices{ListServices: "*"}})
+	var services []string
+	for _, s := range list.GetListServicesResponse().GetService() {
+		services = append(services, s.GetName())
+	}
+	sort.Strings(services)
+	require.Equal(t, []string{
+		"grpc.reflection.v1.ServerReflection",
+		"grpc.reflection.v1alpha.ServerReflection",
+		"leaflab.api.v1.LeafLabAPI",
+	}, services)
+
+	desc := send(&grpc_reflection_v1.ServerReflectionRequest{
+		MessageRequest: &grpc_reflection_v1.ServerReflectionRequest_FileContainingSymbol{
+			FileContainingSymbol: "leaflab.api.v1.LeafLabAPI"}})
+	require.NotEmpty(t, desc.GetFileDescriptorResponse().GetFileDescriptorProto(), "schema is served")
+
+	// Reflection is open; the data RPCs still need a sign-in.
+	_, err = f.client.ListBoards(f.ctx, &pb.ListBoardsRequest{})
+	require.Equal(t, codes.Unauthenticated, status.Code(err))
+}
+
+// twoOwnerStreamWrap carries the claims a stream auth stand-in put on the call.
+type twoOwnerStreamWrap struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s twoOwnerStreamWrap) Context() context.Context { return s.ctx }
+
+// twoOwnerStreamAuth is the stream analog of the unary stand-in: sub/azp headers become claims.
+func twoOwnerStreamAuth(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+	ctx := ss.Context()
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		if subs := md.Get(twoOwnerSubHeader); len(subs) > 0 {
+			azp := ""
+			if azps := md.Get(twoOwnerAZPHeader); len(azps) > 0 {
+				azp = azps[0]
+			}
+			ctx = grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Subject: subs[0], ClientID: azp})
+		}
+	}
+	return handler(srv, twoOwnerStreamWrap{ServerStream: ss, ctx: ctx})
 }

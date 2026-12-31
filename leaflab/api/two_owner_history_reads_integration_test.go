@@ -7,27 +7,20 @@ package main
 // limit. Expectations follow the access inventory (NFR fc47ddb6).
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
-	"github.com/whale-net/everything/libs/go/grpcauth"
 )
 
 func init() {
@@ -87,44 +80,6 @@ func twoOwnerHistorySeedChange(t *testing.T, f *twoOwnerFixture, boardID, sensor
 		boardID, fmt.Sprintf(`[{"sensor_id": %d, "sensor_type": "temperature", "name": %q}]`, sensorID, name),
 		submittedAt, submittedBy).Scan(&id))
 	return id
-}
-
-// twoOwnerHistoryStream carries the claims a stream auth stand-in put on the call.
-type twoOwnerHistoryStream struct {
-	grpc.ServerStream
-	ctx context.Context
-}
-
-func (s twoOwnerHistoryStream) Context() context.Context { return s.ctx }
-
-// twoOwnerHistoryStreamClient serves the fixture's API with a stream auth stand-in. The fixture
-// wires no stream interceptor, so streaming calls would reach a nil auth function.
-func twoOwnerHistoryStreamClient(t *testing.T, f *twoOwnerFixture) pb.LeafLabAPIClient {
-	t.Helper()
-	streamAuth := func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		ctx := ss.Context()
-		if md, ok := metadata.FromIncomingContext(ctx); ok {
-			if subs := md.Get(twoOwnerSubHeader); len(subs) > 0 {
-				azp := ""
-				if azps := md.Get(twoOwnerAZPHeader); len(azps) > 0 {
-					azp = azps[0]
-				}
-				ctx = grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Subject: subs[0], ClientID: azp})
-			}
-		}
-		return handler(srv, twoOwnerHistoryStream{ServerStream: ss, ctx: ctx})
-	}
-	grpcSrv := newGRPCServer(f.server, nil, streamAuth, f.tokens, twoOwnerGrantClient, []string{twoOwnerUIClient})
-	lis := bufconn.Listen(1 << 20)
-	go func() { _ = grpcSrv.Serve(lis) }()
-	t.Cleanup(grpcSrv.Stop)
-
-	conn, err := grpc.NewClient("passthrough:///two-owner-stream",
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
-	return pb.NewLeafLabAPIClient(conn)
 }
 
 // twoOwnerHistoryExportRows streams an export and returns the rows it reported.
@@ -325,7 +280,7 @@ func twoOwnerHistoryQueryReadings(t *testing.T, f *twoOwnerFixture) {
 
 // twoOwnerHistoryExportReadings: the export stream follows the same visibility as QueryReadings.
 func twoOwnerHistoryExportReadings(t *testing.T, f *twoOwnerFixture) {
-	exports := twoOwnerHistoryStreamClient(t, f)
+	exports := f.client
 	now := time.Now()
 	seedReading(t, f.pool, f.sensorA, now, true)
 	seedReading(t, f.pool, f.sensorHanded, now, true)
