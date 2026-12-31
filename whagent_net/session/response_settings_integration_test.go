@@ -6,6 +6,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -59,6 +61,37 @@ func rsDuplicateFieldSchema() *whagentpb.ResponseSchema {
 
 func rsSettings(schema *whagentpb.ResponseSchema, limit *int32) *whagentpb.ResponseSettings {
 	return &whagentpb.ResponseSettings{Schema: schema, AttemptLimit: limit}
+}
+
+// rsNestedSchema builds a single-child chain whose leaf sits at `depth`,
+// counting the root field as depth 1.
+func rsNestedSchema(depth int) *whagentpb.ResponseSchema {
+	field := &whagentpb.ResponseField{Name: "leaf", Type: whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_STRING}
+	for i := depth - 1; i > 0; i-- {
+		field = &whagentpb.ResponseField{
+			Name:   "next",
+			Type:   whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_OBJECT,
+			Fields: []*whagentpb.ResponseField{field},
+		}
+	}
+	field.Name = ""
+	return &whagentpb.ResponseSchema{Root: field}
+}
+
+// rsWideObjectSchema builds one object with `children` scalar fields, so the
+// total node count is children + 1 for the root.
+func rsWideObjectSchema(children int) *whagentpb.ResponseSchema {
+	fields := make([]*whagentpb.ResponseField, children)
+	for i := range fields {
+		fields[i] = &whagentpb.ResponseField{
+			Name: fmt.Sprintf("f%d", i),
+			Type: whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_STRING,
+		}
+	}
+	return &whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+		Type:   whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_OBJECT,
+		Fields: fields,
+	}}
 }
 
 // TestMigration030_ResponseSettings_UpDownUp proves migration 030 adds the
@@ -364,4 +397,100 @@ func TestResponseSettingsStore_InvalidRejectedBeforeMutation(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	assert.Equal(t, int32(6), *stored.AttemptLimit)
+}
+
+// TestResponseSettingsStore_BoundaryAndRuleRejection pins the inclusive bounds
+// (attempt limit 1/10, 16 levels, 256 nodes) and proves every rejected rule
+// reports its offending path before Upsert or Register mutates a row.
+func TestResponseSettingsStore_BoundaryAndRuleRejection(t *testing.T) {
+	ctx := context.Background()
+	store, db := newStore(t)
+
+	accepted := []struct {
+		name     string
+		settings *whagentpb.ResponseSettings
+	}{
+		{"limit_one", rsSettings(nil, rsInt32(1))},
+		{"limit_ten", rsSettings(nil, rsInt32(10))},
+		{"depth_sixteen", rsSettings(rsNestedSchema(16), nil)},
+		{"nodes_256", rsSettings(rsWideObjectSchema(255), nil)},
+	}
+	for _, tc := range accepted {
+		t.Run("accept_"+tc.name, func(t *testing.T) {
+			def := newTestAgentDefinition("rs-boundary-" + tc.name)
+			def.ResponseSettings = tc.settings
+			require.NoError(t, store.AgentDefinitions().Upsert(ctx, def))
+			got, err := store.ResponseSettingsForRevision(ctx, def.ID)
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			assert.True(t, proto.Equal(tc.settings, got))
+		})
+	}
+
+	rejected := []struct {
+		name     string
+		settings *whagentpb.ResponseSettings
+		path     string
+	}{
+		{"limit_negative", rsSettings(nil, rsInt32(-1)), "attemptLimit"},
+		{"depth_seventeen", rsSettings(rsNestedSchema(17), nil), "root" + strings.Repeat(".next", 15) + ".leaf"},
+		{"nodes_257", rsSettings(rsWideObjectSchema(256), nil), "root.f255"},
+		{"min_exceeds_max_length", rsSettings(&whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+			Type:      whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_STRING,
+			MinLength: rsInt32(5),
+			MaxLength: rsInt32(2),
+		}}, nil), "root.maxLength"},
+		{"min_exceeds_max_items", rsSettings(&whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+			Type:     whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_ARRAY,
+			MinItems: rsInt32(3),
+			MaxItems: rsInt32(2),
+			Items:    &whagentpb.ResponseField{Type: whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_STRING},
+		}}, nil), "root.maxItems"},
+		{"min_exceeds_max_value", rsSettings(&whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+			Type:     whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_INTEGER,
+			MinValue: strPtr("2"),
+			MaxValue: strPtr("1"),
+		}}, nil), "root.maxValue"},
+		{"inapplicable_array_min_length", rsSettings(&whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+			Type:      whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_ARRAY,
+			MinLength: rsInt32(1),
+			Items:     &whagentpb.ResponseField{Type: whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_STRING},
+		}}, nil), "root.minLength"},
+		{"inapplicable_string_items", rsSettings(&whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+			Type:  whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_STRING,
+			Items: &whagentpb.ResponseField{Type: whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_STRING},
+		}}, nil), "root.items"},
+		{"unsupported_type", rsSettings(&whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+			Type: whagentpb.ResponseFieldType(99),
+		}}, nil), "root.type"},
+		{"enum_outside_length", rsSettings(&whagentpb.ResponseSchema{Root: &whagentpb.ResponseField{
+			Type:       whagentpb.ResponseFieldType_RESPONSE_FIELD_TYPE_STRING,
+			EnumValues: []string{"ab"},
+			MinLength:  rsInt32(3),
+		}}, nil), "root.enumValues"},
+	}
+	for _, tc := range rejected {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			for _, surface := range []string{"upsert", "register"} {
+				agentID := "rs-reject-" + tc.name + "-" + surface
+				def := newTestAgentDefinition(agentID)
+				def.ResponseSettings = tc.settings
+				var err error
+				if surface == "upsert" {
+					err = store.AgentDefinitions().Upsert(ctx, def)
+				} else {
+					_, err = store.AgentDefinitions().Register(ctx, def)
+				}
+				require.Error(t, err)
+				var violation *responsecontract.Violation
+				require.True(t, errors.As(err, &violation), "error must carry the offending path and reason")
+				assert.Equal(t, tc.path, violation.Path)
+				assert.NotEmpty(t, violation.Reason)
+
+				var count int
+				require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM agent_definition WHERE agent_id = $1`, agentID).Scan(&count))
+				assert.Zero(t, count, "invalid %s must not insert a row", surface)
+			}
+		})
+	}
 }
