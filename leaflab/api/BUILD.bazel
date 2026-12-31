@@ -15,6 +15,7 @@ go_library(
     name = "api_lib",
     srcs = [
         "auth.go",
+        "browser_flash.go",
         "discovery.go",
         "enrolment_status.go",
         "export.go",

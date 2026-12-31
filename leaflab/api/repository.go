@@ -2373,3 +2373,25 @@ func (r *Repository) GetPendingFirmwareApproval(ctx context.Context, boardID int
 	}
 	return out, true, nil
 }
+
+// -- Browser flash ------------------------------------------------------------
+
+// errBrowserFlashStoreUnimplemented is returned by the browser flash store
+// methods that have no body yet.
+var errBrowserFlashStoreUnimplemented = errors.New("browser flash store not implemented")
+
+func (r *Repository) NewestBrowserFlashRelease(context.Context, string, string) (FirmwareReleaseRow, []FirmwareFlashPartRow, bool, error) {
+	return FirmwareReleaseRow{}, nil, false, errBrowserFlashStoreUnimplemented
+}
+
+func (r *Repository) BrowserFlashReleasePart(context.Context, int64, string) (FirmwareFlashPartRow, bool, error) {
+	return FirmwareFlashPartRow{}, false, errBrowserFlashStoreUnimplemented
+}
+
+func (r *Repository) BrowserFlashBoard(context.Context, string) (BrowserFlashBoardRow, bool, error) {
+	return BrowserFlashBoardRow{}, false, errBrowserFlashStoreUnimplemented
+}
+
+func (r *Repository) BrowserFlashCheckIn(context.Context, string, time.Time) (BrowserFlashCheckInRow, bool, error) {
+	return BrowserFlashCheckInRow{}, false, errBrowserFlashStoreUnimplemented
+}

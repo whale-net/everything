@@ -176,6 +176,7 @@ type LeafLabAPIServer struct {
 	publisher     configPublisher
 	devUploads    devUploadPresigner
 	releases      *firmwareReleaseDeps
+	browserFlash  browserFlashStore
 	logger        *slog.Logger
 	now           func() time.Time
 	exportSemOnce sync.Once
@@ -190,12 +191,16 @@ func (s *LeafLabAPIServer) WithDevUploads(p devUploadPresigner) *LeafLabAPIServe
 }
 
 func NewLeafLabAPIServer(repo repositoryStore, publisher configPublisher, logger *slog.Logger) *LeafLabAPIServer {
-	return &LeafLabAPIServer{
+	s := &LeafLabAPIServer{
 		repo:      repo,
 		publisher: publisher,
 		logger:    logger,
 		now:       time.Now,
 	}
+	if store, ok := repo.(browserFlashStore); ok {
+		s.browserFlash = store
+	}
+	return s
 }
 
 // -- M2 ownership/authorization helpers --------------------------------------

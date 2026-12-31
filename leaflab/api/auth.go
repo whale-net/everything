@@ -59,6 +59,10 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/GetSensorWiringHistory":  accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetBoardSensorTimeline":  accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetEnrolmentCodeStatus":  accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetBrowserFlashRelease":  accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetBrowserFlashPart":     accessRead,
+	"/leaflab.api.v1.LeafLabAPI/CheckBrowserFlashBoard":  accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetBrowserFlashCheckIn":  accessRead,
 	// Writes
 	"/leaflab.api.v1.LeafLabAPI/AddSensorChip":           accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/RewireChip":              accessWrite,
@@ -237,6 +241,11 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/GetSensorWiringHistory": true,
 	"/leaflab.api.v1.LeafLabAPI/GetBoardSensorTimeline": true,
 	"/leaflab.api.v1.LeafLabAPI/GetEnrolmentCodeStatus": true,
+	// Browser flash reads: signed-in users only, not API tokens.
+	"/leaflab.api.v1.LeafLabAPI/GetBrowserFlashRelease": true,
+	"/leaflab.api.v1.LeafLabAPI/GetBrowserFlashPart":    true,
+	"/leaflab.api.v1.LeafLabAPI/CheckBrowserFlashBoard": true,
+	"/leaflab.api.v1.LeafLabAPI/GetBrowserFlashCheckIn": true,
 }
 
 // selectiveUnaryInterceptor enforces closed-by-default authentication and
