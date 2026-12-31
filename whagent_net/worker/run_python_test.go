@@ -358,6 +358,11 @@ func TestExecuteInMonty_MountsContextRecordsReadOnly(t *testing.T) {
 func TestFormatMontyValueAndTruncateAndContentType(t *testing.T) {
 	assert.Equal(t, "plain", formatMontyValue("plain"))
 	assert.Equal(t, `{"k":1}`, formatMontyValue(map[string]any{"k": 1}))
+	assert.Equal(t, `{"a":1,"b":[true,"x"]}`, formatMontyValue(monty.NewDict(
+		[]any{"a", "b"},
+		[]any{int64(1), []any{true, "x"}},
+	)))
+	assert.Equal(t, `["x",2]`, formatMontyValue(monty.Tuple{"x", int64(2)}))
 
 	s, trunc := truncateToBytes("hello", 10)
 	assert.Equal(t, "hello", s)

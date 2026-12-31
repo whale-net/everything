@@ -615,15 +615,47 @@ func inputVirtualPath(ref session.ArtifactRef, seen map[string]struct{}) string 
 	return candidate
 }
 
+// formatMontyValue renders a snippet's return value for the model: strings
+// verbatim, everything else as JSON. Monty dicts become JSON objects and
+// tuples/sets become arrays, so a snippet can return ordinary structured data
+// instead of Go struct fields.
 func formatMontyValue(v any) string {
 	if s, ok := v.(string); ok {
 		return s
 	}
-	b, err := json.Marshal(v)
+	b, err := json.Marshal(montyJSONValue(v))
 	if err != nil {
 		return fmt.Sprint(v)
 	}
 	return string(b)
+}
+
+func montyJSONValue(v any) any {
+	switch t := v.(type) {
+	case *monty.Dict:
+		if t == nil {
+			return nil
+		}
+		out := make(map[string]any, len(t.Keys))
+		for i, k := range t.Keys {
+			out[fmt.Sprint(k)] = montyJSONValue(t.Values[i])
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = montyJSONValue(item)
+		}
+		return out
+	case monty.Tuple:
+		return montyJSONValue([]any(t))
+	case monty.Set:
+		return montyJSONValue([]any(t))
+	case monty.FrozenSet:
+		return montyJSONValue([]any(t))
+	default:
+		return v
+	}
 }
 
 func truncateToBytes(s string, maxBytes int) (string, bool) {
