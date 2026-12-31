@@ -152,3 +152,44 @@ func TestBoardOverview_LatestValueIsRounded(t *testing.T) {
 		})
 	}
 }
+
+const overviewWaitingText = "Waiting for a first reading."
+
+func ownedOverviewBody(t *testing.T, sensors ...*leaflabapipb.SensorDetail) string {
+	t.Helper()
+	page := view(TabOverview, boardDetailResp(7, "leaflab-aaaaaaaaaaaa", "", true, nil, sensors))
+	return renderPage(t, BoardDetail(layoutData(), page))
+}
+
+func TestBoardOverview_WaitingNoticeWhenNoSensorHasAReading(t *testing.T) {
+	body := ownedOverviewBody(t,
+		overviewSensor(1, "air-temp", leaflabapipb.SensorState_SENSOR_STATE_ACTIVE),
+		overviewSensor(2, "soil-temp", leaflabapipb.SensorState_SENSOR_STATE_ACTIVE))
+
+	assert.Contains(t, body, overviewWaitingText)
+	assert.Contains(t, body, overviewRow("air-temp"))
+}
+
+func TestBoardOverview_NoWaitingNoticeWhenAReadingIsVisible(t *testing.T) {
+	read := overviewSensor(1, "air-temp", leaflabapipb.SensorState_SENSOR_STATE_ACTIVE)
+	read.LatestReading = &leaflabapipb.LatestReading{Value: 20, Valid: true, RecordedAt: timestamppb.Now()}
+
+	body := ownedOverviewBody(t, read,
+		overviewSensor(2, "soil-temp", leaflabapipb.SensorState_SENSOR_STATE_ACTIVE))
+
+	assert.NotContains(t, body, overviewWaitingText)
+}
+
+func TestBoardOverview_NoSensorsSaysWaitingForFirstReading(t *testing.T) {
+	body := ownedOverviewBody(t)
+
+	assert.Contains(t, body, overviewWaitingText)
+	assert.Contains(t, body, "This board has no sensors yet.")
+}
+
+func TestBoardOverview_WaitingNoticeOnlyForTheOwner(t *testing.T) {
+	sensor := overviewSensor(1, "air-temp", leaflabapipb.SensorState_SENSOR_STATE_ACTIVE)
+	body := overviewBody(t, false, sensor)
+
+	assert.NotContains(t, body, overviewWaitingText)
+}

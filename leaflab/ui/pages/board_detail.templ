@@ -203,9 +203,18 @@ templ boardTabLink(boardID int64, tab BoardTab, label string, current BoardTab) 
 templ boardNoSensors() {
 	<div class="card bg-base-100 border border-base-300 shadow-sm">
 		<div class="card-body items-center text-center py-12">
+			<p class="font-medium">Waiting for a first reading.</p>
 			<p class="text-base-content/70">This board has no sensors yet.</p>
 			<p class="text-sm text-base-content/70">They appear once the board connects and reports them.</p>
 		</div>
+	</div>
+}
+
+// boardWaitingForReadingNotice shows the owner that no sensor has a reading yet,
+// so an empty overview is not mistaken for a fault. Non-owners never reach it.
+templ boardWaitingForReadingNotice() {
+	<div role="status" class="alert alert-info mb-4">
+		<span>Waiting for a first reading. Each sensor's latest value appears here once the board sends one.</span>
 	</div>
 }
 
@@ -222,6 +231,9 @@ templ boardOverviewTab(page BoardPageData) {
 	if len(page.Detail.GetSensors()) == 0 {
 		@boardNoSensors()
 	} else {
+		if page.Detail.GetOwnedByCaller() && !boardHasAnyReading(page.Detail.GetSensors()) {
+			@boardWaitingForReadingNotice()
+		}
 		{{ listed, hidden := page.overviewSensors() }}
 		<div class="card bg-base-100 border border-base-300 shadow-sm">
 			<div class="border-b border-base-300 px-4 py-3">
@@ -312,6 +324,16 @@ templ sensorStatusBadges(s *leaflabapipb.SensorDetail) {
 	if !sensorActive(s) {
 		@htmxui.Badge(sensorStateLabel(s.GetState()), sensorStateVariant(s.GetState()), htmxui.BadgeSizeSM, true, nil)
 	}
+}
+
+// boardHasAnyReading reports whether any sensor has a latest reading visible to the caller.
+func boardHasAnyReading(sensors []*leaflabapipb.SensorDetail) bool {
+	for _, s := range sensors {
+		if s.GetLatestReading() != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // overviewSensors is the sensors the overview lists and how many it hides.

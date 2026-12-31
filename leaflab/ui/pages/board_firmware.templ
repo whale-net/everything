@@ -41,7 +41,7 @@ templ boardFirmwareNotices(page BoardPageData) {
 // hardware, newest first.
 templ boardHistoryTab(page BoardPageData) {
 	if page.Firmware != nil && !page.Firmware.GetReported() {
-		<p class="text-base-content/70">This board has not yet reported its build. Releases can be approved after it connects and reports.</p>
+		<p class="text-base-content/70">This board has not yet reported its build. Its firmware status appears after the board next connects, and releases can be approved then.</p>
 	} else {
 		if page.Firmware != nil {
 			<div class="card bg-base-100 border border-base-300 shadow-sm mb-4">
