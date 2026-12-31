@@ -92,6 +92,11 @@ func NewConsumer(conn *rmq.Connection, serverID int64, handler CommandHandler) (
 	return c, nil
 }
 
+// undecodable marks a command body that no redelivery can make readable.
+func undecodable(err error) error {
+	return &rmq.PermanentError{Err: err}
+}
+
 // Start starts consuming commands
 func (c *Consumer) Start(ctx context.Context) error {
 	return c.consumer.Start(ctx)
@@ -105,7 +110,7 @@ func (c *Consumer) Close() error {
 func (c *Consumer) handleStartSession(ctx context.Context, msg rmq.Message) error {
 	var cmd StartSessionCommand
 	if err := json.Unmarshal(msg.Body, &cmd); err != nil {
-		return fmt.Errorf("failed to unmarshal start session command: %w", err)
+		return undecodable(fmt.Errorf("failed to unmarshal start session command: %w", err))
 	}
 	slog.Info("received command", "command", "start_session", "session_id", cmd.SessionID, "sgc_id", cmd.SGCID, "routing_key", msg.RoutingKey)
 
@@ -129,7 +134,7 @@ func (c *Consumer) handleStartSession(ctx context.Context, msg rmq.Message) erro
 func (c *Consumer) handleStopSession(ctx context.Context, msg rmq.Message) error {
 	var cmd StopSessionCommand
 	if err := json.Unmarshal(msg.Body, &cmd); err != nil {
-		return fmt.Errorf("failed to unmarshal stop session command: %w", err)
+		return undecodable(fmt.Errorf("failed to unmarshal stop session command: %w", err))
 	}
 	slog.Info("received command", "command", "stop_session", "session_id", cmd.SessionID, "force", cmd.Force, "routing_key", msg.RoutingKey)
 
@@ -154,7 +159,7 @@ func (c *Consumer) handleStopSession(ctx context.Context, msg rmq.Message) error
 func (c *Consumer) handleKillSession(ctx context.Context, msg rmq.Message) error {
 	var cmd KillSessionCommand
 	if err := json.Unmarshal(msg.Body, &cmd); err != nil {
-		return fmt.Errorf("failed to unmarshal kill session command: %w", err)
+		return undecodable(fmt.Errorf("failed to unmarshal kill session command: %w", err))
 	}
 	slog.Info("received command", "command", "kill_session", "session_id", cmd.SessionID, "routing_key", msg.RoutingKey)
 	if err := c.handler.HandleKillSession(ctx, &cmd); err != nil {
@@ -167,7 +172,7 @@ func (c *Consumer) handleKillSession(ctx context.Context, msg rmq.Message) error
 func (c *Consumer) handleSendInput(ctx context.Context, msg rmq.Message) error {
 	var cmd SendInputCommand
 	if err := json.Unmarshal(msg.Body, &cmd); err != nil {
-		return fmt.Errorf("failed to unmarshal send input command: %w", err)
+		return undecodable(fmt.Errorf("failed to unmarshal send input command: %w", err))
 	}
 	slog.Debug("received command", "command", "send_input", "session_id", cmd.SessionID, "input_length", len(cmd.Input), "routing_key", msg.RoutingKey)
 	if err := c.handler.HandleSendInput(ctx, &cmd); err != nil {
@@ -180,7 +185,7 @@ func (c *Consumer) handleSendInput(ctx context.Context, msg rmq.Message) error {
 func (c *Consumer) handleDownloadAddon(ctx context.Context, msg rmq.Message) error {
 	var cmd DownloadAddonCommand
 	if err := json.Unmarshal(msg.Body, &cmd); err != nil {
-		return fmt.Errorf("failed to unmarshal download addon command: %w", err)
+		return undecodable(fmt.Errorf("failed to unmarshal download addon command: %w", err))
 	}
 	slog.Info("received command", "command", "download_addon", "installation_id", cmd.InstallationID, "sgc_id", cmd.SGCID, "addon_id", cmd.AddonID, "workshop_id", cmd.WorkshopID, "routing_key", msg.RoutingKey)
 	if err := c.handler.HandleDownloadAddon(ctx, &cmd); err != nil {
@@ -193,7 +198,7 @@ func (c *Consumer) handleDownloadAddon(ctx context.Context, msg rmq.Message) err
 func (c *Consumer) handleRemoveAddon(ctx context.Context, msg rmq.Message) error {
 	var cmd RemoveAddonCommand
 	if err := json.Unmarshal(msg.Body, &cmd); err != nil {
-		return fmt.Errorf("failed to unmarshal remove addon command: %w", err)
+		return undecodable(fmt.Errorf("failed to unmarshal remove addon command: %w", err))
 	}
 	slog.Info("received command", "command", "remove_addon", "installation_id", cmd.InstallationID, "sgc_id", cmd.SGCID, "addon_id", cmd.AddonID, "routing_key", msg.RoutingKey)
 	asyncCtx := context.WithoutCancel(ctx)
@@ -216,7 +221,7 @@ func (c *Consumer) handleRemoveAddon(ctx context.Context, msg rmq.Message) error
 func (c *Consumer) handleVerifyCacheEntry(ctx context.Context, msg rmq.Message) error {
 	var cmd VerifyCacheEntryCommand
 	if err := json.Unmarshal(msg.Body, &cmd); err != nil {
-		return fmt.Errorf("failed to unmarshal verify cache entry command: %w", err)
+		return undecodable(fmt.Errorf("failed to unmarshal verify cache entry command: %w", err))
 	}
 	slog.Info("received command", "command", "verify_cache_entry", "cache_entry_id", cmd.CacheEntryID, "workshop_id", cmd.WorkshopID, "routing_key", msg.RoutingKey)
 
@@ -236,7 +241,7 @@ const backupCommandMaxAge = time.Hour
 func (c *Consumer) handleBackup(ctx context.Context, msg rmq.Message) error {
 	var cmd BackupCommand
 	if err := json.Unmarshal(msg.Body, &cmd); err != nil {
-		return fmt.Errorf("failed to unmarshal backup command: %w", err)
+		return undecodable(fmt.Errorf("failed to unmarshal backup command: %w", err))
 	}
 	slog.Info("received command", "command", "backup", "backup_id", cmd.BackupID, "sgc_id", cmd.SGCID, "routing_key", msg.RoutingKey)
 

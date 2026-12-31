@@ -138,13 +138,7 @@ func (c *Consumer) handleFailure(ctx context.Context, delivery amqp.Delivery, er
 			delivery.Nack(false, false)
 			return
 		}
-		// Keep the message: wait here, then hand it back to the broker.
-		log.WarnContext(ctx, "could not schedule delayed retry, requeuing", "retry_error", scheduleErr, "delay", policy.MaxDelay)
-		select {
-		case <-ctx.Done():
-		case <-time.After(policy.MaxDelay):
-		}
-		delivery.Nack(false, true)
+		c.retryAtTail(ctx, delivery, queue, policy, msg, attempts, log.With("retry_error", scheduleErr))
 		return
 	}
 
@@ -152,6 +146,39 @@ func (c *Consumer) handleFailure(ctx context.Context, delivery amqp.Delivery, er
 		log.WarnContext(ctx, "message handling failed, retrying with delay", "attempts", attempts, "delay", delay)
 	}
 	delivery.Ack(false)
+}
+
+// retryAtTail is the fallback when no delay queue can be used (for example the
+// broker user may not declare one): after a short pause the message goes to the
+// back of its own queue, so the messages behind it are still handled.
+func (c *Consumer) retryAtTail(ctx context.Context, delivery amqp.Delivery, queue string, policy RetryPolicy, msg amqp.Publishing, attempts int64, log *slog.Logger) {
+	warn := attempts == 1 || attempts%retryWarnEvery == 0
+	if warn {
+		log.WarnContext(ctx, "could not schedule delayed retry, moving message to the back of the queue", "attempts", attempts)
+	}
+	// Spaces out attempts when nothing else is queued.
+	pause(ctx, policy.MinDelay)
+
+	republish := c.republish
+	if republish == nil {
+		republish = c.publishToQueue
+	}
+	if err := republish(context.WithoutCancel(ctx), queue, msg); err != nil {
+		// Keep the message: wait here, then hand it back to the broker.
+		log.WarnContext(ctx, "could not republish message, requeuing", "republish_error", err, "delay", policy.MaxDelay)
+		pause(ctx, policy.MaxDelay)
+		delivery.Nack(false, true)
+		return
+	}
+	delivery.Ack(false)
+}
+
+// pause sleeps for d or until ctx is cancelled.
+func pause(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
 }
 
 // holdAndRequeue waits out the backoff and returns the delivery to the head of
@@ -163,10 +190,7 @@ func (c *Consumer) holdAndRequeue(ctx context.Context, delivery amqp.Delivery, p
 	if c.held == 1 || c.held%retryWarnEvery == 0 {
 		log.WarnContext(ctx, "message handling failed, holding the queue for retry", "attempts", c.held, "delay", delay)
 	}
-	select {
-	case <-ctx.Done():
-	case <-time.After(delay):
-	}
+	pause(ctx, delay)
 	delivery.Nack(false, true)
 }
 
@@ -190,15 +214,18 @@ func retryPublishing(d amqp.Delivery, attempts, permanentAttempts, expiresAt int
 		headers[HeaderExpiresAt] = expiresAt
 	}
 	return amqp.Publishing{
-		Headers:       headers,
-		ContentType:   d.ContentType,
-		DeliveryMode:  amqp.Persistent,
-		CorrelationId: d.CorrelationId,
-		ReplyTo:       d.ReplyTo,
-		MessageId:     d.MessageId,
-		Timestamp:     d.Timestamp,
-		Type:          d.Type,
-		Body:          d.Body,
+		Headers:         headers,
+		ContentType:     d.ContentType,
+		ContentEncoding: d.ContentEncoding,
+		Priority:        d.Priority,
+		AppId:           d.AppId,
+		DeliveryMode:    amqp.Persistent,
+		CorrelationId:   d.CorrelationId,
+		ReplyTo:         d.ReplyTo,
+		MessageId:       d.MessageId,
+		Timestamp:       d.Timestamp,
+		Type:            d.Type,
+		Body:            d.Body,
 	}
 }
 
@@ -243,7 +270,25 @@ func retryQueue(queue string, durable bool, delay time.Duration) (string, amqp.T
 }
 
 // publishRetry is the broker-backed retryScheduler.
-func (c *Consumer) publishRetry(ctx context.Context, queue string, delay time.Duration, msg amqp.Publishing) (err error) {
+func (c *Consumer) publishRetry(ctx context.Context, queue string, delay time.Duration, msg amqp.Publishing) error {
+	name, args := retryQueue(queue, c.durable, delay)
+	return c.publishConfirmed(ctx, name, msg, func(ch *amqp.Channel) error {
+		// Declared on every publish: idempotent, and restores a deleted queue.
+		if _, err := ch.QueueDeclare(name, c.durable, false, false, false, args); err != nil {
+			return fmt.Errorf("failed to declare retry queue %s: %w", name, err)
+		}
+		return nil
+	})
+}
+
+// publishToQueue appends msg to an existing queue.
+func (c *Consumer) publishToQueue(ctx context.Context, queue string, msg amqp.Publishing) error {
+	return c.publishConfirmed(ctx, queue, msg, nil)
+}
+
+// publishConfirmed publishes msg to the named queue on the retry channel and
+// waits for the broker's confirm. prepare, if set, runs on that channel first.
+func (c *Consumer) publishConfirmed(ctx context.Context, name string, msg amqp.Publishing, prepare func(*amqp.Channel) error) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, retryPublishTimeout)
 	defer cancel()
 
@@ -268,22 +313,22 @@ func (c *Consumer) publishRetry(ctx context.Context, queue string, delay time.Du
 		}
 	}()
 
-	// Declared on every publish: idempotent, and restores a deleted queue.
-	name, args := retryQueue(queue, c.durable, delay)
-	if _, err := c.retryChannel.QueueDeclare(name, c.durable, false, false, false, args); err != nil {
-		return fmt.Errorf("failed to declare retry queue %s: %w", name, err)
+	if prepare != nil {
+		if err := prepare(c.retryChannel); err != nil {
+			return err
+		}
 	}
 
 	confirm, err := c.retryChannel.PublishWithDeferredConfirmWithContext(ctx, "", name, false, false, msg)
 	if err != nil {
-		return fmt.Errorf("failed to publish to retry queue %s: %w", name, err)
+		return fmt.Errorf("failed to publish to queue %s: %w", name, err)
 	}
 	acked, err := confirm.WaitContext(ctx)
 	if err != nil {
-		return fmt.Errorf("no confirm from retry queue %s: %w", name, err)
+		return fmt.Errorf("no confirm from queue %s: %w", name, err)
 	}
 	if !acked {
-		return errors.New("broker refused publish to retry queue " + name)
+		return errors.New("broker refused publish to queue " + name)
 	}
 	return nil
 }

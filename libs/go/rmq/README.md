@@ -216,7 +216,7 @@ Consequences for handlers without `PreserveOrder`:
 - A retried message reaches the handler with its original routing key. A dead-lettered copy that was retried carries that key in the `x-rmq-routing-key` header. The consumer also sets `x-rmq-attempts`, `x-rmq-permanent-attempts` and, for messages published with an expiry, `x-rmq-expires-at`.
 - A message published with an expiry is discarded (with a WARNING) rather than retried past that deadline.
 - With a `ReplyTo`, a reply is sent for every attempt.
-- The broker user needs configure and write permission on `rmq-retry.*` queues. If a retry cannot be scheduled, a transient failure is requeued after `MaxDelay` (blocking the consumer for that long) and a permanent one is dead-lettered.
+- The broker user needs configure and write permission on `rmq-retry.*` queues. If a retry cannot be scheduled, a permanent failure is dead-lettered, and a transient one is republished to the back of the consumer's own queue after `MinDelay` (messages behind it wait at most that long per failing message). Only if that republish also fails is it requeued after `MaxDelay`, blocking the consumer.
 - Delay queues of a durable consumer are durable and stay declared; those of a non-durable consumer expire 5 minutes after they fall idle.
 
 Consumers of this library (`bazel query 'rdeps(//..., //libs/go/rmq)'`; update this table when adding one):
@@ -225,7 +225,7 @@ Consumers of this library (`bazel query 'rdeps(//..., //libs/go/rmq)'`; update t
 |------------------|----------------|----------|-----|
 | `leaflab/processor` | undecodable, constraint violation and ack for an unrecorded config version are permanent (5 attempts); the rest transient | delayed | yes |
 | `manmanv2/processor` | local `PermanentError` is Acked by its wrapper; the rest transient | `PreserveOrder` | yes |
-| `manmanv2/host` commands (`host-<id>-commands`) | `*PermanentError` or transient | delayed | yes |
+| `manmanv2/host` commands (`host-<id>-commands`) | undecodable and other `*PermanentError`s are permanent; the rest transient | delayed | yes |
 | `manmanv2/api` workshop installation status | undecodable is permanent; the rest transient | `PreserveOrder` | no |
 | `manmanv2/api` session restart | only a failed claim is returned (transient) | delayed | no |
 | `manmanv2/api` workshop cache status | only repository errors are returned (transient) | delayed | no |

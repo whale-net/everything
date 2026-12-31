@@ -453,3 +453,24 @@ func TestHandleStopSession_UnmarshalError_StillFailsSynchronously(t *testing.T) 
 		t.Fatal("HandleStopSession was invoked despite an unmarshal error")
 	}
 }
+
+// A body that cannot be decoded can never succeed, so it must not be retried forever.
+func TestCommandHandlers_UndecodableBodyIsPermanent(t *testing.T) {
+	c := &Consumer{handler: newRecordingCommandHandler(), serverID: 7}
+	handlers := map[string]rmq.MessageHandler{
+		"session.start":         c.handleStartSession,
+		"session.stop":          c.handleStopSession,
+		"session.kill":          c.handleKillSession,
+		"session.send_input":    c.handleSendInput,
+		"workshop.download":     c.handleDownloadAddon,
+		"workshop.remove":       c.handleRemoveAddon,
+		"workshop.cache_verify": c.handleVerifyCacheEntry,
+		"backup":                c.handleBackup,
+	}
+	for name, handle := range handlers {
+		err := handle(context.Background(), rmq.Message{Body: []byte("not valid json")})
+		if !rmq.IsPermanentError(err) {
+			t.Errorf("%s: error = %v, want a permanent error", name, err)
+		}
+	}
+}
