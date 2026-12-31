@@ -291,17 +291,15 @@ whose period each falls in.
 
 M3's region lifecycle RPCs (`CreateRegion`, `RenameRegion`, `ReparentRegion`)
 add a second per-owner write chokepoint, `authorizeRegionWrite`
-(`leaflab/api/server.go`), and it DOES consult the admin role: NFR2 lets an
-admin perform region/placement edits on an owner's behalf out-of-band (the
-product brief's admin-bypass pattern), so a region write succeeds for the
-region's current `owner_leaflab_user_id` or an open-'admin'-grant holder.
-This is M3 NFR2's rule, deliberately unlike `authorizeBoardWrite`'s
-M2-FR5 no-exception rule. `CreateRegion` needs no fence beyond
+(`leaflab/api/server.go`). A region write succeeds only for the region's
+current `owner_leaflab_user_id`; it does not consult the admin role, the same
+as `authorizeBoardWrite`'s M2-FR5 no-exception rule. A region the caller does
+not own is answered `NotFound`, identical to an unknown id. `CreateRegion` needs no fence beyond
 authentication: the creating user becomes the region's owner at creation,
 and nesting a new region under another user's region creates a region you
 own — it edits no one else's (the parent-existence check is a read, and
 reads stay unscoped by ownership). Regions whose owner column is NULL
-(pre-M3 rows) have no owner to match, so only the admin bypass passes.
+(pre-M3 rows) have no owner to match, so no caller passes.
 Re-parenting never changes ownership, and the cycle check (parent = self
 or a descendant → `codes.FailedPrecondition`) runs after authorization, via
 a single recursive-CTE ancestor walk (`Repository.ReparentCreatesCycle`).

@@ -7,7 +7,7 @@
 // creation, the SCD2 close-and-open plus mirror-column sync inside one
 // transaction, the recursive-CTE cycle walk, that a rename is a pure
 // current-value write (no history churn, no reading reattribution), and the
-// owner-plus-admin-bypass write fence enforced against real SQL.
+// owner-only write fence enforced against real SQL.
 //
 // Same harness as repository_integration_test.go: schema setup runs the real
 // migrations via newLeafLabTestPool (testdb_integration_test.go), so these

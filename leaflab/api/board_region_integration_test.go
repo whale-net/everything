@@ -6,8 +6,8 @@
 // per AGENTS.md section SCD2) with the board.region_id mirror kept in sync;
 // sensor placement (sensor.region_id / sensor_region_history) and reading
 // attribution (sensor_reading.region_id) are provably untouched; a non-owner
-// is rejected with no write at all; NFR2's admin bypass lets an admin write
-// on an owner's behalf; and the response carries the board's sensors with
+// is rejected with no write at all; an admin gets no exception; and the
+// response carries the board's sensors with
 // their current regions -- the read-only FR11 nudge snapshot.
 //
 // These tests drive the real server handler (LeafLabAPIServer.SetBoardRegion)

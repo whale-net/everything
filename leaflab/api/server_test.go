@@ -1959,8 +1959,8 @@ func TestRenameSensor_NoPublish(t *testing.T) {
 // seedFakeRegion inserts a region into the fake's in-memory region table --
 // the region-lifecycle analog of seeding repo.boardIdentity directly in the
 // M2 tests. parentID/ownerUserID may be 0: 0 parent = top-level, 0 owner =
-// a pre-M3 legacy row with a NULL owner (only the admin bypass may write
-// such a region, per authorizeRegionWrite's NFR2 rule).
+// a pre-M3 legacy row with a NULL owner, which no caller owns, so
+// authorizeRegionWrite answers every write to it as NotFound.
 func seedFakeRegion(repo *fakeRepository, id int64, name string, parentID, ownerUserID int64) int64 {
 	region := RegionIdentity{Name: name}
 	if parentID != 0 {

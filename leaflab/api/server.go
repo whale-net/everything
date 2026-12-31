@@ -1654,11 +1654,10 @@ func (s *LeafLabAPIServer) CreateRegion(ctx context.Context, req *pb.CreateRegio
 // RenameRegion renames a region (FR2): forward-looking only, since names are
 // current-value with no history table (repository.RenameRegion's doc
 // comment) -- past readings' attribution and display are unaffected.
-// Existence is checked first (codes.NotFound), then authorizeRegionWrite
-// (owner, or admin acting on the owner's behalf -- NFR2), then validation;
-// same ordering as RenameBoard, so an unknown region_id is distinguishable
-// from an unowned one and a denied caller's request reaches no write. Pure
-// Postgres write, no device round trip (LB2/NFR1).
+// Existence is checked first, then authorizeRegionWrite (owner only; a
+// region the caller does not own is NotFound, same as an unknown id), then
+// validation, so a denied caller's request reaches no write. Pure Postgres
+// write, no device round trip (LB2/NFR1).
 func (s *LeafLabAPIServer) RenameRegion(ctx context.Context, req *pb.RenameRegionRequest) (*pb.RenameRegionResponse, error) {
 	region, err := s.repo.GetRegionIdentity(ctx, req.RegionId)
 	if err != nil {
@@ -1690,8 +1689,9 @@ func (s *LeafLabAPIServer) RenameRegion(ctx context.Context, req *pb.RenameRegio
 // transaction (repository.ReparentRegion's doc comment); the region's whole
 // subtree moves with it by construction, and no descendant row is touched.
 //
-// Ordering: existence (NotFound) -> authorization (owner or admin, NFR2) ->
-// parent existence (NotFound) -> cycle rejection (FR5, FailedPrecondition)
+// Ordering: existence (NotFound) -> authorization (owner only; a region the
+// caller does not own is NotFound) -> new parent visible to the caller
+// (NotFound) -> cycle rejection (FR5, FailedPrecondition)
 // -> write. Re-parenting a region under its own current parent (or
 // re-parenting a top-level region to top-level) is refused like
 // ReassignBoardOwner's reassign-to-current-owner: it would churn the history

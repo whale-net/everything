@@ -127,7 +127,7 @@ accepted only on the reads `ListBoards`, `ListBoardsWithState`,
 owner's boards (`PermissionDenied` for another's). Every other RPC, and every streaming RPC, refuses it with `PermissionDenied` before
 the token is checked. A token never does more than its owner: board and sensor
 calls need the owner to own the board (no admin bypass), location calls need
-the owner to own the location or be an admin. `apitoken.CredentialDenied`
+the owner to own the location. `apitoken.CredentialDenied`
 (reassign or clear a board's owner; import, withdraw or approve firmware) is
 refused for every token, whatever its owner's roles. The changing calls also
 require a
