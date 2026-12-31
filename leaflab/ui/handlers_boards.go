@@ -274,6 +274,10 @@ func (app *App) handleRenameBoard(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := app.api.GetBoardDetail(r.Context(), boardID)
 	if err != nil {
+		if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound {
+			http.NotFound(w, r)
+			return
+		}
 		app.log().Warn("GetBoardDetail failed after rename attempt", "board_id", boardID, "err", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return

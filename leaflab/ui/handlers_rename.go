@@ -138,6 +138,10 @@ func (app *App) renderSensorRow(w http.ResponseWriter, r *http.Request, boardID,
 
 	resp, err := app.api.GetBoardDetail(r.Context(), boardID)
 	if err != nil {
+		if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound {
+			http.NotFound(w, r)
+			return
+		}
 		app.log().Warn("GetBoardDetail failed while rendering sensor row", "board_id", boardID, "sensor_id", sensorID, "err", err)
 		http.Error(w, "Failed to reload sensor", http.StatusInternalServerError)
 		return
