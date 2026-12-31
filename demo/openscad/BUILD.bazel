@@ -1,0 +1,14 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//tools/openscad:openscad.bzl", "scad_object")
+
+scad_object(
+    name = "bracket",
+    srcs = ["main.scad"],
+    out = "bracket.stl",
+    deps = ["//demo/openscad/scad:bracket"],
+)
+
+build_test(
+    name = "bracket_build_test",
+    targets = [":bracket"],
+)
