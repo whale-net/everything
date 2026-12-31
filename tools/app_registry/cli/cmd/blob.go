@@ -87,6 +87,15 @@ func uploadBlob(ctx context.Context, b blobBroker, put func(url string, data []b
 	return blobResult{SHA256: hexSum, Size: size, StorageKey: "blobs/sha256/" + hexSum, AlreadyStored: req.Exists}, nil
 }
 
+// firmwareFlashPartMediaKind is the blob media kind of one flash-set part.
+const firmwareFlashPartMediaKind = "firmware-flash-part"
+
+// uploadFlashPartBlob uploads one flash-set part to CAS, reusing the signed
+// image's broker flow; its StorageKey becomes the part's storage_key.
+func uploadFlashPartBlob(ctx context.Context, b blobBroker, put func(url string, data []byte) error, data []byte) (blobResult, error) {
+	return uploadBlob(ctx, b, put, data, firmwareFlashPartMediaKind)
+}
+
 func putPresigned(cmd *cobra.Command, url string, data []byte) error {
 	r, err := http.NewRequestWithContext(cmd.Context(), http.MethodPut, url, bytes.NewReader(data))
 	if err != nil {

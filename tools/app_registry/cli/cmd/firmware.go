@@ -13,9 +13,31 @@ func newFirmwareCmd() *cobra.Command {
 	return c
 }
 
+// flashSetManifest is flash_set.json inside a --flash-set directory: the chip
+// and flash size the set was built for, and its parts with their offsets.
+type flashSetManifest struct {
+	Chip      string         `json:"chip"`
+	FlashSize string         `json:"flash_size"`
+	Parts     []flashSetPart `json:"parts"`
+}
+
+// flashSetPart is one part entry of flash_set.json.
+type flashSetPart struct {
+	Name   string `json:"name"`
+	Offset int64  `json:"offset"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+// recordFirmwareFlashSet uploads every part in dir to CAS, then records the
+// image with its complete flash set.
+func recordFirmwareFlashSet(cmd *cobra.Command, rc *registryClient, req *pb.RecordFirmwareArtifactRequest, dir string) error {
+	return fmt.Errorf("recording a --flash-set directory is not implemented")
+}
+
 func newFirmwareRecordCmd() *cobra.Command {
 	req := &pb.RecordFirmwareArtifactRequest{}
-	var marker string
+	var marker, flashSetDir string
 	c := &cobra.Command{
 		Use:   "record",
 		Short: "Record a caller-signed firmware image and its provenance (firmware-publisher role)",
@@ -25,6 +47,9 @@ func newFirmwareRecordCmd() *cobra.Command {
 				req.TrustAnchorMarker = &marker
 			}
 			return withClient(cmd, func(rc *registryClient) error {
+				if flashSetDir != "" {
+					return recordFirmwareFlashSet(cmd, rc, req, flashSetDir)
+				}
 				resp, err := rc.Artifact.RecordFirmwareArtifact(cmd.Context(), req)
 				if err != nil {
 					return err
@@ -47,6 +72,7 @@ func newFirmwareRecordCmd() *cobra.Command {
 	f.StringVar(&req.StorageBucket, "storage-bucket", "", "Bucket holding the CAS object")
 	f.StringVar(&req.StorageKey, "storage-key", "", "CAS object key")
 	f.StringVar(&req.WorkflowRunId, "workflow-run-id", "", "CI workflow run id linking the record to its release run")
+	f.StringVar(&flashSetDir, "flash-set", "", "Directory holding flash_set.json and its parts")
 	return c
 }
 

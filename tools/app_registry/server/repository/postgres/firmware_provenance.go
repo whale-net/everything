@@ -11,13 +11,13 @@ import (
 
 const firmwareCols = `artifact_id, app_id, build_number, git_commit, signature_digest, key_slot_id,
 	channel, hardware_target, image_size, trust_anchor_marker, image_sha256,
-	storage_bucket, storage_key, created_at`
+	storage_bucket, storage_key, chip, flash_size, created_at`
 
 func scanFirmware(row pgx.Row) (*repository.FirmwareProvenance, error) {
 	var p repository.FirmwareProvenance
 	err := row.Scan(&p.ArtifactID, &p.AppID, &p.BuildNumber, &p.GitCommit, &p.SignatureDigest,
 		&p.KeySlotID, &p.Channel, &p.HardwareTarget, &p.ImageSize, &p.TrustAnchorMarker,
-		&p.ImageSHA256, &p.StorageBucket, &p.StorageKey, &p.CreatedAt)
+		&p.ImageSHA256, &p.StorageBucket, &p.StorageKey, &p.Chip, &p.FlashSize, &p.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, repository.ErrNotFound
 	}
@@ -31,11 +31,11 @@ func (r *artifactRepo) InsertFirmwareProvenance(ctx context.Context, p repositor
 	_, err := r.ex.Exec(ctx, `
 		INSERT INTO firmware_provenance (artifact_id, app_id, build_number, git_commit,
 			signature_digest, key_slot_id, channel, hardware_target, image_size,
-			trust_anchor_marker, image_sha256, storage_bucket, storage_key)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+			trust_anchor_marker, image_sha256, storage_bucket, storage_key, chip, flash_size)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 		p.ArtifactID, p.AppID, p.BuildNumber, p.GitCommit, p.SignatureDigest, p.KeySlotID,
 		p.Channel, p.HardwareTarget, p.ImageSize, p.TrustAnchorMarker, p.ImageSHA256,
-		p.StorageBucket, p.StorageKey)
+		p.StorageBucket, p.StorageKey, p.Chip, p.FlashSize)
 	if err != nil {
 		if de, ok := translatePgError(err, "firmware provenance"); ok {
 			return de

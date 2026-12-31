@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "archive.go",
         "blob.go",
+        "firmware_flash_part.go",
         "firmware_provenance.go",
         "models.go",
         "promotability.go",

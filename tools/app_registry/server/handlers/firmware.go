@@ -57,6 +57,48 @@ func validateFirmwareRequest(req *pb.RecordFirmwareArtifactRequest) error {
 	return nil
 }
 
+// hasFlashSet reports whether req carries any flash-set field.
+func hasFlashSet(req *pb.RecordFirmwareArtifactRequest) bool {
+	return len(req.FlashParts) > 0 || req.Chip != "" || req.FlashSize != ""
+}
+
+// validateFirmwareFlashSet checks chip, flash_size and the flash part set: the
+// set is all-or-nothing and must name every part of
+// repository.FirmwareFlashPartNames exactly once.
+func validateFirmwareFlashSet(req *pb.RecordFirmwareArtifactRequest) error {
+	return status.Error(codes.Unimplemented, "recording a firmware flash set is not implemented")
+}
+
+// recordFirmwareFlashParts stores the flash-set parts of a new record.
+func recordFirmwareFlashParts(ctx context.Context, r repository.Registry, artifactID string, parts []*pb.FirmwareFlashPart) error {
+	return status.Error(codes.Unimplemented, "recording a firmware flash set is not implemented")
+}
+
+// flashPartsEqual reports whether stored and requested parts are identical.
+func flashPartsEqual(stored []repository.FirmwareFlashPart, requested []*pb.FirmwareFlashPart) bool {
+	return false
+}
+
+// firmwareFlashPartsToPB converts stored flash-set parts for the wire.
+func firmwareFlashPartsToPB(parts []repository.FirmwareFlashPart) []*pb.FirmwareFlashPart {
+	out := make([]*pb.FirmwareFlashPart, 0, len(parts))
+	for _, p := range parts {
+		out = append(out, &pb.FirmwareFlashPart{
+			Name:       p.Name,
+			Offset:     p.Offset,
+			Size:       p.Size,
+			Sha256:     p.SHA256,
+			StorageKey: p.StorageKey,
+		})
+	}
+	return out
+}
+
+// flashPartsForRecord returns the stored parts of a provenanced record.
+func (s *ArtifactServer) flashPartsForRecord(ctx context.Context, artifactID string) ([]repository.FirmwareFlashPart, error) {
+	return s.repo.Artifacts().ListFirmwareFlashParts(ctx, artifactID)
+}
+
 // reconcileFirmwareBucket pins the recorded bucket to the registry's configured
 // RELEASE_TOOLS_S3_BUCKET: an empty request bucket is derived, a differing one
 // is rejected. With no bucket configured the request value is used as given.
@@ -89,6 +131,11 @@ func (s *ArtifactServer) RecordFirmwareArtifact(ctx context.Context, req *pb.Rec
 	if err := validateFirmwareRequest(req); err != nil {
 		return nil, err
 	}
+	if hasFlashSet(req) {
+		if err := validateFirmwareFlashSet(req); err != nil {
+			return nil, err
+		}
+	}
 
 	var out *pb.RecordFirmwareArtifactResponse
 	err := s.repo.WithTx(ctx, func(ctx context.Context, r repository.Registry) error {
@@ -106,6 +153,15 @@ func (s *ArtifactServer) RecordFirmwareArtifact(ctx context.Context, req *pb.Rec
 			art, gerr := r.Artifacts().GetArtifact(ctx, repository.ArtifactLookup{ArtifactID: existing.ArtifactID})
 			if gerr != nil {
 				return gerr
+			}
+			if hasFlashSet(req) {
+				stored, lerr := s.flashPartsForRecord(ctx, existing.ArtifactID)
+				if lerr != nil {
+					return lerr
+				}
+				if !flashPartsEqual(stored, req.FlashParts) || existing.Chip != req.Chip || existing.FlashSize != req.FlashSize {
+					return status.Errorf(codes.AlreadyExists, "build %d is already recorded with a different flash set", req.BuildNumber)
+				}
 			}
 			out = &pb.RecordFirmwareArtifactResponse{Artifact: artifactToPB(*art), BuildNumber: req.BuildNumber, AlreadyRecorded: true}
 			return nil
@@ -165,8 +221,15 @@ func (s *ArtifactServer) RecordFirmwareArtifact(ctx context.Context, req *pb.Rec
 			ImageSHA256:       req.ImageSha256,
 			StorageBucket:     req.StorageBucket,
 			StorageKey:        req.StorageKey,
+			Chip:              req.Chip,
+			FlashSize:         req.FlashSize,
 		}); err != nil {
 			return err
+		}
+		if hasFlashSet(req) {
+			if err := recordFirmwareFlashParts(ctx, r, art.ArtifactID, req.FlashParts); err != nil {
+				return err
+			}
 		}
 		out = &pb.RecordFirmwareArtifactResponse{Artifact: artifactToPB(*art), BuildNumber: req.BuildNumber}
 		return nil
@@ -195,6 +258,10 @@ func (s *ArtifactServer) firmwareToPB(ctx context.Context, p repository.Firmware
 	if err != nil {
 		return nil, err
 	}
+	parts, err := s.flashPartsForRecord(ctx, p.ArtifactID)
+	if err != nil {
+		return nil, err
+	}
 	return &pb.FirmwareArtifact{
 		Artifact:          artifactToPB(*art),
 		Owner:             app.Domain + "/" + app.Name,
@@ -209,6 +276,9 @@ func (s *ArtifactServer) firmwareToPB(ctx context.Context, p repository.Firmware
 		ImageSha256:       p.ImageSHA256,
 		StorageBucket:     p.StorageBucket,
 		StorageKey:        p.StorageKey,
+		Chip:              p.Chip,
+		FlashSize:         p.FlashSize,
+		FlashParts:        firmwareFlashPartsToPB(parts),
 	}, nil
 }
 
@@ -341,7 +411,15 @@ func (s *ArtifactServer) DownloadFirmware(ctx context.Context, req *pb.DownloadF
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
+	if name := req.GetPartName(); name != "" {
+		return s.presignFirmwareFlashPart(ctx, rec, name)
+	}
 	return s.presignFirmware(ctx, rec)
+}
+
+// presignFirmwareFlashPart presigns one named part of a record's flash set.
+func (s *ArtifactServer) presignFirmwareFlashPart(ctx context.Context, rec *repository.FirmwareProvenance, name string) (*pb.DownloadFirmwareResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "downloading a firmware flash part is not implemented")
 }
 
 // presignFirmware presigns a firmware record's stored object, signed against
