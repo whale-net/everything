@@ -130,6 +130,7 @@ go_test(
         "handlers_auth_test.go",
         "handlers_board_overview_sensors_test.go",
         "handlers_boards_test.go",
+        "browser_flash_secrets_test.go",
         "handlers_browser_flash_test.go",
         "handlers_change_access_test.go",
         "handlers_chips_test.go",
@@ -154,6 +155,7 @@ go_test(
         "handlers_timeline_test.go",
         "main_test.go",
     ],
+    embedsrcs = ["testdata/browser_flash_existing_board_nvs.bin"],
     embed = [":ui_lib"],
     deps = [
         "//leaflab/api/proto:leaflabapipb",

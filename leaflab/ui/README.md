@@ -16,6 +16,7 @@ leaflab/ui/
   grpc_client.go      # typed leaflab-api client forwarding the user's own token
   templ_render.go      # wraps a templ.Component in libs/go/htmxbase's layout
   handlers_home.go      # the "/" landing page
+  handlers_browser_flash.go # /flash page, self-hosted assets and JSON/bytes endpoints
   components/               # shared chrome (Layout — thin wrapper around libs/go/htmxui's Shell/UserMenu)
   pages/                      # screen-level templ components — see "Screens" below
 ```
@@ -35,6 +36,25 @@ leaflab/ui/
 | `/regions/{region_id}` | Region drill-down | M3 FR6 — one region's subtree from `GetRegionTree`, same controls. A malformed or unknown region_id gets a real 404. |
 | `POST /regions/create`, `POST /regions/{region_id}/rename`, `POST /regions/{region_id}/reparent` | (form targets) | M3 FR1-FR3, FR5 — POST-redirect-GET back to the submitting page; failures (including FR5's cycle rejection, surfaced as the API's own `FailedPrecondition` message) ride back as a `?error=` query parameter and render as the action-error banner. Owner authz is enforced server-side by the backing RPCs (NFR2) — the forms render for every region and the API rejects non-owner writes. |
 | `/admin/boards` | Admin ownership | FR11-FR14 — **admin-only**: lists every currently-owned board and lets an admin reassign or clear its ownership. The "Admin" nav link is hidden for a non-admin (presentation only); the real gate is `requireAdmin` on `leaflab-api`'s `ListOwnedBoards`/`ReassignBoardOwner`/`ClearBoardOwner`/`ListUsers` RPCs — a non-admin reaching this route directly gets a 403-style page (`pages.AdminForbidden`), and calling the RPCs directly (bypassing this UI) is denied server-side regardless of what this UI shows. Admin-only mistake-correction, not a self-service release action (C25 boundary) — there is no "release my board" affordance anywhere in this UI. |
+| `/flash` | Browser flash | M11 — standalone page with its own self-hosted scripts, wasm and styles under a strict CSP; flashes a USB-connected board from current Chrome or Edge. See "Browser flash (/flash)" below. |
+
+## Browser flash (/flash)
+
+`GET /flash` serves a standalone page whose scripts, wasm module and styles are all served by LeafLab from `/flash/assets/` under a strict Content-Security-Policy (`script-src 'self' 'wasm-unsafe-eval'`, `connect-src 'self'`). It loads no script or stylesheet from another origin.
+
+The page's Go flow (`leaflab/browserflash`, compiled to wasm) talks to the board over the browser's Web Serial API and to LeafLab only through same-origin handlers:
+
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /flash/release` | Newest promoted, unwithdrawn release whose complete flash set matches the board's chip type and flash size, or why none can be installed. |
+| `GET /flash/part` | One part of that release's flash set, checked against its recorded digest before anything is written. |
+| `GET /flash/board` | Whether LeafLab knows the board, who owns it, and whether it holds a current owner and valid device credential. |
+| `POST /flash/enrolment-code` | A fresh one-time enrolment code for the flashing user when the board cannot keep its credential; `Cache-Control: no-store`. |
+| `GET /flash/checkin` | Whether the board has connected running the flashed build since the write. |
+
+**Release requirement.** Browser flashing needs a release published with a complete USB flash set (bootloader, partitions, otadata and app, each with its digest) and promoted in that environment. A release recorded without the complete set stays over-the-air only. With no such release, or with an incompatible chip type or flash size, nothing is written and the page explains why.
+
+**Secrets stay local.** The Wi-Fi password, sticker password and device credential stay between the browser and the board: the page sends them to no LeafLab request and LeafLab neither stores nor logs them. An enrolment code is stored only as a hash and never logged. `browser_flash_secrets_test.go` runs the whole flow (new-board, routine and re-enrol) against the real handlers with a fake serial flasher and in-process API, capturing every page request and server log.
 
 ## Auth (FR1, FR3, NFR3)
 

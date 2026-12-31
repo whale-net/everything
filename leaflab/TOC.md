@@ -21,10 +21,10 @@ Plant and environment monitoring firmware and data pipeline.
 - [enclosures/smart_pot/README.md](enclosures/smart_pot/README.md) — Parametric fluted outer pot shell: drainage standoffs, side-mounted TCA9548A bay, shared rim mounts, clip-on sensor housing
 - [enclosures/smart_pot/HOWTO.md](enclosures/smart_pot/HOWTO.md) — Smart pot print, assembly, wiring, and troubleshooting manual
 - [enclosures/breakout_box/README.md](enclosures/breakout_box/README.md) — Parametric mux and sensor breakout enclosures with tape/Command-strip mounting tabs
-- [sensorboard/README.md](sensorboard/README.md) — Build, flash, extend the sensorboard firmware; how to add sensors and board configs
+- [sensorboard/README.md](sensorboard/README.md) — Build, flash and extend the sensorboard firmware; CLI flash/provision/re-enrol targets and the browser flash path; how to add sensors and board configs
 - [sensorboard/CLAUDE.md](sensorboard/CLAUDE.md) — Agent instructions: flash/validate workflow, I2C hardware notes, config push, DB validation
 - [enclosures/sensors/README.md](enclosures/sensors/README.md) — OpenSCAD models of the sensor breakouts (SHT31-D, CCS811, TCA9548A, capacitive soil moisture, BH1750), pinned and bare variants, with placement notes (venting, light window, soil keep-dry line) for enclosure work
-- [ui/README.md](ui/README.md) — `leaflab-ui`: HTMX/templ web app, OIDC sign-in, DB-backed sessions, `leaflab_user` resolution, gRPC-only data access
+- [ui/README.md](ui/README.md) — `leaflab-ui`: HTMX/templ web app, OIDC sign-in, DB-backed sessions, `leaflab_user` resolution, gRPC-only data access, browser flash page; browser flashing needs a release published with a complete flash set and promoted
 - [ui/ENV.md](ui/ENV.md) — `leaflab-ui` environment variables (auth, session, OIDC client, `leaflab-api` address)
 - [deviceapi/README.md](deviceapi/README.md) — `leaflab-device-api`: device-facing HTTPS JSON service (board enrolment, ownership rule)
 - [deviceapi/ENV.md](deviceapi/ENV.md) — `leaflab-device-api` environment variables

@@ -129,6 +129,18 @@ bazel run //leaflab/sensorboard:flash_reenrol_from_scratch -- /dev/ttyUSB0
 screen /dev/ttyUSB0 115200
 ```
 
+### Browser flash
+
+A signed-in user can also flash from LeafLab's web UI (`GET /flash`) in current Chrome or Edge on Windows, macOS or Linux, with no flashing software installed beyond any USB serial driver the OS lacks. This browser path sits alongside the `flash`, `provision` and `flash_reenrol_from_scratch` targets above:
+
+- **New board** writes firmware and a new identity, then shows the new sticker password once.
+- **Routine re-flash** (the default for an existing board) replaces the firmware and any Wi-Fi or optional overrides entered or cleared, and leaves the device credential, anti-rollback mark, sticker password, pushed sensor config and dev-update mode unchanged.
+- **Re-enrol from scratch** is never preselected, needs its own danger-zone confirmation, and erases the whole board before writing firmware and a new identity (destroying the device credential, anti-rollback mark, sticker password and all stored settings).
+
+The browser path issues a fresh enrolment code automatically when the board cannot keep its credential, verifies everything written before reporting success, and tells the user whether the board came back on the flashed build. The Wi-Fi password, sticker password and device credential stay between browser and board and are never sent to LeafLab; enrolment codes are stored only as hashes. See [`leaflab/ui/README.md`](../ui/README.md) for the endpoints and CSP.
+
+Browser flashing needs a release published with a complete USB flash set (bootloader, partitions, otadata and app, each with its digest) and promoted in that environment. A release recorded without the complete flash set stays over-the-air only; with no such release, or with an incompatible chip type or flash size, nothing is written.
+
 Expected output:
 ```
 INF  Sensor ready: light @ 0x23
