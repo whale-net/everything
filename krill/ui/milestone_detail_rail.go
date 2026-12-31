@@ -30,6 +30,10 @@ type milestoneRailReads struct {
 	Progress store.ContainerTaskProgress
 	History  []store.MilestoneStatusEvent
 
+	// Delivery is this container's own shipped/unshipped breakdown, shared with
+	// the overview summary, the Delivery tab count and the Delivery card.
+	Delivery *pages.DeliveryBreakdown
+
 	// ProgressErrored says whether the progress row accounts for this container,
 	// which differs from the read returning an error.
 	ProgressErr     error
@@ -40,14 +44,19 @@ type milestoneRailReads struct {
 // buildMilestoneDetailRail assembles the rail. It takes the listing entry
 // because FR budget lives there, not on taskContainer.
 func buildMilestoneDetailRail(productID uuid.UUID, entry slice.MilestoneListingEntry, c taskContainer, reads milestoneRailReads) pages.MilestoneRail {
+	progress := containerProgressOf(c, reads)
 	return pages.MilestoneRail{
-		Status:            string(c.Status),
-		FRBudget:          frBudgetString(entry.FRBudget),
-		Tasks:             milestoneRailTasksCell(reads),
-		StatusHistoryPath: milestoneStatusHistoryHref(productID, c.ID),
-		StatusChanges:     len(reads.History),
-		HistoryError:      milestoneRailHistoryError(reads.HistoryErr),
-		ID:                c.ID.String(),
+		Status:              string(c.Status),
+		FRBudget:            frBudgetString(entry.FRBudget),
+		Tasks:               progress.Tasks,
+		Unshipped:           progress.Unshipped,
+		UnshippedTotal:      progress.UnshippedTotal,
+		UnshippedError:      progress.UnshippedError,
+		TasksAllDoneWarning: progress.TasksAllDoneWarning,
+		StatusHistoryPath:   milestoneStatusHistoryHref(productID, c.ID),
+		StatusChanges:       len(reads.History),
+		HistoryError:        milestoneRailHistoryError(reads.HistoryErr),
+		ID:                  c.ID.String(),
 	}
 }
 

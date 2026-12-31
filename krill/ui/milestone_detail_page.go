@@ -77,19 +77,28 @@ func (app *App) handleProductMilestoneDetail(w http.ResponseWriter, r *http.Requ
 // buildContainerDetail assembles the selected view for a resolved container.
 func (app *App) buildContainerDetail(r *http.Request, product store.Product, listing slice.DeliveryListing, c taskContainer) pages.MilestoneDetailPage {
 	page := buildMilestoneDetailPage(product, c)
-	page.Rail = app.buildMilestoneDetailRailFor(r, product, listing, c)
+	ctx := r.Context()
 	page.ShowDelivery = r.URL.Query().Get("tab") == "delivery"
 	if page.ShowDelivery {
 		page.Path = page.DeliveryPath
-		page.Delivery = app.milestoneDeliveryBreakdown(r.Context(), c)
-		page.Rail.StatusHistoryPath += milestoneDeliveryQuery
 		if c.ParentID != uuid.Nil {
 			page.Crumbs[len(page.Crumbs)-2].Href += milestoneDeliveryQuery
 		}
 	} else {
 		page.Outcome = milestoneDetailOutcomeOf(listing, c.ID)
-		page.Milepebbles = app.milestoneDetailMilepebbles(r.Context(), product.ID, c)
+		page.Milepebbles = app.milestoneDetailMilepebbles(ctx, product.ID, c)
 	}
+
+	// One direct breakdown read serves the overview summary, the Delivery tab
+	// count, the rail and the Delivery card, so those surfaces cannot disagree.
+	delivery := app.milestoneDeliveryBreakdown(ctx, c)
+	delivery.ReloadPath = page.DeliveryPath
+	page.Delivery = delivery
+	page.Rail = app.buildMilestoneDetailRailFor(r, product, listing, c, delivery)
+	if page.ShowDelivery {
+		page.Rail.StatusHistoryPath += milestoneDeliveryQuery
+	}
+	delivery.TasksAllDoneWarning = page.Rail.TasksAllDoneWarning
 	return page
 }
 
@@ -105,7 +114,7 @@ func (app *App) renderContainerDetail(w http.ResponseWriter, r *http.Request, pa
 
 // buildMilestoneDetailRailFor reads the rail's figures independently; a failed
 // read marks only its own row, never reading as zero.
-func (app *App) buildMilestoneDetailRailFor(r *http.Request, product store.Product, listing slice.DeliveryListing, c taskContainer) pages.MilestoneRail {
+func (app *App) buildMilestoneDetailRailFor(r *http.Request, product store.Product, listing slice.DeliveryListing, c taskContainer, delivery *pages.DeliveryBreakdown) pages.MilestoneRail {
 	reads := app.readMilestoneRailProgress(r.Context(), product.ID, c)
 	if reads.ProgressErr != nil {
 		logger.Error("milestone detail: progress read failed",
@@ -115,6 +124,7 @@ func (app *App) buildMilestoneDetailRailFor(r *http.Request, product store.Produ
 	history := app.readMilestoneRailHistory(r.Context(), c)
 	reads.History = history.History
 	reads.HistoryErr = history.HistoryErr
+	reads.Delivery = delivery
 
 	return buildMilestoneDetailRail(product.ID, milestoneRailEntry(listing, c.ID), c, reads)
 }
@@ -140,18 +150,29 @@ func (app *App) milestoneDeliveryBreakdown(ctx context.Context, c taskContainer)
 func buildMilestoneDetailPage(product store.Product, c taskContainer) pages.MilestoneDetailPage {
 	path := milestoneDetailHref(product.ID, c.ID)
 	return pages.MilestoneDetailPage{
-		Product:      productHeaderOf(product),
-		Path:         path,
-		OverviewPath: path,
-		DeliveryPath: path + milestoneDeliveryQuery,
-		ID:           c.ID.String(),
-		Kind:         c.Kind,
-		Crumbs:       milestoneDetailCrumbsOf(productHeaderOf(product), product.ID, c),
-		Title:        c.Name,
-		Status:       string(c.Status),
-		TasksPath:    productTaskContainerHref(product.ID, tasksSuffix, c),
-		BoardPath:    productTaskContainerHref(product.ID, boardSuffix, c),
+		Product:       productHeaderOf(product),
+		Path:          path,
+		OverviewPath:  path,
+		DeliveryPath:  path + milestoneDeliveryQuery,
+		ID:            c.ID.String(),
+		Kind:          c.Kind,
+		Crumbs:        milestoneDetailCrumbsOf(productHeaderOf(product), product.ID, c),
+		Title:         c.Name,
+		Status:        string(c.Status),
+		TasksPath:     productTaskContainerHref(product.ID, tasksSuffix, c),
+		BoardPath:     productTaskContainerHref(product.ID, boardSuffix, c),
+		WorkScopeNote: milestoneDetailWorkScopeNote(c),
 	}
+}
+
+// milestoneDetailWorkScopeNote says when the work views reach beyond this
+// container. A milestone's Tasks and Board include tasks on its milepebbles,
+// while the direct figures exclude child rollups.
+func milestoneDetailWorkScopeNote(c taskContainer) string {
+	if len(c.Milepebbles) == 0 {
+		return ""
+	}
+	return "Tasks and Board include work on this milestone's milepebbles."
 }
 
 // milestoneDetailOutcomeOf is the container's own outcome sentence from the
