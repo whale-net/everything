@@ -44,6 +44,9 @@ esp32_firmware(
         "//firmware/network:esp32_platform",
         "//firmware/network:tls_gate",
         "//firmware/ota:esp32_ota",
+        "//firmware/portal:esp32_hotspot",
+        "//firmware/portal:portal_provisioning",
+        "//firmware/portal:sticker_password",
         "@arduino_esp32//:Wire",
     ],
 )

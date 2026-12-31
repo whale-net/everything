@@ -177,3 +177,63 @@ cc_library(
     ],
     deps = [":core_lib"],
 )
+
+cc_library(
+    name = "AsyncUDP",
+    srcs = glob(["libraries/AsyncUDP/src/**/*.cpp"]),
+    hdrs = glob(["libraries/AsyncUDP/src/**/*.h"]),
+    includes = ["libraries/AsyncUDP/src"],
+    target_compatible_with = [
+        "@platforms//os:none",
+        "@@//tools/firmware:cpu_xtensa",
+    ],
+    deps = [":core_lib", ":Network"],
+)
+
+cc_library(
+    name = "DNSServer",
+    srcs = glob(["libraries/DNSServer/src/**/*.cpp"]),
+    hdrs = glob(["libraries/DNSServer/src/**/*.h"]),
+    includes = ["libraries/DNSServer/src"],
+    target_compatible_with = [
+        "@platforms//os:none",
+        "@@//tools/firmware:cpu_xtensa",
+    ],
+    deps = [":core_lib", ":AsyncUDP", ":WiFi"],
+)
+
+cc_library(
+    name = "FS",
+    srcs = glob(["libraries/FS/src/**/*.cpp"]),
+    hdrs = glob(["libraries/FS/src/**/*.h"]),
+    includes = ["libraries/FS/src"],
+    target_compatible_with = [
+        "@platforms//os:none",
+        "@@//tools/firmware:cpu_xtensa",
+    ],
+    deps = [":core_lib"],
+)
+
+cc_library(
+    name = "Hash",
+    srcs = glob(["libraries/Hash/src/**/*.cpp"]),
+    hdrs = glob(["libraries/Hash/src/**/*.h"]),
+    includes = ["libraries/Hash/src"],
+    target_compatible_with = [
+        "@platforms//os:none",
+        "@@//tools/firmware:cpu_xtensa",
+    ],
+    deps = [":core_lib"],
+)
+
+cc_library(
+    name = "WebServer",
+    srcs = glob(["libraries/WebServer/src/**/*.cpp"]),
+    hdrs = glob(["libraries/WebServer/src/**/*.h"]),
+    includes = ["libraries/WebServer/src"],
+    target_compatible_with = [
+        "@platforms//os:none",
+        "@@//tools/firmware:cpu_xtensa",
+    ],
+    deps = [":core_lib", ":FS", ":Hash", ":Network"],
+)
