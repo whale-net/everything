@@ -8,6 +8,7 @@ headroom = 17.2; // From PCB top to lid underside.
 
 /* [Tolerance] Tune these for your printer instead of scaling the STL. */
 pcb_clearance = 1.0; // Cavity slack per board edge, also clears the rim ring.
+pcb_length_clearance = 1.4; // Extra slack per short end; some clones run long.
 pin_clearance = 0.4; // Extra space under the header tails.
 tongue_gap = 0.2; // Lid inner wall to base tongue.
 pocket_clearance = 0.25; // Pocket slack around the barb.
@@ -29,7 +30,7 @@ roof = 1.8;
 $fn = 32;
 eps = 0.02;
 inner_x = pcb_width/2 + pcb_clearance;
-inner_y = pcb_length/2 + pcb_clearance;
+inner_y = pcb_length/2 + pcb_length_clearance;
 outer_x = inner_x + wall;
 outer_y = inner_y + wall;
 pin_space_below = header_tail_length + pin_clearance;
