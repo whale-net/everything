@@ -102,9 +102,9 @@ func TestGetBoardFirmwareStatus_DevBuildHiddenFromNonOwners(t *testing.T) {
 	repo.devOfferCommits = map[[2]int64]string{{approveBoardID, 77}: "deadbeef"}
 	require.True(t, devBuildStatus(t, repo, srv, 77, true).GetDevBuild())
 
-	for _, subject := range []string{"other", "admin"} {
+	for _, subject := range []string{"other", "admin", "nobody"} {
 		resp, err := srv.GetBoardFirmwareStatus(claimsCtx(subject), &pb.GetBoardFirmwareStatusRequest{BoardId: approveBoardID})
-		assert.Equal(t, codes.PermissionDenied, status.Code(err), subject)
+		assert.Equal(t, codes.NotFound, status.Code(err), subject)
 		assert.Nil(t, resp, subject)
 	}
 }

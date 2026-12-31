@@ -144,3 +144,35 @@ func TestApproveRelease_FailedNudgeStillApproves(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, repo.approvals, 1)
 }
+
+// A report from before the current ownership cannot back an approval, even
+// though the board reported once; the owner is told to wait for a report.
+func TestApproveRelease_ReportBeforeOwnershipRefused(t *testing.T) {
+	repo, pub, srv := approveFixture()
+	setFirmwareWindow(repo, firmwareWindowStart.Add(-time.Hour), true)
+	_, err := approve(srv, "owner", approveBoardID, approveReleaseID)
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.ErrorContains(t, err, "has not yet reported its build")
+	assert.Empty(t, repo.approvals)
+	assert.Empty(t, pub.published)
+}
+
+// A report from the current ownership backs the approval; admins without
+// ownership are still refused.
+func TestApproveRelease_ReportFromOwnershipAccepted(t *testing.T) {
+	repo, _, srv := approveFixture()
+	setFirmwareWindow(repo, firmwareWindowStart.Add(time.Hour), true)
+	_, err := approve(srv, "admin", approveBoardID, approveReleaseID)
+	assert.Equal(t, codes.PermissionDenied, status.Code(err), "admin is not the owner")
+	_, err = approve(srv, "owner", approveBoardID, approveReleaseID)
+	require.NoError(t, err)
+	assert.Len(t, repo.approvals, 1)
+}
+
+func TestApproveRelease_FullHistoryKeepsOldReport(t *testing.T) {
+	repo, _, srv := approveFixture()
+	setFirmwareWindow(repo, firmwareWindowStart.Add(-time.Hour), false)
+	_, err := approve(srv, "owner", approveBoardID, approveReleaseID)
+	require.NoError(t, err)
+	assert.Len(t, repo.approvals, 1)
+}

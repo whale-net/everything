@@ -172,7 +172,7 @@ func TestNeedsFirmwareApproval_OwnerOnly(t *testing.T) {
 	}
 	for _, subject := range []string{"other", "admin"} {
 		_, err := srv.GetBoardFirmwareStatus(claimsCtx(subject), &pb.GetBoardFirmwareStatusRequest{BoardId: approveBoardID})
-		assert.Equal(t, codes.PermissionDenied, status.Code(err), subject)
+		assert.Equal(t, codes.NotFound, status.Code(err), subject)
 	}
 }
 
@@ -217,4 +217,19 @@ func TestNeedsFirmwareApproval_LookupFailureStillListsBoards(t *testing.T) {
 			assert.False(t, boards[0].GetNeedsFirmwareApproval())
 		})
 	}
+}
+
+// A report from before the current ownership does not flag the board, and an
+// earlier owner's installed approval does not hide the notice.
+func TestNeedsFirmwareApproval_OwnershipWindow(t *testing.T) {
+	repo, srv := needsApprovalFixture()
+	setFirmwareWindow(repo, firmwareWindowStart.Add(-time.Hour), true)
+	assert.Zero(t, needsApprovalOffered(t, srv), "old report")
+
+	setFirmwareWindow(repo, firmwareWindowStart.Add(time.Hour), true)
+	repo.approvals = []FirmwareApprovalRow{{
+		BoardID: approveBoardID, ReleaseID: approveReleaseID, State: "installed",
+		ApprovedAt: firmwareWindowStart.Add(-time.Hour),
+	}}
+	assert.EqualValues(t, 5, needsApprovalOffered(t, srv), "earlier owner's approval")
 }

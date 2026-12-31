@@ -215,6 +215,8 @@ func TestFirmwareApproval_SupersedeCancelAndRefusals_Integration(t *testing.T) {
 	repo := NewRepository(pool)
 	user := migration016SeedUser(t, pool, "appr-user")
 	board := migration016SeedBoard(t, pool, "appr-board")
+	_, err := pool.Exec(ctx, `INSERT INTO board_owner_history (board_id, leaflab_user_id) VALUES ($1, $2)`, board, user)
+	require.NoError(t, err)
 	first := releaseTestInsert(t, repo, 1, "esp32")
 	second := releaseTestInsert(t, repo, 2, "esp32")
 
@@ -340,6 +342,8 @@ func TestListBoardFirmwareHistory_LatestApprovalPerRelease(t *testing.T) {
 	var boardID, userID int64
 	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO board (device_id) VALUES ('leaflab-history') RETURNING board_id`).Scan(&boardID))
 	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO leaflab_user (oidc_sub) VALUES ('history') RETURNING leaflab_user_id`).Scan(&userID))
+	_, err := pool.Exec(ctx, `INSERT INTO board_owner_history (board_id, leaflab_user_id) VALUES ($1, $2)`, boardID, userID)
+	require.NoError(t, err)
 	ids := map[int]int64{}
 	for _, build := range []int{1, 2} {
 		var id int64
