@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -81,13 +83,14 @@ func ExecuteBuildFirmware(p BuildFirmwareParams) error {
 	base := firmwareBaseTarget(p.App)
 	binTarget := fmt.Sprintf("//%s:%s_bin", pkg, base)
 	provTarget := fmt.Sprintf("//%s:%s_provenance", pkg, base)
+	flashSetTarget := fmt.Sprintf("//%s:%s_flash_set", pkg, base)
 
 	// Same override the dev OTA path uses: undefine the macro's static value, then set B.
 	if _, err := bazelRunToDisk(p.Bazel, "build", "--config=esp32",
 		"--copt=-UFIRMWARE_BUILD_NUMBER",
 		fmt.Sprintf("--copt=-DFIRMWARE_BUILD_NUMBER=%d", p.BuildNumber),
-		binTarget, provTarget); err != nil {
-		return fmt.Errorf("bazel build %s %s: %w", binTarget, provTarget, err)
+		binTarget, provTarget, flashSetTarget); err != nil {
+		return fmt.Errorf("bazel build %s %s %s: %w", binTarget, provTarget, flashSetTarget, err)
 	}
 
 	binDir := filepath.Join(p.WorkspaceRoot, "bazel-bin", pkg)
@@ -110,14 +113,104 @@ func ExecuteBuildFirmware(p BuildFirmwareParams) error {
 	if err := os.WriteFile(filepath.Join(p.OutputDir, firmwareImageName), img, 0644); err != nil {
 		return err
 	}
+	if err := copyFlashSet(filepath.Join(binDir, base+"_flash_set"), p.OutputDir, img); err != nil {
+		return err
+	}
 	return os.WriteFile(filepath.Join(p.OutputDir, firmwareProvenanceName), prov, 0644)
 }
 
 // copyFlashSet copies the generated flash set into OutputDir/flash_set after
 // checking every part exists and the app digest matches the build-numbered image.
 func copyFlashSet(flashSetDir, outputDir string, image []byte) error {
-	// TODO(implementation): validate flash_set.json parts and copy into outputDir/flash_set.
-	return fmt.Errorf("flash set copy not implemented")
+	raw, err := os.ReadFile(filepath.Join(flashSetDir, firmwareFlashSetJSON))
+	if err != nil {
+		return fmt.Errorf("read flash set manifest: %w", err)
+	}
+	var manifest FirmwareFlashSet
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return fmt.Errorf("parse flash set manifest: %w", err)
+	}
+	if manifest.Chip == "" || manifest.FlashSize == "" {
+		return fmt.Errorf("flash set manifest missing chip or flash_size")
+	}
+
+	parts := map[string]FirmwareFlashSetPart{}
+	for _, part := range manifest.Parts {
+		if part.Name == "identity" {
+			return fmt.Errorf("flash set must never include the identity partition")
+		}
+		if _, dup := parts[part.Name]; dup {
+			return fmt.Errorf("flash set has duplicate part %q", part.Name)
+		}
+		parts[part.Name] = part
+	}
+	for _, name := range firmwareFlashSetPartNames {
+		if _, ok := parts[name]; !ok {
+			return fmt.Errorf("flash set is incomplete: missing %s", name)
+		}
+	}
+	if len(parts) != len(firmwareFlashSetPartNames) {
+		return fmt.Errorf("flash set has %d parts, want %d", len(parts), len(firmwareFlashSetPartNames))
+	}
+
+	app := parts["app"]
+	if app.Size != int64(len(image)) {
+		return fmt.Errorf("flash set app size %d does not match image.bin size %d", app.Size, len(image))
+	}
+	wantApp := sha256Hex(image)
+	if app.SHA256 != wantApp {
+		return fmt.Errorf("flash set app sha256 %s does not match built image %s", app.SHA256, wantApp)
+	}
+
+	srcByPart := map[string]string{}
+	for _, name := range firmwareFlashSetPartNames {
+		if name == "app" {
+			continue
+		}
+		part := parts[name]
+		src := filepath.Join(flashSetDir, name+".bin")
+		data, err := os.ReadFile(src)
+		if err != nil {
+			return fmt.Errorf("flash set part %s missing: %w", name, err)
+		}
+		if part.Size != int64(len(data)) {
+			return fmt.Errorf("flash set part %s size %d does not match manifest %d", name, len(data), part.Size)
+		}
+		if got := sha256Hex(data); part.SHA256 != got {
+			return fmt.Errorf("flash set part %s sha256 %s does not match manifest %s", name, got, part.SHA256)
+		}
+		srcByPart[name] = src
+	}
+
+	dstDir := filepath.Join(outputDir, firmwareFlashSetDir)
+	if err := os.RemoveAll(dstDir); err != nil {
+		return fmt.Errorf("reset flash set dir: %w", err)
+	}
+	if err := os.MkdirAll(dstDir, 0755); err != nil {
+		return fmt.Errorf("create flash set dir: %w", err)
+	}
+	for _, name := range firmwareFlashSetPartNames {
+		if name == "app" {
+			continue
+		}
+		if err := copyFlashSetFile(srcByPart[name], filepath.Join(dstDir, name+".bin")); err != nil {
+			return fmt.Errorf("copy flash set part %s: %w", name, err)
+		}
+	}
+	return os.WriteFile(filepath.Join(dstDir, firmwareFlashSetJSON), raw, 0644)
+}
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func copyFlashSetFile(src, dst string) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, data, 0644)
 }
 
 // withBuildNumber sets build_number in the sidecar JSON (the BUILD-time value

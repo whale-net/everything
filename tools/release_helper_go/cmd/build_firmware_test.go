@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,20 +13,54 @@ import (
 	appmetapb "github.com/whale-net/everything/tools/appmeta/proto"
 )
 
+const testImage = "IMG"
+
+func testSHA256(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
 // firmwareBazel records invocations and stages the build outputs under bazel-bin.
 type firmwareBazel struct {
-	root string
-	args [][]string
+	root       string
+	args       [][]string
+	flashSet   string
+	imageBytes string
 }
 
 func (f *firmwareBazel) Run(args ...string) (string, error) {
 	f.args = append(f.args, args)
 	dir := filepath.Join(f.root, "bazel-bin", "leaflab/sensorboard")
 	_ = os.MkdirAll(dir, 0755)
-	_ = os.WriteFile(filepath.Join(dir, "sensorboard.bin"), []byte("IMG"), 0644)
+	image := testImage
+	if f.imageBytes != "" {
+		image = f.imageBytes
+	}
+	_ = os.WriteFile(filepath.Join(dir, "sensorboard.bin"), []byte(image), 0644)
 	// BUILD-time static value (0) must be overridden by the planned number.
 	_ = os.WriteFile(filepath.Join(dir, "sensorboard.provenance.json"),
 		[]byte(`{"build_number":0,"hardware_target":"esp32-elegoo","key_slots":[],"trust_anchor_marker":"m"}`), 0644)
+
+	flashSet := `{
+  "chip": "esp32",
+  "flash_size": "4MB",
+  "parts": [
+    {"name": "bootloader", "offset": 4096, "size": 3, "sha256": "` + testSHA256("BOO") + `"},
+    {"name": "partitions", "offset": 32768, "size": 3, "sha256": "` + testSHA256("PAR") + `"},
+    {"name": "otadata", "offset": 57344, "size": 3, "sha256": "` + testSHA256("OTA") + `"},
+    {"name": "app", "offset": 65536, "size": 3, "sha256": "` + testSHA256(image) + `"}
+  ]
+}`
+	if f.flashSet != "" {
+		flashSet = f.flashSet
+	}
+	setDir := filepath.Join(dir, "sensorboard_flash_set")
+	_ = os.RemoveAll(setDir)
+	_ = os.MkdirAll(setDir, 0755)
+	_ = os.WriteFile(filepath.Join(setDir, "bootloader.bin"), []byte("BOO"), 0644)
+	_ = os.WriteFile(filepath.Join(setDir, "partitions.bin"), []byte("PAR"), 0644)
+	_ = os.WriteFile(filepath.Join(setDir, "otadata.bin"), []byte("OTA"), 0644)
+	_ = os.WriteFile(filepath.Join(setDir, "flash_set.json"), []byte(flashSet), 0644)
 	return "", nil
 }
 
@@ -48,7 +84,7 @@ func TestExecuteBuildFirmwareBakesNumberAndEmitsArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"build", "--config=ci-images", "--config=esp32", "--copt=-UFIRMWARE_BUILD_NUMBER",
-		"--copt=-DFIRMWARE_BUILD_NUMBER=1002003", "//leaflab/sensorboard:sensorboard_bin", "//leaflab/sensorboard:sensorboard_provenance"}
+		"--copt=-DFIRMWARE_BUILD_NUMBER=1002003", "//leaflab/sensorboard:sensorboard_bin", "//leaflab/sensorboard:sensorboard_provenance", "//leaflab/sensorboard:sensorboard_flash_set"}
 	if len(bz.args) != 1 || !reflect.DeepEqual(bz.args[0], want) {
 		t.Fatalf("bazel args = %v, want %v", bz.args, want)
 	}
@@ -70,8 +106,27 @@ func TestExecuteBuildFirmwareBakesNumberAndEmitsArtifacts(t *testing.T) {
 		t.Errorf("image.bin = %q", b)
 	}
 	entries, _ := os.ReadDir(out)
-	if len(entries) != 2 {
-		t.Errorf("output dir has %d files, want only image.bin and provenance.json", len(entries))
+	if len(entries) != 3 {
+		t.Errorf("output dir has %d files, want image.bin, provenance.json and flash_set", len(entries))
+	}
+	for _, name := range []string{"bootloader.bin", "partitions.bin", "otadata.bin", "flash_set.json"} {
+		if _, err := os.Stat(filepath.Join(out, "flash_set", name)); err != nil {
+			t.Errorf("flash set output missing %s: %v", name, err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(out, "flash_set", "bootloader.bin")); string(b) != "BOO" {
+		t.Errorf("bootloader.bin = %q, want BOO", b)
+	}
+	rawManifest, err := os.ReadFile(filepath.Join(out, "flash_set", "flash_set.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest FirmwareFlashSet
+	if err := json.Unmarshal(rawManifest, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Chip != "esp32" || manifest.FlashSize != "4MB" || len(manifest.Parts) != 4 {
+		t.Errorf("manifest = %+v, want chip esp32, 4MB, 4 parts", manifest)
 	}
 	// No signing env/key may reach bazel args or outputs.
 	all := strings.Join(bz.args[0], " ") + string(raw)
@@ -87,6 +142,29 @@ func TestExecuteBuildFirmwareRejectsHardwareTargetMismatch(t *testing.T) {
 	err := ExecuteBuildFirmware(BuildFirmwareParams{App: app, BuildNumber: 1, OutputDir: t.TempDir(), Bazel: &firmwareBazel{root: root}, WorkspaceRoot: root})
 	if err == nil || !strings.Contains(err.Error(), "hardware_target") {
 		t.Fatalf("err = %v, want hardware_target mismatch", err)
+	}
+}
+
+func TestExecuteBuildFirmwareRejectsInvalidFlashSet(t *testing.T) {
+	baseParts := `{"name": "bootloader", "offset": 4096, "size": 3, "sha256": "` + testSHA256("BOO") + `"},
+    {"name": "partitions", "offset": 32768, "size": 3, "sha256": "` + testSHA256("PAR") + `"},
+    {"name": "otadata", "offset": 57344, "size": 3, "sha256": "` + testSHA256("OTA") + `"}`
+	fullApp := `{"name": "app", "offset": 65536, "size": 3, "sha256": "` + testSHA256(testImage) + `"}`
+
+	incomplete := `{"chip": "esp32", "flash_size": "4MB", "parts": [` + baseParts + `]}`
+	identity := `{"chip": "esp32", "flash_size": "4MB", "parts": [` + baseParts + `, {"name": "identity", "offset": 3997696, "size": 3, "sha256": "x"}, ` + fullApp + `]}`
+	wrongDigest := `{"chip": "esp32", "flash_size": "4MB", "parts": [` + baseParts + `, {"name": "app", "offset": 65536, "size": 3, "sha256": "` + testSHA256("OTHER") + `"}]}`
+	for name, manifest := range map[string]string{
+		"missing part":    incomplete,
+		"identity part":   identity,
+		"wrong app digest": wrongDigest,
+	} {
+		root := t.TempDir()
+		bz := &firmwareBazel{root: root, flashSet: manifest}
+		err := ExecuteBuildFirmware(BuildFirmwareParams{App: testFirmwareApp(), BuildNumber: 1, OutputDir: t.TempDir(), Bazel: bz, WorkspaceRoot: root})
+		if err == nil {
+			t.Errorf("%s: flash set accepted", name)
+		}
 	}
 }
 
