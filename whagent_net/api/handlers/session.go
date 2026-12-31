@@ -594,13 +594,16 @@ func sessionToProto(sess *session.Session) *pb.Session {
 // event, never the session's own failure event) falls out of `type` never
 // being rewritten here, not out of any special-casing in this mapping.
 func transcriptEventToProto(ev events.Event) *pb.TranscriptEvent {
+	progress, outcome := responseEventFields(ev)
 	return &pb.TranscriptEvent{
-		EventId:     ev.EventID.String(),
-		Seq:         ev.Seq,
-		Turn:        int32(ev.Turn),
-		Type:        ev.Type,
-		Payload:     []byte(ev.Payload),
-		CommittedAt: timestamppb.New(ev.CommittedAt),
+		EventId:          ev.EventID.String(),
+		Seq:              ev.Seq,
+		Turn:             int32(ev.Turn),
+		Type:             ev.Type,
+		Payload:          []byte(ev.Payload),
+		CommittedAt:      timestamppb.New(ev.CommittedAt),
+		ResponseProgress: progress,
+		ResponseOutcome:  outcome,
 	}
 }
 
