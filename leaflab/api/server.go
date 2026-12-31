@@ -17,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
-	"github.com/whale-net/everything/leaflab/apitoken"
 	"github.com/whale-net/everything/leaflab/configcompose"
 	"github.com/whale-net/everything/leaflab/enrolment"
 	"github.com/whale-net/everything/libs/go/grpcauth"
@@ -292,13 +291,6 @@ func boardNameOrEmpty(name *string) string {
 	return *name
 }
 
-// isCredentialCall reports whether the caller authenticated with an API token
-// or agent credential rather than a signed-in user token.
-func isCredentialCall(ctx context.Context) bool {
-	claims, ok := grpcauth.ClaimsFromContext(ctx)
-	return ok && claims.Issuer == apitoken.Issuer
-}
-
 // authorizeBoardWrite returns nil iff the caller is boardID's current
 // owner. Returns codes.PermissionDenied both for a different owner AND for
 // an unowned board (FR6). Consults no role information: FR5 has no admin
@@ -479,6 +471,21 @@ func (s *LeafLabAPIServer) GetDeviceConfig(ctx context.Context, req *pb.GetDevic
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
+	// An unknown device and one the caller does not own get the same answer.
+	boardID, known, err := s.repo.GetBoardIDForDeviceID(ctx, req.DeviceId)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get board for device: %v", err)
+	}
+	if !known {
+		return &pb.GetDeviceConfigResponse{Found: false}, nil
+	}
+	if _, err := s.visibleBoard(ctx, boardID); err != nil {
+		if status.Code(err) == codes.NotFound {
+			return &pb.GetDeviceConfigResponse{Found: false}, nil
+		}
+		return nil, err
+	}
+
 	cfg, err := s.repo.GetLatestAcceptedConfig(ctx, req.DeviceId)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "get config: %v", err)
@@ -534,27 +541,6 @@ func historyWindowTime(v VisibleBoard, t *time.Time) *time.Time {
 		return nil
 	}
 	return t
-}
-
-// requireOwnBoardForCredential limits a credential's reads to boards its owner
-// owns. Signed-in users may read any board.
-func (s *LeafLabAPIServer) requireOwnBoardForCredential(ctx context.Context, boardID int64) error {
-	if !isCredentialCall(ctx) {
-		return nil
-	}
-	callerUserID, err := s.callerUserIDForRead(ctx)
-	if err != nil {
-		return err
-	}
-	ownerID, owned, err := s.repo.GetCurrentBoardOwner(ctx, boardID)
-	if err != nil {
-		return status.Errorf(codes.Internal, "get board owner: %v", err)
-	}
-	if !owned || ownerID != callerUserID {
-		return status.Error(codes.PermissionDenied,
-			"caller does not own this board; an API token or agent credential reads only boards its owner owns")
-	}
-	return nil
 }
 
 // boardOnline reports whether the board is connected or recently heard from.
@@ -779,12 +765,13 @@ func (s *LeafLabAPIServer) GetSensorReadingHistory(ctx context.Context, req *pb.
 		return nil, status.Errorf(codes.InvalidArgument, "range must not exceed %d days", maxHistoryRangeDays)
 	}
 
-	exists, err := s.repo.SensorExists(ctx, req.SensorId)
+	v, err := s.visibleSensor(ctx, req.SensorId)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "check sensor: %v", err)
+		return nil, err
 	}
-	if !exists {
-		return nil, status.Errorf(codes.NotFound, "sensor %d not found", req.SensorId)
+	from = v.Clamp(from)
+	if !to.After(from) {
+		return &pb.GetSensorReadingHistoryResponse{Points: []*pb.ReadingPoint{}, PointCap: historyPointCap}, nil
 	}
 
 	history, err := s.repo.GetSensorReadingHistory(ctx, req.SensorId, from, to)

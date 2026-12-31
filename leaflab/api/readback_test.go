@@ -62,7 +62,7 @@ func TestReadback_CredentialSeesOnlyItsOwnersBoards(t *testing.T) {
 	_, err = srv.GetBoardDetail(ctx, &pb.GetBoardDetailRequest{BoardId: 200})
 	assert.Equal(t, codes.NotFound, status.Code(err))
 	_, err = srv.ListSensorChanges(ctx, &pb.ListSensorChangesRequest{BoardId: 200})
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.Equal(t, codes.NotFound, status.Code(err))
 }
 
 func TestReadback_SignedInUserSeesOnlyOwnBoards(t *testing.T) {
@@ -124,7 +124,7 @@ func TestGetEnrolmentCodeStatus(t *testing.T) {
 	}
 }
 
-func TestGetSensorWiringHistory_CredentialReadsOnlyItsOwnersSensors(t *testing.T) {
+func TestGetSensorWiringHistory_OnlyOwnersSensorsForEveryCaller(t *testing.T) {
 	repo := readbackRepo()
 	repo.users["admin"] = 3
 	repo.admins[3] = true
@@ -136,9 +136,10 @@ func TestGetSensorWiringHistory_CredentialReadsOnlyItsOwnersSensors(t *testing.T
 	}
 
 	assert.Equal(t, codes.OK, read(readbackCredentialCtx("owner"), 10))
-	assert.Equal(t, codes.PermissionDenied, read(readbackCredentialCtx("owner"), 20), "another owner's sensor")
-	assert.Equal(t, codes.PermissionDenied, read(readbackCredentialCtx("owner"), 30), "unowned board")
-	assert.Equal(t, codes.PermissionDenied, read(readbackCredentialCtx("admin"), 20), "no admin bypass")
-	assert.Equal(t, codes.NotFound, read(readbackCredentialCtx("owner"), 999))
-	assert.Equal(t, codes.OK, read(claimsCtx("owner"), 20), "signed-in users read any sensor")
+	assert.Equal(t, codes.OK, read(claimsCtx("owner"), 10), "signed-in owner")
+	assert.Equal(t, codes.NotFound, read(readbackCredentialCtx("owner"), 20), "another owner's sensor")
+	assert.Equal(t, codes.NotFound, read(readbackCredentialCtx("owner"), 30), "unowned board")
+	assert.Equal(t, codes.NotFound, read(readbackCredentialCtx("admin"), 20), "no admin bypass")
+	assert.Equal(t, codes.NotFound, read(claimsCtx("owner"), 20), "signed-in non-owner")
+	assert.Equal(t, codes.NotFound, read(readbackCredentialCtx("owner"), 999), "unknown sensor")
 }

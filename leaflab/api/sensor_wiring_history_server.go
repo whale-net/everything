@@ -11,16 +11,10 @@ import (
 )
 
 // GetSensorWiringHistory returns where a sensor has been wired, newest first.
-// Signed-in users may read any sensor; a credential only its owner's.
+// Only the owner's history from the start of their ownership is returned.
 func (s *LeafLabAPIServer) GetSensorWiringHistory(ctx context.Context, req *pb.GetSensorWiringHistoryRequest) (*pb.GetSensorWiringHistoryResponse, error) {
-	boardID, exists, err := s.repo.GetBoardIDForSensor(ctx, req.SensorId)
+	v, err := s.visibleSensor(ctx, req.SensorId)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "check sensor: %v", err)
-	}
-	if !exists {
-		return nil, status.Errorf(codes.NotFound, "sensor %d not found", req.SensorId)
-	}
-	if err := s.requireOwnBoardForCredential(ctx, boardID); err != nil {
 		return nil, err
 	}
 	periods, err := s.repo.ListSensorWiringHistory(ctx, req.SensorId)
@@ -29,7 +23,11 @@ func (s *LeafLabAPIServer) GetSensorWiringHistory(ctx context.Context, req *pb.G
 	}
 	resp := &pb.GetSensorWiringHistoryResponse{Periods: make([]*pb.WiringPeriod, 0, len(periods))}
 	for _, p := range periods {
-		out := &pb.WiringPeriod{I2CAddress: p.I2CAddress, MuxPath: p.MuxPath, ValidFrom: timestamppb.New(p.ValidFrom)}
+		from, ok := v.ClampPeriod(p.ValidFrom, p.ValidTo)
+		if !ok {
+			continue
+		}
+		out := &pb.WiringPeriod{I2CAddress: p.I2CAddress, MuxPath: p.MuxPath, ValidFrom: timestamppb.New(from)}
 		if p.ValidTo != nil {
 			out.ValidTo = timestamppb.New(*p.ValidTo)
 		}

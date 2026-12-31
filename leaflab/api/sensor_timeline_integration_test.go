@@ -17,21 +17,20 @@ import (
 
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
-	"github.com/whale-net/everything/libs/go/grpcauth"
 )
 
 func TestGetBoardSensorTimeline_ReadsRecordedHistory(t *testing.T) {
 	ctx := context.Background()
 	repo, pool := newTestRepository(t)
 	srv := NewLeafLabAPIServer(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	seedLeafLabUser(t, pool, "timeline-viewer")
-	authCtx := grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Subject: "timeline-viewer"})
-
 	boardID := seedBoard(t, pool, "timeline-board")
+	authCtx := fullHistoryOwnerCtx(t, pool, boardID, "timeline-viewer")
 	typeID := seedSensorType(t, pool, "temperature")
 	id := seedSensor(t, pool, boardID, typeID, "canopy")
 	var regionID int64
-	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO region (name) VALUES ('bench') RETURNING region_id`).Scan(&regionID))
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO region (name, owner_leaflab_user_id)
+		VALUES ('bench', (SELECT leaflab_user_id FROM leaflab_user WHERE oidc_sub = 'timeline-viewer'))
+		RETURNING region_id`).Scan(&regionID))
 
 	exec := func(sql string, args ...any) {
 		_, err := pool.Exec(ctx, sql, args...)
@@ -79,13 +78,13 @@ func TestGetBoardSensorTimeline_RetiredThenAddedAgain(t *testing.T) {
 	b := newSubmitBoard(t)
 	b.acceptedConfig()
 	light := b.sensorNamed("light")
-	seedLeafLabUser(t, b.pool, "timeline-stranger")
+	b.refusalExec(`UPDATE board_owner_history SET full_history = TRUE WHERE board_id = $1 AND valid_to IS NULL`, b.boardID)
 	day := func(d int) time.Time { return time.Date(2026, 1, d, 0, 0, 0, 0, time.UTC) }
 	b.refusalExec(`UPDATE sensor SET registered_at = $2 WHERE sensor_id = $1`, light, day(1))
 	b.refusalExec(`UPDATE sensor_name_history SET valid_from = $2 WHERE sensor_id = $1`, light, day(1))
 
 	row := func() (*pb.SensorTimelineRow, []string) {
-		res, err := b.srv.GetBoardSensorTimeline(boardRegionCallerCtx("timeline-stranger"),
+		res, err := b.srv.GetBoardSensorTimeline(boardRegionCallerCtx("owner-push-sub"),
 			&pb.GetBoardSensorTimelineRequest{BoardId: b.boardID})
 		require.NoError(t, err)
 		require.Len(t, res.Sensors, 1)

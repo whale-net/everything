@@ -117,24 +117,40 @@ func (s *LeafLabAPIServer) RewireChip(ctx context.Context, req *pb.RewireChipReq
 	return &pb.RewireChipResponse{ChangeId: changeID}, nil
 }
 
-// GetSensorChange returns one submitted change and where it stands.
+// GetSensorChange returns one submitted change and where it stands. A change
+// the caller cannot see is NotFound, the same as an unknown id.
 func (s *LeafLabAPIServer) GetSensorChange(ctx context.Context, req *pb.GetSensorChangeRequest) (*pb.GetSensorChangeResponse, error) {
+	notFound := status.Errorf(codes.NotFound, "sensor change %d not found", req.ChangeId)
 	rec, found, err := s.repo.GetSensorChange(ctx, req.ChangeId)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "get sensor change: %v", err)
 	}
 	if !found {
-		return nil, status.Errorf(codes.NotFound, "sensor change %d not found", req.ChangeId)
+		return nil, notFound
 	}
-	if err := s.requireOwnBoardForCredential(ctx, rec.BoardID); err != nil {
+	v, hidden, err := s.callerBoardReadWindow(ctx, rec.BoardID)
+	if err != nil {
 		return nil, err
 	}
-	return &pb.GetSensorChangeResponse{Change: sensorChangeProto(rec, time.Now())}, nil
+	if v == nil {
+		return nil, notFound
+	}
+	visible, ok := changeInWindow(rec, *v, hidden)
+	if !ok {
+		return nil, notFound
+	}
+	return &pb.GetSensorChangeResponse{Change: sensorChangeProto(visible, time.Now())}, nil
 }
 
-// ListSensorChanges returns a board's submitted changes, newest first.
+// ListSensorChanges returns a board's submitted changes, newest first, from
+// the start of the caller's ownership of the board.
 func (s *LeafLabAPIServer) ListSensorChanges(ctx context.Context, req *pb.ListSensorChangesRequest) (*pb.ListSensorChangesResponse, error) {
-	if err := s.requireOwnBoardForCredential(ctx, req.BoardId); err != nil {
+	v, err := s.visibleBoard(ctx, req.BoardId)
+	if err != nil {
+		return nil, err
+	}
+	hidden, err := s.hiddenSensorIDsForCaller(ctx)
+	if err != nil {
 		return nil, err
 	}
 	records, err := s.repo.ListSensorChanges(ctx, req.BoardId)
@@ -144,9 +160,64 @@ func (s *LeafLabAPIServer) ListSensorChanges(ctx context.Context, req *pb.ListSe
 	resp := &pb.ListSensorChangesResponse{}
 	now := time.Now()
 	for _, rec := range records {
-		resp.Changes = append(resp.Changes, sensorChangeProto(rec, now))
+		visible, ok := changeInWindow(rec, v, hidden)
+		if !ok {
+			continue
+		}
+		resp.Changes = append(resp.Changes, sensorChangeProto(visible, now))
 	}
 	return resp, nil
+}
+
+// changeInWindow returns rec as the caller may read it. ok is false when the
+// change was submitted before the caller's history window. Otherwise sensors
+// the caller cannot see are dropped and a last-heard time from before the
+// window reads as never heard.
+func changeInWindow(rec sensorchange.Record, v VisibleBoard, hidden map[int64]bool) (sensorchange.Record, bool) {
+	if !v.Sees(rec.SubmittedAt) {
+		return sensorchange.Record{}, false
+	}
+	rec.BoardLastHeardAt = historyWindowTime(v, rec.BoardLastHeardAt)
+	kept := rec.Sensors[:0:0]
+	for _, sensor := range rec.Sensors {
+		if sensor.SensorID != nil && hidden[*sensor.SensorID] {
+			continue
+		}
+		kept = append(kept, sensor)
+	}
+	rec.Sensors = kept
+	return rec, true
+}
+
+// callerBoardReadWindow returns the caller's window on boardID and the sensors
+// hidden from them. A nil VisibleBoard means the board is not visible.
+func (s *LeafLabAPIServer) callerBoardReadWindow(ctx context.Context, boardID int64) (*VisibleBoard, map[int64]bool, error) {
+	v, err := s.visibleBoard(ctx, boardID)
+	if status.Code(err) == codes.NotFound {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	hidden, err := s.hiddenSensorIDsForCaller(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &v, hidden, nil
+}
+
+// hiddenSensorIDsForCaller returns the sensors the caller may not see because
+// they were retired before the caller's ownership began.
+func (s *LeafLabAPIServer) hiddenSensorIDsForCaller(ctx context.Context) (map[int64]bool, error) {
+	readerID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hidden, err := s.repo.HiddenSensorIDs(ctx, readerID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list hidden sensors: %v", err)
+	}
+	return hidden, nil
 }
 
 var sensorChangeStatuses = map[sensorchange.Status]pb.SensorChangeStatus{

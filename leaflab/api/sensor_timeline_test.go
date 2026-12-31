@@ -69,7 +69,7 @@ func TestDeriveSensorTimeline_EachChangeSplitsABar(t *testing.T) {
 	h := baseTimelineHistory()
 	h.Names = []TimelineValue[string]{{timelineSpan(0, 2), "a"}, {timelineSpan(2), "b"}}
 	h.Wiring = []TimelineValue[TimelineWiring]{{timelineSpan(0, 4), timelineMux(1)}, {timelineSpan(4), timelineMux(2)}}
-	h.Regions = []TimelineValue[string]{{timelineSpan(6, 8), "bench"}, {timelineSpan(8), "shelf"}}
+	h.Regions = []TimelineValue[TimelineRegion]{{timelineSpan(6, 8), TimelineRegion{RegionID: 1, Name: "bench"}}, {timelineSpan(8), TimelineRegion{RegionID: 2, Name: "shelf"}}}
 
 	assert.Equal(t, []string{
 		timelineText1("a", "1", "", 0, 2),
@@ -137,4 +137,14 @@ func TestGetBoardSensorTimeline_CredentialsRefused(t *testing.T) {
 	assert.Equal(t, codes.PermissionDenied, status.Code(err), "%v", err)
 	assert.False(t, *reached)
 	assert.Zero(t, store.Verified())
+}
+
+func TestDeriveSensorTimelineStartsAtOwnershipWindow(t *testing.T) {
+	h := baseTimelineHistory()
+	h.Names = []TimelineValue[string]{{timelineSpan(0, 2), "a"}, {timelineSpan(2), "b"}}
+	h.RegisteredAt = timelineSpan(3).From
+
+	assert.Equal(t, []string{
+		timelineText1("b", "1", "", 3),
+	}, timelineText(DeriveSensorTimeline(h, TimelinePeriod{}, nil)))
 }

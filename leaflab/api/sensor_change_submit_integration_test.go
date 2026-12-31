@@ -315,12 +315,11 @@ func TestSubmitSensorChange_ChipCatalogAndSensorWiringAreReadable(t *testing.T) 
 }
 
 func TestSensorChangeRead_ListsAndMarksReplacedChanges(t *testing.T) {
-	ctx := context.Background()
 	b := newSubmitBoard(t)
 	b.acceptedConfig()
 	added := b.addSHT3x(0x44, refusalNew("air"))
 
-	got, err := b.srv.GetSensorChange(ctx, &pb.GetSensorChangeRequest{ChangeId: added})
+	got, err := b.srv.GetSensorChange(b.ctx, &pb.GetSensorChangeRequest{ChangeId: added})
 	require.NoError(t, err)
 	assert.Equal(t, pb.SensorChangeStatus_SENSOR_CHANGE_STATUS_WAITING, got.Change.Status)
 	assert.Equal(t, pb.SensorChangeKind_SENSOR_CHANGE_KIND_ADD, got.Change.Kind)
@@ -332,7 +331,7 @@ func TestSensorChangeRead_ListsAndMarksReplacedChanges(t *testing.T) {
 	rewired := b.rewire(light, 0x5c, nil)
 	again := b.rewire(light, 0x23, nil)
 
-	list, err := b.srv.ListSensorChanges(ctx, &pb.ListSensorChangesRequest{BoardId: b.boardID})
+	list, err := b.srv.ListSensorChanges(b.ctx, &pb.ListSensorChangesRequest{BoardId: b.boardID})
 	require.NoError(t, err)
 	require.Len(t, list.Changes, 3)
 	superseded := map[int64]bool{}
@@ -342,7 +341,7 @@ func TestSensorChangeRead_ListsAndMarksReplacedChanges(t *testing.T) {
 	assert.Equal(t, map[int64]bool{added: false, rewired: true, again: false}, superseded)
 	assert.Equal(t, again, list.Changes[0].ChangeId, "newest first")
 
-	_, err = b.srv.GetSensorChange(ctx, &pb.GetSensorChangeRequest{ChangeId: again + 1})
+	_, err = b.srv.GetSensorChange(b.ctx, &pb.GetSensorChangeRequest{ChangeId: again + 1})
 	assert.Equal(t, codes.NotFound, status.Code(err))
 }
 
