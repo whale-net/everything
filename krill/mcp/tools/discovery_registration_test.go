@@ -5,7 +5,7 @@
 // a real in-memory MCP client/server connection
 // (mcp.NewInMemoryTransports), mirroring console_registration_test.go.
 // The real server.PersonaMiddleware gates every call; operatorPersona
-// stands in for the mcpauth bearer check transport.go performs over HTTP.
+// stands in for the mcpauth bearer check /mcp performs over HTTP.
 package tools_test
 
 import (

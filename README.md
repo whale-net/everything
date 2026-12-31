@@ -88,7 +88,12 @@ generate the gitignored `.pi/mcp.json` with:
 
 ```bash
 bazel run //tools/scripts:sync_plugins -- pi --list
-bazel run //tools/scripts:sync_plugins -- pi --add krill-design,krill-work
-bazel run //tools/scripts:sync_plugins -- pi --remove krill-work
+bazel run //tools/scripts:sync_plugins -- pi --add krill,krill-readonly
+bazel run //tools/scripts:sync_plugins -- pi --remove krill-readonly
+# Point Pi's krill servers at dev or local Tilt; without the variable, prod
+KRILL_MCP_URL=http://localhost:8084 bazel run //tools/scripts:sync_plugins -- pi --add krill
 # Pass --replace to drop servers outside root .mcp.json + selected plugins
 ```
+
+To move a Pi config off older krill plugins, see "Claude Code plugins" in
+[krill/README.md](krill/README.md).

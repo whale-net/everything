@@ -146,7 +146,7 @@ func (p *Provider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		}
 		kind, canonical := p.cfg.Binding.resolve(q["resource"])
 		switch {
-		case kind == ResourceInvalid:
+		case kind == ResourceInvalid, kind == ResourceUnbound && p.cfg.Binding.RequireBound:
 			writeAuthorizeRedirectError(w, r, redirectURI, state, "invalid_target")
 			return
 		case kind == ResourceBound && persona == "":

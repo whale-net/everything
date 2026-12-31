@@ -121,6 +121,37 @@ func (w credentialsWorld) identity(t *testing.T) string {
 
 var consentTokenValue = regexp.MustCompile(`name="consent_token" value="([^"]+)"`)
 
+// signInRefusal starts a sign-in for resource and returns the error /authorize
+// redirected with. krill refuses every sign-in that names no URL or the base address.
+func (w credentialsWorld) signInRefusal(t *testing.T, resource string) string {
+	t.Helper()
+	reg := httptest.NewRequest(http.MethodPost, itUIURL+"/register",
+		strings.NewReader(`{"client_name":"test client","redirect_uris":["`+itRedirectURI+`"]}`))
+	reg.Header.Set("Content-Type", "application/json")
+	rec := w.serve(reg)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var client struct {
+		ID string `json:"client_id"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &client))
+	sum := sha256.Sum256([]byte(strings.Repeat("v", 43)))
+	q := url.Values{
+		"response_type":         {"code"},
+		"client_id":             {client.ID},
+		"redirect_uri":          {itRedirectURI},
+		"code_challenge":        {base64.RawURLEncoding.EncodeToString(sum[:])},
+		"code_challenge_method": {"S256"},
+	}
+	if resource != "" {
+		q.Set("resource", resource)
+	}
+	rec = w.serve(httptest.NewRequest(http.MethodGet, itUIURL+"/authorize?"+q.Encode(), nil))
+	require.Equal(t, http.StatusFound, rec.Code, rec.Body.String())
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	require.NoError(t, err)
+	return loc.Query().Get("error")
+}
+
 // signIn runs a client's whole sign-in for resource and returns the token.
 func (w credentialsWorld) signIn(t *testing.T, resource string) string {
 	t.Helper()
@@ -171,17 +202,20 @@ func (w credentialsWorld) signIn(t *testing.T, resource string) string {
 	return issued.AccessToken
 }
 
-// Every way of minting lands in the right table with its origin. A sign-in to
-// the base address and a store-named credential are unbound; the page and the
-// self-serve API create only URL-bound credentials.
+// Every way of minting lands in the right table with its origin. A store-named
+// credential is unbound; the sign-in, the page and the self-serve API create
+// only URL-bound credentials.
 func TestCredentials_EveryWayOfMintingIsRecorded(t *testing.T) {
 	pool, runner := newCredentialsDB(t)
 	require.NoError(t, runner.Up())
 	w := startCredentialsWorld(t, pool)
 	ctx := auth.WithPersona(t.Context(), "swarm_operator")
 
-	token := w.signIn(t, itMCPURL)
-	_, cred, err := w.app.credentials.Verify(t.Context(), token)
+	assert.Equal(t, "invalid_target", w.signInRefusal(t, itMCPURL), "a sign-in to the base address is refused")
+	token := w.signIn(t, itFilteredURL)
+	bound, err := auth.NewBoundCredentialStore(t.Context(), auth.BoundStoreConfig{Pool: pool})
+	require.NoError(t, err)
+	_, cred, err := bound.Verify(t.Context(), token, itFilteredURL)
 	require.NoError(t, err)
 	assert.Equal(t, auth.OriginSignIn, cred.Origin)
 	_, _, err = w.app.credentials.MintNamed(ctx, w.identity(t), "ci runner")
@@ -191,18 +225,19 @@ func TestCredentials_EveryWayOfMintingIsRecorded(t *testing.T) {
 	}).Code)
 	require.Equal(t, http.StatusCreated, w.postForm("/credentials", url.Values{"resource": {itFilteredURL}}).Code)
 
-	assert.Equal(t, 1, w.count(t, `SELECT count(*) FROM mcp_credential WHERE origin = 'sign_in' AND name IS NULL`))
+	assert.Zero(t, w.count(t, `SELECT count(*) FROM mcp_credential WHERE origin = 'sign_in'`))
 	assert.Equal(t, 1, w.count(t, `SELECT count(*) FROM mcp_credential WHERE origin = 'named' AND name = 'ci runner'`))
 	assert.Equal(t, 1, w.count(t, `SELECT count(*) FROM mcp_bound_credential WHERE origin = 'named' AND name = 'page runner' AND resource = '`+itFilteredURL+`'`))
 	assert.Equal(t, 1, w.count(t, `SELECT count(*) FROM mcp_bound_credential WHERE origin = 'self_serve' AND name IS NULL AND resource = '`+itFilteredURL+`'`))
-	assert.Equal(t, 2, w.count(t, `SELECT count(*) FROM mcp_bound_credential`))
+	assert.Equal(t, 1, w.count(t, `SELECT count(*) FROM mcp_bound_credential WHERE origin = 'sign_in' AND resource = '`+itFilteredURL+`'`))
+	assert.Equal(t, 3, w.count(t, `SELECT count(*) FROM mcp_bound_credential`))
 	assert.Zero(t, w.count(t, `SELECT count(*) FROM mcp_bound_auth_code`))
 
 	body := w.page(t)
 	for _, name := range []string{"Sign-in", "ci runner", "page runner", "Unnamed"} {
 		assert.Contains(t, body, ">"+name+"</td>")
 	}
-	assert.Equal(t, 2, strings.Count(body, `data-krill="credential-unbound"`))
+	assert.Equal(t, 1, strings.Count(body, `data-krill="credential-unbound"`))
 }
 
 // A sign-in naming a filtered /mcp URL issues a token bound to that URL and
@@ -262,8 +297,7 @@ func TestCredentials_StartingBeforeTheMigration(t *testing.T) {
 	w := startCredentialsWorld(t, pool)
 	ctx := auth.WithPersona(t.Context(), "swarm_operator")
 
-	_, _, err := w.app.credentials.Verify(t.Context(), w.signIn(t, itMCPURL))
-	require.NoError(t, err)
+	assert.Equal(t, "invalid_target", w.signInRefusal(t, itMCPURL))
 	plainBefore := w.count(t, `SELECT count(*) FROM mcp_credential`)
 
 	page := w.postForm(credentialsMintPath, url.Values{"name": {"ci runner"}, "tools": {"all"}})
@@ -275,10 +309,9 @@ func TestCredentials_StartingBeforeTheMigration(t *testing.T) {
 	assert.NotContains(t, api.Body.String(), `"token"`)
 	assert.Equal(t, plainBefore, w.count(t, `SELECT count(*) FROM mcp_credential`), "the refused creations store nothing")
 
-	_, _, err = w.app.credentials.MintNamed(ctx, w.identity(t), "ci runner")
+	_, _, err := w.app.credentials.MintNamed(ctx, w.identity(t), "ci runner")
 	require.NoError(t, err)
 	body := w.page(t)
-	assert.Contains(t, body, ">Sign-in</td>")
 	assert.Contains(t, body, ">ci runner</td>")
 	assert.NotContains(t, body, `data-krill="credentials-alert"`)
 
@@ -289,7 +322,7 @@ func TestCredentials_StartingBeforeTheMigration(t *testing.T) {
 	require.NoError(t, err)
 	itBoundRowLivesAnHour(t, pool, cred.ID.String())
 
-	w.signIn(t, itMCPURL)
+	w.signIn(t, itFilteredURL)
 	assert.Contains(t, w.page(t), cred.ID.String(), "shown without a restart")
 	w.postForm(credentialRevokePath(cred.ID.String()), nil)
 	assert.NotContains(t, w.page(t), cred.ID.String())

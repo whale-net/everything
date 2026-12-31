@@ -1,9 +1,8 @@
 # The filtered `/mcp` endpoint
 
 `krill/mcp` serves every krill tool at one endpoint, `/mcp`, narrowed by the
-URL's query. It sits beside the original mounts (`/mcp/spec`, `/mcp/design`,
-`/mcp/work`, `/mcp/ops`), which keep their own tools, doors and metadata until
-they are removed. The code is `krill/mcp/server/endpoint.go`.
+URL's query. The only other paths are its metadata and `/healthz`; anything
+else is a 404. The code is `krill/mcp/server/endpoint.go`.
 
 **Sign-in for `/mcp` issues a token bound to the requested URL.** The token is
 accepted only at that exact URL; see
@@ -21,8 +20,9 @@ accepted only at that exact URL; see
 - `krill/mcpurl` owns the rules, shared by the MCP server and sign-in so the
   two cannot disagree. An unknown, empty or repeated part is an error, never a
   wider filter. `/mcp?` with nothing after the `?` is the unfiltered URL.
-- `tools.Catalog` builds one server per filter from the bundles the original
-  mounts use. Every set includes `get_scope` and `list_products`, and
+- `tools.Catalog` builds one server per filter from one bundle per set
+  (`RegisterAll`, `RegisterDesignSurface`, `RegisterWorkAll`,
+  `RegisterOpsSurface`). Every set includes `get_scope` and `list_products`, and
   `init_session` when one of its tools needs a krill session.
 - A tool's own persona check still applies: a filter narrows what is offered
   and never grants access.
@@ -77,10 +77,6 @@ guarded.
 `KRILL_MCP_PUBLIC_URL`, never one derived from the `Host` header. Slug order,
 repeated slugs, parameter order and percent-encoding do not matter.
 
-**Bound tokens do not work on the original mounts.** They live in their own
-table (see [`20-krill-ui-mcpauth-front-door.md`](20-krill-ui-mcpauth-front-door.md)),
-which the original mounts' store never reads.
-
 **Why any session id is refused.** The endpoint is stateless and never issues
 one, so an id can only have come from somewhere else. Refusing them all keeps
 an MCP session usable only at the URL that opened it, on every replica, with
@@ -94,11 +90,8 @@ exactly one, and resolves it with the same `mcpurl` rules as a person's token.
 Only if it names the requested URL is the token verified, against that same
 audience string, so nothing read early counts until the signature holds.
 
-- An audience that is the base address, an original mount or another filter is
-  refused with 401. The original mounts accept only the base address, so a
-  `/mcp` token is refused there.
-- The caller is the `agent` persona, as on the original mounts: it can never
-  call an operator-only tool, and `?mode=readonly` limits it to pure reads.
+- An audience that is the base address or another filter is refused with 401.
+- The caller is the `agent` persona: it can never call an operator-only tool, and `?mode=readonly` limits it to pure reads.
 - These tokens carry their own expiry and use no krill credential table.
 
 ## Discovery
@@ -107,12 +100,12 @@ A 401 points to
 `<public URL>/.well-known/oauth-protected-resource/mcp`, with the request's
 query. That document needs no token. Its `resource` repeats the filters as the
 client wrote them, not in canonical form, because clients compare it with the
-URL they used. The metadata at `/.well-known/oauth-protected-resource` and the
-original mounts' challenges are separate and unchanged.
+URL they used. There is no document at the bare
+`/.well-known/oauth-protected-resource`: the base address is not an MCP URL.
 
 ## When it cannot verify
 
-Each of these logs one WARNING at boot and leaves the original mounts working:
+Each of these logs one WARNING at boot:
 
 - migration `040_mcp_bound_credential` has not been applied. `/mcp` refuses
   every opaque token; agent tokens are unaffected.

@@ -65,7 +65,7 @@ type SetOutcomeBarInput struct {
 type OutcomeBarStore interface {
 	// Upsert converges on the single row for in.ChannelID (NFR1):
 	// repeated calls with identical values leave exactly one row and
-	// return the same id. Validates in.MetricName ==
+	// return the same row values, including updated_at. Validates in.MetricName ==
 	// OutcomeBarMetricViews (else ErrUnsupportedOutcomeBarMetric) and
 	// in.ThresholdValue >= 0 (else ErrInvalidOutcomeBarThreshold) before
 	// touching the database -- either rejection writes nothing.
@@ -105,7 +105,12 @@ func (s outcomeBarStore) Upsert(ctx context.Context, in SetOutcomeBarInput) (Out
 		ON CONFLICT (channel_id) DO UPDATE
 			SET metric_name = EXCLUDED.metric_name,
 			    threshold_value = EXCLUDED.threshold_value,
-			    updated_at = NOW(),
+			    updated_at = CASE
+			        WHEN (outcome_bar.metric_name, outcome_bar.threshold_value, outcome_bar.updated_by_person_id)
+			             IS DISTINCT FROM (EXCLUDED.metric_name, EXCLUDED.threshold_value, EXCLUDED.updated_by_person_id)
+			        THEN NOW()
+			        ELSE outcome_bar.updated_at
+			    END,
 			    updated_by_person_id = EXCLUDED.updated_by_person_id
 		RETURNING id, channel_id, metric_name, threshold_value, updated_at, updated_by_person_id
 	`, in.ChannelID, in.MetricName, in.ThresholdValue, in.UpdatedByPersonID).Scan(

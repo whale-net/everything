@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "krill": {
+      "type": "http",
+      "url": "${KRILL_MCP_URL:-https://mcp.krill.whalenet.app}/mcp"
+    }
+  }
+}

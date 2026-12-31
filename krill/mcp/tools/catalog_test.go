@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -118,7 +119,7 @@ func takesCatalogSession(t *testing.T, tool *mcp.Tool) bool {
 	return strings.Contains(string(raw), `"krill_session_id"`)
 }
 
-// surfaceTools lists what each persona's bundle puts on its original mount.
+// surfaceTools lists what each persona's bundle puts on a server of its own.
 func (fx catalogFixture) surfaceTools(t *testing.T) map[string][]*mcp.Tool {
 	t.Helper()
 	out := map[string][]*mcp.Tool{}
@@ -226,8 +227,69 @@ func TestCatalog_EveryFilterServesExactlyItsSet(t *testing.T) {
 	}
 }
 
-// The sets clients are most likely to depend on, stated without deriving them
-// from the bundles.
+// personaTools is the exact tool set each persona filter adds to get_scope and
+// list_products. Spelled out rather than derived, so moving a registration
+// between bundles cannot change what a client sees unnoticed.
+var personaTools = map[string][]string{
+	"spec": {
+		"get_feature_set_slice", "get_feature_slice", "get_requirement_slice", "get_product_slice",
+	},
+	"design": {
+		"init_session", "get_scope",
+		"create_product", "create_feature_set", "create_load_bearing_decision", "create_persona",
+		"create_non_goal", "create_feature", "create_requirement",
+		"amend_product", "amend_feature_set", "amend_feature", "amend_requirement", "amend_persona",
+		"amend_non_goal", "amend_load_bearing_decision", "amend_milestone", "amend_milepebble",
+		"amend_deferral", "reparent_feature", "amend_note",
+		"void_entity", "list_void_events",
+		"withdraw_delivers", "withdraw_must_not_foreclose",
+		"resolve_non_goal", "list_non_goal_promotions",
+		"list_products", "set_product_current_state", "get_product_current_state",
+		"list_personas", "list_non_goals",
+		"open_design_session", "append_revision_event", "propose_entities", "get_design_session",
+		"get_design_session_slice", "list_open_questions", "list_product_design_sessions",
+		"create_milestone", "set_fr_budget", "set_milestone_notes", "add_delivers",
+		"add_must_not_foreclose", "add_deferral", "add_ships_alongside", "get_milestone",
+		"create_milepebble", "add_milepebble_scope", "add_discovered_scope", "list_milepebbles",
+		"list_product_delivery",
+		"set_milestone_status", "get_milestone_status", "get_milestone_status_history",
+		"mark_delivered_item_shipped", "get_delivery_breakdown",
+		"move_delivery_scope", "get_backlog",
+		"abandon_milestone",
+		"add_lb_protects", "withdraw_lb_protects", "list_protecting_decisions",
+		"get_task", "list_tasks", "abandon_task",
+		"list_entity_notes",
+	},
+	"work": {
+		"init_session", "get_scope", "list_products", "get_milestone", "list_milepebbles",
+		"list_product_delivery", "get_milestone_status", "get_milestone_status_history",
+		"create_task", "declare_task_dependencies", "get_task", "list_tasks", "list_product_tasks",
+		"get_product_task_progress", "count_product_tasks", "claim_task", "heartbeat_task",
+		"complete_task", "abandon_task", "record_note", "transition_note_lifecycle",
+	},
+	"ops": {
+		"list_claimed_tasks", "list_cancelled_tasks", "list_open_notes", "list_escalated_tasks",
+		"count_claimed_tasks", "count_cancelled_tasks", "count_escalated_tasks", "count_open_notes",
+		"console_overview_counts",
+		"cancel_task", "release_task", "escalate_task", "requeue_task",
+	},
+}
+
+func TestCatalog_PersonaSetsArePinned(t *testing.T) {
+	catalog := newCatalogFixture().catalog()
+	for persona, own := range personaTools {
+		want := map[string]bool{"get_scope": true, "list_products": true}
+		if persona != "spec" {
+			want["init_session"] = true
+		}
+		for _, name := range own {
+			want[name] = true
+		}
+		got := catalogToolNames(listCatalogTools(t, connectCatalogServer(t, catalog.Server(catalogFilter(t, []string{persona}, false)), "swarm_operator")))
+		assert.ElementsMatch(t, slices.Collect(maps.Keys(want)), got, persona)
+	}
+}
+
 func TestCatalog_SessionToolFollowsTheSet(t *testing.T) {
 	catalog := newCatalogFixture().catalog()
 	for persona, want := range map[string]bool{"spec": false, "design": true, "work": true, "ops": true} {
@@ -248,7 +310,7 @@ func TestCatalog_OperatorTaskActionsAreOnlyInOps(t *testing.T) {
 
 // A tool means the same thing wherever it is offered. This also catches two
 // different tools sharing a name, which a by-name union would hide.
-func TestCatalog_ToolsAreIdenticalToTheOriginalMounts(t *testing.T) {
+func TestCatalog_ToolsAreIdenticalInEverySet(t *testing.T) {
 	fx := newCatalogFixture()
 	unfiltered := map[string]*mcp.Tool{}
 	for _, tool := range listCatalogTools(t, connectCatalogServer(t, fx.catalog().Server(mcpurl.Filter{}), "swarm_operator")) {

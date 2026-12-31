@@ -36,14 +36,12 @@ the new path.
         │            │       browser, credential widget -- templ on the
         │            │       shared //libs/go/htmxui + daisyUI stack, no
         │            │       bundler); mounts auth's /authorize, /token,
-        │            │       /register, and discovery -- the SignInURL
-        │            │       mcp's auth front door redirects to
+        │            │       /register, and discovery -- where an
+        │            │       MCP client signs in for /mcp
         │            │
-        │       external-api: the FR10/NFR1 spec surface -- /mcp/spec,
-        │       the same FR5-FR9 slice query as `api`'s /slices/...
-        │       routes, over MCP
-        │       (/mcp/design, /mcp/work, /mcp/ops and the filtered /mcp
-        │       are its other surfaces: ARCHITECTURE/18, 19, 31, 38)
+        │       external-api: every krill tool over MCP at /mcp, narrowed
+        │       by the URL's filters (ARCHITECTURE/38; the tool sets:
+        │       18, 19, 26, 31)
         │
    external-api: /healthz, /sessions/init, the M1 entity write API (issue
    #2490 — create/attach only), and the FR5-FR9 scoped-slice query surface
@@ -92,8 +90,8 @@ query" section below).
 | [`ARCHITECTURE/15-krill-session-two-session-ids.md`](ARCHITECTURE/15-krill-session-two-session-ids.md) | `krill_session` and the two session ids (FR3, #2489) |
 | [`ARCHITECTURE/16-init-and-write-gate.md`](ARCHITECTURE/16-init-and-write-gate.md) | `init` and the write gate (FR3, #2489) — the api auth front door, roles, derived-identity `init`, session expiry, rollout order, `RequireSession` |
 | [`ARCHITECTURE/17-scoped-slice-query.md`](ARCHITECTURE/17-scoped-slice-query.md) | The scoped-slice query (LB7, issue #2491) — `slice.Document`'s five granularities |
-| [`ARCHITECTURE/18-mcp-spec-surface.md`](ARCHITECTURE/18-mcp-spec-surface.md) | The MCP spec surface (FR10/NFR1, issue #2494) — the two-front-door pattern, `/mcp/spec` |
-| [`ARCHITECTURE/19-design-session-mcp-surface.md`](ARCHITECTURE/19-design-session-mcp-surface.md) | The design-session MCP surface (FR1-FR10 over MCP, NFR4, issue #2547) — `/mcp/design`, `RegisterWrite` |
+| [`ARCHITECTURE/18-mcp-spec-surface.md`](ARCHITECTURE/18-mcp-spec-surface.md) | The MCP spec surface (FR10/NFR1, issue #2494) — the `spec` tool set, authorization by persona |
+| [`ARCHITECTURE/19-design-session-mcp-surface.md`](ARCHITECTURE/19-design-session-mcp-surface.md) | The design-session MCP surface (FR1-FR10 over MCP, NFR4, issue #2547) — the `design` tool set, `RegisterWrite` |
 | [`ARCHITECTURE/20-krill-ui-mcpauth-front-door.md`](ARCHITECTURE/20-krill-ui-mcpauth-front-door.md) | krill/ui and the auth front door (the auth-flow gap) |
 | [`ARCHITECTURE/21-markdown-importer.md`](ARCHITECTURE/21-markdown-importer.md) | The markdown importer and the delivery-axis association (FR16, FR17, issue #2492), plus one-time import completion (M2's FR12) and completeness accounting / the whagent_net import (M2's FR11) |
 | [`ARCHITECTURE/22-amend-as-of-history-reads.md`](ARCHITECTURE/22-amend-as-of-history-reads.md) | Amend and as-of history reads (FR11, FR12, issue #2493) — the SCD2 close-and-open write, as-of slice assembly |
@@ -105,7 +103,7 @@ query" section below).
 | [`ARCHITECTURE/28-work-axis-m4.md`](ARCHITECTURE/28-work-axis-m4.md) | The work axis (M4): task, claim, lease, attempt, note (root plan issue #2717, conformance issue #2728) — the whole-milestone view |
 | [`ARCHITECTURE/29-open-items.md`](ARCHITECTURE/29-open-items.md) | Open items — what's still unwired or open as of the most recent milestone |
 | [`ARCHITECTURE/30-operator-release-and-manual-escalate.md`](ARCHITECTURE/30-operator-release-and-manual-escalate.md) | Operator `release` and manual `escalate` (FR8, FR9, issue #2872) — force-close, attempt accounting, and the already-escalated design choice |
-| [`ARCHITECTURE/31-escalation-console-m5.md`](ARCHITECTURE/31-escalation-console-m5.md) | The escalation/intervention/console axis (M5, root plan issue #2851, conformance issue #2877) — the whole-milestone view: component map addendum, the escalation state machine, the claimability predicate, the `/mcp/ops` mount, the console paging contract, both design-ambiguity resolutions, and the `ListClaimedTasks` claim join |
+| [`ARCHITECTURE/31-escalation-console-m5.md`](ARCHITECTURE/31-escalation-console-m5.md) | The escalation/intervention/console axis (M5, root plan issue #2851, conformance issue #2877) — the whole-milestone view: component map addendum, the escalation state machine, the claimability predicate, the operator-only tools, the console paging contract, both design-ambiguity resolutions, and the `ListClaimedTasks` claim join |
 | [`ARCHITECTURE/32-ui-write-identity.md`](ARCHITECTURE/32-ui-write-identity.md) | The signed-in operator's identity on `ui`'s own write path (LB4) — forwarded operator bearer token → `api` auth door → `POST /sessions/init` (identity derived, empty body) → `X-Krill-Session-Id` |
 | [`ARCHITECTURE/33-scd2-amend-all-spec-kinds.md`](ARCHITECTURE/33-scd2-amend-all-spec-kinds.md) | SCD2 amend across every spec-axis kind (FR 8b2e87d1, FR f0f6bc18, FR 39373553, FR b2767a89) — the shared `supersede` body, the reparent/re-kind refusal, sibling-name uniqueness, and migration 020's SCD2 `milestone_ref` |
 | [`ARCHITECTURE/34-single-delivery-parent.md`](ARCHITECTURE/34-single-delivery-parent.md) | One delivery parent, batched — why the Now/Next/Later FeatureSet names are cosmetic, the batched `add_delivers`, and the competing-milestone refusal that makes `move_delivery_scope` the re-cut |

@@ -1,97 +1,25 @@
 package server
 
-// Shared fakes and helpers for this package's pure-Go unit tests
-// (auth_test.go, whagent_auth_test.go, registry_test.go) -- no Docker
-// required, runs as part of `bazel test //...`. Mirrors
-// audience_score_system/mcp/server/fakes_test.go's own split: being in
-// package server (not server_test) lets these tests reach withPersona and
-// Registry's unexported fields directly.
+// Shared helpers for this package's unit tests.
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"errors"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
-
-	"github.com/whale-net/everything/libs/go/auth"
-	"github.com/whale-net/everything/libs/go/whagent"
 )
 
-// ── fake auth.CredentialStore ─────────────────────────────────────────────
-
-// fakeCredentialStore implements auth.CredentialStore against a single
-// fixed valid token -- enough to drive whagent_auth.go's
-// DualAuthHTTPHandler's auth branch without krill's not-yet-migrated
-// real credential table (see mcp/main.go's rejectingCredentialStore doc
-// comment for that gap). Mint/Revoke/List are not used by these tests.
-type fakeCredentialStore struct {
-	validToken string
-	identity   string
-}
-
-func (f fakeCredentialStore) Mint(context.Context, string) (string, auth.Credential, error) {
-	return "", auth.Credential{}, errors.New("fakeCredentialStore.Mint is not used by these tests")
-}
-
-func (f fakeCredentialStore) Verify(_ context.Context, rawToken string) (string, auth.Credential, error) {
-	if rawToken == f.validToken {
-		return f.identity, auth.Credential{Identity: f.identity, Persona: "swarm_operator"}, nil
-	}
-	return "", auth.Credential{}, auth.ErrInvalidCredential
-}
-
-func (f fakeCredentialStore) Revoke(context.Context, uuid.UUID, string) error {
-	return errors.New("fakeCredentialStore.Revoke is not used by these tests")
-}
-
-func (f fakeCredentialStore) List(context.Context, string) ([]auth.Credential, error) {
-	return nil, errors.New("fakeCredentialStore.List is not used by these tests")
-}
-
-var _ auth.CredentialStore = fakeCredentialStore{}
-
-// ── mcp.Request construction ─────────────────────────────────────────────────
-
-// requestWithExtra builds the minimal mcp.Request PersonaMiddleware and
-// WhagentPersonaMiddleware read: only GetExtra() matters to either, so
-// Session/Params are left zero.
+// requestWithExtra builds the minimal mcp.Request PersonaMiddleware reads.
 func requestWithExtra(extra *mcp.RequestExtra) mcp.Request {
 	return &mcp.ServerRequest[*mcp.CallToolParams]{Extra: extra}
 }
 
-// ── whagent Signer/Verifier fixture ──────────────────────────────────────────
-
-// newTestWhagentVerifier builds a whagent.Signer/Verifier pair for issuer,
-// mirroring libs/go/whagent's own unexported newTestSigner fixture
-// (duplicated at the width this package's tests actually need, exactly
-// like audience_score_system/mcp/server/whagent_auth_test.go's own copy).
-func newTestWhagentVerifier(t *testing.T, issuer string) (*whagent.Signer, *whagent.Verifier) {
-	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	require.NoError(t, err)
-	signer, err := whagent.New(priv, issuer, "test-key-1")
-	require.NoError(t, err)
-	verifier, err := whagent.NewVerifierFromKey(pub, issuer)
-	require.NoError(t, err)
-	return signer, verifier
-}
-
 // ── in-memory client/server plumbing ─────────────────────────────────────────
 
-// newTestServer builds a bare *mcp.Server plus a Registry constructed
-// directly from an unexported field literal (bypassing NewRegistry, which
-// takes no other dependency but is spelled out here for parity with
-// audience_score_system's own newTestRegistry). If persona is non-empty,
-// every request is authenticated as that Persona via a fixed receiving
-// middleware standing in for PersonaMiddleware/WhagentPersonaMiddleware
-// (those two are covered directly by auth_test.go/whagent_auth_test.go);
-// if empty, no middleware runs and PersonaFromContext sees nothing, exactly
-// like an unauthenticated caller.
+// newTestServer builds a server and its Registry. A non-empty persona is
+// every request's resolved Persona; an empty one leaves it unresolved, like an
+// unauthenticated caller.
 func newTestServer(persona Persona) (*mcp.Server, *Registry) {
 	srv := mcp.NewServer(Implementation, nil)
 	if persona != "" {

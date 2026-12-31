@@ -1,6 +1,6 @@
 // Per-tool-call observability. mcp/main.go's logging.Configure (tracing +
 // OTLP export) and the mcpobs.NewHTTPHandler wrap around the streamable-HTTP
-// handler (transport.go) already give this binary process-level
+// handler already give this binary process-level
 // startup/shutdown logs and a generic HTTP span per request -- but every
 // MCP tool call multiplexes over that single HTTP endpoint as JSON-RPC, so
 // an HTTP span alone never shows which tool ran, for which persona, or

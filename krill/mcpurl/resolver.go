@@ -7,8 +7,7 @@ import (
 	"strings"
 )
 
-// endpointPath is the filtered endpoint's path under the public base URL. The
-// original mounts are this path plus "/" and a persona slug.
+// endpointPath is the filtered endpoint's path under the public base URL.
 const endpointPath = "/mcp"
 
 // Kind classifies the resource a sign-in names.
@@ -17,8 +16,7 @@ type Kind int
 const (
 	// KindInvalid is any address this deployment does not serve over MCP.
 	KindInvalid Kind = iota
-	// KindUnbound is an empty resource, the server's base address, or one of
-	// the original mounts.
+	// KindUnbound is an empty resource or the server's base address.
 	KindUnbound
 	// KindBound is /mcp with a valid filter.
 	KindBound
@@ -84,25 +82,13 @@ func (r *Resolver) Resolve(resource string) (Target, error) {
 		}
 		return Target{Kind: KindBound, Filter: f, URL: r.Canonical(f)}, nil
 	}
-	if !isUnboundPath(path) {
+	if path != "" && path != "/" {
 		return Target{}, errors.New("not an address this server serves")
 	}
 	if u.RawQuery != "" || u.ForceQuery {
 		return Target{}, errors.New("this address takes no query")
 	}
 	return Target{Kind: KindUnbound}, nil
-}
-
-func isUnboundPath(path string) bool {
-	if path == "" || path == "/" {
-		return true
-	}
-	for _, slug := range slugs {
-		if path == endpointPath+"/"+slug {
-			return true
-		}
-	}
-	return false
 }
 
 // parseAddress parses an absolute http(s) URL and returns it with its

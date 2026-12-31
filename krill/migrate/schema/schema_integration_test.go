@@ -3791,3 +3791,53 @@ func TestMigration040_SchemaContract(t *testing.T) {
 	_, err = db.Pool.Exec(ctx, insert, "h3", "", "https://mcp.example.com/mcp")
 	assert.Error(t, err, "an empty persona must be refused")
 }
+
+// ── 042_revoke_unbound_mcp_credentials ───────────────────────────────────
+
+func TestMigration042_RevokesOnlyUnboundCredentials(t *testing.T) {
+	ctx := context.Background()
+	db := dbtest.NewPostgres(ctx, t, dbtest.Options{})
+	sqlDB, err := sql.Open("pgx", db.ConnString)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	runner := migrate.NewRunner(sqlDB, schema.Migrations, schema.Dir)
+	// 041 is the sign-in migration: its tables must survive 042 untouched.
+	require.NoError(t, runner.Migrate(41))
+
+	for _, stmt := range []string{
+		`INSERT INTO mcp_credential (identity, token_hash) VALUES ('a', 'live'), ('b', 'live-2')`,
+		`INSERT INTO mcp_credential (identity, token_hash, revoked_at) VALUES ('a', 'revoked', '2026-01-02T03:04:05Z')`,
+		`INSERT INTO mcp_bound_credential (identity, token_hash, persona, resource, origin)
+			VALUES ('a', 'bound', 'reader', 'https://mcp.example.com/mcp', 'sign_in')`,
+		`INSERT INTO mcp_auth_code (code_hash, client_id, redirect_uri, identity, code_challenge, code_challenge_method, expires_at)
+			VALUES ('code', 'c', 'https://client.example.com', 'a', 'x', 'S256', NOW() + INTERVAL '1 hour')`,
+		`INSERT INTO mcp_bound_auth_code (code_hash, client_id, redirect_uri, identity, code_challenge, code_challenge_method, expires_at, persona, resource)
+			VALUES ('bound-code', 'c', 'https://client.example.com', 'a', 'x', 'S256', NOW() + INTERVAL '1 hour', 'reader', 'https://mcp.example.com/mcp')`,
+		`INSERT INTO mcp_sign_in (identity, persona, resource, client_id) VALUES ('a', 'reader', 'https://mcp.example.com/mcp', 'c')`,
+		`INSERT INTO mcp_bound_credential (identity, token_hash, persona, resource, origin, expires_at, sign_in_id)
+			SELECT 'a', 'sign-in-access', 'reader', 'https://mcp.example.com/mcp', 'sign_in', NOW() + INTERVAL '1 hour', id FROM mcp_sign_in`,
+	} {
+		_, err := db.Pool.Exec(ctx, stmt)
+		require.NoError(t, err)
+	}
+	count := func(from string) (n int) {
+		t.Helper()
+		require.NoError(t, db.Pool.QueryRow(ctx, "SELECT count(*) FROM "+from).Scan(&n))
+		return n
+	}
+	check := func() {
+		t.Helper()
+		assert.Zero(t, count("mcp_credential WHERE revoked_at IS NULL"))
+		assert.Equal(t, 3, count("mcp_credential"), "revoked rows are kept as history")
+		assert.Equal(t, 1, count("mcp_credential WHERE revoked_at = '2026-01-02T03:04:05Z'"), "an earlier revocation keeps its time")
+		assert.Equal(t, 2, count("mcp_bound_credential WHERE revoked_at IS NULL"), "bound and sign-in access tokens stay live")
+		assert.Equal(t, 1, count("mcp_sign_in WHERE ended_at IS NULL"), "sign-ins are not ended")
+		assert.Zero(t, count("mcp_auth_code"))
+		assert.Equal(t, 1, count("mcp_bound_auth_code"))
+	}
+
+	require.NoError(t, runner.Migrate(42))
+	check()
+	require.NoError(t, runner.Migrate(41))
+	check()
+}

@@ -18,6 +18,9 @@ binary that does nothing but (1) Keycloak sign-in via `//libs/go/htmxauth`
 `auth.Provider` (migration `006_mcpauth_credential`, shared with `mcp`)
 with `SignInURL: "/login"`.
 
+> `mcp` has since stopped reading `mcp_credential`: it accepts only the
+> URL-bound tokens described at the end of this file.
+>
 > `krill/ui` has since grown well past that minimum. The persistent nav
 > shell and its four areas — ops console, design-session browser,
 > spec+delivery browser, credential widget — now live behind the sign-in,
@@ -73,17 +76,17 @@ and revokes bound credentials on its credentials page (`krill/ui/README.md`).
 `krill/ui/auth.go` sets `auth.ProviderConfig.Binding` (`mcpURLBinding`). The
 requested `resource` decides the token:
 
-- **Empty, the base address, or an original mount** (`/mcp/spec` etc.): an
-  unbound credential in `mcp_credential`, as before.
+- **Empty, the base address, or an original mount** (`/mcp/spec` etc.):
+  `invalid_target`, and nothing is issued. `RequireBound` closes the unbound
+  path, and the original mounts no longer exist.
 - **A valid `/mcp` URL** (`krill/mcpurl`): a token in `mcp_bound_credential`
   bound to the canonical URL, with the code in `mcp_bound_auth_code`. Its
   canonical form is the one `mcp` checks.
 - **Anything else, or an invalid filter:** `invalid_target`, and nothing is
   issued.
 
-The binding's stores open lazily, as the credentials page's stores do, so a
-`krill-ui` that starts before migration 040 keeps signing people in to the
-unbound URLs. While the tables are missing, a bound sign-in fails at `Save` or
+The binding's stores open lazily, as the credentials page's stores do. While
+the tables are missing, a bound sign-in fails at `Save` or
 `MintBound` with a server error, and the boot logs one WARNING. It never falls
 back to an unbound token. A bound sign-in issues an expiring access token and a
 renewal token; see "Sign-in renewal" below.

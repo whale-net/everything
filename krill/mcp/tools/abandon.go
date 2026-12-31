@@ -12,7 +12,7 @@
 // PersonaRequirementContributor (FR6's named persona -- "Lets a
 // Requirement Contributor mark...") and PersonaAgent, mirroring every
 // other write tool in this package: PersonaRequirementContributor has no
-// real front door yet (server/auth.go's own note), so PersonaAgent is
+// sign-in yet (server/auth.go's own note), so PersonaAgent is
 // what makes this tool reachable at all until C12 lands.
 package tools
 

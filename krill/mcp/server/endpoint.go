@@ -13,12 +13,12 @@ import (
 
 	"github.com/whale-net/everything/krill/mcpurl"
 	"github.com/whale-net/everything/libs/go/auth"
+	"github.com/whale-net/everything/libs/go/mcpobs"
 	"github.com/whale-net/everything/libs/go/whagent"
 )
 
 // endpointPath is the one endpoint that offers every krill tool, narrowed by
-// the URL's filter. Unlike the mounts below it, it accepts only a token bound
-// to the exact URL requested.
+// the URL's filter. It accepts only a token bound to the exact URL requested.
 const endpointPath = "/mcp"
 
 // endpointMetadataPath is where RFC 9728 places endpointPath's metadata.
@@ -48,12 +48,11 @@ type EndpointConfig struct {
 	ResourceName        string
 }
 
-// WithEndpoint adds the filtered /mcp endpoint and its protected-resource
-// metadata in front of the original mounts' handler, which keeps serving
-// every other path unchanged.
-func WithEndpoint(original http.Handler, cfg EndpointConfig) http.Handler {
+// NewHandler serves the filtered /mcp endpoint, its protected-resource
+// metadata and an unauthenticated GET /healthz. Any other path is a 404.
+func NewHandler(cfg EndpointConfig) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/", original)
+	mux.HandleFunc("GET /healthz", auth.HealthzHandler)
 	mux.HandleFunc(endpointPath, cfg.serveMCP)
 	if cfg.hasMetadata() {
 		mux.HandleFunc(endpointMetadataPath, cfg.serveMetadata)
@@ -119,7 +118,7 @@ func (cfg EndpointConfig) agentVerifier(f mcpurl.Filter) sdkauth.TokenVerifier {
 		}
 		// Nothing above is trusted until the signature over this same
 		// audience has been verified.
-		return whagentTokenVerifier(WhagentAuthConfig{Verifier: cfg.Whagent, Audience: audience})(ctx, token, r)
+		return whagentTokenVerifier(cfg.Whagent, audience)(ctx, token, r)
 	}
 }
 
@@ -127,7 +126,7 @@ var errEndpointUnavailable = fmt.Errorf("mcp: this server accepts no tokens at %
 
 func (cfg EndpointConfig) toolsHandler(f mcpurl.Filter) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mcpHandlerFor(cfg.Servers(f)).ServeHTTP(w, r)
+		mcpobs.NewStreamableHandler(cfg.Servers(f)).ServeHTTP(w, r)
 	})
 }
 

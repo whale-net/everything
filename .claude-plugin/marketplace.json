@@ -40,14 +40,14 @@
       "source": "./tools/media_upload/plugin"
     },
     {
-      "name": "krill-design",
-      "description": "Design-axis krill plugin: MCP access to krill's spec, design-session, and milestone/delivery-axis surfaces, plus producer/architect/reviewer/stakeholder personas and design/product/review skills forked from project-manager",
-      "source": "./krill/plugin/design"
+      "name": "krill",
+      "description": "krill for agent sessions: one MCP connection to every krill tool, plus the design, planning and implementation agents and skills",
+      "source": "./krill/plugin/user"
     },
     {
-      "name": "krill-work",
-      "description": "Work-axis krill plugin: MCP access to krill's spec surface plus the milestone/delivery-axis tools and create_task, plus planner/worker/validator/system-validator/mergepush personas and plan/implement/validate skills forked from project-manager",
-      "source": "./krill/plugin/work"
+      "name": "krill-readonly",
+      "description": "Read-only access to krill: the tools of /mcp?mode=readonly and nothing else",
+      "source": "./krill/plugin/readonly"
     },
     {
       "name": "krill-data",

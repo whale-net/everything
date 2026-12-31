@@ -570,8 +570,8 @@ gazelle does not collapse it. The app-level ones do not.
 credentials from two stores in one table, newest first:
 
 - `auth.NamedCredentialStore` (`mcp_credential`): credentials not tied to a URL,
-  shown as "Unbound". Existing ones keep working on the original mounts. The
-  create form no longer mints here.
+  shown as "Unbound". Migration 042 revoked the live ones. The create form no
+  longer mints here.
 - `auth.BoundCredentialStore` (`mcp_bound_credential`): credentials that work
   for exactly one `/mcp` URL, shown in full with its filters. The create form
   mints here, with a 30-day expiry (`handMadeCredentialLifetime` in `auth.go`).

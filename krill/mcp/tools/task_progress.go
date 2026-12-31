@@ -40,8 +40,8 @@ type getProductTaskProgressInput struct {
 
 // RegisterGetProductTaskProgress registers get_product_task_progress: one
 // call returning every in-scope milestone and milepebble of a product with
-// its task total, per-lane counts, and Done count. Mounted via
-// server.RegisterRead on the work mount.
+// its task total, per-lane counts, and Done count. Registered via
+// server.RegisterRead on the work surface.
 func RegisterGetProductTaskProgress(reg *server.Registry, tasks store.TaskStore, products store.ProductStore) {
 	server.RegisterRead(reg, &mcp.Tool{
 		Name:        "get_product_task_progress",

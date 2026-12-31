@@ -3,8 +3,7 @@ package server
 // Pure-Go coverage for RegisterRead's persona gate (registry.go): a call
 // with no resolved Persona is rejected before the handler ever runs; a
 // call with a resolved Persona (set via newTestServer's fixed middleware,
-// standing in for PersonaMiddleware/WhagentPersonaMiddleware -- covered
-// directly by auth_test.go/whagent_auth_test.go) reaches the handler
+// standing in for PersonaMiddleware -- covered directly by auth_test.go) reaches the handler
 // exactly once, and every persona this milestone produces
 // (PersonaSwarmOperator, PersonaAgent) is let through -- there is no
 // per-tool persona allow-list in M1 (see registry.go's doc comment). No
@@ -196,7 +195,7 @@ func TestRegisterOpsRead_NonOperatorPersona_Rejected(t *testing.T) {
 
 			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "ops_read", Arguments: countInput{}})
 			require.NoError(t, err)
-			assert.True(t, res.IsError, "%s must be rejected on the ops mount -- only PersonaSwarmOperator may call an ops tool", persona)
+			assert.True(t, res.IsError, "%s must be rejected -- only PersonaSwarmOperator may call an ops tool", persona)
 			assert.Contains(t, textOf(res), "forbidden")
 			assert.Equal(t, int32(0), atomic.LoadInt32(&calls), "the handler must never run for a non-operator persona")
 		})
@@ -238,7 +237,7 @@ func TestRegisterOpsWrite_NonOperatorPersona_Rejected(t *testing.T) {
 
 			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "ops_write", Arguments: countInput{}})
 			require.NoError(t, err)
-			assert.True(t, res.IsError, "%s must be rejected on the ops mount -- only PersonaSwarmOperator may call an ops tool", persona)
+			assert.True(t, res.IsError, "%s must be rejected -- only PersonaSwarmOperator may call an ops tool", persona)
 			assert.Contains(t, textOf(res), "forbidden")
 			assert.Equal(t, int32(0), atomic.LoadInt32(&calls), "the handler must never run for a non-operator persona")
 		})

@@ -57,7 +57,7 @@ type voidEntityInput struct {
 
 // listVoidEventsInput is list_void_events's argument schema. Like
 // list_products, it takes scope_id explicitly rather than deriving it from
-// a session: it is a read, and every read tool on this mount is ungated.
+// a session: it is a read, and every read tool on this surface is ungated.
 type listVoidEventsInput struct {
 	ScopeID    string `json:"scope_id" jsonschema:"The scope to list void events for, as a UUID string. Use init_session's scope_id, or list_products to discover one."`
 	EntityKind string `json:"entity_kind,omitempty" jsonschema:"Narrow to one entity kind. Omit for every kind."`
@@ -131,7 +131,7 @@ func RegisterVoidEntity(reg *server.Registry, sessions store.SessionStore, voids
 // RegisterListVoidEvents registers list_void_events: the audit read
 // (FR d38d726e (c)), the only way to reach a tombstoned entity's original
 // surrogate id and original display number. Ungated, like every other read
-// on this mount.
+// on this surface.
 func RegisterListVoidEvents(reg *server.Registry, voids store.VoidStore) {
 	server.RegisterRead(reg, &mcp.Tool{
 		Name:        "list_void_events",

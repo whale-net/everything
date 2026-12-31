@@ -10,7 +10,7 @@
 // (RegisterDesignSurface) -- these write tools attribute the LB4
 // subject pair from a resolved krill session (krillSessionInput,
 // requireKrillSession -- design.go), the same shape every other write
-// tool on that mount already uses, never from a caller-supplied field.
+// tool on that surface already uses, never from a caller-supplied field.
 package tools
 
 import (
@@ -628,11 +628,11 @@ func RegisterListProductDelivery(reg *server.Registry, products store.ProductSto
 // add_milepebble_scope/add_discovered_scope (write) and get_milestone/
 // list_milepebbles/list_product_delivery (read). The caller
 // (RegisterDesignSurface) puts it on the design surface,
-// never the read-only spec mount: every write tool here needs a resolved
+// never the read-only spec one: every write tool here needs a resolved
 // krill session for its LB4 subject pair, the same shape every other
-// write tool on that mount already requires (see this file's package doc
+// write tool on that surface already requires (see this file's package doc
 // comment) -- list_product_delivery is a read tool with no such
-// requirement, mounted here anyway (mirroring
+// requirement, registered here anyway (mirroring
 // RegisterDeliveryShipmentAll's own read/write mix) since it wraps this
 // same file's store.MilestoneAuthoringStore-adjacent surface.
 func RegisterMilestoneAll(reg *server.Registry, sessions store.SessionStore, milestones store.MilestoneAuthoringStore, products store.ProductStore, querier productDeliveryQuerier) {

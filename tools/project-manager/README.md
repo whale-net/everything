@@ -3,14 +3,14 @@
 AGY and Claude Code plugin providing a multi-persona project-management pipeline for the
 `everything` monorepo, tracked entirely in GitHub plus one committed doc: optional product scoping into a **`<domain>/PRODUCT.md` spec**, tracked by a thin **product Issue**; intake, design drafting, and architect reconciliation in a **Discussion**; the final approved root plan as an **Issue**; task breakdown and task execution progressing through **swimlanes** on a GitHub **Project (v2)** board. See [`CONVENTIONS.md`](CONVENTIONS.md) for the full contract.
 
-**Superseded-in-progress by krill.** `krill/plugin/design` and
-`krill/plugin/work` are a first-iteration fork of this plugin's personas and
+**Superseded-in-progress by krill.** The `krill` plugin
+(`krill/plugin/user`) is a first-iteration fork of this plugin's personas and
 skills, adapted to call krill's own MCP tools (design sessions, typed
 Feature/Requirement entities) on the design axis and krill Tasks on the work
 axis, with no GitHub issue/Project path. This
 plugin keeps working as-is — nothing here is deprecated yet — but new
 design-pipeline development should happen in krill's fork. See
-`krill/plugin/shared/CONVENTIONS.md`.
+`krill/plugin/user/CONVENTIONS.md`.
 
 **Scoping first, for anything product-sized.** A single `design` pass over a whole product produces 60-80 FRs — too big to implement in one shot and too big to hold in context. `/project-manager:product` cuts that up front: a capability map instead of requirements, the **load-bearing decisions** later capabilities depend on, and a roadmap of milestones each defined by one user-visible outcome. The rest of the pipeline then runs once per milestone, small enough to be safe, with architect checking each milestone's spec against the load-bearing decisions so *small* doesn't mean *painted into a corner*. A feature added to an existing system skips this and goes straight to `design`.
 
@@ -121,6 +121,7 @@ wires up:
 | Server | Purpose |
 |---|---|
 | `agentsync-mcp` | Cross-agent-session rendezvous (`start_session`/`join_session`/`sync`/`leave_session`/`end_session`) — lets a parent orchestrator (e.g. `/project-manager:implement`) start a session and hand its id to worker/validator subagents so they can coordinate directly instead of only relaying through the parent. See `tools/agentsync-mcp/README.md`. |
+| `krill-spec` | Read-only krill spec tools (`/mcp?mode=readonly&personas=spec`), for `design` to read krill's own milestones live. Prod unless `KRILL_MCP_URL` names another krill MCP server; Antigravity always uses prod, and Pi keeps the server chosen when its config was generated. |
 
 ## Setup & Usage
 

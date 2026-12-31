@@ -133,17 +133,6 @@ func ubMCPHandler(t *testing.T, pool *pgxpool.Pool, mcpBase, uiBase string) http
 	querier := slice.NewQuerier(entities)
 	assembler := work.NewAssembler(entities.Tasks(), querier)
 
-	specSrv, designSrv, workSrv, opsSrv := server.New(), server.New(), server.New(), server.New()
-	tools.RegisterAll(server.NewRegistry(specSrv), querier)
-	tools.RegisterDesignSurface(server.NewRegistry(designSrv), entities, sessions, assembler, querier)
-	tools.RegisterWorkAll(server.NewRegistry(workSrv), entities, sessions, assembler, querier)
-	tools.RegisterOpsSurface(server.NewRegistry(opsSrv), entities, sessions, assembler)
-
-	plain, err := auth.NewCredentialStore(ctx, auth.StoreConfig{Pool: pool, PersonaColumn: "persona"})
-	require.NoError(t, err)
-	resourceMeta := server.ResourceMetadataConfig{Resource: mcpBase, AuthorizationServer: uiBase, ResourceName: "krill MCP"}
-	original := server.NewHTTPHandler(specSrv, designSrv, workSrv, opsSrv, plain, resourceMeta)
-
 	bound, err := auth.NewBoundCredentialStore(ctx, auth.BoundStoreConfig{Pool: pool})
 	require.NoError(t, err)
 	urls, err := mcpurl.New(mcpBase)
@@ -156,7 +145,7 @@ func ubMCPHandler(t *testing.T, pool *pgxpool.Pool, mcpBase, uiBase string) http
 		AuthorizationServer: uiBase,
 		ResourceName:        "krill MCP",
 	}
-	return mcpobs.NewHTTPHandler(server.WithEndpoint(original, endpoint), "krill-mcp")
+	return mcpobs.NewHTTPHandler(server.NewHandler(endpoint), "krill-mcp")
 }
 
 func ubCount(t *testing.T, pool *pgxpool.Pool, query string, args ...any) int {
@@ -370,7 +359,7 @@ func authorizeRedirectError(t *testing.T, resp *http.Response) string {
 
 // Discovery from a client that knows only /mcp: the 401 names metadata for
 // the URL as spelled, the sign-in binds to the canonical URL, and that token
-// works only there, at the original mounts it was not issued for, and on the API.
+// works only there, at the other filters it was not issued for, and on the API.
 func TestURLBoundSignIn_DiscoveryToUseAndTokenBinding(t *testing.T) {
 	w := startURLBoundWorld(t, ubDB(t))
 	canonical := w.mcp + "/mcp?mode=readonly&personas=work"
@@ -426,13 +415,13 @@ func TestURLBoundSignIn_DiscoveryToUseAndTokenBinding(t *testing.T) {
 		w.mcp + "/mcp",
 		w.mcp + "/mcp?personas=spec&mode=readonly",
 		w.mcp + "/mcp?personas=work",
-		w.mcp + "/mcp/spec",
-		w.mcp + "/mcp/design",
-		w.mcp + "/mcp/work",
-		w.mcp + "/mcp/ops",
 	} {
 		_, status := w.toolNames(t, target, first)
 		assert.Equal(t, http.StatusUnauthorized, status, "bound token at %s", target)
+	}
+	for _, target := range []string{w.mcp + "/mcp/spec", w.mcp + "/mcp/ops"} {
+		_, status := w.toolNames(t, target, first)
+		assert.Equal(t, http.StatusNotFound, status, "the removed mount %s", target)
 	}
 
 	apiGet := func(token string) int {
@@ -480,32 +469,17 @@ func TestURLBoundSignIn_UnservedAddressesAreInvalidTarget(t *testing.T) {
 	w.noCredentialRows(t)
 }
 
-// A sign-in with no resource, or naming the base address or an original
-// mount, stays unbound: it works on the mounts and is refused at /mcp.
-func TestURLBoundSignIn_UnboundSignInsStillWorkOnOriginalMounts(t *testing.T) {
+// A sign-in with no resource, or naming only the base address or an original
+// mount, is refused: krill issues only URL-bound tokens.
+func TestURLBoundSignIn_UnboundSignInsAreRefused(t *testing.T) {
 	w := startURLBoundWorld(t, ubDB(t))
-	mounts := map[string]string{
-		"/mcp/spec":   "get_product_slice",
-		"/mcp/design": "get_scope",
-		"/mcp/work":   "claim_task",
-		"/mcp/ops":    "requeue_task",
-	}
+	clientID := w.register(t)
 	for _, resource := range []string{"", w.mcp, w.mcp + "/mcp/spec", w.mcp + "/mcp/design", w.mcp + "/mcp/work", w.mcp + "/mcp/ops"} {
-		signed := w.signIn(t, resource)
-		targets := []string{resource}
-		if resource == "" || resource == w.mcp {
-			targets = []string{w.mcp + "/mcp/spec", w.mcp + "/mcp/design", w.mcp + "/mcp/work", w.mcp + "/mcp/ops"}
-		}
-		for _, target := range targets {
-			names, status := w.toolNames(t, target, signed.token)
-			require.Equal(t, http.StatusOK, status, "%q at %s", resource, target)
-			want := mounts[target[len(w.mcp):]]
-			assert.Contains(t, names, want, target)
-		}
-		_, status := w.toolNames(t, w.mcp+"/mcp", signed.token)
-		assert.Equal(t, http.StatusUnauthorized, status, "unbound token at /mcp for %q", resource)
+		resp, body := w.get(t, w.ui+"/authorize?"+ubAuthorizeQuery(clientID, resource).Encode(), nil)
+		assert.Equal(t, "invalid_target", authorizeRedirectError(t, resp), "%q: %s", resource, body)
 	}
-	assert.Zero(t, ubCount(t, w.pool, `SELECT count(*) FROM mcp_bound_credential`), "no unbound sign-in makes a bound row")
+	w.noCredentialRows(t)
+	assert.Zero(t, ubCount(t, w.pool, `SELECT count(*) FROM mcp_bound_credential`), "no refused sign-in makes a bound row")
 }
 
 // Revoking a sign-in's row on the Credentials page stops its token at once.
@@ -849,17 +823,12 @@ func TestURLBoundSignIn_RenewalTokenIsNotABearerToken(t *testing.T) {
 	canonical := w.mcp + "/mcp?mode=readonly&personas=work"
 	pair := w.signInPair(t, canonical)
 
-	for _, target := range []string{
-		canonical,
-		w.mcp + "/mcp",
-		w.mcp + "/mcp/spec",
-		w.mcp + "/mcp/design",
-		w.mcp + "/mcp/work",
-		w.mcp + "/mcp/ops",
-	} {
+	for _, target := range []string{canonical, w.mcp + "/mcp"} {
 		_, status := w.toolNames(t, target, pair.renewal)
 		assert.Equal(t, http.StatusUnauthorized, status, "renewal token at %s", target)
 	}
+	_, status := w.toolNames(t, w.mcp+"/mcp/spec", pair.renewal)
+	assert.Equal(t, http.StatusNotFound, status, "the removed mount")
 	assert.Equal(t, http.StatusUnauthorized, w.apiStatus(t, pair.renewal), "renewal token at the API")
 }
 

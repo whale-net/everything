@@ -444,46 +444,24 @@ func TestReadonlyGuard_OtherURLsStillWrite(t *testing.T) {
 		"work":   {"record_note", map[string]any{"task_id": task, "kind": "comment", "body": "written"}},
 		"ops":    {"escalate_task", map[string]any{"task_id": task, "reason": "written"}},
 	} {
-		for _, query := range []string{"?personas=" + persona, "/" + persona} {
-			t.Run("/mcp"+query, func(t *testing.T) {
-				caller, token := uuid.Nil, ""
-				if strings.HasPrefix(query, "/") {
-					token = w.mintUnbound(t)
-				} else {
-					bound, cred := w.mintBound(t, "swarm_operator", w.url(query))
-					caller, token = cred.ID, bound
-				}
-				call.args["krill_session_id"] = session
-				if persona == "design" {
-					call.args["current_state"] = "written at " + query
-				}
-				if persona == "ops" { // each task can be escalated once
-					call.args["task_id"] = w.freshTask(t, session, task)
-				}
-				table := map[string]string{"design": "product", "work": "task_note", "ops": "task"}[persona]
-				before := w.readonlySnap(t, caller)
-				_, failure := w.readonlyCall(t, query, token, call.tool, call.args)
-				assert.Empty(t, failure)
-				assert.Contains(t, strings.Join(readonlyDiff(before, w.readonlySnap(t, caller)), "\n"), "public."+table+" ")
-			})
-		}
+		query := "?personas=" + persona
+		t.Run("/mcp"+query, func(t *testing.T) {
+			token, cred := w.mintBound(t, "swarm_operator", w.url(query))
+			call.args["krill_session_id"] = session
+			if persona == "design" {
+				call.args["current_state"] = "written at " + query
+			}
+			table := map[string]string{"design": "product", "work": "task_note", "ops": "task"}[persona]
+			before := w.readonlySnap(t, cred.ID)
+			_, failure := w.readonlyCall(t, query, token, call.tool, call.args)
+			assert.Empty(t, failure)
+			assert.Contains(t, strings.Join(readonlyDiff(before, w.readonlySnap(t, cred.ID)), "\n"), "public."+table+" ")
+		})
 	}
 	// The spec set has no tool that writes; it must still answer.
-	unbound := w.mintUnbound(t)
-	_, failure = w.readonlyCall(t, "/spec", unbound, "get_product_slice", map[string]any{"id": w.world.Product.ID})
+	spec, _ := w.mintBound(t, "swarm_operator", w.url("?personas=spec"))
+	_, failure = w.readonlyCall(t, "?personas=spec", spec, "get_product_slice", map[string]any{"id": w.world.Product.ID})
 	assert.Empty(t, failure)
-}
-
-// freshTask creates a task beside the existing one and returns its id.
-func (w *endpointWorld) freshTask(t *testing.T, session, beside any) any {
-	t.Helper()
-	var container uuid.UUID
-	require.NoError(t, w.pool.QueryRow(t.Context(), `SELECT milestone_id FROM task WHERE id = $1`, beside).Scan(&container))
-	token, _ := w.mintBound(t, "swarm_operator", w.url(""))
-	result, failure := w.readonlyCall(t, "", token, "create_task", map[string]any{"krill_session_id": session, "milestone_id": container,
-		"title": "fresh", "body": "fresh", "lane_sequence": []any{"Implementation", "Done"}, "starting_lane": "Implementation"})
-	require.Empty(t, failure)
-	return result["id"]
 }
 
 // ── failing closed ──────────────────────────────────────────────────────────

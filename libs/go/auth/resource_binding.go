@@ -21,7 +21,8 @@ const (
 )
 
 // ResourceBinding makes Provider bind a token to the resource the client asks
-// for (RFC 8707). Every field but SignIns is required.
+// for (RFC 8707). Every field except RequireBound, SignIns and HandMadeLifetime
+// is required.
 //
 // Turn it on only once every server that accepts the bound URLs verifies
 // tokens with BoundCredentialStore.Verify.
@@ -42,6 +43,13 @@ type ResourceBinding struct {
 	// deployment needs NewPostgresBoundAuthCodeStore.
 	AuthCodes BoundAuthCodeStore
 
+	// RequireBound stops this Provider from issuing unbound credentials: a
+	// sign-in whose resource is absent, empty or ResourceUnbound gets
+	// invalid_target, and so does an exchange of an unbound code issued
+	// earlier. Self-serve minting is refused too, unless HandMadeLifetime makes
+	// it bound.
+	RequireBound bool
+
 	// SignIns makes a bound sign-in renewable: one-hour access tokens, a
 	// renewal token, and grant_type=refresh_token at /token. Optional: nil
 	// issues a bound token with no expiry and no renewal.
@@ -52,6 +60,9 @@ type ResourceBinding struct {
 	// keeps self-serve creation unbound. Such a credential has no renewal.
 	HandMadeLifetime time.Duration
 }
+
+// refusesUnbound reports whether unbound credentials may not be issued.
+func (b *ResourceBinding) refusesUnbound() bool { return b != nil && b.RequireBound }
 
 func (b *ResourceBinding) validate() error {
 	switch {
@@ -102,7 +113,7 @@ func (b *ResourceBinding) postQueryNamesResource(rawQuery string) bool {
 func (b *ResourceBinding) allowsExchange(granted string, values []string) bool {
 	kind, canonical := b.resolve(values)
 	if granted == "" {
-		return kind == ResourceUnbound
+		return kind == ResourceUnbound && !b.RequireBound
 	}
 	namesNone := kind == ResourceUnbound && (len(values) == 0 || values[0] == "")
 	return namesNone || (kind == ResourceBound && canonical == granted)

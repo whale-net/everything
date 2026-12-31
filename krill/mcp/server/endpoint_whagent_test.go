@@ -24,15 +24,14 @@ import (
 
 const (
 	endpointAgentIssuer = "https://whagent.example.test"
-	endpointAgentOpaque = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef01234567"
 	endpointAgentMCP    = endpointTestBase + "/mcp"
 )
 
+// endpointAgentMounts are addresses krill no longer serves.
 var endpointAgentMounts = []string{"/mcp/spec", "/mcp/design", "/mcp/work", "/mcp/ops"}
 
-// endpointAgentHarness is /mcp beside the four original mounts, sharing one
-// whagent verifier and one public URL. Every server has one tool, whoami,
-// which answers with the caller's persona.
+// endpointAgentHarness is /mcp with a whagent verifier. Every server has one
+// tool, whoami, which answers with the caller's persona.
 type endpointAgentHarness struct {
 	handler http.Handler
 	bound   *authtest.BoundCredentialStore
@@ -55,18 +54,12 @@ func newEndpointAgentHarness(t *testing.T, configure ...func(*EndpointConfig)) *
 
 	newServer := func() *mcp.Server {
 		srv := New()
-		srv.AddReceivingMiddleware(WhagentPersonaMiddleware())
 		RegisterRead(NewRegistry(srv), &mcp.Tool{Name: "whoami"},
 			func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, endpointAgentWhoami, error) {
 				return nil, endpointAgentWhoami{Persona: string(PersonaFromContext(ctx))}, nil
 			})
 		return srv
 	}
-	original := NewDualAuthHTTPHandler(newServer(), newServer(), newServer(), newServer(),
-		fakeCredentialStore{validToken: endpointAgentOpaque, identity: "user-1"},
-		WhagentAuthConfig{Verifier: verifier, Audience: endpointTestBase, Issuer: endpointAgentIssuer},
-		ResourceMetadataConfig{Resource: endpointTestBase, AuthorizationServer: "https://ui.example.test"})
-
 	h := &endpointAgentHarness{bound: authtest.NewBoundCredentialStore(), key: key}
 	cfg := EndpointConfig{
 		Servers: func(f mcpurl.Filter) *mcp.Server {
@@ -82,7 +75,7 @@ func newEndpointAgentHarness(t *testing.T, configure ...func(*EndpointConfig)) *
 	for _, f := range configure {
 		f(&cfg)
 	}
-	h.handler = WithEndpoint(original, cfg)
+	h.handler = NewHandler(cfg)
 	return h
 }
 
@@ -219,7 +212,7 @@ func TestEndpointAgent_TokenIsAcceptedOnlyForTheURLItNames(t *testing.T) {
 				"payload that is not JSON":  parts[0] + ".AAAA." + parts[2],
 			}
 			for _, mount := range endpointAgentMounts {
-				refused["original mount "+mount] = with([]string{endpointTestBase + mount}, nil)
+				refused["removed mount "+mount] = with([]string{endpointTestBase + mount}, nil)
 			}
 			if tc.query != "" {
 				refused["wider"] = with([]string{endpointAgentMCP + tc.wider}, nil)
@@ -235,15 +228,12 @@ func TestEndpointAgent_TokenIsAcceptedOnlyForTheURLItNames(t *testing.T) {
 	}
 }
 
-func TestEndpointAgent_OriginalMountsTakeOnlyTheBaseAudience(t *testing.T) {
+// The removed addresses are gone for an agent's token as for any other.
+func TestEndpointAgent_RemovedMountsAreNotFound(t *testing.T) {
 	h := newEndpointAgentHarness(t)
-	base := h.token(t, []string{endpointTestBase})
 	for _, mount := range endpointAgentMounts {
-		h.assertAgent(t, mount, base, "base token")
-		for _, query := range []string{"", "?personas=spec", "?personas=design", "?personas=work", "?personas=ops", "?mode=readonly"} {
-			token := h.token(t, []string{endpointAgentMCP + query})
-			assert.Equal(t, http.StatusUnauthorized, h.whoami(mount, token).Code, "/mcp%s token at %s", query, mount)
-			assert.Equal(t, http.StatusUnauthorized, h.whoami(mount+query, token).Code, "/mcp%s token at %s%s", query, mount, query)
+		for _, audience := range []string{endpointTestBase, endpointTestBase + mount, endpointAgentMCP} {
+			assert.Equal(t, http.StatusNotFound, h.whoami(mount, h.token(t, []string{audience})).Code, "%s token at %s", audience, mount)
 		}
 	}
 	assert.Empty(t, h.served)

@@ -1,13 +1,5 @@
+// Covers PersonaMiddleware (auth.go) without HTTP or a database.
 package server
-
-// Pure-Go coverage for PersonaMiddleware (auth.go): every rejection path
-// (no Extra, nil TokenInfo, empty UserID) plus the success path (a fixed
-// PersonaSwarmOperator placed on ctx, next invoked exactly once) and the
-// coexistence contract with WhagentPersonaMiddleware (a persona already on
-// ctx is never re-resolved) -- all without a real HTTP request or
-// database. whagent_auth_test.go covers WhagentPersonaMiddleware itself;
-// registry_test.go covers RegisterRead's own persona gate built on top of
-// both.
 
 import (
 	"context"
@@ -17,7 +9,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/whale-net/everything/krill/caller"
 	"github.com/whale-net/everything/libs/go/auth"
+	"github.com/whale-net/everything/libs/go/whagent"
 )
 
 func TestPersonaMiddleware_RejectsWhenUnauthenticated(t *testing.T) {
@@ -62,25 +57,24 @@ func TestPersonaMiddleware_ResolvesSwarmOperatorAndCallsNext(t *testing.T) {
 	assert.Equal(t, PersonaSwarmOperator, gotPersona, "the auth door resolves every authenticated caller to PersonaSwarmOperator in M1 -- see auth.go's doc comment")
 }
 
-func TestPersonaMiddleware_DoesNotReResolveWhenPersonaAlreadySet(t *testing.T) {
-	// Simulates WhagentPersonaMiddleware (mounted outside/before this one)
-	// having already resolved the call to PersonaAgent: PersonaMiddleware
-	// must fall through unchanged, even though this request carries no
-	// TokenInfo at all (which would otherwise be a rejection).
-	ctx := withPersona(context.Background(), PersonaAgent)
-
-	var nextCalled bool
-	var gotPersona Persona
-	next := mcp.MethodHandler(func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-		nextCalled = true
-		gotPersona = PersonaFromContext(ctx)
-		return nil, nil
-	})
-
-	_, err := PersonaMiddleware()(next)(ctx, "tools/call", requestWithExtra(nil))
-	require.NoError(t, err)
-	assert.True(t, nextCalled)
-	assert.Equal(t, PersonaAgent, gotPersona, "an already-resolved persona must never be overwritten by PersonaMiddleware")
+// A verified whagent-net claim is an agent, whatever persona the TokenInfo
+// also names.
+func TestPersonaMiddleware_WhagentClaimIsAnAgent(t *testing.T) {
+	for name, extra := range map[string]map[string]any{
+		"claim":             {caller.WhagentClaimExtraKey: &whagent.Claim{}},
+		"claim and persona": {caller.WhagentClaimExtraKey: &whagent.Claim{}, auth.TokenInfoPersonaKey: "swarm_operator"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got Persona
+			next := mcp.MethodHandler(func(ctx context.Context, _ string, _ mcp.Request) (mcp.Result, error) {
+				got = PersonaFromContext(ctx)
+				return nil, nil
+			})
+			_, err := PersonaMiddleware()(next)(context.Background(), "tools/call", personaReq(extra))
+			require.NoError(t, err)
+			assert.Equal(t, PersonaAgent, got)
+		})
+	}
 }
 
 func TestPersonaFromContext_EmptyWhenNothingResolved(t *testing.T) {
@@ -106,11 +100,12 @@ func TestPersonaMiddleware_ResolvesPersonaFromCredential(t *testing.T) {
 
 func TestPersonaMiddleware_PersonaLessOrUnknownCredential_Forbidden(t *testing.T) {
 	cases := map[string]map[string]any{
-		"nil extra":     nil,
-		"empty persona": {auth.TokenInfoPersonaKey: ""},
-		"agent forged":  {auth.TokenInfoPersonaKey: "agent"},
-		"unknown":       {auth.TokenInfoPersonaKey: "root"},
-		"wrong type":    {auth.TokenInfoPersonaKey: 7},
+		"nil extra":        nil,
+		"empty persona":    {auth.TokenInfoPersonaKey: ""},
+		"agent forged":     {auth.TokenInfoPersonaKey: "agent"},
+		"unknown":          {auth.TokenInfoPersonaKey: "root"},
+		"wrong type":       {auth.TokenInfoPersonaKey: 7},
+		"unverified claim": {caller.WhagentClaimExtraKey: "not a claim"},
 	}
 	for name, extra := range cases {
 		t.Run(name, func(t *testing.T) {

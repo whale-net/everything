@@ -430,7 +430,7 @@ func RegisterReparentFeature(reg *server.Registry, sessions store.SessionStore, 
 
 // RegisterAmendAll registers every amend_* tool against reg, plus
 // reparent_feature -- the refusal store.AmendPlacementChange reports for a
-// Feature's feature_set_id has to name a verb this mount actually has.
+// Feature's feature_set_id has to name a verb this surface actually has.
 func RegisterAmendAll(reg *server.Registry, sessions store.SessionStore, amend store.AmendStore, reparent store.ReparentStore) {
 	RegisterAmendProduct(reg, sessions, amend)
 	RegisterAmendFeatureSet(reg, sessions, amend)

@@ -8,7 +8,7 @@
 // Mirrors design_test.go's seeding/HTTP/auth plumbing (duplicated here,
 // not shared, since this file compiles into its own go_test target -- see
 // that file's own doc comment for the same reasoning). Only the auth
-// (human) front door is exercised here -- init_session has no
+// (human) sign-in is exercised here -- init_session has no
 // persona-sensitivity of its own (no allowedPersonas restriction,
 // session.go's RegisterInitSession doc comment), so a second whagent-net
 // fixture would prove nothing this file's auth path does not already.
@@ -35,6 +35,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/whale-net/everything/krill/mcp/mcptest"
 	"github.com/whale-net/everything/krill/mcp/server"
 	"github.com/whale-net/everything/krill/mcp/tools"
 	"github.com/whale-net/everything/krill/migrate/schema"
@@ -169,25 +170,23 @@ func TestMCPInitSession_EndToEnd(t *testing.T) {
 	agentToken, err := signer.Mint(ctx, whagent.MintRequest{
 		Subject:       "contributor-1",
 		SubjectIssuer: sessionToolsHumanIss,
-		Actor:         whagent.Actor{Subject: "agent-actor-1", AgentID: "krill-design-agent-v1"},
+		Actor:         whagent.Actor{Subject: "agent-actor-1", AgentID: "krill-agent-v1"},
 		SessionID:     "whagent-session-42",
 		Audience:      sessionToolsAudience,
 	})
 	require.NoError(t, err)
 
 	designSrv := server.New()
-	designSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
 	designReg := server.NewRegistry(designSrv)
 	tools.RegisterInitSession(designReg, sessions, entities.Scopes())
 	tools.RegisterGetScope(designReg, entities.Scopes())
 	tools.RegisterDesignAll(designReg, entities, sessions, querier)
 
-	handler := server.NewDualAuthHTTPHandler(server.New(), designSrv, server.New(), server.New(), credentials,
-		server.WhagentAuthConfig{Verifier: verifier, Audience: sessionToolsAudience}, server.ResourceMetadataConfig{})
+	handler := mcptest.Handler(designSrv, credentials, verifier, sessionToolsAudience)
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
-	designURL := ts.URL + "/mcp/design"
+	designURL := ts.URL
 	humanToken := credentials.validToken
 
 	initSession := func(t *testing.T, cs *mcp.ClientSession) string {

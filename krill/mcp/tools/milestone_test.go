@@ -38,6 +38,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/whale-net/everything/krill/mcp/mcptest"
 	"github.com/whale-net/everything/krill/mcp/server"
 	"github.com/whale-net/everything/krill/mcp/tools"
 	"github.com/whale-net/everything/krill/migrate/schema"
@@ -181,7 +182,7 @@ func milestoneTextOf(res *mcp.CallToolResult) string {
 // TestMCPMilestoneSurface_EndToEnd is issue #2683's Testing section's
 // re-verification of its Validation section's first bullet: a Requirement
 // Contributor (here, the whagent PersonaAgent door -- PersonaRequirementContributor
-// has no real front door yet, see krill/mcp/server/auth.go) can, over MCP
+// has no sign-in yet, see krill/mcp/server/auth.go) can, over MCP
 // alone, create a milestone recording an outcome sentence, its delivered
 // features/FRs, its must-not-foreclose decisions, and a deferred list
 // whose every entry names a destination.
@@ -215,26 +216,11 @@ func TestMCPMilestoneSurface_EndToEnd(t *testing.T) {
 	designReg := server.NewRegistry(designSrv)
 	tools.RegisterMilestoneAll(designReg, sessions, entities.MilestoneAuthoring(), entities.Products(), slice.NewQuerier(entities))
 
-	// Mirrors ../main.go's own construction order exactly (see
-	// design_test.go's identical comment): every milestone write tool is
-	// registered for PersonaRequirementContributor/PersonaAgent/
-	// PersonaSwarmOperator (issue #2926), and PersonaRequirementContributor
-	// has no real front door yet -- both the whagent-net (PersonaAgent) and
-	// mcpauth (PersonaSwarmOperator) doors can call these tools today. This
-	// test still exercises writes through agentToken/PersonaAgent below,
-	// matching the Requirement Contributor scenario its own doc comment
-	// names; entity_test.go/design_test.go cover the mcpauth-door write
-	// path.
-	designSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-
-	handler := server.NewDualAuthHTTPHandler(server.New(), designSrv, server.New(), server.New(), credentials, server.WhagentAuthConfig{
-		Verifier: verifier,
-		Audience: milestoneTestWhagentAudience,
-	}, server.ResourceMetadataConfig{})
+	handler := mcptest.Handler(designSrv, credentials, verifier, milestoneTestWhagentAudience)
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
-	designURL := ts.URL + "/mcp/design"
+	designURL := ts.URL
 
 	humanToken := credentials.validToken
 	agentToken := mintMilestoneWhagentToken(t, signer, "human-e2e-1")
@@ -457,16 +443,12 @@ func TestMCPMilepebbleSurface_EndToEnd(t *testing.T) {
 	designSrv := server.New()
 	designReg := server.NewRegistry(designSrv)
 	tools.RegisterMilestoneAll(designReg, sessions, entities.MilestoneAuthoring(), entities.Products(), slice.NewQuerier(entities))
-	designSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
 
-	handler := server.NewDualAuthHTTPHandler(server.New(), designSrv, server.New(), server.New(), credentials, server.WhagentAuthConfig{
-		Verifier: verifier,
-		Audience: milestoneTestWhagentAudience,
-	}, server.ResourceMetadataConfig{})
+	handler := mcptest.Handler(designSrv, credentials, verifier, milestoneTestWhagentAudience)
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
-	designURL := ts.URL + "/mcp/design"
+	designURL := ts.URL
 	agentToken := mintMilestoneWhagentToken(t, signer, "human-e2e-2")
 
 	var milepebbleID string
@@ -640,16 +622,12 @@ func TestMCPListProductDelivery_EndToEnd(t *testing.T) {
 	designSrv := server.New()
 	designReg := server.NewRegistry(designSrv)
 	tools.RegisterMilestoneAll(designReg, store.NewSessionStore(pool), entities.MilestoneAuthoring(), entities.Products(), slice.NewQuerier(entities))
-	designSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
 
-	handler := server.NewDualAuthHTTPHandler(server.New(), designSrv, server.New(), server.New(), credentials, server.WhagentAuthConfig{
-		Verifier: verifier,
-		Audience: milestoneTestWhagentAudience,
-	}, server.ResourceMetadataConfig{})
+	handler := mcptest.Handler(designSrv, credentials, verifier, milestoneTestWhagentAudience)
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
-	designURL := ts.URL + "/mcp/design"
+	designURL := ts.URL
 	humanToken := credentials.validToken
 
 	t.Run("filtered to planned, returns only the planned milestone with its milepebble nested underneath", func(t *testing.T) {
@@ -775,20 +753,16 @@ func TestMCPAddDelivers_SingleCallAcrossFeatureSets_AndCompetingRefusal(t *testi
 	designReg := server.NewRegistry(designSrv)
 	tools.RegisterMilestoneAll(designReg, sessions, entities.MilestoneAuthoring(), entities.Products(), slice.NewQuerier(entities))
 	// The refusal below points at move_delivery_scope as the way out, so
-	// the re-cut has to be on the same mount for that advice to be
+	// the re-cut has to be on the same surface for that advice to be
 	// testable end to end -- main.go registers both groups onto the design
-	// mount for the same reason.
+	// surface for the same reason.
 	tools.RegisterRecutAll(designReg, sessions, entities.Recut(), slice.NewQuerier(entities))
-	designSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
 
-	handler := server.NewDualAuthHTTPHandler(server.New(), designSrv, server.New(), server.New(), credentials, server.WhagentAuthConfig{
-		Verifier: verifier,
-		Audience: milestoneTestWhagentAudience,
-	}, server.ResourceMetadataConfig{})
+	handler := mcptest.Handler(designSrv, credentials, verifier, milestoneTestWhagentAudience)
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
-	designURL := ts.URL + "/mcp/design"
+	designURL := ts.URL
 	agentToken := mintMilestoneWhagentToken(t, signer, "human-delivery-parent")
 
 	first, err := entities.MilestoneAuthoring().CreateMilestone(ctx, scopeID, product.ID, "M6", "", nil, selfSubject, selfSubject)

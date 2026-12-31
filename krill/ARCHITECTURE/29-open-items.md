@@ -16,7 +16,7 @@
   (`create_persona`/`create_non_goal`, entity.go) and list
   (`list_personas`/`list_non_goals`, persona_nongoal.go — neither entity is
   part of the FR5-FR9 slice document, so this is a standalone discovery
-  pair, not a `Document` field) on the design mount. Amend and void do exist
+  pair, not a `Document` field) in the `design` tool set. Amend and void do exist
   for both over HTTP (`POST /personas/{id}/amend` and `POST
   /non-goals/{id}/amend`; the void routes alongside them), and there is no
   amend/history surface for Product, FeatureSet, or Feature (issue #2493
@@ -43,7 +43,7 @@
   `revision_event.go`, see "The DesignSession/RevisionEvent HTTP surface"
   above) — every write path *this milestone's HTTP surface* defines is now
   wired, and, as of issue #2547, so is the MCP surface for the same
-  open/append/propose capability (`RegisterWrite`, the `/mcp/design` mount
+  open/append/propose capability (`RegisterWrite`, the `design` tool set
   — see "The design-session MCP surface" above). Import (#2492) is gated
   too, but as a CLI entrypoint checking the session directly against the
   store rather than through this HTTP middleware (see "The markdown
@@ -54,14 +54,14 @@
   and a mint-side `/authorize`/`/token` surface (`krill/ui`, see
   "krill/ui and the auth front door" above); persona resolution
   (`auth.go`) still always resolves `PersonaSwarmOperator`, unconditionally,
-  until C12 lands. As of issue #2547, `krill/mcp` also mounts the
-  design-session write/read surface at `/mcp/design` (see "The
+  until C12 lands. As of issue #2547, `krill/mcp` also offers the
+  design-session write/read tools (see "The
   design-session MCP surface" above) — its persona resolution is the same
-  fixed `auth.go`/`whagent_auth.go` pair, with a per-tool allow-list
+  `auth.go`, with a per-tool allow-list
   (`RegisterWrite`) restricting `propose_entities` to `PersonaAgent`/
   `PersonaSwarmOperator` (widened from `PersonaAgent`-only by issue #2926,
-  which had made the tool unreachable from any mcpauth-authenticated
-  caller, including every krill-design/krill-work subagent).
+  which had made the tool unreachable from any person's sign-in,
+  including every krill plugin subagent).
 - `api` now has an auth front door (see `16-init-and-write-gate.md`);
   `init` derives identity and scope from the verified credential.
 - The renderer (`krill/render`, issue #2495) covers FR13-FR15/NFR3 as of

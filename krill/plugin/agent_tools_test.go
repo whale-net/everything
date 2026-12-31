@@ -1,291 +1,292 @@
-// Package plugin_test guards the contract between a plugin's agent
-// frontmatter and the MCP servers its own manifest actually registers.
+// Package plugin_test checks the krill plugins' files against the server they
+// connect to.
 //
-// An agent's `tools:` list is an allowlist: it can only call tools whose
-// names match it. A plugin's MCP tool names are prefixed
-// `mcp__plugin_<plugin>_<server>__`, so a frontmatter entry naming a
-// server that the plugin's .mcp.json does not register silently matches
-// zero tools -- the persona keeps its `tools:` line looking complete while
-// every tool it actually needs is unreachable.
-//
-// That is not hypothetical: krill-work's task-lifecycle tools were moved
-// from /mcp/design to a dedicated /mcp/work mount, and the manifest servers
-// renamed krill-mcp-design-* -> krill-mcp-work-*, while the
-// krill/plugin/work/agents/*.md frontmatter lines still named the old
-// servers. The affected personas (worker, validator, mergepush, planner,
-// system-validator) lost claim_task, complete_task, heartbeat_task,
-// get_task, list_tasks, record_note, and the rest, with nothing failing.
-//
-// These tests read the real committed files, so a future rename either
-// updates the frontmatter in the same change or fails here.
+// An agent's `tools:` list is an allowlist, and Claude Code ignores an entry
+// that matches nothing. A renamed tool or connection therefore takes tools
+// away from an agent without any error, and a wildcard on the krill connection
+// hands it the operator-only tools. These tests read the committed files and
+// ask the real tool catalog what each connection offers.
 package plugin_test
 
 import (
-	"encoding/json"
+	"context"
+	"fmt"
 	"os"
+	"path"
 	"path/filepath"
-	"regexp"
-	"sort"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/bazelbuild/rules_go/go/runfiles"
+	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
+
+	"github.com/whale-net/everything/krill/mcp/tools"
+	"github.com/whale-net/everything/krill/mcpurl"
+	"github.com/whale-net/everything/krill/slice"
+	"github.com/whale-net/everything/krill/store"
+	"github.com/whale-net/everything/krill/work"
+	"github.com/whale-net/everything/libs/go/auth"
 )
 
-// toolPrefixRe matches a single `mcp__plugin_<plugin>_<server>__*` entry.
-// Both groups are non-greedy because the plugin name itself contains
-// hyphens, so `krill-mcp-work-prod` is only split correctly if the
-// `<plugin>` group stops at the first `_`.
-var toolPrefixRe = regexp.MustCompile(`mcp__plugin_([a-z0-9-]+?)_([a-z0-9-]+?)__`)
-
-// manifest is the subset of .mcp.json / mcp_config.json this test reads.
-type manifest struct {
-	MCPServers map[string]json.RawMessage `json:"mcpServers"`
+// repoFile resolves a repository path through Bazel runfiles.
+func repoFile(t *testing.T, rel string) string {
+	t.Helper()
+	p, err := runfiles.Rlocation("_main/" + rel)
+	require.NoError(t, err)
+	_, err = os.Stat(p)
+	require.NoErrorf(t, err, "%s is not a data dependency of this test", rel)
+	return p
 }
 
-// pluginRoot resolves krill/plugin/ through Bazel runfiles, so the test
-// reads the same committed files the plugins are loaded from. The
-// _main/ prefix is the workspace name rules_go stages sources under.
-//
-// Anchors on design/.mcp.json and stats it: runfiles.Rlocation only builds
-// a path, it does not confirm the file is a declared data dep, so without
-// the Stat a missing dep surfaces as a confusing "no such file" further
-// down instead of naming the BUILD file that dropped it.
 func pluginRoot(t *testing.T) string {
 	t.Helper()
-
-	anchor := "_main/krill/plugin/design/.mcp.json"
-	path, err := runfiles.Rlocation(anchor)
-	require.NoErrorf(t, err, "runfiles.Rlocation(%s): %v", anchor, err)
-
-	_, err = os.Stat(path)
-	require.NoErrorf(t, err,
-		"%s is not in the runfiles tree -- is :plugin_files still a data dep of this test target?", anchor)
-
-	return filepath.Dir(filepath.Dir(path))
+	return filepath.Dir(filepath.Dir(repoFile(t, "krill/plugin/user/.mcp.json")))
 }
 
-// agentTools returns the comma-separated `tools:` frontmatter value for
-// each agent markdown file in dir, keyed by filename.
-func agentTools(t *testing.T, dir string) map[string]string {
+// asOperator stands in for the bearer check the HTTP transport performs.
+func asOperator(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		reflect.ValueOf(req).Elem().FieldByName("Extra").Set(reflect.ValueOf(&mcp.RequestExtra{
+			TokenInfo: &sdkauth.TokenInfo{UserID: "iss|sub", Extra: map[string]any{auth.TokenInfoPersonaKey: "swarm_operator"}},
+		}))
+		return next(ctx, method, req)
+	}
+}
+
+// servedTools returns the names of the tools /mcp?<query> offers. No database:
+// listing tools never queries.
+func servedTools(t *testing.T, query string) []string {
 	t.Helper()
-
-	entries, err := os.ReadDir(dir)
+	filter, err := mcpurl.ParseFilter(query)
 	require.NoError(t, err)
+	entities := store.New(nil)
+	querier := slice.NewQuerier(entities)
+	srv := tools.NewCatalog(entities, nil, work.NewAssembler(entities.Tasks(), querier), querier).Server(filter)
+	srv.AddReceivingMiddleware(asOperator)
 
-	tools := map[string]string{}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+	ctx := t.Context()
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	_, err = srv.Connect(ctx, serverTransport, nil)
+	require.NoError(t, err)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, clientTransport, nil)
+	require.NoError(t, err)
+	defer cs.Close()
+
+	var names []string
+	for tool, err := range cs.Tools(ctx, nil) {
 		require.NoError(t, err)
-		if line, ok := frontmatterField(string(raw), "tools"); ok {
-			tools[e.Name()] = line
-		}
+		names = append(names, tool.Name)
 	}
-	return tools
-}
-
-// frontmatterField returns the value of a top-level YAML key in the file's
-// leading `---` frontmatter block. Hand-rolled rather than pulled from a
-// YAML library: these files are a flat key/value block, and a dependency
-// would be heavier than the parse.
-func frontmatterField(doc, key string) (string, bool) {
-	if !strings.HasPrefix(doc, "---\n") {
-		return "", false
-	}
-	for _, line := range strings.Split(doc, "\n")[1:] {
-		if line == "---" {
-			break
-		}
-		if name, value, ok := strings.Cut(line, ": "); ok && name == key {
-			return value, true
-		}
-	}
-	return "", false
-}
-
-// serverNames reads the registered server names from a plugin manifest.
-// Both .mcp.json and mcp_config.json use the same mcpServers key, so one
-// reader covers each.
-func serverNames(t *testing.T, path string) map[string]bool {
-	t.Helper()
-
-	raw, err := os.ReadFile(path)
-	require.NoError(t, err)
-
-	var m manifest
-	require.NoError(t, json.Unmarshal(raw, &m))
-
-	names := map[string]bool{}
-	for name := range m.MCPServers {
-		names[name] = true
-	}
+	require.NotEmpty(t, names)
 	return names
 }
 
-// toolRefs returns the (plugin, server) pair for every mcp__plugin_ entry
-// in one `tools:` frontmatter value.
-func toolRefs(line string) [][2]string {
-	var out [][2]string
-	for _, part := range strings.Split(line, ",") {
-		if m := toolPrefixRe.FindStringSubmatch(strings.TrimSpace(part)); m != nil {
-			out = append(out, [2]string{m[1], m[2]})
+// operatorOnlyTools are the tools that only the ops set offers.
+func operatorOnlyTools(t *testing.T) []string {
+	t.Helper()
+	others := servedTools(t, "personas=spec,design,work")
+	only := slices.DeleteFunc(servedTools(t, "personas=ops"), func(name string) bool {
+		return slices.Contains(others, name)
+	})
+	require.Contains(t, only, "release_task")
+	return only
+}
+
+// toolRules is what an agent's tools list is checked against. Names are the
+// full ones an agent sees, such as mcp__plugin_krill_krill__get_task.
+type toolRules struct {
+	prefix       string // the plugin's own part of every tool name
+	provided     []string
+	operatorOnly []string
+}
+
+func newToolRules(t *testing.T, plugin string, servers map[string]string) toolRules {
+	t.Helper()
+	rules := toolRules{prefix: "mcp__plugin_" + plugin + "_"}
+	operatorOnly := operatorOnlyTools(t)
+	for name, rawURL := range servers {
+		_, query, _ := strings.Cut(rawURL, "?")
+		for _, tool := range servedTools(t, query) {
+			full := rules.prefix + name + "__" + tool
+			rules.provided = append(rules.provided, full)
+			if slices.Contains(operatorOnly, tool) {
+				rules.operatorOnly = append(rules.operatorOnly, full)
+			}
+		}
+	}
+	return rules
+}
+
+// problems returns what is wrong with one agent file's tools list.
+func (r toolRules) problems(doc string) []string {
+	list, err := agentTools(doc)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	var out []string
+	for _, entry := range list {
+		granted := func(names []string) int {
+			n := 0
+			for _, name := range names {
+				if matchesTool(entry, name) {
+					n++
+				}
+			}
+			return n
+		}
+		if granted(r.operatorOnly) > 0 {
+			out = append(out, fmt.Sprintf("%s grants an operator-only tool", entry))
+		}
+		if strings.Contains(entry, "krill") && granted(r.provided) == 0 {
+			out = append(out, fmt.Sprintf("%s names no tool the plugin provides", entry))
 		}
 	}
 	return out
 }
 
-// TestAgentToolsMatchRegisteredServers is the guard itself: every
-// `mcp__plugin_<plugin>_<server>__*` entry in an agent's `tools:`
-// frontmatter must name a server that the *same* plugin's manifest
-// registers.
-//
-// Plugin-name equality is the load-bearing part. A krill-work agent asking
-// for `krill-mcp-design-prod` resolves against the krill-work plugin's own
-// server table, where that name does not exist -- the design plugin having
-// it is irrelevant, since the prefix is scoped to one plugin.
-func TestAgentToolsMatchRegisteredServers(t *testing.T) {
-	t.Parallel()
-
-	root := pluginRoot(t)
-	plugins := []struct {
-		name string
-		dir  string
-	}{
-		{"krill-work", "work"},
-		{"krill-design", "design"},
+// matchesTool reports whether a tools entry grants the tool: by name, by a
+// wildcard, or by naming only the connection.
+func matchesTool(entry, tool string) bool {
+	if ok, err := path.Match(entry, tool); err != nil || ok {
+		return true // a pattern that cannot be read is treated as the widest one
 	}
+	server, _, _ := strings.Cut(strings.TrimPrefix(tool, "mcp__"), "__")
+	return entry == "mcp__"+server
+}
 
-	for _, p := range plugins {
-		t.Run(p.name, func(t *testing.T) {
-			t.Parallel()
+// agentTools returns the tools list in an agent file's frontmatter. A missing
+// or empty list is an error: it gives the agent every tool there is.
+func agentTools(doc string) ([]string, error) {
+	rest, ok := strings.CutPrefix(doc, "---\n")
+	if !ok {
+		return nil, fmt.Errorf("no frontmatter")
+	}
+	frontmatter, _, ok := strings.Cut(rest, "\n---\n")
+	if !ok {
+		return nil, fmt.Errorf("unterminated frontmatter")
+	}
+	var fields struct {
+		Tools yaml.Node `yaml:"tools"`
+	}
+	if err := yaml.Unmarshal([]byte(frontmatter), &fields); err != nil {
+		return nil, fmt.Errorf("frontmatter: %w", err)
+	}
+	var list []string
+	if fields.Tools.Kind == yaml.ScalarNode {
+		for _, name := range strings.Split(fields.Tools.Value, ",") {
+			list = append(list, strings.TrimSpace(name))
+		}
+	} else if err := fields.Tools.Decode(&list); err != nil && !fields.Tools.IsZero() {
+		return nil, fmt.Errorf("tools: %w", err)
+	}
+	list = slices.DeleteFunc(list, func(name string) bool { return name == "" })
+	if len(list) == 0 {
+		return nil, fmt.Errorf("no tools list, which grants every tool")
+	}
+	return list, nil
+}
 
-			registered := serverNames(t, filepath.Join(root, p.dir, ".mcp.json"))
-			require.NotEmpty(t, registered, "%s registers no MCP servers", p.dir)
+func readAgents(t *testing.T) map[string]string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(pluginRoot(t), "user", "agents", "*.md"))
+	require.NoError(t, err)
+	require.NotEmpty(t, files)
+	docs := map[string]string{}
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		require.NoError(t, err)
+		docs[strings.TrimSuffix(filepath.Base(file), ".md")] = string(raw)
+	}
+	return docs
+}
 
-			agents := agentTools(t, filepath.Join(root, p.dir, "agents"))
-			require.NotEmpty(t, agents, "no agents with tools: frontmatter in %s", p.dir)
-
-			for file, line := range agents {
-				for _, ref := range toolRefs(line) {
-					plugin, server := ref[0], ref[1]
-					assert.Equalf(t, p.name, plugin,
-						"%s/agents/%s references another plugin's tools (%s_*)",
-						p.dir, file, plugin)
-					assert.Truef(t, registered[server],
-						"%s/agents/%s asks for %s_*, which %s does not register "+
-							"(registered: %s) -- the persona can call none of it",
-						p.dir, file, server, p.dir, sortedKeys(registered))
-				}
-			}
-		})
+func TestAgentsGetOnlyToolsThePluginProvides(t *testing.T) {
+	rules := newToolRules(t, "krill", manifestServers(t, "krill/plugin/user/.mcp.json"))
+	require.NotEmpty(t, rules.operatorOnly)
+	for name, doc := range readAgents(t) {
+		assert.Empty(t, rules.problems(doc), name)
 	}
 }
 
-// TestAgentManifestsAgree pins the two manifest files per plugin to the same
-// server set. They are near-duplicates consumed by different front doors
-// (`.mcp.json` by Claude Code, `mcp_config.json` by another consumer), and
-// a server added to one but not the other fails the same way this test's
-// sibling does: the persona's tools resolve against a table that is missing
-// a mount the tool lives on.
-func TestAgentManifestsAgree(t *testing.T) {
-	t.Parallel()
+// Shows that each way of breaking a tools list is caught.
+func TestToolRules_CatchEveryBrokenList(t *testing.T) {
+	rules := newToolRules(t, "krill", map[string]string{"krill": "https://krill.example.test/mcp"})
+	doc := func(tools string) string { return "---\nname: x\n" + tools + "\n---\n\nbody\n" }
 
-	root := pluginRoot(t)
-	for _, dir := range []string{"work", "design"} {
-		t.Run(dir, func(t *testing.T) {
-			t.Parallel()
-
-			claude := serverNames(t, filepath.Join(root, dir, ".mcp.json"))
-			other := serverNames(t, filepath.Join(root, dir, "mcp_config.json"))
-			assert.Equal(t, sortedKeys(claude), sortedKeys(other),
-				"krill/plugin/%s/.mcp.json and mcp_config.json register different servers", dir)
+	for name, tc := range map[string]struct{ tools, problem string }{
+		"operator tool by name":    {"tools: [Read, mcp__plugin_krill_krill__release_task]", "operator-only"},
+		"wildcard on connection":   {"tools: [Read, mcp__plugin_krill_krill__*]", "operator-only"},
+		"wildcard on part of name": {"tools: [mcp__plugin_krill_krill__list_*]", "operator-only"},
+		"whole connection":         {"tools: [mcp__plugin_krill_krill]", "operator-only"},
+		"every MCP tool":           {"tools: [mcp__*]", "operator-only"},
+		"every tool":               {`tools: ["*"]`, "operator-only"},
+		"comma-separated string":   {"tools: Read, mcp__plugin_krill_krill__*", "operator-only"},
+		"block list":               {"tools:\n  - Read\n  - mcp__plugin_krill_krill__cancel_task", "operator-only"},
+		"no list":                  {"description: y", "no tools list"},
+		"empty list":               {"tools: []", "no tools list"},
+		"empty value":              {"tools:", "no tools list"},
+		"unknown tool":             {"tools: [mcp__plugin_krill_krill__get_tsak]", "names no tool"},
+		"unknown connection":       {"tools: [mcp__plugin_krill_krill-prod__get_task]", "names no tool"},
+		"another plugin":           {"tools: [mcp__plugin_krill-readonly_krill-readonly__get_task]", "names no tool"},
+		"not a plugin tool":        {"tools: [mcp__krill__get_task]", "names no tool"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			problems := rules.problems(doc(tc.tools))
+			require.Len(t, problems, 1)
+			assert.Contains(t, problems[0], tc.problem)
 		})
 	}
+	assert.Empty(t, rules.problems(doc("tools: [Read, mcp__plugin_krill_krill__get_task, mcp__tilt-mcp__tilt_logs]")))
 }
 
-// TestWorkAgentsReachTaskLifecycleTools states the split-mount invariant
-// in tool terms rather than server-name terms: every persona whose
-// instructions tell it to run a work-axis task-lifecycle tool must be able
-// to reach the /mcp/work mount that tool lives on.
-//
-// Server-name equality alone is too weak a guard -- a persona could name
-// krill-mcp-work-prod and still be missing the tool if someone moves the
-// tool off that mount. This test pins the mount, not just the spelling.
-func TestWorkAgentsReachTaskLifecycleTools(t *testing.T) {
-	t.Parallel()
-
-	// Personas that call at least one tool registered on /mcp/work.
-	// help.md and quick-task.md are absent deliberately: help.md is the
-	// shared triage persona (symlinked into both plugins, no MCP writes),
-	// and quick-task.md only reads product discovery and spec slices.
-	needWorkMount := []string{
-		"worker.md",
-		"validator.md",
-		"mergepush.md",
-		"planner.md",
-		"system-validator.md",
+// Each agent's instructions tell it to call these.
+func TestAgentsHaveTheToolsTheirInstructionsCall(t *testing.T) {
+	agents := readAgents(t)
+	for agent, needs := range map[string][]string{
+		"producer":         {"init_session", "open_design_session", "append_revision_event", "create_feature", "create_requirement", "propose_entities", "amend_requirement", "create_milestone", "add_delivers", "set_milestone_status", "get_product_slice"},
+		"architect":        {"init_session", "append_revision_event", "get_design_session_slice", "list_open_questions", "get_milestone", "get_product_slice"},
+		"reviewer":         {"init_session", "append_revision_event", "get_design_session_slice", "list_open_questions", "get_milestone"},
+		"stakeholder":      {"get_design_session", "get_design_session_slice"},
+		"help":             {"get_design_session", "list_open_questions", "get_task", "list_tasks"},
+		"planner":          {"init_session", "get_feature_set_slice", "get_milestone_status_history", "add_delivers", "move_delivery_scope", "set_milestone_status", "create_task", "declare_task_dependencies", "list_tasks", "transition_note_lifecycle"},
+		"worker":           {"init_session", "claim_task", "heartbeat_task", "complete_task", "abandon_task", "record_note", "get_task", "get_requirement_slice"},
+		"validator":        {"init_session", "claim_task", "complete_task", "abandon_task", "record_note", "get_task"},
+		"mergepush":        {"get_task"},
+		"system-validator": {"init_session", "get_task", "list_tasks", "get_milestone", "get_feature_set_slice", "record_note"},
+		"quick-task":       {"get_scope", "list_products", "get_product_slice"},
+	} {
+		list, err := agentTools(agents[agent])
+		require.NoError(t, err, agent)
+		for _, tool := range needs {
+			assert.Contains(t, list, "mcp__plugin_krill_krill__"+tool, agent)
+		}
+		delete(agents, agent)
 	}
-
-	tools := agentTools(t, filepath.Join(pluginRoot(t), "work", "agents"))
-	require.NotEmpty(t, tools)
-
-	for _, file := range needWorkMount {
-		t.Run(file, func(t *testing.T) {
-			line, ok := tools[file]
-			require.True(t, ok, "%s has no tools: frontmatter", file)
-
-			var found bool
-			for _, ref := range toolRefs(line) {
-				if ref[0] == "krill-work" && strings.HasPrefix(ref[1], "krill-mcp-work-") {
-					found = true
-				}
-			}
-			assert.True(t, found,
-				"%s runs task-lifecycle tools (claim_task/complete_task/get_task/...) "+
-					"but its allowlist names no /mcp/work server; it has: %s", file, line)
-		})
-	}
+	assert.Empty(t, agents, "add the new agent's tools above")
 }
 
-// TestClaimInstructionsStayInPlace guards that every path that does a task's
-// work mints a session and claims before acting. A lane only moves through
-// claim_task/complete_task, so dropping either instruction leaves tasks
-// worked but unclaimed.
+// A lane only moves through claim_task and complete_task, so every path that
+// does a task's work must mint a session and claim before acting.
 func TestClaimInstructionsStayInPlace(t *testing.T) {
-	t.Parallel()
-
 	root := pluginRoot(t)
-	cases := []struct {
-		file string
-		want []string
-	}{
-		{"work/skills/implement/SKILL.md", []string{"init_session"}},
-		{"work/skills/work-task/SKILL.md", []string{"init_session", "claim_task", "complete_task"}},
-		{"work/agents/worker.md", []string{"init_session", "claim_task", "complete_task"}},
-		{"work/agents/validator.md", []string{"init_session", "claim_task", "complete_task"}},
-		{"work/agents/quick-task.md", []string{"work-task"}},
+	for file, wants := range map[string][]string{
+		"user/skills/implement/SKILL.md": {"init_session"},
+		"user/skills/work-task/SKILL.md": {"init_session", "claim_task", "complete_task"},
+		"user/agents/worker.md":          {"init_session", "claim_task", "complete_task"},
+		"user/agents/validator.md":       {"init_session", "claim_task", "complete_task"},
+		"user/agents/quick-task.md":      {"work-task"},
+	} {
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+		require.NoError(t, err)
+		_, body, _ := strings.Cut(strings.TrimPrefix(string(raw), "---\n"), "\n---\n")
+		for _, want := range wants {
+			assert.Contains(t, body, want, file)
+		}
 	}
-	for _, tc := range cases {
-		t.Run(tc.file, func(t *testing.T) {
-			b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(tc.file)))
-			require.NoError(t, err)
-			for _, w := range tc.want {
-				assert.Contains(t, string(b), w, "%s must mention %s", tc.file, w)
-			}
-		})
-	}
-}
-
-func sortedKeys(m map[string]bool) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

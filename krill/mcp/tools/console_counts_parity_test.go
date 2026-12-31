@@ -206,7 +206,7 @@ var consoleParityQueueTools = []struct {
 }
 
 // connectConsoleParityTools stands up the four queue count tools and the
-// Overview on one registry, exactly as mcp/main.go's ops mount does.
+// Overview on one registry, exactly as RegisterOpsSurface does.
 func connectConsoleParityTools(t *testing.T, tasks store.TaskStore) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
@@ -232,7 +232,7 @@ func connectConsoleParityTools(t *testing.T, tasks store.TaskStore) *mcp.ClientS
 }
 
 // connectConsoleParityProductTasks stands up count_product_tasks alone,
-// the work mount's single count tool.
+// the work surface's single count tool.
 func connectConsoleParityProductTasks(t *testing.T, tasks store.TaskStore, products store.ProductStore) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
@@ -529,7 +529,7 @@ func (f *consoleParityProductTaskStore) CountProductTasks(_ context.Context, p s
 }
 
 // TestCountProductTasksParity_RegistersExactlyOneTool is the structural
-// proof for the work mount's count: the tool exists under exactly this name
+// proof for the work surface's count: the tool exists under exactly this name
 // and nothing else comes with it.
 func TestCountProductTasksParity_RegistersExactlyOneTool(t *testing.T) {
 	productID, scopeID := uuid.New(), uuid.New()
@@ -546,7 +546,7 @@ func TestCountProductTasksParity_RegistersExactlyOneTool(t *testing.T) {
 	assert.True(t, registered["count_product_tasks"], "count_product_tasks must be registered")
 }
 
-// TestCountProductTasksParity_TakesItsListsFilters proves the work mount's
+// TestCountProductTasksParity_TakesItsListsFilters proves the work surface's
 // count is asked the same question as list_product_tasks: the same
 // container scope, lane and only-stuck narrowing, through the same input
 // parser, with the product's own scope_id resolved from its row (LB2). A
@@ -653,7 +653,7 @@ func TestCountProductTasksParity_BadArgumentsAreRejected(t *testing.T) {
 // fail-don't-degrade rule and LB1's refusal both reach an MCP caller
 // intact: a store failure, a container outside the product, an unknown
 // product and a product-lookup failure are each a distinct tool error, none
-// of them a successful total of zero. A krill-work agent handed
+// of them a successful total of zero. An agent handed
 // {"count": 0} would conclude the product has no work.
 func TestCountProductTasksParity_FailuresAreToolErrors(t *testing.T) {
 	productID, scopeID, containerID := uuid.New(), uuid.New(), uuid.New()

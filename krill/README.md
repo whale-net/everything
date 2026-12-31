@@ -16,7 +16,7 @@ milestone hangs off. No spec entities exist yet — that is later M1 work.
 | `migrate` | `//krill/migrate` | job | Applies `krill/migrate/schema/migrations` and seeds the one `scope` row with this repo's forge coordinates (LB1, NFR2). |
 | `api` | `//krill/api` | external-api | HTTP server; `/healthz` (a live DB ping), `POST /sessions/init` (FR3's `init` primitive, issue #2489), the M1 entity write API (FR1/FR2/FR4, issue #2490), the FR5-FR9 scoped-slice query surface (`GET /slices/{feature-sets,features,requirements,products}/{id}`, issue #2491), the pointer-artifact create endpoint (`POST /pointer-artifacts`, FR20, issue #2496), and (M3, issues #2683-#2689) the delivery-axis surface -- milestone/milepebble authoring, status, shipment, re-cut, backlog, and abandon. See "Delivery-axis endpoints" below. |
 | `import` | `//krill/importer/cmd` | CLI (not deployed) | The one-way markdown importer (FR16, FR17, issue #2492): parses a `PRODUCT.md` + `product/*.md` doc set into `krill/store`'s spec entities and prints the entity-id report. Gated on a valid `init` session, same as every other write path. Records a one-time, one-way `import_completion` marker after a successful run and refuses a second import for the same path before parsing (FR12, NFR3, issue #2548). Run with `bazel run //krill/importer/cmd:import -- --path <dir> --session-id <uuid> --source-revision <sha>`. See `ARCHITECTURE.md` "The markdown importer and the delivery-axis association". |
-| `mcp` | `//krill/mcp` | external-api | krill's MCP surface: the FR5-FR9 scoped-slice query over MCP at `/mcp/spec`, the FR1-FR10 design-session/mediated-intake surface plus (M3, issues #2683-#2689) the delivery-axis tool set at `/mcp/design` (issue #2547), the work axis's task-lifecycle tool set at `/mcp/work` (M4, `init_session`/`get_task`/`list_tasks`/`abandon_task` also on `/mcp/design`), and (M5, issues #2867-#2876) the Swarm Operator-only console-query and operator-verb tool set at `/mcp/ops` -- all four behind the auth (human) + whagent-net (agent) two-front-door auth pattern. `/mcp` offers every tool, narrowed by the URL's filters, and accepts only a token bound to that exact URL. See "Filtered MCP endpoint", "MCP spec surface", "Design-session MCP surface", "Operator MCP surface", and "Delivery-axis endpoints" below. |
+| `mcp` | `//krill/mcp` | external-api | krill's MCP server: every krill tool at `/mcp`, narrowed by the URL's filters. It accepts only a token bound to that exact URL. The tools fall into four sets: `spec` (the FR5-FR9 scoped-slice query), `design` (entity authoring, design sessions, milestones and delivery), `work` (the task lifecycle) and `ops` (the Swarm Operator's console queries and task actions). See "Filtered MCP endpoint", "MCP spec tools", "Design-session MCP tools", "Operator MCP tools", and "Delivery-axis endpoints" below. |
 | `ui` | `//krill/ui` | external-api | Keycloak sign-in plus the operator nav shell behind it: gives auth's `/authorize` endpoint (mounted here) a `SignInURL` to redirect a not-yet-signed-in caller to, so the human front door above can actually mint a credential end to end, and serves a persistent nav (ops console, design-session browser, spec+delivery browser, credential widget) once signed in. See "The sign-in flow and the operator nav shell" below. |
 
 ## Endpoints
@@ -26,7 +26,7 @@ milestone hangs off. No spec entities exist yet — that is later M1 work.
 | `GET /healthz` | Live DB connectivity check. Never gated. |
 | `POST /sessions/init` | Mints a krill-native session id (FR3). Requires a bearer token; the body is ignored -- identity is derived from the verified credential and scope from the deployment's sole scope. Returns `{"session_id": "<uuid>", "scope_id": "<uuid>"}`. Every route but `/healthz` needs `Authorization: Bearer` (reads: reader or operator role; writes: operator role), and every write endpoint below also requires the session id on an `X-Krill-Session-Id` header (`api/handlers/gate.go`'s `RequireSession`); sessions expire after 12 idle hours (`session_expired`). See `ARCHITECTURE/16-init-and-write-gate.md` and `ENV.md`. The importer (`//krill/importer/cmd`, issue #2492) takes the resulting id as a `--session-id` flag, or mints its own from `--api-url` plus client credentials (see `ENV.md`). |
 | `POST /products` | Creates a Product (FR1). Body: `{"name", "vision"}`. No parent -- top of the spec chain. Gated. Returns `{"id": "<uuid>"}` (the surrogate id, LB2 -- never a display number). |
-| `GET /products?scope_id=<uuid>` | Lists every current Product in a scope as `{"products": [{"id", "name", "vision"}]}`, ordered by position then name — the discovery entry point for the Product id every slice read needs (issue #2941). `scope_id` is a required query parameter. Never gated. Also exposed as the `list_products` MCP tool on `/mcp/design`. |
+| `GET /products?scope_id=<uuid>` | Lists every current Product in a scope as `{"products": [{"id", "name", "vision"}]}`, ordered by position then name — the discovery entry point for the Product id every slice read needs (issue #2941). `scope_id` is a required query parameter. Never gated. Also exposed as the `list_products` MCP tool. |
 | `POST /feature-sets` | Creates a FeatureSet under a Product (FR2). Body: `{"product_id", "name", "description"?}`. Gated. Returns `{"id": "<uuid>"}`. |
 | `POST /features` | Creates a Feature under a FeatureSet (FR2). Body: `{"feature_set_id", "name", "description"?}`. Gated. Returns `{"id": "<uuid>"}`. |
 | `POST /requirements` | Creates an FR or NFR under a Feature (FR2). Body: `{"feature_id", "kind": "FR"\|"NFR", "name", "body"?}`. Gated. Returns `{"id": "<uuid>"}`. |
@@ -85,8 +85,7 @@ read) unless noted otherwise.
 
 The MCP surface below mirrors every endpoint above one-to-one (same
 persona/session rules as the design-session tools) — see "Design-session
-MCP surface" below for the mount and auth pattern these delivery-axis
-tools share.
+MCP tools" below. They are in the `design` set.
 
 | Tool | Wraps |
 |------|-------|
@@ -128,33 +127,29 @@ unless noted otherwise.
 | `GET /tasks/{id}/notes` | Lists every note recorded against a task. Never gated. |
 | `GET /{products,feature-sets,features,requirements,load-bearing-decisions}/{id}/notes` | Lists every note recorded against that spec-axis entity, oldest first, any lifecycle status; scope resolved from the entity. Returns `{"entity_kind", "entity_id", "notes"}`. Never gated. |
 
-The MCP surface below mirrors every endpoint above one-to-one, mounted on
-its own `/mcp/work` server (`krill/mcp/tools`' `RegisterWorkAll`) rather than
-the `/mcp/design` mount the delivery-axis tools above use — so the
-`krill-work` Claude Code plugin (see "Claude Code plugins" below) never
-needs the design-session/milestone/delivery write surface just to reach
-its own task-lifecycle verbs. Every write tool still requires the same
-krill-session-derived subject pair. `get_task`, `list_tasks`, and
-`abandon_task` are the deliberate exception: all three also mount on
-`/mcp/design`, so a `krill-design` caller keeps ad hoc task
-discovery/read/cleanup access (`get_task`/`list_tasks` need no session at
+The MCP tools below mirror every endpoint above one-to-one, and form the
+`work` set (`krill/mcp/tools`' `RegisterWorkAll`), so a client that filters to
+it never sees the design-session/milestone/delivery write tools. Every write
+tool still requires the same krill-session-derived subject pair. `get_task`,
+`list_tasks`, and `abandon_task` are also in the `design` set, for ad hoc task
+discovery, reading and cleanup (`get_task`/`list_tasks` need no session at
 all — ungated reads).
 
-| Tool | Kind | Wraps | Persona | Mount(s) |
-|------|------|-------|---------|----------|
-| `create_task` | write | `TaskStore.CreateTask` (FR1) | Swarm Operator | `/mcp/work` |
-| `declare_task_dependencies` | write | `TaskStore.DeclareDependency` (FR2) | Swarm Operator | `/mcp/work` |
-| `get_task` | read | `work.Assembler.Assemble` (FR4, FR10) | any resolved persona | `/mcp/work`, `/mcp/design` |
-| `list_tasks` | read | `TaskStore.ListTasksByMilestone` (issue #2941) | any resolved persona | `/mcp/work`, `/mcp/design` |
-| `list_product_tasks` | read | `TaskStore.ListProductTasks` (FR cfcd1104) -- one paged, filterable list of a product's tasks over its incomplete milestones, one milestone, or one milepebble | any resolved persona | `/mcp/work` |
-| `get_product_task_progress` | read | `TaskStore.SummarizeProductTaskProgress` (FR 59f664ff) -- one read of a product's per-container task totals, per-lane counts and Done counts, so "N of M tasks done" never costs a read per container | any resolved persona | `/mcp/work` |
-| `claim_task` | write | `TaskStore.ClaimTask` (FR3, FR5) | Agent | `/mcp/work` |
-| `heartbeat_task` | write | `TaskStore.Heartbeat` (FR6) | Agent | `/mcp/work` |
-| `complete_task` | write | `TaskStore.CompleteTask` (FR8) | Agent | `/mcp/work` |
-| `abandon_task` | write | `TaskStore.AbandonClaim` (FR9) | Agent | `/mcp/work`, `/mcp/design` |
-| `record_note` | write | `TaskStore.RecordNote` (FR11, FR12) | Agent | `/mcp/work` |
-| `transition_note_lifecycle` | write | `TaskStore.TransitionNoteLifecycle` (M5, FR11, issue #2874) | any resolved persona | `/mcp/work` |
-| `list_entity_notes` | read | `TaskStore.ListNotesForEntity` via `handlers.ListEntityNotes` | any resolved persona | `/mcp/design` |
+| Tool | Kind | Wraps | Persona | Set(s) |
+|------|------|-------|---------|--------|
+| `create_task` | write | `TaskStore.CreateTask` (FR1) | Swarm Operator | `work` |
+| `declare_task_dependencies` | write | `TaskStore.DeclareDependency` (FR2) | Swarm Operator | `work` |
+| `get_task` | read | `work.Assembler.Assemble` (FR4, FR10) | any resolved persona | `work`, `design` |
+| `list_tasks` | read | `TaskStore.ListTasksByMilestone` (issue #2941) | any resolved persona | `work`, `design` |
+| `list_product_tasks` | read | `TaskStore.ListProductTasks` (FR cfcd1104) -- one paged, filterable list of a product's tasks over its incomplete milestones, one milestone, or one milepebble | any resolved persona | `work` |
+| `get_product_task_progress` | read | `TaskStore.SummarizeProductTaskProgress` (FR 59f664ff) -- one read of a product's per-container task totals, per-lane counts and Done counts, so "N of M tasks done" never costs a read per container | any resolved persona | `work` |
+| `claim_task` | write | `TaskStore.ClaimTask` (FR3, FR5) | Agent | `work` |
+| `heartbeat_task` | write | `TaskStore.Heartbeat` (FR6) | Agent | `work` |
+| `complete_task` | write | `TaskStore.CompleteTask` (FR8) | Agent | `work` |
+| `abandon_task` | write | `TaskStore.AbandonClaim` (FR9) | Agent | `work`, `design` |
+| `record_note` | write | `TaskStore.RecordNote` (FR11, FR12) | Agent | `work` |
+| `transition_note_lifecycle` | write | `TaskStore.TransitionNoteLifecycle` (M5, FR11, issue #2874) | any resolved persona | `work` |
+| `list_entity_notes` | read | `TaskStore.ListNotesForEntity` via `handlers.ListEntityNotes` | any resolved persona | `design` |
 
 `declare_task_dependencies`/`get_task`/`heartbeat_task`/`complete_task`/
 `abandon_task`/`record_note`/`transition_note_lifecycle` return the same
@@ -163,9 +158,9 @@ wire types their HTTP counterparts above do (`handlers.IDResponse`,
 shape (LB7). There is no MCP tool for `POST /tasks/reclaim`,
 `GET /tasks/{id}/dependencies`, or `GET /tasks/{id}/notes` in this
 milestone — those three stay HTTP-only. `transition_note_lifecycle`
-mounts here, on `/mcp/design`, not on the Swarm-Operator-only `/mcp/ops`
-below — FR11 says any persona may transition a note's lifecycle, the same
-"any Agent, claimant or not" posture `record_note` already has.
+is in this set, not in the Swarm-Operator-only `ops` one below — FR11 says
+any persona may transition a note's lifecycle, the same "any Agent, claimant
+or not" posture `record_note` already has.
 
 ## Escalation/intervention/console endpoints (M5, issues #2867-#2877)
 
@@ -178,7 +173,7 @@ alone. See `ARCHITECTURE.md` "The escalation/intervention/console axis
 (M5)" for the design; every write endpoint here still requires
 `X-Krill-Session-Id` (`RequireSession`) exactly like every other write
 endpoint above — the **Swarm Operator persona restriction** FR6-FR9 name
-is enforced only on the MCP side (`/mcp/ops`, below), never on HTTP.
+is enforced only on the MCP side (the `ops` tools, below), never on HTTP.
 
 | Endpoint | Description |
 |----------|-------------|
@@ -208,8 +203,8 @@ resumed against a different scope than the one that issued it. The four
 string but ignore the paging pair entirely: a count is always of the whole
 filtered set, never of a page.
 
-The MCP surface below is a **separate, Swarm-Operator-only mount**,
-`/mcp/ops`, not `/mcp/design` — see "Operator MCP surface" below.
+The MCP tools below are the **Swarm-Operator-only** `ops` set — see
+"Operator MCP tools" below.
 
 | Tool | Kind | Wraps |
 |------|------|-------|
@@ -226,7 +221,7 @@ The MCP surface below is a **separate, Swarm-Operator-only mount**,
 | `count_cancelled_tasks` | read | `TaskStore.CountCancelledTasks` — same filters as `list_cancelled_tasks` |
 | `count_open_notes` | read | `TaskStore.CountOpenNotes` — same filters as `list_open_notes`; per-product figures are not additive |
 | `console_overview_counts` | read | `TaskStore.CountConsoleOverview` — the four queue sizes and the three sub-line figures in one call |
-| `count_product_tasks` (on `/mcp/work`) | read | `TaskStore.CountProductTasks` — the "Y" in "Showing X of Y tasks" |
+| `count_product_tasks` (in the `work` set) | read | `TaskStore.CountProductTasks` — the "Y" in "Showing X of Y tasks" |
 
 Each `count_*` tool takes the **same filter set as the list tool it
 counts** — that pairing is the contract, not a convenience: a count
@@ -323,9 +318,9 @@ parsing anything.
 See `ARCHITECTURE.md` "The markdown importer" for why `whagent_net` is the
 first product krill holds that krill did not author.
 
-## MCP spec surface (FR10/NFR1, issue #2494)
+## MCP spec tools (FR10/NFR1, issue #2494)
 
-`mcp` exposes the FR5-FR9 scoped-slice query over MCP at `/mcp/spec` --
+The `spec` set exposes the FR5-FR9 scoped-slice query over MCP --
 any MCP-capable harness (Claude Code today) reaches it with no
 krill-specific harness code. Every tool is a thin wrapper over
 `krill/slice`'s query layer (LB7): it returns `slice.Document` unchanged,
@@ -341,35 +336,23 @@ never a bespoke per-tool projection.
 Every tool takes `{"id": "<uuid>"}` -- the surrogate id (LB2) of the
 entity to slice from. None is gated by `init`/session (FR3's gate is
 write-only); every call still requires an authenticated persona (see
-below). No write tool is registered on this endpoint in M1.
+below). The set holds no write tool.
 
-**Auth (NFR1)** -- both front doors mounted at `/mcp/spec`, each
-independently env-gated (see `ENV.md`), authorized by **persona** (Swarm
-Operator / Requirement Contributor / Agent), never individual identity:
+A call is authorized by **persona**, never by individual identity: the
+credential carries the persona (Swarm Operator or Reader) that its owner's
+Keycloak roles gave them at sign-in. See `ARCHITECTURE.md` "The MCP spec
+surface" for the full design.
 
-- human callers via `//libs/go/auth` (OAuth2-capable) -- resolves to
-  `PersonaSwarmOperator` in M1 (see `krill/mcp/server/auth.go`'s doc
-  comment for why no second human persona is distinguished yet);
-- agent callers via the `//libs/go/whagent` verifier -- resolves to
-  `PersonaAgent` unconditionally.
+## Design-session MCP tools (FR1-FR10 over MCP, NFR4, issue #2547)
 
-Both doors also exist at `/mcp`, but there a token must name the exact URL
-requested, so a token for the original mounts does not work there (see
-"Filtered MCP endpoint" below).
-
-See `ARCHITECTURE.md` "The MCP spec surface" for the full design.
-
-## Design-session MCP surface (FR1-FR10 over MCP, NFR4, issue #2547)
-
-`mcp` also exposes the design-session/mediated-intake HTTP surface above
-over MCP, at its own mount, `/mcp/design` -- never on `/mcp/spec`, and
-never reachable from it. This is krill's first MCP **write** surface.
+The `design` set exposes the design-session/mediated-intake HTTP surface above
+over MCP. None of its tools is in the `spec` set.
 
 | Tool | Kind | Wraps | Persona |
 |------|------|-------|---------|
 | `open_design_session` | write | `DesignSessionStore.Open` (FR1, FR8) | any resolved persona |
 | `append_revision_event` | write | `RevisionEventStore.Append` (FR2-FR4, FR7) | any resolved persona |
-| `propose_entities` | write | `MediatedWriteStore.ProposeEntities` (FR9, FR10, NFR2) | **Agent only** |
+| `propose_entities` | write | `MediatedWriteStore.ProposeEntities` (FR9, FR10, NFR2) | Agent, Swarm Operator |
 | `get_design_session` | read | session + ordered revision log (FR2) | any resolved persona |
 | `get_design_session_slice` | read | `slice.Querier.GetEntitySetSlice` over the session's id union (FR5) | any resolved persona |
 | `list_open_questions` | read | derived open-question view (FR6) | any resolved persona |
@@ -379,44 +362,34 @@ Every write tool takes a `krill_session_id` field -- the same id
 `POST /sessions/init` mints and the HTTP surface's `X-Krill-Session-Id`
 header carries, validated the same way (`api/handlers/gate.go`'s
 `RequireSession`) but as an ordinary input field, since an MCP tool call
-has no header to carry it. `propose_entities` is the one tool restricted to
-the Agent persona (via the whagent-net front door): FR9/FR10's mediated
-write requires a producer-role Agent acting on a Requirement Contributor's
-behalf, which a human acting for itself can never satisfy. Every response
+has no header to carry it. `propose_entities` additionally
+requires a mediated session, one whose acting and on-behalf-of subjects differ
+(FR9/FR10): a human acting for itself can never satisfy it. Every response
 is one of `krill/api/handlers`' own exported types, or (`get_design_session_slice`)
 `slice.Document` itself, unchanged (LB7) -- never a bespoke MCP-only shape.
 
 See `ARCHITECTURE.md` "The design-session MCP surface" for the full design.
 
-## Operator MCP surface (M5, issues #2867-#2876)
+## Operator MCP tools (M5, issues #2867-#2876)
 
-`mcp` also mounts a third, pre-filtered endpoint, `/mcp/ops`, alongside
-`/mcp/spec` and `/mcp/design` -- the surface FR6-FR9's operator verbs
-(`release_task`, `escalate_task`, `requeue_task`, `cancel_task`) and
-FR4/FR5/FR10/FR12's console queries (`list_claimed_tasks`,
-`list_escalated_tasks`, `list_cancelled_tasks`, `list_open_notes`) all
-register onto -- see "Escalation/intervention/console endpoints" above
-for each tool's own description.
+The `ops` set holds FR6-FR9's operator verbs (`release_task`,
+`escalate_task`, `requeue_task`, `cancel_task`) and FR4/FR5/FR10/FR12's console
+queries (`list_claimed_tasks`, `list_escalated_tasks`, `list_cancelled_tasks`,
+`list_open_notes`) -- see "Escalation/intervention/console endpoints" above for
+each tool's own description.
 
-**Auth -- Swarm Operator only.** Both front doors (auth/human,
-whagent-net/agent) are mounted at `/mcp/ops` exactly as they are at the
-other two mounts, but every tool registered here -- read or write, via
-`krill/mcp/server/registry.go`'s `RegisterOpsRead`/`RegisterOpsWrite` --
-additionally requires the caller's persona to be `PersonaSwarmOperator`;
-any other resolved persona (`PersonaRequirementContributor`,
-`PersonaAgent`) is rejected before the tool handler runs. This is the one
-place the Swarm Operator restriction FR6-FR9 name lives: M5's mutating
-HTTP endpoints keep using the existing `gate(...)` write gate
-(`api/routes.go`, `api/handlers/gate.go`) unchanged, which has no persona
+**Swarm Operator only.** Every tool in the set is registered through
+`krill/mcp/server/registry.go`'s `RegisterOpsRead`/`RegisterOpsWrite`, which
+reject any persona but `PersonaSwarmOperator` before the handler runs, whatever
+the URL's filter. This is the one place the Swarm Operator restriction FR6-FR9
+name lives: M5's mutating HTTP endpoints keep using the existing `gate(...)`
+write gate (`api/routes.go`, `api/handlers/gate.go`), which has no persona
 concept at all.
-
-See `krill/mcp/server/transport.go`'s `opsMountPath` doc comment for the
-full reasoning.
 
 ## Filtered MCP endpoint (`/mcp`)
 
-`mcp` also serves every tool at one endpoint, `/mcp`. The URL decides which
-tools a client sees:
+`mcp` serves every tool at one endpoint, `/mcp`. The URL decides which tools a
+client sees:
 
 | URL | Tools |
 |-----|-------|
@@ -429,22 +402,21 @@ tool in it needs a krill session. An invalid filter gets 400 naming the invalid
 part.
 
 **Tokens.** `/mcp` accepts only a token bound to the exact URL requested,
-filters included. A token from `POST /credentials` and one issued for the
-original mounts are refused with 401.
+filters included. A token from `POST /credentials` is refused with 401.
 
 **Agents.** A whagent-net token is accepted when its one audience is the
 requested `/mcp` URL. whagent-net uses the tool server's configured URL as the
 audience, so configure the full `/mcp` URL there, filters included. Slug order
 and percent-encoding do not matter. A token for the base address or for another
-filter gets 401. An agent may call the same tools it can on the original mounts,
-narrowed by the filter.
+filter gets 401. An agent may call any tool its persona is allowed, narrowed by
+the filter.
 
 **Connecting a client to `/mcp`.** Add the full URL, filters included, to the
 MCP client, for example `http://localhost:8084/mcp?mode=readonly`. The first
 request gets 401 and the client starts sign-in. Sign in with Keycloak; the
 consent page names the URL the token will work for. Approve it. The token then
-works only at that exact URL: another filter, the base address and the original
-mounts all refuse it with 401. To end it, revoke it on the Credentials page
+works only at that exact URL: another filter and the base address refuse it with
+401. To end it, revoke it on the Credentials page
 (`/account/credentials`); the client loses access at once.
 
 **Creating a credential for a script.** On `/account/credentials`, choose
@@ -454,7 +426,7 @@ URL the credential works at and its expiry date, and shows the token once. Set
 the URL and the token in the script's MCP client config. The credential works
 only at that URL, for 30 days, and cannot be renewed; after 30 days its name
 can be used again. A URL must be chosen, so no credential is created at the
-base address or on an original mount.
+base address.
 
 **How long a sign-in lasts.** An access token works for one hour, and the
 token response states it (`expires_in: 3600`). A client holding the renewal
@@ -466,10 +438,9 @@ the renewal token at once. Renewal keeps the sign-in's role and URL and never
 looks the user's role up again, so a role revoked elsewhere does not end a live
 sign-in; revoke the sign-in on the Credentials page to end it.
 
-Keep using the original mounts (`/mcp/spec`, `/mcp/design`, `/mcp/work`,
-`/mcp/ops`) for clients already configured with them. Their sign-ins are
-unchanged until the mounts are removed. The original mounts no longer get new
-hand-made credentials; existing ones keep working until M16.
+The original mounts (`/mcp/spec`, `/mcp/design`, `/mcp/work`, `/mcp/ops`) are
+gone and return 404, with or without a token. Clients still configured with them
+must switch to the `/mcp` URL above.
 
 See `ARCHITECTURE.md` "The filtered `/mcp` endpoint" for the full design.
 
@@ -525,42 +496,99 @@ end)" for every variable it reads.
 
 ## Claude Code plugins
 
-`plugin/design/` (registered as `krill-design`) is the Claude Code plugin
-layout that exposes MCP tools for the spec/design axis, mirroring
-`whagent_net/plugin` / `audience_score_system/plugin`: `.mcp.json` /
-`mcp_config.json` register `krill-mcp-tilt` (local Tilt,
-`http://localhost:8084/mcp/spec`), `krill-mcp-dev`, and `krill-mcp-prod` for
-the FR5-FR9 spec surface, plus (issue #2547) `krill-mcp-design-tilt`
-(`http://localhost:8084/mcp/design`), `krill-mcp-design-dev`, and
-`krill-mcp-design-prod` for the design-session surface above -- one entry
-per mount per environment, since each is its own pre-filtered MCP endpoint.
-It also carries the design-axis personas (`producer`/`architect`/`reviewer`/
-`stakeholder`) and skills (`product`/`design`/`review`/
-`stakeholder-meeting`/`loop-design-panel`), which call krill's own MCP tools
-and record every design step, stakeholder round included, on the
-DesignSession. See `plugin/shared/CONVENTIONS.md`.
+`plugin/user/` is the `krill` plugin: every krill agent and skill, and one MCP
+connection, `krill`, to `/mcp`. Install it from the repo marketplace and sign
+in once:
 
-`plugin/work/` (registered as `krill-work`) is the companion plugin for the
-work/execution axis: `.mcp.json` / `mcp_config.json` register the same
-`krill-mcp-{tilt,dev,prod}` spec servers plus `krill-mcp-work-{tilt,dev,prod}`
-(the `/mcp/work` mount: task lifecycle, `record_note`, and the ungated
-milestone/product discovery reads), plus the work-axis personas
-(`planner`/`worker`/`validator`/`system-validator`/`mergepush`/`quick-task`)
-and skills (`plan`/`implement`/`work-task`/`validate`/`loop-plan-implement-validate`).
-Swimlane execution is entirely krill-native: tasks live under a krill
-Milestone, and a missing Milestone is a hard stop ("cut the milestone
-first"), never a GitHub issue/Project substitute. The only GitHub use is
-`mergepush`'s code PRs. `quick-task` is the krill-aware lightweight persona
--- see its own file for why. See `plugin/shared/CONVENTIONS.md` for the
-tool-by-tool contract.
+```
+/plugin marketplace add whale-net/everything
+/plugin install krill@everything-marketplace
+/mcp
+```
 
-`plugin/shared/` holds the `CONVENTIONS.md` and the `help`/`status`
-persona/skill both plugins symlink in, so they never drift apart.
+It carries the design personas (`producer`/`architect`/`reviewer`/
+`stakeholder`) and skills (`product`/`design`/`review`/`stakeholder-meeting`/
+`loop-design-panel`/`cleanup`), the work personas (`planner`/`worker`/
+`validator`/`system-validator`/`mergepush`/`quick-task`) and skills (`plan`/
+`implement`/`work-task`/`validate`/`loop-plan-implement-validate`), and `help`
+and `status`. Tasks live under a krill Milestone; the only GitHub use is
+`mergepush`'s code PRs. `plugin/user/CONVENTIONS.md` is the tool-by-tool
+contract.
+
+Each agent's `tools:` list names every krill tool it may call. No agent gets a
+tool that only the `ops` set offers, and `bazel test
+//krill/plugin:agent_tools_test` fails if one does, or if a list names a tool
+or connection the plugin does not provide.
+
+**Upgrading from the `krill-design` and `krill-work` plugins.** Old credentials
+no longer work, so sign in once at the end.
+
+- *Claude Code and Antigravity:* uninstall both plugins, remove any krill MCP
+  server you added by hand, install `krill`, and sign in through `/mcp`.
+- *Pi:* run the command below, adding `--global` if your servers are in
+  `~/.pi/agent/mcp.json`. It removes the old krill servers and leaves every
+  other server alone. If an old krill server was enabled, `krill` starts
+  enabled, with its exposure settings. Then run `/mcp login krill` in Pi.
+
+  ```bash
+  bazel run //tools/scripts:sync_plugins -- pi --add krill --remove krill-design,krill-work
+  ```
+
+  If you also use `project-manager`, add it to `--add`: its krill server is now
+  `krill-spec`, which starts disabled.
+
+### Using another krill server
+
+The plugins connect to prod. Set `KRILL_MCP_URL` before starting Claude Code to
+use another server; every krill plugin follows it and keeps its filters:
+
+| Server | `KRILL_MCP_URL` |
+|---|---|
+| prod | unset |
+| dev | `https://dev-mcp.krill.whalenet.dev` |
+| local Tilt | `http://localhost:8084` |
+
+It is the base address, without `/mcp`. Unset it to go back to prod: an empty
+value leaves the plugin without a valid URL. Each server needs its own sign-in,
+through the same flow.
+
+Antigravity does not expand variables in a plugin's MCP address, so its
+manifests (`mcp_config.json`) always name prod.
+
+Pi does not expand them either, so `sync_plugins` writes the address into Pi's
+config. Set the variable when you run it, and run it again to change server:
+
+```bash
+KRILL_MCP_URL=http://localhost:8084 bazel run //tools/scripts:sync_plugins -- pi --add krill
+```
+
+### Filtered plugins
+
+`plugin/readonly/` is the `krill-readonly` plugin: only a manifest for
+`/mcp?mode=readonly`, with no agents or skills. It can be installed beside
+`krill` or alone, and has its own sign-in, because a token works for one URL
+only. Claude Code connects only one of two plugins that name the same URL, so
+give each plugin its own filter.
+
+To add another filtered plugin, for example one with only the ops tools:
+
+1. Copy `plugin/readonly/` to `plugin/ops/`.
+2. Name it `krill-ops`, both as `name` in `plugin.json` and as the server in
+   `.mcp.json`. Pi keeps every plugin's servers in one list, so the server name
+   must be unique.
+3. In `.mcp.json`, change the URL's query to `?personas=ops`. See "Filtered MCP
+   endpoint" above for the filters.
+4. Add an entry to `.claude-plugin/marketplace.json`, then run
+   `bazel run //tools/scripts:sync_plugins` to generate the rest.
+5. Add it to `plugin/BUILD.bazel`'s glob and to the two tables in
+   `plugin/manifest_test.go`, then run
+   `bazel test //krill/plugin:agent_tools_test //tools/scripts:test_sync_plugins`.
+
+### Direct Postgres access
 
 `plugin/data/` is the companion "-data" plugin, mirroring
 `audience_score_system/plugin/data` / `leaflab/plugin/data`: direct
 read-restricted crystaldba `postgres-mcp` access to the same `krill`
 Postgres database `migrate`/`api`/`mcp` share, one server per environment
 (`krill-pg-tilt`, `krill-pg-dev`, `krill-pg-prod` — see `ENV.md` "Postgres
-MCP (Claude Code plugin)"). Registered as `krill-data`, unaffected by the
-design/work split above.
+MCP (Claude Code plugin)"). Registered as `krill-data`.

@@ -1,6 +1,6 @@
 ---
 name: krill-plan
-description: Task breakdown — converts a krill-design design session that ended in a signoff revision event (signoff_status approved) into real krill Task entities under a krill Milestone, by dispatching the planner persona. Requires a Milestone id; with none, it stops and says to cut the milestone first. Idempotent. Run after /krill-review (or /krill-loop-design-panel) approves the design, before /krill-implement. Also the right target for "just create the tasks, don't start work" / "plan only".
+description: Task breakdown — converts a krill design session that ended in a signoff revision event (signoff_status approved) into real krill Task entities under a krill Milestone, by dispatching the planner persona. Requires a Milestone id; with none, it stops and says to cut the milestone first. Idempotent. Run after /krill-review (or /krill-loop-design-panel) approves the design, before /krill-implement. Also the right target for "just create the tasks, don't start work" / "plan only".
 ---
 
 # krill-plan
@@ -60,13 +60,11 @@ another milestone of the same product already delivers: re-cut it with
    `create_task`/`declare_task_dependencies`, sets the milestone's status, and
    returns the task manifest.
    **If `krill-planner` returns a proposed milepebble split instead of a
-   manifest** (a large milestone with none cut): it can't cut them, since
-   `create_milepebble`/`add_milepebble_scope` are design-mount tools its
-   work-mount tool set doesn't include. Show the user the split; once they
-   agree, cut each one yourself when this session has krill's design-mount
-   tools (`create_milepebble {krill_session_id, milestone_id, name, outcome,
-   fr_budget: 12}` then `add_milepebble_scope` per entity), or hand it to
-   `/krill-design <product-id> --milestone M<n>` when it doesn't. Then
+   manifest** (a large milestone with none cut): how a milestone is split is
+   the user's decision, so it never cuts one. Show the user the split; once
+   they agree, cut each one yourself (`create_milepebble {krill_session_id,
+   milestone_id, name, outcome, fr_budget: 12}` then `add_milepebble_scope`
+   per entity). Then
    re-dispatch `krill-planner` once per milepebble id, so each batch of
    tasks can be implemented and merged on its own.
 3. **Report.** Relay `krill-planner`'s full task manifest (every task id,

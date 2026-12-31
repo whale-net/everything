@@ -3,7 +3,7 @@
 // Hand-made credentials over real Postgres: the Credentials page and the
 // self-serve POST /credentials mint only URL-bound credentials that last 30
 // days, a refused creation stores nothing, and an unbound credential made
-// before this change still works on its original mount. Reuses the URL-bound
+// before this change is refused. Reuses the URL-bound
 // world (ubWorld) from mcp_url_sign_in_integration_test.go. Runs as
 // //krill/ui:handmade_credential_integration_test (needs Docker).
 package main
@@ -138,7 +138,7 @@ func TestHandMadeRefusedCreationsStoreNothing(t *testing.T) {
 }
 
 // A credential created on the page or through the API lists tools at its own
-// URL, and is refused at every other filter, at the original mounts and on the API.
+// URL, and is refused at every other filter, at the removed mounts and on the API.
 func TestHandMadeCreatedCredentialWorksOnlyAtItsURL(t *testing.T) {
 	w := hmWorld(t)
 	canonical := w.mcp + "/mcp?mode=readonly&personas=work"
@@ -164,14 +164,12 @@ func TestHandMadeCreatedCredentialWorksOnlyAtItsURL(t *testing.T) {
 		w.mcp + "/mcp",
 		w.mcp + "/mcp?personas=work",
 		w.mcp + "/mcp?personas=spec&mode=readonly",
-		w.mcp + "/mcp/spec",
-		w.mcp + "/mcp/design",
-		w.mcp + "/mcp/work",
-		w.mcp + "/mcp/ops",
 	} {
 		_, status := w.toolNames(t, target, token)
 		assert.Equal(t, http.StatusUnauthorized, status, "page credential at %s", target)
 	}
+	_, status = w.toolNames(t, w.mcp+"/mcp/work", token)
+	assert.Equal(t, http.StatusNotFound, status, "the removed mount")
 	assert.Equal(t, http.StatusUnauthorized, w.apiStatus(t, token), "the API refuses an MCP credential")
 
 	// The same URL minted through the self-serve API works at that URL alone.
@@ -234,9 +232,10 @@ func TestHandMadeCredentialExpiresAfterThirtyDays(t *testing.T) {
 	// The store's default still verifies a bound row with NULL expires_at; /mcp sets RequireExpiry and refuses it.
 }
 
-// A credential minted before this change, unbound, keeps working on its
-// original mount, and the page still lists it.
-func TestHandMadeExistingUnboundCredentialStillWorksOnItsMount(t *testing.T) {
+// A credential minted before this change, unbound, is refused everywhere: the
+// removed mounts are gone and /mcp takes only URL-bound tokens. The page still
+// lists it as Unbound.
+func TestHandMadeExistingUnboundCredentialIsRefusedEverywhere(t *testing.T) {
 	w := hmWorld(t)
 	ctx := t.Context()
 	plain, err := auth.NewCredentialStore(ctx, auth.StoreConfig{Pool: w.pool, PersonaColumn: "persona"})
@@ -244,23 +243,17 @@ func TestHandMadeExistingUnboundCredentialStillWorksOnItsMount(t *testing.T) {
 	raw, _, err := plain.Mint(auth.WithPersona(ctx, "swarm_operator"), hmIdentity(t, w))
 	require.NoError(t, err)
 
-	for target, tool := range map[string]string{
-		w.mcp + "/mcp/spec": "get_product_slice",
-		w.mcp + "/mcp/work": "claim_task",
-	} {
-		names, status := w.toolNames(t, target, raw)
-		require.Equal(t, http.StatusOK, status, target)
-		assert.Contains(t, names, tool, target)
-	}
+	_, status := w.toolNames(t, w.mcp+"/mcp", raw)
+	assert.Equal(t, http.StatusUnauthorized, status, "an unbound token is refused at /mcp")
+	_, status = w.toolNames(t, w.mcp+"/mcp/spec", raw)
+	assert.Equal(t, http.StatusNotFound, status, "the removed mount")
 
-	signed := w.signIn(t, "")
-	names, status := w.toolNames(t, w.mcp+"/mcp/design", signed.token)
-	require.Equal(t, http.StatusOK, status)
-	assert.Contains(t, names, "get_scope")
+	resp, _ := w.get(t, w.ui+"/authorize?"+ubAuthorizeQuery(w.register(t), "").Encode(), nil)
+	assert.Equal(t, "invalid_target", authorizeRedirectError(t, resp), "a sign-in naming no URL is refused")
 
 	plainCount, boundCount := hmCounts(t, w)
-	assert.Equal(t, 2, plainCount, "the unbound credential and the unbound sign-in are the plain rows")
-	assert.Zero(t, boundCount, "no unbound sign-in makes a bound row")
+	assert.Equal(t, 1, plainCount, "only the existing unbound credential is a plain row")
+	assert.Zero(t, boundCount, "a refused sign-in makes no bound row")
 
 	_, page := w.get(t, w.ui+credentialsPath, map[string]string{"HX-Request": "true"})
 	assert.Contains(t, page, `data-krill="credential-unbound"`)
@@ -269,5 +262,5 @@ func TestHandMadeExistingUnboundCredentialStillWorksOnItsMount(t *testing.T) {
 	_, token := w.mintOnPage(t, url.Values{"name": {"after"}, "tools": {"all"}})
 	require.NotEmpty(t, token)
 	plainCount, _ = hmCounts(t, w)
-	assert.Equal(t, 2, plainCount, "no new unbound row is made")
+	assert.Equal(t, 1, plainCount, "no new unbound row is made")
 }

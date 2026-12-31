@@ -4,6 +4,7 @@ package server_test
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -71,10 +72,15 @@ func TestEndpointAgentHTTP_CanWriteWithItsSession(t *testing.T) {
 func TestEndpointAgentHTTP_OperatorOnlyToolsAreForbidden(t *testing.T) {
 	w := newEndpointWorld(t)
 
-	cs, err := connectTo(t, w.url("/ops"), w.mintUnbound(t))
-	require.NoError(t, err)
-	opsTools := endpointToolNames(t, cs)
-	require.NotEmpty(t, opsTools)
+	list := func(query string) []string {
+		token, _ := w.mintBound(t, "swarm_operator", w.url(query))
+		cs, err := connectTo(t, w.url(query), token)
+		require.NoError(t, err)
+		return endpointToolNames(t, cs)
+	}
+	others := list("?personas=design,spec,work")
+	opsTools := slices.DeleteFunc(list("?personas=ops"), func(name string) bool { return slices.Contains(others, name) })
+	require.Contains(t, opsTools, "release_task")
 
 	for _, query := range []string{"", "?personas=ops", "?mode=readonly", "?mode=readonly&personas=ops"} {
 		t.Run("/mcp"+query, func(t *testing.T) {
@@ -157,9 +163,6 @@ func TestEndpointAgentHTTP_TokenWorksOnlyAtItsOwnURL(t *testing.T) {
 				want = http.StatusOK
 			}
 			assert.Equal(t, want, w.listStatus(t, w.url(requested), token), "token for /mcp%s at /mcp%s", named, requested)
-		}
-		for _, mount := range endpointMounts {
-			assert.Equal(t, http.StatusUnauthorized, w.listStatus(t, w.url("/"+mount), token), "token for /mcp%s at /mcp/%s", named, mount)
 		}
 	}
 	reordered := w.mintEndpointAgent(t, w.url("?personas=work%2Cspec"))

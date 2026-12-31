@@ -20,7 +20,8 @@ import (
 // uses — a self-serve mint is not a second credential lifecycle, just a
 // second, script-friendly way to reach the one this package already has.
 // With ProviderConfig.Binding set, listing and revoking also cover the
-// caller's URL-bound credentials; minting stays unbound.
+// caller's URL-bound credentials. Minting is unbound unless HandMadeLifetime
+// makes it bound; ResourceBinding.RequireBound refuses unbound minting.
 //
 // Unlike /authorize, an unresolved caller here gets a plain 401, never a
 // SignInURL redirect — this is a JSON API a script or fetch() call hits
@@ -150,6 +151,11 @@ func (p *Provider) handleMintCredential(w http.ResponseWriter, r *http.Request) 
 	}
 	if p.cfg.Binding != nil && p.cfg.Binding.HandMadeLifetime > 0 {
 		p.handleMintHandMade(w, r, identity)
+		return
+	}
+
+	if p.cfg.Binding.refusesUnbound() {
+		writeSelfServeError(w, http.StatusBadRequest, "invalid_target")
 		return
 	}
 

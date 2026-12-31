@@ -81,8 +81,9 @@ func mcpProviderConfig(pool *pgxpool.Pool, cfg config, resolver auth.CallerResol
 const handMadeCredentialLifetime = 30 * 24 * time.Hour
 
 // mcpURLBinding makes a sign-in's token bound to the /mcp URL the client names
-// (RFC 8707). The bound stores open lazily, so a filtered URL is refused, not
-// issued unbound, while a table is missing; unbound sign-ins are unaffected.
+// (RFC 8707). RequireBound refuses a sign-in that names no URL or only the base
+// address. The bound stores open lazily, so a filtered URL is refused, not
+// issued unbound, while a table is missing.
 func mcpURLBinding(ctx context.Context, pool *pgxpool.Pool, urls *mcpurl.Resolver) *auth.ResourceBinding {
 	return &auth.ResourceBinding{
 		Classify: func(resource string) (auth.ResourceKind, string) {
@@ -102,6 +103,7 @@ func mcpURLBinding(ctx context.Context, pool *pgxpool.Pool, urls *mcpurl.Resolve
 		AuthCodes:        newBoundAuthCodes(ctx, pool),
 		SignIns:          newSignIns(ctx, pool),
 		HandMadeLifetime: handMadeCredentialLifetime,
+		RequireBound:     true,
 	}
 }
 

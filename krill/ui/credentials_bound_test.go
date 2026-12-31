@@ -201,12 +201,12 @@ func TestCredentialsPage_BoundReadFailureIsNeverSilent(t *testing.T) {
 	assert.Empty(t, store.revokedIDs)
 }
 
-func TestCredentialsBlade_SaysWhereTheCredentialWorks(t *testing.T) {
+func TestCredentialsBlade_SaysTheCredentialDoesNotWorkAtMCP(t *testing.T) {
 	_, mux := newCredentialsApp(t, &fakeCredentials{})
 	body := credentialsGet(t, mux, credentialsNewPath, true).Body.String()
 	assert.Contains(t, body, "Works only at the URL shown above, for 30 days.")
 	assert.Contains(t, body, "It cannot be renewed")
-	assert.Contains(t, body, "does not work at /mcp or the original /mcp/spec")
+	assert.Contains(t, body, "no other address accepts it")
 }
 
 // The sign-in rows are read before the access-token ids. A renewal between the
@@ -244,7 +244,8 @@ func (o orderedSignInReads) AccessTokenIDs(ctx context.Context, identity string)
 }
 
 // Sign-in classifies each requested resource: a /mcp URL is bound, the base
-// address and original mounts are unbound, and anything else is refused.
+// address is unbound, and anything else, including the removed original
+// mounts, is refused.
 func TestMCPURLBinding_ClassifiesByRequestedResource(t *testing.T) {
 	urls, err := mcpurl.New("https://krill-mcp.test")
 	require.NoError(t, err)
@@ -256,7 +257,7 @@ func TestMCPURLBinding_ClassifiesByRequestedResource(t *testing.T) {
 	assert.Equal(t, auth.ResourceBound, reordered)
 	assert.Equal(t, canonical, reorderedCanonical, "the same URL has one canonical spelling")
 
-	for _, resource := range []string{"https://krill-mcp.test", "https://krill-mcp.test/", "https://krill-mcp.test/mcp/spec"} {
+	for _, resource := range []string{"https://krill-mcp.test", "https://krill-mcp.test/"} {
 		kind, canonical := classify(resource)
 		assert.Equal(t, auth.ResourceUnbound, kind, resource)
 		assert.Empty(t, canonical, resource)
@@ -265,6 +266,7 @@ func TestMCPURLBinding_ClassifiesByRequestedResource(t *testing.T) {
 		"https://other.test/mcp",
 		"https://krill-mcp.test/mcp?mode=bogus",
 		"https://krill-mcp.test/unserved",
+		"https://krill-mcp.test/mcp/spec",
 	} {
 		kind, _ := classify(resource)
 		assert.Equal(t, auth.ResourceInvalid, kind, resource)

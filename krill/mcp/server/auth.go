@@ -1,26 +1,21 @@
-// Caller authentication and authorization for krill's spec-scoped MCP
-// surface (FR10/NFR1, issue #2494) -- the human front door, via
-// //libs/go/auth's OAuth2-capable CredentialStore. See
-// whagent_auth.go for the parallel agent front door and
-// ../../ARCHITECTURE.md "The MCP spec surface" for the two-door design.
-//
-// NFR1 authorizes by **persona** (Swarm Operator / Reader / Agent),
-// never by individual identity -- there is no per-caller allow-list
-// anywhere in this package. A credential minted through this front door
-// carries the persona krill/ui resolved from the signer's verified
-// Keycloak realm roles at mint time (roles.go); PersonaMiddleware reads it
-// back off the credential row and never falls back to a default.
+// Caller authorization for krill's MCP surface. Every tool call is authorized
+// by persona (Swarm Operator, Reader or Agent), never by individual identity.
+// A credential carries the persona krill/ui resolved from the signer's
+// verified Keycloak realm roles at mint time (roles.go).
 package server
 
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/whale-net/everything/krill/caller"
 	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/logging"
+	"github.com/whale-net/everything/libs/go/whagent"
 )
 
 // logger is this package's shared logger.
@@ -47,9 +42,8 @@ const (
 	// admits it.
 	PersonaRequirementContributor Persona = "requirement_contributor"
 
-	// PersonaAgent is every caller the whagent-net front door
-	// authenticates (whagent_auth.go) -- a whagent Claim never carries a
-	// human profile, so every such caller is this persona, unconditionally.
+	// PersonaAgent is every caller authenticated by a whagent-net claim. A
+	// claim never carries a human profile.
 	PersonaAgent Persona = "agent"
 )
 
@@ -57,9 +51,8 @@ const (
 // share.
 type personaContextKey struct{}
 
-// PersonaFromContext returns the Persona PersonaMiddleware or
-// WhagentPersonaMiddleware resolved for the current call, or "" if none
-// has been resolved yet (e.g. called before either middleware ran).
+// PersonaFromContext returns the Persona PersonaMiddleware resolved for the
+// current call, or "" if none has been resolved.
 func PersonaFromContext(ctx context.Context) Persona {
 	persona, _ := ctx.Value(personaContextKey{}).(Persona)
 	return persona
@@ -78,23 +71,20 @@ func withPersona(ctx context.Context, persona Persona) context.Context {
 // personas existed) or an unrecognized one is rejected here and next is
 // never invoked -- there is no default persona.
 //
-// Coexistence with the agent front door (whagent_auth.go): if a Persona
-// is already on ctx when this middleware runs, WhagentPersonaMiddleware
-// has already authenticated and resolved this call via the agent path,
-// and this middleware must not try to re-resolve it.
+// A TokenInfo that instead carries a verified whagent-net claim is an agent
+// acting for someone else (krill/caller records both subjects).
 func PersonaMiddleware() mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			if PersonaFromContext(ctx) != "" {
-				return next(ctx, method, req)
-			}
-
 			extra := req.GetExtra()
 			if extra == nil || extra.TokenInfo == nil || extra.TokenInfo.UserID == "" {
 				logger.WarnContext(ctx, "mcp call rejected: no caller credential resolved", "method", method)
 				return nil, fmt.Errorf("unauthenticated: no caller credential resolved")
 			}
 
+			if _, ok := extra.TokenInfo.Extra[caller.WhagentClaimExtraKey].(*whagent.Claim); ok {
+				return next(withPersona(ctx, PersonaAgent), method, req)
+			}
 			persona, ok := credentialPersona(extra.TokenInfo)
 			if !ok {
 				logger.WarnContext(ctx, "mcp call rejected: credential carries no recognized persona", "method", method)
@@ -114,4 +104,27 @@ func credentialPersona(info *sdkauth.TokenInfo) (Persona, bool) {
 		return p, true
 	}
 	return "", false
+}
+
+// forbiddenNoPersona is the 403 body for a credential with no recognized
+// persona: authenticated, but not authorized for anything.
+const forbiddenNoPersona = `{"error":"forbidden","error_description":"credential carries no persona; sign in again"}`
+
+// personaGated wraps h so a verified credential with no recognized persona
+// is refused 403 before any MCP handling.
+func personaGated(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info := sdkauth.TokenInfoFromContext(r.Context())
+		if info == nil {
+			http.Error(w, "unauthenticated", http.StatusUnauthorized)
+			return
+		}
+		if _, ok := credentialPersona(info); !ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(forbiddenNoPersona))
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }

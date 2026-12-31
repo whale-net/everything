@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The streamable-HTTP transport's `GET <mount>` listening stream is a
+// The streamable-HTTP transport's `GET /mcp` listening stream is a
 // long-lived hang: it writes server->client notifications for as long as
 // the session lives. net/http's WriteTimeout is an absolute deadline from
 // the moment the request header was read, so a non-zero value makes every

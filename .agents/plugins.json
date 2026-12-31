@@ -22,10 +22,10 @@
       "path": "tools/media_upload/plugin"
     },
     {
-      "path": "krill/plugin/design"
+      "path": "krill/plugin/user"
     },
     {
-      "path": "krill/plugin/work"
+      "path": "krill/plugin/readonly"
     },
     {
       "path": "krill/plugin/data"

@@ -25,6 +25,10 @@ const signInRowMarker = `data-krill="credential-row"`
 // the sign-in tables or the sign_in_id column (migration 041).
 const beforeSignInSchema = 40
 
+// signInSchema is the schema with the sign-in tables (migration 041). Later
+// migrations are not applied, so they do not change the rows under test.
+const signInSchema = 41
+
 // itSignInStores opens the sign-in and bound stores on pool the way the
 // binaries do, so each test drives the real store rather than a fake.
 func itSignInStores(t *testing.T, pool *pgxpool.Pool) (auth.SignInStore, auth.BoundCredentialStore) {
@@ -226,7 +230,7 @@ func TestSignInsIntegration_PageListsCredentialsWithSignInTablesMissing(t *testi
 	assert.Contains(t, body, hand.ID.String())
 	assert.Equal(t, 2, strings.Count(body, signInRowMarker))
 
-	require.NoError(t, runner.Up())
+	require.NoError(t, runner.Migrate(signInSchema))
 	signIns, _ := itSignInStores(t, pool)
 	_, err = signIns.Start(ctx, identity, itFilteredURL, "client-late")
 	require.NoError(t, err)

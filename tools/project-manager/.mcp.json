@@ -4,20 +4,9 @@
       "command": "bazel",
       "args": ["run", "--noshow_progress", "//tools/agentsync-mcp:agentsync-mcp-server"]
     },
-    "krill-mcp-tilt": {
+    "krill-spec": {
       "type": "http",
-      "url": "http://localhost:8084/mcp/spec",
-      "headers": {
-        "Authorization": "Bearer dev-local"
-      }
-    },
-    "krill-mcp-dev": {
-      "type": "http",
-      "url": "https://dev-mcp.krill.whalenet.dev/mcp/spec"
-    },
-    "krill-mcp-prod": {
-      "type": "http",
-      "url": "https://mcp.krill.whalenet.app/mcp/spec"
+      "url": "${KRILL_MCP_URL:-https://mcp.krill.whalenet.app}/mcp?mode=readonly&personas=spec"
     }
   }
 }

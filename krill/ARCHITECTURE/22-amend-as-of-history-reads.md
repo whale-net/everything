@@ -83,7 +83,7 @@ read paths never require `init` (root plan issue #2485), exactly like
 `krill/slice`'s four granularities.
 
 **MCP surface.** `krill/mcp/tools/amend.go` exposes the same two writes as
-`amend_requirement` and `amend_load_bearing_decision` on the `/mcp/design`
-mount (`RegisterWrite`, `krill_session_id` required), taking the HTTP
+`amend_requirement` and `amend_load_bearing_decision` in the `design`
+tool set (`RegisterWrite`, `krill_session_id` required), taking the HTTP
 body's `{name, body}` plus `id` and returning `handlers.IDResponse`. No MCP
 twin exists yet for the history reads.

@@ -47,3 +47,9 @@ release_helm_chart(
     namespace = "whagent-net",
     visibility = ["//visibility:public"],
 )
+
+# Checked by //tools/scripts:test_sync_plugins.
+exports_files(
+    ["plugin/user/.mcp.json"],
+    visibility = ["//tools/scripts:__pkg__"],
+)

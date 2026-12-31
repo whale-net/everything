@@ -15,3 +15,9 @@ release_helm_chart(
     apps = ["//tools/media_upload/mcp:mcp_metadata"],
     visibility = ["//visibility:public"],
 )
+
+# Checked by //tools/scripts:test_sync_plugins.
+exports_files(
+    ["plugin/.mcp.json"],
+    visibility = ["//tools/scripts:__pkg__"],
+)

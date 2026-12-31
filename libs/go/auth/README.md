@@ -366,6 +366,18 @@ Binding: &auth.ResourceBinding{
 - Bound tokens carry no `expires_in` or `refresh_token`, unless
   `ResourceBinding.SignIns` is set (see "Turning renewal on").
 
+`RequireBound: true` stops issuing unbound credentials, for a server that no
+longer accepts them. It is off by default. When set:
+
+- `/authorize` answers an absent, empty or unbound resource with
+  `invalid_target`, before the consent page.
+- `/token` answers an unbound code issued earlier with `invalid_target` and
+  issues no token. A bound code still needs no resource in its exchange.
+- Self-serve `POST /credentials` answers `400 invalid_target`. Listing and
+  revoking are unchanged, so old unbound credentials can still be revoked.
+
+It does not revoke existing credentials.
+
 **Order of rollout.** Set `Binding` only once every server that accepts the
 bound URLs verifies with `BoundCredentialStore.Verify`.
 

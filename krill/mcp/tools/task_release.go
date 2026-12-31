@@ -2,10 +2,9 @@
 // release MCP tool: release_task, a thin wrapper over
 // store.TaskStore.ReleaseLease (krill/store/task_release.go), mirroring
 // krill/api/handlers/task_release.go's HTTP surface for the same
-// capability (LB7). Registered on the operator surface (../server/
-// transport.go's opsMountPath, /mcp/ops, issue #2867) via
-// server.RegisterOpsWrite -- PersonaSwarmOperator only, enforced by the
-// mount itself.
+// capability (LB7). Registered on the operator surface
+// (RegisterOpsSurface) via server.RegisterOpsWrite -- PersonaSwarmOperator
+// only.
 package tools
 
 import (

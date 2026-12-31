@@ -89,7 +89,7 @@ var readPersonas = []Persona{PersonaReader, PersonaSwarmOperator, PersonaAgent}
 // for a read that can create or change a record.
 //
 // Every call requires a Persona to have been resolved by PersonaMiddleware
-// or WhagentPersonaMiddleware before h runs (NFR1: authorization is by persona, never individual identity), and
+// before h runs (authorization is by persona, never individual identity), and
 // admits exactly reader, operator, and agent -- there is no per-tool
 // allow-list on the read side. A call with no resolved persona is rejected
 // before h is ever entered. Every call -- authorized or rejected -- is
@@ -132,10 +132,9 @@ func registerRead[In, Out any](reg *Registry, kind toolKind, tool *mcp.Tool, h m
 // listed. Every allow-list in this package includes PersonaSwarmOperator
 // (issue #2926): an allow-list naming only PersonaAgent and/or
 // PersonaRequirementContributor made the tool unreachable end-to-end from
-// any mcpauth-authenticated caller, including every krill-design/krill-work
-// subagent, which share the parent session's mcpauth connection and can
-// never resolve PersonaAgent themselves (that persona is produced only by
-// the whagent-net front door, whagent_auth.go). This is deliberately an
+// any person's sign-in, including every krill plugin subagent, which shares
+// the parent session's connection and can never resolve PersonaAgent (that
+// persona comes only from a whagent-net claim). This is deliberately an
 // allow-list per tool, not a policy engine -- nothing in this milestone
 // needs more than that.
 //
@@ -195,8 +194,8 @@ func personaAllowed(persona Persona, allowed []Persona) bool {
 
 // registerOpsGated is the persona gate RegisterOpsRead and RegisterOpsWrite
 // share: exactly PersonaSwarmOperator may reach h, fixed rather than taken
-// as an allow-list parameter. The check is on the tool, so it holds on any
-// server the tool is registered on, not only the /mcp/ops one. Mirrors
+// as an allow-list parameter. The check is on the tool, so it holds on every
+// server the tool is registered on, whatever its filter. Mirrors
 // RegisterRead/RegisterWrite's own "no resolved persona -> unauthenticated"
 // gate first.
 func registerOpsGated[In, Out any](reg *Registry, kind toolKind, tool *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {

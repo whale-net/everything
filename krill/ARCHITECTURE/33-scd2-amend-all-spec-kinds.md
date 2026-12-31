@@ -159,7 +159,7 @@ revise paths remain in-place updates scoped to the current revision.
 kind's content field (`vision`, `description`, `body`, or `outcome`) --
 and returns the unchanged surrogate id as `handlers.IDResponse`.
 
-**MCP** (`krill/mcp/tools/amend.go`, on the `/mcp/design` mount via
+**MCP** (`krill/mcp/tools/amend.go`, in the `design` tool set via
 `RegisterWrite`): `amend_product`, `amend_feature_set`, `amend_feature`,
 `amend_requirement`, `amend_persona`, `amend_non_goal`,
 `amend_load_bearing_decision`, and `amend_milestone`, each taking a
@@ -178,7 +178,7 @@ note now needs the qualifier this file supplies.
 the new `feature_set_id` and returns the unchanged id, the same
 `amendPersonas` list and `krillSessionInput` gate as the amends -- it is
 registered there because the refusal above names it, and a refusal that
-points at a verb the mount lacks is a dead end. There is still no HTTP
+points at a verb the tool set lacks is a dead end. There is still no HTTP
 twin, so an HTTP amend refusal names a verb that route does not expose;
 the two surfaces' message is the same one, and closing that gap is
 separate work.

@@ -15,3 +15,12 @@ release_helm_chart(
         "//leaflab/ui:leaflab-ui_metadata",
     ],
 )
+
+# Checked by //tools/scripts:test_sync_plugins.
+exports_files(
+    [
+        "plugin/data/.mcp.json",
+        "plugin/user/.mcp.json",
+    ],
+    visibility = ["//tools/scripts:__pkg__"],
+)

@@ -37,6 +37,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/whale-net/everything/krill/mcp/mcptest"
 	"github.com/whale-net/everything/krill/mcp/server"
 	"github.com/whale-net/everything/krill/mcp/tools"
 	"github.com/whale-net/everything/krill/migrate/schema"
@@ -216,23 +217,11 @@ func TestMCPAbandonSurface_EndToEnd(t *testing.T) {
 	designReg := server.NewRegistry(designSrv)
 	tools.RegisterAbandonAll(designReg, sessions, entities.Abandon())
 
-	// Mirrors ../main.go's own construction order exactly (see
-	// recut_test.go's identical comment): every write tool is registered
-	// for PersonaRequirementContributor, which has no real front door yet
-	// -- only the whagent-net (PersonaAgent) door can call these tools
-	// today, so PersonaRequirementContributor tool calls are exercised via
-	// the same whagent-signed token, mirroring
-	// WhagentPersonaMiddleware's own persona-widening posture.
-	designSrv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
-
-	handler := server.NewDualAuthHTTPHandler(server.New(), designSrv, server.New(), server.New(), credentials, server.WhagentAuthConfig{
-		Verifier: verifier,
-		Audience: abandonTestWhagentAudience,
-	}, server.ResourceMetadataConfig{})
+	handler := mcptest.Handler(designSrv, credentials, verifier, abandonTestWhagentAudience)
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
-	designURL := ts.URL + "/mcp/design"
+	designURL := ts.URL
 	agentToken := mintAbandonWhagentToken(t, signer, "human-e2e-4")
 
 	var backlogID string

@@ -12,8 +12,8 @@ import (
 	"github.com/whale-net/everything/krill/work"
 )
 
-// Catalog builds the MCP server for any /mcp filter from the same bundles the
-// original mounts use. It is safe for concurrent use.
+// Catalog builds the MCP server for any /mcp filter from one bundle
+// per persona. It is safe for concurrent use.
 type Catalog struct {
 	full     toolDeps
 	readOnly toolDeps
@@ -71,7 +71,6 @@ func (c *Catalog) Server(f mcpurl.Filter) *mcp.Server {
 
 func (c *Catalog) build(f mcpurl.Filter) *mcp.Server {
 	srv := server.New()
-	srv.AddReceivingMiddleware(server.WhagentPersonaMiddleware())
 	reg, deps := server.NewRegistry(srv), c.full
 	if f.ReadOnly() {
 		reg, deps = server.NewReadOnlyRegistry(srv), c.readOnly

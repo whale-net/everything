@@ -4,8 +4,7 @@
 # migrate (job, applies 001_scope and seeds this repo's forge coordinates
 # onto the single `scope` row -- migrate/seed's package doc comment,
 # NFR2/LB1) + api (HTTP: /healthz + DB connectivity check only -- no spec
-# endpoints yet) + mcp (HTTP: the FR10/NFR1 spec surface at /mcp/spec,
-# issue #2494), with Postgres as the only infrastructure dependency.
+# endpoints yet) + mcp (HTTP: every krill tool, at /mcp), with Postgres as the only infrastructure dependency.
 # Follows tools/app_registry/Tiltfile's raw-k8s_yaml-blob shape.
 
 load('ext://namespace', 'namespace_create')
@@ -196,13 +195,8 @@ spec:
     )
     print("🔌 api forwarded to http://localhost:8083 (/healthz)")
 
-# mcp: krill's FR10/NFR1 spec surface -- /mcp/spec, guarded by the
-# mcpauth + whagent-net two-front-door pattern (../ARCHITECTURE.md "The
-# MCP spec surface"). Both front doors are independently env-gated; local
-# dev leaves KRILL_MCP_WHAGENT_JWKS_URL/KRILL_MCP_WHAGENT_ISSUER unset
-# (agent door disabled). KRILL_MCP_OAUTH_ISSUER points at `ui` (below) --
-# migration 006_mcpauth_credential now backs the mcpauth door for real,
-# but `/authorize` itself is served by `ui`, not `mcp`.
+# mcp: every krill tool, at /mcp. KRILL_MCP_OAUTH_ISSUER points at `ui`
+# (below), which serves the sign-in that issues its tokens.
 if get_env_bool('ENABLE_KRILL_MCP', default='true'):
     k8s_yaml(blob("""
 apiVersion: v1
@@ -266,7 +260,7 @@ spec:
         port_forwards=['8084:8080'],
         labels=['krill'],
     )
-    print("🔌 mcp forwarded to http://localhost:8084/mcp/spec")
+    print("🔌 mcp forwarded to http://localhost:8084/mcp")
 
 # ui: krill's operator web UI (krill/ui/main.go) -- the operator nav
 # shell plus mcpauth's `/authorize` endpoint, which needs a SignInURL to
@@ -371,7 +365,7 @@ print("📡 Access Information")
 print("="*60)
 print("  PostgreSQL:      localhost:5432 (user: postgres, pass: password)")
 print("  api (HTTP):      http://localhost:8083/healthz")
-print("  mcp (HTTP):      http://localhost:8084/mcp/spec")
+print("  mcp (HTTP):      http://localhost:8084/mcp")
 print("  ui  (HTTP):      http://localhost:8085")
 print("="*60)
 
