@@ -416,7 +416,7 @@ templ DesignSessionRound(page DesignSessionDetailPage) {
 						<div class="card bg-base-100 border border-base-300">
 							<div class="card-body gap-3">
 								<h2 class="card-title">Follow up</h2>
-								<p class="text-sm text-base-content/70">Tick only the questions your answer closes. Follow-up text opens a non-blocking question; it does not edit the spec.</p>
+								<p class="text-sm text-base-content/70">Only ticked questions are closed when you send. Follow-up text opens a non-blocking follow-up question; it does not edit the spec.</p>
 								@FollowUpForm(page)
 							</div>
 						</div>
@@ -855,6 +855,12 @@ templ revisionEventDetail(ev RevisionEventRow) {
 	</details>
 }
 
+// selectedQuestionReviewAlpine mirrors the ticked rail questions into the
+// composer as client-only state; the server still renders the same list.
+func selectedQuestionReviewAlpine() string {
+	return `{ selected: [], syncSelectedQuestions() { this.selected = [...document.querySelectorAll('[data-krill="open-question-resolve"]:checked')].map((el) => { const row = el.closest('[data-krill="open-question-row"]'); const label = row ? row.querySelector('label span') : null; return (label && label.textContent ? label.textContent : el.value).trim(); }) } }`
+}
+
 // FollowUpForm uses the same POST with or without scripting.
 templ FollowUpForm(page DesignSessionDetailPage) {
 	<form
@@ -870,6 +876,25 @@ templ FollowUpForm(page DesignSessionDetailPage) {
 		hx-sync="this:drop"
 	>
 		<input type="hidden" name="workspace_intent" value={ page.SubmissionIntent }/>
+		<div class="mt-2 rounded-box border border-base-300 p-3 text-sm"
+			data-krill="selected-question-review"
+			x-data={ selectedQuestionReviewAlpine() }
+			x-init="syncSelectedQuestions()"
+			x-on:change.window="syncSelectedQuestions()">
+			<p class="font-medium">Questions this answer closes</p>
+			if len(selectedQuestionTexts(page)) > 0 {
+				<ul class="list-disc pl-5" data-krill="selected-question-texts" x-show="false">
+					for _, text := range selectedQuestionTexts(page) {
+						<li>{ text }</li>
+					}
+				</ul>
+			} else {
+				<p class="text-base-content/70" data-krill="selected-questions-none" x-show="selected.length === 0">Tick questions in Open questions to choose what this answer closes.</p>
+			}
+			<ul class="list-disc pl-5" x-show="selected.length > 0">
+				<template x-for="text in selected"><li x-text="text"></li></template>
+			</ul>
+		</div>
 		<label class="fieldset-legend" for="follow-up">Your follow-up (optional)</label>
 		<textarea id="follow-up" name="follow_up" rows="4" class="textarea w-full">{ page.FollowUp }</textarea>
 		<div class="mt-3 flex justify-end">
@@ -879,6 +904,17 @@ templ FollowUpForm(page DesignSessionDetailPage) {
 			</button>
 		</div>
 	</form>
+}
+
+// selectedQuestionTexts lists the ticked open questions in rail order.
+func selectedQuestionTexts(page DesignSessionDetailPage) []string {
+	var texts []string
+	for _, q := range page.OpenQuestions {
+		if page.IsChecked(q.QuestionID) {
+			texts = append(texts, q.Text)
+		}
+	}
+	return texts
 }
 
 // itoa keeps the #seq_no / #opened-at rendering free of a strconv import

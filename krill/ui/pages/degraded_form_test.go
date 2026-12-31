@@ -93,3 +93,38 @@ func TestOpenQuestionListStatesItsOwnEmptiness(t *testing.T) {
 	assert.Contains(t, out, "No open questions.")
 	assert.NotContains(t, out, `type="checkbox"`)
 }
+
+// TestFollowUpFormNamesSelectedQuestionsAndExplainsClosure pins the composer's
+// pre-send review: a writer sees the text of ticked questions and that ticks
+// close only those questions while text opens a non-blocking follow-up.
+func TestFollowUpFormNamesSelectedQuestionsAndExplainsClosure(t *testing.T) {
+	out := renderBody(t, DesignSessionRound(DesignSessionDetailPage{
+		ID:          "22222222-3333-4444-5555-666666666666",
+		AnswersPath: "/design/design-sessions/abc/answers",
+		CanAnswer:   true,
+		OpenQuestions: []OpenQuestionRow{
+			{QuestionID: "q-1", Blocking: "blocking", Text: "Which flag table?"},
+			{QuestionID: "q-2", Blocking: "non-blocking", Text: "Roll back or rollback?"},
+		},
+		CheckedResolve: map[string]bool{"q-1": true},
+	}))
+
+	assert.Contains(t, out, `data-krill="selected-question-review"`)
+	assert.Contains(t, out, `data-krill="selected-question-texts"`)
+	assert.Contains(t, out, "Which flag table?")
+	assert.NotContains(t, sliceThrough(t, out, `data-krill="selected-question-texts"`, "</ul>"), "Roll back or rollback?",
+		"only selected questions belong in the pre-send review")
+	assert.Contains(t, out, "Only ticked questions are closed when you send.")
+	assert.Contains(t, out, "Follow-up text opens a non-blocking follow-up question; it does not edit the spec.")
+	assert.NotContains(t, out, `<script`, "the selected review must not require a script")
+}
+
+func sliceThrough(t *testing.T, body, marker, end string) string {
+	t.Helper()
+	i := strings.Index(body, marker)
+	require.NotEqual(t, -1, i, "body must contain %q", marker)
+	rest := body[i:]
+	j := strings.Index(rest, end)
+	require.NotEqual(t, -1, j, "body must contain %q after %q", end, marker)
+	return rest[:j+len(end)]
+}

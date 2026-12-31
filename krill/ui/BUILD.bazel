@@ -35,6 +35,7 @@ go_library(
         "design_page.go",
         "design_history.go",
         "design_write.go",
+        "design_answer_review.go",
         "workspace_submission.go",
         "identity.go",
         "interventions.go",
@@ -129,6 +130,7 @@ go_test(
     name = "design_write_test",
     srcs = [
         "design_write_test.go",
+        "design_answer_review_test.go",
         "harness_test.go",
         "shared_spec_readers_test.go",
         "workspace_submission_harness_test.go",
