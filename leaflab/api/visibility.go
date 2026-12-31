@@ -6,8 +6,11 @@ import (
 	"strings"
 	"time"
 
+	configpb "github.com/whale-net/everything/firmware/proto/config"
+	"github.com/whale-net/everything/leaflab/configcompose"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // VisibleBoard is a board the caller currently owns and the history window
@@ -265,4 +268,75 @@ func (s *LeafLabAPIServer) visibleRegion(ctx context.Context, regionID int64) (V
 		return VisibleRegion{}, status.Errorf(codes.NotFound, "region %d not found", regionID)
 	}
 	return v, nil
+}
+
+// filterDeviceConfigForCaller hides, from a non-full-history owner, the
+// entries of earlier-retired sensors and the location ids of regions the
+// caller does not own. The stored config and what the board receives are
+// unchanged; this copy is for the response only.
+func filterDeviceConfigForCaller(cfg *configpb.DeviceConfig, inventory []configcompose.InventorySensor, hidden map[int64]bool, owned map[int64]VisibleRegion) *configpb.DeviceConfig {
+	out := proto.Clone(cfg).(*configpb.DeviceConfig)
+	out.Sensors = nil
+	for _, sc := range cfg.GetSensors() {
+		if configEntryHidden(sc, inventory, hidden) {
+			continue
+		}
+		entry := sc
+		if rid := sc.GetRegionId(); rid != 0 {
+			if _, ok := owned[int64(rid)]; !ok {
+				entry = proto.Clone(sc).(*configpb.SensorConfig)
+				entry.RegionId = 0
+			}
+		}
+		out.Sensors = append(out.Sensors, entry)
+	}
+	return out
+}
+
+// configEntryHidden reports whether a config entry belongs to a hidden sensor.
+// An entry matches the inventory by hardware, then by name; with no name match,
+// any hidden hardware match hides it so a stale entry never shows a hidden name.
+func configEntryHidden(sc *configpb.SensorConfig, inventory []configcompose.InventorySensor, hidden map[int64]bool) bool {
+	if len(hidden) == 0 {
+		return false
+	}
+	var sameHW, named []configcompose.InventorySensor
+	for _, inv := range inventory {
+		if !sameConfigHardware(inv, sc) {
+			continue
+		}
+		sameHW = append(sameHW, inv)
+		if inv.Name == sc.GetName() {
+			named = append(named, inv)
+		}
+	}
+	if len(named) > 0 {
+		for _, inv := range named {
+			if !hidden[inv.SensorID] {
+				return false
+			}
+		}
+		return true
+	}
+	for _, inv := range sameHW {
+		if hidden[inv.SensorID] {
+			return true
+		}
+	}
+	return false
+}
+
+// sameConfigHardware matches an inventory sensor to a config entry by bus
+// address and mux path, and by sensor type unless either side leaves it unset.
+func sameConfigHardware(inv configcompose.InventorySensor, sc *configpb.SensorConfig) bool {
+	if inv.I2CAddress != sc.GetI2CAddress() || len(inv.MuxPath) != len(sc.GetMuxPath()) {
+		return false
+	}
+	for i, hop := range inv.MuxPath {
+		other := sc.GetMuxPath()[i]
+		if hop.GetMuxAddress() != other.GetMuxAddress() || hop.GetMuxChannel() != other.GetMuxChannel() {
+			return false
+		}
+	}
+	return inv.SensorType == sc.GetSensorType() || inv.SensorType == 0 || sc.GetSensorType() == 0
 }
