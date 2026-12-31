@@ -305,6 +305,20 @@ http_archive(
     urls = ["https://get.helm.sh/helm-v{}-linux-arm64.tar.gz".format(HELM_VERSION)],
 )
 
+# ── OpenSCAD (parametric 3D models) ──────────────────────────────────────────
+# Upstream ships Linux x86_64 only as an AppImage; the repository rule pins and
+# extracts it, so rendering actions never read a host-installed openscad.
+# renovate: datasource=github-releases depName=openscad/openscad extractVersion=^openscad-(?<version>.+)$ versioning=loose
+OPENSCAD_VERSION = "2026.11-RC1"
+
+openscad_repository = use_repo_rule("//tools/openscad:openscad_repo.bzl", "openscad_repository")
+
+openscad_repository(
+    name = "openscad_linux_x86_64",
+    sha256 = "da0af79fc39b76f6e754c91b9a361d2b91658ea5af4d938e23e060368ec929e3",
+    url = "https://github.com/openscad/openscad/releases/download/openscad-{v}/OpenSCAD-{v}-x86_64.AppImage".format(v = OPENSCAD_VERSION),
+)
+
 # ── Monty sandbox runtime (per-arch) ──────────────────────────────────────────
 # Statically linked `monty` CLI binary from pydantic-monty-runtime's musllinux
 # wheels (works on distroless/static with no libc dependency). Opted into by

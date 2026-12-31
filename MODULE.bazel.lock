@@ -1636,6 +1636,49 @@
         }
       }
     },
+    "@@rules_pycross+//pycross/extensions:environments.bzl%environments": {
+      "general": {
+        "bzlTransitiveDigest": "G+ShbGQ5+RoC4MrJhOg/2+dxbYymg1Bh3yem4mRdKcA=",
+        "usagesDigest": "ioB3S1ajFz36W/k69nP5wO7JBQHyYbHo09Vug5lNKtw=",
+        "recordedInputs": [
+          "REPO_MAPPING:rules_pycross+,bazel_skylib bazel_skylib+",
+          "REPO_MAPPING:rules_pycross+,rules_pycross_internal rules_pycross++pycross+rules_pycross_internal",
+          "REPO_MAPPING:rules_pycross+,rules_python rules_python+"
+        ],
+        "generatedRepoSpecs": {
+          "everything_pycross_envs": {
+            "repoRuleId": "@@rules_pycross+//pycross/private:toolchain_helpers.bzl%pycross_environments_repo",
+            "attributes": {
+              "python_toolchains_repo": "@@rules_python++python+python_versions//:python_versions",
+              "pythons_hub_repo": "@@rules_python++python+pythons_hub//:pythons_hub",
+              "platforms": [
+                "x86_64-unknown-linux-gnu",
+                "aarch64-unknown-linux-gnu",
+                "aarch64-apple-darwin"
+              ],
+              "requested_python_versions": [
+                "3.13"
+              ],
+              "glibc_version": "",
+              "musl_version": "",
+              "macos_version": ""
+            }
+          },
+          "pycross_environments": {
+            "repoRuleId": "@@rules_pycross+//pycross/private:toolchain_helpers.bzl%pycross_environments_repo",
+            "attributes": {
+              "python_toolchains_repo": "@@rules_python++python+python_versions//:python_versions",
+              "pythons_hub_repo": "@@rules_python++python+pythons_hub//:pythons_hub",
+              "platforms": [],
+              "requested_python_versions": [],
+              "glibc_version": "",
+              "musl_version": "",
+              "macos_version": ""
+            }
+          }
+        }
+      }
+    },
     "@@rules_pycross+//pycross/extensions:pycross.bzl%pycross": {
       "general": {
         "bzlTransitiveDigest": "+1/ttz0x70VC3w5GfjD60VvB768TrNam8GtNWuYWN+0=",
