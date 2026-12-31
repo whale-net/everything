@@ -1,0 +1,14 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "browserflash",
+    srcs = [
+        "device.go",
+        "doc.go",
+        "identity.go",
+        "nvs.go",
+        "plan.go",
+    ],
+    importpath = "github.com/whale-net/everything/leaflab/browserflash",
+    visibility = ["//leaflab:__subpackages__"],
+)
