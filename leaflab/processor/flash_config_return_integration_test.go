@@ -136,8 +136,24 @@ func TestFlashConfigReturn_RoutineFlashGetsPendingChange(t *testing.T) {
 			open, err := desiredstate.OpenChanges(context.Background(), b.pool, b.boardID)
 			require.NoError(t, err)
 			assertAcceptedChange(t, open)
+
+			// Once the board holds the acknowledged configuration, a further
+			// reconnect sends nothing.
+			settled := len(b.pub.sent)
+			b.connect(b.lastSent())
+			assert.Len(t, b.pub.sent, settled)
 		})
 	}
+}
+
+func TestFlashConfigReturn_RoutineFlashWithNothingPendingSendsNothing(t *testing.T) {
+	b := newAutoSendBoard(t)
+	applied := b.appliedConfig()
+	sends := len(b.pub.sent)
+
+	b.connect(applied)
+
+	assert.Len(t, b.pub.sent, sends, "a board already holding the latest config is left alone")
 }
 
 func TestFlashConfigReturn_ReleasedOrReassignedDropsOldPendingState(t *testing.T) {
