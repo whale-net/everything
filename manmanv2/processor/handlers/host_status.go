@@ -31,6 +31,13 @@ func NewHostStatusHandler(repo *repository.Repository, publisher Publisher, logg
 
 // Handle processes a host status update message
 func (h *HostStatusHandler) Handle(ctx context.Context, routingKey string, body []byte) error {
+	// Longer keys under status.host.# (workshop cache events) carry no host
+	// status. The queue's binding persists on the broker, so filter here.
+	if !matchRoutingKey("status.host.*", routingKey) {
+		h.logger.Debug("ignoring non-status host message", "routing_key", routingKey)
+		return nil
+	}
+
 	var msg rmq.HostStatusUpdate
 	if err := json.Unmarshal(body, &msg); err != nil {
 		h.logger.Error("failed to unmarshal host status message",
