@@ -21,6 +21,8 @@ Temporal session workflows, MCP surface, and an embeddable session UI.
   authorization model (`required_role` on the caller vs. per-user checks
   in the domain MCP) and checklists for adding a domain MCP server or a
   delegating client like fcm. Read before wiring any new integration.
+- [`conformance/README.md`](conformance/README.md) — Response-contract
+  conformance fixture and reproducible Bazel test commands.
 
 ## Product Docs
 

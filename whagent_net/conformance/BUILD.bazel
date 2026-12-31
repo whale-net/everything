@@ -9,3 +9,30 @@ go_test(
         "//whagent_net:tiltfile",
     ],
 )
+
+# Deterministic response-contract conformance suite: rule x surface coverage,
+# boundary and neighbor cases, caller parity, editor rendering and replay.
+go_test(
+    name = "response_contract_test",
+    size = "small",
+    srcs = [
+        "response_callers_test.go",
+        "response_editor_test.go",
+        "response_matrix_test.go",
+        "response_replay_test.go",
+    ],
+    embedsrcs = ["testdata/response_cases.json"],
+    deps = [
+        "//whagent_net/events",
+        "//whagent_net/mcp/tools",
+        "//whagent_net/protos:whagentpb",
+        "//whagent_net/responsecontract",
+        "//whagent_net/ui/components",
+        "@com_github_modelcontextprotocol_go_sdk//mcp",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_protobuf//encoding/protojson",
+        "@org_golang_google_protobuf//proto",
+    ],
+)
