@@ -261,6 +261,7 @@ go_test(
         "board_region_integration_test.go",
         "board_reads_owner_integration_test.go",
         "owner_window_integration_test.go",
+        "history_owner_refusal_integration_test.go",
         "browser_flash_integration_test.go",
         "change_access_integration_test.go",
         "credential_config_integration_test.go",
