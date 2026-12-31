@@ -59,60 +59,6 @@ func (r *Repository) UpsertSensorType(ctx context.Context, name, unit string) (i
 	return id, nil
 }
 
-// MuxHop is one step in a cascaded I2C mux chain, ordered outer→inner.
-type MuxHop struct {
-	MuxAddress uint32 `json:"muxAddress"`
-	MuxChannel uint32 `json:"muxChannel"`
-}
-
-// HardwareAddress identifies a sensor by its physical wiring.
-// MuxPath is empty when the sensor is directly on the root I2C bus.
-type HardwareAddress struct {
-	I2CAddress uint32
-	MuxPath    []MuxHop // ordered outer→inner; nil/empty = no mux
-}
-
-// muxHops returns the mux path as a non-nil slice (safe for json.Marshal).
-func (h *HardwareAddress) muxHops() []MuxHop {
-	if h == nil || len(h.MuxPath) == 0 {
-		return []MuxHop{}
-	}
-	return h.MuxPath
-}
-
-// UpsertSensorLabel records a name in sensor_name_history.
-// If the current open label already has this name, it is a no-op.
-// Otherwise it closes the open label and opens a new one.
-func (r *Repository) UpsertSensorLabel(ctx context.Context, sensorID int64, name string) error {
-	var currentName string
-	err := r.db.QueryRow(ctx, `
-		SELECT name FROM sensor_name_history WHERE sensor_id = $1 AND valid_to IS NULL
-	`, sensorID).Scan(&currentName)
-
-	if err == nil && currentName == name {
-		return nil // unchanged
-	}
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("get current label for sensor %d: %w", sensorID, err)
-	}
-
-	// Close current open label if one exists.
-	if err == nil {
-		if _, err := r.db.Exec(ctx, `
-			UPDATE sensor_name_history SET valid_to = NOW() WHERE sensor_id = $1 AND valid_to IS NULL
-		`, sensorID); err != nil {
-			return fmt.Errorf("close label for sensor %d: %w", sensorID, err)
-		}
-	}
-
-	if _, err := r.db.Exec(ctx, `
-		INSERT INTO sensor_name_history (sensor_id, name) VALUES ($1, $2)
-	`, sensorID, name); err != nil {
-		return fmt.Errorf("insert label for sensor %d: %w", sensorID, err)
-	}
-	return nil
-}
-
 // reportableSensor matches the rows a board's readings can belong to: the
 // holder of a name, or a retired sensor the board still reports under it.
 const reportableSensor = `(s.holds_name OR EXISTS (SELECT 1 FROM sensor_retirement_history h
@@ -221,73 +167,6 @@ func (r *Repository) LoadConfigVersionCache(ctx context.Context) (map[string]int
 	return out, rows.Err()
 }
 
-// UpsertSensorHWHistory records the sensor's wiring (I2C address and mux path),
-// closing the open period and opening the next in one transaction when either
-// changed. A report without an address says nothing about the wiring.
-func (r *Repository) UpsertSensorHWHistory(ctx context.Context, sensorID int64, hw *HardwareAddress) error {
-	if hw == nil || hw.I2CAddress == 0 {
-		return nil
-	}
-	muxJSON, err := json.Marshal(hw.muxHops())
-	if err != nil {
-		return fmt.Errorf("marshal mux_path for hw history: %w", err)
-	}
-	address := int32(hw.I2CAddress)
-
-	tx, err := r.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin hw history tx for sensor %d: %w", sensorID, err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck // no-op once Commit succeeds
-
-	// Serializes concurrent reports of one sensor.
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM sensor WHERE sensor_id = $1 FOR NO KEY UPDATE`, sensorID); err != nil {
-		return fmt.Errorf("lock sensor %d for hw history: %w", sensorID, err)
-	}
-
-	var openAddress *int32
-	var sameMux bool
-	err = tx.QueryRow(ctx, `
-		SELECT i2c_address, mux_path = $2::jsonb
-		FROM sensor_hw_history
-		WHERE sensor_id = $1 AND valid_to IS NULL
-	`, sensorID, muxJSON).Scan(&openAddress, &sameMux)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-	case err != nil:
-		return fmt.Errorf("check hw history for sensor %d: %w", sensorID, err)
-	case sameMux && openAddress != nil && *openAddress == address:
-		return nil
-	}
-
-	if sameMux && openAddress == nil {
-		// The open period lacks an address: fill it in, the wiring did not change.
-		if _, err := tx.Exec(ctx, `
-			UPDATE sensor_hw_history SET i2c_address = $2
-			WHERE sensor_id = $1 AND valid_to IS NULL
-		`, sensorID, address); err != nil {
-			return fmt.Errorf("fill hw history address for sensor %d: %w", sensorID, err)
-		}
-	} else {
-		if _, err := tx.Exec(ctx, `
-			UPDATE sensor_hw_history SET valid_to = NOW()
-			WHERE sensor_id = $1 AND valid_to IS NULL
-		`, sensorID); err != nil {
-			return fmt.Errorf("close hw history for sensor %d: %w", sensorID, err)
-		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO sensor_hw_history (sensor_id, i2c_address, mux_path) VALUES ($1, $2, $3::jsonb)
-		`, sensorID, address, muxJSON); err != nil {
-			return fmt.Errorf("insert hw history for sensor %d: %w", sensorID, err)
-		}
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit hw history tx for sensor %d: %w", sensorID, err)
-	}
-	return nil
-}
-
 // UpsertDeviceConfig records a DeviceConfig push.
 func (r *Repository) UpsertDeviceConfig(ctx context.Context, boardID, version int64, configJSON []byte) error {
 	_, err := r.db.Exec(ctx, `
@@ -373,24 +252,6 @@ func (r *Repository) IsKnownChipAddress(ctx context.Context, chipModel string, i
 		return true, fmt.Errorf("check chip address for %q 0x%02x: %w", chipModel, i2cAddress, err)
 	}
 	return exists, nil
-}
-
-// SetSensorChipID looks up a sensor_chip by name and sets sensor.sensor_chip_id.
-// No-op if chip name is empty or not found in catalog.
-func (r *Repository) SetSensorChipID(ctx context.Context, sensorID int64, chipModel string) error {
-	if chipModel == "" {
-		return nil
-	}
-	_, err := r.db.Exec(ctx, `
-		UPDATE sensor
-		SET sensor_chip_id = (SELECT sensor_chip_id FROM sensor_chip WHERE name = $2)
-		WHERE sensor_id = $1
-		  AND (sensor_chip_id IS NULL OR sensor_chip_id != (SELECT sensor_chip_id FROM sensor_chip WHERE name = $2))
-	`, sensorID, chipModel)
-	if err != nil {
-		return fmt.Errorf("set sensor_chip_id for sensor %d chip %q: %w", sensorID, chipModel, err)
-	}
-	return nil
 }
 
 // InsertReading writes a sensor_reading row.

@@ -293,39 +293,35 @@ func filterDeviceConfigForCaller(cfg *configpb.DeviceConfig, evidence []sensorCo
 	return out
 }
 
-// configEntryHidden reports whether a config entry belongs to a hidden sensor.
-// A visible sensor that held the name at the entry's hardware keeps it; else a
-// hidden sensor that held the name claims it, since the entry may predate a move.
+// configEntryHidden reports whether a config entry belongs to a hidden sensor,
+// attributing it by name in this order:
+//  1. a visible sensor whose current name is the entry's, at the entry's wiring;
+//  2. a hidden sensor that ever held the name;
+//  3. a visible sensor that ever held the name, renamed without the rename accepted.
+//
+// An entry none of these attributes is hidden, since it cannot be shown not to
+// be a retired sensor's.
 func configEntryHidden(sc *configpb.SensorConfig, evidence []sensorConfigEvidence, hidden map[int64]bool) bool {
 	if len(hidden) == 0 {
 		return false
 	}
-	hiddenNamed, visibleNamed := false, false
+	name := sc.GetName()
 	for _, ev := range evidence {
-		if !holdsConfigName(ev, sc.GetName()) {
-			continue
-		}
-		if hidden[ev.SensorID] {
-			hiddenNamed = true
-			continue
-		}
-		if ev.HasWiring && sameConfigHardware(ev.Wiring, sc) {
+		if !hidden[ev.SensorID] && ev.CurrentName == name && ev.HasWiring && sameConfigHardware(ev.Wiring, sc) {
 			return false
 		}
-		visibleNamed = true
-	}
-	if hiddenNamed {
-		return true
-	}
-	if visibleNamed {
-		return false
 	}
 	for _, ev := range evidence {
-		if hidden[ev.SensorID] && ev.HasWiring && sameConfigHardware(ev.Wiring, sc) {
+		if hidden[ev.SensorID] && holdsConfigName(ev, name) {
 			return true
 		}
 	}
-	return false
+	for _, ev := range evidence {
+		if !hidden[ev.SensorID] && holdsConfigName(ev, name) {
+			return false
+		}
+	}
+	return true
 }
 
 // holdsConfigName reports whether the sensor has ever held name.

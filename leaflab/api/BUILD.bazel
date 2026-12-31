@@ -333,6 +333,7 @@ go_test(
         "//leaflab/desiredstate",
         "//leaflab/enrolment",
         "//leaflab/migrate/schema",
+        "//leaflab/sensoringest",
         "//libs/go/dbtest",
         "//libs/go/grpcauth",
         "//libs/go/migrate",

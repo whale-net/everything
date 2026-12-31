@@ -6,6 +6,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	pb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/desiredstate"
+	"github.com/whale-net/everything/leaflab/sensoringest"
 )
 
 // twoOwnerDevCfgBoard seeds a board owned by ownerA and the BH1750 catalog it needs.
@@ -142,18 +144,93 @@ func TestTwoOwner_DeviceConfigOmitsEarlierRetiredSensor(t *testing.T) {
 		"ownerB's own accepted push still omits the retired sensor")
 }
 
-// twoOwnerDevCfgReport simulates the board reporting sensorID at address behind mux channel
-// muxChannel (0 for none), as the processor writes it.
-func twoOwnerDevCfgReport(t *testing.T, f *twoOwnerFixture, sensorID int64, address int, muxChannel int) {
+// twoOwnerDevCfgManifest returns the board's sensors as its next report lists them, with
+// their current names and wiring, and their sensor_ids in the same order.
+func twoOwnerDevCfgManifest(t *testing.T, f *twoOwnerFixture, boardID int64) ([]sensoringest.ReportedSensor, []int64) {
 	t.Helper()
-	mux := `[]`
-	if muxChannel != 0 {
-		mux = fmt.Sprintf(`[{"muxAddress":112,"muxChannel":%d}]`, muxChannel)
-	}
-	_, err := f.pool.Exec(f.ctx,
-		`UPDATE sensor SET i2c_address = $2, mux_path = $3::jsonb WHERE sensor_id = $1`,
-		sensorID, address, mux)
+	rows, err := f.pool.Query(f.ctx, `
+		SELECT s.sensor_id, s.sensor_type_id, COALESCE(snh.name, s.name), s.unit, s.i2c_address, s.mux_path
+		FROM sensor s
+		LEFT JOIN sensor_name_history snh ON snh.sensor_id = s.sensor_id AND snh.valid_to IS NULL
+		WHERE s.board_id = $1
+		ORDER BY s.sensor_id`, boardID)
 	require.NoError(t, err)
+	defer rows.Close()
+	var reported []sensoringest.ReportedSensor
+	var ids []int64
+	for rows.Next() {
+		var (
+			id, typeID int64
+			name, unit string
+			address    *int32
+			muxJSON    []byte
+		)
+		require.NoError(t, rows.Scan(&id, &typeID, &name, &unit, &address, &muxJSON))
+		r := sensoringest.ReportedSensor{SensorTypeID: typeID, Name: name, Unit: unit, ChipModel: "BH1750"}
+		if address != nil {
+			r.HW = &sensoringest.HardwareAddress{I2CAddress: uint32(*address)}
+			require.NoError(t, json.Unmarshal(muxJSON, &r.HW.MuxPath))
+		}
+		reported = append(reported, r)
+		ids = append(ids, id)
+	}
+	require.NoError(t, rows.Err())
+	return reported, ids
+}
+
+// twoOwnerDevCfgSend submits a board report the way the processor's manifest handler does:
+// the sensor upsert, then each sensor's name, wiring and chip history. It returns one result
+// per reported sensor, in order.
+func twoOwnerDevCfgSend(t *testing.T, f *twoOwnerFixture, boardID int64, reported []sensoringest.ReportedSensor) []sensoringest.SensorUpsert {
+	t.Helper()
+	results, err := sensoringest.UpsertSensors(f.ctx, f.pool, boardID, reported)
+	require.NoError(t, err)
+	require.Len(t, results, len(reported))
+	for i, r := range results {
+		require.NoError(t, r.Err)
+		require.NoError(t, sensoringest.UpsertSensorLabel(f.ctx, f.pool, r.SensorID, r.Name))
+		require.NoError(t, sensoringest.UpsertSensorHWHistory(f.ctx, f.pool, r.SensorID, reported[i].HW))
+		require.NoError(t, sensoringest.SetSensorChipID(f.ctx, f.pool, r.SensorID, reported[i].ChipModel))
+	}
+	return results
+}
+
+// twoOwnerDevCfgReport makes the board report sensorID at address behind mux channel
+// muxChannel (0 for none), with the rest of its sensors as they are.
+func twoOwnerDevCfgReport(t *testing.T, f *twoOwnerFixture, sensorID int64, address uint32, muxChannel uint32) {
+	t.Helper()
+	var boardID int64
+	require.NoError(t, f.pool.QueryRow(f.ctx,
+		`SELECT board_id FROM sensor WHERE sensor_id = $1`, sensorID).Scan(&boardID))
+	reported, ids := twoOwnerDevCfgManifest(t, f, boardID)
+	hw := &sensoringest.HardwareAddress{I2CAddress: address}
+	if muxChannel != 0 {
+		hw.MuxPath = []sensoringest.MuxHop{{MuxAddress: 112, MuxChannel: muxChannel}}
+	}
+	for i, id := range ids {
+		if id == sensorID {
+			reported[i].HW = hw
+		}
+	}
+	results := twoOwnerDevCfgSend(t, f, boardID, reported)
+	for i, id := range ids {
+		if id == sensorID {
+			require.Equal(t, sensorID, results[i].SensorID, "the report lands on the moved sensor")
+		}
+	}
+}
+
+// twoOwnerDevCfgFit has the board report a new sensor name at address, as a sensor the board
+// has not reported before, and returns its sensor_id.
+func twoOwnerDevCfgFit(t *testing.T, f *twoOwnerFixture, boardID int64, name string, address uint32) int64 {
+	t.Helper()
+	reported, _ := twoOwnerDevCfgManifest(t, f, boardID)
+	fit := sensoringest.ReportedSensor{
+		SensorTypeID: reported[0].SensorTypeID, Name: name, Unit: reported[0].Unit, ChipModel: "BH1750",
+		HW: &sensoringest.HardwareAddress{I2CAddress: address},
+	}
+	results := twoOwnerDevCfgSend(t, f, boardID, append(reported, fit))
+	return results[len(results)-1].SensorID
 }
 
 // TestTwoOwner_DeviceConfigOmitsMovedRetiredSensor: a sensor ownerA retired while its move was
@@ -216,7 +293,7 @@ func TestTwoOwner_DeviceConfigOmitsMovedRetiredSensor(t *testing.T) {
 		_, err := f.client.ReassignBoardOwner(f.as(f.admin), &pb.ReassignBoardOwnerRequest{
 			BoardId: boardID, NewOwnerLeaflabUserId: f.ownerBID})
 		require.NoError(t, err)
-		twoOwnerBoardWriteChipSensor(t, f, boardID, "fresh", 92)
+		twoOwnerDevCfgFit(t, f, boardID, "fresh", 92)
 
 		shown := twoOwnerDevCfgRead(t, f, f.ownerB, device)
 		require.Empty(t, twoOwnerDevCfgNames(shown),
@@ -229,6 +306,51 @@ func twoOwnerDevCfgRetire(t *testing.T, f *twoOwnerFixture, sensorID int64) {
 	t.Helper()
 	_, err := f.client.RetireSensor(f.as(f.ownerA), &pb.RetireSensorRequest{SensorId: sensorID})
 	require.NoError(t, err)
+}
+
+// TestTwoOwner_DeviceConfigOmitsRetiredNameAfterMove: a sensor ownerA renamed from lux to fresh
+// is moved onto the position of a lux sensor ownerA retired. ownerB is not shown the retired
+// sensor's entry, and the renamed sensor's own entry stays.
+func TestTwoOwner_DeviceConfigOmitsRetiredNameAfterMove(t *testing.T) {
+	f := newTwoOwnerFixture(t)
+	const device = "two-owner-devcfg-lux-moved"
+	boardID := twoOwnerDevCfgBoard(t, f, device)
+	twoOwnerBoardWriteChipSensor(t, f, boardID, "keep", 35)
+	former := twoOwnerBoardWriteChipSensor(t, f, boardID, "lux", 36)
+	twoOwnerDevCfgPush(t, f, f.ownerA, device)
+	twoOwnerDevCfgAccept(t, f, boardID)
+
+	_, err := f.client.RenameSensor(f.as(f.ownerA), &pb.RenameSensorRequest{SensorId: former, Name: "fresh"})
+	require.NoError(t, err)
+	twoOwnerDevCfgPush(t, f, f.ownerA, device)
+	twoOwnerDevCfgAccept(t, f, boardID)
+
+	gone := twoOwnerDevCfgFit(t, f, boardID, "lux", 92)
+	twoOwnerDevCfgPush(t, f, f.ownerA, device)
+	twoOwnerDevCfgAccept(t, f, boardID)
+	twoOwnerDevCfgRetire(t, f, gone)
+
+	// The board now reports the renamed sensor at the retired one's position, without the retired one.
+	reported, ids := twoOwnerDevCfgManifest(t, f, boardID)
+	var moved []sensoringest.ReportedSensor
+	for i, id := range ids {
+		switch id {
+		case gone:
+			continue
+		case former:
+			reported[i].HW = &sensoringest.HardwareAddress{I2CAddress: 92}
+		}
+		moved = append(moved, reported[i])
+	}
+	twoOwnerDevCfgSend(t, f, boardID, moved)
+
+	_, err = f.client.ReassignBoardOwner(f.as(f.admin), &pb.ReassignBoardOwnerRequest{
+		BoardId: boardID, NewOwnerLeaflabUserId: f.ownerBID})
+	require.NoError(t, err)
+
+	shown := twoOwnerDevCfgRead(t, f, f.ownerB, device)
+	require.ElementsMatch(t, []string{"keep", "fresh"}, twoOwnerDevCfgNames(shown),
+		"the retired lux entry is omitted; the renamed sensor's own entry is kept")
 }
 
 // TestTwoOwner_DeviceConfigKeepsRenamedSensorAtReusedPosition: ownerB's sensor at a position
@@ -247,7 +369,7 @@ func TestTwoOwner_DeviceConfigKeepsRenamedSensorAtReusedPosition(t *testing.T) {
 		BoardId: boardID, NewOwnerLeaflabUserId: f.ownerBID})
 	require.NoError(t, err)
 
-	fresh := twoOwnerBoardWriteChipSensor(t, f, boardID, "fresh", 92)
+	fresh := twoOwnerDevCfgFit(t, f, boardID, "fresh", 92)
 	// The board accepts ownerB's entry for fresh at the reused position.
 	const acceptedJSON = `{"deviceId": %q, "sensors": [
 		{"name": "keep", "chipType": "CHIP_TYPE_BH1750", "i2cAddress": 35, "sensorType": "SENSOR_TYPE_ILLUMINANCE"},

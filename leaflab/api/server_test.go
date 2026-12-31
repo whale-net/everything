@@ -407,9 +407,10 @@ func (f *fakeRepository) ListSensorConfigEvidenceForBoard(_ context.Context, boa
 	for _, inv := range f.inventory[boardID] {
 		out = append(out, sensorConfigEvidence{
 			SensorID:  inv.SensorID,
-			HasWiring: true,
-			Wiring:    inv,
-			Names:     []string{inv.Name},
+			HasWiring:   true,
+			Wiring:      inv,
+			CurrentName: inv.Name,
+			Names:       []string{inv.Name},
 		})
 	}
 	return out, nil

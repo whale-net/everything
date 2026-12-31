@@ -1026,10 +1026,11 @@ func (r *Repository) ListSensorInventoryForBoard(ctx context.Context, boardID in
 // the inventory it includes displaced sensors and retired ones whose wiring
 // the board has since changed.
 type sensorConfigEvidence struct {
-	SensorID  int64
-	HasWiring bool // false when the sensor has no I2C address recorded
-	Wiring    configcompose.InventorySensor
-	Names     []string // current and past names
+	SensorID    int64
+	HasWiring   bool // false when the sensor has no I2C address recorded
+	Wiring      configcompose.InventorySensor
+	CurrentName string
+	Names       []string // current and past names
 }
 
 // ListSensorConfigEvidenceForBoard returns evidence for every sensor on boardID.
@@ -1040,10 +1041,13 @@ func (r *Repository) ListSensorConfigEvidenceForBoard(ctx context.Context, board
 			s.i2c_address,
 			s.mux_path,
 			st.name,
-			s.name,
+			COALESCE(snh.name, s.name),
 			ARRAY(SELECT n.name FROM sensor_name_history n WHERE n.sensor_id = s.sensor_id)
 		FROM sensor s
 		JOIN sensor_type st ON st.sensor_type_id = s.sensor_type_id
+		LEFT JOIN sensor_name_history snh
+		       ON snh.sensor_id = s.sensor_id
+		      AND snh.valid_to IS NULL
 		WHERE s.board_id = $1
 		ORDER BY s.sensor_id
 	`, boardID)
@@ -1075,6 +1079,7 @@ func (r *Repository) ListSensorConfigEvidenceForBoard(ctx context.Context, board
 				return nil, fmt.Errorf("sensor %d: %w", ev.SensorID, err)
 			}
 		}
+		ev.CurrentName = currentName
 		ev.Names = append(historyNames, currentName)
 		out = append(out, ev)
 	}

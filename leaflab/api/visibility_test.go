@@ -165,7 +165,7 @@ func deviceCfgFilterSensor(id int64, addr uint32, names []string, muxChannels ..
 	for _, ch := range muxChannels {
 		inv.MuxPath = append(inv.MuxPath, &configpb.MuxHop{MuxAddress: 0x70, MuxChannel: ch})
 	}
-	return sensorConfigEvidence{SensorID: id, HasWiring: true, Wiring: inv, Names: names}
+	return sensorConfigEvidence{SensorID: id, HasWiring: true, Wiring: inv, CurrentName: inv.Name, Names: names}
 }
 
 // TestConfigEntryHidden covers which accepted entries a non-full-history owner
@@ -210,13 +210,53 @@ func TestConfigEntryHidden(t *testing.T) {
 		},
 		{
 			name:  "renamed visible sensor at a reused position keeps its accepted name",
+			entry: deviceCfgFilterEntry("bh-x", 0x5c),
+			evidence: []sensorConfigEvidence{
+				deviceCfgFilterSensor(retired, 0x5c, []string{"bh-old"}),
+				deviceCfgFilterSensor(visible, 0x5c, []string{"bh-x", "bh-new"}),
+			},
+			hidden:     hidden,
+			wantHidden: false,
+		},
+		{
+			name:  "renamed visible sensor whose accepted name a retired sensor also held is hidden",
 			entry: deviceCfgFilterEntry("bh-old", 0x5c),
 			evidence: []sensorConfigEvidence{
 				deviceCfgFilterSensor(retired, 0x5c, []string{"bh-old"}),
 				deviceCfgFilterSensor(visible, 0x5c, []string{"bh-old", "bh-new"}),
 			},
 			hidden:     hidden,
+			wantHidden: true,
+		},
+		{
+			name:  "visible sensor that once held a retired sensor's name, moved onto its position, hides the entry",
+			entry: deviceCfgFilterEntry("lux", 0x5c),
+			evidence: []sensorConfigEvidence{
+				deviceCfgFilterSensor(retired, 0x5c, []string{"lux"}),
+				deviceCfgFilterSensor(visible, 0x5c, []string{"lux", "fresh"}),
+			},
+			hidden:     hidden,
+			wantHidden: true,
+		},
+		{
+			name:  "visible sensor now named the entry's name at its wiring keeps it despite a retired holder",
+			entry: deviceCfgFilterEntry("lux", 0x5c),
+			evidence: []sensorConfigEvidence{
+				deviceCfgFilterSensor(retired, 0x5c, []string{"lux"}),
+				deviceCfgFilterSensor(visible, 0x5c, []string{"fresh", "lux"}),
+			},
+			hidden:     hidden,
 			wantHidden: false,
+		},
+		{
+			name:  "visible sensor now named the entry's name at other wiring does not claim it from a retired holder",
+			entry: deviceCfgFilterEntry("lux", 0x5c),
+			evidence: []sensorConfigEvidence{
+				deviceCfgFilterSensor(retired, 0x5c, []string{"lux"}),
+				deviceCfgFilterSensor(visible, 0x23, []string{"lux"}),
+			},
+			hidden:     hidden,
+			wantHidden: true,
 		},
 		{
 			name:  "visible sensor at the same position with the same name is returned",

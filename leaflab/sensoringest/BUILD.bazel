@@ -1,0 +1,19 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "sensoringest",
+    srcs = [
+        "identity.go",
+        "sensor_history.go",
+        "sensor_ingest.go",
+    ],
+    importpath = "github.com/whale-net/everything/leaflab/sensoringest",
+    visibility = ["//leaflab:__subpackages__"],
+    deps = [
+        "//firmware/proto:configpb",
+        "//leaflab/desiredstate",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@org_golang_google_protobuf//encoding/protojson",
+    ],
+)
