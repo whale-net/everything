@@ -6,6 +6,8 @@ A screwless, two-piece FDM enclosure for the **30-pin DOIT ESP32 DevKit V1 footp
 
 ![CAD render of the base and upside-down lid in their print orientations](print-layout.png)
 
+![CAD render showing a nominal 30-pin ESP32 DevKit V1 USB-C clone seated in the base and under a translucent lid](board-in-case.png)
+
 ## Check your board first
 
 | Feature | Default model |
