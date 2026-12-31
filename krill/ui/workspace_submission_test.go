@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,31 +38,64 @@ func TestWorkspaceAnswerBrowser(t *testing.T) {
 			}
 		}
 	}
+	for _, theme := range []string{"light", "night", "oled"} {
+		for _, width := range []int{390, 1440} {
+			for _, js := range []bool{true, false} {
+				t.Run(theme+"/"+strconv.Itoa(width)+"/js="+strconv.FormatBool(js)+"/changed", func(t *testing.T) {
+					checkWorkspaceAnswerInBrowser(t, theme, width, js, "changed")
+				})
+			}
+		}
+	}
 }
 
 func checkWorkspaceAnswerInBrowser(t *testing.T, theme string, width int, js bool, mode string) {
 	t.Helper()
 	env := newDesignWriteEnv(t)
-	for i := 1; i <= 20; i++ {
+	// The fixture already seeds round #1 with both open questions; add the
+	// rest of the long history so the timeline stays lengthy without
+	// duplicating that anchor.
+	for i := 2; i <= 20; i++ {
 		ev := store.RevisionEvent{SessionID: env.SessionID, SeqNo: i, EventType: store.EventTypeAnswer}
-		if i == 1 {
-			ev.OpenQuestionsDelta.Opened = []store.OpenQuestionOpened{
-				{QuestionID: testClosedQuestion, Text: testClosedQuestionText, Blocking: true},
-				{QuestionID: testKeptQuestion, Text: testKeptQuestionText, Blocking: false},
-			}
-		}
 		env.Events.applyAnswer(env.SessionID, ev)
 	}
 	if mode == "reader" {
 		env.App.sessionRoles = func(*http.Request) ([]string, error) { return []string{"krill-reader"}, nil }
 	}
 	delayCheck := mode == "unknown" || mode == "unrefreshed"
+	var changedOnce sync.Once
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery == "check=answer" && delayCheck {
 			time.Sleep(600 * time.Millisecond)
 			env.Events.mu.Lock()
 			env.Events.openQuestionsErr = nil
 			env.Events.mu.Unlock()
+		}
+		if mode == "changed" && r.Method == http.MethodPost {
+			// Let the browser observe the composer's loading state before the
+			// review refusal returns.
+			time.Sleep(400 * time.Millisecond)
+		}
+		if mode == "changed" && r.Method == http.MethodGet &&
+			r.URL.Path == designSessionPath(env.ProductID, env.SessionID) && r.URL.RawQuery == "" {
+			rec := httptest.NewRecorder()
+			env.Mux.ServeHTTP(rec, r)
+			changedOnce.Do(func() {
+				env.Events.applyAnswer(env.SessionID, store.RevisionEvent{
+					ID: uuid.New(), SessionID: env.SessionID, SeqNo: 22, EventType: store.EventTypeAnswer,
+					OpenQuestionsDelta: store.OpenQuestionsDelta{Opened: []store.OpenQuestionOpened{{
+						QuestionID: testClosedQuestion, Text: testClosedQuestionText, Blocking: true,
+					}}},
+				})
+			})
+			for name, values := range rec.Header() {
+				for _, value := range values {
+					w.Header().Add(name, value)
+				}
+			}
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write(rec.Body.Bytes())
+			return
 		}
 		env.Mux.ServeHTTP(w, r)
 	}))
@@ -100,6 +134,10 @@ func checkWorkspaceAnswerInBrowser(t *testing.T, theme string, width int, js boo
 	require.NoError(t, err, "%s", out)
 	if mode == "reader" {
 		require.Empty(t, env.API.recorded())
+		return
+	}
+	if mode == "changed" {
+		require.Empty(t, answerWriteRequests(env.API), "a changed selection must write nothing")
 		return
 	}
 	writes := answerWriteRequests(env.API)

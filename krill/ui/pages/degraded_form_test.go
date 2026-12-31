@@ -128,3 +128,24 @@ func sliceThrough(t *testing.T, body, marker, end string) string {
 	require.NotEqual(t, -1, j, "body must contain %q after %q", end, marker)
 	return rest[:j+len(end)]
 }
+
+// TestFollowUpFormPromptsSelectionWhenNoneTicked pins the unselected half of
+// the pre-send review: an eligible writer is told where to choose what closes
+// and still sees the closure/follow-up explanation without ticking anything.
+func TestFollowUpFormPromptsSelectionWhenNoneTicked(t *testing.T) {
+	out := renderBody(t, DesignSessionRound(DesignSessionDetailPage{
+		ID:          "22222222-3333-4444-5555-666666666666",
+		AnswersPath: "/design/design-sessions/abc/answers",
+		CanAnswer:   true,
+		OpenQuestions: []OpenQuestionRow{
+			{QuestionID: "q-1", Blocking: "blocking", Text: "Which flag table?"},
+		},
+	}))
+
+	assert.Contains(t, out, `data-krill="selected-question-review"`)
+	assert.Contains(t, out, `data-krill="selected-questions-none"`)
+	assert.Contains(t, out, "Tick questions in Open questions to choose what this answer closes.")
+	assert.NotContains(t, out, `data-krill="selected-question-texts"`)
+	assert.Contains(t, out, "Only ticked questions are closed when you send.")
+	assert.Contains(t, out, "Follow-up text opens a non-blocking follow-up question; it does not edit the spec.")
+}

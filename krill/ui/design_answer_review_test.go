@@ -3,8 +3,10 @@ package main
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -357,4 +359,407 @@ func TestDesignAnswerReview_AcceptsUnrelatedEventAndZeroQuestionTextOnly(t *test
 			assert.False(t, strings.Contains(string(writes[0].Body), "propos"), "never a proposal")
 		}
 	})
+}
+
+// answerReviewMutateOpen edits one open question row the way a concurrent
+// writer or a changed read would, while leaving the immutable opening event
+// untouched so a test can distinguish current state from reviewed evidence.
+func answerReviewMutateOpen(t *testing.T, env *designWriteEnv, questionID string, mutate func(*store.OpenQuestion)) {
+	t.Helper()
+	env.Events.mu.Lock()
+	defer env.Events.mu.Unlock()
+	for i := range env.Events.openQuestions[env.SessionID] {
+		if env.Events.openQuestions[env.SessionID][i].QuestionID == questionID {
+			mutate(&env.Events.openQuestions[env.SessionID][i])
+			return
+		}
+	}
+	t.Fatalf("fixture has no open question %q", questionID)
+}
+
+// TestDesignAnswerReview_EachChangeRejectsWholeRoundInBothModes drives every
+// way a reviewed opening can move away from the page the writer saw through
+// the real form route, in both modes. Each case refuses the entire round
+// with zero writes, names the affected question by its reviewed text and how
+// it changed, keeps the draft, and never reticks the changed question.
+func TestDesignAnswerReview_EachChangeRejectsWholeRoundInBothModes(t *testing.T) {
+	cases := []struct {
+		name        string
+		mutate      func(t *testing.T, env *designWriteEnv)
+		resolve     []string
+		want        string
+		keptTicked  string
+		changedGone bool
+	}{
+		{
+			name: "closed",
+			mutate: func(t *testing.T, env *designWriteEnv) {
+				env.Events.resolveOne(env.SessionID, testClosedQuestion)
+			},
+			resolve:     []string{testClosedQuestion},
+			want:        closedQuestionRejectionFor(testClosedQuestionText),
+			changedGone: true,
+		},
+		{
+			name: "reopened with identical text",
+			mutate: func(t *testing.T, env *designWriteEnv) {
+				env.Events.applyAnswer(env.SessionID, store.RevisionEvent{
+					ID: uuid.New(), SessionID: env.SessionID, SeqNo: 2, EventType: store.EventTypeAnswer,
+					OpenQuestionsDelta: store.OpenQuestionsDelta{Opened: []store.OpenQuestionOpened{{
+						QuestionID: testClosedQuestion, Text: testClosedQuestionText, Blocking: true,
+					}}},
+				})
+			},
+			resolve: []string{testClosedQuestion},
+			want:    "“" + testClosedQuestionText + "” was reopened (now round #2)",
+		},
+		{
+			name: "rewritten",
+			mutate: func(t *testing.T, env *designWriteEnv) {
+				answerReviewMutateOpen(t, env, testClosedQuestion, func(q *store.OpenQuestion) {
+					q.Text = "which env file holds the flag?"
+				})
+			},
+			resolve: []string{testClosedQuestion},
+			want:    "“" + testClosedQuestionText + "” was rewritten",
+		},
+		{
+			name: "reclassified",
+			mutate: func(t *testing.T, env *designWriteEnv) {
+				answerReviewMutateOpen(t, env, testClosedQuestion, func(q *store.OpenQuestion) {
+					q.Blocking = false
+				})
+			},
+			resolve: []string{testClosedQuestion},
+			want:    "“" + testClosedQuestionText + "” changed from blocking to non-blocking",
+		},
+		{
+			name: "mixed fresh and closed",
+			mutate: func(t *testing.T, env *designWriteEnv) {
+				env.Events.resolveOne(env.SessionID, testClosedQuestion)
+			},
+			resolve:     []string{testClosedQuestion, testKeptQuestion},
+			want:        closedQuestionRejectionFor(testClosedQuestionText),
+			keptTicked:  testKeptQuestion,
+			changedGone: true,
+		},
+	}
+	for _, tc := range cases {
+		for _, hx := range []bool{false, true} {
+			mode := "no-JS"
+			if hx {
+				mode = "htmx"
+			}
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				env := newDesignWriteEnv(t)
+				acceptAnswerRounds(t, env)
+				tc.mutate(t, env)
+				const followUp = "Draft kept while the changed selection is reviewed."
+
+				rec := env.postAnswer(url.Values{
+					"follow_up": {followUp},
+					"resolve":   tc.resolve,
+				}, hx)
+				body := rec.Body.String()
+				require.Equal(t, http.StatusOK, rec.Code, body)
+				assertFollowUpErrorShown(t, body)
+				assert.Contains(t, body, tc.want)
+				assert.Empty(t, answerWriteRequests(env.API), "a changed selection must write nothing")
+				assertNoSuccessConfirmation(t, rec, hx)
+				assert.Contains(t, body, ">"+followUp+"</textarea>", "the draft survives the refusal")
+				if tc.changedGone {
+					closedBox := regexp.MustCompile(`<input[^>]*value="` + regexp.QuoteMeta(testClosedQuestion) + `"[^>]*>`).FindString(body)
+					assert.Empty(t, closedBox, "a closed question leaves the freshly read rail")
+				} else {
+					assert.False(t, resolveBoxChecked(t, body, testClosedQuestion),
+						"a changed selection is never silently reticked")
+				}
+				if tc.keptTicked != "" {
+					assert.True(t, resolveBoxChecked(t, body, tc.keptTicked),
+						"only unaffected selections stay ticked")
+				}
+				if hx {
+					assert.Contains(t, body, `id="`+pages.DesignSessionRoundAnchor+`"`)
+				} else {
+					assertInShell(t, body)
+				}
+			})
+		}
+	}
+}
+
+// TestDesignAnswerReview_MissingExpiredAndForeignEvidenceFailClosed covers
+// server-side evidence that is unavailable, expired, unbacked by immutable
+// history, or bound to a different session. All fail closed with zero writes.
+func TestDesignAnswerReview_MissingExpiredAndForeignEvidenceFailClosed(t *testing.T) {
+	t.Run("expired reviewed snapshot", func(t *testing.T) {
+		env := newDesignWriteEnv(t)
+		acceptAnswerRounds(t, env)
+		designAnswerReviewSnapshots.Lock()
+		snap := designAnswerReviewSnapshots.byToken[env.Intent]
+		snap.at = time.Now().Add(-designAnswerReviewTTL - time.Minute)
+		designAnswerReviewSnapshots.byToken[env.Intent] = snap
+		designAnswerReviewSnapshots.Unlock()
+
+		rec := env.postAnswer(url.Values{
+			"follow_up": {"Expired evidence must not be trusted."},
+			"resolve":   {testClosedQuestion},
+		}, false)
+		body := rec.Body.String()
+		require.Equal(t, http.StatusOK, rec.Code, body)
+		assertFollowUpErrorShown(t, body)
+		assert.Contains(t, body, "“"+testClosedQuestionText+"” was not part of the questions you reviewed")
+		assert.Empty(t, answerWriteRequests(env.API))
+		assertNoSuccessConfirmation(t, rec, false)
+		assert.False(t, resolveBoxChecked(t, body, testClosedQuestion))
+	})
+
+	t.Run("rendered question without immutable opening", func(t *testing.T) {
+		env := newDesignWriteEnv(t)
+		acceptAnswerRounds(t, env)
+		env.Events.addOpen(env.SessionID, store.OpenQuestion{
+			QuestionID: "q-unbacked", Text: "Was this ever opened?", Blocking: true, OpenedAtSeqNo: 7,
+		})
+		require.Equal(t, http.StatusOK, env.getDetail(t, designSessionPath(env.ProductID, env.SessionID)).Code)
+
+		rec := env.postAnswer(url.Values{
+			"follow_up": {"Unbacked evidence must not bind."},
+			"resolve":   {"q-unbacked", testKeptQuestion},
+		}, false)
+		body := rec.Body.String()
+		require.Equal(t, http.StatusOK, rec.Code, body)
+		assertFollowUpErrorShown(t, body)
+		assert.Contains(t, body, "“Was this ever opened?” was not part of the questions you reviewed")
+		assert.Empty(t, answerWriteRequests(env.API))
+		assertNoSuccessConfirmation(t, rec, false)
+		assert.False(t, resolveBoxChecked(t, body, "q-unbacked"))
+		assert.True(t, resolveBoxChecked(t, body, testKeptQuestion))
+	})
+
+	t.Run("snapshot bound to another session", func(t *testing.T) {
+		env := newDesignWriteEnv(t)
+		acceptAnswerRounds(t, env)
+		reviewed, _ := answerReviewBaseQuestion(uuid.New())
+		reviewed.QuestionID = testClosedQuestion
+		reviewed.Text = testClosedQuestionText
+		designAnswerReviewSnapshots.Lock()
+		designAnswerReviewSnapshots.byToken[env.Intent] = reviewedQuestionSnapshot{
+			at:        time.Now(),
+			questions: map[string]reviewedQuestion{testClosedQuestion: reviewed},
+		}
+		designAnswerReviewSnapshots.Unlock()
+
+		rec := env.postAnswer(url.Values{
+			"follow_up": {"Foreign session evidence must not bind."},
+			"resolve":   {testClosedQuestion},
+		}, false)
+		body := rec.Body.String()
+		require.Equal(t, http.StatusOK, rec.Code, body)
+		assertFollowUpErrorShown(t, body)
+		assert.Contains(t, body, "“"+testClosedQuestionText+"” was not part of the questions you reviewed")
+		assert.Empty(t, answerWriteRequests(env.API))
+		assertNoSuccessConfirmation(t, rec, false)
+	})
+}
+
+// TestDesignAnswerReview_LateRoleLossAndApprovalAreReadOnly starts from a
+// rendered writer form, then changes eligibility before submit. Both modes
+// refuse with zero writes, preserve no write controls, and a plain reload
+// recovers the session as a read-only view.
+func TestDesignAnswerReview_LateRoleLossAndApprovalAreReadOnly(t *testing.T) {
+	for _, cause := range []string{"role loss", "late approval"} {
+		for _, hx := range []bool{false, true} {
+			mode := "no-JS"
+			if hx {
+				mode = "htmx"
+			}
+			t.Run(cause+"/"+mode, func(t *testing.T) {
+				env := newDesignWriteEnv(t)
+				acceptAnswerRounds(t, env)
+				// The initial page was rendered while the writer was eligible.
+				require.NotEmpty(t, env.Intent)
+				switch cause {
+				case "role loss":
+					env.App.sessionRoles = func(*http.Request) ([]string, error) { return []string{"krill-reader"}, nil }
+				case "late approval":
+					env.Sessions.stage = store.StageApproved
+					env.App.designSessions = env.Sessions
+				}
+				const followUp = "Saved draft while eligibility changed."
+
+				rec := env.postAnswer(url.Values{
+					"follow_up": {followUp},
+					"resolve":   {testClosedQuestion},
+				}, hx)
+				body := rec.Body.String()
+				require.Equal(t, http.StatusOK, rec.Code, body)
+				assert.Empty(t, env.API.recorded(), "an ineligible late submission must not reach krill")
+				assertNoSuccessConfirmation(t, rec, hx)
+				assert.NotContains(t, body, `name="resolve"`)
+				assert.NotContains(t, body, `name="follow_up"`)
+				assert.NotContains(t, body, `name="workspace_intent"`)
+				if cause == "late approval" {
+					assert.Contains(t, body, "This session is not accepting answers. No answer was sent.")
+				} else {
+					assert.Contains(t, body, "Only a signed-in Swarm Operator can submit this form.")
+				}
+				if hx {
+					assert.Contains(t, body, `id="`+pages.DesignSessionRoundAnchor+`"`)
+				} else {
+					assertInShell(t, body)
+				}
+
+				reloaded := env.getDetail(t, designSessionPath(env.ProductID, env.SessionID))
+				require.Equal(t, http.StatusOK, reloaded.Code, reloaded.Body.String())
+				readBody := reloaded.Body.String()
+				assert.Contains(t, readBody, testClosedQuestionText, "the session stays readable")
+				assert.NotContains(t, readBody, `name="resolve"`)
+				assert.NotContains(t, readBody, `name="follow_up"`)
+				assert.NotContains(t, readBody, `name="workspace_intent"`)
+				if cause == "late approval" {
+					assert.Contains(t, readBody, `data-krill="design-session-signed-off"`)
+				}
+			})
+		}
+	}
+}
+
+// TestDesignAnswerReview_AllValidPayloadShapesInBothModes pins
+// selections-only, text-only, both and empty in both modes, including the
+// exact wire delta and the zero writes for an empty round.
+func TestDesignAnswerReview_AllValidPayloadShapesInBothModes(t *testing.T) {
+	type wantRound struct {
+		text     string
+		resolved []string
+	}
+	cases := []struct {
+		name  string
+		form  url.Values
+		empty bool
+		want  wantRound
+	}{
+		{
+			name: "selections only",
+			form: url.Values{"follow_up": {"   "}, "resolve": {testClosedQuestion}},
+			want: wantRound{resolved: []string{testClosedQuestion}},
+		},
+		{
+			name: "text only",
+			form: url.Values{"follow_up": {"Will the flag roll out gradually?"}},
+			want: wantRound{text: "Will the flag roll out gradually?", resolved: []string{}},
+		},
+		{
+			name: "both",
+			form: url.Values{"follow_up": {"Close that wording question too."}, "resolve": {testKeptQuestion}},
+			want: wantRound{text: "Close that wording question too.", resolved: []string{testKeptQuestion}},
+		},
+		{
+			name:  "empty",
+			form:  url.Values{"follow_up": {"   "}},
+			empty: true,
+		},
+	}
+	for _, tc := range cases {
+		for _, hx := range []bool{false, true} {
+			mode := "no-JS"
+			if hx {
+				mode = "htmx"
+			}
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				env := newDesignWriteEnv(t)
+				acceptAnswerRounds(t, env)
+				rec := env.postAnswer(tc.form, hx)
+				body := rec.Body.String()
+				if tc.empty {
+					require.Equal(t, http.StatusOK, rec.Code, body)
+					assertFollowUpErrorShown(t, body)
+					assert.Contains(t, body, "Write a follow-up, or tick an open question your answer closes.")
+					assert.Contains(t, body, `id="`+pages.FollowUpFormAnchor+`"`)
+					assert.Empty(t, env.API.recorded(), "an empty submission never reaches krill")
+					assertNoSuccessConfirmation(t, rec, hx)
+					if hx {
+						assert.Contains(t, body, `id="`+pages.DesignSessionRoundAnchor+`"`)
+					} else {
+						assertInShell(t, body)
+					}
+					return
+				}
+				if hx {
+					require.Equal(t, http.StatusOK, rec.Code, body)
+					assert.Contains(t, body, answerSuccessToast)
+				} else {
+					require.Equal(t, http.StatusSeeOther, rec.Code, body)
+				}
+				writes := answerWriteRequests(env.API)
+				require.Len(t, writes, 1)
+				round := decodeAnswerRound(t, writes[0].Body)
+				assert.Equal(t, "answer", round.EventType)
+				assert.ElementsMatch(t, tc.want.resolved, round.OpenQuestionsDelta.Resolved)
+				if tc.want.text == "" {
+					assert.Empty(t, round.OpenQuestionsDelta.Opened)
+				} else {
+					require.Len(t, round.OpenQuestionsDelta.Opened, 1)
+					assert.Equal(t, tc.want.text, round.OpenQuestionsDelta.Opened[0].Text)
+					assert.False(t, round.OpenQuestionsDelta.Opened[0].Blocking)
+				}
+				assertEntityDeltasAlwaysEmpty(t, "answer body", writes[0].Body)
+				assertNoForbiddenKeys(t, "answer body", writes[0].Body)
+			})
+		}
+	}
+}
+
+// TestDesignAnswerReview_RetainedSelectionCanBeResubmittedAfterReview proves
+// the refusal retains a fresh reviewable form: the unaffected tick can be
+// resubmitted against the newly read state and posts once, while the
+// reopened replacement is never silently included.
+func TestDesignAnswerReview_RetainedSelectionCanBeResubmittedAfterReview(t *testing.T) {
+	for _, hx := range []bool{false, true} {
+		mode := "no-JS"
+		if hx {
+			mode = "htmx"
+		}
+		t.Run(mode, func(t *testing.T) {
+			env := newDesignWriteEnv(t)
+			acceptAnswerRounds(t, env)
+			env.Events.applyAnswer(env.SessionID, store.RevisionEvent{
+				ID: uuid.New(), SessionID: env.SessionID, SeqNo: 2, EventType: store.EventTypeAnswer,
+				OpenQuestionsDelta: store.OpenQuestionsDelta{Opened: []store.OpenQuestionOpened{{
+					QuestionID: testClosedQuestion, Text: testClosedQuestionText, Blocking: true,
+				}}},
+			})
+			const followUp = "Review, then send only the unaffected selection."
+
+			rec := env.postAnswer(url.Values{
+				"follow_up": {followUp},
+				"resolve":   {testClosedQuestion, testKeptQuestion},
+			}, hx)
+			body := rec.Body.String()
+			require.Equal(t, http.StatusOK, rec.Code, body)
+			assert.Empty(t, answerWriteRequests(env.API))
+			assert.False(t, resolveBoxChecked(t, body, testClosedQuestion))
+			assert.True(t, resolveBoxChecked(t, body, testKeptQuestion))
+			tokenMatch := regexp.MustCompile(`name="workspace_intent" value="([^"]+)"`).FindStringSubmatch(body)
+			require.Len(t, tokenMatch, 2, "the refusal renders a fresh review form")
+
+			resubmission := url.Values{
+				"workspace_intent": {tokenMatch[1]},
+				"follow_up":        {followUp},
+				"resolve":          {testKeptQuestion},
+			}
+			second := postWorkspaceForm(env.Mux, env.answerPath(), resubmission, hx, env.Cookie)
+			if hx {
+				require.Equal(t, http.StatusOK, second.Code, second.Body.String())
+				assert.Contains(t, second.Body.String(), answerSuccessToast)
+			} else {
+				require.Equal(t, http.StatusSeeOther, second.Code, second.Body.String())
+			}
+			writes := answerWriteRequests(env.API)
+			require.Len(t, writes, 1)
+			round := decodeAnswerRound(t, writes[0].Body)
+			assert.Equal(t, []string{testKeptQuestion}, round.OpenQuestionsDelta.Resolved)
+			require.Len(t, round.OpenQuestionsDelta.Opened, 1)
+			assert.Equal(t, followUp, round.OpenQuestionsDelta.Opened[0].Text)
+		})
+	}
 }
