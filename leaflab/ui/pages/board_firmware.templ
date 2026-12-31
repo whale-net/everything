@@ -103,6 +103,9 @@ templ firmwareReport(status *leaflabapipb.GetBoardFirmwareStatusResponse) {
 				} else {
 					Unknown
 				}
+				if status.GetDevBuild() {
+					@devBuildBadge(htmxui.BadgeSizeSM)
+				}
 			</dd>
 		</div>
 		<div>
@@ -129,6 +132,22 @@ templ firmwareReport(status *leaflabapipb.GetBoardFirmwareStatusResponse) {
 			</dd>
 		</div>
 	</dl>
+	if status.GetDevBuild() {
+		@devBuildNote(status.GetDevBuildCommit())
+	}
+}
+
+templ devBuildBadge(size htmxui.BadgeSize) {
+	@htmxui.Badge("Dev build", htmxui.BadgeWarning, size, true, nil)
+}
+
+templ devBuildNote(commit string) {
+	<p class="mt-2 text-sm text-base-content/70 break-all">
+		This build is not a published release.
+		if commit != "" {
+			Source commit <span class="font-mono">{ commit }</span>.
+		}
+	</p>
 }
 
 templ approveReleaseForm(boardID int64, tab BoardTab, release *leaflabapipb.FirmwareRelease, primary bool) {

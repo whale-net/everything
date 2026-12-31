@@ -124,14 +124,15 @@ type MessageHandler struct {
 	// events receives BoardEvents; nil publishes none.
 	events correctivePublisher
 
-	seenMu  sync.Mutex
-	reports map[int64]string // board_id -> last report
-	read    map[int64]bool   // sensor_id -> read since it was last reported anew
+	seenMu       sync.Mutex
+	reports      map[int64]string      // board_id -> last report
+	read         map[int64]bool        // sensor_id -> read since it was last reported anew
+	connectSends map[int64]connectSend // board_id -> send awaiting the connect's other message
 }
 
 func NewMessageHandler(logger *slog.Logger, repo SensorRepository, cache *SensorCache, publisher correctivePublisher) *MessageHandler {
 	return &MessageHandler{logger: logger, repo: repo, cache: cache, publisher: publisher, sharedUsername: "rabbit",
-		reports: map[int64]string{}, read: map[int64]bool{}}
+		reports: map[int64]string{}, read: map[int64]bool{}, connectSends: map[int64]connectSend{}}
 }
 
 // Handle processes one board message. A returned error names the board and is
@@ -197,6 +198,7 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 		return err
 	}
 	h.logger.Info("board registered", "device_id", deviceID, "board_id", boardID)
+	paired := h.takePairedSend(boardID, connectManifest)
 
 	priorNames, err := h.priorSensorNames(ctx, boardID)
 	if err != nil {
@@ -249,7 +251,7 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 			continue
 		}
 
-		if err := h.repo.UpsertSensorLabel(ctx, sensorID, sd.Name); err != nil {
+		if err := h.repo.UpsertSensorLabel(ctx, sensorID, res.Name); err != nil {
 			h.logger.Warn("failed to upsert sensor label", "name", sd.Name, "err", err)
 		}
 
@@ -281,10 +283,12 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 		// triggers this. Best-effort: a convergence failure is logged, not
 		// propagated as failed -- it must not fail manifest ingest.
 		if priorName, ok := priorNames[sensorID]; ok && priorName != sd.Name {
-			if err := h.converge(ctx, deviceID, boardID, sensorID); err != nil {
+			version, err := h.converge(ctx, deviceID, boardID, sensorID, sd, paired)
+			if err != nil {
 				h.logger.Error("corrective config convergence failed",
 					"device_id", deviceID, "sensor", sd.Name, "sensor_id", sensorID, "err", err)
 			}
+			h.noteConnectSend(boardID, connectManifest, version)
 		}
 
 		wirings = append(wirings, ReportedWiring{

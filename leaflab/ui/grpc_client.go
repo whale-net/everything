@@ -406,3 +406,12 @@ func (c *LeafLabClient) GetSensorWiringHistory(ctx context.Context, sensorID int
 	}
 	return resp, nil
 }
+
+// GetBoardSensorTimeline lists a board's sensors with their history periods.
+func (c *LeafLabClient) GetBoardSensorTimeline(ctx context.Context, boardID int64) (*leaflabapipb.GetBoardSensorTimelineResponse, error) {
+	resp, err := c.api.GetBoardSensorTimeline(ctx, &leaflabapipb.GetBoardSensorTimelineRequest{BoardId: boardID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get sensor timeline for board %d: %w", boardID, err)
+	}
+	return resp, nil
+}

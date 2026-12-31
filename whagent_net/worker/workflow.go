@@ -110,6 +110,10 @@
 // pre-change run never sets CodeExecution/ToolResultOffloadMode on activity
 // inputs and dispatches run_python through ActivityDispatchTool like any other
 // unknown tool name.
+// Response contract enforcement is gated behind
+// "session-workflow-response-contract" (resolveTurnResponseContract,
+// buffered CallModel contract inputs, progress/outcome commits and
+// correction cost-cap handling).
 // The next behavior-changing edit to this file must add its own change ID
 // the same way.
 //
@@ -137,6 +141,7 @@ import (
 
 	"github.com/whale-net/everything/whagent_net/events"
 	"github.com/whale-net/everything/whagent_net/llm"
+	whagentpb "github.com/whale-net/everything/whagent_net/protos"
 	"github.com/whale-net/everything/whagent_net/session"
 	"github.com/whale-net/everything/whagent_net/worker/tools"
 )
@@ -177,6 +182,9 @@ type SessionWorkflowInput struct {
 // ID and so is never re-sent in the signal itself).
 type SendTurnSignal struct {
 	Input string
+	// ResponseOverride is the optional one-turn response contract override;
+	// nil inherits the pinned settings.
+	ResponseOverride *whagentpb.TurnResponseOverride
 }
 
 // defaultActivityOptions applies to every activity SessionWorkflow
@@ -535,6 +543,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 	// max_turns of 1 ends as done, not capped). Runs opened before it deploys
 	// keep the in-loop turn cap and capped-on-first-turn behavior.
 	turnCapAfterFinal := workflow.GetVersion(ctx, "session-workflow-turn-cap-after-final", workflow.DefaultVersion, 1)
+	responseContractVersion := workflow.GetVersion(ctx, responseContractChangeID, workflow.DefaultVersion, 1)
 
 	var resolved ResolveAgentDefinitionResult
 	if err := workflow.ExecuteActivity(ctx, ActivityResolveAgentDefinition, sessionID).Get(ctx, &resolved); err != nil {
@@ -542,6 +551,15 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 			return CommitTurnResult{}, err
 		}
 		return failTurn(ctx, sessionID, turn, err)
+	}
+
+	var responseContract *ResponseContract
+	if responseContractVersion >= 1 {
+		resolvedContract, err := resolveTurnResponseContract(resolved.ResponseSettings, in.ResponseOverride)
+		if err != nil {
+			return failTurn(ctx, sessionID, turn, err)
+		}
+		responseContract = resolvedContract
 	}
 
 	if v >= 1 {
@@ -701,11 +719,22 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		callIn.ToolResultOffloadMode = resolved.ToolResultOffloadMode
 		callIn.CodeExecution = resolved.CodeExecution
 	}
+	if responseContractVersion >= 1 && responseContract != nil {
+		callIn.ResponseContract = responseContract
+		callIn.ResponseMaxCostUSD = resolved.MaxCostUSD
+	}
 	if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, callModelActivityOptions), ActivityCallModel, callIn).Get(ctx, &modelResult); err != nil {
 		if v == workflow.DefaultVersion {
 			return CommitTurnResult{}, err
 		}
 		return failTurn(ctx, sessionID, turn, err)
+	}
+	if responseContractVersion >= 1 && modelResult.Capped {
+		return cappedTurnWithUsage(ctx, sessionID, turn, modelResult.CapKind, &TerminalTurnUsage{
+			Model:                resolved.Model,
+			Usage:                modelResult.Response.Usage,
+			WebSearchMaxSearches: webSearchLimit(resolved),
+		})
 	}
 
 	// loopVersion gates "add the inner tool loop" (this file's package doc
@@ -783,7 +812,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 			baseCostReady bool
 		)
 
-		for len(modelResult.Response.ToolCalls) > 0 {
+		for modelResult.ResponseOutcome == nil && len(modelResult.Response.ToolCalls) > 0 {
 			if modelCalls >= maxIter {
 				return cappedTurn(ctx, sessionID, turn, session.CapKindToolIterations)
 			}
@@ -883,8 +912,26 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 				loopCallIn.ToolResultOffloadMode = resolved.ToolResultOffloadMode
 				loopCallIn.CodeExecution = resolved.CodeExecution
 			}
+			if responseContractVersion >= 1 && responseContract != nil {
+				loopCallIn.ResponseContract = responseContract
+				loopCallIn.ResponseMaxCostUSD = resolved.MaxCostUSD
+				loopCallIn.ResponsePriorCostUSD = prior.CostUSD
+			}
 			if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, callModelActivityOptions), ActivityCallModel, loopCallIn).Get(ctx, &modelResult); err != nil {
 				return failTurn(ctx, sessionID, turn, err)
+			}
+			if responseContractVersion >= 1 && modelResult.Capped {
+				return cappedTurnWithUsage(ctx, sessionID, turn, modelResult.CapKind, &TerminalTurnUsage{
+					Model:                         resolved.Model,
+					Usage:                         modelResult.Response.Usage,
+					WebSearchMaxSearches:          webSearchLimit(resolved),
+					PriorPromptTokens:             prior.PromptTokens,
+					PriorCompletionTokens:         prior.CompletionTokens,
+					PriorCostUSD:                  prior.CostUSD,
+					PriorCostEstimated:            prior.CostEstimated,
+					PriorWebSearchRequests:        prior.WebSearchRequests,
+					PriorWebSearchCountIncomplete: prior.WebSearchCountIncomplete,
+				})
 			}
 		}
 	} else if toolVersion >= 1 {
@@ -918,6 +965,9 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		commitIn.ContextHeadID = finalContextHeadID
 	} else {
 		commitIn.EventIDs = finalEvents
+	}
+	if responseContractVersion >= 1 && modelResult.ResponseOutcome != nil {
+		commitIn.ResponseOutcome = modelResult.ResponseOutcome
 	}
 	if err := workflow.ExecuteActivity(ctx, ActivityCommitTurn, commitIn).Get(ctx, &commitResult); err != nil {
 		if v == workflow.DefaultVersion {
@@ -1038,6 +1088,13 @@ func evaluateFinalCaps(ctx workflow.Context, sessionID uuid.UUID, turn int, res 
 // status write, per the issue body ("Tripping either cap writes its own
 // transcript event before the session goes terminal").
 func cappedTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, capKind session.CapKind) (CommitTurnResult, error) {
+	return cappedTurnWithUsage(ctx, sessionID, turn, capKind, nil)
+}
+
+// cappedTurnWithUsage is cappedTurn plus optional turn usage to record
+// atomically with the capped event (response-contract correction loops that
+// have already spent provider attempts before tripping the cost cap).
+func cappedTurnWithUsage(ctx workflow.Context, sessionID uuid.UUID, turn int, capKind session.CapKind, usage *TerminalTurnUsage) (CommitTurnResult, error) {
 	payload, err := marshalCappedEvent(capKind)
 	if err != nil {
 		return CommitTurnResult{}, fmt.Errorf("marshal capped event payload: %w", err)
@@ -1047,6 +1104,7 @@ func cappedTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, capKind ses
 		Turn:      turn,
 		EventType: events.EventTypeCapped,
 		Payload:   payload,
+		Usage:     usage,
 	}).Get(ctx, nil); err != nil {
 		return CommitTurnResult{}, err
 	}

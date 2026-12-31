@@ -120,6 +120,7 @@ func classifyError(err error) (session.ErrorCategory, string) {
 		return session.ErrorCategoryRetryable, trimDetail("provider rate limit: " + msg)
 
 	case isServerErrorStatus(msg),
+		strings.Contains(lower, "transient transport failure"),
 		strings.Contains(lower, "connection reset"),
 		strings.Contains(lower, "connection refused"),
 		strings.Contains(lower, "no such host"),

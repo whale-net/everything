@@ -6,7 +6,6 @@ import (
 
 	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/libs/go/htmxsse/liveindicator"
-	"github.com/whale-net/everything/libs/go/htmxui"
 )
 
 // BoardEventsTopic is the live-update topic of one board; it matches the
@@ -66,7 +65,7 @@ templ boardSensorStatus(sensors []*leaflabapipb.SensorDetail, loc *time.Location
 			for _, s := range sensors {
 				<li class="flex flex-wrap items-center gap-2 border-b border-base-300 px-4 py-2 text-sm last:border-b-0">
 					<span class="font-medium break-words">{ s.GetSensorName() }</span>
-					@htmxui.Badge(boardStateLabel(s.GetReportingState()), boardStateVariant(s.GetReportingState()), htmxui.BadgeSizeSM, true, nil)
+					@sensorStatusBadges(s)
 					if s.I2CAddress != nil {
 						<span class="font-mono">{ formatI2CAddress(s.GetI2CAddress()) }</span>
 						<span class="text-base-content/70">{ formatMuxPath(s.GetMuxPath()) }</span>

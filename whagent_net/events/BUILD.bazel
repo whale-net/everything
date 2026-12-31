@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "events.go",
         "publisher.go",
+        "response.go",
     ],
     importpath = "github.com/whale-net/everything/whagent_net/events",
     visibility = ["//visibility:public"],

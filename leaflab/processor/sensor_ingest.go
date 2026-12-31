@@ -14,7 +14,10 @@ import (
 // SensorUpsert is the outcome for one reported sensor.
 type SensorUpsert struct {
 	SensorID int64
-	Err      error
+	// Name is the name the sensor is stored under, which is not the reported one
+	// while a rename waits on the board.
+	Name string
+	Err  error
 }
 
 // positionKey identifies a hardware position; "" when hw carries no address.
@@ -28,7 +31,8 @@ func positionKey(hw *HardwareAddress) string {
 // UpsertSensors writes the sensors of one board report and returns one result
 // per entry, in order. resolveSensors decides which stored sensor each one is;
 // that sensor takes the reported name and wiring, keeping its sensor_id and so
-// its history. A sensor displaced from a name or position gives it up in the
+// its history. A report of the name a waiting rename replaces leaves the new
+// name in place. A sensor displaced from a name or position gives it up in the
 // same transaction and keeps both for its own history. One entry failing does not
 // stop the others.
 //
@@ -52,21 +56,33 @@ func (r *Repository) UpsertSensors(ctx context.Context, boardID int64, reported 
 		return nil, err
 	}
 	ids := resolveSensors(reported, stored)
-	retired := map[int64]bool{}
+	byID := map[int64]storedSensor{}
 	for _, s := range stored {
-		retired[s.ID] = s.Retired
+		byID[s.ID] = s
+	}
+	// Names the report gives a sensor, not counting ones a rename is replacing.
+	claimedNames := map[string]bool{}
+	for i, d := range reported {
+		if s := byID[ids[i]]; !s.awaitsRenameFrom(d.Name) {
+			claimedNames[d.Name] = true
+		}
 	}
 
 	out := make([]SensorUpsert, len(reported))
 	// Non-nil when empty, so that a report of nothing marks every sensor.
 	present := make([]int64, 0, len(reported))
 	for i, d := range reported {
+		s := byID[ids[i]]
+		// A new name the board reports on another sensor is that sensor's.
+		if s.awaitsRenameFrom(d.Name) && !claimedNames[s.Name] {
+			d.Name = s.Name
+		}
 		// A nested Begin is a savepoint.
 		sp, err := tx.Begin(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("savepoint for sensor %q: %w", d.Name, err)
 		}
-		id, err := writeSensor(ctx, sp, boardID, ids[i], retired[ids[i]], d)
+		id, err := writeSensor(ctx, sp, boardID, ids[i], s.Retired, d)
 		if err != nil {
 			out[i].Err = fmt.Errorf("upsert sensor %q on board %d: %w", d.Name, boardID, err)
 			if err := sp.Rollback(ctx); err != nil {
@@ -80,7 +96,7 @@ func (r *Repository) UpsertSensors(ctx context.Context, boardID int64, reported 
 		if err := sp.Commit(ctx); err != nil {
 			return nil, fmt.Errorf("release sensor %q: %w", d.Name, err)
 		}
-		out[i].SensorID = id
+		out[i].SensorID, out[i].Name = id, d.Name
 		present = append(present, id)
 	}
 

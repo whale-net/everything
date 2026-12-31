@@ -291,6 +291,11 @@ func (s *SessionServer) GetSession(ctx context.Context, req *pb.GetSessionReques
 	if err != nil {
 		return nil, err
 	}
+	// The pinned definition revision's response settings travel on the
+	// session read path; a nil definition or absent settings stays unset.
+	if settings := agentResponseSettingsToProto(def.ResponseSettings); settings != nil {
+		resp.Session.ResponseSettings = settings
+	}
 	resp.EffectiveMaxTurns = int32(session.EffectiveMaxTurns(sess.MaxTurnsOverride, def))
 	resp.EffectiveMaxCostUsd = session.EffectiveMaxCostUSD(sess.MaxCostUSDOverride, def)
 	resp.EffectiveIdleTimeout = session.FormatIdleTimeout(session.IdleTimeoutSeconds(
@@ -594,13 +599,16 @@ func sessionToProto(sess *session.Session) *pb.Session {
 // event, never the session's own failure event) falls out of `type` never
 // being rewritten here, not out of any special-casing in this mapping.
 func transcriptEventToProto(ev events.Event) *pb.TranscriptEvent {
+	progress, outcome := responseEventFields(ev)
 	return &pb.TranscriptEvent{
-		EventId:     ev.EventID.String(),
-		Seq:         ev.Seq,
-		Turn:        int32(ev.Turn),
-		Type:        ev.Type,
-		Payload:     []byte(ev.Payload),
-		CommittedAt: timestamppb.New(ev.CommittedAt),
+		EventId:          ev.EventID.String(),
+		Seq:              ev.Seq,
+		Turn:             int32(ev.Turn),
+		Type:             ev.Type,
+		Payload:          []byte(ev.Payload),
+		CommittedAt:      timestamppb.New(ev.CommittedAt),
+		ResponseProgress: progress,
+		ResponseOutcome:  outcome,
 	}
 }
 

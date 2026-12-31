@@ -187,6 +187,10 @@ service LeafLabAPI {
   // A sensor's wiring periods (I2C address and mux position), newest first.
   rpc GetSensorWiringHistory(GetSensorWiringHistoryRequest) returns (GetSensorWiringHistoryResponse);
 
+  // Each of a board's sensors with its periods of unchanged name, wiring and
+  // location.
+  rpc GetBoardSensorTimeline(GetBoardSensorTimelineRequest) returns (GetBoardSensorTimelineResponse);
+
   // What became of an enrolment or re-pair code the caller issued.
   rpc GetEnrolmentCodeStatus(GetEnrolmentCodeStatusRequest) returns (GetEnrolmentCodeStatusResponse);
 }
@@ -687,6 +691,12 @@ message GetBoardFirmwareStatusResponse {
   // The pending release is not offered now: it is not promoted to this
   // environment. It resumes if promoted again.
   bool pending_release_on_hold = 12;
+  // The running build matches no published (non-withdrawn) release for the
+  // reported hardware target, promoted or not. A report with no build number
+  // or target matches none.
+  bool dev_build = 13;
+  // Source commit of a dev build, from the board's dev offers; empty when unknown.
+  string dev_build_commit = 14;
 }
 
 message RenameBoardRequest {
@@ -1157,6 +1167,46 @@ message GetSensorWiringHistoryRequest {
 
 message GetSensorWiringHistoryResponse {
   repeated WiringPeriod periods = 1;
+}
+
+// SensorTimelinePeriod is a stretch over which a sensor's name, wiring and
+// location did not change. Time it was retired or missing from the board's
+// reports falls between periods.
+message SensorTimelinePeriod {
+  string sensor_name = 1;
+  // Unset when the address was not recorded.
+  optional uint32 i2c_address = 2;
+  repeated firmware.MuxHop mux_path = 3;
+  // Empty when the sensor was in no region.
+  string region_name = 4;
+  google.protobuf.Timestamp start = 5;
+  // Unset when the period is still running.
+  google.protobuf.Timestamp end = 6;
+}
+
+message SensorTimelineRow {
+  int64 sensor_id = 1;
+  string sensor_name = 2;
+  string sensor_type_name = 3;
+  string unit = 4;
+  // Empty when the sensor is in no region.
+  string region_name = 5;
+  SensorState state = 6;
+  // Unset if never read.
+  google.protobuf.Timestamp last_heard = 7;
+  // Oldest first. A sensor that is not active ends at last_heard, so one never
+  // read has none.
+  repeated SensorTimelinePeriod periods = 8;
+}
+
+message GetBoardSensorTimelineRequest {
+  int64 board_id = 1;
+}
+
+message GetBoardSensorTimelineResponse {
+  string device_id = 1;
+  string board_name = 2;
+  repeated SensorTimelineRow sensors = 3;
 }
 
 enum EnrolmentCodeState {

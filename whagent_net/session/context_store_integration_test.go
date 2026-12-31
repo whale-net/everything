@@ -295,10 +295,11 @@ func TestContextStore_ArchiveSessionRecords_SeparateColdObject(t *testing.T) {
 }
 
 // TestMigration029_ContextRecords_UpDownUp verifies migration 029 applies,
-// rolls back cleanly, and re-applies -- anchoring the hop with absolute
-// Migrate(latest-1)/Migrate(latest) so a later migration never breaks it.
+// rolls back cleanly, and re-applies -- anchored at version 29 so a later
+// migration never breaks it.
 func TestMigration029_ContextRecords_UpDownUp(t *testing.T) {
 	ctx := context.Background()
+	const contextRecordsMigration = 29
 	db := dbtest.NewPostgres(ctx, t, dbtest.Options{})
 
 	sqlDB, err := sql.Open("pgx", db.ConnString)
@@ -308,9 +309,9 @@ func TestMigration029_ContextRecords_UpDownUp(t *testing.T) {
 	runner := migrate.NewRunner(sqlDB, schema.Migrations, schema.Dir)
 	latest, err := runner.LatestVersion()
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, latest, uint(29))
+	require.GreaterOrEqual(t, latest, uint(contextRecordsMigration))
 
-	require.NoError(t, runner.Up())
+	require.NoError(t, runner.Migrate(contextRecordsMigration))
 
 	tableExists := func(table string) bool {
 		var exists bool
@@ -332,13 +333,13 @@ func TestMigration029_ContextRecords_UpDownUp(t *testing.T) {
 	assert.True(t, indexExists("session_artifacts", "idx_session_artifacts_session_event"))
 
 	// Roll back exactly one migration: 029's tables and index are gone.
-	require.NoError(t, runner.Migrate(latest-1))
+	require.NoError(t, runner.Migrate(contextRecordsMigration-1))
 	assert.False(t, tableExists("context_record"))
 	assert.False(t, tableExists("context_archive"))
 	assert.False(t, indexExists("session_artifacts", "idx_session_artifacts_session_event"))
 
 	// Re-apply: exists again.
-	require.NoError(t, runner.Migrate(latest))
+	require.NoError(t, runner.Migrate(contextRecordsMigration))
 	assert.True(t, tableExists("context_record"))
 	assert.True(t, tableExists("context_archive"))
 	assert.True(t, indexExists("session_artifacts", "idx_session_artifacts_session_event"))

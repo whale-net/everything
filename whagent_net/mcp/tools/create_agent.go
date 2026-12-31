@@ -33,6 +33,9 @@ func (t *createAgentTool) call(ctx context.Context, _ *mcp.CallToolRequest, in A
 	if err != nil {
 		return nil, CreateAgentOutput{}, err
 	}
+	if _, err := in.ResponseSettings.validatedProto(); err != nil {
+		return nil, CreateAgentOutput{}, err
+	}
 	resp, err := t.client.CreateAgent(ctx, in.createRequest())
 	if err != nil {
 		return nil, CreateAgentOutput{}, toolError("CreateAgent", err)

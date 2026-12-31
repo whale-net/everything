@@ -1,0 +1,30 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "responsecontract",
+    srcs = [
+        "candidate.go",
+        "resolve.go",
+        "schema.go",
+    ],
+    importpath = "github.com/whale-net/everything/whagent_net/responsecontract",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//whagent_net/protos:whagentpb",
+    ],
+)
+
+go_test(
+    name = "responsecontract_test",
+    srcs = [
+        "candidate_test.go",
+        "resolve_test.go",
+        "schema_test.go",
+    ],
+    embed = [":responsecontract"],
+    deps = [
+        "//whagent_net/protos:whagentpb",
+        "@org_golang_google_protobuf//encoding/protojson",
+        "@org_golang_google_protobuf//proto",
+    ],
+)

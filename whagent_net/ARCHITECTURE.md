@@ -436,6 +436,40 @@ are never replayed to the model or charged to the context budget. The
 provider-reported search count is `llm.UsageReport.WebSearchRequests` (nil
 when not reported).
 
+**Response contracts.** An agent definition revision may pin an optional
+response schema and attempt limit (`agent_definition.response_settings`);
+sessions keep the settings of their pinned revision. Each `SendTurnRequest`
+may carry a one-turn `response_override` (inherit, replace, or disable, plus
+an optional 1–10 attempt limit); omission inherits the pinned settings and no
+override persists into later turns. Invalid overrides are rejected by `api`
+before signalling, and the workflow resolves the effective contract with
+`responsecontract.Resolve` before any model call.
+
+With an effective schema, `CallModel` adds the contract to the model context
+before its first answer and requests `llm.ResponseModeBuffered` so no candidate
+content can stream. The first-pass tool loop is unchanged and its responses
+are tool progress, not candidates; only a response with no tool calls counts
+as an answer candidate. Validation is local and provider-independent
+(`responsecontract.ValidateCandidate`): it accepts exactly one strict JSON
+value, rejects prose/fences/duplicate keys/non-JSON numbers, and returns only
+a safe path and reason. Rejected candidates and offending values stay inside
+the activity invocation — never in Temporal history, transcript events,
+errors, logs or traces. After an invalid candidate with attempts remaining,
+the activity records a safe `response_progress:<attempt>` event and asks the
+provider for a correction using only the failing path and reason, with all
+tools (including built-ins such as web search) disabled. Every attempt is
+charged against the original turn's cost cap and activity deadline;
+provider, cancellation and budget outcomes keep their existing failure
+categories rather than becoming schema retries.
+
+The terminal outcome is committed once through the response event contract:
+an accepted answer is one `assistant_message` carrying the validated JSON
+with embedded `response_outcome` metadata; exhaustion writes one
+`response_outcome` failure event with code `response_validation_exhausted`,
+attempt counts, limit and safe path/reason, and no assistant answer. Usage
+from every attempt is folded into the turn's single `turn_usage` row. An
+override with no effective schema preserves ordinary text streaming behavior.
+
 ## Workflow versioning (NFR1)
 
 `SessionWorkflow` is long-lived and signal-per-turn (unlike every other
@@ -484,7 +518,9 @@ the built-in `run_python` tool and passing `code_execution` /
 `session-workflow-context-chain` (M12) gates compact context references
 (`ContextHeadID`/`DefinitionID`) in activity inputs/results instead of full
 event-ID lists and `session-workflow-run-python-context-refs` gates
-`input_context_ids` expansion in `run_python`. Every later task that changes
+`input_context_ids` expansion in `run_python`. `session-workflow-response-contract`
+gates response contract resolution, buffered enforced calls, progress/outcome
+commits and correction cap handling. Every later task that changes
 `SessionWorkflow`/`processTurn`'s control flow inherits this convention
 rather than reinventing it.
 

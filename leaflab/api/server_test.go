@@ -141,6 +141,7 @@ type fakeRepository struct {
 	enrolmentCodes  map[int64]EnrolmentCodeRow
 	queuedOffers    []queuedOffer
 	firmwareReports map[int64]FirmwareStatusRow
+	devOfferCommits map[[2]int64]string // by board id and build
 
 	firmwareReleases map[int64]FirmwareReleaseRow
 	approvals        []FirmwareApprovalRow
@@ -429,6 +430,10 @@ func (f *fakeRepository) GetLatestFirmwareReport(_ context.Context, boardID int6
 	return r, ok, nil
 }
 
+func (f *fakeRepository) GetDevOfferCommit(_ context.Context, boardID, build int64) (string, error) {
+	return f.devOfferCommits[[2]int64{boardID, build}], nil
+}
+
 func (f *fakeRepository) GetFirmwareRelease(_ context.Context, releaseID int64) (FirmwareReleaseRow, bool, error) {
 	r, ok := f.firmwareReleases[releaseID]
 	return r, ok, nil
@@ -514,6 +519,10 @@ func (f *fakeRepository) ListBoardFirmwareHistory(_ context.Context, boardID int
 type queuedOffer struct {
 	boardID, by int64
 	in          DevOfferInput
+}
+
+func (f *fakeRepository) ListBoardSensorHistory(context.Context, int64) (map[int64]SensorHistory, error) {
+	return nil, nil
 }
 
 func (f *fakeRepository) ListSensorDetailsForBoard(_ context.Context, boardID int64) ([]SensorDetailRow, error) {

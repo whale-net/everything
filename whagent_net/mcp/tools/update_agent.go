@@ -33,6 +33,9 @@ func (t *updateAgentTool) call(ctx context.Context, _ *mcp.CallToolRequest, in A
 	if err != nil {
 		return nil, UpdateAgentOutput{}, err
 	}
+	if _, err := in.ResponseSettings.validatedProto(); err != nil {
+		return nil, UpdateAgentOutput{}, err
+	}
 	resp, err := t.client.UpdateAgent(ctx, in.updateRequest())
 	if err != nil {
 		return nil, UpdateAgentOutput{}, toolError("UpdateAgent", err)
