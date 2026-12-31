@@ -229,7 +229,8 @@ func TestDatabaseOutageLongerThanAttemptBoundLosesNoMessage(t *testing.T) {
 				past++
 			}
 		}
-		return past == published
+		// The pre-outage manifest may still be in flight and fail too.
+		return past >= published
 	})
 	proxy.setDown(false)
 
