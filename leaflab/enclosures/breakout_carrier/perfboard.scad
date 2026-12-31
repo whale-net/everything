@@ -1,27 +1,27 @@
 // Parametric perfboard generator for the LeafLab strip boards (2 x 8 cm class).
 //
-// The boards have a grid of unconnected plated through holes: six rows across
-// the width, with a row of larger surface pads (no drill) along each long
-// edge. Set the dimensions below to match the batch in hand and render this
-// file directly for an STL.
+// The boards are always six through-hole rows wide, with a column of larger
+// surface pads (no drill) at each short end. The holes are unconnected plated
+// through holes. Set the dimensions below to match the batch in hand and
+// render this file directly for an STL.
 //
 // Placement: board lies on the XY plane, component/pad face up (+Z), origin
 // at the board centre.
 
 /* [Board] */
-board_w = 20;          // Y, across the rows
+board_w = 20;          // Y, across the six hole rows
 board_l = 80;          // X, along the columns
 board_t = 1.6;
 corner_r = 1.0;
 
 /* [Hole grid] */
 pitch = 2.54;
-hole_rows = 6;         // through-hole rows across the width
-hole_cols = 28;        // through-hole columns
+hole_rows = 6;         // always six rows across the width
+hole_cols = 26;        // through-hole columns between the pad ends
 hole_d = 1.0;
 
 /* [Surface pads] */
-pad_rows = 2;          // one larger-pad row along each long edge, no drill
+pad_cols = 2;          // one pad column at each short end, no drill
 pad_d = 2.2;
 pad_t = 0.1;           // copper thickness drawn on the pad face
 
@@ -30,6 +30,12 @@ $fn = 32;
 
 eps = 0.05;
 
+total_cols = hole_cols + pad_cols;
+col_xs = [for (c = [0 : total_cols - 1]) (c - (total_cols - 1)/2) * pitch];
+pad_xs = [for (c = [0 : total_cols - 1]) if (c < pad_cols/2 || c > total_cols - 1 - pad_cols/2) col_xs[c]];
+hole_xs = [for (c = [0 : total_cols - 1]) if (c >= pad_cols/2 && c <= total_cols - 1 - pad_cols/2) col_xs[c]];
+hole_ys = [for (r = [0 : hole_rows - 1]) (r - (hole_rows - 1)/2) * pitch];
+
 module board_2d() {
     hull()
         for (x = [-board_l/2 + corner_r, board_l/2 - corner_r],
@@ -37,27 +43,19 @@ module board_2d() {
             translate([x, y]) circle(r = corner_r);
 }
 
-rows_total = hole_rows + pad_rows;
-// All rows centred across the width; the pad rows are the outer edges.
-pad_ys = [for (i = [0 : pad_rows - 1])
-              ((i == 0 ? 0 : rows_total - 1) - (rows_total - 1)/2) * pitch];
-hole_ys = [for (i = [pad_rows/2 : rows_total - 1 - pad_rows/2])
-               (i - (rows_total - 1)/2) * pitch];
-col_xs = [for (i = [0 : hole_cols - 1]) (i - (hole_cols - 1)/2) * pitch];
-
 module perfboard() {
     union() {
-        // Substrate with the drilled rows.
+        // Substrate with the drilled grid.
         color("seagreen")
             difference() {
                 linear_extrude(height = board_t) board_2d();
-                for (y = hole_ys, x = col_xs)
+                for (x = hole_xs, y = hole_ys)
                     translate([x, y, -eps])
                         cylinder(d = hole_d, h = board_t + 2*eps);
             }
-        // Large surface pads along both long edges, not drilled.
+        // Larger surface pads along both short ends, not drilled.
         color("gold")
-            for (y = pad_ys, x = col_xs)
+            for (x = pad_xs, y = hole_ys)
                 translate([x, y, board_t])
                     cylinder(d = pad_d, h = pad_t);
     }
