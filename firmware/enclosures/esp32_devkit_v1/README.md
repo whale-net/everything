@@ -12,7 +12,7 @@ A screwless, two-piece FDM enclosure for the **30-pin DOIT ESP32 DevKit V1 footp
 
 | Feature | Default model |
 | --- | --- |
-| Bare PCB (length × width × thickness) | 51.5 × 28.5 × 1.6 mm, with 0.6 mm clearance per edge |
+| Bare PCB (length × width × thickness) | 51.5 × 28.5 × 1.6 mm, with 1.0 mm clearance per edge (the rim ring needs it) |
 | Soldered header tails below PCB | 4.8 mm tails; 5.2 mm of space to the floor |
 | Component-side height | 17.2 mm to the roof; measure any connected jumpers, including the wire bend |
 | Front USB passage | 13 × 6.5 mm, centered left-to-right and 1.65 mm above the PCB top |

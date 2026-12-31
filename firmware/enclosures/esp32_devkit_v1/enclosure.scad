@@ -7,9 +7,9 @@ header_tail_length = 4.8; // Solder tails below the PCB.
 headroom = 17.2; // From PCB top to lid underside.
 
 /* [Tolerance] Tune these for your printer instead of scaling the STL. */
-pcb_clearance = 0.6; // Cavity slack per board edge.
+pcb_clearance = 1.0; // Cavity slack per board edge, also clears the rim ring.
 pin_clearance = 0.4; // Extra space under the header tails.
-tongue_gap = 0.25; // Lid inner wall to base tongue.
+tongue_gap = 0.2; // Lid inner wall to base tongue.
 pocket_clearance = 0.25; // Pocket slack around the barb.
 latch_clearance = 0.3; // Free play beside the cantilever tabs.
 
@@ -40,7 +40,7 @@ lid_inside = pcb_top + headroom;
 top_z = lid_inside + roof;
 
 // Internal perimeter tongue and concealed snap latches.
-tongue_t = 1.0;
+tongue_t = 0.6; // Thin enough that the rim ring opening clears the PCB.
 tongue_h = 6.3; // Above the seam.
 ledge_h = 1.2; // Connects the tongue to the base wall below the seam.
 tongue_ox = inner_x - tongue_gap;
