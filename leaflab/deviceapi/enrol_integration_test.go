@@ -133,6 +133,36 @@ func TestEnrol_Integration(t *testing.T) {
 		assert.Equal(t, 1, n)
 	})
 
+	t.Run("stored credential plus fresh code re-enrols with that same key", func(t *testing.T) {
+		st := NewPostgresStore(pool)
+		bid := seedBoard(t, pool, "dev-stored-key", alice)
+		_, _ = post(t, h, "dev-stored-key", issue(enrolment.KindEnrol, alice, nil), "stored-key")
+		before, _ := credHashes(t, pool, bid)
+		assert.Equal(t, hashCredential("stored-key"), before)
+
+		s, body := post(t, h, "dev-stored-key", issue(enrolment.KindEnrol, alice, nil), "stored-key")
+		require.Equal(t, 200, s, body)
+		cur, _ := credHashes(t, pool, bid)
+		assert.Equal(t, hashCredential("stored-key"), cur)
+		u, n := owner(t, pool, bid)
+		assert.Equal(t, alice, u)
+		assert.Equal(t, 1, n)
+		require.NoError(t, st.Authenticate(ctx, "dev-stored-key", "stored-key"))
+	})
+
+	t.Run("stored credential and code claims an unowned board with that key", func(t *testing.T) {
+		st := NewPostgresStore(pool)
+		bid := seedBoard(t, pool, "dev-unowned-key", 0)
+		s, body := post(t, h, "dev-unowned-key", issue(enrolment.KindEnrol, bob, nil), "stored-key-2")
+		require.Equal(t, 200, s, body)
+		u, n := owner(t, pool, bid)
+		assert.Equal(t, bob, u)
+		assert.Equal(t, 1, n)
+		cur, _ := credHashes(t, pool, bid)
+		assert.Equal(t, hashCredential("stored-key-2"), cur)
+		require.NoError(t, st.Authenticate(ctx, "dev-unowned-key", "stored-key-2"))
+	})
+
 	t.Run("another owner's board refuses ordinary code and changes nothing", func(t *testing.T) {
 		bid := seedBoard(t, pool, "dev-alices", alice)
 		_, _ = post(t, h, "dev-alices", issue(enrolment.KindEnrol, alice, nil), "alice-cred")

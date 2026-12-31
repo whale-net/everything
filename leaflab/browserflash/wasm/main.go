@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"syscall/js"
+	"time"
 
 	"github.com/whale-net/everything/leaflab/browserflash"
 )
@@ -136,7 +137,33 @@ type httpEnrolmentCodeIssuer struct{}
 // IssueEnrolmentCode requests a fresh one-time code over POST to LeafLab's
 // own origin; the code is never logged or put in a URL.
 func (httpEnrolmentCodeIssuer) IssueEnrolmentCode(context.Context) (browserflash.EnrolmentCode, error) {
-	return browserflash.EnrolmentCode{}, fmt.Errorf("browserflash: enrolment code request is not implemented yet")
+	init := js.Global().Get("Object").New()
+	init.Set("method", "POST")
+	resp, err := await(js.Global().Call("fetch", "/flash/enrolment-code", init))
+	if err != nil {
+		return browserflash.EnrolmentCode{}, err
+	}
+	if !resp.Get("ok").Bool() {
+		return browserflash.EnrolmentCode{}, fmt.Errorf("POST /flash/enrolment-code failed with HTTP %d", resp.Get("status").Int())
+	}
+	buf, err := await(resp.Call("arrayBuffer"))
+	if err != nil {
+		return browserflash.EnrolmentCode{}, err
+	}
+	var body browserFlashEnrolmentCodeResponse
+	if err := json.Unmarshal(valueBytes(js.Global().Get("Uint8Array").New(buf)), &body); err != nil {
+		return browserflash.EnrolmentCode{}, fmt.Errorf("decode enrolment code response: %w", err)
+	}
+	if strings.TrimSpace(body.Code) == "" {
+		return browserflash.EnrolmentCode{}, fmt.Errorf("browserflash: enrolment code response had no code")
+	}
+	issued := browserflash.EnrolmentCode{Code: body.Code}
+	if body.ExpiresAt != "" {
+		if expires, err := time.Parse(time.RFC3339, body.ExpiresAt); err == nil {
+			issued.ExpiresAt = expires
+		}
+	}
+	return issued, nil
 }
 
 type httpPartFetcher struct{}

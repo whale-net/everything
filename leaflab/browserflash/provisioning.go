@@ -92,5 +92,52 @@ func WithEnrolmentCode(changes Changes, code string) Changes {
 // optional fields keep the stored value and Clear removes it; Wi-Fi is
 // required when the board has no stored network or after re-enrolling.
 func ProvisioningChanges(board Board, mode Mode, input ProvisioningInput) (Changes, error) {
-	return nil, fmt.Errorf("browserflash: provisioning changes are not implemented yet")
+	switch mode {
+	case ModeRoutine, ModeNewBoard, ModeReenrol:
+	default:
+		return nil, fmt.Errorf("browserflash: unknown mode %q", mode)
+	}
+
+	changes := Changes{}
+	ssid := strings.TrimSpace(input.WiFiSSID)
+	password := input.WiFiPassword
+	if WiFiRequired(board, mode) {
+		if ssid == "" {
+			return nil, fmt.Errorf("browserflash: a Wi-Fi network name is required")
+		}
+		if strings.TrimSpace(password) == "" {
+			return nil, fmt.Errorf("browserflash: a Wi-Fi password is required")
+		}
+	}
+	if ssid != "" {
+		changes[KeyWiFiSSID] = &ssid
+	}
+	if password != "" {
+		changes[KeyWiFiPassword] = &password
+	}
+
+	overrides := []struct {
+		key     string
+		setting OptionalSetting
+	}{
+		{KeyAPIHost, input.Overrides.APIHost},
+		{KeyMQTTHost, input.Overrides.MQTTHost},
+		{KeyMQTTPort, input.Overrides.MQTTPort},
+		{KeyMQTTTLS, input.Overrides.MQTTTLS},
+		{KeyDevOTA, input.Overrides.DevOTA},
+	}
+	for _, override := range overrides {
+		value := strings.TrimSpace(override.setting.Value)
+		if override.setting.Clear {
+			if value != "" {
+				return nil, fmt.Errorf("browserflash: %s cannot be both set and cleared", override.key)
+			}
+			changes[override.key] = nil
+			continue
+		}
+		if value != "" {
+			changes[override.key] = &value
+		}
+	}
+	return changes, nil
 }

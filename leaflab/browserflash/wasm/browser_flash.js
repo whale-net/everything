@@ -308,6 +308,18 @@ function updateWriteButton() {
   }
 }
 
+function updateWiFiRequired() {
+  const mode = currentMode();
+  const hasStoredWifi = !!(guardState && guardState.has_stored_wifi);
+  const required = !hasStoredWifi || mode === "reenrol";
+  for (const id of ["browser-flash-wifi-ssid", "browser-flash-wifi-password"]) {
+    const field = byId(id);
+    if (field) {
+      field.required = required;
+    }
+  }
+}
+
 function updateModeUI() {
   const mode = currentMode();
   const routinePanel = byId("browser-flash-routine-confirmation");
@@ -318,6 +330,7 @@ function updateModeUI() {
   if (reenrolPanel) {
     reenrolPanel.hidden = mode !== "reenrol";
   }
+  updateWiFiRequired();
   updateWriteButton();
 }
 
