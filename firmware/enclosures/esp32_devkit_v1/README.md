@@ -12,8 +12,8 @@ A screwless, two-piece FDM enclosure for the **30-pin DOIT ESP32 DevKit V1 footp
 
 | Feature | Default model |
 | --- | --- |
-| Bare PCB (length × width × thickness) | 51.5 × 28.5 × 1.6 mm, with 0.4 mm clearance per edge |
-| Soldered header tails below PCB | 4.8 mm to the floor; allow at least 0.4 mm clearance |
+| Bare PCB (length × width × thickness) | 51.5 × 28.5 × 1.6 mm, with 0.6 mm clearance per edge |
+| Soldered header tails below PCB | 4.8 mm tails; 5.2 mm of space to the floor |
 | Component-side height | 17.2 mm to the roof; measure any connected jumpers, including the wire bend |
 | Front USB passage | 13 × 6.5 mm, centered left-to-right and 1.65 mm above the PCB top |
 | Right wire passage | 12 × 6 mm, centered 6.7 mm above the PCB top |
@@ -22,7 +22,9 @@ A screwless, two-piece FDM enclosure for the **30-pin DOIT ESP32 DevKit V1 footp
 
 ## Latching
 
-The lid is held by an internal perimeter tongue that drops into the base, so the halves can't slide or rotate. Four concealed cantilever tabs on the base tongue snap into pockets in the lid wall; there are no external arms. To open, unplug USB and push a 2 mm pin through the four small release holes in the sides to flex each tab inward, then lift the lid.
+The lid is held by an internal perimeter tongue that drops into the base, so the halves can't slide or rotate. Four concealed cantilever tabs on the base tongue snap into pockets in the lid wall; there are no external arms. To open, unplug USB and push a 2 mm pin through the four small release holes in the sides to flex each tab inward, then lift the lid. Two shallow reliefs cut into the USB end of the base rim take a blade if the lid is still tight.
+
+All fit gaps live in the `/* [Tolerance] */` block at the top of `enclosure.scad`, so they show up in the OpenSCAD Customizer: `pcb_clearance` (per board edge), `pin_clearance` (under the header tails), `tongue_gap` (lid wall to tongue), `pocket_clearance` (barb pocket) and `latch_clearance` (beside the tabs). Tune those instead of scaling the STL.
 
 ## Print and assemble
 
