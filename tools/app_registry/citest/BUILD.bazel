@@ -11,6 +11,7 @@ go_test(
     name = "citest_test",
     srcs = [
         "contract_test.go",
+        "firmware_flash_set_workflow_test.go",
         "firmware_root_rotation_test.go",
         "firmware_signing_slot_test.go",
         "firmware_workflow_test.go",

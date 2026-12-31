@@ -228,6 +228,15 @@ genrule(
 
 # ── esptool flash utility ────────────────────────────────────────────────────
 
+exports_files(["flash_set.py"])
+
+py_binary(
+    name = "flash_set",
+    srcs = ["flash_set.py"],
+    main = "flash_set.py",
+    tags = ["manual"],
+)
+
 py_binary(
     name = "esptool_wrapper",
     srcs = ["esptool_wrapper.py"],
