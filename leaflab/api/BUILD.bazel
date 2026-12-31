@@ -307,6 +307,7 @@ go_test(
         "testdb_integration_test.go",
         "two_owner_board_writes_integration_test.go",
         "two_owner_current_reads_integration_test.go",
+        "two_owner_device_config_integration_test.go",
         "two_owner_fixture_integration_test.go",
         "two_owner_history_reads_integration_test.go",
         "two_owner_ownership_writes_integration_test.go",
