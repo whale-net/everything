@@ -297,8 +297,8 @@ as `authorizeBoardWrite`'s M2-FR5 no-exception rule. A region the caller does
 not own is answered `NotFound`, identical to an unknown id. `CreateRegion` needs no fence beyond
 authentication: the creating user becomes the region's owner at creation,
 and nesting a new region under another user's region creates a region you
-own — it edits no one else's (the parent-existence check is a read, and
-reads stay unscoped by ownership). Regions whose owner column is NULL
+own — it edits no one else's. The parent must be a region the caller can
+see; another user's region is `NotFound`, as an unknown id is. Regions whose owner column is NULL
 (pre-M3 rows) have no owner to match, so no caller passes.
 Re-parenting never changes ownership, and the cycle check (parent = self
 or a descendant → `codes.FailedPrecondition`) runs after authorization, via
@@ -316,6 +316,13 @@ retired before that window. The sensor-level reads (`GetSensorReadingHistory`,
 board or change the caller cannot see is `NotFound`, `GetDeviceConfig` answers
 `Found: false`, and history before the owner's window is clamped away
 (`visibility.go`'s `VisibleBoard`).
+
+The history window starts at the current owner's `valid_from`. Migration 040's
+`full_history` flag keeps everything for the one ownership already open at the
+upgrade on a board with no earlier ownership record; every ownership inserted
+later defaults to FALSE and sees only its own period. Locations with no owner at
+the upgrade go to the longest-standing admin, or stay hidden from everyone when
+there is no admin.
 
 `QueryReadings` (`query.go`) applies the same rules to every series, count and
 figure: boards, sensors, regions and sensor types the caller cannot see are

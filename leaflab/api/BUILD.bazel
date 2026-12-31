@@ -262,6 +262,7 @@ go_test(
     srcs = [
         "board_region_integration_test.go",
         "board_reads_owner_integration_test.go",
+        "owner_seed_integration_test.go",
         "owner_window_integration_test.go",
         "history_owner_refusal_integration_test.go",
         "browser_flash_integration_test.go",
@@ -437,6 +438,7 @@ go_test(
     timeout = "long",
     srcs = [
         "dashboard_perf_integration_test.go",
+        "owner_seed_integration_test.go",
         "query_helpers_integration_test.go",
         "query_nested_perf_integration_test.go",
         "query_perf_integration_test.go",

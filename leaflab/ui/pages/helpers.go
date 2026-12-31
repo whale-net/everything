@@ -205,8 +205,8 @@ func primaryReleaseID(page BoardPageData) int64 {
 // every region as one flat list in display order -- the source list the
 // regions screen's create parent-picker and re-parent pickers select from
 // (#2317). It is purely a transform of what GetRegionTree returned: no
-// filtering by ownership (tree reads are unscoped, M2 FR5 read precedent)
-// and no cycle filtering -- FR5's re-parent cycle rejection is the API's
+// filtering by ownership (GetRegionTree already returns only the regions the
+// caller can see) and no cycle filtering -- FR5's re-parent cycle rejection is the API's
 // enforcement point (NFR2), so pickers deliberately offer every region and
 // the rendered error carries the API's own message.
 func FlattenRegions(nodes []*leaflabapipb.RegionTreeNode) []*leaflabapipb.RegionTreeNode {

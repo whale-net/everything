@@ -216,7 +216,7 @@ func handleFindLocations(ctx context.Context, client LeafLabMCPClient, in FindLo
 		NameQuery:    strings.TrimSpace(in.NameQuery),
 	})
 	if err != nil {
-		return FindLocationsOutput{}, fmt.Errorf("find_locations: %w", err)
+		return FindLocationsOutput{}, apiError("find_locations", err)
 	}
 	items := make([]LocationItem, 0)
 	flattenRegions(resp.GetRegions(), &items)
@@ -248,7 +248,7 @@ func handleFindSensors(ctx context.Context, client LeafLabMCPClient, in FindSens
 		NameQuery:  in.NameQuery,
 	})
 	if err != nil {
-		return FindSensorsOutput{}, fmt.Errorf("find_sensors: %w", err)
+		return FindSensorsOutput{}, apiError("find_sensors", err)
 	}
 	items := make([]SensorItem, 0, len(resp.GetSensors()))
 	for _, s := range resp.GetSensors() {
@@ -302,7 +302,7 @@ func handleReadingSummary(ctx context.Context, client LeafLabMCPClient, in Readi
 
 	resp, err := client.QueryReadings(ctx, req)
 	if err != nil {
-		return ReadingSummaryOutput{}, fmt.Errorf("reading_summary: %w", err)
+		return ReadingSummaryOutput{}, apiError("reading_summary", err)
 	}
 
 	out := ReadingSummaryOutput{
@@ -405,7 +405,7 @@ func handleReadingSeries(ctx context.Context, client LeafLabMCPClient, in Readin
 
 	resp, err := client.QueryReadings(ctx, req)
 	if err != nil {
-		return ReadingSeriesOutput{}, fmt.Errorf("reading_series: %w", err)
+		return ReadingSeriesOutput{}, apiError("reading_series", err)
 	}
 
 	bucketWidth := "raw"
