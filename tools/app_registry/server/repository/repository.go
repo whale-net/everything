@@ -289,6 +289,16 @@ type ArtifactRepository interface {
 	// ListFirmwareProvenanceAfterBuild returns up to limit records of the app with
 	// build_number > cursor, ascending by numeric build_number.
 	ListFirmwareProvenanceAfterBuild(ctx context.Context, appID string, cursor int64, limit int) ([]FirmwareProvenance, error)
+	// InsertFirmwareFlashParts records a firmware artifact's complete flash set.
+	// ErrAlreadyExists if the artifact already has any part; ErrNotFound if its
+	// provenance is missing. There is no update path.
+	InsertFirmwareFlashParts(ctx context.Context, artifactID string, parts []FirmwareFlashPart) error
+	// ListFirmwareFlashParts returns a firmware artifact's flash-set parts ordered
+	// by offset; empty when the record carries no flash set.
+	ListFirmwareFlashParts(ctx context.Context, artifactID string) ([]FirmwareFlashPart, error)
+	// GetFirmwareFlashPart returns one named part of a firmware artifact's flash
+	// set, or ErrNotFound.
+	GetFirmwareFlashPart(ctx context.Context, artifactID, name string) (*FirmwareFlashPart, error)
 	// ListBinaryArtifactsByApp returns published binary artifacts of the app
 	// (domain, name) with their platforms, newest first.
 	ListBinaryArtifactsByApp(ctx context.Context, domain, name string) ([]BinaryArtifact, error)

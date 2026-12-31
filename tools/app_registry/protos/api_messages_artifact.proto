@@ -158,6 +158,25 @@ message RecordFirmwareArtifactRequest {
   // CI workflow run that signed and recorded the image; links the record to
   // its release run's build. Empty falls back to a per-build synthetic id.
   string workflow_run_id = 13;
+
+  // USB flash set: chip type and flash size the set was built for. Empty for
+  // a record without a flash set, which stays usable over the air only.
+  string chip = 14;
+  string flash_size = 15;
+  // The complete USB flash set for a release. Either empty or carrying every
+  // part named in FirmwareFlashPart's doc comment.
+  repeated FirmwareFlashPart flash_parts = 16;
+}
+
+// One part of a release's USB flash set: a byte range written at offset on
+// the board's flash. name is one of bootloader, partitions, otadata, app, and
+// sha256 is the part's own bare lowercase hex digest.
+message FirmwareFlashPart {
+  string name = 1;
+  int64 offset = 2;
+  int64 size = 3;
+  string sha256 = 4;
+  string storage_key = 5;
 }
 
 message RecordFirmwareArtifactResponse {
@@ -183,6 +202,9 @@ message FirmwareArtifact {
   string image_sha256 = 11;
   string storage_bucket = 12;
   string storage_key = 13;
+  string chip = 14;
+  string flash_size = 15;
+  repeated FirmwareFlashPart flash_parts = 16;
 }
 
 message GetFirmwareArtifactRequest {
@@ -611,6 +633,8 @@ message ResolvePromotedBinaryResponse {
 
 message DownloadFirmwareRequest {
   string artifact_id = 1;
+  // Optional flash-set part to download. Empty returns the signed image.
+  optional string part_name = 2;
 }
 
 message DownloadFirmwareResponse {

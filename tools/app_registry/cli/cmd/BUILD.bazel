@@ -45,6 +45,7 @@ go_test(
         "blob_test.go",
         "builds_test.go",
         "firmware_download_test.go",
+        "firmware_flash_set_test.go",
         "firmware_list_layout_test.go",
         "firmware_promote_test.go",
         "promote_test.go",

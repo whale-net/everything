@@ -52,6 +52,9 @@ type state struct {
 	BinaryPlatforms map[string][]repository.BinaryPlatform
 	Blobs           map[string]repository.Blob
 	Firmware        map[string]repository.FirmwareProvenance // by artifact id
+	// FirmwareFlashParts holds each firmware artifact's flash set, keyed by
+	// artifact id (migration 038).
+	FirmwareFlashParts map[string][]repository.FirmwareFlashPart
 	VersionBlobRefs map[string]map[string]string
 	StoragePrefixes map[string]string
 	// Idempotency is keyed by idempotency key, then by method -- mirroring
@@ -111,6 +114,7 @@ func newState() *state {
 		BinaryPlatforms:            map[string][]repository.BinaryPlatform{},
 		Blobs:                      map[string]repository.Blob{},
 		Firmware:                   map[string]repository.FirmwareProvenance{},
+		FirmwareFlashParts:         map[string][]repository.FirmwareFlashPart{},
 		VersionBlobRefs:            map[string]map[string]string{},
 		StoragePrefixes:            map[string]string{},
 		Apps:                       map[string]repository.App{},

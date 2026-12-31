@@ -68,6 +68,7 @@ go_test(
         "resolve_cas_test.go",
         "chart_hermeticity_test.go",
         "environment_test.go",
+        "firmware_flash_set_test.go",
         "firmware_test.go",
         "list_builds_test.go",
         "list_pagination_test.go",
