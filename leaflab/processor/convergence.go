@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	firmwarepb "github.com/whale-net/everything/firmware/proto"
 	configpb "github.com/whale-net/everything/firmware/proto/config"
 	"github.com/whale-net/everything/leaflab/configcompose"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -45,7 +46,7 @@ const maxCorrectivePushAttempts = 3
 //     unconverged prior attempt log WARNING instead (the system retried to
 //     keep going). Both counters live in Postgres (GetCorrectivePushState),
 //     never in-memory -- see #1772 §6 / NFR4 "Counter persistence".
-func (h *MessageHandler) converge(ctx context.Context, deviceID string, boardID, sensorID int64, paired uint64) (uint64, error) {
+func (h *MessageHandler) converge(ctx context.Context, deviceID string, boardID, sensorID int64, reported *firmwarepb.SensorDescriptor, paired uint64) (uint64, error) {
 	attempts, outstandingVersion, err := h.repo.GetCorrectivePushState(ctx, sensorID)
 	if err != nil {
 		return 0, fmt.Errorf("get corrective push state for sensor %d: %w", sensorID, err)
@@ -71,6 +72,11 @@ func (h *MessageHandler) converge(ctx context.Context, deviceID string, boardID,
 		return 0, err
 	}
 	cfgProto := &configpb.DeviceConfig{DeviceId: deviceID, Sensors: configcompose.Compose(input)}
+	// The stored name can trail the board, as after a wiped board is sent the
+	// wanted config again: a board reporting the wanted name needs nothing.
+	if wantsReportedName(cfgProto.Sensors, reported) {
+		return 0, nil
+	}
 
 	// The board publishes its manifest before its ack: a config already on its
 	// way with the same content needs no second version.
@@ -92,6 +98,21 @@ func (h *MessageHandler) converge(ctx context.Context, deviceID string, boardID,
 		return 0, err
 	}
 	return cfgProto.Version, nil
+}
+
+// wantsReportedName reports whether sensors names the reported wiring as the
+// board does.
+func wantsReportedName(sensors []*configpb.SensorConfig, reported *firmwarepb.SensorDescriptor) bool {
+	at := &configpb.SensorConfig{I2CAddress: reported.GetI2CAddress(), SensorType: reported.GetType()}
+	if reported.GetMuxAddress() > 0 {
+		at.MuxPath = []*configpb.MuxHop{{MuxAddress: reported.GetMuxAddress(), MuxChannel: reported.GetMuxChannel()}}
+	}
+	for _, s := range sensors {
+		if configcompose.HardwareKey(s) == configcompose.HardwareKey(at) {
+			return s.GetName() == reported.GetName()
+		}
+	}
+	return false
 }
 
 // composeInput loads what every automatic send composes from.

@@ -283,7 +283,7 @@ func (h *MessageHandler) handleManifest(ctx context.Context, deviceID string, bo
 		// triggers this. Best-effort: a convergence failure is logged, not
 		// propagated as failed -- it must not fail manifest ingest.
 		if priorName, ok := priorNames[sensorID]; ok && priorName != sd.Name {
-			version, err := h.converge(ctx, deviceID, boardID, sensorID, paired)
+			version, err := h.converge(ctx, deviceID, boardID, sensorID, sd, paired)
 			if err != nil {
 				h.logger.Error("corrective config convergence failed",
 					"device_id", deviceID, "sensor", sd.Name, "sensor_id", sensorID, "err", err)
