@@ -26,6 +26,7 @@ esp32_firmware(
         "sensorboard_dynamic_main.cc",
     ],
     deps = [
+        "//firmware/button:button_gesture",
         "//firmware/config:config_applier",
         "//firmware/config:config_store",
         "//firmware/credentials:broker_config",
@@ -36,6 +37,8 @@ esp32_firmware(
         "//firmware/device_id:efuse_device_id",
         "//firmware/i2c:arduino_i2c_bus",
         "//firmware/i2c:tca9548a_bus",
+        "//firmware/led:led_pattern",
+        "//firmware/mode:mode_controller",
         "//firmware/mqtt:firmware_publisher",
         "//firmware/mqtt:nvs_update_state",
         "//firmware/network:esp32_platform",

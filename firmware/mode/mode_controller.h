@@ -21,8 +21,9 @@ class ModeController {
 
     void Boot(uint32_t now_ms, bool has_wifi);
 
-    // Call every loop. Returns true when the board must restart.
-    bool Update(uint32_t now_ms, bool button_pressed);
+    // Call every loop with any new gesture. Returns true when the board must
+    // restart.
+    bool Update(uint32_t now_ms, ButtonGesture gesture);
 
     Mode mode() const { return mode_; }
 
@@ -30,8 +31,9 @@ class ModeController {
     LedPattern led_pattern(bool dev_ota) const;
 
  private:
+    void EnterProvisioning(uint32_t now_ms);
+
     IProvisioning& provisioning_;
-    ButtonGestureDetector button_;
     Mode mode_ = Mode::kNormal;
 };
 

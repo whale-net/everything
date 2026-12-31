@@ -8,22 +8,30 @@
 //   - MQTT "rotate_credential" command: replace the device credential.
 //   - MQTT "factory_reset" command: clear NVS config → restart (blank slate).
 //   - Every 3-4 minutes: the same check, in case the command was missed.
-//   - GPIO 0 (BOOT button, active-low): soft restart.
+//   - BOOT button: released within 5 s restarts; held 5 s enters provisioning.
+//   - No stored Wi-Fi network at boot: enters provisioning.
 //
 // No sensors are compiled in — all sensor instances are factory-created by
 // ConfigApplier from the DeviceConfig pushed over MQTT.
 
 #include <Arduino.h>
 #include <esp_system.h>
+#include <esp_timer.h>
+
+#include <atomic>
 
 #include "board_pins.h"
 #include "firmware/proto/config.pb.h"
+#include "firmware/button/button_gesture.h"
 #include "firmware/config/config_applier.h"
 #include "firmware/config/config_store.h"
 #include "firmware/credentials/broker_config.h"
 #include "firmware/i2c/i2c_bus.h"
+#include "firmware/led/led_pattern.h"
+#include "firmware/mode/mode_controller.h"
 #include "firmware/credentials/device_session.h"
 #include "firmware/mqtt/firmware_publisher.h"
+#include "firmware/mqtt/nvs_update_state.h"
 #include "firmware/network/esp32_platform.h"
 #include "firmware/network/network_manager.h"
 #include "firmware/network/tls_gate.h"
@@ -31,9 +39,6 @@
 #include "firmware/sensor/sensor.h"
 #include "pw_log/log.h"
 #include "pw_span/span.h"
-
-// GPIO 0 is the BOOT button on most ESP32 boards (active-low).
-static constexpr int kResetPin = 0;
 
 // Provided by elegoo_dynamic_config.cc
 firmware::II2CBus& GetBus();
@@ -43,6 +48,7 @@ firmware::FirmwarePublisher& GetPublisher();
 firmware::ConfigStore& GetConfigStore();
 firmware::ConfigApplier& GetConfigApplier();
 firmware::DeviceSession* GetDeviceSession();
+bool HasStoredWifi();
 firmware::BrokerEndpoint ResolveMqttBroker(
     const firmware::deviceapi::TokenResponse* token);
 
@@ -81,10 +87,62 @@ static void DoReset(firmware::FirmwarePublisher::PendingReset reset) {
 static firmware::ota::Esp32Ota g_ota(FIRMWARE_HARDWARE_TARGET,
                                     FIRMWARE_BUILD_NUMBER);
 
+namespace {
+
+// Placeholder until the hotspot portal exists: stays in provisioning until the
+// board is restarted. Sensor reporting carries on meanwhile.
+class StubProvisioning final : public firmware::IProvisioning {
+ public:
+    void Start(uint32_t /*now_ms*/) override {
+        PW_LOG_INFO("Provisioning mode: portal not available, press to restart");
+    }
+    bool Poll(uint32_t /*now_ms*/) override { return true; }
+    void Stop() override { PW_LOG_INFO("Leaving provisioning mode"); }
+};
+
+StubProvisioning g_provisioning;
+firmware::ModeController g_mode(g_provisioning);
+bool g_dev_ota = false;
+
+// Shared with the esp_timer task.
+std::atomic<firmware::ButtonGesture> g_gesture{firmware::ButtonGesture::kNone};
+std::atomic<firmware::LedPattern> g_led{firmware::LedPattern::kNormal};
+
+// Runs on a timer so presses are timed, and the LED blinks, while loop() is
+// blocked in a network call.
+void TickButtonAndLed(void*) {
+    static firmware::ButtonGestureDetector button;
+    uint32_t now = millis();
+    auto gesture = button.Update(now, digitalRead(board::kButton) == LOW);
+    if (gesture != firmware::ButtonGesture::kNone) g_gesture = gesture;
+    // Confirm a long hold even if loop() has not picked it up yet.
+    auto pattern = g_gesture.load() == firmware::ButtonGesture::kLongPress
+                       ? firmware::LedPattern::kProvisioning
+                       : g_led.load();
+    digitalWrite(board::kLed, firmware::LedLit(pattern, now) ? HIGH : LOW);
+}
+
+void StartButtonAndLed() {
+    pinMode(board::kButton, INPUT_PULLUP);
+    pinMode(board::kLed, OUTPUT);
+    esp_timer_create_args_t args = {};
+    args.callback = &TickButtonAndLed;
+    args.name = "button_led";
+    esp_timer_handle_t timer = nullptr;
+    if (esp_timer_create(&args, &timer) != ESP_OK ||
+        esp_timer_start_periodic(timer, 10 * 1000) != ESP_OK) {
+        PW_LOG_ERROR("Button and LED timer failed to start");
+    }
+}
+
+}  // namespace
+
 void setup() {
     Serial.begin(115200);
     g_ota.OnBoot(millis());
-    pinMode(kResetPin, INPUT_PULLUP);
+    g_dev_ota = firmware::NvsUpdateState().Load().dev_ota;
+    g_led = g_mode.led_pattern(g_dev_ota);
+    StartButtonAndLed();
 
     // Bus must be up before Apply() — it calls sensor->Init() which does I2C.
     if (!GetBus().Init(board::kSda, board::kScl).ok()) {
@@ -114,6 +172,9 @@ void setup() {
 
     // Enrol first: the broker login comes from the device-api token.
     if (GetDeviceSession() == nullptr) GetNetwork().Connect();
+
+    g_mode.Boot(millis(), HasStoredWifi());
+    g_led = g_mode.led_pattern(g_dev_ota);
 }
 
 #ifndef SENSOR_POLL_INTERVAL_MS
@@ -123,6 +184,13 @@ void setup() {
 void loop() {
     static uint32_t seen_connects = 0;
     static uint32_t last_publish_ms = 0;
+
+    // First, so a press is acted on before the next blocking call.
+    if (g_mode.Update(millis(),
+                      g_gesture.exchange(firmware::ButtonGesture::kNone))) {
+        DoReset(firmware::FirmwarePublisher::PendingReset::kSoft);
+    }
+    g_led = g_mode.led_pattern(g_dev_ota);
 
     if (auto* session = GetDeviceSession()) {
         if (GetPublisher().TakeOtaCheck()) session->RequestOfferCheck();
@@ -178,15 +246,6 @@ void loop() {
     if (reset != firmware::FirmwarePublisher::PendingReset::kNone) {
         DoReset(reset);
         return;  // unreachable, but keeps the compiler happy
-    }
-
-    // GPIO 0 (BOOT button, active-low): soft reset on long press.
-    if (digitalRead(kResetPin) == LOW) {
-        delay(50);  // debounce
-        if (digitalRead(kResetPin) == LOW) {
-            PW_LOG_INFO("GPIO reset button held");
-            DoReset(firmware::FirmwarePublisher::PendingReset::kSoft);
-        }
     }
 
     // TODO: use ConfigApplier::PollIntervalMs() for per-sensor scheduling.
