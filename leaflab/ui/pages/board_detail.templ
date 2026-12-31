@@ -418,9 +418,13 @@ templ releaseBoardZone(boardID int64) {
 		@htmxui.Confirm(htmxui.ConfirmProps{
 			Intent:      htmxui.ConfirmDestructive,
 			ZoneTitle:   "Release this board",
-			Summary:     "You stop owning this board, its device credential is revoked and firmware queued for it is cancelled. It may keep reporting for up to 24 hours. Using it again needs a new enrolment code.",
+			Summary:     "You stop owning this board, its device credential is revoked and firmware queued for it is cancelled. It may keep reporting for up to 24 hours. Using it again needs a new enrolment code. " + ownershipLossWarning,
 			SubmitLabel: "Release board",
 		}, nil) {
+			<p class="text-sm mb-2">
+				Export your readings first from
+				<a href="/notebooks" class="link link-primary">notebooks</a>.
+			</p>
 			<label class="label cursor-pointer justify-start gap-2">
 				<input type="checkbox" name="confirm" value="1" class="checkbox checkbox-error" required/>
 				<span class="label-text">I understand this board may keep reporting for up to 24 hours.</span>

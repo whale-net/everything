@@ -109,3 +109,52 @@ func TestLayout_AdminNavLink_RendersOnlyWhenIsAdmin(t *testing.T) {
 		t.Errorf("expected no Admin nav link when IsAdmin=false, got %q", nonAdminBody)
 	}
 }
+
+// TestAdminBoards_ClearAndReassignConfirmOwnershipLoss proves the admin's
+// clear and reassign prompts each warn about lost history and passed-on
+// sensor names, ask for export, and never claim the owner was told. Checked
+// per form so one prompt cannot satisfy the other. Only reassign carries the
+// same-user history note.
+func TestAdminBoards_ClearAndReassignConfirmOwnershipLoss(t *testing.T) {
+	boards := []*leaflabapipb.OwnedBoard{
+		{BoardId: 100, DeviceId: "leaflab-aaaaaaaaaaaa", BoardName: "greenhouse", Owner: &leaflabapipb.LeafLabUser{LeaflabUserId: 2, DisplayName: "Alice"}},
+	}
+	users := []*leaflabapipb.LeafLabUser{{LeaflabUserId: 2, DisplayName: "Alice"}}
+	body := renderPage(t, AdminBoards(layoutData(), boards, users, nil))
+
+	forms := strings.Split(body, "<form")
+	var clearForm, reassignForm string
+	for _, f := range forms {
+		if strings.Contains(f, "/admin/boards/100/clear") {
+			clearForm = f
+		}
+		if strings.Contains(f, "/admin/boards/100/reassign") {
+			reassignForm = f
+		}
+	}
+	if clearForm == "" || reassignForm == "" {
+		t.Fatalf("expected clear and reassign forms for board 100, got %q", body)
+	}
+
+	warned := []string{"past readings", "board name", "export", "Sensor names pass to the next owner"}
+	for _, want := range warned {
+		if !strings.Contains(clearForm, want) {
+			t.Errorf("clear confirmation missing %q", want)
+		}
+		if !strings.Contains(reassignForm, want) {
+			t.Errorf("reassign confirmation missing %q", want)
+		}
+	}
+	const sameUserNote = "Reassigning to the same user also hides earlier history."
+	if !strings.Contains(reassignForm, sameUserNote) {
+		t.Errorf("reassign confirmation missing the same-user note")
+	}
+	if strings.Contains(clearForm, sameUserNote) {
+		t.Errorf("clear confirmation must not carry the same-user note")
+	}
+	for _, banned := range []string{"owner was informed", "owner has been informed", "owner was notified", "owner has been notified"} {
+		if strings.Contains(body, banned) {
+			t.Errorf("admin confirmations must not claim %q", banned)
+		}
+	}
+}

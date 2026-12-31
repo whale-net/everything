@@ -20,3 +20,23 @@ func TestBoardDetail_ReleaseZoneIsOwnerOnlyAndWarns(t *testing.T) {
 		}
 	}
 }
+
+// TestBoardDetail_ReleaseZoneNamesOwnershipLossAndExport proves the owner's
+// release confirmation says what is lost and passed on, points to export,
+// and does not claim the outgoing owner was told.
+func TestBoardDetail_ReleaseZoneNamesOwnershipLossAndExport(t *testing.T) {
+	body := renderPage(t, BoardDetail(layoutData(), BoardPageData{
+		Tab:    TabEdit,
+		Detail: &leaflabapipb.GetBoardDetailResponse{BoardId: 7, DeviceId: "dev", OwnedByCaller: true},
+	}))
+	for _, want := range []string{"past readings", "board name", "export", "Sensor names pass to the next owner", `href="/notebooks"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("release zone missing %q", want)
+		}
+	}
+	for _, banned := range []string{"owner was informed", "owner has been informed", "owner was notified", "owner has been notified"} {
+		if strings.Contains(body, banned) {
+			t.Errorf("release zone must not claim %q", banned)
+		}
+	}
+}
