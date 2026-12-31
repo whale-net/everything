@@ -17,6 +17,7 @@ go_library(
 go_test(
     name = "responsecontract_test",
     srcs = [
+        "candidate_test.go",
         "resolve_test.go",
         "schema_test.go",
     ],
