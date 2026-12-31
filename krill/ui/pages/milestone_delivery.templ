@@ -46,6 +46,17 @@ templ deliveryEntityID(e DeliveryEntity) {
 	</dl>
 }
 
+// hasShipmentActions reports whether any row in this bucket offers an inline
+// shipment form, so only eligible buckets pay for the action column.
+func (t deliveryTable) hasShipmentActions() bool {
+	for _, e := range t.Rows {
+		if e.Shipment != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // deliveryEntityTable is one bucket's table. An empty bucket renders only its
 // sentence: an empty table reads as a failed read.
 templ deliveryEntityTable(t deliveryTable) {
@@ -68,15 +79,29 @@ templ deliveryEntityTable(t deliveryTable) {
 							<th>Kind</th>
 							<th>Shipment</th>
 							<th>Id</th>
+							if t.hasShipmentActions() {
+								<th>Action</th>
+							}
 						</tr>
 					</thead>
 					<tbody>
 						for _, e := range t.Rows {
-							<tr data-krill="milestone-delivery-row" data-krill-entity-id={ e.ID }>
+							<tr id={ "shipment-row-" + e.ID } data-krill="milestone-delivery-row" data-krill-entity-id={ e.ID }>
 								<td data-krill="milestone-delivery-item">{ e.Label }</td>
 								<td data-krill="milestone-delivery-kind">{ e.Kind }</td>
 								<td data-krill="milestone-delivery-shipment">@shipmentBadge(t.State)</td>
 								<td data-krill="milestone-delivery-id">@deliveryEntityID(e)</td>
+								if t.hasShipmentActions() {
+									<td data-krill="milestone-delivery-ship-action">
+										if e.Shipment != nil {
+											<details class="w-64 max-w-full" open?={ e.Shipment.RequiresAttention() }
+												data-krill="item-shipment-disclosure" data-krill-entity-id={ e.ID }>
+												<summary class="btn btn-sm" data-krill="item-shipment-toggle">Ship item</summary>
+												<div class="mt-2">@ItemShipmentForm(*e.Shipment)</div>
+											</details>
+										}
+									</td>
+								}
 							</tr>
 						}
 					</tbody>

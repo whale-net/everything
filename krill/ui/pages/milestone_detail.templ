@@ -65,6 +65,10 @@ type MilestoneDetailPage struct {
 	// Report is the rail's status-reporting action for operators; nil for readers
 	// or containers with no reporting edge and no recovery feedback.
 	Report *ContainerReport
+
+	// ShipmentCheck is the explicit read-only shipment check or recovery notice
+	// for one submitted item and container, rendered in the selected context.
+	ShipmentCheck *ItemShipment
 }
 
 // milestoneDetailCrumbs renders the breadcrumb with the same daisyUI shape as the
@@ -132,6 +136,14 @@ templ MilestoneDetail(page MilestoneDetailPage) {
 		data-krill-container-id={ page.ID } data-krill-container-kind={ page.Kind } class="space-y-4">
 		if page.Problem != nil {
 			@SpecStatus(*page.Problem)
+			if page.ShipmentCheck != nil {
+				<div class="card bg-base-100 border border-base-300" data-krill="shipment-check-card">
+					<div class="card-body gap-2">
+						<h2 class="card-title text-base">Shipment check</h2>
+						@ItemShipmentForm(*page.ShipmentCheck)
+					</div>
+				</div>
+			}
 			if page.Report != nil {
 				@ContainerReportForm(*page.Report)
 			}
@@ -143,6 +155,14 @@ templ MilestoneDetail(page MilestoneDetailPage) {
 			</nav>
 			<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]" data-krill="milestone-detail-frame">
 				<div class="min-w-0 space-y-4" data-krill="milestone-detail-main">
+					if page.ShipmentCheck != nil {
+						<div class="card bg-base-100 border border-base-300" data-krill="shipment-check-card">
+							<div class="card-body gap-2">
+								<h2 class="card-title text-base">Shipment check</h2>
+								@ItemShipmentForm(*page.ShipmentCheck)
+							</div>
+						</div>
+					}
 					if page.ShowDelivery {
 						@MilestoneDelivery(page.Delivery)
 					} else {

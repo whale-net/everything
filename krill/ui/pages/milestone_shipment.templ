@@ -1,0 +1,157 @@
+package pages
+
+import (
+	"strings"
+
+	"github.com/whale-net/everything/libs/go/htmxui"
+)
+
+// Shipment states shown by a read-only shipment check. The task never infers
+// a state from anything but this container's own breakdown membership.
+const (
+	shipmentCheckShipped      = "shipped"
+	shipmentCheckUnshipped    = "unshipped"
+	shipmentCheckUnverifiable = "unverifiable"
+)
+
+// ItemShipment is both an eligible unshipped row's inline shipment form and
+// the read-only check/recovery notice for one submitted item and container.
+type ItemShipment struct {
+	ItemID        string
+	ItemLabel     string
+	ContainerName string
+
+	// PostPath is the form target; Token and CanSubmit gate the inline form.
+	PostPath  string
+	Token     string
+	CanSubmit bool
+
+	// Active opens the row's disclosure after its explicit check.
+	Active bool
+
+	// CheckHref is the read-only check URL for this exact item and container;
+	// CheckPath is rendered only while a check is needed.
+	CheckHref string
+	CheckPath string
+
+	// CheckState is non-empty ("shipped", "unshipped", "unverifiable") only on
+	// a check result notice.
+	CheckState string
+
+	Error    string
+	Feedback string
+}
+
+func (s ItemShipment) displayItem() string {
+	if item := strings.TrimSpace(s.ItemLabel); item != "" {
+		return item
+	}
+	if id := strings.TrimSpace(s.ItemID); id != "" {
+		return id
+	}
+	return "this item"
+}
+
+func (s ItemShipment) displayContainer() string {
+	if name := strings.TrimSpace(s.ContainerName); name != "" {
+		return name
+	}
+	return "this container"
+}
+
+// Consequence names the item and container together and states what the
+// irreversible shipment changes.
+func (s ItemShipment) Consequence() string {
+	return "Mark " + s.displayItem() + " shipped on " + s.displayContainer() +
+		". Only this container's shipment record changes; tasks, status and any other container's record stay the same. " +
+		"This cannot be undone from this workspace."
+}
+
+// ConfirmLabel is the server-required acknowledgement shown inline with the
+// item and container names.
+func (s ItemShipment) ConfirmLabel() string {
+	return "I understand that marking " + s.displayItem() + " shipped on " + s.displayContainer() +
+		" cannot be undone here."
+}
+
+// CheckText names the exact item and container on a read-only check result.
+func (s ItemShipment) CheckText() string {
+	switch s.CheckState {
+	case shipmentCheckShipped:
+		return s.displayItem() + " is recorded as shipped on " + s.displayContainer() + "."
+	case shipmentCheckUnshipped:
+		return s.displayItem() + " has no shipment record on " + s.displayContainer() + "."
+	case shipmentCheckUnverifiable:
+		return "Whether " + s.displayItem() + " is shipped on " + s.displayContainer() + " could not be verified."
+	default:
+		return ""
+	}
+}
+
+// RequiresAttention opens a row's inline confirmation after a rejection or
+// explicit check targeting that row.
+func (s ItemShipment) RequiresAttention() bool {
+	return s.Active || s.Error != "" || s.Feedback != "" || s.CheckPath != "" || s.CheckState != ""
+}
+
+// ItemShipmentForm renders one item's inline server-required confirmation,
+// our inline refusal/recovery feedback, and the read-only check control.
+templ ItemShipmentForm(s ItemShipment) {
+	<div class="space-y-2" data-krill="item-shipment" data-krill-item-id={ s.ItemID } data-krill-check-state={ s.CheckState }>
+		if s.CheckState != "" {
+			<div class="flex flex-wrap items-center gap-2" data-krill="item-shipment-check-result" data-krill-check-state={ s.CheckState }>
+				@shipmentBadge(s.CheckState)
+				<p class="text-sm" data-krill="item-shipment-check-text">{ s.CheckText() }</p>
+			</div>
+		}
+		if s.Error != "" {
+			@htmxui.Alert(htmxui.AlertError, s.Error, templ.Attributes{
+				"data-krill": "item-shipment-error",
+			})
+		}
+		if s.Feedback != "" {
+			<p role="status" class="alert alert-info text-sm" data-krill="item-shipment-feedback">{ s.Feedback }</p>
+		}
+		if s.CanSubmit {
+			<form
+				id={ "shipment-form-" + s.ItemID }
+				data-krill="item-shipment-form"
+				method="post"
+				action={ templ.URL(s.PostPath) }
+				hx-post={ s.PostPath }
+				hx-target={ "#" + MilestoneDetailAnchor }
+				hx-swap="outerHTML"
+				hx-indicator={ "#shipment-submit-" + s.ItemID }
+				hx-disable={ "#shipment-submit-" + s.ItemID }
+				hx-sync="this:drop"
+			>
+				<input type="hidden" name="workspace_intent" value={ s.Token }/>
+				<p class="text-sm" data-krill="item-shipment-consequence">{ s.Consequence() }</p>
+				<label class="label cursor-pointer justify-start gap-2" data-krill="item-shipment-confirm-label">
+					<input class="checkbox" type="checkbox" name="confirm" value="1" required
+						data-krill="item-shipment-confirm"/>
+					<span class="label-text text-sm">{ s.ConfirmLabel() }</span>
+				</label>
+				<button id={ "shipment-submit-" + s.ItemID } type="submit" class="btn btn-primary btn-sm"
+					data-krill="item-shipment-submit">
+					<span class="htmx-indicator loading loading-spinner loading-xs" aria-hidden="true"></span>
+					Mark shipped
+				</button>
+			</form>
+		}
+		if s.CheckPath != "" {
+			<a id={ "shipment-check-" + s.ItemID } class="btn btn-sm"
+				href={ templ.URL(s.CheckPath) }
+				data-krill="item-shipment-check"
+				hx-get={ s.CheckPath }
+				hx-target={ "#" + MilestoneDetailAnchor }
+				hx-swap="outerHTML"
+				hx-indicator={ "#shipment-check-" + s.ItemID }
+				hx-sync="this:drop"
+			>
+				<span class="htmx-indicator loading loading-spinner loading-xs" aria-hidden="true"></span>
+				Check this shipment
+			</a>
+		}
+	</div>
+}

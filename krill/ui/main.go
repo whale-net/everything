@@ -431,6 +431,9 @@ func (app *App) mountShellPages(mux *http.ServeMux) {
 	// Status reporting resolves identity through operatorRoute; the three
 	// reporting edges are checked against a fresh delivery read before writing.
 	mux.HandleFunc("POST "+productPathPrefix+milestonesSuffix+"/{mid}/status", app.operatorRoute(app.handleContainerStatus))
+	// Per-item shipment resolves identity through operatorRoute and rechecks
+	// membership in the fresh container breakdown before writing.
+	mux.HandleFunc("POST "+productPathPrefix+milestonesSuffix+"/{mid}/items/{entityID}/ship", app.operatorRoute(app.handleContainerShipment))
 
 	// The Product switcher records the pick as last-viewed and 302s to the same
 	// area under the new product.
