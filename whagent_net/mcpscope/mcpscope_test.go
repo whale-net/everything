@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	whagentpb "github.com/whale-net/everything/whagent_net/protos"
 	"github.com/whale-net/everything/whagent_net/session"
 )
 
@@ -274,6 +275,10 @@ func TestScopeForSession_UsesPinnedDefinitionNotCurrent(t *testing.T) {
 
 func (f *fakeAgentDefinitionStore) ListCurrent(context.Context) ([]*session.AgentDefinition, error) {
 	panic("fakeAgentDefinitionStore: ListCurrent not used by mcpscope")
+}
+
+func (f *fakeAgentDefinitionStore) ResponseSettingsForRevision(context.Context, uuid.UUID) (*whagentpb.ResponseSettings, error) {
+	panic("fakeAgentDefinitionStore: ResponseSettingsForRevision not used by mcpscope")
 }
 
 func (f *fakeAgentDefinitionStore) History(context.Context, string) ([]*session.AgentDefinition, error) {
