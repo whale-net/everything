@@ -141,6 +141,7 @@ type fakeRepository struct {
 	enrolmentCodes  map[int64]EnrolmentCodeRow
 	queuedOffers    []queuedOffer
 	firmwareReports map[int64]FirmwareStatusRow
+	devOfferCommits map[[2]int64]string // by board id and build
 
 	firmwareReleases map[int64]FirmwareReleaseRow
 	approvals        []FirmwareApprovalRow
@@ -427,6 +428,10 @@ func (f *fakeRepository) QueueDevOffer(_ context.Context, boardID, by int64, in 
 func (f *fakeRepository) GetLatestFirmwareReport(_ context.Context, boardID int64) (FirmwareStatusRow, bool, error) {
 	r, ok := f.firmwareReports[boardID]
 	return r, ok, nil
+}
+
+func (f *fakeRepository) GetDevOfferCommit(_ context.Context, boardID, build int64) (string, error) {
+	return f.devOfferCommits[[2]int64{boardID, build}], nil
 }
 
 func (f *fakeRepository) GetFirmwareRelease(_ context.Context, releaseID int64) (FirmwareReleaseRow, bool, error) {

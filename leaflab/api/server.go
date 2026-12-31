@@ -80,6 +80,7 @@ type repositoryStore interface {
 	GetBoardIdentity(ctx context.Context, boardID int64) (BoardIdentity, error)
 	QueueDevOffer(ctx context.Context, boardID, queuedByUserID int64, in DevOfferInput) (time.Time, error)
 	GetLatestFirmwareReport(ctx context.Context, boardID int64) (FirmwareStatusRow, bool, error)
+	GetDevOfferCommit(ctx context.Context, boardID, build int64) (string, error)
 	GetFirmwareRelease(ctx context.Context, releaseID int64) (FirmwareReleaseRow, bool, error)
 	InsertFirmwareApproval(ctx context.Context, boardID, releaseID, approvedByUserID int64) (FirmwareApprovalRow, error)
 	GetPendingFirmwareApproval(ctx context.Context, boardID int64) (FirmwareApprovalRow, bool, error)
@@ -968,6 +969,10 @@ func (s *LeafLabAPIServer) GetBoardFirmwareStatus(ctx context.Context, req *pb.G
 	if row.LastConnectAt != nil {
 		resp.LastConnectAt = timestamppb.New(*row.LastConnectAt)
 	}
+	if err := s.fillDevBuild(ctx, req.BoardId, row, resp); err != nil {
+		s.logger.Error("check board dev build failed", "board_id", req.BoardId, "error", err)
+		return nil, status.Error(codes.Internal, "get firmware status failed")
+	}
 	if err := s.fillFirmwareReleases(ctx, req.BoardId, row, resp); err != nil {
 		s.logger.Error("get board firmware releases failed", "board_id", req.BoardId, "error", err)
 		return nil, status.Error(codes.Internal, "get firmware status failed")
@@ -1028,6 +1033,31 @@ func (s *LeafLabAPIServer) GetBoardFirmwareHistory(ctx context.Context, req *pb.
 		resp.Releases = append(resp.Releases, entry)
 	}
 	return resp, nil
+}
+
+// fillDevBuild marks a running build that is no published release for the
+// board's hardware, with its source commit when a dev offer recorded one.
+func (s *LeafLabAPIServer) fillDevBuild(ctx context.Context, boardID int64, report FirmwareStatusRow, resp *pb.GetBoardFirmwareStatusResponse) error {
+	if report.RunningBuild != nil && report.HardwareTarget != nil {
+		// Published means not withdrawn; promotion does not matter here.
+		releases, err := s.repo.ListPublishedFirmwareReleases(ctx, *report.HardwareTarget, false)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(releases, func(r FirmwareReleaseRow) bool { return r.BuildNumber == *report.RunningBuild }) {
+			return nil
+		}
+	}
+	resp.DevBuild = true
+	if report.RunningBuild == nil {
+		return nil
+	}
+	commit, err := s.repo.GetDevOfferCommit(ctx, boardID, *report.RunningBuild)
+	if err != nil {
+		return err
+	}
+	resp.DevBuildCommit = commit
+	return nil
 }
 
 // fillFirmwareReleases sets the board's pending release and the releases that

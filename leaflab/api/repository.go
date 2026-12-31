@@ -1798,6 +1798,22 @@ type DevOfferInput struct {
 	GitCommit string // empty when the uploader did not report one
 }
 
+// GetDevOfferCommit returns the source commit of the board's newest dev offer
+// of a build; empty when there is no offer or it recorded none.
+func (r *Repository) GetDevOfferCommit(ctx context.Context, boardID, build int64) (string, error) {
+	var commit string
+	err := r.db.QueryRow(ctx, `SELECT COALESCE(git_commit, '') FROM firmware_offer
+		WHERE board_id = $1 AND channel = 'dev' AND build_number = $2
+		ORDER BY queued_at DESC, firmware_offer_id DESC LIMIT 1`, boardID, build).Scan(&commit)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("get dev offer commit for board %d build %d: %w", boardID, build, err)
+	}
+	return commit, nil
+}
+
 // FirmwareStatusRow is a board's most recent firmware report.
 type FirmwareStatusRow struct {
 	ReportedAt       time.Time
