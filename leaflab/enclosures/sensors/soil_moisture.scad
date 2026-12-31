@@ -5,12 +5,13 @@
 // tip. There is no fork — the two-prong board is a different product.
 //
 // Placement: the white silkscreen line ~31 mm from the top edge is the maximum
-// soil/water line. Anything above it (the 555 timer and the header) must stay
-// dry, so the probe either exits the enclosure floor through a gasket or the
+// soil/water line. Anything above it (555 timer and connector) must stay dry,
+// so the blade either exits the enclosure floor through a gasket or the
 // electronics sit in a sealed pot-top housing above the soil line.
 
-/* [Variant] */
-pins = true;
+/* [Header] */
+pins = true;          // false = bare board
+pins_side = "top";    // "top" = header on component face; "bottom" = flipped, posts down
 
 /* [Quality] */
 $fn = 32;
@@ -33,7 +34,7 @@ header_inset = 1.27;
 // Silkscreen order left-to-right: GND VCC AOUT.
 pin_names = ["GND", "VCC", "AOUT"];
 
-// The blade outline in the XY plane: rectangle minus the two taper cuts.
+// The blade outline in the XY plane: rectangle hulled into the rounded tip.
 module blade_outline() {
     hull() {
         square([pcb_w, taper_start]);
@@ -42,22 +43,29 @@ module blade_outline() {
     }
 }
 
-module pin_header(n = 3) {
-    for (i = [0 : n - 1]) {
+module pin_header(n = 3, side = "top") {
+    for (i = [0 : n - 1])
         translate([i * pitch, 0, 0]) {
-            // Insulator sits on the component face; the solder tail drops
-            // through the PCB below it.
-            color("gold")
-                translate([-0.32, -0.32, -3.0])
-                    cube([0.64, 0.64, 3.0 + 2.5 + 6.0]);
-            color("dimgray")
-                translate([-1.27, -1.27, 0])
-                    cube([2.54, 2.54, 2.5]);
+            // Local origin is the PCB component face (z = 0); the PCB body
+            // runs down to z = -pcb_t. Pins are drawn only where they are
+            // visible, so no gold geometry sits inside the board or insulator.
+            if (side == "top") {
+                // Insulator on the component face, 6 mm post up, 3 mm tail
+                // poking 1.4 mm below the 1.6 mm PCB.
+                color("gold") translate([-0.32, -0.32, 2.5]) cube([0.64, 0.64, 6.0]);
+                color("gold") translate([-0.32, -0.32, -3.0]) cube([0.64, 0.64, 1.4]);
+                color("dimgray") translate([-1.27, -1.27, 0]) cube([2.54, 2.54, 2.5]);
+            } else {
+                // Flipped header: insulator under the PCB, 6 mm post down,
+                // 3 mm solder tail poking 1.4 mm above the component face.
+                color("gold") translate([-0.32, -0.32, -10.1]) cube([0.64, 0.64, 6.0]);
+                color("gold") translate([-0.32, -0.32, 0]) cube([0.64, 0.64, 1.4]);
+                color("dimgray") translate([-1.27, -1.27, -4.1]) cube([2.54, 2.54, 2.5]);
+            }
         }
-    }
 }
 
-module soil_moisture_board(pins = true) {
+module soil_moisture_board(pins = true, pins_side = "top") {
     // Blade with the keep-dry line scored across its face.
     color("darkgreen")
         difference() {
@@ -68,7 +76,7 @@ module soil_moisture_board(pins = true) {
 
     // 555 timer and support passives on the electronics end.
     color("dimgray")
-        translate([pcb_w / 2 - 2.0, 12.0, pcb_t])
+        translate([pcb_w / 2 - 2.0, 14.0, pcb_t])
             cube([4.0, 5.0, 1.6]);
 
     // Pin-1 marker beside the header.
@@ -77,7 +85,7 @@ module soil_moisture_board(pins = true) {
 
     if (pins)
         translate([pcb_w / 2 - (header_n - 1) * pitch / 2, header_inset, pcb_t])
-            pin_header(header_n);
+            pin_header(header_n, pins_side);
 }
 
-soil_moisture_board(pins = pins);
+soil_moisture_board(pins = pins, pins_side = pins_side);
