@@ -1983,7 +1983,7 @@ func seedFakeRegion(repo *fakeRepository, id int64, name string, parentID, owner
 func TestCreateRegion_SetsCallerAsOwner(t *testing.T) {
 	repo := newFakeRepository()
 	repo.users["owner-sub"] = 1
-	seedFakeRegion(repo, 50, "greenhouse-a", 0, 0)
+	seedFakeRegion(repo, 50, "greenhouse-a", 0, 1)
 	pub := &fakePublisher{}
 	srv := newOwnershipTestServer(repo, pub)
 
@@ -2073,10 +2073,10 @@ func TestRenameRegion_Owner_Succeeds(t *testing.T) {
 	assert.Empty(t, pub.published, "a region write never publishes a device config")
 }
 
-// TestRenameRegion_NonOwner_PermissionDenied_NoWrite is NFR2: an
-// authenticated non-owner is denied and the write never reaches the
-// repository.
-func TestRenameRegion_NonOwner_PermissionDenied_NoWrite(t *testing.T) {
+// TestRenameRegion_NonOwner_NotFound_NoWrite: a region another user owns
+// answers the same NotFound as an unknown id, and the write never reaches the
+// repository (FR 5b4bd98a).
+func TestRenameRegion_NonOwner_NotFound_NoWrite(t *testing.T) {
 	repo := newFakeRepository()
 	repo.users["owner-sub"] = 1
 	repo.users["other-sub"] = 2
@@ -2085,16 +2085,15 @@ func TestRenameRegion_NonOwner_PermissionDenied_NoWrite(t *testing.T) {
 
 	_, err := srv.RenameRegion(claimsCtx("other-sub"), &pb.RenameRegionRequest{RegionId: 10, Name: "hijacked"})
 	require.Error(t, err)
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	assert.Equal(t, "region 10 not found", status.Convert(err).Message())
 	assert.Empty(t, repo.renamedRegions)
 }
 
-// TestRenameRegion_AdminBypass_Succeeds is NFR2's admin bypass, deliberately
-// unlike boards' M2 FR5 rule (TestRenameBoard_AdminRole_NoBypass_
-// PermissionDenied): region/placement edits are exactly the writes NFR2 lets
-// an admin perform on an owner's behalf, so an admin may rename a region
-// they do not own.
-func TestRenameRegion_AdminBypass_Succeeds(t *testing.T) {
+// TestRenameRegion_AdminNonOwner_NotFound_NoWrite: an admin has no bypass on
+// location writes (FR 3920b43f), so renaming another user's region is refused
+// exactly like an unknown region.
+func TestRenameRegion_AdminNonOwner_NotFound_NoWrite(t *testing.T) {
 	repo := newFakeRepository()
 	repo.users["owner-sub"] = 1
 	repo.users["admin-sub"] = 2
@@ -2103,16 +2102,15 @@ func TestRenameRegion_AdminBypass_Succeeds(t *testing.T) {
 	srv := newOwnershipTestServer(repo, &fakePublisher{})
 
 	_, err := srv.RenameRegion(claimsCtx("admin-sub", "admin"), &pb.RenameRegionRequest{RegionId: 10, Name: "admin-renamed"})
-	require.NoError(t, err)
-	require.Len(t, repo.renamedRegions, 1)
-	assert.Equal(t, renamedRegion{regionID: 10, name: "admin-renamed"}, repo.renamedRegions[0])
+	require.Error(t, err)
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	assert.Empty(t, repo.renamedRegions)
 }
 
-// TestRenameRegion_LegacyNullOwner_AdminOnly covers the pre-M3 legacy shape:
-// a region whose owner_leaflab_user_id is NULL has no owner to match, so a
-// signed-in non-admin is PermissionDenied while the admin bypass still
-// passes (authorizeRegionWrite's NFR2 rule for ownerless regions).
-func TestRenameRegion_LegacyNullOwner_AdminOnly(t *testing.T) {
+// TestRenameRegion_LegacyNullOwner_NotFoundForEveryone: a pre-M3 region with
+// no owner matches no caller, admins included, so it stays hidden from
+// writes until an operator assigns an owner.
+func TestRenameRegion_LegacyNullOwner_NotFoundForEveryone(t *testing.T) {
 	repo := newFakeRepository()
 	repo.users["some-sub"] = 1
 	repo.users["admin-sub"] = 2
@@ -2122,12 +2120,12 @@ func TestRenameRegion_LegacyNullOwner_AdminOnly(t *testing.T) {
 
 	_, err := srv.RenameRegion(claimsCtx("some-sub"), &pb.RenameRegionRequest{RegionId: 10, Name: "no"})
 	require.Error(t, err)
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.Empty(t, repo.renamedRegions)
+	assert.Equal(t, codes.NotFound, status.Code(err))
 
 	_, err = srv.RenameRegion(claimsCtx("admin-sub", "admin"), &pb.RenameRegionRequest{RegionId: 10, Name: "yes"})
-	require.NoError(t, err)
-	assert.Len(t, repo.renamedRegions, 1)
+	require.Error(t, err)
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	assert.Empty(t, repo.renamedRegions)
 }
 
 // TestRenameRegion_UnknownRegion_NotFound_NoWrite: existence is checked
@@ -2288,11 +2286,11 @@ func TestReparentRegion_UnknownParent_NotFound_NoWrite(t *testing.T) {
 	assert.Empty(t, repo.reparentedRegions)
 }
 
-// TestReparentRegion_NonOwner_PermissionDenied_NoWrite is NFR2 for the
-// re-parent path: a non-owner is denied, no write is issued, and --
+// TestReparentRegion_NonOwner_NotFound_NoWrite is the re-parent path of the
+// owner-only rule: a non-owner gets NotFound, no write is issued, and --
 // implicitly -- the region's ownership is untouched by the failed attempt
 // (re-parenting never changes ownership, FR3).
-func TestReparentRegion_NonOwner_PermissionDenied_NoWrite(t *testing.T) {
+func TestReparentRegion_NonOwner_NotFound_NoWrite(t *testing.T) {
 	repo := newFakeRepository()
 	repo.users["owner-sub"] = 1
 	repo.users["other-sub"] = 2
@@ -2302,16 +2300,16 @@ func TestReparentRegion_NonOwner_PermissionDenied_NoWrite(t *testing.T) {
 
 	_, err := srv.ReparentRegion(claimsCtx("other-sub"), &pb.ReparentRegionRequest{RegionId: 1, ParentRegionId: 2})
 	require.Error(t, err)
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.Equal(t, codes.NotFound, status.Code(err))
 	assert.Empty(t, repo.reparentedRegions)
 	require.NotNil(t, repo.regions[1].OwnerLeaflabUserID,
 		"a rejected re-parent leaves the region's ownership untouched")
 	assert.Equal(t, int64(1), *repo.regions[1].OwnerLeaflabUserID)
 }
 
-// TestReparentRegion_AdminBypass_Succeeds is NFR2's admin bypass on the
-// re-parent path: an admin may re-parent a region they do not own.
-func TestReparentRegion_AdminBypass_Succeeds(t *testing.T) {
+// TestReparentRegion_AdminNonOwner_NotFound_NoWrite: an admin may not
+// re-parent a region they do not own (FR 3920b43f).
+func TestReparentRegion_AdminNonOwner_NotFound_NoWrite(t *testing.T) {
 	repo := newFakeRepository()
 	repo.users["owner-sub"] = 1
 	repo.users["admin-sub"] = 2
@@ -2321,12 +2319,9 @@ func TestReparentRegion_AdminBypass_Succeeds(t *testing.T) {
 	srv := newOwnershipTestServer(repo, &fakePublisher{})
 
 	_, err := srv.ReparentRegion(claimsCtx("admin-sub", "admin"), &pb.ReparentRegionRequest{RegionId: 1, ParentRegionId: 2})
-	require.NoError(t, err)
-	require.Len(t, repo.reparentedRegions, 1)
-	assert.Equal(t, int64(2), *repo.reparentedRegions[0].newParentRegionID)
-	require.NotNil(t, repo.regions[1].OwnerLeaflabUserID,
-		"an accepted re-parent also leaves ownership untouched (FR3)")
-	assert.Equal(t, int64(1), *repo.regions[1].OwnerLeaflabUserID)
+	require.Error(t, err)
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	assert.Empty(t, repo.reparentedRegions)
 }
 
 // -- #2316: GetRegionTree (FR6) unit tests ------------------------------------

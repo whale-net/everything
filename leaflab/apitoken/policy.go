@@ -7,8 +7,8 @@ const apiMethodPrefix = "/leaflab.api.v1.LeafLabAPI/"
 
 // CredentialWrites are the changing RPCs, by full method name, that a
 // credential with change access may call. Each still applies its owner's
-// rights: board and sensor actions on boards the owner owns (no admin
-// bypass), location actions on locations they own or as an admin.
+// rights: board and sensor actions on boards the owner owns, location
+// actions on locations they own. No credential gets an admin bypass.
 var CredentialWrites = map[string]bool{
 	// Board and sensor actions.
 	apiMethodPrefix + "PushDeviceConfig": true,
@@ -38,4 +38,5 @@ var CredentialDenied = map[string]string{
 	apiMethodPrefix + "ImportFirmwareRelease":   "import firmware",
 	apiMethodPrefix + "WithdrawFirmwareRelease": "withdraw firmware",
 	apiMethodPrefix + "ApproveRelease":          "approve firmware",
+	apiMethodPrefix + "ReleaseBoard":            "release a board",
 }
