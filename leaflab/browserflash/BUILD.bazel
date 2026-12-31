@@ -24,6 +24,7 @@ go_test(
         "browserflash_test.go",
         "flow_test.go",
         "guard_test.go",
+        "provisioning_test.go",
     ],
     embedsrcs = glob(["testdata/*.bin"]),
     embed = [":browserflash"],

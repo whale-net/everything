@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -38,6 +39,10 @@ type browserFlashFake struct {
 	checkInResp *leaflabapipb.GetBrowserFlashCheckInResponse
 	checkInErr  error
 	checkInReqs []*leaflabapipb.GetBrowserFlashCheckInRequest
+
+	enrolmentCodeResps []*leaflabapipb.CreateEnrolmentCodeResponse
+	enrolmentCodeErr   error
+	enrolmentCodeReqs  []*leaflabapipb.CreateEnrolmentCodeRequest
 }
 
 func (f *browserFlashFake) GetBrowserFlashRelease(_ context.Context, in *leaflabapipb.GetBrowserFlashReleaseRequest, _ ...grpc.CallOption) (*leaflabapipb.GetBrowserFlashReleaseResponse, error) {
@@ -70,6 +75,18 @@ func (f *browserFlashFake) GetBrowserFlashCheckIn(_ context.Context, in *leaflab
 		return nil, f.checkInErr
 	}
 	return f.checkInResp, nil
+}
+
+func (f *browserFlashFake) CreateEnrolmentCode(_ context.Context, in *leaflabapipb.CreateEnrolmentCodeRequest, _ ...grpc.CallOption) (*leaflabapipb.CreateEnrolmentCodeResponse, error) {
+	f.enrolmentCodeReqs = append(f.enrolmentCodeReqs, in)
+	if f.enrolmentCodeErr != nil {
+		return nil, f.enrolmentCodeErr
+	}
+	idx := len(f.enrolmentCodeReqs) - 1
+	if idx >= len(f.enrolmentCodeResps) {
+		return nil, status.Error(codes.Internal, "no enrolment code fixture")
+	}
+	return f.enrolmentCodeResps[idx], nil
 }
 
 func browserFlashTestApp(fake *browserFlashFake) *App {
@@ -127,6 +144,58 @@ func TestBrowserFlashPage_CSPAndSelfHostedScriptsOnly(t *testing.T) {
 	}
 	if strings.Contains(body, "cdn.") {
 		t.Errorf("page still references a CDN")
+	}
+}
+
+func TestBrowserFlashPage_ShowsProvisioningFields(t *testing.T) {
+	body := getBrowserFlashPage(t, browserFlashTestApp(&browserFlashFake{})).Body.String()
+	for _, id := range []string{
+		"browser-flash-provisioning",
+		"browser-flash-wifi-ssid",
+		"browser-flash-wifi-password",
+		"browser-flash-api-host",
+		"browser-flash-clear-api-host",
+		"browser-flash-mqtt-host",
+		"browser-flash-clear-mqtt-host",
+		"browser-flash-mqtt-port",
+		"browser-flash-clear-mqtt-port",
+		"browser-flash-mqtt-tls",
+		"browser-flash-clear-mqtt-tls",
+		"browser-flash-dev-ota",
+		"browser-flash-clear-dev-ota",
+	} {
+		if !strings.Contains(body, `id="`+id+`"`) {
+			t.Errorf("flash page is missing input %q", id)
+		}
+	}
+	if strings.Contains(body, "<form") {
+		t.Errorf("flash page must not wrap provisioning inputs in a form post")
+	}
+}
+
+func TestBrowserFlashAdapter_SendsProvisioningOnlyToWasmWrite(t *testing.T) {
+	js := string(browserFlashAdapterJS)
+	uses := 0
+	for _, line := range strings.Split(js, "\n") {
+		if strings.Contains(line, "provisioningPayload()") && !strings.Contains(line, "function provisioningPayload()") {
+			uses++
+			if !strings.Contains(line, `callFlash("write",`) {
+				t.Errorf("provisioningPayload used outside the wasm write call: %s", strings.TrimSpace(line))
+			}
+		}
+	}
+	if uses != 1 {
+		t.Errorf("provisioningPayload used %d times, want only the wasm write call", uses)
+	}
+	for _, line := range strings.Split(js, "\n") {
+		if strings.Contains(line, "fetch(") && !strings.Contains(line, "/flash/assets/browserflash.wasm") {
+			t.Errorf("adapter issues a network request: %s", strings.TrimSpace(line))
+		}
+	}
+	for _, forbidden := range []string{"XMLHttpRequest", "sendBeacon", "FormData", "URLSearchParams"} {
+		if strings.Contains(js, forbidden) {
+			t.Errorf("adapter uses %s", forbidden)
+		}
 	}
 }
 
@@ -233,6 +302,107 @@ func TestBrowserFlashRoutes_UnauthenticatedRefused(t *testing.T) {
 			t.Errorf("%s: Location = %q, want /auth/login", path, loc)
 		}
 	}
+
+	req := httptest.NewRequest(http.MethodPost, "/flash/enrolment-code", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Errorf("POST /flash/enrolment-code: status = %d, want 303 to sign-in", rec.Code)
+	} else if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "/auth/login") {
+		t.Errorf("POST /flash/enrolment-code: Location = %q, want /auth/login", loc)
+	}
+}
+
+func TestBrowserFlashEnrolmentCode_IssuesFreshNoStoreAndNeverLogsSecrets(t *testing.T) {
+	expires := []time.Time{
+		time.Date(2026, 3, 1, 12, 15, 0, 0, time.UTC),
+		time.Date(2026, 3, 1, 12, 20, 0, 0, time.UTC),
+	}
+	fake := &browserFlashFake{enrolmentCodeResps: []*leaflabapipb.CreateEnrolmentCodeResponse{
+		{Code: "ENROL-FIRST-123", ExpiresAt: timestamppb.New(expires[0])},
+		{Code: "ENROL-SECOND-456", ExpiresAt: timestamppb.New(expires[1])},
+	}}
+	app := browserFlashTestApp(fake)
+	var logs strings.Builder
+	app.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	wantCodes := []string{"ENROL-FIRST-123", "ENROL-SECOND-456"}
+	for i := range wantCodes {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost,
+			"/flash/enrolment-code?wifi_ssid=LeakNet&wifi_password=leak-pass-123",
+			strings.NewReader(`{"wifi_ssid":"LeakNet","wifi_password":"leak-pass-123"}`))
+		app.handleBrowserFlashEnrolmentCode(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("call %d: status = %d; body: %s", i, rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("call %d: Cache-Control = %q, want no-store", i, got)
+		}
+		if rec.Header().Get("Content-Security-Policy") == "" {
+			t.Errorf("call %d: missing CSP header", i)
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+			t.Errorf("call %d: Content-Type = %q, want application/json", i, ct)
+		}
+		var body map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("call %d: decode response: %v", i, err)
+		}
+		if body["code"] != wantCodes[i] {
+			t.Errorf("call %d: code = %q, want fresh %q", i, body["code"], wantCodes[i])
+		}
+		if body["expires_at"] != expires[i].Format(time.RFC3339) {
+			t.Errorf("call %d: expires_at = %q, want %q", i, body["expires_at"], expires[i].Format(time.RFC3339))
+		}
+		if strings.Contains(rec.Body.String(), "leak-pass-123") || strings.Contains(rec.Body.String(), "LeakNet") {
+			t.Errorf("call %d: response echoed submitted Wi-Fi values: %s", i, rec.Body.String())
+		}
+	}
+	if len(fake.enrolmentCodeReqs) != 2 {
+		t.Fatalf("CreateEnrolmentCode calls = %d, want 2 (fresh code per write)", len(fake.enrolmentCodeReqs))
+	}
+
+	logged := logs.String()
+	for _, secret := range []string{"ENROL-FIRST-123", "ENROL-SECOND-456", "LeakNet", "leak-pass-123"} {
+		if strings.Contains(logged, secret) {
+			t.Errorf("server log leaked %q: %s", secret, logged)
+		}
+	}
+}
+
+func TestBrowserFlashEnrolmentCode_ErrorsNeverLeakSecrets(t *testing.T) {
+	t.Run("upstream error returns 502 no-store without logging secrets", func(t *testing.T) {
+		fake := &browserFlashFake{enrolmentCodeErr: status.Error(codes.PermissionDenied, "not allowed")}
+		app := browserFlashTestApp(fake)
+		var logs strings.Builder
+		app.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+		rec := httptest.NewRecorder()
+		app.handleBrowserFlashEnrolmentCode(rec, httptest.NewRequest(http.MethodPost, "/flash/enrolment-code?wifi_password=leak-pass-123", nil))
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("status = %d, want 502", rec.Code)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("Cache-Control = %q, want no-store", got)
+		}
+		logged := logs.String()
+		for _, secret := range []string{"ENROL-", "leak-pass-123"} {
+			if strings.Contains(logged, secret) {
+				t.Errorf("server log leaked %q: %s", secret, logged)
+			}
+		}
+	})
+
+	t.Run("unauthenticated redirects to sign-in", func(t *testing.T) {
+		fake := &browserFlashFake{enrolmentCodeErr: status.Error(codes.Unauthenticated, "token revoked")}
+		app := browserFlashTestApp(fake)
+		rec := httptest.NewRecorder()
+		app.handleBrowserFlashEnrolmentCode(rec, httptest.NewRequest(http.MethodPost, "/flash/enrolment-code", nil))
+		if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/auth/login") {
+			t.Errorf("status %d, Location %q; want 303 to /auth/login", rec.Code, rec.Header().Get("Location"))
+		}
+	})
 }
 
 func TestBrowserFlashRelease_ProxiesPreviewAndRefusals(t *testing.T) {
