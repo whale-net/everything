@@ -310,9 +310,12 @@ user currently owns (`leaflab/api/visibility.go`). A board the caller does not
 own gets the same `NotFound` as an unknown id, and an account with no
 `leaflab_user` row sees no boards. `GetBoardDetail` also withholds readings,
 regions and sensors from before the owner's history window, and drops sensors
-retired before that window. `GetSensorReadingHistory`, `GetDeviceConfig` and
-the other sensor-level reads are not yet owner-scoped; that follows in a later
-M12a task.
+retired before that window. The sensor-level reads (`GetSensorReadingHistory`,
+`GetDeviceConfig`, `GetSensorWiringHistory`, `ListSensorChanges`,
+`GetSensorChange`, `GetBoardSensorTimeline`) follow the same rule: a sensor,
+board or change the caller cannot see is `NotFound`, `GetDeviceConfig` answers
+`Found: false`, and history before the owner's window is clamped away
+(`visibility.go`'s `VisibleBoard`).
 
 **Two carve-outs that are not covered by this fence, by design:**
 

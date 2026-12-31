@@ -124,7 +124,7 @@ accepted only on the reads `ListBoards`, `ListBoardsWithState`,
 `SetBoardRegion`,
 `CreateEnrolmentCode`, `CreateRepairCode`, `CreateRegion`, `RenameRegion`,
 `ReparentRegion`). Board, sensor, sensor-change and wiring-history reads return only the
-owner's boards (`PermissionDenied` for another's). Every other RPC, and every streaming RPC, refuses it with `PermissionDenied` before
+owner's boards; another owner's board or sensor is `NotFound`, as an unknown id is. Every other RPC, and every streaming RPC, refuses it with `PermissionDenied` before
 the token is checked. A token never does more than its owner: board and sensor
 calls need the owner to own the board (no admin bypass), location calls need
 the owner to own the location. `apitoken.CredentialDenied`

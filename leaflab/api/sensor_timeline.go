@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -48,12 +47,19 @@ func (w TimelineWiring) equal(o TimelineWiring) bool {
 	})
 }
 
+// TimelineRegion is a region a sensor was placed in. Name is blank when the
+// caller does not own the region.
+type TimelineRegion struct {
+	RegionID int64
+	Name     string
+}
+
 // SensorHistory is what was recorded about one sensor. Each list is oldest first.
 type SensorHistory struct {
 	RegisteredAt time.Time
 	Names        []TimelineValue[string]
 	Wiring       []TimelineValue[TimelineWiring]
-	Regions      []TimelineValue[string]
+	Regions      []TimelineValue[TimelineRegion]
 	// Gaps are the times it was retired or missing from the board's reports.
 	Gaps []TimelineSpan
 }
@@ -132,7 +138,7 @@ func DeriveSensorTimeline(h SensorHistory, current TimelinePeriod, end *time.Tim
 		}
 		for _, r := range h.Regions {
 			if r.covers(at) {
-				p.Region = r.Value
+				p.Region = r.Value.Name
 			}
 		}
 		if n := len(out); n > 0 && out[n-1].To != nil && out[n-1].To.Equal(p.From) &&
@@ -160,18 +166,29 @@ func latestValue[T any](values []TimelineValue[T], at time.Time, none T) T {
 	return out
 }
 
-// GetBoardSensorTimeline returns each of a board's sensors with its periods.
-// Signed-in users may read any board.
+// GetBoardSensorTimeline returns each sensor the caller can see on a board they
+// own, with its periods. Everything before the caller's ownership is clamped
+// away, and regions the caller does not own are shown without a name.
 func (s *LeafLabAPIServer) GetBoardSensorTimeline(ctx context.Context, req *pb.GetBoardSensorTimelineRequest) (*pb.GetBoardSensorTimelineResponse, error) {
+	v, err := s.visibleBoard(ctx, req.BoardId)
+	if err != nil {
+		return nil, err
+	}
+	readerID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hidden, err := s.repo.HiddenSensorIDs(ctx, readerID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list hidden sensors: %v", err)
+	}
+	ownedRegions, err := s.repo.ListVisibleRegions(ctx, readerID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list visible regions: %v", err)
+	}
 	identity, err := s.repo.GetBoardIdentity(ctx, req.BoardId)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, status.Errorf(codes.NotFound, "board %d not found", req.BoardId)
-		}
 		return nil, status.Errorf(codes.Internal, "get board identity: %v", err)
-	}
-	if err := s.requireOwnBoardForCredential(ctx, req.BoardId); err != nil {
-		return nil, err
 	}
 	sensors, err := s.repo.ListSensorDetailsForBoard(ctx, req.BoardId)
 	if err != nil {
@@ -187,29 +204,46 @@ func (s *LeafLabAPIServer) GetBoardSensorTimeline(ctx context.Context, req *pb.G
 		BoardName: boardNameOrEmpty(identity.BoardName),
 	}
 	for _, sensor := range sensors {
+		if hidden[sensor.SensorID] {
+			continue
+		}
+		regionName := sensor.RegionName
+		if sensor.RegionID != nil {
+			if _, ok := ownedRegions[*sensor.RegionID]; !ok {
+				regionName = ""
+			}
+		}
+		latest := historyWindowTime(v, sensor.LatestRecordedAt)
 		row := &pb.SensorTimelineRow{
 			SensorId:       sensor.SensorID,
 			SensorName:     sensor.SensorName,
 			SensorTypeName: sensor.SensorTypeName,
 			Unit:           sensor.Unit,
-			RegionName:     sensor.RegionName,
+			RegionName:     regionName,
 			State:          SensorStateOf(sensor.Retired, sensor.MissingFromReport),
-			LastHeard:      lastHeardProto(sensor.LatestRecordedAt),
+			LastHeard:      lastHeardProto(latest),
 		}
 		// An active sensor is still running; any other ends when last heard.
 		var end *time.Time
 		if row.State != pb.SensorState_SENSOR_STATE_ACTIVE {
-			if sensor.LatestRecordedAt == nil {
+			if latest == nil {
 				resp.Sensors = append(resp.Sensors, row)
 				continue
 			}
-			end = sensor.LatestRecordedAt
+			end = latest
+		}
+		h := history[sensor.SensorID]
+		h.RegisteredAt = v.Clamp(h.RegisteredAt)
+		for i := range h.Regions {
+			if _, ok := ownedRegions[h.Regions[i].Value.RegionID]; !ok {
+				h.Regions[i].Value.Name = ""
+			}
 		}
 		current := TimelinePeriod{
 			Name:   sensor.SensorName,
 			Wiring: TimelineWiring{I2CAddress: sensor.I2CAddress, MuxPath: sensor.MuxPath},
 		}
-		for _, p := range DeriveSensorTimeline(history[sensor.SensorID], current, end) {
+		for _, p := range DeriveSensorTimeline(h, current, end) {
 			out := &pb.SensorTimelinePeriod{
 				SensorName: p.Name,
 				I2CAddress: p.Wiring.I2CAddress,
@@ -319,17 +353,20 @@ func (r *Repository) ListBoardSensorHistory(ctx context.Context, boardID int64) 
 	}
 
 	if err := each("sensor regions", `
-		SELECT h.sensor_id, h.valid_from, h.valid_to, rg.name
+		SELECT h.sensor_id, h.valid_from, h.valid_to, h.region_id, rg.name
 		FROM sensor_region_history h
 		JOIN sensor s ON s.sensor_id = h.sensor_id
 		JOIN region rg ON rg.region_id = h.region_id
 		WHERE s.board_id = $1
 		ORDER BY h.valid_from
 	`, func(rows pgx.Rows) error {
-		if err := rows.Scan(&id, &span.From, &span.To, &text); err != nil {
+		var region TimelineRegion
+		if err := rows.Scan(&id, &span.From, &span.To, &region.RegionID, &region.Name); err != nil {
 			return err
 		}
-		record(func(h *SensorHistory) { h.Regions = append(h.Regions, TimelineValue[string]{span, text}) })
+		record(func(h *SensorHistory) {
+			h.Regions = append(h.Regions, TimelineValue[TimelineRegion]{span, region})
+		})
 		return nil
 	}); err != nil {
 		return nil, err
