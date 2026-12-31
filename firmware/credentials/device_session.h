@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "firmware/credentials/attempt_result.h"
 #include "firmware/credentials/device_api_wire.h"
 #include "firmware/network/token_schedule.h"
 
@@ -61,9 +62,14 @@ class DeviceSession {
     kHasCredential,      // enrolled; token exchange applies
   };
 
+  // attempts, if given, is told how enrolment and token exchanges went.
   DeviceSession(const char* device_id, IIdentityStore* store, IHttpClient* http,
-                IEntropy* entropy)
-      : device_id_(device_id), store_(store), http_(http), entropy_(entropy) {}
+                IEntropy* entropy, IAttemptLog* attempts = nullptr)
+      : device_id_(device_id),
+        store_(store),
+        http_(http),
+        entropy_(entropy),
+        attempts_(attempts) {}
 
   // Resolves the starting phase from storage.
   Phase Init();
@@ -116,11 +122,15 @@ class DeviceSession {
   int RequestToken(const char* credential);
   void ScheduleCheck(uint32_t now_ms);
   void DiscardPending();
+  void Record(Attempt attempt, AttemptResult result) {
+    if (attempts_ != nullptr) attempts_->Record(attempt, result);
+  }
 
   const char* device_id_;
   IIdentityStore* store_;
   IHttpClient* http_;
   IEntropy* entropy_;
+  IAttemptLog* attempts_;
   bool force_exchange_ = false;
   bool check_requested_ = false;
   Check check_done_ = Check::kNone;

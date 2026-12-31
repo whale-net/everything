@@ -51,7 +51,7 @@ The tool reads the board's NVS partition (0x9000), changes only the settings you
 - Clear: `--clear KEY` (repeatable), e.g. `--clear enrol_code --clear dev_ota`.
 - Other `creds` keys: positional `key=value`, e.g. `mqtt_host=192.168.1.42`.
 
-**No overrides needed for prod:** an omitted key falls back to the broker endpoint returned by `POST /v1/token`, then to the flashed build's compile-time defaults — `api_host` `device.leaflab.whalenet.dev`, broker `rmq.whalenet.dev:40006` over TLS. `provision.py` cannot inspect a flashed binary's defaults, so it only reports the keys it was given. The on-device hotspot portal form (M7b, when built) will reuse the same optional-override model.
+**No overrides needed for prod:** an omitted key falls back to the broker endpoint returned by `POST /v1/token`, then to the flashed build's compile-time defaults — `api_host` `device.leaflab.whalenet.dev`, broker `rmq.whalenet.dev:40006` over TLS. `provision.py` cannot inspect a flashed binary's defaults, so it only reports the keys it was given. The on-device hotspot portal form (M7b, below) uses the same optional-override model.
 
 Test: `bazel test //leaflab/sensorboard:provision_test`.
 
@@ -79,7 +79,7 @@ The BOOT button (GPIO 0) acts only while the firmware is running. Holding it thr
 
 A board with no Wi-Fi network stored enters provisioning mode at boot.
 
-In provisioning mode the board opens a WPA2 hotspot named after its device ID (`leaflab-<mac>`), accepting only the sticker password written to the identity partition. Joining it should open the setup page (otherwise browse to `http://192.168.4.1/`). The page is a placeholder with no settings yet, so set Wi-Fi over USB (above). The board resumes normal operation after 10 minutes with no station joined and no request, or 30 minutes after entering; a short press restarts it sooner. A board with no sticker password opens no hotspot and returns to normal at once.
+In provisioning mode the board opens a WPA2 hotspot named after its device ID (`leaflab-<mac>`), accepting only the sticker password written to the identity partition. Joining it should open the setup page (otherwise browse to `http://192.168.4.1/`). The page shows the device ID, running build, dev-update mode and the last enrolment and connection results, and whether each secret is set (never its value). Each setting (Wi-Fi network and password, server address, enrolment code, dev-update mode) is left unchanged unless you choose Set or Clear; saving restarts the board. Dev-update mode is for operators. The board resumes normal operation after 10 minutes with no station joined and no request, or 30 minutes after entering; a short press restarts it sooner. A board with no sticker password opens no hotspot and returns to normal at once.
 
 The onboard blue LED (GPIO 2) shows the mode:
 

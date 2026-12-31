@@ -43,7 +43,7 @@ bazel run //leaflab/sensorboard:provision -- /dev/ttyUSB0 \
   --wifi-ssid MySSID --wifi-pass MyPass --enrol-code ABC123
 ```
 
-`--api-host` and the broker keys (`mqtt_host`, `mqtt_port`, `mqtt_tls`, positional `key=value`) are optional overrides; an omitted key falls back to the broker endpoint from `/v1/token`, then to the flashed build's compile-time defaults (prod: `api_host` `device.leaflab.whalenet.dev`, broker `rmq.whalenet.dev:40006` over TLS). `provision.py` cannot inspect a flashed binary's defaults, so it only reports the keys it was given. The on-device hotspot portal form (M7b, when built) will reuse the same optional-override model.
+`--api-host` and the broker keys (`mqtt_host`, `mqtt_port`, `mqtt_tls`, positional `key=value`) are optional overrides; an omitted key falls back to the broker endpoint from `/v1/token`, then to the flashed build's compile-time defaults (prod: `api_host` `device.leaflab.whalenet.dev`, broker `rmq.whalenet.dev:40006` over TLS). `provision.py` cannot inspect a flashed binary's defaults, so it only reports the keys it was given. The on-device hotspot portal form (M7b, `//firmware/portal`) uses the same optional-override model.
 
 Credentials survive firmware reflashes. Lost after `erase_flash`.
 

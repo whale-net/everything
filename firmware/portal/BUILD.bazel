@@ -72,9 +72,73 @@ cc_library(
     target_compatible_with = ESP32_COMPAT,
     deps = [
         ":hotspot",
+        ":portal_page",
         "@arduino_esp32//:DNSServer",
         "@arduino_esp32//:WebServer",
         "@arduino_esp32//:WiFi",
         "@pigweed//pw_log",
+    ],
+)
+
+# Host-safe.
+cc_library(
+    name = "portal_settings",
+    srcs = ["portal_settings.cc"],
+    hdrs = ["portal_settings.h"],
+)
+
+cc_library(
+    name = "portal_fake_store",
+    testonly = True,
+    hdrs = ["portal_fake_store.h"],
+    deps = [
+        ":portal_settings",
+        "//firmware/credentials:attempt_result",
+    ],
+)
+
+cc_test(
+    name = "portal_settings_test",
+    srcs = ["portal_settings_test.cc"],
+    deps = [
+        ":portal_fake_store",
+        ":portal_settings",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
+cc_test(
+    name = "portal_page_test",
+    srcs = ["portal_page_test.cc"],
+    deps = [
+        ":portal_fake_store",
+        ":portal_page",
+        ":portal_settings",
+        "@pigweed//pw_unit_test",
+        "@pigweed//pw_unit_test:logging_main",
+    ],
+)
+
+# Host-safe.
+cc_library(
+    name = "portal_page",
+    srcs = ["portal_page.cc"],
+    hdrs = ["portal_page.h"],
+    deps = [
+        ":portal_settings",
+        "//firmware/credentials:attempt_result",
+    ],
+)
+
+cc_library(
+    name = "esp32_portal_store",
+    srcs = ["esp32_portal_store.cc"],
+    hdrs = ["esp32_portal_store.h"],
+    target_compatible_with = ESP32_COMPAT,
+    deps = [
+        ":portal_settings",
+        "//firmware/credentials:attempt_result",
+        "@arduino_esp32//:Preferences",
     ],
 )
