@@ -411,6 +411,7 @@ go_test(
         "query_helpers_integration_test.go",
         "query_owner_integration_test.go",
         "query_repository_integration_test.go",
+        "two_owner_query_window_integration_test.go",
         "testdb_integration_test.go",
     ],
     embed = [":api_lib"],
