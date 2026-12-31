@@ -119,7 +119,8 @@ const reportableSensor = `(s.holds_name OR EXISTS (SELECT 1 FROM sensor_retireme
 		WHERE h.sensor_id = s.sensor_id AND h.valid_to IS NULL))`
 
 // GetSensor returns the SensorInfo for a specific device+sensor name, or
-// (zero, false) if not found. Used for cache-miss recovery. Region is not
+// (zero, false) if not found. Used for cache-miss recovery. A board still to
+// apply a rename reads under an earlier name of the sensor. Region is not
 // part of the result: readings resolve it from the sensor row at insert
 // time (see InsertReading).
 func (r *Repository) GetSensor(ctx context.Context, deviceID, sensorName string) (SensorInfo, bool, error) {
@@ -128,8 +129,15 @@ func (r *Repository) GetSensor(ctx context.Context, deviceID, sensorName string)
 		SELECT s.sensor_id, s.board_id
 		FROM sensor s
 		JOIN board b ON b.board_id = s.board_id
-		WHERE b.device_id = $1 AND s.name = $2 AND `+reportableSensor+`
-		ORDER BY s.holds_name DESC, s.sensor_id DESC
+		WHERE b.device_id = $1
+		  AND ((s.name = $2 AND `+reportableSensor+`)
+		       OR (s.holds_name
+		           AND EXISTS (SELECT 1 FROM sensor_desired_change c
+		                       WHERE c.sensor_id = s.sensor_id AND c.field = 'name'
+		                         AND c.valid_to IS NULL AND c.accepted_at IS NULL)
+		           AND EXISTS (SELECT 1 FROM sensor_name_history n
+		                       WHERE n.sensor_id = s.sensor_id AND n.name = $2 AND n.valid_to IS NOT NULL)))
+		ORDER BY s.name = $2 DESC, s.holds_name DESC, s.sensor_id DESC
 		LIMIT 1
 	`, deviceID, sensorName).Scan(&info.SensorID, &info.BoardID)
 	if err != nil {
