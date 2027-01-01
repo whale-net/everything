@@ -557,3 +557,43 @@ func (c *LeafLabClient) ListShares(ctx context.Context) (*leaflabapipb.ListShare
 	}
 	return resp, nil
 }
+
+// GetActiveSupportAccess returns the admin caller's active support access, if
+// any.
+func (c *LeafLabClient) GetActiveSupportAccess(ctx context.Context) (*leaflabapipb.GetActiveSupportAccessResponse, error) {
+	resp, err := c.api.GetActiveSupportAccess(ctx, &leaflabapipb.GetActiveSupportAccessRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get active support access: %w", err)
+	}
+	return resp, nil
+}
+
+// FindSupportUsers offers users by exact name, email, board name or device id.
+func (c *LeafLabClient) FindSupportUsers(ctx context.Context, query string) (*leaflabapipb.FindSupportUsersResponse, error) {
+	resp, err := c.api.FindSupportUsers(ctx, &leaflabapipb.FindSupportUsersRequest{Query: query})
+	if err != nil {
+		return nil, fmt.Errorf("failed to find support users: %w", err)
+	}
+	return resp, nil
+}
+
+// StartSupportAccess starts a 60-minute view-only support access for one user.
+func (c *LeafLabClient) StartSupportAccess(ctx context.Context, targetUserID int64, reason string) (*leaflabapipb.StartSupportAccessResponse, error) {
+	resp, err := c.api.StartSupportAccess(ctx, &leaflabapipb.StartSupportAccessRequest{
+		TargetUserId: targetUserID,
+		Reason:       reason,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to start support access: %w", err)
+	}
+	return resp, nil
+}
+
+// EndSupportAccess ends the admin caller's active support access early.
+func (c *LeafLabClient) EndSupportAccess(ctx context.Context, accessID int64) (*leaflabapipb.EndSupportAccessResponse, error) {
+	resp, err := c.api.EndSupportAccess(ctx, &leaflabapipb.EndSupportAccessRequest{SupportAccessId: accessID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to end support access %d: %w", accessID, err)
+	}
+	return resp, nil
+}
