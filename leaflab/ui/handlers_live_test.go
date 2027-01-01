@@ -206,7 +206,7 @@ func assertNoFormControls(t *testing.T, markup string) {
 }
 
 func TestBoardEvents_EventPushesStatusWithoutForms(t *testing.T) {
-	for _, tab := range []string{"overview", "edit"} {
+	for _, tab := range []string{"sensor-history", "edit"} {
 		t.Run(tab, func(t *testing.T) {
 			fake := &liveFake{chipPageFake: newChipPageFake(true)}
 			transport := boardEventsFake{handler: make(chan rmq.MessageHandler, 1)}
@@ -245,7 +245,7 @@ func TestBoardEvents_WithoutBrokerStillUpdates(t *testing.T) {
 			t.Cleanup(func() { closeBroker() }) //nolint:errcheck
 			srv := newLiveServer(t, fake, hub)
 
-			frames := openStream(t, srv.URL+"/boards/7/events")
+			frames := openStream(t, srv.URL+"/boards/7/events?tab=sensor-history")
 			assert.Contains(t, nextFrame(t, frames, 2*time.Second), "Rejected")
 			fake.live.Store(true)
 			assert.Contains(t, nextFrame(t, frames, 10*time.Second), ">Live<")
@@ -317,7 +317,7 @@ func TestBoardEvents_ReconnectCatchesUp(t *testing.T) {
 	hub, closeBroker := newBoardEventsHub("", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(func() { closeBroker() }) //nolint:errcheck
 	srv := newLiveServer(t, fake, hub)
-	url := srv.URL + "/boards/7/events"
+	url := srv.URL + "/boards/7/events?tab=sensor-history"
 
 	ctx, disconnect := context.WithCancel(context.Background())
 	defer disconnect()
@@ -332,6 +332,31 @@ func TestBoardEvents_ReconnectCatchesUp(t *testing.T) {
 	caughtUp := nextFrame(t, openStreamFrom(t, context.Background(), url, id), 2*time.Second)
 	assert.Contains(t, caughtUp, ">Live<")
 	assert.NotContains(t, caughtUp, "Rejected")
+}
+
+// Overview's stream carries no change or wiring content, and a non-owner's
+// sensor-history stream falls back to the overview.
+func TestBoardEvents_OverviewAndNonOwnerStreamsOmitSensorChanges(t *testing.T) {
+	for name, tc := range map[string]struct {
+		owned bool
+		url   string
+	}{
+		"overview":          {owned: true, url: "/boards/7/events?tab=overview"},
+		"non-owner history": {owned: false, url: "/boards/7/events?tab=sensor-history"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &liveFake{chipPageFake: newChipPageFake(tc.owned)}
+			hub, closeBroker := newBoardEventsHub("", slog.New(slog.NewTextHandler(io.Discard, nil)))
+			t.Cleanup(func() { closeBroker() }) //nolint:errcheck
+			srv := newLiveServer(t, fake, hub)
+
+			first := nextFrame(t, openStream(t, srv.URL+tc.url), 2*time.Second)
+			assert.Contains(t, first, "canopy-temp")
+			assert.NotContains(t, first, "Rejected")
+			assert.NotContains(t, first, "Wiring history")
+			assert.NotContains(t, first, `id="sensor-changes"`)
+		})
+	}
 }
 
 // The page keeps every form outside the region pushed updates replace.
