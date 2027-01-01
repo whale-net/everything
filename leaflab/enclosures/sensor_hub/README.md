@@ -4,9 +4,10 @@ One fused enclosure for the LeafLab I2C local sensors: a TCA9548A mux bay with
 two sensor pods printed onto its side, so the three boards sit on one tidy
 block with no loose breakout boxes.
 
-The main bus enters the mux bay through the -X wall. Two wire tunnels through
-the divider carry the channel leads straight into each pod, so every jumper
-from the mux to a sensor stays inside the enclosure. The humidity pod gets a
+The main bus enters the mux bay through the -X wall. Two open-topped slots
+through the divider carry the channel leads straight into each pod, so every
+jumper from the mux to a sensor stays inside the enclosure and the leads drop
+in from above. The humidity pod gets a
 louvered lid over the SHT31-D DFN; the light pod is left open at the surface so
 the BH1750 sits uncovered in daylight.
 
@@ -26,7 +27,7 @@ V / GND / SCL / SDA wires clamp from outside.
 
 | File | Part | Inside (mm) | Notes |
 | --- | --- | --- | --- |
-| `hub_body.scad` | Fused body (Ø6 bus hole) | mux 36 × 26 × 16, pods 22 × 16 × 12 | Four mux bosses, Ø6 main-bus exit, two internal wire tunnels, open-topped light pod |
+| `hub_body.scad` | Fused body (Ø6 bus hole) | mux 36 × 26 × 16, pods 22 × 16 × 20 (light pod 26 deep) | Four mux bosses, Ø6 main-bus exit, two open-topped wire slots, open-topped light pod |
 | `hub_body_terminal.scad` | Fused body (terminal block) | same | Adds the -X terminal tower: 4-way 5.08 mm block pocket, top-open for fitting and screwdriver access, with a pin chase into the bay |
 | `hub_lid_mux.scad` | Mux friction-fit lid | — | Plain lid, same as the breakout-box mux lid |
 | `hub_lid_humid.scad` | SHT31-D pod lid | — | Three louver slots starting over the DFN aperture |
@@ -43,16 +44,19 @@ V / GND / SCL / SDA wires clamp from outside.
    chase to the same pin row.
 2. **Mux:** the TCA9548A screws down onto the four 3 mm bosses (M3 self-tapping
    into the 2.8 mm pilots). Both 12-pin rows stay clear of the walls.
-3. **Internal:** one 6 × 6 mm tunnel through the divider feeds each pod. The
-   humidity pod tunnel lines up with the SHT31-D header row, the light pod
-   tunnel with the BH1750 header row, so each 4-wire lead runs straight from
-   the mux channel pins to the sensor without leaving the box.
+3. **Internal:** one 6 mm open-topped slot through the divider feeds each pod,
+   cut full height to the top of the bay so the leads lay in from above. The
+   humidity slot lines up with the SHT31-D header row, the light slot with the
+   BH1750 header row, so each 4-wire lead runs straight from the mux channel
+   pins to the sensor without leaving the box.
 
-Each sensor board sits with its header row facing the tunnel and its sensing
+Each sensor board sits with its header row facing the slot and its sensing
 element toward the +X end of its pod: the SHT31 DFN under the louver, the
 BH1750 optical window at the open top of the light pod. Trim the header tails
 flush (or fit the board on a 1.5 mm pad) so the pins do not bottom out on the
-floor.
+floor. The pods are 20 mm tall and the light pod 26 mm deep, which leaves room
+to clamp the channel leads into a 4-pin screw terminal and bend the cable
+under the lid.
 
 ## Print and assemble
 
@@ -62,10 +66,11 @@ bazel build //leaflab/enclosures/sensor_hub:all
 
 Or open the `.scad` files directly and export each STL. Print the body
 bottom-down and the lids plug-up (the lid files are oriented that way). Three
-walls, 0.2 mm layers, no supports: the wire tunnels are 6 mm bridges.
+walls, 0.2 mm layers, no supports: the wire slots are open at the top, so
+there is nothing to bridge.
 
-1. Screw the mux into the bay, feed the main bus through the Ø6 hole, and
-   thread the two channel leads through the tunnels into their pods.
+1. Screw the mux into the bay, feed the main bus through the Ø6 hole, and lay
+   the two channel leads into the slots on their way to the pods.
 2. Seat the SHT31-D in the -Y pod and the BH1750 in the +Y pod, plug each lead
    onto its header row, and press the louvered lid onto the humidity pod. The
    light pod stays open — do not cover it.

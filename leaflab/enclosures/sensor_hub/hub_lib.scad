@@ -22,16 +22,15 @@ mux_boss_d = 6.5;
 mux_pilot_d = 2.8;
 
 /* [Sensor pods] */
-pod_ix = 22;            // fits the SHT31-D and BH1750 with header clearance
+pod_ix = 22;            // humidity pod depth, SHT31-D plus header clearance
+light_pod_ix = 26;      // light pod runs deeper for the screw terminal and leads
 pod_iy = 16;
-pod_ih = 12;            // header posts end 0.4 mm below the lid plug
+pod_ih = 20;            // clears a 4-pin screw terminal plus the wire bend
 pod_gap = wall;         // divider between the two pods
 pod_plug_h = 1.5;       // shallow lid plug so the posts clear it
 
 /* [Wiring] */
-wire_tunnel_w = 6;
-wire_tunnel_h = 6;
-wire_tunnel_r = 2;
+wire_tunnel_w = 6;      // open slot width between the bay and each pod
 bus_d = 6;
 bus_y = -8.5;           // lines up with the mux main-bus pin row
 
@@ -62,9 +61,10 @@ mux_h = floor_t + mux_ih;          // 17.8
 divider_x0 = mux_ix/2;             // 18.0, mux cavity's +X wall face
 pod_x0 = divider_x0 + wall;        // 20.4
 pod_x1 = pod_x0 + pod_ix;          // 42.4
+light_pod_x1 = pod_x0 + light_pod_ix;
 pod_cx = (pod_x0 + pod_x1)/2;      // 31.4
 wing_x0 = divider_x0;              // 18.0
-wing_x1 = pod_x1 + wall;           // 44.8
+wing_x1 = light_pod_x1 + wall;
 wing_ox = wing_x1 - wing_x0;       // 26.8
 
 pods_iy = 2*pod_iy + pod_gap;      // 34.4
@@ -105,20 +105,14 @@ module rrect_bounds(x0, x1, y0, y1, r) {
 }
 
 module wire_tunnel(y, length = wall + 2) {
-    // Rounded-top wire passage through the divider wall, running along X.
+    // Open-topped slot through the divider; leads drop in from above instead
+    // of being threaded through a hole.
+    slot_h = mux_h - floor_t + 1;
     translate([divider_x0 - 1, y, floor_t])
         rotate([0, 90, 0])
             linear_extrude(height = length)
-                translate([-wire_tunnel_h, 0])
-                    union() {
-                        translate([0, -wire_tunnel_w/2])
-                            square([wire_tunnel_h - wire_tunnel_r, wire_tunnel_w]);
-                        hull()
-                            for (s = [-1, 1])
-                                translate([wire_tunnel_h - wire_tunnel_r,
-                                           s * (wire_tunnel_w/2 - wire_tunnel_r)])
-                                    circle(r = wire_tunnel_r);
-                    }
+                translate([-slot_h, -wire_tunnel_w/2])
+                    square([slot_h, wire_tunnel_w]);
 }
 
 module hub_body(bus = "hole") {
@@ -151,10 +145,10 @@ module hub_body(bus = "hole") {
         translate([0, 0, floor_t])
             linear_extrude(height = mux_ih + eps) rrect(mux_ix, mux_iy, 1);
         // Sensor pod cavities.
-        for (y0 = [hum_y0, light_y0])
+        for (y0 = [[hum_y0, pod_x1], [light_y0, light_pod_x1]])
             translate([0, 0, floor_t])
                 linear_extrude(height = pod_ih + eps)
-                    rrect_bounds(pod_x0, pod_x1, y0, y0 + pod_iy, 1);
+                    rrect_bounds(pod_x0, y0[1], y0[0], y0[0] + pod_iy, 1);
         if (bus == "terminal") {
             // Block pocket, open at the top for fitting and screwdriver access.
             translate([tb_inner_x0, -tb_half_y, tb_seat - eps])
