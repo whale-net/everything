@@ -406,7 +406,7 @@ func (f *fakeRepository) ListSensorConfigEvidenceForBoard(_ context.Context, boa
 	var out []sensorConfigEvidence
 	for _, inv := range f.inventory[boardID] {
 		out = append(out, sensorConfigEvidence{
-			SensorID:  inv.SensorID,
+			SensorID:    inv.SensorID,
 			HasWiring:   true,
 			Wiring:      inv,
 			CurrentName: inv.Name,
@@ -792,6 +792,45 @@ func (f *fakeRepository) GetRegionTree(_ context.Context, rootRegionID int64) ([
 }
 
 // -- M12a: visibility helpers (visibility.go) repositoryStore methods ---------
+
+// Access mirrors the real owner-only access rule against the fake fixtures.
+func (f *fakeRepository) Access(_ context.Context, userID int64, thing Thing) (AccessAnswer, error) {
+	ans := AccessAnswer{UserID: userID, Thing: thing, Level: AccessNone}
+	if userID == 0 {
+		return ans, nil
+	}
+	ownerAnswer := func(thing Thing, from time.Time) AccessAnswer {
+		a := AccessAnswer{
+			UserID: userID, Thing: thing, MaySee: true, MayChange: true,
+			Level: AccessChange, Disclose: allFieldClasses(),
+			Grant: &GrantRef{Kind: GrantOwner},
+		}
+		if !from.IsZero() {
+			a.Earliest = from
+			a.ReadingLimit = &ReadingLimit{From: from}
+		}
+		return a
+	}
+	switch thing.Kind {
+	case ThingBoard:
+		if owner, ok := f.owners[thing.ID]; ok && owner == userID {
+			return ownerAnswer(thing, f.historyFrom[thing.ID]), nil
+		}
+	case ThingSensor:
+		boardID, ok := f.sensorBoards[thing.ID]
+		if !ok || f.hiddenSensors[thing.ID] {
+			return ans, nil
+		}
+		if owner, ok := f.owners[boardID]; ok && owner == userID {
+			return ownerAnswer(thing, f.historyFrom[boardID]), nil
+		}
+	case ThingRegion:
+		if region, ok := f.regions[thing.ID]; ok && region.OwnerLeaflabUserID != nil && *region.OwnerLeaflabUserID == userID {
+			return ownerAnswer(thing, time.Time{}), nil
+		}
+	}
+	return ans, nil
+}
 
 // ListVisibleBoards derives the owned boards from f.owners, with HistoryFrom
 // taken from f.historyFrom (zero when absent).

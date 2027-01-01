@@ -160,14 +160,19 @@ func (s *LeafLabAPIServer) CheckBrowserFlashBoard(ctx context.Context, req *pb.C
 			Ownership: pb.BrowserFlashBoardOwnership_BROWSER_FLASH_BOARD_OWNERSHIP_NONE,
 		}, nil
 	}
+	ans, err := s.repo.Access(ctx, callerID, Thing{Kind: ThingBoard, ID: row.BoardID})
+	if err != nil {
+		s.logger.Error("browser flash board access check failed", "board_id", row.BoardID, "error", err)
+		return nil, status.Error(codes.Internal, "browser flash board access check failed")
+	}
 	resp := &pb.CheckBrowserFlashBoardResponse{Known: true}
 	switch {
-	case row.OwnerUserID == nil:
-		resp.Ownership = pb.BrowserFlashBoardOwnership_BROWSER_FLASH_BOARD_OWNERSHIP_UNOWNED
-	case *row.OwnerUserID == callerID:
+	case ans.MaySee && ans.Grant != nil && ans.Grant.Kind == GrantOwner:
 		resp.Ownership = pb.BrowserFlashBoardOwnership_BROWSER_FLASH_BOARD_OWNERSHIP_CALLER
 		resp.DisplayName = row.DisplayName
 		resp.HasCurrentOwnerAndValidCredential = row.HasCurrentOwnerAndValidCredential
+	case row.OwnerUserID == nil:
+		resp.Ownership = pb.BrowserFlashBoardOwnership_BROWSER_FLASH_BOARD_OWNERSHIP_UNOWNED
 	default:
 		resp.Ownership = pb.BrowserFlashBoardOwnership_BROWSER_FLASH_BOARD_OWNERSHIP_OTHER
 	}

@@ -304,25 +304,42 @@ Re-parenting never changes ownership, and the cycle check (parent = self
 or a descendant → `codes.FailedPrecondition`) runs after authorization, via
 a single recursive-CTE ancestor walk (`Repository.ReparentCreatesCycle`).
 
-Board reads are owner-only, for every caller, admins included: `ListBoards`,
-`ListBoardsWithState` and `GetBoardDetail` return only boards the caller's
-user currently owns (`leaflab/api/visibility.go`). A board the caller does not
-own gets the same `NotFound` as an unknown id, and an account with no
-`leaflab_user` row sees no boards. `GetBoardDetail` also withholds readings,
-regions and sensors from before the owner's history window, and drops sensors
-retired before that window. The sensor-level reads (`GetSensorReadingHistory`,
-`GetDeviceConfig`, `GetSensorWiringHistory`, `ListSensorChanges`,
-`GetSensorChange`, `GetBoardSensorTimeline`) follow the same rule: a sensor,
-board or change the caller cannot see is `NotFound`, `GetDeviceConfig` answers
-`Found: false`, and history before the owner's window is clamped away
-(`visibility.go`'s `VisibleBoard`).
+One access rule (`Repository.Access`, `leaflab/api/access.go`) answers per
+(user, thing) whether the caller may see or change a board, region or sensor,
+the access level, which field classes may be disclosed, the earliest readable
+date, any reading limit by location and time, and which grant allowed it (kind
+plus grant row id). Its grant kinds are an extensible set held in that rule
+alone: today only `owner` is honoured; `friend` is defined for `board_share`
+but is not honoured until the board-sharing milestone. Every caller
+(`visibility.go`, `server.go`, `query.go`, `export.go`, `membership.go`,
+`sensor_timeline.go`, `sensor_change_server.go`, `browser_flash.go` and the
+firmware reads) consumes that answer and adds no access filter of its own;
+`ListVisibleBoards`, `ListVisibleRegions`, `HiddenSensorIDs`, `visibleBoard`,
+`visibleSensor`, `visibleRegion`, `authorizeBoardWrite` and
+`authorizeRegionWrite` all derive from it.
+
+Board reads are owner-only for now, for every caller, admins included:
+`ListBoards`, `ListBoardsWithState` and `GetBoardDetail` return only boards the
+caller's user may see. A board the caller does not see gets the same `NotFound`
+as an unknown id, and an account with no `leaflab_user` row sees no boards.
+`GetBoardDetail` also withholds readings, regions and sensors from before the
+owner's history window, and drops sensors retired before that window. The
+sensor-level reads (`GetSensorReadingHistory`, `GetDeviceConfig`,
+`GetSensorWiringHistory`, `ListSensorChanges`, `GetSensorChange`,
+`GetBoardSensorTimeline`) follow the same rule: a sensor, board or change the
+caller cannot see is `NotFound`, `GetDeviceConfig` answers `Found: false`, and
+history before the owner's window is clamped away (`visibility.go`'s
+`VisibleBoard`).
 
 The history window starts at the current owner's `valid_from`. Migration 040's
 `full_history` flag keeps everything for the one ownership already open at the
 upgrade on a board with no earlier ownership record; every ownership inserted
-later defaults to FALSE and sees only its own period. Locations with no owner at
-the upgrade go to the longest-standing admin, or stay hidden from everyone when
-there is no admin.
+later defaults to FALSE and sees only its own period. Migration 044 adds
+`board_share` (ended shares kept, no rows backfilled so nothing is shared after
+upgrade; closing an ownership period ends the board's open shares in the same
+transaction) and `leaflab_user.email_verified` (default FALSE). Locations with
+no owner at the upgrade go to the longest-standing admin, or stay hidden from
+everyone when there is no admin.
 
 `QueryReadings` (`query.go`) applies the same rules to every series, count and
 figure: boards, sensors, regions and sensor types the caller cannot see are
