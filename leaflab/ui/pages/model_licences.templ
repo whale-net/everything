@@ -18,8 +18,13 @@ type ModelLicence struct {
 	Copyright   string
 	LicenceName string
 	LicenceText string
-	SHA256      string
-	SourceLinks []ModelLicenceLink
+	// VersionBestKnown marks a version upstream does not pin.
+	VersionBestKnown bool
+	// SHA256 hashes SHA256Subject; ServedWASMSHA256 hashes the served file.
+	SHA256           string
+	SHA256Subject    string
+	ServedWASMSHA256 string
+	SourceLinks      []ModelLicenceLink
 }
 
 // ModelLicencesPageData is what the third-party licences page renders.
@@ -43,10 +48,23 @@ templ ModelLicencesPage(data ModelLicencesPageData) {
 			<section id={ "licence-" + licence.ID } class="card bg-base-100 shadow-sm">
 				<div class="card-body space-y-2">
 					<h2 class="card-title">{ licence.Name }</h2>
-					<p>Version { licence.Version }</p>
+					<p>
+						Version { licence.Version }
+						if licence.VersionBestKnown {
+							<span class="badge badge-ghost badge-sm">best-known</span>
+						}
+					</p>
 					<p>{ licence.Copyright }</p>
 					if licence.SHA256 != "" {
-						<p>sha256 { licence.SHA256 }</p>
+						<p>
+							sha256 { licence.SHA256 }
+							if licence.SHA256Subject != "" {
+								<span>({ licence.SHA256Subject })</span>
+							}
+						</p>
+					}
+					if licence.ServedWASMSHA256 != "" {
+						<p>served openscad.wasm sha256 { licence.ServedWASMSHA256 }</p>
 					}
 					<p>{ licence.LicenceName }</p>
 					if len(licence.SourceLinks) > 0 {

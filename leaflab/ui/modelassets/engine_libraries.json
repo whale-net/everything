@@ -1,6 +1,7 @@
 {
   "openscad_version": "2026.11-RC1",
   "engine_sha256": "fc9ffeed7e48dcd8aed3b0de89f93a7a1b375c22387b6dfeac8987aa73a8f387",
+  "engine_sha256_subject": "OpenSCAD 2026.11-RC1 WebAssembly-web.zip upstream release archive",
   "notice": "OpenSCAD, unmodified upstream build",
   "source_links": [
     {
@@ -36,7 +37,8 @@
       "name": "zlib",
       "version": "1.3.1",
       "copyright": "Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler",
-      "licence_name": "zlib License"
+      "licence_name": "zlib License",
+      "version_best_known": true
     },
     {
       "id": "gmp",
@@ -64,14 +66,16 @@
       "name": "Eigen",
       "version": "3.4.0",
       "copyright": "Copyright Eigen contributors",
-      "licence_name": "MPL-2.0"
+      "licence_name": "MPL-2.0",
+      "version_best_known": true
     },
     {
       "id": "libffi",
       "name": "libffi",
       "version": "3.4.8",
       "copyright": "Copyright (C) 1996-2024 Anthony Green, Red Hat, Inc. and others",
-      "licence_name": "MIT License"
+      "licence_name": "MIT License",
+      "version_best_known": true
     },
     {
       "id": "glib",
@@ -85,42 +89,48 @@
       "name": "libzip",
       "version": "1.11.4",
       "copyright": "Copyright (C) Dieter Baron and Thomas Klausner",
-      "licence_name": "BSD-3-Clause"
+      "licence_name": "BSD-3-Clause",
+      "version_best_known": true
     },
     {
       "id": "freetype",
       "name": "FreeType",
       "version": "2.13.3",
       "copyright": "Copyright (C) FreeType Project contributors",
-      "licence_name": "FreeType License (FTL)"
+      "licence_name": "FreeType License (FTL)",
+      "version_best_known": true
     },
     {
       "id": "libxml2",
       "name": "libxml2",
       "version": "2.14.4",
       "copyright": "Copyright (C) GNOME contributors",
-      "licence_name": "MIT License"
+      "licence_name": "MIT License",
+      "version_best_known": true
     },
     {
       "id": "fontconfig",
       "name": "Fontconfig",
       "version": "2.16.0",
       "copyright": "Copyright (C) Keith Packard and Fontconfig contributors",
-      "licence_name": "MIT License"
+      "licence_name": "MIT License",
+      "version_best_known": true
     },
     {
       "id": "harfbuzz",
       "name": "HarfBuzz",
       "version": "11.2.1",
       "copyright": "Copyright (C) HarfBuzz contributors",
-      "licence_name": "MIT License"
+      "licence_name": "MIT License",
+      "version_best_known": true
     },
     {
       "id": "doubleconversion",
       "name": "double-conversion",
       "version": "3.3.0",
       "copyright": "Copyright 2006-2011 the V8 project authors",
-      "licence_name": "BSD-3-Clause"
+      "licence_name": "BSD-3-Clause",
+      "version_best_known": true
     },
     {
       "id": "lib3mf",
@@ -134,21 +144,24 @@
       "name": "Cairo",
       "version": "1.18.4",
       "copyright": "Copyright (C) Cairo contributors",
-      "licence_name": "LGPL-2.1-or-later or MPL-1.1"
+      "licence_name": "LGPL-2.1-or-later or MPL-1.1",
+      "version_best_known": true
     },
     {
       "id": "libexpat",
       "name": "Expat",
       "version": "2.7.1",
       "copyright": "Copyright (C) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper",
-      "licence_name": "MIT License"
+      "licence_name": "MIT License",
+      "version_best_known": true
     },
     {
       "id": "liblzma",
       "name": "liblzma",
       "version": "5.8.1",
       "copyright": "Copyright (C) Lasse Collin and XZ Utils contributors",
-      "licence_name": "Public Domain"
+      "licence_name": "Public Domain",
+      "version_best_known": true
     },
     {
       "id": "emscripten",
