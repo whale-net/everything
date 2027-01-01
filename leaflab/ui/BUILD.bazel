@@ -57,6 +57,7 @@ go_library(
         "handlers_auth.go",
         "handlers_boards.go",
         "handlers_browser_flash.go",
+        "handlers_support_trail.go",
         "handlers_chips.go",
         "handlers_dashboard_board.go",
         "handlers_dashboard_location.go",

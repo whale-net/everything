@@ -1,0 +1,49 @@
+package pages
+
+import (
+	"time"
+
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/leaflab/ui/components"
+)
+
+// SupportTrailData carries the rendered state for the owner's support trail.
+type SupportTrailData struct {
+	Entries []*leaflabapipb.SupportTrailEntry
+	LoadErr error
+	Now     time.Time
+}
+
+// SupportTrail renders the owner's own list of support accesses, newest
+// first, with each access's admin name, reason, start and end and viewed
+// items.
+templ SupportTrail(data components.LayoutData, entries []*leaflabapipb.SupportTrailEntry, loadErr error) {
+	@components.Layout(data) {
+		<h1 class="text-2xl font-bold mb-4">Support trail</h1>
+		if loadErr != nil {
+			<div role="alert" class="alert alert-error mb-4">
+				<span class="text-sm">Failed to load your support trail.</span>
+			</div>
+		} else if len(entries) == 0 {
+			<div class="card bg-base-100 border border-base-300 shadow-sm">
+				<div class="card-body items-center text-center py-12">
+					<p class="text-base-content/60">No admin has viewed your content.</p>
+				</div>
+			</div>
+		} else {
+			<div class="flex flex-col gap-4">
+				for _, entry := range entries {
+					<div class="card bg-base-100 border border-base-300 shadow-sm">
+						<div class="card-body">
+							<h2 class="card-title text-base">{ entry.GetSupportAccess().GetAdminDisplayName() }</h2>
+							<p class="text-sm">{ entry.GetSupportAccess().GetReason() }</p>
+							<p class="text-xs text-base-content/70">
+								Viewed { len(entry.GetViews()) } item(s). An admin could look but could not change anything.
+							</p>
+						</div>
+					</div>
+				}
+			</div>
+		}
+	}
+}

@@ -320,7 +320,11 @@ A support grant discloses the same broad classes as ownership (board and owner
 names, sensors, readings, locations, configuration, wiring, changes and
 firmware) but never enrolment codes or owner contact, and it never includes
 content shared with the target. A support view request answers for the target
-only, never mixed with the admin's own boards.
+only, never mixed with the admin's own boards. A support access records every
+viewed item with its name as kept when viewed; the target's own trail
+(`GET /support-trail`, `ListSupportTrail`, `GetSupportNotice`,
+`MarkSupportTrailOpened`) is append-only and web-sign-in only, and every
+signed-in page shows a new-visit notice until the owner opens the list.
 A friend grant is view-only on the board and its sensors, discloses only the board name, owner
 display name, sensor names/types/units and readings, and uses the owner's
 history window (`full_history` respected, earlier-retired sensors hidden).

@@ -557,3 +557,33 @@ func (c *LeafLabClient) ListShares(ctx context.Context) (*leaflabapipb.ListShare
 	}
 	return resp, nil
 }
+
+// ListSupportTrail lists the signed-in owner's own support accesses, newest
+// first, with what was viewed under each.
+func (c *LeafLabClient) ListSupportTrail(ctx context.Context) (*leaflabapipb.ListSupportTrailResponse, error) {
+	resp, err := c.api.ListSupportTrail(ctx, &leaflabapipb.ListSupportTrailRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list support trail: %w", err)
+	}
+	return resp, nil
+}
+
+// GetSupportNotice reports whether the signed-in owner has a new support
+// access or view since they last opened their trail list.
+func (c *LeafLabClient) GetSupportNotice(ctx context.Context) (*leaflabapipb.GetSupportNoticeResponse, error) {
+	resp, err := c.api.GetSupportNotice(ctx, &leaflabapipb.GetSupportNoticeRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get support notice: %w", err)
+	}
+	return resp, nil
+}
+
+// MarkSupportTrailOpened records that the signed-in owner opened their trail
+// list, clearing the new-visit notice.
+func (c *LeafLabClient) MarkSupportTrailOpened(ctx context.Context) (*leaflabapipb.MarkSupportTrailOpenedResponse, error) {
+	resp, err := c.api.MarkSupportTrailOpened(ctx, &leaflabapipb.MarkSupportTrailOpenedRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to mark support trail opened: %w", err)
+	}
+	return resp, nil
+}

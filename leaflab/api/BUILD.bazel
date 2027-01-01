@@ -53,6 +53,7 @@ go_library(
         "setup_proposals.go",
         "sharing.go",
         "support_access_store.go",
+        "support_trail_server.go",
         "units.go",
         "user_settings.go",
         "visibility.go",

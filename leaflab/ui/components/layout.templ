@@ -24,6 +24,15 @@ type LayoutData struct {
 	// SetupHelp shows the setup help link. Off by default because the feature
 	// is not offered until whagent-net enforces the read restriction.
 	SetupHelp bool
+	// SupportNotice, when set, shows the new-visit notice linking to the
+	// owner's support trail. Nil on pages with no notice.
+	SupportNotice *SupportNotice
+}
+
+// SupportNotice is the new-visit notice data rendered on every signed-in page.
+type SupportNotice struct {
+	Active bool
+	EndsAt string
 }
 
 // nav is leaflab-ui's app-owned nav item list (FR1a — htmxui.Shell
@@ -83,6 +92,11 @@ templ Layout(data LayoutData) {
 		}),
 		Themes: htmxui.Themes,
 	}) {
+		if data.SupportNotice != nil {
+			<div role="status" class="alert alert-info mb-4">
+				<a href="/support-trail">An admin looked at your content and could change nothing. View support trail.</a>
+			</div>
+		}
 		{ children... }
 	}
 }

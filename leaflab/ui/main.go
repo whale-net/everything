@@ -575,6 +575,7 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 			mux.HandleFunc(path, handleAgentAccessUnavailable)
 		}
 	}
+	mux.HandleFunc("GET /support-trail", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportTrail)))
 	mux.HandleFunc("/settings", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSettings)))
 	mux.HandleFunc("POST /settings/time-zone", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSetUserTimeZone)))
 	mux.HandleFunc("POST /settings/setup-agent-changes", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSetSetupAgentChanges)))
