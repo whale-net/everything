@@ -89,6 +89,7 @@ func TestHelpTools_ListBoardTypesAndFullDescriptionsCoverEverySection(t *testing
 		assert.NotEmpty(t, out.Modes, "modes")
 		assert.NotEmpty(t, out.Flashing, "flashing")
 		assert.NotEmpty(t, out.Provisioning, "provisioning")
+		assert.NotEmpty(t, out.FirstReading, "first reading")
 		assert.NotEmpty(t, out.Troubleshooting, "troubleshooting")
 		if len(out.Wiring) == 0 {
 			assert.Equal(t, boards.NoWiringAnswer, out.WiringAnswer, "no-wiring answer")
@@ -96,6 +97,31 @@ func TestHelpTools_ListBoardTypesAndFullDescriptionsCoverEverySection(t *testing
 		}
 		assert.NotEmpty(t, out.MuxPlanningAnswer, "multiplexer planning answer")
 	}
+}
+
+func TestHelpTools_FirstReadingBoardGuidance(t *testing.T) {
+	session := newHelpToolsSession(t, nil)
+
+	fullRes, fullText := helpToolsCall(t, session, "get_board_description", `{"board_type":"elegoo_esp32"}`)
+	require.False(t, fullRes.IsError, fullText)
+	full := helpToolsDecode[GetBoardDescriptionOutput](t, fullRes)
+	require.NotEmpty(t, full.FirstReading, "full description must include first_reading guidance")
+	titles := make([]string, 0, len(full.FirstReading))
+	for _, entry := range full.FirstReading {
+		titles = append(titles, entry.Title)
+	}
+	assert.Contains(t, titles, "Check a first reading on LeafLab")
+	assert.Contains(t, titles, "Add a sensor by hand on LeafLab")
+
+	sectionRes, sectionText := helpToolsCall(t, session, "get_board_description",
+		`{"board_type":"elegoo_esp32","section":"first_reading"}`)
+	require.False(t, sectionRes.IsError, sectionText)
+	section := helpToolsDecode[GetBoardDescriptionOutput](t, sectionRes)
+	assert.Equal(t, full.FirstReading, section.FirstReading)
+	assert.Empty(t, section.IdentifyingFeatures)
+	assert.Empty(t, section.Pins)
+	assert.Empty(t, section.Troubleshooting)
+	assert.Empty(t, section.Wiring)
 }
 
 func TestHelpTools_SectionFilterAndWiringAnswers(t *testing.T) {
@@ -113,6 +139,7 @@ func TestHelpTools_SectionFilterAndWiringAnswers(t *testing.T) {
 		assert.Empty(t, out.Modes)
 		assert.Empty(t, out.Flashing)
 		assert.Empty(t, out.Provisioning)
+		assert.Empty(t, out.FirstReading)
 		assert.Empty(t, out.Troubleshooting)
 		if len(out.Wiring) == 0 {
 			assert.Equal(t, boards.NoWiringAnswer, out.WiringAnswer)
@@ -172,6 +199,7 @@ func TestHelpTools_UnsupportedBoardTypeAndNoDefaultBoardType(t *testing.T) {
 	res, text := helpToolsCall(t, session, "get_board_description", `{"board_type":"elegoo_esp32","section":"unknown_section"}`)
 	require.True(t, res.IsError)
 	assert.Contains(t, strings.ToLower(text), "unknown section")
+	assert.Contains(t, text, "first_reading", "unknown-section error must list first_reading as a valid section")
 
 	res, text = helpToolsCall(t, session, "troubleshoot_board", `{"board_type":"elegoo_esp32"}`)
 	require.True(t, res.IsError)
@@ -195,7 +223,7 @@ func TestHelpTools_EveryDescriptionHasPlainCheckedStepsAndToolSafety(t *testing.
 		require.False(t, res.IsError, text)
 		out := helpToolsDecode[GetBoardDescriptionOutput](t, res)
 
-		for _, entries := range [][]boards.Entry{out.ButtonLED, out.Modes, out.Flashing, out.Provisioning} {
+		for _, entries := range [][]boards.Entry{out.ButtonLED, out.Modes, out.Flashing, out.Provisioning, out.FirstReading} {
 			for _, entry := range entries {
 				assert.NotEmpty(t, strings.TrimSpace(entry.Title))
 				require.NotEmpty(t, entry.Steps, "entry %q has no checked steps", entry.Title)
