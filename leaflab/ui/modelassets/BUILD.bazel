@@ -37,10 +37,32 @@ genrule(
 set -e
 three=$$(sed -n 's/^THREE_VERSION = "\\(.*\\)"$$/\\1/p' $(location //:MODULE.bazel))
 daisy=$$(sed -n 's/^DAISYUI_VERSION = "\\(.*\\)"$$/\\1/p' $(location //:MODULE.bazel))
+openscad=$$(sed -n 's/^OPENSCAD_VERSION = "\\(.*\\)"$$/\\1/p' $(location //:MODULE.bazel))
 test -n "$$three"
 test -n "$$daisy"
-printf 'package modelassets\n\nconst (\n\tdaisyUIVersionPinned = "%s"\n\tthreeVersionPinned   = "%s"\n)\n' "$$daisy" "$$three" > $@
+test -n "$$openscad"
+printf 'package modelassets\n\nconst (\n\tdaisyUIVersionPinned  = "%s"\n\tthreeVersionPinned    = "%s"\n\topenscadVersionPinned = "%s"\n)\n' "$$daisy" "$$three" "$$openscad" > $@
 """,
+)
+
+genrule(
+    name = "openscad_engine_js",
+    srcs = ["@openscad_web_wasm//:openscad.js"],
+    outs = ["openscad.js"],
+    cmd = "cp $< $@",
+)
+
+genrule(
+    name = "openscad_engine_wasm",
+    srcs = ["@openscad_web_wasm//:openscad.wasm"],
+    outs = ["openscad.wasm"],
+    cmd = "cp $< $@",
+)
+
+filegroup(
+    name = "engine_licence_files",
+    srcs = glob(["engine_licences/*/LICENSE.txt"]) + ["engine_licences/SOURCE"],
+    visibility = ["//leaflab/ui:__pkg__"],
 )
 
 genrule(
@@ -95,13 +117,16 @@ go_library(
         "OrbitControls.js",
         "STLLoader.js",
         "daisyui.css",
+        "engine_libraries.json",
         "licences/daisyui/LICENSE.txt",
         "licences/three/LICENSE.txt",
         "model_viewer.js",
+        "openscad.js",
+        "openscad.wasm",
         "theme.js",
         "three.core.min.js",
         "three.module.min.js",
-    ],
+    ] + glob(["engine_licences/*/LICENSE.txt"]),
     importpath = "github.com/whale-net/everything/leaflab/ui/modelassets",
     visibility = [
         "//leaflab/ui:__pkg__",

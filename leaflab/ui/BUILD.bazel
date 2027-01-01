@@ -185,6 +185,7 @@ go_test(
     ],
     data = [
         "//leaflab/browserflash/repro:page.html",
+        ":engine_licences_tar",
         ":third_party_licences_tar",
     ],
     embedsrcs = ["testdata/browser_flash_existing_board_nvs.bin"],
@@ -293,12 +294,24 @@ pkg_tar(
     visibility = ["//visibility:private"],
 )
 
+pkg_tar(
+    name = "engine_licences_tar",
+    srcs = ["//leaflab/ui/modelassets:engine_licence_files"],
+    mode = "0644",
+    package_dir = "/usr/share/doc/leaflab-ui/third-party",
+    strip_prefix = "modelassets/engine_licences",
+    visibility = ["//visibility:private"],
+)
+
 # Release metadata. domain "leaflab" + name "leaflab-ui" produces the
 # "leaflab-ui" image/app identity, matching api/BUILD.bazel's
 # "leaflab-api" and migrate/BUILD.bazel's "migrate" naming.
 release_app(
     name = "leaflab-ui",
-    additional_tars = [":third_party_licences_tar"],
+    additional_tars = [
+        ":engine_licences_tar",
+        ":third_party_licences_tar",
+    ],
     app_type = "external-api",
     binary_name = ":leaflab-ui",
     description = "HTMX-based web UI for LeafLab: OIDC sign-in, session-backed identity, and read-only board/sensor views over gRPC",

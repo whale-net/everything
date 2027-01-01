@@ -11,6 +11,8 @@ type Component struct {
 	Copyright   string
 	LicenceName string
 	LicenceText string
+	SHA256      string
+	SourceLinks []SourceLink
 }
 
 //go:embed licences/three/LICENSE.txt

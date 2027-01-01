@@ -44,7 +44,12 @@ version and every sha256 together. The build rewrites the bare `from 'three'`
 import in both modules to `./three.module.min.js` and fails if that specifier
 is missing, and `modelassets` refuses assets that do not match the pinned
 version. The third-party licence manifest (`modelassets/licences.go`) lists the
-components the models pages load and drives `/models/licences`.
+components the models pages load and drives `/models/licences`. The pinned
+OpenSCAD browser engine (`OPENSCAD_VERSION` in `MODULE.bazel`, the
+`openscad_web_wasm` http_archive) is served unmodified as `openscad.js` and
+`openscad.wasm` under the `openscad-engine` component; its licence texts,
+source links and library list are recorded in
+`modelassets/engine_libraries.json` and `modelassets/engine_licences/`.
 
 ## Interactive 3D viewer
 
@@ -56,8 +61,10 @@ page. It fetches the page's default STL, validates it with three.js
 in the `#model-viewer` mount, showing the overall size in millimetres as page
 text. Three.js and its loaders are imported dynamically so a module failure
 leaves the server-rendered Download STL link and fallback message usable. No
-WebAssembly, worker or OpenSCAD request is made, and the models CSP is
-unchanged. `modelassets/repro` is the manual headless-Chrome harness for the
+WebAssembly, worker or OpenSCAD request is made by the page itself. The
+detail page and the future `openscad_worker.js` response allow
+`'wasm-unsafe-eval'`; `/models` and `/models/licences` keep the stricter
+policy. `modelassets/repro` is the manual headless-Chrome harness for the
 viewer scenarios (`normal`, `no-webgl`, `module-load-fail`, `stale-version`,
 `switch-while-loading`, `phone-width`).
 

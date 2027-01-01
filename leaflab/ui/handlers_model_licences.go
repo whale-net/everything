@@ -19,6 +19,10 @@ func (app *App) handleModelLicences(w http.ResponseWriter, r *http.Request) {
 	components := modelassets.Components()
 	licences := make([]pages.ModelLicence, 0, len(components))
 	for _, component := range components {
+		links := make([]pages.ModelLicenceLink, 0, len(component.SourceLinks))
+		for _, link := range component.SourceLinks {
+			links = append(links, pages.ModelLicenceLink{Label: link.Label, URL: link.URL})
+		}
 		licences = append(licences, pages.ModelLicence{
 			ID:          component.ID,
 			Name:        component.Name,
@@ -26,6 +30,8 @@ func (app *App) handleModelLicences(w http.ResponseWriter, r *http.Request) {
 			Copyright:   component.Copyright,
 			LicenceName: component.LicenceName,
 			LicenceText: component.LicenceText,
+			SHA256:      component.SHA256,
+			SourceLinks: links,
 		})
 	}
 	data := pages.ModelLicencesPageData{
