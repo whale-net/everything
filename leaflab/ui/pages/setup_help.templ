@@ -1,0 +1,60 @@
+package pages
+
+import (
+	"github.com/whale-net/everything/leaflab/ui/components"
+)
+
+// SetupHelpMessage is one message rendered in the setup help conversation.
+type SetupHelpMessage struct {
+	Role string
+	Text string
+}
+
+// SetupHelpPageData is what the setup help page renders server-side.
+type SetupHelpPageData struct {
+	Title     string
+	User      *components.LayoutData
+	Messages  []SetupHelpMessage
+	Working   bool
+	Notice    string
+	CanRetry  bool
+	CanSend   bool
+	RetryText string
+}
+
+// SetupHelpPage renders the signed-in setup help conversation page.
+templ SetupHelpPage(data SetupHelpPageData) {
+	@components.Layout(*data.User) {
+		<div class="mx-auto w-full max-w-2xl">
+			<div class="card bg-base-100 border border-base-300 shadow-sm">
+				<div class="card-body">
+					<h1 class="card-title">Setup help</h1>
+					<p class="text-sm opacity-70">Anything you type here is stored. Never type passwords, Wi-Fi keys or device secrets.</p>
+					<div id="setup-help-notice" class="alert alert-warning" role="status">
+						<span>{ data.Notice }</span>
+					</div>
+					<div id="setup-help-messages" class="flex flex-col gap-2">
+						for _, message := range data.Messages {
+							<div class={ "chat", "chat-start", "msg-" + message.Role }>
+								<div class="chat-bubble">{ message.Text }</div>
+							</div>
+						}
+					</div>
+					<div id="setup-help-working" class="alert alert-info" role="status">
+						<span class="loading loading-spinner loading-sm"></span>
+						<span>Working on your answer…</span>
+					</div>
+					<form id="setup-help-form" method="post" action="/help/setup/messages" hx-post="/help/setup/messages" hx-target="#setup-help-messages" hx-swap="innerHTML">
+						<textarea id="setup-help-input" name="message" class="textarea textarea-bordered w-full" rows="3" placeholder="Describe your board and what you need help with"></textarea>
+						<div class="card-actions justify-end">
+							<button id="setup-help-send" type="submit" class="btn btn-primary">Send</button>
+							if data.CanRetry {
+								<button id="setup-help-retry" type="button" class="btn btn-secondary" hx-post="/help/setup/messages" hx-vals='{"retry":"1"}'>Retry</button>
+							}
+						</div>
+					</form>
+				</div>
+			</div>
+		</div>
+	}
+}

@@ -21,6 +21,9 @@ type LayoutData struct {
 	// (NFR1). Zero value (false) on every page that does not explicitly
 	// set it, so the link stays hidden by default.
 	IsAdmin bool
+	// SetupHelp shows the setup help link. Off by default because the feature
+	// is not offered until whagent-net enforces the read restriction.
+	SetupHelp bool
 }
 
 // nav is leaflab-ui's app-owned nav item list (FR1a — htmxui.Shell
@@ -30,7 +33,7 @@ type LayoutData struct {
 // re-parent). "Admin" links to the admin ownership screen (#1777: FR11-FR14)
 // and renders only when isAdmin is true — see LayoutData.IsAdmin's doc
 // comment for why hiding it here is presentation only.
-templ nav(isAdmin bool) {
+templ nav(isAdmin, setupHelp bool) {
 	<ul class="menu menu-horizontal px-1">
 		<li><a href="/">Home</a></li>
 		<li><a href="/boards">Boards</a></li>
@@ -38,6 +41,9 @@ templ nav(isAdmin bool) {
 		<li><a href="/dashboards/types">Sensor Types</a></li>
 		<li><a href="/settings">Settings</a></li>
 		<li><a href="/flash">Flash</a></li>
+		if setupHelp {
+			<li><a href="/help/setup">Setup help</a></li>
+		}
 		if isAdmin {
 			<li><a href="/admin/boards">Admin</a></li>
 		}
@@ -68,7 +74,7 @@ templ Layout(data LayoutData) {
 		Title:      data.Title,
 		BrandLabel: "LeafLab",
 		BrandHref:  "/",
-		Nav:        nav(data.IsAdmin),
+		Nav:        nav(data.IsAdmin, data.SetupHelp),
 		HeaderRight: htmxui.UserMenu(htmxui.UserMenuData{
 			IdentityLabel: identityLabel(data.User),
 			LogoutHref:    "/auth/logout",

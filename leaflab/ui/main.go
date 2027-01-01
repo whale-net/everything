@@ -161,6 +161,9 @@ type App struct {
 	// grantsUnavailable is set under OIDC when there is no separate login
 	// client for agent and export grants.
 	grantsUnavailable bool
+	// setupHelp backs the setup help page (handlers_setup_help.go). Nil when
+	// the feature is unconfigured.
+	setupHelp setupHelpBackend
 	// liveHub fans board events out to open board pages.
 	liveHub *htmxsse.Hub
 	// streamsDone ends open event streams so shutdown does not wait on them.
@@ -554,6 +557,10 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 	mux.HandleFunc("GET /flash/board", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashBoard)))
 	mux.HandleFunc("GET /flash/checkin", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashCheckIn)))
 	mux.HandleFunc("POST /flash/enrolment-code", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashEnrolmentCode)))
+	// Setup help page (handlers_setup_help.go).
+	mux.HandleFunc("GET /help/setup", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpPage)))
+	mux.HandleFunc("POST /help/setup/messages", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpSend)))
+	mux.HandleFunc("GET /help/setup/turn", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpTurn)))
 }
 
 func handleAgentAccessUnavailable(w http.ResponseWriter, _ *http.Request) {

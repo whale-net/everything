@@ -17,6 +17,7 @@ leaflab/ui/
   templ_render.go      # wraps a templ.Component in libs/go/htmxbase's layout
   handlers_home.go      # the "/" landing page
   handlers_browser_flash.go # /flash page, self-hosted assets and JSON/bytes endpoints
+  handlers_setup_help.go # /help/setup conversation page and turn endpoints
   components/               # shared chrome (Layout — thin wrapper around libs/go/htmxui's Shell/UserMenu)
   pages/                      # screen-level templ components — see "Screens" below
 ```
@@ -37,6 +38,7 @@ leaflab/ui/
 | `POST /regions/create`, `POST /regions/{region_id}/rename`, `POST /regions/{region_id}/reparent` | (form targets) | M3 FR1-FR3, FR5 — POST-redirect-GET back to the submitting page; failures (including FR5's cycle rejection, surfaced as the API's own `FailedPrecondition` message) ride back as a `?error=` query parameter and render as the action-error banner. Owner authz is enforced server-side by the backing RPCs (NFR2); the pages list only the caller's own regions, so the forms offer only those. |
 | `/admin/boards` | Admin ownership | FR11-FR14 — **admin-only**: lists every currently-owned board and lets an admin reassign or clear its ownership. The "Admin" nav link is hidden for a non-admin (presentation only); the real gate is `requireAdmin` on `leaflab-api`'s `ListOwnedBoards`/`ReassignBoardOwner`/`ClearBoardOwner`/`ListUsers` RPCs — a non-admin reaching this route directly gets a 403-style page (`pages.AdminForbidden`), and calling the RPCs directly (bypassing this UI) is denied server-side regardless of what this UI shows. Admin-only mistake-correction, not a self-service release action (C25 boundary) — there is no "release my board" affordance anywhere in this UI. |
 | `/flash` | Browser flash | M11 — standalone page with its own self-hosted scripts, wasm and styles under a strict CSP; flashes a USB-connected board from current Chrome or Edge. See "Browser flash (/flash)" below. |
+| `/help/setup` | Setup help | Signed-in setup agent conversation, reached from the menu or the flash page. Off by default (`LEAFLAB_SETUP_HELP_ENABLED`); shows a plain state when off, over the daily limit, unreachable or a turn failed, offers retry for failures and says when a limited user can try again. Warns that typed text is stored and never asks for secrets. |
 
 ## Browser flash (/flash)
 
