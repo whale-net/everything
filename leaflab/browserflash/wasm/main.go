@@ -330,9 +330,26 @@ type sessionState struct {
 var (
 	sessionMu sync.Mutex
 	session   sessionState
+	// sessionGen counts abandoned attempts. A flow writes session only while no
+	// abandon happened since it started, so a late result cannot overwrite a newer connect.
+	sessionGen uint64
 )
 
+func currentSessionGen() uint64 {
+	sessionMu.Lock()
+	defer sessionMu.Unlock()
+	return sessionGen
+}
+
+// abandonFlows marks every flow started so far as stale.
+func abandonFlows() {
+	sessionMu.Lock()
+	sessionGen++
+	sessionMu.Unlock()
+}
+
 func previewFlow(args []js.Value) map[string]any {
+	gen := currentSessionGen()
 	report := progressArg(args, 0)
 	flasher := jsSerialFlasher{adapter: js.Global().Get("leafLabSerialAdapter")}
 	ctx := context.Background()
@@ -385,7 +402,9 @@ func previewFlow(args []js.Value) map[string]any {
 		next.stickerPassword = previous.stickerPassword
 		next.identityImage = previous.identityImage
 	}
-	session = next
+	if sessionGen == gen {
+		session = next
+	}
 	sessionMu.Unlock()
 
 	state := "preview"
@@ -410,6 +429,7 @@ func previewFlow(args []js.Value) map[string]any {
 }
 
 func downloadFlow(args []js.Value) map[string]any {
+	gen := currentSessionGen()
 	sessionMu.Lock()
 	current := session
 	sessionMu.Unlock()
@@ -422,7 +442,7 @@ func downloadFlow(args []js.Value) map[string]any {
 		return errorState("Could not download and verify the release parts: " + err.Error())
 	}
 	sessionMu.Lock()
-	if session.deviceID == current.deviceID {
+	if sessionGen == gen && session.deviceID == current.deviceID {
 		session.flashSet = flashSet
 		session.flashSetReady = true
 	}
@@ -506,6 +526,7 @@ func refreshStickerPassword(ctx context.Context, flasher browserflash.SerialFlas
 }
 
 func guardFlow(args []js.Value) map[string]any {
+	gen := currentSessionGen()
 	sessionMu.Lock()
 	current := session
 	sessionMu.Unlock()
@@ -528,12 +549,14 @@ func guardFlow(args []js.Value) map[string]any {
 	}
 
 	sessionMu.Lock()
-	session.guard = guard
-	session.guardReady = true
-	if readErr == nil {
-		session.boardNVS = nvs
+	if sessionGen == gen {
+		session.guard = guard
+		session.guardReady = true
+		if readErr == nil {
+			session.boardNVS = nvs
+		}
+		refreshStickerPassword(ctx, flasher, &session)
 	}
-	refreshStickerPassword(ctx, flasher, &session)
 	sticker := session.stickerPassword
 	current = session
 	sessionMu.Unlock()
@@ -571,6 +594,7 @@ func writeFlow(args []js.Value) map[string]any {
 	request := parseWriteRequest(args)
 	requestedMode, confirmed := request.Mode, request.Confirmed
 	report := progressArg(args, 1)
+	gen := currentSessionGen()
 
 	sessionMu.Lock()
 	current := session
@@ -594,12 +618,14 @@ func writeFlow(args []js.Value) map[string]any {
 	}
 
 	sessionMu.Lock()
-	session.guard = guard
-	session.guardReady = true
-	if readErr == nil {
-		session.boardNVS = nvs
+	if sessionGen == gen {
+		session.guard = guard
+		session.guardReady = true
+		if readErr == nil {
+			session.boardNVS = nvs
+		}
+		refreshStickerPassword(ctx, flasher, &session)
 	}
-	refreshStickerPassword(ctx, flasher, &session)
 	sticker := session.stickerPassword
 	current = session
 	sessionMu.Unlock()
@@ -617,8 +643,10 @@ func writeFlow(args []js.Value) map[string]any {
 			return errorState("Could not download and verify the release parts: " + err.Error())
 		}
 		sessionMu.Lock()
-		session.flashSet = flashSet
-		session.flashSetReady = true
+		if sessionGen == gen {
+			session.flashSet = flashSet
+			session.flashSetReady = true
+		}
 		sessionMu.Unlock()
 	}
 
@@ -655,7 +683,7 @@ func writeFlow(args []js.Value) map[string]any {
 			}
 			identityImage = img.Image
 			sessionMu.Lock()
-			if session.deviceID == current.deviceID {
+			if sessionGen == gen && session.deviceID == current.deviceID {
 				session.identityImage = identityImage
 			}
 			sessionMu.Unlock()
@@ -666,7 +694,9 @@ func writeFlow(args []js.Value) map[string]any {
 		// The erase destroys the old sticker password, so it must not be shown again.
 		sticker = ""
 		sessionMu.Lock()
-		session.stickerPassword = ""
+		if sessionGen == gen {
+			session.stickerPassword = ""
+		}
 		sessionMu.Unlock()
 	}
 	result, err := browserflash.RunGuardedFlashWithProgress(ctx, flasher, guard, flashSet, opts, mode, confirmed, report)
@@ -690,7 +720,9 @@ func writeFlow(args []js.Value) map[string]any {
 	if result.StickerPasswordAvailable && result.StickerPassword != "" {
 		sticker = result.StickerPassword
 		sessionMu.Lock()
-		session.stickerPassword = result.StickerPassword
+		if sessionGen == gen {
+			session.stickerPassword = result.StickerPassword
+		}
 		sessionMu.Unlock()
 	}
 	if !result.Verified {
@@ -829,6 +861,35 @@ func main() {
 			return browserflash.StepLabel("")
 		}
 		return browserflash.StepLabel(browserflash.FlowStep(valueString(args[0])))
+	}))
+	// abandon marks in-flight flows stale after the page gives up on a stalled step.
+	api.Set("abandon", js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		abandonFlows()
+		return nil
+	}))
+	api.Set("stallLimitMs", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if len(args) == 0 {
+			return float64(0)
+		}
+		return float64(browserflash.StallLimit(browserflash.FlowStep(valueString(args[0]))).Milliseconds())
+	}))
+	// outcome(outcome, step, reason) returns the plain-words ending as JSON.
+	api.Set("outcome", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		var outcome, step, reason string
+		if len(args) > 0 {
+			outcome = valueString(args[0])
+		}
+		if len(args) > 1 {
+			step = valueString(args[1])
+		}
+		if len(args) > 2 {
+			reason = valueString(args[2])
+		}
+		payload, err := json.Marshal(browserflash.OutcomeFor(browserflash.Outcome(outcome), browserflash.FlowStep(step), reason))
+		if err != nil {
+			return `{"outcome":"failed","headline":"Failed"}`
+		}
+		return string(payload)
 	}))
 	js.Global().Set("leafLabBrowserFlash", api)
 	select {}

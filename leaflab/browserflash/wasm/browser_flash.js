@@ -8,7 +8,42 @@ const adapterState = {
   transport: null,
   loader: null,
   lastWrites: [],
+  // generation changes when a stalled attempt abandons the port; calls that
+  // started under an older generation must not touch adapter state.
+  generation: 0,
+  closing: Promise.resolve(),
 };
+
+function assertCurrent(generation) {
+  if (generation !== adapterState.generation) {
+    throw new Error("The board operation was abandoned.");
+  }
+}
+
+// closeTransport closes a port without waiting more than two seconds for a stuck reader.
+async function closeTransport(transport) {
+  try {
+    await Promise.race([
+      transport.disconnect(),
+      new Promise((resolve) => setTimeout(resolve, 2000)),
+    ]);
+  } catch (_) {
+    // The port already closed.
+  }
+}
+
+// abandonPort drops the port after a stall. Calls still running from the stalled
+// attempt fail at their next adapter call, and the port closes for the next connect.
+function abandonPort() {
+  adapterState.generation++;
+  const transport = adapterState.transport;
+  adapterState.port = null;
+  adapterState.transport = null;
+  adapterState.loader = null;
+  adapterState.lastWrites = [];
+  adapterState.closing = transport ? closeTransport(transport) : Promise.resolve();
+  return adapterState.closing;
+}
 
 function connectedLoader() {
   if (!adapterState.loader) {
@@ -34,21 +69,31 @@ const SerialFlasher = {
       throw new Error("This browser cannot reach a USB serial port.");
     }
     const port = await navigator.serial.requestPort();
-    showStepActivity("connect");
+    // A stalled attempt may still be closing the port it held.
+    await adapterState.closing;
+    await boot().catch(() => {});
+    beginStep("connect");
+    const generation = adapterState.generation;
     const transport = new Transport(port, false);
     const loader = new ESPLoader({ transport, baudrate: 115200, romBaudrate: 115200 });
+    adapterState.port = port;
+    adapterState.transport = transport;
     try {
       await loader.main();
     } catch (err) {
-      try {
-        await transport.disconnect();
-      } catch (_) {
-        // The port never opened or already closed.
+      if (generation === adapterState.generation) {
+        adapterState.port = null;
+        adapterState.transport = null;
       }
+      await closeTransport(transport);
       throw err;
+    } finally {
+      pauseAttempt(currentAttempt);
     }
-    adapterState.port = port;
-    adapterState.transport = transport;
+    if (generation !== adapterState.generation) {
+      await closeTransport(transport);
+      throw new Error("The connection was abandoned.");
+    }
     adapterState.loader = loader;
     adapterState.lastWrites = [];
   },
@@ -68,15 +113,19 @@ const SerialFlasher = {
   // onBytes(received, total) is optional and reports bytes of this read.
   async read(address, length, onBytes) {
     const loader = connectedLoader();
-    return await loader.readFlash(address, length, (_chunk, received) => {
-      if (onBytes) {
+    const generation = adapterState.generation;
+    const out = await loader.readFlash(address, length, (_chunk, received) => {
+      if (onBytes && generation === adapterState.generation) {
         onBytes(received, length);
       }
     });
+    assertCurrent(generation);
+    return out;
   },
   // onBytes(written, total) is optional and reports bytes of this segment.
   async write(address, data, onBytes) {
     const loader = connectedLoader();
+    const generation = adapterState.generation;
     const bytes = new Uint8Array(data);
     await loader.writeFlash({
       // writeFlash takes each image as a binary string, not a Uint8Array.
@@ -87,11 +136,12 @@ const SerialFlasher = {
       eraseAll: false,
       compress: true,
       reportProgress: (_fileIndex, written, total) => {
-        if (onBytes) {
+        if (onBytes && generation === adapterState.generation) {
           onBytes(written, total);
         }
       },
     });
+    assertCurrent(generation);
     const existing = adapterState.lastWrites.findIndex((seg) => seg.address === address);
     const entry = { address, data: bytes };
     if (existing >= 0) {
@@ -102,7 +152,9 @@ const SerialFlasher = {
   },
   async eraseAll() {
     const loader = connectedLoader();
+    const generation = adapterState.generation;
     await loader.eraseFlash();
+    assertCurrent(generation);
     adapterState.lastWrites = [];
   },
   // Restarts the board into the firmware just written and releases the port.
@@ -125,6 +177,7 @@ const SerialFlasher = {
   // onBytes(done, total) is optional and counts bytes across every written segment.
   async verify(onBytes) {
     const loader = connectedLoader();
+    const generation = adapterState.generation;
     if (adapterState.lastWrites.length === 0) {
       throw new Error("Nothing has been written to verify.");
     }
@@ -133,10 +186,11 @@ const SerialFlasher = {
     for (const segment of adapterState.lastWrites) {
       const base = completed;
       const actual = await loader.readFlash(segment.address, segment.data.length, (_chunk, received) => {
-        if (onBytes) {
+        if (onBytes && generation === adapterState.generation) {
           onBytes(base + received, total);
         }
       });
+      assertCurrent(generation);
       if (actual.length !== segment.data.length) {
         throw new Error("Read back a different length than was written.");
       }
@@ -336,17 +390,6 @@ function hideActivity() {
 // writeInProgress is true from the start of a write until the write returns; it
 // turns on the do-not-close warning and the leave guard.
 let writeInProgress = false;
-
-// onFlowProgress renders one JSON update that a Go flow reports.
-function onFlowProgress(raw) {
-  let update;
-  try {
-    update = JSON.parse(raw);
-  } catch (err) {
-    return;
-  }
-  showActivity({ text: update.label, warn: writeInProgress, done: update.done, total: update.total });
-}
 
 // boardBusy is true while a board operation runs. setBoardControlsBusy is the one
 // place that enables and disables the controls that would start another operation.
@@ -761,8 +804,12 @@ function renderWriteResult(state) {
   if (state.state === "failed") {
     hide("browser-flash-mode-panel");
     hide("browser-flash-error");
-    const message = state.message || "The flash did not finish, so the board may not run.";
-    setText("browser-flash-write-failure-message", state.detail ? `${message} Details: ${state.detail}` : message);
+    const reason = state.message || "The flash did not finish, so the board may not run.";
+    const outcome = callOutcome("failed", "write", state.detail ? `${reason} Details: ${state.detail}` : reason);
+    setText(
+      "browser-flash-write-failure-message",
+      [`${outcome.headline}.`, outcome.reason, outcome.safety, outcome.what_to_try].filter(Boolean).join(" "),
+    );
     show("browser-flash-write-failure");
     return;
   }
@@ -773,41 +820,214 @@ function renderWriteResult(state) {
   renderError("The flash tool returned an unexpected state.");
 }
 
+// An attempt is one connect, flash or restart run. A stalled step abandons it: the
+// port closes, its late results are ignored and its progress no longer renders.
+class StallError extends Error {
+  constructor(step) {
+    super(`The ${step || "current"} step stalled.`);
+    this.name = "StallError";
+    this.step = step || "";
+  }
+}
+
+let attemptCount = 0;
+let currentAttempt = null;
+
+function startAttempt() {
+  attemptCount++;
+  const attempt = { id: attemptCount, step: "", abandoned: false, timer: null, stallPromise: null, rejectStall: null };
+  attempt.stallPromise = new Promise((_, reject) => {
+    attempt.rejectStall = reject;
+  });
+  // The rejection is only observed through races, so it is never unhandled.
+  attempt.stallPromise.catch(() => {});
+  currentAttempt = attempt;
+  return attempt;
+}
+
+// stallLimitMs is the Go-defined no-progress limit for a step; zero means no watchdog.
+function stallLimitMs(step) {
+  const api = window.leafLabBrowserFlash;
+  if (!api || typeof api.stallLimitMs !== "function") {
+    return 0;
+  }
+  return Number(api.stallLimitMs(step)) || 0;
+}
+
+function pauseAttempt(attempt) {
+  if (attempt && attempt.timer !== null) {
+    clearTimeout(attempt.timer);
+    attempt.timer = null;
+  }
+}
+
+// touchAttempt restarts the current step's no-progress timer. Every progress update calls it.
+function touchAttempt(attempt, step) {
+  if (!attempt || attempt.abandoned) {
+    return;
+  }
+  if (step) {
+    attempt.step = step;
+  }
+  pauseAttempt(attempt);
+  const limit = stallLimitMs(attempt.step);
+  if (limit > 0) {
+    attempt.timer = setTimeout(() => stallAttempt(attempt), limit);
+  }
+}
+
+function stallAttempt(attempt) {
+  if (attempt.abandoned) {
+    return;
+  }
+  attempt.timer = null;
+  attempt.abandoned = true;
+  abandonPort();
+  const api = window.leafLabBrowserFlash;
+  if (api && typeof api.abandon === "function") {
+    api.abandon();
+  }
+  attempt.rejectStall(new StallError(attempt.step));
+}
+
+// beginStep starts a step that the adapter runs itself (the port connect).
+function beginStep(step) {
+  touchAttempt(currentAttempt, step);
+  showStepActivity(step);
+}
+
+// watch runs one wasm call under the attempt's no-progress limit.
+async function watch(attempt, step, start) {
+  touchAttempt(attempt, step);
+  showStepActivity(step);
+  try {
+    return await Promise.race([start(), attempt.stallPromise]);
+  } finally {
+    pauseAttempt(attempt);
+  }
+}
+
+// progressFor renders one attempt's Go progress updates and drops them once it is abandoned.
+function progressFor(attempt) {
+  return (raw) => {
+    if (attempt.abandoned) {
+      return;
+    }
+    let update;
+    try {
+      update = JSON.parse(raw);
+    } catch (err) {
+      return;
+    }
+    touchAttempt(attempt, update.step);
+    showActivity({ text: update.label, warn: writeInProgress, done: update.done, total: update.total });
+  };
+}
+
+// callOutcome asks the Go flow for the plain-words ending. The fallback only runs
+// if the flash tool never loaded, so there is no Go wording to ask for.
+function callOutcome(outcome, step, reason) {
+  const api = window.leafLabBrowserFlash;
+  if (api && typeof api.outcome === "function") {
+    return JSON.parse(api.outcome(outcome, step || "", reason || ""));
+  }
+  return {
+    outcome,
+    headline: outcome === "succeeded" ? "Succeeded" : "Failed",
+    step: step || "",
+    step_label: "",
+    reason: reason || "",
+    safety: "",
+    what_to_try: "Try again.",
+    retry: outcome === "failed" || outcome === "stalled",
+  };
+}
+
+const outcomeVariants = { succeeded: "success", refused: "warning", failed: "error", stalled: "error" };
+
+// renderOutcomeView shows how a connect or flash ended. Its retry button is never
+// disabled by setBoardControlsBusy, so a stalled attempt can always be retried.
+function renderOutcomeView(outcome) {
+  setAlertStyle("browser-flash-outcome-alert", outcomeVariants[outcome.outcome] || "error");
+  setText("browser-flash-outcome-headline", outcome.headline || "");
+  setText("browser-flash-outcome-reason", outcome.reason || "");
+  setText("browser-flash-outcome-safety", outcome.safety || "");
+  setText("browser-flash-outcome-next", outcome.what_to_try || "");
+  const retry = byId("browser-flash-outcome-retry");
+  if (retry) {
+    retry.hidden = !outcome.retry;
+    retry.disabled = !outcome.retry;
+  }
+  show("browser-flash-outcome");
+}
+
+function clearOutcome() {
+  hide("browser-flash-outcome");
+}
+
+function renderStall(step) {
+  renderOutcomeView(callOutcome("stalled", step, ""));
+}
+
+function errorMessage(err) {
+  return err && err.message ? err.message : "";
+}
+
+// restartBoard restarts the board after a verified write. A failed or stalled
+// restart still counts as a success; the owner restarts the board by hand.
+async function restartBoard() {
+  const restart = startAttempt();
+  let restarted = true;
+  try {
+    await watch(restart, "restart", () => SerialFlasher.release());
+  } catch (err) {
+    restarted = false;
+  }
+  renderOutcomeView(restarted ? callOutcome("succeeded", "", "") : callOutcome("succeeded", "restart", ""));
+}
+
 async function handleWrite() {
   stopCheckInPolling();
   hide("browser-flash-write-failure");
   hide("browser-flash-return");
   hide("browser-flash-error");
+  clearOutcome();
   const mode = currentMode();
   const confirmed = writeConfirmed();
+  const attempt = startAttempt();
+  let stalled = false;
   writeInProgress = true;
   setLeaveGuard("write", true);
   setBoardControlsBusy(true);
   showActivity({ text: "Starting the flash", warn: true });
   try {
-    const result = await callFlash("write", { mode, confirmed, ...provisioningPayload() }, onFlowProgress);
+    const result = await watch(attempt, "check_board", () =>
+      callFlash("write", { mode, confirmed, ...provisioningPayload() }, progressFor(attempt)),
+    );
     writeInProgress = false;
     setLeaveGuard("write", false);
     renderWriteResult(result);
     if (result && result.state === "written") {
       hide("browser-flash-mode-panel");
-      showStepActivity("restart");
-      try {
-        await SerialFlasher.release();
-      } catch (err) {
-        setText("browser-flash-message", `${result.message} Unplug the board and plug it back in to restart it.`);
-      }
+      await restartBoard();
       if (result.device_id && result.build_number) {
         startCheckInPolling(result.device_id, result.build_number, Math.floor(Date.now() / 1000));
       }
     }
   } catch (err) {
-    renderError(err && err.message ? err.message : "The flash failed.");
+    if (err instanceof StallError) {
+      stalled = true;
+      renderStall(err.step);
+    } else {
+      renderOutcomeView(callOutcome("failed", attempt.step, errorMessage(err) || "The flash failed."));
+    }
   } finally {
     writeInProgress = false;
     setLeaveGuard("write", false);
     hideActivity();
-    setBoardControlsBusy(false);
+    if (!stalled) {
+      setBoardControlsBusy(false);
+    }
   }
 }
 
@@ -816,16 +1036,25 @@ async function handleRetry() {
   hide("browser-flash-write-failure");
   hide("browser-flash-return");
   hide("browser-flash-error");
+  clearOutcome();
+  const attempt = startAttempt();
+  let stalled = false;
   setBoardControlsBusy(true);
-  showStepActivity("check_board");
   try {
-    const guard = await callFlash("guard", onFlowProgress);
+    const guard = await watch(attempt, "check_board", () => callFlash("guard", progressFor(attempt)));
     renderGuardState(guard);
   } catch (err) {
-    renderError(err && err.message ? err.message : "Could not check the board again.");
+    if (err instanceof StallError) {
+      stalled = true;
+      renderStall(err.step);
+    } else {
+      renderOutcomeView(callOutcome("failed", attempt.step, errorMessage(err) || "Could not check the board again."));
+    }
   } finally {
     hideActivity();
-    setBoardControlsBusy(false);
+    if (!stalled) {
+      setBoardControlsBusy(false);
+    }
   }
 }
 
@@ -838,10 +1067,13 @@ async function handleConnect() {
   hide("browser-flash-mode-panel");
   hide("browser-flash-guard-refused");
   hide("browser-flash-write-failure");
+  clearOutcome();
   const label = byId("browser-flash-connect-label");
   if (label) {
     label.textContent = "Connecting…";
   }
+  const attempt = startAttempt();
+  let stalled = false;
   setBoardControlsBusy(true);
   // No spinner while the owner picks the port; the connect step shows one.
   showActivity({ text: "Choose your board in the browser's port pop-up.", spinning: false });
@@ -850,19 +1082,27 @@ async function handleConnect() {
     // the click's user gesture.
     const connectPromise = SerialFlasher.connect();
     const wasmPromise = boot();
+    wasmPromise.catch(() => {});
     try {
-      await connectPromise;
+      await Promise.race([connectPromise, attempt.stallPromise]);
     } catch (err) {
-      renderPortFailure(err && err.message ? err.message : "");
+      if (err instanceof StallError) {
+        stalled = true;
+        renderStall(err.step);
+      } else if (err && err.name === "NotFoundError") {
+        renderPortFailure(errorMessage(err));
+      } else {
+        renderOutcomeView(callOutcome("failed", "connect", errorMessage(err) || "The board could not be connected."));
+      }
       return;
     }
     try {
       await wasmPromise;
     } catch (err) {
-      renderError(err && err.message ? err.message : "Could not load the flash tool.");
+      renderError(errorMessage(err) || "Could not load the flash tool.");
       return;
     }
-    const preview = await callFlash("preview", onFlowProgress);
+    const preview = await watch(attempt, "check_board", () => callFlash("preview", progressFor(attempt)));
     if (pendingSticker && preview.device_id && pendingSticker.deviceID !== preview.device_id) {
       forgetSticker();
     }
@@ -870,18 +1110,31 @@ async function handleConnect() {
       activeDeviceID = preview.device_id;
     }
     renderState(preview);
-    renderStickerView(await callFlash("sticker"));
+    if (preview.state === "refused") {
+      renderOutcomeView(callOutcome("refused", "", preview.message || ""));
+    }
+    renderStickerView(await watch(attempt, "check_board", () => callFlash("sticker")));
     if (preview.state === "preview") {
-      const verified = await callFlash("download", onFlowProgress);
+      const verified = await watch(attempt, "download_release", () => callFlash("download", progressFor(attempt)));
       renderState(verified);
-      const guard = await callFlash("guard", onFlowProgress);
+      const guard = await watch(attempt, "check_board", () => callFlash("guard", progressFor(attempt)));
       renderGuardState(guard);
+      if (guard && guard.state === "guard_refused") {
+        renderOutcomeView(callOutcome("refused", "check_board", guard.message || ""));
+      }
     }
   } catch (err) {
-    renderPortFailure(err && err.message ? err.message : "");
+    if (err instanceof StallError) {
+      stalled = true;
+      renderStall(err.step);
+    } else {
+      renderOutcomeView(callOutcome("failed", attempt.step, errorMessage(err) || "The board could not be connected."));
+    }
   } finally {
     hideActivity();
-    setBoardControlsBusy(false);
+    if (!stalled) {
+      setBoardControlsBusy(false);
+    }
     if (label) {
       label.textContent = "Connect board";
     }
@@ -931,6 +1184,10 @@ function init() {
   const retryButton = byId("browser-flash-retry");
   if (retryButton) {
     retryButton.addEventListener("click", handleRetry);
+  }
+  const outcomeRetry = byId("browser-flash-outcome-retry");
+  if (outcomeRetry) {
+    outcomeRetry.addEventListener("click", handleConnect);
   }
   if (typeof WebAssembly !== "undefined" && typeof Go !== "undefined") {
     boot().catch(() => {});

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -273,5 +274,97 @@ func assertProgressRunsToTotal(t *testing.T, name string, updates []Progress) {
 	last := updates[len(updates)-1]
 	if last.Total == 0 || last.Done != last.Total {
 		t.Fatalf("%s ended at %d of %d, want complete", name, last.Done, last.Total)
+	}
+}
+
+func TestStallLimitsCoverEveryStepThatDoesNotWaitOnTheOwner(t *testing.T) {
+	for _, s := range []FlowStep{StepConnect, StepCheckBoard, StepDownloadRelease, StepEnrolmentCode,
+		StepErase, StepWrite, StepVerify, StepRestart} {
+		if StallLimit(s) <= 0 {
+			t.Errorf("step %q has no stall limit", s)
+		}
+	}
+	if StallLimit(StepCheckIn) != 0 {
+		t.Error("check-in polling must not have a flash stall limit")
+	}
+	if StallLimit(StepErase) <= StallLimit(StepWrite) {
+		t.Error("a full erase reports no bytes, so its limit must exceed a write's")
+	}
+}
+
+func TestSafeToUnplugIsNoOnceErasingWritingOrVerifying(t *testing.T) {
+	for _, s := range []FlowStep{StepConnect, StepCheckBoard, StepDownloadRelease, StepEnrolmentCode, StepRestart} {
+		if !SafeToUnplugDuring(s) {
+			t.Errorf("step %q before any write must be safe to unplug", s)
+		}
+	}
+	for _, s := range []FlowStep{StepErase, StepWrite, StepVerify} {
+		if SafeToUnplugDuring(s) {
+			t.Errorf("step %q began a board change; unplugging must not be called safe", s)
+		}
+	}
+}
+
+func TestStalledWriteNamesStepReasonAndRetry(t *testing.T) {
+	r := OutcomeFor(OutcomeStalled, StepWrite, "")
+	if r.Headline != "Stalled while writing the firmware" {
+		t.Errorf("headline = %q", r.Headline)
+	}
+	if r.SafeToUnplug || !r.Retry {
+		t.Errorf("stalled write: safe=%v retry=%v, want unsafe with retry", r.SafeToUnplug, r.Retry)
+	}
+	if !strings.Contains(r.Reason, "30 seconds") {
+		t.Errorf("reason %q does not name the limit", r.Reason)
+	}
+	if !strings.Contains(r.WhatToTry, "Do not unplug") || !strings.HasPrefix(r.Safety, "Not safe to unplug") {
+		t.Errorf("stalled write must not call unplugging safe: %+v", r)
+	}
+}
+
+func TestStalledConnectAllowsUnplugAndRetry(t *testing.T) {
+	r := OutcomeFor(OutcomeStalled, StepConnect, "")
+	if !r.SafeToUnplug || !r.Retry || !strings.Contains(r.WhatToTry, "Unplug the board") || r.Safety != "The board is safe to unplug." {
+		t.Errorf("stalled connect = %+v", r)
+	}
+}
+
+func TestOutcomeSucceededSaysSafeToUnplug(t *testing.T) {
+	r := OutcomeFor(OutcomeSucceeded, "", "")
+	if r.Headline != "Succeeded" || !r.SafeToUnplug || r.Retry {
+		t.Errorf("succeeded = %+v", r)
+	}
+	if r.Safety != "The board is safe to unplug." {
+		t.Errorf("succeeded safety text = %q", r.Safety)
+	}
+}
+
+func TestFailedRestartAfterVerifiedWriteSaysUnplugAndReplug(t *testing.T) {
+	r := OutcomeFor(OutcomeSucceeded, StepRestart, "")
+	if r.Headline != "Succeeded" || !strings.Contains(r.WhatToTry, "Unplug the board and plug it back in") {
+		t.Errorf("restart handled by hand = %+v", r)
+	}
+}
+
+func TestRefusedWithoutStepIsRefusedWithReason(t *testing.T) {
+	r := OutcomeFor(OutcomeRefused, "", "This release does not fit the board.")
+	if r.Headline != "Refused" || r.Reason != "This release does not fit the board." || r.Retry {
+		t.Errorf("refused = %+v", r)
+	}
+	if OutcomeFor("bogus", StepVerify, "").Outcome != OutcomeFailed {
+		t.Error("an unknown outcome must read as failed")
+	}
+}
+
+func TestOutcomeReportEncodesStepLabelAndSafety(t *testing.T) {
+	raw, err := json.Marshal(OutcomeFor(OutcomeFailed, StepErase, "The erase was refused."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["step"] != "erase" || got["safe_to_unplug"] != false || got["retry"] != true {
+		t.Errorf("payload = %v", got)
 	}
 }

@@ -3,6 +3,9 @@ package browserflash
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
 )
 
 // FlowStep identifies one stage of a browser connect or flash, so the page can
@@ -171,4 +174,143 @@ func ProgressPayload(p Progress) ([]byte, error) {
 		Done:  p.Done,
 		Total: p.Total,
 	})
+}
+
+// StallLimit is how long a step may go without a progress update before the page
+// calls it stalled. Zero means no watchdog: the check-in wait and steps that
+// wait on the owner are not flash steps. A full erase reports no bytes, so it
+// gets a longer limit than a transfer.
+func StallLimit(step FlowStep) time.Duration {
+	switch step {
+	case StepConnect, StepCheckBoard, StepRestart:
+		return 20 * time.Second
+	case StepEnrolmentCode:
+		return 30 * time.Second
+	case StepDownloadRelease:
+		return 60 * time.Second
+	case StepErase:
+		return 120 * time.Second
+	case StepWrite, StepVerify:
+		return 30 * time.Second
+	default:
+		return 0
+	}
+}
+
+// SafeToUnplugDuring reports whether the board can be unplugged when step stops.
+// Once an erase or write has begun the board may not run, so it is not safe to assume it does.
+func SafeToUnplugDuring(step FlowStep) bool {
+	switch step {
+	case StepErase, StepWrite, StepVerify:
+		return false
+	default:
+		return true
+	}
+}
+
+// Outcome is how a connect or flash ended.
+type Outcome string
+
+const (
+	OutcomeSucceeded Outcome = "succeeded"
+	OutcomeRefused   Outcome = "refused"
+	OutcomeFailed    Outcome = "failed"
+	OutcomeStalled   Outcome = "stalled"
+)
+
+// OutcomeReport is the plain-words ending shown on the flash page. Step is empty
+// when the ending is not tied to one step.
+type OutcomeReport struct {
+	Outcome      Outcome  `json:"outcome"`
+	Headline     string   `json:"headline"`
+	Step         FlowStep `json:"step"`
+	StepLabel    string   `json:"step_label"`
+	Reason       string   `json:"reason"`
+	SafeToUnplug bool     `json:"safe_to_unplug"`
+	Safety       string   `json:"safety"`
+	WhatToTry    string   `json:"what_to_try"`
+	Retry        bool     `json:"retry"`
+}
+
+// OutcomeFor builds the ending for outcome at step. reason is the owner-facing
+// cause; a stall without one gets the step's time limit. Succeeded at the
+// restart step means the board was written but must be restarted by hand.
+func OutcomeFor(outcome Outcome, step FlowStep, reason string) OutcomeReport {
+	report := OutcomeReport{Outcome: outcome, Step: step, Reason: reason}
+	if step != "" {
+		report.StepLabel = StepLabel(step)
+	}
+	name := map[Outcome]string{
+		OutcomeSucceeded: "Succeeded",
+		OutcomeRefused:   "Refused",
+		OutcomeFailed:    "Failed",
+		OutcomeStalled:   "Stalled",
+	}[outcome]
+	if name == "" {
+		name = "Failed"
+		report.Outcome = OutcomeFailed
+	}
+	report.Headline = name
+	if step != "" && outcome != OutcomeSucceeded {
+		report.Headline = name + " while " + lowerFirst(report.StepLabel)
+	}
+
+	switch report.Outcome {
+	case OutcomeSucceeded:
+		report.SafeToUnplug = true
+		report.WhatToTry = "Wait for the board to check in below."
+		if step == StepRestart {
+			report.WhatToTry = "Unplug the board and plug it back in to restart it, then wait for it to check in below."
+		}
+	case OutcomeRefused:
+		report.SafeToUnplug = true
+		if report.Reason == "" {
+			report.Reason = "LeafLab will not install firmware on this board."
+		}
+		report.WhatToTry = "Follow the reason above, then connect the board again."
+	case OutcomeStalled:
+		if report.Reason == "" {
+			report.Reason = fmt.Sprintf("No progress for %d seconds.", int(StallLimit(step)/time.Second))
+		}
+		report.SafeToUnplug = step != "" && SafeToUnplugDuring(step)
+		report.Retry = true
+		report.WhatToTry = stalledAdvice(report.SafeToUnplug)
+	default:
+		if report.Reason == "" {
+			report.Reason = "The step did not finish."
+		}
+		report.SafeToUnplug = step != "" && SafeToUnplugDuring(step)
+		report.Retry = true
+		report.WhatToTry = failedAdvice(report.SafeToUnplug)
+	}
+	report.Safety = safetyText(report.SafeToUnplug)
+	return report
+}
+
+func safetyText(safe bool) string {
+	if safe {
+		return "The board is safe to unplug."
+	}
+	return "Not safe to unplug: the board may not run until the flash is completed."
+}
+
+func stalledAdvice(safe bool) string {
+	if safe {
+		return "Unplug the board, plug it back in, then use Retry."
+	}
+	return "Do not unplug the board yet. Use Retry to reconnect and check it. If it stalls again, unplug it, plug it back in and repeat the whole flash."
+}
+
+func failedAdvice(safe bool) string {
+	if safe {
+		return "Check the cable and the board, then use Retry."
+	}
+	return "The board may not run. Use Retry to reconnect and check it, or repeat the whole flash."
+}
+
+func lowerFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToLower(s[:1]) + s[1:]
 }

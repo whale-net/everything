@@ -268,6 +268,19 @@ templ BrowserFlashPage(data BrowserFlashPageData) {
 									</div>
 								</div>
 							</div>
+							<div id="browser-flash-outcome" hidden>
+								<div id="browser-flash-outcome-alert" class="alert alert-error">
+									<div>
+										<h2 id="browser-flash-outcome-headline"></h2>
+										<p id="browser-flash-outcome-reason"></p>
+										<p id="browser-flash-outcome-safety"></p>
+										<p id="browser-flash-outcome-next"></p>
+										<div class="card-actions">
+											<button id="browser-flash-outcome-retry" type="button" class="btn btn-primary" hidden disabled="disabled">Try again</button>
+										</div>
+									</div>
+								</div>
+							</div>
 							<div id="browser-flash-activity" hidden>
 								<div class="alert alert-info">
 									<div id="browser-flash-activity-spinner" hidden>
