@@ -71,6 +71,19 @@ func allFieldClasses() map[FieldClass]bool {
 	}
 }
 
+// friendFieldClasses is the disclosure set for a friend (view-only) grant.
+// Location, configuration, wiring, sensor changes, firmware, enrolment and
+// owner contact are never disclosed.
+func friendFieldClasses() map[FieldClass]bool {
+	return map[FieldClass]bool{
+		FieldBoardName:  true,
+		FieldOwnerName:  true,
+		FieldSensorName: true,
+		FieldSensorType: true,
+		FieldReadings:   true,
+	}
+}
+
 // ReadingLimit narrows readings by location and time. Empty RegionIDs means
 // no location limit; a zero From and nil To mean no time limit.
 type ReadingLimit struct {
@@ -98,15 +111,16 @@ type Thing struct {
 // Callers use it to decide visibility, disclosure and the history window,
 // and may only narrow results by the reported grant.
 type AccessAnswer struct {
-	UserID       int64
-	Thing        Thing
-	MaySee       bool
-	MayChange    bool
-	Level        AccessLevel
-	Disclose     map[FieldClass]bool
-	Earliest     time.Time
-	ReadingLimit *ReadingLimit
-	Grant        *GrantRef
+	UserID           int64
+	Thing            Thing
+	MaySee           bool
+	MayChange        bool
+	Level            AccessLevel
+	Disclose         map[FieldClass]bool
+	Earliest         time.Time
+	ReadingLimit     *ReadingLimit
+	Grant            *GrantRef
+	OwnerDisplayName string
 }
 
 // Discloses reports whether the answer allows disclosing class.

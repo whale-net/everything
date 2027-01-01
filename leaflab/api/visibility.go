@@ -13,12 +13,19 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// VisibleBoard is a board the caller currently owns and the history window
-// they may read. A zero HistoryFrom means the full history is visible.
+// VisibleBoard is a board the caller may see (owned, or shared view-only) and
+// the history window they may read. A zero HistoryFrom means the full history
+// is visible.
 type VisibleBoard struct {
 	BoardID     int64
 	DeviceID    string
 	HistoryFrom time.Time
+	// OwnerDisplayName and AccessLevel name the board's owner and the
+	// caller's level, carried onto read responses that include shared boards.
+	OwnerDisplayName string
+	AccessLevel      AccessLevel
+	// Shared is true when access comes from a friend grant, not ownership.
+	Shared bool
 }
 
 // Sees reports whether t falls inside the caller's history window.

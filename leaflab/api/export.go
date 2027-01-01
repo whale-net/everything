@@ -34,7 +34,9 @@ type ExportRow struct {
 	LocationPath      string
 	PlacementInferred bool
 	OwnerDisplayName  string
-	IsInvalid         bool
+	// AccessLevel is the caller's level on the board ("change" or "view").
+	AccessLevel string
+	IsInvalid   bool
 }
 
 type exportQueryParams struct {

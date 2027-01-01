@@ -14,3 +14,15 @@ type BoardShare struct {
 	CreatedByUserID     int64
 	EndedByUserID       *int64
 }
+
+// friendGrant is one open board share joined to the board's still-open
+// ownership period, reduced to what the access rule resolves.
+type friendGrant struct {
+	shareID          int64
+	boardID          int64
+	ownerHistoryID   int64
+	validFrom        time.Time
+	fullHistory      bool
+	deviceID         string
+	ownerDisplayName string
+}
