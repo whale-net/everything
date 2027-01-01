@@ -868,6 +868,7 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 	if !result.Verified {
 		out := map[string]any{
 			"state":             "failed",
+			"step":              string(result.FailedStep),
 			"message":           result.Message,
 			"verified":          false,
 			"board_may_not_run": result.BoardMayNotRun,

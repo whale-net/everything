@@ -61,6 +61,10 @@ export class ESPLoader {
   async readFlash(address, length, onChunk) {
     rec("readFlash", this.board.name, { address, length });
     const out = this.board.flash.slice(address, address + length);
+    // window.__fake.corruptReadAt = address flips the first byte read from that address, as a read-back that differs.
+    if (window.__fake.corruptReadAt === address && out.length > 0) {
+      out[0] ^= 0xff;
+    }
     if (onChunk) {
       onChunk(out, length);
     }
@@ -88,6 +92,11 @@ export class ESPLoader {
     }
   }
   async eraseFlash() {
+    // window.__fake.failErase makes the whole-board erase throw before any byte is cleared.
+    if (window.__fake.failErase) {
+      rec("eraseFlash.failed", this.board.name);
+      throw new Error("injected erase failure");
+    }
     rec("eraseFlash", this.board.name);
     this.board.flash.fill(0xff);
   }
