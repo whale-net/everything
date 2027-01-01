@@ -518,8 +518,8 @@ func TestBoardDetail_OverviewHasNoEditControls(t *testing.T) {
 	sensors := []*leaflabapipb.SensorDetail{{SensorId: 5, SensorName: "Soil", ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_REPORTING}}
 	page := view(TabOverview, boardDetailResp(1, "leaflab-aaaaaaaaaaaa", "greenhouse", true, nil, sensors))
 	body := renderPage(t, BoardDetail(layoutData(), page))
-	if strings.Contains(body, "hx-post=") {
-		t.Errorf("expected no forms on the overview, got %q", body)
+	if got := strings.Count(body, "hx-post="); got != 1 || !strings.Contains(body, `hx-post="/boards/1/share"`) {
+		t.Errorf("expected only the owner Share form on the overview, got %d hx-post controls", got)
 	}
 	for _, want := range []string{`href="/boards/1?tab=edit"`, `href="/boards/1?tab=history"`, "No data in the last 7 days"} {
 		if !strings.Contains(body, want) {
