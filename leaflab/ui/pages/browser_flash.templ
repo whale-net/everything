@@ -228,18 +228,18 @@ templ BrowserFlashPage(data BrowserFlashPageData) {
 							<div id="browser-flash-sticker-password" hidden>
 								<div class="alert alert-warning">
 									<div>
-										<h2 class="font-bold">Record your sticker password</h2>
+										<h2>Record your sticker password</h2>
 										<p id="browser-flash-sticker-board"></p>
-										<p id="browser-flash-sticker-password-value" class="font-mono text-xl"></p>
+										<p><code id="browser-flash-sticker-password-value"></code></p>
 										<p>{ data.StickerPasswordPrompt }</p>
 										<p>Keep this page open until you have recorded it. Leaving or reloading the page shows a warning until you confirm below.</p>
 										<div class="card-actions">
 											<button id="browser-flash-sticker-copy" type="button" class="btn btn-sm">Copy password</button>
 											<button id="browser-flash-sticker-download" type="button" class="btn btn-sm">Download as a text file</button>
 										</div>
-										<label class="label cursor-pointer gap-2">
+										<label class="label">
 											<input id="browser-flash-sticker-recorded" type="checkbox" class="checkbox checkbox-sm"/>
-											<span class="label-text">I have recorded this sticker password</span>
+											<span>I have recorded this sticker password</span>
 										</label>
 										<div class="card-actions">
 											<button id="browser-flash-sticker-done" type="button" class="btn btn-sm btn-primary" disabled="disabled">Done, I have recorded it</button>

@@ -151,3 +151,48 @@ func TestStickerWithheldTextNeverCarriesPassword(t *testing.T) {
 		}
 	}
 }
+
+const stickerFileTestDeviceID = "leaflab-a4cf12f0e9b1"
+
+func TestBuildStickerFileNamesFileAfterDeviceID(t *testing.T) {
+	file, err := BuildStickerFile(stickerFileTestDeviceID, stickerTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := stickerFileTestDeviceID + "-sticker-password.txt"; file.Name != want {
+		t.Fatalf("Name = %q, want %q", file.Name, want)
+	}
+}
+
+func TestBuildStickerFileHoldsBoardPasswordAndPurpose(t *testing.T) {
+	file, err := BuildStickerFile(stickerFileTestDeviceID, stickerTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Board: " + stickerFileTestDeviceID,
+		"Hotspot name: " + stickerFileTestDeviceID,
+		"Sticker password: " + stickerTestPassword,
+		"What it is for:",
+	} {
+		if !strings.Contains(file.Content, want) {
+			t.Fatalf("content missing %q:\n%s", want, file.Content)
+		}
+	}
+}
+
+func TestBuildStickerFileRefusesMissingDeviceIDOrPassword(t *testing.T) {
+	if _, err := BuildStickerFile("", stickerTestPassword); err == nil {
+		t.Fatal("empty device ID must be refused")
+	}
+	if _, err := BuildStickerFile(stickerFileTestDeviceID, ""); err == nil {
+		t.Fatal("empty password must be refused")
+	}
+}
+
+func TestStickerFileNameKeepsOnlyDownloadSafeCharacters(t *testing.T) {
+	got := stickerFileNameFor("leaflab/../a b?.txt")
+	if want := "leaflab----a-b--txt-sticker-password.txt"; got != want {
+		t.Fatalf("stickerFileNameFor = %q, want %q", got, want)
+	}
+}
