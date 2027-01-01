@@ -16,11 +16,12 @@ const periodFiguresWindow = 7 * 24 * time.Hour
 func buildPeriodFiguresRequest(filter *leaflabapipb.ReadingFilter, now time.Time) *leaflabapipb.QueryReadingsRequest {
 	end := now.UTC()
 	return &leaflabapipb.QueryReadingsRequest{
-		Filter:      filter,
-		From:        timestamppb.New(end.Add(-periodFiguresWindow)),
-		To:          timestamppb.New(end),
-		Grouping:    leaflabapipb.Grouping_GROUPING_AVERAGE,
-		WholePeriod: true,
+		Filter:        filter,
+		From:          timestamppb.New(end.Add(-periodFiguresWindow)),
+		To:            timestamppb.New(end),
+		Grouping:      leaflabapipb.Grouping_GROUPING_AVERAGE,
+		WholePeriod:   true,
+		IncludeShared: true,
 	}
 }
 

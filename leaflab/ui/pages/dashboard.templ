@@ -28,12 +28,16 @@ type SilentSensor struct {
 	SensorType          string
 	Unit                string
 	CurrentLocationPath string
+	OwnerDisplayName    string
+	Shared              bool
 }
 
 // InactiveSensor is an inactive sensor with readings in the selected range.
 type InactiveSensor struct {
-	SensorID int64
-	Name     string
+	SensorID         int64
+	Name             string
+	OwnerDisplayName string
+	Shared           bool
 }
 
 // InactiveToggle is the control that includes or hides inactive sensors.
@@ -106,6 +110,9 @@ templ inactiveSensorsControl(toggle *InactiveToggle) {
 				for _, s := range toggle.Sensors {
 					<li class="flex items-center gap-1">
 						<span>{ s.Name }</span>
+						if s.Shared {
+							@htmxui.Badge("shared by "+s.OwnerDisplayName, htmxui.BadgeInfo, htmxui.BadgeSizeSM, true, nil)
+						}
 						@htmxui.Badge(sensorStateLabel(leaflabapipb.SensorState_SENSOR_STATE_INACTIVE), sensorStateVariant(leaflabapipb.SensorState_SENSOR_STATE_INACTIVE), htmxui.BadgeSizeSM, true, nil)
 					</li>
 				}
@@ -238,7 +245,10 @@ templ DashboardPage(model DashboardPageModel) {
 											if s.BoardName != "" {
 												<span class="text-base-content/70">{ s.BoardName }</span>
 											}
-											if s.CurrentLocationPath != "" {
+											if s.Shared {
+												@htmxui.Badge("shared by "+s.OwnerDisplayName, htmxui.BadgeInfo, htmxui.BadgeSizeSM, true, nil)
+											}
+											if s.CurrentLocationPath != "" && !s.Shared {
 												<span class="text-base-content/60">{ s.CurrentLocationPath }</span>
 											}
 										</div>

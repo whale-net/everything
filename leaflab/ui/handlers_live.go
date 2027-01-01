@@ -111,7 +111,8 @@ func (app *App) handleBoardEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	r = r.WithContext(ctx)
 
-	// A board the caller does not own is not-found, and no stream opens.
+	// A board the caller cannot see is not-found and no stream opens; a
+	// shared board opens the overview only.
 	detail, err := app.loadBoardForStream(r, cancel, boardID)
 	if err != nil {
 		if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound {
@@ -122,8 +123,8 @@ func (app *App) handleBoardEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-	// The owner-only view streams nothing to anyone else; they get the overview.
-	if tab == pages.TabSensorHistory && !detail.GetOwnedByCaller() {
+	// Owner-only views stream nothing to a shared recipient; they get the overview.
+	if !detail.GetOwnedByCaller() {
 		tab = pages.TabOverview
 	}
 
@@ -134,7 +135,7 @@ func (app *App) handleBoardEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 // loadBoardForStream reads the board as the caller, so NotFound means the
-// caller does not own it.
+// caller cannot see it.
 func (app *App) loadBoardForStream(r *http.Request, cancel context.CancelFunc, boardID int64) (*leaflabapipb.GetBoardDetailResponse, error) {
 	ctx, err := app.reacquireGRPCContext(r, cancel)
 	if err != nil {
@@ -168,6 +169,9 @@ func (app *App) renderBoardLive(r *http.Request, cancel context.CancelFunc, boar
 	detail, err := app.api.GetBoardDetail(ctx, boardID)
 	if err != nil {
 		return nil, endStreamOnNotFound(err, cancel)
+	}
+	if !detail.GetOwnedByCaller() {
+		tab = pages.TabOverview
 	}
 	page := pages.BoardPageData{Tab: tab, Detail: detail, ShowAll: showAllSensors(r)}
 	var wg sync.WaitGroup

@@ -183,6 +183,7 @@ go_test(
         "handlers_timeline_test.go",
         "dev_token_forwarding_test.go",
         "main_test.go",
+        "recipient_shared_board_test.go",
         "two_owner_routes_test.go",
     ],
     data = [

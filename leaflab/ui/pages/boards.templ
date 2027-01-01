@@ -71,7 +71,7 @@ templ boardsTable(boards []*leaflabapipb.BoardWithState) {
 				for _, board := range boards {
 					<tr class="hover">
 						<td>@boardNameCell(board.GetBoardName(), board.GetDeviceId())</td>
-						<td>@boardOwnerCell(board.GetBoardId(), board.GetOwnedByCaller(), board.GetOwner())</td>
+						<td>@boardOwnerCell(board.GetBoardId(), board.GetOwnedByCaller(), board.GetOwner(), board.GetOwnerDisplayName())</td>
 						<td>@boardRecordedRegionCell(board.RecordedRegionId, board.GetRecordedRegionName())</td>
 						<td>@boardStateCell(board)</td>
 						<td class="text-right">
@@ -119,11 +119,13 @@ templ boardNameCell(boardName, deviceID string) {
 // ownedByCaller is trusted as the sole signal for the "You" case -- never
 // re-derived by comparing owner IDs client-side, since the caller's own
 // leaflab_user_id is not exposed to this page.
-templ boardOwnerCell(boardID int64, ownedByCaller bool, owner *leaflabapipb.LeafLabUser) {
+templ boardOwnerCell(boardID int64, ownedByCaller bool, owner *leaflabapipb.LeafLabUser, ownerName string) {
 	if ownedByCaller {
 		@htmxui.Badge("You", htmxui.BadgeSuccess, htmxui.BadgeSizeSM, true, nil)
 	} else if owner != nil {
 		<span>{ ownerDisplayName(owner) }</span>
+	} else if ownerName != "" {
+		@htmxui.Badge("shared by "+ownerName, htmxui.BadgeInfo, htmxui.BadgeSizeSM, true, nil)
 	} else {
 		<span class="text-base-content/60">Unowned</span>
 	}

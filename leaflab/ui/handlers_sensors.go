@@ -142,9 +142,10 @@ func buildQueryReadingsRequest(sensorID int64, overlaySensorIDs []int64, from, t
 		Filter: &leaflabapipb.ReadingFilter{
 			SensorIds: ids,
 		},
-		From:      timestamppb.New(from),
-		To:        timestamppb.New(to),
-		MaxPoints: sensorHistoryMaxPoints,
+		From:          timestamppb.New(from),
+		To:            timestamppb.New(to),
+		MaxPoints:     sensorHistoryMaxPoints,
+		IncludeShared: true,
 	}
 }
 
@@ -274,6 +275,9 @@ func (app *App) loadSensorHistoryData(
 				label = fmt.Sprintf("Sensor %d", s.GetSensorId())
 			}
 		}
+		if mark := sharedOwnerMark(s); mark != "" {
+			label = label + " · " + mark
+		}
 		sUnit := s.GetUnit()
 		if s.GetSensorId() != sensorID && mainUnit != "" && sUnit != "" && sUnit != mainUnit {
 			notices = append(notices, fmt.Sprintf("Skipped %q: unit %q does not match %q.", label, sUnit, mainUnit))
@@ -303,12 +307,13 @@ func (app *App) loadSensorHistoryData(
 				RegionIds:   []int64{regionID},
 				SensorTypes: []string{mainType},
 			},
-			From:        timestamppb.New(resFrom),
-			To:          timestamppb.New(resTo),
-			TimeZone:    tz,
-			MaxPoints:   sensorHistoryMaxPoints,
-			Grouping:    leaflabapipb.Grouping_GROUPING_AVERAGE,
-			BucketWidth: mainWidth,
+			From:          timestamppb.New(resFrom),
+			To:            timestamppb.New(resTo),
+			TimeZone:      tz,
+			MaxPoints:     sensorHistoryMaxPoints,
+			Grouping:      leaflabapipb.Grouping_GROUPING_AVERAGE,
+			BucketWidth:   mainWidth,
+			IncludeShared: true,
 		}
 		regionResp, rErr := app.api.QueryReadings(ctx, regionReq)
 		if rErr != nil && regionReq.BucketWidth != nil && isBucketWidthRefusal(rErr) {
@@ -414,10 +419,11 @@ func (app *App) loadOverlayPicker(
 			Filter: &leaflabapipb.ReadingFilter{
 				SensorTypes: []string{mainType},
 			},
-			From:        timestamppb.New(resFrom),
-			To:          timestamppb.New(resTo),
-			TimeZone:    tz,
-			WholePeriod: true,
+			From:          timestamppb.New(resFrom),
+			To:            timestamppb.New(resTo),
+			TimeZone:      tz,
+			WholePeriod:   true,
+			IncludeShared: true,
 		})
 		if err != nil {
 			app.log().Warn("QueryReadings peer picker failed", "sensor_id", sensorID, "sensor_type", mainType, "err", err)
@@ -430,6 +436,9 @@ func (app *App) loadOverlayPicker(
 				label := s.GetLabel()
 				if label == "" {
 					label = fmt.Sprintf("Sensor %d", id)
+				}
+				if mark := sharedOwnerMark(s); mark != "" {
+					label = label + " · " + mark
 				}
 				sensorNames[id] = label
 				if _, sel := selectedSensors[id]; !sel {

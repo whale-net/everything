@@ -39,8 +39,12 @@ func boardDashboardTitle(boardID int64, series []*leaflabapipb.ReadingSeries, se
 // The second result is the inactive sensors that have readings in the range.
 func boardDashboardSeries(series []*leaflabapipb.ReadingSeries, sensors []*leaflabapipb.SensorSummary, showAll bool) ([]*leaflabapipb.ReadingSeries, []pages.InactiveSensor) {
 	states := make(map[int64]leaflabapipb.SensorState, len(sensors))
+	owners := make(map[int64]string, len(sensors))
+	shared := make(map[int64]bool, len(sensors))
 	for _, s := range sensors {
 		states[s.GetSensorId()] = s.GetState()
+		owners[s.GetSensorId()] = s.GetOwnerDisplayName()
+		shared[s.GetSensorId()] = s.GetAccessLevel() == "view"
 	}
 
 	var (
@@ -63,7 +67,12 @@ func boardDashboardSeries(series []*leaflabapipb.ReadingSeries, sensors []*leafl
 			// A sensor whose unit changed has one series per unit.
 			if !listed[s.GetSensorId()] {
 				listed[s.GetSensorId()] = true
-				inactive = append(inactive, pages.InactiveSensor{SensorID: s.GetSensorId(), Name: name})
+				inactive = append(inactive, pages.InactiveSensor{
+					SensorID:         s.GetSensorId(),
+					Name:             name,
+					OwnerDisplayName: owners[s.GetSensorId()],
+					Shared:           shared[s.GetSensorId()],
+				})
 			}
 			if !showAll {
 				continue
@@ -121,11 +130,12 @@ func (app *App) handleBoardDashboard(w http.ResponseWriter, r *http.Request) {
 		Filter: &leaflabapipb.ReadingFilter{
 			BoardIds: []int64{boardID},
 		},
-		From:      timestamppb.New(rng.From),
-		To:        timestamppb.New(rng.To),
-		MaxPoints: boardDashboardMaxPoints,
-		TimeZone:  tz,
-		PageSize:  defaultDashboardPageSize,
+		From:          timestamppb.New(rng.From),
+		To:            timestamppb.New(rng.To),
+		MaxPoints:     boardDashboardMaxPoints,
+		TimeZone:      tz,
+		IncludeShared: true,
+		PageSize:      defaultDashboardPageSize,
 	})
 	if readingsErr != nil {
 		if app.redirectToLoginOnUnauthenticated(w, r, readingsErr) {
@@ -150,7 +160,8 @@ func (app *App) handleBoardDashboard(w http.ResponseWriter, r *http.Request) {
 	)
 	if readingsErr == nil {
 		sensorsResp, sensorsErr := app.api.ListSensors(r.Context(), &leaflabapipb.ListSensorsRequest{
-			BoardId: &boardID,
+			BoardId:       &boardID,
+			IncludeShared: true,
 		})
 		if sensorsErr != nil {
 			if app.redirectToLoginOnUnauthenticated(w, r, sensorsErr) {

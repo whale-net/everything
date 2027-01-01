@@ -72,12 +72,13 @@ func (app *App) handleLocationDashboard(w http.ResponseWriter, r *http.Request) 
 		Filter: &leaflabapipb.ReadingFilter{
 			RegionIds: []int64{regionID},
 		},
-		From:      timestamppb.New(rng.From),
-		To:        timestamppb.New(rng.To),
-		MaxPoints: sensorHistoryMaxPoints,
-		TimeZone:  rng.TimeZone,
-		Grouping:  leaflabapipb.Grouping_GROUPING_PER_SENSOR,
-		PageSize:  defaultDashboardPageSize,
+		From:          timestamppb.New(rng.From),
+		To:            timestamppb.New(rng.To),
+		MaxPoints:     sensorHistoryMaxPoints,
+		TimeZone:      rng.TimeZone,
+		Grouping:      leaflabapipb.Grouping_GROUPING_PER_SENSOR,
+		IncludeShared: true,
+		PageSize:      defaultDashboardPageSize,
 	}
 	seriesResp, seriesErr := FetchAllSeries(ctx, app.api, seriesReq)
 	if seriesErr != nil {
@@ -95,11 +96,12 @@ func (app *App) handleLocationDashboard(w http.ResponseWriter, r *http.Request) 
 		Filter: &leaflabapipb.ReadingFilter{
 			RegionIds: []int64{regionID},
 		},
-		From:      timestamppb.New(rng.From),
-		To:        timestamppb.New(rng.To),
-		MaxPoints: sensorHistoryMaxPoints,
-		TimeZone:  rng.TimeZone,
-		Grouping:  leaflabapipb.Grouping_GROUPING_AVERAGE,
+		From:          timestamppb.New(rng.From),
+		To:            timestamppb.New(rng.To),
+		MaxPoints:     sensorHistoryMaxPoints,
+		TimeZone:      rng.TimeZone,
+		Grouping:      leaflabapipb.Grouping_GROUPING_AVERAGE,
+		IncludeShared: true,
 	}
 	var notices []string
 	var avgSeries []*leaflabapipb.ReadingSeries
@@ -118,7 +120,8 @@ func (app *App) handleLocationDashboard(w http.ResponseWriter, r *http.Request) 
 	}
 
 	sensorsResp, sensorsErr := app.api.ListSensors(ctx, &leaflabapipb.ListSensorsRequest{
-		RegionId: &regionID,
+		RegionId:      &regionID,
+		IncludeShared: true,
 	})
 	if sensorsErr != nil {
 		if app.redirectToLoginOnUnauthenticated(w, r, sensorsErr) {

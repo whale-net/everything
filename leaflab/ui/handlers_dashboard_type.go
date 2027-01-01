@@ -111,10 +111,11 @@ func (app *App) handleSensorTypeDashboard(w http.ResponseWriter, r *http.Request
 		Filter: &leaflabapipb.ReadingFilter{
 			SensorTypes: []string{sensorType},
 		},
-		From:      timestamppb.New(dr.From),
-		To:        timestamppb.New(dr.To),
-		MaxPoints: sensorHistoryMaxPoints,
-		TimeZone:  dr.TimeZone,
+		From:          timestamppb.New(dr.From),
+		To:            timestamppb.New(dr.To),
+		MaxPoints:     sensorHistoryMaxPoints,
+		TimeZone:      dr.TimeZone,
+		IncludeShared: true,
 	})
 	if err != nil {
 		if app.redirectToLoginOnUnauthenticated(w, r, err) {
@@ -125,7 +126,8 @@ func (app *App) handleSensorTypeDashboard(w http.ResponseWriter, r *http.Request
 	} else {
 		var members []*leaflabapipb.SensorSummary
 		sensorsResp, sensorsErr := app.api.ListSensors(r.Context(), &leaflabapipb.ListSensorsRequest{
-			SensorType: &sensorType,
+			SensorType:    &sensorType,
+			IncludeShared: true,
 		})
 		if sensorsErr != nil {
 			if app.redirectToLoginOnUnauthenticated(w, r, sensorsErr) {
