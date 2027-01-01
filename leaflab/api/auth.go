@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"maps"
 	"os"
@@ -336,17 +337,32 @@ var authenticatedMethods = map[string]bool{
 // A call bearing an opaque API token never reaches auth: tokens are verified
 // by tokens and accepted only on apiTokenMethods (see apiTokenContext).
 func selectiveUnaryInterceptor(auth grpc.UnaryServerInterceptor, tokens apiTokenStore, writeClientIDs ...string) grpc.UnaryServerInterceptor {
-	return selectiveUnaryInterceptorWithClaims(auth, tokens, nil, writeClientIDs...)
+	return selectiveUnaryInterceptorWithClaims(auth, tokens, nil, "", writeClientIDs...)
 }
 
 // selectiveUnaryInterceptorWithClaims is selectiveUnaryInterceptor plus the
 // whagent-net claim path. A caller bearing a whagent claim is verified as a
 // claim caller (read-only closed allowlist) instead of reaching the OIDC
 // interceptor. A nil claims refuses every claim.
-func selectiveUnaryInterceptorWithClaims(auth grpc.UnaryServerInterceptor, tokens apiTokenStore, claims *whagentAuth, writeClientIDs ...string) grpc.UnaryServerInterceptor {
+//
+// Under mode AuthModeNone a htmxauth dev bearer is resolved to dev claims for
+// its subject before the API-token branch; other modes treat it as before.
+func selectiveUnaryInterceptorWithClaims(auth grpc.UnaryServerInterceptor, tokens apiTokenStore, claims *whagentAuth, mode grpcauth.AuthMode, writeClientIDs ...string) grpc.UnaryServerInterceptor {
 	allowed := writeClientSet(writeClientIDs)
+	allowDevBearer := mode == grpcauth.AuthModeNone
 	return func(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
 		raw, hasBearer := bearerFromContext(ctx)
+		if hasBearer && allowDevBearer && strings.HasPrefix(raw, devBearerPrefix) {
+			devClaims, ok := devBearerClaims(raw)
+			if !ok {
+				return nil, status.Error(codes.Unauthenticated, "invalid dev bearer")
+			}
+			devCtx := grpcauth.ContextWithClaims(ctx, devClaims)
+			if publicMethods[info.FullMethod] {
+				return handler(devCtx, req)
+			}
+			return requireClaimsAndAccess(handler, info.FullMethod, allowed)(devCtx, req)
+		}
 		if hasBearer && apitoken.IsAPIToken(raw) {
 			tokenCtx, err := apiTokenContext(ctx, tokens, raw, info.FullMethod)
 			if err != nil {
@@ -375,16 +391,31 @@ func selectiveUnaryInterceptorWithClaims(auth grpc.UnaryServerInterceptor, token
 //
 // No streaming RPC is in apiTokenMethods, so an API token on a stream is refused.
 func selectiveStreamInterceptor(auth grpc.StreamServerInterceptor, tokens apiTokenStore, writeClientIDs ...string) grpc.StreamServerInterceptor {
-	return selectiveStreamInterceptorWithClaims(auth, tokens, nil, writeClientIDs...)
+	return selectiveStreamInterceptorWithClaims(auth, tokens, nil, "", writeClientIDs...)
 }
 
 // selectiveStreamInterceptorWithClaims is selectiveStreamInterceptor plus the
 // whagent-net claim path. No streaming RPC is open to claim callers, so a
 // claim bearer on a stream is refused.
-func selectiveStreamInterceptorWithClaims(auth grpc.StreamServerInterceptor, tokens apiTokenStore, claims *whagentAuth, writeClientIDs ...string) grpc.StreamServerInterceptor {
+//
+// Under mode AuthModeNone a htmxauth dev bearer is resolved to dev claims for
+// its subject before the API-token refusal.
+func selectiveStreamInterceptorWithClaims(auth grpc.StreamServerInterceptor, tokens apiTokenStore, claims *whagentAuth, mode grpcauth.AuthMode, writeClientIDs ...string) grpc.StreamServerInterceptor {
 	allowed := writeClientSet(writeClientIDs)
+	allowDevBearer := mode == grpcauth.AuthModeNone
 	return func(srv interface{}, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 		if raw, ok := bearerFromContext(ss.Context()); ok {
+			if allowDevBearer && strings.HasPrefix(raw, devBearerPrefix) {
+				devClaims, ok := devBearerClaims(raw)
+				if !ok {
+					return status.Error(codes.Unauthenticated, "invalid dev bearer")
+				}
+				wrapped := &claimsServerStream{ServerStream: ss, ctx: grpcauth.ContextWithClaims(ss.Context(), devClaims)}
+				if publicMethods[info.FullMethod] {
+					return handler(srv, wrapped)
+				}
+				return requireClaimsAndAccessStream(handler, info.FullMethod, allowed)(srv, wrapped)
+			}
 			if apitoken.IsAPIToken(raw) {
 				return status.Error(codes.PermissionDenied, "API tokens are not accepted on streaming RPCs")
 			}
@@ -500,6 +531,38 @@ func credentialIDFromContext(ctx context.Context) (uuid.UUID, bool) {
 	id, ok := ctx.Value(credentialIDKey{}).(uuid.UUID)
 	return id, ok
 }
+
+// devBearerPrefix matches htmxauth's AuthModeNone dev-identity bearer prefix.
+const devBearerPrefix = "htmxauth-dev:"
+
+// devBearerSubjects are the locally seeded dev identities a dev bearer may
+// name; any other subject is refused.
+var devBearerSubjects = map[string]bool{
+	"dev-user":   true,
+	"dev-friend": true,
+}
+
+// devBearerClaims resolves a htmxauth AuthModeNone dev bearer to the dev claims
+// for the seeded subject it names.
+func devBearerClaims(raw string) (*grpcauth.Claims, bool) {
+	encoded, ok := strings.CutPrefix(raw, devBearerPrefix)
+	if !ok || encoded == "" {
+		return nil, false
+	}
+	sub, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil || !devBearerSubjects[string(sub)] {
+		return nil, false
+	}
+	return &grpcauth.Claims{Subject: string(sub), Roles: []string{"admin"}}, true
+}
+
+// claimsServerStream carries a context with dev claims into a stream handler.
+type claimsServerStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s *claimsServerStream) Context() context.Context { return s.ctx }
 
 // bearerFromContext returns the bearer token in the call's authorization
 // metadata, if any. The token is never logged.
