@@ -136,7 +136,7 @@ func (app *App) handleBoardEvents(w http.ResponseWriter, r *http.Request) {
 // loadBoardForStream reads the board as the caller, so NotFound means the
 // caller does not own it.
 func (app *App) loadBoardForStream(r *http.Request, cancel context.CancelFunc, boardID int64) (*leaflabapipb.GetBoardDetailResponse, error) {
-	ctx, err := app.auth.ReacquireGRPCContext(r, cancel)
+	ctx, err := app.reacquireGRPCContext(r, cancel)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +158,7 @@ func endStreamOnNotFound(err error, cancel context.CancelFunc) error {
 // leaves what the page already shows in place. A NotFound from any load means
 // the caller lost the board, so the stream ends and no fragment is sent.
 func (app *App) renderBoardLive(r *http.Request, cancel context.CancelFunc, boardID int64, tab pages.BoardTab) ([]byte, error) {
-	ctx, err := app.auth.ReacquireGRPCContext(r, cancel)
+	ctx, err := app.reacquireGRPCContext(r, cancel)
 	if err != nil {
 		return nil, err
 	}

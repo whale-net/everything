@@ -489,49 +489,49 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 	// Protected routes. Being authenticated is the only requirement for M1
 	// (FR1) — no role check, no leaflab_user_role lookup, no owner filter
 	// gates any route here; authorization lands in M2.
-	mux.HandleFunc("/", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleHome)))
-	mux.HandleFunc("/boards", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoards)))
+	mux.HandleFunc("/", app.auth.RequireAuthFunc(app.withAccessToken(app.handleHome)))
+	mux.HandleFunc("/boards", app.auth.RequireAuthFunc(app.withAccessToken(app.handleBoards)))
 	// handleBoardDetail (#1503: FR6, FR7) -- every sensor on one board.
-	mux.HandleFunc("/boards/{board_id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoardDetail)))
+	mux.HandleFunc("/boards/{board_id}", app.auth.RequireAuthFunc(app.withAccessToken(app.handleBoardDetail)))
 	// The event stream skips WithAccessToken: a stream cannot take a redirect,
 	// so the token is re-acquired on each delivery.
 	mux.HandleFunc("GET /boards/{board_id}/events", app.auth.RequireAuthFunc(app.handleBoardEvents))
-	mux.HandleFunc("GET /boards/{board_id}/dashboard", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBoardDashboard)))
-	mux.HandleFunc("GET /boards/{board_id}/timeline", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorTimeline)))
+	mux.HandleFunc("GET /boards/{board_id}/dashboard", app.auth.RequireAuthFunc(app.withAccessToken(app.handleBoardDashboard)))
+	mux.HandleFunc("GET /boards/{board_id}/timeline", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSensorTimeline)))
 	// handleRenameBoard (#1767: FR3) -- owner-only inline board rename,
 	// re-renders the "#board-header" fragment via HTMX.
-	mux.HandleFunc("POST /enrolment-codes", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateEnrolmentCode)))
-	mux.HandleFunc("POST /boards/{board_id}/repair-code", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateRepairCode)))
-	mux.HandleFunc("POST /boards/{board_id}/rename", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRenameBoard)))
-	mux.HandleFunc("POST /boards/{board_id}/release", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleReleaseBoard)))
-	mux.HandleFunc("POST /boards/{board_id}/firmware/approve", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleApproveRelease)))
+	mux.HandleFunc("POST /enrolment-codes", app.auth.RequireAuthFunc(app.withAccessToken(app.handleCreateEnrolmentCode)))
+	mux.HandleFunc("POST /boards/{board_id}/repair-code", app.auth.RequireAuthFunc(app.withAccessToken(app.handleCreateRepairCode)))
+	mux.HandleFunc("POST /boards/{board_id}/rename", app.auth.RequireAuthFunc(app.withAccessToken(app.handleRenameBoard)))
+	mux.HandleFunc("POST /boards/{board_id}/release", app.auth.RequireAuthFunc(app.withAccessToken(app.handleReleaseBoard)))
+	mux.HandleFunc("POST /boards/{board_id}/firmware/approve", app.auth.RequireAuthFunc(app.withAccessToken(app.handleApproveRelease)))
 	// handleSetBoardRegion (#2318: FR10, FR11) -- the recorded-region
 	// set/change/clear control's POST target, re-renders the
 	// "#board-region-card" fragment via HTMX.
-	mux.HandleFunc("POST /boards/{board_id}/region", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetBoardRegion)))
+	mux.HandleFunc("POST /boards/{board_id}/region", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSetBoardRegion)))
 	// handleRenameSensor (#1770: FR4) -- the per-sensor inline rename
 	// form's POST target, rendered only for the board's owner.
-	mux.HandleFunc("POST /boards/{board_id}/chips", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleAddChip)))
-	mux.HandleFunc("POST /sensors/{sensor_id}/rewire", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRewireChip)))
-	mux.HandleFunc("POST /sensors/{sensor_id}/rename", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRenameSensor)))
-	mux.HandleFunc("POST /sensors/{sensor_id}/retire", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRetireSensor)))
+	mux.HandleFunc("POST /boards/{board_id}/chips", app.auth.RequireAuthFunc(app.withAccessToken(app.handleAddChip)))
+	mux.HandleFunc("POST /sensors/{sensor_id}/rewire", app.auth.RequireAuthFunc(app.withAccessToken(app.handleRewireChip)))
+	mux.HandleFunc("POST /sensors/{sensor_id}/rename", app.auth.RequireAuthFunc(app.withAccessToken(app.handleRenameSensor)))
+	mux.HandleFunc("POST /sensors/{sensor_id}/retire", app.auth.RequireAuthFunc(app.withAccessToken(app.handleRetireSensor)))
 	// handlePlaceSensor (#2318: FR7) -- the per-sensor place/move picker's
 	// POST target, rendered only for the board's owner.
-	mux.HandleFunc("POST /sensors/{sensor_id}/place", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handlePlaceSensor)))
+	mux.HandleFunc("POST /sensors/{sensor_id}/place", app.auth.RequireAuthFunc(app.withAccessToken(app.handlePlaceSensor)))
 	// handleSensorHistory (#1504: FR8, FR9, FR10) -- one sensor's reading
 	// history chart. handleSensorHistoryData is the small JSON endpoint
 	// its chart fetches range data from on every preset click or
 	// drag-select (never on a timer, NFR1).
-	mux.HandleFunc("/sensors/{sensor_id}/history", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorHistory)))
-	mux.HandleFunc("/sensors/{sensor_id}/history/data", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorHistoryData)))
+	mux.HandleFunc("/sensors/{sensor_id}/history", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSensorHistory)))
+	mux.HandleFunc("/sensors/{sensor_id}/history/data", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSensorHistoryData)))
 	// handleAdminBoards/handleReassignBoardOwner/handleClearBoardOwner
 	// (#1777: FR11-FR14) -- the admin-only ownership correction screen.
 	// Wrapped in the same auth chain as every other route here; the real
 	// admin-only enforcement is server-side requireAdmin on the four
 	// backing RPCs (NFR1), not this wrapper.
-	mux.HandleFunc("/admin/boards", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleAdminBoards)))
-	mux.HandleFunc("POST /admin/boards/{board_id}/reassign", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleReassignBoardOwner)))
-	mux.HandleFunc("POST /admin/boards/{board_id}/clear", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleClearBoardOwner)))
+	mux.HandleFunc("/admin/boards", app.auth.RequireAuthFunc(app.withAccessToken(app.handleAdminBoards)))
+	mux.HandleFunc("POST /admin/boards/{board_id}/reassign", app.auth.RequireAuthFunc(app.withAccessToken(app.handleReassignBoardOwner)))
+	mux.HandleFunc("POST /admin/boards/{board_id}/clear", app.auth.RequireAuthFunc(app.withAccessToken(app.handleClearBoardOwner)))
 	// handleRegions/handleRegionDetail (#2317: FR6) -- the regions screen:
 	// the whole forest at "/regions", one region's subtree at
 	// "/regions/{region_id}" (drill-down). Both renders are exactly what
@@ -566,37 +566,37 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 			mux.HandleFunc(path, handleAgentAccessUnavailable)
 		}
 	}
-	mux.HandleFunc("/settings", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSettings)))
-	mux.HandleFunc("POST /settings/time-zone", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetUserTimeZone)))
-	mux.HandleFunc("POST /settings/setup-agent-changes", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetSetupAgentChanges)))
-	mux.HandleFunc("/regions", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRegions)))
-	mux.HandleFunc("/regions/{region_id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRegionDetail)))
-	mux.HandleFunc("GET /regions/{region_id}/dashboard", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleLocationDashboard)))
-	mux.HandleFunc("POST /regions/create", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleCreateRegion)))
-	mux.HandleFunc("POST /regions/{region_id}/rename", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleRenameRegion)))
-	mux.HandleFunc("POST /regions/{region_id}/reparent", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleReparentRegion)))
-	mux.HandleFunc("GET /dashboards/types", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorTypePicker)))
-	mux.HandleFunc("GET /dashboards/types/{sensor_type}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSensorTypeDashboard)))
+	mux.HandleFunc("/settings", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSettings)))
+	mux.HandleFunc("POST /settings/time-zone", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSetUserTimeZone)))
+	mux.HandleFunc("POST /settings/setup-agent-changes", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSetSetupAgentChanges)))
+	mux.HandleFunc("/regions", app.auth.RequireAuthFunc(app.withAccessToken(app.handleRegions)))
+	mux.HandleFunc("/regions/{region_id}", app.auth.RequireAuthFunc(app.withAccessToken(app.handleRegionDetail)))
+	mux.HandleFunc("GET /regions/{region_id}/dashboard", app.auth.RequireAuthFunc(app.withAccessToken(app.handleLocationDashboard)))
+	mux.HandleFunc("POST /regions/create", app.auth.RequireAuthFunc(app.withAccessToken(app.handleCreateRegion)))
+	mux.HandleFunc("POST /regions/{region_id}/rename", app.auth.RequireAuthFunc(app.withAccessToken(app.handleRenameRegion)))
+	mux.HandleFunc("POST /regions/{region_id}/reparent", app.auth.RequireAuthFunc(app.withAccessToken(app.handleReparentRegion)))
+	mux.HandleFunc("GET /dashboards/types", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSensorTypePicker)))
+	mux.HandleFunc("GET /dashboards/types/{sensor_type}", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSensorTypeDashboard)))
 	// Browser flash page (handlers_browser_flash.go): the page and its own
 	// assets, plus the JSON/bytes endpoints that proxy the browser flash RPCs.
-	mux.HandleFunc("GET /flash", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashPage)))
-	mux.HandleFunc("GET /flash/assets/{name}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashAsset)))
-	mux.HandleFunc("GET /flash/release", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashRelease)))
-	mux.HandleFunc("GET /flash/part", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashPart)))
-	mux.HandleFunc("GET /flash/board", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashBoard)))
-	mux.HandleFunc("GET /flash/checkin", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashCheckIn)))
-	mux.HandleFunc("POST /flash/enrolment-code", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashEnrolmentCode)))
+	mux.HandleFunc("GET /flash", app.auth.RequireAuthFunc(app.withAccessToken(app.handleBrowserFlashPage)))
+	mux.HandleFunc("GET /flash/assets/{name}", app.auth.RequireAuthFunc(app.withAccessToken(app.handleBrowserFlashAsset)))
+	mux.HandleFunc("GET /flash/release", app.auth.RequireAuthFunc(app.withAccessToken(app.handleBrowserFlashRelease)))
+	mux.HandleFunc("GET /flash/part", app.auth.RequireAuthFunc(app.withAccessToken(app.handleBrowserFlashPart)))
+	mux.HandleFunc("GET /flash/board", app.auth.RequireAuthFunc(app.withAccessToken(app.handleBrowserFlashBoard)))
+	mux.HandleFunc("GET /flash/checkin", app.auth.RequireAuthFunc(app.withAccessToken(app.handleBrowserFlashCheckIn)))
+	mux.HandleFunc("POST /flash/enrolment-code", app.auth.RequireAuthFunc(app.withAccessToken(app.handleBrowserFlashEnrolmentCode)))
 	// Models page assets (handlers_model_assets.go): versioned, self-hosted
 	// files; no RPC is called, so no access token is attached.
 	mux.HandleFunc("GET /models/assets/{version}/{name}", app.auth.RequireAuthFunc(app.handleModelAsset))
 	// Setup help page (handlers_setup_help.go).
-	mux.HandleFunc("GET /help/setup", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpPage)))
-	mux.HandleFunc("POST /help/setup/messages", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpSend)))
-	mux.HandleFunc("GET /help/setup/turn", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpTurn)))
+	mux.HandleFunc("GET /help/setup", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSetupHelpPage)))
+	mux.HandleFunc("POST /help/setup/messages", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSetupHelpSend)))
+	mux.HandleFunc("GET /help/setup/turn", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSetupHelpTurn)))
 	// Setup change proposal approval page (handlers_setup_proposals.go).
-	mux.HandleFunc("GET /help/setup/changes/{id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupProposalPage)))
-	mux.HandleFunc("POST /help/setup/changes/{id}/approve", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleApproveSetupProposal)))
-	mux.HandleFunc("POST /help/setup/changes/{id}/decline", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDeclineSetupProposal)))
+	mux.HandleFunc("GET /help/setup/changes/{id}", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSetupProposalPage)))
+	mux.HandleFunc("POST /help/setup/changes/{id}/approve", app.auth.RequireAuthFunc(app.withAccessToken(app.handleApproveSetupProposal)))
+	mux.HandleFunc("POST /help/setup/changes/{id}/decline", app.auth.RequireAuthFunc(app.withAccessToken(app.handleDeclineSetupProposal)))
 }
 
 func handleAgentAccessUnavailable(w http.ResponseWriter, _ *http.Request) {
