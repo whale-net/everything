@@ -832,10 +832,14 @@ function renderWriteResult(state) {
     hide("browser-flash-mode-panel");
     hide("browser-flash-error");
     const reason = state.message || "The flash did not finish, so the board may not run.";
-    const outcome = callOutcome("failed", "write", state.detail ? `${reason} Details: ${state.detail}` : reason);
+    // The technical detail stays on the console; the page only names the plain reason.
+    if (state.detail) {
+      console.error("LeafLab flash: write failed. Technical detail:", state.detail);
+    }
+    const outcome = callOutcome("failed", "write", reason);
     setText(
       "browser-flash-write-failure-message",
-      [`${outcome.headline}.`, outcome.reason, outcome.safety, outcome.what_to_try].filter(Boolean).join(" "),
+      [`${outcome.headline}.`, outcome.reason, outcome.safety, WRITE_FAILURE_NEXT].filter(Boolean).join(" "),
     );
     show("browser-flash-write-failure");
     return;
@@ -978,6 +982,9 @@ function progressFor(attempt) {
     showActivity({ text: update.label, warn: writeInProgress, done: update.done, total: update.total });
   };
 }
+
+// WRITE_FAILURE_NEXT names the write-failure panel's button; the Go advice names "Try again", which that panel does not show.
+const WRITE_FAILURE_NEXT = 'Repeat the whole flash to write the board again.';
 
 // callOutcome asks the Go flow for the plain-words ending. The fallback only runs
 // if the flash tool never loaded, so there is no Go wording to ask for.
@@ -1196,7 +1203,7 @@ async function handleConnect() {
     }
     renderState(preview);
     if (preview.state === "refused") {
-      renderOutcomeView(callOutcome("refused", "", preview.message || ""));
+      renderOutcomeView(callOutcome("refused", preview.step || "download_release", preview.message || ""));
     }
     renderStickerView(await watch(attempt, "check_board", () => callFlash("sticker", progressFor(attempt))));
     if (preview.state === "preview") {

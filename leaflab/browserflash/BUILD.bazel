@@ -15,6 +15,7 @@ go_library(
         "plan.go",
         "progress.go",
         "provisioning.go",
+        "reasons.go",
         "sticker.go",
     ],
     importpath = "github.com/whale-net/everything/leaflab/browserflash",

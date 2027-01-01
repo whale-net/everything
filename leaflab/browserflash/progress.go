@@ -305,18 +305,20 @@ func safetyText(safe bool) string {
 	return "Not safe to unplug: the board may not run until the flash is completed."
 }
 
+// The button names below are the labels on the page: "Try again" is the outcome
+// panel's button and "Repeat the whole flash" is the write-failure panel's button.
 func stalledAdvice(safe bool) string {
 	if safe {
-		return "Unplug the board, plug it back in, then use Retry."
+		return "Unplug the board, plug it back in, then press Try again."
 	}
-	return "Do not unplug the board yet. Use Retry to reconnect and check it. If it stalls again, unplug it, plug it back in and repeat the whole flash."
+	return "Do not unplug the board yet. Press Try again to reconnect and check it. If it stalls again, unplug it, plug it back in and repeat the whole flash."
 }
 
 func failedAdvice(safe bool) string {
 	if safe {
-		return "Check the cable and the board, then use Retry."
+		return "Check the cable and the board, then press Try again."
 	}
-	return "The board may not run. Use Retry to reconnect and check it, or repeat the whole flash."
+	return "The board may not run. Press Try again to reconnect and check it, or repeat the whole flash."
 }
 
 func lowerFirst(s string) string {

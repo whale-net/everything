@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -511,5 +513,65 @@ func TestFlowRefusalsReadAsRefusedWithoutRetry(t *testing.T) {
 		if r.Outcome != OutcomeRefused || r.Headline != "Refused while checking the board" || r.Retry {
 			t.Errorf("%s = %+v", state, r)
 		}
+	}
+}
+
+// TestAdviceNamesOnlyButtonsTheOutcomePanelShows checks that failed and stalled
+// advice points at "Try again", the outcome panel's button, and never at "Retry".
+func TestAdviceNamesOnlyButtonsTheOutcomePanelShows(t *testing.T) {
+	for _, outcome := range []Outcome{OutcomeStalled, OutcomeFailed} {
+		for _, step := range []FlowStep{StepConnect, StepDownloadRelease, StepWrite} {
+			r := OutcomeFor(outcome, step, "")
+			if strings.Contains(r.WhatToTry, "Retry") || strings.Contains(r.WhatToTry, "retry") {
+				t.Errorf("%s at %s names a Retry button that does not exist: %q", outcome, step, r.WhatToTry)
+			}
+			if !strings.Contains(r.WhatToTry, "Try again") {
+				t.Errorf("%s at %s must name the Try again button: %q", outcome, step, r.WhatToTry)
+			}
+		}
+	}
+}
+
+// TestRefusalHeadlineNamesItsStep checks every refusal reads "Refused while <step>".
+func TestRefusalHeadlineNamesItsStep(t *testing.T) {
+	for _, step := range []FlowStep{StepCheckBoard, StepDownloadRelease, StepEnrolmentCode} {
+		for _, state := range []string{"refused", "guard_refused"} {
+			r := OutcomeForFlowState(state, step, "This release does not fit the board.")
+			if !strings.HasPrefix(r.Headline, "Refused while ") {
+				t.Errorf("%s at %s headline = %q, want it to name the step", state, step, r.Headline)
+			}
+		}
+	}
+}
+
+// TestPlainReasonsCarryNoInternalText checks the owner-facing reasons for each
+// LeafLab-side failure have no package prefix, request path, query or URL.
+func TestPlainReasonsCarryNoInternalText(t *testing.T) {
+	cases := map[string]string{
+		"release 502": PlainFailureReason("Could not look up the firmware for this board.",
+			ServerStatusError{Method: "GET", Endpoint: "/flash/release?chip_type=esp32&flash_size=4MB", Status: 502}),
+		"part 502": PlainFailureReason("Could not download the firmware.",
+			fmt.Errorf("browserflash: fetch part %q of release 7: %w", "bootloader",
+				ServerStatusError{Method: "GET", Endpoint: "/flash/part?release_id=7&part_name=bootloader", Status: 502})),
+		"part digest": PlainFailureReason("Could not download the firmware.",
+			fmt.Errorf("%w: part %q digest does not match the release", ErrPartCheck, "app")),
+		"enrolment 502": PlainFailureReason("Could not get an enrolment code from LeafLab.",
+			ServerStatusError{Method: "POST", Endpoint: "/flash/enrolment-code", Status: 502}),
+		"enrolment bad body": PlainFailureReason("Could not get an enrolment code from LeafLab.", ErrBadServerResponse),
+		"network":            PlainFailureReason("Could not download the firmware.", errors.New("Failed to fetch")),
+		"board read":         PlainBoardReason("Could not read the board's MAC address."),
+	}
+	for name, reason := range cases {
+		if strings.TrimSpace(reason) == "" {
+			t.Errorf("%s: empty reason", name)
+		}
+		for _, bad := range []string{"browserflash:", "/flash/", "?", "http", "HTTP", "release_id", "part_name", "Details:"} {
+			if strings.Contains(reason, bad) {
+				t.Errorf("%s: reason %q contains internal text %q", name, reason, bad)
+			}
+		}
+	}
+	if got := PlainFailureReason("Could not download the firmware.", ServerStatusError{Status: 502}); !strings.Contains(got, "error 502") {
+		t.Errorf("a server error should name its status in plain words: %q", got)
 	}
 }

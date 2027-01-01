@@ -195,7 +195,7 @@ func (httpEnrolmentCodeIssuer) IssueEnrolmentCode(context.Context) (browserflash
 		return browserflash.EnrolmentCode{}, err
 	}
 	if !resp.Get("ok").Bool() {
-		return browserflash.EnrolmentCode{}, fmt.Errorf("POST /flash/enrolment-code failed with HTTP %d", resp.Get("status").Int())
+		return browserflash.EnrolmentCode{}, browserflash.ServerStatusError{Method: "POST", Endpoint: "/flash/enrolment-code", Status: resp.Get("status").Int()}
 	}
 	buf, err := await(resp.Call("arrayBuffer"))
 	if err != nil {
@@ -203,10 +203,11 @@ func (httpEnrolmentCodeIssuer) IssueEnrolmentCode(context.Context) (browserflash
 	}
 	var body browserFlashEnrolmentCodeResponse
 	if err := json.Unmarshal(valueBytes(js.Global().Get("Uint8Array").New(buf)), &body); err != nil {
-		return browserflash.EnrolmentCode{}, fmt.Errorf("decode enrolment code response: %w", err)
+		// The body holds the enrolment code, so its parse error is not passed on.
+		return browserflash.EnrolmentCode{}, browserflash.ErrBadServerResponse
 	}
 	if strings.TrimSpace(body.Code) == "" {
-		return browserflash.EnrolmentCode{}, fmt.Errorf("browserflash: enrolment code response had no code")
+		return browserflash.EnrolmentCode{}, browserflash.ErrBadServerResponse
 	}
 	issued := browserflash.EnrolmentCode{Code: body.Code}
 	if body.ExpiresAt != "" {
@@ -230,7 +231,7 @@ func fetchBytes(endpoint string) ([]byte, error) {
 		return nil, err
 	}
 	if !v.Get("ok").Bool() {
-		return nil, fmt.Errorf("GET %s failed with HTTP %d", endpoint, v.Get("status").Int())
+		return nil, browserflash.ServerStatusError{Method: "GET", Endpoint: endpoint, Status: v.Get("status").Int()}
 	}
 	buf, err := await(v.Call("arrayBuffer"))
 	if err != nil {
@@ -245,9 +246,29 @@ func fetchJSON(endpoint string, out any) error {
 		return err
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("decode response: %w", err)
+		return browserflash.ErrBadServerResponse
 	}
 	return nil
+}
+
+// failureReason words a LeafLab-side flow error for the page and logs its technical text.
+func failureReason(subject string, err error) string {
+	logFlowDetail(subject, err)
+	return browserflash.PlainFailureReason(subject, err)
+}
+
+// boardReason words a failed read from the connected board and logs its technical text.
+func boardReason(subject string, err error) string {
+	logFlowDetail(subject, err)
+	return browserflash.PlainBoardReason(subject)
+}
+
+// logFlowDetail sends the technical text of a flow error to the browser console.
+func logFlowDetail(subject string, err error) {
+	if err == nil {
+		return
+	}
+	js.Global().Get("console").Call("error", "LeafLab flash: "+subject+" Technical detail: "+err.Error())
 }
 
 // await bridges a JavaScript Promise to Go. It must run inside a goroutine
@@ -400,33 +421,33 @@ func previewFlow(call flowCall, args []js.Value) map[string]any {
 		return abandonedState()
 	}
 	if err != nil {
-		return errorStateAt(browserflash.StepCheckBoard, "Could not read the board's chip type: " + err.Error())
+		return errorStateAt(browserflash.StepCheckBoard, boardReason("Could not read the board's chip type.", err))
 	}
 	chip := browserflash.NormalizeChipType(rawChip)
 	if chip == "" {
-		return errorStateAt(browserflash.StepCheckBoard, "Could not read the board's chip type.")
+		return errorStateAt(browserflash.StepCheckBoard, boardReason("Could not read the board's chip type.", nil))
 	}
 	rawFlashSize, err := flasher.FlashSize(ctx)
 	if attempt.Check() != nil {
 		return abandonedState()
 	}
 	if err != nil {
-		return errorStateAt(browserflash.StepCheckBoard, "Could not read the board's flash size: " + err.Error())
+		return errorStateAt(browserflash.StepCheckBoard, boardReason("Could not read the board's flash size.", err))
 	}
 	flashSize := browserflash.NormalizeFlashSize(rawFlashSize)
 	if flashSize == "" {
-		return errorStateAt(browserflash.StepCheckBoard, "Could not read the board's flash size.")
+		return errorStateAt(browserflash.StepCheckBoard, boardReason("Could not read the board's flash size.", nil))
 	}
 	mac, err := flasher.MAC(ctx)
 	if attempt.Check() != nil {
 		return abandonedState()
 	}
 	if err != nil {
-		return errorStateAt(browserflash.StepCheckBoard, "Could not read the board's MAC address: " + err.Error())
+		return errorStateAt(browserflash.StepCheckBoard, boardReason("Could not read the board's MAC address.", err))
 	}
 	deviceID, err := browserflash.DeviceIDFromMACString(mac)
 	if err != nil {
-		return errorStateAt(browserflash.StepCheckBoard, "Could not read the board's MAC address: " + err.Error())
+		return errorStateAt(browserflash.StepCheckBoard, boardReason("Could not read the board's MAC address.", err))
 	}
 
 	report.Step(browserflash.StepDownloadRelease)
@@ -437,7 +458,7 @@ func previewFlow(call flowCall, args []js.Value) map[string]any {
 		return abandonedState()
 	}
 	if err != nil {
-		return errorStateAt(browserflash.StepDownloadRelease, "Looking up the release failed: " + err.Error())
+		return errorStateAt(browserflash.StepDownloadRelease, failureReason("Could not look up the firmware for this board.", err))
 	}
 	result := browserflash.PreviewRelease(preview)
 
@@ -466,6 +487,7 @@ func previewFlow(call flowCall, args []js.Value) map[string]any {
 	}
 	out := map[string]any{
 		"state":          state,
+		"step":           string(browserflash.StepDownloadRelease),
 		"message":        result.Message,
 		"build_number":   result.BuildNumber,
 		"release_id":     result.ReleaseID,
@@ -496,7 +518,7 @@ func downloadFlow(call flowCall, args []js.Value) map[string]any {
 		return abandonedState()
 	}
 	if err != nil {
-		return errorStateAt(browserflash.StepDownloadRelease, "Could not download and verify the release parts: " + err.Error())
+		return errorStateAt(browserflash.StepDownloadRelease, failureReason("Could not download the firmware.", err))
 	}
 	sessionMu.Lock()
 	if sessionGen == gen && session.deviceID == current.deviceID {
@@ -732,7 +754,7 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 			return abandonedState()
 		}
 		if err != nil {
-			return errorStateAt(browserflash.StepDownloadRelease, "Could not download and verify the release parts: " + err.Error())
+			return errorStateAt(browserflash.StepDownloadRelease, failureReason("Could not download the firmware.", err))
 		}
 		sessionMu.Lock()
 		if sessionGen == gen {
@@ -761,7 +783,7 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 		}
 	}
 	if err != nil {
-		return errorStateAt(browserflash.StepCheckBoard, "Check the Wi-Fi and override settings: " + err.Error())
+		return errorStateAt(browserflash.StepCheckBoard, settingsFallbackReason(err))
 	}
 	if browserflash.NeedsEnrolmentCode(guard, mode) {
 		report.Step(browserflash.StepEnrolmentCode)
@@ -770,7 +792,7 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 			return abandonedState()
 		}
 		if err != nil {
-			return errorStateAt(browserflash.StepEnrolmentCode, "Could not request an enrolment code: " + err.Error())
+			return errorStateAt(browserflash.StepEnrolmentCode, failureReason("Could not get an enrolment code from LeafLab.", err))
 		}
 		settings = browserflash.WithEnrolmentCode(settings, issued.Code)
 	}
@@ -783,7 +805,7 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 		if len(identityImage) == 0 {
 			img, err := browserflash.NewIdentityImage()
 			if err != nil {
-				return errorStateAt(browserflash.StepCheckBoard, "Could not generate a new board identity: " + err.Error())
+				return errorStateAt(browserflash.StepCheckBoard, identityReason(err))
 			}
 			identityImage = img.Image
 			sessionMu.Lock()
@@ -816,7 +838,9 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 		sticker = ""
 	}
 	if err != nil {
-		message := err.Error()
+		// The guarded write reports its own plain wording; the raw error stays on the console.
+		logFlowDetail("The guarded flash stopped.", err)
+		message := browserflash.FailureMessage
 		if result.Message != "" {
 			message = result.Message
 		}
@@ -935,6 +959,18 @@ func stickerFileFlow(_ flowCall, args []js.Value) map[string]any {
 	}
 }
 
+// settingsFallbackReason words a settings problem that is not a named field error.
+func settingsFallbackReason(err error) string {
+	logFlowDetail("Checking the Wi-Fi and override settings.", err)
+	return "Check the Wi-Fi and override settings, then press Flash board again."
+}
+
+// identityReason words a failure to make the new board identity.
+func identityReason(err error) string {
+	logFlowDetail("Making a new board identity.", err)
+	return "Could not make a new board identity. Reload the page and try again."
+}
+
 // errorStateAt is an error result that stopped at step, so the page can name the step.
 func errorStateAt(step browserflash.FlowStep, message string) map[string]any {
 	out := errorState(message)
@@ -975,7 +1011,8 @@ func promiseExport(run func(flowCall, []js.Value) map[string]any) js.Func {
 func runSafely(run func() map[string]any) (out map[string]any) {
 	defer func() {
 		if r := recover(); r != nil {
-			out = errorState(fmt.Sprintf("The flash tool failed: %v", r))
+			logFlowDetail("The flash tool stopped unexpectedly.", fmt.Errorf("%v", r))
+			out = errorState("The flash tool stopped unexpectedly. Reload the page and try again.")
 		}
 	}()
 	return run()
