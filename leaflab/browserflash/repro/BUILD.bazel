@@ -1,0 +1,25 @@
+# Headless-Chrome repro for abandoned flash attempts (manual; not a Bazel test).
+# Run one scenario with:
+#   bazel run //leaflab/browserflash/repro:repro -- stall-retry
+# Scenarios: stall-retry, reenrol-swap, normal, stall-then-flash. Needs Chrome at
+# /usr/bin/google-chrome (or CHROME_BIN) and node 22 or newer.
+sh_binary(
+    name = "repro",
+    srcs = ["run_repro.sh"],
+    args = [
+        "$(rlocationpath //leaflab/browserflash/wasm:browserflash_wasm)",
+        "$(rlocationpath @leaflab_browserflash_wasm_exec_js//file)",
+        "$(rlocationpath //leaflab/browserflash/wasm:browser_flash.js)",
+        "$(rlocationpath :harness.mjs)",
+    ],
+    data = [
+        ":fake_esptool.mjs",
+        ":fake_page_init.js",
+        ":harness.mjs",
+        ":page.html",
+        "//leaflab/browserflash/wasm:browser_flash.js",
+        "//leaflab/browserflash/wasm:browserflash_wasm",
+        "@leaflab_browserflash_wasm_exec_js//file",
+    ],
+    tags = ["manual"],
+)

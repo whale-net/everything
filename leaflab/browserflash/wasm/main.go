@@ -348,14 +348,49 @@ func abandonFlows() {
 	sessionMu.Unlock()
 }
 
-func previewFlow(args []js.Value) map[string]any {
-	gen := currentSessionGen()
+// flowCall is the page state captured synchronously when JS calls an exported
+// flow, so a late flow keeps its own generation and serial adapter.
+type flowCall struct {
+	gen     uint64
+	adapter js.Value
+}
+
+func (c flowCall) attempt() browserflash.Attempt {
+	gen := c.gen
+	return browserflash.NewAttempt(func() bool { return currentSessionGen() == gen })
+}
+
+// rawFlasher is the serial adapter without the attempt gate. Pass it only to
+// an attempt's RunGuardedFlash, which gates it.
+func (c flowCall) rawFlasher() browserflash.SerialFlasher {
+	return jsSerialFlasher{adapter: c.adapter}
+}
+
+// flasher is the serial adapter gated on this call's attempt.
+func (c flowCall) flasher() browserflash.SerialFlasher {
+	return c.attempt().Flasher(c.rawFlasher())
+}
+
+// abandonedState is the result of a flow whose attempt the page gave up on. The page ignores it.
+func abandonedState() map[string]any {
+	return map[string]any{
+		"state":   "abandoned",
+		"message": "This flash attempt was abandoned, so its result is ignored.",
+	}
+}
+
+func previewFlow(call flowCall, args []js.Value) map[string]any {
+	gen := call.gen
+	attempt := call.attempt()
 	report := progressArg(args, 0)
-	flasher := jsSerialFlasher{adapter: js.Global().Get("leafLabSerialAdapter")}
+	flasher := call.flasher()
 	ctx := context.Background()
 
 	report.Step(browserflash.StepCheckBoard)
 	rawChip, err := flasher.Chip(ctx)
+	if attempt.Check() != nil {
+		return abandonedState()
+	}
 	if err != nil {
 		return errorState("Could not read the board's chip type: " + err.Error())
 	}
@@ -364,6 +399,9 @@ func previewFlow(args []js.Value) map[string]any {
 		return errorState("Could not read the board's chip type.")
 	}
 	rawFlashSize, err := flasher.FlashSize(ctx)
+	if attempt.Check() != nil {
+		return abandonedState()
+	}
 	if err != nil {
 		return errorState("Could not read the board's flash size: " + err.Error())
 	}
@@ -372,6 +410,9 @@ func previewFlow(args []js.Value) map[string]any {
 		return errorState("Could not read the board's flash size.")
 	}
 	mac, err := flasher.MAC(ctx)
+	if attempt.Check() != nil {
+		return abandonedState()
+	}
 	if err != nil {
 		return errorState("Could not read the board's MAC address: " + err.Error())
 	}
@@ -383,7 +424,11 @@ func previewFlow(args []js.Value) map[string]any {
 	report.Step(browserflash.StepDownloadRelease)
 	endpoint := "/flash/release?chip_type=" + url.QueryEscape(chip) + "&flash_size=" + url.QueryEscape(flashSize)
 	var preview browserflash.ReleasePreview
-	if err := fetchJSON(endpoint, &preview); err != nil {
+	err = fetchJSON(endpoint, &preview)
+	if attempt.Check() != nil {
+		return abandonedState()
+	}
+	if err != nil {
 		return errorState("Looking up the release failed: " + err.Error())
 	}
 	result := browserflash.PreviewRelease(preview)
@@ -428,8 +473,9 @@ func previewFlow(args []js.Value) map[string]any {
 	return out
 }
 
-func downloadFlow(args []js.Value) map[string]any {
-	gen := currentSessionGen()
+func downloadFlow(call flowCall, args []js.Value) map[string]any {
+	gen := call.gen
+	attempt := call.attempt()
 	sessionMu.Lock()
 	current := session
 	sessionMu.Unlock()
@@ -438,6 +484,9 @@ func downloadFlow(args []js.Value) map[string]any {
 	}
 	progressArg(args, 0).Step(browserflash.StepDownloadRelease)
 	flashSet, err := browserflash.DownloadFlashSet(context.Background(), current.chip, current.flashSize, current.preview, httpPartFetcher{})
+	if attempt.Check() != nil {
+		return abandonedState()
+	}
 	if err != nil {
 		return errorState("Could not download and verify the release parts: " + err.Error())
 	}
@@ -516,17 +565,21 @@ func guardResponse(current sessionState, guard browserflash.WriteGuard, sticker 
 	return out
 }
 
-func refreshStickerPassword(ctx context.Context, flasher browserflash.SerialFlasher, session *sessionState, report browserflash.ProgressReporter) {
-	if session.stickerPassword == "" {
-		return
+// refreshedStickerPassword re-reads the board's sticker password when the
+// session already knows one. It awaits the board, so callers must not hold sessionMu.
+func refreshedStickerPassword(ctx context.Context, flasher browserflash.SerialFlasher, known string, report browserflash.ProgressReporter) string {
+	if known == "" {
+		return known
 	}
 	if pw, ok, err := browserflash.ReadStickerPasswordWithProgress(ctx, flasher, report); err == nil && ok {
-		session.stickerPassword = pw
+		return pw
 	}
+	return known
 }
 
-func guardFlow(args []js.Value) map[string]any {
-	gen := currentSessionGen()
+func guardFlow(call flowCall, args []js.Value) map[string]any {
+	gen := call.gen
+	attempt := call.attempt()
 	sessionMu.Lock()
 	current := session
 	sessionMu.Unlock()
@@ -534,13 +587,16 @@ func guardFlow(args []js.Value) map[string]any {
 		return errorState("No compatible release has been checked for this board yet.")
 	}
 
-	flasher := jsSerialFlasher{adapter: js.Global().Get("leafLabSerialAdapter")}
+	flasher := call.flasher()
 	ctx := context.Background()
 
 	report := progressArg(args, 0)
 	report.Step(browserflash.StepCheckBoard)
 	nvs, _, readErr := browserflash.ReadBoardPartitionsWithProgress(ctx, flasher, report)
 	guard, guardErr := browserflash.CheckWriteGuardWithProgress(ctx, flasher, httpBoardChecker{}, current.deviceID, report)
+	if attempt.Check() != nil {
+		return abandonedState()
+	}
 	if readErr != nil || guardErr != nil {
 		guard = browserflash.WriteGuard{
 			Allowed: false,
@@ -550,13 +606,23 @@ func guardFlow(args []js.Value) map[string]any {
 	}
 
 	sessionMu.Lock()
+	known := session.stickerPassword
+	sessionMu.Unlock()
+	refreshed := refreshedStickerPassword(ctx, flasher, known, report)
+	if attempt.Check() != nil {
+		return abandonedState()
+	}
+
+	sessionMu.Lock()
 	if sessionGen == gen {
 		session.guard = guard
 		session.guardReady = true
 		if readErr == nil {
 			session.boardNVS = nvs
 		}
-		refreshStickerPassword(ctx, flasher, &session, report)
+		if known != "" {
+			session.stickerPassword = refreshed
+		}
 	}
 	sticker := session.stickerPassword
 	current = session
@@ -591,11 +657,12 @@ func parseWriteRequest(args []js.Value) flashWriteRequest {
 	return req
 }
 
-func writeFlow(args []js.Value) map[string]any {
+func writeFlow(call flowCall, args []js.Value) map[string]any {
 	request := parseWriteRequest(args)
 	requestedMode, confirmed := request.Mode, request.Confirmed
 	report := progressArg(args, 1)
-	gen := currentSessionGen()
+	gen := call.gen
+	attempt := call.attempt()
 
 	sessionMu.Lock()
 	current := session
@@ -604,12 +671,15 @@ func writeFlow(args []js.Value) map[string]any {
 		return errorState("No compatible release has been checked for this board yet.")
 	}
 
-	flasher := jsSerialFlasher{adapter: js.Global().Get("leafLabSerialAdapter")}
+	flasher := call.flasher()
 	ctx := context.Background()
 
 	report.Step(browserflash.StepCheckBoard)
 	nvs, _, readErr := browserflash.ReadBoardPartitionsWithProgress(ctx, flasher, report)
 	guard, guardErr := browserflash.CheckWriteGuardWithProgress(ctx, flasher, httpBoardChecker{}, current.deviceID, report)
+	if attempt.Check() != nil {
+		return abandonedState()
+	}
 	if readErr != nil || guardErr != nil {
 		guard = browserflash.WriteGuard{
 			Allowed: false,
@@ -619,13 +689,23 @@ func writeFlow(args []js.Value) map[string]any {
 	}
 
 	sessionMu.Lock()
+	known := session.stickerPassword
+	sessionMu.Unlock()
+	refreshed := refreshedStickerPassword(ctx, flasher, known, report)
+	if attempt.Check() != nil {
+		return abandonedState()
+	}
+
+	sessionMu.Lock()
 	if sessionGen == gen {
 		session.guard = guard
 		session.guardReady = true
 		if readErr == nil {
 			session.boardNVS = nvs
 		}
-		refreshStickerPassword(ctx, flasher, &session, report)
+		if known != "" {
+			session.stickerPassword = refreshed
+		}
 	}
 	sticker := session.stickerPassword
 	current = session
@@ -640,6 +720,9 @@ func writeFlow(args []js.Value) map[string]any {
 		report.Step(browserflash.StepDownloadRelease)
 		var err error
 		flashSet, err = browserflash.DownloadFlashSet(ctx, current.chip, current.flashSize, current.preview, httpPartFetcher{})
+		if attempt.Check() != nil {
+			return abandonedState()
+		}
 		if err != nil {
 			return errorState("Could not download and verify the release parts: " + err.Error())
 		}
@@ -666,6 +749,9 @@ func writeFlow(args []js.Value) map[string]any {
 	if browserflash.NeedsEnrolmentCode(guard, mode) {
 		report.Step(browserflash.StepEnrolmentCode)
 		issued, err := (httpEnrolmentCodeIssuer{}).IssueEnrolmentCode(ctx)
+		if attempt.Check() != nil {
+			return abandonedState()
+		}
 		if err != nil {
 			return errorState("Could not request an enrolment code: " + err.Error())
 		}
@@ -700,7 +786,14 @@ func writeFlow(args []js.Value) map[string]any {
 		}
 		sessionMu.Unlock()
 	}
-	result, err := browserflash.RunGuardedFlashWithProgress(ctx, flasher, guard, flashSet, opts, mode, confirmed, report)
+	if attempt.Check() != nil {
+		return abandonedState()
+	}
+	// The attempt gates every board call made by the guarded write.
+	result, err := attempt.RunGuardedFlash(ctx, call.rawFlasher(), guard, flashSet, opts, mode, confirmed, report)
+	if attempt.Check() != nil {
+		return abandonedState()
+	}
 	if err != nil {
 		message := err.Error()
 		if result.Message != "" {
@@ -760,8 +853,9 @@ func writeFlow(args []js.Value) map[string]any {
 // stickerFlow decides whether the connected board's stored sticker password
 // may be shown. It reads the board and LeafLab's ownership check, not a release,
 // so it works with no release or an incompatible chip.
-func stickerFlow(args []js.Value) map[string]any {
-	flasher := jsSerialFlasher{adapter: js.Global().Get("leafLabSerialAdapter")}
+func stickerFlow(call flowCall, args []js.Value) map[string]any {
+	attempt := call.attempt()
+	flasher := call.flasher()
 	ctx := context.Background()
 
 	input := browserflash.StickerInput{}
@@ -781,6 +875,9 @@ func stickerFlow(args []js.Value) map[string]any {
 	} else if macErr != nil {
 		input.CheckErr = macErr
 	}
+	if attempt.Check() != nil {
+		return abandonedState()
+	}
 
 	view := browserflash.DecideSticker(input)
 	out := map[string]any{
@@ -799,7 +896,7 @@ func stickerFlow(args []js.Value) map[string]any {
 
 // stickerFileFlow builds the downloadable sticker record for a board. It takes
 // the device ID and password as arguments; nothing is sent to LeafLab.
-func stickerFileFlow(args []js.Value) map[string]any {
+func stickerFileFlow(_ flowCall, args []js.Value) map[string]any {
 	if len(args) < 2 {
 		return errorState("The sticker file needs a device ID and password.")
 	}
@@ -821,14 +918,16 @@ func errorState(message string) map[string]any {
 	}
 }
 
-func promiseExport(run func([]js.Value) map[string]any) js.Func {
+func promiseExport(run func(flowCall, []js.Value) map[string]any) js.Func {
 	return js.FuncOf(func(_ js.Value, args []js.Value) any {
 		callArgs := append([]js.Value(nil), args...)
+		// Capture the generation and adapter now, before any await, so a late flow cannot pick up a newer connect.
+		call := flowCall{gen: currentSessionGen(), adapter: js.Global().Get("leafLabSerialAdapter")}
 		var executor js.Func
 		executor = js.FuncOf(func(_ js.Value, pargs []js.Value) any {
 			resolve := pargs[0]
 			go func() {
-				result := runSafely(func() map[string]any { return run(callArgs) })
+				result := runSafely(func() map[string]any { return run(call, callArgs) })
 				payload, err := json.Marshal(result)
 				if err != nil {
 					payload = []byte(`{"state":"error","message":"Could not encode the flash result."}`)

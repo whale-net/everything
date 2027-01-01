@@ -2,7 +2,10 @@ load("@rules_go//go:def.bzl", "go_binary")
 
 exports_files(
     ["browser_flash.js"],
-    visibility = ["//leaflab/ui:__pkg__"],
+    visibility = [
+        "//leaflab/browserflash/repro:__pkg__",
+        "//leaflab/ui:__pkg__",
+    ],
 )
 
 # The browser flash flow compiled to wasm; embedded and served by
@@ -12,6 +15,9 @@ go_binary(
     srcs = ["main.go"],
     goarch = "wasm",
     goos = "js",
-    visibility = ["//leaflab/ui:__pkg__"],
+    visibility = [
+        "//leaflab/browserflash/repro:__pkg__",
+        "//leaflab/ui:__pkg__",
+    ],
     deps = ["//leaflab/browserflash"],
 )

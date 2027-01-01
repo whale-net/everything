@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "browserflash",
     srcs = [
+        "attempt.go",
         "checkin.go",
         "device.go",
         "doc.go",
@@ -24,6 +25,7 @@ go_test(
     name = "browserflash_test",
     size = "small",
     srcs = [
+        "attempt_test.go",
         "browserflash_test.go",
         "checkin_test.go",
         "flow_test.go",

@@ -1,0 +1,438 @@
+// Headless-Chrome repro for abandoned flash attempts. Serves the real wasm
+// flow and browser_flash.js, swaps in fake_esptool.mjs for the esptool bundle,
+// and drives the page over the DevTools protocol. Run through run_repro.sh.
+//
+// Usage: node harness.mjs <scenario>
+//   stall-retry        enrolment response delayed past the stall limit; Try again
+//                      connects; the late response must issue no board call.
+//   reenrol-swap       re-enrol on board A, board A unplugged, board B plugged for
+//                      Try again; the late response must not erase or write B.
+//   normal             no stall: a plain flash must write, verify and restart.
+//   stall-then-flash   stall, Try again, then flash; only the first enrolment
+//                      response is late, and the late one must issue no board call.
+
+import http from "node:http";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const scenario = process.argv[2];
+const WASM_PATH = process.env.BROWSERFLASH_WASM;
+const WASM_EXEC_PATH = process.env.WASM_EXEC_JS;
+const ADAPTER_PATH = process.env.ADAPTER_JS;
+const CHROME = process.env.CHROME_BIN || "/usr/bin/google-chrome";
+const LATE_MS = Number(process.env.REPRO_LATE_MS || 45000);
+const SCENARIOS = ["stall-retry", "reenrol-swap", "normal", "stall-then-flash"];
+
+if (!SCENARIOS.includes(scenario) || !WASM_PATH || !WASM_EXEC_PATH || !ADAPTER_PATH) {
+  console.error(`usage: BROWSERFLASH_WASM, WASM_EXEC_JS and ADAPTER_JS must be set; scenario is one of ${SCENARIOS.join(", ")}`);
+  process.exit(2);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- release parts served by /flash/release and /flash/part -----------------
+function prng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s >>> 24;
+  };
+}
+const RELEASE_ID = 7;
+const RELEASE_PARTS = [
+  ["bootloader", 0x1000, 0x2000],
+  ["partitions", 0x8000, 0xc00],
+  ["otadata", 0xe000, 0x2000],
+  ["app", 0x10000, 0x40000],
+].map(([name, offset, size], i) => {
+  const rnd = prng(i + 7);
+  const data = Buffer.alloc(size);
+  for (let j = 0; j < size; j++) {
+    data[j] = rnd();
+  }
+  return { name, offset, size, data, sha256: createHash("sha256").update(data).digest("hex") };
+});
+
+function fnvHex(bytes) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i++) {
+    h ^= bytes[i];
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(16);
+}
+
+// ---- server state ------------------------------------------------------------
+const BOARD_CHECKS = {
+  unknown: { known: false, ownership: "BROWSER_FLASH_BOARD_OWNERSHIP_UNOWNED", display_name: "", has_current_owner_and_valid_credential: false },
+  caller: { known: true, ownership: "BROWSER_FLASH_BOARD_OWNERSHIP_CALLER", display_name: "Harness board", has_current_owner_and_valid_credential: true },
+};
+const cfg = { boardCheck: BOARD_CHECKS.unknown, delayMs: 0, delayOnlyFirst: false, enrolRequests: 0 };
+
+let cdp = null;
+const pageLog = (op) => cdp && cdp.eval(`window.__fake.log.push({op: ${JSON.stringify(op)}, t: performance.now()})`).catch(() => {});
+
+const staticFiles = {
+  "/flash/assets/wasm_exec.js": [readFileSync(WASM_EXEC_PATH), "text/javascript; charset=utf-8"],
+  "/flash/assets/browser_flash.js": [readFileSync(ADAPTER_PATH), "text/javascript; charset=utf-8"],
+  "/flash/assets/esptool-js.bundle.js": [readFileSync(join(HERE, "fake_esptool.mjs")), "text/javascript; charset=utf-8"],
+  "/flash/assets/browserflash.wasm": [readFileSync(WASM_PATH), "application/wasm"],
+};
+const PAGE_HTML = readFileSync(join(HERE, "page.html"));
+const PAGE_INIT = readFileSync(join(HERE, "fake_page_init.js"), "utf8");
+
+function sendJSON(res, status, obj) {
+  res.writeHead(status, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(obj));
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, "http://127.0.0.1");
+  const p = url.pathname;
+  if (req.method === "GET" && p === "/flash") {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    return res.end(PAGE_HTML);
+  }
+  if (req.method === "GET" && staticFiles[p]) {
+    const [body, type] = staticFiles[p];
+    res.writeHead(200, { "Content-Type": type });
+    return res.end(body);
+  }
+  if (req.method === "GET" && p === "/flash/board") {
+    return sendJSON(res, 200, cfg.boardCheck);
+  }
+  if (req.method === "GET" && p === "/flash/release") {
+    return sendJSON(res, 200, {
+      build_number: 42,
+      release_id: RELEASE_ID,
+      parts: RELEASE_PARTS.map(({ name, offset, size, sha256 }) => ({ name, offset, size, sha256 })),
+      refusal_reason: "",
+    });
+  }
+  if (req.method === "GET" && p === "/flash/part") {
+    const part = RELEASE_PARTS.find((x) => x.name === url.searchParams.get("part_name"));
+    if (!part || url.searchParams.get("release_id") !== String(RELEASE_ID)) {
+      res.writeHead(404);
+      return res.end();
+    }
+    res.writeHead(200, { "Content-Type": "application/octet-stream" });
+    return res.end(part.data);
+  }
+  if (req.method === "GET" && p === "/flash/checkin") {
+    return sendJSON(res, 200, { state: "waiting", message: "Waiting for the board.", next_steps: [] });
+  }
+  if (req.method === "POST" && p === "/flash/enrolment-code") {
+    cfg.enrolRequests++;
+    const n = cfg.enrolRequests;
+    const body = JSON.stringify({ code: "ABC123", expires_at: new Date(Date.now() + 600000).toISOString() });
+    const delay = cfg.delayOnlyFirst ? (n === 1 ? cfg.delayMs : 0) : cfg.delayMs;
+    pageLog(`MARK enrolment-request-received #${n} delay=${delay}`);
+    if (delay <= 0) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(body);
+    }
+    setTimeout(() => {
+      pageLog(`MARK late-enrolment-response-delivered #${n}`);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(body);
+    }, delay);
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+
+// ---- Chrome and DevTools protocol ----------------------------------------------
+async function connectChrome(port, userDir) {
+  const chrome = spawn(CHROME, [
+    "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run",
+    "--disable-extensions", `--remote-debugging-port=${port}`, `--user-data-dir=${userDir}`, "about:blank",
+  ], { stdio: "ignore" });
+  let target = null;
+  for (let i = 0; i < 100 && !target; i++) {
+    await sleep(200);
+    try {
+      const resp = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" });
+      target = await resp.json();
+    } catch (_) {
+      target = null;
+    }
+  }
+  if (!target) {
+    chrome.kill();
+    throw new Error("Chrome did not open a DevTools target");
+  }
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = () => reject(new Error("DevTools socket failed"));
+  });
+  let nextID = 0;
+  const pending = new Map();
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pending.has(m.id)) {
+      const { resolve, reject } = pending.get(m.id);
+      pending.delete(m.id);
+      if (m.error) reject(new Error(JSON.stringify(m.error)));
+      else resolve(m.result);
+    }
+  };
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = ++nextID;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  const eval_ = async (expression) => {
+    const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) {
+      throw new Error(`page eval failed: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
+    }
+    return r.result.value;
+  };
+  return { chrome, ws, send, eval: eval_ };
+}
+
+// ---- page helpers ----------------------------------------------------------------
+const id = (s) => JSON.stringify(s);
+const shown = (s) => `(()=>{const e=document.getElementById(${id(s)}); return !!e && !e.hidden;})()`;
+const enabled = (s) => `(()=>{const e=document.getElementById(${id(s)}); return !!e && !e.disabled;})()`;
+const badge = `(document.getElementById('browser-flash-badge')||{}).textContent||''`;
+
+async function waitFor(expr, timeoutMs, label) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    if (await cdp.eval(`!!(${expr})`)) return;
+    await sleep(200);
+  }
+  throw new Error(`timed out after ${timeoutMs}ms waiting for ${label}`);
+}
+
+async function click(elID) {
+  await cdp.eval(`document.getElementById(${id(elID)}).click()`);
+}
+async function pickMode(value) {
+  await cdp.eval(`(()=>{const e=document.getElementById(${id(`browser-flash-mode-${value}`)}); e.checked=true; e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+}
+async function tick(elID) {
+  await cdp.eval(`(()=>{const e=document.getElementById(${id(elID)}); e.checked=true; e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+}
+async function fill(elID, value) {
+  await cdp.eval(`(()=>{const e=document.getElementById(${id(elID)}); e.value=${id(value)}; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+}
+async function plug(name, check) {
+  cfg.boardCheck = BOARD_CHECKS[check];
+  await cdp.eval(`window.__fake.plugged = window.__fake.boards[${id(name)}]`);
+}
+async function flashHash(name) {
+  return cdp.eval(`(()=>{const f=window.__fake.boards[${id(name)}].flash; let h=0x811c9dc5; for(let i=0;i<f.length;i++){h^=f[i]; h=Math.imul(h,16777619)>>>0;} return h.toString(16);})()`);
+}
+async function flashBytesHash(name, offset, length) {
+  return cdp.eval(`(()=>{const f=window.__fake.boards[${id(name)}].flash.subarray(${offset}, ${offset + length}); let h=0x811c9dc5; for(let i=0;i<f.length;i++){h^=f[i]; h=Math.imul(h,16777619)>>>0;} return h.toString(16);})()`);
+}
+async function fullLog() {
+  return cdp.eval("window.__fake.log");
+}
+
+const CALL_OPS = (e) => !e.op.startsWith("MARK") && !e.op.startsWith("HARNESS") && e.op !== "ABANDON";
+const MUTATING = (e) => e.op === "writeFlash" || e.op === "eraseFlash";
+
+function ops(entries) {
+  const out = {};
+  for (const e of entries) out[e.op + (e.board ? `@${e.board}` : "")] = (out[e.op + (e.board ? `@${e.board}` : "")] || 0) + 1;
+  return out;
+}
+
+// ---- scenarios -------------------------------------------------------------------
+const results = [];
+function check(label, ok, detail) {
+  results.push({ label, ok, detail });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${label}${detail ? `  (${detail})` : ""}`);
+}
+
+async function enterFormAndWrite(mode) {
+  if (mode) await pickMode(mode);
+  if (mode === "reenrol") await tick("browser-flash-reenrol-confirm");
+  await fill("browser-flash-wifi-ssid", "HarnessNet");
+  await fill("browser-flash-wifi-password", "harness-pass-123");
+  await waitFor(enabled("browser-flash-write"), 10000, "the Flash button to enable");
+  await click("browser-flash-write");
+}
+
+async function connectBoard() {
+  await click("browser-flash-connect");
+  await waitFor(shown("browser-flash-mode-panel"), 60000, "the mode panel after connect");
+}
+
+// waitForStall returns once the page shows the stalled outcome with Try again enabled.
+async function waitForStall() {
+  await waitFor(`${shown("browser-flash-outcome-retry")} && !document.getElementById('browser-flash-outcome-retry').disabled`, LATE_MS, "the stalled outcome");
+  await waitFor(`window.__fake.log.some(e=>e.op==='ABANDON')`, 5000, "the abandon marker");
+}
+
+async function snapshotAfterAbandon() {
+  const log = await fullLog();
+  const ab = log.findIndex((e) => e.op === "ABANDON");
+  return { log, ab };
+}
+
+async function runStallRetry() {
+  cfg.delayMs = LATE_MS;
+  cfg.delayOnlyFirst = false;
+  await plug("A", "unknown");
+  await connectBoard();
+  await enterFormAndWrite("new-board");
+  await waitForStall();
+  const hashAtAbandon = await flashHash("A");
+  await sleep(2000);
+  let { log, ab } = await snapshotAfterAbandon();
+  const quietWindow = log.slice(ab + 1).filter(CALL_OPS);
+  check("no adapter call between abandonment and Try again", quietWindow.length === 0, `calls=${quietWindow.length}`);
+
+  await cdp.eval("window.__fake.log.push({op:'HARNESS retry-pressed'})");
+  await click("browser-flash-outcome-retry");
+  await waitFor(shown("browser-flash-mode-panel"), 60000, "the mode panel after Try again");
+  await waitFor(`window.__fake.log.some(e=>e.op.startsWith('MARK late-enrolment-response-delivered'))`, LATE_MS + 10000, "the late enrolment response");
+  await sleep(3000);
+  ({ log, ab } = await snapshotAfterAbandon());
+  const lateIdx = log.findIndex((e) => e.op.startsWith("MARK late-enrolment-response-delivered"));
+  const afterLate = log.slice(lateIdx + 1).filter(CALL_OPS);
+  const mutatingAfterAbandon = log.slice(ab + 1).filter((e) => CALL_OPS(e) && MUTATING(e));
+  check("no erase or write after abandonment, including after the late response", mutatingAfterAbandon.length === 0, `erase/write calls=${mutatingAfterAbandon.length}`);
+  check("no adapter call after the late response", afterLate.length === 0, `calls=${afterLate.length} ops=${JSON.stringify(ops(afterLate))}`);
+  check("board A unchanged by the abandoned attempt", (await flashHash("A")) === hashAtAbandon);
+  console.log(`info  adapter calls after abandonment, by op: ${JSON.stringify(ops(log.slice(ab + 1).filter(CALL_OPS)))}`);
+}
+
+async function runReenrolSwap() {
+  cfg.delayMs = LATE_MS;
+  cfg.delayOnlyFirst = false;
+  await plug("A", "caller");
+  await connectBoard();
+  await enterFormAndWrite("reenrol");
+  await waitForStall();
+  const aAtAbandon = await flashHash("A");
+  const bBefore = await flashHash("B");
+  await plug("B", "unknown");
+  await sleep(2000);
+  let { log, ab } = await snapshotAfterAbandon();
+  check("no adapter call between abandonment and board B being plugged", log.slice(ab + 1).filter(CALL_OPS).length === 0, `calls=${log.slice(ab + 1).filter(CALL_OPS).length}`);
+
+  await cdp.eval("window.__fake.log.push({op:'HARNESS retry-pressed'})");
+  await click("browser-flash-outcome-retry");
+  await waitFor(shown("browser-flash-mode-panel"), 60000, "the mode panel for board B");
+  await waitFor(`window.__fake.log.some(e=>e.op.startsWith('MARK late-enrolment-response-delivered'))`, LATE_MS + 10000, "the late enrolment response");
+  await sleep(3000);
+  ({ log, ab } = await snapshotAfterAbandon());
+  const bAfterCalls = log.slice(ab + 1).filter((e) => CALL_OPS(e) && e.board === "B" && MUTATING(e));
+  check("board B not erased or written after abandonment", bAfterCalls.length === 0, `erase/write calls on B=${bAfterCalls.length}`);
+  check("board B flash hash unchanged", (await flashHash("B")) === bBefore);
+  check("board A flash hash unchanged", (await flashHash("A")) === aAtAbandon);
+  const lateIdx = log.findIndex((e) => e.op.startsWith("MARK late-enrolment-response-delivered"));
+  const afterLate = log.slice(lateIdx + 1).filter(CALL_OPS);
+  check("no adapter call after the late response", afterLate.length === 0, `calls=${afterLate.length} ops=${JSON.stringify(ops(afterLate))}`);
+}
+
+async function verifyReleaseOnA() {
+  for (const part of RELEASE_PARTS) {
+    const want = fnvHex(part.data);
+    const got = await flashBytesHash("A", part.offset, part.size);
+    check(`board A holds release part ${part.name} at 0x${part.offset.toString(16)}`, got === want);
+  }
+}
+
+async function runNormal() {
+  cfg.delayMs = 0;
+  await plug("A", "unknown");
+  await connectBoard();
+  await enterFormAndWrite("new-board");
+  await waitFor(`${badge} === 'Written and verified'`, 90000, "the Written and verified badge");
+  await sleep(1000);
+  const log = await fullLog();
+  const writes = log.filter((e) => e.op === "writeFlash" && e.board === "A").length;
+  const reads = log.filter((e) => e.op === "readFlash" && e.board === "A").length;
+  const restarted = log.some((e) => e.op === "transport.setRTS" && e.board === "A");
+  check("a normal flash writes the board", writes >= 4, `writeFlash calls=${writes}`);
+  check("the verify pass reads the board back", reads > 0, `readFlash calls=${reads}`);
+  check("the board is restarted after the verified write", restarted);
+  await verifyReleaseOnA();
+  console.log(`info  adapter calls by op: ${JSON.stringify(ops(log.filter(CALL_OPS)))}`);
+}
+
+async function runStallThenFlash() {
+  cfg.delayMs = LATE_MS;
+  cfg.delayOnlyFirst = true;
+  await plug("A", "unknown");
+  await connectBoard();
+  await enterFormAndWrite("new-board");
+  await waitForStall();
+  await sleep(2000);
+  let { log, ab } = await snapshotAfterAbandon();
+  check("no adapter call between abandonment and Try again", log.slice(ab + 1).filter(CALL_OPS).length === 0);
+
+  await cdp.eval("window.__fake.log.push({op:'HARNESS retry-pressed'})");
+  await click("browser-flash-outcome-retry");
+  await waitFor(shown("browser-flash-mode-panel"), 60000, "the mode panel after Try again");
+  await enterFormAndWrite(null);
+  await waitFor(`${badge} === 'Written and verified'`, 90000, "the Written and verified badge after Try again");
+  await waitFor(`window.__fake.log.some(e=>e.op.startsWith('MARK late-enrolment-response-delivered'))`, LATE_MS + 10000, "the late enrolment response");
+  await sleep(3000);
+  ({ log, ab } = await snapshotAfterAbandon());
+  const lateIdx = log.findIndex((e) => e.op.startsWith("MARK late-enrolment-response-delivered"));
+  const afterLate = log.slice(lateIdx + 1).filter(CALL_OPS);
+  check("Try again then Flash writes the board", log.slice(ab + 1).filter((e) => e.op === "writeFlash" && e.board === "A").length >= 4);
+  check("no adapter call after the late response of the abandoned attempt", afterLate.length === 0, `calls=${afterLate.length} ops=${JSON.stringify(ops(afterLate))}`);
+  await verifyReleaseOnA();
+}
+
+// ---- main --------------------------------------------------------------------------
+async function main() {
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+  const devtoolsPort = 9300 + Math.floor(Math.random() * 400);
+  const userDir = mkdtempSync(join(tmpdir(), "bf-repro-"));
+  let session = null;
+  let exitCode = 1;
+  try {
+    session = await connectChrome(devtoolsPort, userDir);
+    cdp = session;
+    await cdp.send("Page.enable");
+    await cdp.send("Runtime.enable");
+    await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: PAGE_INIT });
+    await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/flash` });
+    await waitFor("!!window.leafLabBrowserFlash && typeof window.leafLabBrowserFlash.abandon === 'function'", 60000, "the flash tool to boot");
+    // Record every abandon so the harness can split calls before and after it.
+    await cdp.eval(`(()=>{const api=window.leafLabBrowserFlash; const orig=api.abandon; api.abandon=function(...a){ window.__fake.log.push({op:'ABANDON', t: performance.now()}); return orig.apply(this, a); }; return true;})()`);
+    await waitFor(shown("browser-flash-connect-panel"), 30000, "the connect panel");
+    console.log(`scenario ${scenario} on port ${port}, Chrome ${devtoolsPort}`);
+    const runners = { "stall-retry": runStallRetry, "reenrol-swap": runReenrolSwap, normal: runNormal, "stall-then-flash": runStallThenFlash };
+    await runners[scenario]();
+    const failed = results.filter((r) => !r.ok);
+    console.log(`\n${scenario}: ${results.length - failed.length}/${results.length} checks passed`);
+    exitCode = failed.length === 0 ? 0 : 1;
+  } catch (err) {
+    console.error(`FAIL  harness error: ${err.message}`);
+    exitCode = 1;
+  } finally {
+    try {
+      session?.ws.close();
+    } catch (_) {}
+    session?.chrome?.kill();
+    server.close();
+    await sleep(500);
+    try {
+      rmSync(userDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (_) {
+      console.error(`note: could not remove ${userDir}`);
+    }
+  }
+  process.exit(exitCode);
+}
+
+main();
