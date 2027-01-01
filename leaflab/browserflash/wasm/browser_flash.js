@@ -62,7 +62,8 @@ function flashSizeLabel(kilobytes) {
   return `${kilobytes}KB`;
 }
 
-// SerialFlasher implements the Go browserflash.SerialFlasher interface.
+// SerialFlasher owns the port lifecycle: connect and release. The board calls a
+// Go flow makes go through boundFlasher, which checks the flow's attempt first.
 const SerialFlasher = {
   async connect() {
     if (!("serial" in navigator) || typeof navigator.serial.requestPort !== "function") {
@@ -97,66 +98,6 @@ const SerialFlasher = {
     adapterState.loader = loader;
     adapterState.lastWrites = [];
   },
-  async chip() {
-    const loader = connectedLoader();
-    const name = loader.chip && loader.chip.CHIP_NAME ? loader.chip.CHIP_NAME : "";
-    return String(name).toLowerCase();
-  },
-  async flashSize() {
-    const loader = connectedLoader();
-    return flashSizeLabel(await loader.getFlashSize());
-  },
-  async mac() {
-    const loader = connectedLoader();
-    return await loader.chip.readMac(loader);
-  },
-  // onBytes(received, total) is optional and reports bytes of this read.
-  async read(address, length, onBytes) {
-    const loader = connectedLoader();
-    const generation = adapterState.generation;
-    const out = await loader.readFlash(address, length, (_chunk, received) => {
-      if (onBytes && generation === adapterState.generation) {
-        onBytes(received, length);
-      }
-    });
-    assertCurrent(generation);
-    return out;
-  },
-  // onBytes(written, total) is optional and reports bytes of this segment.
-  async write(address, data, onBytes) {
-    const loader = connectedLoader();
-    const generation = adapterState.generation;
-    const bytes = new Uint8Array(data);
-    await loader.writeFlash({
-      // writeFlash takes each image as a binary string, not a Uint8Array.
-      fileArray: [{ data: loader.ui8ToBstr(bytes), address }],
-      flashSize: "keep",
-      flashMode: "keep",
-      flashFreq: "keep",
-      eraseAll: false,
-      compress: true,
-      reportProgress: (_fileIndex, written, total) => {
-        if (onBytes && generation === adapterState.generation) {
-          onBytes(written, total);
-        }
-      },
-    });
-    assertCurrent(generation);
-    const existing = adapterState.lastWrites.findIndex((seg) => seg.address === address);
-    const entry = { address, data: bytes };
-    if (existing >= 0) {
-      adapterState.lastWrites[existing] = entry;
-    } else {
-      adapterState.lastWrites.push(entry);
-    }
-  },
-  async eraseAll() {
-    const loader = connectedLoader();
-    const generation = adapterState.generation;
-    await loader.eraseFlash();
-    assertCurrent(generation);
-    adapterState.lastWrites = [];
-  },
   // Restarts the board into the firmware just written and releases the port.
   async release() {
     const transport = adapterState.transport;
@@ -174,40 +115,109 @@ const SerialFlasher = {
     await transport.setRTS(false);
     await transport.disconnect();
   },
-  // onBytes(done, total) is optional and counts bytes across every written segment.
-  async verify(onBytes) {
-    const loader = connectedLoader();
-    const generation = adapterState.generation;
-    if (adapterState.lastWrites.length === 0) {
-      throw new Error("Nothing has been written to verify.");
-    }
-    const total = adapterState.lastWrites.reduce((sum, seg) => sum + seg.data.length, 0);
-    let completed = 0;
-    for (const segment of adapterState.lastWrites) {
-      const base = completed;
-      const actual = await loader.readFlash(segment.address, segment.data.length, (_chunk, received) => {
+};
+
+// boundFlasher implements the Go browserflash.SerialFlasher interface for one
+// attempt. Each call refuses a stale generation before touching the loader, and
+// checks again after every await, so a late result never reaches a newer connect.
+function boundFlasher(generation) {
+  return {
+    async chip() {
+      assertCurrent(generation);
+      const loader = connectedLoader();
+      const name = loader.chip && loader.chip.CHIP_NAME ? loader.chip.CHIP_NAME : "";
+      return String(name).toLowerCase();
+    },
+    async flashSize() {
+      assertCurrent(generation);
+      const loader = connectedLoader();
+      return flashSizeLabel(await loader.getFlashSize());
+    },
+    async mac() {
+      assertCurrent(generation);
+      const loader = connectedLoader();
+      return await loader.chip.readMac(loader);
+    },
+    // onBytes(received, total) is optional and reports bytes of this read.
+    async read(address, length, onBytes) {
+      assertCurrent(generation);
+      const loader = connectedLoader();
+      const out = await loader.readFlash(address, length, (_chunk, received) => {
         if (onBytes && generation === adapterState.generation) {
-          onBytes(base + received, total);
+          onBytes(received, length);
         }
       });
       assertCurrent(generation);
-      if (actual.length !== segment.data.length) {
-        throw new Error("Read back a different length than was written.");
+      return out;
+    },
+    // onBytes(written, total) is optional and reports bytes of this segment.
+    async write(address, data, onBytes) {
+      assertCurrent(generation);
+      const loader = connectedLoader();
+      const bytes = new Uint8Array(data);
+      await loader.writeFlash({
+        // writeFlash takes each image as a binary string, not a Uint8Array.
+        fileArray: [{ data: loader.ui8ToBstr(bytes), address }],
+        flashSize: "keep",
+        flashMode: "keep",
+        flashFreq: "keep",
+        eraseAll: false,
+        compress: true,
+        reportProgress: (_fileIndex, written, total) => {
+          if (onBytes && generation === adapterState.generation) {
+            onBytes(written, total);
+          }
+        },
+      });
+      assertCurrent(generation);
+      const existing = adapterState.lastWrites.findIndex((seg) => seg.address === address);
+      const entry = { address, data: bytes };
+      if (existing >= 0) {
+        adapterState.lastWrites[existing] = entry;
+      } else {
+        adapterState.lastWrites.push(entry);
       }
-      for (let i = 0; i < actual.length; i++) {
-        if (actual[i] !== segment.data[i]) {
-          throw new Error(`Read back does not match what was written at 0x${segment.address.toString(16)}.`);
+    },
+    async eraseAll() {
+      assertCurrent(generation);
+      const loader = connectedLoader();
+      await loader.eraseFlash();
+      assertCurrent(generation);
+      adapterState.lastWrites = [];
+    },
+    // onBytes(done, total) is optional and counts bytes across every written segment.
+    async verify(onBytes) {
+      assertCurrent(generation);
+      const loader = connectedLoader();
+      if (adapterState.lastWrites.length === 0) {
+        throw new Error("Nothing has been written to verify.");
+      }
+      const total = adapterState.lastWrites.reduce((sum, seg) => sum + seg.data.length, 0);
+      let completed = 0;
+      for (const segment of adapterState.lastWrites) {
+        const base = completed;
+        const actual = await loader.readFlash(segment.address, segment.data.length, (_chunk, received) => {
+          if (onBytes && generation === adapterState.generation) {
+            onBytes(base + received, total);
+          }
+        });
+        assertCurrent(generation);
+        if (actual.length !== segment.data.length) {
+          throw new Error("Read back a different length than was written.");
+        }
+        for (let i = 0; i < actual.length; i++) {
+          if (actual[i] !== segment.data[i]) {
+            throw new Error(`Read back does not match what was written at 0x${segment.address.toString(16)}.`);
+          }
+        }
+        completed += segment.data.length;
+        if (onBytes) {
+          onBytes(completed, total);
         }
       }
-      completed += segment.data.length;
-      if (onBytes) {
-        onBytes(completed, total);
-      }
-    }
-  },
-};
-
-window.leafLabSerialAdapter = SerialFlasher;
+    },
+  };
+}
 
 let bootPromise = null;
 
@@ -422,7 +432,15 @@ function setBoardControlsBusy(busy) {
   updateWriteButton();
 }
 
+// flowGeneration is the attempt generation the next Go flow call binds to. It is
+// set only while watch() starts a call, so the call's adapter stays bound to that attempt.
+let flowGeneration = null;
+
+// callFlash runs one Go flow. The serial adapter the flow sees is bound at this
+// synchronous call, so a flow started by a stale attempt keeps its old generation.
 async function callFlash(name, ...args) {
+  const generation = flowGeneration === null ? adapterState.generation : flowGeneration;
+  window.leafLabSerialAdapter = boundFlasher(generation);
   const raw = await window.leafLabBrowserFlash[name](...args);
   return JSON.parse(raw);
 }
@@ -835,7 +853,15 @@ let currentAttempt = null;
 
 function startAttempt() {
   attemptCount++;
-  const attempt = { id: attemptCount, step: "", abandoned: false, timer: null, stallPromise: null, rejectStall: null };
+  const attempt = {
+    id: attemptCount,
+    generation: adapterState.generation,
+    step: "",
+    abandoned: false,
+    timer: null,
+    stallPromise: null,
+    rejectStall: null,
+  };
   attempt.stallPromise = new Promise((_, reject) => {
     attempt.rejectStall = reject;
   });
@@ -900,8 +926,15 @@ function beginStep(step) {
 async function watch(attempt, step, start) {
   touchAttempt(attempt, step);
   showStepActivity(step);
+  let pending;
+  flowGeneration = attempt.generation;
   try {
-    return await Promise.race([start(), attempt.stallPromise]);
+    pending = start();
+  } finally {
+    flowGeneration = null;
+  }
+  try {
+    return await Promise.race([pending, attempt.stallPromise]);
   } finally {
     pauseAttempt(attempt);
   }
