@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -189,23 +190,26 @@ type PartFetcher interface {
 	FetchPart(ctx context.Context, releaseID int64, partName string) ([]byte, error)
 }
 
+// ErrPartCheck marks a downloaded part whose size or digest does not match its release.
+var ErrPartCheck = errors.New("firmware part failed its check")
+
 // VerifyPart checks one downloaded part against the release's recorded size
 // and SHA-256 digest.
 func VerifyPart(part ReleasePart, data []byte) error {
 	if len(data) == 0 {
-		return fmt.Errorf("browserflash: part %q has no data", part.Name)
+		return fmt.Errorf("%w: part %q has no data", ErrPartCheck, part.Name)
 	}
 	if part.Size > 0 && int64(len(data)) != part.Size {
-		return fmt.Errorf("browserflash: part %q is %d bytes, want %d", part.Name, len(data), part.Size)
+		return fmt.Errorf("%w: part %q is %d bytes, want %d", ErrPartCheck, part.Name, len(data), part.Size)
 	}
 	want := strings.ToLower(strings.TrimSpace(part.SHA256))
 	if want == "" {
-		return fmt.Errorf("browserflash: part %q has no digest", part.Name)
+		return fmt.Errorf("%w: part %q has no digest", ErrPartCheck, part.Name)
 	}
 	sum := sha256.Sum256(data)
 	got := hex.EncodeToString(sum[:])
 	if got != want {
-		return fmt.Errorf("browserflash: part %q digest does not match the release", part.Name)
+		return fmt.Errorf("%w: part %q digest does not match the release", ErrPartCheck, part.Name)
 	}
 	return nil
 }

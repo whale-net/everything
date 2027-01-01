@@ -25,6 +25,8 @@
 //   settings-error     Wi-Fi network name left empty on Flash; the form stays visible with
 //                      a refused outcome naming the field and no Try again, nothing is
 //                      written, and a corrected second Flash click writes and verifies.
+//   incompatible-release  release listing refuses the board's chip; a refused outcome names
+//                      the release step, gives a plain reason, shows no Try again, and writes nothing.
 
 import http from "node:http";
 import { spawn } from "node:child_process";
@@ -41,7 +43,7 @@ const WASM_EXEC_PATH = process.env.WASM_EXEC_JS;
 const ADAPTER_PATH = process.env.ADAPTER_JS;
 const CHROME = process.env.CHROME_BIN || "/usr/bin/google-chrome";
 const LATE_MS = Number(process.env.REPRO_LATE_MS || 45000);
-const SCENARIOS = ["stall-retry", "reenrol-swap", "normal", "stall-then-flash", "release-502", "part-502", "enrol-502", "connect-network", "connect-not-found", "reenrol-erase-fail", "settings-error"];
+const SCENARIOS = ["stall-retry", "reenrol-swap", "normal", "stall-then-flash", "release-502", "part-502", "enrol-502", "connect-network", "connect-not-found", "reenrol-erase-fail", "settings-error", "incompatible-release"];
 
 if (!SCENARIOS.includes(scenario) || !WASM_PATH || !WASM_EXEC_PATH || !ADAPTER_PATH) {
   console.error(`usage: BROWSERFLASH_WASM, WASM_EXEC_JS and ADAPTER_JS must be set; scenario is one of ${SCENARIOS.join(", ")}`);
@@ -87,7 +89,7 @@ const BOARD_CHECKS = {
   unknown: { known: false, ownership: "BROWSER_FLASH_BOARD_OWNERSHIP_UNOWNED", display_name: "", has_current_owner_and_valid_credential: false },
   caller: { known: true, ownership: "BROWSER_FLASH_BOARD_OWNERSHIP_CALLER", display_name: "Harness board", has_current_owner_and_valid_credential: true },
 };
-const cfg = { boardCheck: BOARD_CHECKS.unknown, delayMs: 0, delayOnlyFirst: false, enrolRequests: 0, fail: { release: false, part: false, enrol: false } };
+const cfg = { boardCheck: BOARD_CHECKS.unknown, delayMs: 0, delayOnlyFirst: false, enrolRequests: 0, incompatible: false, fail: { release: false, part: false, enrol: false } };
 
 let cdp = null;
 const pageLog = (op) => cdp && cdp.eval(`window.__fake.log.push({op: ${JSON.stringify(op)}, t: performance.now()})`).catch(() => {});
@@ -132,7 +134,7 @@ const server = http.createServer((req, res) => {
       build_number: 42,
       release_id: RELEASE_ID,
       parts: RELEASE_PARTS.map(({ name, offset, size, sha256 }) => ({ name, offset, size, sha256 })),
-      refusal_reason: "",
+      refusal_reason: cfg.incompatible ? "incompatible_chip" : "",
     });
   }
   if (req.method === "GET" && p === "/flash/part") {
@@ -396,6 +398,10 @@ async function runReenrolEraseFail() {
   await sleep(1000);
   let log = await fullLog();
   check("the re-enrol erased board A", log.some((e) => e.op === "eraseFlash" && e.board === "A"));
+  if (await cdp.eval(shown("browser-flash-write-failure"))) {
+    const wf = await cdp.eval(`(document.getElementById('browser-flash-write-failure-message')||{}).textContent||''`);
+    check("the write-failure panel names its button, not Try again", /Repeat the whole flash/.test(wf) && !/Try again|Retry|Details:|browserflash:/.test(wf), `message=${JSON.stringify(wf)}`);
+  }
   check("the old password is off the page after the erase and failed write",
     !(await cdp.eval(shown("browser-flash-sticker-password"))) && !(await cdp.eval(pageHasPassword(oldPassword))));
 
@@ -491,6 +497,7 @@ async function run502(kind) {
   check("the failed outcome is shown", /^Failed/.test(h), `headline=${JSON.stringify(h)}`);
   check("the failed outcome names the step", stepWant.test(h), `headline=${JSON.stringify(h)}`);
   check("the failed outcome gives a reason", r.trim().length > 0, `reason=${JSON.stringify(r)}`);
+  check("the reason has no internal text", !/browserflash:|\/flash\/|\?|HTTP/.test(r), `reason=${JSON.stringify(r)}`);
   check("the mode panel stays hidden", !(await cdp.eval(shown("browser-flash-mode-panel"))));
   check("no board write happened", writes === 0, `writeFlash calls=${writes}`);
   if (kind !== "enrol") {
@@ -540,6 +547,28 @@ async function runConnectError(errName, errMessage) {
   await click("browser-flash-outcome-retry");
   await waitFor(shown("browser-flash-mode-panel"), 60000, "the mode panel after Try again");
   check(`${errName}: Try again reaches the mode panel`, true);
+}
+
+// runIncompatibleRelease makes the release listing refuse the board's chip. The
+// page must show a refused outcome that names the release step with a plain
+// reason, offer no Try again, and write nothing.
+async function runIncompatibleRelease() {
+  const headline = `(document.getElementById('browser-flash-outcome-headline')||{}).textContent||''`;
+  const reason = `(document.getElementById('browser-flash-outcome-reason')||{}).textContent||''`;
+  cfg.incompatible = true;
+  await plug("A", "unknown");
+  await click("browser-flash-connect");
+  await waitFor(shown("browser-flash-outcome"), 60000, "the refused outcome");
+  const h = await cdp.eval(headline);
+  const r = await cdp.eval(reason);
+  const log = await fullLog();
+  const writes = log.filter((e) => e.op === "writeFlash" && e.board === "A").length;
+  check("the refused outcome names the release step", /^Refused while downloading the firmware$/.test(h), `headline=${JSON.stringify(h)}`);
+  check("the refusal gives the release's plain reason", /complete release matches this board/.test(r), `reason=${JSON.stringify(r)}`);
+  check("the refusal reason has no internal text", !/browserflash:|\/flash\/|\?|HTTP/.test(r), `reason=${JSON.stringify(r)}`);
+  check("no Try again is shown for a refusal", !(await cdp.eval(visible("browser-flash-outcome-retry"))));
+  check("the mode panel stays hidden", !(await cdp.eval(shown("browser-flash-mode-panel"))));
+  check("no board write happened", writes === 0, `writeFlash calls=${writes}`);
 }
 
 // runSettingsError leaves the Wi-Fi network name empty and presses Flash. The form must
@@ -614,6 +643,7 @@ async function main() {
       "connect-not-found": () => runConnectError("NotFoundError", "No port was selected."),
       "reenrol-erase-fail": runReenrolEraseFail,
       "settings-error": runSettingsError,
+      "incompatible-release": runIncompatibleRelease,
     };
     await runners[scenario]();
     const failed = results.filter((r) => !r.ok);

@@ -50,7 +50,7 @@ const (
 	// StickerPasswordPrompt tells the user to record the password now. LeafLab keeps no copy.
 	StickerPasswordPrompt = "Record this sticker password now. LeafLab keeps no copy and can show it again only by reading the connected board."
 	// FailureMessage is shown after a failed or interrupted write.
-	FailureMessage = "The flash did not finish, so the board may not run. Repeat the whole flash flow to try again."
+	FailureMessage = "The flash did not finish, so the board may not run."
 )
 
 const (
