@@ -187,6 +187,7 @@ go_test(
         "//leaflab/api/proto:leaflabapipb",
         "//leaflab/apitoken",
         "//leaflab/browserflash",
+        "//leaflab/models",
         "//leaflab/sensorchange",
         "//leaflab/ui/modelassets",
         "//leaflab/ui/setuphelp",
