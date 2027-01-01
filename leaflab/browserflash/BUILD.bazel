@@ -12,6 +12,7 @@ go_library(
         "identity.go",
         "nvs.go",
         "plan.go",
+        "progress.go",
         "provisioning.go",
         "sticker.go",
     ],

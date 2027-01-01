@@ -307,7 +307,7 @@ func failedSegmentName(err error) string {
 	return ""
 }
 
-func writePlanSegments(ctx context.Context, flasher SerialFlasher, plan WritePlan, written func(Segment)) error {
+func writePlanSegments(ctx context.Context, flasher SerialFlasher, plan WritePlan, written func(Segment), report ProgressReporter) error {
 	if flasher == nil {
 		return fmt.Errorf("browserflash: no serial flasher to write to")
 	}
@@ -352,7 +352,7 @@ func writePlanSegments(ctx context.Context, flasher SerialFlasher, plan WritePla
 // WritePlanToBoard erases all when the plan asks, writes every segment, and
 // verifies everything written before reporting success.
 func WritePlanToBoard(ctx context.Context, flasher SerialFlasher, plan WritePlan) error {
-	return writePlanSegments(ctx, flasher, plan, nil)
+	return writePlanSegments(ctx, flasher, plan, nil, nil)
 }
 
 func stickerPasswordFromIdentity(identity []byte) (string, bool, error) {
@@ -363,9 +363,14 @@ func stickerPasswordFromIdentity(identity []byte) (string, bool, error) {
 	return board.StickerPassword, board.HasStickerPassword, nil
 }
 
-// RunGuardedFlash executes one guarded flash after the guard allowed the
-// chosen mode and the user completed the matching confirmation.
+// RunGuardedFlash executes one guarded flash without progress reporting.
 func RunGuardedFlash(ctx context.Context, flasher SerialFlasher, guard WriteGuard, flashSet FlashSet, opts PlanOptions, mode Mode, confirmed bool) (WriteResult, error) {
+	return RunGuardedFlashWithProgress(ctx, flasher, guard, flashSet, opts, mode, confirmed, nil)
+}
+
+// RunGuardedFlashWithProgress is RunGuardedFlash that also reports step and
+// write progress to report.
+func RunGuardedFlashWithProgress(ctx context.Context, flasher SerialFlasher, guard WriteGuard, flashSet FlashSet, opts PlanOptions, mode Mode, confirmed bool, report ProgressReporter) (WriteResult, error) {
 	if !guard.Allowed {
 		msg := guard.Message
 		if msg == "" {
@@ -455,7 +460,7 @@ func RunGuardedFlash(ctx context.Context, flasher SerialFlasher, guard WriteGuar
 		if seg.Offset < IdentityPartitionOffset+IdentityPartitionSize && seg.Offset+uint32(len(seg.Data)) > IdentityPartitionOffset {
 			identityWritten = true
 		}
-	})
+	}, report)
 
 	result := WriteResult{}
 	if err != nil {
