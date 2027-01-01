@@ -200,14 +200,15 @@ func (accountTwoOwnerExchanger) Exchange(_ context.Context, subject string) (str
 	return accountTwoOwnerTokenPrefix + subject, &grpcauth.Claims{Subject: subject}, nil
 }
 
-// accountTwoOwnerCaller returns the subject named by an authorization header:
-// the exchanger's grant token, or the none-mode dev token for the dev user.
+// accountTwoOwnerCaller returns the subject named by an authorization header.
+// As on the real API under AUTH_MODE=none, no header means the dev user and
+// any bearer other than the exchanger's grant token is refused.
 func accountTwoOwnerCaller(header string) string {
+	if header == "" {
+		return realStoreDevSub
+	}
 	if i := strings.Index(header, accountTwoOwnerTokenPrefix); i >= 0 {
 		return strings.TrimSpace(header[i+len(accountTwoOwnerTokenPrefix):])
-	}
-	if strings.Contains(header, "dev-token") {
-		return realStoreDevSub
 	}
 	return ""
 }
@@ -226,10 +227,11 @@ type accountTwoOwnerBackend struct {
 
 func (b *accountTwoOwnerBackend) caller(ctx context.Context) string {
 	md, _ := metadata.FromIncomingContext(ctx)
+	header := ""
 	if vals := md.Get("authorization"); len(vals) > 0 {
-		return accountTwoOwnerCaller(vals[0])
+		header = vals[0]
 	}
-	return ""
+	return accountTwoOwnerCaller(header)
 }
 
 func (b *accountTwoOwnerBackend) zone(sub string) string {
@@ -312,7 +314,7 @@ func newAccountTwoOwnerAPI(t *testing.T, backend *accountTwoOwnerBackend) *LeafL
 	conn, err := grpc.NewClient("passthrough:///account-two-owner",
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpcauth.NewUserTokenDialOption(grpcauth.AuthModeOIDC),
+		grpcauth.NewUserTokenDialOption(grpcauth.AuthModeNone),
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
