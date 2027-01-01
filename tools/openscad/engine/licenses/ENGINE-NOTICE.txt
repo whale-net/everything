@@ -1,0 +1,16 @@
+OpenSCAD browser engine
+=======================
+
+The OpenSCAD browser engine distributed with this repository is licensed
+under the GNU General Public License, version 3 or (at your option) any
+later version (GPL-3.0-or-later), with NO WARRANTY.
+
+It contains OpenSCAD, licensed under GPL-2.0-or-later with the CGAL linking
+exception, and the components listed in engine-manifest.json under their own
+licences. The complete corresponding source, including every linked library
+and the build scripts, is published beside each engine release as
+openscad-source.tar.gz.
+
+The full GPL-3.0 text is in licences/GPL-3.0.txt; OpenSCAD's licence with
+the CGAL exception is in licences/openscad-COPYING.txt; each component's
+notice and licence is in the file named by its licence_file entry.

@@ -9,6 +9,7 @@ exports_files([
 py_library(
     name = "make_manifest_lib",
     srcs = ["make_manifest.py"],
+    imports = ["."],
 )
 
 py_binary(
