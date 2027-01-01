@@ -35,7 +35,7 @@ bazel test //firmware/enclosures/esp32_devkit_v1:fit_test
 
 Import `bazel-bin/firmware/enclosures/esp32_devkit_v1/base.stl` and `lid.stl` from the same directory into your slicer. Alternatively, open `base.scad` and `lid.scad` directly in OpenSCAD, render (F6), and export each STL. The base is already floor-down and the lid is roof-down. Start with PETG, a 0.4 mm nozzle, 0.2 mm layers, three walls, and supports off. Check in the slicer that the thin tab slots in the base rim stay open; don't fill them with a brim.
 
-1. With power disconnected, drop the PCB onto the four end shelves, USB toward the smaller notch. Verify that it sits flat and no soldered pin touches the floor.
+1. With power disconnected, drop the PCB onto the four end shelves, USB toward the smaller notch, component side **up**. The USB opening is centred 1.65 mm above the PCB top, so a flipped board puts the connector about 5 mm below the opening. Verify that it sits flat and no soldered pin touches the floor.
 2. Attach the GPIO wires and lay them into the right-hand notch. Lower the lid straight down; the perimeter tongue aligns the halves and the four internal tabs snap into their pockets. Neither the lid nor the wires should push on the header pins.
 3. Verify the lid holds with a gentle pull and that USB seats fully without moving the PCB. To reopen, unplug USB, push a 2 mm pin through the release holes in the sides to flex each tab inward, then lift the lid.
 

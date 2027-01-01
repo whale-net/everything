@@ -48,6 +48,7 @@ tongue_ox = inner_x - tongue_gap;
 tongue_ix = tongue_ox - tongue_t;
 tongue_oy = inner_y - tongue_gap;
 tongue_iy = tongue_oy - tongue_t;
+tongue_chamfer = 4.0; // Corner cut on the ring so the corners cannot splay.
 
 barb_p = 0.9;
 barb_width = 6.5;
@@ -88,16 +89,30 @@ module openings() {
 }
 
 module rim_tongue() {
-    // Inward ledge joins the tongue to the base wall below the seam.
-    difference() {
-        rounded_box(inner_x, inner_y, 0.6, seam-ledge_h, ledge_h+eps);
-        rounded_box(tongue_ix, tongue_iy, 0.6, seam-ledge_h-eps, ledge_h+2*eps);
-    }
-    difference() {
-        rounded_box(tongue_ox, tongue_oy, 0.6, seam, tongue_h+eps);
-        rounded_box(tongue_ix, tongue_iy, 0.6, seam-eps, tongue_h+2*eps);
+    // Both ring halves keep the same faces, with the corners cut off so the
+    // thin ring corners cannot splay and bind the lid.
+    intersection() {
+        union() {
+            // Inward ledge joins the tongue to the base wall below the seam.
+            difference() {
+                rounded_box(inner_x, inner_y, 0.6, seam-ledge_h, ledge_h+eps);
+                rounded_box(tongue_ix, tongue_iy, 0.6, seam-ledge_h-eps, ledge_h+2*eps);
+            }
+            difference() {
+                rounded_box(tongue_ox, tongue_oy, 0.6, seam, tongue_h+eps);
+                rounded_box(tongue_ix, tongue_iy, 0.6, seam-eps, tongue_h+2*eps);
+            }
+        }
+        translate([0, 0, seam-ledge_h-eps])
+            linear_extrude(height = ledge_h + tongue_h + 3*eps)
+                polygon(octagon(inner_x + 1, inner_y + 1, tongue_chamfer));
     }
 }
+
+function octagon(hx, hy, c) = [
+    [-hx + c, -hy], [hx - c, -hy], [hx, -hy + c], [hx, hy - c],
+    [hx - c, hy], [-hx + c, hy], [-hx, hy - c], [-hx, -hy + c],
+];
 
 module barb_plus() {
     // Chamfered top cams the lid wall outward during descent.
