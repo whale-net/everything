@@ -151,6 +151,18 @@ token names this API's client ID in its `aud` claim — otherwise every call to
 the three fenced RPCs is rejected with `codes.Unauthenticated` even from a
 legitimately signed-in user. See `libs/go/grpcauth/KEYCLOAK.md`.
 
+## whagent-net claims
+
+`leaflab-api` accepts a whagent-net claim (`//libs/go/whagent`) as a bearer
+credential from `leaflab-mcp` and verifies it against whagent-net's JWKS.
+All three settings are required; any unset refuses every claim.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `LEAFLAB_API_WHAGENT_JWKS_URL` | `""` | whagent-net `api`'s JWKS endpoint (`http://<whagent-net-api>:8090/.well-known/jwks.json`); verified claim signatures must match it |
+| `LEAFLAB_API_WHAGENT_ISSUER` | `""` | whagent-net's own `iss` value (`WHAGENT_ISSUER`, never a Keycloak realm URL); a claim's `iss` must equal it |
+| `LEAFLAB_API_WHAGENT_CLAIM_AUDIENCE` | `""` | `leaflab-mcp`'s public claim URL; a claim's `aud` must contain it (the agent definition's `server_url` equals it verbatim) |
+
 Standard `libs/go/logging` environment auto-detection also applies
 (`APP_NAME`, `APP_DOMAIN`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_*_DISABLED`,
 etc.) — see that package's doc comment for the full list.
