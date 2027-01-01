@@ -90,6 +90,12 @@ type BoardPageData struct {
 	// A refused release.
 	ReleaseErr string
 
+	// SupportView is true while rendering a board page under an admin
+	// support access: read-only content is shown, change controls stay hidden.
+	SupportView bool
+	// SupportPrefix is the /support/{access_id} URL prefix in support view.
+	SupportPrefix string
+
 	// Live updates' heartbeat, for the connection indicator.
 	HeartbeatMs int
 
@@ -162,7 +168,7 @@ templ boardPageHeader(page BoardPageData) {
 					@devBuildBadge(htmxui.BadgeSizeMD)
 				}
 				@boardOwnerCell(d.GetBoardId(), d.GetOwnedByCaller(), d.GetOwner(), d.GetOwnerDisplayName())
-				if d.GetAccessLevel() != "view" && d.RecordedRegionId != nil {
+				if (d.GetAccessLevel() != "view" || page.SupportView) && d.RecordedRegionId != nil {
 					<span class="text-base-content/70">{ "In " + d.GetRecordedRegionName() }</span>
 				}
 			</div>
@@ -175,7 +181,7 @@ templ boardPageHeader(page BoardPageData) {
 			if page.SetupHelpControl {
 				@boardSetupHelpControl()
 			}
-			<a href={ templ.URL(fmt.Sprintf("/boards/%d/dashboard", d.GetBoardId())) } class="btn btn-ghost">Dashboard</a>
+			<a href={ templ.URL(fmt.Sprintf("%s/boards/%d/dashboard", page.SupportPrefix, d.GetBoardId())) } class="btn btn-ghost">Dashboard</a>
 			if d.GetOwnedByCaller() {
 				if page.Tab == TabEdit {
 					<a href={ boardTabHref(d.GetBoardId(), TabOverview) } class="btn btn-outline">Done</a>
@@ -210,21 +216,21 @@ templ BoardHeader(boardID int64, deviceID, boardName string, ownedByCaller, edit
 templ boardTabs(page BoardPageData) {
 	{{ id := page.Detail.GetBoardId() }}
 	<div role="tablist" class="tabs tabs-border mb-4">
-		@boardTabLink(id, TabOverview, "Overview", page.Tab)
+		@boardTabLink(id, TabOverview, "Overview", page.Tab, page.SupportPrefix)
 		if page.Detail.GetOwnedByCaller() {
-			@boardTabLink(id, TabHistory, "Build history", page.Tab)
-			@boardTabLink(id, TabSensorHistory, "Sensor changes", page.Tab)
+			@boardTabLink(id, TabHistory, "Build history", page.Tab, page.SupportPrefix)
+			@boardTabLink(id, TabSensorHistory, "Sensor changes", page.Tab, page.SupportPrefix)
 		}
 		if page.Tab == TabEdit {
-			@boardTabLink(id, TabEdit, "Edit", page.Tab)
+			@boardTabLink(id, TabEdit, "Edit", page.Tab, page.SupportPrefix)
 		}
 	</div>
 }
 
-templ boardTabLink(boardID int64, tab BoardTab, label string, current BoardTab) {
+templ boardTabLink(boardID int64, tab BoardTab, label string, current BoardTab, prefix string) {
 	<a
 		role="tab"
-		href={ boardTabHref(boardID, tab) }
+		href={ templ.URL(prefix + string(boardTabHref(boardID, tab))) }
 		class={ "tab", templ.KV("tab-active", tab == current) }
 		aria-selected={ fmt.Sprintf("%t", tab == current) }
 	>{ label }</a>
@@ -265,7 +271,7 @@ templ boardOverviewTab(page BoardPageData) {
 					<h2 class="card-title text-base">Last 7 days</h2>
 					<div class="flex flex-wrap items-center gap-2">
 						@hiddenSensorsControl(page, hidden)
-						<a href={ templ.URL(fmt.Sprintf("/boards/%d/timeline", page.Detail.GetBoardId())) } class="btn btn-ghost">Sensor timeline</a>
+						<a href={ templ.URL(fmt.Sprintf("%s/boards/%d/timeline", page.SupportPrefix, page.Detail.GetBoardId())) } class="btn btn-ghost">Sensor timeline</a>
 					</div>
 				</div>
 				if page.FiguresErr != nil {
@@ -284,14 +290,14 @@ templ boardOverviewTab(page BoardPageData) {
 			}
 			<ul>
 				for _, sensor := range listed {
-					@sensorSummary(page.Detail.GetBoardId(), page.Detail.GetDeviceId(), sensor, page.Figures, page.FiguresErr, loc, page.Detail.GetAccessLevel() == "view")
+					@sensorSummary(page.Detail.GetBoardId(), page.Detail.GetDeviceId(), sensor, page.Figures, page.FiguresErr, loc, page.Detail.GetAccessLevel() == "view" && !page.SupportView, page.SupportPrefix)
 				}
 			</ul>
 		</div>
 	}
 }
 
-templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorDetail, figures *leaflabapipb.QueryReadingsResponse, figuresErr error, loc *time.Location, shared bool) {
+templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorDetail, figures *leaflabapipb.QueryReadingsResponse, figuresErr error, loc *time.Location, shared bool, prefix string) {
 	<li class="grid gap-3 border-b border-base-300 p-4 last:border-b-0 lg:grid-cols-[minmax(0,1fr)_11rem_minmax(0,2fr)_auto] lg:items-center">
 		<div class="min-w-0">
 			<h3 class="font-medium break-words">{ sensor.GetSensorName() }</h3>
@@ -321,7 +327,7 @@ templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorD
 			}
 		</div>
 		<div class="lg:text-right">
-			<a href={ templ.URL(sensorHistoryHref(boardID, deviceID, sensor)) } class="btn btn-ghost">History</a>
+			<a href={ templ.URL(prefix + sensorHistoryHref(boardID, deviceID, sensor)) } class="btn btn-ghost">History</a>
 		</div>
 	</li>
 }

@@ -16,7 +16,7 @@ templ Home(data components.LayoutData) {
 					<p>Signed in as { data.User.PreferredUsername }.</p>
 				}
 				<div class="card-actions justify-end">
-					<a href="/boards" class="btn btn-primary">View Boards</a>
+					<a href={ templ.URL(data.SupportPrefix + "/boards") } class="btn btn-primary">View Boards</a>
 				</div>
 			</div>
 		</div>

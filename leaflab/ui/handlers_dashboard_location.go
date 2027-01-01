@@ -37,6 +37,10 @@ func (app *App) handleLocationDashboard(w http.ResponseWriter, r *http.Request) 
 
 	basePath := fmt.Sprintf("/regions/%d/dashboard", regionID)
 	backHref := fmt.Sprintf("/regions/%d", regionID)
+	if sv := supportViewFromContext(ctx); sv != nil {
+		basePath = sv.Prefix + basePath
+		backHref = sv.Prefix + backHref
+	}
 	title := "Location Dashboard"
 
 	treeResp, treeErr := app.api.GetRegionTree(ctx, regionID)
@@ -142,12 +146,12 @@ func (app *App) handleLocationDashboard(w http.ResponseWriter, r *http.Request) 
 	silent := FindSilentSensors(sensorsResp.GetSensors(), seriesResp.GetSeries())
 
 	model := pages.DashboardPageModel{
-		Layout: components.LayoutData{
+		Layout: app.supportLayout(r.Context(), components.LayoutData{
 			Title:         title,
 			User:          user,
 			SetupHelp:     app.setupHelpOffered(),
 			SupportNotice: app.supportNotice(r.Context()),
-		},
+		}),
 		Title:         title,
 		Subtitle:      "Location dashboard",
 		BackHref:      backHref,
@@ -176,12 +180,12 @@ func (app *App) renderLocationDashboardError(
 	loadErr error,
 ) {
 	model := pages.DashboardPageModel{
-		Layout: components.LayoutData{
+		Layout: app.supportLayout(r.Context(), components.LayoutData{
 			Title:         title,
 			User:          user,
 			SetupHelp:     app.setupHelpOffered(),
 			SupportNotice: app.supportNotice(r.Context()),
-		},
+		}),
 		Title:     title,
 		Subtitle:  "Location dashboard",
 		BackHref:  backHref,
