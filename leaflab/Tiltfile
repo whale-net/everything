@@ -275,6 +275,10 @@ leaflab_mcp_claim_url = os.environ.get(
 # on; every deployed environment keeps it false until SETUP-HELP.md's enable
 # gate is confirmed by a person.
 leaflab_setup_help_enabled = os.environ.get('LEAFLAB_SETUP_HELP_ENABLED', 'true')
+# Local Tilt defaults the approval-gated change flags on too; every deployed
+# environment keeps both false until SETUP-HELP.md's enable gate is confirmed.
+leaflab_api_setup_agent_changes_enabled = os.environ.get('LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED', 'true')
+leaflab_mcp_setup_agent_changes_enabled = os.environ.get('LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED', 'true')
 leaflab_setup_help_whagent_address = os.environ.get(
     'LEAFLAB_SETUP_HELP_WHAGENT_ADDRESS',
     'whagent-net-api.{}.svc.cluster.local:50051'.format(whagent_namespace),
@@ -433,6 +437,8 @@ spec:
           value: "{whagent_issuer}"
         - name: LEAFLAB_API_WHAGENT_CLAIM_AUDIENCE
           value: "{leaflab_mcp_claim_url}"
+        - name: LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED
+          value: "{leaflab_api_setup_agent_changes_enabled}"
 ---
 apiVersion: v1
 kind: Service
@@ -455,6 +461,7 @@ spec:
     whagent_jwks_url=leaflab_whagent_jwks_url,
     whagent_issuer=leaflab_whagent_issuer,
     leaflab_mcp_claim_url=leaflab_mcp_claim_url,
+    leaflab_api_setup_agent_changes_enabled=leaflab_api_setup_agent_changes_enabled,
 )))
 
 k8s_resource(
@@ -598,6 +605,8 @@ spec:
           value: "{whagent_issuer}"
         - name: LEAFLAB_MCP_WHAGENT_AUDIENCE
           value: "{leaflab_mcp_claim_url}"
+        - name: LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED
+          value: "{leaflab_mcp_setup_agent_changes_enabled}"
 ---
 apiVersion: v1
 kind: Service
@@ -617,6 +626,7 @@ spec:
     whagent_jwks_url=leaflab_whagent_jwks_url,
     whagent_issuer=leaflab_whagent_issuer,
     leaflab_mcp_claim_url=leaflab_mcp_claim_url,
+    leaflab_mcp_setup_agent_changes_enabled=leaflab_mcp_setup_agent_changes_enabled,
 )))
 
 k8s_resource(

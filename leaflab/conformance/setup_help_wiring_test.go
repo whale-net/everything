@@ -111,6 +111,18 @@ func TestSetupHelpTiltfilesShareIdentifiers(t *testing.T) {
 
 	assertContains(t, "leaflab-setup-help definition", agentBlock, "required_role: whagent-leaflab-setup-help")
 	assertContains(t, "leaflab-setup-help definition", agentBlock, "private_sessions: true")
+	for _, tool := range []string{
+		"plan_mux_wiring", "get_board_configuration", "propose_board_change", "get_board_change_status",
+	} {
+		assertContains(t, "leaflab-setup-help allowed_tools", agentBlock, "- "+tool+"\n")
+	}
+	for _, directWrite := range []string{
+		"add_sensor_chip", "rewire_chip", "rename_board", "rename_sensor", "retire_sensor", "place_sensor",
+	} {
+		if strings.Contains(agentBlock, "- "+directWrite+"\n") {
+			t.Errorf("leaflab-setup-help allowed_tools must not offer direct write tool %q", directWrite)
+		}
+	}
 }
 
 // TestSetupHelpTiltDeploymentsWireEnv proves each local Tilt deployment gets
@@ -139,6 +151,14 @@ func TestSetupHelpTiltDeploymentsWireEnv(t *testing.T) {
 	assertEnvWired(t, "leaflab/Tiltfile", leaflabTF, "LEAFLAB_API_WHAGENT_ISSUER", "whagent_issuer")
 	assertEnvWired(t, "leaflab/Tiltfile", leaflabTF, "LEAFLAB_API_WHAGENT_CLAIM_AUDIENCE", "leaflab_mcp_claim_url")
 
+	// Approval-gated setup-agent change flags (local Tilt only defaults on).
+	assertContains(t, "leaflab/Tiltfile", leaflabTF,
+		"os.environ.get('LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED', 'true')")
+	assertContains(t, "leaflab/Tiltfile", leaflabTF,
+		"os.environ.get('LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED', 'true')")
+	assertEnvWired(t, "leaflab/Tiltfile", leaflabTF, "LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED", "leaflab_api_setup_agent_changes_enabled")
+	assertEnvWired(t, "leaflab/Tiltfile", leaflabTF, "LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED", "leaflab_mcp_setup_agent_changes_enabled")
+
 	for _, binding := range []string{
 		"leaflab_oidc_issuer=leaflab_setup_help_oidc_issuer",
 		"whagent_jwks_url=leaflab_whagent_jwks_url",
@@ -150,6 +170,8 @@ func TestSetupHelpTiltDeploymentsWireEnv(t *testing.T) {
 		"setup_help_client_id=leaflab_setup_help_client_id",
 		"setup_help_client_secret=leaflab_setup_help_client_secret",
 		"setup_help_token_url=leaflab_setup_help_token_url",
+		"leaflab_api_setup_agent_changes_enabled=leaflab_api_setup_agent_changes_enabled",
+		"leaflab_mcp_setup_agent_changes_enabled=leaflab_mcp_setup_agent_changes_enabled",
 	} {
 		assertContains(t, "leaflab/Tiltfile format()", leaflabTF, binding)
 	}
@@ -217,6 +239,7 @@ func TestSetupHelpDocsAndEnablementGate(t *testing.T) {
 		"LEAFLAB_MCP_WHAGENT_JWKS_URL",
 		"LEAFLAB_MCP_WHAGENT_ISSUER",
 		"LEAFLAB_MCP_WHAGENT_AUDIENCE",
+		"LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED",
 	} {
 		assertContains(t, "leaflab/mcp/ENV.md", mcpENV, "`"+v+"`")
 	}
@@ -224,6 +247,7 @@ func TestSetupHelpDocsAndEnablementGate(t *testing.T) {
 		"LEAFLAB_API_WHAGENT_JWKS_URL",
 		"LEAFLAB_API_WHAGENT_ISSUER",
 		"LEAFLAB_API_WHAGENT_CLAIM_AUDIENCE",
+		"LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED",
 		"GRPC_OIDC_ISSUER",
 	} {
 		assertContains(t, "leaflab/api/ENV.md", apiENV, "`"+v+"`")
@@ -241,6 +265,19 @@ func TestSetupHelpDocsAndEnablementGate(t *testing.T) {
 		"Do not set `LEAFLAB_SETUP_HELP_ENABLED=true` in any dev or prod environment")
 	assertContains(t, "leaflab/ui/ENV.md", uiENV,
 		"Every non-local environment keeps this `false`")
+	assertContains(t, "leaflab/mcp/ENV.md", mcpENV,
+		"Every non-local environment keeps this `false`")
+	assertContains(t, "leaflab/api/ENV.md", apiENV,
+		"Every non-local environment keeps this `false`")
+	for _, want := range []string{
+		"LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED",
+		"LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED",
+		"`get_board_configuration`",
+		"`propose_board_change`",
+		"`get_board_change_status`",
+	} {
+		assertContains(t, "leaflab/SETUP-HELP.md", setupHelp, want)
+	}
 
 	gateRe := regexp.MustCompile(`(?s)## 7\. Enabling the switch \(gate\)(.*?)## Local Tilt walkthrough`)
 	gateMatch := gateRe.FindStringSubmatch(setupHelp)
@@ -263,6 +300,9 @@ func TestSetupHelpDocsAndEnablementGate(t *testing.T) {
 		"never a hand edit of",
 		"checked the board content against real hardware",
 		"none of the three was confirmed or marked done",
+		"LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED",
+		"LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED",
+		"Mux guidance stays subject to the third item",
 	} {
 		assertContains(t, "enablement gate", gateFlat, want)
 	}
