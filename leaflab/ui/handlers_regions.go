@@ -59,8 +59,9 @@ func (app *App) handleRegions(w http.ResponseWriter, r *http.Request) {
 	// value. On success, the rendered forest doubles as the pickers' option
 	// source -- the top-level view already contains every region.
 	layoutData := components.LayoutData{
-		Title: "Regions",
-		User:  user,
+		Title:     "Regions",
+		User:      user,
+		SetupHelp: app.setupHelpOffered(),
 	}
 	if renderErr := RenderTempl(w, r, "Regions", pages.Regions(
 		layoutData,
@@ -136,8 +137,9 @@ func (app *App) handleRegionDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	layoutData := components.LayoutData{
-		Title: "Region Detail",
-		User:  user,
+		Title:     "Region Detail",
+		User:      user,
+		SetupHelp: app.setupHelpOffered(),
 	}
 	if renderErr := RenderTempl(w, r, "Region Detail", pages.Regions(
 		layoutData,

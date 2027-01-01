@@ -1,0 +1,156 @@
+package pages
+
+import (
+	"regexp"
+	"strings"
+
+	"github.com/whale-net/everything/leaflab/ui/components"
+)
+
+// SetupHelpMessage is one message rendered in the setup help conversation.
+type SetupHelpMessage struct {
+	Role string
+	Text string
+}
+
+// SetupHelpPageData is what the setup help page renders server-side.
+type SetupHelpPageData struct {
+	Title     string
+	User      *components.LayoutData
+	Messages  []SetupHelpMessage
+	Working   bool
+	Notice    string
+	CanRetry  bool
+	CanSend   bool
+	RetryText string
+	// RetryLast resends the last user message from the user's conversation;
+	// otherwise Retry is a form submit or a reload of the page.
+	RetryLast bool
+	// Input preserves the typed message when a send failed before a turn
+	// was accepted.
+	Input string
+}
+
+// SetupHelpPage renders the signed-in setup help conversation page.
+templ SetupHelpPage(data SetupHelpPageData) {
+	@components.Layout(*data.User) {
+		<div class="mx-auto w-full max-w-2xl">
+			<div class="card bg-base-100 border border-base-300 shadow-sm">
+				<div class="card-body">
+					<h1 class="card-title">Setup help</h1>
+					<p class="text-sm text-base-content/70">Anything you type here is stored. Never type passwords, Wi-Fi keys, device secrets or enrolment codes.</p>
+					@SetupHelpPanel(data)
+				</div>
+			</div>
+		</div>
+	}
+}
+
+// SetupHelpPanel is the fragment htmx swaps after a send or retry.
+templ SetupHelpPanel(data SetupHelpPageData) {
+	<div id="setup-help-panel" class="flex flex-col gap-3">
+		@SetupHelpConversation(data)
+		if data.CanSend {
+			<form id="setup-help-form" method="post" action="/help/setup/messages" hx-post="/help/setup/messages" hx-target="#setup-help-panel" hx-swap="outerHTML" class="flex flex-col gap-2">
+				<label class="text-sm text-base-content/70" for="setup-help-input">Your message</label>
+				<textarea id="setup-help-input" name="message" class="textarea textarea-bordered w-full" rows="3" placeholder="Describe your board and what you need help with">{ data.Input }</textarea>
+				<div class="card-actions justify-end">
+					<button id="setup-help-send" type="submit" class="btn btn-primary">Send</button>
+					if data.CanRetry && !data.RetryLast {
+						<button id="setup-help-retry" type="submit" class="btn btn-secondary">Retry</button>
+					}
+				</div>
+			</form>
+		} else if data.CanRetry && !data.RetryLast {
+			<div class="card-actions justify-end">
+				<a id="setup-help-retry" class="btn btn-secondary" href="/help/setup">Retry</a>
+			</div>
+		}
+	</div>
+}
+
+// SetupHelpConversation is the polling target that updates messages and the
+// working indicator until the current turn ends.
+templ SetupHelpConversation(data SetupHelpPageData) {
+	if data.Working {
+		<div id="setup-help-conversation" class="flex flex-col gap-3" hx-get="/help/setup/turn" hx-trigger="every 1s" hx-target="#setup-help-conversation" hx-swap="outerHTML">
+			@setupHelpConversationBody(data)
+		</div>
+	} else {
+		<div id="setup-help-conversation" class="flex flex-col gap-3">
+			@setupHelpConversationBody(data)
+		</div>
+	}
+}
+
+templ setupHelpConversationBody(data SetupHelpPageData) {
+	if data.Notice != "" {
+		<div id="setup-help-notice" class="alert alert-warning" role="alert">
+			<span>{ data.Notice }</span>
+		</div>
+	}
+	<div id="setup-help-messages" class="flex flex-col gap-2">
+		if len(data.Messages) == 0 && !data.Working && data.Notice == "" {
+			<p class="text-sm text-base-content/70">Ask how to set up or flash your board.</p>
+		}
+		for _, message := range data.Messages {
+			<div class={ "chat", templ.KV("chat-end", message.Role == "user"), templ.KV("chat-start", message.Role != "user") }>
+				<div class={ "chat-bubble", "whitespace-pre-wrap", templ.KV("chat-bubble-primary", message.Role == "user") }>
+					@setupHelpMessageText(message.Text)
+				</div>
+			</div>
+		}
+	</div>
+	if data.Working {
+		<div id="setup-help-working" class="alert alert-info" role="status">
+			<span class="loading loading-spinner loading-sm"></span>
+			<span>Working on your answer…</span>
+		</div>
+	}
+	if data.CanRetry && data.RetryLast {
+		<div class="card-actions justify-end">
+			<button id="setup-help-retry" type="button" class="btn btn-secondary" hx-post="/help/setup/messages" hx-vals='{"retry":"1"}' hx-target="#setup-help-panel" hx-swap="outerHTML">Retry</button>
+		</div>
+	}
+}
+
+// SetupHelpTextPart is either plain text or an http/https link from a
+// message. Only http and https URLs become links; everything else stays
+// escaped text.
+type SetupHelpTextPart struct {
+	Text string
+	URL  string
+}
+
+var setupHelpURLPattern = regexp.MustCompile(`(?i)https?://[^\s<>"']+`)
+
+func setupHelpTextParts(text string) []SetupHelpTextPart {
+	matches := setupHelpURLPattern.FindAllStringIndex(text, -1)
+	if len(matches) == 0 {
+		return []SetupHelpTextPart{{Text: text}}
+	}
+	parts := make([]SetupHelpTextPart, 0, len(matches)*2+1)
+	last := 0
+	for _, match := range matches {
+		if match[0] > last {
+			parts = append(parts, SetupHelpTextPart{Text: text[last:match[0]]})
+		}
+		url := strings.TrimRight(text[match[0]:match[1]], `.,;:!?)]}"'`)
+		parts = append(parts, SetupHelpTextPart{URL: url})
+		last = match[0] + len(url)
+	}
+	if last < len(text) {
+		parts = append(parts, SetupHelpTextPart{Text: text[last:]})
+	}
+	return parts
+}
+
+templ setupHelpMessageText(text string) {
+	for _, part := range setupHelpTextParts(text) {
+		if part.URL != "" {
+			<a class="link" href={ templ.SafeURL(part.URL) } target="_blank" rel="noopener noreferrer">{ part.URL }</a>
+		} else {
+			{ part.Text }
+		}
+	}
+}

@@ -43,6 +43,7 @@ go_test(
         "period_figures_test.go",
         "sensor_history_test.go",
         "sensor_changes_test.go",
+        "setup_help_render_test.go",
     ],
     embed = [":pages"],
     deps = [

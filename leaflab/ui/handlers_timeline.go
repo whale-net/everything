@@ -45,7 +45,7 @@ func (app *App) handleSensorTimeline(w http.ResponseWriter, r *http.Request) {
 		TimeZone: tz,
 		Now:      time.Now(),
 	}
-	layoutData := components.LayoutData{Title: "Sensor timeline", User: htmxauth.GetUser(r.Context())}
+	layoutData := components.LayoutData{Title: "Sensor timeline", User: htmxauth.GetUser(r.Context()), SetupHelp: app.setupHelpOffered()}
 	if renderErr := RenderTempl(w, r, "Sensor timeline", pages.SensorTimeline(layoutData, page)); renderErr != nil {
 		app.log().Error("failed to render sensor timeline page", "board_id", boardID, "err", renderErr)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)

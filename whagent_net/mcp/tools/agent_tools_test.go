@@ -29,6 +29,7 @@ func agentToolArgs() map[string]any {
 		"scope": "scope_a", "system_prompt": "be brief", "idle_timeout": "24h",
 		"web_search": true, "web_search_max_searches": 4,
 		"code_execution": false, "tool_result_offload_mode": "off",
+		"private_sessions": true,
 		"response_settings": map[string]any{
 			"attempt_limit": 4,
 			"schema": map[string]any{"root": map[string]any{
@@ -94,7 +95,7 @@ func fullAgentDefinition() *pb.AgentDefinition {
 		MaxToolIterations: 3, ToolLoadingMode: "bulk", RequiredRole: proto.String("role-a"),
 		SystemPrompt: "be brief", ValidFrom: timestamppb.New(at), ValidTo: timestamppb.New(at.Add(time.Hour)),
 		IdleTimeout: proto.String("24h"), WebSearch: true, WebSearchMaxSearches: 4, Retired: true,
-		CodeExecution: true, ToolResultOffloadMode: "always",
+		CodeExecution: true, ToolResultOffloadMode: "always", PrivateSessions: true,
 		ResponseSettings: &pb.ResponseSettings{
 			AttemptLimit: proto.Int32(4),
 			Schema: &pb.ResponseSchema{Root: &pb.ResponseField{
@@ -124,7 +125,7 @@ func fullAgentOutput() AgentDefinitionOutput {
 		MaxToolIterations: 3, ToolLoadingMode: "bulk", RequiredRole: proto.String("role-a"),
 		SystemPrompt: "be brief", ValidFrom: "2026-01-02T03:04:05Z", ValidTo: "2026-01-02T04:04:05Z",
 		IdleTimeout: proto.String("24h"), WebSearch: true, WebSearchMaxSearches: 4, Retired: true,
-		CodeExecution: true, ToolResultOffloadMode: "always",
+		CodeExecution: true, ToolResultOffloadMode: "always", PrivateSessions: true,
 		ResponseSettings: &agentResponseSettings{
 			AttemptLimit: proto.Int32(4),
 			Schema: &agentResponseSchema{Root: map[string]any{
@@ -169,6 +170,7 @@ func TestCreateAndUpdateAgent_PassEveryFieldThrough(t *testing.T) {
 		SystemPrompt: "be brief", IdleTimeout: proto.String("24h"), WebSearch: true,
 		WebSearchMaxSearches: proto.Int32(4),
 		CodeExecution:        proto.Bool(false), ToolResultOffloadMode: proto.String("off"),
+		PrivateSessions:  proto.Bool(true),
 		ResponseSettings: fullAgentDefinition().ResponseSettings,
 	}
 	requireEveryFieldSet(t, created)

@@ -91,6 +91,9 @@ func (s *SessionServer) StreamEvents(req *pb.StreamEventsRequest, stream pb.Sess
 	if sess == nil {
 		return status.Error(codes.NotFound, "session not found")
 	}
+	if !s.canReadContext(ctx, sess) {
+		return status.Error(codes.NotFound, "session not found")
+	}
 
 	if s.eventsConsumer == nil || s.broadcaster == nil {
 		return status.Error(codes.Unavailable, "StreamEvents unavailable: events consumer not connected")

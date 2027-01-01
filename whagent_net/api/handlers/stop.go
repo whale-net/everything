@@ -43,6 +43,9 @@ func (s *SessionServer) StopSession(ctx context.Context, req *pb.StopSessionRequ
 	if err != nil {
 		return nil, err
 	}
+	if !s.canRead(ctx, sess, caller, clientID) {
+		return nil, status.Error(codes.NotFound, "session not found")
+	}
 	if !s.canControl(sess, caller, clientID) {
 		return nil, status.Error(codes.PermissionDenied, "control is scoped to the session's on-behalf-of subject or to an allowlisted client that started it")
 	}

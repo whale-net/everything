@@ -25,6 +25,8 @@ type UsageReportQuery struct {
 	ByModel bool
 	From    *time.Time
 	To      *time.Time
+	// Visibility, when set, omits private sessions the caller cannot read.
+	Visibility *SessionVisibility
 }
 
 // UsageReportRow is one aggregated bucket. PeriodStart is "" for
@@ -79,6 +81,9 @@ func (s usageStore) UsageReport(ctx context.Context, q UsageReportQuery) (UsageR
 	}
 
 	from := `turn_usage tu`
+	if q.Visibility != nil {
+		from += ` JOIN sessions s ON s.session_id = tu.session_id`
+	}
 	if q.ByAgent {
 		from += ` JOIN agent_definition ad ON ad.id = tu.agent_definition_id`
 	}
@@ -118,10 +123,15 @@ func (s usageStore) UsageReport(ctx context.Context, q UsageReportQuery) (UsageR
 		` + isTotal + ` AS is_total
 		FROM ` + from + `
 		WHERE ($1::timestamptz IS NULL OR tu.created_at >= $1)
-		  AND ($2::timestamptz IS NULL OR tu.created_at < $2)` + group + `
+		  AND ($2::timestamptz IS NULL OR tu.created_at < $2)`
+	args := []any{q.From, q.To}
+	if q.Visibility != nil {
+		query += ` AND ` + sessionVisibilityPredicate("s", &args, *q.Visibility)
+	}
+	query += group + `
 		ORDER BY is_total, 1 DESC NULLS LAST, 2 NULLS LAST, 3 NULLS LAST`
 
-	rows, err := s.pool.Query(ctx, query, q.From, q.To)
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return UsageReport{}, fmt.Errorf("usage report: %w", err)
 	}

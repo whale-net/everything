@@ -41,8 +41,9 @@ func (app *App) handleSensorTypePicker(w http.ResponseWriter, r *http.Request) {
 	user := htmxauth.GetUser(r.Context())
 	model := pages.DashboardTypePickerModel{
 		Layout: components.LayoutData{
-			Title: "Sensor Type Dashboards",
-			User:  user,
+			Title:     "Sensor Type Dashboards",
+			User:      user,
+			SetupHelp: app.setupHelpOffered(),
 		},
 	}
 
@@ -90,8 +91,9 @@ func (app *App) handleSensorTypeDashboard(w http.ResponseWriter, r *http.Request
 	title := fmt.Sprintf("%s Dashboard", sensorType)
 	model := pages.DashboardPageModel{
 		Layout: components.LayoutData{
-			Title: title,
-			User:  user,
+			Title:     title,
+			User:      user,
+			SetupHelp: app.setupHelpOffered(),
 		},
 		Title:        title,
 		Subtitle:     "Every sensor of this type across all locations and boards",
