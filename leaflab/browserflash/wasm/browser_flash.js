@@ -1148,9 +1148,9 @@ async function handleConnect() {
       if (err instanceof StallError) {
         stalled = true;
         renderStall(err.step);
-      } else if (err && err.name === "NotFoundError") {
-        renderPortFailure(errorMessage(err));
       } else {
+        // Picker cancels, open failures (NetworkError, InvalidStateError, SecurityError) and other connect errors all show the remedies.
+        renderPortFailure(errorMessage(err));
         renderOutcomeView(callOutcome("failed", "connect", errorMessage(err) || "The board could not be connected."));
       }
       return;

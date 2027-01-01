@@ -31,6 +31,12 @@ export class ESPLoader {
   async main() {
     const board = this.board;
     rec("main", board.name);
+    // window.__fake.connectError = {name, message} makes this connect fail like an open error.
+    const fault = window.__fake.connectError;
+    if (fault) {
+      rec("main.fault", board.name, { fault: fault.name });
+      throw new DOMException(fault.message, fault.name);
+    }
     this.chip = {
       CHIP_NAME: "ESP32",
       readMac: async () => {
